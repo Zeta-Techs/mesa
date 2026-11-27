@@ -22,7 +22,12 @@ import { IS_WINDOWS } from "./hotkeys";
 import { normalizeWorkMode, projectChatReuseKey } from "./work-mode";
 import { confirmDialog } from "./components/ConfirmDialog";
 import { resumeAsReadOnly, resumeSessionReuseKey } from "./chat-permission";
-import { lastWriteIsMesas, resumeModelChoice, resumeProfileChoice } from "./terminal-resume";
+import {
+  lastWriteIsMesas,
+  resolveActiveSessionHolder,
+  resumeModelChoice,
+  resumeProfileChoice,
+} from "./terminal-resume";
 import {
   QUICK_CHAT_KEY_PREFIX,
   pickQuickChatDefault,
@@ -288,8 +293,13 @@ export function prefetchConversation(s: SessionMetaDto): void {
   if (!s.alive) return;
   const { liveSessions, terminalRunInputs } = useAppStore.getState();
   if (
-    liveSessions[sessionRuntimeKey(s.agent, s.sessionId)] ||
-    terminalRunInputs.some((r) => r.agentId === s.agent && r.sessionId === s.sessionId)
+    resolveActiveSessionHolder(
+      liveSessions,
+      terminalRunInputs,
+      sessionRuntimeKey(s.agent, s.sessionId),
+      s.agent,
+      s.sessionId,
+    ).holder
   ) {
     return;
   }
@@ -346,11 +356,16 @@ export function resumeSessionInTerminal(
     split?: boolean;
   },
 ): void {
-  const { setPendingTerminal, setPage, liveSessions, focusTab, terminalRunInputs } =
+  const { setPendingTerminal, setPage, liveSessions, setLiveSession, focusTab, terminalRunInputs } =
     useAppStore.getState();
-  const holder =
-    liveSessions[sessionRuntimeKey(s.agent, s.sessionId)] ??
-    terminalRunInputs.find((r) => r.agentId === s.agent && r.sessionId === s.sessionId)?.tabId;
+  const { holder, stale } = resolveActiveSessionHolder(
+    liveSessions,
+    terminalRunInputs,
+    sessionRuntimeKey(s.agent, s.sessionId),
+    s.agent,
+    s.sessionId,
+  );
+  if (stale) setLiveSession(s.agent, s.sessionId, null);
   if (holder && !opts?.split) {
     setPage("terminal");
     focusTab(holder);

@@ -3974,6 +3974,37 @@ export const TerminalView = memo(function TerminalView({
     void checkWorkingDirectory(cwd);
   }, [restored, visible, cwd]);
 
+  // 组件级卸载清理（独立于 xterm 懒挂载）：纯协议原生聊天全程不创建 xterm（everVisible=false），
+  // 关掉标签卸载时仍必须释放 liveSessions 登记、杀掉后台 PTY、回收会话认领与事件监听，
+  // 否则侧栏再点该对话会命中已关闭 tabId 永久点不开，且后台 CLI 进程泄漏。
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopLinkTimer();
+      stopSessionWatcher();
+      stopPendingReplyPolling();
+      if (settleRetryTimerRef.current != null) {
+        clearTimeout(settleRetryTimerRef.current);
+        settleRetryTimerRef.current = null;
+      }
+      const sid = linkCtxRef.current?.sessionId;
+      const linkedAgent = linkCtxRef.current?.agentId;
+      if (sid && linkedAgent) setLiveSession(linkedAgent, sid, null);
+      invoke("release_session_claim", { claimId: tabId }).catch(() => {});
+      // 注意：这里不存回放。关标签 = 标签即将消失，replay 文件由 requestCloseTab
+      // 先 drop；「上次离开时的画面」在 pty-exit / 页面隐藏 / 关窗守卫三处存
+      // （2026-10-10 修：原先只在卸载时存，应用退出不触发卸载 → 占位标签永远空）。
+      const id = ptyIdRef.current;
+      ptyIdRef.current = null;
+      ptyKindRef.current = null;
+      if (id) invoke("pty_kill", { ptyId: id }).catch(() => {});
+      unlistenRef.current.forEach((u) => u());
+      unlistenRef.current = [];
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (!everVisible) return;
     const term = new Terminal({
@@ -4066,7 +4097,6 @@ export const TerminalView = memo(function TerminalView({
       if (!term.getSelection().trim()) setTermPick(null);
     });
     containerRef.current?.addEventListener("mouseup", onPickPointerUp);
-    mountedRef.current = true;
     fitRef.current = fit;
     searchRef.current = search;
 
@@ -4591,9 +4621,8 @@ export const TerminalView = memo(function TerminalView({
     termTextarea?.addEventListener("focus", onTermFocusChange);
     termTextarea?.addEventListener("blur", onTermFocusChange);
 
-    // 只在组件卸载（标签被关闭 / 应用退出）时清理 PTY；隐藏不触发
+    // 只清理 xterm 与 DOM 监听；PTY / liveSessions / watcher 等进程级清理由上方组件级 effect 统一负责
     return () => {
-      mountedRef.current = false;
       window.removeEventListener("resize", onWinResize);
       resizeObs.disconnect();
       if (resizeCoalesceTimer) clearTimeout(resizeCoalesceTimer);
@@ -4604,26 +4633,6 @@ export const TerminalView = memo(function TerminalView({
       subs.forEach((s) => s.dispose());
       onPickCleared.dispose();
       container.removeEventListener("mouseup", onPickPointerUp);
-      stopLinkTimer();
-      stopSessionWatcher();
-      stopPendingReplyPolling();
-      if (settleRetryTimerRef.current != null) {
-        clearTimeout(settleRetryTimerRef.current);
-        settleRetryTimerRef.current = null;
-      }
-      // 释放 liveSessions 登记（「进行中」标记随标签消失）
-      const sid = linkCtxRef.current?.sessionId;
-      const linkedAgent = linkCtxRef.current?.agentId;
-      if (sid && linkedAgent) setLiveSession(linkedAgent, sid, null);
-      invoke("release_session_claim", { claimId: tabId }).catch(() => {});
-      // 注意：这里不存回放。关标签 = 标签即将消失，replay 文件由 requestCloseTab
-      // 先 drop；「上次离开时的画面」在 pty-exit / 页面隐藏 / 关窗守卫三处存
-      // （2026-10-10 修：原先只在卸载时存，应用退出不触发卸载 → 占位标签永远空）。
-      const id = ptyIdRef.current;
-      ptyIdRef.current = null;
-      ptyKindRef.current = null;
-      if (id) invoke("pty_kill", { ptyId: id }).catch(() => {});
-      unlistenRef.current.forEach((u) => u());
       teardownWheelCoalescing();
       teardownRowReuse();
       teardownWebglRecovery();

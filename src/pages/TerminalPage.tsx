@@ -3817,7 +3817,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       delete n[id];
       return n;
     });
-    // run 脚本互斥登记随标签关闭释放
+    // run 脚本互斥登记与 liveSessions 兜底随标签关闭释放
+    useAppStore.getState().clearLiveSessionsForTab(id);
     for (const [wsId, tabId] of Object.entries(runningScriptsRef.current)) {
       if (tabId === id) setRunningScript(wsId, null);
     }

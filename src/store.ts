@@ -806,6 +806,8 @@ interface AppState {
     sessionId: string,
     tabId: string | null,
   ) => void;
+  /** 标签关闭时兜底清理归属该 tabId 的全部 liveSessions 登记，防止残留死 tabId 导致侧栏无法重开 */
+  clearLiveSessionsForTab: (tabId: string) => void;
   /** 对话页 → 终端页的焦点跳转请求（终端页消费并清空） */
   focusTabId: string | null;
   focusTab: (tabId: string | null) => void;
@@ -1276,6 +1278,21 @@ export const useAppStore = create<AppState>((set, get) => {
         return { liveSessions: next };
       }
       stopped.set(key, Date.now());
+      return { liveSessions: next, sessions: quietStoppedSessions(s.sessions, stopped) };
+    }),
+  clearLiveSessionsForTab: (tabId) =>
+    set((s) => {
+      let changed = false;
+      const next = { ...s.liveSessions };
+      const now = Date.now();
+      for (const [key, holder] of Object.entries(next)) {
+        if (holder === tabId) {
+          delete next[key];
+          stopped.set(key, now);
+          changed = true;
+        }
+      }
+      if (!changed) return s;
       return { liveSessions: next, sessions: quietStoppedSessions(s.sessions, stopped) };
     }),
   focusTabId: null,
