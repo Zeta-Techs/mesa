@@ -532,6 +532,7 @@
   ②项目助手可起草「:::补料」卡，人点「退回去补」才发，走步骤卡同一条路；③退回入口在步骤开过工后就有（含进行中、待评审）；
   ④补料单可勾下游链，目标步保存后下一步自动开跟进（不弹规模确认，规模 0 记 ack 往下走），每步仍评审保存；链断留「待跟进」；只在 Mesa 看见那次保存时自动走；
   ⑤项目页「资料全貌」：每份资料的机械计数、跟上游对齐没有、在途的回头与链。不做：合并前三步为一个工作区、步骤间靠留言传话、AI 自己决定回头、自动保存。
+  （2026-11-27 项目群拍板，`docs/design-expert-roster.md`：落地后负责人可用 `mesa_helper rework` 自己提补料单，授权清单内自动发出；「步骤间靠留言传话、AI 自己决定回头」在清单内例外，自动保存仍不做。落地前照旧。）
   - **① 已落地**：`src/step-latest.ts bringLatest`（落后才并：`workspace_health.behind` + `workspace_incoming` 滤过程文件；AI 在忙报错、有没提交的先问、`workspace_sync_base`）；
     接入继续 / 新开一轮 / 接力（TaskCardsSection `openStepContinuation`）、补料 / 跟进、评审「退回修改」（仅流程步骤）、项目助手派活交给第 N 步（`sendToWorkspace` 的 `latest`；
     AI 在忙只留话注明没并；手机上派 `confirm: null` 不问、报回桌面处理；调度台转达回答**不并**）。开场话尾附 `step-loop.ts latestNote`。
@@ -565,6 +566,7 @@
   ②从大纲补检来的新篇（补料单发起步有 outline.md 覆盖检查）精读跟进直接写完整笔记；第一轮「研究论文全部速读」与非大纲来源的新篇照旧速读。
   ③覆盖检查「可写正文 / 仅线索 / 最新年份」由 Mesa 按大纲各节键与 `notes/index.json` 数，AI 只判够 / 薄；薄节数写在大纲步骤卡计数行（资料全貌已撤）。
   ④积累清单可挂到大纲的节，补文献单自动带上。不做：AI 自己发单、合并检索与精读、自动保存。
+  （2026-11-27 项目群拍板：「AI 自己发单」落地后在授权清单内例外，单的类由 Mesa 按目标步的步骤类型认；落地前照旧。）
   - **① 已落地**：`ReworkDialog` 下拉把检索、精读并成一项「补文献（找新文献 / 精读已有的）」（`searchTarget` / `notesTarget` 按 lit-search / lit-notes 槽取最近的上游），
     两栏怎么发由 `step-loop.ts litOrder` 定；补料单 `reads`（`step_loop.rs ReworkDraft.reads`，有 reads 而链空则拒发）。精读跟进带 reads：链自动那一路由调用方传，
     人手动点「跟进更新」按 `pendingChainReads`（只认轮到这一步的单）取并 `rework_chain_claim` 记链已开；`followupPrompt` / `followupScale` / `followupConfirmText` 写明点名精读几条、写完整笔记。
@@ -1839,6 +1841,8 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
 - 原始数据、图源/场景源、数值结果和来源许可分别验收；工程大文件放配置产物目录、manifest 带版本/命令/哈希。UI 测试/合成示意不等于 Windows Origin、EndNote、真实 Zotero 写库或真人科研端到端已验收。
 
 ## 项目助手接活（2026-11-05，design-assistant-intake.md）
+
+> 2026-11-27 项目群拍板（`docs/design-expert-roster.md`，未落地）：抽屉升级为项目群；有流程项目里 @ 步骤负责人「交给他做」不出起草卡；你在群里说的事转成的补料单按授权清单走（清单内自动发出、清单外出卡）。落地前照下文。
 
 - **面板主动给情况、问题按状态换（2026-11-08 用户「全部做 按你推荐」）**：打开面板时的「现在的情况」卡和常用问题都由 `assistant-brief.ts` 按记录算，
   **不调 AI、不花钱**，没有要看的事不出卡；上次打开时间按项目存在本机。常用问题不得退回固定的三句进度问题（没流程的新项目问「到哪了」没有意义）。
