@@ -66,7 +66,7 @@ import type {
   SkillDto,
 } from "../types";
 import { IS_WINDOWS } from "../hotkeys";
-import { pathWithin, samePath } from "../path-utils";
+import { abbrevHome, pathWithin, samePath } from "../path-utils";
 import { dropHitsRect } from "../terminal-input";
 import {
   approvalExtraHint,
@@ -1155,11 +1155,12 @@ export default function ChatSurface({
     launchFailure && !running
       ? {
           key: `launch-failed:${launchFailure.code}:${launchFailure.lines.join("\n")}`,
+          tone: "error",
           title: `${agentLabel(agentId)} 没能启动`,
           detail: `它一启动就退出了${launchFailure.code > 0 ? `（退出码 ${launchFailure.code}）` : ""}。终端里的最后几行：`,
           hint: launchFailureHint(launchFailure.lines, launchFailure.code),
           options: [
-            ...(onDismissLaunchFailure ? [{ label: "知道了", onClick: onDismissLaunchFailure }] : []),
+            ...(onDismissLaunchFailure ? [{ label: "知道了", tone: "quiet" as const, onClick: onDismissLaunchFailure }] : []),
             ...(onLaunchAgain ? [{ label: "重新启动", primary: true, onClick: onLaunchAgain }] : []),
           ],
           screen: {
@@ -1307,12 +1308,20 @@ export default function ChatSurface({
       ? {
           key: `channel:${channelApproval.requestId ?? ""}`,
           title: approvalTitle(channelApproval, agentLabel(agentId)),
-          detail: channelApproval.kind === "execute" ? channelApproval.detail : channelApproval.path,
-          hint: "终端里也在等这一问，哪边先答算哪边",
+          detail:
+            channelApproval.kind === "execute"
+              ? channelApproval.detail
+              : channelApproval.path
+                ? abbrevHome(channelApproval.path, homeDir ?? "", IS_WINDOWS)
+                : null,
+          detailTitle: channelApproval.kind === "execute" ? null : channelApproval.path,
+          detailMono: channelApproval.kind !== "execute" && Boolean(channelApproval.path),
+          hint: isNativeRuntime ? null : "终端里也可直接操作",
           preview,
           options: channelChoices.map((c) => ({
             label: c.label,
             primary: c.primary,
+            tone: c.decision === "deny" ? "deny" : undefined,
             title: c.decision === "deny" ? "不让它做，它会接着想别的办法" : undefined,
             onClick: () => onChannelReply?.(channelApproval.requestId!, c.decision),
           })),
@@ -1397,6 +1406,7 @@ export default function ChatSurface({
               },
               {
                 label: "不信任，退出",
+                tone: "deny",
                 title: `在终端菜单里选「${trustPrompt.options[trustPrompt.noIndex]}」`,
                 onClick: () => onAnswerTrust?.(false),
               },
@@ -2311,7 +2321,7 @@ export default function ChatSurface({
               onPeek={isNativeRuntime ? undefined : onTogglePeek && !peek ? onTogglePeek : undefined}
               nativeRuntime={isNativeRuntime}
               onReportMismatch={
-                onReportMismatch
+                !isNativeRuntime && onReportMismatch
                   ? () => onReportMismatch("decision", { title: decision.title, options: decisionOptionLabels(decision) })
                   : undefined
               }

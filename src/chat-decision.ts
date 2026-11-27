@@ -33,7 +33,7 @@ export function grokLoginDecision(actions: { onLogout: () => void; onDismiss: ()
         title: "停下 Grok，运行 grok logout，再接回原来这段对话",
         onClick: actions.onLogout,
       },
-      { label: "先不管", title: "这次启动不再提示（比如你要开代理让它续上）", onClick: actions.onDismiss },
+      { label: "先不管", tone: "quiet", title: "这次启动不再提示（比如你要开代理让它续上）", onClick: actions.onDismiss },
     ],
   };
 }
@@ -68,6 +68,7 @@ export function connIssueDecision(
     : `${agent} 没有别的可用连接${issue.retrying ? "，它还在自己重试" : ""}；可以去「连接」页添加一条，${NO_ALT_TAIL[issue.kind]}`;
   return {
     key: `conn:${issue.sig}`,
+    tone: "error",
     title: issue.text,
     detail: issue.detail || issue.message || null,
     hint,
@@ -84,7 +85,7 @@ export function connIssueDecision(
       ...(alts.length === 0 && !network && actions.onOpenProfiles
         ? [{ label: "去添加连接", primary: true, onClick: actions.onOpenProfiles }]
         : []),
-      { label: "先不换", title: "这条错误记作看过，同一个错误不再提示", onClick: actions.onDismiss },
+      { label: "先不换", tone: "quiet", title: "这条错误记作看过，同一个错误不再提示", onClick: actions.onDismiss },
     ],
   };
 }

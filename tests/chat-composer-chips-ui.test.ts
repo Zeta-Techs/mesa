@@ -624,7 +624,7 @@ test("模型菜单：Agent 停了还能接着聊时，改选「接着聊用」�
   }
 });
 
-test("等你决定卡片：照 CLI 原文摆选项，高亮项是主按钮（CTA、在最右、带键帽），总有「打开终端」", async () => {
+test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主按钮（最右带键帽），总有「打开终端」；原生模式不露「对不上？」", async () => {
   const ui = await mount();
   try {
     const hits: string[] = [];
@@ -640,17 +640,48 @@ test("等你决定卡片：照 CLI 原文摆选项，高亮项是主按钮（CTA
           ],
         },
         onOpenTerminal: () => hits.push("terminal"),
+        onReportMismatch: () => hits.push("mismatch"),
       }),
     );
     assert.match(ui.el.textContent ?? "", /Switch model\?/);
     const yes = ui.button("Yes, switch to glm-other");
-    assert.match(yes.className, /bg-cta/);
+    assert.match(yes.className, /bg-mesa-amber/);
     // 主按钮在最右：底栏最后一个按钮
     const footerButtons = Array.from(ui.el.querySelectorAll("footer button"));
     assert.equal(footerButtons[footerButtons.length - 1], yes);
+    assert.ok(ui.button("对不上？"), "兼容模式保留「对不上？」");
     await ui.click("No, go back");
     await ui.click("打开终端");
     assert.deepEqual(hits, ["no", "terminal"]);
+
+    // 纯协议原生模式 + 错误语气：右上角只留「查看日志」、不露「对不上？」，卡片挂 data-tone="error"
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "approval:native",
+          tone: "error",
+          title: "Claude Code 要改文件 · a.ts",
+          detail: "~/proj/a.ts",
+          detailMono: true,
+          options: [
+            { label: "允许", primary: true, onClick: () => {} },
+            { label: "拒绝", tone: "deny", onClick: () => {} },
+          ],
+        },
+        nativeRuntime: true,
+        onOpenTerminal: () => {},
+        onReportMismatch: () => {},
+      }),
+    );
+    const section = ui.el.querySelector("section");
+    assert.equal(section?.getAttribute("data-tone"), "error");
+    assert.equal(
+      Array.from(ui.el.querySelectorAll("button")).some((b) => b.textContent?.includes("对不上")),
+      false,
+      "纯协议原生模式不展示「对不上？」",
+    );
+    assert.ok(ui.button("查看日志"));
+    assert.match(ui.button("拒绝").className, /hover:text-err-text/);
   } finally {
     await ui.close();
   }
@@ -1563,7 +1594,7 @@ test("等你决定卡片：焦点在卡片所在的聊天区里按 Ctrl/⌘+Ente
   }
 });
 
-test("等你决定卡片：选项多或很长（Claude 审批菜单）时摆成整行列表，高亮那项序号用 CTA 并标键帽", async () => {
+test("等你决定卡片：选项多或很长（Claude 审批菜单）时摆成整行列表，高亮那项序号用 Mesa 琥珀并标键帽", async () => {
   const ui = await mount();
   try {
     const hits: number[] = [];
@@ -1581,7 +1612,7 @@ test("等你决定卡片：选项多或很长（Claude 审批菜单）时摆成�
     assert.equal(ui.el.querySelector("footer"), null, "列表时没有按钮底栏");
     const rows = Array.from(ui.el.querySelectorAll<HTMLButtonElement>('[role="listitem"]'));
     assert.deepEqual(rows.map((r) => r.textContent?.replace(/Ctrl ↵$/, "")), labels.map((l, i) => `${i + 1}${l}`));
-    assert.match(rows[0].querySelector("span")!.className, /bg-cta/);
+    assert.match(rows[0].querySelector("span")!.className, /bg-mesa-amber/);
     await ui.act(async () => rows[2].click());
     assert.deepEqual(hits, [2]);
   } finally {

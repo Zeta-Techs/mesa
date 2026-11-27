@@ -2901,8 +2901,66 @@ select:focus-visible {
 [data-theme$="-light"] .ccode-effort-knob {
   box-shadow: none;
 }
+/* 聊天层交互卡（审批 / 提问表单 / 方案确认 / 终端在等你 / 故障提醒，2026-11-27 贴合 Mesa 聊天三层）：
+   沿用与输入框同源的 --color-composer / --color-composer-edge 底与边，顶部 1px 琥珀微光呼应 M▁ 与发送块；
+   主动作统一走 Mesa 琥珀（与上方「等你决定」及下方发送钮同一视觉锚点，不再在非琥珀主题下冒出异色蓝块）。 */
+.ccode-decision-card {
+  --ccode-surface-base: var(--color-canvas);
+  background-color: var(--color-composer);
+  border: 1px solid var(--color-composer-edge);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-mesa-amber) 34%, transparent);
+  animation: ccode-pop 150ms var(--ccode-motion-ease);
+}
+.ccode-decision-card[data-tone="error"] {
+  border-color: color-mix(in srgb, var(--color-err-text) 32%, var(--color-composer-edge));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-err-text) 44%, transparent);
+}
+[data-theme$="-light"] .ccode-decision-card {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-mesa-amber) 50%, transparent),
+    inset 0 -1px 0 rgb(0 0 0 / 0.03);
+}
+[data-theme$="-light"] .ccode-decision-card[data-tone="error"] {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-err-text) 46%, transparent),
+    inset 0 -1px 0 rgb(0 0 0 / 0.03);
+}
+/* 卡片内的命令 / Diff 预览退回 canvas 一档，与 composer 卡片底拉开清晰层次、圆角与外卡同心 */
+.ccode-decision-preview > div {
+  background-color: var(--color-canvas);
+  border-radius: 0.5rem;
+}
+/* 卡片内自定义输入行去掉全局焦点环，聚焦态由行底色与琥珀插入符承载 */
+.ccode-decision-card input:focus,
+.ccode-decision-card input:focus-visible {
+  outline: 0;
+}
+.ccode-decision-primary {
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-mesa-amber) 16%, transparent);
+  transition:
+    filter 140ms var(--ccode-motion-ease),
+    opacity 140ms var(--ccode-motion-ease),
+    transform 140ms var(--ccode-motion-ease);
+}
+.ccode-decision-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.ccode-decision-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+[data-theme$="-light"] .ccode-decision-primary {
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ccode-decision-card,
+  .ccode-decision-primary {
+    animation: none;
+    transition: none;
+  }
+}
 @media (forced-colors: active) {
-  .ccode-send-block {
+  .ccode-send-block,
+  .ccode-decision-primary {
     border: 1px solid ButtonText;
   }
 }
