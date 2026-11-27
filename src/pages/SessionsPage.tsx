@@ -3321,7 +3321,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
       {relayMenu && (
         <div className="fixed inset-0 z-50" onMouseDown={() => setRelayMenu(null)}>
           <div
-            className="absolute flex max-h-[min(460px,70vh)] w-72 flex-col overflow-y-auto overscroll-contain rounded-xl border border-field ccode-float-surface p-1 text-sm"
+            className="fixed flex max-h-[min(460px,70vh)] w-72 flex-col overflow-y-auto overscroll-contain rounded-xl border border-field ccode-float-surface p-1 text-sm"
             style={{ left: relayMenu.x, top: relayMenu.y }}
             onMouseDown={(e) => e.stopPropagation()}
           >
