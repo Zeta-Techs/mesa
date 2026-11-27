@@ -587,25 +587,169 @@ pub fn agy_keychain_supported() -> bool {
     cfg!(target_os = "macos")
 }
 
+/// 本机默认 Antigravity 登录凭据的只读探测结果（绝不触发 macOS 钥匙串授权弹窗、绝不刷新回写）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgyLocalCredState {
+    /// 确定未登录（无令牌文件且系统凭据库无记录）
+    Missing,
+    /// 静默读出有效且未过期的 access_token（可直接走纯 HTTP 查额度，无需拉起 `agy` 子进程）
+    ValidAccessToken(String),
+    /// 静默读出凭据存在，但 access_token 缺失或已过期：严禁后台跑 `agy --print /usage` 或 `agy models`
+    /// （agy 静默刷新失败 / 超时 10s 后会强行调 rundll32 / 浏览器弹交互式 OAuth 登录页）
+    Expired,
+    /// 系统凭据库存在条目但未静默读取内容（如 macOS 钥匙串不带 `-w` 防弹窗）
+    #[cfg_attr(windows, allow(dead_code))]
+    OpaquePresent,
+    /// 当前平台无法判定（如 Linux 无令牌文件）
+    Unknown,
+}
+
+/// 根据解码后的 agy 凭证 JSON 判定当前 access_token 是否未过期（预留 60 秒余量）
+fn classify_agy_credential(cred: &Value, now_secs: i64) -> AgyLocalCredState {
+    const MARGIN_SECS: i64 = 60;
+    let Some(tok) = access_token_of(cred) else {
+        return AgyLocalCredState::Expired;
+    };
+    if let Some(exp) = expiry_epoch_secs_of(cred) {
+        if exp <= now_secs + MARGIN_SECS {
+            return AgyLocalCredState::Expired;
+        }
+    }
+    AgyLocalCredState::ValidAccessToken(tok.to_string())
+}
+
+#[cfg(windows)]
+fn decode_windows_cred_blob(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let has_utf16_bom = bytes.starts_with(&[0xFF, 0xFE]);
+    let trimmed_nul = match bytes.iter().rposition(|&b| b != 0) {
+        Some(idx) => &bytes[..=idx],
+        None => return None,
+    };
+    // UTF-16LE 含内嵌 0x00 字节（ASCII 字符高字节为 0）或带 BOM；必须先于 from_utf8 判定，
+    // 否则合法 UTF-8 也会吞进 0x00 造成满串 NUL
+    let looks_utf16le = bytes.len() % 2 == 0 && (has_utf16_bom || trimmed_nul.contains(&0));
+    if looks_utf16le {
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        if let Ok(s) = String::from_utf16(&units) {
+            let trimmed = s.trim_start_matches('\u{FEFF}').trim_matches('\0').trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    if let Ok(s) = std::str::from_utf8(trimmed_nul) {
+        let trimmed = s.trim_start_matches('\u{FEFF}').trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if !looks_utf16le && bytes.len() % 2 == 0 {
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        if let Ok(s) = String::from_utf16(&units) {
+            let trimmed = s.trim_start_matches('\u{FEFF}').trim_matches('\0').trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn read_agy_windows_credential_state(now_secs: i64) -> AgyLocalCredState {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
+    use windows_sys::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
+    let target: Vec<u16> = format!("{AGY_KEYCHAIN_SERVICE}:{AGY_KEYCHAIN_ACCOUNT}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
+    // SAFETY：target 以 0 结尾；CredReadW 读当前用户的通用凭据不弹窗，复制字节后立刻 CredFree 释放
+    let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) };
+    if ok == 0 {
+        return if unsafe { GetLastError() } == ERROR_NOT_FOUND {
+            AgyLocalCredState::Missing
+        } else {
+            AgyLocalCredState::Unknown
+        };
+    }
+    let bytes = unsafe {
+        let c = &*cred;
+        if c.CredentialBlob.is_null() || c.CredentialBlobSize == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec()
+        }
+    };
+    unsafe { CredFree(cred as *const std::ffi::c_void) };
+    let Some(raw) = decode_windows_cred_blob(&bytes) else {
+        return AgyLocalCredState::Expired;
+    };
+    match decode_go_keyring(&raw) {
+        Ok(val) => classify_agy_credential(&val, now_secs),
+        Err(_) => AgyLocalCredState::Expired,
+    }
+}
+
+/// 静默检查本机默认 Antigravity 凭据状态（Windows 读通用凭据、全平台读令牌文件、macOS 仅查钥匙串存在性）。
+pub fn agy_local_credential_state() -> AgyLocalCredState {
+    if cfg!(test) {
+        return AgyLocalCredState::Unknown;
+    }
+    let now_secs = chrono::Utc::now().timestamp();
+    if let Some(path) = crate::dirs::home_dir().map(|h| h.join(".gemini/antigravity-cli/antigravity-oauth-token")) {
+        if path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return match std::fs::read_to_string(&path).ok().and_then(|raw| decode_go_keyring(&raw).ok()) {
+                Some(val) => classify_agy_credential(&val, now_secs),
+                None => AgyLocalCredState::Expired,
+            };
+        }
+    }
+    #[cfg(windows)]
+    {
+        read_agy_windows_credential_state(now_secs)
+    }
+    #[cfg(not(windows))]
+    {
+        match agy_credential_present_os() {
+            Some(false) => AgyLocalCredState::Missing,
+            Some(true) => AgyLocalCredState::OpaquePresent,
+            None => AgyLocalCredState::Unknown,
+        }
+    }
+}
+
+/// 后台探针（`agy models` / `agy --print /usage`）是否安全可跑：确定未登录或令牌已过期时返回 false，
+/// 防止 agy 静默刷新失败后自动拉起浏览器 OAuth 登录页。
+pub fn agy_safe_for_cli_probe() -> bool {
+    !matches!(
+        agy_local_credential_state(),
+        AgyLocalCredState::Missing | AgyLocalCredState::Expired
+    )
+}
+
 /// 本机有没有存 Antigravity 登录凭据：`~/.gemini/antigravity-cli/antigravity-oauth-token`，或 go-keyring 那一项
 /// （macOS 钥匙串 service `gemini` / account `antigravity`，Windows 凭据管理器的普通凭据 `gemini:antigravity`）。
 /// 只看有没有，不读内容（macOS 不带 -w，不弹钥匙串授权）。
-/// `Some(false)` = 确定没登录：别在后台跑 `agy --print …`——未登录的打印模式会转去交互式 OAuth、自己弹浏览器登录页，
-/// Mesa 几秒后就收掉进程，回调页成了死路（2026-11-25 Windows agy 1.5.16 实测：余量环查 `--print /usage` 每两分钟弹一次）。
-/// 查不了（Linux 等）返回 None，调用方照旧
+/// `Some(false)` = 确定没登录；查不了（Linux 等）返回 None。
+#[allow(dead_code)]
 pub fn agy_credential_present() -> Option<bool> {
-    if cfg!(test) {
-        return None;
+    match agy_local_credential_state() {
+        AgyLocalCredState::Missing => Some(false),
+        AgyLocalCredState::ValidAccessToken(_)
+        | AgyLocalCredState::Expired
+        | AgyLocalCredState::OpaquePresent => Some(true),
+        AgyLocalCredState::Unknown => None,
     }
-    let token_file = crate::dirs::home_dir().is_some_and(|h| {
-        h.join(".gemini/antigravity-cli/antigravity-oauth-token")
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() > 0)
-    });
-    if token_file {
-        return Some(true);
-    }
-    agy_credential_present_os()
 }
 
 #[cfg(target_os = "macos")]
@@ -625,6 +769,7 @@ fn agy_credential_present_os() -> Option<bool> {
 }
 
 #[cfg(windows)]
+#[cfg_attr(not(test), allow(dead_code))]
 fn agy_credential_present_os() -> Option<bool> {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
     use windows_sys::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
@@ -1516,6 +1661,64 @@ mod tests {
         assert_eq!(decode_go_keyring(&encoded).unwrap(), cred);
         // 兼容无前缀的裸 JSON
         assert_eq!(decode_go_keyring(&cred.to_string()).unwrap(), cred);
+    }
+
+    #[test]
+    fn classify_agy_credential_distinguishes_valid_and_expired_tokens() {
+        let now = 1_795_760_000i64;
+        let valid = serde_json::json!({
+            "token": {
+                "access_token": "ya29.valid",
+                "expiry": chrono::DateTime::from_timestamp(now + 3600, 0).unwrap().to_rfc3339()
+            }
+        });
+        assert_eq!(
+            classify_agy_credential(&valid, now),
+            AgyLocalCredState::ValidAccessToken("ya29.valid".into())
+        );
+        let expired = serde_json::json!({
+            "token": {
+                "access_token": "ya29.old",
+                "expiry": chrono::DateTime::from_timestamp(now - 30, 0).unwrap().to_rfc3339()
+            }
+        });
+        assert_eq!(classify_agy_credential(&expired, now), AgyLocalCredState::Expired);
+        let missing_tok = serde_json::json!({ "token": { "refresh_token": "1//only" } });
+        assert_eq!(classify_agy_credential(&missing_tok, now), AgyLocalCredState::Expired);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn decode_windows_cred_blob_supports_utf8_and_utf16le() {
+        assert_eq!(
+            decode_windows_cred_blob(br#"{"token":{"access_token":"a"}}"#).as_deref(),
+            Some(r#"{"token":{"access_token":"a"}}"#)
+        );
+        let utf16: Vec<u8> = r#"{"token":{"access_token":"b"}}"#
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(
+            decode_windows_cred_blob(&utf16).as_deref(),
+            Some(r#"{"token":{"access_token":"b"}}"#)
+        );
+        assert_eq!(decode_windows_cred_blob(b""), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "读本机 Windows 凭据管理器"]
+    fn read_agy_windows_credential_state_real() {
+        let state = read_agy_windows_credential_state(chrono::Utc::now().timestamp());
+        let label = match &state {
+            AgyLocalCredState::Missing => "Missing",
+            AgyLocalCredState::ValidAccessToken(_) => "ValidAccessToken(<redacted>)",
+            AgyLocalCredState::Expired => "Expired",
+            AgyLocalCredState::OpaquePresent => "OpaquePresent",
+            AgyLocalCredState::Unknown => "Unknown",
+        };
+        eprintln!("Windows Antigravity 凭据状态：{label}");
+        assert!(!matches!(state, AgyLocalCredState::Unknown));
     }
 
     #[test]

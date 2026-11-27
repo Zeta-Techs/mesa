@@ -3548,14 +3548,18 @@ pub(crate) fn agy_official_settings_model(model: &str) -> Option<String> {
         .map(|(_, display)| (*display).to_string())
 }
 
-/// `agy models` 的输出。本机确定没有 Antigravity 登录凭据时不跑：未登录的 `agy models` 会转去交互式 OAuth、
-/// 自己弹出浏览器登录页，而 Mesa 几秒后就杀掉进程，回调成了死路（official_accounts::agy_credential_present）。
+/// `agy models` 的输出。本机确定未登录或令牌已过期时不跑：未登录或静默刷新失败的 `agy models` 会转去交互式 OAuth、
+/// 自己弹出浏览器登录页，而 Mesa 几秒后就杀掉进程，回调成了死路（official_accounts::agy_safe_for_cli_probe）。
 /// 查官方状态、启动、换模型显示名这几处都走这里
 fn agy_models_output(path: &std::path::Path, timeout: std::time::Duration) -> Option<String> {
-    if crate::official_accounts::agy_credential_present() == Some(false) {
+    if !crate::official_accounts::agy_safe_for_cli_probe()
+        || crate::settings::official_proxy_down().is_some()
+    {
         return None;
     }
-    cli_output_with_env(path, &["models"], &agy_models_probe_env(), timeout)
+    // 上限卡在 9 秒内（短于 agy 内部 10 秒 keyringAuth 静默超时），防后台探针落入浏览器 OAuth
+    let capped = timeout.min(std::time::Duration::from_secs(9));
+    cli_output_with_env(path, &["models"], &agy_models_probe_env(), capped)
 }
 
 fn agy_models_probe_env() -> Vec<(String, String)> {

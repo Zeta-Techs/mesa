@@ -39,7 +39,9 @@ const CLAUDE_KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
 const CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 const CODEX_RESET_CREDITS_URL: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
-const AGY_USAGE_TIMEOUT: Duration = Duration::from_secs(15);
+/// 须短于 agy 内部 keyringAuth 10 秒静默刷新超时：正常 `--print /usage` 约 2–4 秒，
+/// 9 秒前收掉子进程树可防止 macOS 回退路径触发 10 秒后的浏览器 OAuth 弹窗
+const AGY_USAGE_TIMEOUT: Duration = Duration::from_secs(9);
 
 const CLAUDE_ROW_ID: &str = "official:claude-code";
 const CLAUDE_ROW_PREFIX: &str = "official:claude-code:";
@@ -697,6 +699,7 @@ fn run_agy_usage_cli(bin: &std::path::Path) -> Option<(bool, String, String)> {
         match child.try_wait() {
             Ok(Some(st)) => break st,
             Ok(None) if std::time::Instant::now() >= deadline => {
+                crate::pty::kill_process_tree(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -711,7 +714,7 @@ fn run_agy_usage_cli(bin: &std::path::Path) -> Option<(bool, String, String)> {
     Some((status.success(), stdout, stderr))
 }
 
-async fn query_agy_row(force: bool, now: i64) -> Option<PlanQuotaDto> {
+async fn query_agy_row(force: bool, now: i64, has_default_binding: bool) -> Option<PlanQuotaDto> {
     if cfg!(test) {
         return None;
     }
@@ -721,12 +724,58 @@ async fn query_agy_row(force: bool, now: i64) -> Option<PlanQuotaDto> {
         }
     }
     let has_token_file = agy_token_file_present();
-    if !force && !has_token_file && now < AGY_ABSENT_UNTIL.load(Ordering::Relaxed) {
+    if !force && !has_token_file && !has_default_binding && now < AGY_ABSENT_UNTIL.load(Ordering::Relaxed) {
         return None;
     }
-    // 确定没登录就不跑 `agy --print /usage`：未登录的打印模式会自己弹浏览器 OAuth（手动刷新也一样）
-    if tauri::async_runtime::spawn_blocking(crate::official_accounts::agy_credential_present).await.ok().flatten() == Some(false) {
+    let mut dto = blank_row(AGY_ROW_ID, "agy", None, AGY_CONSOLE_URL);
+    let cred_state = tauri::async_runtime::spawn_blocking(crate::official_accounts::agy_local_credential_state)
+        .await
+        .ok()
+        .unwrap_or(crate::official_accounts::AgyLocalCredState::Unknown);
+    match cred_state {
+        crate::official_accounts::AgyLocalCredState::Missing => {
+            AGY_ABSENT_UNTIL.store(now + 120_000, Ordering::Relaxed);
+            return None;
+        }
+        crate::official_accounts::AgyLocalCredState::ValidAccessToken(token) => {
+            // Windows 凭据管理器 / 令牌文件可静默直读未过期令牌：直接走纯 HTTP 查额度，
+            // 绝不拉起 `agy --print /usage` 子进程，彻底避免后台弹浏览器 OAuth
+            fill_agy_cloudcode_quota(&token, &mut dto).await;
+            if dto.ok {
+                AGY_ABSENT_UNTIL.store(0, Ordering::Relaxed);
+                return Some(settle_fresh(dto));
+            }
+            if has_default_binding || has_token_file {
+                return Some(settle_fresh(dto));
+            }
+            AGY_ABSENT_UNTIL.store(now + 120_000, Ordering::Relaxed);
+            return None;
+        }
+        crate::official_accounts::AgyLocalCredState::Expired => {
+            // 令牌已过期：严禁后台跑 `agy --print /usage`（静默刷新失败 / 超时 10s 会强弹浏览器登录页），
+            // 也绝不替 CLI 刷新回写凭据库；已配官方绑定时如实提示重登，未配绑定时静默跳过
+            AGY_ABSENT_UNTIL.store(now + 120_000, Ordering::Relaxed);
+            if has_default_binding || has_token_file {
+                dto.error = Some("Antigravity 登录已过期，请在终端运行 agy 重新登录".into());
+                return Some(settle_fresh(dto));
+            }
+            return None;
+        }
+        crate::official_accounts::AgyLocalCredState::OpaquePresent
+        | crate::official_accounts::AgyLocalCredState::Unknown => {}
+    }
+    // macOS 钥匙串回退路径：若配置的本机出网代理没开，跑 `agy --print /usage` 必超时触发浏览器 OAuth，先拦下
+    if tauri::async_runtime::spawn_blocking(crate::settings::official_proxy_down)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+    {
         AGY_ABSENT_UNTIL.store(now + 120_000, Ordering::Relaxed);
+        if has_default_binding || has_token_file {
+            dto.error = Some("出网代理未运行，暂停查询 Antigravity 额度以免触发浏览器登录".into());
+            return Some(settle_fresh(dto));
+        }
         return None;
     }
     let bin = tauri::async_runtime::spawn_blocking(|| crate::agents::resolve_binary("agy"))
@@ -737,7 +786,6 @@ async fn query_agy_row(force: bool, now: i64) -> Option<PlanQuotaDto> {
         .await
         .ok()
         .flatten();
-    let mut dto = blank_row(AGY_ROW_ID, "agy", None, AGY_CONSOLE_URL);
     match ran {
         Some((true, stdout, stderr)) => {
             let body: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap_or(serde_json::Value::Null);
@@ -836,31 +884,7 @@ fn agy_cloudcode_plan_label(body: &serde_json::Value) -> Option<String> {
     None
 }
 
-async fn query_agy_snapshot_api(
-    row_id: &str,
-    row_name: &str,
-    binding_id: Option<String>,
-    account_hint: Option<String>,
-    snapshot_id: &str,
-    is_active: bool,
-) -> PlanQuotaDto {
-    let mut dto = blank_official_row(
-        row_id,
-        row_name,
-        "agy",
-        None,
-        AGY_CONSOLE_URL,
-        binding_id,
-        account_hint,
-        Some(is_active),
-    );
-    let token = match crate::official_accounts::agy_access_token_for_quota(snapshot_id).await {
-        Ok(t) => t,
-        Err(e) => {
-            dto.error = Some(e);
-            return dto;
-        }
-    };
+async fn fill_agy_cloudcode_quota(token: &str, dto: &mut PlanQuotaDto) {
     let ua = format!("mesa/{} (antigravity/cli/1.5.8)", env!("CARGO_PKG_VERSION"));
     let client = official_client();
     // 1) loadCodeAssist 取 project、套餐名与地区资格
@@ -873,13 +897,13 @@ async fn query_agy_snapshot_api(
     match get_json(load_req).await {
         Ok((401, _)) => {
             dto.error = Some("Antigravity 登录已失效（401），请切到该账号重新登录".into());
-            return dto;
+            return;
         }
         Ok((status, body)) if (200..300).contains(&status) => {
             let raw = body.to_string();
             if agy_location_blocked(&raw) {
                 dto.error = Some(agy_failure_message(&raw, "").into());
-                return dto;
+                return;
             }
             if let Some(reason) = body
                 .get("ineligibleTiers")
@@ -891,7 +915,7 @@ async fn query_agy_snapshot_api(
                 } else {
                     reason.to_string()
                 });
-                return dto;
+                return;
             }
             dto.plan_level = agy_cloudcode_plan_label(&body);
             project = body
@@ -934,6 +958,34 @@ async fn query_agy_snapshot_api(
         Ok((status, _)) => dto.error = Some(format!("Antigravity 额度接口返回 HTTP {status}")),
         Err(e) => dto.error = Some(e),
     }
+}
+
+async fn query_agy_snapshot_api(
+    row_id: &str,
+    row_name: &str,
+    binding_id: Option<String>,
+    account_hint: Option<String>,
+    snapshot_id: &str,
+    is_active: bool,
+) -> PlanQuotaDto {
+    let mut dto = blank_official_row(
+        row_id,
+        row_name,
+        "agy",
+        None,
+        AGY_CONSOLE_URL,
+        binding_id,
+        account_hint,
+        Some(is_active),
+    );
+    let token = match crate::official_accounts::agy_access_token_for_quota(snapshot_id).await {
+        Ok(t) => t,
+        Err(e) => {
+            dto.error = Some(e);
+            return dto;
+        }
+    };
+    fill_agy_cloudcode_quota(&token, &mut dto).await;
     dto
 }
 
@@ -2265,7 +2317,7 @@ pub(crate) async fn official_rows_streaming(
     let agy_sink = sink.clone();
     let agy_task = tauri::async_runtime::spawn(async move {
         if agy_managed.is_empty() {
-            let mut row = query_agy_row(force, now).await?;
+            let mut row = query_agy_row(force, now, agy_default.is_some()).await?;
             if let Some(b) = agy_default {
                 if !b.name.trim().is_empty() {
                     row.gateway_name = b.name.clone();
