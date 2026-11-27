@@ -859,8 +859,10 @@ fn spawn_tracked(
         let mut reader = reader;
         // bracketed paste 检测的跨块尾部（序列可能恰好被 8KB 读取边界切开）
         let mut scan_tail: Vec<u8> = Vec::new();
-        // 终端能力查询在这里当场答，不等前端（标签在后台时输出进 backlog，前端答就晚了，见 term_query.rs）
-        let mut queries = crate::term_query::QueryScanner::new(program_status);
+        // 终端能力查询在这里当场答，不等前端（标签在后台时输出进 backlog，前端答就晚了，见 term_query.rs）；
+        // 纯协议原生模式（native_runtime = true）在聊天层不创建 xterm，Windows ConPTY 带 INHERIT_CURSOR
+        // 会发 ESC[6n 等宿主回 ESC[1;1R，此处一并就地应答防子进程与 OpenConsole 卡死
+        let mut queries = crate::term_query::QueryScanner::with_headless_dsr(program_status, native_runtime);
         let mut reports = program_status.then(crate::program_status::ReportScanner::default);
         loop {
             // 前端没跟上就先停读（流控，见 FlowGate）
@@ -3475,6 +3477,55 @@ mod tests {
         }
         assert!(ring.len() > NATIVE_LOG_CAP - 16 && ring.len() <= NATIVE_LOG_CAP);
         assert!(std::str::from_utf8(&ring).is_ok(), "环形日志截断后必须保持合法 UTF-8");
+    }
+
+    /// Windows ConPTY（OpenConsole --inheritcursor）启动时会发 ESC[6n 等宿主回 ESC[1;1R；
+    /// 纯协议原生模式延迟建 xterm 时，后端读线程的 headless DSR 应答必须独立打通并让子进程正常退出
+    #[cfg(windows)]
+    #[test]
+    fn headless_native_conpty_unblocks_inherit_cursor_without_xterm() {
+        let pair = native_pty_system()
+            .openpty(PtySize { rows: 36, cols: 120, pixel_width: 0, pixel_height: 0 })
+            .expect("openpty");
+        let cmd = crate::process::pty_command(
+            std::path::Path::new("cmd.exe"),
+            &["/d".into(), "/c".into(), "echo HEADLESS_CONPTY_OK".into()],
+        );
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn cmd");
+        let mut reader = pair.master.try_clone_reader().expect("reader");
+        let input = crate::pty_input::PtyInput::new(pair.master.take_writer().expect("writer"));
+        let got = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let got_bg = got.clone();
+        let reader_thread = std::thread::spawn(move || {
+            let mut scanner = crate::term_query::QueryScanner::with_headless_dsr(false, true);
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                for reply in scanner.feed(&buf[..n]) {
+                    let _ = input.enqueue(&reply, None);
+                }
+                got_bg.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Ok(Some(st)) = child.try_wait() {
+                break st;
+            }
+            assert!(Instant::now() < deadline, "无 xterm 时 ConPTY 应由 headless DSR 打通，不得卡死");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.exit_code(), 0);
+        drop(pair.master);
+        drop(pair.slave);
+        let _ = reader_thread.join();
+        assert!(
+            got.lock().unwrap().contains("HEADLESS_CONPTY_OK"),
+            "应读到子进程输出：{:?}",
+            got.lock().unwrap()
+        );
     }
 
     #[cfg(unix)]

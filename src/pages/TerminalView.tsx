@@ -732,8 +732,8 @@ const CONVERSATION_ACTION_ICONS: Record<string, typeof SquarePen | undefined> = 
 
 /** 在跑、这么久没出一个字算「可能卡住了」（统一「卡在哪」的兜底） */
 const STALLED_MS = 10 * 60_000;
-/** 原生模式接回旧对话后，等通道认出这段对话的上限（Codex 接回后经 thread/loaded/list 认出，本机实测一两秒）；过了就照旧打进终端 */
-const NATIVE_RELAUNCH_WAIT_MS = 8000;
+/** 原生模式接回或首次启动后，等通道连上的上限（须大于后端 ACCEPT_TIMEOUT = 10s，确保超时自动回落优先于前端报错） */
+const NATIVE_RELAUNCH_WAIT_MS = 12_000;
 export const RIGHT_PANEL_WIDTH_KEY = "ccode.terminalRightWidth";
 export const RIGHT_PANEL_DEFAULT_WIDTH = RIGHT_DEFAULT_PX;
 export const RIGHT_PANEL_MIN_WIDTH = RIGHT_MIN_PX;

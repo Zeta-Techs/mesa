@@ -28,8 +28,9 @@ const ACP_MIN: &[(&str, (u32, u32, u32))] = &[
     ("grok", (1, 0, 92)),
     ("cursor", (2026, 11, 0)),
 ];
-/// 桥连回来的时限（PTY 起进程 + 桥启动，本机约 0.2 秒）
-const ACCEPT_TIMEOUT: Duration = Duration::from_secs(20);
+/// 桥连回来的时限（PTY 起进程 + 桥启动，本机约 0.2 秒，stdio-bridge 内部重试上限 5 秒；
+/// 须短于前端 NATIVE_RELAUNCH_WAIT_MS = 12s，确保超时回落时首句仍保留在前端待发槽里）
+const ACCEPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// initialize / session/new|load / set_mode 等回包的时限（load 要回放整段历史，给长一点）
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 
