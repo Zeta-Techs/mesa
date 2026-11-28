@@ -564,8 +564,17 @@ pub(crate) fn cancel(ch: &Channel) -> Result<(), String> {
     let writer = writer_of(ch)?;
     let (_, msg) = next_request(ch, json!({ "subtype": "interrupt" }));
     write_line(&writer, &msg)?;
-    let stale: Vec<String> = ch.claude.lock().map(|mut s| s.pending.drain().map(|(k, _)| k).collect()).unwrap_or_default();
-    feed(ch, stale.into_iter().map(|k| ChannelEvent::ApprovalResolved { request_id: Some(k) }).collect());
+    // 挂着的 can_use_tool 也要回包（拒绝）：只在本地清掉的话，CLI 那头的审批请求一直没有下文
+    let stale: Vec<(String, Value)> = ch
+        .claude
+        .lock()
+        .map(|mut s| s.pending.drain().map(|(k, (input, _))| (k, input)).collect())
+        .unwrap_or_default();
+    for (rid, input) in &stale {
+        let deny = permission_reply(rid, "deny", input, &Value::Null, None, Some("用户在 Mesa 里停下了这一轮"));
+        let _ = write_line(&writer, &deny);
+    }
+    feed(ch, stale.into_iter().map(|(k, _)| ChannelEvent::ApprovalResolved { request_id: Some(k) }).collect());
     Ok(())
 }
 

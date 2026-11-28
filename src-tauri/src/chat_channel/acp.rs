@@ -741,12 +741,19 @@ fn find_transcript_in(agent: &str, sid: &str, roots: &crate::sessions::SessionRo
         return None;
     }
     match agent {
+        // Kimi / Grok 的官方账号可以是隔离目录（KIMI_CODE_HOME / GROK_HOME 指向它，会话落在 <它>/sessions）：一并找
         "kimi" => {
-            let sessions = roots.kimi_code.join("sessions");
-            for e in std::fs::read_dir(&sessions).ok()?.flatten() {
-                let p = e.path().join(sid).join("agents").join("main").join("wire.jsonl");
-                if p.is_file() {
-                    return Some(p.to_string_lossy().into_owned());
+            let mut dirs = vec![roots.kimi_code.join("sessions")];
+            for (_, iso) in crate::official_accounts::all_isolated_roots("kimi") {
+                dirs.push(iso.join("sessions"));
+            }
+            for sessions in dirs {
+                let Ok(entries) = std::fs::read_dir(&sessions) else { continue };
+                for e in entries.flatten() {
+                    let p = e.path().join(sid).join("agents").join("main").join("wire.jsonl");
+                    if p.is_file() {
+                        return Some(p.to_string_lossy().into_owned());
+                    }
                 }
             }
             None
@@ -806,11 +813,17 @@ fn find_transcript_in(agent: &str, sid: &str, roots: &crate::sessions::SessionRo
             None
         }
         "grok" => {
-            let sessions = roots.grok.join("sessions");
-            for e in std::fs::read_dir(&sessions).ok()?.flatten() {
-                let p = e.path().join(sid).join("updates.jsonl");
-                if p.is_file() {
-                    return Some(p.to_string_lossy().into_owned());
+            let mut dirs = vec![roots.grok.join("sessions")];
+            for (_, iso) in crate::official_accounts::all_isolated_roots("grok") {
+                dirs.push(iso.join("sessions"));
+            }
+            for sessions in dirs {
+                let Ok(entries) = std::fs::read_dir(&sessions) else { continue };
+                for e in entries.flatten() {
+                    let p = e.path().join(sid).join("updates.jsonl");
+                    if p.is_file() {
+                        return Some(p.to_string_lossy().into_owned());
+                    }
                 }
             }
             None
@@ -896,10 +909,13 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
             let options = permission_options(&params);
             let discuss = ch.acp.lock().map(|s| s.discuss).unwrap_or(false);
             if discuss && is_mutating(&params) {
-                // 只讨论档：要执行 / 改文件的一律拒，不交给人点（这类对话本来就不动手）
-                if let Some(opt) = pick_option(&options, "deny") {
-                    let _ = write_line(writer, &selected(id, &opt));
-                }
+                // 只讨论档：要执行 / 改文件的一律拒，不交给人点（这类对话本来就不动手）。这家没给拒绝项也必须回包
+                // （按 ACP 回 cancelled），不然同步等审批结果的 CLI 永远卡在这一轮
+                let reply = match pick_option(&options, "deny") {
+                    Some(opt) => selected(id, &opt),
+                    None => cancelled(id),
+                };
+                let _ = write_line(writer, &reply);
                 feed(ch, vec![ChannelEvent::Notice("只讨论模式下，已拒绝一次要执行或改文件的请求".into())]);
                 return;
             }
@@ -1038,7 +1054,24 @@ pub(crate) fn map_update(update: &Value) -> Vec<ChannelEvent> {
             Some("completed" | "failed") => vec![ChannelEvent::ToolEnd {
                 call_id: update.get("toolCallId").and_then(Value::as_str).map(String::from),
             }],
-            _ => Vec::new(),
+            // ACP 允许先报一个空参的 tool_call、再在 pending / in_progress 的更新里补参数与标题：
+            // 补到了就按同一个工具再报一次（旁路按 call_id 合并），活动条与审批卡才拿得到命令 / 路径
+            _ => {
+                let input = tool_input(update);
+                let titled = update
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| !t.trim().is_empty());
+                if input.is_null() && !titled {
+                    Vec::new()
+                } else {
+                    vec![ChannelEvent::ToolStart {
+                        call_id: update.get("toolCallId").and_then(Value::as_str).map(String::from),
+                        name: tool_name(update),
+                        input,
+                    }]
+                }
+            }
         },
         _ => Vec::new(),
     }
@@ -1080,6 +1113,11 @@ pub(crate) fn pick_option(options: &[(String, String)], decision: &str) -> Optio
 
 fn selected(id: &Value, option: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "selected", "optionId": option } } })
+}
+
+/// 审批作废（停下这一轮 / 没有可选的拒绝项）：ACP 规定客户端对挂着的 session/request_permission 回 cancelled
+fn cancelled(id: &Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } })
 }
 
 pub(crate) fn approval_event(key: &str, params: &Value) -> ChannelEvent {
@@ -1164,9 +1202,17 @@ pub(crate) fn cancel(ch: &Channel) -> Result<(), String> {
     let writer = writer_of(ch)?;
     let sid = ch.acp.lock().map_err(|_| "实时通道已关闭")?.session.clone().ok_or("还没开好这段对话")?;
     write_line(&writer, &json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": sid } }))?;
-    // 挂着的审批随之作废
-    let stale: Vec<String> = ch.acp.lock().map(|mut s| s.pending.drain().map(|(k, _)| k).collect()).unwrap_or_default();
-    feed(ch, stale.into_iter().map(|k| ChannelEvent::ApprovalResolved { request_id: Some(k) }).collect());
+    // 挂着的审批随之作废：ACP 要求客户端对每个未答的 session/request_permission 回 cancelled——
+    // 只在本地清掉的话，同步等审批结果的 CLI 不会结束这一轮，session/prompt 的回包永远不来、标签一直「进行中」
+    let stale: Vec<(String, Value)> = ch
+        .acp
+        .lock()
+        .map(|mut s| s.pending.drain().map(|(k, (id, _))| (k, id)).collect())
+        .unwrap_or_default();
+    for (_, id) in &stale {
+        let _ = write_line(&writer, &cancelled(id));
+    }
+    feed(ch, stale.into_iter().map(|(k, _)| ChannelEvent::ApprovalResolved { request_id: Some(k) }).collect());
     let _ = now_ms;
     Ok(())
 }
@@ -1242,6 +1288,20 @@ mod tests {
         // Grok 只讨论：不能因为别的参数顺手带上 --always-approve
         let out = acp_cli_args("grok", bin, &a(&["--permission-mode", "dontAsk", "--sandbox", "read-only", "--yolo"]));
         assert!(!out.iter().any(|x| x == "--always-approve"), "{out:?}");
+    }
+
+    #[test]
+    fn stale_approvals_answer_cancelled_and_late_tool_params_are_reported() {
+        assert_eq!(cancelled(&json!(7))["result"]["outcome"]["outcome"], "cancelled");
+        assert_eq!(cancelled(&json!("r-1"))["id"], "r-1");
+        // 先报空参、再在 in_progress 里补参数：按同一个工具再报一次
+        let ev = map_update(&json!({"sessionUpdate":"tool_call_update","toolCallId":"t9","status":"in_progress",
+            "kind":"execute","rawInput":{"command":"rm -rf build"}}));
+        assert!(matches!(&ev[..], [ChannelEvent::ToolStart { call_id, name, input }]
+            if call_id.as_deref() == Some("t9") && name == "Bash" && input["command"] == "rm -rf build"));
+        // 只补标题（Gemini 的命令在标题里）
+        let ev = map_update(&json!({"sessionUpdate":"tool_call_update","toolCallId":"t9","kind":"execute","title":"npm test"}));
+        assert!(matches!(&ev[..], [ChannelEvent::ToolStart { input, .. }] if input["command"] == "npm test"));
     }
 
     #[test]
@@ -1416,6 +1476,8 @@ mod tests {
         assert!(find_transcript_in("gemini", "86e4e151-197b-4686", &roots).is_some_and(|p| p.ends_with("86e4e151.json")));
         assert!(find_transcript_in("codebuddy", "cb-sid-1", &roots).is_some_and(|p| p.ends_with("cb-sid-1.jsonl")));
         assert!(find_transcript_in("grok", "grk-1", &roots).is_some_and(|p| p.ends_with("updates.jsonl")));
+        assert!(find_transcript_in("kimi", "nope", &roots).is_none());
+        assert!(find_transcript_in("grok", "nope", &roots).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

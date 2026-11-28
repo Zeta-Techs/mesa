@@ -1146,12 +1146,20 @@ fn pty_spawn_sync(
             return Err("原对话还没有记录（一句话都没说过），没有可分叉的内容".into());
         }
     }
+    // 原生模式走 ACP 的家（CodeBuddy / Grok 也在其中）：新会话的 id 由 session/new 当场给，命令行上的 --session-id
+    // 进不了协议（acp_cli_args 不传）。照旧预分配的话 Run 绑上一个永远不会落盘的 id，旁路报来真 id 时
+    // attach_session 拒绝改写，这条 Run 再也对不上它的对话——不预分配，交给旁路报的 id 与标签认领
+    let acp_native = native
+        && fork_session_id.is_none()
+        && crate::chat_channel::acp_native_supported(&agent_id)
+        && (agent_id != "agy" || profile.account_type == profiles::AccountType::Official);
     // 恢复模式：hint = 被恢复的会话；普通模式：claude/qwen 生成新 id 固定文件名；
     // 分叉：能和 --session-id 一起用的家同样当场定下新会话 id
     let session_hint = match (&resume_session_id, &fork) {
         (Some(sid), _) => Some(sid.clone()),
         (None, Some((_, _, true))) => Some(uuid::Uuid::new_v4().to_string()),
         (None, Some((_, _, false))) => None,
+        (None, None) if acp_native => None,
         (None, None) => session_id_for(&agent_id),
     };
     if let (Some(old), Some(rid), Some(new)) = (

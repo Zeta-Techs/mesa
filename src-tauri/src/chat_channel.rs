@@ -28,6 +28,7 @@ mod acp;
 /// 原生模式的 Claude Code（`claude -p` 双向 stream-json，只对 API 密钥 / 中转网关连接）
 mod claude_native;
 pub(crate) use acp::prepare as prepare_native;
+pub(crate) use acp::supported as acp_native_supported;
 pub(crate) use claude_native::prepare as prepare_claude_native;
 
 /// 本机实测过的旁路起点版本（低于它或查不到版本就不接，照旧启动）
@@ -505,13 +506,17 @@ impl Tracker {
                 if call_id.as_ref().is_some_and(|id| self.finished.contains(id)) {
                     return;
                 }
+                let empty = input.is_null();
                 let input = slim_input(input);
                 // 同一个调用再报一次（OpenCode 先 pending 后 running、参数补全）：原地更新
                 let same = call_id
                     .as_ref()
                     .and_then(|id| self.running.iter_mut().find(|(c, _)| c.as_deref() == Some(id.as_str())));
                 if let Some((_, a)) = same {
-                    a.input = input;
+                    // ACP 只补标题的那次更新不带参数：别拿空的盖掉已有的
+                    if !empty {
+                        a.input = input;
+                    }
                 } else {
                     self.running.push((
                         call_id.clone(),
@@ -672,6 +677,26 @@ impl Tracker {
             } => {
                 self.ensure_running(now);
                 self.snap.retry = None;
+                // 同一个工具再报一次（ACP 的 tool_call_update 补参数 / 标题）：缺的那半沿用先前报的，不当成新工具
+                let earlier = call_id.as_ref().and_then(|id| self.tools.get(id)).cloned();
+                let repeat = earlier.is_some();
+                let (name, input) = match earlier {
+                    Some((old_name, old_input)) => (
+                        if name == "tool" { old_name } else { name },
+                        if input.is_null() { old_input } else { input },
+                    ),
+                    None => (name, input),
+                };
+                // 审批卡先到、当时还没有参数：补到参数后把卡上的命令 / 路径也补上
+                if let (true, Some(id), Some(a)) = (repeat, &call_id, self.snap.approval.clone()) {
+                    if self.approval_call.as_deref() == Some(id.as_str()) && !input.is_null() {
+                        let mut dto = approval_from_tool(&name, &input);
+                        dto.request_id = a.request_id;
+                        dto.replyable = a.replyable;
+                        dto.detail = dto.detail.or(a.detail);
+                        self.snap.approval = Some(dto);
+                    }
+                }
                 // 等批准时来了下一个工具：上一个已经答过了。只对推断出来的审批（hooks）这样认——带请求 id 的
                 // 审批另有「已处理」事件；同一回复里并行的工具（Codex 跑命令的同时调 MCP）开始了不等于答过，
                 // 原先这里撤了卡，终端菜单还挂着，聊天层改由读屏再出一张英文原文的卡（2026-10-21 用户：先中文后英文两张）
@@ -689,7 +714,9 @@ impl Tracker {
                     self.tools.insert(id.clone(), (name.clone(), input.clone()));
                 }
                 self.last_tool = Some((call_id, name, input));
-                self.pending_break = true;
+                if !repeat {
+                    self.pending_break = true;
+                }
             }
             ChannelEvent::ApprovalAsked {
                 request_id,
@@ -4186,6 +4213,30 @@ mod tests {
         assert!(ch.dirty.load(Ordering::Acquire), "接管后要给新标签补推一帧");
         assert!(adopt_for_tab("adopt-missing", "adopt-new").is_none());
         registry().lock().unwrap().remove("adopt-pty");
+    }
+
+    /// ACP 的 tool_call_update 补参数：同一 call_id 再报一次合并进去，名字 / 参数缺哪半沿用先前的，审批卡跟着补上命令
+    #[test]
+    fn repeated_tool_start_merges_late_params_into_same_tool() {
+        let mut t = Tracker::new("t", "kimi", "acp");
+        t.apply(ChannelEvent::TurnStart, 1);
+        t.apply(ChannelEvent::ToolStart { call_id: Some("c1".into()), name: "Bash".into(), input: Value::Null }, 2);
+        t.apply(
+            ChannelEvent::ApprovalAsked {
+                request_id: Some("r1".into()),
+                call_id: Some("c1".into()),
+                name: None,
+                input: Value::Null,
+                replyable: true,
+                detail: None,
+            },
+            3,
+        );
+        t.apply(ChannelEvent::ToolStart { call_id: Some("c1".into()), name: "tool".into(), input: json!({"command":"npm test"}) }, 4);
+        assert_eq!(t.tools.get("c1"), Some(&("Bash".to_string(), json!({"command":"npm test"}))));
+        let a = t.snap.approval.clone().expect("审批卡还在");
+        assert_eq!(a.request_id.as_deref(), Some("r1"), "补参数不换掉请求号");
+        assert!(serde_json::to_string(&a).unwrap().contains("npm test"), "卡上补上了命令：{a:?}");
     }
 
     #[test]
