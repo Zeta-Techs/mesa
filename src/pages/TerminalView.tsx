@@ -172,6 +172,7 @@ import { projectChatLaunch } from "../project-agents";
 import type { DirPick } from "../components/ChatProjectPicker";
 import { skipDisconnectedOfficial } from "../resume-profile";
 import { fittedPtySize } from "../terminal-resume";
+import { deferUnlessRemounted } from "../unmount-guard";
 import {
   allowSpawn,
   launchChromeBeforeMeasure,
@@ -3981,6 +3982,17 @@ export const TerminalView = memo(function TerminalView({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      // 开发热更新（React Refresh 换了组件类型会无视依赖、把这个 effect 拆了重跑）与 StrictMode 假卸载：
+      // 拆完同一帧里又挂上了，那不是关标签——推到下一拍，届时重新挂上就什么都不收，否则每存一次代码就杀光进程
+      // （见 unmount-guard.ts；2026-11-28 核实）
+      deferUnlessRemounted(mountedRef, releaseOnUnmount);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** 标签真被关掉 / 卸载时的进程级收尾（PTY、liveSessions、会话认领、监听） */
+  function releaseOnUnmount() {
+    {
       stopLinkTimer();
       stopSessionWatcher();
       stopPendingReplyPolling();
@@ -4001,9 +4013,8 @@ export const TerminalView = memo(function TerminalView({
       if (id) invoke("pty_kill", { ptyId: id }).catch(() => {});
       unlistenRef.current.forEach((u) => u());
       unlistenRef.current = [];
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    }
+  }
 
   useEffect(() => {
     if (!everVisible) return;
