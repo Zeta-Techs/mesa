@@ -655,7 +655,7 @@ test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主
     await ui.click("打开终端");
     assert.deepEqual(hits, ["no", "terminal"]);
 
-    // 纯协议原生模式 + 错误语气：右上角只留「查看日志」、不露「对不上？」，卡片挂 data-tone="error"
+    // 纯协议原生模式 + 错误语气：右上角不放去处（2026-11-29 起不出「查看日志」）、不露「对不上？」，卡片挂 data-tone="error"
     await ui.render(
       ui.h(ui.Decision, {
         decision: {
@@ -681,7 +681,8 @@ test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主
       false,
       "纯协议原生模式不展示「对不上？」",
     );
-    assert.ok(ui.button("查看日志"));
+    const top = Array.from(ui.el.querySelectorAll("header button")).map((b) => b.textContent ?? "");
+    assert.equal(top.some((t) => /查看日志|打开终端|露出终端/.test(t)), false, "纯协议原生卡片右上角不放日志 / 终端入口");
     assert.match(ui.button("拒绝").className, /hover:text-err-text/);
   } finally {
     await ui.close();
@@ -2223,7 +2224,7 @@ test("模型菜单说明页：移除每对话原生开关，原生模式摘掉�
     assert.equal(ui.el.querySelector('[role="switch"][aria-label="原生模式"]'), null);
     await ui.close();
 
-    // 纯协议原生开启时：摘掉「测试版」标改显「原生聊天」，底栏按钮切为「查看运行日志」
+    // 纯协议原生开启时：摘掉「测试版」标改显「原生聊天」，底栏按钮是「改用终端模式打开」（2026-11-29 起不给「查看运行日志」）
     const ui3 = await mount();
     try {
       await ui3.render(
@@ -2242,7 +2243,8 @@ test("模型菜单说明页：移除每对话原生开关，原生模式摘掉�
       assert.match(ui3.el.textContent ?? "", /原生聊天/);
       assert.doesNotMatch(ui3.el.textContent ?? "", /测试版/);
       assert.match(ui3.el.textContent ?? "", /需要改用终端模式打开/);
-      assert.match(ui3.el.textContent ?? "", /查看运行日志/);
+      assert.doesNotMatch(ui3.el.textContent ?? "", /运行日志/);
+      assert.ok(Array.from(ui3.el.querySelectorAll("button")).some((b) => b.textContent?.trim() === "改用终端模式打开"));
       assert.doesNotMatch(ui3.el.textContent ?? "", /切到终端/);
       assert.equal(ui3.el.querySelector('[role="switch"]'), null);
     } finally {

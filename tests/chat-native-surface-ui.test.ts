@@ -339,7 +339,7 @@ test("Claude 原生模式：流式 Markdown + 审批卡（允许 / 本会话都�
       false,
       "纯协议原生审批卡不应再误报「终端里也在等这一问」",
     );
-    assert.ok(findButton(env.rootEl, "查看日志"), "纯协议原生审批卡右上角应显示「查看日志」");
+    assert.equal(findButton(env.rootEl, "查看日志"), null, "纯协议原生审批卡右上角不再给「查看日志」（2026-11-29）");
     const allowBtn = findButton(env.rootEl, "允许");
     const alwaysBtn = findButton(env.rootEl, "本会话都允许");
     const denyBtn = findButton(env.rootEl, "拒绝");

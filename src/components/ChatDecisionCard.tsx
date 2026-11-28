@@ -6,7 +6,6 @@ import {
   CornerDownLeft,
   PanelBottomOpen,
   PenLine,
-  ScrollText,
   Terminal,
   TriangleAlert,
 } from "lucide-react";
@@ -152,7 +151,7 @@ function secondaryButtonClass(tone: DecisionOptionTone): string {
  */
 /** 卡头「对不上？」（chat-mismatch.ts）：仅兼容终端模式展示，经 context 送下去，不必逐张卡传 */
 const ReportContext = createContext<(() => void) | null>(null);
-/** 纯协议原生运行时（没有可操作终端，只有协议日志）：收起「露出终端」与「对不上？」，把「打开终端」改为「查看日志」 */
+/** 纯协议原生运行时（没有可操作终端）：收起「露出终端」「对不上？」与「打开终端」，右上角不放去处 */
 const NativeRuntimeContext = createContext(false);
 
 /** 卡上给人看的按钮原文（「对不上」反馈附上，和终端里的菜单对照） */
@@ -176,7 +175,7 @@ export default function ChatDecisionCard({
   onPeek?: () => void;
   /** 卡上的按钮和终端里的菜单对不上：带上两边当时的内容去反馈（纯协议原生模式不展示） */
   onReportMismatch?: () => void;
-  /** 纯协议原生模式运行中：右侧仅保留「查看日志」，不出「露出终端 / 打开终端 / 对不上？」 */
+  /** 纯协议原生模式运行中：右上角不出「露出终端 / 打开终端 / 对不上？」（2026-11-29 起也不出「查看日志」） */
   nativeRuntime?: boolean;
 }) {
   return (
@@ -494,29 +493,19 @@ function CardShell({
               <span>露出终端</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={onOpenTerminal}
-            title={
-              nativeRuntime
-                ? "查看协议运行日志（纯协议原生模式没有终端交互画面）"
-                : "选项更多或按键没反应时，去终端里直接操作"
-            }
-            aria-label={nativeRuntime ? "查看日志" : "打开终端"}
-            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-l4 transition-colors hover:bg-hover hover:text-l2"
-          >
-            {nativeRuntime ? (
-              <>
-                <ScrollText size={12} strokeWidth={1.8} aria-hidden="true" />
-                <span>查看日志</span>
-              </>
-            ) : (
-              <>
-                <Terminal size={12} strokeWidth={1.8} aria-hidden="true" />
-                <span>打开终端</span>
-              </>
-            )}
-          </button>
+          {/* 纯协议原生模式没有终端画面，卡片右上角不放任何去处（2026-11-29 用户：「查看日志」没什么实际用途） */}
+          {!nativeRuntime && (
+            <button
+              type="button"
+              onClick={onOpenTerminal}
+              title="选项更多或按键没反应时，去终端里直接操作"
+              aria-label="打开终端"
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-l4 transition-colors hover:bg-hover hover:text-l2"
+            >
+              <Terminal size={12} strokeWidth={1.8} aria-hidden="true" />
+              <span>打开终端</span>
+            </button>
+          )}
         </div>
       </header>
       {risk && risk.length > 0 && (

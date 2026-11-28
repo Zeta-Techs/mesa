@@ -109,7 +109,6 @@ import {
   PanelRightClose,
   PanelTopOpen,
   RefreshCw,
-  ScrollText,
   Search,
   Sparkles,
   FileDiff,
@@ -133,7 +132,6 @@ import {
   TERMINAL_TABS_STORAGE_KEY,
 } from "../terminal-tab-persistence";
 import { launchSurface, openSurfaceDefault, topBarModeSpec, type TopBarModeSpec } from "../tab-surface";
-import NativeLogDrawer from "../components/NativeLogDrawer";
 import { invalidateResumeLookup } from "../quick-chat-launch";
 import { tabRunInput, type RunOverviewInput } from "../run-overview";
 import type {
@@ -759,11 +757,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
   }
 
-  /** 纯协议原生模式的纯文本「运行日志」抽屉当前打开在哪个标签（null = 收起） */
-  const [nativeLogTabId, setNativeLogTabId] = useState<string | null>(null);
-  useEffect(() => {
-    setNativeLogTabId((cur) => (cur && cur === focusedId ? cur : null));
-  }, [focusedId]);
   /** 研讨结论「带回商量」落到终端模式时，等目标标签 PTY 起来再以 bracketed paste 填入终端输入框 */
   const pendingTerminalPasteRef = useRef<{ tabId: string; text: string } | null>(null);
   const [pasteTick, setPasteTick] = useState(0);
@@ -799,7 +792,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         nativeRuntimeKind(ch?.kind) ||
         (tab?.nativeMode && nativeRuntime(agent) && tab && nativeAllowedFor(tab)),
     );
-    setNativeLogTabId(null);
     if (isPureProtocol) {
       void setTabNativeMode(tabId, false);
       return;
@@ -838,13 +830,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     if (mode === "terminal") useAppStore.getState().ackOnboarding("terminal");
   }
 
-  /** 快捷键与顶栏按钮复用：纯协议原生走纯文本运行日志抽屉，其余按当前模式三路分流 */
+  /** 快捷键与顶栏按钮复用：按当前模式分流（纯协议原生没有运行日志入口，走「改用终端模式打开」，切前有确认框） */
   function toggleSurface() {
     const spec = topBarModeFor(focusedId);
-    if (spec.primaryButton === "logs") {
-      setNativeLogTabId((cur) => (cur === focusedId ? null : focusedId));
-      return;
-    }
     if (spec.primaryButton === "terminal") {
       switchSurface("terminal");
       return;
@@ -922,13 +910,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         cmd: "/terminal",
         ...(() => {
           const spec = topBarModeFor(tabId);
-          if (spec.primaryButton === "logs") {
-            return {
-              label: "查看运行日志",
-              hint: "打开协议运行日志（纯文本，非终端画面）",
-              run: () => setNativeLogTabId(tabId),
-            };
-          }
           if (spec.primaryButton === "none" && spec.menuSwitch?.targetSurface === "terminal") {
             return {
               label: "改用终端模式打开",
@@ -4065,12 +4046,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               </div>
             );
           })()}
-          {/* 右上角三路分流（2026-11-27 单一工作界面预设）：
-              纯协议原生聊天→「运行日志」抽屉、双客户端原生聊天→隐藏 >_、兼容模式聊天→保留 >_、终端模式→去回聊天与侧边提问；
+          {/* 右上角分流（2026-11-27 单一工作界面预设；2026-11-29 去掉纯协议原生的「运行日志」）：
+              原生聊天（纯协议 / 双客户端）→不放 >_、兼容模式聊天→保留 >_、终端模式→去回聊天与侧边提问；
               单次跨模式切换统一收进 ⋯ 菜单（「改用终端模式打开」/「改用聊天模式打开」） */}
           {(() => {
             const barSpec = topBarModeFor(focusedId);
-            const logsOpen = nativeLogTabId === focusedId && focusedSurfaceMode === "chat";
             const aside = focusedId ? chatAsideStateByTab[focusedId] : undefined;
             const asideOpen = focusedSurfaceMode === "chat" && Boolean(aside?.open);
             const asideBusy = Boolean(aside?.busy);
@@ -4081,24 +4061,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             return (
               <>
                 <span className="ml-auto flex shrink-0 items-center gap-0.5">
-                  {barSpec.primaryButton === "logs" && (
-                    <button
-                      type="button"
-                      onClick={() => setNativeLogTabId((cur) => (cur === focusedId ? null : focusedId))}
-                      aria-pressed={logsOpen}
-                      title={
-                        logsOpen
-                          ? "收起运行日志"
-                          : `查看协议运行日志${toggleSurfaceCombo ? `（${comboLabel(toggleSurfaceCombo)}）` : ""}`
-                      }
-                      aria-label={logsOpen ? "收起运行日志" : "查看协议运行日志"}
-                      className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                        logsOpen ? "bg-seg-sel text-l1" : "text-l4 hover:bg-hover hover:text-l2"
-                      }`}
-                    >
-                      <ScrollText size={15} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
-                  )}
                   {barSpec.primaryButton === "terminal" && (
                     <button
                       type="button"
@@ -4581,13 +4543,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             setReaderSurface("terminal");
                             return;
                           }
-                          if (
-                            statuses[t.id]?.nativeRuntime ||
-                            nativeRuntimeKind(sessionByTab[t.id]?.channel?.kind)
-                          ) {
-                            setNativeLogTabId(t.id);
-                            return;
-                          }
+                          // 纯协议原生没有终端画面也不再给运行日志：改用终端模式打开（停下按会话接回，切前有确认框）
                           openTabInTerminalMode(t.id);
                         }}
                         active={chatOn}
@@ -4905,14 +4861,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             </div>
           )}
         </div>
-        <NativeLogDrawer
-          open={nativeLogTabId === focusedId && focusedSurfaceMode === "chat"}
-          ptyId={statuses[focusedId]?.ptyId ?? null}
-          title={statuses[focusedId]?.title ?? "对话"}
-          running={Boolean(statuses[focusedId]?.running)}
-          onClose={() => setNativeLogTabId(null)}
-          onOpenInTerminalMode={() => openTabInTerminalMode(focusedId)}
-        />
         {/* 专注内容：右栏铺满即表达主次，中带不加压暗遮罩（v3.44 用户否决压黑） */}
       </div>
 

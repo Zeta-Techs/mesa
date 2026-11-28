@@ -1,4 +1,4 @@
-import { Flag, Info, ScrollText, SquareTerminal, TriangleAlert } from "lucide-react";
+import { Flag, Info, SquareTerminal, TriangleAlert } from "lucide-react";
 import { channelSourceNote, type ChatChannelSnapshot } from "../chat-channel";
 import { useAppStore } from "../store";
 import { AGENTS } from "../types";
@@ -142,18 +142,14 @@ export function ChatBetaNotes({
               对不上？反馈
             </button>
           )}
-          {onOpenTerminal && (
+          {/* 纯协议原生不再给「查看运行日志」（2026-11-29 用户：没什么实际用途）：有切换出口就给「改用终端模式打开」，没有就不放 */}
+          {onOpenTerminal && !(runtimeOn && !switchTerminalAction) && (
             <button
               type="button"
-              onClick={nativeOn && !runtimeOn && switchTerminalAction ? switchTerminalAction : onOpenTerminal}
+              onClick={nativeOn && switchTerminalAction ? switchTerminalAction : onOpenTerminal}
               className={`${rowActionClass} ml-auto gap-1.5 font-medium text-l1`}
             >
-              {runtimeOn ? (
-                <>
-                  <ScrollText size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
-                  查看运行日志
-                </>
-              ) : nativeOn ? (
+              {nativeOn ? (
                 <>
                   <SquareTerminal size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
                   改用终端模式打开

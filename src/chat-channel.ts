@@ -445,7 +445,7 @@ export function channelSourceNote(snap: ChatChannelSnapshot | null | undefined):
   if (snap?.connection === "disconnected") return "实时通道已断开，当前按会话文件和终端画面更新；实时状态可能延迟，可切到终端继续。";
   if (snap?.connection === "connecting") return "正在连接实时通道，当前按会话文件和终端画面更新。";
   if (!snap) return "本次未接入实时通道，当前按会话文件和终端画面更新。";
-  if (nativeRuntimeKind(snap.kind)) return "本次是原生模式：对话、停止和确认都经 CLI 官方协议在聊天里完成；终端页只显示运行日志。";
+  if (nativeRuntimeKind(snap.kind)) return "本次是原生模式：对话、停止和确认都经 CLI 官方协议在聊天里完成；要用终端，在 ⋯ 里改用终端模式打开。";
   if (snap.kind === "hooks") return "本次通过 CLI 事件与会话文件更新；确认选项仍以终端菜单为准。";
   if (snap.kind === "program-status") return "本次通过终端程序状态与会话文件更新。";
   return "本次已接入 CLI 实时通道。";

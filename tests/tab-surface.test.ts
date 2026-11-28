@@ -38,8 +38,8 @@ test("登录、更新、run 脚本永远落终端；纯协议原生运行中点�
   );
 });
 
-test("顶栏三路分流：纯协议原生→运行日志、双客户端→隐藏 >_、兼容模式→保留终端、终端模式→去回聊天与侧边提问", () => {
-  // 纯协议原生运行中：原 >_ 位置换成「运行日志」，⋯ 改用终端模式（需重启接回）
+test("顶栏分流：原生（纯协议 / 双客户端）→不放 >_、兼容模式→保留终端、终端模式→去回聊天与侧边提问", () => {
+  // 纯协议原生运行中：右上角不放按钮（2026-11-29 去掉「运行日志」），⋯ 改用终端模式（需重启接回）
   assert.deepEqual(
     topBarModeSpec({
       surface: "chat",
@@ -50,12 +50,12 @@ test("顶栏三路分流：纯协议原生→运行日志、双客户端→隐�
       hasPty: true,
     }),
     {
-      primaryButton: "logs",
+      primaryButton: "none",
       menuSwitch: { label: "改用终端模式打开", targetSurface: "terminal", switchNative: true },
       showAsideButton: true,
     },
   );
-  // 纯协议原生未启动前不亮空日志按钮
+  // 纯协议原生未启动前同样不放
   assert.equal(
     topBarModeSpec({
       surface: "chat",
