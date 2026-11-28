@@ -2286,6 +2286,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   image_gen_chat.rs          # 聊天出图模式（2026-11-24）：对话里选的出图模型 <配置根>/image-gen-chats.json（按标签 id，带会话 id 供侧栏重开找回，
                              #   上限 300、config_lock 读改写、原子替换）+ 出图调用记录 image-gen-calls.jsonl（start/done/failed，不记描述与密钥，
                              #   无标签不记，超 512 KB 滚 .1）；MESA_IMAGE_TAB 由 pty.rs 从 link_claim_id 注入 PTY 与 Codex app-server；
+                             #   别的标签接回活进程时记 redirects（启动标签 → 持有标签，pty_adopt_tab 调 redirect_tab），读选择 / 查调用都跟着转；
                              #   命令 image_gen_chat_sync / image_gen_chat_set / image_gen_chat_calls
   svg_render.rs              # 科研做图（2026-11-05，design-research-figures.md §4.3.1）：mesa_helper svg-render 把图纸 SVG 转 PNG（resvg，--dpi 按 mm/in/pt
                              #   物理尺寸换算、写 pHYs；--width-px 出冷读缩略图）与 PDF（svg2pdf，文字嵌子集字体可选中、不转曲，页面即物理尺寸）；

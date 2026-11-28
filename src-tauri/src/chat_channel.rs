@@ -3020,7 +3020,7 @@ impl Channel {
 /// 原持有的标签已关掉或换了号时，快照仍推给旧标签号、按新标签号也查不到通道，原生模式就永远「还没连上」
 /// （2026-11-28 实测：纯协议原生标签关闭时进程漏收，侧栏重开同一段对话接回了它，发一句等 12 秒后报错）。
 /// 新标签名下若还挂着别的旧通道就收掉；返回接管后的快照，没有通道时为 None
-fn adopt_for_tab(pty_id: &str, tab_id: &str) -> Option<ChannelSnapshot> {
+pub(crate) fn adopt_for_tab(pty_id: &str, tab_id: &str) -> Option<ChannelSnapshot> {
     let tab = sanitize_tab(tab_id);
     if tab.is_empty() {
         return None;
@@ -3457,12 +3457,6 @@ fn channel_for_tab(tab_id: &str) -> Option<Arc<Channel>> {
 }
 
 // ===== Tauri commands =====
-
-/// 标签接回已在跑的 PTY 后调用：把这个进程的旁路改归本标签，并回当前快照（见 adopt_for_tab）
-#[tauri::command]
-pub fn chat_channel_adopt(pty_id: String, tab_id: String) -> Option<ChannelSnapshot> {
-    adopt_for_tab(&pty_id, &tab_id)
-}
 
 /// 前端挂载 / 热更新后取一次当前快照（之后靠 chat-channel-<tabId> 事件）
 #[tauri::command]

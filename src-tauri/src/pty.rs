@@ -53,6 +53,8 @@ struct PtyEntry {
     shell_kind: Option<ShellKind>,
     /// 该进程按原生模式纯协议运行时启动（PTY 里是 stdio-bridge）：重新接回已有 PTY 时照实回传，防退回读屏
     native_runtime: bool,
+    /// 启动它的标签号（进了 MESA_IMAGE_TAB / CCODE_TAB_ID，进程活着就改不了）；别的标签接回时据此记出图转向
+    origin_tab: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -824,6 +826,7 @@ fn spawn_tracked(
             cwd_file,
             shell_kind: None,
             native_runtime,
+            origin_tab: None,
         },
     );
 
@@ -1428,6 +1431,11 @@ fn pty_spawn_sync(
     if let Some(channel) = channel {
         crate::chat_channel::start(&app, &pty_id, channel);
     }
+    if let Some(tab) = &image_tab {
+        if let Some(entry) = manager.inner().entries.lock().unwrap().get_mut(&pty_id) {
+            entry.origin_tab = Some(tab.clone());
+        }
+    }
     if let Some(id) = opened_id.as_deref() {
         if let Err(error) = crate::runs::mark_started(id) {
             discard_spawned_pty(&app, manager.inner(), &pty_id);
@@ -1711,6 +1719,34 @@ pub fn pty_id_for_run(manager: tauri::State<'_, PtyManager>, run_id: String) -> 
         pty_id,
         native_runtime,
     })
+}
+
+/// 标签接回一个已在跑的 PTY（按 Run 交回 / 页面重载重挂）：进程身上的标签号改不了，Mesa 这边把它改归本标签——
+/// 聊天旁路改由本标签持有（chat_channel::adopt_for_tab），出图选择与调用记录从启动标签转向本标签。
+/// 回旁路当前快照；这个进程没有旁路时为 None（纯协议原生没有旁路就永远连不上，前端据此收掉重起）
+/// 还开着的原标签收到 `pty-adopted-<ptyId>`（载荷 = 新持有标签）自己松手，不再在关标签时杀掉这个进程
+#[tauri::command]
+pub fn pty_adopt_tab(
+    app: AppHandle,
+    manager: tauri::State<'_, PtyManager>,
+    pty_id: String,
+    tab_id: String,
+) -> Option<crate::chat_channel::ChannelSnapshot> {
+    if !manager.inner().entries.lock().unwrap().contains_key(&pty_id) {
+        return None;
+    }
+    let _ = app.emit(&format!("pty-adopted-{pty_id}"), tab_id.clone());
+    adopt_tab_impl(manager.inner(), &pty_id, &tab_id)
+}
+
+fn adopt_tab_impl(manager: &PtyManager, pty_id: &str, tab_id: &str) -> Option<crate::chat_channel::ChannelSnapshot> {
+    let origin = manager.entries.lock().unwrap().get(pty_id)?.origin_tab.clone();
+    if let (Some(from), Some(to)) = (origin, crate::image_gen_chat::clean_tab(tab_id)) {
+        if from != to {
+            let _ = crate::image_gen_chat::redirect_tab(&from, &to);
+        }
+    }
+    crate::chat_channel::adopt_for_tab(pty_id, tab_id)
 }
 
 /// 登录 shell 的程序与参数（纯函数，便于单测）。

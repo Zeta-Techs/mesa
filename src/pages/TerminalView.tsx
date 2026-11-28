@@ -4970,10 +4970,11 @@ export const TerminalView = memo(function TerminalView({
       // 接回仍在运行的既有进程（页面刷新/热重载重挂）：CLI 早已完成启动，不重锁输入与启动稳定闸
       inputReadyRef.current = Boolean(opts?.reattach);
       startupSettledRef.current = Boolean(opts?.reattach);
-      // 进程的旁路可能还登记在启动它的那个标签名下（那个标签已关、侧栏重开同一段对话按 Run 接回了它）：
-      // 改归本标签并立刻取一次快照，否则原生模式一直等不到「已连上」（2026-11-28 实测）
+      // 进程的旁路 / 出图记录可能还登记在启动它的那个标签名下（那个标签已关、侧栏重开同一段对话按 Run 接回了它）：
+      // 改归本标签并立刻取一次快照，否则原生模式一直等不到「已连上」（2026-11-28 实测）。还开着的原标签会收到
+      // pty-adopted 自己松手（releaseAdoptedPty）
       if (opts?.reattach) {
-        void invoke<ChatChannelSnapshot | null>("chat_channel_adopt", { ptyId, tabId })
+        void invoke<ChatChannelSnapshot | null>("pty_adopt_tab", { ptyId, tabId })
           .then((s) => {
             if (s && mountedRef.current && ptyIdRef.current === ptyId) applyChannelRef.current(s);
           })
@@ -5136,6 +5137,10 @@ export const TerminalView = memo(function TerminalView({
       await listen<number>(`pty-exit-${ptyId}`, (e) => {
         void onPtyExit(ptyId, e.payload);
       }),
+      // 别的标签接回了这个进程（pty_adopt_tab）：本标签松手、不杀进程，免得关掉本标签连带掐断那边的对话
+      await listen<string>(`pty-adopted-${ptyId}`, (e) => {
+        if (e.payload !== tabId) releaseAdoptedPty(ptyId);
+      }),
       // 后台标签的带外信号（Rust route_output 在不可见时对含 OSC 9/777/BEL 的帧照发）：
       // 只喂通知/进度解析，不写画面——正文仍在 backlog 里等切回补发；补发时的重复
       // 通知由限频消化、进度幂等。没有这条，通知与进度徽章的主场景（后台标签）失效。
@@ -5225,6 +5230,42 @@ export const TerminalView = memo(function TerminalView({
       // 退出回落等被动 attach 不抢焦点（分屏下用户在另一个 pane 打字）
       if (opts?.focus !== false) term.focus();
     }
+  }
+
+  /** 接回的纯协议原生活进程还有没有旁路（顺带改归本标签，见 pty_adopt_tab）。没有（启动它的标签早关了、旁路已随之收掉）
+      就再等也连不上——收掉它，返回 false 让调用方按会话重起；查询本身失败不动它 */
+  async function nativePtyUsable(ptyId: string): Promise<boolean> {
+    let snap: ChatChannelSnapshot | null;
+    try {
+      snap = await invoke<ChatChannelSnapshot | null>("pty_adopt_tab", { ptyId, tabId });
+    } catch {
+      return true;
+    }
+    if (snap) return true;
+    await invoke("pty_kill", { ptyId }).catch(() => {});
+    return false;
+  }
+
+  /** 进程被别的标签接走了：本标签不再持有它（不杀、不起回落 shell），停在「已结束」态；
+      在这里再发一句会按会话接回（届时轮到那边松手） */
+  function releaseAdoptedPty(adoptedId: string) {
+    if (ptyIdRef.current !== adoptedId) return;
+    const sessionId = linkCtxRef.current?.sessionId ?? channelRef.current?.sessionId ?? linkCtxRef.current?.hint ?? null;
+    unlistenRef.current.forEach((u) => u());
+    unlistenRef.current = [];
+    ptyIdRef.current = null;
+    ptyKindRef.current = null;
+    launchedNativeRef.current = false;
+    if (sessionId) lastResumeRef.current = sessionId;
+    applyChannelRef.current(null);
+    setActivePtyId(null);
+    setRunning(false);
+    setShellActive(false);
+    setExited(true);
+    setAttention(null);
+    clearLiveReply();
+    onProgressRef.current?.(tabId, null);
+    setNotice("这段对话已在另一个标签里接着跑；在这里发消息会把它接回来");
   }
 
   async function onPtyExit(exitedId: string, code: number) {
@@ -6550,6 +6591,8 @@ export const TerminalView = memo(function TerminalView({
         runId: probeRun,
       });
     }
+    // 纯协议原生的活进程没有旁路（再等也连不上）：已收掉，下面按会话新起
+    if (existingPty?.nativeRuntime && !(await nativePtyUsable(existingPty.ptyId))) existingPty = null;
     if (existingPty) {
       launchedNativeRef.current = existingPty.nativeRuntime;
       if (!existingPty.nativeRuntime && !termRef.current && !(await ensureTerminal())) {
@@ -6642,7 +6685,7 @@ export const TerminalView = memo(function TerminalView({
         reuseKey && (reuseKey.startsWith("lane:") || reuseKey.startsWith("wt:"))
           ? (await invoke<ProjectDto[]>("list_projects").catch(() => [])).map((p) => p.path)
           : [];
-      const res = await invoke<{
+      const spawnPty = () => invoke<{
         ptyId: string;
         sessionHint: string | null;
         promptDropped: boolean;
@@ -6704,6 +6747,9 @@ export const TerminalView = memo(function TerminalView({
         cols: size.cols,
         rows: size.rows,
       });
+      let res = await spawnPty();
+      // 交回的是纯协议原生活进程却没有旁路：收掉它按会话重起一次（关掉 Run 后后端按同一会话另登记，不会再交回它）
+      if (res.adopted && res.nativeRuntime && !(await nativePtyUsable(res.ptyId))) res = await spawnPty();
       if (res.adopted) resizeLatchRef.current = { kind: "frozen" };
       // 这个进程按原生模式的纯协议运行时起了没有（含从已有运行中 PTY 接回时，由后端照实回传）
       launchedNativeRef.current = !!res.nativeRuntime;
