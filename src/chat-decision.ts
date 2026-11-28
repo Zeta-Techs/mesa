@@ -31,6 +31,7 @@ export function grokLoginDecision(actions: { onLogout: () => void; onDismiss: ()
         label: "退出官方登录，接着这段对话",
         primary: true,
         title: "停下 Grok，运行 grok logout，再接回原来这段对话",
+        receipt: "已退出官方登录，正在接回这段对话",
         onClick: actions.onLogout,
       },
       { label: "先不管", tone: "quiet", title: "这次启动不再提示（比如你要开代理让它续上）", onClick: actions.onDismiss },
@@ -80,6 +81,8 @@ export function connIssueDecision(
         label: `换到 ${a.label}，接着这段对话`,
         primary: i === 0 && !(network && actions.onOpenNetwork),
         title: `停下 ${agent}，换成「${a.label}」后接回原来这段对话`,
+        // 换连接会停下再接回：点了就锁，免得连点两个连接
+        receipt: `已换到 ${a.label}，正在接回这段对话`,
         onClick: () => actions.onSwitch(a.profileId),
       })),
       ...(alts.length === 0 && !network && actions.onOpenProfiles

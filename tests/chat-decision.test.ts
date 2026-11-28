@@ -47,6 +47,10 @@ test("连接出问题：同家其他连接逐个成按钮，第一条为推荐�
   d.options[3].onClick();
   assert.deepEqual(picked, ["zeta", "dismiss"]);
   assert.match(d.hint ?? "", /聊过的内容不会丢/);
+  // 换连接会停下再接回：带回执 = 点了就锁，免得连点两个连接；「先不换」只是收起，不锁
+  assert.equal(d.options[0].receipt, "已换到 Zeta · glm-5.3，正在接回这段对话");
+  assert.equal(d.options[3].receipt, undefined);
+  assert.equal(grokLoginDecision({ onLogout: () => {}, onDismiss: () => {} }).options[0].receipt, "已退出官方登录，正在接回这段对话");
 });
 
 test("连接出问题：没有可换的连接时给「去添加连接」，提示按错误种类给另一条路", () => {

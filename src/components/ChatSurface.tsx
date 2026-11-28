@@ -1172,7 +1172,9 @@ export default function ChatSurface({
           hint: launchFailureHint(launchFailure.lines, launchFailure.code),
           options: [
             ...(onDismissLaunchFailure ? [{ label: "知道了", tone: "quiet" as const, onClick: onDismissLaunchFailure }] : []),
-            ...(onLaunchAgain ? [{ label: "重新启动", primary: true, onClick: onLaunchAgain }] : []),
+            ...(onLaunchAgain
+              ? [{ label: "重新启动", primary: true, receipt: "已重新启动，等它起来", onClick: onLaunchAgain }]
+              : []),
           ],
           screen: {
             lines: launchFailure.lines,
@@ -1198,7 +1200,15 @@ export default function ChatSurface({
           options: [
             ...(onDismissLaunchBlock ? [{ label: "先不用", onClick: onDismissLaunchBlock }] : []),
             ...(onFixGeminiAuth
-              ? [{ label: "设成 API Key 并启动", primary: true, title: "改 ~/.gemini/settings.json 的认证方式（先备份），然后启动 Gemini", onClick: onFixGeminiAuth }]
+              ? [
+                  {
+                    label: "设成 API Key 并启动",
+                    primary: true,
+                    title: "改 ~/.gemini/settings.json 的认证方式（先备份），然后启动 Gemini",
+                    receipt: "已改认证方式（先备份了），正在启动",
+                    onClick: onFixGeminiAuth,
+                  },
+                ]
               : []),
           ],
         }
@@ -1273,6 +1283,7 @@ export default function ChatSurface({
                     label: "按方案开工（帮我批准）",
                     description: "日常操作自动放行，有风险才问你",
                     primary: true,
+                    receipt: "已开工，日常操作自动放行",
                     onClick: () => {
                       void Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
                         if (ok === false) return;
@@ -1285,6 +1296,7 @@ export default function ChatSurface({
                     label: "按方案开工（每次问我）",
                     description: "改文件、跑命令前都先问你",
                     primary: false,
+                    receipt: "已开工，改文件、跑命令前会先问你",
                     onClick: () => {
                       void Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
                         if (ok === false) return;
@@ -1297,6 +1309,7 @@ export default function ChatSurface({
             onRevise: (feedback: string) => {
               void onChannelReply?.(nativePlanId, "deny", undefined, feedback);
             },
+            reviseReceipt: "已把意见交回去，它在改方案",
           },
         }
       : nativeAskId && nativeAskState && !trustPrompt
@@ -1392,6 +1405,7 @@ export default function ChatSurface({
           detail: confirmDetail ?? channelApproval?.detail ?? "终端里有待处理的批准、登录或菜单选择",
           hint: extraHint,
           preview,
+          risk: channelRisk.notes,
           options: [
             ...confirmChoices(confirmDetail).map((choice) => ({
               label: choice.label,
@@ -1408,11 +1422,15 @@ export default function ChatSurface({
       : trustPrompt
         ? {
             key: `trust:${trustPrompt.path ?? ""}`,
-            title: `启动前要你确认：是否信任这个目录${trustPrompt.path ? `（${trustPrompt.path}）` : ""}`,
-            detail: "信任后它可以读、改、运行这个目录里的文件；不信任会直接退出。",
-            hint:
+            // 标题是一句问话，路径另起一行等宽缩写（悬停看全路径）：原先整条路径塞在标题括号里，长了把问句挤断
+            title: "信任这个目录吗？",
+            detail: trustPrompt.path ? abbrevHome(trustPrompt.path, homeDir ?? "", IS_WINDOWS) : null,
+            detailMono: Boolean(trustPrompt.path),
+            detailTitle: trustPrompt.path ?? null,
+            hint: `${agentLabel(agentId)} 启动前要你确认：信任后它可以读、改、运行这个目录里的文件；不信任会直接退出`,
+            risk:
               homeDir && trustPrompt.path && samePath(trustPrompt.path, homeDir, IS_WINDOWS)
-                ? "这是主目录，范围很大——只是随便问问，可以改到「随手聊」目录再开始。"
+                ? ["这是你的主目录，范围很大：只是随便问问的话，可以改到「随手聊」目录再开始"]
                 : null,
             options: [
               {
@@ -1464,6 +1482,8 @@ export default function ChatSurface({
               detail: menuPrompt.detail,
               // 审批菜单：旁路给了要做的事（命令 / 差异）就画在卡上，选项仍照终端原文
               preview: channel?.turn?.status === "awaiting_approval" ? preview : null,
+              // 风险照样写（approval-risk.ts）；选项是终端原文，不像通道卡那样去掉「以后都允许」
+              risk: channel?.turn?.status === "awaiting_approval" ? channelRisk.notes : null,
               hint: cliNewer
                 ? "这版 CLI Mesa 还没核对过：选项照终端原文，按不对就点「露出终端」在终端里选"
                 : "选项照终端原文；高亮的是终端当前默认的那一项",

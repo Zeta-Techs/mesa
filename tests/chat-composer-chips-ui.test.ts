@@ -2395,3 +2395,83 @@ test("提问卡：多题写明还剩几题没答、选项标序号且数字键�
     await ui.close();
   }
 });
+
+test("其余卡片（2026-11-29）：长说明先收起可展开；启动失败的重新启动点了就锁；跳转类按钮不锁；方案卡开工留回执", async () => {
+  const ui = await mount();
+  try {
+    const hits: string[] = [];
+    const long = Array.from({ length: 8 }, (_, i) => `第 ${i + 1} 行：{"error":{"type":"rate_limit_error","message":"too many requests"}}`).join("\n");
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "conn",
+          tone: "error",
+          title: "「GLM」连接的额度用完了",
+          detail: long,
+          options: [
+            { label: "去添加连接", primary: true, onClick: () => hits.push("profiles") },
+            { label: "先不换", tone: "quiet", onClick: () => hits.push("dismiss") },
+          ],
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    const clamp = ui.el.querySelector(".line-clamp-4");
+    assert.ok(clamp, "长说明先收成 4 行");
+    await ui.click("展开全部");
+    assert.equal(ui.el.querySelector(".line-clamp-4"), null, "展开后不再截");
+    assert.ok(ui.button("收起"));
+    // 跳转类（没有回执）：点了不锁，回来还能点
+    await ui.click("去添加连接");
+    await ui.click("去添加连接");
+    assert.deepEqual(hits, ["profiles", "profiles"]);
+
+    // 启动失败卡（终端原文 + 重新启动）：重新启动点了就锁，换成回执
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "launch-failed",
+          tone: "error",
+          title: "Claude Code 没能启动",
+          options: [{ label: "重新启动", primary: true, receipt: "已重新启动，等它起来", onClick: () => hits.push("relaunch") }],
+          screen: { lines: ["Error: something"], live: false, numbered: 0, links: [], typeIn: false, keys: false, esc: false, onKey: () => {}, onOpenLink: () => {} },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    await ui.click("重新启动");
+    assert.match(ui.el.querySelector("footer")!.textContent ?? "", /已重新启动，等它起来/);
+    assert.equal(Array.from(ui.el.querySelectorAll("footer button")).length, 0, "不能连点重新启动");
+    assert.deepEqual(hits.slice(-1), ["relaunch"]);
+
+    // 方案卡：开工项带回执 = 点了就锁，其余开工项停用、改方案那一行收起
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "native-plan",
+          title: "方案写好了，要按它开工吗？",
+          options: [],
+          plan: {
+            text: "1. 写测试",
+            path: null,
+            go: [
+              { label: "按方案开工（帮我批准）", primary: true, receipt: "已开工，日常操作自动放行", onClick: () => hits.push("go-auto") },
+              { label: "按方案开工（每次问我）", receipt: "已开工，改文件、跑命令前会先问你", onClick: () => hits.push("go-ask") },
+            ],
+            others: [],
+            onRevise: () => hits.push("revise"),
+            reviseReceipt: "已把意见交回去，它在改方案",
+          },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    await ui.act(async () => (ui.el.querySelectorAll('[role="listitem"]')[0] as HTMLButtonElement).click());
+    assert.match(ui.el.querySelector("footer")!.textContent ?? "", /已开工，日常操作自动放行/);
+    assert.equal((ui.el.querySelectorAll('[role="listitem"]')[1] as HTMLButtonElement).disabled, true);
+    assert.equal(ui.el.querySelector('input[aria-label="接着改方案：写下要改哪里"]'), null, "开工后不再给改方案");
+    assert.deepEqual(hits.slice(-1), ["go-auto"]);
+  } finally {
+    await ui.close();
+  }
+});

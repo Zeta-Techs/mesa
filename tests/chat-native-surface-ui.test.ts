@@ -549,12 +549,37 @@ test("Claude 原生模式：ExitPlanMode 方案卡支持「帮我批准热切」
     assert.deepEqual(planLeft, ["auto"]);
     assert.deepEqual(inlineSwitched, ["auto"]);
 
-    // 2. 点「按方案开工（每次问我）」：只放行并通知 ask（Claude 批准后本身就回 default，不额外发切 auto）
+    // 点过就锁住、留一行回执（2026-11-29）：同一张方案卡不能再点另一种开工
+    assert.ok(env.rootEl.textContent?.includes("已开工，日常操作自动放行"), "开工后留回执");
+    assert.equal(findButton(env.rootEl, "按方案开工（每次问我）")?.disabled, true, "点过之后其余开工项停用");
+
+    // 2. 下一份方案（新的请求 id）点「按方案开工（每次问我）」：只放行并通知 ask（Claude 批准后本身就回 default，不额外发切 auto）
     await act(async () => {
-      goAskBtn.click();
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            attention: "confirm",
+            channel: { ...planChannel, approval: { ...planChannel.approval!, requestId: "req-plan-2" } },
+            onSend: async (t: string) => {
+              sent.push(t);
+              return null;
+            },
+            onChannelReply: async (rid: string, dec: string, _a?: unknown, msg?: string) => {
+              replies.push({ rid, dec, msg });
+              return true;
+            },
+            onInlinePermission: (tier: string) => inlineSwitched.push(tier),
+            onPlanLeft: (tier: string | null) => planLeft.push(tier),
+          }),
+        ),
+      );
+    });
+    await act(async () => {
+      findButton(env.rootEl, "按方案开工（每次问我）")!.click();
       await Promise.resolve();
     });
-    assert.deepEqual(replies[1], { rid: "req-plan-1", dec: "allow", msg: undefined });
+    assert.deepEqual(replies[1], { rid: "req-plan-2", dec: "allow", msg: undefined });
     assert.deepEqual(planLeft, ["auto", "ask"]);
     assert.deepEqual(inlineSwitched, ["auto"]);
 
@@ -567,7 +592,7 @@ test("Claude 原生模式：ExitPlanMode 方案卡支持「帮我批准热切」
       pressEnter(env.w, ta);
     });
     assert.equal(sent.length, 0, "原生方案卡激活时底部输入框不应误走 onSend");
-    assert.deepEqual(replies[2], { rid: "req-plan-1", dec: "deny", msg: "把第二步拆成两个测试" });
+    assert.deepEqual(replies[2], { rid: "req-plan-2", dec: "deny", msg: "把第二步拆成两个测试" });
     assert.deepEqual(env.errors, []);
   } finally {
     await env.cleanup();
@@ -1135,6 +1160,49 @@ test("全八家原生通道综合验收：长思考不截断、中文路径审�
     assert.equal(collapseBtn.getAttribute("aria-expanded"), "true");
     await act(async () => collapseBtn.click());
     assert.ok(env.rootEl.querySelector(".ccode-thinking-window-fade"), "点击收起后应回到限高渐隐视窗");
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("信任目录卡（2026-11-29）：标题是一句问话，路径另起一行缩写；主目录写成风险行", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  try {
+    const answers: boolean[] = [];
+    const trust = (path: string) => ({
+      path,
+      options: ["Yes, proceed", "No, exit"],
+      selected: 0,
+      yesIndex: 0,
+      noIndex: 1,
+    });
+    const render = (path: string) =>
+      act(async () => {
+        env.root.render(
+          createElement(
+            ChatSurface,
+            baseProps({
+              attention: "confirm",
+              channel: null,
+              trustPrompt: trust(path),
+              onAnswerTrust: (yes: boolean) => answers.push(yes),
+            }),
+          ),
+        );
+      });
+    await render("/Users/u/projects/thesis");
+    const text = env.rootEl.textContent ?? "";
+    assert.ok(text.includes("信任这个目录吗？"), "标题是问话");
+    assert.ok(text.includes("~/projects/thesis"), "路径缩写成 ~/…");
+    assert.ok(!text.includes("（/Users/u/projects/thesis）"), "路径不再塞进标题括号");
+    assert.equal(env.rootEl.querySelector('[aria-label="风险提示"]'), null, "普通项目目录不出风险行");
+    await act(async () => findButton(env.rootEl, "信任此目录")!.click());
+    assert.deepEqual(answers, [true]);
+
+    await render("/Users/u");
+    assert.ok(env.rootEl.querySelector('[aria-label="风险提示"]')?.textContent?.includes("这是你的主目录"), "主目录写成风险行");
     assert.deepEqual(env.errors, []);
   } finally {
     await env.cleanup();

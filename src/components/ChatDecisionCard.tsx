@@ -104,6 +104,8 @@ export interface PlanDecision {
   others: DecisionOption[];
   /** 「接着改方案」：意见写进终端那一行再回车；这一屏没有能打字的那一行时为 null */
   onRevise: ((text: string) => void) | null;
+  /** 交了意见之后卡上留的回执（原生模式经通道交回、一次就收；读屏按键的不给，按键可能没生效） */
+  reviseReceipt?: string | null;
 }
 
 /** 主按钮的键帽：Mac ⌘↵，其余 Ctrl ↵ */
@@ -233,10 +235,40 @@ function DecisionBody({
   return <OptionsCard key={decision.key} decision={decision} onOpenTerminal={onOpenTerminal} onPeek={onPeek} />;
 }
 
-/** 点过之后等通道收掉这一问的最长时间：到点还挂着（回包丢了 / 对方没认），按钮放开可以再点 */
+/** 点过之后等这一问被收掉的最长时间：到点还挂着（回包丢了 / 对方没认 / 重启没起来），按钮放开可以再点 */
 const REPLY_LOCK_MS = 8000;
 
-/** 通用卡：标题 + 风险 + 预览 + 选项（一排按钮或整行列表）；lockOnReply 的卡点了就换成一行回执 */
+/**
+ * 点了就锁（2026-11-29，Codex / VS Code / Zed 点完都换成一行回执）：一次性的动作（经通道回审批、换连接、重新启动、
+ * 退出登录、按方案开工…）点过就收起按钮、写一行回执，防连点；8 秒还没被收掉就放开。
+ * 读屏按键与跳转类按钮不锁（按键可能没生效、跳过去还会回来）：只有带 receipt 的选项或 lockOnReply 的卡才锁
+ */
+function useReplyLock(): [string | null, (receipt: string) => void] {
+  const [replied, setReplied] = useState<string | null>(null);
+  useEffect(() => {
+    if (!replied) return;
+    const t = window.setTimeout(() => setReplied(null), REPLY_LOCK_MS);
+    return () => window.clearTimeout(t);
+  }, [replied]);
+  return [replied, setReplied];
+}
+
+function ReceiptLine({ text }: { text: string }) {
+  return (
+    <span className="ml-auto inline-flex h-7 items-center gap-1.5 text-xs text-l3" role="status">
+      <Check size={13} strokeWidth={2} className="text-done" aria-hidden="true" />
+      {text}
+    </span>
+  );
+}
+
+/** 这一项点了要不要锁、回执写什么；不锁返回 null */
+function receiptOf(opt: DecisionOption, lockAll: boolean | undefined): string | null {
+  if (opt.receipt) return opt.receipt;
+  return lockAll ? `已选「${opt.label}」` : null;
+}
+
+/** 通用卡：标题 + 风险 + 预览 + 选项（一排按钮或整行列表）；一次性动作点了就换成一行回执 */
 function OptionsCard({
   decision,
   onOpenTerminal,
@@ -246,15 +278,11 @@ function OptionsCard({
   onOpenTerminal: () => void;
   onPeek?: () => void;
 }) {
-  const [replied, setReplied] = useState<string | null>(null);
-  useEffect(() => {
-    if (!replied) return;
-    const t = window.setTimeout(() => setReplied(null), REPLY_LOCK_MS);
-    return () => window.clearTimeout(t);
-  }, [replied]);
+  const [replied, setReplied] = useReplyLock();
   const pick = (opt: DecisionOption) => () => {
     if (replied) return;
-    if (decision.lockOnReply) setReplied(opt.receipt ?? `已选「${opt.label}」`);
+    const receipt = receiptOf(opt, decision.lockOnReply);
+    if (receipt) setReplied(receipt);
     opt.onClick();
   };
   const primary = decision.options.find((o) => o.primary) ?? null;
@@ -276,10 +304,7 @@ function OptionsCard({
       footerDivider={asRows}
       footer={
         replied ? (
-          <span className="ml-auto inline-flex h-7 items-center gap-1.5 text-xs text-l3" role="status">
-            <Check size={13} strokeWidth={2} className="text-done" aria-hidden="true" />
-            {replied}
-          </span>
+          <ReceiptLine text={replied} />
         ) : !asRows && decision.options.length > 0 ? (
           <>
             {decision.options
@@ -432,18 +457,7 @@ function CardShell({
               <div className="min-w-0 flex-1">{eyebrow}</div>
             </div>
             <div className="break-words text-sm font-medium leading-5 text-l1">{title}</div>
-            {detail && (
-              <div
-                title={detailTitle ?? undefined}
-                className={
-                  detailMono
-                    ? "mt-1 truncate font-mono text-micro leading-4 text-l3"
-                    : "mt-1 whitespace-pre-line break-words text-xs leading-5 text-l3"
-                }
-              >
-                {detail}
-              </div>
-            )}
+            {detail && <DetailText detail={detail} mono={detailMono} title={detailTitle} top="mt-1" />}
             {hint && <div className="mt-1 break-words text-micro leading-4 text-l4">{hint}</div>}
           </div>
         ) : (
@@ -451,18 +465,7 @@ function CardShell({
             <span className={`mt-2 h-[3px] w-2.5 shrink-0 rounded-sm ${dashColor}`} aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <div className="break-words text-sm font-medium leading-5 text-l1">{title}</div>
-              {detail && (
-                <div
-                  title={detailTitle ?? undefined}
-                  className={
-                    detailMono
-                      ? "mt-0.5 truncate font-mono text-micro leading-4 text-l3"
-                      : "mt-0.5 whitespace-pre-line break-words text-xs leading-5 text-l3"
-                  }
-                >
-                  {detail}
-                </div>
-              )}
+              {detail && <DetailText detail={detail} mono={detailMono} title={detailTitle} top="mt-0.5" />}
               {hint && <div className="mt-1 break-words text-micro leading-4 text-l4">{hint}</div>}
             </div>
           </div>
@@ -544,6 +547,46 @@ function CardShell({
   );
 }
 
+/** 说明超过这么多行 / 字就先收起（网关报错原文、长说明），给「展开」 */
+const DETAIL_CLAMP_LINES = 4;
+const DETAIL_CLAMP_CHARS = 240;
+
+/**
+ * 标题下的说明：路径类等宽单行省略（悬停看全）；长说明先收成 4 行、行尾给「展开 / 收起」
+ * （T3 Code 长文本只露头尾、VS Code 报错折叠同一用意：卡片不被一大段原文撑开，按钮还在视线里）
+ */
+function DetailText({ detail, mono, title, top }: { detail: string; mono?: boolean; title?: string | null; top: string }) {
+  const [open, setOpen] = useState(false);
+  if (mono) {
+    return (
+      <div title={title ?? undefined} className={`${top} truncate font-mono text-micro leading-4 text-l3`}>
+        {detail}
+      </div>
+    );
+  }
+  const long = detail.length > DETAIL_CLAMP_CHARS || detail.split("\n").length > DETAIL_CLAMP_LINES;
+  return (
+    <div className={top}>
+      <div
+        title={title ?? undefined}
+        className={`whitespace-pre-line break-words text-xs leading-5 text-l3 ${long && !open ? "line-clamp-4" : ""}`}
+      >
+        {detail}
+      </div>
+      {long && (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="mt-0.5 text-micro leading-4 text-l4 transition-colors hover:text-l2"
+        >
+          <span className="text-micro">{open ? "收起" : "展开全部"}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 /**
  * 「终端在等你」通用卡（2026-10-27 用户拍板，取代自动弹出底部终端；样稿 .claude/mockups/terminal-waits.html）：
  * 终端里那一块原样贴出来、跟着屏实时变，下面一排按键直接发给终端；要输入文字时给输入框，屏上的网址做成按钮。
@@ -562,9 +605,25 @@ function ScreenCard({
 }) {
   const [text, setText] = useState("");
   const [showInput, setShowInput] = useState(false);
+  const [replied, setReplied] = useReplyLock();
   const inputVisible = screen.typeIn || showInput;
   const primary = decision.options.find((o) => o.primary) ?? null;
   const tone = decision.tone ?? (!screen.live && !screen.keys ? "error" : "default");
+  const pick = (opt: DecisionOption) => () => {
+    if (replied) return;
+    const receipt = receiptOf(opt, decision.lockOnReply);
+    if (receipt) setReplied(receipt);
+    opt.onClick();
+  };
+  // 终端原文跟着屏变：要你处理的那几行多在最底下，摘录默认贴底（T3 Code 长文本尾框同一用意）；
+  // 人往上翻了就不再拽回去，翻回底部再接着跟
+  const preRef = useRef<HTMLPreElement>(null);
+  const followRef = useRef(true);
+  const linesKey = screen.lines.join("\n");
+  useEffect(() => {
+    const el = preRef.current;
+    if (el && followRef.current) el.scrollTop = el.scrollHeight;
+  }, [linesKey]);
   const send = () => {
     const t = text.trim();
     if (!t) return;
@@ -591,7 +650,8 @@ function ScreenCard({
       hint={decision.hint}
       onOpenTerminal={onOpenTerminal}
       onPeek={onPeek}
-      onPrimary={primary ? primary.onClick : screen.keys ? () => screen.onKey("enter") : null}
+      busy={Boolean(replied)}
+      onPrimary={replied ? null : primary ? pick(primary) : screen.keys ? () => screen.onKey("enter") : null}
       footer={
         <>
           {screen.links.map((url) => (
@@ -636,22 +696,28 @@ function ScreenCard({
               )}
             </div>
           )}
-          {decision.options
-            .filter((o) => o !== primary)
-            .map((opt, i) => (
-              <SecondaryButton
-                key={`${i}-${opt.label}`}
-                tone={resolveOptionTone(opt)}
-                title={opt.title}
-                onClick={opt.onClick}
-              >
-                {opt.label}
-              </SecondaryButton>
-            ))}
-          {primary && (
-            <PrimaryButton className="ml-auto" title={primary.title} onClick={primary.onClick}>
-              {primary.label}
-            </PrimaryButton>
+          {replied ? (
+            <ReceiptLine text={replied} />
+          ) : (
+            <>
+              {decision.options
+                .filter((o) => o !== primary)
+                .map((opt, i) => (
+                  <SecondaryButton
+                    key={`${i}-${opt.label}`}
+                    tone={resolveOptionTone(opt)}
+                    title={opt.title}
+                    onClick={pick(opt)}
+                  >
+                    {opt.label}
+                  </SecondaryButton>
+                ))}
+              {primary && (
+                <PrimaryButton className="ml-auto" title={primary.title} onClick={pick(primary)}>
+                  {primary.label}
+                </PrimaryButton>
+              )}
+            </>
           )}
         </>
       }
@@ -661,7 +727,14 @@ function ScreenCard({
           {screen.live && <span className="size-1.5 rounded-full bg-done" aria-hidden="true" />}
           {screen.live ? "终端原文 · 实时" : "终端原文"}
         </div>
-        <pre className="ccode-chat-scroll max-h-56 overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-mono text-xs leading-5 text-l2">
+        <pre
+          ref={preRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+          }}
+          className="ccode-chat-scroll max-h-56 overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-mono text-xs leading-5 text-l2"
+        >
           {screen.lines.join("\n")}
         </pre>
       </div>
@@ -869,11 +942,18 @@ function PlanCard({
   onPeek?: () => void;
 }) {
   const [draft, setDraft] = useState("");
+  const [replied, setReplied] = useReplyLock();
   const primary = plan.go.find((o) => o.primary) ?? null;
   const hasDraft = Boolean(draft.trim());
+  const pick = (opt: DecisionOption) => () => {
+    if (replied) return;
+    if (opt.receipt) setReplied(opt.receipt);
+    opt.onClick();
+  };
   function sendDraft() {
     const text = draft.trim();
-    if (!text || !plan.onRevise) return;
+    if (!text || !plan.onRevise || replied) return;
+    if (plan.reviseReceipt) setReplied(plan.reviseReceipt);
     plan.onRevise(text);
     setDraft("");
   }
@@ -886,32 +966,37 @@ function PlanCard({
       hint={hint}
       onOpenTerminal={onOpenTerminal}
       onPeek={onPeek}
-      onPrimary={primary ? primary.onClick : null}
+      busy={Boolean(replied)}
+      onPrimary={primary && !replied ? pick(primary) : null}
       footerDivider
       footer={
-        <>
-          {plan.onRevise && <span className="mr-auto text-micro text-l4">也可以在下面的输入框里说要改哪里</span>}
-          {plan.others.map((opt, i) => (
-            <SecondaryButton
-              key={`${i}-${opt.label}`}
-              tone={resolveOptionTone(opt)}
-              title={opt.title}
-              className={!plan.onRevise && i === 0 ? "mr-auto" : ""}
-              onClick={opt.onClick}
-            >
-              {opt.label}
-            </SecondaryButton>
-          ))}
-          {primary && (
-            <PrimaryButton
-              className={plan.onRevise || plan.others.length ? "" : "ml-auto"}
-              title={primary.title}
-              onClick={primary.onClick}
-            >
-              {primary.label}
-            </PrimaryButton>
-          )}
-        </>
+        replied ? (
+          <ReceiptLine text={replied} />
+        ) : (
+          <>
+            {plan.onRevise && <span className="mr-auto text-micro text-l4">也可以在下面的输入框里说要改哪里</span>}
+            {plan.others.map((opt, i) => (
+              <SecondaryButton
+                key={`${i}-${opt.label}`}
+                tone={resolveOptionTone(opt)}
+                title={opt.title}
+                className={!plan.onRevise && i === 0 ? "mr-auto" : ""}
+                onClick={pick(opt)}
+              >
+                {opt.label}
+              </SecondaryButton>
+            ))}
+            {primary && (
+              <PrimaryButton
+                className={plan.onRevise || plan.others.length ? "" : "ml-auto"}
+                title={primary.title}
+                onClick={pick(primary)}
+              >
+                {primary.label}
+              </PrimaryButton>
+            )}
+          </>
+        )
       }
     >
       {plan.text && (
@@ -935,11 +1020,12 @@ function PlanCard({
             description={opt.description}
             title={opt.title}
             trailing={opt.primary ? <KeyCap>{PRIMARY_KEY}</KeyCap> : null}
-            onClick={opt.onClick}
+            disabled={Boolean(replied)}
+            onClick={pick(opt)}
           />
         ))}
       </div>
-      {plan.onRevise && (
+      {plan.onRevise && !replied && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
