@@ -345,15 +345,59 @@ test("Claude 原生模式：流式 Markdown + 审批卡（允许 / 本会话都�
     const denyBtn = findButton(env.rootEl, "拒绝");
     assert.ok(allowBtn && alwaysBtn && denyBtn, "审批卡应渲染允许 / 本会话都允许 / 拒绝三个按钮");
 
+    assert.match(alwaysBtn.title, /这段对话里同类操作不再问你/, "本会话都允许写明范围");
+    assert.match(denyBtn.title, /直接在下面的输入框里写/, "原生 Claude 的拒绝能带话");
+
     await act(async () => alwaysBtn.click());
-    await act(async () => denyBtn.click());
+    // 点过就锁住、底栏换成回执（2026-11-29）：不能再连点同一问
+    assert.ok(env.rootEl.textContent?.includes("已允许，这段对话里同类操作不再问"), "点过之后留一行回执");
+    assert.equal(findButton(env.rootEl, "拒绝"), null, "点过之后按钮收起");
     assert.deepEqual(
       replies.map((r) => [r.rid, r.dec]),
-      [
-        ["req-bash-1", "allow_always"],
-        ["req-bash-1", "deny"],
-      ],
+      [["req-bash-1", "allow_always"]],
     );
+
+    // 3. 下一问是删文件：卡上写风险、不给「本会话都允许」；输入框里写的话 = 带着这句拒绝，不走 onSend
+    const sent: string[] = [];
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            attention: "confirm",
+            channel: baseChannel({
+              turn: { seq: 1, status: "awaiting_approval", stopReason: null, startedAt: 1, endedAt: null },
+              approval: {
+                requestId: "req-bash-2",
+                replyable: true,
+                toolName: "Bash",
+                kind: "execute",
+                command: "rm -rf /tmp/work/data",
+                path: null,
+                oldText: null,
+                newText: null,
+                diff: null,
+                detail: "清理数据目录",
+                alwaysLabel: "本会话都允许",
+              },
+            }),
+            onSend: async (t: string) => {
+              sent.push(t);
+              return null;
+            },
+            onChannelReply,
+          }),
+        ),
+      );
+    });
+    assert.ok(env.rootEl.textContent?.includes("会删除文件，删掉后不能撤销"), "删文件的命令写明风险");
+    assert.equal(findButton(env.rootEl, "本会话都允许"), null, "有风险的命令不给本会话都允许");
+    const ta = env.rootEl.querySelector("textarea") as HTMLTextAreaElement;
+    assert.match(ta.placeholder, /不同意就直接写想让它怎么做/);
+    await act(async () => setTextareaValue(env.w, ta, "先把 data 挪到 backup 再删"));
+    await act(async () => pressEnter(env.w, ta));
+    assert.deepEqual(sent, [], "写的话交给审批，不当新消息");
+    assert.deepEqual(replies.at(-1), { rid: "req-bash-2", dec: "deny", answers: undefined, msg: "先把 data 挪到 backup 再删" });
     assert.deepEqual(env.errors, []);
   } finally {
     await env.cleanup();
@@ -427,6 +471,15 @@ test("Claude 原生模式：AskUserQuestion 提问表单支持点选与底部输
     assert.deepEqual(replies, [
       { rid: "req-ask-1", dec: "allow", answers: { "输出格式选哪种？": "两份都给我" } },
     ]);
+    // 只打一个序号 = 选第几项（卡上每项行尾标了序号，2026-11-29）
+    await act(async () => {
+      setTextareaValue(env.w, ta, "2");
+    });
+    await act(async () => {
+      pressEnter(env.w, ta);
+    });
+    assert.equal(sent.length, 0);
+    assert.deepEqual(replies.at(-1), { rid: "req-ask-1", dec: "allow", answers: { "输出格式选哪种？": "JSON 数据" } });
     assert.deepEqual(env.errors, []);
   } finally {
     await env.cleanup();
@@ -895,13 +948,51 @@ test("全八家原生通道综合验收：长思考不截断、中文路径审�
     const alwaysBtn = buttons.find((b) => b.textContent?.trim() === "本会话都允许");
     assert.ok(denyBtn && allowBtn && alwaysBtn, "ACP 审批卡应提供拒绝、允许与本会话都允许按钮");
     await act(async () => denyBtn.click());
-    await act(async () => allowBtn.click());
-    await act(async () => alwaysBtn.click());
-    assert.deepEqual(replies, [
-      { rid: "req-win-zh", dec: "deny" },
-      { rid: "req-win-zh", dec: "allow" },
-      { rid: "req-win-zh", dec: "allow_always" },
-    ]);
+    assert.deepEqual(replies, [{ rid: "req-win-zh", dec: "deny" }]);
+    assert.ok(env.rootEl.textContent?.includes("已拒绝，它会换个办法"), "点过之后留回执、按钮锁住");
+    // 下一问（新的请求 id）照常能点允许 / 本会话都允许
+    for (const [i, label, dec] of [[2, "允许", "allow"], [3, "本会话都允许", "allow_always"]] as const) {
+      await act(async () => {
+        env.root.render(
+          createElement(
+            ChatSurface,
+            baseProps({
+              agentId: "gemini",
+              attention: "confirm",
+              cwd: "C:\\测试目录",
+              channel: baseChannel({
+                agent: "gemini",
+                kind: "acp",
+                turn: { seq: 30 + i, status: "awaiting_approval", stopReason: null, startedAt: 300, endedAt: null },
+                approval: {
+                  requestId: `req-win-zh-${i}`,
+                  kind: "execute",
+                  toolName: "run_shell_command",
+                  replyable: true,
+                  command: winCmd,
+                  path: null,
+                  oldText: null,
+                  newText: null,
+                  diff: null,
+                  detail: "写入中文测试文件",
+                  alwaysLabel: "本会话都允许",
+                },
+              }),
+              onChannelReply: async (rid: string, d: string) => {
+                replies.push({ rid, dec: d });
+                return true;
+              },
+            }),
+          ),
+        );
+      });
+      const btn = Array.from(env.rootEl.querySelectorAll("button")).find((b) =>
+        label === "允许" ? b.textContent?.trim().startsWith("允许") : b.textContent?.trim() === label,
+      );
+      assert.ok(btn, `第 ${i} 问有「${label}」`);
+      await act(async () => btn!.click());
+      assert.deepEqual(replies.at(-1), { rid: `req-win-zh-${i}`, dec });
+    }
 
     // 3. 回合中插话矩阵：Qwen / OpenCode 双客户端原生可发；Gemini / CodeBuddy / Grok ACP 提示等本轮结束且回车不误发
     for (const dual of ["qwen", "opencode"] as const) {

@@ -421,6 +421,25 @@ export function approvalChoices(
 }
 
 
+/**
+ * 审批按钮的悬停说明：写清楚这一下的范围（成熟客户端都把「以后都允许」的范围写明，2026-11-29）。
+ * 「本会话都允许」= 这段对话里同类操作不再问，关掉对话就失效，不写进 CLI 的设置文件
+ */
+export function approvalChoiceTitle(decision: ChannelReplyDecision, denyWithText = false): string {
+  if (decision === "allow") return "只允许这一次，下次同类操作还会问你";
+  if (decision === "allow_always") return "这段对话里同类操作不再问你；关掉这段对话后失效，不改 CLI 的设置";
+  return denyWithText
+    ? "不让它做，它会换个办法接着做；想告诉它怎么做，直接在下面的输入框里写"
+    : "不让它做，它会接着想别的办法";
+}
+
+/** 点了之后卡上留的一行回执（等通道把这一问收掉之前） */
+export function approvalReceipt(decision: ChannelReplyDecision): string {
+  if (decision === "allow") return "已允许这一次，等它接着做";
+  if (decision === "allow_always") return "已允许，这段对话里同类操作不再问";
+  return "已拒绝，它会换个办法";
+}
+
 /** 本次实际取数来源；能力表描述通常支持什么，不能代替连接状态。 */
 export function channelSourceNote(snap: ChatChannelSnapshot | null | undefined): string {
   if (snap?.connection === "disconnected") return "实时通道已断开，当前按会话文件和终端画面更新；实时状态可能延迟，可切到终端继续。";

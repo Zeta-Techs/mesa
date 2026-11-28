@@ -113,7 +113,9 @@ import {
   interruptRoute,
   isQuestionApproval,
   approvalChoices,
+  approvalChoiceTitle,
   approvalPreview,
+  approvalReceipt,
   approvalTitle,
   menuOutgrowsChannel,
   nativeInlinePermissionSpec,
@@ -123,6 +125,7 @@ import {
   type ChatChannelSnapshot,
 } from "../chat-channel";
 import { nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
+import { approvalRisk } from "../approval-risk";
 
 /**
  * 对话区不陪 ChatSurface 重画（2026-11-25 打点）：实时预览逐帧放字、生成计时每秒一跳，ChatSurface 一直在重画，
@@ -1042,7 +1045,15 @@ export default function ChatSurface({
   const preview = approvalPreview(channelApproval);
   // CLI 比 Mesa 核对过的新（cli-verified.ts）：卡上的选项是读屏认出来的，画面变了可能按不准，提醒一句
   const cliNewer = useCliNewer(agentId);
-  const channelChoices = channelApproval ? approvalChoices(channelApproval, agentId ?? null) : [];
+  // 风险提示（approval-risk.ts）：删文件 / 强推 / 项目外路径 / 看不见的字符…；有风险时不给「本会话都允许」
+  const approvalCwd = cwd ? resolveChatCwd(cwd, homeDir ?? "") || null : null;
+  const channelRisk = approvalRisk(channelApproval, approvalCwd, IS_WINDOWS);
+  const channelChoices = channelApproval
+    ? approvalChoices(channelApproval, agentId ?? null).filter((c) => !(channelRisk.noAlways && c.decision === "allow_always"))
+    : [];
+  // 原生 Claude 的审批：拒绝能带一句话交给模型（can_use_tool deny.message），它照着换做法、这一轮不停——
+  // 卡开着时输入框里写的就是这句（Codex「No, and tell Codex what to do differently」、Claude Code 拒绝时 Tab 加说明同一用意）
+  const denyWithText = channel?.kind === "claude-native";
   // 原生模式 Claude 的提问表单（AskUserQuestion 的题目结构由通道直接给）：照终端模式同一种表单画，答案一次经通道交回
   const nativeQs = useMemo(() => parseNativeQuestions(channelApproval?.questions), [channelApproval?.questions]);
   const [nativeAsk, setNativeAsk] = useState<{ id: string; st: NativeAskState } | null>(null);
@@ -1318,11 +1329,17 @@ export default function ChatSurface({
           detailMono: channelApproval.kind !== "execute" && Boolean(channelApproval.path),
           hint: isNativeRuntime ? null : "终端里也可直接操作",
           preview,
+          risk: channelRisk.notes,
+          lockOnReply: true,
+          onReplyText: denyWithText
+            ? (text: string) => void onChannelReply?.(channelApproval.requestId!, "deny", undefined, text)
+            : null,
           options: channelChoices.map((c) => ({
             label: c.label,
             primary: c.primary,
             tone: c.decision === "deny" ? "deny" : undefined,
-            title: c.decision === "deny" ? "不让它做，它会接着想别的办法" : undefined,
+            title: approvalChoiceTitle(c.decision, denyWithText),
+            receipt: approvalReceipt(c.decision),
             onClick: () => onChannelReply?.(channelApproval.requestId!, c.decision),
           })),
         }
@@ -1517,6 +1534,11 @@ export default function ChatSurface({
       decision.plan.onRevise(t);
       return null;
     }
+    // 原生 Claude 审批开着时，输入框里写的话 = 带着这句拒绝（它照着换做法），不当新消息绕过这一问
+    if (decision?.onReplyText) {
+      decision.onReplyText(text);
+      return null;
+    }
     // 卡片上的选项带序号时，输入框里只打一个序号 = 选那一项（2026-10-28 用户截图：连接出错卡上想选第 1 项，打了「1」「2」
     // 却当成消息发给了一条钥匙已被拒的连接）。序号超出范围、或带别的字，照旧当回复发出
     const picked = decision && decisionShowsNumbers(decision) ? /^\s*([1-9])\s*$/.exec(text) : null;
@@ -1529,6 +1551,13 @@ export default function ChatSurface({
     if (decision?.ask) {
       if (decision.ask.pending) return "上一步还在交给终端，稍等一下再发";
       if (decision.ask.form.kind === "review") return "先在上面点「提交回答」或「整组不答」";
+      // 只打一个序号 = 选这一题的第几项（同通用卡；卡上每项行尾标了序号）
+      const n = /^\s*([1-9])\s*$/.exec(text);
+      const form = decision.ask.form;
+      if (n && Number(n[1]) <= form.options.length) {
+        decision.ask.onAction({ kind: "pick", index: Number(n[1]) - 1 });
+        return null;
+      }
       decision.ask.onAction({ kind: "text", text, submit: true });
       return null;
     }
@@ -2453,6 +2482,8 @@ export default function ChatSurface({
               : "写你自己的答案，发出去就交这一题"
             : decision?.plan?.onRevise
             ? "要改方案就写在这里，发出去它先改方案、不开工"
+            : decision?.onReplyText
+            ? "先在上面选一项；不同意就直接写想让它怎么做"
             : decision
             ? "先在上面选一项，或者直接回复"
             : readOnly

@@ -8,6 +8,7 @@ import {
   PenLine,
   ScrollText,
   Terminal,
+  TriangleAlert,
 } from "lucide-react";
 import type { DecisionPreview } from "../chat-channel";
 import { IS_MAC } from "../hotkeys";
@@ -25,6 +26,8 @@ export interface DecisionOption {
   /** 次要动作分级：deny = 拒绝/退出（静默灰字，悬停微红）；quiet = 跳过/暂不（静默无框）；default = 细线次按钮 */
   tone?: DecisionOptionTone;
   title?: string;
+  /** 点了之后卡上留的一行回执（lockOnReply 的卡用）：「已允许，等它接着做」 */
+  receipt?: string;
   onClick: () => void;
 }
 
@@ -41,6 +44,12 @@ export interface ChatDecision {
   hint?: string | null;
   /** 要你批准的是什么：命令原文 / 要改的差异 / 参数（结构化旁路给的，chat-channel.ts approvalPreview） */
   preview?: DecisionPreview | null;
+  /** 风险提示（approval-risk.ts）：删文件、强推、项目外路径、看不见的字符…；一条一行，写在预览上面 */
+  risk?: string[] | null;
+  /** 经官方通道回的审批：点了就锁住按钮、底栏换成一行回执，等通道把这一问收掉（防连点、看得见点了什么） */
+  lockOnReply?: boolean;
+  /** 卡片开着时输入框里写的话交给这张卡（原生 Claude 审批 = 带着这句话拒绝，它照着换做法）；输入框占位随之改 */
+  onReplyText?: ((text: string) => void) | null;
   options: DecisionOption[];
   /** Claude 的提问表单（tui-ask.ts）：有它时照表单画——选项竖排带说明、能自己写答案、多选打勾，不用 options */
   ask?: {
@@ -221,6 +230,33 @@ function DecisionBody({
       />
     );
   }
+  return <OptionsCard key={decision.key} decision={decision} onOpenTerminal={onOpenTerminal} onPeek={onPeek} />;
+}
+
+/** 点过之后等通道收掉这一问的最长时间：到点还挂着（回包丢了 / 对方没认），按钮放开可以再点 */
+const REPLY_LOCK_MS = 8000;
+
+/** 通用卡：标题 + 风险 + 预览 + 选项（一排按钮或整行列表）；lockOnReply 的卡点了就换成一行回执 */
+function OptionsCard({
+  decision,
+  onOpenTerminal,
+  onPeek,
+}: {
+  decision: ChatDecision;
+  onOpenTerminal: () => void;
+  onPeek?: () => void;
+}) {
+  const [replied, setReplied] = useState<string | null>(null);
+  useEffect(() => {
+    if (!replied) return;
+    const t = window.setTimeout(() => setReplied(null), REPLY_LOCK_MS);
+    return () => window.clearTimeout(t);
+  }, [replied]);
+  const pick = (opt: DecisionOption) => () => {
+    if (replied) return;
+    if (decision.lockOnReply) setReplied(opt.receipt ?? `已选「${opt.label}」`);
+    opt.onClick();
+  };
   const primary = decision.options.find((o) => o.primary) ?? null;
   const asRows = decisionShowsNumbers(decision);
   return (
@@ -232,12 +268,19 @@ function DecisionBody({
       detailMono={decision.detailMono}
       detailTitle={decision.detailTitle}
       hint={decision.hint}
+      risk={decision.risk}
+      busy={Boolean(replied)}
       onOpenTerminal={onOpenTerminal}
       onPeek={onPeek}
-      onPrimary={primary ? primary.onClick : null}
+      onPrimary={primary && !replied ? pick(primary) : null}
       footerDivider={asRows}
       footer={
-        !asRows && decision.options.length > 0 ? (
+        replied ? (
+          <span className="ml-auto inline-flex h-7 items-center gap-1.5 text-xs text-l3" role="status">
+            <Check size={13} strokeWidth={2} className="text-done" aria-hidden="true" />
+            {replied}
+          </span>
+        ) : !asRows && decision.options.length > 0 ? (
           <>
             {decision.options
               .filter((o) => o !== primary)
@@ -247,13 +290,13 @@ function DecisionBody({
                   tone={resolveOptionTone(opt)}
                   title={opt.title}
                   className={!primary && i === 0 ? "ml-auto" : ""}
-                  onClick={opt.onClick}
+                  onClick={pick(opt)}
                 >
                   {opt.label}
                 </SecondaryButton>
               ))}
             {primary && (
-              <PrimaryButton className="ml-auto" title={primary.title} onClick={primary.onClick}>
+              <PrimaryButton className="ml-auto" title={primary.title} onClick={pick(primary)}>
                 {primary.label}
               </PrimaryButton>
             )}
@@ -282,7 +325,8 @@ function DecisionBody({
               label={opt.label}
               title={opt.title}
               trailing={opt.primary ? <KeyCap>{PRIMARY_KEY}</KeyCap> : null}
-              onClick={opt.onClick}
+              disabled={Boolean(replied)}
+              onClick={pick(opt)}
             />
           ))}
         </div>
@@ -317,6 +361,7 @@ function CardShell({
   detailMono = false,
   detailTitle,
   hint,
+  risk,
   meta,
   busy,
   onOpenTerminal,
@@ -334,6 +379,7 @@ function CardShell({
   detailMono?: boolean;
   detailTitle?: string | null;
   hint?: string | null;
+  risk?: string[] | null;
   meta?: ReactNode;
   busy?: boolean;
   onOpenTerminal: () => void;
@@ -470,6 +516,20 @@ function CardShell({
           </button>
         </div>
       </header>
+      {risk && risk.length > 0 && (
+        // 风险写在要批准的内容上面（VS Code 卡底风险徽标、T3 的看不见字符警示同一用意）：先看到风险再看命令
+        <ul
+          aria-label="风险提示"
+          className="mx-4 mb-2.5 space-y-0.5 rounded-lg border border-warn-text/25 bg-warn/20 px-3 py-1.5 text-xs leading-5 text-warn-text"
+        >
+          {risk.map((note) => (
+            <li key={note} className="flex items-start gap-1.5">
+              <TriangleAlert size={12} strokeWidth={2} className="mt-1 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">{note}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {children}
       {footer && (
         <footer
@@ -948,6 +1008,8 @@ function AskCard({
       : canSubmit
         ? { label: lastOpen ? "提交这一题" : "下一题", run: () => onAction({ kind: "submit" }) }
         : null;
+  // 多题时写明还剩几题没答（Codex「Question 1/2 (2 unanswered)」同一用意），翻页胶囊只管在第几题
+  const unanswered = form.tabs.length > 1 ? form.tabs.filter((t) => !t.answered).length : 0;
   return (
     <CardShell
       label={title}
@@ -958,6 +1020,7 @@ function AskCard({
             {tab.answered && <Check size={11} strokeWidth={2.2} className="text-done" aria-hidden="true" />}
             <span className="truncate">{tab.label}</span>
             {multi && <span className="text-l4">· 可多选</span>}
+            {unanswered > 0 && <span className="shrink-0 text-l4">· 还有 {unanswered} 题没答</span>}
           </div>
         ) : null
       }
@@ -970,7 +1033,12 @@ function AskCard({
       footer={
         <>
           {form.kind === "question" && (
-            <span className="mr-auto text-micro text-l4">也可以在下面的输入框里写答案</span>
+            <span className="mr-auto text-micro text-l4">
+              {form.options.length > 0 && form.options.length <= 9 ? "按序号选，" : ""}也可以在下面的输入框里写答案
+            </span>
+          )}
+          {form.kind === "review" && form.current !== null && form.tabs.length > 1 && (
+            <span className="mr-auto text-micro text-l4">点一题回去改</span>
           )}
           {form.kind === "question" && form.rows.some((r) => r.kind === "chat") && (
             <SecondaryButton
@@ -993,8 +1061,12 @@ function AskCard({
             </SecondaryButton>
           )}
           {primary && (
-            // 提问页左边已有提示占住 mr-auto，主按钮紧跟「先不答」靠右；确认页左边是「整组不答」，主按钮自己推到最右
-            <PrimaryButton className={form.kind === "review" ? "ml-auto" : ""} disabled={pending} onClick={primary.run}>
+            // 提问页左边已有提示占住 mr-auto，主按钮紧跟「先不答」靠右；确认页左边是「整组不答」（能回看时左边还有提示），主按钮自己推到最右
+            <PrimaryButton
+              className={form.kind === "review" && (form.current === null || form.tabs.length < 2) ? "ml-auto" : ""}
+              disabled={pending}
+              onClick={primary.run}
+            >
               {primary.label}
             </PrimaryButton>
           )}
@@ -1004,7 +1076,7 @@ function AskCard({
       {form.kind === "question" ? (
         <AskQuestionBody form={form} pending={pending} onAction={onAction} />
       ) : (
-        <AskReviewBody form={form} />
+        <AskReviewBody form={form} pending={pending} onAction={onAction} />
       )}
     </CardShell>
   );
@@ -1046,6 +1118,28 @@ function AskQuestionBody({
   const [draft, setDraft] = useState("");
   const multi = form.multiSelect;
   const hasDraft = Boolean(draft.trim());
+  const numbered = form.options.length > 0 && form.options.length <= 9;
+  const ref = useRef<HTMLDivElement>(null);
+  const pickRef = useRef<(i: number) => void>(() => {});
+  pickRef.current = (i: number) => {
+    if (!pending && form.options[i]) onAction({ kind: "pick", index: i });
+  };
+  // 数字键 1-9 选项（T3 Code / VS Code 同口径）：只认焦点落在这张卡上（点过一行、Tab 进来）且不在输入框里；
+  // 焦点在聊天输入框时只打一个序号再发送，ChatSurface 同样按选这一项处理
+  useEffect(() => {
+    if (!numbered) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
+      const card = ref.current?.closest("section");
+      const active = document.activeElement as HTMLElement | null;
+      if (!card || !active || !card.contains(active)) return;
+      if (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable) return;
+      e.preventDefault();
+      pickRef.current(Number(e.key) - 1);
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [numbered]);
   function sendDraft() {
     const text = draft.trim();
     if (!text || pending) return;
@@ -1053,13 +1147,14 @@ function AskQuestionBody({
     setDraft("");
   }
   return (
-    <div>
+    <div ref={ref}>
       {form.options.map((opt, i) => (
         <OptionRow
           key={`${i}-${opt.label}`}
           mark={<ChoiceMark multi={multi} checked={Boolean(opt.checked)} />}
           label={opt.label}
           description={opt.description}
+          trailing={numbered ? <KeyCap>{i + 1}</KeyCap> : null}
           disabled={pending}
           checkbox={multi}
           checked={Boolean(opt.checked)}
@@ -1113,20 +1208,65 @@ function AskQuestionBody({
   );
 }
 
-function AskReviewBody({ form }: { form: AskReview }) {
+/**
+ * 确认页：每题问句 + 答案一格；知道当前在哪（能翻页）时整格可点、回到那一题改（Codex「Go back」、VS Code 汇总页同一用意），
+ * 没答的那格写成琥珀「没答 · 点这里去答」，不必翻回去一题题找
+ */
+function AskReviewBody({
+  form,
+  pending,
+  onAction,
+}: {
+  form: AskReview;
+  pending: boolean;
+  onAction: (a: AskAction) => void;
+}) {
+  const canJump = form.current !== null && form.tabs.length > 1;
   return (
     <div>
       {form.warning && (
         <div className="px-4 pb-2 text-xs text-warn-text">
-          {/^You have not answered all questions/i.test(form.warning) ? "还有题没答，没答的会空着交上去" : form.warning}
+          {/^You have not answered all questions/i.test(form.warning) || form.warning === "还有题没答"
+            ? "还有题没答，没答的会空着交上去"
+            : form.warning}
         </div>
       )}
-      {form.answers.map((a, i) => (
-        <div key={i} className="border-t border-hairline/80 px-4 py-2.5">
-          <div className="break-words text-micro leading-4 text-l4">{a.question}</div>
-          <div className="mt-0.5 break-words text-sm leading-5 text-l1">{a.answer || "（没答）"}</div>
-        </div>
-      ))}
+      {form.answers.map((a, i) => {
+        const body = (
+          <>
+            <span className="block break-words text-micro leading-4 text-l4">{a.question}</span>
+            {a.answer ? (
+              <span className="mt-0.5 block break-words text-sm leading-5 text-l1">{a.answer}</span>
+            ) : (
+              <span className="mt-0.5 block text-sm leading-5 text-warn-text">
+                没答{canJump ? " · 点这里去答" : ""}
+              </span>
+            )}
+          </>
+        );
+        return canJump && i < form.tabs.length ? (
+          <button
+            key={i}
+            type="button"
+            disabled={pending}
+            onClick={() => onAction({ kind: "tab", index: i })}
+            title="回到这一题改答案"
+            className="group flex w-full items-start gap-3 border-t border-hairline/80 px-4 py-2.5 text-left transition-colors enabled:hover:bg-hover disabled:opacity-60"
+          >
+            <span className="min-w-0 flex-1">{body}</span>
+            <PenLine
+              size={12}
+              strokeWidth={1.8}
+              className="mt-1 shrink-0 text-l4 opacity-0 transition-opacity group-hover:opacity-100"
+              aria-hidden="true"
+            />
+          </button>
+        ) : (
+          <div key={i} className="border-t border-hairline/80 px-4 py-2.5">
+            {body}
+          </div>
+        );
+      })}
     </div>
   );
 }

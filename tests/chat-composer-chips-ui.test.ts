@@ -4,6 +4,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { parseClaudeAsk } from "../src/tui-ask.ts";
+import { initialNativeAsk, nativeAskForm, type NativeQuestion } from "../src/native-ask.ts";
 
 // 聊天输入框的三颗芯片（权限徽标 / 模型·思考 / 命令行渲染）：esbuild 内联打包 + JSDOM，口径同 settings-navigation-ui
 const bundle = await build({
@@ -2280,6 +2281,116 @@ test("原生模式的纯协议运行时（Kimi）：换模型停下按会话接�
     await openModels(ui);
     await ui.click("glm-5.2");
     assert.equal(sent.length, 1);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("审批卡（2026-11-29 参照成熟客户端）：风险写在命令上面；点了就锁住、底栏换成一行回执", async () => {
+  const ui = await mount();
+  try {
+    const hits: string[] = [];
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "channel:r1",
+          title: "Kimi 要运行一条命令",
+          preview: { kind: "command", text: "rm -rf data/raw" },
+          risk: ["会删除文件，删掉后不能撤销"],
+          lockOnReply: true,
+          options: [
+            { label: "允许", primary: true, receipt: "已允许这一次，等它接着做", onClick: () => hits.push("allow") },
+            { label: "拒绝", tone: "deny", receipt: "已拒绝，它会换个办法", onClick: () => hits.push("deny") },
+          ],
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    const risk = ui.el.querySelector('[aria-label="风险提示"]');
+    assert.ok(risk, "有风险提示");
+    assert.match(risk!.textContent ?? "", /会删除文件，删掉后不能撤销/);
+    // 风险在命令预览前面：先看到风险再看命令
+    const html = ui.el.innerHTML;
+    assert.ok(html.indexOf("风险提示") < html.indexOf("rm -rf data/raw"), "风险写在预览上面");
+    await ui.click("允许");
+    assert.deepEqual(hits, ["allow"]);
+    const footer = ui.el.querySelector("footer")!;
+    assert.match(footer.textContent ?? "", /已允许这一次，等它接着做/);
+    assert.equal(footer.querySelectorAll("button").length, 0, "点过之后按钮收起，不能连点");
+    assert.equal(ui.el.querySelector("section")!.getAttribute("aria-busy"), "true");
+    // 通道收掉这一问、来了下一问（换 key）：新卡照常可点
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "channel:r2",
+          title: "Kimi 要运行一条命令",
+          lockOnReply: true,
+          options: [{ label: "允许", primary: true, onClick: () => hits.push("allow2") }],
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    assert.equal(ui.el.querySelector('[aria-label="风险提示"]'), null, "没风险不出提示");
+    await ui.click("允许");
+    assert.deepEqual(hits, ["allow", "allow2"]);
+    assert.match(ui.el.querySelector("footer")!.textContent ?? "", /已选「允许」/, "没给回执说法时照选项名写");
+  } finally {
+    await ui.close();
+  }
+});
+
+test("提问卡：多题写明还剩几题没答、选项标序号且数字键可选；确认页点一题回去改，没答的标出来", async () => {
+  const ui = await mount();
+  try {
+    const qs: NativeQuestion[] = [
+      { question: "用哪种检验？", header: "检验", multiSelect: false, options: [{ label: "t 检验", description: "两组均值" }, { label: "Mann-Whitney", description: null }] },
+      { question: "要不要做多重比较校正？", header: "校正", multiSelect: false, options: [{ label: "要", description: null }, { label: "不要", description: null }] },
+    ];
+    const actions: unknown[] = [];
+    const st = initialNativeAsk(qs);
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: { key: "ask", title: "Claude Code 在问你", options: [], ask: { form: nativeAskForm(qs, st), pending: false, onAction: (a: unknown) => actions.push(a) } },
+        onOpenTerminal: () => {},
+      }),
+    );
+    const text = ui.el.textContent ?? "";
+    assert.match(text, /还有 2 题没答/);
+    assert.match(text, /按序号选，也可以在下面的输入框里写答案/);
+    const rows = Array.from(ui.el.querySelectorAll<HTMLButtonElement>('[role="listitem"]'));
+    assert.deepEqual(rows.map((r) => r.querySelector("kbd")?.textContent), ["1", "2"], "每项行尾标序号");
+    // 焦点在卡上时按 2 = 选第二项；焦点在「自己写」输入框里时数字是要写的字，不抢
+    rows[0].focus();
+    await ui.act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "2", bubbles: true }));
+    });
+    assert.deepEqual(actions, [{ kind: "pick", index: 1 }]);
+    ui.el.querySelector<HTMLInputElement>('input[aria-label="自己写答案"]')!.focus();
+    await ui.act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "1", bubbles: true }));
+    });
+    assert.equal(actions.length, 1, "输入框里打数字不当选项");
+
+    // 确认页：答了第一题、第二题空着
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "ask",
+          title: "Claude Code 在问你",
+          options: [],
+          ask: { form: nativeAskForm(qs, { current: 2, picks: [["t 检验"], []], free: [null, null] }), pending: false, onAction: (a: unknown) => actions.push(a) },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    const review = ui.el.textContent ?? "";
+    assert.match(review, /还有题没答，没答的会空着交上去/);
+    assert.match(review, /没答 · 点这里去答/);
+    assert.match(review, /点一题回去改/);
+    await ui.click("要不要做多重比较校正？");
+    assert.deepEqual(actions.at(-1), { kind: "tab", index: 1 }, "点那一题回去答");
+    await ui.click("提交回答");
+    assert.deepEqual(actions.at(-1), { kind: "confirm" });
   } finally {
     await ui.close();
   }
