@@ -16,7 +16,7 @@ use super::acp::{accept, write_line, writer_of, AcpPrep};
 use super::{feed, ChannelEvent, Channel, Prepared, Replier};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -174,11 +174,13 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
     let _ = write_line(&writer, &init);
     let mut initialized = false;
     let mut init_failed = false;
-    for line in BufReader::new(read_half).lines() {
+    // 按字节切行：一行非 UTF-8 杂音只跳过这一行，不断开整个会话（BufRead::lines 遇到就报错、循环退出）
+    let mut reader = BufReader::new(read_half);
+    let mut buf = Vec::new();
+    while let Some(line) = crate::stdio_bridge::read_line_lossy(&mut reader, &mut buf) {
         if ch.stop.load(Ordering::Acquire) {
             break;
         }
-        let Ok(line) = line else { break };
         let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { continue };
         if std::env::var("MESA_CHANNEL_DEBUG").is_ok() {
             eprintln!("claude← {}", msg.to_string().chars().take(300).collect::<String>());

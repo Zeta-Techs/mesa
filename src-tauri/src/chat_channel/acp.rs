@@ -830,11 +830,13 @@ fn find_transcript_in(agent: &str, sid: &str, roots: &crate::sessions::SessionRo
 }
 
 fn read_loop(ch: &Arc<Channel>, writer: &Arc<Mutex<TcpStream>>, stream: TcpStream) {
-    for line in BufReader::new(stream).lines() {
+    // 按字节切行：一行非 UTF-8 杂音（Windows 上 CLI 偶尔漏到 stdout 的本地代码页文字）只跳过这一行，不断开整个会话
+    let mut reader = BufReader::new(stream);
+    let mut buf = Vec::new();
+    while let Some(line) = crate::stdio_bridge::read_line_lossy(&mut reader, &mut buf) {
         if ch.stop.load(Ordering::Acquire) {
             break;
         }
-        let Ok(line) = line else { break };
         let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { continue };
         if std::env::var("MESA_CHANNEL_DEBUG").is_ok() {
             eprintln!("acp← {}", msg.to_string().chars().take(300).collect::<String>());
