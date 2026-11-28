@@ -48,6 +48,8 @@ pub(crate) struct AcpPrep {
     expect_model: Option<String>,
     /// Mesa 这次选的思考档换算成 ACP 的 thinking 开关（on / off）；没选为 None，不核对
     expect_thinking: Option<&'static str>,
+    /// Mesa 这次选的思考档原值（小写）：agy 的 thought_level 按它核对
+    expect_effort: Option<String>,
 }
 
 #[derive(Default)]
@@ -75,7 +77,17 @@ pub(crate) fn clean_cwd(cwd: &str) -> String {
 impl AcpPrep {
     /// 只用到监听口与令牌的桥（Claude 原生模式）：`resume` 记启动参数里定下的会话 id
     pub(super) fn bridge_only(listener: TcpListener, token: String, cwd: &str, resume: Option<String>) -> Self {
-        Self { listener, token, cwd: clean_cwd(cwd), resume, mode: None, discuss: false, expect_model: None, expect_thinking: None }
+        Self {
+            listener,
+            token,
+            cwd: clean_cwd(cwd),
+            resume,
+            mode: None,
+            discuss: false,
+            expect_model: None,
+            expect_thinking: None,
+            expect_effort: None,
+        }
     }
 }
 
@@ -167,11 +179,14 @@ pub(crate) fn mode_from_args(agent: &str, args: &[String]) -> (Option<&'static s
                 _ => (None, false),
             }
         }
-        // grok agent stdio 没有 ACP modes 列表：只讨论档靠宿主拒改写审批，full 靠 --always-approve 启动旗标
-        "grok" => match flag_value(args, &["--permission-mode"]) {
-            Some("plan") => (None, true),
-            _ => (None, false),
-        },
+        // grok agent stdio 没有 ACP modes 列表：只讨论档靠宿主拒改写审批，full 靠 --always-approve 启动旗标。
+        // 注册表的只读参数是 `--permission-mode dontAsk --sandbox read-only`（agent_specs readonly_args），
+        // `grok agent` 两个旗标都不认（1.0.x --help 核实），原先只认 plan 时只讨论档整个失守
+        "grok" => {
+            let discuss = matches!(flag_value(args, &["--permission-mode"]), Some("plan" | "dontAsk"))
+                || flag_value(args, &["--sandbox"]) == Some("read-only");
+            (None, discuss)
+        }
         "cursor" => {
             if has("--plan") || flag_value(args, &["--mode"]) == Some("plan") {
                 (None, true)
@@ -225,6 +240,8 @@ pub(crate) fn acp_cli_args(agent: &str, binary: &Path, args: &[String]) -> Vec<S
             push_pair(&mut out, "--settings", flag_value(args, &["--settings"]));
             push_pair(&mut out, "--model", flag_value(args, &["--model", "-m"]));
             push_pair(&mut out, "--permission-mode", flag_value(args, &["--permission-mode"]));
+            // 思考档（agents.rs 按绑定注入 --effort；--help 写明对 ACP 进程同样生效）
+            push_pair(&mut out, "--effort", flag_value(args, &["--effort"]));
             if has("-y") || has("--dangerously-skip-permissions") {
                 out.push("-y".into());
             }
@@ -233,9 +250,11 @@ pub(crate) fn acp_cli_args(agent: &str, binary: &Path, args: &[String]) -> Vec<S
             out.push("agent".into());
             push_pair(&mut out, "-m", flag_value(args, &["-m", "--model"]));
             push_pair(&mut out, "--reasoning-effort", flag_value(args, &["--reasoning-effort", "--effort"]));
-            if has("--always-approve")
-                || has("--yolo")
-                || flag_value(args, &["--permission-mode"]) == Some("bypassPermissions")
+            let discuss = mode_from_args("grok", args).1;
+            if !discuss
+                && (has("--always-approve")
+                    || has("--yolo")
+                    || flag_value(args, &["--permission-mode"]) == Some("bypassPermissions"))
             {
                 out.push("--always-approve".into());
             }
@@ -243,8 +262,17 @@ pub(crate) fn acp_cli_args(agent: &str, binary: &Path, args: &[String]) -> Vec<S
             out.push("stdio".into());
         }
         "cursor" => {
+            // 全局旗标放在 acp 子命令前（2026-11-28 本机 cursor-agent 实测 --force / --yolo / --auto-review / --plan
+            // 带上后 initialize 照常）；Cursor 没有 ACP 模式热切，这几档都靠重开带旗标，原先只传模型和沙箱
             push_pair(&mut out, "--model", flag_value(args, &["--model", "-m"]));
             push_pair(&mut out, "--sandbox", flag_value(args, &["--sandbox"]));
+            if has("--plan") || flag_value(args, &["--mode"]) == Some("plan") {
+                out.push("--plan".into());
+            } else if has("--force") || has("-f") || has("--yolo") {
+                out.push("--force".into());
+            } else if has("--auto-review") {
+                out.push("--auto-review".into());
+            }
             out.push("acp".into());
         }
         _ => {
@@ -305,6 +333,7 @@ pub(crate) fn prepare(
             discuss,
             expect_model,
             expect_thinking: thinking_switch(effort),
+            expect_effort: effort.map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()),
         }),
         session: None,
     };
@@ -387,7 +416,7 @@ fn error_text(reply: &Value) -> Option<String> {
 
 /// 旁路线程：等桥连回来、核对令牌，开会话，然后一直读
 pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
-    let AcpPrep { listener, token, cwd, resume, mode, discuss, expect_model, expect_thinking } = prep;
+    let AcpPrep { listener, token, cwd, resume, mode, discuss, expect_model, expect_thinking, expect_effort } = prep;
     let Some(stream) = accept(&ch, &listener, &token) else {
         if !ch.stop.load(Ordering::Acquire) {
             let reason = "原生协议启动超时，已自动改用兼容模式继续".to_string();
@@ -421,7 +450,15 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
         let writer = writer.clone();
         std::thread::spawn(move || read_loop(&ch, &writer, read_half))
     };
-    match open_session(&ch, &cwd, resume.as_deref(), mode, expect_model.as_deref(), expect_thinking) {
+    match open_session(
+        &ch,
+        &cwd,
+        resume.as_deref(),
+        mode,
+        expect_model.as_deref(),
+        expect_thinking,
+        expect_effort.as_deref(),
+    ) {
         Ok(()) => {}
         Err(err) => {
             feed(
@@ -478,6 +515,7 @@ fn open_session(
     mode: Option<&'static str>,
     expect_model: Option<&str>,
     expect_thinking: Option<&str>,
+    expect_effort: Option<&str>,
 ) -> Result<(), OpenErr> {
     let compat_err = |prefix: &str, e: String, suffix: &str| OpenErr {
         kind: "compat",
@@ -580,9 +618,31 @@ fn open_session(
             Err(e) => feed(ch, vec![ChannelEvent::Notice(format!("没切到对应的权限档：{e}"))]),
         }
     }
+    // 还没换成 configOptions 的家（ACP 早期的 models + session/set_model）：模型照样核对
+    if !has_config(&opened, "model") {
+        match models_check(&opened, expect_model) {
+            ModelCheck::Fine => {}
+            ModelCheck::Switch(want) => {
+                let r = call(ch, "session/set_model", json!({ "sessionId": sid, "modelId": want }), CALL_TIMEOUT);
+                if let Some(e) = r.as_ref().err().cloned().or_else(|| r.as_ref().ok().and_then(error_text)) {
+                    feed(ch, vec![ChannelEvent::Notice(format!("没能换成 Mesa 选的模型 {want}：{e}"))]);
+                }
+            }
+            ModelCheck::Missing { want, current } => {
+                feed(ch, vec![ChannelEvent::Notice(format!("这次可选的模型里没有 Mesa 选的 {want}，正在用 {current}"))]);
+            }
+        }
+    }
+    // agy 的思考档配置项叫 thought_level（设计稿 §2.3），取值未实测：给了 Mesa 这一档就切，没给不提示
+    let agy_level = (agent == "agy").then_some(expect_effort).flatten();
     // 切换模式后核对模型与思考档（设计稿公共件 3）：会话报的当前值不是 Mesa 选的，能改就改过来，改不了就说一声
-    for (id, want, what) in [("model", expect_model, "模型"), ("thinking", expect_thinking, "思考档")] {
+    for (id, want, what) in [
+        ("model", expect_model, "模型"),
+        ("thinking", expect_thinking, "思考档"),
+        ("thought_level", agy_level, "思考档"),
+    ] {
         match config_check(&opened, id, want) {
+            ModelCheck::Missing { .. } if id == "thought_level" => {}
             ModelCheck::Fine => {}
             ModelCheck::Switch(want) => {
                 match call(ch, "session/set_config_option", json!({ "sessionId": sid, "configId": id, "value": want }), CALL_TIMEOUT) {
@@ -616,6 +676,33 @@ pub(crate) enum ModelCheck {
     Fine,
     Switch(String),
     Missing { want: String, current: String },
+}
+
+fn has_config(opened: &Value, id: &str) -> bool {
+    opened
+        .pointer("/result/configOptions")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|o| o.get("id").and_then(Value::as_str) == Some(id)))
+}
+
+/// ACP 早期的模型列表（`result.models.currentModelId` / `availableModels[].modelId`）vs Mesa 选的（纯函数）
+pub(crate) fn models_check(opened: &Value, want: Option<&str>) -> ModelCheck {
+    let (Some(want), Some(models)) = (want, opened.pointer("/result/models")) else {
+        return ModelCheck::Fine;
+    };
+    let current = models.get("currentModelId").and_then(Value::as_str).unwrap_or("");
+    if current == want {
+        return ModelCheck::Fine;
+    }
+    let offered = models
+        .get("availableModels")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|m| m.get("modelId").and_then(Value::as_str) == Some(want)));
+    if offered {
+        ModelCheck::Switch(want.to_string())
+    } else {
+        ModelCheck::Missing { want: want.to_string(), current: current.to_string() }
+    }
 }
 
 /// session/new|load 的回包里 configOptions 的某一项（model / thinking）vs Mesa 选的（纯函数）
@@ -1121,6 +1208,52 @@ mod tests {
         // grok / cursor：无 ACP modes 列表，但只讨论档由宿主拒改写审批
         assert_eq!(mode_from_args("grok", &a(&["--permission-mode", "plan"])), (None, true));
         assert_eq!(mode_from_args("cursor", &a(&["--plan"])), (None, true));
+        // grok 注册表的只读参数是 dontAsk + read-only 沙箱：原先只认 plan，只讨论档整个失守
+        let grok_readonly: Vec<String> = crate::agent_specs::agent_spec("grok")
+            .unwrap()
+            .readonly_args
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(mode_from_args("grok", &grok_readonly), (None, true));
+        assert_eq!(mode_from_args("grok", &a(&["--permission-mode", "default"])), (None, false));
+    }
+
+    #[test]
+    fn acp_cli_args_keep_permission_and_effort_flags() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let bin = Path::new("/c");
+        let base = |rest: &[&str]| {
+            let mut v = a(&["stdio-bridge", "--", "/c"]);
+            v.extend(a(rest));
+            v
+        };
+        // Cursor：完全访问 / 帮我批准 / 只讨论都靠重开带旗标（没有 ACP 模式热切），旗标放在 acp 前
+        assert_eq!(acp_cli_args("cursor", bin, &a(&["--model", "m", "--force"])), base(&["--model", "m", "--force", "acp"]));
+        assert_eq!(acp_cli_args("cursor", bin, &a(&["--auto-review"])), base(&["--auto-review", "acp"]));
+        assert_eq!(acp_cli_args("cursor", bin, &a(&["--plan"])), base(&["--plan", "acp"]));
+        // CodeBuddy：思考档 --effort 带进 ACP 进程
+        assert_eq!(
+            acp_cli_args("codebuddy", bin, &a(&["--model", "m1", "--effort", "high"])),
+            base(&["--acp", "--model", "m1", "--effort", "high"]),
+        );
+        // Grok 只讨论：不能因为别的参数顺手带上 --always-approve
+        let out = acp_cli_args("grok", bin, &a(&["--permission-mode", "dontAsk", "--sandbox", "read-only", "--yolo"]));
+        assert!(!out.iter().any(|x| x == "--always-approve"), "{out:?}");
+    }
+
+    #[test]
+    fn early_acp_models_list_is_checked_too() {
+        let opened = json!({"result":{"models":{"currentModelId":"a","availableModels":[{"modelId":"a"},{"modelId":"b"}]}}});
+        assert!(!has_config(&opened, "model"));
+        assert_eq!(models_check(&opened, Some("b")), ModelCheck::Switch("b".into()));
+        assert_eq!(models_check(&opened, Some("a")), ModelCheck::Fine);
+        assert_eq!(models_check(&opened, Some("z")), ModelCheck::Missing { want: "z".into(), current: "a".into() });
+        assert_eq!(models_check(&json!({"result":{}}), Some("b")), ModelCheck::Fine);
+        // agy 的思考档配置项 thought_level 照 configOptions 核对
+        let agy = json!({"result":{"configOptions":[{"id":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"high"}]}]}});
+        assert!(has_config(&agy, "thought_level"));
+        assert_eq!(config_check(&agy, "thought_level", Some("high")), ModelCheck::Switch("high".into()));
     }
 
     #[test]
