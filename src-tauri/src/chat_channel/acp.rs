@@ -33,6 +33,10 @@ const ACP_MIN: &[(&str, (u32, u32, u32))] = &[
 const ACCEPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// initialize / session/new|load / set_mode 等回包的时限（load 要回放整段历史，给长一点）
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// initialize 先按这一版发起（ACP v2 preview）；对方回 v1 就按 v1 走，报错就用 v1 重新初始化
+const ACP_PREFERRED_VERSION: u64 = 2;
+/// 回落版本，也是 Mesa 实测过全部消息形状的一版
+const ACP_FALLBACK_VERSION: u64 = 1;
 
 pub(crate) struct AcpPrep {
     pub(super) listener: TcpListener,
@@ -67,6 +71,12 @@ pub(crate) struct AcpState {
     discuss: bool,
     /// 会话文件找到了没有（新会话第一轮之后才落盘）
     transcript: Option<String>,
+    /// initialize 协商出的 ACP 协议版本（0 = 还没协商，按 v1 处理）
+    protocol: u64,
+    /// v2：这一轮还在跑（session/prompt 回包只确认收下，idle 的 state_update 才收这一轮）
+    running: bool,
+    /// v2：configOptions 里 category = "mode" 那一项的 configId（热切权限用）
+    mode_config: Option<String>,
 }
 
 /// 剥掉 Windows `fs::canonicalize` 可能带入的 `\\?\` 前缀，保证 `session/new` / `session/load` 收到干净路径
@@ -407,6 +417,164 @@ fn classify_rpc_open_error(reply: &Value, err_text: &str, compat_prefix: &str, c
     }
 }
 
+/// initialize 回包怎么处理（纯函数，单测钉住）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InitVerdict {
+    /// 协商成了，后续按这一版走
+    Use(u64),
+    /// 用这一版重新 initialize
+    Retry(u64),
+    /// 已是回落版本仍报错：原样交给 classify_rpc_open_error
+    Fail,
+}
+
+/// 规格（v2 initialization.mdx「Version negotiation」）：对方选「不高于请求的最高一版」，并按选定版本的形状回包；
+/// 一版都不认才报错（-32022），此时连接仍未初始化，可以换低版本再发。所以：
+/// - 成功回包报 2 且是 v2 形状（带 `info`）→ v2；
+/// - 其余成功回包一律按 v1 走（v1 家对 v2 请求本就回 1；t3code 记 Antigravity 曾报 2 却回 v1 形状，按形状认；
+///   没给版本或给了怪值时沿用写死 v1 时的放行口径）。不重发 initialize：v1 家可能不接受重复初始化（规格 Repeating Initialization），
+///   而 Mesa 声明的客户端能力全为 false，按 v2 请求被 v1 家读丢的只有这些；
+/// - 报错时还没回落就用 v1 重新初始化，已是 v1 仍报错交给 classify_rpc_open_error
+pub(crate) fn negotiate(requested: u64, reply: &Value) -> InitVerdict {
+    if reply.get("error").is_some() {
+        return if requested > ACP_FALLBACK_VERSION { InitVerdict::Retry(ACP_FALLBACK_VERSION) } else { InitVerdict::Fail };
+    }
+    let reported = reply.pointer("/result/protocolVersion").and_then(Value::as_u64);
+    let v2_shape = reply.pointer("/result/info").is_some_and(Value::is_object);
+    if requested >= 2 && reported == Some(2) && v2_shape {
+        InitVerdict::Use(2)
+    } else {
+        InitVerdict::Use(ACP_FALLBACK_VERSION)
+    }
+}
+
+/// v2 请求按 t3code 的做法同时带 v1 的 clientCapabilities / clientInfo：只认 v1 的家照样读得到自己那几个字段
+fn initialize_params(version: u64) -> Value {
+    let mut p = json!({
+        "protocolVersion": version,
+        "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+        "clientInfo": { "name": "mesa", "title": "Mesa", "version": env!("CARGO_PKG_VERSION") }
+    });
+    if version >= 2 {
+        // v2：info 必填（name + version），capabilities 里不声明终端登录与 elicitation（Mesa 都不接）
+        p["info"] = json!({ "name": "mesa", "version": env!("CARGO_PKG_VERSION") });
+        p["capabilities"] = json!({});
+    }
+    p
+}
+
+/// 这家在 initialize 里列了某个登录方式（v1 `authMethods[].id`，v2 改叫 `methodId`）
+fn offers_auth(init: &Value, protocol: u64, method: &str) -> bool {
+    let key = if protocol >= 2 { "methodId" } else { "id" };
+    init.pointer("/result/authMethods")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(|m| m.get(key).and_then(Value::as_str) == Some(method)))
+}
+
+/// 登录请求：v1 `authenticate`，v2 改名 `auth/login`（参数同为 methodId）
+fn auth_method(protocol: u64) -> &'static str {
+    if protocol >= 2 { "auth/login" } else { "authenticate" }
+}
+
+/// 能不能接回旧会话：v1 看 `agentCapabilities.loadSession`；v2 去掉了这个标记，
+/// `capabilities.session` 在就表示 list / resume / close 是基线能力（迁移清单 Clients 第 2 条）
+fn can_resume(init: &Value, protocol: u64) -> bool {
+    if protocol >= 2 {
+        init.pointer("/result/capabilities/session").is_some_and(Value::is_object)
+    } else {
+        init.pointer("/result/agentCapabilities/loadSession").and_then(Value::as_bool) == Some(true)
+    }
+}
+
+/// 接回旧会话：v1 `session/load`（先逐条回放历史）；v2 删掉了 load，改 `session/resume`。
+/// Mesa 的正文读这家自己写的会话文件、回放本来就丢掉，所以 v2 不带 replayFrom、不要回放
+fn resume_request(protocol: u64, sid: &str, cwd: &str) -> (&'static str, Value) {
+    if protocol >= 2 {
+        ("session/resume", json!({ "sessionId": sid, "cwd": cwd, "mcpServers": [] }))
+    } else {
+        ("session/load", json!({ "sessionId": sid, "cwd": cwd, "mcpServers": [] }))
+    }
+}
+
+/// 选项值的配置请求：v1 不带 type 即按 id 取值；v2 必须写 `type: "id"`
+fn config_params(protocol: u64, sid: &str, config_id: &str, value: &str) -> Value {
+    let mut p = json!({ "sessionId": sid, "configId": config_id, "value": value });
+    if protocol >= 2 {
+        p["type"] = json!("id");
+    }
+    p
+}
+
+/// v2 的会话模式不再走 session/set_mode，而是 configOptions 里 category = "mode" 的那一项
+fn mode_config_id(opened: &Value) -> Option<String> {
+    opened
+        .pointer("/result/configOptions")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|o| o.get("category").and_then(Value::as_str) == Some("mode"))
+        .and_then(|o| o.get("configId").or_else(|| o.get("id")))
+        .and_then(Value::as_str)
+        .map(String::from)
+}
+
+/// 切权限模式的请求：v1 `session/set_mode`；v2 只能改 mode 那个配置项，没有就做不到
+fn mode_request(protocol: u64, sid: &str, mode: &str, mode_config: Option<&str>) -> Option<(&'static str, Value)> {
+    if protocol >= 2 {
+        mode_config.map(|id| ("session/set_config_option", config_params(protocol, sid, id, mode)))
+    } else {
+        Some(("session/set_mode", json!({ "sessionId": sid, "modeId": mode })))
+    }
+}
+
+/// v2 的审批请求不再带 toolCall，而是必填 title（提示文字）+ 可选 subject：
+/// `tool_call` 主体里是工具调用补丁，`command` 主体里是命令与 cwd。这里整理回 v1 形状，后面的判定与审批卡照旧
+pub(crate) fn normalize_permission(params: &Value, protocol: u64) -> Value {
+    if protocol < 2 {
+        return params.clone();
+    }
+    let title = params.get("title").cloned().unwrap_or(Value::Null);
+    let subject = params.get("subject").unwrap_or(&Value::Null);
+    let call = match subject.get("type").and_then(Value::as_str) {
+        Some("tool_call") => {
+            let mut c = subject.get("toolCall").cloned().unwrap_or_else(|| json!({}));
+            if c.get("title").and_then(Value::as_str).is_none_or(|t| t.trim().is_empty()) {
+                c["title"] = title;
+            }
+            c
+        }
+        Some("command") => json!({
+            "toolCallId": subject.get("toolCallId").cloned().unwrap_or(Value::Null),
+            "kind": "execute",
+            "title": title,
+            "rawInput": { "command": subject.get("command").cloned().unwrap_or(Value::Null), "cwd": subject.get("cwd").cloned().unwrap_or(Value::Null) },
+        }),
+        // 没有或认不出的主体：只有提示文字，按规格给通用审批卡
+        _ => json!({ "title": title }),
+    };
+    let mut out = params.clone();
+    out["toolCall"] = call;
+    out
+}
+
+/// v2 的一轮不以 session/prompt 回包结束（回包只确认消息收下了），而以 `state_update` 的 idle 结束；
+/// stopReason 为 null 按 end_turn，`error` 按失败并带上 error.message（脱敏）。不是 idle 返回 None
+pub(crate) fn idle_end_events(update: &Value) -> Option<Vec<ChannelEvent>> {
+    if update.get("sessionUpdate").and_then(Value::as_str) != Some("state_update")
+        || update.get("state").and_then(Value::as_str) != Some("idle")
+    {
+        return None;
+    }
+    let stop = update.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn");
+    if stop == "error" {
+        let msg = update.pointer("/error/message").and_then(Value::as_str).unwrap_or("这一轮出错了");
+        return Some(vec![
+            ChannelEvent::TurnEnd { reason: Some("failed".into()) },
+            ChannelEvent::ErrorDetail(crate::sessions::redact_sensitive_text(msg)),
+        ]);
+    }
+    Some(vec![ChannelEvent::TurnEnd { reason: Some(stop.to_string()) }])
+}
+
 fn error_text(reply: &Value) -> Option<String> {
     reply.get("error").map(|e| {
         let text = e.get("message").and_then(Value::as_str).unwrap_or("请求被拒绝");
@@ -521,29 +689,28 @@ fn open_session(
         kind: "compat",
         reason: format!("{prefix}（{e}），{suffix}"),
     };
-    let init = call(
-        ch,
-        "initialize",
-        json!({
-            "protocolVersion": 1,
-            "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-            "clientInfo": { "name": "mesa", "title": "Mesa", "version": env!("CARGO_PKG_VERSION") }
-        }),
-        CALL_TIMEOUT,
-    )
-    .map_err(|e| compat_err("原生协议没连上", e, "已自动改用兼容模式继续"))?;
-    if let Some(e) = error_text(&init) {
-        return Err(classify_rpc_open_error(&init, &e, "原生协议没连上", "已自动改用兼容模式继续"));
+    // 先按 v2 发起；对方回 v1 就按 v1 走，报错（或回了 Mesa 不认的版本）就用 v1 重新初始化。
+    // 超时 / 断开不重试：那是进程没起来，不是版本不合
+    let mut version = ACP_PREFERRED_VERSION;
+    let (init, protocol) = loop {
+        let init = call(ch, "initialize", initialize_params(version), CALL_TIMEOUT)
+            .map_err(|e| compat_err("原生协议没连上", e, "已自动改用兼容模式继续"))?;
+        match negotiate(version, &init) {
+            InitVerdict::Use(v) => break (init, v),
+            InitVerdict::Retry(v) => version = v,
+            InitVerdict::Fail => {
+                let e = error_text(&init).unwrap_or_else(|| "请求被拒绝".into());
+                return Err(classify_rpc_open_error(&init, &e, "原生协议没连上", "已自动改用兼容模式继续"));
+            }
+        }
+    };
+    if let Ok(mut st) = ch.acp.lock() {
+        st.protocol = protocol;
     }
     let agent = ch.acp.lock().map(|s| s.agent.clone()).unwrap_or_default();
     // Cursor ACP 2026.11 实测：session/new 前须先用本机已登录凭证跑一次 authenticate(cursor_login)
-    if agent == "cursor"
-        && init
-            .pointer("/result/authMethods")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| arr.iter().any(|m| m.get("id").and_then(Value::as_str) == Some("cursor_login")))
-    {
-        let auth = call(ch, "authenticate", json!({ "methodId": "cursor_login" }), CALL_TIMEOUT)
+    if agent == "cursor" && offers_auth(&init, protocol, "cursor_login") {
+        let auth = call(ch, auth_method(protocol), json!({ "methodId": "cursor_login" }), CALL_TIMEOUT)
             .map_err(|e| compat_err("原生协议登录检查失败", e, "已自动改用兼容模式继续"))?;
         if error_text(&auth).is_some() {
             return Err(OpenErr {
@@ -552,14 +719,15 @@ fn open_session(
             });
         }
     }
-    let can_load = init.pointer("/result/agentCapabilities/loadSession").and_then(Value::as_bool) == Some(true);
+    let can_load = can_resume(&init, protocol);
     let opened: Value;
     let sid = match resume {
         Some(id) if can_load => {
             if let Ok(mut st) = ch.acp.lock() {
                 st.loading = true;
             }
-            let r = call(ch, "session/load", json!({ "sessionId": id, "cwd": cwd, "mcpServers": [] }), CALL_TIMEOUT);
+            let (method, params) = resume_request(protocol, id, cwd);
+            let r = call(ch, method, params, CALL_TIMEOUT);
             if let Ok(mut st) = ch.acp.lock() {
                 st.loading = false;
             }
@@ -594,8 +762,10 @@ fn open_session(
             id
         }
     };
+    let mode_config = mode_config_id(&opened);
     if let Ok(mut st) = ch.acp.lock() {
         st.session = Some(sid.clone());
+        st.mode_config = mode_config.clone();
     }
     let path = find_transcript(&agent, &sid);
     if let Ok(mut st) = ch.acp.lock() {
@@ -609,17 +779,20 @@ fn open_session(
         ],
     );
     if let Some(mode) = mode {
-        match call(ch, "session/set_mode", json!({ "sessionId": sid, "modeId": mode }), CALL_TIMEOUT) {
-            Ok(r) => {
-                if let Some(e) = error_text(&r) {
-                    feed(ch, vec![ChannelEvent::Notice(format!("没切到对应的权限档：{e}"))]);
+        match mode_request(protocol, &sid, mode, mode_config.as_deref()) {
+            Some((method, params)) => match call(ch, method, params, CALL_TIMEOUT) {
+                Ok(r) => {
+                    if let Some(e) = error_text(&r) {
+                        feed(ch, vec![ChannelEvent::Notice(format!("没切到对应的权限档：{e}"))]);
+                    }
                 }
-            }
-            Err(e) => feed(ch, vec![ChannelEvent::Notice(format!("没切到对应的权限档：{e}"))]),
+                Err(e) => feed(ch, vec![ChannelEvent::Notice(format!("没切到对应的权限档：{e}"))]),
+            },
+            None => feed(ch, vec![ChannelEvent::Notice("没切到对应的权限档：这家没给出模式配置项".into())]),
         }
     }
-    // 还没换成 configOptions 的家（ACP 早期的 models + session/set_model）：模型照样核对
-    if !has_config(&opened, "model") {
+    // 还没换成 configOptions 的家（ACP v1 早期的 models + session/set_model；v2 已删掉这对）：模型照样核对
+    if protocol < 2 && !has_config(&opened, "model") {
         match models_check(&opened, expect_model) {
             ModelCheck::Fine => {}
             ModelCheck::Switch(want) => {
@@ -645,7 +818,7 @@ fn open_session(
             ModelCheck::Missing { .. } if id == "thought_level" => {}
             ModelCheck::Fine => {}
             ModelCheck::Switch(want) => {
-                match call(ch, "session/set_config_option", json!({ "sessionId": sid, "configId": id, "value": want }), CALL_TIMEOUT) {
+                match call(ch, "session/set_config_option", config_params(protocol, &sid, id, &want), CALL_TIMEOUT) {
                     Ok(r) => {
                         if let Some(e) = error_text(&r) {
                             feed(ch, vec![ChannelEvent::Notice(format!("没能换成 Mesa 选的{what} {want}：{e}"))]);
@@ -678,11 +851,16 @@ pub(crate) enum ModelCheck {
     Missing { want: String, current: String },
 }
 
+/// 配置项的编号：v1 叫 `id`，v2 改叫 `configId`
+fn config_id_of(o: &Value) -> Option<&str> {
+    o.get("configId").or_else(|| o.get("id")).and_then(Value::as_str)
+}
+
 fn has_config(opened: &Value, id: &str) -> bool {
     opened
         .pointer("/result/configOptions")
         .and_then(Value::as_array)
-        .is_some_and(|a| a.iter().any(|o| o.get("id").and_then(Value::as_str) == Some(id)))
+        .is_some_and(|a| a.iter().any(|o| config_id_of(o) == Some(id)))
 }
 
 /// ACP 早期的模型列表（`result.models.currentModelId` / `availableModels[].modelId`）vs Mesa 选的（纯函数）
@@ -711,7 +889,7 @@ pub(crate) fn config_check(opened: &Value, id: &str, want: Option<&str>) -> Mode
     let Some(opt) = opened
         .pointer("/result/configOptions")
         .and_then(Value::as_array)
-        .and_then(|a| a.iter().find(|o| o.get("id").and_then(Value::as_str) == Some(id)))
+        .and_then(|a| a.iter().find(|o| config_id_of(o) == Some(id)))
     else {
         return ModelCheck::Fine;
     };
@@ -876,19 +1054,24 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
         // 对我们请求的回包
         (None, Some(id)) => {
             let n = id.as_i64();
-            let (waiter, was_prompt) = {
+            let (waiter, was_prompt, v2) = {
                 let Ok(mut st) = ch.acp.lock() else { return };
                 let waiter = n.and_then(|n| st.waiters.remove(&n));
                 let was_prompt = n.is_some() && st.prompt == n;
+                let v2 = st.protocol >= 2;
                 if was_prompt {
                     st.prompt = None;
+                    // v2 的成功回包只表示消息收下了，一轮由 idle 的 state_update 收；报错 = 没收下，这一轮就此结束
+                    if v2 && msg.get("error").is_some() {
+                        st.running = false;
+                    }
                 }
-                (waiter, was_prompt)
+                (waiter, was_prompt, v2)
             };
             if let Some(tx) = waiter {
                 let _ = tx.send(msg.clone());
             }
-            if was_prompt {
+            if was_prompt && (!v2 || msg.get("error").is_some()) {
                 let mut events = prompt_end_events(msg);
                 if let Some(ev) = refresh_transcript(ch) {
                     events.push(ev);
@@ -905,7 +1088,8 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                 );
                 return;
             }
-            let params = msg.get("params").cloned().unwrap_or(Value::Null);
+            let protocol = ch.acp.lock().map(|s| s.protocol).unwrap_or(0);
+            let params = normalize_permission(msg.get("params").unwrap_or(&Value::Null), protocol);
             let options = permission_options(&params);
             let discuss = ch.acp.lock().map(|s| s.discuss).unwrap_or(false);
             if discuss && is_mutating(&params) {
@@ -931,11 +1115,42 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
             }
             feed(ch, vec![approval_event(&key, &params)]);
         }
+        // v2：对方撤回了一条还挂着的审批（如这一轮被取消）——按规格回 cancelled 并收掉审批卡
+        (Some("$/cancel_request"), None) => {
+            let Some(key) = msg.pointer("/params/requestId").map(rpc_key) else { return };
+            let Some((rid, _)) = ch.acp.lock().ok().and_then(|mut s| s.pending.remove(&key)) else { return };
+            let _ = write_line(writer, &cancelled(&rid));
+            feed(ch, vec![ChannelEvent::ApprovalResolved { request_id: Some(key) }]);
+        }
         (Some("session/update"), None) => {
-            if ch.acp.lock().map(|s| s.loading).unwrap_or(false) {
+            let (loading, v2, ours, running) = match ch.acp.lock() {
+                Ok(s) => (s.loading, s.protocol >= 2, s.session.clone(), s.running),
+                Err(_) => return,
+            };
+            if loading {
+                return;
+            }
+            // v2 的子代理在自己的 sessionId 上报进度：只认本会话的
+            let sid = msg.pointer("/params/sessionId").and_then(Value::as_str);
+            if v2 && ours.is_some() && sid.is_some() && sid != ours.as_deref() {
                 return;
             }
             if let Some(update) = msg.pointer("/params/update") {
+                if v2 {
+                    if let Some(mut events) = idle_end_events(update) {
+                        // 空闲时的后台 idle 不算一轮结束；只收 Mesa 发起、还在跑的那一轮
+                        if running {
+                            if let Ok(mut st) = ch.acp.lock() {
+                                st.running = false;
+                            }
+                            if let Some(ev) = refresh_transcript(ch) {
+                                events.push(ev);
+                            }
+                            feed(ch, events);
+                        }
+                        return;
+                    }
+                }
                 let mut events = map_update(update);
                 if matches!(
                     update.get("sessionUpdate").and_then(Value::as_str),
@@ -1022,6 +1237,8 @@ fn tool_name(call: &Value) -> String {
     let meta_name = meta
         .and_then(|m| m.get("codebuddy.ai/toolName"))
         .or_else(|| meta.and_then(|m| m.get("x.ai/tool")).and_then(|t| t.get("name")))
+        // v2 的 ToolCallUpdate 多了一个机器可读的 name
+        .or_else(|| call.get("name"))
         .and_then(Value::as_str)
         .unwrap_or("");
     let title = call.get("title").and_then(Value::as_str).unwrap_or("");
@@ -1050,8 +1267,10 @@ pub(crate) fn map_update(update: &Value) -> Vec<ChannelEvent> {
             name: tool_name(update),
             input: tool_input(update),
         }],
+        // v2 删掉了 tool_call：第一条没见过 toolCallId 的 tool_call_update 即创建，下面的「补到参数就再报一次」同样适用；
+        // v2 新增 cancelled 终态（paused 仍算进行中）
         "tool_call_update" => match update.get("status").and_then(Value::as_str) {
-            Some("completed" | "failed") => vec![ChannelEvent::ToolEnd {
+            Some("completed" | "failed" | "cancelled") => vec![ChannelEvent::ToolEnd {
                 call_id: update.get("toolCallId").and_then(Value::as_str).map(String::from),
             }],
             // ACP 允许先报一个空参的 tool_call、再在 pending / in_progress 的更新里补参数与标题：
@@ -1123,7 +1342,10 @@ fn cancelled(id: &Value) -> Value {
 pub(crate) fn approval_event(key: &str, params: &Value) -> ChannelEvent {
     let call = params.get("toolCall").cloned().unwrap_or(Value::Null);
     let input = tool_input(&call);
-    let detail = content_text(call.get("content").unwrap_or(&Value::Null)).filter(|_| input.is_null());
+    // v2 没有主体的审批只给提示文字（title / description，normalize_permission 已把 title 放进 toolCall）
+    let detail = content_text(call.get("content").unwrap_or(&Value::Null))
+        .or_else(|| params.get("description").and_then(Value::as_str).map(String::from))
+        .filter(|_| input.is_null());
     ChannelEvent::ApprovalAsked {
         request_id: Some(key.to_string()),
         call_id: call.get("toolCallId").and_then(Value::as_str).map(String::from),
@@ -1157,16 +1379,19 @@ pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
     let msg = {
         let mut st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
         let sid = st.session.clone().ok_or("还没开好这段对话，稍等一下再发")?;
-        if st.prompt.is_some() {
+        if st.prompt.is_some() || st.running {
             return Err("这一轮还没结束，等它结束或先停止再发".into());
         }
         let (id, msg) = st.request("session/prompt", json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": text }] }));
         st.prompt = Some(id);
+        // v2：idle 的 state_update 可能先于回包到，发出前就记上「在跑」
+        st.running = st.protocol >= 2;
         msg
     };
     if let Err(e) = write_line(&writer, &msg) {
         if let Ok(mut st) = ch.acp.lock() {
             st.prompt = None;
+            st.running = false;
         }
         return Err(e);
     }
@@ -1176,18 +1401,15 @@ pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
 
 /// 原生模式会话内热切权限（不重启进程、不打断后台任务）：2026-11-26 Kimi 2.8.0 实测 session/set_mode 四档均立即生效
 pub(crate) fn set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
-    let (agent, sid) = {
+    let (agent, sid, protocol, mode_config) = {
         let st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
         let sid = st.session.clone().ok_or("还没开好这段对话，稍等一下再切换")?;
-        (st.agent.clone(), sid)
+        (st.agent.clone(), sid, st.protocol, st.mode_config.clone())
     };
     let (mode, discuss) = mode_for_tier(&agent, tier).ok_or("这一档需要重新启动进程才能切换")?;
-    let r = call(
-        ch,
-        "session/set_mode",
-        json!({ "sessionId": sid, "modeId": mode }),
-        Duration::from_secs(10),
-    )?;
+    let (method, params) =
+        mode_request(protocol, &sid, mode, mode_config.as_deref()).ok_or("这一档需要重新启动进程才能切换")?;
+    let r = call(ch, method, params, Duration::from_secs(10))?;
     if let Some(e) = error_text(&r) {
         return Err(format!("没能切换权限：{e}"));
     }
@@ -1200,8 +1422,15 @@ pub(crate) fn set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
 /// 停下这一轮：session/cancel 是通知，回合由 session/prompt 的回包（stopReason = cancelled）收
 pub(crate) fn cancel(ch: &Channel) -> Result<(), String> {
     let writer = writer_of(ch)?;
-    let sid = ch.acp.lock().map_err(|_| "实时通道已关闭")?.session.clone().ok_or("还没开好这段对话")?;
+    let (sid, protocol) = {
+        let st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
+        (st.session.clone().ok_or("还没开好这段对话")?, st.protocol)
+    };
     write_line(&writer, &json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": sid } }))?;
+    // v2 改由对方用 $/cancel_request 撤回挂着的审批（迁移清单 Clients 第 14 条），客户端不再逐条回 cancelled
+    if protocol >= 2 {
+        return Ok(());
+    }
     // 挂着的审批随之作废：ACP 要求客户端对每个未答的 session/request_permission 回 cancelled——
     // 只在本地清掉的话，同步等审批结果的 CLI 不会结束这一轮，session/prompt 的回包永远不来、标签一直「进行中」
     let stale: Vec<(String, Value)> = ch
@@ -1220,6 +1449,130 @@ pub(crate) fn cancel(ch: &Channel) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initialize_negotiates_v2_and_falls_back_to_v1() {
+        // v1 形状的回包（2026-11-28 本机六家对 v2 请求都这样回）
+        let v1 = |v: Value| json!({ "jsonrpc": "2.0", "id": 1, "result": { "protocolVersion": v, "agentCapabilities": { "loadSession": true } } });
+        let v2 = json!({ "id": 1, "result": { "protocolVersion": 2, "info": { "name": "x", "version": "1" }, "capabilities": { "session": {} } } });
+        // 先按 v2 发起：同时带 v2 的 info / capabilities 与 v1 的 clientInfo / clientCapabilities
+        let p = initialize_params(ACP_PREFERRED_VERSION);
+        assert_eq!(p["protocolVersion"], json!(2));
+        assert_eq!(p["info"]["name"], json!("mesa"));
+        assert!(p["capabilities"].is_object() && p["clientCapabilities"]["terminal"] == json!(false));
+        // 回落的 v1 请求与原先写死 v1 时一字不差（不带 v2 字段）
+        let p1 = initialize_params(ACP_FALLBACK_VERSION);
+        assert_eq!(p1["protocolVersion"], json!(1));
+        assert!(p1.get("info").is_none() && p1.get("capabilities").is_none());
+        // 对方认 v2：按 v2 走
+        assert_eq!(negotiate(2, &v2), InitVerdict::Use(2));
+        // 对方回 v1：按 v1 走，不重发 initialize（v1 家可能不接受重复初始化）
+        assert_eq!(negotiate(2, &v1(json!(1))), InitVerdict::Use(1));
+        // 报 2 却是 v1 形状（t3code 记的 Antigravity 旧行为）：按形状认 v1
+        assert_eq!(negotiate(2, &v1(json!(2))), InitVerdict::Use(1));
+        // 对方拒绝 v2（-32022 / -32602）：用 v1 重新初始化
+        let unsupported = json!({ "id": 1, "error": { "code": -32022, "message": "Unsupported protocol version", "data": { "requested": 2, "supported": [1] } } });
+        let invalid = json!({ "id": 1, "error": { "code": -32602, "message": "Invalid params: protocolVersion" } });
+        assert_eq!(negotiate(2, &unsupported), InitVerdict::Retry(1));
+        assert_eq!(negotiate(2, &invalid), InitVerdict::Retry(1));
+        // 回落后的 v1 仍报错：交给 classify_rpc_open_error，不再无限重试
+        assert_eq!(negotiate(1, &invalid), InitVerdict::Fail);
+        // 没报版本或报了怪值：沿用写死 v1 时的放行口径，按 v1 走
+        assert_eq!(negotiate(2, &json!({ "id": 1, "result": {} })), InitVerdict::Use(1));
+        assert_eq!(negotiate(2, &v1(json!("2"))), InitVerdict::Use(1));
+        assert_eq!(negotiate(1, &json!({ "id": 1, "result": {} })), InitVerdict::Use(1));
+        // 认证错误在 v2 上也先回落；v1 再报才按认证错误归类
+        let auth = json!({ "id": 1, "error": { "code": -32000, "message": "Authentication required" } });
+        assert_eq!(negotiate(2, &auth), InitVerdict::Retry(1));
+        assert_eq!(negotiate(1, &auth), InitVerdict::Fail);
+        assert_eq!(classify_rpc_open_error(&auth, "Authentication required", "a", "b").kind, "auth");
+    }
+
+    #[test]
+    fn v2_requests_use_renamed_methods_and_fields() {
+        // 登录：v1 authenticate + authMethods[].id；v2 auth/login + methodId
+        let i1 = json!({ "result": { "authMethods": [{ "id": "cursor_login" }] } });
+        let i2 = json!({ "result": { "authMethods": [{ "methodId": "cursor_login", "name": "Cursor" }] } });
+        assert!(offers_auth(&i1, 1, "cursor_login") && !offers_auth(&i1, 2, "cursor_login"));
+        assert!(offers_auth(&i2, 2, "cursor_login") && !offers_auth(&i2, 1, "cursor_login"));
+        assert_eq!((auth_method(1), auth_method(2)), ("authenticate", "auth/login"));
+        // 接回：v1 看 loadSession 用 session/load；v2 看 capabilities.session 用 session/resume
+        assert!(can_resume(&json!({ "result": { "agentCapabilities": { "loadSession": true } } }), 1));
+        assert!(!can_resume(&json!({ "result": { "agentCapabilities": { "loadSession": true } } }), 2));
+        assert!(can_resume(&json!({ "result": { "capabilities": { "session": {} } } }), 2));
+        assert!(!can_resume(&json!({ "result": { "capabilities": {} } }), 2));
+        assert_eq!(resume_request(1, "s", "/w").0, "session/load");
+        let (m, p) = resume_request(2, "s", "/w");
+        assert_eq!(m, "session/resume");
+        assert_eq!(p, json!({ "sessionId": "s", "cwd": "/w", "mcpServers": [] }));
+        // set_config_option：v2 必须带 type
+        assert!(config_params(1, "s", "model", "m").get("type").is_none());
+        assert_eq!(config_params(2, "s", "model", "m")["type"], json!("id"));
+        // 模式：v1 set_mode；v2 改 category = mode 的配置项，没有就做不到
+        let opened = json!({ "result": { "configOptions": [
+            { "configId": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a", "options": [{ "value": "a", "name": "A" }] },
+            { "configId": "approval", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default", "options": [{ "value": "plan", "name": "Plan" }] }
+        ] } });
+        assert_eq!(mode_config_id(&opened).as_deref(), Some("approval"));
+        assert_eq!(mode_request(1, "s", "plan", None).unwrap(), ("session/set_mode", json!({ "sessionId": "s", "modeId": "plan" })));
+        assert_eq!(
+            mode_request(2, "s", "plan", Some("approval")).unwrap(),
+            ("session/set_config_option", json!({ "sessionId": "s", "configId": "approval", "value": "plan", "type": "id" }))
+        );
+        assert!(mode_request(2, "s", "plan", None).is_none());
+        // v2 的配置项编号叫 configId：模型核对照样认得
+        assert!(has_config(&opened, "model"));
+        assert_eq!(config_check(&opened, "model", Some("a")), ModelCheck::Fine);
+    }
+
+    #[test]
+    fn v2_turn_end_permissions_and_tool_updates_normalize_to_v1_shape() {
+        // 一轮由 idle 的 state_update 收；running / 非 state_update 不算
+        let idle = |stop: Value| json!({ "sessionUpdate": "state_update", "state": "idle", "stopReason": stop });
+        assert_eq!(idle_end_events(&idle(json!("end_turn"))), Some(vec![ChannelEvent::TurnEnd { reason: Some("end_turn".into()) }]));
+        assert_eq!(idle_end_events(&idle(Value::Null)), Some(vec![ChannelEvent::TurnEnd { reason: Some("end_turn".into()) }]));
+        assert_eq!(idle_end_events(&idle(json!("cancelled"))), Some(vec![ChannelEvent::TurnEnd { reason: Some("cancelled".into()) }]));
+        let failed = json!({ "sessionUpdate": "state_update", "state": "idle", "stopReason": "error", "error": { "code": -32603, "message": "boom" } });
+        assert_eq!(
+            idle_end_events(&failed),
+            Some(vec![ChannelEvent::TurnEnd { reason: Some("failed".into()) }, ChannelEvent::ErrorDetail("boom".into())])
+        );
+        assert_eq!(idle_end_events(&json!({ "sessionUpdate": "state_update", "state": "running" })), None);
+        assert_eq!(idle_end_events(&json!({ "sessionUpdate": "agent_message_chunk" })), None);
+        // 审批：v1 原样；v2 的 command 主体整理成 execute 工具调用，只讨论档照样拦
+        let v1p = json!({ "toolCall": { "toolCallId": "t", "kind": "edit" }, "options": [] });
+        assert_eq!(normalize_permission(&v1p, 1), v1p);
+        let cmd = json!({ "sessionId": "s", "title": "Run this script?", "subject": { "type": "command", "command": "rm -rf build", "cwd": "/w", "toolCallId": "t1" }, "options": [{ "optionId": "y", "kind": "allow_once" }] });
+        let n = normalize_permission(&cmd, 2);
+        assert!(is_mutating(&n));
+        match approval_event("k", &n) {
+            ChannelEvent::ApprovalAsked { call_id, input, .. } => {
+                assert_eq!(call_id.as_deref(), Some("t1"));
+                assert_eq!(input["command"], json!("rm -rf build"));
+            }
+            other => panic!("{other:?}"),
+        }
+        // tool_call 主体：工具调用补丁照用，缺标题时补上提示文字
+        let tc = json!({ "title": "Edit file?", "subject": { "type": "tool_call", "toolCall": { "toolCallId": "t2", "kind": "edit" } }, "options": [] });
+        let n = normalize_permission(&tc, 2);
+        assert_eq!(n["toolCall"]["toolCallId"], json!("t2"));
+        assert_eq!(n["toolCall"]["title"], json!("Edit file?"));
+        assert!(is_mutating(&n));
+        // 没有主体：只有提示文字，给通用审批卡
+        let bare = json!({ "title": "Allow network?", "description": "需要联网", "options": [] });
+        match approval_event("k", &normalize_permission(&bare, 2)) {
+            ChannelEvent::ApprovalAsked { detail, input, .. } => {
+                assert!(input.is_null());
+                assert_eq!(detail.as_deref(), Some("需要联网"));
+            }
+            other => panic!("{other:?}"),
+        }
+        // v2 只有 tool_call_update：首条即创建，cancelled 是终态
+        let first = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t3", "title": "Reading configuration file", "kind": "read", "status": "pending" });
+        assert!(matches!(map_update(&first).as_slice(), [ChannelEvent::ToolStart { .. }]));
+        let gone = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t3", "status": "cancelled" });
+        assert_eq!(map_update(&gone), vec![ChannelEvent::ToolEnd { call_id: Some("t3".into()) }]);
+    }
 
     #[test]
     fn kimi_tiers_map_to_acp_modes_with_crossed_names() {

@@ -883,7 +883,7 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
    2026-11-26 加原生层：native_phase 用 e2e_channel 的 E2E_NATIVE 跑发出 + 审批、发出 + 停止两趟（Codex、Qwen、OpenCode、Kimi、Claude Code；Qwen 无停止），只进检查（macOS）；见其 README）
   （scripts/native-probe/：聊天层原生模式第 0 步探针（2026-11-26，docs/design-chat-native-mode.md）——prepare.py 起假网关并按 e2e_dump_launch_plans
    出计划；claude_probe.py 驱动 claude -p 双向 stream-json（can_use_tool 审批 / 提问表单 / 计划模式 / 斜杠命令 / 续接）；acp_probe.py 是通用 ACP 客户端
-   （initialize / session/new|load / prompt / request_permission，Kimi、agy 实测）；tui_resume.py 在伪终端里用 TUI 接回协议会话，看请求带不带旧轮；不进任何测试基线）
+   （initialize / session/new|load / prompt / request_permission，Kimi、agy 实测）；acp_init_probe.py 只做 initialize 握手，对六家 ACP 分别发 v2 / v1 看回哪一版（2026-11-28 版本协商）；tui_resume.py 在伪终端里用 TUI 接回协议会话，看请求带不带旧轮；不进任何测试基线）
   （docs/agent-skills/：维护 Mesa 仓库本身的 Agent 技能（不随应用分发）；mesa-cli-canary = 金丝雀日常维护，装法见其 README）
   （scripts/screen-corpus/：抓屏语料库——corpus.ts 读一屏（菜单 / 信任 / 实时预览 / 输入框）、add-from-capture.ts 从抓屏挑三屏存进
    tests/fixtures/screens/<agent>/，tests/screen-corpus.test.ts 逐份重读；规则见 tests/fixtures/screens/README.md）
@@ -1526,7 +1526,7 @@ src-tauri/src/
                              # 关 hooks；Qwen `-p --resume`），解析分类表；不调用模型、不改会话文件。只有这两家能无头跑，其余家前端只显示总量
   stdio_bridge.rs            # 原生模式的 stdio 桥（2026-11-26，docs/design-chat-native-mode.md）：mesa_helper stdio-bridge -- <CLI>，连回 Mesa 的 127.0.0.1 一次性口（令牌经 MESA_BRIDGE_TOKEN），接 CLI 标准输入输出，标准错误打到终端页；不监听、不读密钥
   chat_channel/claude_native.rs # 原生模式的 Claude Code（2026-11-26，只对 API 密钥 / 中转网关连接）：prepare（桥里起 claude -p 双向 stream-json）、run（读 system / stream_event / assistant / user / control_request / result）、map_message / result_events / permission_reply / session_only（纯函数，单测）、send / cancel（interrupt）/ reply（带提问表单答案）
-  chat_channel/acp.rs        # 原生模式的 ACP 客户端（2026-11-26，首家 Kimi）：prepare（PTY 改起桥）、run（等桥连回、initialize / session/new|load / set_mode / 模型核对）、map_update / approval_event / pick_option（纯函数，单测）、send / cancel / reply
+  chat_channel/acp.rs        # 原生模式的 ACP 客户端（2026-11-26，首家 Kimi）：prepare（PTY 改起桥）、run（等桥连回、initialize 先发 v2 协商并回落 v1（negotiate，2026-11-28）/ session/new|load|resume / set_mode / 模型核对）、map_update / approval_event / pick_option / normalize_permission / idle_end_events（纯函数，单测；v1 / v2 消息形状按 AcpState.protocol 分支）、send / cancel / reply
   chat_channel.rs            # 聊天层结构化旁路（2026-10-20，docs/design-chat-structured-channels.md）：pty_spawn 起进程前
                              #   prepare 按家改参数（Claude / CodeBuddy --settings hooks、Qwen Dual Output、OpenCode 1.x --port + 口令、
                              #   OpenCode 2.x 自起私有 serve（start_opencode2_server，stdin 租约）+ TUI --server、

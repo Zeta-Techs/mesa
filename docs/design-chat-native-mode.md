@@ -206,5 +206,37 @@ Codex 能双客户端：Mesa 的私有 app-server 照旧起、终端里的 TUI �
   - **Cursor 2026.11.22**（`cursor-agent acp`）：实测 `session/new` 前须先执行 `authenticate({ methodId: "cursor_login" })`；已接入握手与 `~/.cursor/projects/*/agent-transcripts/<sid>/<sid>.jsonl` 定位（无假网关，需已登录 Cursor 账号使用）。
 - ✓ **OpenCode 2.x 原生发话**：核对真实 `opencode 2.4.2` OpenAPI（`POST /api/session/{sessionID}/prompt`，体 `{"text": ...}`，默认 `steer`），补齐 `Replier::OpenCode2` 的 `can_send`、`opencode_prompt` 与 `--session` 接回识别。
 - ✓ **双平台金丝雀原生层**：`scripts/cli-canary/canary.py` 放开 Windows `native_phase`，并将原生检查扩至全部 9 路可连假网关对象（`codex`、`qwen`、`opencode`、`opencode2`、`kimi`、`claude-code`、`gemini`、`codebuddy`、`grok`）；同步更新 `upstream.json`。
+- ✓ **ACP 协议版本协商（2026-11-28）**：`acp.rs` 的 `initialize` 不再写死 `protocolVersion: 1`，改为先发 `2`（v2 preview，2026-11-20 起；请求里同时带 v2 的 `info` / `capabilities` 与 v1 的 `clientInfo` / `clientCapabilities`，与 t3code 相同）。协商规则（纯函数 `negotiate`，单测钉住）：
+  - 回包报 `2` 且是 v2 形状（带 `info`）→ 按 v2 走，记入 `AcpState.protocol`；
+  - 其余成功回包一律按 v1 走，**不重发** `initialize`：规格要求对方选「不高于请求的最高一版」并按该版形状回包，v1 家对 v2 请求本就回 `1`；规格也写明只认旧版的家可能不接受重复初始化。报 `2` 却回 v1 形状（t3code 记的 Antigravity 旧行为）按形状认 v1；没给版本或给了怪值，沿用写死 v1 时的放行口径；
+  - 回包报错（`-32022` Unsupported protocol version、`-32602` 等，连接仍未初始化）→ 用 `1` 重新初始化；`1` 仍报错才按原口径归类为认证 / 兼容回落。超时与断开不重试（那是进程没起来）。
+  - 依据：规格仓 `agentclientprotocol/agent-client-protocol`（`docs/protocol/v2/initialization.mdx`「Version negotiation / Repeating Initialization」、`docs/protocol/v2/migration.mdx`、`schema/v2/schema.json` 与 `schema/v1/schema.json` 对照，main@927e3186）；t3code `docs/user/providers-acp.md`「negotiates ACP v2 preview when supported and falls back to ACP v1 automatically」及其 `packages/effect-acp/src/client.ts`（按回包有无 `info` 判版本、不重发）。
+- ✓ **v1 / v2 消息形状差异与 `acp.rs` 的分支**（协商出 v2 才走右列；v1 行为不变）：
+
+  | 方法 | v1 | v2 | Mesa 处理 |
+  |---|---|---|---|
+  | `initialize` | `clientCapabilities` / `clientInfo`；回 `agentCapabilities.loadSession`、`authMethods[].id` | 改 `capabilities` / `info`（必填）；`loadSession` 删除，`capabilities.session` 在即 resume 为基线；`authMethods[].methodId`；`authenticate` → `auth/login` | `initialize_params` 混合两版字段；`can_resume` / `offers_auth` / `auth_method` 按版本取 |
+  | `session/new` | `mcpServers` 必填；回包可带 `modes` / `models` | `mcpServers` 可选；回包去掉 `modes`，必带 `configOptions` | 请求不变（`[]` 两版都合法）；v2 不走 `models` + `session/set_model` 核对 |
+  | `session/load` | 逐条回放后回包 | **删除**，改 `session/resume`（可选 `replayFrom`，回放以 `replay_complete` 收尾） | `resume_request`：v2 发 `session/resume` 且不要回放（正文本来读会话文件） |
+  | `session/prompt` | 回包 `stopReason` = 一轮结束 | 回包只是 `{messageId}`（消息已收下）；一轮由 `session/update` 的 `state_update` `{state:"idle", stopReason}` 收，新增 `error` 停止原因 | v2 发话即记 `running`，`idle_end_events` 收这一轮；`prompt` 回包报错才当失败结束 |
+  | `session/request_permission` | 必填 `toolCall` | 必填 `title` + 可选 `subject`（`tool_call` / `command`）；回包形状不变 | `normalize_permission` 整理回 v1 形状，只讨论档拦截与审批卡照旧；无主体时用 `title` / `description` |
+  | `session/update` | `tool_call` 创建 + `tool_call_update` 修改；`plan`；`current_mode_update` | `tool_call` 删除（首条 `tool_call_update` 即创建）、新增 `cancelled` / `paused`；`plan_update`；`config_option_update` 用 `configId`；新增 `state_update`、`agent_message` 整段 upsert、子代理按自己的 `sessionId` 上报 | 原逻辑已按首条带标题 / 参数的 `tool_call_update` 报开始，补 `cancelled` 终态与 `name` 兜底；v2 只认本会话 `sessionId`；整段 upsert 与计划仍不进实时流（正文读会话文件） |
+  | `session/set_mode` | 有 | **删除**，改 `session/set_config_option`（`category: "mode"` 那一项） | `mode_request`：v2 按 `mode_config_id` 改配置项，这家没给模式项就提示要重开 |
+  | `session/set_config_option` | 选项值不带 `type` | `type: "id"` / `"boolean"` 必填 | `config_params` 按版本加 `type`；配置项编号 `configId` / `id` 两种都认 |
+  | `session/cancel` | 客户端对挂着的审批逐条回 `cancelled` | 名称与参数不变；改由对方发 `$/cancel_request` 撤回审批，客户端不再逐条回 | v2 不逐条回，收到 `$/cancel_request` 回 `cancelled` 并收卡 |
+
+  v2 路径目前没有真 CLI 可跑通（见下表六家都回 v1），只有纯函数单测；等第一家默认回 v2 时须按 `e2e_channel E2E_NATIVE=1` 补一次真机全通。
+  - 本机握手探测（同一 cwd，只发 `initialize` 不开会话；`2` 用 Mesa 实际发的两版字段混合请求体，另发一次 `1`）：
+
+    | 家 | 版本 | 发 2 时回 | 发 1 时回 | `loadSession` |
+    |---|---|---|---|---|
+    | Kimi Code | 2.8.1 | 1 | 1 | true |
+    | Gemini CLI | 0.71.1 | 1 | 1 | true |
+    | Grok Build（`grok agent --no-leader stdio`） | 1.0.92 | 1 | 1 | true |
+    | Cursor（`cursor-agent acp`） | 2026.11.22 | 1 | 1 | true |
+    | CodeBuddy Code | 2.186.0 | 1 | 1 | true |
+    | Antigravity（`agy acp`） | 1.5.18 | 1 | 1 | true |
+
+    六家都按规格回自己支持的 v1、没有一家对 v2 报错，回包也都是 v1 形状（`agentCapabilities` / `agentInfo`），因此当前实际全部走 v1，与改动前的线上消息完全一致；「用 v1 重新初始化」一支只在将来某家对 v2 直接报错时触发。探针脚本 `scripts/native-probe/acp_init_probe.py` 只发 `initialize` 后即结束进程树，不开会话（Windows 本机，2026-11-28）。
 - **2026-11-27 单一工作界面预设拍板（推翻上文「默认关 / 标测试版」）**：设置收口为单一 **工作界面：聊天 / 终端**（沿用 `openSurface`，默认聊天），移出 `chatNativeDefault` 与每对话原生开关；聊天模式默认原生且摘掉「测试版」标签，改为启动自动回落 + 每日金丝雀告警 + 新版 CLI 提示（附「改用终端模式打开」按钮）守护；受连接资格限制（Claude 官方订阅、Antigravity 第三方网关）或自动回落的对话走兼容模式并保留既有测试版标。
 
