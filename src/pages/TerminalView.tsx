@@ -4959,6 +4959,15 @@ export const TerminalView = memo(function TerminalView({
       // 接回仍在运行的既有进程（页面刷新/热重载重挂）：CLI 早已完成启动，不重锁输入与启动稳定闸
       inputReadyRef.current = Boolean(opts?.reattach);
       startupSettledRef.current = Boolean(opts?.reattach);
+      // 进程的旁路可能还登记在启动它的那个标签名下（那个标签已关、侧栏重开同一段对话按 Run 接回了它）：
+      // 改归本标签并立刻取一次快照，否则原生模式一直等不到「已连上」（2026-11-28 实测）
+      if (opts?.reattach) {
+        void invoke<ChatChannelSnapshot | null>("chat_channel_adopt", { ptyId, tabId })
+          .then((s) => {
+            if (s && mountedRef.current && ptyIdRef.current === ptyId) applyChannelRef.current(s);
+          })
+          .catch(() => {});
+      }
     }
     nativeTailRef.current = "";
     kkpArmedRef.current = false;

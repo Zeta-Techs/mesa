@@ -2133,7 +2133,10 @@ enum Replier {
 }
 
 struct Channel {
+    /// 进程启动时的标签号（进了 CCODE_TAB_ID 与 hook 命令行，hooks 日志按它过滤，终身不变）
     tab_id: String,
+    /// 现在由哪个前端标签持有：快照推给它、按标签查通道也认它。别的标签接回这个活进程时改过去（adopt_for_tab）
+    ui_tab: Mutex<String>,
     stop: AtomicBool,
     tracker: Mutex<Tracker>,
     dirty: AtomicBool,
@@ -2838,14 +2841,14 @@ fn prepare_structured(
     }
 }
 
-/// 快照推到哪里：应用里是 `chat-channel-<tabId>` 事件；端到端测试收进一个列表。None = 旁路已关闭
-pub(crate) type Sink = Arc<dyn Fn(Option<ChannelSnapshot>) + Send + Sync>;
+/// 快照推到哪里（第一个参数是当前持有的标签号）：应用里是 `chat-channel-<tabId>` 事件；端到端测试收进一个列表。None = 旁路已关闭
+pub(crate) type Sink = Arc<dyn Fn(&str, Option<ChannelSnapshot>) + Send + Sync>;
 
 /// PTY 起来后：登记并开始盯旁路
 pub(crate) fn start(app: &AppHandle, pty_id: &str, prepared: Prepared) {
     let app = app.clone();
-    let event = format!("chat-channel-{}", prepared.tab_id);
-    let sink: Sink = Arc::new(move |snap| {
+    let sink: Sink = Arc::new(move |tab, snap| {
+        let event = format!("chat-channel-{tab}");
         let _ = match snap {
             Some(s) => app.emit(&event, s),
             None => app.emit(&event, Value::Null),
@@ -2874,6 +2877,7 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
             && matches!(replier, Some(Replier::OpenCode { .. } | Replier::OpenCode2 { .. })));
     let channel = Arc::new(Channel {
         tab_id: tab_id.clone(),
+        ui_tab: Mutex::new(tab_id.clone()),
         stop: AtomicBool::new(false),
         tracker: Mutex::new({
             let mut t = Tracker::new(&tab_id, &agent, kind);
@@ -2895,7 +2899,7 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         .lock()
         .map(|reg| {
             reg.iter()
-                .filter(|(_, c)| c.tab_id == tab_id)
+                .filter(|(_, c)| c.ui_tab() == tab_id)
                 .map(|(k, _)| k.clone())
                 .collect()
         })
@@ -2976,7 +2980,7 @@ fn spawn_flusher(sink: Sink, ch: Arc<Channel>) {
             if ch.dirty.swap(false, Ordering::AcqRel) {
                 let snap = ch.tracker.lock().ok().map(|t| outbound(&t.snap));
                 if let Some(snap) = snap {
-                    sink(Some(snap));
+                    sink(&ch.ui_tab(), Some(snap));
                 }
             }
             std::thread::sleep(EMIT_INTERVAL);
@@ -2985,12 +2989,12 @@ fn spawn_flusher(sink: Sink, ch: Arc<Channel>) {
         if ch.dirty.swap(false, Ordering::AcqRel) {
             let snap = ch.tracker.lock().ok().map(|t| outbound(&t.snap));
             if let Some(snap) = snap {
-                sink(Some(snap));
+                sink(&ch.ui_tab(), Some(snap));
             }
         }
         // 重启接回时旧旁路晚一拍退出：同一标签已有新旁路在发快照，这个 None 会把新的盖掉（快照只在变化时才再发）
         if !superseded(&ch) {
-            sink(None);
+            sink(&ch.ui_tab(), None);
         }
     });
 }
@@ -2999,8 +3003,47 @@ fn spawn_flusher(sink: Sink, ch: Arc<Channel>) {
 fn superseded(ch: &Arc<Channel>) -> bool {
     registry()
         .lock()
-        .map(|reg| reg.values().any(|c| c.tab_id == ch.tab_id && !Arc::ptr_eq(c, ch)))
+        .map(|reg| {
+            let tab = ch.ui_tab();
+            reg.values().any(|c| !Arc::ptr_eq(c, ch) && c.ui_tab() == tab)
+        })
         .unwrap_or(false)
+}
+
+impl Channel {
+    fn ui_tab(&self) -> String {
+        self.ui_tab.lock().map(|t| t.clone()).unwrap_or_else(|_| self.tab_id.clone())
+    }
+}
+
+/// 别的标签接回这个 PTY 上已在跑的进程（按 Run 交回 / 页面重载后重挂）：通道改归它持有。
+/// 原持有的标签已关掉或换了号时，快照仍推给旧标签号、按新标签号也查不到通道，原生模式就永远「还没连上」
+/// （2026-11-28 实测：纯协议原生标签关闭时进程漏收，侧栏重开同一段对话接回了它，发一句等 12 秒后报错）。
+/// 新标签名下若还挂着别的旧通道就收掉；返回接管后的快照，没有通道时为 None
+fn adopt_for_tab(pty_id: &str, tab_id: &str) -> Option<ChannelSnapshot> {
+    let tab = sanitize_tab(tab_id);
+    if tab.is_empty() {
+        return None;
+    }
+    let (ch, stale) = {
+        let reg = registry().lock().ok()?;
+        let ch = reg.get(pty_id)?.clone();
+        let stale: Vec<String> = reg
+            .iter()
+            .filter(|(k, c)| k.as_str() != pty_id && c.ui_tab() == tab)
+            .map(|(k, _)| k.clone())
+            .collect();
+        (ch, stale)
+    };
+    for old in stale {
+        close_for_pty(&old);
+    }
+    if let Ok(mut t) = ch.ui_tab.lock() {
+        *t = tab;
+    }
+    ch.dirty.store(true, Ordering::Release);
+    let snap = outbound(&ch.tracker.lock().ok()?.snap);
+    Some(snap)
 }
 
 fn feed(ch: &Channel, events: Vec<ChannelEvent>) {
@@ -3409,11 +3452,17 @@ fn channel_for_tab(tab_id: &str) -> Option<Arc<Channel>> {
         .lock()
         .ok()?
         .values()
-        .find(|c| c.tab_id == tab)
+        .find(|c| c.ui_tab() == tab)
         .cloned()
 }
 
 // ===== Tauri commands =====
+
+/// 标签接回已在跑的 PTY 后调用：把这个进程的旁路改归本标签，并回当前快照（见 adopt_for_tab）
+#[tauri::command]
+pub fn chat_channel_adopt(pty_id: String, tab_id: String) -> Option<ChannelSnapshot> {
+    adopt_for_tab(&pty_id, &tab_id)
+}
 
 /// 前端挂载 / 热更新后取一次当前快照（之后靠 chat-channel-<tabId> 事件）
 #[tauri::command]
@@ -4100,6 +4149,7 @@ mod tests {
     fn test_channel(tab: &str) -> Arc<Channel> {
         Arc::new(Channel {
             tab_id: tab.into(),
+            ui_tab: Mutex::new(tab.into()),
             stop: AtomicBool::new(false),
             tracker: Mutex::new(Tracker::new(tab, "codex", "codex")),
             dirty: AtomicBool::new(false),
@@ -4125,6 +4175,23 @@ mod tests {
         assert!(!superseded(&other_tab), "别的标签不相干");
         registry().lock().unwrap().remove(&key("new"));
         registry().lock().unwrap().remove(&key("other"));
+    }
+
+    /// 别的标签接回活进程：通道改归新标签（按新标签号查得到、快照推给它），hooks 过滤用的启动标签号不变
+    #[test]
+    fn adopting_tab_takes_over_a_live_channel() {
+        let ch = test_channel("adopt-old");
+        ch.tracker.lock().unwrap().snap.connection = Some("connected");
+        registry().lock().unwrap().insert("adopt-pty".into(), ch.clone());
+        assert!(channel_for_tab("adopt-new").is_none(), "接管前按新标签号查不到——即原生模式一直「还没连上」");
+        let snap = adopt_for_tab("adopt-pty", "adopt-new").expect("接管后回当前快照");
+        assert_eq!(snap.connection, Some("connected"));
+        assert!(channel_for_tab("adopt-new").is_some_and(|c| Arc::ptr_eq(&c, &ch)));
+        assert!(channel_for_tab("adopt-old").is_none());
+        assert_eq!(ch.tab_id, "adopt-old", "进程环境里的标签号不跟着改");
+        assert!(ch.dirty.load(Ordering::Acquire), "接管后要给新标签补推一帧");
+        assert!(adopt_for_tab("adopt-missing", "adopt-new").is_none());
+        registry().lock().unwrap().remove("adopt-pty");
     }
 
     #[test]
@@ -5468,7 +5535,7 @@ mod e2e {
         };
         {
             let snaps = snaps.clone();
-            start_with_sink("e2e-pty", prepared, Arc::new(move |s| {
+            start_with_sink("e2e-pty", prepared, Arc::new(move |_tab, s| {
                 if let Some(s) = s {
                     snaps.lock().unwrap().push(s);
                 }
