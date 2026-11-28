@@ -275,8 +275,10 @@ pub fn run() {
             hooks::migrate_launch_injected();
             // Windows 普通 shell 标签的目录记录文件：上次崩溃 / 强杀没删成的清掉
             pty::purge_cwd_track_files();
-            if let Err(e) = runs::reconcile_stale_runs() {
-                logbuf::record("warn", "runs", &format!("收口上次未完成 Run 失败: {e}"));
+            match runs::reconcile_stale_runs_detail() {
+                // 锁还被上一个实例没退干净的进程占着的，30 秒后再收一次
+                Ok((_, busy)) => runs::reconcile_busy_later(busy, std::time::Duration::from_secs(30)),
+                Err(e) => logbuf::record("warn", "runs", &format!("收口上次未完成 Run 失败: {e}")),
             }
             if let Err(e) = skills::seed_builtin_skills() {
                 logbuf::record("warn", "skills", &format!("内置技能播种失败: {e}"));
