@@ -117,6 +117,7 @@ import {
   hooksApprovalAnswered,
   menuOutgrowsChannel,
   sessionSwitchNote,
+  shouldAcceptChannelLiveText,
   type ChatChannelSnapshot,
 } from "../chat-channel";
 import { resolveCustomRuntimeCwd } from "../custom-runtime";
@@ -687,7 +688,7 @@ export interface SessionLinkState {
   grokLoginStuck: boolean;
   /** 终端画面或结构化旁路里这一轮正在写的回复（live-reply.ts / chat-channel.ts） */
   liveReply: string[] | null;
-  /** liveReply 的来源：markdown = 结构化旁路原始 Markdown（Codex / Qwen / OpenCode）；screen = 终端读屏 */
+  /** liveReply 的来源：markdown = 原生 / 结构化通道原始 Markdown（Codex / Qwen / OpenCode / ACP / Claude 原生）；screen = 终端读屏 */
   liveReplySource: "markdown" | "screen" | null;
   /** 读屏来源时按行还原的样式片段，与 liveReply 一一对应；旁路来源为 null */
   liveReplyStyled: LiveStyledLine[] | null;
@@ -6063,7 +6064,8 @@ export const TerminalView = memo(function TerminalView({
     // 回合结束：马上读一次会话文件；文件稍慢于事件，2.5 秒后再读一次，这一轮开始前发出的话算 CLI 已收下
     // （落盘原文对不上也不再挂着「正在生成回复」、同一句画两遍，见 pendingAfterTurn），都收下了就结束等待
     const turn = snap.turn;
-    if (turn?.endedAt && turn.endedAt !== channelEndHandledRef.current) {
+    const prevHandledEndAt = channelEndHandledRef.current;
+    if (turn?.endedAt && turn.endedAt !== prevHandledEndAt) {
       channelEndHandledRef.current = turn.endedAt;
       // 原生模式的 Kimi（ACP）：斜杠命令的结果只经协议的文字增量回来、不写进会话文件——这一轮一结束就留成「命令 + 结果」，
       // 不然预览一收就什么都看不到了（2026-11-26 实测 /usage、/help）
@@ -6103,15 +6105,15 @@ export const TerminalView = memo(function TerminalView({
       });
       void fetchConversation(true);
     }
-    // 旁路送来的实时文字（Qwen / OpenCode / Codex）取代读屏预览，保留原始 Markdown 走流式渲染：
+    // 原生 / 结构化通道送来的实时文字取代读屏预览，保留原始 Markdown 走流式渲染：
     // - 新回合开始且还没有新正文时清空上一轮残留（直接从终端发话或排队回合续跑时不会闪旧正文）；
-    // - 回合结束那帧若带着最后一段增量（snap.turn.endedAt），一并更新供 settling 期间完整展示，避免尾句截断
+    // - 回合结束那帧（含 150ms 内走完 TurnStart → TextDelta → TurnEnd 的极短回合）同样更新供 settling 期间完整展示，
+    //   已处理过的旧回合后续无关快照不再把旧正文重新写回（shouldAcceptChannelLiveText）
     const live = channelLiveLines(snap);
     if (channelDeliversLiveText(snap) && snap.turn?.seq !== prev?.turn?.seq && !live) {
       clearLiveReply();
     }
-    const acceptClosingLive = Boolean(snap.turn?.endedAt && snap.turn.seq === prev?.turn?.seq);
-    if (live && (channelTurnOpen(snap) || acceptClosingLive)) {
+    if (live && shouldAcceptChannelLiveText(snap, prev, prevHandledEndAt, Date.now())) {
       const prevLive = liveReplyRef.current?.join("\n") ?? null;
       if (prevLive !== live.join("\n") || liveReplySourceRef.current !== "markdown") {
         liveReplyRef.current = live;

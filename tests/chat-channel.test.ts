@@ -26,6 +26,7 @@ import {
   quietScreenMayBeWaiting,
   resolveExitResumeSessionId,
   sessionSwitchNote,
+  shouldAcceptChannelLiveText,
   type ChannelApproval,
   type ChatChannelSnapshot,
 } from "../src/chat-channel.ts";
@@ -491,4 +492,25 @@ test("Agent 退出 / 重开时保留可恢复会话 id：刚接回或已聊过�
     }),
     null,
   );
+});
+
+test("shouldAcceptChannelLiveText：快回合 150ms 内收尾照收预览，已处理的旧回合与重挂陈旧快照绝不回灌", () => {
+  const now = 100_000;
+  const open = snap({ agent: "kimi", kind: "acp", connection: "connected", turn: { ...turn("running"), seq: 2 }, liveText: "流式中" });
+  assert.equal(shouldAcceptChannelLiveText(open, null, null, now), true);
+
+  // 极短回合在 150ms 合并窗口内一次走完 TurnStart → TextDelta → TurnEnd（seq 跳了且 endedAt 已有值）
+  const prevEnded = snap({ agent: "kimi", kind: "acp", connection: "connected", turn: { ...turn("completed"), seq: 1, endedAt: now - 3000 }, liveText: "上一轮" });
+  const fastEnded = snap({ agent: "kimi", kind: "acp", connection: "connected", turn: { ...turn("completed"), seq: 2, endedAt: now - 50 }, liveText: "秒回答案" });
+  assert.equal(shouldAcceptChannelLiveText(fastEnded, prevEnded, now - 3000, now), true, "首次观测到快回合收尾应接收 liveText");
+
+  // 同一轮收尾已被处理过（endedAt === lastHandledEndAt），之后再来无关快照绝不把旧正文重新写回
+  assert.equal(shouldAcceptChannelLiveText(fastEnded, fastEnded, now - 50, now + 100), false);
+
+  // 页面重挂 / 接回已有进程时拿到很久以前结束的旧回合（prev === null 且超过 5 秒）：不当实时预览
+  const staleMount = snap({ agent: "codex", kind: "codex", connection: "connected", turn: { ...turn("completed"), seq: 1, endedAt: now - 60_000 }, liveText: "陈旧正文" });
+  assert.equal(shouldAcceptChannelLiveText(staleMount, null, null, now), false);
+
+  // hooks / 断开通道一律不收
+  assert.equal(shouldAcceptChannelLiveText(snap({ kind: "hooks", turn: turn("running"), liveText: "x" }), null, null, now), false);
 });

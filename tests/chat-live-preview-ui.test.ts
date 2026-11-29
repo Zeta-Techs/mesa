@@ -32,7 +32,13 @@ async function loadBundle() {
           }));
           b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
             loader: "js",
-            contents: `export async function invoke() { return null; } export function convertFileSrc(s) { return s; } export async function openPath() {} export async function openUrl() {}`,
+            contents: `
+              export async function invoke(cmd) { return /exist|list|files|refs|paths|search/i.test(cmd) ? [] : null; }
+              export function convertFileSrc(s) { return s; }
+              export async function openPath() {}
+              export async function openUrl(u) { globalThis.__openedUrls?.push(u); }
+              export async function listen() { return () => {}; }
+            `,
           }));
         },
       },
@@ -50,12 +56,13 @@ function setupDom() {
   });
   const g = globalThis as Record<string, unknown>;
   const saved: Record<string, unknown> = {};
-  for (const key of ["window", "document", "HTMLElement", "Node", "Element", "DOMParser", "IS_REACT_ACT_ENVIRONMENT"]) {
+  for (const key of ["window", "document", "HTMLElement", "HTMLButtonElement", "Node", "Element", "DOMParser", "IS_REACT_ACT_ENVIRONMENT"]) {
     saved[key] = g[key];
   }
   g.window = dom.window;
   g.document = dom.window.document;
   g.HTMLElement = dom.window.HTMLElement;
+  g.HTMLButtonElement = dom.window.HTMLButtonElement;
   g.Node = dom.window.Node;
   g.Element = dom.window.Element;
   g.DOMParser = dom.window.DOMParser;
@@ -127,6 +134,71 @@ test("StreamingMarkdown：流式 Markdown 原生渲染标题 / 粗体 / 未闭�
     await act(async () => root.unmount());
     void dom;
   } finally {
+    cleanup();
+  }
+});
+
+test("StreamingMarkdown：外链 / 本地路径点击被拦截且前段落盘裁头后剩余冻结块不重挂载", async () => {
+  const { createElement, act, createRoot, StreamingMarkdown } = await loadBundle();
+  const { dom, rootEl, cleanup } = setupDom();
+  const openedUrls: string[] = [];
+  const openedFiles: Array<{ path: string; root: string; line: number | null }> = [];
+  (globalThis as any).__openedUrls = openedUrls;
+  try {
+    const root = createRoot(rootEl);
+    await act(async () => {
+      root.render(
+        createElement(StreamingMarkdown, {
+          text: "## 第一段\n\n## 第二段\n\n访问 [官网](https://example.com) 或看 [源码](./src/app.ts#L12)\n\n尾段进行中",
+          showCaret: true,
+          light: false,
+          cwd: "/tmp/work",
+          onOpenFile: (f: { path: string; root: string; line: number | null }) => openedFiles.push(f),
+        }),
+      );
+    });
+    const secondHeading = Array.from(rootEl.querySelectorAll("h2")).find((el) => el.textContent === "第二段");
+    assert.ok(secondHeading, "应渲染第二个标题");
+
+    // 模拟第一段已落盘被 unsyncedMarkdownTail 裁掉：第二段标题 DOM 节点必须复用原节点不重挂载
+    await act(async () => {
+      root.render(
+        createElement(StreamingMarkdown, {
+          text: "## 第二段\n\n访问 [官网](https://example.com) 或看 [源码](./src/app.ts#L12)\n\n尾段继续追加",
+          showCaret: true,
+          light: false,
+          cwd: "/tmp/work",
+          onOpenFile: (f: { path: string; root: string; line: number | null }) => openedFiles.push(f),
+        }),
+      );
+    });
+    assert.equal(rootEl.querySelector("h2"), secondHeading, "前段落盘后剩余冻结块应保持原 DOM 节点不闪烁重挂载");
+
+    // 点击外链：必须 preventDefault 并走 openUrl，不得触发 WebView 原地跳转
+    const extLink = Array.from(rootEl.querySelectorAll("a")).find((a) => a.getAttribute("href") === "https://example.com");
+    assert.ok(extLink);
+    const extEv = new dom.window.MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => {
+      extLink.dispatchEvent(extEv);
+    });
+    assert.equal(extEv.defaultPrevented, true, "流式预览外链点击必须 preventDefault");
+    assert.deepEqual(openedUrls, ["https://example.com"]);
+
+    // 点击本地相对路径链接：preventDefault 并通过 onOpenFile 打开预览
+    const localLink = Array.from(rootEl.querySelectorAll("a")).find((a) => a.getAttribute("href") === "./src/app.ts#L12");
+    assert.ok(localLink);
+    const localEv = new dom.window.MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => {
+      localLink.dispatchEvent(localEv);
+    });
+    assert.equal(localEv.defaultPrevented, true, "流式预览本地链接点击必须 preventDefault");
+    assert.equal(openedFiles.length, 1);
+    assert.equal(openedFiles[0].path, "/tmp/work/src/app.ts");
+    assert.equal(openedFiles[0].line, 12);
+
+    await act(async () => root.unmount());
+  } finally {
+    delete (globalThis as any).__openedUrls;
     cleanup();
   }
 });

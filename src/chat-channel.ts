@@ -69,6 +69,8 @@ export interface ChatChannelSnapshot {
   fallback?: ChannelFallback | null;
   /** 正在跑的工具（最近开始、还没结束的那个；input 是参数 JSON，已截断脱敏）；没有为 null */
   activity: { name: string; input: string; startedAt: number } | null;
+  /** 当前并行在跑的全部工具（按开始先后，最多 8 条）；旧版后端没有该字段 */
+  activities?: Array<{ name: string; input: string; startedAt: number }>;
   /** 这一段思考的摘要（Codex 推理摘要、Qwen / OpenCode 思考增量）；工具开始或正文开始写就清掉 */
   thinking: string | null;
   /** CLI 自己报的一句现状（程序状态旁路的 msg，如 Grok「Connection failed | Retrying (1/15)」）；回合开始 / 结束清掉 */
@@ -292,12 +294,37 @@ export function channelDeliversLiveText(
   );
 }
 
-/** 旁路送来的这一轮实时文字（Qwen / OpenCode / Codex）；保留首行缩进（缩进代码块 / 嵌套列表），只去掉开头空行与尾部空白 */
+/** 旁路送来的这一轮实时文字（Qwen / OpenCode / Codex / ACP / Claude 原生）；保留首行缩进（缩进代码块 / 嵌套列表），只去掉开头空行与尾部空白 */
 export function channelLiveLines(snap: ChatChannelSnapshot | null): string[] | null {
   if (!snap?.liveText || !snap.turn || snap.connection === "disconnected") return null;
   if (!snap.liveText.trim()) return null;
   const text = snap.liveText.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/\s+$/, "");
   return text ? text.split(/\r?\n/) : null;
+}
+
+/** 重新挂载 / 接回已有进程时，超过该时长前就已结束的旧回合不再当成刚收尾的流式正文 */
+const STALE_CLOSED_TURN_MS = 5000;
+
+/**
+ * 这一帧旁路快照里的 liveText 该不该更新进聊天层实时预览：
+ * - 回合仍开着（running / awaiting_approval）：收；
+ * - 这一帧是首次观测到本轮结束（endedAt !== lastHandledEndAt）：即使极短回合在后端 150ms 合并推送内
+ *   一次走完 TurnStart → TextDelta → TurnEnd（prev.turn.seq !== snap.turn.seq），同样收进 settling 展示，
+ *   但重挂时已结束很久的旧回合（prev === null 且超过 STALE_CLOSED_TURN_MS）不误收；
+ * - 已处理过的旧回合后续再收到无关快照（如发新消息前）：绝不把上一轮的 liveText 重新写回。
+ */
+export function shouldAcceptChannelLiveText(
+  snap: ChatChannelSnapshot | null | undefined,
+  prev: ChatChannelSnapshot | null | undefined,
+  lastHandledEndAt: number | null,
+  now = Date.now(),
+): boolean {
+  if (!snap || !channelDeliversLiveText(snap)) return false;
+  if (channelTurnOpen(snap)) return true;
+  const endedAt = snap.turn?.endedAt;
+  if (!endedAt || endedAt === lastHandledEndAt) return false;
+  if (!prev && now - endedAt > STALE_CLOSED_TURN_MS) return false;
+  return true;
 }
 
 export type DecisionPreview =

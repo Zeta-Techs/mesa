@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   completeStreamingMarkdown,
   splitStreamingMarkdownBlocks,
+  streamingMarkdownBlockKeys,
   unsyncedMarkdownTail,
 } from "../src/live-markdown.ts";
 
@@ -108,4 +109,55 @@ test("unsyncedMarkdownTail：未落盘时保留开头裸围栏；部分落盘时
     unsyncedMarkdownTail(mixed, "这是一段已经落盘到会话文件里的说明正文。"),
     ["```", "console.log('streaming');"],
   );
+});
+
+test("unsyncedMarkdownTail：按顺序前缀消费，工具后新段落即使复用前段重复行也不再被整块吞掉", () => {
+  const synced = "先检查一下配置文件。\nconst result = runCheck();";
+  const live = [
+    "先检查一下配置文件。",
+    "const result = runCheck();",
+    "",
+    "工具执行完成后，新的结论如下：",
+    "const result = runCheck();",
+    "全部检查通过。",
+  ];
+  assert.deepEqual(unsyncedMarkdownTail(live, synced), [
+    "工具执行完成后，新的结论如下：",
+    "const result = runCheck();",
+    "全部检查通过。",
+  ]);
+
+  // 已落盘正好切在带语言标签的围栏代码中间：补回原语言起手行
+  const codeLive = ["```python", "x = 1", "y = 2", "```"];
+  assert.deepEqual(unsyncedMarkdownTail(codeLive, "```python\nx = 1"), ["```python", "y = 2", "```"]);
+});
+
+test("streamingMarkdownBlockKeys：前段落盘裁头后，剩余已冻结块保持相同 key", () => {
+  const full = streamingMarkdownBlockKeys(["## 第一节", "第二段说明", "第三段结论"]);
+  const trimmed = streamingMarkdownBlockKeys(["第二段说明", "第三段结论"]);
+  assert.equal(trimmed[0], full[1]);
+  assert.equal(trimmed[1], full[2]);
+  // 相同内容的两个块各自带序号不冲突
+  const dup = streamingMarkdownBlockKeys(["---", "---"]);
+  assert.notEqual(dup[0], dup[1]);
+});
+
+test("completeStreamingMarkdown：块级公式安全闭合与半截 GFM 表格分隔行补全", () => {
+  // 裸 $$ 起手行先隐藏；非空且花括号配平自动闭合；未闭合花括号保持原文不炸 KaTeX
+  assert.equal(completeStreamingMarkdown("$$"), "");
+  assert.equal(completeStreamingMarkdown("$$\nE = mc^2"), "$$\nE = mc^2\n$$");
+  assert.equal(completeStreamingMarkdown("$$\nE = mc^2\n$"), "$$\nE = mc^2\n$$");
+  assert.equal(completeStreamingMarkdown("$$\n\\frac{a"), "$$\n\\frac{a");
+  assert.equal(completeStreamingMarkdown("\\[\n\\alpha + \\beta"), "\\[\n\\alpha + \\beta\n\\]");
+  // 半截 GFM 表格分隔行按表头列数补齐并保留对齐标记
+  assert.equal(
+    completeStreamingMarkdown("| 模型 | 得分 |\n| --"),
+    "| 模型 | 得分 |\n| --- | --- |",
+  );
+  assert.equal(
+    completeStreamingMarkdown("| 模型 | 得分 | 备注 |\n| :--- | ---: |"),
+    "| 模型 | 得分 | 备注 |\n| :--- | ---: | --- |",
+  );
+  // 普通正文后的水平分割线 --- 不误认成表格
+  assert.equal(completeStreamingMarkdown("普通段落\n---"), "普通段落\n---");
 });

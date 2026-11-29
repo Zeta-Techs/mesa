@@ -425,29 +425,40 @@ pub(crate) fn result_events(msg: &Value) -> Vec<ChannelEvent> {
 
 /// stream_event / assistant / user → 旁路事件（纯函数）
 pub(crate) fn map_message(msg: &Value) -> Vec<ChannelEvent> {
+    // 子 Agent 的消息（parent_tool_use_id 非空）一律不进主对话，含 stream_event 的增量正文与思考
+    if msg.get("parent_tool_use_id").is_some_and(|v| !v.is_null()) {
+        return Vec::new();
+    }
     match msg.get("type").and_then(Value::as_str) {
         Some("stream_event") => {
             let ev = msg.get("event").unwrap_or(&Value::Null);
-            if ev.get("type").and_then(Value::as_str) != Some("content_block_delta") {
-                return Vec::new();
-            }
-            let delta = ev.get("delta").unwrap_or(&Value::Null);
-            match delta.get("type").and_then(Value::as_str) {
-                Some("text_delta") => delta
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(|t| vec![ChannelEvent::TextDelta(t.to_string())])
-                    .unwrap_or_default(),
-                Some("thinking_delta") => delta
-                    .get("thinking")
-                    .and_then(Value::as_str)
-                    .map(|t| vec![ChannelEvent::ThinkingDelta(t.to_string())])
-                    .unwrap_or_default(),
+            match ev.get("type").and_then(Value::as_str) {
+                Some("message_start") => vec![ChannelEvent::TextBreak],
+                Some("content_block_start") => match ev.pointer("/content_block/type").and_then(Value::as_str) {
+                    Some("thinking") => vec![ChannelEvent::ThinkingBreak],
+                    Some("text") => vec![ChannelEvent::TextBreak],
+                    _ => Vec::new(),
+                },
+                Some("content_block_delta") => {
+                    let delta = ev.get("delta").unwrap_or(&Value::Null);
+                    match delta.get("type").and_then(Value::as_str) {
+                        Some("text_delta") => delta
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .map(|t| vec![ChannelEvent::TextDelta(t.to_string())])
+                            .unwrap_or_default(),
+                        Some("thinking_delta") => delta
+                            .get("thinking")
+                            .and_then(Value::as_str)
+                            .map(|t| vec![ChannelEvent::ThinkingDelta(t.to_string())])
+                            .unwrap_or_default(),
+                        _ => Vec::new(),
+                    }
+                }
                 _ => Vec::new(),
             }
         }
-        // 子 Agent 的消息（parent_tool_use_id 非空）不进主对话
-        Some("assistant") if msg.get("parent_tool_use_id").is_none_or(Value::is_null) => msg
+        Some("assistant") => msg
             .pointer("/message/content")
             .and_then(Value::as_array)
             .map(|blocks| {
@@ -462,7 +473,7 @@ pub(crate) fn map_message(msg: &Value) -> Vec<ChannelEvent> {
                     .collect()
             })
             .unwrap_or_default(),
-        Some("user") if msg.get("parent_tool_use_id").is_none_or(Value::is_null) => msg
+        Some("user") => msg
             .pointer("/message/content")
             .and_then(Value::as_array)
             .map(|blocks| {
@@ -607,8 +618,20 @@ mod tests {
             if call_id.as_deref() == Some("toolu_1") && name == "Bash" && input["command"] == "ls"));
         let ev = map_message(&json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}));
         assert!(matches!(&ev[..], [ChannelEvent::ToolEnd { call_id }] if call_id.as_deref() == Some("toolu_1")));
-        // 子 Agent 的不进主对话
+        // 子 Agent 的消息与流式增量一律不进主对话
         assert!(map_message(&json!({"type":"assistant","parent_tool_use_id":"toolu_9","message":{"content":[{"type":"tool_use","id":"x","name":"Read","input":{}}]}})).is_empty());
+        assert!(map_message(&json!({"type":"stream_event","parent_tool_use_id":"toolu_9","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"子代理正文"}}})).is_empty());
+        assert!(map_message(&json!({"type":"stream_event","parent_tool_use_id":"toolu_9","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"子代理思考"}}})).is_empty());
+        // message_start 与 content_block_start 正确分段 / 切新思考
+        assert_eq!(map_message(&json!({"type":"stream_event","event":{"type":"message_start"}})), vec![ChannelEvent::TextBreak]);
+        assert_eq!(
+            map_message(&json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}})),
+            vec![ChannelEvent::ThinkingBreak],
+        );
+        assert_eq!(
+            map_message(&json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}})),
+            vec![ChannelEvent::TextBreak],
+        );
     }
 
     #[test]

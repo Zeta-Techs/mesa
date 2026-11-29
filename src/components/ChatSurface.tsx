@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -52,7 +52,7 @@ import type {
 } from "../pages/TerminalPage";
 import type { MenuAnswer, TuiMenu } from "../tui-menu";
 import type { PermissionTierId } from "../chat-permission";
-import { dropAskedEchoOffset, liveReplySupported, sameAsEarlierReply, sameAsPrevReply, unsyncedTailOffset, type LiveStyledLine } from "../live-reply";
+import { dropAskedEchoOffset, liveReplySupported, sameAsEarlierReply, unsyncedTailOffset, type LiveStyledLine } from "../live-reply";
 import { unsyncedMarkdownTail } from "../live-markdown";
 import { CUT_OFF_CONTINUE_TEXT } from "../terminal-tab-persistence";
 import { useRevealedText } from "../text-reveal";
@@ -133,6 +133,28 @@ import { approvalRisk } from "../approval-risk";
  */
 const StableConversationView = memoWithLatestFunctions(ConversationView, { queuedNote: 3 });
 
+/** 思考流里的轻量行内粗体（如 Codex 推理摘要 `**小标题**`）：保留原样换行与紧凑行高，不露出裸星号 */
+function renderThinkingInline(text: string): ReactNode {
+  if (!text.includes("**")) return text;
+  const parts: ReactNode[] = [];
+  const re = /\*\*([^\n*]+?)\*\*/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let k = 0;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    parts.push(
+      <strong key={k++} className="font-medium text-l2">
+        {m[1]}
+      </strong>,
+    );
+    last = m.index + m[0].length;
+  }
+  if (last === 0) return text;
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
 /**
  * 实时思考预览（全十家统一，2026-11-27）：默认限高 6 行并自动滚到底展示最新几行（溢出时顶部渐隐），
  * 既能看到思考持续推进又不撑爆对话区；点「展开」随时看当前完整思考原文，正文到来后整体让位。
@@ -189,7 +211,7 @@ function LiveThinkingPreview({
             clamped ? `ccode-thinking-window${overflow ? " ccode-thinking-window-fade" : ""}` : ""
           }`}
         >
-          {text}
+          {renderThinkingInline(text)}
         </div>
         {expanded && overflow && (
           <button
@@ -418,7 +440,7 @@ export default function ChatSurface({
   tuiNotice?: string[] | null;
   /** 终端画面或结构化旁路里这一轮正在写的回复（live-reply.ts / chat-channel.ts）；会话文件追上的行由这里剔掉 */
   liveReply?: string[] | null;
-  /** liveReply 的来源：markdown = 旁路原始 Markdown（Codex / Qwen / OpenCode）；screen = 终端读屏 */
+  /** liveReply 的来源：markdown = 原生 / 结构化通道原始 Markdown（Codex / Qwen / OpenCode / ACP / Claude 原生）；screen = 终端读屏 */
   liveReplySource?: "markdown" | "screen" | null;
   /** 读屏来源时按行还原的样式片段，与 liveReply 一一对应 */
   liveReplyStyled?: LiveStyledLine[] | null;
@@ -869,6 +891,7 @@ export default function ChatSurface({
   const genElapsed = genStartedAt === null ? 0 : Math.floor((Date.now() - genStartedAt) / 1000);
   // 「这一轮现在在做什么」（chat-status.ts）：说在做的事，不说阶段；过程里已经在动的那一行不在这里重复
   const activity = channel?.activity ?? null;
+  const activities = channel?.activities ?? null;
   // 旁路直接给了实时思考原文（ACP / Claude 原生 / Codex / Qwen / OpenCode）时，原文整段显示在预览位置（shownThinking），
   // 状态行只写「思考中」，不再把思考截成 48 字单行摘要
   const thinking = channel?.thinkingLive ? null : (channel?.thinking ?? null);
@@ -877,12 +900,13 @@ export default function ChatSurface({
     () => ({
       messages,
       activity,
+      activities,
       thinking,
       statusLine,
       cwd: cwd ?? null,
       isWindows: IS_WINDOWS,
     }),
-    [messages, activity, thinking, statusLine, cwd],
+    [messages, activity, activities, thinking, statusLine, cwd],
   );
   const statusBase = useMemo(() => chatStatus(statusInput), [statusInput]);
   const statusPartsBase = useMemo(() => chatStatusParts(statusInput, statusBase), [statusInput, statusBase]);
@@ -937,24 +961,21 @@ export default function ChatSurface({
     const t = window.setTimeout(() => setSettling(false), settleHoldMs(settleBase));
     return () => window.clearTimeout(t);
   }, [settling, settleBase]);
-  // 实时预览：旁路流式 Markdown（Codex / Qwen / OpenCode）或终端读屏富文本（生成中与刚结束的那一会儿显示，追上了自动让位）
+  // 实时预览：原生 / 结构化通道流式 Markdown 或终端读屏富文本（生成中、审批暂停与刚结束收尾期间显示，追上了自动让位）
   const livePreviewMode: "markdown" | "screen" =
     liveReplySource ?? (channelDeliversLiveText(channel) ? "markdown" : "screen");
   const emptyPreview = { livePreview: [] as string[], livePreviewStyled: null as LiveStyledLine[] | null };
   // 还没落进会话文件的那截回复（不看在不在生成：停下那一刻要靠它判断还要不要收尾）
   const previewCandidate = (() => {
     const empty = emptyPreview;
-    // 有「等你决定」时屏上是菜单，不是回复（decision 在下方算，这里直接看三个来源）
+    if (!liveReply?.length || connIssue || grokLoginStuck) return empty;
+    // 读屏来源在弹审批 / 菜单 / 面板时终端上画的是菜单不是回复；原生/结构化 Markdown 来源直接走协议正文流，审批期间照常保留说明文字
     if (
-      !liveReply?.length ||
-      attention === "confirm" ||
-      trustPrompt ||
-      connIssue ||
-      grokLoginStuck ||
-      menuPrompt ||
-      tuiPanel
-    )
+      livePreviewMode === "screen" &&
+      (attention === "confirm" || trustPrompt || menuPrompt || tuiPanel)
+    ) {
       return empty;
+    }
     let lastUser = -1;
     let prevUser = -1;
     messages.forEach((m, i) => {
@@ -971,7 +992,7 @@ export default function ChatSurface({
         .join("\n");
     const synced = replyText(lastUser + 1, messages.length);
     if (livePreviewMode === "markdown") {
-      if (lastUser >= 0 && sameAsPrevReply(liveReply, replyText(prevUser + 1, lastUser))) return empty;
+      // 协议通道每轮 start_turn 已重置 live_text，不做读屏专用的 sameAsPrevReply 拦截，免得吞掉「好的」等短开头
       return { livePreview: unsyncedMarkdownTail(liveReply, synced), livePreviewStyled: null };
     }
     // 分几段的提问（带项目说明的第一句）在终端里隔着空行回显，读屏只认得第一段：其余几段不当回复
@@ -1001,14 +1022,16 @@ export default function ChatSurface({
       livePreviewStyled: alignedStyled ? alignedStyled.slice(tailOff) : null,
     };
   })();
+  const markdownAwaitingApproval = livePreviewMode === "markdown" && running && attention === "confirm";
   if (prevGenerating !== generating) {
     setPrevGenerating(generating);
-    // 停下时会话文件已追上（没有没落盘的预览）就直接收，不进收尾
-    const pendingTail = !generating && previewCandidate.livePreview.length > 0;
+    // 停下时会话文件已追上（没有没落盘的预览）就直接收；审批暂停期本轮仍未结束，不启收尾倒计时
+    const pendingTail = !generating && !markdownAwaitingApproval && previewCandidate.livePreview.length > 0;
     setSettling(pendingTail);
     setSettleBase(pendingTail ? messages : null);
   }
-  const { livePreview, livePreviewStyled } = generating || settling ? previewCandidate : emptyPreview;
+  const { livePreview, livePreviewStyled } =
+    generating || settling || markdownAwaitingApproval ? previewCandidate : emptyPreview;
   // 终端里正在想（Grok 的思考框）：正文出来前照终端原样显示在实时预览的位置，竖线、「◆ Thinking…」、折叠的「…」已在读屏时去掉
   // （2026-10-26 用户：就要原生的思考显示，只把无关的去掉）；正文一出来就让位
   // 结构化通道（ACP / Claude 原生 / Codex / Qwen / OpenCode）直接给出实时思考原文（channel.thinkingLive），照思考预览框流式显示
@@ -2277,6 +2300,19 @@ export default function ChatSurface({
                 text={livePreviewText}
                 showCaret={generating && !decision}
                 light={isLightTheme(theme)}
+                cwd={cwd}
+                onOpenFile={(file) => {
+                  if (onOpenFile) {
+                    onOpenFile(file);
+                    return;
+                  }
+                  useAppStore.getState().setPreviewReq({
+                    path: file.path,
+                    name: file.path.split(/[\\/]/).pop() ?? file.path,
+                    root: file.root,
+                    line: file.line,
+                  });
+                }}
               />
             ) : (
               <LiveScreenPreview

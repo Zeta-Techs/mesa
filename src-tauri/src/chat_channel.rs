@@ -46,10 +46,10 @@ const PROGRAM_STATUS_MIN: &[(&str, (u32, u32, u32))] = &[
 ];
 /// CLI 自己报的一句现状（程序状态 msg）上限
 const STATUS_LINE_CAP: usize = 240;
-/// 这一轮实时文字最多留多少字符（只给预览用，正文以会话文件为准）
-const LIVE_TEXT_CAP: usize = 24_000;
-/// 纯协议原生模式（Kimi ACP / Claude -p）科研长文输出窗口更大，避免大表格或长段预览截头
-const LIVE_TEXT_NATIVE_CAP: usize = 96_000;
+/// 这一轮实时文字最多留多少字节（全流式通道统一 96 KB，避免长代码/科研长表格预览截头）
+const LIVE_TEXT_CAP: usize = 96_000;
+/// 快照里最多携带多少条当前并行在跑的工具活动
+const ACTIVITIES_CAP: usize = 8;
 /// 一段思考摘要最多留多少字节（聊天层只取开头一句当状态）
 const THINKING_CAP: usize = 2_000;
 /// 原生模式思考原文留多少字节（只给正文出来前的预览用，正文以会话文件为准）
@@ -157,6 +157,9 @@ pub struct ChannelSnapshot {
     pub fallback: Option<NativeFallbackDto>,
     /// 正在跑的工具（最近开始、还没结束的那个）：聊天层「现在在做什么」用，比会话文件早到
     pub activity: Option<ActivityDto>,
+    /// 当前并行在跑的全部工具（按开始先后，最多保留 ACTIVITIES_CAP 条）：并发调多个工具时前端状态行可标出「等 N 项」
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activities: Vec<ActivityDto>,
     /// 这一段思考的摘要（Codex 推理摘要、Qwen / OpenCode 的思考增量）；工具开始或正文开始写就清掉
     pub thinking: Option<String>,
     /// 这一段思考的实时原文（ACP / Claude 原生 / Codex / Qwen / OpenCode，留最近 THINKING_LIVE_CAP 字节）：
@@ -313,6 +316,7 @@ impl Tracker {
         self.running.clear();
         self.finished.clear();
         self.snap.activity = None;
+        self.snap.activities.clear();
         self.snap.thinking = None;
         self.snap.thinking_live = None;
         self.pending_thinking_break = false;
@@ -587,6 +591,8 @@ impl Tracker {
             _ => {}
         }
         self.snap.activity = self.running.last().map(|(_, a)| a.clone());
+        let keep_from = self.running.len().saturating_sub(ACTIVITIES_CAP);
+        self.snap.activities = self.running[keep_from..].iter().map(|(_, a)| a.clone()).collect();
     }
 
     fn apply_event(&mut self, ev: ChannelEvent, now: i64) {
@@ -605,6 +611,7 @@ impl Tracker {
                 self.snap.approval = None;
                 self.snap.live_text = None;
                 self.snap.activity = None;
+                self.snap.activities.clear();
                 self.snap.thinking = None;
                 self.snap.thinking_live = None;
                 self.pending_thinking_break = false;
@@ -633,6 +640,7 @@ impl Tracker {
                     self.snap.thinking_live = None;
                     self.pending_thinking_break = false;
                     self.snap.activity = None;
+                    self.snap.activities.clear();
                     self.snap.status_line = None;
                     self.snap.retry = None;
                     self.snap.fallback = None;
@@ -811,16 +819,7 @@ impl Tracker {
                 }
                 self.pending_break = false;
                 live.push_str(&text);
-                let cap = if matches!(self.snap.kind, "acp" | "claude-native") {
-                    LIVE_TEXT_NATIVE_CAP
-                } else {
-                    LIVE_TEXT_CAP
-                };
-                if live.len() > cap {
-                    let cut = live.len() - cap;
-                    let cut = (cut..live.len()).find(|i| live.is_char_boundary(*i)).unwrap_or(0);
-                    live.drain(..cut);
-                }
+                trim_live_markdown_head(live, LIVE_TEXT_CAP);
             }
             ChannelEvent::TextBreak => {
                 self.pending_break = true;
@@ -882,6 +881,118 @@ fn cap(text: &str, max: usize) -> String {
         end -= 1;
     }
     format!("{}\n…（后面还有 {} 字节）", &text[..end], text.len() - end)
+}
+
+fn match_md_fence_open(line: &str) -> Option<(char, usize)> {
+    let trimmed = line.strip_prefix("   ")
+        .or_else(|| line.strip_prefix("  "))
+        .or_else(|| line.strip_prefix(' '))
+        .unwrap_or(line);
+    let ch = trimmed.chars().next()?;
+    if ch != '`' && ch != '~' {
+        return None;
+    }
+    let len = trimmed.bytes().take_while(|&b| b == ch as u8).count();
+    if len < 3 {
+        return None;
+    }
+    // CommonMark: 反引号围栏的语言信息串里不能再含反引号
+    if ch == '`' && trimmed[len..].contains('`') {
+        return None;
+    }
+    Some((ch, len))
+}
+
+fn is_md_fence_close(line: &str, ch: char, min_len: usize) -> bool {
+    let trimmed = line.strip_prefix("   ")
+        .or_else(|| line.strip_prefix("  "))
+        .or_else(|| line.strip_prefix(' '))
+        .unwrap_or(line);
+    let len = trimmed.bytes().take_while(|&b| b == ch as u8).count();
+    len >= min_len && trimmed[len..].trim().is_empty()
+}
+
+fn is_md_math_opener(line: &str) -> Option<&'static str> {
+    let t = line.strip_prefix("   ")
+        .or_else(|| line.strip_prefix("  "))
+        .or_else(|| line.strip_prefix(' '))
+        .unwrap_or(line)
+        .trim_end_matches([' ', '\t']);
+    match t {
+        "$$" => Some("$$"),
+        "\\[" => Some("\\["),
+        _ => None,
+    }
+}
+
+fn is_md_math_closer(line: &str, opener: &str) -> bool {
+    let t = line.strip_prefix("   ")
+        .or_else(|| line.strip_prefix("  "))
+        .or_else(|| line.strip_prefix(' '))
+        .unwrap_or(line)
+        .trim_end_matches([' ', '\t']);
+    match opener {
+        "$$" => t == "$$",
+        "\\[" => t == "\\]",
+        _ => false,
+    }
+}
+
+/// 超出上限时按整行从头部裁切流式 Markdown：若裁切点落在未闭合的围栏代码块或块级公式内部，
+/// 在剩余正文前补回原起手行（如 ```` ```python ```` / `$$`），防止后续代码块内外反转。
+fn trim_live_markdown_head(live: &mut String, cap: usize) {
+    if live.len() <= cap {
+        return;
+    }
+    let mut fence: Option<(char, usize, String)> = None;
+    let mut math: Option<&'static str> = None;
+    let mut offset = 0usize;
+    let total = live.len();
+
+    for raw in live.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\r', '\n']);
+        if let Some((ch, flen, _)) = &fence {
+            if is_md_fence_close(line, *ch, *flen) {
+                fence = None;
+            }
+        } else if let Some(m) = math {
+            if is_md_math_closer(line, m) {
+                math = None;
+            }
+        } else if let Some((ch, flen)) = match_md_fence_open(line) {
+            fence = Some((ch, flen, line.to_string()));
+        } else if let Some(m) = is_md_math_opener(line) {
+            math = Some(m);
+        }
+
+        offset += raw.len();
+        if offset >= total {
+            break;
+        }
+        let opener: Option<&str> = fence
+            .as_ref()
+            .map(|(_, _, l)| l.as_str())
+            .or(math);
+        let prefix_len = opener.map_or(0, |o| o.len() + 1);
+        let remaining = total - offset;
+        if remaining + prefix_len <= cap {
+            if let Some(o) = opener {
+                let mut rebuilt = String::with_capacity(prefix_len + remaining);
+                rebuilt.push_str(o);
+                rebuilt.push('\n');
+                rebuilt.push_str(&live[offset..]);
+                *live = rebuilt;
+            } else {
+                live.drain(..offset);
+            }
+            return;
+        }
+    }
+
+    // 单行超长（无换行或最后一行本身超过上限）：按 UTF-8 字符边界兜底裁切
+    let cut = live.len() - cap;
+    let cut = (cut..live.len()).find(|i| live.is_char_boundary(*i)).unwrap_or(0);
+    live.drain(..cut);
 }
 
 fn redact_cap(text: &str) -> String {
@@ -4736,17 +4847,49 @@ mod tests {
         assert_eq!(c.snap.thinking_live, None, "Codex 开始写正文后思考流让位");
     }
 
-    /// 纯协议原生模式（ACP / Claude -p）长文实时预览保留更大窗口，避免科研长表格截头
+    /// 全流式通道统一 96 KB 预览窗口，且超限裁头时保持 Markdown 围栏/公式起手行不断裂
     #[test]
     fn native_live_text_keeps_larger_window() {
         let mut t = Tracker::new("tab-long", "claude-code", "claude-native");
         t.apply(ChannelEvent::TurnStart, 1);
         t.apply(ChannelEvent::TextDelta("a".repeat(40_000)), 2);
         assert_eq!(t.snap.live_text.as_deref().map(str::len), Some(40_000));
+        // Codex / Qwen / OpenCode 同样享受 96 KB 窗口，不再被 24 KB 截头
         let mut q = Tracker::new("tab-q", "qwen", "qwen");
         q.apply(ChannelEvent::TurnStart, 1);
         q.apply(ChannelEvent::TextDelta("b".repeat(40_000)), 2);
-        assert_eq!(q.snap.live_text.as_deref().map(str::len), Some(LIVE_TEXT_CAP));
+        assert_eq!(q.snap.live_text.as_deref().map(str::len), Some(40_000));
+        // 超过上限从代码块中间裁切：补回原围栏语言起手行，避免代码/正文内外反转
+        let mut s = format!("前言行\n\n```python\n{}", "print(1234567890)\n".repeat(40));
+        trim_live_markdown_head(&mut s, 120);
+        assert!(s.len() <= 120, "trimmed len={}", s.len());
+        assert!(s.starts_with("```python\n"), "应补回原代码块起手行，实际：{s}");
+        assert!(s.ends_with("print(1234567890)\n"));
+        // 若裁切点落在已闭合代码块之后，不误补围栏
+        let mut closed = format!("```python\nold()\n```\n\n{}", "正文说明行。\n".repeat(20));
+        trim_live_markdown_head(&mut closed, 80);
+        assert!(closed.len() <= 80);
+        assert!(!closed.starts_with("```"), "闭合后的正文不应误补围栏，实际：{closed}");
+        // 超长单行兜底按字符边界截断
+        let mut one_line = "中".repeat(50);
+        trim_live_markdown_head(&mut one_line, 30);
+        assert!(one_line.len() <= 30 && one_line.ends_with('中'));
+    }
+
+    #[test]
+    fn concurrent_tools_populate_activities_and_clear_individually() {
+        let mut t = Tracker::new("tab-par", "claude-code", "claude-native");
+        t.apply(ChannelEvent::TurnStart, 1);
+        t.apply(ChannelEvent::ToolStart { call_id: Some("c1".into()), name: "Read".into(), input: json!({"file_path": "/w/a.ts"}) }, 2);
+        t.apply(ChannelEvent::ToolStart { call_id: Some("c2".into()), name: "Read".into(), input: json!({"file_path": "/w/b.ts"}) }, 3);
+        t.apply(ChannelEvent::ToolStart { call_id: Some("c3".into()), name: "Grep".into(), input: json!({"pattern": "foo"}) }, 4);
+        assert_eq!(t.snap.activities.len(), 3);
+        assert_eq!(t.snap.activity.as_ref().map(|a| a.name.as_str()), Some("Grep"));
+        t.apply(ChannelEvent::ToolEnd { call_id: Some("c2".into()) }, 5);
+        assert_eq!(t.snap.activities.len(), 2);
+        t.apply(ChannelEvent::TextDelta("好了".into()), 6);
+        assert!(t.snap.activities.is_empty());
+        assert!(t.snap.activity.is_none());
     }
 
     /// 原生模式：经通道发起 / 停止时要知道当前回合 id，且我们请求的回包要原样交给等着的那一方

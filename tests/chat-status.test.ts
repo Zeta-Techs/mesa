@@ -218,4 +218,15 @@ test("chatStatusParts：把思考摘要、文件增删、命令胶囊与等你�
     target: "是否信任这个目录",
     targetKind: "plain",
   });
+  // 多工具并行时在状态行标出并行总数
+  const parallel = [
+    { name: "Read", input: JSON.stringify({ file_path: "/w/src/a.ts" }) },
+    { name: "Read", input: JSON.stringify({ file_path: "/w/src/b.ts" }) },
+    { name: "Grep", input: JSON.stringify({ pattern: "foo" }) },
+  ];
+  assert.deepEqual(chatStatus({ ...base, activity: parallel[2], activities: parallel }), {
+    kind: "tool",
+    text: "搜索 foo 等 3 项",
+  });
+  assert.equal(chatStatusParts({ ...base, activity: parallel[2], activities: parallel }).note, "共 3 项并行");
 });

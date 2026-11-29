@@ -1,14 +1,16 @@
 /**
- * 聊天层结构化旁路（Codex / Qwen / OpenCode）流式 Markdown 渲染的纯逻辑：
- * - 分块（splitStreamingMarkdownBlocks）：把已写完的顶层块与正在写的末尾块分开，已完成块不变即可 memo，避免高亮/公式闪烁；
- * - 补全（completeStreamingMarkdown）：对末尾块里尚未闭合的围栏代码、行内代码、粗体、斜体、删除线与半截链接/图片做无闪烁稳态补全；
- * - 同步去重（unsyncedMarkdownTail）：在会话文件追上时剔除已落盘行，但保留紧挨未落盘正文前的围栏 / 公式起手行。
+ * 聊天层原生 / 结构化通道（Codex / Qwen / OpenCode / ACP / Claude 原生）流式 Markdown 渲染的纯逻辑：
+ * - 分块（splitStreamingMarkdownBlocks）与稳定键（streamingMarkdownBlockKeys）：把已写完的顶层块与正在写的末尾块分开，
+ *   已完成块即使前面段落落盘裁头也保持相同 key，避免 memo 失效与重复高亮闪烁；
+ * - 补全（completeStreamingMarkdown）：对末尾块里尚未闭合的围栏代码、块级公式、半截表格分隔行、行内代码、粗体、斜体、
+ *   删除线与半截链接/图片做无闪烁稳态补全；
+ * - 同步去重（unsyncedMarkdownTail）：按顺序前缀消费已落盘正文，不再误吞工具后复用的重复行，并保留未闭合围栏/公式起手行。
  */
-import { unsyncedTailOffset } from "./live-reply.ts";
 
 interface FenceState {
   ch: "`" | "~";
   len: number;
+  line: string;
 }
 
 function matchFenceOpen(line: string): FenceState | null {
@@ -17,7 +19,7 @@ function matchFenceOpen(line: string): FenceState | null {
   const ch = m[1][0] as "`" | "~";
   // CommonMark: backtick info string cannot contain backticks
   if (ch === "`" && line.slice(m[0].length).includes("`")) return null;
-  return { ch, len: m[1].length };
+  return { ch, len: m[1].length, line };
 }
 
 function isFenceClose(line: string, fence: FenceState): boolean {
@@ -94,7 +96,78 @@ export function splitStreamingMarkdownBlocks(text: string): string[] {
 }
 
 /**
- * 补全流式输出末尾一块里未闭合的 Markdown 语法，避免先闪 `**`、`` ` ``、半截围栏或半截链接再跳变。
+ * 为已完成的流式 Markdown 顶层块生成稳定 React key（基于块内容指纹 + 同内容出现序号）：
+ * 当前面已落盘的块被 unsyncedMarkdownTail 裁掉时，后面尚未落盘的已冻结块保持原 key，不会错位重挂载或闪高亮。
+ */
+export function streamingMarkdownBlockKeys(blocks: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return blocks.map((block) => {
+    let h = 2166136261;
+    for (let i = 0; i < block.length; i++) {
+      h ^= block.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    const base = `${(h >>> 0).toString(36)}:${block.length}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return `${base}#${n}`;
+  });
+}
+
+function hasBalancedBraces(tex: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < tex.length; i++) {
+    const ch = tex[i];
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+function splitTableCells(line: string): string[] | null {
+  if (!line.includes("|")) return null;
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  if (!trimmed) return null;
+  const cells = trimmed.split("|");
+  return cells.length >= 2 ? cells : null;
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const cells = splitTableCells(line);
+  if (!cells) return false;
+  return cells.every((c) => /^\s*:?-{1,}:?\s*$/.test(c));
+}
+
+/** 末尾行是刚写到一半的 GFM 表格分隔行（如 `| --` / `| :--- |`）时按表头列数补全，避免先露原始短横线再跳成表格 */
+function completePartialTableSeparator(prevLine: string, lastLine: string): string | null {
+  if (isTableSeparatorLine(prevLine)) return null;
+  const headerCells = splitTableCells(prevLine);
+  if (!headerCells) return null;
+  const trimmed = lastLine.trim();
+  if (!trimmed || !/[|-]/.test(trimmed)) return null;
+  if (!/^\|?(?:[ \t]*:?-{0,}:?[ \t]*\|)*[ \t]*:?-{0,}:?[ \t]*\|?$/.test(trimmed)) return null;
+  const rawCells = trimmed.replace(/^\|/, "").replace(/\|$/, "").split("|");
+  const normalized = headerCells.map((_, idx) => {
+    const c = (rawCells[idx] ?? "").trim();
+    const left = c.startsWith(":");
+    const right = c.length > 1 && c.endsWith(":");
+    if (left && right) return ":---:";
+    if (left) return ":---";
+    if (right) return "---:";
+    return "---";
+  });
+  return `| ${normalized.join(" | ")} |`;
+}
+
+/**
+ * 补全流式输出末尾一块里未闭合的 Markdown 语法，避免先闪 `**`、`` ` ``、半截围栏、半截表格分隔行、未闭合公式或半截链接再跳变。
  */
 export function completeStreamingMarkdown(text: string): string {
   const normalized = text.replace(/\r\n/g, "\n");
@@ -102,6 +175,7 @@ export function completeStreamingMarkdown(text: string): string {
   const lines = normalized.split("\n");
   let fence: FenceState | null = null;
   let mathBlock: "$$" | "\\[" | null = null;
+  let mathStart = -1;
   let lastClosedBlock = false;
 
   for (let idx = 0; idx < lines.length; idx++) {
@@ -117,9 +191,11 @@ export function completeStreamingMarkdown(text: string): string {
     if (mathBlock) {
       if (mathBlock === "$$" && /^ {0,3}\$\$[ \t]*$/.test(line)) {
         mathBlock = null;
+        mathStart = -1;
         if (isLast) lastClosedBlock = true;
       } else if (mathBlock === "\\[" && /^ {0,3}\\\][ \t]*$/.test(line)) {
         mathBlock = null;
+        mathStart = -1;
         if (isLast) lastClosedBlock = true;
       }
       continue;
@@ -131,10 +207,12 @@ export function completeStreamingMarkdown(text: string): string {
     }
     if (/^ {0,3}\$\$[ \t]*$/.test(line)) {
       mathBlock = "$$";
+      mathStart = idx;
       continue;
     }
     if (/^ {0,3}\\\[[ \t]*$/.test(line)) {
       mathBlock = "\\[";
+      mathStart = idx;
     }
   }
 
@@ -148,13 +226,42 @@ export function completeStreamingMarkdown(text: string): string {
     return out.join("\n");
   }
 
-  // 未闭合块级公式或末尾行刚闭合围栏 / 块级公式：保留原样，不按行内语法处理
-  if (mathBlock || lastClosedBlock) return normalized;
+  // 未闭合块级公式：刚吐出裸 `$$` / `\[` 时先隐藏起手行；有非空内容且花括号配平、末尾无悬空反斜杠时自动闭合渲染
+  if (mathBlock) {
+    const out = lines.slice();
+    const lastLine = out[out.length - 1];
+    if (
+      out.length > mathStart + 1 &&
+      ((mathBlock === "$$" && /^ {0,3}\$[ \t]*$/.test(lastLine)) ||
+        (mathBlock === "\\[" && /^ {0,3}\\[ \t]*$/.test(lastLine)))
+    ) {
+      out.pop();
+    }
+    const body = out.slice(mathStart + 1).join("\n").trim();
+    if (!body) return lines.slice(0, mathStart).join("\n");
+    if (hasBalancedBraces(body) && !/\\$/.test(body)) {
+      out.push(mathBlock === "$$" ? "$$" : "\\]");
+      return out.join("\n");
+    }
+    return normalized;
+  }
+
+  // 末尾行刚闭合围栏 / 块级公式：保留原样，不按行内语法处理
+  if (lastClosedBlock) return normalized;
 
   const last = lines[lines.length - 1];
   // 刚吐出 `#` / `##` 还没到标题正文：先藏掉这行，免得裸露井号闪一下
   if (/^ {0,3}#{1,6}[ \t]*$/.test(last)) {
     return lines.slice(0, -1).join("\n");
+  }
+
+  // 表头后的半截 GFM 表格分隔行（如 `| --`）立即补齐，提前进入表格排版
+  if (lines.length >= 2) {
+    const completedSep = completePartialTableSeparator(lines[lines.length - 2], last);
+    if (completedSep) {
+      lines[lines.length - 1] = completedSep;
+      return lines.join("\n");
+    }
   }
 
   lines[lines.length - 1] = completeInlineLine(last);
@@ -353,18 +460,115 @@ function stripDanglingLinkOrImage(line: string): string {
 
 const MD_OPENER_LINE = /^ {0,3}(?:`{3,}|~{3,}|\$\$|\\\[)[ \t]*$/;
 
+function normMd(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+function advanceBlockState(
+  line: string,
+  state: { fence: FenceState | null; math: "$$" | "\\[" | null },
+): { fence: FenceState | null; math: "$$" | "\\[" | null } {
+  if (state.fence) {
+    return isFenceClose(line, state.fence) ? { fence: null, math: null } : state;
+  }
+  if (state.math) {
+    if (
+      (state.math === "$$" && /^ {0,3}\$\$[ \t]*$/.test(line)) ||
+      (state.math === "\\[" && /^ {0,3}\\\][ \t]*$/.test(line))
+    ) {
+      return { fence: null, math: null };
+    }
+    return state;
+  }
+  const opened = matchFenceOpen(line);
+  if (opened) return { fence: opened, math: null };
+  if (/^ {0,3}\$\$[ \t]*$/.test(line)) return { fence: null, math: "$$" };
+  if (/^ {0,3}\\\[[ \t]*$/.test(line)) return { fence: null, math: "\\[" };
+  return state;
+}
+
 /**
- * Markdown 旁路版的未落盘尾部截取：
- * - 还没有已落盘正文时原样保留（不跳过开头的裸围栏 ``` 或 $$）；
- * - 有已落盘正文时与 unsyncedTail 同口径，但若紧挨第一行未落盘内容前是裸围栏 / 公式起手行则一并带上。
+ * 原生 / 结构化 Markdown 通道的未落盘尾部截取：
+ * - 还没有已落盘正文时原样保留；
+ * - 有已落盘正文时按顺序前缀消费 `synced`（推进游标 `pos`），一旦已落盘内容消耗完毕立即停止——
+ *   工具调用后的新段落即便复用了前段出现过的代码行、表格行或小标题，也不会被误判成已落盘而吞掉；
+ * - 若未落盘起点紧跟裸围栏 / 公式起手行则一并带回；若起点落在已打开但未闭合的围栏/公式内部，补回原起手行（含语言名）。
  */
 export function unsyncedMarkdownTail(live: readonly string[], synced: string): string[] {
   if (!live.length) return [];
-  if (!synced.trim()) return [...live];
-  let idx = unsyncedTailOffset(live, synced);
-  if (idx < 0) return [];
-  while (idx > 0 && MD_OPENER_LINE.test(live[idx - 1])) {
-    idx--;
+  const done = normMd(synced);
+  if (!done) return [...live];
+
+  const statesBefore: Array<{ fence: FenceState | null; math: "$$" | "\\[" | null }> = [];
+  let state: { fence: FenceState | null; math: "$$" | "\\[" | null } = { fence: null, math: null };
+  for (const line of live) {
+    statesBefore.push(state);
+    state = advanceBlockState(line, state);
   }
-  return live.slice(idx);
+
+  const nextContentNorm = (from: number): string => {
+    for (let j = from; j < live.length; j++) {
+      const m = normMd(live[j]);
+      if (m) return m;
+    }
+    return "";
+  };
+
+  let pos = 0;
+  let matchedAny = false;
+  let firstUnsynced = -1;
+
+  for (let i = 0; i < live.length; i++) {
+    const n = normMd(live[i]);
+    if (!n) continue;
+    if (pos >= done.length) {
+      firstUnsynced = i;
+      break;
+    }
+    if (done.startsWith(n, pos)) {
+      pos += n.length;
+      matchedAny = true;
+      continue;
+    }
+    const hit = done.indexOf(n, pos);
+    if (!matchedAny) {
+      // 流式缓冲头部被 96KB 上限裁掉时，live 首行可能落在 synced 中段：要求够长或紧邻下一行连续命中才认作锚点
+      const nextN = nextContentNorm(i + 1);
+      const contiguousNext = nextN.length > 0 && hit >= 0 && done.startsWith(nextN, hit + n.length);
+      if (hit >= 0 && (hit === 0 || n.length >= 8 || contiguousNext)) {
+        pos = hit + n.length;
+        matchedAny = true;
+        continue;
+      }
+      firstUnsynced = i;
+      break;
+    }
+    if (hit >= 0 && hit - pos <= 40 && n.length >= 6) {
+      pos = hit + n.length;
+      continue;
+    }
+    firstUnsynced = i;
+    break;
+  }
+
+  if (firstUnsynced < 0) return [];
+
+  let startIdx = firstUnsynced;
+  while (
+    startIdx > 0 &&
+    (MD_OPENER_LINE.test(live[startIdx - 1]) ||
+      (matchFenceOpen(live[startIdx - 1]) !== null && !normMd(live[startIdx - 1])))
+  ) {
+    startIdx--;
+  }
+
+  const tail = live.slice(startIdx);
+  const openBefore = statesBefore[startIdx];
+  if (openBefore?.fence && matchFenceOpen(tail[0] ?? "") === null) {
+    return [openBefore.fence.line, ...tail];
+  }
+  if (openBefore?.math && !MD_OPENER_LINE.test(tail[0] ?? "")) {
+    return [openBefore.math, ...tail];
+  }
+  return tail;
 }

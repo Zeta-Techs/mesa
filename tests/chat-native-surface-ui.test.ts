@@ -1208,3 +1208,98 @@ test("信任目录卡（2026-11-29）：标题是一句问话，路径另起一�
     await env.cleanup();
   }
 });
+
+test("原生流式渲染加固：审批弹出保留前置说明、不误杀重复短回复、Codex 思考小标题去裸星号", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  try {
+    // 1. 模型先流式输出说明，紧接着请求工具审批：审批卡弹出期间，未落盘的前置说明必须保留在上方不消失
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            attention: "confirm",
+            channel: baseChannel({
+              turn: { seq: 1, status: "awaiting_approval", stopReason: null, startedAt: 1, endedAt: null },
+              liveText: "我先运行测试脚本确认当前报错原因：",
+              approval: {
+                requestId: "req-keep-pretext",
+                replyable: true,
+                toolName: "Bash",
+                kind: "execute",
+                command: "npm test",
+                path: null,
+                oldText: null,
+                newText: null,
+                diff: null,
+                detail: null,
+                alwaysLabel: "本会话都允许",
+              },
+            }),
+            liveReply: ["我先运行测试脚本确认当前报错原因："],
+            liveReplySource: "markdown",
+          }),
+        ),
+      );
+    });
+    assert.ok(
+      env.rootEl.textContent?.includes("我先运行测试脚本确认当前报错原因："),
+      "原生审批弹出期间，审批前流式输出的正文说明不应消失",
+    );
+    assert.ok(env.rootEl.textContent?.includes("npm test"), "审批卡应同屏显示");
+    assert.equal(env.rootEl.querySelector(".ccode-live-caret"), null, "等待审批时不亮闪烁光标");
+
+    // 2. 新一轮开头恰好是上一轮长回复里的短句（如「好的」）：原生通道不误走 sameAsPrevReply 拦截
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            attention: "working",
+            messages: [
+              { role: "user", blocks: [{ kind: "text", text: "第一问", toolName: null }], timestamp: null, usage: null, id: "u1" },
+              { role: "assistant", blocks: [{ kind: "text", text: "好的，我来帮你检查一下全部配置文件。", toolName: null }], timestamp: null, usage: null, id: "a1" },
+              { role: "user", blocks: [{ kind: "text", text: "第二问", toolName: null }], timestamp: null, usage: null, id: "u2" },
+            ],
+            channel: baseChannel({
+              turn: { seq: 2, status: "running", stopReason: null, startedAt: 10, endedAt: null },
+              liveText: "好的",
+            }),
+            liveReply: ["好的"],
+            liveReplySource: "markdown",
+          }),
+        ),
+      );
+    });
+    assert.ok(env.rootEl.querySelector(".ccode-live-md")?.textContent?.includes("好的"), "原生模式短回复不应被上一轮子串拦截");
+
+    // 3. Codex 思考摘要里的 **小标题** 渲染为粗体，不露出裸星号
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "codex",
+            attention: "working",
+            channel: baseChannel({
+              agent: "codex",
+              kind: "codex",
+              turn: { seq: 3, status: "running", stopReason: null, startedAt: 20, endedAt: null },
+              thinking: "**梳理渲染链路**\n先检查流式组件。",
+              thinkingLive: "**梳理渲染链路**\n先检查流式组件。",
+              liveText: null,
+            }),
+            liveReply: null,
+            liveReplySource: null,
+          }),
+        ),
+      );
+    });
+    assert.equal(env.rootEl.querySelector(".ccode-thinking-window strong")?.textContent, "梳理渲染链路");
+    assert.equal(env.rootEl.querySelector(".ccode-thinking-window")?.textContent?.includes("**"), false);
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});

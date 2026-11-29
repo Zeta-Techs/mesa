@@ -83,23 +83,40 @@ const MAX_CHARS = 60_000;
 
 type HljsCore = typeof import("highlight.js").default;
 let corePromise: Promise<HljsCore> | null = null;
+let cachedCore: HljsCore | null = null;
 const registered = new Map<string, Promise<void>>();
+const loadedLanguages = new Set<string>();
 
 async function ensureLanguage(name: string): Promise<HljsCore> {
-  corePromise ??= import("highlight.js/lib/core").then((m) => m.default as HljsCore);
+  if (cachedCore && loadedLanguages.has(name)) return cachedCore;
+  corePromise ??= import("highlight.js/lib/core").then((m) => {
+    cachedCore = m.default as HljsCore;
+    return cachedCore;
+  });
   const hljs = await corePromise;
   let ready = registered.get(name);
   if (!ready) {
-    ready = LANGUAGES[name]().then((m) => hljs.registerLanguage(name, m.default));
+    ready = LANGUAGES[name]().then((m) => {
+      hljs.registerLanguage(name, m.default);
+      loadedLanguages.add(name);
+    });
     registered.set(name, ready);
   }
   await ready;
   return hljs;
 }
 
+function applyHighlight(hljs: HljsCore, el: HTMLElement, name: string, text: string): void {
+  const caret = el.querySelector<HTMLElement>(":scope > .ccode-live-caret");
+  el.innerHTML = hljs.highlight(text, { language: name, ignoreIllegals: true }).value;
+  if (caret) el.appendChild(caret);
+  el.dataset.hl = "1";
+}
+
 /**
- * 给 host 里写明语言的 `pre > code` 上色（已上过的跳过）。正文在 await 前快照，回来时节点已被换掉
- * 或内容变了就放弃——React 换了整段 HTML 时下一次 layout 会重新调。加载失败静默保持原样。
+ * 给 host 里写明语言的 `pre > code` 上色（已上过的跳过）。
+ * 语言已加载过时在当前微任务前同步上色（供流式 ActiveMdBlock 在 useLayoutEffect 绘制前直接完成，零闪烁）；
+ * 首次加载某语言时异步加载，正文在 await 前快照，回来时节点已被换掉或内容变了就放弃，并保留末尾行内光标。
  */
 export async function highlightCodeBlocks(host: HTMLElement): Promise<void> {
   const jobs = Array.from(host.querySelectorAll<HTMLElement>("pre > code"))
@@ -112,13 +129,24 @@ export async function highlightCodeBlocks(host: HTMLElement): Promise<void> {
     .filter((job): job is { el: HTMLElement; name: string; text: string } =>
       Boolean(job.name) && job.text.length <= MAX_CHARS,
     );
-  for (const job of jobs) job.el.dataset.hl = "pending";
-  for (const { el, name, text } of jobs) {
+  const asyncJobs: Array<{ el: HTMLElement; name: string; text: string }> = [];
+  for (const job of jobs) {
+    if (cachedCore && loadedLanguages.has(job.name)) {
+      try {
+        applyHighlight(cachedCore, job.el, job.name, job.text);
+      } catch {
+        job.el.dataset.hl = "failed";
+      }
+    } else {
+      job.el.dataset.hl = "pending";
+      asyncJobs.push(job);
+    }
+  }
+  for (const { el, name, text } of asyncJobs) {
     try {
       const hljs = await ensureLanguage(name);
       if (!el.isConnected || el.textContent !== text) continue;
-      el.innerHTML = hljs.highlight(text, { language: name, ignoreIllegals: true }).value;
-      el.dataset.hl = "1";
+      applyHighlight(hljs, el, name, text);
     } catch {
       el.dataset.hl = "failed";
     }
