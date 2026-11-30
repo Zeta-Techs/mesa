@@ -795,18 +795,17 @@ export default function ChatSurface({
   useLayoutEffect(() => {
     if (!loadingOlder) loadingOlderRef.current = false;
   }, [loadingOlder]);
-  // 原生 ACP 队列新增排队气泡时贴底，让刚排进去的那句立刻可见
+  // 待发队列里原地编辑结束（保存或取消）后，把焦点还回主输入框
   const acpQueueCount = acpQueue?.items.length ?? 0;
-  const prevAcpQueueCountRef = useRef(acpQueueCount);
-  useLayoutEffect(() => {
-    const prev = prevAcpQueueCountRef.current;
-    prevAcpQueueCountRef.current = acpQueueCount;
-    if (acpQueueCount > prev && followRef.current) {
-      scrollBottom();
-      requestAnimationFrame(scrollBottom);
+  const acpEditingId = acpQueue?.editingId ?? null;
+  const prevAcpEditingIdRef = useRef<string | null>(acpEditingId);
+  useEffect(() => {
+    const prev = prevAcpEditingIdRef.current;
+    prevAcpEditingIdRef.current = acpEditingId;
+    if (prev && !acpEditingId && active) {
+      setComposerFocus((n) => n + 1);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [acpQueueCount]);
+  }, [acpEditingId, active]);
 
   // 拖放监听只挂一次：开聊前能不能换目录随渲染变，经 ref 读最新的
   const dropPickDirRef = useRef<((pick: DirPick) => void) | null>(null);
@@ -2676,15 +2675,6 @@ export default function ChatSurface({
               </div>
             );
           })()}
-          {acpQueue && acpQueue.items.length > 0 && acpQueueActions && (
-            <AcpQueuedBubbles
-              queue={acpQueue}
-              turnOpen={Boolean(supportsMesaQueue(channel, Boolean(nativeOn)) && channelTurnOpen(channel))}
-              canSteer={supportsMesaQueueSteer(channel, Boolean(nativeOn))}
-              cwd={cwd}
-              actions={acpQueueActions}
-            />
-          )}
         </div>
         </div>
         {!emptyLayout && (
@@ -2752,6 +2742,17 @@ export default function ChatSurface({
         mcps={mcps}
         onSend={sendFromComposer}
         draftKey={draftKeyFor({ sessionId, tabId })}
+        queueTray={
+          acpQueue && acpQueue.items.length > 0 && acpQueueActions ? (
+            <AcpQueuedBubbles
+              queue={acpQueue}
+              turnOpen={Boolean(supportsMesaQueue(channel, Boolean(nativeOn)) && channelTurnOpen(channel))}
+              canSteer={supportsMesaQueueSteer(channel, Boolean(nativeOn))}
+              cwd={cwd}
+              actions={acpQueueActions}
+            />
+          ) : null
+        }
         onEditLatestQueued={
           acpQueue && acpQueue.items.length > 0 && acpQueueActions && !acpQueue.editingId && !acpQueue.sendingNowId
             ? () => {

@@ -1,5 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { X } from "lucide-react";
+import {
+  ArrowRight,
+  ChevronDown,
+  CornerDownRight,
+  Image as ImageIcon,
+  Paperclip,
+  Pencil,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   rebuildAcpPayload,
   splitEditableAcpPayload,
@@ -9,9 +18,9 @@ import {
 } from "../acp-queue";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import { splitImageGenDirective } from "../chat-image-gen";
+import { IS_MAC } from "../hotkeys";
+import { cachedImageUrl } from "../image-cache";
 import { createImeLock } from "../ime-guard";
-import { ChatFileCard, ChatImageCard } from "./ChatMarkdown";
-import ImageModelMark from "./ImageModelMark";
 
 export interface AcpQueueActions {
   withdraw: (id: string) => void;
@@ -25,8 +34,8 @@ export interface AcpQueueActions {
   sendImmediate?: (text: string) => Promise<string | null>;
 }
 
-const ACTION_BTN =
-  "rounded-sm px-1 text-l3 underline decoration-dotted underline-offset-2 hover:bg-hover hover:text-l1 focus-visible:outline-2 focus-visible:outline-cta";
+const ICON_BTN =
+  "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 focus-visible:outline-2 focus-visible:outline-cta";
 
 function InlineQueuedEditor({
   item,
@@ -61,7 +70,7 @@ function InlineQueuedEditor({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "0";
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [draft]);
 
   const canSave = draft.trim().length > 0 || attachments.length > 0;
@@ -74,10 +83,10 @@ function InlineQueuedEditor({
   return (
     <div
       data-acp-queued-editor={item.id}
-      className="w-full max-w-[70%] rounded-2xl border border-l4 bg-chat-bubble ccode-chat-user px-3.5 py-2.5"
+      className="my-0.5 w-full rounded-lg border border-l4 bg-canvas/85 px-2.5 py-2"
     >
       {parts.headLine && (
-        <div className="mb-1.5 ccode-chat-meta text-l4" title={parts.headLine}>
+        <div className="mb-1 text-micro text-l4" title={parts.headLine}>
           已保留出图模式指令
         </div>
       )}
@@ -101,7 +110,7 @@ function InlineQueuedEditor({
             submitEdit();
           }
         }}
-        className="block max-h-[220px] w-full resize-none bg-transparent text-sm leading-6 text-l1 caret-mesa-amber outline-none placeholder:text-l3"
+        className="block max-h-[180px] w-full resize-none bg-transparent text-sm leading-5 text-l1 caret-mesa-amber outline-none focus:outline-none focus-visible:outline-none placeholder:text-l3"
         placeholder="修改要发送的内容"
       />
       {attachments.length > 0 && (
@@ -112,7 +121,7 @@ function InlineQueuedEditor({
               <span
                 key={`${att.raw}:${i}`}
                 title={att.path}
-                className="inline-flex max-w-full items-center gap-1 rounded-md border border-hairline bg-canvas px-2 py-0.5 text-micro text-l3"
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-hairline bg-composer px-2 py-0.5 text-micro text-l3"
               >
                 <span className="min-w-0 truncate">
                   {att.label ? `${att.label}：${base}` : base}
@@ -130,7 +139,7 @@ function InlineQueuedEditor({
           })}
         </div>
       )}
-      <div className="mt-2 flex items-center justify-between gap-2 text-micro">
+      <div className="mt-1.5 flex items-center justify-between gap-2 text-micro">
         <span className="text-l4">Enter 保存 · Shift+Enter 换行 · Esc 取消</span>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
@@ -154,56 +163,71 @@ function InlineQueuedEditor({
   );
 }
 
-function QueuedBubbleBody({ text, cwd }: { text: string; cwd?: string | null }) {
+function QueuedRowPreview({ text }: { text: string }) {
   const imageGen = splitImageGenDirective(text);
   const said = imageGen ? imageGen.said : text;
   const { text: afterImages, images } = splitImagePaths(said);
   const { text: userText, docs } = splitDocPaths(afterImages);
+  const firstImg = images[0] ?? null;
+  const thumbUrl = firstImg ? cachedImageUrl(firstImg) : undefined;
+  const firstDoc = docs[0] ? (docs[0].split(/[\\/]/).pop() ?? docs[0]) : null;
+
   return (
-    <div className="my-0.5">
-      {imageGen && (
-        <div
-          className="mb-1 flex flex-wrap items-center gap-x-1 ccode-chat-meta text-l4"
-          title={
-            imageGen.compare
-              ? "按出图模式发的对比：这几个出图模型各出一版，AI 每个都要调出图工具"
-              : "按出图模式发的：Mesa 在这句前面写明了用哪个出图模型，AI 要调出图工具来画"
-          }
+    <div className="flex min-w-0 flex-1 items-center gap-2">
+      {firstImg && (
+        <span
+          title={images.join("\n")}
+          className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded border border-hairline bg-canvas text-l3"
         >
-          <span className="shrink-0">
-            {imageGen.edit ? "改图" : "出图"}
-            {imageGen.compare ? "对比" : ""}
-          </span>
-          {imageGen.models.map((m) => (
-            <span key={m} className="flex min-w-0 items-center gap-1">
-              <span aria-hidden="true">·</span>
-              <ImageModelMark model={m} size={12} />
-              <span className="min-w-0 truncate font-mono">{m}</span>
+          {thumbUrl ? (
+            <img src={thumbUrl} alt="" className="size-full object-cover" />
+          ) : (
+            <ImageIcon size={12} strokeWidth={1.8} aria-hidden="true" />
+          )}
+          {images.length > 1 && (
+            <span className="absolute bottom-0 right-0 rounded-tl bg-black/70 px-0.5 font-mono text-[9px] leading-tight text-white">
+              {images.length}
             </span>
-          ))}
-        </div>
+          )}
+        </span>
       )}
-      {userText && <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{userText}</div>}
-      {images.map((p) => (
-        <ChatImageCard key={p} path={p} cwd={cwd ?? undefined} />
-      ))}
-      {docs.map((p) => (
-        <ChatFileCard key={p} path={p} cwd={cwd ?? undefined} />
-      ))}
+      {imageGen && (
+        <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-micro text-l3">
+          {imageGen.edit ? "改图" : "出图"}
+        </span>
+      )}
+      {userText ? (
+        <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-5 text-l1">
+          {userText}
+        </span>
+      ) : (
+        <span className="min-w-0 flex-1 truncate text-xs text-l3">
+          {firstDoc ?? (firstImg ? (firstImg.split(/[\\/]/).pop() ?? "图片附件") : "")}
+        </span>
+      )}
+      {docs.length > 0 && userText && (
+        <span
+          title={docs.join("\n")}
+          className="inline-flex shrink-0 items-center gap-0.5 rounded border border-hairline bg-canvas/70 px-1.5 py-0.5 text-micro text-l3"
+        >
+          <Paperclip size={10} strokeWidth={1.9} aria-hidden="true" />
+          <span className="max-w-24 truncate">{firstDoc}</span>
+          {docs.length > 1 && <span>+{docs.length - 1}</span>}
+        </span>
+      )}
     </div>
   );
 }
 
 /**
- * 原生模式的 Mesa 侧排队气泡（画在滚动流最底、当前轮实时回复之后）：
- * 发出前支持气泡内原地编辑、撤回，队首支持「立即发送」（先停下当前轮再马上发出）或暂停态「发送」；
- * 支持中途 steer 的原生通道（Claude / Codex / OpenCode）额外提供「插进这一轮」（不打断当前轮直接送入下一步）。
+ * 停靠在输入框正上方的紧凑待发队列卡（全十家原生模式共用）：
+ * 顶栏展示「待发队列 · 计数 · 发送时机」并可折叠；每条以图标操作支持插进这一轮（Claude / Codex / OpenCode）、
+ * 立即发送 / 发送、原地编辑与撤回，不把未发送消息混进对话流。
  */
 export default function AcpQueuedBubbles({
   queue,
   turnOpen,
   canSteer = false,
-  cwd,
   actions,
 }: {
   queue: AcpQueueState;
@@ -212,103 +236,133 @@ export default function AcpQueuedBubbles({
   cwd?: string | null;
   actions: AcpQueueActions;
 }) {
+  const [collapsed, setCollapsed] = useState(false);
+
   if (queue.items.length === 0) return null;
   const anySendingNow = queue.sendingNowId !== null;
+  // 进入编辑态（例如空输入框按 ↑）自动展开，避免编辑器藏在折叠面板里
+  const isCollapsed = collapsed && !queue.editingId;
+  const modKey = IS_MAC ? "⌘" : "Ctrl+";
+
+  const headerStatus = anySendingNow
+    ? "正在停下这一轮，马上发送"
+    : queue.paused
+      ? "已暂停排队"
+      : !turnOpen
+        ? "待发送"
+        : "本轮结束后发送";
+  const headerTitle = anySendingNow
+    ? "已请求停止当前回合，停下后立即发出"
+    : queue.paused
+      ? "当前轮已停止或出错，未自动发出；点发送按钮继续，或编辑 / 撤回"
+      : "暂存在 Mesa 待发队列，本轮结束后按顺序自动发出";
 
   return (
-    <div data-acp-queue="1" className="mt-2">
-      {queue.items.map((item, idx) => {
-        const isFirst = idx === 0;
-        const isEditing = queue.editingId === item.id;
-        const isSendingNow = queue.sendingNowId === item.id;
-        const statusText = isSendingNow
-          ? "正在停下这一轮，马上发送"
-          : queue.paused
-            ? isFirst
-              ? "已暂停排队"
-              : `已暂停排队 · 第 ${idx + 1} 条`
-            : !turnOpen
-              ? isFirst
-                ? "待发送"
-                : `排队中 · 第 ${idx + 1} 条`
-              : isFirst
-                ? "排队中 · 这一轮结束后发送"
-                : `排队中 · 第 ${idx + 1} 条`;
-        const statusTitle = isSendingNow
-          ? "已请求停止当前回合，停下后立即发出这句"
-          : queue.paused
-            ? "当前轮已停止或出错，未自动发出；点「发送」继续，或编辑 / 撤回"
-            : "暂存在 Mesa 队列里，这一轮结束后自动发送；发出前随时可以立即发送、编辑或撤回";
-        const saveLabel = !turnOpen && !queue.paused && isFirst ? "保存并发送" : "保存";
+    <div
+      data-acp-queue="1"
+      className="mb-2 overflow-hidden rounded-xl border border-composer-edge bg-composer/95"
+    >
+      <button
+        type="button"
+        aria-expanded={!isCollapsed}
+        onClick={() => setCollapsed((v) => !v)}
+        title={headerTitle}
+        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-hover/40"
+      >
+        <span className="shrink-0 font-medium text-l2">待发队列</span>
+        <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-hover px-1 font-mono text-micro tabular-nums text-l2">
+          {queue.items.length}
+        </span>
+        <span className="min-w-0 truncate text-l4">{headerStatus}</span>
+        <ChevronDown
+          size={13}
+          strokeWidth={1.8}
+          aria-hidden="true"
+          className={`ml-auto shrink-0 text-l4 transition-transform ${isCollapsed ? "-rotate-90" : ""}`}
+        />
+      </button>
 
-        return (
-          <div
-            key={item.id}
-            data-acp-queued-item={item.id}
-            className="group/msg mb-4 flex flex-col items-end ccode-chat-user-row"
-          >
-            {isEditing ? (
-              <InlineQueuedEditor
-                item={item}
-                saveLabel={saveLabel}
-                onSave={(nextPayload) => actions.commitEdit(item.id, nextPayload)}
-                onCancel={actions.cancelEdit}
-              />
-            ) : (
-              <>
-                <div className="relative max-w-[70%] rounded-2xl bg-chat-bubble ccode-chat-user px-3.5 py-2">
-                  <QueuedBubbleBody text={item.text} cwd={cwd} />
-                </div>
-                <span className="mt-0.5 flex flex-wrap items-center justify-end gap-1.5 text-micro text-l4">
-                  <span title={statusTitle}>{statusText}</span>
-                  {isFirst && turnOpen && canSteer && !anySendingNow && actions.steer && (
-                    <button
-                      type="button"
-                      onClick={() => actions.steer?.(item.id)}
-                      title="不打断当前这一轮，立刻发给 AI 在下一步并入处理"
-                      className={ACTION_BTN}
-                    >
-                      插进这一轮
-                    </button>
-                  )}
-                  {isFirst && !anySendingNow && (
-                    <button
-                      type="button"
-                      onClick={() => actions.sendNow(item.id)}
-                      title={
-                        turnOpen
-                          ? "先停下这一轮，再马上发这句"
-                          : "立即发出这句，并恢复后续排队消息的自动发送"
-                      }
-                      className={ACTION_BTN}
-                    >
-                      {turnOpen ? "立即发送" : "发送"}
-                    </button>
-                  )}
-                  {!isSendingNow && (
-                    <button
-                      type="button"
-                      onClick={() => actions.startEdit(item.id)}
-                      title="在气泡内原地修改这条消息，不改变排队顺序"
-                      className={ACTION_BTN}
-                    >
-                      编辑
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => actions.withdraw(item.id)}
-                    title={isSendingNow ? "取消立即发送并从队列移除" : "从队列移除，不发送这条消息"}
-                    className={ACTION_BTN}
-                  >
-                    撤回
-                  </button>
-                </span>
-              </>
-            )}
-          </div>
-        );
-      })}
+      {!isCollapsed && (
+        <div className="max-h-48 space-y-0.5 overflow-y-auto border-t border-hairline/70 px-1.5 py-1">
+          {queue.items.map((item, idx) => {
+            const isFirst = idx === 0;
+            const isEditing = queue.editingId === item.id;
+            const isSendingNow = queue.sendingNowId === item.id;
+            const saveLabel = !turnOpen && !queue.paused && isFirst ? "保存并发送" : "保存";
+
+            return (
+              <div key={item.id} data-acp-queued-item={item.id}>
+                {isEditing ? (
+                  <InlineQueuedEditor
+                    item={item}
+                    saveLabel={saveLabel}
+                    onSave={(nextPayload) => actions.commitEdit(item.id, nextPayload)}
+                    onCancel={actions.cancelEdit}
+                  />
+                ) : (
+                  <div className="group/qrow flex items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-hover/50">
+                    <QueuedRowPreview text={item.text} />
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {isSendingNow ? (
+                        <span className="mr-1 text-micro text-mesa-amber">发送中…</span>
+                      ) : (
+                        <>
+                          {turnOpen && canSteer && !anySendingNow && actions.steer && (
+                            <button
+                              type="button"
+                              onClick={() => actions.steer?.(item.id)}
+                              aria-label="插进这一轮"
+                              title="插进这一轮：不打断当前轮，下一步直接交给它处理"
+                              className={ICON_BTN}
+                            >
+                              <CornerDownRight size={13} strokeWidth={1.9} aria-hidden="true" />
+                            </button>
+                          )}
+                          {!anySendingNow && (
+                            <button
+                              type="button"
+                              onClick={() => actions.sendNow(item.id)}
+                              aria-label={turnOpen ? "立即发送" : "发送"}
+                              title={
+                                turnOpen
+                                  ? isFirst
+                                    ? `立即发送：先停下这一轮，马上发这条（${modKey}↩）`
+                                    : "立即发送：先停下这一轮，马上发这条"
+                                  : "立即发出这条，并恢复后续排队自动发送"
+                              }
+                              className={ICON_BTN}
+                            >
+                              <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => actions.startEdit(item.id)}
+                            aria-label="编辑"
+                            title="编辑这条消息（空框按 ↑ 快捷编辑最新一条）"
+                            className={ICON_BTN}
+                          >
+                            <Pencil size={12.5} strokeWidth={1.8} aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => actions.withdraw(item.id)}
+                        aria-label="撤回"
+                        title={isSendingNow ? "取消立即发送并从队列移除" : "撤回，不发送这条消息"}
+                        className={ICON_BTN}
+                      >
+                        <Trash2 size={12.5} strokeWidth={1.8} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -467,6 +467,7 @@ export default function ChatComposer({
   floatingFooter = false,
   onEmptySlideSettled,
   draftKey = null,
+  queueTray = null,
   onEditLatestQueued = null,
   onImmediateSend = null,
   onTriggerQueuedSendNow = null,
@@ -479,6 +480,8 @@ export default function ChatComposer({
   onSend: (text: string) => Promise<string | null>;
   /** 按对话持久化草稿键（session:<id> 或 tab:<id>）；切走与重开后自动还原，发送成功后清除 */
   draftKey?: string | null;
+  /** 停靠在输入框正上方的待发队列卡（原生模式排队消息） */
+  queueTray?: ReactNode;
   /** 输入框全空按 ↑ 时优先进入最新一条 ACP 排队消息的原地编辑；返回 true 表示已接管 */
   onEditLatestQueued?: (() => boolean) | null;
   /** 回合进行中按 ⌘/Ctrl+Enter 且输入框有内容时直接立即发送（停当前轮并发这一句） */
@@ -1239,6 +1242,8 @@ export default function ChatComposer({
       setSlashDismissed(false);
       setViewing(null);
       setAttachments([]);
+      // 发出后保持光标留在输入框（包括鼠标点发送钮），人可以立刻接着打下一句
+      if (!disabled) ref.current?.focus();
       const sender = immediate && onImmediateSend ? onImmediateSend : onSend;
       let err: string | null;
       try { err = await sender(payload); } catch (reason) { err = String(reason); }
@@ -1344,6 +1349,7 @@ export default function ChatComposer({
       )}
       {/* 开聊后与对话流同一条中轴：栏宽跟聊天字号走（App.css .ccode-chat-column） */}
       <div className={`ccode-composer-col mx-auto w-full ${narrow ? "max-w-[45rem]" : "ccode-chat-column"}`}>
+        {queueTray}
         {quote && <div className="mb-2 rounded-md border-l-2 border-cta-bd bg-inset px-3 py-1.5 text-xs text-l2" aria-label="引用草稿">
           <div className="flex items-center gap-1.5">
             <Quote size={13} aria-hidden="true" /><span>引用追问</span>
@@ -1627,7 +1633,9 @@ export default function ChatComposer({
           <textarea
             ref={ref}
             value={value}
-            disabled={disabled || busy}
+            // 发送中（busy）不再禁用输入框：浏览器禁用瞬间会强制失焦，导致发完一条必须再点一次输入框才能继续打字；
+            // 提交防重入由 submit() 与 SendBlock 的 busy 守卫兜底
+            disabled={disabled}
             data-fade-top={fade.top || undefined}
             data-fade-bottom={fade.bottom || undefined}
             onPaste={(e) => {

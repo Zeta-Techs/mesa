@@ -177,8 +177,8 @@ export function runningPlaceholder(spec: MidTurnSpec, mod: string | null): strin
   }
   if (spec.delivery === "mesa_queue") {
     return mod
-      ? `还在回复；现在发的话会排队，这一轮结束后发送（${mod}↩ 立即发送，发出前可编辑或撤回）`
-      : "还在回复；现在发的话会排队，这一轮结束后发送（发出前可编辑或撤回）";
+      ? `继续输入加入队列（${mod}↩ 立即发送）`
+      : "继续输入加入队列，本轮结束后发送";
   }
   const base =
     spec.delivery === "next_step"

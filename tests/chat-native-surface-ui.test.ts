@@ -693,8 +693,8 @@ test("原生模式权限热切与回合中发话：Claude 原地切 ask/auto、f
     // Kimi ACP 生成中：占位字与发送区标明「排队」，回车直接送进 Mesa 队列（交 onSend），不出终端模式「插进这一轮」按钮
     const ta = env.rootEl.querySelector("textarea") as HTMLTextAreaElement;
     assert.ok(
-      ta.placeholder.includes("这一轮结束后发送（发出前可编辑或撤回）"),
-      `Kimi ACP 生成中占位字应提示排队且可编辑撤回，实际：${ta.placeholder}`,
+      ta.placeholder.includes("继续输入加入队列，本轮结束后发送"),
+      `Kimi ACP 生成中占位字应提示继续输入加入队列，实际：${ta.placeholder}`,
     );
     await act(async () => {
       setTextareaValue(env.w, ta, "顺手再查一下");
@@ -742,12 +742,12 @@ test("原生模式权限热切与回合中发话：Claude 原地切 ask/auto、f
     await act(async () => {
       setTextareaValue(env.w, codexTa, "顺便把边界条件补上");
     });
-    assert.ok(env.rootEl.textContent?.includes("下一步交给它"), "Codex 原生生成中应显示「下一步交给它」");
+    assert.ok(env.rootEl.textContent?.includes("排队"), "Codex 原生生成中应走 Mesa 排队并显示「排队」");
     assert.equal(findButton(env.rootEl, "立即发送"), null, "Codex 原生不应出现终端 Esc 立即发送按钮");
     await act(async () => {
       pressEnter(env.w, codexTa);
     });
-    assert.deepEqual(sentCodex, ["顺便把边界条件补上"], "Codex 原生生成中回车应直接走 onSend 插话");
+    assert.deepEqual(sentCodex, ["顺便把边界条件补上"], "Codex 原生生成中回车应走 onSend 入队");
 
     // —— Grok 原生（ACP）：虽然终端模式下 escInterruptSafe=false，但原生走 session/cancel 应正常渲染停止按钮 ——
     let grokStopped = 0;
@@ -1354,21 +1354,28 @@ test("原生 ACP Mesa 发送队列气泡：画在实时回复下方，支持队�
       );
     });
     const liveEl = env.rootEl.querySelector(".ccode-live-md");
-    const queueEl = env.rootEl.querySelector("[data-acp-queue='1']");
-    assert.ok(liveEl && queueEl, "流式回复与 ACP 排队区均应渲染");
+    const queueEl = env.rootEl.querySelector("[data-acp-queue='1']") as HTMLElement;
+    const composerBox = env.rootEl.querySelector(".ccode-composer-box");
+    assert.ok(liveEl && queueEl && composerBox, "流式回复、停靠待发队列卡与输入框均应渲染");
     assert.ok(
       Boolean(liveEl.compareDocumentPosition(queueEl) & env.w.Node.DOCUMENT_POSITION_FOLLOWING),
-      "ACP 排队气泡必须画在当前轮实时回复下方",
+      "待发队列卡必须位于当前轮实时回复下方",
     );
+    assert.ok(
+      Boolean(queueEl.compareDocumentPosition(composerBox) & env.w.Node.DOCUMENT_POSITION_FOLLOWING),
+      "待发队列卡应停靠在输入框正上方",
+    );
+    assert.ok(queueEl.textContent?.includes("待发队列"));
+    assert.ok(queueEl.textContent?.includes("本轮结束后发送"));
     const row1 = env.rootEl.querySelector("[data-acp-queued-item='q1']") as HTMLElement;
     const row2 = env.rootEl.querySelector("[data-acp-queued-item='q2']") as HTMLElement;
-    assert.ok(row1.textContent?.includes("排队中 · 这一轮结束后发送"));
-    assert.ok(row2.textContent?.includes("排队中 · 第 2 条"));
-    assert.ok(findButton(row1, "立即发送"), "第 1 条排队气泡应给「立即发送」按钮");
-    assert.equal(findButton(row2, "立即发送"), null, "第 2 条排队气泡不给「立即发送」按钮");
-    await act(async () => findButton(row1, "立即发送")!.click());
-    await act(async () => findButton(row1, "编辑")!.click());
-    await act(async () => findButton(row2, "撤回")!.click());
+    const byAria = (el: HTMLElement, label: string) =>
+      el.querySelector<HTMLButtonElement>(`button[aria-label='${label}']`);
+    assert.ok(byAria(row1, "立即发送"), "第 1 条待发行应给「立即发送」图标按钮");
+    assert.ok(byAria(row2, "立即发送"), "第 2 条待发行同样应给「立即发送」图标按钮");
+    await act(async () => byAria(row1, "立即发送")!.click());
+    await act(async () => byAria(row1, "编辑")!.click());
+    await act(async () => byAria(row2, "撤回")!.click());
     assert.deepEqual(calls, ["sendNow:q1", "startEdit:q1", "withdraw:q2"]);
 
     // 2. 原地编辑态：只改人话正文、自动保留图片附件原路径，Enter 提交
@@ -1396,7 +1403,7 @@ test("原生 ACP Mesa 发送队列气泡：画在实时回复下方，支持队�
       );
     });
     const editor = env.rootEl.querySelector("[data-acp-queued-editor='q1']") as HTMLElement;
-    assert.ok(editor, "应展开气泡内原地编辑器");
+    assert.ok(editor, "应展开队列内原地编辑器");
     assert.ok(editor.textContent?.includes("chart.png"), "编辑器应展示保留的附件芯片");
     const editTa = editor.querySelector("textarea") as HTMLTextAreaElement;
     assert.equal(editTa.value, "顺便检查边界条件", "编辑器文本框不应暴露图片原始路径");
@@ -1404,7 +1411,7 @@ test("原生 ACP Mesa 发送队列气泡：画在实时回复下方，支持队�
     await act(async () => pressEnter(env.w, editTa));
     assert.deepEqual(calls, ["commitEdit:q1:重点检查空输入边界\n/tmp/chart.png"]);
 
-    // 3. 正在「立即发送」等待打断态：显示「正在停下这一轮，马上发送」，仍保留「撤回」可中止插队
+    // 3. 正在「立即发送」等待打断态：显示「正在停下这一轮，马上发送」，仍保留「撤回」图标可中止插队
     calls.length = 0;
     await act(async () => {
       env.root.render(
@@ -1425,13 +1432,14 @@ test("原生 ACP Mesa 发送队列气泡：画在实时回复下方，支持队�
         ),
       );
     });
+    const cancellingQueue = env.rootEl.querySelector("[data-acp-queue='1']") as HTMLElement;
     const cancellingRow = env.rootEl.querySelector("[data-acp-queued-item='q1']") as HTMLElement;
-    assert.ok(cancellingRow.textContent?.includes("正在停下这一轮，马上发送"));
-    assert.equal(findButton(cancellingRow, "立即发送"), null);
-    assert.equal(findButton(cancellingRow, "编辑"), null);
-    assert.ok(findButton(cancellingRow, "撤回"), "等待取消期间仍应允许撤回中止插队");
+    assert.ok(cancellingQueue.textContent?.includes("正在停下这一轮，马上发送"));
+    assert.equal(byAria(cancellingRow, "立即发送"), null);
+    assert.equal(byAria(cancellingRow, "编辑"), null);
+    assert.ok(byAria(cancellingRow, "撤回"), "等待取消期间仍应允许撤回中止插队");
 
-    // 4. 暂停态（普通停止 / 回合失败后）：写「已暂停排队」，队首按钮切为「发送」
+    // 4. 暂停态（普通停止 / 回合失败后）：写「已暂停排队」，操作切为「发送」图标
     await act(async () => {
       env.root.render(
         createElement(
@@ -1455,11 +1463,32 @@ test("原生 ACP Mesa 发送队列气泡：画在实时回复下方，支持队�
         ),
       );
     });
+    const pausedQueue = env.rootEl.querySelector("[data-acp-queue='1']") as HTMLElement;
     const pausedRow = env.rootEl.querySelector("[data-acp-queued-item='q1']") as HTMLElement;
-    assert.ok(pausedRow.textContent?.includes("已暂停排队"));
-    assert.ok(findButton(pausedRow, "发送"), "暂停态队首应显示「发送」按钮");
-    assert.ok(findButton(pausedRow, "编辑"));
-    assert.ok(findButton(pausedRow, "撤回"));
+    assert.ok(pausedQueue.textContent?.includes("已暂停排队"));
+    assert.ok(byAria(pausedRow, "发送"), "暂停态应显示「发送」图标按钮");
+    assert.ok(byAria(pausedRow, "编辑"));
+    assert.ok(byAria(pausedRow, "撤回"));
+
+    // 5. 发送中（busy = true）输入框保持可用且不失焦，发完一条可连续输入下一条
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "kimi",
+            attention: "working",
+            busy: true,
+            channel: runningChannel,
+            acpQueue: { items: [], paused: false, sendingNowId: null, editingId: null },
+            acpQueueActions: actions,
+          }),
+        ),
+      );
+    });
+    const composerTa = env.rootEl.querySelector(".ccode-composer-text") as HTMLTextAreaElement;
+    assert.ok(composerTa, "应渲染主输入框");
+    assert.equal(composerTa.disabled, false, "busy 期间不得禁用输入框，避免浏览器强制失焦");
 
     // 5. 编辑队首期间上一轮已自然结束（未暂停）：保存按钮显示「保存并发送」
     await act(async () => {

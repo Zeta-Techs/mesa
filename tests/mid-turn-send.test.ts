@@ -82,7 +82,7 @@ test("原生模式不提供往终端敲键的立即发送：全十家原生统�
     assert.equal(queueSendHint(spec).label, "排队", acpAgent);
     assert.equal(queueSendHint(spec).blocked, undefined, acpAgent);
     assert.match(queuedNote(spec).text, /这一轮结束后发送/, acpAgent);
-    assert.match(runningPlaceholder(spec, "⌘"), /⌘↩ 立即发送.*编辑或撤回/, acpAgent);
+    assert.match(runningPlaceholder(spec, "⌘"), /继续输入加入队列（⌘↩ 立即发送）/, acpAgent);
     assert.doesNotMatch(runningPlaceholder(spec, null), /立即发送/, acpAgent);
     const acpStop = stopTitle(spec, acpAgent, { viaChannel: true });
     assert.match(acpStop, /官方协议/, acpAgent);
