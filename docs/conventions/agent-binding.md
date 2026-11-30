@@ -2,6 +2,7 @@
 
 > 2026-10-15 定稿并全部落地（B1–B5），设计全文与验证过程见 `docs/audits/agent-binding-design-2026-10-15.md`。
 > 改任何「谁用什么配置启动」的路径前必读本文；改配置解析顺序须同步 `tests/project-agents.test.ts` / `tests/kickoff-launch.test.ts` 基线。
+> 2026-11-30 项目群拍板（`docs/design-expert-roster.md` §20.5，未落地）：绑定将改为按成员——成员主绑定 + 任务绑定，商量跟随成员（推翻下文「商量类不吃步骤绑定」），步骤「继续」链去掉 `discuss` 一层。落地前照本文现行口径。
 
 ## 解析塔（统一心智）
 
