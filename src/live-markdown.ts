@@ -61,8 +61,13 @@ export function splitStreamingMarkdownBlocks(text: string): string[] {
     }
     if (mathBlock) {
       buf.push(line);
-      if (mathBlock === "$$" && /^ {0,3}\$\$[ \t]*$/.test(line)) mathBlock = null;
-      else if (mathBlock === "\\[" && /^ {0,3}\\\][ \t]*$/.test(line)) mathBlock = null;
+      if (mathBlock === "$$" && /^ {0,3}\$\$[ \t]*$/.test(line)) {
+        mathBlock = null;
+        flush();
+      } else if (mathBlock === "\\[" && /^ {0,3}\\\][ \t]*$/.test(line)) {
+        mathBlock = null;
+        flush();
+      }
       continue;
     }
 
@@ -75,11 +80,13 @@ export function splitStreamingMarkdownBlocks(text: string): string[] {
 
     // 块级公式起手（单行已闭合的 $$...$$ 或 \[...\] 不进入多行态）
     if (/^ {0,3}\$\$[ \t]*$/.test(line)) {
+      if (buf.length > 0) flush();
       mathBlock = "$$";
       buf.push(line);
       continue;
     }
     if (/^ {0,3}\\\[[ \t]*$/.test(line)) {
+      if (buf.length > 0) flush();
       mathBlock = "\\[";
       buf.push(line);
       continue;
@@ -143,6 +150,118 @@ function isTableSeparatorLine(line: string): boolean {
   const cells = splitTableCells(line);
   if (!cells) return false;
   return cells.every((c) => /^\s*:?-{1,}:?\s*$/.test(c));
+}
+
+/** 向上扫描紧邻的连续含 `|` 行：判断是否已经处于某个 GFM 表格的正文行里（上方已有分隔行） */
+function hasTableSeparatorAbove(lines: readonly string[], beforeIdx: number): boolean {
+  for (let i = beforeIdx - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (!line.includes("|")) return false;
+    if (isTableSeparatorLine(line)) return true;
+  }
+  return false;
+}
+
+/** 表格正文里刚吐出裸竖线（如 `|` / `| ` / `| |`）但尚无任何单元格文本 */
+function isEmptyTableRowDraft(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.length > 0 && /^\|[\s|]*$/.test(trimmed);
+}
+
+/**
+ * 拆出活跃流式块末尾尚未闭合的块级公式（多行 `$$\n...` / `\[\n...`，或单行未闭合 `$$ f(x) = ...` / `\[ f(x) = ...`）：
+ * 流式输入阶段不让未写完的公式在「KaTeX / 报错灰底 / 裸 $$ 原文」间来回闪烁，改由调用方以稳定的居中流式公式态承接，
+ * 待闭合定界符到达后再一次性渲染为 KaTeX。
+ */
+export function splitPendingDisplayMath(
+  text: string,
+): { before: string; tex: string; open: "$$" | "\\[" } | null {
+  const normalized = text.replace(/\r\n/g, "\n");
+  if (!normalized) return null;
+  const lines = normalized.split("\n");
+  let fence: FenceState | null = null;
+  let mathBlock: "$$" | "\\[" | null = null;
+  let mathStart = -1;
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    if (fence) {
+      if (isFenceClose(line, fence)) fence = null;
+      continue;
+    }
+    if (mathBlock) {
+      if (
+        (mathBlock === "$$" && /^ {0,3}\$\$[ \t]*$/.test(line)) ||
+        (mathBlock === "\\[" && /^ {0,3}\\\][ \t]*$/.test(line))
+      ) {
+        mathBlock = null;
+        mathStart = -1;
+      }
+      continue;
+    }
+    const opened = matchFenceOpen(line);
+    if (opened) {
+      fence = opened;
+      continue;
+    }
+    if (/^ {0,3}\$\$[ \t]*$/.test(line)) {
+      mathBlock = "$$";
+      mathStart = idx;
+      continue;
+    }
+    if (/^ {0,3}\\\[[ \t]*$/.test(line)) {
+      mathBlock = "\\[";
+      mathStart = idx;
+    }
+  }
+
+  if (fence) return null;
+
+  if (mathBlock && mathStart >= 0) {
+    const bodyLines = lines.slice(mathStart + 1);
+    const lastBody = bodyLines[bodyLines.length - 1] ?? "";
+    if (
+      bodyLines.length > 0 &&
+      ((mathBlock === "$$" && /^ {0,3}\$[ \t]*$/.test(lastBody)) ||
+        (mathBlock === "\\[" && /^ {0,3}\\[ \t]*$/.test(lastBody)))
+    ) {
+      bodyLines.pop();
+    }
+    return {
+      before: lines.slice(0, mathStart).join("\n"),
+      tex: bodyLines.join("\n").trim(),
+      open: mathBlock,
+    };
+  }
+
+  // 单行未闭合块级公式：`$$ f(x) = ...`（不含闭合 `$$`）或 `\[ f(x) = ...`（不含闭合 `\]`）
+  const lastIdx = lines.length - 1;
+  const last = lines[lastIdx];
+  const singleDollar = /^ {0,3}\$\$[ \t]*([^\n]+)$/.exec(last);
+  if (singleDollar) {
+    const body = singleDollar[1];
+    if (!body.includes("$$")) {
+      const cleaned = body.replace(/\$[ \t]*$/, "").trim();
+      return {
+        before: lines.slice(0, lastIdx).join("\n"),
+        tex: cleaned,
+        open: "$$",
+      };
+    }
+  }
+  const singleBracket = /^ {0,3}\\\[[ \t]*([^\n]+)$/.exec(last);
+  if (singleBracket) {
+    const body = singleBracket[1];
+    if (!body.includes("\\]")) {
+      const cleaned = body.replace(/\\[ \t]*$/, "").trim();
+      return {
+        before: lines.slice(0, lastIdx).join("\n"),
+        tex: cleaned,
+        open: "\\[",
+      };
+    }
+  }
+  return null;
 }
 
 /** 末尾行是刚写到一半的 GFM 表格分隔行（如 `| --` / `| :--- |`）时按表头列数补全，避免先露原始短横线再跳成表格 */
@@ -255,12 +374,18 @@ export function completeStreamingMarkdown(text: string): string {
     return lines.slice(0, -1).join("\n");
   }
 
-  // 表头后的半截 GFM 表格分隔行（如 `| --`）立即补齐，提前进入表格排版
+  // 表格正文（上方已有分隔行）：刚起新行只吐出裸 `|` 时暂藏，避免空行闪烁，也绝不再当成表头分隔行补成 `| --- |`
   if (lines.length >= 2) {
-    const completedSep = completePartialTableSeparator(lines[lines.length - 2], last);
-    if (completedSep) {
-      lines[lines.length - 1] = completedSep;
-      return lines.join("\n");
+    if (hasTableSeparatorAbove(lines, lines.length - 1)) {
+      if (isEmptyTableRowDraft(last)) {
+        return lines.slice(0, -1).join("\n");
+      }
+    } else {
+      const completedSep = completePartialTableSeparator(lines[lines.length - 2], last);
+      if (completedSep) {
+        lines[lines.length - 1] = completedSep;
+        return lines.join("\n");
+      }
     }
   }
 
@@ -292,9 +417,9 @@ function completeInlineLine(line: string): string {
   while (i < stable.length) {
     const ch = stable[i];
     if (ch === "\\" && !inCode) {
-      // 跳过转义字符与 \( \) 行内公式
-      if (stable[i + 1] === "(") inMath = true;
-      else if (stable[i + 1] === ")") inMath = false;
+      // 跳过转义字符与 \( \) / \[ \] 行内公式
+      if (stable[i + 1] === "(" || stable[i + 1] === "[") inMath = true;
+      else if (stable[i + 1] === ")" || stable[i + 1] === "]") inMath = false;
       i += 2;
       continue;
     }

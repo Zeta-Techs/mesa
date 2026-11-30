@@ -4271,6 +4271,23 @@ select:focus-visible {
   font-size: 0.92em;
   color: var(--color-l3);
 }
+/* 流式未闭合块级公式：居中稳定占位承接正在输出的 TeX，避免在 KaTeX、报错框与左对齐裸 $$ 间来回跳闪 */
+.md-body .md-math-streaming {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.4em;
+  padding: 0.45em 0.9em;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-inset) 55%, transparent);
+  color: var(--color-l2);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.88em;
+  line-height: 1.55;
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 
 /* 有界脉冲：播 3 个周期（约 6s）后静止——状态刚变化时提示，长期无限脉冲是注意力消耗。
    步进器大圆（进行中/检查中）与项目区工作区状态点共用；状态离开再回来类名重挂会重新播 */

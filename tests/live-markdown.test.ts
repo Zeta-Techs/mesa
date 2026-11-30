@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   completeStreamingMarkdown,
+  splitPendingDisplayMath,
   splitStreamingMarkdownBlocks,
   streamingMarkdownBlockKeys,
   unsyncedMarkdownTail,
@@ -160,4 +161,57 @@ test("completeStreamingMarkdown：块级公式安全闭合与半截 GFM 表格�
   );
   // 普通正文后的水平分割线 --- 不误认成表格
   assert.equal(completeStreamingMarkdown("普通段落\n---"), "普通段落\n---");
+});
+
+test("completeStreamingMarkdown：表格正文新行绝不误补成假分隔行，裸 `|` 暂藏防空行闪烁", () => {
+  const tableHeadAndRow = "| 特性 | HTTP/1.1 | HTTP/2 |\n| --- | --- | --- |\n| 多路复用 | 不支持 | 支持 |";
+  // 第 4 行刚吐出 `|` 或 `| `：暂藏，绝不变成 `| --- | --- | --- |`
+  assert.equal(completeStreamingMarkdown(`${tableHeadAndRow}\n|`), tableHeadAndRow);
+  assert.equal(completeStreamingMarkdown(`${tableHeadAndRow}\n|   `), tableHeadAndRow);
+  // 第 4 行以 `| -` 开头（如单元格值 `-`）：也不误当表头分隔行补全
+  assert.equal(
+    completeStreamingMarkdown(`${tableHeadAndRow}\n| -`),
+    `${tableHeadAndRow}\n| -`,
+  );
+  // 正常正文行正常保留并补全行内粗体
+  assert.equal(
+    completeStreamingMarkdown(`${tableHeadAndRow}\n| 传输层 | **TCP`),
+    `${tableHeadAndRow}\n| 传输层 | **TCP**`,
+  );
+});
+
+test("splitPendingDisplayMath：捕获多行与单行未闭合块级公式，已闭合或围栏内返回 null", () => {
+  assert.deepEqual(splitPendingDisplayMath("正态分布：\n$$\nf(x) = \\frac{1}{\\sigma"), {
+    before: "正态分布：",
+    tex: "f(x) = \\frac{1}{\\sigma",
+    open: "$$",
+  });
+  assert.deepEqual(splitPendingDisplayMath("$$\nE = mc^2\n$"), {
+    before: "",
+    tex: "E = mc^2",
+    open: "$$",
+  });
+  assert.deepEqual(splitPendingDisplayMath("$$ f(x) = \\frac{1}{\\sigma"), {
+    before: "",
+    tex: "f(x) = \\frac{1}{\\sigma",
+    open: "$$",
+  });
+  assert.deepEqual(splitPendingDisplayMath("说明：\n\\[ \\alpha + \\beta"), {
+    before: "说明：",
+    tex: "\\alpha + \\beta",
+    open: "\\[",
+  });
+  // 已闭合（多行/单行）或围栏代码内返回 null
+  assert.equal(splitPendingDisplayMath("$$\nE = mc^2\n$$"), null);
+  assert.equal(splitPendingDisplayMath("$$E = mc^2$$"), null);
+  assert.equal(splitPendingDisplayMath("```tex\n$$\nE = mc^2"), null);
+});
+
+test("splitStreamingMarkdownBlocks：无空行紧邻的块级公式闭合后立即独立冻结", () => {
+  const md = "说明如下：\n$$\nE = mc^2\n$$\n紧接下一段";
+  assert.deepEqual(splitStreamingMarkdownBlocks(md), [
+    "说明如下：",
+    "$$\nE = mc^2\n$$",
+    "紧接下一段",
+  ]);
 });

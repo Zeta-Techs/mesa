@@ -238,6 +238,22 @@ type KatexRenderer = {
   render: (tex: string, el: HTMLElement, opts: { displayMode: boolean; throwOnError: boolean }) => void;
 };
 let cachedKatex: KatexRenderer | null = null;
+let katexLoadPromise: Promise<KatexRenderer> | null = null;
+
+/** 预加载 KaTeX 与其样式：流式正文刚出现 `$` / `\(` / `\[` 时提前触发，等公式闭合时即可同步渲染、零闪帧 */
+export function preloadKatex(): void {
+  if (cachedKatex || katexLoadPromise) return;
+  katexLoadPromise = Promise.all([import("katex"), import("katex/dist/katex.min.css")])
+    .then(([mod]) => {
+      cachedKatex = mod.default;
+      return cachedKatex;
+    })
+    .catch((err) => {
+      katexLoadPromise = null;
+      throw err;
+    });
+  void katexLoadPromise.catch(() => {});
+}
 
 function applyKatexJobs(
   katex: KatexRenderer,
@@ -273,8 +289,7 @@ export async function renderMathInto(host: HTMLElement): Promise<void> {
     applyKatexJobs(cachedKatex, jobs);
     return;
   }
-  const katex = (await import("katex")).default;
-  await import("katex/dist/katex.min.css");
-  cachedKatex = katex;
+  preloadKatex();
+  const katex = await katexLoadPromise!;
   applyKatexJobs(katex, jobs);
 }

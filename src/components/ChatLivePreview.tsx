@@ -5,13 +5,14 @@ import { highlightCodeBlocks } from "../code-highlight";
 import { IS_WINDOWS } from "../hotkeys";
 import {
   completeStreamingMarkdown,
+  splitPendingDisplayMath,
   splitStreamingMarkdownBlocks,
   streamingMarkdownBlockKeys,
 } from "../live-markdown";
 import { sliceStyledLines, type LiveStyledLine, type LiveStyledSpan } from "../live-reply";
 import { decorateMdCodeBlocks, decorateMdTables, handleMdCodeCopyClick } from "../md-code-chrome";
 import { hydrateMdImages } from "../md-image-hydrate";
-import { renderMathInto } from "../md-math";
+import { preloadKatex, renderMathInto } from "../md-math";
 import { previewRoot } from "../path-utils";
 import { classifyMdHref, fileUrlToPath, mdHrefLine, resolveMdPath } from "../reader";
 import { renderChatMarkdownHtml } from "../chat-markdown-html";
@@ -82,9 +83,34 @@ function handleStreamingPreviewClick(
   onOpenFile({ path: abs, root: previewRoot(abs, cwd, IS_WINDOWS), line });
 }
 
+/** 找到表格里当前正在写的单元格（优先 tbody 末行最后一个非空 td；无数据行时取 thead 末个非空 th） */
+function lastTableCaretCell(table: HTMLElement): HTMLElement | null {
+  const pickFromRow = (row: Element | null): HTMLElement | null => {
+    if (!row) return null;
+    const cells = Array.from(row.children).filter(
+      (c): c is HTMLElement => c.tagName === "TD" || c.tagName === "TH",
+    );
+    for (let i = cells.length - 1; i >= 0; i--) {
+      if ((cells[i].textContent ?? "").trim().length > 0) return cells[i];
+    }
+    return cells[0] ?? null;
+  };
+  const bodyRows = table.querySelectorAll("tbody > tr");
+  if (bodyRows.length > 0) {
+    const cell = pickFromRow(bodyRows[bodyRows.length - 1]);
+    if (cell) return cell;
+  }
+  const headRows = table.querySelectorAll("thead > tr");
+  if (headRows.length > 0) {
+    return pickFromRow(headRows[headRows.length - 1]);
+  }
+  return null;
+}
+
 /**
  * 找到渲染后 HTML 里最后一个适合挂行内光标的叶子块节点（如 p / li / h1-h6 / code / td / blockquote），
- * 跳过代码块头栏（.md-code-head）与空元素（br / hr / img / svg / button）。
+ * 跳过代码块头栏（.md-code-head）、公式容器（.md-math）与空元素（br / hr / img / svg / button）；
+ * 遇到表格时精确落到最后一个非空单元格，避免插进空 tbody 或跳到最右空列。
  */
 function lastCaretHost(root: HTMLElement): HTMLElement {
   let cur: HTMLElement = root;
@@ -111,10 +137,20 @@ function lastCaretHost(root: HTMLElement): HTMLElement {
     "CODE",
   ]);
   for (let depth = 0; depth < 12; depth++) {
+    if (cur.tagName === "TABLE") {
+      return lastTableCaretCell(cur) ?? root;
+    }
     let picked: HTMLElement | null = null;
     for (let i = cur.children.length - 1; i >= 0; i--) {
       const child = cur.children[i] as HTMLElement;
-      if (child.classList.contains("md-code-head") || child.classList.contains("ccode-live-caret")) continue;
+      if (
+        child.classList.contains("md-code-head") ||
+        child.classList.contains("md-code-bar") ||
+        child.classList.contains("ccode-live-caret") ||
+        child.classList.contains("md-math")
+      ) {
+        continue;
+      }
       if (SKIP_TAGS.has(child.tagName)) continue;
       if (WALK_TAGS.has(child.tagName)) {
         picked = child;
@@ -123,6 +159,9 @@ function lastCaretHost(root: HTMLElement): HTMLElement {
     }
     if (!picked) break;
     cur = picked;
+  }
+  if (cur.tagName === "TABLE" || cur.tagName === "TBODY" || cur.tagName === "TR") {
+    return root;
   }
   return cur;
 }
@@ -178,7 +217,11 @@ function ActiveMdBlock({
   cwd?: string | null;
   onOpenFile?: LivePreviewOpenFile;
 }) {
-  const completed = useMemo(() => completeStreamingMarkdown(block), [block]);
+  const pendingMath = useMemo(() => splitPendingDisplayMath(block), [block]);
+  const completed = useMemo(
+    () => (pendingMath ? pendingMath.before : completeStreamingMarkdown(block)),
+    [block, pendingMath],
+  );
   const html = useMemo(() => (completed ? renderChatMarkdownHtml(completed) : ""), [completed]);
   const inner = useMemo(() => ({ __html: html }), [html]);
   const ref = useRef<HTMLDivElement>(null);
@@ -189,11 +232,12 @@ function ActiveMdBlock({
     host.querySelectorAll(".ccode-live-caret").forEach((el) => el.remove());
     if (html) {
       decorateMdCodeBlocks(host);
-      decorateMdTables(host);
+      // 流式活跃表格暂不动态切换数字列右对齐，避免整列左右跳动；块冻结后（FrozenMdBlock）再补齐对齐
+      decorateMdTables(host, { skipNumericAlign: true });
       void highlightCodeBlocks(host);
       void renderMathInto(host);
     }
-    if (showCaret && html) {
+    if (showCaret && html && !pendingMath) {
       const target = lastCaretHost(host);
       const caret = document.createElement("span");
       caret.setAttribute("aria-hidden", "true");
@@ -201,9 +245,9 @@ function ActiveMdBlock({
       if (light) caret.dataset.light = "";
       target.appendChild(caret);
     }
-  }, [html, showCaret, light]);
+  }, [html, showCaret, light, pendingMath]);
 
-  if (!html) {
+  if (!html && !pendingMath) {
     return showCaret ? (
       <div className="ccode-live-md-block">
         <MesaCaret light={light} />
@@ -212,19 +256,35 @@ function ActiveMdBlock({
   }
 
   return (
-    <div
-      ref={ref}
-      className="ccode-live-md-block"
-      onClick={(e) => handleStreamingPreviewClick(e, cwd, onOpenFile)}
-      dangerouslySetInnerHTML={inner}
-    />
+    <>
+      {html && (
+        <div
+          ref={ref}
+          className="ccode-live-md-block"
+          onClick={(e) => handleStreamingPreviewClick(e, cwd, onOpenFile)}
+          dangerouslySetInnerHTML={inner}
+        />
+      )}
+      {pendingMath && (
+        <div className="md-math md-math-display md-math-streaming">
+          {pendingMath.tex ? (
+            <span>
+              {pendingMath.tex}
+              {showCaret && <MesaCaret light={light} />}
+            </span>
+          ) : (
+            showCaret && <MesaCaret light={light} />
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
 /**
  * 原生 / 结构化通道（Codex / Qwen / OpenCode / ACP / Claude 原生）流式 Markdown 实时渲染：
  * - 已写完的顶层块按内容稳定键由 FrozenMdBlock memo 冻结，补齐本地图水合、代码高亮、表格、公式、引用与文件链接；
- * - 末尾一块经 completeStreamingMarkdown 补全未闭合语法并同步复用已加载语言的语法高亮，渲染样式与落盘后的 ChatMarkdown 一致，
+ * - 末尾一块经 completeStreamingMarkdown / splitPendingDisplayMath 稳态渲染并同步复用已加载语言的高亮与预热后的 KaTeX，
  *   并在最后一个行内文本块末尾挂上 MesaCaret。
  */
 export function StreamingMarkdown({
@@ -245,6 +305,10 @@ export function StreamingMarkdown({
   const stableOpenFile = useCallback<LivePreviewOpenFile>((file) => {
     onOpenFileRef.current?.(file);
   }, []);
+  // 文本一出现公式定界符立即预加载 KaTeX，公式闭合当帧即可同步渲染、不先闪原始 $...$
+  if (text.includes("$") || text.includes("\\(") || text.includes("\\[")) {
+    preloadKatex();
+  }
   const blocks = useMemo(() => splitStreamingMarkdownBlocks(text), [text]);
   const completed = useMemo(() => blocks.slice(0, -1), [blocks]);
   const completedKeys = useMemo(() => streamingMarkdownBlockKeys(completed), [completed]);
