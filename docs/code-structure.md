@@ -126,6 +126,8 @@ pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层
                              #   直接消费 `channel.liveTools` 渲染进行中/刚结束步骤、流式输出尾段、ACP 行内 diff 与子 Agent 折叠进展，已落盘普通步骤按 callId 自动让位给 ConversationView
   components/TurnDiffCard.tsx # 每轮改动摘要卡（2026-11-30）：
                              #   挂在已完成并修改过文件的助手回答下方，默认折叠成「本轮改动 · N 个文件 +X −Y」，展开支持逐文件 diff、跳转预览/改动面板以及对任意差异行写行内批注并一键带入输入框
+  components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗（2026-11-30）：
+                             #   展示 checkpoint_preview 差异文件清单（恢复修改 / 找回已删 / 删除新增）、声明不改写 CLI 原始对话记录、生成中禁用确认，并可选同时把原提问放回输入框修改
   components/ImageModelMark.tsx # 聊天出图模式里出图模型的标识：vendorForModel 认得出画 VendorIcon，认不出 / 没选画 Lucide Palette（不用图片图标，
                              #   放「+」旁像附件）；胶囊、「+」菜单「画图」、消息上方「出图 · 模型」三处共用；尺寸只收 12/13/14（Tailwind 类名写死）
   components/ImageModelPicker.tsx # 出图模型选择浮层：搜索 → 最近用过 → 推荐（各家最新）→ 按家族折叠；下方放不下翻到上方；
@@ -812,6 +814,8 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              # 聚合已完成助手回合中 edit/write/delete 成功工具，合并同文件多处改动与行数统计
   inline-review.ts           # 文件改动与方案行内批注纯逻辑（2026-11-30，tests/turn-diff.test.ts）：
                              # Markdown 方案按标题/段落拆分与多条批注结构化格式化回传
+  turn-checkpoints.ts        # 聊天回合工作区检查点纯逻辑与 DTO 类型（2026-11-30，tests/turn-checkpoints.test.ts）：
+                             # 会话键推导、用户回合序号映射、分页兜底匹配、清单去重合并与回退动作/摘要文案
   chat-cite.ts               # 聊天回复里的 [@key] 引用段（与 citation.rs extract_cite_keys 同口径）、胶囊字样 citeLabel、cite_lookup 30 秒缓存
   chat-inline-refs.ts        # 回复上屏后的就地加工：文件路径 → .md-file-link（existing_files 核实、15 秒缓存）、引用键 → .md-cite-item
                              # （先键名占位再换作者年份）、商量对话里的「开始」→ .md-step-start（linkStepStart，只在商量对话调）；只动 DOM，sanitize 之后做（tests/chat-inline-refs.test.ts）
@@ -2141,6 +2145,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   step_round_ledger 两版纳入清单的白话摘要（conflict_hint::ledger_change_summary）；saved_round_origin 为文件留存提供轮次起因，旧轮次界面已撤；
                              #   step_followup_scope 只读算基准分支在本工作区之后改过的文件（HEAD...base）。恢复 / 并入 / 开对话复用已有命令，本文件不做 git 写
   file_versions.rs           # 文件版本：项目 .ccode/versions 索引与内容寻址副本，进程锁+OS锁读改写；已提交内容引用 Git blob，未提交文本/非Git文件独立留存，采纳按原提交/冻结内容记录且失败不改流程；历史按需读验收账本+Git无需跟踪或写索引，临时标识预览/比较/另存前复核归属；只读预览复制到配置 tmp、文本对照脱敏，file_version_compare 同时支持历史与磁盘现稿（有界/读后核验、图片双侧私有冻结缓存）、另存目标由Rust系统保存窗口选出（可在项目外），拒覆盖/内部目录/保护路径，删除按引用计数回收
+  turn_checkpoints.rs        # 聊天回合工作区检查点（2026-11-30，异步命令 checkpoint_capture / checkpoint_list / checkpoint_preview / checkpoint_restore）：清单与非 Git blob 存 Mesa config_dir/ccode/checkpoints（每会话上限 30 条，绝不碰 CLI 会话目录与项目 .git/index / HEAD）；cwd 恰为 Git 根时用私有临时 GIT_INDEX_FILE + git write-tree / checkout-index -f --stdin -z；非 Git 目录走 SHA-256 文件快照（≤5 MB/文件、≤500 文件 / 50 MB、拒符号链接与穿越）
   workspaces.rs              # 任务工作区（§6.10）：worktree + ccode/<name> 分支 CRUD、files-to-copy、CCODE_PORT、
                              #   子模块 doctor.rs（项目体检：diagnose_impl 列异常、自动处理 / 一键 fix_impl / goto，命令 workspace_doctor / workspace_doctor_fix；
                              #   heal_missing_worktree：pty_spawn 前把恢复出的标签指着的、已没了的工作副本放回来）、

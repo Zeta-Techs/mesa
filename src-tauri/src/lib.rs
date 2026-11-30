@@ -180,6 +180,7 @@ mod win_snap;
 mod window_close;
 mod step_loop;
 mod file_versions;
+mod turn_checkpoints;
 mod workspaces;
 mod help_requests;
 mod schedule_events;
@@ -1254,6 +1255,10 @@ pub fn run() {
             file_versions::file_version_preview,
             file_versions::file_version_compare,
             file_versions::file_version_export,
+            turn_checkpoints::checkpoint_capture,
+            turn_checkpoints::checkpoint_list,
+            turn_checkpoints::checkpoint_preview,
+            turn_checkpoints::checkpoint_restore,
             fs_tree::save_research_ledger,
             journal_metrics::lookup_journal_metrics,
             journal_metrics::journal_metrics_status,

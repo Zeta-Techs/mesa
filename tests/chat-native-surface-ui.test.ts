@@ -1856,3 +1856,129 @@ test("按对话持久化草稿、ACP 排队快捷键闭环（↑ 编辑最新 / 
     await env.cleanup();
   }
 });
+
+test("回合工作区检查点（Checkpoint / Rewind）：用户气泡回退按钮、差异预览弹窗、确认恢复并带回输入框", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  try {
+    const previewCalls: string[] = [];
+    const restoreCalls: string[] = [];
+    const cp0 = {
+      id: "cp-1",
+      sessionKey: "session:s-cp",
+      turnIndex: 0,
+      label: "重构 parser.ts 并补测试",
+      cwd: "/repo",
+      kind: "git",
+      createdAtMs: 1000,
+      fileCount: 4,
+    };
+
+    const renderCp = async (attention: "done" | "working") => {
+      await act(async () => {
+        env.root.render(
+          createElement(
+            ChatSurface,
+            baseProps({
+              agentId: "kimi",
+              sessionId: "s-cp",
+              cwd: "/repo",
+              attention,
+              channel: baseChannel({
+                agent: "kimi",
+                kind: "acp",
+                turn:
+                  attention === "working"
+                    ? { seq: 1, status: "running", stopReason: null, startedAt: 100, endedAt: null }
+                    : { seq: 1, status: "completed", stopReason: "end_turn", startedAt: 100, endedAt: 200 },
+              }),
+              messages: [
+                {
+                  role: "user",
+                  blocks: [{ kind: "text", text: "重构 parser.ts 并补测试", toolName: null }],
+                  timestamp: null,
+                  usage: null,
+                },
+                {
+                  role: "assistant",
+                  blocks: [{ kind: "text", text: "已修改 parser.ts。", toolName: null }],
+                  timestamp: null,
+                  usage: null,
+                },
+              ],
+              checkpoints: [cp0],
+              onPreviewCheckpoint: async (cp: typeof cp0) => {
+                previewCalls.push(cp.id);
+                return {
+                  id: cp.id,
+                  cwd: cp.cwd,
+                  kind: "git",
+                  files: [
+                    { path: "src/parser.ts", action: "restore" },
+                    { path: "src/legacy.ts", action: "create" },
+                    { path: "src/extra.ts", action: "delete" },
+                  ],
+                  unchangedCount: 2,
+                };
+              },
+              onRestoreCheckpoint: async (cp: typeof cp0) => {
+                restoreCalls.push(cp.id);
+                return { restored: 2, deleted: 1 };
+              },
+            }),
+          ),
+        );
+      });
+    };
+
+    // 1. 生成中打开回退弹窗：展示差异文件清单，但禁止点击确认回退按钮
+    await renderCp("working");
+    const rewindBtnWhileBusy = env.rootEl.querySelector("button[aria-label='回退到此步']") as HTMLButtonElement | null;
+    assert.ok(rewindBtnWhileBusy, "有匹配检查点的用户气泡应渲染回退到此步按钮");
+    await act(async () => {
+      rewindBtnWhileBusy.click();
+    });
+    const busyDialog = env.rootEl.querySelector("[data-checkpoint-dialog='1']") as HTMLElement | null;
+    assert.ok(busyDialog, "点击回退按钮应弹出差异预览确认框");
+    assert.ok(busyDialog.textContent?.includes("仅恢复工作区文件，不改写各家 CLI 的原始对话记录"));
+    assert.ok(busyDialog.textContent?.includes("先停止当前回合"));
+    const busyConfirm = findButton(busyDialog, "确认回退文件")!;
+    assert.equal(busyConfirm.disabled, true, "生成中不应允许直接回退工作区文件");
+    await act(async () => {
+      findButton(busyDialog, "取消")!.click();
+    });
+
+    // 2. 空闲态打开回退弹窗并确认：展示三种文件动作徽标，执行恢复，把原提问带回输入框并显示回执
+    await renderCp("done");
+    const rewindBtn = env.rootEl.querySelector("button[aria-label='回退到此步']") as HTMLButtonElement;
+    await act(async () => {
+      rewindBtn.click();
+    });
+    const dialog = env.rootEl.querySelector("[data-checkpoint-dialog='1']") as HTMLElement;
+    assert.ok(dialog);
+    assert.ok(dialog.querySelector("[data-checkpoint-file='src/parser.ts']")?.textContent?.includes("恢复修改"));
+    assert.ok(dialog.querySelector("[data-checkpoint-file='src/legacy.ts']")?.textContent?.includes("找回已删"));
+    assert.ok(dialog.querySelector("[data-checkpoint-file='src/extra.ts']")?.textContent?.includes("删除新增"));
+
+    const confirmBtn = findButton(dialog, "确认回退文件")!;
+    assert.equal(confirmBtn.disabled, false);
+    await act(async () => {
+      confirmBtn.click();
+    });
+    assert.deepEqual(previewCalls, ["cp-1", "cp-1"]);
+    assert.deepEqual(restoreCalls, ["cp-1"]);
+    assert.equal(env.rootEl.querySelector("[data-checkpoint-dialog='1']"), null, "确认回退后应关闭弹窗");
+    assert.equal(
+      (env.rootEl.querySelector("textarea") as HTMLTextAreaElement).value,
+      "重构 parser.ts 并补测试",
+      "默认勾选时应同时把该轮提问放回输入框修改",
+    );
+    assert.ok(
+      env.rootEl.textContent?.includes("已恢复 2 个文件，删除 1 个新增文件"),
+      "输入框上方应展示回退结果提示",
+    );
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});

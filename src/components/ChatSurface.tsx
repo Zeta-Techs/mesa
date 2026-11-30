@@ -131,6 +131,13 @@ import {
 import type { AcpQueueState } from "../acp-queue";
 import AcpQueuedBubbles, { type AcpQueueActions } from "./AcpQueuedBubbles";
 import LiveTurnTimeline from "./LiveTurnTimeline";
+import CheckpointRewindDialog from "./CheckpointRewindDialog";
+import {
+  formatRestoreSummary,
+  type CheckpointEntry,
+  type CheckpointPreview,
+  type CheckpointRestoreResult,
+} from "../turn-checkpoints";
 import { persistedCurrentTurnCallIds } from "../live-turn";
 import { nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
 import { approvalRisk } from "../approval-risk";
@@ -325,6 +332,9 @@ export default function ChatSurface({
   onSendNow,
   acpQueue = null,
   acpQueueActions,
+  checkpoints = null,
+  onPreviewCheckpoint,
+  onRestoreCheckpoint,
   waitScreen = null,
   onWaitKey,
   onOpenLink,
@@ -510,6 +520,11 @@ export default function ChatSurface({
   /** 原生 ACP 模式 Mesa 侧待发队列（显示在对话流最底，支持原地编辑、撤回与立即发送） */
   acpQueue?: AcpQueueState | null;
   acpQueueActions?: AcpQueueActions;
+  /** 本对话回合工作区检查点列表（供用户气泡「回退到此步」预览与恢复文件） */
+  checkpoints?: readonly CheckpointEntry[] | null;
+  /** 可选自定义预览/回退注入（未传时直调 Tauri checkpoint_preview / checkpoint_restore） */
+  onPreviewCheckpoint?: (cp: CheckpointEntry) => Promise<CheckpointPreview>;
+  onRestoreCheckpoint?: (cp: CheckpointEntry) => Promise<CheckpointRestoreResult>;
   /** 终端里「在等你」的那一块（terminal-wait.ts waitScreenOf）；noInputBox = 这家有画面布局表且屏上没有它的输入框 */
   waitScreen?: (WaitScreen & { noInputBox: boolean }) | null;
   /** 通用卡上的按键：照这家的口径写进终端（标签动作 pressWaitKey） */
@@ -586,6 +601,59 @@ export default function ChatSurface({
   const [atEnd, setAtEnd] = useState(true);
   const [stuckWaiting, setStuckWaiting] = useState(false);
   const [seedInsert, setSeedInsert] = useState<string | ComposerSeed | null>(null);
+  // 回合检查点回退确认弹层与结果提示
+  const [rewindModal, setRewindModal] = useState<{
+    checkpoint: CheckpointEntry;
+    userText: string;
+    loading: boolean;
+    preview: CheckpointPreview | null;
+    error: string | null;
+    restoring: boolean;
+    restoreToComposer: boolean;
+  } | null>(null);
+  const [rewindNotice, setRewindNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!rewindNotice) return;
+    const t = window.setTimeout(() => setRewindNotice(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [rewindNotice]);
+
+  const openRewindDialog = useCallback(
+    (checkpoint: CheckpointEntry, userText: string) => {
+      setRewindModal({
+        checkpoint,
+        userText,
+        loading: true,
+        preview: null,
+        error: null,
+        restoring: false,
+        restoreToComposer: true,
+      });
+      const loader = onPreviewCheckpoint
+        ? onPreviewCheckpoint(checkpoint)
+        : invoke<CheckpointPreview>("checkpoint_preview", {
+            sessionKey: checkpoint.sessionKey,
+            checkpointId: checkpoint.id,
+          });
+      void loader
+        .then((preview) => {
+          setRewindModal((cur) =>
+            cur && cur.checkpoint.id === checkpoint.id
+              ? { ...cur, loading: false, preview, error: null }
+              : cur,
+          );
+        })
+        .catch((err) => {
+          setRewindModal((cur) =>
+            cur && cur.checkpoint.id === checkpoint.id
+              ? { ...cur, loading: false, error: `无法预览检查点差异：${String(err)}` }
+              : cur,
+          );
+        });
+    },
+    [onPreviewCheckpoint],
+  );
+
   // 输入框当前的字（不进 state，打字不重画）：空态「请几家研讨」带过去当问题
   const draftTextRef = useRef("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1709,6 +1777,39 @@ export default function ChatSurface({
     attention,
   });
   const imageMissNotice = imageGen.missedNotice((said) => setSeedInsert({ text: said, paths: [] }));
+  async function confirmRewind() {
+    if (!rewindModal || rewindModal.loading || rewindModal.restoring) return;
+    const { checkpoint, userText, preview, restoreToComposer } = rewindModal;
+    const hasFileDiff = !preview || preview.files.length > 0;
+    if (hasFileDiff && generating) return;
+    setRewindModal((cur) => (cur ? { ...cur, restoring: true, error: null } : null));
+    try {
+      let summary = "";
+      if (hasFileDiff) {
+        const res = onRestoreCheckpoint
+          ? await onRestoreCheckpoint(checkpoint)
+          : await invoke<CheckpointRestoreResult>("checkpoint_restore", {
+              sessionKey: checkpoint.sessionKey,
+              checkpointId: checkpoint.id,
+            });
+        summary = formatRestoreSummary(res);
+      }
+      if (restoreToComposer && userText) {
+        const gen = splitImageGenDirective(userText);
+        if (gen) imageGen.composer.setOn(true);
+        const text = gen ? gen.said : userText;
+        const split = splitImagePaths(text);
+        const docs = splitDocPaths(split.text);
+        setSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });
+      }
+      setRewindModal(null);
+      if (summary) setRewindNotice(summary);
+    } catch (err) {
+      setRewindModal((cur) =>
+        cur ? { ...cur, restoring: false, error: `回退工作区文件失败：${String(err)}` } : null,
+      );
+    }
+  }
   // 侧边「问它一句（不打断）」（ChatAsideCard.tsx）：不打断主对话、不覆盖主框草稿、支持 10 家 Agent 与卡内连续追问
   const asideProfileId = runtime?.status?.profileId ?? launchPick?.profileId ?? null;
   const asideModel =
@@ -2304,6 +2405,9 @@ export default function ChatSurface({
               onReportMismatch={running && onReportMismatch ? () => onReportMismatch("turn") : undefined}
               onQuote={(quote) => setSeedInsert({ text: "", paths: [], quote })}
               onInsertReview={(text) => setSeedInsert({ text, paths: [] })}
+              checkpoints={checkpoints}
+              hasOlder={Boolean(hasOlder || firstShown > 0)}
+              onRewindTurn={readOnly ? undefined : openRewindDialog}
               onOpenFile={(file) => {
                 if (onOpenFile) {
                   onOpenFile(file);
@@ -2770,7 +2874,14 @@ export default function ChatSurface({
         queueHint={queueSendHint(midTurn)}
         stopTitle={stopTitle(midTurn, agentId, { viaChannel: stopViaChannel })}
         stopViaChannel={stopViaChannel}
-        notice={relayNotice ?? cutOffNotice ?? imageMissNotice ?? cacheNotice}
+        notice={
+          rewindNotice
+            ? {
+                text: rewindNotice,
+                actions: [{ label: "知道了", onClick: () => setRewindNotice(null) }],
+              }
+            : (relayNotice ?? cutOffNotice ?? imageMissNotice ?? cacheNotice)
+        }
         imageGen={readOnly ? null : imageGen.composer}
         onAside={aside.openCard}
       />
@@ -2812,6 +2923,23 @@ export default function ChatSurface({
       )}
       </div>
       {aside.pane}
+      {rewindModal && (
+        <CheckpointRewindDialog
+          checkpoint={rewindModal.checkpoint}
+          userText={rewindModal.userText}
+          loading={rewindModal.loading}
+          preview={rewindModal.preview}
+          error={rewindModal.error}
+          restoring={rewindModal.restoring}
+          generating={generating}
+          restoreToComposer={rewindModal.restoreToComposer}
+          onToggleRestoreToComposer={(checked) =>
+            setRewindModal((cur) => (cur ? { ...cur, restoreToComposer: checked } : null))
+          }
+          onConfirm={() => void confirmRewind()}
+          onClose={() => setRewindModal(null)}
+        />
+      )}
     </div>
   );
 }

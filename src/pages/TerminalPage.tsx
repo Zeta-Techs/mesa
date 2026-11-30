@@ -4601,6 +4601,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         onInterrupt={chatInterrupt}
                         onSendNow={(keys) => tabActionsRef.current.get(t.id)?.writePty(keys)}
                         acpQueue={sessionByTab[t.id]?.acpQueue ?? null}
+                        checkpoints={sessionByTab[t.id]?.checkpoints ?? null}
                         acpQueueActions={{
                           withdraw: (id) => tabActionsRef.current.get(t.id)?.withdrawAcpQueued(id),
                           startEdit: (id) => tabActionsRef.current.get(t.id)?.startEditAcpQueued(id),

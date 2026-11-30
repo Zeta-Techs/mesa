@@ -144,6 +144,13 @@ import {
   type AcpQueueItem,
   type AcpQueueState,
 } from "../acp-queue";
+import {
+  checkpointSessionKey,
+  countCheckpointUserTurns,
+  mergeCheckpoints,
+  shouldCaptureCheckpointForPrompt,
+  type CheckpointEntry,
+} from "../turn-checkpoints";
 import ChatSurface from "../components/ChatSurface";
 import { nativeModeAllowed, nativeRuntime } from "../chat-fidelity";
 import { shouldDeferTerminal, stripAnsiLog } from "../tab-surface";
@@ -740,6 +747,8 @@ export interface SessionLinkState {
   channel: ChatChannelSnapshot | null;
   /** 原生 ACP 模式 Mesa 侧待发队列（回合结束后按序自动发出；发出前支持编辑、撤回与立即发送） */
   acpQueue: AcpQueueState;
+  /** 本对话已拍摄的回合工作区检查点（支持在用户气泡上预览并回退文件） */
+  checkpoints: CheckpointEntry[];
 }
 
 export interface QuotaLimitHint {
@@ -1782,6 +1791,52 @@ export const TerminalView = memo(function TerminalView({
     if (!next.sendingNowId) clearAcpSendNowTimer();
     acpQueueRef.current = next;
     setAcpQueueState(next);
+  }
+  // 本对话回合工作区检查点（每发一轮前拍轻量快照，支持用户在历史用户气泡上预览差异并回退文件）
+  const [checkpoints, setCheckpoints] = useState<CheckpointEntry[]>([]);
+  const convTurnCountRef = useRef(0);
+  convTurnCountRef.current = countCheckpointUserTurns(conv);
+  const linkedSessionIdRef = useRef<string | null>(linkedSessionId);
+  linkedSessionIdRef.current = linkedSessionId;
+  useEffect(() => {
+    const key = checkpointSessionKey({ sessionId: linkedSessionId, tabId });
+    if (!key) return;
+    let stale = false;
+    void invoke<CheckpointEntry[]>("checkpoint_list", { sessionKey: key })
+      .then((list) => {
+        if (stale || !Array.isArray(list)) return;
+        setCheckpoints((prev) => mergeCheckpoints(prev, list));
+      })
+      .catch(() => undefined);
+    return () => {
+      stale = true;
+    };
+  }, [linkedSessionId, tabId]);
+
+  /** 发送前为当前工作区拍摄一帧轻量检查点（最多等 1.5s，失败或超时静默跳过，绝不阻断发送） */
+  async function captureTurnCheckpoint(promptText: string) {
+    if (permission === "discuss") return;
+    const dir = cwdRef.current?.trim();
+    if (!dir || !shouldCaptureCheckpointForPrompt(promptText)) return;
+    const key = checkpointSessionKey({ sessionId: linkedSessionIdRef.current, tabId });
+    if (!key) return;
+    const turnIndex = convTurnCountRef.current;
+    try {
+      const entry = await Promise.race<CheckpointEntry | null>([
+        invoke<CheckpointEntry>("checkpoint_capture", {
+          sessionKey: key,
+          turnIndex,
+          label: promptText,
+          cwd: dir,
+        }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
+      if (entry) {
+        setCheckpoints((prev) => mergeCheckpoints(prev, [entry]));
+      }
+    } catch {
+      // 检查点失败（如超大非 Git 目录或权限不足）不阻断正常对话发送
+    }
   }
   const lastSendAtRef = useRef(0);
   const olderRef = useRef<ChatMessageDto[]>([]);
@@ -3969,6 +4024,7 @@ export const TerminalView = memo(function TerminalView({
       mcps: agentMcps,
       channel,
       acpQueue,
+      checkpoints,
     });
   }, [
     sessionFile,
@@ -4009,6 +4065,7 @@ export const TerminalView = memo(function TerminalView({
     agentMcps,
     channel,
     acpQueue,
+    checkpoints,
     onSessionUpdate,
   ]);
 
@@ -7525,6 +7582,7 @@ export const TerminalView = memo(function TerminalView({
       }
       return;
     }
+    await captureTurnCheckpoint(item.text);
     armPtyWorking();
     const shown = showOptimisticUserMessage(item.text, false);
     const result = await sendViaChannel(item.text);
@@ -7693,6 +7751,7 @@ export const TerminalView = memo(function TerminalView({
         setAcpQueue(enqueueAcpPrompt(acpQueueRef.current, message));
         return { error: null };
       }
+      await captureTurnCheckpoint(message);
       const wasPending = pendingReplyRef.current;
       const queued = wasPending || attention === "working";
       armPtyWorking();
@@ -7716,6 +7775,7 @@ export const TerminalView = memo(function TerminalView({
       return result;
     }
 
+    await captureTurnCheckpoint(message);
     // Agent 已回落 shell（或纯协议原生无 xterm 态干净退出）：聊天框继续沿用最后一个会话，而不是启动新上下文。
     if (!running && (shellActive || exited) && lastResumeRef.current) {
       const early = showEarlyBubble(message);

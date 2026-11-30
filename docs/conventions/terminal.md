@@ -382,6 +382,11 @@
   `draftKeyFor({ sessionId, tabId })` 存单键 `mesa.composer.drafts.v1`（LRU 40 条），`tab:*` → `session:*` 无感迁移（空框回读已有 session 草稿，有字搬移），
   发送成功立即清除；空框按 `↑` 优先进入最新一条 ACP 排队消息编辑，生成中按 `⌘/Ctrl+Enter` 有内容走 `sendImmediateAcp`（入队并立刻停本轮发出）、
   空框触发队首 `sendNow`；附件卡通过白名单 `file_stamp`（剪贴板图片直取 `file.size`）补体积徽标。
+  **2026-11-30 聊天回合工作区检查点（`turn_checkpoints.rs` + `turn-checkpoints.ts` + `CheckpointRewindDialog.tsx`）**：每次非只讨论、
+  非 `/!` 命令的发话前异步拍一份工作区快照（最多等 1.5s，失败静默不阻断发话），清单与非 Git blob 存 Mesa 自身 `config_dir/ccode/checkpoints/`
+  （每会话上限 30 个，绝不碰 CLI 会话目录与项目内 `.git/index` / `HEAD` / `stash`）：`cwd` 恰为 Git 根时用私有临时 `GIT_INDEX_FILE` +
+  `git write-tree` / `checkout-index -f --stdin -z`，非 Git 目录或父仓库子目录走 SHA-256 文件快照（≤ 5 MB/文件、≤ 500 文件 / 50 MB、拒符号链接与穿越）；
+  用户气泡悬停 **回退到此步** 先经 `checkpoint_preview` 展示全部恢复/找回/删除清单，生成中禁回退，确认后执行 `checkpoint_restore` 并可选带回原提问。
   ②**乐观消息放回位置**（`placePendingUsers`，chat-handoff.ts）：排队中的接末尾；其余插在「发送那一刻还没有的第一条回复」前
   （`pendingAssistantKeysRef`）。原口径插在整页第一条回复前，长对话里刚发的那句会跳到页顶。
   **认「已落盘」不逐字比（2026-10-21）**：`userTextRecorded` 包含即算，再去空白与 BMP 外字符宽松比（Windows 上 Codex 吞 emoji，

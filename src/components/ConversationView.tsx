@@ -20,6 +20,7 @@ import {
   PencilLine,
   Plug,
   Quote,
+  RotateCcw,
   Search,
   SquareTerminal,
   Terminal,
@@ -33,6 +34,7 @@ import ChatSelectionBar from "./ChatSelectionBar";
 import ImageModelMark from "./ImageModelMark";
 import TurnDiffCard from "./TurnDiffCard";
 import { summarizeTurnDiff } from "../turn-diff";
+import { checkpointForUserTurn, userTurnIndexMap, type CheckpointEntry } from "../turn-checkpoints";
 import { rangePlainText } from "../chat-copy";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import { splitLaunchPrompt } from "../project-context";
@@ -293,6 +295,9 @@ export default function ConversationView({
   onReportMismatch,
   onQuote,
   onInsertReview,
+  checkpoints = null,
+  hasOlder = false,
+  onRewindTurn,
   queuedNote,
   onOpenFile,
   suppressLiveMark = false,
@@ -322,6 +327,12 @@ export default function ConversationView({
   onQuote?: (quote: ChatQuote) => void;
   /** 每轮改动摘要卡里的行内批注一键带入输入框（聊天层传；只读回放页不传） */
   onInsertReview?: (text: string) => void;
+  /** 本对话已拍摄的回合工作区检查点（聊天层传；回放页不传 = 不显示「回退到此步」） */
+  checkpoints?: readonly CheckpointEntry[] | null;
+  /** 对话是否处于分页裁剪态（未加载最早页时检查点仅按唯一标题匹配） */
+  hasOlder?: boolean;
+  /** 点击用户气泡「回退到此步」：打开差异预览与确认回退弹窗 */
+  onRewindTurn?: (checkpoint: CheckpointEntry, userText: string) => void;
   /** 排队气泡下那一行怎么写（聊天层按这家 CLI 的真实行为传，mid-turn-send.ts）；action 只挂在最后一条排着的气泡上 */
   queuedNote?: {
     text: string;
@@ -358,12 +369,14 @@ export default function ConversationView({
     lastAnswerIndex >= 0 &&
     messages.slice(lastAnswerIndex + 1).some((m) => m.role === "user" && !m.queued);
   const pinLatestActions = !working && lastAnswerIndex >= 0 && !hasUserAfterLastAnswer;
+  const turnIndexByMsg = useMemo(() => userTurnIndexMap(messages), [messages]);
   function messageActions(
     m: ChatMessageDto,
     mk: string,
     align: "left" | "right",
     sources: ChatMessageDto[] = [m],
     latest = false,
+    userTurnIndex?: number,
   ) {
     const text = m.blocks
       .filter((b) => b.kind === "text")
@@ -379,6 +392,10 @@ export default function ConversationView({
       [...sources].reverse().find((src) => src.timestamp)?.timestamp ??
       null;
     const when = align === "left" ? shortWhen(ts, nowMs) : "";
+    const checkpoint =
+      align === "right" && onRewindTurn && checkpoints?.length
+        ? checkpointForUserTurn(checkpoints, userTurnIndex, text, hasOlder)
+        : null;
     // 只放图标（2026-10-31 用户：去掉文字），说明在悬停提示和 aria-label 里
     const btn =
       "inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 hover:bg-hover hover:text-l1 focus-visible:outline-2 focus-visible:outline-cta";
@@ -415,6 +432,17 @@ export default function ConversationView({
         {align === "right" && onEditResend && (
           <button type="button" className={btn} onClick={() => onEditResend(text)} aria-label="编辑后重发" title="编辑后重发：把这句放回输入框，改完再发">
             <PencilLine size={13} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        )}
+        {align === "right" && checkpoint && onRewindTurn && (
+          <button
+            type="button"
+            className={btn}
+            onClick={() => onRewindTurn(checkpoint, text)}
+            aria-label="回退到此步"
+            title="回退到此步：预览并将工作区文件恢复到发送这句之前的状态"
+          >
+            <RotateCcw size={13} strokeWidth={1.8} aria-hidden="true" />
           </button>
         )}
         {align === "left" && onForkHere && (
@@ -1146,7 +1174,7 @@ export default function ConversationView({
               }`}
             >
               {renderBlocks(m, mk, true, hit)}
-              {!m.queued && messageActions(m, mk, "right")}
+              {!m.queued && messageActions(m, mk, "right", [m], false, turnIndexByMsg.get(mi))}
             </div>
             )}
             {m.queued && (
