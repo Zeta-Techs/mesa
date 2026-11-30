@@ -122,6 +122,7 @@ export default function TerminalLaunchPanel({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composingLockRef = useRef(false);
   const [toneFlash, setToneFlash] = useState(false);
+  const [stacked, setStacked] = useState(false);
 
   const agentLabel =
     AGENTS.find((a) => a.id === launchPick.agentId)?.label ?? launchPick.agentId;
@@ -163,12 +164,15 @@ export default function TerminalLaunchPanel({
       ? "discuss"
       : (launchPick.permissionMode ?? launchPick.permissionNote?.tier ?? null);
 
-  // 自动增高输入框（2–6 行之间平滑伸缩）
+  // 自动增高输入框：单行紧凑，超过一行时切到 stacked 铺满宽度（与 ChatComposer 同一节奏）
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(176, Math.max(56, el.scrollHeight))}px`;
+    const h = Math.min(176, Math.max(34, el.scrollHeight));
+    el.style.height = `${h}px`;
+    const multi = promptText.includes("\n") || el.scrollHeight > 42;
+    setStacked((cur) => (cur === multi ? cur : multi));
   }, [promptText, showPromptBox]);
 
   // 刚切到终端新对话时把光标交给输入框，直接开打或按快捷键启动
@@ -223,20 +227,31 @@ export default function TerminalLaunchPanel({
     [canEditAgentAndDir, customRuntimeId, launchPick],
   );
 
-  const shortcutTag = IS_MAC ? "⌘↵" : "Ctrl↵";
+  const shortcutHint = IS_MAC ? "⌘ + Enter" : "Ctrl + Enter";
   const ctaLabel = launching
     ? "启动中…"
     : hasPrompt
       ? isResumeMode || exited
-        ? "接回并发送"
-        : "启动并发送"
+        ? "接回发送"
+        : "发送"
       : restored && !customRuntimeId
-        ? "恢复任务"
+        ? "恢复"
         : resuming && !customRuntimeId
-          ? "继续对话"
+          ? "继续"
           : exited
-            ? "重新运行"
-            : "启动终端";
+            ? "重开"
+            : "启动";
+  const ctaTitle = hasPrompt
+    ? isResumeMode || exited
+      ? "在终端接回会话并发送（Enter）"
+      : "启动终端并发送（Enter）"
+    : restored && !customRuntimeId
+      ? `恢复上次任务（${shortcutHint}）`
+      : resuming && !customRuntimeId
+        ? `直接进入终端继续对话（${shortcutHint}）`
+        : exited
+          ? `重新启动终端（${shortcutHint}）`
+          : `直接进入交互终端（${shortcutHint}）`;
 
   const statusLine = error
     ? { text: error, cls: "text-err-text" }
@@ -360,14 +375,18 @@ export default function TerminalLaunchPanel({
           </div>
         )}
 
-        {/* 主启动输入卡：复用聊天输入框同款外壳与焦点层次 */}
+        {/* 主启动输入卡：复用聊天输入框同款外壳、单行紧凑布局（.ccode-composer-row）与权限边框语气 */}
         <div
-          data-tone={effectiveTier === "full" && !customRuntimeId ? "caution" : undefined}
+          data-tone={
+            !customRuntimeId && (effectiveTier === "discuss" || effectiveTier === "full")
+              ? effectiveTier
+              : undefined
+          }
           data-tone-flash={toneFlash || undefined}
           className="ccode-composer-box relative overflow-visible rounded-xl border border-composer-edge bg-composer transition-colors focus-within:border-l4"
         >
           {customRuntimeId ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="text-sm text-l1">
                   {restored ? "自定义运行时不支持恢复，点击将重新启动" : "准备在终端中启动自定义运行时"}
@@ -380,107 +399,103 @@ export default function TerminalLaunchPanel({
                 type="button"
                 onClick={onLaunch}
                 disabled={!canLaunch}
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-cta-bd bg-cta px-3.5 text-xs font-medium text-cta-text hover:brightness-110 disabled:cursor-default disabled:opacity-50"
+                title={ctaTitle}
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text hover:brightness-110 disabled:cursor-default disabled:opacity-50"
               >
-                <Play size={12} strokeWidth={2.2} aria-hidden="true" />
+                <Play size={11} strokeWidth={2.2} aria-hidden="true" />
                 <span>{ctaLabel}</span>
-                {!launching && <span className="text-micro opacity-75">{shortcutTag}</span>}
               </button>
             </div>
           ) : agentProfilesCount === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium text-l1">{agentLabel} 还没有可用连接</div>
                 <div className="mt-0.5 text-xs text-l3">
-                  去连接页添加一条，或点右下角菜单切换到其他已配置的 Agent
+                  去连接页添加一条，或点右下角菜单切换其他 Agent
                 </div>
               </div>
               <button
                 type="button"
                 onClick={onGoProfiles}
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-cta-bd bg-cta px-3.5 text-xs font-medium text-cta-text hover:brightness-110"
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text hover:brightness-110"
               >
                 去连接页
               </button>
             </div>
           ) : (
-            <>
-              <textarea
-                ref={textareaRef}
-                rows={2}
-                value={promptText}
-                disabled={launching}
-                onChange={(e) => onPromptChange(e.target.value)}
-                onCompositionStart={() => {
-                  composingLockRef.current = true;
-                }}
-                onCompositionEnd={() => {
-                  requestAnimationFrame(() => {
-                    composingLockRef.current = false;
-                  });
-                }}
-                onKeyDown={(e) => {
-                  if (
-                    imeBlocksEnter({
-                      isComposing: e.nativeEvent.isComposing,
-                      keyCode: e.keyCode,
-                      composingLock: composingLockRef.current,
-                    })
-                  ) {
-                    return;
+            <div
+              data-stacked={stacked || undefined}
+              className={`ccode-composer-row px-2 ${stacked ? "pb-1.5 pt-2" : "py-1.5"}`}
+            >
+              <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center">
+                {insertMenu}
+              </span>
+              <div data-slot="text" className="relative min-w-0">
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={promptText}
+                  disabled={launching}
+                  onChange={(e) => onPromptChange(e.target.value)}
+                  onCompositionStart={() => {
+                    composingLockRef.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    requestAnimationFrame(() => {
+                      composingLockRef.current = false;
+                    });
+                  }}
+                  onKeyDown={(e) => {
+                    if (
+                      imeBlocksEnter({
+                        isComposing: e.nativeEvent.isComposing,
+                        keyCode: e.keyCode,
+                        composingLock: composingLockRef.current,
+                      })
+                    ) {
+                      return;
+                    }
+                    if (e.key === "Tab" && e.shiftKey) {
+                      e.preventDefault();
+                      void cyclePermission();
+                      return;
+                    }
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      if (canLaunch) onLaunch();
+                      return;
+                    }
+                    if (e.key === "Enter" && !e.shiftKey && hasPrompt) {
+                      e.preventDefault();
+                      if (canLaunch) onLaunch();
+                    }
+                  }}
+                  placeholder={
+                    isResumeMode || exited
+                      ? "接着说点什么，或直接接回终端…"
+                      : "说点什么启动终端，或直接进入…"
                   }
-                  if (e.key === "Tab" && e.shiftKey) {
-                    e.preventDefault();
-                    void cyclePermission();
-                    return;
-                  }
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    if (canLaunch) onLaunch();
-                    return;
-                  }
-                  if (e.key === "Enter" && !e.shiftKey && hasPrompt) {
-                    e.preventDefault();
-                    if (canLaunch) onLaunch();
-                  }
-                }}
-                placeholder={
-                  isResumeMode
-                    ? "输入要接着说的话，按 Enter 在终端接回并发送；留空直接进终端"
-                    : exited
-                      ? "输入下一句话按 Enter 接回终端，或留空直接重新运行"
-                      : "输入第一句话，按 Enter 启动终端并发送；留空点右侧直接进终端"
-                }
-                aria-label="终端启动首条指令（可选）"
-                className="block w-full resize-none bg-transparent px-3.5 pb-1.5 pt-3 text-sm leading-relaxed text-l1 outline-none placeholder:text-l4 disabled:opacity-60"
-              />
-              <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  {insertMenu}
-                  <span className="truncate text-micro text-l4">
-                    {hasPrompt
-                      ? "Enter 启动并发送 · Shift+Enter 换行"
-                      : `留空按 ${IS_MAC ? "⌘ + Enter" : "Ctrl + Enter"} 直接进终端`}
-                  </span>
-                </div>
+                  aria-label="终端启动首条指令（可选）"
+                  className="block w-full resize-none bg-transparent px-1.5 py-[6px] text-sm leading-[22px] text-l1 outline-none placeholder:text-l4 disabled:opacity-60"
+                />
+              </div>
+              <div data-slot="send" className="flex h-[34px] shrink-0 items-center">
                 <button
                   type="button"
                   onClick={onLaunch}
                   disabled={!canLaunch}
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-cta-bd bg-cta px-3.5 text-xs font-medium text-cta-text transition-opacity hover:brightness-110 disabled:cursor-default disabled:opacity-50"
+                  title={ctaTitle}
+                  className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text transition-opacity hover:brightness-110 disabled:cursor-default disabled:opacity-50"
                 >
                   {hasPrompt ? (
-                    <SendHorizontal size={13} strokeWidth={2} aria-hidden="true" />
+                    <SendHorizontal size={12} strokeWidth={2} aria-hidden="true" />
                   ) : (
-                    <Play size={12} strokeWidth={2.2} aria-hidden="true" />
+                    <Play size={11} strokeWidth={2.2} aria-hidden="true" />
                   )}
                   <span>{ctaLabel}</span>
-                  {!hasPrompt && !launching && (
-                    <span className="text-micro opacity-75">{shortcutTag}</span>
-                  )}
                 </button>
               </div>
-            </>
+            </div>
           )}
         </div>
 

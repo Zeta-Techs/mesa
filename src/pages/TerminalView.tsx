@@ -284,6 +284,7 @@ import {
   MessageSquare,
   MessagesSquare,
   PanelTopClose,
+  Plus,
   Search,
   SquareTerminal,
   SquarePen,
@@ -2485,7 +2486,7 @@ export const TerminalView = memo(function TerminalView({
   /** 「插入」pill：技能 + MCP 合并为一颗（聊天输入条「插入」菜单同口径）。
       up=true 向上弹出，收缩栏在页面顶部须向下；alignRight=true 右对齐——
       收缩态 pill 在 ml-auto 右侧，默认左对齐会溢出屏幕右缘。两边都空不渲染。 */
-  function renderInsertMenu(up: boolean, alignRight = false) {
+  function renderInsertMenu(up: boolean, alignRight = false, compactIcon = false) {
     if (agentSkills.length === 0 && agentMcps.length === 0) return null;
     return (
       <span className="relative" ref={insertAnchor}>
@@ -2498,10 +2499,15 @@ export const TerminalView = memo(function TerminalView({
             setInsertMenuFrom((v) => (v === "bar" ? null : "bar"));
           }}
           title={`已启用 ${skillCount} 个技能、${agentMcps.length} 个 MCP，点击插入`}
+          aria-label="插入技能或 MCP"
           aria-expanded={insertMenuFrom === "bar"}
-          className="rounded-sm px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+          className={
+            compactIcon
+              ? "inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+              : "rounded-sm px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+          }
         >
-          插入
+          {compactIcon ? <Plus size={15} strokeWidth={1.8} aria-hidden="true" /> : "插入"}
         </button>
         {insertMenuFrom === "bar" && (
           <>
@@ -9294,7 +9300,7 @@ export const TerminalView = memo(function TerminalView({
             onLaunch={() => void launchFromPanel()}
             onOpenShell={() => void openShell()}
             onOpenMenu={openTerminalActionMenu}
-            insertMenu={renderInsertMenu(true, false)}
+            insertMenu={renderInsertMenu(true, false, true)}
             hasWorkspacePorts={Boolean(initialExtraEnv && Object.keys(initialExtraEnv).length > 0)}
             modelWarning={modelWarning}
             error={error}
