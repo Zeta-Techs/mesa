@@ -343,8 +343,12 @@ fn run_git_cmd(
     }
 }
 
-/// 仅当 `cwd` 本身即为 Git 仓库/工作树根时才启用 Git 模式，避免误操作父目录或主目录仓库
+/// 仅当 `cwd` 本身即为 Git 仓库/工作树根时才启用 Git 模式，避免误操作父目录或主目录仓库；
+/// 先用 O(1) 的 `.git` 存在性检查拦截非 Git 目录，避免在无 Git 目录（如 scratch）每次发话白起 git 子进程。
 fn detect_exact_git_root(cwd: &Path) -> Option<PathBuf> {
+    if !cwd.join(".git").exists() {
+        return None;
+    }
     let out = run_git_cmd(cwd, &["rev-parse", "--show-toplevel"], None, None).ok()?;
     if !out.success {
         return None;
