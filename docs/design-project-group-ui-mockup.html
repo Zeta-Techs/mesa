@@ -598,7 +598,7 @@ button.ech{cursor:pointer}
           <button type="button" class="rprow" data-go="dm-notes" data-card="c-deliver"><span class="o"></span><span class="mav">读</span>第 2 轮交差 · 等你审<small>2m</small></button>
           <button type="button" class="rprow" data-go="dm-notes" data-card="c-wang"><span class="o"></span><span class="mav">读</span>Wang 2022 要不要找全文<small>2m</small></button>
           <button type="button" class="rprow" data-go="dm-outline" data-card="c-q3"><span class="o"></span><span class="mav">纲</span>定框架第 4 问：骨架怎么搭<small>5m</small></button>
-          <button type="button" class="rprow" data-go="dm-search" data-card="c-fetch"><span class="o"></span><span class="mav">检</span>9 篇全文等你下载 · 已到 3<small>1d</small></button>
+          <button type="button" class="rprow" data-go="dm-search" data-card="c-fetch"><span class="o"></span><span class="mav">检</span>全文必须下 3 篇 · 已到 1<small>1d</small></button>
           <button type="button" class="rprow" data-go="dm-search" data-card="c-db"><span class="o"></span><span class="mav">检</span>Embase / WoS 检索式 · 等你导出<small>6m</small></button>
           <div class="rpsec">在做</div>
           <button type="button" class="rprow" data-go="dm-search" data-card="c-live"><span class="spin"></span><span class="mav">检</span>第 3 轮 · 你交代的补查<small>6m</small></button>
@@ -835,7 +835,7 @@ button.ech{cursor:pointer}
   var ORDER = ["search","notes","outline","draft","final"];
   var OWNERS = {
     search:{av:"检",name:"检索",model:"Codex · gpt-5.5",src:"专属",status:["在做","a"],running:true,
-      needs:[["Embase / WoS 检索式 · 等你导出 RIS","c-db","6m"],["9 篇全文等你下载 · 已到 3","c-fetch","1d"]],
+      needs:[["Embase / WoS 检索式 · 等你导出 RIS","c-db","6m"],["全文必须下 3 篇 · 已到 1","c-fetch","1d"]],
       doing:[["第 3 轮 · 你交代的补查","6m","c-live"]],
       todo:[], done:[["补料轮（为 4.3 节补文献）· 已保存","1d"],["第 1 轮 · 已保存","10d"]],
       sched:[["文献雷达","周一 08:00"]],
@@ -862,7 +862,7 @@ button.ech{cursor:pointer}
         ["act","收到 "+E("补文献单 · 4.3 节")+" · "+E("大纲")+" 提的 · 按你的授权自动发出"],
         ["ow","收到单子：",[{type:"order",title:"补文献单 · 4.3 节",src:"大纲提的 · 按你的授权自动发出",need:"补检 2019 年以后比较粪菌移植与益生菌的随机对照研究；线索：Smith 2023 的参考文献",out:"新纳入的追加进纳入清单，检索记录补一节「补料轮 2」",accept:"单上的主题查完、筛完，每篇新篇都有纳入或排除理由",bound:"只补检，不改已有的纳入判定"}]],
         ["fold","干了 1 小时 4 分 · 调用 87 次工具"],
-        ["ow","补检追加 5 篇，Chen 2021 是会议摘要，放进了待确认。缺全文的 2 篇加进了待获取清单。",[{type:"list",id:"c-fetch",title:"9 篇全文等你下载 · 已到 3",sub:"按大纲需要排好了先后，4.3 节要用的 3 篇在前；存进下载文件夹就自动收进 papers/，精读会接着补读",btn:"依次打开官网"}]],
+        ["ow","补检追加 5 篇，Chen 2021 是会议摘要，放进了待确认。缺全文的 2 篇加进了待获取清单。",[{type:"list",id:"c-fetch",title:"全文必须下 3 篇 · 已到 1",sub:"4.3 节要写进正文的 3 篇；另有建议下 4 篇、可以不下 2 篇。在清单里逐篇点「官网」用学校账号下，存进下载文件夹就自动收进 papers/，精读会接着补读",btn:"打开待获取清单"}]],
         ["act","你保存了 "+E("纳入清单 +5")+" → 精读的待办多一条 "+E("上游变了")],
         ["seg","定时 · 文献雷达 · 12-01 08:00"],
         ["act","命中 5 篇 → 进了待办，按「补检文献」走清单；有一件自动的事在办，先排着"],
