@@ -37,7 +37,7 @@ import {
   type MismatchReport,
 } from "../chat-mismatch";
 import { AGENTS, type OfficialAccountStatusDto } from "../types";
-import { channelSourceNote, channelTurnOpen, interruptRoute, nativeRuntimeKind, nativeSwitchWarning, type ChannelReplyDecision } from "../chat-channel";
+import { channelContextUsage, channelSourceNote, channelTurnOpen, interruptRoute, nativeRuntimeKind, nativeSwitchWarning, type ChannelReplyDecision } from "../chat-channel";
 import { normSep, pathWithin as pathWithinDialect, revealFolderLabel, samePath, stripVerbatim } from "../path-utils";
 import { cwdIsCodingWorktree } from "../coding-git";
 import { loadCodingOverview } from "../components/CodingProjectView";
@@ -4842,7 +4842,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         onTuiCommand={(cmd) =>
                           tabActionsRef.current.get(t.id)?.runTuiCommand(cmd)
                         }
-                        contextUsed={lastContextTokens(sessionByTab[t.id]?.conv ?? [])}
+                        contextUsed={
+                          lastContextTokens(sessionByTab[t.id]?.conv ?? []) ??
+                          channelContextUsage(sessionByTab[t.id]?.channel)?.used ??
+                          null
+                        }
+                        contextWindowFallback={
+                          channelContextUsage(sessionByTab[t.id]?.channel)?.window ?? null
+                        }
                         contextSnapshot={lastContextSnapshot(sessionByTab[t.id]?.conv ?? [])}
                         contextMessages={sessionByTab[t.id]?.conv ?? null}
                         onRelaunch={(patch) => tabActionsRef.current.get(t.id)?.relaunchWith(patch)}

@@ -148,6 +148,37 @@ pub struct NativeConfigDto {
     pub can_set_effort: bool,
 }
 
+/// 原生协议上报的动态斜杠命令（ACP available_commands_update / Claude init）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelCommandDto {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_hint: Option<String>,
+}
+
+/// 原生协议实时计划条目（ACP plan / plan_update）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelPlanEntryDto {
+    pub text: String,
+    /// pending | in_progress | completed
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+}
+
+/// 原生协议实时上下文用量（ACP usage_update）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelUsageDto {
+    pub used: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelSnapshot {
@@ -180,6 +211,15 @@ pub struct ChannelSnapshot {
     /// 原生运行时在当前会话里通告的模型 / 思考档与可热切能力（ACP / Claude 原生）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_config: Option<NativeConfigDto>,
+    /// 原生协议实时通告的斜杠命令清单（ACP available_commands_update / Claude init）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<ChannelCommandDto>,
+    /// 原生协议当前回合实时计划（ACP plan / plan_update）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<ChannelPlanEntryDto>,
+    /// 原生协议实时上下文用量（ACP usage_update）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<ChannelUsageDto>,
     /// 正在跑的工具（最近开始、还没结束的那个）：聊天层「现在在做什么」用，比会话文件早到
     pub activity: Option<ActivityDto>,
     /// 当前并行在跑的全部工具（按开始先后，最多保留 ACTIVITIES_CAP 条）：并发调多个工具时前端状态行可标出「等 N 项」
@@ -259,6 +299,9 @@ pub(crate) enum ChannelEvent {
         reason: String,
     },
     NativeConfig(NativeConfigDto),
+    Commands(Vec<ChannelCommandDto>),
+    Plan(Vec<ChannelPlanEntryDto>),
+    Usage(ChannelUsageDto),
 }
 
 // ===== 回合状态机（纯逻辑） =====
@@ -334,6 +377,7 @@ impl Tracker {
             ended_at: None,
         });
         self.snap.live_text = None;
+        self.snap.plan.clear();
         self.snap.approval = None;
         self.approval_call = None;
         self.queued.clear();
@@ -644,6 +688,9 @@ impl Tracker {
                 self.snap.status_line = None;
                 self.snap.retry = None;
                 self.snap.native_config = None;
+                self.snap.commands.clear();
+                self.snap.plan.clear();
+                self.snap.usage = None;
                 self.running.clear();
                 self.queued.clear();
                 self.tools.clear();
@@ -672,6 +719,9 @@ impl Tracker {
                     self.snap.retry = None;
                     self.snap.fallback = None;
                     self.snap.native_config = None;
+                    self.snap.commands.clear();
+                    self.snap.plan.clear();
+                    self.snap.usage = None;
                     self.snap.transcript_path = None;
                     self.snap.session_source = None;
                     self.tools.clear();
@@ -892,6 +942,15 @@ impl Tracker {
             }
             ChannelEvent::NativeConfig(cfg) => {
                 self.snap.native_config = Some(cfg);
+            }
+            ChannelEvent::Commands(cmds) => {
+                self.snap.commands = cmds;
+            }
+            ChannelEvent::Plan(entries) => {
+                self.snap.plan = entries;
+            }
+            ChannelEvent::Usage(usage) => {
+                self.snap.usage = Some(usage);
             }
             ChannelEvent::ThinkingDelta(text) => {
                 if !text.is_empty() && !self.straggler(now) {

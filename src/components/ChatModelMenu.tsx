@@ -86,6 +86,8 @@ type RuntimeProps = {
   next?: NextLaunchPick | null;
   /** 上一轮请求喂进去的 token（输入 + 缓存），画上下文用量圆环用；没有为 null */
   contextUsed?: number | null;
+  /** 原生通道上报的上下文窗口上限兜底（模型能力库查不到窗口时用） */
+  contextWindowFallback?: number | null;
   /** 上一轮上下文快照（缓存复用 / 新增输入 / 压缩次数） */
   contextSnapshot?: ContextSnapshot | null;
   /** 圆环画在芯片右边；芯片挂进底部状态栏时由状态栏画（它手里有本段用量和连接名），这里传 false */
@@ -597,7 +599,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   ) : null;
 
   // 上下文用量圆环（docs/design-chat-layer.md §4.4）：上一轮输入占模型窗口的比例，>80% 变 warn；窗口不知道就不画
-  const ctxWindow = rt.combo?.context ?? null;
+  const ctxWindow = rt.combo?.context ?? runtime?.contextWindowFallback ?? null;
   const ctxUsed = runtime?.contextUsed ?? null;
   const ctxRatio =
     runtime?.showRing !== false && ctxWindow && ctxUsed ? Math.min(1, ctxUsed / ctxWindow) : null;

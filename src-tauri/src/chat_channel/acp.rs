@@ -9,7 +9,10 @@
 //! 终端 `--yolo`（Ask When Needed，Mesa「帮我批准」）= ACP `auto`，终端 `--auto`（Never Ask，Mesa「完全访问」）= ACP `yolo`；
 //! plan 模式下跑命令仍发审批请求，「只讨论」档由这里直接拒；`session/load` 先把历史逐条回放成 session/update，回放期间不当实时事件。
 
-use super::{feed, now_ms, ChannelEvent, Channel, NativeConfigDto, Prepared, Replier};
+use super::{
+    feed, now_ms, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
+    NativeConfigDto, Prepared, Replier,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -1580,6 +1583,105 @@ fn tool_name(call: &Value) -> String {
     }
 }
 
+/// 截断 + 脱敏短文本（命令说明、计划条目等）
+fn clean_short_text(raw: &str, max: usize) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let redacted = crate::sessions::redact_sensitive_text(trimmed);
+    if redacted.len() <= max {
+        return Some(redacted);
+    }
+    let mut end = max;
+    while end > 0 && !redacted.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(redacted[..end].to_string())
+}
+
+fn parse_commands_update(update: &Value) -> Vec<ChannelCommandDto> {
+    let Some(arr) = update
+        .get("availableCommands")
+        .or_else(|| update.get("commands"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr.iter().take(120) {
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.trim_start_matches('/').to_string());
+        let Some(name) = name.filter(|s| !s.is_empty()) else { continue };
+        let description = item
+            .get("description")
+            .and_then(Value::as_str)
+            .and_then(|s| clean_short_text(s, 180));
+        let input_hint = item
+            .pointer("/input/hint")
+            .or_else(|| item.get("inputHint"))
+            .and_then(Value::as_str)
+            .and_then(|s| clean_short_text(s, 80));
+        if !out.iter().any(|c: &ChannelCommandDto| c.name.eq_ignore_ascii_case(&name)) {
+            out.push(ChannelCommandDto { name, description, input_hint });
+        }
+    }
+    out
+}
+
+fn parse_plan_update(update: &Value) -> Vec<ChannelPlanEntryDto> {
+    let Some(arr) = update.get("entries").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr.iter().take(60) {
+        let text = item
+            .get("content")
+            .or_else(|| item.get("title"))
+            .or_else(|| item.get("text"))
+            .and_then(Value::as_str)
+            .and_then(|s| clean_short_text(s, 240));
+        let Some(text) = text else { continue };
+        let raw_status = item.get("status").and_then(Value::as_str).unwrap_or("pending").to_lowercase();
+        let status = match raw_status.replace(['-', ' '], "_").as_str() {
+            "completed" | "complete" | "done" | "finished" | "success" => "completed",
+            "in_progress" | "inprogress" | "active" | "running" | "doing" => "in_progress",
+            _ => "pending",
+        }
+        .to_string();
+        let priority = item
+            .get("priority")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        out.push(ChannelPlanEntryDto { text, status, priority });
+    }
+    out
+}
+
+fn parse_usage_update(update: &Value) -> Option<ChannelUsageDto> {
+    let used = update
+        .get("used")
+        .or_else(|| update.get("contextUsed"))
+        .or_else(|| update.get("usedTokens"))
+        .and_then(Value::as_u64)?;
+    let size = update
+        .get("size")
+        .or_else(|| update.get("contextSize"))
+        .or_else(|| update.get("windowSize"))
+        .and_then(Value::as_u64)
+        .filter(|&n| n > 0);
+    if used == 0 && size.is_none() {
+        return None;
+    }
+    Some(ChannelUsageDto { used, size })
+}
+
 /// session/update → 旁路事件（纯函数）
 pub(crate) fn map_update(update: &Value) -> Vec<ChannelEvent> {
     let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
@@ -1589,6 +1691,11 @@ pub(crate) fn map_update(update: &Value) -> Vec<ChannelEvent> {
             .unwrap_or_default(),
         "agent_thought_chunk" => content_text(update.get("content").unwrap_or(&Value::Null))
             .map(|t| vec![ChannelEvent::ThinkingDelta(t)])
+            .unwrap_or_default(),
+        "available_commands_update" => vec![ChannelEvent::Commands(parse_commands_update(update))],
+        "plan" | "plan_update" => vec![ChannelEvent::Plan(parse_plan_update(update))],
+        "usage_update" => parse_usage_update(update)
+            .map(|u| vec![ChannelEvent::Usage(u)])
             .unwrap_or_default(),
         "tool_call" => vec![ChannelEvent::ToolStart {
             call_id: update.get("toolCallId").and_then(Value::as_str).map(String::from),
@@ -2413,5 +2520,53 @@ mod tests {
         assert_eq!(resolve_acp_effort_value("reasoning_effort", &qwen, "High").as_deref(), Some("high"));
         assert_eq!(resolve_acp_effort_value("reasoning_effort", &qwen, "").as_deref(), Some("default"));
         assert_eq!(resolve_acp_effort_value("reasoning_effort", &qwen, "max"), None);
+    }
+
+    #[test]
+    fn map_update_parses_commands_plan_and_usage_updates() {
+        let cmds = map_update(&json!({
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [
+                { "name": "review", "description": "Code review sk-live-secret-123456789", "input": { "hint": "branch" } },
+                { "name": "/compact", "description": "Compact context" },
+                { "name": "REVIEW", "description": "duplicate ignored" }
+            ]
+        }));
+        match &cmds[..] {
+            [ChannelEvent::Commands(list)] => {
+                assert_eq!(list.len(), 2);
+                assert_eq!(list[0].name, "review");
+                assert!(!list[0].description.as_deref().unwrap_or("").contains("123456789"));
+                assert_eq!(list[0].input_hint.as_deref(), Some("branch"));
+                assert_eq!(list[1].name, "compact");
+            }
+            other => panic!("unexpected commands events: {other:?}"),
+        }
+
+        let plan = map_update(&json!({
+            "sessionUpdate": "plan_update",
+            "entries": [
+                { "content": "读取代码", "status": "completed", "priority": "high" },
+                { "title": "运行测试", "status": "in-progress" },
+                { "text": "提交补丁", "status": "todo" }
+            ]
+        }));
+        match &plan[..] {
+            [ChannelEvent::Plan(entries)] => {
+                assert_eq!(entries.len(), 3);
+                assert_eq!(entries[0].status, "completed");
+                assert_eq!(entries[1].text, "运行测试");
+                assert_eq!(entries[1].status, "in_progress");
+                assert_eq!(entries[2].status, "pending");
+            }
+            other => panic!("unexpected plan events: {other:?}"),
+        }
+
+        let usage = map_update(&json!({
+            "sessionUpdate": "usage_update",
+            "used": 42000,
+            "size": 200000
+        }));
+        assert_eq!(usage, vec![ChannelEvent::Usage(ChannelUsageDto { used: 42000, size: Some(200000) })]);
     }
 }

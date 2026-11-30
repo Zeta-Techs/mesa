@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   filterSlashCommands,
+  mergeSlashCommands,
   slashCommandsFor,
   slashQueryOf,
 } from "../src/slash-commands.ts";
@@ -44,4 +45,19 @@ test("slashQueryOf：/ 开头且无空格无换行才算输入中", () => {
   assert.equal(slashQueryOf("/model\nxx"), null);
   assert.equal(slashQueryOf("hello"), null);
   assert.equal(slashQueryOf(""), null);
+});
+
+test("mergeSlashCommands：CLI 动态命令优先，已知命令保留中文说明、新增技能/插件展示原生说明", () => {
+  assert.deepEqual(mergeSlashCommands("codex", []), slashCommandsFor("codex"));
+  const merged = mergeSlashCommands("kimi", [
+    { name: "model", description: "Switch active model" },
+    { name: "/custom-skill", description: "Run custom skill" },
+    { name: "search-docs", inputHint: "query" },
+    { name: "MODEL", description: "duplicate ignored" },
+  ]);
+  assert.deepEqual(merged, [
+    { cmd: "/model", hint: "切换模型（吃别名）" },
+    { cmd: "/custom-skill", hint: "Run custom skill" },
+    { cmd: "/search-docs", hint: "参数：query" },
+  ]);
 });

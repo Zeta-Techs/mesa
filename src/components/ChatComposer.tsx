@@ -30,8 +30,9 @@ import { firstImageItem, imageExtFromMime } from "../terminal-input";
 import { saveClipboardImage } from "../clipboard-image";
 import {
   filterSlashCommands,
-  slashCommandsFor,
+  mergeSlashCommands,
   slashQueryOf,
+  type DynamicSlashCommand,
 } from "../slash-commands";
 import { imeBlocksEnter } from "../ime-guard";
 import { escInterruptSafe } from "../agent-caps";
@@ -438,6 +439,7 @@ export default function ChatComposer({
   narrow = false,
   cwd = null,
   mesaCommands = [],
+  dynamicSlashCommands = null,
   recallHistory = [],
   tone = null,
   toneFlash: toneFlashGiven,
@@ -489,6 +491,8 @@ export default function ChatComposer({
   cwd?: string | null;
   /** 斜杠面板上半组「Mesa」操作（由 Mesa 执行，不写进终端） */
   mesaCommands?: MesaCommand[];
+  /** CLI 原生协议实时通告的斜杠命令清单（ACP available_commands_update / Claude init） */
+  dynamicSlashCommands?: readonly DynamicSlashCommand[] | null;
   /** 自己发过的话（最近的在前）：输入框为空时按 ↑ 取第一条，接着 ↑ / ↓ 在这串里走 */
   recallHistory?: readonly string[];
   /** 权限写在输入框本身上（2026-10-22）：切到完全访问时上沿亮一下 caution 细线再淡掉（不常驻）；只讨论虚线框。其余档不加任何东西 */
@@ -1100,7 +1104,7 @@ export default function ChatComposer({
   const cliList =
     slashQuery === null
       ? []
-      : filterSlashCommands(slashCommandsFor(agentId), slashQuery);
+      : filterSlashCommands(mergeSlashCommands(agentId, dynamicSlashCommands), slashQuery);
   // 提示词组：/ 后面打名字或正文里的字就能搜到；排在最后，不改变「/clear 回车」这类命令原来选中谁
   const prompts = usePromptStore((s) => s.items);
   const slashOpen = slashQuery !== null;

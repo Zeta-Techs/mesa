@@ -13,7 +13,7 @@
 //! - 「本会话都允许」：把 permission_suggestions 的落点一律改成 session 再回（updatedPermissions），不让 Claude 写设置文件（CLI 配置只读）。
 
 use super::acp::{accept, write_line, writer_of, AcpPrep};
-use super::{feed, ChannelEvent, Channel, NativeConfigDto, Prepared, Replier};
+use super::{feed, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::BufReader;
@@ -326,6 +326,45 @@ fn find_transcript(sid: &str) -> Option<String> {
     None
 }
 
+/// 从 Claude `system:init`（slash_commands）或 `initialize` 控制回包（commands）解析斜杠命令清单（纯函数）
+pub(crate) fn extract_commands(list: &Value) -> Vec<ChannelCommandDto> {
+    let Some(arr) = list.as_array() else { return Vec::new() };
+    let mut out = Vec::new();
+    for item in arr.iter().take(120) {
+        let (raw_name, desc, hint) = if let Some(s) = item.as_str() {
+            (s, None, None)
+        } else if let Some(obj) = item.as_object() {
+            let Some(n) = obj.get("name").and_then(Value::as_str) else { continue };
+            let d = obj
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| crate::sessions::redact_sensitive_text(s));
+            let h = obj
+                .get("argumentHint")
+                .or_else(|| obj.get("inputHint"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| crate::sessions::redact_sensitive_text(s));
+            (n, d, h)
+        } else {
+            continue;
+        };
+        let name = raw_name.trim().trim_start_matches('/').to_string();
+        if name.is_empty() || out.iter().any(|c: &ChannelCommandDto| c.name.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        out.push(ChannelCommandDto {
+            name,
+            description: desc.map(|s| s.chars().take(180).collect()),
+            input_hint: hint.map(|s| s.chars().take(80).collect()),
+        });
+    }
+    out
+}
+
 fn handle(ch: &Arc<Channel>, msg: &Value) {
     match msg.get("type").and_then(Value::as_str) {
         Some("system") if msg.get("subtype").and_then(Value::as_str) == Some("init") => {
@@ -349,6 +388,12 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
                     st.model = init_model.clone();
                 }
                 events.push(ChannelEvent::NativeConfig(native_config_dto(st.model.clone())));
+            }
+            if let Some(sc) = msg.get("slash_commands") {
+                let cmds = extract_commands(sc);
+                if !cmds.is_empty() {
+                    events.push(ChannelEvent::Commands(cmds));
+                }
             }
             if !events.is_empty() {
                 feed(ch, events);
@@ -395,6 +440,12 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
             );
         }
         Some("control_response") => {
+            if let Some(cmds) = msg.pointer("/response/response/commands") {
+                let parsed = extract_commands(cmds);
+                if !parsed.is_empty() {
+                    feed(ch, vec![ChannelEvent::Commands(parsed)]);
+                }
+            }
             if let Some(rid) = msg.pointer("/response/request_id").and_then(Value::as_str) {
                 let waiter = ch.claude.lock().ok().and_then(|mut st| st.waiters.remove(rid));
                 if let Some(tx) = waiter {
@@ -745,5 +796,23 @@ mod tests {
         let empty = native_config_dto(Some("   ".into()));
         assert_eq!(empty.model, None);
         assert!(empty.can_set_model);
+    }
+
+    #[test]
+    fn extract_commands_parses_init_strings_and_initialize_objects() {
+        let from_init = extract_commands(&json!(["compact", "/review", "COMPACT", ""]));
+        assert_eq!(from_init.len(), 2);
+        assert_eq!(from_init[0].name, "compact");
+        assert_eq!(from_init[1].name, "review");
+
+        let from_ctrl = extract_commands(&json!([
+            { "name": "cost", "description": "Show cost sk-live-secret-123456789", "argumentHint": "[detail]" },
+            { "name": "/init", "description": "Initialize CLAUDE.md" }
+        ]));
+        assert_eq!(from_ctrl.len(), 2);
+        assert_eq!(from_ctrl[0].name, "cost");
+        assert!(!from_ctrl[0].description.as_deref().unwrap_or("").contains("123456789"));
+        assert_eq!(from_ctrl[0].input_hint.as_deref(), Some("[detail]"));
+        assert_eq!(from_ctrl[1].name, "init");
     }
 }

@@ -75,11 +75,49 @@ const TABLE: Record<string, SlashCommand[]> = {
 // Claude Code 的 Agent id 是 claude-code：表里原只登记了 claude，Claude Code 用户的斜杠面板只剩 /help（2026-10-17 发现）
 TABLE["claude-code"] = TABLE.claude!;
 
+export interface DynamicSlashCommand {
+  name: string;
+  description?: string | null;
+  inputHint?: string | null;
+}
+
 /** 该 Agent 的斜杠命令清单；未收录的 Agent 只给 /help 兜底 */
 export function slashCommandsFor(
   agentId: string | null | undefined,
 ): SlashCommand[] {
   return (agentId && TABLE[agentId]) || [HELP];
+}
+
+/**
+ * 合并 CLI 原生协议实时通告的动态斜杠命令（ACP available_commands_update / Claude init）与静态保底表：
+ * - 动态表为空时原样返回静态表；
+ * - 动态表非空时以 CLI 实报命令为准（避免推销本版不存在的命令），已知命令优先保留简洁中文说明，
+ *   新增的自定义技能 / MCP / 插件命令直显 CLI 原生说明与参数提示。
+ */
+export function mergeSlashCommands(
+  agentId: string | null | undefined,
+  dynamic?: readonly DynamicSlashCommand[] | null,
+): SlashCommand[] {
+  const base = slashCommandsFor(agentId);
+  if (!dynamic || dynamic.length === 0) return base;
+  const staticHint = new Map<string, string>();
+  for (const item of base) staticHint.set(item.cmd.toLowerCase(), item.hint);
+  const out: SlashCommand[] = [];
+  const seen = new Set<string>();
+  for (const raw of dynamic) {
+    const clean = raw.name.trim().replace(/^\/+/, "");
+    if (!clean) continue;
+    const cmd = `/${clean}`;
+    const key = cmd.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const known = staticHint.get(key);
+    const desc = raw.description?.trim() ?? "";
+    const inputHint = raw.inputHint?.trim() ?? "";
+    const hint = known ?? (desc || (inputHint ? `参数：${inputHint}` : "CLI 原生命令"));
+    out.push({ cmd, hint });
+  }
+  return out.length > 0 ? out : base;
 }
 
 /** 按前缀过滤（query 不含前导 /），保持表内顺序 */

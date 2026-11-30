@@ -62,6 +62,26 @@ export interface ChannelNativeConfig {
   canSetEffort: boolean;
 }
 
+/** 原生协议上报的动态斜杠命令（ACP available_commands_update / Claude init） */
+export interface ChannelCommand {
+  name: string;
+  description?: string | null;
+  inputHint?: string | null;
+}
+
+/** 原生协议实时计划条目（ACP plan / plan_update） */
+export interface ChannelPlanEntry {
+  text: string;
+  status: "pending" | "in_progress" | "completed";
+  priority?: string | null;
+}
+
+/** 原生协议实时上下文用量（ACP usage_update） */
+export interface ChannelUsage {
+  used: number;
+  size?: number | null;
+}
+
 export interface ChatChannelSnapshot {
   tabId: string;
   agent: string;
@@ -79,6 +99,12 @@ export interface ChatChannelSnapshot {
   fallback?: ChannelFallback | null;
   /** 原生运行时会话内模型 / 思考档与可热切能力（旧版后端没有） */
   nativeConfig?: ChannelNativeConfig | null;
+  /** 原生协议通告的动态斜杠命令清单（旧版后端没有） */
+  commands?: ChannelCommand[];
+  /** 原生协议当前回合实时计划（旧版后端没有） */
+  plan?: ChannelPlanEntry[];
+  /** 原生协议实时上下文用量（旧版后端没有） */
+  usage?: ChannelUsage | null;
   /** 正在跑的工具（最近开始、还没结束的那个；input 是参数 JSON，已截断脱敏）；没有为 null */
   activity: { name: string; input: string; startedAt: number } | null;
   /** 当前并行在跑的全部工具（按开始先后，最多 8 条）；旧版后端没有该字段 */
@@ -209,6 +235,25 @@ export function nativeEffortLevels(
   return opts
     .map((o) => (o.toLowerCase() === "none" ? "off" : o))
     .filter((o, i, arr) => o.toLowerCase() !== "default" && arr.indexOf(o) === i);
+}
+
+/** 原生通道上报的实时上下文用量（供不写用量进会话文件的 ACP 家显示上下文圆环） */
+export function channelContextUsage(
+  snap: Pick<ChatChannelSnapshot, "connection" | "usage"> | null | undefined,
+): { used: number; window: number | null } | null {
+  if (!snap || snap.connection === "disconnected" || !snap.usage) return null;
+  const used = Number(snap.usage.used ?? 0);
+  const win = snap.usage.size && snap.usage.size > 0 ? snap.usage.size : null;
+  if (used <= 0 && !win) return null;
+  return { used, window: win };
+}
+
+/** 原生通道上报的当前回合实时计划（断连时清零） */
+export function channelLivePlan(
+  snap: Pick<ChatChannelSnapshot, "connection" | "plan"> | null | undefined,
+): ChannelPlanEntry[] {
+  if (!snap || snap.connection === "disconnected" || !snap.plan || snap.plan.length === 0) return [];
+  return snap.plan;
 }
 
 export interface InterruptRoute {

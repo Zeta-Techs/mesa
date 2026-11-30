@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowDown } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import ConversationView from "./ConversationView";
+import ConversationView, { PlanCard } from "./ConversationView";
 import { memoWithLatestFunctions } from "../stable-props";
 import ChatSearch from "./ChatSearch";
 import { locateChatQuote, messageIdentity } from "../chat-navigation";
@@ -106,8 +106,10 @@ import { applyNativeAsk, initialNativeAsk, nativeAskForm, parseNativeQuestions, 
 import { classifierBillingNotice, classifierNoticeText, setClassifierNoticeAutoSkip } from "../cli-notices";
 import { isPlanMenu, latestPlanText, planCardChoices, planChoice, planFeedbackText, planMenuTitle } from "../plan-approval";
 import {
+  channelContextUsage,
   channelDeliversLiveText,
   channelInfersApproval,
+  channelLivePlan,
   channelSourceNote,
   channelOutcome,
   channelTurnOpen,
@@ -1819,7 +1821,8 @@ export default function ChatSurface({
     [launchPickOpen, chatDir, storeProfiles, launchPick?.agentId, launchPick?.profileId],
   );
   const contextSnapshot = useMemo(() => lastContextSnapshot(messages), [messages]);
-  const contextUsed = contextSnapshot?.used ?? lastContextTokens(messages);
+  const channelUsage = channelContextUsage(channel);
+  const contextUsed = contextSnapshot?.used ?? lastContextTokens(messages) ?? channelUsage?.used ?? null;
 
   // 回到一段很长的对话、缓存多半已过期：框上方提醒一句「这一发会整段重读，先压缩？」（prompt-cache.ts）。
   // 只提醒不拦：照常发送就照常发；点过「照常发送」同一轮不再说
@@ -1997,7 +2000,9 @@ export default function ChatSurface({
     return c?.context && c.context > 0 ? c.context : null;
   })();
   const inlineContextWindow =
-    inlineContextState.key === inlineComboKey ? inlineContextState.win : cachedInlineWin;
+    (inlineContextState.key === inlineComboKey ? inlineContextState.win : cachedInlineWin) ??
+    channelUsage?.window ??
+    null;
   useEffect(() => {
     if (metaSlotted || !activeQuotaProfileId) return;
     const key = `${activeQuotaProfileId}\t${activeContextModel ?? ""}`;
@@ -2090,6 +2095,7 @@ export default function ChatSurface({
           onTuiCommand={onTuiCommand}
           onPicker={openPicker}
           contextUsed={contextUsed}
+          contextWindowFallback={channelUsage?.window ?? null}
           contextSnapshot={contextSnapshot}
           // 无论挂状态栏还是未挂状态栏，上下文饼盘都固定在余量环左侧（inlineContextRing / TerminalStatusBar），这里不再重复画
           showRing={false}
@@ -2317,6 +2323,12 @@ export default function ChatSurface({
             </ChatStepStartContext.Provider>
             </ChatImageCaptionContext.Provider>
             </ChatImageEditContext.Provider>
+          )}
+          {/* 原生 ACP 实时计划进度（plan / plan_update）：当前轮未落盘前直接画在实时回复上方 */}
+          {(generating || settling) && channelLivePlan(channel).length > 0 && (
+            <div data-live-channel-plan="1">
+              <PlanCard entries={channelLivePlan(channel)} />
+            </div>
           )}
           {livePreview.length > 0 &&
             (livePreviewMode === "markdown" ? (
@@ -2610,6 +2622,7 @@ export default function ChatSurface({
         narrow={emptyLayout}
         cwd={cwd ?? null}
         mesaCommands={composerCommands}
+        dynamicSlashCommands={channel?.connection === "disconnected" ? null : (channel?.commands ?? null)}
         recallHistory={recallHistory}
         tone={composerTone}
         toneFlash={toneFlash}

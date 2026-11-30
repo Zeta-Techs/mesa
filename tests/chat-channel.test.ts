@@ -13,6 +13,8 @@ import {
   nativeSwitchWarning,
   wantsChannelSend,
   channelAttention,
+  channelContextUsage,
+  channelLivePlan,
   channelSourceNote,
   channelOutcome,
   isQuestionApproval,
@@ -588,4 +590,23 @@ test("nativeCanInlineModel / nativeCanInlineEffort / nativeEffortLevels：按协
   assert.equal(nativeCanInlineEffort(kimiSnap, "high"), true);
   assert.equal(nativeCanInlineEffort(kimiSnap, "off"), true);
   assert.equal(nativeCanInlineEffort(kimiSnap, ""), false);
+});
+
+test("channelContextUsage / channelLivePlan：断连时清零，连接时透传 ACP 实时用量与计划", () => {
+  const active = snap({
+    agent: "grok",
+    kind: "acp",
+    connection: "connected",
+    usage: { used: 38000, size: 128000 },
+    plan: [
+      { text: "核对协议字段", status: "completed" },
+      { text: "接入前端渲染", status: "in_progress" },
+    ],
+  });
+  assert.deepEqual(channelContextUsage(active), { used: 38000, window: 128000 });
+  assert.equal(channelLivePlan(active).length, 2);
+
+  const down = { ...active, connection: "disconnected" as const };
+  assert.equal(channelContextUsage(down), null);
+  assert.deepEqual(channelLivePlan(down), []);
 });

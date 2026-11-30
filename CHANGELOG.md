@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 新增：**原生模式接入 CLI 动态斜杠命令、实时计划进度卡与上下文用量回传**——ACP（`available_commands_update`、`plan` / `plan_update`、`usage_update`）与 Claude 原生通道（`system:init` `slash_commands` 与 `initialize` 控制回包 `commands`）现实时驱动聊天层：① 输入框 `/` 菜单自动同步当前 CLI 实际可用的斜杠命令与自定义技能/插件命令（已知命令保留简洁中文说明，新增命令展示原生说明与参数提示）；② ACP 原生回合进行中实时在回复上方展示结构化计划进度卡（无需等待会话文件落盘）；③ 消费 ACP `usage_update` 补足上下文圆环读数与窗口上限（让不写用量进会话文件的 ACP 家也能实时看到上下文占比）。
 - 新增：**原生模式支持会话内原地热切模型与思考档（不重启进程、不打断后台任务）**——ACP 协议七家与 Claude Code 原生通道现将 CLI 上报的模型列表、当前模型与思考档配置（`configOptions` / v1 `models` / `config_option_update` / Claude `system:init`）实时同步到聊天层模型菜单，并新增 `chat_channel_set_model` / `chat_channel_set_effort` 通道命令。在协议支持列表中切换模型（Claude 原生支持任意模型 `set_model`）或思考档（`thinking` / `thought_level` / `reasoning_effort`）时直接经官方协议原地生效；若选择了不在原生列表内的自定义网关模型，或在空闲时协议切换失败，自动平滑回退到按会话重开接回，生成中遇到拒绝则仅提示不打断当前轮。
 - 新增：**原生 ACP 七家支持回合中排队发送，发出前可立即发送、原地编辑与撤回**——Kimi Code、Gemini CLI、CodeBuddy、Grok Build、Cursor CLI、Antigravity CLI、Qwen Code 在原生聊天模式下，AI 还在回复时现在可以直接继续发消息：暂存在 Mesa 侧队列里并显示在实时回复下方，当前轮结束后按顺序自动发出；发出前支持在气泡内 **编辑**（不改顺序、不冲掉主输入框草稿、自动保留图片/文档附件与出图指令）、**撤回**，以及对队首点 **立即发送**（经官方 `session/cancel` 停下这一轮并立刻发出）。若点普通「停止」或当前轮出错，队列自动暂停并保留待发气泡，不会擅自接着发。
 - 改进：**Qwen Code 原生模式改用官方 ACP 协议**（Qwen Code 0.28.4 起）——聊天里点停止直接经协议停下（原先只能往终端按 Esc），确认卡多了「这个项目里都允许：<规则>」（会写进 Qwen 在这个项目里的设置，卡上照实写明），四档权限都能原地切换、不再重启；接回旧对话照常。代价是聊天和终端不再是同一个进程，切到终端模式要停下按这段对话接回，回合中再发一句要等这一轮结束。0.28.4 以下的 Qwen 照旧按原方式运行。

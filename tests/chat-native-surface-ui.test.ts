@@ -1486,3 +1486,53 @@ test("原生 ACP Mesa 发送队列气泡：画在实时回复下方，支持队�
     await env.cleanup();
   }
 });
+
+test("原生 ACP / Claude 动态斜杠命令与实时计划卡渲染", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  try {
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "grok",
+            attention: "working",
+            channel: baseChannel({
+              agent: "grok",
+              kind: "acp",
+              turn: { seq: 1, status: "running", stopReason: null, startedAt: 100, endedAt: null },
+              plan: [
+                { text: "扫描测试目录", status: "completed" },
+                { text: "核对原生协议字段", status: "in_progress" },
+              ],
+              commands: [
+                { name: "my-workflow", description: "执行自定义工作流" },
+                { name: "help", description: "CLI help" },
+              ],
+              usage: { used: 32000, size: 128000 },
+            }),
+          }),
+        ),
+      );
+    });
+    const planWrap = env.rootEl.querySelector("[data-live-channel-plan='1']") as HTMLElement | null;
+    assert.ok(planWrap, "活跃回合收到 ACP plan 后应实时渲染计划卡");
+    assert.ok(planWrap.textContent?.includes("计划 · 1/2 已完成"));
+    assert.ok(planWrap.textContent?.includes("核对原生协议字段"));
+
+    // 在输入框敲 /my 弹出动态命令菜单
+    const ta = env.rootEl.querySelector("textarea") as HTMLTextAreaElement;
+    assert.ok(ta);
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(ta, "/my");
+      ta.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    assert.ok(env.rootEl.textContent?.includes("/my-workflow"), "斜杠菜单应展示 CLI 动态上报的自定义命令");
+    assert.ok(env.rootEl.textContent?.includes("执行自定义工作流"));
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});

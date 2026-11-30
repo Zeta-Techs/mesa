@@ -195,7 +195,7 @@ export function OutputView({ command, text, full = false, searchHit = false }: {
 }
 
 /** 这一轮的计划（各家待办 / update_plan 收成一份；同一轮只画最新那份，ACP plan 语义） */
-function PlanCard({ entries }: { entries: PlanEntry[] }) {
+export function PlanCard({ entries }: { entries: PlanEntry[] }) {
   const done = entries.filter((e) => e.status === "completed").length;
   return (
     <div className="my-2 rounded-md border border-hairline px-3 py-2 ccode-chat-meta">
