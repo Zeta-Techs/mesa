@@ -1,11 +1,34 @@
-//! 原生 ACP 模式（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）的 Mesa 侧发送队列纯逻辑
+//! 全十家原生模式（ACP 七家 + Claude / Codex / OpenCode 原生）的 Mesa 侧发送队列纯逻辑
 //! （tests/acp-queue.test.ts）。
 //!
-//! ACP 协议一轮只挂一个进行中的 session/prompt：回合未结束时发出的话暂存在 Mesa 队列里，
-//! 气泡画在对话流最底（不混进正在流式输出的当前轮记录），发出前支持原地编辑、撤回与「立即发送」（先停本轮再立刻发出）。
+//! 回合未结束时发出的话暂存在 Mesa 队列里，气泡画在对话流最底（不混进正在流式输出的当前轮记录），
+//! 发出前支持原地编辑、撤回与「立即发送」（先停本轮再立刻发出）；支持中途 steer 的 Claude / Codex / OpenCode 原生
+//! 还可在气泡上点「插进这一轮」不打断当前轮直接交给 CLI。
 
 import { docPathFromLine, imagePathFromLine, labeledImageFromLine } from "./chat-image.ts";
 import { splitImageGenDirective } from "./chat-image-gen.ts";
+
+/** 当前实时通道是否启用 Mesa 侧可编辑 / 可撤回排队队列 */
+export function supportsMesaQueue(
+  snap: { kind?: string | null; connection?: string | null; canSend?: boolean } | null | undefined,
+  nativeMode: boolean,
+): boolean {
+  if (!snap || snap.connection !== "connected") return false;
+  if (snap.kind === "acp" || snap.kind === "claude-native") return true;
+  if ((snap.kind === "codex" || snap.kind === "opencode") && nativeMode && snap.canSend !== false) {
+    return true;
+  }
+  return false;
+}
+
+/** 该队列通道是否支持「插进这一轮」（不打断当前轮，直接把排队消息发给 CLI 下一步并入） */
+export function supportsMesaQueueSteer(
+  snap: { kind?: string | null; connection?: string | null; canSend?: boolean } | null | undefined,
+  nativeMode: boolean,
+): boolean {
+  if (!supportsMesaQueue(snap, nativeMode)) return false;
+  return snap?.kind === "claude-native" || snap?.kind === "codex" || snap?.kind === "opencode";
+}
 
 export interface AcpQueueItem {
   id: string;

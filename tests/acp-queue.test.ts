@@ -14,6 +14,8 @@ import {
   restoreFailedAcpDispatch,
   splitEditableAcpPayload,
   startEditAcpPrompt,
+  supportsMesaQueue,
+  supportsMesaQueueSteer,
   withdrawAcpPrompt,
 } from "../src/acp-queue.ts";
 
@@ -195,4 +197,25 @@ test("原地编辑拆分与还原：保留出图抬头、图片/文档路径及�
       "可编辑文件：/work/figures/arch/arch.pptx",
     ].join("\n"),
   );
+});
+
+
+test("supportsMesaQueue / supportsMesaQueueSteer：覆盖 ACP、Claude、Codex 与 OpenCode 原生通道并隔离兼容模式", () => {
+  assert.equal(supportsMesaQueue({ kind: "acp", connection: "connected" }, true), true);
+  assert.equal(supportsMesaQueueSteer({ kind: "acp", connection: "connected" }, true), false);
+
+  assert.equal(supportsMesaQueue({ kind: "claude-native", connection: "connected" }, true), true);
+  assert.equal(supportsMesaQueueSteer({ kind: "claude-native", connection: "connected" }, true), true);
+
+  assert.equal(supportsMesaQueue({ kind: "codex", connection: "connected", canSend: true }, true), true);
+  assert.equal(supportsMesaQueueSteer({ kind: "codex", connection: "connected", canSend: true }, true), true);
+  assert.equal(supportsMesaQueue({ kind: "codex", connection: "connected", canSend: true }, false), false);
+  assert.equal(supportsMesaQueue({ kind: "codex", connection: "connected", canSend: false }, true), false);
+
+  assert.equal(supportsMesaQueue({ kind: "opencode", connection: "connected", canSend: true }, true), true);
+  assert.equal(supportsMesaQueueSteer({ kind: "opencode", connection: "connected", canSend: true }, true), true);
+  assert.equal(supportsMesaQueue({ kind: "opencode", connection: "connected", canSend: true }, false), false);
+
+  assert.equal(supportsMesaQueue({ kind: "claude-native", connection: "disconnected" }, true), false);
+  assert.equal(supportsMesaQueue({ kind: "hooks", connection: "connected" }, true), false);
 });

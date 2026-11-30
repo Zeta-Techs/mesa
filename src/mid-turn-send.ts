@@ -36,24 +36,20 @@ const ESC_NOW: MidTurnSendNow = {
 /**
  * agentId → 这家的规矩。csiU = 终端开了 kitty 键盘（Kimi 起来就开，Ctrl+S 要按 CSI-u 写）。
  * 原生模式（channelKind / nativeMode）不往终端敲 Esc / Ctrl+S：
- *   - ACP（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen 原生）：由 Mesa 侧队列暂存（mesa_queue），
- *     当前轮结束后自动按序发出；发出前支持原地编辑、撤回与「立即发送」（先 session/cancel 停本轮再发）
- *   - Claude 原生（-p 双向 stream-json）：新消息自动在下一步并入这一轮，没有 Esc 立即发送
- *   - Codex 原生：回合中直接走 turn/steer 插进这一轮，不需要 Esc 立即发送
+ *   - 全十家原生通道（ACP 七家 + Claude `-p` + Codex / OpenCode 原生）：统一由 Mesa 侧队列暂存（mesa_queue），
+ *     当前轮结束后自动按序发出；发出前支持原地编辑、撤回与「立即发送」（先经官方接口停本轮再发）；
+ *     Claude / Codex / OpenCode 原生在气泡上额外提供「插进这一轮」直接中途 steer
  * 没核实过的家（Cursor 兼容模式）delivery = unknown、不给「立即发送」
  */
 export function midTurnSpec(
   agentId: string | null | undefined,
   opts: { csiU: boolean; channelKind?: string | null; nativeMode?: boolean },
 ): MidTurnSpec {
-  if (opts.channelKind === "acp") {
+  if (opts.channelKind === "acp" || opts.channelKind === "claude-native") {
     return { delivery: "mesa_queue", sendNow: null };
   }
-  if (opts.channelKind === "claude-native") {
-    return { delivery: "next_step", sendNow: null };
-  }
-  if (opts.channelKind === "codex" && opts.nativeMode) {
-    return { delivery: "next_step", sendNow: null };
+  if ((opts.channelKind === "codex" || opts.channelKind === "opencode") && opts.nativeMode) {
+    return { delivery: "mesa_queue", sendNow: null };
   }
   switch (agentId) {
     // Claude 2.1.292：回车 = 排上（「Press up to edit queued messages」），下一步工具调用结束时一起交给模型；

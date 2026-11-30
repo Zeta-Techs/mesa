@@ -75,7 +75,7 @@ test("OpenCode 停止使用官方接口，说明不再承诺单次 Esc 能停止
   assert.doesNotMatch(title, /发送 Esc/);
 });
 
-test("原生模式不提供往终端敲键的立即发送：ACP 七家走 Mesa 排队队列，Claude / Codex 原生无 Esc 钮", () => {
+test("原生模式不提供往终端敲键的立即发送：全十家原生统一走 Mesa 可撤回排队队列", () => {
   for (const acpAgent of ["kimi", "gemini", "codebuddy", "grok", "cursor", "agy", "qwen"]) {
     const spec = midTurnSpec(acpAgent, { csiU: acpAgent === "kimi", channelKind: "acp", nativeMode: true });
     assert.deepEqual(spec, { delivery: "mesa_queue", sendNow: null }, acpAgent);
@@ -90,12 +90,20 @@ test("原生模式不提供往终端敲键的立即发送：ACP 七家走 Mesa �
   }
 
   const claudeNative = midTurnSpec("claude-code", { csiU: false, channelKind: "claude-native", nativeMode: true });
-  assert.deepEqual(claudeNative, { delivery: "next_step", sendNow: null });
+  assert.deepEqual(claudeNative, { delivery: "mesa_queue", sendNow: null });
 
   const codexNative = midTurnSpec("codex", { csiU: false, channelKind: "codex", nativeMode: true });
-  assert.deepEqual(codexNative, { delivery: "next_step", sendNow: null });
+  assert.deepEqual(codexNative, { delivery: "mesa_queue", sendNow: null });
+
+  const openCodeNative = midTurnSpec("opencode", { csiU: false, channelKind: "opencode", nativeMode: true });
+  assert.deepEqual(openCodeNative, { delivery: "mesa_queue", sendNow: null });
+
+  // 非原生（兼容模式）的 Codex / OpenCode 仍按原 CLI 行为走 next_step
+  assert.deepEqual(midTurnSpec("codex", { csiU: false, channelKind: "codex", nativeMode: false }).delivery, "next_step");
+  assert.deepEqual(midTurnSpec("opencode", { csiU: false, channelKind: "opencode", nativeMode: false }).delivery, "next_step");
 
   const nativeStop = stopTitle(claudeNative, "claude-code", { viaChannel: true });
   assert.match(nativeStop, /官方协议/);
+  assert.match(nativeStop, /不会自动发出/);
   assert.doesNotMatch(nativeStop, /发送 Esc/);
 });

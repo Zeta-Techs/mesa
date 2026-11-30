@@ -140,6 +140,8 @@ import {
   requestSendNowAcpPrompt,
   restoreFailedAcpDispatch,
   startEditAcpPrompt,
+  supportsMesaQueue,
+  supportsMesaQueueSteer,
   withdrawAcpPrompt,
   type AcpQueueItem,
   type AcpQueueState,
@@ -564,6 +566,7 @@ export interface FocusTabActions {
   cancelEditAcpQueued: () => void;
   commitEditAcpQueued: (id: string, text: string) => void;
   sendNowAcpQueued: (id: string) => void;
+  steerAcpQueued: (id: string) => void;
   /** 回合进行中按 ⌘/Ctrl+Enter：将新输入直接入队并立刻停本轮发出 */
   sendImmediateAcp: (text: string) => Promise<ChatSendResult>;
 }
@@ -6176,7 +6179,7 @@ export const TerminalView = memo(function TerminalView({
       void fetchConversation(true);
       return;
     }
-    if (snap.kind === "acp" && snap.turn?.seq !== prev?.turn?.seq) {
+    if (supportsMesaQueue(snap, nativeModeRef.current) && snap.turn?.seq !== prev?.turn?.seq) {
       acpSendingRef.current = false;
     }
     if (snap.nativeConfig) {
@@ -6238,6 +6241,7 @@ export const TerminalView = memo(function TerminalView({
     const prevHandledEndAt = channelEndHandledRef.current;
     if (turn?.endedAt && turn.endedAt !== prevHandledEndAt) {
       channelEndHandledRef.current = turn.endedAt;
+      acpSendingRef.current = false;
       // 原生模式的 Kimi（ACP）：斜杠命令的结果只经协议的文字增量回来、不写进会话文件——这一轮一结束就留成「命令 + 结果」，
       // 不然预览一收就什么都看不到了（2026-11-26 实测 /usage、/help）
       if (snap.kind === "acp") {
@@ -6247,16 +6251,15 @@ export const TerminalView = memo(function TerminalView({
         }
       }
       const fetchDone = fetchConversation(true);
-      // 原生 ACP 队列续发：等本轮会话文件先拉取一次，再按本轮结束状态决定自动续发还是暂停
-      if (snap.kind === "acp" && acpQueueRef.current.items.length > 0) {
+      // 原生队列续发（ACP 七家 + Claude / Codex / OpenCode 原生）：等本轮会话文件先拉取一次，再按本轮结束状态决定自动续发还是暂停
+      if (supportsMesaQueue(snap, nativeModeRef.current) && acpQueueRef.current.items.length > 0) {
         const endStatus = turn.status === "cancelled" || turn.status === "failed" ? turn.status : "completed";
         const endedCtx = linkCtxRef.current;
         void fetchDone.finally(() => {
           if (
             !mountedRef.current ||
             linkCtxRef.current !== endedCtx ||
-            channelRef.current?.kind !== "acp" ||
-            channelRef.current.connection !== "connected" ||
+            !supportsMesaQueue(channelRef.current, nativeModeRef.current) ||
             channelTurnOpen(channelRef.current) ||
             acpSendingRef.current
           ) {
@@ -7388,15 +7391,18 @@ export const TerminalView = memo(function TerminalView({
   /** 原生模式：经 CLI 官方接口发起这一轮（chat_channel_send），不往终端里打字 */
   function sendViaChannel(text: string): Promise<ChatSendResult> {
     lastSentRef.current = text;
-    const isAcp = channelRef.current?.kind === "acp";
-    if (isAcp) acpSendingRef.current = true;
+    // 只在空闲起新轮时打标，防新 turn.seq 到达前的极短窗口里连发撞车；回合已开时的「插进这一轮」不会产生新 turn.seq，不打标
+    const trackPendingSend =
+      supportsMesaQueue(channelRef.current, nativeModeRef.current) &&
+      !channelTurnOpen(channelRef.current);
+    if (trackPendingSend) acpSendingRef.current = true;
     return invoke("chat_channel_send", { tabId, text }).then(
       () => {
         if (linkCtxRef.current) linkCtxRef.current.hadTurn = true;
         return { error: null };
       },
       (e) => {
-        if (isAcp) acpSendingRef.current = false;
+        if (trackPendingSend) acpSendingRef.current = false;
         return { error: `没发出去：${String(e)}` };
       },
     );
@@ -7562,14 +7568,13 @@ export const TerminalView = memo(function TerminalView({
     setPendingReply(wasPending);
   }
 
-  /** 把已出队的原生 ACP 消息真正发出去；失败时插回队首并暂停，绝不丢用户写的话 */
+  /** 把已出队的原生队列消息真正发出去；失败时插回队首并暂停，绝不丢用户写的话 */
   async function dispatchAcpQueuedItem(item: AcpQueueItem) {
     const currentPtyId = ptyIdRef.current;
     if (
       ptyKindRef.current !== "agent" ||
       !currentPtyId ||
-      channelRef.current?.kind !== "acp" ||
-      channelRef.current.connection !== "connected"
+      !supportsMesaQueue(channelRef.current, nativeModeRef.current)
     ) {
       // 进程已退出或未连上时，交由 sendMessage 走常规恢复会话路径
       const res = await sendMessage(item.text);
@@ -7602,8 +7607,7 @@ export const TerminalView = memo(function TerminalView({
 
   function cancelEditAcpQueued() {
     const turnOpen = Boolean(
-      channelRef.current?.kind === "acp" &&
-        channelRef.current.connection === "connected" &&
+      supportsMesaQueue(channelRef.current, nativeModeRef.current) &&
         (channelTurnOpen(channelRef.current) || acpSendingRef.current),
     );
     setAcpQueue(cancelEditAcpPrompt(acpQueueRef.current, turnOpen));
@@ -7615,8 +7619,7 @@ export const TerminalView = memo(function TerminalView({
     // 若编辑期间当前轮已经自然结束且未暂停，点「保存并发送」立刻把队首发出
     const snap = channelRef.current;
     const turnOpen = Boolean(
-      snap?.kind === "acp" &&
-        snap.connection === "connected" &&
+      supportsMesaQueue(snap, nativeModeRef.current) &&
         (channelTurnOpen(snap) || acpSendingRef.current),
     );
     if (
@@ -7635,9 +7638,8 @@ export const TerminalView = memo(function TerminalView({
     const snap = channelRef.current;
     const cur = acpQueueRef.current;
     if (!cur.items.some((x) => x.id === id) || cur.sendingNowId) return;
-    const turnOpen = Boolean(
-      snap?.kind === "acp" && snap.connection === "connected" && channelTurnOpen(snap),
-    );
+    const queueReady = supportsMesaQueue(snap, nativeModeRef.current);
+    const turnOpen = Boolean(queueReady && channelTurnOpen(snap));
     if (!turnOpen && !acpSendingRef.current) {
       const { nextState, item } = popAcpPromptNow(cur, id);
       setAcpQueue(nextState);
@@ -7646,10 +7648,9 @@ export const TerminalView = memo(function TerminalView({
     }
     if (
       !snap ||
-      snap.kind !== "acp" ||
-      snap.connection !== "connected" ||
-      !snap.sessionId ||
-      !snap.turn
+      !queueReady ||
+      !snap.turn ||
+      (snap.kind !== "claude-native" && !snap.sessionId)
     ) {
       toast("这一轮刚开始，稍等一下再点立即发送", "info");
       return;
@@ -7666,15 +7667,14 @@ export const TerminalView = memo(function TerminalView({
     try {
       await invoke("chat_channel_interrupt", {
         tabId,
-        sessionId: snap.sessionId,
+        sessionId: snap.sessionId ?? "",
         turnSeq: snap.turn.seq,
       });
     } catch (e) {
       // cancel 到达前当前轮恰好自然结束：直接立即发出
       const latest = channelRef.current;
       if (
-        latest?.kind === "acp" &&
-        latest.connection === "connected" &&
+        supportsMesaQueue(latest, nativeModeRef.current) &&
         !channelTurnOpen(latest) &&
         acpQueueRef.current.sendingNowId === id
       ) {
@@ -7690,7 +7690,30 @@ export const TerminalView = memo(function TerminalView({
     }
   }
 
-  /** 原生 ACP 回合进行中按 ⌘/Ctrl+Enter：将新消息直接入队并立即停当前回合发出 */
+  /** Claude / Codex / OpenCode 原生：不打断当前轮，立刻将排队中的这条送进 CLI 在下一步并入本轮 */
+  async function steerAcpQueued(id: string) {
+    const snap = channelRef.current;
+    const cur = acpQueueRef.current;
+    const item = cur.items.find((x) => x.id === id);
+    if (!item || cur.sendingNowId) return;
+    if (!supportsMesaQueueSteer(snap, nativeModeRef.current) || !channelTurnOpen(snap)) {
+      const { nextState, item: popped } = popAcpPromptNow(cur, id);
+      setAcpQueue(nextState);
+      if (popped) await dispatchAcpQueuedItem(popped);
+      return;
+    }
+    setAcpQueue(withdrawAcpPrompt(cur, id));
+    const wasPending = pendingReplyRef.current;
+    const shown = showOptimisticUserMessage(item.text, true);
+    const result = await sendViaChannel(item.text);
+    if (result.error) {
+      retractOptimisticUserMessage(shown, wasPending);
+      setAcpQueue(restoreFailedAcpDispatch(acpQueueRef.current, item));
+      toast(result.error, "error");
+    }
+  }
+
+  /** 原生通道回合进行中按 ⌘/Ctrl+Enter：将新消息直接入队并立即停当前回合发出 */
   async function sendImmediateAcp(text: string): Promise<ChatSendResult> {
     const message = text.trim();
     if (!message) return { error: null };
@@ -7698,8 +7721,8 @@ export const TerminalView = memo(function TerminalView({
     if (
       ptyKindRef.current === "agent" &&
       ptyIdRef.current &&
-      snap?.kind === "acp" &&
-      snap.connection === "connected" &&
+      supportsMesaQueue(snap, nativeModeRef.current) &&
+      channelOwnsSend(message) &&
       (channelTurnOpen(snap) || acpSendingRef.current)
     ) {
       const next = enqueueAcpPrompt(acpQueueRef.current, message);
@@ -7738,12 +7761,12 @@ export const TerminalView = memo(function TerminalView({
     // 聊天层与终端层共享这个 PTY；刚启动或刚从 shell 回落时，React 状态可能尚未完成一帧更新。
     const currentPtyId = ptyIdRef.current;
     if (ptyKindRef.current === "agent" && currentPtyId) {
-      // 原生 ACP 模式：本轮仍在运行（或刚发出还没收到首个快照）时暂存在 Mesa 队列里，
-      // 不破坏当前流式输出，回合结束后按序自动发出；发出前支持编辑、撤回与立即发送
+      // 全十家原生模式（ACP 七家 + Claude / Codex / OpenCode 原生）：本轮仍在运行（或刚发出还没收到首个快照）时
+      // 暂存在 Mesa 队列里，回合结束后按序自动发出；发出前支持编辑、撤回、立即发送（三家 steer 家还支持「插进这一轮」）
       const snap = channelRef.current;
       if (
-        snap?.kind === "acp" &&
-        snap.connection === "connected" &&
+        supportsMesaQueue(snap, nativeModeRef.current) &&
+        channelOwnsSend(message) &&
         (channelTurnOpen(snap) || acpSendingRef.current)
       ) {
         setAcpQueue(enqueueAcpPrompt(acpQueueRef.current, message));
@@ -8136,6 +8159,7 @@ export const TerminalView = memo(function TerminalView({
     cancelEditAcpQueued: () => {},
     commitEditAcpQueued: () => {},
     sendNowAcpQueued: () => {},
+    steerAcpQueued: () => {},
     sendImmediateAcp: async () => ({ error: null }),
   });
   actionsRef.current = {
@@ -8222,6 +8246,7 @@ export const TerminalView = memo(function TerminalView({
     cancelEditAcpQueued,
     commitEditAcpQueued,
     sendNowAcpQueued: (id) => void sendNowAcpQueued(id),
+    steerAcpQueued: (id) => void steerAcpQueued(id),
     sendImmediateAcp,
   };
   useEffect(() => {
@@ -8276,6 +8301,7 @@ export const TerminalView = memo(function TerminalView({
       cancelEditAcpQueued: () => actionsRef.current.cancelEditAcpQueued(),
       commitEditAcpQueued: (id, text) => actionsRef.current.commitEditAcpQueued(id, text),
       sendNowAcpQueued: (id) => actionsRef.current.sendNowAcpQueued(id),
+      steerAcpQueued: (id) => actionsRef.current.steerAcpQueued(id),
       sendImmediateAcp: (text) => actionsRef.current.sendImmediateAcp(text),
     });
   }, [onActions, tabId]);

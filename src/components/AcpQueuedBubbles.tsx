@@ -19,6 +19,8 @@ export interface AcpQueueActions {
   cancelEdit: () => void;
   commitEdit: (id: string, text: string) => void;
   sendNow: (id: string) => void;
+  /** 支持中途 steer 的原生通道（Claude / Codex / OpenCode）：不打断当前轮，直接把这条发给 CLI 下一步并入 */
+  steer?: (id: string) => void;
   /** 回合进行中按 ⌘/Ctrl+Enter：将新输入内容直接入队并立即停本轮发出 */
   sendImmediate?: (text: string) => Promise<string | null>;
 }
@@ -193,17 +195,20 @@ function QueuedBubbleBody({ text, cwd }: { text: string; cwd?: string | null }) 
 }
 
 /**
- * 原生 ACP 模式的 Mesa 侧排队气泡（画在滚动流最底、当前轮实时回复之后）：
- * 发出前支持气泡内原地编辑、撤回，队首支持「立即发送」（先停下当前轮再马上发出）或暂停态「发送」。
+ * 原生模式的 Mesa 侧排队气泡（画在滚动流最底、当前轮实时回复之后）：
+ * 发出前支持气泡内原地编辑、撤回，队首支持「立即发送」（先停下当前轮再马上发出）或暂停态「发送」；
+ * 支持中途 steer 的原生通道（Claude / Codex / OpenCode）额外提供「插进这一轮」（不打断当前轮直接送入下一步）。
  */
 export default function AcpQueuedBubbles({
   queue,
   turnOpen,
+  canSteer = false,
   cwd,
   actions,
 }: {
   queue: AcpQueueState;
   turnOpen: boolean;
+  canSteer?: boolean;
   cwd?: string | null;
   actions: AcpQueueActions;
 }) {
@@ -256,6 +261,16 @@ export default function AcpQueuedBubbles({
                 </div>
                 <span className="mt-0.5 flex flex-wrap items-center justify-end gap-1.5 text-micro text-l4">
                   <span title={statusTitle}>{statusText}</span>
+                  {isFirst && turnOpen && canSteer && !anySendingNow && actions.steer && (
+                    <button
+                      type="button"
+                      onClick={() => actions.steer?.(item.id)}
+                      title="不打断当前这一轮，立刻发给 AI 在下一步并入处理"
+                      className={ACTION_BTN}
+                    >
+                      插进这一轮
+                    </button>
+                  )}
                   {isFirst && !anySendingNow && (
                     <button
                       type="button"

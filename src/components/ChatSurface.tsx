@@ -128,7 +128,7 @@ import {
   type ChannelReplyDecision,
   type ChatChannelSnapshot,
 } from "../chat-channel";
-import type { AcpQueueState } from "../acp-queue";
+import { supportsMesaQueue, supportsMesaQueueSteer, type AcpQueueState } from "../acp-queue";
 import AcpQueuedBubbles, { type AcpQueueActions } from "./AcpQueuedBubbles";
 import LiveTurnTimeline from "./LiveTurnTimeline";
 import CheckpointRewindDialog from "./CheckpointRewindDialog";
@@ -2679,7 +2679,8 @@ export default function ChatSurface({
           {acpQueue && acpQueue.items.length > 0 && acpQueueActions && (
             <AcpQueuedBubbles
               queue={acpQueue}
-              turnOpen={Boolean(channel?.kind === "acp" && channelTurnOpen(channel))}
+              turnOpen={Boolean(supportsMesaQueue(channel, Boolean(nativeOn)) && channelTurnOpen(channel))}
+              canSteer={supportsMesaQueueSteer(channel, Boolean(nativeOn))}
               cwd={cwd}
               actions={acpQueueActions}
             />

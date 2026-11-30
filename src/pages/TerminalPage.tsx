@@ -4676,6 +4676,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                           cancelEdit: () => tabActionsRef.current.get(t.id)?.cancelEditAcpQueued(),
                           commitEdit: (id, text) => tabActionsRef.current.get(t.id)?.commitEditAcpQueued(id, text),
                           sendNow: (id) => tabActionsRef.current.get(t.id)?.sendNowAcpQueued(id),
+                          steer: (id) => tabActionsRef.current.get(t.id)?.steerAcpQueued(id),
                           sendImmediate: async (text) => {
                             const action = tabActionsRef.current.get(t.id);
                             if (!action) return "标签未就绪";
