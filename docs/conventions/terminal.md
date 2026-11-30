@@ -330,6 +330,10 @@
   发不带参数的 /effort → `parseKimiEffortPicker` 认横排「[ On ]  Off」→ ←→ 挪 → 读屏核对方括号停对 → Alt+S 的 CSI-u `\x1b[115;3u`；
   核对不上按 Esc）。带参数的 /effort、选择器里回车都会写 config.toml thinking，禁止；没有 `runTuiCommand` 的调用方（直接写终端）不给 Kimi 会话内切换。
   生成中也收、下一轮生效。
+  **2026-11-30 原生模式会话内原地热切模型 / 思考档（`chat_channel_set_model` / `chat_channel_set_effort`）**：ACP（`session/set_config_option`
+  及 v1 `session/set_model`，同步消费 `config_option_update`）与 Claude 原生（`control_request` `set_model`）在 `ChannelSnapshot.nativeConfig`
+  上报当前模型 / 思考档与可选列表（过滤 `__kimi_env_model__` 占位符）；目标在协议支持范围内时，经 `switchModelEffortInSession` 原地热切、不重启进程、
+  不打断后台任务；不在原生可选表内的自定义网关模型或空闲时协议失败自动平滑回退 `relaunchWith`，生成中协议拒绝仅提示不打断当前轮。
 - **聊天里发的斜杠命令收成「命令 + 结果」（2026-11-11，`chat-handoff.ts` slashResultLines / slashSettlesAtTurnEnd）**：不把斜杠命令写进会话文件的家，
   命令在本机处理完就留成一条只在这次打开的聊天里有的记录。收尾看三样，任一出现即收，不再要求终端静下来：① 它唤出的选择器在聊天卡上答完
   （记「选了：<原文>」+ 结果行）；② 屏上出现这条命令新的结果行（按家按命令登记，实测文案见 matrix「会话内换权限 / 思考档」；与发出那一刻的屏比，

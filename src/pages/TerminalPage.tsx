@@ -4659,6 +4659,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             submitCsiU: runDet?.submitCsiU ?? false,
                             onRelaunch: (patch: { model?: string; effort?: string | null }) =>
                               tabActionsRef.current.get(t.id)?.relaunchWith(patch),
+                            onInlineModelEffort: (patch: { model?: string; effort?: string | null }) =>
+                              tabActionsRef.current.get(t.id)?.switchModelEffortInSession(patch),
                           };
                         })()}
                         onTuiCommand={(cmd) =>

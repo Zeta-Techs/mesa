@@ -535,6 +535,8 @@ export interface FocusTabActions {
   restartWithPermission: () => void;
   /** 会话里直接换权限、不重开（Kimi / Codex / Qwen，switch-strategy inSessionPermissionSwitch）；false = 这家这个版本不能 */
   switchPermissionInSession: (tier: "ask" | "auto" | "full") => Promise<boolean>;
+  /** 原生模式会话内原地热切模型 / 思考档（ACP / Claude 原生，不重启进程）；失败且空闲时自动回退重开接回 */
+  switchModelEffortInSession: (patch: { model?: string; effort?: string | null }) => Promise<boolean>;
   /** 停下 Agent，带着新模型 / 思考档接回原来那段对话（会写回 CLI 全局配置的切换走这条，switch-strategy.ts） */
   relaunchWith: (patch: { model?: string; effort?: string | null }) => void;
   /** 换一条连接接着这段对话：停下 Agent，换成 profileId 那条连接（模型按新连接的名单），再按原会话接回 */
@@ -3542,6 +3544,43 @@ export const TerminalView = memo(function TerminalView({
     return true;
   }
   /**
+   * 原生模式会话内原地热切模型 / 思考档（ACP session/set_config_option / set_model，Claude set_model）：
+   * 不重启进程、不打断后台任务；若协议报错且当前空闲，自动回退重开接回，生成中则仅提示而不打断当前回合。
+   */
+  async function switchModelEffortInSession(patch: {
+    model?: string;
+    effort?: string | null;
+  }): Promise<boolean> {
+    if (!launchedNativeRef.current && !nativeRuntimeKind(channelRef.current?.kind)) return false;
+    try {
+      if (patch.model !== undefined) {
+        const applied = await invoke<string>("chat_channel_set_model", { tabId, model: patch.model });
+        setModel(applied);
+        setModelKept(false);
+        setModelSeen(applied);
+      }
+      if (patch.effort !== undefined) {
+        const applied = await invoke<string>("chat_channel_set_effort", {
+          tabId,
+          effort: patch.effort ?? "",
+        });
+        const normalized = applied.toLowerCase() === "none" ? "off" : applied;
+        setEffortSeen(normalized === "default" ? null : normalized);
+        onPatchLaunch?.(tabId, { effort: patch.effort });
+      }
+      setNotice(null);
+      return true;
+    } catch (e) {
+      const busy = channelTurnOpen(channelRef.current) || attention === "working";
+      if (!busy) {
+        relaunchWith(patch);
+      } else {
+        setNotice(`正在生成时没能原地切换：${String(e)}`);
+      }
+      return false;
+    }
+  }
+  /**
    * Kimi 2.5.3 会话内换思考档（2026-11-11 实测）：发不带参数的 /effort 唤出横排选择器，←→ 挪到要的档，读屏核对方括号停在它上面，
    * 再按 Alt+S（只改本段、下一轮生效；回车会存成默认）。Kimi 开着 kitty 键盘，Alt+S 只认 CSI-u 写法，传统 ESC s 无效。
    * 选择器没出来、没有这一档、核对对不上：按 Esc 退出，什么都不改
@@ -6084,6 +6123,19 @@ export const TerminalView = memo(function TerminalView({
     if (snap.kind === "acp" && snap.turn?.seq !== prev?.turn?.seq) {
       acpSendingRef.current = false;
     }
+    if (snap.nativeConfig) {
+      const ncModel = snap.nativeConfig.model?.trim();
+      if (ncModel && ncModel !== "__kimi_env_model__" && ncModel !== prev?.nativeConfig?.model) {
+        setModelSeen((cur) => (cur === ncModel ? cur : ncModel));
+      }
+      const ncEffort = snap.nativeConfig.effort?.trim();
+      if (ncEffort && ncEffort !== prev?.nativeConfig?.effort) {
+        const normalized = ncEffort.toLowerCase() === "none" ? "off" : ncEffort;
+        if (normalized.toLowerCase() !== "default") {
+          setEffortSeen((cur) => (cur === normalized ? cur : normalized));
+        }
+      }
+    }
     const ctx = linkCtxRef.current;
     if (ctx && snap.agent === ctx.agentId) {
       if (snap.turn) ctx.hadTurn = true;
@@ -7984,6 +8036,7 @@ export const TerminalView = memo(function TerminalView({
     answerAsk: () => {},
     restartWithPermission: () => {},
     switchPermissionInSession: async () => false,
+    switchModelEffortInSession: async () => false,
     relaunchWith: () => {},
     switchConnection: () => {},
     dismissConnIssue: () => {},
@@ -8066,6 +8119,7 @@ export const TerminalView = memo(function TerminalView({
     answerAsk,
     restartWithPermission,
     switchPermissionInSession,
+    switchModelEffortInSession,
     relaunchWith,
     switchConnection,
     dismissConnIssue,
@@ -8122,6 +8176,7 @@ export const TerminalView = memo(function TerminalView({
       answerAsk: (a) => actionsRef.current.answerAsk(a),
       restartWithPermission: () => actionsRef.current.restartWithPermission(),
       switchPermissionInSession: (tier) => actionsRef.current.switchPermissionInSession(tier),
+      switchModelEffortInSession: (patch) => actionsRef.current.switchModelEffortInSession(patch),
       relaunchWith: (patch) => actionsRef.current.relaunchWith(patch),
       switchConnection: (id) => actionsRef.current.switchConnection(id),
       dismissConnIssue: () => actionsRef.current.dismissConnIssue(),

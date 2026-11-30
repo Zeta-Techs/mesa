@@ -426,6 +426,8 @@ export default function ChatSurface({
     submitCsiU: boolean;
     /** 停下 Agent、带新模型 / 思考档接回原对话（会写回 CLI 全局配置的切换走这条） */
     onRelaunch?: (patch: { model?: string; effort?: string | null }) => void;
+    /** 原生模式会话内原地热切模型 / 思考档（ACP / Claude 原生，不重启进程） */
+    onInlineModelEffort?: (patch: { model?: string; effort?: string | null }) => void | Promise<boolean>;
   } | null;
   /** 写一条 TUI 命令并盯屏（标签动作 runTuiCommand） */
   onTuiCommand?: (cmd: string) => void;
@@ -2093,6 +2095,7 @@ export default function ChatSurface({
           showRing={false}
           onCompact={mesaCommands.find((c) => c.cmd === "/compact")?.run ?? null}
           onRelaunch={runtime.onRelaunch}
+          onInlineSwitch={runtime.onInlineModelEffort}
           // 换同家另一条连接接着聊：有会话可接回才给（标签动作 switchConnection，同终端「这次启动」卡）
           onSwitchConnection={onSwitchConnection && runtime.status?.sessionId ? onSwitchConnection : null}
           busy={generating}

@@ -1172,6 +1172,8 @@ pub fn run() {
             chat_channel::chat_channel_interrupt,
             chat_channel::chat_channel_send,
             chat_channel::chat_channel_set_permission,
+            chat_channel::chat_channel_set_model,
+            chat_channel::chat_channel_set_effort,
             context_breakdown::context_breakdown,
             ai::ai_prompt,
             ai::ai_commit_message,

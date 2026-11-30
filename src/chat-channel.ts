@@ -52,6 +52,16 @@ export interface ChannelFallback {
   reason: string;
 }
 
+/** 原生运行时在当前会话里通告的模型 / 思考档与原地热切能力（ACP / Claude 原生） */
+export interface ChannelNativeConfig {
+  model?: string | null;
+  models?: string[];
+  canSetModel: boolean;
+  effort?: string | null;
+  effortOptions?: string[];
+  canSetEffort: boolean;
+}
+
 export interface ChatChannelSnapshot {
   tabId: string;
   agent: string;
@@ -67,6 +77,8 @@ export interface ChatChannelSnapshot {
   notice: { seq: number; text: string } | null;
   /** 原生模式启动阶段失败时通知前端自动回落（auth 引去登录 / compat 自动改用兼容模式重开） */
   fallback?: ChannelFallback | null;
+  /** 原生运行时会话内模型 / 思考档与可热切能力（旧版后端没有） */
+  nativeConfig?: ChannelNativeConfig | null;
   /** 正在跑的工具（最近开始、还没结束的那个；input 是参数 JSON，已截断脱敏）；没有为 null */
   activity: { name: string; input: string; startedAt: number } | null;
   /** 当前并行在跑的全部工具（按开始先后，最多 8 条）；旧版后端没有该字段 */
@@ -148,6 +160,55 @@ export function nativeInlinePermissionSpec(
     return { command: "", args: { ask: "default", auto: "auto" }, midTurn: "now" };
   }
   return null;
+}
+
+/**
+ * 原生模式能不能经官方协议「原地热切模型、不重启进程」：
+ * - ACP：会话在 `configOptions` 或 v1 `models` 里给出了可选模型列表且目标模型在表内（或未指定目标时表非空）
+ * - Claude 原生：`set_model` 控制请求不限白名单（models 为空），连着就能热切
+ */
+export function nativeCanInlineModel(
+  snap: Pick<ChatChannelSnapshot, "connection" | "nativeConfig"> | null | undefined,
+  targetModel?: string | null,
+): boolean {
+  if (!snap || snap.connection !== "connected" || !snap.nativeConfig?.canSetModel) return false;
+  const offered = snap.nativeConfig.models ?? [];
+  if (!targetModel || offered.length === 0) return true;
+  const want = targetModel.trim().toLowerCase();
+  if (!want) return false;
+  return offered.some((m) => m.toLowerCase() === want);
+}
+
+/**
+ * 原生模式能不能经官方协议「原地热切思考档、不重启进程」（ACP thinking / thought_level / reasoning_effort）
+ */
+export function nativeCanInlineEffort(
+  snap: Pick<ChatChannelSnapshot, "connection" | "nativeConfig"> | null | undefined,
+  targetEffort?: string | null,
+): boolean {
+  if (!snap || snap.connection !== "connected" || !snap.nativeConfig?.canSetEffort) return false;
+  const offered = snap.nativeConfig.effortOptions ?? [];
+  if (offered.length === 0) return false;
+  if (targetEffort == null) return true;
+  const want = targetEffort.trim().toLowerCase();
+  const has = (v: string) => offered.some((o) => o.toLowerCase() === v);
+  if (want === "") return has("default");
+  if (has(want)) return true;
+  if (want === "off" || want === "none") return has("none") || has("off");
+  if (has("on") && has("off") && ["low", "medium", "high", "xhigh", "max", "minimal", "on"].includes(want)) {
+    return true;
+  }
+  return false;
+}
+
+/** 原生通道自身上报的思考档列表（当 combo_surface 没给原生档表时作为补充，过滤占位默认） */
+export function nativeEffortLevels(
+  snap: Pick<ChatChannelSnapshot, "nativeConfig"> | null | undefined,
+): string[] {
+  const opts = snap?.nativeConfig?.effortOptions ?? [];
+  return opts
+    .map((o) => (o.toLowerCase() === "none" ? "off" : o))
+    .filter((o, i, arr) => o.toLowerCase() !== "default" && arr.indexOf(o) === i);
 }
 
 export interface InterruptRoute {

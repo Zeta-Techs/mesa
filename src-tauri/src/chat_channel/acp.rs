@@ -9,7 +9,7 @@
 //! 终端 `--yolo`（Ask When Needed，Mesa「帮我批准」）= ACP `auto`，终端 `--auto`（Never Ask，Mesa「完全访问」）= ACP `yolo`；
 //! plan 模式下跑命令仍发审批请求，「只讨论」档由这里直接拒；`session/load` 先把历史逐条回放成 session/update，回放期间不当实时事件。
 
-use super::{feed, now_ms, ChannelEvent, Channel, Prepared, Replier};
+use super::{feed, now_ms, ChannelEvent, Channel, NativeConfigDto, Prepared, Replier};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -80,6 +80,17 @@ pub(crate) struct AcpState {
     running: bool,
     /// v2：configOptions 里 category = "mode" 那一项的 configId（热切权限用）
     mode_config: Option<String>,
+    /// configOptions 里模型那一项的 configId（id/configId == "model" 或 category == "model"）
+    model_config: Option<String>,
+    /// v1 早期无 configOptions.model，走 `session/set_model`（result.models 存在时）
+    has_legacy_models: bool,
+    /// 当前会话列出、允许经协议原地热切的模型 id 列表（不含占位符 __kimi_env_model__）
+    offered_models: Vec<String>,
+    /// 思考档配置项 (configId, 可选原值列表)：thinking / thought_level / reasoning_effort
+    effort_config: Option<(String, Vec<String>)>,
+    /// 当前会话正在用的模型与思考档原值
+    current_model: Option<String>,
+    current_effort: Option<String>,
 }
 
 /// 剥掉 Windows `fs::canonicalize` 可能带入的 `\\?\` 前缀，保证 `session/new` / `session/load` 收到干净路径
@@ -806,21 +817,24 @@ fn open_session(
         }
     };
     let mode_config = mode_config_id(&opened);
+    let mut cfg = extract_native_config(&opened, protocol);
     if let Ok(mut st) = ch.acp.lock() {
         st.session = Some(sid.clone());
         st.mode_config = mode_config.clone();
+        apply_acp_config(&mut st, &cfg);
     }
     let path = find_transcript(&agent, &sid);
     if let Ok(mut st) = ch.acp.lock() {
         st.transcript = path.clone();
     }
-    feed(
-        ch,
-        vec![
-            ChannelEvent::Connected,
-            ChannelEvent::Session { id: sid.clone(), path, source: resume.map(|_| "resume".to_string()) },
-        ],
-    );
+    let mut open_events = vec![
+        ChannelEvent::Connected,
+        ChannelEvent::Session { id: sid.clone(), path, source: resume.map(|_| "resume".to_string()) },
+    ];
+    if let Some(dto) = cfg.to_dto() {
+        open_events.push(ChannelEvent::NativeConfig(dto));
+    }
+    feed(ch, open_events);
     if let Some(mode) = mode {
         match mode_request(protocol, &sid, mode, mode_config.as_deref()) {
             Some((method, params)) => match call(ch, method, params, CALL_TIMEOUT) {
@@ -842,6 +856,8 @@ fn open_session(
                 let r = call(ch, "session/set_model", json!({ "sessionId": sid, "modelId": want }), CALL_TIMEOUT);
                 if let Some(e) = r.as_ref().err().cloned().or_else(|| r.as_ref().ok().and_then(error_text)) {
                     feed(ch, vec![ChannelEvent::Notice(format!("没能换成 Mesa 选的模型 {want}：{e}"))]);
+                } else {
+                    cfg.current_model = clean_model_value(&want);
                 }
             }
             ModelCheck::Missing { want, current } => {
@@ -868,6 +884,12 @@ fn open_session(
                     Ok(r) => {
                         if let Some(e) = error_text(&r) {
                             feed(ch, vec![ChannelEvent::Notice(format!("没能换成 Mesa 选的{what} {want}：{e}"))]);
+                        } else if let Some(arr) = r.pointer("/result/configOptions").and_then(Value::as_array) {
+                            cfg.merge_config_options(arr);
+                        } else if id == "model" {
+                            cfg.current_model = clean_model_value(&want);
+                        } else {
+                            cfg.current_effort = Some(want.clone());
                         }
                     }
                     Err(e) => feed(ch, vec![ChannelEvent::Notice(format!("没能换成 Mesa 选的{what} {want}：{e}"))]),
@@ -877,6 +899,12 @@ fn open_session(
                 feed(ch, vec![ChannelEvent::Notice(format!("这次可选的{what}里没有 Mesa 选的 {want}，正在用 {current}"))]);
             }
         }
+    }
+    if let Ok(mut st) = ch.acp.lock() {
+        apply_acp_config(&mut st, &cfg);
+    }
+    if let Some(dto) = cfg.to_dto() {
+        feed(ch, vec![ChannelEvent::NativeConfig(dto)]);
     }
     Ok(())
 }
@@ -942,6 +970,182 @@ pub(crate) enum ModelCheck {
     Fine,
     Switch(String),
     Missing { want: String, current: String },
+}
+
+/// 过滤 Kimi 经环境变量注入模型时的占位符（不是实际模型名）
+fn clean_model_value(v: &str) -> Option<String> {
+    let t = v.trim();
+    if t.is_empty() || t == "__kimi_env_model__" {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+/// 展平 configOptions[].options（兼容扁平选项数组与按 group 分组的 options 嵌套数组）
+fn collect_option_values(opt: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(arr) = opt.get("options").and_then(Value::as_array) else { return out };
+    for item in arr {
+        if let Some(v) = item.get("value").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            if !out.iter().any(|x| x == v) {
+                out.push(v.to_string());
+            }
+        } else if let Some(sub) = item.get("options").and_then(Value::as_array) {
+            for s in sub {
+                if let Some(v) = s.get("value").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    if !out.iter().any(|x| x == v) {
+                        out.push(v.to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct AcpConfigInfo {
+    pub(crate) mode_config: Option<String>,
+    pub(crate) model_config: Option<String>,
+    pub(crate) has_legacy_models: bool,
+    pub(crate) offered_models: Vec<String>,
+    pub(crate) effort_config: Option<(String, Vec<String>)>,
+    pub(crate) current_model: Option<String>,
+    pub(crate) current_effort: Option<String>,
+}
+
+impl AcpConfigInfo {
+    pub(crate) fn merge_config_options(&mut self, options: &[Value]) {
+        for o in options {
+            let Some(cid) = config_id_of(o) else { continue };
+            let cat = o.get("category").and_then(Value::as_str).unwrap_or("");
+            if cat == "mode" {
+                self.mode_config = Some(cid.to_string());
+            }
+            if cat == "model" || cid == "model" {
+                self.model_config = Some(cid.to_string());
+                self.current_model = o.get("currentValue").and_then(Value::as_str).and_then(clean_model_value);
+                self.offered_models = collect_option_values(o)
+                    .into_iter()
+                    .filter_map(|v| clean_model_value(&v))
+                    .collect();
+            } else if cat == "thought_level" || matches!(cid, "thought_level" | "reasoning_effort" | "thinking") {
+                let vals = collect_option_values(o);
+                self.current_effort = o
+                    .get("currentValue")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
+                self.effort_config = Some((cid.to_string(), vals));
+            }
+        }
+    }
+
+    pub(crate) fn to_dto(&self) -> Option<NativeConfigDto> {
+        let can_set_model = (self.model_config.is_some() || self.has_legacy_models) && !self.offered_models.is_empty();
+        let (can_set_effort, effort_options) = match &self.effort_config {
+            Some((_, opts)) if !opts.is_empty() => (true, opts.clone()),
+            _ => (false, Vec::new()),
+        };
+        if !can_set_model
+            && !can_set_effort
+            && self.current_model.is_none()
+            && self.current_effort.is_none()
+        {
+            return None;
+        }
+        Some(NativeConfigDto {
+            model: self.current_model.clone(),
+            models: self.offered_models.clone(),
+            can_set_model,
+            effort: self.current_effort.clone(),
+            effort_options,
+            can_set_effort,
+        })
+    }
+}
+
+/// 从 `session/new` / `session/load` / `session/resume` 回包解析原生模型与思考档配置（纯函数）
+pub(crate) fn extract_native_config(opened: &Value, protocol: u64) -> AcpConfigInfo {
+    let mut info = AcpConfigInfo::default();
+    if let Some(arr) = opened.pointer("/result/configOptions").and_then(Value::as_array) {
+        info.merge_config_options(arr);
+    }
+    if protocol < 2 && info.model_config.is_none() {
+        if let Some(models) = opened.pointer("/result/models") {
+            info.has_legacy_models = true;
+            info.current_model = models
+                .get("currentModelId")
+                .and_then(Value::as_str)
+                .and_then(clean_model_value);
+            info.offered_models = models
+                .get("availableModels")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|m| m.get("modelId").and_then(Value::as_str).and_then(clean_model_value))
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+    }
+    info
+}
+
+fn apply_acp_config(st: &mut AcpState, info: &AcpConfigInfo) {
+    if let Some(m) = &info.mode_config {
+        st.mode_config = Some(m.clone());
+    }
+    st.model_config = info.model_config.clone();
+    st.has_legacy_models = info.has_legacy_models;
+    st.offered_models = info.offered_models.clone();
+    st.effort_config = info.effort_config.clone();
+    st.current_model = info.current_model.clone();
+    st.current_effort = info.current_effort.clone();
+}
+
+fn config_from_state(st: &AcpState) -> AcpConfigInfo {
+    AcpConfigInfo {
+        mode_config: st.mode_config.clone(),
+        model_config: st.model_config.clone(),
+        has_legacy_models: st.has_legacy_models,
+        offered_models: st.offered_models.clone(),
+        effort_config: st.effort_config.clone(),
+        current_model: st.current_model.clone(),
+        current_effort: st.current_effort.clone(),
+    }
+}
+
+/// 将 Mesa 的思考档（"" / "off" / "low" / "medium" / "high" / "xhigh" / "max"）映射为 ACP configOption 的可选值（纯函数）
+pub(crate) fn resolve_acp_effort_value(config_id: &str, offered: &[String], effort: &str) -> Option<String> {
+    let trimmed = effort.trim();
+    let find_ci = |target: &str| offered.iter().find(|o| o.eq_ignore_ascii_case(target)).cloned();
+    if trimmed.is_empty() {
+        return find_ci("default");
+    }
+    if let Some(hit) = find_ci(trimmed) {
+        return Some(hit);
+    }
+    if config_id == "thinking" {
+        if let Some(sw) = thinking_switch(Some(trimmed)) {
+            if let Some(hit) = find_ci(sw) {
+                return Some(hit);
+            }
+        }
+    }
+    if config_id == "reasoning_effort" {
+        if let Some(q) = qwen_effort(Some(trimmed)) {
+            if let Some(hit) = find_ci(q) {
+                return Some(hit);
+            }
+        }
+    }
+    match trimmed.to_lowercase().as_str() {
+        "off" | "none" | "disabled" => find_ci("none").or_else(|| find_ci("off")),
+        _ => None,
+    }
 }
 
 /// 配置项的编号：v1 叫 `id`，v2 改叫 `configId`
@@ -1258,6 +1462,23 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                         return;
                     }
                 }
+                if matches!(
+                    update.get("sessionUpdate").and_then(Value::as_str),
+                    Some("config_option_update" | "config_options_update")
+                ) {
+                    if let Some(arr) = update.get("configOptions").and_then(Value::as_array) {
+                        let dto = ch.acp.lock().ok().and_then(|mut st| {
+                            let mut info = config_from_state(&st);
+                            info.merge_config_options(arr);
+                            apply_acp_config(&mut st, &info);
+                            info.to_dto()
+                        });
+                        if let Some(dto) = dto {
+                            feed(ch, vec![ChannelEvent::NativeConfig(dto)]);
+                        }
+                    }
+                    return;
+                }
                 let mut events = map_update(update);
                 if matches!(
                     update.get("sessionUpdate").and_then(Value::as_str),
@@ -1524,6 +1745,94 @@ pub(crate) fn set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
         st.discuss = discuss;
     }
     Ok(())
+}
+
+/// 原生模式会话内热切模型（不重启进程）：优先走 `session/set_config_option`，v1 早期家回落 `session/set_model`
+pub(crate) fn set_model(ch: &Channel, model: &str) -> Result<String, String> {
+    let want = model.trim();
+    if want.is_empty() {
+        return Err("模型名不能为空".into());
+    }
+    let (sid, protocol, model_config, has_legacy_models, offered_models) = {
+        let st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
+        let sid = st.session.clone().ok_or("还没开好这段对话，稍等一下再切换")?;
+        (
+            sid,
+            st.protocol,
+            st.model_config.clone(),
+            st.has_legacy_models,
+            st.offered_models.clone(),
+        )
+    };
+    let target = if offered_models.is_empty() {
+        return Err("当前原生会话未提供可原地切换的模型列表，需要重新启动进程".into());
+    } else {
+        offered_models
+            .iter()
+            .find(|m| m.eq_ignore_ascii_case(want))
+            .cloned()
+            .ok_or("当前原生会话可选模型里没有这一项，需要重新启动进程切换")?
+    };
+    let (method, params) = if let Some(cfg_id) = model_config {
+        ("session/set_config_option", config_params(protocol, &sid, &cfg_id, &target))
+    } else if protocol < 2 && has_legacy_models {
+        ("session/set_model", json!({ "sessionId": sid, "modelId": target }))
+    } else {
+        return Err("当前原生会话不支持原地切换模型，需要重新启动进程".into());
+    };
+    let r = call(ch, method, params, Duration::from_secs(10))?;
+    if let Some(e) = error_text(&r) {
+        return Err(format!("没能切换模型：{e}"));
+    }
+    let dto = ch.acp.lock().ok().and_then(|mut st| {
+        let mut info = config_from_state(&st);
+        if let Some(arr) = r.pointer("/result/configOptions").and_then(Value::as_array) {
+            info.merge_config_options(arr);
+        } else {
+            info.current_model = clean_model_value(&target);
+        }
+        apply_acp_config(&mut st, &info);
+        info.to_dto()
+    });
+    if let Some(dto) = dto {
+        feed(ch, vec![ChannelEvent::NativeConfig(dto)]);
+    }
+    Ok(target)
+}
+
+/// 原生模式会话内热切思考档（不重启进程）：走 `session/set_config_option`（thinking / thought_level / reasoning_effort）
+pub(crate) fn set_effort(ch: &Channel, effort: &str) -> Result<String, String> {
+    let (sid, protocol, effort_config) = {
+        let st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
+        let sid = st.session.clone().ok_or("还没开好这段对话，稍等一下再切换")?;
+        (sid, st.protocol, st.effort_config.clone())
+    };
+    let (cfg_id, offered) = effort_config.ok_or("当前原生会话不支持原地切换思考档，需要重新启动进程")?;
+    let mapped = resolve_acp_effort_value(&cfg_id, &offered, effort)
+        .ok_or("当前原生会话不支持这一思考档，需要重新启动进程")?;
+    let r = call(
+        ch,
+        "session/set_config_option",
+        config_params(protocol, &sid, &cfg_id, &mapped),
+        Duration::from_secs(10),
+    )?;
+    if let Some(e) = error_text(&r) {
+        return Err(format!("没能切换思考档：{e}"));
+    }
+    let dto = ch.acp.lock().ok().and_then(|mut st| {
+        let mut info = config_from_state(&st);
+        if let Some(arr) = r.pointer("/result/configOptions").and_then(Value::as_array) {
+            info.merge_config_options(arr);
+        } else {
+            info.current_effort = Some(mapped.clone());
+        }
+        apply_acp_config(&mut st, &info);
+        info.to_dto()
+    });
+    if let Some(dto) = dto {
+        feed(ch, vec![ChannelEvent::NativeConfig(dto)]);
+    }
+    Ok(mapped)
 }
 
 /// 停下这一轮：session/cancel 是通知，回合由 session/prompt 的回包（stopReason = cancelled）收
@@ -2024,5 +2333,85 @@ mod tests {
         // v2：state_update(idle) 先于 session/prompt 回包到达时，running 已置 false，不得误拦紧接的排队续发
         v2.running = false;
         assert!(!v2.turn_busy());
+    }
+
+    #[test]
+    fn extract_native_config_parses_v1_v2_config_options_and_legacy_models() {
+        // v1 configOptions（扁平 + 过滤 __kimi_env_model__ 占位符）
+        let kimi = json!({
+            "result": {
+                "configOptions": [
+                    { "id": "model", "currentValue": "__kimi_env_model__", "options": [{ "value": "__kimi_env_model__" }, { "value": "kimi-k2.5" }] },
+                    { "id": "thinking", "currentValue": "on", "options": [{ "value": "off" }, { "value": "on" }] }
+                ]
+            }
+        });
+        let info = extract_native_config(&kimi, 1);
+        let dto = info.to_dto().expect("应产出 NativeConfigDto");
+        assert_eq!(dto.model, None, "占位符 __kimi_env_model__ 不应污染当前模型");
+        assert_eq!(dto.models, vec!["kimi-k2.5"]);
+        assert!(dto.can_set_model);
+        assert_eq!(dto.effort.as_deref(), Some("on"));
+        assert_eq!(dto.effort_options, vec!["off", "on"]);
+        assert!(dto.can_set_effort);
+
+        // v2 configOptions（configId + category + 分组 options）
+        let v2 = json!({
+            "result": {
+                "configOptions": [
+                    { "configId": "mode_opt", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }] },
+                    {
+                        "configId": "mdl",
+                        "category": "model",
+                        "currentValue": "gemini-2.5-pro",
+                        "options": [
+                            { "group": "pro", "options": [{ "value": "gemini-2.5-pro" }, { "value": "gemini-2.5-flash" }] }
+                        ]
+                    },
+                    { "configId": "reasoning_effort", "category": "thought_level", "currentValue": "medium", "options": [{ "value": "none" }, { "value": "low" }, { "value": "medium" }, { "value": "high" }] }
+                ]
+            }
+        });
+        let info2 = extract_native_config(&v2, 2);
+        assert_eq!(info2.mode_config.as_deref(), Some("mode_opt"));
+        assert_eq!(info2.model_config.as_deref(), Some("mdl"));
+        let dto2 = info2.to_dto().unwrap();
+        assert_eq!(dto2.model.as_deref(), Some("gemini-2.5-pro"));
+        assert_eq!(dto2.models, vec!["gemini-2.5-pro", "gemini-2.5-flash"]);
+        assert_eq!(dto2.effort.as_deref(), Some("medium"));
+        assert!(dto2.can_set_effort);
+
+        // v1 早期 result.models（无 configOptions.model 时回落 session/set_model）
+        let legacy = json!({
+            "result": {
+                "models": {
+                    "currentModelId": "grok-4",
+                    "availableModels": [{ "modelId": "grok-4" }, { "modelId": "grok-4-fast" }]
+                }
+            }
+        });
+        let info3 = extract_native_config(&legacy, 1);
+        assert!(info3.has_legacy_models);
+        let dto3 = info3.to_dto().unwrap();
+        assert_eq!(dto3.model.as_deref(), Some("grok-4"));
+        assert_eq!(dto3.models, vec!["grok-4", "grok-4-fast"]);
+        assert!(dto3.can_set_model);
+        assert!(!dto3.can_set_effort);
+        // v2 不认旧 result.models
+        assert!(extract_native_config(&legacy, 2).to_dto().is_none());
+    }
+
+    #[test]
+    fn resolve_acp_effort_value_maps_thinking_qwen_and_direct_levels() {
+        let on_off = vec!["off".into(), "on".into()];
+        assert_eq!(resolve_acp_effort_value("thinking", &on_off, "high").as_deref(), Some("on"));
+        assert_eq!(resolve_acp_effort_value("thinking", &on_off, "off").as_deref(), Some("off"));
+        assert_eq!(resolve_acp_effort_value("thinking", &on_off, "").as_deref(), None);
+
+        let qwen = vec!["none".into(), "default".into(), "low".into(), "medium".into(), "high".into()];
+        assert_eq!(resolve_acp_effort_value("reasoning_effort", &qwen, "off").as_deref(), Some("none"));
+        assert_eq!(resolve_acp_effort_value("reasoning_effort", &qwen, "High").as_deref(), Some("high"));
+        assert_eq!(resolve_acp_effort_value("reasoning_effort", &qwen, "").as_deref(), Some("default"));
+        assert_eq!(resolve_acp_effort_value("reasoning_effort", &qwen, "max"), None);
     }
 }

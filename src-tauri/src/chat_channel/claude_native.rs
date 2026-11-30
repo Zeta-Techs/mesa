@@ -13,7 +13,7 @@
 //! - 「本会话都允许」：把 permission_suggestions 的落点一律改成 session 再回（updatedPermissions），不让 Claude 写设置文件（CLI 配置只读）。
 
 use super::acp::{accept, write_line, writer_of, AcpPrep};
-use super::{feed, ChannelEvent, Channel, Prepared, Replier};
+use super::{feed, ChannelEvent, Channel, NativeConfigDto, Prepared, Replier};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::BufReader;
@@ -30,8 +30,10 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub(crate) struct ClaudeState {
     session: Option<String>,
+    /// 当前会话正在用的模型（来自 system:init 或会话内 set_model 成功回包）
+    model: Option<String>,
     next_id: i64,
-    /// 发出去等回包的控制请求（set_permission_mode 等）：request_id → 回包通道
+    /// 发出去等回包的控制请求（set_permission_mode / set_model 等）：request_id → 回包通道
     waiters: HashMap<String, mpsc::Sender<Value>>,
     /// 未答的 can_use_tool：request_id → (原始 input, permission_suggestions)
     pending: HashMap<String, (Value, Value)>,
@@ -160,7 +162,10 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
     if let Ok(mut st) = ch.claude.lock() {
         st.session = sid.clone();
     }
-    let mut events = vec![ChannelEvent::Connected];
+    let mut events = vec![
+        ChannelEvent::Connected,
+        ChannelEvent::NativeConfig(native_config_dto(None)),
+    ];
     if let Some(id) = sid {
         let path = find_transcript(&id);
         if let Ok(mut st) = ch.claude.lock() {
@@ -280,6 +285,32 @@ pub(crate) fn set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 构造 Claude 原生通道的 NativeConfigDto（纯函数，单测复用）
+pub(crate) fn native_config_dto(model: Option<String>) -> NativeConfigDto {
+    NativeConfigDto {
+        model: model.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        models: Vec::new(),
+        can_set_model: true,
+        effort: None,
+        effort_options: Vec::new(),
+        can_set_effort: false,
+    }
+}
+
+/// 原生模式会话内热切模型（不重启进程、不打断后台任务）：走控制通道 `set_model`
+pub(crate) fn set_model(ch: &Channel, model: &str) -> Result<String, String> {
+    let target = model.trim();
+    if target.is_empty() {
+        return Err("模型名不能为空".into());
+    }
+    call_control(ch, json!({ "subtype": "set_model", "model": target }))?;
+    if let Ok(mut st) = ch.claude.lock() {
+        st.model = Some(target.to_string());
+    }
+    feed(ch, vec![ChannelEvent::NativeConfig(native_config_dto(Some(target.to_string())))]);
+    Ok(target.to_string())
+}
+
 /// Claude 的会话本体：`<根>/projects/<目录编码>/<会话 id>.jsonl`（不自己编码目录，按 id 找，免得 /tmp → /private/tmp 一类对不上）
 fn find_transcript(sid: &str) -> Option<String> {
     if sid.is_empty() || sid.contains(['/', '\\']) {
@@ -299,13 +330,28 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
     match msg.get("type").and_then(Value::as_str) {
         Some("system") if msg.get("subtype").and_then(Value::as_str) == Some("init") => {
             let Some(id) = msg.get("session_id").and_then(Value::as_str).map(String::from) else { return };
+            let init_model = msg
+                .get("model")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let mut events = Vec::new();
             let known = ch.claude.lock().ok().and_then(|s| s.session.clone());
             if known.as_deref() != Some(id.as_str()) {
                 if let Ok(mut st) = ch.claude.lock() {
                     st.session = Some(id.clone());
                     st.transcript = None;
                 }
-                feed(ch, vec![ChannelEvent::Session { id: id.clone(), path: find_transcript(&id), source: None }]);
+                events.push(ChannelEvent::Session { id: id.clone(), path: find_transcript(&id), source: None });
+            }
+            if let Ok(mut st) = ch.claude.lock() {
+                if init_model.is_some() {
+                    st.model = init_model.clone();
+                }
+                events.push(ChannelEvent::NativeConfig(native_config_dto(st.model.clone())));
+            }
+            if !events.is_empty() {
+                feed(ch, events);
             }
         }
         Some("control_request") => {
@@ -687,5 +733,17 @@ mod tests {
         let err = json!({"type":"control_response","response":{"subtype":"error","request_id":"mesa-1","error":"bad key sk-live-secret-987654321"}});
         let msg = init_response_error(&err, "mesa-1").expect("应识别 initialize 失败");
         assert!(!msg.contains("987654321"));
+    }
+
+    #[test]
+    fn native_config_dto_reports_inline_model_switch_and_trims_model() {
+        let dto = native_config_dto(Some(" claude-sonnet-4-5 ".into()));
+        assert_eq!(dto.model.as_deref(), Some("claude-sonnet-4-5"));
+        assert!(dto.can_set_model);
+        assert!(dto.models.is_empty());
+        assert!(!dto.can_set_effort);
+        let empty = native_config_dto(Some("   ".into()));
+        assert_eq!(empty.model, None);
+        assert!(empty.can_set_model);
     }
 }

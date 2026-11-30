@@ -12,6 +12,12 @@ import {
   switchPersists,
 } from "./switch-strategy";
 import { useAppStore } from "./store";
+import {
+  nativeCanInlineEffort,
+  nativeCanInlineModel,
+  nativeEffortLevels,
+  type ChatChannelSnapshot,
+} from "./chat-channel";
 
 /** 切模型命令发出后的待确认记录：baseline = 发命令时屏上读到的模型，屏上读回值一变就以读回为准 */
 const modelOverrides = new Map<string, { model: string; baseline: string | null; at: number }>();
@@ -61,12 +67,20 @@ export function useRuntimeModelEffort(opts: {
   send?: (cmd: string) => void;
   /** 停下 Agent、带着新模型 / 思考档接回原对话（标签动作 relaunchWith）。会写回全局配置的切换走这条（switch-strategy.ts） */
   relaunch?: (patch: { model?: string; effort?: string | null }) => void;
+  /** 原生通道快照（ACP / Claude 原生）：连着且 CLI 给出模型/思考配置项时，优先原地热切不重启进程 */
+  channel?: ChatChannelSnapshot | null;
+  /** 原生模式会话内原地热切模型 / 思考档（标签动作 switchModelEffortInSession） */
+  inlineSwitch?: (patch: { model?: string; effort?: string | null }) => void | Promise<boolean>;
 }) {
-  const { status, profileId, launchModel, modelSwitch, effort, submitCsiU, send, relaunch } = opts;
+  const { status, profileId, launchModel, modelSwitch, effort, submitCsiU, send, relaunch, channel, inlineSwitch } = opts;
   const agentId = status?.agentId ?? "";
   const cliVersion = useAppStore((s) => s.agents.find((a) => a.id === agentId)?.version ?? null);
-  /** 原生模式的纯协议运行时（Kimi、Claude 没有终端界面）：没有 TUI 可打命令，换模型 / 思考档一律停下按会话接回 */
+  /** 原生模式的纯协议运行时（ACP 七家 / Claude -p 没有终端界面）：不往终端打 /model 或 /effort */
   const native = status?.nativeRuntime === true;
+  /** 原生模式且通道支持原地热切模型（ACP session/set_config_option / set_model，Claude set_model） */
+  const modelInlineNative = Boolean(native && inlineSwitch && nativeCanInlineModel(channel));
+  /** 原生模式且通道支持原地热切思考档（ACP thinking / thought_level / reasoning_effort） */
+  const effortInlineNative = Boolean(native && inlineSwitch && nativeCanInlineEffort(channel));
   /** 新版 Codex 等：会话里直接切、不写全局配置的命令（switch-strategy.ts） */
   const sessionModelCmd = native ? null : inSessionSwitchCommand(agentId, "model", cliVersion);
   // Kimi 的会话内切换要经标签动作 runTuiCommand 改走选择器；没有它（直接写终端）就不能用，否则带参数的 /effort 会存成默认
@@ -74,8 +88,9 @@ export function useRuntimeModelEffort(opts: {
   const sessionEffortCmd = sessionEffortRaw === KIMI_EFFORT_PICK && !send ? null : sessionEffortRaw;
   /** 生成中也收会话内切换命令、下一轮生效（Codex 0.166+、Kimi 2.5.3）：不必等这一轮结束 */
   const midTurnOk = inSessionSwitchMidTurn(agentId, cliVersion);
-  /** 换模型走重开接回（Mesa 自己列连接里的模型，不唤 CLI 的选择器、不写 CLI 的全局配置） */
-  const modelByRelaunch = Boolean(relaunch) && (native || switchByRelaunch(agentId, "model", true, cliVersion));
+  /** 换模型走重开接回（原生模式支持原地热切时不再强制走重开，未在原生表里的模型仍可回退重开） */
+  const modelByRelaunch =
+    Boolean(relaunch) && ((native && !modelInlineNative) || (!native && switchByRelaunch(agentId, "model", true, cliVersion)));
   /** 能带参直切（写一条命令就换到指定模型）：菜单直接列连接里的模型，不唤 CLI 的选择器 */
   const modelDirect = Boolean(sessionModelCmd) || modelSwitch?.kind === "direct";
   /** 这一轮还在生成：重开会打断它，等这一轮结束再换；Codex 生成中也不收斜杠命令（「'/model' is disabled while a task
@@ -129,7 +144,12 @@ export function useRuntimeModelEffort(opts: {
   }
 
   function pickModel(m: string) {
-    if (modelByRelaunch) {
+    if (native && inlineSwitch && nativeCanInlineModel(channel, m)) {
+      if (m === (seenModel ?? status?.model ?? "")) return;
+      void inlineSwitch({ model: m });
+      return;
+    }
+    if (modelByRelaunch || (native && relaunch)) {
       if (relaunchBlocked || m === (status?.model ?? "")) return;
       relaunch?.({ model: m });
       return;
@@ -196,11 +216,11 @@ export function useRuntimeModelEffort(opts: {
       ? { levels: [] as string[], command: sessionEffortCmd }
       : null;
   const effortLive = native ? null : (sessionEffort ?? (comboReady && combo?.showNativeEffort === true ? effort : null));
-  /** 换思考档走重开接回：会写回全局配置、且这个组合启动时能注入思考档 */
+  /** 换思考档走重开接回：会写回全局配置、且这个组合启动时能注入思考档（原生通道能原地热切时不强制重开） */
   const effortByRelaunch =
     Boolean(relaunch) &&
     (native
-      ? combo?.injectEffortAllowed === true
+      ? !effortInlineNative && combo?.injectEffortAllowed === true
       : switchByRelaunch(agentId, "effort", combo?.injectEffortAllowed === true, cliVersion));
   /** 中途切会写回全局配置、但启动时又注不进去：只能用命令，菜单底部要写明会存成默认（原生模式没有命令可打，不走这条） */
   const effortPersistsViaCommand = !native && switchPersists(agentId, "effort", cliVersion) && !effortByRelaunch;
@@ -209,11 +229,18 @@ export function useRuntimeModelEffort(opts: {
     combo?.effortLevels && combo.effortLevels.length > 0
       ? combo.effortLevels
       : (effortLive?.levels ?? effort?.levels ?? []);
+  const channelEffortLevels = effortInlineNative ? nativeEffortLevels(channel) : [];
   // 没有原生档表、只有启动注入通道的（Codex）给通用三档，与开聊前选择器同口径
   const levels =
-    nativeLevels.length > 0 ? nativeLevels : effortByRelaunch || sessionEffort ? ["low", "medium", "high"] : [];
-  /** 运行中能不能在 Mesa 里换思考档（命令或重开接回） */
-  const effortSwitchable = (Boolean(effortLive) || effortByRelaunch) && levels.length > 1;
+    nativeLevels.length > 0
+      ? nativeLevels
+      : channelEffortLevels.length > 1
+        ? channelEffortLevels
+        : effortByRelaunch || sessionEffort
+          ? ["low", "medium", "high"]
+          : [];
+  /** 运行中能不能在 Mesa 里换思考档（命令、原生协议原地热切或重开接回） */
+  const effortSwitchable = (Boolean(effortLive) || effortByRelaunch || effortInlineNative) && levels.length > 1;
   // 当前档的真值：CLI 画在屏上的 > 本次开工覆盖 > 绑定开场档；都没有 = 不知道。
   // 原先初值硬写「第 2 格」，CLI 实际跑 xhigh 时状态栏显示 low（2026-10-17 用户报）
   const knownEffort = currentEffort({
@@ -233,13 +260,19 @@ export function useRuntimeModelEffort(opts: {
   const effortLabel = effortIdx >= 0 ? levels[effortIdx] : (knownEffort ?? "默认");
 
   function applyEffort(level: string) {
-    if (level === "" && effortByRelaunch) {
+    if (native && inlineSwitch && nativeCanInlineEffort(channel, level)) {
+      if (level === "" && knownEffort === null) return;
+      if (level !== "" && level === knownEffort) return;
+      void inlineSwitch({ effort: level || null });
+      return;
+    }
+    if (level === "" && (effortByRelaunch || (native && relaunch && combo?.injectEffortAllowed === true))) {
       if (relaunchBlocked || knownEffort === null) return;
       relaunch?.({ effort: null });
       return;
     }
     if (!levels.includes(level)) return;
-    if (effortByRelaunch) {
+    if (effortByRelaunch || (native && relaunch && combo?.injectEffortAllowed === true)) {
       if (relaunchBlocked || level === knownEffort) return;
       relaunch?.({ effort: level });
       return;
@@ -273,12 +306,16 @@ export function useRuntimeModelEffort(opts: {
     setEffortLevel,
     modelByRelaunch,
     modelDirect,
+    modelInlineNative,
     effortByRelaunch,
+    effortInlineNative,
     /** 生成中不能换（重开会打断；或 CLI 生成中不收切换命令）：菜单置灰、写明等这一轮结束 */
     modelWaitsForTurn: modelByRelaunch || (Boolean(sessionModelCmd) && !midTurnOk),
     effortWaitsForTurn: effortByRelaunch || (Boolean(sessionEffort) && !midTurnOk),
-    /** 正在生成、换了下一轮才生效（会话内切换在生成中也收的家）：菜单写一句 */
-    nextTurnOnly: relaunchBlocked && midTurnOk && (Boolean(sessionModelCmd) || Boolean(sessionEffort)),
+    /** 正在生成、换了下一轮才生效（会话内切换在生成中也收的家或原生协议热切）：菜单写一句 */
+    nextTurnOnly:
+      relaunchBlocked &&
+      ((midTurnOk && (Boolean(sessionModelCmd) || Boolean(sessionEffort))) || modelInlineNative || effortInlineNative),
     effortSwitchable,
     effortPersistsViaCommand,
     relaunchBlocked,

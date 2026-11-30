@@ -2288,6 +2288,69 @@ test("原生模式的纯协议运行时（Kimi）：换模型停下按会话接�
   }
 });
 
+test("原生模式原地热切模型与思考档：通道支持时走 onInlineSwitch 不重启，不在表内的模型回退重开", async () => {
+  const ui = await mount();
+  try {
+    const inlineCalls: unknown[] = [];
+    const relaunched: unknown[] = [];
+    const channel = {
+      tabId: "t1",
+      agent: "qwen",
+      kind: "acp",
+      connection: "connected",
+      sessionId: "s1",
+      transcriptPath: null,
+      sessionSeq: 0,
+      sessionSource: null,
+      turn: null,
+      approval: null,
+      liveText: null,
+      notice: null,
+      activity: null,
+      thinking: null,
+      nativeConfig: {
+        model: "qwen3-coder-plus",
+        models: ["qwen3-coder-plus", "qwen3-max"],
+        canSetModel: true,
+        effort: "medium",
+        effortOptions: ["none", "low", "medium", "high"],
+        canSetEffort: true,
+      },
+    };
+    const props = {
+      kind: "runtime",
+      channel,
+      status: status({ agentId: "qwen", model: "qwen3-coder-plus", launchModel: "qwen3-coder-plus", nativeRuntime: true }),
+      profileModels: ["qwen3-coder-plus", "qwen3-max", "custom-gw-model"],
+      modelSwitch: { kind: "direct", command: "/model {model}" },
+      effort: null,
+      submitCsiU: false,
+      onTuiCommand: () => {
+        throw new Error("原生模式不应向终端打命令");
+      },
+      onRelaunch: (patch: unknown) => relaunched.push(patch),
+      onInlineSwitch: (patch: unknown) => {
+        inlineCalls.push(patch);
+      },
+    };
+    await ui.render(ui.h(ui.Menu, props));
+    await ui.click("qwen3-coder-plus");
+    await openModels(ui);
+    // 在原生可选列表内：原地热切，不重开
+    await ui.click("qwen3-max");
+    assert.deepEqual(inlineCalls, [{ model: "qwen3-max" }]);
+    assert.deepEqual(relaunched, []);
+
+    // 不在原生可选列表内的自定义网关模型：平滑回退到重开接回
+    await ui.click("qwen3-coder-plus");
+    await openModels(ui);
+    await ui.click("custom-gw-model");
+    assert.deepEqual(relaunched, [{ model: "custom-gw-model" }]);
+  } finally {
+    await ui.close();
+  }
+});
+
 test("审批卡（2026-11-29 参照成熟客户端）：风险写在命令上面；点了就锁住、底栏换成一行回执", async () => {
   const ui = await mount();
   try {

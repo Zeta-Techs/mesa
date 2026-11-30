@@ -94,6 +94,8 @@ type RuntimeProps = {
   onCompact?: (() => void) | null;
   /** 停下 Agent、带新模型 / 思考档接回原对话（会写回 CLI 全局配置的切换走这条，switch-strategy.ts） */
   onRelaunch?: (patch: { model?: string; effort?: string | null }) => void;
+  /** 原生模式会话内原地热切模型 / 思考档（ACP / Claude 原生，不重启进程） */
+  onInlineSwitch?: (patch: { model?: string; effort?: string | null }) => void | Promise<boolean>;
   /** 换同家另一条连接接着这段对话（标签动作 switchConnection：停下、换连接、按原会话接回）；没有会话可接回时不传 */
   onSwitchConnection?: ((profileId: string) => void) | null;
   /** 正在生成：换连接会打断这一轮，置灰（同「换权限」） */
@@ -182,6 +184,8 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     submitCsiU: runtime?.submitCsiU ?? false,
     send: runtime?.onTuiCommand,
     relaunch: runtime?.onRelaunch,
+    channel: props.channel ?? null,
+    inlineSwitch: runtime?.onInlineSwitch,
   });
   // 换了要重开接回、而这一轮还在生成：先不让换（重开会打断这一轮）；Codex 这类生成中不收切换命令的同样等
   const relaunchWaiting = Boolean(runtime) && rt.relaunchBlocked && (rt.modelWaitsForTurn || rt.effortWaitsForTurn);
@@ -234,7 +238,8 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     models = next.models;
     currentModel = next.model.trim() || models[0] || "";
   } else {
-    const base = runtime?.profileModels ?? [];
+    const profileBase = runtime?.profileModels ?? [];
+    const base = profileBase.length > 0 ? profileBase : (props.channel?.nativeConfig?.models ?? []);
     const canonicalShown = rt.shownModel
       ? (base.find((m) => m.toLowerCase() === rt.shownModel.toLowerCase()) ?? rt.shownModel)
       : "";
@@ -439,7 +444,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     );
     if (launch) return list;
     if (next) return list;
-    if ((rt.modelByRelaunch || rt.modelDirect) && models.length > 0) return list;
+    if ((rt.modelByRelaunch || rt.modelDirect || rt.modelInlineNative) && models.length > 0) return list;
     if (!status?.nativeRuntime && runtime?.modelSwitch?.kind === "picker") {
       return (
         <button

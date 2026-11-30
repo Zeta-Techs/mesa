@@ -126,6 +126,28 @@ pub struct NativeFallbackDto {
     pub reason: String,
 }
 
+/// 原生运行时在当前会话里通告的模型 / 思考档与原地热切能力（ACP configOptions/models、Claude system:init）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeConfigDto {
+    /// 当前会话正在用的模型（过滤占位符如 __kimi_env_model__）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// 当前会话列出、允许经协议原地热切的模型 id 列表（空 = CLI 未限制白名单，如 Claude set_model）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    /// 是否支持经协议会话内原地热切模型（不重启进程）
+    pub can_set_model: bool,
+    /// 当前思考档原值（ACP thinking / thought_level / reasoning_effort）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// 当前会话列出、允许经协议原地热切的思考档原值列表
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effort_options: Vec<String>,
+    /// 是否支持经协议会话内原地热切思考档（不重启进程）
+    pub can_set_effort: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelSnapshot {
@@ -155,6 +177,9 @@ pub struct ChannelSnapshot {
     pub notice: Option<NoticeDto>,
     /// 原生模式启动阶段失败时通知前端自动回落（兼容重开或引去登录）
     pub fallback: Option<NativeFallbackDto>,
+    /// 原生运行时在当前会话里通告的模型 / 思考档与可热切能力（ACP / Claude 原生）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_config: Option<NativeConfigDto>,
     /// 正在跑的工具（最近开始、还没结束的那个）：聊天层「现在在做什么」用，比会话文件早到
     pub activity: Option<ActivityDto>,
     /// 当前并行在跑的全部工具（按开始先后，最多保留 ACTIVITIES_CAP 条）：并发调多个工具时前端状态行可标出「等 N 项」
@@ -233,6 +258,7 @@ pub(crate) enum ChannelEvent {
         kind: &'static str,
         reason: String,
     },
+    NativeConfig(NativeConfigDto),
 }
 
 // ===== 回合状态机（纯逻辑） =====
@@ -617,6 +643,7 @@ impl Tracker {
                 self.pending_thinking_break = false;
                 self.snap.status_line = None;
                 self.snap.retry = None;
+                self.snap.native_config = None;
                 self.running.clear();
                 self.queued.clear();
                 self.tools.clear();
@@ -644,6 +671,7 @@ impl Tracker {
                     self.snap.status_line = None;
                     self.snap.retry = None;
                     self.snap.fallback = None;
+                    self.snap.native_config = None;
                     self.snap.transcript_path = None;
                     self.snap.session_source = None;
                     self.tools.clear();
@@ -861,6 +889,9 @@ impl Tracker {
                     kind,
                     reason: redact_cap(&reason),
                 });
+            }
+            ChannelEvent::NativeConfig(cfg) => {
+                self.snap.native_config = Some(cfg);
             }
             ChannelEvent::ThinkingDelta(text) => {
                 if !text.is_empty() && !self.straggler(now) {
@@ -3801,6 +3832,53 @@ fn set_permission_impl(tab_id: &str, tier: &str) -> Result<(), String> {
         "acp" => acp::set_permission(&ch, tier),
         "claude-native" => claude_native::set_permission(&ch, tier),
         _ => Err("当前模式不支持经通道热切权限".into()),
+    }
+}
+
+/// 原生模式会话内热切模型（不重启进程、不打断后台任务）：ACP 走 session/set_config_option 或 v1 session/set_model，Claude 走 set_model
+#[tauri::command]
+pub async fn chat_channel_set_model(tab_id: String, model: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || set_model_impl(&tab_id, &model))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn set_model_impl(tab_id: &str, model: &str) -> Result<String, String> {
+    let ch = channel_for_tab(tab_id).ok_or("实时通道不可用")?;
+    let kind = {
+        let t = ch.tracker.lock().map_err(|_| "实时通道不可用")?;
+        if t.snap.connection != Some("connected") {
+            return Err("实时通道未连上，请稍后再试".into());
+        }
+        t.snap.kind
+    };
+    match kind {
+        "acp" => acp::set_model(&ch, model),
+        "claude-native" => claude_native::set_model(&ch, model),
+        _ => Err("当前模式不支持经通道热切模型".into()),
+    }
+}
+
+/// 原生模式会话内热切思考档（不重启进程、不打断后台任务）：ACP 走 session/set_config_option（thinking / thought_level / reasoning_effort）
+#[tauri::command]
+pub async fn chat_channel_set_effort(tab_id: String, effort: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || set_effort_impl(&tab_id, &effort))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn set_effort_impl(tab_id: &str, effort: &str) -> Result<String, String> {
+    let ch = channel_for_tab(tab_id).ok_or("实时通道不可用")?;
+    let kind = {
+        let t = ch.tracker.lock().map_err(|_| "实时通道不可用")?;
+        if t.snap.connection != Some("connected") {
+            return Err("实时通道未连上，请稍后再试".into());
+        }
+        t.snap.kind
+    };
+    match kind {
+        "acp" => acp::set_effort(&ch, effort),
+        _ => Err("当前模式不支持经通道热切思考档".into()),
     }
 }
 

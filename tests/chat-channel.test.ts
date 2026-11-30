@@ -6,6 +6,9 @@ import {
   approvalTitle,
   canSendViaChannel,
   interruptRoute,
+  nativeCanInlineEffort,
+  nativeCanInlineModel,
+  nativeEffortLevels,
   nativeInlinePermissionSpec,
   nativeSwitchWarning,
   wantsChannelSend,
@@ -521,4 +524,68 @@ test("shouldAcceptChannelLiveText：快回合 150ms 内收尾照收预览，已�
 
   // hooks / 断开通道一律不收
   assert.equal(shouldAcceptChannelLiveText(snap({ kind: "hooks", turn: turn("running"), liveText: "x" }), null, null, now), false);
+});
+
+test("nativeCanInlineModel / nativeCanInlineEffort / nativeEffortLevels：按协议上报判定原地热切", () => {
+  const acpSnap = snap({
+    agent: "qwen",
+    kind: "acp",
+    connection: "connected",
+    nativeConfig: {
+      model: "qwen3-coder-plus",
+      models: ["qwen3-coder-plus", "qwen3-max"],
+      canSetModel: true,
+      effort: "medium",
+      effortOptions: ["none", "default", "low", "medium", "high"],
+      canSetEffort: true,
+    },
+  });
+  assert.equal(nativeCanInlineModel(acpSnap), true);
+  assert.equal(nativeCanInlineModel(acpSnap, "qwen3-max"), true);
+  assert.equal(nativeCanInlineModel(acpSnap, "QWEN3-MAX"), true);
+  assert.equal(nativeCanInlineModel(acpSnap, "custom-model"), false);
+  assert.equal(nativeCanInlineModel({ ...acpSnap, connection: "disconnected" }, "qwen3-max"), false);
+
+  assert.equal(nativeCanInlineEffort(acpSnap), true);
+  assert.equal(nativeCanInlineEffort(acpSnap, "off"), true);
+  assert.equal(nativeCanInlineEffort(acpSnap, "high"), true);
+  assert.equal(nativeCanInlineEffort(acpSnap, ""), true);
+  assert.equal(nativeCanInlineEffort(acpSnap, "max"), false);
+  assert.deepEqual(nativeEffortLevels(acpSnap), ["off", "low", "medium", "high"]);
+
+  // Claude 原生：无模型白名单限制，任意非空模型可原地热切，思考档不支持原地热切
+  const claudeSnap = snap({
+    agent: "claude-code",
+    kind: "claude-native",
+    connection: "connected",
+    nativeConfig: {
+      model: "claude-sonnet-4-5",
+      models: [],
+      canSetModel: true,
+      effort: null,
+      effortOptions: [],
+      canSetEffort: false,
+    },
+  });
+  assert.equal(nativeCanInlineModel(claudeSnap, "claude-opus-4-5"), true);
+  assert.equal(nativeCanInlineEffort(claudeSnap, "high"), false);
+
+  // Kimi thinking 开关（off / on）允许任意正思考档映射到 on
+  const kimiSnap = snap({
+    agent: "kimi",
+    kind: "acp",
+    connection: "connected",
+    nativeConfig: {
+      model: null,
+      models: [],
+      canSetModel: false,
+      effort: "on",
+      effortOptions: ["off", "on"],
+      canSetEffort: true,
+    },
+  });
+  assert.equal(nativeCanInlineModel(kimiSnap, "kimi-k2"), false);
+  assert.equal(nativeCanInlineEffort(kimiSnap, "high"), true);
+  assert.equal(nativeCanInlineEffort(kimiSnap, "off"), true);
+  assert.equal(nativeCanInlineEffort(kimiSnap, ""), false);
 });
