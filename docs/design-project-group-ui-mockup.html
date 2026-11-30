@@ -265,8 +265,8 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
 
 /* 步进器式花名册 */
 .stp{display:flex;align-items:flex-start;gap:0;padding:10px 12px 8px;background:var(--strip);border:1px solid var(--hair);border-radius:10px;position:relative;z-index:4}
-.sc{display:flex;flex-direction:column;align-items:center;gap:3px;width:86px;flex:none;text-align:center}
-.sc.sm{width:70px}
+.sc{display:flex;flex-direction:column;align-items:center;gap:3px;width:64px;flex:none;text-align:center}
+.sc.sm{width:50px}
 .scir{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;border:1.5px solid var(--field);background:var(--raised);color:var(--l3);transition:filter .15s}
 .sc:hover .scir{filter:brightness(1.12)}
 .scir.done{background:var(--ok-soft);color:var(--ok);border-color:color-mix(in oklab,var(--ok),transparent 55%)}
@@ -364,7 +364,7 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
 /* 三栏：中间对话 + 右栏概况（§22） */
 .split{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:14px;align-items:start}
 section[data-view="group"] .rpanel{top:112px}
-.cen{display:grid;gap:12px;min-width:0;align-content:start}
+.cen{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;align-content:start}
 .cen .dm-body{padding:0}
 .rpanel{position:sticky;top:44px;background:var(--raised);border:1px solid var(--hair);border-radius:10px;padding:0 0 10px;display:grid;gap:1px;align-content:start;max-height:700px;overflow:auto}
 .rptabs{display:flex;gap:14px;padding:8px 12px;border-bottom:1px solid var(--hair);font-size:12.5px;color:var(--l3);position:sticky;top:0;background:var(--raised);z-index:1}
@@ -469,11 +469,96 @@ button.ech{cursor:pointer}
 
 @media (prefers-reduced-motion: reduce){.acard.flash{animation:none;outline:2px solid var(--cta)}.spin,.cap{animation:none !important}}
 @media (prefers-reduced-motion: no-preference){ section[data-view]{animation:fade .16s ease-out} @keyframes fade{from{opacity:.4}to{opacity:1}} }
+
+/* —— 顶栏（真应用标题栏右组：运行中 · 命令面板 · 待处理）与「待处理」浮层（§25.4） —— */
+.mcol{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.mcol .main{margin:0 6px 6px 0}
+.tbar{height:38px;flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 12px;position:relative;z-index:6}
+.tpill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:6px;font-size:11.5px;color:var(--l3);background:color-mix(in srgb,var(--l1) 4.5%,transparent);box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--l1) 9%,transparent)}
+.tpill:hover,.tpill[aria-expanded="true"]{color:var(--l1);background:color-mix(in srgb,var(--l1) 8.5%,transparent)}
+.tpill kbd{font-family:var(--font-mono);font-size:11px;padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--l1) 6%,transparent);color:var(--l3)}
+.tpill .cap{margin:0}
+.tpill.inbox{color:var(--l1);background:color-mix(in srgb,var(--warn) 12%,transparent);box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--warn) 28%,transparent)}
+.tpill.inbox:hover,.tpill.inbox[aria-expanded="true"]{background:color-mix(in srgb,var(--warn) 18%,transparent)}
+.tpill.inbox b{font-weight:600;font-variant-numeric:tabular-nums}
+.ipop{position:absolute;right:10px;top:36px;width:360px;max-height:470px;overflow:auto;background:var(--raised);border:1px solid var(--field);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.28);padding:4px;font-size:12.5px}
+.ip-h{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 6px;font-size:11px;color:var(--l3);border-bottom:1px solid var(--hair);margin-bottom:2px}
+.ip-gh{display:flex;justify-content:space-between;padding:6px 8px 2px;font-size:11px;color:var(--l2);font-weight:500}
+.ip-gh span+span{color:var(--l4);font-weight:400}
+.ip-g+.ip-g{border-top:1px solid var(--hair);margin-top:3px;padding-top:2px}
+.ip-row{display:flex;align-items:center;gap:7px;width:100%;padding:5px 8px;border-radius:6px;color:var(--l1);line-height:1.4}
+.ip-row:hover,.ip-row:focus,.ip-row.kb{background:var(--hover);outline:none}
+.ip-row .cap{margin:0}
+.ip-row .t{flex:1;min-width:0}
+.ip-row small{font-size:11px;color:var(--l4);white-space:nowrap}
+.ip-row code{font-family:var(--font-mono);font-size:11px;color:var(--l2)}
+.ip-row.ask{flex-wrap:wrap}
+.ip-act{display:flex;gap:6px;width:100%;padding-left:32px}
+.ip-undo{margin:4px 8px;padding:6px 8px;border-radius:6px;background:var(--inset);font-size:12px;color:var(--l2);display:flex;align-items:center;gap:6px}
+.ip-undo .lnk{margin-left:auto}
+.ip-f{padding:6px 8px 3px;font-size:11px;color:var(--l4);border-top:1px solid var(--hair);margin-top:3px}
+
+/* —— 侧栏「专家团」入口 —— */
+button.ri{width:100%}
+.ri.sel{background:var(--rail-sel);color:var(--l1)}
+
+/* —— 专家团页（§25.2） —— */
+.pghead{display:flex;align-items:baseline;gap:12px;padding:12px 0 14px;flex-wrap:wrap}
+.pghead h1{font-size:18px;font-weight:600;margin:0}
+.tm-split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start}
+.tm-sec{font-size:12px;color:var(--l3);font-weight:500;margin:4px 0 8px;display:flex;gap:6px}
+.tm-sec .muted{font-weight:400}
+.tm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:18px}
+.tcard{background:var(--raised);border:1px solid var(--hair);border-radius:10px;padding:11px 12px 10px;display:grid;gap:8px;align-content:start;cursor:pointer;text-align:left;width:100%}
+.tcard:hover{border-color:var(--field)}
+.tcard[aria-pressed="true"]{border-color:var(--cta);box-shadow:0 0 0 1px var(--cta) inset}
+.tc-h{display:flex;align-items:center;gap:8px}
+.tc-h b{font-size:14px}
+.tc-out{font-size:12.5px;color:var(--l2);line-height:1.5}
+.tc-mem{display:flex;flex-wrap:wrap;align-items:center;gap:3px 2px}
+.tc-mem .chip{display:inline-flex;align-items:center;gap:4px;padding:1px 6px 1px 2px;border-radius:6px;background:color-mix(in oklab,var(--canvas) 55%,transparent);font-size:11.5px;color:var(--l2)}
+.tc-mem i{font-style:normal;font-size:11px;color:var(--l4);padding:0 1px}
+.tc-n{font-size:12px;margin-top:-2px}
+.tc-f{display:flex;align-items:center;justify-content:flex-end;gap:10px;font-size:12px}
+.tc-f .lnk{white-space:nowrap}
+.tc-seg{display:inline-flex;gap:2px;padding:2px;border-radius:7px;background:var(--inset);font-size:11.5px}
+.tc-seg span{padding:1px 8px;border-radius:5px;color:var(--l3)}.tc-seg .on{background:var(--canvas);color:var(--l1);font-weight:500}
+.tm-empty{border:1px dashed var(--field);border-radius:10px;padding:12px;font-size:12.5px;color:var(--l3);margin-bottom:18px}
+.tm-plain{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.tplain{background:var(--raised);border:1px solid var(--hair);border-radius:10px;padding:10px 12px;display:grid;gap:6px;font-size:12.5px;color:var(--l2)}
+.tplain b{color:var(--l1);font-size:13px;display:flex;align-items:center;gap:6px}
+.tplain .b{justify-self:start}
+.tm-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;padding:6px 12px;font-size:12.5px}
+.tm-row b{font-weight:500}
+.tm-row small{color:var(--l4);font-size:11px;margin-left:6px}
+.tm-row .sk{font-family:var(--font-mono);font-size:11px;color:var(--l3);margin-top:1px}
+.tm-row .hn{color:var(--l2);font-size:12px;margin-top:2px;line-height:1.45}
+.tm-row .hn em{font-style:normal;color:var(--l4)}
+.tm-row .hn.none{color:var(--l4)}
+.tm-li{padding:2px 12px;font-size:12.5px;color:var(--l2);line-height:1.55}
+.tm-li em{font-style:normal;color:var(--l4)}
+.tm-foot{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px 2px}
+.dlg-back{position:absolute;inset:0;background:rgba(0,0,0,.38);display:flex;align-items:flex-start;justify-content:center;padding-top:120px;z-index:20;border-radius:12px}
+.dlg{width:440px;background:var(--raised);border:1px solid var(--field);border-radius:12px;padding:16px 18px 14px;display:grid;gap:10px;box-shadow:0 18px 48px rgba(0,0,0,.35)}
+.dlg-h{font-size:15px;font-weight:600}
+.dlg label{font-size:12px;color:var(--l3);display:grid;gap:4px}
+.fld{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border:1px solid var(--field);border-radius:7px;background:var(--inset);font-size:13px;color:var(--l1)}
+.fld .lnk{margin-left:auto;font-size:12px}
+.dlg .note{font-size:12.5px;color:var(--l2);background:var(--inset);border-radius:7px;padding:8px 10px;line-height:1.55}
+.dlg-f{display:flex;justify-content:flex-end;gap:8px;padding-top:2px}
+.pick{display:flex;align-items:flex-start;gap:8px;padding:7px 10px;border:1px solid var(--hair);border-radius:8px;font-size:13px;width:100%}
+.pick small{display:block;color:var(--l3);font-size:12px;margin-top:1px}
+.pick[aria-pressed="true"]{border-color:var(--cta)}
+.pick[disabled]{opacity:.55;cursor:default}
+.pick .rd{width:13px;height:13px;border-radius:50%;border:1.5px solid var(--field);flex:none;margin-top:3px}
+.pick[aria-pressed="true"] .rd{border:4px solid var(--cta)}
+.toast{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);background:var(--raised);border:1px solid var(--field);border-radius:8px;padding:8px 12px;font-size:12.5px;color:var(--l1);box-shadow:0 8px 24px rgba(0,0,0,.3);z-index:30;max-width:560px}
+.win{position:relative}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-message-circle-plus" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M8 12h8"/><path d="M12 8v8"/></symbol><symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol><symbol id="i-layout-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol><symbol id="i-messages-square" viewBox="0 0 24 24"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol><symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol><symbol id="i-cable" viewBox="0 0 24 24"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z"/><path d="M17 21v-2"/><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10"/><path d="M21 21v-2"/><path d="M3 5V3"/><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z"/><path d="M7 5V3"/></symbol><symbol id="i-wand-sparkles" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/></symbol><symbol id="i-blocks" viewBox="0 0 24 24"><path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"/><rect x="14" y="2" width="8" height="8" rx="1"/></symbol><symbol id="i-chart-column" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol><symbol id="i-clock-3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol><symbol id="i-files" viewBox="0 0 24 24"><path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/></symbol><symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol><symbol id="i-panel-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol><symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol><symbol id="i-git-branch" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></symbol><symbol id="i-message-square" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol><symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol><symbol id="i-at-sign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol><symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-user-plus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></symbol><symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol><symbol id="i-inbox" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol><symbol id="i-circle-check-big" viewBox="0 0 24 24"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></symbol><symbol id="i-circle-dashed" viewBox="0 0 24 24"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></symbol><symbol id="i-loader-circle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol><symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol><symbol id="i-book-open-text" viewBox="0 0 24 24"><path d="M12 5v16"/><path d="M16 13h2"/><path d="M16 9h2"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/><path d="M6 13h2"/><path d="M6 9h2"/></symbol></defs></svg>
 <div class="intro">
   <div class="intro-l">
-    <span class="eyebrow">Mesa 界面稿 · 项目群（设计稿 §17、§20–§22）· 未落地</span>
+    <span class="eyebrow">Mesa 界面稿 · 项目群（设计稿 §17、§20–§22、§25）· 未落地</span>
     <span class="intro-t">英文综述项目「肠道菌群综述」进行到大纲阶段：检索正在做你交代的补查，精读等你审，大纲等你答。中间是对话，右栏是概况；点侧栏、步进器或概况里的条目会跳过去。</span>
   </div>
   <div class="switch" role="group" aria-label="切换界面">
@@ -485,6 +570,8 @@ button.ech{cursor:pointer}
     <button type="button" data-go="review">评审页</button>
     <button type="button" data-go="members">成员</button>
     <button type="button" data-go="schedules">定时任务</button>
+    <button type="button" data-go="teams">专家团（原工作台）</button>
+    <button type="button" data-open="inbox">待处理浮层</button>
   </div>
 </div>
 
@@ -495,7 +582,7 @@ button.ech{cursor:pointer}
     <div class="rail-top">
       <div class="ri"><svg class="ic"><use href="#i-message-circle-plus"/></svg>新对话</div>
       <div class="ri"><svg class="ic"><use href="#i-folder-plus"/></svg>新项目</div>
-      <div class="ri"><svg class="ic"><use href="#i-layout-dashboard"/></svg>工作台</div>
+      <button type="button" class="ri" data-go="teams" data-rail="teams"><svg class="ic"><use href="#i-users"/></svg>专家团</button>
       <div class="ri"><svg class="ic"><use href="#i-messages-square"/></svg>对话管理</div>
     </div>
     <div class="rail-sec"><span>项目</span><svg class="ic sm"><use href="#i-plus"/></svg></div>
@@ -511,7 +598,7 @@ button.ech{cursor:pointer}
         <button type="button" class="orow" data-go="dm-final" data-rail="dm-final" title="没开工"><span class="mav dim">定</span><span class="fade">定稿</span></button>
       </div>
       <div class="orow chat"><svg class="ic sm"><use href="#i-message-square"/></svg><span class="fade">截图界面区块含义询问</span></div>
-      <div class="tr proj" title="做完了，还没看"><svg class="ic sm"><use href="#i-chevron-right"/></svg><svg class="ic"><use href="#i-folder"/></svg><span class="fade">HER 综述</span><span class="cap" data-state="unread"></span></div>
+      <div class="tr proj" data-proj="her" title="等你确认 · 定稿想运行 quarto render"><svg class="ic sm"><use href="#i-chevron-right"/></svg><svg class="ic"><use href="#i-folder"/></svg><span class="fade">HER 综述</span><span class="cap" data-state="confirm"></span></div>
       <div class="tr proj"><svg class="ic sm"><use href="#i-chevron-right"/></svg><svg class="ic"><use href="#i-folder"/></svg><span class="fade">单细胞注释</span></div>
     </div>
     <div class="rail-bar">
@@ -523,6 +610,31 @@ button.ech{cursor:pointer}
     </div>
   </aside>
 
+  <div class="mcol">
+  <div class="tbar">
+    <span class="tpill" title="跳到运行页"><span class="cap" data-state="working"></span>1 个运行中</span>
+    <span class="tpill">命令面板<kbd>⌘K</kbd></span>
+    <button type="button" class="tpill inbox" id="inbox-btn" aria-expanded="false" title="待处理（6 条，有需要你拍板的事项）"><span class="cap" data-state="confirm"></span>待处理<b id="inbox-n">6</b></button>
+    <div class="ipop" id="ipop" hidden role="region" aria-label="待处理列表">
+      <div class="ip-h"><span id="ip-total">共 6 条 · 按项目</span><span>原工作台「等你拍板」并到这里</span></div>
+      <div class="ip-g">
+        <div class="ip-gh"><span>肠道菌群综述</span><span>5</span></div>
+        <button type="button" class="ip-row" data-go="dm-notes" data-card="c-deliver"><span class="cap" data-state="confirm"></span><span class="mav">读</span><span class="t">第 2 轮交差 · 等你审</span><small>2m</small></button>
+        <button type="button" class="ip-row" data-go="dm-notes" data-card="c-wang"><span class="cap" data-state="confirm"></span><span class="mav">读</span><span class="t">Wang 2022 要不要找全文</span><small>2m</small></button>
+        <button type="button" class="ip-row" data-go="dm-outline" data-card="c-q3"><span class="cap" data-state="confirm"></span><span class="mav">纲</span><span class="t">定框架第 4 问：骨架怎么搭</span><small>5m</small></button>
+        <button type="button" class="ip-row" data-go="dm-search" data-card="c-db"><span class="cap" data-state="confirm"></span><span class="mav">检</span><span class="t">Embase / WoS 检索式 · 等你导出</span><small>6m</small></button>
+        <button type="button" class="ip-row" data-go="dm-search" data-card="c-fetch"><span class="cap" data-state="confirm"></span><span class="mav">检</span><span class="t">全文必须下 3 篇 · 已到 1</span><small>1d</small></button>
+      </div>
+      <div class="ip-g" id="ip-her">
+        <div class="ip-gh"><span>HER 综述</span><span id="ip-her-n">1</span></div>
+        <div class="ip-row ask" id="ip-ask" tabindex="0"><span class="cap" data-state="confirm"></span><span class="mav">定</span><span class="t">定稿想运行 <code>quarto render manuscript/review-final.md</code></span><small>12m</small>
+          <span class="ip-act"><button type="button" class="b sm" data-act="allow">允许一次</button><button type="button" class="b sm ghost" data-act="deny">拒绝</button></span>
+        </div>
+        <div class="ip-undo" id="ip-undo" hidden><span id="ip-undo-t">将在 5 秒后允许一次，仍可撤销</span><button type="button" class="lnk" data-act="undo">撤销</button></div>
+      </div>
+      <div class="ip-f">J / K 移动 · 回车 去处理 · A 允许 · R 拒绝 · Esc 关闭</div>
+    </div>
+  </div>
   <main class="main">
     <div class="phead" data-chrome="tabs">
       <header class="idh">
@@ -843,7 +955,48 @@ button.ech{cursor:pointer}
         </div>
       </div>
     </section>
+
+    <!-- 视图：专家团（原工作台，§25） -->
+    <section data-view="teams" hidden>
+      <div class="pghead"><h1>专家团</h1><span class="muted">每个团是一套研究流程，每一步一位负责人；用进项目，就是这个项目群的成员</span></div>
+      <div class="tm-split">
+        <div>
+          <div class="tm-sec">内置<span class="muted">· 6</span></div>
+          <div class="tm-grid" id="tm-grid"></div>
+          <div class="tm-sec">我的团</div>
+          <div class="tm-empty">还没有。在任一张卡上点「另存为我的版本」，改过的会出现在这里（就是现在的「我的任务」）。</div>
+          <div class="tm-sec">不套流程</div>
+          <div class="tm-plain">
+            <div class="tplain"><b><span class="mav as">助</span>只要项目助手</b>科研项目，先不套流程；想写整篇时再把团请进来。<button type="button" class="b sm" data-act="plain">开项目</button></div>
+            <div class="tplain"><b><svg class="ic sm"><use href="#i-git-branch"/></svg>编程</b>代码仓库，按目标做、分支验收。<button type="button" class="b sm" data-act="plain">开项目</button></div>
+            <div class="tplain"><b><svg class="ic sm"><use href="#i-files"/></svg>办公</b>文档与资料整理，按目标做。<button type="button" class="b sm" data-act="plain">开项目</button></div>
+          </div>
+        </div>
+        <aside class="rpanel" id="tm-panel" aria-label="团的说明"></aside>
+      </div>
+    </section>
   </main>
+  </div>
+  <div class="dlg-back" id="dlg-start" hidden>
+    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-start-h">
+      <div class="dlg-h" id="dlg-start-h">用「英文综述」开项目</div>
+      <label>项目文件夹<span class="fld"><span class="muted">~/research/</span><b id="dlg-folder">英文综述</b><span class="lnk">换一个…</span></span><span class="muted">在上次用过的目录下新建；也可以选一个已有文件夹</span></label>
+      <label>项目名称<span class="fld" id="dlg-name">英文综述</span></label>
+      <div class="note">课题不用现在填。开好就进这个项目的项目群，项目助手第一句会问你课题，你答完存进课题主题；负责人按步骤出现，没开工的灰着。</div>
+      <div class="dlg-f"><button type="button" class="b" data-act="close">取消</button><button type="button" class="b pri" data-act="open-new">开项目</button></div>
+    </div>
+  </div>
+  <div class="dlg-back" id="dlg-invite" hidden>
+    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-invite-h">
+      <div class="dlg-h" id="dlg-invite-h">把「英文综述」请进哪个项目</div>
+      <button type="button" class="pick" data-pick="sc" aria-pressed="true"><span class="rd"></span><span>单细胞注释<small>还没有流程，直接套上</small></span></button>
+      <button type="button" class="pick" data-pick="her" aria-pressed="false"><span class="rd"></span><span>HER 综述<small>已有流程，会先问你是否替换（课题主题与资料登记保留）</small></span></button>
+      <button type="button" class="pick" disabled><span class="rd"></span><span>肠道菌群综述<small>已在用这个团</small></span></button>
+      <div class="note">在跑的项目请进来后，「负责人可以自己办的事」先全关，你在成员页签点了才开。</div>
+      <div class="dlg-f"><button type="button" class="b" data-act="close">取消</button><button type="button" class="b pri" data-act="invite-ok">请进来</button></div>
+    </div>
+  </div>
+  <div class="toast" id="toast" hidden></div>
 </div>
 </div>
 <script>
@@ -958,7 +1111,7 @@ button.ech{cursor:pointer}
       chat:[["seg","还没开工"],["sys","初稿保存后，定稿会在这里来找你。"]],
       cin:'<span class="muted">跟定稿说……</span>', hint:"", btns:[["发送","pri"]]}
   };
-  var VIEWS = ["group","dm","thread","review","members","schedules","files"];
+  var VIEWS = ["group","dm","thread","review","members","schedules","files","teams"];
   var TABVIEWS = {group:1,members:1,schedules:1,files:1};
   function esc(s){return String(s).replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});}
   function cardHTML(c){
@@ -1041,6 +1194,155 @@ button.ech{cursor:pointer}
     document.getElementById("d-panel").innerHTML = panelHTML(o, key);
     document.querySelectorAll(".rtabs .rt[data-rt]").forEach(function(t){ t.classList.toggle("on", t.getAttribute("data-rt")===key); });
   }
+  // ===== 专家团页（§25）：数据全部取自内置模板（pipeline-presets.ts）的步骤、技能、人工事项与全局设定 =====
+  var SELF_COMMON = ["补检文献、补读精读笔记", "你保存后自动往下走（开下一步第一轮、下游跟进）", "新全文到了自动补读", "交给你之前按核验自己改（最多两次）", "问事、告知（不改文件）"];
+  var SELF_NOLIT = ["你保存后自动往下走（开下一步第一轮、下游跟进）", "交给你之前按核验自己改（最多两次）", "问事、告知（不改文件）"];
+  var TEAMS = [
+    {id:"review", name:"英文综述", tested:true, out:"英文综述成稿（Word / PDF）与 references.bib",
+     settings:"去向、综述角度、读者与文风、目标篇幅、综述深度、文献数据抽取表",
+     self:SELF_COMMON.concat(["定稿重跑核对与渲染"]), ask:["退回去改大纲","退回去改初稿"],
+     m:[["检","检索","文献检索与筛选","lit-search",["配置学术检索 MCP","核对待确认篇目","下载付费墙文献全文"]],
+        ["读","精读","文献精读与笔记","lit-notes",["抽查 3 篇笔记"]],
+        ["纲","大纲","综述大纲","review-framework",[]],
+        ["稿","初稿","综述初稿","review-writing · review-figures · figure-forge · quarto-render 等",[]],
+        ["定","定稿","润色与定稿","review-writing · bib-check · quarto-render · endnote-bridge · zotero-sync 等",["逐条决定审查报告","逐条裁决 [待核实] 与存疑条目","更换引用样式","换原图与申请转载许可","填作者、单位与投稿声明"]]]},
+    {id:"paper", name:"科研论文", tested:false, out:"IMRaD 论文稿与投稿材料",
+     settings:"课题边界、研究问题、目标期刊、语种、文献数据抽取表",
+     self:SELF_COMMON.concat(["定稿重跑核对与渲染"]), ask:["退回去改大纲","退回去改初稿","重出分析的数和图"], never:["重跑实验","改研究设计"],
+     m:[["检","检索","文献检索与筛选","lit-search · zotero-sync",["配置学术检索 MCP","核对待确认篇目","下载付费墙文献全文"]],
+        ["读","精读","精读与研究空白","lit-notes",["抽查 3 篇笔记","确认研究问题"]],
+        ["设","设计","实验设计","stats-check",["审阅实验设计"]],
+        ["执","实验","实验执行","—",["准备数据集与算力访问","确认伦理/数据许可适用性与批准依据"]],
+        ["析","分析","结果分析","stats-check · figure-forge",["审阅结论条目再开大纲"]],
+        ["纲","大纲","论文大纲","research-writing",["审阅论文大纲再开初稿"]],
+        ["稿","初稿","论文初稿","research-writing · quarto-render",[]],
+        ["投","投稿准备","润色与投稿准备","bib-check · stats-check · research-writing · quarto-render 等",["逐条决定审查报告","逐条裁决 [待核实] 与存疑条目","更换引用样式","决定 EndNote 同步项","核对 G5 证据就绪、作者信息与投稿目标"]]]},
+    {id:"data", name:"数据处理", tested:false, out:"清洗后的数据与结论报告",
+     settings:"报告给谁看、数据敏感级别",
+     self:SELF_NOLIT, ask:["改清洗规则","重出分析的数和图"],
+     m:[["登","登记","数据登记与检查","—",["解答「待确认」字段的业务含义"]],
+        ["洗","清洗","清洗与整理","data-clean",["逐条裁决 [待确认] 清洗规则"]],
+        ["探","探索","探索性分析","data-eda · stats-check",["审阅结论条目再写报告"]],
+        ["报","报告","分析报告","research-writing · stats-check · quarto-render",["逐条裁决 [待验证] 结论与存疑条目"]]]},
+    {id:"thesis", name:"毕业论文", tested:false, out:"按学校模板排好的学位论文全文",
+     settings:"论文语种、学位类型与学校模板、学术规范、答辩时间、文献数据抽取表",
+     self:SELF_COMMON.concat(["定稿重跑核对与渲染"]), ask:["退回去改初稿","重出分析的数和图"], never:["重跑实验","改研究设计"],
+     m:[["检","检索","文献检索与筛选","lit-search · zotero-sync",["配置学术检索 MCP","核对待确认篇目","下载付费墙文献全文"]],
+        ["读","精读","文献精读与笔记","lit-notes",["抽查 3 篇笔记"]],
+        ["开","开题","开题报告与综述","proposal-writer · review-framework",["开题报告送导师评阅","开题答辩（如培养方案有）"]],
+        ["法","方法","研究方法","stats-check",["与导师确认方法与技术路线"]],
+        ["执","实验","实验执行","—",["确认伦理/数据许可适用性与批准依据","准备数据集与算力访问"]],
+        ["析","分析","结果分析与章节","figure-forge · stats-check",["审阅结论条目再开初稿"]],
+        ["稿","初稿","论文初稿","research-writing · quarto-render",["放入学校格式规范与论文模板"]],
+        ["定","定稿","格式与定稿","bib-check · stats-check · research-writing · quarto-render 等",["逐条决定审查报告","逐条裁决 [待核实] 与存疑条目","更换引用样式","决定 EndNote 同步项","填学位论文声明（原创性、授权与 AI 使用）","按 G5 核验证据、送导师审阅并完成学校要求"]]]},
+    {id:"submit", name:"投稿与返修", tested:false, out:"首投：投稿材料；返修：回复信与修订稿", modes:true,
+     settings:"目标期刊",
+     self:SELF_NOLIT.concat(["定稿重跑核对与渲染"]), ask:[],
+     m:[["适","格式适配","期刊格式适配","bib-check · quarto-render · endnote-bridge · zotero-sync",["放入成稿与 references.bib","写下已定目标期刊（如已确定）","逐条决定审查报告","拍板目标期刊、字数裁剪方案并补齐「待填」信息","更换引用样式","决定 EndNote 同步项"]],
+        ["投","投稿材料","投稿材料","—",["逐条决定审查报告","按 G5 确认无阻塞问题、补齐声明并决定是否提交"]]]},
+    {id:"latex", name:"LaTeX 排版（已有稿件）", tested:false, out:"编译好的 LaTeX 工程与 PDF",
+     settings:"目标期刊或学校、篇幅与语种",
+     self:SELF_NOLIT.concat(["定稿重跑核对与渲染"]), ask:[],
+     m:[["骨","骨架","搭建骨架","—",["把期刊官方模板解压到 manuscript/template/"]],
+        ["章","章节","章节写作","research-writing · bib-check",[]],
+        ["编","编译","编译与排错","—",["安装 LaTeX 编译环境"]],
+        ["导","导出","定稿导出","bib-check · quarto-render",["逐条决定审查报告","逐条裁决 [待核实] 与存疑条目","更换引用样式","填作者、单位与投稿声明（LaTeX）"]]]}
+  ];
+  var UNTESTED_HINT = "这套步骤还没有在真实课题上从头到尾走过一遍，用的时候任务书可能要边走边改";
+  var teamSel = "review";
+  function teamById(id){ for(var i=0;i<TEAMS.length;i++) if(TEAMS[i].id===id) return TEAMS[i]; return TEAMS[0]; }
+  function handCount(t){ return t.m.reduce(function(a,x){ return a + x[4].length; }, 0); }
+  function teamCard(t){
+    var mem = t.m.map(function(x,i){ return (i?'<i aria-hidden="true">›</i>':'')+'<span class="chip"><span class="mav">'+esc(x[0])+'</span>'+esc(x[1])+'</span>'; }).join("") + '<i aria-hidden="true">·</i><span class="chip"><span class="mav rv">审</span>审稿人</span>';
+    return '<div class="tcard" role="button" tabindex="0" data-team="'+t.id+'" aria-pressed="'+(t.id===teamSel)+'">'
+      + '<div class="tc-h"><b>'+esc(t.name)+'</b>'+(t.tested?'':'<span class="pill" title="'+UNTESTED_HINT+'">未实测</span>')+'</div>'
+      + '<div class="tc-out">最后交出：'+esc(t.out)+'</div>'
+      + (t.modes?'<div><span class="tc-seg"><span class="on">首投</span><span>返修 · 第 1 轮</span></span></div>':'')
+      + '<div class="tc-mem">'+mem+'</div>'
+      + '<div class="tc-n muted">要你动手 '+handCount(t)+' 件</div><div class="tc-f"><button type="button" class="lnk" data-act="invite">请进已有项目</button><button type="button" class="b pri sm" data-act="start">用这个团开项目</button></div>'
+      + '</div>';
+  }
+  function teamPanel(t){
+    var h = '<div class="rph"><b>'+esc(t.name)+'</b>'+(t.tested?'':'<span class="pill" title="'+UNTESTED_HINT+'">未实测</span>')+'<span class="muted">'+(t.m.length+1)+' 位成员</span></div>';
+    h += '<div class="rpblk"><span>最后交出：'+esc(t.out)+'</span></div>';
+    if(t.modes) h += '<div class="rpblk"><span class="muted">切到「返修」时，成员按轮次换成：回复审稿意见、修订稿、再投稿清单。</span></div>';
+    h += '<div class="rpsec">谁负责什么</div>';
+    h += t.m.map(function(x){
+      return '<div class="tm-row"><span class="mav">'+esc(x[0])+'</span><div><b>'+esc(x[1])+'</b><small>'+esc(x[2])+'</small><div class="sk">'+esc(x[3])+'</div>'
+        + (x[4].length?'<div class="hn"><em>要你动手：</em>'+x[4].map(esc).join("；")+'</div>':'<div class="hn none">没有要你动手的事，交差时等你审</div>')+'</div></div>';
+    }).join("");
+    h += '<div class="tm-row"><span class="mav rv">审</span><div><b>审稿人</b><small>不挂步骤</small><div class="hn none">只读、不改文件；交差时帮你挑毛病，意见进评审页</div></div></div>';
+    h += '<div class="rpsec">贯穿全程要你定的</div><div class="tm-li">'+esc(t.settings)+'</div>';
+    h += '<div class="rpsec">默认能自己办的事<span class="muted"> · P2 起显示</span></div>';
+    h += t.self.map(function(s){ return '<div class="tm-li">'+esc(s)+'</div>'; }).join("");
+    if(t.ask.length) h += '<div class="tm-li"><em>要你点：</em>'+t.ask.map(esc).join("、")+'</div>';
+    if(t.never) h += '<div class="tm-li"><em>永远要你点：</em>'+t.never.map(esc).join("、")+'</div>';
+    h += '<div class="tm-foot"><button type="button" class="b pri sm" data-act="start">用这个团开项目</button><button type="button" class="b sm" data-act="invite">请进已有项目</button><button type="button" class="b sm ghost" data-act="mine">另存为我的版本</button></div>';
+    return h;
+  }
+  function renderTeams(){
+    document.getElementById("tm-grid").innerHTML = TEAMS.map(teamCard).join("");
+    document.getElementById("tm-panel").innerHTML = teamPanel(teamById(teamSel));
+  }
+  function toast(msg){
+    var t=document.getElementById("toast"); t.textContent=msg; t.hidden=false;
+    clearTimeout(toast._t); toast._t=setTimeout(function(){ t.hidden=true; }, 3200);
+  }
+  function openDlg(id){
+    var t = teamById(teamSel);
+    if(id==="dlg-start"){ document.getElementById("dlg-start-h").textContent="用「"+t.name+"」开项目"; document.getElementById("dlg-folder").textContent=t.name; document.getElementById("dlg-name").textContent=t.name; }
+    if(id==="dlg-invite"){ document.getElementById("dlg-invite-h").textContent="把「"+t.name+"」请进哪个项目"; }
+    document.getElementById(id).hidden=false;
+    var f=document.querySelector("#"+id+" .b.pri"); if(f) f.focus();
+  }
+  function closeDlgs(){ document.querySelectorAll(".dlg-back").forEach(function(d){ d.hidden=true; }); }
+
+  // ===== 顶栏「待处理」浮层：原工作台拍板队列并到这里（按项目分组、行内审批、5 秒撤销、键盘） =====
+  var inboxN = 6, undoTimer = null, undoLeft = 0;
+  function setPop(open){
+    var p=document.getElementById("ipop"), b=document.getElementById("inbox-btn");
+    p.hidden=!open; b.setAttribute("aria-expanded", open?"true":"false");
+    if(open){ var r=popRows(); if(r[0]) r[0].focus(); }
+  }
+  function popRows(){ return Array.prototype.filter.call(document.querySelectorAll("#ipop .ip-row"), function(r){ return !r.hidden && !(r.closest("[hidden]")); }); }
+  function decide(kind){
+    var ask=document.getElementById("ip-ask"), u=document.getElementById("ip-undo"), ut=document.getElementById("ip-undo-t");
+    if(ask.hidden) return;
+    ask.hidden=true; u.hidden=false; undoLeft=5;
+    var verb = kind==="allow" ? "允许一次" : "拒绝";
+    ut.textContent="将在 "+undoLeft+" 秒后"+verb+"，仍可撤销";
+    clearInterval(undoTimer);
+    undoTimer=setInterval(function(){
+      undoLeft--;
+      if(undoLeft>0){ ut.textContent="将在 "+undoLeft+" 秒后"+verb+"，仍可撤销"; return; }
+      clearInterval(undoTimer); undoTimer=null;
+      u.querySelector("[data-act=undo]").hidden=true; ut.textContent="已发送："+verb;
+      inboxN=5; document.getElementById("inbox-n").textContent=inboxN; document.getElementById("ip-total").textContent="共 5 条 · 按项目";
+      document.getElementById("ip-her-n").textContent="0";
+      var cap=document.querySelector('.tree [data-proj="her"] .cap'); if(cap) cap.setAttribute("data-state", kind==="allow"?"working":"idle");
+    }, 1000);
+  }
+  function undo(){
+    clearInterval(undoTimer); undoTimer=null;
+    document.getElementById("ip-undo").hidden=true; var a=document.getElementById("ip-ask"); a.hidden=false; a.focus();
+  }
+  document.addEventListener("keydown", function(e){
+    if(e.key==="Escape"){ closeDlgs(); setPop(false); return; }
+    var ae=document.activeElement;
+    if(ae && ae.classList && ae.classList.contains("tcard") && (e.key==="Enter"||e.key===" ")){ e.preventDefault(); teamSel=ae.getAttribute("data-team"); renderTeams(); var again=document.querySelector('[data-team="'+teamSel+'"]'); if(again) again.focus(); return; }
+    var pop=document.getElementById("ipop"); if(pop.hidden) return;
+    var rows=popRows(), idx=rows.indexOf(document.activeElement);
+    var k=e.key.toLowerCase();
+    if(k==="j"||k==="arrowdown"||k==="k"||k==="arrowup"){
+      e.preventDefault(); if(!rows.length) return;
+      var d=(k==="j"||k==="arrowdown")?1:-1; rows[(idx+d+rows.length)%rows.length].focus(); return;
+    }
+    if(document.activeElement && document.activeElement.id==="ip-ask"){
+      if(k==="a"){ e.preventDefault(); decide("allow"); return; }
+      if(k==="r"){ e.preventDefault(); decide("deny"); return; }
+    }
+  });
+
   function show(target, cardId){
     var view = target, key = null;
     if(target.indexOf("dm-")===0){ view="dm"; key=target.slice(3); if(!OWNERS[key]){ key="notes"; target="dm-notes"; } }
@@ -1048,6 +1350,9 @@ button.ech{cursor:pointer}
     VIEWS.forEach(function(v){ var el=document.querySelector('section[data-view="'+v+'"]'); if(el) el.hidden=(v!==view); });
     document.querySelector('[data-chrome="tabs"]').hidden = !TABVIEWS[view];
     if(view==="dm") renderDM(key);
+    if(view==="teams") renderTeams();
+    setPop(false); closeDlgs();
+    document.querySelectorAll(".rail-top [data-rail]").forEach(function(r){ r.classList.toggle("sel", r.getAttribute("data-rail")===view); });
     document.querySelectorAll(".seg button[data-tab]").forEach(function(b){ b.setAttribute("aria-selected", b.getAttribute("data-tab")===view ? "true":"false"); });
     document.querySelectorAll(".switch button").forEach(function(b){ b.setAttribute("aria-pressed", b.getAttribute("data-go")===target ? "true":"false"); });
     document.querySelectorAll(".tree [data-rail]").forEach(function(r){ var k=r.getAttribute("data-rail"); r.classList.toggle("sel", k===target || (k==="group" && (view==="group"||view==="thread"))); if(k===target && r.closest("#omore-list")){ var l=document.getElementById("omore-list"); l.hidden=false; var m=document.getElementById("omore"); m.setAttribute("aria-expanded","true"); m.textContent="收起"; } });
@@ -1061,6 +1366,29 @@ button.ech{cursor:pointer}
   document.addEventListener("click", function(e){
     var more = e.target.closest("#omore");
     if(more){ var list=document.getElementById("omore-list"); var open=list.hidden; list.hidden=!open; more.setAttribute("aria-expanded", open?"true":"false"); more.textContent = open ? "收起" : "另外 2 位"; return; }
+    if(e.target.closest("#inbox-btn")){ setPop(document.getElementById("ipop").hidden); return; }
+    if(e.target.closest('[data-open="inbox"]')){ setPop(true); return; }
+    var act = e.target.closest("[data-act]");
+    if(act){
+      var a = act.getAttribute("data-act");
+      var card = act.closest("[data-team]"); if(card){ teamSel = card.getAttribute("data-team"); renderTeams(); }
+      if(a==="start") openDlg("dlg-start");
+      else if(a==="invite") openDlg("dlg-invite");
+      else if(a==="close") closeDlgs();
+      else if(a==="open-new"){ closeDlgs(); toast("已开好「"+teamById(teamSel).name+"」项目，进了它的项目群；项目助手第一句问课题（界面稿只演示到这里）"); }
+      else if(a==="invite-ok"){ closeDlgs(); var p=document.querySelector('.pick[aria-pressed="true"]'); toast(p && p.getAttribute("data-pick")==="her" ? "先问你：替换 HER 综述现有的流程吗？（课题主题与资料登记保留）" : "已把团请进「单细胞注释」；负责人可以自己办的事先全关，去成员页签打开"); }
+      else if(a==="mine") toast("已另存为我的版本，出现在「我的团」（就是「我的任务」）");
+      else if(a==="plain") toast("走「新项目」同一条路：选文件夹，不套流程");
+      else if(a==="allow"||a==="deny") decide(a);
+      else if(a==="undo") undo();
+      return;
+    }
+    var pk = e.target.closest(".pick[data-pick]");
+    if(pk){ document.querySelectorAll(".pick[data-pick]").forEach(function(x){ x.setAttribute("aria-pressed", x===pk?"true":"false"); }); return; }
+    var tc = e.target.closest("[data-team]");
+    if(tc){ teamSel = tc.getAttribute("data-team"); renderTeams(); var again=document.querySelector('[data-team="'+teamSel+'"]'); if(again) again.focus(); return; }
+    if(e.target.closest(".dlg-back") && !e.target.closest(".dlg")){ closeDlgs(); return; }
+    if(!e.target.closest("#ipop")) setPop(false);
     var el = e.target.closest("[data-go]"); if(!el) return;
     e.preventDefault(); show(el.getAttribute("data-go"), el.getAttribute("data-card"));
   });
