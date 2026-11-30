@@ -340,7 +340,28 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
 .dimrow .tn{color:var(--l3)}
 .chip.w{background:var(--warn-soft);color:var(--warn)}
 
-@media (prefers-reduced-motion: reduce){.acard.flash{animation:none;outline:2px solid var(--cta)}}
+/* 干活实况、停下、线程右栏 */
+.liveline{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;border:1px solid var(--hair);background:var(--strip);font-size:12.5px;width:100%;flex-wrap:wrap}
+.liveline:hover{border-color:var(--field)}
+.liveline .lnk{margin-left:auto}
+.spin{width:11px;height:11px;border-radius:50%;border:2px solid color-mix(in oklab,var(--cta),transparent 65%);border-top-color:var(--cta);display:inline-block;flex:none;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.bub.live{display:grid;gap:5px;min-width:320px}
+.lv-h{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--l1)}
+.lv-line{font-size:13px;color:var(--l2)}
+.lv-tool{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--l3);width:max-content;padding:1px 6px;border-radius:5px;border:1px solid var(--hair)}
+.lv-now{font-size:12px;color:var(--cta-pill-text);background:var(--cta-pill);border-radius:6px;padding:3px 8px;width:max-content}
+.b.stop{background:var(--bad-soft);border-color:transparent;color:var(--bad)}
+.b.stop::before{content:"";width:8px;height:8px;border-radius:1.5px;background:currentColor;display:inline-block}
+.ab.meta{font-size:11.5px}
+.th-grid{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:14px;align-items:start}
+.th-main{display:grid;gap:12px;min-width:0}
+.info{background:var(--raised);border:1px solid var(--hair);border-radius:10px;padding:10px 12px;display:grid;gap:7px;position:sticky;top:60px}
+.ih{font-size:12px;font-weight:600;color:var(--l3)}
+.ir{display:grid;grid-template-columns:76px minmax(0,1fr);gap:8px;font-size:12.5px}
+.ir span{color:var(--l3)}.ir b{font-weight:500;color:var(--l1)}.ir b.w{color:var(--warn)}
+
+@media (prefers-reduced-motion: reduce){.acard.flash{animation:none;outline:2px solid var(--cta)}.spin{animation:none}}
 @media (prefers-reduced-motion: no-preference){ section[data-view]{animation:fade .16s ease-out} @keyframes fade{from{opacity:.4}to{opacity:1}} }
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-message-circle-plus" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M8 12h8"/><path d="M12 8v8"/></symbol><symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol><symbol id="i-layout-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol><symbol id="i-messages-square" viewBox="0 0 24 24"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol><symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol><symbol id="i-cable" viewBox="0 0 24 24"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z"/><path d="M17 21v-2"/><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10"/><path d="M21 21v-2"/><path d="M3 5V3"/><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z"/><path d="M7 5V3"/></symbol><symbol id="i-wand-sparkles" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/></symbol><symbol id="i-blocks" viewBox="0 0 24 24"><path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"/><rect x="14" y="2" width="8" height="8" rx="1"/></symbol><symbol id="i-chart-column" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol><symbol id="i-clock-3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol><symbol id="i-files" viewBox="0 0 24 24"><path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/></symbol><symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol><symbol id="i-panel-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol><symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol><symbol id="i-git-branch" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></symbol><symbol id="i-message-square" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol><symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol><symbol id="i-at-sign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol><symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-user-plus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></symbol><symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol><symbol id="i-inbox" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol><symbol id="i-circle-check-big" viewBox="0 0 24 24"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></symbol><symbol id="i-circle-dashed" viewBox="0 0 24 24"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></symbol><symbol id="i-loader-circle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol><symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol><symbol id="i-book-open-text" viewBox="0 0 24 24"><path d="M12 5v16"/><path d="M16 13h2"/><path d="M16 9h2"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/><path d="M6 13h2"/><path d="M6 9h2"/></symbol></defs></svg>
@@ -351,7 +372,7 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
   </div>
   <div class="switch" role="group" aria-label="切换界面">
     <button type="button" data-go="group">项目群</button>
-    <button type="button" data-go="dm-search">检索私聊（开工示范）</button>
+    <button type="button" data-go="dm-search">检索私聊（开工与在做）</button>
     <button type="button" data-go="dm-notes">精读私聊</button>
     <button type="button" data-go="thread">线程</button>
     <button type="button" data-go="review">评审页</button>
@@ -425,7 +446,7 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
     <!-- 视图：项目群（步进器式花名册 + 群 / 就地展开的工位与私聊） -->
     <section data-view="group">
       <div class="stp">
-        <button type="button" class="sc" data-go="dm-search" data-step="search"><span class="scir done">检</span><span class="sn">检索</span><span class="ss k">已保存</span></button>
+        <button type="button" class="sc" data-go="dm-search" data-step="search"><span class="scir act">检</span><span class="sn">检索</span><span class="ss">在做 6 分钟</span></button>
         <span class="chn ok" aria-hidden="true"><i></i><i></i><i></i></span>
         <button type="button" class="sc" data-go="dm-notes" data-step="notes"><span class="scir wait">读</span><span class="sn">精读</span><span class="ss w">等你审</span></button>
         <span class="chn" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -480,6 +501,8 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
           <div class="msg me"><div class="bub you">这周能把大纲定下来吗？</div></div>
           <div class="msg"><span class="mav as">助</span><div class="bub"><div class="who">项目助手 <small>Claude Code</small></div>大纲还差三问没定，第 3 问「读者是谁」在大纲的私聊里等你答。4.3 节的补文献已经走到精读，那一轮做完了在等你审；你审过保存后，大纲会接着重看 4.3。照这个进度，周四前能定框架。</div></div>
 
+          <button type="button" class="liveline" data-go="dm-search" data-card="c-live"><span class="spin" aria-hidden="true"></span><span class="mav">检</span><b>检索</b><span>正在做 6 分钟</span><span class="muted">你交代的补查 · 在筛第 2 个库（Embase）</span><span class="lnk">去看</span></button>
+
           <button type="button" class="thread" data-go="thread">
             <div class="th-t"><svg class="ic sm"><use href="#i-git-branch"/></svg>为 4.3 节补文献<span class="pill a">按你的授权自动发出</span><span class="th-cost">$2.31</span></div>
             <div class="chain"><span class="pill k"><svg class="ic xs"><use href="#i-check"/></svg>检索 · 已保存</span><span class="sep">›</span><span class="pill w">精读 · 等你审</span><span class="sep">›</span><span class="pill">大纲 · 排着</span></div>
@@ -522,8 +545,9 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
         <button type="button" class="back" data-go="group"><svg class="ic sm"><use href="#i-arrow-left"/></svg>项目群</button>
         <h2>为 4.3 节补文献</h2>
         <span class="pill a">按你的授权自动发出</span>
-        <span class="sub-r">这件事花了 $2.31（按官方价） · 11-28 起</span>
       </div>
+      <div class="th-grid">
+      <div class="th-main">
       <div class="lanes">
         <div class="lane"><span class="mav">检</span><b>检索</b><span class="muted">Codex · gpt-5.5</span><span class="muted">待办轮 1 件</span><span class="pill k">已保存 · 11-29 09:40</span></div>
         <div class="lane"><span class="mav">读</span><b>精读</b><span class="muted">Claude Code · opus</span><span class="muted">和另外 2 件合成第 2 轮</span><span class="pill w">等你审</span><button type="button" class="b pri sm" data-go="review">去评审</button></div>
@@ -543,6 +567,19 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
       <div class="composer slim">
         <div class="cmp-in muted">问项目助手这件事，或 @ 链上的负责人交代…</div>
         <div class="cmp-bar"><span class="cmp-hint"></span><button type="button" class="b ghost">停掉这件事</button><button type="button" class="b pri" data-go="review">去评审</button></div>
+      </div>
+      </div>
+      <aside class="info" aria-label="基础信息">
+        <div class="ih">基础信息</div>
+        <div class="ir"><span>状态</span><b class="w">等你审精读</b></div>
+        <div class="ir"><span>牵动</span><b>检索 › 精读 › 大纲</b></div>
+        <div class="ir"><span>谁发起</span><b>大纲（按授权自动发出）</b></div>
+        <div class="ir"><span>凭哪条授权</span><b>补检文献 · 补读笔记（自己办）</b></div>
+        <div class="ir"><span>创建</span><b>11-28 14:02</b></div>
+        <div class="ir"><span>最近更新</span><b>11-29 10:52</b></div>
+        <div class="ir"><span>用时</span><b>合计 1 小时 46 分</b></div>
+        <div class="ir"><span>花费</span><b>$2.31（按官方价）</b></div>
+      </aside>
       </div>
     </section>
 
@@ -711,16 +748,16 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
 <script>
 (function(){
   var OWNERS = {
-    search:{av:"检",name:"检索",model:"Codex · gpt-5.5 · 专属",status:["已保存","k"],
+    search:{av:"检",name:"检索",model:"Codex · gpt-5.5 · 专属",status:["在做","a"],
       premise:'文献来源：让 Agent 检索 · <span class="lnk">更改</span>',
-      inbox:[], inboxNote:"没有待办",
-      doing:"没在做 · 上一轮 11-28 补检 5 篇，11-29 已保存",
-      gates:[["入口","ok"],["交前自查","ok"],["你已验收","ok"]],
+      inbox:[], inboxNote:"你交代的补查已被第 3 轮取走",
+      doing:"第 3 轮 · 你交代的补查 · 正在做 6 分钟 · 接着上一轮的对话",
+      gates:[["入口","ok"],["交前自查",""],["你验收",""]],
       cards:[["纳入清单","199 篇 · 综述 21","papers/included.md"],["待确认","3 篇","papers/included.json"],["待获取","缺全文 9 · 已到 3","papers/to-fetch.md"],["检索记录","补料轮 2","papers/screening.md"]],
       long:'长期要求：只收成人；只收 2015 年以后的研究 · <span class="lnk">改</span>',
       opt:'<span class="lnk">同步到 Zotero</span> · <span class="lnk">导出 RIS 给 EndNote</span> · <span class="lnk">文件版本</span>',
       chat:[
-        ["seg","开工前 · 检索来找你 · 11-20"],
+        ["seg","开工前 · 检索来找你（商量，只读）· 11-20"],
         ["ow","先把检索的几件事定下来，一次一件。第 1 件：核心问题我按课题写成「粪菌移植与益生菌对炎症性肠病诱导缓解的疗效比较」。",[{type:"decision",title:"决策 1 / 4 · 核心问题",done:"按建议"}]],
         ["ow","第 2 件：纳入标准的研究对象。我按课题建议只收成人患者。",[{type:"decision",title:"决策 2 / 4 · 研究对象",done:"成人（问过微生物学顾问）"}]],
         ["you",'儿童研究要不要也收？<span class="atchip">@微生物学顾问</span> 你怎么看'],
@@ -728,13 +765,18 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
         ["ow","那就只收成人，儿童研究写进排除理由。第 3、4 件按你在全局设定里填的：规模 150–200 篇、标准档。任务书更新了：",[
           {type:"taskbook",count:4,summary:"核心问题 · 研究对象：成人 · 规模 150–200 篇 · 深度：标准档"},
           {type:"kickoff",detail:"用 Codex · gpt-5.5（检索专属）· 标准档 · 预计纳入 150–200 篇 · 上次同类检索约 $1.2（按官方价）",state:"started",at:"11-20 10:02 你点了开工"}]],
-        ["seg","第 1 轮 · 11-20 · 已保存"],
-        ["ow","交差了。",[{type:"delivery",did:"检索 3 个库、筛选 1,240 篇，纳入 194 篇（综述 21）；能免费下的全文已按开放获取下好。",judge:"3 篇待确认（会议摘要、预印本）。",down:"9 篇缺全文，进了待获取清单。",check:"Mesa 核对：纳入清单 194 篇 · 核验 6 条都通过",state:"saved",at:"11-21 你保存了"}]],
-        ["seg","补料轮（为 4.3 节补文献）· 11-28 · 已保存"],
+        ["seg","第 1 轮 · 新开会话，从任务书读起 · 11-20 · 已保存"],
+        ["ow","交差了。",[{type:"delivery",did:"检索 3 个库、筛选 1,240 篇，纳入 194 篇（综述 21）；能免费下的全文已按开放获取下好。",judge:"3 篇待确认（会议摘要、预印本）。",down:"9 篇缺全文，进了待获取清单。",check:"Mesa 核对：纳入清单 194 篇 · 核验 6 条都通过",meta:"用时 52 分钟 · 调用工具 143 次 · $1.18",state:"saved",at:"11-21 你保存了"}]],
+        ["seg","补料轮（为 4.3 节补文献）· 接着上一轮的对话 · 11-28 · 已保存"],
         ["sys","按你的授权自动开工：大纲提的补文献单"],
-        ["ow","补检追加 5 篇，Chen 2021 是会议摘要，放进了待确认。缺全文的 2 篇加进了待获取清单。",[{type:"list",id:"c-fetch",title:"9 篇全文等你下载 · 已到 3",sub:"逐篇「官网 / 关联」；放进 papers/ 就自动划掉，精读会接着补读",btn:"打开待获取清单"}]]
+        ["ow","收到单子：",[{type:"order",title:"补文献单 · 4.3 节",src:"大纲提的 · 按你的授权自动发出",need:"补检 2019 年以后比较粪菌移植与益生菌的随机对照研究；线索：Smith 2023 的参考文献",out:"新纳入的追加进纳入清单，检索记录补一节「补料轮 2」",accept:"单上的主题查完、筛完，每篇新篇都有纳入或排除理由",bound:"只补检，不改已有的纳入判定"}]],
+        ["ow","补检追加 5 篇，Chen 2021 是会议摘要，放进了待确认。缺全文的 2 篇加进了待获取清单。",[{type:"list",id:"c-fetch",title:"9 篇全文等你下载 · 已到 3",sub:"逐篇「官网 / 关联」；放进 papers/ 就自动划掉，精读会接着补读",btn:"打开待获取清单"}]],
+        ["seg","第 3 轮（你交代的）· 接着上一轮的对话 · 12-01 · 正在做"],
+        ["you",'<span class="atchip">@检索</span> 再查一下 2024 年以后的随机对照研究，Embase 也查'],
+        ["ow","接单：",[{type:"restate",covered:"待办 1 件都提到了",todo:"补查 2024 年以后比较粪菌移植与益生菌的随机对照研究，在 PubMed、Web of Science 之外加查 Embase",bound:"不改已有的纳入判定；不动待确认的 3 篇",deliver:"新纳入的追加进纳入清单，检索记录补一节「补查 12-01」",done:"三个库都查完、筛完，每篇新篇都有纳入或排除理由"}]],
+        ["live",{id:"c-live",elapsed:"6 分 12 秒",steps:[["line","先在 PubMed 用原检索式加上 2024 年以后的限定，命中 37 篇。"],["tool","调用 4 次工具"],["line","Embase 按同一检索式检索，命中 52 篇，正在和已有清单去重。"],["tool","调用 6 次工具"]],now:"正在筛第 2 个库（Embase）· 已筛 18 / 41 篇"}]
       ],
-      cin:'<span class="atchip">@微生物学顾问</span> 会议摘要一般收不收？', hint:"@ 了人之后选怎么请：默认拉进来一起聊", btns:[["拉进来聊","pri"],["请他们各自想",""]]},
+      cin:'<span class="muted">跟检索说……它正在做，发出去会作为留话送进当前对话</span>', hint:"正在做 6 分钟", btns:[["停下","stop"],["发送（留话）","pri"]]},
     notes:{av:"读",name:"精读",model:"Claude Code · opus · 跟随默认",status:["等你审","w"],
       premise:"",
       inbox:[], inboxNote:"3 件已合成第 2 轮做完",
@@ -744,14 +786,15 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
       long:'长期要求：速读表加一列样本量；离群点只标不删 · <span class="lnk">改</span>',
       opt:'<span class="lnk">去笔记夹</span> · <span class="lnk">同步到 Zotero</span> · <span class="lnk">文件版本</span>',
       chat:[
-        ["seg","开工前 · 精读来找你 · 11-21"],
+        ["seg","开工前 · 精读来找你（商量，只读）· 11-21"],
         ["ow","检索保存了：纳入 194 篇，其中综述 21 篇。按模板，第一轮综述写综述卡、研究论文全部速读。只有一件要你定，因为涉及花费：",[{type:"decision",title:"分不分路",text:"194 篇，建议分 4 路同时读（4 段对话各自计费）",done:"分 4 路"}]],
         ["you","速读表再加一列样本量。"],
         ["ow","记进长期要求了：速读表多一列 n，读不到写「—」。可以开工了：",[{type:"kickoff",detail:"干活用 Claude Code · opus（跟随默认）· 分 4 路，每路用 Claude Code · sonnet（精读 · 分路专属）· 上次同类精读约 $5.8",state:"started",at:"11-21 14:20 你点了开工"}]],
-        ["seg","第 1 轮 · 11-21 · 已保存"],
-        ["seg","第 2 轮（待办轮：3 件）· 11-29 · 等你审"],
+        ["seg","第 1 轮 · 新开会话，从任务书读起 · 分 4 路 · 11-21 · 已保存"],
+        ["seg","第 2 轮（待办轮：3 件）· 新开会话（上一轮对话太长）· 11-29 · 等你审"],
         ["sys","按你的授权自动开工：上游变了（检索 +5 篇）· 新全文到了 2 篇 · 你交代的 Smith 2023"],
-        ["ow","这一轮做完了。",[{type:"delivery",id:"c-deliver",did:"补读检索新纳入的 5 篇、新到全文的 2 篇、Smith 2023，共 8 份笔记。",judge:"Wang 2022 是扫描件，只记了摘要。",down:"4.3 节可写正文从 2 篇变成 6 篇。",input:"输入：检索 11-29 保存的那一版",check:"Mesa 核对：新增笔记 8 份，索引与引文库一致；核验 1 条拦下，已交回改好",state:"review"}]],
+        ["ow","接单：",[{type:"restate",covered:"待办 3 件都提到了",todo:"补读检索新纳入的 5 篇、新到全文的 2 篇，精读 Smith 2023",bound:"已有的笔记不重写，只在新到全文的那 2 篇上续写",deliver:"新笔记、更新后的索引与引文库",done:"8 篇都有八段笔记，索引状态与文件一致"}]],
+        ["ow","这一轮做完了。",[{type:"delivery",id:"c-deliver",did:"补读检索新纳入的 5 篇、新到全文的 2 篇、Smith 2023，共 8 份笔记。",judge:"Wang 2022 是扫描件，只记了摘要。",down:"4.3 节可写正文从 2 篇变成 6 篇。",input:"输入：检索 11-29 保存的那一版",check:"Mesa 核对：新增笔记 8 份，索引与引文库一致；核验 1 条拦下，已交回改好",meta:"用时 38 分钟 · 调用工具 61 次 · $1.10",state:"review"}]],
         ["ow","另外有一件要你定：",[{type:"decision",id:"c-wang",title:"Wang 2022 要不要找全文",text:"扫描件，表 2 的数字识别不可靠",opts:["要","只记摘要"]}]]
       ],
       cin:'<span class="muted">跟精读说……正在做的话会作为留话送进去</span>', hint:"商量不进群；交代的活进群开线程", btns:[["请几位一起看",""],["发送","pri"]]},
@@ -764,14 +807,14 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
       long:'长期要求：不收动物实验 · <span class="lnk">改</span>',
       opt:'<span class="lnk">文件版本</span>',
       chat:[
-        ["seg","开工前 · 大纲来找你 · 11-27"],
+        ["seg","开工前 · 大纲来找你（商量，只读）· 11-27"],
         ["you","动物实验要不要放进来？"],
         ["ow","建议不放：纳入的 199 篇里只有 9 篇动物实验，放进来要单开一节。我先按不收写，记进长期要求了。"],
         ["sys","开工前要定的都定了，按你的授权直接开工 · 11-27"],
-        ["seg","第 1 轮 · 定框架六问 · 进行中"],
+        ["seg","第 1 轮 · 新开会话，从任务书读起 · 定框架六问 · 在等你答"],
         ["ow","第 1、2 问定了。第 3 问：",[{type:"decision",id:"c-q3",title:"定框架 3 / 6 · 读者是谁",text:"建议：临床研究者（纳入多为临床试验）",opts:["按建议","方法学研究者"],ask:true}]]
       ],
-      cin:'<span class="muted">跟大纲说……</span>', hint:"拿不准可以 @ 顾问进来", btns:[["请几位一起看",""],["发送","pri"]]},
+      cin:'<span class="atchip">@微生物学顾问</span> 读者定成临床研究者的话，综述角度要不要跟着变？', hint:"@ 了人之后选怎么请：默认拉进来一起聊", btns:[["拉进来聊","pri"],["请他们各自想",""]]},
     draft:{av:"稿",name:"初稿",model:"Claude Code · opus · 跟随默认",status:["没开工",""],
       premise:'稿件载体：Markdown，渲染 PDF 与 Word · <span class="lnk">更改</span>',
       inbox:[], inboxNote:"没有待办",
@@ -811,8 +854,10 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
     if(c.type==="delivery"){
       var pill = c.state==="review" ? '<span class="pill w">等你审</span>' : '<span class="pill k">'+esc(c.at||"已保存")+'</span>';
       var btn = c.state==="review" ? '<div class="abt"><button type="button" class="b pri" data-go="review">去评审</button><span class="b">退回修改…</span></div>' : '';
-      return '<div class="acard'+(c.state==="review"?"":" done")+'"'+id+'><div class="ah">交差'+pill+'</div><div class="ab"><b>做了</b>：'+esc(c.did)+'<br><b>要你判断</b>：'+esc(c.judge)+'<br><b>对下游</b>：'+esc(c.down)+(c.input?'<br><span class="muted">'+esc(c.input)+'</span>':'')+'</div><div class="sys ok">'+esc(c.check)+'</div>'+btn+'</div>';
+      return '<div class="acard'+(c.state==="review"?"":" done")+'"'+id+'><div class="ah">交差'+pill+'</div><div class="ab"><b>做了</b>：'+esc(c.did)+'<br><b>要你判断</b>：'+esc(c.judge)+'<br><b>对下游</b>：'+esc(c.down)+(c.input?'<br><span class="muted">'+esc(c.input)+'</span>':'')+'</div><div class="sys ok">'+esc(c.check)+'</div>'+(c.meta?'<div class="ab muted meta">'+esc(c.meta)+'</div>':'')+btn+'</div>';
     }
+    if(c.type==="restate") return '<div class="acard"'+id+'><div class="ah">接单复述<span class="pill '+(c.miss?'w':'k')+'">Mesa 核对：'+esc(c.covered)+'</span></div><div class="ab"><b>要做</b>：'+esc(c.todo)+'<br><b>不做（边界）</b>：'+esc(c.bound)+'<br><b>交什么</b>：'+esc(c.deliver)+'<br><b>怎样算做完</b>：'+esc(c.done)+'</div></div>';
+    if(c.type==="order") return '<div class="acard done"'+id+'><div class="ah">'+esc(c.title)+'<span class="pill a">'+esc(c.src)+'</span></div><div class="ab"><b>需求</b>：'+esc(c.need)+'<br><b>产出</b>：'+esc(c.out)+'<br><b>验收标准</b>：'+esc(c.accept)+'<br><b>边界</b>：'+esc(c.bound)+' <span class="muted">（Mesa 按授权类别填）</span></div></div>';
     if(c.type==="list") return '<div class="acard"'+id+'><div class="ah">'+esc(c.title)+'<span class="pill w">等你动手</span></div><div class="ab">'+esc(c.sub)+'</div><div class="abt"><span class="b">'+esc(c.btn)+'</span></div></div>';
     return "";
   }
@@ -821,6 +866,11 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
       if(m[0]==="seg") return '<div class="segline">'+esc(m[1])+'</div>';
       if(m[0]==="sys") return '<div class="sys">'+esc(m[1])+'</div>';
       if(m[0]==="you") return '<div class="msg me"><div class="bub you">'+m[1]+'</div></div>';
+      if(m[0]==="live"){
+        var L = m[1];
+        var body = L.steps.map(function(s){ return s[0]==="tool" ? '<div class="lv-tool"><svg class="ic xs"><use href="#i-sliders-horizontal"/></svg>'+esc(s[1])+'<svg class="ic xs"><use href="#i-chevron-right"/></svg></div>' : '<div class="lv-line">'+esc(s[1])+'</div>'; }).join("");
+        return '<div class="msg"><span class="mav">'+esc(o.av)+'</span><div class="bub live" id="'+L.id+'"><div class="lv-h"><span class="spin" aria-hidden="true"></span>正在做 · '+esc(L.elapsed)+'<svg class="ic xs"><use href="#i-chevron-down"/></svg></div>'+body+'<div class="lv-now">'+esc(L.now)+'</div></div></div>';
+      }
       if(m[0]==="pull") return '<div class="msg"><span class="mav cs">顾</span><div class="bub"><div class="who">'+esc(m[1])+'<small>'+esc(m[2])+'</small><span class="pulltag">被拉进来 · 只读</span></div>'+esc(m[3])+'</div></div>';
       var cards = (m[2]||[]).map(cardHTML).join("");
       var fam = o.model.split(" · ")[0];
