@@ -120,6 +120,8 @@ pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层
                              #   （宽屏经 asideSlot portal 挂进 pane-body 右列与左侧主对话+主状态栏平级并排，可拖宽记 localStorage，窄容器自动叠加）；
                              #   单行页签顶栏（+ 新建 / × 关单条 / 清空 / 收起）+ 与左侧同高单行输入盒 + 32px 底栏（只读徽标 + AsideModelPicker 独立模型选择器）；
                              #   联动顶栏开合按钮与微点状态；支持 `/btw <问题>` 直发 / 斜杠 `/btw`（Tab 补全）/「+」菜单呼出、ChatMarkdown 渲染、复制与带入主输入框（tests/chat-aside-ui.test.ts）
+  components/AcpQueuedBubbles.tsx # 原生 ACP 七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）的 Mesa 侧排队气泡（2026-11-30）：
+                             #   挂在 ChatSurface 滚动流最底（当前轮实时回复下方），展示每条待发消息与附件卡、气泡内原地编辑器（IME 护栏、保留出图抬头与附件路径、回合已结束时显示「保存并发送」）、撤回与队首「立即发送 / 发送」
   components/ImageModelMark.tsx # 聊天出图模式里出图模型的标识：vendorForModel 认得出画 VendorIcon，认不出 / 没选画 Lucide Palette（不用图片图标，
                              #   放「+」旁像附件）；胶囊、「+」菜单「画图」、消息上方「出图 · 模型」三处共用；尺寸只收 12/13/14（Tailwind 类名写死）
   components/ImageModelPicker.tsx # 出图模型选择浮层：搜索 → 最近用过 → 推荐（各家最新）→ 按家族折叠；下方放不下翻到上方；
@@ -797,7 +799,9 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              # findFileRefs，真假由 existing_files 核实）与本机音频（mentionedAudioFiles → ChatMarkdown 播放条）、本机视频（mentionedVideoFiles → 视频卡）、本机图片（mentionedImageFiles → 正文下图片卡，读不到不出卡）、
                              # 确认按钮是否给出（tests/chat-reply.test.ts）
   mid-turn-send.ts           # 生成中再发一句：各家 CLI 把这句插进这一轮还是排到轮后、「立即发送」按哪个键（Esc / 回车 / Ctrl+S），
-                             # 排队气泡与占位字的写法；依据 matrix §14「生成中再发一句」逐家实测（tests/mid-turn-send.test.ts）
+                             # 原生 ACP 七家走 `mesa_queue`（Mesa 侧队列），排队气泡与占位字的写法；依据 matrix §14「生成中再发一句」逐家实测（tests/mid-turn-send.test.ts）
+  acp-queue.ts               # 原生 ACP 七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）Mesa 侧发送队列纯状态机（2026-11-30，tests/acp-queue.test.ts）：
+                             # 入队、FIFO 出队判定（completed 自动续发 / cancelled·failed·切模式暂停 / sendingNowId 打断后立即发出 / 编辑队首暂缓）、失败插回队首防丢消息、原地编辑 payload 拆分与还原（保留出图抬头与附件路径）
   chat-cite.ts               # 聊天回复里的 [@key] 引用段（与 citation.rs extract_cite_keys 同口径）、胶囊字样 citeLabel、cite_lookup 30 秒缓存
   chat-inline-refs.ts        # 回复上屏后的就地加工：文件路径 → .md-file-link（existing_files 核实、15 秒缓存）、引用键 → .md-cite-item
                              # （先键名占位再换作者年份）、商量对话里的「开始」→ .md-step-start（linkStepStart，只在商量对话调）；只动 DOM，sanitize 之后做（tests/chat-inline-refs.test.ts）
@@ -1526,7 +1530,7 @@ src-tauri/src/
                              # 关 hooks；Qwen `-p --resume`），解析分类表；不调用模型、不改会话文件。只有这两家能无头跑，其余家前端只显示总量
   stdio_bridge.rs            # 原生模式的 stdio 桥（2026-11-26，docs/design-chat-native-mode.md）：mesa_helper stdio-bridge -- <CLI>，连回 Mesa 的 127.0.0.1 一次性口（令牌经 MESA_BRIDGE_TOKEN），接 CLI 标准输入输出，标准错误打到终端页；不监听、不读密钥
   chat_channel/claude_native.rs # 原生模式的 Claude Code（2026-11-26，只对 API 密钥 / 中转网关连接）：prepare（桥里起 claude -p 双向 stream-json）、run（读 system / stream_event / assistant / user / control_request / result）、map_message / result_events / permission_reply / session_only（纯函数，单测）、send / cancel（interrupt）/ reply（带提问表单答案）
-  chat_channel/acp.rs        # 原生模式的 ACP 客户端（2026-11-26，首家 Kimi）：prepare（PTY 改起桥）、run（等桥连回、initialize 先发 v2 协商并回落 v1（negotiate，2026-11-28）/ session/new|load|resume / set_mode / 模型核对）、map_update / approval_event / pick_option / normalize_permission / idle_end_events（纯函数，单测；v1 / v2 消息形状按 AcpState.protocol 分支）、send / cancel / reply
+  chat_channel/acp.rs        # 原生模式的 ACP 客户端（2026-11-26，首家 Kimi）：prepare（PTY 改起桥）、run（等桥连回、initialize 先发 v2 协商并回落 v1（negotiate，2026-11-28）/ session/new|load|resume / set_mode / 模型核对）、map_update / approval_event / pick_option / normalize_permission / idle_end_events / turn_busy（纯函数，单测；v1 / v2 消息形状与回合占用按 AcpState.protocol 分支）、send / cancel / reply
   chat_channel.rs            # 聊天层结构化旁路（2026-10-20，docs/design-chat-structured-channels.md）：pty_spawn 起进程前
                              #   prepare 按家改参数（Claude / CodeBuddy --settings hooks、Qwen Dual Output、OpenCode 1.x --port + 口令、
                              #   OpenCode 2.x 自起私有 serve（start_opencode2_server，stdin 租约）+ TUI --server、

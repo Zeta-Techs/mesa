@@ -110,6 +110,7 @@ import {
   channelInfersApproval,
   channelSourceNote,
   channelOutcome,
+  channelTurnOpen,
   interruptRoute,
   isQuestionApproval,
   approvalChoices,
@@ -124,6 +125,8 @@ import {
   type ChannelReplyDecision,
   type ChatChannelSnapshot,
 } from "../chat-channel";
+import type { AcpQueueState } from "../acp-queue";
+import AcpQueuedBubbles, { type AcpQueueActions } from "./AcpQueuedBubbles";
 import { nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
 import { approvalRisk } from "../approval-risk";
 
@@ -315,6 +318,8 @@ export default function ChatSurface({
   onNativeToggle,
   onChannelReply,
   onSendNow,
+  acpQueue = null,
+  acpQueueActions,
   waitScreen = null,
   onWaitKey,
   onOpenLink,
@@ -495,6 +500,9 @@ export default function ChatSurface({
   ) => void | Promise<boolean>;
   /** 往终端写一串键（「立即发送」：这家 CLI 让排着的那句马上处理的键，mid-turn-send.ts） */
   onSendNow?: (keys: string) => void;
+  /** 原生 ACP 模式 Mesa 侧待发队列（显示在对话流最底，支持原地编辑、撤回与立即发送） */
+  acpQueue?: AcpQueueState | null;
+  acpQueueActions?: AcpQueueActions;
   /** 终端里「在等你」的那一块（terminal-wait.ts waitScreenOf）；noInputBox = 这家有画面布局表且屏上没有它的输入框 */
   waitScreen?: (WaitScreen & { noInputBox: boolean }) | null;
   /** 通用卡上的按键：照这家的口径写进终端（标签动作 pressWaitKey） */
@@ -712,6 +720,18 @@ export default function ChatSurface({
   useLayoutEffect(() => {
     if (!loadingOlder) loadingOlderRef.current = false;
   }, [loadingOlder]);
+  // 原生 ACP 队列新增排队气泡时贴底，让刚排进去的那句立刻可见
+  const acpQueueCount = acpQueue?.items.length ?? 0;
+  const prevAcpQueueCountRef = useRef(acpQueueCount);
+  useLayoutEffect(() => {
+    const prev = prevAcpQueueCountRef.current;
+    prevAcpQueueCountRef.current = acpQueueCount;
+    if (acpQueueCount > prev && followRef.current) {
+      scrollBottom();
+      requestAnimationFrame(scrollBottom);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [acpQueueCount]);
 
   // 拖放监听只挂一次：开聊前能不能换目录随渲染变，经 ref 读最新的
   const dropPickDirRef = useRef<((pick: DirPick) => void) | null>(null);
@@ -788,6 +808,7 @@ export default function ChatSurface({
   const emptyStart =
     state === "idle" &&
     messages.length === 0 &&
+    acpQueueCount === 0 &&
     !stuckWaiting &&
     launchPick?.preview !== "loading" &&
     !recordPending;
@@ -2451,6 +2472,14 @@ export default function ChatSurface({
                 </button>
               )}
             </div>
+          )}
+          {acpQueue && acpQueue.items.length > 0 && acpQueueActions && (
+            <AcpQueuedBubbles
+              queue={acpQueue}
+              turnOpen={Boolean(channel?.kind === "acp" && channelTurnOpen(channel))}
+              cwd={cwd}
+              actions={acpQueueActions}
+            />
           )}
         </div>
         </div>

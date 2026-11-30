@@ -110,6 +110,16 @@ impl AcpState {
         let id = self.next_id;
         (id, json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
     }
+
+    /// 这一轮是否仍在占用 ACP 通道：v2 以 `running`（收到 idle 的 state_update 为止）为准，
+    /// 避免 idle 先于 session/prompt 回包到达时误拦队列自动续发；v1 以 `prompt` 回包为准
+    fn turn_busy(&self) -> bool {
+        if self.protocol >= 2 {
+            self.running
+        } else {
+            self.prompt.is_some()
+        }
+    }
 }
 
 /// 这家这个版本能走 ACP 原生模式
@@ -1238,6 +1248,7 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                         if running {
                             if let Ok(mut st) = ch.acp.lock() {
                                 st.running = false;
+                                st.prompt = None;
                             }
                             if let Some(ev) = refresh_transcript(ch) {
                                 events.push(ev);
@@ -1475,7 +1486,7 @@ pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
     let msg = {
         let mut st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
         let sid = st.session.clone().ok_or("还没开好这段对话，稍等一下再发")?;
-        if st.prompt.is_some() || st.running {
+        if st.turn_busy() {
             return Err("这一轮还没结束，等它结束或先停止再发".into());
         }
         let (id, msg) = st.request("session/prompt", json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": text }] }));
@@ -1997,5 +2008,21 @@ mod tests {
         let r = classify_rpc_open_error(&compat, "method not found", "原生协议没连上", "已自动改用兼容模式继续");
         assert_eq!(r.kind, "compat");
         assert!(r.reason.contains("兼容模式"));
+    }
+
+    #[test]
+    fn turn_busy_follows_v2_running_and_v1_prompt() {
+        let mut v1 = AcpState { protocol: 1, ..Default::default() };
+        assert!(!v1.turn_busy());
+        v1.prompt = Some(1);
+        assert!(v1.turn_busy());
+        v1.prompt = None;
+        assert!(!v1.turn_busy());
+
+        let mut v2 = AcpState { protocol: 2, prompt: Some(2), running: true, ..Default::default() };
+        assert!(v2.turn_busy());
+        // v2：state_update(idle) 先于 session/prompt 回包到达时，running 已置 false，不得误拦紧接的排队续发
+        v2.running = false;
+        assert!(!v2.turn_busy());
     }
 }

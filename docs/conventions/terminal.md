@@ -368,6 +368,12 @@
   原先两者都等写进 PTY（等 CLI 能收键 + 多行粘贴后 0.65 秒）才动，字在框里停一下（用户：不够丝滑）。
   **2026-10-22 起气泡写法与「立即发送」按各家实测走 `mid-turn-send.ts`**（下一步就交 / 这一轮说完再交；Esc / 回车 / Ctrl+S 各家不同，
   依据 matrix §14「生成中再发一句」）——CLI 升级改了行为改那张表，别在组件里各写一份；按键经 `writePty` 原样写，不加回车。
+  **2026-11-30 原生 ACP 七家 Mesa 侧发送队列（`acp-queue.ts` + `AcpQueuedBubbles.tsx`）**：ACP 一轮只挂一个进行中 `session/prompt`，
+  七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）原生模式改为 `delivery: "mesa_queue"`，回合进行中发的话暂存在
+  `TerminalView` 队列并在 `ChatSurface` 滚动流最底（当前轮实时回复之后，不混进 `messages` / `pendingUsersRef`，也不清 `liveReply`）显示气泡；
+  当前轮 `completed` 后先拉取本轮会话文件再按 FIFO 自动发出下一条，普通停止（`cancelled`）或失败（`failed`）或切模式 / 断连时置 `paused` 保留气泡不擅自续发；
+  发出前支持气泡内原地编辑（保留顺序、不覆盖主框草稿、保留出图抬头与附件原行，编辑队首途中本轮结束则暂缓、主钮改「保存并发送」）、撤回，
+  以及队首「立即发送」（先经 `chat_channel_interrupt` 发 `session/cancel`，收到收尾后立刻发出）。`acp.rs` v2 另以 `turn_busy()` 按 `running` 判占用并在 `idle` 时清 `prompt`。
   ②**乐观消息放回位置**（`placePendingUsers`，chat-handoff.ts）：排队中的接末尾；其余插在「发送那一刻还没有的第一条回复」前
   （`pendingAssistantKeysRef`）。原口径插在整页第一条回复前，长对话里刚发的那句会跳到页顶。
   **认「已落盘」不逐字比（2026-10-21）**：`userTextRecorded` 包含即算，再去空白与 BMP 外字符宽松比（Windows 上 Codex 吞 emoji，

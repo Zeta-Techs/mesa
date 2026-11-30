@@ -128,6 +128,22 @@ import { composeRelayPrompt, splitRelayPrompt, type RelayOptionDto, type RelayTa
 import { loadProjectContextPack } from "../project-context-load";
 import { normalizeWorkMode } from "../work-mode";
 import { exitCodeClause, exitCodeSummary, exitToneClass } from "../exit-code";
+import {
+  cancelEditAcpPrompt,
+  clearSendingNowAcpPrompt,
+  commitEditAcpPrompt,
+  decideAcpQueueOnTurnEnd,
+  emptyAcpQueue,
+  enqueueAcpPrompt,
+  pauseAcpQueue,
+  popAcpPromptNow,
+  requestSendNowAcpPrompt,
+  restoreFailedAcpDispatch,
+  startEditAcpPrompt,
+  withdrawAcpPrompt,
+  type AcpQueueItem,
+  type AcpQueueState,
+} from "../acp-queue";
 import ChatSurface from "../components/ChatSurface";
 import { nativeModeAllowed, nativeRuntime } from "../chat-fidelity";
 import { shouldDeferTerminal, stripAnsiLog } from "../tab-surface";
@@ -317,6 +333,7 @@ export const StableChatSurface = memoWithLatestFunctions(ChatSurface, {
   onPickLaunch: 2,
   runtime: 2,
   mesaCommands: 3,
+  acpQueueActions: 2,
 });
 export const StableTerminalStatusBar = memoWithLatestFunctions(TerminalStatusBar, { colors: 2 });
 
@@ -539,6 +556,12 @@ export interface FocusTabActions {
   /** Gemini 卡：只把认证方式设成 API Key（先备份）再启动 */
   fixGeminiAuth: () => void;
   dismissLaunchBlock: () => void;
+  /** 原生 ACP 侧发送队列操作（撤回 / 编辑 / 立即发送） */
+  withdrawAcpQueued: (id: string) => void;
+  startEditAcpQueued: (id: string) => void;
+  cancelEditAcpQueued: () => void;
+  commitEditAcpQueued: (id: string, text: string) => void;
+  sendNowAcpQueued: (id: string) => void;
 }
 
 async function resolveLaunchCwdForCustom(
@@ -711,6 +734,8 @@ export interface SessionLinkState {
   mcps: McpServerDto[];
   /** 结构化旁路快照（chat_channel.rs：hooks / Qwen Dual Output / OpenCode 服务 / Codex app-server）；没接上为 null */
   channel: ChatChannelSnapshot | null;
+  /** 原生 ACP 模式 Mesa 侧待发队列（回合结束后按序自动发出；发出前支持编辑、撤回与立即发送） */
+  acpQueue: AcpQueueState;
 }
 
 export interface QuotaLimitHint {
@@ -1736,6 +1761,24 @@ export const TerminalView = memo(function TerminalView({
   const channelRef = useRef<ChatChannelSnapshot | null>(null);
   const channelSeqSeenRef = useRef(0);
   const channelEndHandledRef = useRef<number | null>(null);
+  // 原生 ACP 模式的 Mesa 侧发送队列（回合进行中暂存，回合结束后自动按序发出；发出前可原地编辑、撤回与立即发送）
+  const [acpQueue, setAcpQueueState] = useState<AcpQueueState>(emptyAcpQueue);
+  const acpQueueRef = useRef<AcpQueueState>(acpQueue);
+  /** 已调 chat_channel_send 发往 ACP、还没收到对应 TurnStart/TurnEnd 快照的极短窗口（<150ms） */
+  const acpSendingRef = useRef(false);
+  /** 「立即发送」发出 session/cancel 后的超时兜底句柄 */
+  const acpSendNowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function clearAcpSendNowTimer() {
+    if (acpSendNowTimerRef.current) {
+      clearTimeout(acpSendNowTimerRef.current);
+      acpSendNowTimerRef.current = null;
+    }
+  }
+  function setAcpQueue(next: AcpQueueState) {
+    if (!next.sendingNowId) clearAcpSendNowTimer();
+    acpQueueRef.current = next;
+    setAcpQueueState(next);
+  }
   const lastSendAtRef = useRef(0);
   const olderRef = useRef<ChatMessageDto[]>([]);
   const latestWindowRef = useRef<ChatMessageDto[]>([]);
@@ -3884,6 +3927,7 @@ export const TerminalView = memo(function TerminalView({
       skills: agentSkills,
       mcps: agentMcps,
       channel,
+      acpQueue,
     });
   }, [
     sessionFile,
@@ -3923,6 +3967,7 @@ export const TerminalView = memo(function TerminalView({
     agentSkills,
     agentMcps,
     channel,
+    acpQueue,
     onSessionUpdate,
   ]);
 
@@ -3997,6 +4042,7 @@ export const TerminalView = memo(function TerminalView({
       stopLinkTimer();
       stopSessionWatcher();
       stopPendingReplyPolling();
+      clearAcpSendNowTimer();
       if (settleRetryTimerRef.current != null) {
         clearTimeout(settleRetryTimerRef.current);
         settleRetryTimerRef.current = null;
@@ -5290,6 +5336,10 @@ export const TerminalView = memo(function TerminalView({
     onProgressRef.current?.(tabId, null);
     ptyWorkingArmedRef.current = false;
     hadPtyWorkingOutputRef.current = false;
+    acpSendingRef.current = false;
+    if (acpQueueRef.current.items.length > 0) {
+      setAcpQueue(pauseAcpQueue(acpQueueRef.current));
+    }
     setAttention(null); // agent 退出：清除注意力标记
     clearTrustPrompt();
     menuPromptRef.current = null;
@@ -5936,6 +5986,12 @@ export const TerminalView = memo(function TerminalView({
     pendingUsersRef.current = [];
     pendingAssistantKeysRef.current = new Set();
     setPendingReply(false);
+    acpSendingRef.current = false;
+    if (source === "clear") {
+      setAcpQueue(emptyAcpQueue());
+    } else if (acpQueueRef.current.items.length > 0) {
+      setAcpQueue(pauseAcpQueue(acpQueueRef.current));
+    }
     clearLiveReply();
     const note: ChatMessageDto = {
       role: "user",
@@ -6015,11 +6071,18 @@ export const TerminalView = memo(function TerminalView({
       }
     }
     if (snap.connection === "disconnected") {
+      acpSendingRef.current = false;
+      if (acpQueueRef.current.items.length > 0) {
+        setAcpQueue(pauseAcpQueue(acpQueueRef.current));
+      }
       setAttention(null);
       clearLiveReply();
       scanMenuSoon();
       void fetchConversation(true);
       return;
+    }
+    if (snap.kind === "acp" && snap.turn?.seq !== prev?.turn?.seq) {
+      acpSendingRef.current = false;
     }
     const ctx = linkCtxRef.current;
     if (ctx && snap.agent === ctx.agentId) {
@@ -6075,13 +6138,39 @@ export const TerminalView = memo(function TerminalView({
           if (/^\/\S/.test(pu.blocks[0]?.text ?? "")) settleSlashLocally(pu, output.length ? output : ["已执行"]);
         }
       }
-      void fetchConversation(true);
+      const fetchDone = fetchConversation(true);
+      // 原生 ACP 队列续发：等本轮会话文件先拉取一次，再按本轮结束状态决定自动续发还是暂停
+      if (snap.kind === "acp" && acpQueueRef.current.items.length > 0) {
+        const endStatus = turn.status === "cancelled" || turn.status === "failed" ? turn.status : "completed";
+        const endedCtx = linkCtxRef.current;
+        void fetchDone.finally(() => {
+          if (
+            !mountedRef.current ||
+            linkCtxRef.current !== endedCtx ||
+            channelRef.current?.kind !== "acp" ||
+            channelRef.current.connection !== "connected" ||
+            channelTurnOpen(channelRef.current) ||
+            acpSendingRef.current
+          ) {
+            return;
+          }
+          const { nextState, dispatch } = decideAcpQueueOnTurnEnd(acpQueueRef.current, endStatus, {
+            suppressAutoDrain: nativeSwitchPendingRef.current,
+          });
+          setAcpQueue(nextState);
+          if (dispatch) void dispatchAcpQueuedItem(dispatch);
+        });
+      }
       if (pendingReplyRef.current) {
         const endedCtx = linkCtxRef.current;
+        const endedSeq = turn.seq;
         window.setTimeout(() => {
           if (linkCtxRef.current !== endedCtx) return;
+          // 期间已开启新一轮（例如 ACP 队列自动续发下一条）：旧轮的 2.5 秒收尾计时作废，不得误关新一轮等待
+          if (channelRef.current?.turn?.seq !== endedSeq) return;
           void fetchConversation(true).then(() => {
             if (linkCtxRef.current !== endedCtx || !pendingReplyRef.current) return;
+            if (channelRef.current?.turn?.seq !== endedSeq) return;
             flushSlashAtTurnEnd();
             pendingUsersRef.current = pendingAfterTurn(pendingUsersRef.current, turn.startedAt);
             if (pendingUsersRef.current.length > 0) return;
@@ -6304,6 +6393,7 @@ export const TerminalView = memo(function TerminalView({
     }
     ptyWorkingArmedRef.current = false;
     hadPtyWorkingOutputRef.current = false;
+    acpSendingRef.current = false;
     setAttention(null);
     setConfirmDetail(null);
     clearTrustPrompt();
@@ -7190,12 +7280,17 @@ export const TerminalView = memo(function TerminalView({
   /** 原生模式：经 CLI 官方接口发起这一轮（chat_channel_send），不往终端里打字 */
   function sendViaChannel(text: string): Promise<ChatSendResult> {
     lastSentRef.current = text;
+    const isAcp = channelRef.current?.kind === "acp";
+    if (isAcp) acpSendingRef.current = true;
     return invoke("chat_channel_send", { tabId, text }).then(
       () => {
         if (linkCtxRef.current) linkCtxRef.current.hadTurn = true;
         return { error: null };
       },
-      (e) => ({ error: `没发出去：${String(e)}` }),
+      (e) => {
+        if (isAcp) acpSendingRef.current = false;
+        return { error: `没发出去：${String(e)}` };
+      },
     );
   }
 
@@ -7330,8 +7425,12 @@ export const TerminalView = memo(function TerminalView({
       usage: null,
       ...(queued ? { queued: true } : {}),
     };
+    const knownMessages =
+      latestWindowRef.current.length > 0
+        ? [...olderRef.current, ...latestWindowRef.current]
+        : conv;
     pendingAssistantKeysRef.current = new Set(
-      conv
+      knownMessages
         .filter((item) => item.role !== "user")
         .map((item) => messageKey(item)),
     );
@@ -7353,6 +7452,132 @@ export const TerminalView = memo(function TerminalView({
     pendingUsersRef.current = pendingUsersRef.current.filter((m) => m !== message);
     setConv((current) => current.filter((m) => m !== message));
     setPendingReply(wasPending);
+  }
+
+  /** 把已出队的原生 ACP 消息真正发出去；失败时插回队首并暂停，绝不丢用户写的话 */
+  async function dispatchAcpQueuedItem(item: AcpQueueItem) {
+    const currentPtyId = ptyIdRef.current;
+    if (
+      ptyKindRef.current !== "agent" ||
+      !currentPtyId ||
+      channelRef.current?.kind !== "acp" ||
+      channelRef.current.connection !== "connected"
+    ) {
+      // 进程已退出或未连上时，交由 sendMessage 走常规恢复会话路径
+      const res = await sendMessage(item.text);
+      if (res.error) {
+        setAcpQueue(restoreFailedAcpDispatch(acpQueueRef.current, item));
+        toast(res.error, "error");
+      }
+      return;
+    }
+    armPtyWorking();
+    const shown = showOptimisticUserMessage(item.text, false);
+    const result = await sendViaChannel(item.text);
+    if (result.error) {
+      disarmPtyWorking();
+      retractOptimisticUserMessage(shown, false);
+      setAcpQueue(restoreFailedAcpDispatch(acpQueueRef.current, item));
+      toast(result.error, "error");
+    }
+  }
+
+  function withdrawAcpQueued(id: string) {
+    setAcpQueue(withdrawAcpPrompt(acpQueueRef.current, id));
+  }
+
+  function startEditAcpQueued(id: string) {
+    setAcpQueue(startEditAcpPrompt(acpQueueRef.current, id));
+  }
+
+  function cancelEditAcpQueued() {
+    const turnOpen = Boolean(
+      channelRef.current?.kind === "acp" &&
+        channelRef.current.connection === "connected" &&
+        (channelTurnOpen(channelRef.current) || acpSendingRef.current),
+    );
+    setAcpQueue(cancelEditAcpPrompt(acpQueueRef.current, turnOpen));
+  }
+
+  function commitEditAcpQueued(id: string, text: string) {
+    const next = commitEditAcpPrompt(acpQueueRef.current, id, text);
+    setAcpQueue(next);
+    // 若编辑期间当前轮已经自然结束且未暂停，点「保存并发送」立刻把队首发出
+    const snap = channelRef.current;
+    const turnOpen = Boolean(
+      snap?.kind === "acp" &&
+        snap.connection === "connected" &&
+        (channelTurnOpen(snap) || acpSendingRef.current),
+    );
+    if (
+      !turnOpen &&
+      !next.paused &&
+      !nativeSwitchPendingRef.current &&
+      next.items[0]?.id === id
+    ) {
+      const { nextState, item } = popAcpPromptNow(next, id);
+      setAcpQueue(nextState);
+      if (item) void dispatchAcpQueuedItem(item);
+    }
+  }
+
+  async function sendNowAcpQueued(id: string) {
+    const snap = channelRef.current;
+    const cur = acpQueueRef.current;
+    if (!cur.items.some((x) => x.id === id) || cur.sendingNowId) return;
+    const turnOpen = Boolean(
+      snap?.kind === "acp" && snap.connection === "connected" && channelTurnOpen(snap),
+    );
+    if (!turnOpen && !acpSendingRef.current) {
+      const { nextState, item } = popAcpPromptNow(cur, id);
+      setAcpQueue(nextState);
+      if (item) await dispatchAcpQueuedItem(item);
+      return;
+    }
+    if (
+      !snap ||
+      snap.kind !== "acp" ||
+      snap.connection !== "connected" ||
+      !snap.sessionId ||
+      !snap.turn
+    ) {
+      toast("这一轮刚开始，稍等一下再点立即发送", "info");
+      return;
+    }
+    setAcpQueue(requestSendNowAcpPrompt(cur, id));
+    clearAcpSendNowTimer();
+    acpSendNowTimerRef.current = setTimeout(() => {
+      acpSendNowTimerRef.current = null;
+      if (acpQueueRef.current.sendingNowId === id) {
+        setAcpQueue(clearSendingNowAcpPrompt(acpQueueRef.current));
+        toast("停止当前回合超时，可点停止或稍后重试", "warning");
+      }
+    }, 10_000);
+    try {
+      await invoke("chat_channel_interrupt", {
+        tabId,
+        sessionId: snap.sessionId,
+        turnSeq: snap.turn.seq,
+      });
+    } catch (e) {
+      // cancel 到达前当前轮恰好自然结束：直接立即发出
+      const latest = channelRef.current;
+      if (
+        latest?.kind === "acp" &&
+        latest.connection === "connected" &&
+        !channelTurnOpen(latest) &&
+        acpQueueRef.current.sendingNowId === id
+      ) {
+        const { nextState, item } = popAcpPromptNow(acpQueueRef.current, id);
+        setAcpQueue(nextState);
+        if (item) await dispatchAcpQueuedItem(item);
+        return;
+      }
+      if (acpQueueRef.current.sendingNowId === id) {
+        setAcpQueue(clearSendingNowAcpPrompt(acpQueueRef.current));
+      }
+      toast(`没能停止当前回合：${String(e)}`, "error");
+    }
   }
 
   /** 这个目录是已添加的项目：取它开聊附带的项目说明（自动 / 自定义 / 不附带，见项目设置）；不是项目或读不到给空串 */
@@ -7382,6 +7607,17 @@ export const TerminalView = memo(function TerminalView({
     // 聊天层与终端层共享这个 PTY；刚启动或刚从 shell 回落时，React 状态可能尚未完成一帧更新。
     const currentPtyId = ptyIdRef.current;
     if (ptyKindRef.current === "agent" && currentPtyId) {
+      // 原生 ACP 模式：本轮仍在运行（或刚发出还没收到首个快照）时暂存在 Mesa 队列里，
+      // 不破坏当前流式输出，回合结束后按序自动发出；发出前支持编辑、撤回与立即发送
+      const snap = channelRef.current;
+      if (
+        snap?.kind === "acp" &&
+        snap.connection === "connected" &&
+        (channelTurnOpen(snap) || acpSendingRef.current)
+      ) {
+        setAcpQueue(enqueueAcpPrompt(acpQueueRef.current, message));
+        return { error: null };
+      }
       const wasPending = pendingReplyRef.current;
       const queued = wasPending || attention === "working";
       armPtyWorking();
@@ -7760,6 +7996,11 @@ export const TerminalView = memo(function TerminalView({
     dismissLaunchFailure: () => {},
     fixGeminiAuth: () => {},
     dismissLaunchBlock: () => {},
+    withdrawAcpQueued: () => {},
+    startEditAcpQueued: () => {},
+    cancelEditAcpQueued: () => {},
+    commitEditAcpQueued: () => {},
+    sendNowAcpQueued: () => {},
   });
   actionsRef.current = {
     stop: () => void stop(),
@@ -7840,6 +8081,11 @@ export const TerminalView = memo(function TerminalView({
     dismissLaunchFailure: () => setLaunchFailure(null),
     fixGeminiAuth: () => void fixGeminiAuth(),
     dismissLaunchBlock: () => setLaunchBlock(null),
+    withdrawAcpQueued,
+    startEditAcpQueued,
+    cancelEditAcpQueued,
+    commitEditAcpQueued,
+    sendNowAcpQueued: (id) => void sendNowAcpQueued(id),
   };
   useEffect(() => {
     onActions?.(tabId, {
@@ -7888,6 +8134,11 @@ export const TerminalView = memo(function TerminalView({
       dismissLaunchFailure: () => actionsRef.current.dismissLaunchFailure(),
       fixGeminiAuth: () => actionsRef.current.fixGeminiAuth(),
       dismissLaunchBlock: () => actionsRef.current.dismissLaunchBlock(),
+      withdrawAcpQueued: (id) => actionsRef.current.withdrawAcpQueued(id),
+      startEditAcpQueued: (id) => actionsRef.current.startEditAcpQueued(id),
+      cancelEditAcpQueued: () => actionsRef.current.cancelEditAcpQueued(),
+      commitEditAcpQueued: (id, text) => actionsRef.current.commitEditAcpQueued(id, text),
+      sendNowAcpQueued: (id) => actionsRef.current.sendNowAcpQueued(id),
     });
   }, [onActions, tabId]);
 

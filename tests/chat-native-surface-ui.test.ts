@@ -599,7 +599,7 @@ test("Claude 原生模式：ExitPlanMode 方案卡支持「帮我批准热切」
   }
 });
 
-test("原生模式权限热切与回合中发话：Claude 原地切 ask/auto、full 走重开；Kimi 三档原地热切且回合中禁插话", async () => {
+test("原生模式权限热切与回合中发话：Claude 原地切 ask/auto、full 走重开；Kimi 三档原地热切且回合中走 Mesa 排队", async () => {
   const env = mountDom();
   const { createElement, act, ChatSurface } = env;
   try {
@@ -650,7 +650,7 @@ test("原生模式权限热切与回合中发话：Claude 原地切 ask/auto、f
     assert.equal(env.confirmHost.calls.length, 1, "Claude 切「完全访问」应先弹风险确认");
     assert.equal(restarts, 1, "Claude 原生切「完全访问」应走重开接回");
 
-    // —— Kimi ACP：三档原地热切（含完全访问）+ 生成中禁插话（不给无效 Esc 按钮） ——
+    // —— Kimi ACP：三档原地热切（含完全访问）+ 生成中可排队发话（走 Mesa 队列，不给终端 Ctrl+S 按钮） ——
     const sentKimi: string[] = [];
     await act(async () => {
       env.root.render(
@@ -684,22 +684,21 @@ test("原生模式权限热切与回合中发话：Claude 原地切 ask/auto、f
         ),
       );
     });
-    // Kimi 生成中：占位字与按钮区明确标明「等这轮结束」，回车不得走 onSend，且不出现「立即发送」按键按钮
+    // Kimi ACP 生成中：占位字与发送区标明「排队」，回车直接送进 Mesa 队列（交 onSend），不出终端模式「插进这一轮」按钮
     const ta = env.rootEl.querySelector("textarea") as HTMLTextAreaElement;
     assert.ok(
-      ta.placeholder.includes("这一轮还在回复，等它结束或先点停止再发"),
-      `Kimi ACP 生成中占位字应提示等本轮结束，实际：${ta.placeholder}`,
+      ta.placeholder.includes("这一轮结束后发送（发出前可编辑或撤回）"),
+      `Kimi ACP 生成中占位字应提示排队且可编辑撤回，实际：${ta.placeholder}`,
     );
     await act(async () => {
       setTextareaValue(env.w, ta, "顺手再查一下");
     });
-    assert.ok(env.rootEl.textContent?.includes("等这轮结束"), "Kimi ACP 生成中发送区应显示「等这轮结束」");
-    assert.equal(findButton(env.rootEl, "立即发送"), null, "Kimi ACP 不应出现无效的 Esc/Ctrl+S 立即发送按钮");
+    assert.ok(env.rootEl.textContent?.includes("排队"), "Kimi ACP 生成中发送区应显示「排队」");
     assert.equal(findButton(env.rootEl, "插进这一轮"), null, "Kimi ACP 不应出现终端模式的 Ctrl+S 插进这一轮按钮");
     await act(async () => {
       pressEnter(env.w, ta);
     });
-    assert.equal(sentKimi.length, 0, "Kimi ACP 生成中回车不得发往已阻塞的 ACP 通道");
+    assert.deepEqual(sentKimi, ["顺手再查一下"], "Kimi ACP 生成中回车应送入 Mesa 排队发送链路");
 
     // Kimi 原生三档原地热切：连「完全访问」也直接热切、不触发重启
     const kimiPermBtn = findButton(env.rootEl, "请求批准");
@@ -1047,7 +1046,7 @@ test("全八家原生通道综合验收：长思考不截断、中文路径审�
       await act(async () => pressEnter(env.w, ta));
       assert.deepEqual(sent, [`补充一句_${dual}`], `${dual} 原生回合中应支持经通道发送插话`);
     }
-    for (const acpAgent of ["gemini", "codebuddy", "grok"] as const) {
+    for (const acpAgent of ["gemini", "codebuddy", "grok", "qwen"] as const) {
       const sent: string[] = [];
       await act(async () => {
         env.root.render(
@@ -1070,10 +1069,10 @@ test("全八家原生通道综合验收：长思考不截断、中文路径审�
         );
       });
       const ta = env.rootEl.querySelector("textarea") as HTMLTextAreaElement;
-      await act(async () => setTextareaValue(env.w, ta, `拦截_${acpAgent}`));
-      assert.ok(env.rootEl.textContent?.includes("等这轮结束"), `${acpAgent} ACP 回合中应提示等这轮结束`);
+      await act(async () => setTextareaValue(env.w, ta, `排队_${acpAgent}`));
+      assert.ok(env.rootEl.textContent?.includes("排队"), `${acpAgent} ACP 回合中应提示排队发送`);
       await act(async () => pressEnter(env.w, ta));
-      assert.equal(sent.length, 0, `${acpAgent} ACP 回合中回车不应误发`);
+      assert.deepEqual(sent, [`排队_${acpAgent}`], `${acpAgent} ACP 回合中回车应进入 Mesa 排队队列`);
     }
 
     // 4. Kimi ACP 斜杠命令结果（/usage、/help）以 command_output 留在对话流中不消失
@@ -1298,6 +1297,190 @@ test("原生流式渲染加固：审批弹出保留前置说明、不误杀重�
     });
     assert.equal(env.rootEl.querySelector(".ccode-thinking-window strong")?.textContent, "梳理渲染链路");
     assert.equal(env.rootEl.querySelector(".ccode-thinking-window")?.textContent?.includes("**"), false);
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("原生 ACP Mesa 发送队列气泡：画在实时回复下方，支持队首立即发送、原地编辑保留附件、撤回与暂停态", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  try {
+    const calls: string[] = [];
+    const actions = {
+      withdraw: (id: string) => calls.push(`withdraw:${id}`),
+      startEdit: (id: string) => calls.push(`startEdit:${id}`),
+      cancelEdit: () => calls.push("cancelEdit"),
+      commitEdit: (id: string, text: string) => calls.push(`commitEdit:${id}:${text}`),
+      sendNow: (id: string) => calls.push(`sendNow:${id}`),
+    };
+    const runningChannel = baseChannel({
+      agent: "kimi",
+      kind: "acp",
+      turn: { seq: 1, status: "running", stopReason: null, startedAt: 100, endedAt: null },
+      liveText: "正在分析你的代码…",
+    });
+
+    // 1. 回合进行中两条排队：画在实时流式回复下方；仅第 1 条有「立即发送」，两条均有「编辑 / 撤回」
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "kimi",
+            attention: "working",
+            channel: runningChannel,
+            liveReply: ["正在分析你的代码…"],
+            liveReplySource: "markdown",
+            acpQueue: {
+              items: [
+                { id: "q1", text: "顺便检查边界条件\n/tmp/chart.png", createdAt: 101 },
+                { id: "q2", text: "最后补单测", createdAt: 102 },
+              ],
+              paused: false,
+              sendingNowId: null,
+              editingId: null,
+            },
+            acpQueueActions: actions,
+          }),
+        ),
+      );
+    });
+    const liveEl = env.rootEl.querySelector(".ccode-live-md");
+    const queueEl = env.rootEl.querySelector("[data-acp-queue='1']");
+    assert.ok(liveEl && queueEl, "流式回复与 ACP 排队区均应渲染");
+    assert.ok(
+      Boolean(liveEl.compareDocumentPosition(queueEl) & env.w.Node.DOCUMENT_POSITION_FOLLOWING),
+      "ACP 排队气泡必须画在当前轮实时回复下方",
+    );
+    const row1 = env.rootEl.querySelector("[data-acp-queued-item='q1']") as HTMLElement;
+    const row2 = env.rootEl.querySelector("[data-acp-queued-item='q2']") as HTMLElement;
+    assert.ok(row1.textContent?.includes("排队中 · 这一轮结束后发送"));
+    assert.ok(row2.textContent?.includes("排队中 · 第 2 条"));
+    assert.ok(findButton(row1, "立即发送"), "第 1 条排队气泡应给「立即发送」按钮");
+    assert.equal(findButton(row2, "立即发送"), null, "第 2 条排队气泡不给「立即发送」按钮");
+    await act(async () => findButton(row1, "立即发送")!.click());
+    await act(async () => findButton(row1, "编辑")!.click());
+    await act(async () => findButton(row2, "撤回")!.click());
+    assert.deepEqual(calls, ["sendNow:q1", "startEdit:q1", "withdraw:q2"]);
+
+    // 2. 原地编辑态：只改人话正文、自动保留图片附件原路径，Enter 提交
+    calls.length = 0;
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "kimi",
+            attention: "working",
+            channel: runningChannel,
+            acpQueue: {
+              items: [
+                { id: "q1", text: "顺便检查边界条件\n/tmp/chart.png", createdAt: 101 },
+                { id: "q2", text: "最后补单测", createdAt: 102 },
+              ],
+              paused: false,
+              sendingNowId: null,
+              editingId: "q1",
+            },
+            acpQueueActions: actions,
+          }),
+        ),
+      );
+    });
+    const editor = env.rootEl.querySelector("[data-acp-queued-editor='q1']") as HTMLElement;
+    assert.ok(editor, "应展开气泡内原地编辑器");
+    assert.ok(editor.textContent?.includes("chart.png"), "编辑器应展示保留的附件芯片");
+    const editTa = editor.querySelector("textarea") as HTMLTextAreaElement;
+    assert.equal(editTa.value, "顺便检查边界条件", "编辑器文本框不应暴露图片原始路径");
+    await act(async () => setTextareaValue(env.w, editTa, "重点检查空输入边界"));
+    await act(async () => pressEnter(env.w, editTa));
+    assert.deepEqual(calls, ["commitEdit:q1:重点检查空输入边界\n/tmp/chart.png"]);
+
+    // 3. 正在「立即发送」等待打断态：显示「正在停下这一轮，马上发送」，仍保留「撤回」可中止插队
+    calls.length = 0;
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "kimi",
+            attention: "working",
+            channel: runningChannel,
+            acpQueue: {
+              items: [{ id: "q1", text: "马上处理", createdAt: 101 }],
+              paused: false,
+              sendingNowId: "q1",
+              editingId: null,
+            },
+            acpQueueActions: actions,
+          }),
+        ),
+      );
+    });
+    const cancellingRow = env.rootEl.querySelector("[data-acp-queued-item='q1']") as HTMLElement;
+    assert.ok(cancellingRow.textContent?.includes("正在停下这一轮，马上发送"));
+    assert.equal(findButton(cancellingRow, "立即发送"), null);
+    assert.equal(findButton(cancellingRow, "编辑"), null);
+    assert.ok(findButton(cancellingRow, "撤回"), "等待取消期间仍应允许撤回中止插队");
+
+    // 4. 暂停态（普通停止 / 回合失败后）：写「已暂停排队」，队首按钮切为「发送」
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "kimi",
+            attention: "done",
+            channel: baseChannel({
+              agent: "kimi",
+              kind: "acp",
+              turn: { seq: 1, status: "cancelled", stopReason: "cancelled", startedAt: 100, endedAt: 200 },
+            }),
+            acpQueue: {
+              items: [{ id: "q1", text: "等我确认再发", createdAt: 101 }],
+              paused: true,
+              sendingNowId: null,
+              editingId: null,
+            },
+            acpQueueActions: actions,
+          }),
+        ),
+      );
+    });
+    const pausedRow = env.rootEl.querySelector("[data-acp-queued-item='q1']") as HTMLElement;
+    assert.ok(pausedRow.textContent?.includes("已暂停排队"));
+    assert.ok(findButton(pausedRow, "发送"), "暂停态队首应显示「发送」按钮");
+    assert.ok(findButton(pausedRow, "编辑"));
+    assert.ok(findButton(pausedRow, "撤回"));
+
+    // 5. 编辑队首期间上一轮已自然结束（未暂停）：保存按钮显示「保存并发送」
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "kimi",
+            attention: "done",
+            channel: baseChannel({
+              agent: "kimi",
+              kind: "acp",
+              turn: { seq: 1, status: "completed", stopReason: "end_turn", startedAt: 100, endedAt: 200 },
+            }),
+            acpQueue: {
+              items: [{ id: "q1", text: "正在改这句话", createdAt: 101 }],
+              paused: false,
+              sendingNowId: null,
+              editingId: "q1",
+            },
+            acpQueueActions: actions,
+          }),
+        ),
+      );
+    });
+    const idleEditor = env.rootEl.querySelector("[data-acp-queued-editor='q1']") as HTMLElement;
+    assert.ok(findButton(idleEditor, "保存并发送"), "编辑期间当前轮已结束时主按钮应显示「保存并发送」");
     assert.deepEqual(env.errors, []);
   } finally {
     await env.cleanup();

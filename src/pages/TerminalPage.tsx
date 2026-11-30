@@ -1819,8 +1819,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     if (nativeRuntime(agent) && statuses[tabId]?.running) {
       const label = AGENTS.find((a) => a.id === agent)?.label ?? "这家 Agent";
       const warning = nativeSwitchWarning(sessionByTab[tabId]?.channel ?? null);
+      const queuedCount = sessionByTab[tabId]?.acpQueue?.items.length ?? 0;
+      const queueWarn =
+        !on && queuedCount > 0
+          ? `队列里还有 ${queuedCount} 条待发消息：切到终端模式后不会自动发出。`
+          : null;
+      const extras = [warning, queueWarn].filter(Boolean).join("\n\n");
       const ok = await confirmDialog(
-        `${on ? "改用聊天模式打开" : "改用终端模式打开"}？\n\n${label} 会先停下，再接回这段对话，对话内容不丢。${warning ? `\n\n${warning}` : ""}`,
+        `${on ? "改用聊天模式打开" : "改用终端模式打开"}？\n\n${label} 会先停下，再接回这段对话，对话内容不丢。${extras ? `\n\n${extras}` : ""}`,
         { confirmText: "切换" },
       );
       if (!ok) return;
@@ -4594,6 +4600,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         }}
                         onInterrupt={chatInterrupt}
                         onSendNow={(keys) => tabActionsRef.current.get(t.id)?.writePty(keys)}
+                        acpQueue={sessionByTab[t.id]?.acpQueue ?? null}
+                        acpQueueActions={{
+                          withdraw: (id) => tabActionsRef.current.get(t.id)?.withdrawAcpQueued(id),
+                          startEdit: (id) => tabActionsRef.current.get(t.id)?.startEditAcpQueued(id),
+                          cancelEdit: () => tabActionsRef.current.get(t.id)?.cancelEditAcpQueued(),
+                          commitEdit: (id, text) => tabActionsRef.current.get(t.id)?.commitEditAcpQueued(id, text),
+                          sendNow: (id) => tabActionsRef.current.get(t.id)?.sendNowAcpQueued(id),
+                        }}
                         waitScreen={sessionByTab[t.id]?.waitScreen ?? null}
                         onWaitKey={(key) => tabActionsRef.current.get(t.id)?.pressWaitKey(key)}
                         onOpenLink={(url) => void openUrl(url).catch(() => {})}
