@@ -10,9 +10,11 @@ test("设置只认 terminal，缺省与乱值都是聊天", () => {
   assert.equal(openSurfaceDefault("split"), "chat");
 });
 
-test("新开的对话标签跟设置走", () => {
+test("新开的对话标签跟设置走；列表点开历史预览（resumeLazy）先看聊天记录", () => {
   assert.equal(launchSurface({ reused: false, setting: undefined }), "chat");
   assert.equal(launchSurface({ reused: false, setting: "terminal" }), "terminal");
+  assert.equal(launchSurface({ reused: false, setting: "terminal", resumeLazy: true }), "chat");
+  assert.equal(launchSurface({ reused: true, setting: "terminal", resumeLazy: true }), null);
 });
 
 test("切回已开着的标签不改它当前的显示", () => {

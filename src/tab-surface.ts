@@ -50,11 +50,15 @@ export function launchSurface(input: {
   setting: string | null | undefined;
   /** 目标标签正跑在纯协议原生模式（没有终端交互界面，只有桥日志）：「去终端回答」类入口改落聊天页点审批卡 */
   nativeRuntime?: boolean;
+  /** 列表点开历史对话只看记录不立即起进程（openConversation lazy）：
+   *  即使工作界面设为「终端」，也先在聊天层展示历史记录，发出第一句接回时再自动切到终端 */
+  resumeLazy?: boolean;
 }): SurfaceMode | null {
   if (input.shellOnly || input.prefillCommand) return "terminal";
   if (input.nativeRuntime && input.surface === "terminal") return "chat";
   if (input.surface) return input.surface;
   if (input.reused) return null;
+  if (input.resumeLazy) return "chat";
   return openSurfaceDefault(input.setting);
 }
 

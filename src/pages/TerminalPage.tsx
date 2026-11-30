@@ -270,6 +270,8 @@ interface Tab {
   /** 列表里点开、只看没接的对话（pendingTerminal.resumeLazy）：发第一句前离开就收掉（isThrowawayTab）。
       仅内存标记，不进重启持久化白名单 */
   preview?: boolean;
+  /** 终端工作界面预设下点开历史对话（resumeLazy）先在聊天层浏览记录；发出第一句拉起终端进程后自动切到终端层 */
+  resumeToTerminal?: boolean;
 }
 
 export default function TerminalPage({ visible }: { visible: boolean }) {
@@ -829,6 +831,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       void setTabNativeMode(tabId, false);
       return;
     }
+    if (tab?.resumeToTerminal) {
+      setTabs((prev) => prev.map((x) => (x.id === tabId ? { ...x, resumeToTerminal: false } : x)));
+    }
     setSurfaceModeByTab((prev) => ({ ...prev, [tabId]: "terminal" }));
     useAppStore.getState().ackOnboarding("terminal");
   }
@@ -845,9 +850,18 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       void setTabNativeMode(tabId, true);
       return;
     }
-    if (allowed && !nativeRuntime(agent) && !tab?.nativeMode) {
+    if ((allowed && !nativeRuntime(agent) && !tab?.nativeMode) || tab?.resumeToTerminal) {
       setTabs((prev) =>
-        prev.map((x) => (x.id === tabId ? { ...x, nativeMode: true, followSurfaceDefault: false } : x)),
+        prev.map((x) =>
+          x.id === tabId
+            ? {
+                ...x,
+                ...(allowed && !nativeRuntime(agent) ? { nativeMode: true } : {}),
+                followSurfaceDefault: false,
+                resumeToTerminal: false,
+              }
+            : x,
+        ),
       );
     }
     setSurfaceModeByTab((prev) => ({ ...prev, [tabId]: "chat" }));
@@ -1350,6 +1364,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       }
       return { ...prev, [id]: s };
     });
+    // 终端工作界面下点开历史对话先看聊天记录；发出第一句真正拉起 CLI 进程时自动切到终端面
+    if (s.running && !s.shell && tabsRef.current.some((t) => t.id === id && t.resumeToTerminal)) {
+      setTabs((prev) =>
+        prev.map((t) => (t.id === id && t.resumeToTerminal ? { ...t, resumeToTerminal: false } : t)),
+      );
+      setSurfaceModeByTab((prev) => (prev[id] === "terminal" ? prev : { ...prev, [id]: "terminal" }));
+    }
   }, []);
 
   /** TerminalView 镜像当前对话数据；引用没变就不更新 */
@@ -1865,7 +1886,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (!ok) return;
     }
     setTabs((prev) =>
-      prev.map((t) => (t.id === tabId ? { ...t, nativeMode: on, followSurfaceDefault: false } : t)),
+      prev.map((t) =>
+        t.id === tabId ? { ...t, nativeMode: on, followSurfaceDefault: false, resumeToTerminal: false } : t,
+      ),
     );
     setSurfaceModeByTab((prev) => ({ ...prev, [tabId]: on ? "chat" : "terminal" }));
     const curTab = tabs.find((t) => t.id === tabId);
@@ -1999,6 +2022,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       runId?: string;
       taskId?: string;
       preview?: boolean;
+      resumeToTerminal?: boolean;
       nativeMode?: boolean;
     }): string => {
       const t: Tab = {
@@ -2029,6 +2053,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         runId: init?.runId,
         taskId: init?.taskId,
         preview: init?.preview,
+        resumeToTerminal: init?.resumeToTerminal,
         ...(init?.shellOnly || init?.customRuntimeId
           ? {}
           : {
@@ -2579,6 +2604,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         pt.shellOnly || pt.customRuntimeId
           ? undefined
           : (pt.nativeMode ?? (plannedSurface === "chat"));
+      const isLazyHistory = Boolean(pt.resume && pt.resumeLazy);
+      const resumeToTerminal = Boolean(
+        !pt.surface &&
+          !pt.shellOnly &&
+          !pt.customRuntimeId &&
+          isLazyHistory &&
+          plannedSurface === "terminal",
+      );
       tabId ??= addTab({
         cwd: pt.cwd,
         extraEnv: pt.extraEnv,
@@ -2604,7 +2637,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         railStep: pt.railStep,
         runId: pt.runId,
         taskId: pt.taskId,
-        preview: Boolean(pt.resume && pt.resumeLazy) || undefined,
+        preview: isLazyHistory || undefined,
+        resumeToTerminal: resumeToTerminal || undefined,
         nativeMode: plannedNative,
       });
       // 从列表点开一段对话：刚才看着的那个标签若只是看了没说 / 还没说过话的空白新对话、输入框没字，切走后收掉
@@ -2643,6 +2677,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         reused,
         setting: openSurfacePref,
         nativeRuntime: targetNativeRuntime,
+        resumeLazy: isLazyHistory,
       });
       if (launchedTabId && nextSurface) {
         setSurfaceModeByTab((prev) => ({ ...prev, [launchedTabId]: nextSurface }));
