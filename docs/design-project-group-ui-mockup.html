@@ -1,0 +1,741 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>项目群界面稿</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* 布局：页面外一行说明与切页钮；下面一个按 Mesa 真实外壳画的桌面窗口（侧栏 + 圆角主区），窄屏时窗口在自己的横向滚动容器里。令牌取自 src/App.css 的「极简灰蓝」主题（首装默认深色），浅色取它的浅色孪生。 */
+:root{
+  --page:#1b1c1e; --rail:#0d0d0d; --rail2:#161616; --rail-sel:#262626; --strip:#1c1c1c; --canvas:#111111; --inset:#212121; --raised:#272727;
+  --seg-sel:#2b2b2b; --hair:#2c2c2c; --field:#383838; --bubble:#2a2a2a;
+  --l1:#e5e5e5; --l2:#c2c2c2; --l3:#989898; --l4:#6e6e6e;
+  --cta:#376da8; --cta-text:#f2f6fb; --cta-pill:#1c2b3d; --cta-pill-text:#9fc0e6; --hover:rgba(255,255,255,.05);
+  --warn:#e2b456; --warn-soft:#33291a; --ok:#6cc08a; --ok-soft:#1b2f23; --bad:#ec8b84; --bad-soft:#3a201e;
+  --av:#253446; --av-text:#a9c6e8; --rv:#1b2f23; --rv-text:#79c495; --cs:#33291a; --cs-text:#e2b456;
+  --font-ui:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){ :root:not([data-theme="dark"]){
+  --page:#d9dbdf; --rail:#e4e4e4; --rail2:#f1f1f1; --rail-sel:#dedede; --strip:#f6f6f6; --canvas:#ededed; --inset:#fafafa; --raised:#ffffff;
+  --seg-sel:#ffffff; --hair:#d6d6d6; --field:#bababa; --bubble:#e2e2e2;
+  --l1:#161616; --l2:#3a3a3a; --l3:#6e6e6e; --l4:#9d9d9d;
+  --cta:#2e5d91; --cta-text:#ffffff; --cta-pill:#dce7f4; --cta-pill-text:#224872; --hover:rgba(0,0,0,.05);
+  --warn:#8a5d00; --warn-soft:#f5ead2; --ok:#2c6e45; --ok-soft:#dfefe4; --bad:#a8261e; --bad-soft:#f6dfdc;
+  --av:#dce7f4; --av-text:#224872; --rv:#dfefe4; --rv-text:#2c6e45; --cs:#f5ead2; --cs-text:#8a5d00; color-scheme:light } }
+:root[data-theme="light"]{
+  --page:#d9dbdf; --rail:#e4e4e4; --rail2:#f1f1f1; --rail-sel:#dedede; --strip:#f6f6f6; --canvas:#ededed; --inset:#fafafa; --raised:#ffffff;
+  --seg-sel:#ffffff; --hair:#d6d6d6; --field:#bababa; --bubble:#e2e2e2;
+  --l1:#161616; --l2:#3a3a3a; --l3:#6e6e6e; --l4:#9d9d9d;
+  --cta:#2e5d91; --cta-text:#ffffff; --cta-pill:#dce7f4; --cta-pill-text:#224872; --hover:rgba(0,0,0,.05);
+  --warn:#8a5d00; --warn-soft:#f5ead2; --ok:#2c6e45; --ok-soft:#dfefe4; --bad:#a8261e; --bad-soft:#f6dfdc;
+  --av:#dce7f4; --av-text:#224872; --rv:#dfefe4; --rv-text:#2c6e45; --cs:#f5ead2; --cs-text:#8a5d00; color-scheme:light }
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--page);color:var(--l1);font-family:var(--font-ui);font-size:13px;line-height:1.55;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 40px}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button:focus-visible{outline:2px solid var(--cta);outline-offset:1px;border-radius:6px}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ic.sm{width:14px;height:14px}.ic.xs{width:12px;height:12px}
+.muted{color:var(--l3)}.mono{font-family:var(--font-mono);font-size:12px}
+.lnk{color:var(--cta);cursor:pointer}
+
+/* 说明行 */
+.intro{max-width:1240px;margin:0 auto 12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.intro-l{display:grid;gap:2px;flex:1 1 360px;min-width:0}
+.eyebrow{font-size:12px;color:var(--l3);letter-spacing:.02em}
+.intro-t{color:var(--l2)}
+.switch{display:flex;gap:4px;flex-wrap:wrap}
+.switch button{font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--hair);background:var(--strip);color:var(--l2)}
+.switch button[aria-pressed="true"]{background:var(--cta);border-color:var(--cta);color:var(--cta-text)}
+
+/* 窗口 */
+.stage{overflow-x:auto;max-width:1240px;margin:0 auto;border-radius:12px}
+.win{width:1240px;height:820px;display:flex;background:var(--rail);border:1px solid var(--hair);border-radius:12px;overflow:hidden}
+.rail{width:252px;flex:none;display:flex;flex-direction:column;padding:0 6px;color:var(--l1)}
+.lights{height:38px;display:flex;align-items:center;gap:8px;padding:0 8px}
+.lights i{width:12px;height:12px;border-radius:50%;background:var(--field);display:block}
+.lights i:nth-child(1){background:#ec6a5e}.lights i:nth-child(2){background:#f4bf4f}.lights i:nth-child(3){background:#61c554}
+.rail-tools{margin-left:auto;display:flex;gap:10px;color:var(--l3)}
+.rail-top{display:grid;gap:3px;padding-top:4px}
+.ri{display:flex;align-items:center;gap:12px;height:34px;padding:0 12px;border-radius:6px;font-size:14px}
+.ri:hover{background:var(--hover)}
+.rail-sec{display:flex;align-items:center;justify-content:space-between;padding:14px 12px 4px;font-size:12px;color:var(--l3)}
+.tree{flex:1;overflow:auto;display:grid;align-content:start;gap:1px}
+.tr{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:6px;font-size:13px;color:var(--l2);white-space:nowrap;width:100%}
+.tr.proj{color:var(--l1)}
+.tr.i1{padding-left:30px}
+.tr.dim{color:var(--l4)}
+.tr.chat{color:var(--l3)}
+.tr:is(button):hover{background:var(--hover)}
+.tr.sel{background:var(--rail-sel);color:var(--l1)}
+.tr .dotw{width:6px;height:6px;border-radius:50%;background:var(--warn);margin-left:auto}
+.mav{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:600;flex:none;background:var(--av);color:var(--av-text)}
+.mav.rv{background:var(--rv);color:var(--rv-text)}.mav.cs{background:var(--cs);color:var(--cs-text)}.mav.as{background:var(--seg-sel);color:var(--l2);border:1px solid var(--field)}
+.mav.lg{width:26px;height:26px;font-size:12px}
+.rail-bar{display:flex;justify-content:space-around;padding:10px 4px;border-top:1px solid var(--hair);color:var(--l3)}
+
+.main{flex:1;min-width:0;margin:6px 6px 6px 0;background:var(--canvas);border-radius:10px;overflow:auto;padding:0 22px 20px;position:relative}
+section[data-view]{display:grid;gap:12px;align-content:start}
+
+/* 项目头 */
+.phead{position:sticky;top:0;z-index:3;background:var(--canvas);padding-top:10px}
+.idh{display:flex;align-items:center;gap:10px;min-height:36px;flex-wrap:nowrap}
+.idh h1{font-size:19px;font-weight:600;margin:0;letter-spacing:-.01em;white-space:nowrap}
+.kind{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--strip);color:var(--l2);white-space:nowrap}
+.topic{font-size:13px;color:var(--l3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
+.path{font-family:var(--font-mono);font-size:11px;color:var(--l4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.idh-r{display:flex;align-items:center;gap:4px;margin-left:auto}
+.dirty{font-size:12px;color:var(--warn);padding:2px 6px}
+.hb{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;color:var(--l3)}
+.tabsrow{display:flex;align-items:center;gap:8px;padding:8px 0 12px;flex-wrap:wrap}
+.seg{display:inline-flex;gap:2px;padding:3px;border-radius:10px;border:1px solid var(--hair);background:color-mix(in oklab,var(--canvas),var(--l1) 3.5%)}
+.seg button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:7px;border:1px solid transparent;color:var(--l3);font-size:13.5px;white-space:nowrap}
+.seg button:hover{color:var(--l1)}
+.seg button[aria-selected="true"]{background:var(--seg-sel);border-color:var(--field);color:var(--l1);font-weight:500}
+.seg button[aria-selected="true"] .ic{color:var(--cta)}
+.tabs-r{margin-left:auto;display:flex;align-items:center;gap:12px;font-size:12px;color:var(--l3)}
+.pause,.newchat{display:inline-flex;align-items:center;gap:6px}
+.tg{width:26px;height:15px;border-radius:999px;background:var(--field);position:relative;display:inline-block;flex:none}
+.tg::after{content:"";position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;background:var(--raised)}
+.tg.on{background:var(--cta)}.tg.on::after{left:13px;background:var(--cta-text)}
+
+/* 花名册 */
+.roster{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px;background:var(--strip);border:1px solid var(--hair);border-radius:10px}
+.ow{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px 0 6px;border-radius:8px;background:var(--raised);border:1px solid var(--hair);font-size:13px;white-space:nowrap}
+.ow:hover{border-color:var(--field)}
+.ow small{font-size:11.5px;color:var(--l3)}
+.ow small.w{color:var(--warn)}.ow small.k{color:var(--ok)}
+.ow.dim{color:var(--l3)}.ow.dim .mav{opacity:.6}
+.ow.add{padding:0 8px;color:var(--l3)}
+.sep{color:var(--l4)}
+.roster-gap{flex:1}
+
+/* 项目群主体 */
+.gbody{display:grid;grid-template-columns:286px minmax(0,1fr);gap:14px;align-items:start}
+.todo-col{display:grid;gap:6px;position:sticky;top:104px}
+.colh{font-size:12.5px;font-weight:600;color:var(--l2);display:flex;align-items:center;gap:6px}
+.cnt{font-size:11px;padding:0 6px;border-radius:999px;background:var(--warn-soft);color:var(--warn);font-weight:500}
+.tgrp{font-size:11.5px;color:var(--l3);margin-top:6px}
+.todo{background:var(--raised);border:1px solid var(--hair);border-radius:8px;padding:8px 10px;display:grid;gap:4px}
+.todo.cur{border-color:color-mix(in oklab,var(--cta),transparent 30%)}
+.tsrc{font-size:11.5px;color:var(--l3)}.tsrc b{font-weight:500}.tsrc b.w{color:var(--warn)}
+.thint{font-size:12px;color:var(--l3)}
+.btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.b{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border-radius:6px;border:1px solid var(--hair);background:var(--inset);font-size:12.5px;color:var(--l1);white-space:nowrap}
+.b:hover{border-color:var(--field)}
+.b.pri{background:var(--cta);border-color:var(--cta);color:var(--cta-text)}
+.b.ghost{background:transparent;color:var(--l3)}
+.b.sm{height:22px;font-size:12px}
+.b.menu{color:var(--l2)}
+
+.stream{display:grid;gap:10px;min-width:0}
+.day{font-size:11.5px;color:var(--l4);text-align:center}
+.msg{display:flex;gap:8px;align-items:flex-start;min-width:0}
+.msg.me{justify-content:flex-end}
+.bub{background:var(--inset);border:1px solid var(--hair);border-radius:10px;padding:7px 11px;font-size:13.5px;line-height:1.65;color:var(--l2);max-width:640px;min-width:0}
+.bub.you{background:var(--bubble);border-color:transparent;color:var(--l1)}
+.bub .who{font-size:12px;color:var(--l1);font-weight:600;margin-bottom:2px}
+.bub .who small{font-weight:400;color:var(--l4);margin-left:4px}
+.bub b{color:var(--l1);font-weight:600}
+.thread{background:var(--raised);border:1px solid var(--hair);border-radius:10px;padding:9px 12px;display:grid;gap:6px;width:100%;min-width:0}
+.thread:not(.static):hover{border-color:var(--field)}
+.th-t{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px;flex-wrap:wrap}
+.th-cost{margin-left:auto;font-weight:400;font-size:12px;color:var(--l4);font-variant-numeric:tabular-nums}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:400;padding:1px 8px;border-radius:999px;background:var(--inset);border:1px solid var(--hair);color:var(--l3);white-space:nowrap}
+.pill.a{background:var(--cta-pill);color:var(--cta-pill-text);border-color:transparent}
+.pill.k{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.pill.w{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+.chain{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sys{font-size:12px;color:var(--l3);display:flex;gap:7px;align-items:baseline}
+.sys::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--l4);flex:none;transform:translateY(-2px)}
+.sys.ok::before{background:var(--ok)}.sys.w::before{background:var(--warn)}
+.sys.w{color:var(--warn)}
+.sys.plain{padding-left:2px}
+.fold{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--l3);border:1px dashed var(--hair);border-radius:8px;padding:5px 10px;width:max-content}
+
+.composer{position:relative;background:var(--raised);border:1px solid var(--field);border-radius:12px;padding:10px 12px;display:grid;gap:8px;margin-top:6px}
+.composer.slim{margin-top:4px}
+.cmp-in{font-size:13.5px;color:var(--l1);min-height:22px}
+.atchip{display:inline-block;padding:0 6px;border-radius:5px;background:var(--cta-pill);color:var(--cta-pill-text)}
+.cmp-bar{display:flex;align-items:center;gap:6px}
+.cmp-hint{margin-right:auto;font-size:12px;color:var(--l4)}
+.atmenu{position:absolute;left:12px;bottom:calc(100% + 6px);width:220px;background:var(--raised);border:1px solid var(--field);border-radius:10px;padding:6px;display:none;gap:1px;z-index:2}
+.composer:hover .atmenu,.composer:focus-within .atmenu{display:grid}
+.am-h{font-size:11px;color:var(--l4);padding:4px 6px 2px}
+.am-r{display:flex;align-items:center;gap:8px;height:28px;padding:0 6px;border-radius:6px;font-size:13px}
+.am-r small{margin-left:auto;font-size:11px;color:var(--l4)}
+.am-r.on{background:var(--rail-sel)}
+
+/* 子页头 */
+.subhead{display:flex;align-items:center;gap:10px;padding:14px 0 6px;flex-wrap:wrap;position:sticky;top:0;background:var(--canvas);z-index:3}
+.subhead h2{font-size:17px;font-weight:600;margin:0}
+.back{display:inline-flex;align-items:center;gap:4px;color:var(--l3);font-size:13px;padding:3px 6px;border-radius:6px}
+.back:hover{background:var(--hover);color:var(--l1)}
+.sub-r{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--l3)}
+.me-menu{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--hair);border-radius:6px;color:var(--l2)}
+
+/* 线程页 */
+.lanes{display:grid;gap:4px;background:var(--strip);border:1px solid var(--hair);border-radius:10px;padding:6px}
+.lane{display:flex;align-items:center;gap:10px;height:36px;padding:0 8px;border-radius:7px;background:var(--raised);font-size:13px;flex-wrap:nowrap;overflow:hidden}
+.lane b{font-weight:600}
+.lane .muted{font-size:12px;white-space:nowrap}
+.lane .pill{margin-left:auto}
+.tl{display:grid;gap:10px;padding:6px 2px}
+
+/* 负责人页 */
+.obody{display:grid;grid-template-columns:330px minmax(0,1fr);gap:14px;align-items:start}
+.desk{display:grid;gap:10px}
+.dsec{background:var(--raised);border:1px solid var(--hair);border-radius:10px;padding:9px 12px;display:grid;gap:6px}
+.dh{font-size:12px;font-weight:600;color:var(--l2);display:flex;align-items:center;gap:6px}
+.drow{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--l2);flex-wrap:wrap}
+.ib{display:flex;gap:8px;align-items:baseline;font-size:13px}
+.ib .src{font-size:11px;padding:0 6px;border-radius:999px;background:var(--inset);border:1px solid var(--hair);color:var(--l3);white-space:nowrap}
+.dbtn{display:flex;align-items:center;gap:8px;font-size:11.5px}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.rc{background:var(--inset);border:1px solid var(--hair);border-radius:8px;padding:6px 8px;display:grid;gap:1px;font-size:12.5px}
+.rc b{font-weight:500;color:var(--l1)}
+.rc span{font-size:11.5px;color:var(--l3)}
+.rc .mono{font-size:10.5px;color:var(--l4)}
+.dm{background:var(--raised);border:1px solid var(--hair);border-radius:10px;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:640px;overflow:hidden}
+.dm-h{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid var(--hair);font-size:12.5px;font-weight:600;color:var(--l2)}
+.seg2{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--hair);border-radius:7px;font-weight:400;font-size:11.5px}
+.seg2 span{padding:1px 8px;border-radius:5px;color:var(--l3)}.seg2 .on{background:var(--seg-sel);color:var(--l1)}
+.dm-body{padding:12px;display:grid;gap:10px;align-content:start}
+.dm .composer{margin:0 10px 10px}
+.segline{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--l4)}
+.segline::before,.segline::after{content:"";height:1px;background:var(--hair);flex:1}
+
+/* 评审页 */
+.rv-chips{display:flex;gap:6px}
+.chip{font-size:12px;padding:2px 9px;border-radius:999px;background:var(--ok-soft);color:var(--ok)}
+.rv-tabs{display:flex;gap:16px;border-bottom:1px solid var(--hair);font-size:13.5px;color:var(--l3)}
+.rv-tabs span{padding:6px 0}.rv-tabs .on{color:var(--l1);border-bottom:2px solid var(--cta)}
+.rv-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.card{background:var(--raised);border:1px solid var(--hair);border-radius:10px;padding:10px 12px;display:grid;gap:8px}
+.card-h{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px;flex-wrap:wrap}
+.card-h .muted{font-weight:400;font-size:12px}
+.spot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.sp{background:var(--inset);border:1px solid var(--hair);border-radius:8px;padding:7px 9px;display:grid;gap:1px;font-size:12.5px}
+.sp .muted{font-size:11.5px}
+.piece{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--hair);font-size:13px}
+.piece .muted{font-size:12px}
+.piece .lnk{font-size:12px}
+.note .nt{display:grid;gap:3px;font-size:13px;color:var(--l2)}
+.note .nt b{color:var(--l1);font-size:12.5px;margin-top:4px}
+.note .nt p{margin:0;line-height:1.65}
+
+/* 成员页 */
+.spot-card{padding:8px 12px}
+.def{display:flex;align-items:center;gap:10px}
+.def b{font-weight:600}
+.def .lnk{margin-left:auto}
+table.mt{border-collapse:collapse;width:100%;font-size:13px}
+.mt th{text-align:left;font-size:11.5px;font-weight:500;color:var(--l3);padding:6px 8px;border-bottom:1px solid var(--hair)}
+.mt td{padding:7px 8px;border-bottom:1px solid var(--hair);white-space:nowrap}
+.mt td:first-child .mav{margin-right:8px;vertical-align:middle}
+.mt tr[data-go]{cursor:pointer}.mt tr[data-go]:hover td{background:var(--hover)}
+.mt tbody tr:last-child td{border-bottom:0}
+.mt .num{font-variant-numeric:tabular-nums;color:var(--l2)}
+.add3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.add3 > div{background:var(--inset);border:1px solid var(--hair);border-radius:8px;padding:8px 10px;display:grid;gap:3px;font-size:13px}
+.add3 .muted{font-size:12px}
+.foot{font-size:12px}
+.perm{display:grid}
+.pg{font-size:11.5px;color:var(--l3);padding:8px 2px 4px}
+.pr{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 2px;border-top:1px solid var(--hair);font-size:13px}
+.pr.lock{color:var(--l3)}
+
+/* 定时 */
+.ownerchip{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:400;color:var(--l2);padding:1px 8px 1px 2px;border:1px solid var(--hair);border-radius:999px;background:var(--inset)}
+.radar{display:grid;gap:6px;font-size:13px}
+.sched{display:flex;align-items:center;gap:10px;padding:8px 2px;border-top:1px solid var(--hair);font-size:13px}
+.sched .muted{font-size:12px}.sched .pill{margin-left:auto}
+.newform{border-top:1px dashed var(--hair);padding-top:8px}
+.nf-r{display:flex;align-items:center;gap:10px;font-size:12.5px}
+.sel{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--field);border-radius:6px;background:var(--inset)}
+
+/* 文件 */
+.files{display:grid}
+.frow{display:flex;align-items:center;gap:8px;height:30px;padding:0 4px;border-top:1px solid var(--hair);font-size:13px}
+.frow .muted{margin-left:auto;font-size:12px}
+.frow.d{color:var(--l1)}
+
+@media (prefers-reduced-motion: no-preference){ section[data-view]{animation:fade .16s ease-out} @keyframes fade{from{opacity:.4}to{opacity:1}} }
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-message-circle-plus" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M8 12h8"/><path d="M12 8v8"/></symbol><symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol><symbol id="i-layout-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol><symbol id="i-messages-square" viewBox="0 0 24 24"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol><symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol><symbol id="i-cable" viewBox="0 0 24 24"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z"/><path d="M17 21v-2"/><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10"/><path d="M21 21v-2"/><path d="M3 5V3"/><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z"/><path d="M7 5V3"/></symbol><symbol id="i-wand-sparkles" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/></symbol><symbol id="i-blocks" viewBox="0 0 24 24"><path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"/><rect x="14" y="2" width="8" height="8" rx="1"/></symbol><symbol id="i-chart-column" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol><symbol id="i-clock-3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol><symbol id="i-files" viewBox="0 0 24 24"><path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/></symbol><symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol><symbol id="i-panel-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol><symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol><symbol id="i-git-branch" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></symbol><symbol id="i-message-square" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol><symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol><symbol id="i-at-sign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol><symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-user-plus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></symbol><symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol><symbol id="i-inbox" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol><symbol id="i-circle-check-big" viewBox="0 0 24 24"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></symbol><symbol id="i-circle-dashed" viewBox="0 0 24 24"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></symbol><symbol id="i-loader-circle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol><symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol><symbol id="i-book-open-text" viewBox="0 0 24 24"><path d="M12 5v16"/><path d="M16 13h2"/><path d="M16 9h2"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/><path d="M6 13h2"/><path d="M6 9h2"/></symbol></defs></svg>
+<div class="intro">
+  <div class="intro-l">
+    <span class="eyebrow">Mesa 界面稿 · 项目群（设计稿 §7、§17、§18）· 未落地</span>
+    <span class="intro-t">英文综述项目「肠道菌群综述」进行到大纲阶段时的样子。点界面里的东西会跳页，也可以用右边这排直接切。</span>
+  </div>
+  <div class="switch" role="group" aria-label="切换界面">
+    <button type="button" data-go="group">项目群</button>
+    <button type="button" data-go="thread">线程</button>
+    <button type="button" data-go="owner-notes">负责人页</button>
+    <button type="button" data-go="review">评审页</button>
+    <button type="button" data-go="members">成员</button>
+    <button type="button" data-go="schedules">定时任务</button>
+    <button type="button" data-go="files">文件</button>
+  </div>
+</div>
+
+<div class="stage">
+<div class="win">
+  <!-- 侧栏 -->
+  <aside class="rail">
+    <div class="lights"><i></i><i></i><i></i><span class="rail-tools"><svg class="ic"><use href="#i-panel-left"/></svg><svg class="ic"><use href="#i-search"/></svg></span></div>
+    <div class="rail-top">
+      <div class="ri"><svg class="ic"><use href="#i-message-circle-plus"/></svg>新对话</div>
+      <div class="ri"><svg class="ic"><use href="#i-folder-plus"/></svg>新项目</div>
+      <div class="ri"><svg class="ic"><use href="#i-layout-dashboard"/></svg>工作台</div>
+      <div class="ri"><svg class="ic"><use href="#i-messages-square"/></svg>对话管理</div>
+    </div>
+    <div class="rail-sec"><span>项目</span><svg class="ic sm"><use href="#i-plus"/></svg></div>
+    <div class="tree">
+      <div class="tr proj"><svg class="ic sm"><use href="#i-chevron-down"/></svg><svg class="ic"><use href="#i-folder-open"/></svg>肠道菌群综述</div>
+      <button type="button" class="tr i1" data-go="group" data-rail="group"><svg class="ic sm"><use href="#i-users"/></svg>项目群<span class="dotw"></span></button>
+      <button type="button" class="tr i1" data-go="owner-search" data-rail="owner-search"><span class="mav">检</span>检索</button>
+      <button type="button" class="tr i1" data-go="owner-notes" data-rail="owner-notes"><span class="mav">读</span>精读<span class="dotw"></span></button>
+      <button type="button" class="tr i1" data-go="owner-outline" data-rail="owner-outline"><span class="mav">纲</span>大纲<span class="dotw"></span></button>
+      <button type="button" class="tr i1 dim" data-go="owner-draft" data-rail="owner-draft"><span class="mav">稿</span>初稿</button>
+      <button type="button" class="tr i1 dim" data-go="owner-final" data-rail="owner-final"><span class="mav">定</span>定稿</button>
+      <button type="button" class="tr i1" data-go="members" data-rail="rv"><span class="mav rv">审</span>审稿人</button>
+      <button type="button" class="tr i1" data-go="members" data-rail="cs"><span class="mav cs">顾</span>微生物学顾问</button>
+      <div class="tr i1 chat"><svg class="ic sm"><use href="#i-message-square"/></svg>截图界面区块含义询问</div>
+      <div class="tr proj"><svg class="ic sm"><use href="#i-chevron-right"/></svg><svg class="ic"><use href="#i-folder"/></svg>HER 综述</div>
+      <div class="tr proj"><svg class="ic sm"><use href="#i-chevron-right"/></svg><svg class="ic"><use href="#i-folder"/></svg>单细胞注释</div>
+    </div>
+    <div class="rail-bar">
+      <svg class="ic" aria-label="连接"><use href="#i-cable"/></svg>
+      <svg class="ic" aria-label="技能"><use href="#i-wand-sparkles"/></svg>
+      <svg class="ic" aria-label="MCP"><use href="#i-blocks"/></svg>
+      <svg class="ic" aria-label="用量"><use href="#i-chart-column"/></svg>
+      <svg class="ic" aria-label="设置"><use href="#i-settings"/></svg>
+    </div>
+  </aside>
+
+  <!-- 主区 -->
+  <main class="main">
+
+    <!-- 项目头 + 页签（页签类视图共用） -->
+    <div class="phead" data-chrome="tabs">
+      <header class="idh">
+        <h1>肠道菌群综述</h1>
+        <span class="kind">科研 · 英文综述</span>
+        <span class="topic">粪菌移植与益生菌对炎症性肠病的疗效比较</span>
+        <span class="path">~/research/ibd-microbiota-review</span>
+        <span class="idh-r">
+          <span class="dirty">2 处改动未存入历史</span>
+          <span class="hb"><svg class="ic"><use href="#i-folder-open"/></svg></span>
+          <span class="hb"><svg class="ic"><use href="#i-ellipsis"/></svg></span>
+        </span>
+      </header>
+      <div class="tabsrow">
+        <div class="seg" role="tablist" aria-label="项目视图">
+          <button type="button" role="tab" data-go="group" data-tab="group"><svg class="ic"><use href="#i-users"/></svg>项目群</button>
+          <button type="button" role="tab" data-go="files" data-tab="files"><svg class="ic"><use href="#i-files"/></svg>文件</button>
+          <button type="button" role="tab" data-go="schedules" data-tab="schedules"><svg class="ic"><use href="#i-clock-3"/></svg>定时任务</button>
+          <button type="button" role="tab" data-go="members" data-tab="members"><svg class="ic"><use href="#i-bot"/></svg>成员</button>
+        </div>
+        <span class="tabs-r">
+          <span class="pause"><svg class="ic sm"><use href="#i-pause"/></svg>暂停自动<span class="tg" aria-hidden="true"></span></span>
+          <span class="newchat"><svg class="ic sm"><use href="#i-plus"/></svg>新对话</span>
+        </span>
+      </div>
+    </div>
+
+    <!-- 视图：项目群 -->
+    <section data-view="group">
+      <div class="roster">
+        <button type="button" class="ow" data-go="owner-search"><span class="mav">检</span>检索<small class="k">已保存</small></button><span class="sep">›</span>
+        <button type="button" class="ow" data-go="owner-notes"><span class="mav">读</span>精读<small class="w">等你审</small></button><span class="sep">›</span>
+        <button type="button" class="ow" data-go="owner-outline"><span class="mav">纲</span>大纲<small>定框架 3/6 · 待办 1</small></button><span class="sep">›</span>
+        <button type="button" class="ow dim" data-go="owner-draft"><span class="mav">稿</span>初稿<small>没开工</small></button><span class="sep">›</span>
+        <button type="button" class="ow dim" data-go="owner-final"><span class="mav">定</span>定稿<small>没开工</small></button>
+        <span class="roster-gap"></span>
+        <button type="button" class="ow" data-go="members"><span class="mav rv">审</span>审稿人</button>
+        <button type="button" class="ow" data-go="members"><span class="mav cs">顾</span>微生物学顾问</button>
+        <button type="button" class="ow add" data-go="members" aria-label="请一位专家"><svg class="ic sm"><use href="#i-user-plus"/></svg></button>
+      </div>
+
+      <div class="gbody">
+        <div class="todo-col">
+          <div class="colh">要你做的 <span class="cnt">4</span></div>
+          <div class="tgrp">检索</div>
+          <div class="todo">
+            <div class="tsrc"><b class="w">等你动手</b> · 下载付费墙全文</div>
+            <div>9 篇全文等你下载 · 已到 3</div>
+            <div class="thint">放进 papers/ 就自动划掉，精读会接着补读</div>
+            <div class="btns"><button type="button" class="b" data-go="owner-search">打开待获取清单</button></div>
+          </div>
+          <div class="tgrp">精读</div>
+          <div class="todo cur">
+            <div class="tsrc"><b class="w">等你审</b> · 第 2 轮（3 件合成一轮）</div>
+            <div>补读 5 篇新纳入、2 篇新到全文、Smith 2023</div>
+            <div class="btns"><button type="button" class="b pri" data-go="review">去评审</button></div>
+          </div>
+          <div class="todo">
+            <div class="tsrc"><b class="w">等你答</b></div>
+            <div>Wang 2022 是扫描件，要不要去找全文？</div>
+            <div class="btns"><button type="button" class="b">要</button><button type="button" class="b">只记摘要</button></div>
+          </div>
+          <div class="tgrp">大纲</div>
+          <div class="todo">
+            <div class="tsrc"><b class="w">等你答</b> · 定框架 3 / 6</div>
+            <div>读者是谁？</div>
+            <div class="thint">建议：临床研究者（纳入多为临床试验）</div>
+            <div class="btns"><button type="button" class="b">按建议</button><button type="button" class="b">方法学研究者</button><button type="button" class="b ghost">拿不准，请顾问们讨论</button></div>
+          </div>
+        </div>
+
+        <div class="stream">
+          <div class="day">今天</div>
+          <div class="msg me"><div class="bub you">这周能把大纲定下来吗？</div></div>
+          <div class="msg"><span class="mav as">助</span><div class="bub"><div class="who">项目助手 <small>Claude Code</small></div>大纲还差三问没定，「读者是谁」在等你答。4.3 节的补文献已经走到精读，那一轮做完了在等你审；你审过保存后，大纲会接着重看 4.3。照这个进度，周四前能定框架。</div></div>
+
+          <button type="button" class="thread" data-go="thread">
+            <div class="th-t"><svg class="ic sm"><use href="#i-git-branch"/></svg>为 4.3 节补文献<span class="pill a">按你的授权自动发出</span><span class="th-cost">$2.31</span></div>
+            <div class="chain"><span class="pill k"><svg class="ic xs"><use href="#i-check"/></svg>检索 · 已保存</span><span class="sep">›</span><span class="pill w">精读 · 等你审</span><span class="sep">›</span><span class="pill">大纲 · 排着</span></div>
+            <div class="sys ok">11-29 10:52 Mesa 核对：新增笔记 8 份；核验 1 条拦下，已交回精读改好</div>
+          </button>
+
+          <div class="fold"><svg class="ic xs"><use href="#i-message-square"/></svg>大纲问了精读 2 句 · 展开</div>
+
+          <div class="thread static">
+            <div class="th-t"><svg class="ic sm"><use href="#i-messages-square"/></svg>研讨：4.3 节按机制分还是按疾病分<span class="pill">大纲 · 微生物学顾问 · 审稿人</span></div>
+            <div class="sys">三位都答完了 · 审稿人挑了 1 处 · <span class="lnk">去研讨页对照</span></div>
+          </div>
+
+          <div class="sys plain">大纲定了 2 件事（私聊里商量的）：读者先按临床研究者写；不收动物实验</div>
+
+          <button type="button" class="thread" data-go="owner-notes">
+            <div class="th-t"><svg class="ic sm"><use href="#i-inbox"/></svg>你交代精读：Smith 2023 也精读<span class="pill">已并进第 2 轮</span></div>
+            <div class="sys">11-29 09:30 进了精读的待办 · 09:41 随待办轮开工</div>
+          </button>
+
+          <div class="composer">
+            <div class="cmp-in"><span class="atchip">@精读</span> Wang 2022 找不到全文就先记摘要，标出来</div>
+            <div class="cmp-bar">
+              <span class="cmp-hint">@ 了一位负责人：你写的话就是批准（移到输入框上看 @ 菜单）</span>
+              <button type="button" class="b">问他一句</button>
+              <button type="button" class="b pri">交给他做</button>
+            </div>
+            <div class="atmenu" aria-hidden="true">
+              <div class="am-h">负责人</div>
+              <div class="am-r"><span class="mav">检</span>检索<small>已保存</small></div>
+              <div class="am-r on"><span class="mav">读</span>精读<small>等你审</small></div>
+              <div class="am-r"><span class="mav">纲</span>大纲<small>待办 1</small></div>
+              <div class="am-h">顾问</div>
+              <div class="am-r"><span class="mav rv">审</span>审稿人<small>只读</small></div>
+              <div class="am-r"><span class="mav cs">顾</span>微生物学顾问<small>只读</small></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 视图：线程 -->
+    <section data-view="thread" hidden>
+      <div class="subhead">
+        <button type="button" class="back" data-go="group"><svg class="ic sm"><use href="#i-arrow-left"/></svg>项目群</button>
+        <h2>为 4.3 节补文献</h2>
+        <span class="pill a">按你的授权自动发出</span>
+        <span class="sub-r">这件事花了 $2.31（按官方价） · 11-28 起</span>
+      </div>
+      <div class="lanes">
+        <div class="lane"><span class="mav">检</span><b>检索</b><span class="muted">Codex · gpt-5.5</span><span class="muted">待办轮 1 件</span><span class="pill k">已保存 · 11-29 09:40</span></div>
+        <div class="lane"><span class="mav">读</span><b>精读</b><span class="muted">Claude Code · opus</span><span class="muted">和另外 2 件合成第 2 轮</span><span class="pill w">等你审</span><button type="button" class="b pri sm" data-go="review">去评审</button></div>
+        <div class="lane"><span class="mav">纲</span><b>大纲</b><span class="muted">Claude Code · opus</span><span class="muted">你保存精读后重看 4.3</span><span class="pill">排着</span></div>
+      </div>
+      <div class="tl">
+        <div class="sys">11-28 14:02 大纲提了补文献单，按你的授权自动发出：4.3 节可写正文只有 2 篇（Mesa 数的）</div>
+        <div class="msg"><span class="mav">纲</span><div class="bub"><div class="who">大纲</div>4.3 节缺 2019 年以后比较粪菌移植与益生菌的随机对照研究；Smith 2023 的参考文献里有线索。已有的那 2 篇我先按「仅线索」放着。</div></div>
+        <div class="sys">11-28 14:05 检索开工</div>
+        <div class="msg"><span class="mav">检</span><div class="bub"><div class="who">检索 <small>交差</small></div><b>做了</b>：按单补检，追加纳入 5 篇，原有判定没动。<br><b>要你判断</b>：Chen 2021 是会议摘要，我放进了待确认。<br><b>对下游</b>：5 篇里 3 篇有全文，2 篇进了待获取清单。</div></div>
+        <div class="sys ok">11-28 15:10 Mesa 核对：纳入清单 +5 篇，核验 6 条都通过</div>
+        <div class="sys">11-29 09:40 你保存了检索 → 精读的待办多一条「上游变了」</div>
+        <div class="sys">11-29 09:41 精读开工（待办轮：这件事 + 新到全文 2 篇 + 你交代的 Smith 2023）</div>
+        <div class="msg"><span class="mav">读</span><div class="bub"><div class="who">精读 <small>交差</small></div><b>做了</b>：补读检索新纳入的 5 篇、新到全文的 2 篇、Smith 2023，共 8 份笔记。<br><b>要你判断</b>：Wang 2022 是扫描件，只记了摘要。<br><b>对下游</b>：4.3 节可写正文从 2 篇变成 6 篇。</div></div>
+        <div class="sys ok">11-29 10:52 Mesa 核对：新增笔记 8 份，索引与引文库一致；核验 1 条拦下，已交回精读改好</div>
+        <div class="sys w">等你审精读这一轮</div>
+      </div>
+      <div class="composer slim">
+        <div class="cmp-in muted">问项目助手这件事，或 @ 链上的负责人交代…</div>
+        <div class="cmp-bar"><span class="cmp-hint"></span><button type="button" class="b ghost">停掉这件事</button><button type="button" class="b pri" data-go="review">去评审</button></div>
+      </div>
+    </section>
+
+    <!-- 视图：负责人页（由脚本按负责人填） -->
+    <section data-view="owner" hidden>
+      <div class="subhead">
+        <button type="button" class="back" data-go="group"><svg class="ic sm"><use href="#i-arrow-left"/></svg>项目群</button>
+        <span class="mav lg" id="o-av">读</span>
+        <h2 id="o-name">精读</h2>
+        <span class="muted" id="o-model">Claude Code · opus · 跟随项目默认</span>
+        <span class="pill" id="o-status">等你审</span>
+        <span class="sub-r"><span class="me-menu"><svg class="ic sm"><use href="#i-ellipsis"/></svg>我自己来</span></span>
+      </div>
+      <div class="obody">
+        <div class="desk">
+          <div class="dsec" id="o-premise-sec"><div class="dh">前提</div><div class="drow" id="o-premise"></div></div>
+          <div class="dsec"><div class="dh">待办 <span class="cnt" id="o-inbox-n">3</span></div><div id="o-inbox"></div><div class="dbtn" id="o-inbox-btn"><button type="button" class="b">处理待办</button><span class="muted">平时按授权清单自动开，P1a 先由你点</span></div></div>
+          <div class="dsec"><div class="dh">在做什么</div><div class="drow" id="o-doing"></div></div>
+          <div class="dsec"><div class="dh">交了什么</div><div class="cards" id="o-cards"></div></div>
+          <div class="dsec"><div class="dh">任务书与长期要求</div>
+            <div class="drow"><svg class="ic sm"><use href="#i-file-text"/></svg>任务书 · <span class="lnk">预览</span><span class="muted">这一轮 AI 拿到的全文</span></div>
+            <div class="drow" id="o-long"></div>
+          </div>
+          <div class="dsec"><div class="dh">可选</div><div class="drow" id="o-opt"></div></div>
+        </div>
+        <div class="dm">
+          <div class="dm-h"><span>私聊</span><span class="seg2"><span class="on">聊天</span><span>&gt;_</span></span></div>
+          <div class="dm-body" id="o-chat"></div>
+          <div class="composer slim">
+            <div class="cmp-in muted" id="o-ph">跟精读说……正在做的话会作为留话送进去</div>
+            <div class="cmp-bar"><span class="cmp-hint">商量不进群；交代的活进群开线程</span><button type="button" class="b">请几位一起看</button><button type="button" class="b pri">发送</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 视图：评审页 -->
+    <section data-view="review" hidden>
+      <div class="subhead">
+        <button type="button" class="back" data-go="group"><svg class="ic sm"><use href="#i-arrow-left"/></svg>返回</button>
+        <h2>精读 · 第 2 轮</h2>
+        <span class="muted mono">ws-notes · 改了 9 个文件 +412 −8</span>
+        <span class="sub-r">
+          <span class="b menu">请 AI 看看<svg class="ic xs"><use href="#i-chevron-down"/></svg></span>
+          <span class="b">退回修改…</span>
+          <span class="b pri">保存进项目</span>
+        </span>
+      </div>
+      <div class="rv-chips"><span class="chip k">核验 7 项 · 拦下 0 · 待你判断 1</span><span class="chip k">引用</span><span class="chip k">产物</span></div>
+      <div class="rv-tabs"><span class="on">笔记</span><span>过程</span><span>文件</span></div>
+      <div class="rv-grid">
+        <div>
+          <div class="card">
+            <div class="card-h">抽查 3 篇 <span class="pill">可选</span><span class="muted">Mesa 挑的：全文、仅摘要各一篇，再补一篇</span></div>
+            <div class="spot">
+              <div class="sp"><b>Smith 2023</b><span class="muted">全文 · 你交代的</span><span class="lnk">核对</span></div>
+              <div class="sp"><b>Wang 2022</b><span class="muted">仅摘要 · 扫描件</span><span class="lnk">核对</span></div>
+              <div class="sp"><b>Okafor 2020</b><span class="muted">全文 · 补检来的</span><span class="lnk">核对</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h">这一轮做的 3 件 <span class="muted">按件看；按件退回以 P1b 的技术验证为准</span></div>
+            <div class="piece"><span class="pill a">来自线程</span><div><b>上游变了：检索 +5 篇</b><div class="muted">新写笔记 5 份 · 4.3 节可写正文 2 → 6</div></div><span class="lnk">退回这一件</span></div>
+            <div class="piece"><span class="pill">Mesa</span><div><b>新全文到了：2 篇</b><div class="muted">在原笔记上续写；fulltextStatus 改为全文</div></div><span class="lnk">退回这一件</span></div>
+            <div class="piece"><span class="pill">你</span><div><b>Smith 2023 也精读</b><div class="muted">新写笔记 1 份 · 八段齐全</div></div><span class="lnk">退回这一件</span></div>
+          </div>
+        </div>
+        <div class="card note">
+          <div class="card-h mono">notes/031-smith-2023.md</div>
+          <div class="nt"><b>一句话总结</b><p>在 214 例中重度溃疡性结肠炎患者中，粪菌移植 8 周临床缓解率高于益生菌组（42% vs 27%）。</p>
+          <b>研究问题</b><p>粪菌移植与多菌株益生菌诱导缓解的效果比较。</p>
+          <b>方法</b><p>多中心随机对照，开放标签，主要终点为第 8 周 Mayo 评分缓解。</p>
+          <b>局限</b><p>开放标签；随访只到 24 周；供体筛选标准未公开。</p>
+          <b>可引用点</b><p>[@smith2023fmt] 第 8 周缓解率与不良事件率（表 2）。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 视图：成员 -->
+    <section data-view="members" hidden>
+      <div class="card spot-card">
+        <div class="def"><svg class="ic"><use href="#i-bot"/></svg><div><b>本项目用哪家 Agent</b><div class="muted">Claude Code · opus · ★ 项目默认 · 用我的 Anthropic 连接</div></div><span class="lnk">更换</span></div>
+      </div>
+      <div class="card">
+        <div class="card-h">成员 <span class="muted">顾问与流程外专家合计最多 6 位，现有 2 位</span><span class="sub-r"><span class="b pri"><svg class="ic xs"><use href="#i-user-plus"/></svg>请一位专家</span></span></div>
+        <table class="mt">
+          <thead><tr><th>成员</th><th>身份</th><th>用哪家 · 模型</th><th>能看项目</th><th>待办</th><th>本周花费</th></tr></thead>
+          <tbody>
+            <tr><td><span class="mav as">助</span>项目助手</td><td>组长</td><td>Claude Code · opus <span class="muted">跟随默认</span></td><td>✓</td><td>—</td><td class="num">$0.62</td></tr>
+            <tr data-go="owner-search"><td><span class="mav">检</span>检索</td><td>负责人</td><td>Codex · gpt-5.5 <span class="muted">专属</span></td><td>✓</td><td>0</td><td class="num">$3.10</td></tr>
+            <tr data-go="owner-notes"><td><span class="mav">读</span>精读</td><td>负责人</td><td>Claude Code · opus <span class="muted">跟随默认</span></td><td>✓</td><td>0</td><td class="num">$6.48</td></tr>
+            <tr data-go="owner-outline"><td><span class="mav">纲</span>大纲</td><td>负责人</td><td>Claude Code · opus <span class="muted">跟随默认</span></td><td>✓</td><td>1</td><td class="num">$1.27</td></tr>
+            <tr data-go="owner-draft"><td><span class="mav">稿</span>初稿</td><td>负责人</td><td>Claude Code · opus <span class="muted">跟随默认</span></td><td>✓</td><td>0</td><td class="num">—</td></tr>
+            <tr data-go="owner-final"><td><span class="mav">定</span>定稿</td><td>负责人</td><td>Codex · gpt-5.5 <span class="muted">专属</span></td><td>✓</td><td>0</td><td class="num">—</td></tr>
+            <tr><td><span class="mav rv">审</span>审稿人</td><td>顾问 · 只读</td><td>Codex · gpt-5.5 <span class="muted">专属</span></td><td>✓</td><td>—</td><td class="num">$0.41</td></tr>
+            <tr><td><span class="mav cs">顾</span>微生物学顾问</td><td>顾问 · 只读</td><td>Kimi Code · k2 <span class="muted">专属</span></td><td>✓</td><td>—</td><td class="num">$0.18</td></tr>
+          </tbody>
+        </table>
+        <div class="add3">
+          <div><svg class="ic"><use href="#i-list-checks"/></svg><b>从内置挑</b><span class="muted">审稿人、统计顾问、作图顾问、领域专家模板；流程外的文献、数据、作图、写作</span></div>
+          <div><svg class="ic"><use href="#i-message-circle-plus"/></svg><b>说一句让项目助手起草</b><span class="muted">问清是谁、做什么、不做什么、怎样算交差，出起草卡，你点「请进项目」</span></div>
+          <div><svg class="ic"><use href="#i-folder-open"/></svg><b>从别的项目或角色文件导入</b><span class="muted">.claude/agents、.codex/agents、Agency Agents；模型那一行会被去掉</span></div>
+        </div>
+        <div class="muted foot">要加能动手、进流程的一步，去「⋯ → 编辑研究流程」。</div>
+      </div>
+      <div class="card">
+        <div class="card-h">负责人可以自己办的事 <span class="muted">只在电脑上改 · 单子属于哪一类由 Mesa 认</span><span class="sub-r"><span class="pause"><svg class="ic sm"><use href="#i-pause"/></svg>暂停自动<span class="tg" aria-hidden="true"></span></span></span></div>
+        <div class="perm">
+          <div class="pg">自己办（做完照常等你审）</div>
+          <div class="pr"><span>补检文献</span><span class="tg on" aria-hidden="true"></span></div>
+          <div class="pr"><span>补读、补写精读笔记</span><span class="tg on" aria-hidden="true"></span></div>
+          <div class="pr"><span>你保存后自动往下走（开下一步、跟进更新）</span><span class="tg on" aria-hidden="true"></span></div>
+          <div class="pr"><span>新全文到了自动补读</span><span class="tg on" aria-hidden="true"></span></div>
+          <div class="pr"><span>交给你之前按核验自己改（最多两次）</span><span class="tg on" aria-hidden="true"></span></div>
+          <div class="pr"><span>定稿重新核对与渲染</span><span class="tg on" aria-hidden="true"></span></div>
+          <div class="pg">要你点</div>
+          <div class="pr"><span>退回去改大纲</span><span class="tg" aria-hidden="true"></span></div>
+          <div class="pr"><span>退回去改初稿</span><span class="tg" aria-hidden="true"></span></div>
+          <div class="pr"><span>重出分析的数和图 · 改清洗规则</span><span class="tg" aria-hidden="true"></span></div>
+          <div class="pg">永远要你点</div>
+          <div class="pr lock"><span>重跑实验 · 改研究设计</span><span class="muted">不能开</span></div>
+        </div>
+        <div class="muted foot">封顶：一件事最多牵动 4 步 · 每天自动发 3 张单 · 同时 1 件自动的事 · 每步每天自动开 4 轮</div>
+      </div>
+      <div class="card">
+        <div class="card-h">其他用途</div>
+        <div class="perm">
+          <div class="pr"><span>阅读区问 AI</span><span class="muted">跟随项目默认</span></div>
+          <div class="pr"><span>研讨默认成员</span><span class="muted">相关负责人 + 领域顾问 + 审稿人</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 视图：定时任务 -->
+    <section data-view="schedules" hidden>
+      <div class="card">
+        <div class="card-h"><svg class="ic sm"><use href="#i-book-open-text"/></svg>文献雷达<span class="ownerchip"><span class="mav">检</span>检索的定时职责</span><span class="sub-r muted">每周一 08:00 · 下次 12-08</span></div>
+        <div class="radar">
+          <div><span class="muted">订阅</span> fecal microbiota transplantation · probiotics ulcerative colitis</div>
+          <div class="sys ok">12-01 08:00 命中 5 篇 → 进了检索的待办，按「补检文献」走清单；群里开了线程「文献雷达 · 12-01」</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h">本项目的定时任务 <span class="sub-r"><span class="b"><svg class="ic xs"><use href="#i-plus"/></svg>新建</span></span></div>
+        <div class="sched"><span class="ownerchip"><span class="mav">检</span>检索</span><b>文献雷达</b><span class="muted">每周一 08:00 · 隔离副本里跑 · 结果进检索的待办</span><span class="pill k">启用</span></div>
+        <div class="sched"><span class="ownerchip"><span class="mav">定</span>定稿</span><b>引文核对</b><span class="muted">每周三 09:00 · 结果进定稿的待办</span><span class="pill">暂停中</span></div>
+        <div class="newform">
+          <div class="nf-r"><span class="muted">交给谁</span><span class="sel"><span class="mav">检</span>检索<svg class="ic xs"><use href="#i-chevron-down"/></svg></span><span class="muted">默认按技能认：lit-watch 归检索</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 视图：文件（不变） -->
+    <section data-view="files" hidden>
+      <div class="card">
+        <div class="card-h">文件 <span class="muted">这一页不变；各负责人工位上的资料卡点开也在右侧文件栏</span></div>
+        <div class="files">
+          <div class="frow d"><svg class="ic sm"><use href="#i-folder"/></svg>manuscript<span class="muted">3 项</span></div>
+          <div class="frow d"><svg class="ic sm"><use href="#i-folder"/></svg>notes<span class="muted">43 项</span></div>
+          <div class="frow d"><svg class="ic sm"><use href="#i-folder"/></svg>papers<span class="muted">38 项</span></div>
+          <div class="frow"><svg class="ic sm"><use href="#i-file-text"/></svg>outline.md<span class="muted">10 分钟前</span></div>
+          <div class="frow"><svg class="ic sm"><use href="#i-file-text"/></svg>references.bib<span class="muted">1 小时前</span></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+</div>
+<script>
+(function(){
+  var OWNERS = {
+    search:{av:"检",name:"检索",model:"Codex · gpt-5.5 · 专属",status:["已保存","k"],
+      premise:'文献来源：让 Agent 检索 · <span class="lnk">更改</span>',
+      inbox:[],
+      doing:"没在做 · 上一轮 11-28 补检 5 篇，11-29 已保存",
+      cards:[["纳入清单","40 篇 · 综述 6","papers/included.md"],["待确认","3 篇 · 在「要你做的」里","papers/included.json"],["待获取","缺全文 9 · 已到 3","papers/to-fetch.md"],["检索记录","补料轮 2","papers/screening.md"]],
+      long:'长期要求：只收 2015 年以后的研究 · <span class="lnk">改</span>',
+      opt:'<span class="lnk">同步到 Zotero</span> · <span class="lnk">导出 RIS 给 EndNote</span> · <span class="lnk">文件版本</span>',
+      chat:[["seg","开工前商量 · 11-20"],["you","纳入标准再加一条：只收成人。"],["ow","记下了，写进任务书的纳入标准：年龄 ≥ 18 岁；儿科研究放进排除理由。"],["seg","第 1 轮 · 11-21 · 已保存"],["seg","补料轮（为 4.3 节补文献）· 11-28 · 已保存"],["ow","按大纲的单补检，追加纳入 5 篇；Chen 2021 是会议摘要，放进了待确认。"]],
+      ph:"跟检索说……"},
+    notes:{av:"读",name:"精读",model:"Claude Code · opus · 跟随项目默认",status:["等你审","w"],
+      premise:"",
+      inbox:[["上游变了：检索 +5 篇","Mesa"],["新全文到了：2 篇","Mesa"],["你交代：Smith 2023 也精读","你"]],
+      inboxNote:"这 3 件已合成第 2 轮做完，在等你审",
+      doing:"第 2 轮（待办轮：3 件）做完 · 交差三段已写 · 核验 1 条拦下已自己改好",
+      cards:[["笔记夹","已写 42 / 199 · 全文 30 · 仅摘要 12","notes/"],["引文库","186 条","references.bib"],["速读表","157 行","notes/skim.md"],["可写点 · 交棒","写作约束 6 条","notes/handoff.md"]],
+      long:'长期要求：速读表加一列样本量；离群点只标不删 · <span class="lnk">改</span>',
+      opt:'<span class="lnk">去笔记夹</span> · <span class="lnk">同步到 Zotero</span> · <span class="lnk">文件版本</span>',
+      chat:[["seg","开工前商量 · 11-26"],["you","速读表加一列样本量。"],["ow","好，记进长期要求了：速读表多一列 n，读不到写「—」。另外 199 篇建议分 4 路读，4 段对话各自计费，要分吗？"],["you","分 4 路。"],["seg","第 1 轮 · 11-26 · 已保存"],["seg","第 2 轮（待办轮：3 件）· 11-29 · 等你审"],["ow","这一轮做完了：补读 5 篇新纳入、2 篇新到全文、Smith 2023。Wang 2022 是扫描件只记了摘要，在「要你做的」里问你要不要找全文。"]],
+      ph:"跟精读说……正在做的话会作为留话送进去"},
+    outline:{av:"纲",name:"大纲",model:"Claude Code · opus · 跟随项目默认",status:["定框架 3/6","a"],
+      premise:"",
+      inbox:[["上游变了：精读 +8 份笔记（你保存精读后才会开）","Mesa"]],
+      inboxNote:"等你保存精读后，自动并进下一轮",
+      doing:"在等你答定框架第 3 问：读者是谁",
+      cards:[["大纲","定框架 3 / 6 · 薄 2 节","outline.md"],["章节表","7 节","manuscript/sections.json"],["风格表","引用编号制","manuscript/style-sheet.md"]],
+      long:'长期要求：不收动物实验 · <span class="lnk">改</span>',
+      opt:'<span class="lnk">文件版本</span>',
+      chat:[["seg","开工前商量 · 11-27"],["you","动物实验要不要放进来？"],["ow","建议不放：纳入的 40 篇里只有 3 篇动物实验，放进来要单开一节。我先按不收写，记进长期要求了。"],["seg","第 1 轮 · 11-27 · 进行中"],["ow","定框架第 3 问在「要你做的」里等你：读者是谁。建议临床研究者，因为纳入的多为临床试验。拿不准的话可以请顾问们讨论。"]],
+      ph:"跟大纲说……"},
+    draft:{av:"稿",name:"初稿",model:"Claude Code · opus · 跟随项目默认",status:["没开工",""],
+      premise:'稿件载体：Markdown，渲染 PDF 与 Word · <span class="lnk">更改</span>',
+      inbox:[],inboxNote:"大纲保存后，它会带着建议来问开工前要定的事",
+      doing:"没开工",
+      cards:[],
+      long:'长期要求：还没有 · <span class="lnk">加一条</span>',
+      opt:'<span class="lnk">导入导师批注</span>（开工后可用）',
+      chat:[["seg","还没有对话"],["ow-sys","开工前想先商量就在这里说，结论写进任务书。"]],
+      ph:"跟初稿说……"},
+    final:{av:"定",name:"定稿",model:"Codex · gpt-5.5 · 专属",status:["没开工",""],
+      premise:"",
+      inbox:[],inboxNote:"初稿保存后自动开工",
+      doing:"没开工",
+      cards:[],
+      long:'长期要求：投稿目标期刊 Gut Microbes · <span class="lnk">改</span>',
+      opt:'<span class="lnk">导入导师批注</span> · <span class="lnk">更换引用样式</span>（开工后进「要你做的」）',
+      chat:[["seg","还没有对话"],["ow-sys","开工前想先商量就在这里说，结论写进任务书。"]],
+      ph:"跟定稿说……"}
+  };
+  var VIEWS = ["group","thread","owner","review","members","schedules","files"];
+  var TABVIEWS = {group:1,members:1,schedules:1,files:1};
+  function esc(s){return String(s).replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});}
+  function renderOwner(key){
+    var o = OWNERS[key]; if(!o) return;
+    document.getElementById("o-av").textContent = o.av;
+    document.getElementById("o-name").textContent = o.name;
+    document.getElementById("o-model").textContent = o.model;
+    var st = document.getElementById("o-status");
+    st.textContent = o.status[0]; st.className = "pill" + (o.status[1] ? " " + o.status[1] : "");
+    var ps = document.getElementById("o-premise-sec");
+    ps.hidden = !o.premise; document.getElementById("o-premise").innerHTML = o.premise;
+    document.getElementById("o-inbox-n").textContent = o.inbox.length;
+    var ib = o.inbox.map(function(x){return '<div class="ib"><span class="src">'+esc(x[1])+'</span><span>'+esc(x[0])+'</span></div>';}).join("");
+    if(!o.inbox.length) ib = '<div class="drow muted">没有待办</div>';
+    if(o.inboxNote) ib += '<div class="drow muted" style="font-size:12px">'+esc(o.inboxNote)+'</div>';
+    document.getElementById("o-inbox").innerHTML = ib;
+    document.getElementById("o-inbox-btn").hidden = !(key==="outline");
+    document.getElementById("o-doing").textContent = o.doing;
+    document.getElementById("o-cards").innerHTML = o.cards.length ? o.cards.map(function(c){return '<div class="rc"><b>'+esc(c[0])+'</b><span>'+esc(c[1])+'</span><span class="mono">'+esc(c[2])+'</span></div>';}).join("") : '<div class="drow muted">开工后交的东西会出现在这里</div>';
+    document.getElementById("o-long").innerHTML = o.long;
+    document.getElementById("o-opt").innerHTML = o.opt;
+    document.getElementById("o-ph").textContent = o.ph;
+    document.getElementById("o-chat").innerHTML = o.chat.map(function(m){
+      if(m[0]==="seg") return '<div class="segline">'+esc(m[1])+'</div>';
+      if(m[0]==="you") return '<div class="msg me"><div class="bub you">'+esc(m[1])+'</div></div>';
+      if(m[0]==="ow-sys") return '<div class="sys">'+esc(m[1])+'</div>';
+      return '<div class="msg"><span class="mav">'+esc(o.av)+'</span><div class="bub"><div class="who">'+esc(o.name)+'</div>'+esc(m[1])+'</div></div>';
+    }).join("");
+  }
+  function show(target){
+    var view = target, ownerKey = null;
+    if(target.indexOf("owner-")===0){ view="owner"; ownerKey=target.slice(6); if(!OWNERS[ownerKey]) ownerKey="notes"; renderOwner(ownerKey); }
+    if(VIEWS.indexOf(view)<0){ view="group"; target="group"; }
+    VIEWS.forEach(function(v){ var el=document.querySelector('section[data-view="'+v+'"]'); if(el) el.hidden = (v!==view); });
+    document.querySelector('[data-chrome="tabs"]').hidden = !TABVIEWS[view];
+    document.querySelectorAll(".seg button[data-tab]").forEach(function(b){ b.setAttribute("aria-selected", b.getAttribute("data-tab")===view ? "true":"false"); });
+    document.querySelectorAll(".switch button").forEach(function(b){
+      var g=b.getAttribute("data-go"); var on = (g===target) || (view==="owner" && g==="owner-notes");
+      b.setAttribute("aria-pressed", on ? "true":"false"); });
+    document.querySelectorAll(".tree .tr[data-rail]").forEach(function(r){
+      var k=r.getAttribute("data-rail"); r.classList.toggle("sel", k===target || (k==="group" && (view==="group"||view==="thread"||view==="review"))); });
+    var main=document.querySelector(".main"); if(main) main.scrollTop=0;
+    try{ if(location.hash!=="#"+target) history.replaceState(null,"","#"+target); }catch(e){}
+  }
+  document.addEventListener("click", function(e){
+    var el = e.target.closest("[data-go]"); if(!el) return;
+    e.preventDefault(); show(el.getAttribute("data-go"));
+  });
+  function fromHash(){ var h=(location.hash||"").slice(1); show(h || "group"); }
+  window.addEventListener("hashchange", fromHash);
+  fromHash();
+})();
+</script>
