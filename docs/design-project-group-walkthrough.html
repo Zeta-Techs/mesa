@@ -1,0 +1,283 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>项目群流程走查</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* 布局：顶部结论与指标；中间一台「演示机」按步播放（左阶段条、右当前一步）；下面是全部步骤的分镜与卡点总表。配色取 Mesa 默认「极简灰蓝」，深色为主、浅色孪生。 */
+:root{
+  --bg:#111111; --panel:#1a1a1a; --raised:#232323; --inset:#1f1f1f; --line:#2c2c2c; --field:#383838;
+  --fg:#e5e5e5; --fg2:#c2c2c2; --fg3:#989898; --fg4:#6e6e6e;
+  --accent:#376da8; --accent-fg:#f2f6fb; --accent-soft:#1c2b3d; --accent-soft-fg:#9fc0e6;
+  --hi:#ec8b84; --hi-soft:#3a201e; --mid:#e2b456; --mid-soft:#33291a; --lo:#9fb7d4; --lo-soft:#1f2a36; --ok:#6cc08a; --ok-soft:#1b2f23;
+  --font-ui:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){ :root:not([data-theme="dark"]){
+  --bg:#ededed; --panel:#ffffff; --raised:#ffffff; --inset:#f6f6f6; --line:#d6d6d6; --field:#bababa;
+  --fg:#161616; --fg2:#3a3a3a; --fg3:#6e6e6e; --fg4:#9d9d9d;
+  --accent:#2e5d91; --accent-fg:#ffffff; --accent-soft:#dce7f4; --accent-soft-fg:#224872;
+  --hi:#a8261e; --hi-soft:#f6dfdc; --mid:#8a5d00; --mid-soft:#f5ead2; --lo:#2e5d91; --lo-soft:#e3ecf6; --ok:#2c6e45; --ok-soft:#dfefe4; color-scheme:light } }
+:root[data-theme="light"]{
+  --bg:#ededed; --panel:#ffffff; --raised:#ffffff; --inset:#f6f6f6; --line:#d6d6d6; --field:#bababa;
+  --fg:#161616; --fg2:#3a3a3a; --fg3:#6e6e6e; --fg4:#9d9d9d;
+  --accent:#2e5d91; --accent-fg:#ffffff; --accent-soft:#dce7f4; --accent-soft-fg:#224872;
+  --hi:#a8261e; --hi-soft:#f6dfdc; --mid:#8a5d00; --mid-soft:#f5ead2; --lo:#2e5d91; --lo-soft:#e3ecf6; --ok:#2c6e45; --ok-soft:#dfefe4; color-scheme:light }
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-ui);font-size:14px;line-height:1.65;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 56px}
+.wrap{max-width:1080px;margin:0 auto;display:grid;gap:28px}
+h1,h2,h3{margin:0;text-wrap:balance}
+h1{font-size:26px;font-weight:600;letter-spacing:-.01em}
+h2{font-size:18px;font-weight:600}
+p{margin:0}
+.muted{color:var(--fg3)}
+.mono{font-family:var(--font-mono);font-size:.86em}
+a{color:var(--accent)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.tag{display:inline-flex;font-size:12px;padding:2px 10px;border-radius:999px;background:var(--mid-soft);color:var(--mid);width:max-content}
+.lede{color:var(--fg2);max-width:70ch}
+.sev{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:1px 8px;border-radius:999px;white-space:nowrap;font-weight:500}
+.sev.hi{background:var(--hi-soft);color:var(--hi)}.sev.mid{background:var(--mid-soft);color:var(--mid)}.sev.lo{background:var(--lo-soft);color:var(--lo)}
+.who{font-size:11.5px;padding:1px 8px;border-radius:6px;background:var(--inset);border:1px solid var(--line);color:var(--fg2);white-space:nowrap}
+.who.you{background:var(--accent-soft);color:var(--accent-soft-fg);border-color:transparent}
+
+/* 指标 */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;gap:2px}
+.kpi b{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.kpi span{font-size:12.5px;color:var(--fg3)}
+@media (max-width:720px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* 演示机 */
+.player{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.stages{display:flex;gap:0;border-bottom:1px solid var(--line);overflow-x:auto}
+.stg{flex:1 0 auto;padding:10px 12px;font-size:12.5px;color:var(--fg3);border-bottom:2px solid transparent;white-space:nowrap;display:flex;align-items:center;gap:6px}
+.stg.on{color:var(--fg);border-bottom-color:var(--accent);font-weight:500}
+.stg.done{color:var(--fg2)}
+.stg .n{font-family:var(--font-mono);font-size:11px;color:var(--fg4)}
+.stg .kc{font-size:10.5px;padding:0 6px;border-radius:999px;background:var(--hi-soft);color:var(--hi)}
+.stage-body{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:0}
+@media (max-width:820px){.stage-body{grid-template-columns:minmax(0,1fr)}}
+.now{padding:18px 20px;display:grid;gap:12px;align-content:start;min-height:280px}
+.now .meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--fg3)}
+.now h3{font-size:19px;font-weight:600}
+.now .detail{color:var(--fg2);max-width:62ch}
+.bump{border:1px solid var(--line);border-left:3px solid var(--hi);border-radius:0;padding:10px 12px;display:grid;gap:4px;background:var(--inset)}
+.bump.mid{border-left-color:var(--mid)}.bump.lo{border-left-color:var(--lo)}
+.bump .bh{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px}
+.bump .fix{font-size:13px;color:var(--fg2)}
+.bump .fix b{color:var(--fg);font-weight:600}
+.ctrl{display:flex;align-items:center;gap:8px;padding:12px 20px;border-top:1px solid var(--line)}
+.ctrl .b{height:32px;padding:0 14px;border-radius:7px;border:1px solid var(--line);background:var(--inset);font-size:13px}
+.ctrl .b.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.ctrl .prog{flex:1;height:4px;border-radius:2px;background:var(--inset);position:relative;overflow:hidden}
+.ctrl .prog i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);transition:width .2s}
+.ctrl .cnt{font-size:12px;color:var(--fg3);font-variant-numeric:tabular-nums;min-width:52px;text-align:right}
+.side{border-left:1px solid var(--line);padding:16px 16px;display:grid;gap:10px;align-content:start;background:var(--inset)}
+@media (max-width:820px){.side{border-left:0;border-top:1px solid var(--line)}}
+.side h4{margin:0;font-size:12px;color:var(--fg3);font-weight:500}
+.tally{display:grid;gap:6px;font-size:13px}
+.tally div{display:flex;justify-content:space-between;gap:8px}
+.tally b{font-variant-numeric:tabular-nums;font-weight:600}
+.see{font-size:13px}
+
+/* 分镜 */
+.board{display:grid;gap:14px}
+.bstage{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.bsh{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.bsh b{font-size:15px}
+.bsh .sum{margin-left:auto;font-size:12.5px;color:var(--fg3)}
+.bsteps{display:grid}
+.bstep{display:grid;grid-template-columns:28px 64px minmax(0,1fr);gap:10px;padding:8px 14px;border-top:1px solid var(--line);font-size:13.5px;align-items:start;text-align:left;width:100%}
+.bstep:first-child{border-top:0}
+.bstep:hover{background:var(--inset)}
+.bstep .i{font-family:var(--font-mono);font-size:11.5px;color:var(--fg4);padding-top:2px}
+.bstep .t{display:grid;gap:3px;min-width:0}
+.bstep .t span{color:var(--fg2)}
+.bstep .ks{display:flex;gap:6px;flex-wrap:wrap}
+
+/* 表 */
+.tablewrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:13px;min-width:820px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--fg3);font-weight:500;background:var(--inset)}
+tr:last-child td{border-bottom:0}
+td.k{font-family:var(--font-mono);font-size:12px;color:var(--fg3);white-space:nowrap}
+.st{font-size:11.5px;white-space:nowrap}
+.st.new{color:var(--accent-soft-fg)}.st.dec{color:var(--mid)}.st.dep{color:var(--fg3)}.st.has{color:var(--ok)}
+.ask{display:grid;gap:10px}
+.askc{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;gap:4px}
+.askc b{font-size:14px}
+.foot{font-size:12.5px;color:var(--fg3)}
+</style>
+
+<div class="wrap">
+  <header style="display:grid;gap:10px">
+    <span class="tag">走查 · 按设计稿 §0–§23 · 2026-11-30 · 改法已写进设计稿 · 未落地</span>
+    <h1>一篇英文综述在项目群里怎么走，卡在哪</h1>
+    <p class="lede">从建项目走到定稿，一共 28 步。每一步写清是谁在做、你要做什么，以及会不会卡住。点「下一步」逐步看，也可以直接点下面分镜里的任意一步。次数和时长是按一篇纳入约 200 篇的综述估的示例，不是实测。</p>
+  </header>
+
+  <div class="kpis" id="kpis"></div>
+
+  <section class="player" aria-label="逐步演示">
+    <div class="stages" id="stages"></div>
+    <div class="stage-body">
+      <div class="now" id="now"></div>
+      <aside class="side">
+        <h4>到这一步为止，你做了</h4>
+        <div class="tally" id="tally"></div>
+        <h4 style="margin-top:6px">看界面</h4>
+        <div class="see" id="see"></div>
+      </aside>
+    </div>
+    <div class="ctrl">
+      <button type="button" class="b" id="prev">‹ 上一步</button>
+      <button type="button" class="b pri" id="next">下一步 ›</button>
+      <span class="prog"><i id="bar"></i></span>
+      <span class="cnt" id="cnt"></span>
+    </div>
+  </section>
+
+  <section style="display:grid;gap:12px">
+    <h2>全部步骤</h2>
+    <div class="board" id="board"></div>
+  </section>
+
+  <section style="display:grid;gap:12px">
+    <h2>卡点总表</h2>
+    <p class="muted" style="font-size:13px">改法都已写进设计稿 §23（2026-11-30「按推荐写进去」），还没落地；标「你定的」两条碰到了以前的规则。</p>
+    <div class="tablewrap"><table id="ktable"></table></div>
+  </section>
+
+  <section style="display:grid;gap:12px">
+    <h2>碰旧规则的两处（已定）</h2>
+    <div class="ask">
+      <div class="askc"><b>K8 · 建项目时问一句「要写整篇综述、论文或学位论文吗？」</b><span class="muted">选「是」就直接去选模板，默认「否」照旧落在目标列表。会碰到 2026-11-08「科研项目不先套流程、注册后不弹选模板」：这里不弹选模板、也不默认套，只多问一句。已定：加上。</span></div>
+      <div class="askc"><b>K4 · 授权清单加一项「撞额度停了，额度恢复后自动重开」，默认关</b><span class="muted">会改 §18.3「撞额度不自动重试」。打开后只重开撞额度停下的那一路，重开前在私聊里记一行；封顶照算。已定：加上、默认关。</span></div>
+    </div>
+  </section>
+
+  <p class="foot">界面稿：<a href="https://claude.ai/artifact/4eNfRkEsn5KJzEgSkNFobJ" target="_blank" rel="noopener">项目群界面稿</a>。设计稿：<span class="mono">docs/design-expert-roster.md</span>。界面稿已按 K6、K5 更正：大纲按已定跳过「读者」、直接问第 4 问；检索把 Embase 和 Web of Science 的检索式交给你导出。</p>
+</div>
+
+<script>
+(function(){
+  var MOCK = "https://claude.ai/artifact/4eNfRkEsn5KJzEgSkNFobJ";
+  var STAGES = ["建项目","开张","检索","精读","大纲","初稿","定稿"];
+  var K = {
+    K1:{sev:"hi",name:"付费墙全文要一篇篇下",where:"检索之后",why:"9 到 80 篇逐篇点「官网」、用学校账号登录、下载；没全文的篇精读只能按摘要记",fix:"<b>「依次打开官网」</b>一个按钮按顺序开浏览器标签，按大纲需要排先后（4.3 节要用的先下），显示已到 N / 9；下载文件夹自动收照旧。守住 2026-11-09「Mesa 不代下全文」",st:["has","已定 · §23"]},
+    K2:{sev:"hi",name:"合盖或关掉 Mesa 就停",where:"所有长任务",why:"精读、初稿一跑几十分钟到几小时，晚上挂着跑得开着电脑",fix:"开工卡写<b>预计时长</b>；有在跑的活时<b>阻止系统睡眠</b>（合盖除外）；根本解是常驻后端或远程执行（自治路线图）",st:["has","已定 · §23；根本解依赖路线图"]},
+    K3:{sev:"hi",name:"审的次数多",where:"补文献链",why:"一条链审 3 次（检索、精读、大纲），这一篇综述算下来要审 12 次，其中 3 次在一条链上",fix:"大纲把<b>薄的几节合成一张单</b>，只走一条链；补料链可选<b>整件审</b>（P6），3 次变 1 次",st:["has","已定 · §23 + P6"]},
+    K4:{sev:"hi",name:"撞额度中途停",where:"精读、初稿分路",why:"分 4 路很吃额度；这次 Claude 5 小时额度已用 82%",fix:"开工卡写<b>预计用量与剩余额度</b>，不够时建议少分几路或换连接；授权清单可加「额度恢复后自动重开」（默认关）",st:["has","已定 · §23（你定的）"]},
+    K5:{sev:"hi",name:"订阅库查不到",where:"检索",why:"AI 只能用开放库（OpenAlex；配了 MCP 还有 Consensus、Undermind），Web of Science、Embase、Scopus 要学校订阅",fix:"检索负责人出一张<b>各库检索式清单卡</b>：你在学校网络里粘贴、导出 RIS 拖进来，它再合并去重",st:["has","已定 · §23"]},
+    K6:{sev:"mid",name:"同一件事问几遍",where:"开场卡、检索、大纲",why:"全局设定、开工前、定框架六问都会碰到读者、角度、深度",fix:"项目级<b>「已定方向」总表</b>：来问之前先查，已定的显示「按已定：临床研究者 · 改」；开场卡只问空着的。现有代码里大纲已会跳过已定的",st:["has","已定 · §23"]},
+    K7:{sev:"mid",name:"开工前的事要一件件点",where:"每步开工前",why:"四五件决策逐条点",fix:"私聊的决策卡组加<b>「剩下的都按建议」</b>（同现有「全部用推荐值」）",st:["has","已定 · §23"]},
+    K8:{sev:"mid",name:"套模板要多绕一步",where:"建项目",why:"科研项目默认落在「目标」，要写综述得自己找到「套一整套流程…」",fix:"建项目时<b>问一句</b>「要写整篇综述、论文或学位论文吗？」，是就直接去选模板",st:["has","已定 · §23（你定的）"]},
+    K9:{sev:"mid",name:"评审大清单不知从哪看",where:"检索评审",why:"194 篇纳入清单一条条过",fix:"评审页先列<b>边界篇</b>（纳入理由弱的、只按摘要判的），其余折叠",st:["has","已定 · §23"]},
+    K10:{sev:"mid",name:"要看的地方多",where:"第一次用",why:"群、五个私聊、概况、评审页、线程",fix:"开场卡附<b>30 秒导览</b>；「要你」角标和侧栏状态已经把要看的收拢了",st:["has","已定 · §23"]},
+    K11:{sev:"mid",name:"私聊靠聊天层原生模式",where:"全程",why:"原生模式还是测试版；没有它私聊只能退回终端视图",fix:"等你的完善版分支合进来后核对（§20.8）",st:["dep","依赖你的分支"]},
+    K12:{sev:"lo",name:"转载许可周期长",where:"定稿",why:"给出版社写信要几周",fix:"初稿里一出现「直接引原图」，就<b>提前</b>列进「要你」",st:["has","已定 · §23"]},
+    K13:{sev:"lo",name:"Word 里改的回不来",where:"定稿之后",why:"导师和期刊流程常在 Word 里",fix:"照旧走「导入批注」；EndNote 线只体检、不改写引文域",st:["has","已有"]},
+    K14:{sev:"lo",name:"手机上不能审",where:"出门时",why:"逐步审要在电脑上，流程停在审",fix:"手机上先看交差三段和 Mesa 核对，标「回电脑审」；整件审能减少次数",st:["dep","部分已有"]}
+  };
+  var STEPS = [
+    {s:0,w:"你",t:"侧栏「新项目」",d:"选文件夹、填项目名、工作方式选「科研」，点添加。",act:3},
+    {s:0,w:"Mesa",t:"进来是「目标」列表",d:"科研项目默认不套流程；要写整篇综述，得点空状态里的「套一整套流程…」。",k:["K8"]},
+    {s:0,w:"你",t:"选「英文综述」，写一句课题",d:"课题主题先填了项目名，改成一句具体的课题。",act:2},
+    {s:0,w:"你",t:"填项目全局设定",d:"去向、综述角度、读者与文风、目标篇幅、综述深度、文献数据抽取表；能填就填，空着也能应用。",ans:6},
+    {s:1,w:"Mesa",t:"项目群开张",d:"页签变成项目群 / 文件 / 定时任务 / 成员；步进器上五位负责人都灰着，右栏概况是项目汇总。",see:"group"},
+    {s:1,w:"项目助手",t:"发开场卡",d:"上半是路线图：谁负责、交什么、你要做几次什么；下半是全局设定里空着的项。",k:["K10"],see:"group"},
+    {s:1,w:"你",t:"看一眼成员页",d:"审稿人要绑能看项目的四家之一；新项目的授权清单按推荐默认开。",act:1,see:"members"},
+    {s:2,w:"检索",t:"来私聊问开工前的事",d:"核心问题、纳入标准、规模、深度，一次一件、附建议，答清的写进任务书。",ans:3,k:["K6","K7"],see:"dm-search"},
+    {s:2,w:"你",t:"拉顾问进来聊，点开工",d:"拿不准儿童研究要不要收，@ 微生物学顾问拉进来；聊完点开工卡上的「开工」。",act:2,see:"dm-search"},
+    {s:2,w:"检索",t:"检索只用开放库",d:"OpenAlex，配了 MCP 还有 Consensus、Undermind。订阅库查不到。",k:["K5"]},
+    {s:2,w:"Mesa",t:"干活约 50 分钟",d:"侧栏写「在做」，右栏概况写用时；你去忙别的。期间合盖或关掉 Mesa，这一轮就停了。",wait:50,k:["K2"],see:"dm-search"},
+    {s:2,w:"检索",t:"交差",d:"三段说明：做了什么、要你判断的、对下游的影响；下面紧跟 Mesa 核对。概况「要你」+3。",see:"dm-search"},
+    {s:2,w:"你",t:"定 3 篇待确认",d:"右侧栏逐篇点纳入或排除。",ans:3},
+    {s:2,w:"你",t:"下 9 篇付费墙全文",d:"逐篇点「官网」用学校账号下，存进下载文件夹 Mesa 自动收进 papers/。",dl:9,k:["K1"]},
+    {s:2,w:"你",t:"审检索，保存",d:"评审页看清单、过程、文件，保存进项目。",rev:1,k:["K9"]},
+    {s:3,w:"精读",t:"自动开工，先问一件花钱的事",d:"你一保存检索，精读就按授权自动开；先问要不要分 4 路。",ans:1,see:"dm-notes"},
+    {s:3,w:"精读",t:"分 4 路跑约 47 分钟",d:"分路块写「分 4 路 · 4 在做」；Claude 的 5 小时额度已用 82%。",wait:47,k:["K4","K2"],see:"dm-notes"},
+    {s:3,w:"Mesa",t:"全文陆续到，自动补读",d:"你下好的全文进精读的待办，和下一轮一起做。"},
+    {s:3,w:"你",t:"审精读，保存",d:"评审页「笔记」顶上有抽查 3 篇（可选）；扫描件这类问题它会来问。",rev:1,ans:1,see:"review"},
+    {s:4,w:"大纲",t:"来问定框架里没定的",d:"六问里已定的跳过，比如「读者」在建项目时就填了，显示「按已定」不再问。",ans:3,k:["K6"],see:"dm-outline"},
+    {s:4,w:"Mesa",t:"覆盖检查数出薄的节，大纲提单",d:"补文献单在清单内，自动发出；群里开线程，概况写「在做」。",wait:20,k:["K3"],see:"thread"},
+    {s:4,w:"你",t:"链上逐步审",d:"检索补检 → 精读补读 → 大纲重看，每步审一次。",rev:3,wait:90,k:["K3"],see:"thread"},
+    {s:4,w:"你",t:"审大纲，保存",d:"",rev:1},
+    {s:5,w:"初稿",t:"来问分几路写，然后开写",d:"某节不够就标 [待补]、提单补文献（又一条链）。",ans:1,wait:90,k:["K4"]},
+    {s:5,w:"审稿人",t:"每轮做完自动只读看一遍",d:"列出值得你看的地方，不判通过、不打分；你结合证据等级审。",rev:4},
+    {s:5,w:"你",t:"导入导师的 Word 批注",d:"进初稿的待办，下一轮处理，再审一次。",act:1,rev:1,k:["K12"]},
+    {s:6,w:"你",t:"逐条决定、逐条裁决、选样式、填声明",d:"审查报告约 12 条，[待核实] 与存疑条目约 7 条，引用样式 1 次，转载许可与作者声明各一份。",ans:21,k:["K12"]},
+    {s:6,w:"你",t:"审定稿，保存",d:"项目群顶上出现「成果」入口。之后若在 Word 里改，照旧走导入批注。",rev:1,k:["K13","K14"]}
+  ];
+  var SEE = {"group":"项目群","members":"成员页","dm-search":"检索私聊","dm-notes":"精读私聊","dm-outline":"大纲私聊","thread":"补文献线程","review":"精读评审页"};
+  var cur = 0;
+  function esc(s){return String(s).replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});}
+  function sevName(s){return s==="hi"?"高":s==="mid"?"中":"低";}
+  function sum(upto){
+    var t={act:0,ans:0,rev:0,dl:0,wait:0};
+    STEPS.slice(0,upto+1).forEach(function(x){ ["act","ans","rev","dl","wait"].forEach(function(k){ t[k]+= (x[k]||0); }); });
+    return t;
+  }
+  function hours(m){ return m>=60 ? (Math.round(m/6)/10)+" 小时" : m+" 分钟"; }
+  function render(){
+    var x = STEPS[cur];
+    document.getElementById("stages").innerHTML = STAGES.map(function(n,i){
+      var kc = 0; STEPS.forEach(function(s){ if(s.s===i && s.k) s.k.forEach(function(k){ if(K[k].sev==="hi") kc++; }); });
+      var cls = i===x.s ? "on" : (i<x.s ? "done" : "");
+      var first = STEPS.findIndex(function(s){return s.s===i;});
+      return '<button type="button" class="stg '+cls+'" data-jump="'+first+'"><span class="n">'+i+'</span>'+esc(n)+(kc?'<span class="kc">高 '+kc+'</span>':'')+'</button>';
+    }).join("");
+    var h = '<div class="meta"><span class="who'+(x.w==="你"?" you":"")+'">'+esc(x.w)+'</span><span>第 '+(cur+1)+' 步 · '+esc(STAGES[x.s])+'</span></div><h3>'+esc(x.t)+'</h3>';
+    if(x.d) h += '<p class="detail">'+esc(x.d)+'</p>';
+    (x.k||[]).forEach(function(k){ var b=K[k]; h += '<div class="bump '+b.sev+'"><div class="bh"><span class="sev '+b.sev+'">卡点 '+k+' · '+sevName(b.sev)+'</span>'+esc(b.name)+'</div><div class="fix"><span class="muted">为什么卡：</span>'+esc(b.why)+'</div><div class="fix"><span class="muted">怎么改：</span>'+b.fix+'</div></div>'; });
+    if(!x.k) h += '<p class="muted" style="font-size:13px">这一步不卡。</p>';
+    document.getElementById("now").innerHTML = h;
+    var t = sum(cur);
+    document.getElementById("tally").innerHTML = '<div><span>点一下的操作</span><b>'+t.act+'</b></div><div><span>回答 / 决定</span><b>'+t.ans+'</b></div><div><span>审</span><b>'+t.rev+' 次</b></div><div><span>下全文</span><b>'+t.dl+' 篇</b></div><div><span>机器干活（你等）</span><b>'+hours(t.wait)+'</b></div>';
+    document.getElementById("see").innerHTML = x.see ? '<a href="'+MOCK+'#'+x.see+'" target="_blank" rel="noopener">在界面稿里看「'+esc(SEE[x.see])+'」</a>' : '<span class="muted">这一步没有对应的界面稿页面</span>';
+    document.getElementById("bar").style.width = ((cur+1)/STEPS.length*100)+"%";
+    document.getElementById("cnt").textContent = (cur+1)+" / "+STEPS.length;
+    document.getElementById("prev").disabled = cur===0;
+    document.getElementById("next").textContent = cur===STEPS.length-1 ? "从头再看" : "下一步 ›";
+  }
+  function board(){
+    var html = STAGES.map(function(n,i){
+      var steps = STEPS.map(function(s,j){return [s,j];}).filter(function(p){return p[0].s===i;});
+      var hi=0, all=0; steps.forEach(function(p){ (p[0].k||[]).forEach(function(k){ all++; if(K[k].sev==="hi") hi++; }); });
+      return '<div class="bstage"><div class="bsh"><b>'+i+' · '+esc(n)+'</b>'+(hi?'<span class="sev hi">高 '+hi+'</span>':'')+'<span class="sum">'+steps.length+' 步 · 卡点 '+all+' 处</span></div><div class="bsteps">'+steps.map(function(p){
+        var s=p[0], j=p[1];
+        return '<button type="button" class="bstep" data-jump="'+j+'"><span class="i">'+(j+1)+'</span><span class="who'+(s.w==="你"?" you":"")+'">'+esc(s.w)+'</span><span class="t"><b>'+esc(s.t)+'</b>'+(s.d?'<span>'+esc(s.d)+'</span>':'')+(s.k?'<span class="ks">'+s.k.map(function(k){return '<span class="sev '+K[k].sev+'">'+k+' '+esc(K[k].name)+'</span>';}).join("")+'</span>':'')+'</span></button>';
+      }).join("")+'</div></div>';
+    }).join("");
+    document.getElementById("board").innerHTML = html;
+    var rows = Object.keys(K).map(function(k){ var b=K[k]; return '<tr><td class="k">'+k+'</td><td><span class="sev '+b.sev+'">'+sevName(b.sev)+'</span></td><td><b>'+esc(b.name)+'</b><div class="muted" style="font-size:12px">'+esc(b.where)+'</div></td><td>'+esc(b.why)+'</td><td>'+b.fix+'</td><td><span class="st '+b.st[0]+'">'+esc(b.st[1])+'</span></td></tr>'; }).join("");
+    document.getElementById("ktable").innerHTML = '<thead><tr><th>编号</th><th>程度</th><th>卡点</th><th>为什么卡</th><th>怎么改</th><th>状态</th></tr></thead><tbody>'+rows+'</tbody>';
+    var t = sum(STEPS.length-1), hi=0, mid=0, lo=0;
+    Object.keys(K).forEach(function(k){ if(K[k].sev==="hi") hi++; else if(K[k].sev==="mid") mid++; else lo++; });
+    document.getElementById("kpis").innerHTML =
+      '<div class="kpi"><b>'+t.ans+'</b><span>回答与逐条决定</span></div>'+
+      '<div class="kpi"><b>'+t.rev+' 次</b><span>审（补文献链占 3 次一条）</span></div>'+
+      '<div class="kpi"><b>'+hours(t.wait)+'</b><span>机器干活，你可以走开</span></div>'+
+      '<div class="kpi"><b>'+(hi+mid+lo)+' 处</b><span>卡点：高 '+hi+' · 中 '+mid+' · 低 '+lo+'</span></div>';
+  }
+  document.addEventListener("click", function(e){
+    var j = e.target.closest("[data-jump]");
+    if(j){ cur = +j.getAttribute("data-jump"); render(); document.querySelector(".player").scrollIntoView({block:"start",behavior:"smooth"}); return; }
+    if(e.target.closest("#next")){ cur = cur===STEPS.length-1 ? 0 : cur+1; render(); }
+    if(e.target.closest("#prev")){ if(cur>0){ cur--; render(); } }
+  });
+  document.addEventListener("keydown", function(e){
+    if(e.target.closest("input,textarea")) return;
+    if(e.key==="ArrowRight"){ cur=Math.min(STEPS.length-1,cur+1); render(); }
+    if(e.key==="ArrowLeft"){ cur=Math.max(0,cur-1); render(); }
+  });
+  board(); render();
+})();
+</script>
