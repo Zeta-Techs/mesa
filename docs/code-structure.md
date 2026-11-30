@@ -124,6 +124,8 @@ pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层
                              #   挂在 ChatSurface 滚动流最底（当前轮实时回复下方），展示每条待发消息与附件卡、气泡内原地编辑器（IME 护栏、保留出图抬头与附件路径、回合已结束时显示「保存并发送」）、撤回与队首「立即发送 / 发送」
   components/LiveTurnTimeline.tsx # 原生活跃回合实时工具时间线（2026-11-30）：
                              #   直接消费 `channel.liveTools` 渲染进行中/刚结束步骤、流式输出尾段、ACP 行内 diff 与子 Agent 折叠进展，已落盘普通步骤按 callId 自动让位给 ConversationView
+  components/TurnDiffCard.tsx # 每轮改动摘要卡（2026-11-30）：
+                             #   挂在已完成并修改过文件的助手回答下方，默认折叠成「本轮改动 · N 个文件 +X −Y」，展开支持逐文件 diff、跳转预览/改动面板以及对任意差异行写行内批注并一键带入输入框
   components/ImageModelMark.tsx # 聊天出图模式里出图模型的标识：vendorForModel 认得出画 VendorIcon，认不出 / 没选画 Lucide Palette（不用图片图标，
                              #   放「+」旁像附件）；胶囊、「+」菜单「画图」、消息上方「出图 · 模型」三处共用；尺寸只收 12/13/14（Tailwind 类名写死）
   components/ImageModelPicker.tsx # 出图模型选择浮层：搜索 → 最近用过 → 推荐（各家最新）→ 按家族折叠；下方放不下翻到上方；
@@ -806,6 +808,10 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              # 入队、FIFO 出队判定（completed 自动续发 / cancelled·failed·切模式暂停 / sendingNowId 打断后立即发出 / 编辑队首暂缓）、失败插回队首防丢消息、原地编辑 payload 拆分与还原（保留出图抬头与附件路径）
   live-turn.ts               # 原生活跃回合实时工具时间线纯逻辑（2026-11-30，tests/live-turn.test.ts）：
                              # 从当前回合已落盘消息提取 callId 去重，分组主会话与子 Agent 步骤，复用 lineDiff 与输出尾段截断
+  turn-diff.ts               # 每轮改动摘要卡纯逻辑（2026-11-30，tests/turn-diff.test.ts）：
+                             # 聚合已完成助手回合中 edit/write/delete 成功工具，合并同文件多处改动与行数统计
+  inline-review.ts           # 文件改动与方案行内批注纯逻辑（2026-11-30，tests/turn-diff.test.ts）：
+                             # Markdown 方案按标题/段落拆分与多条批注结构化格式化回传
   chat-cite.ts               # 聊天回复里的 [@key] 引用段（与 citation.rs extract_cite_keys 同口径）、胶囊字样 citeLabel、cite_lookup 30 秒缓存
   chat-inline-refs.ts        # 回复上屏后的就地加工：文件路径 → .md-file-link（existing_files 核实、15 秒缓存）、引用键 → .md-cite-item
                              # （先键名占位再换作者年份）、商量对话里的「开始」→ .md-step-start（linkStepStart，只在商量对话调）；只动 DOM，sanitize 之后做（tests/chat-inline-refs.test.ts）

@@ -4,13 +4,16 @@ import {
   ChevronLeft,
   ChevronRight,
   CornerDownLeft,
+  MessageSquarePlus,
   PanelBottomOpen,
   PenLine,
   Terminal,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import type { DecisionPreview } from "../chat-channel";
 import { IS_MAC } from "../hotkeys";
+import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } from "../inline-review";
 import type { WaitKey } from "../terminal-wait";
 import type { AskAction, AskQuestion, AskReview, ClaudeAsk } from "../tui-ask";
 import ChatMarkdown from "./ChatMarkdown";
@@ -932,8 +935,13 @@ function PlanCard({
 }) {
   const [draft, setDraft] = useState("");
   const [replied, setReplied] = useReplyLock();
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [activeSec, setActiveSec] = useState<string | null>(null);
+  const [secDraft, setSecDraft] = useState("");
+  const [annotations, setAnnotations] = useState<ReviewAnnotation[]>([]);
   const primary = plan.go.find((o) => o.primary) ?? null;
   const hasDraft = Boolean(draft.trim());
+  const planSections = plan.text && !plan.fromScreen ? splitPlanSections(plan.text) : [];
   const pick = (opt: DecisionOption) => () => {
     if (replied) return;
     if (opt.receipt) setReplied(opt.receipt);
@@ -945,6 +953,29 @@ function PlanCard({
     if (plan.reviseReceipt) setReplied(plan.reviseReceipt);
     plan.onRevise(text);
     setDraft("");
+  }
+  function addSectionAnnotation(sec: { id: string; heading: string; body: string }) {
+    if (!secDraft.trim()) return;
+    setAnnotations((prev) => [
+      ...prev,
+      {
+        id: `${sec.id}:${Date.now()}`,
+        source: `方案 · ${sec.heading}`,
+        excerpt: sec.body || sec.heading,
+        comment: secDraft.trim(),
+      },
+    ]);
+    setSecDraft("");
+    setActiveSec(null);
+  }
+  function submitAnnotations() {
+    if (!plan.onRevise || replied || annotations.length === 0) return;
+    const text = formatReviewAnnotations(annotations, "请按以下方案批注修改方案，先不开工：");
+    if (!text) return;
+    if (plan.reviseReceipt) setReplied(plan.reviseReceipt);
+    plan.onRevise(text);
+    setAnnotations([]);
+    setAnnotateMode(false);
   }
   return (
     <CardShell
@@ -990,11 +1021,127 @@ function PlanCard({
     >
       {plan.text && (
         <div className="mx-4 mb-3 max-h-[min(24rem,45vh)] overflow-y-auto rounded-lg border border-hairline bg-canvas px-3.5 py-2.5 ccode-chat-scroll">
+          {plan.onRevise && !replied && planSections.length > 0 && (
+            <div className="mb-2 flex items-center justify-between border-b border-hairline/70 pb-1.5 text-micro text-l4">
+              <span>{annotateMode ? "点每一节右侧的「+ 批注」逐段写意见" : "方案预览"}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAnnotateMode((v) => !v);
+                  setActiveSec(null);
+                }}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1"
+              >
+                <MessageSquarePlus size={12} aria-hidden="true" />
+                <span>{annotateMode ? "返回阅读视图" : "逐段批注"}</span>
+              </button>
+            </div>
+          )}
           {plan.fromScreen ? (
             <>
               <div className="whitespace-pre-wrap break-words text-sm leading-6 text-l2">{plan.text}</div>
               <div className="mt-1 text-micro text-l4">照终端里显示的抄下来；方案长时这里只有屏上那一截，全文点「露出终端」看</div>
             </>
+          ) : annotateMode && planSections.length > 0 ? (
+            <div data-plan-annotate-list="1" className="space-y-2.5">
+              {planSections.map((sec) => (
+                <div key={sec.id} className="rounded-md border border-hairline/80 bg-raised/40 px-2.5 py-2">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-xs font-medium text-l1">{sec.heading}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSec(sec.id);
+                        setSecDraft("");
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+                    >
+                      <MessageSquarePlus size={11} aria-hidden="true" />
+                      批注
+                    </button>
+                  </div>
+                  {sec.body && (
+                    <div className="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-l3">
+                      {sec.body}
+                    </div>
+                  )}
+                  {activeSec === sec.id && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        addSectionAnnotation(sec);
+                      }}
+                      className="mt-2 flex items-center gap-1.5 border-t border-hairline pt-1.5"
+                    >
+                      <input
+                        autoFocus
+                        value={secDraft}
+                        onChange={(e) => setSecDraft(e.target.value)}
+                        aria-label={`批注方案：${sec.heading}`}
+                        placeholder="写下对这一节的修改意见…"
+                        className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!secDraft.trim()}
+                        className="rounded bg-mesa-amber px-2 py-0.5 text-micro font-medium text-mesa-amber-ink disabled:opacity-40"
+                      >
+                        添加
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="取消这一节批注"
+                        onClick={() => setActiveSec(null)}
+                        className="rounded p-1 text-l4 hover:bg-hover hover:text-l1"
+                      >
+                        <X size={12} aria-hidden="true" />
+                      </button>
+                    </form>
+                  )}
+                </div>
+              ))}
+              {annotations.length > 0 && (
+                <div
+                  data-plan-annotations="1"
+                  className="rounded-md border border-mesa-amber/30 bg-mesa-amber/5 px-2.5 py-2 text-xs"
+                >
+                  <div className="mb-1 flex items-center gap-2">
+                    <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>
+                    <button
+                      type="button"
+                      onClick={submitAnnotations}
+                      className="ml-auto rounded-md bg-mesa-amber px-2.5 py-1 text-micro font-medium text-mesa-amber-ink hover:brightness-105"
+                    >
+                      按批注改方案
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAnnotations([])}
+                      className="rounded px-1.5 py-1 text-micro text-l4 hover:bg-hover hover:text-l2"
+                    >
+                      清空
+                    </button>
+                  </div>
+                  <ul className="space-y-0.5 text-micro text-l2">
+                    {annotations.map((a) => (
+                      <li key={a.id} className="flex items-start gap-1.5">
+                        <span className="min-w-0 flex-1">
+                          <span className="text-l3">{a.source}</span>：{a.comment}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="移除方案批注"
+                          onClick={() => setAnnotations((prev) => prev.filter((x) => x.id !== a.id))}
+                          className="shrink-0 rounded p-0.5 text-l4 hover:bg-hover hover:text-l1"
+                        >
+                          <X size={11} aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           ) : (
             <ChatMarkdown text={plan.text} cwd={plan.cwd} />
           )}

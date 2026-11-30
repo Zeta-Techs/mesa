@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 新增：**每轮改动摘要卡（Turn Diff Card）、改动/方案行内批注与 ACP 无重启按方案开工**——① 完成了文件修改的助手回答下方新增默认折叠的「本轮改动 · N 个文件 +X −Y」摘要卡，展开可逐文件查看合并后的红绿差异、直达右侧 **预览** / **改动** 面板；② 在改动差异行或方案确认卡（**逐段批注** 视图）中可逐条添加行内批注，一键结构化打包带入输入框或直接打回修改方案；③ 原生 ACP 协议家在「只讨论 / 计划」模式答完方案后，底部提供 **按方案开工（帮我批准 / 请求批准）** 快捷栏，经协议原地热切权限并直接开工，无需重启进程。
 - 新增：**原生活跃回合接入全事件流实时工具时间线（实时输出、行内 diff 与子 Agent 折叠）**——ACP 与 Claude 原生（及 Codex / Qwen / OpenCode 结构化通道）在回答进行中不再干等会话文件落盘：后端 `ChannelSnapshot.liveTools` 实时收集本轮工具调用、命令流式输出尾段、ACP 结构化文件 `diff` 与子 Agent（Claude `parent_tool_use_id` / ACP v2 子 `sessionId`）嵌套步骤并在出站前统一脱敏；聊天层在实时回复上方展示可折叠的「实时步骤」时间线，可随时展开查看正在跑的命令尾段与红绿行内差异、折叠查看子任务进展，已落盘的普通步骤自动让位避免重复。
 - 新增：**原生模式接入 CLI 动态斜杠命令、实时计划进度卡与上下文用量回传**——ACP（`available_commands_update`、`plan` / `plan_update`、`usage_update`）与 Claude 原生通道（`system:init` `slash_commands` 与 `initialize` 控制回包 `commands`）现实时驱动聊天层：① 输入框 `/` 菜单自动同步当前 CLI 实际可用的斜杠命令与自定义技能/插件命令（已知命令保留简洁中文说明，新增命令展示原生说明与参数提示）；② ACP 原生回合进行中实时在回复上方展示结构化计划进度卡（无需等待会话文件落盘）；③ 消费 ACP `usage_update` 补足上下文圆环读数与窗口上限（让不写用量进会话文件的 ACP 家也能实时看到上下文占比）。
 - 新增：**原生模式支持会话内原地热切模型与思考档（不重启进程、不打断后台任务）**——ACP 协议七家与 Claude Code 原生通道现将 CLI 上报的模型列表、当前模型与思考档配置（`configOptions` / v1 `models` / `config_option_update` / Claude `system:init`）实时同步到聊天层模型菜单，并新增 `chat_channel_set_model` / `chat_channel_set_effort` 通道命令。在协议支持列表中切换模型（Claude 原生支持任意模型 `set_model`）或思考档（`thinking` / `thought_level` / `reasoning_effort`）时直接经官方协议原地生效；若选择了不在原生列表内的自定义网关模型，或在空闲时协议切换失败，自动平滑回退到按会话重开接回，生成中遇到拒绝则仅提示不打断当前轮。

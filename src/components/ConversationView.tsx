@@ -31,6 +31,8 @@ import { Collapse, FoldMark } from "./PageFrame";
 import ChatMarkdown, { ChatCodeBlock, ChatFileCard, ChatImageCard } from "./ChatMarkdown";
 import ChatSelectionBar from "./ChatSelectionBar";
 import ImageModelMark from "./ImageModelMark";
+import TurnDiffCard from "./TurnDiffCard";
+import { summarizeTurnDiff } from "../turn-diff";
 import { rangePlainText } from "../chat-copy";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import { splitLaunchPrompt } from "../project-context";
@@ -290,6 +292,7 @@ export default function ConversationView({
   onForkHere,
   onReportMismatch,
   onQuote,
+  onInsertReview,
   queuedNote,
   onOpenFile,
   suppressLiveMark = false,
@@ -317,6 +320,8 @@ export default function ConversationView({
   /** 最新一条回答下面的「和终端对不上」：带上两边当时的内容去反馈（聊天层传，chat-mismatch.ts；回放页不传） */
   onReportMismatch?: () => void;
   onQuote?: (quote: ChatQuote) => void;
+  /** 每轮改动摘要卡里的行内批注一键带入输入框（聊天层传；只读回放页不传） */
+  onInsertReview?: (text: string) => void;
   /** 排队气泡下那一行怎么写（聊天层按这家 CLI 的真实行为传，mid-turn-send.ts）；action 只挂在最后一条排着的气泡上 */
   queuedNote?: {
     text: string;
@@ -1010,6 +1015,17 @@ export default function ConversationView({
         {seg.answer && (
           <>
             <div data-chat-answer="1" data-search-block={hit && messages[focusIndex]?.blocks.some((block) => seg.answer!.blocks.includes(block)) || undefined}>{renderBlocks(seg.answer, answerKey, false, hit)}</div>
+            {!seg.live && (() => {
+              const turnDiff = summarizeTurnDiff(seg.items, cwd ?? null, IS_WINDOWS);
+              return turnDiff ? (
+                <TurnDiffCard
+                  summary={turnDiff}
+                  cwd={cwd}
+                  onOpenFile={onOpenFile}
+                  onInsertReview={onInsertReview}
+                />
+              ) : null;
+            })()}
             {messageActions(
               seg.answer,
               answerKey,
@@ -1019,6 +1035,17 @@ export default function ConversationView({
             )}
           </>
         )}
+        {!seg.answer && !seg.live && (() => {
+          const turnDiff = summarizeTurnDiff(seg.items, cwd ?? null, IS_WINDOWS);
+          return turnDiff ? (
+            <TurnDiffCard
+              summary={turnDiff}
+              cwd={cwd}
+              onOpenFile={onOpenFile}
+              onInsertReview={onInsertReview}
+            />
+          ) : null;
+        })()}
       </div>
     );
   }

@@ -1598,3 +1598,114 @@ test("原生活跃回合实时工具时间线：展开流式输出与行内 diff
     await env.cleanup();
   }
 });
+
+test("每轮改动摘要卡（Turn Diff Card）行内批注带入输入框，以及 ACP 计划模式无重启按方案开工", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  try {
+    const inlinePerms: string[] = [];
+    const planLeft: Array<string | null> = [];
+    const sent: string[] = [];
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "kimi",
+            attention: "done",
+            cwd: "/repo",
+            launchPick: {
+              agentId: "kimi",
+              profileId: "p1",
+              profiles: [{ value: "p1", label: "Kimi" }],
+              models: ["kimi-k2.5"],
+              model: "kimi-k2.5",
+              effortLevels: [],
+              effort: "",
+              permission: "discuss",
+              permissionMode: "ask",
+              permissionModes: ["ask", "auto", "full"],
+              readonlySupported: true,
+              editable: true,
+            },
+            channel: baseChannel({
+              agent: "kimi",
+              kind: "acp",
+              turn: { seq: 1, status: "completed", stopReason: "end_turn", startedAt: 100, endedAt: 200 },
+            }),
+            messages: [
+              { role: "user", blocks: [{ kind: "text", text: "出方案并改一下 demo.ts", toolName: null }], timestamp: null, usage: null },
+              {
+                role: "assistant",
+                blocks: [
+                  {
+                    kind: "tool_use",
+                    callId: "ed-1",
+                    toolName: "Edit",
+                    text: JSON.stringify({ file_path: "/repo/src/demo.ts", old_string: "const a = 1;", new_string: "const a = 2;" }),
+                  },
+                  { kind: "tool_result", callId: "ed-1", toolName: null, text: "ok" },
+                  { kind: "text", text: "方案如下：第一步修改 demo.ts。", toolName: null },
+                ],
+                timestamp: null,
+                usage: null,
+              },
+            ],
+            onInlinePermission: (tier: string) => inlinePerms.push(tier),
+            onPlanLeft: (tier: string | null) => planLeft.push(tier),
+            onSend: async (text: string) => {
+              sent.push(text);
+              return null;
+            },
+          }),
+        ),
+      );
+    });
+
+    // 1. Turn Diff Card 默认收起并展示文件数与行数，展开后可对差异行写批注并带入输入框
+    const card = env.rootEl.querySelector("[data-turn-diff-card='1']") as HTMLElement | null;
+    assert.ok(card, "完成修改文件的回合应渲染每轮改动摘要卡");
+    assert.ok(card.textContent?.includes("本轮改动 · 1 个文件"));
+    await act(async () => {
+      (card.querySelector("button") as HTMLButtonElement).click();
+    });
+    const fileRow = card.querySelector("[data-turn-diff-file='demo.ts']") as HTMLElement | null;
+    assert.ok(fileRow);
+    await act(async () => {
+      (fileRow.querySelector("button") as HTMLButtonElement).click();
+    });
+    const annotateBtn = card.querySelector("button[aria-label^='批注第']") as HTMLButtonElement | null;
+    assert.ok(annotateBtn, "差异行应提供行内批注入口");
+    await act(async () => {
+      annotateBtn.click();
+    });
+    const input = card.querySelector("input[aria-label='输入行内批注']") as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(input, "改成 const a = 3");
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      findButton(card, "添加批注")!.click();
+    });
+    assert.ok(card.querySelector("[data-turn-diff-annotations='1']")?.textContent?.includes("待回传批注（1）"));
+    await act(async () => {
+      findButton(card, "带入输入框")!.click();
+    });
+    const composer = env.rootEl.querySelector("textarea") as HTMLTextAreaElement;
+    assert.ok(composer.value.includes("demo.ts") && composer.value.includes("改成 const a = 3"), "批注应结构化带入主输入框");
+
+    // 2. ACP 计划模式方案就绪条：点击「按方案开工（帮我批准）」原地热切权限并发送开工句
+    const planBar = env.rootEl.querySelector("[data-acp-plan-bar='1']") as HTMLElement | null;
+    assert.ok(planBar, "ACP 只讨论模式答完后应展示无重启按方案开工栏");
+    await act(async () => {
+      findButton(planBar, "按方案开工（帮我批准）")!.click();
+    });
+    assert.deepEqual(inlinePerms, ["auto"]);
+    assert.deepEqual(planLeft, ["auto"]);
+    assert.ok(sent.some((s) => s.includes("按上面的方案开始实施")));
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});

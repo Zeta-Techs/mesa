@@ -1847,6 +1847,7 @@ export default function ChatSurface({
     return () => window.clearTimeout(t);
   }, [coldAt]);
   const [coldDismissed, setColdDismissed] = useState<string | null>(null);
+  const [acpPlanDismissed, setAcpPlanDismissed] = useState<string | null>(null);
   const coldHint =
     running && !generating && !decision && compactRun
       ? coldCacheHint({ ...cacheInput, now: Date.now() })
@@ -2301,6 +2302,7 @@ export default function ChatSurface({
               onForkHere={onForkFrom}
               onReportMismatch={running && onReportMismatch ? () => onReportMismatch("turn") : undefined}
               onQuote={(quote) => setSeedInsert({ text: "", paths: [], quote })}
+              onInsertReview={(text) => setSeedInsert({ text, paths: [] })}
               onOpenFile={(file) => {
                 if (onOpenFile) {
                   onOpenFile(file);
@@ -2500,6 +2502,75 @@ export default function ChatSurface({
               )}
             </div>
           )}
+          {/* 原生 ACP 计划模式收尾：支持无重启一键切出只讨论并按方案开工 */}
+          {(() => {
+            if (
+              !running ||
+              generating ||
+              settling ||
+              decision ||
+              readOnly ||
+              planStartBlocked ||
+              launchPick?.permission !== "discuss" ||
+              channel?.kind !== "acp" ||
+              channel.connection !== "connected" ||
+              !onInlinePermission ||
+              shownMessages.length === 0
+            ) {
+              return null;
+            }
+            const lastMsg = shownMessages[shownMessages.length - 1];
+            if (!lastMsg || lastMsg.role !== "assistant" || lastMsg.queued) return null;
+            const lastText = lastMsg.blocks
+              .filter((b) => b.kind === "text")
+              .map((b) => b.text)
+              .join("\n")
+              .trim();
+            if (!lastText) return null;
+            const spec = nativeInlinePermissionSpec("acp", agentId);
+            if (!spec || (!spec.args.auto && !spec.args.ask)) return null;
+            const planKey = chatMessageKey(lastMsg);
+            if (acpPlanDismissed === planKey) return null;
+            const startWith = (tier: "auto" | "ask") => {
+              setAcpPlanDismissed(planKey);
+              onPlanLeft?.(tier);
+              onInlinePermission(tier);
+              void sendFromComposer("按上面的方案开始实施。");
+            };
+            return (
+              <div
+                data-acp-plan-bar="1"
+                className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-raised/60 px-3 py-2 text-xs"
+              >
+                <span className="min-w-0 flex-1 text-l2">方案已就绪，要切出只讨论直接开工吗？</span>
+                {spec.args.auto && (
+                  <button
+                    type="button"
+                    onClick={() => startWith("auto")}
+                    className="rounded-md bg-mesa-amber px-2.5 py-1 text-xs font-medium text-mesa-amber-ink hover:brightness-105"
+                  >
+                    按方案开工（帮我批准）
+                  </button>
+                )}
+                {spec.args.ask && (
+                  <button
+                    type="button"
+                    onClick={() => startWith("ask")}
+                    className="rounded-md border border-field bg-canvas px-2.5 py-1 text-xs text-l2 hover:bg-hover hover:text-l1"
+                  >
+                    按方案开工（请求批准）
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAcpPlanDismissed(planKey)}
+                  className="rounded px-1.5 py-1 text-xs text-l4 hover:bg-hover hover:text-l2"
+                >
+                  继续讨论
+                </button>
+              </div>
+            );
+          })()}
           {acpQueue && acpQueue.items.length > 0 && acpQueueActions && (
             <AcpQueuedBubbles
               queue={acpQueue}
