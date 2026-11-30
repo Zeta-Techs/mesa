@@ -12,7 +12,9 @@
 //! - 边写边显示要 `--include-partial-messages`（stream_event 的 text_delta）；一轮以 `result` 收尾；停是 `control_request` interrupt。
 //! - 「本会话都允许」：把 permission_suggestions 的落点一律改成 session 再回（updatedPermissions），不让 Claude 写设置文件（CLI 配置只读）。
 
-use super::acp::{accept, write_line, writer_of, AcpPrep};
+use super::acp::{
+    accept, extract_prompt_images, write_line, writer_of, AcpPrep, PromptImage,
+};
 use super::{
     feed, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier,
 };
@@ -32,6 +34,8 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub(crate) struct ClaudeState {
     session: Option<String>,
+    /// 本会话的工作目录（用于校验白名单内的多模态图片附件）
+    cwd: String,
     /// 当前会话正在用的模型（来自 system:init 或会话内 set_model 成功回包）
     model: Option<String>,
     next_id: i64,
@@ -163,6 +167,7 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
     let sid = prep.resume.clone();
     if let Ok(mut st) = ch.claude.lock() {
         st.session = sid.clone();
+        st.cwd = prep.cwd.clone();
     }
     let mut events = vec![
         ChannelEvent::Connected,
@@ -736,13 +741,40 @@ pub(crate) fn reply(
     Ok(())
 }
 
+/// 构造 Claude 原生 `user` 消息的 content：无有效图片时保持纯字符串，有图片时组装 Anthropic image + text 块数组
+pub(crate) fn build_claude_user_content(text: &str, images: &[PromptImage]) -> Value {
+    if images.is_empty() {
+        return Value::String(text.to_string());
+    }
+    let mut blocks: Vec<Value> = images
+        .iter()
+        .map(|img| {
+            json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": img.mime,
+                    "data": img.data_b64,
+                }
+            })
+        })
+        .collect();
+    blocks.push(json!({ "type": "text", "text": text }));
+    Value::Array(blocks)
+}
+
 /// 发一句：这一轮还在跑也能发（Claude 在这一轮里接着处理排着的话，result 只来一次）
 pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
     let writer = writer_of(ch)?;
-    let sid = ch.claude.lock().map_err(|_| "实时通道已关闭")?.session.clone().unwrap_or_default();
+    let (sid, cwd) = {
+        let st = ch.claude.lock().map_err(|_| "实时通道已关闭")?;
+        (st.session.clone().unwrap_or_default(), st.cwd.clone())
+    };
+    let images = extract_prompt_images(text, (!cwd.is_empty()).then_some(cwd.as_str()));
+    let content = build_claude_user_content(text, &images);
     let msg = json!({
         "type": "user",
-        "message": { "role": "user", "content": text },
+        "message": { "role": "user", "content": content },
         "parent_tool_use_id": null,
         "session_id": sid,
     });
@@ -936,5 +968,17 @@ mod tests {
             [ChannelEvent::LiveToolPatch { call_id, parent_id, status: Some("completed"), output_delta, .. }]
                 if call_id == "sub_1" && parent_id.as_deref() == Some("task_1") && output_delta.as_deref() == Some("file body")
         ));
+    }
+
+    #[test]
+    fn build_claude_user_content_keeps_plain_string_or_wraps_image_blocks() {
+        assert_eq!(build_claude_user_content("你好", &[]), json!("你好"));
+        let imgs = vec![PromptImage { mime: "image/png", data_b64: "AAAA".into() }];
+        let v = build_claude_user_content("/tmp/a.png\n看这张图", &imgs);
+        assert_eq!(v[0]["type"], "image");
+        assert_eq!(v[0]["source"]["type"], "base64");
+        assert_eq!(v[0]["source"]["media_type"], "image/png");
+        assert_eq!(v[0]["source"]["data"], "AAAA");
+        assert_eq!(v[1], json!({ "type": "text", "text": "/tmp/a.png\n看这张图" }));
     }
 }

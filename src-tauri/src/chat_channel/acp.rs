@@ -94,6 +94,10 @@ pub(crate) struct AcpState {
     /// 当前会话正在用的模型与思考档原值
     current_model: Option<String>,
     current_effort: Option<String>,
+    /// 本会话的工作目录（供白名单校验相对/项目内图片附件）
+    cwd: String,
+    /// initialize 协商出的图片多模态支持（v1 agentCapabilities.promptCapabilities.image / v2 capabilities.prompt.image）
+    supports_image: bool,
 }
 
 /// 剥掉 Windows `fs::canonicalize` 可能带入的 `\\?\` 前缀，保证 `session/new` / `session/load` 收到干净路径
@@ -533,6 +537,21 @@ fn auth_method(protocol: u64) -> &'static str {
     if protocol >= 2 { "auth/login" } else { "authenticate" }
 }
 
+/// initialize 协商结果是否声明支持图片多模态块（v1 agentCapabilities.promptCapabilities.image / v2 capabilities.prompt.image）
+pub(crate) fn supports_image_prompt(init: &Value, protocol: u64) -> bool {
+    if protocol >= 2 {
+        init.pointer("/result/capabilities/prompt/image")
+            .or_else(|| init.pointer("/result/capabilities/promptCapabilities/image"))
+            .or_else(|| init.pointer("/result/agentCapabilities/promptCapabilities/image"))
+            .and_then(Value::as_bool)
+            == Some(true)
+    } else {
+        init.pointer("/result/agentCapabilities/promptCapabilities/image")
+            .and_then(Value::as_bool)
+            == Some(true)
+    }
+}
+
 /// 能不能接回旧会话：v1 看 `agentCapabilities.loadSession`；v2 去掉了这个标记，
 /// `capabilities.session` 在就表示 list / resume / close 是基线能力（迁移清单 Clients 第 2 条）
 fn can_resume(init: &Value, protocol: u64) -> bool {
@@ -761,8 +780,11 @@ fn open_session(
             }
         }
     };
+    let supports_image = supports_image_prompt(&init, protocol);
     if let Ok(mut st) = ch.acp.lock() {
         st.protocol = protocol;
+        st.cwd = cwd.to_string();
+        st.supports_image = supports_image;
     }
     let agent = ch.acp.lock().map(|s| s.agent.clone()).unwrap_or_default();
     // Cursor ACP 2026.11 实测：session/new 前须先用本机已登录凭证跑一次 authenticate(cursor_login)
@@ -1915,16 +1937,159 @@ pub(crate) fn reply(ch: &Channel, request_id: &str, decision: &str) -> Result<()
     Ok(())
 }
 
+/// 原生多模态单图字节上限（10 MB）与单条消息最多附带图数
+const PROMPT_IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const PROMPT_IMAGE_MAX_COUNT: usize = 6;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PromptImage {
+    pub(super) mime: &'static str,
+    pub(super) data_b64: String,
+}
+
+/// 仅对光栅图片（PNG / JPEG / GIF / WebP）编码多模态 image 块；SVG 等矢量图跳过走纯路径文本
+pub(super) fn image_mime_for_path(path: &str) -> Option<&'static str> {
+    let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// 识别独立一行本地光栅图片路径（与前端 chat-image.ts 同口径）：
+/// - 严格跳过 `原图：` / `标注图：` / `图纸：` / `可编辑文件：` 改图与示意图前缀行；
+/// - 跳过 http(s) URL 与未加引号的普通句子。
+pub(super) fn standalone_image_path_from_line(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with("原图：")
+        || trimmed.starts_with("标注图：")
+        || trimmed.starts_with("图纸：")
+        || trimmed.starts_with("可编辑文件：")
+    {
+        return None;
+    }
+    let (unquoted, quoted) = if trimmed.len() > 1 && trimmed.starts_with('\'') && trimmed.ends_with('\'') {
+        (trimmed[1..trimmed.len() - 1].replace("'\\''", "'"), true)
+    } else if trimmed.len() > 1 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        (trimmed[1..trimmed.len() - 1].replace("\"\"", "\""), true)
+    } else {
+        (trimmed.to_string(), false)
+    };
+    let lower = unquoted.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file://") {
+        return None;
+    }
+    image_mime_for_path(&unquoted)?;
+    let bytes = unquoted.as_bytes();
+    let is_abs = unquoted.starts_with('/')
+        || unquoted.starts_with('~')
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/'));
+    let has_sep = unquoted.contains('/') || unquoted.contains('\\');
+    if !is_abs && !has_sep {
+        return None;
+    }
+    if !quoted {
+        if unquoted.contains(['，', '。', '、', '；', '：', '？', '！', '「', '」', '『', '』', '【', '】', ';', '?', '!'])
+            || unquoted.contains(" / ")
+            || unquoted.contains(": ")
+        {
+            return None;
+        }
+        if !is_abs {
+            if let Some(first_seg) = unquoted.split(['/', '\\']).next() {
+                if first_seg.chars().any(char::is_whitespace) {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(unquoted)
+}
+
+/// 从待发消息里安全提取白名单内的光栅图片并 base64 编码：
+/// - `使用 image-gen 技能` 开头的出图指令一律不升级为图片块（避免非看图模型报错且保留原技能路径口径）；
+/// - 复用 `pdf::read_whitelisted_sync` 白名单与 10 MB 上限，读不到/越权/超限静默跳过，仍按纯文本发送。
+pub(super) fn extract_prompt_images(text: &str, cwd: Option<&str>) -> Vec<PromptImage> {
+    if text.trim_start().starts_with("使用 image-gen 技能") {
+        return Vec::new();
+    }
+    use base64::Engine;
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines() {
+        if out.len() >= PROMPT_IMAGE_MAX_COUNT {
+            break;
+        }
+        let Some(raw) = standalone_image_path_from_line(line) else { continue };
+        let Some(mime) = image_mime_for_path(&raw) else { continue };
+        let resolved = if Path::new(&raw).is_absolute() || raw.starts_with('~') {
+            raw
+        } else if let Some(base) = cwd.filter(|s| !s.trim().is_empty()) {
+            Path::new(base).join(&raw).to_string_lossy().into_owned()
+        } else {
+            continue;
+        };
+        if !seen.insert(resolved.clone()) {
+            continue;
+        }
+        let Ok((bytes, _)) = crate::pdf::read_whitelisted_sync(
+            &resolved,
+            cwd,
+            PROMPT_IMAGE_MAX_BYTES,
+            |mb| format!("图片超过上限（{mb:.1} MB）"),
+        ) else {
+            continue;
+        };
+        let data_b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        out.push(PromptImage { mime, data_b64 });
+    }
+    out
+}
+
+/// 构造 ACP `session/prompt` 的 `prompt` 块数组（保留原始文本路径 + 附带原生 image 块）
+pub(crate) fn build_acp_prompt_blocks(text: &str, images: &[PromptImage]) -> Value {
+    let mut blocks: Vec<Value> = images
+        .iter()
+        .map(|img| json!({ "type": "image", "mimeType": img.mime, "data": img.data_b64 }))
+        .collect();
+    blocks.push(json!({ "type": "text", "text": text }));
+    Value::Array(blocks)
+}
+
 /// 原生模式发一句：session/prompt 的回包要等这一轮结束才到，这里不等，先开回合
 pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
     let writer = writer_of(ch)?;
+    let (supports_image, cwd) = {
+        let st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
+        if st.session.is_none() {
+            return Err("还没开好这段对话，稍等一下再发".into());
+        }
+        if st.turn_busy() {
+            return Err("这一轮还没结束，等它结束或先停止再发".into());
+        }
+        (st.supports_image, st.cwd.clone())
+    };
+    // 读盘与 base64 编码在锁外执行，避免持锁阻塞读线程
+    let images = if supports_image {
+        extract_prompt_images(text, (!cwd.is_empty()).then_some(cwd.as_str()))
+    } else {
+        Vec::new()
+    };
+    let prompt_blocks = build_acp_prompt_blocks(text, &images);
     let msg = {
         let mut st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
         let sid = st.session.clone().ok_or("还没开好这段对话，稍等一下再发")?;
         if st.turn_busy() {
             return Err("这一轮还没结束，等它结束或先停止再发".into());
         }
-        let (id, msg) = st.request("session/prompt", json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": text }] }));
+        let (id, msg) = st.request("session/prompt", json!({ "sessionId": sid, "prompt": prompt_blocks }));
         st.prompt = Some(id);
         // v2：idle 的 state_update 可能先于回包到，发出前就记上「在跑」
         st.running = st.protocol >= 2;
@@ -2738,5 +2903,60 @@ mod tests {
             ChannelEvent::LiveToolPatch { call_id, parent_id, .. }
                 if call_id == "sub-c1" && parent_id.as_deref() == Some("sub-session-9")
         ));
+    }
+
+    #[test]
+    fn multimodal_image_blocks_respect_capabilities_whitelist_and_exclusions() {
+        // 1. initialize 协商图片能力（v1 & v2）
+        let init_v1 = json!({ "result": { "agentCapabilities": { "promptCapabilities": { "image": true } } } });
+        let init_v1_no = json!({ "result": { "agentCapabilities": { "promptCapabilities": { "image": false } } } });
+        let init_v2 = json!({ "result": { "capabilities": { "prompt": { "image": true } } } });
+        assert!(supports_image_prompt(&init_v1, 1));
+        assert!(!supports_image_prompt(&init_v1_no, 1));
+        assert!(supports_image_prompt(&init_v2, 2));
+
+        // 2. 行识别：跳过改图前缀、URL、SVG 与自然语言句子
+        assert_eq!(standalone_image_path_from_line("原图：/tmp/a.png"), None);
+        assert_eq!(standalone_image_path_from_line("标注图：/tmp/b.png"), None);
+        assert_eq!(standalone_image_path_from_line("https://example.com/a.png"), None);
+        assert_eq!(standalone_image_path_from_line("/tmp/diagram.svg"), None);
+        assert_eq!(standalone_image_path_from_line("请看 figures/a.png，然后修图"), None);
+        assert_eq!(standalone_image_path_from_line("'figures/a b.png'").as_deref(), Some("figures/a b.png"));
+
+        // 3. 真实临时目录白名单抽图与 image-gen 排除
+        let dir = std::env::temp_dir().join(format!("ccode-acp-img-{}", uuid::Uuid::new_v4()));
+        let outside = std::env::temp_dir().join(format!("ccode-acp-outside-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("figs")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let ok_img = dir.join("figs").join("shot.png");
+        let outside_img = outside.join("secret.png");
+        std::fs::write(&ok_img, b"\x89PNG\r\n\x1a\nfake").unwrap();
+        std::fs::write(&outside_img, b"\x89PNG\r\n\x1a\nno").unwrap();
+
+        let cwd = dir.to_string_lossy().into_owned();
+        let prompt = format!(
+            "figs/shot.png\n{}\n原图：{}\n请描述这张图",
+            outside_img.display(),
+            ok_img.display()
+        );
+        let imgs = extract_prompt_images(&prompt, Some(&cwd));
+        assert_eq!(imgs.len(), 1, "只编码白名单内普通图片，越权路径与原图前缀均跳过");
+        assert_eq!(imgs[0].mime, "image/png");
+        assert!(!imgs[0].data_b64.is_empty());
+
+        let blocks = build_acp_prompt_blocks(&prompt, &imgs);
+        assert_eq!(blocks[0]["type"], "image");
+        assert_eq!(blocks[0]["mimeType"], "image/png");
+        assert_eq!(blocks[1]["type"], "text");
+        assert_eq!(blocks[1]["text"], prompt);
+
+        // 出图模式指令一律不升级为图片块
+        let gen_msg = format!(
+            "使用 image-gen 技能出图（出图模型 gpt-image-1，用 $MESA_IMAGE_TOOL 出图工具）：\nfigs/shot.png\n重画一张"
+        );
+        assert!(extract_prompt_images(&gen_msg, Some(&cwd)).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }
