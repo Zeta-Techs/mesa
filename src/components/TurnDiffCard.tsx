@@ -9,9 +9,8 @@ import {
   MessageSquarePlus,
   X,
 } from "lucide-react";
-import type { TurnDiffSummary, TurnFileChange } from "../turn-diff";
+import { turnFileDiffPath, type TurnDiffSummary, type TurnFileChange } from "../turn-diff";
 import { formatReviewAnnotations, type ReviewAnnotation } from "../inline-review";
-import { pathWithin } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
 import { useAppStore } from "../store";
 
@@ -113,7 +112,7 @@ export default function TurnDiffCard({
           {summary.files.map((file) => {
             const fileOpen = openFiles.has(file.key);
             const badge = KIND_BADGE[file.kind];
-            const inCwd = Boolean(cwd && file.path && pathWithin(file.path, cwd, IS_WINDOWS));
+            const diffRelPath = turnFileDiffPath(file, cwd ?? null, IS_WINDOWS);
             const hasDiff = Boolean(file.diff && file.diff.length > 0);
             return (
               <div key={file.key} data-turn-diff-file={file.name} className="rounded-md bg-canvas/50 px-2 py-1">
@@ -153,12 +152,12 @@ export default function TurnDiffCard({
                       <span>预览</span>
                     </button>
                   )}
-                  {inCwd && cwd && (
+                  {diffRelPath && cwd && (
                     <button
                       type="button"
                       title="在右侧改动面板查看完整 diff"
                       aria-label={`在改动里查看 ${file.name}`}
-                      onClick={() => setDiffFocusReq({ cwd, path: file.path })}
+                      onClick={() => setDiffFocusReq({ cwd, path: diffRelPath })}
                       className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-micro text-l3 hover:bg-hover hover:text-l1"
                     >
                       <GitCompare size={11} aria-hidden="true" />

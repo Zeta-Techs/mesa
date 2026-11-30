@@ -310,3 +310,34 @@ test("部分暂存文件提供取消暂存入口，工作区模式隐藏暂存�
     await wsView.close();
   }
 });
+
+test("diffFocusReq 收到绝对路径时仍能命中改动或无重复拼接地回落预览", async () => {
+  const view = await mountGitPanel();
+  try {
+    await view.act(async () => {
+      view.useAppStore.getState().setDiffFocusReq({ cwd: REPO, path: `${REPO}/src/a.ts` });
+    });
+    await view.settle();
+    assert.ok(
+      view.calls.some((c) => c.command === "git_file_hunks" && c.args.path === "src/a.ts"),
+      "仓库内绝对路径应归一成相对路径并直接展开 diff",
+    );
+  } finally {
+    await view.close();
+  }
+
+  const opened: string[] = [];
+  const nonGitView = await mountGitPanel({
+    status: { isRepo: false, branch: "", ahead: 0, behind: 0, files: [], totalAdd: 0, totalDel: 0 },
+    onOpenFile: (absPath) => opened.push(absPath),
+  });
+  try {
+    await nonGitView.act(async () => {
+      nonGitView.useAppStore.getState().setDiffFocusReq({ cwd: REPO, path: `${REPO}/playground_demo.ts` });
+    });
+    await nonGitView.settle();
+    assert.deepEqual(opened, [`${REPO}/playground_demo.ts`], "非 Git 目录回落预览不得把根目录拼两次");
+  } finally {
+    await nonGitView.close();
+  }
+});

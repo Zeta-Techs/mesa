@@ -2768,7 +2768,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const setDiffFocusReq = useAppStore((s) => s.setDiffFocusReq);
   useEffect(() => {
     if (!visible || !diffFocusReq) return;
-    if (diffFocusReq.cwd !== gitPanelCwd && diffFocusReq.cwd !== activeCwd) {
+    if (
+      !samePath(diffFocusReq.cwd, gitPanelCwd, IS_WINDOWS) &&
+      !samePath(diffFocusReq.cwd, activeCwd, IS_WINDOWS)
+    ) {
       // 目录对不上（会话浏览页/别的项目）：清掉，避免请求滞留后误触发
       setDiffFocusReq(null);
       return;

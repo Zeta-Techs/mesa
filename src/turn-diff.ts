@@ -4,7 +4,7 @@
  * 合并同一文件的多处改动、统计 + / − 行数并生成供右侧预览/改动面板跳转的元数据。
  */
 import type { ProcessItem, ProcessTool } from "./conversation-tools.ts";
-import { pathKey } from "./path-utils.ts";
+import { normSep, pathKey, pathWithin, relativeUnder, stripVerbatim } from "./path-utils.ts";
 import { activityFile, type DiffLine } from "./tool-activity.ts";
 
 export interface TurnFileChange {
@@ -116,4 +116,30 @@ export function summarizeTurnDiff(
     totalRemoved += f.removed;
   }
   return { files, totalAdded, totalRemoved };
+}
+
+function isAbsLikePath(p: string): boolean {
+  const s = stripVerbatim(p);
+  return s.startsWith("/") || s.startsWith("~") || /^[A-Za-z]:[\\/]/.test(s) || s.startsWith("\\\\");
+}
+
+/** 计算「本轮改动」跳右侧改动面板用的仓库相对路径（正斜杠）；文件不在 cwd 内返回 null。 */
+export function turnFileDiffPath(
+  file: Pick<TurnFileChange, "path" | "preview">,
+  cwd: string | null,
+  isWindows = false,
+): string | null {
+  if (!cwd) return null;
+  const candidate = file.preview?.path ?? file.path;
+  if (!candidate) return null;
+  if (pathWithin(candidate, cwd, isWindows)) {
+    const rel = relativeUnder(candidate, cwd, isWindows);
+    return rel && rel !== stripVerbatim(candidate) ? rel : null;
+  }
+  if (!isAbsLikePath(candidate)) {
+    const rel = normSep(candidate).replace(/^\.\//, "");
+    if (!rel || rel.split("/").includes("..")) return null;
+    return rel;
+  }
+  return null;
 }

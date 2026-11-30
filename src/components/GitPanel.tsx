@@ -45,7 +45,7 @@ import { FileTypeGlyph } from "./FileTypeMark";
 import { groupFilesByStatus, statusBadgeTitle } from "../git-status-groups";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
-import { revealFolderLabel } from "../path-utils";
+import { joinRepoPath, pathWithin, relativeUnder, revealFolderLabel, samePath } from "../path-utils";
 import { fileExt } from "../project-files";
 import { diffLineNumbers, hunkLabel, pairIntraline, parseHunkHeader } from "../diff-intraline";
 import { usePolling } from "../polling";
@@ -61,12 +61,6 @@ const PREVIEWABLE_ARTIFACT_EXTS = new Set([
 
 function isArtifactPreviewable(path: string): boolean {
   return PREVIEWABLE_ARTIFACT_EXTS.has(fileExt(path));
-}
-
-function joinRepoPath(cwd: string, rel: string): string {
-  const base = cwd.replace(/[\\/]+$/, "");
-  const cleanRel = rel.replace(/\\/g, "/").replace(/^\/+/, "");
-  return `${base}/${cleanRel}`;
 }
 
 function fileChangeSig(f: GitFileDto | undefined): string {
@@ -831,19 +825,22 @@ function GitPanel({
       focusSeen.current = null;
       return;
     }
-    if (diffFocusReq.cwd !== cwd) return;
+    if (!samePath(diffFocusReq.cwd, cwd, IS_WINDOWS)) return;
     // status 还没加载完：等它（deps 里有 status?.files，就绪后自动重跑）。
     // 抢先判「不在改动里」会把目标 diff 误回落成纯文本预览（2026-10-11 复核）。
     if (!status) return;
     const mark = `${diffFocusReq.cwd}:${diffFocusReq.path}`;
     if (focusSeen.current === mark) return;
     focusSeen.current = mark;
-    const file = (status.files ?? []).find((item) => item.path === diffFocusReq.path);
+    const targetPath = pathWithin(diffFocusReq.path, cwd, IS_WINDOWS)
+      ? relativeUnder(diffFocusReq.path, cwd, IS_WINDOWS)
+      : diffFocusReq.path;
+    const file = (status.files ?? []).find((item) => samePath(item.path, targetPath, IS_WINDOWS));
     setDiffFocusReq(null);
     focusSeen.current = null;
     if (!file) {
       // 确实不在本次改动里：回落成文件预览——点了总得有反应，不能静默吞掉
-      openFileInPane(diffFocusReq.path);
+      openFileInPane(targetPath);
       return;
     }
     void loadExpandedDiff(file);

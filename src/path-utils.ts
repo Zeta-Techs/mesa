@@ -121,3 +121,20 @@ export function relativeUnder(
   const r = normSep(stripVerbatim(root)).replace(/\/+$/, "");
   return c.length > r.length + 1 ? c.slice(r.length + 1) : shown;
 }
+
+/** 仓库根与相对路径拼接；若 rel 本身已是绝对路径（含 Windows 盘符 / UNC / verbatim）则直接剥 verbatim 返回，
+ *  避免拼出 `C:\repo/C:/repo/a.ts` 触发 Windows os error 123。 */
+export function joinRepoPath(cwd: string, rel: string): string {
+  const shown = stripVerbatim(rel);
+  if (
+    shown.startsWith("/") ||
+    shown.startsWith("~") ||
+    /^[A-Za-z]:[\\/]/.test(shown) ||
+    shown.startsWith("\\\\")
+  ) {
+    return shown;
+  }
+  const base = stripVerbatim(cwd).replace(/[\\/]+$/, "");
+  const cleanRel = shown.replace(/\\/g, "/").replace(/^\/+/, "");
+  return `${base}/${cleanRel}`;
+}

@@ -11,6 +11,7 @@ import {
   samePath,
   stripVerbatim,
   abbrevHome,
+  joinRepoPath,
   relativeUnder,
 } from "../src/path-utils.ts";
 
@@ -134,4 +135,25 @@ test("previewRoot：cwd 内取 cwd，外面取文件所在目录", () => {
   assert.equal(previewRoot("/u/Desktop/Mesa.html", "/u/scratch"), "/u/Desktop");
   assert.equal(previewRoot("C:/Users/me/Desktop/a.html", "C:\\Users\\me\\scratch", true), "C:/Users/me/Desktop");
   assert.equal(previewRoot("~/Desktop/a.pdf", "/u/scratch"), "~/Desktop");
+});
+
+test("joinRepoPath：相对路径正常拼接，绝对路径直接返回不再双拼", () => {
+  assert.equal(
+    joinRepoPath(String.raw`C:\Users\10783\ccode\scratch`, "playground_demo.ts"),
+    String.raw`C:\Users\10783\ccode\scratch/playground_demo.ts`,
+  );
+  assert.equal(
+    joinRepoPath(String.raw`C:\Users\10783\ccode\scratch`, String.raw`src\a.ts`),
+    String.raw`C:\Users\10783\ccode\scratch/src/a.ts`,
+  );
+  // 回归：Windows 绝对路径再拼 cwd 会变成 C:\...\C:/... 触发 os error 123
+  assert.equal(
+    joinRepoPath(String.raw`C:\Users\10783\ccode\scratch`, String.raw`C:\Users\10783\ccode\scratch\playground_demo.ts`),
+    String.raw`C:\Users\10783\ccode\scratch\playground_demo.ts`,
+  );
+  assert.equal(
+    joinRepoPath(String.raw`C:\Users\10783\ccode\scratch`, String.raw`\\?\C:\Users\10783\ccode\scratch\playground_demo.ts`),
+    String.raw`C:\Users\10783\ccode\scratch\playground_demo.ts`,
+  );
+  assert.equal(joinRepoPath("/repo", "/repo/src/a.ts"), "/repo/src/a.ts");
 });

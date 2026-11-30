@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { groupConversationSegments } from "../src/conversation-tools.ts";
-import { summarizeTurnDiff } from "../src/turn-diff.ts";
+import { summarizeTurnDiff, turnFileDiffPath } from "../src/turn-diff.ts";
 import { formatReviewAnnotations, splitPlanSections } from "../src/inline-review.ts";
 import type { ChatMessageDto } from "../src/types.ts";
 
@@ -83,4 +83,57 @@ test("splitPlanSections 与 formatReviewAnnotations：按标题拆方案并打�
   assert.ok(formatted.includes("批注：改用 readonly"));
   assert.ok(formatted.includes("2. **方案 · 边界处理**"));
   assert.ok(!formatted.includes("ignored"));
+});
+
+test("turnFileDiffPath：把本轮改动里的绝对路径转成改动面板用的仓库相对路径（含 Windows 盘符与大小写）", () => {
+  assert.equal(
+    turnFileDiffPath(
+      {
+        path: String.raw`C:\Users\10783\ccode\scratch\playground_demo.ts`,
+        preview: {
+          path: String.raw`C:\Users\10783\ccode\scratch\playground_demo.ts`,
+          root: String.raw`C:\Users\10783\ccode\scratch`,
+          line: null,
+        },
+      },
+      String.raw`C:\Users\10783\ccode\scratch`,
+      true,
+    ),
+    "playground_demo.ts",
+  );
+  assert.equal(
+    turnFileDiffPath(
+      {
+        path: String.raw`\\?\C:\Users\Me\repo\src\calc.ts`,
+        preview: null,
+      },
+      String.raw`c:/users/me/repo`,
+      true,
+    ),
+    "src/calc.ts",
+  );
+  assert.equal(
+    turnFileDiffPath(
+      { path: "src\\calc.ts", preview: null },
+      String.raw`C:\Users\Me\repo`,
+      true,
+    ),
+    "src/calc.ts",
+  );
+  assert.equal(
+    turnFileDiffPath(
+      { path: String.raw`D:\other\outside.ts`, preview: null },
+      String.raw`C:\Users\Me\repo`,
+      true,
+    ),
+    null,
+  );
+  assert.equal(
+    turnFileDiffPath(
+      { path: "/repo/src/a.ts", preview: null },
+      "/repo",
+      false,
+    ),
+    "src/a.ts",
+  );
 });
