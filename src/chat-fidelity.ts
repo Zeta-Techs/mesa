@@ -230,18 +230,21 @@ export function nativeModeAvailable(agentId: string | null | undefined): boolean
 
 /**
  * 原生模式下没有终端界面的家（纯协议运行时：PTY 里起的是 stdio 桥，CLI 跑 ACP / 双向 stream-json）：
- * 发话、斜杠命令都只能经通道；切换模式要在空闲时停下进程、按会话接回。Codex / Qwen / OpenCode 能双客户端，不在这里
+ * 发话、斜杠命令都只能经通道；切换模式要在空闲时停下进程、按会话接回。Codex / OpenCode 能双客户端，不在这里。
+ * Qwen 2026-11-30 起改走 ACP（`qwen --acp`，0.28.4 起；更老的版本后端照旧接 Dual Output，前端按实际运行形态判）
  */
-const NATIVE_RUNTIME_AGENTS = new Set(["kimi", "claude-code", "agy", "gemini", "codebuddy", "grok", "cursor"]);
+const NATIVE_RUNTIME_AGENTS = new Set(["kimi", "claude-code", "agy", "gemini", "codebuddy", "grok", "cursor", "qwen"]);
 
 export function nativeRuntime(agentId: string | null | undefined): boolean {
   return !!agentId && NATIVE_RUNTIME_AGENTS.has(agentId);
 }
 
 /**
- * 原生模式下「停止」也经通道（不往终端里按 Esc）的家。Qwen 的命令文件只有发话与确认回复两种命令，停止仍按 Esc
+ * 原生模式下「停止」也经通道（不往终端里按 Esc）的家。Qwen 走 ACP 后同样经 session/cancel 停
+ * （Dual Output 的老版本命令文件里没有停止，interruptRoute 按实际运行形态退回 Esc）
  */
 const NATIVE_STOP_AGENTS = new Set([
+  "qwen",
   "codex",
   "kimi",
   "claude-code",
@@ -285,6 +288,10 @@ const NATIVE_RUNTIME_NOTES: Record<string, Pick<ChatFidelity, "source" | "termin
   },
   cursor: {
     source: "原生模式：回合、审批、正在写的字都来自 Cursor CLI 官方 ACP 协议，确认和停止都在聊天里完成",
+    terminalOnly: "登录这类终端面板",
+  },
+  qwen: {
+    source: "原生模式：回合、审批、正在写的字都来自 Qwen Code 官方 ACP 协议，确认和停止都在聊天里完成",
     terminalOnly: "登录这类终端面板",
   },
 };

@@ -1374,8 +1374,8 @@ export default function ChatSurface({
             label: c.label,
             primary: c.primary,
             tone: c.decision === "deny" ? "deny" : undefined,
-            title: approvalChoiceTitle(c.decision, denyWithText),
-            receipt: approvalReceipt(c.decision),
+            title: approvalChoiceTitle(c.decision, denyWithText, channelApproval.alwaysLabel),
+            receipt: approvalReceipt(c.decision, channelApproval.alwaysLabel),
             onClick: () => onChannelReply?.(channelApproval.requestId!, c.decision),
           })),
         }

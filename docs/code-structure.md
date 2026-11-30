@@ -882,7 +882,7 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
    2026-11-26 加原生层：native_phase 用 e2e_channel 的 E2E_NATIVE 跑发出 + 审批、发出 + 停止两趟（Codex、Qwen、OpenCode、Kimi、Claude Code；Qwen 无停止），只进检查（macOS）；见其 README）
   （scripts/native-probe/：聊天层原生模式第 0 步探针（2026-11-26，docs/design-chat-native-mode.md）——prepare.py 起假网关并按 e2e_dump_launch_plans
    出计划；claude_probe.py 驱动 claude -p 双向 stream-json（can_use_tool 审批 / 提问表单 / 计划模式 / 斜杠命令 / 续接）；acp_probe.py 是通用 ACP 客户端
-   （initialize / session/new|load / prompt / request_permission，Kimi、agy 实测）；acp_init_probe.py 只做 initialize 握手，对六家 ACP 分别发 v2 / v1 看回哪一版（2026-11-28 版本协商）；tui_resume.py 在伪终端里用 TUI 接回协议会话，看请求带不带旧轮；不进任何测试基线）
+   （initialize / session/new|load / prompt / request_permission，Kimi、agy 实测）；acp_init_probe.py 只做 initialize 握手，对六家 ACP 分别发 v2 / v1 看回哪一版（2026-11-28 版本协商）；qwen_acp_probe.py 是 Qwen 改走 ACP 前的实测（2026-11-30：模式 / 配置项、审批选项、停止、切档、会话文件、接回）；tui_resume.py 在伪终端里用 TUI 接回协议会话，看请求带不带旧轮；不进任何测试基线）
   （docs/agent-skills/：维护 Mesa 仓库本身的 Agent 技能（不随应用分发）；mesa-cli-canary = 金丝雀日常维护，装法见其 README）
   （scripts/screen-corpus/：抓屏语料库——corpus.ts 读一屏（菜单 / 信任 / 实时预览 / 输入框）、add-from-capture.ts 从抓屏挑三屏存进
    tests/fixtures/screens/<agent>/，tests/screen-corpus.test.ts 逐份重读；规则见 tests/fixtures/screens/README.md）

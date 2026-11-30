@@ -81,4 +81,8 @@ test("审批按钮写清楚范围，点了之后留一行回执", () => {
   assert.equal(approvalReceipt("allow"), "已允许这一次，等它接着做");
   assert.equal(approvalReceipt("allow_always"), "已允许，这段对话里同类操作不再问");
   assert.equal(approvalReceipt("deny"), "已拒绝，它会换个办法");
+  // Qwen 的「总是允许」写进项目设置（后端说法「这个项目里都允许：…」）：悬停与回执照实写，不说「本会话」
+  assert.match(approvalChoiceTitle("allow_always", false, "这个项目里都允许：echo *"), /写进这家 CLI 的项目设置/);
+  assert.equal(approvalReceipt("allow_always", "这个项目里都允许：echo *"), "已允许，这个项目里同类操作以后不再问");
+  assert.match(approvalChoiceTitle("allow_always", false, "本会话都允许"), /关掉这段对话后失效/);
 });

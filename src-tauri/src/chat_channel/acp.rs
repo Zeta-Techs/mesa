@@ -27,6 +27,9 @@ const ACP_MIN: &[(&str, (u32, u32, u32))] = &[
     ("codebuddy", (2, 186, 0)),
     ("grok", (1, 0, 92)),
     ("cursor", (2026, 11, 0)),
+    // 2026-11-30 起 Qwen 原生模式由 Dual Output 改走 ACP（`qwen --acp`，0.28.4 探针实测：停止、全套审批选项、
+    // 五档模式原地切换、session/load 都通；代价是不再双客户端，切终端要停下接回）
+    ("qwen", (0, 28, 4)),
 ];
 /// 桥连回来的时限（PTY 起进程 + 桥启动，本机约 0.2 秒，stdio-bridge 内部重试上限 5 秒；
 /// 须短于前端 NATIVE_RELAUNCH_WAIT_MS = 12s，确保超时回落时首句仍保留在前端待发槽里）
@@ -133,6 +136,11 @@ pub(crate) fn mode_for_tier(agent: &str, tier: &str) -> Option<(&'static str, bo
         ("codebuddy", "ask") => Some(("default", false)),
         ("codebuddy", "auto") => Some(("auto", false)),
         ("codebuddy", "full") => Some(("bypassPermissions", false)),
+        // qwen 0.28.4：ACP 模式 plan / default / auto-edit / auto / yolo，四档全部原地热切（auto = AI 分类器，同 Mesa「帮我批准」）
+        ("qwen", "discuss") => Some(("plan", true)),
+        ("qwen", "ask") => Some(("default", false)),
+        ("qwen", "auto") => Some(("auto", false)),
+        ("qwen", "full") => Some(("yolo", false)),
         _ => None,
     }
 }
@@ -202,6 +210,20 @@ pub(crate) fn mode_from_args(agent: &str, args: &[String]) -> (Option<&'static s
                 (None, true)
             } else {
                 (None, false)
+            }
+        }
+        // qwen：权限档全由 --approval-mode 给（agent_specs permission_args / readonly_args），`-y` / `--yolo` 同 yolo
+        "qwen" => {
+            if has("-y") || has("--yolo") {
+                return (Some("yolo"), false);
+            }
+            match flag_value(args, &["--approval-mode"]) {
+                Some("plan") => (Some("plan"), true),
+                Some("default") => (Some("default"), false),
+                Some("auto-edit") => (Some("auto-edit"), false),
+                Some("auto") => (Some("auto"), false),
+                Some("yolo") => (Some("yolo"), false),
+                _ => (None, false),
             }
         }
         _ => (None, false),
@@ -284,6 +306,17 @@ pub(crate) fn acp_cli_args(agent: &str, binary: &Path, args: &[String]) -> Vec<S
                 out.push("--auto-review".into());
             }
             out.push("acp".into());
+        }
+        "qwen" => {
+            // `qwen --acp`（0.28.4 实测）：认证方式与权限档照传；接回走 session/load，不传 -r / --session-id；
+            // 模型走 Mesa 注入的 OPENAI_MODEL 与系统设置文件，命令行带了 -m 才照传
+            out.push("--acp".into());
+            push_pair(&mut out, "--auth-type", flag_value(args, &["--auth-type"]));
+            push_pair(&mut out, "--approval-mode", flag_value(args, &["--approval-mode"]));
+            push_pair(&mut out, "--model", flag_value(args, &["--model", "-m"]));
+            if has("-y") || has("--yolo") {
+                out.push("--yolo".into());
+            }
         }
         _ => {
             out.push("acp".into());
@@ -808,14 +841,17 @@ fn open_session(
     }
     // agy 的思考档配置项叫 thought_level（设计稿 §2.3），取值未实测：给了 Mesa 这一档就切，没给不提示
     let agy_level = (agent == "agy").then_some(expect_effort).flatten();
+    // qwen 的思考档配置项叫 reasoning_effort（0.28.4：none / default / low / medium / high / xhigh …），同样不提示缺档
+    let qwen_level = (agent == "qwen").then(|| qwen_effort(expect_effort)).flatten();
     // 切换模式后核对模型与思考档（设计稿公共件 3）：会话报的当前值不是 Mesa 选的，能改就改过来，改不了就说一声
     for (id, want, what) in [
         ("model", expect_model, "模型"),
         ("thinking", expect_thinking, "思考档"),
         ("thought_level", agy_level, "思考档"),
+        ("reasoning_effort", qwen_level, "思考档"),
     ] {
         match config_check(&opened, id, want) {
-            ModelCheck::Missing { .. } if id == "thought_level" => {}
+            ModelCheck::Missing { .. } if id == "thought_level" || id == "reasoning_effort" => {}
             ModelCheck::Fine => {}
             ModelCheck::Switch(want) => {
                 match call(ch, "session/set_config_option", config_params(protocol, &sid, id, &want), CALL_TIMEOUT) {
@@ -833,6 +869,53 @@ fn open_session(
         }
     }
     Ok(())
+}
+
+/// Mesa 的思考档 → qwen 的 reasoning_effort 取值（0.28.4：none / default / low / medium / high / xhigh …）；认不出不核对
+pub(crate) fn qwen_effort(effort: Option<&str>) -> Option<&'static str> {
+    match effort?.trim().to_lowercase().as_str() {
+        "off" | "none" | "disabled" => Some("none"),
+        "low" => Some("low"),
+        "medium" => Some("medium"),
+        "high" => Some("high"),
+        "xhigh" => Some("xhigh"),
+        _ => None,
+    }
+}
+
+/// qwen 两项「总是允许」都写进 Qwen 的设置（0.28.4 实测没有只管本会话的）：只留写进项目设置的那一项，
+/// 写进用户全局设置的那一项不给（范围太大，也不该由聊天卡一键改全局）
+const QWEN_ALWAYS_USER: &str = "proceed_always_user";
+
+/// 「总是允许」那一项在卡上怎么说：多数家的 allow_always 只管本会话；qwen 照实写「这个项目里都允许：<规则>」
+/// （规则取自选项名「Always Allow in project: echo *」冒号后那段）。没有 allow_always 返回 None
+pub(crate) fn always_label(agent: &str, params: &Value) -> Option<String> {
+    let opts = params.get("options").and_then(Value::as_array)?;
+    let always = opts.iter().filter(|o| o.get("kind").and_then(Value::as_str) == Some("allow_always"));
+    if agent == "qwen" {
+        let o = always
+            .into_iter()
+            .find(|o| o.get("optionId").and_then(Value::as_str) != Some(QWEN_ALWAYS_USER))?;
+        let rule = o
+            .get("name")
+            .and_then(Value::as_str)
+            .and_then(|n| n.split_once(": ").map(|(_, r)| r.trim()))
+            .filter(|r| !r.is_empty());
+        return Some(match rule {
+            Some(r) => format!("这个项目里都允许：{r}"),
+            None => "这个项目里都允许".into(),
+        });
+    }
+    always.into_iter().next().map(|_| "本会话都允许".into())
+}
+
+/// 这家审批请求里可选的项（qwen 去掉写全局设置的那一项，见 QWEN_ALWAYS_USER）
+fn options_for(agent: &str, params: &Value) -> Vec<(String, String)> {
+    let mut opts = permission_options(params);
+    if agent == "qwen" {
+        opts.retain(|(id, _)| id != QWEN_ALWAYS_USER);
+    }
+    opts
 }
 
 /// Mesa 的思考档（启动选择 / 绑定策略）→ ACP 的 thinking 开关；认不出（如策略占位）不核对
@@ -990,6 +1073,17 @@ fn find_transcript_in(agent: &str, sid: &str, roots: &crate::sessions::SessionRo
             }
             None
         }
+        // qwen：`<root>/projects/<目录 slug>/chats/<sid>.jsonl`（0.28.4 ACP 探针实测，与终端模式同一处）
+        "qwen" => {
+            let Ok(slugs) = std::fs::read_dir(roots.qwen.join("projects")) else { return None };
+            for slug in slugs.flatten() {
+                let p = slug.path().join("chats").join(format!("{sid}.jsonl"));
+                if p.is_file() {
+                    return Some(p.to_string_lossy().into_owned());
+                }
+            }
+            None
+        }
         "grok" => {
             let mut dirs = vec![roots.grok.join("sessions")];
             for (_, iso) in crate::official_accounts::all_isolated_roots("grok") {
@@ -1104,13 +1198,15 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                 return;
             }
             let key = rpc_key(id);
-            let has_always = options.iter().any(|(_, k)| k == "allow_always");
+            let agent = ch.acp.lock().map(|s| s.agent.clone()).unwrap_or_default();
+            let options = options_for(&agent, &params);
+            let label = always_label(&agent, &params);
             if let Ok(mut st) = ch.acp.lock() {
                 st.pending.insert(key.clone(), (id.clone(), options));
             }
-            if has_always {
+            if let Some(label) = label {
                 if let Ok(mut t) = ch.tracker.lock() {
-                    t.always_labels.insert(key.clone(), "本会话都允许".into());
+                    t.always_labels.insert(key.clone(), label);
                 }
             }
             feed(ch, vec![approval_event(&key, &params)]);
@@ -1449,6 +1545,58 @@ pub(crate) fn cancel(ch: &Channel) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qwen_rides_acp_with_modes_args_honest_always_and_transcript() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // 权限档：agent_specs 的 --approval-mode 照映到 ACP 模式，四档都能原地热切
+        assert_eq!(mode_from_args("qwen", &a(&["--auth-type", "openai", "--approval-mode", "plan"])), (Some("plan"), true));
+        assert_eq!(mode_from_args("qwen", &a(&["--approval-mode", "default"])), (Some("default"), false));
+        assert_eq!(mode_from_args("qwen", &a(&["--approval-mode", "auto"])), (Some("auto"), false));
+        assert_eq!(mode_from_args("qwen", &a(&["--approval-mode", "yolo"])), (Some("yolo"), false));
+        assert_eq!(mode_from_args("qwen", &a(&["-y"])), (Some("yolo"), false));
+        assert_eq!(mode_from_args("qwen", &a(&["--auth-type", "openai"])), (None, false));
+        assert_eq!(mode_for_tier("qwen", "discuss"), Some(("plan", true)));
+        assert_eq!(mode_for_tier("qwen", "ask"), Some(("default", false)));
+        assert_eq!(mode_for_tier("qwen", "auto"), Some(("auto", false)));
+        assert_eq!(mode_for_tier("qwen", "full"), Some(("yolo", false)));
+        // 命令行：--acp + 认证方式 + 权限档；接回走 session/load，-r / --session-id 不进
+        let bin = Path::new("qwen");
+        assert_eq!(
+            acp_cli_args("qwen", bin, &a(&["--auth-type", "openai", "--approval-mode", "default", "-r", "sid-1", "--session-id", "x"])),
+            a(&["stdio-bridge", "--", "qwen", "--acp", "--auth-type", "openai", "--approval-mode", "default"])
+        );
+        // 思考档：reasoning_effort 的取值
+        assert_eq!(qwen_effort(Some("off")), Some("none"));
+        assert_eq!(qwen_effort(Some("High")), Some("high"));
+        assert_eq!(qwen_effort(Some("max")), None);
+        // 「总是允许」：qwen 两项都写设置——只留写项目设置那一项，卡上照实写范围；别家仍是「本会话都允许」
+        let params = json!({ "options": [
+            { "optionId": "proceed_always_project", "name": "Always Allow in project: echo *", "kind": "allow_always" },
+            { "optionId": "proceed_always_user", "name": "Always Allow for user: echo *", "kind": "allow_always" },
+            { "optionId": "proceed_once", "name": "Allow", "kind": "allow_once" },
+            { "optionId": "cancel", "name": "Reject", "kind": "reject_once" }
+        ] });
+        assert_eq!(always_label("qwen", &params).as_deref(), Some("这个项目里都允许：echo *"));
+        assert_eq!(always_label("kimi", &params).as_deref(), Some("本会话都允许"));
+        let opts = options_for("qwen", &params);
+        assert!(!opts.iter().any(|(id, _)| id == "proceed_always_user"), "写全局设置的那一项不给");
+        assert_eq!(pick_option(&opts, "allow_always").as_deref(), Some("proceed_always_project"));
+        assert_eq!(pick_option(&opts, "allow").as_deref(), Some("proceed_once"));
+        assert_eq!(pick_option(&opts, "deny").as_deref(), Some("cancel"));
+        assert_eq!(options_for("kimi", &params).len(), 4);
+        let only_once = json!({ "options": [{ "optionId": "proceed_once", "name": "Allow", "kind": "allow_once" }] });
+        assert_eq!(always_label("qwen", &only_once), None);
+        // 会话文件：<root>/projects/<slug>/chats/<sid>.jsonl
+        let root = std::env::temp_dir().join(format!("ccode-acp-qwen-{}", uuid::Uuid::new_v4()));
+        let chats = root.join(".qwen").join("projects").join("c--work").join("chats");
+        std::fs::create_dir_all(&chats).unwrap();
+        std::fs::write(chats.join("q-sid-1.jsonl"), "{}\n").unwrap();
+        let roots = crate::sessions::SessionRoots::at(&root);
+        assert!(find_transcript_in("qwen", "q-sid-1", &roots).is_some_and(|p| p.ends_with("q-sid-1.jsonl")));
+        assert!(find_transcript_in("qwen", "nope", &roots).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn initialize_negotiates_v2_and_falls_back_to_v1() {

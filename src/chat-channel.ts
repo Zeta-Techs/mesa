@@ -140,6 +140,10 @@ export function nativeInlinePermissionSpec(
   if (kind === "acp" && agentId === "agy") {
     return { command: "", args: { ask: "default" }, midTurn: "now" };
   }
+  // qwen 0.28.4 ACP：default / auto（AI 分类器）/ yolo 都能 session/set_mode 原地切（plan 另由只讨论档走）
+  if (kind === "acp" && agentId === "qwen") {
+    return { command: "", args: { ask: "default", auto: "auto", full: "yolo" }, midTurn: "now" };
+  }
   if (kind === "claude-native") {
     return { command: "", args: { ask: "default", auto: "auto" }, midTurn: "now" };
   }
@@ -452,8 +456,16 @@ export function approvalChoices(
  * 审批按钮的悬停说明：写清楚这一下的范围（成熟客户端都把「以后都允许」的范围写明，2026-11-29）。
  * 「本会话都允许」= 这段对话里同类操作不再问，关掉对话就失效，不写进 CLI 的设置文件
  */
-export function approvalChoiceTitle(decision: ChannelReplyDecision, denyWithText = false): string {
+export function approvalChoiceTitle(
+  decision: ChannelReplyDecision,
+  denyWithText = false,
+  /** 后端给的「总是允许」说法：不是「本会话都允许」时（如 Qwen 的「这个项目里都允许：…」）它会写进 CLI 的设置 */
+  alwaysLabel?: string | null,
+): string {
   if (decision === "allow") return "只允许这一次，下次同类操作还会问你";
+  if (decision === "allow_always" && alwaysLabel && !alwaysLabel.includes("本会话")) {
+    return "以后在这个项目里同类操作都不再问你：会写进这家 CLI 的项目设置，关掉对话、在终端里用也一样生效";
+  }
   if (decision === "allow_always") return "这段对话里同类操作不再问你；关掉这段对话后失效，不改 CLI 的设置";
   return denyWithText
     ? "不让它做，它会换个办法接着做；想告诉它怎么做，直接在下面的输入框里写"
@@ -461,8 +473,11 @@ export function approvalChoiceTitle(decision: ChannelReplyDecision, denyWithText
 }
 
 /** 点了之后卡上留的一行回执（等通道把这一问收掉之前） */
-export function approvalReceipt(decision: ChannelReplyDecision): string {
+export function approvalReceipt(decision: ChannelReplyDecision, alwaysLabel?: string | null): string {
   if (decision === "allow") return "已允许这一次，等它接着做";
+  if (decision === "allow_always" && alwaysLabel && !alwaysLabel.includes("本会话")) {
+    return "已允许，这个项目里同类操作以后不再问";
+  }
   if (decision === "allow_always") return "已允许，这段对话里同类操作不再问";
   return "已拒绝，它会换个办法";
 }

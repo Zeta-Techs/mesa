@@ -335,6 +335,14 @@ test("原生模式原地热切权限能力：Kimi / CodeBuddy 三档直切，Gem
     ask: "default",
   });
   assert.equal(nativeInlinePermissionSpec("acp", "grok"), null);
+  // Qwen 0.28.4 ACP（2026-11-30）：三档都能原地切
+  assert.deepEqual(nativeInlinePermissionSpec("acp", "qwen")?.args, {
+    ask: "default",
+    auto: "auto",
+    full: "yolo",
+  });
+  // 老版本 Qwen 仍是 Dual Output：没有原地切
+  assert.equal(nativeInlinePermissionSpec("qwen", "qwen"), null);
   assert.deepEqual(nativeInlinePermissionSpec("claude-native", "claude-code")?.args, {
     ask: "default",
     auto: "auto",

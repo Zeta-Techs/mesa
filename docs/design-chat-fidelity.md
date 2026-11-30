@@ -26,7 +26,7 @@ CLI 官方的结构化通道最准、变得慢、坏了是明着坏（握不上�
 第三、四档写「简化」；第一、二档摘了测试版就不标，但 CLI 比核对过的新时标「未核对」。新增一家或某家换了通道，改 `CHAT_FIDELITY` 一处（测试钉住九家都在）。
 
 **原生模式**（2026-11-26 拍板，2026-11-27 升级为聊天模式默认，`docs/design-chat-native-mode.md`）：上表是兼容模式（后台终端 + 读屏聊天层）的承诺与测试版标记。聊天模式下，符合连接资格的对话默认启用原生模式，数据来源为 CLI 官方协议：
-Codex、Qwen Code、OpenCode 为双客户端（终端照样连着，发话与停止〔Qwen 除外〕走官方接口）；Kimi Code、Claude Code（API 密钥 / 中转网关连接）、Antigravity CLI（官方 Google 登录账号）、Gemini CLI、CodeBuddy、Grok Build、Cursor CLI 为纯协议运行时，回合、审批、提问表单、实时思考与流式正文全部来自协议。**原生模式已摘掉「测试版」标签**（仅在本机 CLI 新于核对版本时标「未核对」并附「改用终端模式打开」按钮）；受连接资格限制（Claude 官方订阅、Antigravity 第三方网关）或启动自动回落的兼容模式对话继续按上表保留「测试版 / 简化」标记。
+Codex、OpenCode 为双客户端（终端照样连着，发话与停止走官方接口）；Kimi Code、Qwen Code（2026-11-30 起 ACP，0.28.4 起）、Claude Code（API 密钥 / 中转网关连接）、Antigravity CLI（官方 Google 登录账号）、Gemini CLI、CodeBuddy、Grok Build、Cursor CLI 为纯协议运行时，回合、审批、提问表单、实时思考与流式正文全部来自协议。**原生模式已摘掉「测试版」标签**（仅在本机 CLI 新于核对版本时标「未核对」并附「改用终端模式打开」按钮）；受连接资格限制（Claude 官方订阅、Antigravity 第三方网关）或启动自动回落的兼容模式对话继续按上表保留「测试版 / 简化」标记。
 
 **平台差异**（`CHAT_FIDELITY_WINDOWS`，`chatFidelity(agent, isWindows)` 显式传平台）：Windows 上 Grok、Kimi 降到第 3 档——程序状态（OSC 7501）
 过不了 ConPTY，后端不接这条旁路（2026-10-25 本机实测，matrix「程序状态 OSC 7501」），和 Gemini、Kimi 一样靠读屏。只有两平台真不一样的家才写进这张表。
