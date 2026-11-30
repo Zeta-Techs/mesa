@@ -129,6 +129,8 @@ import {
 } from "../chat-channel";
 import type { AcpQueueState } from "../acp-queue";
 import AcpQueuedBubbles, { type AcpQueueActions } from "./AcpQueuedBubbles";
+import LiveTurnTimeline from "./LiveTurnTimeline";
+import { persistedCurrentTurnCallIds } from "../live-turn";
 import { nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
 import { approvalRisk } from "../approval-risk";
 
@@ -2330,6 +2332,16 @@ export default function ChatSurface({
               <PlanCard entries={channelLivePlan(channel)} />
             </div>
           )}
+          {/* 原生活跃回合实时工具时间线（流式输出、ACP diff、子 Agent 折叠进展）：已落盘步骤自动让位 */}
+          {(generating || settling) &&
+            channel?.connection !== "disconnected" &&
+            (channel?.liveTools?.length ?? 0) > 0 && (
+              <LiveTurnTimeline
+                tools={channel!.liveTools!}
+                persistedIds={persistedCurrentTurnCallIds(shownMessages)}
+                cwd={cwd}
+              />
+            )}
           {livePreview.length > 0 &&
             (livePreviewMode === "markdown" ? (
               <StreamingMarkdown

@@ -1536,3 +1536,65 @@ test("原生 ACP / Claude 动态斜杠命令与实时计划卡渲染", async () 
     await env.cleanup();
   }
 });
+
+test("原生活跃回合实时工具时间线：展开流式输出与行内 diff、折叠子 Agent 进展并自动去重已落盘步骤", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  try {
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "claude-code",
+            attention: "working",
+            messages: [
+              { role: "user", blocks: [{ kind: "text", text: "帮我改代码并跑测试", toolName: null }], timestamp: null, usage: null },
+              { role: "assistant", blocks: [{ kind: "tool_use", text: '{"file_path":"a.ts"}', toolName: "Read", callId: "persisted-1" }], timestamp: null, usage: null },
+            ],
+            channel: baseChannel({
+              agent: "claude-code",
+              kind: "claude-native",
+              turn: { seq: 2, status: "running", stopReason: null, startedAt: 200, endedAt: null },
+              liveTools: [
+                // 已落盘且已完成的普通步骤：应自动让位不重复画
+                { callId: "persisted-1", name: "Read", input: '{"file_path":"a.ts"}', status: "completed", startedAt: 201, endedAt: 202 },
+                // 带有 ACP/原生实时 diff 的工具步骤：展开可见红绿差异行
+                {
+                  callId: "edit-1",
+                  name: "Edit",
+                  input: '{"file_path":"src/demo.ts"}',
+                  status: "completed",
+                  diff: { path: "src/demo.ts", oldText: "const x = 1;", newText: "const x = 2;" },
+                  startedAt: 203,
+                  endedAt: 204,
+                },
+                // 正在跑的子任务父工具 + 两个子 Agent 工具步骤
+                { callId: "agent-1", name: "Agent", input: '{"description":"检查测试"}', status: "running", startedAt: 205 },
+                { callId: "sub-1", parentId: "agent-1", name: "Bash", input: '{"command":"npm test"}', status: "running", outputTail: "running tests...", startedAt: 206 },
+              ],
+            }),
+          }),
+        ),
+      );
+    });
+    const timeline = env.rootEl.querySelector("[data-live-turn-timeline='1']") as HTMLElement | null;
+    assert.ok(timeline, "活跃回合应渲染实时工具时间线");
+    assert.equal(timeline.querySelector("[data-live-tool='persisted-1']"), null, "已落盘普通步骤不应重复画");
+    const editRow = timeline.querySelector("[data-live-tool='edit-1']") as HTMLElement | null;
+    assert.ok(editRow, "带实时 diff 的步骤应展示");
+    assert.ok(timeline.querySelector("[data-live-subagent='agent-1']")?.textContent?.includes("子任务进展 · 1 步（1 进行中）"));
+
+    // 点击编辑行展开实时 diff
+    const editBtn = editRow!.querySelector("button") as HTMLButtonElement;
+    await act(async () => {
+      editBtn.click();
+    });
+    const detail = timeline.querySelector("[data-live-tool-detail='edit-1']") as HTMLElement | null;
+    assert.ok(detail, "点击后应展开实时 diff 详情");
+    assert.ok(detail.textContent?.includes("const x = 2;"));
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});

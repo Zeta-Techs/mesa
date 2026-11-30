@@ -11,7 +11,7 @@
 
 use super::{
     feed, now_ms, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
-    NativeConfigDto, Prepared, Replier,
+    LiveToolDiffDto, NativeConfigDto, Prepared, Replier,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -1443,9 +1443,14 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
             if loading {
                 return;
             }
-            // v2 的子代理在自己的 sessionId 上报进度：只认本会话的
+            // v2 的子代理在自己的 sessionId 上报进度：不污染主回复/主回合，仅把子代理工具进展记入 live_tools
             let sid = msg.pointer("/params/sessionId").and_then(Value::as_str);
             if v2 && ours.is_some() && sid.is_some() && sid != ours.as_deref() {
+                if let (Some(sub_sid), Some(update)) = (sid, msg.pointer("/params/update")) {
+                    if let Some(ev) = map_live_tool_patch(update, Some(sub_sid)) {
+                        feed(ch, vec![ev]);
+                    }
+                }
                 return;
             }
             if let Some(update) = msg.pointer("/params/update") {
@@ -1483,6 +1488,9 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                     return;
                 }
                 let mut events = map_update(update);
+                if let Some(patch) = map_live_tool_patch(update, None) {
+                    events.push(patch);
+                }
                 if matches!(
                     update.get("sessionUpdate").and_then(Value::as_str),
                     Some("tool_call" | "tool_call_update")
@@ -1680,6 +1688,105 @@ fn parse_usage_update(update: &Value) -> Option<ChannelUsageDto> {
         return None;
     }
     Some(ChannelUsageDto { used, size })
+}
+
+/// 从 ACP `tool_call` / `tool_call_update` 里抽取实时文本输出尾段与结构化文件 diff（纯函数）
+fn extract_tool_content(update: &Value) -> (Option<String>, Option<LiveToolDiffDto>) {
+    let mut texts: Vec<String> = Vec::new();
+    let mut diff: Option<LiveToolDiffDto> = None;
+    let items: Vec<&Value> = match update.get("content") {
+        Some(Value::Array(arr)) => arr.iter().collect(),
+        Some(obj @ Value::Object(_)) => vec![obj],
+        _ => Vec::new(),
+    };
+    for item in items {
+        let ty = item.get("type").and_then(Value::as_str).unwrap_or("");
+        if ty == "diff" {
+            if let Some(raw_path) = item.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                let path = crate::paths::strip_verbatim(PathBuf::from(raw_path))
+                    .to_string_lossy()
+                    .into_owned();
+                let old_text = item.get("oldText").and_then(Value::as_str).map(String::from);
+                let new_text = item.get("newText").and_then(Value::as_str).map(String::from);
+                diff = Some(LiveToolDiffDto { path, old_text, new_text });
+            }
+            continue;
+        }
+        // Kimi 初始 tool_call 会把参数 JSON 塞在 content[0].content.text 里：仅作为输入参数，不当作输出流
+        let is_start = update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call");
+        if let Some(t) = content_text(item) {
+            let trimmed = t.trim();
+            if is_start && trimmed.starts_with('{') && serde_json::from_str::<Value>(trimmed).is_ok() {
+                continue;
+            }
+            if !trimmed.is_empty() {
+                texts.push(t);
+            }
+        }
+    }
+    if texts.is_empty() {
+        if let Some(raw) = update.get("rawOutput") {
+            let fallback = raw
+                .as_str()
+                .map(String::from)
+                .or_else(|| {
+                    raw.get("stdout")
+                        .or_else(|| raw.get("output"))
+                        .or_else(|| raw.get("text"))
+                        .or_else(|| raw.get("error"))
+                        .and_then(Value::as_str)
+                        .map(String::from)
+                });
+            if let Some(s) = fallback.filter(|s| !s.trim().is_empty()) {
+                texts.push(s);
+            }
+        }
+    }
+    let output = (!texts.is_empty()).then(|| texts.join("\n"));
+    (output, diff)
+}
+
+/// 从 ACP `tool_call` / `tool_call_update` 提取实时工具时间线补丁（stdout 尾段、结构化 diff、失败/取消状态与子代理进展）
+pub(crate) fn map_live_tool_patch(update: &Value, parent_id: Option<&str>) -> Option<ChannelEvent> {
+    let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
+    if !matches!(kind, "tool_call" | "tool_call_update") {
+        return None;
+    }
+    let call_id = update.get("toolCallId").and_then(Value::as_str).map(String::from)?;
+    let raw_status = update.get("status").and_then(Value::as_str);
+    let status = match raw_status {
+        Some("completed") => Some("completed"),
+        Some("failed") => Some("failed"),
+        Some("cancelled") => Some("cancelled"),
+        Some("pending" | "in_progress" | "paused") => Some("running"),
+        _ if kind == "tool_call" => Some("running"),
+        _ => None,
+    };
+    let (output_delta, diff) = extract_tool_content(update);
+    let input = tool_input(update);
+    let has_input = !input.is_null();
+    let has_name = update
+        .get("title")
+        .or_else(|| update.get("name"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    // 主会话若无流式输出、无 diff、也不是 failed/cancelled 终态，现有 ToolStart/ToolEnd 已够覆盖
+    if parent_id.is_none()
+        && output_delta.is_none()
+        && diff.is_none()
+        && !matches!(status, Some("failed" | "cancelled"))
+    {
+        return None;
+    }
+    Some(ChannelEvent::LiveToolPatch {
+        call_id,
+        parent_id: parent_id.map(String::from),
+        name: (parent_id.is_some() || has_name).then(|| tool_name(update)),
+        input: has_input.then_some(input),
+        status,
+        output_delta,
+        diff,
+    })
 }
 
 /// session/update → 旁路事件（纯函数）
@@ -2568,5 +2675,68 @@ mod tests {
             "size": 200000
         }));
         assert_eq!(usage, vec![ChannelEvent::Usage(ChannelUsageDto { used: 42000, size: Some(200000) })]);
+    }
+
+    #[test]
+    fn map_live_tool_patch_extracts_streaming_output_diff_and_subagent_parent() {
+        // 含结构化 diff 与文本输出的工具更新
+        let patch = map_live_tool_patch(
+            &json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "tc-1",
+                "status": "in_progress",
+                "title": "Edit src/app.ts",
+                "content": [
+                    { "type": "content", "content": { "type": "text", "text": "applying edit..." } },
+                    { "type": "diff", "path": "src/app.ts", "oldText": "const a = 1;", "newText": "const a = 2;" }
+                ]
+            }),
+            None,
+        )
+        .expect("应产出 LiveToolPatch");
+        match patch {
+            ChannelEvent::LiveToolPatch { call_id, parent_id, status, output_delta, diff, .. } => {
+                assert_eq!(call_id, "tc-1");
+                assert_eq!(parent_id, None);
+                assert_eq!(status, Some("running"));
+                assert_eq!(output_delta.as_deref(), Some("applying edit..."));
+                let d = diff.expect("应提取 diff");
+                assert_eq!(d.path, "src/app.ts");
+                assert_eq!(d.old_text.as_deref(), Some("const a = 1;"));
+                assert_eq!(d.new_text.as_deref(), Some("const a = 2;"));
+            }
+            other => panic!("unexpected patch: {other:?}"),
+        }
+
+        // Kimi 初始 tool_call 的 JSON 参数 content 不当作输出流
+        let kimi_start = map_live_tool_patch(
+            &json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "k1",
+                "title": "Bash",
+                "kind": "execute",
+                "content": [{ "type": "content", "content": { "type": "text", "text": "{\"command\":\"ls\"}" } }]
+            }),
+            None,
+        );
+        assert!(kimi_start.is_none());
+
+        // v2 子代理工具调用携带 parent_id
+        let sub = map_live_tool_patch(
+            &json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "sub-c1",
+                "status": "in_progress",
+                "kind": "read",
+                "title": "Read README.md"
+            }),
+            Some("sub-session-9"),
+        )
+        .expect("子代理工具进展应产出 LiveToolPatch");
+        assert!(matches!(
+            sub,
+            ChannelEvent::LiveToolPatch { call_id, parent_id, .. }
+                if call_id == "sub-c1" && parent_id.as_deref() == Some("sub-session-9")
+        ));
     }
 }

@@ -13,7 +13,9 @@
 //! - 「本会话都允许」：把 permission_suggestions 的落点一律改成 session 再回（updatedPermissions），不让 Claude 写设置文件（CLI 配置只读）。
 
 use super::acp::{accept, write_line, writer_of, AcpPrep};
-use super::{feed, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier};
+use super::{
+    feed, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::BufReader;
@@ -473,6 +475,7 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
         }
         _ => {
             let mut events = map_message(msg);
+            events.extend(map_live_tool_patches(msg));
             if matches!(msg.get("type").and_then(Value::as_str), Some("assistant" | "user")) {
                 if let Some(ev) = refresh_transcript(ch) {
                     events.push(ev);
@@ -579,6 +582,89 @@ pub(crate) fn map_message(msg: &Value) -> Vec<ChannelEvent> {
                     .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
                     .map(|b| ChannelEvent::ToolEnd {
                         call_id: b.get("tool_use_id").and_then(Value::as_str).map(String::from),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+fn extract_claude_tool_result_text(block: &Value) -> Option<String> {
+    let content = block.get("content")?;
+    if let Some(s) = content.as_str() {
+        return (!s.trim().is_empty()).then(|| s.to_string());
+    }
+    if let Some(arr) = content.as_array() {
+        let mut parts = Vec::new();
+        for item in arr {
+            if let Some(t) = item.get("text").and_then(Value::as_str) {
+                if !t.trim().is_empty() {
+                    parts.push(t);
+                }
+            }
+        }
+        if !parts.is_empty() {
+            return Some(parts.join("\n"));
+        }
+    }
+    None
+}
+
+/// 从 Claude 原生消息提取活跃回合实时工具补丁（主会话工具结果输出/失败状态 + 子 Agent 工具进展，不污染主回复正文）
+pub(crate) fn map_live_tool_patches(msg: &Value) -> Vec<ChannelEvent> {
+    let parent_id = msg
+        .get("parent_tool_use_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    match msg.get("type").and_then(Value::as_str) {
+        Some("assistant") if parent_id.is_some() => msg
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
+                    .filter_map(|b| {
+                        let call_id = b.get("id").and_then(Value::as_str)?.to_string();
+                        Some(ChannelEvent::LiveToolPatch {
+                            call_id,
+                            parent_id: parent_id.clone(),
+                            name: b.get("name").and_then(Value::as_str).map(String::from),
+                            input: Some(b.get("input").cloned().unwrap_or(Value::Null)),
+                            status: Some("running"),
+                            output_delta: None,
+                            diff: None,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Some("user") => msg
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+                    .filter_map(|b| {
+                        let call_id = b.get("tool_use_id").and_then(Value::as_str)?.to_string();
+                        let is_err = b.get("is_error").and_then(Value::as_bool) == Some(true);
+                        let output_delta = extract_claude_tool_result_text(b);
+                        if parent_id.is_none() && !is_err && output_delta.is_none() {
+                            return None;
+                        }
+                        Some(ChannelEvent::LiveToolPatch {
+                            call_id,
+                            parent_id: parent_id.clone(),
+                            name: None,
+                            input: None,
+                            status: Some(if is_err { "failed" } else { "completed" }),
+                            output_delta,
+                            diff: None,
+                        })
                     })
                     .collect()
             })
@@ -814,5 +900,41 @@ mod tests {
         assert!(!from_ctrl[0].description.as_deref().unwrap_or("").contains("123456789"));
         assert_eq!(from_ctrl[0].input_hint.as_deref(), Some("[detail]"));
         assert_eq!(from_ctrl[1].name, "init");
+    }
+
+    #[test]
+    fn map_live_tool_patches_captures_main_tool_output_and_subagent_steps() {
+        let main_res = map_live_tool_patches(&json!({
+            "type": "user",
+            "parent_tool_use_id": null,
+            "message": { "content": [{ "type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": "exit code 1" }] }
+        }));
+        assert!(matches!(
+            &main_res[..],
+            [ChannelEvent::LiveToolPatch { call_id, parent_id: None, status: Some("failed"), output_delta, .. }]
+                if call_id == "t1" && output_delta.as_deref() == Some("exit code 1")
+        ));
+
+        let sub_use = map_live_tool_patches(&json!({
+            "type": "assistant",
+            "parent_tool_use_id": "task_1",
+            "message": { "content": [{ "type": "tool_use", "id": "sub_1", "name": "Read", "input": { "file_path": "a.rs" } }] }
+        }));
+        assert!(matches!(
+            &sub_use[..],
+            [ChannelEvent::LiveToolPatch { call_id, parent_id, name, status: Some("running"), .. }]
+                if call_id == "sub_1" && parent_id.as_deref() == Some("task_1") && name.as_deref() == Some("Read")
+        ));
+
+        let sub_res = map_live_tool_patches(&json!({
+            "type": "user",
+            "parent_tool_use_id": "task_1",
+            "message": { "content": [{ "type": "tool_result", "tool_use_id": "sub_1", "content": [{ "type": "text", "text": "file body" }] }] }
+        }));
+        assert!(matches!(
+            &sub_res[..],
+            [ChannelEvent::LiveToolPatch { call_id, parent_id, status: Some("completed"), output_delta, .. }]
+                if call_id == "sub_1" && parent_id.as_deref() == Some("task_1") && output_delta.as_deref() == Some("file body")
+        ));
     }
 }

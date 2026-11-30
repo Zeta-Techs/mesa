@@ -50,6 +50,12 @@ const STATUS_LINE_CAP: usize = 240;
 const LIVE_TEXT_CAP: usize = 96_000;
 /// 快照里最多携带多少条当前并行在跑的工具活动
 const ACTIVITIES_CAP: usize = 8;
+/// 原生活跃回合实时工具时间线最多保留多少条
+const LIVE_TOOLS_CAP: usize = 40;
+/// 单条实时工具输出尾段最多保留多少字节
+const LIVE_TOOL_OUTPUT_CAP: usize = 4096;
+/// 单条实时工具差异旧/新正文各最多保留多少字节
+const LIVE_TOOL_DIFF_CAP: usize = 8192;
 /// 一段思考摘要最多留多少字节（聊天层只取开头一句当状态）
 const THINKING_CAP: usize = 2_000;
 /// 原生模式思考原文留多少字节（只给正文出来前的预览用，正文以会话文件为准）
@@ -179,6 +185,41 @@ pub struct ChannelUsageDto {
     pub size: Option<u64>,
 }
 
+/// 实时工具流里的结构化文件差异（ACP tool_call_update content[].type == "diff"）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveToolDiffDto {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_text: Option<String>,
+}
+
+/// 原生活跃回合的实时工具调用时间线条目（含流式输出尾段、文件 diff 与子 Agent 归属）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveToolDto {
+    pub call_id: String,
+    /// 子 Agent 所属父工具 id 或子会话 id（None = 主会话工具）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    pub name: String,
+    /// 参数 JSON（截断脱敏，同 ActivityDto.input）
+    pub input: String,
+    /// running | completed | failed | cancelled
+    pub status: String,
+    /// 工具实时输出 / 结果尾段（出站脱敏，最多保留最近 4096 字节）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tail: Option<String>,
+    /// ACP 协议附带的文件差异
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<LiveToolDiffDto>,
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelSnapshot {
@@ -220,6 +261,9 @@ pub struct ChannelSnapshot {
     /// 原生协议实时上下文用量（ACP usage_update）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<ChannelUsageDto>,
+    /// 当前活跃回合的实时工具调用时间线（含流式输出尾段、diff 与子 Agent 进展）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live_tools: Vec<LiveToolDto>,
     /// 正在跑的工具（最近开始、还没结束的那个）：聊天层「现在在做什么」用，比会话文件早到
     pub activity: Option<ActivityDto>,
     /// 当前并行在跑的全部工具（按开始先后，最多保留 ACTIVITIES_CAP 条）：并发调多个工具时前端状态行可标出「等 N 项」
@@ -302,6 +346,16 @@ pub(crate) enum ChannelEvent {
     Commands(Vec<ChannelCommandDto>),
     Plan(Vec<ChannelPlanEntryDto>),
     Usage(ChannelUsageDto),
+    /// 活跃回合工具的实时进展补丁（流式 stdout 尾段、ACP diff、失败/取消状态与子 Agent 进展）
+    LiveToolPatch {
+        call_id: String,
+        parent_id: Option<String>,
+        name: Option<String>,
+        input: Option<Value>,
+        status: Option<&'static str>,
+        output_delta: Option<String>,
+        diff: Option<LiveToolDiffDto>,
+    },
 }
 
 // ===== 回合状态机（纯逻辑） =====
@@ -378,6 +432,7 @@ impl Tracker {
         });
         self.snap.live_text = None;
         self.snap.plan.clear();
+        self.snap.live_tools.clear();
         self.snap.approval = None;
         self.approval_call = None;
         self.queued.clear();
@@ -564,7 +619,140 @@ impl Tracker {
             self.apply_event(ev, now);
         }
         self.track_activity(&tracked, now);
+        self.track_live_tool(&tracked, now);
         self.snap != before
+    }
+
+    /// 活跃回合实时工具时间线（ACP / Claude 原生 / Codex / Qwen / OpenCode）：
+    /// 记录工具顺序、状态、流式输出尾段、ACP 结构化 diff 与子 Agent 归属；新回合 / 换会话 / 断连清空
+    fn track_live_tool(&mut self, ev: &ChannelEvent, now: i64) {
+        if !matches!(self.snap.kind, "acp" | "claude-native" | "codex" | "opencode" | "qwen") {
+            return;
+        }
+        match ev {
+            ChannelEvent::ToolStart { call_id, name, input } => {
+                let Some(id) = call_id.as_ref().filter(|s| !s.is_empty()) else { return };
+                let slim = slim_input(input);
+                if let Some(existing) = self.snap.live_tools.iter_mut().find(|t| t.call_id == *id) {
+                    if name != "tool" && !name.trim().is_empty() {
+                        existing.name = name.clone();
+                    }
+                    if !input.is_null() {
+                        existing.input = slim;
+                    }
+                } else {
+                    self.snap.live_tools.push(LiveToolDto {
+                        call_id: id.clone(),
+                        parent_id: None,
+                        name: name.clone(),
+                        input: slim,
+                        status: "running".into(),
+                        output_tail: None,
+                        diff: None,
+                        started_at: now,
+                        ended_at: None,
+                    });
+                    if self.snap.live_tools.len() > LIVE_TOOLS_CAP {
+                        let drop_n = self.snap.live_tools.len() - LIVE_TOOLS_CAP;
+                        self.snap.live_tools.drain(..drop_n);
+                    }
+                }
+            }
+            ChannelEvent::ToolEnd { call_id } => {
+                let Some(id) = call_id.as_ref() else { return };
+                if let Some(existing) = self.snap.live_tools.iter_mut().find(|t| t.call_id == *id) {
+                    if existing.status == "running" {
+                        existing.status = "completed".into();
+                    }
+                    if existing.ended_at.is_none() {
+                        existing.ended_at = Some(now);
+                    }
+                }
+            }
+            ChannelEvent::LiveToolPatch {
+                call_id,
+                parent_id,
+                name,
+                input,
+                status,
+                output_delta,
+                diff,
+            } => {
+                if call_id.is_empty() {
+                    return;
+                }
+                let idx = match self.snap.live_tools.iter().position(|t| t.call_id == *call_id) {
+                    Some(i) => i,
+                    None => {
+                        self.snap.live_tools.push(LiveToolDto {
+                            call_id: call_id.clone(),
+                            parent_id: parent_id.clone(),
+                            name: name.clone().unwrap_or_else(|| "tool".into()),
+                            input: input.as_ref().map(slim_input).unwrap_or_else(|| "null".into()),
+                            status: status.unwrap_or("running").into(),
+                            output_tail: None,
+                            diff: None,
+                            started_at: now,
+                            ended_at: None,
+                        });
+                        if self.snap.live_tools.len() > LIVE_TOOLS_CAP {
+                            let drop_n = self.snap.live_tools.len() - LIVE_TOOLS_CAP;
+                            self.snap.live_tools.drain(..drop_n);
+                        }
+                        self.snap.live_tools.len() - 1
+                    }
+                };
+                let entry = &mut self.snap.live_tools[idx];
+                if entry.parent_id.is_none() && parent_id.is_some() {
+                    entry.parent_id = parent_id.clone();
+                }
+                if let Some(n) = name.as_deref().filter(|s| !s.trim().is_empty() && *s != "tool") {
+                    entry.name = n.to_string();
+                }
+                if let Some(v) = input.as_ref().filter(|v| !v.is_null()) {
+                    entry.input = slim_input(v);
+                }
+                if let Some(st) = status {
+                    entry.status = (*st).into();
+                    if matches!(*st, "completed" | "failed" | "cancelled") && entry.ended_at.is_none() {
+                        entry.ended_at = Some(now);
+                    }
+                }
+                if let Some(delta) = output_delta.as_deref().filter(|s| !s.is_empty()) {
+                    let clean = crate::sessions::redact_sensitive_text(delta);
+                    let tail = entry.output_tail.get_or_insert_with(String::new);
+                    if !tail.is_empty() && !tail.ends_with('\n') && !clean.starts_with('\n') {
+                        tail.push('\n');
+                    }
+                    tail.push_str(&clean);
+                    if tail.len() > LIVE_TOOL_OUTPUT_CAP {
+                        let cut = tail.len() - LIVE_TOOL_OUTPUT_CAP;
+                        let start = (cut..tail.len()).find(|i| tail.is_char_boundary(*i)).unwrap_or(tail.len());
+                        tail.drain(..start);
+                    }
+                }
+                if let Some(d) = diff {
+                    let cap_str = |s: &str| {
+                        let r = crate::sessions::redact_sensitive_text(s);
+                        if r.len() <= LIVE_TOOL_DIFF_CAP {
+                            r
+                        } else {
+                            let mut end = LIVE_TOOL_DIFF_CAP;
+                            while end > 0 && !r.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            r[..end].to_string()
+                        }
+                    };
+                    entry.diff = Some(LiveToolDiffDto {
+                        path: d.path.clone(),
+                        old_text: d.old_text.as_deref().map(cap_str),
+                        new_text: d.new_text.as_deref().map(cap_str),
+                    });
+                }
+            }
+            _ => {}
+        }
     }
 
     /// 「现在在做什么」：正在跑的工具与这一段思考摘要（回合状态与审批之外的另一条线，放在事件处理之后算——
@@ -690,6 +878,7 @@ impl Tracker {
                 self.snap.native_config = None;
                 self.snap.commands.clear();
                 self.snap.plan.clear();
+                self.snap.live_tools.clear();
                 self.snap.usage = None;
                 self.running.clear();
                 self.queued.clear();
@@ -721,6 +910,7 @@ impl Tracker {
                     self.snap.native_config = None;
                     self.snap.commands.clear();
                     self.snap.plan.clear();
+                    self.snap.live_tools.clear();
                     self.snap.usage = None;
                     self.snap.transcript_path = None;
                     self.snap.session_source = None;
@@ -952,6 +1142,7 @@ impl Tracker {
             ChannelEvent::Usage(usage) => {
                 self.snap.usage = Some(usage);
             }
+            ChannelEvent::LiveToolPatch { .. } => {}
             ChannelEvent::ThinkingDelta(text) => {
                 if !text.is_empty() && !self.straggler(now) {
                     self.ensure_running(now);
@@ -1143,6 +1334,9 @@ fn outbound(snap: &ChannelSnapshot) -> ChannelSnapshot {
         || out.thinking_live.is_some()
         || out.status_line.is_some()
         || out.fallback.is_some()
+        || !out.commands.is_empty()
+        || !out.plan.is_empty()
+        || !out.live_tools.is_empty()
     {
         let secrets = secrets_for_redact();
         let redact = |t: String| crate::sessions::redact_sensitive_text_with(&t, &secrets);
@@ -1152,6 +1346,20 @@ fn outbound(snap: &ChannelSnapshot) -> ChannelSnapshot {
         out.status_line = out.status_line.map(redact);
         if let Some(fb) = out.fallback.as_mut() {
             fb.reason = redact(std::mem::take(&mut fb.reason));
+        }
+        for cmd in &mut out.commands {
+            cmd.description = cmd.description.take().map(redact);
+            cmd.input_hint = cmd.input_hint.take().map(redact);
+        }
+        for entry in &mut out.plan {
+            entry.text = redact(std::mem::take(&mut entry.text));
+        }
+        for tool in &mut out.live_tools {
+            tool.output_tail = tool.output_tail.take().map(redact);
+            if let Some(diff) = tool.diff.as_mut() {
+                diff.old_text = diff.old_text.take().map(redact);
+                diff.new_text = diff.new_text.take().map(redact);
+            }
         }
     }
     out

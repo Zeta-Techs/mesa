@@ -82,6 +82,26 @@ export interface ChannelUsage {
   size?: number | null;
 }
 
+/** 原生实时工具流里的结构化文件差异（ACP diff） */
+export interface ChannelLiveToolDiff {
+  path: string;
+  oldText?: string | null;
+  newText?: string | null;
+}
+
+/** 原生活跃回合实时工具调用条目（含流式输出尾段、文件 diff 与子 Agent 归属） */
+export interface ChannelLiveTool {
+  callId: string;
+  parentId?: string | null;
+  name: string;
+  input: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  outputTail?: string | null;
+  diff?: ChannelLiveToolDiff | null;
+  startedAt: number;
+  endedAt?: number | null;
+}
+
 export interface ChatChannelSnapshot {
   tabId: string;
   agent: string;
@@ -105,6 +125,8 @@ export interface ChatChannelSnapshot {
   plan?: ChannelPlanEntry[];
   /** 原生协议实时上下文用量（旧版后端没有） */
   usage?: ChannelUsage | null;
+  /** 原生活跃回合实时工具时间线（旧版后端没有） */
+  liveTools?: ChannelLiveTool[];
   /** 正在跑的工具（最近开始、还没结束的那个；input 是参数 JSON，已截断脱敏）；没有为 null */
   activity: { name: string; input: string; startedAt: number } | null;
   /** 当前并行在跑的全部工具（按开始先后，最多 8 条）；旧版后端没有该字段 */
