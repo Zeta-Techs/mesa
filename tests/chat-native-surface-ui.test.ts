@@ -10,7 +10,13 @@ import type { ChatChannelSnapshot } from "../src/chat-channel.ts";
 // Kimi ACP 三档热切 / 生成中禁插话 / 停止按钮提示；Codex 原生生成中插话。
 
 const TAURI_STUB = `
-  export async function invoke(cmd) { return cmd === "home_dir" ? "/Users/u" : /exist|list|files|refs|paths|search/i.test(cmd) ? [] : null; }
+  export async function invoke(cmd, args) {
+    if (typeof globalThis.__nativeInvoke === "function") {
+      const hit = await globalThis.__nativeInvoke(cmd, args);
+      if (hit !== undefined) return hit;
+    }
+    return cmd === "home_dir" ? "/Users/u" : /exist|list|files|refs|paths|search/i.test(cmd) ? [] : null;
+  }
   export function convertFileSrc(s) { return s; }
   export async function openPath() {}
   export async function openUrl() {}
@@ -1706,6 +1712,147 @@ test("每轮改动摘要卡（Turn Diff Card）行内批注带入输入框，以
     assert.ok(sent.some((s) => s.includes("按上面的方案开始实施")));
     assert.deepEqual(env.errors, []);
   } finally {
+    await env.cleanup();
+  }
+});
+
+test("按对话持久化草稿、ACP 排队快捷键闭环（↑ 编辑最新 / Ctrl+Enter 立即发送）与附件体积展示", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  const g = globalThis as Record<string, unknown>;
+  try {
+    g.__nativeInvoke = async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "file_stamp" && args?.path === "/repo/docs/spec.pdf") {
+        return { size: 2_621_440, modifiedMs: 1_700_000_000_000 };
+      }
+      return undefined;
+    };
+
+    const startedEdits: string[] = [];
+    const triggeredSendNow: string[] = [];
+    const immediateSent: string[] = [];
+    const normalSent: string[] = [];
+
+    const acpQueue = {
+      items: [
+        { id: "q1", text: "第一条排队消息", createdAt: 1 },
+        { id: "q2", text: "第二条排队消息", createdAt: 2 },
+      ],
+      editingId: null,
+      paused: false,
+      sendingNowId: null,
+    };
+    const acpQueueActions = {
+      withdraw: () => {},
+      startEdit: (id: string) => startedEdits.push(id),
+      cancelEdit: () => {},
+      commitEdit: () => {},
+      sendNow: (id: string) => triggeredSendNow.push(id),
+      sendImmediate: async (text: string) => {
+        immediateSent.push(text);
+        return null;
+      },
+    };
+
+    const renderSession = async (opts: {
+      sessionId: string;
+      attention?: "done" | "working" | "confirm" | null;
+      externalInsert?: { text: string; send: boolean; token: number } | null;
+      seedPaths?: boolean;
+    }) => {
+      await act(async () => {
+        env.root.render(
+          createElement(
+            ChatSurface,
+            baseProps({
+              agentId: "kimi",
+              sessionId: opts.sessionId,
+              tabId: `tab-${opts.sessionId}`,
+              cwd: "/repo",
+              attention: opts.attention ?? "working",
+              channel: baseChannel({
+                agent: "kimi",
+                kind: "acp",
+                turn:
+                  (opts.attention ?? "working") === "working"
+                    ? { seq: 1, status: "running", stopReason: null, startedAt: 100, endedAt: null }
+                    : { seq: 1, status: "completed", stopReason: "end_turn", startedAt: 100, endedAt: 200 },
+              }),
+              acpQueue,
+              acpQueueActions,
+              externalInsert: opts.externalInsert ?? null,
+              onSend: async (text: string) => {
+                normalSent.push(text);
+                return null;
+              },
+            }),
+          ),
+        );
+      });
+    };
+
+    // 1. 回合进行中空输入框：按 ↑ 优先进入最新一条 ACP 排队消息编辑，按 Ctrl+Enter 触发队首立即发送
+    await renderSession({ sessionId: "sess-a", attention: "working" });
+    const ta = env.rootEl.querySelector("textarea") as HTMLTextAreaElement;
+    assert.ok(ta.placeholder.includes("立即发送"), "ACP 生成中占位字应提示立即发送快捷键");
+    await act(async () => {
+      ta.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
+    assert.deepEqual(startedEdits, ["q2"], "空框按 ↑ 应编辑最新一条待发消息");
+
+    await act(async () => {
+      ta.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    assert.deepEqual(triggeredSendNow, ["q1"], "空框按 Ctrl+Enter 应触发队首立即发送");
+
+    // 2. 输入草稿后切到会话 B 再切回会话 A：草稿按对话独立保留与还原
+    await act(async () => {
+      setTextareaValue(env.w, ta, "会话A未发草稿");
+    });
+    await renderSession({ sessionId: "sess-b", attention: "working" });
+    assert.equal((env.rootEl.querySelector("textarea") as HTMLTextAreaElement).value, "", "切到会话 B 应清空框并读取 B 的草稿");
+    await act(async () => {
+      setTextareaValue(env.w, env.rootEl.querySelector("textarea") as HTMLTextAreaElement, "会话B草稿");
+    });
+    await renderSession({ sessionId: "sess-a", attention: "working" });
+    assert.equal((env.rootEl.querySelector("textarea") as HTMLTextAreaElement).value, "会话A未发草稿", "切回会话 A 应还原未发草稿");
+
+    // 3. 有内容时按 Ctrl+Enter：走 sendImmediate 立即发送并清除会话 A 草稿
+    await act(async () => {
+      const box = env.rootEl.querySelector("textarea") as HTMLTextAreaElement;
+      box.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    assert.deepEqual(immediateSent, ["会话A未发草稿"]);
+    assert.equal((env.rootEl.querySelector("textarea") as HTMLTextAreaElement).value, "");
+    // 再次切走并切回 A：确认草稿已被清除
+    await renderSession({ sessionId: "sess-b", attention: "working" });
+    assert.equal((env.rootEl.querySelector("textarea") as HTMLTextAreaElement).value, "会话B草稿");
+    await renderSession({ sessionId: "sess-a", attention: "working" });
+    assert.equal((env.rootEl.querySelector("textarea") as HTMLTextAreaElement).value, "");
+
+    // 4. 附件卡显示经 file_stamp 返回的体积标签（2.5 MB）
+    window.localStorage.setItem(
+      "mesa.composer.drafts.v1",
+      JSON.stringify({
+        "session:sess-c": { text: "帮我看这份文档", paths: ["/repo/docs/spec.pdf"], updatedAt: Date.now() },
+      }),
+    );
+    await renderSession({ sessionId: "sess-c", attention: "done" });
+    for (let i = 0; i < 10 && !env.rootEl.querySelector("[data-attachment-size='1']"); i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    }
+    const sizeEl = env.rootEl.querySelector("[data-attachment-size='1']") as HTMLElement | null;
+    assert.ok(sizeEl, "附件卡应渲染体积标签");
+    assert.ok(sizeEl.textContent?.includes("2.5 MB"), `应显示 2.5 MB，实际：${sizeEl.textContent}`);
+    assert.deepEqual(env.errors, []);
+  } finally {
+    delete g.__nativeInvoke;
     await env.cleanup();
   }
 });

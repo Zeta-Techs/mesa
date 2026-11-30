@@ -65,7 +65,8 @@ import type {
   SessionSyncState,
   SkillDto,
 } from "../types";
-import { IS_WINDOWS } from "../hotkeys";
+import { IS_MAC, IS_WINDOWS } from "../hotkeys";
+import { draftKeyFor } from "../composer-drafts";
 import { abbrevHome, pathWithin, samePath } from "../path-utils";
 import { dropHitsRect } from "../terminal-input";
 import {
@@ -2645,6 +2646,48 @@ export default function ChatSurface({
         skills={skills}
         mcps={mcps}
         onSend={sendFromComposer}
+        draftKey={draftKeyFor({ sessionId, tabId })}
+        onEditLatestQueued={
+          acpQueue && acpQueue.items.length > 0 && acpQueueActions && !acpQueue.editingId && !acpQueue.sendingNowId
+            ? () => {
+                const latest = acpQueue.items[acpQueue.items.length - 1];
+                if (!latest) return false;
+                acpQueueActions.startEdit(latest.id);
+                return true;
+              }
+            : null
+        }
+        onImmediateSend={
+          running && generating && !decision && midTurn.delivery === "mesa_queue" && acpQueueActions?.sendImmediate
+            ? async (text) => {
+                setLastSentAt(Date.now());
+                followRef.current = true;
+                scrollBottom();
+                return acpQueueActions.sendImmediate!(text);
+              }
+            : null
+        }
+        onTriggerQueuedSendNow={
+          running && generating && !decision
+            ? () => {
+                if (
+                  acpQueue &&
+                  acpQueue.items.length > 0 &&
+                  !acpQueue.editingId &&
+                  !acpQueue.sendingNowId &&
+                  acpQueueActions
+                ) {
+                  acpQueueActions.sendNow(acpQueue.items[0].id);
+                  return true;
+                }
+                if (sendNow && !sentNowAt && shownMessages.some((m) => m.queued)) {
+                  pressSendNow();
+                  return true;
+                }
+                return false;
+              }
+            : null
+        }
         focusWhen={active}
         agentId={agentId}
         seedInsert={seedInsert}
@@ -2672,7 +2715,14 @@ export default function ChatSurface({
             : readOnly
             ? `这是${readOnlyFork ? "只读分叉" : "只读对话"}；可以提问、分析和规划`
             : generating && running
-              ? runningPlaceholder(midTurn, null)
+              ? runningPlaceholder(
+                  midTurn,
+                  midTurn.delivery === "mesa_queue" && acpQueueActions?.sendImmediate
+                    ? IS_MAC
+                      ? "⌘"
+                      : "Ctrl+"
+                    : null,
+                )
             : messages.length === 0
               ? "问一个问题"
               : undefined

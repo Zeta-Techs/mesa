@@ -378,6 +378,10 @@
   当前轮 `completed` 后先拉取本轮会话文件再按 FIFO 自动发出下一条，普通停止（`cancelled`）或失败（`failed`）或切模式 / 断连时置 `paused` 保留气泡不擅自续发；
   发出前支持气泡内原地编辑（保留顺序、不覆盖主框草稿、保留出图抬头与附件原行，编辑队首途中本轮结束则暂缓、主钮改「保存并发送」）、撤回，
   以及队首「立即发送」（先经 `chat_channel_interrupt` 发 `session/cancel`，收到收尾后立刻发出）。`acp.rs` v2 另以 `turn_busy()` 按 `running` 判占用并在 `idle` 时清 `prompt`。
+  **2026-11-30 按对话草稿持久化、排队快捷键与附件大小感知（`composer-drafts.ts` + `ChatComposer.tsx`）**：输入框正文 / 附件路径 / 引用条按
+  `draftKeyFor({ sessionId, tabId })` 存单键 `mesa.composer.drafts.v1`（LRU 40 条），`tab:*` → `session:*` 无感迁移（空框回读已有 session 草稿，有字搬移），
+  发送成功立即清除；空框按 `↑` 优先进入最新一条 ACP 排队消息编辑，生成中按 `⌘/Ctrl+Enter` 有内容走 `sendImmediateAcp`（入队并立刻停本轮发出）、
+  空框触发队首 `sendNow`；附件卡通过白名单 `file_stamp`（剪贴板图片直取 `file.size`）补体积徽标。
   ②**乐观消息放回位置**（`placePendingUsers`，chat-handoff.ts）：排队中的接末尾；其余插在「发送那一刻还没有的第一条回复」前
   （`pendingAssistantKeysRef`）。原口径插在整页第一条回复前，长对话里刚发的那句会跳到页顶。
   **认「已落盘」不逐字比（2026-10-21）**：`userTextRecorded` 包含即算，再去空白与 BMP 外字符宽松比（Windows 上 Codex 吞 emoji，

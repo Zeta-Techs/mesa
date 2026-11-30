@@ -19,6 +19,8 @@ export interface AcpQueueActions {
   cancelEdit: () => void;
   commitEdit: (id: string, text: string) => void;
   sendNow: (id: string) => void;
+  /** 回合进行中按 ⌘/Ctrl+Enter：将新输入内容直接入队并立即停本轮发出 */
+  sendImmediate?: (text: string) => Promise<string | null>;
 }
 
 const ACTION_BTN =

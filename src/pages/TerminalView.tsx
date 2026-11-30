@@ -564,6 +564,8 @@ export interface FocusTabActions {
   cancelEditAcpQueued: () => void;
   commitEditAcpQueued: (id: string, text: string) => void;
   sendNowAcpQueued: (id: string) => void;
+  /** 回合进行中按 ⌘/Ctrl+Enter：将新输入直接入队并立刻停本轮发出 */
+  sendImmediateAcp: (text: string) => Promise<ChatSendResult>;
 }
 
 async function resolveLaunchCwdForCustom(
@@ -7632,6 +7634,27 @@ export const TerminalView = memo(function TerminalView({
     }
   }
 
+  /** 原生 ACP 回合进行中按 ⌘/Ctrl+Enter：将新消息直接入队并立即停当前回合发出 */
+  async function sendImmediateAcp(text: string): Promise<ChatSendResult> {
+    const message = text.trim();
+    if (!message) return { error: null };
+    const snap = channelRef.current;
+    if (
+      ptyKindRef.current === "agent" &&
+      ptyIdRef.current &&
+      snap?.kind === "acp" &&
+      snap.connection === "connected" &&
+      (channelTurnOpen(snap) || acpSendingRef.current)
+    ) {
+      const next = enqueueAcpPrompt(acpQueueRef.current, message);
+      setAcpQueue(next);
+      const added = next.items[next.items.length - 1];
+      if (added) void sendNowAcpQueued(added.id);
+      return { error: null };
+    }
+    return sendMessage(message);
+  }
+
   /** 这个目录是已添加的项目：取它开聊附带的项目说明（自动 / 自定义 / 不附带，见项目设置）；不是项目或读不到给空串 */
   async function projectPackFor(dir: string): Promise<string> {
     try {
@@ -8054,6 +8077,7 @@ export const TerminalView = memo(function TerminalView({
     cancelEditAcpQueued: () => {},
     commitEditAcpQueued: () => {},
     sendNowAcpQueued: () => {},
+    sendImmediateAcp: async () => ({ error: null }),
   });
   actionsRef.current = {
     stop: () => void stop(),
@@ -8140,6 +8164,7 @@ export const TerminalView = memo(function TerminalView({
     cancelEditAcpQueued,
     commitEditAcpQueued,
     sendNowAcpQueued: (id) => void sendNowAcpQueued(id),
+    sendImmediateAcp,
   };
   useEffect(() => {
     onActions?.(tabId, {
@@ -8194,6 +8219,7 @@ export const TerminalView = memo(function TerminalView({
       cancelEditAcpQueued: () => actionsRef.current.cancelEditAcpQueued(),
       commitEditAcpQueued: (id, text) => actionsRef.current.commitEditAcpQueued(id, text),
       sendNowAcpQueued: (id) => actionsRef.current.sendNowAcpQueued(id),
+      sendImmediateAcp: (text) => actionsRef.current.sendImmediateAcp(text),
     });
   }, [onActions, tabId]);
 

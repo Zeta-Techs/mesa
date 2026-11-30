@@ -180,7 +180,9 @@ export function runningPlaceholder(spec: MidTurnSpec, mod: string | null): strin
     return "这一轮还在回复，等它结束或先点停止再发";
   }
   if (spec.delivery === "mesa_queue") {
-    return "还在回复；现在发的话会排队，这一轮结束后发送（发出前可编辑或撤回）";
+    return mod
+      ? `还在回复；现在发的话会排队，这一轮结束后发送（${mod}↩ 立即发送，发出前可编辑或撤回）`
+      : "还在回复；现在发的话会排队，这一轮结束后发送（发出前可编辑或撤回）";
   }
   const base =
     spec.delivery === "next_step"

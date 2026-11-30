@@ -51,6 +51,14 @@ import { quotePayload, type ChatQuote } from "../chat-navigation";
 import { applyPrompt, filterPrompts, promptLabel, promptPreview, type PromptItem } from "../prompts";
 import { usePromptStore } from "../prompt-store";
 import { parseBtwInput } from "../chat-aside";
+import {
+  clearComposerDraft,
+  formatByteSize,
+  isDraftEmpty,
+  migrateComposerDraft,
+  readComposerDraft,
+  writeComposerDraft,
+} from "../composer-drafts";
 
 /** 按扩展名认图片附件（选来的、读不出缩略图的也要算） */
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|heic|heif|tiff?)$/i;
@@ -458,6 +466,10 @@ export default function ChatComposer({
   onAside = null,
   floatingFooter = false,
   onEmptySlideSettled,
+  draftKey = null,
+  onEditLatestQueued = null,
+  onImmediateSend = null,
+  onTriggerQueuedSendNow = null,
 }: {
   disabled?: boolean;
   busy?: boolean;
@@ -465,6 +477,14 @@ export default function ChatComposer({
   skills?: SkillDto[];
   mcps?: McpServerDto[];
   onSend: (text: string) => Promise<string | null>;
+  /** 按对话持久化草稿键（session:<id> 或 tab:<id>）；切走与重开后自动还原，发送成功后清除 */
+  draftKey?: string | null;
+  /** 输入框全空按 ↑ 时优先进入最新一条 ACP 排队消息的原地编辑；返回 true 表示已接管 */
+  onEditLatestQueued?: (() => boolean) | null;
+  /** 回合进行中按 ⌘/Ctrl+Enter 且输入框有内容时直接立即发送（停当前轮并发这一句） */
+  onImmediateSend?: ((text: string) => Promise<string | null>) | null;
+  /** 回合进行中按 ⌘/Ctrl+Enter 且输入框为空时触发当前队首「立即发送」；返回 true 表示已触发 */
+  onTriggerQueuedSendNow?: (() => boolean) | null;
   /** 聊天层常驻挂载仅隐藏后，可见性翻转时重新聚焦输入框（替代挂载期一次性 autofocus） */
   focusWhen?: boolean;
   /** 当前 Agent id：斜杠命令面板按 Agent 出命令清单 */
@@ -576,13 +596,37 @@ export default function ChatComposer({
   // edit：从对话里点进来接着改的图（标注台给改图提示与常用说法；标过的话发送时另写一行原图路径，AI 改图要用原图）
   // shared：url 是从聊天图片缓存借来的（image-cache），用完还回去，不能自己 revoke
   const [attachments, setAttachments] = useState<
-    { path: string; url: string | null; phoneId?: string; markup?: Markup; thumb?: string; edit?: boolean; shared?: boolean }[]
+    {
+      path: string;
+      url: string | null;
+      phoneId?: string;
+      markup?: Markup;
+      thumb?: string;
+      edit?: boolean;
+      shared?: boolean;
+      size?: number | null;
+    }[]
   >([]);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
-  // 卸载时回收所有 object URL（借来的还回去）
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const quoteRef = useRef(quote);
+  quoteRef.current = quote;
+  const draftKeyRef = useRef<string | null>(draftKey);
+  draftKeyRef.current = draftKey;
+  const prevDraftKeyRef = useRef<string | null | undefined>(undefined);
+  const hydratedDraftKeyRef = useRef<string | null | undefined>(undefined);
+  // 卸载时回收所有 object URL（借来的还回去），并将当前对话草稿即时落盘
   useEffect(
     () => () => {
+      if (draftKeyRef.current) {
+        writeComposerDraft(draftKeyRef.current, {
+          text: valueRef.current,
+          paths: attachmentsRef.current.map((a) => a.path),
+          quote: quoteRef.current,
+        });
+      }
       attachmentsRef.current.forEach(dropUrl);
     },
     [],
@@ -646,6 +690,7 @@ export default function ChatComposer({
       if (!path || attachmentsRef.current.some((a) => a.path === path)) continue;
       setAttachments((cur) => [...cur, { path, url: null, phoneId: item.id }]);
       if (item.kind === "image") loadThumb(path);
+      loadFileSize(path);
     }
     // insertResourceText 每次渲染重建，只按送达队列翻转
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -677,7 +722,18 @@ export default function ChatComposer({
       .catch(() => undefined);
   }
 
-  /** 加一批按路径的附件（选文件 / 拖进来 / 编辑后重发还原的图）：去重，图片补缩略图、文档补首页预览 */
+  /** 附件体积探查：复用白名单 file_stamp，在附件卡上展示紧凑体积（单测或白名单外静默跳过） */
+  function loadFileSize(path: string) {
+    void invoke<{ size: number }>("file_stamp", { path, cwdHint: cwd ?? null })
+      .then((stamp) => {
+        if (typeof stamp?.size === "number" && Number.isFinite(stamp.size)) {
+          setAttachments((cur) => cur.map((a) => (a.path === path ? { ...a, size: stamp.size } : a)));
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  /** 加一批按路径的附件（选文件 / 拖进来 / 编辑后重发还原的图）：去重，图片补缩略图、文档补首页预览、补体积 */
   function addPathAttachments(paths: readonly string[]) {
     const fresh = paths.filter(
       (p, i) => paths.indexOf(p) === i && !attachmentsRef.current.some((a) => a.path === p),
@@ -689,7 +745,110 @@ export default function ChatComposer({
     ]);
     fresh.filter((p) => IMAGE_EXT.test(p)).forEach(loadThumb);
     fresh.filter((p) => docThumbKind(p) !== null).forEach(loadDocThumb);
+    fresh.forEach(loadFileSize);
   }
+
+  // 按对话持久化草稿：初次挂载 / 切到另一段对话时还原草稿，tab:* 锁定 sessionId 时无感迁移
+  useEffect(() => {
+    const nextKey = draftKey ?? null;
+    const prevKey = prevDraftKeyRef.current;
+    prevDraftKeyRef.current = nextKey;
+
+    const restoreSaved = (key: string | null) => {
+      const saved = readComposerDraft(key);
+      if (!saved) {
+        setValue("");
+        setQuote(null);
+        return;
+      }
+      setValue(saved.text);
+      setQuote(saved.quote ?? null);
+      if (saved.paths.length > 0) {
+        const fresh = saved.paths.filter((p, i) => saved.paths.indexOf(p) === i);
+        setAttachments(fresh.map((p) => ({ path: p, url: null })));
+        fresh.filter((p) => IMAGE_EXT.test(p)).forEach(loadThumb);
+        fresh.filter((p) => docThumbKind(p) !== null).forEach(loadDocThumb);
+        fresh.forEach(loadFileSize);
+      }
+    };
+
+    if (prevKey === undefined) {
+      if (
+        nextKey &&
+        valueRef.current === "" &&
+        attachmentsRef.current.length === 0 &&
+        !quoteRef.current
+      ) {
+        const saved = readComposerDraft(nextKey);
+        if (saved) {
+          setValue(saved.text);
+          setQuote(saved.quote ?? null);
+          if (saved.paths.length > 0) addPathAttachments(saved.paths);
+        }
+      }
+      hydratedDraftKeyRef.current = nextKey;
+      return;
+    }
+
+    if (prevKey === nextKey) {
+      hydratedDraftKeyRef.current = nextKey;
+      return;
+    }
+
+    // 新建标签锁出 sessionId（tab:* -> session:*）：
+    // - 当前框里已打字：保留当前内存态并搬移到 session 键下；
+    // - 当前框为空（如从侧栏点开旧对话刚读出 sessionId）：优先还原该 session 既有的持久化草稿
+    if (prevKey?.startsWith("tab:") && nextKey?.startsWith("session:")) {
+      const curDraft = {
+        text: valueRef.current,
+        paths: attachmentsRef.current.map((a) => a.path),
+        quote: quoteRef.current,
+      };
+      if (!isDraftEmpty(curDraft)) {
+        writeComposerDraft(nextKey, curDraft);
+        clearComposerDraft(prevKey);
+      } else {
+        migrateComposerDraft(prevKey, nextKey);
+        const saved = readComposerDraft(nextKey);
+        if (saved) {
+          setValue(saved.text);
+          setQuote(saved.quote ?? null);
+          if (saved.paths.length > 0) addPathAttachments(saved.paths);
+        }
+      }
+      hydratedDraftKeyRef.current = nextKey;
+      return;
+    }
+
+    // 切换到另一段对话：先把旧对话草稿落盘，再清空并载入新对话草稿
+    if (prevKey) {
+      writeComposerDraft(prevKey, {
+        text: valueRef.current,
+        paths: attachmentsRef.current.map((a) => a.path),
+        quote: quoteRef.current,
+      });
+    }
+    attachmentsRef.current.forEach(dropUrl);
+    setAttachments([]);
+    setViewing(null);
+    setQuoteUnavailable(false);
+    setError(null);
+    restoreSaved(nextKey);
+    hydratedDraftKeyRef.current = nextKey;
+    // 只在 draftKey 切换时同步加载/迁移
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  // 输入内容、附件或引用变动时防抖落盘（200ms）
+  useEffect(() => {
+    const key = draftKey ?? null;
+    if (!key || hydratedDraftKeyRef.current !== key) return;
+    const paths = attachments.map((a) => a.path);
+    const timer = window.setTimeout(() => {
+      writeComposerDraft(key, { text: value, paths, quote });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, value, attachments, quote]);
 
   // 看图标注台（2026-10-23 用户：点图只能放大、看不着编辑消息）：点缩略图在输入框上方展开、盖住对话区，
   // 输入框照常能写；再点一次同一张或 Esc 收起
@@ -808,9 +967,10 @@ export default function ChatComposer({
     try {
       const buf = await file.arrayBuffer();
       const path = await saveClipboardImage(buf, imageExtFromMime(file.type));
+      const size = typeof file.size === "number" && Number.isFinite(file.size) ? file.size : buf.byteLength;
       setAttachments((cur) => [
         ...cur,
-        { path, url: URL.createObjectURL(file) },
+        { path, url: URL.createObjectURL(file), size },
       ]);
       setError(null);
     } catch (reason) {
@@ -1016,8 +1176,8 @@ export default function ChatComposer({
   );
 
   const submittingRef = useRef(false);
-  // raw：斜杠命令原样写进终端，不套出图那一行
-  async function submit(override?: string, raw = false) {
+  // raw：斜杠命令原样写进终端，不套出图那一行；immediate：回合进行中 ⌘/Ctrl+Enter 走立即发送通道
+  async function submit(override?: string, raw = false, immediate = false) {
     const text = (override ?? value).trim();
     if ((!text && attachments.length === 0 && !quote) || disabled || busy || submittingRef.current) return;
     setError(null);
@@ -1027,6 +1187,7 @@ export default function ChatComposer({
       if (btw) {
         setValue("");
         setSlashDismissed(false);
+        clearComposerDraft(draftKey);
         onAside(btw.kind === "ask" ? btw.question : undefined);
         return;
       }
@@ -1078,8 +1239,9 @@ export default function ChatComposer({
       setSlashDismissed(false);
       setViewing(null);
       setAttachments([]);
+      const sender = immediate && onImmediateSend ? onImmediateSend : onSend;
       let err: string | null;
-      try { err = await onSend(payload); } catch (reason) { err = String(reason); }
+      try { err = await sender(payload); } catch (reason) { err = String(reason); }
       if (err) {
         setError(err);
         setValue((cur) => (cur === "" ? sent.value : cur));
@@ -1087,6 +1249,7 @@ export default function ChatComposer({
         setQuote((cur) => cur ?? sent.quote);
         return;
       }
+      clearComposerDraft(draftKey);
       markCounterRef.current = 0;
       if (asImage) imageGen?.onSent(text);
       sent.attachments.forEach(dropUrl);
@@ -1343,9 +1506,20 @@ export default function ChatComposer({
                           <MarkupLayer markup={a.markup} />
                         </svg>
                       )}
+                      {(() => {
+                        const sizeLabel = formatByteSize(a.size);
+                        return sizeLabel ? (
+                          <span
+                            data-attachment-size="1"
+                            className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-black/65 px-1 py-px text-[10px] leading-tight text-white/90"
+                          >
+                            {sizeLabel}
+                          </span>
+                        ) : null;
+                      })()}
                     </button>
                   ) : (
-                    // 文件卡：左边首页预览（PDF / Word / 表格），读不出预览的画类型色块；右边文件名 + 类型，和图片卡同高
+                    // 文件卡：左边首页预览（PDF / Word / 表格），读不出预览的画类型色块；右边文件名 + 类型与体积，和图片卡同高
                     <span className="flex h-14 w-52 items-center gap-2 overflow-hidden rounded-md border border-hairline bg-canvas pr-2.5">
                       {a.thumb ? (
                         <img
@@ -1360,7 +1534,18 @@ export default function ChatComposer({
                         <span className="line-clamp-2 break-all text-xs leading-snug text-l2">
                           {a.path.split(/[\\/]/).pop()}
                         </span>
-                        <span className="text-micro text-l4">{docTypeLabel(a.path)}</span>
+                        {(() => {
+                          const sizeLabel = formatByteSize(a.size);
+                          return (
+                            <span
+                              className="text-micro text-l4"
+                              data-attachment-size={sizeLabel ? "1" : undefined}
+                            >
+                              {docTypeLabel(a.path)}
+                              {sizeLabel ? ` · ${sizeLabel}` : ""}
+                            </span>
+                          );
+                        })()}
                       </span>
                     </span>
                   )}
@@ -1522,6 +1707,23 @@ export default function ChatComposer({
                 acceptSuggestion();
                 return;
               }
+              // 原生 ACP 队列里有待发消息且输入框全空：按 ↑ 直接进入最新一条待发消息的原地编辑
+              if (
+                e.key === "ArrowUp" &&
+                !e.shiftKey &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                !e.altKey &&
+                !value &&
+                attachments.length === 0 &&
+                !quote &&
+                slashList.length === 0 &&
+                mentionHits.length === 0 &&
+                onEditLatestQueued?.()
+              ) {
+                e.preventDefault();
+                return;
+              }
               // ↑ 一路往回取自己发过的话（终端历史同习惯）：输入框为空时开始；翻出来的那条没改过才接着翻，
               // 多行的那条光标在第一行才往更早翻、在最后一行 ↓ 才往回翻，其余时候 ↑ ↓ 照常在文字里移动
               if ((e.key === "ArrowUp" || e.key === "ArrowDown") && slashList.length === 0 && recallHistory.length > 0) {
@@ -1587,6 +1789,20 @@ export default function ChatComposer({
                 e.preventDefault();
                 closeStage();
                 return;
+              }
+              // 生成中按 ⌘/Ctrl+Enter：有内容直接立即发送（停当前轮并发这一句）；空框触发当前队首「立即发送」
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.shiftKey && running) {
+                const empty = !value.trim() && attachments.length === 0 && !quote;
+                if (empty) {
+                  if (onTriggerQueuedSendNow?.()) {
+                    e.preventDefault();
+                    return;
+                  }
+                } else if (onImmediateSend) {
+                  e.preventDefault();
+                  void submit(undefined, false, true);
+                  return;
+                }
               }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
