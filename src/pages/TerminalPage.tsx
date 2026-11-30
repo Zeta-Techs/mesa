@@ -131,7 +131,7 @@ import {
   serializeRecoverableTerminalState,
   TERMINAL_TABS_STORAGE_KEY,
 } from "../terminal-tab-persistence";
-import { launchSurface, openSurfaceDefault, topBarModeSpec, type TopBarModeSpec } from "../tab-surface";
+import { launchSurface, openSurfaceDefault, shouldSyncBlankTabSurface, topBarModeSpec, type TopBarModeSpec } from "../tab-surface";
 import { invalidateResumeLookup } from "../quick-chat-launch";
 import { tabRunInput, type RunOverviewInput } from "../run-overview";
 import type {
@@ -327,23 +327,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [tabs, setTabs] = useState<Tab[]>(initialState.tabs);
   const [activeId, setActiveId] = useState(initialState.activeId);
   const openSurfaceSetting = useAppStore((s) => s.settings?.openSurface);
-  // 冷启动首帧 settings 还在路上时创建的空白/旧版恢复标签，settings 一到达就按「工作界面」预设落一次（已起进程的绝不改）
-  useEffect(() => {
-    if (openSurfaceSetting === undefined) return;
-    const defaultNative = openSurfaceDefault(openSurfaceSetting) === "chat";
-    setTabs((prev) => {
-      if (!prev.some((t) => t.followSurfaceDefault)) return prev;
-      return prev.map((t) =>
-        t.followSurfaceDefault
-          ? {
-              ...t,
-              followSurfaceDefault: false,
-              nativeMode: t.nativeMode ?? (!t.shellOnly && !t.customRuntimeId ? defaultNative : undefined),
-            }
-          : t,
-      );
-    });
-  }, [openSurfaceSetting]);
   // 启动时清一次孤儿回放：崩溃/强退残留的 replay-* 只保留本次恢复的标签，
   // 否则目录随历史标签无限堆积（2026-10-10 修；正常运行中关标签即 drop，不靠这里）
   useEffect(() => {
@@ -540,10 +523,60 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   // 稳定回调（conversationInsert）里读当前层，不随渲染重建
   const surfaceModeRef = useRef(surfaceModeByTab);
   surfaceModeRef.current = surfaceModeByTab;
-  // 没切过的标签显示哪一层：设置「打开对话时先显示」（缺省聊天，tab-surface.ts）；人切过的按标签记住
-  const defaultSurface = openSurfaceDefault(useAppStore((s) => s.settings?.openSurface));
+  // 没切过的标签显示哪一层：设置「工作界面」（缺省聊天，tab-surface.ts）；人切过的按标签记住
+  const defaultSurface = openSurfaceDefault(openSurfaceSetting);
   const defaultSurfaceRef = useRef(defaultSurface);
   defaultSurfaceRef.current = defaultSurface;
+  const prevOpenSurfaceRef = useRef<string | undefined>(undefined);
+  // 1) 冷启动首帧 settings 还在路上时创建的空白/旧版恢复标签，settings 一到达就按「工作界面」预设落一次；
+  // 2) 用户在设置页主动切换「工作界面」时，把尚未启动、没说过话的空白普通对话标签同步到新预设（已启动或已有会话的绝不翻面）
+  useEffect(() => {
+    if (openSurfaceSetting === undefined) return;
+    const nextSurface = openSurfaceDefault(openSurfaceSetting);
+    const defaultNative = nextSurface === "chat";
+    const changed =
+      prevOpenSurfaceRef.current !== undefined &&
+      prevOpenSurfaceRef.current !== openSurfaceSetting;
+    prevOpenSurfaceRef.current = openSurfaceSetting;
+    const blankIds = changed
+      ? tabsRef.current
+          .filter((t) => shouldSyncBlankTabSurface(t, statusesRef.current[t.id]))
+          .map((t) => t.id)
+      : [];
+    const blankSet = new Set(blankIds);
+    setTabs((prev) => {
+      let dirty = false;
+      const next = prev.map((t) => {
+        if (t.followSurfaceDefault) {
+          dirty = true;
+          return {
+            ...t,
+            followSurfaceDefault: false,
+            nativeMode: t.nativeMode ?? (!t.shellOnly && !t.customRuntimeId ? defaultNative : undefined),
+          };
+        }
+        if (blankSet.has(t.id) && t.nativeMode !== defaultNative) {
+          dirty = true;
+          return { ...t, nativeMode: defaultNative };
+        }
+        return t;
+      });
+      return dirty ? next : prev;
+    });
+    if (blankIds.length > 0) {
+      setSurfaceModeByTab((prev) => {
+        let dirty = false;
+        const next = { ...prev };
+        for (const id of blankIds) {
+          if (next[id] !== nextSurface) {
+            next[id] = nextSurface;
+            dirty = true;
+          }
+        }
+        return dirty ? next : prev;
+      });
+    }
+  }, [openSurfaceSetting]);
   const [peekByTab, setPeekByTab] = useState<Record<string, boolean>>({});
   // 聊天变体状态栏留给聊天层的两格（权限 · 项目 | 模型，2026-10-23）：状态栏挂上 / 卸下时报元素，ChatSurface 用 portal 挂进去。
   // ref 回调按标签缓存成稳定函数，否则每次渲染 React 先报 null 再报元素，setState 来回翻

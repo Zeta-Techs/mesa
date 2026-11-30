@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchSurface, openSurfaceDefault, shouldDeferTerminal, stripAnsiLog, topBarModeSpec } from "../src/tab-surface.ts";
+import { launchSurface, openSurfaceDefault, shouldDeferTerminal, shouldSyncBlankTabSurface, stripAnsiLog, topBarModeSpec } from "../src/tab-surface.ts";
 
 test("设置只认 terminal，缺省与乱值都是聊天", () => {
   assert.equal(openSurfaceDefault(undefined), "chat");
@@ -20,9 +20,20 @@ test("切回已开着的标签不改它当前的显示", () => {
   assert.equal(launchSurface({ reused: true, setting: "chat" }), null);
 });
 
-test("入口写死的照写：新对话固定聊天，MCP 登录这类固定终端，复用时也一样", () => {
+test("入口写死的照写：纯终端类入口固定终端，复用时也一样", () => {
   assert.equal(launchSurface({ surface: "chat", reused: false, setting: "terminal" }), "chat");
   assert.equal(launchSurface({ surface: "terminal", reused: true, setting: "chat" }), "terminal");
+});
+
+test("shouldSyncBlankTabSurface：只同步尚未启动且无会话的空白普通对话标签", () => {
+  assert.equal(shouldSyncBlankTabSurface({}, undefined), true);
+  assert.equal(shouldSyncBlankTabSurface({}, { alive: false, running: false, sessionId: null }), true);
+  assert.equal(shouldSyncBlankTabSurface({}, { alive: true, running: true, sessionId: null }), false);
+  assert.equal(shouldSyncBlankTabSurface({}, { alive: false, running: false, sessionId: "s1" }), false);
+  assert.equal(shouldSyncBlankTabSurface({ shellOnly: true }, undefined), false);
+  assert.equal(shouldSyncBlankTabSurface({ customRuntimeId: "rt-1" }, undefined), false);
+  assert.equal(shouldSyncBlankTabSurface({ resumeSessionId: "s1" }, undefined), false);
+  assert.equal(shouldSyncBlankTabSurface({ forkSessionId: "s1" }, undefined), false);
 });
 
 test("登录、更新、run 脚本永远落终端；纯协议原生运行中点「去终端回答」改落聊天页", () => {

@@ -15,7 +15,7 @@ pages/McpPage.tsx          # MCP 页（matrix §10 调研落地）：五列网�
 pages/ProfilesPage.tsx     # 连接页：按 agent 分组的连接清单（五列：名称｜端点｜模型｜状态｜操作；组折叠记 localStorage ccode.profiles.collapsed，空组默认折叠；状态列/标记胶囊/诊断在组件内）＋添加/编辑连接整页面板 ProfileModal（PagePanel，2026-11-01 由弹层改来；导出供 UI 测试挂载）＋官方账号登录/登出引导（登出走 CLI 自己的 logout、Mesa 不删 auth 文件）＋三层验证 ValidationDialog、启动计划预览 PreviewDialog、「设为全局默认」GlobalWritePreviewDialog（脱敏预览）→ GlobalApplyDialog＋漂移检查 check_global_drift 组头胶囊＋CLI 安装与更新（check_agent_updates、winget 安装帮助、interactiveTui 自更新经 update-routing 开终端）＋导入导出 v2；网关库 GatewayLibrary（同为整页面板，与 ProfileModal 层层返回）与出图模型 ImageGenPanel 唯一挂载在本页（页尾）。行状态纯逻辑在 profile-connection-ui.ts。唯一挂载 App.tsx page==="profiles"（懒加载）
 pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 十一档顺序即导航顺序（基础：外观/终端/通用/快捷键；管理：AI 与 Agent/网络/用量/更新/诊断/数据与存储/关于；id 与 settings-search.ts SettingSectionId 一一对应，搜索命中经 CommandPalette / settingsSectionReq 一次性请求深链定位分区）。版式原子 Section/SubHeading/Card/CardRow/RowGroup（相邻 Row 自动并成分组卡，design-system 设置页规格）；自带终端预览 TerminalPreview、快捷键录制 HotkeyCapture（录制互斥）、外部终端/shell 下拉按平台、一键卸载 UninstallRow（两次确认、第二次输原名）、自定义运行时 CustomRuntimeBlock、AI 功能按功能配置行（键对应 ai.rs FN_*）、应用图标三选一；调色板/聊天排版/罩色等与 settings.rs KNOWN_* 白名单逐表镜像——加选项两头同步，否则静默回落。唯一挂载 App.tsx page==="settings"（懒加载）；「更新」分区是应用更新安装入口（更新提示本体走收件箱 update:）
 pages/TerminalPage.tsx     # 运行页：标签（Tab）管理、页面级布局、跨标签的请求与持久化；一个标签的内容交给 TerminalView；对外的 TabStatus 等类型从 TerminalView 转出（老导入路径不变）
-pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层 + 右栏（文件 / 改动 / 预览）+ 启动、会话联动与注意力；2026-11-07 从 TerminalPage.tsx 原样拆出（终端配色 XTERM_BG_FG 在这里，tests/theme-tokens.test.ts 读它）
+pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层 + 右栏（文件 / 改动 / 预览）+ 启动、会话联动与注意力；2026-11-07 从 TerminalPage.tsx 原样拆出（终端配色 XTERM_BG_FG 在这里，tests/theme-tokens.test.ts 读它）；未启动终端居中启动面板见 components/TerminalLaunchPanel.tsx
                              # 定时任务不是侧栏页（2026-09-13 用户移除）：只是项目「定时任务」页签；
                              #   页切快捷键（hotkeys.ts PAGE_HOTKEY_DEFS）、设置页「启动时进入」与 settings.rs KNOWN_PAGES 同为九页清单，
                              #   全局 page id schedules 仅作旧值重定向（App.tsx 转项目定时任务页签），SchedulesPage.tsx 已删
@@ -870,8 +870,8 @@ terminal-cwd.ts            # 目录读取错误统一人话（FileTree / Termina
   agent-group-order.ts       # 连接页 Agent 分组顺序与组内连接顺序：存下的 id 列表合并默认顺序、只在看得见的项之间挪（localStorage）
   tab-drag.ts                # 标签条拖拽排序纯逻辑（侧栏项目树、连接页分组共用）：位移钳制 + 目标槽位判定（>= 中线守末槽边界）+ 高矮不一的块的让位 / 吸附
                              # （tabDragShift / tabDragSettleDx，侧栏项目树展开对话后用；tests/tab-drag.test.ts）
-  tab-surface.ts             # 打开对话先显示聊天还是终端（2026-10-22，tests/tab-surface.test.ts）：设置 openSurface 默认值 +
-                             # pendingTerminal 落标签定层（shell 恒终端 / 写死照写 / 复用不动 / 新开跟设置）；进对话的入口禁写死 surface
+  tab-surface.ts             # 打开对话先显示聊天还是终端（2026-10-22，2026-11-30 新对话同步跟设置，tests/tab-surface.test.ts）：设置 openSurface 默认值 +
+                             # pendingTerminal 落标签定层（shell 恒终端 / 写死照写 / 复用不动 / 新开跟设置）+ shouldSyncBlankTabSurface（切换设置同步空白未启动标签）；进对话的入口（含新对话）禁写死 surface
   terminal-palettes.ts       # 终端调色板共享表（设置页与终端同源）：四套深色 + 四套配对浅色 twin，
 terminal-font.ts           # 终端字体族单一出处（设置页下拉与 xterm 建链共用，禁页面各自拼字体串）：TERMINAL_FONT_CHOICES（加字体＝加一条；ui-monospace 是 macOS 拿系统等宽 SF Mono 的唯一写法、SF Mono 需自装并如实标注）；terminalFontStack＝已选族名排最前＋共享回退链（读 App.css --font-mono 与全局等宽同一出处，MONO_FALLBACK_STACK 字面量仅供无 DOM/读空兜底，测试比对防漂移），去重不去末位 monospace；2026-09-21 实测：回退链里 ui-monospace 必须排在 Menlo 之前否则永远落 Menlo，默认 JetBrains Mono 对齐 Ghostty 自带（tests/terminal-font.test.ts）
                              # ANSI 16 色 + 光标 + 选区全在表内；resolvePaletteId 按主题亮暗自动换 twin；

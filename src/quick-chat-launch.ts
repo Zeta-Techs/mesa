@@ -79,9 +79,9 @@ function loadLastLaunch(): { agentId?: string; profileId?: string } {
   }
 }
 
-/** 开一个空白随手聊标签（落到聊天层，文件夹「随手聊」，发第一句才启动）。
+/** 开一个空白随手聊标签（界面按设置「工作界面」走，文件夹「随手聊」，聊天模式发第一句才启动、终端模式在启动面板点运行或发送）。
  *  随手聊目录建不出来时退回主目录，不拦着人开聊。
- *  reseedBlank：已有还没说过话的随手聊标签时，是否把它的输入框改成 pick（快速开聊不改、连接页点名要连接才改） */
+ *  reseedBlank：已有还没说过话的随手聊标签时，是否把它的配置改成 pick（快速开聊不改、连接页点名要连接才改） */
 async function openBlankChat(
   pick: QuickChatChoice & { agentId: string },
   reseedBlank: boolean,
@@ -102,7 +102,6 @@ async function openBlankChat(
     effort: pick.effort ?? null,
     autoStart: send,
     ...(send ? { initialPrompt: prompt } : {}),
-    surface: "chat",
     clean: true,
     // 每个随手聊标签一把自己的复用键（后端按它认 Run）；再点快速开聊按前缀找还没说过话的那个
     reuseKey: `${QUICK_CHAT_KEY_PREFIX}${crypto.randomUUID()}`,
@@ -178,7 +177,6 @@ export function openProjectChat(project: ProjectDto): void {
     effort: bound?.effort ?? null,
     ...permSeed,
     autoStart: false,
-    surface: "chat",
     reuseKey: `${prefix}${crypto.randomUUID()}`,
     reuseBlank: prefix,
   });

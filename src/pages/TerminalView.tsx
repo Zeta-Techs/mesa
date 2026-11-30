@@ -186,11 +186,10 @@ import {
 import { connectionModels, readModelHistory } from "../model-history";
 import { modelKind } from "../model-kinds";
 import TerminalStatusBar from "../components/TerminalStatusBar";
-import LaunchMenu, {
-  DownMenu,
-  useDownMenu,
-  type LaunchMenuOption,
-} from "../components/LaunchMenu";
+import TerminalLaunchPanel from "../components/TerminalLaunchPanel";
+import ChatModelMenu from "../components/ChatModelMenu";
+import type { LaunchMenuOption } from "../components/LaunchMenu";
+import { recordCombo } from "../launch-combos";
 import { wireWorkspaceLaunchGuard } from "../pipeline-start";
 import { projectChatLaunch } from "../project-agents";
 import type { DirPick } from "../components/ChatProjectPicker";
@@ -273,7 +272,6 @@ import { looksLikeModelId, modelOnProfileSwitch, officialModelAllowed } from "..
 import { isSoftwareWebGL } from "../diagnostics";
 import { wantsWebglRenderer, webglLetterSpacing } from "../terminal-renderer";
 import {
-  ChevronDown,
   ClipboardPaste,
   MessageCircleQuestion,
   MessageSquareQuote,
@@ -281,21 +279,19 @@ import {
   TriangleAlert,
   Copy,
   Eye,
-  FolderOpen,
   FolderPlus,
   GitFork,
   MessageSquare,
   MessagesSquare,
   PanelTopClose,
   Search,
-  SlidersHorizontal,
   SquareTerminal,
   SquarePen,
   Minimize2,
   Download,
   GitCompare,
 } from "lucide-react";
-import {
+import ChatPermissionBadge, {
   PERMISSION_TIERS,
   confirmPermissionChoice,
   type PermissionTier,
@@ -305,8 +301,6 @@ import { directoryUnavailableMessage } from "../terminal-cwd";
 import {
   idleTabTitle,
   isTerminalIdle,
-  welcomeCwdActionLabel,
-  welcomeDirChoices,
 } from "../terminal-welcome";
 import {
   PTY_WORKING_SILENCE_MS,
@@ -520,8 +514,6 @@ export interface FocusTabActions {
   pickLaunchModel: (model: string) => void;
   /** 恢复占位标签接回上次的会话（同终端空态卡「恢复任务」） */
   restoreHere: () => void;
-  /** 在指定位置弹出目录菜单（项目 / 随手聊 / 主目录 / 选择文件夹… / 新建项目…；聊天输入框目录芯片用） */
-  openDirMenu: (x: number, y: number) => void;
   /** 开聊前换目录（聊天项目弹层 / 拖进文件夹）：选了项目且这个标签没手动换过 Agent，就带上项目的对话默认（chat 槽 > 项目默认） */
   pickDir: (pick: DirPick) => void;
   /** 「新建项目…」：去项目页建，建好回到这个标签 */
@@ -1219,13 +1211,6 @@ export const TerminalView = memo(function TerminalView({
   // 扫屏回调里要拿「出错时用的是哪条连接」，不能读闭包里的旧值
   const selectedProfileRef = useRef(selectedProfile);
   selectedProfileRef.current = selectedProfile;
-  // 模型 combo：下拉开合状态 + 选项来源（profile 预设 + 本 Agent 历史，去重）
-  const [modelOpen, setModelOpen] = useState(false);
-  // Agent / 配置同时只开一个，且不跟模型清单叠在一起
-  const [openPick, setOpenPick] = useState<
-    null | "agent" | "profile" | "effort" | "permission"
-  >(null);
-  const modelAnchorRef = useRef<HTMLSpanElement>(null);
   // 换 profile 时保留了手填模型：说明行据此提示「仍按原样注入」（选中预设即消）
   const [modelKept, setModelKept] = useState(false);
   // 官方账号：丢掉上次中转留下的 DeepSeek 等模型，避免 -m 进 ChatGPT 通道
@@ -1266,24 +1251,6 @@ export const TerminalView = memo(function TerminalView({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProfile, modelOptions]);
-  const {
-    box: modelMenuBox,
-    exiting: modelMenuExiting,
-    closeNow: modelMenuCloseNow,
-  } = useDownMenu(modelOpen && modelOptions.length > 0, modelAnchorRef, 0);
-  // 模型清单挂在 body 上，点输入框外要收起（箭头按钮在锚点内，不误关）
-  useEffect(() => {
-    if (!modelOpen) return;
-    const onDoc = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (modelAnchorRef.current?.contains(target)) return;
-      const menu = document.getElementById(`mesa-launch-model-menu-${tabId}`);
-      if (menu?.contains(target)) return;
-      setModelOpen(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [modelOpen, tabId]);
   const [cwd, setCwd] = useState(initialCwd ?? "~");
   const [cwdIssue, setCwdIssue] = useState<string | null>(null);
   const [cwdChecking, setCwdChecking] = useState(false);
@@ -1354,7 +1321,7 @@ export const TerminalView = memo(function TerminalView({
   const [promptText, setPromptText] = useState(presetPrompt ?? "");
   // 分叉会话允许“重启为可写”时仍需保留最初的摘要指令；启动成功后启动栏文本会被清空。
   const forkPromptRef = useRef(presetPrompt ?? "");
-  const [showPrompt, setShowPrompt] = useState(!!presetPrompt);
+  const [, setShowPrompt] = useState(!!presetPrompt);
   const [running, setRunning] = useState(false); // agent 正在运行
   // 去终端看看命中已有闲置标签：把启动栏改成这次解析出的 Agent/连接/模型。
   // 跑着的会话不改（活会话仍是原 Agent）。
@@ -1457,13 +1424,10 @@ export const TerminalView = memo(function TerminalView({
     x: number;
     y: number;
   } | null>(null);
-  // 空态卡「将在 … 启动」点开的目录菜单（随手聊 / 最近项目 / 主目录 / 选择文件夹…）
-  const [welcomeDirMenu, setWelcomeDirMenu] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
-  const storeProjectPaths = useAppStore((s) => s.projectPaths);
   const storeRecentRepos = useAppStore((s) => s.recentRepos);
+  // 退出后可收起中央启动面板以便完整查看终端输出；新一次退出或重新运行时复位
+  const [exitedPanelDismissed, setExitedPanelDismissed] = useState(false);
+  const [panelLaunching, setPanelLaunching] = useState(false);
   // 终端画布右键菜单（复制/粘贴/全选/清屏/查找）
   const [termCtxMenu, setTermCtxMenu] = useState<{ x: number; y: number } | null>(
     null,
@@ -2342,21 +2306,6 @@ export const TerminalView = memo(function TerminalView({
       : (launchPick.permissionMode ?? cliPermissionNote?.tier ?? "");
   const permAvailable = (id: PermissionTier) =>
     id === "discuss" ? launchPick.readonlySupported : launchPick.permissionModes.includes(id);
-  const permOptions = PERMISSION_TIERS.map((t) => {
-    const ok = permAvailable(t.id);
-    return {
-      value: t.id,
-      label: t.label,
-      disabled: !ok,
-      title: ok ? t.desc : `${agentLabel(agentId)} 没有这一档的启动参数`,
-      hint: !ok
-        ? "没有这一档"
-        : permFollowsLocal && cliPermissionNote?.tier === t.id
-          ? "本机设置"
-          : undefined,
-      tone: t.id === "full" ? ("warn" as const) : undefined,
-    };
-  });
   const permText =
     PERMISSION_TIERS.find((t) => t.id === permTier)?.label ??
     cliPermissionNote?.short ??
@@ -2637,8 +2586,12 @@ export const TerminalView = memo(function TerminalView({
     };
   }, [visible, activePtyId, running, shellActive]);
 
-  // 空态引导卡可见性（画布中央卡片 + 启动栏主按钮降级 + ⌘↵ 快捷键共用同一条件）
+  // 空态启动面板可见性（画布中央居中面板 + ⌘↵ 快捷键共用同一条件）
   const welcomeVisible = !shellOnly && !running && !shellActive;
+  const welcomePanelVisible = welcomeVisible && !(exited && exitedPanelDismissed);
+  useEffect(() => {
+    if (running || !exited) setExitedPanelDismissed(false);
+  }, [running, exited]);
   // 退出码白话（后端 pty-exit 的 payload 已接住）：状态行与紧凑行共用同一份解释。
   const exitSummary = exitCode === null ? null : exitCodeSummary(exitCode);
   // 启动栏第二行（状态提示行）有内容才渲染——只有 ⋯ 时整行像悬空碎片（v3.92 修）
@@ -2650,12 +2603,54 @@ export const TerminalView = memo(function TerminalView({
     (!running &&
       (shellActive || exited))
   );
+  // 从终端启动面板（或 ⌘/Ctrl+Enter）启动：
+  // 有输入首句时走 sendMessage（自动处理新会话附带项目说明 / Kimi 落盘补发 / 恢复会话先接回再发送）；
+  // 留空时直接拉起交互终端（恢复/续接会话则接回原会话）。
+  async function launchFromPanel() {
+    if (panelLaunching) return;
+    if (!profileId && !customRuntimeId) return;
+    const text = promptText.trim();
+    const isResuming = Boolean((restored || resumeSessionId) && !customRuntimeId);
+    const canContinueExited = Boolean(!running && exited && lastResumeRef.current && !customRuntimeId);
+    if (cwd && profileId && !customRuntimeId && !isResuming && !exited) {
+      recordCombo(
+        cwd,
+        {
+          agentId,
+          profileId,
+          model: model.trim(),
+          effort: effortOverride?.trim() ?? "",
+        },
+        IS_WINDOWS,
+      );
+    }
+    setPanelLaunching(true);
+    try {
+      if (text && !customRuntimeId) {
+        setPromptText("");
+        setShowPrompt(false);
+        const res = await sendMessage(text);
+        if (res.error) {
+          setPromptText(text);
+          setError(res.error);
+        }
+        return;
+      }
+      if (restored && !customRuntimeId) {
+        await restoreTask();
+      } else if (canContinueExited && lastResumeRef.current) {
+        await launch(lastResumeRef.current, { prompt: "" });
+      } else {
+        await launch(undefined, { prompt: "" });
+      }
+    } finally {
+      setPanelLaunching(false);
+    }
+  }
   // ⌘↵ 直启动作经 ref 转发（xterm 键盘层 handler 是挂载期闭包，只能经 ref 拿最新状态）
   const launchNowRef = useRef<() => void>(() => {});
   launchNowRef.current = () => {
-    if (!profileId && !customRuntimeId) return;
-    if (restored && !customRuntimeId) void restoreTask();
-    else void launch();
+    void launchFromPanel();
   };
   const welcomeVisibleRef = useRef(welcomeVisible);
   welcomeVisibleRef.current = welcomeVisible;
@@ -4070,12 +4065,6 @@ export const TerminalView = memo(function TerminalView({
     checkpoints,
     onSessionUpdate,
   ]);
-
-  // 从工作树带入目录创建的标签：聚焦配置选择，选好即可启动
-  const profileSelectRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (initialCwd) profileSelectRef.current?.focus();
-  }, [initialCwd]);
 
   // 懒挂载：首次可见时才创建 xterm，未展示过的标签不占用终端资源。
   // 被聊天层盖着、也不自动启动的（侧栏点开只看的对话、重启恢复的占位标签）以及预期走纯协议原生运行（stdio-bridge 无 TUI，
@@ -8115,7 +8104,6 @@ export const TerminalView = memo(function TerminalView({
     pickRelay: () => {},
     loadRelayOptions: () => {},
     restoreHere: () => {},
-    openDirMenu: () => {},
     pickDir: () => {},
     newProject: () => {},
     applyLaunchCombo: () => {},
@@ -8199,7 +8187,6 @@ export const TerminalView = memo(function TerminalView({
     pickRelay,
     loadRelayOptions,
     restoreHere: () => void restoreTask(),
-    openDirMenu: (x, y) => setWelcomeDirMenu({ x, y }),
     pickDir: (pick) => void pickDir(pick),
     newProject: openNewProject,
     applyLaunchCombo,
@@ -8257,7 +8244,6 @@ export const TerminalView = memo(function TerminalView({
       pickRelay: (t) => actionsRef.current.pickRelay(t),
       loadRelayOptions: () => actionsRef.current.loadRelayOptions(),
       restoreHere: () => actionsRef.current.restoreHere(),
-      openDirMenu: (x, y) => actionsRef.current.openDirMenu(x, y),
       pickDir: (pick) => actionsRef.current.pickDir(pick),
       newProject: () => actionsRef.current.newProject(),
       applyLaunchCombo: (c) => actionsRef.current.applyLaunchCombo(c),
@@ -8291,10 +8277,6 @@ export const TerminalView = memo(function TerminalView({
   // P1b：启动栏输入框统一 inset 底（浮起层级），聚焦边线不变
   const select =
     "h-8 rounded-md border border-field bg-inset px-2 text-sm text-l2 outline-none placeholder:text-l4 focus:border-l4";
-  // 分段容器内的无边框控件（v3.92：Agent/配置/模型三组收进同一条分段工具条，
-  // 段与段之间留真空隙（gap）各自成小胶囊、不靠分隔线粘连，hover 单段高亮）
-  const seg =
-    "h-7 rounded-sm bg-transparent px-2 text-sm text-l2 outline-none placeholder:text-l4 hover:bg-hover focus:bg-hover disabled:hover:bg-transparent";
 
   function openTerminalActionMenu(event: React.MouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -8313,25 +8295,16 @@ export const TerminalView = memo(function TerminalView({
           },
         ]
       : []),
-    ...(!ptyIdRef.current
+    ...(ptyIdRef.current
       ? [
-          {
-            icon: SlidersHorizontal,
-            label: advancedLaunchOpen ? "收起高级启动选项" : "显示高级启动选项",
-            onSelect: () => {
-              setBarExpanded(true);
-              setAdvancedLaunchOpen((v) => !v);
-            },
-          },
-        ]
-      : [
           {
             icon: Eye,
             label: "这次启动…",
             title: "看这次用的连接、模型、思考档和权限；可以换权限、换连接接着聊",
             onSelect: () => setLaunchInfoOpen(true),
           },
-        ]),
+        ]
+      : []),
     ...(sessionFile && linkedSessionId
       ? [
           ...(onForkChat
@@ -8407,12 +8380,24 @@ export const TerminalView = memo(function TerminalView({
   }
   // 「存进笔记」写项目根的 notes/clips.md：只在科研 / 办公项目里（编程仓库不往里塞 notes/，随手聊目录没有项目可存）
   const projectsVersion = useAppStore((st) => st.projectsVersion);
+  const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [clipRoot, setClipRoot] = useState<string | null>(null);
+  const profileIds = useMemo(() => new Set(profiles.map((p) => p.id)), [profiles]);
+  const modelWarning = useMemo(() => {
+    const prof = profiles.find((p) => p.id === profileId);
+    const emptyModels = !!prof && prof.models.length === 0 && !model.trim();
+    const odd = model.trim() !== "" && !looksLikeModelId(model);
+    if (modelKept) return "不在这个配置的模型列表里，仍按原样用。";
+    if (emptyModels) return "这个配置没填模型，会用 CLI 自己的默认值。";
+    if (odd) return "这串不太像模型名，确认一下。";
+    return null;
+  }, [profiles, profileId, model, modelKept]);
   useEffect(() => {
     let stale = false;
     invoke<ProjectDto[]>("list_projects")
       .then((list) => {
         if (stale) return;
+        setProjects(list);
         const owner = list
           .filter((p) => pathWithin(cwd, p.path) && normalizeWorkMode(p.workMode) !== "coding")
           .sort((a, b) => b.path.length - a.path.length)[0];
@@ -8691,197 +8676,98 @@ export const TerminalView = memo(function TerminalView({
           design-embedded-terminal.md 方案 C（PR4）的形态——portal 与底栏身份
           没做之前不得提前藏整条栏（2026-10-08 回归修复：activePtyId 一挂就把
           ⋯ 全藏掉，快速开聊转正出口在会话存活期间不可达）。 */}
-      {embedInPeek ? null : barExpanded ? (
+      {/* 未启动且显示居中启动面板时隐藏顶部启动条，避免上下两套控件重复；
+          shell 模式或收起退出面板后展开顶部条，复用与聊天层同一套模型与权限菜单。 */}
+      {embedInPeek || (welcomePanelVisible && !coveredByChat) ? null : barExpanded ? (
         <>
-          <div className="mb-1 flex min-w-0 flex-wrap items-start gap-x-1.5 gap-y-2">
-            {/* Agent/配置/模型收进同一条分段工具条：段间留空隙各自成胶囊。
-                菜单从按钮下沿向下展开（系统 select 会把当前项钉在按钮上、整单往上长）。 */}
-            <div className="flex w-fit min-w-0 max-w-full flex-[0_1_auto] items-center gap-1 overflow-hidden rounded-md border border-field bg-inset p-0.5">
-            <LaunchMenu
-              label="Agent"
-              value={agentId}
-              placeholder="选择 Agent"
-              options={AGENTS.map((a) => ({ value: a.id, label: a.label }))}
-              disabled={running}
-              open={openPick === "agent"}
-              onOpenChange={(next) => {
-                setOpenPick(next ? "agent" : null);
-                if (next) setModelOpen(false);
-              }}
-              onChange={pickLaunchAgent}
-              className={`${seg} w-[clamp(7.5rem,12vw,10rem)] min-w-[7.5rem] max-w-[10rem] shrink`}
-            />
-            <LaunchMenu
-              label="配置"
-              value={profileId}
-              placeholder="选择配置"
-              options={profileMenuOptions}
-              emptyHint="还没有配置"
-              disabled={running}
-              open={openPick === "profile"}
-              onOpenChange={(next) => {
-                setOpenPick(next ? "profile" : null);
-                if (next) setModelOpen(false);
-              }}
-              onChange={pickLaunchProfile}
-              buttonRef={profileSelectRef}
-              className={`${seg} w-[clamp(6.5rem,12vw,9rem)] min-w-[6.5rem] max-w-[9rem] shrink`}
-            />
-            {selectedProfile && (
-              // 模型 combo-box：可输可选（profile 预设 + 本 Agent 历史），输入即筛选，
-              // 自由输入的模型启动成功后记入历史（ccode.modelHistory.<agent>.<连接>），下次直接可选
-              <>
-              <span
-                ref={modelAnchorRef}
-                className="flex w-[clamp(10rem,22vw,18rem)] min-w-[9rem] max-w-[18rem] shrink items-center"
-              >
-                <input
-                  className={`${seg} min-w-0 flex-1`}
-                  value={model}
-                  /* 长模型 id（deepseek-v4-flash-0731 这类）会被这格宽度截断，
-                     而输入框是横向滚动的、没有省略号，截掉的部分看不出"还有"。
-                     title 给出完整值：悬停即可读全，不用点进去按 Home/End 挪光标。 */
-                  title={model || "选择或输入本次启动使用的模型"}
-                  onChange={(e) => {
-                    setModel(e.target.value);
-                    setModelKept(false);
-                    setOpenPick(null);
-                    setModelOpen(true);
-                  }}
-                  onFocus={() => {
-                    setOpenPick(null);
-                    setModelOpen(true);
-                  }}
-                  onBlur={() => setModelOpen(false)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape" || e.key === "Enter")
-                      setModelOpen(false);
-                  }}
-                  placeholder="模型，可输入"
-                  disabled={running}
-                />
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label="展开模型列表"
-                  disabled={running || modelOptions.length === 0}
-                  className="mr-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-l4 hover:bg-hover hover:text-l2 disabled:opacity-40"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setOpenPick(null);
-                    setModelOpen((v) => !v);
-                  }}
-                >
-                  <ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
-                <DownMenu
-                  box={
-                    modelMenuBox &&
-                    modelOptions.some((m) =>
-                      m.toLowerCase().includes(model.trim().toLowerCase()),
-                    )
-                      ? modelMenuBox
-                      : null
+          <div className="mb-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+            {!customRuntimeId && (
+              <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-hairline bg-inset/60 px-1.5 py-0.5">
+                <ChatModelMenu
+                  kind="launch"
+                  hideChatBeta
+                  pick={
+                    !launchPickEditable
+                      ? { ...launchPick, resumePick: true }
+                      : launchPick
                   }
-                  exiting={modelMenuExiting}
-                  id={`mesa-launch-model-menu-${tabId}`}
-                  labelledBy="模型"
-                >
-                  <ul>
-                    {modelOptions
-                      .filter((m) =>
-                        m.toLowerCase().includes(model.trim().toLowerCase()),
-                      )
-                      .map((m) => (
-                        <li key={m}>
-                          <button
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setModel(m);
-                              setModelKept(false);
-                              modelMenuCloseNow();
-                              setModelOpen(false);
-                            }}
-                            className={`flex h-8 w-full items-center truncate px-2.5 text-left text-sm ${
-                              m === model
-                                ? "bg-hover text-l1"
-                                : "text-l2 hover:bg-hover hover:text-l1"
-                            }`}
-                          >
-                            {m}
-                          </button>
-                        </li>
-                      ))}
-                  </ul>
-                </DownMenu>
-              </span>
-              </>
+                  onAgent={pickLaunchAgent}
+                  onProfile={pickLaunchProfile}
+                  onModel={(m) => {
+                    setModel(m);
+                    setModelKept(false);
+                  }}
+                  onEffort={(lv) => onPatchLaunch?.(tabId, { effort: lv || null })}
+                  onPermission={(perm, mode) =>
+                    onPatchLaunch?.(tabId, { permission: perm, permissionMode: mode ?? null })
+                  }
+                  onCombo={(c) => {
+                    applyLaunchCombo(c);
+                    onPatchLaunch?.(tabId, { effort: c.effort || null });
+                  }}
+                />
+                {!readonly && onPatchLaunch && (
+                  <>
+                    <span className="h-3.5 w-px bg-hairline" aria-hidden="true" />
+                    <ChatPermissionBadge
+                      agentLabel={agentLabel(agentId)}
+                      agentId={agentId}
+                      permission={launchPick.permission}
+                      mode={launchPick.permissionMode}
+                      modes={launchPick.permissionModes}
+                      readonlySupported={launchPick.readonlySupported}
+                      note={launchPick.permissionNote}
+                      remember={launchPick.rememberPermission}
+                      editable={!running}
+                      onPermission={(perm, mode) => {
+                        onPatchLaunch(tabId, { permission: perm, permissionMode: mode ?? null });
+                        if (launchPick.rememberPermission) {
+                          rememberChatPermission(launchPick.profileId, perm, perm === "discuss" ? null : mode);
+                        }
+                      }}
+                    />
+                  </>
+                )}
+              </div>
             )}
-            {/* 思考 / 权限两格（2026-10-18 与聊天输入框同步）：原先只在聊天层能选，终端里点运行照样生效却看不见 */}
-            {selectedProfile && launchPick.effortLevels.length > 0 && onPatchLaunch && (
-              <LaunchMenu
-                label="思考"
-                value={launchPick.effort}
-                placeholder="默认"
-                options={[
-                  { value: "", label: "默认", title: "按连接给这个模型设的思考档" },
-                  ...launchPick.effortLevels.map((l) => ({ value: l, label: l })),
-                ]}
-                disabled={running}
-                open={openPick === "effort"}
-                onOpenChange={(next) => {
-                  setOpenPick(next ? "effort" : null);
-                  if (next) setModelOpen(false);
+            {!shellOnly && !customRuntimeId && !running && (
+              <input
+                className={`${select} h-7 min-w-[11rem] flex-1 py-0.5 text-xs`}
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void launchFromPanel();
+                  }
                 }}
-                onChange={(v) => onPatchLaunch(tabId, { effort: v || null })}
-                preferredWidth={180}
-                className={`${seg} w-[clamp(5rem,8vw,6.5rem)] min-w-[5rem] max-w-[6.5rem] shrink`}
+                placeholder="可选：输入首条指令，按 Enter 启动并发送"
+                disabled={running}
               />
             )}
-            {!customRuntimeId && onPatchLaunch && (
-              <LaunchMenu
-                label="权限"
-                value={permTier}
-                placeholder={permText}
-                options={permOptions}
-                disabled={running}
-                open={openPick === "permission"}
-                onOpenChange={(next) => {
-                  setOpenPick(next ? "permission" : null);
-                  if (next) setModelOpen(false);
-                }}
-                onChange={(v) => void pickLaunchPermission(v as PermissionTier, false)}
-                preferredWidth={220}
-                className={`${
-                  permTier === "full" ? seg.replace("text-l2", "text-caution-text") : seg
-                } w-[clamp(6rem,9vw,7.5rem)] min-w-[6rem] max-w-[7.5rem] shrink`}
-              />
-            )}
-            </div>
             <span className="ml-auto flex shrink-0 items-center gap-1.5">
-              {/* 未启动欢迎态不渲染「插入」：一键注入的落点（首条指令）此时默认折叠、
-                  MCP 提及没有输入框可进；启动后的收缩栏保留（v3.213 口径不变） */}
-              {!welcomeVisible && renderInsertMenu(false, true)}
-              {/* 欢迎卡可见时不渲染第二个「运行」：卡片主按钮是唯一主动作（⌘↵ 仍可用），
-                  同视野双主按钮是页面显乱的根源；运行中显示「停止」，
-                  shell 面板态（无欢迎卡）才保留启动钮 */}
+              {renderInsertMenu(false, true)}
               {!shellOnly &&
-                (running || !welcomeVisible) &&
                 (running ? (
                   <button
                     onClick={stop}
-                    className="inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-field bg-inset px-3 text-sm text-err-text hover:bg-hover"
+                    className="inline-flex h-7 shrink-0 items-center justify-center rounded-md border border-field bg-inset px-3 text-xs text-err-text hover:bg-hover"
                   >
                     停止
                   </button>
                 ) : (
                   <button
-                    onClick={() => (restored && !customRuntimeId ? void restoreTask() : void launch())}
-                    disabled={!profileId || !!profiles.find((p) => p.id === profileId)?.slotMissing}
-                    className="inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-cta-bd bg-cta px-3 text-sm text-cta-text hover:brightness-110 disabled:opacity-50"
+                    onClick={() => void launchFromPanel()}
+                    disabled={panelLaunching || (!customRuntimeId && (!profileId || !!profiles.find((p) => p.id === profileId)?.slotMissing))}
+                    className="inline-flex h-7 shrink-0 items-center justify-center rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
                   >
-                    {restored && !customRuntimeId ? "恢复任务" : "运行"}
+                    {panelLaunching
+                      ? "启动中…"
+                      : promptText.trim()
+                        ? "启动并发送"
+                        : restored && !customRuntimeId
+                          ? "恢复任务"
+                          : "运行"}
                   </button>
                 ))}
               <button
@@ -8889,76 +8775,17 @@ export const TerminalView = memo(function TerminalView({
                 onClick={openTerminalActionMenu}
                 title="更多终端操作"
                 aria-label="更多终端操作"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sm text-l3 hover:bg-hover hover:text-l1"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sm text-l3 hover:bg-hover hover:text-l1"
               >
                 ⋯
               </button>
             </span>
-            {/* 模型相关的异常提示独占下一行，不挤压右侧动作组。 */}
-            {(() => {
-              const prof = profiles.find((p) => p.id === profileId);
-              const emptyModels =
-                !!prof && prof.models.length === 0 && !model.trim();
-              const odd = model.trim() !== "" && !looksLikeModelId(model);
-              const line = modelKept
-                ? "不在这个配置的模型列表里，仍按原样用。"
-                : emptyModels
-                  ? "这个配置没填模型，会用 CLI 自己的默认值。"
-                  : odd
-                    ? "这串不太像模型名，确认一下。"
-                    : null;
-              return line ? (
-                <span
-                    className={`order-last w-full truncate text-micro leading-4 ${
-                    modelKept || emptyModels || odd ? "text-warn-text" : "text-l4"
-                  }`}
-                >
-                  {line}
-                </span>
-              ) : null;
-            })()}
+            {modelWarning && (
+              <span className="order-last w-full truncate text-micro leading-4 text-warn-text">
+                {modelWarning}
+              </span>
+            )}
           </div>
-          {advancedLaunchOpen ? (
-            <div className="mb-2 rounded-md ccode-well px-2.5 py-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="shrink-0 text-xs text-l3">高级启动选项</span>
-                {!showPrompt && !shellOnly && (
-                  <button
-                    type="button"
-                    className="ml-auto h-7 rounded-sm px-2 text-micro text-l4 hover:bg-hover hover:text-l2"
-                    onClick={() => setShowPrompt(true)}
-                  >
-                    添加首条指令
-                  </button>
-                )}
-              </div>
-              {/* 一键开步的首条指令：可编辑，留空 = 不注入；注入成功即清除。 */}
-              {showPrompt && !shellOnly && (
-                <div className="mt-2 flex items-center gap-2">
-                  <span className="shrink-0 text-xs text-l3">启动后自动发送：</span>
-                  <input
-                    className={`${select} min-w-0 flex-1 py-1 text-xs`}
-                    value={promptText}
-                    onChange={(e) => setPromptText(e.target.value)}
-                    placeholder="留空则不注入首条指令"
-                    disabled={running}
-                  />
-                  {running && promptText.trim() && (
-                    <button
-                      type="button"
-                      title="复制指令到剪贴板"
-                      onClick={() =>
-                        void navigator.clipboard.writeText(promptText).catch(() => {})
-                      }
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-sm text-l3 hover:bg-hover hover:text-l1"
-                    >
-                      ⧉
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : null}
           {/* 第二行（状态提示行）有内容才渲染；⋯ 已挪到第一行末尾（v3.92） */}
           {showBarMeta && (
           <div className="mb-1 flex min-h-0 flex-wrap items-center gap-2 text-xs">
@@ -9404,124 +9231,75 @@ export const TerminalView = memo(function TerminalView({
             )}
           </div>
         )}
-        {/* 未启动空态引导（v3.91 / v3.213）：画布中央一张卡，只回答「在这个目录运行」。
-            身份（agent / 配置 / 模型）只活在启动栏，不在卡上再说一遍。
-            xterm 保持挂载在底层（移树会杀 PTY 语义）；浮层壳 pointer-events-none 不挡画布 */}
-        {welcomeVisible && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-            {/* 内容井 + 极浅勾边（v3.213：去掉玻璃拟态和大投影——浅色空画布上
-                blur 无物可透，shadow-lg 像登录卡）。勾边仍用 l1 12% 混合。
-                无顶部图标盒、无说明小字；卡片 w-80，主按钮 min-w-40 自适应。 */}
-            <div
-              className="ccode-well pointer-events-auto relative flex w-80 flex-col items-center gap-3 rounded-lg border px-5 py-5 text-center"
-              style={{
-                borderColor:
-                  "color-mix(in srgb, var(--color-l1) 12%, transparent)",
-              }}
-            >
-              {cwdIssue && (
-                <div className="w-full rounded-md border border-field ccode-well px-3 py-2 text-left text-xs">
-                  <div className="font-medium text-warn-text">工作目录不可用</div>
-                  <div className="mt-1 truncate font-mono text-micro text-l3" title={cwdIssue}>
-                    {cwdIssue}
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void chooseWorkingDirectory()}
-                      disabled={cwdChecking}
-                      className="rounded-sm border border-cta-bd bg-cta px-2 py-1 text-micro text-cta-text disabled:opacity-50"
-                    >
-                      选择新目录
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void returnToHomeDirectory()}
-                      disabled={cwdChecking}
-                      className="rounded-sm border border-field bg-inset px-2 py-1 text-micro text-l2 disabled:opacity-50"
-                    >
-                      回到主目录
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void checkWorkingDirectory()}
-                      disabled={cwdChecking}
-                      className="rounded-sm px-2 py-1 text-micro text-l3 hover:bg-hover disabled:opacity-50"
-                    >
-                      {cwdChecking ? "检查中…" : "重新检查"}
-                    </button>
-                  </div>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={(event) => {
-                  // 有家目录才能拼出随手聊/主目录候选；问不到时退回系统选目录窗
-                  if (!homeDir) {
-                    void chooseWorkingDirectory();
-                    return;
+        {/* 终端模式未启动启动与配置面板（2026-11-30）：居中输入框 + 聊天层同款权限 / 项目 / 模型菜单，
+            xterm 仍保持挂载在底层（移树会杀 PTY 语义）；浮层壳 pointer-events-none 不挡画布 */}
+        {welcomePanelVisible && (
+          <TerminalLaunchPanel
+            activeFocus={visible && primaryFocus && !coveredByChat}
+            exited={exited}
+            exitBadge={
+              exitSummary
+                ? {
+                    label: exitSummary.label,
+                    toneClass: exitToneClass(exitSummary.tone),
+                    title:
+                      exitSummary.code === null
+                        ? "结束原因未知：手动停止、进程回收或回收超时"
+                        : `退出码 ${exitSummary.code}`,
                   }
-                  const r = event.currentTarget.getBoundingClientRect();
-                  setWelcomeDirMenu({ x: r.left, y: r.bottom + 4 });
-                }}
-                disabled={cwdChecking}
-                aria-haspopup="menu"
-                title={`${cwd === "~" && homeDir ? homeDir : cwd}\n点击换目录`}
-                className="flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 font-mono text-xs text-l3 hover:bg-hover hover:text-l1 disabled:cursor-default disabled:opacity-50"
-              >
-                <FolderOpen
-                  size={13}
-                  strokeWidth={1.8}
-                  className="shrink-0 text-l4"
-                  aria-hidden="true"
-                />
-                {/* 图标 + 文字改成 inline-flex 后，省略号要落在文字这一格上：
-                    按钮自身不带 truncate（它现在还要容纳图标），给文字套一层 min-w-0。 */}
-                <span className="min-w-0 truncate">
-                  {welcomeCwdActionLabel(cwd, homeDir, !!restored, IS_WINDOWS)}
-                </span>
-              </button>
-              {agentProfiles.length === 0 ? (
-                /* 无配置时主按钮换成有效引导（禁用的「启动」是死按钮，v3.92 修） */
-                <button
-                  type="button"
-                  onClick={() => setPage("profiles")}
-                  className="inline-flex h-9 min-w-40 cursor-pointer items-center justify-center rounded-md border border-cta-bd bg-cta px-5 text-sm text-cta-text hover:brightness-110"
-                >
-                  去连接页
-                </button>
-              ) : (
-                <>
-                  {/* 2026-10-18 用户：快速开聊落到聊天层、终端这一面像没启动的坏标签。说清楚它在等什么 */}
-                  {!(restored && !customRuntimeId) && (
-                    <p className="text-xs text-l3">在聊天里发出第一句时自动运行</p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      restored && !customRuntimeId ? void restoreTask() : void launch()
-                    }
-                    disabled={!profileId || cwdChecking || !!profiles.find((p) => p.id === profileId)?.slotMissing}
-                    className="inline-flex h-9 min-w-40 cursor-pointer items-center justify-center gap-2 rounded-md border border-cta-bd bg-cta px-5 text-sm text-cta-text hover:brightness-110 disabled:cursor-default disabled:opacity-50"
-                  >
-                    {restored && !customRuntimeId ? "恢复任务" : "现在运行"}
-                    {/* 快捷键说明：括号小字随按钮文字整体居中，不加胶囊底色
-                        （18% 混合底在纯色按钮上是块显眼补丁，用户否为「色差」）；勿绝对定位钉右缘 */}
-                    <span className="text-micro opacity-80">
-                      （{IS_MAC ? "⌘ + Enter" : "Ctrl + Enter"}）
-                    </span>
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => void openShell()}
-                className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-l4 hover:bg-hover hover:text-l2"
-              >
-                打开普通 Shell
-              </button>
-            </div>
-          </div>
+                : null
+            }
+            onDismissExited={() => {
+              setExitedPanelDismissed(true);
+              setBarExpanded(false);
+            }}
+            restored={Boolean(restored)}
+            resuming={Boolean(resumeSessionId)}
+            customRuntimeId={customRuntimeId}
+            customRuntimeLabel={initialTitle}
+            readOnly={Boolean(readonly)}
+            cwd={cwd}
+            homeDir={homeDir}
+            projects={projects}
+            recentRepos={storeRecentRepos}
+            cwdIssue={cwdIssue}
+            cwdChecking={cwdChecking}
+            onChooseCwd={() => void chooseWorkingDirectory()}
+            onReturnHome={() => void returnToHomeDirectory()}
+            onRecheckCwd={() => void checkWorkingDirectory()}
+            onPickDir={(pick) => void pickDir(pick)}
+            onNewProject={openNewProject}
+            launchPick={launchPick}
+            agentProfilesCount={agentProfiles.length}
+            profileSlotMissing={Boolean(profiles.find((p) => p.id === profileId)?.slotMissing)}
+            profileIds={profileIds}
+            onGoProfiles={() => setPage("profiles")}
+            onPickAgent={pickLaunchAgent}
+            onPickProfile={pickLaunchProfile}
+            onPickModel={(m) => {
+              setModel(m);
+              setModelKept(false);
+            }}
+            onPickEffort={(lv) => onPatchLaunch?.(tabId, { effort: lv || null })}
+            onPickPermission={(perm, mode) =>
+              onPatchLaunch?.(tabId, { permission: perm, permissionMode: mode ?? null })
+            }
+            onPickCombo={(c) => {
+              applyLaunchCombo(c);
+              onPatchLaunch?.(tabId, { effort: c.effort || null });
+            }}
+            promptText={promptText}
+            onPromptChange={setPromptText}
+            launching={panelLaunching}
+            onLaunch={() => void launchFromPanel()}
+            onOpenShell={() => void openShell()}
+            onOpenMenu={openTerminalActionMenu}
+            insertMenu={renderInsertMenu(true, false)}
+            hasWorkspacePorts={Boolean(initialExtraEnv && Object.keys(initialExtraEnv).length > 0)}
+            modelWarning={modelWarning}
+            error={error}
+            notice={notice}
+          />
         )}
       </div>
       {terminalActionMenu && (
@@ -9530,41 +9308,6 @@ export const TerminalView = memo(function TerminalView({
           y={terminalActionMenu.y}
           onClose={() => setTerminalActionMenu(null)}
           items={terminalMenuItems}
-        />
-      )}
-      {welcomeDirMenu && (
-        <ContextMenu
-          x={welcomeDirMenu.x}
-          y={welcomeDirMenu.y}
-          onClose={() => setWelcomeDirMenu(null)}
-          items={[
-            ...welcomeDirChoices({
-              cwd,
-              home: homeDir,
-              projectPaths: storeProjectPaths,
-              recentRepos: storeRecentRepos,
-              isWindows: IS_WINDOWS,
-            }).map((choice) => ({
-              label: choice.label,
-              checked: choice.current,
-              title: choice.path,
-              hint: choice.kind === "home" ? "~" : undefined,
-              // 与聊天输入框的项目弹层同一个入口：随手聊按需创建，选项目带上项目的对话默认
-              onSelect: () => void pickDir({ kind: choice.kind, path: choice.path }),
-            })),
-            { separator: true },
-            {
-              icon: FolderOpen,
-              label: "选择文件夹…",
-              onSelect: () => void chooseWorkingDirectory(),
-            },
-            {
-              icon: FolderPlus,
-              label: "新建项目…",
-              title: "起个名字建一个新文件夹，定好工作方式后登记为项目（在项目页完成）",
-              onSelect: openNewProject,
-            },
-          ]}
         />
       )}
       {termPickView !== null && (

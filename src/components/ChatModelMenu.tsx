@@ -71,6 +71,8 @@ type SharedProps = {
   onReportMismatch?: () => void;
   /** 同一处的「原生模式」开关（这家已点亮才给，chat-fidelity.ts nativeModeAvailable） */
   native?: NativeModeToggle | null;
+  /** 在终端启动面板中使用时隐藏聊天层兼容/测试版说明角标 */
+  hideChatBeta?: boolean;
 };
 
 type RuntimeProps = {
@@ -567,8 +569,9 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       <span>{footer.short}</span>
     </p>
   );
-  // 右上角说明图标：兼容模式标测试版时用烧瓶，原生模式已摘掉测试版改用中性信息图标（仍保留反馈与版本提醒入口）
+  // 右上角说明图标：兼容模式标测试版时用烧瓶，原生模式已摘掉测试版改用中性信息图标（仍保留反馈与版本提醒入口）；终端模式不显示
   const betaHint = (top: string) =>
+    !props.hideChatBeta &&
     (beta.badge || props.native?.on || props.onReportMismatch) && (
       <BetaHint
         summary={beta.summary}
@@ -628,7 +631,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         aria-expanded={open}
         disabled={!launch && !live && !next}
         onClick={() => setOpen((v) => !v)}
-        title={beta.newer ? `${title}\n你装的 CLI 比 Mesa 核对过的新，点开看底部「${beta.badge}」` : title}
+        title={!props.hideChatBeta && beta.newer ? `${title}\n你装的 CLI 比 Mesa 核对过的新，点开看底部「${beta.badge}」` : title}
         className={`flex h-6 min-w-0 max-w-[20rem] items-center gap-1.5 rounded-md px-2 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-l3 ${
           open ? "bg-hover text-l1" : ""
         }`}

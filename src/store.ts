@@ -395,9 +395,8 @@ export interface PendingTerminal {
   effort?: string | null;
   /** @deprecated 用 permission；true 等同 discuss */
   readonly?: boolean;
-  /** 写死这次落在哪一层，不跟设置「打开对话时先显示」走（tab-surface.ts）。只给两类入口用：
-      「新对话」固定 chat；没有对话可看的固定 terminal（MCP 登录、自定义运行时、「去终端看看」）。
-      缺省 = 新开的标签跟设置、切回已开着的标签不动 */
+  /** 写死这次落在哪一层，不跟设置「工作界面」走（tab-surface.ts）。只给没有对话可看的纯终端类入口用
+      （MCP 登录、自定义运行时、「去终端看看」等）；缺省 = 新开的标签跟设置、切回已开着的标签不动 */
   surface?: "chat" | "terminal";
   /** 复用键：已有同 key 标签时切换到它而不是新开（「跟 AI 商量一下」等
       重复入口防标签堆积）。只有工作区键（ws:）进重启持久化白名单，别的恢复占位不参与复用 */

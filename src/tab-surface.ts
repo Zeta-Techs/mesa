@@ -1,16 +1,38 @@
 /**
- * 打开一段对话时先显示聊天层还是终端（2026-10-22，tests/tab-surface.test.ts）。
+ * 打开一段对话时先显示聊天层还是终端（2026-10-22，2026-11-30 随「工作界面」预设收口，tests/tab-surface.test.ts）。
  *
- * 设置「打开对话时先显示」（`openSurface`，缺省聊天）管所有进入 Agent 对话的入口：问 AI、开始、跟 AI 商量、聊想法、
- * 继续、对话页接着聊、接力、精读。不跟设置走的只有两类，入口自己在 pendingTerminal 上写死 `surface`：
- * 「新对话」固定聊天（选 Agent / 模型就在聊天空态里）；没有对话可看的固定终端（登录、更新、run 脚本、
- * MCP 登录、自定义运行时、「去终端看看」）。切回已经开着的标签不改它当前的显示——人在那个标签上切过的算数。
+ * 设置「工作界面」（`openSurface`，缺省聊天）管所有进入 Agent 对话的入口：新对话（随手聊、项目 ＋ 新对话、
+ * 连接页新对话）、问 AI、开始、跟 AI 商量、聊想法、继续、对话页接着聊、接力、精读。
+ * 不跟设置走的只有没有对话可看的纯终端类入口（登录、更新、run 脚本、MCP 登录、自定义运行时、「去终端看看」），
+ * 由入口自己在 pendingTerminal 上写死 `surface: "terminal"` 或 `shellOnly`。
+ * 切回已经开着的标签不改它当前的显示——人在那个标签上切过的算数；但用户在设置页主动切换「工作界面」时，
+ * 尚未启动、没说过话的空白对话标签会同步跟进新预设（shouldSyncBlankTabSurface）。
  */
 import type { SurfaceMode } from "./types";
 
 /** 设置值 → 默认显示层：只认 "terminal"，其余（缺省、旧值、乱值）都是聊天 */
 export function openSurfaceDefault(setting: string | null | undefined): SurfaceMode {
   return setting === "terminal" ? "terminal" : "chat";
+}
+
+/**
+ * 用户在设置页切换「工作界面」时，这个标签是否应该同步切到新预设：
+ * 仅限尚未启动、没有会话记录的空白普通对话标签；正在运行、聊过天、等待恢复历史或纯终端/自定义运行时的标签绝不翻面。
+ */
+export function shouldSyncBlankTabSurface(
+  tab: {
+    shellOnly?: boolean;
+    customRuntimeId?: string | null;
+    resumeSessionId?: string | null;
+    forkSessionId?: string | null;
+  },
+  status?: { alive?: boolean; running?: boolean; sessionId?: string | null } | null,
+): boolean {
+  if (tab.shellOnly || tab.customRuntimeId || tab.resumeSessionId || tab.forkSessionId) {
+    return false;
+  }
+  if (!status) return true;
+  return !status.alive && !status.running && !status.sessionId;
 }
 
 /**
