@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   FolderOpen,
   Play,
@@ -62,7 +62,6 @@ export interface TerminalLaunchPanelProps {
   launching: boolean;
   onLaunch: () => void;
   onOpenShell: () => void;
-  onOpenMenu: (event: MouseEvent<HTMLButtonElement>) => void;
   insertMenu?: ReactNode;
   hasWorkspacePorts?: boolean;
   modelWarning?: string | null;
@@ -112,7 +111,6 @@ export default function TerminalLaunchPanel({
   launching,
   onLaunch,
   onOpenShell,
-  onOpenMenu,
   insertMenu = null,
   hasWorkspacePorts = false,
   modelWarning = null,
@@ -311,15 +309,6 @@ export default function TerminalLaunchPanel({
             >
               <SquareTerminal size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>打开 Shell</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenMenu}
-              title="更多终端操作"
-              aria-label="更多终端操作"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-sm text-l3 transition-colors hover:bg-hover hover:text-l1"
-            >
-              ⋯
             </button>
             {exited && onDismissExited && (
               <button

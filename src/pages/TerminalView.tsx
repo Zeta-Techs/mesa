@@ -9299,7 +9299,6 @@ export const TerminalView = memo(function TerminalView({
             launching={panelLaunching}
             onLaunch={() => void launchFromPanel()}
             onOpenShell={() => void openShell()}
-            onOpenMenu={openTerminalActionMenu}
             insertMenu={renderInsertMenu(true, false, true)}
             hasWorkspacePorts={Boolean(initialExtraEnv && Object.keys(initialExtraEnv).length > 0)}
             modelWarning={modelWarning}

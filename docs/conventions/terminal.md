@@ -609,7 +609,7 @@
   工作目录不占启动栏。未启动时：空态卡写「将在 … 启动/恢复」（点击弹目录菜单：随手聊 → 最近已添加项目 ≤6 → 主目录 → 选择文件夹…，当前项打勾，`welcomeDirChoices`；2026-10-17 起，原为直接弹系统选目录窗）；底栏只留状态点 + 目录胶囊
   （点开浮层可键入路径，支持 `~`）。运行/shell 中 cwd 由 pty_get_cwd 4s 回写跟随，shell 里 `cd` 即可；
   底栏此时才显示 agent · 配置 · 模型芯片 / git / token。
-  **终端未启动居中启动面板（2026-11-30，`TerminalLaunchPanel.tsx`，取代原顶部五段启动栏 + 中央 w-80 卡片）**：未启动且显示面板时隐藏顶部启动条，画布中央单栏 `.ccode-composer-box` 直接提供可选首条指令输入框（输入后 Enter 立即启动终端并自动发送，历史/退出会话同样支持接回并发送；留空按 `⌘/Ctrl+Enter` 或点「启动终端」直接进交互 TUI），底部复用与聊天层完全一致的 `ChatPermissionBadge`、`ChatProjectPicker`、`ChatQuotaRing` 与 `ChatModelMenu`（`hideChatBeta`），顶行给 Agent 身份标 +「打开 Shell」与 `⋯`；进程退出后浮于终端回滚区之上并支持点 `×` 收起查看输出。shell 模式或收起退出面板后展开顶部条，同样复用 `ChatModelMenu` + `ChatPermissionBadge` + 内联首条指令输入框。
+  **终端未启动居中启动面板（2026-11-30，`TerminalLaunchPanel.tsx`，取代原顶部五段启动栏 + 中央 w-80 卡片）**：未启动且显示面板时隐藏顶部启动条，画布中央单行紧凑 `.ccode-composer-box`（`.ccode-composer-row`，多行自动切两层，内部 textarea 在 `App.css` 豁免全局焦点环）直接提供可选首条指令输入框（输入后 Enter 立即启动终端并自动发送，历史/退出会话同样支持接回并发送；留空按 `⌘/Ctrl+Enter` 或点「启动」直接进交互 TUI），底部复用与聊天层完全一致的 `ChatPermissionBadge`、`ChatProjectPicker`、`ChatQuotaRing` 与 `ChatModelMenu`（`hideChatBeta`），顶行给 Agent 身份标与「打开 Shell」；进程退出后浮于终端回滚区之上并支持点 `×` 收起查看输出。shell 模式或收起退出面板后展开顶部条，同样复用 `ChatModelMenu` + `ChatPermissionBadge` + 内联首条指令输入框。
   纯逻辑 `src/terminal-welcome.ts`。
 - **文件树系统目录置灰（v3.91）**：`list_dir` 对家目录直下命中平台清单的目录（macOS：Library/Applications；
   Windows：AppData 等）标 `isSystem`，前端行 opacity-50 + title 注「系统目录」；普通用户目录不置灰，交互不变。
