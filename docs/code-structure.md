@@ -1886,7 +1886,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   2026-11-05 起另有 `svg-render` 科研做图模式：调 ccode_lib::helper_svg_render，图纸 SVG 转 PNG / PDF，不联网不读密钥，见 svg_render.rs）
                              #   内嵌窗漏斗保留——细则见 pipeline.md ⑧
   fonts.rs                   # 终端字体打包与 brew 一键安装（Maple/Sarasa/Iosevka）
-  ai.rs                      # 2026-11-14：inspect_readonly_args 扩至 claude-code / codex / kimi（0600 临时 --agent-file）/ grok（dontAsk + read-only + --tools + --deny use_tool，不传 --add-dir）；parse_oneshot_output 补 kimi / grok / agy 结构化输出与单次用量（落盘 CLI 不写 record_ephemeral_usage 防双计）；ai_prompt_impl_full 对显式指定或 consult / project-assistant 放行 agy，resolve_profile_from 自动回落跳过 agy；
+  ai.rs                      # 2026-11-14：inspect_readonly_args 扩至 claude-code / codex / kimi（0600 临时 --agent-file）/ grok（dontAsk + read-only + --tools + --deny use_tool，不传 --add-dir）；parse_oneshot_output 补 kimi / grok / agy 结构化输出与单次用量（落盘 CLI 不写 record_ephemeral_usage 防双计）；ai_prompt_impl_full 对显式指定或 consult / project-assistant 放行 agy，resolve_profile_from 自动回落跳过 agy（2026-12-01 起整档跳过编程套餐连接，只剩套餐时报错）；
                              # 2026-11-04：ai_prompt_impl_full（项目助手：effort 只压已设的思考档 lower_effort、on_line 逐行回调；Claude 走 claude_stream_args 的 stream-json）、feed_lines 切行；
                              # 2026-11-02：run_agent_task 跑的期间登记锁定的会话（headless_session_of，跑完即撤），卡住检测据此看会话文件有没有在长；
                              # 无头 AI 调用层（一次性调用对 claude/codex 不落盘 + JSON 记账：headless_oneshot_args / parse_oneshot_output）：一次性 prompt + 提交信息/摘要/PR 描述/冲突建议/提炼接力简报/评审沉淀起草（只写下一步还没有的约束，无新约束返回空）；

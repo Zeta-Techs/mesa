@@ -90,6 +90,8 @@
   （按域名认；智谱 `/api/anthropic` 两种计费共用、MiniMax 套餐与按量同址，认不出时一律按套餐处理；前端 `gatewayHasPlanQuota` 同口径，共读
   `tests/fixtures/coding-plan-urls.json`），别另写一套。网关「测试」（`profile_validation::probe_mode`）对套餐端点只读模型列表验地址和密钥，
   不发对话、不测流式与参数；只读额度接口（`subscription_quota.rs`）、拉模型目录照旧。普通按量计费的 API Key 不受限。
+  内置 AI 功能（起标题、翻译、摘要这类后台非交互调用）自动挑连接时整档跳过套餐连接（`ai::resolve_profile_from` 的「最近使用」回落，
+  连停用项、官方账号兜底都不碰它）；只剩套餐时报错让人去设置「内置 AI 功能」选。用户在设置里点名、或某次调用显式指定的照常尊重，不拦。
   依据：智谱 GLM Coding Plan 常见问题与使用须知写明只能在官方支持的指定工具与产品环境中使用，指定工具之外调用不能用套餐额度，违规限流、冻结，3 次以上可能封号；
   Kimi For Coding 帮助中心与社区准则写明套餐密钥只能在列出的工具里用、仅供交互式使用、脚本批量执行超出正常使用、不得篡改客户端标识；MiniMax 没查到条款，按同类处理。
 - **授权范围（2026-11-08，grant.rs；设计 docs/design-autonomy-roadmap.md §4）**：定时任务按授权跑，不再一律全权限（取代 2026-11-01 定时任务 Claude 加
