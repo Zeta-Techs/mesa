@@ -546,7 +546,7 @@ human-task-completion.ts   # 人工事项完成判定闭集与落点兼容（Pip
                              #   Windows 本机 Python 提示 WINDOWS_PYTHON_HINTS 与 task-md 共用（2026-10-26）
                              # （tests/project-context.test.ts）
   coding-lanes.ts            # 编程车道覆盖层：有树无行按分支现算、theme 分组、空闲/Agent；
-coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.rs 双端镜像；isWindows 显式传参禁读 navigator）：parseGitRemoteUrl（scp/https/ssh 语法、拒 `-` 开头与控制字符与 ..、hostKind=github 仅精确认 github.com）、shouldWarnEnterPrimaryBase（主仓/基准入口警示，口径 conventions/coding-git.md）、cwdIsCodingWorktree（走 path-utils 同口径）、远程分支选择行 remotePickerRows、「再开一条」预填 nextLaneBranchName（feature/x→feature/x-2）（CodingProjectView 与 TerminalPage 消费；tests/coding-git.test.ts）
+coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.rs 双端镜像，parseGitRemoteUrl 两侧共读 tests/fixtures/git-remote-urls.json；isWindows 显式传参禁读 navigator）：parseGitRemoteUrl（scp/https/ssh 语法、拒 `-` 开头与控制字符与 ..、hostKind=github 仅精确认 github.com）、shouldWarnEnterPrimaryBase（主仓/基准入口警示，口径 conventions/coding-git.md）、cwdIsCodingWorktree（走 path-utils 同口径）、远程分支选择行 remotePickerRows、「再开一条」预填 nextLaneBranchName（feature/x→feature/x-2）（CodingProjectView 与 TerminalPage 消费；tests/coding-git.test.ts）
                              # arrangeBranchMap 分支地图（基准作根 / 其余树分组 / 未检出分支单列）
                              # （tests/coding-lanes.test.ts）
   agent-caps.ts              # 能力表前端消费：定时任务禁选未验证无头；Grok 标「会批准全部操作」
@@ -620,7 +620,7 @@ project-surface.ts         # 项目页页签闭集与持久化（tasks/schedules
   pdf-figure-crop.ts         # 对照窗自动框图（纯逻辑）：graphicBoxesFromOps 从 getOperatorList 取图片 / 路径外框，cropFigureRegion 按图注往上（表往下按横线）聚块并进轴标，认不出 null 退整页（tests/pdf-figure-crop.test.ts）
   note-pdf-pair.ts           # md 笔记配不配得上本篇 PDF（reader_for_note 结果按路径缓存 30 秒、同路径并发只问一次 + useNotePaired）：
                              # 「沉浸阅读」入口只给配得上的——FilePreviewEditor 预览右上角、ProjectFilesView 文件行悬停、FileTree 右键（2026-10-25；tests/note-pdf-pair.test.ts）
-  reader-note.ts             # 笔记 ↔ PDF 纯逻辑（2026-10-18）：「## 标注」行格式与解析（与 reader.rs 双端镜像，改动需同步）、
+  reader-note.ts             # 笔记 ↔ PDF 纯逻辑（2026-10-18）：「## 标注」行格式与解析（与 reader.rs 双端镜像，两侧共读 tests/fixtures/note-annotations.json）、
                              # 八小节是否全空（让 AI 起草入口）与起草指令、页码/图表引用识别、对话回答里页码旁的原句 quoteNearRef、标注 toast 口径（tests/reader-note.test.ts）
   agent-binding 体系（2026-10-15 定稿，全文 docs/conventions/agent-binding.md）：
   project-agents.ts          # 绑定纯逻辑单一出处：slotPrefs（discuss 槽>项目默认）/ taskBindingLaunch /

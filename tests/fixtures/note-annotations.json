@@ -1,0 +1,116 @@
+{
+  "_doc": "阅读笔记「## 标注」行格式的前后端共读夹具：src/reader-note.ts 与 src-tauri/src/reader.rs（parse_annotation_line / annotation_quote / annotation_line）逐条比对。parse 的 expect 为 null = 不是标注行；format 的 quote 先过规范化。改格式先改这里，两边测试都要绿。",
+  "parse": [
+    {
+      "line": "- p.3 「the cell」",
+      "expect": {
+        "page": 3,
+        "quote": "the cell"
+      }
+    },
+    {
+      "line": "- p.12 「Mg anode」 —— 这里「钝化」说法存疑",
+      "expect": {
+        "page": 12,
+        "quote": "Mg anode"
+      }
+    },
+    {
+      "line": "* p 7 「星号与无点」",
+      "expect": {
+        "page": 7,
+        "quote": "星号与无点"
+      }
+    },
+    {
+      "line": "-   p.5   「多空格」   ——   批注  ",
+      "expect": {
+        "page": 5,
+        "quote": "多空格"
+      }
+    },
+    {
+      "line": "- p.0 「零页」",
+      "expect": null
+    },
+    {
+      "line": "- p.123456 「页码过长」",
+      "expect": null
+    },
+    {
+      "line": "- p.4 「」",
+      "expect": null
+    },
+    {
+      "line": "- p.4 「没闭合",
+      "expect": null
+    },
+    {
+      "line": "- p.9 「中间」有」 —— 批注",
+      "expect": {
+        "page": 9,
+        "quote": "中间」有"
+      }
+    },
+    {
+      "line": "p.3 「没有列表符」",
+      "expect": null
+    },
+    {
+      "line": "-\tp.2 「制表符」",
+      "expect": {
+        "page": 2,
+        "quote": "制表符"
+      }
+    },
+    {
+      "line": "  - p.8 「缩进」",
+      "expect": {
+        "page": 8,
+        "quote": "缩进"
+      }
+    }
+  ],
+  "quote": [
+    {
+      "raw": "多行\n  空白\t折叠",
+      "expect": "多行 空白 折叠"
+    },
+    {
+      "raw": "跨行连字-\nword 接上",
+      "expect": "跨行连字-word 接上"
+    },
+    {
+      "raw": "含「括号」的摘句",
+      "expect": "含“括号”的摘句"
+    },
+    {
+      "raw": "  前后空白  ",
+      "expect": "前后空白"
+    },
+    {
+      "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expect": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  ],
+  "format": [
+    {
+      "page": 3,
+      "quote": "摘句",
+      "comment": "",
+      "expect": "- p.3 「摘句」"
+    },
+    {
+      "page": 12,
+      "quote": "摘句",
+      "comment": "批注\n换行",
+      "expect": "- p.12 「摘句」 —— 批注 换行"
+    },
+    {
+      "page": 5,
+      "quote": "含「括号」",
+      "comment": "  ",
+      "expect": "- p.5 「含“括号”」"
+    }
+  ]
+}

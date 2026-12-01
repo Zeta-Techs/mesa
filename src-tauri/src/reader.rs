@@ -1473,7 +1473,12 @@ fn annotation_line(page: u32, quote: &str, comment: &str) -> String {
 /// 解析一行标注（页码 + 摘句）；不是标注行返回 None
 fn parse_annotation_line(line: &str) -> Option<(u32, String)> {
     let t = line.trim_start();
-    let t = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "))?.trim_start();
+    // 列表符后接任意空白（含制表符），与前端 parseNoteAnnotations 同口径
+    let t = t.strip_prefix('-').or_else(|| t.strip_prefix('*'))?;
+    if !t.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let t = t.trim_start();
     let t = t.strip_prefix('p')?;
     let t = t.strip_prefix('.').unwrap_or(t).trim_start();
     let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -2563,6 +2568,37 @@ mod tests {
         // 范围号与数字后的连字符不是断词
         assert_eq!(annotation_quote("pages 3-\n5"), "pages 3- 5");
         assert_eq!(annotation_quote(&"a".repeat(800)).chars().count(), ANNOT_QUOTE_MAX);
+    }
+
+    /// 与前端 reader-note.ts 共读 tests/fixtures/note-annotations.json，改标注行格式先改夹具
+    #[test]
+    fn annotation_format_matches_shared_fixture() {
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/note-annotations.json")).unwrap();
+        let mut failures = Vec::new();
+        for c in doc["parse"].as_array().unwrap() {
+            let line = c["line"].as_str().unwrap();
+            let got = parse_annotation_line(line);
+            let want = c["expect"].as_object().map(|e| (e["page"].as_u64().unwrap() as u32, e["quote"].as_str().unwrap().to_string()));
+            if got != want {
+                failures.push(format!("parse {line:?} → {got:?}，夹具 {want:?}"));
+            }
+        }
+        for c in doc["quote"].as_array().unwrap() {
+            let raw = c["raw"].as_str().unwrap();
+            let got = annotation_quote(raw);
+            if got != c["expect"].as_str().unwrap() {
+                failures.push(format!("quote {raw:?} → {got:?}"));
+            }
+        }
+        for c in doc["format"].as_array().unwrap() {
+            let page = c["page"].as_u64().unwrap() as u32;
+            let got = annotation_line(page, &annotation_quote(c["quote"].as_str().unwrap()), c["comment"].as_str().unwrap());
+            if got != c["expect"].as_str().unwrap() {
+                failures.push(format!("format → {got:?}，夹具 {}", c["expect"]));
+            }
+        }
+        assert!(failures.is_empty(), "与夹具不一致：\n{}", failures.join("\n"));
     }
 
     #[test]

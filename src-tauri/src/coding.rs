@@ -2013,30 +2013,27 @@ mod tests {
     }
 
     #[test]
-    fn parse_git_remote_url_mirrors_ts_table() {
-        let gh = parse_git_remote_url("https://github.com/org/repo.git").unwrap();
-        assert_eq!(gh.host_kind, "github");
-        assert_eq!(gh.display, "github.com/org/repo");
-        assert!(!gh.has_userinfo);
-        let scp = parse_git_remote_url("git@github.com:org/repo.git").unwrap();
-        assert_eq!(scp.host_kind, "github");
-        let ssh_alt = parse_git_remote_url("git@ssh.github.com:org/repo.git").unwrap();
-        assert_eq!(ssh_alt.host_kind, "github");
-        assert_eq!(ssh_alt.owner_repo, "org/repo");
-        let gl = parse_git_remote_url("https://gitlab.com/group/sub/repo.git").unwrap();
-        assert_eq!(gl.host_kind, "other");
-        assert_eq!(gl.owner_repo, "group/sub/repo");
-        let tok = parse_git_remote_url("https://user:token@github.com/org/repo.git").unwrap();
-        assert!(tok.has_userinfo);
-        assert_eq!(tok.url_stripped, "https://github.com/org/repo.git");
-        assert!(parse_git_remote_url("file:///tmp/repo").is_none());
-        assert!(parse_git_remote_url("git://github.com/org/repo").is_none());
-        assert!(parse_git_remote_url("ssh://-oProxyCommand=evil/x").is_none());
-        assert!(parse_git_remote_url("https://github.com/onlyone").is_none());
-        let phish = parse_git_remote_url("https://github.com.evil.com/org/repo").unwrap();
-        assert_eq!(phish.host_kind, "other");
-        let www = parse_git_remote_url("https://www.github.com/org/repo").unwrap();
-        assert_eq!(www.host_kind, "other");
+    fn parse_git_remote_url_matches_shared_fixture() {
+        // 与前端 parseGitRemoteUrl 共读 tests/fixtures/git-remote-urls.json，改规则先改夹具
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/git-remote-urls.json")).unwrap();
+        let mut failures = Vec::new();
+        for c in doc["cases"].as_array().unwrap() {
+            let url = c["url"].as_str().unwrap();
+            let got = parse_git_remote_url(url).map(|p| {
+                serde_json::json!({ "hostKind": p.host_kind, "ownerRepo": p.owner_repo, "display": p.display,
+                    "hasUserinfo": p.has_userinfo, "urlStripped": p.url_stripped })
+            });
+            let want = if c["expect"].is_null() { None } else { Some(c["expect"].clone()) };
+            if got != want {
+                failures.push(format!("{url}\n  实际 {got:?}\n  夹具 {want:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "与夹具不一致：\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn github_compare_url_encodes_branch_segments() {
         assert_eq!(
             github_compare_url("org/repo", "main", "feature/login"),
             "https://github.com/org/repo/compare/main...feature/login"

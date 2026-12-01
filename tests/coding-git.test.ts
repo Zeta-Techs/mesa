@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { pathWithin } from "../src/path-utils.ts";
 import {
@@ -9,58 +10,17 @@ import {
   nextLaneBranchName,
 } from "../src/coding-git.ts";
 
-function ok(url: string) {
-  const p = parseGitRemoteUrl(url);
-  assert.equal(p.ok, true, url);
-  return p.ok ? p : null!;
-}
-
-test("合法 GitHub / GitLab remote", () => {
-  const a = ok("https://github.com/org/repo.git");
-  assert.equal(a.hostKind, "github");
-  assert.equal(a.display, "github.com/org/repo");
-  assert.equal(a.ownerRepo, "org/repo");
-  assert.equal(a.hasUserinfo, false);
-  assert.equal(ok("https://github.com/org/repo").display, "github.com/org/repo");
-  assert.equal(ok("git@github.com:org/repo.git").hostKind, "github");
-  assert.equal(ok("ssh://git@github.com/org/repo.git").hostKind, "github");
-  assert.equal(ok("git@ssh.github.com:org/repo.git").hostKind, "github");
-  assert.equal(ok("ssh://git@ssh.github.com/org/repo.git").hostKind, "github");
-  const gl = ok("https://gitlab.com/group/sub/repo.git");
-  assert.equal(gl.hostKind, "other");
-  assert.equal(gl.ownerRepo, "group/sub/repo");
-  assert.equal(ok("git@gitlab.com:group/sub/repo.git").hostKind, "other");
-});
-
-test("userinfo 要标出来；DTO 剥密", () => {
-  const p = ok("https://user:token@github.com/org/repo.git");
-  assert.equal(p.hasUserinfo, true);
-  assert.equal(p.hostKind, "github");
-  assert.equal(p.urlStripped, "https://github.com/org/repo.git");
-  assert.ok(!p.urlStripped.includes("token"));
-});
-
-test("非法 remote 拒绝", () => {
-  const bad = [
-    "file:///tmp/repo",
-    "ext::sh -c evil",
-    "git://github.com/org/repo",
-    "ssh://-oProxyCommand=evil/x",
-    "git@-oProxyCommand:foo",
-    "https://github.com/onlyone",
-    "https://github.com/org/foo/../bar",
-    "-https://github.com/org/repo",
-    "https://github.com/org/repo with space",
-  ];
-  for (const u of bad) {
-    assert.equal(parseGitRemoteUrl(u).ok, false, u);
+test("parseGitRemoteUrl 与后端 parse_git_remote_url 共读 tests/fixtures/git-remote-urls.json", () => {
+  const { cases } = JSON.parse(readFileSync("tests/fixtures/git-remote-urls.json", "utf8")) as {
+    cases: { url: string; expect: Record<string, unknown> | null }[];
+  };
+  for (const c of cases) {
+    const p = parseGitRemoteUrl(c.url);
+    const got = p.ok
+      ? { hostKind: p.hostKind, ownerRepo: p.ownerRepo, display: p.display, hasUserinfo: p.hasUserinfo, urlStripped: p.urlStripped }
+      : null;
+    assert.deepEqual(got, c.expect, c.url);
   }
-});
-
-test("钓鱼与 www/gist 都是 other，不得当 github", () => {
-  assert.equal(ok("https://github.com.evil.com/org/repo").hostKind, "other");
-  assert.equal(ok("https://www.github.com/org/repo").hostKind, "other");
-  assert.equal(ok("https://gist.github.com/abc/def").hostKind, "other");
 });
 
 test("主仓在基准或已有 Agent 才警告进入", () => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import {
@@ -14,6 +15,20 @@ import {
   quoteFromAnnotationText,
   quoteFromTranslationBlock,
 } from "../src/reader-note.ts";
+
+test("标注行格式与后端 reader.rs 共读 tests/fixtures/note-annotations.json", () => {
+  const doc = JSON.parse(readFileSync("tests/fixtures/note-annotations.json", "utf8")) as {
+    parse: { line: string; expect: { page: number; quote: string } | null }[];
+    quote: { raw: string; expect: string }[];
+    format: { page: number; quote: string; comment: string; expect: string }[];
+  };
+  for (const c of doc.parse) {
+    const r = parseNoteAnnotations(`## 标注\n${c.line}\n`)[0];
+    assert.deepEqual(r ? { page: r.page, quote: r.quote } : null, c.expect, c.line);
+  }
+  for (const c of doc.quote) assert.equal(normalizeAnnotationQuote(c.raw), c.expect, c.raw);
+  for (const c of doc.format) assert.equal(formatNoteAnnotation(c.page, c.quote, c.comment), c.expect);
+});
 
 test("摘句归一与 reader.rs annotation_quote 同口径", () => {
   assert.equal(

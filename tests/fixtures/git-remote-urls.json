@@ -1,0 +1,161 @@
+{
+  "_doc": "git remote 地址解析的前后端共读夹具：src/coding-git.ts parseGitRemoteUrl 与 src-tauri/src/coding.rs parse_git_remote_url 逐条比对（tests/coding-git.test.ts、coding.rs 测试）。expect 为 null = 必须拒绝。改规则先改这里，两边测试都要绿。",
+  "cases": [
+    {
+      "url": "https://github.com/org/repo.git",
+      "expect": {
+        "hostKind": "github",
+        "ownerRepo": "org/repo",
+        "display": "github.com/org/repo",
+        "hasUserinfo": false,
+        "urlStripped": "https://github.com/org/repo.git"
+      }
+    },
+    {
+      "url": "https://github.com/org/repo",
+      "expect": {
+        "hostKind": "github",
+        "ownerRepo": "org/repo",
+        "display": "github.com/org/repo",
+        "hasUserinfo": false,
+        "urlStripped": "https://github.com/org/repo.git"
+      }
+    },
+    {
+      "url": "git@github.com:org/repo.git",
+      "expect": {
+        "hostKind": "github",
+        "ownerRepo": "org/repo",
+        "display": "github.com/org/repo",
+        "hasUserinfo": false,
+        "urlStripped": "git@github.com:org/repo.git"
+      }
+    },
+    {
+      "url": "ssh://git@github.com/org/repo.git",
+      "expect": {
+        "hostKind": "github",
+        "ownerRepo": "org/repo",
+        "display": "github.com/org/repo",
+        "hasUserinfo": true,
+        "urlStripped": "ssh://git@github.com/org/repo.git"
+      }
+    },
+    {
+      "url": "git@ssh.github.com:org/repo.git",
+      "expect": {
+        "hostKind": "github",
+        "ownerRepo": "org/repo",
+        "display": "ssh.github.com/org/repo",
+        "hasUserinfo": false,
+        "urlStripped": "git@ssh.github.com:org/repo.git"
+      }
+    },
+    {
+      "url": "ssh://git@ssh.github.com/org/repo.git",
+      "expect": {
+        "hostKind": "github",
+        "ownerRepo": "org/repo",
+        "display": "ssh.github.com/org/repo",
+        "hasUserinfo": true,
+        "urlStripped": "ssh://git@ssh.github.com/org/repo.git"
+      }
+    },
+    {
+      "url": "https://gitlab.com/group/sub/repo.git",
+      "expect": {
+        "hostKind": "other",
+        "ownerRepo": "group/sub/repo",
+        "display": "gitlab.com/group/sub/repo",
+        "hasUserinfo": false,
+        "urlStripped": "https://gitlab.com/group/sub/repo.git"
+      }
+    },
+    {
+      "url": "git@gitlab.com:group/sub/repo.git",
+      "expect": {
+        "hostKind": "other",
+        "ownerRepo": "group/sub/repo",
+        "display": "gitlab.com/group/sub/repo",
+        "hasUserinfo": false,
+        "urlStripped": "git@gitlab.com:group/sub/repo.git"
+      }
+    },
+    {
+      "url": "https://user:token@github.com/org/repo.git",
+      "expect": {
+        "hostKind": "github",
+        "ownerRepo": "org/repo",
+        "display": "github.com/org/repo",
+        "hasUserinfo": true,
+        "urlStripped": "https://github.com/org/repo.git"
+      }
+    },
+    {
+      "url": "https://github.com.evil.com/org/repo",
+      "expect": {
+        "hostKind": "other",
+        "ownerRepo": "org/repo",
+        "display": "github.com.evil.com/org/repo",
+        "hasUserinfo": false,
+        "urlStripped": "https://github.com.evil.com/org/repo.git"
+      }
+    },
+    {
+      "url": "https://www.github.com/org/repo",
+      "expect": {
+        "hostKind": "other",
+        "ownerRepo": "org/repo",
+        "display": "www.github.com/org/repo",
+        "hasUserinfo": false,
+        "urlStripped": "https://www.github.com/org/repo.git"
+      }
+    },
+    {
+      "url": "https://gist.github.com/abc/def",
+      "expect": {
+        "hostKind": "other",
+        "ownerRepo": "abc/def",
+        "display": "gist.github.com/abc/def",
+        "hasUserinfo": false,
+        "urlStripped": "https://gist.github.com/abc/def.git"
+      }
+    },
+    {
+      "url": "file:///tmp/repo",
+      "expect": null
+    },
+    {
+      "url": "ext::sh -c evil",
+      "expect": null
+    },
+    {
+      "url": "git://github.com/org/repo",
+      "expect": null
+    },
+    {
+      "url": "ssh://-oProxyCommand=evil/x",
+      "expect": null
+    },
+    {
+      "url": "git@-oProxyCommand:foo",
+      "expect": null
+    },
+    {
+      "url": "https://github.com/onlyone",
+      "expect": null
+    },
+    {
+      "url": "https://github.com/org/foo/../bar",
+      "expect": null
+    },
+    {
+      "url": "-https://github.com/org/repo",
+      "expect": null
+    },
+    {
+      "url": "https://github.com/org/repo with space",
+      "expect": null
+    }
+  ]
+}
