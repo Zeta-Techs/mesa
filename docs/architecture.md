@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-01 · 合规底线加「不做反代」，对照 Antigravity 附加条款第 6 条
+
+用户给出 Antigravity 新条款问调用 agy 要不要改方案。第 6 条明确允许经 ACP 套第三方界面、从另一个框架当工具或子 Agent 调用、无头运行、接 MCP 与技能；禁止把凭证拿到官方程序外用、改动或绕开官方程序、把它改作外部循环或推理后端的纯模型代理、多人共用权益；处罚只停 Antigravity、可申诉。核对后 Mesa 拉起完整官方 agy 的用法（负责人、委派、定时、项目助手接 MCP、研讨、一次性无头调用）都在允许一侧，凭证一条已由同日整改撤掉，代码不改；只在 `docs/design-expert-roster.md` §26.2 加第 8 条「不做反代」并把 Google 依据换成条款原文。
+
 ### 2026-12-01 · 官方余量只经官方 CLI：不读令牌、不直连厂商接口
 
 同一条红线下核对余量卡：Claude 从钥匙串读登录令牌调 `api.anthropic.com/api/oauth/usage`；Codex 读 `auth.json`（及 cc-switch 暂存文件）里的令牌、带 `User-Agent: Mozilla/5.0` 调 `chatgpt.com/backend-api/wham/usage`，用重置卡直接 POST `wham/rate-limit-reset-credits/consume`；Grok 读 `auth.json` 令牌、冒充 grok.com 网页调计费接口；Kimi 读凭据和设备 ID、带 `X-Msh-Platform: kimi_code_cli` 冒充 Kimi Code CLI 调 `/usages`、`/me`。本机实测找到的官方渠道：Claude Code 2.1.326 `claude auth status --json`（账号、套餐）+ `claude -p /usage`（本地命令、0 token，文字里有本次会话 / 本周百分比与重置时刻，令牌过期时 CLI 自己续期）；Codex 0.172.0 `codex app-server` 的 `account/read`、`account/rateLimits/read`（窗口、重置卡明细、此刻是否被卡住）与 `account/rateLimitResetCredit/consume`；Grok 1.0.92 的 `grok usage --json` 要走后台服务、本机无官方登录未实测；Kimi 2.8.0 只有界面 `/usage`。用户拍板：Codex 重置卡改走官方 app-server（功能不减）；后台自动查沿用 11-26 口径，**配了出网代理才自动拉 CLI，没配只在用户点刷新时查一次**。定下：新模块 `official_cli.rs` 取代 `official_renew.rs`（续期并进查询本身）；`official_quota.rs` 不再有任何 HTTP 请求；Claude 文字只认两行、认不出就写「没报」；Codex 登录在不在只看 `auth.json` 有没有 `tokens` 段（`IgnoredAny` 跳过内容），不再回落 cc-switch 暂存；Grok / Kimi 登录在只出一行「暂不提供」（`PlanQuotaDto.note`，前端中性色）；删 Claude 隔离号改用 `claude auth logout`，不再直接删钥匙串项；连接页 Claude 隔离号探测改问 `claude auth status`，隔离号探测并发跑。真机端到端（ignored 测试 `official_cli_real_claude_and_codex`）跑通。连接页的账号邮箱 / 套餐同口径不再解 id_token：Codex（默认号与隔离号）改问 app-server `account/read`（不带 refreshToken；实测把代理指向不通端口照常应答、无外连，故不受出网代理条件限制，按 `auth.json` 修改时间缓存），Gemini 读 `google_accounts.json`，Grok 只认明文 `email` 字段。
