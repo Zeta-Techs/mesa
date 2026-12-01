@@ -4595,9 +4595,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             const hasExportFile = Boolean(link?.agentId && link?.sessionId && link?.file);
             const sessionClients =
               hasLinkedSession && linkedAgent ? clientOpen.sessionClients(linkedAgent) : [];
-            const cwdShort = isScratchCwd(activeCwd)
-              ? "随手聊"
-              : basename(activeCwd) || activeCwd;
 
             const group2Items = [
               ...(barSpec.menuSwitch
@@ -4774,8 +4771,25 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 <RightPaneOverview
                   open={overviewAnchor !== null}
                   anchorRect={overviewAnchor}
-                  cwdLabel={cwdShort}
                   summary={rightPaneSummary}
+                  git={{
+                    cwd: gitPanelCwd,
+                    isScratch: isScratchCwd(gitPanelCwd),
+                    summary: gitTotals,
+                    agentBusy: Boolean(
+                      st?.attention === "working" ||
+                        st?.attention === "confirm" ||
+                        link?.pendingReply,
+                    ),
+                    onRefreshGit: bumpFsChangeTick,
+                    onOpenReview: (path) => {
+                      setReviewAction(null);
+                      setReviewReturn(null);
+                      setReviewPath(path);
+                      setReviewRunId(null);
+                    },
+                    onOpenPr: gitPanelOpenPr,
+                  }}
                   onSelect={(mod) => {
                     setOverviewAnchor(null);
                     openRightModule(mod);

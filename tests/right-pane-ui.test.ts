@@ -161,10 +161,15 @@ test("RightPaneTabBar：按需标签 + 分组添加菜单展示实况数字，�
   }
 });
 
-test("RightPaneOverview 与 RightPaneLauncher：展示实况概览、支持 :5173 直达预览和点击本轮修改文件", async () => {
-  const env = setupDom(async (cmd) => {
+test("RightPaneOverview 与 RightPaneLauncher：去噪极简列表、随手聊隐藏 Git、Git 浮层内轻提交与 :5173 直达预览", async () => {
+  const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+  const env = setupDom(async (cmd, args) => {
+    calls.push({ cmd, args });
     if (cmd === "search_files") {
       return [{ path: "/repo/src/app.ts", name: "app.ts", rel: "src/app.ts", isDir: false }];
+    }
+    if (cmd === "git_commit") {
+      return { hash: "abcdef1234567", pushed: false, pushOutput: "" };
     }
     return null;
   });
@@ -173,30 +178,105 @@ test("RightPaneOverview 与 RightPaneLauncher：展示实况概览、支持 :517
   const picked: string[] = [];
 
   try {
-    // 1. 概览浮层
+    const doc = env.dom.window.document;
+    // 1a. 随手聊空闲态：不显示任何空态废话（非 Git / 浏览目录 / 本地 HTML / Ctrl+`），且隐藏 Git 区
     await act(async () => {
       root.render(
         h(RightPaneOverview, {
           open: true,
           anchorRect: { right: 800, bottom: 44 },
-          cwdLabel: "my-paper",
-          summary: SAMPLE_SUMMARY,
+          summary: {
+            ...SAMPLE_SUMMARY,
+            isGitRepo: false,
+            gitFileCount: 0,
+            gitAdd: 0,
+            gitDel: 0,
+            touchedFileCount: 0,
+            previewPort: null,
+            asideCount: 0,
+            bgRunCount: 0,
+            bgPortCount: 0,
+          },
+          git: {
+            cwd: "/scratch",
+            isScratch: true,
+            summary: { isRepo: false, branch: "", ahead: 0, behind: 0, add: 0, del: 0, inWorkspace: false, files: [] },
+            agentBusy: false,
+            onRefreshGit: () => {},
+          },
           onSelect: (id: string) => picked.push(`overview:${id}`),
           onClose: () => picked.push("overview:close"),
         }),
       );
     });
-    const doc = env.dom.window.document;
-    assert.ok(doc.body.textContent?.includes("my-paper"));
-    assert.ok(doc.body.textContent?.includes(":5173"));
-    const tasksBtn = Array.from(doc.querySelectorAll('button[role="menuitem"]')).find((el) =>
-      el.textContent?.includes("后台任务"),
-    ) as HTMLButtonElement | undefined;
-    assert.ok(tasksBtn);
+    const idleText = doc.body.textContent ?? "";
+    assert.ok(!idleText.includes("非 Git"), "空闲态不应显示「非 Git」占位字");
+    assert.ok(!idleText.includes("浏览目录"), "空闲态不应显示「浏览目录」占位字");
+    assert.ok(!idleText.includes("本地 HTML"), "空闲态不应显示「本地 HTML」占位字");
+    assert.ok(!idleText.includes("初始化 Git"), "随手聊目录不应显示 Git 初始化入口");
+
+    // 1b. Git 仓库有改动：展示真实数据（+42 −7、:5173、分支 main）与浮层内轻提交框
+    let refreshed = 0;
     await act(async () => {
-      tasksBtn.click();
+      root.render(
+        h(RightPaneOverview, {
+          open: true,
+          anchorRect: { right: 800, bottom: 44 },
+          summary: SAMPLE_SUMMARY,
+          git: {
+            cwd: "/repo",
+            isScratch: false,
+            summary: {
+              isRepo: true,
+              branch: "main",
+              ahead: 1,
+              behind: 0,
+              add: 42,
+              del: 7,
+              inWorkspace: false,
+              files: [{ path: "src/a.ts", status: "M", additions: 42, deletions: 7 }],
+            },
+            agentBusy: false,
+            onRefreshGit: () => {
+              refreshed += 1;
+            },
+          },
+          onSelect: (id: string) => picked.push(`overview:${id}`),
+          onClose: () => picked.push("overview:close"),
+        }),
+      );
     });
-    assert.ok(picked.includes("overview:tasks"));
+    assert.ok(doc.body.textContent?.includes("+42"));
+    assert.ok(doc.body.textContent?.includes(":5173"));
+    assert.ok(doc.body.textContent?.includes("main"));
+
+    // 点击「提交…」展开浮层内轻提交框并执行提交
+    const openCommitBtn = Array.from(doc.querySelectorAll("button")).find((el) =>
+      el.textContent?.includes("提交…"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(openCommitBtn, "Git 有改动时应提供「提交…」轻操作");
+    await act(async () => {
+      openCommitBtn.click();
+    });
+    const commitInput = doc.querySelector('input[aria-label="提交说明"]') as HTMLInputElement | null;
+    assert.ok(commitInput, "点击「提交…」应在浮层内展开轻提交输入框");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(commitInput, "feat: refine overview");
+      commitInput.dispatchEvent(new env.dom.window.Event("input", { bubbles: true }));
+    });
+    const submitBtn = Array.from(doc.querySelectorAll("button")).find(
+      (el) => el.textContent?.trim() === "提交",
+    ) as HTMLButtonElement | undefined;
+    assert.ok(submitBtn);
+    await act(async () => {
+      submitBtn.click();
+    });
+    assert.ok(
+      calls.some((c) => c.cmd === "git_commit" && c.args.message === "feat: refine overview" && c.args.push === false),
+      "轻提交框应直接调用 git_commit",
+    );
+    assert.equal(refreshed, 1);
 
     // 2. 空态启动页：输入 :5173 回车直达本地预览 + 点最近修改文件芯片
     const urls: string[] = [];
