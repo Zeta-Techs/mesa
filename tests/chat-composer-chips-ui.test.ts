@@ -713,6 +713,35 @@ test("对话里的斜杠命令渲染成一行「命令 → 结果」，不当用
     assert.match(ui.el.textContent ?? "", /Set model to/);
     assert.equal(ui.el.querySelectorAll(".bg-chat-bubble").length, 1, "只有真正的问题是气泡");
     assert.doesNotMatch(ui.el.innerHTML, /command-name|local-command-stdout/);
+
+    // 多行命令输出（如 /usage）：等宽可折叠卡片展示，点标题可收起与展开
+    await ui.render(
+      ui.h(ui.Conversation, {
+        messages: [
+          {
+            role: "user",
+            timestamp: "t3",
+            usage: null,
+            blocks: [
+              { kind: "command", text: "/usage", toolName: null },
+              {
+                kind: "command_output",
+                text: "Estimated cost:     $0.0889\nTotal duration (API): 2s\nTotal duration (wall): 23s",
+                toolName: null,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const card = ui.el.querySelector("[data-command-card='1']") as HTMLElement;
+    assert.ok(card, "多行斜杠命令结果应渲染为轻量卡片");
+    assert.ok(card.querySelector("pre.font-mono"), "命令输出正文应使用等宽字体对齐列");
+    const toggle = card.querySelector("button[aria-expanded]") as HTMLButtonElement;
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    await ui.act(async () => toggle.click());
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(card.querySelector("pre"), null, "折叠后隐藏多行输出正文");
   } finally {
     await ui.close();
   }

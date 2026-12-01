@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   Bot,
   BookOpen,
@@ -1116,35 +1116,16 @@ export default function ConversationView({
         const mi = seg.index;
         const mk = msgKey(m, mi);
         const hit = mi === focusIndex;
-        // 斜杠命令 / ! 命令及其本地输出（sessions.rs claude_command_block）：一行「命令 → 结果」，
-        // 不当用户气泡——那是操作记录，不是对 AI 说的话
+        // 斜杠命令 / ! 命令及其本地输出（sessions.rs claude_command_block）：
+        // 单行简短回执保持轻量一行；多行结构化输出（/usage、/list-agents、/context、/help）用等宽可折叠卡片承接
         if (m.blocks.length > 0 && m.blocks.every(isCommandBlock)) {
           return (
-            <div
+            <CommandRecordRow
               key={hit ? `${mk}:${focusRenderKey}` : mk}
-              ref={hit ? hitRef : undefined}
-              data-search-hit={hit ? "1" : undefined}
-              className={`mb-3 flex items-start gap-2 ccode-chat-meta text-l4 ${
-                hit ? "rounded-md bg-seg-sel px-2 py-1" : ""
-              }`}
-            >
-              <span className="ccode-icon-line">
-                <Terminal size={12} strokeWidth={1.8} aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                {m.blocks.map((b, bi) =>
-                  b.kind === "command" ? (
-                    <code key={bi} className="block break-all font-mono text-l3">
-                      {b.text}
-                    </code>
-                  ) : (
-                    <div key={bi} className="mt-0.5 whitespace-pre-wrap break-words">
-                      {b.text}
-                    </div>
-                  ),
-                )}
-              </div>
-            </div>
+              innerRef={hit ? hitRef : undefined}
+              blocks={m.blocks}
+              hit={hit}
+            />
           );
         }
         const relayHead =
@@ -1227,6 +1208,120 @@ export default function ConversationView({
         }
       />
     </>
+  );
+}
+
+/**
+ * 本地斜杠命令 / ! 命令及其输出：
+ * - 单行简短回执（切换模型、接回提示等）保持轻量一行，不当用户气泡；
+ * - 多行结构化输出（/usage、/list-agents、/context、/help）用等宽可折叠卡片展示，列对齐且可一键复制或收起。
+ */
+function CommandRecordRow({
+  blocks,
+  hit,
+  innerRef,
+}: {
+  blocks: readonly BlockDto[];
+  hit: boolean;
+  innerRef?: Ref<HTMLDivElement>;
+}) {
+  const cmdBlock = blocks.find((b) => b.kind === "command");
+  const outputs = blocks.filter((b) => b.kind === "command_output").map((b) => b.text);
+  const rawOutput = outputs.join("\n").trimEnd();
+  // 只有 command_output 且首行以 / 开头（如 Kimi ACP `/usage\n本月已用 12%`）：拆首行作命令标题
+  let commandText = cmdBlock?.text.trim() ?? "";
+  let bodyText = rawOutput;
+  if (!commandText && rawOutput.includes("\n")) {
+    const nl = rawOutput.indexOf("\n");
+    const first = rawOutput.slice(0, nl).trim();
+    if (first.startsWith("/")) {
+      commandText = first;
+      bodyText = rawOutput.slice(nl + 1).trimEnd();
+    }
+  }
+  const bodyLines = bodyText ? bodyText.split(/\r?\n/) : [];
+  const isMultilineCard = bodyLines.length >= 2 || bodyText.length > 140;
+  // 12 行以内默认展开（如 /usage、/list-agents 一眼看到结果），超长输出（如 /help）默认收起
+  const [open, setOpen] = useState(() => bodyLines.length <= 12);
+  const [copied, setCopied] = useState(false);
+  const expanded = hit || open;
+
+  if (!isMultilineCard) {
+    return (
+      <div
+        ref={innerRef}
+        data-search-hit={hit ? "1" : undefined}
+        className={`mb-3 flex items-start gap-2 ccode-chat-meta text-l4 ${
+          hit ? "rounded-md bg-seg-sel px-2 py-1" : ""
+        }`}
+      >
+        <span className="ccode-icon-line">
+          <Terminal size={12} strokeWidth={1.8} aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          {commandText && (
+            <code className="block break-all font-mono text-l3">{commandText}</code>
+          )}
+          {bodyText && (
+            <div className={commandText ? "mt-0.5 font-mono text-micro leading-5 text-l4 whitespace-pre-wrap break-words" : "whitespace-pre-wrap break-words"}>
+              {bodyText}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={innerRef}
+      data-command-card="1"
+      data-search-hit={hit ? "1" : undefined}
+      className={`mb-3 rounded-lg border border-hairline bg-raised/40 px-3 py-1.5 ${
+        hit ? "ring-1 ring-cta-bd" : ""
+      }`}
+    >
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setOpen((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left text-xs text-l2 hover:text-l1"
+        >
+          <FoldMark open={expanded} />
+          <Terminal size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+          <code className="min-w-0 truncate font-mono text-xs text-l2">
+            {commandText || "命令输出"}
+          </code>
+          <span className="ml-1 shrink-0 font-mono text-micro tabular-nums text-l4">
+            {bodyLines.length} 行
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-label={copied ? "已复制命令输出" : "复制命令输出"}
+          title="复制输出"
+          onClick={() => {
+            void navigator.clipboard.writeText(bodyText).then(() => {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1200);
+            });
+          }}
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+        >
+          {copied ? (
+            <Check size={12} strokeWidth={2} aria-hidden="true" />
+          ) : (
+            <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
+          )}
+        </button>
+      </div>
+      {expanded && (
+        <pre className="mt-1.5 max-h-72 overflow-auto border-t border-hairline/70 pt-1.5 font-mono text-micro leading-[19px] tabular-nums text-l3 whitespace-pre-wrap break-words">
+          {bodyText}
+        </pre>
+      )}
+    </div>
   );
 }
 
