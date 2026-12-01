@@ -265,13 +265,7 @@
   main 上本平台基线的指纹（除 version / checks）与随包的完全一样才认它更新的版本，两者取较新——指纹变过就照旧降级。用户的 CLI 更新时（`useCliNewer`）：**不替人自动按任何一步**
   （Claude 提问表单交卷后的自动「Submit answers」停掉）、菜单卡提示「这版 CLI Mesa 还没核对过」、徽标带点；读不到版本不降级。
   新加「替人按键」的自动动作必须同样看 `cliNewerRef`。esbuild 打包组件的测试里没有 `import.meta.glob`，`cli-verified.ts` 用 try 兜成空表。
-- **聊天和终端对不上：如实说明 + 一键对照反馈（2026-10-30 用户）**：聊天层不是 CLI 原生数据，说明里如实写「聊天是 Mesa 从终端整理出来的，
-  以终端为准」，并**请用户对照反馈**——口气是请求，不写「仅供参考」式免责；**不做常驻横幅**；说明只一句，会附什么由按钮 title 和表单预览讲（同日用户嫌字多）。
-  入口只放三处、只在 Agent 运行中给：模型菜单底部聊天层说明的「对不上？反馈」、确认卡头「对不上？」（`CardShell` 经 context 取，各种卡共用）、
-  最新一条回答下的悬停操作「和终端对不上」。点了由 `TerminalPage reportChatMismatch` 收齐：Agent / 装的版本 / 核对过的版本、聊天分档、
-  `channelSourceNote` 取数来源、确认卡标题与按钮原文、聊天最近几条（工具只写名字首行）、终端最后 120 行（`terminalText` 动作，全屏 TUI 取可视区），
-  拼法在 `chat-mismatch.ts`；**出站前一律经后端 `feedback_chat_snapshot` 去控制字符、按已存密钥与常见前缀打码、超长留尾**，表单预览与发出的是同一份。
-  反馈表单里对照材料单独一个勾选（默认勾、可预览），不跟「附环境」同进退；端点通道走负载 `chatSnapshot` 字段（后端再过一次同一函数）。
+- **聊天和终端对不上（2026-10-30 建，2026-12-01 用户拍板撤除）**：原三处快捷反馈入口（最新回答底部、确认卡右上角、模型菜单说明页底栏）、`chat-mismatch.ts`、`TerminalPage reportChatMismatch`、`TerminalView terminalText` 与后端 `feedback_chat_snapshot` 命令已整体移除（聊天层现默认原生协议，且消息底栏常驻反馈图标冗余）；用户反馈统一走顶栏帮助菜单「反馈与提需求」。`FeedbackModal` 的预填事件（改为 `feedback.ts` `FEEDBACK_PREFILL_EVENT` / `FeedbackPrefill`）与 `submit_feedback` 的 `chat_snapshot` 脱敏字段保留，继续服务项目助手「报告给开发者」。
 - **实时预览匀速显示（2026-10-22，`src/text-reveal.ts`，借 Paseo 的 paced reveal）**：预览一块一块到（读屏 400ms、旁路 150ms），到一块贴一块看着一顿一顿。
   到达只改目标，每帧放出积压量 × 帧长 / 220ms（至少一个字），追得快但不跳；**第一次见到的文字整段显示，只有接着原文往后长的才匀速放**
   （预览被会话文件追上换了一段、读屏重排都当新文字）；不在生成了一次放完；切口不切开代理对、组合符、零宽连接的表情。只节流显示，贴底按显示出来的那一截算。

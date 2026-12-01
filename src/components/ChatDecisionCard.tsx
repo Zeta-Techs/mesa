@@ -152,40 +152,25 @@ function secondaryButtonClass(tone: DecisionOptionTone): string {
  * 信任目录、切换 / 启动警告的确认菜单、工具审批、提问表单、方案确认、终端提示 / 面板、连接出错统一一个外壳
  * （--color-composer 卡片底 + Mesa 琥珀 `▁` 横标与主动作，与上方「M▁ 等你决定」及下方发送块呼应）。
  */
-/** 卡头「对不上？」（chat-mismatch.ts）：仅兼容终端模式展示，经 context 送下去，不必逐张卡传 */
-const ReportContext = createContext<(() => void) | null>(null);
-/** 纯协议原生运行时（没有可操作终端）：收起「露出终端」「对不上？」与「打开终端」，右上角不放去处 */
+/** 纯协议原生运行时（没有可操作终端）：收起「露出终端」与「打开终端」，右上角不放去处 */
 const NativeRuntimeContext = createContext(false);
-
-/** 卡上给人看的按钮原文（「对不上」反馈附上，和终端里的菜单对照） */
-export function decisionOptionLabels(decision: ChatDecision): string[] {
-  if (decision.plan) return [...decision.plan.go, ...decision.plan.others].map((o) => o.label);
-  const form = decision.ask?.form;
-  if (form) return form.kind === "question" ? form.options.map((o) => o.label) : [];
-  return decision.options.map((o) => o.label);
-}
 
 export default function ChatDecisionCard({
   decision,
   onOpenTerminal,
   onPeek,
-  onReportMismatch,
   nativeRuntime = false,
 }: {
   decision: ChatDecision;
   onOpenTerminal: () => void;
   /** 露出下方终端（选项更多 / 按键无效时） */
   onPeek?: () => void;
-  /** 卡上的按钮和终端里的菜单对不上：带上两边当时的内容去反馈（纯协议原生模式不展示） */
-  onReportMismatch?: () => void;
-  /** 纯协议原生模式运行中：右上角不出「露出终端 / 打开终端 / 对不上？」（2026-11-29 起也不出「查看日志」） */
+  /** 纯协议原生模式运行中：右上角不出「露出终端 / 打开终端」（2026-11-29 起也不出「查看日志」） */
   nativeRuntime?: boolean;
 }) {
   return (
     <NativeRuntimeContext.Provider value={nativeRuntime}>
-      <ReportContext.Provider value={nativeRuntime ? null : (onReportMismatch ?? null)}>
-        <DecisionBody decision={decision} onOpenTerminal={onOpenTerminal} onPeek={nativeRuntime ? undefined : onPeek} />
-      </ReportContext.Provider>
+      <DecisionBody decision={decision} onOpenTerminal={onOpenTerminal} onPeek={nativeRuntime ? undefined : onPeek} />
     </NativeRuntimeContext.Provider>
   );
 }
@@ -417,7 +402,6 @@ function CardShell({
   children?: ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
-  const onReport = useContext(ReportContext);
   const nativeRuntime = useContext(NativeRuntimeContext);
   const primaryRef = useRef(onPrimary);
   primaryRef.current = onPrimary;
@@ -475,16 +459,6 @@ function CardShell({
         {/* 全站 button { font: inherit } 会吞掉按钮自己的 text-*：字号挂在外层 */}
         <div className="-mr-1.5 -mt-0.5 flex shrink-0 items-center gap-0.5 text-micro">
           {meta}
-          {onReport && !nativeRuntime && (
-            <button
-              type="button"
-              onClick={onReport}
-              title="卡上的内容或按钮和终端里的不一样？把两边当时的内容（已去掉密钥）附上去反馈"
-              className="inline-flex h-7 items-center rounded-md px-2 text-l4 transition-colors hover:bg-hover hover:text-l2"
-            >
-              对不上？
-            </button>
-          )}
           {onPeek && !nativeRuntime && (
             <button
               type="button"

@@ -8,7 +8,7 @@ import { useAppStore } from "./store";
 import { toast } from "./toast";
 import { confirmDialog } from "./components/ConfirmDialog";
 import { beginAskAi } from "./components/AskAiModal";
-import { MISMATCH_EVENT, type MismatchReport } from "./chat-mismatch";
+import { FEEDBACK_PREFILL_EVENT, type FeedbackPrefill } from "./feedback";
 import { DISCUSS_BINDING_SLOT, slotPrefs } from "./project-agents";
 import { liveRunIn, stepWorkspace } from "./assistant-dispatch";
 import { extractReferencedPaths, type AssistantAction } from "./project-assistant";
@@ -144,14 +144,14 @@ export async function runAssistantAction(
       return;
     }
     case "report": {
-      const report: MismatchReport = {
+      const prefill: FeedbackPrefill = {
         title: action.text,
         detail: `项目助手判断这是 Mesa 的问题。\n你当时在做什么：`,
         snapshot: turn ? `问：${turn.question}\n\n项目助手：${turn.answer}` : "",
         attachLabel: "附上这次问答（项目助手的判断，已去掉密钥）",
         attachHint: "里面可能有你的项目名、文件名和出错原文，不想发就取消勾选。",
       };
-      window.dispatchEvent(new CustomEvent(MISMATCH_EVENT, { detail: report }));
+      window.dispatchEvent(new CustomEvent(FEEDBACK_PREFILL_EVENT, { detail: prefill }));
       return;
     }
   }

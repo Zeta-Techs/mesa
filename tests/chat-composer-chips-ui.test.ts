@@ -625,7 +625,7 @@ test("模型菜单：Agent 停了还能接着聊时，改选「接着聊用」�
   }
 });
 
-test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主按钮（最右带键帽），总有「打开终端」；原生模式不露「对不上？」", async () => {
+test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主按钮（最右带键帽），总有「打开终端」；原生模式右上角不放终端去处", async () => {
   const ui = await mount();
   try {
     const hits: string[] = [];
@@ -641,7 +641,6 @@ test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主
           ],
         },
         onOpenTerminal: () => hits.push("terminal"),
-        onReportMismatch: () => hits.push("mismatch"),
       }),
     );
     assert.match(ui.el.textContent ?? "", /Switch model\?/);
@@ -650,12 +649,11 @@ test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主
     // 主按钮在最右：底栏最后一个按钮
     const footerButtons = Array.from(ui.el.querySelectorAll("footer button"));
     assert.equal(footerButtons[footerButtons.length - 1], yes);
-    assert.ok(ui.button("对不上？"), "兼容模式保留「对不上？」");
     await ui.click("No, go back");
     await ui.click("打开终端");
     assert.deepEqual(hits, ["no", "terminal"]);
 
-    // 纯协议原生模式 + 错误语气：右上角不放去处（2026-11-29 起不出「查看日志」）、不露「对不上？」，卡片挂 data-tone="error"
+    // 纯协议原生模式 + 错误语气：右上角不放去处（2026-11-29 起不出「查看日志」），卡片挂 data-tone="error"
     await ui.render(
       ui.h(ui.Decision, {
         decision: {
@@ -671,18 +669,12 @@ test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主
         },
         nativeRuntime: true,
         onOpenTerminal: () => {},
-        onReportMismatch: () => {},
       }),
     );
     const section = ui.el.querySelector("section");
     assert.equal(section?.getAttribute("data-tone"), "error");
-    assert.equal(
-      Array.from(ui.el.querySelectorAll("button")).some((b) => b.textContent?.includes("对不上")),
-      false,
-      "纯协议原生模式不展示「对不上？」",
-    );
     const top = Array.from(ui.el.querySelectorAll("header button")).map((b) => b.textContent ?? "");
-    assert.equal(top.some((t) => /查看日志|打开终端|露出终端/.test(t)), false, "纯协议原生卡片右上角不放日志 / 终端入口");
+    assert.equal(top.some((t) => /查看日志|打开终端|露出终端|对不上/.test(t)), false, "纯协议原生卡片右上角不放日志 / 终端入口");
     assert.match(ui.button("拒绝").className, /hover:text-err-text/);
   } finally {
     await ui.close();

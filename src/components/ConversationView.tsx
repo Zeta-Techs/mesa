@@ -13,7 +13,6 @@ import {
   FileText,
   FolderOpen,
   GitFork,
-  MessageSquareWarning,
   Globe,
   ListTodo,
   MessageCircleQuestion,
@@ -292,7 +291,6 @@ export default function ConversationView({
   awaiting,
   onEditResend,
   onForkHere,
-  onReportMismatch,
   onQuote,
   onInsertReview,
   checkpoints = null,
@@ -322,8 +320,6 @@ export default function ConversationView({
   onEditResend?: (text: string) => void;
   /** 助手消息「从这里分叉」：带着到这条为止的对话开分叉标签（聊天层传；回放页不传 = 不显示） */
   onForkHere?: (text: string) => void;
-  /** 最新一条回答下面的「和终端对不上」：带上两边当时的内容去反馈（聊天层传，chat-mismatch.ts；回放页不传） */
-  onReportMismatch?: () => void;
   onQuote?: (quote: ChatQuote) => void;
   /** 每轮改动摘要卡里的行内批注一键带入输入框（聊天层传；只读回放页不传） */
   onInsertReview?: (text: string) => void;
@@ -359,7 +355,7 @@ export default function ConversationView({
    *  浮着不占高度（2026-10-25 用户：对话间距太松）：都挂在消息下面那段留白里
    *  （父元素 relative，下方留白 ≥ 这一行高，App.css .ccode-chat-user-row 一段）；用户消息的靠气泡右缘
    *  （同日用户：贴在气泡左边「怎么跑到左边去了」） */
-  // 最新一条回答（「和终端对不上」只挂在它下面：对照的是此刻的终端，旧回答对不上的画面早已滚走）
+  // 最新一条回答（未在生成中且其后无用户发言时，操作栏与相对时间常显）
   let lastAnswerIndex = -1;
   messages.forEach((m, i) => {
     if (m.role === "assistant" && !m.queued) lastAnswerIndex = i;
@@ -465,17 +461,6 @@ export default function ConversationView({
               const selected = selection && selection.rangeCount > 0 && content?.contains(selection.anchorNode) && content.contains(selection.focusNode) ? rangePlainText(selection.getRangeAt(0)) : "";
               onQuote(makeChatQuote(sources, text, selected));
             }}><Quote size={13} strokeWidth={1.8} aria-hidden="true" /></button>
-        )}
-        {align === "left" && latest && onReportMismatch && (
-          <button
-            type="button"
-            className={btn}
-            onClick={onReportMismatch}
-            aria-label="和终端对不上"
-            title="和终端对不上：聊天里显示的和终端里的不一样？把两边当时的内容（已去掉密钥）附上去反馈"
-          >
-            <MessageSquareWarning size={13} strokeWidth={1.8} aria-hidden="true" />
-          </button>
         )}
         {when && (
           <span

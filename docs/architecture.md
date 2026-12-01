@@ -458,6 +458,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-01 · 撤除聊天层「和终端对不上」一键对照反馈
+
+用户截图指出最新回答底部的「和终端对不上」图标已可移除，并拍板彻底撤除该功能（原 2026-10-30 为兼容读屏聊天层设立）：聊天层现已默认原生协议，多数会话本就没有后台终端画面可对照，最新回答底栏与确认卡/说明页里常驻反馈入口显得冗余。移除三处入口（最新回答底部、确认卡右上角、模型菜单说明底栏）、`src/chat-mismatch.ts`、`TerminalPage reportChatMismatch`、`TerminalView terminalText` 与后端 `feedback_chat_snapshot` 命令；反馈统一走顶栏帮助菜单「反馈与提需求」。保留 `FeedbackModal` 的通用预填事件（迁入 `src/feedback.ts` 为 `FEEDBACK_PREFILL_EVENT` / `FeedbackPrefill`）与 `submit_feedback` 的 `chat_snapshot` 出站脱敏，继续供项目助手「报告给开发者」复用。细则见 `terminal.md`「聊天和终端对不上」条。
+
 ### 2026-12-01 · Codex 与 OpenCode 聊天模式改用无头后台服务 + 原生审批卡 + 按需零重启挂远程 TUI
 
 用户指出此前 Codex / OpenCode 聊天层同时常驻后台服务与后台远程 TUI（靠 ConPTY 转发并从 TUI 菜单兜底审批）既浪费资源又增加 Windows ConPTY 风险，拍板按三步演进至「平时只起服务端、用到终端再按需挂 TUI」终态（Claude 官方订阅仍保持终端 + hooks）：① **Windows 实测摸底**：`codex 0.172.0` 双客户端单标签净增 +3 进程 / +178.1 MB WS / +54.6 MB Priv（未计前端 xterm/WebGL），审批挂起或流式输出途中晚挂 `codex resume <tid> --remote` 可无缝补画，仅 0 轮未落 rollout 线程需直起不带 `resume` 的 `--remote`；同日实测 `opencode 1.19.6` 单个 Bun `opencode.exe` 占 230–360 MB WS / 380–536 MB Priv 且 1.x 原生具备 `opencode serve` + `opencode attach <url> --dir <cwd> --session <sid>`，1.x 与 2.x 均可直接走无头按需挂载；② **Codex 原生结构化审批卡**：`app-server` `initialize` 声明 `experimentalApi: true`，完整消费命令与文件修改审批的 `availableDecisions`（前缀规则、网络白/黑名单、本会话允许、拒绝/取消），`menuOutgrowsChannel` 不再强制把 Codex 审批退回读终端菜单；③ **统一无头启动与按需挂载（`pty_attach_lazy_tui`）**：聊天模式（非分叉）对 Codex 仅起 `codex app-server`、对 OpenCode 1.x/2.x 仅起 `opencode serve`，`PtyEntry.live` 留空并延迟建 `xterm.js`/WebGL，发话 / 停止 / 审批 / `/compact` 与协议内热切（Codex 走 `thread/settings/update` 保留口径 C `writableRoots`；OpenCode 同连接模型热切走 1.x `prompt_async.model` / 2.x `/api/session/<sid>/model`，且 `full`/`plan` 权限折进 `OPENCODE_CONFIG_CONTENT`）全走官方协议，**无头态一律等建线/接回回包后再放出 `Session` 杜绝首句竞态**；仅切终端、执行 TUI 独有斜杠 / `!` 命令或遇到非标准 TUI 提问时经异步命令 `pty_attach_lazy_tui` 零重启挂到同一运行中后台服务与 `pty_id`。修正 2026-11-27「Codex / OpenCode 保持常驻双客户端」与 2026-11-26「`/model --reasoning` 交终端」两处口径；细则见 `docs/design-chat-native-mode.md` 第 1 期收尾第 6、8、9 项与 §五。

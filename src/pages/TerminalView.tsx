@@ -501,8 +501,6 @@ export interface FocusTabActions {
   restartWritable: () => Promise<ChatSendResult>;
   /** 往当前 PTY 直接写字节（聊天层审批 y/n/Esc、生成中暂停 Esc；无存活 PTY 时静默丢弃） */
   writePty: (data: string) => void;
-  /** 终端最后 maxLines 行的文字（全屏 TUI 时是可视区）：「聊天和终端对不上」反馈附上 */
-  terminalText: (maxLines: number) => string;
   /** 往 PTY 写一条 TUI 命令并提交（模型/思考档直切；picker 由调用方再窥视终端） */
   writeCommand: (cmd: string) => void;
   /** 用户刚提交一轮（聊天发送 / 注入并回车）：允许随后的 PTY 输出点亮「生成中」 */
@@ -8287,7 +8285,6 @@ export const TerminalView = memo(function TerminalView({
     sendMessage: async () => ({ error: "终端尚未准备好" }),
     restartWritable: async () => ({ error: "这段对话不是可写分叉" }),
     writePty: () => {},
-    terminalText: () => "",
     writeCommand: () => {},
     noteUserTurn: () => {},
     loadOlderConversation: async () => {},
@@ -8366,7 +8363,6 @@ export const TerminalView = memo(function TerminalView({
       const id = ptyIdRef.current;
       if (id) writeInteractivePty(id, data);
     },
-    terminalText: (n) => bufferTailLines(n).join("\n"),
     writeCommand: (cmd) => {
       const id = ptyIdRef.current;
       if (!id) return;
@@ -8429,7 +8425,6 @@ export const TerminalView = memo(function TerminalView({
       sendMessage: (text) => actionsRef.current.sendMessage(text),
       restartWritable: () => actionsRef.current.restartWritable(),
       writePty: (data) => actionsRef.current.writePty(data),
-      terminalText: (n) => actionsRef.current.terminalText(n),
       writeCommand: (cmd) => actionsRef.current.writeCommand(cmd),
       noteUserTurn: () => actionsRef.current.noteUserTurn(),
       loadOlderConversation: (settle) => actionsRef.current.loadOlderConversation(settle),

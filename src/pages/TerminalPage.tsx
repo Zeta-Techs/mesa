@@ -26,18 +26,9 @@ import {
 } from "../hotkeys";
 import type { TerminalProgress } from "../terminal-notify";
 import { forkChatMessages, forkPreviewCovered, sessionModeTier } from "../chat-handoff";
-import { currentVerifiedVersion } from "../cli-verified";
-import { chatFidelity, nativeModeAllowed, nativeRuntime, nativeStopViaChannel, tierLabel, versionTrust } from "../chat-fidelity";
-import {
-  MISMATCH_EVENT,
-  MISMATCH_TEMPLATE,
-  mismatchSnapshot,
-  mismatchTitle,
-  type MismatchFrom,
-  type MismatchReport,
-} from "../chat-mismatch";
+import { nativeModeAllowed, nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
 import { AGENTS, type OfficialAccountStatusDto } from "../types";
-import { channelContextUsage, channelSourceNote, channelTurnOpen, interruptRoute, nativeRuntimeKind, nativeSwitchWarning, type ChannelReplyDecision } from "../chat-channel";
+import { channelContextUsage, channelTurnOpen, interruptRoute, nativeRuntimeKind, nativeSwitchWarning, type ChannelReplyDecision } from "../chat-channel";
 import { normSep, pathWithin as pathWithinDialect, revealFolderLabel, samePath, stripVerbatim } from "../path-utils";
 import { cwdIsCodingWorktree } from "../coding-git";
 import { loadCodingOverview } from "../components/CodingProjectView";
@@ -2082,39 +2073,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       : target;
   }
 
-  /** 「聊天和终端对不上」（chat-mismatch.ts）：收齐这个标签两边当时的内容，后端脱敏截断后交给 App 打开反馈表单 */
-  async function reportChatMismatch(
-    tabId: string,
-    from: MismatchFrom,
-    card: { title: string; options: string[] } | null,
-  ) {
-    const sess = sessionByTab[tabId];
-    const agentId = sess?.agentId ?? statuses[tabId]?.agentId ?? null;
-    const label = AGENTS.find((a) => a.id === agentId)?.label ?? "这家 Agent";
-    const installed = agents.find((a) => a.id === agentId)?.version ?? null;
-    const verified = currentVerifiedVersion(agentId);
-    const channel = sess?.channel ?? null;
-    const fidelity = chatFidelity(agentId, IS_WINDOWS);
-    const raw = mismatchSnapshot({
-      from,
-      agentLabel: label,
-      installed,
-      verified,
-      newer: versionTrust(installed, verified) === "newer",
-      platform: IS_WINDOWS ? "Windows" : IS_MAC ? "macOS" : "Linux",
-      capability: fidelity ? `${tierLabel(fidelity.tier)}${fidelity.beta ? "（测试版）" : ""}` : null,
-      sourceNote: channelSourceNote(channel),
-      channel: channel ? { kind: channel.kind, connection: channel.connection ?? null } : null,
-      messages: sess?.conv ?? [],
-      liveReply: sess?.liveReply ?? null,
-      card,
-      terminal: tabActionsRef.current.get(tabId)?.terminalText(120) ?? "",
-    });
-    const snapshot = await invoke<string>("feedback_chat_snapshot", { text: raw }).catch(() => null);
-    if (snapshot === null) toast("没能整理聊天和终端的内容，这次只发文字", "warning");
-    const report: MismatchReport = { title: mismatchTitle(label, from), detail: MISMATCH_TEMPLATE, snapshot };
-    window.dispatchEvent(new CustomEvent(MISMATCH_EVENT, { detail: report }));
-  }
   /** untilText：聊天层「从这里分叉」——简报只取到这条助手回复为止（后端按正文认） */
   async function forkChat(fromTabId = focusedId, untilText?: string) {
     const source = sessionByTab[fromTabId];
@@ -4791,7 +4749,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                           tabActionsRef.current.get(t.id)?.answerAsk(a);
                         }}
                         onForkFrom={(text) => void forkChat(t.id, text)}
-                        onReportMismatch={(from, card) => void reportChatMismatch(t.id, from, card ?? null)}
                         connIssue={sessionByTab[t.id]?.connIssue ?? null}
                         quotaLimitHint={sessionByTab[t.id]?.quotaLimitHint ?? null}
                         onApplyQuotaSwitch={(resend) =>

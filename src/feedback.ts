@@ -83,10 +83,23 @@ export interface FeedbackBodyInput {
   envLine?: string;
   /** 最近错误日志摘录（feedback_error_log 命令；与 envLine 同进退） */
   errorLog?: string | null;
-  /** 「聊天和终端对不上」的两边对照（chat-mismatch.ts 拼、后端 feedback_chat_snapshot 脱敏）；有自己的勾选 */
+  /** 附带的文本材料（如项目助手「报告给开发者」的问答记录）；有自己的勾选 */
   chatSnapshot?: string | null;
   /** 本机使用计数（localStatsText 拼，只有次数）；有自己的勾选，默认不带 */
   usageStats?: string | null;
+}
+
+/** App 收这个事件打开预填的反馈表单（detail = FeedbackPrefill） */
+export const FEEDBACK_PREFILL_EVENT = "mesa:open-feedback";
+
+export interface FeedbackPrefill {
+  title: string;
+  detail: string;
+  /** 附带的文本材料（如项目助手问答记录）；null 表示不附 */
+  snapshot: string | null;
+  /** 附件勾选与说明文字；不给则走默认文案 */
+  attachLabel?: string;
+  attachHint?: string;
 }
 
 /** 「自动附带」段（含分隔标题行）：邮件正文与表单里的发送预览共用，

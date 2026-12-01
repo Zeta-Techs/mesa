@@ -1,11 +1,11 @@
-import { Flag, Info, SquareTerminal, TriangleAlert } from "lucide-react";
+import { Info, SquareTerminal, TriangleAlert } from "lucide-react";
 import { channelSourceNote, type ChatChannelSnapshot } from "../chat-channel";
 import { useAppStore } from "../store";
 import { AGENTS } from "../types";
 import { chatFidelity, fidelityBadge, nativeFidelityNote, nativeRuntime, tierLabel } from "../chat-fidelity";
 import { useCliNewer, useVerifiedVersion } from "../cli-verified";
 import { IS_WINDOWS } from "../hotkeys";
-import { ghostActionClass, rowActionClass } from "./PageFrame";
+import { rowActionClass } from "./PageFrame";
 
 /**
  * 聊天层说明（2026-11-27 拍板：聊天模式默认原生且不再标「测试版」，兼容模式保留测试版标）：
@@ -54,7 +54,6 @@ export function ChatBetaNotes({
   native,
   onOpenTerminal,
   onSwitchToTerminalMode,
-  onReportMismatch,
 }: {
   agentId: string | null;
   channel?: ChatChannelSnapshot | null;
@@ -63,8 +62,6 @@ export function ChatBetaNotes({
   onOpenTerminal?: () => void;
   /** 本机 CLI 版本比核对过的新时，给用户一键「改用终端模式打开」的兜底按钮 */
   onSwitchToTerminalMode?: () => void;
-  /** 「对不上？反馈」：带上两边当时的内容打开反馈表单（chat-mismatch.ts） */
-  onReportMismatch?: () => void;
 }) {
   const installed = useAppStore((s) => s.agents.find((a) => a.id === agentId)?.version ?? null);
   const fidelity = chatFidelity(agentId, IS_WINDOWS);
@@ -125,43 +122,26 @@ export function ChatBetaNotes({
           </div>
         </div>
       )}
-      {(onOpenTerminal || onReportMismatch) && (
+      {/* 纯协议原生不再给「查看运行日志」（2026-11-29 用户：没什么实际用途）：有切换出口就给「改用终端模式打开」，没有就不放 */}
+      {onOpenTerminal && !(runtimeOn && !switchTerminalAction) && (
         <div className="mt-3 flex items-center gap-2 border-t border-hairline pt-2">
-          {onReportMismatch && (
-            <button
-              type="button"
-              onClick={onReportMismatch}
-              title={
-                runtimeOn
-                  ? "把当前通道记录（已去掉密钥）附上，打开反馈表单"
-                  : "把聊天里显示的和终端里的内容（已去掉密钥）附上，打开反馈表单"
-              }
-              className={`${ghostActionClass} gap-1.5 text-l4 hover:text-l2`}
-            >
-              <Flag size={12} strokeWidth={1.8} aria-hidden="true" />
-              对不上？反馈
-            </button>
-          )}
-          {/* 纯协议原生不再给「查看运行日志」（2026-11-29 用户：没什么实际用途）：有切换出口就给「改用终端模式打开」，没有就不放 */}
-          {onOpenTerminal && !(runtimeOn && !switchTerminalAction) && (
-            <button
-              type="button"
-              onClick={nativeOn && switchTerminalAction ? switchTerminalAction : onOpenTerminal}
-              className={`${rowActionClass} ml-auto gap-1.5 font-medium text-l1`}
-            >
-              {nativeOn ? (
-                <>
-                  <SquareTerminal size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
-                  改用终端模式打开
-                </>
-              ) : (
-                <>
-                  <SquareTerminal size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
-                  切到终端
-                </>
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={nativeOn && switchTerminalAction ? switchTerminalAction : onOpenTerminal}
+            className={`${rowActionClass} ml-auto gap-1.5 font-medium text-l1`}
+          >
+            {nativeOn ? (
+              <>
+                <SquareTerminal size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
+                改用终端模式打开
+              </>
+            ) : (
+              <>
+                <SquareTerminal size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
+                切到终端
+              </>
+            )}
+          </button>
         </div>
       )}
     </div>

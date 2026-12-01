@@ -85,8 +85,7 @@ import {
   type ShownStatus,
 } from "../chat-status";
 import { confirmChoices } from "../chat-reply";
-import ChatDecisionCard, { decisionOptionLabels, decisionShowsNumbers, type ChatDecision } from "./ChatDecisionCard";
-import type { MismatchFrom } from "../chat-mismatch";
+import ChatDecisionCard, { decisionShowsNumbers, type ChatDecision } from "./ChatDecisionCard";
 import { useCliNewer } from "../cli-verified";
 import { connIssueDecision, grokLoginDecision, replyEndsWithQuestion } from "../chat-decision";
 import { cwdChipLabel } from "../terminal-welcome";
@@ -324,7 +323,6 @@ export default function ChatSurface({
   onDismissGrokLogin,
   onOpenProfiles,
   onForkFrom,
-  onReportMismatch,
   channel = null,
   nativeOn = null,
   onNativeToggle,
@@ -499,8 +497,6 @@ export default function ChatSurface({
   onOpenProfiles?: () => void;
   /** 助手消息「从这里分叉」：带着到这条为止的对话开一个分叉标签 */
   onForkFrom?: (text: string) => void;
-  /** 「聊天和终端对不上」反馈（chat-mismatch.ts）：from = 从哪点的；确认卡上点的带上卡的标题和按钮原文 */
-  onReportMismatch?: (from: MismatchFrom, card?: { title: string; options: string[] } | null) => void;
   /** 结构化旁路快照（chat-channel.ts）：审批的结构化内容、能否从聊天层答 */
   channel?: ChatChannelSnapshot | null;
   /** 这段对话开没开「原生模式」（模型菜单底部说明页里的开关）；这家还没点亮为 null，不出开关 */
@@ -2214,7 +2210,6 @@ export default function ChatSurface({
           imageKind={imageKind}
           onImageWarning={setImageWarning}
           onOpenTerminal={onOpenTerminal}
-          onReportMismatch={running && onReportMismatch ? () => onReportMismatch("notes") : undefined}
           native={native}
           // 进程退出、还能接着聊：改选「接着聊用哪个模型」，写标签的启动选择（与终端启动栏同一份）
           next={
@@ -2402,7 +2397,6 @@ export default function ChatSurface({
                 setSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });
               }}
               onForkHere={onForkFrom}
-              onReportMismatch={running && onReportMismatch ? () => onReportMismatch("turn") : undefined}
               onQuote={(quote) => setSeedInsert({ text: "", paths: [], quote })}
               onInsertReview={(text) => setSeedInsert({ text, paths: [] })}
               checkpoints={checkpoints}
@@ -2560,11 +2554,6 @@ export default function ChatSurface({
               onOpenTerminal={onOpenTerminal}
               onPeek={isNativeRuntime ? undefined : onTogglePeek && !peek ? onTogglePeek : undefined}
               nativeRuntime={isNativeRuntime}
-              onReportMismatch={
-                !isNativeRuntime && onReportMismatch
-                  ? () => onReportMismatch("decision", { title: decision.title, options: decisionOptionLabels(decision) })
-                  : undefined
-              }
             />
           )}
           {generating &&

@@ -67,8 +67,6 @@ type SharedProps = {
   onImageWarning?: (warning: string | null) => void;
   /** 菜单底部「测试版」那一行点开后的「切到终端」 */
   onOpenTerminal?: () => void;
-  /** 同一处的「和终端对不上？反馈」（chat-mismatch.ts；只有运行中的会话给） */
-  onReportMismatch?: () => void;
   /** 同一处的「原生模式」开关（这家已点亮才给，chat-fidelity.ts nativeModeAvailable） */
   native?: NativeModeToggle | null;
   /** 在终端启动面板中使用时隐藏聊天层兼容/测试版说明角标 */
@@ -569,10 +567,10 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       <span>{footer.short}</span>
     </p>
   );
-  // 右上角说明图标：兼容模式标测试版时用烧瓶，原生模式已摘掉测试版改用中性信息图标（仍保留反馈与版本提醒入口）；终端模式不显示
+  // 右上角说明图标：兼容模式标测试版时用烧瓶，原生模式已摘掉测试版改用中性信息图标（仍保留版本提醒与回退终端入口）；终端模式不显示
   const betaHint = (top: string) =>
     !props.hideChatBeta &&
-    (beta.badge || props.native?.on || props.onReportMismatch) && (
+    (beta.badge || props.native?.on) && (
       <BetaHint
         summary={beta.summary}
         warn={beta.warn}
@@ -793,14 +791,6 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                       ? () => {
                           setOpen(false);
                           props.native?.onToggle(false);
-                        }
-                      : undefined
-                  }
-                  onReportMismatch={
-                    props.onReportMismatch
-                      ? () => {
-                          setOpen(false);
-                          props.onReportMismatch?.();
                         }
                       : undefined
                   }

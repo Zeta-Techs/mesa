@@ -59,9 +59,9 @@ import {
   type FeedbackEnv,
   type FeedbackImage,
   type FeedbackKind,
+  type FeedbackPrefill,
   type LocalStats,
 } from "../feedback";
-import type { MismatchReport } from "../chat-mismatch";
 
 /**
  * 「反馈与提需求」表单弹层（src/feedback.ts / 后端 feedback.rs）。
@@ -72,7 +72,7 @@ import type { MismatchReport } from "../chat-mismatch";
  * 邮件应用 / 网页邮箱带不了附件——发送前落盘到下载文件夹、正文注明，交接提示里给打开入口。
  * 「邮箱直发设置」是同一弹层的第二视图（授权码存 0600 keys.json，绝不回显）。
  * 入口两处：顶栏帮助菜单「反馈与提需求」（含诊断弹窗「附到反馈」）、设置 → 关于；
- * 另有聊天层「和终端对不上」直接带着标题和两边对照打开（mismatch，chat-mismatch.ts）。
+ * 另有项目助手「报告给开发者」直接带着标题和问答记录打开（prefill，feedback.ts）。
  */
 
 /** 常见邮箱预设：QQ/163 等需在网页版开启 SMTP 并生成授权码（不是登录密码） */
@@ -181,14 +181,14 @@ export default function FeedbackModal({
   open,
   onClose,
   attachDiagnostics = null,
-  mismatch = null,
+  prefill = null,
 }: {
   open: boolean;
   onClose: () => void;
   /** 从「诊断与日志」带进来的诊断包路径：打开时挂到附件上 */
   attachDiagnostics?: string | null;
-  /** 聊天层「和终端对不上」带进来的：类型切缺陷、填标题和脚手架，两边对照另起一个勾选 */
-  mismatch?: MismatchReport | null;
+  /** 外部入口（如项目助手「报告给开发者」）带进来的：类型切缺陷、填标题和详情，附带材料另起一个勾选 */
+  prefill?: FeedbackPrefill | null;
 }) {
   const [kind, setKind] = useState<FeedbackKind>("feature");
   const [title, setTitle] = useState("");
@@ -202,7 +202,7 @@ export default function FeedbackModal({
   // 最近错误日志摘录（后端已脱敏、≤5 条；与「附环境」勾选同进退）。
   // 三态：undefined=还在问，null=本次运行确无错误，string=有日志
   const [errorLog, setErrorLog] = useState<string | null | undefined>(undefined);
-  // 「和终端对不上」的两边对照（后端已脱敏）：单独勾选、单独预览，与「附环境」不同进退
+  // 外部预填入口附带的文本材料（如项目助手问答记录）：单独勾选、单独预览，与「附环境」不同进退
   const [chatSnapshot, setChatSnapshot] = useState<string | null>(null);
   const [snapshotText, setSnapshotText] = useState<{ label?: string; hint?: string }>({});
   // 本机使用计数：默认不带，用户勾选才随反馈发出（2026-11-02 拍板）
@@ -299,18 +299,18 @@ export default function FeedbackModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // 从聊天层「和终端对不上」进来：换成这一份（标题、脚手架、对照都是这次的），草稿里原有的字不留
+  // 从外部预填入口（如项目助手「报告给开发者」）进来：换成这一份，草稿里原有的字不留
   useEffect(() => {
-    if (!open || !mismatch) return;
+    if (!open || !prefill) return;
     setHandoff(null);
     setKind("bug");
-    setTitle(mismatch.title);
-    setDetail(mismatch.detail);
-    setChatSnapshot(mismatch.snapshot);
-    setSnapshotText({ label: mismatch.attachLabel, hint: mismatch.attachHint });
+    setTitle(prefill.title);
+    setDetail(prefill.detail);
+    setChatSnapshot(prefill.snapshot);
+    setSnapshotText({ label: prefill.attachLabel, hint: prefill.attachHint });
     setIncludeSnapshot(true);
     setSnapshotPreviewOpen(false);
-  }, [open, mismatch]);
+  }, [open, prefill]);
 
   // 从诊断弹窗「附到反馈」进来：挂上那份诊断包；报的多半是问题，类型顺手切到缺陷
   useEffect(() => {
@@ -1055,7 +1055,7 @@ export default function FeedbackModal({
                 <Checkbox
                   checked={includeSnapshot}
                   onChange={setIncludeSnapshot}
-                  label={<span className="text-xs text-l2">{snapshotText.label ?? "附上聊天里显示的和终端里的内容（已去掉密钥）"}</span>}
+                  label={<span className="text-xs text-l2">{snapshotText.label ?? "附上相关上下文（已去掉密钥）"}</span>}
                 />
                 <button
                   type="button"
@@ -1072,7 +1072,7 @@ export default function FeedbackModal({
                 </pre>
               )}
               <p className="mt-1 text-micro leading-4 text-l4">
-                {snapshotText.hint ?? "两边对照着看，最容易找到聊天哪里认错了。里面可能有你的文件名和对话内容，不想发就取消勾选。"}
+                {snapshotText.hint ?? "里面可能有你的项目名、文件名和对话内容，不想发就取消勾选。"}
               </p>
             </div>
           )}

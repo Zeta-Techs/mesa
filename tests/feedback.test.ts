@@ -95,6 +95,17 @@ test("主题带类型前缀，正文结构：详情 + 可选联系方式 + 环�
   // 不填联系方式 / 不带环境与日志：不出现空段
   const bare = feedbackBody({ kind: "question", title: "x", detail: "怎么导出？" });
   assert.equal(bare, "怎么导出？");
+  // 附带上下文文本（如项目助手「报告给开发者」）照进自动附带段
+  const withSnap = feedbackBody({
+    kind: "bug",
+    title: "x",
+    detail: "项目助手判断这是 Mesa 的问题。\n你当时在做什么：",
+    chatSnapshot: "问：报错了\n\n项目助手：像是路径问题",
+  });
+  assert.equal(
+    withSnap,
+    "项目助手判断这是 Mesa 的问题。\n\n——以下由 Mesa 自动附带——\n问：报错了\n\n项目助手：像是路径问题",
+  );
 });
 
 test("mailto 通道：收件人预填、主题正文编码、超长保护阈值", () => {
