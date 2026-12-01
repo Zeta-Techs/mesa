@@ -116,7 +116,13 @@ pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层
                              #   对比几个（compare / pickMulti，最多 MAX_COMPARE，只在前端，按标签存 localStorage）：headerAction「对比几个 / 只用一个」，onEditImage 挑中结果回单个模型；
                              #   出图进度 ImageGenProgress（生成中每 2 秒读调用记录，inflightCalls 每条一根估算进度，耗时与连接页共用 ccode.imageGen.durations）
                              #   （tests/chat-image-gen-ui.test.ts）
-  components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25）：useChatAside + ChatAsidePane 右侧全高独立分栏
+  components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问
+  components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「铺满 / 收起」；全关后安静显示「新建工作视图」
+  components/RightPaneOverview.tsx # 运行页对话顶栏「工作概览」浮层（2026-12-01）：零红点替代方案，不展开右栏即可扫览改动增删行、已开文件、监听端口、侧边对话与后台运行数并一步直达
+  components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 6 行实况入口 + 本轮修改文件快捷芯片
+  components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换
+  components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI 与系统浏览器打开
+  components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01）：按需汇总 active_background_runs 与 list_listening_ports，支持全部/后台运行/本地端口筛选、直达本地预览与停止
                              #   （宽屏经 asideSlot portal 挂进 pane-body 右列与左侧主对话+主状态栏平级并排，可拖宽记 localStorage，窄容器自动叠加）；
                              #   单行页签顶栏（+ 新建 / × 关单条 / 清空 / 收起）+ 与左侧同高单行输入盒 + 32px 底栏（只读徽标 + AsideModelPicker 独立模型选择器）；
                              #   联动顶栏开合按钮与微点状态；支持 `/btw <问题>` 直发 / 斜杠 `/btw`（Tab 补全）/「+」菜单呼出、ChatMarkdown 渲染、复制与带入主输入框（tests/chat-aside-ui.test.ts）
@@ -1050,6 +1056,7 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
   start-page.ts              # 「启动时进入」四种去处（2026-10-24）：工作台 / 上次的对话 / 上次的项目 / 新对话，旧存值当工作台；与 settings.rs KNOWN_START_PAGES 同步；上次的项目 = 最后看的那段对话所在的项目（projectOfCwd 取最深的项目根），App 在运行页正看着时写 localStorage ccode.lastProject（tests/start-page.test.ts）
   run-layout.ts              # 运行页两块宽度（2026-10-24，文件树并进右栏后由三块变两块）：对话 ≥ 360、右栏默认 460 / ≥ 360，偏好与实际分开，不够时只压右栏
                              # （runLayout；tests/run-layout.test.ts）
+  right-pane.ts              # 统一右侧工作栏（Scheme D，2026-12-01）纯状态逻辑：按需动态标签开合/切换/全关回空态、辅助终端右栏⇄底栏停靠切换、空态启动页输入分类（:PORT/localhost/URL vs 文件搜索）、文件树噪音目录过滤、会话工具调用改过文件提取（BlockDto tool_use）、Diff 行级批注格式化与端口归属排序（tests/right-pane.test.ts、tests/right-pane-ui.test.ts）
   idle-stop.ts               # 空闲对话的后台进程自动收（2026-10-24 用户拍板 A）：普通对话（isPlainChatTab）Agent 回完话、没在看、输入框没字，
                              # 满 30 分钟（IDLE_STOP_MS）该收哪些（idleStopPass 维护开始空闲时刻）；纯终端 / 步骤 / 车道 / 阅读 / 自定义运行时不收
                              # （tests/idle-stop.test.ts；TerminalPage 每分钟一检）；Agent 退出、退回 shell 的普通对话（isExitedAgentTab / exitedCollectPass，

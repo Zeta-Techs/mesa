@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -37,11 +38,46 @@ import { confirmDialog, alertDialog, confirmDialogOpen } from "../components/Con
 import { markCoachTipSeen } from "../coach-tips";
 import { noteMouseCloseChat, noteMouseToggleSurface } from "../components/shortcut-nudges";
 import ContextMenu from "../components/ContextMenu";
-import { isBlankChatTab, isThrowawayTab } from "../quick-chat";
+import { isBlankChatTab, isScratchCwd, isThrowawayTab } from "../quick-chat";
 import FileTree, { type DirEntryDto, type PathMutationEvent } from "../components/FileTree";
 import { FileTypeGlyph } from "../components/FileTypeMark";
 import GitPanel, { type GitSummary } from "../components/GitPanel";
-import { ChatStopIcon, iconActionClass, LoadingRows } from "../components/PageFrame";
+import {
+  ChatStopIcon,
+  fieldClass,
+  ghostActionClass,
+  iconActionClass,
+  LoadingRows,
+  primaryActionClass,
+} from "../components/PageFrame";
+import { Modal } from "../components/Modal";
+import { useClientOpen } from "../components/ClientOpenDialog";
+import {
+  ExternalTerminalDialog,
+  type ExternalTerminalTarget,
+} from "../components/ExternalTerminalDialog";
+import { openButtonLabel } from "../client-open";
+import { usePolling } from "../polling";
+import { filterPortsForRepo } from "../project-status";
+import {
+  closeRightPaneModule,
+  createInitialRightPaneState,
+  extractSessionTouchedFiles,
+  openRightPaneModule,
+  RIGHT_PANE_TABS_KEY,
+  setTerminalDockMode,
+  sortPreviewPorts,
+  toggleRightPaneModule,
+  toggleRightPaneOpen,
+  type RightPaneModule,
+  type RightPaneState,
+} from "../right-pane";
+import RightPaneTabBar, { type RightPaneLiveSummary } from "../components/RightPaneTabBar";
+import RightPaneOverview from "../components/RightPaneOverview";
+import RightPaneLauncher from "../components/RightPaneLauncher";
+import RightPaneTerminal from "../components/RightPaneTerminal";
+import RightPanePreview from "../components/RightPanePreview";
+import RightPaneTasks from "../components/RightPaneTasks";
 import WorkspaceReviewView from "../components/WorkspaceReviewView";
 import ReaderOverlay from "../components/ReaderOverlay";
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
@@ -81,28 +117,33 @@ import { inTypingContext, projectFilePreviewKind } from "../project-files";
 import { DEFAULT_THEME_ID } from "../themes";
 import { runtimeModelSwitch } from "../model-switch";
 import {
+  Activity,
   AppWindow,
   BookOpen,
   ChevronDown,
   ChevronUp,
   Columns2,
   Copy,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
   FolderOpen,
+  FolderPlus,
   FolderTree,
+  GitFork,
   History,
+  LayoutList,
   Maximize2,
   MessagesSquare,
   Minimize2,
   PanelRight,
-  PanelRightClose,
   PanelTopOpen,
+  Pencil,
   RefreshCw,
   Search,
   Sparkles,
-  FileDiff,
+  SquareArrowOutUpRight,
   MoreHorizontal,
   Terminal as TerminalIcon,
   X,
@@ -132,8 +173,10 @@ import type {
   ConversationPageDto,
   GitCommitResultDto,
   HandoffTargetDto,
+  PortInfoDto,
   ProjectDto,
   RunDto,
+  SessionMetaDto,
   WorkspaceDto,
   WorkspaceHealthDto,
   SurfaceMode,
@@ -174,7 +217,6 @@ import type {
   FilesView,
   FocusTabActions,
   NativePermissionMode,
-  RightTab,
   SessionLinkState,
   TabLaunchPatch,
   TabStatus,
@@ -450,8 +492,44 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       return next;
     });
   }, []);
-  // 右栏不跨重启恢复（2026-10-24）：它只在点了文件或 ± 改动时才有内容，启动时摆一块空的「文件」没有用
-  const [rightOpen, setRightOpen] = useState(false);
+  // 统一右栏（Scheme D · 按需动态标签 + 概览浮层 + 空态启动页）：
+  // 冷启动默认收起（2026-10-24），仅恢复上次打开过的标签集合，点 ◫ 或概览即按需展开
+  const [rightPane, setRightPane] = useState<RightPaneState>(() => {
+    let savedTabs: string[] = [];
+    try {
+      const raw = localStorage.getItem(RIGHT_PANE_TABS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) savedTabs = parsed.filter((x): x is string => typeof x === "string");
+    } catch {
+      savedTabs = [];
+    }
+    return createInitialRightPaneState({ savedTabs, open: false });
+  });
+  const rightOpen = rightPane.open;
+  const rightActive = rightPane.active;
+  useEffect(() => {
+    try {
+      localStorage.setItem(RIGHT_PANE_TABS_KEY, JSON.stringify(rightPane.tabs));
+    } catch {
+      /* ignore */
+    }
+  }, [rightPane.tabs]);
+  const [bottomTerminalOpen, setBottomTerminalOpen] = useState(false);
+  const [auxTermRightSlot, setAuxTermRightSlot] = useState<HTMLDivElement | null>(null);
+  const [auxTermBottomSlot, setAuxTermBottomSlot] = useState<HTMLDivElement | null>(null);
+  const [overviewAnchor, setOverviewAnchor] = useState<{ right: number; bottom: number } | null>(null);
+  const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
+  // 顶栏 ⋯ 菜单「在客户端打开 / 在外部终端继续 / 重命名对话」复用已有组件与后端命令
+  const clientOpen = useClientOpen(visible);
+  const [externalDialogTarget, setExternalDialogTarget] = useState<ExternalTerminalTarget | null>(null);
+  const [renameModal, setRenameModal] = useState<{
+    tabId: string;
+    agent: string;
+    sessionId: string;
+    value: string;
+    saving: boolean;
+  } | null>(null);
+
   const [rightWidth, setRightWidth] = useState(() => {
     const saved = Number(localStorage.getItem(RIGHT_PANEL_WIDTH_KEY));
     const width =
@@ -485,16 +563,80 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
   }, []);
 
-  function persistRightOpen(next: boolean) {
-    setRightOpen(next);
+  const persistRightOpen = useCallback((next: boolean) => {
+    setRightPane((prev) =>
+      next ? (prev.open ? prev : toggleRightPaneOpen(prev)) : { ...prev, open: false },
+    );
     try {
       localStorage.setItem("ccode.terminal.rightOpen", next ? "1" : "0");
     } catch {
       /* ignore */
     }
-  }
+  }, []);
 
-  const [rightTab, setRightTab] = useState<RightTab>("preview");
+  const openRightModule = useCallback((id: RightPaneModule) => {
+    if (id === "terminal") {
+      let dockedBottom = false;
+      setRightPane((prev) => {
+        if (prev.terminalDock === "bottom") {
+          dockedBottom = true;
+          return prev;
+        }
+        return openRightPaneModule(prev, "terminal");
+      });
+      if (dockedBottom) {
+        setBottomTerminalOpen(true);
+      } else {
+        try {
+          localStorage.setItem("ccode.terminal.rightOpen", "1");
+        } catch {
+          /* ignore */
+        }
+      }
+      return;
+    }
+    setRightPane((prev) => openRightPaneModule(prev, id));
+    try {
+      localStorage.setItem("ccode.terminal.rightOpen", "1");
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const closeRightModuleTab = useCallback((id: RightPaneModule) => {
+    setRightPane((prev) => closeRightPaneModule(prev, id));
+  }, []);
+
+  const toggleRightModuleShortcut = useCallback((id: RightPaneModule) => {
+    if (id === "terminal") {
+      let dockedBottom = false;
+      setRightPane((prev) => {
+        if (prev.terminalDock === "bottom") {
+          dockedBottom = true;
+          return prev;
+        }
+        return toggleRightPaneModule(prev, "terminal");
+      });
+      if (dockedBottom) {
+        setBottomTerminalOpen((v) => !v);
+      }
+      return;
+    }
+    setRightPane((prev) => toggleRightPaneModule(prev, id));
+  }, []);
+
+  const toggleTerminalDock = useCallback(() => {
+    setRightPane((prev) => {
+      const nextDock = prev.terminalDock === "right" ? "bottom" : "right";
+      if (nextDock === "bottom") {
+        setBottomTerminalOpen(true);
+      } else {
+        setBottomTerminalOpen(false);
+      }
+      return setTerminalDockMode(prev, nextDock);
+    });
+  }, []);
+
   // 文件窗格停在树还是预览；没有预览时一律显示树（见 filesView 的派生值）
   const [filesViewPref, setFilesViewPref] = useState<FilesView>("tree");
   // 树与预览左右并排（偏好，记住）；并排时树栏宽度可拖
@@ -634,6 +776,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     name: string;
     root: string | null;
   } | null>(null);
+  const [openPreviews, setOpenPreviews] = useState<
+    Array<{ path: string; name: string; root: string | null }>
+  >([]);
   const previewRef = useRef(preview);
   previewRef.current = preview;
   const [previewFiles, setPreviewFiles] = useState<DirEntryDto[]>([]);
@@ -940,8 +1085,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         label: "查看改动",
         hint: "在右侧打开这个项目的改动",
         run: () => {
-          setRightOpen(true);
-          setRightTab("git");
+          openRightModule("git");
         },
       },
       {
@@ -980,9 +1124,19 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const openChatSearch = useCallback((id: string) => setChatSearchByTab((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 })), []);
   const [chatAsideToggleByTab, setChatAsideToggleByTab] = useState<Record<string, number>>({});
   const [chatAsideStateByTab, setChatAsideStateByTab] = useState<Record<string, AsidePaneSummary>>({});
-  const toggleChatAside = useCallback((id: string) => {
-    setChatAsideToggleByTab((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
-  }, []);
+  const [chatAsideAskByTab, setChatAsideAskByTab] = useState<
+    Record<string, { text: string; seq: number }>
+  >({});
+  const asideAskSeqRef = useRef(1);
+  const askSideChat = useCallback(
+    (tabId: string, text: string) => {
+      if (!tabId) return;
+      openRightModule("aside");
+      const seq = asideAskSeqRef.current++;
+      setChatAsideAskByTab((prev) => ({ ...prev, [tabId]: { text, seq } }));
+    },
+    [openRightModule],
+  );
   const reportChatAsideState = useCallback((id: string, next: AsidePaneSummary) => {
     setChatAsideStateByTab((prev) => {
       const cur = prev[id];
@@ -1009,6 +1163,295 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     },
     [],
   );
+
+  // 后台运行与本地监听端口统一轮询（单一数据源供概览浮层、+ 菜单、空态启动页、本地预览、后台任务面板与底条共享）
+  const [bgRuns, setBgRuns] = useState<RunDto[]>([]);
+  const [bgPorts, setBgPorts] = useState<PortInfoDto[]>([]);
+  const [bgTasksLoading, setBgTasksLoading] = useState(false);
+  const [bgTasksError, setBgTasksError] = useState<string | null>(null);
+  const portRoots = useMemo(() => {
+    const roots: string[] = [];
+    const add = (p: string | null | undefined) => {
+      if (!p || p === "~") return;
+      if (!roots.some((r) => samePath(r, p, IS_WINDOWS))) roots.push(p);
+    };
+    add(activeCwd);
+    add(gitPanelCwd);
+    return roots;
+  }, [activeCwd, gitPanelCwd]);
+  const portRootsRef = useRef(portRoots);
+  portRootsRef.current = portRoots;
+
+  const refreshBackgroundTasks = useCallback(async () => {
+    setBgTasksLoading(true);
+    try {
+      const [runsRes, portsRes] = await Promise.all([
+        invoke<RunDto[]>("active_background_runs").catch(() => []),
+        invoke<PortInfoDto[]>("list_listening_ports").catch(() => []),
+      ]);
+      const roots = portRootsRef.current;
+      const filteredPorts =
+        roots.length > 0
+          ? filterPortsForRepo(portsRes, roots, IS_WINDOWS)
+          : portsRes.filter((p) => p.ownerKind !== "other");
+      setBgRuns(runsRes);
+      setBgPorts(filteredPorts);
+      setBgTasksError(null);
+    } catch (reason) {
+      setBgTasksError(String(reason));
+    } finally {
+      setBgTasksLoading(false);
+    }
+  }, []);
+
+  const bgPollInterval = !visible
+    ? null
+    : rightOpen && (rightActive === "tasks" || rightActive === "preview")
+      ? 3500
+      : 10000;
+  usePolling(refreshBackgroundTasks, bgPollInterval);
+  useEffect(() => {
+    if (visible) void refreshBackgroundTasks();
+  }, [visible, activeCwd, gitPanelCwd, refreshBackgroundTasks]);
+
+  const sortedBgPorts = useMemo(() => sortPreviewPorts(bgPorts), [bgPorts]);
+  const focusedConv = focusedId ? (sessionByTab[focusedId]?.conv ?? []) : [];
+  const sessionTouchedFiles = useMemo(
+    () => extractSessionTouchedFiles(focusedConv, activeCwd, IS_WINDOWS),
+    [focusedConv, activeCwd],
+  );
+  const focusedAsideState = focusedId ? chatAsideStateByTab[focusedId] : undefined;
+  const rightPaneSummary: RightPaneLiveSummary = useMemo(
+    () => ({
+      isGitRepo: Boolean(gitTotals?.isRepo),
+      gitFileCount: gitTotals?.isRepo ? gitTotals.files.length : 0,
+      gitAdd: gitTotals?.isRepo ? gitTotals.add : 0,
+      gitDel: gitTotals?.isRepo ? gitTotals.del : 0,
+      touchedFileCount: sessionTouchedFiles.length,
+      openFileName: preview?.name ?? null,
+      openFileCount: openPreviews.length,
+      openFileDirty: previewDirty,
+      previewPort: sortedBgPorts[0]?.port ?? null,
+      asideCount: focusedAsideState?.activeThreads ?? 0,
+      asideBusy: Boolean(focusedAsideState?.busy),
+      bgRunCount: bgRuns.length,
+      bgPortCount: sortedBgPorts.length,
+    }),
+    [
+      gitTotals,
+      sessionTouchedFiles.length,
+      preview?.name,
+      openPreviews.length,
+      previewDirty,
+      sortedBgPorts,
+      focusedAsideState?.activeThreads,
+      focusedAsideState?.busy,
+      bgRuns.length,
+    ],
+  );
+
+  const openPreviewUrl = useCallback(
+    (url: string) => {
+      setPendingPreviewUrl(url);
+      openRightModule("preview");
+    },
+    [openRightModule],
+  );
+
+  /** 顶栏 ⋯ 菜单「重命名对话」保存逻辑：写回 set_session_meta 并同步刷新标签标题 */
+  const submitRenameChat = useCallback(async () => {
+    if (!renameModal || renameModal.saving) return;
+    const nextTitle = renameModal.value.trim();
+    setRenameModal((cur) => (cur ? { ...cur, saving: true } : null));
+    try {
+      const existing = useAppStore
+        .getState()
+        .sessions.find(
+          (s) => s.agent === renameModal.agent && s.sessionId === renameModal.sessionId,
+        );
+      await invoke("set_session_meta", {
+        agent: renameModal.agent,
+        sessionId: renameModal.sessionId,
+        customTitle: nextTitle || null,
+        tags: existing?.tags ?? [],
+        archived: existing?.archived ?? false,
+      });
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === renameModal.tabId ? { ...t, initialTitle: nextTitle || undefined } : t,
+        ),
+      );
+      setSessionByTab((prev) => {
+        const cur = prev[renameModal.tabId];
+        if (!cur) return prev;
+        return { ...prev, [renameModal.tabId]: { ...cur, title: nextTitle || cur.title } };
+      });
+      void useAppStore.getState().loadSessions(true);
+      setRenameModal(null);
+      toast(nextTitle ? "已重命名对话" : "已恢复默认标题", "success");
+    } catch (e) {
+      toast(`重命名失败：${String(e)}`, "error");
+      setRenameModal((cur) => (cur ? { ...cur, saving: false } : null));
+    }
+  }, [renameModal]);
+
+  /** 顶栏 ⋯ 菜单「导出 Markdown」 */
+  const exportSessionByTab = useCallback((tabId: string) => {
+    const link = sessionByTab[tabId];
+    if (!link?.agentId || !link.sessionId || !link.file) return;
+    invoke<string>("export_session_markdown", {
+      agent: link.agentId,
+      sessionId: link.sessionId,
+      filePath: link.file,
+      title: link.title ?? null,
+    })
+      .then((path) => toast(`已导出：${path}`, "success"))
+      .catch((e) => toast(`导出失败：${String(e)}`, "error"));
+  }, [sessionByTab]);
+
+  /** 顶栏 ⋯ 菜单「在外部终端继续」 */
+  const openExternalTerminalForTab = useCallback(
+    (tabId: string) => {
+      const link = sessionByTab[tabId];
+      const t = tabs.find((x) => x.id === tabId);
+      const st = statuses[tabId];
+      const agentId = link?.agentId ?? st?.agentId ?? t?.initialAgentId ?? null;
+      const sessionId = link?.sessionId ?? st?.sessionId ?? t?.resumeSessionId ?? null;
+      if (!agentId || !sessionId) return;
+      const allProfiles = useAppStore.getState().profiles;
+      const prof =
+        allProfiles.find((p) => p.id === (st?.profileId ?? t?.initialProfileId)) ?? null;
+      const meta = useAppStore
+        .getState()
+        .sessions.find((s) => s.agent === agentId && s.sessionId === sessionId);
+      setExternalDialogTarget({
+        kind: "resume",
+        agentId,
+        sessionId,
+        title: link?.title ?? t?.initialTitle ?? "继续对话",
+        initialCwd: st?.cwd ?? t?.initialCwd ?? activeCwd,
+        profile: prof,
+        initialModel: st?.model ?? t?.initialModel ?? null,
+        initialEffort: t?.effort ?? null,
+        provider: meta?.provider ?? null,
+        baseUrl: prof?.baseUrl ?? null,
+        initialFullAccess: Boolean(useAppStore.getState().settings?.externalTerminalFullAccess),
+      });
+    },
+    [sessionByTab, tabs, statuses, activeCwd],
+  );
+
+  /** 顶栏 ⋯ 菜单「转为项目…」（随手聊转正出口，与终端工具条口径一致） */
+  const convertCwdToProject = useCallback((rawDir: string) => {
+    void (async () => {
+      const dir = rawDir.trim().replace(/[\\/]+$/, "");
+      const name = dir.split(/[\\/]/).pop() || dir;
+      if (!dir) return;
+      if (
+        !(await confirmDialog(`把「${name}」登记为 Mesa 项目？\n\n只登记，不改动任何文件。`, {
+          confirmText: "登记",
+        }))
+      ) {
+        return;
+      }
+      try {
+        await invoke("register_project", { path: dir, name });
+        void useAppStore.getState().loadProjects();
+        useAppStore.getState().setSelectProjectReq(dir);
+        useAppStore.getState().setPage("workspaces");
+      } catch (e) {
+        void alertDialog(`转为项目失败：${String(e)}`);
+      }
+    })();
+  }, []);
+
+  /** 顶栏 ⋯ 菜单「在 X 客户端打开」：构造 SessionMetaDto 交由 useClientOpen 预检与拉起 */
+  const openTabInGuiClient = useCallback(
+    (tabId: string) => {
+      const link = sessionByTab[tabId];
+      const t = tabs.find((x) => x.id === tabId);
+      const st = statuses[tabId];
+      const agent = link?.agentId ?? st?.agentId ?? t?.initialAgentId ?? null;
+      const sessionId = link?.sessionId ?? st?.sessionId ?? t?.resumeSessionId ?? null;
+      if (!agent || !sessionId) return;
+      const cached = useAppStore
+        .getState()
+        .sessions.find((s) => s.agent === agent && s.sessionId === sessionId);
+      const fallback: SessionMetaDto = cached ?? {
+        agent,
+        sessionId,
+        projectPath: st?.cwd ?? t?.initialCwd ?? activeCwd,
+        cwd: st?.cwd ?? t?.initialCwd ?? activeCwd,
+        title: link?.title ?? t?.initialTitle ?? null,
+        createdAt: null,
+        updatedAt: null,
+        filePath: link?.file ?? "",
+        tokenUsage: null,
+        cliVersion: null,
+        pinned: false,
+        archived: false,
+        customTitle: null,
+        tags: [],
+        alive: true,
+        chainCount: 1,
+        workspace: null,
+        stepName: null,
+        summary: null,
+        live: Boolean(st?.running),
+        source: "cli",
+        internal: false,
+        handoffFromAgent: null,
+        handoffFromSession: null,
+        taskId: null,
+        taskName: null,
+        provider: null,
+        profileId: st?.profileId ?? t?.initialProfileId ?? null,
+      };
+      clientOpen.openSession(fallback, Boolean(st?.running));
+    },
+    [sessionByTab, tabs, statuses, activeCwd, clientOpen],
+  );
+
+  // 右栏高频快捷键（避开全部已占组合：mod+j 项目助手、mod+shift+f 全局搜索、mod+e 沉浸阅读）
+  useEffect(() => {
+    if (!visible || reader || reviewPath) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || confirmDialogOpen()) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      // ⌃` / Ctrl+`：切辅助终端（无论右栏还是底抽屉）
+      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === "`") {
+        e.preventDefault();
+        toggleRightModuleShortcut("terminal");
+        return;
+      }
+      // ⌘; / Ctrl+;：切侧边对话
+      if (eventMatchesCombo(e, "mod+;")) {
+        e.preventDefault();
+        if (focusedSurfaceMode === "chat" && !splitActive) {
+          toggleRightModuleShortcut("aside");
+        } else if (focusedId) {
+          setChatAsideToggleByTab((prev) => ({ ...prev, [focusedId]: (prev[focusedId] ?? 0) + 1 }));
+        }
+        return;
+      }
+      if (eventMatchesCombo(e, "mod+shift+g")) {
+        e.preventDefault();
+        toggleRightModuleShortcut("git");
+        return;
+      }
+      if (eventMatchesCombo(e, "mod+shift+e")) {
+        e.preventDefault();
+        toggleRightModuleShortcut("files");
+        return;
+      }
+      if (eventMatchesCombo(e, "mod+shift+b")) {
+        e.preventDefault();
+        toggleRightModuleShortcut("preview");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [visible, reader, reviewPath, toggleRightModuleShortcut, focusedSurfaceMode, splitActive, focusedId]);
 
   // 终端启动栏「思考」「权限」与「这次启动」卡写回标签级选择——与聊天输入框写的是同一份（2026-10-18 终端层同步）
   const patchTabLaunch = useCallback((tabId: string, patch: TabLaunchPatch) => {
@@ -1179,9 +1622,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     persistRightOpen(true);
   }
 
-  /** 关掉预览标签回到树；有未保存改动先确认 */
-  async function closePreviewTab() {
+  /** 关掉单个已打开的文件标签（多文件时切到相邻文件，最后一个关完回到文件树） */
+  async function closePreviewItem(targetPath?: string) {
+    const cur = previewRef.current;
+    const pathToClose = targetPath ?? cur?.path;
+    if (!pathToClose) return;
+    const closingActive = Boolean(cur && samePath(cur.path, pathToClose, IS_WINDOWS));
     if (
+      closingActive &&
       previewDirty &&
       !(await confirmDialog("当前预览文件有未保存改动。关闭预览将放弃这些改动，继续？", {
         danger: true,
@@ -1189,11 +1637,29 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     ) {
       return;
     }
+    const idx = openPreviews.findIndex((item) => samePath(item.path, pathToClose, IS_WINDOWS));
+    const remaining = openPreviews.filter((item) => !samePath(item.path, pathToClose, IS_WINDOWS));
+    setOpenPreviews(remaining);
+    if (!closingActive) return;
+    if (remaining.length > 0) {
+      const next = remaining[Math.min(Math.max(idx, 0), remaining.length - 1)];
+      setPreview(next);
+      setPreviewDirty(false);
+      setPreviewVersionsPath(null);
+      setPreviewReveal(null);
+      setFilesViewPref("preview");
+      return;
+    }
     setPreview(null);
     setPreviewFiles([]);
     setPreviewDirty(false);
     setPreviewVersionsPath(null);
     setFilesViewPref("tree");
+  }
+
+  /** 关掉预览标签回到树；有未保存改动先确认 */
+  async function closePreviewTab() {
+    await closePreviewItem();
   }
 
   const [previewMoreMenu, setPreviewMoreMenu] = useState<{ x: number; y: number } | null>(null);
@@ -1246,11 +1712,21 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       versionsView,
       dirty: wasDirty,
       onBeforeOpen: () => {
-        setPreview(null);
-        setPreviewFiles([]);
+        const closedPath = preview.path;
+        setOpenPreviews((prev) => {
+          const remaining = prev.filter((item) => !samePath(item.path, closedPath, IS_WINDOWS));
+          if (remaining.length > 0) {
+            setPreview(remaining[remaining.length - 1]);
+            setFilesViewPref("preview");
+          } else {
+            setPreview(null);
+            setPreviewFiles([]);
+            setFilesViewPref("tree");
+          }
+          return remaining;
+        });
         setPreviewDirty(false);
         setPreviewVersionsPath(null);
-        setFilesViewPref("tree");
       },
     }).catch((e) => toast(`无法打开独立窗口：${String(e)}`, "error"));
   }
@@ -1565,20 +2041,25 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [],
   );
 
-  /** 工作树单击文件 / 改动面板打开文件 → 右侧「预览」页签（含未保存编辑守卫） */
+  /** 工作树单击文件 / 改动面板打开文件 → 右侧「文件」页签（支持多文件子标签 + 未保存编辑守卫） */
   const openPreview = useCallback(
     (path: string, name: string, root?: string, files?: DirEntryDto[], line?: number | null) => {
       void (async () => {
         const cur = previewRef.current;
         const isSame = Boolean(cur && samePath(cur.path, path, IS_WINDOWS));
         if (!isSame && !(await confirmReplacePreview(path))) return;
-        setRightOpen(true);
-        setRightTab("preview");
+        openRightModule("files");
         setFilesViewPref("preview");
         setPreviewVersionsPath(null);
         if (path.toLowerCase().endsWith(".pdf")) expandRight(0.45);
+        const nextItem = { path, name, root: root ?? null };
+        setOpenPreviews((prev) =>
+          prev.some((item) => samePath(item.path, path, IS_WINDOWS))
+            ? prev.map((item) => (samePath(item.path, path, IS_WINDOWS) ? nextItem : item))
+            : [...prev, nextItem],
+        );
         if (!isSame) {
-          setPreview({ path, name, root: root ?? null });
+          setPreview(nextItem);
           setPreviewDirty(false);
         }
         if (files !== undefined) setPreviewFiles(files);
@@ -1592,7 +2073,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       })();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [confirmReplacePreview],
+    [confirmReplacePreview, openRightModule],
   );
 
   /** 终端/聊天路径点击 → 独立窗口优先（已拆出独立窗口且主窗未打开预览时）；否则右侧预览 + 滚行。 */
@@ -1618,12 +2099,33 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
   /** 文件树重命名 / 移动 / 删除后同步更新或关闭正在预览的文件，避免留下悬空路径 */
   const handleTreePathMutated = useCallback((ev: PathMutationEvent) => {
+    const remapPath = (targetPath: string): string | null => {
+      const hitSelf = samePath(targetPath, ev.oldPath, IS_WINDOWS);
+      const hitInside = ev.isDir && pathWithinDialect(targetPath, ev.oldPath, IS_WINDOWS);
+      if (!hitSelf && !hitInside) return targetPath;
+      if (ev.kind === "delete") return null;
+      if (!ev.newPath) return targetPath;
+      if (hitSelf) return ev.newPath;
+      const oldNorm = normSep(ev.oldPath).replace(/\/+$/, "");
+      const curNorm = normSep(targetPath);
+      const suffix = curNorm.slice(oldNorm.length);
+      return `${ev.newPath.replace(/[\\/]+$/, "")}${suffix}`;
+    };
+
+    setOpenPreviews((prev) =>
+      prev.flatMap((item) => {
+        const nextPath = remapPath(item.path);
+        if (!nextPath) return [];
+        if (nextPath === item.path) return [item];
+        return [{ ...item, path: nextPath, name: basename(nextPath) }];
+      }),
+    );
+
     const cur = previewRef.current;
     if (!cur) return;
-    const hitSelf = samePath(cur.path, ev.oldPath, IS_WINDOWS);
-    const hitInside = ev.isDir && pathWithinDialect(cur.path, ev.oldPath, IS_WINDOWS);
-    if (!hitSelf && !hitInside) return;
-    if (ev.kind === "delete") {
+    const remapped = remapPath(cur.path);
+    if (remapped === cur.path) return;
+    if (!remapped) {
       setPreview(null);
       setPreviewFiles([]);
       setPreviewDirty(false);
@@ -1632,18 +2134,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       setFilesViewPref("tree");
       return;
     }
-    if (ev.newPath) {
-      let nextPath = ev.newPath;
-      if (!hitSelf && hitInside) {
-        const oldNorm = normSep(ev.oldPath).replace(/\/+$/, "");
-        const curNorm = normSep(cur.path);
-        const suffix = curNorm.slice(oldNorm.length);
-        nextPath = `${ev.newPath.replace(/[\\/]+$/, "")}${suffix}`;
-      }
-      setPreview({ path: nextPath, name: basename(nextPath), root: cur.root });
-      setPreviewVersionsPath((vp) => (vp && samePath(vp, cur.path, IS_WINDOWS) ? nextPath : vp));
-      setPreviewReveal((r) => (r && samePath(r.path, cur.path, IS_WINDOWS) ? { ...r, path: nextPath } : r));
-    }
+    setPreview({ path: remapped, name: basename(remapped), root: cur.root });
+    setPreviewVersionsPath((vp) => (vp && samePath(vp, cur.path, IS_WINDOWS) ? remapped : vp));
+    setPreviewReveal((r) => (r && samePath(r.path, cur.path, IS_WINDOWS) ? { ...r, path: remapped } : r));
   }, []);
 
   const switchPreview = useCallback(
@@ -1655,7 +2148,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (!next) return;
       void (async () => {
         if (!(await confirmReplacePreview(next.path))) return;
-        setPreview({ path: next.path, name: next.name, root: cur.root });
+        const nextItem = { path: next.path, name: next.name, root: cur.root };
+        setOpenPreviews((prev) =>
+          prev.some((item) => samePath(item.path, next.path, IS_WINDOWS))
+            ? prev
+            : [...prev, nextItem],
+        );
+        setPreview(nextItem);
         setPreviewDirty(false);
         setPreviewVersionsPath(null);
         setPreviewReveal(null);
@@ -1668,7 +2167,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     if (
       !visible ||
       !rightOpen ||
-      rightTab !== "preview" ||
+      rightActive !== "files" ||
       !(filesView === "preview" || filesSideBySide) ||
       !preview ||
       previewFiles.length < 2 ||
@@ -1695,7 +2194,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   }, [
     visible,
     rightOpen,
-    rightTab,
+    rightActive,
     filesView,
     filesSideBySide,
     preview,
@@ -1822,6 +2321,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       return false;
     }
     setPreview(null);
+    setOpenPreviews([]);
     setPreviewFiles([]);
     setPreviewDirty(false);
     setPreviewVersionsPath(null);
@@ -2337,9 +2837,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       } catch {
         pinned = false;
       }
-      if (!pinned) setRightOpen(false);
+      if (!pinned) persistRightOpen(false);
     }
-  }, [visible]);
+  }, [visible, persistRightOpen]);
 
   // 消费工作区页/会话页交来的终端启动请求（可见时才消费，保证标签能立刻聚焦启动栏）
   const pendingTerminal = useAppStore((s) => s.pendingTerminal);
@@ -2657,12 +3157,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       // 理由：随手聊没有项目上下文——文件是空目录、改动面板是「不是 git 仓库」、
       // 对话面板要等会话关联，三个面板都没东西可给，摆着只是噪音
       if (pt.clean) {
-        setRightOpen(false);
+        persistRightOpen(false);
       }
       // 指定右栏页签（如「主仓改动」提醒 → 改动面板）
       if (pt.rightTab === "git") {
-        setRightOpen(true);
-        setRightTab("git");
+        openRightModule("git");
       }
       // 开聊自动带开文件预览（一次性交接，不落盘）：右栏落到预览页签，
       // 评审覆盖层已在上面统一关掉（同 previewReq 消费语义）
@@ -2734,9 +3233,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       setDiffFocusReq(null);
       return;
     }
-    setRightOpen(true);
-    setRightTab("git");
-  }, [visible, diffFocusReq, gitPanelCwd, activeCwd, setDiffFocusReq]);
+    openRightModule("git");
+  }, [visible, diffFocusReq, gitPanelCwd, activeCwd, setDiffFocusReq, openRightModule]);
 
   const previewReq = useAppStore((s) => s.previewReq);
   const setPreviewReq = useAppStore((s) => s.setPreviewReq);
@@ -4081,18 +4579,118 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               </div>
             );
           })()}
-          {/* 右上角分流（2026-11-27 单一工作界面预设；2026-11-29 去掉纯协议原生的「运行日志」）：
-              原生聊天（纯协议 / 双客户端）→不放 >_、兼容模式聊天→保留 >_、终端模式→去回聊天与侧边提问；
-              单次跨模式切换统一收进 ⋯ 菜单（「改用终端模式打开」/「改用聊天模式打开」） */}
+          {/* 右上角极简三键（Scheme D · 零红点零焦虑）：
+              兼容模式保留 >_，其余统一收束为「工作概览」「右栏开关」「⋯ 三段式更多菜单」 */}
           {(() => {
             const barSpec = topBarModeFor(focusedId);
-            const aside = focusedId ? chatAsideStateByTab[focusedId] : undefined;
-            const asideOpen = focusedSurfaceMode === "chat" && Boolean(aside?.open);
-            const asideBusy = Boolean(aside?.busy);
-            const asideCount = aside?.activeThreads ?? 0;
-            const hasLeftGroup = barSpec.primaryButton !== "none" || barSpec.showAsideButton;
+            const hasLeftGroup = barSpec.primaryButton !== "none";
             const count = gitTotals?.isRepo ? gitTotals.files.length : 0;
             const hasLines = Boolean(gitTotals && (gitTotals.add > 0 || gitTotals.del > 0));
+            const link = focusedId ? sessionByTab[focusedId] : undefined;
+            const st = focusedId ? statuses[focusedId] : undefined;
+            const linkedAgent = link?.agentId ?? st?.agentId ?? focusedTab?.initialAgentId ?? null;
+            const linkedSessionId =
+              link?.sessionId ?? st?.sessionId ?? focusedTab?.resumeSessionId ?? null;
+            const hasLinkedSession = Boolean(linkedAgent && linkedSessionId);
+            const hasExportFile = Boolean(link?.agentId && link?.sessionId && link?.file);
+            const sessionClients =
+              hasLinkedSession && linkedAgent ? clientOpen.sessionClients(linkedAgent) : [];
+            const cwdShort = isScratchCwd(activeCwd)
+              ? "随手聊"
+              : basename(activeCwd) || activeCwd;
+
+            const group2Items = [
+              ...(barSpec.menuSwitch
+                ? [
+                    {
+                      label: barSpec.menuSwitch.label,
+                      icon:
+                        barSpec.menuSwitch.targetSurface === "terminal"
+                          ? TerminalIcon
+                          : MessagesSquare,
+                      title:
+                        barSpec.menuSwitch.targetSurface === "terminal"
+                          ? barSpec.menuSwitch.switchNative
+                            ? "空闲时停下协议进程，按这段对话改用终端模式打开"
+                            : "同一进程切到终端界面，不重启"
+                          : "把这段对话改用聊天模式打开",
+                      onSelect: () => {
+                        if (barSpec.menuSwitch!.targetSurface === "terminal") {
+                          openTabInTerminalMode(focusedId);
+                        } else {
+                          openTabInChatMode(focusedId);
+                        }
+                      },
+                    },
+                  ]
+                : []),
+              ...(splitActive
+                ? [
+                    {
+                      label: "退出分屏",
+                      icon: Columns2,
+                      title: "回到单段对话视图",
+                      onSelect: toggleSplit,
+                    },
+                  ]
+                : []),
+              ...(focusedSurfaceMode !== "chat" && compactBarHidden
+                ? [
+                    {
+                      label: "显示启动配置行",
+                      icon: PanelTopOpen,
+                      title: "终端上方那一行（插入 / 修改 / 更多操作）",
+                      onSelect: toggleCompactBar,
+                    },
+                  ]
+                : []),
+              ...(hasLinkedSession
+                ? [
+                    {
+                      label: "在外部终端继续",
+                      icon: SquareArrowOutUpRight,
+                      hint: appSettings?.externalTerminalFullAccess ? "完全访问" : undefined,
+                      title: "在系统外部终端里接着这段对话继续聊",
+                      onSelect: () => openExternalTerminalForTab(focusedId),
+                    },
+                  ]
+                : []),
+              ...(sessionClients.length > 0
+                ? [
+                    {
+                      label:
+                        sessionClients.length === 1
+                          ? openButtonLabel(sessionClients[0], "session")
+                          : "在客户端打开…",
+                      icon: ExternalLink,
+                      title: "把这段对话交给已安装的桌面客户端打开",
+                      onSelect: () => openTabInGuiClient(focusedId),
+                    },
+                  ]
+                : []),
+              ...(activeCwd && activeCwd !== "~"
+                ? [
+                    {
+                      label: revealFolderLabel(IS_MAC, IS_WINDOWS),
+                      icon: FolderOpen,
+                      title: activeCwd,
+                      onSelect: () =>
+                        void revealItemInDir(activeCwd).catch((e) => toast(String(e), "error")),
+                    },
+                  ]
+                : []),
+              ...(activeCwd && isScratchCwd(activeCwd)
+                ? [
+                    {
+                      label: "转为项目…",
+                      icon: FolderPlus,
+                      title: "把当前随手聊目录登记成 Mesa 项目，不改动任何文件",
+                      onSelect: () => convertCwdToProject(activeCwd),
+                    },
+                  ]
+                : []),
+            ];
+
             return (
               <>
                 <span className="ml-auto flex shrink-0 items-center gap-0.5">
@@ -4110,73 +4708,61 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                       <TerminalIcon size={15} strokeWidth={1.8} aria-hidden="true" />
                     </button>
                   )}
-                  {barSpec.showAsideButton && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!focusedId) return;
-                        toggleChatAside(focusedId);
-                      }}
-                      aria-pressed={asideOpen}
-                      title={
-                        asideOpen
-                          ? "收起侧边提问栏（保留当前记录）"
-                          : asideCount > 0
-                            ? `侧边提问（不打断主对话 · 已有 ${asideCount} 条）`
-                            : "侧边提问（Side Question /btw：在右侧独立分栏随口问一句，不打断主对话）"
-                      }
-                      aria-label={asideOpen ? "收起侧边提问栏" : "打开侧边提问栏"}
-                      className={`relative flex size-7 items-center justify-center rounded-md transition-colors ${
-                        asideOpen ? "bg-seg-sel text-l1" : "text-l4 hover:bg-hover hover:text-l2"
-                      }`}
-                    >
-                      <MessagesSquare size={15} strokeWidth={1.8} aria-hidden="true" />
-                      {!asideOpen && (asideBusy || asideCount > 0) && (
-                        <span
-                          className={`absolute right-1 top-1 size-1.5 rounded-full ${
-                            asideBusy ? "animate-pulse bg-mesa-amber" : "bg-l3"
-                          }`}
-                          aria-hidden="true"
-                        />
-                      )}
-                    </button>
-                  )}
                   {hasLeftGroup && <span className="mx-1 h-3.5 w-px bg-hairline" aria-hidden="true" />}
                   <button
                     type="button"
-                    onClick={toggleRightPane}
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setHeadMenu(null);
+                      setOverviewAnchor((cur) =>
+                        cur ? null : { right: r.right, bottom: r.bottom + 6 },
+                      );
+                    }}
+                    aria-haspopup="menu"
+                    aria-expanded={overviewAnchor != null}
+                    title={
+                      count > 0
+                        ? `工作概览：${count} 个文件改动${hasLines ? `（+${gitTotals!.add} −${gitTotals!.del}）` : ""}`
+                        : "工作概览：快速查看改动、文件、终端、本地预览与后台任务"
+                    }
+                    aria-label="工作概览"
+                    className={`flex size-7 items-center justify-center rounded-md transition-colors ${
+                      overviewAnchor ? "bg-seg-sel text-l1" : "text-l4 hover:bg-hover hover:text-l2"
+                    }`}
+                  >
+                    <LayoutList size={15} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverviewAnchor(null);
+                      toggleRightPane();
+                    }}
                     aria-pressed={rightOpen}
                     title={
                       rightOpen
-                        ? "收起右栏（文件与改动）"
+                        ? "收起右侧工作栏"
                         : count > 0
-                          ? `文件与改动：${count} 个文件未提交${hasLines ? `（+${gitTotals!.add} −${gitTotals!.del}）` : ""}`
-                          : "文件与改动：在右侧打开文件树、预览或改动"
+                          ? `展开右侧工作栏（${count} 个文件未提交${hasLines ? ` · +${gitTotals!.add} −${gitTotals!.del}` : ""}）`
+                          : "展开右侧工作栏"
                     }
-                    aria-label={rightOpen ? "收起右栏" : "打开文件与改动"}
-                    className={`relative flex size-7 items-center justify-center rounded-md transition-colors ${
+                    aria-label={rightOpen ? "收起右侧工作栏" : "展开右侧工作栏"}
+                    className={`flex size-7 items-center justify-center rounded-md transition-colors ${
                       rightOpen ? "bg-seg-sel text-l1" : "text-l4 hover:bg-hover hover:text-l2"
                     }`}
                   >
                     <PanelRight size={15} strokeWidth={1.8} aria-hidden="true" />
-                    {/* 有改动只点一个小点，个数与增删行放悬停 */}
-                    {count > 0 && !rightOpen && (
-                      <span className="absolute right-1 top-1 size-1.5 rounded-full bg-l3" aria-hidden="true" />
-                    )}
                   </button>
                   <button
                     type="button"
                     onClick={(e) => {
                       const r = e.currentTarget.getBoundingClientRect();
+                      setOverviewAnchor(null);
                       setHeadMenu({ x: r.right, y: r.bottom + 4 });
                     }}
                     aria-haspopup="menu"
                     aria-expanded={headMenu != null}
-                    title={
-                      focusedSurfaceMode === "chat"
-                        ? "更多：搜索聊天、改用终端模式打开、关掉这段对话"
-                        : "更多：查找终端输出、改用聊天模式打开、关掉这段对话"
-                    }
+                    title="更多对话操作"
                     aria-label="更多操作"
                     className={`flex size-7 items-center justify-center rounded-md transition-colors ${
                       headMenu ? "bg-hover text-l1" : "text-l4 hover:bg-hover hover:text-l2"
@@ -4185,6 +4771,17 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
                   </button>
                 </span>
+                <RightPaneOverview
+                  open={overviewAnchor !== null}
+                  anchorRect={overviewAnchor}
+                  cwdLabel={cwdShort}
+                  summary={rightPaneSummary}
+                  onSelect={(mod) => {
+                    setOverviewAnchor(null);
+                    openRightModule(mod);
+                  }}
+                  onClose={() => setOverviewAnchor(null)}
+                />
                 {headMenu && (
                   <ContextMenu
                     x={headMenu.x}
@@ -4206,51 +4803,42 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             title: "在这段对话的终端输出里找字",
                             onSelect: () => tabActionsRef.current.get(focusedId)?.search(),
                           },
-                      ...(barSpec.menuSwitch
+                      ...(hasLinkedSession && linkedAgent && linkedSessionId
                         ? [
                             {
-                              label: barSpec.menuSwitch.label,
-                              icon:
-                                barSpec.menuSwitch.targetSurface === "terminal"
-                                  ? TerminalIcon
-                                  : MessagesSquare,
-                              title:
-                                barSpec.menuSwitch.targetSurface === "terminal"
-                                  ? barSpec.menuSwitch.switchNative
-                                    ? "空闲时停下协议进程，按这段对话改用终端模式打开"
-                                    : "同一进程切到终端界面，不重启"
-                                  : "把这段对话改用聊天模式打开",
+                              label: "重命名对话",
+                              icon: Pencil,
+                              title: "给这段对话起一个好认的标题",
                               onSelect: () => {
-                                if (barSpec.menuSwitch!.targetSurface === "terminal") {
-                                  openTabInTerminalMode(focusedId);
-                                } else {
-                                  openTabInChatMode(focusedId);
-                                }
+                                setRenameModal({
+                                  tabId: focusedId,
+                                  agent: linkedAgent,
+                                  sessionId: linkedSessionId,
+                                  value: link?.title ?? focusedTab?.initialTitle ?? "",
+                                  saving: false,
+                                });
                               },
                             },
-                          ]
-                        : []),
-                      ...(splitActive
-                        ? [
                             {
-                              label: "退出分屏",
-                              icon: Columns2,
-                              title: "回到单段对话视图",
-                              onSelect: toggleSplit,
+                              label: "分叉成新对话",
+                              icon: GitFork,
+                              title: "把这段对话整段复制成新的一段接着聊，原对话不动",
+                              onSelect: () => void forkChat(focusedId),
                             },
                           ]
                         : []),
-                      ...(focusedSurfaceMode !== "chat" && compactBarHidden
+                      ...(hasExportFile
                         ? [
                             {
-                              label: "显示启动配置行",
-                              icon: PanelTopOpen,
-                              title: "终端上方那一行（插入 / 修改 / 更多操作）",
-                              onSelect: toggleCompactBar,
+                              label: "导出 Markdown",
+                              icon: Download,
+                              title: "将这段对话记录导出为 Markdown 文件",
+                              onSelect: () => exportSessionByTab(focusedId),
                             },
                           ]
                         : []),
-                      // 关掉放最后、和上面隔开：停下 Agent 不是查看类动作（2026-10-26 用户定三处入口之一，主要让人发现快捷键）
+                      ...(group2Items.length > 0 ? [{ separator: true as const }, ...group2Items] : []),
+                      // 关掉放最后、保持中性字色（只停下 Agent，不删记录）
                       { separator: true },
                       {
                         label: "关掉这段对话",
@@ -4258,7 +4846,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         hint: comboLabel(closeChatCombo(IS_MAC)),
                         title: "停下这段对话的 Agent、收起它；记录还在侧栏，再点开发一句就接回（在干活或等你确认的会先问你）",
                         onSelect: () => {
-                          // 用鼠标关到第 2 段时提醒快捷键（shortcut-nudges.tsx）：挂在 ⋯ 下面
                           noteMouseCloseChat(
                             { left: headMenu.x - 28, right: headMenu.x, top: headMenu.y - 32, bottom: headMenu.y - 4 },
                             "below",
@@ -4542,6 +5129,17 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             : null
                         }
                         asideToggleRequest={chatAsideToggleByTab[t.id] ?? 0}
+                        asideEmbedded={!inReader && !splitActive}
+                        asideEmbeddedOpen={
+                          !inReader &&
+                          !splitActive &&
+                          rightOpen &&
+                          rightActive === "aside" &&
+                          t.id === focusedId
+                        }
+                        asideAskRequest={chatAsideAskByTab[t.id] ?? null}
+                        onAsideRequestOpen={() => openRightModule("aside")}
+                        onAsideRequestClose={closeRightPanel}
                         onAsideStateChange={(summary) => reportChatAsideState(t.id, summary)}
                         searchRequest={chatSearchByTab[t.id] ?? 0}
                         metaSlots={chatOn && !peek ? (chatMetaSlots[t.id] ?? null) : null}
@@ -4868,8 +5466,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         gitCwd={gitPanelCwd}
                         submitCsiU={det?.submitCsiU ?? false}
                         onOpenGit={() => {
-                          setRightOpen(true);
-                          setRightTab("git");
+                          openRightModule("git");
                         }}
                         onGenerateMsg={generateCommitMsg}
                         onCommitPush={commitPushMsg}
@@ -4924,28 +5521,20 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             </div>
           )}
         </div>
+        {/* 底部停靠的辅助终端抽屉（仅当用户把辅助终端切到「底栏」且展开时显示） */}
+        <div
+          ref={setAuxTermBottomSlot}
+          className={
+            rightPane.terminalDock === "bottom" && bottomTerminalOpen
+              ? "flex h-56 shrink-0 flex-col border-t border-hairline bg-canvas"
+              : "hidden"
+          }
+        />
         {/* 专注内容：右栏铺满即表达主次，中带不加压暗遮罩（v3.44 用户否决压黑） */}
       </div>
 
-      {/* 聊天层侧边提问全高右列：按标签各自保活、仅当前聚焦聊天标签显示，顶底对齐、竖线贯通 */}
-      {tabs.map((t) => {
-        const showHost =
-          t.id === focusedId &&
-          (surfaceModeByTab[t.id] ?? defaultSurface) === "chat" &&
-          !splitActive &&
-          !(reader && readerTabId === t.id);
-        return (
-          <div
-            key={`aside-host-${t.id}`}
-            ref={chatAsideSlotRefFor(t.id)}
-            className={showHost ? "flex min-h-0 shrink-0 empty:hidden" : "hidden"}
-          />
-        );
-      })}
-
-      {/* 右侧面板：文件预览 / 改动（聊天在主工作区）。
-          用 hidden 保活而非卸载：收起再开不丢未保存编辑、Monaco undo 栈、文件树展开状态与改动面板勾选/提交草稿；
-          GitPanel 只需唯一实例，彻底避免双实例切换时的 diffFocusReq 竞态与状态丢失。 */}
+      {/* 统一右侧工作栏（Scheme D · 按需动态标签 + 空态启动页 + 6 模块按需承载）：
+          所有标签均以 hidden 保活而非卸载，切模块 / 收起右栏不丢 Monaco 撤销栈、文件树展开态、改动批注、辅助 Shell 或侧边对话记录。 */}
       {rightOpen && (
         <div
           role="separator"
@@ -4978,271 +5567,265 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             : "hidden"
         }
       >
-            {/* 窗格头（Row 1，h-9）：只放窗格级导航与布局；内容级操作（含文件版本 / 返回文件）留在下方 Row 2 工具条 */}
-            <div className="flex h-9 shrink-0 items-center gap-1 border-b border-hairline px-2">
-              {rightTab === "preview" ? (
-                preview ? (
-                  <>
+        <RightPaneTabBar
+          tabs={rightPane.tabs}
+          active={rightActive}
+          expanded={rightExpanded}
+          summary={rightPaneSummary}
+          onSelectTab={(mod) => openRightModule(mod)}
+          onCloseTab={closeRightModuleTab}
+          onAddModule={(mod) => openRightModule(mod)}
+          onToggleExpand={toggleRightExpanded}
+          onClosePane={closeRightPanel}
+        />
+
+        {/* 空态启动页（所有标签关完或首次空态打开右栏） */}
+        {rightActive === "empty" && (
+          <RightPaneLauncher
+            cwd={activeCwd}
+            cwdLabel={isScratchCwd(activeCwd) ? "随手聊" : basename(activeCwd) || activeCwd}
+            summary={rightPaneSummary}
+            touchedFiles={sessionTouchedFiles}
+            onOpenModule={(mod) => openRightModule(mod)}
+            onOpenFile={(absPath, name) => openPreview(absPath, name, activeCwd)}
+            onOpenUrl={openPreviewUrl}
+          />
+        )}
+
+        {/* 文件模块：树与多文件预览（支持单看 / 左右并排 / 独立窗口 / 文件版本） */}
+        {(() => {
+          const effectiveFilesTreeWidth = Math.max(
+            FILES_TREE_MIN_WIDTH,
+            Math.min(
+              filesTreeWidth,
+              Math.max(FILES_TREE_MIN_WIDTH, layout.right - FILES_PREVIEW_MIN_WIDTH),
+            ),
+          );
+          const previewKind = preview ? projectFilePreviewKind(preview.path) : null;
+          const isBinaryPreview =
+            previewKind !== null && previewKind !== "text" && previewKind !== "notebook";
+          const showPreviewHeader = Boolean(preview && (filesView === "preview" || filesSideBySide));
+          const previewList = openPreviews.length > 0 ? openPreviews : preview ? [preview] : [];
+          return (
+            <div
+              className={
+                rightActive === "files" ? "flex min-h-0 flex-1 flex-col" : "hidden"
+              }
+            >
+              {showPreviewHeader && preview && (
+                <div className="flex h-8 shrink-0 items-center gap-1 border-b border-hairline bg-strip px-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (filesSideBySide) {
+                        setFilesSplit(false);
+                        try {
+                          localStorage.setItem(FILES_SPLIT_KEY, "0");
+                        } catch {
+                          /* ignore */
+                        }
+                      }
+                      setFilesViewPref("tree");
+                    }}
+                    aria-pressed={!filesSideBySide && filesView === "tree"}
+                    title={filesSideBySide ? "退出并排，全宽查看文件树" : "返回文件树"}
+                    aria-label={filesSideBySide ? "退出并排，查看文件树" : "返回文件树"}
+                    className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-colors ${
+                      !filesSideBySide && filesView === "tree"
+                        ? "bg-seg-sel text-l1"
+                        : "text-l3 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    <FolderTree size={13} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+
+                  {previewList.length > 1 ? (
+                    <div
+                      role="tablist"
+                      aria-label="已打开的文件"
+                      className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
+                    >
+                      {previewList.map((item) => {
+                        const isActiveFile = samePath(item.path, preview.path, IS_WINDOWS);
+                        return (
+                          <div
+                            key={item.path}
+                            role="tab"
+                            aria-selected={isActiveFile}
+                            className={`group/ftab flex h-6 max-w-[11rem] shrink-0 items-center gap-1 rounded-md pl-2 pr-1 text-xs transition-colors ${
+                              isActiveFile
+                                ? "border border-field bg-canvas text-l1"
+                                : "text-l3 hover:bg-hover hover:text-l1"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isActiveFile) {
+                                  if (previewVersionsPath === item.path) setPreviewVersionsPath(null);
+                                  setFilesViewPref("preview");
+                                  return;
+                                }
+                                openPreview(item.path, item.name, item.root ?? activeCwd);
+                              }}
+                              title={item.path}
+                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                            >
+                              <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center">
+                                <FileTypeGlyph path={item.path} size={12} />
+                              </span>
+                              <span className={`min-w-0 truncate ${isActiveFile ? "font-medium" : ""}`}>
+                                {item.name}
+                              </span>
+                              {isActiveFile && previewDirty && (
+                                <span
+                                  className="size-1.5 shrink-0 rounded-full bg-warn-text"
+                                  title="有未保存的修改"
+                                  aria-label="有未保存的修改"
+                                />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void closePreviewItem(item.path);
+                              }}
+                              title={`关闭 ${item.name}`}
+                              aria-label={`关闭 ${item.name}`}
+                              className={`flex size-4 shrink-0 items-center justify-center rounded-sm text-l4 transition-opacity hover:bg-hover hover:text-l1 ${
+                                isActiveFile
+                                  ? "opacity-75 hover:opacity-100"
+                                  : "opacity-0 group-hover/ftab:opacity-100 focus-visible:opacity-100"
+                              }`}
+                            >
+                              <X size={11} strokeWidth={1.8} aria-hidden="true" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <>
+                      <span className="flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md pl-1.5 pr-1 text-xs text-l1">
+                        <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center">
+                          <FileTypeGlyph path={preview.path} size={13} />
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (previewVersionsPath === preview.path) {
+                              setPreviewVersionsPath(null);
+                            }
+                            setFilesViewPref("preview");
+                          }}
+                          title={
+                            previewVersionsPath === preview.path
+                              ? `${preview.path}（点击返回文件预览）`
+                              : preview.path
+                          }
+                          className="min-w-0 truncate font-medium"
+                        >
+                          {preview.name}
+                        </button>
+                        {previewDirty && (
+                          <span
+                            className="size-1.5 shrink-0 rounded-full bg-warn-text"
+                            title="有未保存的修改"
+                            aria-label="有未保存的修改"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void closePreviewTab()}
+                          title="关闭预览，回到文件树"
+                          aria-label="关闭预览"
+                          className="flex size-5 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+                        >
+                          <X size={12} strokeWidth={1.8} aria-hidden="true" />
+                        </button>
+                      </span>
+                      {previewFiles.length > 1 && (() => {
+                        const idx = previewFiles.findIndex((f) => samePath(f.path, preview.path, IS_WINDOWS));
+                        return (
+                          <span className="flex shrink-0 items-center gap-0.5 text-micro text-l4">
+                            <button
+                              type="button"
+                              onClick={() => switchPreview(-1)}
+                              disabled={idx <= 0}
+                              aria-label="上一个文件"
+                              className="flex size-5 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
+                              title="上一个文件（Alt+↑）"
+                            >
+                              <ChevronUp size={12} strokeWidth={1.8} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => switchPreview(1)}
+                              disabled={idx < 0 || idx >= previewFiles.length - 1}
+                              aria-label="下一个文件"
+                              className="flex size-5 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
+                              title="下一个文件（Alt+↓）"
+                            >
+                              <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
+                            </button>
+                            {idx >= 0 && (
+                              <span className="px-0.5 tabular-nums">
+                                {idx + 1}/{previewFiles.length}
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })()}
+                    </>
+                  )}
+
+                  <span className="ml-auto flex shrink-0 items-center gap-0.5">
                     <button
                       type="button"
-                      onClick={() => {
-                        if (filesSideBySide) {
-                          setFilesSplit(false);
-                          try {
-                            localStorage.setItem(FILES_SPLIT_KEY, "0");
-                          } catch {
-                            /* ignore */
-                          }
-                        }
-                        setFilesViewPref("tree");
+                      onClick={() => void popOutPreviewToWindow()}
+                      title="在新窗口打开：拆成独立系统窗口对照查看（未保存修改自动带过去）"
+                      aria-label="在新窗口打开"
+                      className="flex size-6 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      <AppWindow size={13} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleFilesSplit}
+                      aria-pressed={filesSplit}
+                      title={
+                        filesSplit
+                          ? "树与预览改回一次看一个"
+                          : "树与预览左右并排（左边是树、右边是预览）"
+                      }
+                      aria-label={filesSplit ? "取消左右并排" : "树与预览左右并排"}
+                      className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-hover ${
+                        filesSplit ? "bg-seg-sel text-l1" : "text-l3 hover:text-l1"
+                      }`}
+                    >
+                      <Columns2 size={13} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={previewMoreMenu !== null}
+                      aria-label="更多文件操作"
+                      title="更多操作（文件版本、用系统默认应用打开、复制路径…）"
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setPreviewMoreMenu((cur) => (cur ? null : { x: r.right, y: r.bottom + 4 }));
                       }}
-                      aria-pressed={!filesSideBySide && filesView === "tree"}
-                      title={filesSideBySide ? "退出并排，全宽查看文件树" : "返回文件树"}
-                      aria-label={filesSideBySide ? "退出并排，查看文件树" : "返回文件树"}
-                      className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-                        !filesSideBySide && filesView === "tree"
-                          ? "bg-seg-sel text-l1"
-                          : "text-l3 hover:bg-hover hover:text-l1"
+                      className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-hover ${
+                        previewMoreMenu ? "bg-hover text-l1" : "text-l3 hover:text-l1"
                       }`}
                     >
-                      <FolderTree size={14} strokeWidth={1.8} aria-hidden="true" />
+                      <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
                     </button>
-                    <span
-                      className={`flex h-7 min-w-0 max-w-[60%] items-center gap-1.5 rounded-md pl-2 pr-1 text-xs transition-colors ${
-                        filesView === "preview" || filesSideBySide
-                          ? "bg-seg-sel text-l1"
-                          : "text-l3 hover:bg-hover hover:text-l1"
-                      }`}
-                    >
-                      <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center">
-                        <FileTypeGlyph path={preview.path} size={13} />
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (previewVersionsPath === preview.path) {
-                            setPreviewVersionsPath(null);
-                          }
-                          setFilesViewPref("preview");
-                        }}
-                        title={
-                          previewVersionsPath === preview.path
-                            ? `${preview.path}（点击返回文件预览）`
-                            : preview.path
-                        }
-                        className="min-w-0 truncate font-medium"
-                      >
-                        {preview.name}
-                      </button>
-                      {previewDirty && (
-                        <span
-                          className="size-1.5 shrink-0 rounded-full bg-warn-text"
-                          title="有未保存的修改"
-                          aria-label="有未保存的修改"
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void closePreviewTab()}
-                        title="关闭预览，回到文件树"
-                        aria-label="关闭预览"
-                        className="flex size-5 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
-                      >
-                        <X size={12} strokeWidth={1.8} aria-hidden="true" />
-                      </button>
-                    </span>
-                    {(filesView === "preview" || filesSideBySide) && previewFiles.length > 1 && (() => {
-                      const idx = previewFiles.findIndex((f) => samePath(f.path, preview.path, IS_WINDOWS));
-                      return (
-                        <span className="ml-0.5 flex shrink-0 items-center gap-0.5 text-micro text-l4">
-                          <button
-                            type="button"
-                            onClick={() => switchPreview(-1)}
-                            disabled={idx <= 0}
-                            aria-label="上一个文件"
-                            className="flex size-6 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
-                            title="上一个文件（Alt+↑）"
-                          >
-                            <ChevronUp size={13} strokeWidth={1.8} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => switchPreview(1)}
-                            disabled={idx < 0 || idx >= previewFiles.length - 1}
-                            aria-label="下一个文件"
-                            className="flex size-6 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
-                            title="下一个文件（Alt+↓）"
-                          >
-                            <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
-                          </button>
-                          {idx >= 0 && (
-                            <span className="px-0.5 tabular-nums">
-                              {idx + 1}/{previewFiles.length}
-                            </span>
-                          )}
-                        </span>
-                      );
-                    })()}
-                    <button
-                      type="button"
-                      onClick={() => setRightTab("git")}
-                      title={
-                        gitTotals?.isRepo && gitTotals.files.length > 0
-                          ? `切换到改动（${gitTotals.files.length} 个文件未提交）`
-                          : "切换到改动"
-                      }
-                      aria-label="切换到改动"
-                      className="ml-0.5 flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
-                    >
-                      <FileDiff size={14} strokeWidth={1.8} aria-hidden="true" />
-                      {gitTotals?.isRepo && gitTotals.files.length > 0 && (
-                        <span className="rounded-full bg-inset px-1.5 py-px text-micro tabular-nums text-l2">
-                          {gitTotals.files.length}
-                        </span>
-                      )}
-                    </button>
-                  </>
-                ) : (
-                  <div className="flex items-center gap-0.5" role="tablist" aria-label="右栏视图">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected
-                      onClick={() => setRightTab("preview")}
-                      onDoubleClick={toggleRightExpanded}
-                      title={`文件；双击${rightExpanded ? "退出右栏铺满" : "进入右栏铺满"}`}
-                      className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-seg-sel px-2 text-xs font-medium text-l1 transition-colors"
-                    >
-                      <FolderTree size={14} strokeWidth={1.8} className="text-l2" aria-hidden="true" />
-                      <span>文件</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={false}
-                      onClick={() => setRightTab("git")}
-                      title={
-                        gitTotals?.isRepo && gitTotals.files.length > 0
-                          ? `改动（${gitTotals.files.length} 个文件未提交）`
-                          : "改动"
-                      }
-                      className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
-                    >
-                      <FileDiff size={14} strokeWidth={1.8} aria-hidden="true" />
-                      <span>改动</span>
-                      {gitTotals?.isRepo && gitTotals.files.length > 0 && (
-                        <span className="rounded-full bg-inset px-1.5 py-px text-micro tabular-nums text-l2">
-                          {gitTotals.files.length}
-                        </span>
-                      )}
-                    </button>
-                  </div>
-                )
-              ) : (
-                <div className="flex items-center gap-0.5" role="tablist" aria-label="右栏视图">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={false}
-                    onClick={() => setRightTab("preview")}
-                    title={preview ? `回到文件（${preview.name}）` : "文件"}
-                    className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
-                  >
-                    <FolderTree size={14} strokeWidth={1.8} aria-hidden="true" />
-                    <span>文件</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected
-                    onClick={() => setRightTab("git")}
-                    onDoubleClick={toggleRightExpanded}
-                    title={`改动；双击${rightExpanded ? "退出右栏铺满" : "进入右栏铺满"}`}
-                    className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-seg-sel px-2 text-xs font-medium text-l1 transition-colors"
-                  >
-                    <FileDiff size={14} strokeWidth={1.8} className="text-l2" aria-hidden="true" />
-                    <span>改动</span>
-                    {gitTotals?.isRepo && gitTotals.files.length > 0 && (
-                      <span className="rounded-full bg-inset px-1.5 py-px text-micro tabular-nums text-l2">
-                        {gitTotals.files.length}
-                      </span>
-                    )}
-                  </button>
+                  </span>
                 </div>
               )}
-              {/* 右侧动作区：打开文件时保留高频「新窗口」「并排」与「⋯ 更多菜单」；未打开预览时保留「铺满 / 收起」。 */}
-              <span className="ml-auto flex min-w-0 items-center gap-0.5 pl-1">
-                {rightTab === "preview" && preview && (
-                  <button
-                    type="button"
-                    onClick={() => void popOutPreviewToWindow()}
-                    title="在新窗口打开：拆成独立系统窗口对照查看（未保存修改自动带过去）"
-                    aria-label="在新窗口打开"
-                    className={iconActionClass}
-                  >
-                    <AppWindow size={14} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                )}
-                {rightTab === "preview" && preview && (
-                  <button
-                    type="button"
-                    onClick={toggleFilesSplit}
-                    aria-pressed={filesSplit}
-                    title={
-                      filesSplit
-                        ? "树与预览改回一次看一个"
-                        : "树与预览左右并排（左边是树、右边是预览）"
-                    }
-                    aria-label={filesSplit ? "取消左右并排" : "树与预览左右并排"}
-                    className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-hover ${
-                      filesSplit ? "bg-seg-sel text-l1" : "text-l3 hover:text-l1"
-                    }`}
-                  >
-                    <Columns2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                )}
-                {rightTab === "preview" && preview ? (
-                  <button
-                    type="button"
-                    aria-haspopup="menu"
-                    aria-expanded={previewMoreMenu !== null}
-                    aria-label="更多文件操作"
-                    title="更多操作（右栏铺满、文件版本、用系统默认应用打开、复制路径…）"
-                    onClick={(e) => {
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setPreviewMoreMenu((cur) => (cur ? null : { x: r.right, y: r.bottom + 4 }));
-                    }}
-                    className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-hover ${
-                      previewMoreMenu ? "bg-hover text-l1" : "text-l3 hover:text-l1"
-                    }`}
-                  >
-                    <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={toggleRightExpanded}
-                    title={
-                      rightExpanded
-                        ? "退出铺满（Esc）"
-                        : "右栏铺满（对话只留一窄条，Esc 退出）"
-                    }
-                    aria-label={rightExpanded ? "退出右栏铺满" : "右栏铺满"}
-                    className={iconActionClass}
-                  >
-                    {rightExpanded ? <Minimize2 size={14} strokeWidth={1.8} aria-hidden="true" /> : <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={closeRightPanel}
-                  title="收起右栏"
-                  aria-label="收起右栏"
-                  className={iconActionClass}
-                >
-                  <PanelRightClose size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
-              </span>
+
               {previewMoreMenu && preview && (
                 <ContextMenu
                   x={previewMoreMenu.x}
@@ -5299,240 +5882,361 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   ]}
                 />
               )}
-            </div>
-            {/* 文件窗格：树和预览都保持挂载（树的展开状态、预览编辑器的撤销栈不因切换丢）；
-                默认一次只显示一个，开了「左右并排」就是左树右预览 */}
-            {(() => {
-              // 实时钳制并排树宽：窗口缩窄或退出右栏铺满时绝不把预览区挤成 0px
-              const effectiveFilesTreeWidth = Math.max(
-                FILES_TREE_MIN_WIDTH,
-                Math.min(
-                  filesTreeWidth,
-                  Math.max(FILES_TREE_MIN_WIDTH, layout.right - FILES_PREVIEW_MIN_WIDTH),
-                ),
-              );
-              const previewKind = preview ? projectFilePreviewKind(preview.path) : null;
-              const isBinaryPreview =
-                previewKind !== null && previewKind !== "text" && previewKind !== "notebook";
-              return (
-            <div
-              className={
-                rightTab === "preview"
-                  ? filesSideBySide
-                    ? "flex min-h-0 flex-1 flex-row"
-                    : "flex min-h-0 flex-1 flex-col"
-                  : "hidden"
-              }
-            >
+
               <div
-                style={filesSideBySide ? { width: effectiveFilesTreeWidth } : undefined}
                 className={
                   filesSideBySide
-                    ? "relative flex min-h-0 shrink-0 flex-col border-r border-hairline"
-                    : filesView === "tree"
-                      ? "flex min-h-0 flex-1 flex-col"
-                      : "hidden"
+                    ? "flex min-h-0 flex-1 flex-row"
+                    : "flex min-h-0 flex-1 flex-col"
                 }
               >
-                {filesSideBySide && (
-                  <div
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label="调整文件树宽度"
-                    title="拖动调整树的宽度"
-                    onPointerDown={startFilesTreeResize}
-                    className="group absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize"
-                  >
-                    <span className="absolute inset-y-0 left-[3px] w-0.5 bg-transparent transition-colors group-hover:bg-cta" />
-                  </div>
-                )}
-                <FileTree
-                  cwd={activeCwd}
-                  showHidden={showHidden}
-                  onShowHidden={setShowHidden}
-                  refreshKey={refreshKey}
-                  activePath={preview?.path ?? null}
-                  watchActive={visible}
-                  onOpenFile={openPreview}
-                  onOpenTerminal={openTerminalAt}
-                  onFsEvent={bumpFsChangeTick}
-                  onRootChange={closePreviewForRootChange}
-                  onRootNavigated={setTreeRoot}
-                  onPathMutated={handleTreePathMutated}
-                  onRecoverDirectory={() => tabActionsRef.current.get(focusedId)?.chooseCwd()}
-                  onOpenReader={(path) =>
-                    void (/\.pdf$/i.test(path) ? openReaderForPdf(path) : openReaderForNote(path))
-                  }
-                  actions={
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setShowHidden((v) => !v)}
-                        title={showHidden ? "不显示隐藏文件" : "显示隐藏文件（. 开头的）"}
-                        aria-label={showHidden ? "不显示隐藏文件" : "显示隐藏文件"}
-                        aria-pressed={showHidden}
-                        className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-hover ${
-                          showHidden ? "bg-seg-sel text-l1" : "text-l3 hover:text-l1"
-                        }`}
-                      >
-                        {showHidden ? <EyeOff size={14} strokeWidth={1.8} /> : <Eye size={14} strokeWidth={1.8} />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRefreshKey((k) => k + 1)}
-                        title="刷新文件树"
-                        aria-label="刷新文件树"
-                        className={iconActionClass}
-                      >
-                        <RefreshCw size={14} strokeWidth={1.8} />
-                      </button>
-                    </>
-                  }
-                />
-              </div>
-              <div
-                className={
-                  filesSideBySide || filesView === "preview"
-                    ? "flex min-h-0 min-w-0 flex-1 flex-col"
-                    : "hidden"
-                }
-              >
-              {preview ? (
-                <Suspense
-                  fallback={
-                    <div className="min-h-0 flex-1 px-4">
-                      <LoadingRows />
-                    </div>
+                <div
+                  style={filesSideBySide ? { width: effectiveFilesTreeWidth } : undefined}
+                  className={
+                    filesSideBySide
+                      ? "relative flex min-h-0 shrink-0 flex-col border-r border-hairline"
+                      : filesView === "tree"
+                        ? "flex min-h-0 flex-1 flex-col"
+                        : "hidden"
                   }
                 >
-                  {previewVersionsPath === preview.path ? (
-                    <FileVersionsPanel
-                      root={preview.root ?? activeCwd}
-                      path={preview.path}
-                      onClose={() => {
-                        setPreviewVersionsPath(null);
-                        setFilesViewPref("preview");
-                      }}
-                    />
-                  ) : (
-                    <>
-                      {isBinaryPreview && (
-                        <div className="flex h-8 shrink-0 items-center justify-end gap-2 border-b border-hairline bg-strip px-3 text-xs empty:hidden">
-                          <FileVersionsButton
-                            root={preview.root ?? activeCwd}
-                            path={preview.path}
-                            refreshKey={String(refreshKey)}
-                            variant="toolbar"
-                            onOpen={togglePreviewVersions}
-                          />
+                  {filesSideBySide && (
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label="调整文件树宽度"
+                      title="拖动调整树的宽度"
+                      onPointerDown={startFilesTreeResize}
+                      className="group absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize"
+                    >
+                      <span className="absolute inset-y-0 left-[3px] w-0.5 bg-transparent transition-colors group-hover:bg-cta" />
+                    </div>
+                  )}
+                  <FileTree
+                    cwd={activeCwd}
+                    showHidden={showHidden}
+                    onShowHidden={setShowHidden}
+                    refreshKey={refreshKey}
+                    activePath={preview?.path ?? null}
+                    watchActive={visible}
+                    onOpenFile={openPreview}
+                    onOpenTerminal={openTerminalAt}
+                    onFsEvent={bumpFsChangeTick}
+                    onRootChange={closePreviewForRootChange}
+                    onRootNavigated={setTreeRoot}
+                    onPathMutated={handleTreePathMutated}
+                    onRecoverDirectory={() => tabActionsRef.current.get(focusedId)?.chooseCwd()}
+                    onOpenReader={(path) =>
+                      void (/\.pdf$/i.test(path) ? openReaderForPdf(path) : openReaderForNote(path))
+                    }
+                    actions={
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowHidden((v) => !v)}
+                          title={showHidden ? "隐藏系统与缓存目录" : "显示隐藏文件与缓存目录（. / __pycache__ / node_modules）"}
+                          aria-label={showHidden ? "不显示隐藏文件" : "显示隐藏文件"}
+                          aria-pressed={showHidden}
+                          className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-hover ${
+                            showHidden ? "bg-seg-sel text-l1" : "text-l3 hover:text-l1"
+                          }`}
+                        >
+                          {showHidden ? <EyeOff size={14} strokeWidth={1.8} /> : <Eye size={14} strokeWidth={1.8} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRefreshKey((k) => k + 1)}
+                          title="刷新文件树"
+                          aria-label="刷新文件树"
+                          className={iconActionClass}
+                        >
+                          <RefreshCw size={14} strokeWidth={1.8} />
+                        </button>
+                      </>
+                    }
+                  />
+                </div>
+                <div
+                  className={
+                    filesSideBySide || filesView === "preview"
+                      ? "flex min-h-0 min-w-0 flex-1 flex-col"
+                      : "hidden"
+                  }
+                >
+                  {preview ? (
+                    <Suspense
+                      fallback={
+                        <div className="min-h-0 flex-1 px-4">
+                          <LoadingRows />
                         </div>
-                      )}
-                      {previewKind === "pdf" ? (
-                        <PdfContinuousView
+                      }
+                    >
+                      {previewVersionsPath === preview.path ? (
+                        <FileVersionsPanel
+                          root={preview.root ?? activeCwd}
                           path={preview.path}
-                          cwdHint={preview.root ?? activeCwd}
-                          maxFitMultiplier={1.5}
-                          onAskAi={askAiFromPdf}
-                          onCaptureAgent={focusedId ? capturePdfImageToChat : undefined}
-                          onOrganize={organizePdfExcerpt}
-                          onOpenReader={() => void openReaderForPdf(preview.path)}
-                        />
-                      ) : previewKind === "docx" ? (
-                        <DocxPreview
-                          path={preview.path}
-                          cwdHint={preview.root ?? activeCwd}
-                          onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
-                        />
-                      ) : previewKind === "xlsx" ? (
-                        <XlsxPreview
-                          path={preview.path}
-                          cwdHint={preview.root ?? activeCwd}
-                          compact
-                        />
-                      ) : previewKind === "legacy-doc" ? (
-                        <UnsupportedPreview
-                          path={preview.path}
-                          cwdHint={preview.root ?? activeCwd}
-                          convertible
-                          hint="旧版 Office 或 OpenDocument 文档：用 Word / PowerPoint 另存为 .docx / .pptx 后可以在这里预览。"
-                        />
-                      ) : previewKind === "image" ? (
-                        <ImagePreview
-                          path={preview.path}
-                          cwdHint={preview.root ?? activeCwd}
-                          onEditInChat={focusedId ? () => editPreviewImageInChat(preview.path) : undefined}
+                          onClose={() => {
+                            setPreviewVersionsPath(null);
+                            setFilesViewPref("preview");
+                          }}
                         />
                       ) : (
-                        <FilePreviewEditor
-                          path={preview.path}
-                          root={preview.root ?? activeCwd}
-                          hideFileName
-                          folderTick={fsChangeTick}
-                          trailing={
-                            <FileVersionsButton
-                              root={preview.root ?? activeCwd}
+                        <>
+                          {isBinaryPreview && (
+                            <div className="flex h-8 shrink-0 items-center justify-end gap-2 border-b border-hairline bg-strip px-3 text-xs empty:hidden">
+                              <FileVersionsButton
+                                root={preview.root ?? activeCwd}
+                                path={preview.path}
+                                refreshKey={String(refreshKey)}
+                                variant="toolbar"
+                                onOpen={togglePreviewVersions}
+                              />
+                            </div>
+                          )}
+                          {previewKind === "pdf" ? (
+                            <PdfContinuousView
                               path={preview.path}
-                              refreshKey={String(refreshKey)}
-                              variant="toolbar"
-                              onOpen={togglePreviewVersions}
+                              cwdHint={preview.root ?? activeCwd}
+                              maxFitMultiplier={1.5}
+                              onAskAi={askAiFromPdf}
+                              onCaptureAgent={focusedId ? capturePdfImageToChat : undefined}
+                              onOrganize={organizePdfExcerpt}
+                              onOpenReader={() => void openReaderForPdf(preview.path)}
                             />
-                          }
-                          revealLine={
-                            previewReveal && previewReveal.path === preview.path
-                              ? previewReveal.line
-                              : null
-                          }
-                          revealNonce={
-                            previewReveal && previewReveal.path === preview.path
-                              ? previewReveal.nonce
-                              : undefined
-                          }
-                          onOpenFile={(absPath) =>
-                            openPreview(absPath, basename(absPath), preview.root ?? activeCwd)
-                          }
-                          onDirtyChange={setPreviewDirty}
-                          onDiscuss={discussMdExcerpt}
-                          onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
-                          onOpenReader={
-                            /\.(md|markdown)$/i.test(preview.path)
-                              ? () => void openReaderForNote(preview.path)
-                              : undefined
-                          }
-                        />
+                          ) : previewKind === "docx" ? (
+                            <DocxPreview
+                              path={preview.path}
+                              cwdHint={preview.root ?? activeCwd}
+                              onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
+                            />
+                          ) : previewKind === "xlsx" ? (
+                            <XlsxPreview
+                              path={preview.path}
+                              cwdHint={preview.root ?? activeCwd}
+                              compact
+                            />
+                          ) : previewKind === "legacy-doc" ? (
+                            <UnsupportedPreview
+                              path={preview.path}
+                              cwdHint={preview.root ?? activeCwd}
+                              convertible
+                              hint="旧版 Office 或 OpenDocument 文档：用 Word / PowerPoint 另存为 .docx / .pptx 后可以在这里预览。"
+                            />
+                          ) : previewKind === "image" ? (
+                            <ImagePreview
+                              path={preview.path}
+                              cwdHint={preview.root ?? activeCwd}
+                              onEditInChat={focusedId ? () => editPreviewImageInChat(preview.path) : undefined}
+                            />
+                          ) : (
+                            <FilePreviewEditor
+                              path={preview.path}
+                              root={preview.root ?? activeCwd}
+                              hideFileName
+                              folderTick={fsChangeTick}
+                              trailing={
+                                <FileVersionsButton
+                                  root={preview.root ?? activeCwd}
+                                  path={preview.path}
+                                  refreshKey={String(refreshKey)}
+                                  variant="toolbar"
+                                  onOpen={togglePreviewVersions}
+                                />
+                              }
+                              revealLine={
+                                previewReveal && previewReveal.path === preview.path
+                                  ? previewReveal.line
+                                  : null
+                              }
+                              revealNonce={
+                                previewReveal && previewReveal.path === preview.path
+                                  ? previewReveal.nonce
+                                  : undefined
+                              }
+                              onOpenFile={(absPath) =>
+                                openPreview(absPath, basename(absPath), preview.root ?? activeCwd)
+                              }
+                              onDirtyChange={setPreviewDirty}
+                              onDiscuss={discussMdExcerpt}
+                              onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
+                              onOpenReader={
+                                /\.(md|markdown)$/i.test(preview.path)
+                                  ? () => void openReaderForNote(preview.path)
+                                  : undefined
+                              }
+                            />
+                          )}
+                        </>
                       )}
-                    </>
-                  )}
-                </Suspense>
-              ) : null}
+                    </Suspense>
+                  ) : null}
+                </div>
               </div>
             </div>
-              );
-            })()}
-            {/* 改动面板唯一实例：即使右栏收起也随外层 hidden 保活，页面可见期间持续轮询更新徽标与芯片，
-                避免开关右栏丢失提交说明/勾选和 diffFocusReq 竞态 */}
-            <div
-              className={
-                rightTab === "git" ? "flex min-h-0 flex-1 flex-col" : "hidden"
-              }
-            >
-              <GitPanel
-                cwd={gitPanelCwd}
-                visible={visible}
-                refreshKey={fsChangeTick}
-                onTotals={reportGitTotals}
-                onOpenFile={(absPath) =>
-                  openPreview(absPath, basename(absPath), gitPanelCwd)
-                }
-                onOpenPr={gitPanelOpenPr}
-                onOpenReview={(path, runId) => {
-                  setReviewAction(null);
-                  setReviewReturn(null);
-                  setReviewPath(path);
-                  setReviewRunId(runId ?? null);
-                }}
-              />
-            </div>
+          );
+        })()}
+
+        {/* 改动模块（唯一常驻保活实例：支持行级批注回流主对话 + 非 Git 目录本轮修改兜底） */}
+        <div
+          className={
+            rightActive === "git" ? "flex min-h-0 flex-1 flex-col" : "hidden"
+          }
+        >
+          <GitPanel
+            cwd={gitPanelCwd}
+            visible={visible}
+            refreshKey={fsChangeTick}
+            onTotals={reportGitTotals}
+            onOpenFile={(absPath) =>
+              openPreview(absPath, basename(absPath), gitPanelCwd)
+            }
+            onInsertToChat={
+              focusedId
+                ? (text) => conversationInsert(focusedId, text, { send: false })
+                : undefined
+            }
+            recentTouchedFiles={sessionTouchedFiles}
+            onOpenPr={gitPanelOpenPr}
+            onOpenReview={(path, runId) => {
+              setReviewAction(null);
+              setReviewReturn(null);
+              setReviewPath(path);
+              setReviewRunId(runId ?? null);
+            }}
+          />
+        </div>
+
+        {/* 辅助终端右栏停靠插槽（通过 portal 与底抽屉共享同一个存活的 RightPaneTerminal） */}
+        <div
+          ref={setAuxTermRightSlot}
+          className={
+            rightActive === "terminal" && rightPane.terminalDock === "right"
+              ? "flex min-h-0 flex-1 flex-col"
+              : "hidden"
+          }
+        />
+
+        {/* 本地预览模块（保活：打开后切回改动/文件再切回不重刷 iframe） */}
+        {rightPane.tabs.includes("preview") && (
+          <div
+            className={
+              rightActive === "preview" ? "flex min-h-0 flex-1 flex-col" : "hidden"
+            }
+          >
+            <RightPanePreview
+              cwd={activeCwd}
+              visible={visible && rightOpen && rightActive === "preview"}
+              ports={sortedBgPorts}
+              initialUrl={pendingPreviewUrl}
+              onConsumeInitialUrl={() => setPendingPreviewUrl(null)}
+              onSendToChat={(text) => {
+                if (focusedId) conversationInsert(focusedId, text, { send: false });
+              }}
+            />
           </div>
+        )}
+
+        {/* 侧边对话模块（嵌入统一右栏，彻底消除右侧双栏打架；按标签各自保活） */}
+        <div
+          className={
+            rightActive === "aside" ? "flex min-h-0 flex-1 flex-col" : "hidden"
+          }
+        >
+          {tabs.map((t) => {
+            const showHost =
+              t.id === focusedId &&
+              (surfaceModeByTab[t.id] ?? defaultSurface) === "chat" &&
+              !splitActive &&
+              !(reader && readerTabId === t.id);
+            return (
+              <div
+                key={`aside-host-${t.id}`}
+                ref={chatAsideSlotRefFor(t.id)}
+                className={showHost ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+              />
+            );
+          })}
+          {(focusedSurfaceMode !== "chat" || splitActive) && (
+            <div className="m-auto flex max-w-[18rem] flex-col items-center gap-2.5 px-4 text-center">
+              <MessagesSquare size={22} strokeWidth={1.6} className="text-l4" aria-hidden="true" />
+              <p className="text-xs leading-relaxed text-l3">
+                {splitActive
+                  ? "分屏模式下侧边对话在对应聊天窗格内叠加显示，按 /btw 即可唤起。"
+                  : "侧边对话依附当前聊天记录只读追问，切换到聊天模式即可使用。"}
+              </p>
+              {focusedSurfaceMode !== "chat" && (
+                <button
+                  type="button"
+                  onClick={() => openTabInChatMode(focusedId)}
+                  className="h-7 rounded-md border border-field bg-canvas px-3 text-xs font-medium text-l1 transition-colors hover:bg-hover"
+                >
+                  改用聊天模式打开
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 后台任务与本地端口模块 */}
+        {rightActive === "tasks" && (
+          <RightPaneTasks
+            runs={bgRuns}
+            ports={sortedBgPorts}
+            loading={bgTasksLoading}
+            error={bgTasksError}
+            onRefresh={() => void refreshBackgroundTasks()}
+            onOpenPreviewUrl={openPreviewUrl}
+          />
+        )}
+
+        {/* 右栏底部自动隐藏的后台状态条：仅在有后台 Run 或本地监听端口且未停在「后台任务」页签时出现 */}
+        {rightActive !== "tasks" && (bgRuns.length > 0 || sortedBgPorts.length > 0) && (
+          <button
+            type="button"
+            onClick={() => openRightModule("tasks")}
+            title="打开后台任务与本地端口面板"
+            className="flex h-7 shrink-0 items-center gap-2 border-t border-hairline bg-strip px-2.5 text-left text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+          >
+            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-ok-text" aria-hidden="true" />
+            <Activity size={12} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate tabular-nums">
+              {[
+                bgRuns.length > 0 ? `${bgRuns.length} 个后台运行` : "",
+                sortedBgPorts.length > 0 ? `${sortedBgPorts.length} 个本地端口` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            <span className="shrink-0 text-l4">查看</span>
+          </button>
+        )}
+      </div>
+
+      {/* 辅助终端单一保活实例：随 dock 状态在右栏插槽与底部抽屉插槽之间无缝迁移，绝不杀掉正在跑的 Shell */}
+      {(rightPane.terminalDock === "bottom" ? auxTermBottomSlot : auxTermRightSlot) &&
+        createPortal(
+          <RightPaneTerminal
+            cwd={activeCwd}
+            visible={
+              visible &&
+              (rightPane.terminalDock === "bottom"
+                ? bottomTerminalOpen
+                : rightOpen && rightActive === "terminal")
+            }
+            dock={rightPane.terminalDock}
+            onToggleDock={toggleTerminalDock}
+            onCloseBottom={() => setBottomTerminalOpen(false)}
+            onSendToChat={(text) => {
+              if (focusedId) conversationInsert(focusedId, text, { send: false });
+            }}
+            onAskAside={
+              focusedId && focusedSurfaceMode === "chat" && !splitActive
+                ? (text) => askSideChat(focusedId, text)
+                : undefined
+            }
+          />,
+          (rightPane.terminalDock === "bottom" ? auxTermBottomSlot : auxTermRightSlot)!,
+        )}
 
       {reviewPath && (
         <WorkspaceReviewView
@@ -5598,6 +6302,65 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           onSpotAllClear={clearSpotCheck}
         />
       )}
+
+      {/* 顶栏 ⋯ 菜单「在客户端打开 / 在外部终端继续 / 重命名对话」复用弹窗 */}
+      {clientOpen.dialog}
+      <ExternalTerminalDialog
+        target={externalDialogTarget}
+        onClose={() => setExternalDialogTarget(null)}
+      />
+      <Modal
+        open={renameModal !== null}
+        title="重命名对话"
+        size="sm"
+        onClose={() => {
+          if (!renameModal?.saving) setRenameModal(null);
+        }}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={renameModal?.saving}
+              onClick={() => setRenameModal(null)}
+              className={ghostActionClass}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={renameModal?.saving}
+              onClick={() => void submitRenameChat()}
+              className={primaryActionClass}
+            >
+              {renameModal?.saving ? "保存中…" : "保存"}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-2 py-1">
+          <input
+            autoFocus
+            value={renameModal?.value ?? ""}
+            disabled={renameModal?.saving}
+            onChange={(e) =>
+              setRenameModal((cur) => (cur ? { ...cur, value: e.target.value } : null))
+            }
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void submitRenameChat();
+              }
+            }}
+            placeholder="留空则恢复默认标题"
+            aria-label="对话标题"
+            className={`${fieldClass} h-9 w-full`}
+          />
+          <p className="text-micro text-l4">
+            修改只保存在本地索引，不会改写 CLI 原始会话文件。
+          </p>
+        </div>
+      </Modal>
     </div>
   );
 }

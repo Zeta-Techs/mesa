@@ -1484,3 +1484,4 @@
   prompt_toolkit 只看按下）收到的不变；开 VT 输入的程序在粘贴包里照样收到原字、包首尾不变。macOS 不走这条。
 
 - **聊天层标签条不放 ⋯ 与 ✦（2026-10-21 用户拍板）**：⋯「对话操作」与聊天态 ✦「插入技能 / MCP」都与输入框重复（`/` 面板 Mesa 组、＋ 菜单），标签条只留名称、进度、关闭。终端层的 ✦ 保留（那里没有输入框 ＋）；启动行的「更多终端操作」⋯ 不动。
+- **统一右侧工作栏与对话顶栏三键（2026-12-01 用户拍板方案 D）**：右侧只留单一伴生工作栏，不再与 `asideSlot` 形成右侧双栏；对话顶栏零焦虑红点，只放兼容模式 `>_`（若适用）+ **工作概览** 浮层（`RightPaneOverview`）+ **右栏开关** + **三段式 `⋯` 菜单**（「关掉这段对话」保持中性字色不染红）。右栏顶栏（`RightPaneTabBar`）按需动态开合 **文件 / 改动 / 终端 / 本地预览 / 侧边对话 / 后台任务** 六大模块（`+` 两组浮层带实况数字，右缘「铺满 / 收起」恒定 `shrink-0`），全关回 **空态启动页**（`RightPaneLauncher`），底条仅在有后台 Run 或本地监听端口且未看「后台任务」时出现。辅助终端（`RightPaneTerminal`）以单一保活实例经 `createPortal` 在右栏与主对话底抽屉间无损停靠切换，禁止卸载重起 PTY；本地预览（`RightPanePreview`）严守本地端口（`portwatch`）与本地 HTML（`HtmlPreview`）边界，不做重型外网浏览器。快捷键统一为 `⌘;/Ctrl+;`（侧边对话）、`⌃\`/Ctrl+\``（辅助终端）、`⇧⌘G/Ctrl+Shift+G`（改动）、`⇧⌘E/Ctrl+Shift+E`（文件）、`⇧⌘B/Ctrl+Shift+B`（本地预览），避让 `mod+j` / `mod+shift+f` / `mod+e`。纯状态逻辑在 `src/right-pane.ts`（`tests/right-pane.test.ts`、`tests/right-pane-ui.test.ts`）。

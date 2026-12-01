@@ -118,6 +118,11 @@ export function useChatAside({
   containerWidth = null,
   asideSlot = null,
   toggleRequest = 0,
+  embedded = false,
+  embeddedOpen = false,
+  askRequest = null,
+  onRequestOpen,
+  onRequestClose,
   onSummaryChange,
   onInsertToMain,
   onReturnFocus,
@@ -131,10 +136,20 @@ export function useChatAside({
   messages: readonly ChatMessageDto[];
   /** 整个 pane-body 的可用宽度（含左右两列，开关/拖宽右栏时不变，避免误触发 overlay 震荡） */
   containerWidth?: number | null;
-  /** pane-body 右侧全高列插槽：宽屏时经 createPortal 挂进去，使左侧主状态栏不再横穿右栏底下 */
+  /** pane-body 右侧全高列插槽：宽屏或嵌入统一右栏时经 createPortal 挂进去 */
   asideSlot?: HTMLElement | null;
   /** 来自顶栏侧边提问按钮的开关请求序号（每次 +1 翻转开合） */
   toggleRequest?: number;
+  /** 嵌入统一右侧工作栏：取消独立外边框、宽度拖柄与收起按钮，由外层右栏统一管宽与开合 */
+  embedded?: boolean;
+  /** 嵌入模式下当前右栏是否停在「侧边对话」页签 */
+  embeddedOpen?: boolean;
+  /** 外部直接发往侧边对话的提问请求（例如从辅助终端选区点「问侧边对话」） */
+  askRequest?: { text: string; seq: number } | null;
+  /** 内部主动打开（如 /btw）时通知外层统一右栏切到「侧边对话」 */
+  onRequestOpen?: () => void;
+  /** 内部请求收起（如按 Esc / 关闭最后一条）时通知外层统一右栏 */
+  onRequestClose?: () => void;
   /** 把开合、活跃线程数、是否思考中上报给顶栏按钮点亮状态 */
   onSummaryChange?: (summary: AsidePaneSummary) => void;
   /** 把某条侧边回答带入主输入框（不自动发送） */
@@ -202,6 +217,18 @@ export function useChatAside({
     if (curKey) boundSessionRef.current = curKey;
   }, [sessionId, sessionFile, nextThreadId]);
 
+  const onRequestOpenRef = useRef(onRequestOpen);
+  onRequestOpenRef.current = onRequestOpen;
+  const onRequestCloseRef = useRef(onRequestClose);
+  onRequestCloseRef.current = onRequestClose;
+
+  // 嵌入统一右栏时由右栏的「侧边对话」页签显隐驱动 open，并聚焦输入框
+  useEffect(() => {
+    if (!embedded) return;
+    setOpen(embeddedOpen);
+    if (embeddedOpen) setFocusSeq((n) => n + 1);
+  }, [embedded, embeddedOpen]);
+
   // 顶栏按钮翻转开合
   const lastToggleRef = useRef(toggleRequest);
   useEffect(() => {
@@ -209,14 +236,20 @@ export function useChatAside({
     lastToggleRef.current = toggleRequest;
     setOpen((cur) => {
       const next = !cur;
-      if (next) setFocusSeq((n) => n + 1);
-      else onReturnFocus();
+      if (next) {
+        setFocusSeq((n) => n + 1);
+        onRequestOpenRef.current?.();
+      } else {
+        onRequestCloseRef.current?.();
+        onReturnFocus();
+      }
       return next;
     });
   }, [toggleRequest, onReturnFocus]);
 
   // 上报状态给顶栏图标（仅摘要变化时触发）
-  const summary = useMemo(() => summarizeAsidePane(open, threads), [open, threads]);
+  const effectiveOpen = embedded ? embeddedOpen : open;
+  const summary = useMemo(() => summarizeAsidePane(effectiveOpen, threads), [effectiveOpen, threads]);
   const onSummaryRef = useRef(onSummaryChange);
   onSummaryRef.current = onSummaryChange;
   useEffect(() => {
@@ -323,6 +356,7 @@ export function useChatAside({
     (initialQuestion?: string) => {
       const q = initialQuestion?.trim() ?? "";
       setOpen(true);
+      onRequestOpenRef.current?.();
       if (q) {
         const cur = threadsRef.current.find((t) => t.id === activeIdRef.current) ?? threadsRef.current[0];
         if (cur && cur.pendingQuestion === null) {
@@ -339,6 +373,14 @@ export function useChatAside({
     },
     [askInThread, nextThreadId],
   );
+
+  // 外部直接发往侧边对话的提问（如辅助终端选中报错 → 「问侧边对话」）
+  const lastAskReqRef = useRef<number>(askRequest?.seq ?? 0);
+  useEffect(() => {
+    if (!askRequest || askRequest.seq === lastAskReqRef.current) return;
+    lastAskReqRef.current = askRequest.seq;
+    openCard(askRequest.text);
+  }, [askRequest, openCard]);
 
   const createThread = useCallback(() => {
     const fresh = createAsideThread(nextThreadId());
@@ -367,6 +409,7 @@ export function useChatAside({
         setThreads([fresh]);
         setActiveId(fresh.id);
         setOpen(false);
+        onRequestCloseRef.current?.();
         onReturnFocus();
         return;
       }
@@ -378,6 +421,7 @@ export function useChatAside({
 
   const collapsePane = useCallback(() => {
     setOpen(false);
+    onRequestCloseRef.current?.();
     onReturnFocus();
   }, [onReturnFocus]);
 
@@ -402,10 +446,10 @@ export function useChatAside({
   );
 
   const activeThread = threads.find((t) => t.id === activeId) ?? threads[0]!;
-  const overlay = Boolean(containerWidth && containerWidth > 0 && containerWidth < OVERLAY_BREAKPOINT_PX);
+  const overlay = !embedded && Boolean(containerWidth && containerWidth > 0 && containerWidth < OVERLAY_BREAKPOINT_PX);
   const clampedWidth = clampAsidePaneWidth(paneWidth, containerWidth);
 
-  const paneElement = open ? (
+  const paneElement = effectiveOpen ? (
     <ChatAsidePane
       agentId={agentId}
       cwd={cwd}
@@ -414,6 +458,7 @@ export function useChatAside({
       focusSeq={focusSeq}
       width={clampedWidth}
       overlay={overlay}
+      embedded={embedded}
       modelGroups={modelGroups}
       modelOverride={modelOverride}
       onPickModel={pickModelOverride}
@@ -428,12 +473,12 @@ export function useChatAside({
     />
   ) : null;
 
-  // 宽屏且父级给了 pane-body 右列插槽时，portal 进全高右列（与左侧「主对话 + 主状态栏」平级并排）；
+  // 嵌入统一右栏或宽屏且父级给了右列插槽时，经 createPortal 挂进去；
   // 窄屏或阅读区无插槽时留在 ChatSurface 内部叠加显示
   const pane: ReactNode =
-    paneElement && !overlay && asideSlot ? createPortal(paneElement, asideSlot) : paneElement;
+    paneElement && asideSlot && (embedded || !overlay) ? createPortal(paneElement, asideSlot) : paneElement;
 
-  return { open, summary, openCard, createThread, collapsePane, command, pane, panel: pane };
+  return { open: effectiveOpen, summary, openCard, createThread, collapsePane, command, pane, panel: pane };
 }
 
 function AsideModelPicker({
@@ -600,6 +645,7 @@ function ChatAsidePane({
   focusSeq,
   width,
   overlay,
+  embedded = false,
   modelGroups,
   modelOverride,
   onPickModel,
@@ -619,6 +665,7 @@ function ChatAsidePane({
   focusSeq: number;
   width: number;
   overlay: boolean;
+  embedded?: boolean;
   modelGroups: readonly AsideModelGroup[];
   modelOverride: AsideModelOverride | null;
   onPickModel: (next: AsideModelOverride | null) => void;
@@ -742,26 +789,34 @@ function ChatAsidePane({
     <aside
       data-testid="chat-aside-pane"
       aria-label="侧边提问（不打断主对话）"
-      style={{ width: overlay ? `min(${width}px, 88%)` : `${width}px` }}
+      style={embedded ? undefined : { width: overlay ? `min(${width}px, 88%)` : `${width}px` }}
       className={
-        overlay
-          ? "ccode-float-surface absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col border-l border-field"
-          : "relative -mt-px flex h-[calc(100%+1px)] min-h-0 shrink-0 flex-col border-l border-hairline bg-canvas"
+        embedded
+          ? "relative flex min-h-0 flex-1 w-full flex-col bg-canvas"
+          : overlay
+            ? "ccode-float-surface absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col border-l border-field"
+            : "relative -mt-px flex h-[calc(100%+1px)] min-h-0 shrink-0 flex-col border-l border-hairline bg-canvas"
       }
     >
-      {/* 左侧隐形拖拽宽手柄 */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖动调整侧边提问栏宽度"
-        onPointerDown={startResize}
-        className={`absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize transition-colors ${
-          dragging ? "bg-mesa-amber/40" : "hover:bg-field/60"
-        }`}
-      />
+      {/* 左侧隐形拖拽宽手柄（独立模式显示；嵌入统一右栏时由外层右栏统一拖宽） */}
+      {!embedded && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整侧边提问栏宽度"
+          onPointerDown={startResize}
+          className={`absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize transition-colors ${
+            dragging ? "bg-mesa-amber/40" : "hover:bg-field/60"
+          }`}
+        />
+      )}
 
-      {/* 单行清爽页签顶栏：多页签 + 「+」新建 + 清空 + 收起（去掉多余的重复副标题行） */}
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-hairline px-2">
+      {/* 单行清爽页签顶栏：多页签 + 「+」新建 + 清空（独立模式额外带收起） */}
+      <div
+        className={`flex shrink-0 items-center gap-1 border-b border-hairline px-2 ${
+          embedded ? "h-8 bg-strip" : "h-9"
+        }`}
+      >
         <div
           role="tablist"
           aria-label="侧边提问列表"
@@ -839,15 +894,17 @@ function ChatAsidePane({
             <Trash2 size={13} strokeWidth={1.8} aria-hidden="true" />
           </button>
         )}
-        <button
-          type="button"
-          onClick={onCollapse}
-          title="收起侧边提问栏（保留记录，Esc）"
-          aria-label="收起侧边提问栏"
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
-        >
-          <PanelRightClose size={14} strokeWidth={1.8} aria-hidden="true" />
-        </button>
+        {!embedded && (
+          <button
+            type="button"
+            onClick={onCollapse}
+            title="收起侧边提问栏（保留记录，Esc）"
+            aria-label="收起侧边提问栏"
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+          >
+            <PanelRightClose size={14} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {/* 中间独立滚动对话流 / 极简空态 */}

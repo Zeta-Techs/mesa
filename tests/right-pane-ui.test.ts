@@ -1,0 +1,353 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+
+const bundle = await build({
+  stdin: {
+    contents: `
+      export { createElement, act } from 'react';
+      export { createRoot } from 'react-dom/client';
+      export { default as RightPaneTabBar } from './src/components/RightPaneTabBar';
+      export { default as RightPaneOverview } from './src/components/RightPaneOverview';
+      export { default as RightPaneLauncher } from './src/components/RightPaneLauncher';
+      export { default as GitPanel } from './src/components/GitPanel';
+    `,
+    resolveDir: process.cwd(),
+    loader: "tsx",
+  },
+  bundle: true,
+  write: false,
+  format: "cjs",
+  platform: "node",
+  jsx: "automatic",
+  external: ["react", "react-dom/client", "react/jsx-runtime"],
+});
+
+function loadExports() {
+  const req = createRequire(import.meta.url);
+  const mod = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(req, mod, mod.exports);
+  return mod.exports;
+}
+
+function setupDom(invokeHandler?: (cmd: string, args: Record<string, unknown>) => Promise<unknown>) {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  let cb = 1;
+  Object.assign(dom.window, {
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+    __TAURI_INTERNALS__: {
+      transformCallback: () => cb++,
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) =>
+        invokeHandler ? invokeHandler(cmd, args) : null,
+    },
+  });
+  return {
+    dom,
+    cleanup() {
+      dom.window.close();
+      for (const [key, desc] of restore) {
+        if (desc) Object.defineProperty(globalThis, key, desc);
+        else delete (globalThis as Record<string, unknown>)[key];
+      }
+    },
+  };
+}
+
+const SAMPLE_SUMMARY = {
+  isGitRepo: true,
+  gitFileCount: 3,
+  gitAdd: 42,
+  gitDel: 7,
+  touchedFileCount: 2,
+  openFileName: "notes.md",
+  openFileCount: 2,
+  openFileDirty: false,
+  previewPort: 5173,
+  asideCount: 1,
+  asideBusy: false,
+  bgRunCount: 1,
+  bgPortCount: 1,
+};
+
+test("RightPaneTabBar：按需标签 + 分组添加菜单展示实况数字，空态展示新建工作视图", async () => {
+  const env = setupDom();
+  const { createElement: h, act, createRoot, RightPaneTabBar } = loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+  const events: string[] = [];
+
+  try {
+    await act(async () => {
+      root.render(
+        h(RightPaneTabBar, {
+          tabs: ["git", "files"],
+          active: "git",
+          expanded: false,
+          summary: SAMPLE_SUMMARY,
+          onSelectTab: (id: string) => events.push(`select:${id}`),
+          onCloseTab: (id: string) => events.push(`close:${id}`),
+          onAddModule: (id: string) => events.push(`add:${id}`),
+          onToggleExpand: () => events.push("expand"),
+          onClosePane: () => events.push("collapse"),
+        }),
+      );
+    });
+
+    const doc = env.dom.window.document;
+    // 打开「+」分组菜单
+    const addBtn = doc.querySelector('button[aria-label="添加右侧面板"]') as HTMLButtonElement;
+    assert.ok(addBtn);
+    await act(async () => {
+      addBtn.click();
+    });
+    const menu = doc.querySelector('[role="menu"]');
+    assert.ok(menu, "点击 + 应弹出分组添加菜单");
+    assert.ok(menu.textContent?.includes("+42") && menu.textContent?.includes("−7"));
+    assert.ok(menu.textContent?.includes(":5173"));
+    assert.ok(menu.textContent?.includes("侧边对话") && menu.textContent?.includes("后台任务"));
+
+    // 点击「本地预览」触发 onAddModule("preview")
+    const previewItem = Array.from(menu.querySelectorAll('button[role="menuitem"]')).find((el) =>
+      el.textContent?.includes("本地预览"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(previewItem);
+    await act(async () => {
+      previewItem.click();
+    });
+    assert.deepEqual(events, ["add:preview"]);
+
+    // 全部关完后顶栏安静展示「新建工作视图」
+    await act(async () => {
+      root.render(
+        h(RightPaneTabBar, {
+          tabs: [],
+          active: "empty",
+          expanded: false,
+          summary: SAMPLE_SUMMARY,
+          onSelectTab: () => {},
+          onCloseTab: () => {},
+          onAddModule: () => {},
+          onToggleExpand: () => {},
+          onClosePane: () => {},
+        }),
+      );
+    });
+    assert.ok(doc.body.textContent?.includes("新建工作视图"));
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});
+
+test("RightPaneOverview 与 RightPaneLauncher：展示实况概览、支持 :5173 直达预览和点击本轮修改文件", async () => {
+  const env = setupDom(async (cmd) => {
+    if (cmd === "search_files") {
+      return [{ path: "/repo/src/app.ts", name: "app.ts", rel: "src/app.ts", isDir: false }];
+    }
+    return null;
+  });
+  const { createElement: h, act, createRoot, RightPaneOverview, RightPaneLauncher } = loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+  const picked: string[] = [];
+
+  try {
+    // 1. 概览浮层
+    await act(async () => {
+      root.render(
+        h(RightPaneOverview, {
+          open: true,
+          anchorRect: { right: 800, bottom: 44 },
+          cwdLabel: "my-paper",
+          summary: SAMPLE_SUMMARY,
+          onSelect: (id: string) => picked.push(`overview:${id}`),
+          onClose: () => picked.push("overview:close"),
+        }),
+      );
+    });
+    const doc = env.dom.window.document;
+    assert.ok(doc.body.textContent?.includes("my-paper"));
+    assert.ok(doc.body.textContent?.includes(":5173"));
+    const tasksBtn = Array.from(doc.querySelectorAll('button[role="menuitem"]')).find((el) =>
+      el.textContent?.includes("后台任务"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(tasksBtn);
+    await act(async () => {
+      tasksBtn.click();
+    });
+    assert.ok(picked.includes("overview:tasks"));
+
+    // 2. 空态启动页：输入 :5173 回车直达本地预览 + 点最近修改文件芯片
+    const urls: string[] = [];
+    const files: string[] = [];
+    await act(async () => {
+      root.render(
+        h(RightPaneLauncher, {
+          cwd: "/repo",
+          cwdLabel: "my-paper",
+          summary: SAMPLE_SUMMARY,
+          touchedFiles: [{ path: "/repo/README.md", rel: "README.md", name: "README.md" }],
+          onOpenModule: (id: string) => picked.push(`launch:${id}`),
+          onOpenFile: (abs: string) => files.push(abs),
+          onOpenUrl: (u: string) => urls.push(u),
+        }),
+      );
+    });
+
+    const input = doc.querySelector('input[aria-label="搜索文件或输入本地地址"]') as HTMLInputElement;
+    assert.ok(input);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, ":5173");
+      input.dispatchEvent(new env.dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new env.dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    assert.deepEqual(urls, ["http://localhost:5173"]);
+
+    // 点本轮修改文件芯片
+    const chip = Array.from(doc.querySelectorAll("button")).find((el) =>
+      el.textContent?.includes("README.md"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(chip);
+    await act(async () => {
+      chip.click();
+    });
+    assert.deepEqual(files, ["/repo/README.md"]);
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});
+
+test("GitPanel：Diff 行级批注可汇总发回主对话，非 Git 目录展示本轮修改文件并支持一键初始化 Git", async () => {
+  const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+  let isRepo = true;
+  const env = setupDom(async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "git_status") {
+      return isRepo
+        ? {
+            isRepo: true,
+            branch: "main",
+            ahead: 0,
+            behind: 0,
+            files: [{ path: "src/a.ts", status: "M", additions: 2, deletions: 1 }],
+            totalAdd: 2,
+            totalDel: 1,
+          }
+        : { isRepo: false, branch: "", ahead: 0, behind: 0, files: [], totalAdd: 0, totalDel: 0 };
+    }
+    if (cmd === "workspace_diff") return { inWorkspace: false, baseBranch: "", mergeBase: "", files: [], totalAdd: 0, totalDel: 0 };
+    if (cmd === "git_file_hunks") {
+      return {
+        staged: false,
+        hunks: [
+          {
+            index: 0,
+            header: "@@ -1,2 +1,3 @@",
+            patch: "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n a\n-b\n+b2\n+c\n",
+          },
+        ],
+      };
+    }
+    if (cmd === "ensure_git_repo") {
+      isRepo = true;
+      return { initialized: true };
+    }
+    return null;
+  });
+  const { createElement: h, act, createRoot, GitPanel } = loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+  const sentToChat: string[] = [];
+
+  try {
+    // 1. Git 仓库里展开 diff，给某行加批注并点击「发回主对话修改」
+    await act(async () => {
+      root.render(
+        h(GitPanel, {
+          cwd: "/repo",
+          visible: true,
+          onTotals: () => {},
+          onInsertToChat: (text: string) => sentToChat.push(text),
+        }),
+      );
+    });
+    const doc = env.dom.window.document;
+    const expandBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.getAttribute("title")?.includes("src/a.ts 的 diff"),
+    ) as HTMLButtonElement;
+    assert.ok(expandBtn);
+    await act(async () => {
+      expandBtn.click();
+    });
+
+    const addCommentBtn = doc.querySelector('button[aria-label^="在第"][aria-label$="行添加批注"]') as HTMLButtonElement;
+    assert.ok(addCommentBtn, "Diff 行应提供添加批注按钮");
+    await act(async () => {
+      addCommentBtn.click();
+    });
+
+    const noteInput = doc.querySelector('input[aria-label$="行修改批注"]') as HTMLInputElement;
+    assert.ok(noteInput);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(noteInput, "这里改为 const 常量");
+      noteInput.dispatchEvent(new env.dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      noteInput.dispatchEvent(new env.dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    const sendBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("发回主对话修改"),
+    ) as HTMLButtonElement;
+    assert.ok(sendBtn, "添加批注后应显示发回主对话按钮");
+    await act(async () => {
+      sendBtn.click();
+    });
+    assert.equal(sentToChat.length, 1);
+    assert.ok(sentToChat[0].includes("src/a.ts"));
+    assert.ok(sentToChat[0].includes("这里改为 const 常量"));
+
+    // 2. 非 Git 目录展示本次对话改动的文件 + 一键初始化 Git
+    isRepo = false;
+    await act(async () => {
+      root.render(
+        h(GitPanel, {
+          cwd: "/scratch",
+          visible: true,
+          onTotals: () => {},
+          recentTouchedFiles: [{ path: "/scratch/notes.md", rel: "notes.md", name: "notes.md" }],
+        }),
+      );
+    });
+    assert.ok(doc.body.textContent?.includes("非 Git 目录"));
+    assert.ok(doc.body.textContent?.includes("notes.md"));
+    const initBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("初始化 Git"),
+    ) as HTMLButtonElement;
+    assert.ok(initBtn);
+    await act(async () => {
+      initBtn.click();
+    });
+    assert.ok(calls.some((c) => c.cmd === "ensure_git_repo" && c.args.path === "/scratch"));
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});

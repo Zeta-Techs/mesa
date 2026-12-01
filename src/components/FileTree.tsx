@@ -36,6 +36,7 @@ import {
   samePath,
 } from "../path-utils";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
+import { shouldHideTreeNoise } from "../right-pane";
 import { directoryErrorMessage } from "../terminal-cwd";
 import { useNotePaired } from "../note-pdf-pair";
 import {
@@ -493,12 +494,16 @@ function FileTree({
     async (path: string, showHiddenOverride?: boolean) => {
       const treeRootAtStart = rootRef.current;
       try {
-        const entries = await invoke<DirEntryDto[]>("list_dir", {
+        const effectiveShowHidden = showHiddenOverride ?? showHidden;
+        const rawEntries = await invoke<DirEntryDto[]>("list_dir", {
           path,
-          showHidden: showHiddenOverride ?? showHidden,
+          showHidden: effectiveShowHidden,
         });
+        const entries = rawEntries.filter(
+          (entry) => !shouldHideTreeNoise(entry.name, entry.isDir, effectiveShowHidden),
+        );
         setCache((prev) => ({ ...prev, [path]: entries }));
-        if (entries.length >= 2000 && treeRootAtStart === rootRef.current) {
+        if (rawEntries.length >= 2000 && treeRootAtStart === rootRef.current) {
           setError("此目录达到 2000 项展示上限，部分文件未列出。请用搜索查找。");
           setErrorPath(path);
           return;

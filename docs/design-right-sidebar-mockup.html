@@ -1,0 +1,3966 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="neutral">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mesa 右侧栏重构交互对比稿（方案 A / B / C）</title>
+<style>
+/* ===== Mesa 原生主题令牌（同步自 src/App.css） ===== */
+:root, [data-theme="neutral"] {
+  --rail: #0d0d0d;
+  --canvas: #111111;
+  --rail2: #161616;
+  --strip: #1c1c1c;
+  --inset: #212121;
+  --raised: #272727;
+  --rail-sel: #262626;
+  --seg-sel: #2d2d2d;
+  --hairline: #2c2c2c;
+  --field: #3a3a3a;
+  --hover: rgba(255, 255, 255, 0.055);
+  --l1: #e5e5e5;
+  --l2: #c2c2c2;
+  --l3: #969696;
+  --l4: #6a6a6a;
+  --cta: #376da8;
+  --cta-text: #f2f6fb;
+  --amber: #f5b83d;
+  --amber-ink: #1d1608;
+  --ok: rgba(92, 152, 122, 0.16);
+  --ok-text: #5c987a;
+  --warn: rgba(212, 167, 89, 0.15);
+  --warn-text: #d4a759;
+  --err: rgba(240, 112, 112, 0.15);
+  --err-text: #f07070;
+  --diff-add-bg: rgba(76, 195, 138, 0.13);
+  --diff-add-fg: #5ec290;
+  --diff-del-bg: rgba(240, 112, 112, 0.13);
+  --diff-del-fg: #e57a82;
+  --bubble: #1b1b1b;
+  --composer: #1f1f1f;
+  --composer-edge: #303030;
+  --folder: #959595;
+  --page-bg: #070708;
+  --float-edge: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+[data-theme="ayu"] {
+  --rail: #0d0b08;
+  --canvas: #15130f;
+  --rail2: #1b1815;
+  --strip: #1e1b18;
+  --inset: #23211d;
+  --raised: #2c2925;
+  --rail-sel: #312d29;
+  --seg-sel: #35322d;
+  --hairline: #2c2a26;
+  --field: #413f3c;
+  --hover: rgba(255, 255, 255, 0.055);
+  --l1: #e5e0d9;
+  --l2: #c5bfb6;
+  --l3: #928c84;
+  --l4: #6b675f;
+  --cta: #f5b83d;
+  --cta-text: #1d1608;
+  --amber: #f5b83d;
+  --amber-ink: #1d1608;
+  --ok: rgba(127, 165, 106, 0.16);
+  --ok-text: #7fa56a;
+  --warn: rgba(212, 167, 89, 0.16);
+  --warn-text: #d4a759;
+  --err: rgba(240, 112, 112, 0.16);
+  --err-text: #f07070;
+  --diff-add-bg: rgba(127, 165, 106, 0.14);
+  --diff-add-fg: #8bb874;
+  --diff-del-bg: rgba(240, 112, 112, 0.13);
+  --diff-del-fg: #e57a82;
+  --bubble: #1f1c18;
+  --composer: #23201b;
+  --composer-edge: #35312b;
+  --folder: #9c896a;
+  --page-bg: #080705;
+  --float-edge: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+[data-theme="neutral-light"] {
+  --rail: #e4e4e4;
+  --canvas: #efefef;
+  --rail2: #f3f3f3;
+  --strip: #f7f7f7;
+  --inset: #fafafa;
+  --raised: #ffffff;
+  --rail-sel: #dcdcdc;
+  --seg-sel: #d6d6d6;
+  --hairline: #d4d4d4;
+  --field: #b8b8b8;
+  --hover: rgba(0, 0, 0, 0.05);
+  --l1: #161616;
+  --l2: #3a3a3a;
+  --l3: #6a6a6a;
+  --l4: #999999;
+  --cta: #2e5d91;
+  --cta-text: #ffffff;
+  --amber: #d98c12;
+  --amber-ink: #ffffff;
+  --ok: #e2efe9;
+  --ok-text: #286e53;
+  --warn: #fbf1da;
+  --warn-text: #946818;
+  --err: #fae6e8;
+  --err-text: #c23b45;
+  --diff-add-bg: rgba(40, 110, 83, 0.11);
+  --diff-add-fg: #246a4e;
+  --diff-del-bg: rgba(194, 59, 69, 0.10);
+  --diff-del-fg: #b8323c;
+  --bubble: #e4e4e4;
+  --composer: #ffffff;
+  --composer-edge: #cbcbcb;
+  --folder: #828282;
+  --page-bg: #dadada;
+  --float-edge: inset 0 1px 0 rgba(0, 0, 0, 0.04), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--page-bg);
+  color: var(--l1);
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.mono {
+  font-family: "JetBrains Mono", "Cascadia Mono", Consolas, Menlo, "Microsoft YaHei", monospace;
+}
+
+/* ===== 顶部设计对比控制条（独立于 Mesa 窗口） ===== */
+.review-shell {
+  max-width: 1460px;
+  margin: 0 auto;
+  padding: 14px 20px 36px;
+}
+.review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: var(--strip);
+  border: 1px solid var(--hairline);
+}
+.review-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--l1);
+  margin-right: 4px;
+}
+.review-title .mark {
+  display: inline-flex;
+  align-items: baseline;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.review-title .mark i {
+  display: inline-block;
+  width: 6px;
+  height: 2px;
+  background: var(--amber);
+  margin-left: 1px;
+  border-radius: 1px;
+}
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  gap: 2px;
+}
+.seg-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--l3);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background .12s, color .12s;
+  white-space: nowrap;
+}
+.seg-btn:hover { color: var(--l1); }
+.seg-btn.active {
+  background: var(--seg-sel);
+  color: var(--l1);
+  font-weight: 500;
+}
+.seg-btn .rec-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--ok);
+  color: var(--ok-text);
+  font-weight: 500;
+}
+.review-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--hairline);
+}
+.ctrl-chip {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline);
+  background: var(--inset);
+  font-size: 11.5px;
+  color: var(--l2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background .12s, border-color .12s;
+}
+.ctrl-chip:hover { background: var(--raised); border-color: var(--field); }
+.ctrl-chip .dot {
+  width: 6px; height: 6px; border-radius: 50%;
+}
+.scheme-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 13px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  background: var(--rail2);
+  border: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--l2);
+}
+.scheme-banner strong { color: var(--l1); font-weight: 600; }
+.scheme-banner .hints {
+  display: flex;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--l3);
+  flex-shrink: 0;
+}
+.kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  background: var(--inset);
+  font-size: 10.5px;
+  color: var(--l3);
+  font-family: "JetBrains Mono", Consolas, monospace;
+}
+
+/* ===== Mesa 模拟窗口 ===== */
+.mesa-window {
+  height: 700px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--field);
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  user-select: none;
+}
+
+/* 顶部系统标题栏（与用户 Windows 截图一致） */
+.titlebar {
+  height: 36px;
+  flex-shrink: 0;
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 10px;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--l3);
+}
+.tb-icon-btn {
+  width: 26px; height: 26px;
+  border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--l3);
+}
+.tb-icon-btn:hover { background: var(--hover); color: var(--l1); }
+.tb-spacer { flex: 1; }
+.tb-pill {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11.5px;
+  color: var(--l2);
+}
+.tb-pill:hover { background: var(--raised); color: var(--l1); }
+.win-ctrls {
+  display: flex;
+  height: 36px;
+  margin-left: 6px;
+}
+.win-ctrl {
+  width: 42px; height: 36px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--l3);
+  font-size: 12px;
+}
+.win-ctrl:hover { background: var(--hover); color: var(--l1); }
+.win-ctrl.close:hover { background: #c42b1c; color: #fff; }
+
+/* 主体布局：左导航栏 + 中间主对话区 + 右栏 + (可选)右缘工具轨 */
+.mesa-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+}
+
+/* 左侧栏（真实 Mesa 精简呈现） */
+.left-rail {
+  width: 204px;
+  flex-shrink: 0;
+  background: var(--rail);
+  border-right: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  padding: 8px 8px 10px;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--l3);
+}
+.left-rail.collapsed { width: 52px; align-items: center; padding: 8px 6px; }
+.rail-item {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  display: flex; align-items: center; gap: 8px;
+  color: var(--l2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.left-rail.collapsed .rail-item { width: 34px; justify-content: center; padding: 0; }
+.left-rail.collapsed .rail-item span,
+.left-rail.collapsed .rail-sec-title,
+.left-rail.collapsed .rail-sub { display: none; }
+.rail-item:hover { background: var(--hover); color: var(--l1); }
+.rail-item.active { background: var(--rail-sel); color: var(--l1); }
+.rail-sec-title {
+  margin: 10px 8px 4px;
+  font-size: 11px;
+  color: var(--l4);
+  display: flex; align-items: center; justify-content: space-between;
+}
+.rail-sub {
+  padding-left: 22px;
+  height: 27px;
+  font-size: 12px;
+  color: var(--l3);
+}
+.rail-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+}
+.rail-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  display: flex; flex-direction: column; gap: 2px;
+}
+
+/* 中央工作区（主对话 + 可选底部终端抽屉） */
+.center-col {
+  flex: 1;
+  min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  position: relative;
+}
+.center-col.slim {
+  flex: 0 0 210px;
+  min-width: 190px;
+  opacity: 0.62;
+  transition: opacity .15s;
+}
+.center-col.slim:hover { opacity: 0.92; }
+
+/* 主对话顶栏 */
+.chat-head {
+  height: 36px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline);
+  padding: 0 10px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--canvas);
+}
+.chat-head-title {
+  font-size: 12.5px;
+  color: var(--l2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.chat-head-ctx {
+  font-size: 11px;
+  color: var(--l4);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--inset);
+  flex-shrink: 0;
+}
+.chat-head-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.icon-btn {
+  width: 28px; height: 28px;
+  border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--l3);
+  position: relative;
+  transition: background .12s, color .12s;
+  flex-shrink: 0;
+}
+.icon-btn:hover { background: var(--hover); color: var(--l1); }
+.icon-btn.active { background: var(--seg-sel); color: var(--l1); }
+.icon-btn .sig-dot {
+  position: absolute;
+  right: 4px; top: 4px;
+  width: 5.5px; height: 5.5px;
+  border-radius: 50%;
+  background: var(--l3);
+}
+.icon-btn .sig-dot.amber { background: var(--amber); animation: pulse 1.6s infinite; }
+.icon-btn .sig-dot.ok { background: var(--ok-text); }
+.icon-btn .mini-count {
+  position: absolute;
+  right: 1px; top: 1px;
+  min-width: 13px; height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  font-size: 9.5px;
+  line-height: 11px;
+  color: var(--l2);
+  text-align: center;
+}
+.v-sep {
+  width: 1px; height: 14px; background: var(--hairline); margin: 0 3px; flex-shrink: 0;
+}
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+/* 方案 C 的顶栏轻量切换胶囊组 */
+.top-dock-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+}
+.top-dock-pills .icon-btn {
+  width: 24px; height: 24px; border-radius: 5px;
+}
+
+/* 对话滚动流 */
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 14px;
+  user-select: text;
+}
+.chat-inner {
+  max-width: 700px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.msg-user {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 8px 13px;
+  border-radius: 13px;
+  background: var(--bubble);
+  color: var(--l1);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.msg-ai {
+  color: var(--l1);
+  font-size: 13px;
+  line-height: 1.68;
+}
+.msg-ai .step-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--l3);
+  margin-bottom: 6px;
+}
+.msg-ai .file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--l1);
+  cursor: pointer;
+  margin: 2px 3px 2px 0;
+  transition: background .12s, border-color .12s;
+}
+.msg-ai .file-chip:hover { background: var(--raised); border-color: var(--field); }
+.msg-ai p { margin: 0 0 8px; }
+.msg-ai p:last-child { margin-bottom: 0; }
+.injected-toast {
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: var(--inset);
+  border: 1px solid var(--field);
+  font-size: 12px;
+  color: var(--l2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.injected-toast strong { color: var(--amber); font-weight: 500; }
+
+/* 主对话输入框 */
+.composer-wrap {
+  padding: 0 20px 8px;
+  flex-shrink: 0;
+}
+.composer {
+  max-width: 700px;
+  margin: 0 auto;
+  border-radius: 12px;
+  background: var(--composer);
+  border: 1px solid var(--composer-edge);
+  padding: 8px 10px 6px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.composer textarea {
+  width: 100%;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--l1);
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 22px;
+  max-height: 92px;
+}
+.composer textarea::placeholder { color: var(--l4); }
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.composer-left {
+  display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--l3);
+}
+.send-btn {
+  width: 26px; height: 26px;
+  border-radius: 7px;
+  background: var(--amber);
+  color: var(--amber-ink);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.send-btn:hover { opacity: 0.9; }
+
+/* 主对话 32px 状态底栏 */
+.chat-statusbar {
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--l4);
+}
+.sb-inner {
+  width: 100%;
+  max-width: 700px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sb-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.sb-link {
+  display: inline-flex; align-items: center; gap: 4px;
+  color: var(--l3); padding: 2px 5px; border-radius: 5px;
+}
+.sb-link:hover { background: var(--hover); color: var(--l1); }
+
+/* 可选：对话底部停靠的辅助终端抽屉 */
+.bottom-dock {
+  height: 205px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--hairline);
+  background: var(--rail2);
+  display: flex;
+  flex-direction: column;
+}
+.bottom-dock.hidden { display: none; }
+
+/* ===== 统一右栏（Single Right Companion Pane） ===== */
+.resize-handle {
+  width: 5px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  position: relative;
+  margin-left: -2px;
+  margin-right: -3px;
+  z-index: 15;
+}
+.resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0; left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background .12s;
+}
+.resize-handle:hover::after, .resize-handle.dragging::after { background: var(--cta); }
+.resize-handle.hidden { display: none; }
+
+.right-pane {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--rail2);
+  border-left: 1px solid var(--hairline);
+  min-width: 0;
+  position: relative;
+}
+.right-pane.hidden { display: none; }
+.right-pane.expanded { flex: 1 !important; width: auto !important; }
+
+/* 方案 A 顶行：永不变形的「激活显字分段」导航 */
+.rp-nav-row {
+  height: 36px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline);
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--strip);
+}
+.rp-nav-row.hidden { display: none; }
+.rp-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.rp-tab {
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--l3);
+  position: relative;
+  transition: background .12s, color .12s, padding .12s;
+  flex-shrink: 0;
+}
+.rp-tab:hover { background: var(--hover); color: var(--l1); }
+.rp-tab .tab-label { display: none; }
+.rp-tab.active {
+  background: var(--seg-sel);
+  color: var(--l1);
+  font-weight: 500;
+  padding: 0 9px;
+}
+.rp-tab.active .tab-label { display: inline; }
+.rp-tab .badge {
+  font-size: 10px;
+  padding: 0 4.5px;
+  border-radius: 8px;
+  background: var(--inset);
+  color: var(--l2);
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.rp-tab .amber-dot {
+  width: 5.5px; height: 5.5px;
+  border-radius: 50%;
+  background: var(--amber);
+  animation: pulse 1.6s infinite;
+}
+.rp-pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+.width-pill {
+  font-size: 10px;
+  color: var(--l4);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--inset);
+  font-variant-numeric: tabular-nums;
+  margin-right: 2px;
+  opacity: 0;
+  transition: opacity .15s;
+}
+.right-pane.resizing .width-pill { opacity: 1; }
+
+/* 模块内容区 */
+.rp-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.panel-view {
+  flex: 1;
+  min-height: 0;
+  display: none;
+  flex-direction: column;
+}
+.panel-view.active { display: flex; }
+
+/* ===== 面板内共享次级头（稳定、无截断） ===== */
+.sub-head {
+  height: 34px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline);
+  padding: 0 8px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--rail2);
+  font-size: 12px;
+  color: var(--l2);
+}
+.sub-head .title {
+  font-weight: 500;
+  color: var(--l1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sub-head .muted { color: var(--l4); font-size: 11px; }
+.sub-head .sp { flex: 1; min-width: 4px; }
+.sub-head .actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.btn-xs {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--l2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.btn-xs:hover { background: var(--hover); color: var(--l1); }
+.btn-xs.active { background: var(--seg-sel); color: var(--l1); font-weight: 500; }
+.btn-xs.primary {
+  background: var(--cta);
+  color: var(--cta-text);
+  font-weight: 500;
+}
+.btn-xs.primary:hover { opacity: 0.92; }
+.btn-xs.outline {
+  border: 1px solid var(--hairline);
+  background: var(--inset);
+}
+.btn-xs.outline:hover { background: var(--raised); border-color: var(--field); }
+
+/* ===== 1. 文件模块（树 + 多标签预览 + 并排） ===== */
+.files-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.files-tree-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.files-body.side-by-side .files-tree-col {
+  flex: 0 0 196px;
+  border-right: 1px solid var(--hairline);
+}
+.files-body.preview-only .files-tree-col { display: none; }
+.files-preview-col {
+  flex: 1;
+  min-width: 0;
+  display: none;
+  flex-direction: column;
+  background: var(--canvas);
+}
+.files-body.preview-only .files-preview-col,
+.files-body.side-by-side .files-preview-col { display: flex; }
+
+.search-row {
+  padding: 8px 10px 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.search-box {
+  flex: 1;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--inset);
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--l4);
+  font-size: 12px;
+}
+.search-box input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--l1);
+  font-size: 12px;
+}
+.search-box input::placeholder { color: var(--l4); }
+.tree-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 6px 10px;
+}
+.tree-row {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--l2);
+  cursor: pointer;
+}
+.tree-row:hover { background: var(--hover); color: var(--l1); }
+.tree-row.selected { background: var(--rail-sel); color: var(--l1); }
+.tree-row.hidden-file { opacity: 0.56; }
+.tree-row .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-row .git-m {
+  font-size: 10.5px;
+  color: var(--warn-text);
+  font-weight: 600;
+}
+.tree-row .git-a {
+  font-size: 10.5px;
+  color: var(--ok-text);
+  font-weight: 600;
+}
+.tree-indent { padding-left: 22px; }
+
+/* 打开文件的轻多标签条 */
+.file-tabs-strip {
+  height: 34px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline);
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--rail2);
+}
+.file-tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.file-tabs-scroll::-webkit-scrollbar { display: none; }
+.ftab {
+  height: 24px;
+  max-width: 155px;
+  padding: 0 6px 0 7px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--l3);
+  flex-shrink: 0;
+}
+.ftab:hover { background: var(--hover); color: var(--l1); }
+.ftab.active { background: var(--seg-sel); color: var(--l1); font-weight: 500; }
+.ftab .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ftab .x {
+  width: 15px; height: 15px; border-radius: 3px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--l4); font-size: 11px;
+}
+.ftab .x:hover { background: var(--hover); color: var(--l1); }
+
+/* 精简后的 Markdown 阅读条（从 8 颗减到 4 颗） */
+.doc-toolbar {
+  height: 32px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--canvas);
+  position: relative;
+}
+.mini-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--inset);
+  gap: 1px;
+}
+.mini-seg button {
+  height: 20px; padding: 0 8px; border-radius: 4px; font-size: 11.5px; color: var(--l3);
+}
+.mini-seg button.active { background: var(--seg-sel); color: var(--l1); font-weight: 500; }
+.aa-popover {
+  position: absolute;
+  top: 34px; right: 10px;
+  z-index: 30;
+  width: 204px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--raised);
+  border: 1px solid var(--field);
+  box-shadow: var(--float-edge);
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+.aa-popover.open { display: flex; }
+.aa-row { display: flex; align-items: center; justify-content: space-between; color: var(--l2); }
+
+/* 文档阅读正文（复刻用户截图 3 的真实文档） */
+.doc-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px 26px;
+  user-select: text;
+}
+.doc-body.serif { font-family: Georgia, "Songti SC", "SimSun", serif; }
+.doc-body h1 { font-size: 19px; line-height: 1.38; margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--hairline); color: var(--l1); }
+.doc-body h2 { font-size: 15px; margin: 16px 0 8px; color: var(--l1); }
+.doc-body p { margin: 0 0 10px; font-size: 13px; line-height: 1.72; color: var(--l2); }
+.doc-body table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
+.doc-body th, .doc-body td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+.doc-body th { color: var(--l1); font-weight: 600; }
+.doc-body td { color: var(--l2); }
+.code-view {
+  flex: 1; overflow: auto; padding: 12px 14px;
+  font-size: 12px; line-height: 1.65; color: var(--l2);
+  background: var(--canvas); white-space: pre;
+}
+
+/* ===== 2. 改动模块（对齐流式无框折叠 Diff + 红斜纹/绿实条 + 双行号 + 行内高亮 + 批注） ===== */
+.git-sub-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.git-search-bar {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--canvas);
+  display: none;
+  align-items: center;
+  gap: 6px;
+}
+.git-search-bar.open { display: flex; }
+.git-search-bar input {
+  flex: 1; background: var(--inset); border: none; outline: none;
+  border-radius: 6px; height: 26px; padding: 0 8px; font-size: 12px; color: var(--l1);
+}
+.git-main-split {
+  flex: 1; min-height: 0; display: flex; overflow: hidden;
+}
+.git-nav-drawer {
+  width: 168px; flex-shrink: 0;
+  border-right: 1px solid var(--hairline);
+  background: var(--rail2);
+  padding: 6px; overflow-y: auto;
+  display: none; flex-direction: column; gap: 2px;
+}
+.git-nav-drawer.open { display: flex; }
+.git-nav-item {
+  width: 100%; padding: 5px 7px; border-radius: 6px;
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--l2); text-align: left;
+}
+.git-nav-item:hover { background: var(--hover); color: var(--l1); }
+.git-list {
+  flex: 1; overflow-y: auto; padding: 0 0 12px;
+  display: flex; flex-direction: column;
+  background: var(--canvas);
+}
+.diff-sec {
+  border-bottom: 1px solid var(--hairline);
+}
+.diff-sec-head {
+  height: 34px;
+  padding: 0 10px;
+  background: var(--rail2);
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.diff-sec-head:hover { background: var(--strip); }
+.diff-sec-head .chev { color: var(--l4); font-size: 10px; width: 12px; text-align: center; flex-shrink: 0; }
+.diff-sec-head .fname { color: var(--l1); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.diff-sec-head .fdir { color: var(--l4); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.diff-sec-head .sp { flex: 1; min-width: 6px; }
+.diff-sec-head .row-ops { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.stage-circle {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 1.4px solid var(--l4);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: transparent; transition: all .12s;
+}
+.stage-circle:hover { border-color: var(--l1); }
+.stage-circle.checked {
+  border-color: var(--ok-text);
+  background: var(--ok);
+  color: var(--ok-text);
+}
+.diff-fold-row {
+  height: 24px;
+  padding: 0 12px;
+  display: flex; align-items: center; gap: 8px;
+  font-size: 11px; color: var(--l4);
+  background: var(--canvas);
+  cursor: pointer;
+}
+.diff-fold-row:hover { background: var(--hover); color: var(--l2); }
+.stat-add { color: var(--diff-add-fg); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.stat-del { color: var(--diff-del-fg); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.diff-lines {
+  font-size: 11.5px;
+  line-height: 1.62;
+  padding: 2px 0;
+}
+.dline {
+  display: grid;
+  grid-template-columns: 4px 28px 28px minmax(0, 1fr) 24px;
+  align-items: stretch;
+  padding-right: 6px;
+}
+.dline:hover { background: var(--hover); }
+.dline.add { background: var(--diff-add-bg); }
+.dline.add .bar { background: var(--diff-add-fg); }
+.dline.del { background: var(--diff-del-bg); }
+.dline.del .bar {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--diff-del-fg),
+    var(--diff-del-fg) 2px,
+    transparent 2px,
+    transparent 4px
+  );
+}
+.dline .ln {
+  text-align: right; padding: 1px 6px 1px 0;
+  color: var(--l4); font-size: 10.5px; user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.dline .tx {
+  color: var(--l2); white-space: pre-wrap; word-break: break-word;
+  padding: 1px 4px 1px 6px;
+}
+.dline .tx mark.hl-add {
+  background: rgba(94, 194, 144, 0.28); color: var(--l1); border-radius: 2px; padding: 0 1px;
+}
+.dline .tx mark.hl-del {
+  background: rgba(229, 122, 130, 0.28); color: var(--l1); border-radius: 2px; padding: 0 1px;
+}
+.dline .comment-plus {
+  align-self: center;
+  width: 18px; height: 18px; border-radius: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--l3); opacity: 0; transition: opacity .1s;
+  font-size: 13px;
+}
+.dline:hover .comment-plus { opacity: 1; }
+.dline .comment-plus:hover { background: var(--cta); color: var(--cta-text); }
+.inline-comment-box {
+  margin: 4px 12px 8px 64px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--inset);
+  border: 1px solid var(--field);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.inline-comment-box input {
+  background: var(--canvas); border: 1px solid var(--hairline);
+  border-radius: 6px; padding: 5px 8px; font-size: 12px; outline: none;
+}
+.inline-comment-box input:focus { border-color: var(--cta); }
+.saved-note {
+  margin: 4px 12px 6px 64px;
+  padding: 6px 9px; border-radius: 7px;
+  background: var(--warn);
+  border: 1px solid rgba(212, 167, 89, 0.25);
+  font-size: 11.5px; color: var(--l1);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.git-comments-banner {
+  padding: 6px 10px;
+  border-top: 1px solid var(--hairline);
+  background: var(--warn);
+  display: none; align-items: center; gap: 8px;
+  font-size: 11.5px; color: var(--l1);
+}
+.git-comments-banner.open { display: flex; }
+.git-footer {
+  padding: 8px 10px;
+  border-top: 1px solid var(--hairline);
+  background: var(--rail2);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.commit-input-shell {
+  display: flex; align-items: center; gap: 4px;
+  height: 30px; padding: 0 4px 0 9px;
+  border-radius: 8px;
+  background: var(--composer);
+  border: 1px solid var(--composer-edge);
+}
+.commit-input-shell:focus-within { border-color: var(--field); }
+.commit-input-shell input {
+  flex: 1; min-width: 0; background: transparent; border: none; outline: none;
+  font-size: 12px; color: var(--l1);
+}
+.commit-input-shell input::placeholder { color: var(--l4); }
+.git-footer-row {
+  display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--l3);
+}
+.non-git-card {
+  margin: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.non-git-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px; border-radius: 7px;
+  cursor: pointer; font-size: 12px; color: var(--l2);
+}
+.non-git-item:hover { background: var(--hover); color: var(--l1); }
+
+/* ===== 3. 辅助终端（Shell · 统一轻子标签 + 选区回流主对话） ===== */
+.term-tabs {
+  display: flex; align-items: center; gap: 2px; min-width: 0;
+}
+.term-tab {
+  height: 24px; padding: 0 8px; border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 11.5px; color: var(--l3);
+  display: inline-flex; align-items: center; gap: 5px;
+  transition: background .12s, color .12s;
+}
+.term-tab:hover { background: var(--hover); color: var(--l1); }
+.term-tab.active { background: var(--inset); border-color: var(--hairline); color: var(--l1); font-weight: 500; }
+.term-tab .tx-x { width: 0; overflow: hidden; opacity: 0; transition: width .1s, opacity .1s; color: var(--l4); }
+.term-tab:hover .tx-x { width: 12px; opacity: 1; }
+.term-screen {
+  flex: 1; min-height: 0; overflow-y: auto;
+  background: var(--canvas);
+  padding: 10px 12px; font-size: 12px; line-height: 1.65; color: var(--l2);
+  user-select: text;
+}
+.term-prompt { color: var(--ok-text); }
+.term-dim { color: var(--l4); }
+.term-err-block {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--err);
+  border-left: 2.5px solid var(--err-text);
+  color: var(--err-text);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.term-input-row {
+  padding: 6px 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--canvas);
+  display: flex; align-items: center; gap: 7px;
+}
+.term-input-row input {
+  flex: 1; background: transparent; border: none; outline: none;
+  font-size: 12px; color: var(--l1);
+}
+
+/* ===== 4. 本地预览（唯一 1 条 34px 极简导航栏，端口下拉集成进地址栏） ===== */
+.preview-nav-bar {
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--rail2);
+  display: flex; align-items: center; gap: 4px;
+  position: relative;
+}
+.addr-pill {
+  flex: 1; min-width: 0;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  padding: 0 9px;
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--l2);
+  cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+.addr-pill:hover { border-color: var(--field); background: var(--strip); color: var(--l1); }
+.addr-pill .port-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok-text); flex-shrink: 0; }
+.port-dropdown {
+  position: absolute;
+  top: 38px; left: 66px; right: 92px;
+  z-index: 35;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--raised);
+  border: 1px solid var(--field);
+  box-shadow: var(--float-edge);
+  display: none; flex-direction: column; gap: 2px;
+}
+.port-dropdown.open { display: flex; }
+.preview-stage {
+  flex: 1; min-height: 0;
+  background: var(--canvas);
+  padding: 14px;
+  overflow: auto;
+  display: flex; justify-content: center; align-items: flex-start;
+}
+.preview-frame {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--rail2);
+  overflow: hidden;
+  transition: width .18s ease;
+}
+.preview-frame.mobile { width: 320px; }
+.pv-app-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex; align-items: center; justify-content: space-between;
+}
+.pv-metric-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px; padding: 12px 14px;
+}
+.pv-card {
+  padding: 10px; border-radius: 8px;
+  background: var(--inset); border: 1px solid var(--hairline);
+}
+.pv-bars {
+  display: flex; align-items: flex-end; gap: 6px; height: 68px;
+  padding: 0 14px 14px;
+}
+.pv-bars span { flex: 1; border-radius: 4px 4px 0 0; background: var(--cta); opacity: 0.78; }
+
+/* ===== 5. 侧边对话（对齐真实 ChatAsideCard：无框自由排版 + 与主对话齐平底栏） ===== */
+.aside-body {
+  flex: 1; min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 14px;
+  background: var(--canvas);
+}
+.aside-q {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 7px 12px;
+  border-radius: 13px;
+  background: var(--bubble);
+  font-size: 12.5px; line-height: 1.55; color: var(--l1);
+}
+.aside-a {
+  font-size: 12.5px; line-height: 1.68; color: var(--l2);
+}
+.aside-a-foot {
+  margin-top: 6px;
+  display: flex; align-items: center; gap: 4px;
+  font-size: 11px; color: var(--l4);
+}
+.aside-composer {
+  padding: 8px 12px 4px;
+  background: var(--canvas);
+}
+.aside-input-box {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 6px 6px 11px;
+  border-radius: 11px;
+  background: var(--composer);
+  border: 1px solid var(--composer-edge);
+}
+.aside-input-box:focus-within { border-color: var(--field); }
+.aside-input-box input {
+  flex: 1; background: transparent; border: none; outline: none; font-size: 12.5px;
+}
+.aside-foot {
+  height: 30px;
+  padding: 0 14px;
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; color: var(--l4);
+  background: var(--canvas);
+}
+
+/* ===== 6. 后台任务与端口（分组无重线列表） ===== */
+.tasks-body {
+  flex: 1; overflow-y: auto; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 14px;
+  background: var(--canvas);
+}
+.tasks-group-title {
+  font-size: 11px; color: var(--l4); padding: 0 4px 5px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.tasks-well {
+  border-radius: 10px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  padding: 4px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.tasks-row {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 8px; border-radius: 7px;
+  transition: background .1s;
+}
+.tasks-row:hover { background: var(--hover); }
+.tasks-row .info { flex: 1; min-width: 0; }
+.tasks-row .ttl { font-size: 12.5px; color: var(--l1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tasks-row .meta { font-size: 11px; color: var(--l4); }
+.tree-row .row-hover-act {
+  opacity: 0; transition: opacity .1s;
+  display: inline-flex; align-items: center; gap: 2px;
+}
+.tree-row:hover .row-hover-act { opacity: 1; }
+
+/* ===== 动态后台任务条（有事才现，无事零占用） ===== */
+.bg-bar-wrap {
+  flex-shrink: 0;
+  border-top: 1px solid var(--hairline);
+  background: var(--strip);
+  position: relative;
+}
+.bg-bar-wrap.hidden { display: none; }
+.bg-bar-trigger {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--l2);
+}
+.bg-bar-trigger:hover { background: var(--hover); color: var(--l1); }
+.bg-drawer {
+  border-top: 1px solid var(--hairline);
+  padding: 6px 8px 8px;
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--rail2);
+}
+.bg-drawer.open { display: flex; }
+.bg-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 7px;
+  border-radius: 7px;
+  background: var(--inset);
+  font-size: 11.5px;
+}
+.bg-item .info { flex: 1; min-width: 0; }
+.bg-item .ttl { color: var(--l1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bg-item .meta { font-size: 10.5px; color: var(--l4); }
+
+/* ===== 方案 B：最右缘 36px 静音工具轨 ===== */
+.right-rail {
+  width: 38px;
+  flex-shrink: 0;
+  background: var(--rail);
+  border-left: 1px solid var(--hairline);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0 8px;
+  gap: 4px;
+}
+.right-rail.visible { display: flex; }
+.rail-tool-btn {
+  width: 28px; height: 28px;
+  border-radius: 7px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--l3);
+  position: relative;
+  transition: background .12s, color .12s;
+}
+.rail-tool-btn:hover { background: var(--hover); color: var(--l1); }
+.rail-tool-btn.active { background: var(--seg-sel); color: var(--l1); }
+.rail-tool-btn.active::before {
+  content: "";
+  position: absolute;
+  right: -5px; top: 6px; bottom: 6px;
+  width: 2px; border-radius: 2px;
+  background: var(--amber);
+}
+.rail-tool-btn .rcount {
+  position: absolute;
+  right: 1px; top: 1px;
+  min-width: 13px; height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  font-size: 9px; line-height: 11px;
+  color: var(--l2);
+  text-align: center;
+}
+.rail-tool-btn .rdot {
+  position: absolute;
+  right: 4px; top: 4px;
+  width: 5.5px; height: 5.5px;
+  border-radius: 50%;
+  background: var(--amber);
+  animation: pulse 1.6s infinite;
+}
+.rail-bottom-slot {
+  margin-top: auto;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+}
+
+/* ===== 悬浮「⋯ 更多」菜单 ===== */
+.float-menu {
+  position: absolute;
+  z-index: 40;
+  min-width: 188px;
+  padding: 4px;
+  border-radius: 9px;
+  background: var(--raised);
+  border: 1px solid var(--field);
+  box-shadow: var(--float-edge);
+  display: none;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12px;
+}
+.float-menu.open { display: flex; }
+.float-menu button {
+  height: 28px; padding: 0 8px; border-radius: 6px;
+  display: flex; align-items: center; gap: 8px;
+  color: var(--l2); text-align: left;
+}
+.float-menu button:hover { background: var(--hover); color: var(--l1); }
+.float-menu .hint { margin-left: auto; font-size: 11px; color: var(--l4); }
+.float-menu .sep { height: 1px; background: var(--hairline); margin: 3px 4px; }
+
+/* ===== 下方决策对比卡 ===== */
+.compare-grid {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.cmp-card {
+  padding: 13px 15px;
+  border-radius: 11px;
+  background: var(--strip);
+  border: 1px solid var(--hairline);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.cmp-card:hover { border-color: var(--field); }
+.cmp-card.selected {
+  border-color: var(--amber);
+  background: var(--rail2);
+}
+.cmp-card h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  display: flex; align-items: center; gap: 7px;
+  color: var(--l1);
+}
+.cmp-card ul {
+  margin: 0; padding-left: 16px;
+  font-size: 12px; line-height: 1.68; color: var(--l2);
+}
+.cmp-card .con { color: var(--warn-text); }
+.compare-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+/* ===== 图二参考：概览浮层（Overview Popover） ===== */
+.overview-popover {
+  position: absolute;
+  z-index: 45;
+  width: 268px;
+  padding: 10px 8px 8px;
+  border-radius: 13px;
+  background: var(--raised);
+  border: 1px solid var(--field);
+  box-shadow: var(--float-edge);
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+}
+.overview-popover.open { display: flex; }
+.ov-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--l3);
+}
+.ov-row {
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12.5px;
+  color: var(--l1);
+  text-align: left;
+  transition: background .1s;
+}
+.ov-row:hover { background: var(--hover); }
+.ov-row .ov-ico { color: var(--l3); display: inline-flex; flex-shrink: 0; }
+.ov-row:hover .ov-ico { color: var(--l1); }
+.ov-row .ov-meta {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--l4);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.ov-sep { height: 1px; background: var(--hairline); margin: 4px 6px; }
+
+/* ===== 图三参考：右栏空态启动页（Empty Launcher） ===== */
+.empty-launcher {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 22px 20px;
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.launcher-inner {
+  width: 100%;
+  max-width: 420px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.launcher-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.launcher-search {
+  flex: 1;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  padding: 0 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--l4);
+  transition: border-color .14s, background .14s;
+}
+.launcher-search:focus-within {
+  border-color: var(--field);
+  background: var(--strip);
+}
+.launcher-search input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 12.5px;
+  color: var(--l1);
+}
+.launcher-search input::placeholder { color: var(--l4); }
+.launcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.launcher-item {
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--l2);
+  text-align: left;
+  transition: background .1s, color .1s;
+}
+.launcher-item:hover { background: var(--hover); color: var(--l1); }
+.launcher-item .li-ico { color: var(--l3); display: inline-flex; flex-shrink: 0; }
+.launcher-item:hover .li-ico { color: var(--l1); }
+.launcher-item .li-sub {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--l4);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.launcher-sec-label {
+  font-size: 11px;
+  color: var(--l4);
+  padding: 6px 11px 2px;
+}
+.launcher-recent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 10px;
+}
+.recent-pill {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  font-size: 11.5px;
+  color: var(--l2);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.recent-pill:hover { background: var(--raised); border-color: var(--field); color: var(--l1); }
+
+/* ===== 方案 D：按需动态工作标签条（非激活无框 · 悬停才显 × · 点 + 弹分组菜单） ===== */
+.dyn-tab {
+  height: 27px;
+  max-width: 152px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--l3);
+  flex-shrink: 0;
+  position: relative;
+  cursor: pointer;
+  transition: background .12s, color .12s, border-color .12s, padding .12s;
+}
+.dyn-tab:hover {
+  background: var(--hover);
+  color: var(--l1);
+  padding-right: 6px;
+}
+.dyn-tab.active {
+  background: var(--inset);
+  border-color: var(--field);
+  color: var(--l1);
+  font-weight: 500;
+}
+.dyn-tab .dt-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dyn-tab .dt-x {
+  width: 0;
+  overflow: hidden;
+  opacity: 0;
+  height: 16px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--l4);
+  font-size: 12px;
+  flex-shrink: 0;
+  transition: width .12s, opacity .12s;
+}
+.dyn-tab:hover .dt-x {
+  width: 16px;
+  opacity: 1;
+}
+.dyn-tab .dt-x:hover { background: var(--raised); color: var(--l1); }
+.dyn-plus-btn {
+  width: 26px; height: 26px; border-radius: 7px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--l3); flex-shrink: 0;
+  transition: background .12s, color .12s;
+}
+.dyn-plus-btn:hover { background: var(--hover); color: var(--l1); }
+.dyn-plus-btn.active { background: var(--seg-sel); color: var(--l1); }
+.plus-menu {
+  position: absolute;
+  z-index: 46;
+  width: 248px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--raised);
+  border: 1px solid var(--field);
+  box-shadow: var(--float-edge);
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+}
+.plus-menu.open { display: flex; }
+.pm-row {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12.5px;
+  color: var(--l1);
+  text-align: left;
+  transition: background .1s;
+}
+.pm-row:hover { background: var(--hover); }
+.pm-row .pm-ico { color: var(--l3); display: inline-flex; flex-shrink: 0; }
+.pm-row:hover .pm-ico { color: var(--l1); }
+.pm-row .pm-inline {
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pm-row .pm-kbd {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--l4);
+  font-family: "JetBrains Mono", Consolas, monospace;
+}
+.pm-sep { height: 1px; background: var(--hairline); margin: 4px 6px; }
+</style>
+</head>
+<body>
+
+<div class="review-shell">
+  <!-- ===== 顶部评审工具条 ===== -->
+  <div class="review-bar">
+    <div class="review-title">
+      <span class="mark">M<i></i></span>
+      <span>Mesa 右侧栏交互对比稿</span>
+    </div>
+
+    <div class="seg-group" id="schemeSeg" role="tablist" aria-label="选择布局方案">
+      <button class="seg-btn active" data-scheme="D">方案 D · 按需标签 + 菜单 <span class="rec-tag">最干净</span></button>
+      <button class="seg-btn" data-scheme="A">方案 A · 顶行显字分段</button>
+      <button class="seg-btn" data-scheme="B">方案 B · 36px 右缘静音轨</button>
+      <button class="seg-btn" data-scheme="C">方案 C · 顶栏直切 + 底栏终端</button>
+    </div>
+
+    <div class="review-divider"></div>
+
+    <button class="ctrl-chip" id="btnTryEmpty" title="清空已开面板，直接体验「空态打开右栏」（图三效果）">
+      <span class="dot" style="background:var(--cta)"></span>
+      <span>试看：空态打开右栏</span>
+    </button>
+
+    <button class="ctrl-chip" id="toggleGitMode" title="切换 Git 编程仓库 vs 非 Git 随手聊，对比图 4 的改动页签">
+      <span class="dot" style="background:var(--ok-text)"></span>
+      <span id="gitModeText">目录：Git 项目</span>
+    </button>
+
+    <button class="ctrl-chip" id="toggleBgTasks" title="切换有无后台运行任务，体验“有事才现、无事零占用”">
+      <span class="dot" style="background:var(--amber)"></span>
+      <span id="bgTasksText">后台：2 项运行中</span>
+    </button>
+
+    <button class="ctrl-chip" id="toggleTermDock" title="测试辅助终端停靠在右栏还是对话底部">
+      <span id="termDockText">终端位置：右栏</span>
+    </button>
+
+    <div class="seg-group" style="margin-left:auto" id="themeSeg">
+      <button class="seg-btn active" data-theme="neutral">极简灰蓝·深</button>
+      <button class="seg-btn" data-theme="ayu">暖炭琥珀</button>
+      <button class="seg-btn" data-theme="neutral-light">极简灰蓝·浅</button>
+    </div>
+  </div>
+
+  <div class="scheme-banner" id="schemeBanner">
+    <div id="schemeDesc"></div>
+    <div class="hints">
+      <span>可拖右栏边线试窄宽不截断</span>
+      <span><span class="kbd">Ctrl+;</span> 侧边提问</span>
+      <span><span class="kbd">Ctrl+J</span> 辅助终端</span>
+      <span><span class="kbd">Esc</span> 退出铺满</span>
+    </div>
+  </div>
+
+  <!-- ===== Mesa 主窗口模拟 ===== -->
+  <div class="mesa-window" id="mesaWindow">
+    <!-- 系统标题栏 -->
+    <div class="titlebar">
+      <button class="tb-icon-btn" id="btnToggleLeft" title="收起/展开左侧栏">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+      </button>
+      <button class="tb-icon-btn" title="搜索对话和项目">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      </button>
+      <span class="tb-spacer"></span>
+      <button class="tb-pill">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+        帮助
+      </button>
+      <button class="tb-pill">命令面板 <span class="kbd">Ctrl+K</span></button>
+      <div class="win-ctrls">
+        <span class="win-ctrl">─</span>
+        <span class="win-ctrl">□</span>
+        <span class="win-ctrl close">✕</span>
+      </div>
+    </div>
+
+    <div class="mesa-body">
+      <!-- 左侧导航栏 -->
+      <aside class="left-rail" id="leftRail">
+        <div class="rail-item">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+          <span>新对话</span>
+        </div>
+        <div class="rail-item">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+          <span>新项目</span>
+        </div>
+        <div class="rail-item">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <span>工作台</span>
+        </div>
+
+        <div class="rail-sec-title"><span>最近对话</span><span>3</span></div>
+        <div class="rail-item active">
+          <span class="rail-dot" style="background:var(--ok-text)"></span>
+          <span>桌面工具技术选型与右栏优化</span>
+        </div>
+        <div class="rail-item rail-sub"><span>文献精读 · 综述初稿</span></div>
+        <div class="rail-item rail-sub"><span>重构端口监听逻辑</span></div>
+
+        <div class="rail-foot">
+          <div class="rail-item">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20V10M18 20V4M6 20v-4"/></svg>
+            <span>用量</span>
+          </div>
+          <div class="rail-item">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>设置</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 中央主对话区 -->
+      <main class="center-col" id="centerCol">
+        <!-- 主对话顶栏（按方案 A/B/C 自动切换右上角按钮形态） -->
+        <div class="chat-head">
+          <span class="chat-head-title">桌面工具技术选型与右栏优化</span>
+          <span class="chat-head-ctx" id="chatCtxPill">mesa-app · main</span>
+          <div class="chat-head-actions" id="chatHeadActions"></div>
+        </div>
+
+        <!-- 对话流 -->
+        <div class="chat-scroll" id="chatScroll">
+          <div class="chat-inner" id="chatInner">
+            <div class="msg-user">帮我整理一份 Python、Rust、TypeScript 桌面工具开发选型对比文档，并顺便起一个本地预览看表格渲染效果。</div>
+            <div class="msg-ai">
+              <div class="step-line">
+                <span style="color:var(--ok-text)">✓</span> 已读取 3 个文件 · 写入 2 处改动 · 耗时 14s
+              </div>
+              <p>已经整理完技术选型对比文档，并更新了表格组件样式，点击下面文件可以直接在右栏预览：</p>
+              <p>
+                <span class="file-chip" onclick="openFile('desktop-tool-language-comparison.md')">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--ok-text)" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                  desktop-tool-language-comparison.md
+                </span>
+                <span class="file-chip" onclick="openFile('playground_demo.ts')">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--cta)" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                  playground_demo.ts
+                </span>
+              </p>
+              <p>你可以在右侧切到 <strong>改动</strong> 逐行加批注发回给我，也可以直接点开 <strong>终端</strong> 跑单测，或者切到 <strong>预览</strong> 看 <span class="mono" style="color:var(--l2)">localhost:5173</span> 效果。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 主输入框 -->
+        <div class="composer-wrap">
+          <div class="composer">
+            <textarea id="mainComposer" rows="2" placeholder="继续对话，或输入 /btw 在侧边提问…"></textarea>
+            <div class="composer-bar">
+              <div class="composer-left">
+                <button class="icon-btn" style="width:24px;height:24px" title="插入文件 / 技能 / 出图">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+                <span>glm-5.3-flash · 默认</span>
+              </div>
+              <button class="send-btn" id="btnMainSend" title="发送（Enter）">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部状态栏 -->
+        <div class="chat-statusbar">
+          <div class="sb-inner">
+            <span class="mono" id="sbPath">~/mesa-app</span>
+            <button class="sb-link" onclick="openModule('git')" id="sbGitBtn">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+              <span id="sbGitText">main · 3 改动</span>
+            </button>
+            <div class="sb-right">
+              <span>上下文 24%</span>
+              <button class="sb-link" id="sbBgHint" onclick="toggleBgDrawerFromStatus()">
+                <span class="rail-dot" style="background:var(--ok-text)"></span>
+                <span>2 后台</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部停靠终端抽屉（选择“终端停靠底部”或方案 C 点终端时出现） -->
+        <div class="bottom-dock hidden" id="bottomTermDock">
+          <div class="sub-head">
+            <div class="term-tabs">
+              <button class="term-tab active">pwsh · mesa-app</button>
+              <button class="term-tab">vite :5173</button>
+              <button class="icon-btn" style="width:22px;height:22px" title="新建 Shell">+</button>
+            </div>
+            <span class="sp"></span>
+            <button class="btn-xs" onclick="setTermDock('right')" title="切回右侧栏停靠">移到右侧</button>
+            <button class="icon-btn" style="width:24px;height:24px" onclick="closeBottomTerm()" title="收起底栏终端">✕</button>
+          </div>
+          <div class="term-screen mono" id="bottomTermScreen"></div>
+          <div class="term-input-row">
+            <span class="mono" style="color:var(--ok-text);font-size:12px">❯</span>
+            <input class="mono" placeholder="输入命令回车模拟执行（如 npm test / git status）…" onkeydown="handleTermEnter(event, 'bottom')" />
+          </div>
+        </div>
+      </main>
+
+      <!-- 右栏拖拽手柄 -->
+      <div class="resize-handle" id="resizeHandle" title="拖动调整右栏宽度；双击恢复默认"></div>
+
+      <!-- ===== 统一右侧栏（Single Right Companion Pane） ===== -->
+      <aside class="right-pane" id="rightPane" style="width: 448px">
+        <!-- 方案 A 顶行（方案 B/C 自动隐藏，省出 36px 高度） -->
+        <div class="rp-nav-row" id="rpNavRow">
+          <div class="rp-tabs" id="rpTabs" role="tablist"></div>
+          <div class="rp-pane-actions">
+            <span class="width-pill mono" id="widthPill">448px</span>
+            <button class="icon-btn" id="btnExpandA" onclick="toggleExpand()" title="右栏铺满 / 还原（Esc）">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            </button>
+            <button class="icon-btn" onclick="toggleRightOpen(false)" title="收起右栏">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/><path d="m10 9 3 3-3 3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 5 大模块 + 空态启动页内容宿主（全部 DOM 保活切换，不丢编辑/滚屏状态） -->
+        <div class="rp-content">
+
+          <!-- === 空态启动页（参考图三，Mesa 科研+编程实况增强版） === -->
+          <section class="panel-view" id="view-empty">
+            <div class="empty-launcher">
+              <div class="launcher-inner">
+                <div class="launcher-search-row">
+                  <div class="launcher-search">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    <input id="launcherSearchInput" placeholder="搜文件名、输入本地地址（localhost:5173）…" oninput="renderEmptyLauncher()" onkeydown="handleLauncherKey(event)" />
+                  </div>
+                </div>
+                <div class="launcher-list" id="launcherList"></div>
+                <div id="launcherRecentWrap"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- === 模块 1：文件（重构为最多 1 层内部条：文件树顶栏 / 单行文档工具条） === -->
+          <section class="panel-view active" id="view-files">
+            <!-- 文件树次工具条（34px）：目录名 + 新建 + 隐藏开关 + ⋯（从 4 颗减为 3 颗） -->
+            <div class="sub-head" id="filesTreeHead">
+              <span class="title" id="treeRootTitle">mesa-app</span>
+              <span class="muted" id="treeFilterNote">已隐藏缓存目录</span>
+              <span class="sp"></span>
+              <div class="actions">
+                <button class="icon-btn" style="width:24px;height:24px" onclick="showToast('新建文件或文件夹（单入口下拉）')" title="新建文件 / 文件夹">
+                  <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+                <button class="icon-btn" style="width:24px;height:24px" id="btnToggleHidden" onclick="toggleHiddenFiles()" title="显示/隐藏 .ccode、__pycache__ 等缓存项">
+                  <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+                <button class="icon-btn" style="width:24px;height:24px" onclick="showToast('刷新文件树 · 在系统管理器打开 · 复制目录路径')" title="更多目录操作">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+                </button>
+                <span class="bc-extra-actions"></span>
+              </div>
+            </div>
+
+            <!-- 仅在打开了 2+ 个文件时露出轻量文件切换条；单文件时直接只留 1 层文档条，零堆叠！ -->
+            <div class="file-tabs-strip" id="fileTabsStrip" style="display:none">
+              <button class="icon-btn" style="width:24px;height:24px" onclick="backToTree()" title="返回文件树">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
+              </button>
+              <div class="file-tabs-scroll" id="openFileTabs"></div>
+              <span class="bc-extra-actions"></span>
+            </div>
+
+            <div class="files-body" id="filesBody">
+              <!-- 文件树 -->
+              <div class="files-tree-col">
+                <div class="search-row">
+                  <div class="search-box">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    <input id="fileSearchInput" placeholder="搜文件名或后缀 (pdf / .docx)" oninput="renderFileTree()" />
+                  </div>
+                </div>
+                <div class="tree-list" id="treeList"></div>
+              </div>
+
+              <!-- 文件预览区：唯一 1 条干净的 34px 文档条（合并返回树 + 阅读/编辑 + 目录 + 查找 + Aa + 并排 + ⋯） -->
+              <div class="files-preview-col">
+                <div class="doc-toolbar" id="docToolbar" style="height:34px;background:var(--rail2)">
+                  <button class="icon-btn" id="btnDocBackTree" style="width:24px;height:24px" onclick="backToTree()" title="返回文件树">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
+                  </button>
+                  <div class="mini-seg" id="docModeSeg">
+                    <button class="active" id="btnDocRead" onclick="setDocMode('read')">阅读</button>
+                    <button id="btnDocEdit" onclick="setDocMode('edit')">编辑</button>
+                  </div>
+                  <button class="btn-xs" id="btnDocToc" onclick="showToast('已切换文档目录大纲')">目录</button>
+                  <span style="flex:1"></span>
+                  <button class="icon-btn" style="width:24px;height:24px" onclick="showToast('文内查找（Ctrl+F）')" title="文内查找">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  </button>
+                  <button class="btn-xs" id="btnAa" onclick="toggleAaPopover()" title="排版：衬线字体与字号">Aa</button>
+                  <button class="icon-btn" style="width:24px;height:24px" id="btnSideBySide" onclick="toggleFilesSideBySide()" title="左树右预览并排">
+                    <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg>
+                  </button>
+                  <button class="icon-btn" style="width:24px;height:24px" onclick="toggleFileMoreMenu(event)" title="更多（拆出独立窗、文件版本、沉浸阅读、复制路径）">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+                  </button>
+                  <span class="bc-extra-actions"></span>
+
+                  <!-- Aa 排版轻量浮层（收掉原来的 衬线 / A- / A+ 三颗常驻按钮） -->
+                  <div class="aa-popover" id="aaPopover">
+                    <div class="aa-row">
+                      <span>衬线字体</span>
+                      <button class="btn-xs outline" id="btnSerifToggle" onclick="toggleSerif()">关</button>
+                    </div>
+                    <div class="aa-row">
+                      <span>阅读字号</span>
+                      <div style="display:flex;gap:4px;align-items:center">
+                        <button class="btn-xs outline" onclick="stepFont(-1)">A-</button>
+                        <span class="mono" id="fontSizeVal" style="font-size:11px;color:var(--l3)">13px</span>
+                        <button class="btn-xs outline" onclick="stepFont(1)">A+</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div id="docPreviewHost" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- === 模块 2：改动（对齐流式可折叠 Diff + 红斜纹/绿实条 + 双行号 + 紧凑提交底栏） === -->
+          <section class="panel-view" id="view-git">
+            <div class="sub-head">
+              <button class="btn-xs" id="gitScopeBtn" onclick="cycleGitScope()" title="切换改动范围：未提交工作树 / 相对 main / 本轮改动" style="padding:0 6px;color:var(--l1);font-weight:500">
+                <span id="gitHeadTitle">main → 工作树</span>
+                <span style="color:var(--l4);font-size:10px">▾</span>
+              </button>
+              <span class="sp"></span>
+              <div class="actions">
+                <span class="stat-add mono" id="gitAddStat">+17</span>
+                <span class="stat-del mono" id="gitDelStat" style="margin-right:4px">−22</span>
+                <button class="icon-btn" id="btnGitSearch" style="width:24px;height:24px" onclick="toggleGitSearch()" title="在改动里搜索文件名或代码">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                </button>
+                <button class="icon-btn" id="btnGitDrawer" style="width:24px;height:24px" onclick="toggleGitDrawer()" title="显示/隐藏变更文件目录抽屉">
+                  <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                </button>
+                <button class="icon-btn" style="width:24px;height:24px" onclick="toggleAllDiffFolds()" title="全部展开 / 折叠所有文件改动">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+                </button>
+                <span class="bc-extra-actions"></span>
+              </div>
+            </div>
+            <div class="git-search-bar" id="gitSearchBar">
+              <input id="gitSearchInput" placeholder="过滤变更文件名或修改内容…" oninput="renderGitPanel()" />
+              <button class="btn-xs" onclick="document.getElementById('gitSearchInput').value='';toggleGitSearch()">关闭</button>
+            </div>
+            <div class="git-main-split">
+              <div class="git-nav-drawer" id="gitNavDrawer"></div>
+              <div class="git-list" id="gitListHost"></div>
+            </div>
+            <div class="git-comments-banner" id="gitCommentsBanner">
+              <span style="flex:1">已写 <strong id="commentCountBadge">0</strong> 条行内批注</span>
+              <button class="btn-xs" onclick="state.diffComments={};renderGitPanel()">清空</button>
+              <button class="btn-xs primary" onclick="sendReviewCommentsToChat()">发回主对话修改 ↗</button>
+            </div>
+            <div class="git-footer" id="gitFooter">
+              <div class="commit-input-shell">
+                <input id="commitMsgInput" placeholder="填写提交说明（可留空，Enter 提交）…" onkeydown="if(event.key==='Enter'){showToast('已提交选中改动到 main');this.value='';}" />
+                <button class="icon-btn" style="width:24px;height:24px" onclick="document.getElementById('commitMsgInput').value='refactor(right-pane): 统一右侧按需动态标签与改动视图';showToast('已由 AI 生成提交说明')" title="AI 生成提交说明">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+                </button>
+              </div>
+              <div class="git-footer-row">
+                <span id="gitSelectedSummary" class="mono">已选 3/3 文件</span>
+                <span style="flex:1"></span>
+                <button class="btn-xs outline" onclick="showToast('已推送本地提交到远程（可一键建 PR）')">推送</button>
+                <button class="btn-xs primary" onclick="showToast('已提交选中改动到 main')">提交</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- === 模块 3：终端（辅助 Shell · 单一 34px 顶条） === -->
+          <section class="panel-view" id="view-terminal">
+            <div class="sub-head">
+              <div class="term-tabs">
+                <button class="term-tab active">pwsh <span class="tx-x" onclick="event.stopPropagation();showToast('已关闭此 Shell')">×</span></button>
+                <button class="term-tab">vite :5173 <span class="tx-x" onclick="event.stopPropagation();showToast('已关闭此 Shell')">×</span></button>
+                <button class="icon-btn" style="width:22px;height:22px" onclick="showToast('已按当前目录新建辅助 Shell')" title="新建 Shell">+</button>
+              </div>
+              <span class="sp"></span>
+              <div class="actions">
+                <button class="icon-btn" style="width:24px;height:24px" onclick="showToast('搜索终端输出')" title="搜索输出">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                </button>
+                <button class="icon-btn" style="width:24px;height:24px" onclick="state.termLines=[];renderTerminals();showToast('已清屏')" title="清屏">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
+                </button>
+                <button class="btn-xs" onclick="setTermDock('bottom')" title="停靠到主对话底部（视野更宽）">停靠底部</button>
+                <span class="bc-extra-actions"></span>
+              </div>
+            </div>
+            <div class="term-screen mono" id="rightTermScreen"></div>
+            <div class="term-input-row">
+              <span class="mono" style="color:var(--ok-text);font-size:12px">❯</span>
+              <input class="mono" placeholder="在当前目录执行命令（不打断主对话 Agent）…" onkeydown="handleTermEnter(event, 'right')" />
+            </div>
+          </section>
+
+          <!-- === 模块 4：本地预览（3 行压成唯一 1 条 36px 导航栏，端口切换集成进地址胶囊！） === -->
+          <section class="panel-view" id="view-preview">
+            <div class="preview-nav-bar">
+              <button class="icon-btn" style="width:24px;height:24px" onclick="showToast('后退')" title="后退">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
+              </button>
+              <button class="icon-btn" style="width:24px;height:24px" onclick="showToast('已刷新预览')" title="刷新">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              </button>
+              <button class="addr-pill mono" id="addrPillBtn" onclick="togglePortDropdown(event)" title="点击切换已发现的本地端口与 HTML 报告">
+                <span class="port-dot" id="addrPortDot"></span>
+                <span id="previewUrlText" style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">localhost:5173/comparison</span>
+                <span style="color:var(--l4);font-size:10px">▾</span>
+              </button>
+              <button class="icon-btn" id="btnVpToggle" style="width:24px;height:24px" onclick="toggleViewport()" title="切换桌面 / 手机视口">
+                <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              </button>
+              <button class="icon-btn" style="width:24px;height:24px" onclick="capturePreviewToChat()" title="截取当前画面发给主对话">
+                <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+              </button>
+              <button class="icon-btn" style="width:24px;height:24px" onclick="showToast('在系统浏览器打开 · 拆出独立预览窗')" title="更多预览操作">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+              </button>
+              <span class="bc-extra-actions"></span>
+
+              <!-- 端口 & 本地 HTML 下拉切换（省去一整行冗余端口条！） -->
+              <div class="port-dropdown" id="portDropdown">
+                <div style="font-size:10.5px;color:var(--l4);padding:3px 8px">自动发现的本地服务与 HTML</div>
+                <button class="pm-row" onclick="switchPreviewTarget('vite')">
+                  <span class="rail-dot" style="background:var(--ok-text)"></span>
+                  <span class="mono">:5173</span>
+                  <span style="color:var(--l3);font-size:11.5px">vite dev server</span>
+                </button>
+                <button class="pm-row" onclick="switchPreviewTarget('quarto')">
+                  <span class="rail-dot" style="background:var(--amber)"></span>
+                  <span>report.html</span>
+                  <span style="color:var(--l3);font-size:11.5px">本地沙箱报告</span>
+                </button>
+              </div>
+            </div>
+            <div class="preview-stage">
+              <div class="preview-frame" id="previewFrame">
+                <div class="pv-app-head">
+                  <div>
+                    <div style="font-size:13px;font-weight:600;color:var(--l1)" id="pvTitle">桌面工具选型性能看板</div>
+                    <div style="font-size:11px;color:var(--l4)" id="pvSub">实时热更新 · 由 portwatch 自动识别</div>
+                  </div>
+                  <span style="font-size:10.5px;padding:2px 6px;border-radius:5px;background:var(--ok);color:var(--ok-text)">200 OK</span>
+                </div>
+                <div class="pv-metric-grid">
+                  <div class="pv-card">
+                    <div style="font-size:11px;color:var(--l4)">Tauri 包体积</div>
+                    <div style="font-size:17px;font-weight:600;margin-top:2px">8.4 MB</div>
+                  </div>
+                  <div class="pv-card">
+                    <div style="font-size:11px;color:var(--l4)">冷启动耗时</div>
+                    <div style="font-size:17px;font-weight:600;margin-top:2px;color:var(--ok-text)">310 ms</div>
+                  </div>
+                </div>
+                <div class="pv-bars">
+                  <span style="height:28%"></span>
+                  <span style="height:54%"></span>
+                  <span style="height:86%;background:var(--amber)"></span>
+                  <span style="height:72%"></span>
+                  <span style="height:44%"></span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- === 模块 5：侧边对话（无框自由排版 + 与主对话齐平底栏） === -->
+          <section class="panel-view" id="view-aside">
+            <div class="sub-head">
+              <div class="term-tabs" style="flex:1;overflow-x:auto">
+                <button class="term-tab active" id="asideTab1" onclick="switchAsideThread(1)">
+                  <span style="color:var(--amber)">●</span> Tauri 多窗口内存？
+                </button>
+                <button class="term-tab" id="asideTab2" onclick="switchAsideThread(2)">新提问</button>
+                <button class="icon-btn" style="width:22px;height:22px" onclick="switchAsideThread(2)" title="新建侧边提问">+</button>
+              </div>
+              <div class="actions">
+                <button class="icon-btn" style="width:24px;height:24px" onclick="state.asideMessages[state.asideThread]=[];renderAside();showToast('已清空当前侧边提问')" title="清空记录">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                </button>
+                <span class="bc-extra-actions"></span>
+              </div>
+            </div>
+            <div class="aside-body" id="asideBody"></div>
+            <div class="aside-composer">
+              <div class="aside-input-box">
+                <input id="asideInput" placeholder="顺口问一句，不打断也不污染主对话…" onkeydown="handleAsideEnter(event)" />
+                <button class="send-btn" style="width:24px;height:24px" onclick="submitAside()">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="aside-foot">
+              <span>只读 · 可查文件</span>
+              <button class="btn-xs" style="height:20px;font-size:11px;color:var(--l3)" onclick="showToast('独立模型选择：自动跟随 / 任选本机已安装连接')">自动跟随 · claude-sonnet ▾</button>
+            </div>
+          </section>
+
+          <!-- === 模块 6：后台任务与端口（单一筛选顶条 + .ccode-well 分组清单） === -->
+          <section class="panel-view" id="view-tasks">
+            <div class="sub-head">
+              <div class="mini-seg" id="tasksFilterSeg">
+                <button class="active" data-tf="all" onclick="setTaskFilter('all')">全部</button>
+                <button data-tf="runs" onclick="setTaskFilter('runs')">后台运行</button>
+                <button data-tf="ports" onclick="setTaskFilter('ports')">本地端口</button>
+              </div>
+              <span class="sp"></span>
+              <div class="actions">
+                <button class="icon-btn" style="width:24px;height:24px" onclick="state.bgTasksAlive={bgItemPort:true,bgItemRun:true};renderAll();showToast('已刷新后台状态')" title="刷新状态">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                </button>
+                <button class="btn-xs" style="color:var(--l3)" onclick="state.bgTasksAlive={bgItemPort:false,bgItemRun:false};renderAll();showToast('已请求停止全部后台项')" title="停止全部后台运行与端口">全停</button>
+                <span class="bc-extra-actions"></span>
+              </div>
+            </div>
+            <div class="tasks-body" id="tasksViewHost"></div>
+          </section>
+
+        </div>
+
+        <!-- ===== 动态后台任务条（仅在有运行中任务/端口时出现，平时 0px） ===== -->
+        <div class="bg-bar-wrap" id="bgBarWrap">
+          <button class="bg-bar-trigger" onclick="toggleBgDrawer()">
+            <span class="rail-dot" style="background:var(--ok-text)"></span>
+            <span id="bgSummaryText" style="flex:1;text-align:left">1 个本地服务 :5173 · 1 个后台任务</span>
+            <span id="bgChevron" style="color:var(--l4);font-size:11px">展开 ▴</span>
+          </button>
+          <div class="bg-drawer" id="bgDrawer">
+            <div class="bg-item" id="bgItemPort">
+              <span class="rail-dot" style="background:var(--ok-text)"></span>
+              <div class="info">
+                <div class="ttl mono">:5173 · vite dev server</div>
+                <div class="meta">当前项目监听端口 · PID 18420</div>
+              </div>
+              <button class="btn-xs outline" onclick="openModule('preview');toggleBgDrawer(false)">去预览</button>
+              <button class="btn-xs" style="color:var(--err-text)" onclick="stopBgItem('bgItemPort')">停止</button>
+            </div>
+            <div class="bg-item" id="bgItemRun">
+              <span class="rail-dot" style="background:var(--amber)"></span>
+              <div class="info">
+                <div class="ttl">定时文献追踪 · 无头运行中</div>
+                <div class="meta">Claude Code · 已跑 1m 42s</div>
+              </div>
+              <button class="btn-xs" style="color:var(--err-text)" onclick="stopBgItem('bgItemRun')">停止</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- ===== 方案 B 专属：最右缘 36px 静音工具轨 ===== -->
+      <nav class="right-rail" id="rightRail" aria-label="右侧工具轨"></nav>
+    </div>
+
+    <!-- 文件更多浮层 -->
+    <div class="float-menu" id="fileMoreMenu" style="min-width:206px">
+      <button onclick="showToast('已在新窗口拆出预览（保留未保存修改）');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/></svg>
+        在新窗口打开
+      </button>
+      <button onclick="toggleExpand();closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        右栏铺满 / 还原 <span class="hint">Esc</span>
+      </button>
+      <button onclick="showToast('打开文件留存版本历史');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+        文件版本
+      </button>
+      <button onclick="showToast('进入笔记｜PDF｜Agent 三栏沉浸阅读');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+        沉浸阅读
+      </button>
+      <div class="sep"></div>
+      <button onclick="showToast('用系统默认应用打开');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        用系统默认应用打开
+      </button>
+      <button onclick="showToast('已复制绝对路径');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        复制路径
+      </button>
+    </div>
+
+    <!-- 图二参考：概览浮层（无焦虑彩点，直接展示实况摘要） -->
+    <div class="overview-popover" id="overviewPopover"></div>
+
+    <!-- 方案 D：「+」按需添加面板分组菜单（悬停不打断当前页面） -->
+    <div class="plus-menu" id="plusMenu"></div>
+
+    <!-- 主对话 ⋯ 更多菜单（三段清晰分组 · 全行配 13px 描边图标 · 关掉不标危险红） -->
+    <div class="float-menu" id="chatMoreMenu" style="min-width:228px">
+      <button onclick="showToast('打开聊天内搜索（搜索消息、命令与输出）');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        搜索聊天 <span class="hint">Ctrl+F</span>
+      </button>
+      <button onclick="showToast('就地重命名当前对话标题（收起侧栏也能改）');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+        重命名对话
+      </button>
+      <button onclick="showToast('已从当前节点分叉出新对话（原对话不变）');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg>
+        分叉成新对话
+      </button>
+      <button onclick="showToast('已导出当前对话为 Markdown 文档（无需跳转对话页）');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        导出 Markdown
+      </button>
+      <div class="sep"></div>
+      <button onclick="showToast('空闲时切回终端模式打开');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        改用终端模式打开
+      </button>
+      <button onclick="showToast('交接出口：在外部终端 / Codex / Claude 客户端打开，或复制恢复命令');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        在外部终端 / 客户端继续…
+      </button>
+      <button onclick="showToast('已在资源管理器 / 访达中打开当前工作目录');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+        在资源管理器中打开目录
+      </button>
+      <button id="menuConvertProject" style="display:none" onclick="showToast('将当前随手聊转为正式项目（补回原生聊天模式缺失出口）');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+        转为项目…
+      </button>
+      <div class="sep"></div>
+      <button onclick="showToast('停下当前 Agent 并收起标签（聊天记录保留在侧栏，不删历史）');closeMenus()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--l3)" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="var(--l3)"/></svg>
+        关掉这段对话 <span class="hint">Ctrl+Shift+W</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ===== 底部 4 套方案快速对照卡（点击即可切换） ===== -->
+  <div class="compare-grid cols-4" id="compareCards">
+    <div class="cmp-card selected" data-scheme="D" onclick="setScheme('D')">
+      <h3>方案 D · 概览浮层 + 空态启动页 <span style="font-size:10.5px;padding:1px 6px;border-radius:4px;background:var(--ok);color:var(--ok-text)">融合图二/三</span></h3>
+      <ul>
+        <li><strong>去彩点噪音</strong>：顶栏仅 <code>[概览] [右栏] [⋯]</code>，状态实数进概览卡。</li>
+        <li><strong>空态极清爽</strong>：无已开面板时展示搜索 + 实况启动页；点 <code>+</code> 随时再开。</li>
+        <li><strong>按需动态标签</strong>：用几个开几个、用完 <code>×</code> 关掉，不摆一堆空页签。</li>
+        <li class="con">取舍：首次开某功能比固定槽多点 1 下（或直接走概览卡/快捷键一步达）。</li>
+      </ul>
+    </div>
+    <div class="cmp-card" data-scheme="A" onclick="setScheme('A')">
+      <h3>方案 A · 顶行显字分段</h3>
+      <ul>
+        <li><strong>收起 0px 占用</strong>：纯对话画布最克制，延续 Mesa 极简基因。</li>
+        <li><strong>顶行永不变形</strong>：激活项显 2 字 + 其余收为图标，窄到 340px 绝不截断。</li>
+        <li><strong>切换永远 1 步</strong>：5 大模块常驻顶行，来回切最快。</li>
+        <li class="con">取舍：平时不用的模块图标也会占着顶行槽位。</li>
+      </ul>
+    </div>
+    <div class="cmp-card" data-scheme="B" onclick="setScheme('B')">
+      <h3>方案 B · 36px 右缘静音轨</h3>
+      <ul>
+        <li><strong>主对话顶栏最干净</strong>：右上角彻底只留一颗 <code>⋯</code>。</li>
+        <li><strong>纵向多 36px 阅读高度</strong>：文件标签 / 地址栏 / Shell 标签直接顶格。</li>
+        <li><strong>全工具一步直达</strong>：无需先开右栏再切模块，学习成本最低。</li>
+        <li class="con">取舍：右栏收起时窗口最右缘常驻一条 38px 竖轨。</li>
+      </ul>
+    </div>
+    <div class="cmp-card" data-scheme="C" onclick="setScheme('C')">
+      <h3>方案 C · 顶栏直切 + 底栏终端</h3>
+      <ul>
+        <li><strong>兼得 0px 收起 + 省 36px 顶条</strong>：模块切换放主对话顶栏胶囊组。</li>
+        <li><strong>终端默认停靠底部</strong>：横向更宽，适合看长日志与测试报错。</li>
+        <li><strong>接近 Codex / Cursor 直觉</strong>：右上角一眼全览所有副屏。</li>
+        <li class="con">取舍：对话顶栏右上角常驻 5 颗图标，比方案 D/B 略热闹。</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<script>
+const ICONS = {
+  files: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+  git: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M12 10v6"/><path d="M9 19h6"/></svg>',
+  terminal: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+  preview: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+  aside: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4c0-1.1.9-2 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg>',
+  panelRight: '<svg width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>',
+  more: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
+  expand: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+  collapse: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/><path d="m10 9 3 3-3 3"/></svg>',
+  activity: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+  overview: '<svg width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>',
+  plus: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+};
+
+const MODULES = [
+  { id: 'files', label: '文件', title: '文件与预览' },
+  { id: 'git', label: '改动', title: '改动与批注' },
+  { id: 'terminal', label: '终端', title: '当前目录辅助 Shell（Ctrl+J）' },
+  { id: 'preview', label: '预览', title: '本地端口与 HTML 预览' },
+  { id: 'aside', label: '侧问', title: '侧边提问 /btw（Ctrl+;）' },
+];
+
+const FILES_DATA = [
+  { name: '.ccode', kind: 'dir', hidden: true },
+  { name: '__pycache__', kind: 'dir', hidden: true },
+  { name: 'src', kind: 'dir' },
+  { name: 'desktop-tool-language-comparison.md', kind: 'md', git: 'M' },
+  { name: 'playground_demo.ts', kind: 'code', git: 'M' },
+  { name: 'data.csv', kind: 'data' },
+  { name: 'stream_demo.py', kind: 'code', git: 'A' },
+  { name: 'notes.txt', kind: 'txt' },
+  { name: 'plan_a.txt', kind: 'txt' },
+];
+
+const DIFF_FILES = [
+  {
+    id: 'changelog',
+    name: 'CHANGELOG.md',
+    dir: '',
+    add: 1,
+    del: 0,
+    unmodifiedBefore: 3,
+    staged: true,
+    folded: false,
+    lines: [
+      { o: 4, n: 4, t: 'ctx', html: '' },
+      { o: 5, n: 5, t: 'ctx', html: '<span style="color:var(--cta)">## 未发布</span>' },
+      { o: 6, n: 6, t: 'ctx', html: '' },
+      { o: '', n: 7, t: 'add', html: '- 修复：**设置 → AI 与 Agent 里「结论提炼」的说明还写着「评审沉淀」**——评审沉淀的 AI 起草早已撤下，这一项改称「融合任务书」。' },
+      { o: 7, n: 8, t: 'ctx', html: '- 修复：**对话搜索里带连字符、下划线或中文弯引号的词，正文结果回来前列表会先空一下**。' },
+    ],
+  },
+  {
+    id: 'matrix',
+    name: 'agent-integration-matrix.md',
+    dir: 'docs',
+    add: 1,
+    del: 1,
+    unmodifiedBefore: 416,
+    staged: true,
+    folded: false,
+    lines: [
+      { o: 419, n: 419, t: 'ctx', html: '只注用户填的字段；extra_env 仍最后注入可覆盖；官方账号拉起不注策略。' },
+      { o: 420, n: '', t: 'del', html: '网关体检探针（2026-08-28，`<mark class="hl-del">profile_validation.rs probe_gateway</mark>`）：绕过 CLI 直连端点发' },
+      { o: '', n: 420, t: 'add', html: '网关体检探针（2026-08-28，`<mark class="hl-add">profile_validation.rs probe_gateway_slot</mark>`）：绕过 CLI 直连端点发' },
+      { o: 421, n: 421, t: 'ctx', html: 'max_tokens=16 的最小请求，观测裸响应回答「网关把请求怎么了」' },
+    ],
+  },
+  {
+    id: 'arch',
+    name: 'architecture.md',
+    dir: 'docs',
+    add: 15,
+    del: 21,
+    unmodifiedBefore: 0,
+    staged: true,
+    folded: false,
+    lines: [
+      { o: 1, n: 1, t: 'ctx', html: '<span style="color:var(--cta)"># Mesa 架构方案</span>' },
+      { o: 3, n: '', t: 'del', html: '> 一个「AI 科研工作台」：底层仍是<mark class="hl-del">九</mark>个 Agent CLI 的适配。' },
+      { o: '', n: 3, t: 'add', html: '> 一个「AI 科研工作台」：底层仍是<mark class="hl-add">十</mark>个 Agent CLI 的适配。' },
+    ],
+  },
+];
+
+const GIT_SCOPES = ['main → 工作树', '相对主分支 main', '本轮对话改动'];
+
+const state = {
+  scheme: 'D',
+  rightOpen: true,
+  rightExpanded: false,
+  rightWidth: 472,
+  activeModule: 'git', // 'empty' | 'files' | 'git' | 'terminal' | 'preview' | 'aside' | 'tasks'
+  dynTabs: ['git', 'files'], // 方案 D 按需打开的标签（非激活无框、悬停才显 ×，全部关完回到空态启动页）
+  overviewOpen: false,
+  plusMenuOpen: false,
+  portDropdownOpen: false,
+  viewport: 'desktop',
+  gitScopeIdx: 0,
+  gitSearchOpen: false,
+  gitDrawerOpen: false,
+  taskFilter: 'all',
+  termDock: 'right', // 'right' | 'bottom'
+  bottomTermOpen: false,
+  isGitRepo: true,
+  showHidden: false,
+  openFiles: ['desktop-tool-language-comparison.md'],
+  activeFile: 'desktop-tool-language-comparison.md',
+  filesView: 'preview', // 'tree' | 'preview'
+  filesSideBySide: false,
+  docMode: 'read',
+  serif: false,
+  docFontSize: 13,
+  bgTasksAlive: { bgItemPort: true, bgItemRun: true },
+  bgDrawerOpen: false,
+  diffComments: {}, // "fileId:line" -> { file, line, text }
+  draftCommentKey: null,
+  asideThread: 1,
+  asideMessages: {
+    1: [
+      { role: 'q', text: 'Tauri v2 拆出独立文件预览窗，内存开销大吗？' },
+      { role: 'a', text: '同一个主进程复用 WebView2 环境（Windows 共享用户数据目录），多开一个纯预览窗大约增加 35–60 MB，不会重复起 Rust 后端，也比再开一个完整客户端省得多。' }
+    ],
+    2: []
+  },
+  termLines: [
+    { kind: 'cmd', text: 'npm run typecheck' },
+    { kind: 'ok', text: '✓ tsc --noEmit passed (1.42s)' },
+    { kind: 'cmd', text: 'node --test tests/right-pane.test.ts' },
+    { kind: 'err', text: 'AssertionError: right header action buttons overflow at width=340px\n  at tests/right-pane.test.ts:48:11' },
+  ]
+};
+
+const SCHEME_DESCRIPTIONS = {
+  D: '<strong>方案 D · 按需标签 + 轻量「+」下拉菜单（最干净）</strong>：用几个开几个（非激活无框、悬停才显 <code>×</code>），点 <strong>+</strong> 就地弹分组菜单（不打断当前页面），6 项能力含「后台任务」全按需开启；全部关光自动落回空态启动页。',
+  A: '<strong>方案 A · 顶行显字分段</strong>：右栏收起时 0px 占用；展开后 Row 1 固定展示 5 槽（激活项显 2 字，其余收为图标），一键直切无跳转层级。',
+  B: '<strong>方案 B · 36px 右缘静音轨</strong>：最右缘贴一条安静竖轨直达 5 大模块与轨底后台状态，主对话顶栏彻底清空只留 ⋯，右栏内容区省出整整一行 36px 高度。',
+  C: '<strong>方案 C · 顶栏直切 + 底栏终端</strong>：收起 0px 且右栏不占顶条高度，5 颗轻量切换图标收进主对话顶栏胶囊组；点终端默认从对话底部滑出，适合横向阅读长输出。',
+};
+
+function renderAll() {
+  renderSchemeBanner();
+  renderChatHead();
+  renderOverviewPopover();
+  renderPlusMenu();
+  renderRightRail();
+  renderRightPaneChrome();
+  renderEmptyLauncher();
+  renderFileTree();
+  renderFileTabsAndPreview();
+  renderGitPanel();
+  renderTerminals();
+  renderAside();
+  renderTasksView();
+  renderBgBar();
+  renderCompareCards();
+}
+
+function renderSchemeBanner() {
+  document.getElementById('schemeDesc').innerHTML = SCHEME_DESCRIPTIONS[state.scheme];
+  document.querySelectorAll('#schemeSeg .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.scheme === state.scheme);
+  });
+  document.getElementById('termDockText').textContent = '终端位置：' + (state.termDock === 'bottom' ? '对话底部' : '右栏');
+  document.getElementById('gitModeText').textContent = state.isGitRepo ? '目录：Git 项目' : '目录：非 Git 随手聊';
+  document.getElementById('chatCtxPill').textContent = state.isGitRepo ? 'mesa-app · main' : '随手聊 · 非 Git';
+  document.getElementById('sbPath').textContent = state.isGitRepo ? '~/mesa-app' : '~/ccode/scratch';
+  document.getElementById('sbGitText').textContent = state.isGitRepo ? 'main · 3 改动' : '本轮改 2 文件';
+  document.getElementById('treeRootTitle').textContent = state.isGitRepo ? 'mesa-app' : '随手聊';
+  const convBtn = document.getElementById('menuConvertProject');
+  if (convBtn) convBtn.style.display = state.isGitRepo ? 'none' : 'flex';
+}
+
+function activeBgCount() {
+  return Object.values(state.bgTasksAlive).filter(Boolean).length;
+}
+
+function renderChatHead() {
+  const host = document.getElementById('chatHeadActions');
+  const gitCount = state.isGitRepo ? 3 : 2;
+  const bgCount = activeBgCount();
+
+  if (state.scheme === 'D') {
+    // 方案 D（参考图二）：去掉大圆点噪音，仅留 概览浮层 + 右栏开关 + ⋯
+    host.innerHTML = `
+      <button class="icon-btn ${state.overviewOpen ? 'active' : ''}" id="btnOverviewTrigger" onclick="toggleOverviewPopover(event)" title="工作概览：一眼看改动行数、本地端口与后台状态，点哪项直接打开">
+        ${ICONS.overview}
+      </button>
+      <button class="icon-btn ${state.rightOpen ? 'active' : ''}" onclick="toggleRightOrEmpty()" title="${state.rightOpen ? '收起右栏' : '打开右栏（空态时展示启动页）'}">
+        ${ICONS.panelRight}
+      </button>
+      <button class="icon-btn" onclick="toggleChatMoreMenu(event)" title="更多操作">${ICONS.more}</button>
+    `;
+  } else if (state.scheme === 'A') {
+    // 方案 A 也优化掉突兀的彩色大圆点：只留中性极淡数字或纯图标
+    const asideActive = state.rightOpen && state.activeModule === 'aside';
+    const panelActive = state.rightOpen && state.activeModule !== 'aside';
+    host.innerHTML = `
+      <button class="icon-btn ${asideActive ? 'active' : ''}" onclick="toggleModule('aside')" title="侧边提问（Ctrl+;）">
+        ${ICONS.aside}
+      </button>
+      <span class="v-sep"></span>
+      <button class="icon-btn ${panelActive ? 'active' : ''}" onclick="toggleRightOrRestore()" title="打开/收起右侧工作栏">
+        ${ICONS.panelRight}
+        ${!state.rightOpen && gitCount > 0 ? `<span class="mini-count">${gitCount}</span>` : ''}
+      </button>
+      <button class="icon-btn" onclick="toggleChatMoreMenu(event)" title="更多操作">${ICONS.more}</button>
+    `;
+  } else if (state.scheme === 'B') {
+    // 方案 B：所有右栏工具都归 36px 右轨，主对话顶栏彻底干净！
+    host.innerHTML = `
+      <button class="icon-btn" onclick="toggleChatMoreMenu(event)" title="更多操作">${ICONS.more}</button>
+    `;
+  } else {
+    // 方案 C：顶栏胶囊直接切 5 大模块
+    const pills = MODULES.map(m => {
+      const isTermBottom = m.id === 'terminal' && state.termDock === 'bottom';
+      const isActive = isTermBottom ? state.bottomTermOpen : (state.rightOpen && state.activeModule === m.id);
+      const badge = m.id === 'git' ? `<span class="mini-count">${gitCount}</span>` : '';
+      return `<button class="icon-btn ${isActive ? 'active' : ''}" onclick="toggleModule('${m.id}')" title="${m.title}">${ICONS[m.id]}${badge}</button>`;
+    }).join('');
+    host.innerHTML = `
+      <div class="top-dock-pills">${pills}</div>
+      <span class="v-sep"></span>
+      <button class="icon-btn" onclick="toggleChatMoreMenu(event)" title="更多操作">${ICONS.more}</button>
+    `;
+  }
+}
+
+function renderOverviewPopover() {
+  const pop = document.getElementById('overviewPopover');
+  pop.classList.toggle('open', state.overviewOpen);
+  if (!state.overviewOpen) return;
+
+  const bgCount = activeBgCount();
+  const gitMeta = state.isGitRepo
+    ? `<span class="stat-add mono">+42</span><span class="stat-del mono">−11</span>`
+    : `<span>本轮 2 文件</span>`;
+  const previewMeta = state.bgTasksAlive.bgItemPort
+    ? `<span class="rail-dot" style="background:var(--ok-text)"></span><span class="mono">:5173</span>`
+    : `<span>本地 HTML</span>`;
+
+  pop.innerHTML = `
+    <div class="ov-head">
+      <span>工作栏概览</span>
+      <span style="font-size:10.5px;color:var(--l4)">${state.isGitRepo ? 'mesa-app' : '随手聊'}</span>
+    </div>
+    <button class="ov-row" onclick="launchFromOverview('git')">
+      <span class="ov-ico">${ICONS.git}</span>
+      <span>改动</span>
+      <span class="ov-meta">${gitMeta}</span>
+    </button>
+    <button class="ov-row" onclick="launchFromOverview('files')">
+      <span class="ov-ico">${ICONS.files}</span>
+      <span>文件</span>
+      <span class="ov-meta">${state.openFiles.length > 0 ? `已开 ${state.openFiles.length} 个` : '浏览目录'}</span>
+    </button>
+    <button class="ov-row" onclick="launchFromOverview('terminal')">
+      <span class="ov-ico">${ICONS.terminal}</span>
+      <span>终端</span>
+      <span class="ov-meta"><span class="kbd">Ctrl+J</span></span>
+    </button>
+    <button class="ov-row" onclick="launchFromOverview('preview')">
+      <span class="ov-ico">${ICONS.preview}</span>
+      <span>本地预览</span>
+      <span class="ov-meta">${previewMeta}</span>
+    </button>
+    <button class="ov-row" onclick="launchFromOverview('aside')">
+      <span class="ov-ico">${ICONS.aside}</span>
+      <span>侧边提问</span>
+      <span class="ov-meta"><span class="kbd">Ctrl+;</span></span>
+    </button>
+    ${bgCount > 0 ? `
+      <div class="ov-sep"></div>
+      <button class="ov-row" onclick="closeMenus();toggleBgDrawerFromStatus()">
+        <span class="ov-ico" style="color:var(--ok-text)">${ICONS.activity}</span>
+        <span>后台任务与端口</span>
+        <span class="ov-meta" style="color:var(--ok-text)">${bgCount} 运行中 ›</span>
+      </button>
+    ` : ''}
+  `;
+}
+
+function renderEmptyLauncher() {
+  const listHost = document.getElementById('launcherList');
+  const recentHost = document.getElementById('launcherRecentWrap');
+  const q = (document.getElementById('launcherSearchInput')?.value || '').trim().toLowerCase();
+
+  // 如果用户输入了搜索词，实时匹配文件或网址！
+  if (q) {
+    const isUrl = /^(https?:\/\/|localhost|:\d{2,5})/i.test(q);
+    const matchedFiles = FILES_DATA.filter(f => f.kind !== 'dir' && f.name.toLowerCase().includes(q));
+    let html = '';
+    if (isUrl) {
+      html += `<button class="launcher-item" onclick="openModule('preview')">
+        <span class="li-ico">${ICONS.preview}</span>
+        <span>在本地预览打开 <span class="mono">${escapeHtml(q)}</span></span>
+        <span class="li-sub">回车直达</span>
+      </button>`;
+    }
+    html += matchedFiles.map(f => `
+      <button class="launcher-item" onclick="openFile('${f.name}')">
+        <span class="li-ico">${ICONS.files}</span>
+        <span>${f.name}</span>
+        <span class="li-sub">打开文件</span>
+      </button>
+    `).join('');
+    if (!html) {
+      html = `<div style="padding:10px 12px;font-size:12px;color:var(--l4)">没有匹配的文件，按回车可作为侧边提问发出</div>`;
+    }
+    listHost.innerHTML = html;
+    recentHost.innerHTML = '';
+    return;
+  }
+
+  const bgCount = activeBgCount();
+  const gitSub = state.isGitRepo
+    ? `<span class="stat-add mono">+42</span><span class="stat-del mono">−11</span><span>· 3 文件</span>`
+    : `<span>本轮改过 2 个文件</span>`;
+  const pvSub = state.bgTasksAlive.bgItemPort
+    ? `<span class="rail-dot" style="background:var(--ok-text)"></span><span class="mono">:5173 vite</span>`
+    : `<span>本地端口 / HTML</span>`;
+
+  listHost.innerHTML = `
+    <button class="launcher-item" onclick="openModule('git')">
+      <span class="li-ico">${ICONS.git}</span>
+      <span>改动</span>
+      <span class="li-sub">${gitSub}</span>
+    </button>
+    <button class="launcher-item" onclick="openFilesTreeFromLauncher()">
+      <span class="li-ico">${ICONS.files}</span>
+      <span>打开文件</span>
+      <span class="li-sub">${state.isGitRepo ? 'mesa-app' : '随手聊'}</span>
+    </button>
+    <button class="launcher-item" onclick="openModule('terminal')">
+      <span class="li-ico">${ICONS.terminal}</span>
+      <span>终端</span>
+      <span class="li-sub">当前目录 Shell · <span class="kbd">Ctrl+J</span></span>
+    </button>
+    <button class="launcher-item" onclick="openModule('preview')">
+      <span class="li-ico">${ICONS.preview}</span>
+      <span>本地预览</span>
+      <span class="li-sub">${pvSub}</span>
+    </button>
+    <button class="launcher-item" onclick="openModule('aside')">
+      <span class="li-ico">${ICONS.aside}</span>
+      <span>侧边提问</span>
+      <span class="li-sub">不打断主对话 · <span class="kbd">Ctrl+;</span></span>
+    </button>
+    ${bgCount > 0 ? `
+      <button class="launcher-item" onclick="toggleBgDrawer(true)">
+        <span class="li-ico" style="color:var(--ok-text)">${ICONS.activity}</span>
+        <span>后台任务与端口</span>
+        <span class="li-sub" style="color:var(--ok-text)">${bgCount} 运行中 ›</span>
+      </button>
+    ` : ''}
+  `;
+
+  recentHost.innerHTML = `
+    <div class="launcher-sec-label">本轮刚动过的文件</div>
+    <div class="launcher-recent">
+      <button class="recent-pill" onclick="openFile('desktop-tool-language-comparison.md')">
+        <span class="mono git-m">M</span> desktop-tool-language-comparison.md
+      </button>
+      <button class="recent-pill" onclick="openFile('playground_demo.ts')">
+        <span class="mono git-m">M</span> playground_demo.ts
+      </button>
+      <button class="recent-pill" onclick="openFile('stream_demo.py')">
+        <span class="mono git-a">A</span> stream_demo.py
+      </button>
+    </div>
+  `;
+}
+
+function handleLauncherKey(e) {
+  if (e.key !== 'Enter') return;
+  const q = e.target.value.trim();
+  if (!q) return;
+  if (/^(https?:\/\/|localhost|:\d{2,5})/i.test(q)) {
+    e.target.value = '';
+    openModule('preview');
+    return;
+  }
+  const hit = FILES_DATA.find(f => f.kind !== 'dir' && f.name.toLowerCase().includes(q.toLowerCase()));
+  if (hit) {
+    e.target.value = '';
+    openFile(hit.name);
+  }
+}
+
+function renderRightRail() {
+  const rail = document.getElementById('rightRail');
+  rail.classList.toggle('visible', state.scheme === 'B');
+  if (state.scheme !== 'B') return;
+  const gitCount = state.isGitRepo ? 3 : 2;
+  const bgCount = activeBgCount();
+
+  const items = MODULES.map(m => {
+    const isTermBottom = m.id === 'terminal' && state.termDock === 'bottom';
+    const isActive = isTermBottom ? state.bottomTermOpen : (state.rightOpen && state.activeModule === m.id);
+    const badge = m.id === 'git' ? `<span class="rcount">${gitCount}</span>` : '';
+    return `<button class="rail-tool-btn ${isActive ? 'active' : ''}" onclick="toggleModule('${m.id}')" title="${m.title}">${ICONS[m.id]}${badge}</button>`;
+  }).join('');
+
+  rail.innerHTML = `
+    ${items}
+    <div class="rail-bottom-slot">
+      ${bgCount > 0 ? `<button class="rail-tool-btn ${state.bgDrawerOpen ? 'active' : ''}" onclick="toggleBgDrawerFromStatus()" title="运行中的后台任务与本地端口（${bgCount}）">
+        ${ICONS.activity}
+        <span class="rcount" style="color:var(--ok-text)">${bgCount}</span>
+      </button>` : ''}
+    </div>
+  `;
+}
+
+function renderRightPaneChrome() {
+  const pane = document.getElementById('rightPane');
+  const handle = document.getElementById('resizeHandle');
+  const center = document.getElementById('centerCol');
+  const navRow = document.getElementById('rpNavRow');
+  const bottomDock = document.getElementById('bottomTermDock');
+
+  pane.classList.toggle('hidden', !state.rightOpen);
+  handle.classList.toggle('hidden', !state.rightOpen || state.rightExpanded);
+  pane.classList.toggle('expanded', state.rightOpen && state.rightExpanded);
+  center.classList.toggle('slim', state.rightOpen && state.rightExpanded);
+  if (!state.rightExpanded) pane.style.width = state.rightWidth + 'px';
+
+  bottomDock.classList.toggle('hidden', !(state.termDock === 'bottom' && state.bottomTermOpen));
+
+  // 方案 A（固定 5 槽显字分段）和 方案 D（动态按需标签 + 空态极净顶栏）共用 Row 1
+  const showRow1 = state.scheme === 'A' || state.scheme === 'D';
+  navRow.classList.toggle('hidden', !showRow1);
+
+  if (state.scheme === 'A') {
+    const gitCount = state.isGitRepo ? 3 : 2;
+    document.getElementById('rpTabs').innerHTML = MODULES.map(m => {
+      const isTermBottom = m.id === 'terminal' && state.termDock === 'bottom';
+      const active = isTermBottom ? state.bottomTermOpen : (state.activeModule === m.id);
+      const extra = m.id === 'git' ? `<span class="badge">${gitCount}</span>` : '';
+      return `<button class="rp-tab ${active ? 'active' : ''}" role="tab" aria-selected="${active}" onclick="openModule('${m.id}')" title="${m.title}">
+        ${ICONS[m.id]}<span class="tab-label">${m.label}</span>${extra}
+      </button>`;
+    }).join('');
+  } else if (state.scheme === 'D') {
+    const tabsHost = document.getElementById('rpTabs');
+    if (state.dynTabs.length === 0) {
+      // 完全空态：顶部彻底留白，只留最右侧「铺满」「收起」！
+      tabsHost.innerHTML = `<span style="font-size:11.5px;color:var(--l4);padding-left:4px">新建工作视图</span>`;
+    } else {
+      const labelMap = {
+        files: state.activeFile && state.filesView === 'preview' ? state.activeFile : '文件',
+        git: '改动',
+        terminal: '终端',
+        preview: '本地预览',
+        aside: '侧边对话',
+        tasks: '后台任务',
+      };
+      const iconMap = { ...ICONS, tasks: ICONS.activity };
+      const tabsHtml = state.dynTabs.map(id => {
+        const label = labelMap[id] || id;
+        const active = state.activeModule === id;
+        return `<div class="dyn-tab ${active ? 'active' : ''}" onclick="openModule('${id}')" title="${label}">
+          ${iconMap[id] || ''}<span class="dt-nm">${label}</span>
+          <span class="dt-x" onclick="closeDynTab(event, '${id}')" title="关闭此标签">×</span>
+        </div>`;
+      }).join('');
+      tabsHost.innerHTML = `
+        <div class="file-tabs-scroll" style="gap:3px">${tabsHtml}</div>
+        <button class="dyn-plus-btn ${state.plusMenuOpen ? 'active' : ''}" id="btnPlusTrigger" onclick="togglePlusMenu(event)" title="按需打开面板（改动 / 本地预览 / 文件 / 终端 / 侧边对话 / 后台任务）">${ICONS.plus}</button>
+      `;
+    }
+  }
+
+  // 方案 B/C 省掉 Row 1 后，把「铺满 / 收起」放进当前模块头最右侧
+  document.querySelectorAll('.bc-extra-actions').forEach(slot => {
+    if (showRow1) {
+      slot.innerHTML = '';
+    } else {
+      slot.innerHTML = `
+        <span class="v-sep" style="display:inline-block;vertical-align:middle"></span>
+        <button class="icon-btn" style="width:24px;height:24px" onclick="toggleExpand()" title="右栏铺满 / 还原（Esc）">${ICONS.expand}</button>
+        <button class="icon-btn" style="width:24px;height:24px" onclick="toggleRightOpen(false)" title="收起右栏">${ICONS.collapse}</button>
+      `;
+    }
+  });
+
+  // 切换可见模块内容（含空态启动页 view-empty 与按需后台任务 view-tasks）
+  ['empty', 'tasks', ...MODULES.map(m => m.id)].forEach(id => {
+    const el = document.getElementById('view-' + id);
+    if (el) el.classList.toggle('active', state.activeModule === id);
+  });
+}
+
+function renderPlusMenu() {
+  const menu = document.getElementById('plusMenu');
+  menu.classList.toggle('open', state.plusMenuOpen);
+  if (!state.plusMenuOpen) return;
+
+  const bgCount = activeBgCount();
+  const gitInline = state.isGitRepo
+    ? `<span class="pm-inline"><span class="stat-add mono">+42</span><span class="stat-del mono">−11</span></span>`
+    : `<span class="pm-inline" style="color:var(--l4)">2 文件</span>`;
+  const pvInline = state.bgTasksAlive.bgItemPort
+    ? `<span class="pm-inline" style="color:var(--ok-text)"><span class="rail-dot" style="background:var(--ok-text)"></span><span class="mono">:5173</span></span>`
+    : '';
+  const bgInline = bgCount > 0
+    ? `<span class="pm-inline" style="color:var(--ok-text)">${bgCount} 运行中</span>`
+    : `<span class="pm-inline" style="color:var(--l4)">空闲</span>`;
+
+  menu.innerHTML = `
+    <button class="pm-row" onclick="pickFromPlusMenu('git')">
+      <span class="pm-ico">${ICONS.git}</span>
+      <span>改动</span>
+      ${gitInline}
+      <span class="pm-kbd">Ctrl+⇧D</span>
+    </button>
+    <button class="pm-row" onclick="pickFromPlusMenu('preview')">
+      <span class="pm-ico">${ICONS.preview}</span>
+      <span>本地预览</span>
+      ${pvInline}
+      <span class="pm-kbd">Ctrl+⇧B</span>
+    </button>
+    <button class="pm-row" onclick="pickFromPlusMenu('files')">
+      <span class="pm-ico">${ICONS.files}</span>
+      <span>文件</span>
+      <span class="pm-kbd">Ctrl+⇧F</span>
+    </button>
+    <button class="pm-row" onclick="pickFromPlusMenu('terminal')">
+      <span class="pm-ico">${ICONS.terminal}</span>
+      <span>终端</span>
+      <span class="pm-kbd">Ctrl+J</span>
+    </button>
+    <div class="pm-sep"></div>
+    <button class="pm-row" onclick="pickFromPlusMenu('aside')">
+      <span class="pm-ico">${ICONS.aside}</span>
+      <span>侧边对话</span>
+      <span class="pm-kbd">Ctrl+;</span>
+    </button>
+    <button class="pm-row" onclick="pickFromPlusMenu('tasks')">
+      <span class="pm-ico">${ICONS.activity}</span>
+      <span>后台任务</span>
+      ${bgInline}
+    </button>
+  `;
+}
+
+function togglePlusMenu(e) {
+  e.stopPropagation();
+  const next = !state.plusMenuOpen;
+  closeMenus();
+  state.plusMenuOpen = next;
+  if (next) {
+    const win = document.getElementById('mesaWindow').getBoundingClientRect();
+    const r = e.currentTarget.getBoundingClientRect();
+    const menu = document.getElementById('plusMenu');
+    menu.style.top = (r.bottom - win.top + 6) + 'px';
+    const leftPos = Math.min(r.left - win.left, win.width - 260);
+    menu.style.left = Math.max(12, leftPos) + 'px';
+  }
+  renderRightPaneChrome();
+  renderPlusMenu();
+}
+
+function pickFromPlusMenu(id) {
+  state.plusMenuOpen = false;
+  if (id === 'files') {
+    state.filesView = state.activeFile ? 'preview' : 'tree';
+  }
+  openModule(id);
+}
+
+function renderTasksView() {
+  const host = document.getElementById('tasksViewHost');
+  if (!host) return;
+  document.querySelectorAll('#tasksFilterSeg button').forEach(b => {
+    b.classList.toggle('active', b.dataset.tf === state.taskFilter);
+  });
+
+  const showPorts = state.taskFilter === 'all' || state.taskFilter === 'ports';
+  const showRuns = state.taskFilter === 'all' || state.taskFilter === 'runs';
+  const hasPort = showPorts && state.bgTasksAlive.bgItemPort;
+  const hasRun = showRuns && state.bgTasksAlive.bgItemRun;
+
+  if (!hasPort && !hasRun) {
+    host.innerHTML = `<div style="margin:auto;text-align:center;padding:36px 16px;color:var(--l4);font-size:12px;line-height:1.8">
+      当前没有运行中的后台任务或监听端口<br/>悬停顶部「后台任务」标签点 × 即可关闭
+    </div>`;
+    return;
+  }
+
+  let html = '';
+  if (hasPort) {
+    html += `<div>
+      <div class="tasks-group-title"><span>本地监听端口（portwatch 自动发现）</span><span>1</span></div>
+      <div class="tasks-well">
+        <div class="tasks-row">
+          <span class="rail-dot" style="background:var(--ok-text)"></span>
+          <div class="info">
+            <div class="ttl mono">:5173 · vite dev server</div>
+            <div class="meta">当前项目 · PID 18420 · 原藏在项目页 PortsSection</div>
+          </div>
+          <button class="btn-xs outline" onclick="openModule('preview')">去预览</button>
+          <button class="btn-xs" style="color:var(--err-text)" onclick="stopBgItem('bgItemPort')">停止</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  if (hasRun) {
+    html += `<div>
+      <div class="tasks-group-title"><span>无头后台运行（Background Runs）</span><span>1</span></div>
+      <div class="tasks-well">
+        <div class="tasks-row">
+          <span class="rail-dot" style="background:var(--amber)"></span>
+          <div class="info">
+            <div class="ttl">定时文献追踪 · 检索与筛选</div>
+            <div class="meta">Claude Code · 已跑 1m 42s · 原藏在设置诊断区</div>
+          </div>
+          <button class="btn-xs" style="color:var(--err-text)" onclick="stopBgItem('bgItemRun')">停止</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  host.innerHTML = html;
+}
+
+function renderFileTree() {
+  const q = (document.getElementById('fileSearchInput')?.value || '').trim().toLowerCase();
+  const host = document.getElementById('treeList');
+  document.getElementById('btnToggleHidden').classList.toggle('active', state.showHidden);
+  document.getElementById('treeFilterNote').textContent = state.showHidden ? '显示全部项' : '已自动隐藏缓存目录';
+
+  const rows = FILES_DATA.filter(f => {
+    if (f.hidden && !state.showHidden && !q) return false;
+    if (q && !f.name.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  host.innerHTML = rows.map(f => {
+    const isDir = f.kind === 'dir';
+    const sel = !isDir && state.activeFile === f.name;
+    const icon = isDir
+      ? '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="var(--folder)" stroke-width="1.8"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>'
+      : f.kind === 'md'
+        ? '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="var(--ok-text)" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>'
+        : f.kind === 'code'
+          ? '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="var(--cta)" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>'
+          : '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="var(--l4)" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
+    const gitMark = state.isGitRepo && f.git
+      ? `<span class="mono ${f.git === 'A' ? 'git-a' : 'git-m'}">${f.git}</span>` : '';
+    const hoverAct = !isDir
+      ? `<span class="row-hover-act"><button class="icon-btn" style="width:20px;height:20px" onclick="event.stopPropagation();showToast('已在新窗口打开 ${f.name}')" title="在新窗口打开">↗</button></span>` : '';
+    return `<div class="tree-row ${sel ? 'selected' : ''} ${f.hidden ? 'hidden-file' : ''}" onclick="${isDir ? `showToast('已展开文件夹 ${f.name}')` : `openFile('${f.name}')`}">
+      ${icon}<span class="name">${f.name}</span>${hoverAct}${gitMark}
+    </div>`;
+  }).join('');
+}
+
+function renderFileTabsAndPreview() {
+  const showPreview = state.activeFile && (state.filesView === 'preview' || state.filesSideBySide);
+  // 只有开了 2+ 个文件时才额外露出多文件标签条；单文件时只保留唯一 1 层文档条，彻底消灭三层堆叠！
+  const showMultiStrip = showPreview && state.openFiles.length > 1;
+  document.getElementById('filesTreeHead').style.display = showPreview ? 'none' : 'flex';
+  document.getElementById('fileTabsStrip').style.display = showMultiStrip ? 'flex' : 'none';
+  document.getElementById('btnDocBackTree').style.display = showMultiStrip ? 'none' : 'inline-flex';
+  document.getElementById('btnSideBySide').classList.toggle('active', state.filesSideBySide);
+
+  const body = document.getElementById('filesBody');
+  body.classList.remove('preview-only', 'side-by-side');
+  if (showPreview) body.classList.add(state.filesSideBySide ? 'side-by-side' : 'preview-only');
+
+  const tabsHost = document.getElementById('openFileTabs');
+  tabsHost.innerHTML = state.openFiles.map(name => `
+    <div class="ftab ${name === state.activeFile ? 'active' : ''}" onclick="selectOpenFile('${name}')" title="${name}">
+      <span class="nm">${name}</span>
+      <span class="x" onclick="closeOpenFile(event, '${name}')">×</span>
+    </div>
+  `).join('');
+
+  const isMd = state.activeFile && state.activeFile.endsWith('.md');
+  document.getElementById('docModeSeg').style.display = isMd ? 'inline-flex' : 'none';
+  document.getElementById('btnDocToc').style.display = isMd ? 'inline-flex' : 'none';
+  document.getElementById('btnDocRead').classList.toggle('active', state.docMode === 'read');
+  document.getElementById('btnDocEdit').classList.toggle('active', state.docMode === 'edit');
+  document.getElementById('btnSerifToggle').textContent = state.serif ? '开' : '关';
+  document.getElementById('fontSizeVal').textContent = state.docFontSize + 'px';
+
+  const previewHost = document.getElementById('docPreviewHost');
+  if (!state.activeFile) { previewHost.innerHTML = ''; return; }
+
+  if (isMd && state.docMode === 'read') {
+    previewHost.innerHTML = `
+      <div class="doc-body ${state.serif ? 'serif' : ''}" style="font-size:${state.docFontSize}px">
+        <h1>Python、Rust、TypeScript 桌面工具开发选型对比</h1>
+        <h2>一、三条技术路线总览</h2>
+        <p style="font-size:${state.docFontSize}px">桌面工具开发的核心矛盾，是<strong>开发效率、运行性能与分发体积</strong>之间的权衡。Python、Rust、TypeScript 恰好代表三种典型取舍：Python 以开发速度换运行性能；Rust 以学习成本换极致性能与轻量分发；TypeScript 以内存占用换成熟的 UI 生态与快速迭代能力。</p>
+        <table>
+          <thead><tr><th>维度</th><th>Python</th><th>Rust</th><th>TypeScript</th></tr></thead>
+          <tbody>
+            <tr><td>代表框架</td><td>PySide6 / PyQt</td><td>Tauri / egui</td><td>Electron / Tauri 前端</td></tr>
+            <tr><td>运行性能</td><td>较低，GIL 限制并发</td><td>极高，无 GC 暂停</td><td>中等，受渲染进程制约</td></tr>
+            <tr><td>适合场景</td><td>科研脚本原型</td><td>跨平台常驻工作台</td><td>富交互界面与协同工具</td></tr>
+          </tbody>
+        </table>
+      </div>`;
+  } else if (isMd) {
+    previewHost.innerHTML = `<div class="code-view mono"># Python、Rust、TypeScript 桌面工具开发选型对比\n\n## 一、三条技术路线总览\n\n桌面工具开发的核心矛盾，是**开发效率、运行性能与分发体积**之间的权衡。\n\n| 维度 | Python | Rust | TypeScript |\n| --- | --- | --- | --- |\n| 代表框架 | PySide6 / PyQt | Tauri / egui | Electron / Tauri 前端 |\n| 运行性能 | 较低，GIL 限制并发 | 极高，无 GC 暂停 | 中等，受渲染进程制约 |</div>`;
+  } else {
+    previewHost.innerHTML = `<div class="code-view mono">// ${state.activeFile}\nexport function resolveRightPaneWidth(mode: RightModule, saved: number) {\n  const floor = mode === "preview" || mode === "git" ? 420 : 340;\n  return clamp(saved || defaultWidthFor(mode), floor, 760);\n}\n\nexport const RIGHT_MODULES = ["files", "git", "terminal", "preview", "aside"] as const;</div>`;
+  }
+}
+
+function renderGitPanel() {
+  const host = document.getElementById('gitListHost');
+  const footer = document.getElementById('gitFooter');
+  const nav = document.getElementById('gitNavDrawer');
+  const banner = document.getElementById('gitCommentsBanner');
+
+  document.getElementById('gitHeadTitle').textContent = state.isGitRepo ? GIT_SCOPES[state.gitScopeIdx] : '本次对话改动 · 2 文件';
+  document.getElementById('gitAddStat').style.display = state.isGitRepo ? '' : 'none';
+  document.getElementById('gitDelStat').style.display = state.isGitRepo ? '' : 'none';
+  document.getElementById('gitSearchBar').classList.toggle('open', state.isGitRepo && state.gitSearchOpen);
+  document.getElementById('btnGitSearch').classList.toggle('active', state.gitSearchOpen);
+  document.getElementById('btnGitDrawer').classList.toggle('active', state.gitDrawerOpen);
+  nav.classList.toggle('open', state.isGitRepo && state.gitDrawerOpen);
+
+  if (!state.isGitRepo) {
+    footer.style.display = 'none';
+    banner.classList.remove('open');
+    host.innerHTML = `
+      <div class="non-git-card">
+        <div style="font-size:12px;font-weight:500;color:var(--l1)">非 Git 目录 · 已自动列出本次对话改过的文件</div>
+        <div style="font-size:11.5px;color:var(--l3)">不再停在「不是 git 仓库」死胡同——仍可直接核对本轮产出，也可按需初始化 Git。</div>
+        <div class="non-git-item" onclick="openFile('desktop-tool-language-comparison.md')">
+          <span class="mono git-m">M</span>
+          <span style="flex:1">desktop-tool-language-comparison.md</span>
+          <span style="font-size:11px;color:var(--l4)">2 分钟前</span>
+        </div>
+        <div class="non-git-item" onclick="openFile('stream_demo.py')">
+          <span class="mono git-a">A</span>
+          <span style="flex:1">stream_demo.py</span>
+          <span style="font-size:11px;color:var(--l4)">5 分钟前</span>
+        </div>
+        <div style="display:flex;gap:8px;padding-top:4px">
+          <button class="btn-xs outline" onclick="state.isGitRepo=true;renderAll();showToast('已模拟初始化 Git 仓库')">初始化 Git 仓库以看逐行 Diff</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  footer.style.display = 'flex';
+  const commentEntries = Object.values(state.diffComments);
+  banner.classList.toggle('open', commentEntries.length > 0);
+  document.getElementById('commentCountBadge').textContent = commentEntries.length;
+
+  const stagedCount = DIFF_FILES.filter(f => f.staged).length;
+  document.getElementById('gitSelectedSummary').textContent = `已选 ${stagedCount}/${DIFF_FILES.length} 文件`;
+
+  const q = (document.getElementById('gitSearchInput')?.value || '').trim().toLowerCase();
+  const filtered = DIFF_FILES.filter(f =>
+    !q || f.name.toLowerCase().includes(q) || f.lines.some(l => l.html.toLowerCase().includes(q))
+  );
+
+  // 变更文件快速跳转抽屉
+  nav.innerHTML = `<div style="font-size:10.5px;color:var(--l4);padding:3px 7px">变更文件 (${filtered.length})</div>` +
+    filtered.map(f => `<button class="git-nav-item" onclick="jumpToDiffFile('${f.id}')">
+      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${f.name}</span>
+      <span class="stat-add mono">+${f.add}</span>
+    </button>`).join('');
+
+  host.innerHTML = filtered.map(f => {
+    const linesHtml = f.folded ? '' : `
+      ${f.unmodifiedBefore > 0 ? `<div class="diff-fold-row" onclick="showToast('展开上方 ${f.unmodifiedBefore} 行未修改上下文')"><span>∧</span><span>${f.unmodifiedBefore} 行未修改</span></div>` : ''}
+      <div class="diff-lines">
+        ${f.lines.map((l, idx) => {
+          const lnDisplay = l.n || l.o;
+          const key = `${f.id}:${lnDisplay}:${idx}`;
+          const saved = state.diffComments[key];
+          const drafting = state.draftCommentKey === key;
+          const cls = l.t === 'add' ? 'add' : l.t === 'del' ? 'del' : '';
+          return `
+            <div class="dline ${cls}">
+              <span class="bar"></span>
+              <span class="ln mono">${l.o}</span>
+              <span class="ln mono">${l.n}</span>
+              <span class="tx mono">${l.html || '&nbsp;'}</span>
+              <button class="comment-plus" onclick="startDiffComment('${key}')" title="在这一行留批注，稍后一键发给主对话">+</button>
+            </div>
+            ${saved ? `<div class="saved-note"><span>${escapeHtml(saved.file)} L${saved.line}：${escapeHtml(saved.text)}</span><button class="btn-xs" onclick="removeDiffComment('${key}')">删</button></div>` : ''}
+            ${drafting ? `<div class="inline-comment-box">
+              <input id="diffCommentInput" placeholder="输入对 ${f.name} 第 ${lnDisplay} 行的修改意见，回车保存…" onkeydown="commitDiffComment(event, '${key}', '${f.name}', '${lnDisplay}')" />
+              <div style="display:flex;justify-content:flex-end;gap:6px">
+                <button class="btn-xs" onclick="state.draftCommentKey=null;renderGitPanel()">取消</button>
+                <button class="btn-xs primary" onclick="saveDiffComment('${key}', '${f.name}', '${lnDisplay}')">记下批注</button>
+              </div>
+            </div>` : ''}
+          `;
+        }).join('')}
+      </div>
+      <div class="diff-fold-row" onclick="showToast('展开下方更多上下文行')"><span>∨</span><span>显示更多行</span></div>
+    `;
+
+    return `
+      <div class="diff-sec" id="diff-sec-${f.id}">
+        <div class="diff-sec-head" onclick="toggleDiffFileFold('${f.id}')">
+          <span class="chev">${f.folded ? '▸' : '▾'}</span>
+          <span class="fname">${f.name}</span>
+          ${f.dir ? `<span class="fdir">${f.dir}</span>` : ''}
+          <span class="sp"></span>
+          <span class="stat-add mono">+${f.add}</span>
+          ${f.del > 0 ? `<span class="stat-del mono">−${f.del}</span>` : ''}
+          <span class="row-ops" onclick="event.stopPropagation()">
+            <button class="stage-circle ${f.staged ? 'checked' : ''}" onclick="toggleDiffStage('${f.id}')" title="${f.staged ? '已纳入提交（点一下取消）' : '点击纳入本次提交'}">
+              ${f.staged ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
+            </button>
+            <button class="icon-btn" style="width:22px;height:22px" onclick="openFile('desktop-tool-language-comparison.md')" title="在文件标签中打开">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+            </button>
+            <button class="icon-btn" style="width:22px;height:22px" onclick="showToast('${f.name}：逐块接受 / 撤回改动 / 复制路径')" title="更多文件改动操作">
+              <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+            </button>
+          </span>
+        </div>
+        ${linesHtml}
+      </div>
+    `;
+  }).join('');
+
+  if (state.draftCommentKey != null) {
+    setTimeout(() => document.getElementById('diffCommentInput')?.focus(), 0);
+  }
+}
+
+function renderTerminals() {
+  const html = state.termLines.length === 0
+    ? `<div style="color:var(--l4)">已清屏 · 当前目录 ~/mesa-app</div>`
+    : state.termLines.map(item => {
+        if (item.kind === 'cmd') return `<div><span class="term-prompt">❯</span> ${escapeHtml(item.text)}</div>`;
+        if (item.kind === 'ok') return `<div style="color:var(--ok-text);margin-bottom:6px">${escapeHtml(item.text)}</div>`;
+        return `<div class="term-err-block">
+          <div style="white-space:pre-wrap">${escapeHtml(item.text)}</div>
+          <div style="display:flex;gap:6px">
+            <button class="btn-xs outline" onclick="sendTermErrorToChat()">发给主对话排查 ↗</button>
+            <button class="btn-xs" onclick="openModule('aside');document.getElementById('asideInput').value='这条报错是什么原因？';document.getElementById('asideInput').focus()">问侧边对话</button>
+          </div>
+        </div>`;
+      }).join('');
+  document.getElementById('rightTermScreen').innerHTML = html;
+  document.getElementById('bottomTermScreen').innerHTML = html;
+}
+
+function renderAside() {
+  document.getElementById('asideTab1').classList.toggle('active', state.asideThread === 1);
+  document.getElementById('asideTab2').classList.toggle('active', state.asideThread === 2);
+  const list = state.asideMessages[state.asideThread] || [];
+  const body = document.getElementById('asideBody');
+  if (list.length === 0) {
+    body.innerHTML = `<div style="margin:auto;text-align:center;color:var(--l4);font-size:12px;max-width:240px;line-height:1.7">
+      在这里顺口问任何支线问题<br/>读取主对话上下文 · 不污染主线程 · 切换模块不丢记录
+    </div>`;
+    return;
+  }
+  body.innerHTML = list.map(m => m.role === 'q'
+    ? `<div class="aside-q">${escapeHtml(m.text)}</div>`
+    : `<div class="aside-a">${escapeHtml(m.text)}
+        <div class="aside-a-foot">
+          <button class="btn-xs" style="height:20px;font-size:11px;color:var(--l4)" onclick="showToast('已复制侧边回答')">复制</button>
+          <button class="btn-xs" style="height:20px;font-size:11px;color:var(--l3)" onclick="injectToMainComposer('${escapeJs(m.text)}')">带入主输入框 ↙</button>
+        </div>
+      </div>`
+  ).join('');
+  body.scrollTop = body.scrollHeight;
+}
+
+function renderBgBar() {
+  const count = activeBgCount();
+  const wrap = document.getElementById('bgBarWrap');
+  const drawer = document.getElementById('bgDrawer');
+  const sbHint = document.getElementById('sbBgHint');
+
+  wrap.classList.toggle('hidden', count === 0 || state.activeModule === 'tasks');
+  sbHint.style.display = count > 0 ? 'inline-flex' : 'none';
+  sbHint.querySelector('span:last-child').textContent = `${count} 后台`;
+  document.getElementById('bgTasksText').textContent = count > 0 ? `后台：${count} 项运行中` : '后台：空闲（自动隐身）';
+
+  document.getElementById('bgItemPort').style.display = state.bgTasksAlive.bgItemPort ? 'flex' : 'none';
+  document.getElementById('bgItemRun').style.display = state.bgTasksAlive.bgItemRun ? 'flex' : 'none';
+
+  const parts = [];
+  if (state.bgTasksAlive.bgItemPort) parts.push('1 个本地服务 :5173');
+  if (state.bgTasksAlive.bgItemRun) parts.push('1 个后台任务');
+  document.getElementById('bgSummaryText').textContent = parts.join(' · ');
+
+  if (count === 0) state.bgDrawerOpen = false;
+  drawer.classList.toggle('open', state.bgDrawerOpen);
+  document.getElementById('bgChevron').textContent = state.bgDrawerOpen ? '收起 ▾' : '展开 ▴';
+}
+
+function renderCompareCards() {
+  document.querySelectorAll('#compareCards .cmp-card').forEach(c => {
+    c.classList.toggle('selected', c.dataset.scheme === state.scheme);
+  });
+}
+
+/* ===== 交互动作 ===== */
+function setScheme(s) {
+  state.scheme = s;
+  state.overviewOpen = false;
+  if (s === 'C') {
+    state.termDock = 'bottom';
+  } else {
+    state.termDock = 'right';
+    state.bottomTermOpen = false;
+  }
+  if (s !== 'D' && state.activeModule === 'empty') {
+    state.activeModule = 'files';
+  }
+  renderAll();
+}
+
+function openModule(id) {
+  if (id === 'terminal' && state.termDock === 'bottom') {
+    state.bottomTermOpen = true;
+    renderAll();
+    return;
+  }
+  state.rightOpen = true;
+  state.activeModule = id;
+  if (id !== 'empty' && !state.dynTabs.includes(id)) {
+    state.dynTabs.push(id);
+  }
+  renderAll();
+}
+
+function openFilesTreeFromLauncher() {
+  state.filesView = 'tree';
+  state.filesSideBySide = false;
+  openModule('files');
+}
+
+function openLauncherTab() {
+  state.rightOpen = true;
+  state.activeModule = 'empty';
+  renderAll();
+  setTimeout(() => document.getElementById('launcherSearchInput')?.focus(), 0);
+}
+
+function closeDynTab(e, id) {
+  e.stopPropagation();
+  state.dynTabs = state.dynTabs.filter(t => t !== id);
+  if (state.activeModule === id) {
+    state.activeModule = state.dynTabs.length > 0 ? state.dynTabs[state.dynTabs.length - 1] : 'empty';
+  }
+  renderAll();
+}
+
+function toggleRightOrEmpty() {
+  if (state.rightOpen) {
+    state.rightOpen = false;
+    state.rightExpanded = false;
+  } else {
+    state.rightOpen = true;
+    if (state.dynTabs.length === 0) state.activeModule = 'empty';
+    else if (state.activeModule === 'empty') state.activeModule = state.dynTabs[state.dynTabs.length - 1];
+  }
+  renderAll();
+}
+
+function toggleOverviewPopover(e) {
+  e.stopPropagation();
+  const next = !state.overviewOpen;
+  closeMenus();
+  state.overviewOpen = next;
+  if (next) {
+    const win = document.getElementById('mesaWindow').getBoundingClientRect();
+    const r = e.currentTarget.getBoundingClientRect();
+    const pop = document.getElementById('overviewPopover');
+    pop.style.top = (r.bottom - win.top + 6) + 'px';
+    pop.style.right = Math.max(10, win.right - r.right - 20) + 'px';
+  }
+  renderChatHead();
+  renderOverviewPopover();
+}
+
+function launchFromOverview(id) {
+  state.overviewOpen = false;
+  if (id === 'files') {
+    state.filesView = state.activeFile ? 'preview' : 'tree';
+  }
+  openModule(id);
+}
+
+function toggleModule(id) {
+  if (id === 'terminal' && state.termDock === 'bottom') {
+    state.bottomTermOpen = !state.bottomTermOpen;
+    renderAll();
+    return;
+  }
+  if (state.rightOpen && state.activeModule === id) {
+    state.rightOpen = false;
+    state.rightExpanded = false;
+  } else {
+    openModule(id);
+    return;
+  }
+  renderAll();
+}
+
+function toggleRightOrRestore() {
+  if (state.rightOpen && state.activeModule !== 'aside') {
+    state.rightOpen = false;
+    state.rightExpanded = false;
+  } else {
+    state.rightOpen = true;
+    if (state.activeModule === 'aside' || state.activeModule === 'empty') state.activeModule = 'files';
+  }
+  renderAll();
+}
+
+function toggleRightOpen(val) {
+  state.rightOpen = val;
+  if (!val) state.rightExpanded = false;
+  renderAll();
+}
+
+function toggleExpand() {
+  state.rightExpanded = !state.rightExpanded;
+  renderAll();
+}
+
+function setTermDock(pos) {
+  state.termDock = pos;
+  if (pos === 'bottom') {
+    state.bottomTermOpen = true;
+    if (state.activeModule === 'terminal') {
+      state.activeModule = state.scheme === 'D' && state.dynTabs.filter(t => t !== 'terminal').length === 0 ? 'empty' : 'files';
+    }
+  } else {
+    state.bottomTermOpen = false;
+    openModule('terminal');
+    return;
+  }
+  renderAll();
+}
+
+function closeBottomTerm() {
+  state.bottomTermOpen = false;
+  renderAll();
+}
+
+function openFile(name) {
+  if (!state.openFiles.includes(name)) state.openFiles.push(name);
+  state.activeFile = name;
+  state.filesView = 'preview';
+  openModule('files');
+}
+
+function selectOpenFile(name) {
+  state.activeFile = name;
+  state.filesView = 'preview';
+  renderFileTree();
+  renderFileTabsAndPreview();
+}
+
+function closeOpenFile(e, name) {
+  e.stopPropagation();
+  state.openFiles = state.openFiles.filter(f => f !== name);
+  if (state.activeFile === name) {
+    state.activeFile = state.openFiles[state.openFiles.length - 1] || null;
+    if (!state.activeFile) {
+      state.filesView = 'tree';
+      state.filesSideBySide = false;
+    }
+  }
+  renderFileTree();
+  renderFileTabsAndPreview();
+}
+
+function backToTree() {
+  state.filesSideBySide = false;
+  state.filesView = 'tree';
+  renderFileTabsAndPreview();
+}
+
+function toggleFilesSideBySide() {
+  state.filesSideBySide = !state.filesSideBySide;
+  if (state.filesSideBySide && state.rightWidth < 520) state.rightWidth = 540;
+  renderAll();
+}
+
+function toggleHiddenFiles() {
+  state.showHidden = !state.showHidden;
+  renderFileTree();
+}
+
+function setDocMode(m) {
+  state.docMode = m;
+  renderFileTabsAndPreview();
+}
+
+function toggleAaPopover() {
+  document.getElementById('aaPopover').classList.toggle('open');
+}
+
+function toggleSerif() {
+  state.serif = !state.serif;
+  renderFileTabsAndPreview();
+}
+
+function stepFont(delta) {
+  state.docFontSize = Math.max(11, Math.min(18, state.docFontSize + delta));
+  renderFileTabsAndPreview();
+}
+
+function cycleGitScope() {
+  state.gitScopeIdx = (state.gitScopeIdx + 1) % GIT_SCOPES.length;
+  renderGitPanel();
+}
+
+function toggleGitSearch() {
+  state.gitSearchOpen = !state.gitSearchOpen;
+  renderGitPanel();
+  if (state.gitSearchOpen) setTimeout(() => document.getElementById('gitSearchInput')?.focus(), 0);
+}
+
+function toggleGitDrawer() {
+  state.gitDrawerOpen = !state.gitDrawerOpen;
+  renderGitPanel();
+}
+
+function toggleAllDiffFolds() {
+  const anyExpanded = DIFF_FILES.some(f => !f.folded);
+  DIFF_FILES.forEach(f => { f.folded = anyExpanded; });
+  renderGitPanel();
+}
+
+function toggleDiffFileFold(id) {
+  const f = DIFF_FILES.find(x => x.id === id);
+  if (f) f.folded = !f.folded;
+  renderGitPanel();
+}
+
+function toggleDiffStage(id) {
+  const f = DIFF_FILES.find(x => x.id === id);
+  if (f) f.staged = !f.staged;
+  renderGitPanel();
+}
+
+function jumpToDiffFile(id) {
+  const f = DIFF_FILES.find(x => x.id === id);
+  if (f) f.folded = false;
+  renderGitPanel();
+  document.getElementById('diff-sec-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function startDiffComment(key) {
+  state.draftCommentKey = key;
+  renderGitPanel();
+}
+
+function commitDiffComment(e, key, file, line) {
+  if (e.key === 'Enter') saveDiffComment(key, file, line);
+  if (e.key === 'Escape') { state.draftCommentKey = null; renderGitPanel(); }
+}
+
+function saveDiffComment(key, file, line) {
+  const val = (document.getElementById('diffCommentInput')?.value || '').trim();
+  if (!val) return;
+  state.diffComments[key] = { file, line, text: val };
+  state.draftCommentKey = null;
+  renderGitPanel();
+}
+
+function removeDiffComment(key) {
+  delete state.diffComments[key];
+  renderGitPanel();
+}
+
+function sendReviewCommentsToChat() {
+  const lines = Object.values(state.diffComments)
+    .map(c => `- ${c.file}:L${c.line}：${c.text}`)
+    .join('\n');
+  injectToMainComposer(`请按我在 Diff 里的批注修改：\n${lines}`);
+  state.diffComments = {};
+  renderGitPanel();
+}
+
+function sendTermErrorToChat() {
+  injectToMainComposer('终端单测报错，帮我排查：\nAssertionError: right header action buttons overflow at width=340px (tests/right-pane.test.ts:48)');
+}
+
+function capturePreviewToChat() {
+  injectToMainComposer('[已附带本地预览截图 localhost:5173/comparison] 请帮我把柱状图间距调宽一点');
+}
+
+function injectToMainComposer(text) {
+  const box = document.getElementById('mainComposer');
+  box.value = text;
+  box.focus();
+  showToast('已填入主对话输入框，按 Enter 发送');
+}
+
+function handleTermEnter(e, where) {
+  if (e.key !== 'Enter') return;
+  const val = e.target.value.trim();
+  if (!val) return;
+  e.target.value = '';
+  state.termLines.push({ kind: 'cmd', text: val });
+  state.termLines.push({ kind: 'ok', text: `✓ 模拟执行完成：${val} (0.18s)` });
+  renderTerminals();
+  const scr = document.getElementById(where === 'bottom' ? 'bottomTermScreen' : 'rightTermScreen');
+  scr.scrollTop = scr.scrollHeight;
+}
+
+function setViewport(vp) {
+  state.viewport = vp;
+  document.getElementById('previewFrame').classList.toggle('mobile', vp === 'mobile');
+  const btn = document.getElementById('btnVpToggle');
+  if (btn) btn.classList.toggle('active', vp === 'mobile');
+}
+
+function toggleViewport() {
+  setViewport(state.viewport === 'desktop' ? 'mobile' : 'desktop');
+}
+
+function togglePortDropdown(e) {
+  e.stopPropagation();
+  const dd = document.getElementById('portDropdown');
+  const next = !dd.classList.contains('open');
+  closeMenus();
+  dd.classList.toggle('open', next);
+}
+
+function setTaskFilter(tf) {
+  state.taskFilter = tf;
+  renderTasksView();
+}
+
+function switchPreviewTarget(kind) {
+  document.getElementById('portDropdown').classList.remove('open');
+  const dot = document.getElementById('addrPortDot');
+  if (kind === 'vite') {
+    document.getElementById('previewUrlText').textContent = 'localhost:5173/comparison';
+    dot.style.background = 'var(--ok-text)';
+    document.getElementById('pvTitle').textContent = '桌面工具选型性能看板';
+    document.getElementById('pvSub').textContent = '实时热更新 · 由 portwatch 自动识别';
+  } else {
+    document.getElementById('previewUrlText').textContent = 'report.html（本地沙箱）';
+    dot.style.background = 'var(--amber)';
+    document.getElementById('pvTitle').textContent = 'Quarto 科研实验对比报告';
+    document.getElementById('pvSub').textContent = '本地静态 HTML · 独立沙箱脚本可执行';
+  }
+}
+
+function switchAsideThread(id) {
+  state.asideThread = id;
+  renderAside();
+}
+
+function handleAsideEnter(e) {
+  if (e.key === 'Enter') submitAside();
+}
+
+function submitAside() {
+  const inp = document.getElementById('asideInput');
+  const q = inp.value.trim();
+  if (!q) return;
+  inp.value = '';
+  state.asideMessages[state.asideThread].push({ role: 'q', text: q });
+  state.asideMessages[state.asideThread].push({
+    role: 'a',
+    text: `（模拟侧边只读回复）关于「${q}」：已结合当前主对话上下文核对完毕，原主对话线程未受打断。`
+  });
+  renderAside();
+}
+
+function toggleBgDrawer(force) {
+  state.bgDrawerOpen = typeof force === 'boolean' ? force : !state.bgDrawerOpen;
+  renderBgBar();
+  renderRightRail();
+}
+
+function toggleBgDrawerFromStatus() {
+  if (!state.rightOpen) state.rightOpen = true;
+  state.bgDrawerOpen = !state.bgDrawerOpen;
+  renderAll();
+}
+
+function stopBgItem(id) {
+  state.bgTasksAlive[id] = false;
+  showToast('已请求停止该后台任务');
+  renderAll();
+}
+
+function showToast(msg) {
+  const inner = document.getElementById('chatInner');
+  const existing = document.getElementById('liveToast');
+  if (existing) existing.remove();
+  const div = document.createElement('div');
+  div.id = 'liveToast';
+  div.className = 'injected-toast';
+  div.innerHTML = `<span><strong>交互反馈</strong> · ${escapeHtml(msg)}</span><button class="btn-xs" onclick="this.parentElement.remove()">知道了</button>`;
+  inner.appendChild(div);
+  const sc = document.getElementById('chatScroll');
+  sc.scrollTop = sc.scrollHeight;
+}
+
+function closeMenus() {
+  document.getElementById('fileMoreMenu').classList.remove('open');
+  document.getElementById('chatMoreMenu').classList.remove('open');
+  document.getElementById('aaPopover').classList.remove('open');
+  document.getElementById('portDropdown').classList.remove('open');
+  let changed = false;
+  if (state.overviewOpen) { state.overviewOpen = false; changed = true; }
+  if (state.plusMenuOpen) { state.plusMenuOpen = false; changed = true; }
+  if (changed) {
+    renderChatHead();
+    renderOverviewPopover();
+    renderRightPaneChrome();
+    renderPlusMenu();
+  }
+}
+
+function toggleFileMoreMenu(e) {
+  e.stopPropagation();
+  const m = document.getElementById('fileMoreMenu');
+  const win = document.getElementById('mesaWindow').getBoundingClientRect();
+  const r = e.currentTarget.getBoundingClientRect();
+  const open = !m.classList.contains('open');
+  closeMenus();
+  if (open) {
+    m.style.top = (r.bottom - win.top + 4) + 'px';
+    m.style.right = (win.right - r.right) + 'px';
+    m.classList.add('open');
+  }
+}
+
+function toggleChatMoreMenu(e) {
+  e.stopPropagation();
+  const m = document.getElementById('chatMoreMenu');
+  const win = document.getElementById('mesaWindow').getBoundingClientRect();
+  const r = e.currentTarget.getBoundingClientRect();
+  const open = !m.classList.contains('open');
+  closeMenus();
+  if (open) {
+    m.style.top = (r.bottom - win.top + 4) + 'px';
+    m.style.right = (win.right - r.right) + 'px';
+    m.classList.add('open');
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+function escapeJs(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n');
+}
+
+/* ===== 拖拽调整右栏宽度（验证窄到 340px 绝不截断按钮！） ===== */
+const handle = document.getElementById('resizeHandle');
+let dragging = false, startX = 0, startW = 448;
+handle.addEventListener('pointerdown', e => {
+  dragging = true; startX = e.clientX; startW = state.rightWidth;
+  handle.classList.add('dragging');
+  document.getElementById('rightPane').classList.add('resizing');
+  handle.setPointerCapture(e.pointerId);
+});
+handle.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const next = Math.max(320, Math.min(760, Math.round(startW + (startX - e.clientX))));
+  state.rightWidth = next;
+  document.getElementById('rightPane').style.width = next + 'px';
+  document.getElementById('widthPill').textContent = next + 'px';
+});
+handle.addEventListener('pointerup', () => {
+  dragging = false;
+  handle.classList.remove('dragging');
+  document.getElementById('rightPane').classList.remove('resizing');
+});
+handle.addEventListener('dblclick', () => {
+  state.rightWidth = 448;
+  state.rightExpanded = false;
+  renderAll();
+});
+
+/* ===== 顶栏控制绑定与快捷键 ===== */
+document.querySelectorAll('#schemeSeg .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => setScheme(btn.dataset.scheme));
+});
+document.querySelectorAll('#themeSeg .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.documentElement.dataset.theme = btn.dataset.theme;
+    document.querySelectorAll('#themeSeg .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+  });
+});
+document.getElementById('btnTryEmpty').addEventListener('click', () => {
+  state.scheme = 'D';
+  state.dynTabs = [];
+  state.rightOpen = true;
+  state.activeModule = 'empty';
+  renderAll();
+  setTimeout(() => document.getElementById('launcherSearchInput')?.focus(), 0);
+});
+document.getElementById('toggleGitMode').addEventListener('click', () => {
+  state.isGitRepo = !state.isGitRepo;
+  renderAll();
+});
+document.getElementById('toggleBgTasks').addEventListener('click', () => {
+  const any = activeBgCount() > 0;
+  state.bgTasksAlive = any ? { bgItemPort: false, bgItemRun: false } : { bgItemPort: true, bgItemRun: true };
+  renderAll();
+});
+document.getElementById('toggleTermDock').addEventListener('click', () => {
+  setTermDock(state.termDock === 'right' ? 'bottom' : 'right');
+});
+document.getElementById('btnToggleLeft').addEventListener('click', () => {
+  document.getElementById('leftRail').classList.toggle('collapsed');
+});
+document.getElementById('btnMainSend').addEventListener('click', () => {
+  const box = document.getElementById('mainComposer');
+  const txt = box.value.trim();
+  if (!txt) return;
+  box.value = '';
+  const el = document.createElement('div');
+  el.className = 'msg-user';
+  el.textContent = txt;
+  document.getElementById('chatInner').appendChild(el);
+  const sc = document.getElementById('chatScroll');
+  sc.scrollTop = sc.scrollHeight;
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('.float-menu') && !e.target.closest('#btnAa') && !e.target.closest('#aaPopover') && !e.target.closest('#overviewPopover') && !e.target.closest('#btnOverviewTrigger') && !e.target.closest('#plusMenu') && !e.target.closest('#btnPlusTrigger') && !e.target.closest('#portDropdown') && !e.target.closest('#addrPillBtn')) {
+    closeMenus();
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    if (state.rightExpanded) { state.rightExpanded = false; renderAll(); }
+    closeMenus();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === ';') {
+    e.preventDefault(); toggleModule('aside');
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+    e.preventDefault(); toggleModule('terminal');
+  }
+});
+
+// 初始化
+setViewport('desktop');
+renderAll();
+</script>
+</body>
+</html>

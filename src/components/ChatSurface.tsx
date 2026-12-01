@@ -353,6 +353,11 @@ export default function ChatSurface({
   sessionFile = null,
   asideSlot = null,
   asideToggleRequest = 0,
+  asideEmbedded = false,
+  asideEmbeddedOpen = false,
+  asideAskRequest = null,
+  onAsideRequestOpen,
+  onAsideRequestClose,
   onAsideStateChange,
 }: {
   messages: ChatMessageDto[];
@@ -554,10 +559,20 @@ export default function ChatSurface({
   sessionId?: string | null;
   /** 已关联的会话文件路径：聊天页「问它一句」直读原记录，免等扫描缓存 */
   sessionFile?: string | null;
-  /** pane-body 右侧全高插槽：宽屏时侧边提问经 portal 挂入，使主状态栏仅归属左侧主对话 */
+  /** pane-body 右侧全高插槽：宽屏或嵌入统一右栏时侧边提问经 portal 挂入 */
   asideSlot?: HTMLElement | null;
   /** 顶栏侧边提问图标触发的开合请求序号（递增翻转） */
   asideToggleRequest?: number;
+  /** 侧边提问是否嵌入统一右侧工作栏 */
+  asideEmbedded?: boolean;
+  /** 嵌入模式下统一右栏当前是否处于「侧边对话」页签 */
+  asideEmbeddedOpen?: boolean;
+  /** 外部发往侧边对话的提问请求（如从辅助终端选区「问侧边对话」） */
+  asideAskRequest?: { text: string; seq: number } | null;
+  /** 侧边对话主动打开（如 /btw）时通知统一右栏打开并切到「侧边对话」 */
+  onAsideRequestOpen?: () => void;
+  /** 侧边对话主动收起（如 Esc）时通知统一右栏 */
+  onAsideRequestClose?: () => void;
   /** 上报侧边提问栏开合与活跃状态给顶栏图标点亮 */
   onAsideStateChange?: (summary: AsidePaneSummary) => void;
 }) {
@@ -1828,6 +1843,11 @@ export default function ChatSurface({
     containerWidth: rootWidth,
     asideSlot,
     toggleRequest: asideToggleRequest,
+    embedded: asideEmbedded,
+    embeddedOpen: asideEmbeddedOpen,
+    askRequest: asideAskRequest,
+    onRequestOpen: onAsideRequestOpen,
+    onRequestClose: onAsideRequestClose,
     onSummaryChange: onAsideStateChange,
     onInsertToMain: insertAsideToMain,
     onReturnFocus: focusMainComposer,
