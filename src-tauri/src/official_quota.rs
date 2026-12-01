@@ -46,8 +46,6 @@ const CLAUDE_ROW_PREFIX: &str = "official:claude-code:";
 pub(crate) const CODEX_ROW_ID: &str = "official:codex";
 pub(crate) const CODEX_ROW_PREFIX: &str = "official:codex:";
 pub(crate) const AGY_ROW_ID: &str = "official:agy";
-const AGY_ROW_PREFIX: &str = "official:agy:";
-const AGY_CLOUDCODE_API_BASE: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal";
 const AGY_CONSOLE_URL: &str = "https://antigravity.google";
 const GROK_ROW_ID: &str = "official:grok";
 const GROK_ROW_PREFIX: &str = "official:grok:";
@@ -491,7 +489,6 @@ fn blank_row(id: &str, provider: &str, plan: Option<String>, console: &str) -> P
         console_url: console.into(),
         binding_id: None,
         account_hint: None,
-        is_active_slot: None,
     }
 }
 
@@ -503,7 +500,6 @@ fn blank_official_row(
     console: &str,
     binding_id: Option<String>,
     account_hint: Option<String>,
-    is_active_slot: Option<bool>,
 ) -> PlanQuotaDto {
     let mut dto = blank_row(id, provider, plan, console);
     if !name.trim().is_empty() {
@@ -511,7 +507,6 @@ fn blank_official_row(
     }
     dto.binding_id = binding_id;
     dto.account_hint = account_hint;
-    dto.is_active_slot = is_active_slot;
     dto
 }
 
@@ -559,7 +554,6 @@ async fn query_claude_named(
         "https://claude.ai/settings/usage",
         binding_id,
         account_hint,
-        None,
     );
     if creds.token.is_empty() {
         dto.error = Some(
@@ -774,169 +768,6 @@ async fn query_agy_row(force: bool, now: i64) -> Option<PlanQuotaDto> {
     None
 }
 
-/// 解析 `daily-cloudcode-pa` `retrieveUserQuotaSummary` 的返回：仅映射自家 Gemini 桶（与 `parse_agy_usage` 同口径）
-fn parse_agy_cloudcode_summary(body: &serde_json::Value) -> Result<Vec<PlanQuotaWindowDto>, String> {
-    let groups = body
-        .get("groups")
-        .and_then(|g| g.as_array())
-        .ok_or_else(|| "Antigravity 额度接口缺少 groups 字段".to_string())?;
-    let mut ranked: Vec<(usize, PlanQuotaWindowDto)> = Vec::new();
-    for group in groups {
-        let Some(buckets) = group.get("buckets").and_then(|b| b.as_array()) else {
-            continue;
-        };
-        for bucket in buckets {
-            let Some(id) = bucket
-                .get("bucketId")
-                .or_else(|| bucket.get("id"))
-                .and_then(|x| x.as_str())
-            else {
-                continue;
-            };
-            let Some((kind, order)) = agy_window_kind(id) else {
-                continue;
-            };
-            let Some(rem) = bucket
-                .get("remainingFraction")
-                .or_else(|| bucket.get("remaining_fraction"))
-                .and_then(|x| x.as_f64())
-            else {
-                continue;
-            };
-            if ranked.iter().any(|(_, w)| w.window == kind) {
-                continue;
-            }
-            let used_pct = ((1.0 - rem.clamp(0.0, 1.0)) * 100.0).max(0.0);
-            let reset_val = bucket
-                .get("resetTime")
-                .or_else(|| bucket.get("reset_time"));
-            ranked.push((order, window_dto(kind, used_pct, iso_ms(reset_val))));
-        }
-    }
-    if ranked.is_empty() {
-        return Err("Antigravity 额度接口没有返回可识别的 Gemini 额度桶".into());
-    }
-    ranked.sort_by_key(|(order, _)| *order);
-    Ok(ranked.into_iter().map(|(_, w)| w).collect())
-}
-
-fn agy_cloudcode_plan_label(body: &serde_json::Value) -> Option<String> {
-    for key in ["paidTier", "currentTier"] {
-        let Some(tier) = body.get(key) else { continue };
-        let name = tier
-            .get("name")
-            .or_else(|| tier.get("id"))
-            .and_then(|x| x.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(n) = name {
-            return Some(n.to_string());
-        }
-    }
-    None
-}
-
-async fn query_agy_snapshot_api(
-    row_id: &str,
-    row_name: &str,
-    binding_id: Option<String>,
-    account_hint: Option<String>,
-    snapshot_id: &str,
-    is_active: bool,
-) -> PlanQuotaDto {
-    let mut dto = blank_official_row(
-        row_id,
-        row_name,
-        "agy",
-        None,
-        AGY_CONSOLE_URL,
-        binding_id,
-        account_hint,
-        Some(is_active),
-    );
-    let token = match crate::official_accounts::agy_access_token_for_quota(snapshot_id).await {
-        Ok(t) => t,
-        Err(e) => {
-            dto.error = Some(e);
-            return dto;
-        }
-    };
-    let ua = format!("mesa/{} (antigravity/cli/1.5.8)", env!("CARGO_PKG_VERSION"));
-    let client = official_client();
-    // 1) loadCodeAssist 取 project、套餐名与地区资格
-    let load_req = client
-        .post(format!("{AGY_CLOUDCODE_API_BASE}:loadCodeAssist"))
-        .header("Authorization", format!("Bearer {token}"))
-        .header("User-Agent", &ua)
-        .json(&serde_json::json!({"metadata": {"ideType": "ANTIGRAVITY"}}));
-    let mut project: Option<String> = None;
-    match get_json(load_req).await {
-        Ok((401, _)) => {
-            dto.error = Some("Antigravity 登录已失效（401），请切到该账号重新登录".into());
-            return dto;
-        }
-        Ok((status, body)) if (200..300).contains(&status) => {
-            let raw = body.to_string();
-            if agy_location_blocked(&raw) {
-                dto.error = Some(agy_failure_message(&raw, "").into());
-                return dto;
-            }
-            if let Some(reason) = body
-                .get("ineligibleTiers")
-                .and_then(|v| v.as_array())
-                .and_then(|arr| arr.iter().find_map(|x| x.get("reasonMessage").and_then(|m| m.as_str())))
-            {
-                dto.error = Some(if agy_location_blocked(reason) {
-                    agy_failure_message(reason, "").into()
-                } else {
-                    reason.to_string()
-                });
-                return dto;
-            }
-            dto.plan_level = agy_cloudcode_plan_label(&body);
-            project = body
-                .get("cloudaicompanionProject")
-                .and_then(|p| {
-                    p.as_str()
-                        .map(str::to_string)
-                        .or_else(|| p.get("id").and_then(|x| x.as_str()).map(str::to_string))
-                });
-        }
-        _ => {}
-    }
-    // 2) retrieveUserQuotaSummary 取 Gemini 桶
-    let req_body = match project {
-        Some(p) => serde_json::json!({ "project": p }),
-        None => serde_json::json!({}),
-    };
-    let quota_req = client
-        .post(format!("{AGY_CLOUDCODE_API_BASE}:retrieveUserQuotaSummary"))
-        .header("Authorization", format!("Bearer {token}"))
-        .header("User-Agent", &ua)
-        .json(&req_body);
-    match get_json(quota_req).await {
-        Ok((status, body)) if (200..300).contains(&status) => match parse_agy_cloudcode_summary(&body) {
-            Ok(windows) => {
-                dto.ok = true;
-                dto.windows = windows;
-            }
-            Err(e) => dto.error = Some(e),
-        },
-        Ok((401 | 403, body)) => {
-            let raw = body.to_string();
-            dto.error = Some(if agy_location_blocked(&raw) {
-                agy_failure_message(&raw, "").into()
-            } else {
-                "Antigravity 登录已失效或无权限，请切到该账号重新登录".into()
-            });
-        }
-        Ok((429, _)) => dto.error = Some("查询太频繁，Antigravity 暂时拒绝了，稍后再刷新".into()),
-        Ok((status, _)) => dto.error = Some(format!("Antigravity 额度接口返回 HTTP {status}")),
-        Err(e) => dto.error = Some(e),
-    }
-    dto
-}
-
 fn codex_request(method: reqwest::Method, url: &str, creds: &CodexCreds) -> reqwest::RequestBuilder {
     let mut req = official_client()
         .request(method, url)
@@ -999,7 +830,6 @@ async fn query_codex_named(
         "https://chatgpt.com/codex/settings/usage",
         binding_id,
         account_hint,
-        None,
     );
     dto.reset_cards_supported = true;
     // 已过期先代为续期；没过期但被拒（401/403）再试一次。每行最多续一次
@@ -1532,7 +1362,6 @@ async fn query_grok_named(
         GROK_CONSOLE_URL,
         binding_id,
         account_hint,
-        None,
     );
     match creds.state {
         GrokTokenState::RefreshPending => {
@@ -1824,7 +1653,6 @@ async fn query_kimi_official_named(
         console,
         binding_id,
         account_hint,
-        None,
     );
     match creds.state {
         KimiTokenState::RefreshPending => {
@@ -1881,7 +1709,7 @@ async fn query_kimi_official_named(
 }
 
 /// 五家官方账号的行（Claude Code / Codex / Grok Build / Kimi Code / Antigravity CLI）：
-/// 并发查询本机默认槽位 + 连接页里全部附加隔离账号 / 托管快照账号；没登录不出行（已显式加号的附加号除外，会在卡面提示未登录）
+/// 并发查询本机默认槽位 + 连接页里全部附加隔离账号；没登录不出行（已显式加号的附加号除外，会在卡面提示未登录）
 pub async fn official_rows(force: bool) -> Vec<PlanQuotaDto> {
     official_rows_streaming(force, 0, None).await
 }
@@ -1908,7 +1736,6 @@ pub(crate) async fn official_rows_streaming(
     let mut grok_isolated: Vec<crate::profiles::Binding> = Vec::new();
     let mut kimi_default: Option<crate::profiles::Binding> = None;
     let mut kimi_isolated: Vec<crate::profiles::Binding> = Vec::new();
-    let mut agy_managed: Vec<crate::profiles::Binding> = Vec::new();
     let mut agy_default: Option<crate::profiles::Binding> = None;
 
     for b in bindings {
@@ -1952,9 +1779,6 @@ pub(crate) async fn official_rows_streaming(
             }
             ("kimi", crate::official_accounts::OfficialAccountMode::IsolatedDir) => {
                 kimi_isolated.push(b);
-            }
-            ("agy", crate::official_accounts::OfficialAccountMode::ManagedSnapshot) => {
-                agy_managed.push(b);
             }
             ("agy", crate::official_accounts::OfficialAccountMode::Default) => {
                 if agy_default.is_none() {
@@ -2260,106 +2084,22 @@ pub(crate) async fn official_rows_streaming(
         }));
     }
 
-    // 5) Antigravity（托管多号或本机默认）
-    let agy_base = alloc_order();
+    // 5) Antigravity（只有本机默认官方号）
+    let agy_order = alloc_order();
     let agy_sink = sink.clone();
     let agy_task = tauri::async_runtime::spawn(async move {
-        if agy_managed.is_empty() {
-            let mut row = query_agy_row(force, now).await?;
-            if let Some(b) = agy_default {
-                if !b.name.trim().is_empty() {
-                    row.gateway_name = b.name.clone();
-                }
-                row.binding_id = Some(b.id);
-                row.account_hint = b.official_ref.and_then(|r| r.account_hint);
+        let mut row = query_agy_row(force, now).await?;
+        if let Some(b) = agy_default {
+            if !b.name.trim().is_empty() {
+                row.gateway_name = b.name.clone();
             }
-            if let Some(ref sk) = agy_sink {
-                sk.push(agy_base, row.clone());
-            }
-            return Some(vec![row]);
+            row.binding_id = Some(b.id);
+            row.account_hint = b.official_ref.and_then(|r| r.account_hint);
         }
-        let active_sid = tauri::async_runtime::spawn_blocking(
-            crate::official_accounts::agy_active_snapshot_id,
-        )
-        .await
-        .ok()
-        .flatten();
-        let mut handles = Vec::new();
-        for (i, b) in agy_managed.into_iter().enumerate() {
-            let slot_order = agy_base + i;
-            let row_id = format!("{AGY_ROW_PREFIX}{}", b.id);
-            let row_name = if b.name.trim().is_empty() {
-                ROW_NAME.to_string()
-            } else {
-                b.name.clone()
-            };
-            let sid = b
-                .official_ref
-                .as_ref()
-                .and_then(|r| r.snapshot_id.clone());
-            let hint = b
-                .official_ref
-                .as_ref()
-                .and_then(|r| r.account_hint.clone());
-            let is_active = sid.is_some() && active_sid == sid;
-            let bid = b.id.clone();
-            let s = agy_sink.clone();
-            handles.push(tauri::async_runtime::spawn(async move {
-                let dto = if !force {
-                    if let Some(mut hit) = cache_get(&row_id, now) {
-                        hit.is_active_slot = Some(is_active);
-                        hit
-                    } else if let Some(snapshot_id) = sid {
-                        settle_fresh(
-                            query_agy_snapshot_api(&row_id, &row_name, Some(bid), hint, &snapshot_id, is_active)
-                                .await,
-                        )
-                    } else {
-                        let mut dto = blank_official_row(
-                            &row_id,
-                            &row_name,
-                            "agy",
-                            None,
-                            AGY_CONSOLE_URL,
-                            Some(bid),
-                            hint,
-                            Some(false),
-                        );
-                        dto.error = Some("该 Antigravity 账号尚未收录凭证，请到连接页收录".into());
-                        dto
-                    }
-                } else if let Some(snapshot_id) = sid {
-                    settle_fresh(
-                        query_agy_snapshot_api(&row_id, &row_name, Some(bid), hint, &snapshot_id, is_active)
-                            .await,
-                    )
-                } else {
-                    let mut dto = blank_official_row(
-                        &row_id,
-                        &row_name,
-                        "agy",
-                        None,
-                        AGY_CONSOLE_URL,
-                        Some(bid),
-                        hint,
-                        Some(false),
-                    );
-                    dto.error = Some("该 Antigravity 账号尚未收录凭证，请到连接页收录".into());
-                    dto
-                };
-                if let Some(ref sk) = s {
-                    sk.push(slot_order, dto.clone());
-                }
-                dto
-            }));
+        if let Some(ref sk) = agy_sink {
+            sk.push(agy_order, row.clone());
         }
-        let mut rows = Vec::new();
-        for h in handles {
-            if let Ok(r) = h.await {
-                rows.push(r);
-            }
-        }
-        Some(rows)
+        Some(row)
     });
 
     let mut out = Vec::new();
@@ -2368,8 +2108,8 @@ pub(crate) async fn official_rows_streaming(
             out.push(dto);
         }
     }
-    if let Ok(Some(agy_rows)) = agy_task.await {
-        out.extend(agy_rows);
+    if let Ok(Some(agy_row)) = agy_task.await {
+        out.push(agy_row);
     }
     out
 }

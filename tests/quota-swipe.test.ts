@@ -31,7 +31,6 @@ function makeRow(id: string, used: number, queriedAt = 100): PlanQuotaDto {
     consoleUrl: "",
     bindingId: null,
     accountHint: null,
-    isActiveSlot: null,
   };
 }
 

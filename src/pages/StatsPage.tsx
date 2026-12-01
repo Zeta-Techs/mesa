@@ -1206,17 +1206,9 @@ const PlanQuotaCard = memo(function PlanQuotaCard({
             />
           )}
           <div key={row.gatewayId} className="mt-3">
-            {(row.accountHint || row.isActiveSlot != null) && (
+            {row.accountHint && (
               <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-micro text-l4">
-                {row.accountHint && <span className="truncate">{row.accountHint}</span>}
-                {row.isActiveSlot === true && (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-hairline bg-inset px-1.5 py-px text-ok-text">
-                    当前激活
-                  </span>
-                )}
-                {row.isActiveSlot === false && (
-                  <span className="shrink-0 text-l4">未激活槽位（启动或切换时自动切号）</span>
-                )}
+                <span className="truncate">{row.accountHint}</span>
               </div>
             )}
             {row.error && !row.ok && (

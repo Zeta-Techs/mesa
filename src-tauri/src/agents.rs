@@ -8317,7 +8317,7 @@ pub(crate) fn official_account_status_sync_pub(agent_id: &str) -> OfficialAccoun
 /// 子进程探测型官方账号（agy / claude-code / cursor）的短期已登录缓存（60 秒）：
 /// 每次新开标签都会调 `official_account_status`，无缓存时每次跑 2–5 秒子进程（`agy models` / `claude auth status`），
 /// 导致点「与 AI 商量一下」跳到新对话页后白等几秒才发开场话。
-/// 只缓存 `connected == true`（未登录永不缓存，登完马上能认出）；切号 / 捕获账号时主动失效。
+/// 只缓存 `connected == true`（未登录永不缓存，登完马上能认出）。
 static OFFICIAL_STATUS_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, OfficialAccountStatusDto)>>,
 > = std::sync::OnceLock::new();
@@ -8348,14 +8348,6 @@ fn store_official_status(agent_id: &str, st: &OfficialAccountStatusDto) {
         .lock()
     {
         guard.insert(agent_id.to_string(), (std::time::Instant::now(), st.clone()));
-    }
-}
-
-pub(crate) fn invalidate_official_status_cache(agent_id: &str) {
-    if let Some(m) = OFFICIAL_STATUS_CACHE.get() {
-        if let Ok(mut guard) = m.lock() {
-            guard.remove(agent_id);
-        }
     }
 }
 

@@ -1730,14 +1730,15 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   标 fromCache；无后台轮询；不注出网代理；
                              #   复用 reqwest Client（连接池，勿退回每请求新建 Client = 每次重新握手）；
                              #   plan_quota_overview 网关与官方账号全并发，经 QuotaPartialSink 按完成顺序渐进发 `plan-quota-partial` 事件（快的不等慢的）
-  official_accounts.rs       # 多官方账号管理（2026-11-21，docs/design-multi-official-accounts.md）：OfficialAccountMode（Default / IsolatedDir / ManagedSnapshot）
-                             #   与 OfficialAccountRef；Claude Code（CLAUDE_CONFIG_DIR）与 Codex（CODEX_HOME）独立隔离目录创建/探测/删除与会话根枚举；
-                             #   Antigravity（agy）0600 本地凭证快照库（official-accounts/agy-accounts.json，绝不进导出/诊断包）、macOS security -i 钥匙串切换
-                             #   （切前必收回当前登录防丢号）、非激活副本刷新查余量、以及进程内单活并发护栏（official_agy_check_conflicts / register / unregister）
+  official_accounts.rs       # 多官方账号管理（2026-11-21，docs/design-multi-official-accounts.md）：OfficialAccountMode（Default / IsolatedDir）
+                             #   与 OfficialAccountRef；六家目录隔离（CLAUDE_CONFIG_DIR / CODEX_HOME / GROK_HOME / KIMI_CODE_HOME / GEMINI_CLI_HOME /
+                             #   CODEBUDDY_CONFIG_DIR）创建/探测/删除与会话根枚举；Antigravity 只看登录凭据在不在（不读内容）。
+                             #   红线：不收集 / 保存 / 刷新官方订阅令牌（safety.md「官方订阅令牌红线」）；旧版 agy 托管快照多号 2026-12-01 撤下，
+                             #   retire_agy_snapshots 启动时删 official-accounts/agy-accounts.json、把旧 managedSnapshot 连接改成普通官方连接（幂等）
   official_quota.rs          # 订阅余量卡的官方账号行（2026-10-31，2026-11-21 升级多官方号并发，2026-11-25 拆为逐账号独立并发任务 + 缓存前置 + 流式推送）：
                              #   Claude（默认 + 全部隔离 CLAUDE_CONFIG_DIR，缓存命中免调 Keychain）、
                              #   Codex（默认 + 全部隔离 CODEX_HOME，重置卡 use_codex_reset_card 按行 ID 定向消费对应目录 auth.json）、
-                             #   Grok / Kimi（默认 + 隔离）与 Antigravity（默认 `agy --print /usage` / 托管号 daily-cloudcode-pa 仅映射自家 Gemini 桶过滤 3p-*）；
+                             #   Grok / Kimi（默认 + 隔离）与 Antigravity（默认 `agy --print /usage` 仅映射自家 Gemini 桶过滤 3p-*）；
                              #   Claude/Codex/Grok/Kimi 凭证只读、Mesa 自己绝不刷新回写（Claude/Codex 过期时经 official_renew 代调 CLI 续期后重读）；Antigravity 非激活副本仅在本地副本刷新 access_token 不回写钥匙串；
                              #   令牌不进 DTO / 日志；走设置里的出网代理（与官方账号启动同源）
   official_renew.rs          # 官方账号令牌过期时代调官方 CLI 零消耗命令让其自己续期（2026-11-26）：Claude `-p /usage`（须为本地命令）、

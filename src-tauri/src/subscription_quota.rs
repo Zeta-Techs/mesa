@@ -117,9 +117,6 @@ pub struct PlanQuotaDto {
     /// 账号副标题提示（如邮箱/组织名），用于同厂多账号区分
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_hint: Option<String>,
-    /// 仅对 Antigravity 托管官方号有意义：当前系统钥匙串是否激活该号
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_active_slot: Option<bool>,
 }
 
 // ===== 供应商识别（槽 URL 命中）与上下文 =====
@@ -931,7 +928,6 @@ async fn refresh_gateway(gateway: &Gateway, ctx: &PlanCtx) -> PlanQuotaDto {
         console_url: ctx.provider.console_url().into(),
         binding_id: None,
         account_hint: None,
-        is_active_slot: None,
     };
     // 1) 额度（按供应商分派端点与解析器）
     let quota = match &ctx.provider {
@@ -1156,7 +1152,6 @@ pub async fn plan_quota_overview(app: tauri::AppHandle, force: Option<bool>) -> 
                     console_url: detected.as_ref().map(|p| p.console_url().to_string()).unwrap_or_default(),
                     binding_id: None,
                     account_hint: None,
-                    is_active_slot: None,
                 };
                 sink.insert_silent(idx, dto.clone());
                 rows[idx] = Some(dto);
@@ -1180,7 +1175,6 @@ pub async fn plan_quota_overview(app: tauri::AppHandle, force: Option<bool>) -> 
                 console_url: ctx.provider.console_url().into(),
                 binding_id: None,
                 account_hint: None,
-                is_active_slot: None,
             };
             sink.insert_silent(idx, dto.clone());
             rows[idx] = Some(dto);

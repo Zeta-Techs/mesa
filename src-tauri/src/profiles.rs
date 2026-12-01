@@ -787,22 +787,6 @@ impl ProfileStore {
             }) {
                 return Err("该 Agent 已有默认官方账号绑定；如需添加更多账号请使用「添加官方账号」".into());
             }
-            if input.agent == "agy"
-                && bindings.iter().any(|b| {
-                    b.agent == "agy"
-                        && b.kind == BindingKind::Official
-                        && b.official_ref
-                            .as_ref()
-                            .is_some_and(|r| {
-                                r.mode == crate::official_accounts::OfficialAccountMode::ManagedSnapshot
-                            })
-                })
-            {
-                return Err(
-                    "Antigravity 已收录托管官方账号；如需接入更多账号请点组头的「＋ 添加官方号」"
-                        .into(),
-                );
-            }
             let binding = Binding {
                 id: uuid::Uuid::new_v4().to_string(),
                 agent: input.agent,
@@ -1115,7 +1099,7 @@ impl ProfileStore {
         Ok(profile)
     }
 
-    /// 解绑。不删网关、不动密钥；若为附加官方账号（隔离目录或 agy 托管快照），同步清理 Mesa 侧本地副本。
+    /// 解绑。不删网关、不动密钥；若为附加官方账号（隔离目录），同步清理 Mesa 侧本地目录。
     pub fn delete(&self, id: &str) -> Result<(), String> {
         let _g = store_lock()?;
         self.ensure_split_locked()?;
@@ -1130,11 +1114,6 @@ impl ProfileStore {
                         crate::official_accounts::OfficialAccountMode::IsolatedDir => {
                             if let Some(dir_id) = r.local_dir_id.as_deref() {
                                 let _ = crate::official_accounts::remove_isolated_dir(&b.agent, dir_id);
-                            }
-                        }
-                        crate::official_accounts::OfficialAccountMode::ManagedSnapshot => {
-                            if let Some(sid) = r.snapshot_id.as_deref() {
-                                let _ = crate::official_accounts::agy_delete_snapshot(sid);
                             }
                         }
                         crate::official_accounts::OfficialAccountMode::Default => {}
@@ -1157,7 +1136,7 @@ impl ProfileStore {
         Ok(())
     }
 
-    /// 创建附加官方账号绑定（Claude/Codex 隔离目录，或 Antigravity 托管快照）
+    /// 创建附加官方账号绑定（目录隔离的六家）
     pub fn create_official_with_ref(
         &self,
         agent: &str,
@@ -1193,62 +1172,16 @@ impl ProfileStore {
         Ok(profile)
     }
 
-    /// 将指定 Agent 现有的裸默认「官方账号」绑定原地升级为托管/指定官方引用（保留 ID、模型与所有引用，避免留出重复默认行）
-    pub fn upgrade_default_official_to_ref(
-        &self,
-        agent: &str,
-        name: &str,
-        official_ref: crate::official_accounts::OfficialAccountRef,
-    ) -> Result<Option<Profile>, String> {
+    /// 旧版 Antigravity 托管快照连接退役（`official_accounts::retire_agy_snapshots`）：持锁改写、有改动才落盘
+    pub fn retire_agy_snapshot_refs(&self) -> Result<usize, String> {
         let _g = store_lock()?;
         self.ensure_split_locked()?;
         let mut bindings = crate::gateway_store::load_bindings()?;
-        let Some(b) = bindings.iter_mut().find(|b| {
-            b.agent == agent
-                && b.kind == BindingKind::Official
-                && b.official_ref
-                    .as_ref()
-                    .map(|r| &r.mode)
-                    .unwrap_or(&crate::official_accounts::OfficialAccountMode::Default)
-                    == &crate::official_accounts::OfficialAccountMode::Default
-        }) else {
-            return Ok(None);
-        };
-        let clean_name = name.trim();
-        if !clean_name.is_empty() {
-            b.name = clean_name.to_string();
+        let n = crate::official_accounts::strip_legacy_agy_refs(&mut bindings);
+        if n > 0 {
+            crate::gateway_store::save_bindings(&bindings)?;
         }
-        b.official_ref = Some(official_ref);
-        let profile = crate::gateway_store::materialize(b, None, None);
-        crate::profile_validation::validate_profile_fields(&profile)?;
-        crate::gateway_store::save_bindings(&bindings)?;
-        Ok(Some(profile))
-    }
-
-    /// 更新官方账号绑定的展示名或账号提示（如登录后回填邮箱）
-    pub fn update_official_meta(
-        &self,
-        id: &str,
-        name: Option<&str>,
-        account_hint: Option<&str>,
-    ) -> Result<Profile, String> {
-        let _g = store_lock()?;
-        self.ensure_split_locked()?;
-        let mut bindings = crate::gateway_store::load_bindings()?;
-        let b = bindings
-            .iter_mut()
-            .find(|b| b.id == id && b.kind == BindingKind::Official)
-            .ok_or_else(|| format!("官方账号绑定不存在: {id}"))?;
-        if let Some(n) = name.map(str::trim).filter(|s| !s.is_empty()) {
-            b.name = n.to_string();
-        }
-        if let Some(hint) = account_hint.map(str::trim).filter(|s| !s.is_empty()) {
-            let r = b.official_ref.get_or_insert_with(Default::default);
-            r.account_hint = Some(hint.to_string());
-        }
-        let profile = crate::gateway_store::materialize(b, None, None);
-        crate::gateway_store::save_bindings(&bindings)?;
-        Ok(profile)
+        Ok(n)
     }
 
     pub fn clear_key(&self, id: &str) -> Result<(), String> {
