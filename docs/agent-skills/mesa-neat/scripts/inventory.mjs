@@ -266,11 +266,19 @@ for (const line of codeMap.split("\n")) {
   else cur = null;
 }
 const unguarded = [];
+// 守护 = 某份测试既 import 这个模块、又读后端源码或共享夹具（不限同名测试，如 mirror-lists.test.ts）
+const crossTests = walk("tests", [".ts"])
+  .map(read)
+  .filter((t) => /readFileSync\([^)]*(?:fixtures|src-tauri)/.test(t));
+const guardedBy = (file) => {
+  const stem = file.replace(/\.tsx?$/, "").replace(/[.$]/g, "\\$&");
+  return crossTests.some((t) => new RegExp(`from\\s+["'][^"']*/${stem}(?:\\.tsx?)?["']`).test(t));
+};
 for (const [file, text] of entries) {
   // 要同时说到「镜像 / 同口径」和后端那一侧，才算前后端两份实现
   if (!/镜像|同口径|改一边|改一侧/.test(text) || !/\.rs\b|后端|Rust|\.py\b/.test(text)) continue;
   const testFile = `tests/${file.replace(/\.tsx?$/, "")}.test.ts`;
-  const guarded = exists(testFile) && /readFileSync\([^)]*(?:fixtures|src-tauri)/.test(read(testFile));
+  const guarded = guardedBy(file);
   if (!guarded) unguarded.push(`${file}${exists(testFile) ? "" : "（无同名测试）"}`);
 }
 list(unguarded);

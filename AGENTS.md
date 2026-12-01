@@ -110,6 +110,7 @@ npm run tauri build                    # 打包
 | 本机环境与踩坑 | `docs/conventions/environment.md` | 网络镜像、Windows/macOS 平台踩坑、登录 shell 环境、`MESA_PYTHON`、第二实例 |
 | 客户端接力 | `docs/design-client-handoff.md` | **改客户端打开前必读**：能力分档、预检模型、失败话术 |
 | 代码地图 | `docs/code-structure.md` | 逐文件职责/红线/双端镜像（按文件名 Grep） |
+| 整理收尾 | `docs/agent-skills/mesa-neat/SKILL.md` | 用户说「洁癖」「整理一下 Mesa」「清死代码」「文档和代码对不上了」时照它做；只读盘点 `node docs/agent-skills/mesa-neat/scripts/inventory.mjs` |
 
 ## 六、路线图与当前待办
 

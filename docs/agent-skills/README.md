@@ -31,6 +31,32 @@ ln -s "$PWD/docs/agent-skills/mesa-cli-canary" ~/.claude/skills/mesa-cli-canary
 ln -s "$PWD/docs/agent-skills/mesa-neat" ~/.claude/skills/mesa-neat
 ```
 
+- 给其他 CLI：各家读自己的技能目录（与 Mesa 技能页「一键应用」同一张表，`src-tauri/src/agent_specs.rs` `skills_dir_for`），
+  同样建软链接即可，仓库里改了各家同时生效：
+
+| CLI | 技能目录 |
+|---|---|
+| Claude Code | `~/.claude/skills/` |
+| Codex | `~/.codex/skills/` |
+| Gemini CLI | `~/.gemini/skills/` |
+| Antigravity CLI | `~/.gemini/config/skills/` |
+| Qwen Code | `~/.qwen/skills/` |
+| OpenCode | `~/.config/opencode/skills/` |
+| Kimi Code | `~/.kimi-code/skills/` |
+| CodeBuddy | `~/.codebuddy/skills/` |
+| Grok Build | `~/.grok/skills/`（复制件，见下） |
+| Cursor CLI | `~/.cursor/skills-cursor/`（复制件，见下） |
+
+例如给 Codex 装：
+
+```bash
+ln -s "$PWD/docs/agent-skills/mesa-neat" ~/.codex/skills/mesa-neat
+```
+
+  Cursor、Grok 不认软链接，要复制整个目录过去（`cp -R docs/agent-skills/mesa-neat ~/.grok/skills/`），仓库里改了要重新复制。
+
+- 都不装也行：`AGENTS.md` 主题索引里有「整理收尾」一行，读 AGENTS.md 的 Agent 听到「整理一下 Mesa」会自己去读 `SKILL.md`。
+
 Windows 用目录联接（PowerShell，不需要管理员权限）：
 
 ```powershell
