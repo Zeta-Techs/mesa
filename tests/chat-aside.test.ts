@@ -122,7 +122,7 @@ describe("canAskAside & hints", () => {
 
   it("returns tailored hints per agent family", () => {
     assert.match(asideMethodHint("claude-code"), /只读分身/);
-    assert.match(asideMethodHint("codex"), /Codex 只读副本/);
+    assert.match(asideMethodHint("codex"), /Codex 只读分身 \/ 副本/);
     assert.match(asideMethodHint("kimi"), /Kimi Code 只读副本/);
     assert.match(asideMethodHint("grok"), /Grok Build 只读副本/);
     assert.match(asideMethodHint("gemini"), /代答/);
@@ -131,6 +131,9 @@ describe("canAskAside & hints", () => {
 
   it("formats mode badges for all four backend paths", () => {
     assert.equal(asideModeBadge("fork", "claude-code", "Claude").label, "只读分身");
+    assert.match(asideModeBadge("fork", "claude-code", "Claude").title, /Claude Code 原生无落盘分叉/);
+    assert.equal(asideModeBadge("fork", "codex", "Codex").label, "只读分身");
+    assert.match(asideModeBadge("fork", "codex", "Codex").title, /Codex 原生无落盘分叉/);
     assert.equal(asideModeBadge("copy", "codex", "Codex").label, "只读副本");
     assert.equal(asideModeBadge("delegate", "kimi", "Kimi Pro").label, "Kimi Code 代答");
     assert.match(asideModeBadge("delegate", "kimi", "Kimi Pro").title, /Kimi Pro/);

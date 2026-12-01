@@ -11,13 +11,15 @@ use crate::profiles::{AccountType, Profile};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const ASIDE_CANCELLED: &str = "ASIDE_CANCELLED";
 
 enum ActiveAsideStream {
     Pending,
     Running(String),
+    Flag(Arc<AtomicBool>),
     Cancelled,
 }
 
@@ -50,29 +52,36 @@ fn is_stream_cancelled(stream_id: &Option<String>) -> bool {
     })
 }
 
-/// 停止正在进行的侧边提问：按 stream_id 终止对应后台 CLI 子进程树
+/// 停止正在进行的侧边提问：按 stream_id 终止对应后台 CLI 子进程树或常驻分叉回合
 #[tauri::command]
 pub fn chat_ask_aside_cancel(stream_id: String) -> bool {
     let key = stream_id.trim();
     if key.is_empty() {
         return false;
     }
-    let run_to_stop = {
+    let mut run_to_stop: Option<String> = None;
+    let mut flag_to_stop: Option<Arc<AtomicBool>> = None;
+    {
         let mut map = active_streams().lock().unwrap_or_else(|e| e.into_inner());
         match map.get(key) {
             Some(ActiveAsideStream::Running(run_id)) => {
-                let run_id = run_id.clone();
+                run_to_stop = Some(run_id.clone());
                 map.insert(key.to_string(), ActiveAsideStream::Cancelled);
-                Some(run_id)
+            }
+            Some(ActiveAsideStream::Flag(flag)) => {
+                flag_to_stop = Some(flag.clone());
+                map.insert(key.to_string(), ActiveAsideStream::Cancelled);
             }
             Some(ActiveAsideStream::Pending) => {
                 map.insert(key.to_string(), ActiveAsideStream::Cancelled);
-                None
             }
             Some(ActiveAsideStream::Cancelled) => return true,
             None => return false,
         }
-    };
+    }
+    if let Some(flag) = flag_to_stop {
+        flag.store(true, Ordering::Release);
+    }
     if let Some(run_id) = run_to_stop {
         let _ = crate::process::cancel_capture(&run_id);
     }
@@ -365,10 +374,85 @@ pub(crate) fn resolve_override_profile<'a>(
     Ok(Some(found))
 }
 
+/// 尝试复用主对话已常驻的 Codex `app-server` 发起 `ephemeral + read-only` 线程分叉：
+/// 返回 `Some(Result)` 表示已由该通道处理（成功、报错或取消）；返回 `None` 表示不可复用，调用方静默回落 `codex exec --ephemeral`。
+#[allow(clippy::too_many_arguments)]
+fn try_codex_app_server_fork(
+    stream_id: &Option<String>,
+    sid: &str,
+    cwd: &Path,
+    profile: &Profile,
+    model: Option<String>,
+    question: &str,
+    history: &[AsideTurnInput],
+    on_update: Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)>,
+) -> Option<Result<AsideAnswerDto, String>> {
+    let srv = crate::chat_channel::codex_server_for_session(sid)?;
+    if !srv.has_rollout {
+        return None;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Some(id) = stream_id {
+        let mut map = active_streams().lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(map.get(id), Some(ActiveAsideStream::Cancelled)) {
+            return Some(Err(ASIDE_CANCELLED.into()));
+        }
+        map.insert(id.clone(), ActiveAsideStream::Flag(cancel.clone()));
+    }
+    let effective_model = model
+        .or_else(|| srv.model.clone())
+        .or_else(|| profile.models.first().cloned());
+    let prompt = crate::sessions::redact_sensitive_text(&fork_prompt_with_history(question, history));
+    let req = crate::chat_channel::CodexAsideForkReq {
+        port: srv.port,
+        token: srv.token,
+        thread_id: sid.to_string(),
+        cwd: cwd.to_string_lossy().into_owned(),
+        model: effective_model.clone(),
+        prompt,
+    };
+    match crate::chat_channel::codex_ephemeral_fork_ask(req, cancel, on_update) {
+        Ok(ans) => {
+            let cost = crate::usage::events_cost_usd(&ans.events);
+            if !ans.events.is_empty() {
+                if let Err(e) = crate::usage::record_ephemeral_usage(
+                    "codex",
+                    &format!("ephemeral-aside-{}", uuid::Uuid::new_v4()),
+                    &cwd.to_string_lossy(),
+                    profile.account_type == AccountType::Official,
+                    &ans.events,
+                ) {
+                    eprintln!("[ask_aside] {e}");
+                }
+            }
+            Some(Ok(AsideAnswerDto {
+                text: crate::sessions::redact_sensitive_text(ans.text.trim()),
+                how: "fork".into(),
+                cost_usd: cost,
+                responder_agent: Some(profile.agent.clone()),
+                responder_profile: Some(profile.name.clone()),
+                responder_model: effective_model,
+            }))
+        }
+        Err(crate::chat_channel::CodexForkError::Cancelled) => Some(Err(ASIDE_CANCELLED.into())),
+        Err(crate::chat_channel::CodexForkError::Failed(e)) => Some(Err(e)),
+        Err(crate::chat_channel::CodexForkError::Fallback(reason)) => {
+            eprintln!("[ask_aside] codex app-server fork 回落: {reason}");
+            if let Some(id) = stream_id {
+                let mut map = active_streams().lock().unwrap_or_else(|e| e.into_inner());
+                if !matches!(map.get(id), Some(ActiveAsideStream::Cancelled)) {
+                    map.insert(id.clone(), ActiveAsideStream::Pending);
+                }
+            }
+            None
+        }
+    }
+}
+
 fn execute_aside(
     profiles: Vec<Profile>,
     req: ChatAskAsideReq,
-    mut on_update: Option<&mut dyn FnMut(crate::project_assistant::StreamUpdate)>,
+    mut on_update: Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)>,
 ) -> Result<AsideAnswerDto, String> {
     let valid_stream_id = sanitize_stream_id(req.stream_id.as_deref());
     if let Some(id) = &valid_stream_id {
@@ -378,6 +462,77 @@ fn execute_aside(
             .insert(id.clone(), ActiveAsideStream::Pending);
     }
     let _stream_guard = StreamGuard(valid_stream_id.clone());
+
+    let question: String = req.question.trim().chars().take(QUESTION_CAP).collect();
+    if question.is_empty() {
+        return Err("先写一句要问的".to_string());
+    }
+    let settings = crate::settings::read_current_checked()?;
+    let hidden: HashSet<String> = settings
+        .hidden_profiles
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let session_id = req.session_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let cwd_path: Option<PathBuf> = req
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir());
+
+    // Codex 优先快路径：主对话常驻私有 `app-server` 时，直接同进程 `thread/fork (ephemeral + read-only)`，零冷启动、保留完整上下文
+    if req.agent == "codex" {
+        if let (Some(cwd), Some(sid)) = (cwd_path.as_deref(), session_id) {
+            let override_prof = resolve_override_profile(&profiles, req.override_profile_id.as_deref())?.cloned();
+            let can_reuse = match &override_prof {
+                Some(ov) => {
+                    ov.agent == "codex"
+                        && req.profile_id.as_deref().is_some_and(|pid| pid == ov.id)
+                }
+                None => true,
+            };
+            if can_reuse {
+                let target_prof = override_prof.or_else(|| {
+                    pick_same_agent_profile(&profiles, "codex", req.profile_id.as_deref(), &hidden).cloned()
+                });
+                if let Some(prof) = target_prof {
+                    let req_model = if req.override_profile_id.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                        req.override_model
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    } else {
+                        infer_session_model("codex", Some(sid), req.model.as_deref())
+                    };
+                    let has_cb = on_update.is_some();
+                    let mut fork_cb = |u: crate::project_assistant::StreamUpdate| {
+                        if let Some(cb) = on_update.as_deref_mut() {
+                            cb(u);
+                        }
+                    };
+                    let fork_on_update: Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)> =
+                        if has_cb { Some(&mut fork_cb) } else { None };
+                    if let Some(res) = try_codex_app_server_fork(
+                        &valid_stream_id,
+                        sid,
+                        cwd,
+                        &prof,
+                        req_model,
+                        &question,
+                        &req.history,
+                        fork_on_update,
+                    ) {
+                        return res;
+                    }
+                }
+            }
+        }
+    }
+
     let streaming = on_update.is_some();
     let root_hint = req.cwd.as_deref().map(str::trim).unwrap_or("").to_string();
     let mut stream = streaming.then(|| crate::project_assistant::StreamState::new(root_hint));
@@ -989,6 +1144,22 @@ mod tests {
         }
         // StreamGuard 离开作用域后自动清理
         assert!(!chat_ask_aside_cancel(id));
+
+        // CancelFlag 路径（Codex app-server 分叉取消）
+        let flag_id = format!("test-aside-flag-{}", uuid::Uuid::new_v4());
+        let flag = Arc::new(AtomicBool::new(false));
+        {
+            active_streams()
+                .lock()
+                .unwrap()
+                .insert(flag_id.clone(), ActiveAsideStream::Flag(flag.clone()));
+            let _guard = StreamGuard(Some(flag_id.clone()));
+            assert!(!flag.load(Ordering::Acquire));
+            assert!(chat_ask_aside_cancel(flag_id.clone()));
+            assert!(flag.load(Ordering::Acquire));
+            assert!(is_stream_cancelled(&Some(flag_id.clone())));
+        }
+        assert!(!chat_ask_aside_cancel(flag_id));
     }
 
     /// 原生分叉真跑（2026-11-11，默认不跑）：MESA_ASIDE_REAL=1，MESA_ASIDE_PROFILE=Claude Code 连接 id。

@@ -275,6 +275,9 @@ export function asideMethodHint(agentId: string | null | undefined): string {
   if (agentId === "claude-code") {
     return "只读分身 · 接上记忆不落盘，原对话一字不动";
   }
+  if (agentId === "codex") {
+    return "Codex 只读分身 / 副本 · 原对话一字不动";
+  }
   if (agentId && (ASIDE_NATIVE_AGENTS as readonly string[]).includes(agentId)) {
     return `${displayAsideAgent(agentId)} 只读副本 · 原对话一字不动`;
   }
@@ -292,7 +295,7 @@ export function asideModeBadge(
     case "fork":
       return {
         label: "只读分身",
-        title: "Claude Code 原生无落盘分叉：接上当前对话完整记忆只读回答，原会话一字节不动",
+        title: `${displayAsideAgent(responderAgent || "claude-code")} 原生无落盘分叉：接上当前对话完整记忆只读回答，原会话一字节不动`,
       };
     case "copy":
       return {

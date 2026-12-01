@@ -2486,6 +2486,8 @@ pub(crate) struct CodexState {
     turn: Option<String>,
     /// 等回包的请求（原生模式经通道发消息 / 停止）：请求 id → 回包整条送到这里
     waiters: HashMap<i64, std::sync::mpsc::Sender<Value>>,
+    /// 私有 app-server 的本机监听口与能力令牌（供侧边提问复用同一常驻服务发起 ephemeral 只读分叉）
+    server_endpoint: Option<(u16, String)>,
 }
 
 fn codex_native_config(st: &CodexState) -> NativeConfigDto {
@@ -5304,6 +5306,9 @@ fn codex_loop(
     on_exit: Option<Arc<dyn Fn() + Send + Sync>>,
 ) {
     let finish = |ch: &Arc<Channel>, on_exit: Option<Arc<dyn Fn() + Send + Sync>>| {
+        if let Ok(mut st) = ch.codex.lock() {
+            st.server_endpoint = None;
+        }
         disconnect(ch);
         if !ch.stop.load(Ordering::Acquire) {
             if let Some(cb) = on_exit {
@@ -5329,6 +5334,9 @@ fn codex_loop(
         finish(&ch, on_exit);
         return;
     };
+    if let Ok(mut st) = ch.codex.lock() {
+        st.server_endpoint = Some((port, token.clone()));
+    }
     let Ok(writer) = stream.try_clone() else {
         finish(&ch, on_exit);
         return;
@@ -6326,9 +6334,610 @@ async fn reply_impl(
     Ok(())
 }
 
+/// 运行中 Codex 私有 `app-server` 连接信息（供侧边提问复用，避免另起 `codex exec` 冷启动）
+#[derive(Debug, Clone)]
+pub(crate) struct CodexRunningServer {
+    pub(crate) port: u16,
+    pub(crate) token: String,
+    pub(crate) model: Option<String>,
+    pub(crate) has_rollout: bool,
+}
+
+/// 按主会话 thread id 查找当前正在运行的私有 `codex app-server`
+pub(crate) fn codex_server_for_session(session_id: &str) -> Option<CodexRunningServer> {
+    let want = session_id.trim();
+    if want.is_empty() {
+        return None;
+    }
+    let channels: Vec<Arc<Channel>> = registry().lock().ok()?.values().cloned().collect();
+    for ch in channels {
+        if ch.stop.load(Ordering::Acquire) {
+            continue;
+        }
+        let Ok(st) = ch.codex.lock() else { continue };
+        if st.thread.as_deref() == Some(want) {
+            if let Some((port, ref token)) = st.server_endpoint {
+                return Some(CodexRunningServer {
+                    port,
+                    token: token.clone(),
+                    model: st.current_model.clone(),
+                    has_rollout: st.has_rollout,
+                });
+            }
+        }
+    }
+    None
+}
+
+pub(crate) struct CodexAsideForkReq {
+    pub(crate) port: u16,
+    pub(crate) token: String,
+    pub(crate) thread_id: String,
+    pub(crate) cwd: String,
+    pub(crate) model: Option<String>,
+    pub(crate) prompt: String,
+}
+
+pub(crate) struct CodexForkAnswer {
+    pub(crate) text: String,
+    pub(crate) events: Vec<crate::usage::UsageEvent>,
+}
+
+pub(crate) enum CodexForkError {
+    /// 服务端不支持或无法分叉（如旧版 Codex / 未落盘线程 / 连接瞬间失效），调用方应静默回落 `codex exec --ephemeral`
+    Fallback(String),
+    /// 用户主动停止取消
+    Cancelled,
+    /// 回合已启动后模型/服务端报错
+    Failed(String),
+}
+
+pub(crate) fn codex_fork_params(thread_id: &str, cwd: &str, model: Option<&str>) -> Value {
+    let mut params = serde_json::Map::new();
+    params.insert("threadId".into(), json!(thread_id));
+    params.insert("ephemeral".into(), json!(true));
+    params.insert("sandbox".into(), json!("read-only"));
+    params.insert("approvalPolicy".into(), json!("never"));
+    params.insert("excludeTurns".into(), json!(true));
+    params.insert("cwd".into(), json!(cwd));
+    if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
+        params.insert("model".into(), json!(m));
+    }
+    Value::Object(params)
+}
+
+pub(crate) fn codex_token_usage_event(
+    last: &Value,
+    model: Option<&str>,
+    day: &str,
+) -> Option<crate::usage::UsageEvent> {
+    let num = |k: &str| last.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let raw_input = num("inputTokens");
+    let cache_read = num("cachedInputTokens");
+    let cache_write = num("cacheWriteInputTokens");
+    let output = num("outputTokens");
+    let input = crate::usage::uncached_input(raw_input, cache_read, cache_write);
+    if input + output + cache_read + cache_write == 0 {
+        return None;
+    }
+    Some(crate::usage::UsageEvent {
+        day: day.to_string(),
+        model: model.unwrap_or("").to_string(),
+        input,
+        output,
+        cache_read,
+        cache_write,
+        ..Default::default()
+    })
+}
+
+/// 复用主对话已常驻的 Codex `app-server`，经独立短连 WebSocket 发起 `ephemeral + read-only` 线程分叉问答：
+/// - 继承主线程完整上下文、零额外进程冷启动、不写任何 rollout 文件、不打断正在运行的主线程；
+/// - 实时推送脱敏正文与只读工具步骤；取消时立刻 `turn/interrupt` + `thread/unsubscribe`。
+pub(crate) fn codex_ephemeral_fork_ask(
+    req: CodexAsideForkReq,
+    cancel: Arc<AtomicBool>,
+    mut on_update: Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)>,
+) -> Result<CodexForkAnswer, CodexForkError> {
+    use std::net::SocketAddr;
+    use std::sync::mpsc;
+
+    if cancel.load(Ordering::Acquire) {
+        return Err(CodexForkError::Cancelled);
+    }
+    let addr = SocketAddr::from(([127, 0, 0, 1], req.port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
+        .map_err(|e| CodexForkError::Fallback(format!("连接 Codex app-server 失败: {e}")))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    ws_handshake(&mut stream, req.port, &req.token)
+        .map_err(|e| CodexForkError::Fallback(format!("Codex app-server 握手失败: {e}")))?;
+    let _ = stream.set_read_timeout(None);
+
+    let writer = stream
+        .try_clone()
+        .map_err(|e| CodexForkError::Fallback(format!("复制连接失败: {e}")))?;
+    let writer = Arc::new(Mutex::new(writer));
+    let (tx, rx) = mpsc::channel::<Value>();
+    let pong_writer = writer.clone();
+    let reader_handle = std::thread::spawn(move || {
+        let mut reader = stream;
+        let mut pong = move |payload: &[u8]| {
+            let mut frame = ws_encode_text(payload);
+            frame[0] = 0x8A;
+            if let Ok(mut s) = pong_writer.lock() {
+                let _ = s.write_all(&frame);
+            }
+        };
+        while let Ok(Some(bytes)) = ws_read_message(&mut reader, &mut pong) {
+            if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                if tx.send(v).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    struct SocketCloser {
+        writer: Arc<Mutex<TcpStream>>,
+        fork_tid: Option<String>,
+        reader: Option<std::thread::JoinHandle<()>>,
+    }
+    impl Drop for SocketCloser {
+        fn drop(&mut self) {
+            if let Some(ref tid) = self.fork_tid {
+                let _ = ws_send(
+                    &self.writer,
+                    &json!({ "jsonrpc": "2.0", "id": 99, "method": "thread/unsubscribe", "params": { "threadId": tid } }),
+                );
+            }
+            if let Ok(s) = self.writer.lock() {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+            if let Some(h) = self.reader.take() {
+                let _ = h.join();
+            }
+        }
+    }
+    let mut closer = SocketCloser {
+        writer: writer.clone(),
+        fork_tid: None,
+        reader: Some(reader_handle),
+    };
+
+    let wait_reply = |target_id: i64, timeout: Duration, cancel: &AtomicBool, rx: &mpsc::Receiver<Value>| -> Result<Value, CodexForkError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err(CodexForkError::Cancelled);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(CodexForkError::Fallback("等待 Codex app-server 回包超时".into()));
+            }
+            match rx.recv_timeout(left.min(Duration::from_millis(100))) {
+                Ok(v) if v.get("id").and_then(Value::as_i64) == Some(target_id) => return Ok(v),
+                Ok(_) => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(CodexForkError::Fallback("Codex app-server 连接已断开".into()));
+                }
+            }
+        }
+    };
+
+    // 1. initialize + initialized
+    ws_send(
+        &writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "clientInfo": { "name": "mesa-aside", "title": "Mesa Aside", "version": env!("CARGO_PKG_VERSION") },
+                "capabilities": { "experimentalApi": true },
+            }
+        }),
+    )
+    .map_err(CodexForkError::Fallback)?;
+    let init_res = wait_reply(1, Duration::from_secs(10), &cancel, &rx)?;
+    if init_res.get("error").is_some() {
+        return Err(CodexForkError::Fallback("Codex app-server initialize 失败".into()));
+    }
+    ws_send(&writer, &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }))
+        .map_err(CodexForkError::Fallback)?;
+
+    // 2. thread/fork（ephemeral + read-only + approvalPolicy=never）
+    let fork_params = codex_fork_params(&req.thread_id, &req.cwd, req.model.as_deref());
+    ws_send(
+        &writer,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "thread/fork", "params": fork_params }),
+    )
+    .map_err(CodexForkError::Fallback)?;
+    let fork_res = wait_reply(2, Duration::from_secs(15), &cancel, &rx)?;
+    if let Some(err) = fork_res.get("error") {
+        let msg = err.get("message").and_then(Value::as_str).unwrap_or("thread/fork 失败");
+        return Err(CodexForkError::Fallback(msg.to_string()));
+    }
+    let fork_tid = fork_res
+        .pointer("/result/thread/id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CodexForkError::Fallback("thread/fork 未返回新线程 id".into()))?
+        .to_string();
+    closer.fork_tid = Some(fork_tid.clone());
+
+    // 3. turn/start
+    ws_send(
+        &writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "turn/start",
+            "params": {
+                "threadId": fork_tid,
+                "input": [{ "type": "text", "text": req.prompt }],
+            }
+        }),
+    )
+    .map_err(|e| CodexForkError::Failed(format!("发起侧边问答失败: {e}")))?;
+
+    let secrets = crate::profiles::stored_secrets();
+    let today = crate::usage::today_local();
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let mut turn_id: Option<String> = None;
+    let mut live_text = String::new();
+    let mut final_text: Option<String> = None;
+    let mut last_emit: Option<Instant> = None;
+    let mut last_step: Option<String> = None;
+    let mut usage_events: Vec<crate::usage::UsageEvent> = Vec::new();
+    let mut interrupt_sent = false;
+    let mut cancel_grace: Option<Instant> = None;
+
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            if !interrupt_sent {
+                interrupt_sent = true;
+                if let Some(ref tid) = turn_id {
+                    let _ = ws_send(
+                        &writer,
+                        &json!({ "jsonrpc": "2.0", "id": 4, "method": "turn/interrupt", "params": { "threadId": fork_tid, "turnId": tid } }),
+                    );
+                }
+                cancel_grace = Some(Instant::now() + Duration::from_secs(2));
+            }
+            if cancel_grace.is_some_and(|g| Instant::now() >= g) || turn_id.is_none() {
+                return Err(CodexForkError::Cancelled);
+            }
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            if let Some(ref tid) = turn_id {
+                let _ = ws_send(
+                    &writer,
+                    &json!({ "jsonrpc": "2.0", "id": 4, "method": "turn/interrupt", "params": { "threadId": fork_tid, "turnId": tid } }),
+                );
+            }
+            return Err(CodexForkError::Failed("侧边提问超时（超过 4 分钟）".into()));
+        }
+        let msg = match rx.recv_timeout(left.min(Duration::from_millis(100))) {
+            Ok(v) => v,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if cancel.load(Ordering::Acquire) {
+                    return Err(CodexForkError::Cancelled);
+                }
+                return Err(CodexForkError::Failed("Codex 服务中途断开连接".into()));
+            }
+        };
+
+        if msg.get("id").and_then(Value::as_i64) == Some(3) {
+            if let Some(err) = msg.get("error") {
+                let emsg = err
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Codex 拒绝了这次侧边提问");
+                return Err(CodexForkError::Failed(crate::sessions::redact_sensitive_text(emsg)));
+            }
+            if let Some(tid) = msg.pointer("/result/turn/id").and_then(Value::as_str) {
+                turn_id = Some(tid.to_string());
+            }
+            continue;
+        }
+
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = msg.get("params").unwrap_or(&Value::Null);
+        if params.get("threadId").and_then(Value::as_str) != Some(fork_tid.as_str()) {
+            continue;
+        }
+
+        match method {
+            "turn/started" => {
+                if let Some(tid) = params.pointer("/turn/id").and_then(Value::as_str) {
+                    turn_id = Some(tid.to_string());
+                }
+            }
+            "item/agentMessage/delta" => {
+                if let Some(delta) = params.get("delta").and_then(Value::as_str) {
+                    if !delta.is_empty() {
+                        let was_empty = live_text.is_empty();
+                        live_text.push_str(delta);
+                        let due = was_empty
+                            || last_emit.is_none_or(|t| t.elapsed() >= Duration::from_millis(120));
+                        if due {
+                            last_emit = Some(Instant::now());
+                            if let Some(cb) = on_update.as_deref_mut() {
+                                cb(crate::project_assistant::StreamUpdate {
+                                    text: Some(crate::sessions::redact_sensitive_text_with(&live_text, &secrets)),
+                                    step: None,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            "item/started" | "item/completed" => {
+                let item = params.get("item").unwrap_or(&Value::Null);
+                let kind = item.get("type").and_then(Value::as_str).unwrap_or("");
+                match kind {
+                    "commandExecution" => {
+                        if !live_text.is_empty() {
+                            live_text.clear();
+                            if let Some(cb) = on_update.as_deref_mut() {
+                                cb(crate::project_assistant::StreamUpdate {
+                                    text: Some(String::new()),
+                                    step: None,
+                                });
+                            }
+                        }
+                        let cmd = item
+                            .get("command")
+                            .and_then(|v| {
+                                v.as_str().map(str::to_string).or_else(|| {
+                                    v.as_array().map(|arr| {
+                                        arr.iter()
+                                            .filter_map(Value::as_str)
+                                            .collect::<Vec<_>>()
+                                            .join(" ")
+                                    })
+                                })
+                            })
+                            .unwrap_or_default();
+                        if !cmd.is_empty() {
+                            let step = crate::project_assistant::describe_shell_step(&req.cwd, &cmd);
+                            if last_step.as_deref() != Some(step.as_str()) {
+                                last_step = Some(step.clone());
+                                if let Some(cb) = on_update.as_deref_mut() {
+                                    cb(crate::project_assistant::StreamUpdate {
+                                        text: None,
+                                        step: Some(crate::sessions::redact_sensitive_text_with(&step, &secrets)),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    "reasoning" if method == "item/completed" => {
+                        let summary = item
+                            .get("summary")
+                            .and_then(Value::as_array)
+                            .and_then(|arr| arr.iter().find_map(Value::as_str))
+                            .or_else(|| item.get("text").and_then(Value::as_str))
+                            .unwrap_or("");
+                        let first = summary
+                            .lines()
+                            .find(|l| !l.trim().is_empty())
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches('*');
+                        if !first.is_empty() {
+                            let step = format!("在想：{}", first.chars().take(40).collect::<String>());
+                            if last_step.as_deref() != Some(step.as_str()) {
+                                last_step = Some(step.clone());
+                                if let Some(cb) = on_update.as_deref_mut() {
+                                    cb(crate::project_assistant::StreamUpdate {
+                                        text: None,
+                                        step: Some(crate::sessions::redact_sensitive_text_with(&step, &secrets)),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    "agentMessage" if method == "item/completed" => {
+                        if let Some(t) = item.get("text").and_then(Value::as_str) {
+                            let trimmed = t.trim();
+                            if !trimmed.is_empty() {
+                                final_text = Some(trimmed.to_string());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "thread/tokenUsage/updated" => {
+                if let Some(last) = params.pointer("/tokenUsage/last") {
+                    if let Some(ev) = codex_token_usage_event(last, req.model.as_deref(), &today) {
+                        usage_events = vec![ev];
+                    }
+                }
+            }
+            "turn/completed" => {
+                let status = params
+                    .pointer("/turn/status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("completed");
+                if status == "interrupted" || cancel.load(Ordering::Acquire) {
+                    return Err(CodexForkError::Cancelled);
+                }
+                if status == "failed" {
+                    let emsg = params
+                        .pointer("/turn/error/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Codex 侧边提问失败");
+                    return Err(CodexForkError::Failed(crate::sessions::redact_sensitive_text(emsg)));
+                }
+                let text = final_text
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| live_text.trim().to_string());
+                if text.is_empty() {
+                    return Err(CodexForkError::Failed("AI 返回为空（无文本输出）".into()));
+                }
+                return Ok(CodexForkAnswer {
+                    text,
+                    events: usage_events,
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_fork_params_and_usage_event_shapes() {
+        let p = codex_fork_params("thr-1", "/repo/demo", Some("gpt-5.2"));
+        assert_eq!(p["threadId"], "thr-1");
+        assert_eq!(p["ephemeral"], true);
+        assert_eq!(p["sandbox"], "read-only");
+        assert_eq!(p["approvalPolicy"], "never");
+        assert_eq!(p["excludeTurns"], true);
+        assert_eq!(p["cwd"], "/repo/demo");
+        assert_eq!(p["model"], "gpt-5.2");
+
+        let p2 = codex_fork_params("thr-2", "/repo/demo", Some("  "));
+        assert!(p2.get("model").is_none());
+
+        let ev = codex_token_usage_event(
+            &json!({
+                "inputTokens": 1200,
+                "cachedInputTokens": 800,
+                "cacheWriteInputTokens": 0,
+                "outputTokens": 150
+            }),
+            Some("gpt-5.2"),
+            "2026-12-01",
+        )
+        .expect("应生成用量事件");
+        assert_eq!(ev.input, 400);
+        assert_eq!(ev.cache_read, 800);
+        assert_eq!(ev.output, 150);
+        assert_eq!(ev.model, "gpt-5.2");
+    }
+
+    #[test]
+    fn codex_ephemeral_fork_ask_streams_and_unsubscribes_over_mock_ws() {
+        use std::net::TcpListener;
+        fn ws_server_text_frame(payload: &[u8]) -> Vec<u8> {
+            let mut out = vec![0x81u8];
+            let n = payload.len();
+            if n < 126 {
+                out.push(n as u8);
+            } else {
+                out.push(126);
+                out.extend_from_slice(&(n as u16).to_be_bytes());
+            }
+            out.extend_from_slice(payload);
+            out
+        }
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let saw_unsub = Arc::new(AtomicBool::new(false));
+        let saw_unsub_bg = saw_unsub.clone();
+        let srv = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut b).unwrap();
+                head.push(b[0]);
+            }
+            s.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+                .unwrap();
+            let mut s_write = s.try_clone().unwrap();
+            let mut send_json = |v: Value| {
+                let frame = ws_server_text_frame(v.to_string().as_bytes());
+                let _ = s_write.write_all(&frame);
+            };
+            while let Ok(Some(bytes)) = ws_read_message(&mut s, &mut |_| {}) {
+                let msg: Value = serde_json::from_slice(&bytes).unwrap();
+                let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+                let id = msg.get("id").and_then(Value::as_i64);
+                match method {
+                    "initialize" => send_json(json!({ "id": id, "result": {} })),
+                    "thread/fork" => {
+                        assert_eq!(msg.pointer("/params/ephemeral"), Some(&json!(true)));
+                        assert_eq!(msg.pointer("/params/sandbox"), Some(&json!("read-only")));
+                        assert_eq!(msg.pointer("/params/approvalPolicy"), Some(&json!("never")));
+                        send_json(json!({ "id": id, "result": { "thread": { "id": "fork-99", "ephemeral": true } } }));
+                    }
+                    "turn/start" => {
+                        send_json(json!({ "id": id, "result": { "turn": { "id": "turn-1" } } }));
+                        send_json(json!({
+                            "method": "item/started",
+                            "params": { "threadId": "fork-99", "item": { "type": "commandExecution", "command": "cat src/main.rs" } }
+                        }));
+                        send_json(json!({
+                            "method": "item/agentMessage/delta",
+                            "params": { "threadId": "fork-99", "delta": "原会话记住了 " }
+                        }));
+                        send_json(json!({
+                            "method": "item/agentMessage/delta",
+                            "params": { "threadId": "fork-99", "delta": "7319。" }
+                        }));
+                        send_json(json!({
+                            "method": "thread/tokenUsage/updated",
+                            "params": {
+                                "threadId": "fork-99",
+                                "turnId": "turn-1",
+                                "tokenUsage": { "last": { "inputTokens": 500, "cachedInputTokens": 200, "outputTokens": 40, "reasoningOutputTokens": 0, "totalTokens": 540 } }
+                            }
+                        }));
+                        send_json(json!({
+                            "method": "item/completed",
+                            "params": { "threadId": "fork-99", "item": { "type": "agentMessage", "text": "原会话记住了 7319。" } }
+                        }));
+                        send_json(json!({
+                            "method": "turn/completed",
+                            "params": { "threadId": "fork-99", "turn": { "id": "turn-1", "status": "completed" } }
+                        }));
+                    }
+                    "thread/unsubscribe" => {
+                        if msg.pointer("/params/threadId") == Some(&json!("fork-99")) {
+                            saw_unsub_bg.store(true, Ordering::Release);
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        let mut updates = Vec::new();
+        let mut cb = |u: crate::project_assistant::StreamUpdate| updates.push(u);
+        let ans = codex_ephemeral_fork_ask(
+            CodexAsideForkReq {
+                port,
+                token: "tok".into(),
+                thread_id: "main-1".into(),
+                cwd: "/repo/demo".into(),
+                model: Some("gpt-5.2".into()),
+                prompt: "刚才的数是？".into(),
+            },
+            Arc::new(AtomicBool::new(false)),
+            Some(&mut cb),
+        )
+        .unwrap_or_else(|_| panic!("应成功完成 ephemeral 分叉问答"));
+        let _ = srv.join();
+        assert_eq!(ans.text, "原会话记住了 7319。");
+        assert_eq!(ans.events.len(), 1);
+        assert_eq!(ans.events[0].input, 300);
+        assert_eq!(ans.events[0].cache_read, 200);
+        assert!(updates.iter().any(|u| u.step.as_deref().is_some_and(|s| s.contains("src/main.rs"))));
+        assert!(updates.iter().any(|u| u.text.as_deref().is_some_and(|t| t.contains("原会话记住了"))));
+        assert!(saw_unsub.load(Ordering::Acquire), "收尾应发送 thread/unsubscribe");
+    }
 
     #[cfg(unix)]
     #[test]

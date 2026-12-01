@@ -1453,6 +1453,12 @@ pub async fn project_assistant_chat(
     .map_err(|e| e.to_string())?
 }
 
+/// 把单条 shell 命令译成简短白话步骤（供项目助手流式状态与 Codex 侧边分叉共用）
+pub(crate) fn describe_shell_step(root: &str, cmd: &str) -> String {
+    let state = StreamState::new(root.to_string());
+    state.command_step(cmd)
+}
+
 /// 推给面板的一次更新：到此为止的回答（整段、脱敏后）和 / 或正在做的一步（「读 scripts/clean.py」）
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

@@ -1323,9 +1323,9 @@ src-tauri/src/
                              #   只认二进制/配置 schema 实证，调研录 matrix §9 第 8 条；agents.rs
                              #   apply_request_policy_env 按表注入启动 env，未实证一律不注）；
                              #   resolve_binary 兜底候选目录 binary_candidate_dirs 同在本模块（macOS 含 /Library/TeX/texbin、/Applications/quarto/bin；Linux /opt/quarto/bin；Windows Program Files\Quarto\bin）
-  ask_aside.rs               # 问它一句（不打断，2026-11-11 工作台版；2026-11-25 扩展聊天页与全 10 家 Agent）：run_ask_aside 与 chat_ask_aside 共用 execute_aside——
-                             #   Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），Codex/Kimi/Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答
-                             #   （无只读 CLI 时回落纯文本按记录答）；支持卡内最近 8 轮追问历史与 session_markdown_with_path 直读；fork_real_run 真跑钉住原会话不变
+  ask_aside.rs               # 问它一句（不打断，2026-11-11 工作台版；2026-11-25 扩展聊天页与全 10 家 Agent；2026-12-01 接入流式步骤/取消与 Codex 常驻 app-server 无落盘分叉）：run_ask_aside / chat_ask_aside / chat_ask_aside_cancel 共用 execute_aside——
+                             #   Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），运行中的 Codex 优先复用主对话常驻 app-server 走 thread/fork (ephemeral + read-only + approvalPolicy=never)，已关闭 Codex / Kimi / Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答
+                             #   （无只读 CLI 时回落纯文本按记录答）；支持卡内最近 8 轮追问历史、aside-stream-<streamId> 实时流式推送与取消；fork_real_run 真跑钉住原会话不变
   agents.rs                  # 适配器分发入口 + resolve_binary 二进制解析（GUI 短 PATH 兜底；Windows 最后再查注册表 PATH，接住 winget 无开发者模式时只改 PATH 的安装；resolve_binary_all 列全部候选给占位程序场景）+ readonly_launch_args（聊想法只读注入）；
                              # 官方账号 Codex：apply_official_inject 必带 -c model_provider="openai"（内置 ChatGPT 渠道；磁盘
                              #   config.toml 的网关默认会盖过订阅，不得省略；只影响本进程、不写 model_providers 块）；
