@@ -4,6 +4,7 @@
 // - 支持为侧边提问独立挑选任意已安装 Agent / 连接 / 模型（也可切回「自动跟随」），按本机记住偏好；
 // - 多条线程彼此隔离、并发不串台；收起保留记录并在顶栏图标点微点，关单条或切主会话即丢弃不落盘。
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -17,10 +18,12 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
 import {
+  ASIDE_CANCELLED,
   ASIDE_MODEL_PREF_KEY,
   ASIDE_PANE_DEFAULT_WIDTH,
   ASIDE_PANE_WIDTH_KEY,
@@ -189,9 +192,10 @@ export function useChatAside({
     saveModelOverride(next);
   }, []);
 
-  // 每条线程独立维护请求令牌，并发多开不串台；主会话切换时递增 sessionEpochRef 丢弃所有旧会话在途响应
+  // 每条线程独立维护请求令牌与流式通道，并发多开不串台；主会话切换时递增 sessionEpochRef 取消并丢弃所有在途响应
   const sessionEpochRef = useRef(0);
   const threadReqRef = useRef<Map<string, number>>(new Map());
+  const threadStreamRef = useRef<Map<string, { streamId: string; unlisten: (() => void) | null }>>(new Map());
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
   const activeIdRef = useRef(activeId);
@@ -201,6 +205,26 @@ export function useChatAside({
   const contextRef = useRef({ sessionId, sessionFile, agentId, profileId, model, cwd, modelOverride });
   contextRef.current = { sessionId, sessionFile, agentId, profileId, model, cwd, modelOverride };
 
+  const cancelThreadStream = useCallback((threadId: string) => {
+    const active = threadStreamRef.current.get(threadId);
+    if (!active) return;
+    threadStreamRef.current.delete(threadId);
+    try {
+      active.unlisten?.();
+    } catch {
+      /* 忽略取消监听异常 */
+    }
+    void invoke("chat_ask_aside_cancel", { streamId: active.streamId }).catch(() => {});
+  }, []);
+
+  const cancelAllStreams = useCallback(() => {
+    for (const id of Array.from(threadStreamRef.current.keys())) {
+      cancelThreadStream(id);
+    }
+  }, [cancelThreadStream]);
+
+  useEffect(() => () => cancelAllStreams(), [cancelAllStreams]);
+
   // 切到另一段完全不同的主会话时重置所有侧边线程（新对话首句后补上 sessionId 不算换会话）
   const boundSessionRef = useRef<string | null>(sessionId || sessionFile || null);
   useEffect(() => {
@@ -209,13 +233,14 @@ export function useChatAside({
     if (curKey && prevKey && curKey !== prevKey) {
       sessionEpochRef.current += 1;
       threadReqRef.current.clear();
+      cancelAllStreams();
       const fresh = createAsideThread(nextThreadId());
       setOpen(false);
       setThreads([fresh]);
       setActiveId(fresh.id);
     }
     if (curKey) boundSessionRef.current = curKey;
-  }, [sessionId, sessionFile, nextThreadId]);
+  }, [sessionId, sessionFile, nextThreadId, cancelAllStreams]);
 
   const onRequestOpenRef = useRef(onRequestOpen);
   onRequestOpenRef.current = onRequestOpen;
@@ -279,6 +304,14 @@ export function useChatAside({
     const epoch = sessionEpochRef.current;
     const reqId = (threadReqRef.current.get(threadId) ?? 0) + 1;
     threadReqRef.current.set(threadId, reqId);
+    cancelThreadStream(threadId);
+    const streamId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `aside-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const streamEntry: { streamId: string; unlisten: (() => void) | null } = { streamId, unlisten: null };
+    threadStreamRef.current.set(threadId, streamEntry);
+
     const snapshot = threadsRef.current.find((t) => t.id === threadId);
     const history = snapshot ? toAsideHistory(snapshot.turns) : [];
 
@@ -289,6 +322,8 @@ export function useChatAside({
               ...t,
               title: t.turns.length === 0 ? asideThreadTitleFromQuestion(q) : t.title,
               pendingQuestion: q,
+              streamingText: "",
+              streamingStep: null,
               error: null,
             }
           : t,
@@ -296,6 +331,32 @@ export function useChatAside({
     );
 
     try {
+      try {
+        const unlisten = await listen<{ text?: string; step?: string }>(`aside-stream-${streamId}`, (event) => {
+          if (sessionEpochRef.current !== epoch || threadReqRef.current.get(threadId) !== reqId) return;
+          const payload = event.payload;
+          if (!payload) return;
+          setThreads((prev) =>
+            prev.map((t) =>
+              t.id === threadId
+                ? {
+                    ...t,
+                    streamingText: payload.text !== undefined ? payload.text : t.streamingText,
+                    streamingStep: payload.step !== undefined ? payload.step : t.streamingStep,
+                  }
+                : t,
+            ),
+          );
+        });
+        if (sessionEpochRef.current !== epoch || threadReqRef.current.get(threadId) !== reqId) {
+          unlisten();
+          return;
+        }
+        streamEntry.unlisten = unlisten;
+      } catch {
+        /* 仅测试桩未挂 event 插件时退回等待最终结果 */
+      }
+
       const res = await invoke<AsideAnswerResponse>("chat_ask_aside", {
         req: {
           agent: ctx.agentId ?? "",
@@ -309,6 +370,7 @@ export function useChatAside({
           question: q,
           history,
           fallbackTranscript: buildFallbackTranscript(messagesRef.current),
+          streamId,
         },
       });
       if (sessionEpochRef.current !== epoch || threadReqRef.current.get(threadId) !== reqId) return;
@@ -330,6 +392,8 @@ export function useChatAside({
                 title: t.turns.length === 0 ? asideThreadTitleFromQuestion(q) : t.title,
                 turns: [...t.turns, nextTurn],
                 pendingQuestion: null,
+                streamingText: "",
+                streamingStep: null,
                 error: null,
               }
             : t,
@@ -338,19 +402,40 @@ export function useChatAside({
       setFocusSeq((n) => n + 1);
     } catch (reason) {
       if (sessionEpochRef.current !== epoch || threadReqRef.current.get(threadId) !== reqId) return;
+      if (String(reason).includes(ASIDE_CANCELLED)) {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === threadId
+              ? { ...t, pendingQuestion: null, streamingText: "", streamingStep: null, error: null }
+              : t,
+          ),
+        );
+        return;
+      }
       setThreads((prev) =>
         prev.map((t) =>
           t.id === threadId
             ? {
                 ...t,
                 pendingQuestion: null,
+                streamingText: "",
+                streamingStep: null,
                 error: { message: String(reason), retryQuestion: q },
               }
             : t,
         ),
       );
+    } finally {
+      if (threadStreamRef.current.get(threadId)?.streamId === streamId) {
+        threadStreamRef.current.delete(threadId);
+      }
+      try {
+        streamEntry.unlisten?.();
+      } catch {
+        /* 忽略清理监听异常 */
+      }
     }
-  }, []);
+  }, [cancelThreadStream]);
 
   const openCard = useCallback(
     (initialQuestion?: string) => {
@@ -394,15 +479,42 @@ export function useChatAside({
     setFocusSeq((n) => n + 1);
   }, []);
 
-  const clearThread = useCallback((id: string) => {
-    threadReqRef.current.set(id, (threadReqRef.current.get(id) ?? 0) + 1);
-    setThreads((prev) => prev.map((t) => (t.id === id ? createAsideThread(id) : t)));
-    setFocusSeq((n) => n + 1);
-  }, []);
+  const stopThread = useCallback(
+    (id: string) => {
+      threadReqRef.current.set(id, (threadReqRef.current.get(id) ?? 0) + 1);
+      cancelThreadStream(id);
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                pendingQuestion: null,
+                streamingText: "",
+                streamingStep: null,
+                error: null,
+              }
+            : t,
+        ),
+      );
+      setFocusSeq((n) => n + 1);
+    },
+    [cancelThreadStream],
+  );
+
+  const clearThread = useCallback(
+    (id: string) => {
+      threadReqRef.current.set(id, (threadReqRef.current.get(id) ?? 0) + 1);
+      cancelThreadStream(id);
+      setThreads((prev) => prev.map((t) => (t.id === id ? createAsideThread(id) : t)));
+      setFocusSeq((n) => n + 1);
+    },
+    [cancelThreadStream],
+  );
 
   const closeThread = useCallback(
     (id: string) => {
       threadReqRef.current.set(id, (threadReqRef.current.get(id) ?? 0) + 1);
+      cancelThreadStream(id);
       const res = removeAsideThread(threadsRef.current, activeIdRef.current, id);
       if (res.threads.length === 0) {
         const fresh = createAsideThread(nextThreadId());
@@ -416,7 +528,7 @@ export function useChatAside({
       setThreads(res.threads);
       if (res.activeId) setActiveId(res.activeId);
     },
-    [nextThreadId, onReturnFocus],
+    [cancelThreadStream, nextThreadId, onReturnFocus],
   );
 
   const collapsePane = useCallback(() => {
@@ -467,6 +579,7 @@ export function useChatAside({
       onCreateThread={createThread}
       onCloseThread={closeThread}
       onClearThread={() => clearThread(activeThread.id)}
+      onStopThread={() => stopThread(activeThread.id)}
       onCollapse={collapsePane}
       onAsk={(q) => void askInThread(activeThread.id, q)}
       onInsertToMain={onInsertToMain}
@@ -654,6 +767,7 @@ function ChatAsidePane({
   onCreateThread,
   onCloseThread,
   onClearThread,
+  onStopThread,
   onCollapse,
   onAsk,
   onInsertToMain,
@@ -674,6 +788,7 @@ function ChatAsidePane({
   onCreateThread: () => void;
   onCloseThread: (id: string) => void;
   onClearThread: () => void;
+  onStopThread: () => void;
   onCollapse: () => void;
   onAsk: (question: string) => void;
   onInsertToMain: (text: string) => void;
@@ -689,6 +804,8 @@ function ChatAsidePane({
 
   const draft = draftByThread[activeThread.id] ?? "";
   const busy = activeThread.pendingQuestion !== null;
+  const liveText = activeThread.streamingText ?? "";
+  const liveStep = activeThread.streamingStep ?? null;
   const setDraft = (next: string) =>
     setDraftByThread((prev) => ({ ...prev, [activeThread.id]: next }));
 
@@ -698,11 +815,18 @@ function ChatAsidePane({
     return () => window.cancelAnimationFrame(t);
   }, [focusSeq, activeThread.id]);
 
-  // 有新回答或开始等待时，自动把右侧对话流滚到底部
+  // 有新回答、流式增量或开始等待时，自动把右侧对话流滚到底部
   useLayoutEffect(() => {
     const el = bodyRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [activeThread.id, activeThread.turns.length, activeThread.pendingQuestion, activeThread.error?.message]);
+  }, [
+    activeThread.id,
+    activeThread.turns.length,
+    activeThread.pendingQuestion,
+    liveText,
+    liveStep,
+    activeThread.error?.message,
+  ]);
 
   // 思考计时（满 3 秒显示）
   useEffect(() => {
@@ -754,6 +878,14 @@ function ChatAsidePane({
     if (!q || busy) return;
     setDraft("");
     onAsk(q);
+  }
+
+  function handleStop() {
+    const pendingQ = activeThread.pendingQuestion;
+    onStopThread();
+    if (!draft.trim() && pendingQ) {
+      setDraft(pendingQ);
+    }
   }
 
   function copyAnswer(id: string, text: string) {
@@ -963,11 +1095,20 @@ function ChatAsidePane({
                   <p className="whitespace-pre-wrap break-words">{activeThread.pendingQuestion}</p>
                 </div>
                 <div className="flex items-center gap-2 py-0.5 text-xs text-l3">
-                  <MesaStatusLead text="正在看这段对话…" motion="thinking" sweep />
+                  <MesaStatusLead
+                    text={liveText ? "正在回答…" : liveStep || "正在看这段对话…"}
+                    motion={liveText ? "write" : liveStep ? "read" : "thinking"}
+                    sweep
+                  />
                   {elapsed >= 3 && (
                     <span className="shrink-0 tabular-nums text-micro text-l4">{elapsed} 秒</span>
                   )}
                 </div>
+                {liveText && (
+                  <div className="min-w-0 text-sm leading-relaxed text-l2" data-testid="aside-live-text">
+                    <ChatMarkdown text={liveText} cwd={cwd} suppressMentionedMedia />
+                  </div>
+                )}
               </div>
             )}
 
@@ -1043,14 +1184,19 @@ function ChatAsidePane({
             <div className="flex h-[34px] shrink-0 items-center">
               <button
                 type="button"
-                disabled={busy || !draft.trim()}
-                onClick={submitDraft}
-                data-state={!busy && draft.trim() ? "ready" : busy ? "sending" : "empty"}
-                title="发送侧边提问（Enter 发送 · Shift+Enter 换行 · Esc 收起）"
-                aria-label="发送侧边提问"
+                disabled={!busy && !draft.trim()}
+                onClick={busy ? handleStop : submitDraft}
+                data-state={busy ? "stop" : draft.trim() ? "ready" : "empty"}
+                title={
+                  busy
+                    ? "停止这次提问（原问题放回输入框）"
+                    : "发送侧边提问（Enter 发送 · Shift+Enter 换行 · Esc 收起）"
+                }
+                aria-label={busy ? "停止侧边提问" : "发送侧边提问"}
                 className="ccode-send-block"
               >
                 <ArrowUp size={13} strokeWidth={2.4} aria-hidden="true" className="ccode-send-arrow" />
+                <Square size={8} strokeWidth={0} fill="currentColor" aria-hidden="true" className="ccode-send-stop" />
               </button>
             </div>
           </div>

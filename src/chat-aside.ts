@@ -52,6 +52,9 @@ export interface AsideModelGroup {
   options: AsideModelOption[];
 }
 
+/** 侧边提问后端被主动取消时的标准错误码（与 src-tauri/src/ask_aside.rs ASIDE_CANCELLED 对齐） */
+export const ASIDE_CANCELLED = "ASIDE_CANCELLED";
+
 /** 空侧边线程默认标题 */
 export const ASIDE_NEW_THREAD_TITLE = "新侧边提问";
 
@@ -80,6 +83,10 @@ export interface AsideThread {
   title: string;
   turns: AsideTurn[];
   pendingQuestion: string | null;
+  /** 正在回答时的实时流式正文预览（脱敏后的整段） */
+  streamingText?: string;
+  /** 正在回答时的当前工具步骤（如「读 src/app.ts」） */
+  streamingStep?: string | null;
   error: AsideError | null;
 }
 
@@ -185,6 +192,8 @@ export function createAsideThread(id: string): AsideThread {
     title: ASIDE_NEW_THREAD_TITLE,
     turns: [],
     pendingQuestion: null,
+    streamingText: "",
+    streamingStep: null,
     error: null,
   };
 }

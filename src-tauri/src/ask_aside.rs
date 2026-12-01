@@ -9,8 +9,75 @@
 //!   若本机未配置这 4 家中任意一家，则回落一次性纯文本调用按记录回答（`how = "text"`，不读写工作区文件）。
 use crate::profiles::{AccountType, Profile};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+pub const ASIDE_CANCELLED: &str = "ASIDE_CANCELLED";
+
+enum ActiveAsideStream {
+    Pending,
+    Running(String),
+    Cancelled,
+}
+
+fn active_streams() -> &'static Mutex<HashMap<String, ActiveAsideStream>> {
+    static MAP: OnceLock<Mutex<HashMap<String, ActiveAsideStream>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct StreamGuard(Option<String>);
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            active_streams().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        }
+    }
+}
+
+fn sanitize_stream_id(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|id| !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .map(str::to_string)
+}
+
+fn is_stream_cancelled(stream_id: &Option<String>) -> bool {
+    stream_id.as_ref().is_some_and(|id| {
+        matches!(
+            active_streams().lock().unwrap_or_else(|e| e.into_inner()).get(id),
+            Some(ActiveAsideStream::Cancelled)
+        )
+    })
+}
+
+/// 停止正在进行的侧边提问：按 stream_id 终止对应后台 CLI 子进程树
+#[tauri::command]
+pub fn chat_ask_aside_cancel(stream_id: String) -> bool {
+    let key = stream_id.trim();
+    if key.is_empty() {
+        return false;
+    }
+    let run_to_stop = {
+        let mut map = active_streams().lock().unwrap_or_else(|e| e.into_inner());
+        match map.get(key) {
+            Some(ActiveAsideStream::Running(run_id)) => {
+                let run_id = run_id.clone();
+                map.insert(key.to_string(), ActiveAsideStream::Cancelled);
+                Some(run_id)
+            }
+            Some(ActiveAsideStream::Pending) => {
+                map.insert(key.to_string(), ActiveAsideStream::Cancelled);
+                None
+            }
+            Some(ActiveAsideStream::Cancelled) => return true,
+            None => return false,
+        }
+    };
+    if let Some(run_id) = run_to_stop {
+        let _ = crate::process::cancel_capture(&run_id);
+    }
+    true
+}
 
 /// 记忆副本最多带这么多字（从最近的往前截）
 const COPY_CAP: usize = 40_000;
@@ -51,6 +118,9 @@ pub struct ChatAskAsideReq {
     pub history: Vec<AsideTurnInput>,
     /// 会话文件尚未落盘时的兜底对话纯文本（后端仍会完整脱敏）
     pub fallback_transcript: Option<String>,
+    /// 本次流式提问标识（用于推送 `aside-stream-<stream_id>` 与按 id 取消子进程）
+    #[serde(default)]
+    pub stream_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -295,7 +365,60 @@ pub(crate) fn resolve_override_profile<'a>(
     Ok(Some(found))
 }
 
-fn execute_aside(profiles: Vec<Profile>, req: ChatAskAsideReq) -> Result<AsideAnswerDto, String> {
+fn execute_aside(
+    profiles: Vec<Profile>,
+    req: ChatAskAsideReq,
+    mut on_update: Option<&mut dyn FnMut(crate::project_assistant::StreamUpdate)>,
+) -> Result<AsideAnswerDto, String> {
+    let valid_stream_id = sanitize_stream_id(req.stream_id.as_deref());
+    if let Some(id) = &valid_stream_id {
+        active_streams()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.clone(), ActiveAsideStream::Pending);
+    }
+    let _stream_guard = StreamGuard(valid_stream_id.clone());
+    let streaming = on_update.is_some();
+    let root_hint = req.cwd.as_deref().map(str::trim).unwrap_or("").to_string();
+    let mut stream = streaming.then(|| crate::project_assistant::StreamState::new(root_hint));
+    let mut line_cb = |line: &str| {
+        if let (Some(state), Some(cb)) = (stream.as_mut(), on_update.as_deref_mut()) {
+            if let Some(update) = state.handle_line(line) {
+                cb(update);
+            }
+        }
+    };
+    let hook_id = valid_stream_id.clone();
+    let hook: Box<dyn Fn(&str)> = Box::new(move |run_id: &str| {
+        let Some(id) = &hook_id else { return };
+        let should_cancel = {
+            let mut map = active_streams().lock().unwrap_or_else(|e| e.into_inner());
+            match map.get(id) {
+                Some(ActiveAsideStream::Cancelled) => true,
+                Some(_) => {
+                    map.insert(id.clone(), ActiveAsideStream::Running(run_id.to_string()));
+                    false
+                }
+                None => false,
+            }
+        };
+        if should_cancel {
+            let _ = crate::process::cancel_capture(run_id);
+        }
+    });
+    let on_line: Option<&mut dyn FnMut(&str)> = if streaming { Some(&mut line_cb) } else { None };
+    let res = crate::ai::with_run_hook(hook, || execute_aside_inner(profiles, req, on_line));
+    if is_stream_cancelled(&valid_stream_id) {
+        return Err(ASIDE_CANCELLED.into());
+    }
+    res
+}
+
+fn execute_aside_inner(
+    profiles: Vec<Profile>,
+    req: ChatAskAsideReq,
+    on_line: Option<&mut dyn FnMut(&str)>,
+) -> Result<AsideAnswerDto, String> {
     let question: String = req.question.trim().chars().take(QUESTION_CAP).collect();
     if question.is_empty() {
         return Err("先写一句要问的".to_string());
@@ -344,7 +467,7 @@ fn execute_aside(profiles: Vec<Profile>, req: ChatAskAsideReq) -> Result<AsideAn
                         &[],
                         prompt,
                         None,
-                        None,
+                        on_line,
                         Some(&mut cost),
                         &[],
                     )
@@ -387,7 +510,7 @@ fn execute_aside(profiles: Vec<Profile>, req: ChatAskAsideReq) -> Result<AsideAn
                     &[],
                     prompt,
                     None,
-                    None,
+                    on_line,
                     Some(&mut cost),
                     &[],
                 )?;
@@ -418,7 +541,7 @@ fn execute_aside(profiles: Vec<Profile>, req: ChatAskAsideReq) -> Result<AsideAn
             Some("project-assistant"),
             prompt,
             None,
-            None,
+            on_line,
             Some(&mut cost),
         )?;
         return Ok(AsideAnswerDto {
@@ -455,7 +578,7 @@ fn execute_aside(profiles: Vec<Profile>, req: ChatAskAsideReq) -> Result<AsideAn
                             &[],
                             prompt,
                             None,
-                            None,
+                            on_line,
                             Some(&mut cost),
                             &[],
                         )
@@ -490,7 +613,7 @@ fn execute_aside(profiles: Vec<Profile>, req: ChatAskAsideReq) -> Result<AsideAn
                     &[],
                     prompt,
                     None,
-                    None,
+                    on_line,
                     Some(&mut cost),
                     &[],
                 )?;
@@ -554,7 +677,7 @@ fn execute_aside(profiles: Vec<Profile>, req: ChatAskAsideReq) -> Result<AsideAn
             &[],
             prompt,
             None,
-            None,
+            on_line,
             Some(&mut cost),
             &[],
         )?;
@@ -608,7 +731,7 @@ fn execute_aside(profiles: Vec<Profile>, req: ChatAskAsideReq) -> Result<AsideAn
         Some("project-assistant"),
         prompt,
         None,
-        None,
+        on_line,
         Some(&mut cost),
     )?;
     Ok(AsideAnswerDto {
@@ -621,16 +744,30 @@ fn execute_aside(profiles: Vec<Profile>, req: ChatAskAsideReq) -> Result<AsideAn
     })
 }
 
-/// 聊天页「问它一句（不打断）」：面向任意标签 / 任意 10 家 Agent 的只读侧边提问（支持卡内连续追问）
+/// 聊天页「问它一句（不打断）」：面向任意标签 / 任意 10 家 Agent 的只读侧边提问（支持卡内连续追问、实时流式与停止取消）
 #[tauri::command]
 pub async fn chat_ask_aside(
+    app: tauri::AppHandle,
     store: tauri::State<'_, crate::profiles::ProfileStore>,
     req: ChatAskAsideReq,
 ) -> Result<AsideAnswerDto, String> {
     let profiles = store.list()?;
-    tauri::async_runtime::spawn_blocking(move || execute_aside(profiles, req))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let event_name = sanitize_stream_id(req.stream_id.as_deref()).map(|id| format!("aside-stream-{id}"));
+        let mut emit_cb = |update: crate::project_assistant::StreamUpdate| {
+            use tauri::Emitter;
+            if let Some(ref ev) = event_name {
+                let _ = app.emit(ev, update);
+            }
+        };
+        if event_name.is_some() {
+            execute_aside(profiles, req, Some(&mut emit_cb))
+        } else {
+            execute_aside(profiles, req, None)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 工作台任务面板「问它一句（不打断）」：保持原签名，内部复用同一套只读执行逻辑
@@ -672,7 +809,9 @@ pub async fn run_ask_aside(
                 question: trimmed,
                 history: Vec::new(),
                 fallback_transcript: None,
+                stream_id: None,
             },
+            None,
         )
     })
     .await
@@ -825,6 +964,31 @@ mod tests {
         assert_eq!(ok.id, "p1");
         let err = resolve_override_profile(&profiles, Some("deleted-profile")).unwrap_err();
         assert!(err.contains("不存在"), "实际报错: {err}");
+    }
+
+    #[test]
+    fn aside_stream_id_validation_and_cancel_state_machine() {
+        assert_eq!(sanitize_stream_id(None), None);
+        assert_eq!(sanitize_stream_id(Some("  ")), None);
+        assert_eq!(sanitize_stream_id(Some("bad/id")), None);
+        assert_eq!(sanitize_stream_id(Some("stream-123-abc")).as_deref(), Some("stream-123-abc"));
+
+        let id = format!("test-aside-{}", uuid::Uuid::new_v4());
+        assert!(!chat_ask_aside_cancel(id.clone()));
+        {
+            active_streams()
+                .lock()
+                .unwrap()
+                .insert(id.clone(), ActiveAsideStream::Pending);
+            let _guard = StreamGuard(Some(id.clone()));
+            assert!(!is_stream_cancelled(&Some(id.clone())));
+            assert!(chat_ask_aside_cancel(id.clone()));
+            assert!(is_stream_cancelled(&Some(id.clone())));
+            // 重复取消仍返回 true 且不 panic
+            assert!(chat_ask_aside_cancel(id.clone()));
+        }
+        // StreamGuard 离开作用域后自动清理
+        assert!(!chat_ask_aside_cancel(id));
     }
 
     /// 原生分叉真跑（2026-11-11，默认不跑）：MESA_ASIDE_REAL=1，MESA_ASIDE_PROFILE=Claude Code 连接 id。
