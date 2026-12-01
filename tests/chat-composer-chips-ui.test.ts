@@ -95,6 +95,7 @@ async function mount() {
     textReads: [] as string[],
     pdfThumbs: [] as string[],
     pickDirs: [] as unknown[],
+    verifiedAdvanced: {} as Record<string, string>,
   };
   dom.window.HTMLElement.prototype.scrollIntoView = function () { this.dataset.scrolled = "1"; };
   Object.assign(dom.window, {
@@ -142,6 +143,9 @@ async function mount() {
         }
         if (command === "combo_surface") {
           return { showNativeEffort: true, effortLevels: [], launchEffort: "high", thinking: true, mixedModelsNote: null, injectEffortAllowed: true };
+        }
+        if (command === "cli_verified_advanced") {
+          return host.verifiedAdvanced;
         }
         throw new Error(`Unexpected IPC: ${command}`);
       },
@@ -2220,7 +2224,7 @@ test("出图模式：胶囊挂在输入框「+」旁边、占位字换成描述�
   }
 });
 
-test("模型菜单说明页：移除每对话原生开关，原生模式摘掉测试版、兼容模式保留测试版（2026-11-27）", async () => {
+test("模型菜单说明页：正常原生隐藏常驻图标、仅兼容模式或新版 CLI 显示 Info 图标（2026-12-01）", async () => {
   const ui = await mount();
   try {
     const props = {
@@ -2236,9 +2240,11 @@ test("模型菜单说明页：移除每对话原生开关，原生模式摘掉�
       await ui.click("gpt-5.3");
       const hint = ui.el.querySelector<HTMLButtonElement>("[data-beta-hint]");
       assert.ok(hint);
+      assert.ok(hint.querySelector("svg.lucide-info"), "说明图标统一使用 Info，不用烧瓶");
+      assert.equal(hint.querySelector("svg.lucide-flask-conical"), null);
       await ui.act(async () => hint.click());
     };
-    // 兼容模式：保留「聊天是测试版」，不再展示每对话原生模式开关
+    // 兼容模式：保留「聊天是测试版」，用中性 Info 图标（不再用烧瓶），不再展示每对话原生模式开关
     await ui.render(ui.h(ui.Menu, { ...props, native: { on: false, onToggle: () => {} } }));
     await openNotes();
     assert.match(ui.el.textContent ?? "", /聊天是测试版/);
@@ -2247,9 +2253,31 @@ test("模型菜单说明页：移除每对话原生开关，原生模式摘掉�
     assert.equal(ui.el.querySelector('[role="switch"][aria-label="原生模式"]'), null);
     await ui.close();
 
-    // 纯协议原生开启时：摘掉「测试版」标改显「原生聊天」，底栏按钮是「改用终端模式打开」（2026-11-29 起不给「查看运行日志」）
+    // 正常原生开启（未超核对版本）时：右上角不再常驻说明图标
+    const ui2 = await mount();
+    try {
+      await ui2.render(
+        ui2.h(ui2.Menu, {
+          ...props,
+          status: status({ agentId: "claude-code", model: "claude-sonnet-4-5" }),
+          profileModels: ["claude-sonnet-4-5"],
+          native: { on: true, onToggle: () => {} },
+          onOpenTerminal: () => {},
+        }),
+      );
+      await ui2.click("claude-sonnet-4-5");
+      assert.equal(ui2.el.querySelector("[data-beta-hint]"), null, "正常原生聊天不显示右上角说明图标");
+    } finally {
+      await ui2.close();
+    }
+
+    // 原生模式 + 本机 CLI 新于核对版本时：显示带点 Info 图标，点开可见版本提醒与「改用终端模式打开」
     const ui3 = await mount();
     try {
+      ui3.host.verifiedAdvanced = { "claude-code": "2.0.0" };
+      ui3.useAppStore.setState({
+        agents: [{ id: "claude-code", installed: true, version: "2.1.0" }],
+      });
       await ui3.render(
         ui3.h(ui3.Menu, {
           ...props,
@@ -2261,11 +2289,12 @@ test("模型菜单说明页：移除每对话原生开关，原生模式摘掉�
       );
       await ui3.click("claude-sonnet-4-5");
       const hint = ui3.el.querySelector<HTMLButtonElement>("[data-beta-hint]");
-      assert.ok(hint);
+      assert.ok(hint, "本机 CLI 新于核对版本时显示说明图标");
+      assert.ok(hint.querySelector("svg.lucide-info"), "统一用 Info 图标");
       await ui3.act(async () => hint.click());
       assert.match(ui3.el.textContent ?? "", /原生聊天/);
       assert.doesNotMatch(ui3.el.textContent ?? "", /测试版/);
-      assert.match(ui3.el.textContent ?? "", /需要改用终端模式打开/);
+      assert.match(ui3.el.textContent ?? "", /比 Mesa 核对过的 2\.0\.0 新/);
       assert.doesNotMatch(ui3.el.textContent ?? "", /运行日志/);
       assert.ok(Array.from(ui3.el.querySelectorAll("button")).some((b) => b.textContent?.trim() === "改用终端模式打开"));
       assert.doesNotMatch(ui3.el.textContent ?? "", /切到终端/);

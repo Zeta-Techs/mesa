@@ -2,7 +2,7 @@ import type { ChatChannelSnapshot } from "../chat-channel";
 import { officialModelLabel, type OfficialAliasTable } from "../official-model-names";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Replace, Check, ChevronDown, ChevronLeft, ChevronRight, FlaskConical, History, Info } from "lucide-react";
+import { Replace, Check, ChevronDown, ChevronLeft, ChevronRight, History, Info } from "lucide-react";
 import { AGENTS } from "../types";
 import type { DetectResult, ModelCapabilityDto, Profile } from "../types";
 import { useAppStore } from "../store";
@@ -567,15 +567,14 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       <span>{footer.short}</span>
     </p>
   );
-  // 右上角说明图标：兼容模式标测试版时用烧瓶，原生模式已摘掉测试版改用中性信息图标（仍保留版本提醒与回退终端入口）；终端模式不显示
+  // 右上角说明图标：仅在兼容模式（测试版 / 简化）或本机 CLI 新于核对版本时显示，统一用中性 Info 图标；正常原生聊天与终端模式不显示
   const betaHint = (top: string) =>
     !props.hideChatBeta &&
-    (beta.badge || props.native?.on) && (
+    beta.badge && (
       <BetaHint
         summary={beta.summary}
         warn={beta.warn}
         newer={beta.newer}
-        isBeta={beta.isBeta}
         top={top}
         onOpen={() => setView("beta")}
       />
@@ -629,7 +628,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         aria-expanded={open}
         disabled={!launch && !live && !next}
         onClick={() => setOpen((v) => !v)}
-        title={!props.hideChatBeta && beta.newer ? `${title}\n你装的 CLI 比 Mesa 核对过的新，点开看底部「${beta.badge}」` : title}
+        title={!props.hideChatBeta && beta.newer ? `${title}\n你装的 CLI 比 Mesa 核对过的新，点开看右上角「${beta.badge}」` : title}
         className={`flex h-6 min-w-0 max-w-[20rem] items-center gap-1.5 rounded-md px-2 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-l3 ${
           open ? "bg-hover text-l1" : ""
         }`}
@@ -820,8 +819,8 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
             </>
           ) : (
             <>
-              {/* 没有思考档可调的组合直接打开这一屏：测试版提示符号单占顶上一小行（右上角是「换配置」，不叠上去） */}
-              {!effortSection && beta.badge && <div className="relative h-6 shrink-0">{betaHint("top-0")}</div>}
+              {/* 没有思考档可调的组合直接打开这一屏：说明图标单占顶上一小行（右上角是「换配置」，不叠上去） */}
+              {!effortSection && !props.hideChatBeta && beta.badge && <div className="relative h-6 shrink-0">{betaHint("top-0")}</div>}
               {/* 模型屏：有思考档时左上返回主屏 */}
               {effortSection && (
                 <>
@@ -1253,13 +1252,12 @@ function EffortHero({
   );
 }
 
-/** 模型菜单右上角的说明图标：兼容模式测试版用烧瓶，原生模式用中性 Info 图标；悬停显示一句话说明，点进去看详情与反馈。
+/** 模型菜单右上角的说明图标（统一用中性 Info 图标，仅在兼容模式或本机 CLI 新于核对版本时显示）；悬停显示一句话说明，点进去看详情与回退终端入口。
  *  不随获得焦点弹出：打开菜单时焦点可能落到它身上，一打开就冒提示（2026-11-16 用户截图）；读屏读 aria-label */
-function BetaHint({ summary, warn, newer, isBeta, top, onOpen }: {
+function BetaHint({ summary, warn, newer, top, onOpen }: {
   summary: string;
   warn: string | null;
   newer: boolean;
-  isBeta: boolean;
   /** 主屏贴菜单右上角；模型屏放在自己那一小行里 */
   top: string;
   onOpen: () => void;
@@ -1278,11 +1276,7 @@ function BetaHint({ summary, warn, newer, isBeta, top, onOpen }: {
         onMouseLeave={hide}
         className={`absolute right-1.5 ${top} z-10 inline-flex size-6 items-center justify-center rounded-md text-l4 outline-none hover:bg-hover hover:text-l2 focus-visible:bg-hover`}
       >
-        {isBeta ? (
-          <FlaskConical size={13} strokeWidth={1.8} aria-hidden="true" />
-        ) : (
-          <Info size={13} strokeWidth={1.8} aria-hidden="true" />
-        )}
+        <Info size={13} strokeWidth={1.8} aria-hidden="true" />
         {newer && <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-caution-text" />}
       </button>
       <HoverTip tip={tip} text={summary} warn={warn} up />

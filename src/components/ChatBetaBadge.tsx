@@ -8,8 +8,9 @@ import { IS_WINDOWS } from "../hotkeys";
 import { rowActionClass } from "./PageFrame";
 
 /**
- * 聊天层说明（2026-11-27 拍板：聊天模式默认原生且不再标「测试版」，兼容模式保留测试版标）：
- * 说清楚当前这一家在聊天里能做到哪一步、哪些事需要改用终端模式打开；本机 CLI 比 Mesa 核对过的新时多一句提醒。
+ * 聊天层说明（2026-11-27 拍板原生摘掉测试版，2026-12-01 拍板正常原生模式不再常驻图标、统一用 Info 图标不用烧瓶）：
+ * 仅在兼容模式（测试版 / 简化）或本机 CLI 新于 Mesa 核对版本时在模型菜单右上角展示，
+ * 说明当前这一家能做到哪一步、哪些事需要改用终端模式打开，并提供兜底切换入口。
  */
 export function useChatBeta(agentId: string | null, nativeOn = false) {
   const fidelity = chatFidelity(agentId, IS_WINDOWS);
@@ -17,7 +18,6 @@ export function useChatBeta(agentId: string | null, nativeOn = false) {
   const badge = fidelityBadge(fidelity, newer, nativeOn);
   const runtime = nativeRuntime(agentId);
   const nativeNote = nativeOn && runtime ? nativeFidelityNote(agentId) : null;
-  const isBeta = !nativeOn && Boolean(fidelity?.beta);
   const heading = nativeOn
     ? "原生聊天"
     : fidelity?.beta
@@ -38,7 +38,7 @@ export function useChatBeta(agentId: string | null, nativeOn = false) {
       ? "你装的 CLI 比 Mesa 核对过的新，原生协议若不兼容可改用终端模式打开。"
       : "你装的 CLI 比 Mesa 核对过的新，聊天里的确认按钮可能按不准。"
     : null;
-  return { badge, isBeta, newer, heading, summary, warn };
+  return { badge, newer, heading, summary, warn };
 }
 
 /** 这段对话的原生状态与切回终端模式动作（2026-11-27 单一工作界面预设：不再在菜单内放开关，只提供回退动作） */
