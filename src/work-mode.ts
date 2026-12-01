@@ -122,10 +122,6 @@ export function deriveCodingKind(facts: {
   return "prune";
 }
 
-export function codingKindUrgent(kind: CodingKind): boolean {
-  return kind === "sync" || kind === "ready" || kind === "dev";
-}
-
 /** Git 事实用图标 + 短文案：只亮非默认态，基准差异与远程同步分开。 */
 export type CodingFactTone = "ok" | "warn" | "muted";
 
@@ -276,19 +272,6 @@ export function officeDocKind(path: string): OfficeDocKind {
   return OFFICE_EXT[name.slice(dot + 1).toLowerCase()] ?? "other";
 }
 
-/** 办公文档搜索：文件名或相对路径包含查询（大小写无关；空查询全过） */
-export function officeDocMatchesQuery(
-  name: string,
-  rel: string,
-  query: string,
-): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const n = name.toLowerCase();
-  const r = rel.replace(/\\/g, "/").toLowerCase();
-  return n.includes(q) || r.includes(q);
-}
-
 /** 办公就地预览形态。txt/md 走文本；xlsx/csv 走表格；doc/rtf/幻灯请用系统应用。 */
 export type OfficePreviewMode =
   | "text"
@@ -337,41 +320,12 @@ export function officePreviewMode(path: string): OfficePreviewMode {
   return "external";
 }
 
-export function isOfficePreviewable(path: string): boolean {
-  return officePreviewMode(path) !== "external";
-}
-
-export function officeRecentKey(projectPath: string): string {
-  return `ccode.officeRecent.${projectPath.replace(/[\\/]+$/, "")}`;
-}
-
-/** 问 AI 标签复用键：一份文件一个标签。rel 统一 `/`。 */
-export function officeFileReuseKey(repoPath: string, rel: string): string {
-  return `office:${repoPath}:${rel.replace(/\\/g, "/")}`;
-}
-
 /** 项目级「＋ 新对话」标签复用键前缀（不占 coding:/research:/office: 任务前缀，避免编程主仓开新对话被判成隔离车道拦下） */
 export function projectChatReuseKey(
   kind: "office" | "coding" | "research",
   repoPath: string,
 ): string {
   return `project-chat:${kind}:${repoPath}:project`;
-}
-
-export function officeProjectReuseKey(repoPath: string): string {
-  return projectChatReuseKey("office", repoPath);
-}
-
-/**
- * 文件行「进行中」：只认对着这一份文件、且还在跑/等确认的标签。
- * 项目根在跑、七日内打开过预览，都不算。
- */
-export function officeFileInProgress(
-  fileKey: string,
-  liveReuseKeys: readonly (string | null | undefined)[],
-): boolean {
-  if (!fileKey) return false;
-  return liveReuseKeys.some((k) => k === fileKey);
 }
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;

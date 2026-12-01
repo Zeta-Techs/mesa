@@ -230,29 +230,6 @@ export function goalDisplayName(task: {
 /** 描述能当目标名字的上限：再长就是要求正文，不是名字 */
 const GOAL_NAME_MAX = 80;
 
-/** 空列表不再解释按钮；有目标时才说下一步。 */
-export function goalVsChatHint(_workMode?: string | null): string {
-  return "";
-}
-
-export function nextGoalHint(
-  workMode: string | null | undefined,
-  tasks: readonly { name: string; status: string; description?: string | null }[],
-): string {
-  if (tasks.length === 0) return goalVsChatHint(workMode);
-  const review = tasks.find((task) => task.status === "pending_review");
-  if (review) return `验收「${goalDisplayName(review)}」。`;
-  const running = tasks.find((task) => task.status === "running");
-  if (running) return `「${goalDisplayName(running)}」正在做，点继续看进度。`;
-  const stuck = tasks.find(
-    (task) => task.status === "failed" || task.status === "stopped",
-  );
-  if (stuck) return `「${goalDisplayName(stuck)}」没做完，点重试。`;
-  const open = tasks.find((task) => task.status === "pending");
-  if (open) return `开始「${goalDisplayName(open)}」，或再记一个目标。`;
-  return "还可以再记一个目标。";
-}
-
 export function groupGoalsByBucket<T extends { status: string }>(
   tasks: readonly T[],
 ): Record<GoalBucket, T[]> {
@@ -342,19 +319,6 @@ export function protectableEntries(
   return rows;
 }
 
-/** 已被父文件夹勾上：这一层不能单独取消。 */
-export function folderProtectLocked(
-  path: string,
-  protectedPaths: readonly string[],
-): boolean {
-  const relative = normSep(path).replace(/^\/+|\/+$/g, "");
-  if (!relative) return false;
-  return protectedPaths.some((item) => {
-    const parent = normSep(item).replace(/^\/+|\/+$/g, "");
-    return Boolean(parent) && relative.startsWith(`${parent}/`);
-  });
-}
-
 export function toggleProtectedFolder(
   current: readonly string[],
   path: string,
@@ -378,18 +342,6 @@ export function toggleProtectedFolder(
 export function taskInputLabel(paths: readonly string[]): string {
   if (paths.includes(".")) return "整个项目";
   return paths.length ? paths.join("、") : "不带入现有文件";
-}
-
-export function taskOutputLabel(
-  paths: readonly string[],
-  reviewRequired: boolean,
-  workMode?: string | null,
-): string {
-  if (!reviewRequired) return "只讨论，不改项目文件";
-  const writeback =
-    workMode === "office" ? "验收后写入文档" : "验收后写入项目";
-  if (paths.includes(".")) return writeback;
-  return paths.length ? `${writeback} ${paths.join("、")}` : writeback;
 }
 
 export function taskChangeKindLabel(kind: string): string {
@@ -420,25 +372,6 @@ export function relativeProjectPath(root: string, path: string): string {
     return normalizedPath.slice(normalizedRoot.length + 1);
   }
   return normalizedPath;
-}
-
-export function taskFileBadge(
-  outputPaths: readonly string[],
-  relativeFile: string,
-): string | null {
-  if (!relativeFile || outputPaths.includes(".")) return null;
-  const file = normSep(relativeFile).replace(/\/+$/, "");
-  return (
-    outputPaths.find((output) => {
-      const normalized = normSep(output).replace(/\/+$/, "");
-      return file === normalized || file.startsWith(`${normalized}/`);
-    }) ?? null
-  );
-}
-
-export function goalRevisionLabel(runCount: number): string | null {
-  if (runCount <= 1) return null;
-  return `第 ${runCount} 版`;
 }
 
 export type GoalTimelineItem = {
@@ -477,21 +410,6 @@ export function parseReviewNote(payload?: string | null): string {
   }
 }
 
-export function parseAdoptedPaths(payload?: string | null): string[] {
-  const raw = payload?.trim() ?? "";
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as { paths?: unknown };
-    if (!Array.isArray(parsed.paths)) return [];
-    return parsed.paths
-      .filter((item): item is string => typeof item === "string")
-      .map((item) => item.trim())
-      .filter((item) => item && item !== ".");
-  } catch {
-    return [];
-  }
-}
-
 export function goalTimeline(input: {
   status: string;
   runs: readonly GoalTimelineRun[];
@@ -524,41 +442,11 @@ export function goalTimeline(input: {
   return items;
 }
 
-export function goalTimelineLabel(items: readonly GoalTimelineItem[]): string {
-  return items.map((item) => item.text).join(" → ");
-}
-
-/** 历程路径不含意见正文，给任务卡摘要用。 */
-export function goalTimelinePath(items: readonly GoalTimelineItem[]): string {
-  return items.map((item) => (item.kind === "feedback" ? "意见" : item.text)).join(" → ");
-}
-
 export function pathIsProtected(
   relative: string,
   protectedPaths: readonly string[],
 ): boolean {
   return pathCoveredBySelection(relative, protectedPaths);
-}
-
-export function parseProtectedPathDraft(text: string): {
-  paths: string[];
-  error: string | null;
-} {
-  const raw = text
-    .split("\n")
-    .map((line) => line.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""))
-    .filter(Boolean);
-  if (raw.some((path) => path === ".")) {
-    return { paths: [], error: "保护路径不能是整个项目" };
-  }
-  if (
-    raw.some((path) =>
-      path.split("/").some((part) => !part || part === "." || part === ".."),
-    )
-  ) {
-    return { paths: [], error: "保护路径必须是项目内相对路径" };
-  }
-  return { paths: pruneNestedPaths(raw), error: null };
 }
 
 export function acceptedGoalOutputs(

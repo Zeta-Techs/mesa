@@ -2,13 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildStepFlow,
-  countToFetchEntries,
   demoReadPaperResource,
   discussChatLabel,
   doiFromToFetchUrl,
-  formatZoteroAttachSummary,
-  formatEndnoteOpenPrompt,
-  formatZoteroDuplicatePrompt,
   isEndnoteTaskTitle,
   isPaywallTaskTitle,
   isToFetchSkipped,
@@ -16,7 +12,6 @@ import {
   parseToFetchItems,
   reviewActionVisible,
   pickDiscussResume,
-  stepHasDiscussSession,
   stripOptionalTitlePrefix,
   recalledToFetchDone,
   rememberToFetchDone,
@@ -447,8 +442,6 @@ test("商量入口：能接回上次会话才叫继续讨论", () => {
   );
   assert.equal(pickDiscussResume([{ ...newer, archived: true }], "文献检索与筛选"), null);
   assert.equal(pickDiscussResume([{ ...newer, internal: true }], "文献检索与筛选"), null);
-  assert.equal(stepHasDiscussSession([newer], "文献检索与筛选"), true);
-  assert.equal(stepHasDiscussSession([newer], "文献精读与笔记"), false);
 });
 
 test("付费墙任务判定与待获取清单计数", () => {
@@ -465,15 +458,6 @@ test("付费墙任务判定与待获取清单计数", () => {
     "",
     "说明文字一行",
   ].join("\n");
-  assert.equal(countToFetchEntries(md), 3);
-  assert.equal(countToFetchEntries(""), 0);
-  // 裸行清单（老项目格式）也计入——此前只数带符号行显示「缺 0 篇」（2026-09-16）
-  assert.equal(
-    countToFetchEntries(
-      "# 待获取全文\n\n说明行不算。\n\n标题一 — 10.1002/a\n标题二 — 10.1002/b\n没尾巴的裸行不算\n",
-    ),
-    2,
-  );
 });
 
 test("parseToFetchItems：编号条目行解析（标题 — DOI，✓ 记已补齐）", () => {
@@ -551,7 +535,6 @@ test("parseToFetchItems：DOI 后面的刊名和标记不吞进链接", () => {
   assert.equal(checkbox[0].venue, "Small");
 });
 
-
 test("missingToFetchCount：折起态计数去掉已勾与已存（2026-09-17 审计）", () => {
   // ✓ 紧跟编号（parseToFetchItems 的口径：`N. ✓ 标题`）
   const md = [
@@ -609,54 +592,6 @@ test("doiFromToFetchUrl：裸 DOI、doi.org、无 DOI", () => {
   assert.equal(doiFromToFetchUrl("https://doi.org/10.1021/abc"), "10.1021/abc");
   assert.equal(doiFromToFetchUrl("https://example.com/article"), null);
   assert.equal(doiFromToFetchUrl(""), null);
-});
-
-test("formatZoteroDuplicatePrompt：没开或 0 命中不出确认", () => {
-  assert.equal(
-    formatZoteroDuplicatePrompt({ reachable: false, present: 0, total: 10 }),
-    null,
-  );
-  assert.equal(
-    formatZoteroDuplicatePrompt({ reachable: true, present: 0, total: 10 }),
-    null,
-  );
-  const line = formatZoteroDuplicatePrompt({
-    reachable: true,
-    present: 21,
-    total: 89,
-  });
-  assert.ok(line?.includes("21"));
-  assert.ok(line?.includes("89"));
-  const endnote = formatEndnoteOpenPrompt(12);
-  assert.match(endnote, /12/);
-  assert.match(endnote, /仍要打开/);
-  assert.match(formatEndnoteOpenPrompt(0), /endnote-import\.ris/);
-});
-
-test("formatZoteroAttachSummary：界面只留一句，失败明细另放", () => {
-  const empty = formatZoteroAttachSummary({
-    attached: [],
-    created: [],
-    skipped: [],
-    missing: [],
-    unmatched: [],
-  });
-  assert.equal(empty.line, "没有新东西可同步");
-  assert.equal(empty.detail, undefined);
-
-  const mixed = formatZoteroAttachSummary({
-    attached: ["a"],
-    created: ["b", "c"],
-    skipped: [],
-    missing: ["d", "e", "f"],
-    unmatched: [],
-    failed: ["Paper A：error decoding", "Paper B：timeout", "Paper C：x", "Paper D：y"],
-  });
-  assert.equal(mixed.line, "挂上 1 篇 · 新建 2 篇 · 还没拿到全文 3 篇 · 失败 4 篇");
-  assert.equal(
-    mixed.detail,
-    "Paper A：error decoding；Paper B：timeout；Paper C：x 等",
-  );
 });
 
 test("parseToFetchItems：「[已补 …]」前缀记已补齐、标题不带它；分隔线后的线索段不算待获取", () => {

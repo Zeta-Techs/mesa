@@ -4,7 +4,6 @@ import {
   DEFAULT_TAILSCALE_HTTPS_PORT,
   cloudflareStateLabel,
   formatPairingCountdown,
-  mobileWorkbenchSummary,
   tailscaleMobilePeerWarning,
   tailscaleServeCommand,
   tailscaleStateLabel,
@@ -39,27 +38,6 @@ function makeTs(patch: Partial<TailscaleInfoDto> = {}): TailscaleInfoDto {
     mobilePeersTotal: 1,
     mobilePeersOnline: 1,
     hint: "",
-    ...patch,
-  };
-}
-
-function makeStatus(patch: Partial<MobileWorkbenchStatusDto> = {}): MobileWorkbenchStatusDto {
-  return {
-    enabled: true,
-    running: true,
-    port: 17590,
-    localUrl: "http://127.0.0.1:17590",
-    tunnelMode: "cloudflare",
-    tailscaleHttpsPort: DEFAULT_TAILSCALE_HTTPS_PORT,
-    customBaseUrl: "",
-    publicUrl: null,
-    devices: [],
-    pairingUrl: null,
-    pairingQrSvg: null,
-    pairingLeftSecs: 0,
-    cloudflare: makeCf(),
-    tailscale: makeTs(),
-    lastError: null,
     ...patch,
   };
 }
@@ -129,8 +107,4 @@ test("formatPairingCountdown 与 mobileWorkbenchSummary 输出符合预期", () 
   assert.equal(formatPairingCountdown(300), "5:00");
   assert.equal(formatPairingCountdown(65), "1:05");
   assert.equal(formatPairingCountdown(-5), "0:00");
-
-  assert.equal(mobileWorkbenchSummary(makeStatus({ enabled: false })), "未开启");
-  assert.ok(mobileWorkbenchSummary(makeStatus({ publicUrl: "https://mac.tail123.ts.net:8443" })).includes("https://mac.tail123.ts.net:8443"));
-  assert.ok(mobileWorkbenchSummary(makeStatus({ publicUrl: null })).includes("127.0.0.1:17590"));
 });

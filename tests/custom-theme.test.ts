@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import {
   addCustomThemeCard,
   canvasIsLight,
-  chipInk,
   contrast,
   CUSTOM_THEME_CARDS_MAX,
   customThemeIdFromSeeds,
@@ -187,11 +186,6 @@ test("近白画布标浅色并警告层次弱，画布值不改", () => {
   assert.equal(d.tokens.canvas, "#fcfcfc");
   assert.ok(d.warnings.some((w) => w.includes("太浅") || w.includes("左栏")));
   assert.ok(contrast(rgb(d.tokens.l1), rgb(d.tokens.canvas)) >= 7);
-});
-
-test("chipInk：亮底深字、暗底浅字", () => {
-  assert.equal(chipInk("#f2ece7"), "#1a1814");
-  assert.equal(chipInk("#0a0b0e"), "#f4f1ec");
 });
 
 test("sanitizeCardName / nextCardName：空白回落、跳过已用序号", () => {

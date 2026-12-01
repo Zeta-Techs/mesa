@@ -160,13 +160,6 @@ export function normalizeCustomTheme(
   return { rail, canvas, accent };
 }
 
-/** 色块上的标签字色：亮底用深字，暗底用浅字 */
-export function chipInk(hex: string): string {
-  const c = parseHex(hex);
-  if (!c) return "#e9e6e2";
-  return lum(c) > 148 ? "#1a1814" : "#f4f1ec";
-}
-
 /** 与 theme-contrast.test.ts 同一套 0–255 加权亮度，用来排阶梯 */
 export function lum(c: Rgb): number {
   return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
@@ -536,25 +529,6 @@ export function applyCustomThemeVars(
 export function clearCustomThemeVars(el: HTMLElement): void {
   for (const key of CUSTOM_TOKEN_KEYS) {
     el.style.removeProperty(cssVarName(key));
-  }
-}
-
-export function snapshotCustomThemeVars(el: HTMLElement): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const key of CUSTOM_TOKEN_KEYS) {
-    const v = el.style.getPropertyValue(cssVarName(key)).trim();
-    if (v) out[key] = v;
-  }
-  return out;
-}
-
-export function restoreCustomThemeVars(
-  el: HTMLElement,
-  snap: Record<string, string>,
-): void {
-  clearCustomThemeVars(el);
-  for (const [key, value] of Object.entries(snap)) {
-    el.style.setProperty(`--color-${key}`, value);
   }
 }
 

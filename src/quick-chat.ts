@@ -195,13 +195,6 @@ export function isScratchCwd(path: string, isWindows = false): boolean {
   return k.endsWith("/ccode/scratch") || k.includes("/ccode/scratch/");
 }
 
-/** 列表行的归属标注：工作区会话显工作区名，否则显目录尾段 */
-export function sessionHomeLabel(s: SessionMetaDto): string {
-  if (s.workspace) return `⛁ ${s.workspace}`;
-  const parts = s.projectPath.replace(/[\\/]+$/, "").split(/[\\/]/);
-  return parts[parts.length - 1] || s.projectPath;
-}
-
 /** 列表行标题：自定义标题 > 会话标题 > 摘要 > 兜底。
  *  会话标题来自后端解析器（首条实质 user 消息；纯问候语已在 usable_title 层跳过） */
 export function sessionDisplayTitle(s: SessionMetaDto): string {

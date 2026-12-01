@@ -298,15 +298,6 @@ export function priorityFetchProgress(
   };
 }
 
-/** 用户补齐优先 PDF 后「重读已补全文」发给精读步的精准提示 */
-export function rereadPdfsTopics(savedTitles: readonly string[], savedFiles: readonly string[]): string {
-  const lines = savedTitles.map((title, i) => {
-    const file = savedFiles[i];
-    return file ? `${title}（${file}）` : title;
-  });
-  return lines.join("\n");
-}
-
 // ---------- 按步骤持久化已处理的顺手项 / 展开态 / 上一步提醒收起（localStorage） ----------
 
 const CHECK_STORE_PREFIX = "ccode.stepNextChecks.v1:";

@@ -4,10 +4,8 @@ import {
   groupInbox,
   helpNotifyKeys,
   helpPreview,
-  helpSignature,
   inboxBulkReadLabel,
   inboxCategoryOf,
-  inboxCategoryLabel,
   inboxHighestUrgency,
   inboxTaskLabel,
   inboxTaskLine,
@@ -30,7 +28,6 @@ test("inboxCategoryOf：key 前缀推导类别，confirm: 与 live: 合并为待
   assert.equal(inboxCategoryOf("sched:review:s-1:r-1"), "schedule");
   assert.equal(inboxCategoryOf("dep:git"), "dep");
   assert.equal(inboxCategoryOf("phone:pending"), "phone");
-  assert.equal(inboxCategoryLabel("phone"), "手机");
 });
 
 test("inboxTaskLine：名字紧贴状态，和项目现在同一句式", () => {
@@ -59,31 +56,6 @@ test("inboxCategoryOf：未知前缀回落待确认（不静默丢失）", () =>
   assert.equal(inboxCategoryOf("whatever"), "confirm");
 });
 
-test("inboxCategoryLabel：类别中文标签齐备", () => {
-  assert.deepEqual(
-    [
-      "conflict",
-      "confirm",
-      "dep",
-      "lit",
-      "ready",
-      "artifacts",
-      "profile",
-      "help",
-    ].map((c) => inboxCategoryLabel(c as Parameters<typeof inboxCategoryLabel>[0])),
-    [
-      "冲突",
-      "待确认",
-      "依赖",
-      "文献",
-      "可合并",
-      "待核验",
-      "配置失效",
-      "人工请求",
-    ],
-  );
-});
-
 test("groupInbox：固定顺序、空类不返回、类内保持原顺序", () => {
   const items = [
     { key: "ready:ws-2" },
@@ -109,12 +81,6 @@ test("groupInbox：固定顺序、空类不返回、类内保持原顺序", () =
 
 test("groupInbox：全空返回空数组", () => {
   assert.deepEqual(groupInbox([]), []);
-});
-
-test("helpSignature：join 口径稳定，内容变化签名即变", () => {
-  assert.equal(helpSignature(["甲", "乙"]), "甲|乙");
-  assert.notEqual(helpSignature(["甲", "乙"]), helpSignature(["甲", "乙丙"]));
-  assert.equal(helpSignature([]), "");
 });
 
 test("isHelpDismissed：签名一致才算屏蔽；内容变了自动复现", () => {

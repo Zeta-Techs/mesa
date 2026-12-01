@@ -428,7 +428,6 @@ pipeline-append.ts         # 「＋ 从模板追加」冲突判定（PipelineEdi
 pipeline-upgrade.ts        # 模板升级候选 pipelineUpgradeCandidates：名称与工作区名同时一致才配对，两边先过 canonicalStep（编辑器保存口径）再逐字段比，写法差异不算更新；describeUpgradeField 把差异翻成中文「原来 → 新版」/ 去掉新增 / 简报按行比。只提出候选、不自动改写已有项目（TemplateUpgradePanel 与项目页提示消费；tests/pipeline-upgrade.test.ts）
 pipeline-step-draft.ts     # 研究流程编辑器的步骤草稿与写回口径 toDraft / toStep（PipelineEditor 拆出）：编辑器不改的字段（谁来做 role、分路 fanOut、任务包溯源 / 参数 / 核验）必须原样带回，漏带 = 一保存就丢；canonicalStep = 来回一趟，模板更新比较用
                              #   bestTemplateMatch（项目不记模板 id，按步骤名+工作区名对上最多、至少两步）+ templateUpdateNotice（按项目研究工具 withResearchTools 换算后比，签名供「不用了」，tests/pipeline-upgrade.test.ts）
-manuscript-font.ts         # 初稿正文字体一句话指令（默认 Times New Roman＋宋体）：让 agent 渲染前先跑 quarto-render 技能的 manuscript_font.py 写 YAML mainfont/CJKmainfont 与 format.docx 的 reference-doc，写完再渲、本机没这套字体就停下不换。注意：现挂载点仅 tests/manuscript-font.test.ts——同口径纪律文本已并入 pipeline-presets.ts 初稿步 brief，运行时无消费方，改提示词两处对齐
                              #   每套 projectRules 纪律不同，settingsForTemplateApply 不落空表格
   lit-project.ts             # 文献-only 项目：建议添加目录 / 家目录禁入 / 「整理为笔记」摘录落点（notesExcerptTarget：
                              #   lit-notes 工作区名或挂 lit-notes 技能的步骤；工作区没在跑时调用方写项目根 notes/excerpts.md）
@@ -482,13 +481,13 @@ human-task-completion.ts   # 人工事项完成判定闭集与落点兼容（Pip
                              #   会话包 = 身份+目录+规则+跟用户走；目标包才带当前目标/技能/尚未完成/验收写回；
                              #   空表格不进规则，有流程用模板纪律、无流程用工作方式默认条；
                              #   段落先拼成命名分块（packSections，空块为 ""）再拼版式——自动包与对话注入自定义模板
-                             #   （DEFAULT_SESSION_TEMPLATE + renderSessionInjection，{{课题主题}} 等占位符开对话时填入、
+                             #   （renderSessionInjection，{{课题主题}} 等占位符开对话时填入、
                              #   未知占位符原样保留、空块消隐）共用同一出处，三态只管 session 包（2026-10-16 拍板）；
                              #   文件地图同类文件 ≥6 个折成一行、规则机器键换白话、撤掉的占位符渲染为空、
                              #   Windows 本机 Python 提示 WINDOWS_PYTHON_HINTS 与 task-md 共用（2026-10-26）
                              # （tests/project-context.test.ts）
   coding-lanes.ts            # 编程车道覆盖层：有树无行按分支现算、theme 分组、空闲/Agent；
-coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.rs 双端镜像；isWindows 显式传参禁读 navigator）：parseGitRemoteUrl（scp/https/ssh 语法、拒 `-` 开头与控制字符与 ..、hostKind=github 仅精确认 github.com）、githubCompareUrl、shouldWarnEnterPrimaryBase（主仓/基准入口警示，口径 conventions/coding-git.md）、cwdIsCodingWorktree（走 path-utils 同口径）、远程分支选择行 remotePickerRows、「再开一条」预填 nextLaneBranchName（feature/x→feature/x-2）（CodingProjectView 与 TerminalPage 消费；tests/coding-git.test.ts）
+coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.rs 双端镜像；isWindows 显式传参禁读 navigator）：parseGitRemoteUrl（scp/https/ssh 语法、拒 `-` 开头与控制字符与 ..、hostKind=github 仅精确认 github.com）、shouldWarnEnterPrimaryBase（主仓/基准入口警示，口径 conventions/coding-git.md）、cwdIsCodingWorktree（走 path-utils 同口径）、远程分支选择行 remotePickerRows、「再开一条」预填 nextLaneBranchName（feature/x→feature/x-2）（CodingProjectView 与 TerminalPage 消费；tests/coding-git.test.ts）
                              # arrangeBranchMap 分支地图（基准作根 / 其余树分组 / 未检出分支单列）
                              # （tests/coding-lanes.test.ts）
   agent-caps.ts              # 能力表前端消费：定时任务禁选未验证无头；Grok 标「会批准全部操作」
@@ -496,7 +495,7 @@ coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.r
                              #   确认才写设置 codexWinSandboxConsent；定时任务弹层与设置页共用）
                              # （tests/agent-caps.test.ts）
   work-mode.ts               # 项目工作方式（科研/编程/办公）与编程状态归类、办公文档类型/预览形态；
-                             # 文件行「进行中」只认 officeFileReuseKey 对上的活标签（仓级仍 isOfficeInProgress）；
+                             # 「进行中」按仓级 isOfficeInProgress；
                              # 顶栏课题主题可见性 headerShowsTopic（科研项目含无流程都展示，身份四件套之一）
                              # （lockWorkModeFromConfig / codingFactChips / codingDivergenceLabel（领先·落后文案） /
                              #   groupByWorkMode 项目栏分段（projectSwitchRows 收起态切换菜单行已随 2026-10-16 拆栏删除）；tests/work-mode.test.ts）
@@ -513,7 +512,6 @@ coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.r
                              # useMacFullscreenState 另给「全屏动画中」：原生预告先翻状态，onResized 查询经 resolveFullscreen 对账
   folder-groups.ts           # 项目页分级文件夹树（本层文件与子夹并列；可剥 papers/notes/data）
 project-surface.ts         # 项目页页签闭集与持久化（tasks/schedules/files/agents；「对话」页签 2026-10-23 随侧栏挂对话撤掉，存过 chats 的项目回落默认页签）：projectTaskLabel 按工作方式叫科研/工作/编程任务、normalizeProjectSurfaceTab、每项目 localStorage ccode.projectSurface.<path>（store / ProjectSurfaceTabs / WorkspacesPage / TerminalPage 消费；tests/project-surface.test.ts）
-project-sessions-layout.ts # 项目页右侧「这个项目的对话」栏：开/关持久化（ccode.projectSessionsOpen）＋主区井窄于 896px 改抽屉不并排挤主区。「对话」页签 2026-10-23 撤掉后 src 内已无运行时消费方，仅 tests/project-sessions-layout.test.ts 钉住——侧栏对话形态若回收再接回，勿凭文件存在误判在用
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
   workbench-hero.ts          # 工作台主卡纯逻辑：当前工作按运行标签归属（注册名优先；隔离目标副本按
                              # runId/taskId 归属表归回真实项目，不按 cwd 拆卡；同名项目按 contextPath 路径选，名字只作唯一命中回落）、
@@ -521,7 +519,7 @@ project-sessions-layout.ts # 项目页右侧「这个项目的对话」栏：开
                              #   resolveWorkbenchDestination 把导航文案与执行落点一并解析：有标签则聚焦，否则按 runId 找回原 Run，再回落进项目/真进入；
                              # pickWorkbenchNow = 正在进行列表（2026-10-27 起大卡删掉，逐行列；没活时回落 pickWorkbenchHero 一行）；runningCount 只算活进程
                              # （isRunProcessLive，已退出/未启动的保留标签留在 runs 里可继续但不冒充「正在工作」）；
-                             # 副行优先待验收/进行中目标；namedSessionTitle 与项目侧栏同一套清洗、未命名为 null；
+                             # 副行优先待验收/进行中目标；
                              # workbenchRecentRows = 已添加项目 ∪ 会话扫仓库（办公/新建无会话也列出），
                              # 默认最多 6 条（「最近对话」2026-10-27 随工作台改版删掉）；「上次停在」latestProjectSession + lastUserInstruction
                              # （跳工具结果/系统注入，不按首句切）；待处理行归项目 inboxItemProjectRoot；
@@ -540,9 +538,7 @@ project-sessions-layout.ts # 项目页右侧「这个项目的对话」栏：开
                              # 2026-11-02：步骤行认 help:<工作副本>（「AI 在等你回答问题」），项目根 help: 作要点；定时行认事件规则 / 只记录 / 攒着 / 卡住（sched:stalled:）；
                              # 任务行 touchedAt（最后一次动它）与 current（流程当前步）；scheduleCardTask / scheduleOverview / scheduleTimeline / scheduleTimelineGroups
                              # 定时任务总览（项目分组里不再列定时）；orderLikeSidebar 项目先后跟侧栏置顶与拖动顺序（tests/workbench-cards.test.ts）
-  lit-watch.ts               # 文献雷达纯逻辑：日分组/关键词分组（groupEntriesByKeyword，取 keywordsHit 首词、
-                             # 未分类恒末）/趋势/直链转换/全文可得性分流（fulltextLinkFor：arxiv abs 与 .pdf 直链=可下载，
-                             # DOI/落地页=来源，不再摆禁用下载钮）/已读判定/雷达筛选（entryPassesFilter
+  lit-watch.ts               # 文献雷达纯逻辑：日分组/直链转换/雷达筛选（entryPassesFilter
                              # 与 lit_watch.rs 双端镜像，指标未知放行不误伤；快筛解读 watchExplainPrompt /
                              # parseWatchExplain 五节学术口径；卡片展开按项目记忆（默认收起）；
                              # tests/lit-watch.test.ts）
@@ -622,8 +618,8 @@ document-html.ts           # DOMPurify 文档清洗：sanitizeDocumentHtml（md 
                              # （tests/task-cards.test.ts）
   step-flow.ts               # 步骤内协同流程线纯逻辑：种子→before→agent→during→after→评审节点链
   step-next-actions.ts       # 步骤收尾「下一步建议」导航卡纯逻辑（.ccode/next-actions.json 解析、主线动作随状态切换、优先补全文匹配）
-citation-style-choice.ts   # 流程线「更换引用样式」纯逻辑（StepFlow 唯一消费）：样式族闭集（编号方括号/编号上标/作者-年）与各形 ask 文案、按期刊重排指令（先读作者须知再对照 references.bib 里该刊近作，不一致停下来问不猜）、styleFamilyOf 按 csl 判定核对换的样式落没落、target-journal.md 读写与「沿用已定」唯一来源 parseTargetJournal、topJournals、citationCarryAsk 定稿开工问一次；旧任务名「填写引用样式」照认（isCitationStyleTask，step-node-actions 也用）。格式只在定稿步定，起草步固定编号制（tests/citation-style-choice.test.ts）
-step-node-actions.ts       # 步骤节点行的动作选择纯逻辑（StepFlow 消费；从组件里 190 行 switch 抽出——「给不给入口」是行为不是版式，改错用户只看到按钮消失不报错，付费墙/EndNote 入口都这么坏过）：stepNodeAction 按节点 kind 走有序判据——去笔记夹、资料库同步刻意排在就绪门之前（未就绪按钮在但灰着占位，普通 after 事项未就绪干脆不出现，重排会抹掉这层语义）；stepNodeReady/stepNodeWaiting 同一就绪口径三处共用（给入口/压暗/说明文字），分叉会出现压暗行里躺着可点按钮；文献类交付（落点 papers/）统一引到「文献与数据」按来源高亮进料口；行内点选与域稿不交文件、AI 写好人来填的给「打开/交给 AI」（2026-10-24）（tests/step-node-actions.test.ts）
+citation-style-choice.ts   # 流程线「更换引用样式」纯逻辑（StepFlow 唯一消费）：样式族闭集（编号方括号/编号上标/作者-年）与各形 ask 文案、按期刊重排指令（先读作者须知再对照 references.bib 里该刊近作，不一致停下来问不猜）、styleFamilyOf 按 csl 判定核对换的样式落没落、target-journal.md 读写与「沿用已定」唯一来源 parseTargetJournal、topJournals；旧任务名「填写引用样式」照认（isCitationStyleTask，step-node-actions 也用）。格式只在定稿步定，起草步固定编号制（tests/citation-style-choice.test.ts）
+step-node-actions.ts       # 步骤节点行的动作选择纯逻辑（StepFlow 消费；从组件里 190 行 switch 抽出——「给不给入口」是行为不是版式，改错用户只看到按钮消失不报错，付费墙/EndNote 入口都这么坏过）：stepNodeAction 按节点 kind 走有序判据——去笔记夹、资料库同步刻意排在就绪门之前（未就绪按钮在但灰着占位，普通 after 事项未就绪干脆不出现，重排会抹掉这层语义）；stepNodeReady 就绪口径三处共用（给入口/压暗/说明文字），分叉会出现压暗行里躺着可点按钮；文献类交付（落点 papers/）统一引到「文献与数据」按来源高亮进料口；行内点选与域稿不交文件、AI 写好人来填的给「打开/交给 AI」（2026-10-24）（tests/step-node-actions.test.ts）
                              # （v3.97 起 after 档一律进主干，可选项带徽标但不抢当前节点；
                              #   「确定文献来源」= 选了非默认来源或这一步已开工（默认检索开工后不再钉住当前）；
                              #   demoReadPaperResource：「开读这一篇」仅示例课题精读步，普通模板只显示「开始」；
@@ -652,13 +648,12 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
                              # batchProgress 按目标状态写进度 / 都收场后的汇总一句（tests/split-batch.test.ts）
   split-draft.ts             # 拆成几路做（调 invoke）：splitEligibility（无流程科研 / 工作项目）、projectDefaultProfile、draftSplitPlan（split_plan_context →
                              # ai_prompt 项目默认连接，不支持无头时退回 AI 功能连接 → split_plan_write）、replyNotice
-  project-assistant.ts       # 项目助手纯逻辑（2026-11-04，docs/design-project-assistant.md）：classifyQuestion 本地分流 howto / project / mixed / chat / general / request（2026-11-05 接活，previousTurnHint 接着上一轮）；
-                             # 接活：REQUEST_RULES（六种去向、问清楚、派活单）、parseClarify（:::问 块）、派活单 v2 字段与 parseOrderPaths、RESEARCH_ORDER_RULES（科研通则唯一出处）、OrderTextOptions；
-                             # 补料单（2026-11-06）：REWORK_RULES / parseReworkOrder（:::补料 块，退回目标须在「从」之前）；
-                             # 问一轮怎么样（2026-11-11）：REVIEW_RE / isReviewAsk 按问项目走并只读查看，mentionedStep 按第 N 步 / 步骤名 / 类型叫法认是哪一步；
-                             # 三套规矩 PROJECT_RULES / HOWTO_RULES / CHAT_RULES，wantsInspect / inspectRules（只读查看项目文件），WORK_ORDER_RULES / parseWorkOrder / workOrderMessage（派活单），buildAssistantPrompt 按分流带快照 / 说明书摘录 / 项目概况，basisText（依据一行）、
-                             # assistantErrorText（没问成译白话）、splitAnswerLead、intentEffort / localReply / SNAPSHOT_MAX_CHARS / GUIDE_LIMIT（提速）、parseAssistantAnswer（[[看这一步:N]] 等动作标记只认白名单、按钮文字前端生成、最多三个）（tests/project-assistant.test.ts）
-  project-map.ts             # 项目地图（2026-11-05 接活）：renderProjectMap 把 project_file_map 的文件清单拼成给项目助手看的一段——小目录逐个列、大目录折成摘要列最新几个、「最近改动」标上次问以来的「新」，超长截断；只有文件名不读内容（tests/project-map.test.ts）
+  project-assistant.ts       # 项目助手前端纯逻辑（2026-11-04，docs/design-project-assistant.md；提示词与快照 2026-11-24 起归后端 project_assistant.rs）：
+                             # classifyQuestion 本地分流 howto / project / mixed / chat / general / request（previousTurnHint 接着上一轮）、wantsInspect / isReviewAsk / REVIEW_RE；
+                             # 回答解析：parseAssistantAnswer（[[看这一步:N]] 等动作标记只认白名单、按钮文字前端生成、最多三个）、parseClarify（:::问）、parseWorkOrder / parseOrderPaths
+                             # / workOrderMessage（派活单，RESEARCH_ORDER_RULES 科研通则唯一出处）、parseReworkOrder（:::补料，退回目标须在「从」之前）、parseRemember；
+                             # assistantErrorText（没问成译白话）、splitAnswerLead、localReply、guardClaims（tests/project-assistant.test.ts）
+  project-map.ts             # 项目地图残余：MapEntry 类型与 formatSize（地图正文 2026-11-24 起由后端 assistant_project_brief 拼）（tests/project-map.test.ts）
   run-blocker.ts             # 一件活「卡在哪」的唯一出处（2026-11-06）：runBlocker 把信任 / 等确认 / 菜单 / 等待屏 / 启动失败 / 登录 / 连接 / 十分钟没出字 / 目标说完一轮归成一个，按要紧程度取一，写手机能否直接点；终端页写进 terminalRunInputs.blocker（tests/run-blocker.test.ts）
   assistant-queue.ts         # 调度台「等你的事」纯逻辑（2026-11-06）：buildDeskItems（人工请求 / 对话里在问 / 等确认，looksLikeQuestion）、relayText（原话转达只加一行来源）、deskSummary（tests/assistant-queue.test.ts）
   assistant-desk.ts          # 调度台取数与转达（调 invoke）：loadDesk、replyDesk（人工请求写回作答再交给那一步；对话问题原话送进去）、focusConfirm、addProjectKnowledge（记规矩，桌面卡片与飞书共用）
@@ -672,13 +667,12 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   assistant-echo.ts          # 派活回音纯逻辑（2026-11-05）：echoText（做完 / 失败 / 停了各一句、带去处标记，已验收不说）、echoInboxItems（没看过的进收件箱「项目助手」asst:）、本机已看记录 ccode.assistantEchoSeen（tests/assistant-echo.test.ts）
   assistant-echo-watch.ts    # 派活回音巡视（调 invoke）：pollAssistantEchoes 每分钟 assistant_open_dispatches → dispatchStatus.phase → assistant_echo，刷新 store.assistantEchoes、到新回音 bumpAssistantEchoTick；seeAssistantEchoes 打开项目助手即算看过
   work-order-pack.ts         # 接活三期：workOrderToStep / builtinTaskStep（派活单、内置科研任务 → 一步步骤合同）、artifactPaths（交付物认路径）、suggestPackParams（时间范围 / 日期 / 时长 / 这次的文件预填成参数）、workOrderScheduleIntent（做成定时任务的描述）（tests/work-order-pack.test.ts）
-  assistant-capabilities.ts  # 接活二期能力清单的两块：workerCapabilityLines（干活的连接能做到哪一步——支持程度、看图、出图、能否定时，数据来自 agent_capabilities / model_capabilities / 设置出图模型 / image_gen_status）、TRIGGER_CATALOG_LINES（定时与事件只说明不建）（tests/assistant-capabilities.test.ts）
-  builtin-tasks.ts           # 内置科研任务（2026-11-05；11-08 加审改已有稿件，引文域只体检；11-24 加审稿意见回复与换刊适配与投稿材料）：组会汇报 / 进展周报 / 实验规划 / 审改已有稿件 / 审稿意见回复 / 换刊适配与投稿材料的做法数据；不是流程模板、不进 pipeline-presets。findBuiltinTask、builtinTaskCatalogLines（能力清单）、builtinTaskMethod（派活单附上的做法）、builtinTaskGoalText（新建目标当模板）（tests/builtin-tasks.test.ts）
+  builtin-tasks.ts           # 内置科研任务（2026-11-05；11-08 加审改已有稿件，引文域只体检；11-24 加审稿意见回复与换刊适配与投稿材料）：组会汇报 / 进展周报 / 实验规划 / 审改已有稿件 / 审稿意见回复 / 换刊适配与投稿材料的做法数据；不是流程模板、不进 pipeline-presets。findBuiltinTask、builtinTaskMethod（派活单附上的做法）、builtinTaskGoalText（新建目标当模板）（tests/builtin-tasks.test.ts）
   project-assistant-run.ts   # 项目助手前端薄封装（2026-11-24 重构，删除原 project-snapshot.ts 与 17 路拼装）：gatherBriefInput 单次调 Rust 唯一真源 assistant_project_brief 再叠加实时终端状态（working/confirm）；
                              # assistantConnection（assistant 槽 > 项目默认 > AI 功能连接）、readonlyInspectFallback（不可只读连接时的临时借用）、planAsk（等待文案）；
                              # askProjectAssistant 直连 Rust project_assistant_chat（第一档 Claude Code / Codex 持久只读 Agent + MCP 工具与结构化 proposals；第二档直连 Rust 真源上下文回落）
   assistant-actions.ts       # 项目助手回答按钮的全局执行（看第 N 步→workbenchTaskReq、去评审、确认后留话、商量、报告…），不依赖工作台状态；常驻侧栏时跳转不关面板
-  assistant-brief.ts         # 项目助手「现在的情况」卡与按状态换的常用问题（2026-11-08，纯逻辑；reviewRoundFocus「这一轮怎么样」的重点、setReviewingStep 评审页开着哪一步）：briefLines（出错 / 等确认 / 待评审 / 核验待判断 / 目标待验收与上次打开以来的保存、完成）、quickAsks（出错→为什么、待评审→先帮你过一遍、没流程→想做什么）、reviewPrereadFocus（评审前只读看一遍的重点，评审页同用）、knowledgeDraftFocus（项目知识还是空的时提议从项目文件起草，最多五条 :::记下，人逐条点）、summaryDue / summaryFocus（聊满 10 轮提议整理定下的事，点了才调 AI）；取数在 project-assistant-run gatherBriefInput，不调 AI（tests/assistant-brief.test.ts）
+  assistant-brief.ts         # 项目助手「现在的情况」卡与按状态换的常用问题（2026-11-08，纯逻辑；setReviewingStep 评审页开着哪一步）：briefLines（出错 / 等确认 / 待评审 / 核验待判断 / 目标待验收与上次打开以来的保存、完成）、quickAsks（出错→为什么、待评审→先帮你过一遍、没流程→想做什么）、reviewPrereadFocus（评审前只读看一遍的重点，评审页同用）、knowledgeDraftFocus（项目知识还是空的时提议从项目文件起草，最多五条 :::记下，人逐条点）、summaryDue / summaryFocus（聊满 10 轮提议整理定下的事，点了才调 AI）；取数在 project-assistant-run gatherBriefInput，不调 AI（tests/assistant-brief.test.ts）
   file-window-open.ts        # 独立文件查看窗口（file-viewer）的通用零 store 入口：openFileInWindow / popOutFileToWindow（自动经 file-draft-handoff 交接未保存改动），供对话页右栏、文件树右键菜单、项目文件页签、步骤评审与项目文件栏统一复用
   project-file-open.ts       # 项目页打开文件的唯一入口 showProjectFile（2026-11-11）与独立窗口入口 openProjectFileInWindow（2026-11-14，内部调 file-window-open.ts）：本步文件、步骤卡、收尾包、文献雷达、资料列表与版本入口都调它；独立文件窗口开着时 showProjectFile 直接同步过去不再弹主窗侧栏；换文件或切换版本模式有没保存的改动先问；轻模块，调用方不必拉进预览组件
   project-file-pane.ts       # 文件栏纯逻辑：宽度 360–960、dockedFilePaneWidth（主区留 520 即可按剩余宽度收窄并排停靠，保笔记本屏幕常驻不关）、dockOccupant（与项目助手轮流谁在前）、neighborFile（↑↓）、filePaneShouldClose（只在项目页换项目时收、脏不收）；versions 请求只切展示模式不改现稿（tests/project-file-pane.test.ts）
@@ -688,13 +682,13 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
                              # 新目标 → task_create + prepareGoalRun + openTerminalInTurn（项目默认 Agent、隔离副本，编程项目不走）；全走已有入口；
                              # v2：依据材料作 inputPaths、技能只留已装的、resolveBasedOn 取内置科研任务 / 我的任务的做法，科研项目附科研通则
   desk-pet.ts                # 桌宠报信纯逻辑：等你的事 / 现在的情况 → 桌宠条目（键、能点什么、去看看去哪）、新来的比对、冒哪一句、反应与样子先后；
-                             # 第二期：petSpeaksInstead（桌宠开着时等确认 / 人工请求不另弹系统通知，勿扰键主窗口与小窗共用）、petLean 朝鼠标倾身、defaultAskProject、deskOnlyNotes（tests/desk-pet.test.ts）
+                             # 第二期：petSpeaksInstead（桌宠开着时等确认 / 人工请求不另弹系统通知，勿扰键主窗口与小窗共用）、defaultAskProject、deskOnlyNotes（tests/desk-pet.test.ts）
   desk-pet-host.ts           # 桌宠的主窗口一侧（ProjectAssistantHost 挂）：每 20 秒跨项目（最多 8 个）拼清单发给小窗，按「等你的事」原路办小窗点的事，收 desk-pet:open 跳过去；问小桌（desk-pet:ask）交给那个项目的项目助手，边想边回 ask-progress，答完 ask-done
   buddy-sprite.ts            # 项目助手与桌宠形象纯数据：BuddyStyle（cat / monolith，默认 cat）、13×10 桌角黑猫 9 态逐帧矩阵（左走由右走镜像生成）与帧时序/安静档停帧规则（tests/buddy-sprite.test.ts）
   buddy-time.ts              # 小桌跟着时间换样子：buddyDayPart（早上 6–11 / 白天 / 傍晚 18–22 / 夜深 22–6）、buddyMood（大图姿势、头像姿势、桌上道具、开场白）（tests/buddy-time.test.ts）
   project-blockers.ts        # 工作台卡点一行：出错的步骤 / 失败目标 / Mesa 近一天出错 / 等你拍板，按这个顺序（tests/project-blockers.test.ts）
   run-failure.ts             # 运行出错白话：runFailureReason（退出码白话 + 关闭原因）、latestRunFailure（某目录最近一次运行出错才算；「应用上次异常退出」不算这一步的）（tests/run-failure.test.ts）
-  mesa-errors.ts             # Mesa 出错记录纯逻辑：shouldRecordFailure（终端收发 / 插件 / 取消不记）、isRoutineFailure（探文件的「没找到」，配上红色提示才记，后端同口径）、attributeProject（参数里的路径落在项目根或其工作副本）、mesaErrorLine（tests/mesa-errors.test.ts）
+  mesa-errors.ts             # Mesa 出错记录纯逻辑：shouldRecordFailure（终端收发 / 插件 / 取消不记）、isRoutineFailure（探文件的「没找到」，配上红色提示才记，后端同口径）、attributeProject（参数里的路径落在项目根或其工作副本）（tests/mesa-errors.test.ts）
   mesa-error-capture.ts      # Mesa 出错记录的安装（main-app.tsx 启动时一次）：tauri-core-shim 的失败钩子按项目记 mesa_error_record，3 秒内的红色提示补到同一条；归不到项目的不记；同一处 10 分钟内只送一次
   tauri-core-shim.ts         # `@tauri-apps/api/core` 的薄包装（vite.config.ts 精确别名指到这里）：invoke 失败先通知出错记录再原样抛出，其余导出原样转出；rawInvoke 不经钩子。
                              # Tauri 注入的 __TAURI_INTERNALS__.invoke 不可改写，只能在导入层包；node / esbuild 测试不走别名
@@ -726,7 +720,7 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
                              #   拖时补出还没有对话的步骤落点、接力对话各段一起写（stepWriteTargets）；落库走 sessions::set_session_step
   chat-relay.ts              # 聊天里换一家接着做（design-chat-relay.md）：接力抬头拆分（splitRelayPrompt / userSaid，与 relay_brief.rs 共读 tests/fixtures/relay-prompts.json）、
                              #   换配置层接力组两层（relayAgentRows 一家一行 → relayModeRows 用过的那家「接回 / 新开」）、输入框上那条 notice 文案
-  chat-handoff.ts            # 聊天⇄终端交接：等确认有没有精确状态（confirmHandoffEvent）、卡住时的一句话 CHAT_NO_SESSION_TEXT、斜杠会不会打开选择器、
+  chat-handoff.ts            # 聊天⇄终端交接：卡住时的一句话 CHAT_NO_SESSION_TEXT、斜杠会不会打开选择器、
                              # 聊天头状态 chatHeaderStatus（未开始不写「等待会话文件」，tests/chat-handoff.test.ts）；
                              # 本地乐观消息放回解析结果的位置 placePendingUsers（排队中的接末尾，其余插在发送后的第一条新回复前）；
                              # 轮询读回内容没变时沿用原数组 keepSameMessages（对话区不必重画）；一轮停下后留预览多久 settleHoldMs（这一轮还没正文落盘留到追上、20 秒封顶，否则 4 秒）；
@@ -758,7 +752,7 @@ __conv-harness.tsx         # 本地截图 harness（非产品代码，.gitignore
                              #   右下角提醒条补位（点「去处理」直达终端标签，按待确认集合去重）
   mesa-git-exemptions.json   # Mesa 不进 git 的过程文件与台账路径单一真源（workspaceTransient/ledgerAnyState/ledgerUntrackedOnly/gitExcludeLines），前后端共用（Rust include_str!、前端直接 import）；新过程文件统一放 .ccode/local/
   git-status-groups.ts       # 改动列表状态分组/白话双层纯逻辑（含冲突 unmerged 组）；isWorkspaceTransientPath/commitWorthyFiles/userDirtyFiles（全部读自 mesa-git-exemptions.json）/
-path-utils.ts              # 前端路径方言层（AGENTS「路径比较」条的前端口径，与后端 paths.rs path_key/path_within 同规则）：normSep/stripVerbatim（存量库里仍有 \\?\ verbatim 记录，显示与比较前都要过一道）/pathKey（Windows 折叠大小写，只用于比较不回写）/samePath/pathWithin（段边界含根自身）、normalizeStatusKeys＋hasChangedInside（git 装饰表键归一与文件夹变更点）、parentDir（Windows 盘符根保留）、abbrevHome（~ 折叠显示）、relativeUnder（写进 agent 指令的正斜杠相对路径）、revealFolderLabel 平台叫法；isWindows/isMac 显式传参禁模块内读平台（跨页广泛消费；tests/path-utils.test.ts）
+path-utils.ts              # 前端路径方言层（AGENTS「路径比较」条的前端口径，与后端 paths.rs path_key/path_within 同规则）：normSep/stripVerbatim（存量库里仍有 \\?\ verbatim 记录，显示与比较前都要过一道）/pathKey（Windows 折叠大小写，只用于比较不回写）/samePath/pathWithin（段边界含根自身）、normalizeStatusKeys＋hasChangedInside（git 装饰表键归一与文件夹变更点）、parentDir（Windows 盘符根保留）、abbrevHome（~ 折叠显示）、revealFolderLabel 平台叫法；isWindows/isMac 显式传参禁模块内读平台（跨页广泛消费；tests/path-utils.test.ts）
                              #   userWorkDirtyFiles（再剔 Mesa 自有档案 .ccode/·.gitignore，项目页提醒与开工弹层用）
                              #   userDirtyFiles 与后端 is_untracked_ledger_file 共读 tests/fixtures/ledger-exemptions.json（两边不一致 = 评审顶上与提交面板说法打架）
   file-icons.ts              # 文件类型图标纯逻辑：扩展名 → 图形种类（FileGlyph）+ 固定识别色（另按整名认点开头配置文件、按 .bak 段认备份副本）；
@@ -770,7 +764,7 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              # 展开链 ancestorDirsToReveal / 上下文件步进 / 沉浸阅读判据唯一落点 /
                              # inTypingContext（方向键只在非打字焦点接管，Monaco/输入框放行；tests/project-files.test.ts）
   sheet-preview.ts           # Excel 预览纯逻辑：列字母 / 单元格引用 / 截断文案 /
-                             #   合并区 clipSheetMerge / sheetCellHidden（tests/sheet-preview.test.ts）；
+                             #   合并区 sheetCellHidden（tests/sheet-preview.test.ts）；
                              #   排序 compareSheetCells / sortedRowOrder、框选 normRange / rangeTsv（tests/sheet-sort.test.ts）
   editor-languages.ts        # monaco 语言注册（批次 E）：monaco-editor 0.56 ESM 不带 latex，
                              # 自带紧凑 Monarch 定义覆盖 .tex/.sty/.cls/.bib（tests/editor-languages.test.ts）
@@ -906,7 +900,7 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
    在沙盒里起程序，smoke.mjs 经 cdp.mjs（WebView2 远程调试）走首次打开 / 侧栏各页 / 逐个打开文件 / 各套主题，收页面异常、console.error、
    CSP 拦截与「界面渲染出错」，逐步截图写 report.json；见 environment.md「打包版自动点验」）
   composer-assist.ts         # 聊天输入框的纯逻辑：@ 引用（mentionQueryAt / applyMention，带空格加引号）、斜杠面板 Mesa 组（MesaCommand / filterMesaCommands）、
-                             # ↑ 一路往回翻（userTextHistory；lastUserText 保留）、上下文圆环数据（lastContextTokens / contextUsage）；Mesa 组的内容由 TerminalPage mesaCommandsFor 组装，
+                             # ↑ 一路往回翻（userTextHistory）、上下文圆环数据（lastContextTokens）；Mesa 组的内容由 TerminalPage mesaCommandsFor 组装，
                              # ↑ 取回跳过项目上下文包（splitLaunchPrompt）（tests/composer-assist.test.ts）
   notebook.ts                # .ipynb 解析（nbformat 4）：单元 / 输出归一、相邻流合并、svg 转图、traceback 去 ANSI（tests/notebook.test.ts）
   pdf-organize.ts            # PDF 选段「整理为笔记」：写 notes/excerpts.md，精读步在跑时写工作区并预填终端（运行页与项目文件页共用）
@@ -923,8 +917,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
                              # retainImageUrl / releaseImageUrl（createUrlLeases）：输入框借缓存地址进标注台，借着时淘汰不释放，还回再释放
   image-markup.ts            # 输入框图片标注纯逻辑：标注类型（原图像素坐标）、线宽 / 徽标 / 箭头几何、意见框编号与消息圈码、
                              # 裁剪范围、paintMarkup 导出绘制（与 MarkupLayer 预览同源）、exportMarkup 生成新图字节（tests/image-markup.test.ts）
-  chat-permission.ts         # 输入框权限菜单纯逻辑（2026-10-22）：按连接记住完全访问（rememberChatPermission / profilePermissionMode，只管聊天对话，2026-11-13）；按项目类型拿一件事说明四档（permissionExample）、⇧Tab 轮换跳过没有的档（nextPermissionTier）；
-                             # 只讨论按家分说法（PLAN_FIRST_AGENTS：只有 Claude Code 写「先出方案，你点头再…」，2026-10-26）；
+  chat-permission.ts         # 输入框权限菜单纯逻辑（2026-10-22）：按连接记住完全访问（rememberChatPermission / profilePermissionMode，只管聊天对话，2026-11-13）；⇧Tab 轮换跳过没有的档（nextPermissionTier）；
                              # 符号「界线」在 components/ChatPermissionBadge.tsx PermissionGlyph（tests/chat-permission.test.ts）
   plan-approval.ts           # 计划模式方案确认那一屏（2026-10-26，Claude / CodeBuddy / Gemini / Kimi / Qwen / OpenCode，tests/plan-approval.test.ts + fixtures/plan-screens.json）：
                              # 认屏（isPlanMenu：旁路结束计划工具、屏上标题或问句）、选项说成中文并标开工后哪一档（planChoice：go / revise / stay / leave / other，
@@ -955,10 +948,9 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
                              # 会写回且启动时注得进的改走 relaunchWith（runtime-model-effort.ts 消费；tests/switch-strategy.test.ts）
   components/ContextRing.tsx # 上下文用量饼盘：模型芯片左边（状态栏在时由状态栏聊天变体画，与右侧订阅余量环统一 14px 画布 / 12.6px 光学外径，用外细框 + 实心扇形填充与空心余量环区隔；7 家有逐轮用量的 CLI 常显 0% 起，Grok/CodeBuddy/Cursor 不占位；模型窗口未知时以 token 读数触发）与终端底栏右区共用；悬停直出精简详情浮层（取消重复提示框与 30 万 token 长对话慢速提示），全 7 家零等待秒出纯本地估算分类色条、缓存复用/本步新增拆解与压缩次数，Antigravity 同步秒读本地子智能体库，Claude/Qwen 在继续/运行会话空闲后静默校准一次 `/context` 并由 projectCalibratedBreakdown 跨轮实时投射（历史预览不起进程、无手动校准按钮）
   components/ChatQuotaRing.tsx # 聊天底栏「订阅余量 / 网关余额」静默单环（紧挨上下文饼盘右侧、模型芯片左侧，右附 12px 细竖线区隔）：14px 单环 + 纯百分比（无前缀字；本周剩余以同色系浅弧 + 深轨呈现，5 小时剩余沿用中性灰轨 + 细弧，一眼区分窗口周期；New API 优先回落同站钱包行直显余额）；悬停直出 .ccode-float-surface 精简详情浮层（每窗一行「标签 · planResetClock 短重置时刻 · 已用%」+ 已用横条，倒计时放悬停；取消重复的悬停提示框，移入浮层可点刷新、点击可固定）；复用 store.planQuotaRows / walletBalanceRows 与本地快照秒出
-  chat-quota.ts              # 聊天底栏余量微环纯逻辑（resolveChatQuotaView / profileQuotaKind / listSameAgentPeers，tests/chat-quota.test.ts）
+  chat-quota.ts              # 聊天底栏余量微环纯逻辑（resolveChatQuotaView / profileQuotaKind，tests/chat-quota.test.ts）
   context-breakdown.ts       # 上下文浮层纯逻辑：逐轮用量支持表（contextUsageSupported，7 家常显 0% 起）、纯前端秒算分类（estimateLocalBreakdown）、单次校准跨轮投射（projectCalibratedBreakdown）、后端分类策略（localBackendBreakdown / headlessBreakdownSupported / breakdownSupported）、标签状态 → 读取参数（breakdownRequest）、imageWeightNote（Codex 会话图片 8MB 变慢 / 13MB 可能卡住，借 ClawChat 实测）
                              # 分类中文名、行与横条（contextView：四大类各一色、小类同灰、顺序固定；配色 SERIES 经 dataviz 校验器验过，改色先重验）；
-                             # longContextHint：过 30 万 token 提示回复会变慢、新开对话会快（对话太长的慢别当网络问题）
   prompt-cache.ts            # 回到长对话时「缓存多半已过期、下一句整段重读」的提示（coldCacheHint / coldCacheAt）：只 Claude Code，订阅约 1 小时、API 密钥约 5 分钟、
                              # 不足 5 万 token 不提；只提示不改发送（聊天输入框上方「先压缩 / 照常发送」，tests/prompt-cache.test.ts）
   runtime-model-effort.ts    # 运行中切模型 / 思考档的共用 hook（useRuntimeModelEffort）：终端底栏与聊天「模型 · 思考」芯片同用一份；切过的模型名按 ptyId 存模块级表，两处实例同步
@@ -970,7 +962,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   chat-markdown-html.ts      # 聊天正文共享 Marked 实例与安全 HTML 转换（renderChatMarkdownHtml：原始 HTML 转义、http(s) 图片占位防外泄、反引号中文短语去代码框、公式扩展），ChatMarkdown 与 ChatLivePreview 共用
   live-markdown.ts           # 结构化旁路流式 Markdown 纯逻辑（tests/live-markdown.test.ts）：splitStreamingMarkdownBlocks（顶层分块不切围栏/块公式）、completeStreamingMarkdown（末尾未闭合围栏 / 粗体 / 斜体 / 删除线 / 行内代码 / 半截链接图片稳态补全）、unsyncedMarkdownTail
   live-reply.ts              # 聊天实时预览：按每家画面布局（LAYOUTS：Claude / Codex / Qwen / Gemini / Grok / Kimi / Antigravity，抓屏定的）抽出这一轮正在写的段落
-                             # （extractLiveReply，传入 rowCells 时同步抽出 LiveStyledLine 单元格样式）+ 长回复滚出屏后按屏顶位置接到上一次后面（mergeLiveReply / mergeLiveReplyStyled，不要求尾巴逐字相同）+ 按匀速显示字符上限裁切样式行（sliceStyledLines）+ 剔掉会话文件已有的行（unsyncedTail / unsyncedTailOffset）+ 剔掉开头被读成回复的分段提问回显（dropAskedEcho / dropAskedEchoOffset）+ 屏上有没有输入框（terminalHasInputBox；Claude / Qwen / Grok 输入框上沿可能写着会话名、Claude 还有输入历史，promptTopRule / BOX_TOP，prompt-suggestion.ts 同用）+ Claude/CodeBuddy 转圈行已生成 token 数（claudeOutputTokens）+ Claude 这一轮还在跑（claudeTurnActiveOnScreen，「esc to interrupt」）+ 正在想的那一框（extractLiveThinking）；
+                             # （extractLiveReply，传入 rowCells 时同步抽出 LiveStyledLine 单元格样式）+ 长回复滚出屏后按屏顶位置接到上一次后面（mergeLiveReply / mergeLiveReplyStyled，不要求尾巴逐字相同）+ 按匀速显示字符上限裁切样式行（sliceStyledLines）+ 剔掉会话文件已有的行（unsyncedTail / unsyncedTailOffset）+ 剔掉开头被读成回复的分段提问回显（dropAskedEchoOffset）+ 屏上有没有输入框（terminalHasInputBox；Claude / Qwen / Grok 输入框上沿可能写着会话名、Claude 还有输入历史，promptTopRule / BOX_TOP，prompt-suggestion.ts 同用）+ Claude/CodeBuddy 转圈行已生成 token 数（claudeOutputTokens）+ Claude 这一轮还在跑（claudeTurnActiveOnScreen，「esc to interrupt」）+ 正在想的那一框（extractLiveThinking）；
                              # CodeBuddy / OpenCode / Cursor 返回 null。新增一家先抓屏、样本进测试
   menu-key-nav.ts            # 聊天输入框小弹层的键盘操作（useMenuKeyNav：打开聚焦当前项、↑↓/Home/End、关闭还焦点）
 tab-keys.ts                # 标签栏/分段控件键盘导航三件（tabNavDelta 方向键位移、nextTabIndex 环形回卷且无选中从 0 起步、tabStopIndex 游标 tabindex 整排只停一次）：PageFrame SegTabs 与 ProjectSurfaceTabs 共用，调用方只决定「按键即切」还是「按键后等 Enter」
@@ -992,7 +984,7 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
   image-models.ts            # 出图模型的家族归类、「最新在前」排序、各家推荐、耗时估算与进度（到结果前不满格）、gatewayLabel；纯逻辑
   model-kinds.ts             # 模型分类（出图/视频/向量/重排/语音/审核 = 不能对话）+ isImageGenModel；与 image_gen.rs 镜像，
                              #   两侧测试共读 tests/fixtures/model-kinds.json。连接目录面板隐藏、对话菜单置灰、启动栏过滤都用它
-  tui-menu.ts                # 认屏上的 TUI 选择菜单（parseTuiMenu / menuAnswerKeys / sameTuiMenu / menuEchoesText）：切换命令后 5 秒、启动后 20 秒、
+  tui-menu.ts                # 认屏上的 TUI 选择菜单（parseTuiMenu / sameTuiMenu / menuEchoesText）：切换命令后 5 秒、启动后 20 秒、
                              # 以及这一轮没结束前都扫屏，切换确认与七家工具审批按原文给按钮；剥方框边与滚动条、Grok 单选改写成序号行、
                              # 没有 ❯、当前项只靠序号颜色的编号菜单（OpenCode，colorMarkedMenu，要有按键提示且恰好一行颜色不同）、
                              # 折行并回上一项、问句取贴着选项的发问行；回显的 /命令、⎿ 续行、用户刚发的编号清单、上下被横线夹住的输入框草稿都不算菜单
@@ -1196,7 +1188,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   step-kind.ts               # 步骤类型（2026-11-06 流程贯通推到全部模板）：stepKind 按技能槽与专属产物归 search / notes / outline / clean / design / experiment / analysis /
                              #   writing / final / other；ROUND_CLAUSE 回头 / 跟进开场话按类补的做法、chainDefaultOff（实验默认不进链）（tests/step-kind.test.ts）
   notes-progress.ts          # 精读进度：notes/index.json 按 reviewStatus=reviewed（旧索引的 done/read 同义）数已写笔记、按 fulltextStatus 分全文/仅摘要，
-                             #   outlineProgress（「定框架记录」答了几问、「覆盖检查」薄几节）与 sectionTableRows（按 ## 标题取表格行，补料单预填共用）；skimRowCount（速读表 notes/skim.md 行数）；
+                             #   outlineProgress（「定框架记录」答了几问、「覆盖检查」薄几节）与 sectionTableRows（按 ## 标题取表格行，补料单预填共用）；
                              #   StepFlow 精读步「AI 干活」行下一行进度（工作区优先、项目根兜底）；spotCheckPicks =
                              #   「抽查 3 篇笔记」三篇候选（全文/仅摘要各取中间一篇再从尾部补，确定性，带 included.json id；tests/notes-progress.test.ts）；
                              #   searchProgress = 检索步篇数（included.json：纳入/待确认/有 pdf 字段算已有全文）、figurePlan = 大纲用图计划
@@ -1231,7 +1223,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   screening-review.ts        # 检索/筛选评审主面：计数/待拍板/筛选决定、表默认 pending、文件分组；included.md/json 不与表并列摊 diff；
                              #   IncludedRecord.kind（综述回路三期，只在 json、不进 RIS）；patchIncludedKind 只动 kind；KIND_LABEL / nextKind
                              #   displayCitationTitle 只改清单显示（苹果字符、拆开的化学式），不回写 json
-                             # 移出：removeToFetchEntry 不重排编号、removeRisRecord 按 DOI/标题删整条、notePathForRecord / bibMentionsRecord 只提示不删；
+                             # 移出：notePathForRecord / bibMentionsRecord 只提示不删；
                              # 接口缓存、脚本、.gitignore 进「过程」，不进非 Git 产物清单；
                              # pendingConfirmCleared = 有篇且无 pending，步骤卡据此自动勾「核对待确认篇目」（tests/screening-review.test.ts）
                              # risBody / includedMdLine 与检索步脚本 lit_records.py 的 ris_block / md_line 同一拼法（双端镜像，

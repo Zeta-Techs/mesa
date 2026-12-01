@@ -422,7 +422,7 @@ Claude `POST api.anthropic.com/v1/messages` 回 401 authentication_error = 放�
 OpenAI `GET api.openai.com/compliance/cookie_requirements` 带 unsupported_country = 被拒、有 cookie_consent_required = 放行。服务方明确答复以它为准（放行不再按名单拦），界面写「Claude 支持这个地区」/「英国，Claude 不支持这个地区」（2026-11-07 用户嫌「官方确认」看不懂，与官方「支持的国家和地区」同一说法），
 没答复（网络错、Cloudflare 拦脚本）才用 `AI_UNSUPPORTED_REGIONS` 兜底。不做：抓取第三方站点内嵌密钥查风险分、ip-api 免费版（禁商用）、时区不一致算风险（无证据）。
 **2026-11-25 线路体检与出网代理系统修复**：`reqwest` 开启 `socks` 后全链路直测 SOCKS 代理不再降级；体检与服务方探测同步生效 `NO_PROXY` 并在缓存键比对 `(proxy_source, proxy, no_proxy)`、改设置即清缓存；`proxy_url_alive` 遍历 `ToSocketAddrs` 全地址消除 `localhost` IPv6 误报；非地区探测拦 `407` / `5xx` / 明确地理封锁 `403` 防假绿；网页 trace 落不支持地区而服务方放行判 `Review`「接口出口不同」防矛盾标绿；`Block` 地区不写入 `route-history.json`；`route_exit_type` 按 `agent|profile` 精准命中本次探测地区与同源代理、并行查 ipinfo + RDAP 且仅缓存 2xx 响应；体检卡支持同家多代理官方号、分代理行内标注、请求代次防竞态、重测清旧出口类型与 TUN「改走直连」修复，`useRouteWatch` 监听代理变化即时消警。
-**对话太长的慢**：`context-breakdown.ts::longContextHint` 过 30 万 token 在上下文圆环弹层提示新开对话（实测 54 万 token 首字 30–176 秒）。
+**对话太长的慢**：实测 54 万 token 首字 30–176 秒（上下文圆环弹层里「过 30 万 token 提示新开对话」已不再显示，`longContextHint` 2026-12-01 删除）。
 Mesa 不切代理节点、不调代理软件接口、不写系统代理。
 
 ## 12. 设为全局与托盘

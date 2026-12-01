@@ -3,14 +3,9 @@ import test from "node:test";
 import {
   entryPassesFilter,
   filterLitDismissed,
-  followupMatchesDismissed,
-  pendingDownloads,
-  fulltextLinkFor,
   groupEntriesByDay,
   watchKeywordLabel,
-  groupEntriesByKeyword,
   includedLineFor,
-  isRead,
   ledgerMarkFor,
   normalizedTitleSet,
   litInboxCandidates,
@@ -21,19 +16,14 @@ import {
   normalizeTitle,
   noteLinkForPaper,
   paperIsIncluded,
-  paperResourceFor,
-  pdfUrlFor,
   relevanceRank,
   sourceDisplayName,
   watchEntryScanLine,
-  UNCATEGORIZED_KEYWORD,
-  weeklyBuckets,
   entryInTrendBucket,
   trendBuckets,
   trendSparseLine,
   trendTickLabel,
   compactPubDate,
-  weeklyTrend,
   shanghaiDay,
   undatedWatchRuns,
   parseWatchExplain,
@@ -101,105 +91,6 @@ test("groupEntriesByDay：坏日期串诚实落「更早」，不抛错", () => 
   assert.deepEqual(groups.map((g) => g.key), ["earlier"]);
 });
 
-test("groupEntriesByKeyword：每条只归第一个关键词，多命中不重复出现", () => {
-  const groups = groupEntriesByKeyword([
-    entry({ id: "a", keywordsHit: ["moe", "llm"] }),
-    entry({ id: "b", keywordsHit: ["llm", "moe"] }),
-  ]);
-  const flat = groups.flatMap((g) => g.entries.map((e) => e.id));
-  assert.deepEqual(flat.sort(), ["a", "b"]);
-  assert.equal(
-    groups.find((g) => g.keyword === "moe")?.entries.map((e) => e.id).join(),
-    "a",
-  );
-  assert.equal(
-    groups.find((g) => g.keyword === "llm")?.entries.map((e) => e.id).join(),
-    "b",
-  );
-});
-
-test("groupEntriesByKeyword：无关键词归「未分类」且恒排最后", () => {
-  const groups = groupEntriesByKeyword([
-    entry({ id: "u", keywordsHit: [] }),
-    entry({ id: "w", keywordsHit: ["  "] }), // 空白关键词同样算未分类
-    entry({ id: "a", keywordsHit: ["moe"] }),
-    entry({ id: "b", keywordsHit: ["moe"] }),
-  ]);
-  assert.deepEqual(
-    groups.map((g) => [g.keyword, g.entries.map((e) => e.id)]),
-    [
-      ["moe", ["a", "b"]],
-      [UNCATEGORIZED_KEYWORD, ["u", "w"]],
-    ],
-  );
-  // 未分类即使条目最多也排最后
-  const lastHeavy = groupEntriesByKeyword([
-    entry({ keywordsHit: [] }),
-    entry({ keywordsHit: [] }),
-    entry({ keywordsHit: ["moe"] }),
-  ]);
-  assert.deepEqual(
-    lastHeavy.map((g) => g.keyword),
-    ["moe", UNCATEGORIZED_KEYWORD],
-  );
-});
-
-test("groupEntriesByKeyword：组按条目数降序、同数按关键词字母序", () => {
-  const groups = groupEntriesByKeyword([
-    entry({ keywordsHit: ["beta"] }),
-    entry({ keywordsHit: ["gamma"] }),
-    entry({ keywordsHit: ["alpha"] }),
-    entry({ keywordsHit: ["alpha"] }),
-  ]);
-  assert.deepEqual(
-    groups.map((g) => [g.keyword, g.entries.length]),
-    [
-      ["alpha", 2],
-      ["beta", 1],
-      ["gamma", 1],
-    ],
-  );
-});
-
-test("groupEntriesByKeyword：组内按相关性排序（推荐>相关>待确认），同级稳定序", () => {
-  const groups = groupEntriesByKeyword([
-    entry({ id: "a", keywordsHit: ["moe"], relevance: "待确认" }),
-    entry({ id: "b", keywordsHit: ["moe"], relevance: "推荐" }),
-    entry({ id: "c", keywordsHit: ["moe"], relevance: "相关" }),
-    entry({ id: "d", keywordsHit: ["moe"], relevance: "待确认" }),
-  ]);
-  assert.deepEqual(
-    groups[0].entries.map((e) => e.id),
-    ["b", "c", "a", "d"],
-  );
-});
-
-test("groupEntriesByKeyword：空输入返回空表，无空组", () => {
-  assert.deepEqual(groupEntriesByKeyword([]), []);
-});
-
-test("weeklyBuckets：近 8 周计数，周一起点，无 date 不计", () => {
-  // 2026-08-18 所在周周一 = 2026-08-17；上周周一 = 2026-08-10
-  const buckets = weeklyBuckets(
-    [
-      entry({ date: "2026-08-18" }),
-      entry({ date: "2026-08-17" }),
-      entry({ date: "2026-08-10" }),
-      entry({ date: null }),
-    ],
-    8,
-    NOW,
-  );
-  assert.equal(buckets.length, 8);
-  assert.deepEqual(
-    buckets.map((b) => b.count),
-    [0, 0, 0, 0, 0, 0, 1, 2],
-  );
-  assert.equal(buckets[7].label, "8月17日周");
-  // 桶首必为周一
-  assert.equal(buckets[7].start.getDay(), 1);
-});
-
 test("shanghaiDay：巡检完成时刻按上海日历日，跨过零点不算前一天", () => {
   assert.equal(shanghaiDay("2026-10-02T16:30:00Z"), "2026-10-03");
   assert.equal(shanghaiDay("2026-10-03T05:36:19Z"), "2026-10-03");
@@ -230,77 +121,6 @@ test("undatedWatchRuns：只收已采纳且有新增的成功巡检，按上海�
   };
   assert.deepEqual(undatedWatchRuns([schedule]), [{ day: "2026-10-03" }]);
   assert.deepEqual(undatedWatchRuns([{ skill: "other", history: schedule.history }]), []);
-});
-
-test("weeklyTrend：无命中与全部缺日期不画零柱，提示各自原因", () => {
-  const empty = weeklyTrend([], 8, NOW);
-  assert.equal(empty.showChart, false);
-  assert.equal(empty.note, "暂无文献命中，巡检后显示趋势");
-
-  const undated = weeklyTrend([entry({}), entry({ date: "未知" })], 8, NOW);
-  assert.equal(undated.showChart, false);
-  assert.equal(undated.undatedCount, 2);
-  assert.equal(undated.note, "2 条文献缺少有效巡检日期，暂无法统计趋势");
-});
-
-test("weeklyTrend：部分缺日期仅计已知条目，并说明遗漏数量", () => {
-  const trend = weeklyTrend([
-    entry({ date: "2026-08-17" }),
-    entry({ date: "2026-08-18" }),
-    entry({ date: null }),
-  ], 8, NOW);
-  assert.equal(trend.showChart, true);
-  assert.equal(trend.undatedCount, 1);
-  assert.equal(trend.note, "另有 1 条缺少有效巡检日期，未计入趋势");
-  assert.deepEqual(trend.buckets.map((b) => b.count), [0, 0, 0, 0, 0, 0, 0, 2]);
-});
-
-test("weeklyTrend：已知日期全在窗口外是真零，不冒充缺日期", () => {
-  const trend = weeklyTrend([
-    entry({ date: "2026-01-01" }),
-    entry({ date: "2026-08-24" }),
-  ], 8, NOW);
-  assert.equal(trend.showChart, true);
-  assert.equal(trend.undatedCount, 0);
-  assert.equal(trend.note, null);
-  assert.deepEqual(trend.buckets.map((b) => b.count), Array(8).fill(0));
-});
-
-test("weeklyBuckets：无效日历日期不能溢出到下一月参与统计", () => {
-  const invalid = ["2026-02-29", "2026-02-30", "2026-03-00", "2026-13-01"];
-  const now = new Date(2026, 2, 2, 12);
-  const trend = weeklyTrend(invalid.map((date) => entry({ date })), 8, now);
-  assert.equal(trend.showChart, false);
-  assert.equal(trend.undatedCount, invalid.length);
-  assert.deepEqual(trend.buckets.map((b) => b.count), Array(8).fill(0));
-  assert.equal(weeklyBuckets([entry({ date: "2024-02-29" })], 1, new Date(2024, 1, 29))[0].count, 1);
-});
-
-test("pdfUrlFor：arXiv abs 转 pdf 直链，其余 http 原样，非 http(s) 为 null", () => {
-  assert.equal(
-    pdfUrlFor("https://arxiv.org/abs/2301.01234"),
-    "https://arxiv.org/pdf/2301.01234",
-  );
-  assert.equal(
-    pdfUrlFor("http://arxiv.org/abs/2301.01234v2"),
-    "https://arxiv.org/pdf/2301.01234v2",
-  );
-  assert.equal(
-    pdfUrlFor("https://arxiv.org/abs/2301.01234?utm=1"),
-    "https://arxiv.org/pdf/2301.01234",
-  );
-  assert.equal(
-    pdfUrlFor("https://arxiv.org/pdf/2301.01234"),
-    "https://arxiv.org/pdf/2301.01234",
-  );
-  assert.equal(
-    pdfUrlFor("https://doi.org/10.1000/xyz"),
-    "https://doi.org/10.1000/xyz",
-  );
-  assert.equal(pdfUrlFor("10.1000/xyz"), null);
-  assert.equal(pdfUrlFor("doi:10.1000/xyz"), null);
-  assert.equal(pdfUrlFor(""), null);
-  assert.equal(pdfUrlFor("  "), null);
 });
 
 test("includedLineFor：作者在附年份（批次年），作者缺整段「待补」", () => {
@@ -380,38 +200,6 @@ test("ledgerMarkFor：书标双态两表并集，正典优先，规范化全等"
   assert.equal(ledgerMarkFor("  ", included, reading), null);
   // 不做包含匹配：标题片段不算已积累
   assert.equal(ledgerMarkFor("Deep-Residual", included, reading), null);
-});
-
-test("isRead：规范化标题与笔记文件名互相包含即已读；无笔记全未读", () => {
-  const e = entry({ title: "Attention Is All You Need" });
-  assert.equal(isRead(e, ["attention-is-all-you-need.md"]), true);
-  assert.equal(isRead(e, ["Attention is all you need.md"]), true);
-  // 笔记名更短但互相包含（笔记是标题的一段）也算
-  assert.equal(isRead(e, ["attention-is-all-you-need-精读.md"]), true);
-  assert.equal(isRead(e, ["another-paper.md"]), false);
-  assert.equal(isRead(e, []), false);
-  assert.equal(isRead(entry({ title: "  " }), ["a.md"]), false);
-  assert.equal(isRead(entry({ title: "Battery" }), ["battery-review.md"]), false);
-});
-
-test("paperResourceFor：paper 类资源按文件名规范化匹配；非 paper 不参与", () => {
-  const e = entry({ title: "Attention Is All You Need" });
-  const resources = [
-    { path: "papers/attention-is-all-you-need.pdf", type: "paper" },
-    { path: "papers/notes.md", type: "reference" },
-  ];
-  assert.equal(
-    paperResourceFor(e, resources),
-    "papers/attention-is-all-you-need.pdf",
-  );
-  assert.equal(
-    paperResourceFor(entry({ title: "别的标题" }), resources),
-    null,
-  );
-  assert.equal(
-    paperResourceFor(e, [{ path: "papers/attention-is-all-you-need.pdf", type: "dataset" }]),
-    null,
-  );
 });
 
 test("noteLinkForPaper：来源行优先，其次文件名", () => {
@@ -595,51 +383,6 @@ test("watchKeywordLabel：来源后缀不进界面，数据原值保留", () => 
   assert.equal(watchKeywordLabel("关联推荐(S2)"), "关联推荐(S2)", "只剥全角括号后缀");
 });
 
-test("followupMatchesDismissed：忽略命中后，同标题的待人工下载一并算消失", () => {
-  const hits = [
-    entry({ id: "w-1", title: "Self-supporting WB/WC ceramic composite electrodes" }),
-    entry({ id: "w-2", title: "另一篇完全不同的论文题目很长" }),
-  ];
-  const dismissed = new Set(["w-1"]);
-  assert.equal(
-    followupMatchesDismissed(
-      "Self-supporting WB/WC ceramic composite electrodes for robust hydrogen evolution",
-      hits,
-      dismissed,
-    ),
-    true,
-  );
-  assert.equal(
-    followupMatchesDismissed("另一篇完全不同的论文题目很长", hits, dismissed),
-    false,
-  );
-  assert.equal(followupMatchesDismissed("WB", hits, dismissed), false);
-  assert.equal(
-    followupMatchesDismissed(
-      "Self-supporting WB/WC ceramic composite electrodes for a later clause",
-      hits,
-      dismissed,
-    ),
-    true,
-  );
-});
-
-test("pendingDownloads：没有 PDF 的命中才待获取，忽略后同一篇一起消失", () => {
-  const hits = [
-    { id: "w-1", title: "Self-supporting WB/WC ceramic composite electrodes", url: "https://doi.org/10.1000/a" },
-    { id: "w-2", title: "Rational Synthesis of High-Entropy Microrings", url: "https://doi.org/10.1000/b" },
-  ];
-  const followups = [
-    { title: "Rational Synthesis of High-Entropy Microrings and Their Performance", url: "https://doi.org/10.1000/b", note: "付费墙" },
-    { title: "一篇跟进队列里多出来的文献题目足够长", url: "", note: "无摘要" },
-  ];
-  const all = pendingDownloads(hits, followups, new Set(["w-1"]), new Set());
-  assert.deepEqual(all.map((row) => row.entryId), ["w-2", null]);
-  assert.equal(all[0].note, "付费墙");
-  const after = pendingDownloads(hits, followups, new Set(["w-1"]), new Set(["w-2"]));
-  assert.deepEqual(after.map((row) => row.title), ["一篇跟进队列里多出来的文献题目足够长"]);
-});
-
 test("filterLitDismissed：忽略表内的条目被过滤", () => {
   const entries = [entry({ id: "w-1" }), entry({ id: "w-2" })];
   assert.deepEqual(
@@ -776,33 +519,6 @@ test("watchEntryScanLine：只出中文一句话（期刊·日期在行内固定
     watchEntryScanLine(entry({ zhSummary: "  ", journal: null, source: "" })),
     "",
   );
-});
-
-test("fulltextLinkFor：全文可得性分流", () => {
-  // arXiv abs 页 → pdf 直链（可免费下载）
-  assert.deepEqual(fulltextLinkFor("https://arxiv.org/abs/2401.12345"), {
-    kind: "pdf",
-    url: "https://arxiv.org/pdf/2401.12345",
-  });
-  // .pdf 结尾的直链 → 可下载（带 query 也算）
-  assert.deepEqual(fulltextLinkFor("https://example.com/paper.pdf?x=1"), {
-    kind: "pdf",
-    url: "https://example.com/paper.pdf?x=1",
-  });
-  // 裸 DOI / doi.org / 出版商落地页 → 来源页（不摆装死的下载钮）
-  assert.equal(fulltextLinkFor("10.1002/adma.74773").kind, "source");
-  assert.equal(fulltextLinkFor("doi: 10.1002/adma.74773").kind, "source");
-  assert.equal(
-    fulltextLinkFor("https://doi.org/10.1002/adma.74773").kind,
-    "source",
-  );
-  assert.equal(
-    fulltextLinkFor("https://www.nature.com/articles/s41586-026-00001").kind,
-    "source",
-  );
-  // 空串 / 无链接 → none
-  assert.equal(fulltextLinkFor("").kind, "none");
-  assert.equal(fulltextLinkFor("   ").kind, "none");
 });
 
 test("metricsTooltip：动态年份 + 刊数 + 下载时间 + 上游新版提示", () => {

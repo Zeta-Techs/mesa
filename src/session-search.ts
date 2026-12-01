@@ -159,11 +159,6 @@ export function parseSearchQuery(query: string): ParsedSearchQuery {
   return pq;
 }
 
-/** 空白切开、去首尾标点、短英文丢掉、中日韩单字保留；筛选写法（agent: 等）不算词。 */
-export function tokenizeSearchQuery(query: string): string[] {
-  return parseSearchQuery(query).tokens;
-}
-
 export function hasSearchFilters(pq: ParsedSearchQuery): boolean {
   return pq.agents.length > 0 || pq.role !== null || pq.after !== null || pq.before !== null;
 }

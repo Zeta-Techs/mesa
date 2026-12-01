@@ -80,12 +80,6 @@ export function expectedDeliverNames(expected: readonly string[]): string[] {
   return expected.map(chipFileName).filter(Boolean);
 }
 
-export function expectedDeliverLine(expected: readonly string[]): string {
-  const names = expectedDeliverNames(expected);
-  if (names.length === 0) return "按任务书交付本步产物";
-  return `本步要交：${names.join("、")}`;
-}
-
 /** 这一步自己要交的文件，不是上一步该已经有的输入。 */
 export function isOwnDeliverable(pattern: string, expected: readonly string[]): boolean {
   const name = chipFileName(pattern);

@@ -21,17 +21,6 @@ export function shortVersionId(versionId: string | undefined | null): string {
   return sha.length > 8 ? sha.slice(0, 8) : sha;
 }
 
-export function acceptanceEntryHeadline(entry: {
-  kind?: string;
-  goalName: string;
-  versionId?: string;
-}): string {
-  const kind = acceptanceKindLabel(entry.kind);
-  const sha = shortVersionId(entry.versionId);
-  const name = entry.goalName.trim() || "目标";
-  return sha ? `${kind} · ${name} · ${sha}` : `${kind} · ${name}`;
-}
-
 /** 账本里按技能名记的条目（定时巡检写 goalName = 技能名），列表上换成人认得的名字 */
 const LEDGER_NAME_LABEL: Record<string, string> = { "lit-watch": "文献雷达" };
 /** 系统自动写的备注：与条目类型说的是同一件事，列表不再另起一行重复 */

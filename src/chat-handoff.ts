@@ -35,15 +35,6 @@ export function agentHasHooks(agentId: string | null | undefined): boolean {
   return Boolean(agentId && HOOKS_AGENTS.has(agentId));
 }
 
-export function confirmHandoffEvent(
-  agentId: string | null | undefined,
-  hooksEnabled: boolean,
-): Extract<ChatHandoffEvent, "hooks_confirm" | "no_hooks_confirm"> {
-  return agentHasHooks(agentId) && hooksEnabled
-    ? "hooks_confirm"
-    : "no_hooks_confirm";
-}
-
 /** 审批卡片附加说明：不解析 TUI，只提示已知失效原因 */
 export function approvalExtraHint(
   agentId: string | null | undefined,
@@ -465,20 +456,6 @@ export function placePendingUsers(
   next.splice(replyIndex < 0 ? next.length : replyIndex, 0, ...missing.filter((m) => !m.queued));
   next.push(...missing.filter((m) => m.queued));
   return next;
-}
-
-/** kimi /model 吃的是别名：非法字符清洗为 _，与状态栏 / global_config 同规则 */
-export function kimiModelArg(model: string): string {
-  return model.replace(/[^A-Za-z0-9_-]/g, "_");
-}
-
-export function modelSwitchCommand(
-  template: string,
-  model: string,
-  agentId: string | null | undefined,
-): string {
-  const arg = agentId === "kimi" ? kimiModelArg(model) : model;
-  return template.replace("{model}", arg);
 }
 
 /**

@@ -1,14 +1,4 @@
-/**
- * 拆分方案（2026-11-03 项目内协作三期，docs/design-project-coordination.md）前端纯逻辑：
- * - buildSplitPrompt / readSplitReply：工作台「拆成几路做」无头调用一次 AI 的提示词与回话解读
- *   （同日用户拍板去掉协调对话：问进展、留话直接在工作台做，只有拆分要 AI 判断）；
- * - parseSplitPlan：读 `.ccode/split-plan.md`（Rust split_plan.rs 只管读与留底）；
- * - planIssues：拦下 / 提醒两档（与任务包检查同一口径：拦下的不让开）；
- * - laneGoalText：一路变成一条目标的要求原文。
- * 并行三层第二层：方案由 AI 起草，人批准一次才一起开；Mesa 不按它自动开工、不自动选模型。
- */
 
-export const PLAN_REL = ".ccode/split-plan.md";
 /** 一次最多拆这么多路 */
 export const MAX_LANES = 6;
 

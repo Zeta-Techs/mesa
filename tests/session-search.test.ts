@@ -9,7 +9,6 @@ import {
   parseSearchQuery,
   sessionPassesFilters,
   searchHitKey,
-  tokenizeSearchQuery,
   type ParsedSearchQuery,
 } from "../src/session-search.ts";
 import type {
@@ -49,16 +48,6 @@ function s(over: Partial<SessionMetaDto> = {}): SessionMetaDto {
     ...over,
   };
 }
-
-test("tokenizeSearchQuery 空白分词、丢掉短英文、保留汉字", () => {
-  assert.deepEqual(tokenizeSearchQuery("  消融  transformer,  a  IF  "), [
-    "消融",
-    "transformer",
-    "if",
-  ]);
-  assert.deepEqual(tokenizeSearchQuery("酶"), ["酶"]);
-  assert.deepEqual(tokenizeSearchQuery(" ，， "), []);
-});
 
 test("metadataMatchesQuery 任一关键词即可", () => {
   const row = s({ title: "消融实验", tags: ["方差"] });

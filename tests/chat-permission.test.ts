@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   chatPermissionMemoryApplies,
   nextPermissionTier,
-  permissionExample,
   profilePermissionMode,
   rememberChatPermission,
   rememberedFullAccess,
@@ -15,31 +14,6 @@ test("接着聊只按上次真实权限判只读：商量任务书跑的是可�
   assert.equal(resumeAsReadOnly({ permission: "discuss" }), true);
   assert.equal(resumeAsReadOnly({ permission: "write_tree" }), false, "商量任务书的 Run 是 write_tree");
   assert.equal(resumeAsReadOnly(null), false);
-});
-
-test("权限示例按项目类型取，四档都有一句", () => {
-  const coding = permissionExample("coding");
-  assert.equal(coding.target, "npm test");
-  assert.equal(coding.outcomes.full, "直接跑，删文件也不问");
-  assert.equal(permissionExample("research").target, "manuscript/draft.md");
-  assert.equal(permissionExample("office").outcomes.auto, "直接改；删文件这类才问");
-  const general = permissionExample("general");
-  for (const id of ["discuss", "ask", "auto", "full"] as const) assert.ok(general.outcomes[id]);
-});
-
-test("先出方案（原「只讨论」）：Claude Code / CodeBuddy / Gemini / Kimi / Qwen / OpenCode 是计划模式，写成「方案你点头了再…」；其余各家照旧", () => {
-  for (const agent of ["codebuddy", "gemini", "kimi", "qwen", "opencode"]) {
-    assert.equal(permissionExample("coding", agent).outcomes.discuss, "方案你点头了再跑", agent);
-  }
-  for (const agent of ["grok", "cursor"]) {
-    assert.equal(permissionExample("coding", agent).outcomes.discuss, "不跑，告诉你怎么跑", agent);
-  }
-  assert.equal(permissionExample("coding", "claude-code").outcomes.discuss, "方案你点头了再跑");
-  assert.equal(permissionExample("research", "claude-code").outcomes.discuss, "方案你点头了再改");
-  assert.equal(permissionExample("general", "claude-code").outcomes.discuss, "方案你点头了再建");
-  assert.equal(permissionExample("coding", "codex").outcomes.discuss, "不跑，告诉你怎么跑");
-  assert.equal(permissionExample("general", null).outcomes.discuss, "不建，告诉你怎么做");
-  assert.equal(permissionExample("general", "claude-code").outcomes.auto, "直接建；删文件这类才问");
 });
 
 test("⇧Tab 轮换：按顺序走、跳过没有的档、到头回到第一档", () => {

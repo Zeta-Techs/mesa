@@ -8,31 +8,23 @@ import {
   declaredTaskKindsForMode,
   goalBucket,
   goalDisplayName,
-  nextGoalHint,
-  goalRevisionLabel,
   goalTimeline,
-  goalTimelineLabel,
-  goalTimelinePath,
   groupGoalsByBucket,
   markForProjectFile,
   isDeclaredTask,
   isDeclaredTaskName,
   isTaskMaterialNoise,
   joinRunPath,
-  parseProtectedPathDraft,
   pathCoveredBySelection,
   pathIsProtected,
   protectableEntries,
-  folderProtectLocked,
   toggleProtectedFolder,
   pruneNestedPaths,
   relativeProjectPath,
   selectedChangePaths,
   suggestProtectedPaths,
   taskChangeKindLabel,
-  taskFileBadge,
   taskInputLabel,
-  taskOutputLabel,
   taskPathsForScope,
   taskStatusLabel,
   toggleTaskMaterialPath,
@@ -200,9 +192,6 @@ test("task labels stay human for scoped materials and discuss", () => {
   assert.equal(taskInputLabel(["."]), "整个项目");
   assert.equal(taskInputLabel([]), "不带入现有文件");
   assert.equal(taskInputLabel(["notes", "papers/a.pdf"]), "notes、papers/a.pdf");
-  assert.equal(taskOutputLabel(["."], true), "验收后写入项目");
-  assert.equal(taskOutputLabel(["."], true, "office"), "验收后写入文档");
-  assert.equal(taskOutputLabel([], false), "只讨论，不改项目文件");
   assert.equal(taskChangeKindLabel("added"), "新增");
   assert.equal(taskChangeKindLabel("modified"), "修改");
 });
@@ -233,19 +222,6 @@ test("relativeProjectPath strips the project root across separators", () => {
     relativeProjectPath("C:\\Users\\me\\proj", "C:\\Users\\me\\proj\\notes\\a.md"),
     "notes/a.md",
   );
-});
-
-test("taskFileBadge only marks specific outputs, not whole-project scope", () => {
-  assert.equal(taskFileBadge(["."], "notes/a.md"), null);
-  assert.equal(taskFileBadge(["notes/a.md"], "notes/a.md"), "notes/a.md");
-  assert.equal(taskFileBadge(["notes"], "notes/a.md"), "notes");
-  assert.equal(taskFileBadge(["notes/a.md"], "src/main.ts"), null);
-});
-
-test("goalRevisionLabel only appears from the second execution", () => {
-  assert.equal(goalRevisionLabel(0), null);
-  assert.equal(goalRevisionLabel(1), null);
-  assert.equal(goalRevisionLabel(2), "第 2 版");
 });
 
 test("continueGoalPrompt keeps the goal and appends review notes", () => {
@@ -289,8 +265,6 @@ test("goalTimeline is generate → notes → revision → accepted", () => {
       },
     ],
   });
-  assert.equal(goalTimelineLabel(items), "生成 → 意见：引用太少 → 第 2 版 → 已接受");
-  assert.equal(goalTimelinePath(items), "生成 → 意见 → 第 2 版 → 已接受");
   // 详情里每一版、每条意见都带时间；接受没有可靠时间不填
   assert.deepEqual(items.map((item) => item.at ?? null), [
     "2026-09-01T00:00:00Z",
@@ -367,32 +341,11 @@ test("protectableEntries lists top-level folders and files, data-like first", ()
 test("toggleProtectedFolder checks parent and locks children", () => {
   assert.deepEqual(toggleProtectedFolder(["数据/raw"], "数据", true), ["数据"]);
   assert.deepEqual(toggleProtectedFolder(["数据"], "数据", false), []);
-  assert.equal(folderProtectLocked("数据/raw", ["数据"]), true);
-  assert.equal(folderProtectLocked("数据", ["数据"]), false);
 });
 
 test("protected paths cover descendants and reject whole-project", () => {
   assert.equal(pathIsProtected("数据/raw/a.csv", ["数据/raw"]), true);
   assert.equal(pathIsProtected("论文/综述.md", ["数据/raw"]), false);
-  assert.equal(parseProtectedPathDraft("数据/raw\n.\n").error, "保护路径不能是整个项目");
-  assert.deepEqual(parseProtectedPathDraft("数据/raw\n数据/raw/a.csv").paths, [
-    "数据/raw",
-  ]);
-});
-
-test("nextGoalHint says what to do first", () => {
-  assert.equal(nextGoalHint("research", []), "");
-  assert.equal(nextGoalHint("office", []), "");
-  assert.match(
-    nextGoalHint("office", [
-      { name: "1", status: "stopped", description: "优化表格" },
-    ]),
-    /没做完，点重试/,
-  );
-  assert.match(
-    nextGoalHint("research", [{ name: "写综述", status: "pending_review" }]),
-    /验收/,
-  );
 });
 
 test("goalDisplayName prefers the longer description", () => {

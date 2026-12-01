@@ -32,5 +32,3 @@ export const NAV_ICONS = {
   newProject: FolderPlus,
   search: Search,
 } satisfies Record<string, LucideIcon>;
-
-export type NavIconId = keyof typeof NAV_ICONS;

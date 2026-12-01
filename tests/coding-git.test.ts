@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { pathWithin } from "../src/path-utils.ts";
 import {
-  abbrevGitRemoteUrl,
   cwdIsCodingWorktree,
-  githubCompareUrl,
   parseGitRemoteUrl,
   remotePickerRows,
   shouldWarnEnterPrimaryBase,
@@ -63,25 +61,6 @@ test("钓鱼与 www/gist 都是 other，不得当 github", () => {
   assert.equal(ok("https://github.com.evil.com/org/repo").hostKind, "other");
   assert.equal(ok("https://www.github.com/org/repo").hostKind, "other");
   assert.equal(ok("https://gist.github.com/abc/def").hostKind, "other");
-});
-
-test("abbrev 与 compare 分段编码", () => {
-  assert.equal(
-    abbrevGitRemoteUrl("https://github.com/org/repo.git"),
-    "github.com/org/repo",
-  );
-  assert.equal(
-    githubCompareUrl({
-      ownerRepo: "org/repo",
-      base: "main",
-      head: "feature/login",
-    }),
-    "https://github.com/org/repo/compare/main...feature/login",
-  );
-  assert.equal(
-    githubCompareUrl({ ownerRepo: "org/repo", base: "main", head: "a#b" }),
-    "https://github.com/org/repo/compare/main...a%23b",
-  );
 });
 
 test("主仓在基准或已有 Agent 才警告进入", () => {

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readdirSync } from "node:fs";
-import { BUILTIN_TASKS, builtinTaskCatalogLines, builtinTaskGoalText, builtinTaskMethod, findBuiltinTask } from "../src/builtin-tasks.ts";
+import {
+  BUILTIN_TASKS,
+  builtinTaskGoalText,
+  builtinTaskMethod,
+  findBuiltinTask,
+} from "../src/builtin-tasks.ts";
 
 test("内置科研任务：六个，名字唯一，点名的技能都是随包内置技能", () => {
   assert.deepEqual(BUILTIN_TASKS.map((t) => t.name), [
@@ -25,7 +30,6 @@ test("内置科研任务：按名找、清单、做法与目标文字", () => {
   assert.equal(findBuiltinTask("审稿意见回复")?.id, "rebuttal");
   assert.equal(findBuiltinTask("换刊适配与投稿材料")?.id, "submission-pack");
   assert.equal(findBuiltinTask("别的"), null);
-  assert.equal(builtinTaskCatalogLines().length, 6);
   const plan = findBuiltinTask("实验规划")!;
   assert.match(builtinTaskMethod(plan), /不写「建议采用」/);
   assert.match(builtinTaskGoalText(plan), /（按内置任务「实验规划」记下）$/);

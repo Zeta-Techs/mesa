@@ -8,7 +8,6 @@ import {
   notesProgressLine,
   searchPdfProbes,
   searchProgress,
-  searchProgressLine,
 } from "../src/notes-progress.ts";
 
 test("精读进度：reviewed 才算写完，按全文/摘要分开数", () => {
@@ -99,8 +98,6 @@ test("检索篇数：纳入按 pdf 字段分有无全文，待确认单列，排
   ]);
   const p = searchProgress(json);
   assert.deepEqual(p, { included: 3, pending: 1, withPdf: 1 });
-  assert.equal(searchProgressLine(p!), "纳入 3 篇 · 待确认 1 · 已有全文 1 · 缺全文 2");
-  assert.equal(searchProgressLine({ included: 2, pending: 0, withPdf: 2 }), "纳入 2 篇 · 已有全文 2");
   assert.equal(searchProgress("[]"), null);
   assert.equal(searchProgress(JSON.stringify([{ id: "x", decision: "excluded" }])), null);
   assert.equal(searchProgress("{坏"), null);
@@ -117,7 +114,6 @@ test("检索篇数：台账没记 pdf、papers/ 里对上了的也算已有全�
     { id: "b", title: "B", url: "https://doi.org/10.1/b" },
     { id: "c", title: "C", url: "https://x/c" },
   ]);
-  assert.equal(searchProgressLine(searchProgress(json, new Set(["b"]))!), "纳入 3 篇 · 已有全文 2 · 缺全文 1");
   assert.deepEqual(searchPdfProbes("{坏"), []);
 });
 
@@ -157,7 +153,6 @@ test("检索篇数标了类型时括号里写综述几篇；大纲定框架几�
     { id: "b", decision: "included", kind: "research" },
     { id: "c", decision: "included", kind: "research" },
   ]);
-  assert.equal(searchProgressLine(searchProgress(json)!), "纳入 3 篇（综述 1） · 缺全文 3");
   const outline = [
     "## 定框架记录",
     "| 问 | 问题 | 人的选择 | 日期 |",
@@ -179,29 +174,6 @@ test("检索篇数标了类型时括号里写综述几篇；大纲定框架几�
   assert.deepEqual(outlineProgressParts({ answered: 6, thin: 0 }, 1), ["定框架 6/6 问", "1 节补料已到、等大纲重看"]);
   assert.deepEqual(outlineProgressParts({ answered: 6, thin: 0 }), ["定框架 6/6 问", "覆盖检查没有薄节"]);
   assert.equal(outlineProgress("# 旧大纲\n用图：拼 图1"), null);
-});
-
-test("速读表行数：去掉表头与分隔行；没有表返回 null", async () => {
-  const { skimRowCount } = await import("../src/notes-progress.ts");
-  const md = "# 速读表\n\n| 键 | 年份 | 主题 |\n|---|---|---|\n| @a | 2023 | x |\n| @b | 2024 | y |\n";
-  assert.equal(skimRowCount(md), 2);
-  assert.equal(skimRowCount("# 速读表\n\n| 键 | 年份 |\n|:--|--:|\n"), 0);
-  assert.equal(skimRowCount("# 空"), null);
-});
-
-test("速读表行数：按主题分几张表逐张去表头；另有的小计表不算", async () => {
-  const { skimRowCount } = await import("../src/notes-progress.ts");
-  const head = "| 键 | 年份 | 主题 | 研究问题 | 方法 | 主要结论 | 新在哪 | 全文 |\n|---|---|---|---|---|---|---|---|\n";
-  const md = [
-    "# 速读表",
-    "## 原位表征",
-    head + "| @a | 2023 | x | q | m | c | n | 有 |\n| @b | 2024 | x | q | m | c | n | 无 |",
-    "## 动力学",
-    head + "| @c | 2025 | y | q | m | c | n | 有 |",
-    "## 小计",
-    "| 主题 | 篇数 |\n|---|---|\n| 原位表征 | 2 |\n| 动力学 | 1 |",
-  ].join("\n\n");
-  assert.equal(skimRowCount(md), 3);
 });
 
 test("精读进度：只速读的（skimmed 且没写成笔记）不进分母，单列；补读写成笔记的照常算", () => {

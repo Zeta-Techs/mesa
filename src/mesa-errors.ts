@@ -95,14 +95,6 @@ export function attributeProject(args: unknown, index: ProjectRootIndex, isWindo
   return best;
 }
 
-/** 给 AI / 卡点看的一行：时间、次数、命令、原因、用户看到的那句 */
-export function mesaErrorLine(e: MesaErrorRecord): string {
-  const times = e.count > 1 ? `（10 分钟内 ${e.count} 次）` : "";
-  const what = e.command ? `后台调用 ${e.command} 失败` : e.source === "toast" ? "界面报错" : "前端报错";
-  const notice = e.notice && e.notice !== e.message ? `；你看到的提示：${e.notice}` : "";
-  return `${e.at} ${what}${times}：${e.message}${notice}（Mesa ${e.version}）`;
-}
-
 /** 最近 hours 小时内的出错记录（卡点只提近一天的，旧的不催人） */
 export function recentMesaErrors(rows: readonly MesaErrorRecord[], nowMs: number, hours = 24): MesaErrorRecord[] {
   return rows.filter((r) => {

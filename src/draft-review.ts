@@ -58,18 +58,6 @@ export function scanWritingReview(
   return hits;
 }
 
-/** 源稿优先；渲染稿里 Word 先于 PDF。 */
-export function sortWritingPreviewPaths(paths: readonly string[]): string[] {
-  const rank = (path: string) => {
-    const n = path.replace(/\\/g, "/").toLowerCase();
-    if (n.endsWith(".md") || n.endsWith(".qmd")) return 0;
-    if (n.endsWith(".docx")) return 1;
-    if (n.endsWith(".pdf")) return 2;
-    return 3;
-  };
-  return [...paths].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "zh"));
-}
-
 /** 只扫稿件和大纲。检索记录、纳入清单、任务书里的编号标题不是稿件问题。
  *  写作规范 manuscript/style-sheet.md 不是稿件（大纲那步就交，2026-11-11 HER：它的「## 1 核心术语」被当成稿件报「标题里写了序号」） */
 export function writingScanSourcePath(paths: readonly string[]): string | null {

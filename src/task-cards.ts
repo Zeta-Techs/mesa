@@ -102,7 +102,6 @@ export function taskMdEditorReduce(
   }
 }
 
-
 // ===== 话题卡（讨论的唯一载体） =====
 
 /** 聚焦步骤下的全部话题卡：种子开聊建的、决策项「开聊」建的、手动加的，一律进这一个清单。
@@ -129,20 +128,6 @@ export function unstartedSeeds(
     topicCardsForStep(cards, stepName).map((c) => c.name.trim()),
   );
   return seeds.filter((s) => s.trim() && !started.has(s.trim()));
-}
-
-// ===== 人工事项（人机分工 checklist）的纯逻辑 =====
-
-/** 时机 → 白话标签（before/during/after 之外的一律按并行处理，与后端归一口径一致） */
-export function humanTimingLabel(timing: string): string {
-  switch (timing) {
-    case "before":
-      return "开始前";
-    case "after":
-      return "收尾";
-    default:
-      return "进行中";
-  }
 }
 
 /** 某步骤未完成的人工事项（卡片 badge / 开工弹层提醒 / 评审收尾提醒共用）。

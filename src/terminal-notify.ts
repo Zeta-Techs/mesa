@@ -64,9 +64,3 @@ export function parseOsc9Progress(raw: string): TerminalProgress | null {
     Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
   return { state, progress };
 }
-
-/** 从 OSC 载荷里取通知标题；不是通知（进度序列等）返回 null。 */
-export function notificationTitle(raw: string): string | null {
-  if (/^4;/.test(raw)) return null;
-  return titleFrom(raw);
-}

@@ -14,7 +14,6 @@
  *   把两条提前到门之前就是这个差别，重排会把这层意思抹掉。
  */
 
-import type { HumanTaskStateDto } from "./types";
 import { isCitationStyleTask } from "./citation-style-choice.ts";
 import { isInlineDecisionTaskTitle } from "./review-decisions.ts";
 import { handbackTask } from "./handback-tasks.ts";
@@ -104,25 +103,6 @@ export function inlineDecisionListVisible(
   human: { title?: string; expectedCount?: number; hitCount?: number },
 ): boolean {
   return runStatus !== "pending" || stepNodeReady(runStatus, agentAttention, human);
-}
-
-/**
- * 行是否压暗（「还轮不到你」）。与 stepNodeReady 同一口径，反向使用。
- * 待确认清单已经挂在这一行上，不因为检索会话还没标完成就发灰。
- */
-export function stepNodeWaiting(
-  runStatus: StepRunStatus,
-  agentAttention: AgentAttention,
-  human: Pick<HumanTaskStateDto, "timing" | "title" | "expectedCount" | "hitCount">,
-  done: boolean,
-): boolean {
-  return (
-    human.timing === "after" &&
-    !stepNodeReady(runStatus, agentAttention, human) &&
-    !done &&
-    !isPendingConfirmTaskTitle(human.title) &&
-    !isInlineDecisionTaskTitle(human.title)
-  );
 }
 
 export type StepNodeAction =

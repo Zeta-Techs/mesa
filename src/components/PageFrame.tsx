@@ -879,10 +879,6 @@ export const paneHeadButtonClass =
 export const paneOutlineButtonClass =
   "inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-field px-3 text-xs text-l1 transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50";
 
-/** 反色实心按钮：一屏唯一的主动作（对话管理「继续」），同对话输入框的发送钮配色 */
-export const paneSolidButtonClass =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg bg-l1 px-3 text-xs font-medium text-canvas transition-[filter,opacity] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
-
 /** 搜索框：细边框 + 放大镜（Claude 设置页口径），有字时出清除钮 */
 export function PaneSearch({
   value,

@@ -6,16 +6,11 @@ import {
   codingDivergenceTip,
   deriveCodingKind,
   isOfficeInProgress,
-  isOfficePreviewable,
-  officeFileInProgress,
-  officeFileReuseKey,
-  officeProjectReuseKey,
   projectChatReuseKey,
   lockWorkModeFromConfig,
   normalizeWorkMode,
   headerShowsTopic,
   officeDocKind,
-  officeDocMatchesQuery,
   officePreviewMode,
   WORK_MODE_LABEL,
   RAIL_WORK_MODE_LABEL,
@@ -148,32 +143,11 @@ test("办公类型与预览白名单", () => {
   assert.equal(officeDocKind("p.PDF"), "pdf");
   assert.equal(officeDocKind("a.png"), "image");
   assert.equal(officeDocKind("src/main.rs"), "other");
-  assert.equal(isOfficePreviewable("a.docx"), true);
-  assert.equal(isOfficePreviewable("a.pptx"), false);
-  assert.equal(isOfficePreviewable("a.doc"), false);
-  assert.equal(isOfficePreviewable("a.csv"), true);
   assert.equal(officePreviewMode("a.csv"), "xlsx");
   assert.equal(officePreviewMode("a.tsv"), "xlsx");
   assert.equal(officePreviewMode("a.docx"), "docx");
   assert.equal(officePreviewMode("a.DOC"), "external");
   assert.equal(officePreviewMode("REPORT.PDF"), "pdf");
-});
-
-test("办公搜索：文件名或相对路径，空查询全过", () => {
-  assert.equal(officeDocMatchesQuery("纪要.docx", "docs/纪要.docx", ""), true);
-  assert.equal(
-    officeDocMatchesQuery("纪要.docx", "docs/纪要.docx", "  纪要  "),
-    true,
-  );
-  assert.equal(
-    officeDocMatchesQuery("Minutes.docx", "docs/q1/Minutes.docx", "Q1"),
-    true,
-  );
-  assert.equal(
-    officeDocMatchesQuery("a.docx", "folder\\sub\\a.docx", "folder/sub"),
-    true,
-  );
-  assert.equal(officeDocMatchesQuery("a.docx", "docs/a.docx", "xyz"), false);
 });
 
 test("工作台办公卡进行中：运行标签或七日内会话/打开", () => {
@@ -207,29 +181,10 @@ test("工作台办公卡进行中：运行标签或七日内会话/打开", () =
   );
 });
 
-test("办公文件行进行中：只认这份文件的活标签", () => {
-  const file = officeFileReuseKey("/p", "流畅阅读/效果演示/演示1.gif");
-  assert.equal(
-    officeFileReuseKey("/p", "流畅阅读\\效果演示\\演示1.gif"),
-    file,
-  );
-  assert.equal(
-    officeFileInProgress(file, [file]),
-    true,
-  );
-  assert.equal(
-    officeFileInProgress(file, [officeProjectReuseKey("/p")]),
-    false,
-  );
-  assert.equal(officeFileInProgress(file, [undefined, "office:/p:other.md"]), false);
-  assert.equal(officeFileInProgress(file, []), false);
-});
-
 test("项目新对话复用键按工作方式分开且不占任务隔离前缀", () => {
   assert.equal(projectChatReuseKey("office", "/p"), "project-chat:office:/p:project");
   assert.equal(projectChatReuseKey("coding", "/p"), "project-chat:coding:/p:project");
   assert.equal(projectChatReuseKey("research", "/p"), "project-chat:research:/p:project");
-  assert.equal(officeProjectReuseKey("/p"), "project-chat:office:/p:project");
 });
 
 test("编程事实芯片：干净已推送不占位，只亮异常", () => {

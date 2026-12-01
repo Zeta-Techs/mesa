@@ -47,12 +47,6 @@ export function checkNotePaired(path: string, ask: Ask = defaultAsk, now = Date.
   return p;
 }
 
-/** 测试用：清掉缓存 */
-export function resetNotePairCache(): void {
-  cache.clear();
-  pending.clear();
-}
-
 /** 预览里用：path 是 md 且 enabled 时去问，问到前按「配不上」处理（入口晚一点出现，不会先出来再消失） */
 export function useNotePaired(path: string | null, enabled = true): boolean {
   const want = enabled && path != null && isMarkdownNote(path);

@@ -52,13 +52,6 @@ export type ChatQuotaView =
       tone: ChatQuotaTone;
     };
 
-export interface ChatQuotaPeer {
-  profile: Profile;
-  row: PlanQuotaDto | null;
-  remainPct: number | null;
-  tone: ChatQuotaTone;
-}
-
 /** 将已用百分比换算为 0-100 的整数剩余百分比 */
 export function quotaRemainPercent(usedPercent: number): number {
   return Math.min(100, Math.max(0, Math.round(100 - usedPercent)));
@@ -210,53 +203,4 @@ export function resolveChatQuotaView(
     };
   }
   return null;
-}
-
-/** 列出同 Agent 其他可切账号（优先同类型、已知余量且已用比例更低的号），供浮层底部一键切号 */
-export function listSameAgentPeers(
-  current: Profile | null | undefined,
-  allProfiles: readonly Profile[],
-  planRows: readonly PlanQuotaDto[],
-  hiddenProfileIds: readonly string[] = [],
-  limit = 3,
-): ChatQuotaPeer[] {
-  if (!current || limit <= 0) return [];
-  const hidden = new Set(hiddenProfileIds);
-  const peers = allProfiles
-    .filter(
-      (p) =>
-        p.agent === current.agent &&
-        p.id !== current.id &&
-        !hidden.has(p.id) &&
-        (p.accountType === "official" || p.hasKey || p.noAuth),
-    )
-    .map((p) => {
-      const row = findPlanRowForProfile(p, planRows) ?? null;
-      const ordered = row && row.ok && row.windows.length > 0 ? planWindowsByTightness(row.windows) : [];
-      const top = ordered[0] ?? null;
-      const remainPct = top ? quotaRemainPercent(top.usedPercent) : null;
-      const tone: ChatQuotaTone = top ? quotaBarLevel(top.usedPercent) : "ok";
-      return {
-        profile: p,
-        row,
-        remainPct,
-        tone,
-        sameKind: p.accountType === current.accountType ? 0 : 1,
-      };
-    });
-
-  peers.sort((a, b) => {
-    if (a.sameKind !== b.sameKind) return a.sameKind - b.sameKind;
-    const aKnown = a.remainPct != null ? 0 : 1;
-    const bKnown = b.remainPct != null ? 0 : 1;
-    if (aKnown !== bKnown) return aKnown - bKnown;
-    return (b.remainPct ?? -1) - (a.remainPct ?? -1);
-  });
-
-  return peers.slice(0, limit).map(({ profile, row, remainPct, tone }) => ({
-    profile,
-    row,
-    remainPct,
-    tone,
-  }));
 }

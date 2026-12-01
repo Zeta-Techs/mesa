@@ -15,8 +15,6 @@ import {
 
 /** 消歧义（1）+ 报告备用键（4）。不含松开 / 重复事件（2）。 */
 export const KKP_FLAGS = 5;
-
-export const KITTY_KEYBOARD_QUERY = "\x1b[?u";
 export const KKP_PUSH_RE = /^\x1b\[>(\d*)u$/;
 /** 弹栈可带层数：`CSI < 1 u`（crossterm/grok 实际发这个形式），省略时默认 1。 */
 export const KKP_POP_RE = /^\x1b\[<(\d*)u$/;

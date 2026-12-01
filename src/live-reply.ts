@@ -1226,10 +1226,6 @@ export function dropAskedEchoOffset(live: readonly string[], asked: string): num
   return i;
 }
 
-export function dropAskedEcho(live: readonly string[], asked: string): string[] {
-  return live.slice(dropAskedEchoOffset(live, asked));
-}
-
 /**
  * 读到的这一截没有回显（上一轮的提问早卷出屏了，回复从第一段助手行首读起），字又全是发送前屏上就有的：还是上一轮的尾巴。
  * {@link staleEcho} 要靠回显比，回显不在屏上时管不着——上一轮回复长过一屏、Windows 上 Claude 还没画出刚发的这句时，

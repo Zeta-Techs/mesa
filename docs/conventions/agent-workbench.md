@@ -135,7 +135,7 @@ Run 只引用 `isolationPath`。禁止把编程树并进 `workspaces` 表（`cod
 | `ws:<worktreePath>` | 科研工作区 | `workspaceReuseKey` |
 | `reader:<projectRoot>` | 沉浸阅读注入 | TerminalPage |
 | `login:<agentId>` | 官方账号登录 | ProfilesPage |
-| `office:…` | 办公问 AI（按文件/项目） | `officeFileReuseKey` / `projectChatReuseKey` |
+| `office:…` | 办公问 AI（按文件/项目） | `projectChatReuseKey` |
 | 编程车道 | `lane:<worktreePath>` | 当前使用；旧 `wt:` 入口升格为 `lane:` |
 | Custom Runtime | `custom:<runtimeId>:<cwd>` | 隔离目录决定 Task 种类，不当成固定编程车道 |
 | 定时任务 | `watch:<scheduleId>:<isolation>` | 当前使用；每次执行绑定隔离路径 |

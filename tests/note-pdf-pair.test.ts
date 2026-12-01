@@ -5,12 +5,10 @@ import {
   cachedNotePaired,
   checkNotePaired,
   isMarkdownNote,
-  resetNotePairCache,
 } from "../src/note-pdf-pair.ts";
 
 // 「沉浸阅读」入口只给配得上 PDF 的 md 笔记（2026-10-25）：预览 / 文件行悬停 / 右键三处同一份缓存
 test("配得上记 true、配不上记 false；同一路径同时只问一次，过期后重问", async () => {
-  resetNotePairCache();
   const asked: string[] = [];
   const ask = async (p: string) => {
     asked.push(p);
@@ -31,7 +29,6 @@ test("配得上记 true、配不上记 false；同一路径同时只问一次，
   assert.equal(cachedNotePaired("/p/notes/a.md", Date.now() + NOTE_PAIR_TTL_MS + 1), undefined);
   await checkNotePaired("/p/notes/a.md", ask, Date.now() + NOTE_PAIR_TTL_MS + 1);
   assert.equal(asked.length, 3);
-  resetNotePairCache();
 });
 
 test("只有 .md / .markdown 走配对", () => {

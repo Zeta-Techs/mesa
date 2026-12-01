@@ -104,7 +104,7 @@
   CodeBuddy（生成中屏上只有转圈）与 OpenCode（分栏整屏重绘）不认，仍给「看实时输出」。新增一家必须先用 `chat-capture.py`
   抓屏、样本进 `tests/live-reply.test.ts`，不凭帮助文字或印象加。
   **分段提问的回显（2026-10-26）**：回显续行只跳到第一个空行，几段之间隔空行的提问（带项目说明的第一句）其余几段会被读成回复；
-  聊天层算预览时先过 `dropAskedEcho`（按顺序去掉开头能在最近一条用户消息里找到的行，短行只在紧接上一行时算），各家共用。
+  聊天层算预览时先过 `dropAskedEchoOffset`（按顺序去掉开头能在最近一条用户消息里找到的行，短行只在紧接上一行时算），各家共用。
   **Grok 提问续行与去重锚点（2026-10-21）**：Grok 回复长过一屏后把提问钉在屏顶（sticky header，长提问折成三行、末行「… …」），
   下面跟一行「▲」滚动提示——续行缩进到回显正文那一列（7），回复只缩进 5，`echoStart` 按这一列跳过续行，「▲ / ▼」进 skip。
   `unsyncedTail` 以「最后一行够长（≥8 字）且已落盘的」为锚，锚之前的一律算过去：开头混进一行非回复（续行、工具输出），
@@ -1087,7 +1087,7 @@
   三处统一走 `reader_for_note`（reader.rs）一次给齐归属项目根 + 配对 PDF + 实际笔记路径：归属反查 = 注册项目根
   canonical 前缀直含 → 工作区 worktree 包含则映射主仓副本（主仓还没有 = 未合并，明确报错「评审合并后再进」）；
   配对 = 笔记 stem 与 project.toml `type="paper"` 资源的文件 stem 做 `normalize_title`（lit_watch.rs，已提
-  pub(crate) 复用）**互相包含**（与前端 lit-watch.ts `paperResourceFor` 同口径），多命中取规范化最长者，
+  pub(crate) 复用）**互相包含**，多命中取规范化最长者，
   无命中报错透出。
 - **抽查核对档（2026-10-23 用户拍板「都按推荐做」）**：精读步人工事项「抽查 3 篇笔记」点一篇 → `readerReq.spotCheck`
   （`src/spot-check.ts SpotCheckSession`：三篇、index.json 所在根 base、步骤名/事项标题、工作区）→ 阅读区不跳运行页、
@@ -1397,7 +1397,7 @@
   上游 issue 簇 openai/codex#38839/#38479/#25622 全部 open，原 reflow 开关已移除（恒开），
   唯一官方旋钮 `tui.terminal_resize_reflow_max_rows` 有 resume 丢历史的副作用（#21635/#26570），不预设。
   本端缓解：拖拽的多次 fit 仍用 150ms 收成一次，但 `onResize` 与 `attach` 在进程活着之后
-  不再自己 `pty_resize`（`allowPtyResize`：`measured` 与 `frozen` 一律 false）。
+  不再自己 `pty_resize`。
   拉起时按当前 xterm 格子开 PTY。带首条指令、且这家能注入的新会话，先收起高级选项再量格子
   （`launchChromeBeforeMeasure`）。「退回修改」不收栏：意见是起来之后再写进去的。
   量不到格子就不起进程，不把 null 交给 `pty_size_from` 的 24×80。

@@ -246,12 +246,6 @@ export interface ExitType {
   native: boolean | null;
 }
 
-/** 出口类型一行：「住宅 · AS2856 British Telecommunications Limited」 */
-export function exitTypeText(t: ExitType): string {
-  const org = shortOrg(t.org);
-  return org ? `${t.label} · ${org}` : t.label;
-}
-
 /** 原生 IP 一小段：「原生 IP」/「非原生（注册在美国）」；判不出不写 */
 export function nativeText(t: Pick<ExitType, "native" | "registeredCountryName">): string | null {
   if (t.native === true) return "原生 IP";

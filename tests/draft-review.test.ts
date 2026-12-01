@@ -8,7 +8,6 @@ import {
   imageAnnotationExcerpt,
   reviewNoteQuotes,
   scanWritingReview,
-  sortWritingPreviewPaths,
   writingReturnPrompt,
   writingScanSourcePath,
 } from "../src/draft-review.ts";
@@ -42,14 +41,6 @@ test("大纲框架推演里的 G1 不算正文泄漏", () => {
 });
 
 test("稿件页：源稿优先，Word 先于 PDF", () => {
-  assert.deepEqual(
-    sortWritingPreviewPaths([
-      "output/draft.pdf",
-      "manuscript/draft.md",
-      "output/draft.docx",
-    ]),
-    ["manuscript/draft.md", "output/draft.docx", "output/draft.pdf"],
-  );
   assert.equal(
     writingScanSourcePath(["output/draft.pdf", "manuscript/draft.md", ".ccode/a.md"]),
     "manuscript/draft.md",

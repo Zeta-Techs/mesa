@@ -40,12 +40,6 @@ export function officialAccountModeOf(
   return profile.officialRef?.mode ?? "default";
 }
 
-export function isNonDefaultOfficial(
-  profile: Pick<Profile, "accountType" | "officialRef"> | null | undefined,
-): boolean {
-  return officialAccountModeOf(profile) === "isolatedDir";
-}
-
 /**
  * 同 Agent 内切换连接时，判断是否必须走「接力简报（relay_prepare）」而非原 session_id 直连：
  * - Claude / Codex 隔离目录官方号与默认目录或其他隔离目录之间，session 文件互相隔离，不能原 ID 接回；

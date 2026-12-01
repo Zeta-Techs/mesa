@@ -9,7 +9,6 @@
 
 import type { McpHealthDto, McpOauthAgentDto } from "./types";
 
-
 /** 单个 token 的路径缩略：家目录前缀折成 ~，段数 >3 且折后仍 >28 字符才砍中段留首尾
  *  （短路径如 /opt/homebrew/bin/node、~/.bun/bin/bun 原样保留——缩了反而丢信息）。
  *  非路径形态（无分隔符、URL、短相对名）原样返回。 */
@@ -65,17 +64,6 @@ export function mcpOriginLabel(
   return "未知来源";
 }
 
-/** 分发实际状态闭集（与后端 mcp_distribution_status 同口径）：
- *  off = apps 未分发；ok = 落盘与清单一致；modified = 被外部改过；
- *  missing = apps 标记已分发但磁盘条目不存在；disabled_externally = agent 侧被禁用
- *  （仅 codex/grok/codebuddy 三家有实证 enabled 语义才产出） */
-export type McpDistState =
-  | "off"
-  | "ok"
-  | "modified"
-  | "missing"
-  | "disabled_externally";
-
 export interface McpDistBadge {
   label: string;
   tip: string;
@@ -116,9 +104,6 @@ export function mcpDistBadge(state: string | undefined): McpDistBadge | null {
       return null;
   }
 }
-
-/** 命令路径健康闭集（与后端 mcp_command_path_status 同口径）：ok = 正常态不标 */
-export type McpCmdPathState = "ok" | "relative" | "missing";
 
 /** 命令路径告警徽标：仅 relative/missing 两异常态有徽标（ok 与未探测不标）。
  *  白话双层：短语讲现象，悬浮讲后果与出路 */

@@ -5,7 +5,6 @@ import {
   canonicalizeReuseKey,
   compareRunIdentity,
   inferTaskKind,
-  isDiscussPermission,
   isRunProcessLive,
   isWorkbenchActiveRun,
   isWorkbenchSurfaceRun,
@@ -68,12 +67,6 @@ test("isWorkbenchSurfaceRun：登录与空闲 shell 不算正在进行", () => {
     isWorkbenchSurfaceRun({ running: true, attention: "working" }),
     true,
   );
-});
-
-test("isDiscussPermission：permission 优先于 readonly", () => {
-  assert.equal(isDiscussPermission("discuss", false), true);
-  assert.equal(isDiscussPermission("write_tree", true), false);
-  assert.equal(isDiscussPermission(undefined, true), true);
 });
 
 test("isWorkbenchActiveRun：空闲老标签不进「正在进行」，主卡口径不受影响", () => {

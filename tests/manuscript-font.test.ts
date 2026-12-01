@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { manuscriptFontPrompt } from "../src/manuscript-font.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -34,17 +33,6 @@ const rewriteYaml = (front: string, reference = "reference.docx") => {
   );
   return { ...r, stdout: (r.stdout ?? "").replace(/\r\n/g, "\n") };
 };
-
-test("确认字体的提示同时改 PDF 和 Word", () => {
-  const ask = manuscriptFontPrompt("manuscript/draft.md", "Times New Roman", "宋体");
-  assert.match(ask, /Times New Roman/);
-  assert.match(ask, /宋体/);
-  assert.match(ask, /reference-doc/);
-  assert.match(ask, /manuscript\/reference\.docx/);
-  assert.match(ask, /manuscript_font\.py/);
-  assert.match(ask, /不要先渲完再重渲/);
-  assert.doesNotMatch(ask, /然后重渲/);
-});
 
 test("初稿字体写入 YAML：英文新罗马，中文宋体", () => {
   // 指定一个本机真有的中文宋体：脚本找得到 fc-list 时会核对字体在不在（Windows 上 TinyTeX 自带 fc-list）

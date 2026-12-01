@@ -165,13 +165,6 @@ export function findBuiltinTask(name: string): BuiltinTask | null {
   return BUILTIN_TASKS.find((t) => t.name === key || t.id === key) ?? null;
 }
 
-/** 能力清单里这一类的几行 */
-export function builtinTaskCatalogLines(): string[] {
-  return BUILTIN_TASKS.map(
-    (t) => `- 内置任务「${t.name}」：${t.summary}（起草前要问清：${t.clarify.join("、")}；交付默认放在 ${t.deliverables.join("、")}）`,
-  );
-}
-
 /** 按内置任务做时，派活单里附上的做法 */
 export function builtinTaskMethod(task: BuiltinTask): string {
   return [

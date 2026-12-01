@@ -14,7 +14,6 @@ export const MIN_MEMBERS = 2;
 export const MAX_MEMBERS = 4;
 export const MAX_MATERIALS = 8;
 export const DEFAULT_CROSS_ROUNDS = 1;
-export const DEFAULT_RELAY_LIMIT = 2;
 /** 一次研讨最多附几张图（与后端 consult.rs MAX_IMAGES 镜像） */
 export const MAX_IMAGES = 4;
 

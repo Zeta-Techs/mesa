@@ -6,7 +6,6 @@ import {
   nextActionStepSlug,
   parseStepNextActions,
   priorityFetchProgress,
-  rereadPdfsTopics,
   resolveStepNextPrimary,
   stepAfterSaveLabels,
   summarizePostSaveFollowup,
@@ -126,7 +125,6 @@ test("matchesPriorityFetch、priorityFetchProgress 与 rereadPdfsTopics：精准
   assert.equal(prog.total, 2);
   assert.equal(prog.saved, 1);
   assert.deepEqual(prog.savedTitles, ["Paper A Cathodic Reconstruction"]);
-  assert.equal(rereadPdfsTopics(prog.savedTitles, prog.savedFiles), "Paper A Cathodic Reconstruction（papers/Lu2024-Cathodic.pdf）");
   assert.equal(nextActionStepSlug("lit-notes"), "lit-notes");
   assert.equal(nextActionStepSlug("step 01/a"), "step_01_a");
 });

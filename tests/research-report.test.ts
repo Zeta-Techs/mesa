@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractResearchSections, researchRelativePath, researchAbsolutePath, researchReportPatterns, reproductionCommand, reproductionScripts, reproductionEntrypoints, parseReproductionContract, reproductionCommandFromContract } from "../src/research-report.ts";
+import {
+  extractResearchSections,
+  researchRelativePath,
+  researchAbsolutePath,
+  researchReportPatterns,
+  reproductionScripts,
+  reproductionEntrypoints,
+  parseReproductionContract,
+  reproductionCommandFromContract,
+} from "../src/research-report.ts";
 import { parseDecisions, setDecisionAnswer, decisionGate, formatDecisionAnswer, evidenceFingerprint } from "../src/step-decisions.ts";
 import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
 
@@ -31,10 +40,6 @@ test("上游与本步报告范围独立，不读取TASK指令作为报告", () =
   assert.deepEqual(researchReportPatterns({...step,inputs:['TASK.md','../secret.md','notes/']},'decision').filter((p) => p === 'TASK.md' || p.includes('..')), []);
   const chosen = reproductionScripts([{name:'reproduce',command:'python check.py',default:false},{name:'format',command:'rm -rf anything',default:false}]);
   assert.equal(chosen.length,1);
-  assert.match(reproductionCommand("experiments/reproduce.py", "output/a'b", false), /reproduce/);
-  assert.match(reproductionCommand("experiments/reproduce.py", "output/a'b", false), /'\\''/);
-  assert.match(reproductionCommand('experiments/reproduce.py','output/new',true), /^python /);
-  assert.equal(reproductionCommand('../reproduce.py','out',false),'');
   const contract = parseReproductionContract('experiments/reproduce.py', '# MESA_REPRODUCE: {"interpreter":"python","subcommand":"reproduce","outputPlacement":"independent","resultFile":"verification.json"}\n');
   assert.equal(contract?.subcommand, 'reproduce');
   assert.match(reproductionCommandFromContract(contract!, '/tree', '/tmp/out', false), /--output '\/tmp\/out'/);

@@ -372,13 +372,6 @@ export function isEndnoteTaskTitle(title: string): boolean {
   return title.includes("EndNote");
 }
 
-/** to-fetch.md 的条目计数——与 parseToFetchItems 同一口径（单一出处）：
- *  编号/列表行无链接也算，裸行须带「 — DOI/链接」尾巴。2026-09-16 修正：
- *  旧实现只数带符号的行，老项目裸行清单显示「缺 0 篇」而面板里条目明明在。 */
-export function countToFetchEntries(text: string): number {
-  return parseToFetchItems(text).length;
-}
-
 /** 还缺几篇：条目里去掉已勾 ✓ 的、已对照上 papers/ 的，以及用户标记跳过/仅摘要的。 */
 export function missingToFetchCount(
   text: string,
@@ -483,48 +476,6 @@ export function doiFromToFetchUrl(url: string): string | null {
   if (!raw) return null;
   const doi = raw.replace(/[?#].*$/, "").replace(/[.,;)]+$/g, "").toLowerCase();
   return /^10\.\d{4,9}\/\S+$/i.test(doi) ? doi : null;
-}
-
-/** 库里已有对照 DOI 时才出确认文案；Zotero 没开不拦。 */
-export function formatZoteroDuplicatePrompt(m: {
-  reachable: boolean;
-  present: number;
-  total: number;
-}): string | null {
-  if (!m.reachable || m.present <= 0 || m.total <= 0) return null;
-  return `Zotero 库里已有 ${m.present} 篇（对照清单 ${m.total} 个 DOI）。再导入可能重复。仍要打开 to-fetch.ris？`;
-}
-
-/** EndNote 没有本机查重接口。打开前确认篇数，取消则不交给 EndNote。 */
-export function formatEndnoteOpenPrompt(count: number): string {
-  if (count > 0) {
-    return `把 papers/endnote-import.ris 交给 EndNote，约 ${count} 篇。库里已有的可能重复。仍要打开？`;
-  }
-  return "把 papers/endnote-import.ris 交给 EndNote？库里已有的可能重复。";
-}
-
-/** 「同步到 Zotero」结果：界面只留一句摘要，失败明细进悬浮。 */
-export function formatZoteroAttachSummary(r: {
-  attached: string[];
-  created: string[];
-  skipped: string[];
-  missing: string[];
-  unmatched: string[];
-  failed?: string[];
-}): { line: string; detail?: string } {
-  const parts: string[] = [];
-  if (r.attached.length) parts.push(`挂上 ${r.attached.length} 篇`);
-  if (r.created.length) parts.push(`新建 ${r.created.length} 篇`);
-  if (r.skipped.length) parts.push(`已有附件 ${r.skipped.length}`);
-  if (r.missing.length) parts.push(`还没拿到全文 ${r.missing.length} 篇`);
-  if (r.unmatched.length) parts.push(`无 DOI ${r.unmatched.length}`);
-  if (r.failed?.length) parts.push(`失败 ${r.failed.length} 篇`);
-  const line = parts.length ? parts.join(" · ") : "没有新东西可同步";
-  const failed = r.failed ?? [];
-  const detail = failed.length
-    ? `${failed.slice(0, 3).join("；")}${failed.length > 3 ? " 等" : ""}`
-    : undefined;
-  return { line, detail };
 }
 
 /** to-fetch.md 单条待获取条目（lit-search 技能口径：`N. [✓ ] 标题 — DOI`） */
@@ -704,21 +655,4 @@ export function pickDiscussResume<
   return [...hits].sort((a, b) =>
     (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
   )[0] ?? null;
-}
-
-/** 本步是否已经商量过：认 session_meta.stepName（「跟 AI 商量」认领后固化，不含步骤工作区执行会话）。 */
-export function stepHasDiscussSession(
-  sessions: readonly {
-    stepName?: string | null;
-    workspace?: string | null;
-    archived?: boolean;
-    internal?: boolean;
-    live?: boolean;
-    updatedAt?: string | null;
-    agent: string;
-    sessionId: string;
-  }[],
-  stepName: string,
-): boolean {
-  return pickDiscussResume(sessions, stepName) != null;
 }

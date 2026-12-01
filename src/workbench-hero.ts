@@ -16,12 +16,7 @@ import { pipelineStepSaved } from "./workbench-cards.ts";
 import { userSaid } from "./chat-relay.ts";
 import { projectNowLine } from "./project-status.ts";
 import { sessionExcludedFromProjectList } from "./session-filter.ts";
-import {
-  replaceAbsFsPaths,
-  stripTitleMarkdown,
-  tidySessionTitle,
-  unwrapPromptTags,
-} from "./session-title.ts";
+import { replaceAbsFsPaths, stripTitleMarkdown, unwrapPromptTags } from "./session-title.ts";
 
 export type WorkbenchHeroSource =
   | "running"
@@ -719,17 +714,6 @@ export function firstOpenStepName(
     if (!pipelineStepSaved(step, workspaces)) return step.name;
   }
   return steps[steps.length - 1]!.name;
-}
-
-/** 有实质标题才返回；未命名 / 空标题不列。与项目侧栏同一套清洗。 */
-export function namedSessionTitle(session: {
-  customTitle?: string | null;
-  title?: string | null;
-  summary?: string | null;
-}): string | null {
-  const shown = tidySessionTitle(session);
-  if (shown.unnamed) return null;
-  return shown.title;
 }
 
 /** 正在进行副行：与任务页同一句「项目现在」。没有待验收/进行中/没做完才回落步骤名。 */

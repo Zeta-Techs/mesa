@@ -1,6 +1,4 @@
-/** 文献检索步「配置学术检索 MCP」：预设入口与登录注入。 */
 
-export type AcademicMcpAuth = "env" | "oauth";
 
 export const ACADEMIC_MCP_PRESETS = [
   {

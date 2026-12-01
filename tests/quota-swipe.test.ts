@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { carouselDragOffset, mergePartialPlanRows, swipeFollowOffset } from "../src/quota-swipe.ts";
+import { carouselDragOffset, mergePartialPlanRows } from "../src/quota-swipe.ts";
 import type { PlanQuotaDto } from "../src/types.ts";
 
 function makeRow(id: string, used: number, queriedAt = 100): PlanQuotaDto {
@@ -33,14 +33,6 @@ function makeRow(id: string, used: number, queriedAt = 100): PlanQuotaDto {
     accountHint: null,
   };
 }
-
-test("swipeFollowOffset：可切方向按比例跟手并限幅，到头方向阻力更大", () => {
-  assert.equal(swipeFollowOffset(20, true), 7);
-  assert.equal(swipeFollowOffset(-20, true), -7);
-  assert.equal(swipeFollowOffset(200, true), 28);
-  assert.equal(swipeFollowOffset(-200, false), -10);
-  assert.ok(Math.abs(swipeFollowOffset(20, false)) < Math.abs(swipeFollowOffset(20, true)));
-});
 
 test("carouselDragOffset：可切方向支持宽幅平滑拖拽，到头方向轻微橡皮筋阻尼", () => {
   assert.equal(carouselDragOffset(0, true, 400), 0);

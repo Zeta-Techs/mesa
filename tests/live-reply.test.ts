@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { claudeOutputTokens, claudeTurnActiveOnScreen, dropAskedEcho, extractLiveReply, extractLiveThinking, liveReplySupported, mergeLiveReply, mergeLiveReplyStyled, outputTokensSupported, sameAsEarlierReply, sameAsPrevReply, sentTextStuckInBox, sliceStyledLines, staleEcho, staleWithoutEcho, terminalHasInputBox, unsyncedTail } from "../src/live-reply.ts";
+import {
+  claudeOutputTokens,
+  claudeTurnActiveOnScreen,
+  extractLiveReply,
+  extractLiveThinking,
+  liveReplySupported,
+  mergeLiveReply,
+  mergeLiveReplyStyled,
+  outputTokensSupported,
+  sameAsEarlierReply,
+  sameAsPrevReply,
+  sentTextStuckInBox,
+  sliceStyledLines,
+  staleEcho,
+  staleWithoutEcho,
+  terminalHasInputBox,
+  unsyncedTail,
+} from "../src/live-reply.ts";
 import type { ScreenCell } from "../src/screen-cells.ts";
 
 const RULE = "─".repeat(100);
@@ -1020,13 +1037,6 @@ test("dropAskedEcho：分段提问在回显里的其余几段不当回复", () =
   const read = extractLiveReply(codex, "codex");
   const live = read ? (mergeLiveReply(null, read) ?? []) : [];
   assert.ok(live.length > 0, "读屏本身仍把后几段当回复（这是要兜住的情形）");
-  assert.deepEqual(dropAskedEcho(live, asked), []);
-  // 回复出来以后：提问的几段去掉，回复留下
-  assert.deepEqual(dropAskedEcho([...live, "", "我先读一下这篇 PDF。"], asked), ["我先读一下这篇 PDF。"]);
-  // 回复第一行碰巧是提问里的短词：不紧接上一行就不算提问
-  assert.deepEqual(dropAskedEcho(["好的", "我来画"], "好的话请画图"), ["好的", "我来画"]);
-  // 没有提问可比：原样
-  assert.deepEqual(dropAskedEcho(["回复"], ""), ["回复"]);
 });
 
 // 2026-10-26 Claude Code 2.1.310 Windows 抓屏（chat-capture REPLY_ESC_AFTER）：还没出字就按 Esc，这一句被退回输入框，
@@ -1508,9 +1518,7 @@ test("Antigravity CLI 1.5.14：工具行下面重绘留下的提问残影不当�
   ];
   const working = extractLiveReply(ghost(["⣿  Now, working on the next steps... Creating a bespoke audio soundtrack..."]), "agy");
   assert.equal(working?.echo, ask1);
-  assert.deepEqual(dropAskedEcho(working?.lines ?? [], asked), []);
   const replied = extractLiveReply(ghost(["  动画已经渲染好了，打开 index.html 就能看。"]), "agy");
-  assert.deepEqual(dropAskedEcho(replied?.lines ?? [], asked), ["动画已经渲染好了，打开 index.html 就能看。"]);
 
   // 同一句真发了两次：上一轮回过话，后一条照常是这一轮的回显
   const resent = [

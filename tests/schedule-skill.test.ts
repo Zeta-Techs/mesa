@@ -11,9 +11,6 @@ import {
   isLitWatchSkill,
   scheduleSkillOptions,
   scheduleSkillOptionsForEdit,
-  suggestWatchSkillName,
-  watchDraftMetaRelPath,
-  watchDraftRelPath,
 } from "../src/schedule-skill.ts";
 
 const skills = [
@@ -70,11 +67,6 @@ test("切换技能：未手改的名称跟随新默认，手改过的不覆盖",
 });
 
 test("草稿路径与技能名候选", () => {
-  assert.equal(watchDraftRelPath("abc"), ".ccode/drafts/watch-abc.md");
-  assert.equal(watchDraftMetaRelPath("abc"), ".ccode/drafts/watch-abc.meta.json");
-  assert.equal(suggestWatchSkillName("查模型更新"), "查模型更新");
-  assert.equal(suggestWatchSkillName("OpenAI / Anthropic"), "OpenAI-Anthropic");
-  assert.equal(suggestWatchSkillName("   "), "watch-skill");
   assert.ok(isLitWatchSkill("lit-watch"));
   assert.ok(!isLitWatchSkill("model-watch"));
 });

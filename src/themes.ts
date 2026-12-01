@@ -27,8 +27,6 @@ export const THEMES = [
   { id: "shadcn-light", name: "灰蓝正红 · 浅", light: true },
 ] as const;
 
-export type ThemeId = (typeof THEMES)[number]["id"];
-
 /** 首次安装的主题（2026-10-26 用户拍板：极简灰蓝深色；原 2026-10-22 琥珀 + 跟随系统）：首装不跟随系统深浅，
  *  新用户首屏一律深色（settings.rs DEFAULT_THEME / DEFAULT_THEME_FOLLOW_SYSTEM 同步）。
  *  也是设置还没读到时的兜底 */

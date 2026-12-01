@@ -437,14 +437,6 @@ export function fmtRatio(ratio: number): string {
   return `${p.toFixed(1)}%`;
 }
 
-/** 上下文很长时回复会明显变慢：2026-11-06 实测一个对话到 54 万 token 后首字 30–176 秒，同一线路的短对话 2 秒，
- *  用户还以为是代理的问题。过 30 万给一句，让人先想到「新开对话」而不是去改网络 */
-export const LONG_CONTEXT_TOKENS = 300_000;
-
-export function longContextHint(used: number): string | null {
-  return used >= LONG_CONTEXT_TOKENS ? `对话已有 ${Math.round(used / 10_000)} 万 token，回复会变慢，新开对话会快` : null;
-}
-
 /** Codex 会话里存的图（2026-11-11，借 ClawChat 实测）：每轮整个重发，8MB 起变慢、13MB 以上随时可能慢到像卡住 */
 export const IMAGE_SLOW_BYTES = 8 * 1024 * 1024;
 export const IMAGE_STUCK_BYTES = 13 * 1024 * 1024;

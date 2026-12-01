@@ -9,10 +9,8 @@ import {
   chatHeaderStatus,
   CHAT_NO_SESSION_TEXT,
   composerShowsInterrupt,
-  confirmHandoffEvent,
   placePendingUsers,
   hasAssistantText,
-  kimiModelArg,
   localCommandOutput,
   localCommandRecord,
   mergeLocalRecords,
@@ -20,7 +18,6 @@ import {
   keepSameMessages,
   settleHoldMs,
   slidOutOfWindow,
-  modelSwitchCommand,
   pendingAfterTurn,
   sentUserRecorded,
   slashCommandRecorded,
@@ -74,12 +71,6 @@ test("九家有精确状态，cursor 没有", () => {
   assert.equal(agentHasHooks("cursor"), false);
   assert.equal(agentHasHooks("opencode"), true);
   assert.equal(agentHasHooks(null), false);
-});
-
-test("confirm 事件按 hooks 开关分流", () => {
-  assert.equal(confirmHandoffEvent("claude-code", true), "hooks_confirm");
-  assert.equal(confirmHandoffEvent("claude-code", false), "no_hooks_confirm");
-  assert.equal(confirmHandoffEvent("cursor", true), "no_hooks_confirm");
 });
 
 test("审批附加说明：没有精确状态的家引导去终端", () => {
@@ -196,18 +187,6 @@ test("最新一页往后挪时，滑出窗口的那几条并进更早的，中�
   const older = [m("1"), m("2"), m("3"), m("4")];
   const kept = mergeConversationPages(older, slidOutOfWindow(prev, next));
   assert.deepEqual(mergeConversationPages(kept, next).map((x) => x.timestamp), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
-});
-
-test("kimi 模型别名与 /model 命令模板", () => {
-  assert.equal(kimiModelArg("gpt-4.1"), "gpt-4_1");
-  assert.equal(
-    modelSwitchCommand("/model {model}", "gpt-4.1", "kimi"),
-    "/model gpt-4_1",
-  );
-  assert.equal(
-    modelSwitchCommand("/model {model}", "gpt-4.1", "claude"),
-    "/model gpt-4.1",
-  );
 });
 
 test("本地消息放回：普通发送插在新回复前，长对话不跳到页顶；排队中的接在末尾", () => {

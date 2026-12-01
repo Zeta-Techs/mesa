@@ -66,15 +66,6 @@ export function isTaskReuseKey(reuseKey: string | undefined): boolean {
   );
 }
 
-export function isDiscussPermission(
-  permission?: RunPermission | string | null,
-  readonly?: boolean | null,
-): boolean {
-  if (permission === "discuss") return true;
-  if (permission === "write_tree") return false;
-  return Boolean(readonly);
-}
-
 /** 标签手上那条 Run 的身份里会随人操作变的三样（runs.rs open_at 身份校验的子集）。
  *  连接、模型、思考档不算身份：换了照旧沿用原 Run、接回原会话。 */
 export interface RunIdentity {

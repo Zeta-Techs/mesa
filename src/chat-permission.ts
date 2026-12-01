@@ -9,51 +9,12 @@
  *   「要不要开工」、点头后在同一段对话里接着做（聊天层方案卡，plan-approval.ts，假网关逐家实测）——这一档写「方案你点头了再…」；
  *   Codex / Grok 这一档是只读沙箱，Cursor 没法在假网关下核实，照旧写「不…，告诉你怎么…」
  */
-import type { StarterContext } from "./chat-empty-start.ts";
 import { isNewChatKey } from "./quick-chat.ts";
 import { readerReuseKey } from "./reader.ts";
 
 export type PermissionTierId = "discuss" | "ask" | "auto" | "full";
 
 export const PERMISSION_ORDER: readonly PermissionTierId[] = ["discuss", "ask", "auto", "full"];
-
-export interface PermissionExample {
-  /** 「假如它要」后面的动词 */
-  verb: string;
-  /** 动作对象：命令或文件名，等宽显示 */
-  target: string;
-  outcomes: Record<PermissionTierId, string>;
-}
-
-/** 先出方案 = 计划模式、写完方案能在同一段对话里点头开工的家（本机假网关实测过方案确认那一屏的） */
-export const PLAN_FIRST_AGENTS: ReadonlySet<string> = new Set(["claude-code", "codebuddy", "gemini", "kimi", "qwen", "opencode"]);
-
-function example(verb: string, target: string, discuss: string, planFirst: boolean): PermissionExample {
-  return {
-    verb,
-    target,
-    outcomes: {
-      discuss: planFirst ? `方案你点头了再${verb}` : discuss,
-      ask: "先停下来问你",
-      auto: `直接${verb}；删文件这类才问`,
-      full: `直接${verb}，删文件也不问`,
-    },
-  };
-}
-
-export function permissionExample(context: StarterContext, agentId?: string | null): PermissionExample {
-  const planFirst = Boolean(agentId && PLAN_FIRST_AGENTS.has(agentId));
-  switch (context) {
-    case "coding":
-      return example("跑", "npm test", "不跑，告诉你怎么跑", planFirst);
-    case "research":
-      return example("改", "manuscript/draft.md", "不改，说给你听怎么改", planFirst);
-    case "office":
-      return example("改", "周报.docx", "不改，说给你听怎么改", planFirst);
-    default:
-      return example("建", "一个新文件", "不建，告诉你怎么做", planFirst);
-  }
-}
 
 /** ⇧Tab：下一档（跳过不可用的）；current 不知道时从第一档可用的开始；一档都不可用返回 null */
 export function nextPermissionTier(

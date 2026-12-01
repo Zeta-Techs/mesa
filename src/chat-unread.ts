@@ -21,11 +21,6 @@ export function unreadKeyOf(r: { tabId: string; agentId: string; sessionId?: str
   return r.sessionId ? `${r.agentId}\n${r.sessionId}` : `tab:${r.tabId}`;
 }
 
-/** 侧栏对话行查自己有没有「没看」：会话键（列表里的那一行）或开着它的标签的键 */
-export function sessionUnreadKey(agent: string, sessionId: string): string {
-  return `${agent}\n${sessionId}`;
-}
-
 export function nextUnread(input: {
   prev: readonly string[];
   /** 上一次的各标签状态（比较「这一轮刚做完」用） */

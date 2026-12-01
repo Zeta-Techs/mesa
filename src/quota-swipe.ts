@@ -9,13 +9,6 @@ import {
 } from "./plan-quota.ts";
 import type { PlanQuotaDto } from "./types.ts";
 
-/** 跟手位移（旧单帧接口，保留兼容单测） */
-export function swipeFollowOffset(dx: number, canGo: boolean): number {
-  const sign = dx < 0 ? -1 : 1;
-  const mag = Math.abs(dx);
-  return sign * (canGo ? Math.min(mag * 0.35, 28) : Math.min(mag * 0.12, 10));
-}
-
 /** 连续轮播轨跟手位移：可切换方向近 1:1 顺滑拖出下一张，到头方向阻尼回弹 */
 export function carouselDragOffset(dx: number, canGo: boolean, width: number): number {
   if (dx === 0) return 0;

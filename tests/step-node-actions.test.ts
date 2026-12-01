@@ -7,7 +7,6 @@ import {
   papersImportFocus,
   stepNodeAction,
   stepNodeReady,
-  stepNodeWaiting,
   type StepNodeActionContext,
 } from "../src/step-node-actions.ts";
 import type { StepFlowNode } from "../src/step-flow.ts";
@@ -129,49 +128,6 @@ test("就绪口径：待评审 / 已保存 / CLI 停在提示符（active+非 bu
   assert.equal(stepNodeReady("pending", null, noCount), false);
   assert.equal(stepNodeReady("active", "working", noCount), false);
   assert.equal(stepNodeReady("active", "confirm", noCount), false);
-});
-
-test("压暗与就绪是同一口径的反面：就绪的行不压暗", () => {
-  const h = { timing: "after", title: "下载付费墙文献全文" };
-  for (const [status, attention, expected] of [
-    ["review", null, false],
-    ["done", null, false],
-    ["active", "done", false],
-    ["active", null, false],
-    ["active", "working", true],
-    ["active", "confirm", true],
-    ["pending", null, true],
-  ] as const) {
-    assert.equal(
-      stepNodeWaiting(status, attention, { ...h, expectedCount: undefined }, false),
-      expected,
-      `${status}/${attention}`,
-    );
-  }
-  // 已完成的行不压暗
-  assert.equal(
-    stepNodeWaiting("active", "working", { ...h, expectedCount: undefined }, true),
-    false,
-  );
-  // 待确认清单已经挂在这一行上，不能因为检索会话没标完成就发灰
-  assert.equal(
-    stepNodeWaiting(
-      "active",
-      "working",
-      { ...h, title: "核对待确认篇目", expectedCount: undefined },
-      false,
-    ),
-    false,
-  );
-  assert.equal(
-    stepNodeWaiting(
-      "active",
-      "working",
-      { ...h, title: "逐条决定审查报告", target: "manuscript/review-report.md", expectedCount: undefined },
-      false,
-    ),
-    false,
-  );
 });
 
 test("human：去笔记夹与资料库同步排在就绪门之前，未就绪时给灰着的按钮", () => {
@@ -392,35 +348,6 @@ test("review：待评审必给，进行中只在 Agent 出字/等确认时藏起
 test("讨论与输入节点不出动作", () => {
   for (const kind of ["discuss", "input"] as const) {
     assert.equal(stepNodeAction(node(kind), ctx({ runStatus: "review" })), null, kind);
-  }
-});
-
-test("压暗的行里不会躺着可点的按钮", () => {
-  // 两条口径（stepNodeWaiting / stepNodeAction）各写一遍，分叉就会出现「灰行里有活按钮」
-  const titles = [
-    "下载付费墙文献全文",
-    "填学校格式规范",
-    "同步到文献库",
-    "核对待确认篇目",
-  ];
-  for (const title of titles) {
-    for (const target of ["", "papers/", "submission/spec.md"]) {
-      for (const status of ["pending", "active", "review", "done"] as const) {
-        for (const attention of ["working", "confirm", "done", null] as const) {
-          for (const expectedCount of [undefined, 5]) {
-            const human = humanState({ title, timing: "after", target, expectedCount });
-            const n = humanNode(human);
-            const waiting = stepNodeWaiting(status, attention, human, false);
-            if (!waiting) continue;
-            assert.equal(
-              stepNodeAction(n, ctx({ runStatus: status, agentAttention: attention })),
-              null,
-              `压暗却给了入口：${title} / ${target} / ${status} / ${attention} / ${expectedCount}`,
-            );
-          }
-        }
-      }
-    }
   }
 });
 

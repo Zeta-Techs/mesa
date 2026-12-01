@@ -213,11 +213,6 @@ export function searchPdfProbes(includedText: string): { id: string; title: stri
   return out;
 }
 
-/** 「纳入 40 篇 · 待确认 3 · 已有全文 31 · 缺全文 9（· 仅摘要 1）」。没有的分项不出。 */
-export function searchProgressLine(p: SearchProgress, skipped = 0): string {
-  return searchProgressParts(p, skipped).join(" · ");
-}
-
 export function searchProgressParts(p: SearchProgress, skipped = 0): string[] {
   const parts = [`纳入 ${p.included} 篇${p.reviews ? `（综述 ${p.reviews}）` : ""}`];
   if (p.pending > 0) parts.push(`待确认 ${p.pending}`);
@@ -267,29 +262,6 @@ export function figurePlanLine(p: FigurePlan): string {
   if (p.citeOnly > 0) parts.push(`直接引原图 ${p.citeOnly} 处`);
   if (p.tables > 0) parts.push(`对照表 ${p.tables} 张`);
   return `用图计划：${parts.join(" · ")}`;
-}
-
-/** 速读表 notes/skim.md 有几行（每张表各去掉自己的表头与分隔行）。综述精读第一轮研究论文只速读（2026-11-05 用户拍板），
- *  「已写笔记」不数它们，单给一行「速读 N 篇」。按主题分成几张表时逐张数；文件里另有别的表（如按主题的小计）时
- *  只数表头像速读表的（有「新在哪」或「主要结论」列），一张都不像才全数。没有表返回 null。 */
-export function skimRowCount(text: string): number | null {
-  const tables: { header: string; rows: number }[] = [];
-  let current: { header: string; rows: number } | null = null;
-  for (const raw of text.split(/\r?\n/)) {
-    const l = raw.trim();
-    if (!l.startsWith("|")) {
-      current = null;
-      continue;
-    }
-    if (/^\|(\s*:?-{2,}:?\s*\|)+$/.test(l)) continue;
-    if (!current) {
-      current = { header: l, rows: 0 };
-      tables.push(current);
-    } else current.rows += 1;
-  }
-  if (tables.length === 0) return null;
-  const skim = tables.filter((t) => /新在哪|主要结论/.test(t.header));
-  return (skim.length > 0 ? skim : tables).reduce((n, t) => n + t.rows, 0);
 }
 
 /** 大纲 outline.md 的定框架与覆盖检查（综述回路三期）：「## 定框架记录」表里第 1–6 问有几问填了人的选择，
