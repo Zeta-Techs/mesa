@@ -108,14 +108,22 @@ test("RightPaneTabBar：按需标签 + 分组添加菜单展示实况数字，�
     });
 
     const doc = env.dom.window.document;
-    // 打开「+」分组菜单
+    // 文件标签保持精炼模块名「文件」，长文件名收进 tooltip，不挤裁相邻标签
+    const filesTab = Array.from(doc.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("文件"),
+    );
+    assert.ok(filesTab, "文件模块标签应展示简洁「文件」而非长文件名");
+    assert.ok(!filesTab.textContent?.includes("notes.md"), "长文件名不应直接撑宽顶栏标签");
+
+    // 打开「+」分组菜单（经 portal 挂到 body 并按视口右缘钳制）
     const addBtn = doc.querySelector('button[aria-label="添加右侧面板"]') as HTMLButtonElement;
     assert.ok(addBtn);
     await act(async () => {
       addBtn.click();
     });
-    const menu = doc.querySelector('[role="menu"]');
+    const menu = doc.querySelector('[role="menu"]') as HTMLElement | null;
     assert.ok(menu, "点击 + 应弹出分组添加菜单");
+    assert.equal(menu.parentElement, doc.body, "+ 菜单应经 portal 挂入 document.body 避免被容器裁切");
     assert.ok(menu.textContent?.includes("+42") && menu.textContent?.includes("−7"));
     assert.ok(menu.textContent?.includes(":5173"));
     assert.ok(menu.textContent?.includes("侧边对话") && menu.textContent?.includes("后台任务"));

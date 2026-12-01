@@ -3,6 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
@@ -15,6 +16,7 @@ import {
   RotateCw,
   X,
 } from "lucide-react";
+import { IS_MAC } from "../hotkeys";
 import { useAppStore } from "../store";
 import { buildXtermTheme } from "../pages/TerminalView";
 import { monoFallbackStack, terminalFontStack } from "../terminal-font";
@@ -51,6 +53,10 @@ function AuxShellInstance({
   const fitRef = useRef<FitAddon | null>(null);
   const ptyIdRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const [restartTick, setRestartTick] = useState(0);
 
   const settings = useAppStore((s) => s.settings);
@@ -75,10 +81,13 @@ function AuxShellInstance({
       lineHeight: 1.35,
       scrollback: 3000,
       theme: buildXtermTheme(themeId, paletteId, customTheme),
-      allowProposedApi: false,
+      allowProposedApi: true,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    const unicode11 = new Unicode11Addon();
+    term.loadAddon(unicode11);
+    term.unicode.activeVersion = "11";
     term.loadAddon(
       new WebLinksAddon((_ev, uri) => {
         void openUrl(uri).catch(() => {});
@@ -87,6 +96,33 @@ function AuxShellInstance({
     term.open(host);
     termRef.current = term;
     fitRef.current = fit;
+
+    // 常用复制/粘贴快捷键：有选区时 Ctrl/⌘+C 复制而不发送 SIGINT；Ctrl/⌘+V 走剪贴板粘贴
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type !== "keydown") return true;
+      const mod = IS_MAC ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey;
+      if (mod && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "c" && term.hasSelection()) {
+        void navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
+        term.clearSelection();
+        return false;
+      }
+      if (mod && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "v") {
+        const id = ptyIdRef.current;
+        if (id && navigator.clipboard?.readText) {
+          ev.preventDefault();
+          void navigator.clipboard
+            .readText()
+            .then((text) => {
+              if (text && ptyIdRef.current === id) {
+                void invoke("pty_write", { ptyId: id, data: text }).catch(() => {});
+              }
+            })
+            .catch(() => {});
+          return false;
+        }
+      }
+      return true;
+    });
 
     const dataSub = term.onData((data) => {
       const id = ptyIdRef.current;
@@ -143,16 +179,20 @@ function AuxShellInstance({
     }
   }, [themeId, paletteId, customTheme, fontSize, fontFamily, visible, active]);
 
-  // 可见切换后重新 fit 并聚焦
+  // 同步后端 PTY 可见门控（pty.rs 默认 visible=false 积压 backlog，设为 true 立即补发并持续流式推送）
   useEffect(() => {
+    const id = ptyIdRef.current;
+    if (id) {
+      void invoke("pty_set_visible", { ptyId: id, visible: visible && active }).catch(() => {});
+    }
     if (!visible || !active) return;
     const raf = window.requestAnimationFrame(() => {
       try {
         fitRef.current?.fit();
-        const id = ptyIdRef.current;
+        const curId = ptyIdRef.current;
         const term = termRef.current;
-        if (id && term && term.cols > 0 && term.rows > 0) {
-          void invoke("pty_resize", { ptyId: id, cols: term.cols, rows: term.rows }).catch(() => {});
+        if (curId && term && term.cols > 0 && term.rows > 0) {
+          void invoke("pty_resize", { ptyId: curId, cols: term.cols, rows: term.rows }).catch(() => {});
         }
         term?.focus();
       } catch {
@@ -201,7 +241,7 @@ function AuxShellInstance({
         spawnedId = ptyId;
         ptyIdRef.current = ptyId;
         output.onmessage = (msg) => {
-          const text = typeof msg === "string" ? msg : decoder.decode(msg);
+          const text = typeof msg === "string" ? msg : decoder.decode(msg, { stream: true });
           const term = termRef.current;
           if (!term) return;
           term.write(text, () => {
@@ -224,6 +264,23 @@ function AuxShellInstance({
           return;
         }
         await invoke("pty_subscribe", { ptyId, channel: output, replay: false });
+        // 关键：后端 spawn_tracked 默认 visible=false，必须在订阅通道后显式置可见才会刷出提示符与实时输出
+        const isShown = visibleRef.current && activeRef.current;
+        await invoke("pty_set_visible", { ptyId, visible: isShown });
+        if (isShown) {
+          window.requestAnimationFrame(() => {
+            try {
+              fitRef.current?.fit();
+              const term = termRef.current;
+              if (term && term.cols > 0 && term.rows > 0) {
+                void invoke("pty_resize", { ptyId, cols: term.cols, rows: term.rows }).catch(() => {});
+              }
+              term?.focus();
+            } catch {
+              /* ignore */
+            }
+          });
+        }
       } catch (err) {
         if (!cancelled) {
           onStatusChange(shell.id, { error: String(err) });
@@ -293,7 +350,7 @@ function AuxShellInstance({
           </button>
         </div>
       )}
-      <div ref={hostRef} className="min-h-0 flex-1 px-2 py-1.5" />
+      <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden px-2 py-1.5" />
     </div>
   );
 }

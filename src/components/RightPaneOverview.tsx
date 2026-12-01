@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   Activity,
   ChevronRight,
@@ -54,18 +55,22 @@ export default function RightPaneOverview({
     };
   }, [open, onClose]);
 
-  if (!open || !anchorRect) return null;
+  if (!open || !anchorRect || typeof document === "undefined") return null;
 
   const bgTotal = summary.bgRunCount + summary.bgPortCount;
-  const rightOffset = Math.max(10, window.innerWidth - anchorRect.right);
+  const MENU_W = 264;
+  const left = Math.max(
+    8,
+    Math.min(anchorRect.right - MENU_W, window.innerWidth - MENU_W - 8),
+  );
 
-  return (
+  return createPortal(
     <div
       ref={ref}
       role="menu"
       aria-label="工作栏概览"
-      style={{ top: anchorRect.bottom + 6, right: rightOffset }}
-      className="ccode-float-surface fixed z-50 w-64 rounded-xl border border-field p-2"
+      style={{ top: anchorRect.bottom + 6, left, width: MENU_W }}
+      className="ccode-float-surface fixed z-50 rounded-xl border border-field p-2"
     >
       <div className="flex items-center justify-between px-2 pb-1.5 pt-0.5 text-micro text-l3">
         <span className="font-medium">工作栏概览</span>
@@ -204,6 +209,7 @@ export default function RightPaneOverview({
           </button>
         </>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
