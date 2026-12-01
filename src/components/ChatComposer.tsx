@@ -1286,6 +1286,12 @@ export default function ChatComposer({
     ...promptList.map((p) => ({ cmd: `prompt:${p.id}`, hint: promptLabel(p), prompt: p })),
   ];
   const slashActive = Math.min(slashIdx, Math.max(0, slashList.length - 1));
+  const slashListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!slashOpen || slashList.length === 0) return;
+    const el = slashListRef.current?.querySelector<HTMLElement>(`[data-slash-idx="${slashActive}"]`);
+    el?.scrollIntoView?.({ block: "nearest" });
+  }, [slashOpen, slashActive, slashList.length]);
 
   /** 提示词进输入框：只填不发，光标停在末尾，人改完再发 */
   function insertPrompt(p: PromptItem, fromSlash: boolean) {
@@ -1366,63 +1372,86 @@ export default function ChatComposer({
           data-tone-flash={toneFlash || undefined}
           className="ccode-composer-box relative overflow-visible rounded-xl border border-composer-edge bg-composer transition-colors focus-within:border-l4"
         >
-          {/* 斜杠命令面板：/ 开头弹出（命令表是各家 CLI 的保守常用集，见 src/slash-commands.ts） */}
+          {/* 斜杠命令面板：/ 开头浮在输入框上方，限高内滚避免长命令列表顶出窗口；底栏固定提示不随滚动消失 */}
           {slashList.length > 0 && (
-            <div className="border-b border-hairline px-1.5 py-1.5">
-              {slashList.map((c, i) => (
-                <div key={`${c.mesa ? "m" : "c"}${c.cmd}`}>
-                  {i === 0 && mesaList.length > 0 && (
-                    <div className="px-2 pb-0.5 pt-0.5 text-micro text-l4">Mesa</div>
-                  )}
-                  {i === mesaList.length && cliList.length > 0 && (
-                    <div
-                      className={`px-2 pb-0.5 pt-1 text-micro text-l4 ${
-                        mesaList.length > 0 ? "mt-1 border-t border-hairline" : ""
-                      }`}
-                    >
-                      {agentId ? "命令（写进终端）" : "命令"}
-                    </div>
-                  )}
-                  {i === mesaList.length + cliList.length && promptList.length > 0 && (
-                    <div
-                      className={`px-2 pb-0.5 pt-1 text-micro text-l4 ${
-                        mesaList.length + cliList.length > 0 ? "mt-1 border-t border-hairline" : ""
-                      }`}
-                    >
-                      提示词（填进输入框，不直接发）
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onMouseEnter={() => setSlashIdx(i)}
-                    onClick={() => pickSlash(c.cmd, Boolean(c.mesa))}
-                    title={c.prompt?.body}
-                    className={`flex w-full items-baseline gap-2 rounded-sm px-2 py-1 text-left text-xs ${
-                      i === slashActive ? "bg-hover text-l1" : "text-l2"
-                    }`}
-                  >
-                    {c.prompt ? (
-                      <>
-                        <MessageSquareText size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 self-center text-l3" />
-                        <span className="shrink-0">{promptLabel(c.prompt)}</span>
-                        <span className="min-w-0 truncate text-l4">{promptPreview(c.prompt)}</span>
-                      </>
-                    ) : c.mesa ? (
-                      <>
-                        <span className="shrink-0">{c.mesa.label}</span>
-                        <span className="min-w-0 truncate text-l4">{c.mesa.hint}</span>
-                        <span className="ml-auto shrink-0 font-mono text-micro text-l4">{c.cmd}</span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="shrink-0 font-mono">{c.cmd}</span>
-                        <span className="min-w-0 truncate text-l4">{c.hint}</span>
-                      </>
+            <div
+              data-slash-panel="1"
+              className="absolute inset-x-0 bottom-full z-40 mb-2 overflow-hidden rounded-xl border border-field ccode-float-surface ccode-menu-surface shadow-lg"
+            >
+              <div
+                ref={slashListRef}
+                role="listbox"
+                aria-label="斜杠命令"
+                className="max-h-[min(19rem,45vh)] overflow-y-auto p-1.5"
+              >
+                {slashList.map((c, i) => (
+                  <div key={`${c.mesa ? "m" : "c"}${c.cmd}`}>
+                    {i === 0 && mesaList.length > 0 && (
+                      <div className="px-2.5 pb-0.5 pt-0.5 text-micro text-l4">Mesa</div>
                     )}
-                  </button>
-                </div>
-              ))}
-              <p className="px-2 pt-1 text-micro text-l4">
+                    {i === mesaList.length && cliList.length > 0 && (
+                      <div
+                        className={`flex items-center justify-between px-2.5 pb-0.5 pt-1 text-micro text-l4 ${
+                          mesaList.length > 0 ? "mt-1 border-t border-hairline pt-1.5" : ""
+                        }`}
+                      >
+                        <span>
+                          {agentId
+                            ? dynamicSlashCommands?.length
+                              ? "命令"
+                              : "命令（写进终端）"
+                            : "命令"}
+                        </span>
+                        {cliList.length > 8 && (
+                          <span className="font-mono tabular-nums">{cliList.length}</span>
+                        )}
+                      </div>
+                    )}
+                    {i === mesaList.length + cliList.length && promptList.length > 0 && (
+                      <div
+                        className={`px-2.5 pb-0.5 pt-1 text-micro text-l4 ${
+                          mesaList.length + cliList.length > 0 ? "mt-1 border-t border-hairline pt-1.5" : ""
+                        }`}
+                      >
+                        提示词（填进输入框，不直接发）
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={i === slashActive}
+                      data-slash-idx={i}
+                      onMouseEnter={() => setSlashIdx(i)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => pickSlash(c.cmd, Boolean(c.mesa))}
+                      title={c.prompt?.body ?? (c.hint || undefined)}
+                      className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                        i === slashActive ? "bg-hover text-l1" : "text-l2"
+                      }`}
+                    >
+                      {c.prompt ? (
+                        <>
+                          <MessageSquareText size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                          <span className="shrink-0 font-medium">{promptLabel(c.prompt)}</span>
+                          <span className="min-w-0 truncate text-l4">{promptPreview(c.prompt)}</span>
+                        </>
+                      ) : c.mesa ? (
+                        <>
+                          <span className="shrink-0 font-medium">{c.mesa.label}</span>
+                          <span className="min-w-0 truncate text-l4">{c.mesa.hint}</span>
+                          <span className="ml-auto shrink-0 font-mono text-micro text-l4">{c.cmd}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="shrink-0 font-mono font-medium">{c.cmd}</span>
+                          {c.hint && <span className="min-w-0 truncate text-l4">{c.hint}</span>}
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <p className="border-t border-hairline px-3 py-1.5 text-micro text-l4">
                 Enter 发送选中命令（提示词只填进输入框）· Tab 只补全不发送 · Esc 收起
               </p>
             </div>
@@ -1430,26 +1459,28 @@ export default function ChatComposer({
           {/* @ 引用项目文件：刚打的 @ 列最近改过的文件，接着打字在工作目录里搜（search_files）；
               搜不到不露面板，免得「@张三」也弹 */}
           {mention && mentionHits.length > 0 && (
-            <div className="border-b border-hairline px-1.5 py-1.5">
-              {mention.query === "" && (
-                <p className="px-2 pb-0.5 text-micro text-l4">最近改过的文件 · 接着打字搜整个文件夹</p>
-              )}
-              {mentionHits.map((h, i) => (
-                <button
-                  key={h.path}
-                  type="button"
-                  onMouseEnter={() => setMentionIdx(i)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => pickMention(h)}
-                  className={`flex w-full items-baseline gap-2 rounded-sm px-2 py-1 text-left text-xs ${
-                    i === mentionIdx ? "bg-hover text-l1" : "text-l2"
-                  }`}
-                >
-                  <span className="shrink-0">{h.name}{h.isDir ? "/" : ""}</span>
-                  <span className="min-w-0 truncate font-mono text-micro text-l4">{h.rel}</span>
-                </button>
-              ))}
-              <p className="px-2 pt-1 text-micro text-l4">
+            <div className="absolute inset-x-0 bottom-full z-40 mb-2 overflow-hidden rounded-xl border border-field ccode-float-surface ccode-menu-surface shadow-lg">
+              <div className="max-h-[min(17rem,40vh)] overflow-y-auto p-1.5">
+                {mention.query === "" && (
+                  <p className="px-2.5 pb-0.5 text-micro text-l4">最近改过的文件 · 接着打字搜整个文件夹</p>
+                )}
+                {mentionHits.map((h, i) => (
+                  <button
+                    key={h.path}
+                    type="button"
+                    onMouseEnter={() => setMentionIdx(i)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pickMention(h)}
+                    className={`flex w-full items-baseline gap-2 rounded-md px-2.5 py-1.5 text-left text-xs ${
+                      i === mentionIdx ? "bg-hover text-l1" : "text-l2"
+                    }`}
+                  >
+                    <span className="shrink-0">{h.name}{h.isDir ? "/" : ""}</span>
+                    <span className="min-w-0 truncate font-mono text-micro text-l4">{h.rel}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="border-t border-hairline px-3 py-1.5 text-micro text-l4">
                 Enter 选中 · 空格或 Esc 当普通 @ · 引用的是相对路径，AI 会自己去读
               </p>
             </div>

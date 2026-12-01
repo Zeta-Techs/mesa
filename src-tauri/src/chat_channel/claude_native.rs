@@ -360,7 +360,11 @@ pub(crate) fn extract_commands(list: &Value) -> Vec<ChannelCommandDto> {
             continue;
         };
         let name = raw_name.trim().trim_start_matches('/').to_string();
-        if name.is_empty() || out.iter().any(|c: &ChannelCommandDto| c.name.eq_ignore_ascii_case(&name)) {
+        // 双下划线开头（如 __remote-workflow）是 CLI 内部调度命令，不暴露到用户斜杠面板
+        if name.is_empty()
+            || name.starts_with("__")
+            || out.iter().any(|c: &ChannelCommandDto| c.name.eq_ignore_ascii_case(&name))
+        {
             continue;
         }
         out.push(ChannelCommandDto {
@@ -918,7 +922,7 @@ mod tests {
 
     #[test]
     fn extract_commands_parses_init_strings_and_initialize_objects() {
-        let from_init = extract_commands(&json!(["compact", "/review", "COMPACT", ""]));
+        let from_init = extract_commands(&json!(["compact", "/review", "COMPACT", "__remote-workflow", ""]));
         assert_eq!(from_init.len(), 2);
         assert_eq!(from_init[0].name, "compact");
         assert_eq!(from_init[1].name, "review");

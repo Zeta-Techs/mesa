@@ -1133,7 +1133,28 @@ impl Tracker {
             ChannelEvent::NativeConfig(cfg) => {
                 self.snap.native_config = Some(cfg);
             }
-            ChannelEvent::Commands(cmds) => {
+            ChannelEvent::Commands(mut cmds) => {
+                // Claude `system:init` 的 `slash_commands` 只有命令名数组，晚于 `initialize` 回包到达时
+                // 保留已收到的 description / input_hint，避免覆盖成无说明的裸命令
+                if !self.snap.commands.is_empty() {
+                    for cmd in &mut cmds {
+                        if cmd.description.is_none() || cmd.input_hint.is_none() {
+                            if let Some(prev) = self
+                                .snap
+                                .commands
+                                .iter()
+                                .find(|p| p.name.eq_ignore_ascii_case(&cmd.name))
+                            {
+                                if cmd.description.is_none() {
+                                    cmd.description = prev.description.clone();
+                                }
+                                if cmd.input_hint.is_none() {
+                                    cmd.input_hint = prev.input_hint.clone();
+                                }
+                            }
+                        }
+                    }
+                }
                 self.snap.commands = cmds;
             }
             ChannelEvent::Plan(entries) => {
