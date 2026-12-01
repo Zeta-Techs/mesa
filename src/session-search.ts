@@ -20,8 +20,9 @@ function isCjk(c: string): boolean {
   );
 }
 
+/** 与后端 is_trim_punct 同口径：ASCII 标点全集（含 - _）+ 中文标点与弯引号 */
 function isTrimPunct(c: string): boolean {
-  return /[.,;:!?()[\]{}"'`~@#$%^&*+=|\\/<>，。；：！？、""''（）【】《》]/.test(c);
+  return /^[!-/:-@[-`{-~，。；：！？、“”‘’（）【】《》]$/.test(c);
 }
 
 function trimPunct(s: string): string {

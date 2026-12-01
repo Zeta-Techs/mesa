@@ -1,0 +1,38 @@
+{
+  "_doc": "Run 入口幂等键 → 任务类型的前后端共读夹具：src-tauri/src/runs.rs canonicalize_reuse_key / infer_task_kind 与 src/run-model.ts canonicalizeReuseKey / inferTaskKind 都按这份逐条比对（tests/run-model.test.ts、runs/tests.rs）。改推断规则先改这里，两边测试都要绿。",
+  "canonical": [
+    { "key": "wt:/t", "expect": "lane:/t" },
+    { "key": "lane:/t", "expect": "lane:/t" },
+    { "key": "  wt:/t  ", "expect": "lane:/t" },
+    { "key": "", "expect": "" }
+  ],
+  "cases": [
+    { "key": "login:claude-code", "isolation": "/x", "kind": "login" },
+    { "key": "login:codex", "isolation": "/x", "kind": "login" },
+    { "key": "reader:/p", "isolation": "/p", "kind": "reader" },
+    { "key": "reader:/p\n/p/papers/a.pdf", "isolation": "/p", "kind": "reader" },
+    { "key": "watch:s1:/p", "isolation": "/p", "kind": "watch" },
+    { "key": "office:/p:file", "isolation": "/p", "kind": "office_doc" },
+    { "key": "free:/p:task", "isolation": "/p", "kind": "free_research" },
+    { "key": "free:task-1", "isolation": "/Users/me/project", "kind": "free_research" },
+    { "key": "research:/p", "isolation": "/p", "kind": "free_research" },
+    { "key": "ws:/wt", "isolation": "/wt", "kind": "pipeline_step" },
+    { "key": "wt:/t", "isolation": "/t", "kind": "coding_lane" },
+    { "key": "  wt:/t  ", "isolation": "/t", "kind": "coding_lane" },
+    { "key": "lane:/t", "isolation": "/t", "kind": "coding_lane" },
+    { "key": "coding:/repo:project", "isolation": "/repo", "kind": "coding_lane" },
+    { "key": "headless:ai-prompt:x", "isolation": "/tmp", "kind": "scratch" },
+    { "key": "headless:ai-prompt:x", "isolation": "/Users/me/ccode/worktrees/r/feat", "kind": "scratch" },
+    { "key": "custom:r1:/Users/me/ccode/worktrees/r/feat", "isolation": "/Users/me/ccode/worktrees/r/feat", "kind": "coding_lane" },
+    { "key": "custom:x", "isolation": "/Users/me/ccode/workspaces/r/s", "kind": "pipeline_step" },
+    { "key": "", "isolation": "/Users/me/ccode/scratch/a", "kind": "scratch" },
+    { "key": "", "isolation": "/Users/me/ccode/workspaces/r/lit", "kind": "pipeline_step" },
+    { "key": "", "isolation": "/Users/me/ccode/worktrees/r/feat", "kind": "coding_lane" },
+    { "key": "", "isolation": "C:\\Users\\me\\ccode\\scratch\\a", "kind": "scratch" },
+    { "key": "", "isolation": "C:\\Users\\me\\ccode\\workspaces\\r\\lit", "kind": "pipeline_step" },
+    { "key": "", "isolation": "C:\\Users\\me\\ccode\\worktrees\\r\\feat", "kind": "coding_lane" },
+    { "key": "", "isolation": "/Users/me/ccode/workspaces", "kind": "scratch" },
+    { "key": "task:task-1", "isolation": "/Users/me/project", "kind": "scratch" },
+    { "key": "", "isolation": "/Users/me/project", "kind": "scratch" }
+  ]
+}

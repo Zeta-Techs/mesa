@@ -461,7 +461,8 @@ task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTa
   run-overview.ts            # 运行中聚合视图纯逻辑（按「要你管」排序）+ 项目列表状态点 projectRailStatus
 run-announce.ts            # 顶部岛跑完播报纯逻辑（App.tsx 算、TopNavCapsule 休眠面报一行）：只报「跑完/断开」事件不持状态——等确认归收件箱，收件箱已持有计数的岛不得再持一份；runFinished 去重（attention 在会话尾部 sticky，同回合反复上报不重播；failed=此前 running 现在不 running 且不在等确认，正常退出与崩溃不区分——对用户都是「它没了」）；mergeAnnouncements 1.5s 窗口内同标签后到顶替、多标签同结局合并成「N 个已跑完」不轮流霸屏；停留 4s 刻意不跟随导航收起档（用户选「立即」是嫌导航挡路，不是嫌播报碍事）（tests/run-announce.test.ts）
                              # + tabRunInput（标签折成 terminalRunInputs 一行；没上报状态先用开标签时的 Agent / 目录 / 要接的会话，侧栏不闪「新对话」）
-  run-model.ts               # Project→Task→Run 前端镜像：inferTaskKind / 工作台白名单 isWorkbenchSurfaceRun
+  run-model.ts               # Project→Task→Run 前端镜像：inferTaskKind / canonicalizeReuseKey（与 runs.rs 共读
+                             # tests/fixtures/run-task-kind.json）/ 工作台白名单 isWorkbenchSurfaceRun
                              # （登录/无头/空闲 shell 不进「正在进行」；阅读标签还开着则进）/
                              # pickRecoverableRun 找回可恢复 Run（排除 internal/login/watch/reader——阅读关掉就离开，
                              # 不进找回链）/ isRunProcessLive 活进程判定（保留标签不算运行中）（tests/run-model.test.ts）
@@ -1251,7 +1252,8 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   academic-mcp.ts            # 检索步「配置学术检索 MCP」：预设名、登录注入；登录态由 academic_mcp_login_status 回一句现状（tests/academic-mcp.test.ts）
   session-filter.ts          # 对话页筛选纯逻辑 + 列表行项目名 sessionProjectLabel（Claude 编码目录名经 claudeProjectDirName 认回项目；tests/session-filter.test.ts）；
                              #   PROJECT_SESSION_EXCLUDE_HINTS = 侧栏 / 工作台 / 任务卡不列的按钮拉起会话（问 AI、沉浸阅读），接力简报 2026-10-24 起照列
-  session-search.ts          # 对话搜索纯逻辑：分词、元数据即时过滤、正文命中合并排序
+  session-search.ts          # 对话搜索纯逻辑：分词、元数据即时过滤、正文命中合并排序；parseSearchQuery 与后端 parse_query
+                             #   共读 tests/fixtures/session-search-query.json（改语法先改夹具，两边测试都要绿）
   session-slim.ts            # 会话瘦身纯逻辑（撞网关 413）：提示条/菜单项出现条件、拦路原因（Mesa 终端在跑 / 最近一分钟有写入）、瘦身后体积预告、结果文案（tests/session-slim.test.ts）
   session-transfer.ts        # 会话导入向导纯逻辑：状态文案、目标目录预填、可否执行
   ledger-commit.ts           # 已保存步骤在项目根改清单（纳入 / 移出 / 类型 / 待获取）后统一提交：invoke commit_project_ledger，只认 papers/ 六个清单文件，失败只报不撤（tests/ledger-commit.test.ts）
@@ -1585,7 +1587,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   摘录锚点 best_anchor：整句 > 驱动词窗内种数最多 > 任一词首现；命中位置不在搜索时算，
                              #   打开结果时 locate_session_matches 现算整段对话全部命中（只认已列出的对话文件，前端
                              #   上一处/下一处按 around 重新取页）；搜索语法 parse_query（引号整句必须出现、agent/role/
-                             #   after/before 及中文键，前端 session-search.ts parseSearchQuery 双端镜像，改一边必须改另一边）
+                             #   after/before 及中文键，前端 session-search.ts parseSearchQuery 双端镜像，
+                             #   两侧测试共读 tests/fixtures/session-search-query.json）
   session_slim.rs            # 会话瘦身（仅 Claude Code，撞网关 413 Request body too large）：inspect 只读估算下次请求体大小与较早截图数（<8MB 免扫描，
                              #   压缩边界之前不算）；apply 原地把较早的 base64 截图/文档换文字占位、留最近 6 张，没动的行逐字节原样，写前完整备份
                              #   到 <配置目录>/ccode/backups/session-slim/、最近 60 秒有写入拒绝、复核源文件未变、tmp+rename 保持 mtime；

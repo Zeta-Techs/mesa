@@ -282,6 +282,10 @@ fn norm_date(v: &str) -> Option<String> {
     }
     let mut out = Vec::new();
     for (i, p) in parts.iter().enumerate() {
+        // u32::parse 认前导 `+`，前端只认纯数字
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
         let n: u32 = p.parse().ok()?;
         let ok = match i {
             0 => (1970..=2100).contains(&n),
@@ -1520,23 +1524,43 @@ mod tests {
         assert_eq!(driving_tokens(&only), vec!["酶"], "全是单字时单字照样驱动");
     }
 
+    /// 与前端 parseSearchQuery 共读 tests/fixtures/session-search-query.json，改语法先改夹具
     #[test]
-    fn query_syntax_quotes_and_filters() {
-        let pq = parse_query(r#"agent:Claude 角色：我 after:2026-10 before:2026/10/20 "回复 超过" 「1500 字」 消融 http://x.y"#);
-        assert_eq!(pq.agents, vec!["claude"]);
-        assert_eq!(pq.role, Some(RoleFilter::User));
-        assert_eq!(pq.after.as_deref(), Some("2026-10"));
-        assert_eq!(pq.before.as_deref(), Some("2026-10-20"));
-        assert_eq!(pq.phrases, vec!["回复 超过", "1500 字"]);
-        assert_eq!(pq.tokens, vec!["回复 超过", "1500 字", "消融", "http://x.y"]);
+    fn parse_query_matches_shared_fixture() {
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/session-search-query.json")).unwrap();
+        let mut failures = Vec::new();
+        for c in doc["cases"].as_array().unwrap() {
+            let q = c["query"].as_str().unwrap();
+            let e = &c["expect"];
+            let strs = |k: &str| -> Vec<String> {
+                e[k].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect()
+            };
+            let pq = parse_query(q);
+            let role = pq.role.map(|r| match r {
+                RoleFilter::User => "user",
+                RoleFilter::Ai => "ai",
+            });
+            let got = (&pq.tokens, &pq.phrases, &pq.agents, role, pq.after.as_deref(), pq.before.as_deref());
+            let want = (
+                &strs("tokens"),
+                &strs("phrases"),
+                &strs("agents"),
+                e["role"].as_str(),
+                e["after"].as_str(),
+                e["before"].as_str(),
+            );
+            if got != want {
+                failures.push(format!("{q:?}\n  实际 {got:?}\n  夹具 {want:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "与夹具不一致：\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn free_text_excludes_quotes_and_filters() {
+        let pq = parse_query(r#"agent:Claude 角色：我 after:2026-10 "回复 超过" 「1500 字」 消融 http://x.y"#);
         assert_eq!(pq.free, "消融 http://x.y", "认不出的 x:y 当普通词");
-        // 认不出的值不吞：role:随便 当普通词
-        let pq = parse_query("role:随便 after:昨天");
-        assert_eq!(pq.role, None);
-        assert_eq!(pq.after, None);
-        assert_eq!(pq.tokens, vec!["role:随便", "after:昨天"]);
-        // 引号没闭合：剩下的整段当整句
-        assert_eq!(parse_query(r#""没闭合 的引号"#).phrases, vec!["没闭合 的引号"]);
     }
 
     #[test]
