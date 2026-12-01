@@ -252,7 +252,7 @@ async fn query_claude_row(
 // ===== Codex =====
 
 /// 这份 Codex 登录是不是 ChatGPT 登录：只看 `auth.json` 有没有 `tokens` 段，令牌内容由 `IgnoredAny` 跳过、不留在内存里
-fn codex_chatgpt_login_present(codex_home: &Path) -> bool {
+pub(crate) fn codex_chatgpt_login_present(codex_home: &Path) -> bool {
     #[derive(serde::Deserialize)]
     struct AuthShape {
         #[serde(default)]
@@ -362,23 +362,16 @@ struct CodexSnapshot {
 /// 阻塞（app-server 会话内）：读账号与额度；不是 ChatGPT 登录就报错
 fn codex_read_in(server: &mut crate::official_cli::CodexAppServer) -> Result<CodexSnapshot, String> {
     let account = server.request("account/read", serde_json::json!({}))?;
-    let acc = account.get("account").filter(|a| a.is_object());
-    if acc.and_then(|a| a.get("type")).and_then(|t| t.as_str()) != Some("chatgpt") {
-        return Err("Codex 现在没有用 ChatGPT 账号登录：到连接页重新登录".into());
-    }
-    let pick = |k: &str| {
-        acc.and_then(|a| a.get(k))
-            .and_then(|x| x.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    };
+    let (email, plan) = crate::official_cli::parse_codex_account(&account)
+        .ok_or_else(|| "Codex 现在没有用 ChatGPT 账号登录：到连接页重新登录".to_string())?;
     let limits = server.request("account/rateLimits/read", serde_json::json!({}))?;
-    Ok(CodexSnapshot {
-        email: pick("email"),
-        plan: pick("planType").map(|p| capitalize(&p)),
-        limits,
-    })
+    Ok(CodexSnapshot { email, plan: plan.map(|p| capitalize(&p)), limits })
+}
+
+/// Codex 套餐原值（free / plus / pro …）→ 显示名
+pub(crate) fn codex_plan_label(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    (!raw.is_empty()).then(|| capitalize(raw))
 }
 
 fn codex_read_blocking(codex_home: Option<&Path>, outbound: &[(String, String)]) -> Result<CodexSnapshot, String> {

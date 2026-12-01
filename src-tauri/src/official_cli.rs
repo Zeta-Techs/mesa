@@ -16,9 +16,11 @@
 //! （避免从国内出口直连官方）；没配时只有用户点刷新、用重置卡这类显式操作才查一次，走系统环境。
 //! 拉起时清掉网关 / API Key 变量（否则 CLI 走 Key 模式、不碰官方登录），Claude 另外不加载任何设置源并关掉 hooks。
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, SystemTime};
 
 const CLI_TIMEOUT: Duration = Duration::from_secs(30);
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(8);
@@ -260,6 +262,49 @@ impl Drop for CodexAppServer {
     }
 }
 
+/// `account/read` 的结果 → (邮箱, 套餐原值)；不是 ChatGPT 登录返回 None
+pub(crate) fn parse_codex_account(result: &serde_json::Value) -> Option<(Option<String>, Option<String>)> {
+    let acc = result.get("account").filter(|a| a.is_object())?;
+    if acc.get("type").and_then(|t| t.as_str()) != Some("chatgpt") {
+        return None;
+    }
+    let pick = |k: &str| {
+        acc.get(k)
+            .and_then(|x| x.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    Some((pick("email"), pick("planType")))
+}
+
+type CodexIdentity = (Option<String>, Option<String>);
+static CODEX_IDENTITY: LazyLock<Mutex<HashMap<PathBuf, (SystemTime, CodexIdentity)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 阻塞：某个 `CODEX_HOME` 当前 ChatGPT 登录的 (邮箱, 套餐原值)，给连接页显示用。问 app-server 的 `account/read`
+/// （不带 refreshToken：只读本机登录、不续期；2026-12-01 实测把代理指向不通的端口照常应答、没有外连，所以不受出网代理条件限制）。
+/// 按 `auth.json` 修改时间缓存：登录不变不重拉进程。没登录 / 问不到返回 None
+pub(crate) fn codex_identity(codex_home: &Path) -> Option<CodexIdentity> {
+    if cfg!(test) {
+        return None;
+    }
+    let mtime = std::fs::metadata(codex_home.join("auth.json")).and_then(|m| m.modified()).ok()?;
+    if let Some((at, id)) = CODEX_IDENTITY.lock().unwrap_or_else(|e| e.into_inner()).get(codex_home) {
+        if *at == mtime {
+            return Some(id.clone());
+        }
+    }
+    let outbound = crate::settings::official_outbound_env();
+    let mut server = CodexAppServer::start(Some(codex_home), &outbound).ok()?;
+    let id = parse_codex_account(&server.request("account/read", serde_json::json!({})).ok()?)?;
+    CODEX_IDENTITY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(codex_home.to_path_buf(), (mtime, id.clone()));
+    Some(id)
+}
+
 /// app-server 的一行输出若是 `id` 的应答，返回 Ok(result) 或 Err(error.message)；别的行返回 None
 pub(crate) fn codex_reply(line: &str, id: i64) -> Option<Result<serde_json::Value, String>> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
@@ -345,6 +390,14 @@ mod tests {
             codex_reply(r#"{"id":3,"error":{"code":-1,"message":"not logged in"}}"#, 3).unwrap().unwrap_err(),
             "not logged in"
         );
+    }
+
+    #[test]
+    fn codex_account_identity_only_for_chatgpt_login() {
+        let r = serde_json::json!({"account": {"type": "chatgpt", "email": "u@x.test", "planType": "plus", "workspaceName": null}});
+        assert_eq!(parse_codex_account(&r), Some((Some("u@x.test".into()), Some("plus".into()))));
+        assert_eq!(parse_codex_account(&serde_json::json!({"account": {"type": "apiKey"}})), None);
+        assert_eq!(parse_codex_account(&serde_json::json!({"account": null})), None);
     }
 
     #[test]

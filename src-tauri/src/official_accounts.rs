@@ -6,7 +6,6 @@
 //! - Antigravity CLI (`agy`)：底层写死全局单条系统钥匙串、没有官方多账号参数，只有一个默认官方号。
 //!   旧版托管快照多号（复制凭据、切号写钥匙串、自己刷新令牌）2026-12-01 撤下，启动时由 `retire_agy_snapshots` 收尾。
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -228,27 +227,8 @@ pub fn login_env_for_isolated(agent: &str, dir: &Path) -> BTreeMap<String, Strin
     env
 }
 
-// ===== 隔离账号凭据/身份只读探测（Claude / Codex） =====
-
-/// 解码 JWT 的中间 payload 段（不校验签名，仅提取非敏感展示字段 email / sub / name）
-pub(crate) fn decode_jwt_payload(jwt: &str) -> Option<Value> {
-    let mut parts = jwt.split('.');
-    let _header = parts.next()?;
-    let payload_b64 = parts.next()?;
-    let bytes = URL_SAFE_NO_PAD
-        .decode(payload_b64)
-        .or_else(|_| {
-            // 容忍带 padding 的实现
-            let padded = match payload_b64.len() % 4 {
-                2 => format!("{payload_b64}=="),
-                3 => format!("{payload_b64}="),
-                _ => payload_b64.to_string(),
-            };
-            base64::engine::general_purpose::URL_SAFE.decode(padded)
-        })
-        .ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
+// ===== 隔离账号登录态 / 身份探测 =====
+// 只看登录记录在不在（不取令牌值来用）；邮箱、套餐问官方 CLI 或读配置里的非令牌字段，都没有就不显示（safety.md「官方订阅令牌红线」）
 
 /// 从 Claude 配置目录的 `.claude.json` 只读提取账号邮箱/组织提示（非敏感）
 pub fn read_claude_account_hint(dir: &Path) -> Option<String> {
@@ -286,45 +266,16 @@ pub fn probe_isolated_claude(dir: &Path) -> (bool, Option<String>, Option<String
     }
 }
 
-/// 只读探测某个隔离 `CODEX_HOME` 的登录态、邮箱和套餐
+/// 探测某个隔离 `CODEX_HOME` 的登录态、邮箱和套餐：登录在不在只看 `auth.json` 有没有 `tokens` 段，
+/// 邮箱与套餐问 Codex app-server 的 `account/read`（本地读、按 auth.json 修改时间缓存）
 pub fn probe_isolated_codex(dir: &Path) -> (bool, Option<String>, Option<String>) {
-    let Ok(text) = std::fs::read_to_string(dir.join("auth.json")) else {
-        return (false, None, None);
-    };
-    let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        return (false, None, None);
-    };
-    let Some(tokens) = v.get("tokens") else {
-        return (false, None, None);
-    };
-    let access = tokens
-        .get("access_token")
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .unwrap_or("");
-    if access.is_empty() {
+    if !crate::official_quota::codex_chatgpt_login_present(dir) {
         return (false, None, None);
     }
-    let jwt = tokens
-        .get("id_token")
-        .and_then(|x| x.as_str())
-        .and_then(decode_jwt_payload);
-    let email = jwt
-        .as_ref()
-        .and_then(|p| p.get("email"))
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let plan = jwt
-        .as_ref()
-        .and_then(|p| p.get("https://api.openai.com/auth"))
-        .and_then(|a| a.get("chatgpt_plan_type"))
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    (true, email, plan)
+    match crate::official_cli::codex_identity(dir) {
+        Some((email, plan)) => (true, email, plan.as_deref().and_then(crate::official_quota::codex_plan_label)),
+        None => (true, None, None),
+    }
 }
 
 /// 只读探测某个隔离 `GROK_HOME` 的登录态（auth.json 中存在非空 `key` 的 OIDC / sign-in 条目）
@@ -358,25 +309,13 @@ pub fn probe_isolated_grok(dir: &Path) -> (bool, Option<String>, Option<String>)
     let Some(entry) = oidc.or(legacy) else {
         return (false, None, None);
     };
+    // 邮箱只认条目里的明文 email 字段，不解 id_token
     let email = entry
         .get("email")
         .and_then(|x| x.as_str())
-        .or_else(|| {
-            entry
-                .get("id_token")
-                .and_then(|x| x.as_str())
-                .and_then(|_| None)
-        })
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            entry
-                .get("id_token")
-                .and_then(|x| x.as_str())
-                .and_then(decode_jwt_payload)
-                .and_then(|p| p.get("email").and_then(|x| x.as_str()).map(str::to_string))
-        });
+        .map(str::to_string);
     (true, email, None)
 }
 
@@ -414,7 +353,7 @@ pub fn probe_isolated_kimi(dir: &Path) -> (bool, Option<String>, Option<String>)
     (false, None, None)
 }
 
-/// 只读探测某个隔离 `GEMINI_CLI_HOME` 的登录态（`<dir>/.gemini/oauth_creds.json`）
+/// 只读探测某个隔离 `GEMINI_CLI_HOME` 的登录态（`<dir>/.gemini/oauth_creds.json` 里有没有令牌字段）与邮箱
 pub fn probe_isolated_gemini(dir: &Path) -> (bool, Option<String>, Option<String>) {
     let Ok(text) = std::fs::read_to_string(dir.join(".gemini").join("oauth_creds.json")) else {
         return (false, None, None);
@@ -430,15 +369,15 @@ pub fn probe_isolated_gemini(dir: &Path) -> (bool, Option<String>, Option<String
     if !has_token {
         return (false, None, None);
     }
-    let email = v
-        .get("id_token")
-        .and_then(|x| x.as_str())
-        .and_then(decode_jwt_payload)
-        .and_then(|p| {
-            p.get("email")
+    // 邮箱读 Gemini CLI 记当前账号的 google_accounts.json（`active`，不是令牌），不解 id_token
+    let email = std::fs::read_to_string(dir.join(".gemini").join("google_accounts.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| {
+            v.get("active")
                 .and_then(|x| x.as_str())
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .filter(|s| s.contains('@'))
                 .map(str::to_string)
         });
     (true, email, None)
@@ -771,23 +710,16 @@ mod tests {
     }
 
     #[test]
-    fn probe_isolated_codex_reads_jwt_email_and_plan() {
+    fn probe_isolated_codex_checks_login_without_decoding_tokens() {
         let dir = std::env::temp_dir().join(format!("mesa-codex-iso-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let payload = URL_SAFE_NO_PAD.encode(
-            r#"{"email":"bob@openai.test","https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}"#,
-        );
-        let auth = serde_json::json!({
-            "tokens": {
-                "access_token": "acc-tok",
-                "id_token": format!("hdr.{payload}.sig")
-            }
-        });
+        assert_eq!(probe_isolated_codex(&dir), (false, None, None));
+        // id_token 里写着邮箱也不解：邮箱、套餐只问 Codex app-server（单测里不拉进程）
+        let auth = serde_json::json!({"tokens": {"access_token": "acc-tok", "id_token": "hdr.eyJlbWFpbCI6ImJAeC50ZXN0In0.sig"}});
         std::fs::write(dir.join("auth.json"), auth.to_string()).unwrap();
-        let (ok, email, plan) = probe_isolated_codex(&dir);
-        assert!(ok);
-        assert_eq!(email.as_deref(), Some("bob@openai.test"));
-        assert_eq!(plan.as_deref(), Some("plus"));
+        assert_eq!(probe_isolated_codex(&dir), (true, None, None));
+        std::fs::write(dir.join("auth.json"), r#"{"OPENAI_API_KEY":"sk-x","tokens":null}"#).unwrap();
+        assert!(!probe_isolated_codex(&dir).0, "API Key 模式不算官方登录");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -799,10 +731,10 @@ mod tests {
         std::fs::create_dir_all(&grok_dir).unwrap();
         std::fs::write(
             grok_dir.join("auth.json"),
-            r#"{"https://auth.x.ai::client1":{"key":"grok-tok","refresh_token":"rt"}}"#,
+            r#"{"https://auth.x.ai::client1":{"key":"grok-tok","refresh_token":"rt","email":"g@x.test"}}"#,
         )
         .unwrap();
-        assert!(probe_isolated_grok(&grok_dir).0);
+        assert_eq!(probe_isolated_grok(&grok_dir), (true, Some("g@x.test".into()), None));
 
         // Kimi
         let kimi_dir = base.join("kimi");
@@ -817,10 +749,16 @@ mod tests {
         // Gemini (under .gemini/)
         let gem_dir = base.join("gemini");
         std::fs::create_dir_all(gem_dir.join(".gemini")).unwrap();
-        let payload = URL_SAFE_NO_PAD.encode(r#"{"email":"gem@google.test"}"#);
+        // id_token 里的邮箱不解；邮箱只读 google_accounts.json 的 active
         std::fs::write(
             gem_dir.join(".gemini").join("oauth_creds.json"),
-            format!(r#"{{"access_token":"g-tok","id_token":"h.{payload}.s"}}"#),
+            r#"{"access_token":"g-tok","id_token":"h.eyJlbWFpbCI6Indyb25nQHgudGVzdCJ9.s"}"#,
+        )
+        .unwrap();
+        assert_eq!(probe_isolated_gemini(&gem_dir), (true, None, None));
+        std::fs::write(
+            gem_dir.join(".gemini").join("google_accounts.json"),
+            r#"{"active":"gem@google.test","old":[]}"#,
         )
         .unwrap();
         let (g_ok, g_email, _) = probe_isolated_gemini(&gem_dir);

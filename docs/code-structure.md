@@ -1732,7 +1732,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   plan_quota_overview 网关与官方账号全并发，经 QuotaPartialSink 按完成顺序渐进发 `plan-quota-partial` 事件（快的不等慢的）
   official_accounts.rs       # 多官方账号管理（2026-11-21，docs/design-multi-official-accounts.md）：OfficialAccountMode（Default / IsolatedDir）
                              #   与 OfficialAccountRef；六家目录隔离（CLAUDE_CONFIG_DIR / CODEX_HOME / GROK_HOME / KIMI_CODE_HOME / GEMINI_CLI_HOME /
-                             #   CODEBUDDY_CONFIG_DIR）创建/探测/删除与会话根枚举；Antigravity 只看登录凭据在不在（不读内容）。
+                             #   CODEBUDDY_CONFIG_DIR）创建/探测/删除与会话根枚举（隔离号探测并发跑，只看登录在不在，邮箱 / 套餐问官方 CLI
+                             #   或读非令牌字段，不解 id_token）；Antigravity 只看登录凭据在不在（不读内容）。
                              #   红线：不收集 / 保存 / 刷新官方订阅令牌（safety.md「官方订阅令牌红线」）；旧版 agy 托管快照多号 2026-12-01 撤下，
                              #   retire_agy_snapshots 启动时删 official-accounts/agy-accounts.json、把旧 managedSnapshot 连接改成普通官方连接（幂等）
   official_quota.rs          # 订阅余量卡的官方账号行（2026-10-31 起；2026-12-01 改为只经官方 CLI，safety.md「官方订阅令牌红线」）：

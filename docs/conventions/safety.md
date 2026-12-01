@@ -70,6 +70,8 @@
 - **官方订阅令牌红线（2026-12-01 用户拍板）**：Mesa 不收集、不保存、不刷新、不转发任何一家的官方订阅登录令牌（Claude.ai、ChatGPT、Google / Antigravity、xAI、Kimi 等），
   不拿令牌直连厂商接口（内部接口、用量接口都算），不伪装客户端标识（User-Agent、平台头、Origin / Referer）。要官方账号的信息（登录在不在、账号、套餐、额度），只问官方 CLI 自己报的
   （命令行子命令、官方协议方法）；CLI 不报的就不显示，卡上如实写「这家不提供」。只看登录记录在不在、何时过期（不取出令牌值来用）的本地只读判断不在此列。
+  连接页显示的账号邮箱 / 套餐同样不解令牌（含 id_token 载荷）：Claude 问 `claude auth status --json`，Codex 问 app-server 的 `account/read`（不带 refreshToken，本地读，按 `auth.json` 修改时间缓存），
+  Gemini 读 `google_accounts.json` 的 `active`，Grok 读 `auth.json` 条目里的明文 `email`，Claude 另可读 `.claude.json` 的 `oauthAccount`；都没有就不显示。
   依据：Anthropic 法务页写明第三方不得收集或经手 Claude.ai 凭证、不得用订阅凭证替用户路由请求；Google 2026 年起封禁把 Antigravity 登录令牌用于非官方客户端的付费账号。
   Antigravity 托管快照多号（2026-11-21）据此撤下：启动时删掉 `official-accounts/agy-accounts.json`，旧托管连接改成普通官方连接（`official_accounts::retire_agy_snapshots`）。
 - **官方账号余量（2026-10-31 起；2026-12-01 改为只经官方 CLI，official_quota.rs / official_cli.rs）**：登录、套餐、额度一律问官方 CLI，Mesa 不读令牌、不调厂商接口。

@@ -8251,28 +8251,6 @@ fn claude_identity(v: &serde_json::Value) -> (Option<String>, Option<String>) {
     )
 }
 
-/// ~/.codex/auth.json：只解 tokens.id_token 的载荷段取 (chatgpt_plan_type, email)，令牌本身不出这个函数
-fn codex_identity(v: &serde_json::Value) -> (Option<String>, Option<String>) {
-    use base64::Engine as _;
-    let claims = (|| {
-        let token = v.get("tokens")?.get("id_token")?.as_str()?;
-        let payload = token.split('.').nth(1)?;
-        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(payload.trim_end_matches('='))
-            .ok()?;
-        serde_json::from_slice::<serde_json::Value>(&bytes).ok()
-    })();
-    let Some(claims) = claims else { return (None, None) };
-    (
-        claims
-            .get("https://api.openai.com/auth")
-            .and_then(|a| a.get("chatgpt_plan_type"))
-            .and_then(|x| x.as_str())
-            .and_then(plan_label),
-        email_of(claims.get("email")),
-    )
-}
-
 /// `cursor-agent status` 的「✓ Logged in as a@b.com」
 fn cursor_email(line: &str) -> Option<String> {
     let rest = line.split("Logged in as").nth(1)?;
@@ -8308,7 +8286,7 @@ fn grok_plan(v: &serde_json::Value) -> Option<String> {
         .and_then(plan_label)
 }
 
-/// 已登录账号的 (套餐, 邮箱)：各家实测过的来源（2026-10-28 本机核对）；读不到的就 None，不猜。
+/// 已登录账号的 (套餐, 邮箱)：各家实测过的来源（2026-10-28 本机核对；2026-12-01 起不解任何令牌）；读不到的就 None，不猜。
 /// Gemini 本地只存当前账号邮箱，套餐（Code Assist 档位）要联网问，不取
 fn official_identity(agent_id: &str, home: &std::path::Path) -> (Option<String>, Option<String>) {
     let read = |rel: &str| -> Option<serde_json::Value> {
@@ -8316,7 +8294,10 @@ fn official_identity(agent_id: &str, home: &std::path::Path) -> (Option<String>,
     };
     match agent_id {
         "claude-code" => read(".claude.json").map(|v| claude_identity(&v)).unwrap_or_default(),
-        "codex" => read(".codex/auth.json").map(|v| codex_identity(&v)).unwrap_or_default(),
+        // 不解 auth.json 里的 id_token：问 Codex app-server 的 account/read（本地读，official_cli::codex_identity）
+        "codex" => crate::official_cli::codex_identity(&home.join(".codex"))
+            .map(|(email, plan)| (plan.as_deref().and_then(plan_label), email))
+            .unwrap_or_default(),
         "grok" => (
             read(".grok/settings_cache.json").and_then(|v| grok_plan(&v)),
             read(".grok/auth.json").and_then(|v| grok_email(&v)),
