@@ -4041,23 +4041,25 @@ done
         assert!(!codex_oauth_account_is("other|abc", "undermind"));
     }
 
-    /// 不带 -g 时 `security find-generic-password` 的 stdout（macOS 本机 2026-12-01 实测形状，值已替换）：只有属性、没有口令
+    /// 多个 OAuth MCP 各占一条钥匙串项：后面的那条也要认得出
     #[test]
-    fn codex_keychain_attrs_match_account_line_only() {
-        let attrs = r#"keychain: "/Users/u/Library/Keychains/login.keychain-db"
-version: 512
-class: "genp"
-attributes:
-    0x00000007 <blob>="Codex MCP Credentials"
-    0x00000008 <blob>=<NULL>
-    "acct"<blob>="undermind|0123456789abcdef"
-    "cdat"<timedate>=0x32303236303931353032303233315A00  "20260915020231Z\000"
-    "svce"<blob>="Codex MCP Credentials"
-"#;
-        assert!(keychain_attrs_have_account(attrs, "undermind"));
-        assert!(!keychain_attrs_have_account(attrs, "other"));
-        // 没有条目时 stdout 为空
-        assert!(!keychain_attrs_have_account("", "undermind"));
+    fn codex_keychain_matches_any_account_not_just_first() {
+        let accounts = vec!["other|0123456789abcdef".to_string(), "undermind|fedcba9876543210".to_string()];
+        assert!(keychain_accounts_have(&accounts, "undermind"));
+        assert!(keychain_accounts_have(&accounts, "other"));
+        assert!(!keychain_accounts_have(&accounts, "missing"));
+        assert!(!keychain_accounts_have(&[], "undermind"));
+    }
+
+    /// 实机：列出本机 Codex MCP 钥匙串项的账户名（只取属性；不应弹授权框）。
+    /// `cargo test --lib codex_keychain_accounts_real -- --ignored --nocapture`
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "读本机钥匙串属性"]
+    fn codex_keychain_accounts_real() {
+        let accounts = codex_keychain_accounts();
+        let heads: Vec<&str> = accounts.iter().map(|a| a.split('|').next().unwrap_or("")).collect();
+        eprintln!("Codex MCP 钥匙串项 {} 条：{heads:?}", accounts.len());
     }
 
     #[test]
@@ -4928,36 +4930,39 @@ fn codex_oauth_account_is(account: &str, server: &str) -> bool {
             .is_some_and(|head| head.eq_ignore_ascii_case(server))
 }
 
-/// `security find-generic-password` 打出来的属性里有没有这个服务器的 `"acct"` 行
-fn keychain_attrs_have_account(attrs: &str, server: &str) -> bool {
-    attrs.lines().any(|line| {
-        line.split("\"acct\"")
-            .nth(1)
-            .and_then(|rest| rest.split("=\"").nth(1))
-            .and_then(|s| s.split('"').next())
-            .is_some_and(|acct| codex_oauth_account_is(acct, server))
-    })
+/// 钥匙串里这些账户名中有没有这个服务器的（任意一条命中即算）
+fn keychain_accounts_have(accounts: &[String], server: &str) -> bool {
+    accounts.iter().any(|acct| codex_oauth_account_is(acct, server))
 }
 
-/// Codex 的 MCP 登录记录在不在钥匙串里：只读条目属性（不带 `-g` / `-w`，不取口令，也不弹钥匙串授权框），
-/// 属性在 stdout，stderr 不收
+/// Codex 存 MCP 登录的全部钥匙串项（服务名 `Codex MCP Credentials`，每个服务器一条）的账户名。
+/// 只要属性、不要数据（kSecReturnAttributes，不带 kSecReturnData）：不取口令、不弹授权框；
+/// kSecMatchLimitAll 一次取全部——`security find-generic-password` 只返回第一条，多个 OAuth MCP 时后面的认不出
+#[cfg(target_os = "macos")]
+fn codex_keychain_accounts() -> Vec<String> {
+    use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+    ItemSearchOptions::new()
+        .class(ItemClass::generic_password())
+        .service("Codex MCP Credentials")
+        .load_attributes(true)
+        .limit(Limit::All)
+        .search()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| r.simplify_dict()?.remove("acct"))
+        .collect()
+}
+
+/// Codex 的 MCP 登录记录在不在钥匙串里（只看账户名，不读口令）
 fn codex_keychain_has_oauth(server: &str) -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = server;
-        return false;
+        false
     }
     #[cfg(target_os = "macos")]
     {
-        let Ok(output) = crate::process::background_command("/usr/bin/security")
-            .args(["find-generic-password", "-s", "Codex MCP Credentials"])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-        else {
-            return false;
-        };
-        keychain_attrs_have_account(&String::from_utf8_lossy(&output.stdout), server)
+        keychain_accounts_have(&codex_keychain_accounts(), server)
     }
 }
 
