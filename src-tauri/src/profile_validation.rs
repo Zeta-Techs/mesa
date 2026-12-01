@@ -1329,6 +1329,35 @@ fn probe_candidate_rank(m: &crate::profiles::GatewayModel, slot: crate::gateway_
     rank
 }
 
+#[derive(Debug, PartialEq)]
+enum ProbeMode {
+    /// 直连发最小对话请求（基础 / 流式 / 参数 / Header 四层）
+    Chat(String),
+    /// 只读模型列表：没有测试模型，或是编程套餐
+    Catalog {
+        model: Option<String>,
+        coding_plan: bool,
+    },
+}
+
+/// 编程套餐（智谱 GLM Coding Plan / Kimi For Coding / MiniMax Coding Plan）条款只许在指定工具里调用，
+/// 指定工具之外拿套餐密钥直连发对话会被限流、冻结乃至封号：有测试模型也只读模型列表（2026-12-01）
+fn probe_mode(base: &str, model: Option<String>) -> ProbeMode {
+    if crate::subscription_quota::is_coding_plan_url(base) {
+        return ProbeMode::Catalog {
+            model,
+            coding_plan: true,
+        };
+    }
+    match model {
+        Some(model) => ProbeMode::Chat(model),
+        None => ProbeMode::Catalog {
+            model: None,
+            coding_plan: false,
+        },
+    }
+}
+
 async fn probe_loaded_profile(
     store: &ProfileStore,
     profile: crate::profiles::Profile,
@@ -1359,10 +1388,21 @@ async fn probe_loaded_profile(
         .as_deref()
         .unwrap_or_else(|| default_base(&profile, kind))
         .to_string();
-    if model.is_none() {
-        return probe_catalog_connectivity(&profile, &base, key.as_deref(), persist, store).await;
-    }
-    let model = model.unwrap();
+    let model = match probe_mode(&base, model) {
+        ProbeMode::Chat(model) => model,
+        ProbeMode::Catalog { model, coding_plan } => {
+            return probe_catalog_connectivity(
+                &profile,
+                &base,
+                key.as_deref(),
+                model.as_deref(),
+                coding_plan,
+                persist,
+                store,
+            )
+            .await;
+        }
+    };
     let url = chat_url(&base, kind)?;
     let client = reqwest::Client::builder()
         .timeout(API_TIMEOUT)
@@ -1606,11 +1646,14 @@ async fn probe_loaded_profile(
     Ok(GatewayProbeDto { ok, model, checks })
 }
 
-/// 还没有模型名单时：用 GET /models 验证地址和密钥，不写目录。
+/// 还没有模型名单、或是编程套餐（不许直连发对话）时：用 GET /models 验证地址和密钥，不写目录。
+/// 套餐这条按测试模型记结论，连接状态照常亮「测试通过 / 测试失败」；流式与参数检查没做，沿用上次实测。
 async fn probe_catalog_connectivity(
     profile: &crate::profiles::Profile,
     base: &str,
     key: Option<&str>,
+    model: Option<&str>,
+    coding_plan: bool,
     persist: bool,
     store: &ProfileStore,
 ) -> Result<GatewayProbeDto, String> {
@@ -1630,20 +1673,20 @@ async fn probe_catalog_connectivity(
     )
     .await;
     let latency = started.elapsed().as_millis();
-    let (ok, message) = match result {
-        Ok(res) if res.models.is_empty() => (false, "基础请求：目录为空".to_string()),
-        Ok(res) => (true, format!("基础请求：目录 {} 个模型", res.models.len())),
-        Err(e) => (false, format!("基础请求：{e}")),
-    };
-    let checks = vec![check(
+    let (ok, message) = catalog_probe_verdict(result.map(|res| res.models.len()), coding_plan);
+    let mut checks = vec![check(
         if ok { "passed" } else { "failed" },
         message,
         Some(latency),
     )];
+    if coding_plan {
+        checks.push(check("skipped", CODING_PLAN_PROBE_NOTE, None));
+    }
+    let model = model.map(str::trim).unwrap_or_default().to_string();
     persist_slot_probe(
         store,
         profile,
-        "",
+        &model,
         base,
         key,
         &checks,
@@ -1651,11 +1694,23 @@ async fn probe_catalog_connectivity(
         true,
         persist,
     );
-    Ok(GatewayProbeDto {
-        ok,
-        model: String::new(),
-        checks,
-    })
+    Ok(GatewayProbeDto { ok, model, checks })
+}
+
+const CODING_PLAN_PROBE_NOTE: &str =
+    "对话测试：编程套餐只许在指定工具里调用，Mesa 不拿套餐密钥直连发对话，流式与参数检查不做";
+
+/// 读目录探针的结论与文案（纯函数，供测试）：`listed` 为拉到的模型个数或报错
+fn catalog_probe_verdict(listed: Result<usize, String>, coding_plan: bool) -> (bool, String) {
+    match listed {
+        Ok(0) => (false, "基础请求：目录为空".to_string()),
+        Ok(n) if coding_plan => (
+            true,
+            format!("基础请求：编程套餐只读模型列表，地址和密钥通过（目录 {n} 个模型）"),
+        ),
+        Ok(n) => (true, format!("基础请求：目录 {n} 个模型")),
+        Err(e) => (false, format!("基础请求：{e}")),
+    }
 }
 
 fn append_policy_probe_check(
@@ -1839,6 +1894,66 @@ mod tests {
         assert_eq!(pick_catalog_probe_model(&only_special, Slot::Openai).as_deref(), Some("gpt-5.5-search"), "只剩它也得测");
         assert_eq!(pick_catalog_probe_model(&[], Slot::Openai), None);
     }
+    #[test]
+    fn coding_plan_probe_never_sends_chat_requests() {
+        // 三家编程套餐：有测试模型也只读模型列表，不走直连对话
+        for base in [
+            "https://open.bigmodel.cn/api/anthropic",
+            "https://open.bigmodel.cn/api/coding/paas/v4",
+            "https://api.kimi.com/coding",
+            "https://api.kimi.ai/coding/v1",
+            "https://api.minimax.cn/anthropic",
+            "https://api.minimax.io/v1",
+        ] {
+            assert_eq!(
+                probe_mode(base, Some("glm-5.3".into())),
+                ProbeMode::Catalog {
+                    model: Some("glm-5.3".into()),
+                    coding_plan: true
+                },
+                "{base}"
+            );
+            assert_eq!(
+                probe_mode(base, None),
+                ProbeMode::Catalog {
+                    model: None,
+                    coding_plan: true
+                },
+                "{base}"
+            );
+        }
+        // 按量计费网关照旧：有模型直连发最小请求，没模型读目录
+        assert_eq!(
+            probe_mode("https://api.moonshot.cn/v1", Some("kimi-k3".into())),
+            ProbeMode::Chat("kimi-k3".into())
+        );
+        assert_eq!(
+            probe_mode("https://relay.example.com/v1", None),
+            ProbeMode::Catalog {
+                model: None,
+                coding_plan: false
+            }
+        );
+    }
+
+    #[test]
+    fn coding_plan_catalog_verdict_keeps_pass_fail() {
+        let (ok, msg) = catalog_probe_verdict(Ok(19), true);
+        assert!(ok);
+        assert!(msg.starts_with("基础请求") && msg.contains("编程套餐") && msg.contains("19"), "{msg}");
+        // 密钥错：网关报错照常判失败，连接状态亮「测试失败」
+        let (ok, msg) = catalog_probe_verdict(Err("获取模型列表失败：令牌已过期或验证不正确".into()), true);
+        assert!(!ok);
+        assert!(msg.starts_with("基础请求"), "{msg}");
+        assert!(!catalog_probe_verdict(Ok(0), true).0);
+        // 按量计费没模型时的旧文案不变
+        assert_eq!(catalog_probe_verdict(Ok(3), false), (true, "基础请求：目录 3 个模型".into()));
+        // 补充说明那一行不能被体检记录当成流式 / 参数结论
+        for prefix in ["基础请求", "流式", "思考档", "采样", "自定义 Header"] {
+            assert!(!CODING_PLAN_PROBE_NOTE.starts_with(prefix));
+        }
+    }
+
     use crate::profiles::ProtocolSlots;
 
     fn profile(agent: &str) -> Profile {

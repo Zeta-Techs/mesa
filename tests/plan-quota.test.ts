@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   planSwipeTarget,
@@ -338,6 +339,16 @@ test("骨架占位判定与后端探测同口径", () => {
   assert.ok(!gatewayHasPlanQuota(gw("https://api.deepseek.com/v1")));
   assert.ok(!gatewayHasPlanQuota(gw("https://api.moonshot.cn/v1")));
   assert.ok(!gatewayHasPlanQuota({ slots: null }));
+});
+
+test("编程套餐端点识别与后端 is_coding_plan_url 共读 tests/fixtures/coding-plan-urls.json", () => {
+  const doc = JSON.parse(readFileSync("tests/fixtures/coding-plan-urls.json", "utf8")) as {
+    cases: { url: string; plan: boolean }[];
+  };
+  assert.ok(doc.cases.length >= 10);
+  for (const c of doc.cases) {
+    assert.equal(gatewayHasPlanQuota({ slots: { openai: c.url } }), c.plan, c.url);
+  }
 });
 
 test("缓存数据标注", () => {
