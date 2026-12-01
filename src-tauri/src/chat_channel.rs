@@ -93,6 +93,29 @@ pub struct TurnDto {
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct ApprovalChoiceDto {
+    /// 送回 `chat_channel_reply` 的精确选项标识（如 `codex:0`、`codex:1`）
+    pub id: String,
+    /// 按钮文案（已脱敏、剥掉外层 shell 包装）
+    pub label: String,
+    /// 语义分档："allow" | "allow_always" | "deny"
+    pub kind: &'static str,
+    /// 是否会持久化写入 CLI 规则文件（区分普通拒绝与「始终禁止访问某域名」等持久化选项）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persistent: bool,
+    /// 悬停范围说明
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// 点击锁定后的回执文案
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<String>,
+    /// 是否默认主按钮
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub primary: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct ApprovalDto {
     /// 旁路的请求 id（能从聊天层回复的才有）
     pub request_id: Option<String>,
@@ -110,6 +133,9 @@ pub struct ApprovalDto {
     pub detail: Option<String>,
     /// 这家支持「本次会话都允许」时给出的文案
     pub always_label: Option<String>,
+    /// 结构化审批选项（Codex 命令前缀 / 网络规则等）：非空时前端按它直接渲染并按精确 id 回传
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<ApprovalChoiceDto>,
     /// Claude 计划模式出完方案、问要不要开工（ExitPlanMode）时的方案原文（Markdown）
     pub plan: Option<String>,
     /// 原生模式 Claude 的提问表单（AskUserQuestion 的 questions 原样）：聊天层照它画表单、答案经通道回
@@ -317,6 +343,11 @@ pub(crate) enum ChannelEvent {
         replyable: bool,
         detail: Option<String>,
     },
+    /// 为某条审批附带结构化选项（Codex 命令前缀 / 网络白黑名单等），紧随 ApprovalAsked 投递
+    ApprovalChoices {
+        request_id: String,
+        choices: Vec<ApprovalChoiceDto>,
+    },
     ApprovalResolved {
         request_id: Option<String>,
     },
@@ -393,6 +424,8 @@ pub(crate) struct Tracker {
     prompt_queued: bool,
     /// 这家这条审批支持「本会话都允许」时卡上的说法（ACP 的 allow_always 选项；按请求 id 记）
     pub(crate) always_labels: HashMap<String, String>,
+    /// 结构化审批选项表（Codex 等，按请求 id 记）
+    approval_choices: HashMap<String, Vec<ApprovalChoiceDto>>,
     /// 原生模式 Claude 的提问表单：请求 id → questions（ApprovalDto.questions）
     pub(crate) native_questions: HashMap<String, Value>,
     /// 数过的后台任务调用 id（snap.background_started 不重复数）
@@ -435,6 +468,7 @@ impl Tracker {
         self.snap.live_tools.clear();
         self.snap.approval = None;
         self.approval_call = None;
+        self.approval_choices.clear();
         self.queued.clear();
         self.pending_break = false;
         self.ended.clear();
@@ -882,6 +916,7 @@ impl Tracker {
                 self.snap.usage = None;
                 self.running.clear();
                 self.queued.clear();
+                self.approval_choices.clear();
                 self.tools.clear();
                 self.last_tool = None;
                 self.approval_call = None;
@@ -918,6 +953,7 @@ impl Tracker {
                     self.last_tool = None;
                     self.running.clear();
                     self.queued.clear();
+                    self.approval_choices.clear();
                     self.finished.clear();
                     self.ended.clear();
                     self.approval_call = None;
@@ -969,6 +1005,9 @@ impl Tracker {
                         let mut dto = approval_from_tool(&name, &input);
                         dto.request_id = a.request_id;
                         dto.replyable = a.replyable;
+                        dto.always_label = a.always_label;
+                        dto.choices = a.choices;
+                        dto.questions = a.questions;
                         dto.detail = dto.detail.or(a.detail);
                         self.snap.approval = Some(dto);
                     }
@@ -1022,6 +1061,9 @@ impl Tracker {
                 if let Some(label) = dto.request_id.as_ref().and_then(|id| self.always_labels.get(id)) {
                     dto.always_label = Some(label.clone());
                 }
+                if let Some(choices) = dto.request_id.as_ref().and_then(|id| self.approval_choices.get(id)) {
+                    dto.choices = choices.clone();
+                }
                 if let Some(q) = dto.request_id.as_ref().and_then(|id| self.native_questions.get(id)) {
                     dto.questions = Some(q.clone());
                 }
@@ -1048,8 +1090,22 @@ impl Tracker {
                 }
                 self.set_status("awaiting_approval");
             }
+            ChannelEvent::ApprovalChoices { request_id, choices } => {
+                if let Some(a) = self.snap.approval.as_mut() {
+                    if a.request_id.as_deref() == Some(request_id.as_str()) {
+                        a.choices = choices.clone();
+                    }
+                }
+                for (q, _) in &mut self.queued {
+                    if q.request_id.as_deref() == Some(request_id.as_str()) {
+                        q.choices = choices.clone();
+                    }
+                }
+                self.approval_choices.insert(request_id, choices);
+            }
             ChannelEvent::ApprovalResolved { request_id } => {
                 if let Some(id) = &request_id {
+                    self.approval_choices.remove(id);
                     self.queued.retain(|(q, _)| q.request_id.as_deref() != Some(id.as_str()));
                 }
                 let matches = match (&self.snap.approval, &request_id) {
@@ -1358,6 +1414,7 @@ fn outbound(snap: &ChannelSnapshot) -> ChannelSnapshot {
         || !out.commands.is_empty()
         || !out.plan.is_empty()
         || !out.live_tools.is_empty()
+        || out.approval.as_ref().is_some_and(|a| !a.choices.is_empty())
     {
         let secrets = secrets_for_redact();
         let redact = |t: String| crate::sessions::redact_sensitive_text_with(&t, &secrets);
@@ -1367,6 +1424,13 @@ fn outbound(snap: &ChannelSnapshot) -> ChannelSnapshot {
         out.status_line = out.status_line.map(redact);
         if let Some(fb) = out.fallback.as_mut() {
             fb.reason = redact(std::mem::take(&mut fb.reason));
+        }
+        if let Some(a) = out.approval.as_mut() {
+            for choice in &mut a.choices {
+                choice.label = redact(std::mem::take(&mut choice.label));
+                choice.title = choice.title.take().map(redact);
+                choice.receipt = choice.receipt.take().map(redact);
+            }
         }
         for cmd in &mut out.commands {
             cmd.description = cmd.description.take().map(redact);
@@ -1467,7 +1531,11 @@ pub(crate) fn approval_from_tool(name: &str, input: &Value) -> ApprovalDto {
         "runterminalcmd", "localshell", "powershell",
     ]) || ((input.get("command").is_some() || input.get("CommandLine").is_some()) && path.is_none())
     {
-        dto.kind = "execute";
+        dto.kind = if input.get("networkApprovalContext").is_some_and(|v| !v.is_null()) {
+            "fetch"
+        } else {
+            "execute"
+        };
         dto.command = str_field(input, &["command", "cmd", "script", "CommandLine"]).map(|c| redact_cap(&c));
         dto.detail = str_field(input, &["description", "justification", "reason", "toolSummary"])
             .map(|d| redact_cap(&d));
@@ -2160,6 +2228,14 @@ pub(crate) fn map_opencode2(ev: &Value, st: &mut OpenCode2State) -> Vec<ChannelE
     out
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct CodexPendingApproval {
+    pub(crate) rpc_id: Value,
+    pub(crate) method: String,
+    /// 结构化选项表：(choice_id, 语义分档 allow|allow_always|deny, 是否持久化写规则, 精确回传给 Codex 的 decision JSON)
+    pub(crate) options: Vec<(String, &'static str, bool, Value)>,
+}
+
 /// Codex app-server 的一条消息（通知 / 服务端请求 / 对我们请求的响应）
 #[derive(Default)]
 pub(crate) struct CodexState {
@@ -2170,8 +2246,8 @@ pub(crate) struct CodexState {
     /// thread/resume 成功、开始收这条线程的条目事件与审批请求。新线程在第一条消息前没有 rollout，
     /// 这时 resume 会报「no rollout found」——等线程转为 active 再订一次（resume 会重放挂着的审批）
     subscribed: bool,
-    /// 未答的服务端请求：字符串化 id → (原 id, 方法)
-    pending: HashMap<String, (Value, String)>,
+    /// 未答的服务端请求：字符串化 id → (原 id, 方法, 可选结构化决策映射)
+    pending: HashMap<String, CodexPendingApproval>,
     /// 我们发出的请求 id → 用途
     calls: HashMap<i64, &'static str>,
     next_id: i64,
@@ -2195,6 +2271,373 @@ fn rpc_id_key(id: &Value) -> String {
     match id {
         Value::String(s) => s.clone(),
         other => other.to_string(),
+    }
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+/// 把 Codex `execpolicy_amendment` 的 argv 剥掉外层 shell 包装（zsh -lc / pwsh -Command / cmd /c）给人看
+fn format_codex_execpolicy_prefix(tokens: &[String]) -> String {
+    let raw = if tokens.len() >= 3 {
+        let exe = Path::new(&tokens[0])
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&tokens[0])
+            .to_ascii_lowercase();
+        let stem = exe.strip_suffix(".exe").unwrap_or(&exe);
+        match stem {
+            "sh" | "bash" | "zsh" | "dash" | "fish"
+                if matches!(tokens[1].as_str(), "-c" | "-lc" | "-cl") =>
+            {
+                tokens[2..].join(" ")
+            }
+            "pwsh" | "powershell" => {
+                let mut i = 1;
+                let mut inner = None;
+                while i + 1 < tokens.len() {
+                    let arg = tokens[i].to_ascii_lowercase();
+                    if matches!(arg.as_str(), "-command" | "-c") {
+                        inner = Some(tokens[i + 1..].join(" "));
+                        break;
+                    }
+                    if arg == "-executionpolicy" && i + 2 < tokens.len() {
+                        i += 2;
+                    } else if arg.starts_with('-') {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                inner.unwrap_or_else(|| join_command_tokens(tokens))
+            }
+            "cmd" => {
+                let mut i = 1;
+                let mut inner = None;
+                while i + 1 < tokens.len() {
+                    let arg = tokens[i].to_ascii_lowercase();
+                    if arg == "/c" {
+                        inner = Some(tokens[i + 1..].join(" "));
+                        break;
+                    }
+                    if matches!(arg.as_str(), "/d" | "/s" | "/q") {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                inner.unwrap_or_else(|| join_command_tokens(tokens))
+            }
+            _ => join_command_tokens(tokens),
+        }
+    } else {
+        join_command_tokens(tokens)
+    };
+    let clean = crate::sessions::redact_sensitive_text(raw.trim());
+    clean.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn join_command_tokens(tokens: &[String]) -> String {
+    tokens
+        .iter()
+        .map(|t| {
+            if t.chars().any(char::is_whitespace) && !(t.starts_with('"') && t.ends_with('"')) {
+                format!("\"{t}\"")
+            } else {
+                t.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn codex_network_detail(params: &Value, reason: Option<String>) -> Option<String> {
+    let ctx = params.get("networkApprovalContext")?;
+    let host = ctx.get("host").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+    let proto = ctx.get("protocol").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let target = if proto.is_empty() {
+        host.to_string()
+    } else {
+        format!("{proto}://{host}")
+    };
+    match reason {
+        Some(r) if !r.trim().is_empty() => {
+            if r.contains(host) {
+                Some(r)
+            } else {
+                Some(format!("{r}（访问 {target}）"))
+            }
+        }
+        _ => Some(format!("访问 {target}")),
+    }
+}
+
+/// 把 Codex `availableDecisions` 逐项映射成聊天层结构化按钮 + 后端精确回传表；
+/// 遇到未知决策形态返回 None（前端保留旧兜底，不吞掉未知选项）
+fn codex_choices_from_decisions(
+    decisions: &[Value],
+    grant_root: Option<&str>,
+) -> Option<(Vec<ApprovalChoiceDto>, Vec<(String, &'static str, bool, Value)>)> {
+    if decisions.is_empty() {
+        return None;
+    }
+    let has_decline = decisions.iter().any(|d| d.as_str() == Some("decline"));
+    let has_cancel = decisions.iter().any(|d| d.as_str() == Some("cancel"));
+    let has_both_deny = has_decline && has_cancel;
+
+    let mut dtos = Vec::with_capacity(decisions.len());
+    let mut entries = Vec::with_capacity(decisions.len());
+
+    for (idx, d) in decisions.iter().enumerate() {
+        let id = format!("codex:{idx}");
+        if let Some(s) = d.as_str() {
+            match s {
+                "accept" => {
+                    dtos.push(ApprovalChoiceDto {
+                        id: id.clone(),
+                        label: "允许".into(),
+                        kind: "allow",
+                        persistent: false,
+                        title: Some("只允许这一次，下次同类操作还会问你".into()),
+                        receipt: Some("已允许这一次，等它接着做".into()),
+                        primary: true,
+                    });
+                    entries.push((id, "allow", false, d.clone()));
+                }
+                "acceptForSession" => {
+                    let (label, title) = match grant_root.map(str::trim).filter(|g| !g.is_empty()) {
+                        Some(root) => {
+                            let safe_root = crate::sessions::redact_sensitive_text(root);
+                            (
+                                "本会话允许改此目录".into(),
+                                format!("这段对话里允许修改 {safe_root} 下的文件；关掉这段对话后失效，不改 Codex 的规则文件"),
+                            )
+                        }
+                        None => (
+                            "本会话都允许".into(),
+                            "这段对话里同类操作不再问你；关掉这段对话后失效，不改 Codex 的规则文件".into(),
+                        ),
+                    };
+                    dtos.push(ApprovalChoiceDto {
+                        id: id.clone(),
+                        label,
+                        kind: "allow_always",
+                        persistent: false,
+                        title: Some(title),
+                        receipt: Some("已允许，这段对话里同类操作不再问".into()),
+                        primary: false,
+                    });
+                    entries.push((id, "allow_always", false, d.clone()));
+                }
+                "decline" => {
+                    dtos.push(ApprovalChoiceDto {
+                        id: id.clone(),
+                        label: if has_both_deny { "拒绝，让它换个办法" } else { "拒绝" }.into(),
+                        kind: "deny",
+                        persistent: false,
+                        title: Some("不让它执行，这一轮不中断，它会换个办法接着做".into()),
+                        receipt: Some("已拒绝，它会换个办法".into()),
+                        primary: false,
+                    });
+                    entries.push((id, "deny", false, d.clone()));
+                }
+                "cancel" => {
+                    dtos.push(ApprovalChoiceDto {
+                        id: id.clone(),
+                        label: if has_both_deny { "拒绝并停下这一轮" } else { "拒绝" }.into(),
+                        kind: "deny",
+                        persistent: false,
+                        title: Some("不让它执行，并立即停下这一轮，你可以重新告诉它怎么做".into()),
+                        receipt: Some("已拒绝并中断这一轮".into()),
+                        primary: false,
+                    });
+                    entries.push((id, "deny", false, d.clone()));
+                }
+                _ => return None,
+            }
+            continue;
+        }
+        if let Some(obj) = d.as_object() {
+            if let Some(amend) = obj
+                .get("acceptWithExecpolicyAmendment")
+                .and_then(|v| v.get("execpolicy_amendment"))
+                .and_then(Value::as_array)
+            {
+                let tokens: Vec<String> = amend
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect();
+                let full = format_codex_execpolicy_prefix(&tokens);
+                if full.is_empty() {
+                    return None;
+                }
+                let short = truncate_chars(&full, 44);
+                dtos.push(ApprovalChoiceDto {
+                    id: id.clone(),
+                    label: format!("同类命令不再问：{short}"),
+                    kind: "allow_always",
+                    persistent: true,
+                    title: Some(format!(
+                        "允许这次，并把命令前缀规则 `{full}` 写入 Codex 本机规则；以后匹配该前缀的命令不再问你"
+                    )),
+                    receipt: Some("已允许，并记住这条命令前缀规则".into()),
+                    primary: false,
+                });
+                entries.push((id, "allow_always", true, d.clone()));
+                continue;
+            }
+            if let Some(net) = obj
+                .get("applyNetworkPolicyAmendment")
+                .and_then(|v| v.get("network_policy_amendment"))
+                .and_then(Value::as_object)
+            {
+                let host = net.get("host").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+                let action = net.get("action").and_then(Value::as_str)?;
+                let safe_host = crate::sessions::redact_sensitive_text(host);
+                match action {
+                    "allow" => {
+                        dtos.push(ApprovalChoiceDto {
+                            id: id.clone(),
+                            label: format!("始终允许访问 {safe_host}"),
+                            kind: "allow_always",
+                            persistent: true,
+                            title: Some(format!(
+                                "允许这次，并将 {safe_host} 写入 Codex 网络允许规则；以后访问该域名不再问你"
+                            )),
+                            receipt: Some(format!("已允许，并记住允许访问 {safe_host}")),
+                            primary: false,
+                        });
+                        entries.push((id, "allow_always", true, d.clone()));
+                        continue;
+                    }
+                    "deny" => {
+                        dtos.push(ApprovalChoiceDto {
+                            id: id.clone(),
+                            label: format!("始终禁止访问 {safe_host}"),
+                            kind: "deny",
+                            persistent: true,
+                            title: Some(format!(
+                                "拒绝这次，并将 {safe_host} 写入 Codex 网络禁止规则；以后访问该域名会自动拦截"
+                            )),
+                            receipt: Some(format!("已拒绝，并记住禁止访问 {safe_host}")),
+                            primary: false,
+                        });
+                        entries.push((id, "deny", true, d.clone()));
+                        continue;
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        return None;
+    }
+
+    // 确认至少有允许项；避免异常空表误锁死原生卡
+    if dtos.is_empty() {
+        return None;
+    }
+    Some((dtos, entries))
+}
+
+fn codex_command_approval_choices(
+    params: &Value,
+) -> (Vec<ApprovalChoiceDto>, Vec<(String, &'static str, bool, Value)>) {
+    if let Some(arr) = params.get("availableDecisions").and_then(Value::as_array) {
+        if !arr.is_empty() {
+            return codex_choices_from_decisions(arr, None).unwrap_or_default();
+        }
+    }
+    // 兼容未下发 availableDecisions 的旧版 Codex：从稳定协议字段合成完整选项
+    let mut synthesized: Vec<Value> = vec![json!("accept")];
+    if let Some(amend) = params
+        .get("proposedExecpolicyAmendment")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty())
+    {
+        synthesized.push(json!({
+            "acceptWithExecpolicyAmendment": { "execpolicy_amendment": amend }
+        }));
+    }
+    let mut net_denies = Vec::new();
+    if let Some(nets) = params
+        .get("proposedNetworkPolicyAmendments")
+        .and_then(Value::as_array)
+    {
+        for item in nets {
+            let Some(host) = item.get("host").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                continue;
+            };
+            match item.get("action").and_then(Value::as_str) {
+                Some("allow") => synthesized.push(json!({
+                    "applyNetworkPolicyAmendment": {
+                        "network_policy_amendment": { "host": host, "action": "allow" }
+                    }
+                })),
+                Some("deny") => net_denies.push(json!({
+                    "applyNetworkPolicyAmendment": {
+                        "network_policy_amendment": { "host": host, "action": "deny" }
+                    }
+                })),
+                _ => {}
+            }
+        }
+    }
+    synthesized.push(json!("decline"));
+    synthesized.extend(net_denies);
+    codex_choices_from_decisions(&synthesized, None).unwrap_or_default()
+}
+
+fn codex_file_change_approval_choices(
+    params: &Value,
+) -> (Vec<ApprovalChoiceDto>, Vec<(String, &'static str, bool, Value)>) {
+    let grant_root = params.get("grantRoot").and_then(Value::as_str);
+    if let Some(arr) = params.get("availableDecisions").and_then(Value::as_array) {
+        if !arr.is_empty() {
+            return codex_choices_from_decisions(arr, grant_root).unwrap_or_default();
+        }
+    }
+    let defaults = [json!("accept"), json!("acceptForSession"), json!("decline")];
+    codex_choices_from_decisions(&defaults, grant_root).unwrap_or_default()
+}
+
+fn codex_resolve_decision(pending: &CodexPendingApproval, decision: &str) -> Result<Value, String> {
+    if let Some((_, _, _, payload)) = pending.options.iter().find(|(id, _, _, _)| id == decision) {
+        return Ok(payload.clone());
+    }
+    match decision {
+        "allow" => Ok(pending
+            .options
+            .iter()
+            .find(|(_, kind, _, _)| *kind == "allow")
+            .map(|(_, _, _, v)| v.clone())
+            .unwrap_or_else(|| json!("accept"))),
+        "allow_always" => Ok(pending
+            .options
+            .iter()
+            .find(|(_, kind, _, _)| *kind == "allow_always")
+            .map(|(_, _, _, v)| v.clone())
+            .unwrap_or_else(|| json!("acceptForSession"))),
+        "deny" => Ok(pending
+            .options
+            .iter()
+            .find(|(_, kind, persistent, v)| *kind == "deny" && !*persistent && v.as_str() == Some("decline"))
+            .or_else(|| {
+                pending
+                    .options
+                    .iter()
+                    .find(|(_, kind, persistent, _)| *kind == "deny" && !*persistent)
+            })
+            .map(|(_, _, _, v)| v.clone())
+            .unwrap_or_else(|| json!("decline"))),
+        _ => Err(format!("不认识的选择: {decision}")),
     }
 }
 
@@ -2272,35 +2715,72 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 return (out, send);
             }
             let key = rpc_id_key(id);
-            st.pending.insert(key.clone(), (id.clone(), m.to_string()));
             let item = params.get("itemId").and_then(|x| x.as_str()).map(String::from);
             let reason = params.get("reason").and_then(|x| x.as_str()).map(String::from);
             match m {
                 "item/tool/requestUserInput" if params.get("isBlocking").and_then(Value::as_bool) != Some(false) => {
+                    st.pending.insert(
+                        key.clone(),
+                        CodexPendingApproval { rpc_id: id.clone(), method: m.to_string(), options: Vec::new() },
+                    );
                     out.push(ChannelEvent::ApprovalAsked { request_id: Some(key), call_id: item,
                         name: Some("requestUserInput".into()), input: params.clone(), replyable: false, detail: None });
                 }
                 "mcpServer/elicitation/request" => {
+                    st.pending.insert(
+                        key.clone(),
+                        CodexPendingApproval { rpc_id: id.clone(), method: m.to_string(), options: Vec::new() },
+                    );
                     out.push(ChannelEvent::ApprovalAsked { request_id: Some(key), call_id: item,
                         name: Some("elicitation".into()), input: params.clone(), replyable: false, detail: None });
                 }
-                "item/commandExecution/requestApproval" => out.push(ChannelEvent::ApprovalAsked {
-                    request_id: Some(key),
-                    call_id: item,
-                    name: Some("commandExecution".into()),
-                    input: json!({ "command": params.get("command").cloned().unwrap_or(Value::Null) }),
-                    replyable: true,
-                    detail: reason,
-                }),
-                "item/fileChange/requestApproval" => out.push(ChannelEvent::ApprovalAsked {
-                    request_id: Some(key),
-                    call_id: item,
-                    name: Some("fileChange".into()),
-                    input: Value::Null,
-                    replyable: true,
-                    detail: reason,
-                }),
+                "item/commandExecution/requestApproval" => {
+                    let (choices, options) = codex_command_approval_choices(&params);
+                    st.pending.insert(
+                        key.clone(),
+                        CodexPendingApproval { rpc_id: id.clone(), method: m.to_string(), options },
+                    );
+                    let detail = codex_network_detail(&params, reason.clone()).or(reason);
+                    let mut input = json!({ "command": params.get("command").cloned().unwrap_or(Value::Null) });
+                    if let Some(net) = params.get("networkApprovalContext").filter(|v| !v.is_null()) {
+                        input["networkApprovalContext"] = net.clone();
+                    }
+                    // 先发 ApprovalAsked（可能触发 ensure_running → start_turn 清空旧表），再附 ApprovalChoices
+                    out.push(ChannelEvent::ApprovalAsked {
+                        request_id: Some(key.clone()),
+                        call_id: item,
+                        name: Some("commandExecution".into()),
+                        input,
+                        replyable: true,
+                        detail,
+                    });
+                    if !choices.is_empty() {
+                        out.push(ChannelEvent::ApprovalChoices { request_id: key, choices });
+                    }
+                }
+                "item/fileChange/requestApproval" => {
+                    let (choices, options) = codex_file_change_approval_choices(&params);
+                    st.pending.insert(
+                        key.clone(),
+                        CodexPendingApproval { rpc_id: id.clone(), method: m.to_string(), options },
+                    );
+                    out.push(ChannelEvent::ApprovalAsked {
+                        request_id: Some(key.clone()),
+                        call_id: item,
+                        name: Some("fileChange".into()),
+                        input: Value::Null,
+                        replyable: true,
+                        detail: reason,
+                    });
+                    if !choices.is_empty() {
+                        out.push(ChannelEvent::ApprovalChoices { request_id: key, choices });
+                    }
+                }
                 m if m.ends_with("requestApproval") || m.ends_with("Approval") => {
+                    st.pending.insert(
+                        key.clone(),
+                        CodexPendingApproval { rpc_id: id.clone(), method: m.to_string(), options: Vec::new() },
+                    );
                     out.push(ChannelEvent::ApprovalAsked {
                         request_id: Some(key),
                         call_id: item,
@@ -3726,7 +4206,11 @@ fn codex_loop(ch: Arc<Channel>, port: u16, token: String) {
         let mut st = ch.codex.lock().unwrap_or_else(|e| e.into_inner());
         st.call(
             "initialize",
-            json!({ "clientInfo": { "name": "mesa", "title": "Mesa", "version": env!("CARGO_PKG_VERSION") } }),
+            json!({
+                "clientInfo": { "name": "mesa", "title": "Mesa", "version": env!("CARGO_PKG_VERSION") },
+                // 声明 experimentalApi 以接收 Codex 审批请求里的完整 availableDecisions 选项清单
+                "capabilities": { "experimentalApi": true },
+            }),
             "initialize",
         )
     };
@@ -4362,7 +4846,8 @@ async fn reply_impl(
     let ch = channel_for_tab(&tab_id).ok_or("这个标签没有可回复的旁路")?;
     let allow = matches!(decision.as_str(), "allow" | "allow_always");
     let always = decision == "allow_always";
-    if !allow && decision != "deny" {
+    let is_codex_choice = decision.starts_with("codex:");
+    if !allow && decision != "deny" && !is_codex_choice {
         return Err(format!("不认识的选择: {decision}"));
     }
     enum Plan {
@@ -4383,6 +4868,9 @@ async fn reply_impl(
             None => return Err("这一家只能在终端菜单里回答".into()),
         }
     };
+    if is_codex_choice && !matches!(plan, Plan::Codex(_)) {
+        return Err(format!("不认识的选择: {decision}"));
+    }
     match plan {
         Plan::Acp => {
             if ch.tracker.lock().map(|t| t.snap.kind == "claude-native").unwrap_or(false) {
@@ -4459,24 +4947,20 @@ async fn reply_impl(
             }
         }
         Plan::Codex(stream) => {
-            let (id, method) = {
+            let pending = {
                 let st = ch.codex.lock().map_err(|_| "旁路已关闭")?;
                 st.pending
                     .get(&request_id)
                     .cloned()
                     .ok_or("这条请求已经处理过了")?
             };
-            let decision = match (allow, always) {
-                (true, true) => "acceptForSession",
-                (true, false) => "accept",
-                (false, _) => "decline",
-            };
-            if !method.ends_with("requestApproval") {
+            if !pending.method.ends_with("requestApproval") {
                 return Err("这类请求请在终端里回答".into());
             }
+            let resolved = codex_resolve_decision(&pending, &decision)?;
             ws_send(
                 &stream,
-                &json!({ "jsonrpc": "2.0", "id": id, "result": { "decision": decision } }),
+                &json!({ "jsonrpc": "2.0", "id": pending.rpc_id, "result": { "decision": resolved } }),
             )?;
         }
     }
@@ -4621,7 +5105,14 @@ mod tests {
         assert_eq!(st.thread.as_deref(), Some("a"));
         assert!(map_codex(&started("title", "thread_title", true, Value::Null), &mut st).0.is_empty());
         assert!(map_codex(&started("child", "user", false, json!("a")), &mut st).0.is_empty());
-        st.pending.insert("old".into(), (json!(1), "item/fileChange/requestApproval".into()));
+        st.pending.insert(
+            "old".into(),
+            CodexPendingApproval {
+                rpc_id: json!(1),
+                method: "item/fileChange/requestApproval".into(),
+                options: Vec::new(),
+            },
+        );
         let (events, _) = map_codex(&started("b", "user", false, Value::Null), &mut st);
         assert!(matches!(&events[0], ChannelEvent::Session { id, .. } if id == "b"));
         assert!(st.pending.is_empty());
@@ -5343,6 +5834,186 @@ mod tests {
         // 已带符号的不再补
         assert_eq!(mark_whole_file("+hello", '+'), "+hello");
         assert_eq!(mark_whole_file("", '+'), "");
+    }
+
+    #[test]
+    fn codex_execpolicy_prefix_unwraps_shells_and_redacts() {
+        assert_eq!(
+            format_codex_execpolicy_prefix(&[
+                "D:\\PowerShell-7.6.7-win-x64\\pwsh.exe".into(),
+                "-Command".into(),
+                "echo mesa > mesa_probe.txt".into(),
+            ]),
+            "echo mesa > mesa_probe.txt"
+        );
+        assert_eq!(
+            format_codex_execpolicy_prefix(&[
+                "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe".into(),
+                "-NoProfile".into(),
+                "-ExecutionPolicy".into(),
+                "Bypass".into(),
+                "-Command".into(),
+                "Get-ChildItem src".into(),
+            ]),
+            "Get-ChildItem src"
+        );
+        assert_eq!(
+            format_codex_execpolicy_prefix(&["/bin/zsh".into(), "-lc".into(), "cargo test --lib".into()]),
+            "cargo test --lib"
+        );
+        assert_eq!(
+            format_codex_execpolicy_prefix(&["cmd.exe".into(), "/d".into(), "/c".into(), "dir /b".into()]),
+            "dir /b"
+        );
+        assert_eq!(
+            format_codex_execpolicy_prefix(&["git".into(), "status".into()]),
+            "git status"
+        );
+        // 含密钥的命令前缀出站前必须脱敏
+        let redacted = format_codex_execpolicy_prefix(&[
+            "curl".into(),
+            "-H".into(),
+            "Authorization: Bearer sk-1234567890abcdefghij123456".into(),
+        ]);
+        assert!(!redacted.contains("sk-1234567890abcdefghij123456"), "{redacted}");
+    }
+
+    #[test]
+    fn codex_command_approval_maps_available_decisions_and_resolves_exact_payload() {
+        let mut st = CodexState::default();
+        let mut t = Tracker::new("tab-c", "codex", "codex");
+        let apply = |msg: Value, st: &mut CodexState, t: &mut Tracker| {
+            let (evs, _) = map_codex(&msg, st);
+            for ev in evs {
+                t.apply(ev, 1);
+            }
+        };
+        apply(json!({"method":"thread/started","params":{"thread":{"id":"th1"}}}), &mut st, &mut t);
+        // 2026-12-01 Windows Codex 0.172.0 实录载荷
+        let amendment = json!({
+            "acceptWithExecpolicyAmendment": {
+                "execpolicy_amendment": [
+                    "D:\\PowerShell-7.6.7-win-x64\\pwsh.exe",
+                    "-Command",
+                    "echo mesa > mesa_probe.txt"
+                ]
+            }
+        });
+        apply(
+            json!({
+                "id": 0,
+                "method": "item/commandExecution/requestApproval",
+                "params": {
+                    "kind": "command",
+                    "threadId": "th1",
+                    "turnId": "u1",
+                    "itemId": "call_1",
+                    "startedAtMs": 1,
+                    "reason": "写一个探针文件，可以吗？",
+                    "command": "\"D:\\\\PowerShell-7.6.7-win-x64\\\\pwsh.exe\" -Command 'echo mesa > mesa_probe.txt'",
+                    "proposedExecpolicyAmendment": ["D:\\PowerShell-7.6.7-win-x64\\pwsh.exe", "-Command", "echo mesa > mesa_probe.txt"],
+                    "availableDecisions": ["accept", amendment, "cancel"]
+                }
+            }),
+            &mut st,
+            &mut t,
+        );
+        let a = t.snap.approval.clone().unwrap();
+        assert_eq!(a.kind, "execute");
+        assert_eq!(a.detail.as_deref(), Some("写一个探针文件，可以吗？"));
+        assert_eq!(a.choices.len(), 3);
+        assert_eq!((a.choices[0].id.as_str(), a.choices[0].kind, a.choices[0].primary), ("codex:0", "allow", true));
+        assert_eq!((a.choices[1].id.as_str(), a.choices[1].kind, a.choices[1].persistent), ("codex:1", "allow_always", true));
+        assert_eq!(a.choices[1].label, "同类命令不再问：echo mesa > mesa_probe.txt");
+        assert!(a.choices[1].title.as_deref().unwrap().contains("Codex 本机规则"));
+        assert_eq!((a.choices[2].id.as_str(), a.choices[2].kind, a.choices[2].label.as_str()), ("codex:2", "deny", "拒绝"));
+
+        let pending = st.pending.get("0").unwrap();
+        assert_eq!(codex_resolve_decision(pending, "codex:0").unwrap(), json!("accept"));
+        assert_eq!(codex_resolve_decision(pending, "codex:1").unwrap(), amendment);
+        assert_eq!(codex_resolve_decision(pending, "codex:2").unwrap(), json!("cancel"));
+        // 工作台快捷批准/拒绝仍兼容 allow / allow_always / deny
+        assert_eq!(codex_resolve_decision(pending, "allow").unwrap(), json!("accept"));
+        assert_eq!(codex_resolve_decision(pending, "allow_always").unwrap(), amendment);
+        assert_eq!(codex_resolve_decision(pending, "deny").unwrap(), json!("cancel"));
+    }
+
+    #[test]
+    fn codex_network_approval_maps_allow_deny_rules_and_keeps_generic_deny_non_persistent() {
+        let mut st = CodexState::default();
+        let mut t = Tracker::new("tab-c", "codex", "codex");
+        let apply = |msg: Value, st: &mut CodexState, t: &mut Tracker| {
+            let (evs, _) = map_codex(&msg, st);
+            for ev in evs {
+                t.apply(ev, 1);
+            }
+        };
+        apply(json!({"method":"thread/started","params":{"thread":{"id":"th1"}}}), &mut st, &mut t);
+        let net_allow = json!({ "applyNetworkPolicyAmendment": { "network_policy_amendment": { "host": "api.example.com", "action": "allow" } } });
+        let net_deny = json!({ "applyNetworkPolicyAmendment": { "network_policy_amendment": { "host": "api.example.com", "action": "deny" } } });
+        apply(
+            json!({
+                "id": 9,
+                "method": "item/commandExecution/requestApproval",
+                "params": {
+                    "kind": "command",
+                    "threadId": "th1",
+                    "turnId": "u1",
+                    "itemId": "call_net",
+                    "startedAtMs": 1,
+                    "command": "curl https://api.example.com/data",
+                    "networkApprovalContext": { "host": "api.example.com", "protocol": "https" },
+                    "availableDecisions": ["accept", "acceptForSession", net_allow, net_deny, "decline", "cancel"]
+                }
+            }),
+            &mut st,
+            &mut t,
+        );
+        let a = t.snap.approval.clone().unwrap();
+        assert_eq!(a.kind, "fetch");
+        assert_eq!(a.command.as_deref(), Some("curl https://api.example.com/data"));
+        assert_eq!(a.detail.as_deref(), Some("访问 https://api.example.com"));
+        assert_eq!(a.choices.len(), 6);
+        assert_eq!(a.choices[1].label, "本会话都允许");
+        assert_eq!(a.choices[2].label, "始终允许访问 api.example.com");
+        assert_eq!((a.choices[3].label.as_str(), a.choices[3].kind, a.choices[3].persistent), ("始终禁止访问 api.example.com", "deny", true));
+        assert_eq!(a.choices[4].label, "拒绝，让它换个办法");
+        assert_eq!(a.choices[5].label, "拒绝并停下这一轮");
+
+        let pending = st.pending.get("9").unwrap();
+        assert_eq!(codex_resolve_decision(pending, "codex:2").unwrap(), net_allow);
+        assert_eq!(codex_resolve_decision(pending, "codex:3").unwrap(), net_deny);
+        // 通用 "deny"（如工作台快捷拒绝）绝不能误选持久化网络禁止规则，必须选非持久的 decline
+        assert_eq!(codex_resolve_decision(pending, "deny").unwrap(), json!("decline"));
+    }
+
+    #[test]
+    fn codex_approval_synthesizes_without_available_decisions_and_falls_back_on_unknown() {
+        let (choices, opts) = codex_command_approval_choices(&json!({
+            "proposedExecpolicyAmendment": ["git", "status"],
+            "proposedNetworkPolicyAmendments": [
+                { "host": "pypi.org", "action": "allow" },
+                { "host": "bad.test", "action": "deny" }
+            ]
+        }));
+        assert_eq!(choices.len(), 5);
+        assert_eq!(choices[1].label, "同类命令不再问：git status");
+        assert_eq!(choices[2].label, "始终允许访问 pypi.org");
+        assert_eq!(choices[3].label, "拒绝");
+        assert_eq!(choices[4].label, "始终禁止访问 bad.test");
+        assert_eq!(opts.len(), 5);
+
+        // 遇到未知决策变体时放弃结构化选项，让前端退回终端菜单，绝不悄悄漏掉选项
+        let (unknown_choices, _) = codex_command_approval_choices(&json!({
+            "availableDecisions": ["accept", { "futureUnknownPolicy": {} }, "cancel"]
+        }));
+        assert!(unknown_choices.is_empty());
+
+        // fileChange 带 grantRoot 时提供目录范围说明
+        let (fc, _) = codex_file_change_approval_choices(&json!({ "grantRoot": "/repo/sub" }));
+        assert_eq!(fc.len(), 3);
+        assert_eq!(fc[1].label, "本会话允许改此目录");
+        assert!(fc[1].title.as_deref().unwrap().contains("/repo/sub"));
     }
 
     #[test]

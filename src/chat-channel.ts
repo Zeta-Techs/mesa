@@ -28,6 +28,16 @@ export interface ChannelTurn {
   endedAt: number | null;
 }
 
+export interface ChannelApprovalChoice {
+  id: string;
+  label: string;
+  kind: ChannelReplyDecision;
+  persistent?: boolean;
+  title?: string | null;
+  receipt?: string | null;
+  primary?: boolean;
+}
+
 export interface ChannelApproval {
   requestId: string | null;
   /** 可经 CLI 官方通道从聊天层答（Qwen / OpenCode / Codex）；false = 只能在终端菜单里答 */
@@ -41,6 +51,8 @@ export interface ChannelApproval {
   diff: string | null;
   detail: string | null;
   alwaysLabel: string | null;
+  /** 结构化审批选项（Codex 命令前缀 / 网络规则等）：非空时优先按它直接渲染并按精确 id 回传 */
+  choices?: ChannelApprovalChoice[];
   /** Claude 计划模式出完方案、问要不要开工（ExitPlanMode）时的方案原文（Markdown）；旧版后端没有这个字段 */
   plan?: string | null;
   /** 原生模式 Claude 的提问表单（AskUserQuestion 的 questions 原样，native-ask.ts 解析） */
@@ -560,16 +572,43 @@ export function menuOutgrowsChannel(
 ): boolean {
   if (!snap?.approval) return false;
   const choices = approvalChoices(snap.approval, agent).length;
-  // Codex 的第二项可能是命令前缀或网络规则，不能用固定的会话授权替代。
-  return choices > 0 && (agent === "codex" ? menuOptions > 0 : menuOptions > choices);
+  if (choices === 0) return false;
+  // Codex 通道已给出完整结构化选项（命令前缀 / 网络规则等）时直接由原生卡接管，不再退回扫后台 TUI 菜单；
+  // 仅旧版后端或遇到未知决策变体导致 choices 为空时保留按终端菜单优先的兜底。
+  if (agent === "codex") {
+    return snap.approval.choices?.length ? false : menuOptions > 0;
+  }
+  return menuOptions > choices;
+}
+
+export interface ApprovalChoice {
+  decision: ChannelReplyDecision;
+  /** 后端要求精确回传的选项标识（如 Codex 的 "codex:1"）；缺省则传 decision */
+  choiceId?: string;
+  label: string;
+  primary?: boolean;
+  persistent?: boolean;
+  title?: string | null;
+  receipt?: string | null;
 }
 
 /** 可从聊天层答的审批给哪几个按钮（只摆 CLI 支持的，不替用户选） */
 export function approvalChoices(
   a: ChannelApproval,
   agent: string | null,
-): Array<{ decision: ChannelReplyDecision; label: string; primary?: boolean }> {
+): ApprovalChoice[] {
   if (!a.replyable || !a.requestId) return [];
+  if (a.choices && a.choices.length > 0) {
+    return a.choices.map((c) => ({
+      decision: c.kind,
+      choiceId: c.id,
+      label: c.label,
+      primary: c.primary,
+      persistent: c.persistent,
+      title: c.title,
+      receipt: c.receipt,
+    }));
+  }
   // 后端给了说法（原生模式 ACP 的「本会话都允许」）就用它；OpenCode 另有固定说法
   const always = a.alwaysLabel ?? (agent === "opencode" ? "总是允许这类操作" : null);
   return [

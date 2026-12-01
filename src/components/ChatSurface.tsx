@@ -510,7 +510,7 @@ export default function ChatSurface({
   /** answers：原生模式 Claude 提问表单的答案（题目 → 答案，native-ask.ts） */
   onChannelReply?: (
     requestId: string,
-    decision: ChannelReplyDecision,
+    decision: ChannelReplyDecision | string,
     answers?: Record<string, string>,
     /** 拒绝时交给模型的话（原生模式 Claude 计划卡「接着改方案」的意见） */
     message?: string,
@@ -1455,7 +1455,7 @@ export default function ChatSurface({
               ? channelApproval.detail
               : channelApproval.path
                 ? abbrevHome(channelApproval.path, homeDir ?? "", IS_WINDOWS)
-                : null,
+                : channelApproval.detail,
           detailTitle: channelApproval.kind === "execute" ? null : channelApproval.path,
           detailMono: channelApproval.kind !== "execute" && Boolean(channelApproval.path),
           hint: isNativeRuntime ? null : "终端里也可直接操作",
@@ -1469,9 +1469,9 @@ export default function ChatSurface({
             label: c.label,
             primary: c.primary,
             tone: c.decision === "deny" ? "deny" : undefined,
-            title: approvalChoiceTitle(c.decision, denyWithText, channelApproval.alwaysLabel),
-            receipt: approvalReceipt(c.decision, channelApproval.alwaysLabel),
-            onClick: () => onChannelReply?.(channelApproval.requestId!, c.decision),
+            title: c.title ?? approvalChoiceTitle(c.decision, denyWithText, channelApproval.alwaysLabel),
+            receipt: c.receipt ?? approvalReceipt(c.decision, channelApproval.alwaysLabel),
+            onClick: () => onChannelReply?.(channelApproval.requestId!, c.choiceId ?? c.decision),
           })),
         }
       : isQuestionApproval(channelApproval) && !menuPrompt && !trustPrompt

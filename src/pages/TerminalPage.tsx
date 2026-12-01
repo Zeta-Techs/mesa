@@ -1386,7 +1386,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   async function replyChannel(
     tabId: string,
     requestId: string,
-    decision: ChannelReplyDecision,
+    decision: ChannelReplyDecision | string,
     answers?: Record<string, string>,
     message?: string,
   ): Promise<boolean> {

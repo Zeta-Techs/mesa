@@ -187,9 +187,45 @@ test("终端菜单的选项比旁路能回的多，就改用照终端原文的�
   assert.equal(menuOutgrowsChannel(qwen, "qwen", 4), true, "平常的「总是允许」两项");
   assert.equal(menuOutgrowsChannel(qwen, "qwen", 2), false, "两项正好对上允许 / 拒绝");
   const codex = snap({ agent: "codex", kind: "codex", turn: turn("awaiting_approval"), approval: approval({ replyable: true, requestId: "r" }) });
-  assert.equal(menuOutgrowsChannel(codex, "codex", 3), true, "命令前缀授权不能换成整个会话授权");
-  assert.equal(menuOutgrowsChannel(codex, "codex", 2), true, "项数相同也按终端原文回答");
+  assert.equal(menuOutgrowsChannel(codex, "codex", 3), true, "旧版无结构化选项时：命令前缀授权不能换成整个会话授权");
+  assert.equal(menuOutgrowsChannel(codex, "codex", 2), true, "旧版无结构化选项时：项数相同也按终端原文回答");
   assert.equal(menuOutgrowsChannel(codex, "codex", 0), false, "还没有菜单时只给单次允许和拒绝");
+  const codexNative = snap({
+    agent: "codex",
+    kind: "codex",
+    turn: turn("awaiting_approval"),
+    approval: approval({
+      replyable: true,
+      requestId: "r",
+      choices: [
+        { id: "codex:0", label: "允许", kind: "allow", primary: true },
+        {
+          id: "codex:1",
+          label: "同类命令不再问：echo mesa",
+          kind: "allow_always",
+          persistent: true,
+          title: "允许这次并写入 Codex 本机规则",
+          receipt: "已允许，并记住这条命令前缀规则",
+        },
+        { id: "codex:2", label: "拒绝", kind: "deny" },
+      ],
+    }),
+  });
+  assert.equal(menuOutgrowsChannel(codexNative, "codex", 3), false, "Codex 给出完整结构化选项时直接走原生审批卡，不再退回读屏菜单");
+  assert.equal(menuOutgrowsChannel(codexNative, "codex", 5), false, "命中高危过滤后也不退回读屏菜单");
+  assert.deepEqual(
+    approvalChoices(codexNative.approval!, "codex").map((c) => ({
+      decision: c.decision,
+      choiceId: c.choiceId,
+      label: c.label,
+      persistent: c.persistent,
+    })),
+    [
+      { decision: "allow", choiceId: "codex:0", label: "允许", persistent: undefined },
+      { decision: "allow_always", choiceId: "codex:1", label: "同类命令不再问：echo mesa", persistent: true },
+      { decision: "deny", choiceId: "codex:2", label: "拒绝", persistent: undefined },
+    ],
+  );
   assert.deepEqual(approvalChoices(approval({ replyable: true, requestId: "r" }), "opencode").map(c => c.decision), ["allow", "allow_always", "deny"]);
   // 旁路回不了 / 没有审批：本来就走菜单卡，不归这里管
   assert.equal(menuOutgrowsChannel(snap({ approval: approval({ replyable: false, requestId: "r" }) }), "claude-code", 4), false);
