@@ -4041,6 +4041,25 @@ done
         assert!(!codex_oauth_account_is("other|abc", "undermind"));
     }
 
+    /// 不带 -g 时 `security find-generic-password` 的 stdout（macOS 本机 2026-12-01 实测形状，值已替换）：只有属性、没有口令
+    #[test]
+    fn codex_keychain_attrs_match_account_line_only() {
+        let attrs = r#"keychain: "/Users/u/Library/Keychains/login.keychain-db"
+version: 512
+class: "genp"
+attributes:
+    0x00000007 <blob>="Codex MCP Credentials"
+    0x00000008 <blob>=<NULL>
+    "acct"<blob>="undermind|0123456789abcdef"
+    "cdat"<timedate>=0x32303236303931353032303233315A00  "20260915020231Z\000"
+    "svce"<blob>="Codex MCP Credentials"
+"#;
+        assert!(keychain_attrs_have_account(attrs, "undermind"));
+        assert!(!keychain_attrs_have_account(attrs, "other"));
+        // 没有条目时 stdout 为空
+        assert!(!keychain_attrs_have_account("", "undermind"));
+    }
+
     #[test]
     fn opencode_auth_list_parser_reads_named_row() {
         // 本机 opencode 1.19.5 原样输出（含 ANSI 与框线字符）
@@ -4909,6 +4928,19 @@ fn codex_oauth_account_is(account: &str, server: &str) -> bool {
             .is_some_and(|head| head.eq_ignore_ascii_case(server))
 }
 
+/// `security find-generic-password` 打出来的属性里有没有这个服务器的 `"acct"` 行
+fn keychain_attrs_have_account(attrs: &str, server: &str) -> bool {
+    attrs.lines().any(|line| {
+        line.split("\"acct\"")
+            .nth(1)
+            .and_then(|rest| rest.split("=\"").nth(1))
+            .and_then(|s| s.split('"').next())
+            .is_some_and(|acct| codex_oauth_account_is(acct, server))
+    })
+}
+
+/// Codex 的 MCP 登录记录在不在钥匙串里：只读条目属性（不带 `-g` / `-w`，不取口令，也不弹钥匙串授权框），
+/// 属性在 stdout，stderr 不收
 fn codex_keychain_has_oauth(server: &str) -> bool {
     #[cfg(not(target_os = "macos"))]
     {
@@ -4917,27 +4949,15 @@ fn codex_keychain_has_oauth(server: &str) -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        let Ok(output) = crate::process::background_command("security")
-            .args(["find-generic-password", "-s", "Codex MCP Credentials", "-g"])
+        let Ok(output) = crate::process::background_command("/usr/bin/security")
+            .args(["find-generic-password", "-s", "Codex MCP Credentials"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .output()
         else {
             return false;
         };
-        let text = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let combined = format!("{text}\n{stdout}");
-        for line in combined.lines() {
-            let Some(rest) = line.split("\"acct\"").nth(1) else {
-                continue;
-            };
-            let Some(blob) = rest.split("=\"").nth(1).and_then(|s| s.split('"').next()) else {
-                continue;
-            };
-            if codex_oauth_account_is(blob, server) {
-                return true;
-            }
-        }
-        false
+        keychain_attrs_have_account(&String::from_utf8_lossy(&output.stdout), server)
     }
 }
 
