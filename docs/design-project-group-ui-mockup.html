@@ -554,11 +554,35 @@ button.ri{width:100%}
 .pick[aria-pressed="true"] .rd{border:4px solid var(--cta)}
 .toast{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);background:var(--raised);border:1px solid var(--field);border-radius:8px;padding:8px 12px;font-size:12.5px;color:var(--l1);box-shadow:0 8px 24px rgba(0,0,0,.3);z-index:30;max-width:560px}
 .win{position:relative}
+
+/* 能力小标签与行尾光标同名 .cap：限定在 .caps 里恢复成胶囊 */
+.caps .cap{display:inline-block;width:auto;height:auto;margin:0;font-size:10.5px;line-height:1.5;padding:0 6px;border-radius:999px;background:var(--inset);color:var(--l3);border:1px solid var(--hair);box-shadow:none;animation:none;white-space:nowrap}
+.caps .cap.ok{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.caps .cap.no{background:var(--bad-soft);color:var(--bad);border-color:transparent}
+
+/* —— 委派单、助手起草、助手的活（§26） —— */
+.thread.flash{animation:flash 1.6s ease-out}
+.dcard .cap{margin:0}
+details.hand{border-top:1px solid var(--hair);padding-top:6px}
+details.hand summary{cursor:pointer;font-size:12px;color:var(--l3);list-style:none;display:flex;align-items:center;gap:5px;width:max-content}
+details.hand summary::-webkit-details-marker{display:none}
+details.hand summary::before{content:"›";display:inline-block;transition:transform .15s}
+details.hand[open] summary::before{transform:rotate(90deg)}
+details.hand summary:hover{color:var(--l1)}
+.hgrid{display:grid;grid-template-columns:64px minmax(0,1fr);gap:4px 10px;font-size:12.5px;padding:6px 0 2px}
+.hgrid span{color:var(--l4)}
+.hgrid b{font-weight:400;color:var(--l1)}
+.diff{font-family:var(--font-mono);font-size:12px;background:var(--inset);border-radius:6px;padding:6px 8px;line-height:1.55}
+.dl.add{color:var(--ok)}
+.dacts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}
+.dacts .done{color:var(--ok)}
+.hint2{display:flex;align-items:flex-start;gap:6px;font-size:12px;color:var(--l3);line-height:1.5}
+.hint2 .ic{flex:none;margin-top:2px}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-message-circle-plus" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M8 12h8"/><path d="M12 8v8"/></symbol><symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol><symbol id="i-layout-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol><symbol id="i-messages-square" viewBox="0 0 24 24"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol><symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol><symbol id="i-cable" viewBox="0 0 24 24"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z"/><path d="M17 21v-2"/><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10"/><path d="M21 21v-2"/><path d="M3 5V3"/><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z"/><path d="M7 5V3"/></symbol><symbol id="i-wand-sparkles" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/></symbol><symbol id="i-blocks" viewBox="0 0 24 24"><path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"/><rect x="14" y="2" width="8" height="8" rx="1"/></symbol><symbol id="i-chart-column" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol><symbol id="i-clock-3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol><symbol id="i-files" viewBox="0 0 24 24"><path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/></symbol><symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol><symbol id="i-panel-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol><symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol><symbol id="i-git-branch" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></symbol><symbol id="i-message-square" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol><symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol><symbol id="i-at-sign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol><symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-user-plus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></symbol><symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol><symbol id="i-inbox" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol><symbol id="i-circle-check-big" viewBox="0 0 24 24"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></symbol><symbol id="i-circle-dashed" viewBox="0 0 24 24"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></symbol><symbol id="i-loader-circle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol><symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol><symbol id="i-book-open-text" viewBox="0 0 24 24"><path d="M12 5v16"/><path d="M16 13h2"/><path d="M16 9h2"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/><path d="M6 13h2"/><path d="M6 9h2"/></symbol></defs></svg>
 <div class="intro">
   <div class="intro-l">
-    <span class="eyebrow">Mesa 界面稿 · 项目群（设计稿 §17、§20–§22、§25）· 未落地</span>
+    <span class="eyebrow">Mesa 界面稿 · 项目群（设计稿 §17、§20–§22、§25、§26）· 未落地</span>
     <span class="intro-t">英文综述项目「肠道菌群综述」进行到大纲阶段：检索正在做你交代的补查，精读等你审，大纲等你答。中间是对话，右栏是概况；点侧栏、步进器或概况里的条目会跳过去。</span>
   </div>
   <div class="switch" role="group" aria-label="切换界面">
@@ -570,6 +594,7 @@ button.ri{width:100%}
     <button type="button" data-go="review">评审页</button>
     <button type="button" data-go="members">成员</button>
     <button type="button" data-go="schedules">定时任务</button>
+    <button type="button" data-go="group" data-card="c-dlg">委派单与助手动手</button>
     <button type="button" data-go="teams">专家团（原工作台）</button>
     <button type="button" data-open="inbox">待处理浮层</button>
   </div>
@@ -587,8 +612,8 @@ button.ri{width:100%}
     </div>
     <div class="rail-sec"><span>项目</span><svg class="ic sm"><use href="#i-plus"/></svg></div>
     <div class="tree">
-      <div class="tr proj" title="要你 5 · 在做 1"><svg class="ic sm"><use href="#i-chevron-down"/></svg><svg class="ic"><use href="#i-folder-open"/></svg><span class="fade">肠道菌群综述</span><span class="cap" data-state="confirm"></span></div>
-      <button type="button" class="orow" data-go="group" data-rail="group" title="大纲定了 2 件事 · 2 分钟前"><span class="mav as">群</span><span class="fade">项目群</span><span class="cap" data-state="unread"></span></button>
+      <div class="tr proj" id="proj-gut" title="要你 6 · 在做 2"><svg class="ic sm"><use href="#i-chevron-down"/></svg><svg class="ic"><use href="#i-folder-open"/></svg><span class="fade">肠道菌群综述</span><span class="cap" data-state="confirm"></span></div>
+      <button type="button" class="orow" data-go="group" data-rail="group" title="项目助手发了 1 张单、起草了 1 条要求 · 1 分钟前"><span class="mav as">群</span><span class="fade">项目群</span><span class="cap" data-state="unread"></span></button>
       <button type="button" class="orow" data-go="dm-search" data-rail="dm-search" title="在做 · 在筛新命中 18 / 41 篇 · 6 分钟"><span class="mav">检</span><span class="fade">检索</span><span class="cap" data-state="working"></span></button>
       <button type="button" class="orow" data-go="dm-notes" data-rail="dm-notes" title="等你审 · 补读完 8 篇，Wang 2022 待你定"><span class="mav">读</span><span class="fade">精读</span><span class="cap" data-state="confirm"></span></button>
       <button type="button" class="orow" data-go="dm-outline" data-rail="dm-outline" title="要你答 · 定框架第 4 问：骨架怎么搭"><span class="mav">纲</span><span class="fade">大纲</span><span class="cap" data-state="confirm"></span></button>
@@ -614,11 +639,12 @@ button.ri{width:100%}
   <div class="tbar">
     <span class="tpill" title="跳到运行页"><span class="cap" data-state="working"></span>1 个运行中</span>
     <span class="tpill">命令面板<kbd>⌘K</kbd></span>
-    <button type="button" class="tpill inbox" id="inbox-btn" aria-expanded="false" title="待处理（6 条，有需要你拍板的事项）"><span class="cap" data-state="confirm"></span>待处理<b id="inbox-n">6</b></button>
+    <button type="button" class="tpill inbox" id="inbox-btn" aria-expanded="false" title="待处理（7 条，有需要你拍板的事项）"><span class="cap" data-state="confirm"></span>待处理<b id="inbox-n">7</b></button>
     <div class="ipop" id="ipop" hidden role="region" aria-label="待处理列表">
-      <div class="ip-h"><span id="ip-total">共 6 条 · 按项目</span><span>原工作台「等你拍板」并到这里</span></div>
+      <div class="ip-h"><span id="ip-total">共 7 条 · 按项目</span><span>原工作台「等你拍板」并到这里</span></div>
       <div class="ip-g">
-        <div class="ip-gh"><span>肠道菌群综述</span><span>5</span></div>
+        <div class="ip-gh"><span>肠道菌群综述</span><span id="ip-gut-n">6</span></div>
+        <button type="button" class="ip-row" id="ip-draft" data-go="group" data-card="c-draft"><span class="cap" data-state="confirm"></span><span class="mav as">助</span><span class="t">长期要求草稿 · 等你点应用</span><small>1m</small></button>
         <button type="button" class="ip-row" data-go="dm-notes" data-card="c-deliver"><span class="cap" data-state="confirm"></span><span class="mav">读</span><span class="t">第 2 轮交差 · 等你审</span><small>2m</small></button>
         <button type="button" class="ip-row" data-go="dm-notes" data-card="c-wang"><span class="cap" data-state="confirm"></span><span class="mav">读</span><span class="t">Wang 2022 要不要找全文</span><small>2m</small></button>
         <button type="button" class="ip-row" data-go="dm-outline" data-card="c-q3"><span class="cap" data-state="confirm"></span><span class="mav">纲</span><span class="t">定框架第 4 问：骨架怎么搭</span><small>5m</small></button>
@@ -699,6 +725,32 @@ button.ri{width:100%}
             </div>
             <div class="actl"><span class="ad">◇</span>大纲定了 2 件事（私聊与研讨）<span class="ech">不收动物实验</span><span class="ech">4.3 节按机制分</span></div>
             <div class="actl"><span class="ad">◇</span>定时 · 文献雷达 · 12-01 08:00 · 命中 5 篇 → 进了 <span class="ech">检索的待办</span></div>
+            <div class="msg me"><div class="bub you">会议摘要在稿子里统一怎么处理？各步对「仅线索」的说法也帮我对一遍</div></div>
+            <div class="msg"><span class="mav as">助</span><div class="bub"><div class="who">项目助手 <small>Claude Code</small></div>分成三件。Chen 2021 这篇会议摘要该补读，我发单给精读；「会议摘要怎么引」是长期要求，我起草好了，你点了才生效；各步说法的核对不属于哪一步，我自己在副本里对一遍，做完给你验收。</div></div>
+            <div class="thread static dcard" id="c-dlg">
+              <div class="th-t"><svg class="ic sm"><use href="#i-send"/></svg>补读会议摘要 Chen 2021<span class="ownerchip"><span class="mav">读</span>精读</span><span class="pill a">项目助手按你的授权发出</span></div>
+              <div class="actl"><span class="ad">◇</span>排着 · 精读这一轮交差后开 · 权限跟精读的绑定，不宽于项目助手 · 计入今天自动发的第 2 张</div>
+              <details class="hand"><summary>交接书</summary><div class="hgrid">
+                <span>做什么</span><b>补读 Chen 2021（会议摘要），笔记里标「会议摘要 · 仅线索」</b>
+                <span>为什么</span><b>你问会议摘要怎么处理；4.3 节引到了它</b>
+                <span>相关文件</span><b>papers/included.json · notes/ 下新建 chen-2021.md</b>
+                <span>现状</span><b>检索已纳入，待确认里标了会议摘要</b>
+                <span>试过什么</span><b>找不到全文，只有摘要</b>
+                <span>已定的事</span><b>不收动物实验；4.3 节按机制分</b>
+                <span>怎样算完</span><b>八段里能写的写全，写不了的标「摘要未给」</b>
+                <span>不许做</span><b>不改纳入判定；不重写已有笔记</b>
+              </div></details>
+            </div>
+            <div class="thread static dcard" id="c-draft">
+              <div class="th-t"><svg class="ic sm"><use href="#i-file-text"/></svg>起草 · 长期要求<span class="ownerchip"><span class="mav">稿</span>初稿</span><span class="ownerchip"><span class="mav">定</span>定稿</span></div>
+              <div class="diff"><div class="dl add">+ 会议摘要只作线索引用，正文写明「会议摘要」，不作为结论的唯一依据</div></div>
+              <div class="dacts" id="draft-acts"><button type="button" class="b pri sm" data-act="apply-draft">应用</button><button type="button" class="b sm">改一下</button><button type="button" class="b sm ghost">不要</button><span class="muted">改的是规则，你点了才写</span></div>
+            </div>
+            <div class="thread static dcard" id="c-own">
+              <div class="th-t"><span class="cap" data-state="working" id="own-cap"></span>助手的活 · 核对各步对「仅线索」的说法<span class="pill">隔离副本</span></div>
+              <div class="actl" id="own-line"><span class="ad">◇</span>在做 3 分钟 · 只读各步交的东西，报告写在副本里 · 做完你验收后写回 reports/</div>
+              <div class="dacts" id="own-acts"><span class="lnk">去看</span><button type="button" class="b sm ghost" data-act="stop-own">停掉</button></div>
+            </div>
             <div class="composer">
               <div class="cmp-in"><span class="atchip">@精读</span> Wang 2022 找不到全文就先记摘要，标出来</div>
               <div class="cmp-bar">
@@ -721,18 +773,21 @@ button.ri{width:100%}
         </div>
 
         <aside class="rpanel" aria-label="工作面板">
-          <div class="rptabs"><span class="on">概况<span class="badge">5</span></span><span>文件</span><span>改动</span></div>
-          <div class="rph"><b>项目概况</b><span class="muted">要你 5 · 在做 1 · 排着 1</span></div>
+          <div class="rptabs"><span class="on">概况<span class="badge" id="rp-badge">6</span></span><span>文件</span><span>改动</span></div>
+          <div class="rph"><b>项目概况</b><span class="muted" id="rp-sum">要你 6 · 在做 2 · 排着 2</span></div>
           <div class="rpsec">要你</div>
           <button type="button" class="rprow" data-go="dm-notes" data-card="c-deliver"><span class="o"></span><span class="mav">读</span>第 2 轮交差 · 等你审<small>2m</small></button>
           <button type="button" class="rprow" data-go="dm-notes" data-card="c-wang"><span class="o"></span><span class="mav">读</span>Wang 2022 要不要找全文<small>2m</small></button>
           <button type="button" class="rprow" data-go="dm-outline" data-card="c-q3"><span class="o"></span><span class="mav">纲</span>定框架第 4 问：骨架怎么搭<small>5m</small></button>
           <button type="button" class="rprow" data-go="dm-search" data-card="c-fetch"><span class="o"></span><span class="mav">检</span>全文必须下 3 篇 · 已到 1<small>1d</small></button>
           <button type="button" class="rprow" data-go="dm-search" data-card="c-db"><span class="o"></span><span class="mav">检</span>Embase / WoS 检索式 · 等你导出<small>6m</small></button>
+          <button type="button" class="rprow" id="rp-draft" data-go="group" data-card="c-draft"><span class="o"></span><span class="mav as">助</span>长期要求草稿 · 等你点应用<small>1m</small></button>
           <div class="rpsec">在做</div>
           <button type="button" class="rprow" data-go="dm-search" data-card="c-live"><span class="spin"></span><span class="mav">检</span>第 3 轮 · 你交代的补查<small>6m</small></button>
+          <button type="button" class="rprow" id="rp-own" data-go="group" data-card="c-own"><span class="spin"></span><span class="mav as">助</span>助手的活 · 核对各步说法<small>3m</small></button>
           <div class="rpsec">排着</div>
           <div class="rprow"><span class="d"></span><span class="mav">纲</span>上游变了：精读 +8 份笔记<small class="why">等你保存精读</small></div>
+          <button type="button" class="rprow" data-go="group" data-card="c-dlg"><span class="d"></span><span class="mav">读</span>补读 Chen 2021 · 项目助手发的<small>等这一轮交差</small></button>
           <div class="rpsec">做完</div>
           <div class="rprow"><span class="c"></span><span class="mav">检</span>补料轮 · 已保存<small>1d</small></div>
           <div class="rprow"><span class="c"></span><span class="mav">读</span>第 1 轮 · 分 4 路 · 已保存<small>8d</small></div>
@@ -788,13 +843,24 @@ button.ri{width:100%}
           </div>
           <div class="tl">
             <div class="actl"><span class="ad">◇</span>11-28 14:02 <span class="ech">大纲</span> 提了单 <span class="ech">补文献单 · 4.3 节</span> 给 <span class="ech">检索</span> · 按你的授权自动发出</div>
+             <details class="hand" open><summary>交接书 · 大纲写的</summary><div class="hgrid">
+               <span>做什么</span><b>补检 2019 年以后直接比较粪菌移植与益生菌的随机对照研究，只追加</b>
+               <span>为什么</span><b>4.3 节缺直接比较的研究，现有 2 篇只能当线索</b>
+               <span>相关文件</span><b>papers/screening.md · papers/included.json · Smith 2023 的参考文献</b>
+               <span>现状</span><b>已纳入 41 篇，与 4.3 节相关的 2 篇标「仅线索」</b>
+               <span>试过什么</span><b>原检索式没有覆盖「直接比较」这一层</b>
+               <span>已定的事</span><b>不收动物实验</b>
+               <span>怎样算完</span><b>新命中筛完，追加的写进纳入清单，原判定不动</b>
+               <span>不许做</span><b>不改已纳入、已排除的判定；不重筛</b>
+             </div></details>
             <div class="msg"><span class="mav">纲</span><div class="bub"><div class="who">大纲</div>4.3 节缺 2019 年以后比较粪菌移植与益生菌的随机对照研究；Smith 2023 的参考文献里有线索。已有的那 2 篇我先按「仅线索」放着。</div></div>
             <div class="actl"><span class="ad">◇</span>11-28 14:05 开工 <span class="ech">检索 · 补料轮</span></div>
             <div class="foldl"><svg class="ic xs"><use href="#i-chevron-right"/></svg>检索干了 1 小时 4 分 · 调用 87 次工具</div>
-            <div class="msg"><span class="mav">检</span><div class="bub"><div class="who">检索 <small>交差</small></div><b>做了</b>：按单补检，追加纳入 5 篇，原有判定没动。<br><b>要你判断</b>：Chen 2021 是会议摘要，我放进了待确认。<br><b>对下游</b>：5 篇里 3 篇有全文，2 篇进了待获取清单。</div></div>
+            <div class="msg"><span class="mav">检</span><div class="bub"><div class="who">检索 <small>交差 · 就是回执，只发一次</small><span class="pill k">做成</span></div><b>做了</b>：按单补检，追加纳入 5 篇，原有判定没动。<br><b>要你判断</b>：Chen 2021 是会议摘要，我放进了待确认。<br><b>对下游</b>：5 篇里 3 篇有全文，2 篇进了待获取清单。</div></div>
             <div class="actl"><span class="ad ok">◇</span>11-28 15:10 Mesa 核对 <span class="ech">纳入清单 +5 篇</span> 核验 6 条都通过</div>
             <div class="actl"><span class="ad">◇</span>11-29 09:40 你保存了 <span class="ech">检索</span> → 精读的待办多一条 <span class="ech">上游变了</span></div>
             <div class="actl"><span class="ad">◇</span>11-29 09:41 开工 <span class="ech">精读 · 第 2 轮</span> 待办 <span class="ech">这件事</span><span class="ech">新全文 2 篇</span><span class="ech">Smith 2023</span></div>
+             <div class="actl"><span class="ad">◇</span>11-29 10:30 <span class="ech">精读</span> 想请大纲改 4.3 的一处措辞 · 被委派开出的这一轮不能再发单，转给了你 · 你 10:41 回「先不改」</div>
             <div class="actl"><span class="ad ok">◇</span>11-29 10:52 Mesa 核对 <span class="ech">新增笔记 8 份</span> 核验 1 条拦下，已交回精读改好</div>
             <div class="actl"><span class="ad w">◇</span>问你 <button type="button" class="ech lnkc" data-go="dm-notes" data-card="c-deliver">精读第 2 轮交差 · 等你审</button></div>
           </div>
@@ -810,6 +876,9 @@ button.ri{width:100%}
             <div class="ir"><span>牵动</span><b>检索 › 精读 › 大纲</b></div>
             <div class="ir"><span>谁发起</span><b>大纲（按授权自动发出）</b></div>
             <div class="ir"><span>凭哪条授权</span><b>补检文献 · 补读笔记（自己办）</b></div>
+            <div class="ir"><span>权限</span><b>跟各步自己的绑定，不宽于大纲</b></div>
+            <div class="ir"><span>层数</span><b>一层：这件事里开出的轮不能再发单</b></div>
+            <div class="ir"><span>回执</span><b>检索 · 做成（11-28 15:10）</b></div>
             <div class="ir"><span>创建</span><b>11-28 14:02</b></div>
             <div class="ir"><span>最近更新</span><b>11-29 10:52</b></div>
             <div class="ir"><span>用时</span><b>合计 1 小时 46 分</b></div>
@@ -869,7 +938,13 @@ button.ri{width:100%}
       <div class="card">
         <div class="card-h">成员 <span class="muted">每位一条主绑定；下面的任务不改就跟着主绑定走</span><span class="sub-r"><span class="b pri"><svg class="ic xs"><use href="#i-user-plus"/></svg>请一位专家</span></span></div>
         <div class="mlist">
-          <div class="mrow"><span class="mav as">助</span><b>项目助手</b><span class="role">组长</span><span class="bchip">Claude Code · opus<em>跟随默认</em></span><span class="caps"><span class="cap ok">能看项目</span></span><span class="mr-r">$0.62 本周</span></div>
+          <div class="mrow open"><span class="mav as">助</span><b>项目助手</b><span class="role">组长</span><span class="bchip">Claude Code · opus<em>跟随默认</em></span><span class="caps"><span class="cap ok">能看项目</span><span class="cap ok">能发单</span></span><span class="mr-r">$0.62 本周</span></div>
+          <div class="tasks">
+            <div class="trow"><span class="tn">管活<small>主绑定</small></span><span class="bchip">Claude Code · opus<em>跟随默认</em></span><span class="tnote">群里说话、发单、起草；只读项目</span></div>
+            <div class="trow"><span class="tn">动手<small>助手的活</small></span><span class="bchip">Claude Code · opus · Claude Max 官方账号<em>本任务专属</em></span><span class="tnote">隔离副本里做，你验收后写回；同时最多 1 路</span></div>
+            <div class="trow"><span class="tn"></span><span class="hint2"><svg class="ic xs"><use href="#i-circle-alert"/></svg><span>这一格会在你不在时自动跑。订阅账号按条款面向个人正常使用，跑得多时建议换成 API Key 连接。 <span class="lnk">换连接</span></span></span></div>
+            <div class="trow"><span class="tn">请顾问</span><span class="bchip follow">默认挑另一家</span><span class="tnote">助手用 Claude，就先找 Codex 或 Kimi 的成员；只读</span></div>
+          </div>
           <div class="mrow"><span class="mav">检</span><b>检索</b><span class="role">负责人</span><span class="bchip">Codex · gpt-5.5 · 思考 中 · 帮我批准<em>专属</em></span><span class="caps"><span class="cap ok">能后台跑</span><span class="cap ok">能看项目</span><span class="cap ok">能问他一句</span></span><span class="mr-r">$3.10 本周<svg class="ic xs"><use href="#i-chevron-right"/></svg></span></div>
           <div class="mrow open"><span class="mav">读</span><b>精读</b><span class="role">负责人</span><span class="bchip">Claude Code · opus · 思考 高 · 帮我批准<em>跟随默认</em></span><span class="caps"><span class="cap ok">能后台跑</span><span class="cap ok">能看项目</span><span class="cap ok">能问他一句</span></span><span class="mr-r">$6.48 本周<svg class="ic xs"><use href="#i-chevron-down"/></svg></span></div>
           <div class="tasks">
@@ -918,7 +993,7 @@ button.ri{width:100%}
           <div class="pg">永远要你点</div>
           <div class="pr lock"><span>重跑实验 · 改研究设计</span><span class="muted">不能开</span></div>
         </div>
-        <div class="muted foot">封顶：一件事最多牵动 4 步 · 每天自动发 3 张单 · 同时 1 件自动的事 · 每步每天自动开 4 轮</div>
+        <div class="muted foot">封顶：一件事最多牵动 4 步 · 每天自动发 3 张单（项目助手发的也算） · 同时 1 件自动的事 · 每步每天自动开 4 轮 · 只有一层：被委派开出的那一轮不能再发单</div>
       </div>
     </section>
 
@@ -1046,7 +1121,7 @@ button.ri{width:100%}
       cin:'<span class="muted">@ 成员或文件 · / 命令 · $ 技能 —— 检索正在做，默认排到下一轮</span>', hint:"正在做 6 分钟", btns:[["停下","stop"],["插一句",""],["排到下一轮","pri"]]},
     notes:{av:"读",name:"精读",model:"Claude Code · opus",src:"跟随默认",status:["等你审","w"],
       needs:[["第 2 轮交差 · 等你审","c-deliver","2m"],["Wang 2022 要不要找全文","c-wang","2m"]],
-      doing:[], todo:[["你交代：Lee 2019 的效应量再核一遍","你 · 排到下一轮"]],
+      doing:[], todo:[["你交代：Lee 2019 的效应量再核一遍","你 · 排到下一轮"],["补读会议摘要 Chen 2021","项目助手发的 · 排到下一轮"]],
       done:[["第 1 轮 · 分 4 路 · 已保存","8d"]], sched:[],
       ws:"ws-notes · 改动 +412 −8", review:true,
       cards:[["笔记夹","已写 42 · 速读 157"],["引文库","199 条"],["速读表","157 行"],["交棒","写作约束 6 条"]],
@@ -1298,7 +1373,23 @@ button.ri{width:100%}
   function closeDlgs(){ document.querySelectorAll(".dlg-back").forEach(function(d){ d.hidden=true; }); }
 
   // ===== 顶栏「待处理」浮层：原工作台拍板队列并到这里（按项目分组、行内审批、5 秒撤销、键盘） =====
-  var inboxN = 6, undoTimer = null, undoLeft = 0;
+  var inboxN = 7, undoTimer = null, undoLeft = 0;
+  function setInbox(){ document.getElementById("inbox-n").textContent=inboxN; document.getElementById("ip-total").textContent="共 "+inboxN+" 条 · 按项目"; document.getElementById("inbox-btn").title="待处理（"+inboxN+" 条，有需要你拍板的事项）"; }
+  function applyDraft(){
+    var a=document.getElementById("draft-acts"); if(!a || a.getAttribute("data-done")) return;
+    a.setAttribute("data-done","1"); a.innerHTML='<span class="done">✓ 已应用</span><span class="muted">写进了初稿、定稿的长期要求 · 你 刚刚</span>';
+    ["rp-draft","ip-draft"].forEach(function(id){ var e=document.getElementById(id); if(e) e.hidden=true; });
+    document.getElementById("rp-badge").textContent="5"; document.getElementById("rp-sum").textContent="要你 5 · 在做 2 · 排着 2";
+    document.getElementById("ip-gut-n").textContent="5"; var pj=document.getElementById("proj-gut"); if(pj) pj.title="要你 5 · 在做 2";
+    inboxN--; setInbox(); toast("已写进初稿、定稿的长期要求");
+  }
+  function stopOwn(){
+    var c=document.getElementById("own-cap"); if(c) c.setAttribute("data-state","idle");
+    document.getElementById("own-line").innerHTML='<span class="ad">◇</span>你停掉了 · 副本里做到一半的报告留着，没写回';
+    document.getElementById("own-acts").innerHTML='<span class="lnk">看做到哪</span>';
+    var r=document.getElementById("rp-own"); if(r) r.hidden=true;
+    document.getElementById("rp-sum").textContent=document.getElementById("rp-sum").textContent.replace("在做 2","在做 1");
+  }
   function setPop(open){
     var p=document.getElementById("ipop"), b=document.getElementById("inbox-btn");
     p.hidden=!open; b.setAttribute("aria-expanded", open?"true":"false");
@@ -1317,7 +1408,7 @@ button.ri{width:100%}
       if(undoLeft>0){ ut.textContent="将在 "+undoLeft+" 秒后"+verb+"，仍可撤销"; return; }
       clearInterval(undoTimer); undoTimer=null;
       u.querySelector("[data-act=undo]").hidden=true; ut.textContent="已发送："+verb;
-      inboxN=5; document.getElementById("inbox-n").textContent=inboxN; document.getElementById("ip-total").textContent="共 5 条 · 按项目";
+      inboxN--; setInbox();
       document.getElementById("ip-her-n").textContent="0";
       var cap=document.querySelector('.tree [data-proj="her"] .cap'); if(cap) cap.setAttribute("data-state", kind==="allow"?"working":"idle");
     }, 1000);
@@ -1381,6 +1472,8 @@ button.ri{width:100%}
       else if(a==="plain") toast("走「新项目」同一条路：选文件夹，不套流程");
       else if(a==="allow"||a==="deny") decide(a);
       else if(a==="undo") undo();
+      else if(a==="apply-draft") applyDraft();
+      else if(a==="stop-own") stopOwn();
       return;
     }
     var pk = e.target.closest(".pick[data-pick]");
