@@ -3037,6 +3037,11 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                             ),
                         });
                         out.push(ChannelEvent::NativeConfig(codex_native_config(st)));
+                    } else {
+                        out.push(ChannelEvent::NativeFallback {
+                            kind: "compat",
+                            reason: "Codex 服务未返回有效线程编号，已改用终端模式重开".into(),
+                        });
                     }
                 }
             }
@@ -4261,10 +4266,10 @@ pub(crate) fn prepare_codex_headless(
         }),
         sidecar: None,
         acp: None,
-        session: resume_session_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from),
+        // 不得提前把 resume_session_id 填进 Prepared.session：必须等 boot_resume 回包真正绑定 st.thread 后
+        // 再经 ChannelEvent::Session 放出，否则 Connected 一到前端就立刻发首句，撞上 st.thread == None
+        // 报「还没认出这段对话，稍等一下再试」（2026-12-01 真机复现）
+        session: None,
     };
     Some((prepared, pid, attach_cfg))
 }
@@ -8440,13 +8445,28 @@ mod e2e {
             e,
             ChannelEvent::NativeFallback { kind: "compat", reason } if reason.contains("no rollout found")
         )));
+
+        // 5) boot_resume 回包缺 thread.id 同样触发 NativeFallback(compat)，不静默挂死
+        let mut st_empty = CodexState {
+            boot: Some(CodexHeadlessBoot {
+                cwd: "/proj".into(),
+                resume_session_id: Some("thr-empty".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let init_req = st_empty.call("initialize", json!({}), "initialize");
+        let (_, send) = map_codex(&json!({ "id": init_req["id"], "result": {} }), &mut st_empty);
+        let (evs, _) = map_codex(&json!({ "id": send[0]["id"], "result": {} }), &mut st_empty);
+        assert!(evs.iter().any(|e| matches!(e, ChannelEvent::NativeFallback { kind: "compat", .. })));
     }
 
     /// 真机端到端验真（Windows ConPTY + 真实 codex CLI + 本地假网关）：
     /// 1) 0 轮无头启动 → WS 热切模型 / 思考档 / 权限 → 0 轮按需挂全新 TUI（不带 resume）成功接管新主线程；
     /// 2) 有回合无头启动 → 经通道发首句触发命令审批 → 结构化 `codex:0` 批准走完首轮 →
     ///    WS 热切模型 / 思考档 / 权限 + `/compact` → 同服务按需晚挂 `codex resume <tid> --remote` →
-    ///    晚挂后发第二句由 TUI 同步画出并完整收尾
+    ///    晚挂后发第二句由 TUI 同步画出并完整收尾；
+    /// 3) 无头接回已有对话（默认权限 `None`）→ `session_id` 出现瞬间立刻发首句零竞态跑完第三轮
     #[test]
     #[ignore]
     fn e2e_codex_headless_lazy_tui() {
@@ -8734,7 +8754,6 @@ mod e2e {
         }
         let _ = child1.kill();
         let _ = child1.wait();
-        let _ = std::fs::remove_dir_all(&home);
 
         assert!(
             last2.turn.as_ref().is_some_and(|t| t.seq > prev_seq && t.status == "completed"),
@@ -8747,5 +8766,69 @@ mod e2e {
             scr1.chars().rev().take(600).collect::<String>().chars().rev().collect::<String>()
         );
         println!("Phase 2 通过：无头首轮审批 + 热切 + /compact + 晚挂 resume TUI 双端同步全绿！");
+
+        // ===== Phase 3：无头接回已有对话（permission_tier=None，复现 2026-12-01 首句竞态）=====
+        let (prepared2, _pid2, _attach_cfg2) = prepare_codex_headless(
+            Some("e2e-lazy-2"),
+            &work_s,
+            &bin,
+            &args,
+            &base_env,
+            &base_env,
+            &env_remove,
+            None,
+            Some(&tid1),
+        )
+        .expect("Phase 3 应成功启动无头接回 Codex app-server");
+        assert!(
+            prepared2.session.is_none(),
+            "无头接回不得提前暴露 session，须等 boot_resume 真正绑定 st.thread"
+        );
+        let snaps2: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps2_bg = snaps2.clone();
+        start_with_sink(
+            "e2e-lazy-pty-2",
+            prepared2,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps2_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+        let t5 = Instant::now();
+        let resumed_tid = loop {
+            assert!(t5.elapsed() < Duration::from_secs(15), "Phase 3 无头接回超时未绑定线程");
+            let cur = snaps2.lock().unwrap().last().cloned();
+            if let Some(s) = cur {
+                if s.connection == Some("connected") && s.session_id.is_some() {
+                    break s.session_id.unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(resumed_tid, tid1, "无头接回绑定的线程应与原会话一致");
+        // session_id 刚出现的一瞬间立刻发消息，绝不得撞上「还没认出这段对话」
+        send_impl("e2e-lazy-2", "THIRD_TURN_AFTER_HEADLESS_RESUME")
+            .expect("无头接回一出现 session_id 立即发首句应直接成功");
+        let t6 = Instant::now();
+        while t6.elapsed() < Duration::from_secs(25) {
+            let last = snaps2.lock().unwrap().last().cloned().unwrap_or_default();
+            if last.turn.as_ref().is_some_and(|t| t.status == "completed") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let last3 = snaps2.lock().unwrap().last().cloned().unwrap_or_default();
+        let st2 = codex_thread_attach_state("e2e-lazy-pty-2").unwrap();
+        close_for_pty("e2e-lazy-pty-2");
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(st2.has_rollout, "无头接回已有对话后 has_rollout 应为 true");
+        assert_eq!(
+            last3.turn.as_ref().map(|t| t.status),
+            Some("completed"),
+            "Phase 3 无头接回首轮应完成：{:?}",
+            last3.turn
+        );
+        println!("Phase 3 通过：无头接回已有对话 ({resumed_tid}) 立即发首句零竞态全绿！");
     }
 }

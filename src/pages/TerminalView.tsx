@@ -5690,6 +5690,8 @@ export const TerminalView = memo(function TerminalView({
     ptyKindRef.current = null;
     lazyTuiRef.current = false;
     lazyAttachPromiseRef.current = null;
+    // 同步清空旧通道快照，避免重开/接回后 deliverAfterRelaunch 误读上一进程残留的 connected+sessionId
+    applyChannel(null);
     // 重启/换会话时旧进度徽章不得残留到新进程第一个进度到来
     onProgressRef.current?.(tabId, null);
     if (id) await invoke("pty_kill", { ptyId: id }).catch(() => {});
