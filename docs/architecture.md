@@ -458,6 +458,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-01 · Codex 聊天模式改用无头 app-server + 原生审批卡 + 按需零重启挂远程 TUI
+
+用户指出此前 Codex 聊天层同时常驻 `app-server` 与后台远程 TUI（靠 ConPTY 转发并从 TUI 菜单兜底审批）既浪费资源又增加 Windows ConPTY 风险，拍板按三步演进至「平时只起服务端、用到终端再按需挂 TUI」终态（Claude 官方订阅仍保持终端 + hooks，OpenCode 1.x 因 TUI 即服务端暂不动、待 2.x 同口径迁移）：① **Windows 实测摸底**：`codex 0.172.0` 双客户端单标签净增 +3 进程 / +178.1 MB WS / +54.6 MB Priv（未计前端 xterm/WebGL），且审批挂起或流式输出途中晚挂 `codex resume <tid> --remote` 可无缝补画，仅 0 轮未落 rollout 线程需直起不带 `resume` 的 `--remote`；② **原生结构化审批卡**：`app-server` `initialize` 声明 `experimentalApi: true`，完整消费命令与文件修改审批的 `availableDecisions`（前缀规则、网络白/黑名单、本会话允许、拒绝/取消），`menuOutgrowsChannel` 不再强制把 Codex 审批退回读终端菜单；③ **无头启动与按需挂载**：聊天模式（非分叉）仅起 `codex app-server`、`PtyEntry.live` 留空并延迟建 `xterm.js`/WebGL，发话 / 停止 / 审批 / `/compact`（`thread/compact/start`）/ 模型与思考档与权限原地热切（`thread/settings/update`，保留口径 C `writableRoots`）全走 WS；仅切终端、执行 TUI 独有斜杠 / `!` 命令或遇到非标准 TUI 提问时经异步命令 `pty_attach_codex_tui` 零重启挂到同一 `app-server` 与 `pty_id`（0 轮线程由通道接管 TUI 新主线程）。修正 2026-11-27「Codex 保持常驻双客户端」与 2026-11-26「`/model --reasoning` 交终端」两处口径；细则见 `docs/design-chat-native-mode.md` 第 1 期收尾第 6、8、9 项。
+
 ### 2026-11-30 · Qwen 原生模式由 Dual Output 改走 ACP
 
 用户问各家协议能否换得体验更好，核对本机后只 Qwen 值得换：Dual Output 停止只能按 Esc、审批只回允许 / 拒绝、换档要重开；`qwen --acp`（0.28.4）补齐 `session/cancel`、全套审批选项、四档原地热切与 `session/load`，代价是不再与终端同进程。用户拍板「改成 ACP」。OpenCode（自家 HTTP 接口更好）与 Codex（没有 ACP）不换。Qwen 的两项「总是允许」都写进它的设置文件：卡上只给「这个项目里都允许：<规则>」并照实写明，不给写全局那项。细则 `docs/design-chat-native-mode.md`「Qwen 原生模式由 Dual Output 改走 ACP」。

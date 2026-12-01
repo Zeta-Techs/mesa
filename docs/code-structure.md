@@ -1523,8 +1523,10 @@ src-tauri/src/
                              # terminal_link_target = 终端相对路径点击的终审（cwd 拼 + ~ 展开 + 存在性）；
                              # pty_report_terminal_colors = Windows 底色告知（win32-input-mode 记录逐条投递，
                              #   条间 2ms；ConPTY 双向吞 OSC 的实测结论见 conventions/terminal.md，别改回 OSC）
-                             # pty_spawn / shell_spawn / pty_spawn_custom / pty_kill 是 async 命令、在后台线程干活（*_sync 是原体），
-                             #   三种拉起经 SPAWN_LOCK 逐个进行（2026-10-21，conventions/terminal.md「会等待的命令不占主线程」）；
+                             # pty_spawn / shell_spawn / pty_spawn_custom / pty_attach_codex_tui / pty_kill 是 async 命令、在后台线程干活（*_sync 是原体），
+                             #   四种拉起经 SPAWN_LOCK 逐个进行（2026-10-21，conventions/terminal.md「会等待的命令不占主线程」）；
+                             #   PtyEntry 拆出 LivePty（live: Option<LivePty>）：Codex 聊天模式无头起 app-server 时 live=None、记录 headless_pid 与 CodexLazyTuiConfig，
+                             #   切终端 / 执行 TUI 独有斜杠或 ! 命令时经 pty_attach_codex_tui 在同一 pty_id 原地补建 PTY 并零重启挂上远程 TUI（2026-12-01）；
                              # 输出：发送线程 route_output → OutputSink（前端 pty_subscribe 交来的 Channel + 隐藏期 backlog，同锁）；
                              #   ≥8KB 的帧发原始字节；FlowGate 流控（pty_ack 确认，未确认超 10 万字读线程停读，5 秒失联放行）；
                              # 内置终端 shell 可选（2026-10-20，设置 terminal_shell）：shell_candidates 只列本机找得到的
@@ -1549,7 +1551,9 @@ src-tauri/src/
   chat_channel.rs            # 聊天层结构化旁路（2026-10-20，docs/design-chat-structured-channels.md）：pty_spawn 起进程前
                              #   prepare 按家改参数（Claude / CodeBuddy --settings hooks、Qwen Dual Output、OpenCode 1.x --port + 口令、
                              #   OpenCode 2.x 自起私有 serve（start_opencode2_server，stdin 租约）+ TUI --server、
-                             #   Codex 私有 app-server + TUI --remote，split_codex_args 恢复时把权限参数改成服务配置），
+                             #   Codex 聊天模式无头起私有 app-server（prepare_codex_headless，initialize 声明 experimentalApi 接收 availableDecisions 结构化审批，
+                             #   协议内走 thread/start|resume、thread/settings/update 热切模型/思考档/权限、thread/compact/start 压缩上下文；
+                             #   按需挂 TUI 时 codex_attach_args 区分已落 rollout 传 resume <tid> 与 0 轮空白线程直起接管；终端模式与分叉照旧直接起 TUI --remote），
                              #   start 起读取线程（状态日志 / 事件文件追加读、OpenCode SSE（1.x map_opencode / 2.x map_opencode2）、Codex ws 客户端，手写最小 WebSocket），
                              #   Tracker = 回合状态机（幂等开始 / 结束、审批、实时文字、会话跟随），快照推 chat-channel-<tabId>；
                              #   快照另带 activity（正在跑的工具，track_activity 按开始 / 结束登记，参数 slim_input 截断脱敏）与 thinking

@@ -389,7 +389,12 @@ test("原生模式原地热切权限能力：Kimi / CodeBuddy 三档直切，Gem
     auto: "auto",
   });
   assert.equal(nativeInlinePermissionSpec("hooks", "claude-code"), null);
-  assert.equal(nativeInlinePermissionSpec("codex", "codex"), null);
+  assert.equal(nativeInlinePermissionSpec("opencode", "opencode"), null);
+  assert.deepEqual(nativeInlinePermissionSpec("codex", "codex")?.args, {
+    ask: "ask",
+    auto: "auto",
+    full: "full",
+  });
 });
 
 test("CLI 自己报过这一轮结束，读屏没认出输入框也不当成在等人", () => {
@@ -645,4 +650,40 @@ test("channelContextUsage / channelLivePlan：断连时清零，连接时透传 
   const down = { ...active, connection: "disconnected" as const };
   assert.equal(channelContextUsage(down), null);
   assert.deepEqual(channelLivePlan(down), []);
+});
+
+test("Codex 无头按需挂 TUI：权限 / 模型 / 思考档走协议原地热切，/compact 走通道而其余斜杠命令留给按需 TUI", () => {
+  assert.deepEqual(nativeInlinePermissionSpec("codex", "codex"), {
+    command: "",
+    args: { ask: "ask", auto: "auto", full: "full" },
+    midTurn: "now",
+  });
+
+  const codexSnap = snap({
+    agent: "codex",
+    kind: "codex",
+    connection: "connected",
+    nativeConfig: {
+      model: "gpt-5.4",
+      models: [],
+      canSetModel: true,
+      effort: "medium",
+      effortOptions: [],
+      canSetEffort: true,
+    },
+  });
+  assert.equal(nativeCanInlineModel(codexSnap, "gpt-5.4-mini"), true);
+  assert.equal(nativeCanInlineEffort(codexSnap, "high"), true);
+  assert.equal(nativeCanInlineEffort(codexSnap, ""), true);
+  assert.equal(nativeCanInlineEffort({ ...codexSnap, connection: "disconnected" }, "high"), false);
+  // 非 Codex 且 effortOptions 为空时仍不允许原地热切思考档
+  assert.equal(nativeCanInlineEffort({ ...codexSnap, kind: "acp" }, "high"), false);
+
+  // /compact 仅在 Codex 原生通道走协议，其余斜杠 / ! 命令照旧按需挂终端
+  assert.equal(wantsChannelSend(true, "/compact", "codex"), true);
+  assert.equal(wantsChannelSend(true, "  /compact  ", "codex"), true);
+  assert.equal(wantsChannelSend(true, "/compact", "qwen"), false);
+  assert.equal(wantsChannelSend(true, "/status", "codex"), false);
+  assert.equal(wantsChannelSend(true, "!ls", "codex"), false);
+  assert.equal(wantsChannelSend(false, "/compact", "codex"), false);
 });

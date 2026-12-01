@@ -2236,6 +2236,39 @@ pub(crate) struct CodexPendingApproval {
     pub(crate) options: Vec<(String, &'static str, bool, Value)>,
 }
 
+/// 无头 Codex（按需挂 TUI）：app-server 连上后由 Mesa 主动发 `thread/start` 或 `thread/resume`
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CodexHeadlessBoot {
+    pub(crate) cwd: String,
+    pub(crate) model: Option<String>,
+    pub(crate) effort: Option<String>,
+    /// None = 按本机设置（默认 workspace-write）；Some("discuss" | "ask" | "auto" | "full")
+    pub(crate) permission_tier: Option<String>,
+    pub(crate) resume_session_id: Option<String>,
+}
+
+/// 按需挂载 Codex 远程 TUI 所需的启动材料（挂在 PtyEntry 上，切到终端或发斜杠命令时再现起 TUI）
+#[derive(Clone)]
+pub(crate) struct CodexLazyTuiConfig {
+    pub(crate) binary: PathBuf,
+    pub(crate) cwd: String,
+    pub(crate) port: u16,
+    /// 不含 `resume <id>` 与 `--remote ...` 的 TUI 基础参数
+    pub(crate) tui_base_args: Vec<String>,
+    pub(crate) env: Vec<(String, String)>,
+    pub(crate) env_remove: Vec<String>,
+}
+
+/// 供 `pty_attach_codex_tui` 读取的 Codex 线程挂载快照
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CodexAttachState {
+    pub(crate) thread_id: Option<String>,
+    pub(crate) has_rollout: bool,
+    pub(crate) current_model: Option<String>,
+    pub(crate) current_effort: Option<String>,
+    pub(crate) current_permission: Option<String>,
+}
+
 /// Codex app-server 的一条消息（通知 / 服务端请求 / 对我们请求的响应）
 #[derive(Default)]
 pub(crate) struct CodexState {
@@ -2246,6 +2279,21 @@ pub(crate) struct CodexState {
     /// thread/resume 成功、开始收这条线程的条目事件与审批请求。新线程在第一条消息前没有 rollout，
     /// 这时 resume 会报「no rollout found」——等线程转为 active 再订一次（resume 会重放挂着的审批）
     subscribed: bool,
+    /// 无头模式启动参数：收到 initialize 回包后取走并发出 thread/start 或 thread/resume
+    boot: Option<CodexHeadlessBoot>,
+    /// 正在等待 boot_start / boot_resume 回包：期间忽略并发到达的 thread/started，防止覆盖 calls 表
+    boot_pending: bool,
+    /// 当前线程是否已有落盘 rollout（resume 起步或发过首轮后置 true）；
+    /// 为 false 时按需挂 TUI 不带 `resume <tid>`（避免 0 轮空白线程报 no rollout found）
+    has_rollout: bool,
+    /// 0 轮空白线程按需挂起全新 TUI 后置 true：等 TUI 建出新主线程时切过去接管
+    awaiting_tui_takeover: bool,
+    /// 线程当前生效的模型 / 思考档 / 权限档（启动或热切后同步，用于 NativeConfig 与按需挂 TUI 对齐）
+    current_model: Option<String>,
+    current_effort: Option<String>,
+    current_permission: Option<String>,
+    /// 口径 C（papers/ 预授权可写目录）：`thread/settings/update` 切回 workspaceWrite 时一并带上，不丢预授权
+    writable_roots: Vec<String>,
     /// 未答的服务端请求：字符串化 id → (原 id, 方法, 可选结构化决策映射)
     pending: HashMap<String, CodexPendingApproval>,
     /// 我们发出的请求 id → 用途
@@ -2257,6 +2305,252 @@ pub(crate) struct CodexState {
     turn: Option<String>,
     /// 等回包的请求（原生模式经通道发消息 / 停止）：请求 id → 回包整条送到这里
     waiters: HashMap<i64, std::sync::mpsc::Sender<Value>>,
+}
+
+fn codex_native_config(st: &CodexState) -> NativeConfigDto {
+    NativeConfigDto {
+        model: st.current_model.clone(),
+        models: Vec::new(),
+        can_set_model: true,
+        effort: st.current_effort.clone(),
+        effort_options: Vec::new(),
+        can_set_effort: true,
+    }
+}
+
+/// 无头 Codex 建线 / 接回请求：按启动参数里的权限档与模型组装 `thread/start` 或 `thread/resume`
+fn codex_boot_request(boot: &CodexHeadlessBoot) -> (&'static str, Value, &'static str) {
+    let mut params = serde_json::Map::new();
+    params.insert("cwd".into(), json!(boot.cwd));
+    if let Some(m) = boot.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.insert("model".into(), json!(m));
+    }
+    match boot.permission_tier.as_deref().map(str::trim) {
+        Some("discuss") => {
+            params.insert("approvalPolicy".into(), json!("on-request"));
+            params.insert("approvalsReviewer".into(), json!("user"));
+            params.insert("sandbox".into(), json!("read-only"));
+        }
+        Some("ask") => {
+            params.insert("approvalPolicy".into(), json!("on-request"));
+            params.insert("approvalsReviewer".into(), json!("user"));
+            params.insert("sandbox".into(), json!("workspace-write"));
+        }
+        Some("auto") => {
+            params.insert("approvalPolicy".into(), json!("on-request"));
+            params.insert("approvalsReviewer".into(), json!("auto_review"));
+            params.insert("sandbox".into(), json!("workspace-write"));
+        }
+        Some("full") => {
+            params.insert("approvalPolicy".into(), json!("never"));
+            params.insert("approvalsReviewer".into(), json!("user"));
+            params.insert("sandbox".into(), json!("danger-full-access"));
+        }
+        _ => {
+            // 按本机设置：保留 Mesa 默认 workspace-write 沙箱（与 agent_specs sandbox_args 一致），
+            // 不覆写 approvalPolicy / approvalsReviewer，交给用户自己的 config.toml
+            params.insert("sandbox".into(), json!("workspace-write"));
+        }
+    }
+    if let Some(sid) = boot
+        .resume_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        params.insert("threadId".into(), json!(sid));
+        ("thread/resume", Value::Object(params), "boot_resume")
+    } else {
+        params.insert("threadSource".into(), json!("user"));
+        ("thread/start", Value::Object(params), "boot_start")
+    }
+}
+
+/// Codex `thread/settings/update` 的权限档补丁（不含 threadId）
+fn codex_permission_settings(tier: &str, writable_roots: &[String]) -> Result<Value, String> {
+    let ws_policy = || {
+        if writable_roots.is_empty() {
+            json!({ "type": "workspaceWrite" })
+        } else {
+            json!({ "type": "workspaceWrite", "writableRoots": writable_roots })
+        }
+    };
+    match tier.trim() {
+        "discuss" => Ok(json!({
+            "approvalPolicy": "on-request",
+            "approvalsReviewer": "user",
+            "sandboxPolicy": { "type": "readOnly" },
+        })),
+        "ask" => Ok(json!({
+            "approvalPolicy": "on-request",
+            "approvalsReviewer": "user",
+            "sandboxPolicy": ws_policy(),
+        })),
+        "auto" => Ok(json!({
+            "approvalPolicy": "on-request",
+            "approvalsReviewer": "auto_review",
+            "sandboxPolicy": ws_policy(),
+        })),
+        "full" => Ok(json!({
+            "approvalPolicy": "never",
+            "approvalsReviewer": "user",
+            "sandboxPolicy": { "type": "dangerFullAccess" },
+        })),
+        other => Err(format!("Codex 不支持的权限档：{other}")),
+    }
+}
+
+/// 为按需挂载的 Codex 远程 TUI 拼出最终命令行参数：
+/// - `has_rollout == true` 且已有 `thread_id`：走 `resume <tid> --remote ...`，剔除远程 resume 拒收的权限/沙箱与旧模型参数，
+///   保留更新检查关闭项与最新的思考档（若热切过）让 TUI 底栏一致；
+/// - `has_rollout == false`（0 轮空白线程尚未落盘 rollout，直接 resume 会报 no rollout found）：
+///   不带 `resume`，让 TUI 在同一个 app-server 上开出新主线程，并将当前已热切的模型 / 思考档 / 权限档对齐进去
+pub(crate) fn codex_attach_args(
+    cfg: &CodexLazyTuiConfig,
+    thread_id: Option<&str>,
+    has_rollout: bool,
+    current_model: Option<&str>,
+    current_effort: Option<&str>,
+    current_permission: Option<&str>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let use_resume = has_rollout && thread_id.is_some_and(|s| !s.trim().is_empty());
+    if use_resume {
+        out.push("resume".into());
+        out.push(thread_id.unwrap().trim().to_string());
+    }
+    out.push("--remote".into());
+    out.push(format!("ws://127.0.0.1:{}", cfg.port));
+    out.push("--remote-auth-token-env".into());
+    out.push("CCODE_CODEX_TOKEN".into());
+
+    let eff_set = current_effort.is_some();
+    let eff = current_effort
+        .map(str::trim)
+        .filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case("default"))
+        .map(|e| if e.eq_ignore_ascii_case("off") { "none" } else { e });
+    let model = current_model.map(str::trim).filter(|m| !m.is_empty());
+    let perm = current_permission.map(str::trim).filter(|p| !p.is_empty());
+
+    let is_effort_cfg = |v: &str| v.split('=').next().map(str::trim) == Some("model_reasoning_effort");
+    let mut i = 0;
+    while i < cfg.tui_base_args.len() {
+        let a = cfg.tui_base_args[i].as_str();
+        let next = cfg.tui_base_args.get(i + 1);
+        match a {
+            "resume" | "fork" if i == 0 => {
+                i += if next.is_some() { 2 } else { 1 };
+                continue;
+            }
+            "--remote" | "--remote-auth-token-env" => {
+                i += if next.is_some() { 2 } else { 1 };
+                continue;
+            }
+            "-s" | "--sandbox" | "-a" | "--ask-for-approval" if use_resume || perm.is_some() => {
+                i += if next.is_some() { 2 } else { 1 };
+                continue;
+            }
+            "--approve-for-me" | "--dangerously-bypass-approvals-and-sandbox"
+                if use_resume || perm.is_some() =>
+            {
+                i += 1;
+                continue;
+            }
+            "-m" | "--model" if use_resume || model.is_some() => {
+                i += if next.is_some() { 2 } else { 1 };
+                continue;
+            }
+            "-c" | "--config" if next.is_some_and(|v| is_effort_cfg(v)) && eff_set => {
+                i += 2;
+                continue;
+            }
+            _ => {
+                out.push(cfg.tui_base_args[i].clone());
+                i += 1;
+            }
+        }
+    }
+
+    if !use_resume {
+        if let Some(m) = model {
+            out.push("-m".into());
+            out.push(m.to_string());
+        }
+        if let Some(p) = perm {
+            match p {
+                "discuss" => out.extend(["-s".into(), "read-only".into()]),
+                "ask" => out.extend(["-s".into(), "workspace-write".into(), "-a".into(), "on-request".into()]),
+                "auto" => out.extend(["-s".into(), "workspace-write".into(), "--approve-for-me".into()]),
+                "full" => out.extend(["-a".into(), "never".into(), "-s".into(), "danger-full-access".into()]),
+                _ => {}
+            }
+        }
+    }
+    if let Some(e) = eff {
+        out.push("-c".into());
+        out.push(format!("model_reasoning_effort=\"{e}\""));
+    }
+    out
+}
+
+fn codex_extract_model(args: &[String]) -> Option<String> {
+    let mut i = 0;
+    while i < args.len() {
+        if matches!(args[i].as_str(), "-m" | "--model") {
+            if let Some(v) = args.get(i + 1).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                return Some(v.to_string());
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn codex_extract_effort(args: &[String]) -> Option<String> {
+    let mut i = 0;
+    while i < args.len() {
+        if matches!(args[i].as_str(), "-c" | "--config") {
+            if let Some(v) = args.get(i + 1) {
+                if let Some((k, val)) = v.split_once('=') {
+                    if k.trim() == "model_reasoning_effort" {
+                        let clean = val.trim().trim_matches('"').trim_matches('\'').trim();
+                        if !clean.is_empty() {
+                            return Some(clean.to_string());
+                        }
+                    }
+                }
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 剥掉 `split_codex_args` 自动插进 TUI 参数里的 `resume <id>` / `--remote ...` / `--remote-auth-token-env ...`
+fn strip_codex_remote_and_resume(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next = args.get(i + 1);
+        match a {
+            "resume" | "fork" if i == 0 => {
+                i += if next.is_some() { 2 } else { 1 };
+            }
+            "--remote" | "--remote-auth-token-env" => {
+                i += if next.is_some() { 2 } else { 1 };
+            }
+            _ => {
+                out.push(args[i].clone());
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 impl CodexState {
@@ -2679,6 +2973,73 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 let _ = tx.send(msg.clone());
             }
             let purpose = id.as_i64().and_then(|n| st.calls.remove(&n));
+            if purpose == Some("initialize") {
+                if let Some(boot) = st.boot.take() {
+                    let (boot_method, boot_params, boot_purpose) = codex_boot_request(&boot);
+                    st.boot_pending = true;
+                    send.push(st.call(boot_method, boot_params, boot_purpose));
+                }
+            }
+            if matches!(purpose, Some("boot_start" | "boot_resume")) {
+                st.boot_pending = false;
+                if let Some(err) = msg.get("error") {
+                    let detail = err
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Codex 服务初始化会话失败");
+                    out.push(ChannelEvent::NativeFallback {
+                        kind: "compat",
+                        reason: format!("Codex 无头连接失败（{detail}），已改用终端模式重开"),
+                    });
+                } else if let Some(res) = msg.get("result") {
+                    let tid = res
+                        .pointer("/thread/id")
+                        .and_then(Value::as_str)
+                        .map(String::from);
+                    let path = res
+                        .pointer("/thread/path")
+                        .and_then(Value::as_str)
+                        .map(String::from);
+                    let model = res
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from);
+                    let effort = res
+                        .get("reasoningEffort")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from);
+                    if let Some(tid) = tid {
+                        st.thread = Some(tid.clone());
+                        st.joined = true;
+                        st.subscribed = true;
+                        st.has_rollout = purpose == Some("boot_resume");
+                        st.awaiting_tui_takeover = false;
+                        if model.is_some() {
+                            st.current_model = model;
+                        }
+                        if effort.is_some() {
+                            st.current_effort = effort;
+                        }
+                        out.push(ChannelEvent::Session {
+                            id: tid,
+                            path,
+                            source: Some(
+                                if purpose == Some("boot_resume") {
+                                    "resume"
+                                } else {
+                                    "startup"
+                                }
+                                .into(),
+                            ),
+                        });
+                        out.push(ChannelEvent::NativeConfig(codex_native_config(st)));
+                    }
+                }
+            }
             if purpose == Some("loaded") && st.thread.is_none() {
                 let first = msg
                     .get("result")
@@ -2693,9 +3054,13 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 }
             }
             if purpose == Some("resume") {
-                st.subscribed = msg.get("error").is_none();
-                let path = msg
-                    .get("result")
+                let ok = msg.get("error").is_none();
+                st.subscribed = ok;
+                if ok {
+                    st.has_rollout = true;
+                }
+                let result = msg.get("result");
+                let path = result
                     .and_then(|r| r.get("thread"))
                     .and_then(|t| t.get("path"))
                     .and_then(|x| x.as_str())
@@ -2706,6 +3071,25 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                         path: Some(path),
                         source: None,
                     });
+                }
+                if ok {
+                    if let Some(m) = result
+                        .and_then(|r| r.get("model"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        st.current_model = Some(m.to_string());
+                    }
+                    if let Some(e) = result
+                        .and_then(|r| r.get("reasoningEffort"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        st.current_effort = Some(e.to_string());
+                    }
+                    out.push(ChannelEvent::NativeConfig(codex_native_config(st)));
                 }
             }
         }
@@ -2796,6 +3180,9 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
         // 通知
         (Some(m), None) => match m {
             "thread/started" => {
+                if st.boot_pending {
+                    return (out, send);
+                }
                 let thread = params.get("thread").cloned().unwrap_or(Value::Null);
                 let id = thread.get("id").and_then(|x| x.as_str()).map(String::from);
                 let is_child = thread.get("parentThreadId").is_some_and(|x| !x.is_null())
@@ -2803,10 +3190,13 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 let ephemeral = thread.get("ephemeral").and_then(Value::as_bool) == Some(true);
                 let source = thread.get("threadSource").and_then(Value::as_str);
                 // 私有服务还会发起 thread_title 等后台线程；只跟用户在 TUI 打开的对话。
-                // 老版本不报 threadSource 时仅允许初次绑定，不能凭一个新根线程猜用户换了对话。
-                let foreground = source == Some("user") || (source.is_none() && st.thread.is_none());
+                // 老版本不报 threadSource 时仅允许初次绑定或 0 轮按需挂 TUI 接管，不能凭一个新根线程猜用户换了对话。
+                let foreground = source == Some("user")
+                    || (source.is_none() && (st.thread.is_none() || st.awaiting_tui_takeover));
                 if let Some(id) = id.filter(|id| !is_child && !ephemeral && foreground && st.thread.as_ref() != Some(id)) {
                     let path = thread.get("path").and_then(|x| x.as_str()).map(String::from);
+                    st.awaiting_tui_takeover = false;
+                    st.has_rollout = false;
                     join(st, id, path, &mut out, &mut send);
                 }
             }
@@ -2828,6 +3218,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     .and_then(|x| x.as_str())
                 {
                     Some("active") => {
+                        st.has_rollout = true;
                         out.push(ChannelEvent::TurnStart);
                         if !st.subscribed {
                             if let Some(id) = st.thread.clone() {
@@ -2851,6 +3242,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 }
             }
             "turn/started" => {
+                st.has_rollout = true;
                 st.turn = params.pointer("/turn/id").and_then(Value::as_str).map(String::from);
                 out.push(ChannelEvent::TurnStart);
             }
@@ -3195,6 +3587,16 @@ fn record_server_pid(dir: &Path, pid: u32) {
     }
 }
 
+/// Codex 私有 app-server 准备句柄（双客户端与按需挂 TUI 共用）
+struct CodexPrep {
+    port: u16,
+    token: String,
+    pid: u32,
+    boot: Option<CodexHeadlessBoot>,
+    writable_roots: Vec<String>,
+    on_exit: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
 /// pty_spawn 准备好、还没起进程时的旁路
 pub(crate) struct Prepared {
     agent: String,
@@ -3204,7 +3606,7 @@ pub(crate) struct Prepared {
     hooks_log: Option<(PathBuf, u64)>,
     qwen_events: Option<PathBuf>,
     replier: Option<Replier>,
-    codex: Option<(u16, String, u32)>,
+    codex: Option<CodexPrep>,
     /// 旁路自起的服务进程（OpenCode 2.x 的 serve）：标签关时连进程树一起收
     sidecar: Option<u32>,
     /// 原生模式（ACP）：等桥连回来的监听口与令牌（acp.rs）
@@ -3226,8 +3628,8 @@ impl Prepared {
 
     /// 进程没起来：收掉旁路进程与目录
     pub(crate) fn abort(self) {
-        if let Some((_, _, pid)) = self.codex {
-            crate::pty::kill_process_tree(pid);
+        if let Some(c) = self.codex {
+            crate::pty::kill_process_tree(c.pid);
         }
         if let Some(pid) = self.sidecar {
             crate::pty::kill_process_tree(pid);
@@ -3235,6 +3637,13 @@ impl Prepared {
         if let Some(dir) = self.dir {
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+}
+
+/// 为无头 Codex 挂接服务意外退出时的收尾回调（仅在 TUI 尚未挂载时关闭无头 PtyEntry）
+pub(crate) fn set_codex_on_exit(prepared: &mut Prepared, cb: Arc<dyn Fn() + Send + Sync>) {
+    if let Some(c) = prepared.codex.as_mut() {
+        c.on_exit = Some(cb);
     }
 }
 
@@ -3758,7 +4167,14 @@ fn prepare_structured(
             *args = probe_args;
             env.push(("CCODE_CODEX_TOKEN".into(), token.clone()));
             let mut p = base("codex");
-            p.codex = Some((port, token, pid));
+            p.codex = Some(CodexPrep {
+                port,
+                token,
+                pid,
+                boot: None,
+                writable_roots: crate::workspaces::papers_dir_for_worktree(cwd).into_iter().collect(),
+                on_exit: None,
+            });
             p.dir = Some(dir);
             (env, Some(p))
         }
@@ -3774,6 +4190,103 @@ fn prepare_structured(
                 return (env, None);
             }
             (env, Some(p))
+        }
+    }
+}
+
+/// 无头 Codex（按需挂 TUI）：只拉起私有 `codex app-server`，不建 PTY、不起 TUI；
+/// 由 `codex_loop` 经 WebSocket 主动发 `thread/start` 或 `thread/resume`，并返回后续按需挂 TUI 所需的启动材料
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_codex_headless(
+    tab_id: Option<&str>,
+    cwd: &str,
+    binary: &Path,
+    command_args: &[String],
+    server_env: &[(String, String)],
+    tui_env: &[(String, String)],
+    env_remove: &[String],
+    permission_tier: Option<&str>,
+    resume_session_id: Option<&str>,
+) -> Option<(Prepared, u32, CodexLazyTuiConfig)> {
+    if !version_at_least("codex", CODEX_REMOTE_MIN) {
+        return None;
+    }
+    let tab = tab_id.map(sanitize_tab).filter(|t| !t.is_empty())?;
+    let dir = private_dir(&tab)?;
+    let (server_args, tui_probe) = split_codex_args(command_args, 0);
+    let mut full_server_env: Vec<(String, String)> = server_env.to_vec();
+    full_server_env.push(("CCODE_TAB_ID".into(), tab.clone()));
+    let Some((port, token, pid)) =
+        start_codex_server(binary, cwd, &server_args, &full_server_env, env_remove, &dir)
+    else {
+        let _ = std::fs::remove_dir_all(&dir);
+        return None;
+    };
+    let mut full_tui_env: Vec<(String, String)> = tui_env.to_vec();
+    full_tui_env.push(("CCODE_TAB_ID".into(), tab.clone()));
+    full_tui_env.push(("CCODE_CODEX_TOKEN".into(), token.clone()));
+    let attach_cfg = CodexLazyTuiConfig {
+        binary: binary.to_path_buf(),
+        cwd: cwd.to_string(),
+        port,
+        tui_base_args: strip_codex_remote_and_resume(&tui_probe),
+        env: full_tui_env,
+        env_remove: env_remove.to_vec(),
+    };
+    let boot = CodexHeadlessBoot {
+        cwd: cwd.to_string(),
+        model: codex_extract_model(command_args),
+        effort: codex_extract_effort(command_args),
+        permission_tier: permission_tier.map(String::from),
+        resume_session_id: resume_session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from),
+    };
+    let prepared = Prepared {
+        agent: "codex".into(),
+        tab_id: tab,
+        kind: "codex",
+        dir: Some(dir),
+        hooks_log: None,
+        qwen_events: None,
+        replier: None,
+        codex: Some(CodexPrep {
+            port,
+            token,
+            pid,
+            boot: Some(boot),
+            writable_roots: crate::workspaces::papers_dir_for_worktree(cwd).into_iter().collect(),
+            on_exit: None,
+        }),
+        sidecar: None,
+        acp: None,
+        session: resume_session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from),
+    };
+    Some((prepared, pid, attach_cfg))
+}
+
+/// 查询 Codex 通道当前的线程挂载状态（供 `pty_attach_codex_tui` 决定带不带 `resume <tid>` 与对齐热切设置）
+pub(crate) fn codex_thread_attach_state(pty_id: &str) -> Option<CodexAttachState> {
+    let ch = registry().lock().ok()?.get(pty_id)?.clone();
+    let st = ch.codex.lock().ok()?;
+    Some(CodexAttachState {
+        thread_id: st.thread.clone(),
+        has_rollout: st.has_rollout,
+        current_model: st.current_model.clone(),
+        current_effort: st.current_effort.clone(),
+        current_permission: st.current_permission.clone(),
+    })
+}
+
+/// 0 轮空白线程按需挂全新 TUI 前置位 / 失败回退：等 TUI 建出新主线程时切过去接管
+pub(crate) fn set_codex_tui_takeover(pty_id: &str, awaiting: bool) {
+    if let Some(ch) = registry().lock().ok().and_then(|r| r.get(pty_id).cloned()) {
+        if let Ok(mut st) = ch.codex.lock() {
+            st.awaiting_tui_takeover = awaiting;
         }
     }
 }
@@ -3812,6 +4325,19 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
     let can_send = matches!(kind, "codex" | "qwen" | "acp" | "claude-native")
         || (kind == "opencode"
             && matches!(replier, Some(Replier::OpenCode { .. } | Replier::OpenCode2 { .. })));
+    let initial_codex_state = {
+        let mut st = CodexState::default();
+        if let Some(c) = &codex {
+            st.writable_roots = c.writable_roots.clone();
+            if let Some(b) = &c.boot {
+                st.current_model = b.model.clone();
+                st.current_effort = b.effort.clone();
+                st.current_permission = b.permission_tier.clone();
+                st.boot = Some(b.clone());
+            }
+        }
+        st
+    };
     let channel = Arc::new(Channel {
         tab_id: tab_id.clone(),
         ui_tab: Mutex::new(tab_id.clone()),
@@ -3825,10 +4351,10 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         }),
         dirty: AtomicBool::new(true),
         replier: Mutex::new(replier),
-        codex: Mutex::new(CodexState::default()),
+        codex: Mutex::new(initial_codex_state),
         acp: Mutex::new(acp::AcpState::default()),
         claude: Mutex::new(claude_native::ClaudeState::default()),
-        sidecar_pid: Mutex::new(codex.as_ref().map(|(_, _, pid)| *pid).or(sidecar)),
+        sidecar_pid: Mutex::new(codex.as_ref().map(|c| c.pid).or(sidecar)),
         dir,
     });
     // 同一标签之前的旁路（重启 Agent 时旧进程还没走完退出流程）先收掉
@@ -3897,9 +4423,10 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         let ch = channel.clone();
         tauri::async_runtime::spawn(async move { opencode_loop(ch).await });
     }
-    if let Some((port, token, _)) = codex {
+    if let Some(c) = codex {
         let ch = channel.clone();
-        std::thread::spawn(move || codex_loop(ch, port, token));
+        let headless = c.boot.is_some();
+        std::thread::spawn(move || codex_loop(ch, c.port, c.token, headless, c.on_exit));
     }
     if let Some(prep) = acp {
         let ch = channel.clone();
@@ -4179,7 +4706,21 @@ async fn tokio_sleep(ms: u64) {
     .await;
 }
 
-fn codex_loop(ch: Arc<Channel>, port: u16, token: String) {
+fn codex_loop(
+    ch: Arc<Channel>,
+    port: u16,
+    token: String,
+    headless: bool,
+    on_exit: Option<Arc<dyn Fn() + Send + Sync>>,
+) {
+    let finish = |ch: &Arc<Channel>, on_exit: Option<Arc<dyn Fn() + Send + Sync>>| {
+        disconnect(ch);
+        if !ch.stop.load(Ordering::Acquire) {
+            if let Some(cb) = on_exit {
+                cb();
+            }
+        }
+    };
     // TUI 连上来之前服务就在了；这里连接失败只重试几次
     let mut stream = None;
     for _ in 0..20 {
@@ -4194,8 +4735,14 @@ fn codex_loop(ch: Arc<Channel>, port: u16, token: String) {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    let Some(stream) = stream else { disconnect(&ch); return };
-    let Ok(writer) = stream.try_clone() else { disconnect(&ch); return };
+    let Some(stream) = stream else {
+        finish(&ch, on_exit);
+        return;
+    };
+    let Ok(writer) = stream.try_clone() else {
+        finish(&ch, on_exit);
+        return;
+    };
     let writer = Arc::new(Mutex::new(writer));
     if let Ok(mut r) = ch.replier.lock() {
         *r = Some(Replier::Codex {
@@ -4215,13 +4762,13 @@ fn codex_loop(ch: Arc<Channel>, port: u16, token: String) {
         )
     };
     if ws_send(&writer, &init).is_err() {
-        disconnect(&ch);
+        finish(&ch, on_exit);
         return;
     }
     let _ = ws_send(&writer, &json!({ "jsonrpc": "2.0", "method": "initialized" }));
     feed(&ch, vec![ChannelEvent::Connected]);
-    // 恢复的会话不一定广播 thread/started：没加入就隔一会儿问一次已加载的线程
-    {
+    // 只有双客户端模式才轮询 thread/loaded/list 等 TUI 建线程；无头模式由 Mesa 自己发 thread/start / thread/resume
+    if !headless {
         let ch = ch.clone();
         let writer = writer.clone();
         std::thread::spawn(move || {
@@ -4265,15 +4812,23 @@ fn codex_loop(ch: Arc<Channel>, port: u16, token: String) {
                     let mut st = ch.codex.lock().unwrap_or_else(|e| e.into_inner());
                     map_codex(&v, &mut st)
                 };
+                let fallback_triggered = events
+                    .iter()
+                    .any(|e| matches!(e, ChannelEvent::NativeFallback { .. }));
                 for msg in outgoing {
                     let _ = ws_send(&writer, &msg);
                 }
                 feed(&ch, events);
+                if fallback_triggered {
+                    // 等 flusher（150ms 周期）把 NativeFallback 快照推给前端再触发退出收尾，让前端顺畅改走兼容模式重开
+                    std::thread::sleep(Duration::from_millis(250));
+                    break;
+                }
             }
             _ => break,
         }
     }
-    disconnect(&ch);
+    finish(&ch, on_exit);
 }
 
 /// PTY 读线程读到程序状态报告（program-status 旁路，或 agy 的 hooks 旁路补 Blocked 审批）
@@ -4603,11 +5158,32 @@ fn set_permission_impl(tab_id: &str, tier: &str) -> Result<(), String> {
     match kind {
         "acp" => acp::set_permission(&ch, tier),
         "claude-native" => claude_native::set_permission(&ch, tier),
+        "codex" => codex_set_permission(&ch, tier),
         _ => Err("当前模式不支持经通道热切权限".into()),
     }
 }
 
-/// 原生模式会话内热切模型（不重启进程、不打断后台任务）：ACP 走 session/set_config_option 或 v1 session/set_model，Claude 走 set_model
+fn codex_set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
+    let writable_roots = ch
+        .codex
+        .lock()
+        .map_err(|_| "实时通道不可用")?
+        .writable_roots
+        .clone();
+    let mut patch = codex_permission_settings(tier, &writable_roots)?;
+    codex_request(ch, "thread/settings/update", |thread| {
+        if let Some(obj) = patch.as_object_mut() {
+            obj.insert("threadId".into(), json!(thread));
+        }
+        patch
+    })?;
+    if let Ok(mut st) = ch.codex.lock() {
+        st.current_permission = Some(tier.trim().to_string());
+    }
+    Ok(())
+}
+
+/// 原生模式会话内热切模型（不重启进程、不打断后台任务）：ACP 走 session/set_config_option 或 v1 session/set_model，Claude 走 set_model，Codex 走 thread/settings/update
 #[tauri::command]
 pub async fn chat_channel_set_model(tab_id: String, model: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || set_model_impl(&tab_id, &model))
@@ -4627,11 +5203,29 @@ fn set_model_impl(tab_id: &str, model: &str) -> Result<String, String> {
     match kind {
         "acp" => acp::set_model(&ch, model),
         "claude-native" => claude_native::set_model(&ch, model),
+        "codex" => codex_set_model(&ch, model),
         _ => Err("当前模式不支持经通道热切模型".into()),
     }
 }
 
-/// 原生模式会话内热切思考档（不重启进程、不打断后台任务）：ACP 走 session/set_config_option（thinking / thought_level / reasoning_effort）
+fn codex_set_model(ch: &Channel, model: &str) -> Result<String, String> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Err("模型名不能为空".into());
+    }
+    codex_request(ch, "thread/settings/update", |thread| {
+        json!({ "threadId": thread, "model": model })
+    })?;
+    let cfg = {
+        let mut st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        st.current_model = Some(model.to_string());
+        codex_native_config(&st)
+    };
+    feed(ch, vec![ChannelEvent::NativeConfig(cfg)]);
+    Ok(model.to_string())
+}
+
+/// 原生模式会话内热切思考档（不重启进程、不打断后台任务）：ACP 走 session/set_config_option，Codex 走 thread/settings/update
 #[tauri::command]
 pub async fn chat_channel_set_effort(tab_id: String, effort: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || set_effort_impl(&tab_id, &effort))
@@ -4650,8 +5244,31 @@ fn set_effort_impl(tab_id: &str, effort: &str) -> Result<String, String> {
     };
     match kind {
         "acp" => acp::set_effort(&ch, effort),
+        "codex" => codex_set_effort(&ch, effort),
         _ => Err("当前模式不支持经通道热切思考档".into()),
     }
+}
+
+fn codex_set_effort(ch: &Channel, effort: &str) -> Result<String, String> {
+    let trimmed = effort.trim();
+    let (wire, stored, returned) =
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+            (Value::Null, "default".to_string(), "default".to_string())
+        } else if trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("none") {
+            (json!("none"), "none".to_string(), "off".to_string())
+        } else {
+            (json!(trimmed), trimmed.to_string(), trimmed.to_string())
+        };
+    codex_request(ch, "thread/settings/update", |thread| {
+        json!({ "threadId": thread, "effort": wire })
+    })?;
+    let cfg = {
+        let mut st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        st.current_effort = Some(stored);
+        codex_native_config(&st)
+    };
+    feed(ch, vec![ChannelEvent::NativeConfig(cfg)]);
+    Ok(returned)
 }
 
 /// 原生模式（docs/design-chat-native-mode.md）：聊天层经 Codex 官方通道发起这一轮，不往终端里敲键。
@@ -4683,6 +5300,16 @@ fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
         }
         is_open(&t.snap.turn)
     };
+    if text == "/compact" {
+        if running {
+            return Err("这一轮还没结束，等它结束再压缩上下文".into());
+        }
+        codex_request(&ch, "thread/compact/start", |thread| {
+            json!({ "threadId": thread })
+        })?;
+        feed(&ch, vec![ChannelEvent::Notice("正在压缩上下文".into())]);
+        return Ok(());
+    }
     if running {
         // 这一轮还在跑：同终端里回合中按回车，插进正在跑的这一轮（turn/steer，带当前回合 id 作前提，
         // 回合刚好换了就被拒、不会插错轮）
@@ -4701,8 +5328,9 @@ fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
     let result = codex_request(&ch, "turn/start", |thread| {
         json!({ "threadId": thread, "input": [{ "type": "text", "text": text }] })
     })?;
-    if let Some(id) = result.pointer("/turn/id").and_then(Value::as_str) {
-        if let Ok(mut st) = ch.codex.lock() {
+    if let Ok(mut st) = ch.codex.lock() {
+        st.has_rollout = true;
+        if let Some(id) = result.pointer("/turn/id").and_then(Value::as_str) {
             st.turn = Some(id.to_string());
         }
     }
@@ -7571,5 +8199,553 @@ mod e2e {
         // 新的回合开始会清掉旧 fallback
         t.apply(ChannelEvent::TurnStart, 120);
         assert!(t.snap.fallback.is_none());
+    }
+
+    #[test]
+    fn codex_boot_request_builds_start_and_resume_with_permission_tiers() {
+        let base = CodexHeadlessBoot {
+            cwd: "/proj".into(),
+            model: Some("gpt-5.4".into()),
+            effort: Some("high".into()),
+            permission_tier: Some("auto".into()),
+            resume_session_id: None,
+        };
+        let (method, params, purpose) = codex_boot_request(&base);
+        assert_eq!(method, "thread/start");
+        assert_eq!(purpose, "boot_start");
+        assert_eq!(params["cwd"], "/proj");
+        assert_eq!(params["model"], "gpt-5.4");
+        assert_eq!(params["approvalPolicy"], "on-request");
+        assert_eq!(params["approvalsReviewer"], "auto_review");
+        assert_eq!(params["sandbox"], "workspace-write");
+        assert_eq!(params["threadSource"], "user");
+
+        // full 权限 + 恢复既有会话
+        let resume = CodexHeadlessBoot {
+            cwd: "/proj".into(),
+            model: None,
+            effort: None,
+            permission_tier: Some("full".into()),
+            resume_session_id: Some("thr-existing".into()),
+        };
+        let (method, params, purpose) = codex_boot_request(&resume);
+        assert_eq!(method, "thread/resume");
+        assert_eq!(purpose, "boot_resume");
+        assert_eq!(params["threadId"], "thr-existing");
+        assert_eq!(params["approvalPolicy"], "never");
+        assert_eq!(params["approvalsReviewer"], "user");
+        assert_eq!(params["sandbox"], "danger-full-access");
+        assert!(params.get("model").is_none());
+        assert!(params.get("threadSource").is_none());
+
+        // discuss 权限（只读）
+        let (_, params, _) = codex_boot_request(&CodexHeadlessBoot {
+            cwd: "/proj".into(),
+            permission_tier: Some("discuss".into()),
+            ..Default::default()
+        });
+        assert_eq!(params["sandbox"], "read-only");
+        assert_eq!(params["approvalPolicy"], "on-request");
+
+        // 按本机设置（permission_tier = None）：仅保留默认 workspace-write，不覆写 approvalPolicy
+        let (_, params, _) = codex_boot_request(&CodexHeadlessBoot {
+            cwd: "/proj".into(),
+            ..Default::default()
+        });
+        assert_eq!(params["sandbox"], "workspace-write");
+        assert!(params.get("approvalPolicy").is_none());
+        assert!(params.get("approvalsReviewer").is_none());
+    }
+
+    #[test]
+    fn codex_permission_settings_maps_tiers_and_preserves_writable_roots() {
+        let roots = vec!["/repo/papers".to_string()];
+        let ask = codex_permission_settings("ask", &roots).unwrap();
+        assert_eq!(ask["approvalPolicy"], "on-request");
+        assert_eq!(ask["approvalsReviewer"], "user");
+        assert_eq!(ask["sandboxPolicy"]["type"], "workspaceWrite");
+        assert_eq!(ask["sandboxPolicy"]["writableRoots"][0], "/repo/papers");
+
+        let auto = codex_permission_settings("auto", &[]).unwrap();
+        assert_eq!(auto["approvalsReviewer"], "auto_review");
+        assert_eq!(auto["sandboxPolicy"]["type"], "workspaceWrite");
+        assert!(auto["sandboxPolicy"].get("writableRoots").is_none());
+
+        let full = codex_permission_settings("full", &roots).unwrap();
+        assert_eq!(full["approvalPolicy"], "never");
+        assert_eq!(full["sandboxPolicy"]["type"], "dangerFullAccess");
+
+        let discuss = codex_permission_settings("discuss", &roots).unwrap();
+        assert_eq!(discuss["sandboxPolicy"]["type"], "readOnly");
+
+        assert!(codex_permission_settings("unknown", &[]).is_err());
+    }
+
+    #[test]
+    fn codex_attach_args_handles_rollout_resume_and_zero_turn_fresh_attach() {
+        let cfg = CodexLazyTuiConfig {
+            binary: PathBuf::from("codex"),
+            cwd: "/proj".into(),
+            port: 43210,
+            tui_base_args: vec![
+                "-c".into(),
+                "check_for_update_on_startup=false".into(),
+                "-c".into(),
+                "model_reasoning_effort=\"medium\"".into(),
+                "-s".into(),
+                "workspace-write".into(),
+                "-a".into(),
+                "on-request".into(),
+                "-m".into(),
+                "gpt-5.2".into(),
+            ],
+            env: vec![],
+            env_remove: vec![],
+        };
+
+        // 1) 已有 rollout：走 resume <tid> --remote，剔除权限/沙箱与旧模型，并按最新热切思考档对齐 TUI 底栏
+        let resumed = codex_attach_args(&cfg, Some("thr-1"), true, Some("gpt-5.4"), Some("high"), Some("full"));
+        assert_eq!(
+            resumed,
+            vec![
+                "resume",
+                "thr-1",
+                "--remote",
+                "ws://127.0.0.1:43210",
+                "--remote-auth-token-env",
+                "CCODE_CODEX_TOKEN",
+                "-c",
+                "check_for_update_on_startup=false",
+                "-c",
+                "model_reasoning_effort=\"high\"",
+            ]
+        );
+
+        // 2) 0 轮空白线程（has_rollout = false）：不带 resume，按热切后的模型 / 权限 / 思考档启动 TUI
+        let fresh = codex_attach_args(&cfg, Some("thr-0"), false, Some("gpt-5.4"), Some("off"), Some("auto"));
+        assert_eq!(
+            fresh,
+            vec![
+                "--remote",
+                "ws://127.0.0.1:43210",
+                "--remote-auth-token-env",
+                "CCODE_CODEX_TOKEN",
+                "-c",
+                "check_for_update_on_startup=false",
+                "-m",
+                "gpt-5.4",
+                "-s",
+                "workspace-write",
+                "--approve-for-me",
+                "-c",
+                "model_reasoning_effort=\"none\"",
+            ]
+        );
+
+        // 3) 思考档切回 default 时清掉旧 model_reasoning_effort，不再注入覆写
+        let cleared = codex_attach_args(&cfg, Some("thr-1"), true, None, Some("default"), None);
+        assert!(!cleared.iter().any(|a| a.contains("model_reasoning_effort")));
+    }
+
+    #[test]
+    fn map_codex_headless_boot_takeover_and_fallback() {
+        // 1) 无头新开：initialize 回包发出 thread/start；并发早到的 thread/started 不得冲掉 boot_start
+        let mut st = CodexState {
+            boot: Some(CodexHeadlessBoot {
+                cwd: "/proj".into(),
+                model: Some("gpt-5.4".into()),
+                effort: Some("high".into()),
+                permission_tier: Some("ask".into()),
+                resume_session_id: None,
+            }),
+            ..Default::default()
+        };
+        let init_req = st.call("initialize", json!({}), "initialize");
+        let init_id = init_req["id"].as_i64().unwrap();
+        let (evs, send) = map_codex(&json!({ "id": init_id, "result": {} }), &mut st);
+        assert!(evs.is_empty());
+        assert_eq!(send.len(), 1);
+        assert_eq!(send[0]["method"], "thread/start");
+        assert!(st.boot_pending);
+        let boot_id = send[0]["id"].as_i64().unwrap();
+
+        // 早到的 thread/started 通知在 boot_pending 期间必须忽略，不得清空 calls
+        let (early_evs, early_send) = map_codex(
+            &json!({ "method": "thread/started", "params": { "thread": { "id": "thr-new", "threadSource": "user" } } }),
+            &mut st,
+        );
+        assert!(early_evs.is_empty());
+        assert!(early_send.is_empty());
+        assert!(st.calls.contains_key(&boot_id));
+
+        // boot_start 回包：绑定线程、标记 subscribed=true / has_rollout=false、发出 Session + NativeConfig
+        let (evs, send) = map_codex(
+            &json!({
+                "id": boot_id,
+                "result": {
+                    "thread": { "id": "thr-new", "path": "/tmp/rollout-new.jsonl" },
+                    "model": "gpt-5.4",
+                    "reasoningEffort": "high",
+                }
+            }),
+            &mut st,
+        );
+        assert!(send.is_empty());
+        assert!(!st.boot_pending);
+        assert_eq!(st.thread.as_deref(), Some("thr-new"));
+        assert!(st.joined && st.subscribed && !st.has_rollout);
+        assert!(evs.iter().any(|e| matches!(e, ChannelEvent::Session { id, .. } if id == "thr-new")));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            ChannelEvent::NativeConfig(cfg)
+                if cfg.can_set_model && cfg.can_set_effort && cfg.model.as_deref() == Some("gpt-5.4") && cfg.effort.as_deref() == Some("high")
+        )));
+
+        // 2) 0 轮按需挂 TUI 接管：awaiting_tui_takeover=true 时允许切到 TUI 新建的主线程（哪怕无 threadSource）
+        st.awaiting_tui_takeover = true;
+        let (evs, send) = map_codex(
+            &json!({ "method": "thread/started", "params": { "thread": { "id": "thr-tui" } } }),
+            &mut st,
+        );
+        assert!(!st.awaiting_tui_takeover);
+        assert_eq!(st.thread.as_deref(), Some("thr-tui"));
+        assert!(evs.iter().any(|e| matches!(e, ChannelEvent::Session { id, .. } if id == "thr-tui")));
+        assert_eq!(send.len(), 1);
+        assert_eq!(send[0]["method"], "thread/resume");
+
+        // 3) turn/started 置位 has_rollout = true
+        let _ = map_codex(
+            &json!({ "method": "turn/started", "params": { "threadId": "thr-tui", "turn": { "id": "t1" } } }),
+            &mut st,
+        );
+        assert!(st.has_rollout);
+
+        // 4) boot_resume 失败触发 NativeFallback(compat)
+        let mut st_err = CodexState {
+            boot: Some(CodexHeadlessBoot {
+                cwd: "/proj".into(),
+                resume_session_id: Some("thr-missing".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let init_req = st_err.call("initialize", json!({}), "initialize");
+        let (_, send) = map_codex(&json!({ "id": init_req["id"], "result": {} }), &mut st_err);
+        assert_eq!(send[0]["method"], "thread/resume");
+        let (evs, _) = map_codex(
+            &json!({ "id": send[0]["id"], "error": { "code": -32600, "message": "no rollout found" } }),
+            &mut st_err,
+        );
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            ChannelEvent::NativeFallback { kind: "compat", reason } if reason.contains("no rollout found")
+        )));
+    }
+
+    /// 真机端到端验真（Windows ConPTY + 真实 codex CLI + 本地假网关）：
+    /// 1) 0 轮无头启动 → WS 热切模型 / 思考档 / 权限 → 0 轮按需挂全新 TUI（不带 resume）成功接管新主线程；
+    /// 2) 有回合无头启动 → 经通道发首句触发命令审批 → 结构化 `codex:0` 批准走完首轮 →
+    ///    WS 热切模型 / 思考档 / 权限 + `/compact` → 同服务按需晚挂 `codex resume <tid> --remote` →
+    ///    晚挂后发第二句由 TUI 同步画出并完整收尾
+    #[test]
+    #[ignore]
+    fn e2e_codex_headless_lazy_tui() {
+        let plans: Value = serde_json::from_str(
+            &std::fs::read_to_string(std::env::var("E2E_PLANS").expect("E2E_PLANS")).unwrap(),
+        )
+        .unwrap();
+        let plan = &plans["codex"];
+        let home = std::env::temp_dir().join(format!("mesa-e2e-lazy-{}", uuid::Uuid::new_v4().simple()));
+        let work = home.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+
+        let strs = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default()
+        };
+        let args = strs(&plan["args"]);
+        let mut base_env: Vec<(String, String)> = plan["env"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| {
+                        let k = p.get(0)?.as_str()?;
+                        let v = p.get(1)?.as_str()?;
+                        Some((k.to_string(), v.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            base_env.iter().any(|(k, _)| k == "CODEX_API_KEY" || k == "OPENAI_API_KEY"),
+            "launch plan env 应包含本地假网关密钥：{:?}",
+            plan["env"]
+        );
+        let home_s = home.to_string_lossy().into_owned();
+        base_env.push(("HOME".into(), home_s.clone()));
+        base_env.push(("USERPROFILE".into(), home_s.clone()));
+        base_env.push(("CODEX_HOME".into(), home.join(".codex").to_string_lossy().into_owned()));
+        let env_remove = strs(&plan["env_remove"]);
+        let bin = crate::agents::resolve_binary("codex").expect("本机已装 codex");
+        let work_s = work.to_string_lossy().into_owned();
+
+        let spawn_lazy_tui = |cfg: &CodexLazyTuiConfig, tui_args: &[String]| {
+            let mut cmd = crate::process::pty_command(&cfg.binary, tui_args);
+            for (k, v) in &cfg.env {
+                cmd.env(k, v);
+            }
+            for k in &cfg.env_remove {
+                cmd.env_remove(k);
+            }
+            cmd.env("TERM", "xterm-256color");
+            cmd.env("COLORTERM", "truecolor");
+            cmd.env("TERM_PROGRAM", "Mesa");
+            cmd.cwd(&cfg.cwd);
+            let pair = portable_pty::native_pty_system()
+                .openpty(portable_pty::PtySize { rows: 36, cols: 120, pixel_width: 0, pixel_height: 0 })
+                .expect("openpty");
+            let child = pair.slave.spawn_command(cmd).expect("spawn codex TUI");
+            let mut reader = pair.master.try_clone_reader().expect("reader");
+            let writer = Arc::new(Mutex::new(pair.master.take_writer().expect("writer")));
+            let screen = Arc::new(Mutex::new(String::new()));
+            let screen_bg = screen.clone();
+            let writer_bg = writer.clone();
+            std::thread::spawn(move || {
+                let mut queries = crate::term_query::QueryScanner::with_headless_dsr(false, true);
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = reader.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    for reply in queries.feed(&buf[..n]) {
+                        if let Ok(mut w) = writer_bg.lock() {
+                            let _ = w.write_all(&reply);
+                            let _ = w.flush();
+                        }
+                    }
+                    screen_bg.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+            });
+            (child, pair.master, screen)
+        };
+
+        // ===== Phase 1：0 轮无头启动 → 热切 → 0 轮按需挂全新 TUI 接管 =====
+        let (prepared0, _pid0, attach_cfg0) = prepare_codex_headless(
+            Some("e2e-lazy-0"),
+            &work_s,
+            &bin,
+            &args,
+            &base_env,
+            &base_env,
+            &env_remove,
+            Some("ask"),
+            None,
+        )
+        .expect("Phase 1 应成功启动无头 Codex app-server");
+        let snaps0: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps0_bg = snaps0.clone();
+        start_with_sink(
+            "e2e-lazy-pty-0",
+            prepared0,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps0_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+        let t0 = Instant::now();
+        let tid0 = loop {
+            assert!(t0.elapsed() < Duration::from_secs(15), "Phase 1 超时未绑定线程");
+            let cur = snaps0.lock().unwrap().last().cloned();
+            if let Some(s) = cur {
+                if s.connection == Some("connected") && s.session_id.is_some() && s.native_config.is_some() {
+                    break s.session_id.unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let st0 = codex_thread_attach_state("e2e-lazy-pty-0").expect("应查得到 attach 状态");
+        assert!(!st0.has_rollout, "0 轮线程尚未落 rollout");
+        assert_eq!(set_model_impl("e2e-lazy-0", "e2e-default").as_deref(), Ok("e2e-default"));
+        assert_eq!(set_effort_impl("e2e-lazy-0", "high").as_deref(), Ok("high"));
+        assert!(set_permission_impl("e2e-lazy-0", "ask").is_ok());
+
+        let st0 = codex_thread_attach_state("e2e-lazy-pty-0").unwrap();
+        let tui_args0 = codex_attach_args(
+            &attach_cfg0,
+            st0.thread_id.as_deref(),
+            st0.has_rollout,
+            st0.current_model.as_deref(),
+            st0.current_effort.as_deref(),
+            st0.current_permission.as_deref(),
+        );
+        assert_ne!(tui_args0.first().map(String::as_str), Some("resume"), "0 轮按需挂 TUI 不得带 resume");
+        set_codex_tui_takeover("e2e-lazy-pty-0", true);
+        let (mut child0, _master0, screen0) = spawn_lazy_tui(&attach_cfg0, &tui_args0);
+        let t1 = Instant::now();
+        let took_over = loop {
+            if t1.elapsed() >= Duration::from_secs(20) {
+                break None;
+            }
+            let cur = snaps0.lock().unwrap().last().cloned();
+            if let Some(id) = cur.and_then(|s| s.session_id).filter(|id| id != &tid0) {
+                break Some(id);
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        };
+        let pid_tui0 = child0.process_id();
+        close_for_pty("e2e-lazy-pty-0");
+        if let Some(pid) = pid_tui0 {
+            crate::pty::kill_process_tree(pid);
+        }
+        let _ = child0.kill();
+        let _ = child0.wait();
+        let scr0 = crate::updater::strip_ansi_keep_cr(&screen0.lock().unwrap());
+        assert!(
+            took_over.is_some(),
+            "0 轮按需挂全新 TUI 后通道应接管 TUI 新主线程（旧={tid0}），屏幕尾部: {:?}",
+            scr0.chars().rev().take(600).collect::<String>().chars().rev().collect::<String>()
+        );
+        println!("Phase 1 通过：0 轮无头启动 + 热切 + 按需挂 TUI 接管 ({tid0} -> {})", took_over.unwrap());
+
+        // ===== Phase 2：无头跑首轮（带审批） → 热切 + /compact → 晚挂 resume TUI + 第二轮同步 =====
+        let (prepared1, _pid1, attach_cfg1) = prepare_codex_headless(
+            Some("e2e-lazy-1"),
+            &work_s,
+            &bin,
+            &args,
+            &base_env,
+            &base_env,
+            &env_remove,
+            Some("ask"),
+            None,
+        )
+        .expect("Phase 2 应成功启动无头 Codex app-server");
+        let snaps1: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps1_bg = snaps1.clone();
+        start_with_sink(
+            "e2e-lazy-pty-1",
+            prepared1,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps1_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+        let t2 = Instant::now();
+        let tid1 = loop {
+            assert!(t2.elapsed() < Duration::from_secs(15), "Phase 2 超时未绑定线程");
+            let cur = snaps1.lock().unwrap().last().cloned();
+            if let Some(s) = cur {
+                if s.connection == Some("connected") && s.session_id.is_some() {
+                    break s.session_id.unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        send_impl("e2e-lazy-1", "TRIGGER_TOOL TRIGGER_ESC 跑一下").expect("无头首轮 turn/start 应成功");
+        let probe = work.join("mesa_probe.txt");
+        let mut approved = false;
+        let t3 = Instant::now();
+        while t3.elapsed() < Duration::from_secs(40) {
+            let last = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+            if !approved {
+                if let Some(a) = last.approval.as_ref().filter(|a| a.replyable && a.request_id.is_some()) {
+                    assert!(!a.choices.is_empty(), "无头 Codex 审批应携带结构化 choices");
+                    let choice_id = a.choices[0].id.clone();
+                    tauri::async_runtime::block_on(reply_impl(
+                        "e2e-lazy-1",
+                        a.request_id.as_deref().unwrap(),
+                        &choice_id,
+                        None,
+                        None,
+                    ))
+                    .expect("结构化 codex:0 批准应成功");
+                    approved = true;
+                    println!("Phase 2：无头审批已用 {} 批准（共 {} 项）", choice_id, a.choices.len());
+                }
+            }
+            if last.turn.as_ref().is_some_and(|t| matches!(t.status, "completed" | "failed" | "cancelled")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let last1 = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(approved, "无头首轮应弹出结构化命令审批卡并完成批准");
+        assert_eq!(last1.turn.as_ref().map(|t| t.status), Some("completed"), "首轮应完成: {:?}", last1.turn);
+        assert!(probe.exists(), "批准后命令应真实执行生成探针文件");
+
+        // 仍处于无头态：WS 热切模型 / 思考档 / 权限 + /compact
+        assert_eq!(set_model_impl("e2e-lazy-1", "e2e-default").as_deref(), Ok("e2e-default"));
+        assert_eq!(set_effort_impl("e2e-lazy-1", "high").as_deref(), Ok("high"));
+        assert!(set_permission_impl("e2e-lazy-1", "auto").is_ok());
+        send_impl("e2e-lazy-1", "/compact").expect("无头 /compact 应经 thread/compact/start 成功");
+        // 等压缩回合（若服务端发起）收尾，再晚挂 TUI
+        std::thread::sleep(Duration::from_millis(400));
+        let tc = Instant::now();
+        while tc.elapsed() < Duration::from_secs(10) {
+            let open = snaps1
+                .lock()
+                .unwrap()
+                .last()
+                .and_then(|s| s.turn.as_ref())
+                .is_some_and(|t| matches!(t.status, "running" | "waiting"));
+            if !open {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        // 晚挂 TUI 到同一个 app-server 的同一线程 tid1
+        let st1 = codex_thread_attach_state("e2e-lazy-pty-1").unwrap();
+        assert!(st1.has_rollout, "跑过首轮后 has_rollout 应为 true");
+        let tui_args1 = codex_attach_args(
+            &attach_cfg1,
+            st1.thread_id.as_deref(),
+            st1.has_rollout,
+            st1.current_model.as_deref(),
+            st1.current_effort.as_deref(),
+            st1.current_permission.as_deref(),
+        );
+        assert_eq!(tui_args1[0], "resume");
+        assert_eq!(tui_args1[1], tid1);
+        let (mut child1, _master1, screen1) = spawn_lazy_tui(&attach_cfg1, &tui_args1);
+        // 等 TUI 连上并画出历史（约 2 秒），再发第二轮验证双端同步
+        std::thread::sleep(Duration::from_secs(3));
+        let prev_seq = snaps1.lock().unwrap().last().and_then(|s| s.turn.as_ref().map(|t| t.seq)).unwrap_or(0);
+        send_impl("e2e-lazy-1", "SECOND_TURN_AFTER_LAZY_ATTACH").expect("晚挂 TUI 后经通道发第二轮应成功");
+        let t4 = Instant::now();
+        while t4.elapsed() < Duration::from_secs(25) {
+            let last = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+            if last.turn.as_ref().is_some_and(|t| t.seq > prev_seq && t.status == "completed") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        std::thread::sleep(Duration::from_millis(800));
+        let last2 = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+        let scr1 = crate::updater::strip_ansi_keep_cr(&screen1.lock().unwrap());
+        let pid_tui1 = child1.process_id();
+        close_for_pty("e2e-lazy-pty-1");
+        if let Some(pid) = pid_tui1 {
+            crate::pty::kill_process_tree(pid);
+        }
+        let _ = child1.kill();
+        let _ = child1.wait();
+        let _ = std::fs::remove_dir_all(&home);
+
+        assert!(
+            last2.turn.as_ref().is_some_and(|t| t.seq > prev_seq && t.status == "completed"),
+            "晚挂 TUI 后第二轮应完成：{:?}",
+            last2.turn
+        );
+        assert!(
+            scr1.contains("SECOND_TURN_AFTER_LAZY_ATTACH") || scr1.contains("TRIGGER_TOOL"),
+            "晚挂 TUI 应同步画出会话内容，屏幕尾部: {:?}",
+            scr1.chars().rev().take(600).collect::<String>().chars().rev().collect::<String>()
+        );
+        println!("Phase 2 通过：无头首轮审批 + 热切 + /compact + 晚挂 resume TUI 双端同步全绿！");
     }
 }

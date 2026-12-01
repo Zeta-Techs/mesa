@@ -1865,9 +1865,10 @@ export default function ChatSurface({
   // 权限写在输入框身上：切到完全访问时上沿细线亮一下、只讨论虚线框（其余档不加东西）
   const launchAgentLabel = AGENTS.find((a) => a.id === launchPick?.agentId)?.label ?? "这家 CLI";
   const launchAgentVersion = useAppStore((s) => s.agents.find((a) => a.id === launchPick?.agentId)?.version ?? null);
-  // 纯协议运行时直接走官方协议原地热切权限（Kimi 三档、Claude ask/auto；不走 /permission 读屏路径）
+  // 纯协议运行时及连着的 Codex 通道直接走官方协议原地热切权限（不走 /permissions 读屏路径，不拉起后台 TUI）
+  const codexChannelInline = channel?.kind === "codex" && channel.connection === "connected";
   const inlinePermission = launchPick
-    ? isNativeRuntime
+    ? isNativeRuntime || codexChannelInline
       ? nativeInlinePermissionSpec(channel?.kind, launchPick.agentId)
       : inSessionPermissionSwitch(launchPick.agentId, launchAgentVersion)
     : null;

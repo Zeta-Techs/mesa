@@ -219,13 +219,17 @@ export function nativeInlinePermissionSpec(
   if (kind === "claude-native") {
     return { command: "", args: { ask: "default", auto: "auto" }, midTurn: "now" };
   }
+  // Codex app-server（0.172 实测）：thread/settings/update 支持 ask / auto / full 三档原地热切，无需启动或操控后台 TUI
+  if (kind === "codex") {
+    return { command: "", args: { ask: "ask", auto: "auto", full: "full" }, midTurn: "now" };
+  }
   return null;
 }
 
 /**
  * 原生模式能不能经官方协议「原地热切模型、不重启进程」：
  * - ACP：会话在 `configOptions` 或 v1 `models` 里给出了可选模型列表且目标模型在表内（或未指定目标时表非空）
- * - Claude 原生：`set_model` 控制请求不限白名单（models 为空），连着就能热切
+ * - Claude 原生 / Codex app-server：`set_model` / `thread/settings/update` 不限白名单（models 为空），连着就能热切
  */
 export function nativeCanInlineModel(
   snap: Pick<ChatChannelSnapshot, "connection" | "nativeConfig"> | null | undefined,
@@ -240,15 +244,16 @@ export function nativeCanInlineModel(
 }
 
 /**
- * 原生模式能不能经官方协议「原地热切思考档、不重启进程」（ACP thinking / thought_level / reasoning_effort）
+ * 原生模式能不能经官方协议「原地热切思考档、不重启进程」（ACP thinking / thought_level / reasoning_effort，Codex thread/settings/update）
  */
 export function nativeCanInlineEffort(
-  snap: Pick<ChatChannelSnapshot, "connection" | "nativeConfig"> | null | undefined,
+  snap: (Pick<ChatChannelSnapshot, "connection" | "nativeConfig"> & { kind?: ChannelKind | null }) | null | undefined,
   targetEffort?: string | null,
 ): boolean {
   if (!snap || snap.connection !== "connected" || !snap.nativeConfig?.canSetEffort) return false;
   const offered = snap.nativeConfig.effortOptions ?? [];
-  if (offered.length === 0) return false;
+  // Codex app-server 不下发思考档白名单，档表由 combo_surface 按模型提供，连着就能热切
+  if (offered.length === 0) return snap.kind === "codex";
   if (targetEffort == null) return true;
   const want = targetEffort.trim().toLowerCase();
   const has = (v: string) => offered.some((o) => o.toLowerCase() === v);
@@ -327,9 +332,16 @@ export function interruptRoute(opts: {
   return { viaChannel: false, sessionId: null };
 }
 
-/** 原生模式下这句该不该经通道发：斜杠 / ! 命令是终端自己的功能，照旧打进终端 */
-export function wantsChannelSend(native: boolean, message: string): boolean {
-  return native && !/^[/!]/.test(message.trim());
+/** 原生模式下这句该不该经通道发：斜杠 / ! 命令一般交给终端，唯 Codex 的 /compact 原生走 thread/compact/start 不必拉起 TUI */
+export function wantsChannelSend(
+  native: boolean,
+  message: string,
+  kind?: ChannelKind | null,
+): boolean {
+  if (!native) return false;
+  const trimmed = message.trim();
+  if (kind === "codex" && trimmed === "/compact") return true;
+  return !/^[/!]/.test(trimmed);
 }
 
 /**

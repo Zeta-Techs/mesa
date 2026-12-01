@@ -2211,6 +2211,10 @@ export const TerminalView = memo(function TerminalView({
   nativeModeRef.current = nativeMode;
   /** 当前这个进程是不是按纯协议运行时起的（PTY 里是 stdio 桥）：开关翻了但还没接回时，发话照旧按进程实际的样子走 */
   const launchedNativeRef = useRef(false);
+  /** Codex 按需挂 TUI 模式：当前只跑着 app-server，尚未开 PTY / TUI（切到终端或打斜杠 / ! 命令时再现挂） */
+  const lazyTuiRef = useRef(false);
+  /** 序列化同一 PTY 上的按需挂 TUI 请求，避免切终端与发命令并发触发两次 */
+  const lazyAttachPromiseRef = useRef<{ ptyId: string; promise: Promise<boolean> } | null>(null);
   // 从会话文件读到的实际权限档（Kimi / Codex）：徽标写它，不加「已选 ·」
   const [observedTier, setObservedTier] = useState<"ask" | "auto" | "full" | null>(null);
   const launchEffortLevels = useMemo(
@@ -2790,8 +2794,8 @@ export const TerminalView = memo(function TerminalView({
       }
       const term = termRef.current;
       if (!term || ptyKindRef.current !== "agent") return;
-      // 原生模式的纯协议运行时没有信任菜单可读（运行日志那一屏）
-      if (launchedNativeRef.current) return;
+      // 原生模式的纯协议运行时与无头 Codex（尚未挂 TUI）都没有信任菜单可读
+      if (launchedNativeRef.current || lazyTuiRef.current) return;
       const lines = screenLines();
       const next = parseTrustPrompt(lines);
       if (next) trustOptionsRef.current = next.options;
@@ -2825,6 +2829,19 @@ export const TerminalView = memo(function TerminalView({
     }
     const timer = window.setInterval(() => {
       const silence = Date.now() - lastOutputAtRef.current;
+      if (lazyTuiRef.current) {
+        // 无头 Codex 没有 PTY 字节流：只在一轮真正开着且十分钟无通道进展时才标 stalled，不误亮 ptyQuiet
+        if (
+          !stalledRef.current &&
+          channelTurnOpen(channelRef.current) &&
+          lastOutputAtRef.current > 0 &&
+          silence >= STALLED_MS
+        ) {
+          stalledRef.current = true;
+          setStalled(true);
+        }
+        return;
+      }
       if (!stalledRef.current && lastOutputAtRef.current > 0 && silence >= STALLED_MS) {
         stalledRef.current = true;
         setStalled(true);
@@ -2991,9 +3008,9 @@ export const TerminalView = memo(function TerminalView({
   function runMenuScan() {
     menuScanTimerRef.current = null;
     if (!termRef.current || ptyKindRef.current !== "agent") return;
-    // 原生模式的纯协议运行时：终端页只是运行日志，没有 CLI 界面可读——菜单、通知、面板、「终端在等你」这些读屏的卡一律不出
+    // 原生模式的纯协议运行时与无头 Codex（尚未挂 TUI）没有 CLI 界面可读——菜单、通知、面板、「终端在等你」这些读屏的卡一律不出
     // （2026-11-26 用户截图：运行日志被当成「终端在等你」）
-    if (launchedNativeRef.current) {
+    if (launchedNativeRef.current || lazyTuiRef.current) {
       setSpecialScreenState(null);
       setTuiNoticeLines(null);
       setPanelOpen(false);
@@ -3569,8 +3586,11 @@ export const TerminalView = memo(function TerminalView({
    * 返回 false = 这家这个版本不能在会话里换
    */
   async function switchPermissionInSession(tier: "ask" | "auto" | "full"): Promise<boolean> {
-    // 原生模式的纯协议运行时（Kimi ACP / Claude -p）：直接经官方协议原地热切权限，不重开、不打断后台任务
-    if (launchedNativeRef.current) {
+    // 原生模式的纯协议运行时（Kimi ACP / Claude -p）与连着的 Codex 通道：直接经官方协议原地热切权限，不重开、不打断后台任务、不拉起 TUI
+    const viaProtocol =
+      launchedNativeRef.current ||
+      (channelRef.current?.kind === "codex" && channelRef.current.connection === "connected");
+    if (viaProtocol) {
       try {
         await invoke("chat_channel_set_permission", { tabId, tier });
         setObservedTier(tier);
@@ -3614,7 +3634,11 @@ export const TerminalView = memo(function TerminalView({
     model?: string;
     effort?: string | null;
   }): Promise<boolean> {
-    if (!launchedNativeRef.current && !nativeRuntimeKind(channelRef.current?.kind)) return false;
+    const viaProtocol =
+      launchedNativeRef.current ||
+      nativeRuntimeKind(channelRef.current?.kind) ||
+      (channelRef.current?.kind === "codex" && channelRef.current.connection === "connected");
+    if (!viaProtocol) return false;
     try {
       if (patch.model !== undefined) {
         const applied = await invoke<string>("chat_channel_set_model", { tabId, model: patch.model });
@@ -3683,12 +3707,30 @@ export const TerminalView = memo(function TerminalView({
     window.setTimeout(() => wait(0), 150);
   }
   /** 写一条 TUI 命令（聊天层 / 底栏切模型、思考档、压缩上下文），随后盯 5 秒屏幕看 CLI 有没有弹确认；
-   *  纯协议原生模式没有可打字的终端，命令改走协议通道（/compact 等） */
+   *  纯协议原生模式与 Codex /compact 改走协议通道；无头 Codex 打其余斜杠命令时按需现挂 TUI 再发 */
   function runTuiCommand(cmd: string) {
     const id = ptyIdRef.current;
     if (!id) return;
-    if (launchedNativeRef.current || nativeRuntimeKind(channelRef.current?.kind)) {
+    if (
+      launchedNativeRef.current ||
+      nativeRuntimeKind(channelRef.current?.kind) ||
+      (channelRef.current?.kind === "codex" && channelRef.current.connection === "connected" && cmd.trim() === "/compact")
+    ) {
       void sendMessage(cmd);
+      return;
+    }
+    if (lazyTuiRef.current) {
+      void attachCodexTuiIfNeeded(id).then((ok) => {
+        if (!ok || !mountedRef.current || ptyIdRef.current !== id) return;
+        void waitAgentInputReady(id).then(() => {
+          if (!mountedRef.current || ptyIdRef.current !== id) return;
+          const enter = submitCsiU ? KIMI_CSI_U_ENTER : "\r";
+          menuBaselineRef.current = screenMenu();
+          writeInteractivePty(id, `${cmd}${enter}`);
+          menuWatchUntilRef.current = Date.now() + 5000;
+          scanMenuSoon();
+        });
+      });
       return;
     }
     // Kimi 换思考档：带参数的 /effort 会存成默认，改走选择器只改本段（switch-strategy kimiEffortPickLevel）
@@ -4084,7 +4126,7 @@ export const TerminalView = memo(function TerminalView({
       nativeMode &&
       !customRuntimeId &&
       !shellOnly &&
-      nativeRuntime(agentId) &&
+      (nativeRuntime(agentId) || agentId === "codex") &&
       nativeModeAllowed(agentId, selectedProfile?.accountType ?? null) &&
       (!forkSessionId || agentId === "claude-code"),
   );
@@ -4112,6 +4154,79 @@ export const TerminalView = memo(function TerminalView({
     await new Promise((resolve) => requestAnimationFrame(resolve));
     return true;
   }
+
+  /** 无头 Codex 按需挂载远程 TUI：切到终端模式、发斜杠 / ! 命令或遇到仅终端可答的提示时现建 xterm 并连上同一台 app-server */
+  async function attachCodexTuiIfNeeded(targetPtyId: string): Promise<boolean> {
+    if (!lazyTuiRef.current) return true;
+    if (ptyIdRef.current !== targetPtyId) return false;
+    const inflight = lazyAttachPromiseRef.current;
+    if (inflight && inflight.ptyId === targetPtyId) return inflight.promise;
+    const promise = (async () => {
+      try {
+        if (!(await ensureTerminal())) return false;
+        if (!mountedRef.current || ptyIdRef.current !== targetPtyId) return false;
+        const term = termRef.current;
+        try {
+          fitRef.current?.fit();
+        } catch {}
+        const fitted = term ? fittedPtySize(fitRef.current, term) : null;
+        const cols = fitted?.cols ?? 120;
+        const rows = fitted?.rows ?? 36;
+        const attached = await invoke<boolean>("pty_attach_codex_tui", {
+          ptyId: targetPtyId,
+          cols,
+          rows,
+        });
+        if (!mountedRef.current || ptyIdRef.current !== targetPtyId) return false;
+        lazyTuiRef.current = false;
+        if (
+          attached &&
+          shouldReportTerminalColors({
+            isWindows: IS_WINDOWS,
+            kind: "agent",
+            agentId: launchAgentRef.current,
+            themeId: settingsRef.current?.theme,
+            enabled: settingsRef.current?.terminalColorReport ?? true,
+          })
+        ) {
+          const themeColors = buildXtermTheme(
+            settingsRef.current?.theme ?? "midnight-light",
+            settingsRef.current?.terminalPalette,
+            settingsRef.current?.customTheme,
+          );
+          const reports = [
+            xtermOscColorReport(10, themeColors.foreground),
+            xtermOscColorReport(11, themeColors.background),
+          ].filter((r): r is string => r !== null);
+          if (reports.length > 0) {
+            invoke("pty_report_terminal_colors", { ptyId: targetPtyId, reports }).catch(() => {});
+          }
+        }
+        if (term && !coveredByChatRef.current && visible && primaryFocus) {
+          term.focus();
+        }
+        return true;
+      } catch (e) {
+        setNotice(`没能连接 Codex 终端：${String(e)}`);
+        return false;
+      } finally {
+        if (lazyAttachPromiseRef.current?.ptyId === targetPtyId) {
+          lazyAttachPromiseRef.current = null;
+        }
+      }
+    })();
+    lazyAttachPromiseRef.current = { ptyId: targetPtyId, promise };
+    return promise;
+  }
+
+  // 用户在无头 Codex 对话中点「改用终端模式打开」（coveredByChat 翻为 false）：立即按需把远程 TUI 挂到同一台 app-server
+  useEffect(() => {
+    if (coveredByChat || !running) return;
+    const id = ptyIdRef.current;
+    if (!id || !lazyTuiRef.current) return;
+    void attachCodexTuiIfNeeded(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coveredByChat, running, activePtyId]);
 
   // 恢复占位标签只做目录检查，不自动启动或偷偷迁移目录；失效时把修复入口放进空态卡。
   useEffect(() => {
@@ -4155,6 +4270,8 @@ export const TerminalView = memo(function TerminalView({
       const id = ptyIdRef.current;
       ptyIdRef.current = null;
       ptyKindRef.current = null;
+      lazyTuiRef.current = false;
+      lazyAttachPromiseRef.current = null;
       if (id) invoke("pty_kill", { ptyId: id }).catch(() => {});
       unlistenRef.current.forEach((u) => u());
       unlistenRef.current = [];
@@ -5095,8 +5212,9 @@ export const TerminalView = memo(function TerminalView({
     opts?: { reset?: boolean; focus?: boolean; reattach?: boolean },
   ) {
     // await 途中组件可能已卸载（关标签）：杀掉没人持有的 PTY；
-    // 纯协议原生运行时允许无 xterm 接管（headlessNative），不得因 !termRef.current 误杀 PTY
-    const headlessNative = kind === "agent" && launchedNativeRef.current && !termRef.current;
+    // 纯协议原生运行时与无头 Codex（按需挂 TUI）均允许无 xterm 接管（headlessNative），不得因 !termRef.current 误杀 PTY
+    const headlessNative =
+      kind === "agent" && (launchedNativeRef.current || lazyTuiRef.current) && !termRef.current;
     if (!mountedRef.current || (!termRef.current && !headlessNative)) {
       invoke("pty_kill", { ptyId }).catch(() => {});
       return;
@@ -5401,6 +5519,8 @@ export const TerminalView = memo(function TerminalView({
     ptyIdRef.current = null;
     ptyKindRef.current = null;
     launchedNativeRef.current = false;
+    lazyTuiRef.current = false;
+    lazyAttachPromiseRef.current = null;
     if (sessionId) lastResumeRef.current = sessionId;
     applyChannelRef.current(null);
     setActivePtyId(null);
@@ -5483,6 +5603,8 @@ export const TerminalView = memo(function TerminalView({
       });
       // 这个进程退了：之后起的（回落的 shell、自定义运行时）不是原生模式的桥，读屏照常
       launchedNativeRef.current = false;
+      lazyTuiRef.current = false;
+      lazyAttachPromiseRef.current = null;
       const pendingFallback = pendingNativeFallbackRef.current;
       if (pendingFallback?.kind === "compat") {
         pendingNativeFallbackRef.current = null;
@@ -5566,6 +5688,8 @@ export const TerminalView = memo(function TerminalView({
     const id = ptyIdRef.current;
     ptyIdRef.current = null;
     ptyKindRef.current = null;
+    lazyTuiRef.current = false;
+    lazyAttachPromiseRef.current = null;
     // 重启/换会话时旧进度徽章不得残留到新进程第一个进度到来
     onProgressRef.current?.(tabId, null);
     if (id) await invoke("pty_kill", { ptyId: id }).catch(() => {});
@@ -6182,6 +6306,21 @@ export const TerminalView = memo(function TerminalView({
     if (supportsMesaQueue(snap, nativeModeRef.current) && snap.turn?.seq !== prev?.turn?.seq) {
       acpSendingRef.current = false;
     }
+    if (lazyTuiRef.current) {
+      lastOutputAtRef.current = Date.now();
+      if (ptyQuietRef.current) {
+        ptyQuietRef.current = false;
+        setPtyQuiet(false);
+      }
+      if (stalledRef.current) {
+        stalledRef.current = false;
+        setStalled(false);
+      }
+      // 仅终端可答的提示（如 Codex requestUserInput / elicitation）：在后台顺手把 TUI 挂上去，让读屏或切终端都能直接答
+      if (snap.approval && !snap.approval.replyable && ptyIdRef.current) {
+        void attachCodexTuiIfNeeded(ptyIdRef.current);
+      }
+    }
     if (snap.nativeConfig) {
       const ncModel = snap.nativeConfig.model?.trim();
       if (ncModel && ncModel !== "__kimi_env_model__" && ncModel !== prev?.nativeConfig?.model) {
@@ -6766,11 +6905,11 @@ export const TerminalView = memo(function TerminalView({
     // 原生分叉只在第一次启动用（launch 成功即从标签清掉）；换了目录 / Agent 分不了原会话
     const forkFrom = relayLaunch || resumeFrom || sessionMoved ? undefined : forkSessionId;
     const isResume = Boolean(resumeFrom);
-    // 预期走纯协议原生运行且当前在聊天层：先不建 xterm（若后端实际回落到终端，下面 pty_spawn 回来再补 ensureTerminal）
+    // 预期走纯协议原生运行或无头 Codex 且当前在聊天层：先不建 xterm（若后端实际回落到终端，下面 pty_spawn 回来再补 ensureTerminal）
     const expectNativeRuntime = Boolean(
       coveredByChatRef.current &&
         nativeModeRef.current &&
-        nativeRuntime(agentId) &&
+        (nativeRuntime(agentId) || agentId === "codex") &&
         nativeModeAllowed(agentId, selectedProfile?.accountType ?? null) &&
         (!forkFrom || agentId === "claude-code"),
     );
@@ -6788,17 +6927,20 @@ export const TerminalView = memo(function TerminalView({
       advanced: advancedLaunchOpenRef.current,
     };
     const probeRun = freshRun ? "" : (runId ?? initialRunId ?? "").trim();
-    let existingPty: { ptyId: string; nativeRuntime: boolean } | null = null;
+    let existingPty: { ptyId: string; nativeRuntime: boolean; lazyTui?: boolean } | null = null;
     if (probeRun) {
-      existingPty = await invoke<{ ptyId: string; nativeRuntime: boolean } | null>("pty_id_for_run", {
+      existingPty = await invoke<{ ptyId: string; nativeRuntime: boolean; lazyTui?: boolean } | null>("pty_id_for_run", {
         runId: probeRun,
       });
     }
-    // 纯协议原生的活进程没有旁路（再等也连不上）：已收掉，下面按会话新起
-    if (existingPty?.nativeRuntime && !(await nativePtyUsable(existingPty.ptyId))) existingPty = null;
+    // 纯协议原生或无头 Codex 的活进程没有旁路（再等也连不上）：已收掉，下面按会话新起
+    if ((existingPty?.nativeRuntime || existingPty?.lazyTui) && !(await nativePtyUsable(existingPty.ptyId))) {
+      existingPty = null;
+    }
     if (existingPty) {
       launchedNativeRef.current = existingPty.nativeRuntime;
-      if (!existingPty.nativeRuntime && !termRef.current && !(await ensureTerminal())) {
+      lazyTuiRef.current = Boolean(existingPty.lazyTui);
+      if (!existingPty.nativeRuntime && !existingPty.lazyTui && !termRef.current && !(await ensureTerminal())) {
         setError("这次没能按画面大小启动");
         return null;
       }
@@ -6898,6 +7040,7 @@ export const TerminalView = memo(function TerminalView({
         resumeUnwritten?: boolean;
         proxyDown?: string | null;
         nativeRuntime?: boolean;
+        lazyTui?: boolean;
       }>("pty_spawn", {
         agentId,
         profileId,
@@ -6918,8 +7061,10 @@ export const TerminalView = memo(function TerminalView({
         // 会话恢复（无则全新会话）；换了目录 / Agent 不再接原会话
         resumeSessionId: resumeFrom ?? null,
         forkSessionId: forkFrom ?? null,
-        // 原生模式且这家走纯协议运行时（Kimi）：后端在 PTY 里改起 stdio 桥（chat_channel::prepare_native）
-        native: nativeModeRef.current && nativeRuntime(agentId),
+        // 原生模式：纯协议运行时（Kimi / Claude API 等）起 stdio 桥；Codex 聊天层起无头 app-server（按需挂 TUI）
+        native:
+          nativeModeRef.current &&
+          (nativeRuntime(agentId) || (agentId === "codex" && coveredByChatRef.current)),
         resumeProvider: relayLaunch ? relayLaunch.provider : sessionMoved ? null : (resumeProvider ?? null),
         // 一键开步的首条指令（恢复会话由后端忽略注入）
         initialPrompt: (options?.prompt ?? promptText).trim() || null,
@@ -6951,13 +7096,16 @@ export const TerminalView = memo(function TerminalView({
         rows: size.rows,
       });
       let res = await spawnPty();
-      // 交回的是纯协议原生活进程却没有旁路：收掉它按会话重起一次（关掉 Run 后后端按同一会话另登记，不会再交回它）
-      if (res.adopted && res.nativeRuntime && !(await nativePtyUsable(res.ptyId))) res = await spawnPty();
+      // 交回的是纯协议原生或无头 Codex 活进程却没有旁路：收掉它按会话重起一次（关掉 Run 后后端按同一会话另登记，不会再交回它）
+      if (res.adopted && (res.nativeRuntime || res.lazyTui) && !(await nativePtyUsable(res.ptyId))) {
+        res = await spawnPty();
+      }
       if (res.adopted) resizeLatchRef.current = { kind: "frozen" };
-      // 这个进程按原生模式的纯协议运行时起了没有（含从已有运行中 PTY 接回时，由后端照实回传）
+      // 这个进程按原生模式的纯协议运行时 / 无头 Codex 起了没有（含从已有运行中 PTY 接回时，由后端照实回传）
       launchedNativeRef.current = !!res.nativeRuntime;
+      lazyTuiRef.current = !!res.lazyTui;
       // 预期走原生而后端回落到真终端（如连接闸门、版本过低、helper 缺失）：现建 xterm，attach 随后会 fit 并 pty_resize
-      if (!res.nativeRuntime && !termRef.current) {
+      if (!res.nativeRuntime && !res.lazyTui && !termRef.current) {
         await ensureTerminal();
       }
       if (selectedProfile?.accountType === "official" && agentId === "agy") {
@@ -7409,10 +7557,11 @@ export const TerminalView = memo(function TerminalView({
   }
 
   /** 这一句该交给通道：纯协议运行时（原生模式的 Kimi，没有终端界面）连斜杠命令都只能走通道；
-      Codex 原生模式只把说的话交给通道（斜杠 / ! 命令是终端自己的功能） */
+      Codex 原生模式把说的话和 /compact 交给通道（其余斜杠 / ! 命令按需挂终端执行） */
   function channelOwnsSend(text: string): boolean {
     if (nativeRuntimeKind(channelRef.current?.kind) || launchedNativeRef.current) return true;
-    return wantsChannelSend(nativeModeRef.current, text);
+    const kind = channelRef.current?.kind ?? (launchAgentRef.current === "codex" ? "codex" : null);
+    return wantsChannelSend(nativeModeRef.current, text, kind);
   }
 
   /** 接回旧对话之后送出这一句：原生模式等通道认出这段对话（最多 NATIVE_RELAUNCH_WAIT_MS）再经官方接口发；
@@ -7453,6 +7602,13 @@ export const TerminalView = memo(function TerminalView({
   }
 
   async function writeChatMessage(ptyId: string, text: string): Promise<ChatSendResult> {
+    if (lazyTuiRef.current) {
+      const ok = await attachCodexTuiIfNeeded(ptyId);
+      if (!ok) {
+        liveHoldRef.current = false;
+        return { error: "没能连接 Codex 终端，请切到终端模式再试" };
+      }
+    }
     await waitAgentInputReady(ptyId);
     if (ptyIdRef.current !== ptyId) {
       liveHoldRef.current = false;
@@ -8062,7 +8218,7 @@ export const TerminalView = memo(function TerminalView({
     if (res.promptDropped) {
       if (!mountedRef.current || ptyIdRef.current !== res.ptyId) return { error: null };
       armPtyWorking();
-      const result = await writeChatMessage(res.ptyId, prompt);
+      const result = await deliverAfterRelaunch(res.ptyId, prompt);
       if (result.error) disarmPtyWorking();
       return result;
     }
