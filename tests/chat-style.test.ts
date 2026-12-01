@@ -99,6 +99,9 @@ test("CSS：每个强调色深浅各一套，且气泡与正文都读同一组�
   // 颜色只上字、底一律中性（2026-10-30）：不得回到同色薄底
   assert.match(css, /\.md-chat :not\(pre\) > code \{\s*color: var\(--chat-code, var\(--color-l1\)\);\s*background: color-mix\(in srgb, var\(--color-l1\) 9%, transparent\);/);
   assert.ok(!/color-mix\(in srgb, var\(--chat-code/.test(css), "行内代码底又跟着字染色了");
+  // 链接包行内代码与自动文件链接代码统一走链接色，且去掉压在底块上的下划线
+  assert.match(css, /\.md-chat a:has\(> code:only-child\)/);
+  assert.match(css, /\.md-chat a > code,\s*\.md-chat code\.md-file-link \{\s*color: var\(--color-link\);/);
   assert.ok(css.includes(".ccode-chat-user"));
   assert.ok(css.includes("var(--ccode-chat-fs"));
   assert.ok(css.includes(".ccode-chat-scroll"));

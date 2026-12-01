@@ -404,7 +404,7 @@ export default function ConversationView({
             ? "opacity-100"
             : "opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100"
         } ${
-          align === "right" ? "right-0 top-full mt-0.5 justify-end" : "left-0 top-full mt-0.5"
+          align === "right" ? "right-0 top-full mt-0.5 justify-end" : "-left-1.5 top-full mt-1"
         }`}
       >
         <button

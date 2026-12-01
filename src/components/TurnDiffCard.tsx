@@ -83,93 +83,110 @@ export default function TurnDiffCard({
   return (
     <div
       data-turn-diff-card="1"
-      className="mt-2.5 rounded-lg border border-hairline bg-raised/40 px-3 py-1.5"
+      className="mt-3 mb-1.5 overflow-hidden rounded-lg border border-hairline bg-raised/35"
     >
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 py-0.5 text-left text-xs text-l2 hover:text-l1"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left ccode-chat-meta text-l2 transition-colors hover:bg-hover/40 hover:text-l1"
       >
         {open ? <ChevronDown size={13} aria-hidden="true" className="shrink-0 text-l4" /> : <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-l4" />}
         <FileDiff size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
         <span className="font-medium">本轮改动 · {summary.files.length} 个文件</span>
-        {(summary.totalAdded > 0 || summary.totalRemoved > 0) && (
-          <span className="ml-1 flex items-center gap-1.5 font-mono text-micro tabular-nums">
-            {summary.totalAdded > 0 && <span className="text-ok-text">+{summary.totalAdded}</span>}
-            {summary.totalRemoved > 0 && <span className="text-err-text">−{summary.totalRemoved}</span>}
-          </span>
-        )}
-        {annotations.length > 0 && (
-          <span className="ml-auto rounded-full bg-mesa-amber/15 px-1.5 py-0.5 text-micro text-mesa-amber">
-            {annotations.length} 条批注
-          </span>
-        )}
+        <span className="ml-auto flex shrink-0 items-center gap-2">
+          {annotations.length > 0 && (
+            <span className="rounded-full bg-mesa-amber/15 px-1.5 py-0.5 text-micro text-mesa-amber">
+              {annotations.length} 条批注
+            </span>
+          )}
+          {(summary.totalAdded > 0 || summary.totalRemoved > 0) && (
+            <span className="flex items-center gap-1.5 font-mono text-micro tabular-nums">
+              {summary.totalAdded > 0 && <span className="text-ok-text">+{summary.totalAdded}</span>}
+              {summary.totalRemoved > 0 && <span className="text-err-text">−{summary.totalRemoved}</span>}
+            </span>
+          )}
+        </span>
       </button>
 
       {open && (
-        <div className="mt-1.5 space-y-1 border-t border-hairline pt-1.5">
+        <div className="divide-y divide-hairline/60 border-t border-hairline">
           {summary.files.map((file) => {
             const fileOpen = openFiles.has(file.key);
             const badge = KIND_BADGE[file.kind];
             const diffRelPath = turnFileDiffPath(file, cwd ?? null, IS_WINDOWS);
             const hasDiff = Boolean(file.diff && file.diff.length > 0);
+            const hasPreview = Boolean(onOpenFile && file.preview);
+            const hasDiffPanel = Boolean(diffRelPath && cwd);
             return (
-              <div key={file.key} data-turn-diff-file={file.name} className="rounded-md bg-canvas/50 px-2 py-1">
-                <div className="flex min-w-0 items-center gap-1.5 text-xs">
+              <div
+                key={file.key}
+                data-turn-diff-file={file.name}
+                className="px-3 py-1.5 transition-colors hover:bg-hover/35"
+              >
+                <div className="flex min-w-0 items-center gap-2">
                   <button
                     type="button"
                     disabled={!hasDiff}
                     onClick={() => hasDiff && toggleFile(file.key)}
-                    className={`flex min-w-0 flex-1 items-baseline gap-1.5 text-left ${
+                    className={`flex min-w-0 flex-1 items-center gap-2 text-left ${
                       hasDiff ? "cursor-pointer hover:text-l1" : "cursor-default"
                     }`}
                   >
-                    {hasDiff &&
-                      (fileOpen ? (
-                        <ChevronDown size={12} aria-hidden="true" className="shrink-0 self-center text-l4" />
+                    {hasDiff ? (
+                      fileOpen ? (
+                        <ChevronDown size={12} aria-hidden="true" className="shrink-0 text-l4" />
                       ) : (
-                        <ChevronRight size={12} aria-hidden="true" className="shrink-0 self-center text-l4" />
-                      ))}
-                    <span className={`shrink-0 text-micro ${badge.cls}`}>{badge.label}</span>
-                    <span className="truncate font-mono text-xs text-l1">{file.name}</span>
+                        <ChevronRight size={12} aria-hidden="true" className="shrink-0 text-l4" />
+                      )
+                    ) : (
+                      <span className="w-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className={`shrink-0 text-micro font-medium leading-none ${badge.cls}`}>{badge.label}</span>
+                    <span className="truncate font-mono ccode-chat-code text-l1">{file.name}</span>
                     {file.dir && <span className="min-w-0 truncate text-micro text-l4">{file.dir}</span>}
-                    {file.edits > 1 && <span className="shrink-0 text-micro text-l4">×{file.edits}</span>}
+                    {file.edits > 1 && <span className="shrink-0 font-mono text-micro tabular-nums text-l4">×{file.edits}</span>}
                   </button>
-                  <span className="flex shrink-0 items-center gap-1 font-mono text-micro tabular-nums">
-                    {file.added > 0 && <span className="text-ok-text">+{file.added}</span>}
-                    {file.removed > 0 && <span className="text-err-text">−{file.removed}</span>}
-                  </span>
-                  {onOpenFile && file.preview && (
-                    <button
-                      type="button"
-                      title="在右侧预览打开"
-                      aria-label={`预览 ${file.name}`}
-                      onClick={() => onOpenFile(file.preview!)}
-                      className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-micro text-l3 hover:bg-hover hover:text-l1"
-                    >
-                      <Eye size={11} aria-hidden="true" />
-                      <span>预览</span>
-                    </button>
+                  {(file.added > 0 || file.removed > 0) && (
+                    <span className="flex shrink-0 items-center gap-1 font-mono text-micro tabular-nums">
+                      {file.added > 0 && <span className="text-ok-text">+{file.added}</span>}
+                      {file.removed > 0 && <span className="text-err-text">−{file.removed}</span>}
+                    </span>
                   )}
-                  {diffRelPath && cwd && (
-                    <button
-                      type="button"
-                      title="在右侧改动面板查看完整 diff"
-                      aria-label={`在改动里查看 ${file.name}`}
-                      onClick={() => setDiffFocusReq({ cwd, path: diffRelPath })}
-                      className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-micro text-l3 hover:bg-hover hover:text-l1"
-                    >
-                      <GitCompare size={11} aria-hidden="true" />
-                      <span>改动</span>
-                    </button>
+                  {(hasPreview || hasDiffPanel) && (
+                    <div className="flex shrink-0 items-center gap-0.5 border-l border-hairline/80 pl-2">
+                      {hasPreview && (
+                        <button
+                          type="button"
+                          title="在右侧预览打开"
+                          aria-label={`预览 ${file.name}`}
+                          onClick={() => onOpenFile!(file.preview!)}
+                          className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                        >
+                          <Eye size={12} aria-hidden="true" />
+                          <span>预览</span>
+                        </button>
+                      )}
+                      {hasDiffPanel && (
+                        <button
+                          type="button"
+                          title="在右侧改动面板查看完整 diff"
+                          aria-label={`在改动里查看 ${file.name}`}
+                          onClick={() => setDiffFocusReq({ cwd: cwd!, path: diffRelPath! })}
+                          className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                        >
+                          <GitCompare size={12} aria-hidden="true" />
+                          <span>改动</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 
                 {fileOpen && file.diff && (
                   <div
                     data-turn-diff-hunk={file.name}
-                    className="mt-1.5 max-h-64 overflow-auto rounded border border-hairline bg-inset/50 py-1 font-mono text-micro leading-[18px]"
+                    className="mt-1.5 max-h-64 overflow-auto rounded-md border border-hairline bg-inset/60 py-1 font-mono text-micro leading-[18px]"
                   >
                     {file.diff.map((line, idx) => {
                       const isSelecting = activeLine?.fileKey === file.key && activeLine.lineIdx === idx;
@@ -253,45 +270,47 @@ export default function TurnDiffCard({
           })}
 
           {annotations.length > 0 && onInsertReview && (
-            <div
-              data-turn-diff-annotations="1"
-              className="mt-1.5 rounded-md border border-mesa-amber/30 bg-mesa-amber/5 px-2.5 py-2 text-xs"
-            >
-              <div className="mb-1.5 flex items-center gap-2">
-                <span className="font-medium text-l1">待回传批注（{annotations.length}）</span>
-                <button
-                  type="button"
-                  onClick={sendAnnotationsToComposer}
-                  className="ml-auto rounded-md bg-mesa-amber px-2.5 py-1 text-micro font-medium text-mesa-amber-ink hover:brightness-105"
-                >
-                  带入输入框
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAnnotations([])}
-                  className="rounded px-1.5 py-1 text-micro text-l4 hover:bg-hover hover:text-l2"
-                >
-                  清空
-                </button>
+            <div className="px-3 py-2">
+              <div
+                data-turn-diff-annotations="1"
+                className="rounded-md border border-mesa-amber/30 bg-mesa-amber/5 px-2.5 py-2 text-xs"
+              >
+                <div className="mb-1.5 flex items-center gap-2">
+                  <span className="font-medium text-l1">待回传批注（{annotations.length}）</span>
+                  <button
+                    type="button"
+                    onClick={sendAnnotationsToComposer}
+                    className="ml-auto rounded-md bg-mesa-amber px-2.5 py-1 text-micro font-medium text-mesa-amber-ink hover:brightness-105"
+                  >
+                    带入输入框
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnnotations([])}
+                    className="rounded px-1.5 py-1 text-micro text-l4 hover:bg-hover hover:text-l2"
+                  >
+                    清空
+                  </button>
+                </div>
+                <ul className="space-y-1">
+                  {annotations.map((a) => (
+                    <li key={a.id} className="flex items-start gap-1.5 text-micro text-l2">
+                      <span className="min-w-0 flex-1">
+                        <span className="font-mono text-l3">{a.source}</span>
+                        {a.lineRef ? <span className="text-l4"> · {a.lineRef}</span> : null}：{a.comment}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="删除这条批注"
+                        onClick={() => removeAnnotation(a.id)}
+                        className="shrink-0 rounded p-0.5 text-l4 hover:bg-hover hover:text-l1"
+                      >
+                        <X size={11} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <ul className="space-y-1">
-                {annotations.map((a) => (
-                  <li key={a.id} className="flex items-start gap-1.5 text-micro text-l2">
-                    <span className="min-w-0 flex-1">
-                      <span className="font-mono text-l3">{a.source}</span>
-                      {a.lineRef ? <span className="text-l4"> · {a.lineRef}</span> : null}：{a.comment}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="删除这条批注"
-                      onClick={() => removeAnnotation(a.id)}
-                      className="shrink-0 rounded p-0.5 text-l4 hover:bg-hover hover:text-l1"
-                    >
-                      <X size={11} aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
             </div>
           )}
         </div>
