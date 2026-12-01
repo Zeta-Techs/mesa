@@ -1184,31 +1184,6 @@ impl ProfileStore {
         Ok(n)
     }
 
-    pub fn clear_key(&self, id: &str) -> Result<(), String> {
-        let _g = store_lock()?;
-        self.ensure_split_locked()?;
-        let bindings = crate::gateway_store::load_bindings()?;
-        let b = bindings
-            .iter()
-            .find(|b| b.id == id)
-            .ok_or_else(|| format!("profile 不存在: {id}"))?;
-        let Some(gid) = &b.gateway_id else {
-            return Ok(());
-        };
-        let mut gateways = crate::gateway_store::load_gateways()?;
-        let old_gateways = gateways.clone();
-        if let Some(g) = gateways.iter_mut().find(|g| g.id == *gid) {
-            g.key_hint = None;
-            crate::gateway_store::invalidate_all_probes(g);
-        }
-        crate::gateway_store::save_gateways(&gateways)?;
-        if let Err(error) = delete_key(gid) {
-            let _ = crate::gateway_store::save_gateways(&old_gateways);
-            return Err(error);
-        }
-        Ok(())
-    }
-
     /// 每次用于启动即刷新 last_used_at（§6.12 E）；失败静默，不影响启动
     pub fn touch_last_used(&self, id: &str) {
         let Ok(_g) = store_lock() else { return };
@@ -2127,11 +2102,6 @@ pub fn delete_profile(store: tauri::State<'_, ProfileStore>, id: String) -> Resu
 }
 
 #[tauri::command]
-pub fn clear_profile_key(store: tauri::State<'_, ProfileStore>, id: String) -> Result<(), String> {
-    store.clear_key(&id)
-}
-
-#[tauri::command]
 pub fn duplicate_profile(
     store: tauri::State<'_, ProfileStore>,
     id: String,
@@ -2147,19 +2117,6 @@ pub fn copy_profile_to_agent(
     target_agent: String,
 ) -> Result<Profile, String> {
     store.copy_to_agent(&profile_id, &target_agent)
-}
-
-/// 导出全部 profile 到指定路径；密钥本体与尾号一律不导出
-#[tauri::command]
-pub fn export_profiles(store: tauri::State<'_, ProfileStore>, path: String) -> Result<(), String> {
-    let mut profiles = store.list()?;
-    for p in &mut profiles {
-        p.has_key = false;
-        p.key_hint = None;
-        p.extra_env.retain(|name, _| !sensitive_env_name(name));
-    }
-    let text = serde_json::to_string_pretty(&profiles).map_err(|e| e.to_string())?;
-    atomic_write(std::path::Path::new(&path), &text)
 }
 
 /// 从指定路径导入 profile：id 冲突换发新 id；(agent, name, base_url) 完全相同的跳过；
@@ -2664,16 +2621,6 @@ pub async fn list_gateways() -> Result<Vec<Gateway>, String> {
     tauri::async_runtime::spawn_blocking(|| ProfileStore::new()?.list_gateways())
         .await
         .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub fn merge_gateway_models(
-    store: tauri::State<'_, ProfileStore>,
-    gateway_id: String,
-    slot: String,
-    ids: Vec<String>,
-) -> Result<Gateway, String> {
-    store.merge_fetched_models(&gateway_id, &slot, ids)
 }
 
 #[tauri::command]

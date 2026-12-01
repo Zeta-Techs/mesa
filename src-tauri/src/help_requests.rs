@@ -402,6 +402,7 @@ fn known_source(root: &str) -> Result<Source, String> {
         .ok_or_else(|| "不是登记过的工作区或项目，拒绝写入人工请求".to_string())
 }
 
+#[cfg(test)]
 pub(crate) fn answer_at(root: &Path, item_id: &str, answer: &str) -> Result<HelpItemDto, String> {
     answer_remembered_at(root, item_id, answer, None)
 }

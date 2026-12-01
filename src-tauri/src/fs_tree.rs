@@ -357,7 +357,7 @@ fn preview_revision(bytes: &[u8]) -> String {
 // 序列化 Mesa 内的“比较版本→替换”，避免两个预览用同一旧版本同时保存。
 static PREVIEW_SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// 保存必须携带读取时的版本；已截断、外链、编码不支持或磁盘已变更一律拒绝。
+#[cfg(test)]
 fn save_file_preview_sync(
     path: &str,
     root: &str,
@@ -367,6 +367,7 @@ fn save_file_preview_sync(
     save_file_preview_encoded_sync(path, root, text, expected_revision, None)
 }
 
+/// 保存必须携带读取时的版本；已截断、外链、编码不支持或磁盘已变更一律拒绝。
 /// encoding = 读到的非 UTF-8 编码（GBK 等）时按它写回，表示不了的字符拒绝；None / UTF-8 照旧写 UTF-8
 fn save_file_preview_encoded_sync(
     path: &str,

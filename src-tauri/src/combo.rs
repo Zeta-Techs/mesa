@@ -566,22 +566,6 @@ pub fn combo_surface(
     Ok(surface_for_profile(&profile, model.as_deref()))
 }
 
-/// 网关库语境：绑了该网关的所有 Agent 通道取并集。
-/// 读网关文件（带几百 KB 目录）与绑定表：async 外壳 + 后台线程，不占主线程（terminal.md「会等待的命令不占主线程」）
-#[tauri::command]
-pub async fn combo_surface_for_gateway(
-    gateway_id: String,
-    model: String,
-) -> Result<ComboSurfaceDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        surfaces_for_gateway_sync(&gateway_id, std::iter::once(model))?
-            .pop()
-            .ok_or_else(|| "网关不存在".to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 /// 批量版：网关文件与绑定表只读一次（原先逐个模型各读一遍，首屏 24 个模型就是 24 遍）。
 /// 2026-11-07 开发版实测：同步跑在主线程时，网关库点进编辑页第一帧晚到 300–440ms
 #[tauri::command]

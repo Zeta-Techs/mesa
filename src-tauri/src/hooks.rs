@@ -570,6 +570,11 @@ const PAYLOAD_CAP: usize = 64 * 1024;
 /// PostToolUse 带整个工具结果（读文件时是整份文件），只要事件名和会话 id，截短免得日志暴涨
 const PAYLOAD_CAP_SMALL: usize = 2048;
 
+#[cfg(test)]
+fn hook_command(log_path: &Path) -> String {
+    hook_command_capped(log_path, PAYLOAD_CAP)
+}
+
 /// hook 命令：读 stdin 事件 JSON，前缀「unix 秒 + 标签号」后单行追加到状态日志。
 /// 标签号取 hook 子进程继承的 CCODE_TAB_ID（Mesa 拉起时注入；Mesa 外的终端没有，记 `-`），
 /// 聊天层旁路据此认出是哪个标签的事件（docs/design-chat-structured-channels.md §6）。
@@ -582,10 +587,6 @@ const PAYLOAD_CAP_SMALL: usize = 2048;
 /// 在 bash 里 `$变量` 被提前展开、在 cmd/PowerShell 里内层引号被拆，日志一行都写不出来。
 /// 现在逻辑全放进 hooks-state/ccode-hook.ps1，命令行只剩双引号路径和一个截断字节数，三种宿主都原样传参。
 /// 日志路径作为参数留在命令里——marker 识别（更新/移除我们的条目）照旧生效，新旧两种写法都认。
-fn hook_command(log_path: &Path) -> String {
-    hook_command_capped(log_path, PAYLOAD_CAP)
-}
-
 fn hook_command_capped(log_path: &Path, cap: usize) -> String {
     #[cfg(not(windows))]
     {

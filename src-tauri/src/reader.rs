@@ -328,36 +328,6 @@ fn pair_pdf_at(root: &Path, note_c: &Path) -> Result<Option<String>, String> {
     Ok(best.map(|(_, p)| p.to_string_lossy().replace('\\', "/")))
 }
 
-/// 笔记 → 配对 PDF（产物清单入口：根由调用方给定，笔记必须在根内）
-fn pdf_for_note_sync(project_root: &str, note_path: &str) -> Result<Option<String>, String> {
-    let root = gated_root(project_root)?;
-    let note = PathBuf::from(crate::sessions::expand_tilde(note_path));
-    let is_md = note
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("md"));
-    if !is_md {
-        return Err("只支持 Markdown 笔记（.md）".into());
-    }
-    let note_c =
-        crate::paths::canonicalize_plain(&note).map_err(|e| format!("笔记不存在或不可读: {e}"))?;
-    if !inside(&note_c, &root) {
-        return Err("笔记在项目目录之外，拒绝访问".into());
-    }
-    pair_pdf_at(&root, &note_c)
-}
-
-/// 精读笔记产物「⛶ 沉浸阅读」入口：给笔记找配对 PDF（找不到返回 null，前端给提示）
-#[tauri::command]
-pub async fn pdf_for_note(
-    project_root: String,
-    note_path: String,
-) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || pdf_for_note_sync(&project_root, &note_path))
-        .await
-        .map_err(|e| format!("查找配对 PDF 失败: {e}"))?
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PaperNoteLinkDto {
@@ -1261,36 +1231,6 @@ pub async fn append_glossary(
     .map_err(|e| format!("写入生词本失败: {e}"))?
 }
 
-fn remove_glossary_entry_sync(
-    project_root: &str,
-    term: &str,
-) -> Result<Vec<GlossaryEntryDto>, String> {
-    let root = gated_root(project_root)?;
-    let path = glossary_path(&root)?;
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let text = fs::read_to_string(&path).map_err(|e| format!("读取生词本失败: {e}"))?;
-    let target = term.trim();
-    let entries: Vec<GlossaryEntryDto> = parse_glossary(&text)
-        .into_iter()
-        .filter(|e| e.term != target) // 精确匹配删行（大小写敏感，与前端 DTO 回传一致）
-        .collect();
-    crate::profiles::atomic_write(&path, &splice_glossary(&text, &entries))?;
-    Ok(entries)
-}
-
-/// 删除生词（术语精确匹配），返回更新后整表
-#[tauri::command]
-pub async fn remove_glossary_entry(
-    project_root: String,
-    term: String,
-) -> Result<Vec<GlossaryEntryDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || remove_glossary_entry_sync(&project_root, &term))
-        .await
-        .map_err(|e| format!("删除生词失败: {e}"))?
-}
-
 /// 译段块：`> 原文`（多行逐行引用，「（第 N 页）」挂末行）+ 空行 + 译文
 fn translation_block(original: &str, translated: &str, page: u32) -> String {
     let quoted = original
@@ -2157,135 +2097,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&second.path).unwrap(), "人手改过的内容");
     }
 
-    #[test]
-    fn pdf_for_note_matches_numbered_note() {
-        let root = tmpdir("pair");
-        let ccode = root.join(".ccode");
-        fs::create_dir_all(&ccode).unwrap();
-        fs::write(
-            ccode.join("project.toml"),
-            "name = \"t\"\n\n[[resources]]\nname = \"转化型正极Mg电池透视\"\npath = \"papers/转化型正极Mg电池透视.pdf\"\ntype = \"paper\"\n",
-        )
-        .unwrap();
-        let papers = root.join("papers");
-        fs::create_dir_all(&papers).unwrap();
-        fs::write(papers.join("转化型正极Mg电池透视.pdf"), b"%PDF-fake").unwrap();
-        let notes = root.join("notes");
-        fs::create_dir_all(&notes).unwrap();
-        // lit-notes 口径的序号前缀笔记：normalize 互相包含应命中
-        let note = notes.join("124-转化型正极Mg电池透视与迷你综述.md");
-        fs::write(&note, "# t").unwrap();
-        let got = pdf_for_note_sync(&root.to_string_lossy(), &note.to_string_lossy())
-            .unwrap()
-            .expect("应命中配对 PDF");
-        assert!(got.ends_with("papers/转化型正极Mg电池透视.pdf"), "{got}");
-        fs::write(
-            &note,
-            "> 来源 PDF：papers/转化型正极Mg电池透视.pdf\n\n# t\n",
-        )
-        .unwrap();
-        fs::write(notes.join("inbox.md"), "# 雷达收件箱").unwrap();
-        let links = list_paper_notes_sync(&root.to_string_lossy()).unwrap();
-        assert!(
-            links
-                .iter()
-                .any(|l| l.pdf_rel.as_deref() == Some("papers/转化型正极Mg电池透视.pdf")),
-            "{links:?}"
-        );
-        assert!(
-            !links
-                .iter()
-                .any(|l| l.note_name.eq_ignore_ascii_case("inbox.md")),
-            "{links:?}"
-        );
-        // 只有标题 / 来源行的骨架报 untouched（不算读过）；写了正文就不是
-        assert!(links.iter().all(|l| l.untouched), "{links:?}");
-        fs::write(
-            &note,
-            "> 来源 PDF：papers/转化型正极Mg电池透视.pdf\n\n# t\n\n## 一句话总结\n转化型正极综述。\n",
-        )
-        .unwrap();
-        let links = list_paper_notes_sync(&root.to_string_lossy()).unwrap();
-        assert!(links.iter().all(|l| !l.untouched), "{links:?}");
-    }
-
-    #[test]
-    fn external_registered_pdf_can_pair_but_sibling_cannot() {
-        let (root, _) = project_with_pdf("external-pdf", "internal.pdf");
-        let external = tmpdir("external-library");
-        let pdf = external.join("paper.pdf");
-        fs::write(&pdf, b"%PDF-fixture").unwrap();
-        let sibling = external.join("private.pdf");
-        fs::write(&sibling, b"%PDF-private").unwrap();
-        let mut cfg = crate::projects::read_config_at(&root).config;
-        cfg.resources.push(crate::projects::ResourceDto {
-            name: "External Paper".into(),
-            path: pdf.to_string_lossy().into(),
-            kind: "paper".into(),
-            readonly: true,
-            ..Default::default()
-        });
-        crate::projects::write_config_at(&root, &cfg).unwrap();
-        let note = ensure_paper_note_sync(&root.to_string_lossy(), &pdf.to_string_lossy()).unwrap();
-        assert!(Path::new(&note.path).starts_with(&root));
-        let paired = pdf_for_note_sync(&root.to_string_lossy(), &note.path).unwrap();
-        assert!(
-            crate::paths::same_path(paired.as_deref().unwrap_or(""), &pdf.to_string_lossy()),
-            "{paired:?} vs {pdf:?}"
-        );
-        assert!(
-            ensure_paper_note_sync(&root.to_string_lossy(), &sibling.to_string_lossy()).is_err()
-        );
-        assert_eq!(fs::read(&pdf).unwrap(), b"%PDF-fixture");
-        fs::create_dir_all(external.join("other")).unwrap();
-        let second = external.join("other/paper.pdf");
-        fs::write(&second, b"%PDF-second").unwrap();
-        cfg.resources.push(crate::projects::ResourceDto {
-            name: "Other Paper".into(),
-            path: second.to_string_lossy().into(),
-            kind: "paper".into(),
-            readonly: true,
-            ..Default::default()
-        });
-        crate::projects::write_config_at(&root, &cfg).unwrap();
-        let second_note =
-            ensure_paper_note_sync(&root.to_string_lossy(), &second.to_string_lossy()).unwrap();
-        assert_ne!(second_note.path, note.path);
-        assert_eq!(
-            ensure_paper_note_sync(&root.to_string_lossy(), &second.to_string_lossy())
-                .unwrap()
-                .path,
-            second_note.path
-        );
-        assert!(Path::new(&note.path).exists());
-        fs::remove_dir_all(root).unwrap();
-        fs::remove_dir_all(external).unwrap();
-    }
-
-    #[test]
-    fn pdf_for_note_none_when_no_match() {
-        let (root, _pdf) = project_with_pdf("pair-none", "My Paper 2026.pdf");
-        let notes = root.join("notes");
-        fs::create_dir_all(&notes).unwrap();
-        let note = notes.join("完全无关的笔记.md");
-        fs::write(&note, "# t").unwrap();
-        assert!(
-            pdf_for_note_sync(&root.to_string_lossy(), &note.to_string_lossy())
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn pdf_for_note_rejects_outside_root() {
-        let (root, _pdf) = project_with_pdf("pair-out", "a.pdf");
-        let outside = tmpdir("pair-out-note").join("x.md");
-        fs::write(&outside, "# t").unwrap();
-        let err =
-            pdf_for_note_sync(&root.to_string_lossy(), &outside.to_string_lossy()).unwrap_err();
-        assert!(err.contains("项目目录之外"), "{err}");
-    }
-
     // ===== 抽查笔记：工作区里的笔记配项目根的原文 =====
 
     #[test]
@@ -2650,49 +2461,6 @@ mod tests {
         let loose = parse_glossary("|术语|释义|出处|\n|---|---|---|\n|固态|solid|第 1 页");
         assert_eq!(loose.len(), 1);
         assert_eq!(loose[0].term, "固态");
-    }
-
-    #[test]
-    fn glossary_remove_exact_match_and_keeps_preamble() {
-        let (root, _pdf) = project_with_pdf("gloss-rm", "a.pdf");
-        let root_s = root.to_string_lossy().into_owned();
-        // 预置带标题的机管文件
-        fs::create_dir_all(root.join("notes")).unwrap();
-        fs::write(
-            root.join("notes/glossary.md"),
-            "# 我的生词本\n\n| 术语 | 释义 | 出处 |\n| --- | --- | --- |\n| Alpha | 甲 | p1 |\n| Beta | 乙 | p2 |\n",
-        )
-        .unwrap();
-        let list = remove_glossary_entry_sync(&root_s, "Alpha").unwrap();
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].term, "Beta");
-        let text = fs::read_to_string(root.join("notes/glossary.md")).unwrap();
-        assert!(
-            text.starts_with("# 我的生词本\n\n"),
-            "表外内容要保留：\n{text}"
-        );
-        assert!(!text.contains("Alpha"));
-        // 大小写不同不算精确匹配，不删
-        let list2 = remove_glossary_entry_sync(&root_s, "beta").unwrap();
-        assert_eq!(list2.len(), 1);
-        // 删除不存在的术语是 no-op
-        let list3 = remove_glossary_entry_sync(&root_s, "Gamma").unwrap();
-        assert_eq!(list3.len(), 1);
-        // 文件不存在时删除返回空表（不报错）
-        let (root2, _p2) = project_with_pdf("gloss-rm-empty", "a.pdf");
-        assert!(remove_glossary_entry_sync(&root2.to_string_lossy(), "X")
-            .unwrap()
-            .is_empty());
-    }
-
-    #[test]
-    fn glossary_rejects_unregistered_root() {
-        let (root, _pdf) = project_with_pdf("gloss-out", "a.pdf");
-        fs::remove_file(root.join(".ccode/project.toml")).unwrap();
-        let root_s = root.to_string_lossy().into_owned();
-        assert!(list_glossary_sync(&root_s).is_err());
-        assert!(append_glossary_sync(&root_s, "t", "m", "s").is_err());
-        assert!(remove_glossary_entry_sync(&root_s, "t").is_err());
     }
 
     #[test]

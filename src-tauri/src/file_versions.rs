@@ -658,6 +658,7 @@ fn capture_accepted_detail(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn capture_accepted(
     root: &Path,
     save: &crate::projects::AcceptanceLogEntry,

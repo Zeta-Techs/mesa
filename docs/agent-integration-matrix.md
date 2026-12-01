@@ -417,7 +417,7 @@
    CLAUDE_CODE_SUBAGENT_MODEL（名单 ≥3 时复用 HAIKU 槽，启动注入与设为全局同键，2026-09-01）。
    只注用户填了的字段；extra_env 仍最后注入可覆盖；官方账号拉起不注策略。
 
-   网关体检探针（2026-08-28，`profile_validation.rs probe_gateway`）：绕过 CLI 直连端点发
+   网关体检探针（2026-08-28，`profile_validation.rs probe_gateway_slot`）：绕过 CLI 直连端点发
    max_tokens=16 的最小请求，观测裸响应回答「网关把请求怎么了」——① 基础请求（鉴权+模型存在）
    ② 裸 stream:true 看回不回 SSE ③ 带请求策略参数再发流式（对比②定位「加参数就不流式」的降级）
    ④ 自定义 Header 接受度（值从进程环境解析，未设置的变量名在结果里点名）。鉴权镜像 CLI 真实

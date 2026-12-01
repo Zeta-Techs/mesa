@@ -27,11 +27,10 @@ pub const FN_PR: &str = "pr"; // ai_draft_pr（PR 描述起草）
 pub const FN_DISTILL: &str = "distill"; // ai_distill_skill（✦ 沉淀为技能）
 pub const FN_SKILL_OPTIMIZE: &str = "skill-optimize"; // optimize_skills_draft（◈ 优化另存：多源合成出稿）
 pub const FN_CONFLICT: &str = "conflict"; // ai_conflict_advice（冲突选侧建议）
-pub const FN_DIGEST: &str = "digest"; // 设置里「结论提炼」：ai_distill_review（评审沉淀起草）+ 融合任务书
+pub const FN_DIGEST: &str = "digest"; // 设置里「结论提炼」：融合任务书
                                       // 「translate」由 JS 侧（技能页翻译）作为 ai_prompt 的 fnKey 显式传入，Rust 无字面引用
 #[allow(dead_code)]
 pub const FN_TRANSLATE: &str = "translate";
-pub const FN_WATCH_EXPLAIN: &str = "watch-explain"; // 文献雷达「解读」（LitWatchCard 显式传入）
 
 /// 显式 id 优先；其次该功能的专属 profile（ai_profiles[fn_key]）；再次设置页 AI 专用 profile；
 /// 最后最近使用（last_used_at 最新）；一个都没有才报错。
@@ -978,17 +977,6 @@ fn strip_known_cli_noise(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn run_capture_for(
-    agent: Option<&str>,
-    expected_host: Option<&str>,
-    cmd: &mut crate::process::BackgroundCommand,
-    timeout: Duration,
-    run_id: Option<&str>,
-    session_out: &mut Option<String>,
-) -> Result<String, String> {
-    run_capture_with(agent, expected_host, cmd, timeout, None, run_id, session_out, None)
 }
 
 /// 把 stdout 字节流切成完整的行交给回调（最后一段不完整的留在 pending 里等下一批）
@@ -2504,6 +2492,7 @@ pub(crate) fn followup_text(agent: &str, raw: &str) -> Result<String, String> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn run_agent_task(
     profile: &Profile,
     model: Option<&str>,
@@ -2933,160 +2922,6 @@ fn build_pr_prompt(log: &str, numstat: &str) -> String {
          只基于给出的提交记录与统计，不要编造未出现的文件或改动。\n\n\
          ## git log --oneline\n{log}\n\n## diff --numstat\n{numstat}"
     )
-}
-
-/// 没有新的交接约束时，起草必须只输出这一行。前端据此留空，不把复述写进下一步。
-const DISTILL_NOTHING_LINE: &str = "不必沉淀。下一步任务书已经覆盖，按已验收产物做。";
-
-/// 评审「沉淀到下一步」的 AI 起草 prompt（功能键复用 FN_DIGEST）。
-/// 对照下一步已有任务书和本步已验收产物，只写下一步还没有的约束。
-fn build_review_distill_prompt(
-    step_name: &str,
-    current_task: &str,
-    next_task: &str,
-    deliverables: &str,
-    review_notes: &str,
-    log: &str,
-    numstat: &str,
-) -> String {
-    let current = if current_task.trim().is_empty() {
-        "（本步 TASK.md 未读到）".to_string()
-    } else {
-        cap_text(current_task, DIFF_CAP)
-    };
-    let next = if next_task.trim().is_empty() {
-        "（下一步任务书还没有正文，按模板开工时会带上默认简报）".to_string()
-    } else {
-        cap_text(next_task, DIFF_CAP)
-    };
-    let files = if deliverables.trim().is_empty() {
-        "（没有读到本步预期产物正文，不要凭文件名发明结论）".to_string()
-    } else {
-        cap_text_middle(deliverables, DIFF_CAP * 2)
-    };
-    let notes = if review_notes.trim().is_empty() {
-        "（无）".to_string()
-    } else {
-        cap_text(review_notes, DIFF_CAP)
-    };
-    format!(
-        "步骤刚验收。给人改一版交给下一步「{step_name}」的备忘。\
-         改完才会写进下一步任务书。下一步开工会读自己的任务书，也会读已验收产物。\n\
-         先读「下一步已有任务书」，列出它已经允许和已经禁止的事。\
-         然后只写两类，而且必须具体到文件、章节、图号、表号或结论编号：\n\
-         1. 本步产物里已经做了、下一步照自己的常规会改回去或删掉的决定。\
-         2. 产物里写明还没由人确认、下一步不能当成已通过的事项。\n\
-         下一步任务书已经禁止的事，不要再写一条相同的禁令。\
-         下一步任务书已经允许的做法，不要写成禁止。\
-         通用写作规则、词数、语种、引用格式、验收过程、提交哈希、行数，都不写。\
-         补交上游文件、登录、授权这类不由下一步做的事，也不写。\n\
-         一条都没有时，只输出这一行，不要任何标题或其他字：{DISTILL_NOTHING_LINE}\n\
-         有内容时只输出中文 markdown 正文，不要解释，不要用代码块包裹全文，按下面两节：\n\
-         ## 不要改回去的决定\n## 还没由人确认\n\
-         没有第二类时第二节写「（无）」。只依据给出的材料，不要编造未出现的文件或结论。\n\n\
-         ## 本步 TASK.md\n{current}\n\n## 下一步已有任务书\n{next}\n\n\
-         ## 本步已验收产物\n{files}\n\n## 人在审阅里留下的意见\n{notes}\n\n\
-         ## git log --oneline\n{log}\n\n## diff --numstat\n{numstat}"
-    )
-}
-
-/// 模型声明没有新增约束时，不把这段写进下一步任务书。
-fn review_distill_is_empty(text: &str) -> bool {
-    let body = text
-        .trim()
-        .trim_matches('`')
-        .trim()
-        .trim_start_matches("markdown")
-        .trim();
-    body == DISTILL_NOTHING_LINE
-        || body.starts_with(DISTILL_NOTHING_LINE)
-        || body.contains("不必沉淀")
-}
-
-/// 只读本步预期产物里的文本稿。目录展开一层 md；pdf/docx 不读。
-fn read_step_deliverable_text(root: &std::path::Path, patterns: &[String]) -> String {
-    let mut out = String::new();
-    for pattern in patterns {
-        let rel = pattern.trim().trim_start_matches(['/', '\\']);
-        if rel.is_empty() || rel.contains("..") {
-            continue;
-        }
-        if pattern.ends_with('/') || pattern.ends_with('\\') {
-            let entries = match fs::read_dir(root.join(rel)) {
-                Ok(entries) => entries,
-                Err(_) => continue,
-            };
-            let mut names: Vec<_> = entries.filter_map(|e| e.ok()).collect();
-            names.sort_by_key(|e| e.file_name());
-            for entry in names.into_iter().take(12) {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if !name.to_ascii_lowercase().ends_with(".md") {
-                    continue;
-                }
-                push_deliverable_file(&mut out, root, &format!("{rel}{name}"));
-            }
-            continue;
-        }
-        push_deliverable_file(&mut out, root, rel);
-    }
-    out
-}
-
-fn push_deliverable_file(out: &mut String, root: &std::path::Path, rel: &str) {
-    let lower = rel.to_ascii_lowercase();
-    if lower.ends_with(".pdf")
-        || lower.ends_with(".docx")
-        || lower.ends_with(".png")
-        || lower.ends_with(".jpg")
-        || lower.ends_with(".jpeg")
-        || lower.ends_with(".zip")
-    {
-        return;
-    }
-    let path = root.join(rel);
-    if !crate::paths::path_within(&path.to_string_lossy(), &root.to_string_lossy()) {
-        return;
-    }
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(_) => return,
-    };
-    if text.trim().is_empty() {
-        return;
-    }
-    let body = if rel.replace('\\', "/").ends_with("papers/included.md") {
-        distill_included_brief(&text)
-    } else {
-        cap_text(&text, 6 * 1024)
-    };
-    out.push_str(&format!("### {rel}\n{body}\n\n"));
-}
-
-/// 纳入清单动辄数百行。起草只需要篇数、开头几条和待确认，不必把全文送给模型。
-fn distill_included_brief(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let total = lines.iter().filter(|line| {
-        let t = line.trim_start();
-        t.starts_with(|c: char| c.is_ascii_digit()) && t.contains(". ")
-    }).count();
-    let mut out = format!("（纳入清单共 {total} 条，这里只给开头和待确认）\n");
-    let mut kept = 0usize;
-    for line in &lines {
-        let t = line.trim_start();
-        let numbered = t.starts_with(|c: char| c.is_ascii_digit()) && t.contains(". ");
-        if numbered {
-            if kept >= 12 && !t.contains("待确认") {
-                continue;
-            }
-            kept += 1;
-        }
-        out.push_str(line);
-        out.push('\n');
-        if out.len() > 6 * 1024 {
-            break;
-        }
-    }
-    out
 }
 
 fn build_distill_skill_prompt(excerpt: &str) -> String {
@@ -4099,162 +3934,6 @@ pub async fn ai_draft_pr(
         )
         .unwrap_or_default();
         ai_prompt_impl(profiles, None, Some(FN_PR), build_pr_prompt(&log, &numstat))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// 评审「沉淀到下一步」的 AI 起草：本步提交清单 + diff 统计 + TASK.md（读不到则省略）→ 初稿文本。
-/// 功能键复用 FN_DIGEST（同属「蒸馏简报」场景，不新增设置项）；输出脱敏后返回，
-/// 落盘由前端走 append_step_draft 写进下一步任务书草稿（.ccode/drafts/）。
-#[tauri::command]
-pub async fn ai_distill_review(
-    store: tauri::State<'_, ProfileStore>,
-    id: String,
-    step_name: String,
-) -> Result<String, String> {
-    let profiles = store.list()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let conn = crate::workspaces::db()?;
-        let w = crate::workspaces::get_workspace(&conn, &id)?;
-        let wt = PathBuf::from(&w.worktree_path);
-        // 保存进项目后，工作区 HEAD 已经等于主分支，base..HEAD 是空的。
-        // 这一步的提交在主仓里，用分支名找第二父提交是本步的那些。
-        let repo = PathBuf::from(&w.repo_path);
-        let saved = w.merged_at.is_some();
-        let git_root = if saved { repo.as_path() } else { wt.as_path() };
-        // 保存记录的标题是 Merge commit，不含分支名。用本步 HEAD 当第二父提交去找。
-        let saved_tip = if saved {
-            crate::workspaces::run_git(&wt, &["rev-parse", "HEAD"], Duration::from_secs(15))
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        } else {
-            None
-        };
-        let log = if let Some(tip) = saved_tip.as_deref() {
-            let found = crate::workspaces::run_git(
-                git_root,
-                &["log", "--first-parent", "--format=%H %P", "-80", "HEAD"],
-                Duration::from_secs(30),
-            )?;
-            let short = &tip[..tip.len().min(12)];
-            let hit = found.lines().find(|line| line.split_whitespace().nth(2) == Some(tip) || line.contains(short));
-            match hit.and_then(|line| line.split_whitespace().next()) {
-                Some(hash) => crate::workspaces::run_git(
-                    git_root,
-                    &["log", "--oneline", "-1", hash],
-                    Duration::from_secs(15),
-                )?,
-                None => crate::workspaces::run_git(
-                    &wt,
-                    &["log", "--oneline", "-20", "HEAD"],
-                    Duration::from_secs(30),
-                )?,
-            }
-        } else if saved {
-            crate::workspaces::run_git(
-                git_root,
-                &["log", "--oneline", "-50", "--grep", w.branch.as_str()],
-                Duration::from_secs(30),
-            )?
-        } else {
-            let base = crate::workspaces::base_ref(&wt, &w.base_branch);
-            let range = format!("{base}..HEAD");
-            crate::workspaces::run_git(
-                git_root,
-                &["log", "--oneline", &range, "-50"],
-                Duration::from_secs(30),
-            )?
-        };
-        if log.trim().is_empty() {
-            return Err(if saved {
-                "这一步保存进项目的提交没找到，先手写沉淀".into()
-            } else {
-                "分支上还没有提交，无法起草沉淀".into()
-            });
-        }
-        let numstat = if saved {
-            let hashes = if let Some(tip) = saved_tip.as_deref() {
-                tip.to_string()
-            } else {
-                crate::workspaces::run_git(
-                    git_root,
-                    &["log", "--format=%H", "-20", "--grep", w.branch.as_str()],
-                    Duration::from_secs(30),
-                )
-                .unwrap_or_default()
-            };
-            hashes
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .take(8)
-                .filter_map(|hash| {
-                    crate::workspaces::run_git(
-                        git_root,
-                        &["show", "--numstat", "--format=", hash.trim()],
-                        Duration::from_secs(30),
-                    )
-                    .ok()
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            let base = crate::workspaces::base_ref(&wt, &w.base_branch);
-            let mb = crate::workspaces::run_git(
-                &wt,
-                &["merge-base", &base, "HEAD"],
-                Duration::from_secs(30),
-            )?;
-            crate::workspaces::run_git(
-                &wt,
-                &["diff", "--numstat", &format!("{mb}..HEAD")],
-                Duration::from_secs(30),
-            )
-            .unwrap_or_default()
-        };
-        // TASK.md 是开步脚手架（不进 git），读不到不阻断起草。
-        // 产物以保存后的项目根为准；还没保存时读工作树。
-        let material_root = if saved { repo.as_path() } else { wt.as_path() };
-        let task_brief = fs::read_to_string(wt.join("TASK.md")).unwrap_or_default();
-        let cfg = crate::projects::read_config_at(&repo).config;
-        let current_step = cfg.steps.iter().find(|s| s.workspace_name == w.name);
-        let next_step = cfg.steps.iter().find(|s| s.name == step_name);
-        let next_rel = next_step
-            .map(|s| crate::projects::draft_rel_path(&s.name, &s.workspace_name))
-            .unwrap_or_default();
-        let next_task = if next_rel.is_empty() {
-            String::new()
-        } else {
-            fs::read_to_string(repo.join(&next_rel)).unwrap_or_default()
-        };
-        let deliverables = read_step_deliverable_text(
-            material_root,
-            current_step.map(|s| s.expected_artifacts.as_slice()).unwrap_or(&[]),
-        );
-        let review_notes = fs::read_to_string(wt.join(".ccode/review-notes.md"))
-            .or_else(|_| fs::read_to_string(repo.join(".ccode/review-notes.md")))
-            .unwrap_or_default();
-        let raw = ai_prompt_impl(
-            profiles,
-            None,
-            Some(FN_DIGEST),
-            build_review_distill_prompt(
-                &step_name,
-                &task_brief,
-                &next_task,
-                &deliverables,
-                &review_notes,
-                &log,
-                &numstat,
-            ),
-        )?;
-        let redacted = crate::sessions::redact_sensitive_text(&raw);
-        if review_distill_is_empty(&redacted) {
-            Ok(String::new())
-        } else {
-            Ok(redacted)
-        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -5280,75 +4959,6 @@ ERROR: Your access token could not be refreshed because your refresh token was r
         let list = parse_conflict_advice("我不知道", &files);
         assert_eq!(list.len(), 2);
         assert!(list.iter().all(|a| a.choice == "manual"));
-    }
-
-    #[test]
-    fn review_distill_prompt_asks_only_for_new_constraints() {
-        let p = build_review_distill_prompt(
-            "综述初稿",
-            "# 综述大纲\n产出 outline.md",
-            "# 综述初稿\n按 outline.md 写",
-            "### outline.md\n核心只写镁负极",
-            "- 「核心只写镁负极」（outline.md）：背景一句带过",
-            "abc123 feat: 大纲",
-            "228\t0\toutline.md",
-        );
-        assert!(p.contains("不要改回去的决定"));
-        assert!(p.contains("还没由人确认"));
-        assert!(p.contains("不要写成禁止"));
-        assert!(p.contains("已经禁止的事"));
-        assert!(p.contains("不必沉淀"));
-        assert!(p.contains("下一步「综述初稿」"));
-        assert!(p.contains("产出 outline.md"));
-        assert!(p.contains("按 outline.md 写"));
-        assert!(p.contains("核心只写镁负极"));
-        assert!(p.contains("背景一句带过"));
-        assert!(p.contains("abc123"));
-        assert!(p.contains("不要编造"));
-        let empty = build_review_distill_prompt("综述初稿", "", "", "", "", "abc123 x", "");
-        assert!(empty.contains("未读到"));
-        assert!(empty.contains("还没有正文"));
-        let brief = distill_included_brief(
-            "1. Alpha paper — Smith — 2020 — Nature\n2. Beta paper — Lee — 2021 — Science 待确认\n3. Gamma paper — Wu — 2022 — Cell\n",
-        );
-        assert!(brief.contains("共 3 条"));
-        assert!(brief.contains("Alpha"));
-        assert!(brief.contains("待确认"));
-        assert!(review_distill_is_empty("不必沉淀。下一步任务书已经覆盖，按已验收产物做。"));
-        assert!(review_distill_is_empty(
-            "```\n不必沉淀。下一步任务书已经覆盖，按已验收产物做。\n```"
-        ));
-        assert!(!review_distill_is_empty("## 下一步还没有的约束\n- 可写正文键必须在证据表里"));
-    }
-
-    #[test]
-    fn review_distill_reads_markdown_deliverables_only() {
-        let root = std::env::temp_dir().join(format!(
-            "ccode-distill-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("notes")).unwrap();
-        fs::write(root.join("outline.md"), "核心只写镁负极").unwrap();
-        fs::write(root.join("notes/a.md"), "笔记甲").unwrap();
-        fs::write(root.join("notes/b.txt"), "不是 md").unwrap();
-        fs::write(root.join("figure.pdf"), "%PDF").unwrap();
-        let text = read_step_deliverable_text(
-            &root,
-            &[
-                "outline.md".into(),
-                "notes/".into(),
-                "figure.pdf".into(),
-                "../outside.md".into(),
-            ],
-        );
-        assert!(text.contains("### outline.md"));
-        assert!(text.contains("核心只写镁负极"));
-        assert!(text.contains("### notes/a.md"));
-        assert!(!text.contains("不是 md"));
-        assert!(!text.contains("figure.pdf"));
-        assert!(!text.contains("outside"));
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -1648,57 +1648,6 @@ pub async fn check_journal_metrics_update(
     check_update_impl(force.unwrap_or(false)).await
 }
 
-/// 手动导入本地 CSV 兜底（断网或使用本单位/自定义最新表）：按表头自动识别 JCR / 中科院分区表
-#[tauri::command]
-pub async fn import_journal_metrics_csv(
-    app: tauri::AppHandle,
-    paths: Vec<String>,
-) -> Result<JournalMetricsStatusDto, String> {
-    if paths.is_empty() {
-        return Err("请选择至少一份 CSV 文件".into());
-    }
-    let status = tauri::async_runtime::spawn_blocking(move || {
-        let dir = metrics_dir().ok_or("无法定位应用数据目录")?;
-        let mut imported = 0usize;
-        for raw in paths {
-            let src = PathBuf::from(raw.trim());
-            let bytes = fs::read(&src).map_err(|e| format!("读取 {} 失败: {e}", src.display()))?;
-            let text = std::str::from_utf8(&bytes)
-                .map_err(|_| format!("{} 不是 UTF-8 编码的 CSV", src.display()))?;
-            let (kind, sniff_year) = sniff_csv_kind(text).ok_or_else(|| {
-                format!(
-                    "{} 缺少可识别的表头（需要包含 Journal 及 IF(…) 或 大类分区 列）",
-                    src.display()
-                )
-            })?;
-            validate_csv_bytes(kind, &bytes, 1)?;
-            let orig_name = src
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("custom.csv");
-            let year = extract_year(orig_name).or(sniff_year);
-            let target_name = match (kind, year) {
-                (TableKind::Jcr, Some(y)) => format!("JCR{y}-UTF8.csv"),
-                (TableKind::Fqb, Some(y)) => format!("FQBJCR{y}-UTF8.csv"),
-                (TableKind::Jcr, None) => "JCR-custom-UTF8.csv".to_string(),
-                (TableKind::Fqb, None) => "FQBJCR-custom-UTF8.csv".to_string(),
-            };
-            save_csv(&dir, &target_name, &bytes)?;
-            cleanup_older_managed_csvs(&dir, kind, &target_name);
-            imported += 1;
-        }
-        if imported == 0 {
-            return Err("没有导入任何有效文件".into());
-        }
-        invalidate_cache();
-        Ok::<_, String>(compute_status())
-    })
-    .await
-    .map_err(|e| format!("导入期刊指标表失败: {e}"))??;
-    let _ = app.emit(EVENT_UPDATED, &status);
-    Ok(status)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

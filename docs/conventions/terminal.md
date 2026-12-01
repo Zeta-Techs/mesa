@@ -18,12 +18,12 @@
   `run_close`、`list_profiles` / `list_gateways`（带文件锁读几百 KB 网关目录，2026-11-04 网关库打开卡滑入）、`delete_schedule` / `schedule_run_delete` / `adopt_watch_run`、`save_clipboard_image`（pty.rs `waiting_commands_stay_off_main_thread` 钉住）、
   `run_find`（侧栏点开对话要等它，2026-10-24）、`pty_get_cwd`（原先在 PTY 全局锁里起 lsof，连 `pty_ack` / `pty_write` 一起挡住；现在锁内只取 pid，2026-10-24）、`task_list` / `run_list` / `run_get` / `list_schedules`（页面轮询 / 挂载时调，要开 app.db，2026-10-24；Rust 内部调用走 `run_get_sync` / `run_list_sync`，别回头调 async 版）；
   2026-10-26 一批收齐写 app.db 或扫目录的：目标与 Run 的增删改查（`task_create` / `task_update` / `task_delete` / `task_unarchive` /
-  `task_purge_archived` / `task_set_launch` / `task_get` / `run_events` / `task_goal_events` / `run_open` / `run_open_custom` /
+  `task_purge_archived` / `task_set_launch` / `task_get` / `task_goal_events` / `run_open_custom` /
   `run_attach_session` / `run_cancel`）、对话元数据（`set_session_meta` / `unpin_session` / `assign_session_task` /
   `set_session_profile_command` / 两个 `claim_next_session_for_*`）、`mark_handoff` / `handoff_targets`、自定义运行时三件、
   `profile_usage_refs`、`model_db_status`、`read_project_status`（打开项目顺带回放 PDF 登记）/ `read_acceptance_log`、`run_artifacts`、
   雷达技能草稿的列 / 提交与 `ensure_schedule_skill_distributed`（拷技能目录）、`cancel_schedule_run` / `run_schedule_now` / `schedule_grant_once` / `schedule_grant_dismiss` / `schedule_missed_resolve` / `schedule_memory_read` / `schedule_memory_write`、`font_status`（扫字体目录）、
-  `combo_surface_for_gateway(_batch)` / `model_capabilities`（读网关目录与能力库；2026-11-07 开发版逐帧实测：网关库点进编辑页第一帧晚到 300–440ms，挪出后 30–40ms；批量版网关文件只读一次）。
+  `combo_surface_for_gateway_batch` / `model_capabilities`（读网关目录与能力库；2026-11-07 开发版逐帧实测：网关库点进编辑页第一帧晚到 300–440ms，挪出后 30–40ms；批量版网关文件只读一次）。
   写法统一为 async 外壳 + 同名 `_sync` 本体；**新增写 app.db 的命令默认就照这样写**，并补进守卫测试名单。
   **app.db 的轮询读不得申请写锁**：`runs::db()` 每次调用都过 `ensure_schema`，其中项目归属回填的 UPDATE 命中 0 行也要写锁，所以必须先用只读 EXISTS 判断有无可回填行
   （`ensure_schema_needs_no_write_lock_when_nothing_to_backfill` 钉住）；新增每次开库都跑的迁移同口径，没事可做就不写。`journal_mode=WAL` 由 `sessions::ensure_wal_mode` 在进程内第一次开库时尝试，
@@ -1088,7 +1088,7 @@
   canonical 前缀直含 → 工作区 worktree 包含则映射主仓副本（主仓还没有 = 未合并，明确报错「评审合并后再进」）；
   配对 = 笔记 stem 与 project.toml `type="paper"` 资源的文件 stem 做 `normalize_title`（lit_watch.rs，已提
   pub(crate) 复用）**互相包含**（与前端 lit-watch.ts `paperResourceFor` 同口径），多命中取规范化最长者，
-  无命中报错透出。另有根已知的变体 `pdf_for_note`（返回 Option，供已知 projectRoot 的调用方）。
+  无命中报错透出。
 - **抽查核对档（2026-10-23 用户拍板「都按推荐做」）**：精读步人工事项「抽查 3 篇笔记」点一篇 → `readerReq.spotCheck`
   （`src/spot-check.ts SpotCheckSession`：三篇、index.json 所在根 base、步骤名/事项标题、工作区）→ 阅读区不跳运行页、
   退出回流程页。**pdfPath/notePath 由阅读区按篇经 `spot_check_item`（reader.rs）解析**：笔记限 base/notes 内；

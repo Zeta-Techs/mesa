@@ -1058,7 +1058,6 @@ pub(crate) fn claude_model_env(profile: &Profile, model: Option<&str>, user_keys
     // 空槽只在绑定列了模型（第三方网关）时补：没列模型 = 用 Claude 自己的别名映射，不去改它
     let slot_fill = if profile.models.is_empty() { None } else { fill };
     // 连接里「模型分工」指定的后台小模型 / 子 Agent 模型（RoleModels）：指定了就用，没指定跟主模型
-    let small = profile.role_models.small.as_deref();
     let subagent = profile.role_models.subagent.as_deref();
     let display = |m: &str| {
         profile
@@ -7102,38 +7101,6 @@ pub async fn new_external_terminal(
 /// Unsupported（目前仅 kimi）报错，由前端改为复制指令文本。
 /// 与 resume 命令同一口径：不带 profile env，外部用的是用户全局配置。
 // 运行路径仅 unix（sh 引号口径）；Windows 仅测试调用
-#[cfg_attr(not(any(unix, test)), allow(dead_code))]
-fn digest_command_line_with(
-    agent_id: &str,
-    cwd: &str,
-    prompt: &str,
-    binary: &str,
-) -> Result<String, String> {
-    let mut cmd = format!(
-        "cd {} && {}",
-        sh_quote_if_needed(cwd),
-        sh_quote_if_needed(binary)
-    );
-    match agent_spec(agent_id).map(|s| s.prompt_inject) {
-        Some(crate::agent_specs::PromptInject::Positional) => {
-            cmd.push(' ');
-            cmd.push_str(&sh_quote_if_needed(prompt));
-        }
-        Some(crate::agent_specs::PromptInject::Flag(flag)) => {
-            cmd.push(' ');
-            cmd.push_str(flag);
-            cmd.push(' ');
-            cmd.push_str(&sh_quote_if_needed(prompt));
-        }
-        Some(crate::agent_specs::PromptInject::Unsupported) => {
-            return Err(format!(
-                "{agent_id} 无启动注入参数，简报指令需启动后手动发送"
-            ));
-        }
-        None => return Err(format!("未知 agent: {agent_id}")),
-    }
-    Ok(cmd)
-}
 
 /// PowerShell 方言的提炼接力命令行（镜像 windows_resume_command_line）
 #[cfg(any(windows, test))]
@@ -7156,46 +7123,6 @@ fn windows_digest_command_line(
         None => return Err(format!("未知 agent: {agent_id}")),
     };
     Ok(windows_ps_invoke(cwd, binary, extra))
-}
-
-/// 复制用：提炼接力的外部续作命令行（裸命令名，同 session_resume_command 口径）
-#[tauri::command]
-pub fn session_digest_command(agent_id: &str, cwd: &str, prompt: &str) -> Result<String, String> {
-    let binary = binary_for(agent_id).ok_or_else(|| format!("未知 agent: {agent_id}"))?;
-    #[cfg(target_os = "windows")]
-    return windows_digest_command_line(agent_id, cwd, prompt, &windows_paste_binary(binary));
-    #[cfg(not(target_os = "windows"))]
-    digest_command_line_with(agent_id, cwd, prompt, binary)
-}
-
-/// 在外部终端应用中以「读简报续作」开新会话；使用与内嵌启动相同的 profile 注入计划。
-#[tauri::command]
-pub async fn digest_external_terminal(
-    app: tauri::AppHandle,
-    agent_id: String,
-    cwd: String,
-    prompt: String,
-    profile_id: Option<String>,
-    model: Option<String>,
-    full_access: Option<bool>,
-) -> Result<(), String> {
-    open_external_off_main(app, move |store| {
-        open_external_profiled(
-            store,
-            &agent_id,
-            profile_id.as_deref(),
-            None,
-            None,
-            model.as_deref(),
-            None,
-            &cwd,
-            None,
-            Some(&prompt),
-            None,
-            full_access,
-        )
-    })
-    .await
 }
 
 /// 应用装在哪：/Applications 或用户自己的 ~/Applications（不用管理员权限装的 iTerm / Ghostty 常在后者，

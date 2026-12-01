@@ -1496,11 +1496,6 @@ fn apply_to_agent(agent: &str, server: &McpServerDto, install: bool) -> Result<(
     }
 }
 
-/// 读某 agent 配置里现有的 server 名列表（现状展示 + 漂移检测用）
-fn agent_server_names(agent: &str) -> Result<Vec<String>, String> {
-    Ok(agent_entries(agent)?.into_iter().map(|(k, _)| k).collect())
-}
-
 /// codex 的 TOML 表转 JSON 值（只收 string/array/table，够用且防御）
 fn toml_to_json(item: &toml_edit::Item) -> serde_json::Value {
     use serde_json::{Map, Value};
@@ -2179,19 +2174,6 @@ fn delete_impl(
     list.remove(pos);
     write_store(&list)?;
     Ok(list)
-}
-
-/// 各 agent 用户级配置里现有的 server 名（含非 Mesa 管理的；前端用于漂移/现状展示）
-#[tauri::command]
-pub async fn mcp_agent_status() -> HashMap<String, Result<Vec<String>, String>> {
-    tauri::async_runtime::spawn_blocking(|| {
-        crate::agent_specs::all_agent_specs()
-            .iter()
-            .map(|s| (s.id.to_string(), agent_server_names(s.id)))
-            .collect()
-    })
-    .await
-    .unwrap_or_default()
 }
 
 // ===== 收编现有配置 + 粘贴 JSON 导入 =====

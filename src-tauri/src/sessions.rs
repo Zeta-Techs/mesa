@@ -2842,18 +2842,6 @@ pub(crate) fn invalidate_scan_cache() {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn reset_scan_caches_for_test() {
-    invalidate_scan_cache();
-    if let Some(m) = LAST_KNOWN_SESSIONS.get() {
-        if let Ok(mut g) = m.lock() {
-            g.clear();
-        }
-    }
-    if let Ok(mut g) = scan_file_cache().lock() {
-        *g = ScanFileCache::default();
-    }
-}
 
 /// 「◈ 融合进任务书」的会话范围过滤（纯逻辑，可测）：只取 task_id 命中的会话，按时间升序
 pub(crate) fn sessions_belonging_to(
@@ -3671,11 +3659,6 @@ pub async fn session_permission_mode(agent: String, file_path: String) -> Option
     .await
     .ok()
     .flatten()
-}
-
-#[tauri::command]
-pub async fn get_session_conversation(agent: String, file_path: String) -> Vec<ChatMessageDto> {
-    conversation_impl(&agent, &file_path)
 }
 
 const CONVERSATION_PAGE_BYTES: u64 = 192 * 1024;
@@ -5433,6 +5416,7 @@ pub(crate) fn deletable_session_file(path: &Path, dirs: &[(PathBuf, bool)]) -> b
 }
 
 /// 删除源文件（不存在的候选跳过），返回是否真的删到了文件
+#[cfg(test)]
 fn delete_source_file(file_path: &str) -> Result<bool, String> {
     delete_source_file_mode(file_path, false)
 }

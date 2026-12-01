@@ -461,12 +461,12 @@
   不走整份 write_project_config 往返），步骤名/简报等结构字段仍只在编辑器改。**「＋ 从模板追加」（v3.78，
   模板接壤的 UI 落点）**：编辑器工具区「+ 添加步骤」旁，列出内置六套 + 用户另存模板，选定后把模板步骤
   **追加**到 steps 末尾（区别于「使用模板 = 整体替换」；步骤链/提货单/资源机制对新步骤天然生效）。后端
-  command `append_pipeline_steps`（projects.rs）：过 `ensure_task_project_root` 写门槛；读-改-原子写；
+  command `apply_pipeline_template`（追加走 projects.rs `append_pipeline_steps_at`）：过 `ensure_task_project_root` 写门槛；读-改-原子写；
   **步骤名与交付同时相容才跳过**——同名但预期交付不同必须拒绝整次追加，由界面确认改名追加或取消；不能仅按显示名复用；仅非空 workspace_name 冲突时自动追加
   `-2`、`-3` 等后缀，返回 `{appended, skipped, renamed}` 供行内提示，避免模板步骤因工作区名冲突被静默丢弃；全部被跳过
   不落盘、空批次直接拒绝。追加**直接写盘、不经编辑器未保存草稿**：dirty 时先弹确认（未保存改动将丢失），
   成功后前端重读 `read_project_config` 刷新步骤卡与脏检查基准（`onConfigReload` 回推父组件同步
-  cfg/warnings）。**投稿与返修模板例外走 `append_pipeline_steps_with_submission`**：所选首投/返修分支、返修轮次、追加步骤与
+  cfg/warnings）。**投稿与返修模板经同一命令带 `submissionMode` / `submissionRound`（`append_pipeline_steps_at_with_submission`）**：所选首投/返修分支、返修轮次、追加步骤与
   `pipeline_opt_out` 清理在同一次 project.toml 读-改-原子写中完成；返修轮次缺省或非法低值归一为第 1 轮，即使步骤名全部重复跳过，
   分支元数据也会写入，避免「步骤没新增所以分支选择丢失」。
 
@@ -1132,7 +1132,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
     工作台步骤行认 `help:<工作副本>` 写「AI 在等你回答问题」并标待拍板，项目根上的作项目头要点。
   - **收件箱**：来源里有没答的、或答了未送的才出条目，文案先说第一条没答的问题，全答了说「N 条回答还没交给 Agent」，动作「去回答」；
     忽略签名 = 要人管的条目 id + 回答（`helpItemsSignature`），答了或换题自动复现。**忽略在各处一起生效**（2026-11-11 用户）：步骤卡「回答问题」、聊天层底部、评审页（`helpPending`）、调度台 / 桌宠、手机推送都先过 `helpNotDismissed`，不只收件箱。
-  - **决策账本**：卡片勾「以后同类照此办」并选「已定 / 不做」，答的同时 `project_memory::append_human_decision` 写一条项目知识（goal_name 当分类，
+  - **决策账本**：卡片勾「以后同类照此办」并选「已定 / 不做」，答的同时 `project_memory::record_human_decision` 写一条项目知识（goal_name 当分类，
     依据「问题 → 回答」，仍是人确认、Agent 不能写；写不进时回答照记、报错说明）。开工拼任务书时取后端 `project_memory_for_ai` 的那一份（见下条「交给 AI 的项目知识只算一份」），渲成「## 项目知识」，已定照办不再问、不做不再提；
     **交给 AI 的项目知识只算一份（2026-11-08 用户「全部修复」）**：`project_memory::knowledge_for_ai` 是唯一出口——任务书（`project_memory_for_ai`）、
     开对话 / 目标的项目说明与目标冻结（`context_at`）、项目助手快照、项目设置里的「看 AI 拿到的原文」都用它，任何入口不得再自行截条数或字数。
@@ -1439,7 +1439,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
     期刊名（journal 优先、source 回落）查表 enrichment，**展示时现算、不落 inbox.md**——技能规范与收件箱格式不变，
     旧条目装表后同样生效。指标表 = 用户本机 `config_dir/ccode/journal-metrics/` 下的 JCR 与中科院分区 CSV
     （默认来源社区开源项目 `hitfyd/ShowJCR`，版权数据**绝不随安装包内置分发**，支持本机 `sources.json` /
-    `MESA_JOURNAL_MANIFEST_URL` 指针覆盖及 `import_journal_metrics_csv` 本地导入兜底）。**2026-11-20 拍板升级为
+    `MESA_JOURNAL_MANIFEST_URL` 指针覆盖）。**2026-11-20 拍板升级为
     「拿来就用」**：不再硬编码 `2025` 年份文件名，本地按目录自动选最新年份 `JCR{YYYY}*.csv` / `FQBJCR{YYYY}*.csv`
     （兼表头嗅探自定义 CSV、剥 UTF-8 BOM）；远端按 `sources.json` → jsDelivr 文件列表 API（无 60次/h 限流）→
     Gitee Contents API → GitHub Contents API 动态发现最新年份，下载走 jsDelivr / Fastly / Gitee / GitHub raw 多镜像并
@@ -1462,8 +1462,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
     筛选把列表清空时给「隐藏了全部 N 条，点不限看全部」空态。精读清单是用户自选的不过滤。
   - **快筛解读（v3.192）**：雷达「◈ 解读」按标题+摘要写五节（问题与动机 / 做法与对象 / 摘要声称的结果 / 局限与未写明 / 对本课题的用处或适用研究方向），禁止三行口号和编造；结果落 `.ccode/watch-explains.json`（规范化标题去重，上限 500），`list_watch_entries` 出口挂 `WatchEntryDto.explain`，下次点解读直接展开不重跑。不写 `notes/inbox.md`。加载中禁止再用与底板同色的 `LoadingRows`（inset 上套 inset 是白板），改为「解读进行中…」。
   - **无头 AI 不进本项目会话（v3.193 / v3.194）**：解读与定时巡检归对话页「内部 AI」。问 AI（「看这份文件」）、沉浸阅读注入、接力简报也不进项目页会话列表，但仍在对话页。`sessionExcludedFromProjectList` 是项目列表口径；不要把项目路径写入 `usage_provenance.internal`。
-  - **下载白名单与资源登记**：download_paper_pdf 仅 http/https、60MB 上限流式中止、%PDF- 魔数校验、文件名
-    sanitize、落 papers/ 重名 -2/-3、自动登记 project.toml `[[resources]]` type="paper"；非直链（出版商页）前端
+  - **付费墙与资源登记**（雷达卡直链下载 `download_paper_pdf` 自 2026-10-03 改版后无入口，2026-12-01 删除）：
     付费墙文献走 watch-followup.md 跟进队列（旧界面的「待人工下载」折叠区已删，数据层仍写该文件）。两种写法都认：一行一条
     （`- 标题 — 作者 — 链接 — 原因`），以及和收件箱同构的多行（`## 标题` 下挂来源/作者/缺失原因）。
     多行时标题取 `##` 行，链接取来源行里的 DOI，期刊、日期、作者和缺失原因并进备注。
@@ -1486,7 +1485,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
     DOI/链接尾巴才认，说明文字不误收）。
     阶梯 = 开放直链 → DOI 合法开放副本（Unpaywall `best_oa_location.url_for_pdf` 优先、OpenAlex 回落，
     10s best-effort）→ 机构通道（前缀 `?url=` 改写 + 会话 Cookie 逐跳注入 + 落地页 `citation_pdf_url`
-    meta/常见 PDF 链接形态提取，登录页密码框探测提示重登）。落点/登记与 download_paper_pdf 同口径
+    meta/常见 PDF 链接形态提取，登录页密码框探测提示重登）。落点/登记
     （papers/ + resources，口径 C 原始资料直写项目根）。**三条硬边界**：只由人逐篇触发，scheduler/无头 Run
     不携带机构会话、不做批量（出版商风控连坐全校 IP）；失败即回落 to-fetch.md/watch-followup.md 人工获取，
     不自动重试；不存机构账号密码、不做无人值守自动登录（MFA 过不去）。
@@ -1764,9 +1763,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
   created_at；now_iso 定宽串字典序即时间序）发生合并 → `WorkspaceDto.staleUpstream` 回填最晚合并的上游步骤名
   （仅 list_workspaces 计算）；本步再次合并自然恢复新鲜，不加状态位。前端三处同文案警告色提醒（步进器悬浮卡 /
   任务行状态详情 / 评审覆盖层顶部），只提醒不阻断。
-- **评审「沉淀到下一步」走草稿、DigestPicker 单页化**（v3.63 起 AI 起草，v3.77 拆除定稿中间层）：评审沉淀 =
-  「◈ AI 起草」（`ai_distill_review`，上下文 = 本步提交清单 + diff numstat + TASK.md）→ 人改 → `append_step_draft`
-  落下一步草稿（DigestPicker 2026-11-11 已删）。**功能键复用 `digest` 不新增设置项**，失败行内报错可重试，不静默降级。
+- **评审「沉淀到下一步」走草稿**：人写，`append_step_draft` 落下一步草稿（AI 起草 `ai_distill_review` 与 DigestPicker 已删）。
 - **评审「基础检查」行**（原「可信度」，2026-09-07 明确不代表科学质量）：`check_citation_health`（citation.rs，纯 Rust 无 AI）扫 .md 引用键
   （`[@key]`/`[@k1; @k2]`/`[-@key]`；保守口径——项必须以 `[-]@key` 起头，带前缀的 `[cf. @k]` 不收）对照
   references.bib（根目录优先、其次 manuscript/）+ 产物 X/Y 摘要（复用 ArtifactChecklist 定位机制）；
@@ -1799,7 +1796,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
 - 保留六套模板；科研论文在结果分析与初稿之间多一步「论文大纲」，其余模板阶段数不变。会改已有成稿的步骤先出审查报告，人逐条决定后才改稿。工具是项目选择，不增设独立编排系统，不自动路由或自动并行。选择保存在 settings 的闭集 `科研工具/<key>：<value>`（`libraryExport` / `plotting` / `illustration` / `manuscript`），由 `research-tools.ts` 在应用/编辑步骤时补全技能、必需子集、交付、人工事项。**文献从哪来只认 `config.lit_source`**（流程线「确定文献来源」），不再写 `科研工具/literature`；切换来源时重应用合同，选 Zotero 才给检索/精读步挂 `zotero-sync`。外部库**交付**仍走 `libraryExport`，与来源分开；只认一份主 references.bib。Zotero 进库只有文献来源选了 Zotero 时才挂 `zotero-sync`（用户点一下才写库），不跟 `libraryExport` 重复。英文综述的检索步不默认写 `papers/zotero-sync.md`，精读步按钮是「同步到文献库」，不再叫「导入到 EndNote」。项目设置「文献库」仍是 Zotero 与 EndNote 的同一种选择，管导入和同步，不管定稿交哪一份。定稿、学位论文格式与定稿、期刊格式适配同时交两份带域的 Word：`output/endnote.docx`（Update 一次）和 `output/zotero.docx`（Refresh 一次）。LaTeX 载体不交。没有精读步才在期刊格式适配上问文献库选项。创建项目时设定屏只填全局设定。稿件载体问在会换正式稿的步骤（期刊格式适配 / 返修 / 投稿材料）；Origin、Blender 问在用得上的那一步且不挡主动作。综述大纲不问 Blender。答案仍是项目级 `科研工具/*`，所有匹配步骤（含以后追加）一起补。不挡在模板列表前面。
 - 自动补入项以简报中的 `mesa-research-tools` 记录，反复应用幂等；撤销只移除本机制加入项。原生稿件替换字段若被手改，拒绝静默覆盖。更新旧步骤必须逐项预览、载入编辑草稿；不改旧 TASK.md 或产物。
 - Zotero 用只读 SQLite 在线备份到内存取得一致快照；不再顺序复制主库/WAL，不产生明文临时数据库。首次 bib、增量唯一候选、条目映射与 PDF 资源可追溯；来源与资源同次配置写回，不得前端回写旧 cfg。链接附件基目录须由人显式选择；读库绝不写个人库。
-- Zotero 导出的新键来自 library/item 稳定身份；已有主库键必须通过 DOI/条目差异人工保留，不自动换键。题录候选按 reference 资源登记；已登记只读外部 PDF 精确放行阅读/建笔记，不放行目录、不复制改名附件。2026-09-16 补：to-fetch 清单有「同步到 Zotero」按钮（zotero_attach_fulltexts，免 agent 会话）——papers/ 已拿到的全文按 DOI 匹配挂 linked_file 附件（引用 papers/ 绝对路径、不复制进 Zotero 存储），条目不存在时优先用同源 to-fetch.ris 的全题录新建（作者/年份/来源；RIS 缺失回落标题+DOI 最小条目）；无 DOI 的不同步（避免重复建条）。前提 Zotero 运行中 + 「允许其他应用与本机通信」+ 首次写入授权。写库规则放宽：技能或 UI 显式动作皆算用户意图。**2026-09-17 实机（Zotero 9.0.6）**：官方 local API（`/api/users/0/items`）只读——源码写明 Write access is not yet supported，POST 回纯文本 `Endpoint does not support method`；对着 `.json()` 会变成 reqwest「error decoding response body」。现先探一次写入，只读则停并提示把 papers/ PDF 拖到对应条目（没有条目先拖 to-fetch.ris）。Connector `/connector/saveItems` 能建条目但不能给已有条目挂 linked_file，不走那条以免复制/重复建条。「同步到 Zotero」打开 `to-fetch.ris`（优先项目根）；导入前 GET 对照 DOI，库里已有则确认防重复。PDF 直接拖进 Zotero，客户端一般按元数据对上已有条目。`zotero-sync` 技能只交 RIS/报告，禁止 POST 只读 `/api/`。
+- Zotero 导出的新键来自 library/item 稳定身份；已有主库键必须通过 DOI/条目差异人工保留，不自动换键。题录候选按 reference 资源登记；已登记只读外部 PDF 精确放行阅读/建笔记，不放行目录、不复制改名附件。「同步到 Zotero」不写库（2026-09-16 的按 DOI 挂附件 `zotero_attach_fulltexts` 已无入口，2026-12-01 删除），理由是 **2026-09-17 实机（Zotero 9.0.6）**：官方 local API（`/api/users/0/items`）只读——源码写明 Write access is not yet supported，POST 回纯文本 `Endpoint does not support method`；对着 `.json()` 会变成 reqwest「error decoding response body」。Connector `/connector/saveItems` 能建条目但不能给已有条目挂 linked_file，不走那条以免复制/重复建条。「同步到 Zotero」打开 `to-fetch.ris`（优先项目根）；导入前 GET 对照 DOI，库里已有则确认防重复。PDF 直接拖进 Zotero，客户端一般按元数据对上已有条目。`zotero-sync` 技能只交 RIS/报告，禁止 POST 只读 `/api/`。
 - `origin-plot` 仅 Windows 有许可证本机，`endnote-bridge` 负责题录/域稿桥接（`[@键]` → `output/endnote.docx` 的 `ADDIN EN.CITE`，traveling library；未匹配 fail-closed），**严禁键鼠模拟点击与无人值守点 Word CWYW 插件，但优先调用外部软件自身的官方原生接口吃掉手工导库步骤（2026-11-16 用户拍板）**：① 同步同时产出保留 `<style face="subscript|superscript">` 真上下标的 `papers/endnote-library.xml` / `zotero-library.xml` 与纯文本 `.ris`（`library_attach.rs` 在单篇精读笔记缺失时回落 `notes/skim.md` 速读表拼出子笔记/研究笔记）；② macOS 上若 EndNote 已打开 `.enl` 库或项目已存 `papers/endnote-library.path`，Mesa 直接调用 `EndNote.sdef` 原生 AppleScript `import`（RSXML）把条目、真上下标、`papers/` PDF 永久路径与研究笔记一键写入库并建同名课题群组，不弹手工选文件框；题名无上下标且无需直导 XML 时走 `.ris` 系统关联一键导入；Windows 或未开库回退人工导入 XML 时，必须复制置顶到系统「下载/`<课题名>-EndNote导入.xml`」并附一键定位按钮与切换 `EndNote generated XML`（避开默认 `PDF File or Folder`）提示，禁止让人去项目深层目录翻找；③ macOS 26+ 搭配 Mac App Store 沙盒版 Word 时，只读检测 Zotero 自带 `Zotero.scpt` 的 `bundle id` 沙盒路径误判（误报「Open in Rosetta」）并在同步结果与 `zotero-cite-report.md` 给出单行修复命令；`blender-research` 仅用户指定的科研示意。随包脚本与 SKILL.md 一同播种/更新，执行前核对参数；转换/示意成功不能作为科学真实性证明。Blender MCP 不在 worktree 沙箱内，交互只面向受控工程；最后保存脚本+场景并后台重建。
 - **定稿两份域稿（2026-09-28，取代「文献库选一份才交」；2026-11-16 补静默重绑与花括号防呆）**：`polish` / `research-paper-polish` / `thesis-final` / `journal-format` 默认同时交 `output/endnote.docx`（`ADDIN EN.CITE`）和 `output/zotero.docx`（`ADDIN ZOTERO_ITEM CSL_CITATION`），外加两份 cite-report。未匹配键哪一份都不交。初稿不出域稿。不覆盖 `manuscript/source.docx`。EndNote 打开后点一次 Update Citations and Bibliography；Zotero 打开后点一次 Refresh。LaTeX 载体不挂。`output/zotero.rtf` 不再是定稿产物。生成时只读人指定的一个库。EndNote 的 `.enl` 绝对路径写在项目 `papers/endnote-library.path`（gitignored）一行里，不扫磁盘。Zotero 只读当前默认配置的 `extensions.zotero.dataDir`，只查用户库。DOI 归一后整段相同且只有一条活记录才写入编号；多条、没有、库不唯一都不猜，报告点名，这条刷新仍用稿内题录（`zotero.docx` 对未唯一绑定的引文必须写入确定性本地占位 URI + 完整 `itemData` CSL 题录，禁止写出空 `citationItems: []` 导致 Refresh 清空引注）。RIS 的 `ID` 导入后不进 Zotero，不能用来对。**原装域稿静默重绑**：只要 `.docx` 尚未经 Word/WPS/插件编辑保存（不含 `w:rsid` / `mc:Ignorable` / `_ENREF_` / `EndNoteBibliography` / `ZOTERO_BIBL`），保存 `endnote-library.path`、一键导入 EndNote 完成或点「Word 打开」时自动按最新库指针与记录号重绑；人一旦保存改过立即停手不覆盖。**学术花括号防呆**：正文含 `{110}`、`{001}` 等非引文花括号符号时保持标准 ASCII 原样写出（不篡改科学记号、不预写缺 `<Style>` 会报错 `22047` 的 `EN.Layout`），在 `endnote-cite-report.md` 与「Word 打开 EndNote 版」行内提示点「全部忽略」（勿点「插入」）或改临时引文分隔符为 `{{ }}`。
 - 开工检测以所选 Agent 的实际技能目录摘要为准，必需技能缺失/漂移不可启动；可选技能缺失只报告。Zotero 通道离线可继续已导入文件；读取可用不等于写入授权；不得把模板选择当成批量写库批准。

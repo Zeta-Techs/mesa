@@ -146,7 +146,7 @@ provider_id(gateway) = "ccode-" + gateway.id 去掉连字符后的前 8 位十�
 
 ## 5. 求交器
 
-纯逻辑，**后端单算、前端消费 DTO**（测试锁死）。前端不得自己查能力链——能力链在 `model_registry.rs`，状态栏隐藏 `/effort` 与网关库三态字段都只读 `combo_surface` / `combo_surface_for_gateway`。
+纯逻辑，**后端单算、前端消费 DTO**（测试锁死）。前端不得自己查能力链——能力链在 `model_registry.rs`，状态栏隐藏 `/effort` 与网关库三态字段都只读 `combo_surface` / `combo_surface_for_gateway_batch`。
 
 ```
 surface(agent, modelId, gatewayId, slot, launchSelected: bool) → ControlSurface

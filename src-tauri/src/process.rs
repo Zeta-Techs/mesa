@@ -382,7 +382,7 @@ fn pty_command_base(program: &Path, args: &[String]) -> CommandBuilder {
 }
 
 /// 是否 .cmd/.bat 批处理 shim（Windows 的 CreateProcess 无法直接执行）
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn is_cmd_batch_shim(program: &Path) -> bool {
     program
         .extension()

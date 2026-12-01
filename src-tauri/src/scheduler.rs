@@ -3771,6 +3771,7 @@ fn flush_recorded_events() {
 }
 
 /// 真跑档跑起来时取走攒着的事件
+#[cfg(test)]
 fn take_pending_events(id: &str) -> Option<RunOrigin> {
     take_pending_events_with_hits(id).map(|(origin, _)| origin)
 }

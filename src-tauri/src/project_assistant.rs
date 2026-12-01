@@ -667,157 +667,6 @@ pub async fn assistant_missing_paths(project_root: String, paths: Vec<String>) -
         .unwrap_or_default()
 }
 
-/// 问一次：prompt 是前端拼好的（规矩 + 项目快照 + 最近几轮 + 这次的问题），这里整段脱敏后出站。
-/// profile_id 为空 = 设置里「AI 功能」的连接（fn_key = project-assistant）；model 为空 = 连接里的第一个
-#[tauri::command]
-pub async fn project_assistant_ask(
-    app: tauri::AppHandle,
-    store: tauri::State<'_, crate::profiles::ProfileStore>,
-    project_root: String,
-    profile_id: Option<String>,
-    model: Option<String>,
-    connection: Option<String>,
-    basis: Option<String>,
-    question: String,
-    prompt: String,
-    inspect: Option<bool>,
-    extra_dirs: Option<Vec<String>>,
-    effort: Option<String>,
-    stream_id: Option<String>,
-    images: Option<Vec<String>>,
-) -> Result<AssistantTurnDto, String> {
-    let profiles = store.list()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let question = question.trim().to_string();
-        if question.is_empty() {
-            return Err("先写要问什么".into());
-        }
-        let prompt = crate::sessions::redact_sensitive_text(&prompt);
-        let model = model.filter(|m| !m.trim().is_empty());
-        // 只读查看项目文件（问出错时）：在项目根跑、进程级只读；这家不支持时报 INSPECT_UNSUPPORTED，前端退回只看记录
-        // 思考档只接受固定几档；这里只会往低调（前端按问题类型给 low）
-        let effort = effort.filter(|e| matches!(e.as_str(), "minimal" | "low" | "medium"));
-        // 边生成边推到面板：事件名 assistant-stream-<id>，载荷是到此为止的整段（脱敏后）与正在做的一步
-        let root_text = crate::sessions::expand_tilde(&project_root);
-        let valid_stream_id = stream_id
-            .filter(|id| !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
-        if let Some(id) = &valid_stream_id {
-            active_streams().lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), ActiveStream::Pending);
-        }
-        let _stream_guard = StreamGuard(valid_stream_id.clone());
-        let mut stream = valid_stream_id
-            .as_ref()
-            .map(|id| (format!("assistant-stream-{id}"), StreamState::new(root_text.clone())));
-        let mut on_line = |line: &str| {
-            use tauri::Emitter;
-            if let Some((event, state)) = stream.as_mut() {
-                if let Some(update) = state.handle_line(line) {
-                    let _ = app.emit(event, update);
-                }
-            }
-        };
-        let mut cost: Option<f64> = None;
-        // 附图（2026-11-05 用户：「有些问题需要截图去问」，2026-11-14 补 Kimi / Grok）：只收 Mesa 自己存下的粘贴图，最多 4 张；
-        // 带图一律走只读查看那条路（Claude Code / Codex / Kimi Code / Grok Build 能看图），别家明说换连接，不悄悄丢图
-        let asked = images.unwrap_or_default();
-        let images: Vec<String> = asked
-            .iter()
-            .filter(|p| crate::clipboard::is_pasted_image(std::path::Path::new(p.as_str())))
-            .take(MAX_IMAGES)
-            .cloned()
-            .collect();
-        if !asked.is_empty() && images.is_empty() {
-            return Err("附的截图找不到了（粘贴的图存 7 天），重新粘贴一次再问".into());
-        }
-        let hook_id = valid_stream_id.clone();
-        let hook: Box<dyn Fn(&str)> = Box::new(move |run_id: &str| {
-            let Some(id) = &hook_id else { return };
-            let should_cancel = {
-                let mut map = active_streams().lock().unwrap_or_else(|e| e.into_inner());
-                match map.get(id) {
-                    Some(ActiveStream::Cancelled) => true,
-                    Some(_) => {
-                        map.insert(id.clone(), ActiveStream::Running(run_id.to_string()));
-                        false
-                    }
-                    None => false,
-                }
-            };
-            if should_cancel {
-                let _ = crate::process::cancel_capture(run_id);
-            }
-        });
-        let call_res = crate::ai::with_run_hook(hook, || {
-            if inspect.unwrap_or(false) || !images.is_empty() {
-                let root = PathBuf::from(&root_text);
-                crate::ai::ai_inspect_readonly(
-                    profiles,
-                    profile_id,
-                    model,
-                    &root,
-                    &extra_dirs.unwrap_or_default(),
-                    prompt,
-                    effort.as_deref(),
-                    Some(&mut on_line),
-                    Some(&mut cost),
-                    &images,
-                )
-                .map_err(|e| {
-                    if !images.is_empty() && e.starts_with(crate::ai::INSPECT_UNSUPPORTED) {
-                        "看截图要项目助手用 Claude Code、Codex、Kimi Code 或 Grok Build 的连接：到项目「Agent 分工 → 专属绑定 → 项目助手」换一条，或者把截图里的字打出来再问".to_string()
-                    } else {
-                        e
-                    }
-                })
-            } else {
-                crate::ai::ai_prompt_impl_full(
-                    profiles,
-                    profile_id,
-                    model,
-                    Some("project-assistant"),
-                    prompt,
-                    effort.as_deref(),
-                    Some(&mut on_line),
-                    Some(&mut cost),
-                )
-            }
-        });
-        if valid_stream_id.as_ref().is_some_and(|id| {
-            matches!(active_streams().lock().unwrap_or_else(|e| e.into_inner()).get(id), Some(ActiveStream::Cancelled))
-        }) {
-            return Err(ASSISTANT_CANCELLED.into());
-        }
-        let raw = call_res?;
-        let answer = truncate(crate::sessions::redact_sensitive_text(raw.trim()).as_str(), ANSWER_CAP);
-        if answer.is_empty() {
-            return Err("AI 没有回答，换个说法再问一次".into());
-        }
-        let turn = AssistantTurnDto {
-            at: now_fixed().to_rfc3339(),
-            question: truncate(
-                &crate::sessions::redact_sensitive_text(&if images.is_empty() {
-                    question.clone()
-                } else {
-                    format!("{question}（附图 {} 张）", images.len())
-                }),
-                FIELD_CAP,
-            ),
-            answer,
-            connection: connection.unwrap_or_default().chars().take(200).collect(),
-            basis: basis.unwrap_or_default().chars().take(300).collect(),
-            cost_usd: cost,
-            dispatched: None,
-            echo_of: None,
-            proposals: None,
-        };
-        // 记不下不挡回答：这次照样给人看
-        let _ = append_turn(&project_root, turn.clone());
-        Ok(turn)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AssistantSessionState {
@@ -2077,15 +1926,6 @@ pub(crate) fn review_notes_sync(worktree_path: &str) -> Option<String> {
     (!text.is_empty()).then(|| crate::sessions::redact_sensitive_text(text))
 }
 
-/// 评审退回意见（工作副本里的 `.ccode/review-notes.md`）：快照用，只读、有上限、脱敏
-#[tauri::command]
-pub async fn assistant_review_notes(worktree_path: String) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || review_notes_sync(&worktree_path))
-        .await
-        .ok()
-        .flatten()
-}
-
 // ===== 项目地图（2026-11-05，docs/design-assistant-intake.md §3.2）=====
 // 接活时项目助手要知道项目里有什么：数据、记录、文献、稿件各在哪、最近动了什么。纯机械列目录，不读任何文件内容。
 // 只给文件（目录由前端按路径折叠），跳过隐藏项、依赖与缓存目录、符号链接；条数与深度有上限，超了标「没列完」。
@@ -2420,14 +2260,6 @@ pub(crate) fn guide_search(question: &str, limit: usize) -> Vec<GuideHitDto> {
         out.push(GuideHitDto { heading: paras[i].heading.clone(), text: truncate(&text, GUIDE_HIT_CAP) });
     }
     out
-}
-
-#[tauri::command]
-pub async fn assistant_guide_search(question: String, limit: Option<usize>) -> Vec<GuideHitDto> {
-    let limit = limit.unwrap_or(4).clamp(1, 8);
-    tauri::async_runtime::spawn_blocking(move || guide_search(&question, limit))
-        .await
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

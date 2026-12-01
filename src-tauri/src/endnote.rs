@@ -335,11 +335,6 @@ pub fn export_xml(project_root: &Path) -> Result<PathBuf, String> {
     export_xml_with(project_root, false)
 }
 
-/// 按 DOI 向 Crossref 补全后再生成。只在人点「同步到 EndNote」时用。
-pub fn export_xml_enriched(project_root: &Path) -> Result<PathBuf, String> {
-    export_xml_with(project_root, true)
-}
-
 fn export_xml_with(project_root: &Path, enrich: bool) -> Result<PathBuf, String> {
     let root =
         crate::paths::canonicalize_plain(project_root).map_err(|e| format!("项目目录无效: {e}"))?;

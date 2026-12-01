@@ -361,7 +361,6 @@ fn try_intent(p: &Proj, w: &WorkspaceDto, intent: doctor::Intent) -> Result<(), 
 /// 不变式：每种乱操作之后，每个入口照体检的出口处理完都能做成（docs/design-project-doctor.md）
 #[test]
 fn every_mess_has_an_exit_at_every_entry() {
-    use doctor::Intent::*;
     // 每种乱操作一个线程（各自的临时仓库与数据库互不相干）：串行要近一分钟，Windows 上起 git 更慢
     let failures: Vec<String> = std::thread::scope(|s| {
         let handles: Vec<_> = ALL_MESS.iter().map(|&mess| s.spawn(move || mess_failures(mess))).collect();

@@ -1108,16 +1108,6 @@ async fn send_probe(request: reqwest::RequestBuilder) -> Result<ProbeOutcome, St
     })
 }
 
-#[tauri::command]
-pub async fn probe_gateway(
-    store: tauri::State<'_, ProfileStore>,
-    profile_id: String,
-    model: Option<String>,
-) -> Result<GatewayProbeDto, String> {
-    let profile = store.get(&profile_id)?;
-    probe_loaded_profile(&store, profile, model, false, None, true).await
-}
-
 /// 草稿探测：可带未保存的地址/密钥。只有地址与已存槽一致且没提交新密钥时才把结果写入 lastProbe。
 pub(crate) fn should_persist_slot_probe(
     has_gateway: bool,

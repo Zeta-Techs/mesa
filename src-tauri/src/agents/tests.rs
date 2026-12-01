@@ -3563,47 +3563,6 @@ fn windows_resume_line_uses_powershell_dialect() {
 }
 
 #[test]
-fn digest_command_line_formats_per_agent() {
-    let prompt = "读 .ccode/handoff-x.md 接力简报，继续完成任务";
-    // Positional：prompt 追加为位置参数（含空格/中文 → 单引号包裹）
-    assert_eq!(
-        digest_command_line_with("claude-code", "/tmp/proj", prompt, "claude").unwrap(),
-        format!("cd /tmp/proj && claude '{prompt}'")
-    );
-    assert_eq!(
-        digest_command_line_with("codex", "/tmp/proj", prompt, "codex").unwrap(),
-        format!("cd /tmp/proj && codex '{prompt}'")
-    );
-    // Flag：-i '<prompt>'
-    assert_eq!(
-        digest_command_line_with("gemini", "/tmp/proj", prompt, "gemini").unwrap(),
-        format!("cd /tmp/proj && gemini -i '{prompt}'")
-    );
-    // Unsupported（kimi）与未知 agent 报错；OpenCode 1.18.x 已支持 --prompt
-    assert!(digest_command_line_with("kimi", "/tmp/proj", prompt, "kimi").is_err());
-    assert_eq!(
-        digest_command_line_with("opencode", "/tmp/proj", prompt, "opencode").unwrap(),
-        format!("cd /tmp/proj && opencode --prompt '{prompt}'")
-    );
-    assert!(digest_command_line_with("no-such", "/tmp", prompt, "x").is_err());
-    // cwd 与绝对路径二进制的转义（同 resume 口径）
-    assert_eq!(
-        digest_command_line_with(
-            "qwen",
-            "/tmp/我的 项目",
-            prompt,
-            "/Users/x/My Apps/bin/qwen"
-        )
-        .unwrap(),
-        format!("cd '/tmp/我的 项目' && '/Users/x/My Apps/bin/qwen' -i '{prompt}'")
-    );
-    // prompt 内嵌单引号 → POSIX 转义
-    let quoted =
-        digest_command_line_with("claude-code", "/tmp", "读 it's 简报", "claude").unwrap();
-    assert_eq!(quoted, "cd /tmp && claude '读 it'\\''s 简报'");
-}
-
-#[test]
 fn external_plan_reuses_profile_injections_without_putting_key_in_args() {
     let mut p = profile("codex", Some("https://relay.example.com/v1"));
     p.models = vec!["deepseek-v4".into()];
