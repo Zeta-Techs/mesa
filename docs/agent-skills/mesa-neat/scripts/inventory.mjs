@@ -112,6 +112,8 @@ for (const doc of liveDocs) {
       for (const m of line.matchAll(PATH_RE)) {
         const p = m[1].replace(/[.,;:]+$/, "");
         if (/[*<{]/.test(p) || exists(p)) continue;
+        // 「github.com/xxx/yyy 的 docs/config.md」这类指别的仓库的路径不算
+        if (/github\.com\/\S*\s*\S{0,6}$/.test(line.slice(Math.max(0, m.index - 40), m.index))) continue;
         deadPaths.push(`${doc}:${i + 1} → ${p}`);
       }
     }
@@ -188,6 +190,10 @@ const callerBlob = [
   .map(read)
   .join("\n");
 const uncalled = registered.filter((n) => !new RegExp(`["'\`]${n}["'\`]`).test(callerBlob));
+// 规范里写明「只藏不删」的命令：前端入口撤了但拍板保留，标出来免得被当死代码删
+const keepText = [...walk("docs/conventions", [".md"]), "docs/architecture.md"].map(read).join("\n").split("\n");
+const keptOnPurpose = (n) =>
+  keepText.some((l, i) => l.includes(n) && keepText.slice(Math.max(0, i - 3), i + 4).join("\n").match(/只藏不删|保留为|先不删/));
 console.log(`已注册 ${registered.length} 个；前端 / 测试 / 脚本 / 内置技能都没有调用的 ${uncalled.length} 个：`);
 list(
   uncalled.map((n) => {
@@ -195,6 +201,7 @@ list(
       if (f.endsWith("lib.rs")) return false;
       return t.split("\n").some((l) => new RegExp(`\\b${n}\\b`).test(l) && !new RegExp(`fn\\s+${n}\\b`).test(l));
     });
+    if (keptOnPurpose(n)) return `${n}（规范里记着保留，别删）`;
     return `${n}${inner ? "（后端仍有同名引用，先核对是函数复用还是同名表 / 字段）" : ""}`;
   }),
   120,
@@ -206,7 +213,10 @@ list(unregistered);
 // ---------- 6. 前端死代码 ----------
 section("前端死代码");
 const tsFiles = walk("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts"));
-const tsText = new Map(tsFiles.map((f) => [f, read(f)]));
+// scripts/ 下的回放台、抓屏语料库等直接 import src 模块，它们也算使用方
+const tsText = new Map(
+  [...tsFiles, ...walk("scripts", [".ts", ".tsx", ".mjs", ".js"])].map((f) => [f, read(f)]),
+);
 const ident = /[A-Za-z_$][\w$]*/g;
 const where = new Map();
 for (const [f, t] of tsText) {
@@ -221,6 +231,7 @@ const EXPORT_RE = /^export\s+(?:async\s+)?(?:function\*?|const|let|class|enum|ty
 const deadExports = [];
 const testOnly = [];
 for (const [f, t] of tsText) {
+  if (!f.startsWith("src/")) continue;
   for (const m of t.matchAll(EXPORT_RE)) {
     const uses = where.get(m[1]) ?? new Map();
     const elsewhere = [...uses].some(([g, c]) => g !== f && c > 0);

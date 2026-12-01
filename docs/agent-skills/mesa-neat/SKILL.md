@@ -35,7 +35,7 @@ description: Mesa（ccode）仓库的整理收尾：把规则文件、文档、�
 | `docs/conventions/product-decisions.md` 与领域 `conventions/*.md` | 已拍板的决策与子系统红线 | 被推翻的就地改成现行口径；「否决 / 已否决」条目保留——它本身就是规则 |
 | `docs/architecture.md` §1–§9、§11 | 当前架构快照、演进线 | 必须和代码一致（CLI 家数、页面、模块） |
 | `docs/architecture.md` §10 | 决策日志，新在前 | 只追加不改写；旧条目里的旧路径、旧数字是历史，不改 |
-| `docs/architecture.md` §12 | 当前待办 | 完成且结论已进 §10 或 CHANGELOG 的整条删；部分完成的只留没做的部分 |
+| `docs/architecture.md` §12 | 当前待办与批次状态 | 完成且结论已进 §10 或 CHANGELOG 的待办整条删，部分完成的只留没做的部分；P0–P5 等批次状态汇总是有意留的记录，不删 |
 | `docs/code-structure.md` | 逐文件职责、红线、两边同步点 | 一个文件一条，写职责与不变量，不写改动流水；删文件删条目，新文件补条目 |
 | `docs/guide/user-guide.md`、`tutorial.md` | 用户说明书 | 界面文字以代码为准；改了标题或段首加粗引导句要跑 `cargo test project_assistant` |
 | `CHANGELOG.md` | 用户看得见的变化 | 只动「未发布」段；已发布段是历史 |
@@ -54,17 +54,22 @@ description: Mesa（ccode）仓库的整理收尾：把规则文件、文档、�
 - 快照类数字（几家 CLI、几个页面、几张模板）以代码为准，例如 CLI 家数看 `src-tauri/src/agent_specs.rs`。
 - 代码地图：盘点列出「没有条目的源文件」时，按同目录相邻条目的写法补一行职责；条目膨胀成改动流水的，压回职责 + 不变量。
 - 记忆：断链的补文件或删索引行；过期的改；重复的合并；讲机制的并进文档后只留指针。删一条记忆前先把仍然成立的原因、踩过的坑留进合适的文档。
+- 删了代码之后：把删掉的命令名、函数名在现行文档（`AGENTS.md`、代码地图、conventions、matrix、说明书）里搜一遍，指向已删代码的说法改成现状（§10 历史条目不改）。
 
 ### 2. 代码去冗余
 
 细节和坑见 [references/code-hygiene.md](references/code-hygiene.md)，动手前必读。
 
+- **删之前查拍板**：盘点只看引用，不知道拍板。删一个命令或一整块功能前，在 conventions 和 §10 里搜它和所属功能的名字，
+  看到「只藏不删」「保留为…回落」「先不删」就不删。盘点脚本能认出一部分并标「规范里记着保留」，认不出的靠你搜。
+
 - **无调用方的 Tauri 命令**：`git log -S'"命令名"' -- src` 看调用方什么时候被删的；确认没有前端、脚本、内置技能调用，
   后端也只有同名的表或字段（不是函数复用）后，删注册、删函数、删因此变死的辅助函数和 DTO。
 - **前端死代码**：没人用的导出删掉；生产代码不用、只剩测试在引用的，连测试一起删——只为死代码存在的测试不算覆盖。
-  没有源码 import 的模块整个删（含同名测试）。
+  没有源码 import 的模块整个删（含同名测试）。`scripts/` 下的回放台等也 import src 模块，算使用方。
 - **编译告警清零**：`cargo build`、`cargo test --no-run`（在 `src-tauri/` 下）和 `npm run typecheck` 的 unused 告警修掉。
-  不加 `allow` 压告警；盘点列出的无条件 `#[allow(dead_code)]` 逐个核对是不是在藏死代码。
+  rustc 的死代码分析是传递的，一次正式构建就把连带变死的报全。不加 `allow` 压告警；只被测试当工具用的薄包装改成
+  `#[cfg(test)]` 保留，挂在它上面的行为注释搬到在用的函数上。
 - **两边同步缺守护**：盘点列出的模块里，顺手能补的按 `tests/fixtures/session-search-query.json` 的做法改成两边共读一份夹具；补不了的列进汇报。
 - **依赖**：没有 import 的 npm / Cargo 依赖删掉；改了依赖必须跑 `npm run gen:notices` 和全量基线。
 - **会话残留**：根目录未跟踪的临时目录、harness 文件只列删除候选，等用户确认。
@@ -75,6 +80,7 @@ description: Mesa（ccode）仓库的整理收尾：把规则文件、文档、�
 ### 3. 验证与提交
 
 - 按 `AGENTS.md`「分层测试基线」：只改文档不跑；删命令、删导出跨模块，跑全量（`npm test`、`npm run build`、`cd src-tauri && cargo test`），全绿才提交。
+  动手前就红的用例，先 `git log` 查那一行出自哪次提交：不是你引入的照实报，不顺手改设计取舍（比如字号）。
 - 一个主题一个提交（文档对齐、删死命令、删前端死代码、清告警分开），走 `AGENTS.md` §二.2 的私有暂存区流程，提交后 `git show --stat HEAD` 核对只有自己的文件。
 - 文档与代码进同一个提交；删掉的文件同步删 `code-structure.md` 条目。
 - 不推送，除非用户这次明确说了。

@@ -879,7 +879,7 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
    出计划；claude_probe.py 驱动 claude -p 双向 stream-json（can_use_tool 审批 / 提问表单 / 计划模式 / 斜杠命令 / 续接）；acp_probe.py 是通用 ACP 客户端
    （initialize / session/new|load / prompt / request_permission，Kimi、agy 实测）；tui_resume.py 在伪终端里用 TUI 接回协议会话，看请求带不带旧轮；不进任何测试基线）
   （docs/agent-skills/：维护 Mesa 仓库本身的 Agent 技能（不随应用分发），装法见同目录 README；mesa-cli-canary = 金丝雀日常维护；
-   mesa-neat = 整理收尾（文档 / 代码地图 / 记忆对齐，删无调用方命令与只剩测试在用的前端代码），scripts/inventory.mjs 只读盘点）
+   mesa-neat = 整理收尾（文档 / 代码地图 / 记忆对齐，删无调用方命令与只剩测试在用的前端代码），docs/agent-skills/mesa-neat/scripts/inventory.mjs 只读盘点）
   （scripts/screen-corpus/：抓屏语料库——corpus.ts 读一屏（菜单 / 信任 / 实时预览 / 输入框）、add-from-capture.ts 从抓屏挑三屏存进
    tests/fixtures/screens/<agent>/，tests/screen-corpus.test.ts 逐份重读；规则见 tests/fixtures/screens/README.md）
   （scripts/chat-replay/：聊天层回放台——timeline.ts 把抓屏原文按 Mesa 读屏节奏变成实时预览序列、surface.mjs 用它驱动真 ChatSurface
