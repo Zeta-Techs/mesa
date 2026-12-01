@@ -1,7 +1,7 @@
 # Mesa 架构方案
 
-> 一个「AI 科研工作台」：以 Project 为家，让不同 Agent 在长期环境里完成目标、结果经人验收。底层仍是九个 Agent CLI 的适配（启动器 + 配置 + 会话只读），表面是科研流水线，并覆盖编程/办公。**AI 负责干活，Mesa 负责环境和验收，人负责拍板。** 不是 CLI 聚合器，也不是任务编排器。
-> 本文档是项目的总体逻辑架构，配合 `docs/agent-integration-matrix.md`（九个 CLI 的适配细节）使用。
+> 一个「AI 科研工作台」：以 Project 为家，让不同 Agent 在长期环境里完成目标、结果经人验收。底层仍是十个 Agent CLI 的适配（启动器 + 配置 + 会话只读），表面是科研流水线，并覆盖编程/办公。**AI 负责干活，Mesa 负责环境和验收，人负责拍板。** 不是 CLI 聚合器，也不是任务编排器。
+> 本文档是项目的总体逻辑架构，配合 `docs/agent-integration-matrix.md`（十个 CLI 的适配细节）使用。
 > 所有关于各 CLI 的事实均来自 2026-07-30 对官方文档/源码的调研，标注「易漂移」的字段需防御式处理。
 > v0.2：固化五项产品决策（命名 Ccode、项目自动聚合、终端↔对话联动、token 统计留在 P3、三平台同步）。
 > v3.4：定位演进为 AI 科研工作台（§11 演进线）；通用控制台架构（§1–§10）作为其底层继续成立。
@@ -12,7 +12,7 @@
 
 让用户在一个桌面应用里：
 
-1. 为多个终端 AI agent（Claude Code、Codex、Gemini CLI、Qwen Code、OpenCode、Kimi Code、CodeBuddy Code、Cursor CLI、Grok Build）管理**多套 API 配置**（端点 + 密钥 + 模型），一键切换；
+1. 为多个终端 AI agent（Claude Code、Codex、Gemini CLI、Qwen Code、OpenCode、Kimi Code、CodeBuddy Code、Cursor CLI、Grok Build、Antigravity CLI）管理**多套 API 配置**（端点 + 密钥 + 模型），一键切换；
 2. 在**内嵌终端**里一键拉起任意 agent + 任意配置 + 任意项目目录；
 3. **可视化浏览**各 agent 的历史会话（按项目自动聚合组织），并与内嵌终端联动，实时观看进行中的对话。
 
@@ -34,7 +34,7 @@
 | 切换机制 | 双模式：默认**启动时注入环境变量**（零污染），另提供「设为全局默认」写入 CLI 配置文件 |
 | 终端形态 | 内嵌终端（xterm.js + Rust PTY），**与会话视图联动** |
 | 项目来源 | **从各 agent 历史会话自动聚合「常用项目」并分类**，辅以手动添加 |
-| Agent 范围 | 六个全部进 MVP，通过适配器接口隔离差异（v3.23/v3.24 起八家，v3.80 起九家） |
+| Agent 范围 | 十家（MVP 时六家；v3.23/v3.24 起八家，v3.80 起九家，2026-11-14 加入 Antigravity CLI），差异由 `agent_specs.rs` 规格与各领域适配函数吸收 |
 | 分发 | **三平台（macOS / Windows / Linux）同步**，代码从第一天起保持跨平台 |
 | token/费用统计 | P3 顺带做（usage 字段已确认可解析） |
 | 实现方式 | 主要由 AI 编码，架构保持简单直接 |
@@ -55,7 +55,7 @@
 ├────────────────── Tauri IPC（commands + events）────────┤
 │ Rust 核心                                               │
 │  ├─ ProfileStore    网关+绑定持久化（JSON + 0600 keys.json） │
-│  ├─ AgentAdapter    trait，九个实现（见 §4）            │
+│  ├─ AgentSpec       agent_specs.rs 注册表，十家（见 §4）  │
 │  ├─ PtyManager      portable-pty 拉起/管理 CLI 进程     │
 │  ├─ SessionIndexer  扫描各 agent 会话目录 → 统一索引    │
 │  ├─ SessionParser   每种格式一个 parser（防御式）       │
@@ -93,7 +93,7 @@ trait AgentAdapter {
 }
 ```
 
-九个 agent 的关键适配结论（细节见 matrix 文档，此处只列**影响架构的事实**）：
+十个 agent 的关键适配结论（细节见 matrix 文档，此处只列**影响架构的事实**）：
 
 | Agent | 注入模式可行？ | 注意点 |
 |---|---|---|
@@ -103,6 +103,7 @@ trait AgentAdapter {
 | Qwen Code | ✅ `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` + `--auth-type openai` | 多协议（openai/anthropic/gemini），profile 需记录协议类型；`--session-id` 可用 |
 | OpenCode | ⚠️ **无通用 key/baseURL 环境变量** | 用 `OPENCODE_CONFIG_CONTENT`（内联配置 JSON）+ `OPENCODE_AUTH_CONTENT`（内联凭证）注入，优先级足够高且确定 |
 | Kimi Code | ⚠️ **新版故意忽略 shell env 里的 API key** | 新版只能用 `KIMI_MODEL_NAME/API_KEY/BASE_URL/PROVIDER_TYPE` 合成模型通道，或写 config.toml；旧版（Python）可直接 `KIMI_API_KEY`/`KIMI_BASE_URL`。两个产品命令都叫 `kimi`，检测时必须区分 |
+| Antigravity CLI | ⚠️ 只从环境变量读端点与密钥 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL` | 模型写会话级设置文件 `<config_root>/agy-settings/<uuid>.json` 传 `--model`，不改用户 settings；配置文件没有 baseUrl / apiKey 字段，「设为全局」只支持官方 Google 账号（matrix §9b） |
 
 结论：注入模式**不能假设「每个 agent 都有统一的 env 三件套」**，`launch_plan` 返回 `env + args` 组合正是为了吸收这种差异（Codex/OpenCode 主要靠 args/env 内联配置）。
 
@@ -5348,13 +5349,13 @@ Claude Code 用量无法恢复。
 
 ## 11. 演进线（2026-08 定稿）
 
-定位从「通用 Agent 控制台」演进为 **AI 科研工作台**：底层仍是九个 Agent CLI（Claude Code / Codex / Gemini / Qwen / OpenCode / Kimi / CodeBuddy / Cursor / Grok Build）的统一控制台，表面是科研流水线（读文献 → 整数据 → 做图 → 写论文）。一句话：**AI 负责干活，Mesa 负责管活，人负责拍板。**
+定位从「通用 Agent 控制台」演进为 **AI 科研工作台**：底层仍是十个 Agent CLI（Claude Code / Codex / Gemini / Qwen / OpenCode / Kimi / CodeBuddy / Cursor / Grok Build / Antigravity）的统一控制台，表面是科研流水线（读文献 → 整数据 → 做图 → 写论文）。一句话：**AI 负责干活，Mesa 负责管活，人负责拍板。**
 
 ### 11.1 三条纪律
 
 1. **科研语义进模板和数据，不进逻辑**：流水线步骤、任务简报、技能包都是可编辑预设；引擎保持通用，不认识「文献」「论文」这些概念。
 2. **验收层是护城河**：每一步成果必须人工评审才合并进入下一步（沿用 §6.10 评审流与全宽评审覆盖层）。
-3. **跨厂商中立是生存线**：九个 CLI 平等支持；API 与官方账号双轨并行（§11.4 P1a）。
+3. **跨厂商中立是生存线**：十个 CLI 平等支持；API 与官方账号双轨并行（§11.4 P1a）。
 
 ### 11.2 量化目标
 
@@ -5474,8 +5475,7 @@ Claude Code 用量无法恢复。
 - **普通目标待拍板（2026-10-22 立，见 §10 同日「新建目标补齐」）**：~~①进行中的目标卡没有「停止」，只能去终端关标签~~ ✅ 2026-10-26 加了「停止」（§10 同日「操作流畅性一批」七）；
   ②「先出方案」目标（旧称只讨论目标，2026-10-26 改名）没有验收环，CLI 退出即「已完成」，是否需要人点「完成」；③「验收后写入」开聊建的目标都叫「项目对话（验收后写入）」，
   在目标列表里会出现多条同名，是否改用首句提问做名字或单独分组。
-- ~~**侧栏挂对话第二期待定**~~ ✅ 2026-10-24 落地（§10 同日「侧栏挂对话（第二期）」）：标签条退场、空闲 30 分钟自动收、重启只回上次那段。
-  遗留：~~侧栏收成图标时只有活动芯片（只列在跑的）与 ⌃Tab 能切对话，没说话的新对话 / 纯终端在那种形态下找不到入口~~（同日稍后「探出整栏 + 岛上对话切换器」已解决，2026-10-26 核对补记）；阅读区仍是运行页内的覆盖层，没进树。
+- **阅读区进侧栏树（侧栏挂对话第二期遗留，§10 2026-10-24）**：阅读区仍是运行页内的覆盖层，没进树。
 - **Mac 字号阶梯倒挂（2026-10-22 立，见 §10 同日「工作台按 HIG 审查收口」）**：Mac `html` 根字号 14px，`text-xs` 实际 10.5px、`text-sm` 12.25px，
   而 `text-micro` 固定 11px——design-system「字号阶梯令牌化」写的 micro 11 → xs 12 → sm 14 只在 Windows（根 16px）成立，Mac 上 xs 低于自定的 11px 下限。
   工作台已绕开；全站怎么收（xs/sm 改固定 px、或 micro 跟 rem 走）会动所有页面的字号。同日用户先说「全站先不动」，随后改口「有必要就现在改」：
@@ -5547,14 +5547,7 @@ Claude Code 用量无法恢复。
 
 **当前待办**：
 
-- ~~用量页活跃度热力图二期~~ **已于 2026-10-12 当日提前实装**（用户拍板「第二期做上」）：
-  ①点格下钻 `usage_day_detail(day)`——日详情浮层（四分类 + 按 agent 分解条 + 当日会话
-  列表，标题过 redact_sensitive_text），会话行走既有 `setOpenSessionReq` + `setPage("sessions")`
-  通路直跳结构化会话视图（Mesa 差异化主打）；日期出口走 `sessionScopeReq` 的 `kind:"day"`
-  （session-filter.ts 匹配器按会话最近更新时间本机归日 + SCOPE_KIND_LABEL「日期」）。
-  ②`usage_activity_agents(year)` day×agent 矩阵 + 按 agent 筛选胶囊（单选、AGENT_BRAND
-  色相、分档/统计按该 agent 重算、streak 限所选年并注明口径）；codebuddy/cursor 胶囊
-  title 披露「数据可能偏薄」。遗留观感项：浮层与胶囊的 GUI 验收待 `npm run tauri:dev`。
+- **用量页热力图下钻与 Agent 筛选的界面验收**：2026-10-12 实装（`usage_day_detail` / `usage_activity_agents`）时浮层与胶囊没在 Mesa Dev 验收过。
 - **架构审计基线（2026-09-09）**：`docs/audits/architecture-audit-2026-09-09.md` 记录了
   「执行/结果/验收/项目状态未分离」十大问题清单。**P0 全部落地**：§4.3 复用目录误删修复、
   §4.2 评审冻结（开工基线 + 收尾冻结 + 采纳三向判定，`docs/conventions/review-freeze.md`）、
@@ -5588,8 +5581,5 @@ Claude Code 用量无法恢复。
   staleUpstream 口径只提醒不阻断）。
   当前规则：默认定时任务进入隔离 worktree，无法创建或校验失败则 fail-closed；启动前登记 Run，启动失败也保留 failed Run 记录；超时与真失败分列。成功产物经只读评审，人点「采纳进主仓」才拷回项目根，不自动合并。当前没有主仓 sentinel 配置入口，不能把定时成功理解为已写入主仓。不同 Agent 的无头权限差异仍以能力表和实机验证为准。关标签后交互 Run 按 `runId` 从工作台「继续」或收件箱找回。
 - macOS 签名公证：**workflow 已接好**（2026-10-20），六个 APPLE_* secrets 配齐自动启用；剩开通 Apple Developer 账号与配 secrets（docs/release.md）
-- Intel macOS 安装包 ✅（2026-10-20 用户「全部做」推翻暂缓：Apple 芯片 runner 交叉编译 x86_64，latest.json 带 darwin-x86_64，verify-release 校验）
 - Windows 代码签名（未做：要证书；SmartScreen 的点法已写进 README 与说明书）
 - 应用内更新的国内镜像：**流程已接好**（2026-10-20 拍板：公司对象存储 + CDN，Release 发布时同步）；剩建桶、绑域名、配变量与 secrets（docs/release.md）
-- OpenCode Windows 数据路径 ✅：`sessions.rs` 依次探测 `OPENCODE_DB` / `%LOCALAPPDATA%\opencode` / `%APPDATA%\opencode` / `~/.local/share/opencode`（2026-08-31）
-- Skills 一键更新 ✅：更新检测（check_skill_updates）+ 检测后一键应用更新（apply_skill_update，v3.53）均已落地

@@ -550,10 +550,7 @@
     补料链默认不勾 experiment（`chainDefaultOff`，弹窗写「会重跑实验，默认不勾」）。~~资料全貌按类读文件（实验矩阵、清洗待裁决、分析图数与结论条目）~~（2026-11-11 随资料全貌撤掉）。任务书「本步骤输入」末尾固定一句：发现上游产物有问题不改上游交的文件（本步预期产物除外），
     写进报告并提醒人点「退回上一步补料 / 修改…」（`task-md.ts`，各模板任务书长度上限同涨）。项目助手补料单规矩把清洗、实验也列进能回头的事。
   - **⑤ 2026-11-11 撤掉**（用户：项目页「很杂乱、非常多的小字」，拍板在原样式上做减法）：资料全貌整块删除，计数只留在各步骤卡「AI 干活」下那一行，
-    独有的在途补料链改成步进器卡底部一行（`step-loop.ts reworkPath`，ProjectGroup），补完且链走完不出；发出补料单的步骤在进度条写「等补料」（`reworkWaiting`）。以下为当时的落地记录：
-    `components/MaterialsOverview.tsx`（ProjectGroup 流程线上方、回路提示之前）+ 纯逻辑 `src/materials-overview.ts`：资料按技能槽 / 交 outline.md 认（`assetKind`），
-    现状只从项目根文件机械数（复用 `notes-progress.ts`），对齐按 `staleUpstream`，在途回头按 `reworkLine`（补完且链走完 / 停掉不列，最多 4 条），可「停掉这条链」。
-    两步以上开过工才出；有没跟上的或在途的回头时默认展开。**落地与设计不同**：行上不放「跟进」按钮，只点步骤名跳过去——跟进在步骤卡上（主路径唯一）。
+    独有的在途补料链改成步进器卡底部一行（`step-loop.ts reworkPath`，ProjectGroup），补完且链走完不出；发出补料单的步骤在进度条写「等补料」（`reworkWaiting`）。
   - **④ 已落地**：补料单 `chain`（`step_loop.rs ReworkDraft.chain`）+ 链状态 `.ccode/rework/chain/<id>.json`（`ChainState.started[{step, at, skipped}]` / `stopped`，锁里读改写；
     `rework_chain_claim` 原子认领、`rework_chain_skip`、`rework_chain_stop`；补料单文件本身只写一次不改）。下一步谁跟进由 `step-loop.ts chainNext` 算
     （上一步「开了之后又保存过」才轮到；skipped 不算上一步），`chainWhere` 给显示用。TaskCardsSection 在 `workspaces` 变化时检查，只认 `SESSION_STARTED_AT` 之后的保存，
@@ -1718,36 +1715,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
       fetch_via_channel、桥的启动自愈都保留；存量内嵌会话在折叠里仍显示状态和「退出」。要重新露出先拍板。
     - **2026-11-09 用户拍板：通道 C 整个撤掉**（实际只用过两次；「存到 Mesa」与点「官网」后在浏览器里下载等价，扩展报告的别处下载由收货链读浏览器设置覆盖，
       装扩展要开开发者模式、写各浏览器清单，维护成本远大于用处）。`extension/`、`browser_bridge.rs`、`mesa_helper` 的消息循环、收货链的 `dl-reports`、
-      卸载时删桥清单、打包带扩展目录一并删除；付费墙全文只走「官网」→ 浏览器下载 → 收货链 / 「关联」。下面通道 C 各条作废，留作记录。
-    - ~~**通道 C（浏览器扩展 + native messaging，`extension/` + `bin/mesa_helper.rs`~~
-      + `browser_bridge.rs`）**：扩展（MV3，ID 固定 `dmjplopfhbdamkihimfllomdmkfainnn`，manifest
-      内置 key）在文献页（有 citation_doi）插「存到 Mesa」——页内 fetch
-      （citation_pdf_url → 唯一 pdfish 链 → pdfish 内嵌；>40MB 改道浏览器下载栈
-      交给通道 A——Chrome 发往 native host 的单条消息上限 64MiB，base64 膨胀后
-      约 48MiB 即被拒发；跨源代取仅限与发起页同源的地址）取字节验魔数 → base64 →
-      service worker connectNative(`dev.ccode.mesa`) → helper 读 4 字节帧、按
-      helper-context.json 的当前项目调 `ccode_lib::helper_ingest`（同一落盘口径；
-      语境带这篇的 **title/doi**——PDF 阅读器页没有 citation_title 时用它起文件名，
-      禁止再落 `paper.pdf` / `paper-5.pdf`（清单短边 ≥8 对不上「已存」）；
-      `pick_paper_name_hint`：页上正经标题 → 同篇/匿名时的语境标题 → DOI；
-      **待获取清单认「已存」不靠文件名**（paper-5.pdf 照样认）：资源 name/note 写打开
-      那篇的标题/DOI，回执监听 `stamp_paper_identity` **并把通用文件名改成标题**；
-      对不上文件名时用 pending/helper-context 把最近落下的 PDF 挂到那一行并改名。
-      回执监听 **250ms**（旧 2s 让扩展「已存」明显慢于直接下载）。
-      待获取点「浏览器」的行加主题强调框（行内 `ring-inset ring-cta-bd`，避免
-      overflow 裁左右），框留到点下一篇才换。
-      语境 **24 小时过期**——过期回执要求先在 Mesa 里点一次「浏览器打开」；每次
-      收货追加 helper-receipts.jsonl 0600 回执日志，主程序消费对应 pending 并广播
-      `inst-papers-changed`（带 title/doi/saved），待获取清单对上即清「等待收货」）→ 回 `{ok, saved, project}`。
-      **工具栏图标优先走页内「存到 Mesa」**（与右下角按钮同一条 fetch）；出版商对
-      `chrome.downloads` 下载式请求常回 HTML（SD 型），旧口径会删掉垃圾文件让用户
-      看见「已删除」。downloads 只在没有 content script 时作末路。
-      「安装浏览器桥」写 NativeMessagingHosts 清单（macOS/
-      Linux 各浏览器目录、Windows 清单+注册表经 background_command），allowed_
-      origins 只锁扩展 ID；**启动时自愈**（清单里写死的 helper 绝对路径与应用
-      移动/重装后不一致就幂等重写）；扩展目录随打包资源就位到
-      `<config>/ccode/extension`（打包用户可点的稳定路径，安装结果里带实际路径）。
-      出版商看到的是真实登录用户的正常请求，零分型适配。
+      卸载时删桥清单、打包带扩展目录一并删除；付费墙全文只走「官网」→ 浏览器下载 → 收货链 / 「关联」。通道 C 原规格见 git 历史。
     - **2026-09-17 审计修复摘要**（全链 45 条，详见提交）：会话指纹含值哈希
       （重新登录立即落罐）；清除会话三步走（删文件 + 清登录窗 cookie store +
       关窗 + 轮询代际防复活）；会话「可信」判据（入口页 pre-auth Cookie 不点亮

@@ -303,7 +303,7 @@ catalog 条目不写 `apply_patch_tool_type`（freeform＝type=custom 工具会�
 - **「验证并获取」合并原「测试」/「获取模型」**：force 真实请求一次完成验证 + 拉目录 + 自动选模，不再走缓存与 ↻。选用已有网关的「获取模型」（现拉并写入网关目录）路径不变。
 - **表单 Base URL 是便利层，slots 是唯一真相（2026-09-26）**：网关编辑器只暴露一个 Base URL 输入框，`masterUrl` 仅存在于草稿态；**保存时 `effectiveSlotUrl(slots, key, masterUrl)` 把主输入折进五个槽再序列化**（`GatewayLibrary.tsx` save）。读取路径一直用这个函数（探测、拉目录、槽体检、告警都走它），所以只序列化原始 `slots` 会让「只填 Base URL、不展开槽区」的网关存成**五槽全空**：当次探测正常（读路径有 masterUrl 兜底），保存后地址凭空消失，再次打开全是空槽。禁止写回任何 `masterUrl` 字段——后端只有 `slots`。
 - **「同时绑到」**：新建网关时勾选额外 Agent，保存走 saveGateway → bindGateway×N（**不走 create_profile**——它一次只建一条绑定且只填一个槽）。槽位由 `gatewayDraftSlots` 拼装：主槽永远 = 表单 Base URL（预设不覆盖用户正在填的地址）；预设定义的其他槽以预设值为准（智谱 responses 专用端点不被同址回落盖掉）；无预设时额外 Agent 的槽回落同一地址（中转同址惯例）。额外绑定的协议由 `extraBindTargets` 推导（复用 `apiKindOf` 同族过滤；多协议 Agent 优先 openai——第三方端点最稳；kimi 官方 kimi 协议只认预设 `protocolByAgent` 显式给）。绑定失败**不回滚网关**，错误文案指路网关库补绑（避免重试再建重复网关）。
-- ~~**网关库新建即绑**：新建保存后自动展开 Agent 配置区，在库里直接选 Agent 和模型建绑定~~（2026-10-31 用户拍板推翻，见下条）。仍有效的部分：新建表单可选预设（同址只填主输入、分槽直填并展开槽区；推荐模型仅在目录为空时播种，不动手填内容）；`save_gateway` / `bind_gateway` command 返回保存后的 DTO（store 透传），前端禁止再用「列表末位」猜新建网关。
+- **网关库新建表单**：新建表单可选预设（同址只填主输入、分槽直填并展开槽区；推荐模型仅在目录为空时播种，不动手填内容）；`save_gateway` / `bind_gateway` command 返回保存后的 DTO（store 透传），前端禁止再用「列表末位」猜新建网关。
 - **建连接只有一个入口（2026-10-31 用户拍板）**：网关库里原先的「Agent 配置」（名称自动起、不能改，没有模型分工和 Claude 映射表，协议下拉列内部值，默认模型靠勾选顺序）撤掉，改为「用这个网关的连接」：列出已绑连接（点一下打开它的编辑弹层），底下「＋ 为此网关添加连接」打开预选好这个网关的添加连接弹层（`addConnectionDefaults` 的 `presetGatewayId`）；从库里进去的弹层关掉后回到库里这个网关。新建网关保存后自动展开这一块并滚到眼前。离开库前有没保存的修改先问（`confirmDiscard`）。
 
 **一键配置各 CLI（2026-11-04 用户拍板，`gateway-autoconfig.ts` / `GatewayAutoConfig.tsx`）**：网关库编辑页，给每个已安装 CLI 在这个网关上各建一条连接。规则：

@@ -3285,5 +3285,5 @@ macOS 用户还会在屏幕顶部的应用菜单里看到 About Mesa——系统
 | **本说明书** | 已经在用，想查某个按钮、某种状态、某个页面是什么意思 |
 | `CHANGELOG.md` | 升级之后，这一版改了哪些行为 |
 | [docs/architecture.md](../architecture.md) | 你在改 Mesa 本身，要知道为什么这样设计 |
-| [docs/conventions/](conventions/) | 你在改某一块功能，要遵守已拍板的硬约束 |
+| [docs/conventions/](../conventions/) | 你在改某一块功能，要遵守已拍板的硬约束 |
 
