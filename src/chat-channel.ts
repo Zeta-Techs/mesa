@@ -332,7 +332,7 @@ export function interruptRoute(opts: {
   return { viaChannel: false, sessionId: null };
 }
 
-/** 原生模式下这句该不该经通道发：斜杠 / ! 命令一般交给终端，唯 Codex 的 /compact 原生走 thread/compact/start 不必拉起 TUI */
+/** 原生模式下这句该不该经通道发：斜杠 / ! 命令一般交给终端，Codex / OpenCode 的 /compact 原生走协议压缩不必拉起 TUI */
 export function wantsChannelSend(
   native: boolean,
   message: string,
@@ -340,7 +340,7 @@ export function wantsChannelSend(
 ): boolean {
   if (!native) return false;
   const trimmed = message.trim();
-  if (kind === "codex" && trimmed === "/compact") return true;
+  if ((kind === "codex" || kind === "opencode") && trimmed === "/compact") return true;
   return !/^[/!]/.test(trimmed);
 }
 

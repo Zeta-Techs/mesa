@@ -27,19 +27,25 @@ const TRUNC_MARK: &str = "[…后台期间输出过多，较早画面未保留�
 /// 子进程开启 bracketed paste 模式（DECSET 2004）时输出的序列
 const BRACKETED_PASTE_ON: &[u8] = b"\x1b[?2004h";
 
-/// 实际打开的 PTY 与子进程句柄；无头 Codex 按需挂 TUI 模式在挂载前为 None
+/// 实际打开的 PTY 与子进程句柄；无头 Codex / OpenCode 按需挂 TUI 模式在挂载前为 None
 struct LivePty {
     writer: crate::pty_input::PtyInput,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
 }
 
+#[derive(Clone)]
+enum LazyTuiConfig {
+    Codex(crate::chat_channel::CodexLazyTuiConfig),
+    OpenCode(crate::chat_channel::OpenCodeLazyTuiConfig),
+}
+
 struct PtyEntry {
     live: Option<LivePty>,
-    /// 无头模式托管的服务进程号（如 Codex app-server，供关窗守卫 / cwd 探查 / 兜底清理）
+    /// 无头模式托管的服务进程号（Codex app-server / OpenCode serve，供关窗守卫 / cwd 探查 / 兜底清理）
     headless_pid: Option<u32>,
-    /// 按需挂载 Codex 远程 TUI 的启动材料；`live.is_none() && codex_attach.is_some()` 表示处于未挂 TUI 的轻量态
-    codex_attach: Option<crate::chat_channel::CodexLazyTuiConfig>,
+    /// 按需挂载远程 TUI 的启动材料；`live.is_none() && lazy_attach.is_some()` 表示处于未挂 TUI 的轻量态
+    lazy_attach: Option<LazyTuiConfig>,
     /// 标签可见才推流；不可见时输出进 backlog（优化 2）
     visible: Arc<AtomicBool>,
     /// 前端输出通道与隐藏期积压（同一把锁，补发严格先于实时块）
@@ -68,7 +74,7 @@ struct PtyEntry {
 
 impl PtyEntry {
     fn is_lazy_tui(&self) -> bool {
-        self.live.is_none() && self.codex_attach.is_some()
+        self.live.is_none() && self.lazy_attach.is_some()
     }
 }
 
@@ -680,7 +686,7 @@ pub struct SpawnResult {
     pub proxy_down: Option<String>,
     /// 这次按原生模式的纯协议运行时起了（PTY 里是 stdio 桥）；要了原生但这家 / 这个版本不支持、找不到桥时为 false（照旧终端模式）
     pub native_runtime: bool,
-    /// 这次按 Codex 无头服务起了（只起 app-server，尚未开 PTY 与 TUI）；前端推迟建 xterm，切到终端或发斜杠命令时再调 `pty_attach_codex_tui`
+    /// 这次按无头服务起了（Codex app-server / OpenCode serve，尚未开 PTY 与 TUI）；前端推迟建 xterm，切到终端或发斜杠命令时再调 `pty_attach_lazy_tui`
     #[serde(default)]
     pub lazy_tui: bool,
 }
@@ -980,7 +986,7 @@ fn spawn_tracked(
                 child,
             }),
             headless_pid: None,
-            codex_attach: None,
+            lazy_attach: None,
             visible: visible.clone(),
             sink: sink.clone(),
             flow: flow.clone(),
@@ -1421,11 +1427,11 @@ fn pty_spawn_sync(
     let mut prompt_dropped = plan.prompt_dropped;
     let native_runtime = native_plan.is_some();
     let mut lazy_tui = false;
-    // Codex 聊天原生模式（非分叉）：只起私有 app-server，不建 PTY、不起后台 TUI；
-    // 用户切到终端模式或发斜杠 / ! 命令时再经 `pty_attach_codex_tui` 连到同一台 app-server
-    let codex_headless = (native
+    // Codex / OpenCode 聊天原生模式（非分叉）：只起私有后台服务，不建 PTY、不起后台 TUI；
+    // 用户切到终端模式或发斜杠 / ! 命令时再经 `pty_attach_lazy_tui` 零重启挂上远程 TUI
+    let headless_lazy = (native
         && native_plan.is_none()
-        && agent_id == "codex"
+        && matches!(agent_id.as_str(), "codex" | "opencode")
         && fork_session_id.is_none()
         && !crate::process::shutting_down())
     .then(|| {
@@ -1438,20 +1444,37 @@ fn pty_spawn_sync(
             tui_env.push((crate::image_gen_chat::TAB_ENV.to_string(), tab.clone()));
         }
         let perm_tier = if discuss { Some("discuss") } else { native_mode };
-        crate::chat_channel::prepare_codex_headless(
-            link_claim_id.as_deref(),
-            &expand_tilde(&cwd),
-            &binary_path,
-            &command_args,
-            &channel_env_full,
-            &tui_env,
-            &plan.env_remove,
-            perm_tier,
-            resume_session_id.as_deref(),
-        )
+        match agent_id.as_str() {
+            "codex" => crate::chat_channel::prepare_codex_headless(
+                link_claim_id.as_deref(),
+                &expand_tilde(&cwd),
+                &binary_path,
+                &command_args,
+                &channel_env_full,
+                &tui_env,
+                &plan.env_remove,
+                perm_tier,
+                resume_session_id.as_deref(),
+            )
+            .map(|(p, pid, cfg)| (p, pid, LazyTuiConfig::Codex(cfg), "Codex")),
+            "opencode" => crate::chat_channel::prepare_opencode_headless(
+                link_claim_id.as_deref(),
+                &expand_tilde(&cwd),
+                &binary_path,
+                &command_args,
+                &channel_env_full,
+                &tui_env,
+                &plan.env_remove,
+                discuss,
+                native_mode,
+                resume_session_id.as_deref(),
+            )
+            .map(|(p, pid, cfg)| (p, pid, LazyTuiConfig::OpenCode(cfg), "OpenCode")),
+            _ => None,
+        }
     })
     .flatten();
-    let pty_id = if let Some((mut prepared, server_pid, attach_cfg)) = codex_headless {
+    let pty_id = if let Some((mut prepared, server_pid, attach_cfg, svc_name)) = headless_lazy {
         lazy_tui = true;
         prompt_dropped = plan.prompt_dropped || !plan.prompt_args.is_empty();
         let pty_id = uuid::Uuid::new_v4().to_string();
@@ -1465,7 +1488,7 @@ fn pty_spawn_sync(
             PtyEntry {
                 live: None,
                 headless_pid: Some(server_pid),
-                codex_attach: Some(attach_cfg),
+                lazy_attach: Some(attach_cfg),
                 visible,
                 sink,
                 flow,
@@ -1482,7 +1505,7 @@ fn pty_spawn_sync(
         let exit_app = app.clone();
         let exit_entries = manager.inner().entries.clone();
         let exit_pty_id = pty_id.clone();
-        crate::chat_channel::set_codex_on_exit(
+        crate::chat_channel::set_headless_on_exit(
             &mut prepared,
             Arc::new(move || {
                 let removed = {
@@ -1503,7 +1526,7 @@ fn pty_spawn_sync(
                             None,
                             "failed",
                             Some(-1),
-                            Some("Codex 后台服务意外退出"),
+                            Some(&format!("{svc_name} 后台服务意外退出")),
                         );
                     }
                     let _ = exit_app.emit(&format!("pty-exit-{exit_pty_id}"), -1i64);
@@ -1898,11 +1921,11 @@ pub fn pty_id_for_run(manager: tauri::State<'_, PtyManager>, run_id: String) -> 
         })
 }
 
-/// 按需为无头运行的 Codex 挂载远程 TUI（切到终端模式或发斜杠 / ! 命令时触发）：
-/// 复用同一个 app-server 与同一个 pty_id，不重启服务、不打断进行中的回合与后台任务。
+/// 按需为无头运行的 Codex / OpenCode 挂载远程 TUI（切到终端模式或发斜杠 / ! 命令时触发）：
+/// 复用同一个后台服务与同一个 pty_id，不重启服务、不打断进行中的回合与后台任务。
 /// 返回 `Ok(true)` 表示本次新挂上了 TUI，`Ok(false)` 表示此前已挂过（幂等）
 #[tauri::command]
-pub async fn pty_attach_codex_tui(
+pub async fn pty_attach_lazy_tui(
     app: AppHandle,
     pty_id: String,
     cols: Option<u16>,
@@ -1910,13 +1933,13 @@ pub async fn pty_attach_codex_tui(
 ) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _turn = spawn_turn();
-        attach_codex_tui_sync(&app, &app.state::<PtyManager>(), &pty_id, cols, rows)
+        attach_lazy_tui_sync(&app, &app.state::<PtyManager>(), &pty_id, cols, rows)
     })
     .await
-    .map_err(|e| format!("连接 Codex 终端失败: {e}"))?
+    .map_err(|e| format!("连接远程终端失败: {e}"))?
 }
 
-fn attach_codex_tui_sync(
+fn attach_lazy_tui_sync(
     app: &AppHandle,
     manager: &PtyManager,
     pty_id: &str,
@@ -1933,7 +1956,7 @@ fn attach_codex_tui_sync(
             return Ok(false);
         }
         let cfg = entry
-            .codex_attach
+            .lazy_attach
             .clone()
             .ok_or("当前进程不支持按需挂载终端")?;
         (
@@ -1945,31 +1968,41 @@ fn attach_codex_tui_sync(
             entry.bracketed_paste.clone(),
         )
     };
-    let state = crate::chat_channel::codex_thread_attach_state(pty_id)
-        .ok_or("Codex 实时通道已断开，无法挂载终端")?;
-    let tui_args = crate::chat_channel::codex_attach_args(
-        &cfg,
-        state.thread_id.as_deref(),
-        state.has_rollout,
-        state.current_model.as_deref(),
-        state.current_effort.as_deref(),
-        state.current_permission.as_deref(),
-    );
-    let armed_takeover = !state.has_rollout || state.thread_id.is_none();
-    if armed_takeover {
-        crate::chat_channel::set_codex_tui_takeover(pty_id, true);
-    }
-    let mut cmd = crate::process::pty_command(&cfg.binary, &tui_args);
-    for (k, v) in &cfg.env {
+    let (binary, cwd, tui_args, env, env_remove, armed_codex_takeover, label) = match cfg {
+        LazyTuiConfig::Codex(cfg) => {
+            let state = crate::chat_channel::codex_thread_attach_state(pty_id)
+                .ok_or("Codex 实时通道已断开，无法挂载终端")?;
+            let tui_args = crate::chat_channel::codex_attach_args(
+                &cfg,
+                state.thread_id.as_deref(),
+                state.has_rollout,
+                state.current_model.as_deref(),
+                state.current_effort.as_deref(),
+                state.current_permission.as_deref(),
+            );
+            let armed = !state.has_rollout || state.thread_id.is_none();
+            if armed {
+                crate::chat_channel::set_codex_tui_takeover(pty_id, true);
+            }
+            (cfg.binary, cfg.cwd, tui_args, cfg.env, cfg.env_remove, armed, "Codex")
+        }
+        LazyTuiConfig::OpenCode(cfg) => {
+            let sid = crate::chat_channel::opencode_session_id(pty_id);
+            let tui_args = crate::chat_channel::opencode_attach_args(&cfg, sid.as_deref());
+            (cfg.binary, cfg.cwd, tui_args, cfg.env, cfg.env_remove, false, "OpenCode")
+        }
+    };
+    let mut cmd = crate::process::pty_command(&binary, &tui_args);
+    for (k, v) in &env {
         cmd.env(k, v);
     }
-    for k in &cfg.env_remove {
+    for k in &env_remove {
         cmd.env_remove(k);
     }
-    configure_pty_env(&mut cmd, &cfg.cwd, PtyPurpose::Agent, run_id.as_deref());
+    configure_pty_env(&mut cmd, &cwd, PtyPurpose::Agent, run_id.as_deref());
 
     let disarm = || {
-        if armed_takeover {
+        if armed_codex_takeover {
             crate::chat_channel::set_codex_tui_takeover(pty_id, false);
         }
     };
@@ -1984,7 +2017,7 @@ fn attach_codex_tui_sync(
         Ok(c) => c,
         Err(e) => {
             disarm();
-            return Err(format!("启动 Codex 终端失败: {e}"));
+            return Err(format!("启动 {label} 终端失败: {e}"));
         }
     };
     let reader = match pair.master.try_clone_reader() {
@@ -3029,7 +3062,7 @@ mod tests {
                     "pty_spawn",
                     "shell_spawn",
                     "pty_spawn_custom",
-                    "pty_attach_codex_tui",
+                    "pty_attach_lazy_tui",
                     "pty_kill",
                     "pty_get_cwd",
                 ],
@@ -3840,21 +3873,21 @@ mod tests {
         assert_eq!(v["nativeRuntime"], true);
         assert_eq!(v["lazyTui"], false);
 
-        // 无头 Codex 按需挂 TUI：live=None + codex_attach=Some 时 pty_for_run 与 has_running_process 都认
+        // 无头 Codex / OpenCode 按需挂 TUI：live=None + lazy_attach=Some 时 pty_for_run 与 has_running_process 都认
         let mgr = PtyManager::default();
         mgr.entries.lock().unwrap().insert(
             "headless-1".into(),
             PtyEntry {
                 live: None,
                 headless_pid: Some(4242),
-                codex_attach: Some(crate::chat_channel::CodexLazyTuiConfig {
+                lazy_attach: Some(LazyTuiConfig::Codex(crate::chat_channel::CodexLazyTuiConfig {
                     binary: std::path::PathBuf::from("codex"),
                     cwd: "/proj".into(),
                     port: 12345,
                     tui_base_args: vec![],
                     env: vec![],
                     env_remove: vec![],
-                }),
+                })),
                 visible: Arc::new(AtomicBool::new(false)),
                 sink: Arc::new(Mutex::new(OutputSink::default())),
                 flow: Arc::new(FlowGate::default()),

@@ -679,11 +679,31 @@ test("Codex 无头按需挂 TUI：权限 / 模型 / 思考档走协议原地热�
   // 非 Codex 且 effortOptions 为空时仍不允许原地热切思考档
   assert.equal(nativeCanInlineEffort({ ...codexSnap, kind: "acp" }, "high"), false);
 
-  // /compact 仅在 Codex 原生通道走协议，其余斜杠 / ! 命令照旧按需挂终端
+  // /compact 在 Codex / OpenCode 原生通道走协议，其余斜杠 / ! 命令照旧按需挂终端
   assert.equal(wantsChannelSend(true, "/compact", "codex"), true);
   assert.equal(wantsChannelSend(true, "  /compact  ", "codex"), true);
+  assert.equal(wantsChannelSend(true, "/compact", "opencode"), true);
+  assert.equal(wantsChannelSend(true, "/models", "opencode"), false);
   assert.equal(wantsChannelSend(true, "/compact", "qwen"), false);
   assert.equal(wantsChannelSend(true, "/status", "codex"), false);
   assert.equal(wantsChannelSend(true, "!ls", "codex"), false);
   assert.equal(wantsChannelSend(false, "/compact", "codex"), false);
+
+  // OpenCode 无头通道：同连接注册模型可原地热切，换网关外模型自动回落重开
+  const ocSnap = snap({
+    agent: "opencode",
+    kind: "opencode",
+    connection: "connected",
+    nativeConfig: {
+      model: "e2e-default",
+      models: ["e2e-default", "e2e-picked"],
+      canSetModel: true,
+      effort: null,
+      effortOptions: [],
+      canSetEffort: false,
+    },
+  });
+  assert.equal(nativeCanInlineModel(ocSnap, "e2e-picked"), true);
+  assert.equal(nativeCanInlineModel(ocSnap, "other-provider-model"), false);
+  assert.equal(nativeCanInlineEffort(ocSnap, "high"), false);
 });

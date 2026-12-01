@@ -116,6 +116,7 @@ pub(crate) fn prepare(
         qwen_events: None,
         replier: None,
         codex: None,
+        opencode: None,
         sidecar: None,
         acp: Some(AcpPrep::bridge_only(listener, token, cwd, session_from_args(args))),
         session: None,

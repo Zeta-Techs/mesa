@@ -2093,6 +2093,187 @@ pub(crate) fn map_opencode(ev: &Value, st: &mut OpenCodeState) -> Vec<ChannelEve
     out
 }
 
+/// OpenCode 无头模式启动参数：SSE 连上后若无已有会话则主动建线（`POST /session` 或 `POST /api/session`），
+/// 若为接回则核实会话存在；同时保留模型/只讨论元数据供 `NativeConfig`、内联热切与 `/compact` 使用
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OpenCodeHeadlessBoot {
+    pub resume_session_id: Option<String>,
+    pub discuss: bool,
+    pub provider_id: Option<String>,
+    pub model_id: Option<String>,
+    pub available_models: Vec<String>,
+}
+
+/// OpenCode 按需挂 TUI 所需的全部启动材料（存入 PtyEntry，用户切终端或打斜杠 / ! 命令时零重启挂上）
+#[derive(Clone)]
+pub(crate) struct OpenCodeLazyTuiConfig {
+    pub binary: PathBuf,
+    pub cwd: String,
+    pub is_v2: bool,
+    pub server_url: String,
+    pub tui_base_args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub env_remove: Vec<String>,
+}
+
+/// OpenCode 通道运行时可变状态（当前 provider / 模型 / 可热切模型白名单 / 是否只讨论）
+#[derive(Clone, Debug, Default)]
+struct OpenCodeRuntime {
+    provider_id: Option<String>,
+    model_id: Option<String>,
+    available_models: Vec<String>,
+    discuss: bool,
+}
+
+fn opencode_native_config(rt: &OpenCodeRuntime) -> NativeConfigDto {
+    NativeConfigDto {
+        model: rt.model_id.clone(),
+        models: rt.available_models.clone(),
+        can_set_model: rt.provider_id.is_some(),
+        effort: None,
+        effort_options: Vec::new(),
+        can_set_effort: false,
+    }
+}
+
+/// 从 `OPENCODE_CONFIG_CONTENT` 抽出 `(provider_id, model_id, available_models)`：
+/// 同网关下的模型清单都注册在 `provider.<pid>.models`，可用于会话内零重启热切模型
+pub(crate) fn opencode_parse_inline_config(
+    env: &[(String, String)],
+) -> (Option<String>, Option<String>, Vec<String>) {
+    let Some(raw) = env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT")
+        .map(|(_, v)| v.as_str())
+    else {
+        return (None, None, Vec::new());
+    };
+    let Ok(cfg) = serde_json::from_str::<Value>(raw) else {
+        return (None, None, Vec::new());
+    };
+    let (mut provider_id, model_id) = cfg
+        .get("model")
+        .and_then(Value::as_str)
+        .and_then(|s| s.split_once('/'))
+        .map(|(p, m)| {
+            let p = p.trim();
+            let m = m.trim();
+            (
+                (!p.is_empty()).then(|| p.to_string()),
+                (!m.is_empty()).then(|| m.to_string()),
+            )
+        })
+        .unwrap_or((None, None));
+    if provider_id.is_none() {
+        provider_id = cfg
+            .get("provider")
+            .and_then(Value::as_object)
+            .and_then(|m| m.keys().next().cloned());
+    }
+    let mut models = Vec::new();
+    if let Some(pid) = provider_id.as_deref() {
+        if let Some(map) = cfg
+            .get("provider")
+            .and_then(|p| p.get(pid))
+            .and_then(|p| p.get("models"))
+            .and_then(Value::as_object)
+        {
+            for k in map.keys() {
+                let k = k.trim();
+                if !k.is_empty() && !models.iter().any(|x| x == k) {
+                    models.push(k.to_string());
+                }
+            }
+        }
+    }
+    if let Some(m) = model_id.as_deref() {
+        if !models.iter().any(|x| x == m) {
+            models.insert(0, m.to_string());
+        }
+    }
+    (provider_id, model_id, models)
+}
+
+/// 无头 `opencode serve` 不认 TUI 命令行上的 `--auto` / `--agent plan`：
+/// 把权限档与只讨论标记折进 `OPENCODE_CONFIG_CONTENT`（1.x 与 2.x 统一走内联配置）
+pub(crate) fn opencode_headless_server_env(
+    base_env: &[(String, String)],
+    discuss: bool,
+    permission_tier: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut env = base_env.to_vec();
+    if !discuss && permission_tier != Some("full") {
+        return env;
+    }
+    let idx = env.iter().rposition(|(k, _)| k == "OPENCODE_CONFIG_CONTENT");
+    let mut cfg: Value = idx
+        .and_then(|i| serde_json::from_str(&env[i].1).ok())
+        .filter(|v: &Value| v.is_object())
+        .unwrap_or_else(|| json!({}));
+    if discuss {
+        // readonly_launch_env 已注入 plan 权限；再补 default_agent=plan，让晚挂 attach 默认也进 plan
+        cfg["default_agent"] = json!("plan");
+    } else if permission_tier == Some("full") {
+        // 等价于 1.x TUI 的 --auto（1.19.6 GET /config 实测认 permission: {"*": "allow"}）
+        cfg["permission"] = json!({ "*": "allow" });
+    }
+    let text = cfg.to_string();
+    match idx {
+        Some(i) => env[i].1 = text,
+        None => env.push(("OPENCODE_CONFIG_CONTENT".into(), text)),
+    }
+    env
+}
+
+/// 拼出 OpenCode 按需挂 TUI 的最终命令行参数：
+/// - 1.x：`opencode attach <server_url> --dir <cwd> [--session <sid>]`
+/// - 2.x：`opencode [--server <server_url>] [--session <sid>] ...`（剥离冲突的 --standalone / --port / 旧 --session / --prompt）
+pub(crate) fn opencode_attach_args(
+    cfg: &OpenCodeLazyTuiConfig,
+    session_id: Option<&str>,
+) -> Vec<String> {
+    let sid = session_id.map(str::trim).filter(|s| !s.is_empty());
+    if !cfg.is_v2 {
+        let mut out = vec![
+            "attach".into(),
+            cfg.server_url.clone(),
+            "--dir".into(),
+            cfg.cwd.clone(),
+        ];
+        if let Some(s) = sid {
+            out.push("--session".into());
+            out.push(s.to_string());
+        }
+        return out;
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cfg.tui_base_args.len() {
+        let a = cfg.tui_base_args[i].as_str();
+        let next = cfg.tui_base_args.get(i + 1);
+        match a {
+            "--standalone" | "--auto" | "--fork" => {
+                i += 1;
+            }
+            "--server" | "--port" | "-s" | "--session" | "--prompt" | "--agent" => {
+                i += if next.is_some() { 2 } else { 1 };
+            }
+            _ => {
+                out.push(cfg.tui_base_args[i].clone());
+                i += 1;
+            }
+        }
+    }
+    out.push("--server".into());
+    out.push(cfg.server_url.clone());
+    if let Some(s) = sid {
+        out.push("--session".into());
+        out.push(s.to_string());
+    }
+    out
+}
+
 /// OpenCode 2.x 事件流状态；只跟 TUI 当前这个会话
 #[derive(Default)]
 pub(crate) struct OpenCode2State {
@@ -3476,6 +3657,7 @@ struct Channel {
     dirty: AtomicBool,
     replier: Mutex<Option<Replier>>,
     codex: Mutex<CodexState>,
+    opencode: Mutex<OpenCodeRuntime>,
     acp: Mutex<acp::AcpState>,
     claude: Mutex<claude_native::ClaudeState>,
     sidecar_pid: Mutex<Option<u32>>,
@@ -3602,6 +3784,12 @@ struct CodexPrep {
     on_exit: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
+/// OpenCode 无头私有服务准备句柄（1.x 与 2.x 共用）
+struct OpenCodePrep {
+    boot: Option<OpenCodeHeadlessBoot>,
+    on_exit: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
 /// pty_spawn 准备好、还没起进程时的旁路
 pub(crate) struct Prepared {
     agent: String,
@@ -3612,7 +3800,8 @@ pub(crate) struct Prepared {
     qwen_events: Option<PathBuf>,
     replier: Option<Replier>,
     codex: Option<CodexPrep>,
-    /// 旁路自起的服务进程（OpenCode 2.x 的 serve）：标签关时连进程树一起收
+    opencode: Option<OpenCodePrep>,
+    /// 旁路自起的服务进程（OpenCode 1.x/2.x 的 serve）：标签关时连进程树一起收
     sidecar: Option<u32>,
     /// 原生模式（ACP）：等桥连回来的监听口与令牌（acp.rs）
     acp: Option<acp::AcpPrep>,
@@ -3645,11 +3834,19 @@ impl Prepared {
     }
 }
 
-/// 为无头 Codex 挂接服务意外退出时的收尾回调（仅在 TUI 尚未挂载时关闭无头 PtyEntry）
-pub(crate) fn set_codex_on_exit(prepared: &mut Prepared, cb: Arc<dyn Fn() + Send + Sync>) {
+/// 为无头 Codex / OpenCode 挂接服务意外退出时的收尾回调（仅在 TUI 尚未挂载时关闭无头 PtyEntry）
+pub(crate) fn set_headless_on_exit(prepared: &mut Prepared, cb: Arc<dyn Fn() + Send + Sync>) {
     if let Some(c) = prepared.codex.as_mut() {
         c.on_exit = Some(cb);
+    } else if let Some(o) = prepared.opencode.as_mut() {
+        o.on_exit = Some(cb);
     }
+}
+
+/// 查询 OpenCode 通道当前已绑定的会话 id（供按需挂 TUI 拼 `--session <sid>`）
+pub(crate) fn opencode_session_id(pty_id: &str) -> Option<String> {
+    let ch = registry().lock().ok()?.get(pty_id)?.clone();
+    ch.tracker.lock().ok().and_then(|t| t.snap.session_id.clone())
 }
 
 fn version_at_least(agent: &str, min: (u32, u32, u32)) -> bool {
@@ -3970,6 +4167,66 @@ fn start_opencode2_server(
     Some((url, pid))
 }
 
+/// OpenCode 1.x 的无头私有服务：`opencode serve --hostname 127.0.0.1 --port <p>`，
+/// 口令走 `OPENCODE_SERVER_PASSWORD`，写入 `SERVER_PID_FILE` 供崩溃重启后清孤儿。
+fn start_opencode1_server(
+    binary: &Path,
+    cwd: &str,
+    env: &[(String, String)],
+    env_remove: &[String],
+    password: &str,
+    dir: &Path,
+) -> Option<(u16, u32)> {
+    let port = free_port()?;
+    let mut cmd = crate::process::background_command(binary);
+    cmd.args(["serve", "--hostname", "127.0.0.1", "--port", &port.to_string()]);
+    cmd.current_dir(cwd);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    for k in env_remove {
+        cmd.env_remove(k);
+    }
+    cmd.env("OPENCODE_SERVER_PASSWORD", password);
+    cmd.env_remove("OPENCODE_PASSWORD");
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    let mut child = cmd.spawn_tied_to_app().ok()?;
+    #[cfg(not(windows))]
+    let mut child = cmd.spawn().ok()?;
+    let pid = child.id();
+    record_server_pid(dir, pid);
+    let started = Instant::now();
+    let mut ready = false;
+    while started.elapsed() < OPENCODE2_READY_TIMEOUT {
+        if child.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !ready {
+        crate::pty::kill_process_tree(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Some((port, pid))
+}
+
 /// pty_spawn 在起进程前调用：按这家改启动参数（`args` 不含末尾的初始 prompt）、返回要加给 PTY 的环境变量
 /// 与旁路句柄。`server_env` = 交给 PTY 的完整环境（Codex 的 app-server 跑工具，要同一份）。
 pub(crate) fn prepare(
@@ -4005,6 +4262,7 @@ pub(crate) fn prepare(
                 qwen_events: None,
                 replier: None,
                 codex: None,
+                opencode: None,
                 sidecar: None,
                 acp: None,
                 session: None,
@@ -4036,6 +4294,7 @@ fn prepare_structured(
         qwen_events: None,
         replier: None,
         codex: None,
+        opencode: None,
         sidecar: None,
         acp: None,
         session: None,
@@ -4264,11 +4523,117 @@ pub(crate) fn prepare_codex_headless(
             writable_roots: crate::workspaces::papers_dir_for_worktree(cwd).into_iter().collect(),
             on_exit: None,
         }),
+        opencode: None,
         sidecar: None,
         acp: None,
         // 不得提前把 resume_session_id 填进 Prepared.session：必须等 boot_resume 回包真正绑定 st.thread 后
         // 再经 ChannelEvent::Session 放出，否则 Connected 一到前端就立刻发首句，撞上 st.thread == None
         // 报「还没认出这段对话，稍等一下再试」（2026-12-01 真机复现）
+        session: None,
+    };
+    Some((prepared, pid, attach_cfg))
+}
+
+/// OpenCode 无头按需挂 TUI 启动准备（1.x 与 2.x 统一支持）：
+/// 只拉起私有 `opencode serve`（1.x：`--hostname 127.0.0.1 --port <p>`；2.x：`--stdio --port 0`），不建 PTY、不起后台 TUI；
+/// SSE 连上后再由 `opencode_loop` 主动建会话或核实接回会话，并返回后续按需挂 TUI 所需的启动材料
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_opencode_headless(
+    tab_id: Option<&str>,
+    cwd: &str,
+    binary: &Path,
+    command_args: &[String],
+    server_env: &[(String, String)],
+    tui_env: &[(String, String)],
+    env_remove: &[String],
+    discuss: bool,
+    permission_tier: Option<&str>,
+    resume_session_id: Option<&str>,
+) -> Option<(Prepared, u32, OpenCodeLazyTuiConfig)> {
+    let is_v2 = crate::agents::opencode_v2();
+    if !is_v2 && !version_at_least("opencode", OPENCODE_PORT_MIN) {
+        return None;
+    }
+    let tab = tab_id.map(sanitize_tab).filter(|t| !t.is_empty())?;
+    let password = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let mut full_server_env = opencode_headless_server_env(server_env, discuss, permission_tier);
+    full_server_env.push(("CCODE_TAB_ID".into(), tab.clone()));
+    let (provider_id, model_id, available_models) = opencode_parse_inline_config(&full_server_env);
+
+    let (dir, server_url, pid, replier, pw_env_key) = if is_v2 {
+        let (url, pid) = start_opencode2_server(binary, cwd, &full_server_env, env_remove, &password)?;
+        (
+            None,
+            url.clone(),
+            pid,
+            Replier::OpenCode2 {
+                base: url,
+                password: password.clone(),
+            },
+            "OPENCODE_PASSWORD",
+        )
+    } else {
+        let dir = private_dir(&tab)?;
+        let Some((port, pid)) =
+            start_opencode1_server(binary, cwd, &full_server_env, env_remove, &password, &dir)
+        else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return None;
+        };
+        (
+            Some(dir),
+            format!("http://127.0.0.1:{port}"),
+            pid,
+            Replier::OpenCode {
+                port,
+                password: password.clone(),
+            },
+            "OPENCODE_SERVER_PASSWORD",
+        )
+    };
+
+    let mut full_tui_env = opencode_headless_server_env(tui_env, discuss, permission_tier);
+    full_tui_env.push(("CCODE_TAB_ID".into(), tab.clone()));
+    full_tui_env.push((pw_env_key.into(), password));
+    let attach_cfg = OpenCodeLazyTuiConfig {
+        binary: binary.to_path_buf(),
+        cwd: cwd.to_string(),
+        is_v2,
+        server_url,
+        tui_base_args: command_args.to_vec(),
+        env: full_tui_env,
+        env_remove: env_remove.to_vec(),
+    };
+    let boot = OpenCodeHeadlessBoot {
+        resume_session_id: resume_session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from),
+        discuss,
+        provider_id,
+        model_id,
+        available_models,
+    };
+    let prepared = Prepared {
+        agent: "opencode".into(),
+        tab_id: tab,
+        kind: "opencode",
+        dir,
+        hooks_log: None,
+        qwen_events: None,
+        replier: Some(replier),
+        codex: None,
+        opencode: Some(OpenCodePrep {
+            boot: Some(boot),
+            on_exit: None,
+        }),
+        sidecar: Some(pid),
+        acp: None,
+        // 无头态不得提前暴露 session：必须等 SSE 连上且 POST/GET session 确认后再放出，防止首句竞态
         session: None,
     };
     Some((prepared, pid, attach_cfg))
@@ -4322,6 +4687,7 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         qwen_events,
         replier,
         codex,
+        opencode,
         sidecar,
         acp,
         session,
@@ -4343,6 +4709,16 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         }
         st
     };
+    let initial_opencode_runtime = {
+        let mut rt = OpenCodeRuntime::default();
+        if let Some(b) = opencode.as_ref().and_then(|o| o.boot.as_ref()) {
+            rt.provider_id = b.provider_id.clone();
+            rt.model_id = b.model_id.clone();
+            rt.available_models = b.available_models.clone();
+            rt.discuss = b.discuss;
+        }
+        rt
+    };
     let channel = Arc::new(Channel {
         tab_id: tab_id.clone(),
         ui_tab: Mutex::new(tab_id.clone()),
@@ -4357,6 +4733,7 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         dirty: AtomicBool::new(true),
         replier: Mutex::new(replier),
         codex: Mutex::new(initial_codex_state),
+        opencode: Mutex::new(initial_opencode_runtime),
         acp: Mutex::new(acp::AcpState::default()),
         claude: Mutex::new(claude_native::ClaudeState::default()),
         sidecar_pid: Mutex::new(codex.as_ref().map(|c| c.pid).or(sidecar)),
@@ -4426,7 +4803,7 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
     }
     if kind == "opencode" {
         let ch = channel.clone();
-        tauri::async_runtime::spawn(async move { opencode_loop(ch).await });
+        tauri::async_runtime::spawn(async move { opencode_loop(ch, opencode).await });
     }
     if let Some(c) = codex {
         let ch = channel.clone();
@@ -4582,36 +4959,125 @@ fn basic_auth(password: &str) -> String {
     )
 }
 
-async fn opencode_loop(ch: Arc<Channel>) {
+async fn opencode_headless_boot_session(
+    client: &reqwest::Client,
+    base: &str,
+    password: &str,
+    is_v2: bool,
+    boot: &OpenCodeHeadlessBoot,
+) -> Result<(String, &'static str), String> {
+    let base = base.trim_end_matches('/');
+    if let Some(sid) = boot
+        .resume_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let mut url = reqwest::Url::parse(&format!("{base}/")).map_err(|e| e.to_string())?;
+        {
+            let mut segs = url.path_segments_mut().map_err(|_| "无法构造接回地址")?;
+            if is_v2 {
+                segs.push("api");
+            }
+            segs.extend(["session", sid]);
+        }
+        let resp = client
+            .get(url)
+            .header("Authorization", basic_auth(password))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("OpenCode 无头服务接回失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("OpenCode 无头接回会话失败（{}）", resp.status()));
+        }
+        return Ok((sid.to_string(), "resume"));
+    }
+    let url = if is_v2 {
+        format!("{base}/api/session")
+    } else {
+        format!("{base}/session")
+    };
+    let body = if boot.discuss {
+        json!({ "agent": "plan" })
+    } else {
+        json!({})
+    };
+    let resp = client
+        .post(&url)
+        .header("Authorization", basic_auth(password))
+        .timeout(Duration::from_secs(10))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("OpenCode 无头建会话失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("OpenCode 无头建会话失败（{}）", resp.status()));
+    }
+    let v: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("OpenCode 无头建会话回包异常：{e}"))?;
+    let sid = v
+        .get("id")
+        .or_else(|| v.pointer("/session/id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .ok_or_else(|| "OpenCode 无头建会话未返回会话编号".to_string())?;
+    Ok((sid, "startup"))
+}
+
+async fn opencode_loop(ch: Arc<Channel>, prep: Option<OpenCodePrep>) {
+    let finish = |ch: &Arc<Channel>, on_exit: Option<Arc<dyn Fn() + Send + Sync>>| {
+        disconnect(ch);
+        if !ch.stop.load(Ordering::Acquire) {
+            if let Some(cb) = on_exit {
+                cb();
+            }
+        }
+    };
     let v2 = ch.replier.lock().ok().and_then(|r| match r.as_ref() {
         Some(Replier::OpenCode2 { base, password }) => Some((base.clone(), password.clone())),
         _ => None,
     });
     if let Some((base, password)) = v2 {
-        return opencode2_loop(ch, base, password).await;
+        return opencode2_loop(ch, base, password, prep).await;
     }
+    let (mut boot, on_exit) = match prep {
+        Some(p) => (p.boot, p.on_exit),
+        None => (None, None),
+    };
     let (port, password) = match ch.replier.lock().ok().and_then(|r| match r.as_ref() {
         Some(Replier::OpenCode { port, password }) => Some((*port, password.clone())),
         _ => None,
     }) {
         Some(x) => x,
-        None => return,
+        None => {
+            finish(&ch, on_exit);
+            return;
+        }
     };
     let client = match reqwest::Client::builder().no_proxy().build() {
         Ok(c) => c,
-        Err(_) => return,
+        Err(_) => {
+            finish(&ch, on_exit);
+            return;
+        }
     };
     let mut state = OpenCodeState::default();
     let started = Instant::now();
+    let base = format!("http://127.0.0.1:{port}");
     while !ch.stop.load(Ordering::Acquire) {
         let resp = client
-            .get(format!("http://127.0.0.1:{port}/event"))
+            .get(format!("{base}/event"))
             .header("Authorization", basic_auth(&password))
             .send()
             .await;
         let Ok(mut resp) = resp else {
             if started.elapsed() >= Duration::from_secs(60) {
-                disconnect(&ch);
+                finish(&ch, on_exit);
                 return;
             }
             // TUI 的服务还没起来：开头 60 秒内重试，之后回退
@@ -4624,11 +5090,51 @@ async fn opencode_loop(ch: Arc<Channel>) {
             continue;
         };
         if !resp.status().is_success() {
-            if started.elapsed() >= Duration::from_secs(60) { disconnect(&ch); return; }
+            if started.elapsed() >= Duration::from_secs(60) {
+                finish(&ch, on_exit);
+                return;
+            }
             tokio_sleep(1000).await;
             continue;
         }
-        feed(&ch, vec![ChannelEvent::Connected]);
+        if let Some(b) = boot.take() {
+            match opencode_headless_boot_session(&client, &base, &password, false, &b).await {
+                Ok((sid, src)) => {
+                    state.session = Some(sid.clone());
+                    let cfg = ch
+                        .opencode
+                        .lock()
+                        .map(|rt| opencode_native_config(&rt))
+                        .unwrap_or_default();
+                    feed(
+                        &ch,
+                        vec![
+                            ChannelEvent::Connected,
+                            ChannelEvent::Session {
+                                id: sid,
+                                path: None,
+                                source: Some(src.into()),
+                            },
+                            ChannelEvent::NativeConfig(cfg),
+                        ],
+                    );
+                }
+                Err(detail) => {
+                    feed(
+                        &ch,
+                        vec![ChannelEvent::NativeFallback {
+                            kind: "compat",
+                            reason: format!("{detail}，已改用终端模式重开"),
+                        }],
+                    );
+                    tokio_sleep(250).await;
+                    finish(&ch, on_exit);
+                    return;
+                }
+            }
+        } else {
+            feed(&ch, vec![ChannelEvent::Connected]);
+        }
         // 按字节攒、整行再解码：一个汉字可能被切在两块网络数据之间，逐块解码会变成「�」
         let mut buf: Vec<u8> = Vec::new();
         while !ch.stop.load(Ordering::Acquire) {
@@ -4649,14 +5155,32 @@ async fn opencode_loop(ch: Arc<Channel>) {
             }
         }
         // SSE 没有可重放的游标，重连会漏掉断线期间的审批与收尾，不能继续沿用旧状态。
-        disconnect(&ch);
+        finish(&ch, on_exit);
         return;
     }
 }
 
 /// OpenCode 2.x 的事件流：`/api/event`（SSE，每帧 `{id, type, data}`）。服务是 Mesa 起的、PTY 前就绪，连不上多半是已经退了
-async fn opencode2_loop(ch: Arc<Channel>, base: String, password: String) {
+async fn opencode2_loop(
+    ch: Arc<Channel>,
+    base: String,
+    password: String,
+    prep: Option<OpenCodePrep>,
+) {
+    let finish = |ch: &Arc<Channel>, on_exit: Option<Arc<dyn Fn() + Send + Sync>>| {
+        disconnect(ch);
+        if !ch.stop.load(Ordering::Acquire) {
+            if let Some(cb) = on_exit {
+                cb();
+            }
+        }
+    };
+    let (mut boot, on_exit) = match prep {
+        Some(p) => (p.boot, p.on_exit),
+        None => (None, None),
+    };
     let Ok(client) = reqwest::Client::builder().no_proxy().build() else {
+        finish(&ch, on_exit);
         return;
     };
     let mut state = OpenCode2State::default();
@@ -4671,14 +5195,51 @@ async fn opencode2_loop(ch: Arc<Channel>, base: String, password: String) {
             Ok(r) if r.status().is_success() => r,
             _ => {
                 if started.elapsed() >= Duration::from_secs(30) {
-                    disconnect(&ch);
+                    finish(&ch, on_exit);
                     return;
                 }
                 tokio_sleep(300).await;
                 continue;
             }
         };
-        feed(&ch, vec![ChannelEvent::Connected]);
+        if let Some(b) = boot.take() {
+            match opencode_headless_boot_session(&client, &base, &password, true, &b).await {
+                Ok((sid, src)) => {
+                    state.session = Some(sid.clone());
+                    let cfg = ch
+                        .opencode
+                        .lock()
+                        .map(|rt| opencode_native_config(&rt))
+                        .unwrap_or_default();
+                    feed(
+                        &ch,
+                        vec![
+                            ChannelEvent::Connected,
+                            ChannelEvent::Session {
+                                id: sid,
+                                path: None,
+                                source: Some(src.into()),
+                            },
+                            ChannelEvent::NativeConfig(cfg),
+                        ],
+                    );
+                }
+                Err(detail) => {
+                    feed(
+                        &ch,
+                        vec![ChannelEvent::NativeFallback {
+                            kind: "compat",
+                            reason: format!("{detail}，已改用终端模式重开"),
+                        }],
+                    );
+                    tokio_sleep(250).await;
+                    finish(&ch, on_exit);
+                    return;
+                }
+            }
+        } else {
+            feed(&ch, vec![ChannelEvent::Connected]);
+        }
         let mut buf: Vec<u8> = Vec::new();
         while !ch.stop.load(Ordering::Acquire) {
             match resp.chunk().await {
@@ -4698,7 +5259,7 @@ async fn opencode2_loop(ch: Arc<Channel>, base: String, password: String) {
             }
         }
         // 2.x 的事件流同样没有续传游标（官方说明「断线期间的事件会丢」）：断了就交回读屏
-        disconnect(&ch);
+        finish(&ch, on_exit);
         return;
     }
 }
@@ -5209,6 +5770,7 @@ fn set_model_impl(tab_id: &str, model: &str) -> Result<String, String> {
         "acp" => acp::set_model(&ch, model),
         "claude-native" => claude_native::set_model(&ch, model),
         "codex" => codex_set_model(&ch, model),
+        "opencode" => opencode_set_model(&ch, model),
         _ => Err("当前模式不支持经通道热切模型".into()),
     }
 }
@@ -5357,25 +5919,144 @@ fn qwen_submit(ch: &Channel, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// OpenCode 1.x（`POST /session/<id>/prompt_async`）与 2.x（`POST /api/session/<id>/prompt`）发送请求的 URL 与请求体（纯函数，单测钉住）
+/// OpenCode 1.x / 2.x 原地热切模型（同 provider 内已注册的模型零重启切换）
+fn opencode_set_model(ch: &Channel, model: &str) -> Result<String, String> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return Err("模型名不能为空".into());
+    }
+    let (provider_id, model_id) = {
+        let rt = ch.opencode.lock().map_err(|_| "实时通道不可用")?;
+        let (pid, mid) = if let Some((p, m)) = trimmed.split_once('/') {
+            (p.trim().to_string(), m.trim().to_string())
+        } else {
+            let p = rt
+                .provider_id
+                .clone()
+                .ok_or("当前 OpenCode 连接缺少 provider 配置，请重开切模型")?;
+            (p, trimmed.to_string())
+        };
+        if pid.is_empty() || mid.is_empty() {
+            return Err("模型名不能为空".into());
+        }
+        if !rt.available_models.is_empty() && !rt.available_models.iter().any(|m| m == &mid) {
+            return Err(format!("模型 {mid} 不在当前连接清单内，需要重开切换"));
+        }
+        (pid, mid)
+    };
+    let v2 = ch
+        .replier
+        .lock()
+        .map_err(|_| "实时通道已关闭")?
+        .as_ref()
+        .and_then(|r| match r {
+            Replier::OpenCode2 { base, password } => Some((base.clone(), password.clone())),
+            _ => None,
+        });
+    if let Some((base, password)) = v2 {
+        let sid = ch
+            .tracker
+            .lock()
+            .ok()
+            .and_then(|t| t.snap.session_id.clone())
+            .ok_or("还没认出这段对话，稍等一下再试")?;
+        let mut url =
+            reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/'))).map_err(|e| e.to_string())?;
+        url.path_segments_mut()
+            .map_err(|_| "无法构造切模型请求")?
+            .extend(["api", "session", sid.as_str(), "model"]);
+        let body = json!({ "model": { "providerID": provider_id, "id": model_id } });
+        let status = tauri::async_runtime::block_on(async move {
+            reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?
+                .post(url)
+                .header("Authorization", basic_auth(&password))
+                .json(&body)
+                .send()
+                .await
+                .map(|r| r.status())
+                .map_err(|e| format!("切模型失败：{e}"))
+        })?;
+        if !status.is_success() {
+            return Err(format!("切模型失败（{status}）"));
+        }
+    }
+    let cfg = {
+        let mut rt = ch.opencode.lock().map_err(|_| "实时通道不可用")?;
+        rt.provider_id = Some(provider_id);
+        rt.model_id = Some(model_id.clone());
+        opencode_native_config(&rt)
+    };
+    feed(ch, vec![ChannelEvent::NativeConfig(cfg)]);
+    Ok(model_id)
+}
+
+/// OpenCode 1.x（`POST /session/<id>/prompt_async` / `/summarize`）与 2.x（`POST /api/session/<id>/prompt` / `/compact`）
+/// 发送请求的 URL 与请求体（纯函数，单测钉住）
 fn opencode_prompt_request(
     replier: &Replier,
     sid: &str,
     text: &str,
 ) -> Result<(reqwest::Url, String, Value), String> {
+    opencode_prompt_request_with_runtime(replier, sid, text, &OpenCodeRuntime::default())
+}
+
+fn opencode_prompt_request_with_runtime(
+    replier: &Replier,
+    sid: &str,
+    text: &str,
+    rt: &OpenCodeRuntime,
+) -> Result<(reqwest::Url, String, Value), String> {
+    let compact = text.trim() == "/compact";
     let (root, password, segments, body) = match replier {
-        Replier::OpenCode { port, password } => (
-            format!("http://127.0.0.1:{port}/"),
-            password.clone(),
-            vec!["session", sid, "prompt_async"],
-            json!({ "parts": [{ "type": "text", "text": text }] }),
-        ),
-        Replier::OpenCode2 { base, password } => (
-            format!("{}/", base.trim_end_matches('/')),
-            password.clone(),
-            vec!["api", "session", sid, "prompt"],
-            json!({ "text": text }),
-        ),
+        Replier::OpenCode { port, password } => {
+            if compact {
+                let (Some(pid), Some(mid)) = (rt.provider_id.as_deref(), rt.model_id.as_deref()) else {
+                    return Err("当前连接缺少模型信息，请改用终端执行 /compact".into());
+                };
+                (
+                    format!("http://127.0.0.1:{port}/"),
+                    password.clone(),
+                    vec!["session", sid, "summarize"],
+                    json!({ "providerID": pid, "modelID": mid }),
+                )
+            } else {
+                let mut obj = serde_json::Map::new();
+                obj.insert("parts".into(), json!([{ "type": "text", "text": text }]));
+                if let (Some(pid), Some(mid)) = (rt.provider_id.as_deref(), rt.model_id.as_deref()) {
+                    obj.insert("model".into(), json!({ "providerID": pid, "modelID": mid }));
+                }
+                if rt.discuss {
+                    obj.insert("agent".into(), json!("plan"));
+                }
+                (
+                    format!("http://127.0.0.1:{port}/"),
+                    password.clone(),
+                    vec!["session", sid, "prompt_async"],
+                    Value::Object(obj),
+                )
+            }
+        }
+        Replier::OpenCode2 { base, password } => {
+            if compact {
+                (
+                    format!("{}/", base.trim_end_matches('/')),
+                    password.clone(),
+                    vec!["api", "session", sid, "compact"],
+                    json!({}),
+                )
+            } else {
+                (
+                    format!("{}/", base.trim_end_matches('/')),
+                    password.clone(),
+                    vec!["api", "session", sid, "prompt"],
+                    json!({ "text": text }),
+                )
+            }
+        }
         _ => return Err("这版 OpenCode 还不能从聊天直接发，请改用终端模式打开".into()),
     };
     let mut url = reqwest::Url::parse(&root).map_err(|e| e.to_string())?;
@@ -5385,20 +6066,29 @@ fn opencode_prompt_request(
     Ok((url, password, body))
 }
 
-/// OpenCode 1.x / 2.x 原生发话（1.x：1.19.5 OpenAPI `prompt_async`；2.x：2.4.2 OpenAPI `/api/session/<id>/prompt`，默认 steer）
+/// OpenCode 1.x / 2.x 原生发话（1.x：1.19.5 OpenAPI `prompt_async` / `summarize`；2.x：2.4.2 OpenAPI `/api/session/<id>/prompt` / `compact`）
 fn opencode_prompt(ch: &Channel, text: &str) -> Result<(), String> {
-    let sid = ch
-        .tracker
-        .lock()
-        .ok()
-        .and_then(|t| t.snap.session_id.clone())
-        .ok_or("还没认出这段对话，稍等一下再发")?;
+    let (sid, running) = {
+        let t = ch.tracker.lock().map_err(|_| "实时通道不可用")?;
+        (
+            t.snap
+                .session_id
+                .clone()
+                .ok_or("还没认出这段对话，稍等一下再发")?,
+            is_open(&t.snap.turn),
+        )
+    };
+    let compact = text.trim() == "/compact";
+    if compact && running {
+        return Err("这一轮还没结束，等它结束再压缩上下文".into());
+    }
+    let rt = ch.opencode.lock().map(|r| r.clone()).unwrap_or_default();
     let (url, password, body) = {
         let guard = ch.replier.lock().map_err(|_| "实时通道已关闭")?;
         let replier = guard
             .as_ref()
             .ok_or_else(|| "这版 OpenCode 还不能从聊天直接发，请改用终端模式打开".to_string())?;
-        opencode_prompt_request(replier, &sid, text)?
+        opencode_prompt_request_with_runtime(replier, &sid, text, &rt)?
     };
     let status = tauri::async_runtime::block_on(async move {
         reqwest::Client::builder()
@@ -5416,6 +6106,9 @@ fn opencode_prompt(ch: &Channel, text: &str) -> Result<(), String> {
     })?;
     if !status.is_success() {
         return Err(format!("没发出去（{status}）"));
+    }
+    if compact {
+        feed(ch, vec![ChannelEvent::Notice("正在压缩上下文".into())]);
     }
     Ok(())
 }
@@ -5777,6 +6470,7 @@ mod tests {
             dirty: AtomicBool::new(false),
             replier: Mutex::new(None),
             codex: Mutex::new(CodexState::default()),
+            opencode: Mutex::new(OpenCodeRuntime::default()),
             acp: Mutex::new(acp::AcpState::default()),
             claude: Mutex::new(claude_native::ClaudeState::default()),
             sidecar_pid: Mutex::new(None),
@@ -8830,5 +9524,374 @@ mod e2e {
             last3.turn
         );
         println!("Phase 3 通过：无头接回已有对话 ({resumed_tid}) 立即发首句零竞态全绿！");
+    }
+
+    #[test]
+    fn opencode_headless_config_and_attach_args_cover_v1_and_v2() {
+        let base_env = vec![(
+            "OPENCODE_CONFIG_CONTENT".to_string(),
+            json!({
+                "provider": {
+                    "ccode-oc": {
+                        "models": {
+                            "e2e-default": { "name": "default" },
+                            "e2e-picked": { "name": "picked" }
+                        }
+                    }
+                },
+                "model": "ccode-oc/e2e-default"
+            })
+            .to_string(),
+        )];
+        let (pid, mid, models) = opencode_parse_inline_config(&base_env);
+        assert_eq!(pid.as_deref(), Some("ccode-oc"));
+        assert_eq!(mid.as_deref(), Some("e2e-default"));
+        assert!(models.iter().any(|m| m == "e2e-default"));
+        assert!(models.iter().any(|m| m == "e2e-picked"));
+
+        // full 权限折进 OPENCODE_CONFIG_CONTENT 的 permission: {"*": "allow"}
+        let full_env = opencode_headless_server_env(&base_env, false, Some("full"));
+        let full_cfg: Value = serde_json::from_str(
+            &full_env.iter().find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT").unwrap().1,
+        )
+        .unwrap();
+        assert_eq!(full_cfg["permission"]["*"], "allow");
+
+        // discuss 补齐 default_agent=plan
+        let plan_env = opencode_headless_server_env(&base_env, true, None);
+        let plan_cfg: Value = serde_json::from_str(
+            &plan_env.iter().find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT").unwrap().1,
+        )
+        .unwrap();
+        assert_eq!(plan_cfg["default_agent"], "plan");
+
+        // 1.x attach 参数：opencode attach <url> --dir <cwd> --session <sid>
+        let cfg1 = OpenCodeLazyTuiConfig {
+            binary: PathBuf::from("opencode"),
+            cwd: "/proj".into(),
+            is_v2: false,
+            server_url: "http://127.0.0.1:18100".into(),
+            tui_base_args: vec!["--auto".into(), "--session".into(), "old".into()],
+            env: vec![],
+            env_remove: vec![],
+        };
+        assert_eq!(
+            opencode_attach_args(&cfg1, Some("ses_live")),
+            vec!["attach", "http://127.0.0.1:18100", "--dir", "/proj", "--session", "ses_live"]
+        );
+
+        // 2.x attach 参数：剥掉冲突的 --standalone / --auto / --port / 旧 --session / --prompt，拼 --server 与最新 --session
+        let cfg2 = OpenCodeLazyTuiConfig {
+            binary: PathBuf::from("opencode"),
+            cwd: "/proj".into(),
+            is_v2: true,
+            server_url: "http://127.0.0.1:18200".into(),
+            tui_base_args: vec![
+                "--standalone".into(),
+                "--auto".into(),
+                "--session".into(),
+                "old".into(),
+                "--prompt".into(),
+                "hi".into(),
+                "--pure".into(),
+            ],
+            env: vec![],
+            env_remove: vec![],
+        };
+        assert_eq!(
+            opencode_attach_args(&cfg2, Some("ses_v2")),
+            vec!["--pure", "--server", "http://127.0.0.1:18200", "--session", "ses_v2"]
+        );
+    }
+
+    #[test]
+    fn opencode_prompt_request_with_runtime_handles_model_agent_and_compact() {
+        let rt = OpenCodeRuntime {
+            provider_id: Some("ccode-oc".into()),
+            model_id: Some("e2e-picked".into()),
+            available_models: vec!["e2e-default".into(), "e2e-picked".into()],
+            discuss: true,
+        };
+        let r1 = Replier::OpenCode { port: 18001, password: "p1".into() };
+        let (u1, _, b1) = opencode_prompt_request_with_runtime(&r1, "ses_1", "分析一下", &rt).unwrap();
+        assert_eq!(u1.as_str(), "http://127.0.0.1:18001/session/ses_1/prompt_async");
+        assert_eq!(b1["model"], json!({ "providerID": "ccode-oc", "modelID": "e2e-picked" }));
+        assert_eq!(b1["agent"], "plan");
+
+        let (uc1, _, bc1) = opencode_prompt_request_with_runtime(&r1, "ses_1", "/compact", &rt).unwrap();
+        assert_eq!(uc1.as_str(), "http://127.0.0.1:18001/session/ses_1/summarize");
+        assert_eq!(bc1, json!({ "providerID": "ccode-oc", "modelID": "e2e-picked" }));
+
+        let r2 = Replier::OpenCode2 { base: "http://127.0.0.1:18002".into(), password: "p2".into() };
+        let (uc2, _, bc2) = opencode_prompt_request_with_runtime(&r2, "ses_2", "/compact", &rt).unwrap();
+        assert_eq!(uc2.as_str(), "http://127.0.0.1:18002/api/session/ses_2/compact");
+        assert_eq!(bc2, json!({}));
+    }
+
+    /// 真机端到端验真（Windows ConPTY + 真实 opencode CLI + 本地假网关）：
+    /// 1) 无头启动 opencode serve → POST /session → 首句触发 bash 审批 → 聊天通道批准生成探针文件 →
+    ///    协议内原地热切模型 + `/compact` → 同服务按需晚挂 `opencode attach` 并经通道发第二轮同步验证；
+    /// 2) 无头接回已有会话 → `session_id` 出现瞬间立刻发首句零竞态跑完第三轮
+    #[test]
+    #[ignore]
+    fn e2e_opencode_headless_lazy_tui() {
+        let plans: Value = serde_json::from_str(
+            &std::fs::read_to_string(std::env::var("E2E_PLANS").expect("E2E_PLANS")).unwrap(),
+        )
+        .unwrap();
+        let plan = &plans["opencode"];
+        let home = std::env::temp_dir().join(format!("mesa-e2e-oc-lazy-{}", uuid::Uuid::new_v4().simple()));
+        let work = home.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+
+        let strs = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default()
+        };
+        let args = strs(&plan["args"]);
+        let mut base_env: Vec<(String, String)> = plan["env"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| {
+                        let k = p.get(0)?.as_str()?;
+                        let v = p.get(1)?.as_str()?;
+                        Some((k.to_string(), v.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // 开启 bash: ask，验证无头模式下真实弹出 permission.asked 并经 HTTP 通道批准执行
+        if let Some((_, val)) = base_env.iter_mut().find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT") {
+            let mut cfg: Value = serde_json::from_str(val).unwrap();
+            cfg["permission"] = json!({ "bash": "ask" });
+            *val = cfg.to_string();
+        }
+        let home_s = home.to_string_lossy().into_owned();
+        base_env.push(("HOME".into(), home_s.clone()));
+        base_env.push(("USERPROFILE".into(), home_s.clone()));
+        base_env.push(("XDG_DATA_HOME".into(), home.join("data").to_string_lossy().into_owned()));
+        base_env.push(("XDG_CONFIG_HOME".into(), home.join("config").to_string_lossy().into_owned()));
+        base_env.push(("XDG_CACHE_HOME".into(), home.join("cache").to_string_lossy().into_owned()));
+        base_env.push(("XDG_STATE_HOME".into(), home.join("state").to_string_lossy().into_owned()));
+        let env_remove = strs(&plan["env_remove"]);
+        let bin = crate::agents::resolve_binary("opencode").expect("本机已装 opencode");
+        let work_s = work.to_string_lossy().into_owned();
+
+        // ===== Phase 1：无头新开 → 首轮审批 → 热切模型 + /compact → 晚挂 opencode attach + 第二轮 =====
+        let (prepared1, _pid1, attach_cfg1) = prepare_opencode_headless(
+            Some("e2e-oc-1"),
+            &work_s,
+            &bin,
+            &args,
+            &base_env,
+            &base_env,
+            &env_remove,
+            false,
+            None,
+            None,
+        )
+        .expect("Phase 1 应成功启动无头 opencode serve");
+        assert!(prepared1.session.is_none(), "无头新开不得提前暴露 session");
+        let snaps1: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps1_bg = snaps1.clone();
+        start_with_sink(
+            "e2e-oc-pty-1",
+            prepared1,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps1_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+        let t0 = Instant::now();
+        let sid1 = loop {
+            assert!(t0.elapsed() < Duration::from_secs(20), "Phase 1 无头 OpenCode 超时未建会话");
+            let cur = snaps1.lock().unwrap().last().cloned();
+            if let Some(s) = cur {
+                if s.connection == Some("connected") && s.session_id.is_some() && s.native_config.is_some() {
+                    break s.session_id.unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        send_impl("e2e-oc-1", "TRIGGER_TOOL 跑一下").expect("无头 OpenCode 首轮发话应成功");
+        let probe = work.join("mesa_probe.txt");
+        let mut approved = false;
+        let t1 = Instant::now();
+        while t1.elapsed() < Duration::from_secs(40) {
+            let last = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+            if !approved {
+                if let Some(a) = last.approval.as_ref().filter(|a| a.replyable && a.request_id.is_some()) {
+                    tauri::async_runtime::block_on(reply_impl(
+                        "e2e-oc-1",
+                        a.request_id.as_deref().unwrap(),
+                        "allow",
+                        None,
+                        None,
+                    ))
+                    .expect("OpenCode 无头审批批准应成功");
+                    approved = true;
+                    println!("OpenCode Phase 1：无头审批已批准 ({})", a.request_id.as_deref().unwrap_or(""));
+                }
+            }
+            if last.turn.as_ref().is_some_and(|t| matches!(t.status, "completed" | "failed" | "cancelled")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let last1 = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(approved, "无头 OpenCode 首轮应弹出 bash 审批并批准");
+        assert_eq!(last1.turn.as_ref().map(|t| t.status), Some("completed"), "首轮应完成: {:?}", last1.turn);
+        assert!(probe.exists(), "批准后命令应真实执行生成 mesa_probe.txt");
+
+        // 协议内原地热切模型 + /compact
+        assert_eq!(set_model_impl("e2e-oc-1", "e2e-picked").as_deref(), Ok("e2e-picked"));
+        send_impl("e2e-oc-1", "/compact").expect("无头 OpenCode /compact 应经 /summarize 成功");
+        std::thread::sleep(Duration::from_millis(400));
+        let tc = Instant::now();
+        while tc.elapsed() < Duration::from_secs(15) {
+            let open = snaps1
+                .lock()
+                .unwrap()
+                .last()
+                .and_then(|s| s.turn.as_ref())
+                .is_some_and(|t| matches!(t.status, "running" | "waiting"));
+            if !open {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        // 按需晚挂 TUI（Windows ConPTY）并经通道发第二轮
+        let cur_sid = opencode_session_id("e2e-oc-pty-1").expect("应查得到 OpenCode 会话 id");
+        assert_eq!(cur_sid, sid1);
+        let tui_args = opencode_attach_args(&attach_cfg1, Some(&cur_sid));
+        let mut cmd = crate::process::pty_command(&attach_cfg1.binary, &tui_args);
+        for (k, v) in &attach_cfg1.env {
+            cmd.env(k, v);
+        }
+        for k in &attach_cfg1.env_remove {
+            cmd.env_remove(k);
+        }
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("TERM_PROGRAM", "Mesa");
+        cmd.cwd(&attach_cfg1.cwd);
+        let pair = portable_pty::native_pty_system()
+            .openpty(portable_pty::PtySize { rows: 36, cols: 120, pixel_width: 0, pixel_height: 0 })
+            .expect("openpty");
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn opencode attach");
+        let mut reader = pair.master.try_clone_reader().expect("reader");
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().expect("writer")));
+        let screen = Arc::new(Mutex::new(String::new()));
+        let screen_bg = screen.clone();
+        let writer_bg = writer.clone();
+        std::thread::spawn(move || {
+            let mut queries = crate::term_query::QueryScanner::with_headless_dsr(false, true);
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                for reply in queries.feed(&buf[..n]) {
+                    if let Ok(mut w) = writer_bg.lock() {
+                        let _ = w.write_all(&reply);
+                        let _ = w.flush();
+                    }
+                }
+                screen_bg.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        });
+        std::thread::sleep(Duration::from_secs(3));
+        let prev_seq = snaps1.lock().unwrap().last().and_then(|s| s.turn.as_ref().map(|t| t.seq)).unwrap_or(0);
+        send_impl("e2e-oc-1", "SECOND_TURN_OC_LAZY").expect("晚挂 TUI 后第二轮应成功");
+        let t2 = Instant::now();
+        while t2.elapsed() < Duration::from_secs(25) {
+            let last = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+            if last.turn.as_ref().is_some_and(|t| t.seq > prev_seq && t.status == "completed") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        let last2 = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+        let scr = crate::updater::strip_ansi_keep_cr(&screen.lock().unwrap());
+        let tui_pid = child.process_id();
+        close_for_pty("e2e-oc-pty-1");
+        if let Some(pid) = tui_pid {
+            crate::pty::kill_process_tree(pid);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            last2.turn.as_ref().is_some_and(|t| t.seq > prev_seq && t.status == "completed"),
+            "OpenCode 晚挂 TUI 后第二轮应完成：{:?}",
+            last2.turn
+        );
+        assert!(
+            !scr.trim().is_empty(),
+            "晚挂 opencode attach 应在 ConPTY 里画出界面"
+        );
+        println!("OpenCode Phase 1 通过：无头审批 + 模型热切 + /compact + 晚挂 attach 第二轮全绿！");
+
+        // ===== Phase 2：无头接回已有会话 → session_id 出现瞬间立刻发首句零竞态 =====
+        let (prepared2, _pid2, _attach_cfg2) = prepare_opencode_headless(
+            Some("e2e-oc-2"),
+            &work_s,
+            &bin,
+            &args,
+            &base_env,
+            &base_env,
+            &env_remove,
+            false,
+            None,
+            Some(&sid1),
+        )
+        .expect("Phase 2 应成功启动无头接回 opencode serve");
+        assert!(prepared2.session.is_none(), "无头接回不得提前暴露 session");
+        let snaps2: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps2_bg = snaps2.clone();
+        start_with_sink(
+            "e2e-oc-pty-2",
+            prepared2,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps2_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+        let t3 = Instant::now();
+        let resumed_sid = loop {
+            assert!(t3.elapsed() < Duration::from_secs(20), "Phase 2 无头接回超时未绑定会话");
+            let cur = snaps2.lock().unwrap().last().cloned();
+            if let Some(s) = cur {
+                if s.connection == Some("connected") && s.session_id.is_some() {
+                    break s.session_id.unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(resumed_sid, sid1, "无头接回的会话编号应与原会话一致");
+        send_impl("e2e-oc-2", "THIRD_TURN_OC_RESUME").expect("无头接回首句应零竞态成功");
+        let t4 = Instant::now();
+        while t4.elapsed() < Duration::from_secs(25) {
+            let last = snaps2.lock().unwrap().last().cloned().unwrap_or_default();
+            if last.turn.as_ref().is_some_and(|t| t.status == "completed") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let last3 = snaps2.lock().unwrap().last().cloned().unwrap_or_default();
+        close_for_pty("e2e-oc-pty-2");
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(
+            last3.turn.as_ref().map(|t| t.status),
+            Some("completed"),
+            "OpenCode Phase 2 无头接回首轮应完成：{:?}",
+            last3.turn
+        );
+        println!("OpenCode Phase 2 通过：无头接回已有对话 ({resumed_sid}) 立即发首句零竞态全绿！");
     }
 }

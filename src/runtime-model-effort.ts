@@ -77,8 +77,9 @@ export function useRuntimeModelEffort(opts: {
   const cliVersion = useAppStore((s) => s.agents.find((a) => a.id === agentId)?.version ?? null);
   /** 原生模式的纯协议运行时（ACP 七家 / Claude -p 没有终端界面）：不往终端打 /model 或 /effort */
   const native = status?.nativeRuntime === true;
-  /** 经结构化通道原地热切（ACP / Claude 原生，以及 Codex app-server 的 thread/settings/update） */
-  const protocolInline = native || (channel?.kind === "codex" && channel.connection === "connected");
+  /** 经结构化通道原地热切（ACP / Claude 原生，以及 Codex / OpenCode 无头通道） */
+  const protocolInline =
+    native || ((channel?.kind === "codex" || channel?.kind === "opencode") && channel.connection === "connected");
   /** 原生模式且通道支持原地热切模型（ACP / Claude set_model / Codex thread/settings/update） */
   const modelInlineNative = Boolean(protocolInline && inlineSwitch && nativeCanInlineModel(channel));
   /** 原生模式且通道支持原地热切思考档（ACP / Codex thread/settings/update） */

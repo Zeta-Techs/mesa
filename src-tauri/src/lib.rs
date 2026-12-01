@@ -713,7 +713,7 @@ pub fn run() {
             global_config::restore_original_backup,
             pty::pty_spawn,
             pty::pty_spawn_custom,
-            pty::pty_attach_codex_tui,
+            pty::pty_attach_lazy_tui,
             pty::pty_id_for_run,
             pty::pty_adopt_tab,
             runs::run_open,

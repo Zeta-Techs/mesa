@@ -3720,7 +3720,7 @@ export const TerminalView = memo(function TerminalView({
       return;
     }
     if (lazyTuiRef.current) {
-      void attachCodexTuiIfNeeded(id).then((ok) => {
+      void attachLazyTuiIfNeeded(id).then((ok) => {
         if (!ok || !mountedRef.current || ptyIdRef.current !== id) return;
         void waitAgentInputReady(id).then(() => {
           if (!mountedRef.current || ptyIdRef.current !== id) return;
@@ -4126,7 +4126,7 @@ export const TerminalView = memo(function TerminalView({
       nativeMode &&
       !customRuntimeId &&
       !shellOnly &&
-      (nativeRuntime(agentId) || agentId === "codex") &&
+      (nativeRuntime(agentId) || agentId === "codex" || agentId === "opencode") &&
       nativeModeAllowed(agentId, selectedProfile?.accountType ?? null) &&
       (!forkSessionId || agentId === "claude-code"),
   );
@@ -4155,8 +4155,8 @@ export const TerminalView = memo(function TerminalView({
     return true;
   }
 
-  /** 无头 Codex 按需挂载远程 TUI：切到终端模式、发斜杠 / ! 命令或遇到仅终端可答的提示时现建 xterm 并连上同一台 app-server */
-  async function attachCodexTuiIfNeeded(targetPtyId: string): Promise<boolean> {
+  /** 无头 Codex / OpenCode 按需挂载远程 TUI：切到终端模式、发斜杠 / ! 命令或遇到仅终端可答的提示时现建 xterm 并连上同一后台服务 */
+  async function attachLazyTuiIfNeeded(targetPtyId: string): Promise<boolean> {
     if (!lazyTuiRef.current) return true;
     if (ptyIdRef.current !== targetPtyId) return false;
     const inflight = lazyAttachPromiseRef.current;
@@ -4172,7 +4172,7 @@ export const TerminalView = memo(function TerminalView({
         const fitted = term ? fittedPtySize(fitRef.current, term) : null;
         const cols = fitted?.cols ?? 120;
         const rows = fitted?.rows ?? 36;
-        const attached = await invoke<boolean>("pty_attach_codex_tui", {
+        const attached = await invoke<boolean>("pty_attach_lazy_tui", {
           ptyId: targetPtyId,
           cols,
           rows,
@@ -4207,7 +4207,7 @@ export const TerminalView = memo(function TerminalView({
         }
         return true;
       } catch (e) {
-        setNotice(`没能连接 Codex 终端：${String(e)}`);
+        setNotice(`没能连接远程终端：${String(e)}`);
         return false;
       } finally {
         if (lazyAttachPromiseRef.current?.ptyId === targetPtyId) {
@@ -4224,7 +4224,7 @@ export const TerminalView = memo(function TerminalView({
     if (coveredByChat || !running) return;
     const id = ptyIdRef.current;
     if (!id || !lazyTuiRef.current) return;
-    void attachCodexTuiIfNeeded(id);
+    void attachLazyTuiIfNeeded(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coveredByChat, running, activePtyId]);
 
@@ -6320,7 +6320,7 @@ export const TerminalView = memo(function TerminalView({
       }
       // 仅终端可答的提示（如 Codex requestUserInput / elicitation）：在后台顺手把 TUI 挂上去，让读屏或切终端都能直接答
       if (snap.approval && !snap.approval.replyable && ptyIdRef.current) {
-        void attachCodexTuiIfNeeded(ptyIdRef.current);
+        void attachLazyTuiIfNeeded(ptyIdRef.current);
       }
     }
     if (snap.nativeConfig) {
@@ -6907,11 +6907,11 @@ export const TerminalView = memo(function TerminalView({
     // 原生分叉只在第一次启动用（launch 成功即从标签清掉）；换了目录 / Agent 分不了原会话
     const forkFrom = relayLaunch || resumeFrom || sessionMoved ? undefined : forkSessionId;
     const isResume = Boolean(resumeFrom);
-    // 预期走纯协议原生运行或无头 Codex 且当前在聊天层：先不建 xterm（若后端实际回落到终端，下面 pty_spawn 回来再补 ensureTerminal）
+    // 预期走纯协议原生运行或无头 Codex / OpenCode 且当前在聊天层：先不建 xterm（若后端实际回落到终端，下面 pty_spawn 回来再补 ensureTerminal）
     const expectNativeRuntime = Boolean(
       coveredByChatRef.current &&
         nativeModeRef.current &&
-        (nativeRuntime(agentId) || agentId === "codex") &&
+        (nativeRuntime(agentId) || agentId === "codex" || agentId === "opencode") &&
         nativeModeAllowed(agentId, selectedProfile?.accountType ?? null) &&
         (!forkFrom || agentId === "claude-code"),
     );
@@ -7063,10 +7063,11 @@ export const TerminalView = memo(function TerminalView({
         // 会话恢复（无则全新会话）；换了目录 / Agent 不再接原会话
         resumeSessionId: resumeFrom ?? null,
         forkSessionId: forkFrom ?? null,
-        // 原生模式：纯协议运行时（Kimi / Claude API 等）起 stdio 桥；Codex 聊天层起无头 app-server（按需挂 TUI）
+        // 原生模式：纯协议运行时（Kimi / Claude API 等）起 stdio 桥；Codex / OpenCode 聊天层起无头后台服务（按需挂 TUI）
         native:
           nativeModeRef.current &&
-          (nativeRuntime(agentId) || (agentId === "codex" && coveredByChatRef.current)),
+          (nativeRuntime(agentId) ||
+            ((agentId === "codex" || agentId === "opencode") && coveredByChatRef.current)),
         resumeProvider: relayLaunch ? relayLaunch.provider : sessionMoved ? null : (resumeProvider ?? null),
         // 一键开步的首条指令（恢复会话由后端忽略注入）
         initialPrompt: (options?.prompt ?? promptText).trim() || null,
@@ -7562,7 +7563,13 @@ export const TerminalView = memo(function TerminalView({
       Codex 原生模式把说的话和 /compact 交给通道（其余斜杠 / ! 命令按需挂终端执行） */
   function channelOwnsSend(text: string): boolean {
     if (nativeRuntimeKind(channelRef.current?.kind) || launchedNativeRef.current) return true;
-    const kind = channelRef.current?.kind ?? (launchAgentRef.current === "codex" ? "codex" : null);
+    const kind =
+      channelRef.current?.kind ??
+      (launchAgentRef.current === "codex"
+        ? "codex"
+        : launchAgentRef.current === "opencode"
+          ? "opencode"
+          : null);
     return wantsChannelSend(nativeModeRef.current, text, kind);
   }
 
@@ -7605,10 +7612,10 @@ export const TerminalView = memo(function TerminalView({
 
   async function writeChatMessage(ptyId: string, text: string): Promise<ChatSendResult> {
     if (lazyTuiRef.current) {
-      const ok = await attachCodexTuiIfNeeded(ptyId);
+      const ok = await attachLazyTuiIfNeeded(ptyId);
       if (!ok) {
         liveHoldRef.current = false;
-        return { error: "没能连接 Codex 终端，请切到终端模式再试" };
+        return { error: "没能连接远程终端，请切到终端模式再试" };
       }
     }
     await waitAgentInputReady(ptyId);

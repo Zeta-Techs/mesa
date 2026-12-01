@@ -394,6 +394,7 @@ pub(crate) fn prepare(
         qwen_events: None,
         replier: None,
         codex: None,
+        opencode: None,
         sidecar: None,
         acp: Some(AcpPrep {
             listener,
