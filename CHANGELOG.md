@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 改进：**项目助手一档（持久只读 Agent + Mesa MCP 工具）经 ACP `mcpServers` 扩展至 Kimi Code**——绑定 Kimi Code 连接（含其下第三方模型网关与官方账号，要求 Kimi CLI ≥ 2.7.0 非旧版）时，项目助手现经 `kimi acp` 零污染挂接本地只读 + 提议 stdio MCP（`mesa_helper assistant-mcp`），固定切入只读 `plan` 模式并叠加宿主侧 fail-closed 工具审批白名单（仅放行 Mesa 12 个工具与只读文件/检索工具，写文件/执行命令/子 Agent/外网抓取一律拦下），支持逐字流式预览、MCP 步骤白话提示、多模态原生截图直传、`session/load` 多轮上下文续接与 `session/cancel` 随时停止；会话立即标为 `internal` 不混入项目对话列表。
 - 改进：**Codex 侧边对话复用主对话已常驻的 `app-server` 发起原生无落盘只读分叉（`thread/fork`）**——当主对话是正在运行的 Codex 会话（且侧边未切换到其他网关连接）时，侧边提问直接经短连 WebSocket 在同一私有 `app-server` 上发起 `ephemeral: true` + `sandbox: "read-only"` + `approvalPolicy: "never"` 线程分叉，零额外进程冷启动、完整继承原对话记忆（不再截断为 4 万字文本副本）、不写入任何 rollout 记录、支持主对话流式生成期间并发提问与实时流式/随时停止（`turn/interrupt` + `thread/unsubscribe`）；历史归档会话或旧版 CLI 不可用时自动无感回落至 `codex exec --ephemeral` 只读副本。
 - 改进：**聊天页「侧边对话（`/btw`）」接入实时流式输出、步骤提示与随时停止取消**——① 后端 `chat_ask_aside` 复用项目助手同源的 `StreamState` 与事件通道 `aside-stream-<streamId>`，逐段推送脱敏后的实时回答预览及只读查文件步骤（覆盖 Claude Code / Codex / Kimi Code / Grok Build / Antigravity CLI），不再黑盒干等整轮跑完；② 新增 `chat_ask_aside_cancel` 取消命令，回答进行中右侧发送块切换为停止按钮，点击立即终止后台 CLI 子进程并将原问题放回输入框以便修改重发，关闭或清空进行中的侧边页签、切换主会话或卸载组件时同步自动终止对应子进程，避免后台继续消耗额度。
 - 改进：**隐藏正常原生聊天时模型菜单右上角的常驻信息图标，兼容模式与新版 CLI 提醒统一改用信息图标（不再使用烧瓶）**——常规原生对话不再在模型菜单右上角常驻 `i` 气泡；仅在兼容模式（测试版 / 简化）或本机 CLI 版本新于 Mesa 核对版本时显示中性信息图标，点开仍可查看说明与回退终端入口。

@@ -11,8 +11,10 @@ import {
   mentionedStep,
   wantsInspect as wantsInspectFn,
   historyBlock,
+  INSPECT_AGENTS,
   parseAssistantAnswer,
   resolveTurnParts,
+  TIER1_ASSISTANT_AGENTS,
 } from "../src/project-assistant.ts";
 
 test("动作标记：只认白名单，按钮文字由前端生成，最多三个", () => {
@@ -626,4 +628,11 @@ test("历史问答搜索：支持大小写无关与空格分多词联合过滤�
     ["帮我查 bib 重复"],
   );
   assert.equal(filterTurnsByQuery(turns, "不存在的词").length, 0);
+});
+
+test("第一档真 Agent 持久会话支持 Claude Code / Codex / Kimi Code，且均属于进程级只读查看集合", () => {
+  assert.deepEqual([...TIER1_ASSISTANT_AGENTS], ["claude-code", "codex", "kimi"]);
+  for (const agent of TIER1_ASSISTANT_AGENTS) {
+    assert.ok(INSPECT_AGENTS.includes(agent), `${agent} 必须同时具备只读查看能力`);
+  }
 });

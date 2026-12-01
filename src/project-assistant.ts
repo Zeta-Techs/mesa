@@ -241,6 +241,9 @@ export function mentionedStep(question: string, steps: readonly { name: string; 
 /** 目前能只读查看项目文件的 Agent：进程级只读已实证的四家（后端 ai::inspect_readonly_args 同口径） */
 export const INSPECT_AGENTS: readonly string[] = ["claude-code", "codex", "kimi", "grok"];
 
+/** 支持第一档真 Agent 持久会话 + MCP 工具的 CLI（含其下所有第三方网关连接；后端 ai::assistant_tier1_supported 同口径） */
+export const TIER1_ASSISTANT_AGENTS: readonly string[] = ["claude-code", "codex", "kimi"];
+
 /** 等的时候那一行写什么 */
 export const INTENT_WAITING: Record<AssistantIntent, string> = {
   howto: "正在翻说明书…",

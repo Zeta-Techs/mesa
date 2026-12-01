@@ -2,7 +2,7 @@
  * 项目助手的前端取数与问答入口（2026-11-24 真 Agent 架构重构）：
  * - 顶部状态条 / 飞书状态卡 / 桌宠共用 `gatherBriefInput` → 单次调用 Rust 唯一真源 `assistant_project_brief`，
  *   仅在前端叠加实时终端注意力（working / confirm），不再在前端 8 路拼装。
- * - 问答统一走 Rust `project_assistant_chat`：第一档（Claude Code / Codex）持久只读 Agent + 临时 stdio MCP 工具 +
+ * - 问答统一走 Rust `project_assistant_chat`：第一档（Claude Code / Codex / Kimi Code）持久只读 Agent + 临时 stdio MCP 工具 +
  *   结构化 `proposals`；第二档（其余 CLI）由 Rust 唯一真源直接渲染精简上下文回落。
  */
 import { invoke } from "@tauri-apps/api/core";
@@ -17,6 +17,7 @@ import {
   INSPECT_AGENTS,
   isReviewAsk,
   previousTurnHint,
+  TIER1_ASSISTANT_AGENTS,
   wantsInspect,
   type AssistantHistoryTurn,
   type AssistantIntent,
@@ -27,6 +28,8 @@ import type { DispatchRecord } from "./assistant-dispatch";
 import type { BriefInput, BriefStep } from "./assistant-brief";
 import type { ProjectDto } from "./types";
 
+export { TIER1_ASSISTANT_AGENTS };
+
 export interface AssistantTurn {
   at: string;
   question: string;
@@ -34,7 +37,7 @@ export interface AssistantTurn {
   connection: string;
   /** 这一问依据了什么（说明书哪几节 / Agent 工具 / 这个项目的记录）；旧记录没有 */
   basis?: string;
-  /** 这次调用花了多少（美元；只有 Claude Code / Codex、模型查得到价时有） */
+  /** 这次调用花了多少（美元；Claude Code / Codex / Kimi Code、模型查得到价时有） */
   costUsd?: number | null;
   /** 这一轮的派活单派出去了 */
   dispatched?: DispatchRecord | null;
@@ -50,9 +53,6 @@ export interface AssistantFocus {
   detail: string;
   runId?: string | null;
 }
-
-/** 支持第一档真 Agent 持久会话 + MCP 工具的 CLI（含其下所有第三方网关连接） */
-export const TIER1_ASSISTANT_AGENTS: readonly string[] = ["claude-code", "codex"];
 
 export const ASSISTANT_CANCELLED = "ASSISTANT_CANCELLED";
 

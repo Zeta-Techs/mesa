@@ -1094,7 +1094,7 @@ pub(crate) struct ChatSyncReq {
 /// 桌面 Tauri 命令与手机工作台 SSE 共用的核心同步问答引擎（零前端拼接、共用 `assistant.jsonl` 与持久 `session.json`）
 pub(crate) fn chat_sync(
     req: ChatSyncReq,
-    mut on_update: Option<&mut dyn FnMut(StreamUpdate)>,
+    mut on_update: Option<&mut (dyn FnMut(StreamUpdate) + '_)>,
 ) -> Result<AssistantTurnDto, String> {
     let ChatSyncReq {
         profiles,
@@ -1139,14 +1139,6 @@ pub(crate) fn chat_sync(
             .insert(id.clone(), ActiveStream::Pending);
     }
     let _stream_guard = StreamGuard(valid_stream_id.clone());
-    let mut stream = on_update.is_some().then(|| StreamState::new(root_text.clone()));
-    let mut on_line = |line: &str| {
-        if let (Some(state), Some(cb)) = (stream.as_mut(), on_update.as_deref_mut()) {
-            if let Some(update) = state.handle_line(line) {
-                cb(update);
-            }
-        }
-    };
     let hook_id = valid_stream_id.clone();
     let hook: Box<dyn Fn(&str)> = Box::new(move |run_id: &str| {
         let Some(id) = &hook_id else { return };
@@ -1189,7 +1181,7 @@ pub(crate) fn chat_sync(
     let use_tier1 = helper.is_some()
         && resolved_profile
             .as_ref()
-            .is_some_and(|p| matches!(p.agent.as_str(), "claude-code" | "codex"));
+            .is_some_and(|p| crate::ai::assistant_tier1_supported(&p.agent));
 
     let project_name = crate::workspaces::db()
         .ok()
@@ -1248,12 +1240,12 @@ pub(crate) fn chat_sync(
         };
 
         let res = crate::ai::with_run_hook(hook, || {
-            let first = crate::ai::ai_assistant_agent(make_req(resume_sid.clone()), Some(&mut on_line));
+            let first = crate::ai::ai_assistant_agent(make_req(resume_sid.clone()), on_update.as_deref_mut());
             match first {
                 Err(ref e) if resume_sid.is_some() && looks_like_session_expired(e) => {
                     clear_session_state(&root_text);
                     let _ = fs::remove_file(&proposals_path);
-                    crate::ai::ai_assistant_agent(make_req(None), Some(&mut on_line))
+                    crate::ai::ai_assistant_agent(make_req(None), on_update.as_deref_mut())
                 }
                 other => other,
             }
@@ -1313,6 +1305,14 @@ pub(crate) fn chat_sync(
         let prompt = crate::sessions::redact_sensitive_text(&raw_prompt);
         let mut cost: Option<f64> = None;
         let extra_dirs = collect_active_extra_dirs(&root_text);
+        let mut stream = on_update.is_some().then(|| StreamState::new(root_text.clone()));
+        let mut on_line = |line: &str| {
+            if let (Some(state), Some(cb)) = (stream.as_mut(), on_update.as_deref_mut()) {
+                if let Some(update) = state.handle_line(line) {
+                    cb(update);
+                }
+            }
+        };
         let call_res = crate::ai::with_run_hook(hook, || {
             if force_readonly || !images.is_empty() {
                 crate::ai::ai_inspect_readonly(
@@ -1837,6 +1837,54 @@ impl StreamState {
             }
             _ => {}
         }
+        self.finalize_update(text_changed, was_empty, step)
+    }
+
+    /// 最终合成正文（保留调用提议工具前已写出的前段正文）
+    pub(crate) fn final_text(&self) -> String {
+        self.full_text()
+    }
+
+    /// ACP 流式文本增量（如 Kimi Code `agent_message_chunk`）：攒进当前段并按 120ms 节流、整体脱敏推送
+    pub(crate) fn push_acp_text(&mut self, delta: &str) -> Option<StreamUpdate> {
+        if delta.is_empty() {
+            return None;
+        }
+        let was_empty = self.committed_text.is_empty() && self.text.is_empty();
+        self.text.push_str(delta);
+        self.finalize_update(true, was_empty, None)
+    }
+
+    /// ACP 工具调用事件（如 Kimi Code `tool_call`）：
+    /// - 提议工具（`propose_*` / `suggest_actions`）：保留此前正文进 `committed_text`，避免最终回答被截成一句收尾；
+    /// - 非提议只读工具：清空工具前过渡句，防止「我先看看…」留在最终回答里。
+    pub(crate) fn push_acp_tool(&mut self, name: &str, input: &serde_json::Value) -> Option<StreamUpdate> {
+        let was_empty = self.committed_text.is_empty() && self.text.is_empty();
+        let mut text_changed = false;
+        if crate::ai::is_assistant_proposal_tool(name) {
+            let cur = self.text.trim();
+            if !cur.is_empty() && !self.committed_text.ends_with(cur) {
+                if !self.committed_text.is_empty() {
+                    self.committed_text.push_str("\n\n");
+                }
+                self.committed_text.push_str(cur);
+            }
+            self.text.clear();
+        } else if !self.committed_text.is_empty() || !self.text.is_empty() {
+            self.committed_text.clear();
+            self.text.clear();
+            text_changed = true;
+        }
+        let step = (!name.trim().is_empty()).then(|| self.tool_step(name, input));
+        self.finalize_update(text_changed, was_empty, step)
+    }
+
+    fn finalize_update(
+        &mut self,
+        text_changed: bool,
+        was_empty: bool,
+        mut step: Option<String>,
+    ) -> Option<StreamUpdate> {
         if step.is_some() && step == self.last_step {
             step = None;
         } else if step.is_some() {
