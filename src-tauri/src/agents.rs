@@ -574,6 +574,29 @@ fn claude_auth_status() -> Option<(bool, String, Option<i64>)> {
     Some((logged_in, method, v.get("loginExpiresAt").and_then(expiry_epoch_secs)))
 }
 
+/// 问 Claude Code 一条子命令（`auth status --json`、`auth logout`），且让它看不到网关令牌：
+/// 隔离目录带 `CLAUDE_CONFIG_DIR`、令牌类变量置空；默认目录被 settings.json / 环境变量里的令牌遮住时走中性环境（同 `claude_auth_status`）。
+/// official_cli.rs 用它拿官方账号的登录与套餐，不读钥匙串
+pub(crate) fn claude_cli_output(
+    args: &[&str],
+    config_dir: Option<&std::path::Path>,
+    timeout: std::time::Duration,
+) -> Option<String> {
+    let path = resolve_binary("claude")?;
+    match config_dir {
+        Some(dir) => {
+            let mut envs: Vec<(String, String)> = crate::settings::official_outbound_env();
+            for k in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] {
+                envs.push((k.to_string(), String::new()));
+            }
+            envs.push(("CLAUDE_CONFIG_DIR".into(), dir.to_string_lossy().into_owned()));
+            cli_output_with_env(&path, args, &envs, timeout)
+        }
+        None if claude_token_shadowed() => cli_output_neutral_claude(&path, args, timeout),
+        None => cli_output_with_timeout(&path, args, timeout),
+    }
+}
+
 /// 到期时间读成秒：ISO 时间串，或数字（毫秒 / 秒）。格式认不出返回 None（不猜）
 fn expiry_epoch_secs(v: &serde_json::Value) -> Option<i64> {
     if let Some(s) = v.as_str() {
@@ -8228,28 +8251,6 @@ fn claude_identity(v: &serde_json::Value) -> (Option<String>, Option<String>) {
     )
 }
 
-/// ~/.codex/auth.json：只解 tokens.id_token 的载荷段取 (chatgpt_plan_type, email)，令牌本身不出这个函数
-fn codex_identity(v: &serde_json::Value) -> (Option<String>, Option<String>) {
-    use base64::Engine as _;
-    let claims = (|| {
-        let token = v.get("tokens")?.get("id_token")?.as_str()?;
-        let payload = token.split('.').nth(1)?;
-        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(payload.trim_end_matches('='))
-            .ok()?;
-        serde_json::from_slice::<serde_json::Value>(&bytes).ok()
-    })();
-    let Some(claims) = claims else { return (None, None) };
-    (
-        claims
-            .get("https://api.openai.com/auth")
-            .and_then(|a| a.get("chatgpt_plan_type"))
-            .and_then(|x| x.as_str())
-            .and_then(plan_label),
-        email_of(claims.get("email")),
-    )
-}
-
 /// `cursor-agent status` 的「✓ Logged in as a@b.com」
 fn cursor_email(line: &str) -> Option<String> {
     let rest = line.split("Logged in as").nth(1)?;
@@ -8285,7 +8286,7 @@ fn grok_plan(v: &serde_json::Value) -> Option<String> {
         .and_then(plan_label)
 }
 
-/// 已登录账号的 (套餐, 邮箱)：各家实测过的来源（2026-10-28 本机核对）；读不到的就 None，不猜。
+/// 已登录账号的 (套餐, 邮箱)：各家实测过的来源（2026-10-28 本机核对；2026-12-01 起不解任何令牌）；读不到的就 None，不猜。
 /// Gemini 本地只存当前账号邮箱，套餐（Code Assist 档位）要联网问，不取
 fn official_identity(agent_id: &str, home: &std::path::Path) -> (Option<String>, Option<String>) {
     let read = |rel: &str| -> Option<serde_json::Value> {
@@ -8293,7 +8294,10 @@ fn official_identity(agent_id: &str, home: &std::path::Path) -> (Option<String>,
     };
     match agent_id {
         "claude-code" => read(".claude.json").map(|v| claude_identity(&v)).unwrap_or_default(),
-        "codex" => read(".codex/auth.json").map(|v| codex_identity(&v)).unwrap_or_default(),
+        // 不解 auth.json 里的 id_token：问 Codex app-server 的 account/read（本地读，official_cli::codex_identity）
+        "codex" => crate::official_cli::codex_identity(&home.join(".codex"))
+            .map(|(email, plan)| (plan.as_deref().and_then(plan_label), email))
+            .unwrap_or_default(),
         "grok" => (
             read(".grok/settings_cache.json").and_then(|v| grok_plan(&v)),
             read(".grok/auth.json").and_then(|v| grok_email(&v)),
@@ -8317,7 +8321,7 @@ pub(crate) fn official_account_status_sync_pub(agent_id: &str) -> OfficialAccoun
 /// 子进程探测型官方账号（agy / claude-code / cursor）的短期已登录缓存（60 秒）：
 /// 每次新开标签都会调 `official_account_status`，无缓存时每次跑 2–5 秒子进程（`agy models` / `claude auth status`），
 /// 导致点「与 AI 商量一下」跳到新对话页后白等几秒才发开场话。
-/// 只缓存 `connected == true`（未登录永不缓存，登完马上能认出）；切号 / 捕获账号时主动失效。
+/// 只缓存 `connected == true`（未登录永不缓存，登完马上能认出）。
 static OFFICIAL_STATUS_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, OfficialAccountStatusDto)>>,
 > = std::sync::OnceLock::new();
@@ -8348,14 +8352,6 @@ fn store_official_status(agent_id: &str, st: &OfficialAccountStatusDto) {
         .lock()
     {
         guard.insert(agent_id.to_string(), (std::time::Instant::now(), st.clone()));
-    }
-}
-
-pub(crate) fn invalidate_official_status_cache(agent_id: &str) {
-    if let Some(m) = OFFICIAL_STATUS_CACHE.get() {
-        if let Ok(mut guard) = m.lock() {
-            guard.remove(agent_id);
-        }
     }
 }
 

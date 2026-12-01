@@ -3,44 +3,32 @@
 //!   Claude Code (`CLAUDE_CONFIG_DIR`)、Codex (`CODEX_HOME`)、Grok Build (`GROK_HOME`)、
 //!   Kimi Code (`KIMI_CODE_HOME` + `KIMI_SHARE_DIR`)、Gemini CLI (`GEMINI_CLI_HOME`)、
 //!   CodeBuddy (`CODEBUDDY_CONFIG_DIR`)。
-//! - Antigravity CLI (`agy`)：底层写死全局单条系统钥匙串（service `gemini`、account `antigravity`），
-//!   不支持多官方号并发；本模块维护 0600 本地快照库 `official-accounts/agy-accounts.json`（不进导出/诊断包），
-//!   支持多号收录、切号前必收回、副本刷新查余量、以及进程内单活并发护栏。
+//! - Antigravity CLI (`agy`)：底层写死全局单条系统钥匙串、没有官方多账号参数，只有一个默认官方号。
+//!   旧版托管快照多号（复制凭据、切号写钥匙串、自己刷新令牌）2026-12-01 撤下，启动时由 `retire_agy_snapshots` 收尾。
 
-use base64::{engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
 
 const OFFICIAL_ACCOUNTS_DIR: &str = "official-accounts";
+/// 旧版 Antigravity 托管快照库的文件名：只用于启动时删掉它（`retire_agy_snapshots`）
 const AGY_ACCOUNTS_FILE: &str = "agy-accounts.json";
 const AGY_KEYCHAIN_SERVICE: &str = "gemini";
 const AGY_KEYCHAIN_ACCOUNT: &str = "antigravity";
-const GO_KEYRING_PREFIX: &str = "go-keyring-base64:";
-
-/// agy 内置安装型 OAuth 客户端（仅用于非激活副本查余量时的 access_token 刷新，绝不用于回写钥匙串）
-const AGY_OAUTH_CLIENT_ID: &str =
-    "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
-const AGY_OAUTH_CLIENT_SECRET_PARTS: [&str; 2] = ["GOCSPX-", "K58FWR486LdLJ1mLB8sXC4z6qDAf"];
-const AGY_OAUTH_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
-const TOKEN_REFRESH_MARGIN_SECS: i64 = 120;
 
 // ===== 核心模型（与 profiles.rs / 前端 types.ts 共享） =====
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum OfficialAccountMode {
-    /// 指向本机 CLI 默认登录位置（~/.claude、~/.codex、系统默认钥匙串）
+    /// 指向本机 CLI 默认登录位置（~/.claude、~/.codex、系统默认钥匙串）。
+    /// 旧版 Antigravity 托管快照（`managedSnapshot`）读入时并成这一项
     #[default]
+    #[serde(alias = "managedSnapshot")]
     Default,
     /// Mesa 管理的隔离目录（Claude: CLAUDE_CONFIG_DIR / Codex: CODEX_HOME）
     IsolatedDir,
-    /// Mesa 托管的凭证快照（Antigravity 钥匙串轮换）
-    ManagedSnapshot,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -51,9 +39,9 @@ pub struct OfficialAccountRef {
     /// 隔离目录的相对短 ID（防绝对路径污染配置导出）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_dir_id: Option<String>,
-    /// 托管快照 ID（仅 agy：对应 agy-accounts.json 中的键）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot_id: Option<String>,
+    /// 旧版 Antigravity 托管快照 ID：只读不写，启动时据此认出旧托管连接并清掉（`strip_legacy_agy_refs`）
+    #[serde(rename = "snapshotId", default, skip_serializing)]
+    pub legacy_snapshot_id: Option<String>,
     /// 非敏感展示副标题（如邮箱、组织名），仅作界面区分
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_hint: Option<String>,
@@ -71,8 +59,6 @@ pub struct OfficialBindingStatusDto {
     pub detail: Option<String>,
     pub email: Option<String>,
     pub plan: Option<String>,
-    /// 仅对 agy 托管账号有意义：当前系统钥匙串是否正激活这一条
-    pub is_active_slot: Option<bool>,
     /// 登录命令（已拼好，可直接进终端执行）
     pub login_command: Option<String>,
     /// 登录需注入的环境变量（含隔离目录 + 出网代理）
@@ -91,49 +77,11 @@ pub struct CreateOfficialAccountResult {
     pub already_connected: bool,
 }
 
-/// 正在运行的 Antigravity 官方会话（单活并发护栏用）
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct AgyActiveSessionDto {
-    pub tab_id: String,
-    pub binding_id: String,
-    pub snapshot_id: Option<String>,
-    pub label: String,
-}
-
-/// 哪几家 Agent 支持添加多个官方账号（6 家原生目录隔离 + Antigravity 托管快照）
-#[allow(dead_code)]
-pub fn supports_multi_official(agent: &str) -> bool {
-    matches!(
-        agent,
-        "claude-code" | "codex" | "agy" | "grok" | "kimi" | "gemini" | "codebuddy"
-    )
-}
-
-#[allow(dead_code)]
-pub fn multi_official_mode(agent: &str) -> Option<OfficialAccountMode> {
-    match agent {
-        "claude-code" | "codex" | "grok" | "kimi" | "gemini" | "codebuddy" => {
-            Some(OfficialAccountMode::IsolatedDir)
-        }
-        "agy" => Some(OfficialAccountMode::ManagedSnapshot),
-        _ => None,
-    }
-}
-
+/// 哪几家 Agent 能加多个官方账号：都靠 CLI 官方支持的配置目录隔离
 pub fn is_isolated_dir_agent(agent: &str) -> bool {
     matches!(
         agent,
         "claude-code" | "codex" | "grok" | "kimi" | "gemini" | "codebuddy"
-    )
-}
-
-/// 同一 Agent 的两个连接在对话里切换时，是否因跨隔离官方账号而必须走接力简报（不能原 session_id 直连）
-#[allow(dead_code)]
-pub fn is_isolated_or_managed_official(official_ref: Option<&OfficialAccountRef>) -> bool {
-    matches!(
-        official_ref.map(|r| &r.mode),
-        Some(OfficialAccountMode::IsolatedDir | OfficialAccountMode::ManagedSnapshot)
     )
 }
 
@@ -186,25 +134,12 @@ pub fn ensure_isolated_dir(agent: &str, local_dir_id: &str) -> Result<PathBuf, S
     Ok(dir)
 }
 
-/// 删除附加隔离账号的本地目录与 macOS 隔离钥匙串项（绝不碰默认目录与默认钥匙串项）
+/// 删除附加隔离账号的本地目录（绝不碰默认目录）。Claude 的登录在 macOS 上存在钥匙串里、不在目录里：
+/// 先用 Claude Code 自己的 `auth logout`（带这个 CLAUDE_CONFIG_DIR）退出，由 CLI 清掉它的登录存储，Mesa 不直接动钥匙串
 pub fn remove_isolated_dir(agent: &str, local_dir_id: &str) -> Result<(), String> {
     let dir = isolated_dir_path(agent, local_dir_id)?;
-    if agent == "claude-code" {
-        #[cfg(target_os = "macos")]
-        {
-            if let Some(dir_str) = dir.to_str() {
-                let service = crate::official_quota::claude_keychain_service_for_dir(Some(dir_str));
-                // 只删带目录哈希后缀的隔离项，绝不删无后缀默认项
-                if service != "Claude Code-credentials" {
-                    let _ = crate::process::background_command("/usr/bin/security")
-                        .args(["delete-generic-password", "-s", &service])
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .status();
-                }
-            }
-        }
+    if agent == "claude-code" && dir.exists() {
+        crate::official_cli::claude_logout(&dir);
     }
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("清理隔离账号目录失败: {e}"))?;
@@ -292,27 +227,8 @@ pub fn login_env_for_isolated(agent: &str, dir: &Path) -> BTreeMap<String, Strin
     env
 }
 
-// ===== 隔离账号凭据/身份只读探测（Claude / Codex） =====
-
-/// 解码 JWT 的中间 payload 段（不校验签名，仅提取非敏感展示字段 email / sub / name）
-pub(crate) fn decode_jwt_payload(jwt: &str) -> Option<Value> {
-    let mut parts = jwt.split('.');
-    let _header = parts.next()?;
-    let payload_b64 = parts.next()?;
-    let bytes = URL_SAFE_NO_PAD
-        .decode(payload_b64)
-        .or_else(|_| {
-            // 容忍带 padding 的实现
-            let padded = match payload_b64.len() % 4 {
-                2 => format!("{payload_b64}=="),
-                3 => format!("{payload_b64}="),
-                _ => payload_b64.to_string(),
-            };
-            base64::engine::general_purpose::URL_SAFE.decode(padded)
-        })
-        .ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
+// ===== 隔离账号登录态 / 身份探测 =====
+// 只看登录记录在不在（不取令牌值来用）；邮箱、套餐问官方 CLI 或读配置里的非令牌字段，都没有就不显示（safety.md「官方订阅令牌红线」）
 
 /// 从 Claude 配置目录的 `.claude.json` 只读提取账号邮箱/组织提示（非敏感）
 pub fn read_claude_account_hint(dir: &Path) -> Option<String> {
@@ -337,55 +253,29 @@ pub fn read_claude_account_hint(dir: &Path) -> Option<String> {
     }
 }
 
-/// 只读探测某个隔离 `CLAUDE_CONFIG_DIR` 的登录态、邮箱和套餐
+/// 探测某个隔离 `CLAUDE_CONFIG_DIR` 的登录态、邮箱和套餐：问 `claude auth status --json`（本地读，不碰钥匙串里的令牌）
 pub fn probe_isolated_claude(dir: &Path) -> (bool, Option<String>, Option<String>) {
     let hint = read_claude_account_hint(dir);
-    let creds = crate::official_quota::probe_claude_dir(dir);
-    match creds {
-        Some((has_token, plan)) => (has_token, hint, plan),
-        None => (false, hint, None),
+    match crate::official_cli::claude_auth_status(Some(dir)) {
+        Some(a) if a.logged_in && a.subscription => (
+            true,
+            a.email.or(hint),
+            crate::official_quota::claude_plan_label(a.subscription_type.as_deref(), a.plan_tier.as_deref()),
+        ),
+        _ => (false, hint, None),
     }
 }
 
-/// 只读探测某个隔离 `CODEX_HOME` 的登录态、邮箱和套餐
+/// 探测某个隔离 `CODEX_HOME` 的登录态、邮箱和套餐：登录在不在只看 `auth.json` 有没有 `tokens` 段，
+/// 邮箱与套餐问 Codex app-server 的 `account/read`（本地读、按 auth.json 修改时间缓存）
 pub fn probe_isolated_codex(dir: &Path) -> (bool, Option<String>, Option<String>) {
-    let Ok(text) = std::fs::read_to_string(dir.join("auth.json")) else {
-        return (false, None, None);
-    };
-    let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        return (false, None, None);
-    };
-    let Some(tokens) = v.get("tokens") else {
-        return (false, None, None);
-    };
-    let access = tokens
-        .get("access_token")
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .unwrap_or("");
-    if access.is_empty() {
+    if !crate::official_quota::codex_chatgpt_login_present(dir) {
         return (false, None, None);
     }
-    let jwt = tokens
-        .get("id_token")
-        .and_then(|x| x.as_str())
-        .and_then(decode_jwt_payload);
-    let email = jwt
-        .as_ref()
-        .and_then(|p| p.get("email"))
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let plan = jwt
-        .as_ref()
-        .and_then(|p| p.get("https://api.openai.com/auth"))
-        .and_then(|a| a.get("chatgpt_plan_type"))
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    (true, email, plan)
+    match crate::official_cli::codex_identity(dir) {
+        Some((email, plan)) => (true, email, plan.as_deref().and_then(crate::official_quota::codex_plan_label)),
+        None => (true, None, None),
+    }
 }
 
 /// 只读探测某个隔离 `GROK_HOME` 的登录态（auth.json 中存在非空 `key` 的 OIDC / sign-in 条目）
@@ -419,25 +309,13 @@ pub fn probe_isolated_grok(dir: &Path) -> (bool, Option<String>, Option<String>)
     let Some(entry) = oidc.or(legacy) else {
         return (false, None, None);
     };
+    // 邮箱只认条目里的明文 email 字段，不解 id_token
     let email = entry
         .get("email")
         .and_then(|x| x.as_str())
-        .or_else(|| {
-            entry
-                .get("id_token")
-                .and_then(|x| x.as_str())
-                .and_then(|_| None)
-        })
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            entry
-                .get("id_token")
-                .and_then(|x| x.as_str())
-                .and_then(decode_jwt_payload)
-                .and_then(|p| p.get("email").and_then(|x| x.as_str()).map(str::to_string))
-        });
+        .map(str::to_string);
     (true, email, None)
 }
 
@@ -475,7 +353,7 @@ pub fn probe_isolated_kimi(dir: &Path) -> (bool, Option<String>, Option<String>)
     (false, None, None)
 }
 
-/// 只读探测某个隔离 `GEMINI_CLI_HOME` 的登录态（`<dir>/.gemini/oauth_creds.json`）
+/// 只读探测某个隔离 `GEMINI_CLI_HOME` 的登录态（`<dir>/.gemini/oauth_creds.json` 里有没有令牌字段）与邮箱
 pub fn probe_isolated_gemini(dir: &Path) -> (bool, Option<String>, Option<String>) {
     let Ok(text) = std::fs::read_to_string(dir.join(".gemini").join("oauth_creds.json")) else {
         return (false, None, None);
@@ -491,15 +369,15 @@ pub fn probe_isolated_gemini(dir: &Path) -> (bool, Option<String>, Option<String
     if !has_token {
         return (false, None, None);
     }
-    let email = v
-        .get("id_token")
-        .and_then(|x| x.as_str())
-        .and_then(decode_jwt_payload)
-        .and_then(|p| {
-            p.get("email")
+    // 邮箱读 Gemini CLI 记当前账号的 google_accounts.json（`active`，不是令牌），不解 id_token
+    let email = std::fs::read_to_string(dir.join(".gemini").join("google_accounts.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| {
+            v.get("active")
                 .and_then(|x| x.as_str())
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .filter(|s| s.contains('@'))
                 .map(str::to_string)
         });
     (true, email, None)
@@ -548,44 +426,8 @@ pub fn probe_isolated_codebuddy(dir: &Path) -> (bool, Option<String>, Option<Str
     (true, email, None)
 }
 
-// ===== Antigravity (`agy`) 托管凭证快照库（0600）与钥匙串轮换 =====
+// ===== Antigravity (`agy`)：只看登录凭据在不在；旧版托管快照库退役 =====
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgySnapshotEntry {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub email: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// agy 钥匙串内原始 JSON，原样保存以便未来字段兼容
-    pub credential: Value,
-    pub authenticated_at: i64,
-    #[serde(default)]
-    pub requires_reauth: bool,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AgySnapshotFile {
-    #[serde(default)]
-    version: u32,
-    #[serde(default)]
-    accounts: BTreeMap<String, AgySnapshotEntry>,
-}
-
-static AGY_STORE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
-fn agy_store_lock() -> std::sync::MutexGuard<'static, ()> {
-    AGY_STORE_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-}
-
-pub fn agy_keychain_supported() -> bool {
-    cfg!(target_os = "macos")
-}
 
 /// 本机有没有存 Antigravity 登录凭据：`~/.gemini/antigravity-cli/antigravity-oauth-token`，或 go-keyring 那一项
 /// （macOS 钥匙串 service `gemini` / account `antigravity`，Windows 凭据管理器的普通凭据 `gemini:antigravity`）。
@@ -648,523 +490,44 @@ fn agy_credential_present_os() -> Option<bool> {
     None
 }
 
-fn agy_accounts_path() -> Result<PathBuf, String> {
-    Ok(official_accounts_root()?.join(AGY_ACCOUNTS_FILE))
-}
-
-fn load_agy_store_locked() -> Result<AgySnapshotFile, String> {
-    let path = agy_accounts_path()?;
-    match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text)
-            .map_err(|e| format!("解析 agy-accounts.json 失败: {e}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AgySnapshotFile {
-            version: 1,
-            accounts: BTreeMap::new(),
-        }),
-        Err(e) => Err(format!("读取 agy-accounts.json 失败: {e}")),
-    }
-}
-
-fn save_agy_store_locked(store: &AgySnapshotFile) -> Result<(), String> {
-    let path = agy_accounts_path()?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+/// 旧版（v0.2.3 起）的 Antigravity 托管多号把 agy 登录凭据（含刷新令牌）复制进 `official-accounts/agy-accounts.json`，
+/// 切号时写回钥匙串、查余量时自己刷新令牌。2026-12-01 用户拍板撤下：Mesa 不收集、不保存、不刷新官方订阅令牌。
+/// 启动时收尾（幂等）：删掉这份快照库；旧托管连接读入时已并成普通官方连接（`mode` 别名），
+/// 这里再清掉残留的快照 ID 与收录时记下的账号提示（那是当时收录的邮箱，已不对应 agy 现在登录的号）并落盘
+pub fn retire_agy_snapshots(store: &crate::profiles::ProfileStore) {
+    if let Ok(root) = official_accounts_root() {
+        let path = root.join(AGY_ACCOUNTS_FILE);
+        match std::fs::remove_file(&path) {
+            Ok(()) => crate::logbuf::record("info", "official_accounts", "已删除旧版 Antigravity 托管快照库 agy-accounts.json"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => crate::logbuf::record("warn", "official_accounts", &format!("删除旧版 Antigravity 托管快照库失败: {e}")),
         }
     }
-    let text = serde_json::to_string_pretty(store)
-        .map_err(|e| format!("序列化 agy-accounts.json 失败: {e}"))?;
-    crate::storage::atomic_write(&path, text.as_bytes(), true)
+    match store.retire_agy_snapshot_refs() {
+        Ok(0) => {}
+        Ok(n) => crate::logbuf::record("info", "official_accounts", &format!("{n} 条旧版 Antigravity 托管连接已改成普通官方连接")),
+        Err(e) => crate::logbuf::record("warn", "official_accounts", &format!("清理旧版 Antigravity 托管连接失败: {e}")),
+    }
 }
 
-pub fn decode_go_keyring(raw: &str) -> Result<Value, String> {
-    let raw = raw.trim();
-    let json = match raw.strip_prefix(GO_KEYRING_PREFIX) {
-        Some(encoded) => {
-            let bytes = STANDARD
-                .decode(encoded)
-                .map_err(|_| "Antigravity 登录数据不是有效的 base64".to_string())?;
-            String::from_utf8(bytes)
-                .map_err(|_| "Antigravity 登录数据不是有效的 UTF-8".to_string())?
+/// 把旧版 Antigravity 托管连接改成普通官方连接：去掉快照 ID 与收录时的账号提示。返回改了几条
+pub(crate) fn strip_legacy_agy_refs(bindings: &mut [crate::profiles::Binding]) -> usize {
+    let mut n = 0;
+    for b in bindings.iter_mut() {
+        if b.agent != "agy" || b.kind != crate::profiles::BindingKind::Official {
+            continue;
         }
-        None => raw.to_string(),
-    };
-    let val: Value =
-        serde_json::from_str(&json).map_err(|_| "Antigravity 登录数据不是有效 JSON".to_string())?;
-    if !val.is_object() {
-        return Err("Antigravity 登录数据不是 JSON 对象".into());
-    }
-    Ok(val)
-}
-
-pub fn encode_go_keyring(credential: &Value) -> Result<String, String> {
-    let json =
-        serde_json::to_string(credential).map_err(|e| format!("编码 Antigravity 登录失败: {e}"))?;
-    Ok(format!("{GO_KEYRING_PREFIX}{}", STANDARD.encode(json)))
-}
-
-fn refresh_token_of(cred: &Value) -> Option<&str> {
-    cred.get("token")
-        .and_then(|t| t.get("refresh_token"))
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
-fn access_token_of(cred: &Value) -> Option<&str> {
-    cred.get("token")
-        .and_then(|t| t.get("access_token"))
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
-fn expiry_epoch_secs_of(cred: &Value) -> Option<i64> {
-    let exp = cred.get("token")?.get("expiry")?;
-    if let Some(s) = exp.as_str() {
-        return chrono::DateTime::parse_from_rfc3339(s)
-            .ok()
-            .map(|d| d.timestamp());
-    }
-    exp.as_i64()
-}
-
-/// 从钥匙串 JSON 提取 `(稳定 id, email, name)`
-pub fn extract_agy_identity(cred: &Value) -> (String, Option<String>, Option<String>) {
-    let jwt = cred
-        .get("id_token")
-        .and_then(|x| x.as_str())
-        .and_then(decode_jwt_payload);
-    let sub = jwt
-        .as_ref()
-        .and_then(|p| p.get("sub"))
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let email = jwt
-        .as_ref()
-        .and_then(|p| p.get("email"))
-        .and_then(|x| x.as_str())
-        .or_else(|| cred.get("id_token_email").and_then(|x| x.as_str()))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let name = jwt
-        .as_ref()
-        .and_then(|p| p.get("name"))
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-
-    let id = if let Some(s) = sub {
-        s
-    } else if let Some(e) = &email {
-        let hash = Sha256::digest(e.to_lowercase().as_bytes());
-        format!(
-            "em-{}",
-            hash.iter()
-                .take(8)
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        )
-    } else if let Some(rt) = refresh_token_of(cred) {
-        let hash = Sha256::digest(rt.as_bytes());
-        format!(
-            "rt-{}",
-            hash.iter()
-                .take(8)
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        )
-    } else {
-        format!("agy-{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
-    };
-    (id, email, name)
-}
-
-/// 在库中按 id / refresh_token / email 对回已收录的快照键（兼容 agy 1.5 不再写 id_token 的情况）
-fn match_existing_agy_id(store: &AgySnapshotFile, cred: &Value) -> Option<String> {
-    let (id, email, _) = extract_agy_identity(cred);
-    if store.accounts.contains_key(&id) {
-        return Some(id);
-    }
-    if let Some(rt) = refresh_token_of(cred) {
-        if let Some((k, _)) = store
-            .accounts
-            .iter()
-            .find(|(_, v)| refresh_token_of(&v.credential) == Some(rt))
-        {
-            return Some(k.clone());
+        let Some(r) = b.official_ref.as_mut() else { continue };
+        if r.legacy_snapshot_id.take().is_some() {
+            r.mode = OfficialAccountMode::Default;
+            r.account_hint = None;
+            n += 1;
         }
     }
-    if let Some(em) = email {
-        if let Some((k, _)) = store.accounts.iter().find(|(_, v)| {
-            v.email
-                .as_deref()
-                .is_some_and(|e| e.eq_ignore_ascii_case(&em))
-        }) {
-            return Some(k.clone());
-        }
-    }
-    None
-}
-
-#[cfg(target_os = "macos")]
-fn read_agy_keychain_raw() -> Result<Option<String>, String> {
-    if cfg!(test) {
-        return Ok(None);
-    }
-    let output = crate::process::background_command("/usr/bin/security")
-        .args([
-            "find-generic-password",
-            "-s",
-            AGY_KEYCHAIN_SERVICE,
-            "-a",
-            AGY_KEYCHAIN_ACCOUNT,
-            "-w",
-        ])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("读取 Antigravity 钥匙串失败: {e}"))?;
-    // errSecItemNotFound = 44
-    if output.status.code() == Some(44) {
-        return Ok(None);
-    }
-    if !output.status.success() {
-        return Err(format!(
-            "读取 Antigravity 钥匙串失败（退出码 {:?}）",
-            output.status.code()
-        ));
-    }
-    let value = String::from_utf8(output.stdout)
-        .map_err(|_| "Antigravity 钥匙串内容不是有效 UTF-8".to_string())?;
-    let trimmed = value.trim_end_matches(['\r', '\n']).to_string();
-    Ok((!trimmed.is_empty()).then_some(trimmed))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn read_agy_keychain_raw() -> Result<Option<String>, String> {
-    Err("当前平台暂不支持自动切换 Antigravity 钥匙串（目前仅支持 macOS）".into())
-}
-
-#[cfg(target_os = "macos")]
-fn write_agy_keychain_raw(encoded: &str) -> Result<(), String> {
-    if cfg!(test) {
-        return Ok(());
-    }
-    use std::io::Write;
-    use std::process::Stdio;
-    // 用 `security -i` 通过 stdin 管道写入，令牌不进 argv，不被 `ps` 看见
-    if encoded.contains(['\n', '\r', '"', '\\']) {
-        return Err("Antigravity 钥匙串编码值含非法字符".into());
-    }
-    let line = format!(
-        "add-generic-password -U -s \"{AGY_KEYCHAIN_SERVICE}\" -a \"{AGY_KEYCHAIN_ACCOUNT}\" -w \"{encoded}\"\n"
-    );
-    let mut child = crate::process::background_command("/usr/bin/security")
-        .arg("-i")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("启动 security 写入钥匙串失败: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(line.as_bytes())
-            .map_err(|e| format!("写入 security 管道失败: {e}"))?;
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("等待 security 写入结束失败: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!(
-            "写入 Antigravity 钥匙串失败（{}）",
-            stderr.trim()
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn write_agy_keychain_raw(_encoded: &str) -> Result<(), String> {
-    Err("当前平台暂不支持自动切换 Antigravity 钥匙串（目前仅支持 macOS）".into())
-}
-
-/// 纯逻辑内核：将当前钥匙串登录收回进快照库，供生产和单测共用
-fn upsert_agy_snapshot(store: &mut AgySnapshotFile, cred: Value, now_secs: i64) -> AgySnapshotEntry {
-    let matched = match_existing_agy_id(store, &cred);
-    let (derived_id, email, name) = extract_agy_identity(&cred);
-    let id = matched.unwrap_or(derived_id);
-    let prev = store.accounts.get(&id);
-    let entry = AgySnapshotEntry {
-        id: id.clone(),
-        email: email.or_else(|| prev.and_then(|p| p.email.clone())),
-        name: name.or_else(|| prev.and_then(|p| p.name.clone())),
-        credential: cred,
-        authenticated_at: now_secs,
-        requires_reauth: false,
-    };
-    store.accounts.insert(id, entry.clone());
-    entry
-}
-
-/// 读取当前钥匙串属于哪个已收录快照（若匹配则顺手更新副本里续期后的新 token）
-pub fn agy_active_snapshot_id() -> Option<String> {
-    if !agy_keychain_supported() {
-        return None;
-    }
-    let raw = read_agy_keychain_raw().ok().flatten()?;
-    let cred = decode_go_keyring(&raw).ok()?;
-    let _g = agy_store_lock();
-    let mut store = load_agy_store_locked().ok()?;
-    let matched = match_existing_agy_id(&store, &cred)?;
-    let now = chrono::Utc::now().timestamp();
-    upsert_agy_snapshot(&mut store, cred, now);
-    let _ = save_agy_store_locked(&store);
-    Some(matched)
-}
-
-/// 收录当前系统钥匙串里已登录的 Antigravity 账号，返回快照摘要（不含令牌）
-pub fn agy_capture_current_snapshot() -> Result<(String, Option<String>, Option<String>), String> {
-    if !agy_keychain_supported() {
-        return Err("Antigravity 多账号轮换目前仅支持 macOS".into());
-    }
-    let raw = read_agy_keychain_raw()?
-        .ok_or_else(|| "本机尚未登录 Antigravity 官方账号，请先在终端完成 `agy login`".to_string())?;
-    let cred = decode_go_keyring(&raw)?;
-    let _g = agy_store_lock();
-    let mut store = load_agy_store_locked()?;
-    let now = chrono::Utc::now().timestamp();
-    let entry = upsert_agy_snapshot(&mut store, cred, now);
-    save_agy_store_locked(&store)?;
-    Ok((entry.id, entry.email, entry.name))
-}
-
-/// 切换系统钥匙串到目标快照（切之前必先把当前钥匙串收回，确保绝不弄丢登录）
-pub fn agy_switch_keychain_to(snapshot_id: &str) -> Result<(), String> {
-    if !agy_keychain_supported() {
-        return Err("Antigravity 多账号轮换目前仅支持 macOS".into());
-    }
-    let _g = agy_store_lock();
-    let mut store = load_agy_store_locked()?;
-    // 1. 切之前收回当前钥匙串里的登录态（已收录则更新，未收录也自动收存）
-    if let Ok(Some(current_raw)) = read_agy_keychain_raw() {
-        if let Ok(current_cred) = decode_go_keyring(&current_raw) {
-            let now = chrono::Utc::now().timestamp();
-            upsert_agy_snapshot(&mut store, current_cred, now);
-            save_agy_store_locked(&store)?;
-        }
-    }
-    let target = store
-        .accounts
-        .get(snapshot_id)
-        .ok_or_else(|| "找不到该 Antigravity 账号快照，请重新登录并收录".to_string())?;
-    let encoded = encode_go_keyring(&target.credential)?;
-    write_agy_keychain_raw(&encoded)?;
-    crate::subscription_quota::cache_invalidate(crate::official_quota::AGY_ROW_ID);
-    Ok(())
-}
-
-pub fn agy_delete_snapshot(snapshot_id: &str) -> Result<(), String> {
-    let _g = agy_store_lock();
-    let mut store = load_agy_store_locked()?;
-    if store.accounts.remove(snapshot_id).is_some() {
-        save_agy_store_locked(&store)?;
-    }
-    Ok(())
-}
-
-pub fn agy_get_snapshot(snapshot_id: &str) -> Option<AgySnapshotEntry> {
-    let _g = agy_store_lock();
-    let store = load_agy_store_locked().ok()?;
-    store.accounts.get(snapshot_id).cloned()
-}
-
-#[allow(dead_code)]
-pub fn agy_list_snapshots() -> Vec<AgySnapshotEntry> {
-    let _g = agy_store_lock();
-    load_agy_store_locked()
-        .map(|s| s.accounts.into_values().collect())
-        .unwrap_or_default()
-}
-
-/// 供非激活 Antigravity 账号查余量用：取 access_token，快过期时在本地副本刷新（绝不回写系统钥匙串）
-pub async fn agy_access_token_for_quota(snapshot_id: &str) -> Result<String, String> {
-    let entry = agy_get_snapshot(snapshot_id)
-        .ok_or_else(|| "找不到该 Antigravity 账号凭证，请重新登录收录".to_string())?;
-    let now = chrono::Utc::now().timestamp();
-    let needs_refresh = match (
-        access_token_of(&entry.credential),
-        expiry_epoch_secs_of(&entry.credential),
-    ) {
-        (Some(tok), Some(exp)) if exp - now > TOKEN_REFRESH_MARGIN_SECS => return Ok(tok.to_string()),
-        (Some(_), _) => true,
-        (None, _) => true,
-    };
-    if !needs_refresh {
-        if let Some(tok) = access_token_of(&entry.credential) {
-            return Ok(tok.to_string());
-        }
-    }
-    let refresh_token = refresh_token_of(&entry.credential)
-        .ok_or_else(|| "该 Antigravity 账号缺少刷新令牌，请切到它后重新登录".to_string())?
-        .to_string();
-
-    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(15));
-    let outbound = outbound_env_map();
-    let proxy_url = outbound
-        .get("HTTPS_PROXY")
-        .or_else(|| outbound.get("ALL_PROXY"))
-        .or_else(|| outbound.get("HTTP_PROXY"));
-    let no_proxy = outbound.get("NO_PROXY").map(String::as_str);
-    if let Some(p) = proxy_url {
-        if let Ok(proxy) = crate::settings::build_reqwest_proxy(p, no_proxy) {
-            builder = builder.proxy(proxy);
-        }
-    }
-    let client = builder
-        .build()
-        .map_err(|e| format!("构建 HTTP 客户端失败: {e}"))?;
-    let secret = AGY_OAUTH_CLIENT_SECRET_PARTS.concat();
-    let resp = client
-        .post(AGY_OAUTH_TOKEN_URL)
-        .form(&[
-            ("client_id", AGY_OAUTH_CLIENT_ID),
-            ("client_secret", secret.as_str()),
-            ("refresh_token", refresh_token.as_str()),
-            ("grant_type", "refresh_token"),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("刷新 Antigravity 令牌失败（请检查出网代理）: {e}"))?;
-    let status = resp.status().as_u16();
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析 Google 刷新令牌响应失败: {e}"))?;
-    if !(200..300).contains(&status) {
-        if body.get("error").and_then(|x| x.as_str()) == Some("invalid_grant") {
-            let _g = agy_store_lock();
-            if let Ok(mut store) = load_agy_store_locked() {
-                if let Some(acc) = store.accounts.get_mut(snapshot_id) {
-                    acc.requires_reauth = true;
-                    let _ = save_agy_store_locked(&store);
-                }
-            }
-            return Err("Antigravity 登录已失效（invalid_grant），请切到该账号重新登录".into());
-        }
-        return Err(format!("刷新 Antigravity 令牌失败（HTTP {status}）"));
-    }
-    let new_token = body
-        .get("access_token")
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Google 响应缺少 access_token".to_string())?
-        .to_string();
-    let expires_in = body
-        .get("expires_in")
-        .and_then(|x| x.as_i64())
-        .unwrap_or(3600);
-    let new_expiry = chrono::Utc::now() + chrono::Duration::seconds(expires_in);
-    let new_expiry_rfc3339 = new_expiry.to_rfc3339();
-
-    // 只写回 Mesa 本地副本，绝不回写系统钥匙串
-    {
-        let _g = agy_store_lock();
-        if let Ok(mut store) = load_agy_store_locked() {
-            if let Some(acc) = store.accounts.get_mut(snapshot_id) {
-                if let Some(tok_obj) = acc
-                    .credential
-                    .as_object_mut()
-                    .and_then(|o| o.get_mut("token"))
-                    .and_then(|t| t.as_object_mut())
-                {
-                    tok_obj.insert("access_token".into(), Value::String(new_token.clone()));
-                    tok_obj.insert("expiry".into(), Value::String(new_expiry_rfc3339));
-                    tok_obj.insert("expires_in".into(), Value::from(expires_in));
-                }
-                acc.requires_reauth = false;
-                let _ = save_agy_store_locked(&store);
-            }
-        }
-    }
-    Ok(new_token)
-}
-
-// ===== Antigravity 单活并发护栏注册表 =====
-
-static AGY_ACTIVE_REGISTRY: OnceLock<Mutex<HashMap<String, AgyActiveSessionDto>>> = OnceLock::new();
-
-fn agy_registry() -> std::sync::MutexGuard<'static, HashMap<String, AgyActiveSessionDto>> {
-    AGY_ACTIVE_REGISTRY
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-}
-
-pub fn register_agy_active(
-    tab_id: String,
-    binding_id: String,
-    snapshot_id: Option<String>,
-    label: String,
-) {
-    let mut reg = agy_registry();
-    reg.insert(
-        tab_id.clone(),
-        AgyActiveSessionDto {
-            tab_id,
-            binding_id,
-            snapshot_id,
-            label,
-        },
-    );
-}
-
-pub fn unregister_agy_active(tab_id: &str) {
-    agy_registry().remove(tab_id);
-}
-
-/// 检查切换到目标 `target_snapshot_id`（或默认槽位）时是否存在异号运行中的 agy 官方会话
-pub fn check_agy_conflicts(
-    target_snapshot_id: Option<&str>,
-    exclude_tab_id: Option<&str>,
-) -> Vec<AgyActiveSessionDto> {
-    let reg = agy_registry();
-    reg.values()
-        .filter(|s| {
-            if exclude_tab_id.is_some_and(|ex| ex == s.tab_id) {
-                return false;
-            }
-            match (s.snapshot_id.as_deref(), target_snapshot_id) {
-                (Some(a), Some(b)) => a != b,
-                (None, None) => false,
-                _ => true,
-            }
-        })
-        .cloned()
-        .collect()
+    n
 }
 
 // ===== Tauri 命令 =====
-
-fn resolve_binding_snapshot_id(binding_id: &str) -> Result<Option<String>, String> {
-    let bindings = crate::gateway_store::load_bindings()?;
-    let binding = bindings
-        .into_iter()
-        .find(|b| b.id == binding_id && b.kind == crate::profiles::BindingKind::Official)
-        .ok_or_else(|| format!("找不到官方账号绑定: {binding_id}"))?;
-    if binding.agent != "agy" {
-        return Err("只有 Antigravity 官方账号需要钥匙串切换".into());
-    }
-    Ok(binding.official_ref.and_then(|r| r.snapshot_id))
-}
 
 fn default_login_command(agent: &str) -> Option<String> {
     let spec = crate::agent_specs::agent_spec(agent)?;
@@ -1195,7 +558,7 @@ pub async fn official_create_account(
     let official_ref = OfficialAccountRef {
         mode: OfficialAccountMode::IsolatedDir,
         local_dir_id: Some(dir_id),
-        snapshot_id: None,
+        legacy_snapshot_id: None,
         account_hint: None,
     };
     let store = crate::profiles::ProfileStore::new()?;
@@ -1210,86 +573,20 @@ pub async fn official_create_account(
     })
 }
 
-fn capture_agy_binding_with_store(
-    store: &crate::profiles::ProfileStore,
-    snapshot_id: String,
-    email: Option<String>,
-    display_name: Option<String>,
-    name: Option<&str>,
-) -> Result<crate::profiles::Profile, String> {
-    let hint = email.clone().or(display_name);
-    let chosen_name = name
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            email
-                .as_deref()
-                .and_then(|e| e.split('@').next())
-                .map(|p| format!("Antigravity · {p}"))
-        })
-        .unwrap_or_else(|| "Antigravity 官方号".to_string());
-
-    let bindings = crate::gateway_store::load_bindings()?;
-    if let Some(existing) = bindings.into_iter().find(|b| {
-        b.agent == "agy"
-            && b.kind == crate::profiles::BindingKind::Official
-            && b.official_ref
-                .as_ref()
-                .and_then(|r| r.snapshot_id.as_deref())
-                == Some(snapshot_id.as_str())
-    }) {
-        // 已收录：刷新备注与 account_hint
-        return store.update_official_meta(
-            &existing.id,
-            name.map(str::trim).filter(|s| !s.is_empty()),
-            hint.as_deref(),
-        );
+/// 某家隔离目录号的登录态、邮箱、套餐
+fn probe_isolated(agent: &str, dir: &Path) -> (bool, Option<String>, Option<String>) {
+    match agent {
+        "claude-code" => probe_isolated_claude(dir),
+        "codex" => probe_isolated_codex(dir),
+        "grok" => probe_isolated_grok(dir),
+        "kimi" => probe_isolated_kimi(dir),
+        "gemini" => probe_isolated_gemini(dir),
+        "codebuddy" => probe_isolated_codebuddy(dir),
+        _ => (false, None, None),
     }
-
-    let official_ref = OfficialAccountRef {
-        mode: OfficialAccountMode::ManagedSnapshot,
-        local_dir_id: None,
-        snapshot_id: Some(snapshot_id),
-        account_hint: hint,
-    };
-    // 若原先只有一条裸默认「官方账号」，首次收录直接原地升级为托管号（保留 ID、模型与所有引用，避免留出重叠默认行）
-    if let Some(upgraded) =
-        store.upgrade_default_official_to_ref("agy", &chosen_name, official_ref.clone())?
-    {
-        return Ok(upgraded);
-    }
-    store.create_official_with_ref("agy", &chosen_name, official_ref)
 }
 
-/// 收录本机当前已登录的 Antigravity 官方账号为托管官方绑定（若已收录则更新提示；若有裸默认官方号则原地升级）
-#[tauri::command]
-pub async fn official_capture_agy_current(
-    name: Option<String>,
-) -> Result<CreateOfficialAccountResult, String> {
-    let (snapshot_id, email, display_name) =
-        tauri::async_runtime::spawn_blocking(agy_capture_current_snapshot)
-            .await
-            .map_err(|e| format!("收录 Antigravity 账号失败: {e}"))??;
-    crate::agents::invalidate_official_status_cache("agy");
-    let store = crate::profiles::ProfileStore::new()?;
-    let profile = capture_agy_binding_with_store(
-        &store,
-        snapshot_id,
-        email,
-        display_name,
-        name.as_deref(),
-    )?;
-    crate::subscription_quota::cache_invalidate(crate::official_quota::AGY_ROW_ID);
-    Ok(CreateOfficialAccountResult {
-        profile,
-        login_command: default_login_command("agy"),
-        login_env: outbound_env_map(),
-        already_connected: true,
-    })
-}
-
-/// 批量查询某个 Agent 所有官方绑定的状态（默认号 + 隔离号 / agy 托管号）
+/// 批量查询某个 Agent 所有官方绑定的状态（默认号 + 隔离号）
 #[tauri::command]
 pub async fn official_bindings_status(agent_id: String) -> Vec<OfficialBindingStatusDto> {
     tauri::async_runtime::spawn_blocking(move || official_bindings_status_sync(&agent_id))
@@ -1302,16 +599,28 @@ pub fn official_bindings_status_sync(agent_id: &str) -> Vec<OfficialBindingStatu
         return Vec::new();
     };
     let default_status = crate::agents::official_account_status_sync_pub(agent_id);
-    let agy_active = if agent_id == "agy" {
-        agy_active_snapshot_id()
-    } else {
-        None
-    };
+    let bindings: Vec<crate::profiles::Binding> = bindings
+        .into_iter()
+        .filter(|b| b.agent == agent_id && b.kind == crate::profiles::BindingKind::Official)
+        .collect();
+    // 隔离号各问一次 CLI（Claude 要拉 `claude auth status`），并发问，免得号多时连接页等成串
+    let probes: Vec<Option<(bool, Option<String>, Option<String>)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = bindings
+            .iter()
+            .map(|b| {
+                let dir = b
+                    .official_ref
+                    .as_ref()
+                    .filter(|r| r.mode == OfficialAccountMode::IsolatedDir)
+                    .and_then(|r| r.local_dir_id.as_deref())
+                    .and_then(|id| isolated_dir_path(agent_id, id).ok());
+                scope.spawn(move || dir.map(|d| probe_isolated(agent_id, &d)))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().ok().flatten()).collect()
+    });
     let mut out = Vec::new();
-    for b in bindings {
-        if b.agent != agent_id || b.kind != crate::profiles::BindingKind::Official {
-            continue;
-        }
+    for (b, probe) in bindings.into_iter().zip(probes) {
         let mode = b
             .official_ref
             .as_ref()
@@ -1333,11 +642,6 @@ pub fn official_bindings_status_sync(agent_id: &str) -> Vec<OfficialBindingStatu
                     detail: default_status.detail.clone(),
                     email: default_status.email.clone(),
                     plan: default_status.plan.clone(),
-                    is_active_slot: if agent_id == "agy" {
-                        Some(agy_active.is_none() && default_status.connected)
-                    } else {
-                        None
-                    },
                     login_command: default_status.login_command.clone(),
                     login_env: default_status.login_env.clone(),
                     isolated_dir: None,
@@ -1349,15 +653,7 @@ pub fn official_bindings_status_sync(agent_id: &str) -> Vec<OfficialBindingStatu
                     .as_ref()
                     .and_then(|r| r.local_dir_id.as_deref());
                 let dir = dir_id.and_then(|id| isolated_dir_path(agent_id, id).ok());
-                let (connected, email, plan) = match (agent_id, dir.as_deref()) {
-                    ("claude-code", Some(d)) => probe_isolated_claude(d),
-                    ("codex", Some(d)) => probe_isolated_codex(d),
-                    ("grok", Some(d)) => probe_isolated_grok(d),
-                    ("kimi", Some(d)) => probe_isolated_kimi(d),
-                    ("gemini", Some(d)) => probe_isolated_gemini(d),
-                    ("codebuddy", Some(d)) => probe_isolated_codebuddy(d),
-                    _ => (false, None, None),
-                };
+                let (connected, email, plan) = probe.unwrap_or((false, None, None));
                 let login_env = dir
                     .as_deref()
                     .map(|d| login_env_for_isolated(agent_id, d))
@@ -1377,106 +673,14 @@ pub fn official_bindings_status_sync(agent_id: &str) -> Vec<OfficialBindingStatu
                         b.official_ref.as_ref().and_then(|r| r.account_hint.clone())
                     }),
                     plan,
-                    is_active_slot: None,
                     login_command: default_login_command(agent_id),
                     login_env,
                     isolated_dir: dir.map(|d| d.to_string_lossy().to_string()),
                 });
             }
-            OfficialAccountMode::ManagedSnapshot => {
-                let sid = b
-                    .official_ref
-                    .as_ref()
-                    .and_then(|r| r.snapshot_id.as_deref());
-                let entry = sid.and_then(agy_get_snapshot);
-                let connected = entry.as_ref().is_some_and(|e| !e.requires_reauth);
-                let is_active = sid.is_some() && agy_active.as_deref() == sid;
-                let email = entry
-                    .as_ref()
-                    .and_then(|e| e.email.clone())
-                    .or_else(|| b.official_ref.as_ref().and_then(|r| r.account_hint.clone()));
-                out.push(OfficialBindingStatusDto {
-                    binding_id: b.id,
-                    agent: b.agent,
-                    name: display_name,
-                    mode,
-                    connected,
-                    detail: Some(if entry.is_none() {
-                        "本机未找到该账号快照，请重新登录并收录".into()
-                    } else if !connected {
-                        "登录已失效，请切到该账号后重新 `agy login`".into()
-                    } else if is_active {
-                        "当前系统钥匙串正激活此账号".into()
-                    } else {
-                        "已收录（切换或发起会话时自动切钥匙串）".into()
-                    }),
-                    email,
-                    plan: None,
-                    is_active_slot: Some(is_active),
-                    login_command: default_login_command(agent_id),
-                    login_env: outbound_env_map(),
-                    isolated_dir: None,
-                });
-            }
         }
     }
     out
-}
-
-/// 检查激活某个 Antigravity 官方绑定是否与正在运行的其他 agy 官方会话冲突
-#[tauri::command]
-pub fn official_agy_check_conflicts(
-    binding_id: String,
-    exclude_tab_id: Option<String>,
-) -> Result<Vec<AgyActiveSessionDto>, String> {
-    let target = resolve_binding_snapshot_id(&binding_id)?;
-    Ok(check_agy_conflicts(
-        target.as_deref(),
-        exclude_tab_id.as_deref(),
-    ))
-}
-
-/// 激活指定 Antigravity 托管官方账号（写入系统钥匙串，写入前必收回当前号）
-#[tauri::command]
-pub async fn official_agy_activate(
-    binding_id: String,
-    exclude_tab_id: Option<String>,
-) -> Result<(), String> {
-    let target = resolve_binding_snapshot_id(&binding_id)?;
-    let conflicts = check_agy_conflicts(target.as_deref(), exclude_tab_id.as_deref());
-    if !conflicts.is_empty() {
-        return Err(format!(
-            "还有 {} 个 Antigravity 官方会话正在使用其他账号，请先停止它们再切换",
-            conflicts.len()
-        ));
-    }
-    let Some(sid) = target else {
-        // Default 槽位无需写钥匙串
-        return Ok(());
-    };
-    let res = tauri::async_runtime::spawn_blocking(move || agy_switch_keychain_to(&sid))
-        .await
-        .map_err(|e| format!("切换 Antigravity 账号失败: {e}"))?;
-    if res.is_ok() {
-        crate::agents::invalidate_official_status_cache("agy");
-    }
-    res
-}
-
-#[tauri::command]
-pub fn official_agy_register_session(
-    tab_id: String,
-    binding_id: String,
-    label: String,
-) -> Result<(), String> {
-    let snapshot_id = resolve_binding_snapshot_id(&binding_id).ok().flatten();
-    register_agy_active(tab_id, binding_id, snapshot_id, label);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn official_agy_unregister_session(tab_id: String) {
-    unregister_agy_active(&tab_id);
 }
 
 #[cfg(test)]
@@ -1506,83 +710,16 @@ mod tests {
     }
 
     #[test]
-    fn go_keyring_roundtrip_and_plain_json() {
-        let cred = serde_json::json!({
-            "token": { "access_token": "ya29.test", "refresh_token": "1//ref" },
-            "id_token_email": "alice@example.com"
-        });
-        let encoded = encode_go_keyring(&cred).unwrap();
-        assert!(encoded.starts_with(GO_KEYRING_PREFIX));
-        assert_eq!(decode_go_keyring(&encoded).unwrap(), cred);
-        // 兼容无前缀的裸 JSON
-        assert_eq!(decode_go_keyring(&cred.to_string()).unwrap(), cred);
-    }
-
-    #[test]
-    fn agy_identity_and_upsert_preserves_existing_id() {
-        let mut store = AgySnapshotFile {
-            version: 1,
-            accounts: BTreeMap::new(),
-        };
-        let payload = URL_SAFE_NO_PAD
-            .encode(r#"{"sub":"sub-001","email":"alice@gmail.com","name":"Alice"}"#);
-        let cred_v14 = serde_json::json!({
-            "token": { "access_token": "tok1", "refresh_token": "ref-same" },
-            "id_token": format!("hdr.{payload}.sig")
-        });
-        let e1 = upsert_agy_snapshot(&mut store, cred_v14, 1000);
-        assert_eq!(e1.id, "sub-001");
-        assert_eq!(e1.email.as_deref(), Some("alice@gmail.com"));
-
-        // 模拟 agy 1.5 续期后去掉了 id_token，只剩 refresh_token 与 id_token_email
-        let cred_v15 = serde_json::json!({
-            "token": { "access_token": "tok2", "refresh_token": "ref-same" },
-            "id_token_email": "alice@gmail.com"
-        });
-        let e2 = upsert_agy_snapshot(&mut store, cred_v15, 2000);
-        assert_eq!(e2.id, "sub-001");
-        assert_eq!(store.accounts.len(), 1);
-        assert_eq!(access_token_of(&e2.credential), Some("tok2"));
-    }
-
-    #[test]
-    fn agy_conflict_guard_allows_same_account_and_blocks_other() {
-        let t1 = format!("test-tab-1-{}", uuid::Uuid::new_v4());
-        let t2 = format!("test-tab-2-{}", uuid::Uuid::new_v4());
-        register_agy_active(t1.clone(), "b1".into(), Some("sub-a".into()), "A号".into());
-        // 同号多开不冲突
-        assert!(check_agy_conflicts(Some("sub-a"), None).is_empty());
-        // 切异号冲突，且列出 t1
-        let c = check_agy_conflicts(Some("sub-b"), None);
-        assert!(c.iter().any(|x| x.tab_id == t1));
-        // 排除自己不冲突
-        assert!(check_agy_conflicts(Some("sub-b"), Some(&t1)).is_empty());
-        register_agy_active(t2.clone(), "b2".into(), None, "默认".into());
-        assert!(check_agy_conflicts(Some("sub-a"), None)
-            .iter()
-            .any(|x| x.tab_id == t2));
-        unregister_agy_active(&t1);
-        unregister_agy_active(&t2);
-    }
-
-    #[test]
-    fn probe_isolated_codex_reads_jwt_email_and_plan() {
+    fn probe_isolated_codex_checks_login_without_decoding_tokens() {
         let dir = std::env::temp_dir().join(format!("mesa-codex-iso-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let payload = URL_SAFE_NO_PAD.encode(
-            r#"{"email":"bob@openai.test","https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}"#,
-        );
-        let auth = serde_json::json!({
-            "tokens": {
-                "access_token": "acc-tok",
-                "id_token": format!("hdr.{payload}.sig")
-            }
-        });
+        assert_eq!(probe_isolated_codex(&dir), (false, None, None));
+        // id_token 里写着邮箱也不解：邮箱、套餐只问 Codex app-server（单测里不拉进程）
+        let auth = serde_json::json!({"tokens": {"access_token": "acc-tok", "id_token": "hdr.eyJlbWFpbCI6ImJAeC50ZXN0In0.sig"}});
         std::fs::write(dir.join("auth.json"), auth.to_string()).unwrap();
-        let (ok, email, plan) = probe_isolated_codex(&dir);
-        assert!(ok);
-        assert_eq!(email.as_deref(), Some("bob@openai.test"));
-        assert_eq!(plan.as_deref(), Some("plus"));
+        assert_eq!(probe_isolated_codex(&dir), (true, None, None));
+        std::fs::write(dir.join("auth.json"), r#"{"OPENAI_API_KEY":"sk-x","tokens":null}"#).unwrap();
+        assert!(!probe_isolated_codex(&dir).0, "API Key 模式不算官方登录");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1594,10 +731,10 @@ mod tests {
         std::fs::create_dir_all(&grok_dir).unwrap();
         std::fs::write(
             grok_dir.join("auth.json"),
-            r#"{"https://auth.x.ai::client1":{"key":"grok-tok","refresh_token":"rt"}}"#,
+            r#"{"https://auth.x.ai::client1":{"key":"grok-tok","refresh_token":"rt","email":"g@x.test"}}"#,
         )
         .unwrap();
-        assert!(probe_isolated_grok(&grok_dir).0);
+        assert_eq!(probe_isolated_grok(&grok_dir), (true, Some("g@x.test".into()), None));
 
         // Kimi
         let kimi_dir = base.join("kimi");
@@ -1612,10 +749,16 @@ mod tests {
         // Gemini (under .gemini/)
         let gem_dir = base.join("gemini");
         std::fs::create_dir_all(gem_dir.join(".gemini")).unwrap();
-        let payload = URL_SAFE_NO_PAD.encode(r#"{"email":"gem@google.test"}"#);
+        // id_token 里的邮箱不解；邮箱只读 google_accounts.json 的 active
         std::fs::write(
             gem_dir.join(".gemini").join("oauth_creds.json"),
-            format!(r#"{{"access_token":"g-tok","id_token":"h.{payload}.s"}}"#),
+            r#"{"access_token":"g-tok","id_token":"h.eyJlbWFpbCI6Indyb25nQHgudGVzdCJ9.s"}"#,
+        )
+        .unwrap();
+        assert_eq!(probe_isolated_gemini(&gem_dir), (true, None, None));
+        std::fs::write(
+            gem_dir.join(".gemini").join("google_accounts.json"),
+            r#"{"active":"gem@google.test","old":[]}"#,
         )
         .unwrap();
         let (g_ok, g_email, _) = probe_isolated_gemini(&gem_dir);
@@ -1648,103 +791,80 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// 旧版 Antigravity 托管连接：读入时 `managedSnapshot` 并成默认官方号，启动收尾清掉快照 ID 与账号提示、删掉快照库；
+    /// 连接 ID、模型、环境变量原样保留（项目 / 任务对它的引用不断），再跑一次什么也不改
     #[test]
-    fn agy_first_capture_upgrades_default_official_in_place_and_blocks_duplicate_default() {
-        let dir = std::env::temp_dir().join(format!("mesa-agy-upgrade-{}", uuid::Uuid::new_v4()));
+    fn retire_agy_snapshots_turns_managed_into_default_and_deletes_store() {
+        let dir = std::env::temp_dir().join(format!("mesa-agy-retire-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = crate::profiles::ProfileStore::new_for_test(&dir);
+        // 旧版落盘形状（v0.2.3）：两条托管号 + 一条 Claude 隔离号
+        let legacy = serde_json::json!([
+            {"id": "agy-a", "agent": "agy", "name": "官方 · alice", "kind": "official",
+             "models": ["gemini-4-neon-high"], "extraEnv": {"CUSTOM_FLAG": "1"},
+             "officialRef": {"mode": "managedSnapshot", "snapshotId": "sub-a", "accountHint": "alice@gmail.com"}},
+            {"id": "agy-b", "agent": "agy", "name": "官方 · bob", "kind": "official",
+             "officialRef": {"mode": "managedSnapshot", "snapshotId": "sub-b", "accountHint": "bob@gmail.com"}},
+            {"id": "cc-iso", "agent": "claude-code", "name": "团队号", "kind": "official",
+             "officialRef": {"mode": "isolatedDir", "localDirId": "acc-1", "accountHint": "team@corp.test"}}
+        ]);
+        let bindings_path = crate::gateway_store::bindings_path().unwrap();
+        std::fs::create_dir_all(bindings_path.parent().unwrap()).unwrap();
+        std::fs::write(&bindings_path, legacy.to_string()).unwrap();
+        let snap_dir = official_accounts_root().unwrap();
+        std::fs::create_dir_all(&snap_dir).unwrap();
+        std::fs::write(snap_dir.join(AGY_ACCOUNTS_FILE), r#"{"accounts":{}}"#).unwrap();
 
-        // 1. 先建一条裸默认「官方账号」（带用户选好的模型与环境变量）
-        let mut extra = HashMap::new();
-        extra.insert("CUSTOM_FLAG".to_string(), "1".to_string());
-        let default_prof = store
-            .create(crate::profiles::ProfileInput {
-                agent: "agy".into(),
-                name: "官方账号".into(),
-                account_type: crate::profiles::AccountType::Official,
-                no_auth: false,
-                protocol: None,
-                api_backend: None,
-                base_url: None,
-                models: vec!["gemini-4-neon-high".into()],
-                role_models: None,
-                extra_env: extra,
-                request_policy: Default::default(),
-                api_key: None,
-                expected_gateway_revision: None,
-            })
-            .unwrap();
+        retire_agy_snapshots(&store);
 
-        // 2. 首次收录第一个 Antigravity 账号：应原地升级原 Default 绑定（保留 ID、模型、env，不留多余裸官方账号）
-        let first = capture_agy_binding_with_store(
-            &store,
-            "sub-first".into(),
-            Some("tongzhouhong@gmail.com".into()),
-            None,
-            None,
-        )
-        .unwrap();
-        assert_eq!(first.id, default_prof.id);
-        assert_eq!(first.name, "Antigravity · tongzhouhong");
-        assert_eq!(first.models, vec!["gemini-4-neon-high"]);
-        assert_eq!(first.extra_env.get("CUSTOM_FLAG").map(String::as_str), Some("1"));
+        assert!(!snap_dir.join(AGY_ACCOUNTS_FILE).exists(), "快照库要删掉");
+        let after = crate::gateway_store::load_bindings().unwrap();
+        assert_eq!(after.len(), 3, "连接一条不少");
+        let a = after.iter().find(|b| b.id == "agy-a").unwrap();
+        let r = a.official_ref.as_ref().unwrap();
+        assert_eq!(r.mode, OfficialAccountMode::Default);
+        assert_eq!(r.legacy_snapshot_id, None);
+        assert_eq!(r.account_hint, None, "收录时的邮箱已不对应 agy 当前登录的号");
+        assert_eq!(a.models, vec!["gemini-4-neon-high"]);
+        assert_eq!(a.extra_env.get("CUSTOM_FLAG").map(String::as_str), Some("1"));
+        let cc = after.iter().find(|b| b.id == "cc-iso").unwrap();
+        assert_eq!(cc.official_ref.as_ref().unwrap().mode, OfficialAccountMode::IsolatedDir);
         assert_eq!(
-            first.official_ref.as_ref().map(|r| &r.mode),
-            Some(&OfficialAccountMode::ManagedSnapshot)
+            cc.official_ref.as_ref().unwrap().account_hint.as_deref(),
+            Some("team@corp.test"),
+            "别家的隔离号不动"
         );
-        assert_eq!(
-            first.official_ref.as_ref().and_then(|r| r.snapshot_id.as_deref()),
-            Some("sub-first")
-        );
-        assert_eq!(store.list().unwrap().len(), 1);
+        // 落盘里不再有 snapshotId / managedSnapshot
+        let text = std::fs::read_to_string(&bindings_path).unwrap();
+        assert!(!text.contains("snapshotId") && !text.contains("managedSnapshot"));
 
-        // 3. 再收录第二个账号：新增一条托管绑定，总数变为 2
-        let second = capture_agy_binding_with_store(
-            &store,
-            "sub-second".into(),
-            Some("tzhong911425@gmail.com".into()),
-            None,
-            None,
-        )
-        .unwrap();
-        assert_ne!(second.id, first.id);
-        assert_eq!(second.name, "Antigravity · tzhong911425");
-        assert_eq!(store.list().unwrap().len(), 2);
-
-        // 4. 重复收录第一个账号：只更新元信息，不新建第三条
-        let refreshed = capture_agy_binding_with_store(
-            &store,
-            "sub-first".into(),
-            Some("tongzhouhong@gmail.com".into()),
-            None,
-            Some("主号"),
-        )
-        .unwrap();
-        assert_eq!(refreshed.id, first.id);
-        assert_eq!(refreshed.name, "主号");
-        assert_eq!(store.list().unwrap().len(), 2);
-
-        // 5. 已有托管号时禁止再建裸默认「官方账号」，防再次出现重叠行
-        let dup_err = store
-            .create(crate::profiles::ProfileInput {
-                agent: "agy".into(),
-                name: "官方账号".into(),
-                account_type: crate::profiles::AccountType::Official,
-                no_auth: false,
-                protocol: None,
-                api_backend: None,
-                base_url: None,
-                models: vec![],
-                role_models: None,
-                extra_env: HashMap::new(),
-                request_policy: Default::default(),
-                api_key: None,
-                expected_gateway_revision: None,
-            })
-            .unwrap_err();
-        assert!(dup_err.contains("添加官方号"));
+        // 幂等：再跑一次不改文件
+        let before = std::fs::read_to_string(&bindings_path).unwrap();
+        retire_agy_snapshots(&store);
+        assert_eq!(std::fs::read_to_string(&bindings_path).unwrap(), before);
 
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 动真实数据先干跑：把本机 bindings.json 的副本交给迁移，只打印改了哪几条，不碰原文件。
+    /// `MESA_DRYRUN_BINDINGS=<副本路径> cargo test --lib retire_agy_snapshots_dry_run -- --ignored --nocapture`
+    #[test]
+    #[ignore = "读本机配置副本"]
+    fn retire_agy_snapshots_dry_run() {
+        let src = std::env::var("MESA_DRYRUN_BINDINGS").expect("设 MESA_DRYRUN_BINDINGS 指向 bindings.json 副本");
+        let text = std::fs::read_to_string(&src).unwrap();
+        let mut bindings: Vec<crate::profiles::Binding> = serde_json::from_str(&text).unwrap();
+        let total = bindings.len();
+        let before: Vec<_> = bindings.iter().map(|b| (b.id.clone(), b.name.clone())).collect();
+        let n = strip_legacy_agy_refs(&mut bindings);
+        eprintln!("共 {total} 条连接，改成普通官方连接 {n} 条：");
+        for b in bindings.iter().filter(|b| b.agent == "agy") {
+            eprintln!("  {} → mode={:?} hint={:?}", b.name, b.official_ref.as_ref().map(|r| &r.mode), b.official_ref.as_ref().and_then(|r| r.account_hint.as_deref()));
+        }
+        assert_eq!(bindings.len(), total);
+        assert_eq!(before, bindings.iter().map(|b| (b.id.clone(), b.name.clone())).collect::<Vec<_>>());
+        let out = serde_json::to_string(&bindings).unwrap();
+        assert!(!out.contains("snapshotId") && !out.contains("managedSnapshot"));
     }
 }

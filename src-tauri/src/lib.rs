@@ -168,7 +168,7 @@ mod storage;
 mod subscription_quota;
 mod official_accounts;
 mod official_quota;
-mod official_renew;
+mod official_cli;
 mod task_review;
 mod tray;
 mod ui_zoom;
@@ -275,6 +275,8 @@ pub fn run() {
             hooks::migrate_launch_injected();
             // Windows 普通 shell 标签的目录记录文件：上次崩溃 / 强杀没删成的清掉
             pty::purge_cwd_track_files();
+            // 旧版 Antigravity 托管多号（复制凭据、切号写钥匙串、自己刷新令牌）2026-12-01 撤下：删快照库、清残留引用（幂等）
+            official_accounts::retire_agy_snapshots(&app.state::<profiles::ProfileStore>());
             if let Err(e) = runs::reconcile_stale_runs() {
                 logbuf::record("warn", "runs", &format!("收口上次未完成 Run 失败: {e}"));
             }
@@ -658,12 +660,7 @@ pub fn run() {
             effect_preview::preview_effect,
             agents::official_account_status,
             official_accounts::official_create_account,
-            official_accounts::official_capture_agy_current,
             official_accounts::official_bindings_status,
-            official_accounts::official_agy_check_conflicts,
-            official_accounts::official_agy_activate,
-            official_accounts::official_agy_register_session,
-            official_accounts::official_agy_unregister_session,
             grok_login::grok_login_check,
             grok_login::grok_logout,
             agents::clear_account_conflicts,

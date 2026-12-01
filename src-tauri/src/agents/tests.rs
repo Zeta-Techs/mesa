@@ -1548,14 +1548,16 @@ fn official_identity_reads_plan_and_email() {
     assert_eq!(claude_identity(&claude), (Some("Max".into()), Some("a@b.com".into())));
     assert_eq!(claude_identity(&serde_json::json!({})), (None, None));
 
+    // Codex 不解 auth.json 里的 id_token（2026-12-01 官方订阅令牌红线）：身份只问 app-server，单测里不拉进程 → 读不到就 None
     use base64::Engine as _;
+    let home = std::env::temp_dir().join(format!("mesa-identity-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
     let claims = serde_json::json!({ "email": "c@d.com", "https://api.openai.com/auth": { "chatgpt_plan_type": "plus" } });
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string());
     let auth = serde_json::json!({ "tokens": { "id_token": format!("h.{payload}.sig"), "access_token": "secret" } });
-    assert_eq!(codex_identity(&auth), (Some("Plus".into()), Some("c@d.com".into())));
-    // API Key 模式没有 id_token
-    assert_eq!(codex_identity(&serde_json::json!({ "OPENAI_API_KEY": "sk-x" })), (None, None));
-    assert_eq!(codex_identity(&serde_json::json!({ "tokens": { "id_token": "garbage" } })), (None, None));
+    std::fs::write(home.join(".codex/auth.json"), auth.to_string()).unwrap();
+    assert_eq!(official_identity("codex", &home), (None, None));
+    std::fs::remove_dir_all(&home).ok();
 
     assert_eq!(cursor_email("✓ Logged in as e@f.com").as_deref(), Some("e@f.com"));
     assert_eq!(cursor_email("✓ Logged in"), None);

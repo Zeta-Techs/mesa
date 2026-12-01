@@ -44,7 +44,6 @@ import { openChatWithProfile } from "../quick-chat-launch";
 import {
   AGENTS,
   AGENT_PROTOCOLS,
-  type AgyActiveSessionDto,
   type CreateOfficialAccountResult,
   type OfficialBindingStatusDto,
   type ScheduleDto,
@@ -3231,15 +3230,14 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
   const [officialStatus, setOfficialStatus] = useState<
     Record<string, OfficialAccountStatusDto>
   >({});
-  /** 每家 Agent 全部官方绑定的逐条状态（含独立隔离号与 Antigravity 托管快照） */
+  /** 每家 Agent 全部官方绑定的逐条状态（含独立隔离号） */
   const [officialBindings, setOfficialBindings] = useState<
     Record<string, OfficialBindingStatusDto[]>
   >({});
-  /** 「＋ 添加官方号」弹层（Claude / Codex / Antigravity） */
+  /** 「＋ 添加官方号」弹层（目录隔离的六家） */
   const [addOfficialModal, setAddOfficialModal] = useState<string | null>(null);
   const [addOfficialName, setAddOfficialName] = useState("");
   const [addOfficialBusy, setAddOfficialBusy] = useState(false);
-  const [agyActivatingId, setAgyActivatingId] = useState<string | null>(null);
   // 冲突提醒的显式忽略（同收件箱 v3.88 口径）：按「冲突清单签名」记录，⟳ 重检后
   // 残留项有增减（签名变化）提醒自动复现；只隐藏提醒，官方账号启动拦截仍在后端生效
   const [conflictDismissed, setConflictDismissed] = useState<Record<string, string>>(
@@ -3284,7 +3282,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       .catch(() => {});
   }
 
-  /** 重新检测某个 Agent 的官方账号连接状态（含默认号与附加隔离/托管号） */
+  /** 重新检测某个 Agent 的官方账号连接状态（含默认号与附加隔离号） */
   async function refreshOfficial(agentId: string) {
     try {
       const [st, list] = await Promise.all([
@@ -3362,54 +3360,6 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       toast(`创建失败：${String(e)}`, "error");
     } finally {
       setAddOfficialBusy(false);
-    }
-  }
-
-  /** Antigravity：收录本机当前钥匙串里已登录的 Google 账号为托管多号之一 */
-  async function captureCurrentAgyOfficial() {
-    setAddOfficialBusy(true);
-    try {
-      const res = await invoke<CreateOfficialAccountResult>("official_capture_agy_current", {
-        name: addOfficialName.trim() || null,
-      });
-      await loadAll();
-      await refreshOfficial("agy");
-      setAddOfficialModal(null);
-      setAddOfficialName("");
-      toast(
-        `已收录 Antigravity 账号「${res.profile.name}」；用量页与对话页现已可见`,
-        "success",
-      );
-    } catch (e) {
-      toast(`收录失败：${String(e)}`, "error");
-    } finally {
-      setAddOfficialBusy(false);
-    }
-  }
-
-  /** Antigravity：将系统钥匙串切到指定托管官方号（先过单活并发护栏） */
-  async function activateAgyBinding(profile: Profile) {
-    setAgyActivatingId(profile.id);
-    try {
-      const conflicts = await invoke<AgyActiveSessionDto[]>("official_agy_check_conflicts", {
-        bindingId: profile.id,
-        excludeTabId: null,
-      });
-      if (conflicts.length > 0) {
-        const names = conflicts.map((c) => `「${c.label}」`).join("、");
-        toast(
-          `切换失败：还有 ${conflicts.length} 个 Antigravity 官方对话正在运行（${names}）。请先停掉它们再切号，避免串号`,
-          "warning",
-        );
-        return;
-      }
-      await invoke("official_agy_activate", { bindingId: profile.id, excludeTabId: null });
-      await refreshOfficial("agy");
-      toast(`已将 Antigravity 钥匙串切换到「${profile.name}」`, "success");
-    } catch (e) {
-      toast(`切换失败：${String(e)}`, "error");
-    } finally {
-      setAgyActivatingId(null);
     }
   }
 
@@ -5196,7 +5146,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       onConnect={() => connectOfficial(agent.id)}
                     />
                   )}
-                  {/* 官方账号接入：还没有任何官方连接时一键加默认官方号；Claude/Codex/Antigravity 已有后继续提供「＋ 添加官方号」 */}
+                  {/* 官方账号接入：还没有任何官方连接时一键加默认官方号；目录隔离的六家已有后继续提供「＋ 添加官方号」 */}
                   {officialStatus[agent.id]?.supported &&
                     det?.binaryPath &&
                     (!profiles.some((p) => p.agent === agent.id && p.accountType === "official") ? (
@@ -5215,11 +5165,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                           setAddOfficialName("");
                           setAddOfficialModal(agent.id);
                         }}
-                        title={
-                          agent.id === "agy"
-                            ? "收录更多 Antigravity 官方账号：用量卡并排看余量，对话满额时一键轮换切号"
-                            : `添加另一个 ${agent.label} 官方账号（独立隔离目录，支持多会话同时并发与满额换号接力）`
-                        }
+                        title={`添加另一个 ${agent.label} 官方账号（独立隔离目录，支持多会话同时并发与满额换号接力）`}
                         className={ghostActionClass}
                       >
                         ＋ 添加官方号
@@ -5704,15 +5650,9 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                             ? `独立官方 · ${officialPlan}`
                                             : "独立官方 · 已登录"
                                           : "独立官方 · 未登录"
-                                        : officialMode === "managedSnapshot"
-                                          ? officialBindSt?.isActiveSlot
-                                            ? "托管官方 · 当前激活"
-                                            : officialConnected
-                                              ? "托管官方 · 已收录"
-                                              : "托管官方 · 需重登"
-                                          : officialPlan
-                                            ? `官方 · ${officialPlan}`
-                                            : "CLI 官方认证"
+                                        : officialPlan
+                                          ? `官方 · ${officialPlan}`
+                                          : "CLI 官方认证"
                                       : profile.baseUrl
                                         ? displayHost(profile.baseUrl)
                                         : "默认端点"}
@@ -5915,21 +5855,6 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                       className={`${ghostActionClass} h-7 border border-field px-2 text-xs text-l2`}
                                     >
                                       去登录
-                                    </button>
-                                  )}
-                                {profile.accountType === "official" &&
-                                  profile.agent === "agy" &&
-                                  officialMode === "managedSnapshot" &&
-                                  officialConnected &&
-                                  officialBindSt?.isActiveSlot === false && (
-                                    <button
-                                      type="button"
-                                      disabled={agyActivatingId !== null}
-                                      onClick={() => void activateAgyBinding(profile)}
-                                      title="将系统 Antigravity 钥匙串切换到这个账号（切换前会自动收回当前账号）"
-                                      className={`${ghostActionClass} h-7 border border-field px-2 text-xs text-l2 disabled:opacity-50`}
-                                    >
-                                      {agyActivatingId === profile.id ? "切换中…" : "设为当前"}
                                     </button>
                                   )}
                                 {/* 次要图标动作（测试 / 外部终端 / 设为全局）悬停展开且平时不占宽度 */}
@@ -6450,17 +6375,6 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   },
                 ]
               : []),
-            ...(rowMenu.profile.accountType === "official" &&
-            rowMenu.profile.agent === "agy" &&
-            officialAccountModeOf(rowMenu.profile) === "managedSnapshot"
-              ? [
-                  {
-                    icon: Check,
-                    label: "设为当前 Antigravity 账号",
-                    onSelect: () => void activateAgyBinding(rowMenu.profile),
-                  },
-                ]
-              : []),
             { separator: true },
             {
               icon: Trash2,
@@ -6662,101 +6576,62 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                 <X size={15} />
               </button>
             </div>
-            {addOfficialModal === "agy" ? (
-              <div className="mt-3 space-y-3 text-xs text-l2">
-                <p className="leading-relaxed text-l3">
-                  Antigravity CLI 在本机共用一条系统钥匙串，不支持两个官方号同时并发运行，但可以收录多个 Google 账号：用量页并排看各号余量，额度用完时一键轮换切号接着聊（切号前会自动收回当前账号；若列表里已有默认「官方账号」，首次收录会自动将它原地升级为托管号，不留重复行）。
-                </p>
-                <div>
-                  <label className="mb-1 block text-xs text-l2">账号备注名（可留空，自动用邮箱前缀）</label>
-                  <input
-                    type="text"
-                    value={addOfficialName}
-                    onChange={(e) => setAddOfficialName(e.target.value)}
-                    placeholder="例如：主号 / 备用 Gmail"
-                    className="h-8 w-full rounded-md border border-field bg-inset px-2.5 text-sm text-l1 outline-none focus:border-cta"
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    disabled={addOfficialBusy}
-                    onClick={() => {
-                      setAddOfficialModal(null);
-                      connectOfficial("agy");
-                    }}
-                    className="h-8 rounded-md border border-field px-3 text-xs text-l2 hover:bg-hover hover:text-l1"
-                  >
-                    先去终端登录新号
-                  </button>
-                  <button
-                    type="button"
-                    disabled={addOfficialBusy}
-                    onClick={() => void captureCurrentAgyOfficial()}
-                    className="h-8 rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
-                  >
-                    {addOfficialBusy ? "收录中…" : "收录当前已登录账号"}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="mt-3 space-y-3 text-xs text-l2">
-                <p className="leading-relaxed text-l3">
-                  Mesa 会为这个账号分配独立的隔离配置目录（
-                  <code>{isolatedEnvVarOf(addOfficialModal)}</code>
-                  ），不改动你原本的默认登录；添加后可在不同会话同时并发使用
-                  {hasOfficialQuotaCard(addOfficialModal)
-                    ? "，也可在用量页并排查看各号余量、满额时一键换号接力。"
-                    : "，触发限额时也可一键换号接力。"}
-                </p>
-                <div>
-                  <label className="mb-1 block text-xs text-l2">账号备注名</label>
-                  <input
-                    type="text"
-                    autoFocus
-                    value={addOfficialName}
-                    onChange={(e) => setAddOfficialName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !addOfficialBusy) {
-                        void submitCreateIsolatedOfficial(addOfficialModal);
-                      }
-                    }}
-                    placeholder={
-                      addOfficialModal === "claude-code"
-                        ? "例如：团队 Max / 个人 Pro"
-                        : addOfficialModal === "codex"
-                          ? "例如：工作 Plus / 备用 Pro"
-                          : addOfficialModal === "grok"
-                            ? "例如：SuperGrok 主号 / 备用号"
-                            : addOfficialModal === "kimi"
-                              ? "例如：个人 Allegretto / 备用号"
-                              : addOfficialModal === "gemini"
-                                ? "例如：个人 Google / 工作号"
-                                : "例如：中国站 / 国际站"
+            <div className="mt-3 space-y-3 text-xs text-l2">
+              <p className="leading-relaxed text-l3">
+                Mesa 会为这个账号分配独立的隔离配置目录（
+                <code>{isolatedEnvVarOf(addOfficialModal)}</code>
+                ），不改动你原本的默认登录；添加后可在不同会话同时并发使用
+                {hasOfficialQuotaCard(addOfficialModal)
+                  ? "，也可在用量页并排查看各号余量、满额时一键换号接力。"
+                  : "，触发限额时也可一键换号接力。"}
+              </p>
+              <div>
+                <label className="mb-1 block text-xs text-l2">账号备注名</label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={addOfficialName}
+                  onChange={(e) => setAddOfficialName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !addOfficialBusy) {
+                      void submitCreateIsolatedOfficial(addOfficialModal);
                     }
-                    className="h-8 w-full rounded-md border border-field bg-inset px-2.5 text-sm text-l1 outline-none focus:border-cta"
-                  />
-                </div>
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    disabled={addOfficialBusy}
-                    onClick={() => setAddOfficialModal(null)}
-                    className="h-8 rounded-md border border-field px-3 text-xs text-l2 hover:bg-hover hover:text-l1"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    disabled={addOfficialBusy || !addOfficialName.trim()}
-                    onClick={() => void submitCreateIsolatedOfficial(addOfficialModal)}
-                    className="h-8 rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
-                  >
-                    {addOfficialBusy ? "创建中…" : "创建并去终端登录"}
-                  </button>
-                </div>
+                  }}
+                  placeholder={
+                    addOfficialModal === "claude-code"
+                      ? "例如：团队 Max / 个人 Pro"
+                      : addOfficialModal === "codex"
+                        ? "例如：工作 Plus / 备用 Pro"
+                        : addOfficialModal === "grok"
+                          ? "例如：SuperGrok 主号 / 备用号"
+                          : addOfficialModal === "kimi"
+                            ? "例如：个人 Allegretto / 备用号"
+                            : addOfficialModal === "gemini"
+                              ? "例如：个人 Google / 工作号"
+                              : "例如：中国站 / 国际站"
+                  }
+                  className="h-8 w-full rounded-md border border-field bg-inset px-2.5 text-sm text-l1 outline-none focus:border-cta"
+                />
               </div>
-            )}
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={addOfficialBusy}
+                  onClick={() => setAddOfficialModal(null)}
+                  className="h-8 rounded-md border border-field px-3 text-xs text-l2 hover:bg-hover hover:text-l1"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={addOfficialBusy || !addOfficialName.trim()}
+                  onClick={() => void submitCreateIsolatedOfficial(addOfficialModal)}
+                  className="h-8 rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
+                >
+                  {addOfficialBusy ? "创建中…" : "创建并去终端登录"}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
