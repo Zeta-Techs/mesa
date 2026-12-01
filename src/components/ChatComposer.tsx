@@ -1117,13 +1117,10 @@ export default function ChatComposer({
     if (!disabled && focusWhen) ref.current?.focus();
   }, [disabled, focusWhen]);
 
-  // ---- 长文本（2026-10-26 对照 Codex 网页端）：一折行就把字放到整宽的上层、+ 和发送挪到下面一排；
-  // 超出高度时滚动条同侧栏树（滚时出现、停下消失）、按还能往哪边滚给上下沿渐隐，右上角给「展开」写长文 ----
-  const [stacked, setStacked] = useState(false);
+  // ---- 长文本：始终保持「+ · 文本 · 发送」左右贴底单排，文本在中列随内容自然增高、不在底下空出一整排；
+  // 超出九行高度时滚动条同侧栏树（滚时出现、停下消失）、按还能往哪边滚给上下沿渐隐，右上角给「展开」写长文 ----
   const [expanded, setExpanded] = useState(false);
   const [fade, setFade] = useState({ top: false, bottom: false, overflow: false });
-  // 因为折行才换成两层时的字数：删到比它短（且没有换行）就回到一行；因换行进来的记 null，删掉换行就试着回一行
-  const wrapLenRef = useRef<number | null>(null);
   const scrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (scrollIdleRef.current) clearTimeout(scrollIdleRef.current);
@@ -1136,14 +1133,12 @@ export default function ChatComposer({
       cur.top === top && cur.bottom === bottom && cur.overflow === overflow ? cur : { top, bottom, overflow },
     );
   }
-  // 随内容自动增高（封顶在 CSS max-height，超出内部滚动）；换层在绘制前定下，不闪
+  // 随内容自动增高（封顶在 CSS max-height，超出内部滚动）
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (value === "") {
       el.style.height = "";
-      wrapLenRef.current = null;
-      setStacked(false);
       setExpanded(false);
       syncFade(el);
       return;
@@ -1153,21 +1148,9 @@ export default function ChatComposer({
     el.style.height = "0";
     el.style.height = `${el.scrollHeight}px`;
     el.scrollTop = keepTop;
-    const hasBreak = value.includes("\n");
-    if (!stacked) {
-      const css = getComputedStyle(el);
-      const oneLine =
-        parseFloat(css.lineHeight) * 1.5 + parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
-      if (hasBreak || el.scrollHeight > oneLine) {
-        wrapLenRef.current = hasBreak ? null : value.length;
-        setStacked(true);
-      }
-    } else if (!hasBreak && (wrapLenRef.current === null || value.length < wrapLenRef.current)) {
-      setStacked(false);
-    }
     syncFade(el);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, stacked, expanded]);
+  }, [value, expanded]);
   function toggleExpanded() {
     setExpanded((cur) => !cur);
     requestAnimationFrame(() => ref.current?.focus());
@@ -1631,14 +1614,9 @@ export default function ChatComposer({
               {error}
             </p>
           )}
-          {/* 框里只有一行：+ · 正在写的话 · 发送（2026-10-23 用户：照 Claude 客户端那样简洁）；
-              权限、项目、模型挪到框下面那一行。居中空态也是一行（同日用户：两行高、上下两排都嫌大），只是栏宽收窄。
-              字一折行就换成上下两层（2026-10-26 对照 Codex 网页端）：字占满整宽，+ 和发送挪到下面一排；
-              同一组节点只换 grid 区域（App.css .ccode-composer-row），焦点和光标不丢 */}
-          <div
-            data-stacked={stacked || undefined}
-            className={`ccode-composer-row px-2 ${stacked ? "pb-1.5 pt-2" : "py-1.5"}`}
-          >
+          {/* 框里始终保持「+ · 正在写的话 · 发送」底对齐单排（权限、项目、模型挪到框下）；
+              多行时文本在中列自然长高，+ 和发送贴底留在两侧，不在正文下方空出一整排 */}
+          <div className="ccode-composer-row px-2 py-1.5">
           <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">
             <AddMenu
               skills={skills}
@@ -1859,9 +1837,9 @@ export default function ChatComposer({
             // 平时封顶九行，「展开」后至少占四成窗口高（App.css .ccode-composer-text：滚动条滚时才出、上下沿渐隐）
             className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-mesa-amber outline-none focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l3 disabled:cursor-not-allowed disabled:opacity-60 ${
               expanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
-            } ${ghost ? "pr-20" : stacked && (fade.overflow || expanded) ? "pr-8" : ""}`}
+            } ${ghost ? "pr-20" : fade.overflow || expanded ? "pr-8" : ""}`}
           />
-          {stacked && (fade.overflow || expanded) && (
+          {(fade.overflow || expanded) && (
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}

@@ -842,7 +842,7 @@ test("输入框「+ → 引用项目文件」：弹层列最近改过的文件�
   }
 });
 
-test("输入框长文：换行后字占满整宽、+ 和发送挪到下一排；超出高度给渐隐和「展开」，Esc 收回", async () => {
+test("输入框长文：换行保持 + · 字 · 发送左右贴底单排（不在下方空出一排）；超出高度给渐隐和「展开」，Esc 收回", async () => {
   const ui = await mount();
   try {
     await ui.render(ui.h(ui.Composer, { onSend: async () => null, cwd: "/proj" }));
@@ -850,8 +850,8 @@ test("输入框长文：换行后字占满整宽、+ 和发送挪到下一排；
     const box = await typeInto(ui, "一句话");
     assert.equal(row().hasAttribute("data-stacked"), false, "一行时 + · 字 · 发送同一排");
     await typeInto(ui, "第一行\n第二行");
-    assert.equal(row().hasAttribute("data-stacked"), true, "有换行就换成上下两层");
-    assert.equal(ui.el.querySelector("textarea"), box, "换层不重建输入框（焦点、光标不丢）");
+    assert.equal(row().hasAttribute("data-stacked"), false, "多行也保持左右贴底单排，不在正文下方留空行");
+    assert.equal(ui.el.querySelector("textarea"), box, "不重建输入框（焦点、光标不丢）");
     assert.equal(ui.el.querySelector('button[aria-label="展开输入框"]'), null, "没超出高度不给展开");
 
     // JSDOM 不做布局：假装内容比框高、停在顶上

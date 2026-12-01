@@ -2687,21 +2687,14 @@ select:focus-visible {
 [data-theme$="-light"] .ccode-composer-box {
   box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.03);
 }
-/* 输入框里那一排（ChatComposer）：一行时「+ · 正在写的话 · 发送」，+ 和发送贴底；字一折行就换成上下两层
-   （2026-10-26 对照 Codex 网页端：左边一列 + 把长文挤成窄条）——字占满整宽在上，+ 和发送挪到下面一排。
-   三格节点不动，只换 grid 区域，换层时焦点和光标不丢 */
+/* 输入框里那一排（ChatComposer / TerminalLaunchPanel）：始终保持「+ · 正在写的话 · 发送」左右贴底单排，
+   文本折行或换行时在中列自然增高，避免切两层后单行正文下方空出一整排（2026-12-01 用户反馈） */
 .ccode-composer-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "add text send";
   align-items: end;
   column-gap: 0.25rem;
-}
-.ccode-composer-row[data-stacked] {
-  grid-template-areas:
-    "text text text"
-    "add . send";
-  row-gap: 0.125rem;
 }
 .ccode-composer-row > [data-slot="add"] {
   grid-area: add;
@@ -3504,9 +3497,9 @@ select:focus-visible {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.md-body h1:first-child,
-.md-body h2:first-child,
-.md-body h3:first-child {
+.md-body > h1:first-child,
+.md-body > h2:first-child,
+.md-body > h3:first-child {
   margin-top: 0;
 }
 .md-body h1 {
@@ -3601,10 +3594,12 @@ select:focus-visible {
   line-height: 1.6;
 }
 .md-body pre code {
+  display: block;
   background: transparent;
   border: none;
   padding: 0;
   font-size: 0.85em;
+  line-height: 1.55;
   color: inherit;
 }
 .md-body .md-code {
@@ -3640,8 +3635,10 @@ select:focus-visible {
 }
 .md-body .md-code pre {
   margin: 0;
+  padding: 0.65em 0.95em;
   border: none;
   border-radius: 0;
+  scrollbar-width: thin;
 }
 .md-body .md-mermaid {
   margin: 0.9em 0;
@@ -4019,6 +4016,7 @@ select:focus-visible {
    折叠箭头挂在标题左侧留白里，悬停 / 聚焦 / 已收起时才出现 */
 .md-chat .md-fold-head {
   position: relative;
+  margin: 1.25em 0 0.45em;
   cursor: pointer;
 }
 .md-chat .md-fold-toggle {

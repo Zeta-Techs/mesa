@@ -120,7 +120,6 @@ export default function TerminalLaunchPanel({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composingLockRef = useRef(false);
   const [toneFlash, setToneFlash] = useState(false);
-  const [stacked, setStacked] = useState(false);
 
   const agentLabel =
     AGENTS.find((a) => a.id === launchPick.agentId)?.label ?? launchPick.agentId;
@@ -162,15 +161,13 @@ export default function TerminalLaunchPanel({
       ? "discuss"
       : (launchPick.permissionMode ?? launchPick.permissionNote?.tier ?? null);
 
-  // 自动增高输入框：单行紧凑，超过一行时切到 stacked 铺满宽度（与 ChatComposer 同一节奏）
+  // 自动增高输入框：始终保持左右贴底单排，文本在中列自然长高（与 ChatComposer 同一节奏）
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
     const h = Math.min(176, Math.max(34, el.scrollHeight));
     el.style.height = `${h}px`;
-    const multi = promptText.includes("\n") || el.scrollHeight > 42;
-    setStacked((cur) => (cur === multi ? cur : multi));
   }, [promptText, showPromptBox]);
 
   // 刚切到终端新对话时把光标交给输入框，直接开打或按快捷键启动
@@ -412,10 +409,7 @@ export default function TerminalLaunchPanel({
               </button>
             </div>
           ) : (
-            <div
-              data-stacked={stacked || undefined}
-              className={`ccode-composer-row px-2 ${stacked ? "pb-1.5 pt-2" : "py-1.5"}`}
-            >
+            <div className="ccode-composer-row px-2 py-1.5">
               <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center">
                 {insertMenu}
               </span>
