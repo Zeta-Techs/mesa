@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, MessageSquarePlus, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import ConversationView, { PlanCard } from "./ConversationView";
+import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } from "../inline-review";
 import { memoWithLatestFunctions } from "../stable-props";
 import ChatSearch from "./ChatSearch";
 import { locateChatQuote, messageIdentity } from "../chat-navigation";
@@ -472,8 +473,8 @@ export default function ChatSurface({
   promptSuggestion?: string | null;
   /** 运行中换权限：停下 Agent、带新权限接回原会话（标签动作 restartWithPermission） */
   onRestartPermission?: () => void;
-  /** 会话里直接换权限（Kimi / Codex / Qwen，不重开）：发这家的换档命令 */
-  onInlinePermission?: (tier: "ask" | "auto" | "full") => void;
+  /** 会话里直接换权限（Kimi / Codex / Qwen，不重开）：发这家的换档命令，返回 false 表示切换失败 */
+  onInlinePermission?: (tier: "ask" | "auto" | "full") => Promise<boolean> | void;
   /** 斜杠面板上半组「Mesa」操作（新对话、压缩、分叉、看改动、导出、打开终端） */
   mesaCommands?: MesaCommand[];
   /** 外部送进来的一段话或要标注的图（终端/右栏选中文字或图片）：edit 给了打开看图标注台；send=true 直接发，否则填进输入框 */
@@ -2596,7 +2597,7 @@ export default function ChatSurface({
               )}
             </div>
           )}
-          {/* 原生 ACP 计划模式收尾：支持无重启一键切出只讨论并按方案开工 */}
+          {/* 原生模式（Codex / ACP）先出方案收尾：展示方案确认卡，支持逐段批注与无重启切出先出方案并直接开工 */}
           {(() => {
             if (
               !running ||
@@ -2606,8 +2607,10 @@ export default function ChatSurface({
               readOnly ||
               planStartBlocked ||
               launchPick?.permission !== "discuss" ||
-              channel?.kind !== "acp" ||
+              (channel?.kind !== "acp" && channel?.kind !== "codex") ||
               channel.connection !== "connected" ||
+              channel.turn?.status === "cancelled" ||
+              channel.turn?.status === "failed" ||
               !onInlinePermission ||
               shownMessages.length === 0
             ) {
@@ -2621,48 +2624,29 @@ export default function ChatSurface({
               .join("\n")
               .trim();
             if (!lastText) return null;
-            const spec = nativeInlinePermissionSpec("acp", agentId);
+            const spec = nativeInlinePermissionSpec(channel.kind, agentId);
             if (!spec || (!spec.args.auto && !spec.args.ask)) return null;
             const planKey = chatMessageKey(lastMsg);
             if (acpPlanDismissed === planKey) return null;
-            const startWith = (tier: "auto" | "ask") => {
-              setAcpPlanDismissed(planKey);
-              onPlanLeft?.(tier);
-              onInlinePermission(tier);
-              void sendFromComposer("按上面的方案开始实施。");
-            };
             return (
-              <div
-                data-acp-plan-bar="1"
-                className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-raised/60 px-3 py-2 text-xs"
-              >
-                <span className="min-w-0 flex-1 text-l2">方案已就绪，要切出只讨论直接开工吗？</span>
-                {spec.args.auto && (
-                  <button
-                    type="button"
-                    onClick={() => startWith("auto")}
-                    className="rounded-md bg-mesa-amber px-2.5 py-1 text-xs font-medium text-mesa-amber-ink hover:brightness-105"
-                  >
-                    按方案开工（帮我批准）
-                  </button>
-                )}
-                {spec.args.ask && (
-                  <button
-                    type="button"
-                    onClick={() => startWith("ask")}
-                    className="rounded-md border border-field bg-canvas px-2.5 py-1 text-xs text-l2 hover:bg-hover hover:text-l1"
-                  >
-                    按方案开工（请求批准）
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setAcpPlanDismissed(planKey)}
-                  className="rounded px-1.5 py-1 text-xs text-l4 hover:bg-hover hover:text-l2"
-                >
-                  继续讨论
-                </button>
-              </div>
+              <NativePlanReadyCard
+                key={planKey}
+                agentLabel={launchAgentLabel}
+                planText={lastText}
+                canAuto={Boolean(spec.args.auto)}
+                canAsk={Boolean(spec.args.ask)}
+                onStart={async (tier) => {
+                  const ok = await onInlinePermission(tier);
+                  if (ok === false) return;
+                  setAcpPlanDismissed(planKey);
+                  onPlanLeft?.(tier);
+                  void sendFromComposer("按上面的方案开始实施。");
+                }}
+                onRevise={(text) => {
+                  void sendFromComposer(text);
+                }}
+                onDismiss={() => setAcpPlanDismissed(planKey)}
+              />
             );
           })()}
         </div>
@@ -3002,6 +2986,259 @@ function FirstRunLine({ note, agent }: { note: FirstRunNote; agent: string }) {
           {note.security.join("\n")}
         </pre>
       )}
+    </div>
+  );
+}
+
+/**
+ * 原生模式（Codex / ACP）先出方案收尾方案卡：
+ * 方案正文已在上方对话流完整排好，卡片保持紧凑不重复铺全文，默认提供「逐段批注」「按方案开工（帮我批准 / 请求批准）」「继续讨论」；
+ * 点「逐段批注」可在卡片内按章节逐条写意见，一键打包发回继续改方案（仍在先出方案内，不切权限）。
+ */
+function NativePlanReadyCard({
+  agentLabel,
+  planText,
+  canAuto,
+  canAsk,
+  onStart,
+  onRevise,
+  onDismiss,
+}: {
+  agentLabel: string;
+  planText: string;
+  canAuto: boolean;
+  canAsk: boolean;
+  onStart: (tier: "auto" | "ask") => Promise<void>;
+  onRevise: (text: string) => void;
+  onDismiss: () => void;
+}) {
+  const sections = useMemo(() => splitPlanSections(planText), [planText]);
+  const [annotateOpen, setAnnotateOpen] = useState(false);
+  const [activeSec, setActiveSec] = useState<string | null>(null);
+  const [secDraft, setSecDraft] = useState("");
+  const [annotations, setAnnotations] = useState<ReviewAnnotation[]>([]);
+  const [startingTier, setStartingTier] = useState<"auto" | "ask" | null>(null);
+
+  async function handleStart(tier: "auto" | "ask") {
+    if (startingTier) return;
+    setStartingTier(tier);
+    try {
+      await onStart(tier);
+    } finally {
+      setStartingTier(null);
+    }
+  }
+
+  function addSectionAnnotation(sec: { id: string; heading: string; body: string }) {
+    if (!secDraft.trim()) return;
+    setAnnotations((prev) => [
+      ...prev,
+      {
+        id: `${sec.id}:${Date.now()}`,
+        source: `方案 · ${sec.heading}`,
+        excerpt: sec.body || sec.heading,
+        comment: secDraft.trim(),
+      },
+    ]);
+    setSecDraft("");
+    setActiveSec(null);
+  }
+
+  function submitAnnotations() {
+    if (annotations.length === 0) return;
+    const text = formatReviewAnnotations(annotations, "请按以下方案批注修改方案，先不开工：");
+    if (!text) return;
+    onRevise(text);
+    setAnnotations([]);
+    setAnnotateOpen(false);
+  }
+
+  return (
+    <div
+      data-acp-plan-bar="1"
+      className="relative mb-3 overflow-hidden rounded-xl border border-field bg-composer shadow-xs"
+    >
+      <div
+        aria-hidden="true"
+        className="h-px bg-gradient-to-r from-mesa-amber/60 via-mesa-amber/25 to-transparent"
+      />
+      <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
+        <span className="h-0.5 w-2.5 shrink-0 rounded-full bg-mesa-amber" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-medium text-l1">
+            {agentLabel} 写好了方案，等你决定要不要开工
+          </div>
+          <div className="mt-0.5 text-micro text-l4">
+            {sections.length > 1 ? `已识别 ${sections.length} 个章节 · ` : ""}
+            确认后将无重启切出先出方案并直接实施
+          </div>
+        </div>
+        {sections.length > 0 && (
+          <button
+            type="button"
+            disabled={Boolean(startingTier)}
+            onClick={() => {
+              setAnnotateOpen((v) => !v);
+              setActiveSec(null);
+            }}
+            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-micro transition-colors disabled:opacity-45 ${
+              annotateOpen
+                ? "border-mesa-amber/40 bg-mesa-amber/10 text-mesa-amber"
+                : "border-hairline bg-canvas/70 text-l2 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            <MessageSquarePlus size={12} aria-hidden="true" />
+            <span>{annotateOpen ? "收起批注" : "逐段批注"}</span>
+            {annotations.length > 0 && (
+              <span className="ml-0.5 rounded-full bg-mesa-amber/20 px-1 font-mono text-[10px] text-mesa-amber">
+                {annotations.length}
+              </span>
+            )}
+          </button>
+        )}
+      </div>
+
+      {annotateOpen && sections.length > 0 && (
+        <div className="border-t border-hairline/70 bg-canvas/60 px-3.5 py-2.5">
+          <div data-plan-annotate-list="1" className="max-h-64 space-y-2 overflow-y-auto ccode-chat-scroll">
+            {sections.map((sec) => (
+              <div key={sec.id} className="rounded-lg border border-hairline/80 bg-raised/35 px-2.5 py-2">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-l1">{sec.heading}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSec(sec.id);
+                      setSecDraft("");
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+                  >
+                    <MessageSquarePlus size={11} aria-hidden="true" />
+                    <span>批注</span>
+                  </button>
+                </div>
+                {sec.body && (
+                  <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-xs leading-5 text-l3">
+                    {sec.body}
+                  </div>
+                )}
+                {activeSec === sec.id && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      addSectionAnnotation(sec);
+                    }}
+                    className="mt-2 flex items-center gap-1.5 border-t border-hairline pt-1.5"
+                  >
+                    <input
+                      autoFocus
+                      value={secDraft}
+                      onChange={(e) => setSecDraft(e.target.value)}
+                      aria-label={`批注方案：${sec.heading}`}
+                      placeholder="写下对这一节的修改意见…"
+                      className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!secDraft.trim()}
+                      className="rounded bg-mesa-amber px-2 py-0.5 text-micro font-medium text-mesa-amber-ink disabled:opacity-40"
+                    >
+                      添加
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="取消这一节批注"
+                      onClick={() => setActiveSec(null)}
+                      className="rounded p-1 text-l4 hover:bg-hover hover:text-l1"
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  </form>
+                )}
+              </div>
+            ))}
+          </div>
+          {annotations.length > 0 && (
+            <div
+              data-plan-annotations="1"
+              className="mt-2 rounded-md border border-mesa-amber/30 bg-mesa-amber/5 px-2.5 py-2 text-xs"
+            >
+              <div className="mb-1 flex items-center gap-2">
+                <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>
+                <button
+                  type="button"
+                  onClick={submitAnnotations}
+                  className="ml-auto rounded-md bg-mesa-amber px-2.5 py-1 text-micro font-medium text-mesa-amber-ink hover:brightness-105"
+                >
+                  按批注改方案
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnnotations([])}
+                  className="rounded px-1.5 py-1 text-micro text-l4 hover:bg-hover hover:text-l2"
+                >
+                  清空
+                </button>
+              </div>
+              <ul className="space-y-1">
+                {annotations.map((a) => (
+                  <li key={a.id} className="flex items-start gap-1.5 text-micro text-l2">
+                    <span className="min-w-0 flex-1">
+                      <span className="font-medium text-l3">{a.source}</span>：{a.comment}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="删除这条方案批注"
+                      onClick={() => setAnnotations((prev) => prev.filter((item) => item.id !== a.id))}
+                      className="shrink-0 rounded p-0.5 text-l4 hover:bg-hover hover:text-l1"
+                    >
+                      <X size={11} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 border-t border-hairline/70 px-3.5 py-2 text-xs">
+        <span className="mr-auto text-micro text-l4">
+          {startingTier ? "正在切换权限并开始实施…" : "也可以直接在下方输入框提出修改意见"}
+        </span>
+        <button
+          type="button"
+          disabled={Boolean(startingTier)}
+          onClick={onDismiss}
+          className="rounded px-2 py-1 text-xs text-l4 hover:bg-hover hover:text-l2 disabled:opacity-45"
+        >
+          继续讨论
+        </button>
+        {canAsk && (
+          <button
+            type="button"
+            disabled={Boolean(startingTier)}
+            onClick={() => void handleStart("ask")}
+            className={
+              canAuto
+                ? "rounded-md border border-field bg-canvas px-2.5 py-1 text-xs text-l2 hover:bg-hover hover:text-l1 disabled:opacity-45"
+                : "rounded-md bg-mesa-amber px-2.5 py-1 text-xs font-medium text-mesa-amber-ink hover:brightness-105 disabled:opacity-45"
+            }
+          >
+            按方案开工（请求批准）
+          </button>
+        )}
+        {canAuto && (
+          <button
+            type="button"
+            disabled={Boolean(startingTier)}
+            onClick={() => void handleStart("auto")}
+            className="rounded-md bg-mesa-amber px-2.5 py-1 text-xs font-medium text-mesa-amber-ink hover:brightness-105 disabled:opacity-45"
+          >
+            按方案开工（帮我批准）
+          </button>
+        )}
+      </div>
     </div>
   );
 }

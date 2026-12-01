@@ -83,6 +83,24 @@ test("splitPlanSections 与 formatReviewAnnotations：按标题拆方案并打�
   assert.ok(formatted.includes("批注：改用 readonly"));
   assert.ok(formatted.includes("2. **方案 · 边界处理**"));
   assert.ok(!formatted.includes("ignored"));
+
+  // Codex 常见独占行粗体章节标题 + 代码块里的 # 注释不误拆成章节
+  const boldPlan = [
+    "整体说明如下：",
+    "**一、目录结构**",
+    "```text",
+    "# 模块注释，不应被拆成标题",
+    "src/index.ts",
+    "```",
+    "**二、数据格式**",
+    "采用单文件 JSON 存储。",
+  ].join("\n");
+  const boldSections = splitPlanSections(boldPlan);
+  assert.deepEqual(
+    boldSections.map((s) => s.heading),
+    ["概述", "一、目录结构", "二、数据格式"],
+  );
+  assert.ok(boldSections[1].body.includes("# 模块注释，不应被拆成标题"));
 });
 
 test("turnFileDiffPath：把本轮改动里的绝对路径转成改动面板用的仓库相对路径（含 Windows 盘符与大小写）", () => {

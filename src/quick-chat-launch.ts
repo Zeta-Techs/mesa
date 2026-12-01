@@ -413,7 +413,9 @@ export function resumeSessionInTerminal(
         provider: s.provider,
       },
       reuseKey,
-      ...(isDiscuss ? { permission: "discuss" as const, readonly: true } : {}),
+      // 先出方案按 permission: "discuss" 接回（后端据此注入只读/计划参数），不置 readonly 锁：
+      // readonly 仅留给只读分叉与聊想法，普通先出方案对话应继续展示四档权限菜单与方案卡
+      ...(isDiscuss ? { permission: "discuss" as const } : {}),
       ...(readerAsk ? { permissionMode: "ask" as const } : {}),
       runId: run?.id,
       taskId: run?.taskId || undefined,

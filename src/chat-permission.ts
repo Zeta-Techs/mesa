@@ -4,10 +4,9 @@
  *   办公「改 周报.docx」、随手聊「新建一个文件」），每档写这件事它会怎么做——比四段抽象说明好懂
  * - ⇧Tab 在输入框里按 先出方案 → 请求批准 → 帮我批准 → 完全访问 轮换（跳过这家没有的档），
  *   和 Claude Code 终端里的手感一致；只在开聊前生效（开聊后换档要重开）
- * - 第一档（2026-10-26 由「只讨论」改名「先出方案」；id 仍是 discuss）分两种说法：Claude Code / CodeBuddy / Gemini / Kimi / Qwen / OpenCode
- *   是各家的计划模式，写完方案会问
- *   「要不要开工」、点头后在同一段对话里接着做（聊天层方案卡，plan-approval.ts，假网关逐家实测）——这一档写「方案你点头了再…」；
- *   Codex / Grok 这一档是只读沙箱，Cursor 没法在假网关下核实，照旧写「不…，告诉你怎么…」
+ * - 第一档（2026-10-26 由「只讨论」改名「先出方案」；id 仍是 discuss）分两种说法：Claude Code / Codex / CodeBuddy / Gemini / Kimi / Qwen / OpenCode
+ *   写完方案后可在同一段对话里点方案卡直接开工（聊天层方案卡，plan-approval.ts / 原生方案卡）——这一档写「方案你点头了再…」；
+ *   Grok 这一档是只读沙箱，Cursor 没法在假网关下核实，照旧写「不…，告诉你怎么…」
  */
 import type { StarterContext } from "./chat-empty-start.ts";
 import { isNewChatKey } from "./quick-chat.ts";
@@ -25,8 +24,16 @@ export interface PermissionExample {
   outcomes: Record<PermissionTierId, string>;
 }
 
-/** 先出方案 = 计划模式、写完方案能在同一段对话里点头开工的家（本机假网关实测过方案确认那一屏的） */
-export const PLAN_FIRST_AGENTS: ReadonlySet<string> = new Set(["claude-code", "codebuddy", "gemini", "kimi", "qwen", "opencode"]);
+/** 先出方案 = 计划模式 / 写完方案能在同一段对话里点方案卡直接开工的家 */
+export const PLAN_FIRST_AGENTS: ReadonlySet<string> = new Set([
+  "claude-code",
+  "codex",
+  "codebuddy",
+  "gemini",
+  "kimi",
+  "qwen",
+  "opencode",
+]);
 
 function example(verb: string, target: string, discuss: string, planFirst: boolean): PermissionExample {
   return {

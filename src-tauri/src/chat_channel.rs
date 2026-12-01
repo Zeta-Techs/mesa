@@ -3450,9 +3450,33 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     out.push(ChannelEvent::ErrorDetail(message.to_string()));
                 }
             }
-            "item/agentMessage/delta" => {
+            "item/agentMessage/delta" | "item/plan/delta" => {
                 if let Some(d) = params.get("delta").and_then(|x| x.as_str()) {
                     out.push(ChannelEvent::TextDelta(d.to_string()));
+                }
+            }
+            "turn/plan/updated" => {
+                if let Some(arr) = params.get("plan").and_then(Value::as_array) {
+                    let entries: Vec<ChannelPlanEntryDto> = arr
+                        .iter()
+                        .filter_map(|step| {
+                            let text = step.get("step").and_then(Value::as_str)?.trim();
+                            if text.is_empty() {
+                                return None;
+                            }
+                            let status = match step.get("status").and_then(Value::as_str) {
+                                Some("completed") => "completed",
+                                Some("inProgress") | Some("in_progress") => "in_progress",
+                                _ => "pending",
+                            };
+                            Some(ChannelPlanEntryDto {
+                                text: text.to_string(),
+                                status: status.to_string(),
+                                priority: None,
+                            })
+                        })
+                        .collect();
+                    out.push(ChannelEvent::Plan(entries));
                 }
             }
             // 推理摘要（`**小标题**` + 一段话；一个推理条目可分几段，每段开头先报 summaryPartAdded）。
@@ -3481,7 +3505,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 let ty = item.get("type").and_then(|x| x.as_str()).unwrap_or("");
                 let started = m == "item/started";
                 match ty {
-                    "agentMessage" if started => out.push(ChannelEvent::TextBreak),
+                    "agentMessage" | "plan" if started => out.push(ChannelEvent::TextBreak),
                     "reasoning" if started => out.push(ChannelEvent::ThinkingBreak),
                     "commandExecution" | "fileChange" | "mcpToolCall" | "dynamicToolCall" => {
                         if started {
@@ -7141,6 +7165,50 @@ mod tests {
         assert_eq!(turn.status, "completed");
         assert_eq!(turn.stop_reason.as_deref(), Some("end_turn"));
         assert_eq!(t.snap.live_text.as_deref(), Some("done"));
+    }
+
+    #[test]
+    fn codex_plan_updates_and_plan_delta() {
+        let mut st = CodexState::default();
+        let mut t = Tracker::new("tab-cp", "codex", "codex");
+        let apply = |msg: Value, st: &mut CodexState, t: &mut Tracker| {
+            let (evs, _send) = map_codex(&msg, st);
+            for ev in evs {
+                t.apply(ev, 1);
+            }
+        };
+        apply(
+            json!({"method":"thread/started","params":{"thread":{"id":"thp","path":"/r/p.jsonl","parentThreadId":null}}}),
+            &mut st,
+            &mut t,
+        );
+        apply(
+            json!({"method":"turn/started","params":{"threadId":"thp","turn":{"id":"u1","status":"inProgress"}}}),
+            &mut st,
+            &mut t,
+        );
+        apply(
+            json!({"method":"turn/plan/updated","params":{"threadId":"thp","turnId":"u1","explanation":"分两步","plan":[{"step":"梳理结构","status":"completed"},{"step":"写代码","status":"inProgress"},{"step":"跑测试","status":"pending"}]}}),
+            &mut st,
+            &mut t,
+        );
+        assert_eq!(t.snap.plan.len(), 3);
+        assert_eq!(t.snap.plan[0].text, "梳理结构");
+        assert_eq!(t.snap.plan[0].status, "completed");
+        assert_eq!(t.snap.plan[1].status, "in_progress");
+        assert_eq!(t.snap.plan[2].status, "pending");
+
+        apply(
+            json!({"method":"item/started","params":{"threadId":"thp","turnId":"u1","item":{"type":"plan","id":"p1","text":""}}}),
+            &mut st,
+            &mut t,
+        );
+        apply(
+            json!({"method":"item/plan/delta","params":{"threadId":"thp","turnId":"u1","itemId":"p1","delta":"## 实现方案\n第一步"}}),
+            &mut st,
+            &mut t,
+        );
+        assert_eq!(t.snap.live_text.as_deref(), Some("## 实现方案\n第一步"));
     }
 
     #[test]

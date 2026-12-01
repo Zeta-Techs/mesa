@@ -22,17 +22,42 @@ export interface PlanSection {
   body: string;
 }
 
-/** 将 Markdown 方案拆成可逐段批注的章节（优先按标题切，无标题按空行分段） */
+/** 匹配独占一行的粗体章节标题（如 `**一、目录结构**`、`__1. 实现顺序__`），避开正文行内加粗与列表项 */
+function matchBoldHeading(line: string): string | null {
+  const m = /^\s*(?:\*\*|__)([^\s*_](?:[^*_]{0,58}[^\s*_])?)(?:\*\*|__)\s*$/.exec(line);
+  if (!m) return null;
+  const text = m[1].trim();
+  // 排除以句号/问号/感叹号结尾的整句强调
+  if (/[。？！?!]$/.test(text)) return null;
+  return text;
+}
+
+/** 将 Markdown 方案拆成可逐段批注的章节（优先按 # 标题切，其次按独占行粗体章节标题切，均跳过围栏代码块；无标题按空行分段） */
 export function splitPlanSections(markdown: string): PlanSection[] {
   const clean = markdown.replace(/\r\n/g, "\n").trim();
   if (!clean) return [];
   const lines = clean.split("\n");
-  const hasHeading = lines.some((l) => /^#{1,4}\s+\S/.test(l));
-  if (hasHeading) {
+
+  const splitByMatcher = (match: (line: string) => string | null): PlanSection[] | null => {
+    let inFence = false;
+    let matchedAny = false;
+    for (const line of lines) {
+      if (/^\s*(?:```|~~~)/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (!inFence && match(line)) {
+        matchedAny = true;
+        break;
+      }
+    }
+    if (!matchedAny) return null;
+
     const sections: PlanSection[] = [];
     let curHeading = "概述";
     let curBody: string[] = [];
     let idx = 0;
+    inFence = false;
     const flush = () => {
       const body = curBody.join("\n").trim();
       if (body || curHeading !== "概述") {
@@ -41,17 +66,28 @@ export function splitPlanSections(markdown: string): PlanSection[] {
       curBody = [];
     };
     for (const line of lines) {
-      const m = /^#{1,4}\s+(.+?)\s*$/.exec(line);
-      if (m) {
+      if (/^\s*(?:```|~~~)/.test(line)) {
+        inFence = !inFence;
+        curBody.push(line);
+        continue;
+      }
+      const h = !inFence ? match(line) : null;
+      if (h) {
         if (curBody.length > 0 || sections.length > 0) flush();
-        curHeading = m[1];
+        curHeading = h;
       } else {
         curBody.push(line);
       }
     }
     flush();
     return sections;
-  }
+  };
+
+  const byHash = splitByMatcher((l) => /^#{1,4}\s+(.+?)\s*$/.exec(l)?.[1] ?? null);
+  if (byHash) return byHash;
+
+  const byBold = splitByMatcher(matchBoldHeading);
+  if (byBold && byBold.length >= 2) return byBold;
 
   return clean
     .split(/\n{2,}/)

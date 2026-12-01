@@ -2585,7 +2585,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         customRuntimeId: pt.customRuntimeId,
         // 恢复会话时首条指令改聊天注入，spawn 会丢掉 initialPrompt
         initialPrompt: pt.resume ? undefined : pt.initialPrompt,
-        readonly: pt.readonly ?? pt.permission === "discuss",
+        readonly: pt.readonly,
         permission: pt.permission ?? (pt.readonly ? "discuss" : "write_tree"),
         permissionMode: pt.permissionMode ?? null,
         discussOnly: pt.discussOnly,
@@ -4335,7 +4335,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 shellOnly={t.shellOnly}
                 customRuntimeId={t.customRuntimeId}
                 initialPrompt={t.initialPrompt}
-                readonly={t.readonly && !writableForks[t.id]}
+                readonly={Boolean(t.readonly && (t.forkSource || t.discussOnly) && !writableForks[t.id])}
                 permission={
                   writableForks[t.id]
                     ? "write_tree"
@@ -4565,7 +4565,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         running={statuses[t.id]?.running ?? false}
                         canResume={statuses[t.id]?.canResume ?? false}
                         attention={statuses[t.id]?.attention ?? null}
-                        readOnly={Boolean(t.readonly && !writableForks[t.id])}
+                        readOnly={Boolean(t.readonly && (t.forkSource || t.discussOnly) && !writableForks[t.id])}
                         readOnlyFork={Boolean(t.forkSource)}
                         readonlySupported={det?.readonlySupported ?? false}
                         busy={chatBusy}
@@ -4612,7 +4612,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             setTabs((prev) =>
                               prev.map((x) =>
                                 x.id === t.id
-                                  ? { ...x, permission: perm, permissionMode: mode ?? null }
+                                  ? {
+                                      ...x,
+                                      permission: perm,
+                                      permissionMode: mode ?? null,
+                                      ...(perm === "write_tree" ? { readonly: false } : {}),
+                                    }
                                   : x,
                               ),
                             ),
@@ -4727,9 +4732,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             0,
                           )
                         }
-                        onInlinePermission={(tier) => {
-                          void tabActionsRef.current.get(t.id)?.switchPermissionInSession(tier);
-                        }}
+                        onInlinePermission={(tier) =>
+                          tabActionsRef.current.get(t.id)?.switchPermissionInSession(tier)
+                        }
                         onAnswerMenu={(i, opts) => {
                           tabActionsRef.current.get(t.id)?.answerMenu(i, opts);
                         }}
@@ -4740,7 +4745,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                           setTabs((prev) =>
                             prev.map((x) =>
                               x.id === t.id && x.permission === "discuss" && !x.discussOnly
-                                ? { ...x, permission: "write_tree", permissionMode: tier }
+                                ? { ...x, permission: "write_tree", permissionMode: tier, readonly: false }
                                 : x,
                             ),
                           )

@@ -2010,3 +2010,135 @@ test("回合工作区检查点（Checkpoint / Rewind）：用户气泡回退按�
     await env.cleanup();
   }
 });
+
+test("Codex 先出方案收尾方案卡：支持逐段批注改方案、等待权限热切后再开工，中断回合不误弹", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  try {
+    const events: string[] = [];
+    const sent: string[] = [];
+    const planLeft: Array<string | null> = [];
+    let allowSwitch = true;
+
+    const planReply = [
+      "下面给出完整设计方案：",
+      "**一、目录结构**",
+      "```text",
+      "# 模块入口",
+      "src/index.ts",
+      "```",
+      "**二、数据格式**",
+      "采用单文件 JSON 存储。",
+    ].join("\n");
+
+    const renderCodex = async (turnStatus: "completed" | "cancelled") => {
+      await act(async () => {
+        env.root.render(
+          createElement(
+            ChatSurface,
+            baseProps({
+              agentId: "codex",
+              attention: "done",
+              readOnly: false,
+              launchPick: {
+                agentId: "codex",
+                profileId: "p1",
+                profiles: [{ value: "p1", label: "Codex" }],
+                models: ["glm-5.3-flash"],
+                model: "glm-5.3-flash",
+                effortLevels: [],
+                effort: "",
+                permission: "discuss",
+                permissionMode: "ask",
+                permissionModes: ["ask", "auto", "full"],
+                readonlySupported: true,
+                editable: true,
+              },
+              channel: baseChannel({
+                agent: "codex",
+                kind: "codex",
+                canSend: true,
+                turn: {
+                  seq: 1,
+                  status: turnStatus,
+                  stopReason: turnStatus === "completed" ? "end_turn" : "cancelled",
+                  startedAt: 100,
+                  endedAt: 200,
+                },
+              }),
+              messages: [
+                { role: "user", blocks: [{ kind: "text", text: "帮我设计目录结构和数据格式", toolName: null }], timestamp: null, usage: null },
+                { role: "assistant", blocks: [{ kind: "text", text: planReply, toolName: null }], timestamp: null, usage: null },
+              ],
+              onInlinePermission: async (tier: string) => {
+                events.push(`switch:${tier}`);
+                await Promise.resolve();
+                return allowSwitch;
+              },
+              onPlanLeft: (tier: string | null) => {
+                events.push(`left:${tier}`);
+                planLeft.push(tier);
+              },
+              onSend: async (text: string) => {
+                events.push(`send:${text.slice(0, 8)}`);
+                sent.push(text);
+                return null;
+              },
+            }),
+          ),
+        );
+      });
+    };
+
+    // 1. 中断回合不误弹方案卡
+    await renderCodex("cancelled");
+    assert.equal(env.rootEl.querySelector("[data-acp-plan-bar='1']"), null, "中断回合不应弹方案卡");
+
+    // 2. 正常答完后展示 Codex 方案卡，支持逐段批注打包改方案
+    await renderCodex("completed");
+    const card = env.rootEl.querySelector("[data-acp-plan-bar='1']") as HTMLElement | null;
+    assert.ok(card, "Codex 先出方案答完后应展示方案卡");
+    assert.ok(card.textContent?.includes("Codex 写好了方案"));
+    await act(async () => {
+      findButton(card, "逐段批注")!.click();
+    });
+    const list = card.querySelector("[data-plan-annotate-list='1']") as HTMLElement | null;
+    assert.ok(list && list.textContent?.includes("一、目录结构") && list.textContent?.includes("二、数据格式"));
+    await act(async () => {
+      const annotateBtns = Array.from(list!.querySelectorAll("button")).filter((b) => b.textContent?.trim() === "批注");
+      annotateBtns[1]!.click();
+    });
+    const input = card.querySelector("input[aria-label^='批注方案：']") as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(input, "补充字段版本号");
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      findButton(card, "添加")!.click();
+    });
+    await act(async () => {
+      findButton(card, "按批注改方案")!.click();
+    });
+    assert.ok(sent[0]?.includes("方案 · 一、目录结构") && sent[0]?.includes("补充字段版本号"));
+    assert.deepEqual(planLeft, [], "按批注改方案不应切出先出方案");
+
+    // 3. 权限热切失败时不误发开工句；成功时先等热切完成再发开工句
+    allowSwitch = false;
+    await act(async () => {
+      findButton(card, "按方案开工（帮我批准）")!.click();
+    });
+    assert.deepEqual(planLeft, [], "热切失败时不应离开先出方案");
+    assert.equal(sent.length, 1);
+
+    allowSwitch = true;
+    events.length = 0;
+    await act(async () => {
+      findButton(card, "按方案开工（帮我批准）")!.click();
+    });
+    assert.deepEqual(events, ["switch:auto", "left:auto", "send:按上面的方案开始"]);
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});
