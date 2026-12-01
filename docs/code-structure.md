@@ -1735,14 +1735,15 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   CODEBUDDY_CONFIG_DIR）创建/探测/删除与会话根枚举；Antigravity 只看登录凭据在不在（不读内容）。
                              #   红线：不收集 / 保存 / 刷新官方订阅令牌（safety.md「官方订阅令牌红线」）；旧版 agy 托管快照多号 2026-12-01 撤下，
                              #   retire_agy_snapshots 启动时删 official-accounts/agy-accounts.json、把旧 managedSnapshot 连接改成普通官方连接（幂等）
-  official_quota.rs          # 订阅余量卡的官方账号行（2026-10-31，2026-11-21 升级多官方号并发，2026-11-25 拆为逐账号独立并发任务 + 缓存前置 + 流式推送）：
-                             #   Claude（默认 + 全部隔离 CLAUDE_CONFIG_DIR，缓存命中免调 Keychain）、
-                             #   Codex（默认 + 全部隔离 CODEX_HOME，重置卡 use_codex_reset_card 按行 ID 定向消费对应目录 auth.json）、
-                             #   Grok / Kimi（默认 + 隔离）与 Antigravity（默认 `agy --print /usage` 仅映射自家 Gemini 桶过滤 3p-*）；
-                             #   Claude/Codex/Grok/Kimi 凭证只读、Mesa 自己绝不刷新回写（Claude/Codex 过期时经 official_renew 代调 CLI 续期后重读）；Antigravity 非激活副本仅在本地副本刷新 access_token 不回写钥匙串；
-                             #   令牌不进 DTO / 日志；走设置里的出网代理（与官方账号启动同源）
-  official_renew.rs          # 官方账号令牌过期时代调官方 CLI 零消耗命令让其自己续期（2026-11-26）：Claude `-p /usage`（须为本地命令）、
-                             #   Codex `app-server` account/read refreshToken；设置里没配出网代理不调、清网关变量、每行 10 分钟节流；Mesa 不碰令牌
+  official_quota.rs          # 订阅余量卡的官方账号行（2026-10-31 起；2026-12-01 改为只经官方 CLI，safety.md「官方订阅令牌红线」）：
+                             #   每个账号一个独立并发任务 + 2 分钟缓存前置 + 流式推送；Claude（默认 + 隔离 CLAUDE_CONFIG_DIR）：auth status 认登录、
+                             #   `-p /usage` 文字解析 5 小时 / 本周（parse_claude_usage_text，本机时区）；Codex（默认 + 隔离 CODEX_HOME）：
+                             #   auth.json 只看 tokens 段在不在，app-server account/read + rateLimits/read，重置卡 use_codex_reset_card 经 consume；
+                             #   Antigravity 默认 `agy --print /usage` 仅映射自家 Gemini 桶；Grok / Kimi 登录在只出「暂不提供」行（note）；
+                             #   后台自动查须配出网代理，没配只出说明行、手动 ⟳ 才查。不读令牌、不直连厂商接口
+  official_cli.rs            # 拉起官方 CLI 取官方账号信息（2026-12-01，取代 official_renew.rs）：outbound_for（后台查须配出网代理，用户显式操作才放行无代理）、
+                             #   Claude auth status / `-p /usage`（须为本地命令）/ auth logout，Codex app-server stdio JSON-RPC 会话（CodexAppServer）；
+                             #   清网关变量、固定家目录运行；Mesa 不碰令牌，续期由 CLI 自己做
   gateway_balance.rs         # 网关余额查询（用量页「网关余额」卡，与订阅余量并列，2026-09-20）：
                              #   New API 兼容预付钱包，出卡零配置（槽 URL 主机命中 zetatechs.com 即出；加站点 = WALLET_HOSTS 加一条）；
                              #   公开 GET {origin}/api/status 取 quota_display_type / quota_per_unit；

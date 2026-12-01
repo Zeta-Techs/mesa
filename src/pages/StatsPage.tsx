@@ -1146,7 +1146,7 @@ const PlanQuotaCard = memo(function PlanQuotaCard({
                         ring: { pct: remainPct, tone, label: `${label} ${shownPct}%` },
                       };
                     })}
-                    empty={item.error && !item.ok ? item.error : "暂无数据"}
+                    empty={!item.ok ? (item.note ?? item.error ?? "暂无数据") : "暂无数据"}
                     onOpen={onPlanSummaryOpen}
                   />
                 </div>
@@ -1211,6 +1211,7 @@ const PlanQuotaCard = memo(function PlanQuotaCard({
                 <span className="truncate">{row.accountHint}</span>
               </div>
             )}
+            {row.note && !row.ok && <p className="text-xs text-l3">{row.note}</p>}
             {row.error && !row.ok && (
               <p className="text-xs text-err-text">{row.error}</p>
             )}

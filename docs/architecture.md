@@ -458,6 +458,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-01 · 官方余量只经官方 CLI：不读令牌、不直连厂商接口
+
+同一条红线下核对余量卡：Claude 从钥匙串读登录令牌调 `api.anthropic.com/api/oauth/usage`；Codex 读 `auth.json`（及 cc-switch 暂存文件）里的令牌、带 `User-Agent: Mozilla/5.0` 调 `chatgpt.com/backend-api/wham/usage`，用重置卡直接 POST `wham/rate-limit-reset-credits/consume`；Grok 读 `auth.json` 令牌、冒充 grok.com 网页调计费接口；Kimi 读凭据和设备 ID、带 `X-Msh-Platform: kimi_code_cli` 冒充 Kimi Code CLI 调 `/usages`、`/me`。本机实测找到的官方渠道：Claude Code 2.1.326 `claude auth status --json`（账号、套餐）+ `claude -p /usage`（本地命令、0 token，文字里有本次会话 / 本周百分比与重置时刻，令牌过期时 CLI 自己续期）；Codex 0.172.0 `codex app-server` 的 `account/read`、`account/rateLimits/read`（窗口、重置卡明细、此刻是否被卡住）与 `account/rateLimitResetCredit/consume`；Grok 1.0.92 的 `grok usage --json` 要走后台服务、本机无官方登录未实测；Kimi 2.8.0 只有界面 `/usage`。用户拍板：Codex 重置卡改走官方 app-server（功能不减）；后台自动查沿用 11-26 口径，**配了出网代理才自动拉 CLI，没配只在用户点刷新时查一次**。定下：新模块 `official_cli.rs` 取代 `official_renew.rs`（续期并进查询本身）；`official_quota.rs` 不再有任何 HTTP 请求；Claude 文字只认两行、认不出就写「没报」；Codex 登录在不在只看 `auth.json` 有没有 `tokens` 段（`IgnoredAny` 跳过内容），不再回落 cc-switch 暂存；Grok / Kimi 登录在只出一行「暂不提供」（`PlanQuotaDto.note`，前端中性色）；删 Claude 隔离号改用 `claude auth logout`，不再直接删钥匙串项；连接页 Claude 隔离号探测改问 `claude auth status`，隔离号探测并发跑。真机端到端（ignored 测试 `official_cli_real_claude_and_codex`）跑通。
+
 ### 2026-12-01 · 官方订阅令牌红线：撤下 Antigravity 托管快照多号
 
 起因是账号安全：Anthropic 法务页写明第三方不得收集、存储或经手 Claude.ai 凭证与会话令牌，也不得用订阅凭证替用户路由请求；Google 2026 年起封禁把 Antigravity 登录令牌用于非 Antigravity 客户端的付费账号。核对代码发现 Antigravity 托管多号正踩在线上：把钥匙串里的 agy 凭据（含刷新令牌）复制进 `official-accounts/agy-accounts.json`，切号时写回钥匙串，用内嵌的 agy OAuth 客户端密钥自己去 Google 刷新令牌，再带 `antigravity/cli` 标识调 `daily-cloudcode-pa` 内部接口查非激活号余量。agy 1.5.20 没有多账号参数或环境变量。用户拍板：撤下并删快照库。定下：Antigravity 只留一个默认官方号；`OfficialAccountMode::ManagedSnapshot` 读入时并成 `Default`（serde 别名），启动时 `official_accounts::retire_agy_snapshots` 删掉快照库、清掉旧托管连接残留的快照 ID 与收录时记下的邮箱（已不对应 agy 当前登录的号），连接 ID、模型与各处引用不动；收录、切号、单活护栏、余量卡「当前激活」标记一并去掉。迁移在本机连接配置副本上干跑过（21 条连接，改 2 条）。同一条红线下余量查询的整改另记。细则 safety.md「官方订阅令牌红线」。

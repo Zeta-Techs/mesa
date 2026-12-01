@@ -574,6 +574,29 @@ fn claude_auth_status() -> Option<(bool, String, Option<i64>)> {
     Some((logged_in, method, v.get("loginExpiresAt").and_then(expiry_epoch_secs)))
 }
 
+/// 问 Claude Code 一条子命令（`auth status --json`、`auth logout`），且让它看不到网关令牌：
+/// 隔离目录带 `CLAUDE_CONFIG_DIR`、令牌类变量置空；默认目录被 settings.json / 环境变量里的令牌遮住时走中性环境（同 `claude_auth_status`）。
+/// official_cli.rs 用它拿官方账号的登录与套餐，不读钥匙串
+pub(crate) fn claude_cli_output(
+    args: &[&str],
+    config_dir: Option<&std::path::Path>,
+    timeout: std::time::Duration,
+) -> Option<String> {
+    let path = resolve_binary("claude")?;
+    match config_dir {
+        Some(dir) => {
+            let mut envs: Vec<(String, String)> = crate::settings::official_outbound_env();
+            for k in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] {
+                envs.push((k.to_string(), String::new()));
+            }
+            envs.push(("CLAUDE_CONFIG_DIR".into(), dir.to_string_lossy().into_owned()));
+            cli_output_with_env(&path, args, &envs, timeout)
+        }
+        None if claude_token_shadowed() => cli_output_neutral_claude(&path, args, timeout),
+        None => cli_output_with_timeout(&path, args, timeout),
+    }
+}
+
 /// 到期时间读成秒：ISO 时间串，或数字（毫秒 / 秒）。格式认不出返回 None（不猜）
 fn expiry_epoch_secs(v: &serde_json::Value) -> Option<i64> {
     if let Some(s) = v.as_str() {

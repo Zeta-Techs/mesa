@@ -18,7 +18,8 @@ const ISOLATED_ENV_VARS: Record<string, string> = {
   codebuddy: "CODEBUDDY_CONFIG_DIR",
 };
 
-const OFFICIAL_QUOTA_AGENTS = new Set(["claude-code", "codex", "agy", "grok", "kimi"]);
+/** 官方 CLI 能报出订阅额度的几家（2026-12-01 起只经官方 CLI；Grok / Kimi 没有可用的非交互命令，余量卡只写「暂不提供」） */
+const OFFICIAL_QUOTA_AGENTS = new Set(["claude-code", "codex", "agy"]);
 
 export function supportsMultiOfficial(agentId: string): boolean {
   return MULTI_OFFICIAL_AGENTS.has(agentId);

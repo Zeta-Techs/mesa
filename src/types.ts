@@ -397,6 +397,8 @@ export interface PlanQuotaDto {
   bindingId?: string | null;
   /** 账号区分副标题（如邮箱/组织名） */
   accountHint?: string | null;
+  /** 这一行按设计就没有数据时的说明（不是出错）：这家不提供官方额度、要先配出网代理等，用中性色显示 */
+  note?: string | null;
 }
 
 /** 网关余额（用量页「网关余额」卡）：New API 预付钱包，与订阅余量并列 */

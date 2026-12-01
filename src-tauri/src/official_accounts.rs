@@ -135,25 +135,12 @@ pub fn ensure_isolated_dir(agent: &str, local_dir_id: &str) -> Result<PathBuf, S
     Ok(dir)
 }
 
-/// 删除附加隔离账号的本地目录与 macOS 隔离钥匙串项（绝不碰默认目录与默认钥匙串项）
+/// 删除附加隔离账号的本地目录（绝不碰默认目录）。Claude 的登录在 macOS 上存在钥匙串里、不在目录里：
+/// 先用 Claude Code 自己的 `auth logout`（带这个 CLAUDE_CONFIG_DIR）退出，由 CLI 清掉它的登录存储，Mesa 不直接动钥匙串
 pub fn remove_isolated_dir(agent: &str, local_dir_id: &str) -> Result<(), String> {
     let dir = isolated_dir_path(agent, local_dir_id)?;
-    if agent == "claude-code" {
-        #[cfg(target_os = "macos")]
-        {
-            if let Some(dir_str) = dir.to_str() {
-                let service = crate::official_quota::claude_keychain_service_for_dir(Some(dir_str));
-                // 只删带目录哈希后缀的隔离项，绝不删无后缀默认项
-                if service != "Claude Code-credentials" {
-                    let _ = crate::process::background_command("/usr/bin/security")
-                        .args(["delete-generic-password", "-s", &service])
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .status();
-                }
-            }
-        }
+    if agent == "claude-code" && dir.exists() {
+        crate::official_cli::claude_logout(&dir);
     }
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("清理隔离账号目录失败: {e}"))?;
@@ -286,13 +273,16 @@ pub fn read_claude_account_hint(dir: &Path) -> Option<String> {
     }
 }
 
-/// 只读探测某个隔离 `CLAUDE_CONFIG_DIR` 的登录态、邮箱和套餐
+/// 探测某个隔离 `CLAUDE_CONFIG_DIR` 的登录态、邮箱和套餐：问 `claude auth status --json`（本地读，不碰钥匙串里的令牌）
 pub fn probe_isolated_claude(dir: &Path) -> (bool, Option<String>, Option<String>) {
     let hint = read_claude_account_hint(dir);
-    let creds = crate::official_quota::probe_claude_dir(dir);
-    match creds {
-        Some((has_token, plan)) => (has_token, hint, plan),
-        None => (false, hint, None),
+    match crate::official_cli::claude_auth_status(Some(dir)) {
+        Some(a) if a.logged_in && a.subscription => (
+            true,
+            a.email.or(hint),
+            crate::official_quota::claude_plan_label(a.subscription_type.as_deref(), a.plan_tier.as_deref()),
+        ),
+        _ => (false, hint, None),
     }
 }
 
@@ -644,6 +634,19 @@ pub async fn official_create_account(
     })
 }
 
+/// 某家隔离目录号的登录态、邮箱、套餐
+fn probe_isolated(agent: &str, dir: &Path) -> (bool, Option<String>, Option<String>) {
+    match agent {
+        "claude-code" => probe_isolated_claude(dir),
+        "codex" => probe_isolated_codex(dir),
+        "grok" => probe_isolated_grok(dir),
+        "kimi" => probe_isolated_kimi(dir),
+        "gemini" => probe_isolated_gemini(dir),
+        "codebuddy" => probe_isolated_codebuddy(dir),
+        _ => (false, None, None),
+    }
+}
+
 /// 批量查询某个 Agent 所有官方绑定的状态（默认号 + 隔离号）
 #[tauri::command]
 pub async fn official_bindings_status(agent_id: String) -> Vec<OfficialBindingStatusDto> {
@@ -657,11 +660,28 @@ pub fn official_bindings_status_sync(agent_id: &str) -> Vec<OfficialBindingStatu
         return Vec::new();
     };
     let default_status = crate::agents::official_account_status_sync_pub(agent_id);
+    let bindings: Vec<crate::profiles::Binding> = bindings
+        .into_iter()
+        .filter(|b| b.agent == agent_id && b.kind == crate::profiles::BindingKind::Official)
+        .collect();
+    // 隔离号各问一次 CLI（Claude 要拉 `claude auth status`），并发问，免得号多时连接页等成串
+    let probes: Vec<Option<(bool, Option<String>, Option<String>)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = bindings
+            .iter()
+            .map(|b| {
+                let dir = b
+                    .official_ref
+                    .as_ref()
+                    .filter(|r| r.mode == OfficialAccountMode::IsolatedDir)
+                    .and_then(|r| r.local_dir_id.as_deref())
+                    .and_then(|id| isolated_dir_path(agent_id, id).ok());
+                scope.spawn(move || dir.map(|d| probe_isolated(agent_id, &d)))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().ok().flatten()).collect()
+    });
     let mut out = Vec::new();
-    for b in bindings {
-        if b.agent != agent_id || b.kind != crate::profiles::BindingKind::Official {
-            continue;
-        }
+    for (b, probe) in bindings.into_iter().zip(probes) {
         let mode = b
             .official_ref
             .as_ref()
@@ -694,15 +714,7 @@ pub fn official_bindings_status_sync(agent_id: &str) -> Vec<OfficialBindingStatu
                     .as_ref()
                     .and_then(|r| r.local_dir_id.as_deref());
                 let dir = dir_id.and_then(|id| isolated_dir_path(agent_id, id).ok());
-                let (connected, email, plan) = match (agent_id, dir.as_deref()) {
-                    ("claude-code", Some(d)) => probe_isolated_claude(d),
-                    ("codex", Some(d)) => probe_isolated_codex(d),
-                    ("grok", Some(d)) => probe_isolated_grok(d),
-                    ("kimi", Some(d)) => probe_isolated_kimi(d),
-                    ("gemini", Some(d)) => probe_isolated_gemini(d),
-                    ("codebuddy", Some(d)) => probe_isolated_codebuddy(d),
-                    _ => (false, None, None),
-                };
+                let (connected, email, plan) = probe.unwrap_or((false, None, None));
                 let login_env = dir
                     .as_deref()
                     .map(|d| login_env_for_isolated(agent_id, d))

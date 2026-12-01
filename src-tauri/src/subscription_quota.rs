@@ -117,6 +117,9 @@ pub struct PlanQuotaDto {
     /// 账号副标题提示（如邮箱/组织名），用于同厂多账号区分
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_hint: Option<String>,
+    /// 这一行按设计就没有数据时的说明（不是出错）：这家不提供官方额度、要先配出网代理等；前端用中性色显示
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 // ===== 供应商识别（槽 URL 命中）与上下文 =====
@@ -434,23 +437,6 @@ fn parse_kimi_quota(body: &serde_json::Value) -> Result<Vec<PlanWindow>, String>
         return Err("Kimi 响应里没有可用的额度字段".into());
     }
     Ok(windows)
-}
-
-/// 供 `official_quota` 复用 Kimi `/usages` 解析口径，避免双份实现漂移
-pub(crate) fn parse_kimi_quota_windows(
-    body: &serde_json::Value,
-) -> Result<Vec<PlanQuotaWindowDto>, String> {
-    parse_kimi_quota(body).map(|ws| {
-        ws.into_iter()
-            .map(|w| PlanQuotaWindowDto {
-                window: w.window.to_string(),
-                used_percent: w.used_percent.clamp(0.0, 100.0),
-                resets_at: w.reset_ms,
-                used: w.used,
-                total: w.total,
-            })
-            .collect()
-    })
 }
 
 /// MiniMax：base_resp.status_code != 0 即业务错；model_remains[] 只取 general 条目，
@@ -928,6 +914,7 @@ async fn refresh_gateway(gateway: &Gateway, ctx: &PlanCtx) -> PlanQuotaDto {
         console_url: ctx.provider.console_url().into(),
         binding_id: None,
         account_hint: None,
+        note: None,
     };
     // 1) 额度（按供应商分派端点与解析器）
     let quota = match &ctx.provider {
@@ -1152,6 +1139,7 @@ pub async fn plan_quota_overview(app: tauri::AppHandle, force: Option<bool>) -> 
                     console_url: detected.as_ref().map(|p| p.console_url().to_string()).unwrap_or_default(),
                     binding_id: None,
                     account_hint: None,
+                    note: None,
                 };
                 sink.insert_silent(idx, dto.clone());
                 rows[idx] = Some(dto);
@@ -1175,6 +1163,7 @@ pub async fn plan_quota_overview(app: tauri::AppHandle, force: Option<bool>) -> 
                 console_url: ctx.provider.console_url().into(),
                 binding_id: None,
                 account_hint: None,
+                note: None,
             };
             sink.insert_silent(idx, dto.clone());
             rows[idx] = Some(dto);

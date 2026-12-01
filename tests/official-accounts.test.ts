@@ -78,8 +78,10 @@ describe("official-accounts multi-account routing & limit hint", () => {
     assert.equal(isolatedEnvVarOf("kimi"), "KIMI_CODE_HOME");
     assert.equal(isolatedEnvVarOf("gemini"), "GEMINI_CLI_HOME");
     assert.equal(isolatedEnvVarOf("codebuddy"), "CODEBUDDY_CONFIG_DIR");
-    assert.equal(hasOfficialQuotaCard("grok"), true);
-    assert.equal(hasOfficialQuotaCard("kimi"), true);
+    // Grok / Kimi 没有可用的非交互官方额度命令（2026-12-01 起只经官方 CLI）
+    assert.equal(hasOfficialQuotaCard("grok"), false);
+    assert.equal(hasOfficialQuotaCard("kimi"), false);
+    assert.equal(hasOfficialQuotaCard("codex"), true);
     assert.equal(hasOfficialQuotaCard("gemini"), false);
     assert.equal(hasOfficialQuotaCard("codebuddy"), false);
     assert.equal(planProviderLabel("grok"), "Grok");

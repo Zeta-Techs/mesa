@@ -72,13 +72,17 @@
   （命令行子命令、官方协议方法）；CLI 不报的就不显示，卡上如实写「这家不提供」。只看登录记录在不在、何时过期（不取出令牌值来用）的本地只读判断不在此列。
   依据：Anthropic 法务页写明第三方不得收集或经手 Claude.ai 凭证、不得用订阅凭证替用户路由请求；Google 2026 年起封禁把 Antigravity 登录令牌用于非官方客户端的付费账号。
   Antigravity 托管快照多号（2026-11-21）据此撤下：启动时删掉 `official-accounts/agy-accounts.json`，旧托管连接改成普通官方连接（`official_accounts::retire_agy_snapshots`）。
-- **官方账号余量（2026-10-31，2026-11-15 补 Antigravity 与 Codex 暂存回落，official_quota.rs）**：订阅余量卡读 Claude Code 的钥匙串项 / `.credentials.json` 与 Codex 的
-  `auth.json`（若 `auth.json` 因第三方直连切换被 `cc-switch` 移走，则只读回落 `~/.cc-switch/codex-login-stash.json` 的 `logins[last]`；真登出时 `last` 为空不复活）取登录令牌，只拿去问官方用量接口（api.anthropic.com/api/oauth/usage、chatgpt.com/backend-api/wham/usage）；Antigravity CLI 先探
-  `~/.gemini/antigravity-cli/antigravity-oauth-token` 是否在盘（不读令牌内容、不触发钥匙串），在盘时以净空 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL` +
-  `official_outbound_env` 调 `agy --print /usage --output-format json` 取自家 Gemini 额度窗口（0 token、不建会话，过滤掉 `3p-*` 第三方模型桶）。
-  **Claude Code / Codex：Mesa 自己绝不刷新、绝不回写**（含隔离目录多官方账号，刷新会轮换令牌＝改 CLI 登录存储）；**令牌过期时代为调官方 CLI 续期（2026-11-26 用户拍板，official_renew.rs）**——只拉起 CLI 的零消耗命令、由 CLI 自己续期写回：Claude `claude -p /usage --no-session-persistence --output-format json --tools "" --setting-sources "" --settings '{"disableAllHooks":true}' --strict-mcp-config`（必须是 `local_command: "usage"` 才算数，落到模型回合即判失败），Codex `codex app-server` 的 `account/read {refreshToken:true}`；硬条件 **设置里配了出网代理才调**（没配不调，避免国内出口直连官方），清掉 `ANTHROPIC_BASE_URL/API_KEY/AUTH_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN`、`OPENAI_API_KEY/BASE_URL` 等会绕开官方登录的变量，隔离号带各自 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，固定在家目录运行，同一行 10 分钟内只试一次；Codex 暂存回落（auth.json 已被移走）的凭证不调；Grok / Kimi 未实测零消耗续期命令前不接入，过期仍只提示；Claude Code 因 `invalid_grant` 把 `claudeAiOauth` 令牌清空但保留登录痕迹时，保留官方行并文字提示到连接页重登而非静默隐藏；~~Antigravity 多号托管例外（2026-11-21）~~ 已于 2026-12-01 撤下（见上条「官方订阅令牌红线」）；令牌不进 DTO / 日志 / 诊断包；
-  钥匙串经 `/usr/bin/security` 带 3 秒超时读，在阻塞线程上跑。Codex 重置卡消费（`use_codex_reset_card`）按行 ID 定向到对应账号的 `CODEX_HOME`，同用卡纪律：显式命令 + 前端确认，
-  先重查「此刻能用几张」，为 0 不发请求；`redeem_request_id` 每次新生成，不自动重试。
+- **官方账号余量（2026-10-31 起；2026-12-01 改为只经官方 CLI，official_quota.rs / official_cli.rs）**：登录、套餐、额度一律问官方 CLI，Mesa 不读令牌、不调厂商接口。
+  Claude Code：`claude auth status --json`（本地读，取 loggedIn / authMethod==`claude.ai` / email / subscriptionType / planTier；默认目录被 settings.json 或环境变量里的令牌遮住时走中性环境，隔离号带 `CLAUDE_CONFIG_DIR`）认登录；
+  额度取 `claude -p /usage --no-session-persistence --output-format json --tools "" --setting-sources "" --settings '{"disableAllHooks":true}' --strict-mcp-config` 的 `result` 文字
+  （必须是 `local_command: "usage"` 才算数，落到模型回合即判失败；令牌过期时 CLI 自己续期写回），只认「Current session」「Current week (all models)」两行，认不出就写「没报」不猜。
+  Codex：登录在不在只看 `auth.json` 有没有 `tokens` 段（`IgnoredAny` 跳过内容，不读令牌值），cc-switch 暂存走的登录不再回落读取；额度经 `codex app-server` 的 `account/read` +
+  `account/rateLimits/read`；重置卡经 `account/rateLimitResetCredit/consume {idempotencyKey, creditId}`，同用卡纪律：显式命令 + 前端确认，同一会话里先重查，`ordinaryUsageAllowed` 为真（没被卡住）或零张就不消费，幂等键每次新生成、不自动重试。
+  Antigravity CLI：先探 `~/.gemini/antigravity-cli/antigravity-oauth-token` 是否在盘或钥匙串项在不在（不读内容），再调 `agy --print /usage --output-format json`（0 token、不建会话，净空 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL`，过滤 `3p-*` 第三方桶）。
+  Grok Build / Kimi Code：没有实测可用的非交互官方额度命令（Grok 1.0.92 的 `grok usage --json` 要走后台服务、本机无官方登录未实测；Kimi 2.8.0 只有界面 `/usage`），登录在就出一行「暂不提供」+ 官网链接（`PlanQuotaDto.note`，前端中性色）。
+  **硬条件（2026-12-01 用户拍板，沿用 2026-11-26 代为续期口径）**：后台自动查只在设置里配了出网代理时拉 CLI（带上代理）；没配时出一行「配好出网代理后自动显示」，用户点 ⟳ / 用重置卡这类显式操作才查一次（走系统环境），`official_cli::outbound_for`。
+  拉起时清掉 `ANTHROPIC_BASE_URL/API_KEY/AUTH_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN`、`CLAUDE_CODE_USE_*`、`OPENAI_API_KEY/BASE_URL`、`CODEX_API_KEY`，固定在家目录运行。
+  删 Claude 隔离号时用 `claude auth logout`（带该 `CLAUDE_CONFIG_DIR`）让 CLI 自己清登录，Mesa 不直接删钥匙串项。
 - **授权范围（2026-11-08，grant.rs；设计 docs/design-autonomy-roadmap.md §4）**：定时任务按授权跑，不再一律全权限（取代 2026-11-01 定时任务 Claude 加
   `bypassPermissions` 的做法——当时 acceptEdits 跑不了 curl，现在由沙箱解决）。`plan_for` 是各家「能落实到哪」的唯一出处，界面预览（`grant_preview`）与真正启动同源。
   Claude Code（非 Windows、联网不是「不限」）：`--settings` 并入 sandbox 段（enabled、autoAllowBashIfSandboxed、allowUnsandboxedCommands=false、
