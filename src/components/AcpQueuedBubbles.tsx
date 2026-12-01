@@ -185,7 +185,7 @@ function QueuedRowPreview({ text }: { text: string }) {
             <ImageIcon size={12} strokeWidth={1.8} aria-hidden="true" />
           )}
           {images.length > 1 && (
-            <span className="absolute bottom-0 right-0 rounded-tl bg-black/70 px-0.5 font-mono text-[9px] leading-tight text-white">
+            <span className="absolute bottom-0 right-0 rounded-tl bg-black/70 px-0.5 font-mono text-micro leading-tight text-white">
               {images.length}
             </span>
           )}
@@ -197,7 +197,7 @@ function QueuedRowPreview({ text }: { text: string }) {
         </span>
       )}
       {userText ? (
-        <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-5 text-l1">
+        <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-5 text-l1">
           {userText}
         </span>
       ) : (

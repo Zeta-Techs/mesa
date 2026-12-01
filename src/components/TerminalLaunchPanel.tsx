@@ -275,7 +275,7 @@ export default function TerminalLaunchPanel({
             {customRuntimeId ? (
               <SquareTerminal size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
             ) : (
-              <AgentMark agentId={launchPick.agentId} className="text-[15px]" />
+              <AgentMark agentId={launchPick.agentId} className="text-base" />
             )}
             <span className="truncate text-sm font-medium text-l1">
               {customRuntimeId ? (customRuntimeLabel || "自定义运行时") : agentLabel}

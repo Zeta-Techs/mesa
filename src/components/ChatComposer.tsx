@@ -1531,7 +1531,7 @@ export default function ChatComposer({
                         return sizeLabel ? (
                           <span
                             data-attachment-size="1"
-                            className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-black/65 px-1 py-px text-[10px] leading-tight text-white/90"
+                            className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-black/65 px-1 py-px text-micro leading-tight text-white/90"
                           >
                             {sizeLabel}
                           </span>

@@ -2515,7 +2515,7 @@ export default function ChatSurface({
                   className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-field"
                   aria-hidden="true"
                 >
-                  <span className="size-1.5 rounded-[1px] bg-l3" />
+                  <span className="size-1.5 rounded-xs bg-l3" />
                 </span>
                 <span>{channelOutcome(channel)}</span>
               </p>
@@ -3132,7 +3132,7 @@ function NativePlanReadyCard({
             <MessageSquarePlus size={12} aria-hidden="true" />
             <span>{annotateOpen ? "收起批注" : "逐段批注"}</span>
             {annotations.length > 0 && (
-              <span className="ml-0.5 rounded-full bg-l1/15 px-1 font-mono text-[10px] text-l1">
+              <span className="ml-0.5 rounded-full bg-l1/15 px-1 font-mono text-micro text-l1">
                 {annotations.length}
               </span>
             )}
