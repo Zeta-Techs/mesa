@@ -78,10 +78,11 @@
   --color-ok-text: var(--color-done);
   --color-err: #381e24;
   --color-err-text: #f07070;
-  --color-warn: #37300f;
-  --color-warn-text: #f0c010;
-  /* 「完全访问」这类需要留心、但不是报错的状态：把警告黄往正文灰里调和一截，成一支哑光琥珀，
-     不用纯黄整行染色（2026-10-21 用户：那个黄太丑）。随主题的 warn-text / l2 变，深浅主题自动成套 */
+  /* 2026-12-01 用户拍板（方向 A）：警告黄对齐通过绿的低饱和口径，从高饱和荧光黄 #f0c010 收为暖沙琥珀 #d4a759，
+     深色底按 14% 混入当前画布，避免整段黄字与发闷底色刺眼 */
+  --color-warn: color-mix(in srgb, var(--color-warn-text) 14%, var(--color-canvas));
+  --color-warn-text: #d4a759;
+  /* 「完全访问」这类需要留心、但不是报错的状态：把暖沙色再往正文灰里调和一截，深浅主题自动成套 */
   --color-caution-text: color-mix(in srgb, var(--color-warn-text) 62%, var(--color-l2));
   /* Mesa 光标琥珀（M▁ 那一道，与图标源 / MesaMark 同值）：聊天输入框的插入符、发送钮光标块、思考强度滑块。
      品牌色不随主题换色相，只在浅色底深一档（下方 -light 覆写）；ink 是压在琥珀上的字 / 图标色 */
@@ -2904,7 +2905,7 @@ select:focus-visible {
   --ccode-surface-base: var(--color-canvas);
   background-color: var(--color-composer);
   border: 1px solid var(--color-composer-edge);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-mesa-amber) 34%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-warn-text) 30%, transparent);
   animation: ccode-pop 150ms var(--ccode-motion-ease);
 }
 .ccode-decision-card[data-tone="error"] {
@@ -2913,7 +2914,7 @@ select:focus-visible {
 }
 [data-theme$="-light"] .ccode-decision-card {
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-mesa-amber) 50%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--color-warn-text) 38%, transparent),
     inset 0 -1px 0 rgb(0 0 0 / 0.03);
 }
 [data-theme$="-light"] .ccode-decision-card[data-tone="error"] {
@@ -2932,20 +2933,15 @@ select:focus-visible {
   outline: 0;
 }
 .ccode-decision-primary {
-  box-shadow: 0 0 6px color-mix(in srgb, var(--color-mesa-amber) 16%, transparent);
   transition:
-    filter 140ms var(--ccode-motion-ease),
     opacity 140ms var(--ccode-motion-ease),
     transform 140ms var(--ccode-motion-ease);
 }
 .ccode-decision-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
+  opacity: 0.9;
 }
 .ccode-decision-primary:active:not(:disabled) {
   transform: scale(0.98);
-}
-[data-theme$="-light"] .ccode-decision-primary {
-  box-shadow: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .ccode-decision-card,

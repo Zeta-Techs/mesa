@@ -2483,13 +2483,34 @@ export default function ChatSurface({
           {/* 出图进度（ChatImageGen.tsx）：按出图工具的调用记录画，不靠这家 Agent 报状态 */}
           {imageGen.progress}
           {running && !connIssue && channel?.retry && (
-            <p role="status" className="mb-2 text-xs text-caution-text">{channel.retry}</p>
+            <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
+              <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+              <span>{channel.retry}</span>
+            </p>
           )}
           {running && !generating && !connIssue && channelOutcome(channel) && (
-            <p role="status" className="mb-2 text-xs text-caution-text">{channelOutcome(channel)}</p>
+            channel?.turn?.status === "cancelled" ? (
+              <p role="status" className="mb-2 inline-flex items-center gap-1.5 text-xs text-l3">
+                <span
+                  className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-field"
+                  aria-hidden="true"
+                >
+                  <span className="size-1.5 rounded-[1px] bg-l3" />
+                </span>
+                <span>{channelOutcome(channel)}</span>
+              </p>
+            ) : (
+              <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
+                <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+                <span>{channelOutcome(channel)}</span>
+              </p>
+            )
           )}
           {running && channel?.connection === "disconnected" && (
-            <p role="status" className="mb-2 text-xs text-caution-text">{channelSourceNote(channel)}</p>
+            <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
+              <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+              <span>{channelSourceNote(channel)}</span>
+            </p>
           )}
           {firstRunNote && (firstRunNote.theme || firstRunNote.security) && <FirstRunLine note={firstRunNote} agent={agentLabel(agentId)} />}
           {quotaLimitHint && !decision && (
@@ -2537,8 +2558,9 @@ export default function ChatSurface({
             </div>
           )}
           {helpHere && !decision && (
-            <p role="status" className="mb-2 flex items-center gap-2 text-xs text-caution-text">
+            <p role="status" className="mb-2 flex items-center gap-2 text-xs text-l2">
               {/* 不说「AI 写了」：项目根是几段对话共用的，问题未必是眼前这段写的（2026-11-03 用户截图：出图对话下挂着 21 个旧问题） */}
+              <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
               <span>这个目录里有 {helpHere[1]} 个等你拍板的问题（不回会按兜底继续）</span>
               <button
                 type="button"
@@ -3060,10 +3082,10 @@ function NativePlanReadyCard({
     >
       <div
         aria-hidden="true"
-        className="h-px bg-gradient-to-r from-mesa-amber/60 via-mesa-amber/25 to-transparent"
+        className="h-px bg-gradient-to-r from-warn-text/45 via-warn-text/15 to-transparent"
       />
       <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
-        <span className="h-0.5 w-2.5 shrink-0 rounded-full bg-mesa-amber" aria-hidden="true" />
+        <span className="h-0.5 w-2.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <div className="text-xs font-medium text-l1">
             {agentLabel} 写好了方案，等你决定要不要开工
@@ -3083,14 +3105,14 @@ function NativePlanReadyCard({
             }}
             className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-micro transition-colors disabled:opacity-45 ${
               annotateOpen
-                ? "border-mesa-amber/40 bg-mesa-amber/10 text-mesa-amber"
+                ? "border-l3 bg-hover text-l1"
                 : "border-hairline bg-canvas/70 text-l2 hover:bg-hover hover:text-l1"
             }`}
           >
             <MessageSquarePlus size={12} aria-hidden="true" />
             <span>{annotateOpen ? "收起批注" : "逐段批注"}</span>
             {annotations.length > 0 && (
-              <span className="ml-0.5 rounded-full bg-mesa-amber/20 px-1 font-mono text-[10px] text-mesa-amber">
+              <span className="ml-0.5 rounded-full bg-l1/15 px-1 font-mono text-[10px] text-l1">
                 {annotations.length}
               </span>
             )}
@@ -3141,7 +3163,7 @@ function NativePlanReadyCard({
                     <button
                       type="submit"
                       disabled={!secDraft.trim()}
-                      className="rounded bg-mesa-amber px-2 py-0.5 text-micro font-medium text-mesa-amber-ink disabled:opacity-40"
+                      className="rounded bg-l1 px-2 py-0.5 text-micro font-medium text-canvas disabled:opacity-40"
                     >
                       添加
                     </button>
@@ -3161,14 +3183,14 @@ function NativePlanReadyCard({
           {annotations.length > 0 && (
             <div
               data-plan-annotations="1"
-              className="mt-2 rounded-md border border-mesa-amber/30 bg-mesa-amber/5 px-2.5 py-2 text-xs"
+              className="mt-2 rounded-md border border-field bg-raised/50 px-2.5 py-2 text-xs"
             >
               <div className="mb-1 flex items-center gap-2">
                 <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>
                 <button
                   type="button"
                   onClick={submitAnnotations}
-                  className="ml-auto rounded-md bg-mesa-amber px-2.5 py-1 text-micro font-medium text-mesa-amber-ink hover:brightness-105"
+                  className="ml-auto rounded-md bg-l1 px-2.5 py-1 text-micro font-medium text-canvas hover:opacity-90"
                 >
                   按批注改方案
                 </button>
@@ -3222,7 +3244,7 @@ function NativePlanReadyCard({
             className={
               canAuto
                 ? "rounded-md border border-field bg-canvas px-2.5 py-1 text-xs text-l2 hover:bg-hover hover:text-l1 disabled:opacity-45"
-                : "rounded-md bg-mesa-amber px-2.5 py-1 text-xs font-medium text-mesa-amber-ink hover:brightness-105 disabled:opacity-45"
+                : "ccode-decision-primary rounded-md bg-l1 px-2.5 py-1 text-xs font-medium text-canvas disabled:opacity-45"
             }
           >
             按方案开工（请求批准）
@@ -3233,7 +3255,7 @@ function NativePlanReadyCard({
             type="button"
             disabled={Boolean(startingTier)}
             onClick={() => void handleStart("auto")}
-            className="rounded-md bg-mesa-amber px-2.5 py-1 text-xs font-medium text-mesa-amber-ink hover:brightness-105 disabled:opacity-45"
+            className="ccode-decision-primary rounded-md bg-l1 px-2.5 py-1 text-xs font-medium text-canvas disabled:opacity-45"
           >
             按方案开工（帮我批准）
           </button>

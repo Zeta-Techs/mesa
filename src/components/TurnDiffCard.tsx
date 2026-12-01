@@ -96,7 +96,7 @@ export default function TurnDiffCard({
         <span className="font-medium">本轮改动 · {summary.files.length} 个文件</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {annotations.length > 0 && (
-            <span className="rounded-full bg-mesa-amber/15 px-1.5 py-0.5 text-micro text-mesa-amber">
+            <span className="rounded-full bg-l1/12 px-1.5 py-0.5 text-micro text-l2">
               {annotations.length} 条批注
             </span>
           )}
@@ -245,7 +245,7 @@ export default function TurnDiffCard({
                               <button
                                 type="submit"
                                 disabled={!draftComment.trim()}
-                                className="inline-flex h-6 items-center gap-1 rounded bg-mesa-amber px-2 text-micro font-medium text-mesa-amber-ink disabled:opacity-40"
+                                className="inline-flex h-6 items-center gap-1 rounded bg-l1 px-2 text-micro font-medium text-canvas disabled:opacity-40"
                               >
                                 <CornerDownLeft size={11} aria-hidden="true" />
                                 添加批注
@@ -273,14 +273,14 @@ export default function TurnDiffCard({
             <div className="px-3 py-2">
               <div
                 data-turn-diff-annotations="1"
-                className="rounded-md border border-mesa-amber/30 bg-mesa-amber/5 px-2.5 py-2 text-xs"
+                className="rounded-md border border-field bg-raised/50 px-2.5 py-2 text-xs"
               >
                 <div className="mb-1.5 flex items-center gap-2">
                   <span className="font-medium text-l1">待回传批注（{annotations.length}）</span>
                   <button
                     type="button"
                     onClick={sendAnnotationsToComposer}
-                    className="ml-auto rounded-md bg-mesa-amber px-2.5 py-1 text-micro font-medium text-mesa-amber-ink hover:brightness-105"
+                    className="ml-auto rounded-md bg-l1 px-2.5 py-1 text-micro font-medium text-canvas hover:opacity-90"
                   >
                     带入输入框
                   </button>

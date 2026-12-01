@@ -114,7 +114,7 @@ export interface PlanDecision {
 const PRIMARY_KEY = IS_MAC ? "⌘↵" : "Ctrl ↵";
 
 const DECISION_PRIMARY_CLS =
-  "ccode-decision-primary inline-flex h-7 items-center justify-center rounded-md bg-mesa-amber px-3 text-xs font-medium text-mesa-amber-ink disabled:cursor-not-allowed disabled:opacity-50";
+  "ccode-decision-primary inline-flex h-7 items-center justify-center rounded-md bg-l1 px-3 text-xs font-medium text-canvas disabled:cursor-not-allowed disabled:opacity-50";
 const DECISION_SECONDARY_CLS =
   "inline-flex h-7 items-center justify-center rounded-md border border-hairline bg-canvas/55 px-2.5 text-xs text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1 disabled:cursor-not-allowed disabled:opacity-50";
 const DECISION_QUIET_CLS =
@@ -425,7 +425,7 @@ function CardShell({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
-  const dashColor = tone === "error" ? "bg-err-text" : "bg-mesa-amber";
+  const dashColor = tone === "error" ? "bg-err-text" : "bg-warn-text";
   return (
     <section
       ref={ref}
@@ -486,14 +486,14 @@ function CardShell({
         </div>
       </header>
       {risk && risk.length > 0 && (
-        // 风险写在要批准的内容上面（VS Code 卡底风险徽标、T3 的看不见字符警示同一用意）：先看到风险再看命令
+        // 风险写在要批准的内容上面：左细条 + 柔底 + 仅警示图标用暖沙色、风险正文保持中性浅白灰（方向 A，不整段亮黄刺眼）
         <ul
           aria-label="风险提示"
-          className="mx-4 mb-2.5 space-y-0.5 rounded-lg border border-warn-text/25 bg-warn/20 px-3 py-1.5 text-xs leading-5 text-warn-text"
+          className="mx-4 mb-2.5 space-y-0.5 rounded-lg border border-warn-text/22 border-l-2 border-l-warn-text bg-warn/50 px-3 py-1.5 text-xs leading-5 text-l2"
         >
           {risk.map((note) => (
             <li key={note} className="flex items-start gap-1.5">
-              <TriangleAlert size={12} strokeWidth={2} className="mt-1 shrink-0" aria-hidden="true" />
+              <TriangleAlert size={12} strokeWidth={2} className="mt-1 shrink-0 text-warn-text" aria-hidden="true" />
               <span className="min-w-0 break-words">{note}</span>
             </li>
           ))}
@@ -850,14 +850,14 @@ function OptionRow({
   );
 }
 
-/** 通用菜单的序号；on = CLI 当前高亮 / 推荐那项（⌘↵ 选它，用 Mesa 琥珀标出） */
+/** 通用菜单的序号；on = CLI 当前高亮 / 推荐那项（⌘↵ 选它，高对比中性标出） */
 function NumberMark({ index, on }: { index: number; on: boolean }) {
   return (
     <span
       aria-hidden="true"
       className={`flex size-5 shrink-0 items-center justify-center rounded-md border text-micro tabular-nums transition-colors ${
         on
-          ? "border-mesa-amber bg-mesa-amber font-medium text-mesa-amber-ink"
+          ? "border-l1 bg-l1 font-semibold text-canvas"
           : "border-hairline bg-canvas/60 text-l3 group-hover:border-field group-hover:text-l1"
       }`}
     >
@@ -866,7 +866,7 @@ function NumberMark({ index, on }: { index: number; on: boolean }) {
   );
 }
 
-/** 单选：空心圈（点一下就选，终端光标停在哪不画——那不是推荐）；多选：方框，勾上用 Mesa 琥珀 */
+/** 单选：空心圈（点一下就选，终端光标停在哪不画——那不是推荐）；多选：方框，勾上用高对比中性色 */
 function ChoiceMark({ multi, checked }: { multi: boolean; checked: boolean }) {
   if (multi) {
     return (
@@ -874,7 +874,7 @@ function ChoiceMark({ multi, checked }: { multi: boolean; checked: boolean }) {
         aria-hidden="true"
         className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors ${
           checked
-            ? "border-mesa-amber bg-mesa-amber text-mesa-amber-ink"
+            ? "border-l1 bg-l1 text-canvas"
             : "border-field bg-canvas/50 group-hover:border-l2"
         }`}
       >
@@ -885,7 +885,7 @@ function ChoiceMark({ multi, checked }: { multi: boolean; checked: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className="mt-0.5 size-4 shrink-0 rounded-full border border-field bg-canvas/40 transition-colors group-hover:border-mesa-amber"
+      className="mt-0.5 size-4 shrink-0 rounded-full border border-field bg-canvas/40 transition-colors group-hover:border-l2"
     />
   );
 }
@@ -1058,7 +1058,7 @@ function PlanCard({
                       <button
                         type="submit"
                         disabled={!secDraft.trim()}
-                        className="rounded bg-mesa-amber px-2 py-0.5 text-micro font-medium text-mesa-amber-ink disabled:opacity-40"
+                        className="rounded bg-l1 px-2 py-0.5 text-micro font-medium text-canvas disabled:opacity-40"
                       >
                         添加
                       </button>
@@ -1077,14 +1077,14 @@ function PlanCard({
               {annotations.length > 0 && (
                 <div
                   data-plan-annotations="1"
-                  className="rounded-md border border-mesa-amber/30 bg-mesa-amber/5 px-2.5 py-2 text-xs"
+                  className="rounded-md border border-field bg-raised/50 px-2.5 py-2 text-xs"
                 >
                   <div className="mb-1 flex items-center gap-2">
                     <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>
                     <button
                       type="button"
                       onClick={submitAnnotations}
-                      className="ml-auto rounded-md bg-mesa-amber px-2.5 py-1 text-micro font-medium text-mesa-amber-ink hover:brightness-105"
+                      className="ml-auto rounded-md bg-l1 px-2.5 py-1 text-micro font-medium text-canvas hover:opacity-90"
                     >
                       按批注改方案
                     </button>
@@ -1160,7 +1160,7 @@ function PlanCard({
             aria-label="把意见交回去，它照着改方案"
             className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
               hasDraft
-                ? "bg-mesa-amber text-mesa-amber-ink hover:brightness-105"
+                ? "bg-l1 text-canvas hover:opacity-90"
                 : "text-l4 opacity-40"
             }`}
           >
@@ -1393,7 +1393,7 @@ function AskQuestionBody({
           aria-label={multi ? "写进去并勾上" : "就答这个"}
           className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
             !pending && hasDraft
-              ? "bg-mesa-amber text-mesa-amber-ink hover:brightness-105"
+              ? "bg-l1 text-canvas hover:opacity-90"
               : "text-l4 opacity-40"
           }`}
         >
@@ -1406,7 +1406,7 @@ function AskQuestionBody({
 
 /**
  * 确认页：每题问句 + 答案一格；知道当前在哪（能翻页）时整格可点、回到那一题改（Codex「Go back」、VS Code 汇总页同一用意），
- * 没答的那格写成琥珀「没答 · 点这里去答」，不必翻回去一题题找
+ * 没答的那格正文保持中性灰、仅跳转提示用暖沙色，不必翻回去一题题找
  */
 function AskReviewBody({
   form,
@@ -1421,10 +1421,13 @@ function AskReviewBody({
   return (
     <div>
       {form.warning && (
-        <div className="px-4 pb-2 text-xs text-warn-text">
-          {/^You have not answered all questions/i.test(form.warning) || form.warning === "还有题没答"
-            ? "还有题没答，没答的会空着交上去"
-            : form.warning}
+        <div className="flex items-center gap-1.5 px-4 pb-2 text-xs text-l2">
+          <TriangleAlert size={12} strokeWidth={2} className="shrink-0 text-warn-text" aria-hidden="true" />
+          <span>
+            {/^You have not answered all questions/i.test(form.warning) || form.warning === "还有题没答"
+              ? "还有题没答，没答的会空着交上去"
+              : form.warning}
+          </span>
         </div>
       )}
       {form.answers.map((a, i) => {
@@ -1434,8 +1437,8 @@ function AskReviewBody({
             {a.answer ? (
               <span className="mt-0.5 block break-words text-sm leading-5 text-l1">{a.answer}</span>
             ) : (
-              <span className="mt-0.5 block text-sm leading-5 text-warn-text">
-                没答{canJump ? " · 点这里去答" : ""}
+              <span className="mt-0.5 block text-sm leading-5 text-l2">
+                没答{canJump ? <span className="text-warn-text"> · 点这里去答</span> : ""}
               </span>
             )}
           </>
