@@ -62,6 +62,44 @@ export function commandRisks(command: string): string[] {
   return notes;
 }
 
+// 浏览器 MCP 工具风险识别（Playwright MCP / Chrome DevTools MCP / Puppeteer）：
+// 仅对访问外部网站（非 localhost/127.0.0.1）、页面内执行脚本、上传本机文件三类高风险动作给提示并禁「本会话都允许」，
+// 本机 localhost 点击/截屏/读控制台不误报。
+const BROWSER_TOOL_RE =
+  /(?:playwright|chrome[-_]?devtools|puppeteer|browser_(?:navigate|evaluate|run_code|file_upload|click|type|fill|snapshot|take_screenshot)|navigate_page|evaluate_script|upload_file|new_page)/i;
+const BROWSER_EVAL_RE = /(?:^|__|:|\.)(?:browser_evaluate|browser_run_code|evaluate_script)$/i;
+const BROWSER_UPLOAD_RE = /(?:^|__|:|\.)(?:browser_file_upload|upload_file)$/i;
+const HTTP_URL_RE = /https?:\/\/[^\s"'`<>)}\]]+/gi;
+
+function isLoopbackUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
+export function browserMcpRisks(a: ChannelApproval): string[] {
+  const tool = (a.toolName ?? "").trim();
+  if (!tool || !BROWSER_TOOL_RE.test(tool)) return [];
+  const notes: string[] = [];
+  const add = (n: string) => {
+    if (!notes.includes(n)) notes.push(n);
+  };
+  if (BROWSER_EVAL_RE.test(tool)) add("会在网页里执行脚本代码");
+  if (BROWSER_UPLOAD_RE.test(tool)) add("会把本机文件上传到网页");
+  const hay = [a.command, a.path, a.detail].filter(Boolean).join(" ");
+  for (const m of hay.matchAll(HTTP_URL_RE)) {
+    if (!isLoopbackUrl(m[0])) {
+      add("会访问本机以外的外部网页");
+      break;
+    }
+  }
+  return notes;
+}
+
 export interface ApprovalRisk {
   /** 卡上一条一行的风险说法；空 = 没看出风险 */
   notes: string[];
@@ -74,6 +112,9 @@ export function approvalRisk(a: ChannelApproval | null, cwd: string | null, isWi
   if (!a) return { notes: [], noAlways: false };
   const notes: string[] = [];
   if (a.command) notes.push(...commandRisks(a.command));
+  for (const note of browserMcpRisks(a)) {
+    if (!notes.includes(note)) notes.push(note);
+  }
   const path = a.path?.trim() || null;
   if (path && cwd && isAbsolute(path) && !path.startsWith("~") && !pathWithin(path, cwd, isWindows)) {
     if (a.kind === "edit") notes.push("要改的文件在项目目录外");

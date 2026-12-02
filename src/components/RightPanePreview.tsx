@@ -9,7 +9,9 @@ import {
   Globe,
   Monitor,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
+  X,
 } from "lucide-react";
 import { IS_WINDOWS } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
@@ -34,20 +36,35 @@ type PreviewTarget =
  * - 支持桌面 / 手机视口切换、刷新、带预览地址回流主对话、系统浏览器打开；
  * - 严守 Mesa 边界：专注本地服务与本地 HTML 预览，不做重型外网浏览器。
  */
+export function buildPreviewVerifyPrompt(
+  target: { kind: "url"; url: string } | { kind: "html"; path: string },
+  viewport: "desktop" | "mobile",
+): string {
+  const vp = viewport === "mobile" ? "手机窄屏视口（375×812）" : "桌面视口";
+  if (target.kind === "url") {
+    return `请使用浏览器工具按 web-verify 规范验收 ${target.url}（${vp}）：检查控制台报错、失败网络请求和关键交互，并截屏保存验收结果给我看。`;
+  }
+  return `请使用浏览器工具按 web-verify 规范验收本地页面 ${target.path}（${vp}）：检查渲染、控制台报错与交互效果，并截屏保存验收结果给我看。`;
+}
+
 export default function RightPanePreview({
   cwd,
   visible,
   ports,
   initialUrl,
+  hasBrowserMcp = true,
   onConsumeInitialUrl,
   onSendToChat,
+  onOpenBrowserMcpSetup,
 }: {
   cwd: string;
   visible: boolean;
   ports: readonly PortInfoDto[];
   initialUrl: string | null;
+  hasBrowserMcp?: boolean;
   onConsumeInitialUrl: () => void;
   onSendToChat: (text: string) => void;
+  onOpenBrowserMcpSetup?: () => void;
 }) {
   const sortedPorts = sortPreviewPorts(ports);
   const [target, setTarget] = useState<PreviewTarget | null>(null);
@@ -57,6 +74,7 @@ export default function RightPanePreview({
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [reloadKey, setReloadKey] = useState(0);
   const [htmlFiles, setHtmlFiles] = useState<SearchResultDto[]>([]);
+  const [verifyHintOpen, setVerifyHintOpen] = useState(false);
 
   const dropRef = useRef<HTMLDivElement>(null);
   const addrInputRef = useRef<HTMLInputElement>(null);
@@ -274,6 +292,30 @@ export default function RightPanePreview({
           )}
         </button>
 
+        {target && (target.kind === "html" || isLoopbackPreviewUrl(target.url)) && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!hasBrowserMcp && onOpenBrowserMcpSetup) {
+                setVerifyHintOpen((v) => !v);
+                return;
+              }
+              setVerifyHintOpen(false);
+              onSendToChat(buildPreviewVerifyPrompt(target, viewport));
+            }}
+            title="让 AI 用浏览器 MCP 打开当前页面检查报错、点验交互并截屏"
+            aria-label="让 AI 浏览器验收此页"
+            className={`inline-flex h-6.5 shrink-0 items-center gap-1 rounded-md px-1.5 text-micro transition-colors ${
+              verifyHintOpen
+                ? "bg-seg-sel text-l1"
+                : "text-l3 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            <ShieldCheck size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>验收</span>
+          </button>
+        )}
+
         {target && (
           <button
             type="button"
@@ -304,6 +346,47 @@ export default function RightPanePreview({
           </button>
         )}
       </div>
+
+      {/* 未启用浏览器 MCP 时的温和引导条（一键去 MCP 页开启 Playwright，不阻断直接发地址） */}
+      {verifyHintOpen && !hasBrowserMcp && target && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-hairline bg-strip px-2.5 py-2 text-micro text-l2">
+          <span className="min-w-0 flex-1 leading-relaxed">
+            尚未启用浏览器验收工具（Playwright / Chrome DevTools MCP），开启后 AI 可自动打开网页、查报错并截屏。
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onOpenBrowserMcpSetup && (
+              <button
+                type="button"
+                onClick={() => {
+                  setVerifyHintOpen(false);
+                  onOpenBrowserMcpSetup();
+                }}
+                className="inline-flex h-6 items-center rounded-md bg-cta px-2 text-micro font-medium text-cta-text transition-colors hover:brightness-110"
+              >
+                去开启 Playwright
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setVerifyHintOpen(false);
+                onSendToChat(buildPreviewVerifyPrompt(target, viewport));
+              }}
+              className="inline-flex h-6 items-center rounded-md border border-field bg-canvas px-2 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+            >
+              先发给 AI
+            </button>
+            <button
+              type="button"
+              aria-label="关闭提示"
+              onClick={() => setVerifyHintOpen(false)}
+              className="flex size-5 items-center justify-center rounded text-l4 hover:bg-hover hover:text-l1"
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 预览画布 */}
       {!target ? (

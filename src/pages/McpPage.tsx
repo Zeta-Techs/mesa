@@ -72,12 +72,17 @@ import {
 import AgentIcon from "../components/AgentIcon";
 import {
   applyBlenderMcpProbe,
+  applyBrowserMcpProbe,
   applyMcpPreset,
+  BROWSER_CAPTURES_TOKEN,
   MCP_PRESETS,
+  replaceBrowserCapturesTokenInEnv,
   writableMcpAgentIds,
   type AppliedMcpPreset,
   type BlenderMcpProbe,
+  type BrowserMcpProbe,
   type McpPreset,
+  type McpSetupProbeKind,
   type ResolvedMcpSetup,
 } from "../mcp-presets";
 
@@ -199,6 +204,7 @@ function formFromApplied(p: AppliedMcpPreset): Form {
     kind: p.kind,
     command: p.command,
     argsText: p.args.join(" "),
+    env: p.env.map((x) => ({ ...x })),
     url: p.url,
     headers: p.headers.map((x) => ({ ...x })),
     timeoutText:
@@ -319,6 +325,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
     /** 从预设打开时的顶部提示（密钥要求等） */
     note?: string;
     setup?: ResolvedMcpSetup;
+    probeKind?: McpSetupProbeKind;
     setupChecking?: boolean;
     /** 从「添加 MCP」菜单的预设打开：新建保存时自动分发到能写 MCP 的 Agent */
     fromPreset?: boolean;
@@ -449,30 +456,51 @@ export default function McpPage({ visible }: { visible: boolean }) {
     setTimeout(() => setNotice(null), 4000);
   }
 
-  async function refreshBlenderProbe() {
+  async function refreshSetupProbe(kind: McpSetupProbeKind) {
+    const markChecking = (setup: ResolvedMcpSetup) =>
+      kind === "browser"
+        ? applyBrowserMcpProbe(setup, null, true)
+        : applyBlenderMcpProbe(setup, null, true);
     setModal((m) =>
-      m?.setup
+      m?.setup && m.probeKind === kind
         ? {
             ...m,
             setupChecking: true,
-            setup: applyBlenderMcpProbe(m.setup, null, true),
+            setup: markChecking(m.setup),
           }
         : m,
     );
     try {
-      const probe = await invoke<BlenderMcpProbe>("probe_blender_mcp_setup");
-      setModal((m) =>
-        m?.setup?.steps.some((s) => s.id)
-          ? {
-              ...m,
-              setupChecking: false,
-              setup: applyBlenderMcpProbe(m.setup, probe),
-            }
-          : m,
-      );
+      if (kind === "browser") {
+        const probe = await invoke<BrowserMcpProbe>("probe_browser_mcp_setup");
+        setModal((m) =>
+          m?.setup && m.probeKind === "browser"
+            ? {
+                ...m,
+                setupChecking: false,
+                form: {
+                  ...m.form,
+                  env: replaceBrowserCapturesTokenInEnv(m.form.env, probe.outputDir),
+                },
+                setup: applyBrowserMcpProbe(m.setup, probe),
+              }
+            : m,
+        );
+      } else {
+        const probe = await invoke<BlenderMcpProbe>("probe_blender_mcp_setup");
+        setModal((m) =>
+          m?.setup && m.probeKind === "blender"
+            ? {
+                ...m,
+                setupChecking: false,
+                setup: applyBlenderMcpProbe(m.setup, probe),
+              }
+            : m,
+        );
+      }
     } catch (e) {
       setModal((m) =>
-        m
+        m && m.probeKind === kind
           ? {
               ...m,
               setupChecking: false,
@@ -496,18 +524,23 @@ export default function McpPage({ visible }: { visible: boolean }) {
       }
     }
     const applied = applyMcpPreset(p, home, IS_WINDOWS);
-    const needsProbe = applied.setup?.steps.some((s) => s.id);
+    const probeKind: McpSetupProbeKind | undefined =
+      p.probeKind ?? (applied.setup?.steps.some((s) => s.id) ? "blender" : undefined);
     setModal({
       id: null,
       form: formFromApplied(applied),
       note: applied.setup ? undefined : applied.note,
-      setup: needsProbe
-        ? applyBlenderMcpProbe(applied.setup!, null, true)
-        : applied.setup ?? undefined,
-      setupChecking: !!needsProbe,
+      setup:
+        applied.setup && probeKind
+          ? probeKind === "browser"
+            ? applyBrowserMcpProbe(applied.setup, null, true)
+            : applyBlenderMcpProbe(applied.setup, null, true)
+          : applied.setup ?? undefined,
+      probeKind,
+      setupChecking: Boolean(applied.setup && probeKind),
       fromPreset: true,
     });
-    if (needsProbe) void refreshBlenderProbe();
+    if (applied.setup && probeKind) void refreshSetupProbe(probeKind);
   }
 
   const pendingMcpPreset = useAppStore((s) => s.pendingMcpPreset);
@@ -557,6 +590,16 @@ export default function McpPage({ visible }: { visible: boolean }) {
     const f = modal.form;
     try {
       const timeoutSecs = parseFloat(f.timeoutText.trim());
+      let envPairs = f.env.filter((p) => p.key.trim());
+      if (envPairs.some((p) => p.value.includes(BROWSER_CAPTURES_TOKEN))) {
+        try {
+          const probe = await invoke<BrowserMcpProbe>("probe_browser_mcp_setup");
+          envPairs = replaceBrowserCapturesTokenInEnv(envPairs, probe.outputDir);
+        } catch {
+          // 探测失败则去掉未展开的占位变量，避免写入字面量目录名
+        }
+        envPairs = envPairs.filter((p) => !p.value.includes(BROWSER_CAPTURES_TOKEN));
+      }
       const server: McpServerDto = {
         id: modal.id ?? "",
         name: f.name.trim(),
@@ -564,7 +607,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
         command: f.command.trim(),
         args: f.argsText.split(/\s+/).filter(Boolean),
         cwd: f.cwd.trim(),
-        env: f.env.filter((p) => p.key.trim()),
+        env: envPairs,
         url: f.url.trim(),
         headers: f.headers.filter((p) => p.key.trim()),
         apps: {},
@@ -1696,12 +1739,12 @@ export default function McpPage({ visible }: { visible: boolean }) {
                     {modal.setup.progress ??
                       (modal.setupChecking ? "正在检测本机…" : null)}
                   </p>
-                  {modal.setup.steps.some((s) => s.id) && (
+                  {modal.setup.steps.some((s) => s.id) && modal.probeKind && (
                     <button
                       type="button"
                       className="shrink-0 text-micro text-l4 hover:text-l1"
                       disabled={modal.setupChecking}
-                      onClick={() => void refreshBlenderProbe()}
+                      onClick={() => void refreshSetupProbe(modal.probeKind!)}
                     >
                       {modal.setupChecking ? "检测中…" : "重新检测"}
                     </button>

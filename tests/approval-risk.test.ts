@@ -86,3 +86,58 @@ test("审批按钮写清楚范围，点了之后留一行回执", () => {
   assert.equal(approvalReceipt("allow_always", "这个项目里都允许：echo *"), "已允许，这个项目里同类操作以后不再问");
   assert.match(approvalChoiceTitle("allow_always", false, "本会话都允许"), /关掉这段对话后失效/);
 });
+
+test("浏览器 MCP 风险：访问外网、页面执行脚本、上传本机文件标风险并禁一律允许；本机 localhost 不误报", () => {
+  const cwd = "/Users/me/proj";
+  // 本机 localhost 导航与点击属于常规验收，不误报
+  const localNav = approvalRisk(
+    {
+      ...base,
+      kind: "other",
+      toolName: "mcp__playwright__browser_navigate",
+      detail: "http://localhost:5173/dashboard",
+    },
+    cwd,
+    false,
+  );
+  assert.deepEqual(localNav, { notes: [], noAlways: false });
+
+  // 访问外部网站标风险并禁「本会话都允许」
+  const extNav = approvalRisk(
+    {
+      ...base,
+      kind: "fetch",
+      toolName: "mcp__playwright__browser_navigate",
+      detail: "https://bank.example.com/transfer",
+    },
+    cwd,
+    false,
+  );
+  assert.deepEqual(extNav, { notes: ["会访问本机以外的外部网页"], noAlways: true });
+
+  // 页面执行脚本
+  const evalRisk = approvalRisk(
+    {
+      ...base,
+      kind: "other",
+      toolName: "mcp__chrome-devtools__evaluate_script",
+      detail: "document.cookie",
+    },
+    cwd,
+    false,
+  );
+  assert.deepEqual(evalRisk, { notes: ["会在网页里执行脚本代码"], noAlways: true });
+
+  // 上传本机文件
+  const uploadRisk = approvalRisk(
+    {
+      ...base,
+      kind: "other",
+      toolName: "mcp__playwright__browser_file_upload",
+      detail: "/Users/me/proj/secret.csv",
+    },
+    cwd,
+    false,
+  );
+  assert.deepEqual(uploadRisk, { notes: ["会把本机文件上传到网页"], noAlways: true });
+});

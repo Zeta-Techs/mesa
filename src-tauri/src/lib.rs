@@ -118,6 +118,7 @@ mod main_window;
 mod mac_fullscreen;
 mod mcp;
 mod mcp_blender;
+mod mcp_browser;
 mod model_aliases;
 mod model_registry;
 mod models;
@@ -275,6 +276,7 @@ pub fn run() {
             main_window::create(app)?;
             // 聊天层旁路：清上次崩溃留下的旁路目录；改为每次启动注入的几家，收回以前写进全局配置的 hooks
             chat_channel::prune_on_startup();
+            mcp_browser::prune_old_captures();
             hooks::migrate_launch_injected();
             // Windows 普通 shell 标签的目录记录文件：上次崩溃 / 强杀没删成的清掉
             pty::purge_cwd_track_files();
@@ -840,6 +842,7 @@ pub fn run() {
             mcp::mcp_command_path_status,
             mcp::resolve_mcp_command_fix,
             mcp_blender::probe_blender_mcp_setup,
+            mcp_browser::probe_browser_mcp_setup,
             fs_tree::list_dir,
             fs_tree::read_file_preview,
             research_tools::research_tool_preflight,

@@ -104,6 +104,97 @@ export function mentionedVideoFiles(text: string): string[] {
 
 /** 聊天层能内嵌的图片（与 chat-image.ts / reader.rs image_mime_for 同一张表） */
 const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+const DELIMITED_IMAGE_RE =
+  /`([^`\r\n]+?\.(?:png|jpe?g|gif|webp|svg))`|"([^"\r\n]+?\.(?:png|jpe?g|gif|webp|svg))"|'([^'\r\n]+?\.(?:png|jpe?g|gif|webp|svg))'|\[[^\]]*\]\(\s*(?:<([^>\r\n]+?\.(?:png|jpe?g|gif|webp|svg))>|([^)\r\n]+?\.(?:png|jpe?g|gif|webp|svg)))\s*\)/gi;
+const ABS_SPACE_IMAGE_RE =
+  /(?:^|[\s:：=])((?:\/(?:Users|home|private|tmp|var|opt)|~\/|[A-Za-z]:[\\/])[^\r\n`"'<>()[\]]+?\.(?:png|jpe?g|gif|webp|svg))(?=$|[\s`"',，。；;!?！？」）)\]])/gi;
+
+function cleanImageToken(raw: string): string | null {
+  const token = raw.trim().replace(/^[*_]+/, "").replace(/[*_.,;:!?]+$/, "");
+  if (!token || token.includes("://") || !IMAGE_EXT.test(token) || !/[\\/]/.test(token)) return null;
+  return token;
+}
+
+function maskRange(chars: string[], start: number, end: number): void {
+  for (let i = start; i < end && i < chars.length; i++) chars[i] = " ";
+}
+
+function collectImagePaths(
+  text: string,
+  includeEmbeddedMarkdown: boolean,
+  toKey: (path: string) => string,
+): string[] {
+  const hits: { index: number; token: string }[] = [];
+  const embedded = new Set<string>();
+  const key = (path: string) => {
+    try {
+      return toKey(decodeURI(path));
+    } catch {
+      return toKey(path);
+    }
+  };
+
+  // 按 UTF-16 码元拆数组，确保含 emoji 等代理对时与 RegExp m.index 严格对齐
+  const chars = text.split("");
+  // 0) 处理 Markdown 内嵌图 ![alt](dest)，并把已消费区间置空以保持后续偏移对齐且避免子串重复
+  for (const m of text.matchAll(/!\[[^\]]*\]\(\s*(?:<([^>]*)>|([^)\r\n]+?))(?:\s+["'][^"']*["'])?\s*\)/g)) {
+    const start = m.index ?? 0;
+    const dest = (m[1] ?? m[2] ?? "").trim();
+    maskRange(chars, start, start + m[0].length);
+    if (!dest) continue;
+    const token = cleanImageToken(dest);
+    if (includeEmbeddedMarkdown) {
+      if (token) hits.push({ index: start, token });
+    } else {
+      embedded.add(key(dest));
+    }
+  }
+
+  // 1) 优先抽带界定符（反引号 / 引号 / Markdown 链接）的图片路径（保留目录内空格，如 macOS Application Support）
+  let masked = chars.join("");
+  for (const m of masked.matchAll(DELIMITED_IMAGE_RE)) {
+    const raw = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? "";
+    const token = cleanImageToken(raw);
+    // 跳过「"Saved screenshot to /Users/..."」这类引号内带前缀自然语言的情况，交给下一步 ABS_SPACE_IMAGE_RE 精准截出绝对路径
+    if (!token || /\s(?:\/|~\/|[A-Za-z]:[\\/])/.test(token)) continue;
+    const start = m.index ?? 0;
+    hits.push({ index: start, token });
+    maskRange(chars, start, start + m[0].length);
+  }
+
+  // 2) 抽裸写但可能含空格的绝对路径（如 macOS /Users/.../Application Support/.../page.png）
+  masked = chars.join("");
+  for (const m of masked.matchAll(ABS_SPACE_IMAGE_RE)) {
+    const raw = m[1] ?? "";
+    const token = cleanImageToken(raw);
+    if (!token) continue;
+    const matchStart = m.index ?? 0;
+    const offset = m[0].indexOf(raw);
+    const start = matchStart + (offset >= 0 ? offset : 0);
+    hits.push({ index: start, token });
+    maskRange(chars, start, start + raw.length);
+  }
+
+  // 3) 回退按空白与中文标点扫剩余文本（覆盖无空格的相对/绝对路径），保留原文出现顺序
+  masked = chars.join("");
+  for (const m of masked.matchAll(/[^\s`'"()（）<>[\]，。；：！？、「」]+/g)) {
+    const token = cleanImageToken(m[0]);
+    if (!token) continue;
+    hits.push({ index: m.index ?? 0, token });
+  }
+
+  hits.sort((a, b) => a.index - b.index);
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const { token } of hits) {
+    const k = key(token);
+    if (!includeEmbeddedMarkdown && embedded.has(k)) continue;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    found.push(token);
+  }
+  return found;
+}
 
 /**
  * 回复里提到的本机图片（2026-10-25 用户：出图后聊天里只有一串路径，看不到图）：切词口径同 mentionedAudioFiles，
@@ -113,29 +204,16 @@ const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|svg)$/i;
  * 默认只统一斜杠、去掉开头的 ./）
  */
 export function mentionedImageFiles(text: string, toKey: (path: string) => string = imagePathKey): string[] {
-  const found = new Set<string>();
-  const embedded = new Set<string>();
-  const key = (path: string) => {
-    try {
-      return toKey(decodeURI(path));
-    } catch {
-      // 不是合法的 %xx 编码：按原样比
-      return toKey(path);
-    }
-  };
-  for (const m of text.matchAll(/!\[[^\]]*\]\(\s*(?:<([^>]*)>|([^)\s]+))[^)]*\)/g)) {
-    const dest = (m[1] ?? m[2] ?? "").trim();
-    if (dest) embedded.add(key(dest));
-  }
-  const plain = text.replace(/!\[[^\]]*\]\([^)]*\)/g, " ");
-  for (const raw of plain.split(/[\s`'"()（）<>[\]，。；：！？、「」]+/)) {
-    const token = raw.replace(/^[*_]+/, "").replace(/[*_.,;:!?]+$/, "");
-    if (!token || token.includes("://") || !IMAGE_EXT.test(token)) continue;
-    if (!/[\\/]/.test(token)) continue;
-    if (embedded.has(key(token))) continue;
-    found.add(token);
-  }
-  return [...found];
+  return collectImagePaths(text, false, toKey);
+}
+
+/** 从工具调用原始结果（如 Playwright MCP 截屏输出）里提取可内嵌预览的本机截图路径（含 `![...](...)`） */
+export function extractToolResultImagePaths(
+  text: string | null | undefined,
+  max = 4,
+): string[] {
+  if (!text) return [];
+  return collectImagePaths(text, true, imagePathKey).slice(0, max);
 }
 
 function imagePathKey(path: string): string {

@@ -24,7 +24,7 @@ export const BUILTIN_USAGE_GROUPS: ReadonlyArray<{ label: string; names: readonl
       "quarto-render",
     ],
   },
-  { label: "审查与校对", names: ["bib-check", "stats-check"] },
+  { label: "审查与校对", names: ["bib-check", "stats-check", "web-verify"] },
 ];
 
 /** 技能属于哪个用途小节；没登记的（含用户自己的技能）= 「其他」 */

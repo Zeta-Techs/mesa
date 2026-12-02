@@ -366,6 +366,10 @@ static BUILTIN_SKILLS: &[(&str, &str)] = &[
         "image-gen",
         include_str!("../resources/skills/image-gen/SKILL.md"),
     ),
+    (
+        "web-verify",
+        include_str!("../resources/skills/web-verify/SKILL.md"),
+    ),
 ];
 
 /// 随技能一起播种/显式更新的驱动脚本，不能只更新 SKILL.md 留下失效入口。

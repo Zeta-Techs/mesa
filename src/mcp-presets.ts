@@ -11,7 +11,11 @@ export type McpSetupStepId =
   | "addon"
   | "uv"
   | "repo"
-  | "running";
+  | "running"
+  | "npx"
+  | "chrome";
+
+export type McpSetupProbeKind = "blender" | "browser";
 
 export type McpSetupStepStatus = "todo" | "done" | "warn";
 
@@ -43,8 +47,10 @@ export interface McpPreset {
   headers?: McpEnvPair[];
   command?: string;
   args?: string[];
-  /** 体检等待上限（毫秒）；慢启动（如首次 uv run）才填 */
+  env?: McpEnvPair[];
+  /** 体检等待上限（毫秒）；慢启动（如首次 uv run / npx）才填 */
   startupTimeoutMs?: number;
+  probeKind?: McpSetupProbeKind;
   setup?: McpPresetSetup;
 }
 
@@ -70,6 +76,7 @@ export interface AppliedMcpPreset {
   kind: "stdio" | "remote";
   command: string;
   args: string[];
+  env: McpEnvPair[];
   url: string;
   headers: McpEnvPair[];
   startupTimeoutMs: number | null;
@@ -128,6 +135,35 @@ export interface BlenderMcpProbe {
   running: BlenderMcpProbeItem;
 }
 
+export interface BrowserMcpProbe {
+  npx: BlenderMcpProbeItem;
+  chrome: BlenderMcpProbeItem;
+  outputDir: string;
+}
+
+export const BROWSER_CAPTURES_TOKEN = "{browser_captures}";
+
+const BROWSER_MCP_NAME_RE = /(?:playwright|chrome[-_]?devtools|puppeteer)/i;
+
+/** 判断一个 MCP 服务名是否属于浏览器验收/调试类工具（用于右侧预览「AI 验收」检测） */
+export function isBrowserMcpName(name: string | null | undefined): boolean {
+  return BROWSER_MCP_NAME_RE.test((name ?? "").trim());
+}
+
+/** 把环境变量列表里的 `{browser_captures}` 替换成后端返回的真实托管截图目录（支持含空格路径，如 macOS Application Support） */
+export function replaceBrowserCapturesTokenInEnv(
+  env: readonly McpEnvPair[],
+  outputDir: string,
+): McpEnvPair[] {
+  const dir = outputDir.trim();
+  if (!dir) return env.map((x) => ({ ...x }));
+  return env.map((x) =>
+    x.value.includes(BROWSER_CAPTURES_TOKEN)
+      ? { ...x, value: x.value.split(BROWSER_CAPTURES_TOKEN).join(dir) }
+      : { ...x },
+  );
+}
+
 function probeToStep(
   item: BlenderMcpProbeItem | undefined,
 ): { status: McpSetupStepStatus; detail?: string } {
@@ -149,6 +185,7 @@ export function applyBlenderMcpProbe(
 ): ResolvedMcpSetup {
   const steps = setup.steps.map((s) => {
     if (!s.id || !probe) return { ...s, status: s.status ?? "todo" };
+    if (s.id === "npx" || s.id === "chrome") return { ...s, status: s.status ?? "todo" };
     const mapped = probeToStep(probe[s.id]);
     return { ...s, ...mapped };
   });
@@ -162,6 +199,32 @@ export function applyBlenderMcpProbe(
         ? undefined
         : done === total
           ? "本机这些步骤都已就绪，可以直接添加。新开的对话即可用。"
+          : `已检测到 ${done}/${total} 项就绪。`;
+  return { ...setup, steps, progress };
+}
+
+/** 把本机 Node/npx 与浏览器探测结果标到浏览器 MCP 预设步骤上 */
+export function applyBrowserMcpProbe(
+  setup: ResolvedMcpSetup,
+  probe: BrowserMcpProbe | null,
+  checking = false,
+): ResolvedMcpSetup {
+  const steps = setup.steps.map((s) => {
+    if (!s.id || !probe) return { ...s, status: s.status ?? "todo" };
+    if (s.id !== "npx" && s.id !== "chrome") return { ...s, status: s.status ?? "todo" };
+    const mapped = probeToStep(probe[s.id]);
+    return { ...s, ...mapped };
+  });
+  const done = steps.filter((s) => s.status === "done").length;
+  const total = steps.length;
+  const progress = checking
+    ? "正在检测本机环境…"
+    : !probe
+      ? undefined
+      : done === 0
+        ? undefined
+        : done === total
+          ? "本机环境已就绪，可以直接添加并启用。新开的对话即可用。"
           : `已检测到 ${done}/${total} 项就绪。`;
   return { ...setup, steps, progress };
 }
@@ -209,6 +272,10 @@ export function applyMcpPreset(
     kind: p.kind,
     command: p.command ? expandHomeToken(p.command, homeDir, isWindows) : "",
     args: (p.args ?? []).map((a) => expandHomeToken(a, homeDir, isWindows)),
+    env: (p.env ?? []).map((x) => ({
+      key: x.key,
+      value: expandHomeToken(x.value, homeDir, isWindows),
+    })),
     url: p.url ?? "",
     headers: (p.headers ?? []).map((x) => ({ ...x })),
     startupTimeoutMs: p.startupTimeoutMs ?? null,
@@ -221,8 +288,74 @@ const BLENDER_LAB = "https://www.blender.org/lab/mcp-server/";
 const BLENDER_ADDON = `${BLENDER_LAB}#addon`;
 const BLENDER_REPO = "https://projects.blender.org/lab/blender_mcp.git";
 const UV_INSTALL = "https://docs.astral.sh/uv/getting-started/installation/";
+const NODE_INSTALL = "https://nodejs.org/";
+const CHROME_INSTALL = "https://www.google.com/chrome/";
 
 export const MCP_PRESETS: McpPreset[] = [
+  // Playwright 官方 MCP（microsoft/playwright-mcp）：浏览器自动点验、填表、抓报错与截屏。
+  // --isolated 保证每次跑在独立临时浏览器档案里，不碰个人 Chrome 登录态；
+  // PLAYWRIGHT_MCP_OUTPUT_DIR 经 env 指向 Mesa 托管的 browser-captures 目录（避免 macOS Application Support 空格拆参），
+  // 对话层自动展示验收截图并 7 天后清理。
+  {
+    label: "Playwright（浏览器自动验收）",
+    note: "微软官方 Playwright MCP：让各家 CLI 自动打开网页、点击交互、读报错并截屏留证。默认隔离浏览器档案，不碰个人登录态。",
+    name: "playwright",
+    kind: "stdio",
+    command: "npx",
+    args: ["-y", "@playwright/mcp@latest", "--isolated"],
+    env: [{ key: "PLAYWRIGHT_MCP_OUTPUT_DIR", value: BROWSER_CAPTURES_TOKEN }],
+    startupTimeoutMs: 30_000,
+    probeKind: "browser",
+    setup: {
+      intro:
+        "让各家 CLI 直接操控本机浏览器完成网页点验与截屏。默认启用 --isolated 隔离档案（不碰日常浏览器登录态），截图自动落进 Mesa 托管目录并在对话里直接预览。",
+      steps: [
+        {
+          id: "npx",
+          label: "安装 Node.js 18 或更新版本（提供 npx 启动 @playwright/mcp）",
+          href: NODE_INSTALL,
+        },
+        {
+          id: "chrome",
+          label:
+            "本机已安装 Chrome，或装一次 Playwright Chromium（装好任一种即可）",
+          href: CHROME_INSTALL,
+          command: "npx playwright install chromium",
+        },
+      ],
+      after:
+        "点「添加并启用」会自动写入本机已装的各家 CLI，新开对话即可使用（可配合内置技能 web-verify）。想在后台静默跑、不弹浏览器窗口，可在下方参数列表补一行 --headless。首次启动 npx 下载依赖可能耗时十几秒。",
+    },
+  },
+  // Chrome DevTools 官方 MCP（ChromeDevTools/chrome-devtools-mcp）：网页调试、控制台报错、网络请求与性能分析。
+  {
+    label: "Chrome DevTools（网页调试与抓报错）",
+    note: "Google Chrome DevTools 官方 MCP：侧重读控制台报错、失败网络请求、页面排版检查与性能分析。默认隔离档案。",
+    name: "chrome-devtools",
+    kind: "stdio",
+    command: "npx",
+    args: ["-y", "chrome-devtools-mcp@latest", "--isolated"],
+    startupTimeoutMs: 30_000,
+    probeKind: "browser",
+    setup: {
+      intro:
+        "Google 官方 Chrome DevTools MCP，适合在改网页或排查前端问题时直接读取控制台报错、网络请求详情、DOM 结构与页面截图。",
+      steps: [
+        {
+          id: "npx",
+          label: "安装 Node.js 18 或更新版本（提供 npx 启动 chrome-devtools-mcp）",
+          href: NODE_INSTALL,
+        },
+        {
+          id: "chrome",
+          label: "安装 Google Chrome（或 Chromium）",
+          href: CHROME_INSTALL,
+        },
+      ],
+      after:
+        "点「添加并启用」后新开对话生效。默认使用 --isolated 隔离配置，不碰个人 Chrome 登录态；若不想弹浏览器窗口，可在参数里补一行 --headless。首次启动下载依赖需稍等片刻。",
+    },
+  },
   // Consensus 官方 hosted MCP（lit-search 技能推荐）；需 Consensus API key。
   // Bearer 后用 ${VAR} 带括号写法：claude/codebuddy/cursor 只插值 ${VAR} 形式（matrix §10.3）
   {
@@ -261,6 +394,7 @@ export const MCP_PRESETS: McpPreset[] = [
       "blender-mcp",
     ],
     startupTimeoutMs: 30_000,
+    probeKind: "blender",
     setup: {
       intro:
         "这不是填 URL 就能连的远程服务。Agent 通过本机 blender-mcp 进程连到正在运行的 Blender。按顺序做完下面几步，表单里的命令已经按你家目录填好，不用改路径。",

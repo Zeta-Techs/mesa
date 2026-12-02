@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 为各家 CLI 补齐浏览器验证与验收闭环（Playwright / Chrome DevTools MCP 预设 + 截图直显 + 安全护栏 + `web-verify` 技能 + 预览一键验收）
+
+用户询问 Mesa 内运行各家 CLI 时能否像桌面客户端那样操控浏览器做页面验证与验收，拍板走 **路线一（标准浏览器 MCP 一键化 + Mesa 验收体验闭环）** 并一次做齐五块：① **官方预设与只读环境探测**：新增 `src-tauri/src/mcp_browser.rs`（`probe_browser_mcp_setup` 异步命令 + `<config_root>/browser-captures` 托管截图目录及 7 天启动清理），在 `src/mcp-presets.ts` 与 `src/pages/McpPage.tsx` 加入 **Playwright 浏览器验收**（`npx -y @playwright/mcp@latest --isolated` + `PLAYWRIGHT_MCP_OUTPUT_DIR={browser_captures}`，借环境变量避开 macOS `Application Support` 路径含空格导致的 `argsText` 切分坑）与 **Chrome DevTools 调试验收**（`npx -y chrome-devtools-mcp@latest --isolated`）两套隔离预设；② **聊天截图直显**：`src-tauri/src/pdf.rs` 白名单仅追加 Mesa 托管 `browser-captures` 目录（不开放系统 `/tmp`），`src/chat-reply.ts` 升级路径提取以兼容含空格绝对路径并导出 `extractToolResultImagePaths`，`ConversationView.tsx` 在 MCP 工具结果下直接渲染 `<ChatImageCard>` 缩略图与放大查看；③ **安全护栏**：`src/approval-risk.ts` 新增 `browserMcpRisks`，对访问非本机外部网页、网页执行脚本及上传本机文件出中文风险提示并 `noAlways: true`（本机 `localhost`/`127.0.0.1` 零误报）；④ **内置验收规范**：新增 `src-tauri/resources/skills/web-verify/SKILL.md`（登记进 `skills.rs` 与 `skill-list-display.ts`），约束端口检查 → 页面打开 → 控制台与网络报错排查 → 关键交互 → 截图留证 → 登录/验证码/破坏性动作停下交回人；⑤ **一键验收入口**：`RightPanePreview.tsx` 工具栏新增 **验收** 按钮，已开浏览器 MCP 时把当前地址、视口和验收要求一键发入主对话，未开时给出轻提示直跳 MCP 页 Playwright 预设。
+
 ### 2026-12-02 · 工作概览与后台任务面板补齐「子 Agent」与「对话内后台任务」实况
 
 用户对照 Antigravity 概览卡询问 Mesa 工作概览能否展示当前对话的子 Agent 清单与后台命令，经核对现有数据通道（无需新增后端协议）并拍板加上：① `src/right-pane.ts` 新增纯逻辑 `extractSessionWorkItems`，合并对话历史 `tool_use`/`tool_result` 与实时通道 `liveTools`，统一汇总各家子 Agent（`Agent`/`Task`/`invoke_subagent`/`spawn_agent`/`swarm add` 及 `parentId` 实时子步骤计数）与对话内后台命令（`run_in_background`/`IsDaemon`/`Monitor`/异步转后台命令，剔除普通命令并感知 `manage_task`/`taskstop` 停止状态）；② `RightPaneOverview` 保持零空态噪音原则，仅在存在数据时于底部新增「子 Agent (N)」与「后台任务 (N)」两小节（各露最多 3 条 + **查看全部**），点击直达右栏并定位展开；③ `RightPaneTasks` 升级支持「全部 / 子 Agent / 任务 / 端口」筛选与输出展开，右栏底条仅在存在活跃进行项时自动浮现。细则见 `docs/conventions/terminal.md`「统一右侧工作栏与对话顶栏三键」。

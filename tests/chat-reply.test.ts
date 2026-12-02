@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   confirmChoices,
+  extractToolResultImagePaths,
   fileRefLine,
   fileRefPath,
   findFileRefs,
@@ -158,6 +159,33 @@ test("回复里提到的本机视频给播放器：相对 / 绝对 / ~/ / 裸文
     "clip.mkv",
   ]);
   assert.deepEqual(mentionedVideoFiles("没有视频的回复。mp4 格式"), []);
+});
+
+test("含空格的 macOS 截图路径与 MCP 工具结果截图都能完整抽取", () => {
+  const macPath = "/Users/alice/Library/Application Support/ccode/browser-captures/page-01.png";
+  assert.deepEqual(
+    mentionedImageFiles(`已完成验收，截图已保存到 \`${macPath}\`。`),
+    [macPath],
+  );
+  assert.deepEqual(
+    mentionedImageFiles(`Saved screenshot to ${macPath}`),
+    [macPath],
+  );
+  // 工具结果里即使是 ![Screenshot](...) Markdown 语法也要抽出来给工具详情卡展示，且保持原文顺序
+  const toolOut = [
+    `### Result`,
+    `- [Screenshot](${macPath})`,
+    `![Desktop](/Users/alice/proj/verify/home.png)`,
+  ].join("\n");
+  assert.deepEqual(extractToolResultImagePaths(toolOut), [
+    macPath,
+    "/Users/alice/proj/verify/home.png",
+  ]);
+  // 引号内带自然语言前缀的 JSON 字符串（如 Playwright MCP 工具回包）也能精准剥出绝对路径
+  assert.deepEqual(
+    extractToolResultImagePaths(`{"type":"text","text":"Saved screenshot to ${macPath}"}`),
+    [macPath],
+  );
 });
 
 test("回复里提到的本机图片给图片卡：带目录的路径才认，裸文件名、网址、![]() 内嵌的不重复列", () => {

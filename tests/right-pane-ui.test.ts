@@ -12,6 +12,7 @@ const bundle = await build({
       export { default as RightPaneTabBar } from './src/components/RightPaneTabBar';
       export { default as RightPaneOverview } from './src/components/RightPaneOverview';
       export { default as RightPaneLauncher } from './src/components/RightPaneLauncher';
+      export { default as RightPanePreview } from './src/components/RightPanePreview';
       export { default as RightPaneTasks } from './src/components/RightPaneTasks';
       export { default as GitPanel } from './src/components/GitPanel';
     `,
@@ -575,6 +576,79 @@ test("RightPaneOverview 与 RightPaneTasks：按需展示子 Agent 与对话后�
       bgRow.click();
     });
     assert.ok(doc.body.textContent?.includes("VITE ready on 17575"), "点击后台任务行应展开输出尾段");
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});
+
+test("RightPanePreview：一键「验收」未配浏览器 MCP 时引导开启 Playwright，已配时直接填入带视口的验收指令", async () => {
+  const env = setupDom(async (cmd) => {
+    if (cmd === "search_files") return [];
+    return null;
+  });
+  const { createElement: h, act, createRoot, RightPanePreview } = loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+  const sent: string[] = [];
+  let openedSetup = 0;
+
+  try {
+    const doc = env.dom.window.document;
+    // 1. 未启用浏览器 MCP：点击「验收」弹出温和引导条并可一键跳 MCP 预设
+    await act(async () => {
+      root.render(
+        h(RightPanePreview, {
+          cwd: "/repo",
+          visible: true,
+          ports: [{ port: 5173, pid: 100, process: "vite", cwd: "/repo", ownerKind: "project", ownerLabel: "本项目" }],
+          initialUrl: null,
+          hasBrowserMcp: false,
+          onConsumeInitialUrl: () => {},
+          onSendToChat: (text: string) => sent.push(text),
+          onOpenBrowserMcpSetup: () => {
+            openedSetup += 1;
+          },
+        }),
+      );
+    });
+    const verifyBtn = doc.querySelector('button[aria-label="让 AI 浏览器验收此页"]') as HTMLButtonElement | null;
+    assert.ok(verifyBtn, "本地预览顶栏应显示「验收」按钮");
+    await act(async () => {
+      verifyBtn.click();
+    });
+    assert.ok(doc.body.textContent?.includes("尚未启用浏览器验收工具"));
+    const setupBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("去开启 Playwright"),
+    ) as HTMLButtonElement;
+    assert.ok(setupBtn);
+    await act(async () => {
+      setupBtn.click();
+    });
+    assert.equal(openedSetup, 1);
+
+    // 2. 已启用浏览器 MCP：点击「验收」直接向主输入框填入带地址与 web-verify 的验收提示
+    await act(async () => {
+      root.render(
+        h(RightPanePreview, {
+          cwd: "/repo",
+          visible: true,
+          ports: [{ port: 5173, pid: 100, process: "vite", cwd: "/repo", ownerKind: "project", ownerLabel: "本项目" }],
+          initialUrl: null,
+          hasBrowserMcp: true,
+          onConsumeInitialUrl: () => {},
+          onSendToChat: (text: string) => sent.push(text),
+          onOpenBrowserMcpSetup: () => {
+            openedSetup += 1;
+          },
+        }),
+      );
+    });
+    const verifyBtn2 = doc.querySelector('button[aria-label="让 AI 浏览器验收此页"]') as HTMLButtonElement;
+    await act(async () => {
+      verifyBtn2.click();
+    });
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0].includes("http://localhost:5173") && sent[0].includes("web-verify"));
   } finally {
     await act(async () => root.unmount());
     env.cleanup();

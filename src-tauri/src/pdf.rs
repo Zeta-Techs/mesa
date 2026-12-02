@@ -96,6 +96,11 @@ fn collect_whitelist(cwd_hint: Option<&str>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     if let Some(c) = crate::phone_drop::stage_dir_path().and_then(|p| canon(&p)) {
         roots.push(c);
     }
+    // 浏览器验收 MCP（Playwright --output-dir）托管截图目录：启动自动清 7 天前文件，
+    // 对话里引用的验收截图走同一读取通道内嵌显示，不放开系统临时目录
+    if let Some(c) = crate::mcp_browser::captures_dir().and_then(|p| canon(&p)) {
+        roots.push(c);
+    }
     // 用户亲手交过来的文件（拖进窗口 / Rust 侧选择器选的，attach_grants.rs）：按精确路径放行
     resources.extend(crate::attach_grants::granted());
     roots.extend(

@@ -180,7 +180,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
   components/RightPaneOverview.tsx # 运行页对话顶栏「工作概览」浮层（2026-12-01）：零红点替代方案，不展开右栏即可扫览改动增删行、已开文件、监听端口、侧边对话、子 Agent 清单、对话后台任务与后台运行数并一步直达
   components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 6 行实况入口 + 本轮修改文件快捷芯片
   components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换
-  components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI 与系统浏览器打开
+  components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
   components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止
                              #   （宽屏经 asideSlot portal 挂进 pane-body 右列与左侧主对话+主状态栏平级并排，可拖宽记 localStorage，窄容器自动叠加）；
                              #   单行页签顶栏（+ 新建 / × 关单条 / 清空 / 收起）+ 与左侧同高单行输入盒 + 32px 底栏（只读徽标 + AsideModelPicker 独立模型选择器）；
@@ -523,8 +523,9 @@ task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTa
                              #   多 Agent 槽位拼装（gatewayDraftSlots：主槽=表单地址，预设分槽值优先于同址回落）
                              #   （tests/preset-flow.test.ts；约定见 conventions/profiles.md「一键接入」）
   mcp-presets.ts             # MCP 内置预设表（加预设 = 加一条；密钥一律 ${VAR} 引用；
-                             #   remote 填 url/headers，stdio 填 command/args，`{home}` 打开表单时展开为家目录；
-                             #   需本机安装的用 setup 步骤引导，不代装）
+                             #   remote 填 url/headers，stdio 填 command/args/env，`{home}` 打开表单时展开为家目录、
+                             #   `{browser_captures}` 展开为 Mesa 托管浏览器截图目录；需本机安装的用 setup 步骤与只读探测引导，不代装；
+                             #   含 Playwright / Chrome DevTools 官方浏览器验收预设与 isBrowserMcpName / applyBrowserMcpProbe）
   mcp-display.ts             # MCP 页展示纯逻辑：协议徽章固定识别色（stdio 紫/remote 蓝）+ 命令路径智能缩略
                              # （家目录折 ~、段数>3 且 >28 字符才砍中段留首尾）+ 收编条目判定与删除影响面
                              # （isAdoptedMcp/mcpDeleteImpact/mcpOriginLabel，tests/mcp-display.test.ts）+
@@ -861,7 +862,7 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              #   多线程管理（createAsideThread / asideThreadTitleFromQuestion / removeAsideThread / summarizeAsidePane / clampAsidePaneWidth）、
                              #   侧边独立模型选择（buildAsideModelGroups / resolveAsideModelOverride）、canAskAside、asideMethodHint、asideModeBadge 与兜底记录拼接 buildFallbackTranscript
   chat-reply.ts              # 聊天长回复按小标题分段（带级别；识别代码围栏；有 ## 时冒号行不当标题）、正文里像文件路径的段（fileRefPath /
-                             # findFileRefs，真假由 existing_files 核实）与本机音频（mentionedAudioFiles → ChatMarkdown 播放条）、本机视频（mentionedVideoFiles → 视频卡）、本机图片（mentionedImageFiles → 正文下图片卡，读不到不出卡）、
+                             # findFileRefs，真假由 existing_files 核实）与本机音频（mentionedAudioFiles → ChatMarkdown 播放条）、本机视频（mentionedVideoFiles → 视频卡）、本机图片（mentionedImageFiles → 正文下图片卡，兼容含空格绝对路径；extractToolResultImagePaths → MCP 工具结果直显截图卡，读不到不出卡）、
                              # 确认按钮是否给出（tests/chat-reply.test.ts）
   mid-turn-send.ts           # 生成中再发一句：各家 CLI 把这句插进这一轮还是排到轮后、「立即发送」按哪个键（Esc / 回车 / Ctrl+S），
                              # 原生 ACP 七家走 `mesa_queue`（Mesa 侧队列），排队气泡与占位字的写法；依据 matrix §14「生成中再发一句」逐家实测（tests/mid-turn-send.test.ts）
@@ -1016,7 +1017,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   launch-combos.ts           # 模型菜单「最近在这个项目用过」：按工作目录记 Agent + 连接 + 模型 + 思考档，最多 3 套，localStorage 只存 id（tests/launch-combos.test.ts）
   effort-depth.ts            # 思考档深度 0..1 与一句白话（effortDepth / effortGloss / effortValleyY）；小 M 画在 components/EffortMark.tsx（tests/effort-depth.test.ts）
   token-format.ts            # 聊天变体状态栏的 token 中文计数（千分位 / 万 / 亿，fmtTokensZh）；终端变体仍用 k / M（tests/token-format.test.ts）
-  approval-risk.ts           # 审批卡风险行（2026-11-29）：commandRisks 按段认删文件 / 强推 / 丢改动 / 提权 / 下载即执行 / 改磁盘 / 改权限 / 删库，approvalRisk 另判项目外路径与看不见的字符；有风险 noAlways = 不给「本会话都允许」（纯函数，tests/approval-risk.test.ts）
+  approval-risk.ts           # 审批卡风险行（2026-11-29）：commandRisks 按段认删文件 / 强推 / 丢改动 / 提权 / 下载即执行 / 改磁盘 / 改权限 / 删库，browserMcpRisks 认浏览器 MCP 访问外部非本机网页 / 执行页面脚本 / 上传本机文件（本机 localhost 零误报），approvalRisk 另判项目外路径与看不见的字符；有风险 noAlways = 不给「本会话都允许」（纯函数，tests/approval-risk.test.ts）
   chat-decision.ts           # 「等你决定」卡的纯逻辑：连接出问题 → 卡片（connIssueDecision：同家连接最多三个「换到 X」按钮 / 去添加连接 / 先不换，提示按错误种类给另一条路）；Grok 卡在官方登录上 → grokLoginDecision（退出官方登录接着聊 / 先不管）；方案确认卡的认屏与选项在 plan-approval.ts
   connection-snippet.ts      # 编辑连接「配置」视图的表单 ⇄ 片段字段：fieldsFromForm / applyFieldsToForm、gatewayOwnedChanges（地址、密钥、请求参数归网关，改了拦）、snippetFileTag（「打开文件」定位哪个文件）（tests/connection-snippet.test.ts）
   config-file-editor.ts      # 「编辑配置文件」弹层的纯逻辑：ConfigFileDto、formatJsonText（只格式化严格 JSON）、fileHint、dirtyTags（tests/config-file-editor.test.ts）
@@ -1733,6 +1734,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   delete_impl 先备份库目录进 skill-backups（留 5 份）再卸载；纯逻辑在 src/skill-delete.ts
                              #   （tests/skill-delete.test.ts）
   mcp_blender.rs             # Blender 官方 MCP 本机安装探测（只读：Blender 版本/插件文件/uv/仓库/TCP 9876）
+  mcp_browser.rs             # 浏览器验收 MCP（Playwright / Chrome DevTools）只读本机探测（Node/npx 与 Chrome/Chromium/Playwright 缓存）+ 托管截图目录 `<config_root>/browser-captures`（入 pdf.rs 读图白名单、启动自动清理 7 天旧图）
   mcp.rs                     # MCP 清单与分发（§6.15，规格 matrix §10）：统一模型→九家映射（grok 只读；agy 写 ~/.gemini/config/mcp_config.json，远程 serverUrl）、读-改-写一个键/段 + 备份 +
                              # 原子写 + 读回校验、JSONC 容错读、密钥引用转写（不落明文；引用值可存 mcp-keys.json，启动/体检注入）、stdio 裸命令名 resolve_binary
                              #   绝对化 + node shim 深化、相对路径命令拒写（跨 agent 必挂，报错引导改绝对路径）；

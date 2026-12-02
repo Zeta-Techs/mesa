@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyBlenderMcpProbe,
+  applyBrowserMcpProbe,
   applyMcpPreset,
+  BROWSER_CAPTURES_TOKEN,
   expandHomeToken,
+  isBrowserMcpName,
   joinUnderHome,
   MCP_PRESETS,
+  replaceBrowserCapturesTokenInEnv,
   writableMcpAgentIds,
 } from "../src/mcp-presets.ts";
 
@@ -15,7 +19,13 @@ function preset(name: string) {
   return p;
 }
 
-test("内置预设含 Consensus / Undermind / Blender", () => {
+test("内置预设含 Playwright / Chrome DevTools / Consensus / Undermind / Blender", () => {
+  assert.equal(preset("playwright").kind, "stdio");
+  assert.equal(preset("playwright").command, "npx");
+  assert.equal(preset("playwright").probeKind, "browser");
+  assert.equal(preset("chrome-devtools").kind, "stdio");
+  assert.equal(preset("chrome-devtools").command, "npx");
+  assert.equal(preset("chrome-devtools").probeKind, "browser");
   assert.equal(preset("consensus").kind, "remote");
   assert.equal(preset("undermind").kind, "remote");
   assert.equal(preset("blender").kind, "stdio");
@@ -115,6 +125,39 @@ test("从预设启用只开 MCP 可写的 agent", () => {
     },
   );
   assert.deepEqual(ids, ["claude"]);
+});
+
+test("浏览器 MCP 预设：隔离档案、环境变量承载含空格截图目录、探测步骤与名称识别", () => {
+  const pw = applyMcpPreset(preset("playwright"), "/Users/alice", false);
+  assert.equal(pw.command, "npx");
+  assert.ok(pw.args.includes("--isolated"));
+  assert.deepEqual(pw.env, [{ key: "PLAYWRIGHT_MCP_OUTPUT_DIR", value: BROWSER_CAPTURES_TOKEN }]);
+  const macCaptures = "/Users/alice/Library/Application Support/ccode/browser-captures";
+  const resolvedEnv = replaceBrowserCapturesTokenInEnv(pw.env, macCaptures);
+  assert.deepEqual(resolvedEnv, [{ key: "PLAYWRIGHT_MCP_OUTPUT_DIR", value: macCaptures }]);
+
+  assert.ok(pw.setup);
+  const marked = applyBrowserMcpProbe(pw.setup, {
+    npx: { status: "ok", detail: "Node v22.14.0 · /opt/homebrew/bin/npx" },
+    chrome: { status: "ok", detail: "Google Chrome" },
+    outputDir: macCaptures,
+  });
+  assert.equal(marked.steps.find((s) => s.id === "npx")?.status, "done");
+  assert.equal(marked.steps.find((s) => s.id === "chrome")?.status, "done");
+  assert.match(marked.progress ?? "", /已就绪/);
+
+  const warnMarked = applyBrowserMcpProbe(pw.setup, {
+    npx: { status: "too_old", detail: "Node v16.0.0" },
+    chrome: { status: "missing" },
+    outputDir: macCaptures,
+  });
+  assert.equal(warnMarked.steps.find((s) => s.id === "npx")?.status, "warn");
+  assert.equal(warnMarked.steps.find((s) => s.id === "chrome")?.status, "todo");
+
+  assert.equal(isBrowserMcpName("playwright"), true);
+  assert.equal(isBrowserMcpName("chrome-devtools"), true);
+  assert.equal(isBrowserMcpName("my_puppeteer"), true);
+  assert.equal(isBrowserMcpName("consensus"), false);
 });
 
 test("从预设启用跳过本机没装的 agent；检测未就位时不过滤", () => {

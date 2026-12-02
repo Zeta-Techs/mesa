@@ -41,6 +41,7 @@ import { splitRelayPrompt } from "../chat-relay";
 import { splitImageGenDirective } from "../chat-image-gen";
 import ChatRelayCard from "./ChatRelayCard";
 import { splitFenced } from "../text-fences";
+import { extractToolResultImagePaths } from "../chat-reply";
 import { useAppStore } from "../store";
 import {
   exploreLabel,
@@ -854,6 +855,7 @@ export default function ConversationView({
           onClick={() => onEditResend(`请检查这条失败命令的原因，确认影响后再决定是否重试：\n\n${a.command ?? a.target}\n\n失败输出：\n${(t.result ?? "").slice(0, 4000)}`)}>让它检查后重试</button>}
       </>;
       if (a.kind === "other" || a.kind === "mcp") {
+        const resultImages = extractToolResultImagePaths(t.result);
         return (
           <>
             {a.input.trim() && a.input.trim() !== "{}" && (
@@ -862,6 +864,13 @@ export default function ConversationView({
               </div>
             )}
             <OutputView text={t.result} full={searching} searchHit={resultHit} />
+            {resultImages.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {resultImages.map((imgPath) => (
+                  <ChatImageCard key={imgPath} path={imgPath} cwd={cwd} />
+                ))}
+              </div>
+            )}
           </>
         );
       }

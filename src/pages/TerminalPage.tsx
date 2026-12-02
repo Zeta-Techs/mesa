@@ -170,6 +170,7 @@ import {
 } from "../terminal-tab-persistence";
 import { launchSurface, openSurfaceDefault, shouldSyncBlankTabSurface, topBarModeSpec, type TopBarModeSpec } from "../tab-surface";
 import { invalidateResumeLookup } from "../quick-chat-launch";
+import { isBrowserMcpName } from "../mcp-presets";
 import { tabRunInput, type RunOverviewInput } from "../run-overview";
 import type {
   ChatMessageDto,
@@ -178,6 +179,7 @@ import type {
   ConversationPageDto,
   GitCommitResultDto,
   HandoffTargetDto,
+  McpServerDto,
   PortInfoDto,
   ProjectDto,
   RunDto,
@@ -1321,6 +1323,30 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     },
     [openRightModule],
   );
+
+  // 本地预览「AI 验收」按钮探测：是否已启用 Playwright / Chrome DevTools MCP（回到运行页或切入预览时刷新）
+  const [hasBrowserMcp, setHasBrowserMcp] = useState(false);
+  const previewTabPresent = rightPane.tabs.includes("preview");
+  useEffect(() => {
+    if (!visible || !previewTabPresent) return;
+    let cancelled = false;
+    invoke<McpServerDto[]>("list_mcp_servers")
+      .then((list) => {
+        if (!cancelled) {
+          setHasBrowserMcp(list.some((s) => s.enabled && isBrowserMcpName(s.name)));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, previewTabPresent, rightActive]);
+
+  const openBrowserMcpSetup = useCallback(() => {
+    const store = useAppStore.getState();
+    store.setPendingMcpPreset("playwright");
+    store.setPage("mcp");
+  }, []);
 
   /** 顶栏 ⋯ 菜单「重命名对话」保存逻辑：写回 set_session_meta 并同步刷新标签标题 */
   const submitRenameChat = useCallback(async () => {
@@ -6245,10 +6271,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               visible={visible && rightOpen && rightActive === "preview"}
               ports={sortedBgPorts}
               initialUrl={pendingPreviewUrl}
+              hasBrowserMcp={hasBrowserMcp}
               onConsumeInitialUrl={() => setPendingPreviewUrl(null)}
               onSendToChat={(text) => {
                 if (focusedId) conversationInsert(focusedId, text, { send: false });
               }}
+              onOpenBrowserMcpSetup={openBrowserMcpSetup}
             />
           </div>
         )}
