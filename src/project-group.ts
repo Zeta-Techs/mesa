@@ -13,6 +13,24 @@ import { isSettingPlaceholder } from "./project-context.ts";
 import type { RunOverviewInput } from "./run-overview.ts";
 
 import type { OwnerFactStatsDto } from "./owner-inbox.ts";
+import type { DelegationPromotionDto, PendingOrderDto } from "./delegation.ts";
+
+export interface HandbackSummaryDto {
+  did: string;
+  needsDecision: string;
+  downstreamImpact: string;
+  reviewOnDesktop: boolean;
+}
+
+export interface PeerMailSummaryDto {
+  pairKey: string;
+  fromLabel: string;
+  toLabel: string;
+  count: number;
+  held: boolean;
+  latestAt: string;
+  preview: string;
+}
 
 export interface GroupActionChipDto {
   label: string;
@@ -54,6 +72,8 @@ export interface GroupMemberDto {
   inboxPendingCount?: number;
   /** P1b / 拍板第 64 条：工位事实计数 */
   factStats?: OwnerFactStatsDto | null;
+  /** P2 / K14：待评审时的交差固定三段 */
+  handbackSummary?: HandbackSummaryDto | null;
   /** 前端叠加：当前活跃终端标签 id（点击直达） */
   liveTabId?: string | null;
   /** 前端叠加：阻塞/等待提示原文 */
@@ -177,6 +197,16 @@ export interface GroupOverviewDto {
   pendingResumes: GroupPendingResumeDto[];
   activeCount: number;
   todoCount: number;
+  /** P2：授权清单是否已配置 */
+  delegationConfigured?: boolean;
+  /** P2：项目群「暂停自动」总开关 */
+  delegationPaused?: boolean;
+  /** P2：清单外或撞封顶的待批委派/补料单 */
+  pendingOrders?: PendingOrderDto[];
+  /** P2 / 拍板第 64 条：连续 3 次原样批准后的放开建议 */
+  delegationPromotions?: DelegationPromotionDto[];
+  /** P2 / §8.1：负责人间问事折叠行 */
+  peerMailSummaries?: PeerMailSummaryDto[];
 }
 
 /** 是否有项目群：P0–P5 仅对已套流程步骤的科研项目启用（拍板第 1、37 条） */

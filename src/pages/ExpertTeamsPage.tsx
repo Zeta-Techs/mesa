@@ -21,6 +21,7 @@ import {
   NO_PIPELINE_CARDS,
   type ExpertTeamViewModel,
 } from "../expert-teams";
+import { DEFAULT_TEAM_AUTO_SUMMARY } from "../delegation";
 import {
   settingsForTemplateApply,
   UNTESTED_TEMPLATE_BADGE,
@@ -852,6 +853,15 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                   </ul>
                 </div>
               )}
+
+              <div>
+                <h3 className="mb-1 text-micro font-medium text-l3">默认能自己办的事</h3>
+                <ul className="space-y-0.5 text-micro text-l2">
+                  {DEFAULT_TEAM_AUTO_SUMMARY.map((line) => (
+                    <li key={line}>· {line}</li>
+                  ))}
+                </ul>
+              </div>
             </div>
 
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-hairline pt-3">

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, ChevronRight, PanelRightOpen, RotateCw } from "lucide-react";
+import { ChevronDown, ChevronRight, MessageSquare, PanelRightOpen, PauseCircle, PlayCircle, RotateCw } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
@@ -23,6 +23,7 @@ import GroupOverviewPane, { type GroupRightTab } from "./GroupOverviewPane";
 import GroupWelcomeCard from "./GroupWelcomeCard";
 import OwnerDmView from "./OwnerDmView";
 import {
+  compactPrimaryActionClass,
   ghostActionClass,
   iconActionClass,
   LoadingRows,
@@ -80,7 +81,10 @@ export default function ProjectGroupView({
   const [quickTargetIdx, setQuickTargetIdx] = useState<number>(0);
   const [quickNote, setQuickNote] = useState("");
   const [quickBusy, setQuickBusy] = useState(false);
+  const [delegBusy, setDelegBusy] = useState(false);
+  const [peerMailOpen, setPeerMailOpen] = useState(false);
   const threadsSectionRef = useRef<HTMLDivElement>(null);
+  const pendingOrdersSectionRef = useRef<HTMLElement>(null);
 
   const openOwnerDm = useCallback(
     (stepIndex: number) => {
@@ -197,6 +201,10 @@ export default function ProjectGroupView({
       setHelpViewReq(member?.worktreePath ?? project.path);
       return;
     }
+    if (todo.kind === "approval") {
+      pendingOrdersSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      return;
+    }
     if (todo.kind === "resume" && todo.threadId) {
       setOpenThreadId(todo.threadId);
       return;
@@ -247,6 +255,78 @@ export default function ProjectGroupView({
       setLocalTick((n) => n + 1);
     } catch (reason) {
       toast(String(reason), "error");
+    }
+  }
+
+  async function handleToggleDelegationPaused() {
+    if (!overview || delegBusy) return;
+    setDelegBusy(true);
+    try {
+      await invoke("delegation_toggle_paused", {
+        projectRoot: project.path,
+        paused: !overview.delegationPaused,
+      });
+      setLocalTick((n) => n + 1);
+      toast(
+        overview.delegationPaused ? "已恢复按授权清单自动处理" : "已暂停本项目自动流转",
+        "info",
+      );
+    } catch (reason) {
+      toast(`切换暂停自动失败：${String(reason)}`, "error");
+    } finally {
+      setDelegBusy(false);
+    }
+  }
+
+  async function handleActivateLegacyDelegation() {
+    if (delegBusy) return;
+    setDelegBusy(true);
+    try {
+      await invoke("delegation_activate_recommended", { projectRoot: project.path });
+      setLegacyNoticeHidden(true);
+      setLocalTick((n) => n + 1);
+      toast("已按推荐开启负责人授权清单", "success");
+    } catch (reason) {
+      toast(`开启授权清单失败：${String(reason)}`, "error");
+    } finally {
+      setDelegBusy(false);
+    }
+  }
+
+  async function handleResolvePendingOrder(orderId: string, approve: boolean) {
+    if (delegBusy) return;
+    setDelegBusy(true);
+    try {
+      await invoke("delegation_resolve_pending", {
+        projectRoot: project.path,
+        orderId,
+        approve,
+      });
+      setLocalTick((n) => n + 1);
+      onRefreshProject();
+      toast(approve ? "已批准发出并写入对方待办箱" : "已取消这条补料单", "success");
+    } catch (reason) {
+      toast(`处理待批单失败：${String(reason)}`, "error");
+    } finally {
+      setDelegBusy(false);
+    }
+  }
+
+  async function handleResolvePromotion(orderKind: string, accept: boolean) {
+    if (delegBusy) return;
+    setDelegBusy(true);
+    try {
+      await invoke("delegation_resolve_promotion", {
+        projectRoot: project.path,
+        orderKind,
+        accept,
+      });
+      setLocalTick((n) => n + 1);
+      toast(accept ? "已加入授权清单，以后这类改由他自己办" : "已记下，以后不再提醒这类", "info");
+    } catch (reason) {
+      toast(`更新授权建议失败：${String(reason)}`, "error");
+    } finally {
+      setDelegBusy(false);
     }
   }
 
@@ -468,11 +548,166 @@ export default function ProjectGroupView({
         </section>
       )}
 
-      {/* 老项目温和提示（§18.2） */}
+      {/* 老项目一次性激活推荐授权清单卡（§18.2，P2） */}
       {overview.isLegacyProject && !legacyNoticeHidden && (
-        <NoticeBar onDismiss={() => setLegacyNoticeHidden(true)}>
-          已有项目的补料单与派活记录已自动整理进下方线程；负责人自动办清单将在后续版本开启，目前所有开工与保存照旧由你手动确认。
-        </NoticeBar>
+        <section
+          aria-label="老项目开启推荐授权清单"
+          className="ccode-well rounded-xl border border-hairline px-3.5 py-3 text-xs"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-l1">这是已有项目，目前全部改动仍由你手动确认</p>
+              <p className="mt-1 text-micro leading-4 text-l3">
+                点「按推荐开启」可让负责人自己办补检、补读、保存后下游跟进、交前自查等低风险小事；改大纲/初稿/实验仍由你拍板，随时可在成员页调整或暂停自动。
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                disabled={delegBusy}
+                onClick={() => void handleActivateLegacyDelegation()}
+                className={compactPrimaryActionClass}
+              >
+                按推荐开启
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegacyNoticeHidden(true)}
+                className={ghostActionClass}
+              >
+                以后再说
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 清单外或撞封顶的待批委派/补料单（§8.2 / §26.3，P2） */}
+      {(overview.pendingOrders?.length ?? 0) > 0 && (
+        <section
+          ref={pendingOrdersSectionRef}
+          aria-label="待你批准的补料与委派单"
+          className="space-y-2"
+        >
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-micro font-medium text-warn-text">
+              等你的批准 · {overview.pendingOrders!.length} 张
+            </span>
+          </div>
+          {overview.pendingOrders!.map((po) => (
+            <div
+              key={po.id}
+              className="ccode-well rounded-xl border border-warn-text/30 px-3.5 py-3 text-xs"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-l1">
+                    {po.fromStep} → {po.toStep}：{po.topics.join("；")}
+                  </p>
+                  <p className="mt-1 text-micro text-l2">原因：{po.reason}</p>
+                  <p className="mt-0.5 text-micro text-l4">未自动发原因：{po.gateReason}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={delegBusy}
+                    onClick={() => void handleResolvePendingOrder(po.id, true)}
+                    className={compactPrimaryActionClass}
+                  >
+                    发出去
+                  </button>
+                  <button
+                    type="button"
+                    disabled={delegBusy}
+                    onClick={() => void handleResolvePendingOrder(po.id, false)}
+                    className={ghostActionClass}
+                  >
+                    不用了
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* 连续 3 次原样批准后建议放开授权卡（拍板第 64 条，P2） */}
+      {(overview.delegationPromotions?.length ?? 0) > 0 && (
+        <section aria-label="授权清单放开建议" className="space-y-2">
+          {overview.delegationPromotions!.map((promo) => (
+            <div
+              key={promo.orderKind}
+              className="ccode-well rounded-xl border border-hairline px-3.5 py-2.5 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="min-w-0 flex-1 text-l1">
+                  你连续 3 次原样批准了「<span className="font-medium">{promo.label}</span>」，以后这类要改由他自己办吗？
+                </p>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={delegBusy}
+                    onClick={() => void handleResolvePromotion(promo.orderKind, true)}
+                    className={secondaryActionClass}
+                  >
+                    改由他自己办
+                  </button>
+                  <button
+                    type="button"
+                    disabled={delegBusy}
+                    onClick={() => void handleResolvePromotion(promo.orderKind, false)}
+                    className={ghostActionClass}
+                  >
+                    不用
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* §8.1 负责人间问事折叠行（只露摘要，不把私聊倾倒进群里） */}
+      {(overview.peerMailSummaries?.length ?? 0) > 0 && (
+        <section aria-label="负责人间问事摘要" className="text-micro text-l3">
+          <button
+            type="button"
+            aria-expanded={peerMailOpen}
+            onClick={() => setPeerMailOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-hover hover:text-l1"
+          >
+            <MessageSquare size={12} strokeWidth={1.8} aria-hidden="true" />
+            <span>
+              负责人间问事 ·{" "}
+              {overview.peerMailSummaries!
+                .slice(0, 2)
+                .map((m) => `${m.fromLabel}问了${m.toLabel} ${m.count} 句`)
+                .join("，")}
+              {overview.peerMailSummaries!.length > 2
+                ? ` 等 ${overview.peerMailSummaries!.length} 组`
+                : ""}
+            </span>
+          </button>
+          {peerMailOpen && (
+            <ul className="mt-1 space-y-1 rounded-lg border border-hairline px-3 py-2 text-micro">
+              {overview.peerMailSummaries!.map((m) => (
+                <li key={m.pairKey} className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 flex-1 text-l2">
+                    <span className="font-medium text-l1">
+                      {m.fromLabel} ↔ {m.toLabel}（{m.count} 句）
+                    </span>
+                    ：{m.preview}
+                  </span>
+                  {m.held && (
+                    <span className="shrink-0 rounded bg-warn-bg px-1.5 py-0.5 text-warn-text">
+                      已达 4 条上限
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
       {/* 新项目开场卡 + 30 秒导览（§19.2 #1） */}
@@ -631,8 +866,38 @@ export default function ProjectGroupView({
           </div>
         </div>
 
-        {/* 顶栏右侧：在办计数胶囊 + 刷新 + 展开右栏 */}
+        {/* 顶栏右侧：在办计数胶囊 + 暂停自动总开关 + 刷新 + 展开右栏 */}
         <div className="flex shrink-0 items-center gap-1.5 border-l border-hairline pl-3">
+          {overview.delegationConfigured && (
+            <button
+              type="button"
+              disabled={delegBusy}
+              aria-pressed={Boolean(overview.delegationPaused)}
+              onClick={() => void handleToggleDelegationPaused()}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-micro font-medium transition-colors ${
+                overview.delegationPaused
+                  ? "bg-warn-bg text-warn-text hover:opacity-90"
+                  : "bg-inset text-l2 hover:bg-hover hover:text-l1"
+              }`}
+              title={
+                overview.delegationPaused
+                  ? "已暂停本项目自动流转，点此恢复"
+                  : "暂停本项目所有自动派单与自动跟进"
+              }
+            >
+              {overview.delegationPaused ? (
+                <>
+                  <PlayCircle size={12} strokeWidth={1.8} aria-hidden="true" />
+                  <span>已暂停自动</span>
+                </>
+              ) : (
+                <>
+                  <PauseCircle size={12} strokeWidth={1.8} aria-hidden="true" />
+                  <span>暂停自动</span>
+                </>
+              )}
+            </button>
+          )}
           {overview.activeCount > 0 && (
             <button
               type="button"

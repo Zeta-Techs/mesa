@@ -25,12 +25,14 @@ const SUMMARY_MAX_CHARS: usize = 400;
 const DETAIL_MAX_CHARS: usize = 2000;
 pub(crate) const MAX_SELF_CHECK_ATTEMPTS: u8 = 2;
 
-const VALID_KINDS: [&str; 5] = [
+const VALID_KINDS: [&str; 7] = [
     "instruction",
     "rework",
     "upstream_saved",
     "new_fulltext",
     "verify_blocked",
+    "peer_ask",
+    "schedule",
 ];
 
 // ===== DTO =====

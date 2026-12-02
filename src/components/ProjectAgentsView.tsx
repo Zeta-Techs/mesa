@@ -67,6 +67,7 @@ import { confirmDialog, confirmDialogOpen } from "./ConfirmDialog";
 import { headlessWriteBlocked } from "../agent-caps";
 import { isLitWatchSkill } from "../schedule-skill";
 import { usePolling } from "../polling";
+import DelegationSettings from "./DelegationSettings";
 
 const EMPTY_AGENTS: DetectResult[] = [];
 
@@ -1297,6 +1298,7 @@ export default function ProjectAgentsView({
                 );
               })}
             </ul>
+          <DelegationSettings projectRoot={project.path} />
         </div>
       )}
       <p className="mt-4 px-1 text-micro text-l4">

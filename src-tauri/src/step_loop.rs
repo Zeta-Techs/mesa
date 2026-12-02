@@ -54,6 +54,15 @@ pub struct ReworkDraft {
     /// 只退回精读时写在 topics 里、这里为空
     #[serde(default)]
     pub reads: Vec<String>,
+    /// P2：谁发起的单（you | owner | assistant；缺省为 you）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    /// P2：发起人名称（如某步骤名或项目助手）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_by: Option<String>,
+    /// P2：是否按授权清单自动发出（参与每日 3 单 / 同时 1 件封顶计数）
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// 补料链上一步「开过」的记录：步骤名、开的时间；skipped = 算出来没有要跟进的（记了 ack，链直接往下走）
@@ -95,7 +104,7 @@ fn compact_stamp(iso: &str) -> String {
     iso.chars().filter(|c| c.is_ascii_digit()).collect()
 }
 
-fn create_rework_at(root: &Path, mut draft: ReworkDraft) -> Result<ReworkDto, String> {
+pub(crate) fn create_rework_at(root: &Path, mut draft: ReworkDraft) -> Result<ReworkDto, String> {
     draft.topics = draft
         .topics
         .iter()
@@ -678,6 +687,7 @@ mod tests {
             scale: Some(10),
             chain: vec!["文献精读与笔记".into(), "综述大纲".into()],
             reads: Vec::new(),
+            ..Default::default()
         }
     }
 

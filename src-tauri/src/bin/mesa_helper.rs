@@ -111,10 +111,14 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("propose-task") {
         std::process::exit(ccode_lib::helper_propose_task(&args[2..]));
     }
+    // `mesa_helper rework --to <上游步骤> --topic … --reason …`：负责人自己提上游补料单（写工作区发件箱，Mesa 机械判定授权与封顶）
+    if args.get(1).map(String::as_str) == Some("rework") {
+        std::process::exit(ccode_lib::helper_rework(&args[2..]));
+    }
     // `mesa_helper stdio-bridge -- <CLI> <参数…>`：原生模式下 PTY 里起的桥（地址与令牌只经环境变量给，stdio_bridge.rs）
     if args.get(1).map(String::as_str) == Some("stdio-bridge") {
         std::process::exit(ccode_lib::helper_stdio_bridge(&args[2..]));
     }
-    eprintln!("用法：mesa_helper hook|image|peek|tell|svg-render|journal|codex-token|launch|assistant-mcp|kickoff-ready|propose-task|stdio-bridge …");
+    eprintln!("用法：mesa_helper hook|image|peek|tell|svg-render|journal|codex-token|launch|assistant-mcp|kickoff-ready|propose-task|rework|stdio-bridge …");
     std::process::exit(2);
 }
