@@ -30,19 +30,16 @@ function classes(file: string): Array<{ tag: string; text: string; literal: bool
   return values;
 }
 
-test("全局卡片迁移覆盖工作台/技能/MCP/连接/设置等管理页", () => {
+test("全局卡片迁移覆盖专家团/技能/MCP/连接/设置等管理页", () => {
   const minimumCards: Record<string, number> = {
-    // WorkbenchPage 4→3（2026-09-13）：空态的虚线壳卡改为管理页同款裸 EmptyState
-    // （「空状态允许保留连续画布」），内容卡只剩 hero / 正在进行行 / 待验收行三处。
-    // 3→1（2026-10-27）：hero 大卡删掉、待验收并进「等你拍板」细线列表，只剩正在进行行。
-    // 同日第二批：正在进行改成项目分组列表（细线框，不用 ccode-well 卡）。
+    // 2026-12-02 P1w：工作台页撤掉，由 ExpertTeamsPage（专家团）取代；内含团队卡片与引导区（>=1）。
     // 2026-10-29 管理页视觉统一（对话页写法）：MCP 整表卡与展开区卡、技能分类卡去掉，
     // 列表不再套卡；MCP 6→3（只剩弹窗里的卡），技能 4 不变（分类卡少一张、内置技能对照区仍在）。
     // 设置页 6→2（同日第二批，借鉴 Claude 设置页）：分组卡 / 成组编辑卡 / 主题卡 / 卸载与本机占用卡改成
     // 节标题 + 上下细线的行组，只剩提示条两处与诊断里的代码块。
     // 用量页同日二改为一律卡片（参考 Claude 客户端用量页）：余量、余额、花费、tokens、走势、分布六张，2→6。
     // 连接页 5→4（同日）：Agent 组卡去掉，剩表单 / 更新结果 / 冲突弹层里的小块。
-    WorkbenchPage: 0, SkillsPage: 4, McpPage: 3, ProfilesPage: 4,
+    ExpertTeamsPage: 1, SkillsPage: 4, McpPage: 3, ProfilesPage: 4,
     SettingsPage: 2, StatsPage: 6, SessionsPage: 1,
   };
   for (const [page, minimum] of Object.entries(minimumCards)) {
@@ -52,7 +49,7 @@ test("全局卡片迁移覆盖工作台/技能/MCP/连接/设置等管理页", (
       assert.doesNotMatch(card.text, /(?:^|\s)bg-(?:strip|inset|raised|canvas)(?:\/\d+)?(?:\s|$)/, `${page}: 双底色覆盖`);
     }
   }
-  assert.doesNotMatch(source("pages/WorkbenchPage.tsx"), /bg-raised\/(?:40|55)/);
+  assert.doesNotMatch(source("pages/ExpertTeamsPage.tsx"), /bg-raised\/(?:40|55)/);
   // 连接页 2026-10-29 起左选右看：Agent 节不套卡（节标题 + 细线），未安装不再靠去卡底降权
   assert.doesNotMatch(source("pages/ProfilesPage.tsx"), /"border-field ccode-well"/);
   assert.match(source("components/ProjectAgentsView.tsx"), /aria-label="项目 Agent 名册"[\s\S]*?ccode-well/);

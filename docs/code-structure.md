@@ -9,8 +9,8 @@
 docs/                        # 架构方案 + 九 CLI 适配参考（规格）
   conventions/               # 主题化约定细则（改动对应领域前必读，见「关键约定」索引）
 src/                         # 前端 React + TS + Tailwind v4（vite 插件接入）
-  pages/                     # 侧栏九页：工作台▣ 项目⛁（workspaces，v3.92 起 UI 页名「项目」） 运行⌨（terminal） 对话◔ 连接⇄（profiles） 技能✦ MCP⌗ 用量◫（stats） 设置⛭
-pages/WorkbenchPage.tsx    # 工作台：拍板队列 / 项目分组 / 定时总览的组装、导航与延迟审批；各读取范围记真实成功快照，失败保留旧状态并重试（tests/workbench-ui.test.ts）
+  pages/                     # 侧栏八页 + 运行页：专家团（内部 id workbench，P1w 取代旧工作台） 项目⛁（workspaces，v3.92 起 UI 页名「项目」） 运行⌨（terminal） 对话◔ 连接⇄（profiles） 技能✦ MCP⌗ 用量◫（stats） 设置⛭
+pages/ExpertTeamsPage.tsx    # 专家团页（P1w §25，取代旧 WorkbenchPage，挂载在 page==="workbench"）：顶部首次使用引导（0 项目时显）＋左列内置 6 团 / 我的团（复用 MyPacksSection）/ 不套流程三卡 ＋ 右栏团说明（成员职责、技能、要你动手、不做什么边界、审稿人只读、贯穿全程设定；P2 前不写自动委派）＋「用这个团开项目」「请进已有项目」弹窗（tests/expert-teams-ui.test.ts）
 pages/McpPage.tsx          # MCP 页（matrix §10 调研落地）：五列网格清单（名称｜类型｜配置｜分发｜行内操作＋启用开关，列模板 MCP_GRID 表头与数据行共用）＋添加/编辑弹层（stdio 命令/参数与 remote url/headers 两形态、env/headers 键值对编辑、${VAR} 密钥引用不落明文）＋内置预设（MCP_PRESETS，含 Blender 本机探测 applyBlenderMcpProbe 与 setup 步引导不代装）＋行首健康状态点（未检测不渲染；清单沉淀的上次结果带「上次检测」前缀与实时结果区分）＋收编候选（discover_mcp_servers，相对路径命令收编时后端先落绝对路径）。分发只写用户级（项目级有审批闸）；展示纯逻辑全在 mcp-display.ts。唯一挂载 App.tsx page==="mcp"（懒加载）
 pages/ProfilesPage.tsx     # 连接页：按 agent 分组的连接清单（五列：名称｜端点｜模型｜状态｜操作；组折叠记 localStorage ccode.profiles.collapsed，空组默认折叠；状态列/标记胶囊/诊断在组件内）＋添加/编辑连接整页面板 ProfileModal（PagePanel，2026-11-01 由弹层改来；导出供 UI 测试挂载）＋官方账号登录/登出引导（登出走 CLI 自己的 logout、Mesa 不删 auth 文件）＋三层验证 ValidationDialog、启动计划预览 PreviewDialog、「设为全局默认」GlobalWritePreviewDialog（脱敏预览）→ GlobalApplyDialog＋漂移检查 check_global_drift 组头胶囊＋CLI 安装与更新（check_agent_updates、winget 安装帮助、interactiveTui 自更新经 update-routing 开终端）＋导入导出 v2；网关库 GatewayLibrary（同为整页面板，与 ProfileModal 层层返回）与出图模型 ImageGenPanel 唯一挂载在本页（页尾）。行状态纯逻辑在 profile-connection-ui.ts。唯一挂载 App.tsx page==="profiles"（懒加载）
 pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 十一档顺序即导航顺序（基础：外观/终端/通用/快捷键；管理：AI 与 Agent/网络/用量/更新/诊断/数据与存储/关于；id 与 settings-search.ts SettingSectionId 一一对应，搜索命中经 CommandPalette / settingsSectionReq 一次性请求深链定位分区）。版式原子 Section/SubHeading/Card/CardRow/RowGroup（相邻 Row 自动并成分组卡，design-system 设置页规格）；自带终端预览 TerminalPreview、快捷键录制 HotkeyCapture（录制互斥）、外部终端/shell 下拉按平台、一键卸载 UninstallRow（两次确认、第二次输原名）、自定义运行时 CustomRuntimeBlock、AI 功能按功能配置行（键对应 ai.rs FN_*）、应用图标三选一；调色板/聊天排版/罩色等与 settings.rs KNOWN_* 白名单逐表镜像——加选项两头同步，否则静默回落。唯一挂载 App.tsx page==="settings"（懒加载）；「更新」分区是应用更新安装入口（更新提示本体走收件箱 update:）
@@ -280,7 +280,8 @@ types.ts                   # 共享 DTO 与小闭集总表（全前端 100+ 文�
 components/BackgroundTasksPanel.tsx  # 设置页「后台任务」卡（SettingsPage 唯一挂载）：active_background_runs 2 秒轮询列 Mesa 替你跑的无头 Agent（定时任务、起名摘要等），run_cancel 停单条——给无头任务一个人能停的出口，不用干等超时（tests/background-tasks-panel.test.ts）
   components/ChatBetaBadge.tsx # 聊天层说明（useChatBeta + ChatBetaNotes）：仅在兼容模式（测试版/简化）或本机 CLI 新于核对版本时在模型菜单右上角显示统一 Info 图标，提供版本提醒与「改用终端模式打开 / 切到终端」兜底；正常原生聊天不常驻
   components/HelpDialogs.tsx # 帮助菜单三个内容弹窗：诊断与日志（日志按级别筛/计数/复制 + 导出诊断包 → 附到反馈）、检查更新（打开即查；状态/更新说明/下载进度/安装，安装走 useAppUpdateInstall）、关于（图标/版本复制/更新状态只读 store/仓库与许可入口，许可页同弹窗切换）；快捷键速查曾短暂存在后按「不与命令面板/设置/说明书重复」删除（2026-10-12）
-  components/InboxPopover.tsx # 顶栏「待处理」胶囊（macOS / Windows）与页内条（Linux）共用的收件箱下拉列表：统一 ccode-menu-surface 菜单材质、粘性表头与带字「已读 N 条通知」、两行可读不强截断、整行点击、紧迫/通知分层、悬停 Lucide 忽略钮、↑/↓/Home/End 键盘导航，含开发版预览开关
+  components/InboxPopover.tsx # 顶栏「待处理」胶囊（macOS / Windows）与页内条（Linux）共用的收件箱下拉列表（P1w 升级接管拍板队列）：按项目分组、行内允许/拒绝、悬停收起、键盘 J/K/↑/↓/Enter/A/R/E/Esc、统一 ccode-menu-surface 材质与粘性表头，含开发版预览开关（tests/expert-teams-ui.test.ts）
+  use-inbox-queue.ts         # 待处理浮层拍板队列 hook（P1w）：合并收件箱 + pending_review 待验收目标，浮层打开时订阅 chat_channel_snapshot / chat-channel-* 提供行内审批与模块级 5 秒撤销窗口
   components/ThirdPartyNotices.tsx # 「开源许可与致谢」内容区（帮助→关于、设置→关于共用）：致谢与数据来源（Markdown 阅读版式，许可全文收进 details，链接交系统浏览器）/ 组件许可（可搜索）两页签；清单读一次进程内缓存
   third-party-notices.ts     # 随包许可清单解析纯逻辑：依赖表拆组拆行（跳过代码块里的 ##、丢弃文件头生成说明）+ 按名字/许可搜索（tests/third-party-notices.test.ts 含真文件格式守卫）
   components/MesaMark.tsx    # Mesa 光标标志的字标版（去底板，M 跟文字色、光标品牌琥珀 + 深色底余辉，viewBox 裁到图形、底边即基线）；聊天空态问候在用。
@@ -440,11 +441,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              # 2026-11-04 批准过的几批按 task_list 写进度、都收场时弹一次提示留汇总行（去验收 / 知道了，split-batch.ts）
   components/SplitPlanDialog.tsx # 拆分方案卡：按什么拆 / 共享文件 / 拦下与提醒 / 逐路可勾 /「让它改」（带上一版与意见整份重写）；批准 = task_create 每路（整仓、write_tree）→ split_plan_close approved →
                              # 不等的用项目默认 Agent 依次 prepareGoalRun 开工（等终端页收下一个再交下一个），写了「等」的只记下；只在无流程科研 / 工作项目可开
-  components/ProjectMailRow.tsx # 工作台项目分组下「留话 N 条」（Agent 之间的与你在任务面板留的）：20 秒拉一次 mail_list，展开逐条（谁 → 谁 · 状态：原文），没送的能撤回；来回到上限停送的给「接着送」（mail_release）；7 天内没有就不画
-  components/WorkbenchProjectGroup.tsx # 工作台项目分组（2026-10-27 由卡片改为分组列表）：项目头（名称 / 方式 / 几个数 / 科研进度条 / 最近活动 / 实际导航落点 / 外开）+ 缩进任务行（按容器宽度调整名称 / 状态 / 时间，点开任务面板，花费在详情），项目支持收起 + 组末插槽；进行中的研讨单列一行（consults / onOpenConsult，WorkbenchPage 按 consult_list + consult-event 读、workbenchLiveConsults 过滤）
-                             # 2026-11-04：项目头「项目助手」按钮、头下卡点一行（project-blockers.ts，组内读 mesa_errors_read）
-  components/WorkbenchSchedules.tsx # 工作台「定时任务」总览：今后 24 小时具名时间项（同分钟聚合展开）+ 一行一个任务（时间 / 名称与项目 / 频率 / 状态）+ 行内停止 / 重跑 / 重新打开 / 现在跑；在拍板队列里的只导航回队列
-  components/WorkbenchTaskPanel.tsx # 工作台任务面板（右侧抽屉，借 SettingsDrawerShell）：按目标 / 步骤 / 分支 / 定时 / 对话显示详情与「过程」，动作固定在标题下、只带路不另起流程
+  components/ProjectMailRow.tsx # 项目内留话条（Agent 之间的与你在任务面板留的）：20 秒拉一次 mail_list，展开逐条（谁 → 谁 · 状态：原文），没送的能撤回；来回到上限停送的给「接着送」（mail_release）；7 天内没有就不画
   components/ProjectAssistantPanel.tsx # 项目助手抽屉（与任务面板同位置，SettingsDrawerShell 的 titleIcon / footer；P0 新增 embedded 模式直接嵌入项目群主区）：顶栏小桌 + 名字 + 项目名；空状态大图小桌按时段换样子 + 三个常用问题细线列表；
                              # 回答首句经 splitAnswerLead 加粗带琥珀竖线、动作按钮经 parseAssistantAnswer；输入框钉底，连接与清空记录在下一行小字（清空保留最近 50 条派活线索）；带问题打开按 nonce 只问一次
   components/ProjectGroupView.tsx # 项目群主视图（P0，docs/design-expert-roster.md）：顶栏复用 22px 无字步进器花名册（StepperChain / StepperCell，点击暂切对应步骤）+ 重启后待续走确认卡 + 老项目温和提示；中列嵌入 ProjectAssistantPanel + GroupWelcomeCard + GroupThreadCard 列表（含最近 50 件已收起折叠）；右栏挂 GroupOverviewPane；点击线程卡在主区切 GroupThreadPage
@@ -595,20 +592,9 @@ project-surface.ts         # 项目页页签闭集与持久化（P1a：有流程
 project-group.ts           # 项目群纯逻辑（P0，docs/design-expert-roster.md）：Rust project_group.rs DTO 镜像、步骤短名与防撞单字头像、把 terminalRunInputs（run-blocker.ts 同源）叠加为实时「在做 / 等你确认」并即时置顶进「要你」、合轮花费格式化、22px 步进器状态映射与开场卡全局设定解析（tests/project-group.test.ts）
 owner-dm.ts                # 负责人私聊纯逻辑（P1a，docs/design-expert-roster.md §17.4 / §20 / §23）：OwnerDm DTO 镜像、K6 已定方向总表（合并项目 settings 与步骤草稿已答）、/开工 /停下 @成员 输入解析、开工前商量与真实干活轮次时间线拼接、运行中三态发送与历史同类花费格式化（tests/owner-dm.test.ts；视图组件：OwnerDmView.tsx / OwnerDmCards.tsx / OwnerStationPane.tsx，tests/owner-dm-ui.test.ts）
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
-  workbench-hero.ts          # 工作台主卡纯逻辑：当前工作按运行标签归属（注册名优先；隔离目标副本按
-                             # runId/taskId 归属表归回真实项目，不按 cwd 拆卡；同名项目按 contextPath 路径选，名字只作唯一命中回落）、
-                             # 步骤取流水线第一个未合并步（openStepProgress / stepProgressLabel 写「进行到：X（第 i / n 步）」）、
-                             #   resolveWorkbenchDestination 把导航文案与执行落点一并解析：有标签则聚焦，否则按 runId 找回原 Run，再回落进项目/真进入；
-                             # pickWorkbenchNow = 正在进行列表（2026-10-27 起大卡删掉，逐行列；没活时回落 pickWorkbenchHero 一行）；runningCount 只算活进程
-                             # （isRunProcessLive，已退出/未启动的保留标签留在 runs 里可继续但不冒充「正在工作」）；
-                             # 副行优先待验收/进行中目标；
-                             # workbenchRecentRows = 已添加项目 ∪ 会话扫仓库（办公/新建无会话也列出），
-                             # 默认最多 6 条（「最近对话」2026-10-27 随工作台改版删掉）；「上次停在」latestProjectSession + lastUserInstruction
-                             # （跳工具结果/系统注入，不按首句切）；待处理行归项目 inboxItemProjectRoot；
-                             # 「记下目标」可选项目 goalCaptureTargets（与 ProjectGroup liteResearch / 办公目标视图
-                             # 双端同口径）（tests/workbench-hero.test.ts）
-  workbench-queue.ts         # 工作台「等你拍板」队列（2026-10-27）：收件箱条目 + 待验收目标分三档稳定排序（停着等你 / 等你看结果 / 通知）、
-                             # 行内能做的只有两种——旁路能回复的待确认（Codex / Qwen / OpenCode）允许 / 拒绝、信息类（BULK_READABLE）收起；
+expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡、文件夹名清洗）（tests/expert-teams.test.ts）
+  workbench-queue.ts         # 拍板队列纯逻辑（2026-10-27 起，P1w 改由顶栏待处理浮层复用）：收件箱条目 + 待验收目标分三档稳定排序、groupQueueRowsByProject 按项目分组并按最急等级排、
+                             # 行内能做的只有两种——旁路能回复的待确认允许 / 拒绝、信息类（BULK_READABLE）收起；
                              # 键盘 J/K/回车/A/R/E（queueKeyAction，当前行做不了的键不吞）、按键记选中行；
                              # createDeferred 撤销窗口（QUEUE_UNDO_MS 5 秒后才送出，挂模块不挂组件，隐藏按请求 id 区分同一 Run 的下一问）（tests/workbench-queue.test.ts）
   acceptance-text.ts         # 「怎样算做完」给人看：criterionText 把 machine: 验收条目（语法见 workspaces.rs machine_acceptance_satisfied）翻成白话、与人工条件分开；readableBrief 把 {skill:x} 写成技能名（工作台任务面板用；tests/acceptance-text.test.ts）
@@ -1117,7 +1103,7 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
   skill-list-display.ts      # 技能页列表按用途分（2026-10-31）：「Mesa 内置」用途小节名单与 usageGroupOf（行首图标也按它取）（新增内置技能要登记，tests/skill-list-display.test.ts 逐个核对）
   file-tree-width.ts         # 文件页分栏时左侧文件树宽度（2026-11-20）：16rem 起、给预览至少留 24rem、默认 22rem，localStorage 记偏好；没开预览时文件树铺满不看它（tests/file-tree-width.test.ts）
   rail-width.ts              # 应用侧栏宽度（2026-10-24）：14–26rem、默认 18rem、窗口小时上限收到窗宽 40%，localStorage 记偏好（tests/rail-width.test.ts）
-  start-page.ts              # 「启动时进入」四种去处（2026-10-24）：工作台 / 上次的对话 / 上次的项目 / 新对话，旧存值当工作台；与 settings.rs KNOWN_START_PAGES 同步；上次的项目 = 最后看的那段对话所在的项目（projectOfCwd 取最深的项目根），App 在运行页正看着时写 localStorage ccode.lastProject（tests/start-page.test.ts）
+  start-page.ts              # 「启动时进入」五种去处（P1w 2026-12-02 更新）：上次待的地方（默认，无项目回专家团）/ 专家团 / 上次的对话 / 上次的项目 / 新对话，旧存值当上次待的地方；与 settings.rs KNOWN_START_PAGES 同步；App 写入 localStorage ccode.lastPlace（含项目路径与负责人私聊步序）与 ccode.lastProject（tests/start-page.test.ts）
   run-layout.ts              # 运行页两块宽度（2026-10-24，文件树并进右栏后由三块变两块）：对话 ≥ 360、右栏默认 460 / ≥ 360，偏好与实际分开，不够时只压右栏
                              # （runLayout；tests/run-layout.test.ts）
   right-pane.ts              # 统一右侧工作栏（Scheme D，2026-12-01）纯状态逻辑：按需动态标签开合/切换/全关回空态、辅助终端右栏⇄底栏停靠切换、空态启动页输入分类（:PORT/localhost/URL vs 文件搜索）、文件树噪音目录过滤、会话工具调用改过文件提取（BlockDto tool_use）、Diff 行级批注格式化与端口归属排序（tests/right-pane.test.ts、tests/right-pane-ui.test.ts）

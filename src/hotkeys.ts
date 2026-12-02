@@ -10,7 +10,7 @@
  *  回到对话点侧栏里那一段；同日早先一版是九页、按图标态侧栏排（⌘2 运行 / ⌘3 搜对话 / ⌘4 项目），再早是 ⌘2 项目 / ⌘3 运行 / ⌘4 对话。
  *  label = 侧栏上的入口名，hint = 设置页悬停说明。combo 为该页默认绑定（settings.hotkeyPages 按页 id 覆盖） */
 export const PAGE_HOTKEY_DEFS = [
-  { id: "workbench", label: "工作台", combo: "mod+1", hint: "所有课题的总览" },
+  { id: "workbench", label: "专家团", combo: "mod+1", hint: "按研究流程挑专家团开项目" },
   { id: "sessions", label: "对话管理", combo: "mod+2", hint: "打开对话页，光标落在搜索框" },
   { id: "workspaces", label: "项目", combo: "mod+3", hint: "当前课题的项目页" },
   { id: "profiles", label: "连接", combo: "mod+4", hint: "API 连接与官方账号" },

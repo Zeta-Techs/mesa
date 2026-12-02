@@ -21,6 +21,8 @@ import {
 } from "lucide-react";
 import { startProjectChat } from "../components/AskAiModal";
 import InboxPopover from "../components/InboxPopover";
+import WorkbenchApprovalPanel from "../components/WorkbenchApprovalPanel";
+import { useInboxDecisionQueue } from "../use-inbox-queue";
 import {
   runInboxAction,
   useAppStore,
@@ -184,6 +186,8 @@ function fireHelpNotification(sourceCount: number) {
 function AddProjectModal({
   path: pickedPath,
   existingMode,
+  initialMode,
+  initialSkipTemplate = false,
   onClose,
   onPickExisting,
   onRegistered,
@@ -193,6 +197,10 @@ function AddProjectModal({
   onPickExisting?: (path: string) => void;
   /** 已注册项目的工作方式；有值则禁止改选（终身一张主界面） */
   existingMode: WorkMode | null;
+  /** 从专家团页「不套流程」小卡进来时预选的工作方式 */
+  initialMode?: WorkMode | null;
+  /** 从「不套流程」进来时直接跳过套研究流程 */
+  initialSkipTemplate?: boolean;
   onClose: () => void;
   onRegistered: (
     project: ProjectDto,
@@ -232,10 +240,11 @@ function AddProjectModal({
       cancelled = true;
     };
   }, [creating, parent]);
-  const [mode, setMode] = useState<WorkMode>(existingMode ?? "research");
+  const [mode, setMode] = useState<WorkMode>(existingMode ?? initialMode ?? "research");
   const [modeLocked, setModeLocked] = useState(existingMode != null);
   /** K8（拍板第 45 条）：科研项目默认不套流程，多问一句「要写整篇综述、论文或学位论文吗？」默认否 */
   const [wantsPipeline, setWantsPipeline] = useState(false);
+  const skipPipelineToggle = Boolean(initialSkipTemplate);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -496,7 +505,7 @@ function AddProjectModal({
           {WORK_MODE_HINT[mode]}
           {modeLocked ? "（已选定，不可更改）" : ""}
         </p>
-        {mode === "research" && !modeLocked && (
+        {mode === "research" && !modeLocked && !skipPipelineToggle && (
           <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-inset px-3 py-2 text-xs">
             <span className="text-l2">要写整篇综述、论文或学位论文吗？</span>
             <div className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-canvas p-0.5" role="radiogroup" aria-label="是否套用研究流程">
@@ -1478,12 +1487,24 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     void onAddProject();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addProjectOpenReq]);
+  const [newProjectPreset, setNewProjectPreset] = useState<{
+    workMode?: WorkMode;
+    skipTemplate?: boolean;
+  } | null>(null);
   // 「新建项目…」的一次性请求：打开新建弹窗（不弹系统选目录窗）
   const newProjectOpenReq = useAppStore((s) => s.newProjectOpenReq);
   useEffect(() => {
     if (!newProjectOpenReq) return;
     useAppStore.getState().setNewProjectOpenReq(null);
     newProjectReturnRef.current = newProjectOpenReq.returnTabId ?? null;
+    setNewProjectPreset(
+      newProjectOpenReq.workMode || newProjectOpenReq.skipTemplate
+        ? {
+            workMode: newProjectOpenReq.workMode,
+            skipTemplate: newProjectOpenReq.skipTemplate,
+          }
+        : null,
+    );
     setCreatingProject(true);
   }, [newProjectOpenReq]);
   // 从聊天 / 终端标签发起的新建：建好就回那个标签（用户：新建完要回到原来的聊天框）
@@ -2365,11 +2386,26 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectProjectReq, groups, projectsLoaded, projectsRefreshSeq]);
 
-  // Linux 页内收件箱：与标题栏同一套「待处理 N」单入口，点开列出全部分组
+  // Linux 页内收件箱：与标题栏同一套「待处理 N」单入口，点开列出按项目分组的拍板队列
   const [inboxOpen, setInboxOpen] = useState(false);
   const visibleWorkspaceInbox = filterDismissed(inboxItems, inboxDismissed);
   const inboxGroups = groupInbox(visibleWorkspaceInbox);
   const bulkInboxItems = bulkReadableItems(visibleWorkspaceInbox);
+  const workspaceInboxQueue = useInboxDecisionQueue({
+    open: inboxOpen,
+    inboxItems: visibleWorkspaceInbox,
+    onRunAction: (item) => {
+      setInboxOpen(false);
+      runInboxAction(item);
+    },
+    onDismiss: (item) => {
+      if (item.key.startsWith("help:")) {
+        dismissHelpRequest(item.key.slice("help:".length), item.dismissSignature ?? "");
+      } else {
+        dismissInbox(item);
+      }
+    },
+  });
   useEffect(() => {
     if (inboxOpen && inboxGroups.length === 0) setInboxOpen(false);
   }, [inboxGroups, inboxOpen]);
@@ -2610,7 +2646,18 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                 groups={inboxGroups}
                 totalCount={visibleWorkspaceInbox.length}
                 bulkItems={bulkInboxItems}
+                queueRows={workspaceInboxQueue.rows}
+                queueGroups={workspaceInboxQueue.projectGroups}
                 align="left"
+                onClose={() => setInboxOpen(false)}
+                onOpenQueueRow={(row) => {
+                  if (row.kind !== "inbox" || !row.approval) setInboxOpen(false);
+                  workspaceInboxQueue.openQueueRow(row);
+                }}
+                onAnswerApproval={(row, decision) =>
+                  workspaceInboxQueue.answerApproval(row, decision)
+                }
+                onDismissQueueRow={(row) => workspaceInboxQueue.dismissQueueRow(row)}
                 onRunAction={(item) => {
                   setInboxOpen(false);
                   runInboxAction(item);
@@ -2631,6 +2678,29 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                 }}
               />
             )}
+            <WorkbenchApprovalPanel
+              approval={
+                workspaceInboxQueue.openApprovalRow?.kind === "inbox"
+                  ? workspaceInboxQueue.openApprovalRow.approval
+                  : null
+              }
+              project={workspaceInboxQueue.openApprovalRow?.project ?? null}
+              onClose={workspaceInboxQueue.closeApprovalPanel}
+              onAnswer={(decision) => {
+                if (workspaceInboxQueue.openApprovalRow) {
+                  workspaceInboxQueue.answerApproval(
+                    workspaceInboxQueue.openApprovalRow,
+                    decision,
+                  );
+                }
+              }}
+              onConversation={() => {
+                const row = workspaceInboxQueue.openApprovalRow;
+                workspaceInboxQueue.closeApprovalPanel();
+                setInboxOpen(false);
+                if (row?.kind === "inbox") runInboxAction(row.item);
+              }}
+            />
           </div>
         </section>
       )}
@@ -3356,15 +3426,19 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
       {(addProjectPath || creatingProject) && createPortal(
         <AddProjectModal
           // 新建弹窗里选了已有文件夹：换 key 重挂成添加那一份（名字从文件夹名预填、读它的档案卡）
-          key={addProjectPath ?? "new"}
+          key={addProjectPath ?? `new:${newProjectPreset?.workMode ?? "research"}:${newProjectPreset?.skipTemplate ? "1" : "0"}`}
           path={addProjectPath}
+          initialMode={newProjectPreset?.workMode ?? null}
+          initialSkipTemplate={Boolean(newProjectPreset?.skipTemplate)}
           onPickExisting={(dir) => {
             setCreatingProject(false);
+            setNewProjectPreset(null);
             setAddProjectPath(dir);
           }}
           onClose={() => {
             setAddProjectPath(null);
             setCreatingProject(false);
+            setNewProjectPreset(null);
             newProjectReturnRef.current = null;
           }}
           existingMode={

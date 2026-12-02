@@ -4,6 +4,7 @@ import {
   buildDecisionQueue,
   approvalHiddenKey,
   createDeferred,
+  groupQueueRowsByProject,
   moveSelection,
   pruneHidden,
   queueKeyAction,
@@ -138,4 +139,32 @@ test("待发送按请求隐藏：同一 Run 的下一问仍出现，短暂没快
   assert.equal(buildDecisionQueue({ ...input, approvals: {} }).length, 0);
   assert.deepEqual([...pruneHidden(input.hidden, ["confirm:r"])], [...input.hidden]);
   assert.equal(pruneHidden(input.hidden, ["confirm:rr"]).size, 0);
+});
+
+test("groupQueueRowsByProject：按项目分组并按组内最急等级排序，未归属项目标为「其他」", () => {
+  const rows = buildDecisionQueue({
+    inbox: [
+      item("lit:alpha", "新文献"),
+      item("confirm:beta", "Beta 等审批"),
+      item("phone:1", "全局通知"),
+      item("ready:alpha", "Alpha 就绪"),
+    ],
+    reviews: [{ id: "t1", label: "补跑图", projectName: "Alpha" }],
+    projectOf: (i) => {
+      if (i.key.includes("alpha")) return "Alpha";
+      if (i.key.includes("beta")) return "Beta";
+      return null;
+    },
+    approvals: { "confirm:beta": approval },
+    hidden: new Set(),
+  });
+  const groups = groupQueueRowsByProject(rows);
+  assert.deepEqual(
+    groups.map((g) => g.project),
+    ["Beta", "Alpha", "其他"],
+  );
+  assert.deepEqual(
+    groups[1].rows.map((r) => r.key),
+    ["ready:alpha", "review:t1", "lit:alpha"],
+  );
 });

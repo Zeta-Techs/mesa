@@ -57,9 +57,15 @@ const KNOWN_THEMES: [&str; 16] = [
     "custom",
     "custom-light",
 ];
-/// 「启动时进入」白名单（与前端 src/start-page.ts START_PAGE_OPTIONS 同步）。2026-10-24 起是四种去处，
-/// 不再是页面 id；旧存值（workspaces / sessions 这些）不在表里，读出来落回 None = 工作台
-const KNOWN_START_PAGES: [&str; 4] = ["workbench", "last-chat", "last-project", "new-chat"];
+/// 「启动时进入」白名单（与前端 `src/start-page.ts` START_PAGE_OPTIONS 同步）：
+/// 2026-12-02 P1w 新增 `last-place`（默认回到上次待的地方，无项目回专家团）；旧页面 id 落回 None = last-place
+const KNOWN_START_PAGES: [&str; 5] = [
+    "last-place",
+    "workbench",
+    "last-chat",
+    "last-project",
+    "new-chat",
+];
 /// 终端 ANSI 调色板：四套深色 + 四套配对浅色。
 /// 单一出处在前端 `src/terminal-palettes.ts` 的 PALETTE_LIST，此处是持久化白名单，两边须同步
 /// （不在名单里的值会被静默丢弃，表现为「设置页选了调色板但没生效」）。
@@ -2878,6 +2884,22 @@ mod tests {
             },
         );
         assert_eq!(cur.outbound_proxy, None, "空串清掉出网代理");
+    }
+
+    #[test]
+    fn start_page_known_values_include_last_place() {
+        assert!(KNOWN_START_PAGES.contains(&"last-place"));
+        assert!(KNOWN_START_PAGES.contains(&"workbench"));
+        assert!(!KNOWN_START_PAGES.contains(&"workspaces"));
+        let mut cur = AppSettingsDto::default();
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                start_page: Some("last-place".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(cur.start_page.as_deref(), Some("last-place"));
     }
 }
 

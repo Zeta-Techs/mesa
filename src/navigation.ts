@@ -20,7 +20,7 @@ export const NAV_GROUPS = [
   {
     label: "工作",
     items: [
-      { id: "workbench", label: "工作台", Icon: NAV_ICONS.workbench },
+      { id: "workbench", label: "专家团", Icon: NAV_ICONS.workbench },
       { id: "terminal", label: "运行", Icon: NAV_ICONS.terminal },
       { id: "sessions", label: "对话管理", page: "对话", Icon: NAV_ICONS.sessions },
       { id: "workspaces", label: "项目", Icon: NAV_ICONS.workspaces },

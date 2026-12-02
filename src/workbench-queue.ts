@@ -171,6 +171,37 @@ export function pruneHidden(hidden: ReadonlySet<string>, present: readonly strin
   return new Set([...hidden].filter((key) => keep.has(key.split("\0")[0])));
 }
 
+export interface QueueProjectGroup<I extends QueueInboxInput = QueueInboxInput> {
+  project: string;
+  tier: QueueTier;
+  rows: QueueRow<I>[];
+}
+
+/**
+ * 按项目分组（§25.4 待处理浮层）：同一项目的拍板项聚在一起，
+ * 组间按组内最高紧急度排序（blocking > decide > notice），同紧急度保持首次出现顺序；
+ * 没归属到项目的归入「其他」。
+ */
+export function groupQueueRowsByProject<I extends QueueInboxInput>(
+  rows: readonly QueueRow<I>[],
+): QueueProjectGroup<I>[] {
+  const map = new Map<string, QueueProjectGroup<I>>();
+  for (const row of rows) {
+    const project = row.project?.trim() || "其他";
+    let grp = map.get(project);
+    if (!grp) {
+      grp = { project, tier: row.tier, rows: [] };
+      map.set(project, grp);
+    } else if (TIER_ORDER[row.tier] < TIER_ORDER[grp.tier]) {
+      grp.tier = row.tier;
+    }
+    grp.rows.push(row);
+  }
+  return [...map.values()].sort(
+    (a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier],
+  );
+}
+
 /** 撤销窗口：处理后先等这么久才真的送出 */
 export const QUEUE_UNDO_MS = 5000;
 

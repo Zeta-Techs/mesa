@@ -27,7 +27,16 @@ import { LIT_WATCH_SLOT } from "./skill-slots.ts";
 import ErrorBoundary from "./components/ErrorBoundary";
 import CommandPalette from "./components/CommandPalette";
 import { openQuickChat } from "./quick-chat-launch";
-import { LAST_PROJECT_KEY, projectOfCwd, resolveStartAction } from "./start-page";
+import {
+  LAST_PLACE_KEY,
+  LAST_PROJECT_KEY,
+  parseLastPlace,
+  projectOfCwd,
+  resolveStartAction,
+  serializeLastPlace,
+} from "./start-page";
+import { useInboxDecisionQueue } from "./use-inbox-queue";
+import WorkbenchApprovalPanel from "./components/WorkbenchApprovalPanel";
 import { parseRecoverableTerminalState, TERMINAL_TABS_STORAGE_KEY } from "./terminal-tab-persistence";
 import { nextUnread, sameKeys } from "./chat-unread";
 import { clampRailWidth, parseRailWidth, RAIL_DEFAULT_REM, RAIL_WIDTH_KEY } from "./rail-width";
@@ -106,6 +115,7 @@ import { clampTabDragDx, rubberbandTabDx, tabDragSettleDx, tabDragShift, tabDrag
 import { isLightTheme } from "./themes";
 import ProjectTree, { TitlebarProjectChip } from "./components/ProjectTree";
 import { openNewProject } from "./project-add";
+import { samePath } from "./path-utils";
 import { RunActivityButton } from "./components/RunActivity";
 import { shellContextPlacement, shellMode } from "./shell-context";
 import RunCaret from "./components/RunCaret";
@@ -147,7 +157,7 @@ const SkillsPage = lazy(() => import("./pages/SkillsPage"));
 const StatsPage = lazy(() => import("./pages/StatsPage"));
 const TerminalPage = lazy(() => import("./pages/TerminalPage"));
 const WorkspacesPage = lazy(() => import("./pages/WorkspacesPage"));
-const WorkbenchPage = lazy(() => import("./pages/WorkbenchPage"));
+const ExpertTeamsPage = lazy(() => import("./pages/ExpertTeamsPage"));
 const ConsultPage = lazy(() => import("./pages/ConsultPage"));
 /** 聊天层那一格的两页：互切不放切页入场 */
 const CHAT_PANE_PAGES: ReadonlySet<string> = new Set(["terminal", "consult"]);
@@ -790,9 +800,34 @@ function App() {
   const bulkInboxItems = bulkReadableItems(inboxItems);
   // 标题栏收件箱的展开态（Ghostty 式下拉；遮罩/Esc/再点关闭；只在全部条目清空时自动收起）
   const [titleInboxOpen, setTitleInboxOpen] = useState(false);
+  const titleInboxQueue = useInboxDecisionQueue({
+    open: titleInboxOpen,
+    inboxItems,
+    onRunAction: (item) => {
+      setTitleInboxOpen(false);
+      if (isDevInboxPreviewItem(item)) {
+        toast("开发版预览条目，不会真的跳转", "info");
+        return;
+      }
+      runInboxAction(item);
+    },
+    onDismiss: (item) => {
+      if (isDevInboxPreviewItem(item)) {
+        dismissDevInboxPreviewItems([item.key]);
+        return;
+      }
+      if (item.key.startsWith("help:")) {
+        dismissHelpRequest(item.key.slice("help:".length), item.dismissSignature ?? "");
+      } else {
+        dismissInbox(item);
+      }
+    },
+  });
   useEffect(() => {
-    if (titleInboxOpen && inboxGroups.length === 0) setTitleInboxOpen(false);
-  }, [titleInboxOpen, inboxGroups.length]);
+    if (titleInboxOpen && inboxGroups.length === 0 && titleInboxQueue.rows.length === 0) {
+      setTitleInboxOpen(false);
+    }
+  }, [titleInboxOpen, inboxGroups.length, titleInboxQueue.rows.length]);
   useEffect(() => {
     if (!titleInboxOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1593,13 +1628,50 @@ function App() {
       hasLastChat: parseRecoverableTerminalState(read(TERMINAL_TABS_STORAGE_KEY)).tabs.length > 0,
       lastProjectPath: read(LAST_PROJECT_KEY),
       projectPaths: store.projectPaths,
+      lastPlace: parseLastPlace(read(LAST_PLACE_KEY)),
     });
     if (action.kind === "last-chat") store.setPage("terminal");
     else if (action.kind === "project") {
-      if (action.path) store.setSelectProjectReq(action.path);
+      if (action.path) {
+        store.setSelectProjectReq(action.path);
+        if (action.ownerStepIndex != null) {
+          store.setProjectSurfaceReq("group");
+          store.setOwnerDmReq({
+            projectRoot: action.path,
+            stepIndex: action.ownerStepIndex,
+            nonce: Date.now(),
+          });
+        }
+      }
       store.setPage("workspaces");
     } else if (action.kind === "new-chat") void openQuickChat();
   }, []);
+  // P1w §25.5：记住「上次待的地方」（某个项目群、负责人私聊或对话页），供下次启动直接回来
+  const activeOwnerDm = useAppStore((s) => s.activeOwnerDm);
+  useEffect(() => {
+    if (!startActionAppliedRef.current) return;
+    try {
+      if (page === "terminal") {
+        localStorage.setItem(LAST_PLACE_KEY, serializeLastPlace({ kind: "chat" }));
+      } else if (page === "workspaces" && contextLabel?.projectPath) {
+        const ownerIdx =
+          activeOwnerDm &&
+          samePath(activeOwnerDm.projectRoot, contextLabel.projectPath, IS_WINDOWS)
+            ? activeOwnerDm.stepIndex
+            : null;
+        localStorage.setItem(
+          LAST_PLACE_KEY,
+          serializeLastPlace({
+            kind: "project",
+            path: contextLabel.projectPath,
+            ownerStepIndex: ownerIdx,
+          }),
+        );
+      }
+    } catch {
+      /* 隐私模式写不进只影响下次启动 */
+    }
+  }, [page, contextLabel?.projectPath, activeOwnerDm]);
   // 兜底：2.5s 硬顶先放行（数据没就位）或设置晚到时，在这里补定
   useEffect(() => {
     if (settings && (bootDataReady || bootCapReached)) applyStartAction();
@@ -2044,9 +2116,22 @@ function App() {
                       groups={inboxGroups}
                       totalCount={inboxCount}
                       bulkItems={bulkInboxItems}
+                      queueRows={titleInboxQueue.rows}
+                      queueGroups={titleInboxQueue.projectGroups}
                       align="right"
                       devPreviewActive={devInboxPreviewItems.length > 0}
                       onExitDevPreview={() => toggleDevInboxPreview(false)}
+                      onClose={() => setTitleInboxOpen(false)}
+                      onOpenQueueRow={(row) => {
+                        if (row.kind !== "inbox" || !row.approval) {
+                          setTitleInboxOpen(false);
+                        }
+                        titleInboxQueue.openQueueRow(row);
+                      }}
+                      onAnswerApproval={(row, decision) =>
+                        titleInboxQueue.answerApproval(row, decision)
+                      }
+                      onDismissQueueRow={(row) => titleInboxQueue.dismissQueueRow(row)}
                       onRunAction={(item) => {
                         setTitleInboxOpen(false);
                         if (isDevInboxPreviewItem(item)) {
@@ -2185,7 +2270,7 @@ function App() {
                     <button
                       type="button"
                       // 直接打开「新建项目」弹窗（2026-11-16 用户：不再先弹两项菜单，添加已有文件夹在弹窗里）
-                      onClick={openNewProject}
+                      onClick={() => openNewProject()}
                       aria-label="新项目"
                       title={`新项目：新建一个项目文件夹，或把已有文件夹登记成项目${keyHint("new-project")}`}
                       className={`relative mb-[3px] flex h-9 w-full items-center rounded-md text-sm text-l1 transition-colors hover:bg-hover ${
@@ -2201,13 +2286,13 @@ function App() {
                       {!collapsed && <span className="truncate">新项目</span>}
                     </button>
                   </RailTooltip>
-                  <RailTooltip label="工作台" collapsed={collapsed}>
+                  <RailTooltip label="专家团" collapsed={collapsed}>
                     <button
                       type="button"
                       onClick={() => setPage("workbench")}
                       aria-current={page === "workbench" ? "page" : undefined}
-                      aria-label="工作台"
-                      title={`工作台${keyHint("workbench")}`}
+                      aria-label="专家团"
+                      title={`专家团${keyHint("workbench")}`}
                       className={`relative mb-[3px] flex h-9 w-full items-center rounded-md text-sm transition-colors ${
                         collapsed ? "justify-center" : "px-3"
                       } ${
@@ -2222,7 +2307,7 @@ function App() {
                         className={`${collapsed ? "" : "mr-3 shrink-0"} ${page === "workbench" ? "text-nav-accent" : ""}`}
                         aria-hidden="true"
                       />
-                      {!collapsed && <span className="truncate">工作台</span>}
+                      {!collapsed && <span className="truncate">专家团</span>}
                     </button>
                   </RailTooltip>
                   {/* 图标态的「运行」图标 2026-10-24 撤掉（用户定 A+D+E）：回到对话改走探出整栏——悬停下面那段空白或按 ⌘0，
@@ -2558,10 +2643,30 @@ function App() {
               >
                 {visited.has("workbench") && (
                   <Suspense fallback={<PageLoading />}>
-                    <WorkbenchPage visible={page === "workbench"} />
+                    <ExpertTeamsPage visible={page === "workbench"} />
                   </Suspense>
                 )}
               </div>
+              <WorkbenchApprovalPanel
+                approval={
+                  titleInboxQueue.openApprovalRow?.kind === "inbox"
+                    ? titleInboxQueue.openApprovalRow.approval
+                    : null
+                }
+                project={titleInboxQueue.openApprovalRow?.project ?? null}
+                onClose={titleInboxQueue.closeApprovalPanel}
+                onAnswer={(decision) => {
+                  if (titleInboxQueue.openApprovalRow) {
+                    titleInboxQueue.answerApproval(titleInboxQueue.openApprovalRow, decision);
+                  }
+                }}
+                onConversation={() => {
+                  const row = titleInboxQueue.openApprovalRow;
+                  titleInboxQueue.closeApprovalPanel();
+                  setTitleInboxOpen(false);
+                  if (row?.kind === "inbox") runInboxAction(row.item);
+                }}
+              />
               <div className={page === "workspaces" ? "h-full" : "hidden"}>
                 {visited.has("workspaces") && (
                   <Suspense fallback={<PageLoading />}>

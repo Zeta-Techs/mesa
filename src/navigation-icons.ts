@@ -6,17 +6,17 @@ import {
   Clock3,
   Folder,
   FolderPlus,
-  LayoutDashboard,
   MessageCirclePlus,
   MessagesSquare,
   Search,
   Settings,
   SquareTerminal,
+  Users,
   Wand2,
 } from "lucide-react";
 
 export const NAV_ICONS = {
-  workbench: LayoutDashboard,
+  workbench: Users,
   workspaces: Folder,
   terminal: SquareTerminal,
   sessions: MessagesSquare,

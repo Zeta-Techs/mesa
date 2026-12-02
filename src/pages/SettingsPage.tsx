@@ -451,7 +451,8 @@ const AI_FN_GROUPS: { title: string; rows: { key: string; label: string; hint: s
 
 /** 「启动时进入」每个去处的一句说明（下次启动生效） */
 const START_PAGE_HINT: Record<StartPageId, string> = {
-  workbench: "下次启动生效",
+  "last-place": "下次启动生效；回到上次停着的课题、负责人私聊或对话，还没有项目时进专家团",
+  workbench: "下次启动生效；每次先看专家团页",
   "last-chat": "下次启动生效；回到上次正看的对话",
   "last-project": "下次启动生效；回到最后那段对话所在的项目页",
   "new-chat": "下次启动生效；直接开一段空白对话",
@@ -3339,7 +3340,7 @@ export default function SettingsPage({ visible }: { visible: boolean }) {
         <Row
           label="启动时进入"
           hint={START_PAGE_HINT[normalizeStartPage(settings?.startPage)]}
-          labelTitle="上次的对话：只把那段摆出来，发一句才接着跑；上次都关了就进工作台"
+          labelTitle="上次待的地方：回到上次停着的项目群、负责人私聊或对话；还没有项目时进专家团"
         >
           <select
             className={selectSm}
