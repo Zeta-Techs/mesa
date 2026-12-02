@@ -106,7 +106,7 @@ export default function CheckpointRewindDialog({
           </p>
 
           {generating && !noFileDiff && (
-            <p role="alert" className="rounded-md border border-caution-bd/40 bg-caution-bg px-2.5 py-1.5 text-caution-text">
+            <p role="alert" className="rounded-md border border-warn-text/30 bg-warn px-2.5 py-1.5 text-caution-text">
               AI 正在回复中，请先停止当前回合，再执行文件回退。
             </p>
           )}
@@ -116,7 +116,7 @@ export default function CheckpointRewindDialog({
               正在比对当前工作区文件…
             </div>
           ) : error ? (
-            <div role="alert" className="rounded-lg border border-warn-bd/40 bg-warn-bg px-3 py-3 text-warn-text">
+            <div role="alert" className="rounded-lg border border-warn-text/30 bg-warn px-3 py-3 text-warn-text">
               {error}
             </div>
           ) : noFileDiff ? (
@@ -137,10 +137,10 @@ export default function CheckpointRewindDialog({
                   const meta = checkpointActionMeta(f.action);
                   const badgeCls =
                     meta.tone === "delete"
-                      ? "bg-warn-bg text-warn-text border-warn-bd/30"
+                      ? "bg-err text-err-text border-err-text/30"
                       : meta.tone === "create"
-                        ? "bg-done-bg text-done-text border-done-bd/30"
-                        : "bg-caution-bg text-caution-text border-caution-bd/30";
+                        ? "bg-ok text-ok-text border-ok-text/30"
+                        : "bg-warn text-caution-text border-warn-text/30";
                   return (
                     <li
                       key={`${f.action}:${f.path}`}

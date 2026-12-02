@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { AGENTS, type ProjectDto } from "../types";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
-import { imeBlocksEnter } from "../ime-guard";
+import { createImeLock } from "../ime-guard";
 import { readCombos, type LaunchCombo } from "../launch-combos";
 import { nextPermissionTier, rememberChatPermission } from "../chat-permission";
 import { resolveChatCwd, starterContextFor } from "../chat-empty-start";
@@ -118,7 +118,8 @@ export default function TerminalLaunchPanel({
   notice = null,
 }: TerminalLaunchPanelProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const composingLockRef = useRef(false);
+  const imeRef = useRef(createImeLock());
+  useEffect(() => () => imeRef.current.dispose(), []);
   const [toneFlash, setToneFlash] = useState(false);
 
   const agentLabel =
@@ -420,22 +421,10 @@ export default function TerminalLaunchPanel({
                   value={promptText}
                   disabled={launching}
                   onChange={(e) => onPromptChange(e.target.value)}
-                  onCompositionStart={() => {
-                    composingLockRef.current = true;
-                  }}
-                  onCompositionEnd={() => {
-                    requestAnimationFrame(() => {
-                      composingLockRef.current = false;
-                    });
-                  }}
+                  onCompositionStart={imeRef.current.onCompositionStart}
+                  onCompositionEnd={imeRef.current.onCompositionEnd}
                   onKeyDown={(e) => {
-                    if (
-                      imeBlocksEnter({
-                        isComposing: e.nativeEvent.isComposing,
-                        keyCode: e.keyCode,
-                        composingLock: composingLockRef.current,
-                      })
-                    ) {
+                    if (imeRef.current.blocksKey(e)) {
                       return;
                     }
                     if (e.key === "Tab" && e.shiftKey) {

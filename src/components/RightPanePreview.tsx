@@ -12,6 +12,7 @@ import {
   Smartphone,
 } from "lucide-react";
 import { IS_WINDOWS } from "../hotkeys";
+import { createImeLock } from "../ime-guard";
 import { previewRoot } from "../path-utils";
 import {
   classifyLauncherInput,
@@ -59,6 +60,8 @@ export default function RightPanePreview({
 
   const dropRef = useRef<HTMLDivElement>(null);
   const addrInputRef = useRef<HTMLInputElement>(null);
+  const imeRef = useRef(createImeLock());
+  useEffect(() => () => imeRef.current.dispose(), []);
 
   // 响应外部指定 URL（例如从空态启动页输入 `:5173` 或从后台任务点「去预览」）
   useEffect(() => {
@@ -144,7 +147,10 @@ export default function RightPanePreview({
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               onBlur={() => setEditingAddr(false)}
+              onCompositionStart={imeRef.current.onCompositionStart}
+              onCompositionEnd={imeRef.current.onCompositionEnd}
               onKeyDown={(e) => {
+                if (imeRef.current.blocksKey(e)) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   commitAddress(inputValue);

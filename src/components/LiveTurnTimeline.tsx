@@ -101,9 +101,9 @@ function LiveToolRow({
                     key={i}
                     className={`whitespace-pre-wrap break-all px-1 ${
                       line.op === "+"
-                        ? "bg-ok-soft/40 text-ok-text"
+                        ? "bg-diff-add-bg text-ok-text"
                         : line.op === "-"
-                          ? "bg-err-soft/40 text-err-text"
+                          ? "bg-diff-del-bg text-err-text"
                           : line.op === "~"
                             ? "text-l4"
                             : "text-l3"

@@ -1355,11 +1355,13 @@ export default function ChatComposer({
           data-tone-flash={toneFlash || undefined}
           className="ccode-composer-box relative overflow-visible rounded-xl border border-composer-edge bg-composer transition-colors focus-within:border-l4"
         >
-          {/* 斜杠命令面板：/ 开头浮在输入框上方，限高内滚避免长命令列表顶出窗口；底栏固定提示不随滚动消失 */}
+          {/* 斜杠命令面板：空态居中（narrow）时输入框偏上、改为向下弹出防被窗口顶边裁掉；正常贴底时浮在上方 */}
           {slashList.length > 0 && (
             <div
               data-slash-panel="1"
-              className="absolute inset-x-0 bottom-full z-40 mb-2 overflow-hidden rounded-xl border border-field ccode-float-surface ccode-menu-surface shadow-lg"
+              className={`absolute inset-x-0 z-40 overflow-hidden rounded-xl border border-field ccode-float-surface ccode-menu-surface shadow-lg ${
+                narrow ? "top-full mt-2" : "bottom-full mb-2"
+              }`}
             >
               <div
                 ref={slashListRef}
@@ -1442,7 +1444,11 @@ export default function ChatComposer({
           {/* @ 引用项目文件：刚打的 @ 列最近改过的文件，接着打字在工作目录里搜（search_files）；
               搜不到不露面板，免得「@张三」也弹 */}
           {mention && mentionHits.length > 0 && (
-            <div className="absolute inset-x-0 bottom-full z-40 mb-2 overflow-hidden rounded-xl border border-field ccode-float-surface ccode-menu-surface shadow-lg">
+            <div
+              className={`absolute inset-x-0 z-40 overflow-hidden rounded-xl border border-field ccode-float-surface ccode-menu-surface shadow-lg ${
+                narrow ? "top-full mt-2" : "bottom-full mb-2"
+              }`}
+            >
               <div className="max-h-[min(17rem,40vh)] overflow-y-auto p-1.5">
                 {mention.query === "" && (
                   <p className="px-2.5 pb-0.5 text-micro text-l4">最近改过的文件 · 接着打字搜整个文件夹</p>

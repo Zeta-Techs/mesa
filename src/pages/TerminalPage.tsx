@@ -13,6 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { saveClipboardImage } from "../clipboard-image";
+import { createImeLock } from "../ime-guard";
 import { imageExtFromMime } from "../terminal-input";
 import "@xterm/xterm/css/xterm.css";
 import { sessionRuntimeKey, useAppStore, type PendingTerminal } from "../store";
@@ -532,6 +533,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
   }, [auxTermHost, rightPane.terminalDock, auxTermBottomSlot, auxTermRightSlot]);
   const [overviewAnchor, setOverviewAnchor] = useState<{ right: number; bottom: number } | null>(null);
+  const overviewTriggerRef = useRef<HTMLButtonElement>(null);
+  const renameImeRef = useRef(createImeLock());
+  useEffect(() => () => renameImeRef.current.dispose(), []);
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
   // 顶栏 ⋯ 菜单「在客户端打开 / 在外部终端继续 / 重命名对话」复用已有组件与后端命令
   const clientOpen = useClientOpen(visible);
@@ -4749,12 +4753,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   )}
                   {hasLeftGroup && <span className="mx-1 h-3.5 w-px bg-hairline" aria-hidden="true" />}
                   <button
+                    ref={overviewTriggerRef}
                     type="button"
                     onClick={(e) => {
                       const r = e.currentTarget.getBoundingClientRect();
                       setHeadMenu(null);
                       setOverviewAnchor((cur) =>
-                        cur ? null : { right: r.right, bottom: r.bottom + 6 },
+                        cur ? null : { right: r.right, bottom: r.bottom },
                       );
                     }}
                     aria-haspopup="menu"
@@ -4813,6 +4818,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 <RightPaneOverview
                   open={overviewAnchor !== null}
                   anchorRect={overviewAnchor}
+                  triggerRef={overviewTriggerRef}
                   summary={rightPaneSummary}
                   git={{
                     cwd: gitPanelCwd,
@@ -5619,7 +5625,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         style={rightOpen ? { width: layout.right } : undefined}
         className={
           rightOpen
-            ? "flex shrink-0 flex-col border-l border-hairline bg-strip/60"
+            ? "-mt-px flex min-h-0 shrink-0 flex-col border-l border-hairline bg-strip/60"
             : "hidden"
         }
       >
@@ -6413,8 +6419,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             onChange={(e) =>
               setRenameModal((cur) => (cur ? { ...cur, value: e.target.value } : null))
             }
+            onCompositionStart={renameImeRef.current.onCompositionStart}
+            onCompositionEnd={renameImeRef.current.onCompositionEnd}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (renameImeRef.current.blocksKey(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 void submitRenameChat();

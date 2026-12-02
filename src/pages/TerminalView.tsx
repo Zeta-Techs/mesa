@@ -68,6 +68,7 @@ import {
 } from "../terminal-protocols";
 import { hitCellRange, terminalPathHits } from "../terminal-links";
 import { pasteGuardPlan } from "../paste-guard";
+import { createImeLock } from "../ime-guard";
 import type { TerminalProgress } from "../terminal-notify";
 import { REPLAY_HEAD, REPLAY_TAIL, terminalReplayText } from "../terminal-replay";
 import {
@@ -2669,10 +2670,12 @@ export const TerminalView = memo(function TerminalView({
   // xterm 键盘层 handler 是挂载期闭包，agentId 也要经 ref 拿最新值（切 Agent 后 Enter/Ctrl+V 改写才跟随）
   const agentIdRef = useRef(agentId);
   agentIdRef.current = agentId;
-  // ⌘/Ctrl+Enter 直接启动（打字中不抢；终端聚焦时按键被 xterm 吞掉、走不到 window，
-  // 那条路径由 attachCustomKeyEventHandler 里的同款分支兜底——与 ⌘F 同一处理模式）
+  // ⌘/Ctrl+Enter 直接启动（打字中不抢；聊天模式遮盖时绝不穿透触发终端启动；
+  // 终端聚焦时按键被 xterm 吞掉、走不到 window，由 attachCustomKeyEventHandler 兜底）
+  const launchPromptImeRef = useRef(createImeLock());
+  useEffect(() => () => launchPromptImeRef.current.dispose(), []);
   useEffect(() => {
-    if (!visible || !primaryFocus || !welcomeVisible) return;
+    if (!visible || !primaryFocus || !welcomeVisible || coveredByChat) return;
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
       const el = document.activeElement as HTMLElement | null;
@@ -2691,7 +2694,7 @@ export const TerminalView = memo(function TerminalView({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, primaryFocus, welcomeVisible]);
+  }, [visible, primaryFocus, welcomeVisible, coveredByChat]);
   const [runId, setRunId] = useState<string | null>(initialRunId ?? null);
   // 轮询 / 旁路回调的闭包是 launch 那一轮捕获的，那时 setRunId 还没生效——在里面读 runId 永远是旧值（新标签是 null），
   // lockLink 就不给 Run 登记会话，换权限重开时报「此 Run 不支持恢复」（2026-10-21：Gemini / Kimi / OpenCode 的交互 Run
@@ -8914,8 +8917,11 @@ export const TerminalView = memo(function TerminalView({
                 className={`${select} h-7 min-w-[11rem] flex-1 py-0.5 text-xs`}
                 value={promptText}
                 onChange={(e) => setPromptText(e.target.value)}
+                onCompositionStart={launchPromptImeRef.current.onCompositionStart}
+                onCompositionEnd={launchPromptImeRef.current.onCompositionEnd}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  if (launchPromptImeRef.current.blocksKey(e)) return;
+                  if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     void launchFromPanel();
                   }

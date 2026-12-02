@@ -413,10 +413,13 @@ export default function ConversationView({
           aria-label={copiedKey === mk ? "已复制" : "复制"}
           title="复制这条的 Markdown 原文；只要文字就先选中，在浮出的小条里点「复制」"
           onClick={() => {
-            void navigator.clipboard.writeText(text).then(() => {
-              setCopiedKey(mk);
-              window.setTimeout(() => setCopiedKey((k) => (k === mk ? null : k)), 1200);
-            });
+            void navigator.clipboard
+              .writeText(text)
+              .then(() => {
+                setCopiedKey(mk);
+                window.setTimeout(() => setCopiedKey((k) => (k === mk ? null : k)), 1200);
+              })
+              .catch(() => {});
           }}
         >
           {copiedKey === mk ? (
@@ -1287,10 +1290,13 @@ function CommandRecordRow({
           aria-label={copied ? "已复制命令输出" : "复制命令输出"}
           title="复制输出"
           onClick={() => {
-            void navigator.clipboard.writeText(bodyText).then(() => {
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 1200);
-            });
+            void navigator.clipboard
+              .writeText(bodyText)
+              .then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1200);
+              })
+              .catch(() => {});
           }}
           className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
         >
@@ -1302,7 +1308,7 @@ function CommandRecordRow({
         </button>
       </div>
       {expanded && (
-        <pre className="mt-1.5 max-h-72 overflow-auto border-t border-hairline/70 pt-1.5 font-mono text-micro leading-[19px] tabular-nums text-l3 whitespace-pre-wrap break-words">
+        <pre className="mt-1.5 max-h-72 overflow-auto border-t border-hairline/70 pt-1.5 font-mono text-micro leading-[19px] tabular-nums text-l3 whitespace-pre">
           {bodyText}
         </pre>
       )}

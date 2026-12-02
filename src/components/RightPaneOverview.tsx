@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -49,6 +49,7 @@ export interface RightPaneOverviewGitContext {
 export default function RightPaneOverview({
   open,
   anchorRect,
+  triggerRef,
   summary,
   git = null,
   onSelect,
@@ -56,6 +57,7 @@ export default function RightPaneOverview({
 }: {
   open: boolean;
   anchorRect: { right: number; bottom: number } | null;
+  triggerRef?: RefObject<HTMLElement | null>;
   /** 兼容保留字段（不再占顶部标题行） */
   cwdLabel?: string;
   summary: RightPaneLiveSummary;
@@ -71,6 +73,8 @@ export default function RightPaneOverview({
   const [gitBusy, setGitBusy] = useState<null | "commit" | "push" | "pull" | "fetch" | "init" | "pr">(null);
   const [gitErr, setGitErr] = useState<string | null>(null);
 
+  useEffect(() => () => imeRef.current.dispose(), []);
+
   // 关闭浮层时收起临时轻提交框与报错
   useEffect(() => {
     if (open) return;
@@ -82,11 +86,14 @@ export default function RightPaneOverview({
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (ref.current?.contains(e.target as Node)) return;
+      const target = e.target as Node;
+      if (ref.current?.contains(target) || triggerRef?.current?.contains(target)) return;
       onClose();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // 中文输入法取消候选词时按 Esc 不得把提交框或浮层关掉（WKWebView compositionend 竞态）
+        if (imeRef.current.blocksKey(e)) return;
         e.stopPropagation();
         if (commitOpen) {
           setCommitOpen(false);
@@ -96,22 +103,28 @@ export default function RightPaneOverview({
         }
       }
     };
+    const onResize = () => onClose();
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", onResize);
     };
-  }, [open, commitOpen, onClose]);
+  }, [open, commitOpen, onClose, triggerRef]);
 
   if (!open || !anchorRect || typeof document === "undefined") return null;
 
   const bgTotal = summary.bgRunCount + summary.bgPortCount;
   const MENU_W = commitOpen ? 280 : 244;
+  const top = anchorRect.bottom + 6;
+  const maxHeight = Math.max(180, window.innerHeight - top - 12);
   const left = Math.max(
     8,
     Math.min(anchorRect.right - MENU_W, window.innerWidth - MENU_W - 8),
   );
+  const portalTarget = document.querySelector(".ccode-app-shell") ?? document.body;
 
   const gSum = git?.summary ?? null;
   const isGitRepo = Boolean(gSum?.isRepo);
@@ -250,8 +263,8 @@ export default function RightPaneOverview({
       ref={ref}
       role="menu"
       aria-label="工作栏概览"
-      style={{ top: anchorRect.bottom + 6, left, width: MENU_W }}
-      className="ccode-float-surface fixed z-50 rounded-xl border border-field p-1.5"
+      style={{ top, left, width: MENU_W, maxHeight }}
+      className="ccode-float-surface ccode-menu-surface fixed z-40 overflow-y-auto rounded-xl border border-field p-1.5"
     >
       {/* 上半区：零废话视图导航（只在有真实数据时呈现紧凑信号） */}
       <button
@@ -463,7 +476,7 @@ export default function RightPaneOverview({
                       type="button"
                       disabled={writeLocked}
                       onClick={() => void runCommit(false)}
-                      className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-md bg-cta px-2 text-xs font-medium text-cta-text transition-colors hover:bg-cta-hover disabled:opacity-40"
+                      className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-md bg-cta px-2 text-xs font-medium text-cta-text transition-colors hover:brightness-110 disabled:opacity-40"
                     >
                       {gitBusy === "commit" ? "提交中…" : "提交"}
                     </button>
@@ -512,7 +525,7 @@ export default function RightPaneOverview({
                         disabled={writeLocked}
                         title="推送本地未推送提交到远程（git push）"
                         onClick={() => void runPush()}
-                        className="inline-flex h-7 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md bg-cta px-2 text-xs font-medium text-cta-text transition-colors hover:bg-cta-hover disabled:opacity-40"
+                        className="inline-flex h-7 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md bg-cta px-2 text-xs font-medium text-cta-text transition-colors hover:brightness-110 disabled:opacity-40"
                       >
                         <ArrowUp size={12} strokeWidth={2} aria-hidden="true" />
                         {gitBusy === "push" ? "推送中…" : `推送 ↑${ahead}`}
@@ -612,6 +625,6 @@ export default function RightPaneOverview({
         </>
       )}
     </div>,
-    document.body,
+    portalTarget,
   );
 }

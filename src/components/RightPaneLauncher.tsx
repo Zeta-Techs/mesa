@@ -11,6 +11,7 @@ import {
   Terminal as TerminalIcon,
 } from "lucide-react";
 import { IS_MAC } from "../hotkeys";
+import { createImeLock } from "../ime-guard";
 import {
   classifyLauncherInput,
   type RightPaneModule,
@@ -47,6 +48,8 @@ export default function RightPaneLauncher({
   const [results, setResults] = useState<SearchResultDto[]>([]);
   const [searching, setSearching] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const imeRef = useRef(createImeLock());
+  useEffect(() => () => imeRef.current.dispose(), []);
 
   const classified = classifyLauncherInput(query);
 
@@ -105,8 +108,10 @@ export default function RightPaneLauncher({
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onCompositionStart={imeRef.current.onCompositionStart}
+            onCompositionEnd={imeRef.current.onCompositionEnd}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (imeRef.current.blocksKey(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 handleEnter();

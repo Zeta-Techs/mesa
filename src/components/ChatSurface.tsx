@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import ConversationView, { PlanCard } from "./ConversationView";
 import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } from "../inline-review";
+import { createImeLock } from "../ime-guard";
 import { memoWithLatestFunctions } from "../stable-props";
 import ChatSearch from "./ChatSearch";
 import { locateChatQuote, messageIdentity } from "../chat-navigation";
@@ -3062,6 +3063,8 @@ function NativePlanReadyCard({
   const [secDraft, setSecDraft] = useState("");
   const [annotations, setAnnotations] = useState<ReviewAnnotation[]>([]);
   const [startingTier, setStartingTier] = useState<"auto" | "ask" | null>(null);
+  const secImeRef = useRef(createImeLock());
+  useEffect(() => () => secImeRef.current.dispose(), []);
 
   async function handleStart(tier: "auto" | "ask") {
     if (startingTier) return;
@@ -3178,6 +3181,11 @@ function NativePlanReadyCard({
                       autoFocus
                       value={secDraft}
                       onChange={(e) => setSecDraft(e.target.value)}
+                      onCompositionStart={secImeRef.current.onCompositionStart}
+                      onCompositionEnd={secImeRef.current.onCompositionEnd}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && secImeRef.current.blocksKey(e)) e.preventDefault();
+                      }}
                       aria-label={`批注方案：${sec.heading}`}
                       placeholder="写下对这一节的修改意见…"
                       className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"

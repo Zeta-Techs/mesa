@@ -47,7 +47,7 @@ import {
   type AsideTurn,
 } from "../chat-aside";
 import type { MesaCommand } from "../composer-assist";
-import { imeBlocksEnter } from "../ime-guard";
+import { createImeLock } from "../ime-guard";
 import { useAppStore } from "../store";
 import type { ChatMessageDto } from "../types";
 import AgentIcon from "./AgentIcon";
@@ -800,7 +800,8 @@ function ChatAsidePane({
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const composingLockRef = useRef(false);
+  const imeRef = useRef(createImeLock());
+  useEffect(() => () => imeRef.current.dispose(), []);
 
   const draft = draftByThread[activeThread.id] ?? "";
   const busy = activeThread.pendingQuestion !== null;
@@ -889,10 +890,13 @@ function ChatAsidePane({
   }
 
   function copyAnswer(id: string, text: string) {
-    void navigator.clipboard?.writeText(text).then(() => {
-      setCopiedId(id);
-      window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
-    });
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopiedId(id);
+        window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+      })
+      .catch(() => {});
   }
 
   const latestTurn = activeThread.turns[activeThread.turns.length - 1] ?? null;
@@ -1115,7 +1119,7 @@ function ChatAsidePane({
             {activeThread.error && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-lg border border-err-bd/50 px-3 py-2 text-xs text-err-text"
+                className="flex items-start gap-2 rounded-lg border border-err-text/40 px-3 py-2 text-xs text-err-text"
               >
                 <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
                   {activeThread.error.message}
@@ -1146,22 +1150,10 @@ function ChatAsidePane({
               value={draft}
               disabled={busy}
               onChange={(e) => setDraft(e.target.value)}
-              onCompositionStart={() => {
-                composingLockRef.current = true;
-              }}
-              onCompositionEnd={() => {
-                window.requestAnimationFrame(() => {
-                  composingLockRef.current = false;
-                });
-              }}
+              onCompositionStart={imeRef.current.onCompositionStart}
+              onCompositionEnd={imeRef.current.onCompositionEnd}
               onKeyDown={(e) => {
-                if (
-                  imeBlocksEnter({
-                    isComposing: e.nativeEvent.isComposing,
-                    keyCode: e.keyCode,
-                    composingLock: composingLockRef.current,
-                  })
-                ) {
+                if (imeRef.current.blocksKey(e)) {
                   return;
                 }
                 if (e.key === "Escape") {

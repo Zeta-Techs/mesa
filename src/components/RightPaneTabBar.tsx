@@ -142,8 +142,13 @@ export default function RightPaneTabBar({
     );
   };
 
+  const plusPortalTarget =
+    typeof document !== "undefined"
+      ? (document.querySelector(".ccode-app-shell") ?? document.body)
+      : null;
+
   const menuPortal =
-    plusAnchor && typeof document !== "undefined"
+    plusAnchor && plusPortalTarget
       ? createPortal(
           <div
             ref={menuRef}
@@ -158,9 +163,10 @@ export default function RightPaneTabBar({
                   window.innerWidth - PLUS_MENU_WIDTH - 8,
                 ),
               ),
+              maxHeight: Math.max(180, window.innerHeight - plusAnchor.bottom - 18),
               width: PLUS_MENU_WIDTH,
             }}
-            className="ccode-float-surface fixed z-50 rounded-xl border border-field p-1.5"
+            className="ccode-float-surface ccode-menu-surface fixed z-40 overflow-y-auto rounded-xl border border-field p-1.5"
           >
             {renderMenuRow(
               "git",
@@ -207,7 +213,7 @@ export default function RightPaneTabBar({
               ),
             )}
           </div>,
-          document.body,
+          plusPortalTarget,
         )
       : null;
 
@@ -295,7 +301,7 @@ export default function RightPaneTabBar({
                     className={
                       isActive
                         ? "flex size-4 shrink-0 items-center justify-center rounded-sm text-l4 opacity-60 transition-opacity hover:bg-raised hover:text-l1 hover:opacity-100"
-                        : "absolute right-0.5 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center rounded-sm bg-hover text-l3 opacity-0 transition-opacity hover:bg-raised hover:text-l1 group-hover/rtab:opacity-100 focus-visible:opacity-100"
+                        : "absolute right-0.5 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center rounded-sm bg-strip text-l3 opacity-0 shadow-[-8px_0_6px_var(--color-strip)] transition-opacity hover:bg-raised hover:text-l1 group-hover/rtab:opacity-100 focus-visible:opacity-100"
                     }
                   >
                     <X size={11} strokeWidth={2} aria-hidden="true" />

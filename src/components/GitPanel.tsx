@@ -152,6 +152,8 @@ function DiffBody({
   const numbers = diffLineNumbers(lines, start);
   const digits = Math.max(2, ...numbers.map((n) => (n == null ? 0 : String(n).length)));
   const fileComments = filePath && comments?.length ? comments.filter((c) => c.file === filePath) : [];
+  const commentImeRef = useRef(createImeLock());
+  useEffect(() => () => commentImeRef.current.dispose(), []);
   return (
     <div className="py-1 font-mono text-xs leading-5">
       {lines.map((line, index) => {
@@ -248,8 +250,10 @@ function DiffBody({
                   autoFocus
                   value={draftText}
                   onChange={(e) => onDraftTextChange(e.target.value)}
+                  onCompositionStart={commentImeRef.current.onCompositionStart}
+                  onCompositionEnd={commentImeRef.current.onCompositionEnd}
                   onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
+                    if (commentImeRef.current.blocksKey(e)) return;
                     if (e.key === "Enter" && draftText.trim()) {
                       e.preventDefault();
                       onSaveComment({ lineNumber: n, lineText: text.trim() });
@@ -267,7 +271,7 @@ function DiffBody({
                   type="button"
                   disabled={!draftText.trim()}
                   onClick={() => onSaveComment({ lineNumber: n, lineText: text.trim() })}
-                  className="h-7 shrink-0 rounded-md bg-cta px-2.5 text-xs font-medium text-cta-text transition-colors hover:bg-cta-hover disabled:opacity-40"
+                  className="h-7 shrink-0 rounded-md bg-cta px-2.5 text-xs font-medium text-cta-text transition-colors hover:brightness-110 disabled:opacity-40"
                 >
                   保存
                 </button>

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { DecisionPreview } from "../chat-channel";
 import { IS_MAC } from "../hotkeys";
+import { createImeLock } from "../ime-guard";
 import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } from "../inline-review";
 import type { WaitKey } from "../terminal-wait";
 import type { AskAction, AskQuestion, AskReview, ClaudeAsk } from "../tui-ask";
@@ -572,6 +573,8 @@ function ScreenCard({
   const [text, setText] = useState("");
   const [showInput, setShowInput] = useState(false);
   const [replied, setReplied] = useReplyLock();
+  const screenImeRef = useRef(createImeLock());
+  useEffect(() => () => screenImeRef.current.dispose(), []);
   const inputVisible = screen.typeIn || showInput;
   const primary = decision.options.find((o) => o.primary) ?? null;
   const tone = decision.tone ?? (!screen.live && !screen.keys ? "error" : "default");
@@ -715,6 +718,11 @@ function ScreenCard({
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onCompositionStart={screenImeRef.current.onCompositionStart}
+            onCompositionEnd={screenImeRef.current.onCompositionEnd}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && screenImeRef.current.blocksKey(e)) e.preventDefault();
+            }}
             placeholder="要输入到终端的内容（如浏览器里给的代码）"
             spellCheck={false}
             className="h-7 min-w-0 flex-1 rounded-md border border-hairline bg-canvas px-2.5 font-mono text-xs text-l1 caret-mesa-amber outline-none transition-colors focus:border-mesa-amber/70"
@@ -913,6 +921,8 @@ function PlanCard({
   const [activeSec, setActiveSec] = useState<string | null>(null);
   const [secDraft, setSecDraft] = useState("");
   const [annotations, setAnnotations] = useState<ReviewAnnotation[]>([]);
+  const planImeRef = useRef(createImeLock());
+  useEffect(() => () => planImeRef.current.dispose(), []);
   const primary = plan.go.find((o) => o.primary) ?? null;
   const hasDraft = Boolean(draft.trim());
   const planSections = plan.text && !plan.fromScreen ? splitPlanSections(plan.text) : [];
@@ -1051,6 +1061,11 @@ function PlanCard({
                         autoFocus
                         value={secDraft}
                         onChange={(e) => setSecDraft(e.target.value)}
+                        onCompositionStart={planImeRef.current.onCompositionStart}
+                        onCompositionEnd={planImeRef.current.onCompositionEnd}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && planImeRef.current.blocksKey(e)) e.preventDefault();
+                        }}
                         aria-label={`批注方案：${sec.heading}`}
                         placeholder="写下对这一节的修改意见…"
                         className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
@@ -1149,6 +1164,11 @@ function PlanCard({
           <input
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onCompositionStart={planImeRef.current.onCompositionStart}
+            onCompositionEnd={planImeRef.current.onCompositionEnd}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && planImeRef.current.blocksKey(e)) e.preventDefault();
+            }}
             aria-label="接着改方案：写下要改哪里"
             placeholder="接着改方案：写下要改哪里，先不开工"
             className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-mesa-amber outline-none placeholder:text-l4"
@@ -1320,6 +1340,8 @@ function AskQuestionBody({
   onAction: (a: AskAction) => void;
 }) {
   const [draft, setDraft] = useState("");
+  const askImeRef = useRef(createImeLock());
+  useEffect(() => () => askImeRef.current.dispose(), []);
   useEffect(() => {
     setDraft("");
   }, [form.current]);
@@ -1392,6 +1414,11 @@ function AskQuestionBody({
             value={draft}
             disabled={pending}
             onChange={(e) => setDraft(e.target.value)}
+            onCompositionStart={askImeRef.current.onCompositionStart}
+            onCompositionEnd={askImeRef.current.onCompositionEnd}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && askImeRef.current.blocksKey(e)) e.preventDefault();
+            }}
             aria-label={secret ? "输入敏感答案" : "自己写答案"}
             placeholder={
               form.freeText

@@ -3873,6 +3873,7 @@ select:focus-visible {
 }
 /* 实时思考流默认视窗（2026-11-27）：约 6 行、滚轮穿透不截留，由组件自动滚到底展示最新内容；溢出时顶部 1.6 行柔和渐隐，点「展开」看全文 */
 .ccode-thinking-window {
+  max-height: 9.75em;
   max-height: calc(1lh * 6);
   overflow: hidden;
 }

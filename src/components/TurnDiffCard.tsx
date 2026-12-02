@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -12,6 +12,7 @@ import {
 import { turnFileDiffPath, type TurnDiffSummary, type TurnFileChange } from "../turn-diff";
 import { formatReviewAnnotations, type ReviewAnnotation } from "../inline-review";
 import { IS_WINDOWS } from "../hotkeys";
+import { createImeLock } from "../ime-guard";
 import { useAppStore } from "../store";
 
 const KIND_BADGE: Record<TurnFileChange["kind"], { label: string; cls: string }> = {
@@ -43,6 +44,8 @@ export default function TurnDiffCard({
     null,
   );
   const [draftComment, setDraftComment] = useState("");
+  const imeRef = useRef(createImeLock());
+  useEffect(() => () => imeRef.current.dispose(), []);
   const [annotations, setAnnotations] = useState<ReviewAnnotation[]>([]);
 
   function toggleFile(key: string) {
@@ -196,9 +199,9 @@ export default function TurnDiffCard({
                           <div
                             className={`group/dl flex items-start gap-1.5 px-2 ${
                               line.op === "+"
-                                ? "bg-ok-soft/40 text-ok-text"
+                                ? "bg-diff-add-bg text-ok-text"
                                 : line.op === "-"
-                                  ? "bg-err-soft/40 text-err-text"
+                                  ? "bg-diff-del-bg text-err-text"
                                   : line.op === "~"
                                     ? "text-l4"
                                     : "text-l3"
@@ -238,6 +241,13 @@ export default function TurnDiffCard({
                                 autoFocus
                                 value={draftComment}
                                 onChange={(e) => setDraftComment(e.target.value)}
+                                onCompositionStart={imeRef.current.onCompositionStart}
+                                onCompositionEnd={imeRef.current.onCompositionEnd}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && imeRef.current.blocksKey(e)) {
+                                    e.preventDefault();
+                                  }
+                                }}
                                 aria-label="输入行内批注"
                                 placeholder="写下对这一行的修改意见…"
                                 className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
