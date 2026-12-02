@@ -19,6 +19,7 @@ import { StepperCell, StepperChain, StepperEndDiamond } from "./ProjectGroup";
 import ProjectAssistantPanel, { type AssistantAsk } from "./ProjectAssistantPanel";
 import GroupThreadCard from "./GroupThreadCard";
 import GroupThreadPage from "./GroupThreadPage";
+import GroupConsultCard from "./GroupConsultCard";
 import GroupOverviewPane, { type GroupRightTab } from "./GroupOverviewPane";
 import GroupWelcomeCard from "./GroupWelcomeCard";
 import OwnerDmView from "./OwnerDmView";
@@ -61,6 +62,8 @@ export default function ProjectGroupView({
   const helpRefreshTick = useAppStore((s) => s.helpRefreshTick);
   const setPage = useAppStore((s) => s.setPage);
   const focusTab = useAppStore((s) => s.focusTab);
+  const openConsult = useAppStore((s) => s.openConsult);
+  const showConsult = useAppStore((s) => s.showConsult);
   const setHelpViewReq = useAppStore((s) => s.setHelpViewReq);
   const ownerDmReq = useAppStore((s) => s.ownerDmReq);
   const setOwnerDmReq = useAppStore((s) => s.setOwnerDmReq);
@@ -499,6 +502,21 @@ export default function ProjectGroupView({
           >
             问他一句
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = overview.members[quickTargetIdx];
+              openConsult({
+                projectRoot: project.path,
+                question: quickNote.trim() || undefined,
+                step: target?.name,
+              });
+            }}
+            className={`${ghostActionClass} !h-7 !px-2 !text-micro`}
+            title="请 2–4 位成员（含审稿人与顾问）在群里开一场只读研讨"
+          >
+            请几位研讨…
+          </button>
         </section>
       )}
 
@@ -720,6 +738,24 @@ export default function ProjectGroupView({
             onRefreshProject();
           }}
         />
+      )}
+
+      {/* P4 §17.5：群里只读研讨线程卡（每位各一句结论，点开宽屏对照，Mesa 不总结不投票） */}
+      {(overview.consultThreads?.length ?? 0) > 0 && (
+        <div className="space-y-2" aria-label="群里研讨线程列表">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-micro font-medium text-l3">
+              群里研讨 · {overview.consultThreads!.length}
+            </span>
+          </div>
+          {overview.consultThreads!.map((c) => (
+            <GroupConsultCard
+              key={c.id}
+              consult={c}
+              onOpen={(id) => showConsult(project.path, id)}
+            />
+          ))}
+        </div>
       )}
 
       {/* 在办线程卡片区 */}

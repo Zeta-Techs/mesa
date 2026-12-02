@@ -70,6 +70,13 @@ import { isLitWatchSkill } from "../schedule-skill";
 import { usePolling } from "../polling";
 import DelegationSettings from "./DelegationSettings";
 import { isReviewerInspectAgent } from "../reviewer";
+import AddExpertModal from "./AddExpertModal";
+import {
+  canAddMoreExperts,
+  expertRoleLabel,
+  MAX_PROJECT_EXPERTS,
+  type ExpertDto,
+} from "../experts";
 
 const EMPTY_AGENTS: DetectResult[] = [];
 
@@ -108,6 +115,21 @@ export default function ProjectAgentsView({
     { key: string; label: string; isPrimary: boolean }[]
   >([]);
   const [scheduleCaps, setScheduleCaps] = useState<Record<string, AgentCapabilitiesDto>>({});
+  const [experts, setExperts] = useState<ExpertDto[]>([]);
+  const [addExpertOpen, setAddExpertOpen] = useState(false);
+
+  const loadExperts = useCallback(async () => {
+    try {
+      const list = await invoke<ExpertDto[]>("experts_list", { projectRoot: project.path });
+      setExperts(list);
+    } catch {
+      setExperts([]);
+    }
+  }, [project.path]);
+
+  useEffect(() => {
+    void loadExperts();
+  }, [loadExperts]);
 
   useEffect(() => {
     setDefaultAgent(project.defaultAgent ?? "");
@@ -1339,6 +1361,81 @@ export default function ProjectAgentsView({
                 );
               })()}
             </ul>
+          </div>
+          {/* P4 §17.6–17.7：顾问与流程外专家（上限 6 位 + 三种请入方式） */}
+          <div className="mt-6">
+            <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+              <div>
+                <p className="text-micro font-medium text-l3">
+                  顾问与流程外专家（已请 {experts.length}/{MAX_PROJECT_EXPERTS} 位）
+                </p>
+                <p className="text-micro text-l4">
+                  顾问只读进群研讨与审阅；流程外专家承接不属于任何步骤的隔离副本单路活。
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!canAddMoreExperts(experts.length)}
+                onClick={() => setAddExpertOpen(true)}
+                className={`${secondaryActionClass} !h-7 !px-2.5 !text-micro disabled:opacity-50`}
+              >
+                ＋ 请一位专家
+              </button>
+            </div>
+            {experts.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-hairline px-3 py-2.5 text-micro text-l4">
+                还没有额外的顾问或流程外专家；点右上角「＋ 请一位专家」可从内置挑选、导入 .claude/agents/*.md 或自定义填写。
+              </p>
+            ) : (
+              <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                {experts.map((exp) => (
+                  <li
+                    key={exp.id}
+                    className="flex flex-col justify-between rounded-xl border border-hairline px-3 py-2.5 text-xs"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-l1">{exp.name}</span>
+                        <span className="rounded-full bg-inset px-2 py-0.5 text-micro text-l3">
+                          {expertRoleLabel(exp.role)}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-micro text-l2">{exp.summary}</p>
+                      {exp.boundary && (
+                        <p className="mt-0.5 text-micro text-l4">边界：{exp.boundary}</p>
+                      )}
+                    </div>
+                    <div className="mt-2 flex items-center justify-between border-t border-hairline pt-1.5 text-micro text-l4">
+                      <span className="truncate font-mono">{exp.relPath ?? exp.id}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void invoke("experts_delete", {
+                            projectRoot: project.path,
+                            id: exp.id,
+                          })
+                            .then(() => {
+                              toast(`已将「${exp.name}」移出本项目`, "info");
+                              void loadExperts();
+                            })
+                            .catch((r) => toast(`移除失败：${String(r)}`, "error"));
+                        }}
+                        className="text-l3 hover:text-err-text"
+                      >
+                        移除
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <AddExpertModal
+              open={addExpertOpen}
+              projectRoot={project.path}
+              existingIds={experts.map((e) => e.id)}
+              onClose={() => setAddExpertOpen(false)}
+              onSaved={() => void loadExperts()}
+            />
           </div>
           <DelegationSettings projectRoot={project.path} />
         </div>

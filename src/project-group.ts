@@ -14,6 +14,25 @@ import type { RunOverviewInput } from "./run-overview.ts";
 
 import type { OwnerFactStatsDto } from "./owner-inbox.ts";
 import type { DelegationPromotionDto, PendingOrderDto } from "./delegation.ts";
+import type { ExpertDto } from "./experts.ts";
+
+export interface GroupConsultMemberConclusionDto {
+  name: string;
+  agent: string;
+  answered: boolean;
+  conclusion: string;
+}
+
+export interface GroupConsultSummaryDto {
+  id: string;
+  title: string;
+  question: string;
+  updatedAt: string;
+  memberCount: number;
+  answeredCount: number;
+  sameFamilyWarning: boolean;
+  conclusions: GroupConsultMemberConclusionDto[];
+}
 
 export interface HandbackSummaryDto {
   did: string;
@@ -207,6 +226,10 @@ export interface GroupOverviewDto {
   delegationPromotions?: DelegationPromotionDto[];
   /** P2 / §8.1：负责人间问事折叠行 */
   peerMailSummaries?: PeerMailSummaryDto[];
+  /** P4 / §17.5：群里只读研讨线程卡 */
+  consultThreads?: GroupConsultSummaryDto[];
+  /** P4 / §17.7：项目已请的顾问与流程外专家 */
+  experts?: ExpertDto[];
 }
 
 /** 是否有项目群：P0–P5 仅对已套流程步骤的科研项目启用（拍板第 1、37 条） */

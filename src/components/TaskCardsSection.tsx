@@ -25,7 +25,6 @@ import CoachTip from "./CoachTip";
 import { coachTipSeen, markCoachTipSeen } from "../coach-tips";
 import FuseDraftModal from "./FuseDraftModal";
 import { useAppStore } from "../store";
-import { MAX_MATERIALS as CONSULT_MAX_MATERIALS, stepConsultQuestion } from "../consult";
 import { stepAttention } from "../run-overview";
 import { toast } from "../toast";
 import { openProjectFileInWindow } from "../project-file-open";
@@ -94,9 +93,7 @@ import {
   CONTINUE_RESUME_PROMPT,
   CONTINUE_STEP_PROMPT,
   isTaskMdStub,
-  parseDecisions,
   resolveTaskMdSource,
-  unansweredDecisions,
 } from "../step-decisions";
 import { DEFAULT_KICKOFF_PROMPT } from "../pipeline-presets";
 import { continueRoute, pickWorkspaceResume } from "../workspace-resume";
@@ -868,8 +865,6 @@ export default function TaskCardsSection({
     };
   }
 
-  /** 研讨（2026-11-11）只上人要拍板的步骤：role 为 you / both；检索、清洗这类 role=ai 的不出 */
-  const consultEligible = focusStepDto?.role === "you" || focusStepDto?.role === "both";
   /** 导入 Word 批注（科研流程补全 §4）：写作 / 定稿类步骤保存进项目过一次才有（2026-11-13 用户：第一轮还没有能发给导师的稿子） */
   const commentsEligible = (() => {
     if (!focusStepDto) return false;
@@ -942,51 +937,6 @@ export default function TaskCardsSection({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prevFollowupKey, projectPath, prevDoneStep?.name, prevDoneStep?.workspaceName, prevDoneSavedAt, focusIdx, refreshToken, skillProvides]);
-
-  /** 「请几家研讨」：问题按这一步预填，材料 = 这一步的任务书 + 已经存在的主要产物（按弹层上限截）。
-   *  步骤开着工作副本时成员读工作副本（产物还没带回项目根，同评审页 readRoot 口径），记录照样写项目根；
-   *  这时问题改问这一轮的产出，研讨页结论走「加进退回意见」（2026-11-12）。
-   *  没开工、草稿也还没正文（空 / 只点了决策项）时，任务书是现拼的预览：存进研讨附件当材料，**不存成草稿**——
-   *  完整预览一旦成了草稿，以后开工就用草稿全文、不再按模板重拼（商量开聊的播种是人选了要接着改，才落草稿） */
-  async function openStepConsult() {
-    const step = focusStepDto;
-    if (!step) return;
-    const ws = pickStepWorkspace(workspaces, projectPath, step);
-    const readRoot = ws?.status === "active" ? ws.worktreePath : undefined;
-    const stepNo = steps.findIndex((s) => s.name === step.name) + 1;
-    const draftText = focusDraft?.text?.trim() ?? "";
-    const draftIsReal = !!draftText && !isTaskMdStub(draftText);
-    const taskMdFile = readRoot ? "TASK.md" : draftIsReal ? focusDraft!.relPath : null;
-    const candidates = [taskMdFile, ...(step.expectedArtifacts ?? [])].filter((x): x is string => !!x);
-    const existing = await invoke<string[]>("consult_existing_files", { root: readRoot ?? projectPath, paths: candidates }).catch(
-      () => [] as string[],
-    );
-    let preview: string | null = null;
-    if (!taskMdFile) {
-      const text = await loadTaskMdForStep()
-        .then((r) => r.text)
-        .catch(() => "");
-      if (text.trim()) {
-        preview = await invoke<string>("consult_attach_text", {
-          projectRoot: projectPath,
-          label: `第 ${stepNo} 步任务书预览（未开工）`,
-          content: text,
-        }).catch(() => null);
-      }
-    }
-    const hasFile = !!taskMdFile && existing.includes(taskMdFile);
-    const paths = preview ? [preview, ...existing] : existing;
-    // 还没答的决策项点名进问题（答案在草稿「已定方向」里，同步骤卡决策区的读法）
-    const pending = unansweredDecisions(step.decisions ?? [], parseDecisions(focusDraft?.text ?? "")).map((d) => d.q);
-    useAppStore.getState().openConsult({
-      projectRoot: projectPath,
-      step: step.name,
-      // 开着工作副本（跑着 / 待评审 / 退回修改）：问这一轮做出来的东西，不再问开工前的决策项
-      question: stepConsultQuestion(stepNo, step.name, readRoot ? "round" : preview ? "preview" : hasFile ? "file" : null, pending),
-      materials: paths.slice(0, CONSULT_MAX_MATERIALS).map((path) => ({ path, range: "" })),
-      ...(readRoot ? { readRoot, readLabel: `第 ${stepNo} 步 · ${step.name}的工作副本` } : {}),
-    });
-  }
 
   /** 开工：挂步骤的卡打开开工确认弹层（TASK.md 预览编辑，草稿优先），确认后才建工作区 */
   function onStart(card: TaskCardDto) {
@@ -2463,20 +2413,7 @@ export default function TaskCardsSection({
                 ? () => continueFocusedStep(true)
                 : undefined
             }
-            discussInline={
-              // 「继续讨论 · TASK.md · 方案研讨」同一行（2026-11-11 拍板：研讨上步骤卡，只占一个文字链接、不抢右缘主动作）
-              consultEligible ? (
-                <button
-                  type="button"
-                  onClick={() => void openStepConsult()}
-                  title="拿不准一个判断时，请几家不同模型的 AI 只读看看这一步的任务书和产物，各给意见、再互相补充；它们不改文件，记下什么由你定。只想和一家 AI 聊着改任务书，用左边的商量"
-                  className={LOOP_TOOL}
-                >
-                  {/* 2026-11-12 用户改名「方案研讨」；2026-11-13 按设计稿改成文字链接，描边只留给进对话的「继续讨论」 */}
-                  方案研讨
-                </button>
-              ) : null
-            }
+            discussInline={null}
             discussContent={
               // 话题 2026-11-11 收进商量（和商量是同一家 AI 聊同一步，只差改不改稿）：不再新建话题卡；
               // 已有的老话题卡照样列在这里，能接着聊、能「◈ 写入任务书」，数据不迁移
