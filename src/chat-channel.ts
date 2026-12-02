@@ -403,6 +403,8 @@ export function hooksApprovalAnswered(snap: ChatChannelSnapshot | null, promptId
 /**
  * 旁路告诉的会话与聊天层现在盯的文件对不上时怎么办：
  * - lock：还没认出会话文件，旁路直接给了路径 → 按它锁定（不再按目录排队猜）
+ * - retarget：仍是同一段会话，但底层换了文件（如 Codex 接回压缩旧会话时原地把 .jsonl.zst 解压为 .jsonl）
+ *   → 静默改盯新路径，不清空对话、不插「已接回另一段对话」提示
  * - switch：已经盯着一个文件，CLI 换了会话（/clear、恢复别的会话）→ 改盯新文件
  * - hint：只给了会话 id（Qwen / OpenCode）→ 交给按 id 找文件
  */
@@ -410,12 +412,21 @@ export function channelRelink(
   snap: ChatChannelSnapshot | null,
   current: { filePath: string | null; hint: string | null; seenSeq: number; sessionId?: string | null },
   isWindows: boolean,
-): { kind: "none" } | { kind: "lock" | "switch"; path: string; sessionId: string | null } | { kind: "hint"; sessionId: string } {
+):
+  | { kind: "none" }
+  | { kind: "lock" | "retarget" | "switch"; path: string; sessionId: string | null }
+  | { kind: "hint"; sessionId: string } {
   if (!snap || snap.connection === "disconnected") return { kind: "none" };
   if (snap.transcriptPath) {
     if (!current.filePath) return { kind: "lock", path: snap.transcriptPath, sessionId: snap.sessionId };
-    if (snap.sessionSeq > current.seenSeq && !samePath(snap.transcriptPath, current.filePath, isWindows)) {
-      return { kind: "switch", path: snap.transcriptPath, sessionId: snap.sessionId };
+    if (!samePath(snap.transcriptPath, current.filePath, isWindows)) {
+      const curSid = current.sessionId ?? current.hint;
+      if (snap.sessionId && curSid && snap.sessionId === curSid) {
+        return { kind: "retarget", path: snap.transcriptPath, sessionId: snap.sessionId };
+      }
+      if (snap.sessionSeq > current.seenSeq) {
+        return { kind: "switch", path: snap.transcriptPath, sessionId: snap.sessionId };
+      }
     }
     return { kind: "none" };
   }

@@ -1955,6 +1955,7 @@ export const TerminalView = memo(function TerminalView({
   const sessionWatchIdRef = useRef<string | null>(null);
   const sessionWatchUnlistenRef = useRef<(() => void) | null>(null);
   const sessionWatchStartingRef = useRef(false);
+  const retargetingPathRef = useRef<string | null>(null);
   const linkStartedAtRef = useRef(0);
   const conversationRequestRef = useRef(0);
   // 收尾被 ptyLive 推迟后的保证重试定时器（去重：同屏最多挂一个）
@@ -6149,10 +6150,30 @@ export const TerminalView = memo(function TerminalView({
     startLinkPolling(5000);
   }
 
+  /** 同一段会话底层文件换了路径（如 Codex 接回压缩旧会话将 .jsonl.zst 原地解压为 .jsonl）：
+   *  静默改盯新文件并重启监听与强制刷新，保留现有对话、乐观气泡与实时流式正文，不插换会话提示 */
+  function retargetLinkFile(filePath: string) {
+    const ctx = linkCtxRef.current;
+    if (!ctx || !ctx.filePath || samePath(ctx.filePath, filePath, IS_WINDOWS)) return;
+    const prevPath = ctx.filePath;
+    ctx.filePath = filePath;
+    if (localRecordsRef.current.file && samePath(localRecordsRef.current.file, prevPath, IS_WINDOWS)) {
+      localRecordsRef.current = { ...localRecordsRef.current, file: filePath };
+    }
+    if (permBaselineRef.current && samePath(permBaselineRef.current.file, prevPath, IS_WINDOWS)) {
+      permBaselineRef.current = { ...permBaselineRef.current, file: filePath };
+    }
+    convSigRef.current = "";
+    setSessionFile(filePath);
+    void startSessionWatcher(filePath, ctx.agentId);
+    void fetchConversation(true);
+  }
+
   async function startSessionWatcher(filePath: string, agent: string) {
     if (sessionWatchStartingRef.current) return;
     sessionWatchStartingRef.current = true;
     stopSessionWatcher();
+    let retryTarget: { filePath: string; agent: string } | null = null;
     try {
       const watchId = await invoke<string>("watch_session", {
         agent,
@@ -6165,6 +6186,7 @@ export const TerminalView = memo(function TerminalView({
       if (!ctx || ctx.filePath !== filePath) {
         unlisten();
         void invoke("unwatch_session", { watchId });
+        if (ctx?.filePath) retryTarget = { filePath: ctx.filePath, agent: ctx.agentId };
         return;
       }
       sessionWatchIdRef.current = watchId;
@@ -6177,6 +6199,7 @@ export const TerminalView = memo(function TerminalView({
     } finally {
       sessionWatchStartingRef.current = false;
     }
+    if (retryTarget) void startSessionWatcher(retryTarget.filePath, retryTarget.agent);
   }
 
   // ===== 聊天层结构化旁路（chat_channel.rs / chat-channel.ts，docs/design-chat-structured-channels.md）=====
@@ -6188,6 +6211,7 @@ export const TerminalView = memo(function TerminalView({
     const ctx = linkCtxRef.current;
     if (!ctx) return;
     stopSessionWatcher();
+    retargetingPathRef.current = null;
     if (ctx.sessionId) setLiveSession(ctx.agentId, ctx.sessionId, null);
     // 换对象使上一会话尚未返回的读取失效；新文件没出现时也不能继续展示旧会话。
     linkCtxRef.current = { ...ctx, filePath: null, sessionId: null, hint: sessionId, createdAt: null };
@@ -6345,6 +6369,22 @@ export const TerminalView = memo(function TerminalView({
       channelSeqSeenRef.current = snap.sessionSeq;
       if (rel.kind === "switch") {
         relinkTo(rel.path, rel.sessionId, snap.sessionSource);
+      } else if (rel.kind === "retarget") {
+        const path = rel.path;
+        const sid = rel.sessionId;
+        if (retargetingPathRef.current !== path) {
+          retargetingPathRef.current = path;
+          void invoke<[number, number] | null>("session_file_sig", { filePath: path })
+            .then((sig) => {
+              if (retargetingPathRef.current === path) retargetingPathRef.current = null;
+              const cur = linkCtxRef.current;
+              if (cur !== ctx || !cur.filePath || channelRef.current?.sessionId !== sid) return;
+              if (sig) retargetLinkFile(path);
+            })
+            .catch(() => {
+              if (retargetingPathRef.current === path) retargetingPathRef.current = null;
+            });
+        }
       } else if (rel.kind === "lock") {
         // 新会话的文件在第一条消息之后才落盘：在了就直接锁，不在就先记 id，等文件出现按 id 认
         const path = rel.path;
@@ -6605,6 +6645,7 @@ export const TerminalView = memo(function TerminalView({
   function resetLink() {
     stopLinkTimer();
     stopSessionWatcher();
+    retargetingPathRef.current = null;
     const sid = linkCtxRef.current?.sessionId;
     const linkedAgent = linkCtxRef.current?.agentId;
     if (sid && linkedAgent) setLiveSession(linkedAgent, sid, null);

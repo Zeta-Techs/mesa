@@ -4400,3 +4400,60 @@ fn set_session_step_assigns_and_clears() {
     assert_eq!(step(&conn), None, "空步骤名 = 移出");
     assert!(set_session_step_at(&conn, "", "s1", Some("x")).is_err());
 }
+
+#[test]
+fn resolve_live_session_file_follows_codex_zst_decompression_and_recompression() {
+    let dir = std::env::temp_dir().join(format!("mesa-zst-live-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let plain = dir.join("rollout-2026-10-21T00-20-12-s1.jsonl");
+    let zst = dir.join("rollout-2026-10-21T00-20-12-s1.jsonl.zst");
+
+    // 1) 尚未解压：只有 .jsonl.zst
+    let initial = concat!(
+        "{\"timestamp\":\"2026-10-20T16:20:13.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"你好\"}]}}\n",
+        "{\"timestamp\":\"2026-10-20T16:20:21.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"旧回答\"}]}}\n",
+    );
+    let compressed = zstd::stream::encode_all(initial.as_bytes(), 0).unwrap();
+    fs::write(&zst, &compressed).unwrap();
+    assert_eq!(resolve_live_session_file(&zst), zst);
+
+    // 监听尚未解压的 .jsonl.zst 时，同时纳入解压后的同目录 .jsonl
+    let (watch_dir, targets) = session_watch_targets(&zst.to_string_lossy());
+    assert_eq!(watch_dir, dir);
+    assert!(watch_event_matches(&[zst.clone()], &targets));
+    assert!(watch_event_matches(&[plain.clone()], &targets));
+
+    // 2) Codex 接回压缩旧会话：原地解压成 .jsonl 并写入新回合，同时删掉旧 .jsonl.zst
+    let resumed = format!(
+        "{initial}{{\"timestamp\":\"2026-12-02T01:15:20.954Z\",\"type\":\"turn_context\",\"payload\":{{\"approval_policy\":\"on-request\",\"approvals_reviewer\":\"user\",\"sandbox_policy\":{{\"type\":\"workspace-write\"}}}}}}\n\
+         {{\"timestamp\":\"2026-12-02T01:15:20.965Z\",\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"user\",\"content\":[{{\"type\":\"input_text\",\"text\":\"新提问\"}}]}}}}\n\
+         {{\"timestamp\":\"2026-12-02T01:16:01.432Z\",\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{{\"type\":\"output_text\",\"text\":\"新回答完整内容\"}}]}}}}\n\
+         {{\"timestamp\":\"2026-12-02T01:16:01.582Z\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\"}}}}\n"
+    );
+    fs::write(&plain, &resumed).unwrap();
+    // 两者短暂共存时也优先活的 .jsonl
+    assert_eq!(resolve_live_session_file(&zst), plain);
+
+    // 删除旧 .jsonl.zst 后，前端即便仍拿旧路径来读页 / 权限 / 尾部状态也能无缝命中新 .jsonl
+    fs::remove_file(&zst).unwrap();
+    let zst_str = zst.to_string_lossy().to_string();
+    assert_eq!(resolve_live_session_file(&zst), plain);
+    let page = conversation_page_impl("codex", &zst_str, None, None).unwrap();
+    let texts: Vec<&str> = page
+        .messages
+        .iter()
+        .flat_map(|m| m.blocks.iter().map(|b| b.text.as_str()))
+        .collect();
+    assert!(texts.contains(&"新提问"), "应读到解压后的新提问: {texts:?}");
+    assert!(texts.contains(&"新回答完整内容"), "应读到解压后的新回答: {texts:?}");
+    let mode = scan_mode_incremental(&zst_str, codex_mode_line).unwrap();
+    assert_eq!(mode.mode, "ask");
+    assert_eq!(tail_state_impl("codex", &zst_str), "settled");
+
+    // 3) 反向：后台把 .jsonl 重压成 .jsonl.zst 并删掉 .jsonl 后，拿旧 .jsonl 路径仍可回落
+    fs::write(&zst, &compressed).unwrap();
+    fs::remove_file(&plain).unwrap();
+    assert_eq!(resolve_live_session_file(&plain), zst);
+
+    let _ = fs::remove_dir_all(&dir);
+}

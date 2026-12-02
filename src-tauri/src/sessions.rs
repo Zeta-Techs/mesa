@@ -23,7 +23,32 @@ fn session_watchers() -> &'static Mutex<HashMap<String, SessionWatchEntry>> {
 }
 
 fn normalized_watch_path(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    crate::paths::path_key(&path.to_string_lossy())
+}
+
+/// Codex 旧 rollout 会被后台压缩为 `.jsonl.zst`，而接回续聊（resume）时 Codex 又会把 `.jsonl.zst`
+/// 原地解压回同目录 `.jsonl` 并删掉旧压缩包。前端或缓存拿着旧路径读记录 / 查签名 / 读权限 / 判尾部状态时，
+/// 透明解析到当前存活的兄弟文件（`.jsonl.zst` 已解压则优先用 `.jsonl`；`.jsonl` 已压缩则回落 `.jsonl.zst`），
+/// 避免整个续聊期间读文件一直失败丢回答。
+pub(crate) fn resolve_live_session_file(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(plain) = raw.strip_suffix(".jsonl.zst") {
+        let decompressed = PathBuf::from(format!("{plain}.jsonl"));
+        if decompressed.exists() {
+            return decompressed;
+        }
+        return path.to_path_buf();
+    }
+    if path.exists() {
+        return path.to_path_buf();
+    }
+    if raw.ends_with(".jsonl") {
+        let compressed = PathBuf::from(format!("{raw}.zst"));
+        if compressed.exists() {
+            return compressed;
+        }
+    }
+    path.to_path_buf()
 }
 
 fn session_watch_targets(file_path: &str) -> (PathBuf, Vec<String>) {
@@ -58,12 +83,17 @@ fn session_watch_targets(file_path: &str) -> (PathBuf, Vec<String>) {
         targets.push(normalized_watch_path(&parent));
         return (parent, targets);
     }
-    let path = PathBuf::from(expanded);
+    let path = resolve_live_session_file(&PathBuf::from(expanded));
     let parent = path
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
-    (parent, vec![normalized_watch_path(&path)])
+    let mut targets = vec![normalized_watch_path(&path)];
+    if let Some(plain) = path.to_string_lossy().strip_suffix(".jsonl.zst") {
+        // 尚在压缩态启动监听时一并纳入解压后的同目录 .jsonl，Codex 解压开写即触发刷新
+        targets.push(normalized_watch_path(Path::new(&format!("{plain}.jsonl"))));
+    }
+    (parent, targets)
 }
 
 fn watch_event_matches(paths: &[PathBuf], targets: &[String]) -> bool {
@@ -2754,7 +2784,8 @@ fn tail_state_impl(agent: &str, file_path: &str) -> String {
     if let Some(state) = crate::hooks::state_for_session_file(agent, file_path) {
         return state;
     }
-    let lines = last_lines(Path::new(file_path), 64 * 1024);
+    let resolved = resolve_live_session_file(Path::new(file_path));
+    let lines = last_lines(&resolved, 64 * 1024);
     if lines.is_empty() {
         return "unknown".into();
     }
@@ -3628,18 +3659,20 @@ fn scan_mode_incremental(
     parse: fn(&str) -> Option<SessionPermissionMode>,
 ) -> Option<SessionPermissionMode> {
     let cache = MODE_SCAN.get_or_init(|| Mutex::new(HashMap::new()));
-    let len = fs::metadata(file_path).ok()?.len();
+    let resolved = resolve_live_session_file(Path::new(file_path));
+    let cache_key = resolved.to_string_lossy().into_owned();
+    let len = fs::metadata(&resolved).ok()?.len();
     let (mut offset, mut last) = cache
         .lock()
         .ok()
-        .and_then(|m| m.get(file_path).cloned())
+        .and_then(|m| m.get(&cache_key).cloned())
         .unwrap_or((0, None));
     if len < offset {
         offset = 0;
         last = None;
     }
     if len > offset {
-        let mut f = fs::File::open(file_path).ok()?;
+        let mut f = fs::File::open(&resolved).ok()?;
         f.seek(SeekFrom::Start(offset)).ok()?;
         let mut buf = Vec::new();
         f.take(len - offset).read_to_end(&mut buf).ok()?;
@@ -3652,7 +3685,7 @@ fn scan_mode_incremental(
         }
         offset += end as u64;
         if let Ok(mut m) = cache.lock() {
-            m.insert(file_path.to_string(), (offset, last.clone()));
+            m.insert(cache_key, (offset, last.clone()));
         }
     }
     last
@@ -4001,7 +4034,7 @@ pub(crate) fn conversation_page_impl(
             }
         }
     }
-    let source = PathBuf::from(file_path);
+    let source = resolve_live_session_file(&PathBuf::from(file_path));
     let path = if source.exists() {
         source
     } else {
@@ -4137,6 +4170,7 @@ pub(crate) fn conversation_rest_impl(
         } else {
             PathBuf::from(file_path)
         };
+        let source = resolve_live_session_file(&source);
         let path = if source.exists() {
             source
         } else {
@@ -4217,7 +4251,7 @@ pub(crate) fn conversation_impl_raw(agent: &str, file_path: &str) -> Vec<ChatMes
             }
         }
     }
-    let path = PathBuf::from(&file_path);
+    let path = resolve_live_session_file(&PathBuf::from(&file_path));
     if agent == "grok" && path.exists() {
         if let Some(messages) = grok_history_messages(&path) {
             return messages;
@@ -5822,6 +5856,7 @@ pub async fn session_file_sig(file_path: String) -> Option<(u64, u64)> {
     } else {
         std::path::PathBuf::from(&file_path)
     };
+    let p = resolve_live_session_file(&p);
     let md = std::fs::metadata(p).ok()?;
     let mtime_ms = md
         .modified()

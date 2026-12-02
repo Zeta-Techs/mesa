@@ -132,6 +132,48 @@ test("跟会话：直接给路径就锁定；/clear 换了文件就改盯；只�
   assert.deepEqual(channelRelink(snap({ sessionId: "q1" }), cur, false), { kind: "hint", sessionId: "q1" });
   assert.deepEqual(channelRelink(snap({ sessionId: "q1" }), { ...cur, hint: "q1" }, false), { kind: "none" });
   assert.equal(sessionSwitchNote("clear"), "已开始新对话（/clear）");
+
+  // 同一段会话底层换路径（Codex 接回压缩旧会话将 .jsonl.zst 解压为 .jsonl，首次 Session 的 sessionSeq 仍为 0）：
+  // 返回 retarget 静默改盯新文件，不误走 switch 清空对话或插换会话提示
+  const zstLinked = {
+    filePath: "C:\\Users\\u\\.codex\\sessions\\2026\\10\\21\\rollout-a.jsonl.zst",
+    hint: "a",
+    sessionId: "a",
+    seenSeq: 0,
+  };
+  assert.deepEqual(
+    channelRelink(
+      snap({
+        agent: "codex",
+        kind: "codex",
+        sessionId: "a",
+        transcriptPath: "C:\\Users\\u\\.codex\\sessions\\2026\\10\\21\\rollout-a.jsonl",
+        sessionSeq: 0,
+      }),
+      zstLinked,
+      true,
+    ),
+    {
+      kind: "retarget",
+      path: "C:\\Users\\u\\.codex\\sessions\\2026\\10\\21\\rollout-a.jsonl",
+      sessionId: "a",
+    },
+  );
+  // 改盯成功后（路径等价，即使 Windows 大小写/分隔符不同）不再重复触发
+  assert.deepEqual(
+    channelRelink(
+      snap({
+        agent: "codex",
+        kind: "codex",
+        sessionId: "a",
+        transcriptPath: "c:/users/u/.codex/sessions/2026/10/21/rollout-a.jsonl",
+        sessionSeq: 0,
+      }),
+      { ...zstLinked, filePath: "C:\\Users\\u\\.codex\\sessions\\2026\\10\\21\\rollout-a.jsonl" },
+      true,
+    ),
+    { kind: "none" },
+  );
 });
 
 test("实时文字按行给预览", () => {
