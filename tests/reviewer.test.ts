@@ -1,0 +1,80 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  detectOriginalFigurePermits,
+  formatRuleTargetLine,
+  isReviewerInspectAgent,
+  shouldAutoRunReviewer,
+} from "../src/reviewer.ts";
+
+test("isReviewerInspectAgent allows only the 4 process-level readonly agents", () => {
+  for (const ok of ["claude-code", "codex", "kimi", "grok"]) {
+    assert.equal(isReviewerInspectAgent(ok), true);
+  }
+  for (const bad of ["qwen", "gemini", "opencode", "cursor", "codebuddy", "agy"]) {
+    assert.equal(isReviewerInspectAgent(bad), false);
+  }
+});
+
+test("shouldAutoRunReviewer triggers only for writing/final when enabled, eligible, and uncached", () => {
+  assert.equal(
+    shouldAutoRunReviewer({
+      stepKind: "writing",
+      autoReviewEnabled: true,
+      eligibleAgent: true,
+      hasCachedReport: false,
+      commitSha: "abc123",
+    }),
+    true,
+  );
+  assert.equal(
+    shouldAutoRunReviewer({
+      stepKind: "final",
+      autoReviewEnabled: true,
+      eligibleAgent: true,
+      hasCachedReport: false,
+      commitSha: "abc123",
+    }),
+    true,
+  );
+  assert.equal(
+    shouldAutoRunReviewer({
+      stepKind: "search",
+      autoReviewEnabled: true,
+      eligibleAgent: true,
+      hasCachedReport: false,
+      commitSha: "abc123",
+    }),
+    false,
+  );
+  assert.equal(
+    shouldAutoRunReviewer({
+      stepKind: "writing",
+      autoReviewEnabled: false,
+      eligibleAgent: true,
+      hasCachedReport: false,
+      commitSha: "abc123",
+    }),
+    false,
+  );
+  assert.equal(
+    shouldAutoRunReviewer({
+      stepKind: "writing",
+      autoReviewEnabled: true,
+      eligibleAgent: true,
+      hasCachedReport: true,
+      commitSha: "abc123",
+    }),
+    false,
+  );
+});
+
+test("K12 detectOriginalFigurePermits flags direct original-figure reuse and formats rule target line", () => {
+  const hits = detectOriginalFigurePermits(
+    "# Draft\nFig 1: 直接引原图自 Nature 2022 Fig. 3\nFig 2: 自绘示意图\nFig 3: Adapted from Smith et al. 2021\n",
+  );
+  assert.equal(hits.length, 2);
+  assert.equal(hits[0].line, 2);
+  assert.equal(hits[1].line, 4);
+  assert.match(formatRuleTargetLine("综述初稿", "我的综述团"), /我的综述团 · 综述初稿/);
+});

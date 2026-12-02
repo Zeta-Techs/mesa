@@ -1542,6 +1542,51 @@ fn derive_rework_thread(
                     checks_needs_human: None,
                 });
             }
+            if let Some(m) = member {
+                let sk = if m.workspace_name.is_empty() {
+                    m.name.as_str()
+                } else {
+                    m.workspace_name.as_str()
+                };
+                if let Some(rev) = crate::reviewer::latest_report_for_step_at(&snap.root, sk) {
+                    let text = if let Some(skip) = rev.skipped_reason.as_deref() {
+                        format!("审稿人本轮未出场：{skip}")
+                    } else if rev.findings.is_empty() {
+                        "审稿人已只读看过本轮改动，未列出阻塞项（供你参考）".into()
+                    } else {
+                        let top: Vec<String> = rev
+                            .findings
+                            .iter()
+                            .take(3)
+                            .map(|f| match f.location.as_deref() {
+                                Some(loc) => format!("[{loc}] {}", f.note),
+                                None => f.note.clone(),
+                            })
+                            .collect();
+                        format!(
+                            "审稿人看过 {} 处（待你判断）：{}",
+                            rev.findings.len(),
+                            top.join("；")
+                        )
+                    };
+                    timeline.push(GroupTimelineItemDto {
+                        id: format!("{}:reviewer:{idx}", rework.id),
+                        kind: "reviewer_note".into(),
+                        at: Some(rev.at),
+                        actor: "reviewer".into(),
+                        actor_name: "审稿人".into(),
+                        actor_avatar: Some("审".into()),
+                        model_label: Some(rev.model_label),
+                        step_n: Some(m.step_n),
+                        verb: Some("只读审阅".into()),
+                        text,
+                        chips: Vec::new(),
+                        checks_passed: None,
+                        checks_blocked: None,
+                        checks_needs_human: None,
+                    });
+                }
+            }
         }
 
         if let Some(save) = saved_entry {
@@ -2356,6 +2401,37 @@ fn build_overview_with_scan(snap: &Snapshot, scan: Option<&crate::sessions::Scan
             detail: format!("{}（{}）", po.reason, po.gate_reason),
             action_label: "去批准".into(),
             at: Some(po.at.clone()),
+        });
+    }
+    // P3 / K12：初稿/图清单出现直接引原图时，提前把要申请转载许可的图放进「要你」
+    let writing_member = members
+        .iter()
+        .find(|m| matches!(m.step_kind.as_str(), "writing" | "final") && m.worktree_path.is_some());
+    let permit_hits = crate::reviewer::scan_original_figure_permits(
+        &snap.root,
+        writing_member.and_then(|m| m.worktree_path.as_deref()).map(Path::new),
+    );
+    if !permit_hits.is_empty() {
+        let preview: Vec<String> = permit_hits
+            .iter()
+            .take(2)
+            .map(|h| format!("{}:{} {}", h.file, h.line, clip(&h.excerpt, 48)))
+            .collect();
+        todos.push(GroupTodoItemDto {
+            id: "k12:figure-permits".into(),
+            kind: "permit".into(),
+            priority: 3,
+            step_n: writing_member.map(|m| m.step_n),
+            step_name: writing_member.map(|m| m.name.clone()),
+            step_short_name: writing_member.map(|m| m.short_name.clone()),
+            step_avatar: writing_member.map(|m| m.avatar.clone()),
+            workspace_id: writing_member.and_then(|m| m.workspace_id.clone()),
+            thread_id: None,
+            thread_title: None,
+            title: format!("转载许可提前提醒 · {} 处原图引用", permit_hits.len()),
+            detail: format!("{}（建议尽早向出版商申请转载许可）", preview.join("；")),
+            action_label: "去看看".into(),
+            at: None,
         });
     }
     todos.sort_by(|a, b| a.priority.cmp(&b.priority).then_with(|| a.step_n.cmp(&b.step_n)));

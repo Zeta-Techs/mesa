@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 项目群 P3 落地：只读审稿人、长期要求沉淀（含 #63 同步我的团）与 K12 转载许可提前提醒
+
+落地 `docs/design-expert-roster.md` P3（§9 / §7.7 / 拍板第 63 条 / K12）：① `projects.rs` 槽位白名单新增 `reviewer`，`validate_slot_agent` 硬限为进程级只读四家 `INSPECT_AGENTS`（`claude-code / codex / kimi / grok`），非四家直接拒绝并给中文原因；② 后端新增 `reviewer.rs`，复用 `ai::ai_inspect_readonly` 在步骤工作区只读审阅、前后对非 `.ccode/` 文件做 SHA-256 字节校验防任何写盘、按 `(step_key, commit_sha)` 落 `.ccode/local/reviewer-cache.json` 同轮去重、结果逐行解析并经 `redact_sensitive_text` 脱敏、初稿/定稿自动审开关持久化在 `[group.reviewer]`；③ 长期要求「记住你的口径」经 `reviewer_remember_rule` 写入 `.ccode/project.toml` 对应步骤简报的「本步补充要求」（去重 + 密钥拦截），勾选「也记进我的团」（#63）时调 `task_packs::append_rule_to_pack_step` 同步更新自定义任务包同名步骤简报（尚无自建团时前端唤起 `SavePackModal`）；④ K12 `scan_original_figure_permits` 扫描初稿/图清单中的直接引原图字样，自动浮进项目群「要你」与评审页顶部提醒尽早申请转载许可；⑤ 评审页挂载 `ReviewerGroupPanel` + `RememberRuleCard`，成员页挂载 `审稿人（只读）` 绑定槽，线程详情页接入审稿人只读气泡。
+
 ### 2026-12-02 · 项目群 P2 落地：负责人提单、授权清单、硬封顶、K4/K14 与助手 MCP 协作工具
 
 落地 `docs/design-expert-roster.md` P2（§8 / §18.2–18.3 / §23 K4、K14 / §25.2 / §26.3–26.5）：① 后端新增 `delegation.rs` 与 `mesa_helper rework` 子命令，步骤工作区 AI 写 `.ccode/local/outbox-rework.jsonl` 后由 Mesa 汇总——严格按 `paths::same_path` 认发单方、按目标 `stepKind` 机械判类（绝不信 AI 自报）、仅允许指向上游、全正文密钥扫描拒收（§26.2 第 6 条）；② 授权清单持久化在 `.ccode/project.toml` 的 `[group.delegation]`（老项目无此段时 `configured = false` 默认全手动，群里出一次「按推荐开启」激活卡），三档分清（7 项默认自己办 / 5 项默认要你点可放开含 K4 `quota_auto_resume` / 3 项永远要你点写盘强剔除）；③ 硬封顶全在 Rust 侧执行（单件 ≤4 步、本项目每天自动发单 ≤3 张、同项目同时自动 ≤1 件、跨项目全局同时自动 ≤2 件、链上负责人再提单必进待批单、每步每天自动开轮 ≤4 轮），连续 3 次原样批准出放开建议卡（拍板第 64 条），项目群顶栏与成员页均支持「暂停自动」总开关；④ `project_group.rs` 增加 `pending_orders`、`delegation_promotions`、§8.1 负责人间问事折叠行（`peer_mail_summaries`，读自 `project_mail`）与 K14 交差固定三段（`handback_summary`，`mobile_workbench.rs` 复用 `overview_sync` 自动透传，评审留回电脑端）；⑤ `assistant_mcp.rs` 新增 `delegate`（与负责人共用同一套授权与封顶闸门）、`ask`（过脱敏、日封顶 `RELAY_CAP`）、`task_status`（只返短状态）、`stop`（停补料链）4 个工具；⑥ 成员页挂载 `DelegationSettings`、专家团右栏补齐「默认能自己办的事」、`task-md.ts` 上游问题说明接入 `mesa_helper rework`。

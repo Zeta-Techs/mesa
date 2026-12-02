@@ -25,7 +25,7 @@ L0 全局设置   settings.defaultProfiles / ai_profile_id / ai_profiles[fn]（�
 
 ## 存储与命令
 
-- 槽位绑定：SQLite `projects.task_bindings`（`slot → {profile, model?, effort?, permissionTier?}`）。白名单 `reader` / `chat` / `discuss` / `assistant` + `step:<步骤名>` 与 `step:<步骤名>#discuss|#lane|#schedule|#consult`（`valid_agent_binding_slot` / `parse_step_binding_slot`；步骤名禁止含 `#`，前后端双拦）；写 `set_project_agent_binding`（模型须在名单；`effort` 校验合法档名且 `assistant` 槽忽略；`permissionTier` 按槽职责校验——`chat` / `reader` 接 `discuss | ask | auto | full`、`step:<名>` 与 `#lane` 接写树三档 `ask | auto | full`、`discuss` / `assistant` / `#discuss` / `#consult` / `#schedule` 忽略权限预设）、读 `get_project_agent_binding`（无白名单校验）。
+- 槽位绑定：SQLite `projects.task_bindings`（`slot → {profile, model?, effort?, permissionTier?}`）。白名单 `reader` / `chat` / `discuss` / `assistant` / `reviewer` + `step:<步骤名>` 与 `step:<步骤名>#discuss|#lane|#schedule|#consult`（`valid_agent_binding_slot` / `parse_step_binding_slot`；步骤名禁止含 `#`，前后端双拦；`reviewer` 槽只读且硬限制为 `INSPECT_AGENTS` 四家 `claude-code / codex / kimi / grok`）；写 `set_project_agent_binding`（模型须在名单；`effort` 校验合法档名且 `assistant` 槽忽略；`permissionTier` 按槽职责校验——`chat` / `reader` 接 `discuss | ask | auto | full`、`step:<名>` 与 `#lane` 接写树三档 `ask | auto | full`、`discuss` / `assistant` / `reviewer` / `#discuss` / `#consult` / `#schedule` 忽略权限预设）、读 `get_project_agent_binding`（无白名单校验）。
 - 目标绑定：`tasks` 表 `agent + profile_id + model`（创建时写入，没开始过的目标可经 `task_update` 改；新建目标弹层不点 Agent/连接/模型就存空＝跟随项目默认，未绑目标开工与弹层摘要共用 `goalDefaultProfile`；model 列**追加队尾**——map_task 按位置索引，插中间静默串列，有回归测试钉住）。
 - 日程绑定：`schedules.json` `profile_id + model`（`#[serde(default)]` 兼容旧档；UpdateSchedulePatch 的 model 走 `Option<Option>+空串清空`，与 profileId 同口径；行内换配置连带清 model）。
 

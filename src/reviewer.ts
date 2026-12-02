@@ -1,0 +1,110 @@
+/**
+ * 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒纯逻辑（docs/design-expert-roster.md §9 / §7.7 / K12，P3）。
+ */
+
+export const REVIEWER_BINDING_SLOT = "reviewer";
+
+/** 进程级只读四家（与 Rust `consult::INSPECT_AGENTS` 严格镜像） */
+export const REVIEWER_INSPECT_AGENTS = new Set(["claude-code", "codex", "kimi", "grok"]);
+
+export interface ReviewerFindingDto {
+  location?: string | null;
+  note: string;
+  severity: "issue" | "question" | "suggestion" | string;
+}
+
+export interface ReviewerReportDto {
+  stepKey: string;
+  stepName: string;
+  commitSha: string;
+  at: string;
+  agent: string;
+  modelLabel: string;
+  costUsd?: number | null;
+  findings: ReviewerFindingDto[];
+  rawSummary: string;
+  readonlyVerified: boolean;
+  skippedReason?: string | null;
+}
+
+export interface ReviewerReadDto {
+  autoReviewEnabled: boolean;
+  eligibleAgent: boolean;
+  unavailableReason?: string | null;
+  connectionLabel?: string | null;
+  report?: ReviewerReportDto | null;
+}
+
+export interface FigurePermitNoticeDto {
+  file: string;
+  line: number;
+  excerpt: string;
+}
+
+export interface RememberRuleResultDto {
+  stepName: string;
+  ruleText: string;
+  updatedPackName?: string | null;
+}
+
+export function isReviewerInspectAgent(agentId: string): boolean {
+  return REVIEWER_INSPECT_AGENTS.has(agentId);
+}
+
+/** §9 自动看触发判定：仅 writing / final 步骤、项目开启自动审、连接支持只读、本提交尚未看过 */
+export function shouldAutoRunReviewer(input: {
+  stepKind: string;
+  autoReviewEnabled: boolean;
+  eligibleAgent: boolean;
+  hasCachedReport: boolean;
+  commitSha: string;
+}): boolean {
+  if (!input.autoReviewEnabled || !input.eligibleAgent || input.hasCachedReport) {
+    return false;
+  }
+  if (!input.commitSha.trim()) {
+    return false;
+  }
+  return input.stepKind === "writing" || input.stepKind === "final";
+}
+
+const PERMIT_KEYWORDS = [
+  "直接引原图",
+  "引用原图",
+  "原图引用",
+  "转载原图",
+  "转载许可",
+  "版权许可",
+  "reproduced from",
+  "reprinted from",
+  "adapted from",
+  "permission required",
+];
+
+/** K12 纯文本检测：初稿里出现直接引原图时提前标出要申请转载许可的位置 */
+export function detectOriginalFigurePermits(
+  content: string,
+  file = "manuscript/draft.md",
+): FigurePermitNoticeDto[] {
+  const hits: FigurePermitNoticeDto[] = [];
+  const lines = content.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    if (PERMIT_KEYWORDS.some((kw) => lower.includes(kw))) {
+      hits.push({
+        file,
+        line: i + 1,
+        excerpt: trimmed.slice(0, 120),
+      });
+    }
+  }
+  return hits;
+}
+
+export function formatRuleTargetLine(stepName: string, packName?: string | null): string {
+  return packName
+    ? `将同时写入本项目「${stepName}」简报与我的团「${packName} · ${stepName}」（已有其他项目不受影响）`
+    : `将写入本项目「${stepName}」简报的「本步补充要求」（以后新开对话也会带着）`;
+}

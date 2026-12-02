@@ -413,6 +413,8 @@ export function projectChatLaunch(
 
 /** 项目助手槽（2026-11-04）：只做无头问答、不启动 CLI 会话，开工弹层与步骤解析塔都不读它 */
 export const ASSISTANT_BINDING_SLOT = "assistant";
+/** 审稿人只读槽（P3 §9）：群里唯一不挂步骤的只读成员，仅限进程级只读四家 INSPECT_AGENTS */
+export const REVIEWER_BINDING_SLOT = "reviewer";
 
 /** 项目助手用谁答：assistant 槽专属绑定 > 项目默认（名册）；都没有返回 null（交给设置里「AI 功能」的连接） */
 export function projectAssistantLaunch(
