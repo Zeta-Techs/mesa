@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 项目群 P5 落地：流程外专家单路任务、定时职责挂成员与助手动手槽合规提示
+
+落地 `docs/design-expert-roster.md` P5（§17.7–17.8 / §26.4–26.6 / §26.10）：① `projects.rs` 槽位白名单新增 `assistant#work`（项目助手 · 动手）与 `expert:<id>`（流程外专家），均拒绝 `discuss` 权限档；② `experts.rs` 新增单路任务台账（`.ccode/local/specialist-tasks.jsonl`，出站脱敏、密钥拦截、同槽同时最多 1 路、严格拒绝向 `advisor` 派动手活）及 §26.6 `unattended_compliance_hint_for_profile`（识别 `AccountType::Official` 与 `subscription_quota::is_coding_plan_url`，只提示不拦截）；③ `scheduler.rs` 跑完且 `!noop` 时调 `deliver_schedule_result_to_member_inbox`，按 `linked_step` 或技能自动匹配（`lit-watch` 默认归检索负责人）把命中结果写入所属负责人待办箱（`kind = "schedule"`，去重），`project_group.rs` 同步派生群里定时职责动态 `schedule_threads` 与单路任务 `specialist_tasks`；④ `assistant_mcp.rs` 新增 `run_own`（开一路 `assistant#work`，上限 1 路）与 `apply_draft`（管理类文件改动提议卡，绝不直写项目盘）；⑤ 成员页签新增 `项目助手 · 动手`、`expert:<id>` 绑定槽与 §26.6 无人值守合规提示；定时任务页签行内展示所属成员头像与新建「交给谁」下拉；项目群呈现流程外专家/助手的活单路卡与定时职责动态。
+
 ### 2026-12-02 · 项目群 P4 落地：顾问与加专家三种办法、导入禁止键剥除、助手跨厂商会诊与群里研讨
 
 落地 `docs/design-expert-roster.md` P4（§17.5–17.7 / §26.4 / §26.10 / 附录 A）：① 后端新增 `experts.rs`，实现 `.ccode/experts/<id>.md` 附录 A 格式读写、内置 4 位只读顾问（统计/作图/方法学/领域模板）与 4 位流程外专家、导入 `.claude/agents/*.md` 与 `.codex/agents/*.toml` 自动剥除 `model / tools / permissionMode / sandbox / hooks / mcpServers / apiKey` 等禁止键并回传 `stripped_fields` 明示、顾问硬锁 `permission = "discuss"` 只读边界、每项目上限 6 位（拍板第 28 条）及全正文密钥拦截；② `assistant_mcp.rs` 新增 `propose_expert`（出起草卡，用户点「请进项目」才落盘）与 `consult`（只读第二意见，`pick_cross_vendor_inspect_profile` 默认优先挑选与主助手不同厂商的 `INSPECT_AGENTS` 连接）；③ `project_group.rs` 现算群里研讨线程摘要卡（`consult_threads`，读自 `.ccode/consults/`，只列每位成员一句结论与同模型族提醒，不总结不投票）与 `experts` 列表；④ 成员页签挂载顾问与流程外专家区及 `AddExpertModal` 三入口（内置/导入/自定义），项目群挂载 `GroupConsultCard` 与「请几位研讨…」入口，撤掉旧步骤卡 `TaskCardsSection` 的冗余「方案研讨」链接。

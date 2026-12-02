@@ -3912,8 +3912,9 @@ fn set_project_default_preset_at(
 /// assistant=项目助手，只做无头问答、不启动 CLI 会话，2026-11-04）。
 /// 步骤槽走 `step:<步骤名>` 前缀（B1）。读取侧
 /// （get_project_agent_binding）不做白名单校验，天然通用
-const PROJECT_AGENT_BINDING_SLOTS: &[&str] = &["reader", "discuss", "chat", "assistant", "reviewer"];
+const PROJECT_AGENT_BINDING_SLOTS: &[&str] = &["reader", "discuss", "chat", "assistant", "assistant#work", "reviewer"];
 const STEP_SLOT_PREFIX: &str = "step:";
+const EXPERT_SLOT_PREFIX: &str = "expert:";
 /// 成员（步骤负责人）下的子任务覆盖后缀（§20.5 拍板第 38 条）：
 /// `step:<步骤名>#discuss | #lane | #schedule | #consult`
 pub(crate) const MEMBER_TASK_SUFFIXES: &[&str] = &["discuss", "lane", "schedule", "consult"];
@@ -3936,10 +3937,13 @@ pub(crate) fn parse_step_binding_slot(slot: &str) -> Option<(&str, Option<&str>)
     }
 }
 
-/// 槽位合法性：固定槽在白名单，或合法的 `step:<步骤名>` / `step:<步骤名>#<任务>`
-fn valid_agent_binding_slot(slot: &str) -> bool {
+/// 槽位合法性：固定槽在白名单（含 assistant#work / reviewer），或合法的 `step:<步骤名>[#<任务>]` / `expert:<id>`
+pub(crate) fn valid_agent_binding_slot(slot: &str) -> bool {
     if PROJECT_AGENT_BINDING_SLOTS.contains(&slot) {
         return true;
+    }
+    if let Some(expert_id) = slot.strip_prefix(EXPERT_SLOT_PREFIX) {
+        return crate::experts::sanitize_expert_id(expert_id).is_ok();
     }
     parse_step_binding_slot(slot).is_some()
 }
@@ -3979,8 +3983,10 @@ fn accept_binding_permission_tier(slot: &str, raw: Option<&str>) -> Result<Optio
     if !BINDING_PERMISSION_TIERS.contains(&trimmed) {
         return Err(format!("未知权限档位：{trimmed}"));
     }
-    if slot.starts_with(STEP_SLOT_PREFIX) && trimmed == "discuss" {
-        return Err("科研步骤需要写入工作区，不支持预设「先出方案」".to_string());
+    if (slot.starts_with(STEP_SLOT_PREFIX) || slot == "assistant#work" || slot.starts_with(EXPERT_SLOT_PREFIX))
+        && trimmed == "discuss"
+    {
+        return Err("需要写入工作副本的槽位不支持预设「先出方案」".to_string());
     }
     Ok(Some(trimmed.to_string()))
 }

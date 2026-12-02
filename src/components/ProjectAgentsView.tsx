@@ -74,9 +74,11 @@ import AddExpertModal from "./AddExpertModal";
 import {
   canAddMoreExperts,
   expertRoleLabel,
+  expertSlotKey,
   MAX_PROJECT_EXPERTS,
   type ExpertDto,
 } from "../experts";
+import { ASSISTANT_WORK_SLOT, unattendedComplianceNotice } from "../p5-group";
 
 const EMPTY_AGENTS: DetectResult[] = [];
 
@@ -587,8 +589,10 @@ export default function ProjectAgentsView({
       slot === CHAT_BINDING_SLOT ||
       slot === DISCUSS_BINDING_SLOT ||
       slot === ASSISTANT_BINDING_SLOT ||
+      slot === ASSISTANT_WORK_SLOT ||
       slot === REVIEWER_BINDING_SLOT ||
       slot === READER_BINDING_SLOT ||
+      slot.startsWith("expert:") ||
       slot.startsWith("step:"),
   );
   const inherited = useMemo(() => {
@@ -1279,10 +1283,18 @@ export default function ProjectAgentsView({
                                     : "discuss";
                               const subEligible =
                                 task === "schedule" ? scheduleProfiles : stepSlotProfiles;
+                              const subSchedProfile =
+                                task === "schedule"
+                                  ? (subBinding?.profile
+                                      ? profiles.find((p) => p.id === subBinding.profile)
+                                      : effProfile)
+                                  : null;
                               const note =
-                                task === "discuss" && !subBinding && legacyDiscussLabel
-                                  ? `跟随干活（以前商量统一用 ${legacyDiscussLabel}，现改按成员走）`
-                                  : undefined;
+                                task === "schedule"
+                                  ? (unattendedComplianceNotice(subSchedProfile) ?? undefined)
+                                  : task === "discuss" && !subBinding && legacyDiscussLabel
+                                    ? `跟随干活（以前商量统一用 ${legacyDiscussLabel}，现改按成员走）`
+                                    : undefined;
                               return (
                                 <SlotCard
                                   key={subSlot}
@@ -1333,7 +1345,17 @@ export default function ProjectAgentsView({
                 const revBinding = taskBindings[REVIEWER_BINDING_SLOT];
                 const revProfiles = stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent));
                 const revInheritedOk = Boolean(inherited.agentId && isReviewerInspectAgent(inherited.agentId));
+                const workBinding = taskBindings[ASSISTANT_WORK_SLOT];
+                const workEffProfile =
+                  (workBinding?.profile
+                    ? profiles.find((p) => p.id === workBinding.profile)
+                    : null) ??
+                  (inherited.profileId
+                    ? profiles.find((p) => p.id === inherited.profileId)
+                    : null);
+                const workComplianceNote = unattendedComplianceNotice(workEffProfile);
                 return (
+                  <>
                   <SlotCard
                     label="审稿人（只读）"
                     tag={revBinding ? "已指定" : revInheritedOk ? "跟随默认" : "需绑定四家之一"}
@@ -1358,6 +1380,28 @@ export default function ProjectAgentsView({
                     onClear={() => void saveSlotBinding(REVIEWER_BINDING_SLOT, "", "")}
                     onAdd={() => setPage("profiles")}
                   />
+                  <SlotCard
+                    label="项目助手 · 动手"
+                    tag={workBinding ? "已指定" : "跟随默认"}
+                    marked={Boolean(workBinding)}
+                    binding={workBinding}
+                    unboundAgentId={inherited.agentId}
+                    unboundProfileId={inherited.profileId}
+                    unboundLine={inherited.line}
+                    unboundDetail={inherited.detail}
+                    note={workComplianceNote ?? "用于不属于任何步骤的「助手的活」（隔离副本单路，同时最多 1 路）"}
+                    eligibleProfiles={stepSlotProfiles}
+                    agents={agents}
+                    defaultProfiles={defaultProfiles}
+                    presetMode="step"
+                    disabled={saving || stepSlotProfiles.length === 0}
+                    onPick={(pid, mid, eff, perm) =>
+                      void saveSlotBinding(ASSISTANT_WORK_SLOT, pid, mid, eff ?? null, perm ?? null)
+                    }
+                    onClear={() => void saveSlotBinding(ASSISTANT_WORK_SLOT, "", "")}
+                    onAdd={() => setPage("profiles")}
+                  />
+                  </>
                 );
               })()}
             </ul>
@@ -1388,7 +1432,10 @@ export default function ProjectAgentsView({
               </p>
             ) : (
               <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                {experts.map((exp) => (
+                {experts.map((exp) => {
+                  const slot = expertSlotKey(exp.id);
+                  const expBinding = taskBindings[slot];
+                  return (
                   <li
                     key={exp.id}
                     className="flex flex-col justify-between rounded-xl border border-hairline px-3 py-2.5 text-xs"
@@ -1403,6 +1450,32 @@ export default function ProjectAgentsView({
                       <p className="mt-1 text-micro text-l2">{exp.summary}</p>
                       {exp.boundary && (
                         <p className="mt-0.5 text-micro text-l4">边界：{exp.boundary}</p>
+                      )}
+                      {exp.role === "specialist" && (
+                        <div className="mt-2">
+                          <ul className="list-none">
+                            <SlotCard
+                              label={`${exp.name} · 动手连接`}
+                              tag={expBinding ? "已指定" : "跟随默认"}
+                              marked={Boolean(expBinding)}
+                              binding={expBinding}
+                              unboundAgentId={inherited.agentId}
+                              unboundProfileId={inherited.profileId}
+                              unboundLine={inherited.line}
+                              unboundDetail={inherited.detail}
+                              eligibleProfiles={stepSlotProfiles}
+                              agents={agents}
+                              defaultProfiles={defaultProfiles}
+                              presetMode="step"
+                              disabled={saving || stepSlotProfiles.length === 0}
+                              onPick={(pid, mid, eff, perm) =>
+                                void saveSlotBinding(slot, pid, mid, eff ?? null, perm ?? null)
+                              }
+                              onClear={() => void saveSlotBinding(slot, "", "")}
+                              onAdd={() => setPage("profiles")}
+                            />
+                          </ul>
+                        </div>
                       )}
                     </div>
                     <div className="mt-2 flex items-center justify-between border-t border-hairline pt-1.5 text-micro text-l4">
@@ -1426,7 +1499,8 @@ export default function ProjectAgentsView({
                       </button>
                     </div>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             )}
             <AddExpertModal

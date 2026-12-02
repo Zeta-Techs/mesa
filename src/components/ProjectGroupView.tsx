@@ -740,6 +740,110 @@ export default function ProjectGroupView({
         />
       )}
 
+      {/* P5 §17.7 & §26.4：流程外专家单路任务与助手的活（assistant#work） */}
+      {(overview.specialistTasks?.filter((t) => t.status === "active").length ?? 0) > 0 && (
+        <div className="space-y-2" aria-label="流程外专家与助手单路任务">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-micro font-medium text-l3">
+              流程外专家 / 助手的活 ·{" "}
+              {overview.specialistTasks!.filter((t) => t.status === "active").length} 路
+            </span>
+          </div>
+          {overview.specialistTasks!
+            .filter((t) => t.status === "active")
+            .map((task) => (
+              <div
+                key={task.id}
+                className="ccode-well rounded-xl border border-hairline px-3.5 py-2.5 text-xs"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-l1">
+                      {task.ownerName} · {task.title}
+                    </p>
+                    <p className="mt-0.5 text-micro text-l2">{task.instructions}</p>
+                    {task.deliver && (
+                      <p className="mt-0.5 font-mono text-micro text-l4">
+                        预期交付：{task.deliver}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={delegBusy}
+                      onClick={() => {
+                        void invoke("specialist_task_resolve", {
+                          projectRoot: project.path,
+                          taskId: task.id,
+                          status: "done",
+                        })
+                          .then(() => {
+                            toast(`已完结「${task.title}」`, "success");
+                            setLocalTick((n) => n + 1);
+                          })
+                          .catch((r) => toast(`操作失败：${String(r)}`, "error"));
+                      }}
+                      className={secondaryActionClass}
+                    >
+                      验收完成
+                    </button>
+                    <button
+                      type="button"
+                      disabled={delegBusy}
+                      onClick={() => {
+                        void invoke("specialist_task_resolve", {
+                          projectRoot: project.path,
+                          taskId: task.id,
+                          status: "stopped",
+                        })
+                          .then(() => {
+                            toast(`已停掉「${task.title}」`, "info");
+                            setLocalTick((n) => n + 1);
+                          })
+                          .catch((r) => toast(`操作失败：${String(r)}`, "error"));
+                      }}
+                      className={ghostActionClass}
+                    >
+                      停掉
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+        </div>
+      )}
+
+      {/* P5 §17.8：挂到成员的定时职责最近动态（如文献雷达命中） */}
+      {(overview.scheduleThreads?.length ?? 0) > 0 && (
+        <div className="space-y-1.5" aria-label="成员定时职责动态">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-micro font-medium text-l3">
+              定时职责动态 · {overview.scheduleThreads!.length}
+            </span>
+          </div>
+          {overview.scheduleThreads!.map((st) => (
+            <div
+              key={`${st.scheduleId}:${st.lastRunAt}`}
+              className="ccode-well flex items-start gap-2 rounded-xl border border-hairline px-3 py-2 text-xs"
+            >
+              <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-inset text-micro font-medium text-l1">
+                {st.assigneeAvatar}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-l1">
+                  {st.assigneeName} · {st.scheduleName}
+                  {typeof st.newEntries === "number" && st.newEntries > 0
+                    ? `（命中 ${st.newEntries} 篇）`
+                    : ""}
+                </p>
+                <p className="mt-0.5 truncate text-micro text-l3">{st.summary}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* P4 §17.5：群里只读研讨线程卡（每位各一句结论，点开宽屏对照，Mesa 不总结不投票） */}
       {(overview.consultThreads?.length ?? 0) > 0 && (
         <div className="space-y-2" aria-label="群里研讨线程列表">

@@ -15,6 +15,7 @@ import type { RunOverviewInput } from "./run-overview.ts";
 import type { OwnerFactStatsDto } from "./owner-inbox.ts";
 import type { DelegationPromotionDto, PendingOrderDto } from "./delegation.ts";
 import type { ExpertDto } from "./experts.ts";
+import type { GroupScheduleThreadDto, SpecialistTaskDto } from "./p5-group.ts";
 
 export interface GroupConsultMemberConclusionDto {
   name: string;
@@ -230,6 +231,10 @@ export interface GroupOverviewDto {
   consultThreads?: GroupConsultSummaryDto[];
   /** P4 / §17.7：项目已请的顾问与流程外专家 */
   experts?: ExpertDto[];
+  /** P5 / §17.7 & §26.4：流程外专家单路任务与助手的活 */
+  specialistTasks?: SpecialistTaskDto[];
+  /** P5 / §17.8：挂到成员的定时职责最近动态 */
+  scheduleThreads?: GroupScheduleThreadDto[];
 }
 
 /** 是否有项目群：P0–P5 仅对已套流程步骤的科研项目启用（拍板第 1、37 条） */

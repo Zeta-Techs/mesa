@@ -107,6 +107,18 @@ pub struct ProposedExpertDto {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct ProposedDraftApplyDto {
+    /// task_md | brief_rule | memory | schedule | delegation
+    pub target_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_path: Option<String>,
+    pub title: String,
+    pub summary: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct AssistantProposalsDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_order: Option<ProposedWorkOrderDto>,
@@ -114,6 +126,8 @@ pub struct AssistantProposalsDto {
     pub rework_order: Option<ProposedReworkOrderDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposed_expert: Option<ProposedExpertDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_apply: Option<ProposedDraftApplyDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memories: Vec<ProposedMemoryDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -127,6 +141,7 @@ impl AssistantProposalsDto {
         self.work_order.is_none()
             && self.rework_order.is_none()
             && self.proposed_expert.is_none()
+            && self.draft_apply.is_none()
             && self.memories.is_empty()
             && self.actions.is_empty()
             && self.guide_headings.is_empty()
@@ -304,6 +319,8 @@ impl McpSession {
             "stop" => self.handle_stop(args),
             "propose_expert" => self.handle_propose_expert(args),
             "consult" => self.handle_consult(args),
+            "run_own" => self.handle_run_own(args),
+            "apply_draft" => self.handle_apply_draft(args),
             other => Err(format!("未知工具：{other}")),
         }
     }
@@ -808,6 +825,64 @@ impl McpSession {
         }))
         .map_err(|e| e.to_string())
     }
+
+    /// P5（§26.4 / §26.5）：项目助手开一路「助手的活」（assistant#work 隔离副本单路，同时最多 1 路）
+    fn handle_run_own(&self, args: &Value) -> Result<String, String> {
+        let title = req_str(args, "title", 120)?;
+        let instructions = req_str(args, "instructions", 4000)?;
+        let deliver = opt_str(args, "deliver", 200);
+        let root = Path::new(&self.project_root);
+        let task = crate::experts::dispatch_specialist_task_at(
+            root,
+            "assistant#work",
+            title,
+            instructions,
+            deliver,
+        )?;
+        serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "id": task.id,
+            "ownerSlot": task.owner_slot,
+            "title": task.title,
+            "message": "已登记一路「助手的活」（隔离副本单路，完成后需用户验收写回）"
+        }))
+        .map_err(|e| e.to_string())
+    }
+
+    /// P5（§26.4）：起草管理类文件改动卡片（任务书草稿 / 长期要求 / 记忆 / 定时任务 / 授权清单），只出卡，用户点「应用」才写
+    fn handle_apply_draft(&mut self, args: &Value) -> Result<String, String> {
+        let target_kind = req_str(args, "targetKind", 40)?;
+        if !matches!(
+            target_kind.as_str(),
+            "task_md" | "brief_rule" | "memory" | "schedule" | "delegation"
+        ) {
+            return Err("targetKind 必须是 task_md / brief_rule / memory / schedule / delegation 之一".into());
+        }
+        let title = req_str(args, "title", 100)?;
+        let summary = req_str(args, "summary", 300)?;
+        let content = req_str(args, "content", 8000)?;
+        let target_path = opt_str(args, "targetPath", 200).and_then(|p| sanitize_rel_path(&p));
+        for s in [&title, &summary, &content] {
+            if crate::sessions::redact_sensitive_text(s) != *s {
+                return Err("草稿内容命中疑似密钥或令牌，按合规红线已拒收".into());
+            }
+        }
+        self.proposals.draft_apply = Some(ProposedDraftApplyDto {
+            target_kind: target_kind.clone(),
+            target_path,
+            title: title.clone(),
+            summary,
+            content,
+        });
+        self.flush_proposals()?;
+        serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "targetKind": target_kind,
+            "title": title,
+            "message": "已生成管理类文件改动提议卡，尚未落盘，等待用户点击「应用」后写入"
+        }))
+        .map_err(|e| e.to_string())
+    }
 }
 
 /// 跨厂商只读会诊挑选器（§26.4 / §26.10）：优先挑与主助手不同 agent 的进程级只读四家连接，实在没有才退回同家
@@ -1131,6 +1206,34 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["question"]
             }
+        },
+        {
+            "name": "run_own",
+            "description": "当任务不属于任何步骤（如项目汇总、研究过程报告、跨步一致性核对、脚本查数据）时，由项目助手在隔离副本开一路「助手的活」（同时最多 1 路，验收后写回）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "简短任务标题" },
+                    "instructions": { "type": "string", "description": "要查或要汇总的具体说明" },
+                    "deliver": { "type": "string", "description": "预期产出文件路径（可省）" }
+                },
+                "required": ["title", "instructions"]
+            }
+        },
+        {
+            "name": "apply_draft",
+            "description": "起草管理类文件（任务书草稿、长期要求、项目记忆、定时任务、授权清单）的改动确认卡；绝不直接改盘，等用户点击「应用」才写入。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "targetKind": { "type": "string", "enum": ["task_md", "brief_rule", "memory", "schedule", "delegation"] },
+                    "targetPath": { "type": "string", "description": "项目内相对路径（可省）" },
+                    "title": { "type": "string", "description": "改动卡标题" },
+                    "summary": { "type": "string", "description": "一句话改动摘要" },
+                    "content": { "type": "string", "description": "待应用的草稿内容" }
+                },
+                "required": ["targetKind", "title", "summary", "content"]
+            }
         }
     ])
 }
@@ -1218,7 +1321,7 @@ mod tests {
         let list = sess
             .handle_message(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
             .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 19);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 21);
 
         let group = sess
             .handle_message(&json!({
@@ -1473,6 +1576,76 @@ mod tests {
         let (picked2, cross2) = pick_cross_vendor_inspect_profile(&only_claude, "claude-code");
         assert!(!cross2, "无其他只读厂商时回落同家只读连接（绝不挑 qwen）");
         assert_eq!(picked2.unwrap().agent, "claude-code");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mcp_p5_run_own_enforces_single_lane_and_apply_draft_never_mutates_project_files() {
+        let tmp = std::env::temp_dir().join(format!("mesa-mcp-p5-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let props = tmp.join("proposals.json");
+        let mut sess = McpSession::new(tmp.to_string_lossy().into_owned(), Some(props.clone()));
+
+        // 第一路 run_own 成功
+        let r1 = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 50,
+                "method": "tools/call",
+                "params": {
+                    "name": "run_own",
+                    "arguments": {
+                        "title": "跨步术语一致性核对",
+                        "instructions": "核对大纲与初稿里的缩写是否一致",
+                        "deliver": "output/term-check.md"
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(r1["result"]["isError"], false);
+
+        // 同时开第二路必须被 1 路上限拦下（§26.5）
+        let r2 = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 51,
+                "method": "tools/call",
+                "params": {
+                    "name": "run_own",
+                    "arguments": {
+                        "title": "第二路并行的活",
+                        "instructions": "尝试并发"
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(r2["result"]["isError"], true);
+
+        // apply_draft 只写提案卡，不直接改项目文件
+        let a1 = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 52,
+                "method": "tools/call",
+                "params": {
+                    "name": "apply_draft",
+                    "arguments": {
+                        "targetKind": "brief_rule",
+                        "targetPath": ".ccode/project.toml",
+                        "title": "补充英文时态要求",
+                        "summary": "描述已有文献统一用一般过去时",
+                        "content": "- 描述已有文献统一用一般过去时"
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(a1["result"]["isError"], false);
+        assert!(!tmp.join(".ccode/project.toml").exists(), "apply_draft 绝不直接写盘");
+        let saved: AssistantProposalsDto =
+            serde_json::from_str(&std::fs::read_to_string(&props).unwrap()).unwrap();
+        assert_eq!(saved.draft_apply.unwrap().target_kind, "brief_rule");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
