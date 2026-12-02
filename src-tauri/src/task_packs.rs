@@ -543,6 +543,62 @@ pub async fn list_task_packs() -> Result<Vec<TaskPackDto>, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// P3（§7.7 / 拍板第 63 条）：把确认沉淀的「本步补充要求」同步写进用户「我的团」对应步骤的简报
+pub(crate) fn append_rule_to_pack_step(
+    pack_id: &str,
+    step_name: &str,
+    rule_text: &str,
+) -> Result<String, String> {
+    let root = packs_root()?;
+    let packs = list_at(&root);
+    let Some(mut pack) = packs.into_iter().find(|p| p.id == pack_id) else {
+        return Err(format!("找不到任务包：{pack_id}"));
+    };
+    let Some(step) = pack
+        .steps
+        .iter_mut()
+        .find(|s| s.name == step_name || crate::project_group::short_step_name(&s.name) == crate::project_group::short_step_name(step_name))
+    else {
+        return Err(format!("「{}」中没有匹配的步骤「{step_name}」", pack.name));
+    };
+    step.brief = crate::reviewer::append_rule_to_brief(&step.brief, rule_text);
+    let mut names: Vec<String> = Vec::new();
+    for s in &pack.steps {
+        for k in s
+            .skills
+            .iter()
+            .chain(s.required_skills.iter())
+            .chain(s.checks.iter().map(|c| &c.skill))
+        {
+            if !names.contains(k) {
+                names.push(k.clone());
+            }
+        }
+    }
+    let skill_dirs = crate::skills::user_skill_dirs(&names)?;
+    let extras = SaveExtras {
+        based_on: pack.based_on.clone(),
+        project_settings: if pack.project_settings.is_empty() {
+            None
+        } else {
+            Some(pack.project_settings.clone())
+        },
+        trigger: pack.trigger.clone(),
+        ..Default::default()
+    };
+    let saved = save_with_trigger_at(
+        &root,
+        Some(&pack.id),
+        &pack.name,
+        &pack.description,
+        pack.params,
+        pack.steps,
+        &skill_dirs,
+        extras,
+    )?;
+    Ok(saved.name)
+}
+
 /// 另存为我的任务：步骤用到的用户技能一并快照进包。id 给了就是覆盖那一个（同名覆盖的确认在前端）。
 /// `based_on`：内置模板「另存为我的版本」与内置升级后「保留我的 / 按勾选更新」时给，记这次对照的内置原样
 #[tauri::command]

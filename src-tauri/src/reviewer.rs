@@ -1,0 +1,818 @@
+//! 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒（docs/design-expert-roster.md §9 / §7.7 / §23 K12，P3）。
+//!
+//! 硬约束：
+//! - 审稿人是群里唯一不挂步骤的只读成员，绑定槽 `reviewer`，仅限 `INSPECT_AGENTS` 四家；
+//!   未绑时跟随项目默认，项目默认不在四家里则不出场并明确写明原因。
+//! - 调用 `ai::ai_inspect_readonly(project_root = 步骤工作区)` 前后对工作区非 `.ccode/` 文件做 SHA-256 校验，
+//!   实证只读不改工作区任何字节；所有输出离开 Rust 前一律过 `redact_sensitive_text`。
+//! - 同一轮次 + 同一工作区提交 SHA 自动去重（`.ccode/local/reviewer-cache.json`），除非用户显式点重跑。
+//! - 审稿人不打分、不判通过、不写核验通过、不替用户保存、不提补料单。
+//! - 长期要求（「记住你的口径」）写回 `.ccode/project.toml` 对应步骤 `brief` 的「本步补充要求」，
+//!   勾选「也记进我的团」（#63）时同步写入对应自定义任务包的同名步骤简报。
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::consult::INSPECT_AGENTS;
+use crate::paths::same_path;
+use crate::profiles::Profile;
+use crate::projects::{read_config_at, write_config_at, ProjectDto};
+use crate::sessions::{expand_tilde, now_iso, redact_sensitive_text};
+
+const REVIEWER_CACHE_REL: &str = ".ccode/local/reviewer-cache.json";
+const REVIEWER_LOCK_REL: &str = ".ccode/local/.reviewer.lock";
+const RULE_HEADER: &str = "本步补充要求：";
+
+// ===== DTO =====
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewerFindingDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    pub note: String,
+    /// issue | question | suggestion
+    pub severity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewerReportDto {
+    pub step_key: String,
+    pub step_name: String,
+    pub commit_sha: String,
+    pub at: String,
+    pub agent: String,
+    pub model_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    pub findings: Vec<ReviewerFindingDto>,
+    pub raw_summary: String,
+    /// 审核前后工作区文件字节哈希完全一致
+    pub readonly_verified: bool,
+    /// 若项目默认连接不在四家只读列表里，审稿人不出场并在此说明原因
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewerReadDto {
+    pub auto_review_enabled: bool,
+    pub eligible_agent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<ReviewerReportDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FigurePermitNoticeDto {
+    pub file: String,
+    pub line: usize,
+    pub excerpt: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RememberRuleResultDto {
+    pub step_name: String,
+    pub rule_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_pack_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ReviewerCache {
+    /// key = "{step_key}@{commit_sha}"
+    reports: BTreeMap<String, ReviewerReportDto>,
+}
+
+// ===== 设置读写（.ccode/project.toml [group.reviewer]） =====
+
+pub(crate) fn read_auto_review_enabled_at(root: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(root.join(".ccode").join("project.toml")) else {
+        return true;
+    };
+    let Ok(val) = text.parse::<toml::Value>() else {
+        return true;
+    };
+    val.get("group")
+        .and_then(|g| g.get("reviewer"))
+        .and_then(|r| r.get("auto_review_enabled"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
+pub(crate) fn write_auto_review_enabled_at(root: &Path, enabled: bool) -> Result<bool, String> {
+    let dir = root.join(".ccode");
+    fs::create_dir_all(&dir).map_err(|e| format!("创建 .ccode 目录失败：{e}"))?;
+    let lock_path = root.join(REVIEWER_LOCK_REL);
+    if let Some(p) = lock_path.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    let _lock = crate::storage::lock_at(&lock_path)?;
+    let toml_path = dir.join("project.toml");
+    let existing = fs::read_to_string(&toml_path).unwrap_or_default();
+    let mut doc: toml::Table = if existing.trim().is_empty() {
+        toml::Table::new()
+    } else {
+        existing
+            .parse::<toml::Table>()
+            .map_err(|e| format!("解析 project.toml 失败：{e}"))?
+    };
+    let group_entry = doc
+        .entry("group".to_string())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    if let Some(gt) = group_entry.as_table_mut() {
+        let rev_entry = gt
+            .entry("reviewer".to_string())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let Some(rt) = rev_entry.as_table_mut() {
+            rt.insert("auto_review_enabled".into(), toml::Value::Boolean(enabled));
+        }
+    }
+    let serialized = toml::to_string_pretty(&doc).map_err(|e| format!("序列化 project.toml 失败：{e}"))?;
+    fs::write(&toml_path, serialized).map_err(|e| format!("写入 project.toml 失败：{e}"))?;
+    Ok(enabled)
+}
+
+// ===== 缓存读写（同轮 + 同提交去重） =====
+
+fn cache_key(step_key: &str, commit_sha: &str) -> String {
+    format!("{}@{}", step_key.trim(), commit_sha.trim())
+}
+
+fn read_cache_at(root: &Path) -> ReviewerCache {
+    fs::read_to_string(root.join(REVIEWER_CACHE_REL))
+        .ok()
+        .and_then(|t| serde_json::from_str::<ReviewerCache>(&t).ok())
+        .unwrap_or_default()
+}
+
+fn write_cache_at(root: &Path, cache: &ReviewerCache) -> Result<(), String> {
+    let path = root.join(REVIEWER_CACHE_REL);
+    if let Some(p) = path.parent() {
+        fs::create_dir_all(p).map_err(|e| format!("建审稿缓存目录失败：{e}"))?;
+    }
+    let bytes = serde_json::to_vec_pretty(cache).map_err(|e| e.to_string())?;
+    crate::storage::atomic_write(&path, &bytes, true)
+}
+
+pub(crate) fn latest_report_for_step_at(root: &Path, step_key: &str) -> Option<ReviewerReportDto> {
+    let cache = read_cache_at(root);
+    cache
+        .reports
+        .into_values()
+        .filter(|r| r.step_key == step_key)
+        .max_by(|a, b| a.at.cmp(&b.at))
+}
+
+// ===== 审稿人连接解析（只认 INSPECT_AGENTS 四家） =====
+
+pub(crate) fn resolve_reviewer_binding<'a>(
+    project: Option<&ProjectDto>,
+    profiles: &'a [Profile],
+) -> Result<(&'a Profile, Option<String>, Option<String>), String> {
+    let Some(proj) = project else {
+        return Err("项目尚未注册，无法解析审稿人连接".into());
+    };
+    if let Some(binding) = proj.task_bindings.get("reviewer") {
+        let Some(p) = profiles.iter().find(|p| p.id == binding.profile) else {
+            return Err("审稿人绑定的连接已删除，请在「成员」页重新选择".into());
+        };
+        if !INSPECT_AGENTS.contains(&p.agent.as_str()) {
+            return Err(format!(
+                "审稿人必须保持进程级只读，仅支持 Claude Code / Codex / Kimi / Grok，当前绑定为 {}",
+                p.agent
+            ));
+        }
+        return Ok((p, binding.model.clone(), binding.effort.clone()));
+    }
+    if let Some(agent) = proj.default_agent.as_deref().filter(|s| !s.trim().is_empty()) {
+        if !INSPECT_AGENTS.contains(&agent) {
+            return Err(format!(
+                "审稿人未单独绑定，而项目默认连接（{agent}）暂不支持进程级只读看文件，本轮不出场；可在「成员」页为审稿人绑定 Claude Code / Codex / Kimi / Grok"
+            ));
+        }
+        let pid = proj.default_profiles.get(agent);
+        let p = pid
+            .and_then(|id| profiles.iter().find(|p| &p.id == id))
+            .or_else(|| profiles.iter().find(|p| p.agent == agent));
+        if let Some(p) = p {
+            let model = proj.default_models.get(agent).cloned();
+            let effort = proj.default_presets.get(agent).and_then(|x| x.effort.clone());
+            return Ok((p, model, effort));
+        }
+    }
+    Err("尚未配置支持只读审阅的连接（Claude Code / Codex / Kimi / Grok），请在「成员」页为审稿人绑定".into())
+}
+
+// ===== 工作区只读字节校验（§13 P3 验收硬要求） =====
+
+pub(crate) fn snapshot_worktree_hashes(dir: &Path) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    fn walk(base: &Path, cur: &Path, out: &mut BTreeMap<String, String>) {
+        let Ok(entries) = fs::read_dir(cur) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name_s = name.to_string_lossy();
+            if name_s == ".git" || name_s == ".ccode" || name_s == "node_modules" || name_s == "target" {
+                continue;
+            }
+            if path.is_dir() {
+                walk(base, &path, out);
+            } else if path.is_file() {
+                if let Ok(bytes) = fs::read(&path) {
+                    let rel = path
+                        .strip_prefix(base)
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_else(|_| name_s.into_owned());
+                    let hash = format!("{:x}", Sha256::digest(&bytes));
+                    out.insert(rel, hash);
+                }
+            }
+        }
+    }
+    if dir.is_dir() {
+        walk(dir, dir, &mut map);
+    }
+    map
+}
+
+// ===== 按行解析审稿意见（出站脱敏，不打分、不判通过） =====
+
+pub(crate) fn parse_reviewer_findings(raw: &str) -> Vec<ReviewerFindingDto> {
+    let clean = redact_sensitive_text(raw);
+    let mut out = Vec::new();
+    for line in clean.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') || t.starts_with("```") {
+            continue;
+        }
+        let body = t
+            .trim_start_matches(|c: char| matches!(c, '-' | '*' | '•' | ' '))
+            .trim();
+        let body = strip_leading_index(body);
+        if body.chars().count() < 6 {
+            continue;
+        }
+        let severity = if body.contains("问题") || body.contains("矛盾") || body.contains("缺失") || body.contains("错误") || body.contains("风险") {
+            "issue"
+        } else if body.contains('？') || body.contains('?') || body.contains("待确认") {
+            "question"
+        } else {
+            "suggestion"
+        };
+        let (location, note) = split_location_prefix(body);
+        out.push(ReviewerFindingDto {
+            location,
+            note: note.to_string(),
+            severity: severity.into(),
+        });
+        if out.len() >= 30 {
+            break;
+        }
+    }
+    out
+}
+
+fn strip_leading_index(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i > 0 && i < bytes.len() && matches!(bytes[i], b'.' | b')') {
+        return s[i + 1..].trim();
+    }
+    s
+}
+
+fn split_location_prefix(s: &str) -> (Option<String>, &str) {
+    // 识别形如 `[manuscript/draft.md:42] ...` 或 `manuscript/draft.md：...`
+    if let Some(rest) = s.strip_prefix('[') {
+        if let Some((loc, tail)) = rest.split_once(']') {
+            let loc = loc.trim();
+            if !loc.is_empty() && loc.len() <= 120 {
+                return (Some(loc.to_string()), tail.trim_start_matches(['：', ':', ' ']));
+            }
+        }
+    }
+    if let Some((head, tail)) = s.split_once('：').or_else(|| s.split_once(": ")) {
+        if (head.contains('/') || head.contains(".md") || head.contains(".qmd") || head.contains("§"))
+            && head.len() <= 120
+        {
+            return (Some(head.trim().to_string()), tail.trim());
+        }
+    }
+    (None, s)
+}
+
+// ===== §7.7「记住你的口径」：写进步骤简报「本步补充要求」 =====
+
+pub(crate) fn append_rule_to_brief(brief: &str, rule_text: &str) -> String {
+    let rule = rule_text.trim();
+    if rule.is_empty() {
+        return brief.to_string();
+    }
+    let bullet = format!("- {rule}");
+    if brief.lines().any(|l| l.trim() == bullet || l.trim() == rule) {
+        return brief.to_string();
+    }
+    let trimmed = brief.trim_end();
+    if trimmed.contains(RULE_HEADER) {
+        format!("{trimmed}\n{bullet}")
+    } else if trimmed.is_empty() {
+        format!("{RULE_HEADER}\n{bullet}")
+    } else {
+        format!("{trimmed}\n\n{RULE_HEADER}\n{bullet}")
+    }
+}
+
+pub(crate) fn append_step_rule_at(
+    root: &Path,
+    step_name: &str,
+    rule_text: &str,
+) -> Result<String, String> {
+    let trimmed = rule_text.trim();
+    if trimmed.is_empty() {
+        return Err("长期要求不能为空".into());
+    }
+    if redact_sensitive_text(trimmed) != trimmed {
+        return Err("长期要求内容命中疑似密钥或令牌，按合规红线已拒收".into());
+    }
+    let mut read = read_config_at(root);
+    let Some(step) = read.config.steps.iter_mut().find(|s| {
+        s.name == step_name
+            || s.workspace_name == step_name
+            || crate::project_group::short_step_name(&s.name) == step_name
+    }) else {
+        return Err(format!("找不到步骤「{step_name}」"));
+    };
+    let canonical_name = step.name.clone();
+    step.brief = append_rule_to_brief(&step.brief, trimmed);
+    write_config_at(root, &read.config)?;
+    Ok(canonical_name)
+}
+
+// ===== K12：初稿里出现「直接引原图」提前列出要申请转载许可的图 =====
+
+pub(crate) fn scan_original_figure_permits(root: &Path, worktree: Option<&Path>) -> Vec<FigurePermitNoticeDto> {
+    let base = worktree.filter(|p| p.is_dir()).unwrap_or(root);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for dir_name in ["manuscript", "figures"] {
+        let d = base.join(dir_name);
+        if let Ok(entries) = fs::read_dir(&d) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_file()
+                    && p.extension()
+                        .and_then(|x| x.to_str())
+                        .is_some_and(|ext| matches!(ext, "md" | "qmd" | "tex"))
+                {
+                    candidates.push(p);
+                }
+            }
+        }
+    }
+    let outline = base.join("outline.md");
+    if outline.is_file() {
+        candidates.push(outline);
+    }
+
+    let keywords = [
+        "直接引原图",
+        "引用原图",
+        "原图引用",
+        "转载原图",
+        "转载许可",
+        "版权许可",
+        "reproduced from",
+        "reprinted from",
+        "adapted from",
+        "permission required",
+    ];
+    let mut hits = Vec::new();
+    for file in candidates {
+        let Ok(content) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let rel = file
+            .strip_prefix(base)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| file.to_string_lossy().into_owned());
+        for (idx, line) in content.lines().enumerate() {
+            let lower = line.to_lowercase();
+            if keywords.iter().any(|kw| lower.contains(&kw.to_lowercase())) {
+                let excerpt: String = redact_sensitive_text(line.trim()).chars().take(120).collect();
+                hits.push(FigurePermitNoticeDto {
+                    file: rel.clone(),
+                    line: idx + 1,
+                    excerpt,
+                });
+                if hits.len() >= 20 {
+                    return hits;
+                }
+            }
+        }
+    }
+    hits
+}
+
+// ===== Tauri 命令 =====
+
+#[tauri::command]
+pub async fn reviewer_read(
+    project_root: String,
+    step_key: String,
+    commit_sha: Option<String>,
+) -> Result<ReviewerReadDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root_str = expand_tilde(project_root.trim());
+        let root = PathBuf::from(&root_str);
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        let auto_review_enabled = read_auto_review_enabled_at(&root);
+        let project = crate::workspaces::db()
+            .ok()
+            .and_then(|c| crate::projects::list_projects_in(&c).ok())
+            .and_then(|list| list.into_iter().find(|p| same_path(&p.path, &root_str)));
+        let profiles = crate::profiles::ProfileStore::existing()
+            .and_then(|s| s.list().ok())
+            .unwrap_or_default();
+
+        let (eligible_agent, unavailable_reason, connection_label) =
+            match resolve_reviewer_binding(project.as_ref(), &profiles) {
+                Ok((p, model, _)) => {
+                    let agent_name = crate::agent_specs::agent_spec(&p.agent)
+                        .map(|s| s.display_name.to_string())
+                        .unwrap_or_else(|| p.agent.clone());
+                    let m = model
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| p.models.first().map(String::as_str));
+                    let label = match m {
+                        Some(m) => format!("{agent_name} · {m}"),
+                        None => format!("{agent_name} · {}", p.name),
+                    };
+                    (true, None, Some(label))
+                }
+                Err(reason) => (false, Some(reason), None),
+            };
+
+        let cache = read_cache_at(&root);
+        let report = if let Some(sha) = commit_sha.as_deref().filter(|s| !s.trim().is_empty()) {
+            cache.reports.get(&cache_key(&step_key, sha)).cloned()
+        } else {
+            cache
+                .reports
+                .into_values()
+                .filter(|r| r.step_key == step_key)
+                .max_by(|a, b| a.at.cmp(&b.at))
+        };
+
+        Ok(ReviewerReadDto {
+            auto_review_enabled,
+            eligible_agent,
+            unavailable_reason,
+            connection_label,
+            report,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn reviewer_set_auto(project_root: String, enabled: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        write_auto_review_enabled_at(&root, enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn reviewer_run(
+    project_root: String,
+    step_name: String,
+    step_key: String,
+    worktree_path: String,
+    commit_sha: String,
+    changed_files: Vec<String>,
+    force: Option<bool>,
+) -> Result<ReviewerReportDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root_str = expand_tilde(project_root.trim());
+        let root = PathBuf::from(&root_str);
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        let wt = PathBuf::from(expand_tilde(worktree_path.trim()));
+        if !wt.is_dir() {
+            return Err("步骤工作区目录不存在".into());
+        }
+        let key = cache_key(&step_key, &commit_sha);
+        if !force.unwrap_or(false) {
+            let cache = read_cache_at(&root);
+            if let Some(existing) = cache.reports.get(&key) {
+                return Ok(existing.clone());
+            }
+        }
+
+        let project = crate::workspaces::db()
+            .ok()
+            .and_then(|c| crate::projects::list_projects_in(&c).ok())
+            .and_then(|list| list.into_iter().find(|p| same_path(&p.path, &root_str)));
+        let profiles = crate::profiles::ProfileStore::existing()
+            .and_then(|s| s.list().ok())
+            .unwrap_or_default();
+
+        let (profile, model, effort) = match resolve_reviewer_binding(project.as_ref(), &profiles) {
+            Ok(v) => v,
+            Err(reason) => {
+                let report = ReviewerReportDto {
+                    step_key,
+                    step_name,
+                    commit_sha,
+                    at: now_iso(),
+                    agent: String::new(),
+                    model_label: "未出场".into(),
+                    cost_usd: None,
+                    findings: Vec::new(),
+                    raw_summary: String::new(),
+                    readonly_verified: true,
+                    skipped_reason: Some(reason),
+                };
+                return Ok(report);
+            }
+        };
+
+        let files_list = if changed_files.is_empty() {
+            "（请先读取本步核心交付文件）".into()
+        } else {
+            changed_files
+                .iter()
+                .take(20)
+                .map(|f| format!("- {f}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        let prompt = format!(
+            "你是这个科研项目群里唯一的「只读审稿人」。请严格遵守：\n\
+            1. 只读查看工作区文件，绝不修改、创建或删除任何文件。\n\
+            2. 不要打分、不要宣布「通过」或「可以保存」，也不要替用户决定。\n\
+            3. 按行逐条列出你发现的证据缺口、逻辑矛盾、表述偏差或格式/引用隐患；每条用 `[相对路径:位置] 具体问题与建议` 开头。\n\
+            4. 如果没有明显问题，用 1–2 行如实写明你核对过的文件与核对点即可。\n\n\
+            当前步骤：{step_name}\n本轮改动文件：\n{files_list}\n"
+        );
+
+        let before = snapshot_worktree_hashes(&wt);
+        let mut cost_usd: Option<f64> = None;
+        let raw = crate::ai::ai_inspect_readonly(
+            profiles.clone(),
+            Some(profile.id.clone()),
+            model.clone(),
+            &wt,
+            &[],
+            prompt,
+            effort.as_deref(),
+            None,
+            Some(&mut cost_usd),
+            &[],
+        )?;
+        let after = snapshot_worktree_hashes(&wt);
+        let readonly_verified = before == after;
+        if !readonly_verified {
+            return Err("安全拦截：审稿人调用后检测到工作区文件内容发生变化，已拒绝采信本次审阅结果".into());
+        }
+
+        let clean_raw = redact_sensitive_text(&raw);
+        let findings = parse_reviewer_findings(&clean_raw);
+        let agent_name = crate::agent_specs::agent_spec(&profile.agent)
+            .map(|s| s.display_name.to_string())
+            .unwrap_or_else(|| profile.agent.clone());
+        let model_label = match model
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| profile.models.first().map(String::as_str))
+        {
+            Some(m) => format!("{agent_name} · {m}"),
+            None => format!("{agent_name} · {}", profile.name),
+        };
+
+        let report = ReviewerReportDto {
+            step_key,
+            step_name,
+            commit_sha,
+            at: now_iso(),
+            agent: profile.agent.clone(),
+            model_label,
+            cost_usd,
+            findings,
+            raw_summary: clean_raw.chars().take(1200).collect(),
+            readonly_verified,
+            skipped_reason: None,
+        };
+
+        let lock_path = root.join(REVIEWER_LOCK_REL);
+        if let Some(p) = lock_path.parent() {
+            let _ = fs::create_dir_all(p);
+        }
+        if let Ok(_lock) = crate::storage::lock_at(&lock_path) {
+            let mut cache = read_cache_at(&root);
+            cache.reports.insert(key, report.clone());
+            let _ = write_cache_at(&root, &cache);
+        }
+
+        Ok(report)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn reviewer_remember_rule(
+    project_root: String,
+    step_name: String,
+    rule_text: String,
+    also_pack_id: Option<String>,
+) -> Result<RememberRuleResultDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        let canonical_step = append_step_rule_at(&root, &step_name, &rule_text)?;
+        let updated_pack_name = if let Some(pid) = also_pack_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(crate::task_packs::append_rule_to_pack_step(
+                pid,
+                &canonical_step,
+                &rule_text,
+            )?)
+        } else {
+            None
+        };
+        Ok(RememberRuleResultDto {
+            step_name: canonical_step,
+            rule_text: rule_text.trim().to_string(),
+            updated_pack_name,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn reviewer_scan_figure_permits(
+    project_root: String,
+    worktree_path: Option<String>,
+) -> Result<Vec<FigurePermitNoticeDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        let wt = worktree_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| PathBuf::from(expand_tilde(s.trim())));
+        Ok(scan_original_figure_permits(&root, wt.as_deref()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::projects::{ProjectConfigDto, StepDto};
+
+    struct TmpDir(PathBuf);
+    impl Drop for TmpDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn tmp_dir(tag: &str) -> TmpDir {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let p = std::env::temp_dir().join(format!(
+            "mesa-rev-{tag}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&p).unwrap();
+        TmpDir(p)
+    }
+
+    #[test]
+    fn reviewer_slot_rejects_non_inspect_agents_and_accepts_four_inspect_agents() {
+        for ok in ["claude-code", "codex", "kimi", "grok"] {
+            assert!(
+                crate::projects::validate_slot_agent("reviewer", ok).is_ok(),
+                "{ok} 应允许绑定为审稿人"
+            );
+        }
+        for bad in ["qwen", "gemini", "opencode", "cursor", "codebuddy", "agy"] {
+            assert!(
+                crate::projects::validate_slot_agent("reviewer", bad).is_err(),
+                "{bad} 不支持进程级只读，必须拒绝绑定为审稿人"
+            );
+        }
+    }
+
+    #[test]
+    fn worktree_hash_snapshot_detects_any_byte_change_and_ignores_ccode() {
+        let d = tmp_dir("hash");
+        fs::create_dir_all(d.0.join("manuscript")).unwrap();
+        fs::create_dir_all(d.0.join(".ccode/local")).unwrap();
+        fs::write(d.0.join("manuscript/draft.md"), "hello world").unwrap();
+        let h1 = snapshot_worktree_hashes(&d.0);
+        // 写 .ccode 不影响工作区产物哈希
+        fs::write(d.0.join(".ccode/local/tmp.txt"), "internal").unwrap();
+        assert_eq!(h1, snapshot_worktree_hashes(&d.0));
+        // 改动稿件一个字节即被检出
+        fs::write(d.0.join("manuscript/draft.md"), "hello world!").unwrap();
+        assert_ne!(h1, snapshot_worktree_hashes(&d.0));
+    }
+
+    #[test]
+    fn reviewer_findings_parser_redacts_secrets_and_extracts_locations() {
+        let raw = "\
+1. [manuscript/draft.md:42] 第 3 节论断缺少临床对照证据，建议补充引用\n\
+- manuscript/draft.md：表格 2 的样本量与正文不一致（问题）\n\
+- 密钥测试 sk-ant-api03-abcdef1234567890secretkey9999 是否已脱敏？\n";
+        let findings = parse_reviewer_findings(raw);
+        assert_eq!(findings.len(), 3);
+        assert_eq!(findings[0].location.as_deref(), Some("manuscript/draft.md:42"));
+        assert_eq!(findings[1].severity, "issue");
+        assert!(!findings[2].note.contains("sk-ant-api03"));
+    }
+
+    #[test]
+    fn remember_step_rule_appends_under_header_dedupes_and_rejects_secrets() {
+        let d = tmp_dir("rule");
+        write_config_at(
+            &d.0,
+            &ProjectConfigDto {
+                work_mode: "research".into(),
+                steps: vec![StepDto {
+                    name: "综述初稿".into(),
+                    workspace_name: "draft".into(),
+                    brief: "按大纲撰写英文综述初稿。".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert!(
+            append_step_rule_at(&d.0, "综述初稿", "使用 sk-ant-api03-abcdef1234567890secretkey9999").is_err(),
+            "含密钥要求必须拒收"
+        );
+        append_step_rule_at(&d.0, "综述初稿", "英文时态统一采用一般过去时描述已有研究结果").unwrap();
+        append_step_rule_at(&d.0, "综述初稿", "英文时态统一采用一般过去时描述已有研究结果").unwrap();
+        let back = read_config_at(&d.0).config;
+        let brief = &back.steps[0].brief;
+        assert!(brief.contains("本步补充要求："));
+        assert_eq!(
+            brief.matches("英文时态统一采用一般过去时描述已有研究结果").count(),
+            1,
+            "重复写入应自动去重"
+        );
+    }
+
+    #[test]
+    fn k12_scan_detects_direct_original_figure_reuse_early() {
+        let d = tmp_dir("k12");
+        fs::create_dir_all(d.0.join("manuscript")).unwrap();
+        fs::write(
+            d.0.join("manuscript/draft.md"),
+            "# Results\nFig 2: 直接引原图自 Smith 2023 Fig. 1（待申请转载许可）\nFig 3: 自绘机制图\n",
+        )
+        .unwrap();
+        let hits = scan_original_figure_permits(&d.0, None);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].file, "manuscript/draft.md");
+        assert_eq!(hits[0].line, 2);
+    }
+}

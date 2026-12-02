@@ -3912,7 +3912,7 @@ fn set_project_default_preset_at(
 /// assistant=项目助手，只做无头问答、不启动 CLI 会话，2026-11-04）。
 /// 步骤槽走 `step:<步骤名>` 前缀（B1）。读取侧
 /// （get_project_agent_binding）不做白名单校验，天然通用
-const PROJECT_AGENT_BINDING_SLOTS: &[&str] = &["reader", "discuss", "chat", "assistant"];
+const PROJECT_AGENT_BINDING_SLOTS: &[&str] = &["reader", "discuss", "chat", "assistant", "reviewer"];
 const STEP_SLOT_PREFIX: &str = "step:";
 /// 成员（步骤负责人）下的子任务覆盖后缀（§20.5 拍板第 38 条）：
 /// `step:<步骤名>#discuss | #lane | #schedule | #consult`
@@ -3964,7 +3964,7 @@ fn accept_binding_effort(slot: &str, raw: Option<&str>) -> Result<Option<String>
 }
 
 fn accept_binding_permission_tier(slot: &str, raw: Option<&str>) -> Result<Option<String>, String> {
-    if slot == "assistant" || slot == "discuss" {
+    if slot == "assistant" || slot == "discuss" || slot == "reviewer" {
         return Ok(None);
     }
     if let Some((_, Some(task))) = parse_step_binding_slot(slot) {
@@ -3983,6 +3983,16 @@ fn accept_binding_permission_tier(slot: &str, raw: Option<&str>) -> Result<Optio
         return Err("科研步骤需要写入工作区，不支持预设「先出方案」".to_string());
     }
     Ok(Some(trimmed.to_string()))
+}
+
+/// 槽位对 Agent 能力的限制（P3 §9：审稿人固定只读，只能绑进程级只读四家 INSPECT_AGENTS）
+pub(crate) fn validate_slot_agent(slot: &str, agent: &str) -> Result<(), String> {
+    if slot == "reviewer" && !crate::consult::INSPECT_AGENTS.contains(&agent) {
+        return Err(format!(
+            "审稿人必须保持进程级只读看文件，仅支持 Claude Code / Codex / Kimi / Grok 四家，暂不支持 {agent}"
+        ));
+    }
+    Ok(())
 }
 
 /// 保存项目某槽位的专属 Agent 绑定（profile + model + 可选 effort / permissionTier；
@@ -4012,6 +4022,7 @@ pub async fn set_project_agent_binding(
                 .iter()
                 .find(|binding| binding.id == profile_id)
                 .ok_or("连接不存在")?;
+            validate_slot_agent(&slot, &binding.agent)?;
             (
                 accept_project_model(&binding.models, model.as_deref())?,
                 accept_binding_effort(&slot, effort.as_deref())?,

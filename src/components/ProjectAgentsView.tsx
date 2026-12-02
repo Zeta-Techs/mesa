@@ -52,6 +52,7 @@ import {
   CHAT_BINDING_SLOT,
   DISCUSS_BINDING_SLOT,
   ASSISTANT_BINDING_SLOT,
+  REVIEWER_BINDING_SLOT,
   stepSlotKey,
   type BindingPermissionTier,
   type MemberTaskKind,
@@ -68,6 +69,7 @@ import { headlessWriteBlocked } from "../agent-caps";
 import { isLitWatchSkill } from "../schedule-skill";
 import { usePolling } from "../polling";
 import DelegationSettings from "./DelegationSettings";
+import { isReviewerInspectAgent } from "../reviewer";
 
 const EMPTY_AGENTS: DetectResult[] = [];
 
@@ -563,6 +565,7 @@ export default function ProjectAgentsView({
       slot === CHAT_BINDING_SLOT ||
       slot === DISCUSS_BINDING_SLOT ||
       slot === ASSISTANT_BINDING_SLOT ||
+      slot === REVIEWER_BINDING_SLOT ||
       slot === READER_BINDING_SLOT ||
       slot.startsWith("step:"),
   );
@@ -1298,6 +1301,45 @@ export default function ProjectAgentsView({
                 );
               })}
             </ul>
+          {/* P3 §9：审稿人（群里唯一不挂步骤的只读成员，仅限进程级只读四家 INSPECT_AGENTS） */}
+          <div className="mt-4">
+            <p className="mb-2 px-0.5 text-micro font-medium text-l3">
+              审稿人（只读，不挂步骤 · 仅限支持进程级只读的四家）
+            </p>
+            <ul className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-2">
+              {(() => {
+                const revBinding = taskBindings[REVIEWER_BINDING_SLOT];
+                const revProfiles = stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent));
+                const revInheritedOk = Boolean(inherited.agentId && isReviewerInspectAgent(inherited.agentId));
+                return (
+                  <SlotCard
+                    label="审稿人（只读）"
+                    tag={revBinding ? "已指定" : revInheritedOk ? "跟随默认" : "需绑定四家之一"}
+                    marked={Boolean(revBinding)}
+                    binding={revBinding}
+                    unboundAgentId={revInheritedOk ? inherited.agentId : null}
+                    unboundProfileId={revInheritedOk ? inherited.profileId : null}
+                    unboundLine={
+                      revInheritedOk
+                        ? inherited.line
+                        : "项目默认不支持只读看文件，未绑定时本轮不出场"
+                    }
+                    unboundDetail={revInheritedOk ? inherited.detail : "支持 Claude Code / Codex / Kimi / Grok"}
+                    eligibleProfiles={revProfiles}
+                    agents={agents}
+                    defaultProfiles={defaultProfiles}
+                    presetMode="discuss"
+                    disabled={saving || revProfiles.length === 0}
+                    onPick={(pid, mid, eff) =>
+                      void saveSlotBinding(REVIEWER_BINDING_SLOT, pid, mid, eff ?? null, null)
+                    }
+                    onClear={() => void saveSlotBinding(REVIEWER_BINDING_SLOT, "", "")}
+                    onAdd={() => setPage("profiles")}
+                  />
+                );
+              })()}
+            </ul>
+          </div>
           <DelegationSettings projectRoot={project.path} />
         </div>
       )}

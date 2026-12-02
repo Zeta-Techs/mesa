@@ -2,6 +2,9 @@ import ResearchEvidencePanel from "./ResearchEvidencePanel";
 import ResearchReproductionPanel from "./ResearchReproductionPanel";
 import ResearchAcceptancePanel from "./ResearchAcceptancePanel";
 import ScreeningReviewPanel from "./ScreeningReviewPanel";
+import ReviewerGroupPanel from "./ReviewerGroupPanel";
+import RememberRuleCard from "./RememberRuleCard";
+import SavePackModal from "./SavePackModal";
 import { researchReportPatterns, reproductionEntrypoints } from "../research-report";
 import { readResearchFile } from "../research-report-load";
 import {
@@ -1431,6 +1434,8 @@ function LiveWorkspaceReviewView({
   const [showBlockers, setShowBlockers] = useState(false);
   // P1b §7.3：本轮待办轮认领的待办清单（供评审页逐条对照与定向写退回意见）
   const [roundInboxItems, setRoundInboxItems] = useState<OwnerInboxItemDto[]>([]);
+  const [prefillRule, setPrefillRule] = useState("");
+  const [savePackSteps, setSavePackSteps] = useState<ProjectStepDto[] | null>(null);
   // 主仓脏拦截的内联快速提交：repoPath 取工作区所属主仓库，面板不跳转页面
   const [repoPath, setRepoPath] = useState<string | null>(null);
   const [mainCommitOpen, setMainCommitOpen] = useState(false);
@@ -3549,6 +3554,44 @@ function LiveWorkspaceReviewView({
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {/* P3 §9 / §7.7 / K12：只读审稿人意见组、转载许可提前提醒与「记住你的口径」沉淀卡 */}
+        {activeContext && (
+          <div className="space-y-2 border-t border-hairline px-3 py-2">
+            <ReviewerGroupPanel
+              projectRoot={activeContext.workspace.repoPath}
+              stepName={activeContext.step.name}
+              stepKey={activeContext.step.workspaceName || activeContext.step.name}
+              stepKind={currentStepKind ?? "other"}
+              worktreePath={activeContext.workspace.worktreePath}
+              commitSha={reviewedShaRef.current ?? activeContext.workspace.id}
+              changedFiles={(diff?.files ?? []).map((f) => f.path)}
+              onPrefillRule={(text) => setPrefillRule(text)}
+            />
+            <RememberRuleCard
+              projectRoot={activeContext.workspace.repoPath}
+              stepName={activeContext.step.name}
+              initialRule={prefillRule}
+              onRequestSavePack={() => {
+                void invoke<ProjectConfigReadDto>("read_project_config", {
+                  path: activeContext.workspace.repoPath,
+                })
+                  .then((read) => setSavePackSteps(read.config.steps))
+                  .catch(() => setSavePackSteps([activeContext.step]));
+              }}
+            />
+            {savePackSteps && (
+              <SavePackModal
+                open
+                title="另存为我的版本"
+                onClose={() => setSavePackSteps(null)}
+                steps={savePackSteps}
+                initialName={`${activeContext.step.name} · 我的团`}
+                intro="保存后即可在「记住你的口径」里勾选「也记进我的团」，把本步长期要求带到以后新开的课题。"
+              />
+            )}
           </div>
         )}
 

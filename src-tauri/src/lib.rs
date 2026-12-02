@@ -100,6 +100,7 @@ pub fn helper_rework(args: &[String]) -> i32 {
 }
 mod codex_continuity;
 mod delegation;
+mod reviewer;
 mod sleep_guard;
 mod stdio_bridge;
 mod image_gen;
@@ -1082,6 +1083,11 @@ pub fn run() {
             delegation::delegation_resolve_pending,
             delegation::delegation_resolve_promotion,
             delegation::delegation_can_resume_quota,
+            reviewer::reviewer_read,
+            reviewer::reviewer_run,
+            reviewer::reviewer_set_auto,
+            reviewer::reviewer_remember_rule,
+            reviewer::reviewer_scan_figure_permits,
             sleep_guard::sleep_guard_set_interactive,
             sleep_guard::sleep_guard_active,
             consult::consult_create,
