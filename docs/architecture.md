@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 项目群 P6「整件审」技术验证报告完成（建议维持逐步审）
+
+按 `docs/design-expert-roster.md` §11 完成 P6 整件审技术验证并落盘 [`docs/report-p6-whole-item-review.md`](report-p6-whole-item-review.md)（只出报告、不动生产代码）。通过源码核对（`workspaces.rs`、`review-freeze.md`、`WorkspaceReviewView.tsx`）与真实双工作树 Git 实验，确认三项结构性限制：① 下游直接并入上游未保存分支时，PDF/数据/图表等非 Git 科研产物（口径 C）对下游不可见，恰恰卡住最高频的 `检索 → 精读` 补料链；② 在步骤常驻工作树上做未保存链式合并后整件退回，`reset` 会误伤用户手改，`revert -m 1` 会触发 Git 合并历史投毒；③ 串行写回主仓中途撞冲突会产生半保存态。结论建议维持「逐步审」为正式默认与唯一主路；若日后纯文本增量链确有强需求，再按「临时影子工作树 + 集成预演合并」独立立项。
+
 ### 2026-12-02 · 项目群 P5 落地：流程外专家单路任务、定时职责挂成员与助手动手槽合规提示
 
 落地 `docs/design-expert-roster.md` P5（§17.7–17.8 / §26.4–26.6 / §26.10）：① `projects.rs` 槽位白名单新增 `assistant#work`（项目助手 · 动手）与 `expert:<id>`（流程外专家），均拒绝 `discuss` 权限档；② `experts.rs` 新增单路任务台账（`.ccode/local/specialist-tasks.jsonl`，出站脱敏、密钥拦截、同槽同时最多 1 路、严格拒绝向 `advisor` 派动手活）及 §26.6 `unattended_compliance_hint_for_profile`（识别 `AccountType::Official` 与 `subscription_quota::is_coding_plan_url`，只提示不拦截）；③ `scheduler.rs` 跑完且 `!noop` 时调 `deliver_schedule_result_to_member_inbox`，按 `linked_step` 或技能自动匹配（`lit-watch` 默认归检索负责人）把命中结果写入所属负责人待办箱（`kind = "schedule"`，去重），`project_group.rs` 同步派生群里定时职责动态 `schedule_threads` 与单路任务 `specialist_tasks`；④ `assistant_mcp.rs` 新增 `run_own`（开一路 `assistant#work`，上限 1 路）与 `apply_draft`（管理类文件改动提议卡，绝不直写项目盘）；⑤ 成员页签新增 `项目助手 · 动手`、`expert:<id>` 绑定槽与 §26.6 无人值守合规提示；定时任务页签行内展示所属成员头像与新建「交给谁」下拉；项目群呈现流程外专家/助手的活单路卡与定时职责动态。
