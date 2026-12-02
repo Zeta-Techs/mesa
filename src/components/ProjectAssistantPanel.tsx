@@ -137,9 +137,21 @@ export default function ProjectAssistantPanel({
   docked = null,
   dockSwitch,
   hideProjectName = false,
+  embedded = false,
+  hideDesk = false,
+  embeddedStreamTop,
+  onDispatched,
 }: {
   /** 停在同一个项目的项目页旁边：页头已经写着项目名，标题下不再写一遍 */
   hideProjectName?: boolean;
+  /** 嵌入项目群主区：不包抽屉外壳，保留全部流式、MCP 卡片、搜索与清空逻辑 */
+  embedded?: boolean;
+  /** 隐藏顶部「等你的事」粘滞条（项目群里已由右栏概况承载） */
+  hideDesk?: boolean;
+  /** 嵌入模式下插在聊天流上方的内容（如开场卡、线程卡列表） */
+  embeddedStreamTop?: ReactNode;
+  /** 派出派活单 / 补料单后通知宿主刷新线程 */
+  onDispatched?: () => void;
   /** 用户此刻在看哪（「项目页 · HER催化综述 ·「定时任务」页签」）：提问时附上，问「这个提示什么意思」时它知道「这个」在哪 */
   where?: string;
   /** 常驻侧栏（宿主够宽时给）；null = 浮层抽屉 */
@@ -289,6 +301,7 @@ export default function ProjectAssistantPanel({
     if (projectPath) {
       await invoke("assistant_mark_dispatched", { projectRoot: projectPath, turnAt, record }).catch(() => {});
     }
+    onDispatched?.();
   }
   const mood = buddyMood(buddyDayPart(new Date().getHours()));
   /** 「现在的情况」卡与按状态换的常用问题（Mesa 按记录算，不调 AI）；briefOff = 这次打开点过「知道了」 */
@@ -658,7 +671,6 @@ export default function ProjectAssistantPanel({
   const [turnMenuKey, setTurnMenuKey] = useState<string | null>(null);
   const [quickAsksOpen, setQuickAsksOpen] = useState(false);
   const hasDispatches = turns.some((t) => !!t.dispatched || !!t.echoOf);
-  const openDispatchCount = turns.filter((t) => t.dispatched && t.dispatched.echoed !== "accepted").length;
   const dueForSummary = !busy && summaryDue(turns, summarizedAt);
   useEffect(() => {
     setOnlyDispatches(false);
@@ -734,8 +746,8 @@ export default function ProjectAssistantPanel({
   async function clear() {
     if (!projectPath) return;
     const ok = await confirmDialog(
-      openDispatchCount > 0
-        ? `清空项目助手的问答记录？\n\n普通问答：彻底清空\n在途派活与进展：保留 ${openDispatchCount} 条还没验收的派活记录，方便继续跟进度`
+      hasDispatches
+        ? "清空项目群里的普通问答记录？\n\n普通闲聊：彻底清空并刷新助手会话\n派活记录与线程线索：保留最近 50 条用于历史线程和过程报告"
         : "清空项目助手的问答记录？\n\n清空后不能恢复；已记进项目知识的规矩不受影响。",
       { danger: true, confirmText: "清空记录" },
     );
@@ -746,10 +758,11 @@ export default function ProjectAssistantPanel({
       if (kept > 0) {
         const list = await invoke<AssistantTurn[]>("assistant_log_read", { projectRoot: projectPath });
         setTurns(list);
-        toast(`已清空普通问答，保留了 ${openDispatchCount || kept} 条在途派活记录`, "info");
+        toast(`已清空普通问答，保留了 ${kept} 条派活与进展记录`, "info");
       } else {
         setTurns([]);
       }
+      onDispatched?.();
     } catch (reason) {
       toast(`清空失败：${String(reason)}`, "error");
     }
@@ -1377,22 +1390,11 @@ export default function ProjectAssistantPanel({
     </div>
   );
 
-  return (
-    <SettingsDrawerShell
-      className="ccode-workbench-detail"
-      backdropClassName="ccode-workbench-detail-backdrop"
-      open={open && !!projectPath}
-      onClose={onClose}
-      title="项目助手"
-      subtitle={hideProjectName ? undefined : projectName}
-      titleIcon={empty ? <></> : <MesaBuddy size={28} pose={headPose} prop={busy || error || cheer ? null : mood.prop} />}
-      footer={composer}
-      docked={docked}
-      headerExtra={headerTools}
-    >
+  const bodyContent = (
+    <>
       {/* 顶部唯一粘滞区：合并「等你的事」与「现在的情况」，以及按需展开的历史搜索条；都为空时 empty:hidden 不占位 */}
-      <div className="sticky top-0 z-10 -mx-5 -mt-4 mb-2 bg-canvas empty:hidden">
-        {projectPath && (
+      <div className={`sticky top-0 z-10 ${embedded ? "mb-2" : "-mx-5 -mt-4 mb-2"} bg-canvas empty:hidden`}>
+        {projectPath && !hideDesk && (
           <AssistantDesk
             projectPath={projectPath}
             briefLines={activeBriefLines}
@@ -1426,7 +1428,7 @@ export default function ProjectAssistantPanel({
           />
         )}
         {searchOpen && turns.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-hairline bg-canvas px-5 py-2">
+          <div className="flex flex-wrap items-center gap-2 border-b border-hairline bg-canvas px-4 py-2">
             <input
               ref={searchInputRef}
               type="search"
@@ -1477,7 +1479,34 @@ export default function ProjectAssistantPanel({
           </div>
         )}
       </div>
+      {embedded && embeddedStreamTop && <div className="mb-4">{embeddedStreamTop}</div>}
       {empty ? (
+        embedded ? (
+          <div className="px-1 pt-2">
+            <p className="text-xs text-l3">可以直接问项目里的进展、问题，或交代要做的事：</p>
+            <ul className="-mx-2 mt-2 space-y-0.5">
+              {asks.map((a) => (
+                <li key={a.q}>
+                  <button
+                    type="button"
+                    className="group flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-hover"
+                    onClick={() => void send(a.q, a.focus ?? focus)}
+                  >
+                    <span
+                      className="ml-1 h-[3px] w-2.5 shrink-0 rounded-sm bg-l4 transition-colors group-hover:bg-mesa-amber group-focus-visible:bg-mesa-amber"
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm text-l1">{a.q}</span>
+                      <span className="block text-xs text-l3">{a.hint}</span>
+                    </span>
+                    <ArrowRight size={14} className="mr-1 shrink-0 text-l4 group-hover:text-l2" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
         <div className="px-1 pt-8">
           <MesaBuddy size={72} pose={mood.greetPose} prop={mood.prop} />
           <h3 className="mt-5 text-lg font-semibold text-l1">{mood.greeting}</h3>
@@ -1510,6 +1539,7 @@ export default function ProjectAssistantPanel({
             ))}
           </ul>
         </div>
+        )
       ) : (
         <div className="flex flex-col gap-6">
           {visibleTurns.length === 0 && (trimmedSearch || onlyDispatches) ? (
@@ -1595,16 +1625,11 @@ export default function ProjectAssistantPanel({
         </div>
       )}
       {!atEnd && turns.length > 0 && (
-        // 回到最新：照聊天层（ChatSurface）的悬浮圆钮——零高粘底层挂在滚动区里，浮在可视区底边上方、不占版面；
-        // 正在问时是三枚琥珀光标（鼠标移上去换成 ↓），平时只有 ↓。mb-0 盖掉外壳 space-y 给的下边距。
-        // 粘底偏移从滚动区内边距里面算起：外壳滚动区自带 pb-6（24px），-bottom-3 才落在可视底边上方 12px，
-        // 与聊天层一样（WKWebView 实测：bottom-3 时离底 36px，2026-11-09 用户「有点高了」）
         <div data-scroll-control className="pointer-events-none sticky -bottom-3 z-10 mb-0 h-0">
           <div className="absolute inset-x-0 bottom-0 flex justify-center">
             <button
               type="button"
               onClick={() => endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" })}
-              // 光标换队时会探出内容框一点点：Chromium（WebView2）给 button 的 overflow 不是 visible，会冒出滚动条
               style={{ overflow: "visible" }}
               aria-label={busy ? "回到最新（正在问）" : "回到最新"}
               title="回到最新"
@@ -1656,6 +1681,44 @@ export default function ProjectAssistantPanel({
           />
         </Modal>
       )}
+    </>
+  );
+
+  if (embedded) {
+    if (!open || !projectPath) return null;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <MesaBuddy size={20} pose={headPose} prop={busy || error || cheer ? null : mood.prop} />
+            <span className="truncate text-xs font-medium text-l2">项目群对话</span>
+          </div>
+          {headerTools}
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto px-4 pb-6 pt-3">
+          {bodyContent}
+        </div>
+        <div className="shrink-0 border-t border-hairline px-4 py-2.5">
+          {composer}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <SettingsDrawerShell
+      className="ccode-workbench-detail"
+      backdropClassName="ccode-workbench-detail-backdrop"
+      open={open && !!projectPath}
+      onClose={onClose}
+      title="项目助手"
+      subtitle={hideProjectName ? undefined : projectName}
+      titleIcon={empty ? <></> : <MesaBuddy size={28} pose={headPose} prop={busy || error || cheer ? null : mood.prop} />}
+      footer={composer}
+      docked={docked}
+      headerExtra={headerTools}
+    >
+      {bodyContent}
     </SettingsDrawerShell>
   );
 }

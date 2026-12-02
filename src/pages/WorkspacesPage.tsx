@@ -134,11 +134,14 @@ import { toast } from "../toast";
 import { GitInstallOffer } from "../dep-install";
 import {
   DEFAULT_PROJECT_SURFACE_TAB,
+  defaultProjectSurfaceTab,
   projectSurfaceStorageKey,
   projectSurfaceTabsForMode,
   readProjectSurfaceTab,
   type ProjectSurfaceTab,
 } from "../project-surface";
+import { hasPipelineGroup } from "../project-group";
+import ProjectGroupView from "../components/ProjectGroupView";
 import ProjectSchedulesView from "../components/ProjectSchedulesView";
 import { petSpeaksInstead, readPetDnd } from "../desk-pet";
 
@@ -196,6 +199,7 @@ function AddProjectModal({
     scan: { added: number; total: number },
     mode: WorkMode,
     skipTemplate: boolean,
+    pickTemplateNow?: boolean,
   ) => void;
 }) {
   const depCheck = useAppStore((s) => s.depCheck);
@@ -230,6 +234,8 @@ function AddProjectModal({
   }, [creating, parent]);
   const [mode, setMode] = useState<WorkMode>(existingMode ?? "research");
   const [modeLocked, setModeLocked] = useState(existingMode != null);
+  /** K8（拍板第 45 条）：科研项目默认不套流程，多问一句「要写整篇综述、论文或学位论文吗？」默认否 */
+  const [wantsPipeline, setWantsPipeline] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -354,10 +360,10 @@ function AddProjectModal({
         const next = {
           ...read.config,
           workMode: chosen,
-          // 新科研项目先不套流程（2026-11-08 用户拍板）：落在「目标」上，要写整篇再从项目页套模板（套了自动清这个标记）
+          // 新科研项目默认不套流程（2026-11-08 拍板 + K8 第 45 条）：选了「要写整篇」才清掉 opt-out 并立即打开选流程
           pipelineOptOut:
             chosen === "research" && !skipTemplate
-              ? true
+              ? !wantsPipeline
               : read.config.pipelineOptOut,
           resources: [
             ...read.config.resources,
@@ -389,6 +395,7 @@ function AddProjectModal({
         { added: autoAdded, total: totalResources },
         chosen,
         skipTemplate,
+        wantsPipeline && chosen === "research" && !skipTemplate,
       );
     } catch (reason) {
       setError(String(reason));
@@ -489,6 +496,35 @@ function AddProjectModal({
           {WORK_MODE_HINT[mode]}
           {modeLocked ? "（已选定，不可更改）" : ""}
         </p>
+        {mode === "research" && !modeLocked && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-inset px-3 py-2 text-xs">
+            <span className="text-l2">要写整篇综述、论文或学位论文吗？</span>
+            <div className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-canvas p-0.5" role="radiogroup" aria-label="是否套用研究流程">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!wantsPipeline}
+                onClick={() => setWantsPipeline(false)}
+                className={`h-6 rounded px-2 text-micro transition-colors ${
+                  !wantsPipeline ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:text-l1"
+                }`}
+              >
+                否
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={wantsPipeline}
+                onClick={() => setWantsPipeline(true)}
+                className={`h-6 rounded px-2 text-micro transition-colors ${
+                  wantsPipeline ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:text-l1"
+                }`}
+              >
+                是，套流程
+              </button>
+            </div>
+          </div>
+        )}
         {error && <NoticeBar tone="err" className="mt-3">{error}</NoticeBar>}
         <div className="mt-5 flex items-center justify-end gap-2">
           {creating && !createdPath && onPickExisting && (
@@ -1781,20 +1817,54 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inboxLive, selectedRepoPath, workspaces]);
   const assistantOn = !!selectedProjectPath && !!assistantPath && samePath(assistantPath, selectedProjectPath);
+  const [selectedStepCount, setSelectedStepCount] = useState(0);
+  useEffect(() => {
+    if (!selectedProjectPath || !selectedGroup?.project) {
+      setSelectedStepCount(0);
+      return;
+    }
+    let cancelled = false;
+    invoke<ProjectConfigReadDto>("read_project_config", { path: selectedProjectPath })
+      .then((read) => {
+        if (!cancelled) setSelectedStepCount(read.config.steps?.length ?? 0);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedStepCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProjectPath, selectedGroup?.project, refreshToken]);
+  const selectedHasGroup = hasPipelineGroup(
+    selectedGroup?.project?.workMode,
+    selectedStepCount,
+  );
   const selectedSurfaceTab: ProjectSurfaceTab =
     selectedProjectPath && selectedGroup?.project
       ? (() => {
-          const tabs = projectSurfaceTabsForMode(selectedGroup.project.workMode);
+          const tabs = projectSurfaceTabsForMode(
+            selectedGroup.project.workMode,
+            selectedHasGroup,
+          );
           const stored =
             projectSurfaceTabs[selectedProjectPath] ??
             readProjectSurfaceTab(
               selectedProjectPath,
               undefined,
               selectedGroup.project.workMode,
+              selectedHasGroup,
             );
-          return tabs.includes(stored) ? stored : DEFAULT_PROJECT_SURFACE_TAB;
+          return tabs.includes(stored)
+            ? stored
+            : defaultProjectSurfaceTab(selectedGroup.project.workMode, selectedHasGroup);
         })()
       : DEFAULT_PROJECT_SURFACE_TAB;
+  useEffect(() => {
+    // 切进「项目群」主视图时收起浮层项目助手抽屉，避免两份项目助手并排（拍板第 67 条）
+    if (visible && selectedSurfaceTab === "group" && assistantOn) {
+      closeAssistant();
+    }
+  }, [visible, selectedSurfaceTab, assistantOn, closeAssistant]);
   const selectedWorkMode = selectedGroup?.project
     ? normalizeWorkMode(selectedGroup.project.workMode)
     : null;
@@ -1879,10 +1949,15 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     setContextLabel(
       contextProject
-        ? { project: contextProject, projectPath: contextProjectPath, step: null }
+        ? {
+            project: contextProject,
+            projectPath: contextProjectPath,
+            step: null,
+            hasPipelineGroup: selectedHasGroup,
+          }
         : null,
     );
-  }, [contextProject, contextProjectPath, setContextLabel]);
+  }, [contextProject, contextProjectPath, selectedHasGroup, setContextLabel]);
   const groupKeySignature = groups.map((group) => group.key).join("\n");
   useEffect(() => {
     if (groups.length === 0) {
@@ -2649,6 +2724,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
       ) : selectedGroup ? (
         <ProjectSurfaceTabs
           project={selectedGroup.project}
+          hasSteps={selectedHasGroup}
           active={selectedSurfaceTab}
           onChange={selectProjectSurface}
           taskPanel={
@@ -2662,31 +2738,32 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             ) : undefined
           }
           trailing={
-            // 「对话」页签撤掉后（2026-10-23，对话挂在侧栏项目树下面），从项目里开聊留这一个入口
+            // 「对话」页签撤掉后（2026-10-23，对话挂在侧栏项目树下面），从项目里开聊留这一个入口；
+            // 停在「项目群」主视图时不再重复放右上角「项目助手」抽屉按钮
             selectedGroup.project ? (
               <>
-                {/* 项目助手（2026-11-04）：工作台只列进行中的项目，安静的项目从这里问 */}
-                {/* 开关：开着这个项目的项目助手时按钮带选中底色，再点收起（2026-11-08） */}
-                <button
-                  type="button"
-                  aria-pressed={assistantOn}
-                  onClick={() => {
-                    if (!selectedGroup.project) return;
-                    if (assistantOn) closeAssistant();
-                    else openAssistant(selectedGroup.project.path);
-                  }}
-                  title={
-                    assistantOn
-                      ? "收起项目助手"
-                      : "项目助手：问进度、哪里出错、Mesa 怎么用，也可以交代要做的事——它起草派活单，你点了才派；它自己不改文件"
-                  }
-                  className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
-                    assistantOn ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover hover:text-l1"
-                  }`}
-                >
-                  <MesaBuddyIcon size={14} strokeWidth={1.8} aria-hidden="true" />
-                  项目助手
-                </button>
+                {selectedSurfaceTab !== "group" && (
+                  <button
+                    type="button"
+                    aria-pressed={assistantOn}
+                    onClick={() => {
+                      if (!selectedGroup.project) return;
+                      if (assistantOn) closeAssistant();
+                      else openAssistant(selectedGroup.project.path);
+                    }}
+                    title={
+                      assistantOn
+                        ? "收起项目助手"
+                        : "项目助手：问进度、哪里出错、Mesa 怎么用，也可以交代要做的事——它起草派活单，你点了才派；它自己不改文件"
+                    }
+                    className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
+                      assistantOn ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    <MesaBuddyIcon size={14} strokeWidth={1.8} aria-hidden="true" />
+                    项目助手
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => selectedGroup.project && startProjectChat(selectedGroup.project)}
@@ -2700,7 +2777,22 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             ) : undefined
           }
         >
-        {selectedGroup.project && selectedSurfaceTab === "schedules" ? (
+        {selectedGroup.project && selectedHasGroup && selectedSurfaceTab === "group" ? (
+          <ProjectGroupView
+            project={selectedGroup.project}
+            workspaces={selectedGroup.list}
+            refreshToken={refreshToken}
+            onJumpToStep={(stepIndex) => {
+              setFocusStepReq({ stepIndex, token: Date.now() });
+              selectProjectSurface("tasks");
+            }}
+            onOpenReviewWorkspace={(workspaceId) => {
+              const target = selectedGroup.list.find((w) => w.id === workspaceId);
+              if (target) openReview(target);
+            }}
+            onRefreshProject={() => void refresh()}
+          />
+        ) : selectedGroup.project && selectedSurfaceTab === "schedules" ? (
           <ProjectSchedulesView
             project={selectedGroup.project}
             focusToken={
@@ -3275,7 +3367,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                 )
               : null
           }
-          onRegistered={(project, scan, mode, skipTemplate) => {
+          onRegistered={(project, scan, mode, skipTemplate, pickTemplateNow) => {
             setAddProjectPath(null);
             setCreatingProject(false);
             const returnTabId = newProjectReturnRef.current;
@@ -3333,6 +3425,9 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                   : null
                 : `已添加为${WORK_MODE_LABEL[mode]}项目${tail}`;
             setNotice(notice);
+            if (pickTemplateNow) {
+              setTemplatePick({ path: project.path, name: project.name });
+            }
             void refresh();
           }}
         />,
@@ -3344,6 +3439,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           projectName={templatePick.name}
           onClose={() => setTemplatePick(null)}
           onApplied={(result, templateName) => {
+            const appliedPath = templatePick.path;
             setTemplatePick(null);
             // 全部同名跳过 = 项目本来就有这套流程（多为重复添加已有项目），
             // 报「追加 0 个步骤；跳过 5 步（同名）」既像出错又没信息量
@@ -3358,6 +3454,14 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                 ? `；${result.renamed.length} 个工作区名冲突，已自动改名`
                 : "";
             setNotice(`${base}${renamed}`);
+            // 套用流程后直接落到该项目「项目群」页签
+            try {
+              localStorage.setItem(projectSurfaceStorageKey(appliedPath), "group");
+            } catch {
+              /* 存储不可用只影响本次 */
+            }
+            setProjectSurfaceTabs((cur) => ({ ...cur, [appliedPath]: "group" }));
+            useAppStore.getState().bumpProjectsVersion();
             void refresh();
           }}
         />

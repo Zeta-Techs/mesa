@@ -1,6 +1,8 @@
 /** 项目页页签。「对话」2026-10-23 撤掉（侧栏挂对话第一期）：项目的对话挂在侧栏项目树下面，
- *  项目页只管课题本身；存过「chats」的项目回落到默认页签 */
+ *  项目页只管课题本身；2026-12-02 P0：有流程步骤的科研项目新增并默认落到「项目群」页签，
+ *  「科研任务」暂留至 P1a 撤除；无流程科研 / 编程 / 工作项目保持原顺序与默认「任务」页签。 */
 export type ProjectSurfaceTab =
+  | "group"
   | "tasks"
   | "schedules"
   | "files"
@@ -14,20 +16,40 @@ export function projectTaskLabel(workMode: string | null | undefined): string {
   return "科研任务";
 }
 
+export function hasProjectGroupTab(
+  workMode: string | null | undefined,
+  hasSteps?: boolean,
+): boolean {
+  return Boolean(hasSteps) && (workMode ?? "research") === "research";
+}
+
+export function defaultProjectSurfaceTab(
+  workMode?: string | null,
+  hasSteps?: boolean,
+): ProjectSurfaceTab {
+  return hasProjectGroupTab(workMode, hasSteps) ? "group" : DEFAULT_PROJECT_SURFACE_TAB;
+}
+
 export function projectSurfaceTabsForMode(
-  _workMode: string | null | undefined,
+  workMode: string | null | undefined,
+  hasSteps?: boolean,
 ): ProjectSurfaceTab[] {
+  if (hasProjectGroupTab(workMode, hasSteps)) {
+    return ["group", "tasks", "files", "schedules", "agents"];
+  }
   return ["tasks", "schedules", "files", "agents"];
 }
 
 export function normalizeProjectSurfaceTab(
   value: string | null | undefined,
   workMode?: string | null,
+  hasSteps?: boolean,
 ): ProjectSurfaceTab {
-  const tabs = projectSurfaceTabsForMode(workMode);
-  return tabs.includes(value as ProjectSurfaceTab)
-    ? (value as ProjectSurfaceTab)
-    : DEFAULT_PROJECT_SURFACE_TAB;
+  const tabs = projectSurfaceTabsForMode(workMode, hasSteps);
+  if (value && tabs.includes(value as ProjectSurfaceTab)) {
+    return value as ProjectSurfaceTab;
+  }
+  return defaultProjectSurfaceTab(workMode, hasSteps);
 }
 
 export function projectSurfaceStorageKey(projectPath: string): string {
@@ -38,13 +60,15 @@ export function readProjectSurfaceTab(
   projectPath: string,
   storage?: Pick<Storage, "getItem">,
   workMode?: string | null,
+  hasSteps?: boolean,
 ): ProjectSurfaceTab {
   try {
     return normalizeProjectSurfaceTab(
       (storage ?? window.localStorage).getItem(projectSurfaceStorageKey(projectPath)),
       workMode,
+      hasSteps,
     );
   } catch {
-    return DEFAULT_PROJECT_SURFACE_TAB;
+    return defaultProjectSurfaceTab(workMode, hasSteps);
   }
 }

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bot, Clock3, Files, ListChecks } from "lucide-react";
+import { Bot, Clock3, Files, ListChecks, Users } from "lucide-react";
 import {
   projectTaskLabel,
   projectSurfaceTabsForMode,
@@ -10,6 +10,7 @@ import { nextTabIndex, tabNavDelta, tabStopIndex } from "../tab-keys";
 import type { ProjectDto } from "../types";
 
 const TAB_ICONS = {
+  group: Users,
   tasks: ListChecks,
   schedules: Clock3,
   files: Files,
@@ -18,6 +19,7 @@ const TAB_ICONS = {
 
 export default function ProjectSurfaceTabs({
   project,
+  hasSteps = false,
   active,
   onChange,
   taskPanel,
@@ -25,6 +27,8 @@ export default function ProjectSurfaceTabs({
   children,
 }: {
   project: ProjectDto | null;
+  /** 有流程步骤的科研项目启用「项目群」默认页签 */
+  hasSteps?: boolean;
   active: ProjectSurfaceTab;
   onChange: (tab: ProjectSurfaceTab) => void;
   taskPanel?: ReactNode;
@@ -34,7 +38,7 @@ export default function ProjectSurfaceTabs({
 }) {
   // hooks 必须在提前 return 之前——project 为空时也要照常调用
   const tabIds = project
-    ? projectSurfaceTabsForMode(project.workMode)
+    ? projectSurfaceTabsForMode(project.workMode, hasSteps)
     : ([] as readonly ProjectSurfaceTab[]);
   const selectedIndex = tabIds.indexOf(active);
   const [focusIndex, setFocusIndex] = useState(selectedIndex);
@@ -86,6 +90,7 @@ export default function ProjectSurfaceTabs({
   }
 
   const labels: Record<ProjectSurfaceTab, string> = {
+    group: "项目群",
     tasks: projectTaskLabel(project.workMode),
     schedules: "定时任务",
     files: "文件",
@@ -169,7 +174,11 @@ export default function ProjectSurfaceTabs({
           const next = event.currentTarget.scrollTop > 2;
           setScrolled((prev) => (prev === next ? prev : next));
         }}
-        className="min-h-0 flex-1 overflow-auto pt-0.5 pb-6"
+        className={
+          active === "group"
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden pb-2 pt-0.5"
+            : "min-h-0 flex-1 overflow-auto pt-0.5 pb-6"
+        }
       >
         {active === "tasks" && taskPanel}
         {children}

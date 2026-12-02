@@ -207,6 +207,15 @@ impl McpSession {
                 let ov = assistant_state::project_overview(&self.project_root)?;
                 serde_json::to_string_pretty(&ov).map_err(|e| e.to_string())
             }
+            "group_status" => {
+                if let Some(tid) = args.get("threadId").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                    let detail = crate::project_group::thread_detail_sync(&self.project_root, tid)?;
+                    serde_json::to_string_pretty(&detail).map_err(|e| e.to_string())
+                } else {
+                    let ov = crate::project_group::overview_sync(&self.project_root)?;
+                    serde_json::to_string_pretty(&ov).map_err(|e| e.to_string())
+                }
+            }
             "step_detail" => {
                 let step = args
                     .get("step")
@@ -564,6 +573,16 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "group_status",
+            "description": "只读查询当前项目群的步骤负责人、在办线程、各步链路状态、真实保存时间与待处理事项；传 threadId 可查单个线程完整时间线。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "threadId": { "type": "string", "description": "可选，要细看的单个线程编号；省略时返回整个项目群在办与已收起线程概况" }
+                }
+            }
+        },
+        {
             "name": "list_files",
             "description": "列出项目文件夹中的文件清单（按最近修改时间排序），支持目录前缀与关键词筛选。",
             "inputSchema": {
@@ -795,7 +814,19 @@ mod tests {
         let list = sess
             .handle_message(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
             .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 13);
+
+        let group = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": { "name": "group_status", "arguments": {} }
+            }))
+            .unwrap();
+        assert_eq!(group["result"]["isError"], false);
+        let group_text = group["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(group_text.contains("\"activeThreads\""), "group_status 应返回项目群结构化概况");
 
         let search = sess
             .handle_message(&json!({

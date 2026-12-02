@@ -2124,6 +2124,25 @@ pub(crate) fn sessions_cost_usd(sessions: &[(String, String)]) -> f64 {
         .sum()
 }
 
+/// 从已有用量索引直接合计几段会话的花费（美元），不触发全量扫描；全部未命中定价表或为 0 时返回 None
+pub(crate) fn sessions_cost_usd_cached(sessions: &[(String, String)]) -> Option<f64> {
+    if sessions.is_empty() {
+        return None;
+    }
+    let conn = usage_db().ok()?;
+    let mut total = 0.0;
+    let mut priced = false;
+    for (agent, sid) in sessions {
+        if let Ok(u) = session_usage_from(&conn, agent, sid) {
+            if u.priced && u.cost_usd > 0.0 {
+                total += u.cost_usd;
+                priced = true;
+            }
+        }
+    }
+    (priced && total > 0.0).then_some(total)
+}
+
 /// 一段会话的花费（美元）；没有一个模型能计价时返回 None（「没记录就不写」，不报 0）
 pub(crate) fn session_cost_priced(agent: &str, session_id: &str) -> Option<f64> {
     let _ = rebuild_locked();

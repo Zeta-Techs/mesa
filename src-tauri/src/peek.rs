@@ -568,6 +568,20 @@ fn read_exchange(run: &RunDto, scan: &crate::sessions::ScanResult) -> Result<Opt
     Ok(last_exchange(&crate::sessions::conversation_impl(&run.agent, &file)))
 }
 
+/// 项目群线程用（§6.2）：取这段工作最后一轮回答的结尾片段与真实消息时间（不造时间、未脱敏由调用方脱敏）
+pub(crate) fn last_reply_snippet(
+    run: &RunDto,
+    scan: &crate::sessions::ScanResult,
+    max_chars: usize,
+) -> Option<(String, Option<String>)> {
+    let (_, reply, when) = read_exchange(run, scan).ok()??;
+    let trimmed = reply.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some((tail_chars(trimmed, max_chars), when))
+}
+
 fn run_cli(args: &[String]) -> Result<String, String> {
     let is_tell = args.first().map(String::as_str) == Some("tell");
     let a = if is_tell { Args { cmd: "tell".into(), worker: None, file: None } } else { parse_args(args)? };

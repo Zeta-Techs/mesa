@@ -161,7 +161,7 @@ fn create_rework_at(root: &Path, mut draft: ReworkDraft) -> Result<ReworkDto, St
     Ok(dto)
 }
 
-fn list_reworks_at(root: &Path) -> Vec<ReworkDto> {
+pub(crate) fn list_reworks_at(root: &Path) -> Vec<ReworkDto> {
     let Ok(entries) = fs::read_dir(rework_dir(root)) else {
         return Vec::new();
     };
@@ -302,15 +302,17 @@ pub async fn rework_chain_skip(root: String, rework_id: String, step: String) ->
 }
 
 /// 停掉这条链：只停自动往下，补料单与已开的轮不动
+pub(crate) fn stop_chain_at(root: &Path, rework_id: &str) -> Result<(), String> {
+    update_chain_at(root, rework_id, |_, state| {
+        state.stopped = true;
+    })
+}
+
 #[tauri::command]
 pub async fn rework_chain_stop(root: String, rework_id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        update_chain_at(&project_root(&root)?, &rework_id, |_, state| {
-            state.stopped = true;
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || stop_chain_at(&project_root(&root)?, &rework_id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -363,7 +365,7 @@ fn record_round_at(root: &Path, mut entry: RoundStart) -> Result<(), String> {
     writeln!(file, "{line}").map_err(|e| format!("记轮次失败：{e}"))
 }
 
-fn read_rounds_at(root: &Path) -> Vec<RoundStart> {
+pub(crate) fn read_rounds_at(root: &Path) -> Vec<RoundStart> {
     let Ok(text) = fs::read_to_string(rounds_path(root)) else {
         return Vec::new();
     };

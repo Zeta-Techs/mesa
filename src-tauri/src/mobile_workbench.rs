@@ -1369,10 +1369,16 @@ fn build_overview_payload(project_root: &str) -> Result<serde_json::Value, Strin
                 })
             })
             .collect();
+    let project_group = crate::project_group::overview_sync(project_root)
+        .ok()
+        .and_then(|g| serde_json::to_value(g).ok());
     let mut val = serde_json::to_value(&ov).map_err(|e| e.to_string())?;
     if let Some(obj) = val.as_object_mut() {
         obj.insert("helpItems".to_string(), serde_json::Value::Array(help_items));
         obj.insert("grantItems".to_string(), serde_json::Value::Array(grant_items));
+        if let Some(pg) = project_group {
+            obj.insert("projectGroup".to_string(), pg);
+        }
     }
     Ok(val)
 }
