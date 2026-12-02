@@ -1,0 +1,317 @@
+/**
+ * 负责人私聊（P1a，docs/design-expert-roster.md §17.4 / §20.1–20.3 / §22.3 / §23 K6–K7）：
+ * 纯逻辑与 DTO 契约，不触 DOM / IO，供 `OwnerDmView`、`OwnerDmCards`、`OwnerStationPane` 与单测共用。
+ */
+import type { GroupMemberDto } from "./project-group.ts";
+import { isSettingPlaceholder } from "./project-context.ts";
+import { parseSettingLine } from "./setting-choices.ts";
+import {
+  decisionAsk,
+  parseDecisions,
+  unansweredDecisions,
+} from "./step-decisions.ts";
+import type { ProjectConfigDto, ProjectStepDto, StepDecisionDto } from "./types";
+
+export type OwnerDmEntryKind =
+  | "qa"
+  | "advisor"
+  | "kickoff_ready"
+  | "propose_task"
+  | "decision_note"
+  | "system";
+
+export type OwnerDmCardStatus = "pending" | "accepted" | "dismissed";
+
+export interface OwnerDmEntryDto {
+  id: string;
+  at: string;
+  kind: OwnerDmEntryKind;
+  actorName: string;
+  actorAvatar?: string | null;
+  modelLabel?: string | null;
+  how?: string | null;
+  question?: string | null;
+  text: string;
+  cardStatus?: OwnerDmCardStatus | null;
+  payload?: Record<string, unknown> | null;
+}
+
+export interface OwnerDmEntryInput {
+  kind: OwnerDmEntryKind;
+  actorName: string;
+  actorAvatar?: string | null;
+  modelLabel?: string | null;
+  how?: string | null;
+  question?: string | null;
+  text: string;
+  cardStatus?: OwnerDmCardStatus | null;
+  payload?: Record<string, unknown> | null;
+}
+
+export interface OwnerDmRunSegmentDto {
+  runId: string;
+  agent: string;
+  agentLabel: string;
+  modelLabel?: string | null;
+  createdAt: string;
+  closedAt?: string | null;
+  status: string;
+  roundLabel: string;
+  sessionId?: string | null;
+  sessionFilePath?: string | null;
+  costUsd?: number | null;
+  lastReplySnippet?: string | null;
+  resumedSession: boolean;
+}
+
+export interface OwnerDmSnapshotDto {
+  projectRoot: string;
+  stepName: string;
+  workspaceName: string;
+  entries: OwnerDmEntryDto[];
+  runs: OwnerDmRunSegmentDto[];
+  historicalAvgCostUsd?: number | null;
+  historicalRoundCount: number;
+}
+
+/** 运行中发送模式（§22.3 第 7 条，拍板第 42 / 66 条）：默认排到下一轮，不意外打断正在干活的会话 */
+export type OwnerDmRunningMode = "queue" | "steer" | "aside";
+
+export const OWNER_DM_RUNNING_MODES: readonly {
+  id: OwnerDmRunningMode;
+  label: string;
+  hint: string;
+}[] = [
+  { id: "queue", label: "排到下一轮", hint: "等这一轮自然说完再交给它，不打断当前推理" },
+  { id: "steer", label: "插一句", hint: "立刻把这句捎给正在干活的负责人" },
+  { id: "aside", label: "只问不派", hint: "只读旁问，不打断干活也不写进原对话" },
+];
+
+export function ownerDmHowLabel(how: string | null | undefined): string | null {
+  switch (how) {
+    case "fork":
+      return "分叉只读";
+    case "copy":
+      return "只读记忆";
+    case "delegate":
+      return "只读代答";
+    case "text":
+      return "按记录回答";
+    default:
+      return null;
+  }
+}
+
+export function formatHistoricalCost(
+  avgUsd: number | null | undefined,
+  rounds: number,
+): string | null {
+  if (avgUsd == null || !Number.isFinite(avgUsd) || avgUsd <= 0 || rounds <= 0) {
+    return null;
+  }
+  const formatted = avgUsd < 0.01 ? "<$0.01" : `$${avgUsd.toFixed(2)}`;
+  return `历史同类约 ${formatted} / 轮（近 ${rounds} 轮）`;
+}
+
+// ===== K6「已定方向总表」（§23）：把项目级已定设置 + 本步已答决策汇总成单表 =====
+
+export interface DecidedSummaryItem {
+  key: string;
+  label: string;
+  value: string;
+  source: "project" | "step" | "draft";
+}
+
+export function buildDecidedSummary(
+  cfg: Pick<ProjectConfigDto, "settings"> | null | undefined,
+  step: Pick<ProjectStepDto, "decisions"> | null | undefined,
+  draftText: string,
+): {
+  items: DecidedSummaryItem[];
+  unanswered: StepDecisionDto[];
+  answeredMap: Map<string, string>;
+} {
+  const items: DecidedSummaryItem[] = [];
+  const seenKeys = new Set<string>();
+
+  // 1. 项目级 settings（跳过未填占位行）
+  for (const raw of cfg?.settings ?? []) {
+    const trimmed = raw.trim();
+    if (!trimmed || isSettingPlaceholder(trimmed)) continue;
+    const parsed = parseSettingLine(trimmed);
+    const label = parsed.q.trim();
+    const value = parsed.hint.trim();
+    if (!label || !value || isSettingPlaceholder(value)) continue;
+    const k = `project:${label}`;
+    if (seenKeys.has(k)) continue;
+    seenKeys.add(k);
+    items.push({ key: k, label, value, source: "project" });
+  }
+
+  // 2. 本步决策与草稿「## 已定方向」
+  const answeredMap = parseDecisions(draftText ?? "");
+  const stepDecisions = step?.decisions ?? [];
+  const declaredQs = new Set(stepDecisions.map((d) => d.q.trim()));
+
+  for (const d of stepDecisions) {
+    const q = d.q.trim();
+    const ans = answeredMap.get(q);
+    if (!ans) continue;
+    items.push({
+      key: `step:${q}`,
+      label: decisionAsk(q),
+      value: ans,
+      source: "step",
+    });
+  }
+
+  for (const [q, ans] of answeredMap) {
+    if (declaredQs.has(q)) continue;
+    items.push({
+      key: `draft:${q}`,
+      label: decisionAsk(q),
+      value: ans,
+      source: "draft",
+    });
+  }
+
+  return {
+    items,
+    unanswered: unansweredDecisions(stepDecisions, answeredMap),
+    answeredMap,
+  };
+}
+
+// ===== 输入框解析（/开工、/停下、@其他成员）=====
+
+export type ParsedOwnerComposer =
+  | { kind: "empty" }
+  | { kind: "kickoff"; note: string }
+  | { kind: "stop" }
+  | { kind: "mention"; target: GroupMemberDto; question: string }
+  | { kind: "ask"; text: string };
+
+export function parseOwnerComposerInput(
+  raw: string,
+  members: readonly GroupMemberDto[],
+  selfStepIndex: number,
+): ParsedOwnerComposer {
+  const trimmed = raw.trim();
+  if (!trimmed) return { kind: "empty" };
+  if (trimmed === "/开工" || trimmed.startsWith("/开工 ")) {
+    return { kind: "kickoff", note: trimmed.slice("/开工".length).trim() };
+  }
+  if (trimmed === "/停下" || trimmed === "/stop") {
+    return { kind: "stop" };
+  }
+  const mentionMatch = /^@([^\s@]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  if (mentionMatch) {
+    const token = mentionMatch[1].trim();
+    const rest = (mentionMatch[2] ?? "").trim();
+    const target = members.find(
+      (m) =>
+        m.stepIndex !== selfStepIndex &&
+        (m.shortName === token || m.name === token || m.workspaceName === token),
+    );
+    if (target) {
+      return { kind: "mention", target, question: rest };
+    }
+  }
+  return { kind: "ask", text: trimmed };
+}
+
+/** 统计私聊末尾连续拉进来聊的轮数（超过 4 轮提示改走「研讨」，§20.2） */
+export function consecutiveAdvisorTurns(entries: readonly OwnerDmEntryDto[]): number {
+  let count = 0;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (entries[i].kind === "advisor") count += 1;
+    else break;
+  }
+  return count;
+}
+
+// ===== 私聊时间线拼接：商量问答 / 卡片 与 真实干活轮次按时间顺序编排 =====
+
+export type OwnerDmTimelineItem =
+  | { kind: "entry"; at: string; entry: OwnerDmEntryDto }
+  | { kind: "run"; at: string; run: OwnerDmRunSegmentDto };
+
+export interface OwnerDmTimelineSection {
+  id: string;
+  heading: string;
+  sublabel?: string;
+  items: OwnerDmTimelineItem[];
+}
+
+export function buildDmTimelineSections(
+  entries: readonly OwnerDmEntryDto[],
+  runs: readonly OwnerDmRunSegmentDto[],
+): OwnerDmTimelineSection[] {
+  if (entries.length === 0 && runs.length === 0) return [];
+  const merged: OwnerDmTimelineItem[] = [
+    ...entries.map((entry) => ({ kind: "entry" as const, at: entry.at, entry })),
+    ...runs.map((run) => ({ kind: "run" as const, at: run.createdAt, run })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+
+  const sections: OwnerDmTimelineSection[] = [];
+  let current: OwnerDmTimelineSection | null = null;
+
+  for (const item of merged) {
+    if (item.kind === "run") {
+      current = {
+        id: `run:${item.run.runId}`,
+        heading: item.run.roundLabel,
+        sublabel: item.run.resumedSession
+          ? "接着上一轮的对话"
+          : "新开会话，从任务书读起",
+        items: [item],
+      };
+      sections.push(current);
+    } else {
+      if (!current) {
+        current = {
+          id: "pre-kickoff",
+          heading: "开工前商量",
+          sublabel: "只读对话，不会直接改动文件",
+          items: [],
+        };
+        sections.push(current);
+      }
+      current.items.push(item);
+    }
+  }
+  return sections;
+}
+
+/** 构造侧边只读提问（chat_ask_aside）的上下文副本：确保未开工步骤也能看清步骤简报、已定方向与最近草稿 */
+export function buildOwnerAsideFallbackTranscript(params: {
+  step: ProjectStepDto;
+  cfg: ProjectConfigDto | null;
+  draftText: string;
+  recentEntries: readonly OwnerDmEntryDto[];
+}): string {
+  const { step, cfg, draftText, recentEntries } = params;
+  const parts: string[] = [
+    `步骤：${step.name}（工作区：${step.workspaceName}）`,
+  ];
+  if (cfg?.topic?.trim()) {
+    parts.push(`课题：${cfg.topic.trim()}`);
+  }
+  if (step.brief.trim()) {
+    parts.push(`任务简报：\n${step.brief.trim()}`);
+  }
+  if (step.expectedArtifacts.length > 0) {
+    parts.push(`预期产物：${step.expectedArtifacts.join("、")}`);
+  }
+  if (draftText.trim()) {
+    parts.push(`任务书草稿：\n${draftText.trim().slice(0, 6000)}`);
+  }
+  const qaLines = recentEntries
+    .filter((e) => e.kind === "qa" || e.kind === "advisor")
+    .slice(-6)
+    .map((e) => `${e.question ? `问：${e.question}\n` : ""}${e.actorName}：${e.text}`);
+  if (qaLines.length > 0) {
+    parts.push(`私聊最近记录：\n${qaLines.join("\n\n")}`);
+  }
+  return parts.join("\n\n");
+}

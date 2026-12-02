@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight, PanelRightOpen, RotateCw } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
+import { samePath } from "../path-utils";
 import { toast } from "../toast";
 import { runAssistantAction } from "../assistant-actions";
 import { dispatchWorkOrder } from "../assistant-dispatch";
@@ -20,6 +21,7 @@ import GroupThreadCard from "./GroupThreadCard";
 import GroupThreadPage from "./GroupThreadPage";
 import GroupOverviewPane, { type GroupRightTab } from "./GroupOverviewPane";
 import GroupWelcomeCard from "./GroupWelcomeCard";
+import OwnerDmView from "./OwnerDmView";
 import {
   ghostActionClass,
   iconActionClass,
@@ -41,13 +43,17 @@ export default function ProjectGroupView({
   refreshToken,
   onJumpToStep,
   onOpenReviewWorkspace,
+  onOpenMembersTab,
+  onRequestChrome,
   onRefreshProject,
 }: {
   project: ProjectDto;
   workspaces: WorkspaceDto[];
   refreshToken: number;
-  onJumpToStep: (stepIndex: number) => void;
+  onJumpToStep?: (stepIndex: number) => void;
   onOpenReviewWorkspace: (workspaceId: string) => void;
+  onOpenMembersTab?: () => void;
+  onRequestChrome?: (action: "settings" | "editor" | "history") => void;
   onRefreshProject: () => void;
 }) {
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
@@ -55,12 +61,16 @@ export default function ProjectGroupView({
   const setPage = useAppStore((s) => s.setPage);
   const focusTab = useAppStore((s) => s.focusTab);
   const setHelpViewReq = useAppStore((s) => s.setHelpViewReq);
+  const ownerDmReq = useAppStore((s) => s.ownerDmReq);
+  const setOwnerDmReq = useAppStore((s) => s.setOwnerDmReq);
+  const setActiveOwnerDm = useAppStore((s) => s.setActiveOwnerDm);
 
   const [rawOverview, setRawOverview] = useState<GroupOverviewDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [localTick, setLocalTick] = useState(0);
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
+  const [openOwnerStepIndex, setOpenOwnerStepIndex] = useState<number | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
   const [rightTab, setRightTab] = useState<GroupRightTab>("overview");
@@ -68,6 +78,40 @@ export default function ProjectGroupView({
   const [legacyNoticeHidden, setLegacyNoticeHidden] = useState(false);
   const [assistantAsk, setAssistantAsk] = useState<AssistantAsk | null>(null);
   const threadsSectionRef = useRef<HTMLDivElement>(null);
+
+  const openOwnerDm = useCallback(
+    (stepIndex: number) => {
+      setOpenThreadId(null);
+      setOpenOwnerStepIndex(stepIndex);
+      onJumpToStep?.(stepIndex);
+    },
+    [onJumpToStep],
+  );
+
+  useEffect(() => {
+    if (!ownerDmReq) return;
+    if (!samePath(ownerDmReq.projectRoot, project.path, IS_WINDOWS)) return;
+    setOpenThreadId(null);
+    setOpenOwnerStepIndex(ownerDmReq.stepIndex);
+    setOwnerDmReq(null);
+  }, [ownerDmReq, project.path, setOwnerDmReq]);
+
+  useEffect(() => {
+    if (openOwnerStepIndex != null) {
+      setActiveOwnerDm({ projectRoot: project.path, stepIndex: openOwnerStepIndex });
+    } else {
+      const cur = useAppStore.getState().activeOwnerDm;
+      if (cur && samePath(cur.projectRoot, project.path, IS_WINDOWS)) {
+        setActiveOwnerDm(null);
+      }
+    }
+    return () => {
+      const cur = useAppStore.getState().activeOwnerDm;
+      if (cur && samePath(cur.projectRoot, project.path, IS_WINDOWS)) {
+        setActiveOwnerDm(null);
+      }
+    };
+  }, [openOwnerStepIndex, project.path, setActiveOwnerDm]);
 
   const loadOverview = useCallback(async () => {
     try {
@@ -85,6 +129,7 @@ export default function ProjectGroupView({
 
   useEffect(() => {
     setOpenThreadId(null);
+    setOpenOwnerStepIndex(null);
     setPreviewRelPath(null);
     setRightTab("overview");
     setLegacyNoticeHidden(false);
@@ -131,7 +176,7 @@ export default function ProjectGroupView({
       setPage("terminal");
       return;
     }
-    toast("找不到该步骤的工作区，请先切到「科研任务」查看", "info");
+    toast("找不到该步骤的工作区，请点对应负责人进入工位查看", "info");
   }
 
   function handleTodoAction(todo: GroupTodoItemDto) {
@@ -154,7 +199,7 @@ export default function ProjectGroupView({
       return;
     }
     if (todo.stepN != null && todo.stepN > 0) {
-      onJumpToStep(todo.stepN - 1);
+      openOwnerDm(todo.stepN - 1);
     }
   }
 
@@ -164,7 +209,7 @@ export default function ProjectGroupView({
       setPage("terminal");
       return;
     }
-    onJumpToStep(member.stepIndex);
+    openOwnerDm(member.stepIndex);
   }
 
   async function handleDismissThread(threadId: string) {
@@ -227,6 +272,31 @@ export default function ProjectGroupView({
     );
   }
 
+  // 主区打开负责人私聊 + 方案 D 工位右栏（P1a）
+  if (openOwnerStepIndex !== null && overview.members[openOwnerStepIndex]) {
+    return (
+      <OwnerDmView
+        project={project}
+        overview={overview}
+        stepIndex={openOwnerStepIndex}
+        workspaces={workspaces}
+        refreshToken={refreshToken + localTick}
+        onBackToGroup={() => setOpenOwnerStepIndex(null)}
+        onSwitchMember={(nextIdx) => setOpenOwnerStepIndex(nextIdx)}
+        onOpenReviewWorkspace={handleOpenReviewById}
+        onOpenMembersTab={() => {
+          setOpenOwnerStepIndex(null);
+          onOpenMembersTab?.();
+        }}
+        onRequestChrome={onRequestChrome}
+        onRefreshProject={() => {
+          setLocalTick((n) => n + 1);
+          onRefreshProject();
+        }}
+      />
+    );
+  }
+
   // 主区打开线程详情页
   if (openThreadId) {
     return (
@@ -236,7 +306,7 @@ export default function ProjectGroupView({
         refreshToken={refreshToken + localTick}
         onBack={() => setOpenThreadId(null)}
         onOpenReview={handleOpenReviewById}
-        onOpenStep={(stepN) => onJumpToStep(Math.max(0, stepN - 1))}
+        onOpenStep={(stepN) => openOwnerDm(Math.max(0, stepN - 1))}
         onAskAssistant={(question, focusTitle, focusDetail) => {
           setOpenThreadId(null);
           setAssistantAsk({
@@ -259,7 +329,7 @@ export default function ProjectGroupView({
 
   const actionHandlers = {
     onOpenFile: openFileInRightPane,
-    onOpenStep: (stepN: number) => onJumpToStep(Math.max(0, stepN - 1)),
+    onOpenStep: (stepN: number) => openOwnerDm(Math.max(0, stepN - 1)),
     onOpenReview: handleOpenReviewById,
     onOpenThread: (tid: string) => setOpenThreadId(tid),
   };
@@ -292,7 +362,7 @@ export default function ProjectGroupView({
                 onClick={() => {
                   const first = overview.pendingResumes[0];
                   if (first.nextStepN) {
-                    onJumpToStep(first.nextStepN - 1);
+                    openOwnerDm(first.nextStepN - 1);
                   } else {
                     setOpenThreadId(first.threadId);
                   }
@@ -401,30 +471,30 @@ export default function ProjectGroupView({
               >
                 {overview.members.map((member, idx) => {
                   const st = stepperStates[idx];
-                  const tipLines = [
-                    `第 ${member.stepN} 步 · ${member.name}`,
-                    st.statusLine ? `状态：${st.statusLine}` : "状态：待开始",
-                    member.connectionLabel ? `连接：${member.connectionLabel}` : null,
-                    "点击查看该步骤详情与操作",
-                  ]
-                    .filter(Boolean)
-                    .join("\n");
-                  return (
-                    <StepperCell
-                      key={member.id}
-                      circleClass={st.circleClass}
-                      circleTitle={tipLines}
-                      circleWarn={
-                        member.staleUpstream
-                          ? `上游「${member.staleUpstream}」有新保存内容待跟进`
-                          : null
-                      }
-                      circleLabel={`${member.shortName}${st.statusLine ? `，${st.statusLine}` : ""}`}
-                      circleDisabled={false}
-                      pulsing={st.pulsing}
-                      onCircleClick={() => onJumpToStep(member.stepIndex)}
-                    />
-                  );
+                    const tipLines = [
+                      `第 ${member.stepN} 步 · ${member.name}`,
+                      st.statusLine ? `状态：${st.statusLine}` : "状态：待开始",
+                      member.connectionLabel ? `连接：${member.connectionLabel}` : null,
+                      "点击进入负责人私聊与工位",
+                    ]
+                      .filter(Boolean)
+                      .join("\n");
+                    return (
+                      <StepperCell
+                        key={member.id}
+                        circleClass={st.circleClass}
+                        circleTitle={tipLines}
+                        circleWarn={
+                          member.staleUpstream
+                            ? `上游「${member.staleUpstream}」有新保存内容待跟进`
+                            : null
+                        }
+                        circleLabel={`${member.shortName}${st.statusLine ? `，${st.statusLine}` : ""}`}
+                        circleDisabled={false}
+                        pulsing={st.pulsing}
+                        onCircleClick={() => openOwnerDm(member.stepIndex)}
+                      />
+                    );
                 })}
               </ol>
             </StepperChain>
@@ -443,13 +513,13 @@ export default function ProjectGroupView({
             {overview.members.map((member, idx) => {
               const st = stepperStates[idx];
               return (
-                <button
-                  key={member.id}
-                  type="button"
-                  onClick={() => onJumpToStep(member.stepIndex)}
-                  className="flex min-w-0 flex-col items-center text-center transition-colors hover:text-l1"
-                  title={member.name}
-                >
+                  <button
+                    key={member.id}
+                    type="button"
+                    onClick={() => openOwnerDm(member.stepIndex)}
+                    className="flex min-w-0 flex-col items-center text-center transition-colors hover:text-l1"
+                    title={member.name}
+                  >
                   <span className="max-w-full truncate text-xs font-medium text-l1">
                     {member.shortName}
                   </span>
@@ -533,7 +603,7 @@ export default function ProjectGroupView({
             embeddedStreamTop={streamTop}
             onAction={(action, turn) => {
               if (action.kind === "step" && action.step) {
-                onJumpToStep(Math.max(0, action.step - 1));
+                openOwnerDm(Math.max(0, action.step - 1));
                 return;
               }
               void runAssistantAction(action, turn, { path: project.path, project });
@@ -560,7 +630,7 @@ export default function ProjectGroupView({
             onCollapse={() => setRightOpen(false)}
             onTodoAction={handleTodoAction}
             onOpenThread={(tid) => setOpenThreadId(tid)}
-            onOpenStep={onJumpToStep}
+            onOpenStep={openOwnerDm}
             onOpenMemberTerminal={handleOpenMemberTerminal}
           />
         )}

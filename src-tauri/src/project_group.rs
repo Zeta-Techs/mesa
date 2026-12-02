@@ -2283,6 +2283,676 @@ pub async fn project_group_dismiss_resumes(
         .map_err(|e| e.to_string())?
 }
 
+// ===== P1a：负责人私聊轻量记录（owner-dm/<步骤工作区键>.jsonl）与 mesa_helper 信号 =====
+
+const OWNER_DM_DIR: &str = "owner-dm";
+const OWNER_DM_ENTRY_CAP: usize = 300;
+const OWNER_DM_TEXT_CAP: usize = 8000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmEntryDto {
+    pub id: String,
+    pub at: String,
+    /// qa | advisor | kickoff_ready | propose_task | decision_note | system
+    pub kind: String,
+    pub actor_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_label: Option<String>,
+    /// fork | copy | delegate | text（只读回答方式）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub how: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    pub text: String,
+    /// pending | accepted | dismissed（卡片状态）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmEntryInput {
+    pub kind: String,
+    pub actor_name: String,
+    #[serde(default)]
+    pub actor_avatar: Option<String>,
+    #[serde(default)]
+    pub model_label: Option<String>,
+    #[serde(default)]
+    pub how: Option<String>,
+    #[serde(default)]
+    pub question: Option<String>,
+    pub text: String,
+    #[serde(default)]
+    pub card_status: Option<String>,
+    #[serde(default)]
+    pub payload: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmRunSegmentDto {
+    pub run_id: String,
+    pub agent: String,
+    pub agent_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_label: Option<String>,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<String>,
+    pub status: String,
+    pub round_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply_snippet: Option<String>,
+    pub resumed_session: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmSnapshotDto {
+    pub project_root: String,
+    pub step_name: String,
+    pub workspace_name: String,
+    pub entries: Vec<OwnerDmEntryDto>,
+    pub runs: Vec<OwnerDmRunSegmentDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub historical_avg_cost_usd: Option<f64>,
+    pub historical_round_count: usize,
+}
+
+fn sanitize_dm_key(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        format!("{:x}", fnv1a_64(raw.as_bytes()))
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn contains_secret_material(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    if redact_sensitive_text(text) != text {
+        return true;
+    }
+    let lower = text.to_ascii_lowercase();
+    lower.contains("-----begin private key")
+        || lower.contains("-----begin rsa private key")
+        || lower.contains("-----begin openssh private key")
+        || lower.contains("authorization: bearer ")
+}
+
+fn redact_json_value(v: serde_json::Value) -> serde_json::Value {
+    match v {
+        serde_json::Value::String(s) => serde_json::Value::String(redact_sensitive_text(&s)),
+        serde_json::Value::Array(arr) => {
+            serde_json::Value::Array(arr.into_iter().map(redact_json_value).collect())
+        }
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.into_iter()
+                .map(|(k, val)| (k, redact_json_value(val)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+fn redact_dm_entry(mut e: OwnerDmEntryDto) -> OwnerDmEntryDto {
+    e.actor_name = redact_sensitive_text(&e.actor_name);
+    e.question = e.question.map(|q| redact_sensitive_text(&q));
+    e.text = redact_sensitive_text(&e.text);
+    e.payload = e.payload.map(redact_json_value);
+    e
+}
+
+fn resolve_step_in_project(root: &Path, step_ref: &str) -> Result<StepDto, String> {
+    let target = step_ref.trim();
+    if target.is_empty() {
+        return Err("缺少步骤名".into());
+    }
+    let cfg = read_config_at(root).config;
+    cfg.steps
+        .into_iter()
+        .find(|s| s.name == target || s.workspace_name == target)
+        .ok_or_else(|| format!("项目里找不到步骤「{target}」"))
+}
+
+fn owner_dm_paths(project_root: &str, workspace_name: &str) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    let dir = project_dir(project_root)?.join(OWNER_DM_DIR);
+    let key = sanitize_dm_key(workspace_name);
+    let file = dir.join(format!("{key}.jsonl"));
+    let lock = dir.join(format!("{key}.lock"));
+    Ok((dir, file, lock))
+}
+
+fn read_dm_entries_at(path: &Path) -> Vec<OwnerDmEntryDto> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            serde_json::from_str::<OwnerDmEntryDto>(trimmed)
+                .ok()
+                .map(redact_dm_entry)
+        })
+        .collect()
+}
+
+fn write_dm_entries_at(path: &Path, entries: &[OwnerDmEntryDto]) -> Result<(), String> {
+    let mut buf = String::new();
+    for entry in entries {
+        let line = serde_json::to_string(entry).map_err(|e| e.to_string())?;
+        buf.push_str(&line);
+        buf.push('\n');
+    }
+    crate::storage::atomic_write(path, buf.as_bytes(), true)
+}
+
+pub(crate) fn owner_dm_append_sync(
+    project_root: &str,
+    step_ref: &str,
+    input: OwnerDmEntryInput,
+) -> Result<OwnerDmEntryDto, String> {
+    let root_str = expand_tilde(project_root.trim());
+    let root = PathBuf::from(&root_str);
+    if !root.is_dir() {
+        return Err("项目文件夹不存在".into());
+    }
+    let step = resolve_step_in_project(&root, step_ref)?;
+    let (dir, file, lock) = owner_dm_paths(&root_str, &step.workspace_name)?;
+    fs::create_dir_all(&dir).map_err(|e| format!("建私聊目录失败：{e}"))?;
+    let _guard = crate::storage::lock_at(&lock)?;
+    let mut entries = read_dm_entries_at(&file);
+
+    let kind = match input.kind.trim() {
+        "qa" | "advisor" | "kickoff_ready" | "propose_task" | "decision_note" | "system" => {
+            input.kind.trim().to_string()
+        }
+        other => return Err(format!("不支持的私聊条目类型：{other}")),
+    };
+    let entry = redact_dm_entry(OwnerDmEntryDto {
+        id: uuid::Uuid::new_v4().to_string(),
+        at: now_iso(),
+        kind,
+        actor_name: clip(&input.actor_name, 80),
+        actor_avatar: input.actor_avatar.map(|s| clip(&s, 8)),
+        model_label: input.model_label.map(|s| clip(&s, 80)),
+        how: input.how.map(|s| clip(&s, 32)),
+        question: input.question.map(|q| clip(&q, 2000)),
+        text: clip(&input.text, OWNER_DM_TEXT_CAP),
+        card_status: input.card_status.map(|s| clip(&s, 32)),
+        payload: input.payload,
+    });
+    entries.push(entry.clone());
+    if entries.len() > OWNER_DM_ENTRY_CAP {
+        let drop_n = entries.len() - OWNER_DM_ENTRY_CAP;
+        entries.drain(..drop_n);
+    }
+    write_dm_entries_at(&file, &entries)?;
+    Ok(entry)
+}
+
+pub(crate) fn owner_dm_update_card_sync(
+    project_root: &str,
+    step_ref: &str,
+    entry_id: &str,
+    card_status: &str,
+) -> Result<(), String> {
+    let status = match card_status.trim() {
+        "pending" | "accepted" | "dismissed" => card_status.trim().to_string(),
+        other => return Err(format!("不支持的卡片状态：{other}")),
+    };
+    let root_str = expand_tilde(project_root.trim());
+    let root = PathBuf::from(&root_str);
+    if !root.is_dir() {
+        return Err("项目文件夹不存在".into());
+    }
+    let step = resolve_step_in_project(&root, step_ref)?;
+    let (dir, file, lock) = owner_dm_paths(&root_str, &step.workspace_name)?;
+    if !file.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("建私聊目录失败：{e}"))?;
+    let _guard = crate::storage::lock_at(&lock)?;
+    let mut entries = read_dm_entries_at(&file);
+    let mut updated = false;
+    for item in &mut entries {
+        if item.id == entry_id.trim() {
+            item.card_status = Some(status.clone());
+            updated = true;
+            break;
+        }
+    }
+    if updated {
+        write_dm_entries_at(&file, &entries)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn owner_dm_clear_sync(project_root: &str, step_ref: &str) -> Result<(), String> {
+    let root_str = expand_tilde(project_root.trim());
+    let root = PathBuf::from(&root_str);
+    if !root.is_dir() {
+        return Err("项目文件夹不存在".into());
+    }
+    let step = resolve_step_in_project(&root, step_ref)?;
+    let (dir, file, lock) = owner_dm_paths(&root_str, &step.workspace_name)?;
+    if !file.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("建私聊目录失败：{e}"))?;
+    let _guard = crate::storage::lock_at(&lock)?;
+    let _ = fs::remove_file(&file);
+    Ok(())
+}
+
+pub(crate) fn owner_dm_read_sync(
+    project_root: &str,
+    step_ref: &str,
+) -> Result<OwnerDmSnapshotDto, String> {
+    let root_str = expand_tilde(project_root.trim());
+    let root = PathBuf::from(&root_str);
+    if !root.is_dir() {
+        return Err("项目文件夹不存在".into());
+    }
+    let step = resolve_step_in_project(&root, step_ref)?;
+    let (_, file, _) = owner_dm_paths(&root_str, &step.workspace_name)?;
+    let entries = read_dm_entries_at(&file);
+
+    let workspaces: Vec<WorkspaceDto> = list_workspaces_sync()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| same_path(&w.repo_path, &root_str) && w.name == step.workspace_name)
+        .collect();
+    let wt_paths: Vec<String> = workspaces.iter().map(|w| w.worktree_path.clone()).collect();
+    let all_runs = run_list_sync(Some(root_str.clone())).unwrap_or_default();
+    let rounds = read_rounds_at(&root);
+    let scan = crate::sessions::scan_sessions();
+
+    let mut step_runs: Vec<&RunDto> = all_runs
+        .iter()
+        .filter(|r| {
+            !r.internal
+                && wt_paths
+                    .iter()
+                    .any(|wt| path_within(&r.isolation_path, wt))
+        })
+        .collect();
+    step_runs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+
+    let mut seen_sessions: HashSet<String> = HashSet::new();
+    let mut segments: Vec<OwnerDmRunSegmentDto> = Vec::with_capacity(step_runs.len());
+    let mut cost_sum = 0.0f64;
+    let mut cost_count = 0usize;
+
+    for (idx, run) in step_runs.iter().enumerate() {
+        let resumed = run
+            .session_id
+            .as_deref()
+            .is_some_and(|sid| !seen_sessions.insert(sid.to_string()));
+        let kind_label = rounds
+            .iter()
+            .filter(|rd| rd.step == step.name && ts_le(&rd.at, &run.created_at))
+            .max_by(|a, b| a.at.cmp(&b.at))
+            .map(|rd| match rd.kind.as_str() {
+                "rework" => "补料",
+                "followup" => "跟进",
+                "fresh" => "新开一轮",
+                _ => "干活",
+            })
+            .unwrap_or("干活");
+        let round_label = format!("第 {} 轮 · {kind_label}", idx + 1);
+        let session_file = run.session_id.as_deref().and_then(|sid| {
+            scan.sessions
+                .iter()
+                .find(|s| s.agent == run.agent && s.session_id == sid)
+                .map(|s| s.file_path.clone())
+        });
+        let cost_usd = run.session_id.as_deref().and_then(|sid| {
+            crate::usage::sessions_cost_usd_cached(&[(run.agent.clone(), sid.to_string())])
+        });
+        if let Some(c) = cost_usd.filter(|v| v.is_finite() && *v > 0.0) {
+            cost_sum += c;
+            cost_count += 1;
+        }
+        let last_reply = crate::peek::last_reply_snippet(run, &scan, OWNER_REPLY_SNIPPET_CHARS)
+            .map(|(s, _)| redact_sensitive_text(&s));
+
+        segments.push(OwnerDmRunSegmentDto {
+            run_id: run.id.clone(),
+            agent: run.agent.clone(),
+            agent_label: agent_display(&run.agent),
+            model_label: None,
+            created_at: run.created_at.clone(),
+            closed_at: run.closed_at.clone(),
+            status: run.status.clone(),
+            round_label,
+            session_id: run.session_id.clone(),
+            session_file_path: session_file,
+            cost_usd,
+            last_reply_snippet: last_reply,
+            resumed_session: resumed,
+        });
+    }
+
+    let historical_avg_cost_usd = if cost_count > 0 {
+        Some((cost_sum / cost_count as f64 * 10000.0).round() / 10000.0)
+    } else {
+        None
+    };
+
+    Ok(OwnerDmSnapshotDto {
+        project_root: root_str,
+        step_name: step.name,
+        workspace_name: step.workspace_name,
+        entries,
+        runs: segments,
+        historical_avg_cost_usd,
+        historical_round_count: cost_count,
+    })
+}
+
+/// 解析草稿里的 `## 已定方向` 小节（与前端 `src/step-decisions.ts` 严格同口径）
+fn parse_draft_decisions(draft: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let mut in_section = false;
+    for raw_line in draft.lines() {
+        let line = raw_line.trim();
+        if !in_section {
+            if line == "## 已定方向" {
+                in_section = true;
+            }
+            continue;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('-') {
+            if let Some((q, a)) = rest.trim().split_once('：') {
+                let q = q.trim();
+                let a = a.trim();
+                if !q.is_empty() && !a.is_empty() {
+                    map.insert(q.to_string(), a.to_string());
+                }
+                continue;
+            }
+        }
+        break;
+    }
+    map
+}
+
+fn unanswered_hard_pause_decisions(root: &Path, step: &StepDto) -> Vec<String> {
+    if step.decision_mode != "hard_pause" || step.decisions.is_empty() {
+        return Vec::new();
+    }
+    let draft_path = root
+        .join(".ccode")
+        .join("drafts")
+        .join(format!("{}.md", step.workspace_name));
+    let draft = fs::read_to_string(&draft_path).unwrap_or_default();
+    let answered = parse_draft_decisions(&draft);
+    step.decisions
+        .iter()
+        .filter_map(|d| {
+            let q = d.q.trim();
+            if q.is_empty() {
+                return None;
+            }
+            match answered.get(q) {
+                None => Some(q.to_string()),
+                Some(ans)
+                    if ans.starts_with("[待补证据]") || ans.starts_with("[不批准]") =>
+                {
+                    Some(q.to_string())
+                }
+                Some(_) => None,
+            }
+        })
+        .collect()
+}
+
+fn parse_cli_flag<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].as_str())
+}
+
+/// `mesa_helper kickoff-ready --project <path> --step <name> [--note <text>] [--scale <n>]`
+/// 由商量阶段的只读负责人调用，只请求 Mesa 出开工卡（由程序校验前置决定，AI 不能直接拉起执行）。
+pub fn helper_kickoff_ready_cli(args: &[String]) -> i32 {
+    let Some(project) = parse_cli_flag(args, "--project") else {
+        eprintln!("用法：mesa_helper kickoff-ready --project <项目路径> --step <步骤名> [--note <说明>] [--scale <规模>]");
+        return 2;
+    };
+    let Some(step_ref) = parse_cli_flag(args, "--step") else {
+        eprintln!("缺少 --step <步骤名>");
+        return 2;
+    };
+    let note = parse_cli_flag(args, "--note").unwrap_or("").trim();
+    let scale: Option<u32> = parse_cli_flag(args, "--scale").and_then(|s| s.trim().parse().ok());
+    if contains_secret_material(note) {
+        eprintln!("检测到疑似密钥或令牌，已拦截（合规底线）");
+        return 1;
+    }
+    let root_str = expand_tilde(project.trim());
+    let root = PathBuf::from(&root_str);
+    if !root.is_dir() {
+        eprintln!("项目文件夹不存在：{root_str}");
+        return 1;
+    }
+    let step = match resolve_step_in_project(&root, step_ref) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let missing = unanswered_hard_pause_decisions(&root, &step);
+    if !missing.is_empty() {
+        eprintln!(
+            "还有必答前置决定未拍板，暂不能出开工卡：{}",
+            missing.join("；")
+        );
+        return 1;
+    }
+    let short = short_step_name(&step.name);
+    let payload = serde_json::json!({
+        "stepName": step.name,
+        "workspaceName": step.workspace_name,
+        "note": note,
+        "scale": scale,
+    });
+    let text = if note.is_empty() {
+        format!("「{short}」商量已收口，可以出开工卡了。")
+    } else {
+        note.to_string()
+    };
+    match owner_dm_append_sync(
+        &root_str,
+        &step.name,
+        OwnerDmEntryInput {
+            kind: "kickoff_ready".into(),
+            actor_name: short,
+            actor_avatar: None,
+            model_label: None,
+            how: None,
+            question: None,
+            text,
+            card_status: Some("pending".into()),
+            payload: Some(payload),
+        },
+    ) {
+        Ok(entry) => {
+            println!(
+                "{}",
+                serde_json::json!({ "ok": true, "id": entry.id, "step": step.name })
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// `mesa_helper propose-task --project <path> --step <name> --title <标题> --task <任务说明> [--done <完成标准>]`
+/// 私聊中需要动手时，由 AI 提议任务卡，用户点「交给它做」才真正启动或派发（§17.4 / §20.3 / §26.2）。
+pub fn helper_propose_task_cli(args: &[String]) -> i32 {
+    let Some(project) = parse_cli_flag(args, "--project") else {
+        eprintln!("用法：mesa_helper propose-task --project <项目路径> --step <步骤名> --title <标题> --task <任务说明> [--done <完成标准>]");
+        return 2;
+    };
+    let Some(step_ref) = parse_cli_flag(args, "--step") else {
+        eprintln!("缺少 --step <步骤名>");
+        return 2;
+    };
+    let Some(title) = parse_cli_flag(args, "--title").map(str::trim).filter(|s| !s.is_empty()) else {
+        eprintln!("缺少 --title <标题>");
+        return 2;
+    };
+    let Some(task) = parse_cli_flag(args, "--task").map(str::trim).filter(|s| !s.is_empty()) else {
+        eprintln!("缺少 --task <任务说明>");
+        return 2;
+    };
+    let done = parse_cli_flag(args, "--done").unwrap_or("").trim();
+
+    if contains_secret_material(title)
+        || contains_secret_material(task)
+        || contains_secret_material(done)
+    {
+        eprintln!("检测到疑似密钥或令牌，已拦截（合规底线）");
+        return 1;
+    }
+
+    let root_str = expand_tilde(project.trim());
+    let root = PathBuf::from(&root_str);
+    if !root.is_dir() {
+        eprintln!("项目文件夹不存在：{root_str}");
+        return 1;
+    }
+    let step = match resolve_step_in_project(&root, step_ref) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let short = short_step_name(&step.name);
+    let payload = serde_json::json!({
+        "stepName": step.name,
+        "workspaceName": step.workspace_name,
+        "title": title,
+        "task": task,
+        "doneCriteria": done,
+    });
+    match owner_dm_append_sync(
+        &root_str,
+        &step.name,
+        OwnerDmEntryInput {
+            kind: "propose_task".into(),
+            actor_name: short,
+            actor_avatar: None,
+            model_label: None,
+            how: None,
+            question: None,
+            text: format!("{title}：{task}"),
+            card_status: Some("pending".into()),
+            payload: Some(payload),
+        },
+    ) {
+        Ok(entry) => {
+            println!(
+                "{}",
+                serde_json::json!({ "ok": true, "id": entry.id, "step": step.name, "title": title })
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn owner_dm_read(
+    project_root: String,
+    step_name: String,
+) -> Result<OwnerDmSnapshotDto, String> {
+    tauri::async_runtime::spawn_blocking(move || owner_dm_read_sync(&project_root, &step_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn owner_dm_append(
+    project_root: String,
+    step_name: String,
+    entry: OwnerDmEntryInput,
+) -> Result<OwnerDmEntryDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        owner_dm_append_sync(&project_root, &step_name, entry)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn owner_dm_update_card(
+    project_root: String,
+    step_name: String,
+    entry_id: String,
+    card_status: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        owner_dm_update_card_sync(&project_root, &step_name, &entry_id, &card_status)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn owner_dm_clear(project_root: String, step_name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || owner_dm_clear_sync(&project_root, &step_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 // ===== 单元测试 =====
 
 #[cfg(test)]
@@ -2586,5 +3256,122 @@ mod tests {
         });
         let ov = build_overview_from_snapshot(&snap);
         assert!(ov.active_threads[0].mixed_round);
+    }
+
+    #[test]
+    fn owner_dm_round_trip_redacts_secrets_and_updates_card() {
+        let proj = make_temp_proj("owner-dm");
+        let _cfg = crate::storage::redirect_config_root(&proj.0);
+        let mut cfg = crate::projects::ProjectConfigDto::default();
+        cfg.steps = vec![mk_step("文献检索与筛选", "lit-search", &["lit-search"], &["papers/included.md"])];
+        crate::projects::write_config_at(&proj.0, &cfg).unwrap();
+
+        let root_str = proj.0.to_string_lossy().into_owned();
+        let added = owner_dm_append_sync(
+            &root_str,
+            "文献检索与筛选",
+            OwnerDmEntryInput {
+                kind: "qa".into(),
+                actor_name: "检索".into(),
+                actor_avatar: Some("检".into()),
+                model_label: Some("Claude Code · sonnet".into()),
+                how: Some("copy".into()),
+                question: Some("看看令牌 sk-ant-api03-secretvalue1234567890abcdef".into()),
+                text: "已核对，回复里 sk-proj-abcdef1234567890abcdef1234567890 必须打码".into(),
+                card_status: Some("pending".into()),
+                payload: Some(serde_json::json!({ "note": "secret sk-ant-api03-xyz1234567890abcdef" })),
+            },
+        )
+        .unwrap();
+        assert!(!added.text.contains("sk-proj-abcdef"));
+        assert!(!added.question.as_deref().unwrap().contains("sk-ant-api03"));
+        assert!(!added.payload.as_ref().unwrap()["note"].as_str().unwrap().contains("sk-ant-api03"));
+
+        owner_dm_update_card_sync(&root_str, "文献检索与筛选", &added.id, "accepted").unwrap();
+        let snap = owner_dm_read_sync(&root_str, "文献检索与筛选").unwrap();
+        assert_eq!(snap.entries.len(), 1);
+        assert_eq!(snap.entries[0].card_status.as_deref(), Some("accepted"));
+
+        owner_dm_clear_sync(&root_str, "文献检索与筛选").unwrap();
+        let after = owner_dm_read_sync(&root_str, "文献检索与筛选").unwrap();
+        assert!(after.entries.is_empty());
+    }
+
+    #[test]
+    fn helper_kickoff_ready_enforces_hard_pause_and_propose_task_blocks_secrets() {
+        let proj = make_temp_proj("helper-signals");
+        let _cfg = crate::storage::redirect_config_root(&proj.0);
+        let mut step = mk_step("文献检索与筛选", "lit-search", &["lit-search"], &["papers/included.md"]);
+        step.decision_mode = "hard_pause".into();
+        step.decisions = vec![crate::projects::DecisionDto {
+            q: "时间范围".into(),
+            options: vec!["近5年".into(), "近10年".into()],
+        }];
+        let mut cfg = crate::projects::ProjectConfigDto::default();
+        cfg.steps = vec![step];
+        crate::projects::write_config_at(&proj.0, &cfg).unwrap();
+
+        let root_str = proj.0.to_string_lossy().into_owned();
+        // 未回答必答决定时硬拦截
+        let code_blocked = helper_kickoff_ready_cli(&[
+            "--project".into(),
+            root_str.clone(),
+            "--step".into(),
+            "文献检索与筛选".into(),
+        ]);
+        assert_eq!(code_blocked, 1);
+
+        // 写进草稿已定方向后放行
+        fs::create_dir_all(proj.0.join(".ccode/drafts")).unwrap();
+        fs::write(
+            proj.0.join(".ccode/drafts/lit-search.md"),
+            "# 任务书草稿\n\n## 已定方向\n\n- 时间范围：近5年\n",
+        )
+        .unwrap();
+        let code_ok = helper_kickoff_ready_cli(&[
+            "--project".into(),
+            root_str.clone(),
+            "--step".into(),
+            "文献检索与筛选".into(),
+            "--note".into(),
+            "范围已确认".into(),
+            "--scale".into(),
+            "20".into(),
+        ]);
+        assert_eq!(code_ok, 0);
+
+        // propose-task 含疑似密钥必须拦截（§26.2 第 6 条）
+        let code_secret = helper_propose_task_cli(&[
+            "--project".into(),
+            root_str.clone(),
+            "--step".into(),
+            "文献检索与筛选".into(),
+            "--title".into(),
+            "补查文献".into(),
+            "--task".into(),
+            "请使用 sk-ant-api03-secretvalue1234567890abcdef 拉取".into(),
+        ]);
+        assert_eq!(code_secret, 1);
+
+        // 正常 propose-task 写入待确认卡
+        let code_prop = helper_propose_task_cli(&[
+            "--project".into(),
+            root_str.clone(),
+            "--step".into(),
+            "文献检索与筛选".into(),
+            "--title".into(),
+            "补查 2024 年临床研究".into(),
+            "--task".into(),
+            "补充 PubMed 近两年临床对照试验".into(),
+            "--done".into(),
+            "更新 papers/included.md".into(),
+        ]);
+        assert_eq!(code_prop, 0);
+
+        let snap = owner_dm_read_sync(&root_str, "文献检索与筛选").unwrap();
+        assert_eq!(snap.entries.len(), 2);
+        assert_eq!(snap.entries[0].kind, "kickoff_ready");
+        assert_eq!(snap.entries[1].kind, "propose_task");
+        assert_eq!(snap.entries[1].card_status.as_deref(), Some("pending"));
     }
 }

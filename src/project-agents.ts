@@ -486,16 +486,59 @@ export function sessionProjectResumeProfileId(
   return project ? projectResumeProfileId(profiles, project, session.agent) : undefined;
 }
 
-// ===== 步骤槽位（B1）：step:<步骤名> 绑定，解析链 = 步骤槽 ?? 项目默认三元组 =====
+// ===== 成员（步骤负责人）槽位与子任务覆盖（§20.5 拍板第 38 条）=====
+// 槽位键：`step:<步骤名>`（干活默认）与 `step:<步骤名>#discuss | #lane | #schedule | #consult`。
+// 2026-12-02 推翻 2026-10-15：步骤内商量与负责人私聊改为按成员走（`step:<名>#discuss > step:<名> > 项目默认`），
+// 卡片「继续」不再经 `discuss` 中间层（`step:<名> > 项目默认`）；`discuss` 槽只留给自由聊想法 / 问 AI。
+
+export const MEMBER_TASK_KINDS = ["discuss", "lane", "schedule", "consult"] as const;
+export type MemberTaskKind = (typeof MEMBER_TASK_KINDS)[number];
+
+export const MEMBER_TASK_LABELS: Record<MemberTaskKind, string> = {
+  discuss: "商量（只读）",
+  lane: "分路执行",
+  schedule: "定时职责",
+  consult: "研讨与拉进来聊（只读）",
+};
 
 /** 步骤槽键（与后端 STEP_SLOT_PREFIX 同源） */
 export function stepSlotKey(stepName: string): string {
   return `step:${stepName}`;
 }
 
+/** 成员子任务覆盖槽键：`step:<步骤名>#<任务>` */
+export function memberTaskSlotKey(stepName: string, task: MemberTaskKind): string {
+  return `step:${stepName}#${task}`;
+}
+
+/** 解析 `step:<步骤名>` 或 `step:<步骤名>#<任务>`；非 step 槽返回 null */
+export function parseStepSlotKey(
+  slot: string,
+): { stepName: string; task: MemberTaskKind | null } | null {
+  if (!slot.startsWith("step:")) return null;
+  const rest = slot.slice("step:".length);
+  const hashIdx = rest.indexOf("#");
+  if (hashIdx < 0) {
+    const stepName = rest.trim();
+    return stepName ? { stepName, task: null } : null;
+  }
+  const stepName = rest.slice(0, hashIdx).trim();
+  const taskRaw = rest.slice(hashIdx + 1);
+  if (
+    !stepName ||
+    stepName.includes("#") ||
+    !(MEMBER_TASK_KINDS as readonly string[]).includes(taskRaw)
+  ) {
+    return null;
+  }
+  return { stepName, task: taskRaw as MemberTaskKind };
+}
+
+/** 成员子任务解析来源：用于开工卡、私聊底栏与成员页标注 */
+export type MemberLaunchSource = "task" | "member" | "project";
+
 /** 步骤启动三元组：step 槽绑定命中即用（显式绑定尊重停用项、模型不在名单回落
- *  名单第一）；绑定里留空的思考强度 / 权限按项目默认预设补上；未绑/失效回落传入的项目默认三元组
- *  （B4 后中间层会换成 discuss 感知）。 */
+ *  名单第一）；绑定里留空的思考强度 / 权限按项目默认预设补上；未绑/失效回落传入的项目默认三元组。 */
 export function resolveStepLaunch(
   profiles: readonly { id: string; agent: string; models?: readonly string[] }[],
   taskBindings: Record<string, ProjectAgentBinding> | null | undefined,
@@ -509,6 +552,46 @@ export function resolveStepLaunch(
       defaultPresets,
     ) ?? projectDefaultLaunch
   );
+}
+
+/** 按成员子任务解析启动配置（§20.5）：`step:<名>#<任务>` > `step:<名>` > 项目默认 */
+export function resolveMemberTaskLaunch(
+  profiles: readonly { id: string; agent: string; models?: readonly string[] }[],
+  taskBindings: Record<string, ProjectAgentBinding> | null | undefined,
+  stepName: string,
+  task: MemberTaskKind,
+  projectDefaultLaunch: ResolvedTaskBindingLaunch | null,
+  defaultPresets?: ProjectDefaultPresets | null,
+): ResolvedTaskBindingLaunch | null {
+  return resolveMemberTaskLaunchWithSource(
+    profiles,
+    taskBindings,
+    stepName,
+    task,
+    projectDefaultLaunch,
+    defaultPresets,
+  ).launch;
+}
+
+export function resolveMemberTaskLaunchWithSource(
+  profiles: readonly { id: string; agent: string; models?: readonly string[] }[],
+  taskBindings: Record<string, ProjectAgentBinding> | null | undefined,
+  stepName: string,
+  task: MemberTaskKind,
+  projectDefaultLaunch: ResolvedTaskBindingLaunch | null,
+  defaultPresets?: ProjectDefaultPresets | null,
+): { launch: ResolvedTaskBindingLaunch | null; source: MemberLaunchSource } {
+  const sub = withProjectPreset(
+    taskBindingLaunch(profiles, taskBindings?.[memberTaskSlotKey(stepName, task)]),
+    defaultPresets,
+  );
+  if (sub) return { launch: sub, source: "task" };
+  const member = withProjectPreset(
+    taskBindingLaunch(profiles, taskBindings?.[stepSlotKey(stepName)]),
+    defaultPresets,
+  );
+  if (member) return { launch: member, source: "member" };
+  return { launch: projectDefaultLaunch, source: "project" };
 }
 
 /** 「商量任务书」需要改 `.ccode/drafts/<步骤>.md`（可写，commit ab71155a），

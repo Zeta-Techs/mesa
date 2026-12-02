@@ -1,0 +1,1465 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  ArrowLeft,
+  ChevronDown,
+  MoreHorizontal,
+  PanelRightOpen,
+  Play,
+  Send,
+  Square,
+  Users,
+} from "lucide-react";
+import { selectHiddenProfiles, useAppStore } from "../store";
+import { toast } from "../toast";
+import { IS_WINDOWS } from "../hotkeys";
+import type { GroupMemberDto, GroupOverviewDto } from "../project-group";
+import {
+  buildDmTimelineSections,
+  buildOwnerAsideFallbackTranscript,
+  consecutiveAdvisorTurns,
+  OWNER_DM_RUNNING_MODES,
+  ownerDmHowLabel,
+  parseOwnerComposerInput,
+  type OwnerDmEntryDto,
+  type OwnerDmEntryInput,
+  type OwnerDmRunningMode,
+  type OwnerDmSnapshotDto,
+} from "../owner-dm";
+import {
+  projectAgentLaunch,
+  projectAgentPrefs,
+  resolveMemberTaskLaunchWithSource,
+  stepSlotKey,
+  type ResolvedTaskBindingLaunch,
+} from "../project-agents";
+import { buildWorkspaceTerminalRequest, startPipelineStep, type IntakeBridgeDecision } from "../pipeline-start";
+import type { KickoffLaunch } from "../kickoff-launch";
+import { runIdForPath } from "../run-overview";
+import { AGENTS, type ProjectConfigDto, type ProjectConfigReadDto, type ProjectDto, type ProjectStepDto, type WorkspaceDto } from "../types";
+import {
+  OwnerDecisionCard,
+  OwnerHandbackCard,
+  OwnerKickoffCard,
+  OwnerProposeTaskCard,
+  OwnerTaskBookCard,
+} from "./OwnerDmCards";
+import OwnerStationPane, { type OwnerRightTab } from "./OwnerStationPane";
+import KickoffConfirmDialog from "./KickoffConfirmDialog";
+import ConsultStartDialog from "./ConsultStartDialog";
+import RunCaret from "./RunCaret";
+import {
+  compactPrimaryActionClass,
+  ghostActionClass,
+  iconActionClass,
+  LoadingRows,
+  NoticeBar,
+  secondaryActionClass,
+} from "./PageFrame";
+
+interface AsideAnswerDto {
+  text: string;
+  how: string;
+  costUsd?: number | null;
+  responderAgent?: string | null;
+  responderProfile?: string | null;
+  responderModel?: string | null;
+}
+
+interface TaskDraftDto {
+  relPath: string;
+  text: string | null;
+  revision?: string | null;
+}
+
+function formatClock(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * 负责人私聊主视图（P1a，docs/design-expert-roster.md §17.4 / §20.1–20.3 / §22.1 / §22.3）：
+ * - 顶栏：面包屑 `项目名 / 短名 · 私聊` + 迷你成员切丸 + 12-02 统一 3 钮（无 `>_`，终端进 `⋯`）；
+ * - 中区：开工前商量 + 执行卡片（决策卡 K6/K7、开工卡、交差卡、提议任务卡）+ 真实干活轮次段 + 底部输入框；
+ *   - 平时默认只读提问（复用全 10 家 `chat_ask_aside` + 流式回答 + 持久化 `owner-dm/*.jsonl`）；
+ *   - `@其他成员` 选「拉进来聊（只读）」或「请他们各自想（开研讨）」；
+ *   - 运行中 3 态发送：`排到下一轮`（默认）/ `插一句` / `只问不派` + `停下`；
+ *   - 底栏上下文一行：`成员 · Agent 模型 · 权限档 · 工作区`，支持临时换连接与 `存为默认`；
+ * - 右栏：方案 D 同构 `OwnerStationPane`（`工位` + `文件` 同栏切换）。
+ */
+export default function OwnerDmView({
+  project,
+  overview,
+  stepIndex,
+  workspaces,
+  refreshToken,
+  onBackToGroup,
+  onSwitchMember,
+  onOpenReviewWorkspace,
+  onOpenMembersTab,
+  onRequestChrome,
+  onRefreshProject,
+}: {
+  project: ProjectDto;
+  overview: GroupOverviewDto;
+  stepIndex: number;
+  workspaces: WorkspaceDto[];
+  refreshToken: number;
+  onBackToGroup: () => void;
+  onSwitchMember: (nextStepIndex: number) => void;
+  onOpenReviewWorkspace: (workspaceId: string) => void;
+  onOpenMembersTab: () => void;
+  onRequestChrome?: (action: "settings" | "editor" | "history") => void;
+  onRefreshProject: () => void;
+}) {
+  const profiles = useAppStore((s) => s.profiles);
+  const hiddenProfiles = useAppStore(selectHiddenProfiles);
+  const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
+  const setPendingTerminal = useAppStore((s) => s.setPendingTerminal);
+  const setPage = useAppStore((s) => s.setPage);
+  const focusTab = useAppStore((s) => s.focusTab);
+  const setHelpViewReq = useAppStore((s) => s.setHelpViewReq);
+
+  const member = overview.members[stepIndex] ?? overview.members[0];
+  const [cfg, setCfg] = useState<ProjectConfigDto | null>(null);
+  const [draft, setDraft] = useState<TaskDraftDto | null>(null);
+  const [dm, setDm] = useState<OwnerDmSnapshotDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [localTick, setLocalTick] = useState(0);
+
+  // 右栏（方案 D 工位 + 文件）
+  const [rightOpen, setRightOpen] = useState(true);
+  const [rightTab, setRightTab] = useState<OwnerRightTab>("station");
+  const [previewRelPath, setPreviewRelPath] = useState<string | null>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+
+  // 底部输入框、流式只读问答、@成员补全、运行中发送模式、底栏临时连接
+  const [inputText, setInputText] = useState("");
+  const [runningMode, setRunningMode] = useState<OwnerDmRunningMode>("queue");
+  const [asking, setAsking] = useState(false);
+  const [streamId, setStreamId] = useState<string | null>(null);
+  const [streamingText, setStreamingText] = useState("");
+  const [streamingQuestion, setStreamingQuestion] = useState<string | null>(null);
+  const [streamingActor, setStreamingActor] = useState<string>("");
+  const [tempProfileId, setTempProfileId] = useState<string>("");
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [inlineKickoffOpen, setInlineKickoffOpen] = useState(false);
+  const [kickoffDialogOpen, setKickoffDialogOpen] = useState(false);
+  const [consultInitial, setConsultInitial] = useState<{
+    projectRoot: string;
+    question?: string;
+    step?: string;
+  } | null>(null);
+  const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
+  const streamEndRef = useRef<HTMLDivElement>(null);
+
+  const step: ProjectStepDto | undefined = useMemo(() => {
+    if (!cfg || !member) return undefined;
+    return (
+      cfg.steps.find((s) => s.name === member.name) ??
+      cfg.steps[member.stepIndex]
+    );
+  }, [cfg, member]);
+
+  const workspace = useMemo(() => {
+    if (!member) return undefined;
+    return (
+      workspaces.find((w) => w.id === member.workspaceId) ??
+      workspaces.find(
+        (w) => w.name === member.workspaceName && w.status !== "archived",
+      )
+    );
+  }, [workspaces, member]);
+
+  const visibleProfiles = useMemo(
+    () => profiles.filter((p) => !hiddenProfiles.includes(p.id)),
+    [profiles, hiddenProfiles],
+  );
+
+  // 解析连接（§20.5 按成员绑定解析塔）
+  const projectDefaultLaunch = useMemo(
+    () =>
+      projectAgentLaunch(
+        profiles,
+        project.defaultAgent,
+        project.defaultProfiles,
+        project.defaultModels,
+        project.defaultPresets,
+      ),
+    [profiles, project],
+  );
+
+  const memberWorkResolved = useMemo(() => {
+    if (!member) return { launch: projectDefaultLaunch, source: "project" as const };
+    const slot = stepSlotKey(member.name);
+    const hasMember = Boolean(project.taskBindings?.[slot]);
+    const res = resolveMemberTaskLaunchWithSource(
+      profiles,
+      project.taskBindings,
+      member.name,
+      "lane",
+      projectDefaultLaunch,
+      project.defaultPresets,
+    );
+    // 主干活连接直接取 step:<name> > 项目默认
+    const direct = resolveMemberTaskLaunchWithSource(
+      profiles,
+      hasMember ? { [slot]: project.taskBindings![slot] } : {},
+      member.name,
+      "discuss",
+      projectDefaultLaunch,
+      project.defaultPresets,
+    );
+    return {
+      launch: direct.launch ?? res.launch,
+      source: hasMember ? ("member" as const) : ("project" as const),
+    };
+  }, [member, profiles, project, projectDefaultLaunch]);
+
+  const memberDiscussResolved = useMemo(() => {
+    if (!member) return { launch: projectDefaultLaunch, source: "project" as const };
+    return resolveMemberTaskLaunchWithSource(
+      profiles,
+      project.taskBindings,
+      member.name,
+      "discuss",
+      projectDefaultLaunch,
+      project.defaultPresets,
+    );
+  }, [member, profiles, project, projectDefaultLaunch]);
+
+  // 临时连接覆盖（私聊底栏可单次切换，勾「存为默认」才落盘）
+  const activeDiscussLaunch: ResolvedTaskBindingLaunch | null = useMemo(() => {
+    if (tempProfileId) {
+      const p = profiles.find((x) => x.id === tempProfileId);
+      if (p) {
+        return {
+          agentId: p.agent,
+          profileId: p.id,
+          model: p.models[0] ?? "",
+        };
+      }
+    }
+    return memberDiscussResolved.launch;
+  }, [tempProfileId, profiles, memberDiscussResolved]);
+
+  const loadAll = useCallback(async () => {
+    if (!member) return;
+    try {
+      const [cfgRead, draftRes, dmSnap] = await Promise.all([
+        invoke<ProjectConfigReadDto>("read_project_config", { path: project.path }),
+        invoke<TaskDraftDto>("read_task_draft", {
+          projectRoot: project.path,
+          stepName: member.name,
+        }).catch(() => ({ relPath: `.ccode/drafts/${member.workspaceName}.md`, text: null })),
+        invoke<OwnerDmSnapshotDto>("owner_dm_read", {
+          projectRoot: project.path,
+          stepName: member.name,
+        }),
+      ]);
+      setCfg(cfgRead.config);
+      setDraft(draftRes);
+      setDm(dmSnap);
+      setError(null);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setLoading(false);
+    }
+  }, [project.path, member]);
+
+  useEffect(() => {
+    setLoading(true);
+    setPreviewRelPath(null);
+    setRightTab("station");
+    setInlineKickoffOpen(false);
+    setMoreMenuOpen(false);
+    setTempProfileId("");
+    void loadAll();
+  }, [project.path, member?.name, loadAll]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [refreshToken, localTick, loadAll]);
+
+  // 订阅 chat_ask_aside 流式增量事件
+  useEffect(() => {
+    if (!streamId) return;
+    let active = true;
+    const unlistenPromise = listen<{ text?: string; chunk?: string; delta?: string }>(
+      `aside-stream-${streamId}`,
+      (ev) => {
+        if (!active) return;
+        const payload = ev.payload;
+        if (typeof payload?.text === "string") {
+          setStreamingText(payload.text);
+        } else if (typeof payload?.delta === "string") {
+          setStreamingText((prev) => prev + payload.delta);
+        } else if (typeof payload?.chunk === "string") {
+          setStreamingText((prev) => prev + payload.chunk);
+        }
+      },
+    );
+    return () => {
+      active = false;
+      void unlistenPromise.then((fn) => fn());
+    };
+  }, [streamId]);
+
+  if (!member) {
+    return (
+      <div className="p-4">
+        <NoticeBar tone="err">找不到对应的步骤负责人</NoticeBar>
+      </div>
+    );
+  }
+
+  const isRunning = member.state === "working" || member.state === "confirm";
+  const draftText = draft?.text ?? "";
+  const draftRelPath = draft?.relPath ?? `.ccode/drafts/${member.workspaceName}.md`;
+  const sections = useMemo(
+    () => buildDmTimelineSections(dm?.entries ?? [], dm?.runs ?? []),
+    [dm],
+  );
+  const advisorStreak = useMemo(
+    () => consecutiveAdvisorTurns(dm?.entries ?? []),
+    [dm],
+  );
+
+  // @成员候选（当输入以 @ 开头且还没输入空格时展开）
+  const mentionQuery = useMemo(() => {
+    const m = /^@([^\s@]*)$/.exec(inputText.trimStart());
+    return m ? m[1] : null;
+  }, [inputText]);
+
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return overview.members.filter(
+      (m) =>
+        m.stepIndex !== member.stepIndex &&
+        (!q || m.shortName.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)),
+    );
+  }, [mentionQuery, overview.members, member.stepIndex]);
+
+  function openFileInRight(relPath: string) {
+    setPreviewRelPath(relPath);
+    setRightTab("file");
+    setRightOpen(true);
+  }
+
+  async function writeDraftText(nextDraft: string, note: string) {
+    setSavingDraft(true);
+    try {
+      await invoke("write_task_draft", {
+        projectRoot: project.path,
+        stepName: member.name,
+        content: nextDraft,
+        expectedRevision: draft?.revision ?? null,
+      });
+      setDraft((prev) => ({
+        relPath: prev?.relPath ?? draftRelPath,
+        text: nextDraft,
+        revision: null,
+      }));
+      toast(note, "success");
+      setLocalTick((n) => n + 1);
+    } catch (reason) {
+      toast(`保存决定失败：${String(reason)}`, "error");
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
+  async function saveLitSource(nextSource: string) {
+    if (!cfg) return;
+    try {
+      const nextCfg: ProjectConfigDto = { ...cfg, litSource: nextSource };
+      await invoke("write_project_config", { path: project.path, config: nextCfg });
+      setCfg(nextCfg);
+      toast("已更新文献来源", "success");
+      onRefreshProject();
+    } catch (reason) {
+      toast(`保存文献来源失败：${String(reason)}`, "error");
+    }
+  }
+
+  async function openStepTerminal(
+    ws: WorkspaceDto,
+    initialPrompt?: string,
+    opts?: Parameters<typeof buildWorkspaceTerminalRequest>[2],
+  ) {
+    setPendingTerminal(await buildWorkspaceTerminalRequest(ws, initialPrompt, opts));
+    setPage("terminal");
+  }
+
+  async function handleKickoffConfirm(
+    taskMd: string,
+    launch: KickoffLaunch | null,
+    decisionPauseAcknowledged: boolean,
+    intake?: IntakeBridgeDecision,
+    fanOut?: boolean,
+  ) {
+    if (!step || !cfg) return;
+    setStarting(true);
+    try {
+      await startPipelineStep({
+        projectPath: project.path,
+        step,
+        cfg,
+        taskMdOverride: taskMd,
+        launch,
+        decisionPauseAcknowledged,
+        intakeBridge: intake,
+        fanOut,
+        onError: (msg) => toast(msg, "error"),
+        onOpenTerminal: async (ws, initialPrompt, opts) => {
+          await openStepTerminal(ws, initialPrompt, opts);
+        },
+      });
+      setKickoffDialogOpen(false);
+      setInlineKickoffOpen(false);
+      onRefreshProject();
+      setLocalTick((n) => n + 1);
+    } catch (reason) {
+      toast(`开工失败：${String(reason)}`, "error");
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function handleInlineKickoffStart(
+    entry: OwnerDmEntryDto | undefined,
+    opts: { overrideProfileId?: string; saveAsDefault?: boolean; fanOut?: boolean },
+  ) {
+    if (opts.overrideProfileId && opts.saveAsDefault) {
+      const p = profiles.find((x) => x.id === opts.overrideProfileId);
+      if (p) {
+        try {
+          await invoke("set_project_agent_binding", {
+            projectRoot: project.path,
+            slot: stepSlotKey(member.name),
+            profileId: p.id,
+            model: p.models[0] ?? null,
+            effort: null,
+            permissionTier: null,
+          });
+          onRefreshProject();
+        } catch (reason) {
+          toast(`保存默认连接失败：${String(reason)}`, "error");
+        }
+      }
+    }
+    if (entry) {
+      void invoke("owner_dm_update_card", {
+        projectRoot: project.path,
+        stepName: member.name,
+        entryId: entry.id,
+        cardStatus: "accepted",
+      }).catch(() => {});
+    }
+    setKickoffDialogOpen(true);
+  }
+
+  async function handleUpdateCardStatus(
+    entryId: string,
+    cardStatus: "accepted" | "dismissed",
+  ) {
+    try {
+      await invoke("owner_dm_update_card", {
+        projectRoot: project.path,
+        stepName: member.name,
+        entryId,
+        cardStatus,
+      });
+      setLocalTick((n) => n + 1);
+    } catch (reason) {
+      toast(`更新卡片状态失败：${String(reason)}`, "error");
+    }
+  }
+
+  async function handleAcceptProposedTask(
+    entry: OwnerDmEntryDto,
+    title: string,
+    task: string,
+    doneCriteria: string,
+  ) {
+    await handleUpdateCardStatus(entry.id, "accepted");
+    const prompt = [
+      `请你执行这项任务：${title}`,
+      task,
+      doneCriteria ? `完成标准：${doneCriteria}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    if (workspace) {
+      await openStepTerminal(workspace, prompt, {
+        autoStart: true,
+        launch: memberWorkResolved.launch
+          ? {
+              agentId: memberWorkResolved.launch.agentId,
+              profileId: memberWorkResolved.launch.profileId,
+              model: memberWorkResolved.launch.model,
+              permissionMode:
+                memberWorkResolved.launch.permissionTier &&
+                memberWorkResolved.launch.permissionTier !== "discuss"
+                  ? memberWorkResolved.launch.permissionTier
+                  : "auto",
+            }
+          : undefined,
+      });
+    } else {
+      // 尚未建工作区：打开开工确认弹层，让用户确认后开工
+      setKickoffDialogOpen(true);
+    }
+  }
+
+  async function runReadOnlyAsk(
+    question: string,
+    targetMember: GroupMemberDto,
+    isAdvisor: boolean,
+  ) {
+    if (!step) return;
+    const sid = `dm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    setAsking(true);
+    setStreamId(sid);
+    setStreamingText("");
+    setStreamingQuestion(question);
+    setStreamingActor(isAdvisor ? `${targetMember.shortName}（被拉进来 · 只读）` : targetMember.shortName);
+
+    const targetLaunch = isAdvisor
+      ? resolveMemberTaskLaunchWithSource(
+          profiles,
+          project.taskBindings,
+          targetMember.name,
+          "consult",
+          projectDefaultLaunch,
+          project.defaultPresets,
+        ).launch
+      : activeDiscussLaunch;
+
+    const latestRun = dm && dm.runs.length > 0 ? dm.runs[dm.runs.length - 1] : undefined;
+    const agent = targetLaunch?.agentId ?? latestRun?.agent ?? "claude-code";
+    const history = (dm?.entries ?? [])
+      .filter((e) => (e.kind === "qa" || e.kind === "advisor") && e.question && e.text)
+      .slice(-6)
+      .map((e) => ({ question: e.question!, answer: e.text }));
+    const fallbackTranscript = buildOwnerAsideFallbackTranscript({
+      step,
+      cfg,
+      draftText,
+      recentEntries: dm?.entries ?? [],
+    });
+
+    const finalQuestion = isAdvisor
+      ? `（你是「${targetMember.name}」负责人，现在被临时拉进「${member.name}」的私聊里，以只读身份给一句参考意见，不动文件。）\n${question}`
+      : question;
+
+    try {
+      const answer = await invoke<AsideAnswerDto>("chat_ask_aside", {
+        req: {
+          agent,
+          sessionId: !isAdvisor ? latestRun?.sessionId ?? null : null,
+          filePath: !isAdvisor ? latestRun?.sessionFilePath ?? null : null,
+          profileId: targetLaunch?.profileId ?? null,
+          model: targetLaunch?.model || null,
+          overrideProfileId: targetLaunch?.profileId ?? null,
+          overrideModel: targetLaunch?.model || null,
+          cwd: workspace?.worktreePath ?? project.path,
+          question: finalQuestion,
+          history,
+          fallbackTranscript,
+          streamId: sid,
+        },
+      });
+      const respAgent = answer.responderAgent
+        ? AGENTS.find((a) => a.id === answer.responderAgent)?.label ?? answer.responderAgent
+        : AGENTS.find((a) => a.id === agent)?.label ?? agent;
+      const modelLabel = answer.responderModel
+        ? `${respAgent} · ${answer.responderModel}`
+        : respAgent;
+
+      const entryInput: OwnerDmEntryInput = {
+        kind: isAdvisor ? "advisor" : "qa",
+        actorName: targetMember.shortName,
+        actorAvatar: targetMember.avatar,
+        modelLabel,
+        how: answer.how,
+        question,
+        text: answer.text,
+      };
+      await invoke<OwnerDmEntryDto>("owner_dm_append", {
+        projectRoot: project.path,
+        stepName: member.name,
+        entry: entryInput,
+      });
+      setLocalTick((n) => n + 1);
+      window.setTimeout(() => {
+        streamEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      }, 40);
+    } catch (reason) {
+      const msg = String(reason);
+      if (!msg.includes("ASIDE_CANCELLED")) {
+        toast(`只读提问失败：${msg}`, "error");
+      }
+    } finally {
+      setAsking(false);
+      setStreamId(null);
+      setStreamingText("");
+      setStreamingQuestion(null);
+    }
+  }
+
+  async function handleSend() {
+    const raw = inputText.trim();
+    if (!raw || asking) return;
+    const parsed = parseOwnerComposerInput(raw, overview.members, member.stepIndex);
+    if (parsed.kind === "empty") return;
+
+    if (parsed.kind === "kickoff") {
+      setInputText("");
+      setInlineKickoffOpen(true);
+      return;
+    }
+    if (parsed.kind === "stop") {
+      setInputText("");
+      if (member.liveTabId) {
+        focusTab(member.liveTabId);
+        setPage("terminal");
+      }
+      toast("已切换到运行终端，可直接按停下或 Ctrl+C", "info");
+      return;
+    }
+
+    // 运行中三态发送（§22.3 #7，拍板第 42 / 66 条）
+    if (isRunning && runningMode !== "aside") {
+      const targetRunId = workspace
+        ? runIdForPath(terminalRunInputs, workspace.worktreePath, IS_WINDOWS)
+        : null;
+      if (targetRunId) {
+        try {
+          await invoke("mail_send", {
+            toRun: targetRunId,
+            text:
+              runningMode === "steer"
+                ? `[插一句] ${raw}`
+                : `[排到下一轮] ${raw}`,
+          });
+          await invoke("owner_dm_append", {
+            projectRoot: project.path,
+            stepName: member.name,
+            entry: {
+              kind: "system",
+              actorName: "你",
+              text:
+                runningMode === "steer"
+                  ? `已插一句捎给正在干活的「${member.shortName}」：${raw}`
+                  : `已排到下一轮交给「${member.shortName}」：${raw}`,
+            },
+          });
+          setInputText("");
+          setLocalTick((n) => n + 1);
+          toast(
+            runningMode === "steer" ? "已捎给正在干活的负责人" : "已排到下一轮",
+            "success",
+          );
+          return;
+        } catch (reason) {
+          toast(`捎话失败：${String(reason)}`, "error");
+          return;
+        }
+      }
+    }
+
+    if (parsed.kind === "mention") {
+      if (!parsed.question) {
+        toast(`在 @${parsed.target.shortName} 后面写下要问他的问题`, "info");
+        return;
+      }
+      setInputText("");
+      await runReadOnlyAsk(parsed.question, parsed.target, true);
+      return;
+    }
+
+    setInputText("");
+    await runReadOnlyAsk(parsed.text, member, false);
+  }
+
+  async function handleCancelAsk() {
+    if (!streamId) return;
+    await invoke("chat_ask_aside_cancel", { streamId }).catch(() => {});
+  }
+
+  async function handleClearDm() {
+    try {
+      await invoke("owner_dm_clear", {
+        projectRoot: project.path,
+        stepName: member.name,
+      });
+      toast("已清空本步私聊问答记录（不影响正式工作会话）", "success");
+      setLocalTick((n) => n + 1);
+    } catch (reason) {
+      toast(`清空失败：${String(reason)}`, "error");
+    }
+  }
+
+  async function handleSaveTempAsDefault() {
+    if (!tempProfileId) return;
+    const p = profiles.find((x) => x.id === tempProfileId);
+    if (!p) return;
+    try {
+      await invoke("set_project_agent_binding", {
+        projectRoot: project.path,
+        slot: stepSlotKey(member.name),
+        profileId: p.id,
+        model: p.models[0] ?? null,
+        effort: null,
+        permissionTier: null,
+      });
+      toast(`已将 ${p.name} 存为「${member.shortName}」的默认连接`, "success");
+      setTempProfileId("");
+      onRefreshProject();
+    } catch (reason) {
+      toast(`保存失败：${String(reason)}`, "error");
+    }
+  }
+
+  function handleOpenTerminalDirect() {
+    if (member.liveTabId) {
+      focusTab(member.liveTabId);
+      setPage("terminal");
+      return;
+    }
+    if (workspace) {
+      void openStepTerminal(workspace);
+      return;
+    }
+    toast("这一步还没建工作区，点「开工」就会拉起终端", "info");
+  }
+
+  const projectPrefs = projectAgentPrefs(project);
+
+  return (
+    <div
+      aria-label={`${member.shortName} 负责人私聊`}
+      className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-hairline bg-canvas"
+    >
+      {/* 主区：顶栏 + 私聊流 + 输入框与底栏 */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* 顶栏（§22.1 / 12-02 三钮规范：无 >_，终端收进 ⋯） */}
+        <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-3 py-2">
+          <button
+            type="button"
+            onClick={onBackToGroup}
+            className={`${ghostActionClass} !h-7 gap-1 !px-2`}
+            title="回到项目群"
+          >
+            <ArrowLeft size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>项目群</span>
+          </button>
+
+          <span className="text-micro text-l4" aria-hidden="true">/</span>
+
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro font-medium text-l1">
+              {member.avatar}
+            </span>
+            <h2 className="truncate text-xs font-semibold text-l1">
+              {member.shortName} · 私聊
+            </h2>
+            {isRunning && (
+              <RunCaret state={member.state === "confirm" ? "confirm" : "working"} />
+            )}
+          </div>
+
+          {/* 迷你成员切丸 */}
+          <div
+            className="hidden items-center gap-1 lg:flex"
+            aria-label="切换步骤负责人"
+          >
+            {overview.members.map((m) => {
+              const current = m.stepIndex === member.stepIndex;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onSwitchMember(m.stepIndex)}
+                  title={`${m.stepN}. ${m.name}${m.stateLabel ? `（${m.stateLabel}）` : ""}`}
+                  className={`inline-flex h-5 items-center rounded-full px-2 text-micro transition-colors ${
+                    current
+                      ? "bg-seg-sel font-medium text-l1"
+                      : "text-l4 hover:bg-hover hover:text-l1"
+                  }`}
+                >
+                  {m.shortName}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 右侧 12-02 统一 3 钮：主动作 + ⋯ + 右栏工位 */}
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {member.state === "review" || member.state === "conflict" ? (
+              <button
+                type="button"
+                onClick={() => member.workspaceId && onOpenReviewWorkspace(member.workspaceId)}
+                className={compactPrimaryActionClass}
+              >
+                去评审
+              </button>
+            ) : isRunning ? (
+              <button
+                type="button"
+                onClick={handleOpenTerminalDirect}
+                className={secondaryActionClass}
+              >
+                看终端
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={starting || !step}
+                onClick={() => setKickoffDialogOpen(true)}
+                className={compactPrimaryActionClass}
+              >
+                <Play size={12} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
+                {workspace ? "继续 / 开工" : "开工"}
+              </button>
+            )}
+
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="更多私聊操作"
+                aria-expanded={moreMenuOpen}
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                className={iconActionClass}
+              >
+                <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  className="ccode-float-surface absolute right-0 top-8 z-30 w-44 rounded-lg border border-field p-1 text-xs shadow-lg"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleOpenTerminalDirect();
+                    }}
+                    className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-l2 hover:bg-hover hover:text-l1"
+                  >
+                    打开终端
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setConsultInitial({
+                        projectRoot: project.path,
+                        step: member.name,
+                      });
+                    }}
+                    className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-l2 hover:bg-hover hover:text-l1"
+                  >
+                    请大家一起研讨…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenMembersTab();
+                    }}
+                    className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-l2 hover:bg-hover hover:text-l1"
+                  >
+                    调整成员连接绑定
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      void handleClearDm();
+                    }}
+                    className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-l3 hover:bg-hover hover:text-l1"
+                  >
+                    清空私聊问答记录
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {!rightOpen && (
+              <button
+                type="button"
+                onClick={() => setRightOpen(true)}
+                aria-label="展开工位栏"
+                title="展开工位与文件栏"
+                className={`${iconActionClass} gap-1`}
+              >
+                <PanelRightOpen size={14} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* 中区私聊流 */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-auto px-4 py-3">
+          {loading && !dm ? (
+            <LoadingRows />
+          ) : error ? (
+            <NoticeBar tone="err">
+              私聊加载失败：{error}
+              <button
+                type="button"
+                className="ml-2 underline"
+                onClick={() => setLocalTick((n) => n + 1)}
+              >
+                重试
+              </button>
+            </NoticeBar>
+          ) : (
+            <>
+              <OwnerHandbackCard
+                member={member}
+                onOpenReview={() => member.workspaceId && onOpenReviewWorkspace(member.workspaceId)}
+              />
+
+              {step && (
+                <OwnerDecisionCard
+                  cfg={cfg}
+                  step={step}
+                  draftText={draftText}
+                  saving={savingDraft}
+                  onWriteDraft={writeDraftText}
+                />
+              )}
+
+              {step && (
+                <OwnerTaskBookCard
+                  step={step}
+                  draftRelPath={draftRelPath}
+                  hasDraft={Boolean(draftText.trim())}
+                  onPreviewFile={openFileInRight}
+                />
+              )}
+
+              {inlineKickoffOpen && step && (
+                <OwnerKickoffCard
+                  step={step}
+                  profiles={visibleProfiles}
+                  effectiveLaunch={memberWorkResolved.launch}
+                  effectiveSource={memberWorkResolved.source}
+                  historicalAvgCostUsd={dm?.historicalAvgCostUsd}
+                  historicalRoundCount={dm?.historicalRoundCount ?? 0}
+                  starting={starting}
+                  onStart={(opts) => void handleInlineKickoffStart(undefined, opts)}
+                  onDismiss={() => setInlineKickoffOpen(false)}
+                />
+              )}
+
+              {sections.length === 0 && !asking && (
+                <div className="rounded-xl border border-dashed border-hairline px-4 py-5 text-center text-xs text-l3">
+                  <p className="font-medium text-l2">
+                    直接问「{member.shortName}」问题、核对思路或敲定方向
+                  </p>
+                  <p className="mt-1 text-micro text-l4">
+                    平时发送都是只读问答，不会偷偷改文件；想动手时点右上角「开工」或输入 /开工，输入 @ 可拉其他负责人进来旁听。
+                  </p>
+                </div>
+              )}
+
+              {sections.map((sec) => (
+                <div key={sec.id} className="space-y-2.5">
+                  <div className="flex items-center gap-2 py-0.5">
+                    <span className="h-px flex-1 bg-hairline" />
+                    <span className="text-micro font-medium text-l3">{sec.heading}</span>
+                    {sec.sublabel && (
+                      <span className="text-micro text-l4">· {sec.sublabel}</span>
+                    )}
+                    <span className="h-px flex-1 bg-hairline" />
+                  </div>
+
+                  {sec.items.map((item) => {
+                    if (item.kind === "run") {
+                      const run = item.run;
+                      const expanded = Boolean(expandedRuns[run.runId]);
+                      return (
+                        <div
+                          key={run.runId}
+                          className="ccode-well rounded-xl px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-medium text-l1">{run.roundLabel}</span>
+                              <span className="text-micro text-l4">{run.agentLabel}</span>
+                              {run.costUsd != null && run.costUsd > 0 && (
+                                <span className="text-micro tabular-nums text-l4">
+                                  ${run.costUsd.toFixed(2)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 text-micro text-l4">
+                              <span>{formatClock(run.createdAt)}</span>
+                              {run.lastReplySnippet && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedRuns((prev) => ({
+                                      ...prev,
+                                      [run.runId]: !prev[run.runId],
+                                    }))
+                                  }
+                                  className="inline-flex items-center gap-0.5 text-l3 hover:text-l1"
+                                >
+                                  <ChevronDown
+                                    size={12}
+                                    className={`transition-transform ${expanded ? "rotate-180" : ""}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{expanded ? "收起结尾" : "看结尾回答"}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {run.lastReplySnippet && (
+                            <p
+                              className={`mt-1.5 whitespace-pre-wrap leading-5 text-l2 ${
+                                expanded ? "" : "line-clamp-3"
+                              }`}
+                            >
+                              {run.lastReplySnippet}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    const e = item.entry;
+                    if (e.kind === "kickoff_ready" && step) {
+                      return (
+                        <OwnerKickoffCard
+                          key={e.id}
+                          entry={e}
+                          step={step}
+                          profiles={visibleProfiles}
+                          effectiveLaunch={memberWorkResolved.launch}
+                          effectiveSource={memberWorkResolved.source}
+                          historicalAvgCostUsd={dm?.historicalAvgCostUsd}
+                          historicalRoundCount={dm?.historicalRoundCount ?? 0}
+                          starting={starting}
+                          onStart={(opts) => void handleInlineKickoffStart(e, opts)}
+                          onDismiss={() => void handleUpdateCardStatus(e.id, "dismissed")}
+                        />
+                      );
+                    }
+                    if (e.kind === "propose_task") {
+                      return (
+                        <OwnerProposeTaskCard
+                          key={e.id}
+                          entry={e}
+                          busy={starting}
+                          onAccept={(title, task, done) =>
+                            void handleAcceptProposedTask(e, title, task, done)
+                          }
+                          onDismiss={() => void handleUpdateCardStatus(e.id, "dismissed")}
+                        />
+                      );
+                    }
+                    if (e.kind === "system" || e.kind === "decision_note") {
+                      return (
+                        <div
+                          key={e.id}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-inset/40 px-3 py-1.5 text-micro text-l3"
+                        >
+                          <span>{e.text}</span>
+                          <span className="shrink-0 text-l4">{formatClock(e.at)}</span>
+                        </div>
+                      );
+                    }
+
+                    const howTag = ownerDmHowLabel(e.how);
+                    const isAdvisor = e.kind === "advisor";
+                    return (
+                      <div key={e.id} className="space-y-1.5">
+                        {e.question && (
+                          <div className="flex justify-end">
+                            <div className="max-w-[85%] rounded-xl bg-seg-sel px-3 py-2 text-xs leading-5 text-l1">
+                              {e.question}
+                            </div>
+                          </div>
+                        )}
+                        <div className="flex items-start gap-2">
+                          <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro font-medium text-l1">
+                            {e.actorAvatar ?? member.avatar}
+                          </span>
+                          <div className="min-w-0 flex-1 rounded-xl border border-hairline bg-canvas px-3 py-2 text-xs">
+                            <div className="mb-1 flex flex-wrap items-center gap-1.5 text-micro text-l4">
+                              <span className="font-medium text-l2">{e.actorName}</span>
+                              {isAdvisor && (
+                                <span className="rounded bg-inset px-1.5 py-0 text-l3">
+                                  被拉进来 · 只读
+                                </span>
+                              )}
+                              {howTag && (
+                                <span className="rounded bg-inset px-1.5 py-0 text-l4">
+                                  {howTag}
+                                </span>
+                              )}
+                              {e.modelLabel && <span>{e.modelLabel}</span>}
+                              <span className="ml-auto">{formatClock(e.at)}</span>
+                            </div>
+                            <p className="whitespace-pre-wrap leading-5 text-l1">{e.text}</p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+
+              {/* 连续拉人超过 4 轮提醒转研讨（§20.2） */}
+              {advisorStreak >= 4 && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-hairline bg-inset/50 px-3 py-2 text-micro text-l2">
+                  <span>已经连续拉其他负责人聊了 {advisorStreak} 轮，需要大家各自深度思考的话可以开一场研讨。</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConsultInitial({
+                        projectRoot: project.path,
+                        step: member.name,
+                      })
+                    }
+                    className={`${secondaryActionClass} !h-6 shrink-0 !px-2 !text-micro`}
+                  >
+                    开研讨
+                  </button>
+                </div>
+              )}
+
+              {/* 正在流式只读回答 */}
+              {asking && (
+                <div className="space-y-1.5">
+                  {streamingQuestion && (
+                    <div className="flex justify-end">
+                      <div className="max-w-[85%] rounded-xl bg-seg-sel px-3 py-2 text-xs leading-5 text-l1">
+                        {streamingQuestion}
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex items-start gap-2">
+                    <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro font-medium text-l1">
+                      {member.avatar}
+                    </span>
+                    <div className="min-w-0 flex-1 rounded-xl border border-cta-bd/35 bg-canvas px-3 py-2 text-xs">
+                      <div className="mb-1 flex items-center justify-between gap-2 text-micro text-l3">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-l2">
+                          {streamingActor || member.shortName}
+                          <RunCaret state="working" decorative />
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCancelAsk()}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+                        >
+                          <Square size={10} fill="currentColor" aria-hidden="true" />
+                          取消
+                        </button>
+                      </div>
+                      <p className="whitespace-pre-wrap leading-5 text-l1">
+                        {streamingText || "正在只读查看上下文并组织回答…"}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div ref={streamEndRef} />
+            </>
+          )}
+        </div>
+
+        {/* 底部输入区 + 运行中 3 态切换 + 上下文底栏（§22.3 #6–#7） */}
+        <div className="relative shrink-0 border-t border-hairline bg-canvas px-3 py-2.5">
+          {/* @成员补全浮层 */}
+          {mentionCandidates.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="选择要拉进来聊的成员"
+              className="ccode-float-surface absolute bottom-full left-3 right-3 mb-1.5 max-h-48 overflow-auto rounded-lg border border-field p-1.5 text-xs shadow-lg"
+            >
+              <p className="px-2 py-1 text-micro text-l4">
+                选择成员：拉进来只读聊一句，或请大家开一场研讨
+              </p>
+              {mentionCandidates.map((cand) => (
+                <div
+                  key={cand.id}
+                  className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-hover"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setInputText(`@${cand.shortName} `)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro text-l1">
+                      {cand.avatar}
+                    </span>
+                    <span className="truncate font-medium text-l1">{cand.shortName}</span>
+                    <span className="truncate text-micro text-l4">{cand.name}</span>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setInputText(`@${cand.shortName} `)}
+                      className="rounded px-1.5 py-0.5 text-micro text-l2 hover:bg-canvas hover:text-l1"
+                    >
+                      拉进来聊
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInputText("");
+                        setConsultInitial({
+                          projectRoot: project.path,
+                          step: member.name,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 hover:bg-canvas hover:text-l1"
+                    >
+                      <Users size={11} aria-hidden="true" />
+                      请他们各自想
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 运行中三态发送条（§22.3 #7，拍板第 42 / 66 条） */}
+          {isRunning && (
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="radiogroup"
+                aria-label="运行中发送方式"
+                className="inline-flex items-center gap-0.5 rounded-lg bg-inset p-0.5"
+              >
+                {OWNER_DM_RUNNING_MODES.map((m) => {
+                  const selected = runningMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      title={m.hint}
+                      onClick={() => setRunningMode(m.id)}
+                      className={`h-6 rounded-md px-2 text-micro transition-colors ${
+                        selected
+                          ? "bg-seg-sel font-medium text-l1"
+                          : "text-l3 hover:text-l1"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenTerminalDirect}
+                className="text-micro text-warn-text hover:underline"
+              >
+                去终端停下
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-end gap-2">
+            <textarea
+              rows={2}
+              aria-label={`给 ${member.shortName} 发消息`}
+              value={inputText}
+              disabled={asking}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder={
+                isRunning
+                  ? runningMode === "aside"
+                    ? `只读问「${member.shortName}」一句（不打断干活）…`
+                    : runningMode === "steer"
+                      ? `立刻插一句捎给正在干活的「${member.shortName}」…`
+                      : `写下下一轮要交给「${member.shortName}」的话…`
+                  : `问「${member.shortName}」问题（默认只读，不改文件）· @成员 拉人聊 · /开工`
+              }
+              className="min-h-[44px] max-h-28 min-w-0 flex-1 resize-none rounded-lg border border-field bg-canvas px-3 py-2 text-xs leading-5 text-l1 placeholder:text-l4 focus:border-cta-bd focus:outline-none disabled:opacity-60"
+            />
+            <button
+              type="button"
+              disabled={asking || !inputText.trim()}
+              onClick={() => void handleSend()}
+              className={`${compactPrimaryActionClass} !h-9 shrink-0 gap-1 !px-3`}
+            >
+              <Send size={13} strokeWidth={1.8} aria-hidden="true" />
+              <span>
+                {isRunning
+                  ? OWNER_DM_RUNNING_MODES.find((m) => m.id === runningMode)?.label ?? "发送"
+                  : "发送"}
+              </span>
+            </button>
+          </div>
+
+          {/* 上下文底栏（§22.3 #6）：成员 · Agent 模型 · 思考档 · 权限档 · 工作区 */}
+          <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-micro text-l4">
+            <span className="text-l3">{member.shortName}</span>
+            <span>·</span>
+            {visibleProfiles.length > 0 ? (
+              <select
+                aria-label="本次私聊连接"
+                value={tempProfileId}
+                onChange={(e) => setTempProfileId(e.target.value)}
+                className="h-5 max-w-[180px] rounded border border-hairline bg-canvas px-1 text-micro text-l2"
+              >
+                <option value="">
+                  {activeDiscussLaunch
+                    ? `${AGENTS.find((a) => a.id === activeDiscussLaunch.agentId)?.label ?? activeDiscussLaunch.agentId}${activeDiscussLaunch.model ? ` · ${activeDiscussLaunch.model}` : ""}`
+                    : "跟随成员 / 项目默认"}
+                </option>
+                {visibleProfiles.map((p) => {
+                  const ag = AGENTS.find((a) => a.id === p.agent)?.label ?? p.agent;
+                  return (
+                    <option key={p.id} value={p.id}>
+                      临时换用：{ag} · {p.name}
+                    </option>
+                  );
+                })}
+              </select>
+            ) : (
+              <span>未配置连接</span>
+            )}
+            {tempProfileId && (
+              <button
+                type="button"
+                onClick={() => void handleSaveTempAsDefault()}
+                className="text-cta hover:underline"
+              >
+                存为默认
+              </button>
+            )}
+            {activeDiscussLaunch?.effort && (
+              <>
+                <span>·</span>
+                <span>思考：{activeDiscussLaunch.effort}</span>
+              </>
+            )}
+            <span>·</span>
+            <span>{isRunning ? "干活中" : "默认只读"}</span>
+            <span>·</span>
+            <span className="truncate font-mono">
+              {workspace ? workspace.branch : step?.workspaceName ?? member.workspaceName}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* 右栏：方案 D 同构工位 + 文件 */}
+      {rightOpen && step && (
+        <OwnerStationPane
+          projectRoot={project.path}
+          member={member}
+          step={step}
+          cfg={cfg}
+          workspace={workspace}
+          draftRelPath={draftRelPath}
+          draftText={draftText}
+          profiles={profiles}
+          effectiveLaunch={memberWorkResolved.launch}
+          effectiveSource={memberWorkResolved.source}
+          activeTab={rightTab}
+          previewRelPath={previewRelPath}
+          onSelectTab={setRightTab}
+          onCloseFileTab={() => {
+            setPreviewRelPath(null);
+            setRightTab("station");
+          }}
+          onCollapse={() => setRightOpen(false)}
+          onOpenFile={openFileInRight}
+          onOpenKickoff={() => setKickoffDialogOpen(true)}
+          onContinueStep={() => {
+            if (workspace) void openStepTerminal(workspace);
+            else setKickoffDialogOpen(true);
+          }}
+          onFreshRound={() => setKickoffDialogOpen(true)}
+          onOpenTerminal={handleOpenTerminalDirect}
+          onStopRunning={isRunning ? handleOpenTerminalDirect : undefined}
+          onOpenReview={() =>
+            member.workspaceId && onOpenReviewWorkspace(member.workspaceId)
+          }
+          onOpenHelp={() => setHelpViewReq(workspace?.worktreePath ?? project.path)}
+          onOpenConsult={() =>
+            setConsultInitial({ projectRoot: project.path, step: member.name })
+          }
+          onOpenMembersTab={onOpenMembersTab}
+          onLitSourceChange={saveLitSource}
+          onRequestChrome={onRequestChrome}
+          onClearDm={() => void handleClearDm()}
+          onRefresh={() => {
+            onRefreshProject();
+            setLocalTick((n) => n + 1);
+          }}
+        />
+      )}
+
+      {/* 复用现有开工确认弹层 */}
+      {kickoffDialogOpen && step && cfg && (
+        <KickoffConfirmDialog
+          projectPath={project.path}
+          step={step}
+          cfg={cfg}
+          taskBindings={project.taskBindings}
+          defaultPresets={project.defaultPresets}
+          preferredAgent={projectPrefs.preferredAgent}
+          preferredProfile={projectPrefs.preferredProfile}
+          preferredModel={projectPrefs.preferredModel}
+          originCardId={null}
+          busy={starting}
+          onCancel={() => setKickoffDialogOpen(false)}
+          onConfirm={(taskMd, launch, ack, intake, fanOut) =>
+            void handleKickoffConfirm(taskMd, launch, ack, intake, fanOut)
+          }
+          onCfgChange={(nextCfg) => setCfg(nextCfg)}
+        />
+      )}
+
+      {/* 复用现有发起研讨弹层（@成员 → 请他们各自想） */}
+      {consultInitial && (
+        <ConsultStartDialog
+          open={Boolean(consultInitial)}
+          onClose={() => setConsultInitial(null)}
+          projects={[{ path: project.path, name: project.name }]}
+          initial={consultInitial}
+          onCreated={(root, id, count) => {
+            setConsultInitial(null);
+            toast(`已发起 ${count} 位成员研讨`, "success");
+            const s = useAppStore.getState();
+            s.showConsult(root, id);
+          }}
+        />
+      )}
+    </div>
+  );
+}

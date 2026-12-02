@@ -3252,3 +3252,29 @@ fn project_default_preset_round_trips_and_rejects_readonly_tier() {
     assert!(list_projects_in(&conn).unwrap()[0].default_presets.is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// 成员子任务绑定槽（§20.5 拍板第 38 条）与步骤名禁 `#` 校验
+#[test]
+fn member_sub_slots_and_hash_in_step_name_validation() {
+    assert!(valid_agent_binding_slot("step:文献检索与筛选"));
+    assert!(valid_agent_binding_slot("step:文献检索与筛选#discuss"));
+    assert!(valid_agent_binding_slot("step:文献检索与筛选#lane"));
+    assert!(valid_agent_binding_slot("step:文献检索与筛选#schedule"));
+    assert!(valid_agent_binding_slot("step:文献检索与筛选#consult"));
+    assert!(!valid_agent_binding_slot("step:文献检索与筛选#unknown"));
+    assert!(!valid_agent_binding_slot("step:#discuss"));
+    assert!(!valid_agent_binding_slot("step:a#b#discuss"));
+
+    // 只读子槽与定时子槽忽略权限档位；分路与主槽拒绝 discuss、收写权限三档
+    assert_eq!(accept_binding_permission_tier("step:检索#discuss", Some("full")).unwrap(), None);
+    assert_eq!(accept_binding_permission_tier("step:检索#consult", Some("auto")).unwrap(), None);
+    assert_eq!(accept_binding_permission_tier("step:检索#schedule", Some("auto")).unwrap(), None);
+    assert_eq!(accept_binding_permission_tier("step:检索#lane", Some("auto")).unwrap().as_deref(), Some("auto"));
+    assert!(accept_binding_permission_tier("step:检索#lane", Some("discuss")).is_err());
+
+    let bad = vec![StepDto {
+        name: "检索#1".into(),
+        ..Default::default()
+    }];
+    assert!(validate_step_names(&bad).is_err());
+}

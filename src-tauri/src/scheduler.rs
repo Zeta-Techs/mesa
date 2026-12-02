@@ -2252,51 +2252,16 @@ fn run_context_prompt(
 
 // ===== 跑的时候不让电脑睡（2026-10-23） =====
 
-/// 只在一次定时运行（或目标无头运行，runs::launch_goal_headless）期间阻止系统空闲睡眠：macOS 起 caffeinate（-w 绑 Mesa 进程，Mesa 退了它也退），
-/// Windows 用 SetThreadExecutionState（只对调用线程生效——execute_one 整轮在同一个阻塞线程上）。
+/// 只在一次定时运行（或目标无头运行，runs::launch_goal_headless）期间持有全应用引用计数防睡眠租约（K2，sleep_guard.rs）。
 /// 合盖、手动睡眠照样会睡；也不会把睡着的电脑叫醒。
 pub(crate) struct AwakeGuard {
-    #[cfg(target_os = "macos")]
-    child: Option<std::process::Child>,
+    _lease: crate::sleep_guard::SleepLease,
 }
 
 impl AwakeGuard {
-    #[cfg(target_os = "macos")]
     pub(crate) fn hold() -> Self {
-        let mut cmd = crate::process::background_command("/usr/bin/caffeinate");
-        cmd.args(["-i", "-w", &std::process::id().to_string()])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
         Self {
-            child: cmd.spawn().ok(),
-        }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub(crate) fn hold() -> Self {
-        #[cfg(windows)]
-        unsafe {
-            use windows_sys::Win32::System::Power::{
-                SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
-            };
-            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-        }
-        Self {}
-    }
-}
-
-impl Drop for AwakeGuard {
-    fn drop(&mut self) {
-        #[cfg(target_os = "macos")]
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        #[cfg(windows)]
-        unsafe {
-            use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS};
-            SetThreadExecutionState(ES_CONTINUOUS);
+            _lease: crate::sleep_guard::SleepLease::acquire(),
         }
     }
 }

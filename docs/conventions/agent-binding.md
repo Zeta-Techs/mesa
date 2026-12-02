@@ -2,7 +2,7 @@
 
 > 2026-10-15 定稿并全部落地（B1–B5），设计全文与验证过程见 `docs/audits/agent-binding-design-2026-10-15.md`。
 > 改任何「谁用什么配置启动」的路径前必读本文；改配置解析顺序须同步 `tests/project-agents.test.ts` / `tests/kickoff-launch.test.ts` 基线。
-> 2026-11-30 项目群拍板（`docs/design-expert-roster.md` §20.5，未落地）：绑定将改为按成员——成员主绑定 + 任务绑定，商量跟随成员（推翻下文「商量类不吃步骤绑定」），步骤「继续」链去掉 `discuss` 一层。落地前照本文现行口径。
+> **2026-12-02 P1a 落地（`docs/design-expert-roster.md` §20.5 拍板第 38 条）**：有流程科研项目改为**按成员绑定**——主绑定 `step:<步骤名>`（干活默认）与子任务覆写 `step:<步骤名>#discuss | #lane | #schedule | #consult`；步骤内商量与负责人私聊跟随成员（`step:<名>#discuss > step:<名> > 项目默认`，正式推翻 2026-10-15「商量类不吃步骤绑定」）；步骤「继续」链去掉 `discuss` 中间层（`step:<名> > 项目默认`）；步骤名禁止包含 `#`；旧 `discuss` 槽只留给自由聊想法 / 文件问 AI。
 
 ## 解析塔（统一心智）
 
@@ -25,7 +25,7 @@ L0 全局设置   settings.defaultProfiles / ai_profile_id / ai_profiles[fn]（�
 
 ## 存储与命令
 
-- 槽位绑定：SQLite `projects.task_bindings`（`slot → {profile, model?, effort?, permissionTier?}`）。白名单 `reader` / `chat` / `discuss` / `assistant` + `step:` 前缀（`valid_agent_binding_slot`）；写 `set_project_agent_binding`（模型须在名单；`effort` 校验合法档名且 `assistant` 槽忽略；`permissionTier` 按槽职责校验——`chat` / `reader` 接 `discuss | ask | auto | full`、`step:*` 接写树三档 `ask | auto | full`、`discuss` / `assistant` 只读槽忽略权限预设）、读 `get_project_agent_binding`（无白名单校验）。
+- 槽位绑定：SQLite `projects.task_bindings`（`slot → {profile, model?, effort?, permissionTier?}`）。白名单 `reader` / `chat` / `discuss` / `assistant` + `step:<步骤名>` 与 `step:<步骤名>#discuss|#lane|#schedule|#consult`（`valid_agent_binding_slot` / `parse_step_binding_slot`；步骤名禁止含 `#`，前后端双拦）；写 `set_project_agent_binding`（模型须在名单；`effort` 校验合法档名且 `assistant` 槽忽略；`permissionTier` 按槽职责校验——`chat` / `reader` 接 `discuss | ask | auto | full`、`step:<名>` 与 `#lane` 接写树三档 `ask | auto | full`、`discuss` / `assistant` / `#discuss` / `#consult` / `#schedule` 忽略权限预设）、读 `get_project_agent_binding`（无白名单校验）。
 - 目标绑定：`tasks` 表 `agent + profile_id + model`（创建时写入，没开始过的目标可经 `task_update` 改；新建目标弹层不点 Agent/连接/模型就存空＝跟随项目默认，未绑目标开工与弹层摘要共用 `goalDefaultProfile`；model 列**追加队尾**——map_task 按位置索引，插中间静默串列，有回归测试钉住）。
 - 日程绑定：`schedules.json` `profile_id + model`（`#[serde(default)]` 兼容旧档；UpdateSchedulePatch 的 model 走 `Option<Option>+空串清空`，与 profileId 同口径；行内换配置连带清 model）。
 
@@ -34,11 +34,12 @@ L0 全局设置   settings.defaultProfiles / ai_profile_id / ai_profiles[fn]（�
 | 入口 | 归属 |
 |---|---|
 | 开工弹层（KickoffConfirmDialog） | **步骤绑定**（预选来源，含 `step:` 槽预设的 `effort` 与 `permissionTier`；弹层内可见选择即最终值） |
-| 任务卡「继续」（「AI 干活」行；仅当这一步的 Agent 没在出字/等确认。与「去终端看看」互斥。聚焦步骤自己的工作区卡片不重复这颗按钮） | **步骤绑定 > discuss > 项目默认**（2026-10-22 起：上次工作区对话是同一家 Agent 就接回它——`resumeSession` + `CONTINUE_RESUME_PROMPT`，步骤绑定的连接作 autoLaunchProfileId 预填；没有可接的新开会话，预填 `CONTINUE_STEP_PROMPT`。「新开一轮」只在有可接对话时出现，不接回、不问带不带。按步骤名现读 step: 槽。分流纯逻辑 `workspace-resume.ts continueRoute`）。上次工作区会话是另一家 Agent 时先问：带上 = 简报写入工作区 `.ccode/handoff-*.md`（用户原话与助手正文逐条原文；配了提炼才追加结论，且模型不得改写用户原话。未配提炼则只有原文），`mark_handoff` 的目录用仓库路径（扫描后 project_path 是仓库），新会话首条是读简报再做到完成标准；不带 = 现在这条空白继续 |
+| 任务卡「继续」（「AI 干活」行；仅当这一步的 Agent 没在出字/等确认。与「去终端看看」互斥。聚焦步骤自己的工作区卡片不重复这颗按钮） | **步骤绑定 > 项目默认**（2026-12-02 P1a 起去掉旧 `discuss` 中间层；上次工作区对话是同一家 Agent 就接回它——`resumeSession` + `CONTINUE_RESUME_PROMPT`，步骤绑定的连接作 autoLaunchProfileId 预填；没有可接的新开会话，预填 `CONTINUE_STEP_PROMPT`。「新开一轮」只在有可接对话时出现，不接回、不问带不带。按步骤名现读 step: 槽。分流纯逻辑 `workspace-resume.ts continueRoute`）。上次工作区会话是另一家 Agent 时先问：带上 = 简报写入工作区 `.ccode/handoff-*.md`（用户原话与助手正文逐条原文；配了提炼才追加结论，且模型不得改写用户原话。未配提炼则只有原文），`mark_handoff` 的目录用仓库路径（扫描后 project_path 是仓库），新会话首条是读简报再做到完成标准；不带 = 现在这条空白继续 |
 | 「去终端看看」 | 只在 Agent 正在出字或等确认时出现，回到那次对话 |
 | 评审退回修改 / help-wanted 去终端回答 / 整理为笔记（仅精读工作区在跑时；否则只写项目根摘录、不拉起）/ 步骤行「让 Agent 按决定继续」「更换引用样式」（2026-10-24：预填取步骤绑定 > 商量 / 项目默认，与任务卡「继续」同口径；原先不带，接回时模型落到连接名单第一个） | **步骤绑定**（执行面；resume 优先。显式要接回的，以及「去终端回答」，仍回原会话；绑定只在没有可接回的会话时作新开预填，并带上 `step:` 槽预设的 `effort` 与 `permissionTier`） |
 | 侧栏项目行 ＋ / 项目页「新对话」（2026-10-24 起项目「对话」页撤掉，对话挂在侧栏项目下） | **chat 槽 > 项目默认**（新开空白对话一并预填 `chat` 槽预设的 `effort` 与 `permissionTier`，含自动开与输入栏起步态）。已有对话的继续仍用原会话 agent；agent 与 chat 槽相同才用该槽连接预填 |
-| 「跟 AI 商量一下」（任务书讨论）/ MCP 登录 / 聊想法（onDiscuss）/ 文件·资源·文档问 AI | **discuss 槽 > 项目默认**（2026-10-15 用户拍板：商量类与步骤任务类型无关，不吃步骤绑定；不吃 chat 槽；`discuss` 槽有 `effort` 预设时透传给 AskAiModal 与直接拉起，只读权限恒为 `discuss`） |
+| 负责人私聊 / 步骤内商量（任务书讨论） | **按成员走：`step:<步骤名>#discuss > step:<步骤名> > 项目默认`**（2026-12-02 P1a 落地 §20.5，推翻 2026-10-15 口径；固定只读；若老项目曾绑 `discuss` 槽，成员页仅温和提示不弹迁移） |
+| MCP 登录 / 自由聊想法（onDiscuss）/ 文件·资源·文档问 AI | **discuss 槽 > 项目默认**（不吃 chat 槽；`discuss` 槽有 `effort` 预设时透传给 AskAiModal 与直接拉起，只读权限恒为 `discuss`） |
 | 编程进树/建树（CodingProjectView） | 项目默认，**不动** |
 | 快速开聊 | 全局记忆 ccode.quickChat，**不进塔** |
 | 接力/提炼接力/外部恢复 | 会话连续性优先，**不进塔** |
@@ -47,7 +48,7 @@ L0 全局设置   settings.defaultProfiles / ai_profile_id / ai_profiles[fn]（�
 | 工作台「项目助手」（2026-11-04，无头一问一答，不开会话） | **assistant 槽 > 项目默认 > settings.ai_profiles[project-assistant] / AI 专用**（`projectAssistantLaunch`；项目默认那家不支持无头时退回 AI 专用，绑了槽的不偷换）。开工弹层、步骤解析塔、商量类都不读 assistant 槽 |
 | AI 无头功能（摘要/起名/提交/翻译/雷达解读 watch-explain…） | settings.ai_profiles[fn]，全局按功能，与项目塔无关 |
 
-派生钉死（TaskCardsSection）：`discussLaunch = discuss 槽 ?? projectLaunch`；`stepLaunch = step 槽 ?? discussLaunch`——引用同一基变量，B4 中间层自动生效。
+派生钉死（TaskCardsSection / OwnerDmView）：`stepDiscussLaunch = resolveMemberTaskLaunch(stepName, "discuss")`（`step:<名>#discuss > step:<名> > projectLaunch`）；`stepLaunch = resolveStepLaunch(stepName, projectLaunch)`（去掉旧 `discuss` 中间层）；自由想法卡与文件问 AI 保持 `discussLaunch = discuss 槽 ?? projectLaunch`。
 
 ## 关键机制
 

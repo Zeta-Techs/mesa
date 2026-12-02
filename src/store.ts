@@ -922,6 +922,12 @@ interface AppState {
   /** 进项目页时切到指定页签（侧栏旧「定时巡检」→ 项目「定时任务」） */
   projectSurfaceReq: ProjectSurfaceTab | null;
   setProjectSurfaceReq: (tab: ProjectSurfaceTab | null) => void;
+  /** P1a：打开指定步骤负责人的私聊视图（侧栏负责人行 / 步进器 / 跨页跳步共享） */
+  ownerDmReq: { projectRoot: string; stepIndex: number; nonce: number } | null;
+  setOwnerDmReq: (req: { projectRoot: string; stepIndex: number; nonce: number } | null) => void;
+  /** 当前正在查看的负责人私聊（供侧栏高亮当前负责人行） */
+  activeOwnerDm: { projectRoot: string; stepIndex: number } | null;
+  setActiveOwnerDm: (cur: { projectRoot: string; stepIndex: number } | null) => void;
   /** 项目助手（2026-11-04 改成全局：工作台、项目页、红色报错提示都能叫出来；App 里的 ProjectAssistantHost 唯一消费）。
    *  question 有值 = 打开就问（nonce 变了才再问），focus = 「这次重点」 */
   assistantReq: {
@@ -1420,6 +1426,10 @@ export const useAppStore = create<AppState>((set, get) => {
   setProjectFocusReq: (req) => set({ projectFocusReq: req }),
   projectSurfaceReq: null,
   setProjectSurfaceReq: (tab) => set({ projectSurfaceReq: tab }),
+  ownerDmReq: null,
+  setOwnerDmReq: (req) => set({ ownerDmReq: req }),
+  activeOwnerDm: null,
+  setActiveOwnerDm: (cur) => set({ activeOwnerDm: cur }),
   assistantReq: null,
   openAssistant: (path, question, focus) =>
     set((st) => ({ assistantReq: { path, question, focus: focus ?? null, nonce: (st.assistantReq?.nonce ?? 0) + 1 }, dockFront: "assistant" })),

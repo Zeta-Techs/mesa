@@ -2336,8 +2336,18 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     ) {
       tab = "schedules";
     } else if (focusReq?.focus === "step" && g.project && samePath(focusReq.projectRoot, g.repoPath)) {
-      // 项目助手「看第 N 步」：进任务页签、步进器聚焦那一步（一次性，用完就清）
-      tab = "tasks";
+      // P1a：科研项目切到项目群并打开对应负责人的私聊（无步骤项目会自动回落 tasks + focusStepReq）
+      const isResearch = normalizeWorkMode(g.project.workMode) === "research";
+      if (isResearch) {
+        tab = "group";
+        useAppStore.getState().setOwnerDmReq({
+          projectRoot: g.repoPath,
+          stepIndex: focusReq.stepIndex ?? 0,
+          nonce: focusReq.token,
+        });
+      } else {
+        tab = "tasks";
+      }
       setFocusStepReq({ stepIndex: focusReq.stepIndex ?? 0, token: focusReq.token });
       useAppStore.getState().setProjectFocusReq(null);
     }
@@ -2782,14 +2792,12 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             project={selectedGroup.project}
             workspaces={selectedGroup.list}
             refreshToken={refreshToken}
-            onJumpToStep={(stepIndex) => {
-              setFocusStepReq({ stepIndex, token: Date.now() });
-              selectProjectSurface("tasks");
-            }}
             onOpenReviewWorkspace={(workspaceId) => {
               const target = selectedGroup.list.find((w) => w.id === workspaceId);
               if (target) openReview(target);
             }}
+            onOpenMembersTab={() => selectProjectSurface("agents")}
+            onRequestChrome={(action) => requestIdentityChrome(action)}
             onRefreshProject={() => void refresh()}
           />
         ) : selectedGroup.project && selectedSurfaceTab === "schedules" ? (
@@ -2831,7 +2839,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                 ),
               )
             }
-            onOpenGoals={() => selectProjectSurface("tasks")}
+            onOpenGoals={() => selectProjectSurface(selectedHasGroup ? "group" : "tasks")}
             onError={setError}
           />
         ) : selectedWorkMode === "coding" ? (

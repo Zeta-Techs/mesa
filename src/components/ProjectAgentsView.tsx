@@ -37,18 +37,24 @@ import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
 import {
   buildProjectAgentRoster,
   currentProfileLine,
+  MEMBER_TASK_KINDS,
+  MEMBER_TASK_LABELS,
+  memberTaskSlotKey,
   normalizeBindingPermissionTier,
+  parseStepSlotKey,
   projectAgentsEmptyWorkHint,
   projectAgentLaunch,
   projectDefaultPreset,
   resolveProfileModel,
   selectedProjectAgentProfile,
+  taskBindingLaunch,
   READER_BINDING_SLOT,
   CHAT_BINDING_SLOT,
   DISCUSS_BINDING_SLOT,
   ASSISTANT_BINDING_SLOT,
   stepSlotKey,
   type BindingPermissionTier,
+  type MemberTaskKind,
   type ProjectAgentBinding,
   type ProjectAgentProfile,
   type ProjectAgentRow,
@@ -494,10 +500,16 @@ export default function ProjectAgentsView({
     };
   }, [project.path]);
 
-  /** 步骤槽行数据：cfg 步骤逐行 + 悬空坏行（槽在、步骤已删/改名）。无步骤但有
-   *  step:* 槽时组仍出现只列坏行（可清）；摘要含失效计数，常显组头 */
+  /** 步骤槽行数据：cfg 步骤逐行 + 悬空坏行（含 step:<旧步骤> 与 step:<旧步骤>#<子任务>）。
+   *  无步骤但有 step:* 槽时组仍出现只列坏行（可清）；摘要含失效计数，常显组头 */
   const stepRows = useMemo(() => {
-    const rows: { slot: string; stepName: string; skills: string[]; stale: boolean }[] = [];
+    const rows: {
+      slot: string;
+      stepName: string;
+      skills: string[];
+      stale: boolean;
+      staleTask?: MemberTaskKind | null;
+    }[] = [];
     const loaded = pipelineSteps !== null; // null=加载中/读失败：不做 stale 判定（防误标）
     const names = new Set((pipelineSteps ?? []).map((x) => x.name));
     for (const st of pipelineSteps ?? []) {
@@ -510,20 +522,28 @@ export default function ProjectAgentsView({
     }
     if (loaded) {
       for (const slot of Object.keys(taskBindings)) {
-        if (slot.startsWith("step:") && !names.has(slot.slice("step:".length))) {
+        const parsed = parseStepSlotKey(slot);
+        if (parsed && !names.has(parsed.stepName)) {
           rows.push({
             slot,
-            stepName: slot.slice("step:".length),
+            stepName: parsed.task
+              ? `${parsed.stepName} · ${MEMBER_TASK_LABELS[parsed.task]}`
+              : parsed.stepName,
             skills: [],
             stale: true,
+            staleTask: parsed.task,
           });
         }
       }
     }
     return rows;
   }, [pipelineSteps, taskBindings]);
+  const [expandedMembers, setExpandedMembers] = useState<Record<string, boolean>>({});
   const boundStepCount = stepRows.filter(
-    (r) => !r.stale && taskBindings[r.slot],
+    (r) =>
+      !r.stale &&
+      (Boolean(taskBindings[r.slot]) ||
+        MEMBER_TASK_KINDS.some((k) => Boolean(taskBindings[memberTaskSlotKey(r.stepName, k)]))),
   ).length;
   const staleStepCount = stepRows.filter((r) => r.stale).length;
   const workMode = normalizeWorkMode(project.workMode);
@@ -1118,38 +1138,162 @@ export default function ProjectAgentsView({
         <div className="mt-8">
           <div className="mb-4">
             <SectionHeading
-              title="科研步骤"
-              hint={stepGroupSummary(
+              title="科研步骤成员"
+              hint={`${stepGroupSummary(
                 (pipelineSteps ?? []).length,
                 boundStepCount,
                 staleStepCount,
-              )}
+              )} · 按成员管连接，可展开给商量 / 分路 / 定时 / 研讨单独覆写`}
             />
           </div>
-          <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2">
+          <ul className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-2">
               {stepRows.map((row) => {
                 const binding = taskBindings[row.slot];
+                const memberLaunch = !row.stale
+                  ? taskBindingLaunch(profiles, binding)
+                  : null;
+                const effAgentId = memberLaunch?.agentId ?? inherited.agentId;
+                const effProfileId = memberLaunch?.profileId ?? inherited.profileId;
+                const effProfile = effProfileId
+                  ? profiles.find((p) => p.id === effProfileId)
+                  : undefined;
+                const effAgentLabel = effAgentId
+                  ? (AGENTS.find((a) => a.id === effAgentId)?.label ?? effAgentId)
+                  : null;
+                const memberLine = effAgentLabel
+                  ? `${effAgentLabel} · ${effProfile?.name ?? "连接"}`
+                  : inherited.line;
+                const memberDetail = memberLaunch?.model
+                  ? memberLaunch.model
+                  : inherited.detail;
+                const subBindings = !row.stale
+                  ? MEMBER_TASK_KINDS.filter((k) =>
+                      Boolean(taskBindings[memberTaskSlotKey(row.stepName, k)]),
+                    )
+                  : [];
+                const isExpanded = Boolean(expandedMembers[row.slot]);
+                const legacyDiscussProfile = discussBinding
+                  ? profiles.find((p) => p.id === discussBinding.profile)
+                  : undefined;
+                const legacyDiscussLabel = legacyDiscussProfile
+                  ? `${AGENTS.find((a) => a.id === legacyDiscussProfile.agent)?.label ?? legacyDiscussProfile.agent} · ${legacyDiscussProfile.name}`
+                  : null;
+                const caps = effAgentId ? memberCapabilityTags(effAgentId, scheduleCaps[effAgentId]) : [];
                 return (
-                  <SlotCard
-                    key={row.slot}
-                    label={row.stepName}
-                    tag={row.stale ? "已失效" : binding ? "已指定" : ""}
-                    marked={Boolean(binding) && !row.stale}
-                    stale={row.stale}
-                    binding={binding}
-                    unboundAgentId={row.stale ? null : inherited.agentId}
-                    unboundProfileId={row.stale ? null : inherited.profileId}
-                    unboundLine={row.stale ? "绑定已失效，可清除" : inherited.line}
-                    unboundDetail={row.stale ? "" : inherited.detail}
-                    eligibleProfiles={stepSlotProfiles}
-                    agents={agents}
-                    defaultProfiles={defaultProfiles}
-                    presetMode="step"
-                    disabled={saving || stepSlotProfiles.length === 0}
-                    onPick={(pid, mid, eff, perm) => void saveSlotBinding(row.slot, pid, mid, eff, perm)}
-                    onClear={() => void saveSlotBinding(row.slot, "", "")}
-                    onAdd={() => setPage("profiles")}
-                  />
+                  <li key={row.slot} className="min-w-0 space-y-1.5">
+                    <ul className="list-none">
+                      <SlotCard
+                        label={row.stepName}
+                        tag={row.stale ? "已失效" : binding ? "已指定" : ""}
+                        marked={Boolean(binding) && !row.stale}
+                        stale={row.stale}
+                        binding={binding}
+                        unboundAgentId={row.stale ? null : inherited.agentId}
+                        unboundProfileId={row.stale ? null : inherited.profileId}
+                        unboundLine={row.stale ? "绑定已失效，可清除" : inherited.line}
+                        unboundDetail={row.stale ? "" : inherited.detail}
+                        eligibleProfiles={stepSlotProfiles}
+                        agents={agents}
+                        defaultProfiles={defaultProfiles}
+                        presetMode="step"
+                        disabled={saving || stepSlotProfiles.length === 0}
+                        onPick={(pid, mid, eff, perm) => void saveSlotBinding(row.slot, pid, mid, eff, perm)}
+                        onClear={() => void saveSlotBinding(row.slot, "", "")}
+                        onAdd={() => setPage("profiles")}
+                      />
+                    </ul>
+                    {!row.stale && (
+                      <div className="px-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-l4">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {caps.map((cap) => (
+                              <span
+                                key={cap}
+                                className="rounded bg-inset px-1.5 py-0.5 text-micro text-l3"
+                              >
+                                {cap}
+                              </span>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() =>
+                              setExpandedMembers((prev) => ({
+                                ...prev,
+                                [row.slot]: !prev[row.slot],
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                          >
+                            <ChevronDown
+                              size={12}
+                              strokeWidth={1.8}
+                              className={`transition-transform ${isExpanded ? "rotate-180" : ""}`}
+                              aria-hidden="true"
+                            />
+                            {subBindings.length > 0
+                              ? `子任务覆写（${subBindings.length}）`
+                              : "按任务单独指定"}
+                          </button>
+                        </div>
+                        {isExpanded && (
+                          <ul
+                            aria-label={`${row.stepName} 的子任务覆写`}
+                            className="mt-2 space-y-1.5 border-l border-hairline pl-2.5"
+                          >
+                            {MEMBER_TASK_KINDS.map((task) => {
+                              const subSlot = memberTaskSlotKey(row.stepName, task);
+                              const subBinding = taskBindings[subSlot];
+                              const subPresetMode: SlotPresetMode =
+                                task === "lane"
+                                  ? "step"
+                                  : task === "schedule"
+                                    ? "none"
+                                    : "discuss";
+                              const subEligible =
+                                task === "schedule" ? scheduleProfiles : stepSlotProfiles;
+                              const note =
+                                task === "discuss" && !subBinding && legacyDiscussLabel
+                                  ? `跟随干活（以前商量统一用 ${legacyDiscussLabel}，现改按成员走）`
+                                  : undefined;
+                              return (
+                                <SlotCard
+                                  key={subSlot}
+                                  label={`${row.stepName} · ${MEMBER_TASK_LABELS[task]}`}
+                                  tag={subBinding ? "已覆写" : "跟随干活"}
+                                  marked={Boolean(subBinding)}
+                                  binding={subBinding}
+                                  unboundAgentId={effAgentId}
+                                  unboundProfileId={effProfileId}
+                                  unboundLine={`跟随干活 · ${memberLine}`}
+                                  unboundDetail={memberDetail}
+                                  defaultOptionLabel="跟随这位成员的干活连接"
+                                  note={note}
+                                  eligibleProfiles={subEligible}
+                                  agents={agents}
+                                  defaultProfiles={defaultProfiles}
+                                  presetMode={subPresetMode}
+                                  disabled={saving || subEligible.length === 0}
+                                  onPick={(pid, mid, eff, perm) =>
+                                    void saveSlotBinding(
+                                      subSlot,
+                                      pid,
+                                      mid,
+                                      subPresetMode === "none" ? null : eff,
+                                      subPresetMode === "step" ? perm : null,
+                                    )
+                                  }
+                                  onClear={() => void saveSlotBinding(subSlot, "", "")}
+                                  onAdd={() => setPage("profiles")}
+                                />
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </li>
                 );
               })}
             </ul>
@@ -1203,6 +1347,25 @@ export default function ProjectAgentsView({
       )}
     </section>
   );
+}
+
+const NATIVE_READONLY_INSPECT_AGENTS = new Set(["claude-code", "codex", "kimi", "grok"]);
+
+function memberCapabilityTags(
+  agentId: string,
+  cap: AgentCapabilitiesDto | undefined,
+): string[] {
+  const tags: string[] = [];
+  if (!headlessWriteBlocked(cap?.headlessWrite)) {
+    tags.push("可后台跑");
+  }
+  if (NATIVE_READONLY_INSPECT_AGENTS.has(agentId)) {
+    tags.push("可只读查项目");
+  } else {
+    tags.push("按记录回答");
+  }
+  tags.push("可问一句");
+  return tags;
 }
 
 function stepGroupSummary(total: number, bound: number, stale: number): string {
