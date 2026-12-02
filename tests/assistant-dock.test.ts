@@ -16,7 +16,7 @@ test("够宽才常驻：主区让出侧栏后还剩 720", () => {
 });
 
 test("此刻在看哪：项目页写项目、页签、聚焦的步骤；看着别的项目写明不是这个", () => {
-  assert.equal(assistantWhere({ page: "workbench", assistantProject: "A", viewing: null, tab: null }), "工作台");
+  assert.equal(assistantWhere({ page: "workbench", assistantProject: "A", viewing: null, tab: null }), "专家团");
   assert.equal(
     assistantWhere({ page: "workspaces", assistantProject: "HER", viewing: { project: "HER", samePath: true, step: "文献检索与筛选" }, tab: "schedules", workMode: "research" }),
     "项目页 · 「HER」 · 「定时任务」页签 · 聚焦在步骤「文献检索与筛选」",

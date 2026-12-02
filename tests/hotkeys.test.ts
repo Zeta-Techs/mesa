@@ -96,7 +96,7 @@ test("PAGE_HOTKEY_DEFS：八页、顺序同展开的侧栏、没有「运行」�
   );
   assert.deepEqual(
     PAGE_HOTKEY_DEFS.slice(0, 3).map((p) => p.label),
-    ["工作台", "对话管理", "项目"],
+    ["专家团", "对话管理", "项目"],
     "字同侧栏入口",
   );
   const combos = PAGE_HOTKEY_DEFS.map((p) => p.combo);

@@ -23,7 +23,7 @@ export function canDockAssistant(mainWithDock: number, width: number): boolean {
 }
 
 const PAGE_LABEL: Record<string, string> = {
-  workbench: "工作台",
+  workbench: "专家团",
   workspaces: "项目页",
   terminal: "对话页",
   sessions: "对话管理",
