@@ -390,8 +390,8 @@ export function resetCardExpiryNote(
   };
 }
 
-/** 网关是否配了订阅套餐端点（与后端 detect_plan_provider 同口径；骨架占位判断用，
- *  避免没有套餐网关的用户看到闪一下就消失的骨架） */
+/** 网关是否配了订阅套餐端点（与后端 detect_plan_provider / is_coding_plan_url 同口径，共读
+ *  tests/fixtures/coding-plan-urls.json；骨架占位判断用，避免没有套餐网关的用户看到闪一下就消失的骨架） */
 export function gatewayHasPlanQuota(gateway: {
   slots?:
     | {

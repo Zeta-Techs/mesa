@@ -1472,7 +1472,8 @@ src-tauri/src/
   profile_validation.rs      # profile 三层验证：本地解析 → CLI 预检 → 最小 API 请求（脱敏）；
                              # 网关体检探针 probe_gateway_slot（逐槽，绕过 CLI 直连端点发 max_tokens=16 最小请求：
                              # 基础鉴权/裸流式 SSE 检测/带策略参数对比降级定位/自定义 Header 接受度，
-                             # matrix §9 第 8 条）；请求策略字段校验（范围、claude effort 闭集、
+                             # matrix §9 第 8 条）；编程套餐端点（is_coding_plan_url）走 probe_mode 只读模型列表、
+                             # 不发对话（2026-12-01，safety.md 编程套餐密钥红线）；请求策略字段校验（范围、claude effort 闭集、
                              # Header 名禁引号冒号、环境变量名 POSIX 字符集）
   cli_verified.rs            # 已核对 CLI 版本联网前移：include_str! 随包本平台金丝雀基线，半天一次取 main 上的基线，指纹（除 version/checks）
                              #   一样才认更新的版本；缓存 <config>/ccode/cli-verified-cache.json，按 Mesa 版本作废；
@@ -1758,7 +1759,9 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   usage_pricing_preview 给设置页说「不填时按什么价 · 管到哪些模型」
                              #   （高层任意前缀命中即胜、同层最长前缀优先——用户写短前缀即覆盖低层细分代；
                              #   内置表口径 2026-08-31 各官方页，跨代改价给新代加更长前缀、旧价留给老会话归属）
-  subscription_quota.rs      # 订阅余量查询（用量页「订阅余量」卡，多供应商一张卡可切换，2026-09-19）：
+  subscription_quota.rs      # 订阅余量查询（用量页「订阅余量」卡，多供应商一张卡可切换，2026-09-19）；
+                             #   编程套餐识别的唯一出处 is_coding_plan_url（网关测试不直连、后台自动挑连接排除也用它；
+                             #   与前端 plan-quota.ts gatewayHasPlanQuota 共读 tests/fixtures/coding-plan-urls.json）：
                              #   智谱 / Kimi For Coding（api.kimi.com 国内 / api.kimi.ai 国际）/ MiniMax（minimaxi.com·minimax.cn 国内、
                              #   minimax.io 国际；国内额度恒查 api.minimaxi.com）三家；官方账号行由 official_quota.rs 并发查、排在网关行后，
                              #   共用 DTO / 缓存 / settle_fresh 失败回落；「去控制台」地址随行下发（DTO console_url，前端不拼）（火山方舟未接——控制面 OpenAPI 需 IAM AK/SK
@@ -1936,7 +1939,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   2026-11-05 起另有 `svg-render` 科研做图模式：调 ccode_lib::helper_svg_render，图纸 SVG 转 PNG / PDF，不联网不读密钥，见 svg_render.rs）
                              #   内嵌窗漏斗保留——细则见 pipeline.md ⑧
   fonts.rs                   # 终端字体打包与 brew 一键安装（Maple/Sarasa/Iosevka）
-  ai.rs                      # 2026-11-14：inspect_readonly_args 扩至 claude-code / codex / kimi（0600 临时 --agent-file）/ grok（dontAsk + read-only + --tools + --deny use_tool，不传 --add-dir）；parse_oneshot_output 补 kimi / grok / agy 结构化输出与单次用量（落盘 CLI 不写 record_ephemeral_usage 防双计）；ai_prompt_impl_full 对显式指定或 consult / project-assistant 放行 agy，resolve_profile_from 自动回落跳过 agy；
+  ai.rs                      # 2026-11-14：inspect_readonly_args 扩至 claude-code / codex / kimi（0600 临时 --agent-file）/ grok（dontAsk + read-only + --tools + --deny use_tool，不传 --add-dir）；parse_oneshot_output 补 kimi / grok / agy 结构化输出与单次用量（落盘 CLI 不写 record_ephemeral_usage 防双计）；ai_prompt_impl_full 对显式指定或 consult / project-assistant 放行 agy，resolve_profile_from 自动回落跳过 agy（2026-12-01 起整档跳过编程套餐连接，只剩套餐时报错）；
                              # 2026-11-04：ai_prompt_impl_full（项目助手：effort 只压已设的思考档 lower_effort、on_line 逐行回调；Claude 走 claude_stream_args 的 stream-json）、feed_lines 切行；
                              # 2026-11-02：run_agent_task 跑的期间登记锁定的会话（headless_session_of，跑完即撤），卡住检测据此看会话文件有没有在长；
                              # 无头 AI 调用层（一次性调用对 claude/codex 不落盘 + JSON 记账：headless_oneshot_args / parse_oneshot_output）：一次性 prompt + 提交信息/摘要/PR 描述/冲突建议/提炼接力简报/评审沉淀起草（只写下一步还没有的约束，无新约束返回空）；

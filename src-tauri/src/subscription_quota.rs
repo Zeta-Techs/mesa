@@ -160,7 +160,7 @@ impl PlanProvider {
 
 /// 槽 URL 命中订阅套餐网关：智谱 bigmodel.cn / api.z.ai；Kimi For Coding api.kimi.com（国内）/
 /// api.kimi.ai（国际）；MiniMax minimaxi.com·minimax.cn（国内）/ minimax.io（国际）。普通按量付费端点不命中。
-/// 前端 `plan-quota.ts gatewayHasPlanQuota` 同口径。
+/// 前端 `plan-quota.ts gatewayHasPlanQuota` 同口径，两边共读 `tests/fixtures/coding-plan-urls.json`。
 fn detect_plan_provider(slots: &ProtocolSlots) -> Option<PlanProvider> {
     let urls = [
         slots.anthropic.as_deref(),
@@ -169,36 +169,46 @@ fn detect_plan_provider(slots: &ProtocolSlots) -> Option<PlanProvider> {
         slots.gemini.as_deref(),
         slots.cursor.as_deref(),
     ];
-    for url in urls.iter().flatten() {
-        let u = url.to_lowercase();
-        if u.contains("bigmodel.cn") {
-            return Some(PlanProvider::Zhipu {
-                region: ZhipuRegion::Cn,
-            });
-        }
-        if u.contains("api.z.ai") {
-            return Some(PlanProvider::Zhipu {
-                region: ZhipuRegion::International,
-            });
-        }
-        if u.contains("api.kimi.com") {
-            return Some(PlanProvider::Kimi { global: false });
-        }
-        if u.contains("api.kimi.ai") {
-            return Some(PlanProvider::Kimi { global: true });
-        }
-        if u.contains("minimax.io") {
-            return Some(PlanProvider::MiniMax {
-                international: true,
-            });
-        }
-        if u.contains("minimaxi.com") || u.contains("minimax.cn") {
-            return Some(PlanProvider::MiniMax {
-                international: false,
-            });
-        }
+    urls.iter().flatten().find_map(|url| plan_provider_for_url(url))
+}
+
+fn plan_provider_for_url(url: &str) -> Option<PlanProvider> {
+    let u = url.to_lowercase();
+    if u.contains("bigmodel.cn") {
+        return Some(PlanProvider::Zhipu {
+            region: ZhipuRegion::Cn,
+        });
+    }
+    if u.contains("api.z.ai") {
+        return Some(PlanProvider::Zhipu {
+            region: ZhipuRegion::International,
+        });
+    }
+    if u.contains("api.kimi.com") {
+        return Some(PlanProvider::Kimi { global: false });
+    }
+    if u.contains("api.kimi.ai") {
+        return Some(PlanProvider::Kimi { global: true });
+    }
+    if u.contains("minimax.io") {
+        return Some(PlanProvider::MiniMax {
+            international: true,
+        });
+    }
+    if u.contains("minimaxi.com") || u.contains("minimax.cn") {
+        return Some(PlanProvider::MiniMax {
+            international: false,
+        });
     }
     None
+}
+
+/// 编程套餐合规闸（2026-12-01）：这个地址是不是智谱 GLM Coding Plan / Kimi For Coding / MiniMax Coding Plan
+/// 的端点。套餐条款只允许在指定工具里交互使用，Mesa 不拿这类密钥直连发对话（网关「测试」改读模型列表）、
+/// 后台自动挑连接时不挑它（ai.rs）。按域名认：智谱 `/api/anthropic` 两种计费共用、MiniMax 套餐与按量同址，
+/// 认不出是哪种时一律按套餐处理（宁可少测，不冒封号的险）。与额度查询共用一套规则，别另写。
+pub(crate) fn is_coding_plan_url(url: &str) -> bool {
+    plan_provider_for_url(url).is_some()
 }
 
 // ===== 查询上下文（供应商 + 密钥 + 智谱团队头） =====
@@ -1392,6 +1402,26 @@ mod tests {
             detect_plan_provider(&slots_with(&[("openai", "https://api.moonshot.cn/v1")])),
             None
         );
+    }
+
+    /// 与前端 gatewayHasPlanQuota 共读 tests/fixtures/coding-plan-urls.json，改识别规则先改夹具
+    #[test]
+    fn coding_plan_url_matches_shared_fixture() {
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/coding-plan-urls.json")).unwrap();
+        let cases = doc["cases"].as_array().unwrap();
+        assert!(cases.len() >= 10);
+        for case in cases {
+            let url = case["url"].as_str().unwrap();
+            let want = case["plan"].as_bool().unwrap();
+            assert_eq!(is_coding_plan_url(url), want, "{url}");
+            // 网关级识别（额度查询用）与单地址同口径
+            assert_eq!(
+                detect_plan_provider(&slots_with(&[("openai", url)])).is_some(),
+                want,
+                "{url}"
+            );
+        }
     }
 
     #[test]

@@ -67,8 +67,18 @@ pub(crate) fn resolve_profile_from(
     }
     // 最近使用：先跳过官方账号（无头调用吃 OAuth，过期会甩一大段 401 日志）与 Antigravity CLI
     //（每次无头调用都会写入会话记录库，后台自动起名/翻译不抢它）；显式/专属/专用槽仍照常尊重。
-    let visible: Vec<&Profile> = profiles
+    // 编程套餐连接整档不挑（2026-12-01）：套餐条款只许在指定工具里交互使用，起名、翻译这类后台非交互调用
+    // 超出正常使用，会被限流、冻结乃至封号；只剩套餐时报错让人去设置里选，点名的照常尊重。
+    let auto: Vec<&Profile> = profiles
         .iter()
+        .filter(|p| !is_coding_plan_profile(p))
+        .collect();
+    if auto.is_empty() && !profiles.is_empty() {
+        return Err(CODING_PLAN_AUTO_PICK_ERR.into());
+    }
+    let visible: Vec<&Profile> = auto
+        .iter()
+        .copied()
         .filter(|p| !hidden_ids.contains(&p.id))
         .collect();
     visible
@@ -90,12 +100,23 @@ pub(crate) fn resolve_profile_from(
                 .max_by(|a, b| a.last_used_at.cmp(&b.last_used_at))
         })
         .or_else(|| {
-            profiles
-                .iter()
+            auto.iter()
+                .copied()
                 .max_by(|a, b| a.last_used_at.cmp(&b.last_used_at))
         })
         .cloned()
         .ok_or_else(|| "请先在配置页创建并保存一个 profile".to_string())
+}
+
+const CODING_PLAN_AUTO_PICK_ERR: &str = "现有连接只有编程套餐：套餐只许在指定工具里交互使用，Mesa 不自动拿它跑起标题、翻译这类后台功能；请在设置「内置 AI 功能」选一条连接（按量计费的 API Key 或官方账号）";
+
+/// 走编程套餐端点的 API 连接（识别规则见 subscription_quota::is_coding_plan_url）；官方账号不算
+fn is_coding_plan_profile(p: &Profile) -> bool {
+    p.account_type != crate::profiles::AccountType::Official
+        && p
+            .base_url
+            .as_deref()
+            .is_some_and(crate::subscription_quota::is_coding_plan_url)
 }
 
 /// 这次解析落到哪一档，就用哪一档记下的模型。
@@ -4419,6 +4440,45 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn profile_resolution_last_used_skips_coding_plan() {
+        let with_base = |id: &str, last: &str, base: &str| {
+            let mut p = profile(id, "claude-code", Some(last));
+            p.base_url = Some(base.into());
+            p
+        };
+        let kimi_plan = with_base("kimi", "2026-12-01T00:00:00Z", "https://api.kimi.com/coding");
+        let glm_plan = with_base("glm", "2026-11-30T00:00:00Z", "https://open.bigmodel.cn/api/anthropic");
+        let payg = with_base("ds", "2026-11-01T00:00:00Z", "https://api.deepseek.com/anthropic");
+        let mut official = profile("off", "claude-code", Some("2026-10-01T00:00:00Z"));
+        official.account_type = AccountType::Official;
+        let no_hidden = &Default::default();
+
+        // 套餐连接最近用过，后台自动挑选也跳过它，取按量计费的连接
+        let all = vec![kimi_plan.clone(), glm_plan.clone(), payg.clone(), official.clone()];
+        let p = resolve_profile_from(all.clone(), None, None, None, no_hidden).unwrap();
+        assert_eq!(p.id, "ds");
+        // 按量的被软停用：宁可回落停用项或官方账号，也不挑套餐
+        let hidden: std::collections::HashSet<String> = ["ds".to_string()].into_iter().collect();
+        let p = resolve_profile_from(all.clone(), None, None, None, &hidden).unwrap();
+        assert_eq!(p.id, "off");
+        // 只剩套餐（含停用项）：报错让人去设置里选
+        let err = resolve_profile_from(vec![kimi_plan.clone(), glm_plan.clone()], None, None, None, no_hidden)
+            .unwrap_err();
+        assert!(err.contains("内置 AI 功能") && err.contains("编程套餐"), "{err}");
+        // 用户点名的照常尊重：显式 id、功能专属、全局专用
+        let only_plan = vec![kimi_plan.clone(), glm_plan];
+        let p = resolve_profile_from(only_plan.clone(), Some("kimi".into()), None, None, no_hidden).unwrap();
+        assert_eq!(p.id, "kimi");
+        let p = resolve_profile_from(only_plan.clone(), None, Some("glm".into()), None, no_hidden).unwrap();
+        assert_eq!(p.id, "glm");
+        let p = resolve_profile_from(only_plan, None, None, Some("kimi".into()), no_hidden).unwrap();
+        assert_eq!(p.id, "kimi");
+        // 没有任何连接时还是原来的提示
+        let err = resolve_profile_from(vec![], None, None, None, no_hidden).unwrap_err();
+        assert!(err.contains("请先在配置页创建并保存一个 profile"), "{err}");
     }
 
     #[test]
