@@ -280,6 +280,10 @@ impl McpSession {
             "propose_rework" => self.handle_propose_rework(args),
             "propose_memory" => self.handle_propose_memory(args),
             "suggest_actions" => self.handle_suggest_actions(args),
+            "delegate" => self.handle_delegate(args),
+            "ask" => self.handle_ask(args),
+            "task_status" => self.handle_task_status(args),
+            "stop" => self.handle_stop(args),
             other => Err(format!("未知工具：{other}")),
         }
     }
@@ -502,6 +506,161 @@ impl McpSession {
         self.proposals.actions = out;
         self.flush_proposals()?;
         Ok(format!("已挂载 {} 个跳转按钮。", self.proposals.actions.len()))
+    }
+
+    /// P2（§26.4）：项目助手派活/补料，走与负责人完全同一套授权清单、密钥扫描与封顶闸门
+    fn handle_delegate(&mut self, args: &Value) -> Result<String, String> {
+        let to = req_str(args, "to", 120)?;
+        let topics = str_vec(args, "topics", 12);
+        if topics.is_empty() {
+            return Err("topics 至少包含一条要办的内容".into());
+        }
+        let reason = req_str(args, "reason", 1000)?;
+        let clues = opt_str(args, "clues", 1000).unwrap_or_default();
+        let scale = args.get("scale").and_then(|v| v.as_u64()).map(|n| n as u32);
+        let reads = str_vec(args, "reads", 20);
+        let root = Path::new(&self.project_root);
+        let workspaces = crate::workspaces::list_workspaces_sync().unwrap_or_default();
+        let provides: std::collections::HashMap<String, Vec<String>> = crate::skills::list_skills_sync()
+            .into_iter()
+            .filter(|s| !s.provides.is_empty())
+            .map(|s| (s.name, s.provides))
+            .collect();
+        match crate::delegation::submit_delegated_order_at(
+            root,
+            "assistant",
+            "项目助手",
+            None,
+            &to,
+            topics,
+            reason,
+            clues,
+            scale,
+            reads,
+            &workspaces,
+            &provides,
+            None,
+        )? {
+            Ok(rw) => serde_json::to_string_pretty(&json!({
+                "status": "dispatched",
+                "id": rw.id,
+                "toStep": rw.draft.to_step,
+                "auto": true,
+                "message": "已按项目授权清单自动发出并写入目标负责人待办箱"
+            }))
+            .map_err(|e| e.to_string()),
+            Err(po) => serde_json::to_string_pretty(&json!({
+                "status": "pending_approval",
+                "id": po.id,
+                "toStep": po.to_step,
+                "gateReason": po.gate_reason,
+                "message": "未在自动授权范围内或达到封顶，已送入项目群「等你的事」等待用户批准"
+            }))
+            .map_err(|e| e.to_string()),
+        }
+    }
+
+    /// P2（§26.4）：项目助手向某步负责人问一句（过脱敏、不带密钥、同日封顶 RELAY_CAP）
+    fn handle_ask(&mut self, args: &Value) -> Result<String, String> {
+        let to = req_str(args, "to", 120)?;
+        let question = req_str(args, "question", 1000)?;
+        if crate::sessions::redact_sensitive_text(&question) != question {
+            return Err("问题内容命中疑似密钥或令牌，按合规红线（§26.2 第 6 条）已拒收".into());
+        }
+        let root = Path::new(&self.project_root);
+        let cfg = crate::projects::read_config_at(root).config;
+        let Some(step) = cfg.steps.iter().find(|s| {
+            s.name == to
+                || s.workspace_name == to
+                || s.name.contains(&to)
+                || crate::project_group::short_step_name(&s.name) == to
+        }) else {
+            return Err(format!("找不到目标步骤「{to}」"));
+        };
+        let key = crate::owner_inbox::step_key_for(step);
+        let today = crate::sessions::now_iso();
+        let today_prefix = today.get(..10).unwrap_or("");
+        let today_asks = crate::owner_inbox::read_inbox_at(root, &key)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| i.source == "assistant" && i.kind == "peer_ask" && i.at.starts_with(today_prefix))
+            .count();
+        if today_asks >= crate::project_mail::RELAY_CAP {
+            return Err(format!(
+                "今日向「{}」发出的问事已达 {} 条上限（接力防循环上限）",
+                step.name,
+                crate::project_mail::RELAY_CAP
+            ));
+        }
+        let item = crate::owner_inbox::add_inbox_item_at(
+            root,
+            crate::owner_inbox::OwnerInboxAddInput {
+                step_key: key,
+                step_name: step.name.clone(),
+                source: "assistant".into(),
+                kind: "peer_ask".into(),
+                thread_id: None,
+                summary: format!("项目助手问一句：{}", question.chars().take(120).collect::<String>()),
+                detail: Some(question),
+                dedupe_key: None,
+            },
+        )?;
+        serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "id": item.id,
+            "toStep": step.name,
+            "message": "已记入该负责人的待办箱，将在下一轮带入"
+        }))
+        .map_err(|e| e.to_string())
+    }
+
+    /// P2（§26.4）：按单号查状态（只返短状态，绝不读对方整段对话）
+    fn handle_task_status(&self, args: &Value) -> Result<String, String> {
+        let id = req_str(args, "id", 160)?;
+        let root = Path::new(&self.project_root);
+        if let Some(rw) = crate::step_loop::list_reworks_at(root).into_iter().find(|r| r.id == id) {
+            return serde_json::to_string_pretty(&json!({
+                "kind": "rework",
+                "id": rw.id,
+                "toStep": rw.draft.to_step,
+                "auto": rw.draft.auto,
+                "sentAt": rw.sent_at,
+                "stopped": rw.chain_state.stopped,
+                "chainTotal": rw.draft.chain.len(),
+                "chainStarted": rw.chain_state.started.len(),
+                "topics": rw.draft.topics,
+            }))
+            .map_err(|e| e.to_string());
+        }
+        if let Some(po) = crate::delegation::read_pending_orders_at(root)
+            .into_iter()
+            .find(|p| p.id == id)
+        {
+            return serde_json::to_string_pretty(&json!({
+                "kind": "pending_order",
+                "id": po.id,
+                "toStep": po.to_step,
+                "orderKind": po.order_kind,
+                "status": po.status,
+                "gateReason": po.gate_reason,
+                "topics": po.topics,
+            }))
+            .map_err(|e| e.to_string());
+        }
+        Err(format!("未找到编号为「{id}」的委派或补料单"))
+    }
+
+    /// P2（§26.4）：停掉一条进行中的补料/跟进链
+    fn handle_stop(&self, args: &Value) -> Result<String, String> {
+        let id = req_str(args, "id", 160)?;
+        let root = Path::new(&self.project_root);
+        crate::step_loop::stop_chain_at(root, &id)?;
+        serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "id": id,
+            "message": "已停止该补料链的后续自动跟进（已开轮次与文件不受影响）"
+        }))
+        .map_err(|e| e.to_string())
     }
 }
 
@@ -727,6 +886,56 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["actions"]
             }
+        },
+        {
+            "name": "delegate",
+            "description": "向某一步负责人发出补料或跟进委派单。严格遵守项目授权清单、密钥拦截与每日/并发封顶：清单内且未撞封顶的自动写入目标待办箱，其余转入项目群「等你的事」待用户批准。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "to": { "type": "string", "description": "目标步骤名称或简称（如 文献检索与筛选 / 检索）" },
+                    "topics": { "type": "array", "items": { "type": "string" }, "description": "要补或要办的具体条目" },
+                    "reason": { "type": "string", "description": "原因与依据" },
+                    "clues": { "type": "string", "description": "关键词或参考线索（可省）" },
+                    "scale": { "type": "integer", "description": "大致篇数或规模上限（可省）" },
+                    "reads": { "type": "array", "items": { "type": "string" }, "description": "顺带精读的既有文献条目（可省）" }
+                },
+                "required": ["to", "topics", "reason"]
+            }
+        },
+        {
+            "name": "ask",
+            "description": "向某位步骤负责人问一句轻量确认问题（不带密钥、同日封顶 4 条），写入对方待办箱供下一轮带入。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "to": { "type": "string", "description": "目标步骤名称或简称" },
+                    "question": { "type": "string", "description": "要确认的问题（简短具体）" }
+                },
+                "required": ["to", "question"]
+            }
+        },
+        {
+            "name": "task_status",
+            "description": "按编号查询某张委派单或补料单的简明状态（只返回状态与进度，不读整段对话）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "补料单或待批单编号" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "stop",
+            "description": "停止一条正在进行的补料/跟进链（只停后续自动流转，不影响已保存文件）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "要停止的补料单编号" }
+                },
+                "required": ["id"]
+            }
         }
     ])
 }
@@ -814,7 +1023,7 @@ mod tests {
         let list = sess
             .handle_message(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
             .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 13);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 17);
 
         let group = sess
             .handle_message(&json!({
@@ -921,6 +1130,97 @@ mod tests {
         assert_eq!(saved.actions[0].kind, "project");
         assert_eq!(saved.actions[1].kind, "report");
         assert_eq!(saved.actions[1].text, "保存步骤时 Mesa 闪退");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mcp_p2_delegate_ask_task_status_and_stop_respect_delegation_gates() {
+        let tmp = std::env::temp_dir().join(format!("mesa-mcp-p2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        crate::projects::write_config_at(
+            &tmp,
+            &crate::projects::ProjectConfigDto {
+                work_mode: "research".into(),
+                steps: vec![
+                    crate::projects::StepDto {
+                        name: "文献检索与筛选".into(),
+                        workspace_name: "lit-search".into(),
+                        skills: vec!["lit-search".into()],
+                        ..Default::default()
+                    },
+                    crate::projects::StepDto {
+                        name: "综述初稿".into(),
+                        workspace_name: "draft".into(),
+                        skills: vec!["review-writing".into()],
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let mut sess = McpSession::new(tmp.to_string_lossy().into_owned(), None);
+
+        // 未配置授权清单的老项目：delegate 必须进入 pending_approval
+        let d1 = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 30,
+                "method": "tools/call",
+                "params": {
+                    "name": "delegate",
+                    "arguments": {
+                        "to": "检索",
+                        "topics": ["补 2024 年临床队列"],
+                        "reason": "缺近两年对照数据"
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(d1["result"]["isError"], false);
+        let d1_val: Value = serde_json::from_str(d1["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(d1_val["status"], "pending_approval");
+        let po_id = d1_val["id"].as_str().unwrap().to_string();
+
+        // task_status 可查待批单简明状态
+        let st = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 31,
+                "method": "tools/call",
+                "params": { "name": "task_status", "arguments": { "id": po_id } }
+            }))
+            .unwrap();
+        assert_eq!(st["result"]["isError"], false);
+        assert!(st["result"]["content"][0]["text"].as_str().unwrap().contains("\"pending_order\""));
+
+        // ask 命中疑似密钥必须报错拒收
+        let ask_bad = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 32,
+                "method": "tools/call",
+                "params": {
+                    "name": "ask",
+                    "arguments": { "to": "检索", "question": "用 sk-ant-api03-secretvalue1234567890abcdef 去查" }
+                }
+            }))
+            .unwrap();
+        assert_eq!(ask_bad["result"]["isError"], true);
+
+        // 正常 ask 写入待办箱
+        let ask_ok = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 33,
+                "method": "tools/call",
+                "params": { "name": "ask", "arguments": { "to": "检索", "question": "2019 年以前的文章是否纳入？" } }
+            }))
+            .unwrap();
+        assert_eq!(ask_ok["result"]["isError"], false);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

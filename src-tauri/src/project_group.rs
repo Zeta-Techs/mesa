@@ -56,6 +56,29 @@ pub struct GroupActionChipDto {
     pub target: Option<String>,
 }
 
+/// K14 交差固定三段（供项目群与手机工作台直接展示，评审操作留回电脑端）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HandbackSummaryDto {
+    pub did: String,
+    pub needs_decision: String,
+    pub downstream_impact: String,
+    pub review_on_desktop: bool,
+}
+
+/// §8.1 负责人间问事折叠行（读自已有 project_mail）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerMailSummaryDto {
+    pub pair_key: String,
+    pub from_label: String,
+    pub to_label: String,
+    pub count: usize,
+    pub held: bool,
+    pub latest_at: String,
+    pub preview: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupMemberDto {
@@ -101,6 +124,9 @@ pub struct GroupMemberDto {
     /// P1b / 拍板第 64 条：工位事实计数（交了几轮 / 原样保存 / 退回 / 核验拦下）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fact_stats: Option<crate::owner_inbox::OwnerFactStatsDto>,
+    /// P2 / K14：待评审时的交差固定三段（做了什么 / 要你定的 / 影响下游），手机端直接读，评审留回电脑端
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handback_summary: Option<HandbackSummaryDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -277,6 +303,21 @@ pub struct GroupOverviewDto {
     pub pending_resumes: Vec<GroupPendingResumeDto>,
     pub active_count: usize,
     pub todo_count: usize,
+    /// P2：授权清单是否已配置（老项目未配置时为 false，群里出一次激活建议卡）
+    #[serde(default)]
+    pub delegation_configured: bool,
+    /// P2：项目群「暂停自动」总开关
+    #[serde(default)]
+    pub delegation_paused: bool,
+    /// P2：清单外或撞封顶、待人批准的补料/委派单
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_orders: Vec<crate::delegation::PendingOrderDto>,
+    /// P2 / 拍板第 64 条：连续 3 次原样批准后建议放开的授权项
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delegation_promotions: Vec<crate::delegation::DelegationPromotionDto>,
+    /// P2 / §8.1：负责人间问事折叠摘要行
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peer_mail_summaries: Vec<PeerMailSummaryDto>,
 }
 
 // ===== 群界面状态持久化（配置目录 project-assistant/<项目键>/group.json） =====
@@ -582,16 +623,6 @@ fn help_open_items_at(dir: &Path) -> Vec<crate::help_requests::HelpItemDto> {
         .unwrap_or_default()
 }
 
-fn has_delegation_section(root: &Path) -> bool {
-    let Ok(text) = fs::read_to_string(root.join(".ccode").join("project.toml")) else {
-        return false;
-    };
-    text.lines().any(|l| {
-        let t = l.trim();
-        t == "[group.delegation]" || t.starts_with("[group.delegation]")
-    })
-}
-
 fn resolve_connection_label(
     step_name: &str,
     project: Option<&ProjectDto>,
@@ -769,6 +800,111 @@ struct Snapshot {
     process_started_at: String,
 }
 
+/// K14：从负责人末尾回答解析「做了什么 / 要你定的 / 影响下游」固定三段（供项目群与手机端展示，评审留回电脑端）
+pub(crate) fn parse_handback_summary(reply: &str) -> HandbackSummaryDto {
+    let clean = redact_sensitive_text(reply);
+    let mut did = String::new();
+    let mut needs = String::new();
+    let mut impact = String::new();
+    let mut cur = 0u8; // 1=did, 2=needs, 3=impact
+
+    for raw in clean.lines() {
+        let line = raw.trim().trim_start_matches(|c: char| matches!(c, '#' | '*' | '-' | '•' | ' '));
+        let strip_label = |s: &str, keys: &[&str]| -> Option<String> {
+            for k in keys {
+                if let Some(rest) = s.strip_prefix(k) {
+                    let v = rest.trim_start_matches(|c: char| matches!(c, '：' | ':' | '*' | ' '));
+                    return Some(v.trim().to_string());
+                }
+            }
+            None
+        };
+        if let Some(v) = strip_label(line, &["做了什么", "本轮做了什么", "已完成"]) {
+            cur = 1;
+            if !v.is_empty() {
+                did = v;
+            }
+            continue;
+        }
+        if let Some(v) = strip_label(line, &["要你定的", "需要你定", "待你拍板", "待确认"]) {
+            cur = 2;
+            if !v.is_empty() {
+                needs = v;
+            }
+            continue;
+        }
+        if let Some(v) = strip_label(line, &["影响下游", "下游影响", "影响后续"]) {
+            cur = 3;
+            if !v.is_empty() {
+                impact = v;
+            }
+            continue;
+        }
+        if !line.is_empty() {
+            let target = match cur {
+                1 => &mut did,
+                2 => &mut needs,
+                3 => &mut impact,
+                _ => continue,
+            };
+            if target.is_empty() {
+                *target = line.to_string();
+            } else if target.chars().count() < 140 {
+                target.push('；');
+                target.push_str(line);
+            }
+        }
+    }
+
+    if did.is_empty() {
+        did = clip(&clean, 140);
+    }
+    if needs.is_empty() {
+        needs = "无".into();
+    }
+    if impact.is_empty() {
+        impact = "无".into();
+    }
+    HandbackSummaryDto {
+        did: clip(&did, 160),
+        needs_decision: clip(&needs, 160),
+        downstream_impact: clip(&impact, 160),
+        review_on_desktop: true,
+    }
+}
+
+/// §8.1：把同项目近期负责人间传话按双向对折叠为群里的一行摘要（不把大段私聊倾倒进群里）
+fn build_peer_mail_summaries(root: &Path, runs: &[RunDto]) -> Vec<PeerMailSummaryDto> {
+    let mails = crate::project_mail::collect(root, runs);
+    let mut grouped: HashMap<String, Vec<&crate::project_mail::MailDto>> = HashMap::new();
+    for m in &mails {
+        if m.from_run == crate::project_mail::FROM_YOU || m.status == "withdrawn" {
+            continue;
+        }
+        let key = crate::project_mail::pair_key(&m.from_run, &m.to_run);
+        grouped.entry(key).or_default().push(m);
+    }
+    let mut out: Vec<PeerMailSummaryDto> = grouped
+        .into_iter()
+        .filter_map(|(pair_key, list)| {
+            let latest = list.first()?;
+            let held = list.iter().any(|m| m.held);
+            Some(PeerMailSummaryDto {
+                pair_key,
+                from_label: latest.from_label.clone(),
+                to_label: latest.to_label.clone(),
+                count: list.len(),
+                held,
+                latest_at: latest.at.clone(),
+                preview: clip(&latest.text, 80),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.latest_at.cmp(&a.latest_at));
+    out.truncate(12);
+    out
+}
+
 fn load_snapshot(project_root: &str, process_started_override: Option<String>) -> Result<Snapshot, String> {
     let root_str = expand_tilde(project_root.trim());
     let root = PathBuf::from(&root_str);
@@ -786,6 +922,13 @@ fn load_snapshot(project_root: &str, process_started_override: Option<String>) -
         .filter(|w| same_path(&w.repo_path, &root_str))
         .collect();
     let runs = run_list_sync(Some(root_str.clone())).unwrap_or_default();
+    let provides: HashMap<String, Vec<String>> = crate::skills::list_skills_sync()
+        .into_iter()
+        .filter(|s| !s.provides.is_empty())
+        .map(|s| (s.name, s.provides))
+        .collect();
+    // P2：汇总各步骤工作区 `.ccode/local/outbox-rework.jsonl`，按授权清单自动发单或转入待批单
+    let _ = crate::delegation::collect_outbox_reworks_at(&root, &workspaces, &provides, None);
     let reworks = list_reworks_at(&root);
     let rounds = read_rounds_at(&root);
     let acceptances = read_acceptance_log_at(&root);
@@ -794,11 +937,6 @@ fn load_snapshot(project_root: &str, process_started_override: Option<String>) -
     let profiles = crate::profiles::ProfileStore::existing()
         .and_then(|s| s.list().ok())
         .unwrap_or_default();
-    let provides: HashMap<String, Vec<String>> = crate::skills::list_skills_sync()
-        .into_iter()
-        .filter(|s| !s.provides.is_empty())
-        .map(|s| (s.name, s.provides))
-        .collect();
     let human_states = list_human_task_states_at(&root);
     let _ = crate::owner_inbox::sync_new_fulltext_at(&root);
 
@@ -821,7 +959,7 @@ fn load_snapshot(project_root: &str, process_started_override: Option<String>) -
     })
 }
 
-fn build_members(snap: &Snapshot) -> Vec<GroupMemberDto> {
+fn build_members(snap: &Snapshot, scan: Option<&crate::sessions::ScanResult>) -> Vec<GroupMemberDto> {
     let conn = db().ok();
     let pairs: Vec<(String, String)> = snap
         .cfg
@@ -898,6 +1036,12 @@ fn build_members(snap: &Snapshot) -> Vec<GroupMemberDto> {
                     step,
                     ahead,
                 ));
+                let handback_summary = if ahead > 0 {
+                    find_owner_reply_for_window(&snap.runs, Some(&ws.worktree_path), None, None, scan)
+                        .map(|(reply, _, _)| parse_handback_summary(&reply))
+                } else {
+                    None
+                };
                 GroupMemberDto {
                     id: format!("step:{}", step.workspace_name),
                     step_index: idx,
@@ -929,6 +1073,7 @@ fn build_members(snap: &Snapshot) -> Vec<GroupMemberDto> {
                     ahead,
                     inbox_pending_count,
                     fact_stats,
+                    handback_summary,
                 }
             } else if let Some(arch) = archived_merged {
                 let step_key = crate::owner_inbox::step_key_for(step);
@@ -973,6 +1118,7 @@ fn build_members(snap: &Snapshot) -> Vec<GroupMemberDto> {
                     ahead: 0,
                     inbox_pending_count,
                     fact_stats,
+                    handback_summary: None,
                 }
             } else {
                 let saved = step.seed_complete;
@@ -1018,6 +1164,7 @@ fn build_members(snap: &Snapshot) -> Vec<GroupMemberDto> {
                     ahead: 0,
                     inbox_pending_count,
                     fact_stats,
+                    handback_summary: None,
                 }
             }
         })
@@ -1577,6 +1724,14 @@ fn derive_rework_thread(
     let latest_action = timeline.last().cloned();
     let duration_label = format_duration_between(Some(&rework.sent_at), latest_ts.as_deref());
 
+    let auth_basis = match (rework.draft.origin.as_deref(), rework.draft.auto) {
+        (Some("owner"), true) => "按授权清单自动发出".into(),
+        (Some("assistant"), true) => "项目助手按授权自动发出".into(),
+        (Some("owner"), false) => "负责人提单 · 你批准发出".into(),
+        (Some("assistant"), false) => "项目助手提单 · 你批准发出".into(),
+        _ => "你确认发出".into(),
+    };
+
     let summary = GroupThreadSummaryDto {
         id: rework.id.clone(),
         source: "rework".into(),
@@ -1584,7 +1739,7 @@ fn derive_rework_thread(
         title,
         reason: reason_clean,
         initiator,
-        auth_basis: "你确认发出".into(),
+        auth_basis,
         status: status.into(),
         status_label: status_label.into(),
         created_at: Some(rework.sent_at.clone()),
@@ -2082,8 +2237,13 @@ fn build_todos(
     todos
 }
 
+#[cfg(test)]
 fn build_overview_from_snapshot(snap: &Snapshot) -> GroupOverviewDto {
-    let members = build_members(snap);
+    build_overview_with_scan(snap, None)
+}
+
+fn build_overview_with_scan(snap: &Snapshot, scan: Option<&crate::sessions::ScanResult>) -> GroupOverviewDto {
+    let members = build_members(snap, scan);
     let closed_map: HashMap<&str, &ClosedThreadRecord> = snap
         .ui_state
         .closed_threads
@@ -2163,12 +2323,50 @@ fn build_overview_from_snapshot(snap: &Snapshot) -> GroupOverviewDto {
         });
     }
 
-    let todos = build_todos(snap, &members, &active_threads, &pending_resumes);
+    let mut todos = build_todos(snap, &members, &active_threads, &pending_resumes);
+    let deleg = crate::delegation::read_delegation_at(&snap.root);
+    let pending_orders: Vec<crate::delegation::PendingOrderDto> =
+        crate::delegation::read_pending_orders_at(&snap.root)
+            .into_iter()
+            .filter(|o| o.status == "pending")
+            .collect();
+    for po in &pending_orders {
+        let target_member = find_member(&members, &po.to_step, Some(&po.to_workspace_name), None);
+        todos.push(GroupTodoItemDto {
+            id: format!("pending-order:{}", po.id),
+            kind: "approval".into(),
+            priority: 2,
+            step_n: target_member.map(|m| m.step_n),
+            step_name: Some(po.to_step.clone()),
+            step_short_name: Some(short_step_name(&po.to_step)),
+            step_avatar: target_member.map(|m| m.avatar.clone()),
+            workspace_id: if po.to_workspace_id.is_empty() {
+                None
+            } else {
+                Some(po.to_workspace_id.clone())
+            },
+            thread_id: None,
+            thread_title: None,
+            title: format!(
+                "{} 请「{}」处理：{}",
+                short_step_name(&po.from_step),
+                short_step_name(&po.to_step),
+                clip(&po.topics.join("；"), 26)
+            ),
+            detail: format!("{}（{}）", po.reason, po.gate_reason),
+            action_label: "去批准".into(),
+            at: Some(po.at.clone()),
+        });
+    }
+    todos.sort_by(|a, b| a.priority.cmp(&b.priority).then_with(|| a.step_n.cmp(&b.step_n)));
+    let delegation_promotions = crate::delegation::compute_promotions(&deleg);
+    let peer_mail_summaries = build_peer_mail_summaries(&snap.root, &snap.runs);
+
     let has_pipeline = !snap.cfg.steps.is_empty();
     let has_existing_work = !snap.workspaces.is_empty()
         || !snap.acceptances.is_empty()
         || !snap.reworks.is_empty();
-    let is_legacy_project = has_pipeline && has_existing_work && !has_delegation_section(&snap.root);
+    let is_legacy_project = has_pipeline && has_existing_work && !deleg.configured;
 
     let project_name = snap
         .project
@@ -2199,6 +2397,11 @@ fn build_overview_from_snapshot(snap: &Snapshot) -> GroupOverviewDto {
         pending_resumes,
         active_count,
         todo_count,
+        delegation_configured: deleg.configured,
+        delegation_paused: deleg.paused,
+        pending_orders,
+        delegation_promotions,
+        peer_mail_summaries,
     }
 }
 
@@ -2206,7 +2409,14 @@ fn build_overview_from_snapshot(snap: &Snapshot) -> GroupOverviewDto {
 
 pub(crate) fn overview_sync(project_root: &str) -> Result<GroupOverviewDto, String> {
     let snap = load_snapshot(project_root, None)?;
-    Ok(build_overview_from_snapshot(&snap))
+    let has_review_run = snap.runs.iter().any(|r| !r.internal && r.session_id.is_some())
+        && snap.workspaces.iter().any(|w| w.status != "archived");
+    let scan = if has_review_run {
+        Some(crate::sessions::scan_sessions())
+    } else {
+        None
+    };
+    Ok(build_overview_with_scan(&snap, scan.as_ref()))
 }
 
 pub(crate) fn thread_detail_sync(
@@ -2214,14 +2424,14 @@ pub(crate) fn thread_detail_sync(
     thread_id: &str,
 ) -> Result<GroupThreadDetailDto, String> {
     let snap = load_snapshot(project_root, None)?;
-    let members = build_members(&snap);
+    let scan = crate::sessions::scan_sessions();
+    let members = build_members(&snap, Some(&scan));
     let closed_map: HashMap<&str, &ClosedThreadRecord> = snap
         .ui_state
         .closed_threads
         .iter()
         .map(|c| (c.id.as_str(), c))
         .collect();
-    let scan = crate::sessions::scan_sessions();
 
     if let Some(rw) = snap.reworks.iter().find(|r| r.id == thread_id) {
         return Ok(derive_rework_thread(&snap, &members, rw, &closed_map, Some(&scan), true).detail);
@@ -3157,6 +3367,7 @@ mod tests {
                 scale: Some(5),
                 chain: vec!["文献精读与笔记".into(), "综述大纲".into()],
                 reads: Vec::new(),
+                ..Default::default()
             },
             sent_at: "2026-12-01T14:00:00+08:00".into(),
             rel_path: ".ccode/rework/20261201-lit-search.json".into(),
@@ -3212,6 +3423,7 @@ mod tests {
                 scale: None,
                 chain: vec!["文献精读与笔记".into()],
                 reads: Vec::new(),
+                ..Default::default()
             },
             sent_at: "2026-12-01T20:00:00+08:00".into(),
             rel_path: ".ccode/rework/rw-restart.json".into(),
@@ -3316,6 +3528,7 @@ mod tests {
                 scale: None,
                 chain: Vec::new(),
                 reads: Vec::new(),
+                ..Default::default()
             },
             sent_at: "2026-12-01T10:00:00+08:00".into(),
             rel_path: ".ccode/rework/rw-mix.json".into(),

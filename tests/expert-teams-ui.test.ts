@@ -152,14 +152,14 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       assert.match(bodyText, /编程/);
       assert.match(bodyText, /办公/);
 
-      // 右栏详情含成员边界「不做什么」与只读审稿人，不含 P2「默认能自己办的事」
+      // 右栏详情含成员边界「不做什么」、只读审稿人与 P2「默认能自己办的事」
       const detail = doc.querySelector('aside[aria-label*="团说明"]');
       assert.ok(detail, "应展示右栏专家团详情");
       const detailText = detail!.textContent ?? "";
       assert.match(detailText, /英文综述/);
       assert.match(detailText, /不做什么：/);
       assert.match(detailText, /审稿人（只读）/);
-      assert.doesNotMatch(detailText, /默认能自己办的事/);
+      assert.match(detailText, /默认能自己办的事/);
 
       // 点击「科研论文」卡片，右栏详情应切换
       const researchCard = doc.querySelector<HTMLElement>('[data-team-card="builtin:research-paper"]');

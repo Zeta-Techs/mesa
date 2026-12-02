@@ -93,7 +93,13 @@ pub fn helper_kickoff_ready(args: &[String]) -> i32 {
 pub fn helper_propose_task(args: &[String]) -> i32 {
     project_group::helper_propose_task_cli(args)
 }
+
+/// helper 负责人提上游补料单（`mesa_helper rework --to <上游步骤> --topic … --reason …`）
+pub fn helper_rework(args: &[String]) -> i32 {
+    delegation::helper_rework_cli(args)
+}
 mod codex_continuity;
+mod delegation;
 mod sleep_guard;
 mod stdio_bridge;
 mod image_gen;
@@ -1067,6 +1073,15 @@ pub fn run() {
             owner_inbox::owner_inbox_complete,
             owner_inbox::owner_self_check_eval,
             owner_inbox::owner_fact_stats,
+            delegation::delegation_read,
+            delegation::delegation_write,
+            delegation::delegation_activate_recommended,
+            delegation::delegation_toggle_paused,
+            delegation::delegation_collect_outbox,
+            delegation::delegation_list_pending,
+            delegation::delegation_resolve_pending,
+            delegation::delegation_resolve_promotion,
+            delegation::delegation_can_resume_quota,
             sleep_guard::sleep_guard_set_interactive,
             sleep_guard::sleep_guard_active,
             consult::consult_create,
