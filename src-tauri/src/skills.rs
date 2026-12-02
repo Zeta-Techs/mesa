@@ -370,6 +370,10 @@ static BUILTIN_SKILLS: &[(&str, &str)] = &[
         "web-verify",
         include_str!("../resources/skills/web-verify/SKILL.md"),
     ),
+    (
+        "doc-visual-check",
+        include_str!("../resources/skills/doc-visual-check/SKILL.md"),
+    ),
 ];
 
 /// 随技能一起播种/显式更新的驱动脚本，不能只更新 SKILL.md 留下失效入口。
@@ -1088,6 +1092,11 @@ static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
         "zotero-sync",
         "scripts/zotero_docx.py",
         include_str!("../resources/skills/zotero-sync/scripts/zotero_docx.py"),
+    ),
+    (
+        "doc-visual-check",
+        "scripts/render_pages.py",
+        include_str!("../resources/skills/doc-visual-check/scripts/render_pages.py"),
     ),
 ];
 

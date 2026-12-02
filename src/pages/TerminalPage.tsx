@@ -119,6 +119,12 @@ import { organizePdfExcerpt as organizePdfExcerptShared } from "../pdf-organize"
 import { openFileInWindow, popOutFileToWindow } from "../file-window-open";
 import { useNotePaired } from "../note-pdf-pair";
 import { inTypingContext, projectFilePreviewKind } from "../project-files";
+import {
+  buildDocVisualCheckPrompt,
+  isMissingDepVisualError,
+  isVisualCheckableKind,
+  type DocVisualRenderDto,
+} from "../doc-visual-check";
 import { DEFAULT_THEME_ID } from "../themes";
 import { runtimeModelSwitch } from "../model-switch";
 import {
@@ -214,6 +220,7 @@ import {
   RIGHT_PANEL_DEFAULT_WIDTH,
   RIGHT_PANEL_MIN_WIDTH,
   RIGHT_PANEL_WIDTH_KEY,
+  SlidesPreview,
   SPLIT_PCT_KEY,
   StableChatSurface,
   StableTerminalStatusBar,
@@ -2422,6 +2429,39 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       }
     },
     [focusedId, editPreviewImageInChat],
+  );
+
+  const [visualCheckingPath, setVisualCheckingPath] = useState<string | null>(null);
+  const [visualCheckErr, setVisualCheckErr] = useState<{ path: string; message: string } | null>(
+    null,
+  );
+
+  /** 右栏 PDF / Word / PPT「视觉自检」：先预渲染前 8 页高清图到白名单缓存，再把排查指令发入当前对话 */
+  const runDocVisualCheck = useCallback(
+    async (filePath: string, rootDir: string) => {
+      if (!focusedId || visualCheckingPath) return;
+      setVisualCheckingPath(filePath);
+      setVisualCheckErr(null);
+      try {
+        const res = await invoke<DocVisualRenderDto>("render_doc_visual_pages", {
+          path: filePath,
+          cwdHint: rootDir,
+          pages: "1-8",
+          dpi: 150,
+        });
+        const err = await injectToActiveAgent(buildDocVisualCheckPrompt(res), true);
+        if (err) {
+          setVisualCheckErr({ path: filePath, message: err });
+        } else {
+          toast(`已渲染 ${res.images.length}/${res.totalPages} 页高清图并发送给 AI 视觉自检`, "success");
+        }
+      } catch (reason) {
+        setVisualCheckErr({ path: filePath, message: String(reason) });
+      } finally {
+        setVisualCheckingPath(null);
+      }
+    },
+    [focusedId, visualCheckingPath, injectToActiveAgent],
   );
 
   /** 切换文件树根时关闭旧预览；脏文件先确认（异步内联确认框），且绝不映射新根下的同名文件。 */
@@ -6123,6 +6163,18 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         <>
                           {isBinaryPreview && (
                             <div className="flex h-8 shrink-0 items-center justify-end gap-2 border-b border-hairline bg-strip px-3 text-xs empty:hidden">
+                              {focusedId && isVisualCheckableKind(previewKind) && (
+                                <button
+                                  type="button"
+                                  disabled={visualCheckingPath !== null}
+                                  onClick={() => void runDocVisualCheck(preview.path, previewEffectiveRoot)}
+                                  title="将文档前 8 页渲染为高清图片并交给当前 AI 逐页排查排版、公式、表格与遮挡问题"
+                                  className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                                >
+                                  <Eye size={13} strokeWidth={1.8} />
+                                  {visualCheckingPath === preview.path ? "渲染中…" : "视觉自检"}
+                                </button>
+                              )}
                               <FileVersionsButton
                                 root={previewEffectiveRoot}
                                 path={preview.path}
@@ -6130,6 +6182,33 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                 variant="toolbar"
                                 onOpen={togglePreviewVersions}
                               />
+                            </div>
+                          )}
+                          {visualCheckErr && visualCheckErr.path === preview.path && (
+                            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-surface px-3 py-1.5 text-xs text-l2">
+                              <span className="min-w-0 flex-1 break-words">{visualCheckErr.message}</span>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                {isMissingDepVisualError(visualCheckErr.message) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      useAppStore.getState().setSettingsSectionReq("diag");
+                                      setPage("settings");
+                                    }}
+                                    className="rounded border border-line bg-bg px-2 py-0.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
+                                  >
+                                    去依赖体检
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setVisualCheckErr(null)}
+                                  aria-label="关闭提示"
+                                  className="flex h-5 w-5 items-center justify-center rounded text-l3 transition-colors hover:bg-hover hover:text-l1"
+                                >
+                                  <X size={12} strokeWidth={1.8} />
+                                </button>
+                              </div>
                             </div>
                           )}
                           {previewKind === "pdf" ? (
@@ -6147,6 +6226,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                               path={preview.path}
                               cwdHint={previewEffectiveRoot}
                               onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
+                            />
+                          ) : previewKind === "slides" ? (
+                            <SlidesPreview
+                              path={preview.path}
+                              cwdHint={previewEffectiveRoot}
                             />
                           ) : previewKind === "xlsx" ? (
                             <XlsxPreview

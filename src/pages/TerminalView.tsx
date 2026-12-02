@@ -428,6 +428,7 @@ export async function offerAddLitProject(
 }
 // mammoth 拆懒加载 chunk，首次打开 docx 预览时才加载
 export const DocxPreview = lazy(() => import("../components/DocxPreview"));
+export const SlidesPreview = lazy(() => import("../components/SlidesPreview"));
 export const XlsxPreview = lazy(() => import("../components/XlsxPreview"));
 export const ImagePreview = lazy(() => import("../components/ImagePreview"));
 

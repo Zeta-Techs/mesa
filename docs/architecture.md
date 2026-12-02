@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 补齐成品文档「视觉自检」闭环（PDF / Word / PPT 逐页渲染 PNG + `doc-visual-check` 技能 + 右栏一键自检）
+
+用户拍板与高频 MCP 预设一并落地「成品文档视觉自检」，弥补各家 CLI 只能抽文字、看不见论文/Word/PPT 真实排版的短板：① 新增内置技能 `doc-visual-check`（`src-tauri/resources/skills/doc-visual-check/SKILL.md` + 随包脚本 `scripts/render_pages.py`，均纳入 `BUILTIN_SKILLS`/`BUILTIN_SUPPORT` 及 `skill-list-display.ts`「审查与校对」分组）：脚本只读原文件，Office 先走独立配置 LibreOffice 转 PDF，再用 PyMuPDF（回退 `pypdfium2`/`pdftoppm`）渲染指定页码为 PNG 并吐单行 JSON；② `src-tauri/src/office_view.rs` 复用该脚本（经 `dep_check::usable_python()` + UTF-8 IO 环境变量）新增异步命令 `render_doc_visual_pages` 与启动 7 天清理 `prune_old_doc_visuals`，渲染结果直接落进已在 `pdf.rs` 白名单内的 `<config>/ccode/tmp/doc-visual/<hash>/`（零额外白名单暴露面、零仓库污染）；③ `src/doc-visual-check.ts` 与 `TerminalPage.tsx` 在右侧文件预览补齐 `.pptx` 的 `SlidesPreview` 分支，并在 PDF / Word / PPT 预览顶栏新增 **视觉自检** 按钮，一键预渲染前 8 页并将截图路径与六类排版排查清单发入当前对话（缺 PyMuPDF 时给一键跳「设置 → 诊断 → 依赖体检」），AI 汇报问题页路径后由聊天层直接展示可放大缩略图。
+
 ### 2026-12-02 · MCP 页补齐 Context7 / GitHub / DBHub 三套官方预设与数据库 / GitHub 审批护栏
 
 用户在浏览器验收闭环后进一步拍板同时补齐高频外挂 MCP 预设与对应风险护栏：① `src/mcp-presets.ts` 新增 **Context7**（`https://mcp.context7.com/mcp`，免费只读免密钥可试用）、**GitHub 官方托管 MCP**（`https://api.githubcopilot.com/mcp/`，`Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}` 一次填完分发各家 CLI，说明里注明 `/readonly` 只读端点与 OAuth 切法）与 **DBHub**（`npx -y @bytebase/dbhub@latest` + 同名 `DSN=${DSN}` 满足 Codex `env_vars` 转发规则且不落明文，复用本机 `npx` 只读探测；注意新版 DBHub 已移除 `--readonly` 命令行参数故不写该 flag），`src/mcp-display.ts` 补齐三项中文密钥字段名；② `src/approval-risk.ts` 新增 `databaseMcpRisks`（先剥 SQL 单引号字面量防误报，拦截 `DROP/TRUNCATE/ALTER/DELETE/UPDATE/INSERT/GRANT/REVOKE`，纯 `SELECT` 零误报）与 `githubMcpRisks`（拦截删分支/删文件/合并推送/公开发评论与 PR/Issue，只读查 PR/Issue 零误报），全部接入 `approvalRisk` 并强制 `noAlways: true`。

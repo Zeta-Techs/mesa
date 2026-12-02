@@ -5,7 +5,7 @@
 //! 读取一律走 pdf.rs 白名单；只读，不改原文件。
 
 use base64::Engine;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -492,6 +492,224 @@ pub async fn office_to_pdf(path: String, cwd_hint: Option<String>) -> Result<Str
         .map_err(|e| format!("转换失败: {e}"))?
 }
 
+// ---------- 成品文档视觉自检（PDF / Word / PPT 逐页渲染 PNG） ----------
+
+const RENDER_PAGES_SCRIPT: &str =
+    include_str!("../resources/skills/doc-visual-check/scripts/render_pages.py");
+const DOC_VISUAL_MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
+const DOC_VISUAL_TIMEOUT_SECS: u64 = 120;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocVisualPageDto {
+    pub page: u32,
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub chars: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocVisualRenderDto {
+    pub input_path: String,
+    pub output_dir: String,
+    pub renderer: String,
+    pub total_pages: u32,
+    pub rendered_pages: Vec<u32>,
+    pub images: Vec<DocVisualPageDto>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenderScriptOutput {
+    ok: bool,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    output_dir: String,
+    #[serde(default)]
+    renderer: String,
+    #[serde(default)]
+    total_pages: u32,
+    #[serde(default)]
+    rendered_pages: Vec<u32>,
+    #[serde(default)]
+    images: Vec<DocVisualPageDto>,
+    #[serde(default)]
+    truncated: bool,
+}
+
+/// 成品文档视觉自检 PNG 缓存根目录（位于 `<config>/ccode/tmp/doc-visual`，已在 pdf.rs 读图白名单内）
+pub(crate) fn doc_visual_base_dir() -> Option<PathBuf> {
+    Some(
+        crate::dirs::config_dir()?
+            .join("ccode")
+            .join("tmp")
+            .join("doc-visual"),
+    )
+}
+
+fn doc_visual_dir_for(src: &Path) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    let base = doc_visual_base_dir().ok_or("找不到配置目录")?;
+    let key = format!("{:x}", Sha256::digest(src.to_string_lossy().as_bytes()));
+    Ok(base.join(&key[..16]))
+}
+
+fn prune_old_doc_visuals_in(base: &Path, max_age: std::time::Duration) {
+    let Ok(rd) = fs::read_dir(base) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if now.duration_since(modified).is_ok_and(|age| age >= max_age) {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// 应用启动时清理超过 7 天的文档视觉自检渲染缓存（最佳努力，不阻断启动）
+pub(crate) fn prune_old_doc_visuals() {
+    if let Some(base) = doc_visual_base_dir() {
+        prune_old_doc_visuals_in(&base, std::time::Duration::from_secs(DOC_VISUAL_MAX_AGE_SECS));
+    }
+}
+
+fn parse_render_script_output(
+    stdout: &str,
+    input_path: String,
+) -> Result<DocVisualRenderDto, String> {
+    let line = stdout
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| l.starts_with('{') && l.ends_with('}'))
+        .ok_or_else(|| "页面渲染脚本未返回有效结果".to_string())?;
+    let parsed: RenderScriptOutput =
+        serde_json::from_str(line).map_err(|e| format!("解析页面渲染结果失败: {e}"))?;
+    if !parsed.ok {
+        return Err(parsed
+            .error
+            .unwrap_or_else(|| "渲染文档页面失败".to_string()));
+    }
+    if parsed.images.is_empty() {
+        return Err("文档未渲染出可用页面图片".into());
+    }
+    Ok(DocVisualRenderDto {
+        input_path,
+        output_dir: parsed.output_dir,
+        renderer: parsed.renderer,
+        total_pages: parsed.total_pages,
+        rendered_pages: parsed.rendered_pages,
+        images: parsed.images,
+        truncated: parsed.truncated,
+    })
+}
+
+fn ensure_render_script(base: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(base).map_err(|e| format!("创建视觉自检缓存目录失败: {e}"))?;
+    let script_path = base.join("_render_pages.py");
+    let need_write = match fs::read_to_string(&script_path) {
+        Ok(existing) => existing != RENDER_PAGES_SCRIPT,
+        Err(_) => true,
+    };
+    if need_write {
+        fs::write(&script_path, RENDER_PAGES_SCRIPT)
+            .map_err(|e| format!("写入视觉自检脚本失败: {e}"))?;
+    }
+    Ok(script_path)
+}
+
+fn render_doc_visual_pages_sync(
+    path: &str,
+    cwd_hint: Option<&str>,
+    pages: Option<&str>,
+    dpi: Option<u32>,
+) -> Result<DocVisualRenderDto, String> {
+    let src = crate::pdf::whitelisted_target(path, cwd_hint)?;
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let pdf_path = match ext.as_str() {
+        "pdf" => src.to_string_lossy().into_owned(),
+        "docx" | "doc" | "pptx" | "ppt" | "odt" | "odp" | "rtf" => {
+            office_to_pdf_sync(path, cwd_hint)?
+        }
+        _ => return Err("仅支持对 PDF、Word、PPT 文档做视觉自检".into()),
+    };
+
+    let base = doc_visual_base_dir().ok_or("找不到配置目录")?;
+    let script_path = ensure_render_script(&base)?;
+    let out_dir = doc_visual_dir_for(&src)?;
+    let python = crate::dep_check::usable_python().ok_or(
+        "未找到可用的 Python 环境，请到「设置 → 诊断 → 依赖体检」安装 Python 与 PyMuPDF 后重试",
+    )?;
+    let pages_arg = pages
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("1-8");
+    let dpi_arg = dpi.unwrap_or(150).clamp(72, 300).to_string();
+
+    let mut cmd = crate::process::background_command(&python);
+    if let Some((k, v)) = crate::process::agent_python_io_env() {
+        cmd.env(k, v);
+    }
+    cmd.env("PYTHONUTF8", "1")
+        .arg(&script_path)
+        .args(["--input", &pdf_path, "--pages", pages_arg, "--dpi", &dpi_arg, "--max-pages", "12", "--out"])
+        .arg(&out_dir);
+
+    let out = crate::process::capture_command(
+        &mut cmd,
+        std::time::Duration::from_secs(DOC_VISUAL_TIMEOUT_SECS),
+        2 * 1024 * 1024,
+    )?;
+    if out.timed_out {
+        return Err("文档页面渲染超时，已停止".into());
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    match parse_render_script_output(&stdout, src.to_string_lossy().into_owned()) {
+        Ok(dto) => Ok(dto),
+        Err(err) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if stderr.is_empty() || !out.stdout.is_empty() {
+                Err(err)
+            } else {
+                Err(format!("{err}：{stderr}"))
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn render_doc_visual_pages(
+    path: String,
+    cwd_hint: Option<String>,
+    pages: Option<String>,
+    dpi: Option<u32>,
+) -> Result<DocVisualRenderDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        render_doc_visual_pages_sync(&path, cwd_hint.as_deref(), pages.as_deref(), dpi)
+    })
+    .await
+    .map_err(|e| format!("文档视觉渲染失败: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,5 +812,41 @@ mod tests {
         assert_eq!(resolve_part("ppt/slides", "../media/a.png"), "ppt/media/a.png");
         assert_eq!(resolve_part("ppt", "slides/slide1.xml"), "ppt/slides/slide1.xml");
         assert_eq!(xml_unescape("a &lt;b&gt; &#20013;&#x6587; &bogus;"), "a <b> 中文 &bogus;");
+    }
+
+    #[test]
+    fn parse_doc_visual_script_json_ok_and_error() {
+        let ok_stdout = r#"{"ok":true,"outputDir":"/tmp/out","renderer":"pymupdf","totalPages":10,"renderedPages":[1,2],"images":[{"page":1,"path":"/tmp/out/page-01.png","width":1240,"height":1754,"chars":520},{"page":2,"path":"/tmp/out/page-02.png","width":1240,"height":1754,"chars":610}],"truncated":true}"#;
+        let dto = parse_render_script_output(ok_stdout, "/proj/paper.pdf".into()).unwrap();
+        assert_eq!(dto.input_path, "/proj/paper.pdf");
+        assert_eq!(dto.total_pages, 10);
+        assert_eq!(dto.images.len(), 2);
+        assert!(dto.truncated);
+
+        let err_stdout = r#"{"ok":false,"error":"当前 Python 环境未安装 PyMuPDF"}"#;
+        let err = parse_render_script_output(err_stdout, "/proj/paper.pdf".into()).unwrap_err();
+        assert!(err.contains("PyMuPDF"));
+    }
+
+    #[test]
+    fn prune_old_doc_visuals_preserves_script_and_fresh_dirs() {
+        let tmp = std::env::temp_dir().join(format!("mesa-doc-visual-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("fresh")).unwrap();
+        fs::write(tmp.join("_render_pages.py"), "print('ok')").unwrap();
+        fs::write(tmp.join("fresh").join("page-01.png"), b"png").unwrap();
+
+        // max_age = 1 小时：刚建的目录和脚本都保留
+        prune_old_doc_visuals_in(&tmp, std::time::Duration::from_secs(3600));
+        assert!(tmp.join("_render_pages.py").is_file());
+        assert!(tmp.join("fresh").is_dir());
+
+        // max_age = 0：目录立即被清，脚本保留
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        prune_old_doc_visuals_in(&tmp, std::time::Duration::ZERO);
+        assert!(tmp.join("_render_pages.py").is_file());
+        assert!(!tmp.join("fresh").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

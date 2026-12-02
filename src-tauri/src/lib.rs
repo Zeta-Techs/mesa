@@ -277,6 +277,7 @@ pub fn run() {
             // 聊天层旁路：清上次崩溃留下的旁路目录；改为每次启动注入的几家，收回以前写进全局配置的 hooks
             chat_channel::prune_on_startup();
             mcp_browser::prune_old_captures();
+            office_view::prune_old_doc_visuals();
             hooks::migrate_launch_injected();
             // Windows 普通 shell 标签的目录记录文件：上次崩溃 / 强杀没删成的清掉
             pty::purge_cwd_track_files();
@@ -895,6 +896,7 @@ pub fn run() {
             office_view::slides_outline,
             office_view::office_converter,
             office_view::office_to_pdf,
+            office_view::render_doc_visual_pages,
             html_preview::html_preview_put,
             html_preview::html_preview_release,
             sheet_preview::read_sheet_preview,
