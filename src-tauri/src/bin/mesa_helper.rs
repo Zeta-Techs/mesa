@@ -103,10 +103,18 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("assistant-mcp") {
         std::process::exit(ccode_lib::helper_assistant_mcp(&args[2..]));
     }
+    // `mesa_helper kickoff-ready --project <path> --step <name> [--note …]`：商量收口请 Mesa 出开工卡
+    if args.get(1).map(String::as_str) == Some("kickoff-ready") {
+        std::process::exit(ccode_lib::helper_kickoff_ready(&args[2..]));
+    }
+    // `mesa_helper propose-task --project <path> --step <name> --title … --task …`：私聊提议任务卡，用户点了才派
+    if args.get(1).map(String::as_str) == Some("propose-task") {
+        std::process::exit(ccode_lib::helper_propose_task(&args[2..]));
+    }
     // `mesa_helper stdio-bridge -- <CLI> <参数…>`：原生模式下 PTY 里起的桥（地址与令牌只经环境变量给，stdio_bridge.rs）
     if args.get(1).map(String::as_str) == Some("stdio-bridge") {
         std::process::exit(ccode_lib::helper_stdio_bridge(&args[2..]));
     }
-    eprintln!("用法：mesa_helper hook|image|peek|tell|svg-render|journal|codex-token|launch|assistant-mcp|stdio-bridge …");
+    eprintln!("用法：mesa_helper hook|image|peek|tell|svg-render|journal|codex-token|launch|assistant-mcp|kickoff-ready|propose-task|stdio-bridge …");
     std::process::exit(2);
 }

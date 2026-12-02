@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildDecidedSummary,
+  buildDmTimelineSections,
+  buildOwnerAsideFallbackTranscript,
+  consecutiveAdvisorTurns,
+  formatHistoricalCost,
+  ownerDmHowLabel,
+  parseOwnerComposerInput,
+  type OwnerDmEntryDto,
+  type OwnerDmRunSegmentDto,
+} from "../src/owner-dm.ts";
+import type { GroupMemberDto } from "../src/project-group.ts";
+import type { ProjectConfigDto, ProjectStepDto } from "../src/types.ts";
+
+function mkMember(idx: number, name: string, shortName: string, ws: string): GroupMemberDto {
+  return {
+    id: `step:${ws}`,
+    stepIndex: idx,
+    stepN: idx + 1,
+    name,
+    shortName,
+    avatar: shortName[0],
+    workspaceName: ws,
+    stepKind: "other",
+    kindGroup: "lit",
+    state: "idle",
+    stateLabel: "",
+    saved: false,
+    archived: false,
+    checksPassed: 0,
+    checksBlocked: 0,
+    checksNeedsHuman: 0,
+    helpOpen: 0,
+    humanDone: 0,
+    humanTotal: 0,
+    expectedArtifacts: [],
+    hasUncommitted: false,
+    ahead: 0,
+  };
+}
+
+test("K6 buildDecidedSummary merges project settings and step decisions while ignoring placeholders", () => {
+  const cfg = {
+    settings: [
+      "目标期刊：Nature Reviews Microbiology",
+      "目标字数：（填目标字数，如 8000 词）",
+      "引用格式：Nature",
+    ],
+  };
+  const step = {
+    decisions: [
+      { q: "时间范围", options: ["近5年", "近10年"] },
+      { q: "是否含预印本", options: ["不含", "包含"] },
+    ],
+  };
+  const draft = `# 任务书草稿\n\n## 已定方向\n\n- 时间范围：近5年\n- 补充要求：优先临床对照研究\n`;
+  const res = buildDecidedSummary(cfg, step, draft);
+
+  assert.equal(res.items.length, 4);
+  assert.deepEqual(
+    res.items.map((i) => [i.source, i.label, i.value]),
+    [
+      ["project", "目标期刊", "Nature Reviews Microbiology"],
+      ["project", "引用格式", "Nature"],
+      ["step", "时间范围", "近5年"],
+      ["draft", "补充要求", "优先临床对照研究"],
+    ],
+  );
+  assert.equal(res.unanswered.length, 1);
+  assert.equal(res.unanswered[0].q, "是否含预印本");
+});
+
+test("parseOwnerComposerInput distinguishes /开工, /停下, @其他成员 and normal read-only question", () => {
+  const members = [
+    mkMember(0, "文献检索与筛选", "检索", "lit-search"),
+    mkMember(1, "文献精读与笔记", "精读", "lit-notes"),
+    mkMember(2, "综述大纲", "大纲", "outline"),
+  ];
+
+  assert.deepEqual(parseOwnerComposerInput("   ", members, 0), { kind: "empty" });
+  assert.deepEqual(parseOwnerComposerInput("/开工 补 15 篇", members, 0), {
+    kind: "kickoff",
+    note: "补 15 篇",
+  });
+  assert.deepEqual(parseOwnerComposerInput("/停下", members, 0), { kind: "stop" });
+
+  const mention = parseOwnerComposerInput("@精读 这些筛选标准精读够用吗", members, 0);
+  assert.equal(mention.kind, "mention");
+  if (mention.kind === "mention") {
+    assert.equal(mention.target.shortName, "精读");
+    assert.equal(mention.question, "这些筛选标准精读够用吗");
+  }
+
+  // @自己不算拉其他成员
+  const selfMention = parseOwnerComposerInput("@检索 自己问自己", members, 0);
+  assert.equal(selfMention.kind, "ask");
+});
+
+test("buildDmTimelineSections stitches pre-kickoff Q&A and run rounds in chronological order", () => {
+  const entries: OwnerDmEntryDto[] = [
+    {
+      id: "e1",
+      at: "2026-12-02T09:00:00Z",
+      kind: "qa",
+      actorName: "检索",
+      question: "检索式够不够？",
+      text: "建议补上 microbiome 同义词",
+    },
+    {
+      id: "e2",
+      at: "2026-12-02T10:30:00Z",
+      kind: "advisor",
+      actorName: "精读",
+      question: "这些篇数够吗？",
+      text: "18 篇核心临床研究足够支撑 4.3 节",
+    },
+  ];
+  const runs: OwnerDmRunSegmentDto[] = [
+    {
+      runId: "r1",
+      agent: "claude-code",
+      agentLabel: "Claude Code",
+      createdAt: "2026-12-02T10:00:00Z",
+      status: "done",
+      roundLabel: "第 1 轮 · 干活",
+      resumedSession: false,
+    },
+    {
+      runId: "r2",
+      agent: "claude-code",
+      agentLabel: "Claude Code",
+      createdAt: "2026-12-02T11:00:00Z",
+      status: "done",
+      roundLabel: "第 2 轮 · 补料",
+      resumedSession: true,
+    },
+  ];
+
+  const sections = buildDmTimelineSections(entries, runs);
+  assert.equal(sections.length, 3);
+  assert.equal(sections[0].heading, "开工前商量");
+  assert.equal(sections[0].items.length, 1);
+  assert.equal(sections[1].heading, "第 1 轮 · 干活");
+  assert.equal(sections[1].sublabel, "新开会话，从任务书读起");
+  assert.equal(sections[1].items.length, 2); // run r1 + advisor e2
+  assert.equal(sections[2].heading, "第 2 轮 · 补料");
+  assert.equal(sections[2].sublabel, "接着上一轮的对话");
+});
+
+test("formatHistoricalCost, ownerDmHowLabel and consecutiveAdvisorTurns behave accurately", () => {
+  assert.equal(formatHistoricalCost(null, 0), null);
+  assert.equal(formatHistoricalCost(0, 2), null);
+  assert.equal(formatHistoricalCost(0.004, 2), "历史同类约 <$0.01 / 轮（近 2 轮）");
+  assert.equal(formatHistoricalCost(0.184, 3), "历史同类约 $0.18 / 轮（近 3 轮）");
+
+  assert.equal(ownerDmHowLabel("fork"), "分叉只读");
+  assert.equal(ownerDmHowLabel("copy"), "只读记忆");
+  assert.equal(ownerDmHowLabel("delegate"), "只读代答");
+  assert.equal(ownerDmHowLabel("text"), "按记录回答");
+  assert.equal(ownerDmHowLabel("unknown"), null);
+
+  const mk = (kind: OwnerDmEntryDto["kind"], i: number): OwnerDmEntryDto => ({
+    id: `id-${i}`,
+    at: `2026-12-02T10:0${i}:00Z`,
+    kind,
+    actorName: "精读",
+    text: "ok",
+  });
+  assert.equal(
+    consecutiveAdvisorTurns([mk("qa", 0), mk("advisor", 1), mk("advisor", 2), mk("advisor", 3), mk("advisor", 4)]),
+    4,
+  );
+  assert.equal(consecutiveAdvisorTurns([mk("advisor", 1), mk("qa", 2)]), 0);
+});
+
+test("buildOwnerAsideFallbackTranscript includes step brief, draft and recent Q&A", () => {
+  const step = {
+    name: "文献检索与筛选",
+    workspaceName: "lit-search",
+    brief: "执行系统文献检索并输出筛选清单",
+    expectedArtifacts: ["papers/included.md"],
+    skills: ["lit-search"],
+    run: [],
+  } as unknown as ProjectStepDto;
+  const cfg = { topic: "肠道菌群英文综述", settings: [] } as unknown as ProjectConfigDto;
+  const text = buildOwnerAsideFallbackTranscript({
+    step,
+    cfg,
+    draftText: "## 已定方向\n- 时间范围：近5年",
+    recentEntries: [
+      { id: "1", at: "t", kind: "qa", actorName: "检索", question: "查哪几个库？", text: "PubMed + Web of Science" },
+    ],
+  });
+  assert.match(text, /肠道菌群英文综述/);
+  assert.match(text, /执行系统文献检索/);
+  assert.match(text, /时间范围：近5年/);
+  assert.match(text, /PubMed \+ Web of Science/);
+});

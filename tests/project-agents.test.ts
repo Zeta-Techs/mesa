@@ -801,3 +801,81 @@ test("「全部跟随默认」后商量任务书与步骤槽完整继承项目�
   assert.equal(discussLaunch?.permissionTier, "full");
   assert.equal(discussLaunch?.effort, "high");
 });
+
+test("按成员子任务绑定解析塔（§20.5）：step:<名>#<任务> > step:<名> > 项目默认，且步骤名禁 #", async () => {
+  const {
+    memberTaskSlotKey,
+    parseStepSlotKey,
+    resolveMemberTaskLaunchWithSource,
+  } = await import("../src/project-agents.ts");
+  const { validateStepDraftNames } = await import("../src/pipeline-step-draft.ts");
+
+  assert.equal(memberTaskSlotKey("文献检索与筛选", "discuss"), "step:文献检索与筛选#discuss");
+  assert.deepEqual(parseStepSlotKey("step:文献检索与筛选"), {
+    stepName: "文献检索与筛选",
+    task: null,
+  });
+  assert.deepEqual(parseStepSlotKey("step:文献检索与筛选#lane"), {
+    stepName: "文献检索与筛选",
+    task: "lane",
+  });
+  assert.equal(parseStepSlotKey("step:文献检索与筛选#bogus"), null);
+  assert.equal(parseStepSlotKey("step:#discuss"), null);
+  assert.equal(parseStepSlotKey("discuss"), null);
+
+  const list = [
+    { id: "p-claude", agent: "claude-code", models: ["claude-sonnet-4-6"] },
+    { id: "p-codex", agent: "codex", models: ["gpt-5.4"] },
+    { id: "p-kimi", agent: "kimi", models: ["kimi-k2"] },
+  ];
+  const projectDefault = {
+    agentId: "claude-code",
+    profileId: "p-claude",
+    model: "claude-sonnet-4-6",
+  };
+
+  // 1. 有子任务覆写：命中 task 层，不吃旧 discuss 槽
+  const r1 = resolveMemberTaskLaunchWithSource(
+    list,
+    {
+      discuss: { profile: "p-kimi" },
+      "step:文献检索与筛选": { profile: "p-codex", model: "gpt-5.4" },
+      "step:文献检索与筛选#discuss": { profile: "p-claude", model: "claude-sonnet-4-6", effort: "low" },
+    },
+    "文献检索与筛选",
+    "discuss",
+    projectDefault,
+  );
+  assert.equal(r1.source, "task");
+  assert.equal(r1.launch?.profileId, "p-claude");
+  assert.equal(r1.launch?.effort, "low");
+
+  // 2. 无子任务覆写：跟随成员干活连接（不吃旧 discuss 槽）
+  const r2 = resolveMemberTaskLaunchWithSource(
+    list,
+    {
+      discuss: { profile: "p-kimi" },
+      "step:文献检索与筛选": { profile: "p-codex", model: "gpt-5.4" },
+    },
+    "文献检索与筛选",
+    "discuss",
+    projectDefault,
+  );
+  assert.equal(r2.source, "member");
+  assert.equal(r2.launch?.profileId, "p-codex");
+
+  // 3. 成员也未单绑：回落项目默认
+  const r3 = resolveMemberTaskLaunchWithSource(
+    list,
+    { discuss: { profile: "p-kimi" } },
+    "文献检索与筛选",
+    "discuss",
+    projectDefault,
+  );
+  assert.equal(r3.source, "project");
+  assert.equal(r3.launch?.profileId, "p-claude");
+
+  // 4. 步骤名禁 #
+  assert.match(validateStepDraftNames([{ name: "检索#1" }]) ?? "", /不能包含 #/);
+  assert.equal(validateStepDraftNames([{ name: "文献检索与筛选" }, { name: "文献精读与笔记" }]), null);
+});

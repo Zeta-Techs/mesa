@@ -3914,14 +3914,34 @@ fn set_project_default_preset_at(
 /// （get_project_agent_binding）不做白名单校验，天然通用
 const PROJECT_AGENT_BINDING_SLOTS: &[&str] = &["reader", "discuss", "chat", "assistant"];
 const STEP_SLOT_PREFIX: &str = "step:";
+/// 成员（步骤负责人）下的子任务覆盖后缀（§20.5 拍板第 38 条）：
+/// `step:<步骤名>#discuss | #lane | #schedule | #consult`
+pub(crate) const MEMBER_TASK_SUFFIXES: &[&str] = &["discuss", "lane", "schedule", "consult"];
 
-/// 槽位合法性：固定槽在白名单，或 step: 前缀 + 非空步骤名
+/// 解析 `step:<步骤名>` 或 `step:<步骤名>#<任务>`；步骤名不得为空且不得含 `#`，子任务须在白名单内
+pub(crate) fn parse_step_binding_slot(slot: &str) -> Option<(&str, Option<&str>)> {
+    let rest = slot.strip_prefix(STEP_SLOT_PREFIX)?;
+    if let Some((step, task)) = rest.split_once('#') {
+        let step = step.trim();
+        if step.is_empty() || step.contains('#') || !MEMBER_TASK_SUFFIXES.contains(&task) {
+            return None;
+        }
+        Some((step, Some(task)))
+    } else {
+        let step = rest.trim();
+        if step.is_empty() {
+            return None;
+        }
+        Some((step, None))
+    }
+}
+
+/// 槽位合法性：固定槽在白名单，或合法的 `step:<步骤名>` / `step:<步骤名>#<任务>`
 fn valid_agent_binding_slot(slot: &str) -> bool {
     if PROJECT_AGENT_BINDING_SLOTS.contains(&slot) {
         return true;
     }
-    slot.strip_prefix(STEP_SLOT_PREFIX)
-        .is_some_and(|name| !name.trim().is_empty())
+    parse_step_binding_slot(slot).is_some()
 }
 
 const BINDING_PERMISSION_TIERS: &[&str] = &["discuss", "ask", "auto", "full"];
@@ -3946,6 +3966,12 @@ fn accept_binding_effort(slot: &str, raw: Option<&str>) -> Result<Option<String>
 fn accept_binding_permission_tier(slot: &str, raw: Option<&str>) -> Result<Option<String>, String> {
     if slot == "assistant" || slot == "discuss" {
         return Ok(None);
+    }
+    if let Some((_, Some(task))) = parse_step_binding_slot(slot) {
+        // 商量、研讨拉进来聊均为只读，定时职责按定时规则独立控制，都不写入权限档位
+        if matches!(task, "discuss" | "consult" | "schedule") {
+            return Ok(None);
+        }
     }
     let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
@@ -4104,14 +4130,20 @@ pub async fn read_project_config(path: String) -> ProjectConfigReadDto {
     })
 }
 
-/// 步骤名校验（write_project_config 入口；纯函数供测试）：非空 + 不重名。
-/// 重名会让 step:<名> 绑定与 Agents 页坏行归堆错乱（B1）
+/// 步骤名校验（write_project_config 入口；纯函数供测试）：非空、不含 `#` 且不重名。
+/// 重名会让 step:<名> 绑定与成员页坏行归堆错乱（B1）；`#` 保留给成员子任务覆盖 `step:<步骤名>#<任务>`（§20.5）。
 fn validate_step_names(steps: &[StepDto]) -> Result<(), String> {
     let mut seen = std::collections::BTreeSet::new();
     for (i, step) in steps.iter().enumerate() {
         let name = step.name.trim();
         if name.is_empty() {
             return Err(format!("第 {} 步还没有填写步骤名", i + 1));
+        }
+        if name.contains('#') {
+            return Err(format!(
+                "步骤名不能包含 #：{name}（第 {} 步）；# 用于区分成员下的子任务绑定",
+                i + 1
+            ));
         }
         if !seen.insert(name.to_string()) {
             return Err(format!(
@@ -4993,6 +5025,9 @@ pub(crate) fn apply_pipeline_template_at(
             if name.is_empty() {
                 return Err("替换模板包含未命名步骤".into());
             }
+            if name.contains('#') {
+                return Err(format!("步骤名不能包含 #：{name}；# 用于区分成员下的子任务绑定"));
+            }
             if normalized_steps.iter().any(|s: &StepDto| s.name == name) {
                 return Err(format!("替换模板包含重复步骤名：{name}"));
             }
@@ -5034,6 +5069,9 @@ pub(crate) fn apply_pipeline_template_at(
             if name.is_empty() {
                 result.skipped.push("（未命名步骤）".to_string());
                 continue;
+            }
+            if name.contains('#') {
+                return Err(format!("步骤名不能包含 #：{name}；# 用于区分成员下的子任务绑定"));
             }
             if let Some(previous) = cfg.steps.iter().find(|s| s.name == name) {
                 let missing: Vec<_> = step

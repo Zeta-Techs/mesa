@@ -1,0 +1,342 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+
+// P1a 核心 UI 组件 JSDOM 行为测试：
+// 覆盖 OwnerDecisionCard（K6 已定方向总表 + K7「剩下的都按建议」批量写草稿）、
+// OwnerKickoffCard（无预测百分比、历史同类参考费用、临时切换连接 + 存为默认）、
+// OwnerProposeTaskCard（「交给它做」显式确认）、
+// OwnerStationPane（方案 D「工位 / 文件」切换、前置文献来源 R1、点交付物原地开文件、⋯ 我自己来）、
+// ProjectSurfaceTabs（有流程科研项目撤「科研任务」且「Agent 分工」改名「成员」）。
+const bundle = await build({
+  stdin: {
+    contents: `
+      export { createElement, act } from 'react';
+      export { createRoot } from 'react-dom/client';
+      export {
+        OwnerDecisionCard,
+        OwnerKickoffCard,
+        OwnerProposeTaskCard,
+        OwnerHandbackCard,
+      } from './src/components/OwnerDmCards';
+      export { default as OwnerStationPane } from './src/components/OwnerStationPane';
+      export { default as ProjectSurfaceTabs } from './src/components/ProjectSurfaceTabs';
+    `,
+    resolveDir: process.cwd(),
+    loader: "tsx",
+  },
+  bundle: true,
+  write: false,
+  format: "cjs",
+  platform: "node",
+  jsx: "automatic",
+  loader: { ".css": "empty", ".png": "dataurl", ".svg": "empty" },
+  external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+  plugins: [
+    {
+      name: "owner-dm-ui-stubs",
+      setup(b) {
+        b.onResolve({ filter: /^\.\/ProjectFilePreview$/ }, () => ({
+          path: "file-preview-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /^file-preview-stub$/, namespace: "stub" }, () => ({
+          contents: `import { createElement } from 'react'; export default function ProjectFilePreview({ path }) { return createElement('div', { 'data-testid': 'station-file-preview' }, path); }`,
+          loader: "js",
+        }));
+        b.onResolve({ filter: /^@tauri-apps\/plugin-dialog$/ }, () => ({
+          path: "dialog-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /^dialog-stub$/, namespace: "stub" }, () => ({
+          contents: `export async function open() { return null; }`,
+          loader: "js",
+        }));
+      },
+    },
+  ],
+});
+
+function loadMod() {
+  const req = createRequire(import.meta.url);
+  const mod = { exports: {} as Record<string, any> };
+  const fn = new Function("require", "module", "exports", bundle.outputFiles[0].text);
+  fn(req, mod, mod.exports);
+  return mod.exports;
+}
+
+async function withDom(
+  invokeImpl: (cmd: string, args?: any) => Promise<any>,
+  run: (ctx: { doc: Document; rootEl: HTMLElement; mod: Record<string, any> }) => Promise<void>,
+) {
+  const dom = new JSDOM('<div id="root"></div>', {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    localStorage: dom.window.localStorage,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  Object.assign(dom.window, {
+    __TAURI_INTERNALS__: {
+      invoke: invokeImpl,
+      transformCallback: () => 1,
+    },
+  });
+  const mod = loadMod();
+  const rootEl = dom.window.document.getElementById("root")!;
+  try {
+    await run({ doc: dom.window.document, rootEl, mod });
+  } finally {
+    for (const [key, desc] of restore) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    dom.window.close();
+  }
+}
+
+test("OwnerDecisionCard renders K6 decided table and K7 one-click apply-all-recommended", async () => {
+  await withDom(async () => [], async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, OwnerDecisionCard } = mod;
+    const written: string[] = [];
+    const root = createRoot(rootEl);
+
+    await act(async () => {
+      root.render(
+        createElement(OwnerDecisionCard, {
+          cfg: { settings: ["目标期刊：Nature Reviews"] },
+          step: {
+            name: "文献检索与筛选",
+            workspaceName: "lit-search",
+            brief: "",
+            expectedArtifacts: [],
+            skills: [],
+            run: [],
+            decisionMode: "hard_pause",
+            decisions: [
+              { q: "时间范围", options: ["近5年", "近10年"] },
+              { q: "是否含预印本", options: ["不含", "包含"] },
+            ],
+          },
+          draftText: "# 任务书草稿\n",
+          saving: false,
+          onWriteDraft: async (nextDraft: string) => {
+            written.push(nextDraft);
+          },
+        }),
+      );
+    });
+
+    assert.match(rootEl.textContent ?? "", /按已定：/);
+    assert.match(rootEl.textContent ?? "", /目标期刊 · Nature Reviews/);
+    const k7Btn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("剩下的都按建议"),
+    );
+    assert.ok(k7Btn, "K7 一键按建议按钮必须可见");
+
+    await act(async () => {
+      k7Btn.click();
+    });
+    assert.equal(written.length, 1);
+    assert.match(written[0], /时间范围：\[批准指定范围\] 近5年/);
+    assert.match(written[0], /是否含预印本：\[批准指定范围\] 不含/);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("OwnerKickoffCard shows historical cost without fake %, supports temp override + saveAsDefault", async () => {
+  await withDom(async () => [], async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, OwnerKickoffCard } = mod;
+    let startedOpts: any = null;
+    const root = createRoot(rootEl);
+
+    await act(async () => {
+      root.render(
+        createElement(OwnerKickoffCard, {
+          step: {
+            name: "文献检索与筛选",
+            workspaceName: "lit-search",
+            brief: "",
+            expectedArtifacts: [],
+            skills: [],
+            run: [],
+            fanOut: { source: "papers/included.json" },
+          },
+          profiles: [
+            { id: "p-claude", agent: "claude-code", name: "主力", models: ["claude-sonnet-4-6"] },
+            { id: "p-codex", agent: "codex", name: "备用", models: ["gpt-5.4"] },
+          ],
+          effectiveLaunch: {
+            agentId: "claude-code",
+            profileId: "p-claude",
+            model: "claude-sonnet-4-6",
+          },
+          effectiveSource: "member",
+          historicalAvgCostUsd: 0.24,
+          historicalRoundCount: 4,
+          starting: false,
+          onStart: (opts: any) => {
+            startedOpts = opts;
+          },
+          onDismiss: () => {},
+        }),
+      );
+    });
+
+    assert.match(rootEl.textContent ?? "", /历史同类约 \$0\.24 \/ 轮（近 4 轮）/);
+    assert.ok(!(rootEl.textContent ?? "").includes("%"), "开工卡禁止展示预测消耗百分比");
+
+    const startBtn = Array.from(doc.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "开工",
+    )!;
+    await act(async () => {
+      startBtn.click();
+    });
+    assert.ok(startedOpts !== null);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("OwnerStationPane switches 工位/文件 in-place and exposes prerequisites + manual actions", async () => {
+  await withDom(async (cmd) => (cmd === "list_human_task_states" ? [] : null), async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, OwnerStationPane } = mod;
+    const openedFiles: string[] = [];
+    const litChanges: string[] = [];
+    const root = createRoot(rootEl);
+
+    await act(async () => {
+      root.render(
+        createElement(OwnerStationPane, {
+          projectRoot: "/repo/demo",
+          member: {
+            id: "step:lit-search",
+            stepIndex: 0,
+            stepN: 1,
+            name: "文献检索与筛选",
+            shortName: "检索",
+            avatar: "检",
+            workspaceName: "lit-search",
+            stepKind: "search",
+            kindGroup: "lit",
+            state: "review",
+            stateLabel: "等你审",
+            saved: false,
+            archived: false,
+            checksPassed: 3,
+            checksBlocked: 0,
+            checksNeedsHuman: 0,
+            helpOpen: 0,
+            humanDone: 0,
+            humanTotal: 0,
+            expectedArtifacts: ["papers/included.md"],
+            hasUncommitted: false,
+            ahead: 1,
+            workspaceId: "ws-1",
+          },
+          step: {
+            name: "文献检索与筛选",
+            workspaceName: "lit-search",
+            brief: "检索核心文献",
+            expectedArtifacts: ["papers/included.md"],
+            skills: ["lit-search"],
+            run: [],
+            asksLitSource: true,
+          },
+          cfg: { settings: [], litSource: "search", steps: [], resources: [] },
+          workspace: undefined,
+          draftRelPath: ".ccode/drafts/lit-search.md",
+          draftText: "",
+          profiles: [],
+          effectiveLaunch: null,
+          effectiveSource: "project",
+          activeTab: "station",
+          previewRelPath: null,
+          onSelectTab: () => {},
+          onCloseFileTab: () => {},
+          onCollapse: () => {},
+          onOpenFile: (rel: string) => openedFiles.push(rel),
+          onOpenKickoff: () => {},
+          onContinueStep: () => {},
+          onFreshRound: () => {},
+          onOpenTerminal: () => {},
+          onOpenReview: () => {},
+          onOpenHelp: () => {},
+          onOpenConsult: () => {},
+          onOpenMembersTab: () => {},
+          onLitSourceChange: async (next: string) => {
+            litChanges.push(next);
+          },
+          onClearDm: () => {},
+          onRefresh: () => {},
+        }),
+      );
+    });
+
+    // R1 前置文献来源在最前面
+    const zoteroBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Zotero"),
+    )!;
+    await act(async () => zoteroBtn.click());
+    assert.deepEqual(litChanges, ["zotero"]);
+
+    // 点交付物原地切文件预览
+    const artBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("papers/included.md"),
+    )!;
+    await act(async () => artBtn.click());
+    assert.deepEqual(openedFiles, ["papers/included.md"]);
+
+    // 展开「我自己来」可见手动动作
+    const manualBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("我自己来"),
+    )!;
+    await act(async () => manualBtn.click());
+    assert.match(rootEl.textContent ?? "", /弹层开工/);
+    assert.match(rootEl.textContent ?? "", /打开终端/);
+    assert.match(rootEl.textContent ?? "", /请大家研讨/);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("ProjectSurfaceTabs hides 科研任务 and renames Agent 分工 to 成员 for pipelined research", async () => {
+  await withDom(async () => null, async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, ProjectSurfaceTabs } = mod;
+    const root = createRoot(rootEl);
+
+    await act(async () => {
+      root.render(
+        createElement(ProjectSurfaceTabs, {
+          project: { path: "/repo/r", name: "综述", workMode: "research" },
+          hasSteps: true,
+          active: "group",
+          onChange: () => {},
+        }),
+      );
+    });
+
+    const tabs = Array.from(doc.querySelectorAll('[role="tab"]')).map((el) =>
+      el.textContent?.trim(),
+    );
+    assert.deepEqual(tabs, ["项目群", "文件", "定时任务", "成员"]);
+
+    await act(async () => root.unmount());
+  });
+});

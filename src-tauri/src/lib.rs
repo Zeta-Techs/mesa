@@ -83,7 +83,18 @@ pub fn helper_stdio_bridge(args: &[String]) -> i32 {
 pub fn helper_assistant_mcp(args: &[String]) -> i32 {
     assistant_mcp::helper_mcp_cli(args)
 }
+
+/// helper 负责人私聊商量收口出开工卡信号（`mesa_helper kickoff-ready --project <path> --step <name>`）
+pub fn helper_kickoff_ready(args: &[String]) -> i32 {
+    project_group::helper_kickoff_ready_cli(args)
+}
+
+/// helper 负责人私聊提议任务卡信号（`mesa_helper propose-task --project <path> --step <name> --title … --task …`）
+pub fn helper_propose_task(args: &[String]) -> i32 {
+    project_group::helper_propose_task_cli(args)
+}
 mod codex_continuity;
+mod sleep_guard;
 mod stdio_bridge;
 mod image_gen;
 mod image_gen_chat;
@@ -1044,6 +1055,12 @@ pub fn run() {
             project_group::project_group_close,
             project_group::project_group_dismiss_welcome,
             project_group::project_group_dismiss_resumes,
+            project_group::owner_dm_read,
+            project_group::owner_dm_append,
+            project_group::owner_dm_update_card,
+            project_group::owner_dm_clear,
+            sleep_guard::sleep_guard_set_interactive,
+            sleep_guard::sleep_guard_active,
             consult::consult_create,
             consult::consult_read,
             consult::consult_list,

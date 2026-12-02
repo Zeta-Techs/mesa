@@ -16,6 +16,7 @@ import {
 import {
   defaultProjectSurfaceTab,
   normalizeProjectSurfaceTab,
+  projectAgentsLabel,
   projectSurfaceTabsForMode,
   readProjectSurfaceTab,
 } from "../src/project-surface.ts";
@@ -62,20 +63,27 @@ test("hasPipelineGroup only enables Project Group for pipelined research project
   assert.equal(hasPipelineGroup("office", 2), false);
 });
 
-test("project surface tabs put group first and default for pipelined research projects", () => {
+test("project surface tabs remove tasks and rename agents to 成员 for pipelined research projects (P1a)", () => {
   assert.deepEqual(projectSurfaceTabsForMode("research", true), [
     "group",
-    "tasks",
     "files",
     "schedules",
     "agents",
   ]);
+  assert.equal(projectAgentsLabel("research", true), "成员");
+  assert.equal(projectAgentsLabel("research", false), "Agent 分工");
+  assert.equal(projectAgentsLabel("coding", true), "Agent 分工");
   assert.equal(defaultProjectSurfaceTab("research", true), "group");
   assert.equal(normalizeProjectSurfaceTab(null, "research", true), "group");
+  assert.equal(normalizeProjectSurfaceTab("tasks", "research", true), "group");
   assert.equal(normalizeProjectSurfaceTab("group", "research", false), "tasks");
   assert.equal(defaultProjectSurfaceTab("coding", true), "tasks");
   assert.equal(
     readProjectSurfaceTab("/repo/p", { getItem: () => null }, "research", true),
+    "group",
+  );
+  assert.equal(
+    readProjectSurfaceTab("/repo/p", { getItem: () => "tasks" }, "research", true),
     "group",
   );
 });

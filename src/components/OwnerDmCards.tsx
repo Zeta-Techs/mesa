@@ -1,0 +1,578 @@
+import { useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  FileText,
+  Play,
+  Sparkles,
+  Wrench,
+} from "lucide-react";
+import type { GroupMemberDto } from "../project-group";
+import {
+  buildDecidedSummary,
+  formatHistoricalCost,
+  type OwnerDmEntryDto,
+} from "../owner-dm";
+import {
+  decisionAsk,
+  formatDecisionAnswer,
+  parseDecisionAnswer,
+  recommendedAnswers,
+  setDecisionAnswer,
+  upsertDecisions,
+} from "../step-decisions";
+import type { MemberLaunchSource, ResolvedTaskBindingLaunch } from "../project-agents";
+import { AGENTS, type Profile, type ProjectConfigDto, type ProjectStepDto } from "../types";
+import {
+  Checkbox,
+  compactPrimaryActionClass,
+  ghostActionClass,
+  inlineActionClass,
+  secondaryActionClass,
+} from "./PageFrame";
+
+function sourceLabel(src: MemberLaunchSource): string {
+  if (src === "task") return "本成员子任务";
+  if (src === "member") return "本成员默认";
+  return "项目默认";
+}
+
+function launchLabel(
+  launch: ResolvedTaskBindingLaunch | null,
+  profiles: readonly Profile[],
+): string {
+  if (!launch) return "开始时再选";
+  const agent = AGENTS.find((a) => a.id === launch.agentId)?.label ?? launch.agentId;
+  const prof = profiles.find((p) => p.id === launch.profileId);
+  return `${agent}${prof ? ` · ${prof.name}` : ""}${launch.model ? ` / ${launch.model}` : ""}`;
+}
+
+/**
+ * 决策卡（含 K6 已定方向总表 + K7「剩下的都按建议」一键落草稿，§20.1 / §23）。
+ */
+export function OwnerDecisionCard({
+  cfg,
+  step,
+  draftText,
+  saving,
+  onWriteDraft,
+}: {
+  cfg: ProjectConfigDto | null;
+  step: ProjectStepDto;
+  draftText: string;
+  saving: boolean;
+  onWriteDraft: (nextDraft: string, note: string) => Promise<void>;
+}) {
+  const { items: decidedItems, unanswered, answeredMap } = buildDecidedSummary(
+    cfg,
+    step,
+    draftText,
+  );
+  const [editingQ, setEditingQ] = useState<string | null>(null);
+  const [customDraft, setCustomDraft] = useState<Record<string, string>>({});
+
+  const stepDecisions = step.decisions ?? [];
+  if (stepDecisions.length === 0 && decidedItems.length === 0) return null;
+
+  const recommended = recommendedAnswers(stepDecisions, answeredMap);
+
+  async function pickOption(q: string, answer: string) {
+    const formatted = formatDecisionAnswer("approve", answer);
+    const next = upsertDecisions(draftText, [{ q, answer: formatted }]);
+    await onWriteDraft(next, `已记下：${decisionAsk(q)} → ${answer}`);
+    setEditingQ(null);
+  }
+
+  async function applyAllRecommended() {
+    if (recommended.length === 0) return;
+    const next = upsertDecisions(draftText, recommended);
+    await onWriteDraft(next, `已按建议补齐剩余 ${recommended.length} 项决定`);
+  }
+
+  async function clearAnswer(q: string) {
+    const next = setDecisionAnswer(draftText, q, "");
+    await onWriteDraft(next, `已清除：${decisionAsk(q)}`);
+  }
+
+  return (
+    <section
+      aria-label="决策与已定方向"
+      className="ccode-well rounded-xl px-3.5 py-3 text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Sparkles size={13} strokeWidth={1.8} className="text-cta" aria-hidden="true" />
+          <h3 className="font-medium text-l1">
+            {unanswered.length > 0
+              ? `开工前还有 ${unanswered.length} 件事要拍板`
+              : "已定方向总表"}
+          </h3>
+          {step.decisionMode === "hard_pause" && unanswered.length > 0 && (
+            <span className="rounded bg-warn-bg px-1.5 py-0.5 text-micro text-warn-text">
+              必答
+            </span>
+          )}
+        </div>
+        {recommended.length > 0 && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void applyAllRecommended()}
+            className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
+          >
+            剩下的都按建议（{recommended.length}）
+          </button>
+        )}
+      </div>
+
+      {/* K6：已定方向紧凑汇总（按已定：… · 改） */}
+      {decidedItems.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5" aria-label="已定方向条目">
+          {decidedItems.map((item) => {
+            const rawStepQ = item.source === "step" ? item.key.slice("step:".length) : null;
+            const displayVal =
+              item.source === "project"
+                ? item.value
+                : parseDecisionAnswer(item.value).note || item.value;
+            return (
+              <span
+                key={item.key}
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-hairline bg-canvas px-2 py-0.5 text-micro text-l2"
+              >
+                <Check size={11} strokeWidth={2} className="shrink-0 text-ok-text" aria-hidden="true" />
+                <span className="text-l3">按已定：</span>
+                <span className="truncate font-medium text-l1" title={`${item.label}：${displayVal}`}>
+                  {item.label} · {displayVal}
+                </span>
+                {rawStepQ && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      setEditingQ((cur) => (cur === rawStepQ ? null : rawStepQ))
+                    }
+                    className="ml-0.5 shrink-0 text-l3 underline-offset-2 hover:text-l1 hover:underline"
+                  >
+                    改
+                  </button>
+                )}
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 未拍板或点击「改」展开的问题 */}
+      {(unanswered.length > 0 || editingQ) && (
+        <div className="mt-2.5 space-y-2.5 border-t border-hairline pt-2.5">
+          {stepDecisions
+            .filter((d) => !answeredMap.has(d.q.trim()) || editingQ === d.q.trim())
+            .map((d) => {
+              const q = d.q.trim();
+              const rawCur = answeredMap.get(q) ?? "";
+              const cur = rawCur ? parseDecisionAnswer(rawCur).note || rawCur : "";
+              const typed = customDraft[q] ?? "";
+              return (
+                <div key={q} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-medium text-l1">{decisionAsk(q)}</p>
+                    {cur && (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void clearAnswer(q)}
+                        className="text-micro text-l4 hover:text-l2"
+                      >
+                        撤回
+                      </button>
+                    )}
+                  </div>
+                  {d.options.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {d.options.map((opt, idx) => {
+                        const selected = cur === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void pickOption(q, opt)}
+                            className={`rounded-md border px-2 py-1 text-micro transition-colors ${
+                              selected
+                                ? "border-cta-bd bg-seg-sel font-medium text-l1"
+                                : "border-hairline bg-canvas text-l2 hover:bg-hover hover:text-l1"
+                            }`}
+                          >
+                            {opt}
+                            {idx === 0 && (
+                              <span className="ml-1 text-l4">建议</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={typed}
+                      onChange={(e) =>
+                        setCustomDraft((prev) => ({ ...prev, [q]: e.target.value }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && typed.trim()) {
+                          e.preventDefault();
+                          void pickOption(q, typed.trim()).then(() =>
+                            setCustomDraft((prev) => ({ ...prev, [q]: "" })),
+                          );
+                        }
+                      }}
+                      placeholder="或者直接写你的要求，回车记下…"
+                      className="h-7 min-w-0 flex-1 rounded-md border border-field bg-canvas px-2 text-micro text-l1 placeholder:text-l4 focus:border-cta-bd focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={saving || !typed.trim()}
+                      onClick={() =>
+                        void pickOption(q, typed.trim()).then(() =>
+                          setCustomDraft((prev) => ({ ...prev, [q]: "" })),
+                        )
+                      }
+                      className={inlineActionClass}
+                    >
+                      记下
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 开工卡（§20.1 / §17.4）：由 `mesa_helper kickoff-ready` 或用户输入 `/开工` 出卡。
+ * 展示连接与来源、历史同类参考费用（不显示假预测百分比）、临时换连接 + 存为默认勾、开工 / 再等等。
+ */
+export function OwnerKickoffCard({
+  entry,
+  step,
+  profiles,
+  effectiveLaunch,
+  effectiveSource,
+  historicalAvgCostUsd,
+  historicalRoundCount,
+  starting,
+  onStart,
+  onDismiss,
+}: {
+  entry?: OwnerDmEntryDto;
+  step: ProjectStepDto;
+  profiles: readonly Profile[];
+  effectiveLaunch: ResolvedTaskBindingLaunch | null;
+  effectiveSource: MemberLaunchSource;
+  historicalAvgCostUsd?: number | null;
+  historicalRoundCount: number;
+  starting: boolean;
+  onStart: (opts: {
+    overrideProfileId?: string;
+    saveAsDefault?: boolean;
+    fanOut?: boolean;
+  }) => void;
+  onDismiss?: () => void;
+}) {
+  const [pickedProfileId, setPickedProfileId] = useState<string>("");
+  const [saveAsDefault, setSaveAsDefault] = useState(false);
+  const [fanOut, setFanOut] = useState(false);
+
+  const status = entry?.cardStatus ?? "pending";
+  const note =
+    typeof entry?.payload?.note === "string" && entry.payload.note.trim()
+      ? entry.payload.note.trim()
+      : entry?.text || "";
+  const scale =
+    typeof entry?.payload?.scale === "number" ? entry.payload.scale : null;
+  const costLine = formatHistoricalCost(historicalAvgCostUsd, historicalRoundCount);
+
+  return (
+    <section
+      aria-label="开工卡"
+      className="ccode-well rounded-xl border border-cta-bd/35 px-3.5 py-3 text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Play size={13} strokeWidth={1.8} className="text-cta" aria-hidden="true" />
+          <span className="font-medium text-l1">准备开工 · {step.name}</span>
+          {scale != null && (
+            <span className="rounded bg-inset px-1.5 py-0.5 text-micro text-l3">
+              约 {scale} 篇
+            </span>
+          )}
+        </div>
+        {status === "accepted" && (
+          <span className="text-micro text-ok-text">已开工</span>
+        )}
+        {status === "dismissed" && (
+          <span className="text-micro text-l4">已暂缓</span>
+        )}
+      </div>
+
+      {note && <p className="mt-1.5 leading-5 text-l2">{note}</p>}
+
+      <div className="mt-2 space-y-1.5 rounded-lg bg-canvas px-2.5 py-2 text-micro text-l3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            连接：<strong className="font-medium text-l1">{launchLabel(effectiveLaunch, profiles)}</strong>
+            <span className="ml-1.5 text-l4">（{sourceLabel(effectiveSource)}）</span>
+          </span>
+          {profiles.length > 0 && status === "pending" && (
+            <select
+              aria-label="临时切换本次开工连接"
+              value={pickedProfileId}
+              onChange={(e) => setPickedProfileId(e.target.value)}
+              className="h-6 max-w-[180px] rounded border border-field bg-canvas px-1.5 text-micro text-l2"
+            >
+              <option value="">沿用默认连接</option>
+              {profiles.map((p) => {
+                const ag = AGENTS.find((a) => a.id === p.agent)?.label ?? p.agent;
+                return (
+                  <option key={p.id} value={p.id}>
+                    {ag} · {p.name}
+                  </option>
+                );
+              })}
+            </select>
+          )}
+        </div>
+        {pickedProfileId && status === "pending" && (
+          <label className="flex items-center gap-1.5 text-micro text-l2">
+            <Checkbox
+              checked={saveAsDefault}
+              onChange={(checked) => setSaveAsDefault(checked)}
+            />
+            <span>存为这位负责人的默认连接</span>
+          </label>
+        )}
+        {step.fanOut && status === "pending" && (
+          <label className="flex items-center gap-1.5 text-micro text-l2">
+            <Checkbox
+              checked={fanOut}
+              onChange={(checked) => setFanOut(checked)}
+            />
+            <span>按数据分路同时跑</span>
+          </label>
+        )}
+        {costLine && <p className="text-l4">{costLine}</p>}
+      </div>
+
+      {status === "pending" && (
+        <div className="mt-2.5 flex items-center gap-2">
+          <button
+            type="button"
+            disabled={starting}
+            onClick={() =>
+              onStart({
+                overrideProfileId: pickedProfileId || undefined,
+                saveAsDefault,
+                fanOut,
+              })
+            }
+            className={compactPrimaryActionClass}
+          >
+            {starting ? "准备开工…" : "开工"}
+          </button>
+          {onDismiss && (
+            <button
+              type="button"
+              disabled={starting}
+              onClick={onDismiss}
+              className={ghostActionClass}
+            >
+              再等等
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 「交给它做」提议卡（§17.4 / §20.3）：由 `mesa_helper propose-task` 产出，用户点按钮才真派发。
+ */
+export function OwnerProposeTaskCard({
+  entry,
+  busy,
+  onAccept,
+  onDismiss,
+}: {
+  entry: OwnerDmEntryDto;
+  busy: boolean;
+  onAccept: (title: string, task: string, doneCriteria: string) => void;
+  onDismiss: () => void;
+}) {
+  const status = entry.cardStatus ?? "pending";
+  const title =
+    typeof entry.payload?.title === "string" && entry.payload.title.trim()
+      ? entry.payload.title.trim()
+      : "提议任务";
+  const task =
+    typeof entry.payload?.task === "string" && entry.payload.task.trim()
+      ? entry.payload.task.trim()
+      : entry.text;
+  const doneCriteria =
+    typeof entry.payload?.doneCriteria === "string"
+      ? entry.payload.doneCriteria.trim()
+      : "";
+
+  return (
+    <section
+      aria-label="提议任务卡"
+      className="ccode-well rounded-xl border border-hairline px-3.5 py-3 text-xs"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Wrench size={13} strokeWidth={1.8} className="text-l2" aria-hidden="true" />
+          <span className="font-medium text-l1">{title}</span>
+        </div>
+        {status === "accepted" && (
+          <span className="text-micro text-ok-text">已交给它做</span>
+        )}
+        {status === "dismissed" && (
+          <span className="text-micro text-l4">已取消</span>
+        )}
+      </div>
+      <p className="mt-1.5 whitespace-pre-wrap leading-5 text-l2">{task}</p>
+      {doneCriteria && (
+        <p className="mt-1 text-micro text-l3">完成标准：{doneCriteria}</p>
+      )}
+      {status === "pending" && (
+        <div className="mt-2.5 flex items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onAccept(title, task, doneCriteria)}
+            className={compactPrimaryActionClass}
+          >
+            交给它做
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onDismiss}
+            className={ghostActionClass}
+          >
+            先不用
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 交差卡：当步骤处于等你审 / 有冲突 / 出错时浮在私聊顶部，一键直达评审或排障。
+ */
+export function OwnerHandbackCard({
+  member,
+  onOpenReview,
+}: {
+  member: GroupMemberDto;
+  onOpenReview: () => void;
+}) {
+  if (
+    member.state !== "review" &&
+    member.state !== "conflict" &&
+    member.state !== "failed"
+  ) {
+    return null;
+  }
+  const isErr = member.state === "conflict" || member.state === "failed";
+  const checkTotal =
+    member.checksPassed + member.checksBlocked + member.checksNeedsHuman;
+
+  return (
+    <section
+      aria-label="交差状态卡"
+      className={`ccode-well rounded-xl border px-3.5 py-3 text-xs ${
+        isErr ? "border-warn-text/40" : "border-ok-text/30"
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          {isErr ? (
+            <AlertTriangle size={14} strokeWidth={1.8} className="text-warn-text" aria-hidden="true" />
+          ) : (
+            <CheckCircle2 size={14} strokeWidth={1.8} className="text-ok-text" aria-hidden="true" />
+          )}
+          <span className="font-medium text-l1">
+            {member.state === "conflict"
+              ? `${member.shortName} · 保存前有冲突要处理`
+              : member.state === "failed"
+                ? `${member.shortName} · 这一轮运行出错`
+                : `${member.shortName} · 做完了，等你审`}
+          </span>
+        </div>
+        {member.workspaceId && (
+          <button
+            type="button"
+            onClick={onOpenReview}
+            className={compactPrimaryActionClass}
+          >
+            {member.state === "conflict" ? "去处理冲突" : "去评审"}
+          </button>
+        )}
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-micro text-l3">
+        {member.ahead > 0 && <span>工作区新增 {member.ahead} 个保存点</span>}
+        {checkTotal > 0 && (
+          <span>
+            Mesa 核验：通过 {member.checksPassed}
+            {member.checksBlocked > 0 ? ` · 拦下 ${member.checksBlocked}` : ""}
+            {member.checksNeedsHuman > 0 ? ` · 待判断 ${member.checksNeedsHuman}` : ""}
+          </span>
+        )}
+        {member.failure && (
+          <span className="text-warn-text">{member.failure}</span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** 任务书摘要卡：在私聊里直接点开右栏预览 TASK.md 或任务书草稿 */
+export function OwnerTaskBookCard({
+  step,
+  draftRelPath,
+  hasDraft,
+  onPreviewFile,
+}: {
+  step: ProjectStepDto;
+  draftRelPath: string;
+  hasDraft: boolean;
+  onPreviewFile: (relPath: string) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-hairline bg-inset/40 px-3 py-2 text-xs">
+      <div className="flex min-w-0 items-center gap-2">
+        <FileText size={13} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+        <div className="min-w-0">
+          <p className="truncate font-medium text-l1">任务书 · {step.name}</p>
+          <p className="truncate text-micro text-l4">
+            {hasDraft ? `草稿：${draftRelPath}` : "按步骤简报与已定方向拼装"}
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={() => onPreviewFile(hasDraft ? draftRelPath : "TASK.md")}
+        className={`${inlineActionClass} shrink-0`}
+      >
+        在右栏看
+      </button>
+    </div>
+  );
+}

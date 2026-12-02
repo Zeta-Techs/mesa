@@ -54,6 +54,7 @@ import {
 } from "../work-mode";
 import { useAnimatedDismiss } from "../exit-animation";
 import { pathKey, revealFolderLabel, samePath } from "../path-utils";
+import { assignMemberAvatars, shortStepName } from "../project-group";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import {
   applyOrder,
@@ -1045,8 +1046,22 @@ export default function ProjectTree({
   // 管理动作后的 projectsVersion、跨实例/终端侧注册落盘后的 projectPaths 签名变化、
   // 开着的对话里有认不出归属的目录（reposTick，见下方 unmatchedCwdSig）
   const [reposTick, setReposTick] = useState(0);
-  /** 有流程步骤的科研项目路径键集合：用于侧栏课题下置顶「项目群」入口行（P0） */
-  const [groupProjectKeys, setGroupProjectKeys] = useState<Set<string>>(new Set());
+  /** 有流程步骤的科研项目路径键 → 步骤负责人列表（P1a §22.2：侧栏置顶「项目群」+ 单行负责人行） */
+  const [groupMembersByKey, setGroupMembersByKey] = useState<
+    Record<
+      string,
+      {
+        stepIndex: number;
+        name: string;
+        shortName: string;
+        avatar: string;
+        workspaceName: string;
+      }[]
+    >
+  >({});
+  /** 侧栏各项目「另外 N 位」闲置负责人展开态 */
+  const [idleOwnersOpen, setIdleOwnersOpen] = useState<Record<string, boolean>>({});
+  const activeOwnerDm = useAppStore((s) => s.activeOwnerDm);
   useEffect(() => {
     let cancelled = false;
     invoke<ProjectDto[]>("list_projects")
@@ -1057,15 +1072,37 @@ export default function ProjectTree({
         void Promise.all(
           research.map(async (p) => {
             try {
-              const read = await invoke<{ config: { steps?: unknown[] } }>("read_project_config", { path: p.path });
-              return (read.config.steps?.length ?? 0) > 0 ? pathKey(p.path, IS_WINDOWS) : null;
+              const read = await invoke<{
+                config: { steps?: { name: string; workspaceName: string }[] };
+              }>("read_project_config", { path: p.path });
+              const steps = read.config.steps ?? [];
+              if (steps.length === 0) return null;
+              const pairs = steps.map((s) => ({
+                shortName: shortStepName(s.name),
+                name: s.name,
+              }));
+              const avatars = assignMemberAvatars(pairs);
+              return [
+                pathKey(p.path, IS_WINDOWS),
+                steps.map((s, idx) => ({
+                  stepIndex: idx,
+                  name: s.name,
+                  shortName: pairs[idx].shortName,
+                  avatar: avatars[idx],
+                  workspaceName: s.workspaceName,
+                })),
+              ] as const;
             } catch {
               return null;
             }
           }),
         ).then((hits) => {
           if (!cancelled) {
-            setGroupProjectKeys(new Set(hits.filter((k): k is string => Boolean(k))));
+            const next: typeof groupMembersByKey = {};
+            for (const item of hits) {
+              if (item) next[item[0]] = item[1];
+            }
+            setGroupMembersByKey(next);
           }
         });
       })
@@ -2058,42 +2095,174 @@ export default function ProjectTree({
     const stepConsults = consultRows.filter((c) => c.step?.trim());
     const looseConsults = consultRows.filter((c) => !c.step?.trim());
     const dragHere = Boolean(chatDrag && projectPath && samePath(chatDrag.projectPath, projectPath, IS_WINDOWS));
-    const hasGroupRow = Boolean(project && groupProjectKeys.has(pathKey(project.path, IS_WINDOWS)));
+    const groupMembers = project
+      ? (groupMembersByKey[pathKey(project.path, IS_WINDOWS)] ?? null)
+      : null;
+    const hasGroupRow = Boolean(project && groupMembers && groupMembers.length > 0);
+    const activeOwnerStepForProject =
+      hasGroupRow &&
+      active &&
+      selectedRoot &&
+      project &&
+      activeOwnerDm &&
+      samePath(selectedRoot, project.path, IS_WINDOWS) &&
+      samePath(activeOwnerDm.projectRoot, project.path, IS_WINDOWS)
+        ? activeOwnerDm.stepIndex
+        : null;
     const groupRowActive = Boolean(
       hasGroupRow &&
         active &&
         selectedRoot &&
         project &&
-        samePath(selectedRoot, project.path, IS_WINDOWS),
+        samePath(selectedRoot, project.path, IS_WINDOWS) &&
+        activeOwnerStepForProject === null,
     );
+    // P1a §22.2：有流程步骤的科研项目在「项目群」下渲染单行负责人行（取代多级模板对话步骤组）；
+    // 只保留人工手动置顶的对话（manual）与项目外对话
+    const manualPinnedOnly = hasGroupRow
+      ? pinnedRows.filter((r) => !r.s.stepName?.trim())
+      : pinnedRows;
+    const ownerEntries = hasGroupRow && groupMembers && project
+      ? groupMembers.map((owner) => {
+          const matchedRows = pinnedRows.filter(
+            (r) => r.s.stepName === owner.name || r.s.workspace === owner.workspaceName,
+          );
+          const matchedTabs = stepTabs.filter((t) => t.step?.name === owner.name);
+          const matchedConsults = stepConsults.filter((c) => c.step === owner.name);
+          const dot = strongestCaret([
+            ...matchedRows.map((r) =>
+              withUnread(chatDot(r.s, terminalRunInputs), unreadSet.has(chatKey(r.s))),
+            ),
+            ...matchedTabs.map((t) => {
+              const run = terminalRunInputs.find((x) => x.tabId === t.tabId);
+              return withUnread(t.dot, run != null && unreadSet.has(unreadKeyOf(run)));
+            }),
+            ...matchedConsults.map((c) => consultCaret(c, Date.now())),
+          ]);
+          const isCurrent = activeOwnerStepForProject === owner.stepIndex;
+          const visibleByDefault = dot !== null || isCurrent;
+          return { owner, dot, isCurrent, visibleByDefault };
+        })
+      : [];
+    const idleOwnersCount = ownerEntries.filter((e) => !e.visibleByDefault).length;
+    const ownersExpanded = Boolean(idleOwnersOpen[folderKey]);
+    const visibleOwnerEntries = ownersExpanded
+      ? ownerEntries
+      : ownerEntries.filter((e) => e.visibleByDefault);
+
     return (
       <div role="group" aria-label={`${name} 的对话`} className="space-y-[3px] pb-1 pt-[3px]">
         {hasGroupRow && project && (
-          <button
-            type="button"
-            data-rail-nav
-            data-rail-group-row={project.path}
-            onClick={() => {
-              useAppStore.getState().setProjectSurfaceReq("group");
-              onSelect(project.path);
-            }}
-            title={`打开「${name}」的项目群（查看步骤负责人与在办线程）`}
-            className={`group/grow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-1 text-left text-xs transition-colors ${
-              groupRowActive
-                ? "bg-hover font-medium text-l1"
-                : "text-l2 hover:bg-hover hover:text-l1"
-            }`}
-          >
-            <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/grow:text-l1" aria-hidden="true" />
-            <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">项目群</span>
-          </button>
+          <>
+            <button
+              type="button"
+              data-rail-nav
+              data-rail-group-row={project.path}
+              onClick={() => {
+                const st = useAppStore.getState();
+                st.setOwnerDmReq(null);
+                st.setActiveOwnerDm(null);
+                st.setProjectSurfaceReq("group");
+                onSelect(project.path);
+              }}
+              title={`打开「${name}」的项目群（查看步骤负责人与在办线程）`}
+              className={`group/grow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-1 text-left text-xs transition-colors ${
+                groupRowActive
+                  ? "bg-hover font-medium text-l1"
+                  : "text-l2 hover:bg-hover hover:text-l1"
+              }`}
+            >
+              <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/grow:text-l1" aria-hidden="true" />
+              <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">项目群</span>
+            </button>
+
+            {/* §22.2 单行负责人行：16px 头像 + 右缘渐隐短名 + 行尾 RunCaret 四态，无数字、无子行；闲置收进「另外 N 位」 */}
+            <div role="group" aria-label={`${name} 的步骤负责人`} className="space-y-[2px]">
+              {visibleOwnerEntries.map(({ owner, dot, isCurrent }) => {
+                const tipStatus =
+                  dot === "confirm"
+                    ? "等你确认"
+                    : dot === "working"
+                      ? "正在干活"
+                      : dot === "unread"
+                        ? "有新回复未看"
+                        : "点击打开私聊与工位";
+                return (
+                  <button
+                    key={`owner:${owner.stepIndex}`}
+                    type="button"
+                    data-rail-nav
+                    data-rail-owner-row={`${project.path}#${owner.stepIndex}`}
+                    onClick={() => {
+                      const st = useAppStore.getState();
+                      st.setProjectSurfaceReq("group");
+                      st.setOwnerDmReq({
+                        projectRoot: project.path,
+                        stepIndex: owner.stepIndex,
+                        nonce: Date.now(),
+                      });
+                      onSelect(project.path);
+                    }}
+                    title={`${owner.name} · ${tipStatus}`}
+                    className={`group/orow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-0.5 text-left text-xs transition-colors ${
+                      isCurrent
+                        ? "bg-hover font-medium text-l1"
+                        : dot === "unread"
+                          ? "font-medium text-l1 hover:bg-hover"
+                          : "text-l2 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="flex size-4 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro leading-none font-medium text-l2"
+                    >
+                      {owner.avatar}
+                    </span>
+                    <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">
+                      {owner.shortName}
+                    </span>
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+                      {dot && <RunCaret state={dot} />}
+                    </span>
+                  </button>
+                );
+              })}
+              {idleOwnersCount > 0 && (
+                <button
+                  type="button"
+                  data-rail-nav
+                  data-rail-owners-toggle={project.path}
+                  aria-expanded={ownersExpanded}
+                  onClick={() =>
+                    setIdleOwnersOpen((prev) => ({
+                      ...prev,
+                      [folderKey]: !ownersExpanded,
+                    }))
+                  }
+                  className={linkCls}
+                >
+                  <span className="text-micro">
+                    {ownersExpanded ? "收起闲置成员" : `另外 ${idleOwnersCount} 位`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </>
         )}
         {opened.map((r) => renderOpenRow(r))}
-        {/* 项目内置顶：流程对话按步骤分组（2026-11-10 用户拍板，取代 11-05「行尾写步骤名」——长标题和步骤名一窄就截断、分路几段认不出），
-            每行写角色（商量任务书 / 执行任务书 / 第 k 路 / 收尾），分路收进子组；人手钉的照旧行尾一枚图钉。和下面按最近活动的隔开一点 */}
-        {(pinnedRows.length > 0 || stepTabs.length > 0 || stepConsults.length > 0 || dragHere) && (
+        {/* 无流程或非科研项目保留既有步骤分组；有流程科研项目只留人手置顶对话 */}
+        {(!hasGroupRow
+          ? pinnedRows.length > 0 || stepTabs.length > 0 || stepConsults.length > 0 || dragHere
+          : manualPinnedOnly.length > 0) && (
           <div role="group" aria-label={`${name} 里置顶的对话`} className={`space-y-[3px] ${chats.length > 0 || looseConsults.length > 0 ? "pb-1.5" : ""}`}>
-            {renderStepGroups(pinnedRows, stepTabs, project, name, folderKey, forkOpenOf, stepConsults)}
+            {hasGroupRow
+              ? manualPinnedOnly.map((r) => (
+                  <Fragment key={chatKey(r.s)}>
+                    {renderChat(r.s, project, name, null, true, r, true)}
+                    {(forkOpenOf.get(chatKey(r.s)) ?? []).map((o) => renderOpenRow(o, r.depth + 1, name))}
+                  </Fragment>
+                ))
+              : renderStepGroups(pinnedRows, stepTabs, project, name, folderKey, forkOpenOf, stepConsults)}
           </div>
         )}
         {looseConsults.map((c) => renderConsultRow(c, name))}

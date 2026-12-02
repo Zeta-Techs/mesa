@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { SquareTerminal } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { ShieldCheck, SquareTerminal } from "lucide-react";
 import { useAppStore } from "../store";
 import { useAnimatedDismiss } from "../exit-animation";
 import {
@@ -20,6 +21,25 @@ export function useRunActivity(): RunActivitySummary {
   return runActivitySummary(inputs, liveCount);
 }
 
+/** K2 全应用防睡眠同步：把当前运行中的会话数同步给后端引用计数守卫，返回防睡眠是否处于生效态 */
+function useSleepGuardSync(runningCount: number): boolean {
+  const [awakeActive, setAwakeActive] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    invoke<boolean>("sleep_guard_set_interactive", { activeRuns: runningCount })
+      .then((active) => {
+        if (!cancelled) setAwakeActive(Boolean(active));
+      })
+      .catch(() => {
+        if (!cancelled) setAwakeActive(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [runningCount]);
+  return awakeActive;
+}
+
 /** 运行活动入口：一枚芯片报「谁在跑 / 谁在等你」，点开是 Agent 列表、点行直达那段对话。
  *  取代旧「N 运行中」——那只是个跳页按钮，看不到哪个 Agent 在等确认。
  *  没有在跑的就不渲染（无状态不占位）。variant 只管外形：顶栏是平铺小按钮，岛上是岛内胶囊。
@@ -33,6 +53,7 @@ export function RunActivityButton({
   tabIndex?: number;
 }) {
   const summary = useRunActivity();
+  const awakeActive = useSleepGuardSync(summary.running);
   const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(
     null,
   );
@@ -48,7 +69,9 @@ export function RunActivityButton({
         title={
           summary.tone === "confirm"
             ? "有 Agent 在等你确认，点开看是哪个"
-            : "正在运行的 Agent，点开可直达那段对话"
+            : awakeActive
+              ? "正在运行的 Agent（已开启防睡眠，电脑空闲不会自动休眠；合盖或手动睡眠不受影响）"
+              : "正在运行的 Agent，点开可直达那段对话"
         }
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
@@ -65,12 +88,22 @@ export function RunActivityButton({
         {summary.label}
         {/* 光标贴着字（两种外形的 gap 都收回到 2px），读作「运行中▁」 */}
         <RunCaret state={caret} decorative className={variant === "island" ? "-ml-0.5" : "-ml-1"} />
+        {awakeActive && variant === "titlebar" && (
+          <span
+            aria-label="防睡眠中"
+            className="inline-flex items-center gap-0.5 rounded bg-inset px-1 py-0 text-micro text-l3"
+          >
+            <ShieldCheck size={10} strokeWidth={1.8} aria-hidden="true" />
+            防睡眠中
+          </span>
+        )}
       </button>
       {anchor && (
         <RunActivityPanel
           left={anchor.left}
           top={anchor.top}
           summary={summary}
+          awakeActive={awakeActive}
           onClose={() => setAnchor(null)}
         />
       )}
@@ -82,11 +115,13 @@ function RunActivityPanel({
   left,
   top,
   summary,
+  awakeActive,
   onClose,
 }: {
   left: number;
   top: number;
   summary: RunActivitySummary;
+  awakeActive: boolean;
   onClose: () => void;
 }) {
   const { dismiss, exiting } = useAnimatedDismiss(onClose);
@@ -157,6 +192,12 @@ function RunActivityPanel({
           {summary.confirm > 0 && (
             <span className="ml-1 text-micro text-warn-text">
               {summary.confirm} 个等你确认
+            </span>
+          )}
+          {awakeActive && (
+            <span className="ml-auto inline-flex items-center gap-1 text-micro text-l3">
+              <ShieldCheck size={11} strokeWidth={1.8} aria-hidden="true" />
+              防睡眠中
             </span>
           )}
         </div>

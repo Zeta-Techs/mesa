@@ -1,5 +1,6 @@
 import TemplateUpgradePanel from "./TemplateUpgradePanel";
-import { sanitizeWsName, toDraft, toStep, type StepDraft } from "../pipeline-step-draft";
+import { sanitizeWsName, toDraft, toStep, validateStepDraftNames, type StepDraft } from "../pipeline-step-draft";
+import { parseStepSlotKey } from "../project-agents";
 import ResearchToolFields from "./ResearchToolFields";
 import { researchToolsFromSettings, settingsWithResearchTools, withResearchTools } from "../research-tools";
 import { conflictingTemplateSteps, renameConflictingSteps } from "../pipeline-append";
@@ -327,21 +328,15 @@ export default function PipelineEditor({
   }
 
   async function save() {
-    const missing = drafts.findIndex((d) => !d.name.trim());
-    if (missing >= 0) {
-      setError(`第 ${missing + 1} 步还没有填写步骤名`);
+    const nameErr = validateStepDraftNames(drafts);
+    if (nameErr) {
+      setError(nameErr);
       return;
     }
-    // 步骤重名防御（步骤专属绑定按步骤名做键，重名会错乱；后端 write_project_config 同拦）
     const names = drafts.map((d) => d.name.trim());
-    const dup = names.find((n, i) => names.indexOf(n) !== i);
-    if (dup) {
-      setError(`步骤名重复：${dup}；步骤专属绑定按步骤名匹配，重名会错乱`);
-      return;
-    }
     // 改名/删步骤的影响面披露（M6 修复）：步骤名同时是 step: 槽键（SQLite）与
     // project.toml tasks[].step（任务卡）的软外键，写侧无迁移——保存前点名
-    // 「多少绑定悬空、多少张卡降级为想法卡」，把悬空从事后发现（Agents 页坏行）
+    // 「多少绑定悬空、多少张卡降级为想法卡」，把悬空从事后发现（成员页坏行）
     // 变成显式决定。与换模板路径的警示句式同款。
     const oldNames = new Set(config.steps.map((s) => s.name));
     const newNames = new Set(names);
@@ -353,10 +348,14 @@ export default function PipelineEditor({
       } catch {
         cards = [];
       }
-      const boundGone = gone.filter((n) => taskBindings?.[`step:${n}`]).length;
+      const goneSet = new Set(gone);
+      const boundGone = Object.keys(taskBindings ?? {}).filter((slot) => {
+        const parsed = parseStepSlotKey(slot);
+        return parsed !== null && goneSet.has(parsed.stepName);
+      }).length;
       const cardGone = cards.filter((c) => c.step !== null && gone.includes(c.step)).length;
       const impacts = [
-        ...(boundGone > 0 ? [`${boundGone} 条步骤专属绑定将失效（「Agent 分工」页签可清）`] : []),
+        ...(boundGone > 0 ? [`${boundGone} 条成员专属绑定将失效（「成员」页签可清）`] : []),
         ...(cardGone > 0 ? [`${cardGone} 张任务卡将脱离本步骤，转为想法卡（「继续/开工」入口随之消失）`] : []),
       ];
       if (impacts.length > 0) {

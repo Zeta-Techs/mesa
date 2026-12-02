@@ -107,6 +107,7 @@ import { composeRelayPrompt } from "../chat-relay";
 import { AGENTS } from "../types";
 import {
   projectAgentLaunch,
+  resolveMemberTaskLaunch,
   resolveStepLaunch,
   stepSlotKey,
   taskBindingLaunch,
@@ -300,10 +301,10 @@ export default function TaskCardsSection({
       ),
     [profiles, preferredAgentTrimmed, preferredProfileTrimmed, preferredModelTrimmed, defaultPresets],
   );
-  /** 商量层（B4）：discuss 槽 ?? 项目默认——聊想法/问 AI/任务书讨论/MCP 登录的
-   *  统一偏好（2026-10-15 用户拍板：商量类不吃步骤绑定，全项目一致）。
-   *  绑定解析与失效回落收敛在 taskBindingLaunch（绑定失联→null→回落项目默认），
-   *  槽位里留空的思考强度 / 权限按项目默认预设补齐（2026-11-22） */
+  /** 商量层（自由想法卡 / 问 AI）：discuss 槽 ?? 项目默认。
+   *  2026-12-02 (§20.5 推翻 2026-10-15)：步骤内商量与步骤继续不再经 discuss 中间层，
+   *  步骤商量按成员绑定走 `step:<步骤名>#discuss > step:<步骤名> > 项目默认`，
+   *  步骤继续直接走 `step:<步骤名> > 项目默认`。 */
   const discussLaunch = useMemo(
     () =>
       withProjectPreset(
@@ -312,11 +313,25 @@ export default function TaskCardsSection({
       ) ?? projectLaunch,
     [profiles, taskBindings, defaultPresets, projectLaunch],
   );
-  /** 步骤启动三元组（B1）：按步骤名现解析——步骤槽 ?? **discussLaunch**（B4 后中间层
-   *  是 discuss）。只喂**执行面**（卡片「继续」＝在工作树里继续做到完成标准） */
+  /** 步骤内商量三元组（§20.5）：`step:<名>#discuss > step:<名> > 项目默认` */
+  const stepDiscussLaunch = useMemo(
+    () =>
+      focusStep
+        ? resolveMemberTaskLaunch(
+            profiles,
+            taskBindings,
+            focusStep,
+            "discuss",
+            projectLaunch,
+            defaultPresets,
+          )
+        : discussLaunch,
+    [profiles, taskBindings, focusStep, projectLaunch, defaultPresets, discussLaunch],
+  );
+  /** 步骤执行三元组（§20.5）：`step:<名> > 项目默认`（移除旧 discuss 中间层） */
   function stepLaunchFor(stepName: string | null | undefined) {
     return stepName
-      ? resolveStepLaunch(profiles, taskBindings, stepName, discussLaunch, defaultPresets)
+      ? resolveStepLaunch(profiles, taskBindings, stepName, projectLaunch, defaultPresets)
       : discussLaunch;
   }
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
@@ -2234,7 +2249,7 @@ export default function TaskCardsSection({
             bare
             stepIndex={focusIdx >= 0 ? focusIdx + 1 : undefined}
             runId={focusRunId}
-            projectLaunch={discussLaunch}
+            projectLaunch={stepDiscussLaunch}
             stepSlotLaunch={withProjectPreset(
               taskBindingLaunch(
                 profiles,

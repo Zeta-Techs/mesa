@@ -1,6 +1,6 @@
 /** 项目页页签。「对话」2026-10-23 撤掉（侧栏挂对话第一期）：项目的对话挂在侧栏项目树下面，
- *  项目页只管课题本身；2026-12-02 P0：有流程步骤的科研项目新增并默认落到「项目群」页签，
- *  「科研任务」暂留至 P1a 撤除；无流程科研 / 编程 / 工作项目保持原顺序与默认「任务」页签。 */
+ *  项目页只管课题本身；2026-12-02 P1a：有流程步骤的科研项目固定为「项目群 / 文件 / 定时任务 / 成员」，
+ *  撤除旧「科研任务」页签（点步骤或负责人直达私聊 + 工位右栏）；无流程科研 / 编程 / 工作项目保持原顺序与默认「任务」页签。 */
 export type ProjectSurfaceTab =
   | "group"
   | "tasks"
@@ -23,6 +23,13 @@ export function hasProjectGroupTab(
   return Boolean(hasSteps) && (workMode ?? "research") === "research";
 }
 
+export function projectAgentsLabel(
+  workMode: string | null | undefined,
+  hasSteps?: boolean,
+): string {
+  return hasProjectGroupTab(workMode, hasSteps) ? "成员" : "Agent 分工";
+}
+
 export function defaultProjectSurfaceTab(
   workMode?: string | null,
   hasSteps?: boolean,
@@ -35,7 +42,7 @@ export function projectSurfaceTabsForMode(
   hasSteps?: boolean,
 ): ProjectSurfaceTab[] {
   if (hasProjectGroupTab(workMode, hasSteps)) {
-    return ["group", "tasks", "files", "schedules", "agents"];
+    return ["group", "files", "schedules", "agents"];
   }
   return ["tasks", "schedules", "files", "agents"];
 }

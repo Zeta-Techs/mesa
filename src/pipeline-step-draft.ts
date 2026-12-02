@@ -160,6 +160,23 @@ export function toStep(d: StepDraft, index: number): ProjectStepDto {
   };
 }
 
+/** 校验步骤名（与后端 validate_step_names 同口径）：非空、不含 `#`、不重名 */
+export function validateStepDraftNames(drafts: readonly Pick<StepDraft, "name">[]): string | null {
+  const seen = new Set<string>();
+  for (let i = 0; i < drafts.length; i++) {
+    const name = drafts[i].name.trim();
+    if (!name) return `第 ${i + 1} 步还没有填写步骤名`;
+    if (name.includes("#")) {
+      return `步骤名不能包含 #：${name}（第 ${i + 1} 步）；# 用于区分成员下的子任务绑定`;
+    }
+    if (seen.has(name)) {
+      return `步骤名重复：${name}；步骤专属绑定按步骤名匹配，重名会错乱`;
+    }
+    seen.add(name);
+  }
+  return null;
+}
+
 /** 按保存口径归一化一步（比较用） */
 export function canonicalStep(s: ProjectStepDto, index = 0): ProjectStepDto {
   return toStep(toDraft(s), index);
