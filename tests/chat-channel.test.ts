@@ -373,6 +373,19 @@ test("回合失败与中断如实说明；提问不当作工具批准", () => {
     assert.deepEqual(approvalChoices(a, "codex"), []);
     assert.deepEqual(approvalPreview(a), { kind: "text", text: "选择哪一种？" });
   }
+  // Codex 原生结构化提问卡（replyable=true + questions）：不生成二选一允许/拒绝按钮，同时标记为通道可答（免双端读屏重复出卡）
+  const codexAsk = approval({
+    toolName: "requestUserInput",
+    kind: "other",
+    requestId: "q-42",
+    replyable: true,
+    questions: [{ id: "q1", question: "用哪种语言？", options: [{ label: "Python" }] }],
+  });
+  assert.deepEqual(approvalChoices(codexAsk, "codex"), []);
+  assert.equal(
+    channelCanAnswer(snap({ agent: "codex", kind: "codex", connection: "connected", turn: turn("awaiting_approval"), approval: codexAsk }), "codex"),
+    true,
+  );
   assert.equal(isQuestionApproval(approval()), false);
 });
 

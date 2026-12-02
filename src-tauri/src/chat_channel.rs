@@ -348,6 +348,11 @@ pub(crate) enum ChannelEvent {
         request_id: String,
         choices: Vec<ApprovalChoiceDto>,
     },
+    /// 为某条提问审批附带结构化题目表（Codex requestUserInput 等），紧随 ApprovalAsked 投递
+    ApprovalQuestions {
+        request_id: String,
+        questions: Value,
+    },
     ApprovalResolved {
         request_id: Option<String>,
     },
@@ -917,6 +922,7 @@ impl Tracker {
                 self.running.clear();
                 self.queued.clear();
                 self.approval_choices.clear();
+                self.native_questions.clear();
                 self.tools.clear();
                 self.last_tool = None;
                 self.approval_call = None;
@@ -954,6 +960,7 @@ impl Tracker {
                     self.running.clear();
                     self.queued.clear();
                     self.approval_choices.clear();
+                    self.native_questions.clear();
                     self.finished.clear();
                     self.ended.clear();
                     self.approval_call = None;
@@ -1103,9 +1110,23 @@ impl Tracker {
                 }
                 self.approval_choices.insert(request_id, choices);
             }
+            ChannelEvent::ApprovalQuestions { request_id, questions } => {
+                if let Some(a) = self.snap.approval.as_mut() {
+                    if a.request_id.as_deref() == Some(request_id.as_str()) {
+                        a.questions = Some(questions.clone());
+                    }
+                }
+                for (q, _) in &mut self.queued {
+                    if q.request_id.as_deref() == Some(request_id.as_str()) {
+                        q.questions = Some(questions.clone());
+                    }
+                }
+                self.native_questions.insert(request_id, questions);
+            }
             ChannelEvent::ApprovalResolved { request_id } => {
                 if let Some(id) = &request_id {
                     self.approval_choices.remove(id);
+                    self.native_questions.remove(id);
                     self.queued.retain(|(q, _)| q.request_id.as_deref() != Some(id.as_str()));
                 }
                 let matches = match (&self.snap.approval, &request_id) {
@@ -1169,6 +1190,7 @@ impl Tracker {
                 }
                 self.snap.approval = None;
                 self.approval_call = None;
+                self.native_questions.clear();
                 self.queued.clear();
                 self.snap.status_line = None;
                 self.snap.retry = None;
@@ -1403,6 +1425,29 @@ fn slim_input(input: &Value) -> String {
     }
 }
 
+fn redact_questions(val: &mut Value, secrets: &[String]) {
+    match val {
+        Value::Array(arr) => {
+            for item in arr {
+                redact_questions(item, secrets);
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                if k == "id" {
+                    continue;
+                }
+                if let Value::String(s) = v {
+                    *s = crate::sessions::redact_sensitive_text_with(s, secrets);
+                } else {
+                    redact_questions(v, secrets);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// 出站前的快照：会话文本（实时文字、思考摘要、回落原因）在 Rust 层脱敏再给前端（AGENTS.md 硬约束；工具参数在登记时已脱敏）
 fn outbound(snap: &ChannelSnapshot) -> ChannelSnapshot {
     let mut out = snap.clone();
@@ -1414,7 +1459,7 @@ fn outbound(snap: &ChannelSnapshot) -> ChannelSnapshot {
         || !out.commands.is_empty()
         || !out.plan.is_empty()
         || !out.live_tools.is_empty()
-        || out.approval.as_ref().is_some_and(|a| !a.choices.is_empty())
+        || out.approval.as_ref().is_some_and(|a| !a.choices.is_empty() || a.questions.is_some())
     {
         let secrets = secrets_for_redact();
         let redact = |t: String| crate::sessions::redact_sensitive_text_with(&t, &secrets);
@@ -1430,6 +1475,9 @@ fn outbound(snap: &ChannelSnapshot) -> ChannelSnapshot {
                 choice.label = redact(std::mem::take(&mut choice.label));
                 choice.title = choice.title.take().map(redact);
                 choice.receipt = choice.receipt.take().map(redact);
+            }
+            if let Some(q) = a.questions.as_mut() {
+                redact_questions(q, &secrets);
             }
         }
         for cmd in &mut out.commands {
@@ -2415,6 +2463,8 @@ pub(crate) struct CodexPendingApproval {
     pub(crate) method: String,
     /// 结构化选项表：(choice_id, 语义分档 allow|allow_always|deny, 是否持久化写规则, 精确回传给 Codex 的 decision JSON)
     pub(crate) options: Vec<(String, &'static str, bool, Value)>,
+    /// `item/tool/requestUserInput` 题目键表：(question_id, question_text)，用于把前端表单答案映射到 Codex 协议的 `{ answers: { [id]: { answers: [...] } } }`
+    pub(crate) question_keys: Vec<(String, String)>,
 }
 
 /// 无头 Codex（按需挂 TUI）：app-server 连上后由 Mesa 主动发 `thread/start` 或 `thread/resume`
@@ -2473,6 +2523,8 @@ pub(crate) struct CodexState {
     current_model: Option<String>,
     current_effort: Option<String>,
     current_permission: Option<String>,
+    /// 本线程是否已下发过 Codex `collaborationMode: plan`（切出「先出方案」时据此下发 `mode: default` 复位）
+    plan_mode_applied: bool,
     /// 口径 C（papers/ 预授权可写目录）：`thread/settings/update` 切回 workspaceWrite 时一并带上，不丢预授权
     writable_roots: Vec<String>,
     /// 未答的服务端请求：字符串化 id → (原 id, 方法, 可选结构化决策映射)
@@ -2581,6 +2633,43 @@ fn codex_permission_settings(tier: &str, writable_roots: &[String]) -> Result<Va
         })),
         other => Err(format!("Codex 不支持的权限档：{other}")),
     }
+}
+
+/// 为 Codex 组装 `collaborationMode`（`discuss` → `"plan"`，其他可写档 → `"default"`）。
+/// Codex 协议要求 `settings.model` 非空字符串；模型尚未确定时返回 None，避免发非法载荷。
+fn codex_collaboration_mode(
+    permission_tier: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Option<Value> {
+    let mode = match permission_tier.map(str::trim) {
+        Some("discuss") => "plan",
+        Some("ask" | "auto" | "full") => "default",
+        _ => return None,
+    };
+    let model = model.map(str::trim).filter(|s| !s.is_empty())?;
+    let reasoning_effort = effort
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+        .map(|s| if s.eq_ignore_ascii_case("off") { "none" } else { s });
+    Some(json!({
+        "mode": mode,
+        "settings": {
+            "model": model,
+            "reasoning_effort": reasoning_effort,
+            "developer_instructions": Value::Null,
+        }
+    }))
+}
+
+/// 旧版 Codex app-server 不认识实验字段 `collaborationMode` 时用于自动降级重试（避免破坏基础权限/回合请求）
+fn codex_rejects_collaboration_mode(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("collaborationmode")
+        || lower.contains("collaboration_mode")
+        || lower.contains("unknown field")
+        || lower.contains("invalid params")
+        || lower.contains("experimental")
 }
 
 /// 为按需挂载的 Codex 远程 TUI 拼出最终命令行参数：
@@ -3118,6 +3207,114 @@ fn codex_resolve_decision(pending: &CodexPendingApproval, decision: &str) -> Res
     }
 }
 
+/// 解析 Codex `item/tool/requestUserInput` 的题目表：要求至少有一道带非空 `id` 与 `question` 的题目，
+/// 才能在聊天层渲染原生提问表单并按协议映射 `{ answers: { [id]: { answers: [...] } } }` 回传；否则返回 None 退回终端兜底。
+fn codex_request_user_input_questions(params: &Value) -> Option<(Value, Vec<(String, String)>)> {
+    let arr = params.get("questions").and_then(Value::as_array)?;
+    let mut normalized = Vec::new();
+    let mut keys = Vec::new();
+    for item in arr.iter().take(20) {
+        let Some(obj) = item.as_object() else { continue };
+        let id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let question = obj
+            .get("question")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let (Some(id), Some(question)) = (id, question) else { continue };
+
+        let mut q = serde_json::Map::new();
+        q.insert("id".into(), json!(id));
+        q.insert("question".into(), json!(question));
+        if let Some(h) = obj.get("header").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            q.insert("header".into(), json!(h));
+        }
+        if let Some(is_other) = obj.get("isOther").and_then(Value::as_bool) {
+            q.insert("isOther".into(), json!(is_other));
+        }
+        if let Some(is_secret) = obj.get("isSecret").and_then(Value::as_bool) {
+            q.insert("isSecret".into(), json!(is_secret));
+        }
+        let options: Vec<Value> = obj
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|opts| {
+                opts.iter()
+                    .take(20)
+                    .filter_map(|o| {
+                        if let Some(s) = o.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                            return Some(json!({ "label": s }));
+                        }
+                        let label = o
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())?;
+                        let mut opt = serde_json::Map::new();
+                        opt.insert("label".into(), json!(label));
+                        if let Some(desc) = o
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            opt.insert("description".into(), json!(desc));
+                        }
+                        Some(Value::Object(opt))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        q.insert("options".into(), Value::Array(options));
+        normalized.push(Value::Object(q));
+        keys.push((id.to_string(), question.to_string()));
+    }
+    if keys.is_empty() {
+        return None;
+    }
+    Some((Value::Array(normalized), keys))
+}
+
+/// 组装 Codex `item/tool/requestUserInput` 的 JSON-RPC 回包 `ToolRequestUserInputResponse`。
+/// 用户取消/跳过（`decision == "deny"`）回 `{ "answers": {} }`，Codex 协议约定无答案时由模型按最佳判断继续推进。
+fn codex_request_user_input_result(
+    pending: &CodexPendingApproval,
+    decision: &str,
+    answers: Option<&Value>,
+) -> Value {
+    if decision == "deny" {
+        return json!({ "answers": {} });
+    }
+    let mut mapped = serde_json::Map::new();
+    if let Some(obj) = answers.and_then(Value::as_object) {
+        for (qid, qtext) in &pending.question_keys {
+            let raw = obj.get(qid).or_else(|| obj.get(qtext));
+            let vals: Vec<String> = match raw {
+                Some(Value::String(s)) => {
+                    let t = s.trim();
+                    if t.is_empty() { Vec::new() } else { vec![t.to_string()] }
+                }
+                Some(Value::Array(arr)) => arr
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !vals.is_empty() {
+                mapped.insert(qid.clone(), json!({ "answers": vals }));
+            }
+        }
+    }
+    json!({ "answers": mapped })
+}
+
 /// 返回（事件，要发出去的消息）
 pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>, Vec<Value>) {
     let mut out = Vec::new();
@@ -3139,6 +3336,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
         st.pending.clear();
         st.summarized.clear();
         st.subscribed = false;
+        st.plan_mode_applied = false;
         st.turn = None;
         st.thread = Some(id.clone());
         st.joined = true;
@@ -3199,6 +3397,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                         st.thread = Some(tid.clone());
                         st.joined = true;
                         st.subscribed = true;
+                        st.plan_mode_applied = false;
                         st.has_rollout = purpose == Some("boot_resume");
                         st.awaiting_tui_takeover = false;
                         if model.is_some() {
@@ -3291,17 +3490,57 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
             let reason = params.get("reason").and_then(|x| x.as_str()).map(String::from);
             match m {
                 "item/tool/requestUserInput" if params.get("isBlocking").and_then(Value::as_bool) != Some(false) => {
-                    st.pending.insert(
-                        key.clone(),
-                        CodexPendingApproval { rpc_id: id.clone(), method: m.to_string(), options: Vec::new() },
-                    );
-                    out.push(ChannelEvent::ApprovalAsked { request_id: Some(key), call_id: item,
-                        name: Some("requestUserInput".into()), input: params.clone(), replyable: false, detail: None });
+                    if let Some((questions, question_keys)) = codex_request_user_input_questions(&params) {
+                        st.pending.insert(
+                            key.clone(),
+                            CodexPendingApproval {
+                                rpc_id: id.clone(),
+                                method: m.to_string(),
+                                options: Vec::new(),
+                                question_keys,
+                            },
+                        );
+                        out.push(ChannelEvent::ApprovalAsked {
+                            request_id: Some(key.clone()),
+                            call_id: item,
+                            name: Some("requestUserInput".into()),
+                            input: params.clone(),
+                            replyable: true,
+                            detail: None,
+                        });
+                        out.push(ChannelEvent::ApprovalQuestions {
+                            request_id: key,
+                            questions,
+                        });
+                    } else {
+                        st.pending.insert(
+                            key.clone(),
+                            CodexPendingApproval {
+                                rpc_id: id.clone(),
+                                method: m.to_string(),
+                                options: Vec::new(),
+                                question_keys: Vec::new(),
+                            },
+                        );
+                        out.push(ChannelEvent::ApprovalAsked {
+                            request_id: Some(key),
+                            call_id: item,
+                            name: Some("requestUserInput".into()),
+                            input: params.clone(),
+                            replyable: false,
+                            detail: None,
+                        });
+                    }
                 }
                 "mcpServer/elicitation/request" => {
                     st.pending.insert(
                         key.clone(),
-                        CodexPendingApproval { rpc_id: id.clone(), method: m.to_string(), options: Vec::new() },
+                        CodexPendingApproval {
+                            rpc_id: id.clone(),
+                            method: m.to_string(),
+                            options: Vec::new(),
+                            question_keys: Vec::new(),
+                        },
                     );
                     out.push(ChannelEvent::ApprovalAsked { request_id: Some(key), call_id: item,
                         name: Some("elicitation".into()), input: params.clone(), replyable: false, detail: None });
@@ -3310,7 +3549,12 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     let (choices, options) = codex_command_approval_choices(&params);
                     st.pending.insert(
                         key.clone(),
-                        CodexPendingApproval { rpc_id: id.clone(), method: m.to_string(), options },
+                        CodexPendingApproval {
+                            rpc_id: id.clone(),
+                            method: m.to_string(),
+                            options,
+                            question_keys: Vec::new(),
+                        },
                     );
                     let detail = codex_network_detail(&params, reason.clone()).or(reason);
                     let mut input = json!({ "command": params.get("command").cloned().unwrap_or(Value::Null) });
@@ -3334,7 +3578,12 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     let (choices, options) = codex_file_change_approval_choices(&params);
                     st.pending.insert(
                         key.clone(),
-                        CodexPendingApproval { rpc_id: id.clone(), method: m.to_string(), options },
+                        CodexPendingApproval {
+                            rpc_id: id.clone(),
+                            method: m.to_string(),
+                            options,
+                            question_keys: Vec::new(),
+                        },
                     );
                     out.push(ChannelEvent::ApprovalAsked {
                         request_id: Some(key.clone()),
@@ -3351,7 +3600,12 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 m if m.ends_with("requestApproval") || m.ends_with("Approval") => {
                     st.pending.insert(
                         key.clone(),
-                        CodexPendingApproval { rpc_id: id.clone(), method: m.to_string(), options: Vec::new() },
+                        CodexPendingApproval {
+                            rpc_id: id.clone(),
+                            method: m.to_string(),
+                            options: Vec::new(),
+                            question_keys: Vec::new(),
+                        },
                     );
                     out.push(ChannelEvent::ApprovalAsked {
                         request_id: Some(key),
@@ -5761,22 +6015,68 @@ fn set_permission_impl(tab_id: &str, tier: &str) -> Result<(), String> {
     }
 }
 
-fn codex_set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
-    let writable_roots = ch
-        .codex
-        .lock()
-        .map_err(|_| "实时通道不可用")?
-        .writable_roots
-        .clone();
-    let mut patch = codex_permission_settings(tier, &writable_roots)?;
-    codex_request(ch, "thread/settings/update", |thread| {
-        if let Some(obj) = patch.as_object_mut() {
-            obj.insert("threadId".into(), json!(thread));
+/// 发 Codex 请求并在附带 `collaborationMode` 时兼容旧版 app-server：
+/// 返回 `(result, collaboration_mode_applied)`；若服务端因不认识实验字段报错，自动去掉 `collaborationMode` 重试一次。
+fn codex_request_with_collaboration_mode(
+    ch: &Channel,
+    method: &str,
+    build_base: impl Fn(&str) -> Value,
+    collaboration_mode: Option<&Value>,
+) -> Result<(Value, bool), String> {
+    if let Some(cm) = collaboration_mode {
+        let res = codex_request(ch, method, |thread| {
+            let mut body = build_base(thread);
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("collaborationMode".into(), cm.clone());
+            }
+            body
+        });
+        match res {
+            Ok(v) => return Ok((v, true)),
+            Err(e) if codex_rejects_collaboration_mode(&e) => {}
+            Err(e) => return Err(e),
         }
-        patch
-    })?;
+    }
+    codex_request(ch, method, build_base).map(|v| (v, false))
+}
+
+fn codex_set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
+    let (writable_roots, model, effort, prev_perm, was_plan) = {
+        let st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        (
+            st.writable_roots.clone(),
+            st.current_model.clone(),
+            st.current_effort.clone(),
+            st.current_permission.clone(),
+            st.plan_mode_applied,
+        )
+    };
+    let next_tier = tier.trim();
+    let base_patch = codex_permission_settings(next_tier, &writable_roots)?;
+    let want_cm =
+        next_tier == "discuss" || was_plan || prev_perm.as_deref() == Some("discuss");
+    let cm = want_cm
+        .then(|| codex_collaboration_mode(Some(next_tier), model.as_deref(), effort.as_deref()))
+        .flatten();
+    let (_, cm_applied) = codex_request_with_collaboration_mode(
+        ch,
+        "thread/settings/update",
+        |thread| {
+            let mut patch = base_patch.clone();
+            if let Some(obj) = patch.as_object_mut() {
+                obj.insert("threadId".into(), json!(thread));
+            }
+            patch
+        },
+        cm.as_ref(),
+    )?;
     if let Ok(mut st) = ch.codex.lock() {
-        st.current_permission = Some(tier.trim().to_string());
+        st.current_permission = Some(next_tier.to_string());
+        if next_tier == "discuss" {
+            st.plan_mode_applied = cm_applied;
+        } else if cm_applied {
+            st.plan_mode_applied = false;
+        }
     }
     Ok(())
 }
@@ -5812,12 +6112,29 @@ fn codex_set_model(ch: &Channel, model: &str) -> Result<String, String> {
     if model.is_empty() {
         return Err("模型名不能为空".into());
     }
-    codex_request(ch, "thread/settings/update", |thread| {
-        json!({ "threadId": thread, "model": model })
-    })?;
+    let (perm, effort, was_plan) = {
+        let st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        (
+            st.current_permission.clone(),
+            st.current_effort.clone(),
+            st.plan_mode_applied,
+        )
+    };
+    let cm = (perm.as_deref() == Some("discuss") || was_plan)
+        .then(|| codex_collaboration_mode(perm.as_deref().or(Some("discuss")), Some(model), effort.as_deref()))
+        .flatten();
+    let (_, cm_applied) = codex_request_with_collaboration_mode(
+        ch,
+        "thread/settings/update",
+        |thread| json!({ "threadId": thread, "model": model }),
+        cm.as_ref(),
+    )?;
     let cfg = {
         let mut st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
         st.current_model = Some(model.to_string());
+        if cm_applied {
+            st.plan_mode_applied = st.current_permission.as_deref() == Some("discuss");
+        }
         codex_native_config(&st)
     };
     feed(ch, vec![ChannelEvent::NativeConfig(cfg)]);
@@ -5858,12 +6175,29 @@ fn codex_set_effort(ch: &Channel, effort: &str) -> Result<String, String> {
         } else {
             (json!(trimmed), trimmed.to_string(), trimmed.to_string())
         };
-    codex_request(ch, "thread/settings/update", |thread| {
-        json!({ "threadId": thread, "effort": wire })
-    })?;
+    let (perm, model, was_plan) = {
+        let st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        (
+            st.current_permission.clone(),
+            st.current_model.clone(),
+            st.plan_mode_applied,
+        )
+    };
+    let cm = (perm.as_deref() == Some("discuss") || was_plan)
+        .then(|| codex_collaboration_mode(perm.as_deref().or(Some("discuss")), model.as_deref(), Some(&stored)))
+        .flatten();
+    let (_, cm_applied) = codex_request_with_collaboration_mode(
+        ch,
+        "thread/settings/update",
+        |thread| json!({ "threadId": thread, "effort": wire }),
+        cm.as_ref(),
+    )?;
     let cfg = {
         let mut st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
         st.current_effort = Some(stored);
+        if cm_applied {
+            st.plan_mode_applied = st.current_permission.as_deref() == Some("discuss");
+        }
         codex_native_config(&st)
     };
     feed(ch, vec![ChannelEvent::NativeConfig(cfg)]);
@@ -5924,11 +6258,34 @@ fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
         })?;
         return Ok(());
     }
-    let result = codex_request(&ch, "turn/start", |thread| {
-        json!({ "threadId": thread, "input": [{ "type": "text", "text": text }] })
-    })?;
+    let (perm, model, effort, was_plan) = {
+        let st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        (
+            st.current_permission.clone(),
+            st.current_model.clone(),
+            st.current_effort.clone(),
+            st.plan_mode_applied,
+        )
+    };
+    let want_plan = perm.as_deref() == Some("discuss");
+    let cm = if want_plan {
+        codex_collaboration_mode(Some("discuss"), model.as_deref(), effort.as_deref())
+    } else if was_plan {
+        codex_collaboration_mode(perm.as_deref().or(Some("ask")), model.as_deref(), effort.as_deref())
+    } else {
+        None
+    };
+    let (result, cm_applied) = codex_request_with_collaboration_mode(
+        &ch,
+        "turn/start",
+        |thread| json!({ "threadId": thread, "input": [{ "type": "text", "text": text }] }),
+        cm.as_ref(),
+    )?;
     if let Ok(mut st) = ch.codex.lock() {
         st.has_rollout = true;
+        if cm_applied {
+            st.plan_mode_applied = want_plan;
+        }
         if let Some(id) = result.pointer("/turn/id").and_then(Value::as_str) {
             st.turn = Some(id.to_string());
         }
@@ -6185,7 +6542,7 @@ pub async fn chat_channel_reply(
     tab_id: String,
     request_id: String,
     decision: String,
-    // 原生模式 Claude 提问表单的答案（题目 → 选项文字）；其余审批不带
+    // 原生提问表单的答案（Claude 按题目文本、Codex 按 question.id 映射答案）；其余审批不带
     answers: Option<Value>,
     // 原生模式 Claude 拒绝时交给模型的话（「接着改方案」写的意见）；不带用默认的一句
     message: Option<String>,
@@ -6312,6 +6669,22 @@ async fn reply_impl(
                     .cloned()
                     .ok_or("这条请求已经处理过了")?
             };
+            if pending.method == "item/tool/requestUserInput" {
+                if pending.question_keys.is_empty() {
+                    return Err("这类请求请在终端里回答".into());
+                }
+                let result = codex_request_user_input_result(&pending, &decision, answers);
+                ws_send(
+                    &stream,
+                    &json!({ "jsonrpc": "2.0", "id": pending.rpc_id, "result": result }),
+                )?;
+                if let Ok(mut st) = ch.codex.lock() {
+                    st.pending.remove(&request_id);
+                }
+                // 提问表单回包已送出：立即清掉卡片（同 claude_native::reply），避免短时变为 replyable=false 闪现终端兜底卡或误拉起延迟 TUI
+                feed(&ch, vec![ChannelEvent::ApprovalResolved { request_id: Some(request_id.clone()) }]);
+                return Ok(());
+            }
             if !pending.method.ends_with("requestApproval") {
                 return Err("这类请求请在终端里回答".into());
             }
@@ -7070,6 +7443,7 @@ mod tests {
                 rpc_id: json!(1),
                 method: "item/fileChange/requestApproval".into(),
                 options: Vec::new(),
+                question_keys: Vec::new(),
             },
         );
         let (events, _) = map_codex(&started("b", "user", false, Value::Null), &mut st);
@@ -9658,6 +10032,136 @@ mod e2e {
     }
 
     #[test]
+    fn codex_collaboration_mode_maps_discuss_plan_and_writable_default() {
+        let plan = codex_collaboration_mode(Some("discuss"), Some("gpt-5.4"), Some("high")).unwrap();
+        assert_eq!(plan["mode"], "plan");
+        assert_eq!(plan["settings"]["model"], "gpt-5.4");
+        assert_eq!(plan["settings"]["reasoning_effort"], "high");
+        assert!(plan["settings"]["developer_instructions"].is_null());
+
+        let off = codex_collaboration_mode(Some("discuss"), Some("gpt-5.4"), Some("off")).unwrap();
+        assert_eq!(off["settings"]["reasoning_effort"], "none");
+
+        let def_eff = codex_collaboration_mode(Some("auto"), Some("gpt-5.4"), Some("default")).unwrap();
+        assert_eq!(def_eff["mode"], "default");
+        assert!(def_eff["settings"]["reasoning_effort"].is_null());
+
+        assert_eq!(
+            codex_collaboration_mode(Some("ask"), Some("gpt-5.4"), None).unwrap()["mode"],
+            "default"
+        );
+        assert_eq!(
+            codex_collaboration_mode(Some("full"), Some("gpt-5.4"), None).unwrap()["mode"],
+            "default"
+        );
+        assert!(codex_collaboration_mode(None, Some("gpt-5.4"), Some("high")).is_none());
+        assert!(codex_collaboration_mode(Some("discuss"), None, Some("high")).is_none());
+        assert!(codex_collaboration_mode(Some("discuss"), Some("   "), Some("high")).is_none());
+
+        assert!(codex_rejects_collaboration_mode("unknown field `collaborationMode`"));
+        assert!(codex_rejects_collaboration_mode("Invalid params: experimental API disabled"));
+        assert!(!codex_rejects_collaboration_mode("thread is busy"));
+    }
+
+    #[test]
+    fn codex_request_user_input_maps_native_questions_and_formats_rpc_reply() {
+        let mut st = CodexState::default();
+        st.thread = Some("thr-1".into());
+        let mut t = Tracker::new("t1", "codex", "codex");
+        let req = json!({
+            "id": 42,
+            "method": "item/tool/requestUserInput",
+            "params": {
+                "threadId": "thr-1",
+                "turnId": "turn-1",
+                "itemId": "item-1",
+                "isBlocking": true,
+                "questions": [
+                    {
+                        "id": "lang_choice",
+                        "header": "语言",
+                        "question": "用哪种语言写脚本？Bearer sk-live-secret-123456",
+                        "isOther": false,
+                        "isSecret": false,
+                        "options": [
+                            { "label": "Python", "description": "跨平台脚本" },
+                            { "label": "Node.js", "description": "直接复用前端环境" }
+                        ]
+                    },
+                    {
+                        "id": "api_token",
+                        "header": "密钥",
+                        "question": "可选 webhook token",
+                        "isOther": true,
+                        "isSecret": true,
+                        "options": null
+                    }
+                ]
+            }
+        });
+        for ev in map_codex(&req, &mut st).0 {
+            t.apply(ev, 1);
+        }
+        assert_eq!(t.snap.turn.as_ref().unwrap().status, "awaiting_approval");
+        let a = t.snap.approval.as_ref().unwrap();
+        assert!(a.replyable, "带有效题目的 Codex requestUserInput 应为原生可回复提问卡");
+        assert_eq!(a.request_id.as_deref(), Some("42"));
+        assert_eq!(a.tool_name.as_deref(), Some("requestUserInput"));
+        let qs = a.questions.as_ref().and_then(Value::as_array).expect("questions 应已写入快照");
+        assert_eq!(qs.len(), 2);
+        assert_eq!(qs[0]["id"], "lang_choice");
+        assert_eq!(qs[0]["isOther"], false);
+        assert_eq!(qs[1]["id"], "api_token");
+        assert_eq!(qs[1]["isSecret"], true);
+        assert_eq!(qs[1]["options"], json!([]));
+
+        // 出站脱敏：题目正文中的敏感串被脱敏，同时保留 question.id 原值
+        let out = outbound(&t.snap);
+        let out_qs = out.approval.as_ref().unwrap().questions.as_ref().unwrap().as_array().unwrap();
+        assert_eq!(out_qs[0]["id"], "lang_choice");
+        assert!(!out_qs[0]["question"].as_str().unwrap().contains("sk-live-secret-123456"));
+
+        let pending = st.pending.get("42").expect("pending 应登记该请求");
+        // 按 id 映射答案
+        let by_id = codex_request_user_input_result(
+            pending,
+            "allow",
+            Some(&json!({ "lang_choice": "Python", "api_token": "tok_abc" })),
+        );
+        assert_eq!(
+            by_id,
+            json!({
+                "answers": {
+                    "lang_choice": { "answers": ["Python"] },
+                    "api_token": { "answers": ["tok_abc"] }
+                }
+            })
+        );
+        // 兼容按题目文本作键回退，空答案忽略
+        let by_question = codex_request_user_input_result(
+            pending,
+            "allow",
+            Some(&json!({
+                "用哪种语言写脚本？Bearer sk-live-secret-123456": "Node.js",
+                "api_token": "   "
+            })),
+        );
+        assert_eq!(
+            by_question,
+            json!({ "answers": { "lang_choice": { "answers": ["Node.js"] } } })
+        );
+        // 取消 / 跳过回空 answers
+        assert_eq!(codex_request_user_input_result(pending, "deny", None), json!({ "answers": {} }));
+
+        // 结案后 native_questions 应清掉
+        for ev in map_codex(&json!({"method":"serverRequest/resolved","params":{"threadId":"thr-1","requestId":42}}), &mut st).0 {
+            t.apply(ev, 2);
+        }
+        assert!(t.snap.approval.is_none());
+        assert!(t.native_questions.is_empty());
+    }
+
+    #[test]
     fn codex_attach_args_handles_rollout_resume_and_zero_turn_fresh_attach() {
         let cfg = CodexLazyTuiConfig {
             binary: PathBuf::from("codex"),
@@ -10570,5 +11074,378 @@ mod e2e {
             last3.turn
         );
         println!("OpenCode Phase 2 通过：无头接回已有对话 ({resumed_sid}) 立即发首句零竞态全绿！");
+    }
+
+    /// 端到端实测本机真实 `codex app-server`：
+    /// 1) 「先出方案」（`discuss`）首轮自动带 `collaborationMode: plan`，真实解锁 `request_user_input` 工具；
+    /// 2) 假 Responses 网关触发 `request_user_input` → Mesa 快照出现 `replyable=true` 且带结构化 `questions` 的原生提问卡；
+    /// 3) 调 `reply_impl` 按 `question.id` 回传答案 → 卡片立即结案（不闪兜底卡），Codex 收到 `function_call_output` 完成本轮；
+    /// 4) 调 `set_permission_impl("auto")` 切出「先出方案」→ 第二轮回落 `default` 模式（不再携带 `request_user_input` 工具）。
+    #[test]
+    #[ignore]
+    fn e2e_codex_plan_mode_and_request_user_input() {
+        let bin = crate::agents::resolve_binary("codex").expect("本机已装 codex");
+        let home = std::env::temp_dir().join(format!("mesa-e2e-plan-ask-{}", uuid::Uuid::new_v4().simple()));
+        let work = home.join("work");
+        let codex_home = home.join(".codex");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&codex_home).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock responses");
+        let port = listener.local_addr().unwrap().port();
+        let stop_srv = Arc::new(AtomicBool::new(false));
+        let stop_bg = stop_srv.clone();
+        let seen_bodies: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let bodies_bg = seen_bodies.clone();
+        let _ = listener.set_nonblocking(true);
+
+        let srv_handle = std::thread::spawn(move || {
+            let read_http = |s: &mut TcpStream| -> Option<(String, Vec<u8>)> {
+                let _ = s.set_nonblocking(false);
+                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let header_end = loop {
+                    let n = s.read(&mut tmp).ok()?;
+                    if n == 0 { return None; }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+                let mut content_len: Option<usize> = None;
+                let mut chunked = false;
+                for line in head.lines().skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.eq_ignore_ascii_case("content-length") {
+                            content_len = v.trim().parse().ok();
+                        } else if k.eq_ignore_ascii_case("transfer-encoding")
+                            && v.to_ascii_lowercase().contains("chunked")
+                        {
+                            chunked = true;
+                        }
+                    }
+                }
+                let mut rest = buf.split_off(header_end);
+                if let Some(len) = content_len {
+                    while rest.len() < len {
+                        let n = s.read(&mut tmp).ok()?;
+                        if n == 0 { break; }
+                        rest.extend_from_slice(&tmp[..n]);
+                    }
+                    rest.truncate(len);
+                    return Some((head, rest));
+                }
+                if chunked {
+                    let mut decoded = Vec::new();
+                    let mut pos = 0usize;
+                    loop {
+                        while !rest[pos..].windows(2).any(|w| w == b"\r\n") {
+                            let n = s.read(&mut tmp).ok()?;
+                            if n == 0 { return Some((head, decoded)); }
+                            rest.extend_from_slice(&tmp[..n]);
+                        }
+                        let crlf = rest[pos..].windows(2).position(|w| w == b"\r\n").unwrap();
+                        let size_hex = String::from_utf8_lossy(&rest[pos..pos + crlf]);
+                        let size = usize::from_str_radix(size_hex.split(';').next().unwrap_or("").trim(), 16).ok()?;
+                        pos += crlf + 2;
+                        if size == 0 {
+                            break;
+                        }
+                        while rest.len() < pos + size + 2 {
+                            let n = s.read(&mut tmp).ok()?;
+                            if n == 0 { break; }
+                            rest.extend_from_slice(&tmp[..n]);
+                        }
+                        decoded.extend_from_slice(&rest[pos..pos + size]);
+                        pos += size + 2;
+                    }
+                    return Some((head, decoded));
+                }
+                Some((head, rest))
+            };
+            while !stop_bg.load(Ordering::Acquire) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                let Some((head, raw_body)) = read_http(&mut stream) else { continue };
+                let req_line = head.lines().next().unwrap_or("");
+                if req_line.starts_with("GET ") {
+                    let body = json!({"object":"list","data":[{"id":"e2e-plan-model","object":"model","owned_by":"e2e"}]}).to_string();
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                    continue;
+                }
+                let body: Value = serde_json::from_slice(&raw_body).unwrap_or(Value::Null);
+                let raw_str = String::from_utf8_lossy(&raw_body).into_owned();
+                let model = body.get("model").and_then(Value::as_str).unwrap_or("e2e-plan-model").to_string();
+                let has_req_input_tool = body
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| arr.iter().any(|t| t.get("name").and_then(Value::as_str) == Some("request_user_input")));
+                let has_tool_output = raw_str.contains("\"function_call_output\"");
+                bodies_bg.lock().unwrap().push(body.clone());
+
+                let mut sse = String::new();
+                let mut push_ev = |name: &str, data: Value| {
+                    sse.push_str(&format!("event: {name}\ndata: {}\n\n", data));
+                };
+                let base_resp = json!({
+                    "id": "resp_e2e_plan",
+                    "object": "response",
+                    "created_at": 1700000000,
+                    "status": "in_progress",
+                    "model": model,
+                    "output": []
+                });
+                push_ev("response.created", json!({ "type": "response.created", "response": base_resp }));
+
+                let item = if has_req_input_tool && !has_tool_output && raw_str.contains("ASK_NOW") {
+                    let args_str = json!({
+                        "questions": [{
+                            "id": "q_fmt",
+                            "header": "格式",
+                            "question": "周报希望输出哪种格式？",
+                            "options": [
+                                { "label": "Markdown", "description": "纯文本格式" },
+                                { "label": "HTML", "description": "带样式网页" }
+                            ]
+                        }]
+                    })
+                    .to_string();
+                    let item = json!({
+                        "id": "fc_ask_1",
+                        "type": "function_call",
+                        "status": "completed",
+                        "call_id": "call_ask_1",
+                        "name": "request_user_input",
+                        "arguments": args_str
+                    });
+                    push_ev("response.output_item.added", json!({
+                        "type": "response.output_item.added",
+                        "output_index": 0,
+                        "item": { "id": "fc_ask_1", "type": "function_call", "status": "in_progress", "call_id": "call_ask_1", "name": "request_user_input", "arguments": "" }
+                    }));
+                    push_ev("response.function_call_arguments.delta", json!({
+                        "type": "response.function_call_arguments.delta",
+                        "item_id": "fc_ask_1",
+                        "output_index": 0,
+                        "delta": args_str
+                    }));
+                    push_ev("response.function_call_arguments.done", json!({
+                        "type": "response.function_call_arguments.done",
+                        "item_id": "fc_ask_1",
+                        "output_index": 0,
+                        "arguments": args_str
+                    }));
+                    push_ev("response.output_item.done", json!({ "type": "response.output_item.done", "output_index": 0, "item": item }));
+                    item
+                } else {
+                    let text = if has_tool_output {
+                        "已收到你的选择，这是整理好的周报方案。"
+                    } else {
+                        "已切回执行模式并开始实施。"
+                    };
+                    let item = json!({
+                        "id": "msg_plan_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{ "type": "output_text", "text": text, "annotations": [] }]
+                    });
+                    push_ev("response.output_item.added", json!({
+                        "type": "response.output_item.added",
+                        "output_index": 0,
+                        "item": { "id": "msg_plan_1", "type": "message", "role": "assistant", "status": "in_progress", "content": [] }
+                    }));
+                    push_ev("response.output_text.delta", json!({
+                        "type": "response.output_text.delta",
+                        "item_id": "msg_plan_1",
+                        "output_index": 0,
+                        "content_index": 0,
+                        "delta": text
+                    }));
+                    push_ev("response.output_text.done", json!({
+                        "type": "response.output_text.done",
+                        "item_id": "msg_plan_1",
+                        "output_index": 0,
+                        "content_index": 0,
+                        "text": text
+                    }));
+                    push_ev("response.output_item.done", json!({ "type": "response.output_item.done", "output_index": 0, "item": item }));
+                    item
+                };
+                push_ev(
+                    "response.completed",
+                    json!({
+                        "type": "response.completed",
+                        "response": {
+                            "id": "resp_e2e_plan",
+                            "object": "response",
+                            "created_at": 1700000000,
+                            "status": "completed",
+                            "model": model,
+                            "output": [item],
+                            "usage": {
+                                "input_tokens": 10,
+                                "output_tokens": 5,
+                                "total_tokens": 15,
+                                "input_tokens_details": { "cached_tokens": 0 },
+                                "output_tokens_details": { "reasoning_tokens": 0 }
+                            }
+                        }
+                    }),
+                );
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n{sse}"
+                );
+            }
+        });
+
+        let config_toml = format!(
+            "model = \"e2e-plan-model\"\nmodel_provider = \"mesa_mock\"\n[model_providers.mesa_mock]\nname = \"mesa_mock\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\nenv_key = \"OPENAI_API_KEY\"\nwire_api = \"responses\"\n"
+        );
+        std::fs::write(codex_home.join("config.toml"), config_toml).unwrap();
+
+        let home_s = home.to_string_lossy().into_owned();
+        let work_s = work.to_string_lossy().into_owned();
+        let env = vec![
+            ("OPENAI_API_KEY".into(), "sk-e2e-mock-key".into()),
+            ("CODEX_API_KEY".into(), "sk-e2e-mock-key".into()),
+            ("HOME".into(), home_s.clone()),
+            ("USERPROFILE".into(), home_s),
+            ("CODEX_HOME".into(), codex_home.to_string_lossy().into_owned()),
+        ];
+        let args = vec!["-m".into(), "e2e-plan-model".into()];
+        let (prepared, _pid, _attach_cfg) = prepare_codex_headless(
+            Some("e2e-plan-ask"),
+            &work_s,
+            &bin,
+            &args,
+            &env,
+            &env,
+            &[],
+            Some("discuss"),
+            None,
+        )
+        .expect("应成功启动无头 Codex（discuss 档）");
+        let snaps: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps_bg = snaps.clone();
+        start_with_sink(
+            "e2e-plan-ask-pty",
+            prepared,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+
+        // 等待线程绑定完成
+        let t0 = Instant::now();
+        loop {
+            assert!(t0.elapsed() < Duration::from_secs(15), "超时未绑定线程");
+            let cur = snaps.lock().unwrap().last().cloned();
+            if cur.as_ref().is_some_and(|s| s.connection == Some("connected") && s.session_id.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+
+        // Turn 1（先出方案）：应自动进入 Plan 模式解锁 request_user_input 并弹出原生提问卡
+        send_impl("e2e-plan-ask", "ASK_NOW 请先用提问工具确认周报格式").expect("Plan 首轮 turn/start 应成功");
+        let mut answered_ask = false;
+        let mut saw_unreplyable_flash = false;
+        let t1 = Instant::now();
+        while t1.elapsed() < Duration::from_secs(25) {
+            let last = snaps.lock().unwrap().last().cloned().unwrap_or_default();
+            if !answered_ask {
+                if let Some(a) = last.approval.as_ref() {
+                    if a.tool_name.as_deref() == Some("requestUserInput") {
+                        assert!(a.replyable, "Codex requestUserInput 应为 replyable=true: {a:?}");
+                        let qs = a.questions.as_ref().and_then(Value::as_array).expect("应携带结构化 questions");
+                        assert_eq!(qs.len(), 1);
+                        assert_eq!(qs[0]["id"], "q_fmt");
+                        let rid = a.request_id.as_deref().unwrap().to_string();
+                        tauri::async_runtime::block_on(reply_impl(
+                            "e2e-plan-ask",
+                            &rid,
+                            "allow",
+                            Some(&json!({ "q_fmt": "Markdown" })),
+                            None,
+                        ))
+                        .expect("回复 requestUserInput 应成功");
+                        answered_ask = true;
+                    }
+                }
+            } else if last.approval.as_ref().is_some_and(|a| !a.replyable) {
+                saw_unreplyable_flash = true;
+            }
+            if last.turn.as_ref().is_some_and(|t| matches!(t.status, "completed" | "failed" | "cancelled")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        let turn1 = snaps.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(answered_ask, "应收到原生 requestUserInput 提问卡并完成回传");
+        assert!(!saw_unreplyable_flash, "回复提问卡后不得闪现 replyable=false 兜底态");
+        assert_eq!(turn1.turn.as_ref().map(|t| t.status), Some("completed"), "Plan 首轮应完成: {:?}", turn1.turn);
+
+        // 切出先出方案（按方案开工 → auto），验证第二轮退出 Plan 模式
+        set_permission_impl("e2e-plan-ask", "auto").expect("切出 discuss 到 auto 应成功");
+        let prev_seq = turn1.turn.as_ref().map(|t| t.seq).unwrap_or(0);
+        send_impl("e2e-plan-ask", "按上面的方案开始实施。").expect("切出后第二轮应成功");
+        let t2 = Instant::now();
+        while t2.elapsed() < Duration::from_secs(20) {
+            let last = snaps.lock().unwrap().last().cloned().unwrap_or_default();
+            if last.turn.as_ref().is_some_and(|t| t.seq > prev_seq && matches!(t.status, "completed" | "failed" | "cancelled")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        let turn2 = snaps.lock().unwrap().last().cloned().unwrap_or_default();
+        close_for_pty("e2e-plan-ask-pty");
+        stop_srv.store(true, Ordering::Release);
+        let _ = srv_handle.join();
+        let _ = std::fs::remove_dir_all(&home);
+
+        assert_eq!(turn2.turn.as_ref().map(|t| t.status), Some("completed"), "切出 Plan 后第二轮应完成: {:?}", turn2.turn);
+
+        let bodies = seen_bodies.lock().unwrap();
+        assert!(bodies.len() >= 3, "应至少发出 3 次模型请求（提问、答复后出方案、切出 Plan 后实施），实际 {}", bodies.len());
+        let has_tool = |b: &Value, name: &str| {
+            b.get("tools")
+                .and_then(Value::as_array)
+                .is_some_and(|arr| arr.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(name)))
+        };
+        assert!(has_tool(&bodies[0], "request_user_input"), "先出方案首轮应进入 Plan 模式并暴露 request_user_input 工具");
+        let req2_str = bodies[1].to_string();
+        assert!(req2_str.contains("Markdown"), "第二轮请求应带回用户选中的 Markdown 答案: {req2_str}");
+        let last_req = bodies.last().unwrap();
+        let dev_texts = |b: &Value| -> Vec<String> {
+            b.get("input")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|m| m.get("role").and_then(Value::as_str) == Some("developer"))
+                        .map(|m| m.to_string())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let req0_devs = dev_texts(&bodies[0]).join("\n");
+        let last_devs = dev_texts(last_req);
+        let last_dev = last_devs.last().cloned().unwrap_or_default();
+        assert!(
+            req0_devs.contains("Plan Mode"),
+            "先出方案首轮应注入 Codex 内置 Plan Mode 协作指令：{req0_devs}"
+        );
+        assert!(
+            last_dev.contains("Default mode") || last_dev.contains("Default Mode"),
+            "切出先出方案后应注入 Codex 内置 Default mode 协作指令，实际最新 developer 消息：{last_dev}"
+        );
+        println!("Codex Plan 模式 + requestUserInput 原生提问卡端到端实测全绿！（共 {} 次模型请求）", bodies.len());
     }
 }

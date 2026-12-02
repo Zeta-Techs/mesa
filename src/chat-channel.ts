@@ -577,9 +577,18 @@ export function approvalTitle(a: ChannelApproval, agentLabel: string): string {
   return base;
 }
 
-/** 眼下这一问聊天层卡上就能答（Codex / Qwen / OpenCode 经官方通道）：不必再把终端拉出来 */
+/** 眼下这一问聊天层卡上就能答（Codex / Qwen / OpenCode 经官方通道，或原生结构化提问表单）：不必再把终端拉出来 */
 export function channelCanAnswer(snap: ChatChannelSnapshot | null, agent: string | null): boolean {
-  return Boolean(snap?.connection !== "disconnected" && snap?.approval && approvalChoices(snap.approval, agent).length);
+  if (!snap || snap.connection === "disconnected" || !snap.approval) return false;
+  if (
+    snap.approval.replyable &&
+    snap.approval.requestId &&
+    Array.isArray(snap.approval.questions) &&
+    snap.approval.questions.length > 0
+  ) {
+    return true;
+  }
+  return approvalChoices(snap.approval, agent).length > 0;
 }
 
 /**
@@ -615,12 +624,13 @@ export interface ApprovalChoice {
   receipt?: string | null;
 }
 
-/** 可从聊天层答的审批给哪几个按钮（只摆 CLI 支持的，不替用户选） */
+/** 可从聊天层答的审批给哪几个按钮（只摆 CLI 支持的，不替用户选）；提问表单由 AskCard 接管，不生成允许/拒绝按钮 */
 export function approvalChoices(
   a: ChannelApproval,
   agent: string | null,
 ): ApprovalChoice[] {
   if (!a.replyable || !a.requestId) return [];
+  if (isQuestionApproval(a) || (Array.isArray(a.questions) && a.questions.length > 0)) return [];
   if (a.choices && a.choices.length > 0) {
     return a.choices.map((c) => ({
       decision: c.kind,

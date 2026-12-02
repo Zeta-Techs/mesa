@@ -67,6 +67,10 @@ export interface AskQuestion extends AskBase {
   freeText: string | null;
   /** 多选题「自己写」那一项勾上没有 */
   freeChecked: boolean | null;
+  /** 是否允许自由输入（Codex `isOther === false` 且带预设选项时为 false，其余默认 true） */
+  allowFree?: boolean;
+  /** 是否为敏感输入（Codex `isSecret === true`：卡片内掩码输入、确认页掩码展示，不走聊天底栏明文） */
+  secret?: boolean;
 }
 
 export interface AskReview extends AskBase {

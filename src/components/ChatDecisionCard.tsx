@@ -1230,7 +1230,15 @@ function AskCard({
         <>
           {form.kind === "question" && (
             <span className="mr-auto text-micro text-l4">
-              {form.options.length > 0 && form.options.length <= 9 ? "按序号选，" : ""}也可以在下面的输入框里写答案
+              {form.secret
+                ? "请在上方掩码输入框中填写"
+                : form.allowFree === false && form.options.length > 0
+                  ? form.options.length <= 9
+                    ? "点选或按序号选择"
+                    : "点选上方选项"
+                  : form.options.length === 0
+                    ? "在上方或下面的输入框里写答案"
+                    : `${form.options.length <= 9 ? "按序号选，" : ""}也可以在下面的输入框里写答案`}
             </span>
           )}
           {form.kind === "review" && form.current !== null && form.tabs.length > 1 && (
@@ -1312,7 +1320,12 @@ function AskQuestionBody({
   onAction: (a: AskAction) => void;
 }) {
   const [draft, setDraft] = useState("");
+  useEffect(() => {
+    setDraft("");
+  }, [form.current]);
   const multi = form.multiSelect;
+  const allowFree = form.allowFree !== false || form.options.length === 0;
+  const secret = form.secret === true;
   const hasDraft = Boolean(draft.trim());
   const numbered = form.options.length > 0 && form.options.length <= 9;
   const ref = useRef<HTMLDivElement>(null);
@@ -1338,7 +1351,7 @@ function AskQuestionBody({
   }, [numbered]);
   function sendDraft() {
     const text = draft.trim();
-    if (!text || pending) return;
+    if (!text || pending || !allowFree) return;
     onAction({ kind: "text", text });
     setDraft("");
   }
@@ -1357,49 +1370,61 @@ function AskQuestionBody({
           onClick={() => onAction({ kind: "pick", index: i })}
         />
       ))}
-      {/* 最后一项「自己写」：字写在终端那一行里，单选写完就交，多选写进去自动勾上 */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          sendDraft();
-        }}
-        className="flex items-center gap-3 border-t border-hairline/80 px-4 py-1.5 transition-colors focus-within:bg-hover"
-      >
-        {multi && form.freeText ? (
-          <ChoiceMark multi checked={Boolean(form.freeChecked)} />
-        ) : (
-          <span className="flex size-4 shrink-0 items-center justify-center text-l4" aria-hidden="true">
-            <PenLine size={13} strokeWidth={1.8} />
-          </span>
-        )}
-        <input
-          value={draft}
-          disabled={pending}
-          onChange={(e) => setDraft(e.target.value)}
-          aria-label="自己写答案"
-          placeholder={
-            form.freeText
-              ? `已写「${form.freeText}」，再写会替换`
-              : multi
-                ? "还有别的？写上会自动勾上"
-                : "都不合适？写你自己的答案"
-          }
-          className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-mesa-amber outline-none placeholder:text-l4 disabled:opacity-60"
-        />
-        <button
-          type="submit"
-          disabled={pending || !hasDraft}
-          title={multi ? "写进去并勾上" : "就答这个"}
-          aria-label={multi ? "写进去并勾上" : "就答这个"}
-          className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-            !pending && hasDraft
-              ? "bg-l1 text-canvas hover:opacity-90"
-              : "text-l4 opacity-40"
-          }`}
+      {/* 最后一项「自己写」：字写在终端那一行里，单选写完就交，多选写进去自动勾上；纯选择题（allowFree=false）隐藏 */}
+      {allowFree && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendDraft();
+          }}
+          className="flex items-center gap-3 border-t border-hairline/80 px-4 py-1.5 transition-colors focus-within:bg-hover"
         >
-          <CornerDownLeft size={13} strokeWidth={2} aria-hidden="true" />
-        </button>
-      </form>
+          {multi && form.freeText ? (
+            <ChoiceMark multi checked={Boolean(form.freeChecked)} />
+          ) : (
+            <span className="flex size-4 shrink-0 items-center justify-center text-l4" aria-hidden="true">
+              <PenLine size={13} strokeWidth={1.8} />
+            </span>
+          )}
+          <input
+            type={secret ? "password" : "text"}
+            autoComplete={secret ? "off" : undefined}
+            value={draft}
+            disabled={pending}
+            onChange={(e) => setDraft(e.target.value)}
+            aria-label={secret ? "输入敏感答案" : "自己写答案"}
+            placeholder={
+              form.freeText
+                ? secret
+                  ? "已填写内容，再写会替换"
+                  : `已写「${form.freeText}」，再写会替换`
+                : form.options.length === 0
+                  ? secret
+                    ? "输入敏感内容（将掩码隐藏）"
+                    : "输入你的回答"
+                  : multi
+                    ? "还有别的？写上会自动勾上"
+                    : secret
+                      ? "都不合适？输入自定义内容（掩码隐藏）"
+                      : "都不合适？写你自己的答案"
+            }
+            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-mesa-amber outline-none placeholder:text-l4 disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            disabled={pending || !hasDraft}
+            title={multi ? "写进去并勾上" : "就答这个"}
+            aria-label={multi ? "写进去并勾上" : "就答这个"}
+            className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+              !pending && hasDraft
+                ? "bg-l1 text-canvas hover:opacity-90"
+                : "text-l4 opacity-40"
+            }`}
+          >
+            <CornerDownLeft size={13} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </form>
+      )}
     </div>
   );
 }

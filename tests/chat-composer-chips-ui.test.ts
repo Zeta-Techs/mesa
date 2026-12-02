@@ -2508,6 +2508,70 @@ test("提问卡：多题写明还剩几题没答、选项标序号且数字键�
     assert.deepEqual(actions.at(-1), { kind: "tab", index: 1 }, "点那一题回去答");
     await ui.click("提交回答");
     assert.deepEqual(actions.at(-1), { kind: "confirm" });
+
+    // Codex requestUserInput：纯选择题（allowFree=false）隐藏自由输入框；敏感题（secret=true）渲染 password 输入框且确认页掩码
+    const codexQs: NativeQuestion[] = [
+      {
+        id: "lang",
+        question: "目标语言？",
+        header: "语言",
+        multiSelect: false,
+        allowFree: false,
+        secret: false,
+        options: [{ label: "Python", description: null }, { label: "TS", description: null }],
+      },
+      {
+        id: "tok",
+        question: "推送密钥",
+        header: "密钥",
+        multiSelect: false,
+        allowFree: true,
+        secret: true,
+        options: [],
+      },
+    ];
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "codex-ask-0",
+          title: "Codex 在问你",
+          options: [],
+          ask: { form: nativeAskForm(codexQs, initialNativeAsk(codexQs)), pending: false, onAction: () => {} },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    assert.equal(ui.el.querySelector("input"), null, "纯选择题不应渲染自由输入框");
+    assert.match(ui.el.textContent ?? "", /点选或按序号选择/);
+
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "codex-ask-1",
+          title: "Codex 在问你",
+          options: [],
+          ask: { form: nativeAskForm(codexQs, { current: 1, picks: [["Python"], []], free: [null, null] }), pending: false, onAction: () => {} },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    const pwd = ui.el.querySelector<HTMLInputElement>('input[type="password"]');
+    assert.ok(pwd, "敏感输入题应渲染 password 类型输入框");
+    assert.match(ui.el.textContent ?? "", /请在上方掩码输入框中填写/);
+
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "codex-ask-review",
+          title: "Codex 在问你",
+          options: [],
+          ask: { form: nativeAskForm(codexQs, { current: 2, picks: [["Python"], []], free: [null, "my-secret-token"] }), pending: false, onAction: () => {} },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    assert.ok(!(ui.el.textContent ?? "").includes("my-secret-token"), "确认页不得明文回显敏感内容");
+    assert.match(ui.el.textContent ?? "", /••••••/);
   } finally {
     await ui.close();
   }

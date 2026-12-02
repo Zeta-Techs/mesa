@@ -71,3 +71,64 @@ test("确认页提示没答完的题；整组不答 / 先聊聊 = 取消", () =>
   assert.deepEqual(applyNativeAsk(qs, initialNativeAsk(qs), { kind: "chat" }).result, { kind: "cancel" });
   assert.equal(applyNativeAsk(qs, st, { kind: "tab", index: 0 }).state.current, 0, "能切回去改");
 });
+
+test("Codex requestUserInput：按 question.id 作键，支持纯选择题（isOther=false）、无预设选项与敏感输入掩码", () => {
+  const qs = parseNativeQuestions([
+    {
+      id: "fmt_choice",
+      header: "输出格式",
+      question: "周报希望输出什么格式？",
+      isOther: false,
+      isSecret: false,
+      options: [
+        { label: "Markdown", description: "适合 Git / 飞书粘贴" },
+        { label: "HTML", description: "带样式邮件正文" },
+      ],
+    },
+    {
+      id: "webhook_secret",
+      header: "密钥",
+      question: "请输入推送密钥",
+      isOther: false,
+      isSecret: true,
+      options: null,
+    },
+  ]);
+  assert.equal(qs.length, 2);
+  assert.equal(qs[0].id, "fmt_choice");
+  assert.equal(qs[0].allowFree, false, "带预设选项且 isOther=false 禁止自由输入");
+  assert.equal(qs[1].id, "webhook_secret");
+  assert.equal(qs[1].allowFree, true, "无预设选项时即使 isOther=false 也要允许输入");
+  assert.equal(qs[1].secret, true);
+
+  let st = initialNativeAsk(qs);
+  const f0 = nativeAskForm(qs, st);
+  assert.equal(f0.kind, "question");
+  assert.equal(f0.allowFree, false);
+  assert.ok(!f0.rows.some((r) => r.kind === "free"), "纯选择题不含 free 行");
+  // 纯选择题忽略自由文本输入
+  const ignored = applyNativeAsk(qs, st, { kind: "text", text: "随便写" });
+  assert.equal(ignored.result, null);
+  assert.equal(ignored.state.current, 0);
+  // 选中第一题进入第二题
+  st = applyNativeAsk(qs, st, { kind: "pick", index: 0 }).state;
+  assert.equal(st.current, 1);
+  const f1 = nativeAskForm(qs, st);
+  assert.equal(f1.kind, "question");
+  assert.equal(f1.allowFree, true);
+  assert.equal(f1.secret, true);
+  assert.ok(f1.rows.some((r) => r.kind === "free"));
+  // 输入敏感内容进入确认页
+  st = applyNativeAsk(qs, st, { kind: "text", text: "sec_9988" }).state;
+  assert.equal(st.current, 2);
+  const review = nativeAskForm(qs, st);
+  assert.equal(review.kind, "review");
+  assert.equal(review.answers[0].answer, "Markdown");
+  assert.equal(review.answers[1].answer, "••••••", "确认页对敏感输入做掩码展示");
+  // 提交时仍以原始 id 与明文值回传给后端
+  const done = applyNativeAsk(qs, st, { kind: "confirm" });
+  assert.deepEqual(done.result, {
+    kind: "submit",
+    answers: { fmt_choice: "Markdown", webhook_secret: "sec_9988" },
+  });
+});

@@ -1696,7 +1696,7 @@ export default function ChatSurface({
       decision!.options[Number(picked[1]) - 1].onClick();
       return null;
     }
-    // 提问表单开着时（终端读屏或原生模式 AskUserQuestion），输入框里写的就是当前题的自由回答；
+    // 提问表单开着时（终端读屏或原生模式 AskUserQuestion / Codex requestUserInput），输入框里写的就是当前题的自由回答；
     // 确认页没有地方写字，让人先在卡片上提交或取消
     if (decision?.ask) {
       if (decision.ask.pending) return "上一步还在交给终端，稍等一下再发";
@@ -1708,6 +1708,8 @@ export default function ChatSurface({
         decision.ask.onAction({ kind: "pick", index: Number(n[1]) - 1 });
         return null;
       }
+      if (form.secret) return "这一题是敏感输入，请在上方卡片的掩码输入框里填写";
+      if (form.allowFree === false && form.options.length > 0) return "请从上方卡片的选项里点选，或输入对应序号";
       decision.ask.onAction({ kind: "text", text, submit: true });
       return null;
     }

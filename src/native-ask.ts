@@ -1,17 +1,23 @@
 /**
- * 原生模式 Claude 的提问表单（docs/design-chat-native-mode.md 第 3 期，tests/native-ask.test.ts）。
+ * 原生模式结构化提问表单（Claude `AskUserQuestion` 与 Codex `item/tool/requestUserInput`，tests/native-ask.test.ts）。
  *
- * 终端模式下提问表单是读屏认出来的（tui-ask.ts），答一题要按键；原生模式下 AskUserQuestion 经 can_use_tool 直接把题目
- * 结构给过来（ApprovalDto.questions），答案经通道一次交回（updatedInput.answers = {题目: 答案}）。这里把题目 + 已选的
- * 画成和终端模式同一种表单（ClaudeAsk，ChatDecisionCard 照画），并把表单上的操作（AskAction）落成新的已选或最终答案。
- * 交法同终端：只有一道单选题时选了就交；多题或多选题选完到确认页再交。多选的答案按选中顺序用「, 」连起来。
+ * 终端模式下提问表单是读屏认出来的（tui-ask.ts），答一题要按键；原生模式下由通道直接把题目结构给过来
+ * （ApprovalDto.questions），答案经通道一次交回（Claude 按题目文本作键，Codex 按 question.id 作键）。
+ * 这里把题目 + 已选的画成和终端模式同一种表单（ClaudeAsk，ChatDecisionCard 照画），并把表单上的操作（AskAction）
+ * 落成新的已选或最终答案。交法同终端：只有一道单选题时选了就交；多题或多选题选完到确认页再交。多选答案按选中顺序用「, 」连起来。
  */
 import type { AskAction, AskRow, ClaudeAsk } from "./tui-ask";
 
 export interface NativeQuestion {
+  /** Codex `requestUserInput` 的题目 id；Claude `AskUserQuestion` 不带（缺省 / null，提交时按题目文本作键） */
+  id?: string | null;
   question: string;
   header: string | null;
   multiSelect: boolean;
+  /** 是否允许手写自定义答案（Codex `isOther === false` 且有预设选项时为 false；缺省或无预设选项时为 true） */
+  allowFree?: boolean;
+  /** 是否敏感输入（Codex `isSecret === true`；缺省为 false） */
+  secret?: boolean;
   options: { label: string; description: string | null }[];
 }
 
@@ -26,7 +32,7 @@ export interface NativeAskState {
 
 export type NativeAskResult = { kind: "submit"; answers: Record<string, string> } | { kind: "cancel" } | null;
 
-/** ApprovalDto.questions（AskUserQuestion 的 questions 原样）→ 题目表；认不出的题跳过 */
+/** ApprovalDto.questions（Claude AskUserQuestion / Codex requestUserInput 题目表）→ 题目表；认不出的题跳过 */
 export function parseNativeQuestions(raw: unknown): NativeQuestion[] {
   if (!Array.isArray(raw)) return [];
   const out: NativeQuestion[] = [];
@@ -47,9 +53,12 @@ export function parseNativeQuestions(raw: unknown): NativeQuestion[] {
           .filter((o): o is { label: string; description: string | null } => o !== null)
       : [];
     out.push({
+      id: typeof r.id === "string" && r.id.trim() ? r.id.trim() : null,
       question: r.question,
       header: typeof r.header === "string" && r.header.trim() ? r.header : null,
       multiSelect: r.multiSelect === true,
+      allowFree: r.isOther !== false || options.length === 0,
+      secret: r.isSecret === true,
       options,
     });
   }
@@ -82,14 +91,19 @@ export function nativeAskForm(qs: NativeQuestion[], st: NativeAskState): ClaudeA
       current: qs.length,
       rows: [{ kind: "confirm" }, { kind: "cancel" }],
       cursor: 0,
-      answers: qs.map((q, i) => ({ question: q.question, answer: answerOf(st, i) })),
+      answers: qs.map((q, i) => {
+        const ans = answerOf(st, i);
+        return { question: q.question, answer: q.secret && ans ? "••••••" : ans };
+      }),
       warning: unanswered ? "还有题没答" : null,
     };
   }
   const q = qs[st.current];
+  const allowFree = q.allowFree !== false || q.options.length === 0;
+  const secret = q.secret === true;
   const rows: AskRow[] = [
     ...q.options.map((_, index) => ({ kind: "option" as const, index })),
-    { kind: "free" },
+    ...(allowFree ? [{ kind: "free" as const }] : []),
     ...(q.multiSelect ? [{ kind: "submit" as const }] : []),
     { kind: "chat" },
   ];
@@ -101,6 +115,8 @@ export function nativeAskForm(qs: NativeQuestion[], st: NativeAskState): ClaudeA
     cursor: 0,
     question: q.question,
     multiSelect: q.multiSelect,
+    allowFree,
+    secret,
     options: q.options.map((o) => ({
       label: o.label,
       description: o.description,
@@ -115,7 +131,7 @@ function submitAll(qs: NativeQuestion[], st: NativeAskState): NativeAskResult {
   const answers: Record<string, string> = {};
   qs.forEach((q, i) => {
     const a = answerOf(st, i);
-    if (a) answers[q.question] = a;
+    if (a) answers[q.id ?? q.question] = a;
   });
   return { kind: "submit", answers };
 }
@@ -148,7 +164,7 @@ export function applyNativeAsk(
       return advance(qs, s2);
     }
     case "text": {
-      if (!q) return { state: st, result: null };
+      if (!q || (q.allowFree === false && q.options.length > 0)) return { state: st, result: null };
       const text = action.text.trim() || null;
       const s2 = {
         ...st,
