@@ -1,0 +1,473 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesa P0 重新设计元素对照稿</title>
+<style>
+/* 令牌忠实对齐 src/App.css「极简灰蓝」深/浅孪生与 2026-12-01 方向 A（暖沙琥珀 + 柔和通过绿 + .ccode-well 去描边） */
+:root{
+  --page:#141517; --rail:#0d0d0d; --canvas:#111111; --strip:#1a1b1d; --inset:#202124; --raised:#27282b;
+  --well:color-mix(in srgb, var(--canvas) 65%, var(--raised));
+  --seg-sel:#2c2d31; --hair:#2c2d30; --field:#3a3c40; --bubble:#26282c;
+  --l1:#e6e7e9; --l2:#c0c3c8; --l3:#92969e; --l4:#666a72;
+  --cta:#376da8; --cta-text:#f2f6fb; --link:#7fb0ea; --cta-pill:#1c2b3d; --cta-pill-text:#9fc0e6;
+  --hover:rgba(255,255,255,.05);
+  --warn-text:#d4a759; --warn:color-mix(in srgb, #d4a759 14%, var(--canvas));
+  --ok-text:#6bb38a; --ok:color-mix(in srgb, #6bb38a 14%, var(--canvas));
+  --bad-text:#e07b74; --bad:color-mix(in srgb, #e07b74 14%, var(--canvas));
+  --av:#243242; --av-text:#a4c1e2; --rv:#1b2c22; --rv-text:#79bc95; --cs:#2e271b; --cs-text:#d4a759;
+  --font-ui:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+:root[data-theme="light"]{
+  --page:#dfe1e5; --rail:#e4e6ea; --canvas:#eceef1; --strip:#f3f4f6; --inset:#f8f9fa; --raised:#ffffff;
+  --well:color-mix(in srgb, var(--canvas) 65%, var(--raised));
+  --seg-sel:#ffffff; --hair:#d4d7dc; --field:#b6bac2; --bubble:#e2e5ea;
+  --l1:#16181c; --l2:#3a3e46; --l3:#696e78; --l4:#969ca6;
+  --cta:#2e5d91; --cta-text:#ffffff; --link:#2864b4; --cta-pill:#dce7f4; --cta-pill-text:#224872;
+  --hover:rgba(0,0,0,.05);
+  --warn-text:#8a5d00; --warn:#f4ead3;
+  --ok-text:#286e53; --ok:#e2efe9;
+  --bad-text:#a8261e; --bad:#f6dfdc;
+  --av:#dce7f4; --av-text:#224872; --rv:#e2efe9; --rv-text:#286e53; --cs:#f4ead3; --cs-text:#8a5d00;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--page);color:var(--l1);font-family:var(--font-ui);font-size:13.5px;line-height:1.55;padding:20px 20px 64px}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button:focus-visible{outline:2px solid var(--cta);outline-offset:1px;border-radius:6px}
+.ic{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ic.sm{width:13px;height:13px}.ic.xs{width:11.5px;height:11.5px}
+.muted{color:var(--l3)}.dim{color:var(--l4)}.mono{font-family:var(--font-mono);font-size:12px}
+
+.wrap{max-width:1180px;margin:0 auto;display:grid;gap:28px}
+.top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-bottom:14px;border-bottom:.5px solid var(--hair)}
+.top h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-.01em}
+.top p{margin:4px 0 0;color:var(--l3);font-size:13px;max-width:740px}
+.top-ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pill-btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:8px;border:.5px solid var(--field);background:var(--raised);color:var(--l2);font-size:12.5px}
+.pill-btn:hover{color:var(--l1);background:var(--seg-sel)}
+.pill-btn[aria-pressed="true"]{background:var(--cta);border-color:var(--cta);color:var(--cta-text)}
+
+.sec{display:grid;gap:12px}
+.sec-h{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.sec-h h2{margin:0;font-size:16px;font-weight:600}
+.sec-h span{font-size:12.5px;color:var(--l3)}
+.cmp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+@media (max-width:860px){.cmp{grid-template-columns:1fr}}
+.box{background:var(--canvas);border:.5px solid var(--hair);border-radius:12px;padding:16px;display:grid;gap:12px}
+.box.rec{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cta) 45%,transparent)}
+.box-h{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+.tag-rec{font-size:11px;font-weight:500;padding:1px 7px;border-radius:999px;background:var(--cta-pill);color:var(--cta-pill-text)}
+.tag-alt{font-size:11px;font-weight:500;padding:1px 7px;border-radius:999px;background:var(--inset);color:var(--l3)}
+.why{font-size:12px;color:var(--l3);line-height:1.55;margin:0}
+
+/* RunCaret 横光标四态 */
+.caret{display:inline-block;flex:none;width:7px;height:2.8px;border-radius:1px;background:var(--l3);vertical-align:middle}
+.caret.work{animation:breathe 2.4s ease-in-out infinite}
+.caret.confirm{background:var(--warn-text);box-shadow:0 0 5px color-mix(in srgb,var(--warn-text) 55%,transparent)}
+.caret.unread{background:var(--link)}
+.caret.idle{background:var(--l4)}
+@keyframes breathe{0%,100%{opacity:1}50%{opacity:.22}}
+
+/* 按钮 */
+.b{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:7px;border:.5px solid var(--field);background:var(--inset);font-size:12px;color:var(--l1);white-space:nowrap}
+.b:hover{background:var(--seg-sel)}
+.b.pri{background:var(--cta);border-color:var(--cta);color:var(--cta-text);font-weight:500}
+.b.pri:hover{filter:brightness(1.08)}
+.b.ghost{border-color:transparent;background:transparent;color:var(--l3)}
+.b.ghost:hover{background:var(--hover);color:var(--l1)}
+.b.hi{background:var(--l1);border-color:var(--l1);color:var(--canvas);font-weight:500}
+
+/* 头像与胶囊 */
+.mav{width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:600;flex:none;background:var(--av);color:var(--av-text)}
+.mav.sm{width:16px;height:16px;font-size:9.5px}
+.mav.as{background:var(--seg-sel);color:var(--l2);border:.5px solid var(--field)}
+.mav.rv{background:var(--rv);color:var(--rv-text)}
+.mav.cs{background:var(--cs);color:var(--cs-text)}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:1px 7px;border-radius:999px;background:var(--inset);color:var(--l3);white-space:nowrap}
+.pill.ok{background:var(--ok);color:var(--ok-text)}
+.pill.w{background:var(--warn);color:var(--warn-text)}
+.pill.a{background:var(--cta-pill);color:var(--cta-pill-text)}
+
+/* === 元素一：动作行 + 对象胶囊 === */
+/* 方案 A：极简轻胶囊单行 */
+.act-a{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;color:var(--l3);line-height:1.7}
+.act-a .mk{font-size:10.5px;color:var(--l4);flex:none}
+.act-a .mk.ok{color:var(--ok-text)}.act-a .mk.w{color:var(--warn-text)}
+.act-a .tm{font-family:var(--font-mono);font-size:11px;color:var(--l4)}
+.chip-a{display:inline-flex;align-items:center;gap:4px;padding:0 7px;height:21px;border-radius:6px;background:var(--well);color:var(--l1);font-size:12px;transition:background .12s}
+button.chip-a:hover{background:var(--seg-sel)}
+.chip-a.w{background:var(--warn);color:var(--warn-text)}
+.chip-a.ok{background:var(--ok);color:var(--ok-text)}
+
+/* 方案 B：左侧时间轴竖线 + 描边胶囊 */
+.tl-b{display:grid;gap:8px;border-left:1px solid var(--hair);margin-left:7px;padding-left:14px}
+.act-b{position:relative;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;color:var(--l3);line-height:1.7}
+.act-b::before{content:"";position:absolute;left:-18px;top:8px;width:7px;height:7px;border-radius:50%;background:var(--field);border:1.5px solid var(--canvas)}
+.act-b.ok::before{background:var(--ok-text)}.act-b.w::before{background:var(--warn-text)}
+.chip-b{display:inline-flex;align-items:center;gap:4px;padding:0 7px;height:21px;border-radius:5px;border:.5px solid var(--field);background:var(--raised);color:var(--l1);font-size:12px}
+
+/* === 元素二：线程卡 === */
+/* 方案 A：.ccode-well 去描边紧凑三行卡 */
+.th-a{background:var(--well);border-radius:10px;padding:11px 13px;display:grid;gap:7px;transition:background .15s;width:100%}
+.th-a:hover{background:var(--inset)}
+.th-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.th-top b{font-size:13.5px;font-weight:600;color:var(--l1)}
+.th-cost{margin-left:auto;font-family:var(--font-mono);font-size:11.5px;color:var(--l4);font-variant-numeric:tabular-nums}
+.th-chain{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--l3)}
+.th-chain .sep{color:var(--l4)}
+
+/* 方案 B：展开步骤方格卡（带描边） */
+.th-b{background:var(--raised);border:.5px solid var(--field);border-radius:10px;padding:11px 13px;display:grid;gap:9px;width:100%}
+.th-grid-b{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.th-cell-b{background:var(--inset);border:.5px solid var(--hair);border-radius:7px;padding:7px 9px;display:grid;gap:2px;font-size:12px}
+.th-cell-b b{color:var(--l1);font-weight:500}
+.th-cell-b span{font-size:11px;color:var(--l3)}
+
+/* === 元素三 & P0 完整三栏 === */
+.frame{background:var(--canvas);border:.5px solid var(--hair);border-radius:12px;overflow:hidden}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 292px;min-height:430px}
+@media (max-width:900px){.split{grid-template-columns:1fr}}
+.main-col{padding:14px 18px 16px;display:grid;gap:12px;align-content:start;min-width:0}
+.rpane{border-left:.5px solid var(--hair);background:var(--canvas);display:flex;flex-direction:column;min-width:0}
+.rtabbar{display:flex;align-items:center;gap:4px;height:36px;padding:0 8px;border-bottom:.5px solid var(--hair);background:var(--strip);font-size:12px;color:var(--l3)}
+.rtab{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:6px;border:.5px solid transparent;white-space:nowrap}
+.rtab.on{background:var(--inset);border-color:var(--field);color:var(--l1);font-weight:500}
+.rtab .cnt{font-size:10.5px;padding:0 5px;border-radius:999px;background:var(--warn);color:var(--warn-text)}
+.ricon{width:24px;height:24px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:var(--l3)}
+.ricon:hover{background:var(--hover);color:var(--l1)}
+.rbody{padding:10px 12px 14px;display:grid;gap:10px;align-content:start}
+.rsec{font-size:11px;color:var(--l4);margin-top:4px}
+.rrow{display:flex;align-items:center;gap:7px;padding:5px 7px;border-radius:7px;font-size:12.5px;color:var(--l1);width:100%}
+button.rrow:hover{background:var(--hover)}
+.rrow small{margin-left:auto;font-size:11px;color:var(--l4);white-space:nowrap}
+.rrow small.w{color:var(--warn-text)}
+.ir{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px;font-size:12.5px;padding:2px 0}
+.ir span{color:var(--l3)}.ir b{font-weight:500;color:var(--l1)}.ir b.w{color:var(--warn-text)}
+
+/* 线程详情页部件 */
+.subhead{display:flex;align-items:center;gap:10px;padding:10px 18px;border-bottom:.5px solid var(--hair);background:var(--canvas);flex-wrap:wrap}
+.subhead h3{margin:0;font-size:15px;font-weight:600}
+.lanes{display:grid;gap:4px}
+.lane{display:flex;align-items:center;gap:10px;min-height:36px;padding:6px 10px;border-radius:8px;background:var(--well);font-size:12.5px;flex-wrap:wrap}
+.lane .ml{margin-left:auto;display:flex;align-items:center;gap:8px}
+.msg{display:flex;gap:8px;align-items:flex-start}
+.msg.me{justify-content:flex-end}
+.bub{background:var(--well);border-radius:10px;padding:8px 11px;font-size:13px;line-height:1.65;color:var(--l2);max-width:600px}
+.bub.you{background:var(--bubble);color:var(--l1)}
+.bub .who{font-size:12px;color:var(--l1);font-weight:600;margin-bottom:2px;display:flex;align-items:center;gap:6px}
+.bub .who small{font-weight:400;color:var(--l4)}
+.bub b{color:var(--l1);font-weight:600}
+.composer{background:var(--raised);border:.5px solid var(--field);border-radius:10px;padding:9px 11px;display:grid;gap:8px}
+.cmp-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+
+/* 22px 无字步进器（拍板第 69 条） */
+.stp{display:flex;align-items:flex-start;padding:10px 12px 8px;background:var(--well);border-radius:10px}
+.sc{display:flex;flex-direction:column;align-items:center;gap:4px;width:58px;flex:none;text-align:center}
+.sc.sm{width:46px}
+.scir{width:22px;height:22px;border-radius:50%;background:var(--l4);margin-top:3px;transition:filter .15s}
+.sc:hover .scir{filter:brightness(1.12)}
+.scir.done{background:transparent;border:2px solid var(--l2)}
+.scir.act{background:var(--cta);box-shadow:0 0 0 2px color-mix(in srgb,var(--cta) 48%,transparent)}
+.scir.wait{background:var(--warn-text)}
+.scir.rv{width:24px;height:24px;background:var(--rv);color:var(--rv-text);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;margin-top:2px}
+.scir.add{width:24px;height:24px;border:1px dashed var(--field);background:transparent;color:var(--l3);display:flex;align-items:center;justify-content:center;margin-top:2px}
+.sn{font-size:12px;color:var(--l1);white-space:nowrap}
+.ss{font-size:11px;color:var(--l3);min-height:15px;white-space:nowrap}
+.ss.w{color:var(--warn-text)}
+.chn{flex:1;display:flex;justify-content:space-evenly;align-items:center;height:28px;min-width:16px}
+.chn i{width:6px;height:6px;border-radius:1px;background:var(--hair);display:block}
+.chn.ok i{background:var(--l2)}
+.stp-end{width:9px;height:9px;transform:rotate(45deg);border-radius:1px;background:var(--hair);margin:9.5px 4px 0 2px;flex:none}
+.stp-side{display:flex;gap:2px;margin-left:8px;padding-left:8px;border-left:.5px solid var(--hair)}
+
+/* 开场卡 / 重启恢复确认卡 */
+.welc{background:var(--well);border-radius:10px;padding:12px 14px;display:grid;gap:10px}
+.welc-h{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.welc-h b{font-size:13.5px}
+.guide4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+@media (max-width:760px){.guide4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.g4{background:var(--canvas);border-radius:8px;padding:7px 9px;font-size:12px;color:var(--l3)}
+.g4 b{display:block;color:var(--l1);font-weight:500;margin-bottom:2px}
+.opts{display:flex;gap:6px;flex-wrap:wrap}
+.opt{height:26px;padding:0 10px;border-radius:7px;border:.5px solid var(--field);background:var(--canvas);font-size:12px;color:var(--l2)}
+.opt.on{border-color:var(--cta);background:var(--cta-pill);color:var(--cta-pill-text);font-weight:500}
+.resume-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--warn);border-radius:10px;padding:9px 12px;font-size:12.5px;color:var(--l1)}
+.resume-bar .act-r{margin-left:auto;display:flex;gap:6px}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Mesa 项目群 P0 重新设计元素对照稿</h1>
+      <p>按设计稿 §24 执行原则与拍板第 67–74 条绘制：只对 Mesa 现有组件库里没有现成样式的 P0 新元素出对照稿，并附 P0 三栏拼合预览。全部配色取自「极简灰蓝」深/浅孪生与 12-01 方向 A 暖沙琥珀。</p>
+    </div>
+    <div class="top-ctl">
+      <button type="button" class="pill-btn" id="theme-btn">切换到浅色主题</button>
+    </div>
+  </header>
+
+  <!-- 元素一：动作行 + 对象胶囊 -->
+  <section class="sec">
+    <div class="sec-h">
+      <h2>一、动作行 + 对象胶囊（群、线程、私聊共用）</h2>
+      <span>程序从真实记录现算的一行事实，AI 不能伪造；胶囊可点开对应卡片、文件或线程</span>
+    </div>
+    <div class="cmp">
+      <div class="box rec">
+        <div class="box-h">方案 A：极简轻胶囊单行 <span class="tag-rec">推荐</span></div>
+        <div style="display:grid;gap:7px">
+          <div class="act-a"><span class="mk">◇</span><span class="tm">14:02</span><button type="button" class="chip-a"><span class="mav sm">纲</span>大纲</button>提了单<button type="button" class="chip-a">补文献单 · 4.3 节</button>给<button type="button" class="chip-a"><span class="mav sm">检</span>检索</button>· 按你的授权自动发出</div>
+          <div class="act-a"><span class="mk ok">◇</span><span class="tm">15:10</span>Mesa 核对<button type="button" class="chip-a ok">纳入清单 +5 篇</button>核验 6 条都通过</div>
+          <div class="act-a"><span class="mk w">◇</span><span class="tm">10:52</span>等你审<button type="button" class="chip-a w">精读第 2 轮交差 · 8 份笔记</button></div>
+        </div>
+        <p class="why">理由：不画多余描边和竖线，视觉重量明显低于聊天气泡，混排在项目群和私聊里不抢主对话；遵守去线条化原则。</p>
+      </div>
+      <div class="box">
+        <div class="box-h">方案 B：左侧时间轴竖线 + 描边胶囊 <span class="tag-alt">备选</span></div>
+        <div class="tl-b">
+          <div class="act-b"><span class="tm mono dim">14:02</span><span class="chip-b">大纲</span>提了单<span class="chip-b">补文献单 · 4.3 节</span>给<span class="chip-b">检索</span>· 按你的授权自动发出</div>
+          <div class="act-b ok"><span class="tm mono dim">15:10</span>Mesa 核对<span class="chip-b">纳入清单 +5 篇</span>核验 6 条都通过</div>
+          <div class="act-b w"><span class="tm mono dim">10:52</span>等你审<span class="chip-b">精读第 2 轮交差 · 8 份笔记</span></div>
+        </div>
+        <p class="why">差异：左侧多了竖线圆点与描边胶囊，在纯线程页里层次感强，但在项目群里和左右聊天气泡混排时线条感偏重。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 元素二：群主流里的线程卡 -->
+  <section class="sec">
+    <div class="sec-h">
+      <h2>二、嵌入项目群主流的「线程卡」</h2>
+      <span>每开启一件跨步补料或派活，在发起时间点插一张实时更新的卡片，点开进入主区线程页</span>
+    </div>
+    <div class="cmp">
+      <div class="box rec">
+        <div class="box-h">方案 A：`.ccode-well` 无描边紧凑三行卡 <span class="tag-rec">推荐</span></div>
+        <button type="button" class="th-a">
+          <div class="th-top">
+            <svg class="ic sm muted" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg>
+            <b>为 4.3 节补文献</b>
+            <span class="pill a">按你的授权自动发出</span>
+            <span class="th-cost">$2.31 · 含合轮</span>
+          </div>
+          <div class="th-chain">
+            <span class="pill ok">检索 · 已保存</span><span class="sep">›</span>
+            <span class="pill w"><span class="caret confirm"></span>精读 · 等你审</span><span class="sep">›</span>
+            <span class="pill">大纲 · 排着</span>
+          </div>
+          <div class="act-a"><span class="mk ok">◇</span>Mesa 核对<span class="chip-a ok">新增笔记 8 份</span>核验 1 条拦下，已交回精读改好</div>
+        </button>
+        <p class="why">理由：与全站内容卡 `.ccode-well` 底色同源、零描边、三行收齐（标题与花费 / 链进度 / 最新核对），群里同时挂 2–3 件在办线程也不臃肿。</p>
+      </div>
+      <div class="box">
+        <div class="box-h">方案 B：展开步骤方格卡（带描边） <span class="tag-alt">备选</span></div>
+        <div class="th-b">
+          <div class="th-top">
+            <b>为 4.3 节补文献</b>
+            <span class="pill a">按你的授权自动发出</span>
+            <span class="th-cost">$2.31 · 含合轮</span>
+          </div>
+          <div class="th-grid-b">
+            <div class="th-cell-b"><b>检索</b><span>已保存 · 11-29 09:40</span></div>
+            <div class="th-cell-b"><b>精读</b><span style="color:var(--warn-text)">等你审 · 新增 8 份</span></div>
+            <div class="th-cell-b"><b>大纲</b><span>排着 · 等精读保存</span></div>
+          </div>
+          <div class="act-a"><span class="mk ok">◇</span>最新：Mesa 核对通过，待评审保存</div>
+        </div>
+        <p class="why">差异：每步独立铺格子，单看清晰但高度翻倍且嵌套边框多，与全站「同屏容器边界 ≤ 4」和「去格子化」规范冲突。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 元素三：主区线程详情页 -->
+  <section class="sec">
+    <div class="sec-h">
+      <h2>三、主区「线程详情页」+ 方案 D 右栏「基础信息」</h2>
+      <span>顶部仅当前待审步骤放唯一实心主按钮（R3 / R6）；负责人结尾气泡与 Mesa 核对并排；底部仅留「停掉这件事」</span>
+    </div>
+    <div class="frame">
+      <div class="subhead">
+        <button type="button" class="b ghost"><svg class="ic sm" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>项目群</button>
+        <h3>为 4.3 节补文献</h3>
+        <span class="pill a">按你的授权自动发出</span>
+        <span class="muted" style="margin-left:auto;font-size:12px">方案 A 动作行预览</span>
+      </div>
+      <div class="split">
+        <div class="main-col">
+          <div class="lanes">
+            <div class="lane"><span class="mav">检</span><b>检索</b><span class="muted">Codex · gpt-5.5</span><span class="muted">补料轮 1 件</span><span class="ml"><span class="pill ok">已保存 · 11-29 09:40</span></span></div>
+            <div class="lane"><span class="mav">读</span><b>精读</b><span class="muted">Claude Code · opus</span><span class="muted">合轮第 2 轮（3 件）</span><span class="ml"><span class="pill w"><span class="caret confirm"></span>等你审</span><button type="button" class="b pri">去评审</button></span></div>
+            <div class="lane"><span class="mav">纲</span><b>大纲</b><span class="muted">Claude Code · opus</span><span class="muted">你保存精读后重看 4.3</span><span class="ml"><span class="pill">排着</span></span></div>
+          </div>
+
+          <div style="display:grid;gap:9px">
+            <div class="act-a"><span class="mk">◇</span><span class="tm">11-28 14:02</span><span class="chip-a"><span class="mav sm">纲</span>大纲</span>提了单<span class="chip-a">补文献单 · 4.3 节</span>给<span class="chip-a"><span class="mav sm">检</span>检索</span>· 按你的授权自动发出</div>
+            <div class="act-a"><span class="mk">◇</span><span class="tm">11-28 14:05</span>开工<span class="chip-a">检索 · 补料轮</span></div>
+            <div class="msg">
+              <span class="mav">检</span>
+              <div class="bub">
+                <div class="who">检索 <small>Codex · 结尾交差说明</small><span class="pill ok">做成</span></div>
+                <b>做了</b>：按单补检 2019 年后直接比较研究，追加纳入 5 篇，原有判定未动。<br>
+                <b>要你判断</b>：Chen 2021 是会议摘要，已放进待确认。<br>
+                <b>对下游</b>：5 篇中 3 篇有全文，2 篇已进待获取清单。
+              </div>
+            </div>
+            <div class="act-a"><span class="mk ok">◇</span><span class="tm">11-28 15:10</span>Mesa 核对<span class="chip-a ok">纳入清单 +5 篇</span>核验 6 条都通过 · 与上方自述核对一致</div>
+            <div class="act-a"><span class="mk">◇</span><span class="tm">11-29 09:40</span>你保存了<span class="chip-a">检索</span>→ 精读开<span class="chip-a">第 2 轮（合轮 3 件）</span></div>
+            <div class="act-a"><span class="mk w">◇</span><span class="tm">11-29 10:52</span>等你审<span class="chip-a w">新增笔记 8 份 · 核验自查改好 1 条</span></div>
+          </div>
+
+          <div class="composer">
+            <div class="muted" style="font-size:13px">问项目助手这件事，或 @ 链上负责人补充说明…</div>
+            <div class="cmp-bar">
+              <span class="dim" style="font-size:11.5px">底部只留停掉操作，不重复放主按钮「去评审」</span>
+              <button type="button" class="b ghost">停掉这件事</button>
+            </div>
+          </div>
+        </div>
+
+        <aside class="rpane" aria-label="方案 D 统一右侧栏">
+          <div class="rtabbar">
+            <span class="rtab on">基础信息</span>
+            <span class="rtab">文件</span>
+            <button type="button" class="ricon" title="按需添加：改动 / 终端 / 后台任务"><svg class="ic xs" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+            <span style="margin-left:auto;display:inline-flex;gap:2px">
+              <button type="button" class="ricon" title="铺满 / 还原"><svg class="ic xs" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg></button>
+              <button type="button" class="ricon" title="收起右侧栏"><svg class="ic xs" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </span>
+          </div>
+          <div class="rbody">
+            <div class="ir"><span>状态</span><b class="w">等你审精读</b></div>
+            <div class="ir"><span>牵动</span><b>检索 › 精读 › 大纲</b></div>
+            <div class="ir"><span>谁发起</span><b>大纲（按授权自动发出）</b></div>
+            <div class="ir"><span>授权项</span><b>补检文献 · 补读笔记</b></div>
+            <div class="ir"><span>创建时间</span><b>11-28 14:02</b></div>
+            <div class="ir"><span>最近更新</span><b>11-29 10:52</b></div>
+            <div class="ir"><span>累计用时</span><b>1 小时 46 分</b></div>
+            <div class="ir"><span>花费</span><b>$2.31（含合轮 · 按官方价）</b></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- 附：P0 完整三栏拼合验证 -->
+  <section class="sec">
+    <div class="sec-h">
+      <h2>四、P0 项目群三栏拼合预览（22px 无字步进器 + 方案 D 右栏「概况」）</h2>
+      <span>可切三种真实状态核对布局：进行中 / 首次开张（开场卡 + 30 秒导览）/ 重启醒来（合并续接卡）</span>
+      <div style="margin-left:auto;display:flex;gap:6px">
+        <button type="button" class="pill-btn" data-mode="live" aria-pressed="true">进行中</button>
+        <button type="button" class="pill-btn" data-mode="welcome" aria-pressed="false">首次开张</button>
+        <button type="button" class="pill-btn" data-mode="resume" aria-pressed="false">重启醒来</button>
+      </div>
+    </div>
+    <div class="frame">
+      <div class="split">
+        <div class="main-col">
+          <!-- 22px 无字步进器 -->
+          <div class="stp" aria-label="22px 无字步进器花名册">
+            <button type="button" class="sc" title="检索 · 已保存（P0 点此先切科研任务页签对应步骤，P1a 改切私聊）"><span class="scir done"></span><span class="sn">检索</span><span class="ss">已保存</span></button>
+            <span class="chn ok" aria-hidden="true"><i></i><i></i><i></i></span>
+            <button type="button" class="sc" title="精读 · 等你审"><span class="scir wait"></span><span class="sn">精读</span><span class="ss w">等你审</span></button>
+            <span class="chn" aria-hidden="true"><i></i><i></i><i></i></span>
+            <button type="button" class="sc" title="大纲 · 在做"><span class="scir act"></span><span class="sn">大纲</span><span class="ss"><span class="caret work"></span> 在做</span></button>
+            <span class="chn" aria-hidden="true"><i></i><i></i><i></i></span>
+            <button type="button" class="sc" title="初稿 · 待开始"><span class="scir"></span><span class="sn">初稿</span><span class="ss"></span></button>
+            <span class="chn" aria-hidden="true"><i></i><i></i><i></i></span>
+            <button type="button" class="sc" title="定稿 · 待开始"><span class="scir"></span><span class="sn">定稿</span><span class="ss"></span></button>
+            <span class="stp-end" aria-hidden="true"></span>
+            <span class="stp-side">
+              <button type="button" class="sc sm" title="审稿人（P3 启用）"><span class="scir rv">审</span><span class="sn">审稿人</span></button>
+              <button type="button" class="sc sm" title="请专家（P4 启用）"><span class="scir add">+</span><span class="sn">请专家</span></button>
+            </span>
+          </div>
+
+          <!-- 状态 1：进行中 -->
+          <div data-pane="live" style="display:grid;gap:10px">
+            <div class="msg me"><div class="bub you">4.3 节补文献现在走到哪了？</div></div>
+            <div class="msg"><span class="mav as">助</span><div class="bub"><div class="who">项目助手 <small>Claude Code · via group_status</small></div>检索已保存 +5 篇，精读第 2 轮补读完成正在等你审；你审完保存后，大纲会接着重看 4.3 节。</div></div>
+            <button type="button" class="th-a">
+              <div class="th-top"><b>为 4.3 节补文献</b><span class="pill a">按你的授权自动发出</span><span class="th-cost">$2.31 · 含合轮</span></div>
+              <div class="th-chain"><span class="pill ok">检索 · 已保存</span><span class="sep">›</span><span class="pill w"><span class="caret confirm"></span>精读 · 等你审</span><span class="sep">›</span><span class="pill">大纲 · 排着</span></div>
+              <div class="act-a"><span class="mk ok">◇</span>Mesa 核对<span class="chip-a ok">新增笔记 8 份</span>核验全部通过，等你审</div>
+            </button>
+          </div>
+
+          <!-- 状态 2：首次开张 -->
+          <div data-pane="welcome" hidden style="display:grid;gap:10px">
+            <div class="welc">
+              <div class="welc-h"><b>英文综述专家团已就位</b><button type="button" class="b ghost">收起</button></div>
+              <div class="muted" style="font-size:12.5px">共 5 步负责人（检索 → 精读 → 大纲 → 初稿 → 定稿）+ 审稿人；途中需你动手 9 件、每步做完由你审阅保存。</div>
+              <div class="guide4">
+                <div class="g4"><b>项目群</b>全局对话与跨步线程</div>
+                <div class="g4"><b>步进器</b>点一位看那步进度</div>
+                <div class="g4"><b>右栏概况</b>要你做的事全在这</div>
+                <div class="g4"><b>评审页</b>每步交差你点头才进项目</div>
+              </div>
+              <div style="display:grid;gap:6px;padding-top:4px;border-top:.5px solid var(--hair)">
+                <div style="font-size:12px;color:var(--l2);font-weight:500">还空着 2 项全局设定（点选即存，也可跳过）：</div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px"><span class="muted" style="width:60px">去向</span><div class="opts"><span class="opt on">投英文期刊</span><span class="opt">学位论文综述章</span><span class="opt">组内调研</span></div></div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px"><span class="muted" style="width:60px">综述深度</span><div class="opts"><span class="opt">快筛</span><span class="opt on">标准档（建议）</span><span class="opt">严格检索</span></div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 状态 3：重启醒来（拍板第 70 条） -->
+          <div data-pane="resume" hidden style="display:grid;gap:10px">
+            <div class="resume-bar">
+              <span class="caret confirm"></span>
+              <span><b>上次离开前有 2 件待接着走</b>：检索已保存 → 精读跟进（为 4.3 节补文献）；新到全文 2 篇待补读。现在继续吗？</span>
+              <span class="act-r"><button type="button" class="b hi">继续</button><button type="button" class="b ghost">先不</button></span>
+            </div>
+            <div class="act-a"><span class="mk">◇</span><span class="tm">今天 09:00</span>已检测到关机前保存记录，等你确认后按授权清单继续（不会开机自动狂拉 CLI）</div>
+          </div>
+        </div>
+
+        <aside class="rpane" aria-label="方案 D 统一右侧栏">
+          <div class="rtabbar">
+            <span class="rtab on">概况<span class="cnt">3</span></span>
+            <span class="rtab">文件</span>
+            <button type="button" class="ricon" title="按需添加：改动 / 终端 / 本地预览 / 侧边对话 / 后台任务"><svg class="ic xs" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+            <span style="margin-left:auto;display:inline-flex;gap:2px">
+              <button type="button" class="ricon" title="收起右侧栏"><svg class="ic xs" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </span>
+          </div>
+          <div class="rbody">
+            <div style="display:flex;align-items:center;justify-content:space-between;font-size:12.5px"><b>项目概况</b><span class="dim">要你 3 · 在做 1</span></div>
+            <div class="rsec">要你（权限确认立刻出现，与顶栏待处理同源）</div>
+            <button type="button" class="rrow"><span class="caret confirm"></span><span class="mav sm">读</span>精读第 2 轮交差 · 等你审<small>2m</small></button>
+            <button type="button" class="rrow"><span class="caret confirm"></span><span class="mav sm">纲</span>大纲等你允许运行脚本<small class="w">刚刚</small></button>
+            <button type="button" class="rrow"><span class="caret confirm"></span><span class="mav sm">检</span>3 篇待确认篇目<small>1d</small></button>
+            <div class="rsec">在做</div>
+            <button type="button" class="rrow"><span class="caret work"></span><span class="mav sm">纲</span>大纲 · 定框架第 1 轮<small>9m</small></button>
+            <div class="rsec">在办的线程</div>
+            <button type="button" class="rrow"><svg class="ic xs muted" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg>为 4.3 节补文献<small>$2.31</small></button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function(){
+  var btn = document.getElementById("theme-btn");
+  var light = false;
+  btn.addEventListener("click", function(){
+    light = !light;
+    if(light){ document.documentElement.setAttribute("data-theme","light"); btn.textContent="切换到深色主题"; }
+    else{ document.documentElement.removeAttribute("data-theme"); btn.textContent="切换到浅色主题"; }
+  });
+  document.querySelectorAll("[data-mode]").forEach(function(b){
+    b.addEventListener("click", function(){
+      var m = b.getAttribute("data-mode");
+      document.querySelectorAll("[data-mode]").forEach(function(x){ x.setAttribute("aria-pressed", x===b?"true":"false"); });
+      document.querySelectorAll("[data-pane]").forEach(function(p){ p.hidden = p.getAttribute("data-pane")!==m; });
+    });
+  });
+})();
+</script>

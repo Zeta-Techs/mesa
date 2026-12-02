@@ -118,7 +118,7 @@ td.k{font-family:var(--font-mono);font-size:12px;color:var(--fg3);white-space:no
 
 <div class="wrap">
   <header style="display:grid;gap:10px">
-    <span class="tag">走查 · 按设计稿 §0–§23 · 2026-11-30 · 改法已写进设计稿 · 未落地</span>
+    <span class="tag">走查 · 按设计稿 §0–§26 · 2026-12-02 同步第 74 条 · 未落地</span>
     <h1>一篇英文综述在项目群里怎么走，卡在哪</h1>
     <p class="lede">从建项目走到定稿，一共 28 步。每一步写清是谁在做、你要做什么，以及会不会卡住。点「下一步」逐步看，也可以直接点下面分镜里的任意一步。次数和时长是按一篇纳入约 200 篇的综述估的示例，不是实测。</p>
   </header>
@@ -163,12 +163,12 @@ td.k{font-family:var(--font-mono);font-size:12px;color:var(--fg3);white-space:no
     </div>
   </section>
 
-  <p class="foot">界面稿：<a href="https://claude.ai/artifact/4eNfRkEsn5KJzEgSkNFobJ" target="_blank" rel="noopener">项目群界面稿</a>。设计稿：<span class="mono">docs/design-expert-roster.md</span>。界面稿已按 K6、K5 更正：大纲按已定跳过「读者」、直接问第 4 问；检索把 Embase 和 Web of Science 的检索式交给你导出。</p>
+  <p class="foot">界面稿：<a href="./design-project-group-ui-mockup.html" target="_blank" rel="noopener">项目群界面稿（本地）</a>。设计稿：<span class="mono">docs/design-expert-roster.md</span>（已收口至第 74 条）；P0 重新设计元素对照稿：<a href="./design-project-group-p0-mockup.html" target="_blank" rel="noopener">P0 对照稿</a>。</p>
 </div>
 
 <script>
 (function(){
-  var MOCK = "https://claude.ai/artifact/4eNfRkEsn5KJzEgSkNFobJ";
+  var MOCK = "./design-project-group-ui-mockup.html";
   var STAGES = ["建项目","开张","检索","精读","大纲","初稿","定稿"];
   var K = {
     K1:{sev:"hi",name:"付费墙全文要一篇篇下",where:"检索之后",why:"9 到 80 篇逐篇点「官网」、用学校账号登录、下载；没全文的篇精读只能按摘要记",fix:"<b>保持手动下</b>（你定的）：逐篇点「官网」、存进下载文件夹自动收。Mesa 不代下、不批量打开、不经 Zotero / EndNote 批量找全文（实测会被封 IP）。只把清单分<b>必须下 / 建议下 / 可以不下</b>，提醒时机跟大纲走，要下的篇数从几十降到一二十",st:["has","已定 · §23（你定的）"]},
@@ -187,8 +187,8 @@ td.k{font-family:var(--font-mono);font-size:12px;color:var(--fg3);white-space:no
     K14:{sev:"lo",name:"手机上不能审",where:"出门时",why:"逐步审要在电脑上，流程停在审",fix:"手机上先看交差三段和 Mesa 核对，标「回电脑审」；整件审能减少次数",st:["dep","部分已有"]}
   };
   var STEPS = [
-    {s:0,w:"你",t:"侧栏「新项目」",d:"选文件夹、填项目名、工作方式选「科研」，点添加。",act:3},
-    {s:0,w:"Mesa",t:"进来是「目标」列表",d:"科研项目默认不套流程；要写整篇综述，得点空状态里的「套一整套流程…」。",k:["K8"]},
+    {s:0,w:"你",t:"侧栏「新项目」（按 K8 多问一句）",d:"选文件夹、填项目名、工作方式选「科研」，多问一句「要写整篇综述、论文或学位论文吗？」（默认否；选「是」直接进选模板）。",act:3,k:["K8"]},
+    {s:0,w:"Mesa",t:"选「是」直达选模板；选「否」落目标列表",d:"保留「科研项目不先套流程」默认，不弹选模板；选「是」则少绕一步直去选模板。",k:["K8"]},
     {s:0,w:"你",t:"选「英文综述」，写一句课题",d:"课题主题先填了项目名，改成一句具体的课题。",act:2},
     {s:0,w:"你",t:"填项目全局设定",d:"去向、综述角度、读者与文风、目标篇幅、综述深度、文献数据抽取表；能填就填，空着也能应用。",ans:6},
     {s:1,w:"Mesa",t:"项目群开张",d:"页签变成项目群 / 文件 / 定时任务 / 成员；步进器上五位负责人都灰着，右栏概况是项目汇总。",see:"group"},
@@ -196,7 +196,7 @@ td.k{font-family:var(--font-mono);font-size:12px;color:var(--fg3);white-space:no
     {s:1,w:"你",t:"看一眼成员页",d:"审稿人要绑能看项目的四家之一；新项目的授权清单按推荐默认开。",act:1,see:"members"},
     {s:2,w:"检索",t:"来私聊问开工前的事",d:"核心问题、纳入标准、规模、深度，一次一件、附建议，答清的写进任务书。",ans:3,k:["K6","K7"],see:"dm-search"},
     {s:2,w:"你",t:"拉顾问进来聊，点开工",d:"拿不准儿童研究要不要收，@ 微生物学顾问拉进来；聊完点开工卡上的「开工」。",act:2,see:"dm-search"},
-    {s:2,w:"检索",t:"检索只用开放库",d:"OpenAlex，配了 MCP 还有 Consensus、Undermind。订阅库查不到。",k:["K5"]},
+    {s:2,w:"检索",t:"开放库直接查，订阅库出检索式卡",d:"OpenAlex（配了 MCP 还有 Consensus、Undermind）由检索直接查；Web of Science / Embase 等订阅库按 K5 出检索式卡，你在学校网络导出 RIS 拖入后它合并去重。",k:["K5"]},
     {s:2,w:"Mesa",t:"干活约 50 分钟",d:"侧栏写「在做」，右栏概况写用时；你去忙别的。期间合盖或关掉 Mesa，这一轮就停了。",wait:50,k:["K2"],see:"dm-search"},
     {s:2,w:"检索",t:"交差",d:"三段说明：做了什么、要你判断的、对下游的影响；下面紧跟 Mesa 核对。概况「要你」+3。",see:"dm-search"},
     {s:2,w:"你",t:"定 3 篇待确认",d:"右侧栏逐篇点纳入或排除。",ans:3},

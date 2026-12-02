@@ -263,25 +263,26 @@ table.mt{border-collapse:collapse;width:100%;font-size:13px}
 .frow .muted{margin-left:auto;font-size:12px}
 .frow.d{color:var(--l1)}
 
-/* 步进器式花名册 */
+/* 步进器式花名册（拍板第 69 条：沿用 22px 无字纯色圆 + 亮灰已完成空心环 + 6px 实心块链 + 末端 9px 菱形） */
 .stp{display:flex;align-items:flex-start;gap:0;padding:10px 12px 8px;background:var(--strip);border:1px solid var(--hair);border-radius:10px;position:relative;z-index:4}
-.sc{display:flex;flex-direction:column;align-items:center;gap:3px;width:64px;flex:none;text-align:center}
-.sc.sm{width:50px}
-.scir{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;border:1.5px solid var(--field);background:var(--raised);color:var(--l3);transition:filter .15s}
+.sc{display:flex;flex-direction:column;align-items:center;gap:4px;width:62px;flex:none;text-align:center}
+.sc.sm{width:48px}
+.scir{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;border:0;background:var(--l4);color:transparent;margin-top:3px;transition:filter .15s}
 .sc:hover .scir{filter:brightness(1.12)}
-.scir.done{background:var(--ok-soft);color:var(--ok);border-color:color-mix(in oklab,var(--ok),transparent 55%)}
-.scir.wait{background:var(--warn-soft);color:var(--warn);border-color:color-mix(in oklab,var(--warn),transparent 55%)}
-.scir.act{background:var(--cta-pill);color:var(--cta-pill-text);border-color:color-mix(in oklab,var(--cta),transparent 30%)}
-.scir.rv{background:var(--rv);color:var(--rv-text);border-color:transparent;width:26px;height:26px;font-size:11px;margin-top:2px}
-.scir.cs{background:var(--cs);color:var(--cs-text);border-color:transparent;width:26px;height:26px;font-size:11px;margin-top:2px}
-.scir.add{width:26px;height:26px;margin-top:2px;border-style:dashed;color:var(--l3)}
+.scir.done{background:transparent;border:2px solid var(--l2)}
+.scir.wait{background:var(--warn)}
+.scir.act{background:var(--cta);box-shadow:0 0 0 2px color-mix(in oklab,var(--cta),transparent 50%)}
+.scir.rv{background:var(--rv);color:var(--rv-text);border:0;width:24px;height:24px;font-size:11px;margin-top:2px}
+.scir.cs{background:var(--cs);color:var(--cs-text);border:0;width:24px;height:24px;font-size:11px;margin-top:2px}
+.scir.add{width:24px;height:24px;margin-top:2px;border:1.5px dashed var(--field);background:var(--raised);color:var(--l3)}
 .sc.sel .scir{outline:2px solid var(--cta);outline-offset:2px}
 .sn{font-size:12.5px;color:var(--l1);white-space:nowrap}
 .sc.sm .sn{font-size:11.5px;color:var(--l2)}
-.ss{font-size:11px;color:var(--l3);white-space:nowrap}.ss.w{color:var(--warn)}.ss.k{color:var(--ok)}
-.chn{flex:1;display:flex;justify-content:space-evenly;align-items:center;height:30px;min-width:22px}
-.chn i{width:5px;height:5px;border-radius:1px;background:var(--field);display:block}
-.chn.ok i{background:var(--ok)}
+.ss{font-size:11px;color:var(--l3);white-space:nowrap;min-height:16px}.ss.w{color:var(--warn)}.ss.k{color:var(--ok)}
+.chn{flex:1;display:flex;justify-content:space-evenly;align-items:center;height:28px;min-width:20px}
+.chn i{width:6px;height:6px;border-radius:1px;background:var(--hair);display:block}
+.chn.ok i{background:var(--l2)}
+.stp-end{width:9px;height:9px;transform:rotate(45deg);border-radius:1px;background:var(--hair);margin:9.5px 4px 0 2px;flex:none}
 .stp-side{display:flex;gap:2px;margin-left:10px;padding-left:10px;border-left:1px solid var(--hair)}
 .todochip{margin-left:auto;align-self:center;position:relative;padding-left:10px}
 .tbtn{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;height:28px;padding:0 10px;border-radius:999px;background:var(--warn-soft);color:var(--warn);white-space:nowrap}
@@ -372,8 +373,16 @@ section[data-view="group"] .rpanel{top:112px}
 .cen{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;align-content:start}
 .cen .dm-body{padding:0}
 .rpanel{position:sticky;top:44px;background:var(--raised);border:1px solid var(--hair);border-radius:10px;padding:0 0 10px;display:grid;gap:1px;align-content:start;max-height:700px;overflow:auto}
-.rptabs{display:flex;gap:14px;padding:8px 12px;border-bottom:1px solid var(--hair);font-size:12.5px;color:var(--l3);position:sticky;top:0;background:var(--raised);z-index:1}
-.rptabs .on{color:var(--l1);font-weight:600}
+.rptabs{display:flex;align-items:center;gap:4px;height:36px;padding:0 8px;border-bottom:1px solid var(--hair);font-size:12px;color:var(--l3);position:sticky;top:0;background:var(--strip);z-index:1}
+.rptabs .rtab{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px;border-radius:6px;border:1px solid transparent;white-space:nowrap}
+.rptabs .rtab.on{color:var(--l1);font-weight:500;background:var(--inset);border-color:var(--field)}
+.rptabs .rplus{margin-left:2px;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;color:var(--l3)}
+.rptabs .rplus:hover{background:var(--hover);color:var(--l1)}
+.rptabs .rtools{margin-left:auto;display:inline-flex;align-items:center;gap:2px;color:var(--l3)}
+.dm-head{display:flex;align-items:center;gap:8px;height:38px;border-bottom:1px solid var(--hair);position:sticky;top:0;background:var(--canvas);z-index:3;font-size:13px}
+.dm-tri{margin-left:auto;display:inline-flex;align-items:center;gap:2px;color:var(--l3)}
+.dm-tri .hb{width:28px;height:28px}
+.dm-tri .hb.on{background:var(--seg-sel);color:var(--l1)}
 .badge{font-size:10.5px;padding:0 6px;border-radius:999px;background:var(--warn-soft);color:var(--warn);margin-left:4px;font-weight:500}
 .rph{display:flex;align-items:center;gap:8px;padding:9px 12px 2px;flex-wrap:wrap}
 .rph b{font-size:13.5px}
@@ -587,7 +596,7 @@ details.hand summary:hover{color:var(--l1)}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-message-circle-plus" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M8 12h8"/><path d="M12 8v8"/></symbol><symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol><symbol id="i-layout-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol><symbol id="i-messages-square" viewBox="0 0 24 24"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol><symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol><symbol id="i-cable" viewBox="0 0 24 24"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z"/><path d="M17 21v-2"/><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10"/><path d="M21 21v-2"/><path d="M3 5V3"/><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z"/><path d="M7 5V3"/></symbol><symbol id="i-wand-sparkles" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/></symbol><symbol id="i-blocks" viewBox="0 0 24 24"><path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"/><rect x="14" y="2" width="8" height="8" rx="1"/></symbol><symbol id="i-chart-column" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol><symbol id="i-clock-3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol><symbol id="i-files" viewBox="0 0 24 24"><path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/></symbol><symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol><symbol id="i-panel-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol><symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol><symbol id="i-git-branch" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></symbol><symbol id="i-message-square" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol><symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol><symbol id="i-at-sign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol><symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-user-plus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></symbol><symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol><symbol id="i-inbox" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol><symbol id="i-circle-check-big" viewBox="0 0 24 24"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></symbol><symbol id="i-circle-dashed" viewBox="0 0 24 24"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></symbol><symbol id="i-loader-circle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol><symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol><symbol id="i-book-open-text" viewBox="0 0 24 24"><path d="M12 5v16"/><path d="M16 13h2"/><path d="M16 9h2"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/><path d="M6 13h2"/><path d="M6 9h2"/></symbol></defs></svg>
 <div class="intro">
   <div class="intro-l">
-    <span class="eyebrow">Mesa 界面稿 · 项目群（设计稿 §17、§20–§22、§25、§26，拍板清单至第 66 条）· 未落地</span>
+    <span class="eyebrow">Mesa 界面稿 · 项目群（设计稿 §17、§20–§22、§25、§26，拍板清单至第 74 条）· 未落地</span>
     <span class="intro-t">英文综述项目「肠道菌群综述」进行到大纲阶段：检索正在做你交代的补查，精读等你审，大纲等你答。中间是对话，右栏是概况；点侧栏、步进器或概况里的条目会跳过去。</span>
   </div>
   <div class="switch" role="group" aria-label="切换界面">
@@ -615,7 +624,7 @@ details.hand summary:hover{color:var(--l1)}
       <button type="button" class="ri" data-go="teams" data-rail="teams"><svg class="ic"><use href="#i-users"/></svg>专家团</button>
       <div class="ri"><svg class="ic"><use href="#i-messages-square"/></svg>对话管理</div>
     </div>
-    <div class="rail-sec"><span>项目</span><svg class="ic sm"><use href="#i-plus"/></svg></div>
+    <div class="rail-sec"><span>项目</span></div>
     <div class="tree">
       <div class="tr proj" id="proj-gut" title="要你 6 · 在做 2"><svg class="ic sm"><use href="#i-chevron-down"/></svg><svg class="ic"><use href="#i-folder-open"/></svg><span class="fade">肠道菌群综述</span><span class="cap" data-state="confirm"></span></div>
       <button type="button" class="orow" data-go="group" data-rail="group" title="项目助手发了 1 张单、起草了 1 条要求 · 1 分钟前"><span class="mav as">群</span><span class="fade">项目群</span><span class="cap" data-state="unread"></span></button>
@@ -631,12 +640,10 @@ details.hand summary:hover{color:var(--l1)}
       <div class="tr proj" data-proj="her" title="等你确认 · 定稿想运行 quarto render"><svg class="ic sm"><use href="#i-chevron-right"/></svg><svg class="ic"><use href="#i-folder"/></svg><span class="fade">HER 综述</span><span class="cap" data-state="confirm"></span></div>
       <div class="tr proj"><svg class="ic sm"><use href="#i-chevron-right"/></svg><svg class="ic"><use href="#i-folder"/></svg><span class="fade">单细胞注释</span></div>
     </div>
-    <div class="rail-bar">
+    <div class="rail-bar" title="平时只露连接、设置与 ›，悬停滑出技能 / MCP / 用量抽屉">
       <svg class="ic" aria-label="连接"><use href="#i-cable"/></svg>
-      <svg class="ic" aria-label="技能"><use href="#i-wand-sparkles"/></svg>
-      <svg class="ic" aria-label="MCP"><use href="#i-blocks"/></svg>
-      <svg class="ic" aria-label="用量"><use href="#i-chart-column"/></svg>
       <svg class="ic" aria-label="设置"><use href="#i-settings"/></svg>
+      <svg class="ic sm" aria-label="更多管理入口（悬停滑出技能 / MCP / 用量）"><use href="#i-chevron-right"/></svg>
     </div>
   </aside>
 
@@ -697,16 +704,17 @@ details.hand summary:hover{color:var(--l1)}
     <section data-view="group">
       <div class="split">
         <div class="cen">
-          <div class="stp">
-            <button type="button" class="sc" data-go="dm-search"><span class="scir act">检</span><span class="sn">检索</span><span class="ss"><span class="spin"></span> 在做 6m</span></button>
+          <div class="stp" aria-label="研究流程花名册（22px 无字步进器，拍板第 69 条）">
+            <button type="button" class="sc" data-go="dm-search"><span class="scir act" aria-hidden="true"></span><span class="sn">检索</span><span class="ss"><span class="spin"></span> 在做 6m</span></button>
             <span class="chn ok" aria-hidden="true"><i></i><i></i><i></i></span>
-            <button type="button" class="sc" data-go="dm-notes"><span class="scir wait">读</span><span class="sn">精读</span><span class="ss w">等你审</span></button>
+            <button type="button" class="sc" data-go="dm-notes"><span class="scir wait" aria-hidden="true"></span><span class="sn">精读</span><span class="ss w">等你审</span></button>
             <span class="chn" aria-hidden="true"><i></i><i></i><i></i></span>
-            <button type="button" class="sc" data-go="dm-outline"><span class="scir wait">纲</span><span class="sn">大纲</span><span class="ss w">要你答</span></button>
+            <button type="button" class="sc" data-go="dm-outline"><span class="scir wait" aria-hidden="true"></span><span class="sn">大纲</span><span class="ss w">要你答</span></button>
             <span class="chn" aria-hidden="true"><i></i><i></i><i></i></span>
-            <button type="button" class="sc" data-go="dm-draft"><span class="scir">稿</span><span class="sn">初稿</span><span class="ss">没开工</span></button>
+            <button type="button" class="sc" data-go="dm-draft"><span class="scir" aria-hidden="true"></span><span class="sn">初稿</span><span class="ss"></span></button>
             <span class="chn" aria-hidden="true"><i></i><i></i><i></i></span>
-            <button type="button" class="sc" data-go="dm-final"><span class="scir">定</span><span class="sn">定稿</span><span class="ss">没开工</span></button>
+            <button type="button" class="sc" data-go="dm-final"><span class="scir" aria-hidden="true"></span><span class="sn">定稿</span><span class="ss"></span></button>
+            <span class="stp-end" aria-hidden="true"></span>
             <span class="stp-side">
               <button type="button" class="sc sm" data-go="members"><span class="scir rv">审</span><span class="sn">审稿人</span></button>
               <button type="button" class="sc sm" data-go="members"><span class="scir cs">顾</span><span class="sn">顾问</span></button>
@@ -777,8 +785,8 @@ details.hand summary:hover{color:var(--l1)}
           </div>
         </div>
 
-        <aside class="rpanel" aria-label="工作面板">
-          <div class="rptabs"><span class="on">概况<span class="badge" id="rp-badge">6</span></span><span>文件</span><span>改动</span></div>
+        <aside class="rpanel" aria-label="右侧工作栏（方案 D 动态标签）">
+          <div class="rptabs"><span class="rtab on">概况<span class="badge" id="rp-badge">6</span></span><span class="rtab">文件</span><span class="rplus" title="按需添加：改动 / 终端 / 本地预览 / 侧边对话 / 后台任务"><svg class="ic xs"><use href="#i-plus"/></svg></span><span class="rtools"><span class="hb" title="收起右侧工作栏"><svg class="ic sm"><use href="#i-x"/></svg></span></span></div>
           <div class="rph"><b>项目概况</b><span class="muted" id="rp-sum">要你 6 · 在做 2 · 排着 2</span></div>
           <div class="rpsec">要你</div>
           <button type="button" class="rprow" data-go="dm-notes" data-card="c-deliver"><span class="o"></span><span class="mav">读</span>第 2 轮交差 · 等你审<small>2m</small></button>
@@ -805,17 +813,19 @@ details.hand summary:hover{color:var(--l1)}
       </div>
     </section>
 
-    <!-- 视图：负责人私聊（运行页里它的对话标签 + 右栏概况：工位） -->
+    <!-- 视图：负责人私聊（12-02 统一三键对话头 + 面包屑迷你步进器 + 方案 D 右栏概况：工位，拍板第 67 条） -->
     <section data-view="dm" hidden>
-      <div class="rtabs">
-        <button type="button" class="rt" data-go="group"><svg class="ic xs"><use href="#i-users"/></svg>项目群</button>
-        <button type="button" class="rt" data-go="dm-search" data-rt="search"><span class="mav">检</span>检索 · 私聊<span class="spin"></span></button>
-        <button type="button" class="rt" data-go="dm-notes" data-rt="notes"><span class="mav">读</span>精读 · 私聊</button>
-        <button type="button" class="rt" data-go="dm-outline" data-rt="outline"><span class="mav">纲</span>大纲 · 私聊</button>
-        <span class="rt plus"><svg class="ic xs"><use href="#i-plus"/></svg></span>
-        <span class="rt-r"><span class="seg2"><span class="on">聊天</span><span>&gt;_</span></span></span>
+      <div class="dm-head">
+        <button type="button" class="back" data-go="group"><svg class="ic sm"><use href="#i-arrow-left"/></svg>项目群</button>
+        <span class="muted">肠道菌群综述 /</span>
+        <b id="d-crumb">精读 · 私聊</b>
+        <span class="minist" id="d-mini" aria-label="切换其他步骤负责人"></span>
+        <span class="dm-tri">
+          <span class="hb" title="工作概览（改动、文件、终端、本地预览与后台任务）"><svg class="ic sm"><use href="#i-list-checks"/></svg></span>
+          <span class="hb on" title="收起右侧工作栏"><svg class="ic sm"><use href="#i-panel-left"/></svg></span>
+          <span class="hb" title="更多操作（含改用终端模式打开、分叉、导出、停止）"><svg class="ic sm"><use href="#i-ellipsis"/></svg></span>
+        </span>
       </div>
-      <div class="crumb2"><span class="muted">肠道菌群综述 /</span><b id="d-crumb">精读 · 私聊</b><span class="minist" id="d-mini"></span></div>
       <div class="split">
         <div class="cen">
           <div class="dm-body" id="d-chat"></div>
@@ -825,8 +835,8 @@ details.hand summary:hover{color:var(--l1)}
           </div>
           <div class="ctxline" id="d-ctx"></div>
         </div>
-        <aside class="rpanel" aria-label="工作面板">
-          <div class="rptabs"><span class="on">概况<span class="badge" id="d-badge">2</span></span><span>文件</span><span>改动</span></div>
+        <aside class="rpanel" aria-label="右侧工作栏（方案 D 动态标签）">
+          <div class="rptabs"><span class="rtab on">概况<span class="badge" id="d-badge">2</span></span><span class="rtab">文件</span><span class="rtab">改动</span><span class="rplus" title="按需添加：终端 / 本地预览 / 侧边对话 / 后台任务"><svg class="ic xs"><use href="#i-plus"/></svg></span><span class="rtools"><span class="hb" title="收起右侧工作栏"><svg class="ic sm"><use href="#i-x"/></svg></span></span></div>
           <div id="d-panel"></div>
         </aside>
       </div>
@@ -871,11 +881,11 @@ details.hand summary:hover{color:var(--l1)}
           </div>
           <div class="composer slim">
             <div class="cmp-in muted">问项目助手这件事，或 @ 链上的负责人交代…</div>
-            <div class="cmp-bar"><span class="cmp-hint"></span><button type="button" class="b ghost">停掉这件事</button><button type="button" class="b pri" data-go="review">去评审</button></div>
+            <div class="cmp-bar"><span class="cmp-hint">主按钮「去评审」只在顶部当前步出现一次（R3 / R6）</span><button type="button" class="b ghost">停掉这件事</button></div>
           </div>
         </div>
-        <aside class="rpanel" aria-label="基础信息">
-          <div class="rptabs"><span class="on">基础信息</span><span>文件</span><span>改动</span></div>
+        <aside class="rpanel" aria-label="基础信息（方案 D 动态标签）">
+          <div class="rptabs"><span class="rtab on">基础信息</span><span class="rtab">文件</span><span class="rplus" title="按需添加：改动 / 终端 / 后台任务"><svg class="ic xs"><use href="#i-plus"/></svg></span></div>
           <div class="info2">
             <div class="ir"><span>状态</span><b class="w">等你审精读</b></div>
             <div class="ir"><span>牵动</span><b>检索 › 精读 › 大纲</b></div>
@@ -947,7 +957,7 @@ details.hand summary:hover{color:var(--l1)}
           <div class="tasks">
             <div class="trow"><span class="tn">管活<small>主绑定</small></span><span class="bchip">Claude Code · opus<em>跟随默认</em></span><span class="tnote">群里说话、发单、起草；只读项目</span></div>
             <div class="trow"><span class="tn">动手<small>助手的活</small></span><span class="bchip">Claude Code · opus · Claude Max 官方账号<em>本任务专属</em></span><span class="tnote">隔离副本里做，你验收后写回；同时最多 1 路</span></div>
-            <div class="trow"><span class="tn"></span><span class="hint2"><svg class="ic xs"><use href="#i-circle-alert"/></svg><span>这一格会在你不在时自动跑。订阅账号按条款面向个人正常使用，跑得多时建议换成 API Key 连接。 <span class="lnk">换连接</span></span></span></div>
+            <div class="trow"><span class="tn"></span><span class="hint2"><svg class="ic xs"><use href="#i-circle-alert"/></svg><span>这一格会在你不在时自动跑。订阅账号按条款面向个人正常使用，跑得多时建议换成按量计费的标准 API Key 连接（绑编程套餐时同样提示）。 <span class="lnk">换连接</span></span></span></div>
             <div class="trow"><span class="tn">请顾问</span><span class="bchip follow">默认挑另一家</span><span class="tnote">助手用 Claude，就先找 Codex 或 Kimi 的成员；只读</span></div>
           </div>
           <div class="mrow"><span class="mav">检</span><b>检索</b><span class="role">负责人</span><span class="bchip">Codex · gpt-5.5 · 思考 中 · 帮我批准<em>专属</em></span><span class="caps"><span class="cap ok">能后台跑</span><span class="cap ok">能看项目</span><span class="cap ok">能问他一句</span></span><span class="mr-r">$3.10 本周<svg class="ic xs"><use href="#i-chevron-right"/></svg></span></div>
@@ -964,7 +974,7 @@ details.hand summary:hover{color:var(--l1)}
           <div class="mrow"><span class="mav">稿</span><b>初稿</b><span class="role">负责人</span><span class="bchip">Claude Code · opus<em>跟随默认</em></span><span class="caps"><span class="cap ok">能看项目</span></span><span class="mr-r">—<svg class="ic xs"><use href="#i-chevron-right"/></svg></span></div>
           <div class="mrow"><span class="mav">定</span><b>定稿</b><span class="role">负责人</span><span class="bchip">Codex · gpt-5.5<em>专属</em></span><span class="caps"><span class="cap ok">能看项目</span></span><span class="mr-r">—<svg class="ic xs"><use href="#i-chevron-right"/></svg></span></div>
           <div class="mrow"><span class="mav rv">审</span><b>审稿人</b><span class="role">顾问 · 只读</span><span class="bchip">Codex · gpt-5.5<em>专属</em></span><span class="caps"><span class="cap ok">能看项目</span></span><span class="mr-r">$0.41 本周</span></div>
-          <div class="mrow"><span class="mav cs">顾</span><b>微生物学顾问</b><span class="role">顾问 · 只读</span><span class="bchip">Kimi Code · k2<em>专属</em></span><span class="caps"><span class="cap ok">能看项目</span><span class="cap no">不能问他一句</span></span><span class="mr-r">$0.18 本周</span></div>
+          <div class="mrow"><span class="mav cs">顾</span><b>微生物学顾问</b><span class="role">顾问 · 只读</span><span class="bchip">Kimi Code · k2<em>专属</em></span><span class="caps"><span class="cap ok">能看项目</span><span class="cap ok">能问他一句</span></span><span class="mr-r">$0.18 本周</span></div>
         </div>
         <div class="add3">
           <div><svg class="ic"><use href="#i-list-checks"/></svg><b>从内置挑</b><span class="muted">审稿人、统计顾问、方法学顾问、领域专家模板；流程外的文献、数据、作图、写作、汇报</span></div>
@@ -990,16 +1000,19 @@ details.hand summary:hover{color:var(--l1)}
           <div class="pr"><span>你保存后自动往下走（没要定的事就直接开工）</span><span class="tg on" aria-hidden="true"></span></div>
           <div class="pr"><span>新全文到了自动补读</span><span class="tg on" aria-hidden="true"></span></div>
           <div class="pr"><span>交给你之前按核验自己改（最多两次）</span><span class="tg on" aria-hidden="true"></span></div>
+          <div class="pr"><span>问事、告知（不改文件；同一对来回 4 条封顶）</span><span class="tg on" aria-hidden="true"></span></div>
           <div class="pr"><span>定稿重新核对与渲染</span><span class="tg on" aria-hidden="true"></span></div>
+          <div class="pr"><span>撞额度停了，额度恢复后自动重开<small class="muted"> · 默认关，仅对报得出明确重置时刻的连接生效</small></span><span class="tg" aria-hidden="true"></span></div>
           <div class="pg">要你点</div>
           <div class="pr"><span>退回去改大纲</span><span class="tg" aria-hidden="true"></span></div>
           <div class="pr"><span>退回去改初稿</span><span class="tg" aria-hidden="true"></span></div>
-          <div class="pr"><span>重出分析的数和图 · 改清洗规则</span><span class="tg" aria-hidden="true"></span></div>
+          <div class="pr"><span>重出分析的数和图</span><span class="tg" aria-hidden="true"></span></div>
+          <div class="pr"><span>改清洗规则</span><span class="tg" aria-hidden="true"></span></div>
           <div class="pg">永远要你点</div>
           <div class="pr lock"><span>重跑实验 · 改研究设计</span><span class="muted">不能开</span></div>
         </div>
-        <div class="muted foot">「要你点」里的某类单，你连续 3 次原样批准、交差也没退回，会在「要你做的」里问你一次要不要改成自己办；你点了才改，点「不用」不再问。</div>
-        <div class="muted foot">封顶：一件事最多牵动 4 步 · 每天自动发 3 张单（项目助手发的也算） · 同时 1 件自动的事 · 每步每天自动开 4 轮 · 只有一层：被委派开出的那一轮不能再发单</div>
+        <div class="muted foot">「要你点」里的某类单，你连续 3 次原样批准、交差也没退回，会在「要你做的」里问你一次要不要改成自己办；你点了才改，点「不用」不再问。其余未归类的步骤（`other`）一律落「要你点」。</div>
+        <div class="muted foot">封顶：一件事最多牵动 4 步 · 每项目每天自动发 3 张单（项目助手发的也算） · 每项目同时 1 件 / 跨项目全局同时最多 2 件自动运行 · 每步每天自动开 4 轮 · 只有一层：被委派开出的那一轮不能再发单</div>
       </div>
     </section>
 
@@ -1142,7 +1155,7 @@ details.hand summary:hover{color:var(--l1)}
         ["ow","检索保存了：纳入 194 篇，其中综述 21 篇。按模板，第一轮综述写综述卡、研究论文全部速读。只有一件要你定，因为涉及花费：",[{type:"decision",title:"分不分路",text:"194 篇，建议分 4 路同时读（4 段对话各自计费）",done:"分 4 路"}]],
         ["you","速读表再加一列样本量。"],
         ["ow","这条我建议记进长期要求，以后每一轮都按它做：",[{type:"longreq",text:"速读表多一列样本量 n，读不到写「—」",team:false,teamNote:"你还没有英文综述的版本，勾了会先另存一份「我的英文综述」",state:"done",at:"已记 · 只记在本项目"}]],
-        ["ow","可以开工了：",[{type:"kickoff",detail:"干活用 Claude Code · opus（跟随默认）· 分 4 路，每路用 Claude Code · sonnet（精读 · 分路专属）· 预计约 47 分钟 · 上次同类精读约 $5.8 · Claude 5 小时额度已用 61%，预计用到 88%，够用",state:"started",at:"11-21 14:20 你点了开工"}]],
+        ["ow","可以开工了：",[{type:"kickoff",detail:"干活用 Claude Code · opus（跟随默认）· 分 4 路，每路用 Claude Code · sonnet（精读 · 分路专属）· 预计约 47 分钟（按同类历史）· 上次同类精读约 $5.8（按官方价）· Claude 5 小时额度已用 61%（14:15 刷新，16:30 重置）",state:"started",at:"11-21 14:20 你点了开工"}]],
         ["seg","第 1 轮 · 新开会话，从任务书读起 · 分 4 路 · 11-21 · 已保存"],
         ["fan",{title:"分 4 路 · 都做完 · 47 分钟",lanes:["综述卡","速读 A","速读 B","速读 C"],done:true}],
         ["act","你保存了 "+E("笔记 34 份")+E("速读表 157 行")],
@@ -1171,7 +1184,7 @@ details.hand summary:hover{color:var(--l1)}
       chat:[
         ["seg","开工前 · 大纲来找你（商量，只读）· 11-27"],
         ["you","动物实验要不要放进来？"],
-        ["ow","建议不放：纳入的 199 篇里只有 9 篇动物实验，放进来要单开一节。我先按不收写，记进长期要求了。"],
+        ["ow","建议不放：纳入的 199 篇里只有 9 篇动物实验，放进来要单开一节。我先按不收写，并建议把这条记进长期要求：",[{type:"longreq",text:"不收动物实验",team:false,teamNote:"勾了会同时写进「我的团」里大纲一步的简报",state:"done",at:"已记 · 只记在本项目"}]],
         ["act","开工 "+E("第 1 轮")+" · 按你的授权 · 开工前没有要定的事"],
         ["seg","第 1 轮 · 新开会话，从任务书读起 · 定框架六问 · 在等你答"],
         ["fold","干了 9 分钟 · 调用 14 次工具"],
@@ -1370,10 +1383,13 @@ details.hand summary:hover{color:var(--l1)}
     }).join("");
     h += '<div class="tm-row"><span class="mav rv">审</span><div><b>审稿人</b><small>不挂步骤</small><div class="hn none">只读、不改文件；交差时帮你挑毛病，意见进评审页</div><div class="hn none"><em>不做：</em>改文件、打分、判通过</div></div></div>';
     h += '<div class="rpsec">贯穿全程要你定的</div><div class="tm-li">'+esc(t.settings)+'</div>';
-    h += '<div class="rpsec">默认能自己办的事<span class="muted"> · P2 起显示</span></div>';
+    h += '<div class="rpsec">默认能自己办的事<span class="muted"> · P2 落地后才显示（P1w 隐藏）</span></div>';
+    h += '<div class="tm-li muted">按 §25.2，P1w 阶段不展示本节，免得提前许诺 P2 才上线的自动授权能力。</div>';
+    h += '<details class="hand" style="padding:4px 12px"><summary>预览 P2 上线后将显示的内容</summary>';
     h += t.self.map(function(s){ return '<div class="tm-li">'+esc(s)+'</div>'; }).join("");
     if(t.ask.length) h += '<div class="tm-li"><em>要你点：</em>'+t.ask.map(esc).join("、")+'</div>';
     if(t.never) h += '<div class="tm-li"><em>永远要你点：</em>'+t.never.map(esc).join("、")+'</div>';
+    h += '</details>';
     h += '<div class="tm-foot"><button type="button" class="b pri sm" data-act="start">用这个团开项目</button><button type="button" class="b sm" data-act="invite">请进已有项目</button><button type="button" class="b sm ghost" data-act="mine">另存为我的版本</button></div>';
     return h;
   }
