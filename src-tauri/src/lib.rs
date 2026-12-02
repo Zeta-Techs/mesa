@@ -93,6 +93,7 @@ mod svg_render;
 mod project_mail;
 mod split_plan;
 mod project_assistant;
+mod project_group;
 mod assistant_state;
 mod assistant_mcp;
 mod consult;
@@ -273,6 +274,7 @@ pub fn run() {
         // 内置技能种子：启动时把库里没有的内置技能补进去（幂等，不覆盖用户已有同名技能）
         .setup(|app| {
             // 主窗口最先建（配置里 create:false）：Windows 建窗即无标题栏，见 main_window.rs
+            project_group::mark_process_started();
             main_window::create(app)?;
             // 聊天层旁路：清上次崩溃留下的旁路目录；改为每次启动注入的几家，收回以前写进全局配置的 hooks
             chat_channel::prune_on_startup();
@@ -1037,6 +1039,11 @@ pub fn run() {
             project_assistant::project_assistant_chat,
             project_assistant::project_assistant_cancel,
             project_assistant::assistant_missing_paths,
+            project_group::project_group_overview,
+            project_group::project_group_thread,
+            project_group::project_group_close,
+            project_group::project_group_dismiss_welcome,
+            project_group::project_group_dismiss_resumes,
             consult::consult_create,
             consult::consult_read,
             consult::consult_list,

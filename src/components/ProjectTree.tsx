@@ -1045,11 +1045,29 @@ export default function ProjectTree({
   // 管理动作后的 projectsVersion、跨实例/终端侧注册落盘后的 projectPaths 签名变化、
   // 开着的对话里有认不出归属的目录（reposTick，见下方 unmatchedCwdSig）
   const [reposTick, setReposTick] = useState(0);
+  /** 有流程步骤的科研项目路径键集合：用于侧栏课题下置顶「项目群」入口行（P0） */
+  const [groupProjectKeys, setGroupProjectKeys] = useState<Set<string>>(new Set());
   useEffect(() => {
     let cancelled = false;
     invoke<ProjectDto[]>("list_projects")
       .then((list) => {
-        if (!cancelled) setProjects(list);
+        if (cancelled) return;
+        setProjects(list);
+        const research = list.filter((p) => normalizeWorkMode(p.workMode) === "research");
+        void Promise.all(
+          research.map(async (p) => {
+            try {
+              const read = await invoke<{ config: { steps?: unknown[] } }>("read_project_config", { path: p.path });
+              return (read.config.steps?.length ?? 0) > 0 ? pathKey(p.path, IS_WINDOWS) : null;
+            } catch {
+              return null;
+            }
+          }),
+        ).then((hits) => {
+          if (!cancelled) {
+            setGroupProjectKeys(new Set(hits.filter((k): k is string => Boolean(k))));
+          }
+        });
       })
       .catch(() => {
         /* 下一次版本变化重试 */
@@ -2040,8 +2058,36 @@ export default function ProjectTree({
     const stepConsults = consultRows.filter((c) => c.step?.trim());
     const looseConsults = consultRows.filter((c) => !c.step?.trim());
     const dragHere = Boolean(chatDrag && projectPath && samePath(chatDrag.projectPath, projectPath, IS_WINDOWS));
+    const hasGroupRow = Boolean(project && groupProjectKeys.has(pathKey(project.path, IS_WINDOWS)));
+    const groupRowActive = Boolean(
+      hasGroupRow &&
+        active &&
+        selectedRoot &&
+        project &&
+        samePath(selectedRoot, project.path, IS_WINDOWS),
+    );
     return (
       <div role="group" aria-label={`${name} 的对话`} className="space-y-[3px] pb-1 pt-[3px]">
+        {hasGroupRow && project && (
+          <button
+            type="button"
+            data-rail-nav
+            data-rail-group-row={project.path}
+            onClick={() => {
+              useAppStore.getState().setProjectSurfaceReq("group");
+              onSelect(project.path);
+            }}
+            title={`打开「${name}」的项目群（查看步骤负责人与在办线程）`}
+            className={`group/grow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-1 text-left text-xs transition-colors ${
+              groupRowActive
+                ? "bg-hover font-medium text-l1"
+                : "text-l2 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/grow:text-l1" aria-hidden="true" />
+            <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">项目群</span>
+          </button>
+        )}
         {opened.map((r) => renderOpenRow(r))}
         {/* 项目内置顶：流程对话按步骤分组（2026-11-10 用户拍板，取代 11-05「行尾写步骤名」——长标题和步骤名一窄就截断、分路几段认不出），
             每行写角色（商量任务书 / 执行任务书 / 第 k 路 / 收尾），分路收进子组；人手钉的照旧行尾一枚图钉。和下面按最近活动的隔开一点 */}
@@ -2052,7 +2098,7 @@ export default function ProjectTree({
         )}
         {looseConsults.map((c) => renderConsultRow(c, name))}
         {chats.length === 0 ? (
-          opened.length === 0 && pinnedRows.length === 0 && stepTabs.length === 0 && consultRows.length === 0 && <p className="py-1 pl-2 pr-2 text-xs text-l4">还没有对话</p>
+          !hasGroupRow && opened.length === 0 && pinnedRows.length === 0 && stepTabs.length === 0 && consultRows.length === 0 && <p className="py-1 pl-2 pr-2 text-xs text-l4">还没有对话</p>
         ) : (
           visible.map((r) => (
             <Fragment key={chatKey(r.s)}>

@@ -133,7 +133,18 @@ const STEPPER_PITCH_PX = STEPPER_BLOCK_PX + STEPPER_GAP_PX;
 // 这里不能用 Tailwind 的 gap-1.5：项目根字号是 14px，它实际等于 5.25px，
 // 会让按 6px 计算的虚线链与每列圆心逐列产生累计偏差。
 const NODE_HALF = 17; // 圆遮罩半宽：22px 视觉圆（半径 11）+ 6px 语义空档——与块间间隙精确相等
-function StepperChain({
+export function StepperEndDiamond({ done, className = "" }: { done: boolean; className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`block size-[9px] shrink-0 rotate-45 rounded-[1px] transition-colors duration-300 ${
+        done ? "bg-l2" : "bg-hairline"
+      } ${className}`}
+    />
+  );
+}
+
+export function StepperChain({
   dones,
   children,
 }: {
@@ -206,7 +217,7 @@ function StepperChain({
  *  大圆的悬浮信息走应用内 tooltip（useHoverTip，fixed 定位、滚动即关、点击即关，见 ./HoverTip）：
  *  原生 title 在 WKWebView 上行为不稳定（不渲染或移开后残留数秒串到相邻控件），
  *  状态/目录/agent/点击动作提示必须可见，且禁用按钮也能触发（事件挂在包裹 span 上）。 */
-function StepperCell({
+export function StepperCell({
   circleClass,
   circleTitle,
   circleWarn,

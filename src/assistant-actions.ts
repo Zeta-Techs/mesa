@@ -157,9 +157,14 @@ export async function runAssistantAction(
   }
 }
 
-/** 快捷键 / 命令面板：开着就收起，没开就打开项目页上次看的那个项目的项目助手；定不下是哪个项目时去工作台挑 */
+/** 快捷键 / 命令面板：若正在项目页看有流程科研项目则切到「项目群」页签；其余照旧开合项目助手抽屉 */
 export function toggleProjectAssistant(): void {
   const st = useAppStore.getState();
+  if (st.page === "workspaces" && st.contextLabel?.hasPipelineGroup && st.contextLabel.projectPath) {
+    if (st.assistantReq) st.closeAssistant();
+    st.setProjectSurfaceReq("group");
+    return;
+  }
   if (st.assistantReq) {
     st.closeAssistant();
     return;

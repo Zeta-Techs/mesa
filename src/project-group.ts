@@ -1,0 +1,487 @@
+/**
+ * 项目群纯逻辑（docs/design-expert-roster.md P0）：
+ * - Rust `project_group.rs` DTO 镜像类型；
+ * - 步骤短名、防撞单字头像（与 Rust 侧同口径）；
+ * - 实时状态叠加：后端只给落盘事实，前端把 `terminalRunInputs`（同 `run-blocker.ts` 唯一出处）
+ *   叠加为「在做 / 等确认」，不在后端另算一套；
+ * - 开场卡路线图与未填全局设定解析（复用 `setting-choices.ts`）；
+ * - 是否有项目群判断（有流程步骤的科研项目）。
+ */
+import { pathWithin } from "./path-utils.ts";
+import { parseSettingLine, type SettingField } from "./setting-choices.ts";
+import { isSettingPlaceholder } from "./project-context.ts";
+import type { RunOverviewInput } from "./run-overview.ts";
+
+export interface GroupActionChipDto {
+  label: string;
+  kind: "step" | "file" | "thread" | "review" | "rework" | "tag" | string;
+  target?: string | null;
+}
+
+export interface GroupMemberDto {
+  id: string;
+  stepIndex: number;
+  stepN: number;
+  name: string;
+  shortName: string;
+  avatar: string;
+  workspaceName: string;
+  workspaceId?: string | null;
+  worktreePath?: string | null;
+  stepKind: string;
+  kindGroup: "lit" | "data" | "write" | "other" | string;
+  /** 落盘态：idle | open | review | conflict | failed | saved | archived；叠加实时态后可为 working | confirm */
+  state: string;
+  stateLabel: string;
+  saved: boolean;
+  archived: boolean;
+  mergedAt?: string | null;
+  staleUpstream?: string | null;
+  checksPassed: number;
+  checksBlocked: number;
+  checksNeedsHuman: number;
+  helpOpen: number;
+  humanDone: number;
+  humanTotal: number;
+  connectionLabel?: string | null;
+  expectedArtifacts: string[];
+  failure?: string | null;
+  hasUncommitted: boolean;
+  ahead: number;
+  /** 前端叠加：当前活跃终端标签 id（点击直达） */
+  liveTabId?: string | null;
+  /** 前端叠加：阻塞/等待提示原文 */
+  liveNote?: string | null;
+}
+
+export interface GroupThreadStepDto {
+  stepN?: number | null;
+  stepName: string;
+  shortName: string;
+  avatar: string;
+  workspaceId?: string | null;
+  workspaceName?: string | null;
+  worktreePath?: string | null;
+  connectionLabel?: string | null;
+  status: "done" | "review" | "active" | "working" | "confirm" | "queued" | "skipped" | "stopped" | "failed" | string;
+  statusLabel: string;
+  startedAt?: string | null;
+  savedAt?: string | null;
+  checksPassed: number;
+  checksBlocked: number;
+  checksNeedsHuman: number;
+  savedPaths: string[];
+  queueReason?: string | null;
+}
+
+export interface GroupTimelineItemDto {
+  id: string;
+  kind: "action" | "owner_reply" | "mesa_check" | "assistant_note" | string;
+  at?: string | null;
+  actor: "mesa" | "you" | "assistant" | "owner" | string;
+  actorName: string;
+  actorAvatar?: string | null;
+  modelLabel?: string | null;
+  stepN?: number | null;
+  verb?: string | null;
+  text: string;
+  chips?: GroupActionChipDto[];
+  checksPassed?: number | null;
+  checksBlocked?: number | null;
+  checksNeedsHuman?: number | null;
+}
+
+export interface GroupThreadSummaryDto {
+  id: string;
+  source: "rework" | "dispatch" | string;
+  sourceLabel: string;
+  title: string;
+  reason: string;
+  initiator: string;
+  authBasis: string;
+  status: "active" | "review" | "done" | "stopped" | "closed" | "failed" | string;
+  statusLabel: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  steps: GroupThreadStepDto[];
+  latestAction?: GroupTimelineItemDto | null;
+  costUsd?: number | null;
+  mixedRound: boolean;
+  closed: boolean;
+  closedAt?: string | null;
+  canStop: boolean;
+  reviewStepN?: number | null;
+  reviewWorkspaceId?: string | null;
+  reworkRelPath?: string | null;
+}
+
+export interface GroupThreadDetailDto {
+  summary: GroupThreadSummaryDto;
+  topics: string[];
+  clues?: string | null;
+  scale?: number | null;
+  reads: string[];
+  relatedFiles: string[];
+  timeline: GroupTimelineItemDto[];
+  durationLabel?: string | null;
+}
+
+export interface GroupTodoItemDto {
+  id: string;
+  kind: "confirm" | "review" | "conflict" | "help" | "failed" | "resume" | "human" | string;
+  priority: number;
+  stepN?: number | null;
+  stepName?: string | null;
+  stepShortName?: string | null;
+  stepAvatar?: string | null;
+  workspaceId?: string | null;
+  threadId?: string | null;
+  threadTitle?: string | null;
+  title: string;
+  detail: string;
+  actionLabel: string;
+  at?: string | null;
+  /** 实时确认项附带的终端标签 id */
+  tabId?: string | null;
+}
+
+export interface GroupPendingResumeDto {
+  key: string;
+  threadId: string;
+  threadTitle: string;
+  fromStep: string;
+  nextStep: string;
+  nextStepN?: number | null;
+  savedAt: string;
+  summary: string;
+}
+
+export interface GroupOverviewDto {
+  projectRoot: string;
+  projectName: string;
+  hasPipeline: boolean;
+  isLegacyProject: boolean;
+  welcomeDismissed: boolean;
+  topic?: string | null;
+  settings: string[];
+  members: GroupMemberDto[];
+  activeThreads: GroupThreadSummaryDto[];
+  archivedThreads: GroupThreadSummaryDto[];
+  todos: GroupTodoItemDto[];
+  pendingResumes: GroupPendingResumeDto[];
+  activeCount: number;
+  todoCount: number;
+}
+
+/** 是否有项目群：P0–P5 仅对已套流程步骤的科研项目启用（拍板第 1、37 条） */
+export function hasPipelineGroup(
+  workMode: string | null | undefined,
+  stepCount: number,
+): boolean {
+  return (workMode ?? "research") === "research" && stepCount > 0;
+}
+
+const BUILTIN_SHORT_NAMES: Record<string, string> = {
+  文献检索与筛选: "检索",
+  文献精读与笔记: "精读",
+  精读与研究空白: "精读",
+  综述大纲: "大纲",
+  论文大纲: "大纲",
+  综述初稿: "初稿",
+  论文初稿: "初稿",
+  润色与定稿: "定稿",
+  润色与投稿准备: "定稿",
+  格式与定稿: "定稿",
+  定稿导出: "定稿",
+  实验设计: "设计",
+  实验执行: "实验",
+  结果分析: "分析",
+  结果分析与章节: "分析",
+  数据登记与检查: "登记",
+  清洗与整理: "清洗",
+  探索性分析: "探索",
+  分析报告: "报告",
+  开题报告与综述: "开题",
+  研究方法: "方法",
+  期刊格式适配: "格式",
+  投稿材料: "材料",
+  搭建骨架: "骨架",
+  章节写作: "写作",
+  编译与排错: "编译",
+};
+
+/** 步骤短名（与 Rust `project_group::short_step_name` 同口径） */
+export function shortStepName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed in BUILTIN_SHORT_NAMES) return BUILTIN_SHORT_NAMES[trimmed];
+  const m = /^审稿意见回复（第(\d+)轮/.exec(trimmed);
+  if (m) return `返修${m[1]}`;
+  if (trimmed.startsWith("审稿意见回复")) return "返修";
+  const chars = Array.from(trimmed);
+  return chars.length <= 4 ? trimmed : chars.slice(0, 4).join("");
+}
+
+const AVATAR_SKIP = new Set([" ", "\t", "（", "）", "(", ")", "·", "-", "_", "/", "与", "和", "的"]);
+
+/** 防撞单字头像（与 Rust `project_group::assign_avatars` 同口径） */
+export function assignMemberAvatars(steps: readonly { shortName: string; name: string }[]): string[] {
+  const used = new Set<string>();
+  return steps.map((step, idx) => {
+    const candidates = [...Array.from(step.shortName), ...Array.from(step.name)];
+    let chosen: string | null = null;
+    for (const ch of candidates) {
+      if (AVATAR_SKIP.has(ch)) continue;
+      if (!used.has(ch)) {
+        chosen = ch;
+        break;
+      }
+    }
+    const avatar = chosen ?? String(idx + 1);
+    used.add(avatar);
+    return avatar;
+  });
+}
+
+/**
+ * 把前端 `terminalRunInputs`（与 `run-blocker.ts` 同一出处）叠加到后端落盘概况上：
+ * - 正在跑的成员标记 `working`；
+ * - 停在确认/授权的成员标记 `confirm` 并立刻进入「要你」最顶端（拍板第 73 条）；
+ * - 同步刷新在办线程对应步骤的实时状态。
+ */
+export function overlayLiveGroupOverview(
+  overview: GroupOverviewDto,
+  runs: readonly RunOverviewInput[],
+  isWindows = false,
+): GroupOverviewDto {
+  const liveByMember = new Map<number, { state: "confirm" | "working"; tabId: string; title: string }>();
+  for (const m of overview.members) {
+    if (!m.worktreePath) continue;
+    const hits = runs.filter(
+      (r) =>
+        r.running &&
+        !r.shell &&
+        r.cwd &&
+        pathWithin(r.cwd, m.worktreePath!, isWindows),
+    );
+    if (hits.length === 0) continue;
+    const confirmHit = hits.find((r) => r.attention === "confirm");
+    if (confirmHit) {
+      liveByMember.set(m.stepN, {
+        state: "confirm",
+        tabId: confirmHit.tabId,
+        title: confirmHit.title || m.shortName,
+      });
+    } else {
+      const workingHit = hits.find((r) => r.attention === "working") ?? hits[0];
+      if (workingHit.attention === "working" || m.state === "open") {
+        liveByMember.set(m.stepN, {
+          state: "working",
+          tabId: workingHit.tabId,
+          title: workingHit.title || m.shortName,
+        });
+      }
+    }
+  }
+
+  if (liveByMember.size === 0) return overview;
+
+  const members: GroupMemberDto[] = overview.members.map((m) => {
+    const live = liveByMember.get(m.stepN);
+    if (!live) return m;
+    if (live.state === "confirm") {
+      return {
+        ...m,
+        state: "confirm",
+        stateLabel: "等你确认",
+        liveTabId: live.tabId,
+        liveNote: "AI 停下来等你确认操作",
+      };
+    }
+    return {
+      ...m,
+      state: "working",
+      stateLabel: "正在做",
+      liveTabId: live.tabId,
+      liveNote: "正在工作副本中运行",
+    };
+  });
+
+  const confirmTodos: GroupTodoItemDto[] = [];
+  for (const m of members) {
+    if (m.state !== "confirm" || !m.liveTabId) continue;
+    confirmTodos.push({
+      id: `confirm:${m.stepN}`,
+      kind: "confirm",
+      priority: 0,
+      stepN: m.stepN,
+      stepName: m.name,
+      stepShortName: m.shortName,
+      stepAvatar: m.avatar,
+      workspaceId: m.workspaceId,
+      threadId: null,
+      threadTitle: null,
+      title: `${m.shortName} · 等你确认`,
+      detail: "AI 在运行中停下来等待你的权限或选择确认",
+      actionLabel: "去确认",
+      at: null,
+      tabId: m.liveTabId,
+    });
+  }
+
+  const overlaySteps = (steps: GroupThreadStepDto[]): GroupThreadStepDto[] =>
+    steps.map((s) => {
+      if (s.stepN == null || s.status === "done" || s.status === "skipped" || s.status === "stopped") {
+        return s;
+      }
+      const live = liveByMember.get(s.stepN);
+      if (!live) return s;
+      return live.state === "confirm"
+        ? { ...s, status: "confirm", statusLabel: "等你确认" }
+        : { ...s, status: "working", statusLabel: "正在做" };
+    });
+
+  const activeThreads = overview.activeThreads.map((t) => ({
+    ...t,
+    steps: overlaySteps(t.steps),
+  }));
+
+  const todos = [...confirmTodos, ...overview.todos].sort(
+    (a, b) => a.priority - b.priority || (a.stepN ?? 999) - (b.stepN ?? 999),
+  );
+
+  return {
+    ...overview,
+    members,
+    activeThreads,
+    todos,
+    todoCount: todos.length,
+  };
+}
+
+/** 金额格式化：无记录返回空串，合轮加注「含合轮」（拍板第 74 条） */
+export function formatThreadCost(costUsd: number | null | undefined, mixedRound: boolean): string | null {
+  if (costUsd == null || !Number.isFinite(costUsd) || costUsd <= 0) return null;
+  const formatted = costUsd < 0.1 ? `$${costUsd.toFixed(3)}` : `$${costUsd.toFixed(2)}`;
+  return mixedRound ? `${formatted} · 含合轮` : formatted;
+}
+
+/** 头像按步骤类型分组的柔和色（沿用设计令牌，不硬写彩虹色） */
+export function memberAvatarTone(kindGroup: string): string {
+  switch (kindGroup) {
+    case "lit":
+      return "bg-inset text-l1 border border-hairline";
+    case "data":
+      return "bg-inset text-l1 border border-hairline";
+    case "write":
+      return "bg-inset text-l1 border border-hairline";
+    default:
+      return "bg-inset text-l2 border border-hairline";
+  }
+}
+
+/** 开场卡的路线图条目（纯由花名册成员派生，不写人设） */
+export interface WelcomeRoadmapItem {
+  stepN: number;
+  shortName: string;
+  fullName: string;
+  avatar: string;
+  deliverable: string;
+  saved: boolean;
+}
+
+export function buildWelcomeRoadmap(members: readonly GroupMemberDto[]): WelcomeRoadmapItem[] {
+  return members.map((m) => ({
+    stepN: m.stepN,
+    shortName: m.shortName,
+    fullName: m.name,
+    avatar: m.avatar,
+    deliverable: m.expectedArtifacts.length > 0 ? m.expectedArtifacts.slice(0, 2).join("、") : "按步骤任务书交付",
+    saved: m.saved,
+  }));
+}
+
+export interface UnfilledSettingItem {
+  index: number;
+  rawLine: string;
+  field: SettingField;
+}
+
+/** 挑出还没填答案的全局设定行（答案为空或仍是括号提示） */
+export function unfilledProjectSettings(settings: readonly string[]): UnfilledSettingItem[] {
+  const out: UnfilledSettingItem[] = [];
+  settings.forEach((raw, index) => {
+    if (!isSettingPlaceholder(raw)) return;
+    const field = parseSettingLine(raw);
+    if (!field.q) return;
+    out.push({ index, rawLine: raw, field });
+  });
+  return out;
+}
+
+/** 把某一条全局设定的回答写回 settings 数组（不丢其他项） */
+export function applySettingAnswer(
+  settings: readonly string[],
+  index: number,
+  q: string,
+  answer: string,
+): string[] {
+  const trimmed = answer.trim();
+  if (!trimmed || index < 0 || index >= settings.length) return [...settings];
+  return settings.map((line, i) => (i === index ? `${q}：${trimmed}` : line));
+}
+
+/** 项目群状态映射到 22px 无字步进器圆圈类名（与 ProjectGroup.tsx 100% 一致，拍板第 69 条） */
+export function groupStepperCircleClass(member: GroupMemberDto): {
+  circleClass: string;
+  pulsing: boolean;
+  done: boolean;
+  statusLine: string;
+} {
+  if (member.saved || member.archived) {
+    return {
+      circleClass: "border-[1.5px] border-l2 bg-transparent",
+      pulsing: false,
+      done: true,
+      statusLine: "已保存",
+    };
+  }
+  if (member.state === "confirm" || member.state === "conflict" || member.state === "failed" || member.helpOpen > 0) {
+    return {
+      circleClass: "bg-warn-text",
+      pulsing: member.state === "confirm",
+      done: false,
+      statusLine: member.stateLabel || "要你处理",
+    };
+  }
+  if (member.state === "review") {
+    return {
+      circleClass: "bg-warn-text",
+      pulsing: false,
+      done: false,
+      statusLine: "等你审",
+    };
+  }
+  if (member.state === "working") {
+    return {
+      circleClass: "bg-cta",
+      pulsing: true,
+      done: false,
+      statusLine: "正在做",
+    };
+  }
+  if (member.state === "open") {
+    return {
+      circleClass: "bg-cta",
+      pulsing: false,
+      done: false,
+      statusLine: member.stateLabel || "进行中",
+    };
+  }
+  // 待开始：不写状态字（拍板第 69 条）
+  return {
+    circleClass: "bg-l4",
+    pulsing: false,
+    done: false,
+    statusLine: "",
+  };
+}

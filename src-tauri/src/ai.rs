@@ -2068,6 +2068,7 @@ pub(crate) fn assistant_tier1_supported(agent: &str) -> bool {
 
 const MESA_ASSISTANT_MCP_TOOLS: &[&str] = &[
     "project_overview",
+    "group_status",
     "step_detail",
     "list_files",
     "recent_errors",
@@ -6311,6 +6312,7 @@ mod assistant_acp_tests {
     fn acp_assistant_tool_whitelist_allows_mesa_and_readonly_only() {
         for tool in [
             "mcp__mesa__project_overview",
+            "mcp__mesa__group_status",
             "mcp__mesa__step_detail",
             "mcp__mesa__propose_work_order",
             "mcp__mesa__suggest_actions",

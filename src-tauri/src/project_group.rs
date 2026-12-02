@@ -1,0 +1,2590 @@
+//! 项目群：每步一位负责人、只读线程派生与群界面状态（docs/design-expert-roster.md §10 / P0）。
+//!
+//! 边界与红线：
+//! - **只读现算**：线程完全从已有 `.ccode/rework/*.json` + `chain/<id>.json`、`step-rounds.jsonl`、
+//!   `acceptance-log.jsonl`、`.ccode/checks/`、`help-wanted.md` 与 `assistant.jsonl` 派活记录派生；
+//!   P0 不在项目目录里新建任何文件。
+//! - **真实事实**：拿不到时间戳的一律返回 `None`，绝不补造；「在干活 / 等确认」由前端叠加
+//!   `run-blocker.ts` 实时态，不在 Rust 另写一套。
+//! - **出站脱敏**：负责人末尾回答、补料理由、人工请求、助手回音在离开 Rust 前一律过
+//!   `crate::sessions::redact_sensitive_text`。
+//! - **群界面状态**：收起的线程（留最近 50 件）、开场卡关闭状态与重启续跑忽略项存配置目录
+//!   `project-assistant/<项目键>/group.json`，重启不丢、不污染项目仓。
+
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use crate::paths::{path_within, same_path};
+use crate::project_assistant::{assistant_log_read_sync, project_dir, AssistantTurnDto};
+use crate::projects::{read_acceptance_log_at, read_config_at, AcceptanceLogEntry, ProjectDto, StepDto};
+use crate::research_record::{count_checks, read_checks_at, CheckCounts, CheckItem};
+use crate::runs::{run_list_sync, RunDto};
+use crate::sessions::{expand_tilde, now_iso, redact_sensitive_text};
+use crate::step_loop::{list_reworks_at, read_rounds_at, stop_chain_at, ReworkDto, RoundStart};
+use crate::workspaces::{db, health_impl, list_human_task_states_at, list_workspaces_sync, WorkspaceDto};
+
+const GROUP_STATE_FILE: &str = "group.json";
+const GROUP_LOCK_FILE: &str = "group.lock";
+/// 已收起线程与历史记录最多保留 50 件（§6.3 / 拍板第 74 条）
+pub(crate) const ARCHIVED_THREAD_CAP: usize = 50;
+/// 线程里负责人末尾回答的截断上限（字符）
+const OWNER_REPLY_SNIPPET_CHARS: usize = 600;
+
+static PROCESS_STARTED_AT: OnceLock<String> = OnceLock::new();
+
+/// 在应用启动时记录当前进程启动时刻（用于 #70 重启后「上次离开前有 N 件待接着走」判定）
+pub(crate) fn mark_process_started() {
+    let _ = PROCESS_STARTED_AT.get_or_init(now_iso);
+}
+
+fn process_started_at() -> String {
+    PROCESS_STARTED_AT.get_or_init(now_iso).clone()
+}
+
+// ===== 前端 DTO（全部 camelCase） =====
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupActionChipDto {
+    pub label: String,
+    /// step | file | thread | review | rework | tag
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupMemberDto {
+    pub id: String,
+    pub step_index: usize,
+    pub step_n: u32,
+    pub name: String,
+    pub short_name: String,
+    pub avatar: String,
+    pub workspace_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    pub step_kind: String,
+    /// lit | data | write | other
+    pub kind_group: String,
+    /// idle | open | review | conflict | failed | saved | archived
+    pub state: String,
+    pub state_label: String,
+    pub saved: bool,
+    pub archived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_upstream: Option<String>,
+    pub checks_passed: usize,
+    pub checks_blocked: usize,
+    pub checks_needs_human: usize,
+    pub help_open: usize,
+    pub human_done: usize,
+    pub human_total: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_label: Option<String>,
+    pub expected_artifacts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    pub has_uncommitted: bool,
+    pub ahead: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupThreadStepDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_n: Option<u32>,
+    pub step_name: String,
+    pub short_name: String,
+    pub avatar: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_label: Option<String>,
+    /// done | review | active | queued | skipped | stopped | failed
+    pub status: String,
+    pub status_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_at: Option<String>,
+    pub checks_passed: usize,
+    pub checks_blocked: usize,
+    pub checks_needs_human: usize,
+    pub saved_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupTimelineItemDto {
+    pub id: String,
+    /// action | owner_reply | mesa_check | assistant_note
+    pub kind: String,
+    /// 真实时间戳；拿不到时保持 None，绝不补造
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// mesa | you | assistant | owner
+    pub actor: String,
+    pub actor_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_n: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verb: Option<String>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chips: Vec<GroupActionChipDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_passed: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_blocked: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_needs_human: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupThreadSummaryDto {
+    pub id: String,
+    /// rework | dispatch
+    pub source: String,
+    pub source_label: String,
+    pub title: String,
+    pub reason: String,
+    pub initiator: String,
+    pub auth_basis: String,
+    /// active | review | done | stopped | closed | failed
+    pub status: String,
+    pub status_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    pub steps: Vec<GroupThreadStepDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_action: Option<GroupTimelineItemDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    pub mixed_round: bool,
+    pub closed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<String>,
+    pub can_stop: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_step_n: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rework_rel_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupThreadDetailDto {
+    pub summary: GroupThreadSummaryDto,
+    pub topics: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clues: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<u32>,
+    pub reads: Vec<String>,
+    pub related_files: Vec<String>,
+    pub timeline: Vec<GroupTimelineItemDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupTodoItemDto {
+    pub id: String,
+    /// review | conflict | help | failed | resume | human
+    pub kind: String,
+    pub priority: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_n: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_short_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_title: Option<String>,
+    pub title: String,
+    pub detail: String,
+    pub action_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupPendingResumeDto {
+    pub key: String,
+    pub thread_id: String,
+    pub thread_title: String,
+    pub from_step: String,
+    pub next_step: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_step_n: Option<u32>,
+    pub saved_at: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupOverviewDto {
+    pub project_root: String,
+    pub project_name: String,
+    pub has_pipeline: bool,
+    pub is_legacy_project: bool,
+    pub welcome_dismissed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub settings: Vec<String>,
+    pub members: Vec<GroupMemberDto>,
+    pub active_threads: Vec<GroupThreadSummaryDto>,
+    pub archived_threads: Vec<GroupThreadSummaryDto>,
+    pub todos: Vec<GroupTodoItemDto>,
+    pub pending_resumes: Vec<GroupPendingResumeDto>,
+    pub active_count: usize,
+    pub todo_count: usize,
+}
+
+// ===== 群界面状态持久化（配置目录 project-assistant/<项目键>/group.json） =====
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+struct ClosedThreadRecord {
+    id: String,
+    closed_at: String,
+    reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+struct GroupUiState {
+    welcome_dismissed: bool,
+    closed_threads: Vec<ClosedThreadRecord>,
+    dismissed_resumes: Vec<String>,
+}
+
+fn read_ui_state(project_root: &str) -> GroupUiState {
+    let Ok(dir) = project_dir(project_root) else {
+        return GroupUiState::default();
+    };
+    fs::read_to_string(dir.join(GROUP_STATE_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn update_ui_state<R>(
+    project_root: &str,
+    f: impl FnOnce(&mut GroupUiState) -> R,
+) -> Result<R, String> {
+    let dir = project_dir(project_root)?;
+    fs::create_dir_all(&dir).map_err(|e| format!("建群状态目录失败：{e}"))?;
+    let _lock = crate::storage::lock_at(&dir.join(GROUP_LOCK_FILE))?;
+    let path = dir.join(GROUP_STATE_FILE);
+    let mut state: GroupUiState = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let out = f(&mut state);
+    if state.closed_threads.len() > ARCHIVED_THREAD_CAP {
+        let drop = state.closed_threads.len() - ARCHIVED_THREAD_CAP;
+        state.closed_threads.drain(..drop);
+    }
+    if state.dismissed_resumes.len() > 200 {
+        let drop = state.dismissed_resumes.len() - 200;
+        state.dismissed_resumes.drain(..drop);
+    }
+    let bytes = serde_json::to_vec_pretty(&state).map_err(|e| e.to_string())?;
+    crate::storage::atomic_write(&path, &bytes, true)?;
+    Ok(out)
+}
+
+// ===== 步骤短名、防撞头像与 stepKind 镜像（与 src/project-group.ts & src/step-kind.ts 同口径） =====
+
+pub(crate) fn short_step_name(name: &str) -> String {
+    let trimmed = name.trim();
+    match trimmed {
+        "文献检索与筛选" => return "检索".into(),
+        "文献精读与笔记" | "精读与研究空白" => return "精读".into(),
+        "综述大纲" | "论文大纲" => return "大纲".into(),
+        "综述初稿" | "论文初稿" => return "初稿".into(),
+        "润色与定稿" | "润色与投稿准备" | "格式与定稿" | "定稿导出" => return "定稿".into(),
+        "实验设计" => return "设计".into(),
+        "实验执行" => return "实验".into(),
+        "结果分析" | "结果分析与章节" => return "分析".into(),
+        "数据登记与检查" => return "登记".into(),
+        "清洗与整理" => return "清洗".into(),
+        "探索性分析" => return "探索".into(),
+        "分析报告" => return "报告".into(),
+        "开题报告与综述" => return "开题".into(),
+        "研究方法" => return "方法".into(),
+        "期刊格式适配" => return "格式".into(),
+        "投稿材料" => return "材料".into(),
+        "搭建骨架" => return "骨架".into(),
+        "章节写作" => return "写作".into(),
+        "编译与排错" => return "编译".into(),
+        _ => {}
+    }
+    if let Some(rest) = trimmed.strip_prefix("审稿意见回复（第") {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            return format!("返修{digits}");
+        }
+        return "返修".into();
+    }
+    if trimmed.starts_with("审稿意见回复") {
+        return "返修".into();
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= 4 {
+        trimmed.to_string()
+    } else {
+        chars.into_iter().take(4).collect()
+    }
+}
+
+/// 为同一项目内的步骤分配互不撞字的单字头像（与前端 assignMemberAvatars 镜像）
+pub(crate) fn assign_avatars(steps: &[(String, String)]) -> Vec<String> {
+    let mut used: HashSet<String> = HashSet::new();
+    let mut out = Vec::with_capacity(steps.len());
+    for (idx, (short, full)) in steps.iter().enumerate() {
+        let mut chosen: Option<String> = None;
+        for ch in short.chars().chain(full.chars()) {
+            if ch.is_whitespace() || matches!(ch, '（' | '）' | '(' | ')' | '·' | '-' | '_' | '/' | '与' | '和' | '的') {
+                continue;
+            }
+            let cand = ch.to_string();
+            if !used.contains(&cand) {
+                chosen = Some(cand);
+                break;
+            }
+        }
+        let avatar = chosen.unwrap_or_else(|| format!("{}", idx + 1));
+        used.insert(avatar.clone());
+        out.push(avatar);
+    }
+    out
+}
+
+fn has_artifact(step: &StepDto, rel: &str) -> bool {
+    step.expected_artifacts
+        .iter()
+        .any(|a| a.replace('\\', "/").trim_start_matches("./") == rel)
+}
+
+fn step_fills_any_slot(
+    skills: &[String],
+    anchors: &[&str],
+    provides: &HashMap<String, Vec<String>>,
+) -> bool {
+    for sk in skills {
+        if anchors.iter().any(|a| a == sk) {
+            return true;
+        }
+        if let Some(prov) = provides.get(sk) {
+            if prov.iter().any(|p| anchors.iter().any(|a| a == p)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 与 `src/step-kind.ts::stepKind` 严格同口径（拍板第 74 条）
+pub(crate) fn step_kind(step: &StepDto, provides: &HashMap<String, Vec<String>>) -> &'static str {
+    let has = |anchors: &[&str]| step_fills_any_slot(&step.skills, anchors, provides);
+    if has(&["lit-search"]) {
+        return "search";
+    }
+    if has(&["lit-notes"]) {
+        return "notes";
+    }
+    if has_artifact(step, "outline.md") {
+        return "outline";
+    }
+    if has(&["data-clean"]) {
+        return "clean";
+    }
+    if has_artifact(step, "results/run-manifest.json") {
+        return "experiment";
+    }
+    if has_artifact(step, "design.md") {
+        return "design";
+    }
+    if has(&["bib-check"]) && has(&["quarto-render"]) {
+        return "final";
+    }
+    if has(&["research-writing", "review-writing", "proposal-writer", "rebuttal-crafter"]) {
+        return "writing";
+    }
+    if has(&["figure-forge", "data-eda", "origin-plot"]) {
+        return "analysis";
+    }
+    if has(&["bib-check"]) {
+        return "writing";
+    }
+    "other"
+}
+
+fn kind_group(kind: &str) -> &'static str {
+    match kind {
+        "search" | "notes" | "outline" => "lit",
+        "clean" | "design" | "experiment" | "analysis" => "data",
+        "writing" | "final" => "write",
+        _ => "other",
+    }
+}
+
+// ===== 辅助函数 =====
+
+fn clip(text: &str, max_chars: usize) -> String {
+    let t = text.trim();
+    if t.chars().count() <= max_chars {
+        return t.to_string();
+    }
+    let mut s: String = t.chars().take(max_chars).collect();
+    s.push('…');
+    s
+}
+
+fn agent_display(agent: &str) -> String {
+    crate::agent_specs::agent_spec(agent)
+        .map(|s| s.display_name.to_string())
+        .unwrap_or_else(|| agent.to_string())
+}
+
+fn ts_ge(a: &str, b: &str) -> bool {
+    match (
+        chrono::DateTime::parse_from_rfc3339(a).ok(),
+        chrono::DateTime::parse_from_rfc3339(b).ok(),
+    ) {
+        (Some(ta), Some(tb)) => ta >= tb,
+        _ => a >= b,
+    }
+}
+
+fn ts_le(a: &str, b: &str) -> bool {
+    match (
+        chrono::DateTime::parse_from_rfc3339(a).ok(),
+        chrono::DateTime::parse_from_rfc3339(b).ok(),
+    ) {
+        (Some(ta), Some(tb)) => ta <= tb,
+        _ => a <= b,
+    }
+}
+
+fn format_duration_between(start: Option<&str>, end: Option<&str>) -> Option<String> {
+    let s = chrono::DateTime::parse_from_rfc3339(start?).ok()?;
+    let e = chrono::DateTime::parse_from_rfc3339(end?).ok()?;
+    let secs = (e - s).num_seconds();
+    if secs < 0 {
+        return None;
+    }
+    if secs < 60 {
+        Some(format!("{secs} 秒"))
+    } else if secs < 3600 {
+        Some(format!("{} 分钟", secs / 60))
+    } else {
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        if m == 0 {
+            Some(format!("{h} 小时"))
+        } else {
+            Some(format!("{h} 小时 {m} 分"))
+        }
+    }
+}
+
+fn is_app_crash_close(run: &RunDto) -> bool {
+    let reason = run.close_reason.as_deref().unwrap_or("");
+    reason == "app_exit"
+        || reason == "app_crash"
+        || reason.contains("应用上次异常退出")
+        || reason.contains("Run 未能正常收尾")
+        || (run.status == "failed" && run.exit_code.is_none() && reason.is_empty())
+}
+
+fn run_failure_text(run: &RunDto) -> String {
+    if is_app_crash_close(run) {
+        return "Mesa 上次异常退出导致运行中断".into();
+    }
+    if let Some(reason) = run.close_reason.as_deref().filter(|s| !s.trim().is_empty()) {
+        return redact_sensitive_text(reason);
+    }
+    if let Some(code) = run.exit_code {
+        return format!("退出码 {code}");
+    }
+    "运行失败".into()
+}
+
+fn latest_unresolved_failure(
+    runs: &[RunDto],
+    worktree_path: &str,
+    merged_at: Option<&str>,
+) -> Option<String> {
+    let hit = runs
+        .iter()
+        .filter(|r| !r.internal && path_within(&r.isolation_path, worktree_path))
+        .max_by(|a, b| a.created_at.cmp(&b.created_at))?;
+    if hit.status != "failed" || is_app_crash_close(hit) {
+        return None;
+    }
+    if let Some(saved) = merged_at {
+        if ts_le(&hit.created_at, saved) {
+            return None;
+        }
+    }
+    Some(run_failure_text(hit))
+}
+
+fn help_open_items_at(dir: &Path) -> Vec<crate::help_requests::HelpItemDto> {
+    fs::read_to_string(dir.join(".ccode").join("help-wanted.md"))
+        .map(|t| {
+            crate::help_requests::parse_items(&t)
+                .into_iter()
+                .filter(|i| i.answer.is_none())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn has_delegation_section(root: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(root.join(".ccode").join("project.toml")) else {
+        return false;
+    };
+    text.lines().any(|l| {
+        let t = l.trim();
+        t == "[group.delegation]" || t.starts_with("[group.delegation]")
+    })
+}
+
+fn resolve_connection_label(
+    step_name: &str,
+    project: Option<&ProjectDto>,
+    profiles: &[crate::profiles::Profile],
+) -> Option<String> {
+    let proj = project?;
+    let slot = format!("step:{step_name}");
+    if let Some(binding) = proj.task_bindings.get(&slot) {
+        if let Some(p) = profiles.iter().find(|p| p.id == binding.profile) {
+            let model = binding
+                .model
+                .as_deref()
+                .filter(|m| !m.trim().is_empty())
+                .or_else(|| p.models.first().map(String::as_str));
+            return Some(match model {
+                Some(m) => format!("{} · {m}", agent_display(&p.agent)),
+                None => format!("{} · {}", agent_display(&p.agent), p.name),
+            });
+        }
+    }
+    if let Some(agent) = proj.default_agent.as_deref().filter(|a| !a.trim().is_empty()) {
+        let model = proj.default_models.get(agent).map(String::as_str);
+        return Some(match model {
+            Some(m) if !m.trim().is_empty() => format!("{} · {m}", agent_display(agent)),
+            _ => agent_display(agent),
+        });
+    }
+    None
+}
+
+fn check_summary_text(counts: CheckCounts, saved_files: Option<usize>, suffix: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(n) = saved_files {
+        if n > 0 {
+            parts.push(format!("带回 {n} 份文件"));
+        }
+    }
+    let total = counts.passed + counts.blocked + counts.needs_human;
+    if total > 0 {
+        if counts.blocked == 0 && counts.needs_human == 0 {
+            parts.push(format!("核验 {} 条全部通过", counts.passed));
+        } else {
+            let mut seg = Vec::new();
+            if counts.passed > 0 {
+                seg.push(format!("通过 {}", counts.passed));
+            }
+            if counts.blocked > 0 {
+                seg.push(format!("拦下 {}", counts.blocked));
+            }
+            if counts.needs_human > 0 {
+                seg.push(format!("待判断 {}", counts.needs_human));
+            }
+            parts.push(format!("核验 {}", seg.join(" / ")));
+        }
+    }
+    if !suffix.is_empty() {
+        parts.push(suffix.to_string());
+    }
+    if parts.is_empty() {
+        "已核对当前工作区状态".into()
+    } else {
+        parts.join("；")
+    }
+}
+
+fn latest_check_at(items: &[CheckItem]) -> Option<String> {
+    items
+        .iter()
+        .map(|i| i.at.trim())
+        .filter(|s| !s.is_empty())
+        .max()
+        .map(String::from)
+}
+
+fn save_matches_workspace(entry: &AcceptanceLogEntry, ws_id: Option<&str>, ws_name: &str) -> bool {
+    if entry.kind != crate::review_contract::KIND_PIPELINE_MERGE {
+        return false;
+    }
+    if let Some(id) = ws_id {
+        if entry.scene_ref.as_deref() == Some(id) {
+            return true;
+        }
+    }
+    if !ws_name.is_empty() {
+        if entry.goal_name == ws_name || entry.goal_name.starts_with(&format!("{ws_name} / ")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 在工作区 runs 中找该步对应时间窗口里最近一次有会话 id 的 Run，提取结尾回答（已脱敏）
+fn find_owner_reply_for_window(
+    runs: &[RunDto],
+    worktree_path: Option<&str>,
+    after: Option<&str>,
+    until: Option<&str>,
+    scan: Option<&crate::sessions::ScanResult>,
+) -> Option<(String, Option<String>, Option<String>)> {
+    let wt = worktree_path?;
+    let scan = scan?;
+    let hit = runs
+        .iter()
+        .filter(|r| !r.internal && r.session_id.is_some() && path_within(&r.isolation_path, wt))
+        .filter(|r| after.is_none_or(|a| ts_ge(&r.created_at, a) || r.closed_at.as_deref().is_some_and(|c| ts_ge(c, a))))
+        .filter(|r| until.is_none_or(|u| ts_le(&r.created_at, u)))
+        .max_by(|a, b| a.created_at.cmp(&b.created_at))?;
+    let (snippet, when) = crate::peek::last_reply_snippet(hit, scan, OWNER_REPLY_SNIPPET_CHARS)?;
+    let redacted = redact_sensitive_text(&snippet);
+    let model_label = Some(agent_display(&hit.agent));
+    Some((redacted, when, model_label))
+}
+
+fn collect_window_sessions(
+    runs: &[RunDto],
+    worktree_path: Option<&str>,
+    after: Option<&str>,
+    until: Option<&str>,
+) -> Vec<(String, String)> {
+    let Some(wt) = worktree_path else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for r in runs {
+        if r.internal || !path_within(&r.isolation_path, wt) {
+            continue;
+        }
+        let Some(sid) = r.session_id.as_deref() else {
+            continue;
+        };
+        if after.is_some_and(|a| !ts_ge(&r.created_at, a) && r.closed_at.as_deref().is_none_or(|c| !ts_ge(c, a))) {
+            continue;
+        }
+        if until.is_some_and(|u| !ts_le(&r.created_at, u)) {
+            continue;
+        }
+        let pair = (r.agent.clone(), sid.to_string());
+        if !out.contains(&pair) {
+            out.push(pair);
+        }
+    }
+    out
+}
+
+fn archived_checks_for_run(root: &Path, run_id: &str) -> Vec<CheckItem> {
+    if run_id.trim().is_empty() {
+        return Vec::new();
+    }
+    let path = root.join(".ccode").join("checks").join("runs").join(format!("{run_id}.jsonl"));
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<CheckItem>(l.trim()).ok())
+        .collect()
+}
+
+// ===== 核心数据快照（便于测试注入，无隐式状态） =====
+
+struct Snapshot {
+    root_str: String,
+    root: PathBuf,
+    project: Option<ProjectDto>,
+    cfg: crate::projects::ProjectConfigDto,
+    workspaces: Vec<WorkspaceDto>,
+    runs: Vec<RunDto>,
+    reworks: Vec<ReworkDto>,
+    rounds: Vec<RoundStart>,
+    acceptances: Vec<AcceptanceLogEntry>,
+    assistant_turns: Vec<AssistantTurnDto>,
+    ui_state: GroupUiState,
+    profiles: Vec<crate::profiles::Profile>,
+    provides: HashMap<String, Vec<String>>,
+    human_states: Vec<crate::workspaces::HumanTaskStateDto>,
+    process_started_at: String,
+}
+
+fn load_snapshot(project_root: &str, process_started_override: Option<String>) -> Result<Snapshot, String> {
+    let root_str = expand_tilde(project_root.trim());
+    let root = PathBuf::from(&root_str);
+    if !root.is_dir() {
+        return Err("项目文件夹不存在".into());
+    }
+    let project = db()
+        .ok()
+        .and_then(|conn| crate::projects::list_projects_in(&conn).ok())
+        .and_then(|list| list.into_iter().find(|p| same_path(&p.path, &root_str)));
+    let cfg = read_config_at(&root).config;
+    let workspaces: Vec<WorkspaceDto> = list_workspaces_sync()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| same_path(&w.repo_path, &root_str))
+        .collect();
+    let runs = run_list_sync(Some(root_str.clone())).unwrap_or_default();
+    let reworks = list_reworks_at(&root);
+    let rounds = read_rounds_at(&root);
+    let acceptances = read_acceptance_log_at(&root);
+    let assistant_turns = assistant_log_read_sync(&root_str).unwrap_or_default();
+    let ui_state = read_ui_state(&root_str);
+    let profiles = crate::profiles::ProfileStore::existing()
+        .and_then(|s| s.list().ok())
+        .unwrap_or_default();
+    let provides: HashMap<String, Vec<String>> = crate::skills::list_skills_sync()
+        .into_iter()
+        .filter(|s| !s.provides.is_empty())
+        .map(|s| (s.name, s.provides))
+        .collect();
+    let human_states = list_human_task_states_at(&root);
+
+    Ok(Snapshot {
+        root_str,
+        root,
+        project,
+        cfg,
+        workspaces,
+        runs,
+        reworks,
+        rounds,
+        acceptances,
+        assistant_turns,
+        ui_state,
+        profiles,
+        provides,
+        human_states,
+        process_started_at: process_started_override.unwrap_or_else(process_started_at),
+    })
+}
+
+fn build_members(snap: &Snapshot) -> Vec<GroupMemberDto> {
+    let conn = db().ok();
+    let pairs: Vec<(String, String)> = snap
+        .cfg
+        .steps
+        .iter()
+        .map(|s| (short_step_name(&s.name), s.name.clone()))
+        .collect();
+    let avatars = assign_avatars(&pairs);
+
+    snap.cfg
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(idx, step)| {
+            let step_n = (idx + 1) as u32;
+            let short_name = pairs[idx].0.clone();
+            let avatar = avatars[idx].clone();
+            let kind = step_kind(step, &snap.provides);
+            let group = kind_group(kind);
+            let active = snap
+                .workspaces
+                .iter()
+                .find(|w| w.name == step.workspace_name && w.status != "archived");
+            let archived_merged = if active.is_none() {
+                snap.workspaces
+                    .iter()
+                    .find(|w| w.name == step.workspace_name && w.status == "archived" && w.merged_at.is_some())
+            } else {
+                None
+            };
+            let mandatory_humans: Vec<_> = snap
+                .human_states
+                .iter()
+                .filter(|h| h.step == step.name && !h.optional)
+                .collect();
+            let human_total = mandatory_humans.len();
+            let human_done = mandatory_humans.iter().filter(|h| h.done).count();
+            let connection_label = resolve_connection_label(&step.name, snap.project.as_ref(), &snap.profiles);
+
+            if let Some(ws) = active {
+                let health = conn.as_ref().and_then(|c| health_impl(c, &ws.id).ok());
+                let failure = latest_unresolved_failure(&snap.runs, &ws.worktree_path, ws.merged_at.as_deref());
+                let conflict = health.as_ref().and_then(|h| h.conflict).unwrap_or(false);
+                let ahead = health.as_ref().map(|h| h.ahead).unwrap_or(0);
+                let uncommitted = health.as_ref().map(|h| h.uncommitted).unwrap_or(false);
+                let is_saved = ws.merged_at.is_some() && ahead == 0 && !conflict;
+                let checks = if is_saved {
+                    CheckCounts::default()
+                } else {
+                    count_checks(&read_checks_at(Path::new(&ws.worktree_path)).items)
+                };
+                let help_open = help_open_items_at(Path::new(&ws.worktree_path)).len();
+                let (state, state_label) = if conflict {
+                    ("conflict", "有冲突")
+                } else if is_saved {
+                    ("saved", "已保存")
+                } else if failure.is_some() {
+                    ("failed", "出错")
+                } else if ahead > 0 {
+                    ("review", "等你审")
+                } else if uncommitted {
+                    ("open", "有未提交改动")
+                } else {
+                    ("open", "进行中")
+                };
+                GroupMemberDto {
+                    id: format!("step:{}", step.workspace_name),
+                    step_index: idx,
+                    step_n,
+                    name: step.name.clone(),
+                    short_name,
+                    avatar,
+                    workspace_name: step.workspace_name.clone(),
+                    workspace_id: Some(ws.id.clone()),
+                    worktree_path: Some(ws.worktree_path.clone()),
+                    step_kind: kind.into(),
+                    kind_group: group.into(),
+                    state: state.into(),
+                    state_label: state_label.into(),
+                    saved: is_saved,
+                    archived: false,
+                    merged_at: ws.merged_at.clone(),
+                    stale_upstream: ws.stale_upstream.clone(),
+                    checks_passed: checks.passed,
+                    checks_blocked: checks.blocked,
+                    checks_needs_human: checks.needs_human,
+                    help_open,
+                    human_done,
+                    human_total,
+                    connection_label,
+                    expected_artifacts: step.expected_artifacts.clone(),
+                    failure,
+                    has_uncommitted: uncommitted,
+                    ahead,
+                }
+            } else if let Some(arch) = archived_merged {
+                GroupMemberDto {
+                    id: format!("step:{}", step.workspace_name),
+                    step_index: idx,
+                    step_n,
+                    name: step.name.clone(),
+                    short_name,
+                    avatar,
+                    workspace_name: step.workspace_name.clone(),
+                    workspace_id: Some(arch.id.clone()),
+                    worktree_path: None,
+                    step_kind: kind.into(),
+                    kind_group: group.into(),
+                    state: "archived".into(),
+                    state_label: "已保存".into(),
+                    saved: true,
+                    archived: true,
+                    merged_at: arch.merged_at.clone(),
+                    stale_upstream: None,
+                    checks_passed: 0,
+                    checks_blocked: 0,
+                    checks_needs_human: 0,
+                    help_open: 0,
+                    human_done,
+                    human_total,
+                    connection_label,
+                    expected_artifacts: step.expected_artifacts.clone(),
+                    failure: None,
+                    has_uncommitted: false,
+                    ahead: 0,
+                }
+            } else {
+                let saved = step.seed_complete;
+                GroupMemberDto {
+                    id: format!("step:{}", step.workspace_name),
+                    step_index: idx,
+                    step_n,
+                    name: step.name.clone(),
+                    short_name,
+                    avatar,
+                    workspace_name: step.workspace_name.clone(),
+                    workspace_id: None,
+                    worktree_path: None,
+                    step_kind: kind.into(),
+                    kind_group: group.into(),
+                    state: if saved { "saved" } else { "idle" }.into(),
+                    state_label: if saved { "已完成" } else { "" }.into(),
+                    saved,
+                    archived: false,
+                    merged_at: None,
+                    stale_upstream: None,
+                    checks_passed: 0,
+                    checks_blocked: 0,
+                    checks_needs_human: 0,
+                    help_open: 0,
+                    human_done,
+                    human_total,
+                    connection_label,
+                    expected_artifacts: step.expected_artifacts.clone(),
+                    failure: None,
+                    has_uncommitted: false,
+                    ahead: 0,
+                }
+            }
+        })
+        .collect()
+}
+
+fn find_member<'a>(
+    members: &'a [GroupMemberDto],
+    step_name: &str,
+    workspace_name: Option<&str>,
+    step_n: Option<u32>,
+) -> Option<&'a GroupMemberDto> {
+    if let Some(n) = step_n {
+        if let Some(m) = members.iter().find(|m| m.step_n == n) {
+            return Some(m);
+        }
+    }
+    if !step_name.trim().is_empty() {
+        if let Some(m) = members.iter().find(|m| m.name == step_name) {
+            return Some(m);
+        }
+    }
+    if let Some(wsn) = workspace_name.filter(|s| !s.trim().is_empty()) {
+        if let Some(m) = members.iter().find(|m| m.workspace_name == wsn) {
+            return Some(m);
+        }
+    }
+    None
+}
+
+struct DerivedThread {
+    detail: GroupThreadDetailDto,
+    pending_resume: Option<GroupPendingResumeDto>,
+}
+
+fn derive_rework_thread(
+    snap: &Snapshot,
+    members: &[GroupMemberDto],
+    rework: &ReworkDto,
+    closed_map: &HashMap<&str, &ClosedThreadRecord>,
+    scan: Option<&crate::sessions::ScanResult>,
+    include_full_timeline: bool,
+) -> DerivedThread {
+    let mut chain_names: Vec<String> = vec![rework.draft.to_step.clone()];
+    for s in &rework.draft.chain {
+        if !s.trim().is_empty() && !chain_names.iter().any(|x| x == s) {
+            chain_names.push(s.clone());
+        }
+    }
+
+    let title = if rework.draft.topics.is_empty() {
+        format!("补料：{}", short_step_name(&rework.draft.to_step))
+    } else if rework.draft.topics.len() == 1 {
+        clip(&redact_sensitive_text(&rework.draft.topics[0]), 48)
+    } else {
+        format!(
+            "{} 等 {} 项",
+            clip(&redact_sensitive_text(&rework.draft.topics[0]), 36),
+            rework.draft.topics.len()
+        )
+    };
+
+    let from_member = find_member(members, &rework.draft.from_step, None, None);
+    let initiator = if let Some(fm) = from_member {
+        fm.short_name.clone()
+    } else if !rework.draft.from_step.trim().is_empty() {
+        short_step_name(&rework.draft.from_step)
+    } else {
+        "你".into()
+    };
+
+    let mut steps: Vec<GroupThreadStepDto> = Vec::with_capacity(chain_names.len());
+    let mut timeline: Vec<GroupTimelineItemDto> = Vec::new();
+    let mut related_files: Vec<String> = vec![rework.rel_path.clone()];
+    let mut all_sessions: Vec<(String, String)> = Vec::new();
+    let mut mixed_round = false;
+    let mut latest_ts: Option<String> = Some(rework.sent_at.clone());
+    let mut pending_resume: Option<GroupPendingResumeDto> = None;
+
+    // 1. 发出补料单的动作行
+    let to_short = find_member(
+        members,
+        &rework.draft.to_step,
+        Some(&rework.draft.to_workspace_name),
+        None,
+    )
+    .map(|m| m.short_name.clone())
+    .unwrap_or_else(|| short_step_name(&rework.draft.to_step));
+    let reason_clean = redact_sensitive_text(&rework.draft.reason);
+    let topics_clean: Vec<String> = rework
+        .draft
+        .topics
+        .iter()
+        .map(|t| redact_sensitive_text(t))
+        .collect();
+    let mut init_chips = vec![
+        GroupActionChipDto {
+            label: to_short.clone(),
+            kind: "step".into(),
+            target: find_member(members, &rework.draft.to_step, Some(&rework.draft.to_workspace_name), None)
+                .map(|m| m.step_n.to_string()),
+        },
+        GroupActionChipDto {
+            label: format!("补料单 · {}", clip(&title, 20)),
+            kind: "file".into(),
+            target: Some(rework.rel_path.clone()),
+        },
+    ];
+    if let Some(scale) = rework.draft.scale {
+        init_chips.push(GroupActionChipDto {
+            label: format!("约 {scale} 篇"),
+            kind: "tag".into(),
+            target: None,
+        });
+    }
+    timeline.push(GroupTimelineItemDto {
+        id: format!("{}:init", rework.id),
+        kind: "action".into(),
+        at: Some(rework.sent_at.clone()),
+        actor: if from_member.is_some() { "owner" } else { "you" }.into(),
+        actor_name: initiator.clone(),
+        actor_avatar: from_member.map(|m| m.avatar.clone()),
+        model_label: None,
+        step_n: from_member.map(|m| m.step_n),
+        verb: Some("发出补料单".into()),
+        text: if reason_clean.is_empty() {
+            topics_clean.join("、")
+        } else {
+            format!("{}（{}）", topics_clean.join("、"), clip(&reason_clean, 140))
+        },
+        chips: init_chips,
+        checks_passed: None,
+        checks_blocked: None,
+        checks_needs_human: None,
+    });
+
+    let mut prev_saved_at: Option<String> = None;
+    let mut prev_short: Option<String> = None;
+
+    for (idx, step_name) in chain_names.iter().enumerate() {
+        let member = find_member(
+            members,
+            step_name,
+            if idx == 0 {
+                Some(rework.draft.to_workspace_name.as_str())
+            } else {
+                None
+            },
+            None,
+        );
+        let ws_id = member
+            .and_then(|m| m.workspace_id.clone())
+            .or_else(|| if idx == 0 && !rework.draft.to_workspace_id.is_empty() { Some(rework.draft.to_workspace_id.clone()) } else { None });
+        let ws_name = member
+            .map(|m| m.workspace_name.clone())
+            .or_else(|| if idx == 0 { Some(rework.draft.to_workspace_name.clone()) } else { None });
+        let short = member
+            .map(|m| m.short_name.clone())
+            .unwrap_or_else(|| short_step_name(step_name));
+        let avatar = member
+            .map(|m| m.avatar.clone())
+            .unwrap_or_else(|| short.chars().next().map(|c| c.to_string()).unwrap_or_else(|| "步".into()));
+
+        // 查找真实开工时间戳（绝不补造）
+        let chain_start = if idx > 0 {
+            rework.chain_state.started.iter().find(|s| s.step == *step_name)
+        } else {
+            None
+        };
+        let matching_round = snap
+            .rounds
+            .iter()
+            .filter(|r| {
+                let ws_match = ws_id.as_deref().is_some_and(|id| r.workspace_id == id) || r.step == *step_name;
+                if !ws_match || matches!(r.kind.as_str(), "sync" | "ack") {
+                    return false;
+                }
+                if r.rework_id.as_deref() == Some(rework.id.as_str()) {
+                    return true;
+                }
+                if idx == 0 {
+                    r.kind == "rework" && ts_ge(&r.at, &rework.sent_at)
+                } else if let Some(cs) = chain_start {
+                    r.kind == "followup" && ts_ge(&r.at, &cs.at)
+                } else {
+                    false
+                }
+            })
+            .min_by(|a, b| a.at.cmp(&b.at));
+
+        let started_at: Option<String> = chain_start
+            .map(|cs| cs.at.clone())
+            .or_else(|| matching_round.map(|r| r.at.clone()));
+        let skipped = chain_start.is_some_and(|cs| cs.skipped);
+
+        // 查找这一步在当前链路之后产生的真实保存记录
+        let save_anchor = if idx == 0 {
+            started_at.as_deref().unwrap_or(rework.sent_at.as_str())
+        } else {
+            started_at.as_deref().unwrap_or("")
+        };
+        let saved_entry: Option<&AcceptanceLogEntry> = if skipped || (idx > 0 && started_at.is_none()) {
+            None
+        } else {
+            snap.acceptances
+                .iter()
+                .filter(|e| save_matches_workspace(e, ws_id.as_deref(), ws_name.as_deref().unwrap_or("")))
+                .filter(|e| {
+                    let after_anchor = save_anchor.is_empty() || ts_ge(&e.decided_at, save_anchor);
+                    let after_prev = prev_saved_at.as_deref().is_none_or(|p| ts_ge(&e.decided_at, p));
+                    after_anchor && after_prev
+                })
+                .min_by(|a, b| a.decided_at.cmp(&b.decided_at))
+        };
+
+        // 判断合轮（同一保存窗口内存在多个非 sync/ack 开轮记录）
+        if let Some(id) = ws_id.as_deref() {
+            let win_start = started_at.as_deref().unwrap_or(rework.sent_at.as_str());
+            let win_end = saved_entry.map(|e| e.decided_at.as_str());
+            let count_in_win = snap
+                .rounds
+                .iter()
+                .filter(|r| {
+                    r.workspace_id == id
+                        && !matches!(r.kind.as_str(), "sync" | "ack")
+                        && ts_ge(&r.at, win_start)
+                        && win_end.is_none_or(|u| ts_le(&r.at, u))
+                })
+                .count();
+            if count_in_win > 1 {
+                mixed_round = true;
+            }
+        }
+
+        let is_active_step = if idx == 0 {
+            saved_entry.is_none() && (started_at.is_some() || member.is_some_and(|m| !matches!(m.state.as_str(), "idle" | "saved" | "archived")))
+        } else {
+            !skipped && saved_entry.is_none() && started_at.is_some()
+        };
+
+        let (status, status_label, queue_reason) = if skipped {
+            ("skipped", "无需跟进", None)
+        } else if saved_entry.is_some() {
+            ("done", "已保存", None)
+        } else if rework.chain_state.stopped && started_at.is_none() {
+            ("stopped", "已停", None)
+        } else if is_active_step {
+            match member.map(|m| m.state.as_str()) {
+                Some("review") | Some("conflict") => ("review", "等你审", None),
+                Some("failed") => ("failed", "出错", None),
+                _ => ("active", "进行中", None),
+            }
+        } else {
+            let q_reason = if idx > 0 && prev_saved_at.is_none() {
+                prev_short.as_ref().map(|p| format!("等「{p}」保存"))
+            } else if member.is_some_and(|m| m.ahead > 0 || m.has_uncommitted) {
+                Some(format!("「{short}」有没保存的产出"))
+            } else {
+                Some("等接着走".into())
+            };
+            ("queued", "排着", q_reason)
+        };
+
+        // 重启续跑检测（#70）：上一步在本进程启动前已保存、当前链步未开且链未停
+        if idx > 0 && status == "queued" && !rework.chain_state.stopped && pending_resume.is_none() {
+            if let (Some(prev_ts), Some(prev_s)) = (prev_saved_at.as_deref(), prev_short.as_deref()) {
+                if ts_le(prev_ts, &snap.process_started_at) {
+                    let key = format!("{}@{}", rework.id, step_name);
+                    if !snap.ui_state.dismissed_resumes.iter().any(|k| k == &key)
+                        && !closed_map.contains_key(rework.id.as_str())
+                    {
+                        pending_resume = Some(GroupPendingResumeDto {
+                            key,
+                            thread_id: rework.id.clone(),
+                            thread_title: title.clone(),
+                            from_step: prev_s.to_string(),
+                            next_step: short.clone(),
+                            next_step_n: member.map(|m| m.step_n),
+                            saved_at: prev_ts.to_string(),
+                            summary: format!("「{title}」：{prev_s} 已保存，下一步「{short}」待接着走"),
+                        });
+                    }
+                }
+            }
+        }
+
+        // 统计本步核验数与关联文件
+        let mut step_checks = CheckCounts::default();
+        let mut step_check_items: Vec<CheckItem> = Vec::new();
+        let mut saved_paths: Vec<String> = Vec::new();
+        if let Some(save) = saved_entry {
+            saved_paths = save.paths.clone();
+            for p in &save.paths {
+                if !related_files.contains(p) {
+                    related_files.push(p.clone());
+                }
+            }
+            step_check_items = archived_checks_for_run(&snap.root, &save.run_id);
+            step_checks = count_checks(&step_check_items);
+        } else if matches!(status, "review" | "active" | "failed") {
+            if let Some(wt) = member.and_then(|m| m.worktree_path.as_deref()) {
+                step_check_items = read_checks_at(Path::new(wt)).items;
+                step_checks = count_checks(&step_check_items);
+            }
+        }
+
+        // 收集会话用于计算真实费用
+        let step_sessions = collect_window_sessions(
+            &snap.runs,
+            member.and_then(|m| m.worktree_path.as_deref()),
+            started_at.as_deref().or(if idx == 0 { Some(rework.sent_at.as_str()) } else { None }),
+            saved_entry.map(|e| e.decided_at.as_str()),
+        );
+        for pair in step_sessions {
+            if !all_sessions.contains(&pair) {
+                all_sessions.push(pair);
+            }
+        }
+
+        // 拼装时间线
+        if let Some(ref st) = started_at {
+            if latest_ts.as_deref().is_none_or(|t| ts_ge(st, t)) {
+                latest_ts = Some(st.clone());
+            }
+            timeline.push(GroupTimelineItemDto {
+                id: format!("{}:start:{idx}", rework.id),
+                kind: "action".into(),
+                at: Some(st.clone()),
+                actor: "mesa".into(),
+                actor_name: "Mesa".into(),
+                actor_avatar: None,
+                model_label: None,
+                step_n: member.map(|m| m.step_n),
+                verb: Some(if skipped { "无需跟进" } else { "开工" }.into()),
+                text: if skipped {
+                    format!("「{short}」算出来没有要跟进的改动，自动跳过")
+                } else if idx == 0 {
+                    format!("已为「{short}」开补料轮")
+                } else {
+                    format!("上游已保存，已为「{short}」开跟进轮")
+                },
+                chips: vec![GroupActionChipDto {
+                    label: short.clone(),
+                    kind: "step".into(),
+                    target: member.map(|m| m.step_n.to_string()),
+                }],
+                checks_passed: None,
+                checks_blocked: None,
+                checks_needs_human: None,
+            });
+        }
+
+        if include_full_timeline && matches!(status, "done" | "review" | "failed") {
+            if let Some((reply, when, model_label)) = find_owner_reply_for_window(
+                &snap.runs,
+                member.and_then(|m| m.worktree_path.as_deref()),
+                started_at.as_deref().or(if idx == 0 { Some(rework.sent_at.as_str()) } else { None }),
+                saved_entry.map(|e| e.decided_at.as_str()),
+                scan,
+            ) {
+                timeline.push(GroupTimelineItemDto {
+                    id: format!("{}:reply:{idx}", rework.id),
+                    kind: "owner_reply".into(),
+                    at: when,
+                    actor: "owner".into(),
+                    actor_name: short.clone(),
+                    actor_avatar: Some(avatar.clone()),
+                    model_label: model_label.or_else(|| member.and_then(|m| m.connection_label.clone())),
+                    step_n: member.map(|m| m.step_n),
+                    verb: None,
+                    text: reply,
+                    chips: Vec::new(),
+                    checks_passed: None,
+                    checks_blocked: None,
+                    checks_needs_human: None,
+                });
+            }
+        }
+
+        if let Some(save) = saved_entry {
+            if latest_ts.as_deref().is_none_or(|t| ts_ge(&save.decided_at, t)) {
+                latest_ts = Some(save.decided_at.clone());
+            }
+            let file_chips: Vec<GroupActionChipDto> = save
+                .paths
+                .iter()
+                .take(4)
+                .map(|p| GroupActionChipDto {
+                    label: Path::new(p)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| p.clone()),
+                    kind: "file".into(),
+                    target: Some(p.clone()),
+                })
+                .collect();
+            timeline.push(GroupTimelineItemDto {
+                id: format!("{}:save:{idx}", rework.id),
+                kind: "mesa_check".into(),
+                at: Some(save.decided_at.clone()),
+                actor: "mesa".into(),
+                actor_name: "Mesa 核对".into(),
+                actor_avatar: None,
+                model_label: None,
+                step_n: member.map(|m| m.step_n),
+                verb: Some("已保存进项目".into()),
+                text: format!(
+                    "「{short}」{}",
+                    check_summary_text(step_checks, Some(save.paths.len()), "")
+                ),
+                chips: file_chips,
+                checks_passed: Some(step_checks.passed),
+                checks_blocked: Some(step_checks.blocked),
+                checks_needs_human: Some(step_checks.needs_human),
+            });
+            prev_saved_at = Some(save.decided_at.clone());
+        } else {
+            if !skipped {
+                prev_saved_at = None;
+            }
+            if status == "review" {
+            let check_at = latest_check_at(&step_check_items);
+            if let Some(ref ct) = check_at {
+                if latest_ts.as_deref().is_none_or(|t| ts_ge(ct, t)) {
+                    latest_ts = Some(ct.clone());
+                }
+            }
+            let mut chips = vec![GroupActionChipDto {
+                label: format!("去评审 · {short}"),
+                kind: "review".into(),
+                target: ws_id.clone(),
+            }];
+            if let Some(m) = member {
+                for art in m.expected_artifacts.iter().take(2) {
+                    chips.push(GroupActionChipDto {
+                        label: Path::new(art)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| art.clone()),
+                        kind: "file".into(),
+                        target: Some(art.clone()),
+                    });
+                }
+            }
+            timeline.push(GroupTimelineItemDto {
+                id: format!("{}:review:{idx}", rework.id),
+                kind: "mesa_check".into(),
+                at: check_at,
+                actor: "mesa".into(),
+                actor_name: "Mesa 核对".into(),
+                actor_avatar: None,
+                model_label: None,
+                step_n: member.map(|m| m.step_n),
+                verb: Some("等你审".into()),
+                text: format!(
+                    "「{short}」{}",
+                    check_summary_text(step_checks, None, "已交出新改动，等你审阅保存")
+                ),
+                chips,
+                checks_passed: Some(step_checks.passed),
+                checks_blocked: Some(step_checks.blocked),
+                checks_needs_human: Some(step_checks.needs_human),
+            });
+        } else if status == "failed" {
+            let fail_text = member
+                .and_then(|m| m.failure.clone())
+                .unwrap_or_else(|| "运行失败".into());
+            timeline.push(GroupTimelineItemDto {
+                id: format!("{}:fail:{idx}", rework.id),
+                kind: "mesa_check".into(),
+                at: None,
+                actor: "mesa".into(),
+                actor_name: "Mesa 核对".into(),
+                actor_avatar: None,
+                model_label: None,
+                step_n: member.map(|m| m.step_n),
+                verb: Some("出错".into()),
+                text: format!("「{short}」这一轮出错：{fail_text}"),
+                chips: vec![GroupActionChipDto {
+                    label: short.clone(),
+                    kind: "step".into(),
+                    target: member.map(|m| m.step_n.to_string()),
+                }],
+                checks_passed: None,
+                checks_blocked: None,
+                checks_needs_human: None,
+            });
+        }
+        }
+
+        prev_short = Some(short.clone());
+        steps.push(GroupThreadStepDto {
+            step_n: member.map(|m| m.step_n),
+            step_name: step_name.clone(),
+            short_name: short,
+            avatar,
+            workspace_id: ws_id,
+            workspace_name: ws_name,
+            worktree_path: member.and_then(|m| m.worktree_path.clone()),
+            connection_label: member.and_then(|m| m.connection_label.clone()),
+            status: status.into(),
+            status_label: status_label.into(),
+            started_at,
+            saved_at: saved_entry.map(|e| e.decided_at.clone()),
+            checks_passed: step_checks.passed,
+            checks_blocked: step_checks.blocked,
+            checks_needs_human: step_checks.needs_human,
+            saved_paths,
+            queue_reason,
+        });
+    }
+
+    let closed_rec = closed_map.get(rework.id.as_str()).copied();
+    if rework.chain_state.stopped {
+        timeline.push(GroupTimelineItemDto {
+            id: format!("{}:stopped", rework.id),
+            kind: "action".into(),
+            at: closed_rec.map(|c| c.closed_at.clone()),
+            actor: "you".into(),
+            actor_name: "你".into(),
+            actor_avatar: None,
+            model_label: None,
+            step_n: None,
+            verb: Some("停掉后续跟进".into()),
+            text: "已停掉这条链的自动往下走，已开的轮不动".into(),
+            chips: Vec::new(),
+            checks_passed: None,
+            checks_blocked: None,
+            checks_needs_human: None,
+        });
+    }
+
+    let all_done = !steps.is_empty() && steps.iter().all(|s| matches!(s.status.as_str(), "done" | "skipped"));
+    let any_review = steps.iter().find(|s| s.status == "review");
+    let any_failed = steps.iter().any(|s| s.status == "failed");
+    let any_active = steps.iter().any(|s| s.status == "active");
+    let any_queued = steps.iter().any(|s| s.status == "queued");
+
+    let (status, status_label) = if closed_rec.is_some() {
+        ("closed", "已收起")
+    } else if all_done {
+        ("done", "已完成")
+    } else if rework.chain_state.stopped && any_review.is_none() && !any_active {
+        ("stopped", "已停")
+    } else if any_review.is_some() {
+        ("review", "等你审")
+    } else if any_failed {
+        ("failed", "出错")
+    } else if any_active || any_queued {
+        ("active", "在办")
+    } else {
+        ("done", "已完成")
+    };
+
+    let closed = closed_rec.is_some() || matches!(status, "done" | "stopped");
+    let cost_usd = crate::usage::sessions_cost_usd_cached(&all_sessions);
+    let latest_action = timeline.last().cloned();
+    let duration_label = format_duration_between(Some(&rework.sent_at), latest_ts.as_deref());
+
+    let summary = GroupThreadSummaryDto {
+        id: rework.id.clone(),
+        source: "rework".into(),
+        source_label: "补料单".into(),
+        title,
+        reason: reason_clean,
+        initiator,
+        auth_basis: "你确认发出".into(),
+        status: status.into(),
+        status_label: status_label.into(),
+        created_at: Some(rework.sent_at.clone()),
+        updated_at: latest_ts,
+        review_step_n: any_review.and_then(|s| s.step_n),
+        review_workspace_id: any_review.and_then(|s| s.workspace_id.clone()),
+        steps,
+        latest_action,
+        cost_usd,
+        mixed_round,
+        closed,
+        closed_at: closed_rec.map(|c| c.closed_at.clone()),
+        can_stop: !closed && (!rework.chain_state.stopped || any_active || any_queued),
+        rework_rel_path: Some(rework.rel_path.clone()),
+    };
+
+    DerivedThread {
+        detail: GroupThreadDetailDto {
+            summary,
+            topics: topics_clean,
+            clues: (!rework.draft.clues.trim().is_empty())
+                .then(|| redact_sensitive_text(&rework.draft.clues)),
+            scale: rework.draft.scale,
+            reads: rework
+                .draft
+                .reads
+                .iter()
+                .map(|r| redact_sensitive_text(r))
+                .collect(),
+            related_files,
+            timeline,
+            duration_label,
+        },
+        pending_resume,
+    }
+}
+
+fn derive_dispatch_thread(
+    snap: &Snapshot,
+    members: &[GroupMemberDto],
+    turn: &AssistantTurnDto,
+    turn_idx: usize,
+    closed_map: &HashMap<&str, &ClosedThreadRecord>,
+    scan: Option<&crate::sessions::ScanResult>,
+    include_full_timeline: bool,
+) -> Option<GroupThreadDetailDto> {
+    let rec = turn.dispatched.as_ref()?;
+    if rec.target != "step" && rec.step.is_none() {
+        return None;
+    }
+    let id = format!("{}#{turn_idx}", turn.at);
+    let member = find_member(members, "", None, rec.step).or_else(|| {
+        rec.worktree_path.as_deref().and_then(|wt| {
+            members
+                .iter()
+                .find(|m| m.worktree_path.as_deref().is_some_and(|p| same_path(p, wt)))
+        })
+    });
+    let step_name = member
+        .map(|m| m.name.clone())
+        .unwrap_or_else(|| match rec.step {
+            Some(n) => format!("第 {n} 步"),
+            None => "步骤".into(),
+        });
+    let short = member
+        .map(|m| m.short_name.clone())
+        .unwrap_or_else(|| short_step_name(&step_name));
+    let avatar = member
+        .map(|m| m.avatar.clone())
+        .unwrap_or_else(|| short.chars().next().map(|c| c.to_string()).unwrap_or_else(|| "步".into()));
+
+    let ws_id = member.and_then(|m| m.workspace_id.clone());
+    let ws_name = member.map(|m| m.workspace_name.as_str()).unwrap_or("");
+    let saved_entry = snap
+        .acceptances
+        .iter()
+        .filter(|e| save_matches_workspace(e, ws_id.as_deref(), ws_name))
+        .filter(|e| ts_ge(&e.decided_at, &rec.at))
+        .min_by(|a, b| a.decided_at.cmp(&b.decided_at));
+
+    let (step_status, step_status_label) = if rec.echoed.as_deref() == Some("accepted") || saved_entry.is_some() {
+        ("done", "已保存")
+    } else if rec.echoed.as_deref() == Some("review") || member.is_some_and(|m| matches!(m.state.as_str(), "review" | "conflict")) {
+        ("review", "等你审")
+    } else if rec.echoed.as_deref() == Some("failed") || member.is_some_and(|m| m.state == "failed") {
+        ("failed", "出错")
+    } else if rec.echoed.as_deref() == Some("stopped") {
+        ("stopped", "已停")
+    } else {
+        ("active", "进行中")
+    };
+
+    let mut timeline: Vec<GroupTimelineItemDto> = Vec::new();
+    let title = clip(&redact_sensitive_text(&rec.title), 48);
+    let note_clean = redact_sensitive_text(&rec.note);
+    let mut latest_ts: Option<String> = Some(rec.at.clone());
+    let mut related_files: Vec<String> = Vec::new();
+
+    timeline.push(GroupTimelineItemDto {
+        id: format!("{id}:dispatch"),
+        kind: "action".into(),
+        at: Some(rec.at.clone()),
+        actor: "you".into(),
+        actor_name: "你".into(),
+        actor_avatar: None,
+        model_label: None,
+        step_n: member.map(|m| m.step_n).or(rec.step),
+        verb: Some("派给负责人".into()),
+        text: if note_clean.is_empty() {
+            title.clone()
+        } else {
+            format!("{title}（{}）", clip(&note_clean, 140))
+        },
+        chips: vec![GroupActionChipDto {
+            label: short.clone(),
+            kind: "step".into(),
+            target: member.map(|m| m.step_n.to_string()).or_else(|| rec.step.map(|n| n.to_string())),
+        }],
+        checks_passed: None,
+        checks_blocked: None,
+        checks_needs_human: None,
+    });
+
+    // 关联的回音记录
+    for (ei, echo) in snap.assistant_turns.iter().enumerate() {
+        if echo.echo_of.as_deref() != Some(turn.at.as_str()) {
+            continue;
+        }
+        if latest_ts.as_deref().is_none_or(|t| ts_ge(&echo.at, t)) {
+            latest_ts = Some(echo.at.clone());
+        }
+        timeline.push(GroupTimelineItemDto {
+            id: format!("{id}:echo:{ei}"),
+            kind: "assistant_note".into(),
+            at: Some(echo.at.clone()),
+            actor: "assistant".into(),
+            actor_name: "项目助手".into(),
+            actor_avatar: Some("助".into()),
+            model_label: None,
+            step_n: member.map(|m| m.step_n).or(rec.step),
+            verb: None,
+            text: redact_sensitive_text(&echo.answer),
+            chips: Vec::new(),
+            checks_passed: None,
+            checks_blocked: None,
+            checks_needs_human: None,
+        });
+    }
+
+    if include_full_timeline && matches!(step_status, "done" | "review" | "failed") {
+        if let Some((reply, when, model_label)) = find_owner_reply_for_window(
+            &snap.runs,
+            member.and_then(|m| m.worktree_path.as_deref()).or(rec.worktree_path.as_deref()),
+            Some(rec.at.as_str()),
+            saved_entry.map(|e| e.decided_at.as_str()),
+            scan,
+        ) {
+            timeline.push(GroupTimelineItemDto {
+                id: format!("{id}:reply"),
+                kind: "owner_reply".into(),
+                at: when,
+                actor: "owner".into(),
+                actor_name: short.clone(),
+                actor_avatar: Some(avatar.clone()),
+                model_label: model_label.or_else(|| member.and_then(|m| m.connection_label.clone())),
+                step_n: member.map(|m| m.step_n).or(rec.step),
+                verb: None,
+                text: reply,
+                chips: Vec::new(),
+                checks_passed: None,
+                checks_blocked: None,
+                checks_needs_human: None,
+            });
+        }
+    }
+
+    let mut step_checks = CheckCounts::default();
+    let mut saved_paths: Vec<String> = Vec::new();
+    if let Some(save) = saved_entry {
+        saved_paths = save.paths.clone();
+        related_files.extend(save.paths.iter().cloned());
+        step_checks = count_checks(&archived_checks_for_run(&snap.root, &save.run_id));
+        if latest_ts.as_deref().is_none_or(|t| ts_ge(&save.decided_at, t)) {
+            latest_ts = Some(save.decided_at.clone());
+        }
+        timeline.push(GroupTimelineItemDto {
+            id: format!("{id}:save"),
+            kind: "mesa_check".into(),
+            at: Some(save.decided_at.clone()),
+            actor: "mesa".into(),
+            actor_name: "Mesa 核对".into(),
+            actor_avatar: None,
+            model_label: None,
+            step_n: member.map(|m| m.step_n).or(rec.step),
+            verb: Some("已保存进项目".into()),
+            text: format!(
+                "「{short}」{}",
+                check_summary_text(step_checks, Some(save.paths.len()), "")
+            ),
+            chips: save
+                .paths
+                .iter()
+                .take(4)
+                .map(|p| GroupActionChipDto {
+                    label: Path::new(p)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| p.clone()),
+                    kind: "file".into(),
+                    target: Some(p.clone()),
+                })
+                .collect(),
+            checks_passed: Some(step_checks.passed),
+            checks_blocked: Some(step_checks.blocked),
+            checks_needs_human: Some(step_checks.needs_human),
+        });
+    } else if step_status == "review" {
+        let items = member
+            .and_then(|m| m.worktree_path.as_deref())
+            .map(|wt| read_checks_at(Path::new(wt)).items)
+            .unwrap_or_default();
+        step_checks = count_checks(&items);
+        let check_at = latest_check_at(&items);
+        timeline.push(GroupTimelineItemDto {
+            id: format!("{id}:review"),
+            kind: "mesa_check".into(),
+            at: check_at,
+            actor: "mesa".into(),
+            actor_name: "Mesa 核对".into(),
+            actor_avatar: None,
+            model_label: None,
+            step_n: member.map(|m| m.step_n).or(rec.step),
+            verb: Some("等你审".into()),
+            text: format!(
+                "「{short}」{}",
+                check_summary_text(step_checks, None, "等你审阅保存")
+            ),
+            chips: vec![GroupActionChipDto {
+                label: format!("去评审 · {short}"),
+                kind: "review".into(),
+                target: ws_id.clone(),
+            }],
+            checks_passed: Some(step_checks.passed),
+            checks_blocked: Some(step_checks.blocked),
+            checks_needs_human: Some(step_checks.needs_human),
+        });
+    }
+
+    let sessions = collect_window_sessions(
+        &snap.runs,
+        member.and_then(|m| m.worktree_path.as_deref()).or(rec.worktree_path.as_deref()),
+        Some(rec.at.as_str()),
+        saved_entry.map(|e| e.decided_at.as_str()),
+    );
+    let cost_usd = crate::usage::sessions_cost_usd_cached(&sessions);
+
+    let closed_rec = closed_map.get(id.as_str()).copied();
+    let (status, status_label) = if closed_rec.is_some() {
+        ("closed", "已收起")
+    } else {
+        match step_status {
+            "done" => ("done", "已完成"),
+            "review" => ("review", "等你审"),
+            "failed" => ("failed", "出错"),
+            "stopped" => ("stopped", "已停"),
+            _ => ("active", "在办"),
+        }
+    };
+    let closed = closed_rec.is_some() || matches!(status, "done" | "stopped");
+
+    let step_dto = GroupThreadStepDto {
+        step_n: member.map(|m| m.step_n).or(rec.step),
+        step_name,
+        short_name: short,
+        avatar,
+        workspace_id: ws_id.clone(),
+        workspace_name: member.map(|m| m.workspace_name.clone()),
+        worktree_path: member.and_then(|m| m.worktree_path.clone()).or_else(|| rec.worktree_path.clone()),
+        connection_label: member.and_then(|m| m.connection_label.clone()),
+        status: step_status.into(),
+        status_label: step_status_label.into(),
+        started_at: Some(rec.at.clone()),
+        saved_at: saved_entry.map(|e| e.decided_at.clone()),
+        checks_passed: step_checks.passed,
+        checks_blocked: step_checks.blocked,
+        checks_needs_human: step_checks.needs_human,
+        saved_paths,
+        queue_reason: None,
+    };
+
+    let duration_label = format_duration_between(Some(&rec.at), latest_ts.as_deref());
+    let latest_action = timeline.last().cloned();
+    let review_step_n = (step_status == "review").then(|| step_dto.step_n).flatten();
+    let review_workspace_id = (step_status == "review").then_some(ws_id).flatten();
+
+    Some(GroupThreadDetailDto {
+        summary: GroupThreadSummaryDto {
+            id,
+            source: "dispatch".into(),
+            source_label: "项目助手派活".into(),
+            title: title.clone(),
+            reason: note_clean,
+            initiator: "你".into(),
+            auth_basis: "你从项目助手派出".into(),
+            status: status.into(),
+            status_label: status_label.into(),
+            created_at: Some(rec.at.clone()),
+            updated_at: latest_ts,
+            steps: vec![step_dto],
+            latest_action,
+            cost_usd,
+            mixed_round: false,
+            closed,
+            closed_at: closed_rec.map(|c| c.closed_at.clone()),
+            can_stop: !closed,
+            review_step_n,
+            review_workspace_id,
+            rework_rel_path: None,
+        },
+        topics: vec![title],
+        clues: None,
+        scale: None,
+        reads: Vec::new(),
+        related_files,
+        timeline,
+        duration_label,
+    })
+}
+
+fn build_todos(
+    snap: &Snapshot,
+    members: &[GroupMemberDto],
+    active_threads: &[GroupThreadSummaryDto],
+    pending_resumes: &[GroupPendingResumeDto],
+) -> Vec<GroupTodoItemDto> {
+    let mut todos: Vec<GroupTodoItemDto> = Vec::new();
+
+    for m in members {
+        let linked = active_threads.iter().find(|t| {
+            t.steps
+                .iter()
+                .any(|s| s.step_n == Some(m.step_n) && matches!(s.status.as_str(), "review" | "failed"))
+        });
+
+        if m.state == "conflict" {
+            todos.push(GroupTodoItemDto {
+                id: format!("conflict:{}", m.step_n),
+                kind: "conflict".into(),
+                priority: 1,
+                step_n: Some(m.step_n),
+                step_name: Some(m.name.clone()),
+                step_short_name: Some(m.short_name.clone()),
+                step_avatar: Some(m.avatar.clone()),
+                workspace_id: m.workspace_id.clone(),
+                thread_id: linked.map(|t| t.id.clone()),
+                thread_title: linked.map(|t| t.title.clone()),
+                title: format!("{} · 有冲突等你处理", m.short_name),
+                detail: "保存进项目前需要处理合并冲突".into(),
+                action_label: "去处理".into(),
+                at: None,
+            });
+        } else if m.state == "review" {
+            let check_note = if m.checks_blocked > 0 {
+                format!("核验拦下 {} 条，待判断 {} 条", m.checks_blocked, m.checks_needs_human)
+            } else if m.checks_needs_human > 0 {
+                format!("核验通过 {} 条，{} 条待你判断", m.checks_passed, m.checks_needs_human)
+            } else if m.checks_passed > 0 {
+                format!("核验 {} 条全部通过", m.checks_passed)
+            } else {
+                format!("有 {} 处新提交，等你审阅保存", m.ahead.max(1))
+            };
+            todos.push(GroupTodoItemDto {
+                id: format!("review:{}", m.step_n),
+                kind: "review".into(),
+                priority: 2,
+                step_n: Some(m.step_n),
+                step_name: Some(m.name.clone()),
+                step_short_name: Some(m.short_name.clone()),
+                step_avatar: Some(m.avatar.clone()),
+                workspace_id: m.workspace_id.clone(),
+                thread_id: linked.map(|t| t.id.clone()),
+                thread_title: linked.map(|t| t.title.clone()),
+                title: match linked {
+                    Some(t) => format!("{} · {}（等你审）", m.short_name, clip(&t.title, 24)),
+                    None => format!("{} · 做完了，等你审", m.short_name),
+                },
+                detail: check_note,
+                action_label: "去评审".into(),
+                at: linked.and_then(|t| t.updated_at.clone()),
+            });
+        } else if m.state == "failed" {
+            todos.push(GroupTodoItemDto {
+                id: format!("failed:{}", m.step_n),
+                kind: "failed".into(),
+                priority: 3,
+                step_n: Some(m.step_n),
+                step_name: Some(m.name.clone()),
+                step_short_name: Some(m.short_name.clone()),
+                step_avatar: Some(m.avatar.clone()),
+                workspace_id: m.workspace_id.clone(),
+                thread_id: linked.map(|t| t.id.clone()),
+                thread_title: linked.map(|t| t.title.clone()),
+                title: format!("{} · 这一轮出错了", m.short_name),
+                detail: m.failure.clone().unwrap_or_else(|| "运行中断，需要查看".into()),
+                action_label: "去看看".into(),
+                at: None,
+            });
+        }
+
+        // 人工请求（help-wanted.md）
+        if let Some(wt) = m.worktree_path.as_deref() {
+            for item in help_open_items_at(Path::new(wt)) {
+                todos.push(GroupTodoItemDto {
+                    id: format!("help:{}:{}", m.step_n, item.id),
+                    kind: "help".into(),
+                    priority: 2,
+                    step_n: Some(m.step_n),
+                    step_name: Some(m.name.clone()),
+                    step_short_name: Some(m.short_name.clone()),
+                    step_avatar: Some(m.avatar.clone()),
+                    workspace_id: m.workspace_id.clone(),
+                    thread_id: linked.map(|t| t.id.clone()),
+                    thread_title: linked.map(|t| t.title.clone()),
+                    title: format!("{} · 有问题要你定", m.short_name),
+                    detail: clip(&redact_sensitive_text(&item.question), 120),
+                    action_label: "去回答".into(),
+                    at: None,
+                });
+            }
+        }
+
+        // 未完成必办人工事项（仅当前已开始或下一步）
+        if m.human_total > m.human_done && !m.saved && m.state != "idle" {
+            let left = m.human_total - m.human_done;
+            todos.push(GroupTodoItemDto {
+                id: format!("human:{}", m.step_n),
+                kind: "human".into(),
+                priority: 4,
+                step_n: Some(m.step_n),
+                step_name: Some(m.name.clone()),
+                step_short_name: Some(m.short_name.clone()),
+                step_avatar: Some(m.avatar.clone()),
+                workspace_id: m.workspace_id.clone(),
+                thread_id: None,
+                thread_title: None,
+                title: format!("{} · 还有 {left} 件人工事项待办", m.short_name),
+                detail: format!("已完成 {}/{}", m.human_done, m.human_total),
+                action_label: "去看看".into(),
+                at: None,
+            });
+        }
+    }
+
+    // 项目根 help-wanted.md
+    for item in help_open_items_at(&snap.root) {
+        todos.push(GroupTodoItemDto {
+            id: format!("help:root:{}", item.id),
+            kind: "help".into(),
+            priority: 2,
+            step_n: None,
+            step_name: None,
+            step_short_name: Some("项目".into()),
+            step_avatar: Some("助".into()),
+            workspace_id: None,
+            thread_id: None,
+            thread_title: None,
+            title: "项目根 · 有问题要你定".into(),
+            detail: clip(&redact_sensitive_text(&item.question), 120),
+            action_label: "去回答".into(),
+            at: None,
+        });
+    }
+
+    // 重启后待续跑链（#70）
+    for res in pending_resumes {
+        todos.push(GroupTodoItemDto {
+            id: format!("resume:{}", res.key),
+            kind: "resume".into(),
+            priority: 3,
+            step_n: res.next_step_n,
+            step_name: Some(res.next_step.clone()),
+            step_short_name: Some(res.next_step.clone()),
+            step_avatar: res.next_step.chars().next().map(|c| c.to_string()),
+            workspace_id: None,
+            thread_id: Some(res.thread_id.clone()),
+            thread_title: Some(res.thread_title.clone()),
+            title: format!("上次离开前待续走 · {}", res.next_step),
+            detail: res.summary.clone(),
+            action_label: "看线程".into(),
+            at: Some(res.saved_at.clone()),
+        });
+    }
+
+    todos.sort_by(|a, b| a.priority.cmp(&b.priority).then_with(|| a.step_n.cmp(&b.step_n)));
+    todos
+}
+
+fn build_overview_from_snapshot(snap: &Snapshot) -> GroupOverviewDto {
+    let members = build_members(snap);
+    let closed_map: HashMap<&str, &ClosedThreadRecord> = snap
+        .ui_state
+        .closed_threads
+        .iter()
+        .map(|c| (c.id.as_str(), c))
+        .collect();
+
+    let mut active_threads: Vec<GroupThreadSummaryDto> = Vec::new();
+    let mut archived_threads: Vec<GroupThreadSummaryDto> = Vec::new();
+    let mut pending_resumes: Vec<GroupPendingResumeDto> = Vec::new();
+
+    for rw in &snap.reworks {
+        let derived = derive_rework_thread(snap, &members, rw, &closed_map, None, false);
+        if let Some(res) = derived.pending_resume {
+            pending_resumes.push(res);
+        }
+        if derived.detail.summary.closed {
+            archived_threads.push(derived.detail.summary);
+        } else {
+            active_threads.push(derived.detail.summary);
+        }
+    }
+
+    for (idx, turn) in snap.assistant_turns.iter().enumerate() {
+        if let Some(detail) = derive_dispatch_thread(snap, &members, turn, idx, &closed_map, None, false) {
+            if detail.summary.closed {
+                archived_threads.push(detail.summary);
+            } else {
+                active_threads.push(detail.summary);
+            }
+        }
+    }
+
+    let sort_threads = |list: &mut Vec<GroupThreadSummaryDto>| {
+        list.sort_by(|a, b| {
+            let ta = a.updated_at.as_deref().or(a.created_at.as_deref()).unwrap_or("");
+            let tb = b.updated_at.as_deref().or(b.created_at.as_deref()).unwrap_or("");
+            tb.cmp(ta).then_with(|| a.id.cmp(&b.id))
+        });
+    };
+    sort_threads(&mut active_threads);
+    sort_threads(&mut archived_threads);
+    archived_threads.truncate(ARCHIVED_THREAD_CAP);
+
+    let todos = build_todos(snap, &members, &active_threads, &pending_resumes);
+    let has_pipeline = !snap.cfg.steps.is_empty();
+    let has_existing_work = !snap.workspaces.is_empty()
+        || !snap.acceptances.is_empty()
+        || !snap.reworks.is_empty();
+    let is_legacy_project = has_pipeline && has_existing_work && !has_delegation_section(&snap.root);
+
+    let project_name = snap
+        .project
+        .as_ref()
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| {
+            snap.root
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| snap.root_str.clone())
+        });
+
+    let active_count = active_threads.len();
+    let todo_count = todos.len();
+
+    GroupOverviewDto {
+        project_root: snap.root_str.clone(),
+        project_name,
+        has_pipeline,
+        is_legacy_project,
+        welcome_dismissed: snap.ui_state.welcome_dismissed,
+        topic: snap.cfg.topic.clone().filter(|s| !s.trim().is_empty()),
+        settings: snap.cfg.settings.clone(),
+        members,
+        active_threads,
+        archived_threads,
+        todos,
+        pending_resumes,
+        active_count,
+        todo_count,
+    }
+}
+
+// ===== 供 MCP / 手机工作台 / 项目助手共用的同步入口 =====
+
+pub(crate) fn overview_sync(project_root: &str) -> Result<GroupOverviewDto, String> {
+    let snap = load_snapshot(project_root, None)?;
+    Ok(build_overview_from_snapshot(&snap))
+}
+
+pub(crate) fn thread_detail_sync(
+    project_root: &str,
+    thread_id: &str,
+) -> Result<GroupThreadDetailDto, String> {
+    let snap = load_snapshot(project_root, None)?;
+    let members = build_members(&snap);
+    let closed_map: HashMap<&str, &ClosedThreadRecord> = snap
+        .ui_state
+        .closed_threads
+        .iter()
+        .map(|c| (c.id.as_str(), c))
+        .collect();
+    let scan = crate::sessions::scan_sessions();
+
+    if let Some(rw) = snap.reworks.iter().find(|r| r.id == thread_id) {
+        return Ok(derive_rework_thread(&snap, &members, rw, &closed_map, Some(&scan), true).detail);
+    }
+    for (idx, turn) in snap.assistant_turns.iter().enumerate() {
+        let candidate_id = format!("{}#{idx}", turn.at);
+        if candidate_id == thread_id {
+            if let Some(detail) = derive_dispatch_thread(&snap, &members, turn, idx, &closed_map, Some(&scan), true) {
+                return Ok(detail);
+            }
+        }
+    }
+    Err(format!("找不到线程：{thread_id}"))
+}
+
+pub(crate) fn close_thread_sync(
+    project_root: &str,
+    thread_id: &str,
+    stop_chain: bool,
+) -> Result<(), String> {
+    let root_str = expand_tilde(project_root.trim());
+    let root = PathBuf::from(&root_str);
+    if !root.is_dir() {
+        return Err("项目文件夹不存在".into());
+    }
+    let tid = thread_id.trim();
+    if tid.is_empty() {
+        return Err("缺少线程编号".into());
+    }
+    if stop_chain {
+        // 如果是补料单线程，顺带停掉自动补料链；派活线程没有补料链则忽略
+        let reworks = list_reworks_at(&root);
+        if reworks.iter().any(|r| r.id == tid) {
+            stop_chain_at(&root, tid)?;
+        }
+    }
+    let now = now_iso();
+    let reason = if stop_chain { "stopped" } else { "dismissed" }.to_string();
+    update_ui_state(&root_str, |state| {
+        state.closed_threads.retain(|c| c.id != tid);
+        state.closed_threads.push(ClosedThreadRecord {
+            id: tid.to_string(),
+            closed_at: now,
+            reason,
+        });
+    })
+}
+
+pub(crate) fn dismiss_welcome_sync(project_root: &str) -> Result<(), String> {
+    let root_str = expand_tilde(project_root.trim());
+    update_ui_state(&root_str, |state| {
+        state.welcome_dismissed = true;
+    })
+}
+
+pub(crate) fn dismiss_resumes_sync(project_root: &str, keys: Vec<String>) -> Result<(), String> {
+    let root_str = expand_tilde(project_root.trim());
+    update_ui_state(&root_str, |state| {
+        for key in keys {
+            let k = key.trim().to_string();
+            if !k.is_empty() && !state.dismissed_resumes.contains(&k) {
+                state.dismissed_resumes.push(k);
+            }
+        }
+    })
+}
+
+/// 一行摘要：供 `assistant_state::project_overview` 与第二档 CLI 精简上下文使用
+pub(crate) fn compact_summary_line(project_root: &str) -> Option<String> {
+    let ov = overview_sync(project_root).ok()?;
+    if !ov.has_pipeline {
+        return None;
+    }
+    if ov.active_threads.is_empty() {
+        return Some(format!(
+            "项目群共 {} 位步骤负责人，当前没有在办线程（已收起 {} 件）。",
+            ov.members.len(),
+            ov.archived_threads.len()
+        ));
+    }
+    let titles: Vec<String> = ov
+        .active_threads
+        .iter()
+        .take(3)
+        .map(|t| format!("「{}」（{}）", t.title, t.status_label))
+        .collect();
+    Some(format!(
+        "项目群在办 {} 件线程：{}；待处理 {} 件。",
+        ov.active_count,
+        titles.join("、"),
+        ov.todo_count
+    ))
+}
+
+// ===== Tauri 命令（一律 async fn + spawn_blocking） =====
+
+#[tauri::command]
+pub async fn project_group_overview(project_root: String) -> Result<GroupOverviewDto, String> {
+    tauri::async_runtime::spawn_blocking(move || overview_sync(&project_root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_group_thread(
+    project_root: String,
+    thread_id: String,
+) -> Result<GroupThreadDetailDto, String> {
+    tauri::async_runtime::spawn_blocking(move || thread_detail_sync(&project_root, &thread_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_group_close(
+    project_root: String,
+    thread_id: String,
+    stop_chain: Option<bool>,
+) -> Result<(), String> {
+    let stop = stop_chain.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || close_thread_sync(&project_root, &thread_id, stop))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_group_dismiss_welcome(project_root: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || dismiss_welcome_sync(&project_root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_group_dismiss_resumes(
+    project_root: String,
+    keys: Vec<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || dismiss_resumes_sync(&project_root, keys))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ===== 单元测试 =====
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project_assistant::DispatchRecordDto;
+    use crate::step_loop::{ChainStart, ChainState, ReworkDraft};
+
+    struct TempProj(PathBuf);
+    impl Drop for TempProj {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn make_temp_proj(tag: &str) -> TempProj {
+        let dir = std::env::temp_dir().join(format!("mesa-pg-{tag}-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join(".ccode")).unwrap();
+        fs::write(dir.join(".ccode/project.toml"), "").unwrap();
+        TempProj(dir)
+    }
+
+    fn mk_step(name: &str, ws: &str, skills: &[&str], artifacts: &[&str]) -> StepDto {
+        StepDto {
+            name: name.into(),
+            workspace_name: ws.into(),
+            skills: skills.iter().map(|s| (*s).into()).collect(),
+            expected_artifacts: artifacts.iter().map(|s| (*s).into()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn base_snapshot(root: &Path) -> Snapshot {
+        let mut cfg = crate::projects::ProjectConfigDto::default();
+        cfg.topic = Some("肠道菌群与代谢综合征英文综述".into());
+        cfg.steps = vec![
+            mk_step("文献检索与筛选", "lit-search", &["lit-search"], &["papers/included.md"]),
+            mk_step("文献精读与笔记", "lit-notes", &["lit-notes"], &["notes/index.json"]),
+            mk_step("综述大纲", "outline", &["review-framework"], &["outline.md"]),
+            mk_step("综述初稿", "draft", &["review-writing"], &["manuscript/draft.md"]),
+            mk_step("润色与定稿", "polish", &["bib-check", "quarto-render"], &["manuscript/review-final.md"]),
+        ];
+        Snapshot {
+            root_str: root.to_string_lossy().into_owned(),
+            root: root.to_path_buf(),
+            project: None,
+            cfg,
+            workspaces: Vec::new(),
+            runs: Vec::new(),
+            reworks: Vec::new(),
+            rounds: Vec::new(),
+            acceptances: Vec::new(),
+            assistant_turns: Vec::new(),
+            ui_state: GroupUiState::default(),
+            profiles: Vec::new(),
+            provides: HashMap::new(),
+            human_states: Vec::new(),
+            process_started_at: "2026-12-02T10:00:00+08:00".into(),
+        }
+    }
+
+    #[test]
+    fn short_names_and_avatars_never_collide_across_builtin_or_custom_steps() {
+        let builtin = vec![
+            ("文献检索与筛选", "检索"),
+            ("文献精读与笔记", "精读"),
+            ("综述大纲", "大纲"),
+            ("综述初稿", "初稿"),
+            ("润色与定稿", "定稿"),
+            ("审稿意见回复（第2轮）", "返修2"),
+        ];
+        for (full, want) in &builtin {
+            assert_eq!(short_step_name(full), *want);
+        }
+        let custom = vec![
+            ("分析A".to_string(), "分析A".to_string()),
+            ("分析B".to_string(), "分析B".to_string()),
+            ("分析C".to_string(), "分析C".to_string()),
+        ];
+        let avatars = assign_avatars(&custom);
+        let unique: HashSet<&String> = avatars.iter().collect();
+        assert_eq!(unique.len(), 3, "同前缀自定义步骤头像绝不撞字: {avatars:?}");
+    }
+
+    #[test]
+    fn step_kind_mirrors_frontend_including_provides_and_other() {
+        let mut provides = HashMap::new();
+        provides.insert("my-custom-search".into(), vec!["lit-search".into()]);
+        assert_eq!(
+            step_kind(&mk_step("自定义检索", "s", &["my-custom-search"], &[]), &provides),
+            "search"
+        );
+        assert_eq!(
+            step_kind(&mk_step("大纲", "o", &[], &["outline.md"]), &provides),
+            "outline"
+        );
+        assert_eq!(
+            step_kind(&mk_step("定稿", "f", &["bib-check", "quarto-render"], &[]), &provides),
+            "final"
+        );
+        assert_eq!(
+            step_kind(&mk_step("数据登记", "d", &[], &["data/README.md"]), &provides),
+            "other"
+        );
+    }
+
+    #[test]
+    fn rework_chain_derives_real_timestamps_without_fabricating_missing_ones() {
+        let proj = make_temp_proj("rework");
+        let mut snap = base_snapshot(&proj.0);
+        snap.reworks.push(ReworkDto {
+            id: "20261201-lit-search".into(),
+            draft: ReworkDraft {
+                from_step: "综述初稿".into(),
+                to_step: "文献检索与筛选".into(),
+                to_workspace_id: "ws-search".into(),
+                to_workspace_name: "lit-search".into(),
+                topics: vec!["4.3 节补充 2019 年后临床对照研究".into()],
+                reason: "4.3 节只有 2 篇可写正文".into(),
+                clues: String::new(),
+                scale: Some(5),
+                chain: vec!["文献精读与笔记".into(), "综述大纲".into()],
+                reads: Vec::new(),
+            },
+            sent_at: "2026-12-01T14:00:00+08:00".into(),
+            rel_path: ".ccode/rework/20261201-lit-search.json".into(),
+            chain_state: ChainState {
+                started: vec![ChainStart {
+                    step: "文献精读与笔记".into(),
+                    at: "2026-12-01T15:10:00+08:00".into(),
+                    skipped: false,
+                }],
+                stopped: false,
+            },
+        });
+        // 检索有真实保存记录，但 step-rounds.jsonl 缺检索开工记录 -> started_at 必须为 None，不补造
+        snap.acceptances.push(AcceptanceLogEntry {
+            goal_name: "lit-search / 补料".into(),
+            kind: crate::review_contract::KIND_PIPELINE_MERGE.into(),
+            scene_ref: Some("ws-search".into()),
+            decided_at: "2026-12-01T15:00:00+08:00".into(),
+            paths: vec!["papers/included.md".into(), "papers/included.json".into()],
+            ..Default::default()
+        });
+
+        let ov = build_overview_from_snapshot(&snap);
+        assert_eq!(ov.active_threads.len(), 1);
+        let th = &ov.active_threads[0];
+        assert_eq!(th.id, "20261201-lit-search");
+        assert_eq!(th.steps.len(), 3);
+        assert_eq!(th.steps[0].status, "done");
+        assert_eq!(th.steps[0].started_at, None, "缺开工记录时不许补造时间");
+        assert_eq!(th.steps[0].saved_at.as_deref(), Some("2026-12-01T15:00:00+08:00"));
+        assert_eq!(th.steps[1].status, "active");
+        assert_eq!(th.steps[1].started_at.as_deref(), Some("2026-12-01T15:10:00+08:00"));
+        assert_eq!(th.steps[2].status, "queued");
+        assert_eq!(th.steps[2].queue_reason.as_deref(), Some("等「精读」保存"));
+    }
+
+    #[test]
+    fn restart_pending_resume_detects_pre_start_save_and_respects_dismiss() {
+        let proj = make_temp_proj("resume");
+        let _cfg = crate::storage::redirect_config_root(&proj.0);
+        let mut snap = base_snapshot(&proj.0);
+        snap.process_started_at = "2026-12-02T10:00:00+08:00".into();
+        snap.reworks.push(ReworkDto {
+            id: "rw-restart".into(),
+            draft: ReworkDraft {
+                from_step: "综述初稿".into(),
+                to_step: "文献检索与筛选".into(),
+                to_workspace_id: "ws-search".into(),
+                to_workspace_name: "lit-search".into(),
+                topics: vec!["补 4.3 节文献".into()],
+                reason: "太薄".into(),
+                clues: String::new(),
+                scale: None,
+                chain: vec!["文献精读与笔记".into()],
+                reads: Vec::new(),
+            },
+            sent_at: "2026-12-01T20:00:00+08:00".into(),
+            rel_path: ".ccode/rework/rw-restart.json".into(),
+            chain_state: ChainState::default(),
+        });
+        snap.acceptances.push(AcceptanceLogEntry {
+            goal_name: "lit-search".into(),
+            kind: crate::review_contract::KIND_PIPELINE_MERGE.into(),
+            scene_ref: Some("ws-search".into()),
+            decided_at: "2026-12-01T21:30:00+08:00".into(),
+            paths: vec!["papers/included.md".into()],
+            ..Default::default()
+        });
+
+        let ov = build_overview_from_snapshot(&snap);
+        assert_eq!(ov.pending_resumes.len(), 1);
+        assert_eq!(ov.pending_resumes[0].next_step, "精读");
+        assert!(ov.todos.iter().any(|t| t.kind == "resume"));
+
+        dismiss_resumes_sync(&snap.root_str, vec![ov.pending_resumes[0].key.clone()]).unwrap();
+        snap.ui_state = read_ui_state(&snap.root_str);
+        let ov2 = build_overview_from_snapshot(&snap);
+        assert!(ov2.pending_resumes.is_empty());
+    }
+
+    #[test]
+    fn dispatch_thread_redacts_secrets_and_close_persists_with_50_cap() {
+        let proj = make_temp_proj("dispatch");
+        let _cfg = crate::storage::redirect_config_root(&proj.0);
+        let mut snap = base_snapshot(&proj.0);
+        snap.assistant_turns.push(AssistantTurnDto {
+            at: "2026-12-02T09:00:00+08:00".into(),
+            question: "请精读补一下".into(),
+            answer: "好的".into(),
+            connection: "Claude Code".into(),
+            basis: String::new(),
+            cost_usd: None,
+            dispatched: Some(DispatchRecordDto {
+                at: "2026-12-02T09:00:05+08:00".into(),
+                target: "step".into(),
+                step: Some(2),
+                title: "补读 Smith 2023".into(),
+                mode: "resume".into(),
+                mail_id: None,
+                task_id: None,
+                worktree_path: None,
+                note: "不要把 sk-ant-api03-secretvalue1234567890abcdef 泄露出去".into(),
+                base_ahead: None,
+                echoed: Some("review".into()),
+                echoed_at: Some("2026-12-02T09:12:00+08:00".into()),
+            }),
+            echo_of: None,
+            proposals: None,
+        });
+        snap.assistant_turns.push(AssistantTurnDto {
+            at: "2026-12-02T09:12:00+08:00".into(),
+            question: String::new(),
+            answer: "精读已经做完，token sk-proj-abcdef1234567890abcdef1234567890 已脱敏".into(),
+            connection: "项目助手".into(),
+            basis: String::new(),
+            cost_usd: None,
+            dispatched: None,
+            echo_of: Some("2026-12-02T09:00:00+08:00".into()),
+            proposals: None,
+        });
+
+        let ov = build_overview_from_snapshot(&snap);
+        assert_eq!(ov.active_threads.len(), 1);
+        let tid = ov.active_threads[0].id.clone();
+        assert_eq!(tid, "2026-12-02T09:00:00+08:00#0");
+        assert!(!ov.active_threads[0].reason.contains("sk-ant-api03"), "必须脱敏");
+
+        // 写满 55 条收起记录，验证上限 50
+        for i in 0..55 {
+            close_thread_sync(&snap.root_str, &format!("old-{i}"), false).unwrap();
+        }
+        close_thread_sync(&snap.root_str, &tid, false).unwrap();
+        let state = read_ui_state(&snap.root_str);
+        assert_eq!(state.closed_threads.len(), ARCHIVED_THREAD_CAP);
+        assert!(state.closed_threads.iter().any(|c| c.id == tid));
+
+        snap.ui_state = state;
+        let ov2 = build_overview_from_snapshot(&snap);
+        assert!(ov2.active_threads.is_empty());
+        assert_eq!(ov2.archived_threads.len(), 1);
+    }
+
+    #[test]
+    fn mixed_round_flagged_when_multiple_rounds_in_same_window() {
+        let proj = make_temp_proj("mixed");
+        let mut snap = base_snapshot(&proj.0);
+        snap.reworks.push(ReworkDto {
+            id: "rw-mix".into(),
+            draft: ReworkDraft {
+                from_step: "综述初稿".into(),
+                to_step: "文献检索与筛选".into(),
+                to_workspace_id: "ws-search".into(),
+                to_workspace_name: "lit-search".into(),
+                topics: vec!["补文献".into()],
+                reason: "缺证据".into(),
+                clues: String::new(),
+                scale: None,
+                chain: Vec::new(),
+                reads: Vec::new(),
+            },
+            sent_at: "2026-12-01T10:00:00+08:00".into(),
+            rel_path: ".ccode/rework/rw-mix.json".into(),
+            chain_state: ChainState::default(),
+        });
+        snap.rounds.push(RoundStart {
+            workspace_id: "ws-search".into(),
+            step: "文献检索与筛选".into(),
+            kind: "rework".into(),
+            rework_id: Some("rw-mix".into()),
+            at: "2026-12-01T10:01:00+08:00".into(),
+        });
+        snap.rounds.push(RoundStart {
+            workspace_id: "ws-search".into(),
+            step: "文献检索与筛选".into(),
+            kind: "fresh".into(),
+            rework_id: None,
+            at: "2026-12-01T10:20:00+08:00".into(),
+        });
+        let ov = build_overview_from_snapshot(&snap);
+        assert!(ov.active_threads[0].mixed_round);
+    }
+}

@@ -342,13 +342,18 @@ pub async fn assistant_log_read(project_root: String) -> Result<Vec<AssistantTur
         .map_err(|e| e.to_string())?
 }
 
+/// 清空问答记录时最多保留最近多少条派活线索（与项目群已收起线程 50 件上限对齐，2026-12-02 拍板第 74 条）
+const DISPATCH_HISTORY_KEEP_CAP: usize = 50;
+
 fn clear_log_sync(project_root: &str, keep_dispatches: bool, now: chrono::DateTime<chrono::FixedOffset>) -> Result<usize, String> {
     let dir = project_dir(project_root)?;
     let path = dir.join(LOG_FILE);
     with_lock(&dir, || {
         if keep_dispatches {
             let rows: Vec<AssistantTurnDto> = read_jsonl(&path);
-            let open_ats: HashSet<String> = rows
+            // 先保住在途派活，再按时间从新到旧保留最多 DISPATCH_HISTORY_KEEP_CAP 条已派活轮次，
+            // 避免清空项目群闲聊把线程历史和研究过程审计线索一并抹掉
+            let mut keep_ats: HashSet<String> = rows
                 .iter()
                 .filter(|r| {
                     r.dispatched.as_ref().is_some_and(|rec| {
@@ -358,9 +363,17 @@ fn clear_log_sync(project_root: &str, keep_dispatches: bool, now: chrono::DateTi
                 })
                 .map(|r| r.at.clone())
                 .collect();
+            for r in rows.iter().rev() {
+                if keep_ats.len() >= DISPATCH_HISTORY_KEEP_CAP {
+                    break;
+                }
+                if r.dispatched.is_some() {
+                    keep_ats.insert(r.at.clone());
+                }
+            }
             let kept: Vec<AssistantTurnDto> = rows
                 .into_iter()
-                .filter(|r| open_ats.contains(&r.at) || r.echo_of.as_ref().is_some_and(|t| open_ats.contains(t)))
+                .filter(|r| keep_ats.contains(&r.at) || r.echo_of.as_ref().is_some_and(|t| keep_ats.contains(t)))
                 .collect();
             // 清空对话记录时同时重置持久 Agent 会话，下一次提问开全新会话
             let _ = fs::remove_file(dir.join(SESSION_FILE));
@@ -779,7 +792,7 @@ fn assistant_agent_system_prompt(project_name: &str, project_root: &str) -> Stri
 你是严格只读的项目总管：拥有 Mesa 只读/提议 MCP 工具（mcp__mesa__*）和只读读文件工具，绝不能直接修改项目文件、运行命令或擅自执行操作。\n\
 工作原则：\n\
 1. 回答任何关于项目进度、步骤状态、目标、人工请求、完结产物、定时任务的问题前，先调用 `project_overview` 获取最新权威事实；不要凭记忆猜进度。\n\
-2. 追问某一步的具体核验、任务简报、人工事项或评审意见时，调用 `step_detail`；排查错误时调用 `recent_errors`；需要看项目文件列表或具体内容时用 `list_files` 与只读 `Read`/`Grep`/`Glob`；查 Mesa 功能用法时调用 `search_guide` / `read_guide`；查长期规矩时调用 `project_knowledge`；寒暄直接简短回复，不必调工具。\n\
+2. 追问某一步的具体核验、任务简报、人工事项或评审意见时，调用 `step_detail`；追问某件补料/派活线程走到哪了、各步负责人状态或项目群在办事项时，调用 `group_status`；排查错误时调用 `recent_errors`；需要看项目文件列表或具体内容时用 `list_files` 与只读 `Read`/`Grep`/`Glob`；查 Mesa 功能用法时调用 `search_guide` / `read_guide`；查长期规矩时调用 `project_knowledge`；寒暄直接简短回复，不必调工具。\n\
 3. 真要动手改文件、写报告、画图、返修、补产物时，调用 `propose_work_order` 起草派活单（回头补/改前面步骤调用 `propose_rework`）；用户说出长期规矩时调用 `propose_memory`；仅在确实需要带用户跳转页面时才调用 `suggest_actions`（无必要跳转就不要调用；`report_mesa_bug` 仅限明确判定为 Mesa 软件自身 Bug 或异常崩溃时使用，查看定稿/审查报告绝不使用）。这些工具只生成待用户点击确认的卡片，严禁在回答里声称自己已经派出、启动、修改或保存了任何东西。\n\
 4. 请先完成所有只读查询与提议工具调用，最后再一次性输出面向用户的完整最终回答（严禁先写完长段正文再调提议工具后只补一句「简而言之」或「上面已挂好按钮」）。回答用简洁克制的中文，第一句直接给核心结论，再展开关键依据与下一步；读了具体文件时标清相对路径与位置；不编造数据、文献或结论。"
     )
@@ -1404,6 +1417,7 @@ impl StreamState {
                     .unwrap_or(other);
                 match norm {
                     "project_overview" => "查看项目总览".to_string(),
+                    "group_status" => "查看项目群在办线程".to_string(),
                     "step_detail" => match input.get("step").and_then(|v| v.as_u64()) {
                         Some(n) => format!("查看第 {n} 步详情"),
                         None => "查看步骤详情".to_string(),
@@ -2702,9 +2716,12 @@ mod tests {
         append_turn("/p/c", mk_turn("t-done-echo", "", None, Some("t-done"))).unwrap();
 
         let kept = clear_log_sync("/p/c", true, now).unwrap();
-        assert_eq!(kept, 2, "只留在途派活与对应回音");
+        assert_eq!(kept, 4, "清空闲聊时保留在途与已完成派活及其回音，供线程历史与过程报告回溯");
         let left: Vec<AssistantTurnDto> = read_jsonl(&project_dir("/p/c").unwrap().join(LOG_FILE));
-        assert_eq!(left.iter().map(|r| r.at.as_str()).collect::<Vec<_>>(), vec!["t-open", "t-echo"]);
+        assert_eq!(
+            left.iter().map(|r| r.at.as_str()).collect::<Vec<_>>(),
+            vec!["t-open", "t-echo", "t-done", "t-done-echo"]
+        );
 
         assert_eq!(clear_log_sync("/p/c", false, now).unwrap(), 0);
         assert!(read_jsonl::<AssistantTurnDto>(&project_dir("/p/c").unwrap().join(LOG_FILE)).is_empty());

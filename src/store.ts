@@ -908,8 +908,8 @@ interface AppState {
   /** 对话页卡片 chip → 工作区页选中对应项目的一次性请求（项目根路径，工作区页消费并清空） */
   /** 当前项目·步骤上下文镜像（WorkspacesPage 唯一写入方）：顶栏跨页展示「我在哪」。
    *  只读消费，不新增轮询——数据本就在工作区页手里；projectPath 供工作台按路径归属（同名项目不猜名字） */
-  contextLabel: { project: string; projectPath?: string | null; step: string | null } | null;
-  setContextLabel: (v: { project: string; projectPath?: string | null; step: string | null } | null) => void;
+  contextLabel: { project: string; projectPath?: string | null; step: string | null; hasPipelineGroup?: boolean } | null;
+  setContextLabel: (v: { project: string; projectPath?: string | null; step: string | null; hasPipelineGroup?: boolean } | null) => void;
   selectProjectReq: string | null;
   projectFocusReq: {
     projectRoot: string;

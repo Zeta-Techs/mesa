@@ -142,6 +142,8 @@ pub struct ProjectOverviewDto {
     pub user_task_packs: Vec<String>,
     pub builtin_tasks: Vec<String>,
     pub knowledge_empty: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -774,6 +776,8 @@ pub(crate) fn project_overview(project_root: &str) -> Result<ProjectOverviewDto,
                 .unwrap_or_else(|| root_str.clone())
         });
 
+    let group_summary = crate::project_group::compact_summary_line(&root_str);
+
     Ok(ProjectOverviewDto {
         now: chrono::Utc::now().to_rfc3339(),
         name,
@@ -796,6 +800,7 @@ pub(crate) fn project_overview(project_root: &str) -> Result<ProjectOverviewDto,
         user_task_packs,
         builtin_tasks: BUILTIN_TASK_NAMES.iter().map(|s| (*s).to_string()).collect(),
         knowledge_empty,
+        group_summary,
     })
 }
 
@@ -1143,6 +1148,9 @@ pub(crate) fn render_compact_context(project_root: &str) -> Result<String, Strin
         format!("项目：{}（{}，工作方式：{}）", ov.name, ov.path, ov.work_mode),
         ov.progress_summary.clone(),
     ];
+    if let Some(gs) = &ov.group_summary {
+        out.push(format!("项目群：{gs}"));
+    }
     if let Some(topic) = &ov.topic {
         out.push(format!("课题：{topic}"));
     }
