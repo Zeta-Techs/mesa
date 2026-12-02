@@ -17,6 +17,15 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import type { GroupMemberDto } from "../project-group";
 import { buildDecidedSummary } from "../owner-dm";
+import {
+  formatOwnerFactStats,
+  inboxKindLabel,
+  inboxSourceLabel,
+  selectBatchableInboxItems,
+  type OwnerInboxItemDto,
+  type SubscriptionQueryItem,
+} from "../owner-inbox";
+import { RetrievalQueryCard } from "./OwnerDmCards";
 import type { MemberLaunchSource, ResolvedTaskBindingLaunch } from "../project-agents";
 import { AGENTS, type Profile, type ProjectConfigDto, type ProjectStepDto, type WorkspaceDto } from "../types";
 import { useHumanTasks, RegisterOfferRow } from "./HumanTasksList";
@@ -92,6 +101,11 @@ export default function OwnerStationPane({
   onRequestChrome,
   onClearDm,
   onRefresh,
+  inboxItems = [],
+  onRunInboxRound,
+  runningInbox = false,
+  subscriptionQueries,
+  onImportRis,
 }: {
   projectRoot: string;
   member: GroupMemberDto;
@@ -122,6 +136,11 @@ export default function OwnerStationPane({
   onRequestChrome?: (action: "settings" | "editor" | "history") => void;
   onClearDm: () => void;
   onRefresh: () => void;
+  inboxItems?: readonly OwnerInboxItemDto[];
+  onRunInboxRound?: () => void;
+  runningInbox?: boolean;
+  subscriptionQueries?: readonly SubscriptionQueryItem[];
+  onImportRis?: () => void;
 }) {
   const [manualOpen, setManualOpen] = useState(false);
   const [litSaving, setLitSaving] = useState(false);
@@ -142,12 +161,17 @@ export default function OwnerStationPane({
   const mandatoryPendingHumans = (human.states ?? []).filter(
     (h) => !h.optional && !h.done,
   );
+  const pendingInbox = inboxItems.filter((it) => it.status === "pending");
+  const inboxBatch = selectBatchableInboxItems(inboxItems, member.stepKind);
+  const factLine = formatOwnerFactStats(member.factStats);
   const isRunning = member.state === "working" || member.state === "confirm";
+  const hasUnsaved = member.state === "review" || member.state === "conflict";
   const todoCount =
     unanswered.length +
     member.helpOpen +
-    (member.state === "review" || member.state === "conflict" ? 1 : 0) +
-    mandatoryPendingHumans.length;
+    (hasUnsaved ? 1 : 0) +
+    mandatoryPendingHumans.length +
+    pendingInbox.length;
 
   const previewBaseRoot = workspace?.worktreePath ?? projectRoot;
   const litSource = cfg?.litSource || "search";
@@ -276,6 +300,68 @@ export default function OwnerStationPane({
                   );
                 })}
               </div>
+            </section>
+          )}
+
+          {/* 1.5 待办箱（P1b §7.2–7.3：有待办才占位，支持一键同类合轮处理） */}
+          {pendingInbox.length > 0 && (
+            <section aria-label="负责人待办箱">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <h3 className="text-micro font-medium text-l3">
+                  待办箱 · {pendingInbox.length} 件
+                </h3>
+                {onRunInboxRound && inboxBatch && (
+                  <button
+                    type="button"
+                    disabled={runningInbox || isRunning || hasUnsaved}
+                    onClick={onRunInboxRound}
+                    title={
+                      isRunning
+                        ? "这一步正在干活或等你确认，做完这一轮再处理待办"
+                        : hasUnsaved
+                          ? "这一步还有待评审的成果，请先保存或退回修改后再开待办轮"
+                          : inboxBatch.deferredCount > 0
+                            ? `${inboxBatch.label}（其余 ${inboxBatch.deferredCount} 件异类待办留在下一轮，防混改）`
+                            : inboxBatch.label
+                    }
+                    className={`${secondaryActionClass} !h-6 !px-2 !text-micro disabled:opacity-50`}
+                  >
+                    <Play size={11} strokeWidth={2} className="mr-1" aria-hidden="true" />
+                    {runningInbox
+                      ? "正在开轮…"
+                      : `处理待办（${inboxBatch.items.length} 件）`}
+                  </button>
+                )}
+              </div>
+              <ul className="space-y-1.5">
+                {pendingInbox.slice(0, 6).map((item) => (
+                  <li
+                    key={item.id}
+                    data-inbox-item={item.id}
+                    className="ccode-well rounded-lg px-2.5 py-2 text-micro"
+                  >
+                    <div className="flex items-center justify-between gap-1.5 text-l4">
+                      <span>{inboxSourceLabel(item.source)}</span>
+                      <span className="rounded bg-inset px-1 py-px text-l3">
+                        {inboxKindLabel(item.kind)}
+                      </span>
+                    </div>
+                    <p className="mt-1 leading-4 text-l1">{item.summary}</p>
+                  </li>
+                ))}
+                {pendingInbox.length > 6 && (
+                  <li className="text-micro text-l4">
+                    另有 {pendingInbox.length - 6} 件待办排队中
+                  </li>
+                )}
+              </ul>
+              {inboxBatch && inboxBatch.deferredCount > 0 && (
+                <p className="mt-1 text-micro text-l4">
+                  {inboxBatch.experimentSingleOnly
+                    ? "实验步每次只处理 1 件，不自动合轮。"
+                    : `本轮先合并同类 ${inboxBatch.items.length} 件，其余 ${inboxBatch.deferredCount} 件留作下一轮。`}
+                </p>
+              )}
             </section>
           )}
 
@@ -467,9 +553,19 @@ export default function OwnerStationPane({
             )}
           </section>
 
+          {/* 5.5 K5 订阅库检索式清单（检索步专用） */}
+          {subscriptionQueries && subscriptionQueries.length > 0 && (
+            <RetrievalQueryCard queries={subscriptionQueries} onImportRis={onImportRis} />
+          )}
+
           {/* 6. 工作区与成员绑定 */}
           <section aria-label="工作区与连接绑定" className="border-t border-hairline pt-3">
             <div className="space-y-1.5 text-micro text-l3">
+              {factLine && (
+                <p aria-label="工位事实计数" className="rounded-md bg-inset/60 px-2 py-1 text-l2">
+                  {factLine}
+                </p>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <span>当前连接</span>
                 <button

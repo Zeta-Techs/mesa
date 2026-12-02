@@ -807,7 +807,7 @@ function mmdd(at: string | null | undefined): string {
   return m ? `${m[1]}-${m[2]}` : "";
 }
 
-const ROUND_CAUSES = new Set<string>(["rework", "followup", "fresh", "comments", "catchup"]);
+const ROUND_CAUSES = new Set<string>(["rework", "followup", "fresh", "comments", "catchup", "inbox"]);
 
 /** 一段流程对话在侧栏写什么：人改过名的照写（null），分路写「第 k 路」，开轮开的写起因（同「这一步的几轮」：补料轮 / 跟进轮…），
  *  其余按角色；认不出的 null（2026-11-10 用户：解冲突后的跟进轮写成第二个「收尾」，「名字还叫收尾吗」） */

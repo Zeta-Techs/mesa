@@ -120,7 +120,8 @@ test("任务书减重不靠删阶段/门禁：共用摘要一次，格式适配�
   // 2026-11-23：初稿跨平台宋体映射明文化、综述初稿加可选技能 blender-research 与交稿自检、
   // 补齐 figures/README.md 预览图嵌入、style-sheet 同步覆盖、内部策划词隔离、定稿清理非核心仅摘要出口及 TOC 明示文件名。
   // 实测 review 42522、论文 50737。
-  const before: Record<string, number> = { review: 42700, "research-paper": 51000, "data-processing": 20800, thesis: 49900, "submission-rebuttal": 13300, "latex-paper": 21000 };
+  // 2026-12-02 P1b（§7.6）：收尾增加一行精简交差三段与接单复述要求（每步 +41 字，六模板同涨）。
+  const before: Record<string, number> = { review: 43000, "research-paper": 51400, "data-processing": 21100, thesis: 50300, "submission-rebuttal": 13500, "latex-paper": 21300 };
   for (const t of PIPELINE_TEMPLATES) {
     const tasks = md(t.id);
     const total = tasks.reduce((n, s) => n+s.length, 0);

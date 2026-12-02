@@ -112,13 +112,14 @@ export async function launchRound(ws: WorkspaceDto, title: string, prompt: strin
   setPage("terminal");
 }
 
-/** 记一轮（补料 / 跟进 / 新开一轮 / 跟进确认无事）；真开了新一轮时清掉这一步手动打的勾，回到按落点检测 */
+/** 记一轮（补料 / 跟进 / 新开一轮 / 待办轮 / 跟进确认无事）；真开了新一轮时清掉这一步手动打的勾，回到按落点检测 */
 export async function recordRound(
   projectPath: string,
   ws: WorkspaceDto,
   step: string,
-  kind: "rework" | "followup" | "fresh" | "ack" | "comments" | "catchup",
+  kind: "rework" | "followup" | "fresh" | "ack" | "comments" | "catchup" | "inbox",
   reworkId?: string,
+  inboxItemIds?: string[],
 ): Promise<void> {
   const clear =
     kind === "ack" ? Promise.resolve() : invoke("clear_human_task_checks", { projectRoot: projectPath, step }).catch(() => undefined);
@@ -126,7 +127,14 @@ export async function recordRound(
     clear,
     invoke("step_round_record", {
       root: projectPath,
-      entry: { workspaceId: ws.id, step, kind, reworkId: reworkId ?? null, at: "" },
+      entry: {
+        workspaceId: ws.id,
+        step,
+        kind,
+        reworkId: reworkId ?? null,
+        inboxItemIds: inboxItemIds ?? [],
+        at: "",
+      },
     }).catch(() => undefined),
   ]);
 }

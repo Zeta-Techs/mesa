@@ -337,18 +337,25 @@ pub async fn rework_list(root: String) -> Result<Vec<ReworkDto>, String> {
 pub struct RoundStart {
     pub workspace_id: String,
     pub step: String,
-    /// rework | followup | fresh；ack = 点了「跟进更新」但没有要跟进的（只用来清「待跟进」，不算一轮）；
+    /// rework | followup | fresh | inbox；ack = 点了「跟进更新」但没有要跟进的（只用来清「待跟进」，不算一轮）；
     /// sync = 把项目最新内容并进了这一步的工作副本（workspace_sync_base 成功时后端自己记，不算一轮）；
-    /// comments = 导入 Word 批注后处理意见的一轮（2026-11-07）；catchup = 精读步补读原来只有摘要、后来补到全文的篇（2026-11-10）
+    /// comments = 导入 Word 批注后处理意见的一轮（2026-11-07）；catchup = 精读步补读原来只有摘要、后来补到全文的篇（2026-11-10）；
+    /// inbox = P1b 负责人待办轮（把待办箱里同类事项合成一轮执行）
     pub kind: String,
     #[serde(default)]
     pub rework_id: Option<String>,
+    /// P1b 待办轮认领的待办条目 id 列表（其他轮次为空）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox_item_ids: Vec<String>,
     #[serde(default)]
     pub at: String,
 }
 
 fn record_round_at(root: &Path, mut entry: RoundStart) -> Result<(), String> {
-    if !matches!(entry.kind.as_str(), "rework" | "followup" | "fresh" | "ack" | "sync" | "comments" | "catchup") {
+    if !matches!(
+        entry.kind.as_str(),
+        "rework" | "followup" | "fresh" | "ack" | "sync" | "comments" | "catchup" | "inbox"
+    ) {
         return Err(format!("不认识的轮次类型：{}", entry.kind));
     }
     entry.at = crate::sessions::now_iso();
@@ -379,18 +386,23 @@ pub(crate) fn read_rounds_at(root: &Path) -> Vec<RoundStart> {
 pub(crate) fn round_starts(root: &Path) -> Vec<(String, String, String)> {
     read_rounds_at(root)
         .into_iter()
-        .filter(|s| matches!(s.kind.as_str(), "rework" | "followup" | "fresh" | "comments" | "catchup"))
+        .filter(|s| {
+            matches!(
+                s.kind.as_str(),
+                "rework" | "followup" | "fresh" | "comments" | "catchup" | "inbox"
+            )
+        })
         .map(|s| (s.workspace_id, s.kind, s.at))
         .collect()
 }
 
 /// 每个工作区最近一次「并入过」的时间：上游漂移判断用，见 workspaces::stale_upstream_for。
-/// 认 sync（并入成功，2026-11-06 起后端自己记）、ack（人点跟进而没有要跟进的）、followup / rework
-/// （这两种轮开之前都先并入；早于 sync 记录的旧数据靠它们）
+/// 认 sync（并入成功，2026-11-06 起后端自己记）、ack（人点跟进而没有要跟进的）、followup / rework / inbox
+/// （这几种轮开之前都先并入；早于 sync 记录的旧数据靠它们）
 pub(crate) fn followed_at(root: &Path) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::<String, String>::new();
     for s in read_rounds_at(root) {
-        if !matches!(s.kind.as_str(), "followup" | "ack" | "sync" | "rework") {
+        if !matches!(s.kind.as_str(), "followup" | "ack" | "sync" | "rework" | "inbox") {
             continue;
         }
         let newer = out.get(&s.workspace_id).is_none_or(|at| s.at > *at);
@@ -416,6 +428,7 @@ pub(crate) fn record_sync(w: &crate::workspaces::WorkspaceDto) {
             step: step.name.clone(),
             kind: "sync".into(),
             rework_id: None,
+            inbox_item_ids: Vec::new(),
             at: String::new(),
         },
     );
@@ -751,10 +764,10 @@ mod tests {
         fs::write(dir.path().join(".ccode/acceptance-log.jsonl"), lines.join("\n")).unwrap();
         let rework = create_rework_at(dir.path(), draft()).unwrap();
         let starts = [
-            RoundStart { workspace_id: "ws-1".into(), step: "s".into(), kind: "fresh".into(), rework_id: None, at: "2026-11-05T03:00:00Z".into() },
-            RoundStart { workspace_id: "ws-1".into(), step: "s".into(), kind: "rework".into(), rework_id: Some(rework.id.clone()), at: "2026-11-05T03:30:00Z".into() },
-            RoundStart { workspace_id: "ws-9".into(), step: "s".into(), kind: "followup".into(), rework_id: None, at: "2026-11-05T05:00:00Z".into() },
-            RoundStart { workspace_id: "ws-1".into(), step: "s".into(), kind: "followup".into(), rework_id: None, at: "2026-11-05T07:00:00Z".into() },
+            RoundStart { workspace_id: "ws-1".into(), step: "s".into(), kind: "fresh".into(), rework_id: None, inbox_item_ids: Vec::new(), at: "2026-11-05T03:00:00Z".into() },
+            RoundStart { workspace_id: "ws-1".into(), step: "s".into(), kind: "rework".into(), rework_id: Some(rework.id.clone()), inbox_item_ids: Vec::new(), at: "2026-11-05T03:30:00Z".into() },
+            RoundStart { workspace_id: "ws-9".into(), step: "s".into(), kind: "followup".into(), rework_id: None, inbox_item_ids: Vec::new(), at: "2026-11-05T05:00:00Z".into() },
+            RoundStart { workspace_id: "ws-1".into(), step: "s".into(), kind: "followup".into(), rework_id: None, inbox_item_ids: Vec::new(), at: "2026-11-05T07:00:00Z".into() },
         ];
         let text: Vec<String> = starts.iter().map(|s| serde_json::to_string(s).unwrap()).collect();
         fs::write(rounds_path(dir.path()), text.join("\n")).unwrap();
@@ -769,22 +782,33 @@ mod tests {
     #[test]
     fn record_round_rejects_unknown_kind() {
         let dir = project();
-        let bad = RoundStart { workspace_id: "w".into(), step: "s".into(), kind: "x".into(), rework_id: None, at: String::new() };
+        let bad = RoundStart { workspace_id: "w".into(), step: "s".into(), kind: "x".into(), rework_id: None, inbox_item_ids: Vec::new(), at: String::new() };
         assert!(record_round_at(dir.path(), bad).is_err());
-        let ok = RoundStart { workspace_id: "w".into(), step: "s".into(), kind: "fresh".into(), rework_id: None, at: String::new() };
+        let ok = RoundStart { workspace_id: "w".into(), step: "s".into(), kind: "fresh".into(), rework_id: None, inbox_item_ids: Vec::new(), at: String::new() };
         record_round_at(dir.path(), ok).unwrap();
         let read = read_rounds_at(dir.path());
         assert_eq!(read.len(), 1);
         assert!(!read[0].at.is_empty(), "时间由后端写，不信前端");
-        let catchup = RoundStart { workspace_id: "w".into(), step: "s".into(), kind: "catchup".into(), rework_id: None, at: String::new() };
+        let catchup = RoundStart { workspace_id: "w".into(), step: "s".into(), kind: "catchup".into(), rework_id: None, inbox_item_ids: Vec::new(), at: String::new() };
         record_round_at(dir.path(), catchup).unwrap();
         assert_eq!(step_rounds_at(dir.path(), "w").open_cause.as_deref(), Some("catchup"));
+        let inbox = RoundStart {
+            workspace_id: "w".into(),
+            step: "s".into(),
+            kind: "inbox".into(),
+            rework_id: None,
+            inbox_item_ids: vec!["ibx-1".into(), "ibx-2".into()],
+            at: String::new(),
+        };
+        record_round_at(dir.path(), inbox).unwrap();
+        assert_eq!(step_rounds_at(dir.path(), "w").open_cause.as_deref(), Some("inbox"));
+        assert_eq!(read_rounds_at(dir.path()).last().unwrap().inbox_item_ids, vec!["ibx-1", "ibx-2"]);
     }
 
     #[test]
     fn ack_clears_stale_but_is_not_a_round() {
         let dir = project();
-        let start = |kind: &str, at: &str| RoundStart { workspace_id: "w".into(), step: "s".into(), kind: kind.into(), rework_id: None, at: at.into() };
+        let start = |kind: &str, at: &str| RoundStart { workspace_id: "w".into(), step: "s".into(), kind: kind.into(), rework_id: None, inbox_item_ids: Vec::new(), at: at.into() };
         let lines: Vec<String> = [start("followup", "2026-11-05T01:00:00Z"), start("ack", "2026-11-05T03:00:00Z"), start("fresh", "2026-11-05T05:00:00Z")]
             .iter()
             .map(|s| serde_json::to_string(s).unwrap())
@@ -798,7 +822,7 @@ mod tests {
     #[test]
     fn sync_counts_as_incorporation_but_not_as_a_round() {
         let dir = project();
-        let start = |kind: &str, at: &str| RoundStart { workspace_id: "w".into(), step: "s".into(), kind: kind.into(), rework_id: None, at: at.into() };
+        let start = |kind: &str, at: &str| RoundStart { workspace_id: "w".into(), step: "s".into(), kind: kind.into(), rework_id: None, inbox_item_ids: Vec::new(), at: at.into() };
         let lines: Vec<String> = [start("rework", "2026-11-06T01:00:00Z"), start("sync", "2026-11-06T04:00:00Z")]
             .iter()
             .map(|s| serde_json::to_string(s).unwrap())

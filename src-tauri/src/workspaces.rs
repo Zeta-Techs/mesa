@@ -4802,7 +4802,7 @@ pub async fn merge_workspace(
             expect_reviewed_sha.as_deref(),
             expect_delivery_token.as_deref(),
         )?;
-        Ok((out, (w.worktree_path, w.repo_path)))
+        Ok((out, (w.worktree_path, w.repo_path, w.name)))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -4811,11 +4811,13 @@ pub async fn merge_workspace(
         emit_ws_archived(&app, &paths.0, &paths.1);
     }
     if out.merged {
-        // EndNote 导入文件派生放后台线程，不阻塞「保存进项目」返回
-        let repo_for_endnote = paths.1.clone();
+        // EndNote 导入文件派生与 P1b 下游待办通知放后台线程，不阻塞「保存进项目」返回
+        let repo_for_bg = paths.1.clone();
+        let ws_name_for_bg = paths.2.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            crate::owner_inbox::on_step_merged_from_workspace(&repo_for_bg, &ws_name_for_bg);
             if let Err(e) =
-                crate::endnote::export_if_configured(std::path::Path::new(&repo_for_endnote))
+                crate::endnote::export_if_configured(std::path::Path::new(&repo_for_bg))
             {
                 crate::logbuf::record(
                     "warn",

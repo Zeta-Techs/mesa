@@ -12,6 +12,8 @@ import { parseSettingLine, type SettingField } from "./setting-choices.ts";
 import { isSettingPlaceholder } from "./project-context.ts";
 import type { RunOverviewInput } from "./run-overview.ts";
 
+import type { OwnerFactStatsDto } from "./owner-inbox.ts";
+
 export interface GroupActionChipDto {
   label: string;
   kind: "step" | "file" | "thread" | "review" | "rework" | "tag" | string;
@@ -48,6 +50,10 @@ export interface GroupMemberDto {
   failure?: string | null;
   hasUncommitted: boolean;
   ahead: number;
+  /** P1b：待办箱当前待处理件数 */
+  inboxPendingCount?: number;
+  /** P1b / 拍板第 64 条：工位事实计数 */
+  factStats?: OwnerFactStatsDto | null;
   /** 前端叠加：当前活跃终端标签 id（点击直达） */
   liveTabId?: string | null;
   /** 前端叠加：阻塞/等待提示原文 */
