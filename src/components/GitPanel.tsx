@@ -50,7 +50,7 @@ import { FileTypeGlyph } from "./FileTypeMark";
 import { groupFilesByStatus, statusBadgeTitle } from "../git-status-groups";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
-import { joinRepoPath, pathWithin, relativeUnder, revealFolderLabel, samePath } from "../path-utils";
+import { joinRepoPath, pathWithin, previewRoot, relativeUnder, revealFolderLabel, samePath } from "../path-utils";
 import { fileExt } from "../project-files";
 import { diffLineNumbers, hunkLabel, pairIntraline, parseHunkHeader } from "../diff-intraline";
 import { usePolling } from "../polling";
@@ -1614,7 +1614,11 @@ function GitPanel({
                       onClick={() => {
                         if (onOpenFile) onOpenFile(item.path);
                         else {
-                          setPreviewReq({ path: item.path, name: item.name });
+                          setPreviewReq({
+                            path: item.path,
+                            name: item.name,
+                            root: previewRoot(item.path, cwd, IS_WINDOWS),
+                          });
                           setPage("terminal");
                         }
                       }}
@@ -1780,7 +1784,11 @@ function GitPanel({
                           if (onOpenFile) {
                             onOpenFile(a.path);
                           } else {
-                            setPreviewReq({ path: a.path, name: a.name });
+                            setPreviewReq({
+                              path: a.path,
+                              name: a.name,
+                              root: previewRoot(a.path, cwd, IS_WINDOWS),
+                            });
                             setPage("terminal");
                           }
                         }}

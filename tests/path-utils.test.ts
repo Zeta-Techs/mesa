@@ -134,6 +134,10 @@ test("previewRoot：cwd 内取 cwd，外面取文件所在目录", () => {
   assert.equal(previewRoot("/u/scratch/a.html", "/u/scratch"), "/u/scratch");
   assert.equal(previewRoot("/u/Desktop/Mesa.html", "/u/scratch"), "/u/Desktop");
   assert.equal(previewRoot("C:/Users/me/Desktop/a.html", "C:\\Users\\me\\scratch", true), "C:/Users/me/Desktop");
+  assert.equal(
+    previewRoot(String.raw`C:\Users\10783\.claude\plans\3-hidden-cray.md`, String.raw`C:\Users\10783\ccode\scratch`, true),
+    String.raw`C:\Users\10783\.claude\plans`,
+  );
   assert.equal(previewRoot("~/Desktop/a.pdf", "/u/scratch"), "~/Desktop");
 });
 

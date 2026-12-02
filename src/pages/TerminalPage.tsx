@@ -30,7 +30,7 @@ import { forkChatMessages, forkPreviewCovered, sessionModeTier } from "../chat-h
 import { nativeModeAllowed, nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
 import { AGENTS, type OfficialAccountStatusDto } from "../types";
 import { channelContextUsage, channelTurnOpen, interruptRoute, nativeRuntimeKind, nativeSwitchWarning, type ChannelReplyDecision } from "../chat-channel";
-import { normSep, pathWithin as pathWithinDialect, revealFolderLabel, samePath, stripVerbatim } from "../path-utils";
+import { normSep, parentDir, pathWithin as pathWithinDialect, previewRoot, revealFolderLabel, samePath, stripVerbatim } from "../path-utils";
 import { cwdIsCodingWorktree } from "../coding-git";
 import { loadCodingOverview } from "../components/CodingProjectView";
 import { normalizeWorkMode } from "../work-mode";
@@ -2052,7 +2052,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         setFilesViewPref("preview");
         setPreviewVersionsPath(null);
         if (path.toLowerCase().endsWith(".pdf")) expandRight(0.45);
-        const nextItem = { path, name, root: root ?? null };
+        // 文件落在工作目录外（如 Claude 计划文件 ~/.claude/plans/*.md、桌面文件）时按文件所在目录作预览根，
+        // 与对话流点文件同口径；后端 read_file_preview 仍守着 ../ 穿越与类型限制
+        const safeRoot = root
+          ? previewRoot(path, root, IS_WINDOWS)
+          : (parentDir(path) ?? null);
+        const nextItem = { path, name, root: safeRoot };
         setOpenPreviews((prev) =>
           prev.some((item) => samePath(item.path, path, IS_WINDOWS))
             ? prev.map((item) => (samePath(item.path, path, IS_WINDOWS) ? nextItem : item))
@@ -5601,7 +5606,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             summary={rightPaneSummary}
             touchedFiles={sessionTouchedFiles}
             onOpenModule={(mod) => openRightModule(mod)}
-            onOpenFile={(absPath, name) => openPreview(absPath, name, activeCwd)}
+            onOpenFile={(absPath, name) =>
+              openPreview(absPath, name, previewRoot(absPath, activeCwd, IS_WINDOWS))
+            }
             onOpenUrl={openPreviewUrl}
           />
         )}
@@ -5616,6 +5623,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             ),
           );
           const previewKind = preview ? projectFilePreviewKind(preview.path) : null;
+          const previewEffectiveRoot = preview
+            ? previewRoot(preview.path, preview.root ?? activeCwd, IS_WINDOWS)
+            : activeCwd;
           const isBinaryPreview =
             previewKind !== null && previewKind !== "text" && previewKind !== "notebook";
           const showPreviewHeader = Boolean(preview && (filesView === "preview" || filesSideBySide));
@@ -5987,7 +5997,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     >
                       {previewVersionsPath === preview.path ? (
                         <FileVersionsPanel
-                          root={preview.root ?? activeCwd}
+                          root={previewEffectiveRoot}
                           path={preview.path}
                           onClose={() => {
                             setPreviewVersionsPath(null);
@@ -5999,7 +6009,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                           {isBinaryPreview && (
                             <div className="flex h-8 shrink-0 items-center justify-end gap-2 border-b border-hairline bg-strip px-3 text-xs empty:hidden">
                               <FileVersionsButton
-                                root={preview.root ?? activeCwd}
+                                root={previewEffectiveRoot}
                                 path={preview.path}
                                 refreshKey={String(refreshKey)}
                                 variant="toolbar"
@@ -6010,7 +6020,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                           {previewKind === "pdf" ? (
                             <PdfContinuousView
                               path={preview.path}
-                              cwdHint={preview.root ?? activeCwd}
+                              cwdHint={previewEffectiveRoot}
                               maxFitMultiplier={1.5}
                               onAskAi={askAiFromPdf}
                               onCaptureAgent={focusedId ? capturePdfImageToChat : undefined}
@@ -6020,37 +6030,37 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                           ) : previewKind === "docx" ? (
                             <DocxPreview
                               path={preview.path}
-                              cwdHint={preview.root ?? activeCwd}
+                              cwdHint={previewEffectiveRoot}
                               onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
                             />
                           ) : previewKind === "xlsx" ? (
                             <XlsxPreview
                               path={preview.path}
-                              cwdHint={preview.root ?? activeCwd}
+                              cwdHint={previewEffectiveRoot}
                               compact
                             />
                           ) : previewKind === "legacy-doc" ? (
                             <UnsupportedPreview
                               path={preview.path}
-                              cwdHint={preview.root ?? activeCwd}
+                              cwdHint={previewEffectiveRoot}
                               convertible
                               hint="旧版 Office 或 OpenDocument 文档：用 Word / PowerPoint 另存为 .docx / .pptx 后可以在这里预览。"
                             />
                           ) : previewKind === "image" ? (
                             <ImagePreview
                               path={preview.path}
-                              cwdHint={preview.root ?? activeCwd}
+                              cwdHint={previewEffectiveRoot}
                               onEditInChat={focusedId ? () => editPreviewImageInChat(preview.path) : undefined}
                             />
                           ) : (
                             <FilePreviewEditor
                               path={preview.path}
-                              root={preview.root ?? activeCwd}
+                              root={previewEffectiveRoot}
                               hideFileName
                               folderTick={fsChangeTick}
                               trailing={
                                 <FileVersionsButton
-                                  root={preview.root ?? activeCwd}
+                                  root={previewEffectiveRoot}
                                   path={preview.path}
                                   refreshKey={String(refreshKey)}
                                   variant="toolbar"
@@ -6068,7 +6078,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                   : undefined
                               }
                               onOpenFile={(absPath) =>
-                                openPreview(absPath, basename(absPath), preview.root ?? activeCwd)
+                                openPreview(
+                                  absPath,
+                                  basename(absPath),
+                                  previewRoot(absPath, previewEffectiveRoot, IS_WINDOWS),
+                                )
                               }
                               onDirtyChange={setPreviewDirty}
                               onDiscuss={discussMdExcerpt}
@@ -6102,7 +6116,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             refreshKey={fsChangeTick}
             onTotals={reportGitTotals}
             onOpenFile={(absPath) =>
-              openPreview(absPath, basename(absPath), gitPanelCwd)
+              openPreview(absPath, basename(absPath), previewRoot(absPath, gitPanelCwd, IS_WINDOWS))
             }
             onInsertToChat={
               focusedId
