@@ -9,7 +9,7 @@
  *   - after_turn：排到这一轮说完之后，当下一轮的提问
  */
 
-export type MidTurnDelivery = "next_step" | "after_turn" | "blocked" | "unknown";
+export type MidTurnDelivery = "next_step" | "after_turn" | "mesa_queue" | "blocked" | "unknown";
 
 export interface MidTurnSendNow {
   /** 写进终端的键 */
@@ -36,23 +36,20 @@ const ESC_NOW: MidTurnSendNow = {
 /**
  * agentId → 这家的规矩。csiU = 终端开了 kitty 键盘（Kimi 起来就开，Ctrl+S 要按 CSI-u 写）。
  * 原生模式（channelKind / nativeMode）不往终端敲 Esc / Ctrl+S：
- *   - ACP（Kimi 原生）：一轮结束前协议拒收新 prompt（blocked）
- *   - Claude 原生（-p 双向 stream-json）：新消息自动在下一步并入这一轮，没有 Esc 立即发送
- *   - Codex 原生：回合中直接走 turn/steer 插进这一轮，不需要 Esc 立即发送
- * 没核实过的家（Cursor）delivery = unknown、不给「立即发送」
+ *   - 全十家原生通道（ACP 七家 + Claude `-p` + Codex / OpenCode 原生）：统一由 Mesa 侧队列暂存（mesa_queue），
+ *     当前轮结束后自动按序发出；发出前支持原地编辑、撤回与「立即发送」（先经官方接口停本轮再发）；
+ *     Claude / Codex / OpenCode 原生在气泡上额外提供「插进这一轮」直接中途 steer
+ * 没核实过的家（Cursor 兼容模式）delivery = unknown、不给「立即发送」
  */
 export function midTurnSpec(
   agentId: string | null | undefined,
   opts: { csiU: boolean; channelKind?: string | null; nativeMode?: boolean },
 ): MidTurnSpec {
-  if (opts.channelKind === "acp") {
-    return { delivery: "blocked", sendNow: null };
+  if (opts.channelKind === "acp" || opts.channelKind === "claude-native") {
+    return { delivery: "mesa_queue", sendNow: null };
   }
-  if (opts.channelKind === "claude-native") {
-    return { delivery: "next_step", sendNow: null };
-  }
-  if (opts.channelKind === "codex" && opts.nativeMode) {
-    return { delivery: "next_step", sendNow: null };
+  if ((opts.channelKind === "codex" || opts.channelKind === "opencode") && opts.nativeMode) {
+    return { delivery: "mesa_queue", sendNow: null };
   }
   switch (agentId) {
     // Claude 2.1.292：回车 = 排上（「Press up to edit queued messages」），下一步工具调用结束时一起交给模型；
@@ -117,6 +114,11 @@ export function queuedNote(spec: MidTurnSpec): { text: string; title: string } {
         text: "排队中 · 这一轮结束后处理",
         title: "已经交给 AI，它这一轮说完就接着处理；要撤回请到终端里改掉排着的那条",
       };
+    case "mesa_queue":
+      return {
+        text: "排队中 · 这一轮结束后发送",
+        title: "暂存在 Mesa 队列里，这一轮结束后自动发送；发出前随时可以立即发送、编辑或撤回",
+      };
     case "blocked":
       return {
         text: "请等这一轮结束",
@@ -136,6 +138,12 @@ export function queueSendHint(spec: MidTurnSpec): { label: string; title: string
       blocked: true,
     };
   }
+  if (spec.delivery === "mesa_queue") {
+    return {
+      label: "排队",
+      title: "排队：这一轮结束后自动发送；发出前随时可以编辑或撤回（Enter 也是）",
+    };
+  }
   if (spec.delivery === "unknown") return { label: "发送", title: "发送给 AI，由它决定何时处理（Enter 也是）" };
   if (spec.delivery === "next_step") {
     return { label: "下一步交给它", title: "发出去，它做完手头这一步就会看到（Enter 也是）" };
@@ -153,7 +161,11 @@ export function stopTitle(
   opts?: { viaChannel?: boolean },
 ): string {
   if (agentId === "opencode") return "请求 OpenCode 停止这一轮（会话保留）；实时通道不可用时请到终端处理";
-  if (opts?.viaChannel) return "经官方协议请求停止这一轮（会话保留，可继续输入）";
+  if (opts?.viaChannel) {
+    return spec.delivery === "mesa_queue"
+      ? "经官方协议请求停止这一轮（会话保留；排着的话会先暂停，不会自动发出）"
+      : "经官方协议请求停止这一轮（会话保留，可继续输入）";
+  }
   const base = "暂停当前生成（往终端发送 Esc；会话保留，可继续输入）";
   return spec.sendNow?.keys === "\x1b" ? `${base}。有排着的话时，它会马上处理那句` : base;
 }
@@ -162,6 +174,11 @@ export function stopTitle(
 export function runningPlaceholder(spec: MidTurnSpec, mod: string | null): string {
   if (spec.delivery === "blocked") {
     return "这一轮还在回复，等它结束或先点停止再发";
+  }
+  if (spec.delivery === "mesa_queue") {
+    return mod
+      ? `继续输入加入队列（${mod}↩ 立即发送）`
+      : "继续输入加入队列，本轮结束后发送";
   }
   const base =
     spec.delivery === "next_step"

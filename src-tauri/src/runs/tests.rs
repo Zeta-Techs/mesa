@@ -475,7 +475,8 @@ fn startup_reconciliation_skips_live_run_and_closes_stale_run() {
     let live = try_run_lease(&dir, "live").unwrap().unwrap();
     assert_eq!(
         reconcile_ids(&conn, &dir, &["live".into(), "stale".into()]).unwrap(),
-        1
+        (1, vec!["live".to_string()]),
+        "锁还被占着的报回来，交给 reconcile_busy_later 过一会儿再收"
     );
     let status = |id| {
         conn.query_row("SELECT status FROM runs WHERE id=?1", [id], |r| {
@@ -486,7 +487,8 @@ fn startup_reconciliation_skips_live_run_and_closes_stale_run() {
     assert_eq!(status("live"), "running");
     assert_eq!(status("stale"), "failed");
     drop(live);
-    assert_eq!(reconcile_ids(&conn, &dir, &["live".into()]).unwrap(), 1);
+    // 占锁的进程后来退了：再收一次就收掉（启动时被跳过的那几条靠这一步补收）
+    assert_eq!(reconcile_ids(&conn, &dir, &["live".into()]).unwrap(), (1, Vec::<String>::new()));
     assert_eq!(status("live"), "failed");
     fs::remove_dir_all(dir).unwrap();
 }

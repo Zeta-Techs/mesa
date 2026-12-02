@@ -36,6 +36,7 @@ import {
   filterDismissed,
 } from "../inbox";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
+import { computeAnchoredMenuPos } from "../context-menu";
 import { confirmDialog } from "../components/ConfirmDialog";
 import {
   helpInboxLine,
@@ -893,6 +894,7 @@ function WorkspaceDetailsPopover({
         ] as [string, string, string][])
       : []),
   ];
+  const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const [pos, setPos] = useState(() => ({
     left: Math.max(8, Math.min(x, window.innerWidth - 328)),
@@ -911,18 +913,28 @@ function WorkspaceDetailsPopover({
       window.removeEventListener("scroll", onScroll, true);
     };
   }, [onClose]);
-  // 详情长度不固定，按实测尺寸钳制，避免锚点靠下时溢出屏幕底部
+  // 详情长度不固定，按实测尺寸与遮罩起点钳制，避免 Windows 标题栏偏移及底部溢出
   useLayoutEffect(() => {
     const el = panelRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    setPos({
-      left: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
-      top: Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)),
-    });
+    const box = overlayRef.current?.getBoundingClientRect();
+    setPos(
+      computeAnchoredMenuPos({
+        x,
+        y,
+        width: rect.width,
+        height: rect.height,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        originLeft: box?.left ?? 0,
+        originTop: box?.top ?? 0,
+        margin: 8,
+      }),
+    );
   }, [x, y, state, health]);
   return (
-    <div className="fixed inset-0 z-50" onClick={onClose}>
+    <div ref={overlayRef} className="fixed inset-0 z-50" onClick={onClose}>
       <section
         ref={panelRef}
         className="absolute w-80 rounded-sm border border-field ccode-float-surface p-3 text-xs"

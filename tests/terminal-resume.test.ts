@@ -5,6 +5,7 @@ import {
   fittedPtySize,
   lastWriteIsMesas,
   launchPtySize,
+  resolveActiveSessionHolder,
   resolveResumeLaunch,
   resumeModelChoice,
   resumeProfileChoice,
@@ -272,4 +273,41 @@ test("最近一分钟的写入是 Mesa 自己刚停掉的进程写的：不算�
   assert.equal(lastWriteIsMesas("2026-10-23T19:54:45Z", { closedAt: null }), false);
   assert.equal(lastWriteIsMesas("2026-10-23T19:54:45Z", null), false);
   assert.equal(lastWriteIsMesas(null, run), false);
+});
+
+test("resolveActiveSessionHolder：liveSessions 残留已关闭标签 id 时标 stale 并忽略，不阻塞侧栏重开", () => {
+  const key = "claude-code\nsess-1";
+  // 正常情况：liveSessions 指向仍在运行页打开的标签
+  assert.deepEqual(
+    resolveActiveSessionHolder(
+      { [key]: "tab-alive" },
+      [{ tabId: "tab-alive", agentId: "claude-code", sessionId: "sess-1" }],
+      key,
+      "claude-code",
+      "sess-1",
+    ),
+    { holder: "tab-alive", stale: false },
+  );
+  // 关掉无 xterm 原生标签后 liveSessions 残留死 tabId，但运行页里只剩别的标签：应标 stale 且不返回死 tabId
+  assert.deepEqual(
+    resolveActiveSessionHolder(
+      { [key]: "tab-closed" },
+      [{ tabId: "tab-other", agentId: "claude-code", sessionId: "sess-2" }],
+      key,
+      "claude-code",
+      "sess-1",
+    ),
+    { holder: null, stale: true },
+  );
+  // liveSessions 残留死 tabId，但已有新标签接回同一会话：标 stale 并回落到新标签
+  assert.deepEqual(
+    resolveActiveSessionHolder(
+      { [key]: "tab-closed" },
+      [{ tabId: "tab-new", agentId: "claude-code", sessionId: "sess-1" }],
+      key,
+      "claude-code",
+      "sess-1",
+    ),
+    { holder: "tab-new", stale: true },
+  );
 });

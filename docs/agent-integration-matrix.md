@@ -40,6 +40,7 @@
 > **0.163 默认工具（2026-10-21 假网关实测，官方 gpt-5.5 与第三方模型同）**：不再发 `update_plan`（改发 goals：create_goal / update_goal / get_goal），
 > `tools.update_plan.enabled=true` 打开（`tools.update_plan` 是表，写 `=true` 报 invalid type）；`request_user_input` 照发，但只有 Plan 模式能用，
 > Default 模式调用返回「request_user_input is unavailable in Default mode」（`features.default_mode_request_user_input` 开发中、默认关，Mesa 不开）。
+> Mesa 原生通道在「先出方案」（`discuss` 档）下通过 `turn/start` / `thread/settings/update` 的 `collaborationMode: "plan"` 进入真实 Plan 模式（切出时恢复 `"default"`，旧版自动降级），并将 `item/tool/requestUserInput` 直接接成聊天层原生提问表单（用户若自行在 `config.toml` 开启 `default_mode_request_user_input`，Default 模式下触发的提问同样原生弹窗）。
 
 | 项 | 值 |
 |---|---|

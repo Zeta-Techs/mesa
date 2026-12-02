@@ -1,19 +1,23 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   ArrowDown,
   ArrowUp,
   Check,
   ClipboardCheck,
   FileText,
+  FolderGit2,
   FolderOpen,
   GitBranch,
+  MessageSquarePlus,
   PanelRightClose,
   PanelRightOpen,
+  Plus,
   RefreshCw,
   RotateCcw,
+  Search,
+  Send,
   Sparkles,
   TriangleAlert,
   X,
@@ -45,10 +49,15 @@ import { FileTypeGlyph } from "./FileTypeMark";
 import { groupFilesByStatus, statusBadgeTitle } from "../git-status-groups";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
-import { revealFolderLabel } from "../path-utils";
+import { joinRepoPath, pathWithin, previewRoot, relativeUnder, revealFolderLabel, samePath } from "../path-utils";
 import { fileExt } from "../project-files";
 import { diffLineNumbers, hunkLabel, pairIntraline, parseHunkHeader } from "../diff-intraline";
 import { usePolling } from "../polling";
+import {
+  formatDiffReviewComments,
+  type DiffReviewComment,
+  type SessionTouchedFile,
+} from "../right-pane";
 
 /** 提货单里 Mesa 可直接预览的文件后缀（除压缩包/未知二进制外均可就地看） */
 const PREVIEWABLE_ARTIFACT_EXTS = new Set([
@@ -61,12 +70,6 @@ const PREVIEWABLE_ARTIFACT_EXTS = new Set([
 
 function isArtifactPreviewable(path: string): boolean {
   return PREVIEWABLE_ARTIFACT_EXTS.has(fileExt(path));
-}
-
-function joinRepoPath(cwd: string, rel: string): string {
-  const base = cwd.replace(/[\\/]+$/, "");
-  const cleanRel = rel.replace(/\\/g, "/").replace(/^\/+/, "");
-  return `${base}/${cleanRel}`;
 }
 
 function fileChangeSig(f: GitFileDto | undefined): string {
@@ -118,10 +121,39 @@ function hunkBodyLines(patch: string): string[] {
  * 折下来的行对齐正文列；行号与标记不进复制；成对的删加行标出改了的那一段（diff-intraline.ts pairIntraline）。
  * start 给了是逐块正文（@@ 已去掉），不给是整段 diff 文本
  */
-function DiffBody({ lines, start }: { lines: readonly string[]; start?: { oldStart: number; newStart: number } }) {
+function DiffBody({
+  lines,
+  start,
+  filePath,
+  canComment = false,
+  comments,
+  draftKey = null,
+  draftText = "",
+  onStartComment,
+  onDraftTextChange,
+  onSaveComment,
+  onCancelComment,
+  onRemoveComment,
+}: {
+  lines: readonly string[];
+  start?: { oldStart: number; newStart: number };
+  filePath?: string;
+  canComment?: boolean;
+  comments?: readonly DiffReviewComment[];
+  draftKey?: string | null;
+  draftText?: string;
+  onStartComment?: (key: string) => void;
+  onDraftTextChange?: (text: string) => void;
+  onSaveComment?: (item: { lineNumber: number | null; lineText: string }) => void;
+  onCancelComment?: () => void;
+  onRemoveComment?: (id: string) => void;
+}) {
   const marks = pairIntraline(lines);
   const numbers = diffLineNumbers(lines, start);
   const digits = Math.max(2, ...numbers.map((n) => (n == null ? 0 : String(n).length)));
+  const fileComments = filePath && comments?.length ? comments.filter((c) => c.file === filePath) : [];
+  const commentImeRef = useRef(createImeLock());
+  useEffect(() => () => commentImeRef.current.dispose(), []);
   return (
     <div className="py-1 font-mono text-xs leading-5">
       {lines.map((line, index) => {
@@ -143,40 +175,115 @@ function DiffBody({ lines, start }: { lines: readonly string[]; start?: { oldSta
         const kind = line[0] === "+" ? "add" : line[0] === "-" ? "del" : "ctx";
         const text = line.slice(1);
         const mark = marks.get(index);
+        const lineCommentKey = filePath ? `${filePath}:${start?.newStart ?? 0}:${n}:${index}` : null;
+        const editingHere = Boolean(canComment && lineCommentKey && draftKey === lineCommentKey);
+        const lineComments = fileComments.filter((c) => c.line === n);
         return (
-          <div
-            key={key}
-            className={`flex ${kind === "add" ? "bg-diff-add-bg" : kind === "del" ? "bg-diff-del-bg" : ""}`}
-          >
-            <span
-              aria-hidden="true"
-              className={`w-[3px] shrink-0 ${kind === "add" ? "bg-add" : kind === "del" ? "bg-del" : ""}`}
-            />
-            <span
-              className="shrink-0 select-none pr-2 pl-1.5 text-right text-l4 tabular-nums"
-              style={{ width: `calc(${digits}ch + 0.875rem)` }}
+          <div key={key}>
+            <div
+              className={`group/line flex ${kind === "add" ? "bg-diff-add-bg" : kind === "del" ? "bg-diff-del-bg" : ""}`}
             >
-              {n}
-            </span>
-            <span
-              aria-hidden="true"
-              className={`w-[2ch] shrink-0 select-none ${kind === "add" ? "text-add" : kind === "del" ? "text-del" : ""}`}
-            >
-              {kind === "add" ? "+" : kind === "del" ? "-" : ""}
-            </span>
-            <span className="min-w-0 flex-1 whitespace-pre-wrap pr-2 text-l2 [overflow-wrap:anywhere]">
-              {mark ? (
-                <>
-                  {text.slice(0, mark[0])}
-                  <span className={kind === "add" ? "ccode-diff-hl-add" : "ccode-diff-hl-del"}>
-                    {text.slice(mark[0], mark[1])}
-                  </span>
-                  {text.slice(mark[1])}
-                </>
-              ) : (
-                text || " "
-              )}
-            </span>
+              <span
+                aria-hidden="true"
+                className={`w-[3px] shrink-0 ${kind === "add" ? "bg-add" : kind === "del" ? "bg-del" : ""}`}
+              />
+              <span
+                className="relative shrink-0 select-none pr-2 pl-1.5 text-right text-l4 tabular-nums"
+                style={{ width: `calc(${digits}ch + 0.875rem)` }}
+              >
+                {n}
+                {canComment && lineCommentKey && onStartComment && (
+                  <button
+                    type="button"
+                    onClick={() => onStartComment(lineCommentKey)}
+                    title={`在第 ${n} 行添加修改批注`}
+                    aria-label={`在第 ${n} 行添加批注`}
+                    className="absolute inset-y-0 left-0.5 my-auto flex size-4 items-center justify-center rounded-sm bg-raised text-l2 opacity-0 transition-opacity hover:bg-seg-sel hover:text-l1 group-hover/line:opacity-100 focus-visible:opacity-100"
+                  >
+                    <Plus size={10} strokeWidth={2.2} aria-hidden="true" />
+                  </button>
+                )}
+              </span>
+              <span
+                aria-hidden="true"
+                className={`w-[2ch] shrink-0 select-none ${kind === "add" ? "text-add" : kind === "del" ? "text-del" : ""}`}
+              >
+                {kind === "add" ? "+" : kind === "del" ? "-" : ""}
+              </span>
+              <span className="min-w-0 flex-1 whitespace-pre-wrap pr-2 text-l2 [overflow-wrap:anywhere]">
+                {mark ? (
+                  <>
+                    {text.slice(0, mark[0])}
+                    <span className={kind === "add" ? "ccode-diff-hl-add" : "ccode-diff-hl-del"}>
+                      {text.slice(mark[0], mark[1])}
+                    </span>
+                    {text.slice(mark[1])}
+                  </>
+                ) : (
+                  text || " "
+                )}
+              </span>
+            </div>
+            {lineComments.map((comment) => (
+              <div
+                key={comment.id}
+                className="flex items-start gap-2 border-y border-warn-text/20 bg-warn/10 px-2.5 py-1.5 font-sans text-xs text-l2"
+              >
+                <MessageSquarePlus size={12} strokeWidth={1.8} className="mt-0.5 shrink-0 text-warn-text" aria-hidden="true" />
+                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{comment.text}</span>
+                {onRemoveComment && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveComment(comment.id)}
+                    title="删除这条批注"
+                    aria-label="删除批注"
+                    className="flex size-5 shrink-0 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
+                  >
+                    <X size={11} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            ))}
+            {editingHere && onDraftTextChange && onSaveComment && onCancelComment && (
+              <div className="flex items-center gap-1.5 border-y border-field bg-strip px-2.5 py-1.5 font-sans">
+                <input
+                  autoFocus
+                  value={draftText}
+                  onChange={(e) => onDraftTextChange(e.target.value)}
+                  onCompositionStart={commentImeRef.current.onCompositionStart}
+                  onCompositionEnd={commentImeRef.current.onCompositionEnd}
+                  onKeyDown={(e) => {
+                    if (commentImeRef.current.blocksKey(e)) return;
+                    if (e.key === "Enter" && draftText.trim()) {
+                      e.preventDefault();
+                      onSaveComment({ lineNumber: n, lineText: text.trim() });
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onCancelComment();
+                    }
+                  }}
+                  placeholder={`对第 ${n} 行写修改意见，Enter 保存`}
+                  aria-label={`第 ${n} 行修改批注`}
+                  className="h-7 min-w-0 flex-1 rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none placeholder:text-l4 focus:border-l3"
+                />
+                <button
+                  type="button"
+                  disabled={!draftText.trim()}
+                  onClick={() => onSaveComment({ lineNumber: n, lineText: text.trim() })}
+                  className="h-7 shrink-0 rounded-md bg-cta px-2.5 text-xs font-medium text-cta-text transition-colors hover:brightness-110 disabled:opacity-40"
+                >
+                  保存
+                </button>
+                <button
+                  type="button"
+                  onClick={onCancelComment}
+                  className="h-7 shrink-0 rounded-md px-2 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  取消
+                </button>
+              </div>
+            )}
           </div>
         );
       })}
@@ -261,6 +368,8 @@ function GitPanel({
   onOpenFile,
   onOpenReview,
   onOpenPr,
+  onInsertToChat,
+  recentTouchedFiles,
   readOnly = false,
 }: {
   cwd: string;
@@ -275,6 +384,10 @@ function GitPanel({
   onOpenReview?: (cwd: string, runId?: string | null) => void;
   /** 编程工作树推送成功后打开 PR；缺省不渲染。GitPanel 不识别 GitHub。 */
   onOpenPr?: (cwd: string) => void | Promise<void>;
+  /** 把 Diff 行级评审批注发回主对话输入框 */
+  onInsertToChat?: (text: string) => void;
+  /** 非 Git 目录下兜底展示本次对话修改过的文件 */
+  recentTouchedFiles?: readonly SessionTouchedFile[];
   /** 会话页只展示当前项目状态，不允许从历史上下文提交或推送。 */
   readOnly?: boolean;
 }) {
@@ -348,6 +461,73 @@ function GitPanel({
   } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [prOpening, setPrOpening] = useState(false);
+  // 面板内文件筛选 + 行级 Diff 批注 + 非 Git 仓库初始化状态
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [reviewComments, setReviewComments] = useState<DiffReviewComment[]>([]);
+  const [draftCommentKey, setDraftCommentKey] = useState<string | null>(null);
+  const [draftCommentText, setDraftCommentText] = useState("");
+  const commentSeqRef = useRef(1);
+  const [initRepoBusy, setInitRepoBusy] = useState(false);
+
+  useEffect(() => {
+    setSearchOpen(false);
+    setSearchQuery("");
+    setReviewComments([]);
+    setDraftCommentKey(null);
+    setDraftCommentText("");
+  }, [cwd]);
+
+  const canReviewComment = Boolean(onInsertToChat && !readOnly);
+
+  const startLineComment = useCallback((key: string) => {
+    setDraftCommentKey(key);
+    setDraftCommentText("");
+  }, []);
+
+  const cancelLineComment = useCallback(() => {
+    setDraftCommentKey(null);
+    setDraftCommentText("");
+  }, []);
+
+  const saveLineComment = useCallback(
+    (filePath: string, item: { lineNumber: number | null; lineText: string }) => {
+      const comment = draftCommentText.trim();
+      if (!comment) return;
+      const id = `rc-${commentSeqRef.current++}`;
+      setReviewComments((prev) => [
+        ...prev,
+        {
+          id,
+          file: filePath,
+          line: item.lineNumber,
+          text: comment,
+        },
+      ]);
+      setDraftCommentKey(null);
+      setDraftCommentText("");
+    },
+    [draftCommentText],
+  );
+
+  const removeReviewComment = useCallback((id: string) => {
+    setReviewComments((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  async function initGitRepoHere() {
+    if (initRepoBusy || readOnly) return;
+    setInitRepoBusy(true);
+    setError(null);
+    try {
+      await invoke("ensure_git_repo", { path: cwd });
+      showToast("已初始化 Git 仓库");
+      await refresh({ forceDiff: true });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setInitRepoBusy(false);
+    }
+  }
 
   function showToast(text: string, afterPush = false) {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -831,19 +1011,22 @@ function GitPanel({
       focusSeen.current = null;
       return;
     }
-    if (diffFocusReq.cwd !== cwd) return;
+    if (!samePath(diffFocusReq.cwd, cwd, IS_WINDOWS)) return;
     // status 还没加载完：等它（deps 里有 status?.files，就绪后自动重跑）。
     // 抢先判「不在改动里」会把目标 diff 误回落成纯文本预览（2026-10-11 复核）。
     if (!status) return;
     const mark = `${diffFocusReq.cwd}:${diffFocusReq.path}`;
     if (focusSeen.current === mark) return;
     focusSeen.current = mark;
-    const file = (status.files ?? []).find((item) => item.path === diffFocusReq.path);
+    const targetPath = pathWithin(diffFocusReq.path, cwd, IS_WINDOWS)
+      ? relativeUnder(diffFocusReq.path, cwd, IS_WINDOWS)
+      : diffFocusReq.path;
+    const file = (status.files ?? []).find((item) => samePath(item.path, targetPath, IS_WINDOWS));
     setDiffFocusReq(null);
     focusSeen.current = null;
     if (!file) {
       // 确实不在本次改动里：回落成文件预览——点了总得有反应，不能静默吞掉
-      openFileInPane(diffFocusReq.path);
+      openFileInPane(targetPath);
       return;
     }
     void loadExpandedDiff(file);
@@ -1012,7 +1195,7 @@ function GitPanel({
             <button
               type="button"
               onClick={() =>
-                void revealItemInDir(joinRepoPath(cwd, f.path)).catch((e) => setError(String(e)))
+                void invoke("reveal_in_folder", { path: joinRepoPath(cwd, f.path) }).catch((e) => setError(String(e)))
               }
               title={revealFolderLabel(IS_MAC, IS_WINDOWS)}
               aria-label={revealFolderLabel(IS_MAC, IS_WINDOWS)}
@@ -1125,6 +1308,16 @@ function GitPanel({
                     <DiffBody
                       lines={body.slice(0, DIFF_LINE_CAP)}
                       start={parseHunkHeader(h.header) ?? { oldStart: 1, newStart: 1 }}
+                      filePath={f.path}
+                      canComment={canReviewComment}
+                      comments={reviewComments}
+                      draftKey={draftCommentKey}
+                      draftText={draftCommentText}
+                      onStartComment={startLineComment}
+                      onDraftTextChange={setDraftCommentText}
+                      onSaveComment={(item) => saveLineComment(f.path, item)}
+                      onCancelComment={cancelLineComment}
+                      onRemoveComment={removeReviewComment}
                     />
                   )}
                   {body.length > DIFF_LINE_CAP && (
@@ -1167,7 +1360,19 @@ function GitPanel({
                 )}
               </div>
             )}
-            <DiffBody lines={diffLines.slice(0, DIFF_LINE_CAP)} />
+            <DiffBody
+              lines={diffLines.slice(0, DIFF_LINE_CAP)}
+              filePath={f.path}
+              canComment={canReviewComment}
+              comments={reviewComments}
+              draftKey={draftCommentKey}
+              draftText={draftCommentText}
+              onStartComment={startLineComment}
+              onDraftTextChange={setDraftCommentText}
+              onSaveComment={(item) => saveLineComment(f.path, item)}
+              onCancelComment={cancelLineComment}
+              onRemoveComment={removeReviewComment}
+            />
             {diffLines.length > DIFF_LINE_CAP && (
               <p className="flex items-center justify-between gap-2 border-t border-hairline px-2 py-1 text-micro text-l4">
                 <span>
@@ -1267,6 +1472,32 @@ function GitPanel({
             git
           </span>
         )}
+        {status?.isRepo && files.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen((v) => {
+                if (v) setSearchQuery("");
+                return !v;
+              });
+            }}
+            aria-pressed={searchOpen}
+            aria-label="筛选改动文件"
+            title="按文件名筛选改动列表"
+            className={`${
+              (inWs && (wsDiff!.totalAdd > 0 || wsDiff!.totalDel > 0 || Boolean(onOpenReview))) ||
+              (!inWs && (status.totalAdd > 0 || status.totalDel > 0))
+                ? ""
+                : "ml-auto"
+            } flex size-6 shrink-0 items-center justify-center rounded-md transition-colors ${
+              searchOpen || searchQuery
+                ? "bg-seg-sel text-l1"
+                : "text-l3 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            <Search size={13} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void refresh({ forceDiff: true, showSpinner: true })}
@@ -1275,7 +1506,8 @@ function GitPanel({
           aria-label="刷新改动"
           className={`${
             status?.isRepo &&
-            ((inWs && (wsDiff!.totalAdd > 0 || wsDiff!.totalDel > 0 || Boolean(onOpenReview))) ||
+            (files.length > 0 ||
+              (inWs && (wsDiff!.totalAdd > 0 || wsDiff!.totalDel > 0 || Boolean(onOpenReview))) ||
               (!inWs && (status.totalAdd > 0 || status.totalDel > 0)))
               ? ""
               : "ml-auto"
@@ -1289,6 +1521,44 @@ function GitPanel({
           />
         </button>
       </div>
+      {status?.isRepo && searchOpen && (
+        <div className="shrink-0 border-b border-hairline bg-strip/50 px-2.5 py-1.5">
+          <div className="relative flex items-center">
+            <Search
+              size={12}
+              strokeWidth={1.8}
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2 text-l4"
+            />
+            <input
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSearchQuery("");
+                  setSearchOpen(false);
+                }
+              }}
+              placeholder="按文件名或路径筛选改动…"
+              aria-label="按文件名筛选改动"
+              className="h-7 w-full rounded-md bg-inset pl-6 pr-6 text-xs text-l2 outline-none placeholder:text-l4 focus:bg-raised"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="清空筛选"
+                className="absolute right-1 flex size-5 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <X size={11} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {status?.merging && !readOnly && (
         <div className="mx-2.5 mt-2 flex shrink-0 items-center gap-2 rounded-lg border border-warn-text/25 bg-warn/20 px-3 py-2 text-xs text-warn-text">
           <TriangleAlert size={14} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
@@ -1317,8 +1587,72 @@ function GitPanel({
         ) : !status ? (
           <div className="p-3"><LoadingRows compact /></div>
         ) : !status.isRepo ? (
-          <div className="p-3">
-            <EmptyState title="不是 git 仓库" detail={cwd} />
+          <div className="flex h-full flex-col overflow-auto p-3">
+            {recentTouchedFiles && recentTouchedFiles.length > 0 ? (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-hairline bg-strip/60 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-l1">非 Git 目录 · 本次对话改动</span>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        disabled={initRepoBusy}
+                        onClick={() => void initGitRepoHere()}
+                        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-field bg-canvas px-2 text-micro font-medium text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                      >
+                        <FolderGit2 size={12} strokeWidth={1.8} aria-hidden="true" />
+                        {initRepoBusy ? "初始化中…" : "初始化 Git"}
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1 text-micro leading-relaxed text-l4">
+                    当前目录未启用版本管理，下面汇总了本段对话中 AI 写入或修改过的文件。
+                  </p>
+                </div>
+                <div className="space-y-0.5">
+                  {recentTouchedFiles.map((item) => (
+                    <button
+                      key={item.path}
+                      type="button"
+                      onClick={() => {
+                        if (onOpenFile) onOpenFile(item.path);
+                        else {
+                          setPreviewReq({
+                            path: item.path,
+                            name: item.name,
+                            root: previewRoot(item.path, cwd, IS_WINDOWS),
+                          });
+                          setPage("terminal");
+                        }
+                      }}
+                      title={item.path}
+                      className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs transition-colors hover:bg-hover"
+                    >
+                      <FileTypeBadge path={item.rel} />
+                      <span className="min-w-0 flex-1 truncate font-mono text-l2">
+                        {item.rel}
+                      </span>
+                      <span className="shrink-0 text-micro text-l4">查看</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center">
+                <EmptyState title="不是 git 仓库" detail={cwd} />
+                {!readOnly && (
+                  <button
+                    type="button"
+                    disabled={initRepoBusy}
+                    onClick={() => void initGitRepoHere()}
+                    className={`${secondaryActionClass} mt-1 inline-flex items-center gap-1.5`}
+                  >
+                    <FolderGit2 size={13} strokeWidth={1.8} aria-hidden="true" />
+                    {initRepoBusy ? "初始化中…" : "初始化 Git 仓库"}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         ) : files.length === 0 ? (
           <div className="p-3">
@@ -1335,39 +1669,83 @@ function GitPanel({
                 {renderDiffContent(diffFile)}
               </div>
             )}
-            {!(split && listCollapsed) && (
-            <div
-              className={
-                split
-                  ? "w-48 shrink-0 overflow-auto border-l border-hairline p-1.5"
-                  : "min-w-0 flex-1 overflow-auto p-2"
-              }
-            >
-              {groupFilesByStatus(files).map((group) => (
-                <div key={group.key} className="mt-2.5 first:mt-0">
-                  <div
-                    className={`mb-1 flex items-center gap-1.5 px-1.5 text-micro ${
-                      group.key === "unmerged" ? "text-warn-text" : "text-l4"
-                    }`}
-                  >
-                    {group.key === "unmerged" && (
-                      <TriangleAlert size={11} strokeWidth={2} aria-hidden="true" />
-                    )}
-                    <span className="font-medium">{group.label}</span>
-                    <span className="rounded-full bg-inset px-1.5 py-px tabular-nums text-l3">
-                      {group.files.length}
-                    </span>
-                  </div>
-                  {group.files.map((f) =>
-                    split ? renderCompactRow(f) : renderFullRow(f),
+            {!(split && listCollapsed) && (() => {
+              const q = searchQuery.trim().toLowerCase();
+              const visibleFiles = q
+                ? files.filter((f) => f.path.toLowerCase().includes(q))
+                : files;
+              return (
+                <div
+                  className={
+                    split
+                      ? "w-48 shrink-0 overflow-auto border-l border-hairline p-1.5"
+                      : "min-w-0 flex-1 overflow-auto p-2"
+                  }
+                >
+                  {visibleFiles.length === 0 ? (
+                    <div className="px-2 py-6 text-center text-xs text-l4">
+                      没有匹配「{searchQuery.trim()}」的改动文件
+                    </div>
+                  ) : (
+                    groupFilesByStatus(visibleFiles).map((group) => (
+                      <div key={group.key} className="mt-2.5 first:mt-0">
+                        <div
+                          className={`mb-1 flex items-center gap-1.5 px-1.5 text-micro ${
+                            group.key === "unmerged" ? "text-warn-text" : "text-l4"
+                          }`}
+                        >
+                          {group.key === "unmerged" && (
+                            <TriangleAlert size={11} strokeWidth={2} aria-hidden="true" />
+                          )}
+                          <span className="font-medium">{group.label}</span>
+                          <span className="rounded-full bg-inset px-1.5 py-px tabular-nums text-l3">
+                            {group.files.length}
+                          </span>
+                        </div>
+                        {group.files.map((f) =>
+                          split ? renderCompactRow(f) : renderFullRow(f),
+                        )}
+                      </div>
+                    ))
                   )}
                 </div>
-              ))}
-            </div>
-            )}
+              );
+            })()}
           </div>
         )}
       </div>
+
+      {/* 行级 Diff 评审批注汇总条：有批注时悬浮在提交区上方，一键带回主对话让 AI 按条修改 */}
+      {reviewComments.length > 0 && onInsertToChat && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-warn-text/25 bg-warn/15 px-3 py-1.5 text-xs">
+          <span className="truncate text-warn-text">
+            已写 <span className="font-medium tabular-nums">{reviewComments.length}</span> 条行级批注
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setReviewComments([])}
+              className="rounded-md px-1.5 py-0.5 text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              清空
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const formatted = formatDiffReviewComments(reviewComments);
+                if (formatted) {
+                  onInsertToChat(formatted);
+                  setReviewComments([]);
+                }
+              }}
+              className="inline-flex h-6 items-center gap-1 rounded-md border border-warn-text/30 bg-canvas px-2 text-xs font-medium text-warn-text transition-colors hover:bg-hover"
+            >
+              <Send size={11} strokeWidth={2} aria-hidden="true" />
+              发回主对话修改
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 交给下一步的文件（内部叫提货单 artifacts.yaml，仅工作区任务视图）：产物本身不进 git，
           清单随提交传递，下一步开工时列进任务书。界面不露 md5 / 工作区名，收进悬停 */}
@@ -1409,7 +1787,11 @@ function GitPanel({
                           if (onOpenFile) {
                             onOpenFile(a.path);
                           } else {
-                            setPreviewReq({ path: a.path, name: a.name });
+                            setPreviewReq({
+                              path: a.path,
+                              name: a.name,
+                              root: previewRoot(a.path, cwd, IS_WINDOWS),
+                            });
                             setPage("terminal");
                           }
                         }}
@@ -1422,7 +1804,7 @@ function GitPanel({
                     <button
                       type="button"
                       onClick={() =>
-                        void revealItemInDir(a.path).catch((e) => setError(String(e)))
+                        void invoke("reveal_in_folder", { path: a.path }).catch((e) => setError(String(e)))
                       }
                       className="shrink-0 rounded-md px-1.5 py-0.5 text-l3 transition-colors hover:bg-hover hover:text-l1"
                     >

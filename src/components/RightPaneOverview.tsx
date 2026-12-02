@@ -1,0 +1,837 @@
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardCheck,
+  FileDiff,
+  FolderGit2,
+  FolderTree,
+  GitBranch,
+  GitCommitHorizontal,
+  GitPullRequest,
+  Globe,
+  Loader2,
+  MessagesSquare,
+  MinusCircle,
+  RefreshCw,
+  Sparkles,
+  Terminal as TerminalIcon,
+  X,
+  XCircle,
+} from "lucide-react";
+import { defaultCommitMessage } from "../git-commit-message";
+import { IS_MAC } from "../hotkeys";
+import { createImeLock } from "../ime-guard";
+import type {
+  RightPaneModule,
+  SessionBackgroundTaskItem,
+  SessionSubagentItem,
+  SessionWorkStatus,
+} from "../right-pane";
+import { toast } from "../toast";
+import type { CodingOpDto, GitCommitResultDto, PortInfoDto, RunDto } from "../types";
+import type { GitSummary } from "./GitPanel";
+import type { RightPaneLiveSummary } from "./RightPaneTabBar";
+import type { RightPaneTaskFilter } from "./RightPaneTasks";
+
+export interface RightPaneOverviewGitContext {
+  cwd: string;
+  isScratch: boolean;
+  summary: GitSummary | null;
+  /** Agent 正在回复或等待审批时禁写 Git，防止把半成品提交进历史 */
+  agentBusy: boolean;
+  onRefreshGit: () => void;
+  onOpenReview?: (cwd: string) => void;
+  onOpenPr?: (cwd: string) => void | Promise<void>;
+}
+
+export interface RightPaneOverviewWorkContext {
+  subagents: readonly SessionSubagentItem[];
+  backgroundTasks: readonly SessionBackgroundTaskItem[];
+  runs: readonly RunDto[];
+  ports: readonly PortInfoDto[];
+  onOpenTasks: (opts?: { filter?: RightPaneTaskFilter; itemId?: string }) => void;
+}
+
+function OverviewStatusIcon({ status }: { status: SessionWorkStatus }) {
+  if (status === "running") {
+    return <Loader2 size={13} strokeWidth={2} className="shrink-0 animate-spin text-mesa-amber" aria-hidden="true" />;
+  }
+  if (status === "failed") {
+    return <XCircle size={13} strokeWidth={1.8} className="shrink-0 text-err-text" aria-hidden="true" />;
+  }
+  if (status === "cancelled") {
+    return <MinusCircle size={13} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />;
+  }
+  return <CheckCircle2 size={13} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />;
+}
+
+/**
+ * 主对话顶栏「工作概览」浮层（零废话实况 + 底部情境 Git 轻操作）：
+ * - 右侧不填任何空态占位字或快捷键噪音，只在存在真实数据时显示简洁信号（+N −M、:PORT、思考中、运行数）；
+ * - 底部按仓库状态自适应给出轻操作（就地单行提交框 + AI 生成说明、推送/拉取、工作区评审/PR、非随手聊项目初始化 Git）；
+ * - 随手聊非 Git 目录完全隐藏 Git 区，保持极致清爽。
+ */
+export default function RightPaneOverview({
+  open,
+  anchorRect,
+  triggerRef,
+  summary,
+  git = null,
+  work = null,
+  onSelect,
+  onClose,
+}: {
+  open: boolean;
+  anchorRect: { right: number; bottom: number } | null;
+  triggerRef?: RefObject<HTMLElement | null>;
+  /** 兼容保留字段（不再占顶部标题行） */
+  cwdLabel?: string;
+  summary: RightPaneLiveSummary;
+  git?: RightPaneOverviewGitContext | null;
+  work?: RightPaneOverviewWorkContext | null;
+  onSelect: (id: RightPaneModule) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const imeRef = useRef(createImeLock());
+  const [commitOpen, setCommitOpen] = useState(false);
+  const [commitMsg, setCommitMsg] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [gitBusy, setGitBusy] = useState<null | "commit" | "push" | "pull" | "fetch" | "init" | "pr">(null);
+  const [gitErr, setGitErr] = useState<string | null>(null);
+
+  useEffect(() => () => imeRef.current.dispose(), []);
+
+  // 关闭浮层时收起临时轻提交框与报错
+  useEffect(() => {
+    if (open) return;
+    setCommitOpen(false);
+    setCommitMsg("");
+    setGitErr(null);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (ref.current?.contains(target) || triggerRef?.current?.contains(target)) return;
+      onClose();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        // 中文输入法取消候选词时按 Esc 不得把提交框或浮层关掉（WKWebView compositionend 竞态）
+        if (imeRef.current.blocksKey(e)) return;
+        e.stopPropagation();
+        if (commitOpen) {
+          setCommitOpen(false);
+          setGitErr(null);
+        } else {
+          onClose();
+        }
+      }
+    };
+    const onResize = () => onClose();
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [open, commitOpen, onClose, triggerRef]);
+
+  if (!open || !anchorRect || typeof document === "undefined") return null;
+
+  const subagents = work?.subagents ?? [];
+  const sessionBgTasks = work?.backgroundTasks ?? [];
+  const bgRunsList = work?.runs ?? [];
+  const bgPortsList = work?.ports ?? [];
+  const bgTotal = summary.bgRunCount + summary.bgPortCount;
+  const detailedBgTotal = sessionBgTasks.length + bgRunsList.length + bgPortsList.length;
+  const hasWorkPreview = subagents.length > 0 || detailedBgTotal > 0;
+
+  const MENU_W = commitOpen || hasWorkPreview ? 280 : 244;
+  const top = anchorRect.bottom + 6;
+  const maxHeight = Math.max(180, window.innerHeight - top - 12);
+  const left = Math.max(
+    8,
+    Math.min(anchorRect.right - MENU_W, window.innerWidth - MENU_W - 8),
+  );
+  const portalTarget = document.querySelector(".ccode-app-shell") ?? document.body;
+
+  const gSum = git?.summary ?? null;
+  const isGitRepo = Boolean(gSum?.isRepo);
+  const hasChanges = Boolean(isGitRepo && gSum && gSum.files.length > 0);
+  const ahead = isGitRepo ? (gSum?.ahead ?? 0) : 0;
+  const behind = isGitRepo ? (gSum?.behind ?? 0) : 0;
+  const inWorkspace = Boolean(gSum?.inWorkspace);
+  const writeLocked = Boolean(git?.agentBusy || gitBusy !== null || aiBusy);
+  const showNonGitInit = Boolean(
+    git &&
+      !git.isScratch &&
+      gSum &&
+      !gSum.isRepo &&
+      git.cwd &&
+      git.cwd !== "~",
+  );
+  const showGitSection = Boolean(git && (isGitRepo || showNonGitInit));
+
+  async function genCommitMessage() {
+    if (!git || !gSum || !hasChanges || writeLocked) return;
+    setAiBusy(true);
+    setGitErr(null);
+    try {
+      const paths = inWorkspace ? null : gSum.files.map((f) => f.path);
+      const generated = await invoke<string>("ai_commit_message", {
+        cwd: git.cwd,
+        paths,
+        style: null,
+      });
+      setCommitMsg(generated.trim());
+    } catch (reason) {
+      setGitErr(String(reason));
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function runCommit(push: boolean) {
+    if (!git || !gSum || !hasChanges || writeLocked) return;
+    setGitBusy(push ? "push" : "commit");
+    setGitErr(null);
+    try {
+      const msg = commitMsg.trim() || defaultCommitMessage(gSum.files);
+      const paths = inWorkspace ? null : gSum.files.map((f) => f.path);
+      const res = await invoke<GitCommitResultDto>("git_commit", {
+        cwd: git.cwd,
+        message: msg,
+        push,
+        paths,
+      });
+      git.onRefreshGit();
+      setCommitOpen(false);
+      setCommitMsg("");
+      const shortHash = res.hash ? ` ${res.hash.slice(0, 7)}` : "";
+      if (push && !res.pushed) {
+        setGitErr(res.output || "已提交，但推送失败，可稍后重试推送");
+      } else {
+        toast(push ? `已提交并推送${shortHash}` : `已提交${shortHash}`, "success");
+        onClose();
+      }
+    } catch (reason) {
+      setGitErr(String(reason));
+    } finally {
+      setGitBusy(null);
+    }
+  }
+
+  async function runPush() {
+    if (!git || writeLocked) return;
+    setGitBusy("push");
+    setGitErr(null);
+    try {
+      await invoke<string>("git_push", { cwd: git.cwd });
+      git.onRefreshGit();
+      toast("已推送到远程", "success");
+      onClose();
+    } catch (reason) {
+      setGitErr(String(reason));
+    } finally {
+      setGitBusy(null);
+    }
+  }
+
+  async function runPull() {
+    if (!git || writeLocked) return;
+    setGitBusy("pull");
+    setGitErr(null);
+    try {
+      const res = await invoke<CodingOpDto>("coding_pull", { cwd: git.cwd });
+      git.onRefreshGit();
+      if (!res.ok) {
+        setGitErr(res.message || "拉取失败");
+      } else {
+        toast(res.message || "已拉取远程更新", "success");
+        onClose();
+      }
+    } catch (reason) {
+      setGitErr(String(reason));
+    } finally {
+      setGitBusy(null);
+    }
+  }
+
+  async function runFetch() {
+    if (!git || gitBusy !== null) return;
+    setGitBusy("fetch");
+    setGitErr(null);
+    try {
+      await invoke<string>("coding_fetch", { cwd: git.cwd });
+      git.onRefreshGit();
+    } catch (reason) {
+      setGitErr(String(reason));
+    } finally {
+      setGitBusy(null);
+    }
+  }
+
+  async function runInitRepo() {
+    if (!git || gitBusy !== null) return;
+    setGitBusy("init");
+    setGitErr(null);
+    try {
+      await invoke("ensure_git_repo", { path: git.cwd });
+      git.onRefreshGit();
+      toast("已初始化 Git 仓库", "success");
+      onClose();
+    } catch (reason) {
+      setGitErr(String(reason));
+    } finally {
+      setGitBusy(null);
+    }
+  }
+
+  return createPortal(
+    <div
+      ref={ref}
+      role="menu"
+      aria-label="工作栏概览"
+      style={{ top, left, width: MENU_W, maxHeight }}
+      className="ccode-float-surface ccode-menu-surface fixed z-40 overflow-y-auto rounded-xl border border-field p-1.5"
+    >
+      {/* 上半区：零废话视图导航（只在有真实数据时呈现紧凑信号） */}
+      <button
+        type="button"
+        role="menuitem"
+        title={`打开改动面板（${IS_MAC ? "⇧⌘G" : "Ctrl+Shift+G"}）`}
+        onClick={() => {
+          onClose();
+          onSelect("git");
+        }}
+        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+      >
+        <FileDiff size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+        <span className="shrink-0 whitespace-nowrap">改动</span>
+        {summary.isGitRepo && (summary.gitAdd > 0 || summary.gitDel > 0) ? (
+          <span className="flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-micro tabular-nums">
+            <span className="text-add">+{summary.gitAdd}</span>
+            <span className="text-del">−{summary.gitDel}</span>
+          </span>
+        ) : summary.isGitRepo && summary.gitFileCount > 0 ? (
+          <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
+            {summary.gitFileCount} 文件
+          </span>
+        ) : !summary.isGitRepo && summary.touchedFileCount > 0 ? (
+          <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
+            本轮 {summary.touchedFileCount}
+          </span>
+        ) : null}
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        title={`打开文件面板（${IS_MAC ? "⇧⌘E" : "Ctrl+Shift+E"}）`}
+        onClick={() => {
+          onClose();
+          onSelect("files");
+        }}
+        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+      >
+        <FolderTree size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+        <span className="shrink-0 whitespace-nowrap">文件</span>
+        {summary.openFileDirty && (
+          <span
+            className="ml-auto size-1.5 shrink-0 rounded-full bg-warn-text"
+            title="有未保存的文件修改"
+            aria-label="有未保存的文件修改"
+          />
+        )}
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        title={`打开辅助终端（${IS_MAC ? "⌃`" : "Ctrl+`"}）`}
+        onClick={() => {
+          onClose();
+          onSelect("terminal");
+        }}
+        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+      >
+        <TerminalIcon size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+        <span className="shrink-0 whitespace-nowrap">终端</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        title={`打开本地预览（${IS_MAC ? "⇧⌘B" : "Ctrl+Shift+B"}）`}
+        onClick={() => {
+          onClose();
+          onSelect("preview");
+        }}
+        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+      >
+        <Globe size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+        <span className="shrink-0 whitespace-nowrap">本地预览</span>
+        {summary.previewPort != null && (
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-micro text-ok-text">
+            <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
+            :{summary.previewPort}
+          </span>
+        )}
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        title={`打开侧边对话（${IS_MAC ? "⌘;" : "Ctrl+;"}）`}
+        onClick={() => {
+          onClose();
+          onSelect("aside");
+        }}
+        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+      >
+        <MessagesSquare size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+        <span className="shrink-0 whitespace-nowrap">侧边对话</span>
+        {summary.asideBusy ? (
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-micro text-mesa-amber">
+            <span className="size-1.5 animate-pulse rounded-full bg-mesa-amber" aria-hidden="true" />
+            思考中
+          </span>
+        ) : summary.asideCount > 0 ? (
+          <span className="ml-auto shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
+            {summary.asideCount}
+          </span>
+        ) : null}
+      </button>
+
+      {/* 中段：情境 Git 轻操作（随手聊非 Git 目录不渲染；真实 Git 仓库按当前状态只露可用操作） */}
+      {showGitSection && git && (
+        <>
+          <div className="my-1.5 h-px bg-hairline" />
+          {isGitRepo && gSum ? (
+            <div className="space-y-1.5 px-1.5 py-0.5">
+              {/* 分支与同步状态行 */}
+              <div className="flex items-center gap-1.5 text-micro">
+                <GitBranch size={12} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate font-mono font-medium text-l2" title={gSum.branch}>
+                  {gSum.branch || "HEAD"}
+                </span>
+                {ahead > 0 && (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-0.5 font-mono tabular-nums text-l3"
+                    title={`本地领先远程 ${ahead} 个提交`}
+                  >
+                    <ArrowUp size={10} strokeWidth={2} aria-hidden="true" />
+                    {ahead}
+                  </span>
+                )}
+                {behind > 0 && (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-0.5 font-mono tabular-nums text-warn-text"
+                    title={`落后远程 ${behind} 个提交`}
+                  >
+                    <ArrowDown size={10} strokeWidth={2} aria-hidden="true" />
+                    {behind}
+                  </span>
+                )}
+                {!hasChanges && ahead === 0 && behind === 0 && (
+                  <span className="shrink-0 text-l4">已同步</span>
+                )}
+                <button
+                  type="button"
+                  disabled={gitBusy !== null}
+                  onClick={() => void runFetch()}
+                  title="检查远程更新（git fetch）"
+                  aria-label="检查远程更新"
+                  className="flex size-5 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-40"
+                >
+                  <RefreshCw
+                    size={11}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                    className={gitBusy === "fetch" ? "animate-spin" : undefined}
+                  />
+                </button>
+              </div>
+
+              {/* 浮层内轻提交框 */}
+              {hasChanges && commitOpen && (
+                <div className="space-y-1.5 pt-0.5">
+                  <div className="flex items-center gap-1">
+                    <input
+                      autoFocus
+                      value={commitMsg}
+                      disabled={writeLocked}
+                      onChange={(e) => setCommitMsg(e.target.value)}
+                      onCompositionStart={imeRef.current.onCompositionStart}
+                      onCompositionEnd={imeRef.current.onCompositionEnd}
+                      onKeyDown={(e) => {
+                        if (imeRef.current.blocksKey(e)) return;
+                        if (e.key === "Enter" && !writeLocked) {
+                          e.preventDefault();
+                          void runCommit(false);
+                        }
+                      }}
+                      placeholder="提交说明（留空自动生成）"
+                      aria-label="提交说明"
+                      className="h-7 min-w-0 flex-1 rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none placeholder:text-l4 focus:border-l3 disabled:opacity-50"
+                    />
+                    <button
+                      type="button"
+                      disabled={writeLocked}
+                      onClick={() => void genCommitMessage()}
+                      title="AI 生成提交说明"
+                      aria-label="AI 生成提交说明"
+                      className={`flex size-7 shrink-0 items-center justify-center rounded-md border border-field bg-strip text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-40 ${
+                        aiBusy ? "animate-pulse text-cta" : ""
+                      }`}
+                    >
+                      <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCommitOpen(false);
+                        setGitErr(null);
+                      }}
+                      title="取消"
+                      aria-label="取消提交"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      <X size={12} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={writeLocked}
+                      onClick={() => void runCommit(false)}
+                      className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-md bg-cta px-2 text-xs font-medium text-cta-text transition-colors hover:brightness-110 disabled:opacity-40"
+                    >
+                      {gitBusy === "commit" ? "提交中…" : "提交"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={writeLocked}
+                      onClick={() => void runCommit(true)}
+                      className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-md border border-field bg-canvas px-2 text-xs font-medium text-l1 transition-colors hover:bg-hover disabled:opacity-40"
+                    >
+                      {gitBusy === "push" ? "推送中…" : "提交并推送"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 快捷操作按钮行（按当前状态只显示真正需要点的动作） */}
+              {!commitOpen &&
+                (hasChanges ||
+                  ahead > 0 ||
+                  behind > 0 ||
+                  (inWorkspace && Boolean(git.onOpenReview)) ||
+                  Boolean(git.onOpenPr)) && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {hasChanges && (
+                      <button
+                        type="button"
+                        disabled={writeLocked}
+                        title={
+                          git.agentBusy
+                            ? "AI 正在运行，请等本轮完成后再提交"
+                            : `快速提交当前 ${gSum.files.length} 个改动文件`
+                        }
+                        onClick={() => {
+                          setGitErr(null);
+                          setCommitOpen(true);
+                        }}
+                        className="inline-flex h-7 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-field bg-canvas px-2 text-xs font-medium text-l1 transition-colors hover:bg-hover disabled:opacity-40"
+                      >
+                        <GitCommitHorizontal size={12} strokeWidth={1.9} aria-hidden="true" />
+                        提交…
+                      </button>
+                    )}
+                    {!hasChanges && ahead > 0 && (
+                      <button
+                        type="button"
+                        disabled={writeLocked}
+                        title="推送本地未推送提交到远程（git push）"
+                        onClick={() => void runPush()}
+                        className="inline-flex h-7 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md bg-cta px-2 text-xs font-medium text-cta-text transition-colors hover:brightness-110 disabled:opacity-40"
+                      >
+                        <ArrowUp size={12} strokeWidth={2} aria-hidden="true" />
+                        {gitBusy === "push" ? "推送中…" : `推送 ↑${ahead}`}
+                      </button>
+                    )}
+                    {behind > 0 && (
+                      <button
+                        type="button"
+                        disabled={writeLocked}
+                        title="快进拉取远程提交（git pull --ff-only）"
+                        onClick={() => void runPull()}
+                        className="inline-flex h-7 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-field bg-canvas px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-40"
+                      >
+                        <ArrowDown size={12} strokeWidth={2} aria-hidden="true" />
+                        {gitBusy === "pull" ? "拉取中…" : `拉取 ↓${behind}`}
+                      </button>
+                    )}
+                    {inWorkspace && git.onOpenReview && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          git.onOpenReview!(git.cwd);
+                        }}
+                        className="inline-flex h-7 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-field bg-canvas px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                      >
+                        <ClipboardCheck size={12} strokeWidth={1.8} aria-hidden="true" />
+                        去评审
+                      </button>
+                    )}
+                    {git.onOpenPr && (
+                      <button
+                        type="button"
+                        disabled={gitBusy !== null}
+                        onClick={() => {
+                          setGitBusy("pr");
+                          void Promise.resolve(git.onOpenPr!(git.cwd))
+                            .then(() => onClose())
+                            .catch((e) => setGitErr(String(e)))
+                            .finally(() => setGitBusy(null));
+                        }}
+                        className="inline-flex h-7 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-field bg-canvas px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-40"
+                      >
+                        <GitPullRequest size={12} strokeWidth={1.8} aria-hidden="true" />
+                        {gitBusy === "pr" ? "打开中…" : "打开 PR"}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+              {gitErr && (
+                <p className="break-words text-micro leading-relaxed text-err-text">{gitErr}</p>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <button
+                type="button"
+                role="menuitem"
+                disabled={gitBusy !== null}
+                onClick={() => void runInitRepo()}
+                className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+              >
+                <FolderGit2 size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                <span className="whitespace-nowrap">
+                  {gitBusy === "init" ? "初始化中…" : "初始化 Git 仓库"}
+                </span>
+              </button>
+              {gitErr && (
+                <p className="px-2 break-words text-micro leading-relaxed text-err-text">{gitErr}</p>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* 底部：子 Agent 清单（仅当前对话派出过子 Agent 时展示，最多 3 条） */}
+      {work && subagents.length > 0 && (
+        <>
+          <div className="my-1.5 h-px bg-hairline" />
+          <div className="px-1 py-0.5">
+            <div className="mb-1 flex items-center gap-1.5 px-1">
+              <span className="text-micro font-medium text-l3">子 Agent</span>
+              <span className="rounded-full bg-inset px-1.5 py-0.25 text-micro tabular-nums text-l3">
+                {subagents.length}
+              </span>
+              {subagents.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    work.onOpenTasks({ filter: "subagents" });
+                  }}
+                  className="ml-auto text-micro text-l4 transition-colors hover:text-l1"
+                >
+                  查看全部
+                </button>
+              )}
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {subagents.slice(0, 3).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  title={item.detail ? `${item.title} (${item.detail})` : item.title}
+                  onClick={() => {
+                    onClose();
+                    work.onOpenTasks({ filter: "subagents", itemId: item.id });
+                  }}
+                  className="flex h-7 w-full items-center gap-2 rounded-lg px-1.5 text-left text-xs text-l1 transition-colors hover:bg-hover"
+                >
+                  <OverviewStatusIcon status={item.status} />
+                  <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                  {item.status === "running" && item.childStepCount > 0 && (
+                    <span className="shrink-0 text-micro tabular-nums text-l4">
+                      {item.childStepCount} 步
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* 底部：后台任务与本地端口（优先展示活跃无头运行 / 后台命令 / 本地端口，最多 3 条 + 查看全部；空闲完全隐藏） */}
+      {work && detailedBgTotal > 0 ? (
+        <>
+          <div className="my-1.5 h-px bg-hairline" />
+          <div className="px-1 py-0.5">
+            <div className="mb-1 flex items-center gap-1.5 px-1">
+              <span className="text-micro font-medium text-l3">后台任务</span>
+              <span className="rounded-full bg-inset px-1.5 py-0.25 text-micro tabular-nums text-l3">
+                {detailedBgTotal}
+              </span>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {(() => {
+                type PreviewRow = {
+                  key: string;
+                  kind: "run" | "port" | "task";
+                  title: string;
+                  running?: boolean;
+                  failed?: boolean;
+                  filter: RightPaneTaskFilter;
+                  itemId?: string;
+                };
+                const rows: PreviewRow[] = [];
+                for (const run of bgRunsList) {
+                  rows.push({
+                    key: `run:${run.id}`,
+                    kind: "run",
+                    title: run.taskRef || run.projectRoot || "AI 后台任务",
+                    running: true,
+                    filter: "tasks",
+                  });
+                }
+                for (const task of sessionBgTasks) {
+                  if (task.status === "running") {
+                    rows.push({
+                      key: `task:${task.id}`,
+                      kind: "task",
+                      title: task.title,
+                      running: true,
+                      filter: "tasks",
+                      itemId: task.id,
+                    });
+                  }
+                }
+                for (const port of bgPortsList) {
+                  rows.push({
+                    key: `port:${port.pid}-${port.port}`,
+                    kind: "port",
+                    title: `:${port.port} ${port.process || "本地服务"}`,
+                    running: true,
+                    filter: "ports",
+                  });
+                }
+                for (const task of sessionBgTasks) {
+                  if (task.status !== "running") {
+                    rows.push({
+                      key: `task:${task.id}`,
+                      kind: "task",
+                      title: task.title,
+                      failed: task.status === "failed",
+                      filter: "tasks",
+                      itemId: task.id,
+                    });
+                  }
+                }
+                return rows.slice(0, 3).map((row) => (
+                  <button
+                    key={row.key}
+                    type="button"
+                    role="menuitem"
+                    title={row.title}
+                    onClick={() => {
+                      onClose();
+                      work.onOpenTasks({ filter: row.filter, itemId: row.itemId });
+                    }}
+                    className="flex h-7 w-full items-center gap-2 rounded-lg px-1.5 text-left text-xs text-l1 transition-colors hover:bg-hover"
+                  >
+                    {row.kind === "task" ? (
+                      <TerminalIcon
+                        size={13}
+                        strokeWidth={1.8}
+                        className={`shrink-0 ${
+                          row.running
+                            ? "text-mesa-amber"
+                            : row.failed
+                              ? "text-err-text"
+                              : "text-l4"
+                        }`}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span
+                        className={`ml-0.5 size-1.5 shrink-0 rounded-full ${
+                          row.kind === "run" ? "animate-pulse bg-mesa-amber" : "bg-ok-text"
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                  </button>
+                ));
+              })()}
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                work.onOpenTasks({ filter: "all" });
+              }}
+              className="mt-0.5 flex h-7 w-full items-center rounded-lg px-1.5 text-left text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              查看全部
+            </button>
+          </div>
+        </>
+      ) : (
+        bgTotal > 0 && (
+          <>
+            <div className="my-1.5 h-px bg-hairline" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                onSelect("tasks");
+              }}
+              className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+            >
+              <Activity size={14} strokeWidth={1.8} className="shrink-0 text-ok-text" aria-hidden="true" />
+              <span className="shrink-0 whitespace-nowrap">后台任务与端口</span>
+              <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-micro text-ok-text">
+                <span>{bgTotal} 运行中</span>
+                <ChevronRight size={12} strokeWidth={2} aria-hidden="true" />
+              </span>
+            </button>
+          </>
+        )
+      )}
+    </div>,
+    portalTarget,
+  );
+}

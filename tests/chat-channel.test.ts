@@ -6,10 +6,15 @@ import {
   approvalTitle,
   canSendViaChannel,
   interruptRoute,
+  nativeCanInlineEffort,
+  nativeCanInlineModel,
+  nativeEffortLevels,
   nativeInlinePermissionSpec,
   nativeSwitchWarning,
   wantsChannelSend,
   channelAttention,
+  channelContextUsage,
+  channelLivePlan,
   channelSourceNote,
   channelOutcome,
   isQuestionApproval,
@@ -18,6 +23,7 @@ import {
   channelLiveLines,
   channelRelink,
   channelTurnOpen,
+  decideNativeFallback,
   displayCommand,
   hooksApprovalAnswered,
   channelInfersApproval,
@@ -25,6 +31,7 @@ import {
   quietScreenMayBeWaiting,
   resolveExitResumeSessionId,
   sessionSwitchNote,
+  shouldAcceptChannelLiveText,
   type ChannelApproval,
   type ChatChannelSnapshot,
 } from "../src/chat-channel.ts";
@@ -125,6 +132,48 @@ test("跟会话：直接给路径就锁定；/clear 换了文件就改盯；只�
   assert.deepEqual(channelRelink(snap({ sessionId: "q1" }), cur, false), { kind: "hint", sessionId: "q1" });
   assert.deepEqual(channelRelink(snap({ sessionId: "q1" }), { ...cur, hint: "q1" }, false), { kind: "none" });
   assert.equal(sessionSwitchNote("clear"), "已开始新对话（/clear）");
+
+  // 同一段会话底层换路径（Codex 接回压缩旧会话将 .jsonl.zst 解压为 .jsonl，首次 Session 的 sessionSeq 仍为 0）：
+  // 返回 retarget 静默改盯新文件，不误走 switch 清空对话或插换会话提示
+  const zstLinked = {
+    filePath: "C:\\Users\\u\\.codex\\sessions\\2026\\10\\21\\rollout-a.jsonl.zst",
+    hint: "a",
+    sessionId: "a",
+    seenSeq: 0,
+  };
+  assert.deepEqual(
+    channelRelink(
+      snap({
+        agent: "codex",
+        kind: "codex",
+        sessionId: "a",
+        transcriptPath: "C:\\Users\\u\\.codex\\sessions\\2026\\10\\21\\rollout-a.jsonl",
+        sessionSeq: 0,
+      }),
+      zstLinked,
+      true,
+    ),
+    {
+      kind: "retarget",
+      path: "C:\\Users\\u\\.codex\\sessions\\2026\\10\\21\\rollout-a.jsonl",
+      sessionId: "a",
+    },
+  );
+  // 改盯成功后（路径等价，即使 Windows 大小写/分隔符不同）不再重复触发
+  assert.deepEqual(
+    channelRelink(
+      snap({
+        agent: "codex",
+        kind: "codex",
+        sessionId: "a",
+        transcriptPath: "c:/users/u/.codex/sessions/2026/10/21/rollout-a.jsonl",
+        sessionSeq: 0,
+      }),
+      { ...zstLinked, filePath: "C:\\Users\\u\\.codex\\sessions\\2026\\10\\21\\rollout-a.jsonl" },
+      true,
+    ),
+    { kind: "none" },
+  );
 });
 
 test("实时文字按行给预览", () => {
@@ -180,9 +229,45 @@ test("终端菜单的选项比旁路能回的多，就改用照终端原文的�
   assert.equal(menuOutgrowsChannel(qwen, "qwen", 4), true, "平常的「总是允许」两项");
   assert.equal(menuOutgrowsChannel(qwen, "qwen", 2), false, "两项正好对上允许 / 拒绝");
   const codex = snap({ agent: "codex", kind: "codex", turn: turn("awaiting_approval"), approval: approval({ replyable: true, requestId: "r" }) });
-  assert.equal(menuOutgrowsChannel(codex, "codex", 3), true, "命令前缀授权不能换成整个会话授权");
-  assert.equal(menuOutgrowsChannel(codex, "codex", 2), true, "项数相同也按终端原文回答");
+  assert.equal(menuOutgrowsChannel(codex, "codex", 3), true, "旧版无结构化选项时：命令前缀授权不能换成整个会话授权");
+  assert.equal(menuOutgrowsChannel(codex, "codex", 2), true, "旧版无结构化选项时：项数相同也按终端原文回答");
   assert.equal(menuOutgrowsChannel(codex, "codex", 0), false, "还没有菜单时只给单次允许和拒绝");
+  const codexNative = snap({
+    agent: "codex",
+    kind: "codex",
+    turn: turn("awaiting_approval"),
+    approval: approval({
+      replyable: true,
+      requestId: "r",
+      choices: [
+        { id: "codex:0", label: "允许", kind: "allow", primary: true },
+        {
+          id: "codex:1",
+          label: "同类命令不再问：echo mesa",
+          kind: "allow_always",
+          persistent: true,
+          title: "允许这次并写入 Codex 本机规则",
+          receipt: "已允许，并记住这条命令前缀规则",
+        },
+        { id: "codex:2", label: "拒绝", kind: "deny" },
+      ],
+    }),
+  });
+  assert.equal(menuOutgrowsChannel(codexNative, "codex", 3), false, "Codex 给出完整结构化选项时直接走原生审批卡，不再退回读屏菜单");
+  assert.equal(menuOutgrowsChannel(codexNative, "codex", 5), false, "命中高危过滤后也不退回读屏菜单");
+  assert.deepEqual(
+    approvalChoices(codexNative.approval!, "codex").map((c) => ({
+      decision: c.decision,
+      choiceId: c.choiceId,
+      label: c.label,
+      persistent: c.persistent,
+    })),
+    [
+      { decision: "allow", choiceId: "codex:0", label: "允许", persistent: undefined },
+      { decision: "allow_always", choiceId: "codex:1", label: "同类命令不再问：echo mesa", persistent: true },
+      { decision: "deny", choiceId: "codex:2", label: "拒绝", persistent: undefined },
+    ],
+  );
   assert.deepEqual(approvalChoices(approval({ replyable: true, requestId: "r" }), "opencode").map(c => c.decision), ["allow", "allow_always", "deny"]);
   // 旁路回不了 / 没有审批：本来就走菜单卡，不归这里管
   assert.equal(menuOutgrowsChannel(snap({ approval: approval({ replyable: false, requestId: "r" }) }), "claude-code", 4), false);
@@ -250,6 +335,31 @@ test("旁路断开：旧回合与审批失去优先权，来源说明按本次�
   assert.match(channelSourceNote(snap({ kind: "codex", connection: "connected" })), /已接入/);
 });
 
+test("原生启动自动回落：单次护栏阻止死循环，区分 auth 与 compat", () => {
+  const compatSnap = snap({
+    agent: "kimi",
+    kind: "acp",
+    connection: "disconnected",
+    fallback: { kind: "compat", reason: "原生协议没连上，已自动改用兼容模式继续" },
+  });
+  assert.deepEqual(decideNativeFallback(compatSnap, false), {
+    kind: "compat",
+    reason: "原生协议没连上，已自动改用兼容模式继续",
+  });
+  assert.equal(decideNativeFallback(compatSnap, true), null, "已经回落过一次后不再重复触发");
+  const authSnap = snap({
+    agent: "cursor",
+    kind: "acp",
+    fallback: { kind: "auth", reason: "还没登录：请在终端里登录后再试" },
+  });
+  assert.deepEqual(decideNativeFallback(authSnap, false), {
+    kind: "auth",
+    reason: "还没登录：请在终端里登录后再试",
+  });
+  assert.equal(decideNativeFallback(snap(), false), null);
+  assert.equal(decideNativeFallback(null, false), null);
+});
+
 
 test("回合失败与中断如实说明；提问不当作工具批准", () => {
   assert.match(channelOutcome(snap({ turn: { ...turn("failed"), error: "quota exceeded" } }))!, /未完成：quota exceeded/);
@@ -263,6 +373,19 @@ test("回合失败与中断如实说明；提问不当作工具批准", () => {
     assert.deepEqual(approvalChoices(a, "codex"), []);
     assert.deepEqual(approvalPreview(a), { kind: "text", text: "选择哪一种？" });
   }
+  // Codex 原生结构化提问卡（replyable=true + questions）：不生成二选一允许/拒绝按钮，同时标记为通道可答（免双端读屏重复出卡）
+  const codexAsk = approval({
+    toolName: "requestUserInput",
+    kind: "other",
+    requestId: "q-42",
+    replyable: true,
+    questions: [{ id: "q1", question: "用哪种语言？", options: [{ label: "Python" }] }],
+  });
+  assert.deepEqual(approvalChoices(codexAsk, "codex"), []);
+  assert.equal(
+    channelCanAnswer(snap({ agent: "codex", kind: "codex", connection: "connected", turn: turn("awaiting_approval"), approval: codexAsk }), "codex"),
+    true,
+  );
   assert.equal(isQuestionApproval(approval()), false);
 });
 
@@ -308,12 +431,25 @@ test("原生模式原地热切权限能力：Kimi / CodeBuddy 三档直切，Gem
     ask: "default",
   });
   assert.equal(nativeInlinePermissionSpec("acp", "grok"), null);
+  // Qwen 0.28.4 ACP（2026-11-30）：三档都能原地切
+  assert.deepEqual(nativeInlinePermissionSpec("acp", "qwen")?.args, {
+    ask: "default",
+    auto: "auto",
+    full: "yolo",
+  });
+  // 老版本 Qwen 仍是 Dual Output：没有原地切
+  assert.equal(nativeInlinePermissionSpec("qwen", "qwen"), null);
   assert.deepEqual(nativeInlinePermissionSpec("claude-native", "claude-code")?.args, {
     ask: "default",
     auto: "auto",
   });
   assert.equal(nativeInlinePermissionSpec("hooks", "claude-code"), null);
-  assert.equal(nativeInlinePermissionSpec("codex", "codex"), null);
+  assert.equal(nativeInlinePermissionSpec("opencode", "opencode"), null);
+  assert.deepEqual(nativeInlinePermissionSpec("codex", "codex")?.args, {
+    ask: "ask",
+    auto: "auto",
+    full: "full",
+  });
 });
 
 test("CLI 自己报过这一轮结束，读屏没认出输入框也不当成在等人", () => {
@@ -465,4 +601,164 @@ test("Agent 退出 / 重开时保留可恢复会话 id：刚接回或已聊过�
     }),
     null,
   );
+});
+
+test("shouldAcceptChannelLiveText：快回合 150ms 内收尾照收预览，已处理的旧回合与重挂陈旧快照绝不回灌", () => {
+  const now = 100_000;
+  const open = snap({ agent: "kimi", kind: "acp", connection: "connected", turn: { ...turn("running"), seq: 2 }, liveText: "流式中" });
+  assert.equal(shouldAcceptChannelLiveText(open, null, null, now), true);
+
+  // 极短回合在 150ms 合并窗口内一次走完 TurnStart → TextDelta → TurnEnd（seq 跳了且 endedAt 已有值）
+  const prevEnded = snap({ agent: "kimi", kind: "acp", connection: "connected", turn: { ...turn("completed"), seq: 1, endedAt: now - 3000 }, liveText: "上一轮" });
+  const fastEnded = snap({ agent: "kimi", kind: "acp", connection: "connected", turn: { ...turn("completed"), seq: 2, endedAt: now - 50 }, liveText: "秒回答案" });
+  assert.equal(shouldAcceptChannelLiveText(fastEnded, prevEnded, now - 3000, now), true, "首次观测到快回合收尾应接收 liveText");
+
+  // 同一轮收尾已被处理过（endedAt === lastHandledEndAt），之后再来无关快照绝不把旧正文重新写回
+  assert.equal(shouldAcceptChannelLiveText(fastEnded, fastEnded, now - 50, now + 100), false);
+
+  // 页面重挂 / 接回已有进程时拿到很久以前结束的旧回合（prev === null 且超过 5 秒）：不当实时预览
+  const staleMount = snap({ agent: "codex", kind: "codex", connection: "connected", turn: { ...turn("completed"), seq: 1, endedAt: now - 60_000 }, liveText: "陈旧正文" });
+  assert.equal(shouldAcceptChannelLiveText(staleMount, null, null, now), false);
+
+  // hooks / 断开通道一律不收
+  assert.equal(shouldAcceptChannelLiveText(snap({ kind: "hooks", turn: turn("running"), liveText: "x" }), null, null, now), false);
+});
+
+test("nativeCanInlineModel / nativeCanInlineEffort / nativeEffortLevels：按协议上报判定原地热切", () => {
+  const acpSnap = snap({
+    agent: "qwen",
+    kind: "acp",
+    connection: "connected",
+    nativeConfig: {
+      model: "qwen3-coder-plus",
+      models: ["qwen3-coder-plus", "qwen3-max"],
+      canSetModel: true,
+      effort: "medium",
+      effortOptions: ["none", "default", "low", "medium", "high"],
+      canSetEffort: true,
+    },
+  });
+  assert.equal(nativeCanInlineModel(acpSnap), true);
+  assert.equal(nativeCanInlineModel(acpSnap, "qwen3-max"), true);
+  assert.equal(nativeCanInlineModel(acpSnap, "QWEN3-MAX"), true);
+  assert.equal(nativeCanInlineModel(acpSnap, "custom-model"), false);
+  assert.equal(nativeCanInlineModel({ ...acpSnap, connection: "disconnected" }, "qwen3-max"), false);
+
+  assert.equal(nativeCanInlineEffort(acpSnap), true);
+  assert.equal(nativeCanInlineEffort(acpSnap, "off"), true);
+  assert.equal(nativeCanInlineEffort(acpSnap, "high"), true);
+  assert.equal(nativeCanInlineEffort(acpSnap, ""), true);
+  assert.equal(nativeCanInlineEffort(acpSnap, "max"), false);
+  assert.deepEqual(nativeEffortLevels(acpSnap), ["off", "low", "medium", "high"]);
+
+  // Claude 原生：无模型白名单限制，任意非空模型可原地热切，思考档不支持原地热切
+  const claudeSnap = snap({
+    agent: "claude-code",
+    kind: "claude-native",
+    connection: "connected",
+    nativeConfig: {
+      model: "claude-sonnet-4-5",
+      models: [],
+      canSetModel: true,
+      effort: null,
+      effortOptions: [],
+      canSetEffort: false,
+    },
+  });
+  assert.equal(nativeCanInlineModel(claudeSnap, "claude-opus-4-5"), true);
+  assert.equal(nativeCanInlineEffort(claudeSnap, "high"), false);
+
+  // Kimi thinking 开关（off / on）允许任意正思考档映射到 on
+  const kimiSnap = snap({
+    agent: "kimi",
+    kind: "acp",
+    connection: "connected",
+    nativeConfig: {
+      model: null,
+      models: [],
+      canSetModel: false,
+      effort: "on",
+      effortOptions: ["off", "on"],
+      canSetEffort: true,
+    },
+  });
+  assert.equal(nativeCanInlineModel(kimiSnap, "kimi-k2"), false);
+  assert.equal(nativeCanInlineEffort(kimiSnap, "high"), true);
+  assert.equal(nativeCanInlineEffort(kimiSnap, "off"), true);
+  assert.equal(nativeCanInlineEffort(kimiSnap, ""), false);
+});
+
+test("channelContextUsage / channelLivePlan：断连时清零，连接时透传 ACP 实时用量与计划", () => {
+  const active = snap({
+    agent: "grok",
+    kind: "acp",
+    connection: "connected",
+    usage: { used: 38000, size: 128000 },
+    plan: [
+      { text: "核对协议字段", status: "completed" },
+      { text: "接入前端渲染", status: "in_progress" },
+    ],
+  });
+  assert.deepEqual(channelContextUsage(active), { used: 38000, window: 128000 });
+  assert.equal(channelLivePlan(active).length, 2);
+
+  const down = { ...active, connection: "disconnected" as const };
+  assert.equal(channelContextUsage(down), null);
+  assert.deepEqual(channelLivePlan(down), []);
+});
+
+test("Codex 无头按需挂 TUI：权限 / 模型 / 思考档走协议原地热切，/compact 走通道而其余斜杠命令留给按需 TUI", () => {
+  assert.deepEqual(nativeInlinePermissionSpec("codex", "codex"), {
+    command: "",
+    args: { ask: "ask", auto: "auto", full: "full" },
+    midTurn: "now",
+  });
+
+  const codexSnap = snap({
+    agent: "codex",
+    kind: "codex",
+    connection: "connected",
+    nativeConfig: {
+      model: "gpt-5.4",
+      models: [],
+      canSetModel: true,
+      effort: "medium",
+      effortOptions: [],
+      canSetEffort: true,
+    },
+  });
+  assert.equal(nativeCanInlineModel(codexSnap, "gpt-5.4-mini"), true);
+  assert.equal(nativeCanInlineEffort(codexSnap, "high"), true);
+  assert.equal(nativeCanInlineEffort(codexSnap, ""), true);
+  assert.equal(nativeCanInlineEffort({ ...codexSnap, connection: "disconnected" }, "high"), false);
+  // 非 Codex 且 effortOptions 为空时仍不允许原地热切思考档
+  assert.equal(nativeCanInlineEffort({ ...codexSnap, kind: "acp" }, "high"), false);
+
+  // /compact 在 Codex / OpenCode 原生通道走协议，其余斜杠 / ! 命令照旧按需挂终端
+  assert.equal(wantsChannelSend(true, "/compact", "codex"), true);
+  assert.equal(wantsChannelSend(true, "  /compact  ", "codex"), true);
+  assert.equal(wantsChannelSend(true, "/compact", "opencode"), true);
+  assert.equal(wantsChannelSend(true, "/models", "opencode"), false);
+  assert.equal(wantsChannelSend(true, "/compact", "qwen"), false);
+  assert.equal(wantsChannelSend(true, "/status", "codex"), false);
+  assert.equal(wantsChannelSend(true, "!ls", "codex"), false);
+  assert.equal(wantsChannelSend(false, "/compact", "codex"), false);
+
+  // OpenCode 无头通道：同连接注册模型可原地热切，换网关外模型自动回落重开
+  const ocSnap = snap({
+    agent: "opencode",
+    kind: "opencode",
+    connection: "connected",
+    nativeConfig: {
+      model: "e2e-default",
+      models: ["e2e-default", "e2e-picked"],
+      canSetModel: true,
+      effort: null,
+      effortOptions: [],
+      canSetEffort: false,
+    },
+  });
+  assert.equal(nativeCanInlineModel(ocSnap, "e2e-picked"), true);
+  assert.equal(nativeCanInlineModel(ocSnap, "other-provider-model"), false);
+  assert.equal(nativeCanInlineEffort(ocSnap, "high"), false);
 });

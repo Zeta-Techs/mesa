@@ -459,6 +459,14 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 工作概览与后台任务面板补齐「子 Agent」与「对话内后台任务」实况
+
+用户对照 Antigravity 概览卡询问 Mesa 工作概览能否展示当前对话的子 Agent 清单与后台命令，经核对现有数据通道（无需新增后端协议）并拍板加上：① `src/right-pane.ts` 新增纯逻辑 `extractSessionWorkItems`，合并对话历史 `tool_use`/`tool_result` 与实时通道 `liveTools`，统一汇总各家子 Agent（`Agent`/`Task`/`invoke_subagent`/`spawn_agent`/`swarm add` 及 `parentId` 实时子步骤计数）与对话内后台命令（`run_in_background`/`IsDaemon`/`Monitor`/异步转后台命令，剔除普通命令并感知 `manage_task`/`taskstop` 停止状态）；② `RightPaneOverview` 保持零空态噪音原则，仅在存在数据时于底部新增「子 Agent (N)」与「后台任务 (N)」两小节（各露最多 3 条 + **查看全部**），点击直达右栏并定位展开；③ `RightPaneTasks` 升级支持「全部 / 子 Agent / 任务 / 端口」筛选与输出展开，右栏底条仅在存在活跃进行项时自动浮现。细则见 `docs/conventions/terminal.md`「统一右侧工作栏与对话顶栏三键」。
+
+### 2026-12-02 · 对话顶栏右上角彻底统一三键，撤除兼容模式遗留的 `>_` 终端快捷按钮
+
+用户在 macOS 真机点验 `agy` 网关对话时指出：兼容模式聊天在右上角单独留着 `>_` 可一键切去终端，但切过去之后按钮消失、无法一键切回聊天，既不对称又破坏方案 D 三键顶栏的一致性；拍板统一去掉兼容模式的 `>_`。现全模式对话顶栏右上角一律只保留 **工作概览 / 右侧工作栏 / `⋯`** 三键，`topBarModeSpec` 移除 `primaryButton`，聊天与终端互切对称收进 `⋯` 菜单的 **改用终端模式打开 / 改用聊天模式打开** 与快捷键 `⌘⇧T`（Windows `Ctrl+Shift+T`），菜单内来回切时继续挂载 `noteMouseToggleSurface` 快捷键提示。细则见 `docs/conventions/terminal.md`「对话头右上角统一三键与模式切换分流」。
+
 ### 2026-12-02 · 项目群负责人对照 Orca 的 bot 补四处
 
 用户问项目群里的专家角色和 Orca 的每个专家 bot 有什么区别、该怎么优化、能不能像 bot 一样跟每位专家研讨并让它干活。核对后结论：Orca 的 bot 是跟着人走的助手（家目录、人设 `SOUL.md`、自带记忆、盯 Slack 等外部来源、常驻监听、worker 自报完成）；Mesa 的负责人是长在项目某一步的岗位（步骤名、待办箱由程序管、记忆就是简报、有待办才拉起、做完由核验和人审）。骨架不改，人设、常驻、外部来源、嵌套派活都不学，只补四处（设计稿 `docs/design-expert-roster.md` §15 第 63–66 条）：
@@ -467,6 +475,42 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 - 按记录建议放开授权：工位写事实计数；「要你点」档某类单连续 3 次原样批准且交差没退回，程序出卡建议改自己办，你点才改。老项目清单先全关，人很难判断何时放手；建议由程序算，守住 AI 不改授权清单。
 - 团卡写「不做什么」：借 Orca 的「Never」一节，取 §7.1 与 §8.3 现有边界，不写人设。
 - 私聊默认先聊：原设计开工后私聊里每句话都是交代、会进待办开一轮，随口一问也烧额度；改为默认只读作答，干活靠你点「交给他做」或它经新 `mesa_helper propose-task` 请 Mesa 出卡由你点，哪句话算派活仍由人点、程序记账。
+
+### 2026-12-01 · 侧边对话接入流式取消与 Codex `app-server` 原生无落盘分叉；项目助手一档经 ACP 扩展至 Kimi Code
+
+主聊天全部十家 CLI 迁至原生协议后，用户追问侧边对话（`/btw`）与项目助手是否需同步更新协议，经分析利弊并获拍板「执行三项高收益演进、不做项目助手常驻进程池」：① **侧边对话实时流式与真取消**：`chat_ask_aside` 复用项目助手同源 `StreamState` 经 `aside-stream-<streamId>` 边跑边推脱敏正文与只读步骤，新增 `chat_ask_aside_cancel` 真正终止后台子进程/分叉回合，关栏/切会话/卸载自动取消；Claude 官方订阅因合规红线继续保持单次 `claude -p --fork-session --no-session-persistence` 而不改双向控制协议；② **Codex 侧边对话零冷启动无落盘分叉**：真机探针核实 `codex 0.172.0` `app-server` 支持 `thread/fork`（`ephemeral: true`、`sandbox: "read-only"`、`approvalPolicy: "never"`），在主线程流式忙时仍可并发分叉并在 63ms 内读全记忆、零新增 rollout 文件、写文件 100% 拦下且支持 `turn/interrupt` 与 `thread/unsubscribe`；`ask_aside.rs` 在主对话为运行中 Codex 且侧边同连接（不跨网关串凭据）时直连该私有 `app-server` 短连 WebSocket，不可用时静默回落 `codex exec --ephemeral`；③ **项目助手一档扩展至 Kimi Code（一等 CLI）**：真机探针核实 `kimi 2.8.1` `kimi acp` 的 `session/new` / `session/load` 原生支持 `mcpServers` 直曝全部 `mcp__mesa__*` 工具（`-p` 模式无 `--mcp-config` 旗标），叠加 `session/set_mode("plan")` + 宿主 fail-closed 白名单拦截 `Bash`/`Write`/`Edit`/`Agent`/`FetchURL`，同时补齐逐字流式、原生多模态图片块直传与 `session/cancel`；同批探针测得 Gemini CLI 0.71.1 忽略 `mcpServers`、维护级 Qwen 0.28.4 / CodeBuddy 2.186.0 / Grok 1.0.92 将 MCP 工具藏在延迟搜索后未直曝，故不强扩一档、保持第二档 Rust 真源回落；项目助手属低频按需问答，不做跨项目常驻进程池以免浪费内存。
+
+### 2026-12-01 · 运行页右侧工作栏与对话顶栏重构（方案 D · 按需动态标签 + 概览浮层 + 空态启动页）
+
+用户对照成熟桌面客户端审视 Mesa 右侧栏并交互式对比四套方案后拍板 **方案 D**，以 Mesa 自身克制、功能化的视觉语言统一收编右侧全部伴生能力：① **单一右侧伴生栏消除双栏冲突**：原先独立的 `asideSlot`（侧边对话）与 `rightPane`（文件 / 改动）合并为同一右侧工作栏，按需承载 **文件 / 改动 / 终端 / 本地预览 / 侧边对话 / 后台任务** 六大模块；标签按需经 `+` 分组菜单（上组高频创作视图、下组辅助视图）动态开合，全关或空态展开落回 **空态启动页**（支持文件名搜索、`:PORT` / URL 直达预览与本轮修改文件芯片），右上角「铺满 / 收起」恒定固定，底部后台状态条仅在存在活跃 Run 或监听端口且未停留在「后台任务」时出现；② **对话顶栏零红点极简 + 三段式 `⋯` 菜单**：取消图标角标圆点，以 **工作概览** 浮层承接跨模块实时状态并一步直达；`⋯` 菜单按「对话动作（搜索 / 重命名 / 分叉 / 导出 Markdown）· 模式与接力（切换模式 / 外部终端继续 / 客户端打开 / 文件夹显示 / 随手聊转为项目）· 停止（中性色，不染危险红）」三组收纳；③ **六大模块内功与现有后端零新增命令复用**：文件树默认过滤 `__pycache__` / `node_modules` / `.venv` 等噪音目录并支持多文件子标签，Markdown 衬线/字号收进 `Aa` 浮层；改动面板新增文件名筛选、Diff 行内 `+` 批注打包回流主对话，以及非 Git 目录列出本轮修改文件并支持一键 `ensure_git_repo`；辅助终端以 `shell_spawn` + `pty_subscribe` / `pty_ack` 懒启动，经 `createPortal` 在右栏与主对话底抽屉间无损迁移；本地预览专注 `portwatch` 本地端口与 `HtmlPreview` 本地 HTML（不替代外部浏览器）；后台任务复用 `active_background_runs` 与 `list_listening_ports`。纯状态逻辑沉淀在 `src/right-pane.ts`（`tests/right-pane.test.ts` + `tests/right-pane-ui.test.ts`），快捷键（`⌘;` / `⌃\`` / `⇧⌘G` / `⇧⌘E` / `⇧⌘B`）避让 `mod+j`、`mod+shift+f` 与 `mod+e`。
+
+### 2026-12-01 · 警告色降饱和为暖沙琥珀，中断提示改中性灰，审批卡/方案卡改高对比中性主色（方向 A）
+
+用户看截图指出「这一轮已中断，可以继续输入。」整句亮黄字及多处审批卡高饱和琥珀色刺眼，经深/浅双主题对照页拍板 **方向 A（极简中性高对比）**：① 深色主题 `--color-warn-text` 由荧光黄 `#f0c010` 降至低饱和暖沙琥珀 `#d4a759`，`--color-warn` 按画布 14% 混色（对齐 2026-11-15 柔和绿口径）；② 常规中断回执改为中性灰（`text-l3` + 停止小圆标），重试/断连/待拍板提示改中性正文 `text-l2` + 左侧暖沙小点，不再整行染黄；③ 审批卡、提问卡、方案确认卡与本轮改动批注的主操作按钮、默认序号与多选勾统一改用 `bg-l1 text-canvas`（深色柔白底黑字、浅色深墨底白字），风险提示条改为左细线 + 仅图标暖沙色 + 正文浅白灰；亮琥珀 `--color-mesa-amber` 收归输入光标、发送块与品牌光标动效等极小面积点缀。同步更新 `docs/conventions/design-system.md`。
+
+### 2026-12-01 · 撤除聊天层「和终端对不上」一键对照反馈
+
+用户截图指出最新回答底部的「和终端对不上」图标已可移除，并拍板彻底撤除该功能（原 2026-10-30 为兼容读屏聊天层设立）：聊天层现已默认原生协议，多数会话本就没有后台终端画面可对照，最新回答底栏与确认卡/说明页里常驻反馈入口显得冗余。移除三处入口（最新回答底部、确认卡右上角、模型菜单说明底栏）、`src/chat-mismatch.ts`、`TerminalPage reportChatMismatch`、`TerminalView terminalText` 与后端 `feedback_chat_snapshot` 命令；反馈统一走顶栏帮助菜单「反馈与提需求」。保留 `FeedbackModal` 的通用预填事件（迁入 `src/feedback.ts` 为 `FEEDBACK_PREFILL_EVENT` / `FeedbackPrefill`）与 `submit_feedback` 的 `chat_snapshot` 出站脱敏，继续供项目助手「报告给开发者」复用。细则见 `terminal.md`「聊天和终端对不上」条。
+
+### 2026-12-01 · Codex 与 OpenCode 聊天模式改用无头后台服务 + 原生审批卡 + 按需零重启挂远程 TUI
+
+用户指出此前 Codex / OpenCode 聊天层同时常驻后台服务与后台远程 TUI（靠 ConPTY 转发并从 TUI 菜单兜底审批）既浪费资源又增加 Windows ConPTY 风险，拍板按三步演进至「平时只起服务端、用到终端再按需挂 TUI」终态（Claude 官方订阅仍保持终端 + hooks）：① **Windows 实测摸底**：`codex 0.172.0` 双客户端单标签净增 +3 进程 / +178.1 MB WS / +54.6 MB Priv（未计前端 xterm/WebGL），审批挂起或流式输出途中晚挂 `codex resume <tid> --remote` 可无缝补画，仅 0 轮未落 rollout 线程需直起不带 `resume` 的 `--remote`；同日实测 `opencode 1.19.6` 单个 Bun `opencode.exe` 占 230–360 MB WS / 380–536 MB Priv 且 1.x 原生具备 `opencode serve` + `opencode attach <url> --dir <cwd> --session <sid>`，1.x 与 2.x 均可直接走无头按需挂载；② **Codex 原生结构化审批卡**：`app-server` `initialize` 声明 `experimentalApi: true`，完整消费命令与文件修改审批的 `availableDecisions`（前缀规则、网络白/黑名单、本会话允许、拒绝/取消），`menuOutgrowsChannel` 不再强制把 Codex 审批退回读终端菜单；③ **统一无头启动与按需挂载（`pty_attach_lazy_tui`）**：聊天模式（非分叉）对 Codex 仅起 `codex app-server`、对 OpenCode 1.x/2.x 仅起 `opencode serve`，`PtyEntry.live` 留空并延迟建 `xterm.js`/WebGL，发话 / 停止 / 审批 / `/compact` 与协议内热切（Codex 走 `thread/settings/update` 保留口径 C `writableRoots`；OpenCode 同连接模型热切走 1.x `prompt_async.model` / 2.x `/api/session/<sid>/model`，且 `full`/`plan` 权限折进 `OPENCODE_CONFIG_CONTENT`）全走官方协议，**无头态一律等建线/接回回包后再放出 `Session` 杜绝首句竞态**；仅切终端、执行 TUI 独有斜杠 / `!` 命令或遇到非标准 TUI 提问时经异步命令 `pty_attach_lazy_tui` 零重启挂到同一运行中后台服务与 `pty_id`。修正 2026-11-27「Codex / OpenCode 保持常驻双客户端」与 2026-11-26「`/model --reasoning` 交终端」两处口径；细则见 `docs/design-chat-native-mode.md` 第 1 期收尾第 6、8、9 项与 §五。
+
+### 2026-11-30 · Qwen 原生模式由 Dual Output 改走 ACP
+
+用户问各家协议能否换得体验更好，核对本机后只 Qwen 值得换：Dual Output 停止只能按 Esc、审批只回允许 / 拒绝、换档要重开；`qwen --acp`（0.28.4）补齐 `session/cancel`、全套审批选项、四档原地热切与 `session/load`，代价是不再与终端同进程。用户拍板「改成 ACP」。OpenCode（自家 HTTP 接口更好）与 Codex（没有 ACP）不换。Qwen 的两项「总是允许」都写进它的设置文件：卡上只给「这个项目里都允许：<规则>」并照实写明，不给写全局那项。细则 `docs/design-chat-native-mode.md`「Qwen 原生模式由 Dual Output 改走 ACP」。
+
+### 2026-11-29 · 撤掉纯协议原生聊天的「运行日志」入口
+
+用户看过新版确认卡后拍板：「查看日志」没什么实际用途，卡片上不显示，聊天页也不放这个入口。撤掉 `NativeLogDrawer` 与它的全部入口（对话头右上角图标、确认卡 / 提问卡右上角「查看日志」、`/terminal`、模型菜单说明底栏）；纯协议原生要看终端统一走 `⋯`「改用终端模式打开」（切前确认）。推翻 2026-11-27「原 `>_` 位置换成运行日志」。后端 `pty_native_log` 环形缓冲未动。细则 terminal.md「对话头右上角三路分流」。
+
+### 2026-11-29 · 聊天确认卡 / 提问卡参照成熟客户端补齐：风险行、点了就锁、带话拒绝、序号选、确认页回看
+
+用户要求审批卡、提问卡「根据成熟客户端优化一下设计」。调研 Zed、VS Code、T3 Code、Codex TUI 源码与 Claude Code / Cursor 官方文档后，在 Mesa 现有骨架上补五处：①删文件 / 强推 / 丢改动 / 提权 / 下载即执行 / 改磁盘 / 删库 / 项目外路径 / 看不见的字符写成卡上风险行，**有风险不给「本会话都允许」**；②经官方通道回的审批点了就锁、换一行回执（8 秒兜底放开）；③按钮悬停写明范围；④原生 Claude 审批开着时输入框写的话 = 带话拒绝（原先 ACP 回合未结束会把这句挡下，与占位「或者直接回复」不符）；⑤提问卡序号选、未答计数、确认页点题回改。否决：拒绝快捷键、离屏悬浮副本、范围下拉。同日用户补充「优化所有卡片」：锁定改为按选项带回执（只给一次性起事的动作：换连接、重启、退出登录、一键改认证、方案开工 / 改方案），兼容模式审批卡也挂风险行但不改终端原文选项，信任卡标题改问句、路径另起一行、主目录写成风险，长说明折叠，终端摘录贴底跟随。细则 design-system.md「等你决定」2026-11-29 段。
+
+### 2026-11-27 · 工作界面收口为「聊天 / 终端」单一预设，聊天模式默认原生并摘掉测试版标签
+
+用户在实测原生模式后拍板彻底拆清聊天模式与终端模式：工作界面按用户单一预设决定（设置 → 外观 **工作界面：聊天 / 终端**，复用 `openSurface`，默认聊天；移除设置里的「新建对话默认开启原生模式」和模型菜单里的每对话原生开关）。① **聊天模式默认原生且摘掉「测试版」标签**，用四道工程护栏替代原测试版保护：ACP / Claude 原生启动失败自动回落兼容模式继续（未登录直接引去终端登录）、每日双平台金丝雀继续跑作告警、本机 CLI 新于核对版本时保留提醒并附「改用终端模式打开」按钮、Windows 真机冒烟覆盖；② **兼容模式保留既有测试版标**：Claude 官方订阅账号、Antigravity 第三方网关、ACP 分叉回落与启动自动回落的对话继续走后台终端 + 读屏聊天层，沿用 `chat-fidelity.ts` 分档与测试版标记；③ **Codex / Qwen / OpenCode 保持双客户端**（保留 PTY 以承接斜杠/`!` 命令、Qwen Esc 停止、进程树回收与零重启模式切换）；④ **推翻 2026-11-26「终端模式保留且默认、原生标测试版」**。决策正文 `product-decisions.md`「单一工作界面预设与聊天层原生模式」。
 
 ### 2026-12-01 · 编程套餐密钥：网关测试不直连、后台自动挑连接不挑套餐
 

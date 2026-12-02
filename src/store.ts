@@ -120,8 +120,6 @@ export interface AppSettings {
   notificationsEnabled: boolean;
   /** 会话自动命名（默认开）：聊完起名 + 打开对话页补名去重；关 = 全停，手改标题不受影响 */
   autoTitleSessions?: boolean;
-  /** 新建对话默认开启聊天层原生模式（默认关）：仅影响新建对话，已开对话保留各自选择 */
-  chatNativeDefault?: boolean;
   /** 关主窗口时留在后台（默认开；Mac 藏窗口、Windows 收进托盘）；false = 关窗口即退出。见 window_close.rs */
   closeToBackground?: boolean;
   /** 桌宠（2026-11-09，desk_pet.rs）：在桌面上显示小桌；冒话 important | quiet；大小 small | normal | large */
@@ -230,7 +228,7 @@ export interface AppSettings {
   hotkeyPages?: Record<string, string>;
   /** 底部状态栏统一开关（默认开）：终端层与聊天层同进退；关 = 两层都不显示（旧 statusBarInChat 已迁移） */
   statusBar?: boolean;
-  /** 打开对话时先显示哪一层（默认聊天）：进入 Agent 对话的入口都跟它走，见 tab-surface.ts */
+  /** 工作界面预设（默认聊天，聊天模式默认走各家原生协议；终端模式走原生 TUI，见 tab-surface.ts） */
   openSurface?: "chat" | "terminal";
   /** 向 Agent 主动告知终端底色（Windows 专用，默认开）：ConPTY 吞掉 OSC 10/11
       底色查询，浅色主题下 Agent 会回落深色；开 = attach 后主动推当前主题前景/底色 */
@@ -397,9 +395,8 @@ export interface PendingTerminal {
   effort?: string | null;
   /** @deprecated 用 permission；true 等同 discuss */
   readonly?: boolean;
-  /** 写死这次落在哪一层，不跟设置「打开对话时先显示」走（tab-surface.ts）。只给两类入口用：
-      「新对话」固定 chat；没有对话可看的固定 terminal（MCP 登录、自定义运行时、「去终端看看」）。
-      缺省 = 新开的标签跟设置、切回已开着的标签不动 */
+  /** 写死这次落在哪一层，不跟设置「工作界面」走（tab-surface.ts）。只给没有对话可看的纯终端类入口用
+      （MCP 登录、自定义运行时、「去终端看看」等）；缺省 = 新开的标签跟设置、切回已开着的标签不动 */
   surface?: "chat" | "terminal";
   /** 复用键：已有同 key 标签时切换到它而不是新开（「跟 AI 商量一下」等
       重复入口防标签堆积）。只有工作区键（ws:）进重启持久化白名单，别的恢复占位不参与复用 */
@@ -808,6 +805,8 @@ interface AppState {
     sessionId: string,
     tabId: string | null,
   ) => void;
+  /** 标签关闭时兜底清理归属该 tabId 的全部 liveSessions 登记，防止残留死 tabId 导致侧栏无法重开 */
+  clearLiveSessionsForTab: (tabId: string) => void;
   /** 对话页 → 终端页的焦点跳转请求（终端页消费并清空） */
   focusTabId: string | null;
   focusTab: (tabId: string | null) => void;
@@ -1278,6 +1277,21 @@ export const useAppStore = create<AppState>((set, get) => {
         return { liveSessions: next };
       }
       stopped.set(key, Date.now());
+      return { liveSessions: next, sessions: quietStoppedSessions(s.sessions, stopped) };
+    }),
+  clearLiveSessionsForTab: (tabId) =>
+    set((s) => {
+      let changed = false;
+      const next = { ...s.liveSessions };
+      const now = Date.now();
+      for (const [key, holder] of Object.entries(next)) {
+        if (holder === tabId) {
+          delete next[key];
+          stopped.set(key, now);
+          changed = true;
+        }
+      }
+      if (!changed) return s;
       return { liveSessions: next, sessions: quietStoppedSessions(s.sessions, stopped) };
     }),
   focusTabId: null,

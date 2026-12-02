@@ -15,6 +15,8 @@ use tauri::{AppHandle, Emitter, Manager};
 const FRAME: Duration = Duration::from_millis(16);
 /// 隐藏标签的输出缓冲上限（1 MB）
 const BACKLOG_CAP: usize = 1024 * 1024;
+/// 纯协议原生模式（stdio-bridge）运行日志环形缓冲上限（64 KB）：整页重载/重挂或打开日志抽屉时回放
+const NATIVE_LOG_CAP: usize = 64 * 1024;
 /// 可见时合帧缓冲上限（256 KB）：超限无视帧周期立即 flush。
 /// 从 4 MB 收紧：高速输出下更早 flush，pending 不会在大块场景里堆到 MB 级
 const PENDING_CAP: usize = 256 * 1024;
@@ -25,10 +27,25 @@ const TRUNC_MARK: &str = "[…后台期间输出过多，较早画面未保留�
 /// 子进程开启 bracketed paste 模式（DECSET 2004）时输出的序列
 const BRACKETED_PASTE_ON: &[u8] = b"\x1b[?2004h";
 
-struct PtyEntry {
+/// 实际打开的 PTY 与子进程句柄；无头 Codex / OpenCode 按需挂 TUI 模式在挂载前为 None
+struct LivePty {
     writer: crate::pty_input::PtyInput,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
+}
+
+#[derive(Clone)]
+enum LazyTuiConfig {
+    Codex(crate::chat_channel::CodexLazyTuiConfig),
+    OpenCode(crate::chat_channel::OpenCodeLazyTuiConfig),
+}
+
+struct PtyEntry {
+    live: Option<LivePty>,
+    /// 无头模式托管的服务进程号（Codex app-server / OpenCode serve，供关窗守卫 / cwd 探查 / 兜底清理）
+    headless_pid: Option<u32>,
+    /// 按需挂载远程 TUI 的启动材料；`live.is_none() && lazy_attach.is_some()` 表示处于未挂 TUI 的轻量态
+    lazy_attach: Option<LazyTuiConfig>,
     /// 标签可见才推流；不可见时输出进 backlog（优化 2）
     visible: Arc<AtomicBool>,
     /// 前端输出通道与隐藏期积压（同一把锁，补发严格先于实时块）
@@ -51,6 +68,14 @@ struct PtyEntry {
     shell_kind: Option<ShellKind>,
     /// 该进程按原生模式纯协议运行时启动（PTY 里是 stdio-bridge）：重新接回已有 PTY 时照实回传，防退回读屏
     native_runtime: bool,
+    /// 启动它的标签号（进了 MESA_IMAGE_TAB / CCODE_TAB_ID，进程活着就改不了）；别的标签接回时据此记出图转向
+    origin_tab: Option<String>,
+}
+
+impl PtyEntry {
+    fn is_lazy_tui(&self) -> bool {
+        self.live.is_none() && self.lazy_attach.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,13 +101,18 @@ impl PtyManager {
             .lock()
             .unwrap()
             .drain()
-            .map(|(_, e)| e)
             .collect();
         let mut workers = Vec::new();
-        for entry in entries {
+        for (id, entry) in entries {
             entry.flow.close();
             workers.push(std::thread::spawn(move || {
-                terminate_pty_child(entry.child);
+                crate::chat_channel::close_for_pty(&id);
+                if let Some(live) = entry.live {
+                    terminate_pty_child(live.child);
+                }
+                if let Some(pid) = entry.headless_pid {
+                    kill_process_tree(pid);
+                }
                 if let Some(id) = entry.run_id {
                     let _ = crate::runs::close_run_with_result(
                         &id,
@@ -105,8 +135,8 @@ impl PtyManager {
     }
 
     /// 这条 Run 已经有活 PTY（标签还在或热更新后前端丢了引用）。
-    /// 再 spawn 会抢锁报「此运行已在启动或执行中」——应把现成 PTY（含是否原生协议运行时）交回去接着用。
-    pub(crate) fn pty_for_run(&self, run_id: &str) -> Option<(String, bool)> {
+    /// 再 spawn 会抢锁报「此运行已在启动或执行中」——应把现成 PTY（含是否原生协议运行时、是否按需挂 TUI）交回去接着用。
+    pub(crate) fn pty_for_run(&self, run_id: &str) -> Option<(String, bool, bool)> {
         let id = run_id.trim();
         if id.is_empty() {
             return None;
@@ -116,11 +146,11 @@ impl PtyManager {
             .unwrap()
             .iter()
             .find(|(_, entry)| entry.run_id.as_deref() == Some(id))
-            .map(|(pty_id, entry)| (pty_id.clone(), entry.native_runtime))
+            .map(|(pty_id, entry)| (pty_id.clone(), entry.native_runtime, entry.is_lazy_tui()))
     }
 
     pub(crate) fn pty_id_for_run(&self, run_id: &str) -> Option<String> {
-        self.pty_for_run(run_id).map(|(pty_id, _)| pty_id)
+        self.pty_for_run(run_id).map(|(pty_id, _, _)| pty_id)
     }
 
     /// 返回指定工作区里仍存活、会阻止移除工作树的终端类型。
@@ -324,11 +354,25 @@ fn drain_backlog(backlog: &mut Vec<u8>) -> Option<String> {
     Some(text)
 }
 
+/// 追加到纯协议原生日志环形缓冲；超限时从头部按 UTF-8 边界丢弃
+fn native_log_push(buf: &mut Vec<u8>, bytes: &[u8]) {
+    buf.extend_from_slice(bytes);
+    if buf.len() > NATIVE_LOG_CAP {
+        let mut drop = buf.len() - NATIVE_LOG_CAP;
+        while drop < buf.len() && !is_utf8_boundary(buf[drop]) {
+            drop += 1;
+        }
+        buf.drain(..drop);
+    }
+}
+
 /// 前端的输出通道（pty_subscribe 交来，每次 attach 新建一条）与隐藏期积压放在同一把锁下：
-/// 补发严格先于之后的实时块。还没接上通道时与隐藏时一样进 backlog，接上再补发
+/// 补发严格先于之后的实时块。还没接上通道时与隐藏时一样进 backlog，接上再补发；
+/// 纯协议原生运行时（native_log = Some）额外保留最近 64 KB 环形日志，重挂或抽屉随时可回放
 #[derive(Default)]
 struct OutputSink {
     backlog: Vec<u8>,
+    native_log: Option<Vec<u8>>,
     channel: Option<Channel>,
 }
 
@@ -444,6 +488,9 @@ fn send_counted(flow: &FlowGate, units: usize, send: impl FnOnce() -> bool) -> b
 /// 与 pty_set_visible / pty_subscribe 共用 sink 锁，保证补发严格先于实时块。
 /// 返回值 = 要照发给后台标签的带外信号（调用方 emit pty-signal）
 fn route_output(sink: &mut OutputSink, visible: bool, flow: &FlowGate, text: String) -> Option<String> {
+    if let Some(log) = sink.native_log.as_mut() {
+        native_log_push(log, text.as_bytes());
+    }
     if visible && sink.channel.is_some() {
         if let Some(back) = drain_backlog(&mut sink.backlog) {
             send_frame(sink, flow, back);
@@ -601,14 +648,14 @@ fn shift_enter_pieces(body: &str) -> Vec<Vec<u8>> {
 }
 
 /// 向指定 PTY 的独立队列写字节；只在查找 writer 句柄时持全局表锁。
-/// PTY 已消失（标签被秒关）时返回 Err，由调用方决定是否静默。
+/// PTY 已消失（标签被秒关）或无头模式尚未挂载 TUI 时返回 Err，由调用方决定是否静默。
 fn write_pty_bytes(manager: &PtyManager, pty_id: &str, bytes: &[u8]) -> Result<(), String> {
     let writer = manager
         .entries
         .lock()
         .unwrap()
         .get(pty_id)
-        .map(|entry| entry.writer.clone())
+        .and_then(|entry| entry.live.as_ref().map(|l| l.writer.clone()))
         .ok_or("终端不存在或已退出")?;
     writer.write(bytes)
 }
@@ -640,6 +687,9 @@ pub struct SpawnResult {
     pub proxy_down: Option<String>,
     /// 这次按原生模式的纯协议运行时起了（PTY 里是 stdio 桥）；要了原生但这家 / 这个版本不支持、找不到桥时为 false（照旧终端模式）
     pub native_runtime: bool,
+    /// 这次按无头服务起了（Codex app-server / OpenCode serve，尚未开 PTY 与 TUI）；前端推迟建 xterm，切到终端或发斜杠命令时再调 `pty_attach_lazy_tui`
+    #[serde(default)]
+    pub lazy_tui: bool,
 }
 
 /// 支持 --session-id <uuid> 的 agent（AgentSpec.fixed_session_id；matrix：claude-code、qwen、codebuddy），
@@ -692,23 +742,8 @@ fn pty_agent_env() -> Vec<(String, String)> {
     env
 }
 
-/// 在 PTY 中拉起进程并登记到管理器，输出经 `pty_subscribe` 通道推送（带 `pty_ack` 流控），
-/// 退出与后台信号走 `pty-exit-<id>` / `pty-signal-<id>` 事件（无 `pty-output` 事件）。
-fn spawn_tracked(
-    app: &AppHandle,
-    manager: &PtyManager,
-    mut cmd: CommandBuilder,
-    cwd: &str,
-    purpose: PtyPurpose,
-    run_id: Option<String>,
-    size: PtySize,
-    cwd_file: Option<std::path::PathBuf>,
-    // 这个标签用程序状态（OSC 7501，program_status.rs）当聊天层旁路：答探询、读报告
-    program_status: bool,
-) -> Result<String, String> {
-    if crate::process::shutting_down() {
-        return Err("应用正在退出，拒绝启动终端".into());
-    }
+/// 为 PTY 子进程统一补齐终端能力、工作目录与 Mesa 随包 helper 环境变量（`spawn_tracked` 与 `pty_attach_codex_tui` 共用）
+fn configure_pty_env(cmd: &mut CommandBuilder, cwd: &str, purpose: PtyPurpose, run_id: Option<&str>) {
     // 声明现代终端能力：缺少这些时 CLI 会按哑终端处理，输出退化为黑白
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
@@ -745,63 +780,29 @@ fn spawn_tracked(
         // 看一眼（peek.rs）：同一个 helper；带上这次的 Run，helper 按它找项目、把自己排除在同伴外
         if purpose == PtyPurpose::Agent {
             cmd.env(crate::peek::TOOL_ENV, &tool);
-            if let Some(id) = run_id.as_deref() {
+            if let Some(id) = run_id {
                 cmd.env(crate::peek::RUN_ENV, id);
             }
         }
     }
+}
 
-    let pair = native_pty_system()
-        .openpty(size)
-        .map_err(|e| format!("创建 PTY 失败: {e}"))?;
-
-    let child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| format!("启动进程失败: {e}"))?;
-    // spawn 已成功：后续任一步失败都必须先杀子进程，否则它脱离管理器成为孤儿
-    let reader = match pair.master.try_clone_reader() {
-        Ok(r) => r,
-        Err(e) => {
-            terminate_pty_child(child);
-            return Err(format!("读取 PTY 失败: {e}"));
-        }
-    };
-    let writer = match pair.master.take_writer() {
-        Ok(w) => w,
-        Err(e) => {
-            terminate_pty_child(child);
-            return Err(format!("写入 PTY 失败: {e}"));
-        }
-    };
-
-    let pty_id = uuid::Uuid::new_v4().to_string();
-    let visible = Arc::new(AtomicBool::new(false)); // 默认不可见：前端随即按标签状态标记
-    let sink = Arc::new(Mutex::new(OutputSink::default()));
-    let flow = Arc::new(FlowGate::default());
-    let bracketed_paste = Arc::new(AtomicBool::new(false));
-    LIVE_MANAGER.get_or_init(|| manager.clone());
-    let input = crate::pty_input::PtyInput::new(writer);
-    let query_input = input.clone();
-    manager.entries.lock().unwrap().insert(
-        pty_id.clone(),
-        PtyEntry {
-            writer: input,
-            master: pair.master,
-            child,
-            visible: visible.clone(),
-            sink: sink.clone(),
-            flow: flow.clone(),
-            bracketed_paste: bracketed_paste.clone(),
-            purpose,
-            initial_cwd: cwd.to_string(),
-            run_id: run_id.clone(),
-            cwd_file,
-            shell_kind: None,
-            native_runtime: false,
-        },
-    );
-
+/// 为已打开的 PTY 启动合帧发送线程与读线程（`spawn_tracked` 与 `pty_attach_codex_tui` 共用）
+#[allow(clippy::too_many_arguments)]
+fn start_pty_io_threads(
+    app: AppHandle,
+    entries: Arc<Mutex<HashMap<String, PtyEntry>>>,
+    pty_id: String,
+    reader: Box<dyn Read + Send>,
+    query_input: crate::pty_input::PtyInput,
+    visible: Arc<AtomicBool>,
+    sink: Arc<Mutex<OutputSink>>,
+    flow: Arc<FlowGate>,
+    bracketed_paste: Arc<AtomicBool>,
+    run_id: Option<String>,
+    program_status: bool,
+    native_runtime: bool,
+) {
     let exit_sink = sink.clone();
     let coalescer = Arc::new(FrameCoalescer::new());
     let signal_event = format!("pty-signal-{pty_id}");
@@ -827,15 +828,15 @@ fn spawn_tracked(
         })
     };
 
-    let entries = manager.entries.clone();
-    let id = pty_id.clone();
-    let app = app.clone();
+    let id = pty_id;
     std::thread::spawn(move || {
         let mut reader = reader;
         // bracketed paste 检测的跨块尾部（序列可能恰好被 8KB 读取边界切开）
         let mut scan_tail: Vec<u8> = Vec::new();
-        // 终端能力查询在这里当场答，不等前端（标签在后台时输出进 backlog，前端答就晚了，见 term_query.rs）
-        let mut queries = crate::term_query::QueryScanner::new(program_status);
+        // 终端能力查询在这里当场答，不等前端（标签在后台时输出进 backlog，前端答就晚了，见 term_query.rs）；
+        // 纯协议原生模式（native_runtime = true）在聊天层不创建 xterm，Windows ConPTY 带 INHERIT_CURSOR
+        // 会发 ESC[6n 等宿主回 ESC[1;1R，此处一并就地应答防子进程与 OpenConsole 卡死
+        let mut queries = crate::term_query::QueryScanner::with_headless_dsr(program_status, native_runtime);
         let mut reports = program_status.then(crate::program_status::ReportScanner::default);
         loop {
             // 前端没跟上就先停读（流控，见 FlowGate）
@@ -888,18 +889,22 @@ fn spawn_tracked(
         if let Some(mut entry) = entry {
             forget_cwd_file(&mut entry);
             // wait 失败按异常退出（-1）上报，不误报正常退出
-            let deadline = Instant::now() + Duration::from_secs(2);
-            let code = loop {
-                match entry.child.try_wait() {
-                    Ok(Some(status)) => break status.exit_code() as i64,
-                    Ok(None) if Instant::now() < deadline => {
-                        std::thread::sleep(Duration::from_millis(20))
-                    }
-                    _ => {
-                        terminate_pty_child(entry.child);
-                        break -1;
+            let code = if let Some(mut live) = entry.live {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                loop {
+                    match live.child.try_wait() {
+                        Ok(Some(status)) => break status.exit_code() as i64,
+                        Ok(None) if Instant::now() < deadline => {
+                            std::thread::sleep(Duration::from_millis(20))
+                        }
+                        _ => {
+                            terminate_pty_child(live.child);
+                            break -1;
+                        }
                     }
                 }
+            } else {
+                -1
             };
             if let Some(run_id) = entry.run_id {
                 let status = if code == 0 { "completed" } else { "failed" };
@@ -914,6 +919,103 @@ fn spawn_tracked(
             let _ = app.emit(&exit_event, code);
         }
     });
+}
+
+/// 在 PTY 中拉起进程并登记到管理器，输出经 `pty_subscribe` 通道推送（带 `pty_ack` 流控），
+/// 退出与后台信号走 `pty-exit-<id>` / `pty-signal-<id>` 事件（无 `pty-output` 事件）。
+fn spawn_tracked(
+    app: &AppHandle,
+    manager: &PtyManager,
+    mut cmd: CommandBuilder,
+    cwd: &str,
+    purpose: PtyPurpose,
+    run_id: Option<String>,
+    size: PtySize,
+    cwd_file: Option<std::path::PathBuf>,
+    // 这个标签用程序状态（OSC 7501，program_status.rs）当聊天层旁路：答探询、读报告
+    program_status: bool,
+    // 纯协议原生运行时（PTY 里是 stdio-bridge）：原子置位 native_runtime 并开启 64 KB 环形运行日志
+    native_runtime: bool,
+) -> Result<String, String> {
+    if crate::process::shutting_down() {
+        return Err("应用正在退出，拒绝启动终端".into());
+    }
+    configure_pty_env(&mut cmd, cwd, purpose, run_id.as_deref());
+
+    let pair = native_pty_system()
+        .openpty(size)
+        .map_err(|e| format!("创建 PTY 失败: {e}"))?;
+
+    let child = pair
+        .slave
+        .spawn_command(cmd)
+        .map_err(|e| format!("启动进程失败: {e}"))?;
+    // spawn 已成功：后续任一步失败都必须先杀子进程，否则它脱离管理器成为孤儿
+    let reader = match pair.master.try_clone_reader() {
+        Ok(r) => r,
+        Err(e) => {
+            terminate_pty_child(child);
+            return Err(format!("读取 PTY 失败: {e}"));
+        }
+    };
+    let writer = match pair.master.take_writer() {
+        Ok(w) => w,
+        Err(e) => {
+            terminate_pty_child(child);
+            return Err(format!("写入 PTY 失败: {e}"));
+        }
+    };
+
+    let pty_id = uuid::Uuid::new_v4().to_string();
+    let visible = Arc::new(AtomicBool::new(false)); // 默认不可见：前端随即按标签状态标记
+    let sink = Arc::new(Mutex::new(OutputSink {
+        backlog: Vec::new(),
+        native_log: native_runtime.then(Vec::new),
+        channel: None,
+    }));
+    let flow = Arc::new(FlowGate::default());
+    let bracketed_paste = Arc::new(AtomicBool::new(false));
+    LIVE_MANAGER.get_or_init(|| manager.clone());
+    let input = crate::pty_input::PtyInput::new(writer);
+    let query_input = input.clone();
+    manager.entries.lock().unwrap().insert(
+        pty_id.clone(),
+        PtyEntry {
+            live: Some(LivePty {
+                writer: input,
+                master: pair.master,
+                child,
+            }),
+            headless_pid: None,
+            lazy_attach: None,
+            visible: visible.clone(),
+            sink: sink.clone(),
+            flow: flow.clone(),
+            bracketed_paste: bracketed_paste.clone(),
+            purpose,
+            initial_cwd: cwd.to_string(),
+            run_id: run_id.clone(),
+            cwd_file,
+            shell_kind: None,
+            native_runtime,
+            origin_tab: None,
+        },
+    );
+
+    start_pty_io_threads(
+        app.clone(),
+        manager.entries.clone(),
+        pty_id.clone(),
+        reader,
+        query_input,
+        visible,
+        sink,
+        flow,
+        bracketed_paste,
+        run_id,
+        program_status,
+        native_runtime,
+    );
 
     Ok(pty_id)
 }
@@ -1116,12 +1218,20 @@ fn pty_spawn_sync(
             return Err("原对话还没有记录（一句话都没说过），没有可分叉的内容".into());
         }
     }
+    // 原生模式走 ACP 的家（CodeBuddy / Grok 也在其中）：新会话的 id 由 session/new 当场给，命令行上的 --session-id
+    // 进不了协议（acp_cli_args 不传）。照旧预分配的话 Run 绑上一个永远不会落盘的 id，旁路报来真 id 时
+    // attach_session 拒绝改写，这条 Run 再也对不上它的对话——不预分配，交给旁路报的 id 与标签认领
+    let acp_native = native
+        && fork_session_id.is_none()
+        && crate::chat_channel::acp_native_supported(&agent_id)
+        && (agent_id != "agy" || profile.account_type == profiles::AccountType::Official);
     // 恢复模式：hint = 被恢复的会话；普通模式：claude/qwen 生成新 id 固定文件名；
     // 分叉：能和 --session-id 一起用的家同样当场定下新会话 id
     let session_hint = match (&resume_session_id, &fork) {
         (Some(sid), _) => Some(sid.clone()),
         (None, Some((_, _, true))) => Some(uuid::Uuid::new_v4().to_string()),
         (None, Some((_, _, false))) => None,
+        (None, None) if acp_native => None,
         (None, None) => session_id_for(&agent_id),
     };
     if let (Some(old), Some(rid), Some(new)) = (
@@ -1243,9 +1353,9 @@ fn pty_spawn_sync(
     }
     let opened_id = opened.as_ref().map(|r| r.id.clone());
     if let Some(id) = opened_id.as_deref() {
-        // 这条 Run 的 Codex 还在跑（本机已有 `codex resume <id>`）：把现成 PTY 交回，
+        // 这条 Run 的 Codex 还在跑（本机已有 `codex resume <id>` 或无头 app-server）：把现成 PTY 交回，
         // 不要再 claim/再拉起——否则报「此运行已在启动或执行中」，快速开聊无法恢复。
-        if let Some((existing_pty, adopted_native)) = manager.inner().pty_for_run(id) {
+        if let Some((existing_pty, adopted_native, adopted_lazy)) = manager.inner().pty_for_run(id) {
             crate::sessions::invalidate_scan_cache();
             return Ok(SpawnResult {
                 pty_id: existing_pty,
@@ -1257,6 +1367,7 @@ fn pty_spawn_sync(
                 resume_unwritten: unwritten_session.is_some(),
                 proxy_down: None,
                 native_runtime: adopted_native,
+                lazy_tui: adopted_lazy,
             });
         }
         crate::runs::claim_interactive_start(id, false)?;
@@ -1316,96 +1427,212 @@ fn pty_spawn_sync(
     let mut program = binary_path.clone();
     let mut prompt_dropped = plan.prompt_dropped;
     let native_runtime = native_plan.is_some();
-    let (channel_env, channel) = match native_plan {
-        Some((helper, bridge_args, env, prepared)) => {
-            program = helper;
-            command_args = bridge_args;
-            // 首条指令不进桥的参数、由聊天层经通道发：只有真带了首条指令才算「没带进去」，
-            // 没带时前端不能补打——补的是一个空回车，落进运行日志那一屏（2026-11-26 用户截图 `^[[13u`）
-            prompt_dropped = plan.prompt_dropped || !plan.prompt_args.is_empty();
-            (env, Some(prepared))
+    let mut lazy_tui = false;
+    // Codex / OpenCode 聊天原生模式（非分叉）：只起私有后台服务，不建 PTY、不起后台 TUI；
+    // 用户切到终端模式或发斜杠 / ! 命令时再经 `pty_attach_lazy_tui` 零重启挂上远程 TUI
+    let headless_lazy = (native
+        && native_plan.is_none()
+        && matches!(agent_id.as_str(), "codex" | "opencode")
+        && fork_session_id.is_none()
+        && !crate::process::shutting_down())
+    .then(|| {
+        let mut tui_env: Vec<(String, String)> = plan.env.clone();
+        tui_env.extend(mcp_env.iter().map(|(k, v)| (k.clone(), v.clone())));
+        if let Some(extra) = &extra_env {
+            tui_env.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
-        None => {
-            let (env, prepared) = crate::chat_channel::prepare(
-                &agent_id,
+        if let Some(tab) = &image_tab {
+            tui_env.push((crate::image_gen_chat::TAB_ENV.to_string(), tab.clone()));
+        }
+        let perm_tier = if discuss { Some("discuss") } else { native_mode };
+        match agent_id.as_str() {
+            "codex" => crate::chat_channel::prepare_codex_headless(
                 link_claim_id.as_deref(),
                 &expand_tilde(&cwd),
                 &binary_path,
-                &mut command_args,
+                &command_args,
                 &channel_env_full,
+                &tui_env,
                 &plan.env_remove,
-            );
-            if resume_session_id.is_none() {
-                // 初始 prompt 放最后：位置参数形态（claude/codex）必须是命令行最后一个参数
-                for arg in &plan.prompt_args {
-                    command_args.push(arg.clone());
-                }
-            }
-            (env, prepared)
+                perm_tier,
+                resume_session_id.as_deref(),
+            )
+            .map(|(p, pid, cfg)| (p, pid, LazyTuiConfig::Codex(cfg), "Codex")),
+            "opencode" => crate::chat_channel::prepare_opencode_headless(
+                link_claim_id.as_deref(),
+                &expand_tilde(&cwd),
+                &binary_path,
+                &command_args,
+                &channel_env_full,
+                &tui_env,
+                &plan.env_remove,
+                discuss,
+                native_mode,
+                resume_session_id.as_deref(),
+            )
+            .map(|(p, pid, cfg)| (p, pid, LazyTuiConfig::OpenCode(cfg), "OpenCode")),
+            _ => None,
         }
-    };
-    let mut cmd = crate::process::pty_command(&program, &command_args);
-    for (k, v) in &plan.env {
-        cmd.env(k, v);
-    }
-    // 官方账号模式：剔除继承环境里的残留 API 密钥变量（防静默覆盖账号登录）
-    for k in &plan.env_remove {
-        cmd.env_remove(k);
-    }
-    for (k, v) in &mcp_env {
-        cmd.env(k, v);
-    }
-    if let Some(extra) = &extra_env {
-        for (k, v) in extra {
+    })
+    .flatten();
+    let pty_id = if let Some((mut prepared, server_pid, attach_cfg, svc_name)) = headless_lazy {
+        lazy_tui = true;
+        prompt_dropped = plan.prompt_dropped || !plan.prompt_args.is_empty();
+        let pty_id = uuid::Uuid::new_v4().to_string();
+        LIVE_MANAGER.get_or_init(|| manager.inner().clone());
+        let visible = Arc::new(AtomicBool::new(false));
+        let sink = Arc::new(Mutex::new(OutputSink::default()));
+        let flow = Arc::new(FlowGate::default());
+        let bracketed_paste = Arc::new(AtomicBool::new(false));
+        manager.inner().entries.lock().unwrap().insert(
+            pty_id.clone(),
+            PtyEntry {
+                live: None,
+                headless_pid: Some(server_pid),
+                lazy_attach: Some(attach_cfg),
+                visible,
+                sink,
+                flow,
+                bracketed_paste,
+                purpose: PtyPurpose::Agent,
+                initial_cwd: expand_tilde(&cwd),
+                run_id: opened_id.clone(),
+                cwd_file: None,
+                shell_kind: None,
+                native_runtime: false,
+                origin_tab: None,
+            },
+        );
+        let exit_app = app.clone();
+        let exit_entries = manager.inner().entries.clone();
+        let exit_pty_id = pty_id.clone();
+        crate::chat_channel::set_headless_on_exit(
+            &mut prepared,
+            Arc::new(move || {
+                let exit_app = exit_app.clone();
+                let exit_entries = exit_entries.clone();
+                let exit_pty_id = exit_pty_id.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let removed = {
+                        let mut map = exit_entries.lock().unwrap();
+                        if map.get(&exit_pty_id).is_some_and(|e| e.live.is_none()) {
+                            map.remove(&exit_pty_id)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(mut entry) = removed {
+                        entry.flow.close();
+                        forget_cwd_file(&mut entry);
+                        crate::chat_channel::close_for_pty(&exit_pty_id);
+                        if let Some(run_id) = entry.run_id {
+                            let _ = crate::runs::close_run_with_result(
+                                &run_id,
+                                None,
+                                "failed",
+                                Some(-1),
+                                Some(&format!("{svc_name} 后台服务意外退出")),
+                            );
+                        }
+                        let _ = exit_app.emit(&format!("pty-exit-{exit_pty_id}"), -1i64);
+                    }
+                });
+            }),
+        );
+        crate::chat_channel::start(&app, &pty_id, prepared);
+        pty_id
+    } else {
+        let (channel_env, channel) = match native_plan {
+            Some((helper, bridge_args, env, prepared)) => {
+                program = helper;
+                command_args = bridge_args;
+                // 首条指令不进桥的参数、由聊天层经通道发：只有真带了首条指令才算「没带进去」，
+                // 没带时前端不能补打——补的是一个空回车，落进运行日志那一屏（2026-11-26 用户截图 `^[[13u`）
+                prompt_dropped = plan.prompt_dropped || !plan.prompt_args.is_empty();
+                (env, Some(prepared))
+            }
+            None => {
+                let (env, prepared) = crate::chat_channel::prepare(
+                    &agent_id,
+                    link_claim_id.as_deref(),
+                    &expand_tilde(&cwd),
+                    &binary_path,
+                    &mut command_args,
+                    &channel_env_full,
+                    &plan.env_remove,
+                );
+                if resume_session_id.is_none() {
+                    // 初始 prompt 放最后：位置参数形态（claude/codex）必须是命令行最后一个参数
+                    for arg in &plan.prompt_args {
+                        command_args.push(arg.clone());
+                    }
+                }
+                (env, prepared)
+            }
+        };
+        let mut cmd = crate::process::pty_command(&program, &command_args);
+        for (k, v) in &plan.env {
             cmd.env(k, v);
         }
-    }
-    for (k, v) in &channel_env {
-        cmd.env(k, v);
-    }
-    if let Some(tab) = &image_tab {
-        cmd.env(crate::image_gen_chat::TAB_ENV, tab);
-    }
-    let pty_id = match spawn_tracked(
-        &app,
-        manager.inner(),
-        cmd,
-        &expand_tilde(&cwd),
-        PtyPurpose::Agent,
-        opened_id.clone(),
-        pty_size_from(cols, rows),
-        None,
-        channel.as_ref().is_some_and(|c| c.program_status()),
-    ) {
-        Ok(pty_id) => {
-            if native_runtime {
-                if let Some(entry) = manager.inner().entries.lock().unwrap().get_mut(&pty_id) {
-                    entry.native_runtime = true;
+        // 官方账号模式：剔除继承环境里的残留 API 密钥变量（防静默覆盖账号登录）
+        for k in &plan.env_remove {
+            cmd.env_remove(k);
+        }
+        for (k, v) in &mcp_env {
+            cmd.env(k, v);
+        }
+        if let Some(extra) = &extra_env {
+            for (k, v) in extra {
+                cmd.env(k, v);
+            }
+        }
+        for (k, v) in &channel_env {
+            cmd.env(k, v);
+        }
+        if let Some(tab) = &image_tab {
+            cmd.env(crate::image_gen_chat::TAB_ENV, tab);
+        }
+        let pty_id = match spawn_tracked(
+            &app,
+            manager.inner(),
+            cmd,
+            &expand_tilde(&cwd),
+            PtyPurpose::Agent,
+            opened_id.clone(),
+            pty_size_from(cols, rows),
+            None,
+            channel.as_ref().is_some_and(|c| c.program_status()),
+            native_runtime,
+        ) {
+            Ok(pty_id) => pty_id,
+            Err(error) => {
+                if let Some(channel) = channel {
+                    channel.abort();
                 }
+                if let Some(claim_id) = registered_claim {
+                    crate::sessions::release_session_claim_impl(&claim_id);
+                }
+                if let Some(id) = opened_id {
+                    let _ = crate::runs::close_run_with_result(
+                        &id,
+                        None,
+                        "failed",
+                        None,
+                        Some("PTY 启动失败"),
+                    );
+                }
+                return Err(error);
             }
-            pty_id
+        };
+        if let Some(channel) = channel {
+            crate::chat_channel::start(&app, &pty_id, channel);
         }
-        Err(error) => {
-            if let Some(channel) = channel {
-                channel.abort();
-            }
-            if let Some(claim_id) = registered_claim {
-                crate::sessions::release_session_claim_impl(&claim_id);
-            }
-            if let Some(id) = opened_id {
-                let _ = crate::runs::close_run_with_result(
-                    &id,
-                    None,
-                    "failed",
-                    None,
-                    Some("PTY 启动失败"),
-                );
-            }
-            return Err(error);
-        }
+        pty_id
     };
-    if let Some(channel) = channel {
-        crate::chat_channel::start(&app, &pty_id, channel);
+    if let Some(tab) = &image_tab {
+        if let Some(entry) = manager.inner().entries.lock().unwrap().get_mut(&pty_id) {
+            entry.origin_tab = Some(tab.clone());
+        }
     }
     if let Some(id) = opened_id.as_deref() {
         if let Err(error) = crate::runs::mark_started(id) {
@@ -1445,6 +1672,7 @@ fn pty_spawn_sync(
         resume_unwritten: unwritten_session.is_some(),
         proxy_down,
         native_runtime,
+        lazy_tui,
     })
 }
 
@@ -1539,6 +1767,7 @@ fn shell_spawn_sync(
         run_id.clone(),
         pty_size_from(cols, rows),
         cwd_file,
+        false,
         false,
     ) {
         Ok(id) => {
@@ -1635,6 +1864,7 @@ fn pty_spawn_custom_sync(
         pty_size_from(cols, rows),
         None,
         false,
+        false,
     ) {
         Ok(id) => id,
         Err(error) => {
@@ -1669,14 +1899,218 @@ fn pty_spawn_custom_sync(
         resume_unwritten: false,
         proxy_down: None,
         native_runtime: false,
+        lazy_tui: false,
     })
+}
+
+/// 这条 Run 上已经在跑的 PTY 信息：含是否纯协议原生运行时、是否按需挂 TUI，供整页重载/重挂接回时还原状态。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunPtyDto {
+    pub pty_id: String,
+    pub native_runtime: bool,
+    #[serde(default)]
+    pub lazy_tui: bool,
 }
 
 /// 这条 Run 上已经在跑的 PTY。只读，不启动、不改行列。
 /// 空 id 返回 None。前端在收起启动栏之前先问这一次，避免按矮格子新开进程。
 #[tauri::command]
-pub fn pty_id_for_run(manager: tauri::State<'_, PtyManager>, run_id: String) -> Option<String> {
-    manager.inner().pty_id_for_run(&run_id)
+pub fn pty_id_for_run(manager: tauri::State<'_, PtyManager>, run_id: String) -> Option<RunPtyDto> {
+    manager
+        .inner()
+        .pty_for_run(&run_id)
+        .map(|(pty_id, native_runtime, lazy_tui)| RunPtyDto {
+            pty_id,
+            native_runtime,
+            lazy_tui,
+        })
+}
+
+/// 按需为无头运行的 Codex / OpenCode 挂载远程 TUI（切到终端模式或发斜杠 / ! 命令时触发）：
+/// 复用同一个后台服务与同一个 pty_id，不重启服务、不打断进行中的回合与后台任务。
+/// 返回 `Ok(true)` 表示本次新挂上了 TUI，`Ok(false)` 表示此前已挂过（幂等）
+#[tauri::command]
+pub async fn pty_attach_lazy_tui(
+    app: AppHandle,
+    pty_id: String,
+    cols: Option<u16>,
+    rows: Option<u16>,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _turn = spawn_turn();
+        attach_lazy_tui_sync(&app, &app.state::<PtyManager>(), &pty_id, cols, rows)
+    })
+    .await
+    .map_err(|e| format!("连接远程终端失败: {e}"))?
+}
+
+fn attach_lazy_tui_sync(
+    app: &AppHandle,
+    manager: &PtyManager,
+    pty_id: &str,
+    cols: Option<u16>,
+    rows: Option<u16>,
+) -> Result<bool, String> {
+    if crate::process::shutting_down() {
+        return Err("应用正在退出，拒绝启动终端".into());
+    }
+    let (cfg, run_id, visible, sink, flow, bracketed_paste) = {
+        let entries = manager.entries.lock().unwrap();
+        let entry = entries.get(pty_id).ok_or("终端不存在或已退出")?;
+        if entry.live.is_some() {
+            return Ok(false);
+        }
+        let cfg = entry
+            .lazy_attach
+            .clone()
+            .ok_or("当前进程不支持按需挂载终端")?;
+        (
+            cfg,
+            entry.run_id.clone(),
+            entry.visible.clone(),
+            entry.sink.clone(),
+            entry.flow.clone(),
+            entry.bracketed_paste.clone(),
+        )
+    };
+    let (binary, cwd, tui_args, env, env_remove, armed_codex_takeover, label) = match cfg {
+        LazyTuiConfig::Codex(cfg) => {
+            let state = crate::chat_channel::codex_thread_attach_state(pty_id)
+                .ok_or("Codex 实时通道已断开，无法挂载终端")?;
+            let tui_args = crate::chat_channel::codex_attach_args(
+                &cfg,
+                state.thread_id.as_deref(),
+                state.has_rollout,
+                state.current_model.as_deref(),
+                state.current_effort.as_deref(),
+                state.current_permission.as_deref(),
+            );
+            let armed = !state.has_rollout || state.thread_id.is_none();
+            if armed {
+                crate::chat_channel::set_codex_tui_takeover(pty_id, true);
+            }
+            (cfg.binary, cfg.cwd, tui_args, cfg.env, cfg.env_remove, armed, "Codex")
+        }
+        LazyTuiConfig::OpenCode(cfg) => {
+            let sid = crate::chat_channel::opencode_session_id(pty_id);
+            let tui_args = crate::chat_channel::opencode_attach_args(&cfg, sid.as_deref());
+            (cfg.binary, cfg.cwd, tui_args, cfg.env, cfg.env_remove, false, "OpenCode")
+        }
+    };
+    let mut cmd = crate::process::pty_command(&binary, &tui_args);
+    for (k, v) in &env {
+        cmd.env(k, v);
+    }
+    for k in &env_remove {
+        cmd.env_remove(k);
+    }
+    configure_pty_env(&mut cmd, &cwd, PtyPurpose::Agent, run_id.as_deref());
+
+    let disarm = || {
+        if armed_codex_takeover {
+            crate::chat_channel::set_codex_tui_takeover(pty_id, false);
+        }
+    };
+    let pair = match native_pty_system().openpty(pty_size_from(cols, rows)) {
+        Ok(p) => p,
+        Err(e) => {
+            disarm();
+            return Err(format!("创建 PTY 失败: {e}"));
+        }
+    };
+    let child = match pair.slave.spawn_command(cmd) {
+        Ok(c) => c,
+        Err(e) => {
+            disarm();
+            return Err(format!("启动 {label} 终端失败: {e}"));
+        }
+    };
+    let reader = match pair.master.try_clone_reader() {
+        Ok(r) => r,
+        Err(e) => {
+            disarm();
+            terminate_pty_child(child);
+            return Err(format!("读取 PTY 失败: {e}"));
+        }
+    };
+    let writer = match pair.master.take_writer() {
+        Ok(w) => w,
+        Err(e) => {
+            disarm();
+            terminate_pty_child(child);
+            return Err(format!("写入 PTY 失败: {e}"));
+        }
+    };
+    let input = crate::pty_input::PtyInput::new(writer);
+    let query_input = input.clone();
+    {
+        let mut entries = manager.entries.lock().unwrap();
+        match entries.get_mut(pty_id) {
+            Some(entry) if entry.live.is_none() => {
+                entry.live = Some(LivePty {
+                    writer: input,
+                    master: pair.master,
+                    child,
+                });
+            }
+            Some(_) => {
+                drop(entries);
+                disarm();
+                terminate_pty_child(child);
+                return Ok(false);
+            }
+            None => {
+                drop(entries);
+                disarm();
+                terminate_pty_child(child);
+                return Err("终端不存在或已退出".into());
+            }
+        }
+    }
+    start_pty_io_threads(
+        app.clone(),
+        manager.entries.clone(),
+        pty_id.to_string(),
+        reader,
+        query_input,
+        visible,
+        sink,
+        flow,
+        bracketed_paste,
+        run_id,
+        false,
+        false,
+    );
+    Ok(true)
+}
+
+/// 标签接回一个已在跑的 PTY（按 Run 交回 / 页面重载重挂）：进程身上的标签号改不了，Mesa 这边把它改归本标签——
+/// 聊天旁路改由本标签持有（chat_channel::adopt_for_tab），出图选择与调用记录从启动标签转向本标签。
+/// 回旁路当前快照；这个进程没有旁路时为 None（纯协议原生没有旁路就永远连不上，前端据此收掉重起）
+/// 还开着的原标签收到 `pty-adopted-<ptyId>`（载荷 = 新持有标签）自己松手，不再在关标签时杀掉这个进程
+#[tauri::command]
+pub fn pty_adopt_tab(
+    app: AppHandle,
+    manager: tauri::State<'_, PtyManager>,
+    pty_id: String,
+    tab_id: String,
+) -> Option<crate::chat_channel::ChannelSnapshot> {
+    if !manager.inner().entries.lock().unwrap().contains_key(&pty_id) {
+        return None;
+    }
+    let _ = app.emit(&format!("pty-adopted-{pty_id}"), tab_id.clone());
+    adopt_tab_impl(manager.inner(), &pty_id, &tab_id)
+}
+
+fn adopt_tab_impl(manager: &PtyManager, pty_id: &str, tab_id: &str) -> Option<crate::chat_channel::ChannelSnapshot> {
+    let origin = manager.entries.lock().unwrap().get(pty_id)?.origin_tab.clone();
+    if let (Some(from), Some(to)) = (origin, crate::image_gen_chat::clean_tab(tab_id)) {
+        if from != to {
+            let _ = crate::image_gen_chat::redirect_tab(&from, &to);
+        }
+    }
+    crate::chat_channel::adopt_for_tab(pty_id, tab_id)
 }
 
 /// 登录 shell 的程序与参数（纯函数，便于单测）。
@@ -1924,8 +2358,9 @@ pub async fn pty_write(
     let (writer, paste_on) = {
         let entries = manager.entries.lock().unwrap();
         let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
+        let live = entry.live.as_ref().ok_or("终端尚未连接或已退出")?;
         (
-            entry.writer.clone(),
+            live.writer.clone(),
             entry.bracketed_paste.load(Ordering::Relaxed),
         )
     };
@@ -1962,8 +2397,9 @@ pub async fn pty_cd(
     let (writer, line) = {
         let entries = manager.entries.lock().unwrap();
         let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
+        let live = entry.live.as_ref().ok_or("终端尚未连接或已退出")?;
         let kind = entry.shell_kind.unwrap_or_else(|| interactive_shell(None).2);
-        (entry.writer.clone(), cd_line(kind, &path))
+        (live.writer.clone(), cd_line(kind, &path))
     };
     let receipt = writer.enqueue(line.as_bytes(), None)?;
     tauri::async_runtime::spawn_blocking(move || receipt.wait())
@@ -2024,8 +2460,9 @@ pub async fn pty_write_submit(
     let (writer, paste_on) = {
         let entries = manager.entries.lock().unwrap();
         let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
+        let live = entry.live.as_ref().ok_or("终端尚未连接或已退出")?;
         (
-            entry.writer.clone(),
+            live.writer.clone(),
             entry.bracketed_paste.load(Ordering::Relaxed),
         )
     };
@@ -2046,6 +2483,7 @@ pub async fn pty_write_submit(
 /// 关窗守卫用：PTY 在管且子进程尚未退出才为 true。
 /// try_wait 是非阻塞探测（unix 走 waitpid WNOHANG，Windows 查进程退出码），
 /// 已退出时会顺带回收并缓存退出状态，不影响清理路径再 wait 取真实退出码；
+/// 无头模式尚未挂载 TUI 时，只要托管的后台服务还在登记表中就视作运行中；
 /// 探测本身出错按「未在运行」处理（entry 缺失/进程已回收等边界都归到 false）
 #[tauri::command]
 pub fn pty_has_running_process(manager: tauri::State<'_, PtyManager>, pty_id: String) -> bool {
@@ -2055,7 +2493,10 @@ pub fn pty_has_running_process(manager: tauri::State<'_, PtyManager>, pty_id: St
 fn has_running_process(manager: &PtyManager, pty_id: &str) -> bool {
     let mut entries = manager.entries.lock().unwrap();
     match entries.get_mut(pty_id) {
-        Some(entry) => child_running(entry.child.as_mut()),
+        Some(entry) => match entry.live.as_mut() {
+            Some(live) => child_running(live.child.as_mut()),
+            None => entry.headless_pid.is_some(),
+        },
         None => false,
     }
 }
@@ -2077,7 +2518,10 @@ fn shell_busy(manager: &PtyManager, pty_id: &str) -> bool {
     let Some(entry) = entries.get(pty_id) else {
         return false;
     };
-    foreground_not_shell(entry.master.as_ref(), entry.child.process_id())
+    let Some(live) = entry.live.as_ref() else {
+        return false;
+    };
+    foreground_not_shell(live.master.as_ref(), live.child.process_id())
 }
 
 /// 终端前台进程组不是 shell 自己 = shell 里有命令在前台跑；拿不到当作在跑
@@ -2096,7 +2540,10 @@ fn shell_busy(manager: &PtyManager, pty_id: &str) -> bool {
         let Some(entry) = entries.get(pty_id) else {
             return false;
         };
-        match entry.child.process_id() {
+        let Some(live) = entry.live.as_ref() else {
+            return false;
+        };
+        match live.child.process_id() {
             Some(pid) => sysinfo::Pid::from_u32(pid),
             None => return true,
         }
@@ -2120,8 +2567,11 @@ pub fn pty_resize(
 ) -> Result<(), String> {
     let entries = manager.entries.lock().unwrap();
     let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
-    entry
-        .master
+    let Some(live) = entry.live.as_ref() else {
+        // 无头 Codex 尚未挂载 TUI：还没有可调整尺寸的 PTY，静默放行
+        return Ok(());
+    };
+    live.master
         .resize(PtySize {
             rows,
             cols,
@@ -2254,7 +2704,12 @@ pub async fn pty_get_cwd(app: AppHandle, pty_id: String) -> Option<String> {
             let manager = app.state::<PtyManager>();
             let mut entries = manager.entries.lock().unwrap();
             let entry = entries.get_mut(&pty_id)?;
-            (entry.child.process_id()?, entry.cwd_file.clone())
+            let pid = entry
+                .live
+                .as_ref()
+                .and_then(|l| l.child.process_id())
+                .or(entry.headless_pid)?;
+            (pid, entry.cwd_file.clone())
         };
         process_cwd(pid, file.as_deref())
     })
@@ -2310,23 +2765,94 @@ pub fn pty_set_visible(
     Ok(())
 }
 
+/// 去掉终端转义序列（CSI / OSC / 双字节 ESC）与多余 CR，供纯文本运行日志面板展示（ConPTY 会在开头注入控制序列）。
+fn clean_native_log_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    for ch in chars.by_ref() {
+                        if ('@'..='~').contains(&ch) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(ch) = chars.next() {
+                        if ch == '\x07' {
+                            break;
+                        }
+                        if ch == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if c == '\r' {
+            if chars.peek() != Some(&'\n') {
+                out.push('\n');
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// 接上通道时按需把原生环形日志放回 backlog，使整页重载 / 重挂后的新 xterm 能完整看到启动引导与历史 stderr
+fn seed_native_replay(sink: &mut OutputSink, replay: bool) {
+    if replay {
+        if let Some(log) = sink.native_log.as_ref().filter(|b| !b.is_empty()) {
+            sink.backlog = log.clone();
+        }
+    }
+}
+
 /// 前端接上这个 PTY 的输出通道（attach 时每次新建一条；旧通道随 drop 通知前端收尾）。
-/// 接上之前与隐藏期间的输出都在 backlog 里，可见就当场补发
+/// 接上之前与隐藏期间的输出都在 backlog 里，可见就当场补发；重挂原生运行时（replay = true）
+/// 从 64 KB 环形日志补发历史输出，避免整页重载后变成黑屏
 #[tauri::command]
 pub fn pty_subscribe(
     manager: tauri::State<'_, PtyManager>,
     pty_id: String,
     channel: Channel,
+    replay: Option<bool>,
 ) -> Result<(), String> {
     let entries = manager.entries.lock().unwrap();
     let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
     let mut sink = entry.sink.lock().unwrap();
     sink.channel = Some(channel);
+    seed_native_replay(&mut sink, replay.unwrap_or(false));
     entry.flow.reset();
     if entry.visible.load(Ordering::Relaxed) {
         flush_backlog(&mut sink, &entry.flow);
     }
     Ok(())
+}
+
+/// 读取纯协议原生运行时（stdio-bridge）的 64 KB 环形运行日志（已去除终端控制序列，供纯文本日志抽屉展示）。
+#[tauri::command]
+pub fn pty_native_log(manager: tauri::State<'_, PtyManager>, pty_id: String) -> Result<String, String> {
+    let entries = manager.entries.lock().unwrap();
+    let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
+    let sink = entry.sink.lock().unwrap();
+    let raw = sink
+        .native_log
+        .as_deref()
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default();
+    Ok(clean_native_log_text(&raw))
 }
 
 /// 前端画完了这么多字（UTF-16 码元）：流控确认，读线程按需恢复读取
@@ -2401,7 +2927,16 @@ fn descendants_in(root: u32, table: &[(u32, u32)]) -> Vec<u32> {
 /// 文件让后续「归档工作区」失败。taskkill 的 `/T` 遍历整棵进程树。
 pub(crate) fn kill_process_tree(pid: u32) {
     #[cfg(unix)]
-    kill_process_group(pid);
+    {
+        // 先按 ppid 收掉另起进程组/会话的子孙，再杀整组并兜底杀根 pid 自身
+        kill_descendants(pid);
+        kill_process_group(pid);
+        if pid > 1 {
+            let _ = std::process::Command::new("/bin/kill")
+                .args(["-KILL", &pid.to_string()])
+                .status();
+        }
+    }
     #[cfg(windows)]
     {
         let mut cmd = crate::process::background_command("taskkill");
@@ -2450,7 +2985,13 @@ fn discard_spawned_pty(app: &AppHandle, manager: &PtyManager, id: &str) {
     if let Some(mut entry) = entry {
         entry.flow.close();
         forget_cwd_file(&mut entry);
-        terminate_pty_child(entry.child);
+        crate::chat_channel::close_for_pty(id);
+        if let Some(live) = entry.live {
+            terminate_pty_child(live.child);
+        }
+        if let Some(pid) = entry.headless_pid {
+            kill_process_tree(pid);
+        }
         let _ = app.emit(&format!("pty-exit-{id}"), -1);
     }
 }
@@ -2465,7 +3006,13 @@ pub async fn pty_kill(app: AppHandle, pty_id: String) -> Result<(), String> {
         if let Some(mut entry) = entry {
             entry.flow.close();
             forget_cwd_file(&mut entry);
-            terminate_pty_child(entry.child);
+            crate::chat_channel::close_for_pty(&pty_id);
+            if let Some(live) = entry.live {
+                terminate_pty_child(live.child);
+            }
+            if let Some(pid) = entry.headless_pid {
+                kill_process_tree(pid);
+            }
             if let Some(run_id) = entry.run_id {
                 let _ = crate::runs::close_run_with_result(
                     &run_id,
@@ -2528,7 +3075,14 @@ mod tests {
             (
                 "pty.rs",
                 include_str!("pty.rs"),
-                &["pty_spawn", "shell_spawn", "pty_spawn_custom", "pty_kill", "pty_get_cwd"],
+                &[
+                    "pty_spawn",
+                    "shell_spawn",
+                    "pty_spawn_custom",
+                    "pty_attach_lazy_tui",
+                    "pty_kill",
+                    "pty_get_cwd",
+                ],
             ),
             (
                 "agents.rs",
@@ -2879,7 +3433,7 @@ mod tests {
     fn big_frames_go_raw_small_frames_go_json() {
         let flow = FlowGate::default();
         let (channel, got) = recording_channel();
-        let mut sink = OutputSink { backlog: Vec::new(), channel: Some(channel) };
+        let mut sink = OutputSink { backlog: Vec::new(), native_log: None, channel: Some(channel) };
         let big = "画".repeat(RAW_FRAME_MIN);
         route_output(&mut sink, true, &flow, "小帧\x1b[0m".into());
         route_output(&mut sink, true, &flow, big.clone());
@@ -3324,8 +3878,134 @@ mod tests {
     fn has_run_false_when_empty() {
         assert!(!PtyManager::default().has_run("run-1"));
         assert!(!PtyManager::default().has_run(""));
+        assert_eq!(PtyManager::default().pty_for_run("run-1"), None);
+        assert_eq!(PtyManager::default().pty_for_run(""), None);
         assert_eq!(PtyManager::default().pty_id_for_run("run-1"), None);
         assert_eq!(PtyManager::default().pty_id_for_run(""), None);
+        let dto = RunPtyDto { pty_id: "p1".into(), native_runtime: true, lazy_tui: false };
+        let v = serde_json::to_value(&dto).unwrap();
+        assert_eq!(v["ptyId"], "p1");
+        assert_eq!(v["nativeRuntime"], true);
+        assert_eq!(v["lazyTui"], false);
+
+        // 无头 Codex / OpenCode 按需挂 TUI：live=None + lazy_attach=Some 时 pty_for_run 与 has_running_process 都认
+        let mgr = PtyManager::default();
+        mgr.entries.lock().unwrap().insert(
+            "headless-1".into(),
+            PtyEntry {
+                live: None,
+                headless_pid: Some(4242),
+                lazy_attach: Some(LazyTuiConfig::Codex(crate::chat_channel::CodexLazyTuiConfig {
+                    binary: std::path::PathBuf::from("codex"),
+                    cwd: "/proj".into(),
+                    port: 12345,
+                    tui_base_args: vec![],
+                    env: vec![],
+                    env_remove: vec![],
+                })),
+                visible: Arc::new(AtomicBool::new(false)),
+                sink: Arc::new(Mutex::new(OutputSink::default())),
+                flow: Arc::new(FlowGate::default()),
+                bracketed_paste: Arc::new(AtomicBool::new(false)),
+                purpose: PtyPurpose::Agent,
+                initial_cwd: "/proj".into(),
+                run_id: Some("run-lazy".into()),
+                cwd_file: None,
+                shell_kind: None,
+                native_runtime: false,
+                origin_tab: None,
+            },
+        );
+        assert_eq!(mgr.pty_for_run("run-lazy"), Some(("headless-1".into(), false, true)));
+        assert!(has_running_process(&mgr, "headless-1"));
+        assert!(!shell_busy(&mgr, "headless-1"));
+    }
+
+    #[test]
+    fn native_log_ring_caps_utf8_and_replays_on_reattach() {
+        let flow = FlowGate::default();
+        let mut sink = OutputSink {
+            backlog: Vec::new(),
+            native_log: Some(Vec::new()),
+            channel: None,
+        };
+        let (ch1, got1) = recording_channel();
+        sink.channel = Some(ch1);
+        route_output(&mut sink, true, &flow, "\x1b[?25hMesa 原生模式：claude 运行中\r\n".into());
+        route_output(&mut sink, true, &flow, "[stderr] line-2\n".into());
+        assert_eq!(got1.lock().unwrap().len(), 2);
+        assert!(sink.backlog.is_empty(), "首次订阅已消费完 backlog");
+        let cleaned = clean_native_log_text(&String::from_utf8_lossy(sink.native_log.as_deref().unwrap()));
+        assert_eq!(cleaned, "Mesa 原生模式：claude 运行中\n[stderr] line-2\n");
+
+        // 模拟整页重载后重挂：新建 channel + replay = true，即使 backlog 为空也能完整回放历史日志
+        let (ch2, got2) = recording_channel();
+        sink.channel = Some(ch2);
+        seed_native_replay(&mut sink, true);
+        flush_backlog(&mut sink, &flow);
+        let replayed: Vec<String> = got2.lock().unwrap().iter().map(|(_, t)| t.clone()).collect();
+        assert_eq!(
+            replayed,
+            vec!["\x1b[?25hMesa 原生模式：claude 运行中\r\n[stderr] line-2\n".to_string()]
+        );
+
+        // 超出 64 KB 上限时按 UTF-8 字符边界从头截断（累计推入 >128 KB，确认封顶在 64 KB 内）
+        let mut ring = Vec::new();
+        let chunk = "中文日志块-".repeat(200);
+        for _ in 0..48 {
+            native_log_push(&mut ring, chunk.as_bytes());
+        }
+        assert!(ring.len() > NATIVE_LOG_CAP - 16 && ring.len() <= NATIVE_LOG_CAP);
+        assert!(std::str::from_utf8(&ring).is_ok(), "环形日志截断后必须保持合法 UTF-8");
+    }
+
+    /// Windows ConPTY（OpenConsole --inheritcursor）启动时会发 ESC[6n 等宿主回 ESC[1;1R；
+    /// 纯协议原生模式延迟建 xterm 时，后端读线程的 headless DSR 应答必须独立打通并让子进程正常退出
+    #[cfg(windows)]
+    #[test]
+    fn headless_native_conpty_unblocks_inherit_cursor_without_xterm() {
+        let pair = native_pty_system()
+            .openpty(PtySize { rows: 36, cols: 120, pixel_width: 0, pixel_height: 0 })
+            .expect("openpty");
+        let cmd = crate::process::pty_command(
+            std::path::Path::new("cmd.exe"),
+            &["/d".into(), "/c".into(), "echo HEADLESS_CONPTY_OK".into()],
+        );
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn cmd");
+        let mut reader = pair.master.try_clone_reader().expect("reader");
+        let input = crate::pty_input::PtyInput::new(pair.master.take_writer().expect("writer"));
+        let got = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let got_bg = got.clone();
+        let reader_thread = std::thread::spawn(move || {
+            let mut scanner = crate::term_query::QueryScanner::with_headless_dsr(false, true);
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                for reply in scanner.feed(&buf[..n]) {
+                    let _ = input.enqueue(&reply, None);
+                }
+                got_bg.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Ok(Some(st)) = child.try_wait() {
+                break st;
+            }
+            assert!(Instant::now() < deadline, "无 xterm 时 ConPTY 应由 headless DSR 打通，不得卡死");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.exit_code(), 0);
+        drop(pair.master);
+        drop(pair.slave);
+        let _ = reader_thread.join();
+        assert!(
+            got.lock().unwrap().contains("HEADLESS_CONPTY_OK"),
+            "应读到子进程输出：{:?}",
+            got.lock().unwrap()
+        );
     }
 
     #[cfg(unix)]

@@ -71,7 +71,7 @@ pub struct FeedbackPayloadDto {
     pub images: Option<Vec<FeedbackImageDto>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<FeedbackFileDto>,
-    /// 「聊天和终端对不上」时附的两边对照（feedback_chat_snapshot 脱敏截断后的原文）
+    /// 附带上下文文本（如项目助手「报告给开发者」的问答记录；出站前经 chat_snapshot_text 脱敏截断）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_snapshot: Option<String>,
     /// 本机使用计数（local_stats，只有次数）；用户勾选才带，默认不带
@@ -157,12 +157,12 @@ pub(crate) fn format_error_log(logs: Vec<crate::logbuf::LogEntryDto>) -> Option<
     Some(tail.join("\n"))
 }
 
-/// 「聊天和终端对不上」对照材料的上限：两边各几千字，合起来远小于邮件正文能装的量
+/// 附带上下文材料的上限：远小于邮件正文能装的量
 const CHAT_SNAPSHOT_MAX_CHARS: usize = 16_000;
 
-/// 对照材料出站前的整理（纯函数，tests 钉住）：去掉终端控制序列与其余控制字符（保留换行和制表），
+/// 附带文本材料出站前的整理（纯函数，tests 钉住）：去掉终端控制序列与其余控制字符（保留换行和制表），
 /// 已保存的密钥与常见密钥前缀打码（sessions::redact_sensitive_text_with，与会话 DTO 同一口径），
-/// 超长时留尾部——出问题的多半是最后那一屏
+/// 超长时留尾部
 pub(crate) fn chat_snapshot_text(text: &str, secrets: &[String]) -> String {
     let plain: String = crate::updater::strip_ansi(text)
         .chars()
@@ -175,15 +175,6 @@ pub(crate) fn chat_snapshot_text(text: &str, secrets: &[String]) -> String {
     }
     let tail: String = redacted.chars().skip(count - CHAT_SNAPSHOT_MAX_CHARS).collect();
     format!("（前面较长，省略 {} 字）\n{tail}", count - CHAT_SNAPSHOT_MAX_CHARS)
-}
-
-/// 反馈表单「聊天和终端对不上」：把前端拼好的对照材料（聊天里显示的 + 终端最后一屏）在 Rust 层脱敏截断，
-/// 表单预览与发出去的是同一份。读 keys.json 取已保存的密钥，放后台线程
-#[tauri::command]
-pub async fn feedback_chat_snapshot(text: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || chat_snapshot_text(&text, &crate::profiles::stored_secrets()))
-        .await
-        .map_err(|e| format!("整理对照材料失败: {e}"))
 }
 
 /// 当前生效的提交通道：Some(url) = 端点直发；None = mailto 回落（前端拼 mailto）

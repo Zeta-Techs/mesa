@@ -1,0 +1,582 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+
+const bundle = await build({
+  stdin: {
+    contents: `
+      export { createElement, act } from 'react';
+      export { createRoot } from 'react-dom/client';
+      export { default as RightPaneTabBar } from './src/components/RightPaneTabBar';
+      export { default as RightPaneOverview } from './src/components/RightPaneOverview';
+      export { default as RightPaneLauncher } from './src/components/RightPaneLauncher';
+      export { default as RightPaneTasks } from './src/components/RightPaneTasks';
+      export { default as GitPanel } from './src/components/GitPanel';
+    `,
+    resolveDir: process.cwd(),
+    loader: "tsx",
+  },
+  bundle: true,
+  write: false,
+  format: "cjs",
+  platform: "node",
+  jsx: "automatic",
+  external: ["react", "react-dom/client", "react/jsx-runtime"],
+});
+
+function loadExports() {
+  const req = createRequire(import.meta.url);
+  const mod = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(req, mod, mod.exports);
+  return mod.exports;
+}
+
+function setupDom(invokeHandler?: (cmd: string, args: Record<string, unknown>) => Promise<unknown>) {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  let cb = 1;
+  Object.assign(dom.window, {
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+    __TAURI_INTERNALS__: {
+      transformCallback: () => cb++,
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) =>
+        invokeHandler ? invokeHandler(cmd, args) : null,
+    },
+  });
+  return {
+    dom,
+    cleanup() {
+      dom.window.close();
+      for (const [key, desc] of restore) {
+        if (desc) Object.defineProperty(globalThis, key, desc);
+        else delete (globalThis as Record<string, unknown>)[key];
+      }
+    },
+  };
+}
+
+const SAMPLE_SUMMARY = {
+  isGitRepo: true,
+  gitFileCount: 3,
+  gitAdd: 42,
+  gitDel: 7,
+  touchedFileCount: 2,
+  openFileName: "notes.md",
+  openFileCount: 2,
+  openFileDirty: false,
+  previewPort: 5173,
+  asideCount: 1,
+  asideBusy: false,
+  bgRunCount: 1,
+  bgPortCount: 1,
+};
+
+test("RightPaneTabBar：按需标签 + 分组添加菜单展示实况数字，空态展示新建工作视图", async () => {
+  const env = setupDom();
+  const { createElement: h, act, createRoot, RightPaneTabBar } = loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+  const events: string[] = [];
+
+  try {
+    await act(async () => {
+      root.render(
+        h(RightPaneTabBar, {
+          tabs: ["git", "files"],
+          active: "git",
+          expanded: false,
+          summary: SAMPLE_SUMMARY,
+          onSelectTab: (id: string) => events.push(`select:${id}`),
+          onCloseTab: (id: string) => events.push(`close:${id}`),
+          onAddModule: (id: string) => events.push(`add:${id}`),
+          onToggleExpand: () => events.push("expand"),
+          onClosePane: () => events.push("collapse"),
+        }),
+      );
+    });
+
+    const doc = env.dom.window.document;
+    // 文件标签保持精炼模块名「文件」，长文件名收进 tooltip，不挤裁相邻标签
+    const filesTab = Array.from(doc.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("文件"),
+    );
+    assert.ok(filesTab, "文件模块标签应展示简洁「文件」而非长文件名");
+    assert.ok(!filesTab.textContent?.includes("notes.md"), "长文件名不应直接撑宽顶栏标签");
+
+    // 打开「+」分组菜单（经 portal 挂到 body 并按视口右缘钳制）
+    const addBtn = doc.querySelector('button[aria-label="添加右侧面板"]') as HTMLButtonElement;
+    assert.ok(addBtn);
+    await act(async () => {
+      addBtn.click();
+    });
+    const menu = doc.querySelector('[role="menu"]') as HTMLElement | null;
+    assert.ok(menu, "点击 + 应弹出分组添加菜单");
+    assert.equal(menu.parentElement, doc.body, "+ 菜单应经 portal 挂入 document.body 避免被容器裁切");
+    assert.ok(menu.textContent?.includes("+42") && menu.textContent?.includes("−7"));
+    assert.ok(menu.textContent?.includes(":5173"));
+    assert.ok(menu.textContent?.includes("侧边对话") && menu.textContent?.includes("后台任务"));
+
+    // 点击「本地预览」触发 onAddModule("preview")
+    const previewItem = Array.from(menu.querySelectorAll('button[role="menuitem"]')).find((el) =>
+      el.textContent?.includes("本地预览"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(previewItem);
+    await act(async () => {
+      previewItem.click();
+    });
+    assert.deepEqual(events, ["add:preview"]);
+
+    // 全部关完后顶栏安静展示「新建工作视图」
+    await act(async () => {
+      root.render(
+        h(RightPaneTabBar, {
+          tabs: [],
+          active: "empty",
+          expanded: false,
+          summary: SAMPLE_SUMMARY,
+          onSelectTab: () => {},
+          onCloseTab: () => {},
+          onAddModule: () => {},
+          onToggleExpand: () => {},
+          onClosePane: () => {},
+        }),
+      );
+    });
+    assert.ok(doc.body.textContent?.includes("新建工作视图"));
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});
+
+test("RightPaneOverview 与 RightPaneLauncher：去噪极简列表、随手聊隐藏 Git、Git 浮层内轻提交与 :5173 直达预览", async () => {
+  const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+  const env = setupDom(async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "search_files") {
+      return [{ path: "/repo/src/app.ts", name: "app.ts", rel: "src/app.ts", isDir: false }];
+    }
+    if (cmd === "git_commit") {
+      return { hash: "abcdef1234567", pushed: false, pushOutput: "" };
+    }
+    return null;
+  });
+  const { createElement: h, act, createRoot, RightPaneOverview, RightPaneLauncher } = loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+  const picked: string[] = [];
+
+  try {
+    const doc = env.dom.window.document;
+    // 1a. 随手聊空闲态：不显示任何空态废话（非 Git / 浏览目录 / 本地 HTML / Ctrl+`），且隐藏 Git 区
+    await act(async () => {
+      root.render(
+        h(RightPaneOverview, {
+          open: true,
+          anchorRect: { right: 800, bottom: 44 },
+          summary: {
+            ...SAMPLE_SUMMARY,
+            isGitRepo: false,
+            gitFileCount: 0,
+            gitAdd: 0,
+            gitDel: 0,
+            touchedFileCount: 0,
+            previewPort: null,
+            asideCount: 0,
+            bgRunCount: 0,
+            bgPortCount: 0,
+          },
+          git: {
+            cwd: "/scratch",
+            isScratch: true,
+            summary: { isRepo: false, branch: "", ahead: 0, behind: 0, add: 0, del: 0, inWorkspace: false, files: [] },
+            agentBusy: false,
+            onRefreshGit: () => {},
+          },
+          onSelect: (id: string) => picked.push(`overview:${id}`),
+          onClose: () => picked.push("overview:close"),
+        }),
+      );
+    });
+    const idleText = doc.body.textContent ?? "";
+    assert.ok(!idleText.includes("非 Git"), "空闲态不应显示「非 Git」占位字");
+    assert.ok(!idleText.includes("浏览目录"), "空闲态不应显示「浏览目录」占位字");
+    assert.ok(!idleText.includes("本地 HTML"), "空闲态不应显示「本地 HTML」占位字");
+    assert.ok(!idleText.includes("初始化 Git"), "随手聊目录不应显示 Git 初始化入口");
+
+    // 1b. Git 仓库有改动：展示真实数据（+42 −7、:5173、分支 main）与浮层内轻提交框
+    let refreshed = 0;
+    await act(async () => {
+      root.render(
+        h(RightPaneOverview, {
+          open: true,
+          anchorRect: { right: 800, bottom: 44 },
+          summary: SAMPLE_SUMMARY,
+          git: {
+            cwd: "/repo",
+            isScratch: false,
+            summary: {
+              isRepo: true,
+              branch: "main",
+              ahead: 1,
+              behind: 0,
+              add: 42,
+              del: 7,
+              inWorkspace: false,
+              files: [{ path: "src/a.ts", status: "M", additions: 42, deletions: 7 }],
+            },
+            agentBusy: false,
+            onRefreshGit: () => {
+              refreshed += 1;
+            },
+          },
+          onSelect: (id: string) => picked.push(`overview:${id}`),
+          onClose: () => picked.push("overview:close"),
+        }),
+      );
+    });
+    assert.ok(doc.body.textContent?.includes("+42"));
+    assert.ok(doc.body.textContent?.includes(":5173"));
+    assert.ok(doc.body.textContent?.includes("main"));
+
+    // 点击「提交…」展开浮层内轻提交框并执行提交
+    const openCommitBtn = Array.from(doc.querySelectorAll("button")).find((el) =>
+      el.textContent?.includes("提交…"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(openCommitBtn, "Git 有改动时应提供「提交…」轻操作");
+    await act(async () => {
+      openCommitBtn.click();
+    });
+    const commitInput = doc.querySelector('input[aria-label="提交说明"]') as HTMLInputElement | null;
+    assert.ok(commitInput, "点击「提交…」应在浮层内展开轻提交输入框");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(commitInput, "feat: refine overview");
+      commitInput.dispatchEvent(new env.dom.window.Event("input", { bubbles: true }));
+    });
+    const submitBtn = Array.from(doc.querySelectorAll("button")).find(
+      (el) => el.textContent?.trim() === "提交",
+    ) as HTMLButtonElement | undefined;
+    assert.ok(submitBtn);
+    await act(async () => {
+      submitBtn.click();
+    });
+    assert.ok(
+      calls.some((c) => c.cmd === "git_commit" && c.args.message === "feat: refine overview" && c.args.push === false),
+      "轻提交框应直接调用 git_commit",
+    );
+    assert.equal(refreshed, 1);
+
+    // 2. 空态启动页：输入 :5173 回车直达本地预览 + 点最近修改文件芯片
+    const urls: string[] = [];
+    const files: string[] = [];
+    await act(async () => {
+      root.render(
+        h(RightPaneLauncher, {
+          cwd: "/repo",
+          cwdLabel: "my-paper",
+          summary: SAMPLE_SUMMARY,
+          touchedFiles: [{ path: "/repo/README.md", rel: "README.md", name: "README.md" }],
+          onOpenModule: (id: string) => picked.push(`launch:${id}`),
+          onOpenFile: (abs: string) => files.push(abs),
+          onOpenUrl: (u: string) => urls.push(u),
+        }),
+      );
+    });
+
+    const input = doc.querySelector('input[aria-label="搜索文件或输入本地地址"]') as HTMLInputElement;
+    assert.ok(input);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, ":5173");
+      input.dispatchEvent(new env.dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new env.dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    assert.deepEqual(urls, ["http://localhost:5173"]);
+
+    // 点本轮修改文件芯片
+    const chip = Array.from(doc.querySelectorAll("button")).find((el) =>
+      el.textContent?.includes("README.md"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(chip);
+    await act(async () => {
+      chip.click();
+    });
+    assert.deepEqual(files, ["/repo/README.md"]);
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});
+
+test("GitPanel：Diff 行级批注可汇总发回主对话，非 Git 目录展示本轮修改文件并支持一键初始化 Git", async () => {
+  const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+  let isRepo = true;
+  const env = setupDom(async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "git_status") {
+      return isRepo
+        ? {
+            isRepo: true,
+            branch: "main",
+            ahead: 0,
+            behind: 0,
+            files: [{ path: "src/a.ts", status: "M", additions: 2, deletions: 1 }],
+            totalAdd: 2,
+            totalDel: 1,
+          }
+        : { isRepo: false, branch: "", ahead: 0, behind: 0, files: [], totalAdd: 0, totalDel: 0 };
+    }
+    if (cmd === "workspace_diff") return { inWorkspace: false, baseBranch: "", mergeBase: "", files: [], totalAdd: 0, totalDel: 0 };
+    if (cmd === "git_file_hunks") {
+      return {
+        staged: false,
+        hunks: [
+          {
+            index: 0,
+            header: "@@ -1,2 +1,3 @@",
+            patch: "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n a\n-b\n+b2\n+c\n",
+          },
+        ],
+      };
+    }
+    if (cmd === "ensure_git_repo") {
+      isRepo = true;
+      return { initialized: true };
+    }
+    return null;
+  });
+  const { createElement: h, act, createRoot, GitPanel } = loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+  const sentToChat: string[] = [];
+
+  try {
+    // 1. Git 仓库里展开 diff，给某行加批注并点击「发回主对话修改」
+    await act(async () => {
+      root.render(
+        h(GitPanel, {
+          cwd: "/repo",
+          visible: true,
+          onTotals: () => {},
+          onInsertToChat: (text: string) => sentToChat.push(text),
+        }),
+      );
+    });
+    const doc = env.dom.window.document;
+    const expandBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.getAttribute("title")?.includes("src/a.ts 的 diff"),
+    ) as HTMLButtonElement;
+    assert.ok(expandBtn);
+    await act(async () => {
+      expandBtn.click();
+    });
+
+    const addCommentBtn = doc.querySelector('button[aria-label^="在第"][aria-label$="行添加批注"]') as HTMLButtonElement;
+    assert.ok(addCommentBtn, "Diff 行应提供添加批注按钮");
+    await act(async () => {
+      addCommentBtn.click();
+    });
+
+    const noteInput = doc.querySelector('input[aria-label$="行修改批注"]') as HTMLInputElement;
+    assert.ok(noteInput);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(noteInput, "这里改为 const 常量");
+      noteInput.dispatchEvent(new env.dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      noteInput.dispatchEvent(new env.dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    const sendBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("发回主对话修改"),
+    ) as HTMLButtonElement;
+    assert.ok(sendBtn, "添加批注后应显示发回主对话按钮");
+    await act(async () => {
+      sendBtn.click();
+    });
+    assert.equal(sentToChat.length, 1);
+    assert.ok(sentToChat[0].includes("src/a.ts"));
+    assert.ok(sentToChat[0].includes("这里改为 const 常量"));
+
+    // 2. 非 Git 目录展示本次对话改动的文件 + 一键初始化 Git
+    isRepo = false;
+    await act(async () => {
+      root.render(
+        h(GitPanel, {
+          cwd: "/scratch",
+          visible: true,
+          onTotals: () => {},
+          recentTouchedFiles: [{ path: "/scratch/notes.md", rel: "notes.md", name: "notes.md" }],
+        }),
+      );
+    });
+    assert.ok(doc.body.textContent?.includes("非 Git 目录"));
+    assert.ok(doc.body.textContent?.includes("notes.md"));
+    const initBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("初始化 Git"),
+    ) as HTMLButtonElement;
+    assert.ok(initBtn);
+    await act(async () => {
+      initBtn.click();
+    });
+    assert.ok(calls.some((c) => c.cmd === "ensure_git_repo" && c.args.path === "/scratch"));
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});
+
+test("RightPaneOverview 与 RightPaneTasks：按需展示子 Agent 与对话后台任务，点条目或查看全部直达并展开详情", async () => {
+  const env = setupDom();
+  const { createElement: h, act, createRoot, RightPaneOverview, RightPaneTasks } = loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+  const opened: Array<{ filter?: string; itemId?: string }> = [];
+
+  const subagents = [
+    {
+      id: "sa-1",
+      title: "macOS Rust Backend & Protocol Auditor",
+      detail: "research",
+      status: "completed",
+      output: "Rust 后端核查完成，无遗留告警",
+      childStepCount: 0,
+    },
+    {
+      id: "sa-2",
+      title: "macOS Shortcuts & Paths Auditor",
+      detail: "research",
+      status: "running",
+      output: null,
+      childStepCount: 2,
+    },
+    {
+      id: "sa-3",
+      title: "macOS UI & WKWebView Auditor",
+      detail: "Explore",
+      status: "completed",
+      output: "UI 审查通过",
+      childStepCount: 0,
+    },
+  ];
+  const sessionTasks = [
+    {
+      id: "bg-1",
+      title: "Restart Mesa Dev hot-reload window on 17575",
+      detail: "npm run tauri:dev",
+      status: "running",
+      isDaemon: true,
+      output: "VITE ready on 17575",
+    },
+  ];
+
+  try {
+    const doc = env.dom.window.document;
+    // 1. 概览浮层展示子 Agent (3) 与后台任务 (1) + 查看全部
+    await act(async () => {
+      root.render(
+        h(RightPaneOverview, {
+          open: true,
+          anchorRect: { right: 900, bottom: 44 },
+          summary: {
+            ...SAMPLE_SUMMARY,
+            bgRunCount: 0,
+            bgPortCount: 0,
+            subagentCount: 3,
+            activeSubagentCount: 1,
+            sessionBgTaskCount: 1,
+            activeSessionBgTaskCount: 1,
+          },
+          work: {
+            subagents,
+            backgroundTasks: sessionTasks,
+            runs: [],
+            ports: [],
+            onOpenTasks: (opts: { filter?: string; itemId?: string }) => opened.push(opts),
+          },
+          onSelect: () => {},
+          onClose: () => {},
+        }),
+      );
+    });
+    const ovText = doc.body.textContent ?? "";
+    assert.ok(ovText.includes("子 Agent"), "概览应显示子 Agent 小节");
+    assert.ok(ovText.includes("macOS Rust Backend & Protocol Auditor"));
+    assert.ok(ovText.includes("2 步"), "运行中的子 Agent 应显示子步骤数");
+    assert.ok(ovText.includes("后台任务") && ovText.includes("Restart Mesa Dev hot-reload window on 17575"));
+    assert.ok(ovText.includes("查看全部"), "后台任务底部应提供「查看全部」入口");
+
+    // 点击子 Agent 条目直达子 Agent 筛选并定位 itemId
+    const saBtn = Array.from(doc.querySelectorAll('button[role="menuitem"]')).find((el) =>
+      el.textContent?.includes("macOS Rust Backend & Protocol Auditor"),
+    ) as HTMLButtonElement;
+    assert.ok(saBtn);
+    await act(async () => {
+      saBtn.click();
+    });
+    assert.deepEqual(opened[0], { filter: "subagents", itemId: "sa-1" });
+
+    // 点击「查看全部」打开完整后台任务面板
+    const seeAllBtn = Array.from(doc.querySelectorAll('button[role="menuitem"]')).find(
+      (el) => el.textContent?.trim() === "查看全部",
+    ) as HTMLButtonElement;
+    assert.ok(seeAllBtn);
+    await act(async () => {
+      seeAllBtn.click();
+    });
+    assert.deepEqual(opened[1], { filter: "all" });
+
+    // 2. 右侧 RightPaneTasks 接收 focusRequest 后自动切到子 Agent 筛选并展开对应结果输出
+    await act(async () => {
+      root.render(
+        h(RightPaneTasks, {
+          subagents,
+          sessionTasks,
+          runs: [],
+          ports: [],
+          loading: false,
+          error: null,
+          focusRequest: { filter: "subagents", itemId: "sa-1", seq: 1 },
+          onRefresh: () => {},
+          onOpenPreviewUrl: () => {},
+        }),
+      );
+    });
+    assert.ok(doc.body.textContent?.includes("Rust 后端核查完成，无遗留告警"), "定位项的结果应自动展开");
+    assert.ok(!doc.body.textContent?.includes("Restart Mesa Dev hot-reload window on 17575"), "切到子 Agent 筛选时应隐藏后台任务");
+
+    // 切到「任务」筛选并展开后台命令输出
+    const tasksTab = Array.from(doc.querySelectorAll('button[role="tab"]')).find((el) =>
+      el.textContent?.includes("任务"),
+    ) as HTMLButtonElement;
+    assert.ok(tasksTab);
+    await act(async () => {
+      tasksTab.click();
+    });
+    assert.ok(doc.body.textContent?.includes("Restart Mesa Dev hot-reload window on 17575"));
+    const bgRow = Array.from(doc.querySelectorAll("button")).find((el) =>
+      el.textContent?.includes("Restart Mesa Dev hot-reload window on 17575"),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      bgRow.click();
+    });
+    assert.ok(doc.body.textContent?.includes("VITE ready on 17575"), "点击后台任务行应展开输出尾段");
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});

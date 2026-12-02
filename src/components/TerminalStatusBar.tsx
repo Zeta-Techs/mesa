@@ -76,6 +76,7 @@ export default function TerminalStatusBar({
   variant = "terminal",
   onTuiCommand,
   contextUsed = null,
+  contextWindowFallback = null,
   contextSnapshot = null,
   contextMessages = null,
   onRelaunch,
@@ -115,6 +116,8 @@ export default function TerminalStatusBar({
   onTuiCommand?: (cmd: string) => void;
   /** 上一轮请求喂进去的 token（输入 + 缓存）：两种变体右区都画上下文用量圆环（聊天变体 2026-10-23 起由这里画，模型芯片挂进来时不再自己画） */
   contextUsed?: number | null;
+  /** 原生通道上报的上下文窗口上限兜底（当模型能力库不知道窗口大小时，如部分 ACP 家） */
+  contextWindowFallback?: number | null;
   /** 上一轮上下文快照（缓存复用 / 本步新增 / 压缩次数） */
   contextSnapshot?: ContextSnapshot | null;
   /** 当前对话消息（供悬停上下文饼盘时纯前端秒算分类明细，不起子进程） */
@@ -405,9 +408,10 @@ export default function TerminalStatusBar({
   // 上下文用量饼盘：窗口大小来自模型能力库；聊天层仅对会话记录逐轮 usage 的 7 家常显 0%（Grok / CodeBuddy / Cursor 不卡在 0%），
   // 终端变体仍只在有实际用量时画
   const effAgent = status?.agentId ?? fallbackAgentId ?? "";
+  const effWindow = combo?.context ?? contextWindowFallback ?? null;
   const ring =
-    combo?.context && (contextUsed || (chat && contextUsageSupported(effAgent)))
-      ? { ratio: Math.min(1, (contextUsed ?? 0) / combo.context), window: combo.context }
+    effWindow && (contextUsed || (chat && contextUsageSupported(effAgent)))
+      ? { ratio: Math.min(1, (contextUsed ?? 0) / effWindow), window: effWindow }
       : null;
   const localBreakdown = useMemo(
     () =>

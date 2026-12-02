@@ -74,7 +74,10 @@ export function isNumericCell(text: string): boolean {
  * 聊天里的表格：外面套一层可横滚的壳（列多不撑出对话栏）；某一列除表头外全是数字（空格不算）就给这一列
  * 打 md-num（右对齐、等宽数字）。已包过的跳过。笔记阅读不用——那边的双击定位按 table 节点配对
  */
-export function decorateMdTables(host: HTMLElement): void {
+export function decorateMdTables(
+  host: HTMLElement,
+  opts?: { skipNumericAlign?: boolean },
+): void {
   const doc = host.ownerDocument;
   for (const table of host.querySelectorAll("table")) {
     if (table.parentElement?.classList.contains("md-table-wrap")) continue;
@@ -82,6 +85,7 @@ export function decorateMdTables(host: HTMLElement): void {
     wrap.className = "md-table-wrap";
     table.parentNode?.insertBefore(wrap, table);
     wrap.append(table);
+    if (opts?.skipNumericAlign) continue;
     const rows = Array.from(table.querySelectorAll("tr"));
     const body = rows.filter((r) => r.querySelector("td"));
     if (body.length === 0) continue;

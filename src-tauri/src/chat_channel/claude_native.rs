@@ -12,11 +12,15 @@
 //! - 边写边显示要 `--include-partial-messages`（stream_event 的 text_delta）；一轮以 `result` 收尾；停是 `control_request` interrupt。
 //! - 「本会话都允许」：把 permission_suggestions 的落点一律改成 session 再回（updatedPermissions），不让 Claude 写设置文件（CLI 配置只读）。
 
-use super::acp::{accept, write_line, writer_of, AcpPrep};
-use super::{feed, ChannelEvent, Channel, Prepared, Replier};
+use super::acp::{
+    accept, extract_prompt_images, write_line, writer_of, AcpPrep, PromptImage,
+};
+use super::{
+    feed, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -30,8 +34,12 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub(crate) struct ClaudeState {
     session: Option<String>,
+    /// 本会话的工作目录（用于校验白名单内的多模态图片附件）
+    cwd: String,
+    /// 当前会话正在用的模型（来自 system:init 或会话内 set_model 成功回包）
+    model: Option<String>,
     next_id: i64,
-    /// 发出去等回包的控制请求（set_permission_mode 等）：request_id → 回包通道
+    /// 发出去等回包的控制请求（set_permission_mode / set_model 等）：request_id → 回包通道
     waiters: HashMap<String, mpsc::Sender<Value>>,
     /// 未答的 can_use_tool：request_id → (原始 input, permission_suggestions)
     pending: HashMap<String, (Value, Value)>,
@@ -108,6 +116,7 @@ pub(crate) fn prepare(
         qwen_events: None,
         replier: None,
         codex: None,
+        opencode: None,
         sidecar: None,
         acp: Some(AcpPrep::bridge_only(listener, token, cwd, session_from_args(args))),
         session: None,
@@ -115,8 +124,36 @@ pub(crate) fn prepare(
     Some((helper, bridge_args, env, prepared))
 }
 
+fn init_response_error(msg: &Value, init_rid: &str) -> Option<String> {
+    if msg.get("type").and_then(Value::as_str) != Some("control_response") {
+        return None;
+    }
+    if msg.pointer("/response/request_id").and_then(Value::as_str) != Some(init_rid) {
+        return None;
+    }
+    if msg.pointer("/response/subtype").and_then(Value::as_str) != Some("error") {
+        return None;
+    }
+    let raw = msg
+        .pointer("/response/error")
+        .and_then(Value::as_str)
+        .unwrap_or("初始化失败");
+    Some(crate::sessions::redact_sensitive_text(raw))
+}
+
 pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
     let Some(stream) = accept(&ch, &prep.listener, &prep.token) else {
+        if !ch.stop.load(Ordering::Acquire) {
+            let reason = "Claude 原生协议启动超时，已自动改用兼容模式继续".to_string();
+            feed(
+                &ch,
+                vec![
+                    ChannelEvent::NativeFallback { kind: "compat", reason: reason.clone() },
+                    ChannelEvent::Notice(reason),
+                ],
+            );
+            std::thread::sleep(Duration::from_millis(250));
+        }
         super::disconnect(&ch);
         return;
     };
@@ -131,8 +168,12 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
     let sid = prep.resume.clone();
     if let Ok(mut st) = ch.claude.lock() {
         st.session = sid.clone();
+        st.cwd = prep.cwd.clone();
     }
-    let mut events = vec![ChannelEvent::Connected];
+    let mut events = vec![
+        ChannelEvent::Connected,
+        ChannelEvent::NativeConfig(native_config_dto(None)),
+    ];
     if let Some(id) = sid {
         let path = find_transcript(&id);
         if let Ok(mut st) = ch.claude.lock() {
@@ -142,18 +183,55 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
     }
     feed(&ch, events);
     // SDK 宿主开头先发 initialize（控制协议握手；回包里有命令清单，这里不用）
-    let (_, init) = next_request(&ch, json!({ "subtype": "initialize" }));
+    let (init_rid, init) = next_request(&ch, json!({ "subtype": "initialize" }));
     let _ = write_line(&writer, &init);
-    for line in BufReader::new(read_half).lines() {
+    let mut initialized = false;
+    let mut init_failed = false;
+    // 按字节切行：一行非 UTF-8 杂音只跳过这一行，不断开整个会话（BufRead::lines 遇到就报错、循环退出）
+    let mut reader = BufReader::new(read_half);
+    let mut buf = Vec::new();
+    while let Some(line) = crate::stdio_bridge::read_line_lossy(&mut reader, &mut buf) {
         if ch.stop.load(Ordering::Acquire) {
             break;
         }
-        let Ok(line) = line else { break };
         let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { continue };
         if std::env::var("MESA_CHANNEL_DEBUG").is_ok() {
             eprintln!("claude← {}", msg.to_string().chars().take(300).collect::<String>());
         }
+        if let Some(err) = init_response_error(&msg, &init_rid) {
+            init_failed = true;
+            let reason = format!("Claude 原生协议握手失败（{err}），已自动改用兼容模式继续");
+            feed(
+                &ch,
+                vec![
+                    ChannelEvent::NativeFallback { kind: "compat", reason: reason.clone() },
+                    ChannelEvent::Notice(reason),
+                ],
+            );
+            std::thread::sleep(Duration::from_millis(250));
+            if let Ok(s) = writer.lock() {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+            break;
+        }
+        if matches!(
+            msg.get("type").and_then(Value::as_str),
+            Some("control_response" | "system" | "assistant" | "result" | "stream_event")
+        ) {
+            initialized = true;
+        }
         handle(&ch, &msg);
+    }
+    if !initialized && !init_failed && !ch.stop.load(Ordering::Acquire) {
+        let reason = "Claude 原生协议未能启动，已自动改用兼容模式继续".to_string();
+        feed(
+            &ch,
+            vec![
+                ChannelEvent::NativeFallback { kind: "compat", reason: reason.clone() },
+                ChannelEvent::Notice(reason),
+            ],
+        );
+        std::thread::sleep(Duration::from_millis(250));
     }
     super::disconnect(&ch);
 }
@@ -215,6 +293,32 @@ pub(crate) fn set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 构造 Claude 原生通道的 NativeConfigDto（纯函数，单测复用）
+pub(crate) fn native_config_dto(model: Option<String>) -> NativeConfigDto {
+    NativeConfigDto {
+        model: model.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        models: Vec::new(),
+        can_set_model: true,
+        effort: None,
+        effort_options: Vec::new(),
+        can_set_effort: false,
+    }
+}
+
+/// 原生模式会话内热切模型（不重启进程、不打断后台任务）：走控制通道 `set_model`
+pub(crate) fn set_model(ch: &Channel, model: &str) -> Result<String, String> {
+    let target = model.trim();
+    if target.is_empty() {
+        return Err("模型名不能为空".into());
+    }
+    call_control(ch, json!({ "subtype": "set_model", "model": target }))?;
+    if let Ok(mut st) = ch.claude.lock() {
+        st.model = Some(target.to_string());
+    }
+    feed(ch, vec![ChannelEvent::NativeConfig(native_config_dto(Some(target.to_string())))]);
+    Ok(target.to_string())
+}
+
 /// Claude 的会话本体：`<根>/projects/<目录编码>/<会话 id>.jsonl`（不自己编码目录，按 id 找，免得 /tmp → /private/tmp 一类对不上）
 fn find_transcript(sid: &str) -> Option<String> {
     if sid.is_empty() || sid.contains(['/', '\\']) {
@@ -230,17 +334,81 @@ fn find_transcript(sid: &str) -> Option<String> {
     None
 }
 
+/// 从 Claude `system:init`（slash_commands）或 `initialize` 控制回包（commands）解析斜杠命令清单（纯函数）
+pub(crate) fn extract_commands(list: &Value) -> Vec<ChannelCommandDto> {
+    let Some(arr) = list.as_array() else { return Vec::new() };
+    let mut out = Vec::new();
+    for item in arr.iter().take(120) {
+        let (raw_name, desc, hint) = if let Some(s) = item.as_str() {
+            (s, None, None)
+        } else if let Some(obj) = item.as_object() {
+            let Some(n) = obj.get("name").and_then(Value::as_str) else { continue };
+            let d = obj
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| crate::sessions::redact_sensitive_text(s));
+            let h = obj
+                .get("argumentHint")
+                .or_else(|| obj.get("inputHint"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| crate::sessions::redact_sensitive_text(s));
+            (n, d, h)
+        } else {
+            continue;
+        };
+        let name = raw_name.trim().trim_start_matches('/').to_string();
+        // 双下划线开头（如 __remote-workflow）是 CLI 内部调度命令，不暴露到用户斜杠面板
+        if name.is_empty()
+            || name.starts_with("__")
+            || out.iter().any(|c: &ChannelCommandDto| c.name.eq_ignore_ascii_case(&name))
+        {
+            continue;
+        }
+        out.push(ChannelCommandDto {
+            name,
+            description: desc.map(|s| s.chars().take(180).collect()),
+            input_hint: hint.map(|s| s.chars().take(80).collect()),
+        });
+    }
+    out
+}
+
 fn handle(ch: &Arc<Channel>, msg: &Value) {
     match msg.get("type").and_then(Value::as_str) {
         Some("system") if msg.get("subtype").and_then(Value::as_str) == Some("init") => {
             let Some(id) = msg.get("session_id").and_then(Value::as_str).map(String::from) else { return };
+            let init_model = msg
+                .get("model")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let mut events = Vec::new();
             let known = ch.claude.lock().ok().and_then(|s| s.session.clone());
             if known.as_deref() != Some(id.as_str()) {
                 if let Ok(mut st) = ch.claude.lock() {
                     st.session = Some(id.clone());
                     st.transcript = None;
                 }
-                feed(ch, vec![ChannelEvent::Session { id: id.clone(), path: find_transcript(&id), source: None }]);
+                events.push(ChannelEvent::Session { id: id.clone(), path: find_transcript(&id), source: None });
+            }
+            if let Ok(mut st) = ch.claude.lock() {
+                if init_model.is_some() {
+                    st.model = init_model.clone();
+                }
+                events.push(ChannelEvent::NativeConfig(native_config_dto(st.model.clone())));
+            }
+            if let Some(sc) = msg.get("slash_commands") {
+                let cmds = extract_commands(sc);
+                if !cmds.is_empty() {
+                    events.push(ChannelEvent::Commands(cmds));
+                }
+            }
+            if !events.is_empty() {
+                feed(ch, events);
             }
         }
         Some("control_request") => {
@@ -284,6 +452,12 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
             );
         }
         Some("control_response") => {
+            if let Some(cmds) = msg.pointer("/response/response/commands") {
+                let parsed = extract_commands(cmds);
+                if !parsed.is_empty() {
+                    feed(ch, vec![ChannelEvent::Commands(parsed)]);
+                }
+            }
             if let Some(rid) = msg.pointer("/response/request_id").and_then(Value::as_str) {
                 let waiter = ch.claude.lock().ok().and_then(|mut st| st.waiters.remove(rid));
                 if let Some(tx) = waiter {
@@ -311,6 +485,7 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
         }
         _ => {
             let mut events = map_message(msg);
+            events.extend(map_live_tool_patches(msg));
             if matches!(msg.get("type").and_then(Value::as_str), Some("assistant" | "user")) {
                 if let Some(ev) = refresh_transcript(ch) {
                     events.push(ev);
@@ -360,29 +535,40 @@ pub(crate) fn result_events(msg: &Value) -> Vec<ChannelEvent> {
 
 /// stream_event / assistant / user → 旁路事件（纯函数）
 pub(crate) fn map_message(msg: &Value) -> Vec<ChannelEvent> {
+    // 子 Agent 的消息（parent_tool_use_id 非空）一律不进主对话，含 stream_event 的增量正文与思考
+    if msg.get("parent_tool_use_id").is_some_and(|v| !v.is_null()) {
+        return Vec::new();
+    }
     match msg.get("type").and_then(Value::as_str) {
         Some("stream_event") => {
             let ev = msg.get("event").unwrap_or(&Value::Null);
-            if ev.get("type").and_then(Value::as_str) != Some("content_block_delta") {
-                return Vec::new();
-            }
-            let delta = ev.get("delta").unwrap_or(&Value::Null);
-            match delta.get("type").and_then(Value::as_str) {
-                Some("text_delta") => delta
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(|t| vec![ChannelEvent::TextDelta(t.to_string())])
-                    .unwrap_or_default(),
-                Some("thinking_delta") => delta
-                    .get("thinking")
-                    .and_then(Value::as_str)
-                    .map(|t| vec![ChannelEvent::ThinkingDelta(t.to_string())])
-                    .unwrap_or_default(),
+            match ev.get("type").and_then(Value::as_str) {
+                Some("message_start") => vec![ChannelEvent::TextBreak],
+                Some("content_block_start") => match ev.pointer("/content_block/type").and_then(Value::as_str) {
+                    Some("thinking") => vec![ChannelEvent::ThinkingBreak],
+                    Some("text") => vec![ChannelEvent::TextBreak],
+                    _ => Vec::new(),
+                },
+                Some("content_block_delta") => {
+                    let delta = ev.get("delta").unwrap_or(&Value::Null);
+                    match delta.get("type").and_then(Value::as_str) {
+                        Some("text_delta") => delta
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .map(|t| vec![ChannelEvent::TextDelta(t.to_string())])
+                            .unwrap_or_default(),
+                        Some("thinking_delta") => delta
+                            .get("thinking")
+                            .and_then(Value::as_str)
+                            .map(|t| vec![ChannelEvent::ThinkingDelta(t.to_string())])
+                            .unwrap_or_default(),
+                        _ => Vec::new(),
+                    }
+                }
                 _ => Vec::new(),
             }
         }
-        // 子 Agent 的消息（parent_tool_use_id 非空）不进主对话
-        Some("assistant") if msg.get("parent_tool_use_id").is_none_or(Value::is_null) => msg
+        Some("assistant") => msg
             .pointer("/message/content")
             .and_then(Value::as_array)
             .map(|blocks| {
@@ -397,7 +583,7 @@ pub(crate) fn map_message(msg: &Value) -> Vec<ChannelEvent> {
                     .collect()
             })
             .unwrap_or_default(),
-        Some("user") if msg.get("parent_tool_use_id").is_none_or(Value::is_null) => msg
+        Some("user") => msg
             .pointer("/message/content")
             .and_then(Value::as_array)
             .map(|blocks| {
@@ -406,6 +592,89 @@ pub(crate) fn map_message(msg: &Value) -> Vec<ChannelEvent> {
                     .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
                     .map(|b| ChannelEvent::ToolEnd {
                         call_id: b.get("tool_use_id").and_then(Value::as_str).map(String::from),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+fn extract_claude_tool_result_text(block: &Value) -> Option<String> {
+    let content = block.get("content")?;
+    if let Some(s) = content.as_str() {
+        return (!s.trim().is_empty()).then(|| s.to_string());
+    }
+    if let Some(arr) = content.as_array() {
+        let mut parts = Vec::new();
+        for item in arr {
+            if let Some(t) = item.get("text").and_then(Value::as_str) {
+                if !t.trim().is_empty() {
+                    parts.push(t);
+                }
+            }
+        }
+        if !parts.is_empty() {
+            return Some(parts.join("\n"));
+        }
+    }
+    None
+}
+
+/// 从 Claude 原生消息提取活跃回合实时工具补丁（主会话工具结果输出/失败状态 + 子 Agent 工具进展，不污染主回复正文）
+pub(crate) fn map_live_tool_patches(msg: &Value) -> Vec<ChannelEvent> {
+    let parent_id = msg
+        .get("parent_tool_use_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    match msg.get("type").and_then(Value::as_str) {
+        Some("assistant") if parent_id.is_some() => msg
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
+                    .filter_map(|b| {
+                        let call_id = b.get("id").and_then(Value::as_str)?.to_string();
+                        Some(ChannelEvent::LiveToolPatch {
+                            call_id,
+                            parent_id: parent_id.clone(),
+                            name: b.get("name").and_then(Value::as_str).map(String::from),
+                            input: Some(b.get("input").cloned().unwrap_or(Value::Null)),
+                            status: Some("running"),
+                            output_delta: None,
+                            diff: None,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Some("user") => msg
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+                    .filter_map(|b| {
+                        let call_id = b.get("tool_use_id").and_then(Value::as_str)?.to_string();
+                        let is_err = b.get("is_error").and_then(Value::as_bool) == Some(true);
+                        let output_delta = extract_claude_tool_result_text(b);
+                        if parent_id.is_none() && !is_err && output_delta.is_none() {
+                            return None;
+                        }
+                        Some(ChannelEvent::LiveToolPatch {
+                            call_id,
+                            parent_id: parent_id.clone(),
+                            name: None,
+                            input: None,
+                            status: Some(if is_err { "failed" } else { "completed" }),
+                            output_delta,
+                            diff: None,
+                        })
                     })
                     .collect()
             })
@@ -477,13 +746,40 @@ pub(crate) fn reply(
     Ok(())
 }
 
+/// 构造 Claude 原生 `user` 消息的 content：无有效图片时保持纯字符串，有图片时组装 Anthropic image + text 块数组
+pub(crate) fn build_claude_user_content(text: &str, images: &[PromptImage]) -> Value {
+    if images.is_empty() {
+        return Value::String(text.to_string());
+    }
+    let mut blocks: Vec<Value> = images
+        .iter()
+        .map(|img| {
+            json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": img.mime,
+                    "data": img.data_b64,
+                }
+            })
+        })
+        .collect();
+    blocks.push(json!({ "type": "text", "text": text }));
+    Value::Array(blocks)
+}
+
 /// 发一句：这一轮还在跑也能发（Claude 在这一轮里接着处理排着的话，result 只来一次）
 pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
     let writer = writer_of(ch)?;
-    let sid = ch.claude.lock().map_err(|_| "实时通道已关闭")?.session.clone().unwrap_or_default();
+    let (sid, cwd) = {
+        let st = ch.claude.lock().map_err(|_| "实时通道已关闭")?;
+        (st.session.clone().unwrap_or_default(), st.cwd.clone())
+    };
+    let images = extract_prompt_images(text, (!cwd.is_empty()).then_some(cwd.as_str()));
+    let content = build_claude_user_content(text, &images);
     let msg = json!({
         "type": "user",
-        "message": { "role": "user", "content": text },
+        "message": { "role": "user", "content": content },
         "parent_tool_use_id": null,
         "session_id": sid,
     });
@@ -499,8 +795,17 @@ pub(crate) fn cancel(ch: &Channel) -> Result<(), String> {
     let writer = writer_of(ch)?;
     let (_, msg) = next_request(ch, json!({ "subtype": "interrupt" }));
     write_line(&writer, &msg)?;
-    let stale: Vec<String> = ch.claude.lock().map(|mut s| s.pending.drain().map(|(k, _)| k).collect()).unwrap_or_default();
-    feed(ch, stale.into_iter().map(|k| ChannelEvent::ApprovalResolved { request_id: Some(k) }).collect());
+    // 挂着的 can_use_tool 也要回包（拒绝）：只在本地清掉的话，CLI 那头的审批请求一直没有下文
+    let stale: Vec<(String, Value)> = ch
+        .claude
+        .lock()
+        .map(|mut s| s.pending.drain().map(|(k, (input, _))| (k, input)).collect())
+        .unwrap_or_default();
+    for (rid, input) in &stale {
+        let deny = permission_reply(rid, "deny", input, &Value::Null, None, Some("用户在 Mesa 里停下了这一轮"));
+        let _ = write_line(&writer, &deny);
+    }
+    feed(ch, stale.into_iter().map(|(k, _)| ChannelEvent::ApprovalResolved { request_id: Some(k) }).collect());
     Ok(())
 }
 
@@ -533,8 +838,20 @@ mod tests {
             if call_id.as_deref() == Some("toolu_1") && name == "Bash" && input["command"] == "ls"));
         let ev = map_message(&json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}));
         assert!(matches!(&ev[..], [ChannelEvent::ToolEnd { call_id }] if call_id.as_deref() == Some("toolu_1")));
-        // 子 Agent 的不进主对话
+        // 子 Agent 的消息与流式增量一律不进主对话
         assert!(map_message(&json!({"type":"assistant","parent_tool_use_id":"toolu_9","message":{"content":[{"type":"tool_use","id":"x","name":"Read","input":{}}]}})).is_empty());
+        assert!(map_message(&json!({"type":"stream_event","parent_tool_use_id":"toolu_9","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"子代理正文"}}})).is_empty());
+        assert!(map_message(&json!({"type":"stream_event","parent_tool_use_id":"toolu_9","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"子代理思考"}}})).is_empty());
+        // message_start 与 content_block_start 正确分段 / 切新思考
+        assert_eq!(map_message(&json!({"type":"stream_event","event":{"type":"message_start"}})), vec![ChannelEvent::TextBreak]);
+        assert_eq!(
+            map_message(&json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}})),
+            vec![ChannelEvent::ThinkingBreak],
+        );
+        assert_eq!(
+            map_message(&json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}})),
+            vec![ChannelEvent::TextBreak],
+        );
     }
 
     #[test]
@@ -579,5 +896,94 @@ mod tests {
         assert_eq!(mode_for_tier("discuss"), Some("plan"));
         // bypassPermissions 未带 --dangerously-skip-permissions 启动会被拒，不走热切
         assert_eq!(mode_for_tier("full"), None);
+    }
+
+    #[test]
+    fn init_response_error_extracts_and_redacts_failure() {
+        let ok = json!({"type":"control_response","response":{"subtype":"success","request_id":"mesa-1"}});
+        assert_eq!(init_response_error(&ok, "mesa-1"), None);
+        let other_id = json!({"type":"control_response","response":{"subtype":"error","request_id":"mesa-2","error":"boom"}});
+        assert_eq!(init_response_error(&other_id, "mesa-1"), None);
+        let err = json!({"type":"control_response","response":{"subtype":"error","request_id":"mesa-1","error":"bad key sk-live-secret-987654321"}});
+        let msg = init_response_error(&err, "mesa-1").expect("应识别 initialize 失败");
+        assert!(!msg.contains("987654321"));
+    }
+
+    #[test]
+    fn native_config_dto_reports_inline_model_switch_and_trims_model() {
+        let dto = native_config_dto(Some(" claude-sonnet-4-5 ".into()));
+        assert_eq!(dto.model.as_deref(), Some("claude-sonnet-4-5"));
+        assert!(dto.can_set_model);
+        assert!(dto.models.is_empty());
+        assert!(!dto.can_set_effort);
+        let empty = native_config_dto(Some("   ".into()));
+        assert_eq!(empty.model, None);
+        assert!(empty.can_set_model);
+    }
+
+    #[test]
+    fn extract_commands_parses_init_strings_and_initialize_objects() {
+        let from_init = extract_commands(&json!(["compact", "/review", "COMPACT", "__remote-workflow", ""]));
+        assert_eq!(from_init.len(), 2);
+        assert_eq!(from_init[0].name, "compact");
+        assert_eq!(from_init[1].name, "review");
+
+        let from_ctrl = extract_commands(&json!([
+            { "name": "cost", "description": "Show cost sk-live-secret-123456789", "argumentHint": "[detail]" },
+            { "name": "/init", "description": "Initialize CLAUDE.md" }
+        ]));
+        assert_eq!(from_ctrl.len(), 2);
+        assert_eq!(from_ctrl[0].name, "cost");
+        assert!(!from_ctrl[0].description.as_deref().unwrap_or("").contains("123456789"));
+        assert_eq!(from_ctrl[0].input_hint.as_deref(), Some("[detail]"));
+        assert_eq!(from_ctrl[1].name, "init");
+    }
+
+    #[test]
+    fn map_live_tool_patches_captures_main_tool_output_and_subagent_steps() {
+        let main_res = map_live_tool_patches(&json!({
+            "type": "user",
+            "parent_tool_use_id": null,
+            "message": { "content": [{ "type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": "exit code 1" }] }
+        }));
+        assert!(matches!(
+            &main_res[..],
+            [ChannelEvent::LiveToolPatch { call_id, parent_id: None, status: Some("failed"), output_delta, .. }]
+                if call_id == "t1" && output_delta.as_deref() == Some("exit code 1")
+        ));
+
+        let sub_use = map_live_tool_patches(&json!({
+            "type": "assistant",
+            "parent_tool_use_id": "task_1",
+            "message": { "content": [{ "type": "tool_use", "id": "sub_1", "name": "Read", "input": { "file_path": "a.rs" } }] }
+        }));
+        assert!(matches!(
+            &sub_use[..],
+            [ChannelEvent::LiveToolPatch { call_id, parent_id, name, status: Some("running"), .. }]
+                if call_id == "sub_1" && parent_id.as_deref() == Some("task_1") && name.as_deref() == Some("Read")
+        ));
+
+        let sub_res = map_live_tool_patches(&json!({
+            "type": "user",
+            "parent_tool_use_id": "task_1",
+            "message": { "content": [{ "type": "tool_result", "tool_use_id": "sub_1", "content": [{ "type": "text", "text": "file body" }] }] }
+        }));
+        assert!(matches!(
+            &sub_res[..],
+            [ChannelEvent::LiveToolPatch { call_id, parent_id, status: Some("completed"), output_delta, .. }]
+                if call_id == "sub_1" && parent_id.as_deref() == Some("task_1") && output_delta.as_deref() == Some("file body")
+        ));
+    }
+
+    #[test]
+    fn build_claude_user_content_keeps_plain_string_or_wraps_image_blocks() {
+        assert_eq!(build_claude_user_content("你好", &[]), json!("你好"));
+        let imgs = vec![PromptImage { mime: "image/png", data_b64: "AAAA".into() }];
+        let v = build_claude_user_content("/tmp/a.png\n看这张图", &imgs);
+        assert_eq!(v[0]["type"], "image");
+        assert_eq!(v[0]["source"]["type"], "base64");
+        assert_eq!(v[0]["source"]["media_type"], "image/png");
+        assert_eq!(v[0]["source"]["data"], "AAAA");
+        assert_eq!(v[1], json!({ "type": "text", "text": "/tmp/a.png\n看这张图" }));
     }
 }

@@ -4044,6 +4044,11 @@ fn task_goal_events_sync(project_root: Option<String>) -> Result<Vec<RunEventDto
 
 /// 应用启动时收口上次崩溃留下的未闭合 Run；正常运行期间不调用，避免误伤活跃进程。
 pub fn reconcile_stale_runs() -> Result<usize, String> {
+    reconcile_stale_runs_detail().map(|(closed, _)| closed)
+}
+
+/// 同 reconcile_stale_runs，另回启动那刻锁还被占着、没收的 Run（交给 reconcile_busy_later 过一会儿再看）
+pub fn reconcile_stale_runs_detail() -> Result<(usize, Vec<String>), String> {
     let mut conn = db()?;
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -4057,19 +4062,61 @@ pub fn reconcile_stale_runs() -> Result<usize, String> {
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
     drop(stmt);
-    let closed = reconcile_ids(&tx, &lease_dir()?, &ids)?;
+    let (closed, busy) = reconcile_ids(&tx, &lease_dir()?, &ids)?;
     tx.commit().map_err(|e| e.to_string())?;
     // 崩溃后补收的 Run 也进研究记录（仍有人持有、没关上的会在函数里按 closed_at 跳过）
     for id in &ids {
         crate::research_record::record_run_closed(id);
     }
-    Ok(closed)
+    Ok((closed, busy))
 }
-fn reconcile_ids(conn: &Connection, dir: &Path, ids: &[String]) -> Result<usize, String> {
+
+/// 启动收口时锁还被占着的 Run：上一个实例的进程树还没退干净（开发热重启时旧实例与泄漏的原生桥晚几秒才退），
+/// 那一刻跳过了、之后再没人收，记录就一直挂着「运行中」（2026-11-28 实测：进程早没了，Run 仍是 running）。
+/// 过 `delay` 再收一次——只看启动那刻就在的这几条、且仍未关的；本实例接着用了的锁取不到，照旧跳过
+pub fn reconcile_busy_later(busy: Vec<String>, delay: std::time::Duration) {
+    if busy.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        let result = (|| -> Result<usize, String> {
+            let mut conn = db()?;
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|e| e.to_string())?;
+            let still_open: Vec<String> = busy
+                .iter()
+                .filter(|id| {
+                    tx.query_row(
+                        "SELECT 1 FROM runs WHERE id = ?1 AND closed_at IS NULL AND status IN ('starting','running')",
+                        [id.as_str()],
+                        |_| Ok(()),
+                    )
+                    .is_ok()
+                })
+                .cloned()
+                .collect();
+            let (closed, _) = reconcile_ids(&tx, &lease_dir()?, &still_open)?;
+            tx.commit().map_err(|e| e.to_string())?;
+            for id in &still_open {
+                crate::research_record::record_run_closed(id);
+            }
+            Ok(closed)
+        })();
+        if let Err(e) = result {
+            crate::logbuf::record("warn", "runs", &format!("补收启动时被占用的 Run 失败: {e}"));
+        }
+    });
+}
+
+fn reconcile_ids(conn: &Connection, dir: &Path, ids: &[String]) -> Result<(usize, Vec<String>), String> {
     let mut closed = 0;
+    let mut busy = Vec::new();
     for id in ids {
         // 只有确实无人持有的 Run 才是陈旧运行；OS 锁随进程退出释放。
         let Some(_lease) = try_run_lease(dir, id)? else {
+            busy.push(id.clone());
             continue;
         };
         close_at(
@@ -4082,7 +4129,7 @@ fn reconcile_ids(conn: &Connection, dir: &Path, ids: &[String]) -> Result<usize,
         )?;
         closed += 1;
     }
-    Ok(closed)
+    Ok((closed, busy))
 }
 
 // 前端轮询 / 页面挂载时调：开库要等文件锁，放后台线程，不和终端输出抢主线程（Rust 内部调用走 *_sync）

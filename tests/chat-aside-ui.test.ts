@@ -85,10 +85,19 @@ async function mount(initialProps: Record<string, unknown> = {}) {
   }
   const host = {
     calls: [] as Array<Record<string, any>>,
+    cancels: [] as string[],
     inserted: [] as string[],
     returnedFocus: 0,
     summary: null as any,
     latest: null as any,
+    deferAsk: false,
+    pendingResolvers: [] as Array<{ resolve: (v: any) => void; reject: (e: any) => void }>,
+    listeners: new Map<string, Array<(payload: any) => void>>(),
+    emit: (event: string, payload: any) => {
+      for (const fn of host.listeners.get(event) ?? []) {
+        fn({ event, id: 1, payload });
+      }
+    },
     nextReply: {
       text: "目前改到了第 2 个字段。",
       how: "fork",
@@ -97,13 +106,63 @@ async function mount(initialProps: Record<string, unknown> = {}) {
       responderProfile: "Claude 主号",
     },
   };
+  let nextCbId = 1;
+  const callbacks = new Map<number, (payload: any) => void>();
+  const eventById = new Map<number, { event: string; fn: (payload: any) => void }>();
   Object.assign(dom.window, {
     __aside: host,
+    __TAURI_EVENT_PLUGIN_INTERNALS__: {
+      unregisterListener: (_event: string, eventId: number) => {
+        const rec = eventById.get(eventId);
+        if (rec) {
+          const list = (host.listeners.get(rec.event) ?? []).filter((f) => f !== rec.fn);
+          host.listeners.set(rec.event, list);
+          eventById.delete(eventId);
+        }
+      },
+    },
     __TAURI_INTERNALS__: {
+      transformCallback: (fn: (payload: any) => void) => {
+        const id = nextCbId++;
+        callbacks.set(id, fn);
+        return id;
+      },
+      unregisterCallback: (id: number) => {
+        callbacks.delete(id);
+      },
       invoke: async (command: string, args?: any) => {
+        if (command === "plugin:event|listen") {
+          const fn = callbacks.get(args.handler);
+          const eid = nextCbId++;
+          if (fn) {
+            const list = host.listeners.get(args.event) ?? [];
+            list.push(fn);
+            host.listeners.set(args.event, list);
+            eventById.set(eid, { event: args.event, fn });
+          }
+          return eid;
+        }
+        if (command === "plugin:event|unlisten") {
+          const rec = eventById.get(args.eventId);
+          if (rec) {
+            const list = (host.listeners.get(rec.event) ?? []).filter((f) => f !== rec.fn);
+            host.listeners.set(rec.event, list);
+            eventById.delete(args.eventId);
+          }
+          return null;
+        }
         if (command === "chat_ask_aside") {
           host.calls.push(args.req);
+          if (host.deferAsk) {
+            return await new Promise((resolve, reject) => {
+              host.pendingResolvers.push({ resolve, reject });
+            });
+          }
           return host.nextReply;
+        }
+        if (command === "chat_ask_aside_cancel") {
+          host.cancels.push(args.streamId);
+          return true;
         }
         throw new Error(`Unexpected IPC: ${command}`);
       },
@@ -262,6 +321,74 @@ test("右侧 Side Question 分栏：切到另一段主会话自动清空不串�
     await ctx.rerender({ sessionId: "sid-B" });
     assert.equal(ctx.el.querySelector('[data-testid="chat-aside-pane"]'), null);
     assert.equal(ctx.host.summary.activeThreads, 0);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("右侧 Side Question 分栏：实时流式步骤/正文预览与停止取消还原原问题", async () => {
+  const ctx = await mount({ sessionId: "sid-stream", agentId: "claude-code" });
+  try {
+    ctx.host.deferAsk = true;
+    await ctx.act(async () => {
+      ctx.host.latest.openCard("为什么改了登录校验？");
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(ctx.host.calls.length, 1);
+    const streamId = ctx.host.calls[0].streamId as string;
+    assert.ok(streamId && streamId.length > 0, "请求应携带 streamId");
+
+    const pane = () => ctx.el.querySelector<HTMLElement>('[data-testid="chat-aside-pane"]')!;
+    // 1. 收到步骤更新与实时文字流
+    await ctx.act(async () => {
+      ctx.host.emit(`aside-stream-${streamId}`, { step: "读 src/auth.ts" });
+    });
+    assert.match(pane().textContent!, /读 src\/auth\.ts/);
+
+    await ctx.act(async () => {
+      ctx.host.emit(`aside-stream-${streamId}`, { text: "因为旧正则会漏判空字符串。" });
+    });
+    assert.match(pane().querySelector('[data-testid="aside-live-text"]')!.textContent!, /旧正则会漏判空字符串/);
+
+    // 2. 点停止按钮：触发 chat_ask_aside_cancel、不弹红错、原问题放回输入框
+    const stopBtn = pane().querySelector<HTMLButtonElement>('button[aria-label="停止侧边提问"]')!;
+    assert.ok(stopBtn, "等待中应展示停止按钮");
+    assert.equal(stopBtn.dataset.state, "stop");
+    await ctx.act(async () => stopBtn.click());
+    assert.deepEqual(ctx.host.cancels, [streamId]);
+    assert.equal(pane().querySelector('[role="alert"]'), null, "主动停止不应弹错误框");
+    const textarea = pane().querySelector<HTMLTextAreaElement>("textarea")!;
+    assert.equal(textarea.value, "为什么改了登录校验？", "停止后原问题应放回输入框");
+
+    // 3. 后端稍后返回取消错误也不应污染界面
+    await ctx.act(async () => {
+      ctx.host.pendingResolvers.shift()?.reject("ASIDE_CANCELLED");
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(pane().querySelector('[role="alert"]'), null);
+
+    // 4. 再次发问并在流式阶段正常收尾
+    await ctx.act(async () => {
+      ctx.host.latest.openCard("顺便看下测试覆盖");
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const streamId2 = ctx.host.calls[1].streamId as string;
+    await ctx.act(async () => {
+      ctx.host.emit(`aside-stream-${streamId2}`, { text: "覆盖了 3 个用例" });
+    });
+    assert.match(pane().querySelector('[data-testid="aside-live-text"]')!.textContent!, /覆盖了 3 个用例/);
+    await ctx.act(async () => {
+      ctx.host.pendingResolvers.shift()?.resolve({
+        text: "覆盖了 3 个用例，均已通过。",
+        how: "fork",
+        costUsd: 0.002,
+        responderAgent: "claude-code",
+        responderProfile: "Claude 主号",
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(pane().querySelector('[data-testid="aside-live-text"]'), null);
+    assert.match(pane().textContent!, /均已通过/);
   } finally {
     await ctx.cleanup();
   }

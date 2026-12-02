@@ -14,7 +14,7 @@ import { showFloatingCoach } from "./CoachTip";
 
 // 用鼠标关对话的时刻（侧栏行尾 ×、侧栏 ⋯、对话头 ⋯ 共用一份）
 let mouseCloses: number[] = [];
-// 用右上角 >_ 在聊天和终端之间切的时刻
+// 用右上角 ⋯ 菜单在聊天和终端之间切的时刻
 let mouseSurfaceToggles: number[] = [];
 
 /** 用鼠标关掉了一段对话（2026-10-27 用户定）：5 分钟内第 2 次时，在点的地方旁边提醒 ⌘W / Ctrl+Shift+W。
@@ -45,7 +45,7 @@ export function noteMouseCloseChat(
   }, 400);
 }
 
-/** 点了对话头右上角 >_（聊天 ↔ 终端，2026-10-27 用户：「聊天层切换终端也加一个」）：5 分钟内去、回、再去（第 3 下）时，
+/** 从对话头右上角 ⋯ 菜单在聊天 ↔ 终端之间切换（2026-10-27 设提醒，2026-12-02 收口进 ⋯ 菜单）：5 分钟内去、回、再去（第 3 下）时，
  *  挂在按钮下面提醒切换快捷键。combo 是设置里眼下的键（可改）；关掉了快捷键的不提 */
 export function noteMouseToggleSurface(
   anchor: { left: number; top: number; right: number; bottom: number },
@@ -61,7 +61,7 @@ export function noteMouseToggleSurface(
     title: "聊天和终端来回切有快捷键",
     body: (
       <>
-        按 <kbd>{comboLabel(combo)}</kbd> 在聊天和这段对话的终端之间切换，不用回来点这个按钮；快捷键能在设置里改。
+        按 <kbd>{comboLabel(combo)}</kbd> 在聊天和这段对话的终端之间切换，不用每次点进菜单；快捷键能在设置里改。
       </>
     ),
     actions: [{ label: "知道了", onClick: () => {} }],

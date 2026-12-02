@@ -22,7 +22,12 @@ import { IS_WINDOWS } from "./hotkeys";
 import { normalizeWorkMode, projectChatReuseKey } from "./work-mode";
 import { confirmDialog } from "./components/ConfirmDialog";
 import { resumeAsReadOnly, resumeSessionReuseKey } from "./chat-permission";
-import { lastWriteIsMesas, resumeModelChoice, resumeProfileChoice } from "./terminal-resume";
+import {
+  lastWriteIsMesas,
+  resolveActiveSessionHolder,
+  resumeModelChoice,
+  resumeProfileChoice,
+} from "./terminal-resume";
 import {
   QUICK_CHAT_KEY_PREFIX,
   pickQuickChatDefault,
@@ -74,9 +79,9 @@ function loadLastLaunch(): { agentId?: string; profileId?: string } {
   }
 }
 
-/** 开一个空白随手聊标签（落到聊天层，文件夹「随手聊」，发第一句才启动）。
+/** 开一个空白随手聊标签（界面按设置「工作界面」走，文件夹「随手聊」，聊天模式发第一句才启动、终端模式在启动面板点运行或发送）。
  *  随手聊目录建不出来时退回主目录，不拦着人开聊。
- *  reseedBlank：已有还没说过话的随手聊标签时，是否把它的输入框改成 pick（快速开聊不改、连接页点名要连接才改） */
+ *  reseedBlank：已有还没说过话的随手聊标签时，是否把它的配置改成 pick（快速开聊不改、连接页点名要连接才改） */
 async function openBlankChat(
   pick: QuickChatChoice & { agentId: string },
   reseedBlank: boolean,
@@ -97,7 +102,6 @@ async function openBlankChat(
     effort: pick.effort ?? null,
     autoStart: send,
     ...(send ? { initialPrompt: prompt } : {}),
-    surface: "chat",
     clean: true,
     // 每个随手聊标签一把自己的复用键（后端按它认 Run）；再点快速开聊按前缀找还没说过话的那个
     reuseKey: `${QUICK_CHAT_KEY_PREFIX}${crypto.randomUUID()}`,
@@ -173,7 +177,6 @@ export function openProjectChat(project: ProjectDto): void {
     effort: bound?.effort ?? null,
     ...permSeed,
     autoStart: false,
-    surface: "chat",
     reuseKey: `${prefix}${crypto.randomUUID()}`,
     reuseBlank: prefix,
   });
@@ -288,8 +291,13 @@ export function prefetchConversation(s: SessionMetaDto): void {
   if (!s.alive) return;
   const { liveSessions, terminalRunInputs } = useAppStore.getState();
   if (
-    liveSessions[sessionRuntimeKey(s.agent, s.sessionId)] ||
-    terminalRunInputs.some((r) => r.agentId === s.agent && r.sessionId === s.sessionId)
+    resolveActiveSessionHolder(
+      liveSessions,
+      terminalRunInputs,
+      sessionRuntimeKey(s.agent, s.sessionId),
+      s.agent,
+      s.sessionId,
+    ).holder
   ) {
     return;
   }
@@ -346,11 +354,16 @@ export function resumeSessionInTerminal(
     split?: boolean;
   },
 ): void {
-  const { setPendingTerminal, setPage, liveSessions, focusTab, terminalRunInputs } =
+  const { setPendingTerminal, setPage, liveSessions, setLiveSession, focusTab, terminalRunInputs } =
     useAppStore.getState();
-  const holder =
-    liveSessions[sessionRuntimeKey(s.agent, s.sessionId)] ??
-    terminalRunInputs.find((r) => r.agentId === s.agent && r.sessionId === s.sessionId)?.tabId;
+  const { holder, stale } = resolveActiveSessionHolder(
+    liveSessions,
+    terminalRunInputs,
+    sessionRuntimeKey(s.agent, s.sessionId),
+    s.agent,
+    s.sessionId,
+  );
+  if (stale) setLiveSession(s.agent, s.sessionId, null);
   if (holder && !opts?.split) {
     setPage("terminal");
     focusTab(holder);
@@ -400,14 +413,15 @@ export function resumeSessionInTerminal(
         provider: s.provider,
       },
       reuseKey,
-      ...(isDiscuss ? { permission: "discuss" as const, readonly: true } : {}),
+      // 先出方案按 permission: "discuss" 接回（后端据此注入只读/计划参数），不置 readonly 锁：
+      // readonly 仅留给只读分叉与聊想法，普通先出方案对话应继续展示四档权限菜单与方案卡
+      ...(isDiscuss ? { permission: "discuss" as const } : {}),
       ...(readerAsk ? { permissionMode: "ask" as const } : {}),
       runId: run?.id,
       taskId: run?.taskId || undefined,
       ...choice,
       model: resumeModelChoice(config?.model, chosen),
       effort: config?.effort?.trim() || null,
-      ...(typeof config?.nativeMode === "boolean" ? { nativeMode: config.nativeMode } : {}),
       resumeLazy: opts?.lazy || undefined,
       split: opts?.split || undefined,
     });

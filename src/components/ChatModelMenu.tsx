@@ -2,7 +2,7 @@ import type { ChatChannelSnapshot } from "../chat-channel";
 import { officialModelLabel, type OfficialAliasTable } from "../official-model-names";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Replace, Check, ChevronDown, ChevronLeft, ChevronRight, FlaskConical, History, Info } from "lucide-react";
+import { Replace, Check, ChevronDown, ChevronLeft, ChevronRight, History, Info } from "lucide-react";
 import { AGENTS } from "../types";
 import type { DetectResult, ModelCapabilityDto, Profile } from "../types";
 import { useAppStore } from "../store";
@@ -67,10 +67,10 @@ type SharedProps = {
   onImageWarning?: (warning: string | null) => void;
   /** 菜单底部「测试版」那一行点开后的「切到终端」 */
   onOpenTerminal?: () => void;
-  /** 同一处的「和终端对不上？反馈」（chat-mismatch.ts；只有运行中的会话给） */
-  onReportMismatch?: () => void;
   /** 同一处的「原生模式」开关（这家已点亮才给，chat-fidelity.ts nativeModeAvailable） */
   native?: NativeModeToggle | null;
+  /** 在终端启动面板中使用时隐藏聊天层兼容/测试版说明角标 */
+  hideChatBeta?: boolean;
 };
 
 type RuntimeProps = {
@@ -86,6 +86,8 @@ type RuntimeProps = {
   next?: NextLaunchPick | null;
   /** 上一轮请求喂进去的 token（输入 + 缓存），画上下文用量圆环用；没有为 null */
   contextUsed?: number | null;
+  /** 原生通道上报的上下文窗口上限兜底（模型能力库查不到窗口时用） */
+  contextWindowFallback?: number | null;
   /** 上一轮上下文快照（缓存复用 / 新增输入 / 压缩次数） */
   contextSnapshot?: ContextSnapshot | null;
   /** 圆环画在芯片右边；芯片挂进底部状态栏时由状态栏画（它手里有本段用量和连接名），这里传 false */
@@ -94,6 +96,8 @@ type RuntimeProps = {
   onCompact?: (() => void) | null;
   /** 停下 Agent、带新模型 / 思考档接回原对话（会写回 CLI 全局配置的切换走这条，switch-strategy.ts） */
   onRelaunch?: (patch: { model?: string; effort?: string | null }) => void;
+  /** 原生模式会话内原地热切模型 / 思考档（ACP / Claude 原生，不重启进程） */
+  onInlineSwitch?: (patch: { model?: string; effort?: string | null }) => void | Promise<boolean>;
   /** 换同家另一条连接接着这段对话（标签动作 switchConnection：停下、换连接、按原会话接回）；没有会话可接回时不传 */
   onSwitchConnection?: ((profileId: string) => void) | null;
   /** 正在生成：换连接会打断这一轮，置灰（同「换权限」） */
@@ -182,6 +186,8 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     submitCsiU: runtime?.submitCsiU ?? false,
     send: runtime?.onTuiCommand,
     relaunch: runtime?.onRelaunch,
+    channel: props.channel ?? null,
+    inlineSwitch: runtime?.onInlineSwitch,
   });
   // 换了要重开接回、而这一轮还在生成：先不让换（重开会打断这一轮）；Codex 这类生成中不收切换命令的同样等
   const relaunchWaiting = Boolean(runtime) && rt.relaunchBlocked && (rt.modelWaitsForTurn || rt.effortWaitsForTurn);
@@ -220,7 +226,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   const connAlternatives = switchConn
     ? profiles.filter((p) => p.agent === agentId && p.id !== profileId && !(hiddenProfiles ?? []).includes(p.id))
     : [];
-  const beta = useChatBeta(agentId || null);
+  const beta = useChatBeta(agentId || null, Boolean(props.native?.on));
   // 连接名不再单写在底栏（2026-10-23）：芯片悬停里带上「经哪条连接」
   const via = profileLabel && profileId ? ` · 经「${profileLabel}」` : "";
 
@@ -234,7 +240,8 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     models = next.models;
     currentModel = next.model.trim() || models[0] || "";
   } else {
-    const base = runtime?.profileModels ?? [];
+    const profileBase = runtime?.profileModels ?? [];
+    const base = profileBase.length > 0 ? profileBase : (props.channel?.nativeConfig?.models ?? []);
     const canonicalShown = rt.shownModel
       ? (base.find((m) => m.toLowerCase() === rt.shownModel.toLowerCase()) ?? rt.shownModel)
       : "";
@@ -439,7 +446,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     );
     if (launch) return list;
     if (next) return list;
-    if ((rt.modelByRelaunch || rt.modelDirect) && models.length > 0) return list;
+    if ((rt.modelByRelaunch || rt.modelDirect || rt.modelInlineNative) && models.length > 0) return list;
     if (!status?.nativeRuntime && runtime?.modelSwitch?.kind === "picker") {
       return (
         <button
@@ -560,11 +567,17 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       <span>{footer.short}</span>
     </p>
   );
-  // 「测试版」（2026-10-23 从输入框底下收进菜单底部一行，2026-11-16 用户改成右上角一个提示符号）：
-  // 悬停就在上方显示一句话说明，不用点进去；点它仍能进二级看全文、反馈对不上
+  // 右上角说明图标：仅在兼容模式（测试版 / 简化）或本机 CLI 新于核对版本时显示，统一用中性 Info 图标；正常原生聊天与终端模式不显示
   const betaHint = (top: string) =>
+    !props.hideChatBeta &&
     beta.badge && (
-      <BetaHint summary={beta.summary} warn={beta.warn} newer={beta.newer} top={top} onOpen={() => setView("beta")} />
+      <BetaHint
+        summary={beta.summary}
+        warn={beta.warn}
+        newer={beta.newer}
+        top={top}
+        onOpen={() => setView("beta")}
+      />
     );
 
   // 换一家 Agent 接着做（接力）：模型那一屏里一行，点进「relay」屏（2026-11-10 用户：放在模型这一屏，不藏在换配置里）
@@ -586,7 +599,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   ) : null;
 
   // 上下文用量圆环（docs/design-chat-layer.md §4.4）：上一轮输入占模型窗口的比例，>80% 变 warn；窗口不知道就不画
-  const ctxWindow = rt.combo?.context ?? null;
+  const ctxWindow = rt.combo?.context ?? runtime?.contextWindowFallback ?? null;
   const ctxUsed = runtime?.contextUsed ?? null;
   const ctxRatio =
     runtime?.showRing !== false && ctxWindow && ctxUsed ? Math.min(1, ctxUsed / ctxWindow) : null;
@@ -615,7 +628,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         aria-expanded={open}
         disabled={!launch && !live && !next}
         onClick={() => setOpen((v) => !v)}
-        title={beta.newer ? `${title}\n你装的 CLI 比 Mesa 核对过的新，点开看底部「${beta.badge}」` : title}
+        title={!props.hideChatBeta && beta.newer ? `${title}\n你装的 CLI 比 Mesa 核对过的新，点开看右上角「${beta.badge}」` : title}
         className={`flex h-6 min-w-0 max-w-[20rem] items-center gap-1.5 rounded-md px-2 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-l3 ${
           open ? "bg-hover text-l1" : ""
         }`}
@@ -756,12 +769,6 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                   className="shrink-0 text-l3 transition-colors group-hover:text-l1"
                 />
                 <span className="text-xs font-medium text-l1">{beta.heading}</span>
-                {props.native?.on && (
-                  <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-ok px-1.5 py-0.5 text-micro font-medium leading-none text-ok-text">
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
-                    已启用
-                  </span>
-                )}
               </button>
               <div className="mx-1 my-1 h-px shrink-0 bg-hairline" />
               <div ref={bodyRef} className={scrollBody}>
@@ -778,11 +785,11 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                         }
                       : undefined
                   }
-                  onReportMismatch={
-                    props.onReportMismatch
+                  onSwitchToTerminalMode={
+                    props.native
                       ? () => {
                           setOpen(false);
-                          props.onReportMismatch?.();
+                          props.native?.onToggle(false);
                         }
                       : undefined
                   }
@@ -812,8 +819,8 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
             </>
           ) : (
             <>
-              {/* 没有思考档可调的组合直接打开这一屏：测试版提示符号单占顶上一小行（右上角是「换配置」，不叠上去） */}
-              {!effortSection && beta.badge && <div className="relative h-6 shrink-0">{betaHint("top-0")}</div>}
+              {/* 没有思考档可调的组合直接打开这一屏：说明图标单占顶上一小行（右上角是「换配置」，不叠上去） */}
+              {!effortSection && !props.hideChatBeta && beta.badge && <div className="relative h-6 shrink-0">{betaHint("top-0")}</div>}
               {/* 模型屏：有思考档时左上返回主屏 */}
               {effortSection && (
                 <>
@@ -1245,7 +1252,7 @@ function EffortHero({
   );
 }
 
-/** 模型菜单右上角的「测试版」提示符号：鼠标悬停在上方显示一句话说明，点进去看全文与反馈。
+/** 模型菜单右上角的说明图标（统一用中性 Info 图标，仅在兼容模式或本机 CLI 新于核对版本时显示）；悬停显示一句话说明，点进去看详情与回退终端入口。
  *  不随获得焦点弹出：打开菜单时焦点可能落到它身上，一打开就冒提示（2026-11-16 用户截图）；读屏读 aria-label */
 function BetaHint({ summary, warn, newer, top, onOpen }: {
   summary: string;
@@ -1269,7 +1276,7 @@ function BetaHint({ summary, warn, newer, top, onOpen }: {
         onMouseLeave={hide}
         className={`absolute right-1.5 ${top} z-10 inline-flex size-6 items-center justify-center rounded-md text-l4 outline-none hover:bg-hover hover:text-l2 focus-visible:bg-hover`}
       >
-        <FlaskConical size={13} strokeWidth={1.8} aria-hidden="true" />
+        <Info size={13} strokeWidth={1.8} aria-hidden="true" />
         {newer && <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-caution-text" />}
       </button>
       <HoverTip tip={tip} text={summary} warn={warn} up />

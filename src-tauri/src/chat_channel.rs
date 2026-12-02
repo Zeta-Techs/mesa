@@ -28,6 +28,7 @@ mod acp;
 /// 原生模式的 Claude Code（`claude -p` 双向 stream-json，只对 API 密钥 / 中转网关连接）
 mod claude_native;
 pub(crate) use acp::prepare as prepare_native;
+pub(crate) use acp::supported as acp_native_supported;
 pub(crate) use claude_native::prepare as prepare_claude_native;
 
 /// 本机实测过的旁路起点版本（低于它或查不到版本就不接，照旧启动）
@@ -45,10 +46,16 @@ const PROGRAM_STATUS_MIN: &[(&str, (u32, u32, u32))] = &[
 ];
 /// CLI 自己报的一句现状（程序状态 msg）上限
 const STATUS_LINE_CAP: usize = 240;
-/// 这一轮实时文字最多留多少字符（只给预览用，正文以会话文件为准）
-const LIVE_TEXT_CAP: usize = 24_000;
-/// 纯协议原生模式（Kimi ACP / Claude -p）科研长文输出窗口更大，避免大表格或长段预览截头
-const LIVE_TEXT_NATIVE_CAP: usize = 96_000;
+/// 这一轮实时文字最多留多少字节（全流式通道统一 96 KB，避免长代码/科研长表格预览截头）
+const LIVE_TEXT_CAP: usize = 96_000;
+/// 快照里最多携带多少条当前并行在跑的工具活动
+const ACTIVITIES_CAP: usize = 8;
+/// 原生活跃回合实时工具时间线最多保留多少条
+const LIVE_TOOLS_CAP: usize = 40;
+/// 单条实时工具输出尾段最多保留多少字节
+const LIVE_TOOL_OUTPUT_CAP: usize = 4096;
+/// 单条实时工具差异旧/新正文各最多保留多少字节
+const LIVE_TOOL_DIFF_CAP: usize = 8192;
 /// 一段思考摘要最多留多少字节（聊天层只取开头一句当状态）
 const THINKING_CAP: usize = 2_000;
 /// 原生模式思考原文留多少字节（只给正文出来前的预览用，正文以会话文件为准）
@@ -86,6 +93,29 @@ pub struct TurnDto {
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct ApprovalChoiceDto {
+    /// 送回 `chat_channel_reply` 的精确选项标识（如 `codex:0`、`codex:1`）
+    pub id: String,
+    /// 按钮文案（已脱敏、剥掉外层 shell 包装）
+    pub label: String,
+    /// 语义分档："allow" | "allow_always" | "deny"
+    pub kind: &'static str,
+    /// 是否会持久化写入 CLI 规则文件（区分普通拒绝与「始终禁止访问某域名」等持久化选项）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persistent: bool,
+    /// 悬停范围说明
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// 点击锁定后的回执文案
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<String>,
+    /// 是否默认主按钮
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub primary: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct ApprovalDto {
     /// 旁路的请求 id（能从聊天层回复的才有）
     pub request_id: Option<String>,
@@ -103,6 +133,9 @@ pub struct ApprovalDto {
     pub detail: Option<String>,
     /// 这家支持「本次会话都允许」时给出的文案
     pub always_label: Option<String>,
+    /// 结构化审批选项（Codex 命令前缀 / 网络规则等）：非空时前端按它直接渲染并按精确 id 回传
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<ApprovalChoiceDto>,
     /// Claude 计划模式出完方案、问要不要开工（ExitPlanMode）时的方案原文（Markdown）
     pub plan: Option<String>,
     /// 原生模式 Claude 的提问表单（AskUserQuestion 的 questions 原样）：聊天层照它画表单、答案经通道回
@@ -114,6 +147,103 @@ pub struct ApprovalDto {
 pub struct NoticeDto {
     pub seq: u32,
     pub text: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeFallbackDto {
+    /// auth（未登录，引去终端登录）| compat（原生协议握手/启动失败，自动改用兼容模式重开）
+    pub kind: &'static str,
+    /// 脱敏后的人话原因
+    pub reason: String,
+}
+
+/// 原生运行时在当前会话里通告的模型 / 思考档与原地热切能力（ACP configOptions/models、Claude system:init）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeConfigDto {
+    /// 当前会话正在用的模型（过滤占位符如 __kimi_env_model__）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// 当前会话列出、允许经协议原地热切的模型 id 列表（空 = CLI 未限制白名单，如 Claude set_model）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    /// 是否支持经协议会话内原地热切模型（不重启进程）
+    pub can_set_model: bool,
+    /// 当前思考档原值（ACP thinking / thought_level / reasoning_effort）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// 当前会话列出、允许经协议原地热切的思考档原值列表
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effort_options: Vec<String>,
+    /// 是否支持经协议会话内原地热切思考档（不重启进程）
+    pub can_set_effort: bool,
+}
+
+/// 原生协议上报的动态斜杠命令（ACP available_commands_update / Claude init）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelCommandDto {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_hint: Option<String>,
+}
+
+/// 原生协议实时计划条目（ACP plan / plan_update）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelPlanEntryDto {
+    pub text: String,
+    /// pending | in_progress | completed
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+}
+
+/// 原生协议实时上下文用量（ACP usage_update）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelUsageDto {
+    pub used: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+/// 实时工具流里的结构化文件差异（ACP tool_call_update content[].type == "diff"）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveToolDiffDto {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_text: Option<String>,
+}
+
+/// 原生活跃回合的实时工具调用时间线条目（含流式输出尾段、文件 diff 与子 Agent 归属）
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveToolDto {
+    pub call_id: String,
+    /// 子 Agent 所属父工具 id 或子会话 id（None = 主会话工具）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    pub name: String,
+    /// 参数 JSON（截断脱敏，同 ActivityDto.input）
+    pub input: String,
+    /// running | completed | failed | cancelled
+    pub status: String,
+    /// 工具实时输出 / 结果尾段（出站脱敏，最多保留最近 4096 字节）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tail: Option<String>,
+    /// ACP 协议附带的文件差异
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<LiveToolDiffDto>,
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -143,12 +273,32 @@ pub struct ChannelSnapshot {
     /// 这一轮旁路送来的实时文字（预览用；Claude 这类只有 hooks 的家没有）
     pub live_text: Option<String>,
     pub notice: Option<NoticeDto>,
+    /// 原生模式启动阶段失败时通知前端自动回落（兼容重开或引去登录）
+    pub fallback: Option<NativeFallbackDto>,
+    /// 原生运行时在当前会话里通告的模型 / 思考档与可热切能力（ACP / Claude 原生）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_config: Option<NativeConfigDto>,
+    /// 原生协议实时通告的斜杠命令清单（ACP available_commands_update / Claude init）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<ChannelCommandDto>,
+    /// 原生协议当前回合实时计划（ACP plan / plan_update）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<ChannelPlanEntryDto>,
+    /// 原生协议实时上下文用量（ACP usage_update）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<ChannelUsageDto>,
+    /// 当前活跃回合的实时工具调用时间线（含流式输出尾段、diff 与子 Agent 进展）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live_tools: Vec<LiveToolDto>,
     /// 正在跑的工具（最近开始、还没结束的那个）：聊天层「现在在做什么」用，比会话文件早到
     pub activity: Option<ActivityDto>,
+    /// 当前并行在跑的全部工具（按开始先后，最多保留 ACTIVITIES_CAP 条）：并发调多个工具时前端状态行可标出「等 N 项」
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activities: Vec<ActivityDto>,
     /// 这一段思考的摘要（Codex 推理摘要、Qwen / OpenCode 的思考增量）；工具开始或正文开始写就清掉
     pub thinking: Option<String>,
-    /// 原生模式（没有终端界面的 Kimi ACP、Claude -p）这一段思考的原文（留最近 THINKING_LIVE_CAP 字节）：终端模式下这段靠读屏
-    /// 照终端原样显示在回复预览的位置，原生模式没有屏可读，改由协议的思考增量给；清掉的时机同 thinking
+    /// 这一段思考的实时原文（ACP / Claude 原生 / Codex / Qwen / OpenCode，留最近 THINKING_LIVE_CAP 字节）：
+    /// 正文出来前照原样流式显示在回复预览位置，清掉的时机同 thinking
     pub thinking_live: Option<String>,
     /// CLI 自己报的一句现状（程序状态旁路的 msg，如 Grok「Connection failed | Retrying (1/15)」）；回合开始 / 结束清掉
     pub status_line: Option<String>,
@@ -193,6 +343,16 @@ pub(crate) enum ChannelEvent {
         replyable: bool,
         detail: Option<String>,
     },
+    /// 为某条审批附带结构化选项（Codex 命令前缀 / 网络白黑名单等），紧随 ApprovalAsked 投递
+    ApprovalChoices {
+        request_id: String,
+        choices: Vec<ApprovalChoiceDto>,
+    },
+    /// 为某条提问审批附带结构化题目表（Codex requestUserInput 等），紧随 ApprovalAsked 投递
+    ApprovalQuestions {
+        request_id: String,
+        questions: Value,
+    },
     ApprovalResolved {
         request_id: Option<String>,
     },
@@ -204,14 +364,34 @@ pub(crate) enum ChannelEvent {
     TextBreak,
     /// 思考摘要的增量（Codex 推理摘要 / Qwen、OpenCode 思考）
     ThinkingDelta(String),
-    /// 新的一段思考开始：前一段的摘要作废
+    /// 新的一段思考开始（如工具调用后的新 reasoning 条目）：前一段摘要与实时原文都清空
     ThinkingBreak,
+    /// 同一推理条目内新增一段摘要（Codex `summaryPartAdded`）：单行摘要切到新段标题，实时思考原文以空行续接不抹掉前段
+    ThinkingPartBreak,
     /// CLI 自己报的一句现状（None = 清掉）
     StatusLine(Option<String>),
     TurnEnd {
         reason: Option<String>,
     },
     Notice(String),
+    NativeFallback {
+        kind: &'static str,
+        reason: String,
+    },
+    NativeConfig(NativeConfigDto),
+    Commands(Vec<ChannelCommandDto>),
+    Plan(Vec<ChannelPlanEntryDto>),
+    Usage(ChannelUsageDto),
+    /// 活跃回合工具的实时进展补丁（流式 stdout 尾段、ACP diff、失败/取消状态与子 Agent 进展）
+    LiveToolPatch {
+        call_id: String,
+        parent_id: Option<String>,
+        name: Option<String>,
+        input: Option<Value>,
+        status: Option<&'static str>,
+        output_delta: Option<String>,
+        diff: Option<LiveToolDiffDto>,
+    },
 }
 
 // ===== 回合状态机（纯逻辑） =====
@@ -249,10 +429,14 @@ pub(crate) struct Tracker {
     prompt_queued: bool,
     /// 这家这条审批支持「本会话都允许」时卡上的说法（ACP 的 allow_always 选项；按请求 id 记）
     pub(crate) always_labels: HashMap<String, String>,
+    /// 结构化审批选项表（Codex 等，按请求 id 记）
+    approval_choices: HashMap<String, Vec<ApprovalChoiceDto>>,
     /// 原生模式 Claude 的提问表单：请求 id → questions（ApprovalDto.questions）
     pub(crate) native_questions: HashMap<String, Value>,
     /// 数过的后台任务调用 id（snap.background_started 不重复数）
     background_ids: std::collections::HashSet<String>,
+    /// 同一思考条目内分段标记（Codex summaryPartAdded）：下一段 ThinkingDelta 进来前在 thinking_live 里插空行
+    pending_thinking_break: bool,
 }
 
 fn is_open(turn: &Option<TurnDto>) -> bool {
@@ -285,18 +469,24 @@ impl Tracker {
             ended_at: None,
         });
         self.snap.live_text = None;
+        self.snap.plan.clear();
+        self.snap.live_tools.clear();
         self.snap.approval = None;
         self.approval_call = None;
+        self.approval_choices.clear();
         self.queued.clear();
         self.pending_break = false;
         self.ended.clear();
         self.running.clear();
         self.finished.clear();
         self.snap.activity = None;
+        self.snap.activities.clear();
         self.snap.thinking = None;
         self.snap.thinking_live = None;
+        self.pending_thinking_break = false;
         self.snap.status_line = None;
         self.snap.retry = None;
+        self.snap.fallback = None;
         self.prompt_queued = false;
     }
 
@@ -468,7 +658,140 @@ impl Tracker {
             self.apply_event(ev, now);
         }
         self.track_activity(&tracked, now);
+        self.track_live_tool(&tracked, now);
         self.snap != before
+    }
+
+    /// 活跃回合实时工具时间线（ACP / Claude 原生 / Codex / Qwen / OpenCode）：
+    /// 记录工具顺序、状态、流式输出尾段、ACP 结构化 diff 与子 Agent 归属；新回合 / 换会话 / 断连清空
+    fn track_live_tool(&mut self, ev: &ChannelEvent, now: i64) {
+        if !matches!(self.snap.kind, "acp" | "claude-native" | "codex" | "opencode" | "qwen") {
+            return;
+        }
+        match ev {
+            ChannelEvent::ToolStart { call_id, name, input } => {
+                let Some(id) = call_id.as_ref().filter(|s| !s.is_empty()) else { return };
+                let slim = slim_input(input);
+                if let Some(existing) = self.snap.live_tools.iter_mut().find(|t| t.call_id == *id) {
+                    if name != "tool" && !name.trim().is_empty() {
+                        existing.name = name.clone();
+                    }
+                    if !input.is_null() {
+                        existing.input = slim;
+                    }
+                } else {
+                    self.snap.live_tools.push(LiveToolDto {
+                        call_id: id.clone(),
+                        parent_id: None,
+                        name: name.clone(),
+                        input: slim,
+                        status: "running".into(),
+                        output_tail: None,
+                        diff: None,
+                        started_at: now,
+                        ended_at: None,
+                    });
+                    if self.snap.live_tools.len() > LIVE_TOOLS_CAP {
+                        let drop_n = self.snap.live_tools.len() - LIVE_TOOLS_CAP;
+                        self.snap.live_tools.drain(..drop_n);
+                    }
+                }
+            }
+            ChannelEvent::ToolEnd { call_id } => {
+                let Some(id) = call_id.as_ref() else { return };
+                if let Some(existing) = self.snap.live_tools.iter_mut().find(|t| t.call_id == *id) {
+                    if existing.status == "running" {
+                        existing.status = "completed".into();
+                    }
+                    if existing.ended_at.is_none() {
+                        existing.ended_at = Some(now);
+                    }
+                }
+            }
+            ChannelEvent::LiveToolPatch {
+                call_id,
+                parent_id,
+                name,
+                input,
+                status,
+                output_delta,
+                diff,
+            } => {
+                if call_id.is_empty() {
+                    return;
+                }
+                let idx = match self.snap.live_tools.iter().position(|t| t.call_id == *call_id) {
+                    Some(i) => i,
+                    None => {
+                        self.snap.live_tools.push(LiveToolDto {
+                            call_id: call_id.clone(),
+                            parent_id: parent_id.clone(),
+                            name: name.clone().unwrap_or_else(|| "tool".into()),
+                            input: input.as_ref().map(slim_input).unwrap_or_else(|| "null".into()),
+                            status: status.unwrap_or("running").into(),
+                            output_tail: None,
+                            diff: None,
+                            started_at: now,
+                            ended_at: None,
+                        });
+                        if self.snap.live_tools.len() > LIVE_TOOLS_CAP {
+                            let drop_n = self.snap.live_tools.len() - LIVE_TOOLS_CAP;
+                            self.snap.live_tools.drain(..drop_n);
+                        }
+                        self.snap.live_tools.len() - 1
+                    }
+                };
+                let entry = &mut self.snap.live_tools[idx];
+                if entry.parent_id.is_none() && parent_id.is_some() {
+                    entry.parent_id = parent_id.clone();
+                }
+                if let Some(n) = name.as_deref().filter(|s| !s.trim().is_empty() && *s != "tool") {
+                    entry.name = n.to_string();
+                }
+                if let Some(v) = input.as_ref().filter(|v| !v.is_null()) {
+                    entry.input = slim_input(v);
+                }
+                if let Some(st) = status {
+                    entry.status = (*st).into();
+                    if matches!(*st, "completed" | "failed" | "cancelled") && entry.ended_at.is_none() {
+                        entry.ended_at = Some(now);
+                    }
+                }
+                if let Some(delta) = output_delta.as_deref().filter(|s| !s.is_empty()) {
+                    let clean = crate::sessions::redact_sensitive_text(delta);
+                    let tail = entry.output_tail.get_or_insert_with(String::new);
+                    if !tail.is_empty() && !tail.ends_with('\n') && !clean.starts_with('\n') {
+                        tail.push('\n');
+                    }
+                    tail.push_str(&clean);
+                    if tail.len() > LIVE_TOOL_OUTPUT_CAP {
+                        let cut = tail.len() - LIVE_TOOL_OUTPUT_CAP;
+                        let start = (cut..tail.len()).find(|i| tail.is_char_boundary(*i)).unwrap_or(tail.len());
+                        tail.drain(..start);
+                    }
+                }
+                if let Some(d) = diff {
+                    let cap_str = |s: &str| {
+                        let r = crate::sessions::redact_sensitive_text(s);
+                        if r.len() <= LIVE_TOOL_DIFF_CAP {
+                            r
+                        } else {
+                            let mut end = LIVE_TOOL_DIFF_CAP;
+                            while end > 0 && !r.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            r[..end].to_string()
+                        }
+                    };
+                    entry.diff = Some(LiveToolDiffDto {
+                        path: d.path.clone(),
+                        old_text: d.old_text.as_deref().map(cap_str),
+                        new_text: d.new_text.as_deref().map(cap_str),
+                    });
+                }
+            }
+            _ => {}
+        }
     }
 
     /// 「现在在做什么」：正在跑的工具与这一段思考摘要（回合状态与审批之外的另一条线，放在事件处理之后算——
@@ -484,13 +807,17 @@ impl Tracker {
                 if call_id.as_ref().is_some_and(|id| self.finished.contains(id)) {
                     return;
                 }
+                let empty = input.is_null();
                 let input = slim_input(input);
                 // 同一个调用再报一次（OpenCode 先 pending 后 running、参数补全）：原地更新
                 let same = call_id
                     .as_ref()
                     .and_then(|id| self.running.iter_mut().find(|(c, _)| c.as_deref() == Some(id.as_str())));
                 if let Some((_, a)) = same {
-                    a.input = input;
+                    // ACP 只补标题的那次更新不带参数：别拿空的盖掉已有的
+                    if !empty {
+                        a.input = input;
+                    }
                 } else {
                     self.running.push((
                         call_id.clone(),
@@ -500,6 +827,7 @@ impl Tracker {
                 // 想完了、动手了：这一段思考的摘要不再是「现在」
                 self.snap.thinking = None;
                 self.snap.thinking_live = None;
+                self.pending_thinking_break = false;
             }
             ChannelEvent::ToolEnd { call_id } => match call_id {
                 Some(id) => {
@@ -515,12 +843,18 @@ impl Tracker {
                 self.running.clear();
                 self.snap.thinking = None;
                 self.snap.thinking_live = None;
+                self.pending_thinking_break = false;
             }
             ChannelEvent::ThinkingBreak => {
                 self.snap.thinking = None;
                 self.snap.thinking_live = None;
+                self.pending_thinking_break = false;
             }
-            ChannelEvent::ThinkingDelta(text) if !text.is_empty() => {
+            ChannelEvent::ThinkingPartBreak => {
+                self.snap.thinking = None;
+                self.pending_thinking_break = true;
+            }
+            ChannelEvent::ThinkingDelta(text) if !text.is_empty() && !self.straggler(now) => {
                 let cur = self.snap.thinking.get_or_insert_with(String::new);
                 if cur.len() < THINKING_CAP {
                     cur.push_str(text);
@@ -529,9 +863,14 @@ impl Tracker {
                         cur.truncate(end);
                     }
                 }
-                // 没有终端界面的原生模式：思考原文另留一份最近的，给聊天层照终端模式的样子显示
-                if matches!(self.snap.kind, "acp" | "claude-native") {
+                // 所有经结构化通道吐出思考增量的家（ACP / Claude 原生 / Codex / Qwen / OpenCode）：
+                // 实时思考原文另留最近 THINKING_LIVE_CAP 字节，聊天层在正文出来前完整流式展示，不再被单行 48 字状态摘要截断
+                if matches!(self.snap.kind, "acp" | "claude-native" | "codex" | "qwen" | "opencode") {
                     let live = self.snap.thinking_live.get_or_insert_with(String::new);
+                    if self.pending_thinking_break && !live.is_empty() && !live.ends_with("\n\n") {
+                        live.push_str(if live.ends_with('\n') { "\n" } else { "\n\n" });
+                    }
+                    self.pending_thinking_break = false;
                     live.push_str(text);
                     if live.len() > THINKING_LIVE_CAP {
                         let cut = live.len() - THINKING_LIVE_CAP;
@@ -544,10 +883,13 @@ impl Tracker {
                 self.running.clear();
                 self.snap.thinking = None;
                 self.snap.thinking_live = None;
+                self.pending_thinking_break = false;
             }
             _ => {}
         }
         self.snap.activity = self.running.last().map(|(_, a)| a.clone());
+        let keep_from = self.running.len().saturating_sub(ACTIVITIES_CAP);
+        self.snap.activities = self.running[keep_from..].iter().map(|(_, a)| a.clone()).collect();
     }
 
     fn apply_event(&mut self, ev: ChannelEvent, now: i64) {
@@ -566,12 +908,21 @@ impl Tracker {
                 self.snap.approval = None;
                 self.snap.live_text = None;
                 self.snap.activity = None;
+                self.snap.activities.clear();
                 self.snap.thinking = None;
                 self.snap.thinking_live = None;
+                self.pending_thinking_break = false;
                 self.snap.status_line = None;
                 self.snap.retry = None;
+                self.snap.native_config = None;
+                self.snap.commands.clear();
+                self.snap.plan.clear();
+                self.snap.live_tools.clear();
+                self.snap.usage = None;
                 self.running.clear();
                 self.queued.clear();
+                self.approval_choices.clear();
+                self.native_questions.clear();
                 self.tools.clear();
                 self.last_tool = None;
                 self.approval_call = None;
@@ -591,15 +942,25 @@ impl Tracker {
                     self.snap.live_text = None;
                     self.snap.thinking = None;
                     self.snap.thinking_live = None;
+                    self.pending_thinking_break = false;
                     self.snap.activity = None;
+                    self.snap.activities.clear();
                     self.snap.status_line = None;
                     self.snap.retry = None;
+                    self.snap.fallback = None;
+                    self.snap.native_config = None;
+                    self.snap.commands.clear();
+                    self.snap.plan.clear();
+                    self.snap.live_tools.clear();
+                    self.snap.usage = None;
                     self.snap.transcript_path = None;
                     self.snap.session_source = None;
                     self.tools.clear();
                     self.last_tool = None;
                     self.running.clear();
                     self.queued.clear();
+                    self.approval_choices.clear();
+                    self.native_questions.clear();
                     self.finished.clear();
                     self.ended.clear();
                     self.approval_call = None;
@@ -621,6 +982,7 @@ impl Tracker {
             }
             ChannelEvent::TurnStart => {
                 self.snap.retry = None;
+                self.snap.fallback = None;
                 if !is_open(&self.snap.turn) {
                     self.start_turn(now);
                 } else if self.snap.kind == "hooks" && self.snap.agent == "claude-code" {
@@ -634,6 +996,29 @@ impl Tracker {
             } => {
                 self.ensure_running(now);
                 self.snap.retry = None;
+                // 同一个工具再报一次（ACP 的 tool_call_update 补参数 / 标题）：缺的那半沿用先前报的，不当成新工具
+                let earlier = call_id.as_ref().and_then(|id| self.tools.get(id)).cloned();
+                let repeat = earlier.is_some();
+                let (name, input) = match earlier {
+                    Some((old_name, old_input)) => (
+                        if name == "tool" { old_name } else { name },
+                        if input.is_null() { old_input } else { input },
+                    ),
+                    None => (name, input),
+                };
+                // 审批卡先到、当时还没有参数：补到参数后把卡上的命令 / 路径也补上
+                if let (true, Some(id), Some(a)) = (repeat, &call_id, self.snap.approval.clone()) {
+                    if self.approval_call.as_deref() == Some(id.as_str()) && !input.is_null() {
+                        let mut dto = approval_from_tool(&name, &input);
+                        dto.request_id = a.request_id;
+                        dto.replyable = a.replyable;
+                        dto.always_label = a.always_label;
+                        dto.choices = a.choices;
+                        dto.questions = a.questions;
+                        dto.detail = dto.detail.or(a.detail);
+                        self.snap.approval = Some(dto);
+                    }
+                }
                 // 等批准时来了下一个工具：上一个已经答过了。只对推断出来的审批（hooks）这样认——带请求 id 的
                 // 审批另有「已处理」事件；同一回复里并行的工具（Codex 跑命令的同时调 MCP）开始了不等于答过，
                 // 原先这里撤了卡，终端菜单还挂着，聊天层改由读屏再出一张英文原文的卡（2026-10-21 用户：先中文后英文两张）
@@ -651,7 +1036,9 @@ impl Tracker {
                     self.tools.insert(id.clone(), (name.clone(), input.clone()));
                 }
                 self.last_tool = Some((call_id, name, input));
-                self.pending_break = true;
+                if !repeat {
+                    self.pending_break = true;
+                }
             }
             ChannelEvent::ApprovalAsked {
                 request_id,
@@ -681,6 +1068,9 @@ impl Tracker {
                 if let Some(label) = dto.request_id.as_ref().and_then(|id| self.always_labels.get(id)) {
                     dto.always_label = Some(label.clone());
                 }
+                if let Some(choices) = dto.request_id.as_ref().and_then(|id| self.approval_choices.get(id)) {
+                    dto.choices = choices.clone();
+                }
                 if let Some(q) = dto.request_id.as_ref().and_then(|id| self.native_questions.get(id)) {
                     dto.questions = Some(q.clone());
                 }
@@ -707,8 +1097,36 @@ impl Tracker {
                 }
                 self.set_status("awaiting_approval");
             }
+            ChannelEvent::ApprovalChoices { request_id, choices } => {
+                if let Some(a) = self.snap.approval.as_mut() {
+                    if a.request_id.as_deref() == Some(request_id.as_str()) {
+                        a.choices = choices.clone();
+                    }
+                }
+                for (q, _) in &mut self.queued {
+                    if q.request_id.as_deref() == Some(request_id.as_str()) {
+                        q.choices = choices.clone();
+                    }
+                }
+                self.approval_choices.insert(request_id, choices);
+            }
+            ChannelEvent::ApprovalQuestions { request_id, questions } => {
+                if let Some(a) = self.snap.approval.as_mut() {
+                    if a.request_id.as_deref() == Some(request_id.as_str()) {
+                        a.questions = Some(questions.clone());
+                    }
+                }
+                for (q, _) in &mut self.queued {
+                    if q.request_id.as_deref() == Some(request_id.as_str()) {
+                        q.questions = Some(questions.clone());
+                    }
+                }
+                self.native_questions.insert(request_id, questions);
+            }
             ChannelEvent::ApprovalResolved { request_id } => {
                 if let Some(id) = &request_id {
+                    self.approval_choices.remove(id);
+                    self.native_questions.remove(id);
                     self.queued.retain(|(q, _)| q.request_id.as_deref() != Some(id.as_str()));
                 }
                 let matches = match (&self.snap.approval, &request_id) {
@@ -746,16 +1164,7 @@ impl Tracker {
                 }
                 self.pending_break = false;
                 live.push_str(&text);
-                let cap = if matches!(self.snap.kind, "acp" | "claude-native") {
-                    LIVE_TEXT_NATIVE_CAP
-                } else {
-                    LIVE_TEXT_CAP
-                };
-                if live.len() > cap {
-                    let cut = live.len() - cap;
-                    let cut = (cut..live.len()).find(|i| live.is_char_boundary(*i)).unwrap_or(0);
-                    live.drain(..cut);
-                }
+                trim_live_markdown_head(live, LIVE_TEXT_CAP);
             }
             ChannelEvent::TextBreak => {
                 self.pending_break = true;
@@ -781,6 +1190,7 @@ impl Tracker {
                 }
                 self.snap.approval = None;
                 self.approval_call = None;
+                self.native_questions.clear();
                 self.queued.clear();
                 self.snap.status_line = None;
                 self.snap.retry = None;
@@ -792,12 +1202,52 @@ impl Tracker {
                 let seq = self.snap.notice.as_ref().map(|n| n.seq).unwrap_or(0) + 1;
                 self.snap.notice = Some(NoticeDto { seq, text });
             }
+            ChannelEvent::NativeFallback { kind, reason } => {
+                self.snap.fallback = Some(NativeFallbackDto {
+                    kind,
+                    reason: redact_cap(&reason),
+                });
+            }
+            ChannelEvent::NativeConfig(cfg) => {
+                self.snap.native_config = Some(cfg);
+            }
+            ChannelEvent::Commands(mut cmds) => {
+                // Claude `system:init` 的 `slash_commands` 只有命令名数组，晚于 `initialize` 回包到达时
+                // 保留已收到的 description / input_hint，避免覆盖成无说明的裸命令
+                if !self.snap.commands.is_empty() {
+                    for cmd in &mut cmds {
+                        if cmd.description.is_none() || cmd.input_hint.is_none() {
+                            if let Some(prev) = self
+                                .snap
+                                .commands
+                                .iter()
+                                .find(|p| p.name.eq_ignore_ascii_case(&cmd.name))
+                            {
+                                if cmd.description.is_none() {
+                                    cmd.description = prev.description.clone();
+                                }
+                                if cmd.input_hint.is_none() {
+                                    cmd.input_hint = prev.input_hint.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+                self.snap.commands = cmds;
+            }
+            ChannelEvent::Plan(entries) => {
+                self.snap.plan = entries;
+            }
+            ChannelEvent::Usage(usage) => {
+                self.snap.usage = Some(usage);
+            }
+            ChannelEvent::LiveToolPatch { .. } => {}
             ChannelEvent::ThinkingDelta(text) => {
                 if !text.is_empty() && !self.straggler(now) {
                     self.ensure_running(now);
                 }
             }
-            ChannelEvent::ThinkingBreak => {}
+            ChannelEvent::ThinkingBreak | ChannelEvent::ThinkingPartBreak => {}
         }
     }
 }
@@ -811,6 +1261,118 @@ fn cap(text: &str, max: usize) -> String {
         end -= 1;
     }
     format!("{}\n…（后面还有 {} 字节）", &text[..end], text.len() - end)
+}
+
+fn match_md_fence_open(line: &str) -> Option<(char, usize)> {
+    let trimmed = line.strip_prefix("   ")
+        .or_else(|| line.strip_prefix("  "))
+        .or_else(|| line.strip_prefix(' '))
+        .unwrap_or(line);
+    let ch = trimmed.chars().next()?;
+    if ch != '`' && ch != '~' {
+        return None;
+    }
+    let len = trimmed.bytes().take_while(|&b| b == ch as u8).count();
+    if len < 3 {
+        return None;
+    }
+    // CommonMark: 反引号围栏的语言信息串里不能再含反引号
+    if ch == '`' && trimmed[len..].contains('`') {
+        return None;
+    }
+    Some((ch, len))
+}
+
+fn is_md_fence_close(line: &str, ch: char, min_len: usize) -> bool {
+    let trimmed = line.strip_prefix("   ")
+        .or_else(|| line.strip_prefix("  "))
+        .or_else(|| line.strip_prefix(' '))
+        .unwrap_or(line);
+    let len = trimmed.bytes().take_while(|&b| b == ch as u8).count();
+    len >= min_len && trimmed[len..].trim().is_empty()
+}
+
+fn is_md_math_opener(line: &str) -> Option<&'static str> {
+    let t = line.strip_prefix("   ")
+        .or_else(|| line.strip_prefix("  "))
+        .or_else(|| line.strip_prefix(' '))
+        .unwrap_or(line)
+        .trim_end_matches([' ', '\t']);
+    match t {
+        "$$" => Some("$$"),
+        "\\[" => Some("\\["),
+        _ => None,
+    }
+}
+
+fn is_md_math_closer(line: &str, opener: &str) -> bool {
+    let t = line.strip_prefix("   ")
+        .or_else(|| line.strip_prefix("  "))
+        .or_else(|| line.strip_prefix(' '))
+        .unwrap_or(line)
+        .trim_end_matches([' ', '\t']);
+    match opener {
+        "$$" => t == "$$",
+        "\\[" => t == "\\]",
+        _ => false,
+    }
+}
+
+/// 超出上限时按整行从头部裁切流式 Markdown：若裁切点落在未闭合的围栏代码块或块级公式内部，
+/// 在剩余正文前补回原起手行（如 ```` ```python ```` / `$$`），防止后续代码块内外反转。
+fn trim_live_markdown_head(live: &mut String, cap: usize) {
+    if live.len() <= cap {
+        return;
+    }
+    let mut fence: Option<(char, usize, String)> = None;
+    let mut math: Option<&'static str> = None;
+    let mut offset = 0usize;
+    let total = live.len();
+
+    for raw in live.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\r', '\n']);
+        if let Some((ch, flen, _)) = &fence {
+            if is_md_fence_close(line, *ch, *flen) {
+                fence = None;
+            }
+        } else if let Some(m) = math {
+            if is_md_math_closer(line, m) {
+                math = None;
+            }
+        } else if let Some((ch, flen)) = match_md_fence_open(line) {
+            fence = Some((ch, flen, line.to_string()));
+        } else if let Some(m) = is_md_math_opener(line) {
+            math = Some(m);
+        }
+
+        offset += raw.len();
+        if offset >= total {
+            break;
+        }
+        let opener: Option<&str> = fence
+            .as_ref()
+            .map(|(_, _, l)| l.as_str())
+            .or(math);
+        let prefix_len = opener.map_or(0, |o| o.len() + 1);
+        let remaining = total - offset;
+        if remaining + prefix_len <= cap {
+            if let Some(o) = opener {
+                let mut rebuilt = String::with_capacity(prefix_len + remaining);
+                rebuilt.push_str(o);
+                rebuilt.push('\n');
+                rebuilt.push_str(&live[offset..]);
+                *live = rebuilt;
+            } else {
+                live.drain(..offset);
+            }
+            return;
+        }
+    }
+
+    // 单行超长（无换行或最后一行本身超过上限）：按 UTF-8 字符边界兜底裁切
+    let cut = live.len() - cap;
+    let cut = (cut..live.len()).find(|i| live.is_char_boundary(*i)).unwrap_or(0);
+    live.drain(..cut);
 }
 
 fn redact_cap(text: &str) -> String {
@@ -863,16 +1425,75 @@ fn slim_input(input: &Value) -> String {
     }
 }
 
-/// 出站前的快照：会话文本（实时文字、思考摘要）在 Rust 层脱敏再给前端（AGENTS.md 硬约束；工具参数在登记时已脱敏）
+fn redact_questions(val: &mut Value, secrets: &[String]) {
+    match val {
+        Value::Array(arr) => {
+            for item in arr {
+                redact_questions(item, secrets);
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                if k == "id" {
+                    continue;
+                }
+                if let Value::String(s) = v {
+                    *s = crate::sessions::redact_sensitive_text_with(s, secrets);
+                } else {
+                    redact_questions(v, secrets);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 出站前的快照：会话文本（实时文字、思考摘要、回落原因）在 Rust 层脱敏再给前端（AGENTS.md 硬约束；工具参数在登记时已脱敏）
 fn outbound(snap: &ChannelSnapshot) -> ChannelSnapshot {
     let mut out = snap.clone();
-    if out.live_text.is_some() || out.thinking.is_some() || out.thinking_live.is_some() || out.status_line.is_some() {
+    if out.live_text.is_some()
+        || out.thinking.is_some()
+        || out.thinking_live.is_some()
+        || out.status_line.is_some()
+        || out.fallback.is_some()
+        || !out.commands.is_empty()
+        || !out.plan.is_empty()
+        || !out.live_tools.is_empty()
+        || out.approval.as_ref().is_some_and(|a| !a.choices.is_empty() || a.questions.is_some())
+    {
         let secrets = secrets_for_redact();
         let redact = |t: String| crate::sessions::redact_sensitive_text_with(&t, &secrets);
         out.live_text = out.live_text.map(redact);
         out.thinking = out.thinking.map(redact);
         out.thinking_live = out.thinking_live.map(redact);
         out.status_line = out.status_line.map(redact);
+        if let Some(fb) = out.fallback.as_mut() {
+            fb.reason = redact(std::mem::take(&mut fb.reason));
+        }
+        if let Some(a) = out.approval.as_mut() {
+            for choice in &mut a.choices {
+                choice.label = redact(std::mem::take(&mut choice.label));
+                choice.title = choice.title.take().map(redact);
+                choice.receipt = choice.receipt.take().map(redact);
+            }
+            if let Some(q) = a.questions.as_mut() {
+                redact_questions(q, &secrets);
+            }
+        }
+        for cmd in &mut out.commands {
+            cmd.description = cmd.description.take().map(redact);
+            cmd.input_hint = cmd.input_hint.take().map(redact);
+        }
+        for entry in &mut out.plan {
+            entry.text = redact(std::mem::take(&mut entry.text));
+        }
+        for tool in &mut out.live_tools {
+            tool.output_tail = tool.output_tail.take().map(redact);
+            if let Some(diff) = tool.diff.as_mut() {
+                diff.old_text = diff.old_text.take().map(redact);
+                diff.new_text = diff.new_text.take().map(redact);
+            }
+        }
     }
     out
 }
@@ -958,7 +1579,11 @@ pub(crate) fn approval_from_tool(name: &str, input: &Value) -> ApprovalDto {
         "runterminalcmd", "localshell", "powershell",
     ]) || ((input.get("command").is_some() || input.get("CommandLine").is_some()) && path.is_none())
     {
-        dto.kind = "execute";
+        dto.kind = if input.get("networkApprovalContext").is_some_and(|v| !v.is_null()) {
+            "fetch"
+        } else {
+            "execute"
+        };
         dto.command = str_field(input, &["command", "cmd", "script", "CommandLine"]).map(|c| redact_cap(&c));
         dto.detail = str_field(input, &["description", "justification", "reason", "toolSummary"])
             .map(|d| redact_cap(&d));
@@ -1516,6 +2141,187 @@ pub(crate) fn map_opencode(ev: &Value, st: &mut OpenCodeState) -> Vec<ChannelEve
     out
 }
 
+/// OpenCode 无头模式启动参数：SSE 连上后若无已有会话则主动建线（`POST /session` 或 `POST /api/session`），
+/// 若为接回则核实会话存在；同时保留模型/只讨论元数据供 `NativeConfig`、内联热切与 `/compact` 使用
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OpenCodeHeadlessBoot {
+    pub resume_session_id: Option<String>,
+    pub discuss: bool,
+    pub provider_id: Option<String>,
+    pub model_id: Option<String>,
+    pub available_models: Vec<String>,
+}
+
+/// OpenCode 按需挂 TUI 所需的全部启动材料（存入 PtyEntry，用户切终端或打斜杠 / ! 命令时零重启挂上）
+#[derive(Clone)]
+pub(crate) struct OpenCodeLazyTuiConfig {
+    pub binary: PathBuf,
+    pub cwd: String,
+    pub is_v2: bool,
+    pub server_url: String,
+    pub tui_base_args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub env_remove: Vec<String>,
+}
+
+/// OpenCode 通道运行时可变状态（当前 provider / 模型 / 可热切模型白名单 / 是否只讨论）
+#[derive(Clone, Debug, Default)]
+struct OpenCodeRuntime {
+    provider_id: Option<String>,
+    model_id: Option<String>,
+    available_models: Vec<String>,
+    discuss: bool,
+}
+
+fn opencode_native_config(rt: &OpenCodeRuntime) -> NativeConfigDto {
+    NativeConfigDto {
+        model: rt.model_id.clone(),
+        models: rt.available_models.clone(),
+        can_set_model: rt.provider_id.is_some(),
+        effort: None,
+        effort_options: Vec::new(),
+        can_set_effort: false,
+    }
+}
+
+/// 从 `OPENCODE_CONFIG_CONTENT` 抽出 `(provider_id, model_id, available_models)`：
+/// 同网关下的模型清单都注册在 `provider.<pid>.models`，可用于会话内零重启热切模型
+pub(crate) fn opencode_parse_inline_config(
+    env: &[(String, String)],
+) -> (Option<String>, Option<String>, Vec<String>) {
+    let Some(raw) = env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT")
+        .map(|(_, v)| v.as_str())
+    else {
+        return (None, None, Vec::new());
+    };
+    let Ok(cfg) = serde_json::from_str::<Value>(raw) else {
+        return (None, None, Vec::new());
+    };
+    let (mut provider_id, model_id) = cfg
+        .get("model")
+        .and_then(Value::as_str)
+        .and_then(|s| s.split_once('/'))
+        .map(|(p, m)| {
+            let p = p.trim();
+            let m = m.trim();
+            (
+                (!p.is_empty()).then(|| p.to_string()),
+                (!m.is_empty()).then(|| m.to_string()),
+            )
+        })
+        .unwrap_or((None, None));
+    if provider_id.is_none() {
+        provider_id = cfg
+            .get("provider")
+            .and_then(Value::as_object)
+            .and_then(|m| m.keys().next().cloned());
+    }
+    let mut models = Vec::new();
+    if let Some(pid) = provider_id.as_deref() {
+        if let Some(map) = cfg
+            .get("provider")
+            .and_then(|p| p.get(pid))
+            .and_then(|p| p.get("models"))
+            .and_then(Value::as_object)
+        {
+            for k in map.keys() {
+                let k = k.trim();
+                if !k.is_empty() && !models.iter().any(|x| x == k) {
+                    models.push(k.to_string());
+                }
+            }
+        }
+    }
+    if let Some(m) = model_id.as_deref() {
+        if !models.iter().any(|x| x == m) {
+            models.insert(0, m.to_string());
+        }
+    }
+    (provider_id, model_id, models)
+}
+
+/// 无头 `opencode serve` 不认 TUI 命令行上的 `--auto` / `--agent plan`：
+/// 把权限档与只讨论标记折进 `OPENCODE_CONFIG_CONTENT`（1.x 与 2.x 统一走内联配置）
+pub(crate) fn opencode_headless_server_env(
+    base_env: &[(String, String)],
+    discuss: bool,
+    permission_tier: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut env = base_env.to_vec();
+    if !discuss && permission_tier != Some("full") {
+        return env;
+    }
+    let idx = env.iter().rposition(|(k, _)| k == "OPENCODE_CONFIG_CONTENT");
+    let mut cfg: Value = idx
+        .and_then(|i| serde_json::from_str(&env[i].1).ok())
+        .filter(|v: &Value| v.is_object())
+        .unwrap_or_else(|| json!({}));
+    if discuss {
+        // readonly_launch_env 已注入 plan 权限；再补 default_agent=plan，让晚挂 attach 默认也进 plan
+        cfg["default_agent"] = json!("plan");
+    } else if permission_tier == Some("full") {
+        // 等价于 1.x TUI 的 --auto（1.19.6 GET /config 实测认 permission: {"*": "allow"}）
+        cfg["permission"] = json!({ "*": "allow" });
+    }
+    let text = cfg.to_string();
+    match idx {
+        Some(i) => env[i].1 = text,
+        None => env.push(("OPENCODE_CONFIG_CONTENT".into(), text)),
+    }
+    env
+}
+
+/// 拼出 OpenCode 按需挂 TUI 的最终命令行参数：
+/// - 1.x：`opencode attach <server_url> --dir <cwd> [--session <sid>]`
+/// - 2.x：`opencode [--server <server_url>] [--session <sid>] ...`（剥离冲突的 --standalone / --port / 旧 --session / --prompt）
+pub(crate) fn opencode_attach_args(
+    cfg: &OpenCodeLazyTuiConfig,
+    session_id: Option<&str>,
+) -> Vec<String> {
+    let sid = session_id.map(str::trim).filter(|s| !s.is_empty());
+    if !cfg.is_v2 {
+        let mut out = vec![
+            "attach".into(),
+            cfg.server_url.clone(),
+            "--dir".into(),
+            cfg.cwd.clone(),
+        ];
+        if let Some(s) = sid {
+            out.push("--session".into());
+            out.push(s.to_string());
+        }
+        return out;
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cfg.tui_base_args.len() {
+        let a = cfg.tui_base_args[i].as_str();
+        let next = cfg.tui_base_args.get(i + 1);
+        match a {
+            "--standalone" | "--auto" | "--fork" => {
+                i += 1;
+            }
+            "--server" | "--port" | "-s" | "--session" | "--prompt" | "--agent" => {
+                i += if next.is_some() { 2 } else { 1 };
+            }
+            _ => {
+                out.push(cfg.tui_base_args[i].clone());
+                i += 1;
+            }
+        }
+    }
+    out.push("--server".into());
+    out.push(cfg.server_url.clone());
+    if let Some(s) = sid {
+        out.push("--session".into());
+        out.push(s.to_string());
+    }
+    out
+}
+
 /// OpenCode 2.x 事件流状态；只跟 TUI 当前这个会话
 #[derive(Default)]
 pub(crate) struct OpenCode2State {
@@ -1651,6 +2457,49 @@ pub(crate) fn map_opencode2(ev: &Value, st: &mut OpenCode2State) -> Vec<ChannelE
     out
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct CodexPendingApproval {
+    pub(crate) rpc_id: Value,
+    pub(crate) method: String,
+    /// 结构化选项表：(choice_id, 语义分档 allow|allow_always|deny, 是否持久化写规则, 精确回传给 Codex 的 decision JSON)
+    pub(crate) options: Vec<(String, &'static str, bool, Value)>,
+    /// `item/tool/requestUserInput` 题目键表：(question_id, question_text)，用于把前端表单答案映射到 Codex 协议的 `{ answers: { [id]: { answers: [...] } } }`
+    pub(crate) question_keys: Vec<(String, String)>,
+}
+
+/// 无头 Codex（按需挂 TUI）：app-server 连上后由 Mesa 主动发 `thread/start` 或 `thread/resume`
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CodexHeadlessBoot {
+    pub(crate) cwd: String,
+    pub(crate) model: Option<String>,
+    pub(crate) effort: Option<String>,
+    /// None = 按本机设置（默认 workspace-write）；Some("discuss" | "ask" | "auto" | "full")
+    pub(crate) permission_tier: Option<String>,
+    pub(crate) resume_session_id: Option<String>,
+}
+
+/// 按需挂载 Codex 远程 TUI 所需的启动材料（挂在 PtyEntry 上，切到终端或发斜杠命令时再现起 TUI）
+#[derive(Clone)]
+pub(crate) struct CodexLazyTuiConfig {
+    pub(crate) binary: PathBuf,
+    pub(crate) cwd: String,
+    pub(crate) port: u16,
+    /// 不含 `resume <id>` 与 `--remote ...` 的 TUI 基础参数
+    pub(crate) tui_base_args: Vec<String>,
+    pub(crate) env: Vec<(String, String)>,
+    pub(crate) env_remove: Vec<String>,
+}
+
+/// 供 `pty_attach_codex_tui` 读取的 Codex 线程挂载快照
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CodexAttachState {
+    pub(crate) thread_id: Option<String>,
+    pub(crate) has_rollout: bool,
+    pub(crate) current_model: Option<String>,
+    pub(crate) current_effort: Option<String>,
+    pub(crate) current_permission: Option<String>,
+}
+
 /// Codex app-server 的一条消息（通知 / 服务端请求 / 对我们请求的响应）
 #[derive(Default)]
 pub(crate) struct CodexState {
@@ -1661,8 +2510,25 @@ pub(crate) struct CodexState {
     /// thread/resume 成功、开始收这条线程的条目事件与审批请求。新线程在第一条消息前没有 rollout，
     /// 这时 resume 会报「no rollout found」——等线程转为 active 再订一次（resume 会重放挂着的审批）
     subscribed: bool,
-    /// 未答的服务端请求：字符串化 id → (原 id, 方法)
-    pending: HashMap<String, (Value, String)>,
+    /// 无头模式启动参数：收到 initialize 回包后取走并发出 thread/start 或 thread/resume
+    boot: Option<CodexHeadlessBoot>,
+    /// 正在等待 boot_start / boot_resume 回包：期间忽略并发到达的 thread/started，防止覆盖 calls 表
+    boot_pending: bool,
+    /// 当前线程是否已有落盘 rollout（resume 起步或发过首轮后置 true）；
+    /// 为 false 时按需挂 TUI 不带 `resume <tid>`（避免 0 轮空白线程报 no rollout found）
+    has_rollout: bool,
+    /// 0 轮空白线程按需挂起全新 TUI 后置 true：等 TUI 建出新主线程时切过去接管
+    awaiting_tui_takeover: bool,
+    /// 线程当前生效的模型 / 思考档 / 权限档（启动或热切后同步，用于 NativeConfig 与按需挂 TUI 对齐）
+    current_model: Option<String>,
+    current_effort: Option<String>,
+    current_permission: Option<String>,
+    /// 本线程是否已下发过 Codex `collaborationMode: plan`（切出「先出方案」时据此下发 `mode: default` 复位）
+    plan_mode_applied: bool,
+    /// 口径 C（papers/ 预授权可写目录）：`thread/settings/update` 切回 workspaceWrite 时一并带上，不丢预授权
+    writable_roots: Vec<String>,
+    /// 未答的服务端请求：字符串化 id → (原 id, 方法, 可选结构化决策映射)
+    pending: HashMap<String, CodexPendingApproval>,
     /// 我们发出的请求 id → 用途
     calls: HashMap<i64, &'static str>,
     next_id: i64,
@@ -1672,6 +2538,291 @@ pub(crate) struct CodexState {
     turn: Option<String>,
     /// 等回包的请求（原生模式经通道发消息 / 停止）：请求 id → 回包整条送到这里
     waiters: HashMap<i64, std::sync::mpsc::Sender<Value>>,
+    /// 私有 app-server 的本机监听口与能力令牌（供侧边提问复用同一常驻服务发起 ephemeral 只读分叉）
+    server_endpoint: Option<(u16, String)>,
+}
+
+fn codex_native_config(st: &CodexState) -> NativeConfigDto {
+    NativeConfigDto {
+        model: st.current_model.clone(),
+        models: Vec::new(),
+        can_set_model: true,
+        effort: st.current_effort.clone(),
+        effort_options: Vec::new(),
+        can_set_effort: true,
+    }
+}
+
+/// 无头 Codex 建线 / 接回请求：按启动参数里的权限档与模型组装 `thread/start` 或 `thread/resume`
+fn codex_boot_request(boot: &CodexHeadlessBoot) -> (&'static str, Value, &'static str) {
+    let mut params = serde_json::Map::new();
+    params.insert("cwd".into(), json!(boot.cwd));
+    if let Some(m) = boot.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.insert("model".into(), json!(m));
+    }
+    match boot.permission_tier.as_deref().map(str::trim) {
+        Some("discuss") => {
+            params.insert("approvalPolicy".into(), json!("on-request"));
+            params.insert("approvalsReviewer".into(), json!("user"));
+            params.insert("sandbox".into(), json!("read-only"));
+        }
+        Some("ask") => {
+            params.insert("approvalPolicy".into(), json!("on-request"));
+            params.insert("approvalsReviewer".into(), json!("user"));
+            params.insert("sandbox".into(), json!("workspace-write"));
+        }
+        Some("auto") => {
+            params.insert("approvalPolicy".into(), json!("on-request"));
+            params.insert("approvalsReviewer".into(), json!("auto_review"));
+            params.insert("sandbox".into(), json!("workspace-write"));
+        }
+        Some("full") => {
+            params.insert("approvalPolicy".into(), json!("never"));
+            params.insert("approvalsReviewer".into(), json!("user"));
+            params.insert("sandbox".into(), json!("danger-full-access"));
+        }
+        _ => {
+            // 按本机设置：保留 Mesa 默认 workspace-write 沙箱（与 agent_specs sandbox_args 一致），
+            // 不覆写 approvalPolicy / approvalsReviewer，交给用户自己的 config.toml
+            params.insert("sandbox".into(), json!("workspace-write"));
+        }
+    }
+    if let Some(sid) = boot
+        .resume_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        params.insert("threadId".into(), json!(sid));
+        ("thread/resume", Value::Object(params), "boot_resume")
+    } else {
+        params.insert("threadSource".into(), json!("user"));
+        ("thread/start", Value::Object(params), "boot_start")
+    }
+}
+
+/// Codex `thread/settings/update` 的权限档补丁（不含 threadId）
+fn codex_permission_settings(tier: &str, writable_roots: &[String]) -> Result<Value, String> {
+    let ws_policy = || {
+        if writable_roots.is_empty() {
+            json!({ "type": "workspaceWrite" })
+        } else {
+            json!({ "type": "workspaceWrite", "writableRoots": writable_roots })
+        }
+    };
+    match tier.trim() {
+        "discuss" => Ok(json!({
+            "approvalPolicy": "on-request",
+            "approvalsReviewer": "user",
+            "sandboxPolicy": { "type": "readOnly" },
+        })),
+        "ask" => Ok(json!({
+            "approvalPolicy": "on-request",
+            "approvalsReviewer": "user",
+            "sandboxPolicy": ws_policy(),
+        })),
+        "auto" => Ok(json!({
+            "approvalPolicy": "on-request",
+            "approvalsReviewer": "auto_review",
+            "sandboxPolicy": ws_policy(),
+        })),
+        "full" => Ok(json!({
+            "approvalPolicy": "never",
+            "approvalsReviewer": "user",
+            "sandboxPolicy": { "type": "dangerFullAccess" },
+        })),
+        other => Err(format!("Codex 不支持的权限档：{other}")),
+    }
+}
+
+/// 为 Codex 组装 `collaborationMode`（`discuss` → `"plan"`，其他可写档 → `"default"`）。
+/// Codex 协议要求 `settings.model` 非空字符串；模型尚未确定时返回 None，避免发非法载荷。
+fn codex_collaboration_mode(
+    permission_tier: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Option<Value> {
+    let mode = match permission_tier.map(str::trim) {
+        Some("discuss") => "plan",
+        Some("ask" | "auto" | "full") => "default",
+        _ => return None,
+    };
+    let model = model.map(str::trim).filter(|s| !s.is_empty())?;
+    let reasoning_effort = effort
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+        .map(|s| if s.eq_ignore_ascii_case("off") { "none" } else { s });
+    Some(json!({
+        "mode": mode,
+        "settings": {
+            "model": model,
+            "reasoning_effort": reasoning_effort,
+            "developer_instructions": Value::Null,
+        }
+    }))
+}
+
+/// 旧版 Codex app-server 不认识实验字段 `collaborationMode` 时用于自动降级重试（避免破坏基础权限/回合请求）
+fn codex_rejects_collaboration_mode(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("collaborationmode")
+        || lower.contains("collaboration_mode")
+        || lower.contains("unknown field")
+        || lower.contains("invalid params")
+        || lower.contains("experimental")
+}
+
+/// 为按需挂载的 Codex 远程 TUI 拼出最终命令行参数：
+/// - `has_rollout == true` 且已有 `thread_id`：走 `resume <tid> --remote ...`，剔除远程 resume 拒收的权限/沙箱与旧模型参数，
+///   保留更新检查关闭项与最新的思考档（若热切过）让 TUI 底栏一致；
+/// - `has_rollout == false`（0 轮空白线程尚未落盘 rollout，直接 resume 会报 no rollout found）：
+///   不带 `resume`，让 TUI 在同一个 app-server 上开出新主线程，并将当前已热切的模型 / 思考档 / 权限档对齐进去
+pub(crate) fn codex_attach_args(
+    cfg: &CodexLazyTuiConfig,
+    thread_id: Option<&str>,
+    has_rollout: bool,
+    current_model: Option<&str>,
+    current_effort: Option<&str>,
+    current_permission: Option<&str>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let use_resume = has_rollout && thread_id.is_some_and(|s| !s.trim().is_empty());
+    if use_resume {
+        out.push("resume".into());
+        out.push(thread_id.unwrap().trim().to_string());
+    }
+    out.push("--remote".into());
+    out.push(format!("ws://127.0.0.1:{}", cfg.port));
+    out.push("--remote-auth-token-env".into());
+    out.push("CCODE_CODEX_TOKEN".into());
+
+    let eff_set = current_effort.is_some();
+    let eff = current_effort
+        .map(str::trim)
+        .filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case("default"))
+        .map(|e| if e.eq_ignore_ascii_case("off") { "none" } else { e });
+    let model = current_model.map(str::trim).filter(|m| !m.is_empty());
+    let perm = current_permission.map(str::trim).filter(|p| !p.is_empty());
+
+    let is_effort_cfg = |v: &str| v.split('=').next().map(str::trim) == Some("model_reasoning_effort");
+    let mut i = 0;
+    while i < cfg.tui_base_args.len() {
+        let a = cfg.tui_base_args[i].as_str();
+        let next = cfg.tui_base_args.get(i + 1);
+        match a {
+            "resume" | "fork" if i == 0 => {
+                i += if next.is_some() { 2 } else { 1 };
+                continue;
+            }
+            "--remote" | "--remote-auth-token-env" => {
+                i += if next.is_some() { 2 } else { 1 };
+                continue;
+            }
+            "-s" | "--sandbox" | "-a" | "--ask-for-approval" if use_resume || perm.is_some() => {
+                i += if next.is_some() { 2 } else { 1 };
+                continue;
+            }
+            "--approve-for-me" | "--dangerously-bypass-approvals-and-sandbox"
+                if use_resume || perm.is_some() =>
+            {
+                i += 1;
+                continue;
+            }
+            "-m" | "--model" if use_resume || model.is_some() => {
+                i += if next.is_some() { 2 } else { 1 };
+                continue;
+            }
+            "-c" | "--config" if next.is_some_and(|v| is_effort_cfg(v)) && eff_set => {
+                i += 2;
+                continue;
+            }
+            _ => {
+                out.push(cfg.tui_base_args[i].clone());
+                i += 1;
+            }
+        }
+    }
+
+    if !use_resume {
+        if let Some(m) = model {
+            out.push("-m".into());
+            out.push(m.to_string());
+        }
+        if let Some(p) = perm {
+            match p {
+                "discuss" => out.extend(["-s".into(), "read-only".into()]),
+                "ask" => out.extend(["-s".into(), "workspace-write".into(), "-a".into(), "on-request".into()]),
+                "auto" => out.extend(["-s".into(), "workspace-write".into(), "--approve-for-me".into()]),
+                "full" => out.extend(["-a".into(), "never".into(), "-s".into(), "danger-full-access".into()]),
+                _ => {}
+            }
+        }
+    }
+    if let Some(e) = eff {
+        out.push("-c".into());
+        out.push(format!("model_reasoning_effort=\"{e}\""));
+    }
+    out
+}
+
+fn codex_extract_model(args: &[String]) -> Option<String> {
+    let mut i = 0;
+    while i < args.len() {
+        if matches!(args[i].as_str(), "-m" | "--model") {
+            if let Some(v) = args.get(i + 1).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                return Some(v.to_string());
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn codex_extract_effort(args: &[String]) -> Option<String> {
+    let mut i = 0;
+    while i < args.len() {
+        if matches!(args[i].as_str(), "-c" | "--config") {
+            if let Some(v) = args.get(i + 1) {
+                if let Some((k, val)) = v.split_once('=') {
+                    if k.trim() == "model_reasoning_effort" {
+                        let clean = val.trim().trim_matches('"').trim_matches('\'').trim();
+                        if !clean.is_empty() {
+                            return Some(clean.to_string());
+                        }
+                    }
+                }
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 剥掉 `split_codex_args` 自动插进 TUI 参数里的 `resume <id>` / `--remote ...` / `--remote-auth-token-env ...`
+fn strip_codex_remote_and_resume(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next = args.get(i + 1);
+        match a {
+            "resume" | "fork" if i == 0 => {
+                i += if next.is_some() { 2 } else { 1 };
+            }
+            "--remote" | "--remote-auth-token-env" => {
+                i += if next.is_some() { 2 } else { 1 };
+            }
+            _ => {
+                out.push(args[i].clone());
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 impl CodexState {
@@ -1687,6 +2838,482 @@ fn rpc_id_key(id: &Value) -> String {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     }
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+/// 把 Codex `execpolicy_amendment` 的 argv 剥掉外层 shell 包装（zsh -lc / pwsh -Command / cmd /c）给人看
+fn format_codex_execpolicy_prefix(tokens: &[String]) -> String {
+    let raw = if tokens.len() >= 3 {
+        // 不能依赖 std::path::Path::file_name：Unix 上不会按 `\` 切分 Windows 绝对路径
+        let exe = tokens[0]
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&tokens[0])
+            .to_ascii_lowercase();
+        let stem = exe.strip_suffix(".exe").unwrap_or(&exe);
+        match stem {
+            "sh" | "bash" | "zsh" | "dash" | "fish"
+                if matches!(tokens[1].as_str(), "-c" | "-lc" | "-cl") =>
+            {
+                tokens[2..].join(" ")
+            }
+            "pwsh" | "powershell" => {
+                let mut i = 1;
+                let mut inner = None;
+                while i + 1 < tokens.len() {
+                    let arg = tokens[i].to_ascii_lowercase();
+                    if matches!(arg.as_str(), "-command" | "-c") {
+                        inner = Some(tokens[i + 1..].join(" "));
+                        break;
+                    }
+                    if arg == "-executionpolicy" && i + 2 < tokens.len() {
+                        i += 2;
+                    } else if arg.starts_with('-') {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                inner.unwrap_or_else(|| join_command_tokens(tokens))
+            }
+            "cmd" => {
+                let mut i = 1;
+                let mut inner = None;
+                while i + 1 < tokens.len() {
+                    let arg = tokens[i].to_ascii_lowercase();
+                    if arg == "/c" {
+                        inner = Some(tokens[i + 1..].join(" "));
+                        break;
+                    }
+                    if matches!(arg.as_str(), "/d" | "/s" | "/q") {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                inner.unwrap_or_else(|| join_command_tokens(tokens))
+            }
+            _ => join_command_tokens(tokens),
+        }
+    } else {
+        join_command_tokens(tokens)
+    };
+    let clean = crate::sessions::redact_sensitive_text(raw.trim());
+    clean.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn join_command_tokens(tokens: &[String]) -> String {
+    tokens
+        .iter()
+        .map(|t| {
+            if t.chars().any(char::is_whitespace) && !(t.starts_with('"') && t.ends_with('"')) {
+                format!("\"{t}\"")
+            } else {
+                t.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn codex_network_detail(params: &Value, reason: Option<String>) -> Option<String> {
+    let ctx = params.get("networkApprovalContext")?;
+    let host = ctx.get("host").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+    let proto = ctx.get("protocol").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let target = if proto.is_empty() {
+        host.to_string()
+    } else {
+        format!("{proto}://{host}")
+    };
+    match reason {
+        Some(r) if !r.trim().is_empty() => {
+            if r.contains(host) {
+                Some(r)
+            } else {
+                Some(format!("{r}（访问 {target}）"))
+            }
+        }
+        _ => Some(format!("访问 {target}")),
+    }
+}
+
+/// 把 Codex `availableDecisions` 逐项映射成聊天层结构化按钮 + 后端精确回传表；
+/// 遇到未知决策形态返回 None（前端保留旧兜底，不吞掉未知选项）
+fn codex_choices_from_decisions(
+    decisions: &[Value],
+    grant_root: Option<&str>,
+) -> Option<(Vec<ApprovalChoiceDto>, Vec<(String, &'static str, bool, Value)>)> {
+    if decisions.is_empty() {
+        return None;
+    }
+    let has_decline = decisions.iter().any(|d| d.as_str() == Some("decline"));
+    let has_cancel = decisions.iter().any(|d| d.as_str() == Some("cancel"));
+    let has_both_deny = has_decline && has_cancel;
+
+    let mut dtos = Vec::with_capacity(decisions.len());
+    let mut entries = Vec::with_capacity(decisions.len());
+
+    for (idx, d) in decisions.iter().enumerate() {
+        let id = format!("codex:{idx}");
+        if let Some(s) = d.as_str() {
+            match s {
+                "accept" => {
+                    dtos.push(ApprovalChoiceDto {
+                        id: id.clone(),
+                        label: "允许".into(),
+                        kind: "allow",
+                        persistent: false,
+                        title: Some("只允许这一次，下次同类操作还会问你".into()),
+                        receipt: Some("已允许这一次，等它接着做".into()),
+                        primary: true,
+                    });
+                    entries.push((id, "allow", false, d.clone()));
+                }
+                "acceptForSession" => {
+                    let (label, title) = match grant_root.map(str::trim).filter(|g| !g.is_empty()) {
+                        Some(root) => {
+                            let safe_root = crate::sessions::redact_sensitive_text(root);
+                            (
+                                "本会话允许改此目录".into(),
+                                format!("这段对话里允许修改 {safe_root} 下的文件；关掉这段对话后失效，不改 Codex 的规则文件"),
+                            )
+                        }
+                        None => (
+                            "本会话都允许".into(),
+                            "这段对话里同类操作不再问你；关掉这段对话后失效，不改 Codex 的规则文件".into(),
+                        ),
+                    };
+                    dtos.push(ApprovalChoiceDto {
+                        id: id.clone(),
+                        label,
+                        kind: "allow_always",
+                        persistent: false,
+                        title: Some(title),
+                        receipt: Some("已允许，这段对话里同类操作不再问".into()),
+                        primary: false,
+                    });
+                    entries.push((id, "allow_always", false, d.clone()));
+                }
+                "decline" => {
+                    dtos.push(ApprovalChoiceDto {
+                        id: id.clone(),
+                        label: if has_both_deny { "拒绝，让它换个办法" } else { "拒绝" }.into(),
+                        kind: "deny",
+                        persistent: false,
+                        title: Some("不让它执行，这一轮不中断，它会换个办法接着做".into()),
+                        receipt: Some("已拒绝，它会换个办法".into()),
+                        primary: false,
+                    });
+                    entries.push((id, "deny", false, d.clone()));
+                }
+                "cancel" => {
+                    dtos.push(ApprovalChoiceDto {
+                        id: id.clone(),
+                        label: if has_both_deny { "拒绝并停下这一轮" } else { "拒绝" }.into(),
+                        kind: "deny",
+                        persistent: false,
+                        title: Some("不让它执行，并立即停下这一轮，你可以重新告诉它怎么做".into()),
+                        receipt: Some("已拒绝并中断这一轮".into()),
+                        primary: false,
+                    });
+                    entries.push((id, "deny", false, d.clone()));
+                }
+                _ => return None,
+            }
+            continue;
+        }
+        if let Some(obj) = d.as_object() {
+            if let Some(amend) = obj
+                .get("acceptWithExecpolicyAmendment")
+                .and_then(|v| v.get("execpolicy_amendment"))
+                .and_then(Value::as_array)
+            {
+                let tokens: Vec<String> = amend
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect();
+                let full = format_codex_execpolicy_prefix(&tokens);
+                if full.is_empty() {
+                    return None;
+                }
+                let short = truncate_chars(&full, 44);
+                dtos.push(ApprovalChoiceDto {
+                    id: id.clone(),
+                    label: format!("同类命令不再问：{short}"),
+                    kind: "allow_always",
+                    persistent: true,
+                    title: Some(format!(
+                        "允许这次，并把命令前缀规则 `{full}` 写入 Codex 本机规则；以后匹配该前缀的命令不再问你"
+                    )),
+                    receipt: Some("已允许，并记住这条命令前缀规则".into()),
+                    primary: false,
+                });
+                entries.push((id, "allow_always", true, d.clone()));
+                continue;
+            }
+            if let Some(net) = obj
+                .get("applyNetworkPolicyAmendment")
+                .and_then(|v| v.get("network_policy_amendment"))
+                .and_then(Value::as_object)
+            {
+                let host = net.get("host").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+                let action = net.get("action").and_then(Value::as_str)?;
+                let safe_host = crate::sessions::redact_sensitive_text(host);
+                match action {
+                    "allow" => {
+                        dtos.push(ApprovalChoiceDto {
+                            id: id.clone(),
+                            label: format!("始终允许访问 {safe_host}"),
+                            kind: "allow_always",
+                            persistent: true,
+                            title: Some(format!(
+                                "允许这次，并将 {safe_host} 写入 Codex 网络允许规则；以后访问该域名不再问你"
+                            )),
+                            receipt: Some(format!("已允许，并记住允许访问 {safe_host}")),
+                            primary: false,
+                        });
+                        entries.push((id, "allow_always", true, d.clone()));
+                        continue;
+                    }
+                    "deny" => {
+                        dtos.push(ApprovalChoiceDto {
+                            id: id.clone(),
+                            label: format!("始终禁止访问 {safe_host}"),
+                            kind: "deny",
+                            persistent: true,
+                            title: Some(format!(
+                                "拒绝这次，并将 {safe_host} 写入 Codex 网络禁止规则；以后访问该域名会自动拦截"
+                            )),
+                            receipt: Some(format!("已拒绝，并记住禁止访问 {safe_host}")),
+                            primary: false,
+                        });
+                        entries.push((id, "deny", true, d.clone()));
+                        continue;
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        return None;
+    }
+
+    // 确认至少有允许项；避免异常空表误锁死原生卡
+    if dtos.is_empty() {
+        return None;
+    }
+    Some((dtos, entries))
+}
+
+fn codex_command_approval_choices(
+    params: &Value,
+) -> (Vec<ApprovalChoiceDto>, Vec<(String, &'static str, bool, Value)>) {
+    if let Some(arr) = params.get("availableDecisions").and_then(Value::as_array) {
+        if !arr.is_empty() {
+            return codex_choices_from_decisions(arr, None).unwrap_or_default();
+        }
+    }
+    // 兼容未下发 availableDecisions 的旧版 Codex：从稳定协议字段合成完整选项
+    let mut synthesized: Vec<Value> = vec![json!("accept")];
+    if let Some(amend) = params
+        .get("proposedExecpolicyAmendment")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty())
+    {
+        synthesized.push(json!({
+            "acceptWithExecpolicyAmendment": { "execpolicy_amendment": amend }
+        }));
+    }
+    let mut net_denies = Vec::new();
+    if let Some(nets) = params
+        .get("proposedNetworkPolicyAmendments")
+        .and_then(Value::as_array)
+    {
+        for item in nets {
+            let Some(host) = item.get("host").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                continue;
+            };
+            match item.get("action").and_then(Value::as_str) {
+                Some("allow") => synthesized.push(json!({
+                    "applyNetworkPolicyAmendment": {
+                        "network_policy_amendment": { "host": host, "action": "allow" }
+                    }
+                })),
+                Some("deny") => net_denies.push(json!({
+                    "applyNetworkPolicyAmendment": {
+                        "network_policy_amendment": { "host": host, "action": "deny" }
+                    }
+                })),
+                _ => {}
+            }
+        }
+    }
+    synthesized.push(json!("decline"));
+    synthesized.extend(net_denies);
+    codex_choices_from_decisions(&synthesized, None).unwrap_or_default()
+}
+
+fn codex_file_change_approval_choices(
+    params: &Value,
+) -> (Vec<ApprovalChoiceDto>, Vec<(String, &'static str, bool, Value)>) {
+    let grant_root = params.get("grantRoot").and_then(Value::as_str);
+    if let Some(arr) = params.get("availableDecisions").and_then(Value::as_array) {
+        if !arr.is_empty() {
+            return codex_choices_from_decisions(arr, grant_root).unwrap_or_default();
+        }
+    }
+    let defaults = [json!("accept"), json!("acceptForSession"), json!("decline")];
+    codex_choices_from_decisions(&defaults, grant_root).unwrap_or_default()
+}
+
+fn codex_resolve_decision(pending: &CodexPendingApproval, decision: &str) -> Result<Value, String> {
+    if let Some((_, _, _, payload)) = pending.options.iter().find(|(id, _, _, _)| id == decision) {
+        return Ok(payload.clone());
+    }
+    match decision {
+        "allow" => Ok(pending
+            .options
+            .iter()
+            .find(|(_, kind, _, _)| *kind == "allow")
+            .map(|(_, _, _, v)| v.clone())
+            .unwrap_or_else(|| json!("accept"))),
+        "allow_always" => Ok(pending
+            .options
+            .iter()
+            .find(|(_, kind, _, _)| *kind == "allow_always")
+            .map(|(_, _, _, v)| v.clone())
+            .unwrap_or_else(|| json!("acceptForSession"))),
+        "deny" => Ok(pending
+            .options
+            .iter()
+            .find(|(_, kind, persistent, v)| *kind == "deny" && !*persistent && v.as_str() == Some("decline"))
+            .or_else(|| {
+                pending
+                    .options
+                    .iter()
+                    .find(|(_, kind, persistent, _)| *kind == "deny" && !*persistent)
+            })
+            .map(|(_, _, _, v)| v.clone())
+            .unwrap_or_else(|| json!("decline"))),
+        _ => Err(format!("不认识的选择: {decision}")),
+    }
+}
+
+/// 解析 Codex `item/tool/requestUserInput` 的题目表：要求至少有一道带非空 `id` 与 `question` 的题目，
+/// 才能在聊天层渲染原生提问表单并按协议映射 `{ answers: { [id]: { answers: [...] } } }` 回传；否则返回 None 退回终端兜底。
+fn codex_request_user_input_questions(params: &Value) -> Option<(Value, Vec<(String, String)>)> {
+    let arr = params.get("questions").and_then(Value::as_array)?;
+    let mut normalized = Vec::new();
+    let mut keys = Vec::new();
+    for item in arr.iter().take(20) {
+        let Some(obj) = item.as_object() else { continue };
+        let id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let question = obj
+            .get("question")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let (Some(id), Some(question)) = (id, question) else { continue };
+
+        let mut q = serde_json::Map::new();
+        q.insert("id".into(), json!(id));
+        q.insert("question".into(), json!(question));
+        if let Some(h) = obj.get("header").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            q.insert("header".into(), json!(h));
+        }
+        if let Some(is_other) = obj.get("isOther").and_then(Value::as_bool) {
+            q.insert("isOther".into(), json!(is_other));
+        }
+        if let Some(is_secret) = obj.get("isSecret").and_then(Value::as_bool) {
+            q.insert("isSecret".into(), json!(is_secret));
+        }
+        let options: Vec<Value> = obj
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|opts| {
+                opts.iter()
+                    .take(20)
+                    .filter_map(|o| {
+                        if let Some(s) = o.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                            return Some(json!({ "label": s }));
+                        }
+                        let label = o
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())?;
+                        let mut opt = serde_json::Map::new();
+                        opt.insert("label".into(), json!(label));
+                        if let Some(desc) = o
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            opt.insert("description".into(), json!(desc));
+                        }
+                        Some(Value::Object(opt))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        q.insert("options".into(), Value::Array(options));
+        normalized.push(Value::Object(q));
+        keys.push((id.to_string(), question.to_string()));
+    }
+    if keys.is_empty() {
+        return None;
+    }
+    Some((Value::Array(normalized), keys))
+}
+
+/// 组装 Codex `item/tool/requestUserInput` 的 JSON-RPC 回包 `ToolRequestUserInputResponse`。
+/// 用户取消/跳过（`decision == "deny"`）回 `{ "answers": {} }`，Codex 协议约定无答案时由模型按最佳判断继续推进。
+fn codex_request_user_input_result(
+    pending: &CodexPendingApproval,
+    decision: &str,
+    answers: Option<&Value>,
+) -> Value {
+    if decision == "deny" {
+        return json!({ "answers": {} });
+    }
+    let mut mapped = serde_json::Map::new();
+    if let Some(obj) = answers.and_then(Value::as_object) {
+        for (qid, qtext) in &pending.question_keys {
+            let raw = obj.get(qid).or_else(|| obj.get(qtext));
+            let vals: Vec<String> = match raw {
+                Some(Value::String(s)) => {
+                    let t = s.trim();
+                    if t.is_empty() { Vec::new() } else { vec![t.to_string()] }
+                }
+                Some(Value::Array(arr)) => arr
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !vals.is_empty() {
+                mapped.insert(qid.clone(), json!({ "answers": vals }));
+            }
+        }
+    }
+    json!({ "answers": mapped })
 }
 
 /// 返回（事件，要发出去的消息）
@@ -1710,6 +3337,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
         st.pending.clear();
         st.summarized.clear();
         st.subscribed = false;
+        st.plan_mode_applied = false;
         st.turn = None;
         st.thread = Some(id.clone());
         st.joined = true;
@@ -1727,6 +3355,79 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 let _ = tx.send(msg.clone());
             }
             let purpose = id.as_i64().and_then(|n| st.calls.remove(&n));
+            if purpose == Some("initialize") {
+                if let Some(boot) = st.boot.take() {
+                    let (boot_method, boot_params, boot_purpose) = codex_boot_request(&boot);
+                    st.boot_pending = true;
+                    send.push(st.call(boot_method, boot_params, boot_purpose));
+                }
+            }
+            if matches!(purpose, Some("boot_start" | "boot_resume")) {
+                st.boot_pending = false;
+                if let Some(err) = msg.get("error") {
+                    let detail = err
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Codex 服务初始化会话失败");
+                    out.push(ChannelEvent::NativeFallback {
+                        kind: "compat",
+                        reason: format!("Codex 无头连接失败（{detail}），已改用终端模式重开"),
+                    });
+                } else if let Some(res) = msg.get("result") {
+                    let tid = res
+                        .pointer("/thread/id")
+                        .and_then(Value::as_str)
+                        .map(String::from);
+                    let path = res
+                        .pointer("/thread/path")
+                        .and_then(Value::as_str)
+                        .map(String::from);
+                    let model = res
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from);
+                    let effort = res
+                        .get("reasoningEffort")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from);
+                    if let Some(tid) = tid {
+                        st.thread = Some(tid.clone());
+                        st.joined = true;
+                        st.subscribed = true;
+                        st.plan_mode_applied = false;
+                        st.has_rollout = purpose == Some("boot_resume");
+                        st.awaiting_tui_takeover = false;
+                        if model.is_some() {
+                            st.current_model = model;
+                        }
+                        if effort.is_some() {
+                            st.current_effort = effort;
+                        }
+                        out.push(ChannelEvent::Session {
+                            id: tid,
+                            path,
+                            source: Some(
+                                if purpose == Some("boot_resume") {
+                                    "resume"
+                                } else {
+                                    "startup"
+                                }
+                                .into(),
+                            ),
+                        });
+                        out.push(ChannelEvent::NativeConfig(codex_native_config(st)));
+                    } else {
+                        out.push(ChannelEvent::NativeFallback {
+                            kind: "compat",
+                            reason: "Codex 服务未返回有效线程编号，已改用终端模式重开".into(),
+                        });
+                    }
+                }
+            }
             if purpose == Some("loaded") && st.thread.is_none() {
                 let first = msg
                     .get("result")
@@ -1741,9 +3442,13 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 }
             }
             if purpose == Some("resume") {
-                st.subscribed = msg.get("error").is_none();
-                let path = msg
-                    .get("result")
+                let ok = msg.get("error").is_none();
+                st.subscribed = ok;
+                if ok {
+                    st.has_rollout = true;
+                }
+                let result = msg.get("result");
+                let path = result
                     .and_then(|r| r.get("thread"))
                     .and_then(|t| t.get("path"))
                     .and_then(|x| x.as_str())
@@ -1755,6 +3460,25 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                         source: None,
                     });
                 }
+                if ok {
+                    if let Some(m) = result
+                        .and_then(|r| r.get("model"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        st.current_model = Some(m.to_string());
+                    }
+                    if let Some(e) = result
+                        .and_then(|r| r.get("reasoningEffort"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        st.current_effort = Some(e.to_string());
+                    }
+                    out.push(ChannelEvent::NativeConfig(codex_native_config(st)));
+                }
             }
         }
         // 服务端请求（审批）
@@ -1763,35 +3487,127 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 return (out, send);
             }
             let key = rpc_id_key(id);
-            st.pending.insert(key.clone(), (id.clone(), m.to_string()));
             let item = params.get("itemId").and_then(|x| x.as_str()).map(String::from);
             let reason = params.get("reason").and_then(|x| x.as_str()).map(String::from);
             match m {
                 "item/tool/requestUserInput" if params.get("isBlocking").and_then(Value::as_bool) != Some(false) => {
-                    out.push(ChannelEvent::ApprovalAsked { request_id: Some(key), call_id: item,
-                        name: Some("requestUserInput".into()), input: params.clone(), replyable: false, detail: None });
+                    if let Some((questions, question_keys)) = codex_request_user_input_questions(&params) {
+                        st.pending.insert(
+                            key.clone(),
+                            CodexPendingApproval {
+                                rpc_id: id.clone(),
+                                method: m.to_string(),
+                                options: Vec::new(),
+                                question_keys,
+                            },
+                        );
+                        out.push(ChannelEvent::ApprovalAsked {
+                            request_id: Some(key.clone()),
+                            call_id: item,
+                            name: Some("requestUserInput".into()),
+                            input: params.clone(),
+                            replyable: true,
+                            detail: None,
+                        });
+                        out.push(ChannelEvent::ApprovalQuestions {
+                            request_id: key,
+                            questions,
+                        });
+                    } else {
+                        st.pending.insert(
+                            key.clone(),
+                            CodexPendingApproval {
+                                rpc_id: id.clone(),
+                                method: m.to_string(),
+                                options: Vec::new(),
+                                question_keys: Vec::new(),
+                            },
+                        );
+                        out.push(ChannelEvent::ApprovalAsked {
+                            request_id: Some(key),
+                            call_id: item,
+                            name: Some("requestUserInput".into()),
+                            input: params.clone(),
+                            replyable: false,
+                            detail: None,
+                        });
+                    }
                 }
                 "mcpServer/elicitation/request" => {
+                    st.pending.insert(
+                        key.clone(),
+                        CodexPendingApproval {
+                            rpc_id: id.clone(),
+                            method: m.to_string(),
+                            options: Vec::new(),
+                            question_keys: Vec::new(),
+                        },
+                    );
                     out.push(ChannelEvent::ApprovalAsked { request_id: Some(key), call_id: item,
                         name: Some("elicitation".into()), input: params.clone(), replyable: false, detail: None });
                 }
-                "item/commandExecution/requestApproval" => out.push(ChannelEvent::ApprovalAsked {
-                    request_id: Some(key),
-                    call_id: item,
-                    name: Some("commandExecution".into()),
-                    input: json!({ "command": params.get("command").cloned().unwrap_or(Value::Null) }),
-                    replyable: true,
-                    detail: reason,
-                }),
-                "item/fileChange/requestApproval" => out.push(ChannelEvent::ApprovalAsked {
-                    request_id: Some(key),
-                    call_id: item,
-                    name: Some("fileChange".into()),
-                    input: Value::Null,
-                    replyable: true,
-                    detail: reason,
-                }),
+                "item/commandExecution/requestApproval" => {
+                    let (choices, options) = codex_command_approval_choices(&params);
+                    st.pending.insert(
+                        key.clone(),
+                        CodexPendingApproval {
+                            rpc_id: id.clone(),
+                            method: m.to_string(),
+                            options,
+                            question_keys: Vec::new(),
+                        },
+                    );
+                    let detail = codex_network_detail(&params, reason.clone()).or(reason);
+                    let mut input = json!({ "command": params.get("command").cloned().unwrap_or(Value::Null) });
+                    if let Some(net) = params.get("networkApprovalContext").filter(|v| !v.is_null()) {
+                        input["networkApprovalContext"] = net.clone();
+                    }
+                    // 先发 ApprovalAsked（可能触发 ensure_running → start_turn 清空旧表），再附 ApprovalChoices
+                    out.push(ChannelEvent::ApprovalAsked {
+                        request_id: Some(key.clone()),
+                        call_id: item,
+                        name: Some("commandExecution".into()),
+                        input,
+                        replyable: true,
+                        detail,
+                    });
+                    if !choices.is_empty() {
+                        out.push(ChannelEvent::ApprovalChoices { request_id: key, choices });
+                    }
+                }
+                "item/fileChange/requestApproval" => {
+                    let (choices, options) = codex_file_change_approval_choices(&params);
+                    st.pending.insert(
+                        key.clone(),
+                        CodexPendingApproval {
+                            rpc_id: id.clone(),
+                            method: m.to_string(),
+                            options,
+                            question_keys: Vec::new(),
+                        },
+                    );
+                    out.push(ChannelEvent::ApprovalAsked {
+                        request_id: Some(key.clone()),
+                        call_id: item,
+                        name: Some("fileChange".into()),
+                        input: Value::Null,
+                        replyable: true,
+                        detail: reason,
+                    });
+                    if !choices.is_empty() {
+                        out.push(ChannelEvent::ApprovalChoices { request_id: key, choices });
+                    }
+                }
                 m if m.ends_with("requestApproval") || m.ends_with("Approval") => {
+                    st.pending.insert(
+                        key.clone(),
+                        CodexPendingApproval {
+                            rpc_id: id.clone(),
+                            method: m.to_string(),
+                            options: Vec::new(),
+                            question_keys: Vec::new(),
+                        },
+                    );
                     out.push(ChannelEvent::ApprovalAsked {
                         request_id: Some(key),
                         call_id: item,
@@ -1807,6 +3623,9 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
         // 通知
         (Some(m), None) => match m {
             "thread/started" => {
+                if st.boot_pending {
+                    return (out, send);
+                }
                 let thread = params.get("thread").cloned().unwrap_or(Value::Null);
                 let id = thread.get("id").and_then(|x| x.as_str()).map(String::from);
                 let is_child = thread.get("parentThreadId").is_some_and(|x| !x.is_null())
@@ -1814,10 +3633,13 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 let ephemeral = thread.get("ephemeral").and_then(Value::as_bool) == Some(true);
                 let source = thread.get("threadSource").and_then(Value::as_str);
                 // 私有服务还会发起 thread_title 等后台线程；只跟用户在 TUI 打开的对话。
-                // 老版本不报 threadSource 时仅允许初次绑定，不能凭一个新根线程猜用户换了对话。
-                let foreground = source == Some("user") || (source.is_none() && st.thread.is_none());
+                // 老版本不报 threadSource 时仅允许初次绑定或 0 轮按需挂 TUI 接管，不能凭一个新根线程猜用户换了对话。
+                let foreground = source == Some("user")
+                    || (source.is_none() && (st.thread.is_none() || st.awaiting_tui_takeover));
                 if let Some(id) = id.filter(|id| !is_child && !ephemeral && foreground && st.thread.as_ref() != Some(id)) {
                     let path = thread.get("path").and_then(|x| x.as_str()).map(String::from);
+                    st.awaiting_tui_takeover = false;
+                    st.has_rollout = false;
                     join(st, id, path, &mut out, &mut send);
                 }
             }
@@ -1839,6 +3661,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     .and_then(|x| x.as_str())
                 {
                     Some("active") => {
+                        st.has_rollout = true;
                         out.push(ChannelEvent::TurnStart);
                         if !st.subscribed {
                             if let Some(id) = st.thread.clone() {
@@ -1862,6 +3685,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 }
             }
             "turn/started" => {
+                st.has_rollout = true;
                 st.turn = params.pointer("/turn/id").and_then(Value::as_str).map(String::from);
                 out.push(ChannelEvent::TurnStart);
             }
@@ -1883,14 +3707,38 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     out.push(ChannelEvent::ErrorDetail(message.to_string()));
                 }
             }
-            "item/agentMessage/delta" => {
+            "item/agentMessage/delta" | "item/plan/delta" => {
                 if let Some(d) = params.get("delta").and_then(|x| x.as_str()) {
                     out.push(ChannelEvent::TextDelta(d.to_string()));
                 }
             }
+            "turn/plan/updated" => {
+                if let Some(arr) = params.get("plan").and_then(Value::as_array) {
+                    let entries: Vec<ChannelPlanEntryDto> = arr
+                        .iter()
+                        .filter_map(|step| {
+                            let text = step.get("step").and_then(Value::as_str)?.trim();
+                            if text.is_empty() {
+                                return None;
+                            }
+                            let status = match step.get("status").and_then(Value::as_str) {
+                                Some("completed") => "completed",
+                                Some("inProgress") | Some("in_progress") => "in_progress",
+                                _ => "pending",
+                            };
+                            Some(ChannelPlanEntryDto {
+                                text: text.to_string(),
+                                status: status.to_string(),
+                                priority: None,
+                            })
+                        })
+                        .collect();
+                    out.push(ChannelEvent::Plan(entries));
+                }
+            }
             // 推理摘要（`**小标题**` + 一段话；一个推理条目可分几段，每段开头先报 summaryPartAdded）。
             // 摘要没开（或模型不给）时只有原始推理增量（第三方模型经网关常见），拿它兜底
-            "item/reasoning/summaryPartAdded" => out.push(ChannelEvent::ThinkingBreak),
+            "item/reasoning/summaryPartAdded" => out.push(ChannelEvent::ThinkingPartBreak),
             "item/reasoning/summaryTextDelta" => {
                 if let Some(id) = params.get("itemId").and_then(|x| x.as_str()) {
                     st.summarized.insert(id.to_string());
@@ -1914,7 +3762,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 let ty = item.get("type").and_then(|x| x.as_str()).unwrap_or("");
                 let started = m == "item/started";
                 match ty {
-                    "agentMessage" if started => out.push(ChannelEvent::TextBreak),
+                    "agentMessage" | "plan" if started => out.push(ChannelEvent::TextBreak),
                     "reasoning" if started => out.push(ChannelEvent::ThinkingBreak),
                     "commandExecution" | "fileChange" | "mcpToolCall" | "dynamicToolCall" => {
                         if started {
@@ -2081,12 +3929,16 @@ enum Replier {
 }
 
 struct Channel {
+    /// 进程启动时的标签号（进了 CCODE_TAB_ID 与 hook 命令行，hooks 日志按它过滤，终身不变）
     tab_id: String,
+    /// 现在由哪个前端标签持有：快照推给它、按标签查通道也认它。别的标签接回这个活进程时改过去（adopt_for_tab）
+    ui_tab: Mutex<String>,
     stop: AtomicBool,
     tracker: Mutex<Tracker>,
     dirty: AtomicBool,
     replier: Mutex<Option<Replier>>,
     codex: Mutex<CodexState>,
+    opencode: Mutex<OpenCodeRuntime>,
     acp: Mutex<acp::AcpState>,
     claude: Mutex<claude_native::ClaudeState>,
     sidecar_pid: Mutex<Option<u32>>,
@@ -2203,6 +4055,22 @@ fn record_server_pid(dir: &Path, pid: u32) {
     }
 }
 
+/// Codex 私有 app-server 准备句柄（双客户端与按需挂 TUI 共用）
+struct CodexPrep {
+    port: u16,
+    token: String,
+    pid: u32,
+    boot: Option<CodexHeadlessBoot>,
+    writable_roots: Vec<String>,
+    on_exit: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+/// OpenCode 无头私有服务准备句柄（1.x 与 2.x 共用）
+struct OpenCodePrep {
+    boot: Option<OpenCodeHeadlessBoot>,
+    on_exit: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
 /// pty_spawn 准备好、还没起进程时的旁路
 pub(crate) struct Prepared {
     agent: String,
@@ -2212,8 +4080,9 @@ pub(crate) struct Prepared {
     hooks_log: Option<(PathBuf, u64)>,
     qwen_events: Option<PathBuf>,
     replier: Option<Replier>,
-    codex: Option<(u16, String, u32)>,
-    /// 旁路自起的服务进程（OpenCode 2.x 的 serve）：标签关时连进程树一起收
+    codex: Option<CodexPrep>,
+    opencode: Option<OpenCodePrep>,
+    /// 旁路自起的服务进程（OpenCode 1.x/2.x 的 serve）：标签关时连进程树一起收
     sidecar: Option<u32>,
     /// 原生模式（ACP）：等桥连回来的监听口与令牌（acp.rs）
     acp: Option<acp::AcpPrep>,
@@ -2234,8 +4103,8 @@ impl Prepared {
 
     /// 进程没起来：收掉旁路进程与目录
     pub(crate) fn abort(self) {
-        if let Some((_, _, pid)) = self.codex {
-            crate::pty::kill_process_tree(pid);
+        if let Some(c) = self.codex {
+            crate::pty::kill_process_tree(c.pid);
         }
         if let Some(pid) = self.sidecar {
             crate::pty::kill_process_tree(pid);
@@ -2244,6 +4113,21 @@ impl Prepared {
             let _ = std::fs::remove_dir_all(dir);
         }
     }
+}
+
+/// 为无头 Codex / OpenCode 挂接服务意外退出时的收尾回调（仅在 TUI 尚未挂载时关闭无头 PtyEntry）
+pub(crate) fn set_headless_on_exit(prepared: &mut Prepared, cb: Arc<dyn Fn() + Send + Sync>) {
+    if let Some(c) = prepared.codex.as_mut() {
+        c.on_exit = Some(cb);
+    } else if let Some(o) = prepared.opencode.as_mut() {
+        o.on_exit = Some(cb);
+    }
+}
+
+/// 查询 OpenCode 通道当前已绑定的会话 id（供按需挂 TUI 拼 `--session <sid>`）
+pub(crate) fn opencode_session_id(pty_id: &str) -> Option<String> {
+    let ch = registry().lock().ok()?.get(pty_id)?.clone();
+    ch.tracker.lock().ok().and_then(|t| t.snap.session_id.clone())
 }
 
 fn version_at_least(agent: &str, min: (u32, u32, u32)) -> bool {
@@ -2564,6 +4448,66 @@ fn start_opencode2_server(
     Some((url, pid))
 }
 
+/// OpenCode 1.x 的无头私有服务：`opencode serve --hostname 127.0.0.1 --port <p>`，
+/// 口令走 `OPENCODE_SERVER_PASSWORD`，写入 `SERVER_PID_FILE` 供崩溃重启后清孤儿。
+fn start_opencode1_server(
+    binary: &Path,
+    cwd: &str,
+    env: &[(String, String)],
+    env_remove: &[String],
+    password: &str,
+    dir: &Path,
+) -> Option<(u16, u32)> {
+    let port = free_port()?;
+    let mut cmd = crate::process::background_command(binary);
+    cmd.args(["serve", "--hostname", "127.0.0.1", "--port", &port.to_string()]);
+    cmd.current_dir(cwd);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    for k in env_remove {
+        cmd.env_remove(k);
+    }
+    cmd.env("OPENCODE_SERVER_PASSWORD", password);
+    cmd.env_remove("OPENCODE_PASSWORD");
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    let mut child = cmd.spawn_tied_to_app().ok()?;
+    #[cfg(not(windows))]
+    let mut child = cmd.spawn().ok()?;
+    let pid = child.id();
+    record_server_pid(dir, pid);
+    let started = Instant::now();
+    let mut ready = false;
+    while started.elapsed() < OPENCODE2_READY_TIMEOUT {
+        if child.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !ready {
+        crate::pty::kill_process_tree(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Some((port, pid))
+}
+
 /// pty_spawn 在起进程前调用：按这家改启动参数（`args` 不含末尾的初始 prompt）、返回要加给 PTY 的环境变量
 /// 与旁路句柄。`server_env` = 交给 PTY 的完整环境（Codex 的 app-server 跑工具，要同一份）。
 pub(crate) fn prepare(
@@ -2599,6 +4543,7 @@ pub(crate) fn prepare(
                 qwen_events: None,
                 replier: None,
                 codex: None,
+                opencode: None,
                 sidecar: None,
                 acp: None,
                 session: None,
@@ -2630,6 +4575,7 @@ fn prepare_structured(
         qwen_events: None,
         replier: None,
         codex: None,
+        opencode: None,
         sidecar: None,
         acp: None,
         session: None,
@@ -2766,7 +4712,14 @@ fn prepare_structured(
             *args = probe_args;
             env.push(("CCODE_CODEX_TOKEN".into(), token.clone()));
             let mut p = base("codex");
-            p.codex = Some((port, token, pid));
+            p.codex = Some(CodexPrep {
+                port,
+                token,
+                pid,
+                boot: None,
+                writable_roots: crate::workspaces::papers_dir_for_worktree(cwd).into_iter().collect(),
+                on_exit: None,
+            });
             p.dir = Some(dir);
             (env, Some(p))
         }
@@ -2786,14 +4739,217 @@ fn prepare_structured(
     }
 }
 
-/// 快照推到哪里：应用里是 `chat-channel-<tabId>` 事件；端到端测试收进一个列表。None = 旁路已关闭
-pub(crate) type Sink = Arc<dyn Fn(Option<ChannelSnapshot>) + Send + Sync>;
+/// 无头 Codex（按需挂 TUI）：只拉起私有 `codex app-server`，不建 PTY、不起 TUI；
+/// 由 `codex_loop` 经 WebSocket 主动发 `thread/start` 或 `thread/resume`，并返回后续按需挂 TUI 所需的启动材料
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_codex_headless(
+    tab_id: Option<&str>,
+    cwd: &str,
+    binary: &Path,
+    command_args: &[String],
+    server_env: &[(String, String)],
+    tui_env: &[(String, String)],
+    env_remove: &[String],
+    permission_tier: Option<&str>,
+    resume_session_id: Option<&str>,
+) -> Option<(Prepared, u32, CodexLazyTuiConfig)> {
+    if !version_at_least("codex", CODEX_REMOTE_MIN) {
+        return None;
+    }
+    let tab = tab_id.map(sanitize_tab).filter(|t| !t.is_empty())?;
+    let dir = private_dir(&tab)?;
+    let (server_args, tui_probe) = split_codex_args(command_args, 0);
+    let mut full_server_env: Vec<(String, String)> = server_env.to_vec();
+    full_server_env.push(("CCODE_TAB_ID".into(), tab.clone()));
+    let Some((port, token, pid)) =
+        start_codex_server(binary, cwd, &server_args, &full_server_env, env_remove, &dir)
+    else {
+        let _ = std::fs::remove_dir_all(&dir);
+        return None;
+    };
+    let mut full_tui_env: Vec<(String, String)> = tui_env.to_vec();
+    full_tui_env.push(("CCODE_TAB_ID".into(), tab.clone()));
+    full_tui_env.push(("CCODE_CODEX_TOKEN".into(), token.clone()));
+    let attach_cfg = CodexLazyTuiConfig {
+        binary: binary.to_path_buf(),
+        cwd: cwd.to_string(),
+        port,
+        tui_base_args: strip_codex_remote_and_resume(&tui_probe),
+        env: full_tui_env,
+        env_remove: env_remove.to_vec(),
+    };
+    let boot = CodexHeadlessBoot {
+        cwd: cwd.to_string(),
+        model: codex_extract_model(command_args),
+        effort: codex_extract_effort(command_args),
+        permission_tier: permission_tier.map(String::from),
+        resume_session_id: resume_session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from),
+    };
+    let prepared = Prepared {
+        agent: "codex".into(),
+        tab_id: tab,
+        kind: "codex",
+        dir: Some(dir),
+        hooks_log: None,
+        qwen_events: None,
+        replier: None,
+        codex: Some(CodexPrep {
+            port,
+            token,
+            pid,
+            boot: Some(boot),
+            writable_roots: crate::workspaces::papers_dir_for_worktree(cwd).into_iter().collect(),
+            on_exit: None,
+        }),
+        opencode: None,
+        sidecar: None,
+        acp: None,
+        // 不得提前把 resume_session_id 填进 Prepared.session：必须等 boot_resume 回包真正绑定 st.thread 后
+        // 再经 ChannelEvent::Session 放出，否则 Connected 一到前端就立刻发首句，撞上 st.thread == None
+        // 报「还没认出这段对话，稍等一下再试」（2026-12-01 真机复现）
+        session: None,
+    };
+    Some((prepared, pid, attach_cfg))
+}
+
+/// OpenCode 无头按需挂 TUI 启动准备（1.x 与 2.x 统一支持）：
+/// 只拉起私有 `opencode serve`（1.x：`--hostname 127.0.0.1 --port <p>`；2.x：`--stdio --port 0`），不建 PTY、不起后台 TUI；
+/// SSE 连上后再由 `opencode_loop` 主动建会话或核实接回会话，并返回后续按需挂 TUI 所需的启动材料
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_opencode_headless(
+    tab_id: Option<&str>,
+    cwd: &str,
+    binary: &Path,
+    command_args: &[String],
+    server_env: &[(String, String)],
+    tui_env: &[(String, String)],
+    env_remove: &[String],
+    discuss: bool,
+    permission_tier: Option<&str>,
+    resume_session_id: Option<&str>,
+) -> Option<(Prepared, u32, OpenCodeLazyTuiConfig)> {
+    let is_v2 = crate::agents::opencode_v2();
+    if !is_v2 && !version_at_least("opencode", OPENCODE_PORT_MIN) {
+        return None;
+    }
+    let tab = tab_id.map(sanitize_tab).filter(|t| !t.is_empty())?;
+    let password = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let mut full_server_env = opencode_headless_server_env(server_env, discuss, permission_tier);
+    full_server_env.push(("CCODE_TAB_ID".into(), tab.clone()));
+    let (provider_id, model_id, available_models) = opencode_parse_inline_config(&full_server_env);
+
+    let (dir, server_url, pid, replier, pw_env_key) = if is_v2 {
+        let (url, pid) = start_opencode2_server(binary, cwd, &full_server_env, env_remove, &password)?;
+        (
+            None,
+            url.clone(),
+            pid,
+            Replier::OpenCode2 {
+                base: url,
+                password: password.clone(),
+            },
+            "OPENCODE_PASSWORD",
+        )
+    } else {
+        let dir = private_dir(&tab)?;
+        let Some((port, pid)) =
+            start_opencode1_server(binary, cwd, &full_server_env, env_remove, &password, &dir)
+        else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return None;
+        };
+        (
+            Some(dir),
+            format!("http://127.0.0.1:{port}"),
+            pid,
+            Replier::OpenCode {
+                port,
+                password: password.clone(),
+            },
+            "OPENCODE_SERVER_PASSWORD",
+        )
+    };
+
+    let mut full_tui_env = opencode_headless_server_env(tui_env, discuss, permission_tier);
+    full_tui_env.push(("CCODE_TAB_ID".into(), tab.clone()));
+    full_tui_env.push((pw_env_key.into(), password));
+    let attach_cfg = OpenCodeLazyTuiConfig {
+        binary: binary.to_path_buf(),
+        cwd: cwd.to_string(),
+        is_v2,
+        server_url,
+        tui_base_args: command_args.to_vec(),
+        env: full_tui_env,
+        env_remove: env_remove.to_vec(),
+    };
+    let boot = OpenCodeHeadlessBoot {
+        resume_session_id: resume_session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from),
+        discuss,
+        provider_id,
+        model_id,
+        available_models,
+    };
+    let prepared = Prepared {
+        agent: "opencode".into(),
+        tab_id: tab,
+        kind: "opencode",
+        dir,
+        hooks_log: None,
+        qwen_events: None,
+        replier: Some(replier),
+        codex: None,
+        opencode: Some(OpenCodePrep {
+            boot: Some(boot),
+            on_exit: None,
+        }),
+        sidecar: Some(pid),
+        acp: None,
+        // 无头态不得提前暴露 session：必须等 SSE 连上且 POST/GET session 确认后再放出，防止首句竞态
+        session: None,
+    };
+    Some((prepared, pid, attach_cfg))
+}
+
+/// 查询 Codex 通道当前的线程挂载状态（供 `pty_attach_codex_tui` 决定带不带 `resume <tid>` 与对齐热切设置）
+pub(crate) fn codex_thread_attach_state(pty_id: &str) -> Option<CodexAttachState> {
+    let ch = registry().lock().ok()?.get(pty_id)?.clone();
+    let st = ch.codex.lock().ok()?;
+    Some(CodexAttachState {
+        thread_id: st.thread.clone(),
+        has_rollout: st.has_rollout,
+        current_model: st.current_model.clone(),
+        current_effort: st.current_effort.clone(),
+        current_permission: st.current_permission.clone(),
+    })
+}
+
+/// 0 轮空白线程按需挂全新 TUI 前置位 / 失败回退：等 TUI 建出新主线程时切过去接管
+pub(crate) fn set_codex_tui_takeover(pty_id: &str, awaiting: bool) {
+    if let Some(ch) = registry().lock().ok().and_then(|r| r.get(pty_id).cloned()) {
+        if let Ok(mut st) = ch.codex.lock() {
+            st.awaiting_tui_takeover = awaiting;
+        }
+    }
+}
+
+/// 快照推到哪里（第一个参数是当前持有的标签号）：应用里是 `chat-channel-<tabId>` 事件；端到端测试收进一个列表。None = 旁路已关闭
+pub(crate) type Sink = Arc<dyn Fn(&str, Option<ChannelSnapshot>) + Send + Sync>;
 
 /// PTY 起来后：登记并开始盯旁路
 pub(crate) fn start(app: &AppHandle, pty_id: &str, prepared: Prepared) {
     let app = app.clone();
-    let event = format!("chat-channel-{}", prepared.tab_id);
-    let sink: Sink = Arc::new(move |snap| {
+    let sink: Sink = Arc::new(move |tab, snap| {
+        let event = format!("chat-channel-{tab}");
         let _ = match snap {
             Some(s) => app.emit(&event, s),
             None => app.emit(&event, Value::Null),
@@ -2812,6 +4968,7 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         qwen_events,
         replier,
         codex,
+        opencode,
         sidecar,
         acp,
         session,
@@ -2820,8 +4977,32 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
     let can_send = matches!(kind, "codex" | "qwen" | "acp" | "claude-native")
         || (kind == "opencode"
             && matches!(replier, Some(Replier::OpenCode { .. } | Replier::OpenCode2 { .. })));
+    let initial_codex_state = {
+        let mut st = CodexState::default();
+        if let Some(c) = &codex {
+            st.writable_roots = c.writable_roots.clone();
+            if let Some(b) = &c.boot {
+                st.current_model = b.model.clone();
+                st.current_effort = b.effort.clone();
+                st.current_permission = b.permission_tier.clone();
+                st.boot = Some(b.clone());
+            }
+        }
+        st
+    };
+    let initial_opencode_runtime = {
+        let mut rt = OpenCodeRuntime::default();
+        if let Some(b) = opencode.as_ref().and_then(|o| o.boot.as_ref()) {
+            rt.provider_id = b.provider_id.clone();
+            rt.model_id = b.model_id.clone();
+            rt.available_models = b.available_models.clone();
+            rt.discuss = b.discuss;
+        }
+        rt
+    };
     let channel = Arc::new(Channel {
         tab_id: tab_id.clone(),
+        ui_tab: Mutex::new(tab_id.clone()),
         stop: AtomicBool::new(false),
         tracker: Mutex::new({
             let mut t = Tracker::new(&tab_id, &agent, kind);
@@ -2832,10 +5013,11 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         }),
         dirty: AtomicBool::new(true),
         replier: Mutex::new(replier),
-        codex: Mutex::new(CodexState::default()),
+        codex: Mutex::new(initial_codex_state),
+        opencode: Mutex::new(initial_opencode_runtime),
         acp: Mutex::new(acp::AcpState::default()),
         claude: Mutex::new(claude_native::ClaudeState::default()),
-        sidecar_pid: Mutex::new(codex.as_ref().map(|(_, _, pid)| *pid).or(sidecar)),
+        sidecar_pid: Mutex::new(codex.as_ref().map(|c| c.pid).or(sidecar)),
         dir,
     });
     // 同一标签之前的旁路（重启 Agent 时旧进程还没走完退出流程）先收掉
@@ -2843,7 +5025,7 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         .lock()
         .map(|reg| {
             reg.iter()
-                .filter(|(_, c)| c.tab_id == tab_id)
+                .filter(|(_, c)| c.ui_tab() == tab_id)
                 .map(|(k, _)| k.clone())
                 .collect()
         })
@@ -2902,11 +5084,12 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
     }
     if kind == "opencode" {
         let ch = channel.clone();
-        tauri::async_runtime::spawn(async move { opencode_loop(ch).await });
+        tauri::async_runtime::spawn(async move { opencode_loop(ch, opencode).await });
     }
-    if let Some((port, token, _)) = codex {
+    if let Some(c) = codex {
         let ch = channel.clone();
-        std::thread::spawn(move || codex_loop(ch, port, token));
+        let headless = c.boot.is_some();
+        std::thread::spawn(move || codex_loop(ch, c.port, c.token, headless, c.on_exit));
     }
     if let Some(prep) = acp {
         let ch = channel.clone();
@@ -2924,14 +5107,21 @@ fn spawn_flusher(sink: Sink, ch: Arc<Channel>) {
             if ch.dirty.swap(false, Ordering::AcqRel) {
                 let snap = ch.tracker.lock().ok().map(|t| outbound(&t.snap));
                 if let Some(snap) = snap {
-                    sink(Some(snap));
+                    sink(&ch.ui_tab(), Some(snap));
                 }
             }
             std::thread::sleep(EMIT_INTERVAL);
         }
+        // 关闭前若还有刚写入的快照（如子进程秒退触发的 NativeFallback），先推最后一次再发 None
+        if ch.dirty.swap(false, Ordering::AcqRel) {
+            let snap = ch.tracker.lock().ok().map(|t| outbound(&t.snap));
+            if let Some(snap) = snap {
+                sink(&ch.ui_tab(), Some(snap));
+            }
+        }
         // 重启接回时旧旁路晚一拍退出：同一标签已有新旁路在发快照，这个 None 会把新的盖掉（快照只在变化时才再发）
         if !superseded(&ch) {
-            sink(None);
+            sink(&ch.ui_tab(), None);
         }
     });
 }
@@ -2940,8 +5130,47 @@ fn spawn_flusher(sink: Sink, ch: Arc<Channel>) {
 fn superseded(ch: &Arc<Channel>) -> bool {
     registry()
         .lock()
-        .map(|reg| reg.values().any(|c| c.tab_id == ch.tab_id && !Arc::ptr_eq(c, ch)))
+        .map(|reg| {
+            let tab = ch.ui_tab();
+            reg.values().any(|c| !Arc::ptr_eq(c, ch) && c.ui_tab() == tab)
+        })
         .unwrap_or(false)
+}
+
+impl Channel {
+    fn ui_tab(&self) -> String {
+        self.ui_tab.lock().map(|t| t.clone()).unwrap_or_else(|_| self.tab_id.clone())
+    }
+}
+
+/// 别的标签接回这个 PTY 上已在跑的进程（按 Run 交回 / 页面重载后重挂）：通道改归它持有。
+/// 原持有的标签已关掉或换了号时，快照仍推给旧标签号、按新标签号也查不到通道，原生模式就永远「还没连上」
+/// （2026-11-28 实测：纯协议原生标签关闭时进程漏收，侧栏重开同一段对话接回了它，发一句等 12 秒后报错）。
+/// 新标签名下若还挂着别的旧通道就收掉；返回接管后的快照，没有通道时为 None
+pub(crate) fn adopt_for_tab(pty_id: &str, tab_id: &str) -> Option<ChannelSnapshot> {
+    let tab = sanitize_tab(tab_id);
+    if tab.is_empty() {
+        return None;
+    }
+    let (ch, stale) = {
+        let reg = registry().lock().ok()?;
+        let ch = reg.get(pty_id)?.clone();
+        let stale: Vec<String> = reg
+            .iter()
+            .filter(|(k, c)| k.as_str() != pty_id && c.ui_tab() == tab)
+            .map(|(k, _)| k.clone())
+            .collect();
+        (ch, stale)
+    };
+    for old in stale {
+        close_for_pty(&old);
+    }
+    if let Ok(mut t) = ch.ui_tab.lock() {
+        *t = tab;
+    }
+    ch.dirty.store(true, Ordering::Release);
+    let snap = outbound(&ch.tracker.lock().ok()?.snap);
+    Some(snap)
 }
 
 fn feed(ch: &Channel, events: Vec<ChannelEvent>) {
@@ -3011,36 +5240,125 @@ fn basic_auth(password: &str) -> String {
     )
 }
 
-async fn opencode_loop(ch: Arc<Channel>) {
+async fn opencode_headless_boot_session(
+    client: &reqwest::Client,
+    base: &str,
+    password: &str,
+    is_v2: bool,
+    boot: &OpenCodeHeadlessBoot,
+) -> Result<(String, &'static str), String> {
+    let base = base.trim_end_matches('/');
+    if let Some(sid) = boot
+        .resume_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let mut url = reqwest::Url::parse(&format!("{base}/")).map_err(|e| e.to_string())?;
+        {
+            let mut segs = url.path_segments_mut().map_err(|_| "无法构造接回地址")?;
+            if is_v2 {
+                segs.push("api");
+            }
+            segs.extend(["session", sid]);
+        }
+        let resp = client
+            .get(url)
+            .header("Authorization", basic_auth(password))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("OpenCode 无头服务接回失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("OpenCode 无头接回会话失败（{}）", resp.status()));
+        }
+        return Ok((sid.to_string(), "resume"));
+    }
+    let url = if is_v2 {
+        format!("{base}/api/session")
+    } else {
+        format!("{base}/session")
+    };
+    let body = if boot.discuss {
+        json!({ "agent": "plan" })
+    } else {
+        json!({})
+    };
+    let resp = client
+        .post(&url)
+        .header("Authorization", basic_auth(password))
+        .timeout(Duration::from_secs(10))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("OpenCode 无头建会话失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("OpenCode 无头建会话失败（{}）", resp.status()));
+    }
+    let v: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("OpenCode 无头建会话回包异常：{e}"))?;
+    let sid = v
+        .get("id")
+        .or_else(|| v.pointer("/session/id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .ok_or_else(|| "OpenCode 无头建会话未返回会话编号".to_string())?;
+    Ok((sid, "startup"))
+}
+
+async fn opencode_loop(ch: Arc<Channel>, prep: Option<OpenCodePrep>) {
+    let finish = |ch: &Arc<Channel>, on_exit: Option<Arc<dyn Fn() + Send + Sync>>| {
+        disconnect(ch);
+        if !ch.stop.load(Ordering::Acquire) {
+            if let Some(cb) = on_exit {
+                cb();
+            }
+        }
+    };
     let v2 = ch.replier.lock().ok().and_then(|r| match r.as_ref() {
         Some(Replier::OpenCode2 { base, password }) => Some((base.clone(), password.clone())),
         _ => None,
     });
     if let Some((base, password)) = v2 {
-        return opencode2_loop(ch, base, password).await;
+        return opencode2_loop(ch, base, password, prep).await;
     }
+    let (mut boot, on_exit) = match prep {
+        Some(p) => (p.boot, p.on_exit),
+        None => (None, None),
+    };
     let (port, password) = match ch.replier.lock().ok().and_then(|r| match r.as_ref() {
         Some(Replier::OpenCode { port, password }) => Some((*port, password.clone())),
         _ => None,
     }) {
         Some(x) => x,
-        None => return,
+        None => {
+            finish(&ch, on_exit);
+            return;
+        }
     };
     let client = match reqwest::Client::builder().no_proxy().build() {
         Ok(c) => c,
-        Err(_) => return,
+        Err(_) => {
+            finish(&ch, on_exit);
+            return;
+        }
     };
     let mut state = OpenCodeState::default();
     let started = Instant::now();
+    let base = format!("http://127.0.0.1:{port}");
     while !ch.stop.load(Ordering::Acquire) {
         let resp = client
-            .get(format!("http://127.0.0.1:{port}/event"))
+            .get(format!("{base}/event"))
             .header("Authorization", basic_auth(&password))
             .send()
             .await;
         let Ok(mut resp) = resp else {
             if started.elapsed() >= Duration::from_secs(60) {
-                disconnect(&ch);
+                finish(&ch, on_exit);
                 return;
             }
             // TUI 的服务还没起来：开头 60 秒内重试，之后回退
@@ -3053,11 +5371,51 @@ async fn opencode_loop(ch: Arc<Channel>) {
             continue;
         };
         if !resp.status().is_success() {
-            if started.elapsed() >= Duration::from_secs(60) { disconnect(&ch); return; }
+            if started.elapsed() >= Duration::from_secs(60) {
+                finish(&ch, on_exit);
+                return;
+            }
             tokio_sleep(1000).await;
             continue;
         }
-        feed(&ch, vec![ChannelEvent::Connected]);
+        if let Some(b) = boot.take() {
+            match opencode_headless_boot_session(&client, &base, &password, false, &b).await {
+                Ok((sid, src)) => {
+                    state.session = Some(sid.clone());
+                    let cfg = ch
+                        .opencode
+                        .lock()
+                        .map(|rt| opencode_native_config(&rt))
+                        .unwrap_or_default();
+                    feed(
+                        &ch,
+                        vec![
+                            ChannelEvent::Connected,
+                            ChannelEvent::Session {
+                                id: sid,
+                                path: None,
+                                source: Some(src.into()),
+                            },
+                            ChannelEvent::NativeConfig(cfg),
+                        ],
+                    );
+                }
+                Err(detail) => {
+                    feed(
+                        &ch,
+                        vec![ChannelEvent::NativeFallback {
+                            kind: "compat",
+                            reason: format!("{detail}，已改用终端模式重开"),
+                        }],
+                    );
+                    tokio_sleep(250).await;
+                    finish(&ch, on_exit);
+                    return;
+                }
+            }
+        } else {
+            feed(&ch, vec![ChannelEvent::Connected]);
+        }
         // 按字节攒、整行再解码：一个汉字可能被切在两块网络数据之间，逐块解码会变成「�」
         let mut buf: Vec<u8> = Vec::new();
         while !ch.stop.load(Ordering::Acquire) {
@@ -3078,14 +5436,32 @@ async fn opencode_loop(ch: Arc<Channel>) {
             }
         }
         // SSE 没有可重放的游标，重连会漏掉断线期间的审批与收尾，不能继续沿用旧状态。
-        disconnect(&ch);
+        finish(&ch, on_exit);
         return;
     }
 }
 
 /// OpenCode 2.x 的事件流：`/api/event`（SSE，每帧 `{id, type, data}`）。服务是 Mesa 起的、PTY 前就绪，连不上多半是已经退了
-async fn opencode2_loop(ch: Arc<Channel>, base: String, password: String) {
+async fn opencode2_loop(
+    ch: Arc<Channel>,
+    base: String,
+    password: String,
+    prep: Option<OpenCodePrep>,
+) {
+    let finish = |ch: &Arc<Channel>, on_exit: Option<Arc<dyn Fn() + Send + Sync>>| {
+        disconnect(ch);
+        if !ch.stop.load(Ordering::Acquire) {
+            if let Some(cb) = on_exit {
+                cb();
+            }
+        }
+    };
+    let (mut boot, on_exit) = match prep {
+        Some(p) => (p.boot, p.on_exit),
+        None => (None, None),
+    };
     let Ok(client) = reqwest::Client::builder().no_proxy().build() else {
+        finish(&ch, on_exit);
         return;
     };
     let mut state = OpenCode2State::default();
@@ -3100,14 +5476,51 @@ async fn opencode2_loop(ch: Arc<Channel>, base: String, password: String) {
             Ok(r) if r.status().is_success() => r,
             _ => {
                 if started.elapsed() >= Duration::from_secs(30) {
-                    disconnect(&ch);
+                    finish(&ch, on_exit);
                     return;
                 }
                 tokio_sleep(300).await;
                 continue;
             }
         };
-        feed(&ch, vec![ChannelEvent::Connected]);
+        if let Some(b) = boot.take() {
+            match opencode_headless_boot_session(&client, &base, &password, true, &b).await {
+                Ok((sid, src)) => {
+                    state.session = Some(sid.clone());
+                    let cfg = ch
+                        .opencode
+                        .lock()
+                        .map(|rt| opencode_native_config(&rt))
+                        .unwrap_or_default();
+                    feed(
+                        &ch,
+                        vec![
+                            ChannelEvent::Connected,
+                            ChannelEvent::Session {
+                                id: sid,
+                                path: None,
+                                source: Some(src.into()),
+                            },
+                            ChannelEvent::NativeConfig(cfg),
+                        ],
+                    );
+                }
+                Err(detail) => {
+                    feed(
+                        &ch,
+                        vec![ChannelEvent::NativeFallback {
+                            kind: "compat",
+                            reason: format!("{detail}，已改用终端模式重开"),
+                        }],
+                    );
+                    tokio_sleep(250).await;
+                    finish(&ch, on_exit);
+                    return;
+                }
+            }
+        } else {
+            feed(&ch, vec![ChannelEvent::Connected]);
+        }
         let mut buf: Vec<u8> = Vec::new();
         while !ch.stop.load(Ordering::Acquire) {
             match resp.chunk().await {
@@ -3127,7 +5540,7 @@ async fn opencode2_loop(ch: Arc<Channel>, base: String, password: String) {
             }
         }
         // 2.x 的事件流同样没有续传游标（官方说明「断线期间的事件会丢」）：断了就交回读屏
-        disconnect(&ch);
+        finish(&ch, on_exit);
         return;
     }
 }
@@ -3140,7 +5553,24 @@ async fn tokio_sleep(ms: u64) {
     .await;
 }
 
-fn codex_loop(ch: Arc<Channel>, port: u16, token: String) {
+fn codex_loop(
+    ch: Arc<Channel>,
+    port: u16,
+    token: String,
+    headless: bool,
+    on_exit: Option<Arc<dyn Fn() + Send + Sync>>,
+) {
+    let finish = |ch: &Arc<Channel>, on_exit: Option<Arc<dyn Fn() + Send + Sync>>| {
+        if let Ok(mut st) = ch.codex.lock() {
+            st.server_endpoint = None;
+        }
+        disconnect(ch);
+        if !ch.stop.load(Ordering::Acquire) {
+            if let Some(cb) = on_exit {
+                cb();
+            }
+        }
+    };
     // TUI 连上来之前服务就在了；这里连接失败只重试几次
     let mut stream = None;
     for _ in 0..20 {
@@ -3155,8 +5585,17 @@ fn codex_loop(ch: Arc<Channel>, port: u16, token: String) {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    let Some(stream) = stream else { disconnect(&ch); return };
-    let Ok(writer) = stream.try_clone() else { disconnect(&ch); return };
+    let Some(stream) = stream else {
+        finish(&ch, on_exit);
+        return;
+    };
+    if let Ok(mut st) = ch.codex.lock() {
+        st.server_endpoint = Some((port, token.clone()));
+    }
+    let Ok(writer) = stream.try_clone() else {
+        finish(&ch, on_exit);
+        return;
+    };
     let writer = Arc::new(Mutex::new(writer));
     if let Ok(mut r) = ch.replier.lock() {
         *r = Some(Replier::Codex {
@@ -3167,18 +5606,22 @@ fn codex_loop(ch: Arc<Channel>, port: u16, token: String) {
         let mut st = ch.codex.lock().unwrap_or_else(|e| e.into_inner());
         st.call(
             "initialize",
-            json!({ "clientInfo": { "name": "mesa", "title": "Mesa", "version": env!("CARGO_PKG_VERSION") } }),
+            json!({
+                "clientInfo": { "name": "mesa", "title": "Mesa", "version": env!("CARGO_PKG_VERSION") },
+                // 声明 experimentalApi 以接收 Codex 审批请求里的完整 availableDecisions 选项清单
+                "capabilities": { "experimentalApi": true },
+            }),
             "initialize",
         )
     };
     if ws_send(&writer, &init).is_err() {
-        disconnect(&ch);
+        finish(&ch, on_exit);
         return;
     }
     let _ = ws_send(&writer, &json!({ "jsonrpc": "2.0", "method": "initialized" }));
     feed(&ch, vec![ChannelEvent::Connected]);
-    // 恢复的会话不一定广播 thread/started：没加入就隔一会儿问一次已加载的线程
-    {
+    // 只有双客户端模式才轮询 thread/loaded/list 等 TUI 建线程；无头模式由 Mesa 自己发 thread/start / thread/resume
+    if !headless {
         let ch = ch.clone();
         let writer = writer.clone();
         std::thread::spawn(move || {
@@ -3222,15 +5665,23 @@ fn codex_loop(ch: Arc<Channel>, port: u16, token: String) {
                     let mut st = ch.codex.lock().unwrap_or_else(|e| e.into_inner());
                     map_codex(&v, &mut st)
                 };
+                let fallback_triggered = events
+                    .iter()
+                    .any(|e| matches!(e, ChannelEvent::NativeFallback { .. }));
                 for msg in outgoing {
                     let _ = ws_send(&writer, &msg);
                 }
                 feed(&ch, events);
+                if fallback_triggered {
+                    // 等 flusher（150ms 周期）把 NativeFallback 快照推给前端再触发退出收尾，让前端顺畅改走兼容模式重开
+                    std::thread::sleep(Duration::from_millis(250));
+                    break;
+                }
             }
             _ => break,
         }
     }
-    disconnect(&ch);
+    finish(&ch, on_exit);
 }
 
 /// PTY 读线程读到程序状态报告（program-status 旁路，或 agy 的 hooks 旁路补 Blocked 审批）
@@ -3282,7 +5733,7 @@ pub(crate) fn close_for_pty(pty_id: &str) {
     let _ = close_channel(pty_id);
 }
 
-/// 收旁路；Windows 上返回收尾线程（应用退出时要等它杀完进程）
+/// 收旁路；返回收尾线程（先杀进程树再删旁路目录与 PID 文件，应用退出时等它杀完防止 macOS/Windows 残留）
 fn close_channel(pty_id: &str) -> Option<std::thread::JoinHandle<()>> {
     let ch = registry().lock().ok().and_then(|mut r| r.remove(pty_id))?;
     ch.stop.store(true, Ordering::Release);
@@ -3294,38 +5745,23 @@ fn close_channel(pty_id: &str) -> Option<std::thread::JoinHandle<()>> {
         }
     }
     let pid = ch.sidecar_pid.lock().ok().and_then(|mut p| p.take());
-    #[cfg(windows)]
-    {
-        // Windows 上进程开着的文件删不掉（Codex app-server 的 stderr 就写在旁路目录里）：先杀进程树再删目录，
-        // 句柄释放慢一拍就稍等重试
-        let dir = ch.dir.clone();
-        if pid.is_none() && dir.is_none() {
-            return None;
-        }
-        Some(std::thread::spawn(move || {
-            if let Some(pid) = pid {
-                crate::pty::kill_process_tree(pid);
-            }
-            if let Some(dir) = dir {
-                for _ in 0..10 {
-                    if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            }
-        }))
+    let dir = ch.dir.clone();
+    if pid.is_none() && dir.is_none() {
+        return None;
     }
-    #[cfg(not(windows))]
-    {
+    Some(std::thread::spawn(move || {
         if let Some(pid) = pid {
-            std::thread::spawn(move || crate::pty::kill_process_tree(pid));
+            crate::pty::kill_process_tree(pid);
         }
-        if let Some(dir) = &ch.dir {
-            let _ = std::fs::remove_dir_all(dir);
+        if let Some(dir) = dir {
+            for _ in 0..10 {
+                if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
-        None
-    }
+    }))
 }
 
 /// 应用退出
@@ -3350,7 +5786,7 @@ fn channel_for_tab(tab_id: &str) -> Option<Arc<Channel>> {
         .lock()
         .ok()?
         .values()
-        .find(|c| c.tab_id == tab)
+        .find(|c| c.ui_tab() == tab)
         .cloned()
 }
 
@@ -3560,8 +5996,198 @@ fn set_permission_impl(tab_id: &str, tier: &str) -> Result<(), String> {
     match kind {
         "acp" => acp::set_permission(&ch, tier),
         "claude-native" => claude_native::set_permission(&ch, tier),
+        "codex" => codex_set_permission(&ch, tier),
         _ => Err("当前模式不支持经通道热切权限".into()),
     }
+}
+
+/// 发 Codex 请求并在附带 `collaborationMode` 时兼容旧版 app-server：
+/// 返回 `(result, collaboration_mode_applied)`；若服务端因不认识实验字段报错，自动去掉 `collaborationMode` 重试一次。
+fn codex_request_with_collaboration_mode(
+    ch: &Channel,
+    method: &str,
+    build_base: impl Fn(&str) -> Value,
+    collaboration_mode: Option<&Value>,
+) -> Result<(Value, bool), String> {
+    if let Some(cm) = collaboration_mode {
+        let res = codex_request(ch, method, |thread| {
+            let mut body = build_base(thread);
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("collaborationMode".into(), cm.clone());
+            }
+            body
+        });
+        match res {
+            Ok(v) => return Ok((v, true)),
+            Err(e) if codex_rejects_collaboration_mode(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    codex_request(ch, method, build_base).map(|v| (v, false))
+}
+
+fn codex_set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
+    let (writable_roots, model, effort, prev_perm, was_plan) = {
+        let st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        (
+            st.writable_roots.clone(),
+            st.current_model.clone(),
+            st.current_effort.clone(),
+            st.current_permission.clone(),
+            st.plan_mode_applied,
+        )
+    };
+    let next_tier = tier.trim();
+    let base_patch = codex_permission_settings(next_tier, &writable_roots)?;
+    let want_cm =
+        next_tier == "discuss" || was_plan || prev_perm.as_deref() == Some("discuss");
+    let cm = want_cm
+        .then(|| codex_collaboration_mode(Some(next_tier), model.as_deref(), effort.as_deref()))
+        .flatten();
+    let (_, cm_applied) = codex_request_with_collaboration_mode(
+        ch,
+        "thread/settings/update",
+        |thread| {
+            let mut patch = base_patch.clone();
+            if let Some(obj) = patch.as_object_mut() {
+                obj.insert("threadId".into(), json!(thread));
+            }
+            patch
+        },
+        cm.as_ref(),
+    )?;
+    if let Ok(mut st) = ch.codex.lock() {
+        st.current_permission = Some(next_tier.to_string());
+        if next_tier == "discuss" {
+            st.plan_mode_applied = cm_applied;
+        } else if cm_applied {
+            st.plan_mode_applied = false;
+        }
+    }
+    Ok(())
+}
+
+/// 原生模式会话内热切模型（不重启进程、不打断后台任务）：ACP 走 session/set_config_option 或 v1 session/set_model，Claude 走 set_model，Codex 走 thread/settings/update
+#[tauri::command]
+pub async fn chat_channel_set_model(tab_id: String, model: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || set_model_impl(&tab_id, &model))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn set_model_impl(tab_id: &str, model: &str) -> Result<String, String> {
+    let ch = channel_for_tab(tab_id).ok_or("实时通道不可用")?;
+    let kind = {
+        let t = ch.tracker.lock().map_err(|_| "实时通道不可用")?;
+        if t.snap.connection != Some("connected") {
+            return Err("实时通道未连上，请稍后再试".into());
+        }
+        t.snap.kind
+    };
+    match kind {
+        "acp" => acp::set_model(&ch, model),
+        "claude-native" => claude_native::set_model(&ch, model),
+        "codex" => codex_set_model(&ch, model),
+        "opencode" => opencode_set_model(&ch, model),
+        _ => Err("当前模式不支持经通道热切模型".into()),
+    }
+}
+
+fn codex_set_model(ch: &Channel, model: &str) -> Result<String, String> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Err("模型名不能为空".into());
+    }
+    let (perm, effort, was_plan) = {
+        let st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        (
+            st.current_permission.clone(),
+            st.current_effort.clone(),
+            st.plan_mode_applied,
+        )
+    };
+    let cm = (perm.as_deref() == Some("discuss") || was_plan)
+        .then(|| codex_collaboration_mode(perm.as_deref().or(Some("discuss")), Some(model), effort.as_deref()))
+        .flatten();
+    let (_, cm_applied) = codex_request_with_collaboration_mode(
+        ch,
+        "thread/settings/update",
+        |thread| json!({ "threadId": thread, "model": model }),
+        cm.as_ref(),
+    )?;
+    let cfg = {
+        let mut st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        st.current_model = Some(model.to_string());
+        if cm_applied {
+            st.plan_mode_applied = st.current_permission.as_deref() == Some("discuss");
+        }
+        codex_native_config(&st)
+    };
+    feed(ch, vec![ChannelEvent::NativeConfig(cfg)]);
+    Ok(model.to_string())
+}
+
+/// 原生模式会话内热切思考档（不重启进程、不打断后台任务）：ACP 走 session/set_config_option，Codex 走 thread/settings/update
+#[tauri::command]
+pub async fn chat_channel_set_effort(tab_id: String, effort: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || set_effort_impl(&tab_id, &effort))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn set_effort_impl(tab_id: &str, effort: &str) -> Result<String, String> {
+    let ch = channel_for_tab(tab_id).ok_or("实时通道不可用")?;
+    let kind = {
+        let t = ch.tracker.lock().map_err(|_| "实时通道不可用")?;
+        if t.snap.connection != Some("connected") {
+            return Err("实时通道未连上，请稍后再试".into());
+        }
+        t.snap.kind
+    };
+    match kind {
+        "acp" => acp::set_effort(&ch, effort),
+        "codex" => codex_set_effort(&ch, effort),
+        _ => Err("当前模式不支持经通道热切思考档".into()),
+    }
+}
+
+fn codex_set_effort(ch: &Channel, effort: &str) -> Result<String, String> {
+    let trimmed = effort.trim();
+    let (wire, stored, returned) =
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+            (Value::Null, "default".to_string(), "default".to_string())
+        } else if trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("none") {
+            (json!("none"), "none".to_string(), "off".to_string())
+        } else {
+            (json!(trimmed), trimmed.to_string(), trimmed.to_string())
+        };
+    let (perm, model, was_plan) = {
+        let st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        (
+            st.current_permission.clone(),
+            st.current_model.clone(),
+            st.plan_mode_applied,
+        )
+    };
+    let cm = (perm.as_deref() == Some("discuss") || was_plan)
+        .then(|| codex_collaboration_mode(perm.as_deref().or(Some("discuss")), model.as_deref(), Some(&stored)))
+        .flatten();
+    let (_, cm_applied) = codex_request_with_collaboration_mode(
+        ch,
+        "thread/settings/update",
+        |thread| json!({ "threadId": thread, "effort": wire }),
+        cm.as_ref(),
+    )?;
+    let cfg = {
+        let mut st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        st.current_effort = Some(stored);
+        if cm_applied {
+            st.plan_mode_applied = st.current_permission.as_deref() == Some("discuss");
+        }
+        codex_native_config(&st)
+    };
+    feed(ch, vec![ChannelEvent::NativeConfig(cfg)]);
+    Ok(returned)
 }
 
 /// 原生模式（docs/design-chat-native-mode.md）：聊天层经 Codex 官方通道发起这一轮，不往终端里敲键。
@@ -3593,6 +6219,16 @@ fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
         }
         is_open(&t.snap.turn)
     };
+    if text == "/compact" {
+        if running {
+            return Err("这一轮还没结束，等它结束再压缩上下文".into());
+        }
+        codex_request(&ch, "thread/compact/start", |thread| {
+            json!({ "threadId": thread })
+        })?;
+        feed(&ch, vec![ChannelEvent::Notice("正在压缩上下文".into())]);
+        return Ok(());
+    }
     if running {
         // 这一轮还在跑：同终端里回合中按回车，插进正在跑的这一轮（turn/steer，带当前回合 id 作前提，
         // 回合刚好换了就被拒、不会插错轮）
@@ -3608,11 +6244,35 @@ fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
         })?;
         return Ok(());
     }
-    let result = codex_request(&ch, "turn/start", |thread| {
-        json!({ "threadId": thread, "input": [{ "type": "text", "text": text }] })
-    })?;
-    if let Some(id) = result.pointer("/turn/id").and_then(Value::as_str) {
-        if let Ok(mut st) = ch.codex.lock() {
+    let (perm, model, effort, was_plan) = {
+        let st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+        (
+            st.current_permission.clone(),
+            st.current_model.clone(),
+            st.current_effort.clone(),
+            st.plan_mode_applied,
+        )
+    };
+    let want_plan = perm.as_deref() == Some("discuss");
+    let cm = if want_plan {
+        codex_collaboration_mode(Some("discuss"), model.as_deref(), effort.as_deref())
+    } else if was_plan {
+        codex_collaboration_mode(perm.as_deref().or(Some("ask")), model.as_deref(), effort.as_deref())
+    } else {
+        None
+    };
+    let (result, cm_applied) = codex_request_with_collaboration_mode(
+        &ch,
+        "turn/start",
+        |thread| json!({ "threadId": thread, "input": [{ "type": "text", "text": text }] }),
+        cm.as_ref(),
+    )?;
+    if let Ok(mut st) = ch.codex.lock() {
+        st.has_rollout = true;
+        if cm_applied {
+            st.plan_mode_applied = want_plan;
+        }
+        if let Some(id) = result.pointer("/turn/id").and_then(Value::as_str) {
             st.turn = Some(id.to_string());
         }
     }
@@ -3634,26 +6294,146 @@ fn qwen_submit(ch: &Channel, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// OpenCode 1.x（`POST /session/<id>/prompt_async`）与 2.x（`POST /api/session/<id>/prompt`）发送请求的 URL 与请求体（纯函数，单测钉住）
+/// OpenCode 1.x / 2.x 原地热切模型（同 provider 内已注册的模型零重启切换）
+fn opencode_set_model(ch: &Channel, model: &str) -> Result<String, String> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return Err("模型名不能为空".into());
+    }
+    let (provider_id, model_id) = {
+        let rt = ch.opencode.lock().map_err(|_| "实时通道不可用")?;
+        let (pid, mid) = if let Some((p, m)) = trimmed.split_once('/') {
+            (p.trim().to_string(), m.trim().to_string())
+        } else {
+            let p = rt
+                .provider_id
+                .clone()
+                .ok_or("当前 OpenCode 连接缺少 provider 配置，请重开切模型")?;
+            (p, trimmed.to_string())
+        };
+        if pid.is_empty() || mid.is_empty() {
+            return Err("模型名不能为空".into());
+        }
+        if !rt.available_models.is_empty() && !rt.available_models.iter().any(|m| m == &mid) {
+            return Err(format!("模型 {mid} 不在当前连接清单内，需要重开切换"));
+        }
+        (pid, mid)
+    };
+    let v2 = ch
+        .replier
+        .lock()
+        .map_err(|_| "实时通道已关闭")?
+        .as_ref()
+        .and_then(|r| match r {
+            Replier::OpenCode2 { base, password } => Some((base.clone(), password.clone())),
+            _ => None,
+        });
+    if let Some((base, password)) = v2 {
+        let sid = ch
+            .tracker
+            .lock()
+            .ok()
+            .and_then(|t| t.snap.session_id.clone())
+            .ok_or("还没认出这段对话，稍等一下再试")?;
+        let mut url =
+            reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/'))).map_err(|e| e.to_string())?;
+        url.path_segments_mut()
+            .map_err(|_| "无法构造切模型请求")?
+            .extend(["api", "session", sid.as_str(), "model"]);
+        let body = json!({ "model": { "providerID": provider_id, "id": model_id } });
+        let status = tauri::async_runtime::block_on(async move {
+            reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?
+                .post(url)
+                .header("Authorization", basic_auth(&password))
+                .json(&body)
+                .send()
+                .await
+                .map(|r| r.status())
+                .map_err(|e| format!("切模型失败：{e}"))
+        })?;
+        if !status.is_success() {
+            return Err(format!("切模型失败（{status}）"));
+        }
+    }
+    let cfg = {
+        let mut rt = ch.opencode.lock().map_err(|_| "实时通道不可用")?;
+        rt.provider_id = Some(provider_id);
+        rt.model_id = Some(model_id.clone());
+        opencode_native_config(&rt)
+    };
+    feed(ch, vec![ChannelEvent::NativeConfig(cfg)]);
+    Ok(model_id)
+}
+
+/// OpenCode 1.x（`POST /session/<id>/prompt_async` / `/summarize`）与 2.x（`POST /api/session/<id>/prompt` / `/compact`）
+/// 发送请求的 URL 与请求体（纯函数，单测钉住）
+#[cfg(test)]
 fn opencode_prompt_request(
     replier: &Replier,
     sid: &str,
     text: &str,
 ) -> Result<(reqwest::Url, String, Value), String> {
+    opencode_prompt_request_with_runtime(replier, sid, text, &OpenCodeRuntime::default())
+}
+
+fn opencode_prompt_request_with_runtime(
+    replier: &Replier,
+    sid: &str,
+    text: &str,
+    rt: &OpenCodeRuntime,
+) -> Result<(reqwest::Url, String, Value), String> {
+    let compact = text.trim() == "/compact";
     let (root, password, segments, body) = match replier {
-        Replier::OpenCode { port, password } => (
-            format!("http://127.0.0.1:{port}/"),
-            password.clone(),
-            vec!["session", sid, "prompt_async"],
-            json!({ "parts": [{ "type": "text", "text": text }] }),
-        ),
-        Replier::OpenCode2 { base, password } => (
-            format!("{}/", base.trim_end_matches('/')),
-            password.clone(),
-            vec!["api", "session", sid, "prompt"],
-            json!({ "text": text }),
-        ),
-        _ => return Err("这版 OpenCode 还不能从聊天直接发，请关掉原生模式".into()),
+        Replier::OpenCode { port, password } => {
+            if compact {
+                let (Some(pid), Some(mid)) = (rt.provider_id.as_deref(), rt.model_id.as_deref()) else {
+                    return Err("当前连接缺少模型信息，请改用终端执行 /compact".into());
+                };
+                (
+                    format!("http://127.0.0.1:{port}/"),
+                    password.clone(),
+                    vec!["session", sid, "summarize"],
+                    json!({ "providerID": pid, "modelID": mid }),
+                )
+            } else {
+                let mut obj = serde_json::Map::new();
+                obj.insert("parts".into(), json!([{ "type": "text", "text": text }]));
+                if let (Some(pid), Some(mid)) = (rt.provider_id.as_deref(), rt.model_id.as_deref()) {
+                    obj.insert("model".into(), json!({ "providerID": pid, "modelID": mid }));
+                }
+                if rt.discuss {
+                    obj.insert("agent".into(), json!("plan"));
+                }
+                (
+                    format!("http://127.0.0.1:{port}/"),
+                    password.clone(),
+                    vec!["session", sid, "prompt_async"],
+                    Value::Object(obj),
+                )
+            }
+        }
+        Replier::OpenCode2 { base, password } => {
+            if compact {
+                (
+                    format!("{}/", base.trim_end_matches('/')),
+                    password.clone(),
+                    vec!["api", "session", sid, "compact"],
+                    json!({}),
+                )
+            } else {
+                (
+                    format!("{}/", base.trim_end_matches('/')),
+                    password.clone(),
+                    vec!["api", "session", sid, "prompt"],
+                    json!({ "text": text }),
+                )
+            }
+        }
+        _ => return Err("这版 OpenCode 还不能从聊天直接发，请改用终端模式打开".into()),
     };
     let mut url = reqwest::Url::parse(&root).map_err(|e| e.to_string())?;
     url.path_segments_mut()
@@ -3662,20 +6442,29 @@ fn opencode_prompt_request(
     Ok((url, password, body))
 }
 
-/// OpenCode 1.x / 2.x 原生发话（1.x：1.19.5 OpenAPI `prompt_async`；2.x：2.4.2 OpenAPI `/api/session/<id>/prompt`，默认 steer）
+/// OpenCode 1.x / 2.x 原生发话（1.x：1.19.5 OpenAPI `prompt_async` / `summarize`；2.x：2.4.2 OpenAPI `/api/session/<id>/prompt` / `compact`）
 fn opencode_prompt(ch: &Channel, text: &str) -> Result<(), String> {
-    let sid = ch
-        .tracker
-        .lock()
-        .ok()
-        .and_then(|t| t.snap.session_id.clone())
-        .ok_or("还没认出这段对话，稍等一下再发")?;
+    let (sid, running) = {
+        let t = ch.tracker.lock().map_err(|_| "实时通道不可用")?;
+        (
+            t.snap
+                .session_id
+                .clone()
+                .ok_or("还没认出这段对话，稍等一下再发")?,
+            is_open(&t.snap.turn),
+        )
+    };
+    let compact = text.trim() == "/compact";
+    if compact && running {
+        return Err("这一轮还没结束，等它结束再压缩上下文".into());
+    }
+    let rt = ch.opencode.lock().map(|r| r.clone()).unwrap_or_default();
     let (url, password, body) = {
         let guard = ch.replier.lock().map_err(|_| "实时通道已关闭")?;
         let replier = guard
             .as_ref()
-            .ok_or_else(|| "这版 OpenCode 还不能从聊天直接发，请关掉原生模式".to_string())?;
-        opencode_prompt_request(replier, &sid, text)?
+            .ok_or_else(|| "这版 OpenCode 还不能从聊天直接发，请改用终端模式打开".to_string())?;
+        opencode_prompt_request_with_runtime(replier, &sid, text, &rt)?
     };
     let status = tauri::async_runtime::block_on(async move {
         reqwest::Client::builder()
@@ -3693,6 +6482,9 @@ fn opencode_prompt(ch: &Channel, text: &str) -> Result<(), String> {
     })?;
     if !status.is_success() {
         return Err(format!("没发出去（{status}）"));
+    }
+    if compact {
+        feed(ch, vec![ChannelEvent::Notice("正在压缩上下文".into())]);
     }
     Ok(())
 }
@@ -3737,7 +6529,7 @@ pub async fn chat_channel_reply(
     tab_id: String,
     request_id: String,
     decision: String,
-    // 原生模式 Claude 提问表单的答案（题目 → 选项文字）；其余审批不带
+    // 原生提问表单的答案（Claude 按题目文本、Codex 按 question.id 映射答案）；其余审批不带
     answers: Option<Value>,
     // 原生模式 Claude 拒绝时交给模型的话（「接着改方案」写的意见）；不带用默认的一句
     message: Option<String>,
@@ -3756,7 +6548,8 @@ async fn reply_impl(
     let ch = channel_for_tab(&tab_id).ok_or("这个标签没有可回复的旁路")?;
     let allow = matches!(decision.as_str(), "allow" | "allow_always");
     let always = decision == "allow_always";
-    if !allow && decision != "deny" {
+    let is_codex_choice = decision.starts_with("codex:");
+    if !allow && decision != "deny" && !is_codex_choice {
         return Err(format!("不认识的选择: {decision}"));
     }
     enum Plan {
@@ -3777,6 +6570,9 @@ async fn reply_impl(
             None => return Err("这一家只能在终端菜单里回答".into()),
         }
     };
+    if is_codex_choice && !matches!(plan, Plan::Codex(_)) {
+        return Err(format!("不认识的选择: {decision}"));
+    }
     match plan {
         Plan::Acp => {
             if ch.tracker.lock().map(|t| t.snap.kind == "claude-native").unwrap_or(false) {
@@ -3853,24 +6649,36 @@ async fn reply_impl(
             }
         }
         Plan::Codex(stream) => {
-            let (id, method) = {
+            let pending = {
                 let st = ch.codex.lock().map_err(|_| "旁路已关闭")?;
                 st.pending
                     .get(&request_id)
                     .cloned()
                     .ok_or("这条请求已经处理过了")?
             };
-            let decision = match (allow, always) {
-                (true, true) => "acceptForSession",
-                (true, false) => "accept",
-                (false, _) => "decline",
-            };
-            if !method.ends_with("requestApproval") {
+            if pending.method == "item/tool/requestUserInput" {
+                if pending.question_keys.is_empty() {
+                    return Err("这类请求请在终端里回答".into());
+                }
+                let result = codex_request_user_input_result(&pending, &decision, answers);
+                ws_send(
+                    &stream,
+                    &json!({ "jsonrpc": "2.0", "id": pending.rpc_id, "result": result }),
+                )?;
+                if let Ok(mut st) = ch.codex.lock() {
+                    st.pending.remove(&request_id);
+                }
+                // 提问表单回包已送出：立即清掉卡片（同 claude_native::reply），避免短时变为 replyable=false 闪现终端兜底卡或误拉起延迟 TUI
+                feed(&ch, vec![ChannelEvent::ApprovalResolved { request_id: Some(request_id.clone()) }]);
+                return Ok(());
+            }
+            if !pending.method.ends_with("requestApproval") {
                 return Err("这类请求请在终端里回答".into());
             }
+            let resolved = codex_resolve_decision(&pending, &decision)?;
             ws_send(
                 &stream,
-                &json!({ "jsonrpc": "2.0", "id": id, "result": { "decision": decision } }),
+                &json!({ "jsonrpc": "2.0", "id": pending.rpc_id, "result": { "decision": resolved } }),
             )?;
         }
     }
@@ -3886,9 +6694,610 @@ async fn reply_impl(
     Ok(())
 }
 
+/// 运行中 Codex 私有 `app-server` 连接信息（供侧边提问复用，避免另起 `codex exec` 冷启动）
+#[derive(Debug, Clone)]
+pub(crate) struct CodexRunningServer {
+    pub(crate) port: u16,
+    pub(crate) token: String,
+    pub(crate) model: Option<String>,
+    pub(crate) has_rollout: bool,
+}
+
+/// 按主会话 thread id 查找当前正在运行的私有 `codex app-server`
+pub(crate) fn codex_server_for_session(session_id: &str) -> Option<CodexRunningServer> {
+    let want = session_id.trim();
+    if want.is_empty() {
+        return None;
+    }
+    let channels: Vec<Arc<Channel>> = registry().lock().ok()?.values().cloned().collect();
+    for ch in channels {
+        if ch.stop.load(Ordering::Acquire) {
+            continue;
+        }
+        let Ok(st) = ch.codex.lock() else { continue };
+        if st.thread.as_deref() == Some(want) {
+            if let Some((port, ref token)) = st.server_endpoint {
+                return Some(CodexRunningServer {
+                    port,
+                    token: token.clone(),
+                    model: st.current_model.clone(),
+                    has_rollout: st.has_rollout,
+                });
+            }
+        }
+    }
+    None
+}
+
+pub(crate) struct CodexAsideForkReq {
+    pub(crate) port: u16,
+    pub(crate) token: String,
+    pub(crate) thread_id: String,
+    pub(crate) cwd: String,
+    pub(crate) model: Option<String>,
+    pub(crate) prompt: String,
+}
+
+pub(crate) struct CodexForkAnswer {
+    pub(crate) text: String,
+    pub(crate) events: Vec<crate::usage::UsageEvent>,
+}
+
+pub(crate) enum CodexForkError {
+    /// 服务端不支持或无法分叉（如旧版 Codex / 未落盘线程 / 连接瞬间失效），调用方应静默回落 `codex exec --ephemeral`
+    Fallback(String),
+    /// 用户主动停止取消
+    Cancelled,
+    /// 回合已启动后模型/服务端报错
+    Failed(String),
+}
+
+pub(crate) fn codex_fork_params(thread_id: &str, cwd: &str, model: Option<&str>) -> Value {
+    let mut params = serde_json::Map::new();
+    params.insert("threadId".into(), json!(thread_id));
+    params.insert("ephemeral".into(), json!(true));
+    params.insert("sandbox".into(), json!("read-only"));
+    params.insert("approvalPolicy".into(), json!("never"));
+    params.insert("excludeTurns".into(), json!(true));
+    params.insert("cwd".into(), json!(cwd));
+    if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
+        params.insert("model".into(), json!(m));
+    }
+    Value::Object(params)
+}
+
+pub(crate) fn codex_token_usage_event(
+    last: &Value,
+    model: Option<&str>,
+    day: &str,
+) -> Option<crate::usage::UsageEvent> {
+    let num = |k: &str| last.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let raw_input = num("inputTokens");
+    let cache_read = num("cachedInputTokens");
+    let cache_write = num("cacheWriteInputTokens");
+    let output = num("outputTokens");
+    let input = crate::usage::uncached_input(raw_input, cache_read, cache_write);
+    if input + output + cache_read + cache_write == 0 {
+        return None;
+    }
+    Some(crate::usage::UsageEvent {
+        day: day.to_string(),
+        model: model.unwrap_or("").to_string(),
+        input,
+        output,
+        cache_read,
+        cache_write,
+        ..Default::default()
+    })
+}
+
+/// 复用主对话已常驻的 Codex `app-server`，经独立短连 WebSocket 发起 `ephemeral + read-only` 线程分叉问答：
+/// - 继承主线程完整上下文、零额外进程冷启动、不写任何 rollout 文件、不打断正在运行的主线程；
+/// - 实时推送脱敏正文与只读工具步骤；取消时立刻 `turn/interrupt` + `thread/unsubscribe`。
+pub(crate) fn codex_ephemeral_fork_ask(
+    req: CodexAsideForkReq,
+    cancel: Arc<AtomicBool>,
+    mut on_update: Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)>,
+) -> Result<CodexForkAnswer, CodexForkError> {
+    use std::net::SocketAddr;
+    use std::sync::mpsc;
+
+    if cancel.load(Ordering::Acquire) {
+        return Err(CodexForkError::Cancelled);
+    }
+    let addr = SocketAddr::from(([127, 0, 0, 1], req.port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
+        .map_err(|e| CodexForkError::Fallback(format!("连接 Codex app-server 失败: {e}")))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    ws_handshake(&mut stream, req.port, &req.token)
+        .map_err(|e| CodexForkError::Fallback(format!("Codex app-server 握手失败: {e}")))?;
+    let _ = stream.set_read_timeout(None);
+
+    let writer = stream
+        .try_clone()
+        .map_err(|e| CodexForkError::Fallback(format!("复制连接失败: {e}")))?;
+    let writer = Arc::new(Mutex::new(writer));
+    let (tx, rx) = mpsc::channel::<Value>();
+    let pong_writer = writer.clone();
+    let reader_handle = std::thread::spawn(move || {
+        let mut reader = stream;
+        let mut pong = move |payload: &[u8]| {
+            let mut frame = ws_encode_text(payload);
+            frame[0] = 0x8A;
+            if let Ok(mut s) = pong_writer.lock() {
+                let _ = s.write_all(&frame);
+            }
+        };
+        while let Ok(Some(bytes)) = ws_read_message(&mut reader, &mut pong) {
+            if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                if tx.send(v).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    struct SocketCloser {
+        writer: Arc<Mutex<TcpStream>>,
+        fork_tid: Option<String>,
+        reader: Option<std::thread::JoinHandle<()>>,
+    }
+    impl Drop for SocketCloser {
+        fn drop(&mut self) {
+            if let Some(ref tid) = self.fork_tid {
+                let _ = ws_send(
+                    &self.writer,
+                    &json!({ "jsonrpc": "2.0", "id": 99, "method": "thread/unsubscribe", "params": { "threadId": tid } }),
+                );
+            }
+            if let Ok(s) = self.writer.lock() {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+            if let Some(h) = self.reader.take() {
+                let _ = h.join();
+            }
+        }
+    }
+    let mut closer = SocketCloser {
+        writer: writer.clone(),
+        fork_tid: None,
+        reader: Some(reader_handle),
+    };
+
+    let wait_reply = |target_id: i64, timeout: Duration, cancel: &AtomicBool, rx: &mpsc::Receiver<Value>| -> Result<Value, CodexForkError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err(CodexForkError::Cancelled);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(CodexForkError::Fallback("等待 Codex app-server 回包超时".into()));
+            }
+            match rx.recv_timeout(left.min(Duration::from_millis(100))) {
+                Ok(v) if v.get("id").and_then(Value::as_i64) == Some(target_id) => return Ok(v),
+                Ok(_) => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(CodexForkError::Fallback("Codex app-server 连接已断开".into()));
+                }
+            }
+        }
+    };
+
+    // 1. initialize + initialized
+    ws_send(
+        &writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "clientInfo": { "name": "mesa-aside", "title": "Mesa Aside", "version": env!("CARGO_PKG_VERSION") },
+                "capabilities": { "experimentalApi": true },
+            }
+        }),
+    )
+    .map_err(CodexForkError::Fallback)?;
+    let init_res = wait_reply(1, Duration::from_secs(10), &cancel, &rx)?;
+    if init_res.get("error").is_some() {
+        return Err(CodexForkError::Fallback("Codex app-server initialize 失败".into()));
+    }
+    ws_send(&writer, &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }))
+        .map_err(CodexForkError::Fallback)?;
+
+    // 2. thread/fork（ephemeral + read-only + approvalPolicy=never）
+    let fork_params = codex_fork_params(&req.thread_id, &req.cwd, req.model.as_deref());
+    ws_send(
+        &writer,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "thread/fork", "params": fork_params }),
+    )
+    .map_err(CodexForkError::Fallback)?;
+    let fork_res = wait_reply(2, Duration::from_secs(15), &cancel, &rx)?;
+    if let Some(err) = fork_res.get("error") {
+        let msg = err.get("message").and_then(Value::as_str).unwrap_or("thread/fork 失败");
+        return Err(CodexForkError::Fallback(msg.to_string()));
+    }
+    let fork_tid = fork_res
+        .pointer("/result/thread/id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CodexForkError::Fallback("thread/fork 未返回新线程 id".into()))?
+        .to_string();
+    closer.fork_tid = Some(fork_tid.clone());
+
+    // 3. turn/start
+    ws_send(
+        &writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "turn/start",
+            "params": {
+                "threadId": fork_tid,
+                "input": [{ "type": "text", "text": req.prompt }],
+            }
+        }),
+    )
+    .map_err(|e| CodexForkError::Failed(format!("发起侧边问答失败: {e}")))?;
+
+    let secrets = crate::profiles::stored_secrets();
+    let today = crate::usage::today_local();
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let mut turn_id: Option<String> = None;
+    let mut live_text = String::new();
+    let mut final_text: Option<String> = None;
+    let mut last_emit: Option<Instant> = None;
+    let mut last_step: Option<String> = None;
+    let mut usage_events: Vec<crate::usage::UsageEvent> = Vec::new();
+    let mut interrupt_sent = false;
+    let mut cancel_grace: Option<Instant> = None;
+
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            if !interrupt_sent {
+                interrupt_sent = true;
+                if let Some(ref tid) = turn_id {
+                    let _ = ws_send(
+                        &writer,
+                        &json!({ "jsonrpc": "2.0", "id": 4, "method": "turn/interrupt", "params": { "threadId": fork_tid, "turnId": tid } }),
+                    );
+                }
+                cancel_grace = Some(Instant::now() + Duration::from_secs(2));
+            }
+            if cancel_grace.is_some_and(|g| Instant::now() >= g) || turn_id.is_none() {
+                return Err(CodexForkError::Cancelled);
+            }
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            if let Some(ref tid) = turn_id {
+                let _ = ws_send(
+                    &writer,
+                    &json!({ "jsonrpc": "2.0", "id": 4, "method": "turn/interrupt", "params": { "threadId": fork_tid, "turnId": tid } }),
+                );
+            }
+            return Err(CodexForkError::Failed("侧边提问超时（超过 4 分钟）".into()));
+        }
+        let msg = match rx.recv_timeout(left.min(Duration::from_millis(100))) {
+            Ok(v) => v,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if cancel.load(Ordering::Acquire) {
+                    return Err(CodexForkError::Cancelled);
+                }
+                return Err(CodexForkError::Failed("Codex 服务中途断开连接".into()));
+            }
+        };
+
+        if msg.get("id").and_then(Value::as_i64) == Some(3) {
+            if let Some(err) = msg.get("error") {
+                let emsg = err
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Codex 拒绝了这次侧边提问");
+                return Err(CodexForkError::Failed(crate::sessions::redact_sensitive_text(emsg)));
+            }
+            if let Some(tid) = msg.pointer("/result/turn/id").and_then(Value::as_str) {
+                turn_id = Some(tid.to_string());
+            }
+            continue;
+        }
+
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = msg.get("params").unwrap_or(&Value::Null);
+        if params.get("threadId").and_then(Value::as_str) != Some(fork_tid.as_str()) {
+            continue;
+        }
+
+        match method {
+            "turn/started" => {
+                if let Some(tid) = params.pointer("/turn/id").and_then(Value::as_str) {
+                    turn_id = Some(tid.to_string());
+                }
+            }
+            "item/agentMessage/delta" => {
+                if let Some(delta) = params.get("delta").and_then(Value::as_str) {
+                    if !delta.is_empty() {
+                        let was_empty = live_text.is_empty();
+                        live_text.push_str(delta);
+                        let due = was_empty
+                            || last_emit.is_none_or(|t| t.elapsed() >= Duration::from_millis(120));
+                        if due {
+                            last_emit = Some(Instant::now());
+                            if let Some(cb) = on_update.as_deref_mut() {
+                                cb(crate::project_assistant::StreamUpdate {
+                                    text: Some(crate::sessions::redact_sensitive_text_with(&live_text, &secrets)),
+                                    step: None,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            "item/started" | "item/completed" => {
+                let item = params.get("item").unwrap_or(&Value::Null);
+                let kind = item.get("type").and_then(Value::as_str).unwrap_or("");
+                match kind {
+                    "commandExecution" => {
+                        if !live_text.is_empty() {
+                            live_text.clear();
+                            if let Some(cb) = on_update.as_deref_mut() {
+                                cb(crate::project_assistant::StreamUpdate {
+                                    text: Some(String::new()),
+                                    step: None,
+                                });
+                            }
+                        }
+                        let cmd = item
+                            .get("command")
+                            .and_then(|v| {
+                                v.as_str().map(str::to_string).or_else(|| {
+                                    v.as_array().map(|arr| {
+                                        arr.iter()
+                                            .filter_map(Value::as_str)
+                                            .collect::<Vec<_>>()
+                                            .join(" ")
+                                    })
+                                })
+                            })
+                            .unwrap_or_default();
+                        if !cmd.is_empty() {
+                            let step = crate::project_assistant::describe_shell_step(&req.cwd, &cmd);
+                            if last_step.as_deref() != Some(step.as_str()) {
+                                last_step = Some(step.clone());
+                                if let Some(cb) = on_update.as_deref_mut() {
+                                    cb(crate::project_assistant::StreamUpdate {
+                                        text: None,
+                                        step: Some(crate::sessions::redact_sensitive_text_with(&step, &secrets)),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    "reasoning" if method == "item/completed" => {
+                        let summary = item
+                            .get("summary")
+                            .and_then(Value::as_array)
+                            .and_then(|arr| arr.iter().find_map(Value::as_str))
+                            .or_else(|| item.get("text").and_then(Value::as_str))
+                            .unwrap_or("");
+                        let first = summary
+                            .lines()
+                            .find(|l| !l.trim().is_empty())
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches('*');
+                        if !first.is_empty() {
+                            let step = format!("在想：{}", first.chars().take(40).collect::<String>());
+                            if last_step.as_deref() != Some(step.as_str()) {
+                                last_step = Some(step.clone());
+                                if let Some(cb) = on_update.as_deref_mut() {
+                                    cb(crate::project_assistant::StreamUpdate {
+                                        text: None,
+                                        step: Some(crate::sessions::redact_sensitive_text_with(&step, &secrets)),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    "agentMessage" if method == "item/completed" => {
+                        if let Some(t) = item.get("text").and_then(Value::as_str) {
+                            let trimmed = t.trim();
+                            if !trimmed.is_empty() {
+                                final_text = Some(trimmed.to_string());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "thread/tokenUsage/updated" => {
+                if let Some(last) = params.pointer("/tokenUsage/last") {
+                    if let Some(ev) = codex_token_usage_event(last, req.model.as_deref(), &today) {
+                        usage_events = vec![ev];
+                    }
+                }
+            }
+            "turn/completed" => {
+                let status = params
+                    .pointer("/turn/status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("completed");
+                if status == "interrupted" || cancel.load(Ordering::Acquire) {
+                    return Err(CodexForkError::Cancelled);
+                }
+                if status == "failed" {
+                    let emsg = params
+                        .pointer("/turn/error/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Codex 侧边提问失败");
+                    return Err(CodexForkError::Failed(crate::sessions::redact_sensitive_text(emsg)));
+                }
+                let text = final_text
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| live_text.trim().to_string());
+                if text.is_empty() {
+                    return Err(CodexForkError::Failed("AI 返回为空（无文本输出）".into()));
+                }
+                return Ok(CodexForkAnswer {
+                    text,
+                    events: usage_events,
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_fork_params_and_usage_event_shapes() {
+        let p = codex_fork_params("thr-1", "/repo/demo", Some("gpt-5.2"));
+        assert_eq!(p["threadId"], "thr-1");
+        assert_eq!(p["ephemeral"], true);
+        assert_eq!(p["sandbox"], "read-only");
+        assert_eq!(p["approvalPolicy"], "never");
+        assert_eq!(p["excludeTurns"], true);
+        assert_eq!(p["cwd"], "/repo/demo");
+        assert_eq!(p["model"], "gpt-5.2");
+
+        let p2 = codex_fork_params("thr-2", "/repo/demo", Some("  "));
+        assert!(p2.get("model").is_none());
+
+        let ev = codex_token_usage_event(
+            &json!({
+                "inputTokens": 1200,
+                "cachedInputTokens": 800,
+                "cacheWriteInputTokens": 0,
+                "outputTokens": 150
+            }),
+            Some("gpt-5.2"),
+            "2026-12-01",
+        )
+        .expect("应生成用量事件");
+        assert_eq!(ev.input, 400);
+        assert_eq!(ev.cache_read, 800);
+        assert_eq!(ev.output, 150);
+        assert_eq!(ev.model, "gpt-5.2");
+    }
+
+    #[test]
+    fn codex_ephemeral_fork_ask_streams_and_unsubscribes_over_mock_ws() {
+        use std::net::TcpListener;
+        fn ws_server_text_frame(payload: &[u8]) -> Vec<u8> {
+            let mut out = vec![0x81u8];
+            let n = payload.len();
+            if n < 126 {
+                out.push(n as u8);
+            } else {
+                out.push(126);
+                out.extend_from_slice(&(n as u16).to_be_bytes());
+            }
+            out.extend_from_slice(payload);
+            out
+        }
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let saw_unsub = Arc::new(AtomicBool::new(false));
+        let saw_unsub_bg = saw_unsub.clone();
+        let srv = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut b).unwrap();
+                head.push(b[0]);
+            }
+            s.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+                .unwrap();
+            let mut s_write = s.try_clone().unwrap();
+            let mut send_json = |v: Value| {
+                let frame = ws_server_text_frame(v.to_string().as_bytes());
+                let _ = s_write.write_all(&frame);
+            };
+            while let Ok(Some(bytes)) = ws_read_message(&mut s, &mut |_| {}) {
+                let msg: Value = serde_json::from_slice(&bytes).unwrap();
+                let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+                let id = msg.get("id").and_then(Value::as_i64);
+                match method {
+                    "initialize" => send_json(json!({ "id": id, "result": {} })),
+                    "thread/fork" => {
+                        assert_eq!(msg.pointer("/params/ephemeral"), Some(&json!(true)));
+                        assert_eq!(msg.pointer("/params/sandbox"), Some(&json!("read-only")));
+                        assert_eq!(msg.pointer("/params/approvalPolicy"), Some(&json!("never")));
+                        send_json(json!({ "id": id, "result": { "thread": { "id": "fork-99", "ephemeral": true } } }));
+                    }
+                    "turn/start" => {
+                        send_json(json!({ "id": id, "result": { "turn": { "id": "turn-1" } } }));
+                        send_json(json!({
+                            "method": "item/started",
+                            "params": { "threadId": "fork-99", "item": { "type": "commandExecution", "command": "cat src/main.rs" } }
+                        }));
+                        send_json(json!({
+                            "method": "item/agentMessage/delta",
+                            "params": { "threadId": "fork-99", "delta": "原会话记住了 " }
+                        }));
+                        send_json(json!({
+                            "method": "item/agentMessage/delta",
+                            "params": { "threadId": "fork-99", "delta": "7319。" }
+                        }));
+                        send_json(json!({
+                            "method": "thread/tokenUsage/updated",
+                            "params": {
+                                "threadId": "fork-99",
+                                "turnId": "turn-1",
+                                "tokenUsage": { "last": { "inputTokens": 500, "cachedInputTokens": 200, "outputTokens": 40, "reasoningOutputTokens": 0, "totalTokens": 540 } }
+                            }
+                        }));
+                        send_json(json!({
+                            "method": "item/completed",
+                            "params": { "threadId": "fork-99", "item": { "type": "agentMessage", "text": "原会话记住了 7319。" } }
+                        }));
+                        send_json(json!({
+                            "method": "turn/completed",
+                            "params": { "threadId": "fork-99", "turn": { "id": "turn-1", "status": "completed" } }
+                        }));
+                    }
+                    "thread/unsubscribe" => {
+                        if msg.pointer("/params/threadId") == Some(&json!("fork-99")) {
+                            saw_unsub_bg.store(true, Ordering::Release);
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        let mut updates = Vec::new();
+        let mut cb = |u: crate::project_assistant::StreamUpdate| updates.push(u);
+        let ans = codex_ephemeral_fork_ask(
+            CodexAsideForkReq {
+                port,
+                token: "tok".into(),
+                thread_id: "main-1".into(),
+                cwd: "/repo/demo".into(),
+                model: Some("gpt-5.2".into()),
+                prompt: "刚才的数是？".into(),
+            },
+            Arc::new(AtomicBool::new(false)),
+            Some(&mut cb),
+        )
+        .unwrap_or_else(|_| panic!("应成功完成 ephemeral 分叉问答"));
+        let _ = srv.join();
+        assert_eq!(ans.text, "原会话记住了 7319。");
+        assert_eq!(ans.events.len(), 1);
+        assert_eq!(ans.events[0].input, 300);
+        assert_eq!(ans.events[0].cache_read, 200);
+        assert!(updates.iter().any(|u| u.step.as_deref().is_some_and(|s| s.contains("src/main.rs"))));
+        assert!(updates.iter().any(|u| u.text.as_deref().is_some_and(|t| t.contains("原会话记住了"))));
+        assert!(saw_unsub.load(Ordering::Acquire), "收尾应发送 thread/unsubscribe");
+    }
 
     #[cfg(unix)]
     #[test]
@@ -4015,7 +7424,15 @@ mod tests {
         assert_eq!(st.thread.as_deref(), Some("a"));
         assert!(map_codex(&started("title", "thread_title", true, Value::Null), &mut st).0.is_empty());
         assert!(map_codex(&started("child", "user", false, json!("a")), &mut st).0.is_empty());
-        st.pending.insert("old".into(), (json!(1), "item/fileChange/requestApproval".into()));
+        st.pending.insert(
+            "old".into(),
+            CodexPendingApproval {
+                rpc_id: json!(1),
+                method: "item/fileChange/requestApproval".into(),
+                options: Vec::new(),
+                question_keys: Vec::new(),
+            },
+        );
         let (events, _) = map_codex(&started("b", "user", false, Value::Null), &mut st);
         assert!(matches!(&events[0], ChannelEvent::Session { id, .. } if id == "b"));
         assert!(st.pending.is_empty());
@@ -4041,11 +7458,13 @@ mod tests {
     fn test_channel(tab: &str) -> Arc<Channel> {
         Arc::new(Channel {
             tab_id: tab.into(),
+            ui_tab: Mutex::new(tab.into()),
             stop: AtomicBool::new(false),
             tracker: Mutex::new(Tracker::new(tab, "codex", "codex")),
             dirty: AtomicBool::new(false),
             replier: Mutex::new(None),
             codex: Mutex::new(CodexState::default()),
+            opencode: Mutex::new(OpenCodeRuntime::default()),
             acp: Mutex::new(acp::AcpState::default()),
             claude: Mutex::new(claude_native::ClaudeState::default()),
             sidecar_pid: Mutex::new(None),
@@ -4066,6 +7485,47 @@ mod tests {
         assert!(!superseded(&other_tab), "别的标签不相干");
         registry().lock().unwrap().remove(&key("new"));
         registry().lock().unwrap().remove(&key("other"));
+    }
+
+    /// 别的标签接回活进程：通道改归新标签（按新标签号查得到、快照推给它），hooks 过滤用的启动标签号不变
+    #[test]
+    fn adopting_tab_takes_over_a_live_channel() {
+        let ch = test_channel("adopt-old");
+        ch.tracker.lock().unwrap().snap.connection = Some("connected");
+        registry().lock().unwrap().insert("adopt-pty".into(), ch.clone());
+        assert!(channel_for_tab("adopt-new").is_none(), "接管前按新标签号查不到——即原生模式一直「还没连上」");
+        let snap = adopt_for_tab("adopt-pty", "adopt-new").expect("接管后回当前快照");
+        assert_eq!(snap.connection, Some("connected"));
+        assert!(channel_for_tab("adopt-new").is_some_and(|c| Arc::ptr_eq(&c, &ch)));
+        assert!(channel_for_tab("adopt-old").is_none());
+        assert_eq!(ch.tab_id, "adopt-old", "进程环境里的标签号不跟着改");
+        assert!(ch.dirty.load(Ordering::Acquire), "接管后要给新标签补推一帧");
+        assert!(adopt_for_tab("adopt-missing", "adopt-new").is_none());
+        registry().lock().unwrap().remove("adopt-pty");
+    }
+
+    /// ACP 的 tool_call_update 补参数：同一 call_id 再报一次合并进去，名字 / 参数缺哪半沿用先前的，审批卡跟着补上命令
+    #[test]
+    fn repeated_tool_start_merges_late_params_into_same_tool() {
+        let mut t = Tracker::new("t", "kimi", "acp");
+        t.apply(ChannelEvent::TurnStart, 1);
+        t.apply(ChannelEvent::ToolStart { call_id: Some("c1".into()), name: "Bash".into(), input: Value::Null }, 2);
+        t.apply(
+            ChannelEvent::ApprovalAsked {
+                request_id: Some("r1".into()),
+                call_id: Some("c1".into()),
+                name: None,
+                input: Value::Null,
+                replyable: true,
+                detail: None,
+            },
+            3,
+        );
+        t.apply(ChannelEvent::ToolStart { call_id: Some("c1".into()), name: "tool".into(), input: json!({"command":"npm test"}) }, 4);
+        assert_eq!(t.tools.get("c1"), Some(&("Bash".to_string(), json!({"command":"npm test"}))));
+        let a = t.snap.approval.clone().expect("审批卡还在");
+        assert_eq!(a.request_id.as_deref(), Some("r1"), "补参数不换掉请求号");
+        assert!(serde_json::to_string(&a).unwrap().contains("npm test"), "卡上补上了命令：{a:?}");
     }
 
     #[test]
@@ -4553,24 +8013,61 @@ mod tests {
         assert!(live.len() <= THINKING_LIVE_CAP && live.ends_with('想'));
         t.apply(ChannelEvent::TextDelta("好的".into()), 5);
         assert_eq!(t.snap.thinking_live, None, "正文开始写就让位");
+        // Codex 等结构化思考通道同样实时写入 thinking_live（含第三方模型原始推理与多段摘要），避免被 48 字单行状态截断
         let mut c = Tracker::new("tab-c", "codex", "codex");
         c.apply(ChannelEvent::TurnStart, 1);
-        c.apply(ChannelEvent::ThinkingDelta("**规划**".into()), 2);
-        assert_eq!(c.snap.thinking_live, None, "Codex 的是推理摘要，照旧只当状态");
-        assert!(c.snap.thinking.is_some());
+        c.apply(ChannelEvent::ThinkingDelta("**规划**\n先查入口。".into()), 2);
+        c.apply(ChannelEvent::ThinkingPartBreak, 3);
+        c.apply(ChannelEvent::ThinkingDelta("**验证**\n再跑单测。".into()), 4);
+        assert_eq!(c.snap.thinking_live.as_deref(), Some("**规划**\n先查入口。\n\n**验证**\n再跑单测。"));
+        assert_eq!(c.snap.thinking.as_deref(), Some("**验证**\n再跑单测。"));
+        c.apply(ChannelEvent::TextDelta("完成了".into()), 5);
+        assert_eq!(c.snap.thinking_live, None, "Codex 开始写正文后思考流让位");
     }
 
-    /// 纯协议原生模式（ACP / Claude -p）长文实时预览保留更大窗口，避免科研长表格截头
+    /// 全流式通道统一 96 KB 预览窗口，且超限裁头时保持 Markdown 围栏/公式起手行不断裂
     #[test]
     fn native_live_text_keeps_larger_window() {
         let mut t = Tracker::new("tab-long", "claude-code", "claude-native");
         t.apply(ChannelEvent::TurnStart, 1);
         t.apply(ChannelEvent::TextDelta("a".repeat(40_000)), 2);
         assert_eq!(t.snap.live_text.as_deref().map(str::len), Some(40_000));
+        // Codex / Qwen / OpenCode 同样享受 96 KB 窗口，不再被 24 KB 截头
         let mut q = Tracker::new("tab-q", "qwen", "qwen");
         q.apply(ChannelEvent::TurnStart, 1);
         q.apply(ChannelEvent::TextDelta("b".repeat(40_000)), 2);
-        assert_eq!(q.snap.live_text.as_deref().map(str::len), Some(LIVE_TEXT_CAP));
+        assert_eq!(q.snap.live_text.as_deref().map(str::len), Some(40_000));
+        // 超过上限从代码块中间裁切：补回原围栏语言起手行，避免代码/正文内外反转
+        let mut s = format!("前言行\n\n```python\n{}", "print(1234567890)\n".repeat(40));
+        trim_live_markdown_head(&mut s, 120);
+        assert!(s.len() <= 120, "trimmed len={}", s.len());
+        assert!(s.starts_with("```python\n"), "应补回原代码块起手行，实际：{s}");
+        assert!(s.ends_with("print(1234567890)\n"));
+        // 若裁切点落在已闭合代码块之后，不误补围栏
+        let mut closed = format!("```python\nold()\n```\n\n{}", "正文说明行。\n".repeat(20));
+        trim_live_markdown_head(&mut closed, 80);
+        assert!(closed.len() <= 80);
+        assert!(!closed.starts_with("```"), "闭合后的正文不应误补围栏，实际：{closed}");
+        // 超长单行兜底按字符边界截断
+        let mut one_line = "中".repeat(50);
+        trim_live_markdown_head(&mut one_line, 30);
+        assert!(one_line.len() <= 30 && one_line.ends_with('中'));
+    }
+
+    #[test]
+    fn concurrent_tools_populate_activities_and_clear_individually() {
+        let mut t = Tracker::new("tab-par", "claude-code", "claude-native");
+        t.apply(ChannelEvent::TurnStart, 1);
+        t.apply(ChannelEvent::ToolStart { call_id: Some("c1".into()), name: "Read".into(), input: json!({"file_path": "/w/a.ts"}) }, 2);
+        t.apply(ChannelEvent::ToolStart { call_id: Some("c2".into()), name: "Read".into(), input: json!({"file_path": "/w/b.ts"}) }, 3);
+        t.apply(ChannelEvent::ToolStart { call_id: Some("c3".into()), name: "Grep".into(), input: json!({"pattern": "foo"}) }, 4);
+        assert_eq!(t.snap.activities.len(), 3);
+        assert_eq!(t.snap.activity.as_ref().map(|a| a.name.as_str()), Some("Grep"));
+        t.apply(ChannelEvent::ToolEnd { call_id: Some("c2".into()) }, 5);
+        assert_eq!(t.snap.activities.len(), 2);
+        t.apply(ChannelEvent::TextDelta("好了".into()), 6);
+        assert!(t.snap.activities.is_empty());
+        assert!(t.snap.activity.is_none());
     }
 
     /// 原生模式：经通道发起 / 停止时要知道当前回合 id，且我们请求的回包要原样交给等着的那一方
@@ -4641,6 +8138,50 @@ mod tests {
     }
 
     #[test]
+    fn codex_plan_updates_and_plan_delta() {
+        let mut st = CodexState::default();
+        let mut t = Tracker::new("tab-cp", "codex", "codex");
+        let apply = |msg: Value, st: &mut CodexState, t: &mut Tracker| {
+            let (evs, _send) = map_codex(&msg, st);
+            for ev in evs {
+                t.apply(ev, 1);
+            }
+        };
+        apply(
+            json!({"method":"thread/started","params":{"thread":{"id":"thp","path":"/r/p.jsonl","parentThreadId":null}}}),
+            &mut st,
+            &mut t,
+        );
+        apply(
+            json!({"method":"turn/started","params":{"threadId":"thp","turn":{"id":"u1","status":"inProgress"}}}),
+            &mut st,
+            &mut t,
+        );
+        apply(
+            json!({"method":"turn/plan/updated","params":{"threadId":"thp","turnId":"u1","explanation":"分两步","plan":[{"step":"梳理结构","status":"completed"},{"step":"写代码","status":"inProgress"},{"step":"跑测试","status":"pending"}]}}),
+            &mut st,
+            &mut t,
+        );
+        assert_eq!(t.snap.plan.len(), 3);
+        assert_eq!(t.snap.plan[0].text, "梳理结构");
+        assert_eq!(t.snap.plan[0].status, "completed");
+        assert_eq!(t.snap.plan[1].status, "in_progress");
+        assert_eq!(t.snap.plan[2].status, "pending");
+
+        apply(
+            json!({"method":"item/started","params":{"threadId":"thp","turnId":"u1","item":{"type":"plan","id":"p1","text":""}}}),
+            &mut st,
+            &mut t,
+        );
+        apply(
+            json!({"method":"item/plan/delta","params":{"threadId":"thp","turnId":"u1","itemId":"p1","delta":"## 实现方案\n第一步"}}),
+            &mut st,
+            &mut t,
+        );
+        assert_eq!(t.snap.live_text.as_deref(), Some("## 实现方案\n第一步"));
+    }
+
+    #[test]
     fn codex_file_change_marks_whole_file_add_and_delete() {
         // app-server FileUpdateChange：kind 是 {type}，新建 / 删除的 diff 是文件原文
         let a = approval_from_tool(
@@ -4658,6 +8199,186 @@ mod tests {
         // 已带符号的不再补
         assert_eq!(mark_whole_file("+hello", '+'), "+hello");
         assert_eq!(mark_whole_file("", '+'), "");
+    }
+
+    #[test]
+    fn codex_execpolicy_prefix_unwraps_shells_and_redacts() {
+        assert_eq!(
+            format_codex_execpolicy_prefix(&[
+                "D:\\PowerShell-7.6.7-win-x64\\pwsh.exe".into(),
+                "-Command".into(),
+                "echo mesa > mesa_probe.txt".into(),
+            ]),
+            "echo mesa > mesa_probe.txt"
+        );
+        assert_eq!(
+            format_codex_execpolicy_prefix(&[
+                "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe".into(),
+                "-NoProfile".into(),
+                "-ExecutionPolicy".into(),
+                "Bypass".into(),
+                "-Command".into(),
+                "Get-ChildItem src".into(),
+            ]),
+            "Get-ChildItem src"
+        );
+        assert_eq!(
+            format_codex_execpolicy_prefix(&["/bin/zsh".into(), "-lc".into(), "cargo test --lib".into()]),
+            "cargo test --lib"
+        );
+        assert_eq!(
+            format_codex_execpolicy_prefix(&["cmd.exe".into(), "/d".into(), "/c".into(), "dir /b".into()]),
+            "dir /b"
+        );
+        assert_eq!(
+            format_codex_execpolicy_prefix(&["git".into(), "status".into()]),
+            "git status"
+        );
+        // 含密钥的命令前缀出站前必须脱敏
+        let redacted = format_codex_execpolicy_prefix(&[
+            "curl".into(),
+            "-H".into(),
+            "Authorization: Bearer sk-1234567890abcdefghij123456".into(),
+        ]);
+        assert!(!redacted.contains("sk-1234567890abcdefghij123456"), "{redacted}");
+    }
+
+    #[test]
+    fn codex_command_approval_maps_available_decisions_and_resolves_exact_payload() {
+        let mut st = CodexState::default();
+        let mut t = Tracker::new("tab-c", "codex", "codex");
+        let apply = |msg: Value, st: &mut CodexState, t: &mut Tracker| {
+            let (evs, _) = map_codex(&msg, st);
+            for ev in evs {
+                t.apply(ev, 1);
+            }
+        };
+        apply(json!({"method":"thread/started","params":{"thread":{"id":"th1"}}}), &mut st, &mut t);
+        // 2026-12-01 Windows Codex 0.172.0 实录载荷
+        let amendment = json!({
+            "acceptWithExecpolicyAmendment": {
+                "execpolicy_amendment": [
+                    "D:\\PowerShell-7.6.7-win-x64\\pwsh.exe",
+                    "-Command",
+                    "echo mesa > mesa_probe.txt"
+                ]
+            }
+        });
+        apply(
+            json!({
+                "id": 0,
+                "method": "item/commandExecution/requestApproval",
+                "params": {
+                    "kind": "command",
+                    "threadId": "th1",
+                    "turnId": "u1",
+                    "itemId": "call_1",
+                    "startedAtMs": 1,
+                    "reason": "写一个探针文件，可以吗？",
+                    "command": "\"D:\\\\PowerShell-7.6.7-win-x64\\\\pwsh.exe\" -Command 'echo mesa > mesa_probe.txt'",
+                    "proposedExecpolicyAmendment": ["D:\\PowerShell-7.6.7-win-x64\\pwsh.exe", "-Command", "echo mesa > mesa_probe.txt"],
+                    "availableDecisions": ["accept", amendment, "cancel"]
+                }
+            }),
+            &mut st,
+            &mut t,
+        );
+        let a = t.snap.approval.clone().unwrap();
+        assert_eq!(a.kind, "execute");
+        assert_eq!(a.detail.as_deref(), Some("写一个探针文件，可以吗？"));
+        assert_eq!(a.choices.len(), 3);
+        assert_eq!((a.choices[0].id.as_str(), a.choices[0].kind, a.choices[0].primary), ("codex:0", "allow", true));
+        assert_eq!((a.choices[1].id.as_str(), a.choices[1].kind, a.choices[1].persistent), ("codex:1", "allow_always", true));
+        assert_eq!(a.choices[1].label, "同类命令不再问：echo mesa > mesa_probe.txt");
+        assert!(a.choices[1].title.as_deref().unwrap().contains("Codex 本机规则"));
+        assert_eq!((a.choices[2].id.as_str(), a.choices[2].kind, a.choices[2].label.as_str()), ("codex:2", "deny", "拒绝"));
+
+        let pending = st.pending.get("0").unwrap();
+        assert_eq!(codex_resolve_decision(pending, "codex:0").unwrap(), json!("accept"));
+        assert_eq!(codex_resolve_decision(pending, "codex:1").unwrap(), amendment);
+        assert_eq!(codex_resolve_decision(pending, "codex:2").unwrap(), json!("cancel"));
+        // 工作台快捷批准/拒绝仍兼容 allow / allow_always / deny
+        assert_eq!(codex_resolve_decision(pending, "allow").unwrap(), json!("accept"));
+        assert_eq!(codex_resolve_decision(pending, "allow_always").unwrap(), amendment);
+        assert_eq!(codex_resolve_decision(pending, "deny").unwrap(), json!("cancel"));
+    }
+
+    #[test]
+    fn codex_network_approval_maps_allow_deny_rules_and_keeps_generic_deny_non_persistent() {
+        let mut st = CodexState::default();
+        let mut t = Tracker::new("tab-c", "codex", "codex");
+        let apply = |msg: Value, st: &mut CodexState, t: &mut Tracker| {
+            let (evs, _) = map_codex(&msg, st);
+            for ev in evs {
+                t.apply(ev, 1);
+            }
+        };
+        apply(json!({"method":"thread/started","params":{"thread":{"id":"th1"}}}), &mut st, &mut t);
+        let net_allow = json!({ "applyNetworkPolicyAmendment": { "network_policy_amendment": { "host": "api.example.com", "action": "allow" } } });
+        let net_deny = json!({ "applyNetworkPolicyAmendment": { "network_policy_amendment": { "host": "api.example.com", "action": "deny" } } });
+        apply(
+            json!({
+                "id": 9,
+                "method": "item/commandExecution/requestApproval",
+                "params": {
+                    "kind": "command",
+                    "threadId": "th1",
+                    "turnId": "u1",
+                    "itemId": "call_net",
+                    "startedAtMs": 1,
+                    "command": "curl https://api.example.com/data",
+                    "networkApprovalContext": { "host": "api.example.com", "protocol": "https" },
+                    "availableDecisions": ["accept", "acceptForSession", net_allow, net_deny, "decline", "cancel"]
+                }
+            }),
+            &mut st,
+            &mut t,
+        );
+        let a = t.snap.approval.clone().unwrap();
+        assert_eq!(a.kind, "fetch");
+        assert_eq!(a.command.as_deref(), Some("curl https://api.example.com/data"));
+        assert_eq!(a.detail.as_deref(), Some("访问 https://api.example.com"));
+        assert_eq!(a.choices.len(), 6);
+        assert_eq!(a.choices[1].label, "本会话都允许");
+        assert_eq!(a.choices[2].label, "始终允许访问 api.example.com");
+        assert_eq!((a.choices[3].label.as_str(), a.choices[3].kind, a.choices[3].persistent), ("始终禁止访问 api.example.com", "deny", true));
+        assert_eq!(a.choices[4].label, "拒绝，让它换个办法");
+        assert_eq!(a.choices[5].label, "拒绝并停下这一轮");
+
+        let pending = st.pending.get("9").unwrap();
+        assert_eq!(codex_resolve_decision(pending, "codex:2").unwrap(), net_allow);
+        assert_eq!(codex_resolve_decision(pending, "codex:3").unwrap(), net_deny);
+        // 通用 "deny"（如工作台快捷拒绝）绝不能误选持久化网络禁止规则，必须选非持久的 decline
+        assert_eq!(codex_resolve_decision(pending, "deny").unwrap(), json!("decline"));
+    }
+
+    #[test]
+    fn codex_approval_synthesizes_without_available_decisions_and_falls_back_on_unknown() {
+        let (choices, opts) = codex_command_approval_choices(&json!({
+            "proposedExecpolicyAmendment": ["git", "status"],
+            "proposedNetworkPolicyAmendments": [
+                { "host": "pypi.org", "action": "allow" },
+                { "host": "bad.test", "action": "deny" }
+            ]
+        }));
+        assert_eq!(choices.len(), 5);
+        assert_eq!(choices[1].label, "同类命令不再问：git status");
+        assert_eq!(choices[2].label, "始终允许访问 pypi.org");
+        assert_eq!(choices[3].label, "拒绝");
+        assert_eq!(choices[4].label, "始终禁止访问 bad.test");
+        assert_eq!(opts.len(), 5);
+
+        // 遇到未知决策变体时放弃结构化选项，让前端退回终端菜单，绝不悄悄漏掉选项
+        let (unknown_choices, _) = codex_command_approval_choices(&json!({
+            "availableDecisions": ["accept", { "futureUnknownPolicy": {} }, "cancel"]
+        }));
+        assert!(unknown_choices.is_empty());
+
+        // fileChange 带 grantRoot 时提供目录范围说明
+        let (fc, _) = codex_file_change_approval_choices(&json!({ "grantRoot": "/repo/sub" }));
+        assert_eq!(fc.len(), 3);
+        assert_eq!(fc[1].label, "本会话允许改此目录");
+        assert!(fc[1].title.as_deref().unwrap().contains("/repo/sub"));
     }
 
     #[test]
@@ -4943,20 +8664,23 @@ mod tests {
         // 有摘要的条目，原始推理增量不再拼进来
         apply(reason("item/reasoning/textDelta", json!({"delta":"raw"})), &mut st, &mut t);
         assert_eq!(t.snap.thinking.as_deref(), Some("**规划修复步骤**\n\n先看调用方"));
-        // 新的一段摘要：前一段作废
+        // 新的一段摘要：单行摘要切到新段，实时思考原文以空行衔接不截断前段
         apply(reason("item/reasoning/summaryPartAdded", json!({"summaryIndex":1})), &mut st, &mut t);
         assert!(t.snap.thinking.is_none());
         apply(reason("item/reasoning/summaryTextDelta", json!({"delta":"**跑测试**"})), &mut st, &mut t);
+        assert_eq!(t.snap.thinking_live.as_deref(), Some("**规划修复步骤**\n\n先看调用方\n\n**跑测试**"));
         // 动手了：思考不再是「现在」
         apply(json!({"method":"item/started","params":{"threadId":"th1","turnId":"u1","item":{"type":"commandExecution","id":"c1","command":"/bin/zsh -lc 'npm test'"}}}), &mut st, &mut t);
         assert!(t.snap.thinking.is_none());
+        assert!(t.snap.thinking_live.is_none());
         let a = t.snap.activity.clone().unwrap();
         assert_eq!(a.name, "commandExecution");
         assert!(a.input.contains("npm test"));
-        // 没有摘要的模型：原始推理兜底
+        // 没有摘要的模型：原始推理兜底并实时写入 thinking_live
         apply(json!({"method":"item/started","params":{"threadId":"th1","turnId":"u1","item":{"type":"reasoning","id":"r2","summary":[],"content":[]}}}), &mut st, &mut t);
         apply(json!({"method":"item/reasoning/textDelta","params":{"threadId":"th1","turnId":"u1","itemId":"r2","delta":"想一想","contentIndex":0}}), &mut st, &mut t);
         assert_eq!(t.snap.thinking.as_deref(), Some("想一想"));
+        assert_eq!(t.snap.thinking_live.as_deref(), Some("想一想"));
     }
 
     #[test]
@@ -5233,9 +8957,10 @@ mod e2e {
         cleared: Option<(Option<String>, Option<String>, Option<String>)>,
         /// E2E_ARG_PROMPT：启动参数里的首条消息是否原样进了会话
         arg_prompt_ok: Option<bool>,
-        /// 快照里出现过的「正在跑的工具」（名字 + 参数，去重按先后）与思考摘要
+        /// 快照里出现过的「正在跑的工具」（名字 + 参数，去重按先后）、思考摘要与最长实时思考原文
         activities: Vec<String>,
         thoughts: Vec<String>,
+        thinking_live: Option<String>,
     }
 
     /// 拉起一次、发「跑命令」、按快照答审批，等这一轮走完；clear = 走完再发 /clear 看会话跟随
@@ -5379,9 +9104,28 @@ mod e2e {
             });
         }
         let snaps: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::default();
+        // Windows 上 crate::dirs::home_dir 只认 MESA_SANDBOX_HOME，不认 HOME / USERPROFILE：
+        // 在子进程起完后再切换，避免影响前面的 resolve_binary / cli_version，并让 acp / claude_native 的 find_transcript 命中临时 HOME
+        #[cfg(windows)]
+        struct SandboxGuard(Option<std::ffi::OsString>);
+        #[cfg(windows)]
+        impl Drop for SandboxGuard {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(v) => std::env::set_var("MESA_SANDBOX_HOME", v),
+                    None => std::env::remove_var("MESA_SANDBOX_HOME"),
+                }
+            }
+        }
+        #[cfg(windows)]
+        let _sandbox = {
+            let prev = std::env::var_os("MESA_SANDBOX_HOME");
+            std::env::set_var("MESA_SANDBOX_HOME", home);
+            SandboxGuard(prev)
+        };
         {
             let snaps = snaps.clone();
-            start_with_sink("e2e-pty", prepared, Arc::new(move |s| {
+            start_with_sink("e2e-pty", prepared, Arc::new(move |_tab, s| {
                 if let Some(s) = s {
                     snaps.lock().unwrap().push(s);
                 }
@@ -5441,15 +9185,22 @@ mod e2e {
             send(b"\r");
             std::thread::sleep(Duration::from_millis(1500));
         }
+        let default_prompt = if agent == "codex" {
+            "TRIGGER_TOOL TRIGGER_ESC 跑一下"
+        } else {
+            "TRIGGER_TOOL 跑一下"
+        };
+        let prompt_text = std::env::var("E2E_PROMPT").unwrap_or_else(|_| default_prompt.to_string());
+        let deny_approval = std::env::var("E2E_DENY").is_ok();
+        // 只有发的是 TRIGGER_TOOL 且未刻意拒批时，才要求探针文件落盘（TRIGGER_ASK / TRIGGER_PLAN / 纯思考流不建探针文件）
+        let need_probe = need_probe && !deny_approval && (arg_prompt.is_some() || prompt_text.contains("TRIGGER_TOOL"));
         // E2E_NATIVE=1（Codex，docs/design-chat-native-mode.md）：这句经通道发（turn/start）、停止经通道停（turn/interrupt），
         // 一个键都不往终端里敲；终端里的远程 TUI 照样画这一轮
         let native = std::env::var("E2E_NATIVE").is_ok() && (matches!(agent, "codex" | "qwen" | "opencode") || native_acp);
         // 认出对话之前（OpenCode 第一句才建会话）经通道发不了：照前端口径退回打字
         let mut native_sent = false;
         if native && arg_prompt.is_none() {
-            let prompt = std::env::var("E2E_PROMPT").unwrap_or_else(|_| {
-                if agent == "codex" { "TRIGGER_TOOL TRIGGER_ESC 跑一下" } else { "TRIGGER_TOOL 跑一下" }.to_string()
-            });
+            let prompt = prompt_text.clone();
             let wait = Instant::now();
             // Claude 原生模式的会话 id 在第一句之后才报：连上就能发
             let ready = |s: ChannelSnapshot| s.session_id.is_some() || (s.kind == "claude-native" && s.connection == Some("connected"));
@@ -5469,9 +9220,7 @@ mod e2e {
         }
         if !native_sent && arg_prompt.is_none() {
             // E2E_PROMPT：换触发词（如 Codex 去掉 TRIGGER_ESC = 沙箱里直接跑、不走审批）
-            let prompt = std::env::var("E2E_PROMPT").unwrap_or_else(|_| {
-                if agent == "codex" { "TRIGGER_TOOL TRIGGER_ESC 跑一下" } else { "TRIGGER_TOOL 跑一下" }.to_string()
-            });
+            let prompt = prompt_text.clone();
             // 输入框画出来了也可能还没接字（2026-10-25/26 Windows Codex 经 --remote 起，屏上停在空输入框、字被吞）：
             // 打完看回显里有没有触发词，4 秒没出现就隔一会再打，最多三次
             let marker = prompt.split_whitespace().next().unwrap_or("").to_string();
@@ -5573,8 +9322,9 @@ mod e2e {
                         }
                         Value::Object(m)
                     });
-                    let r = tauri::async_runtime::block_on(reply_impl("e2e-tab", &id, "allow", answers.as_ref(), None));
-                    answered = Some(format!("聊天层回复（{r:?}）"));
+                    let decision = if deny_approval { "deny" } else { "allow" };
+                    let r = tauri::async_runtime::block_on(reply_impl("e2e-tab", &id, decision, answers.as_ref(), None));
+                    answered = Some(format!("聊天层回复({decision})（{r:?}）"));
                     if let Some(f) = &raw_log {
                         let line = json!({ "t": t0.elapsed().as_millis() as u64, "mark": "answered" }).to_string();
                         let _ = writeln!(f.lock().unwrap(), "{line}");
@@ -5709,7 +9459,8 @@ mod e2e {
             }
         }
         // 原生模式的思考原文（聊天层照终端模式的思考框显示）：取最长的那一截
-        if let Some(live) = all.iter().filter_map(|s| s.thinking_live.clone()).max_by_key(|t| t.len()) {
+        let thinking_live = all.iter().filter_map(|s| s.thinking_live.clone()).max_by_key(|t| t.len());
+        if let Some(live) = &thinking_live {
             println!("{agent}: 思考原文 {live:?}");
         }
         Run {
@@ -5722,6 +9473,7 @@ mod e2e {
             arg_prompt_ok,
             activities,
             thoughts,
+            thinking_live,
         }
     }
 
@@ -6119,6 +9871,9 @@ mod e2e {
                 "approvalTool": a.and_then(|a| a.tool_name.clone()),
                 "approvalReplyable": a.map(|a| a.replyable),
                 "approvalCommand": a.and_then(|a| a.command.clone()),
+                "approvalPlanLen": a.and_then(|a| a.plan.as_deref()).map(|p| p.chars().count()),
+                "approvalHasQuestions": a.is_some_and(|a| a.questions.is_some()),
+                "thinkingLive": first.thinking_live,
                 "answered": first.answered,
             });
             std::fs::write(keep.join("channel.json"), serde_json::to_string_pretty(&channel).unwrap()).unwrap();
@@ -6157,5 +9912,1527 @@ mod e2e {
                 assert!(users >= 2, "新会话带着原会话的记录（用户消息 {users} 条）");
             }
         }
+    }
+
+    #[test]
+    fn native_fallback_survives_disconnect_redacts_and_clears_on_turn_start() {
+        let mut t = Tracker::new("tab-fb", "kimi", "acp");
+        assert!(t.apply(
+            ChannelEvent::NativeFallback {
+                kind: "compat",
+                reason: "失败 sk-live-secret-987654321".into(),
+            },
+            100,
+        ));
+        let fb = t.snap.fallback.as_ref().expect("fallback 已写入");
+        assert_eq!(fb.kind, "compat");
+        assert!(!fb.reason.contains("987654321"), "回落原因必须脱敏");
+        // Disconnected 不能清掉 fallback，保证断线后前端仍能收到回落信号
+        t.apply(ChannelEvent::Disconnected, 110);
+        assert!(t.snap.fallback.is_some());
+        let json = serde_json::to_value(outbound(&t.snap)).unwrap();
+        assert_eq!(json["fallback"]["kind"], "compat");
+        assert!(!json["fallback"]["reason"].as_str().unwrap().contains("987654321"));
+        // 新的回合开始会清掉旧 fallback
+        t.apply(ChannelEvent::TurnStart, 120);
+        assert!(t.snap.fallback.is_none());
+    }
+
+    #[test]
+    fn codex_boot_request_builds_start_and_resume_with_permission_tiers() {
+        let base = CodexHeadlessBoot {
+            cwd: "/proj".into(),
+            model: Some("gpt-5.4".into()),
+            effort: Some("high".into()),
+            permission_tier: Some("auto".into()),
+            resume_session_id: None,
+        };
+        let (method, params, purpose) = codex_boot_request(&base);
+        assert_eq!(method, "thread/start");
+        assert_eq!(purpose, "boot_start");
+        assert_eq!(params["cwd"], "/proj");
+        assert_eq!(params["model"], "gpt-5.4");
+        assert_eq!(params["approvalPolicy"], "on-request");
+        assert_eq!(params["approvalsReviewer"], "auto_review");
+        assert_eq!(params["sandbox"], "workspace-write");
+        assert_eq!(params["threadSource"], "user");
+
+        // full 权限 + 恢复既有会话
+        let resume = CodexHeadlessBoot {
+            cwd: "/proj".into(),
+            model: None,
+            effort: None,
+            permission_tier: Some("full".into()),
+            resume_session_id: Some("thr-existing".into()),
+        };
+        let (method, params, purpose) = codex_boot_request(&resume);
+        assert_eq!(method, "thread/resume");
+        assert_eq!(purpose, "boot_resume");
+        assert_eq!(params["threadId"], "thr-existing");
+        assert_eq!(params["approvalPolicy"], "never");
+        assert_eq!(params["approvalsReviewer"], "user");
+        assert_eq!(params["sandbox"], "danger-full-access");
+        assert!(params.get("model").is_none());
+        assert!(params.get("threadSource").is_none());
+
+        // discuss 权限（只读）
+        let (_, params, _) = codex_boot_request(&CodexHeadlessBoot {
+            cwd: "/proj".into(),
+            permission_tier: Some("discuss".into()),
+            ..Default::default()
+        });
+        assert_eq!(params["sandbox"], "read-only");
+        assert_eq!(params["approvalPolicy"], "on-request");
+
+        // 按本机设置（permission_tier = None）：仅保留默认 workspace-write，不覆写 approvalPolicy
+        let (_, params, _) = codex_boot_request(&CodexHeadlessBoot {
+            cwd: "/proj".into(),
+            ..Default::default()
+        });
+        assert_eq!(params["sandbox"], "workspace-write");
+        assert!(params.get("approvalPolicy").is_none());
+        assert!(params.get("approvalsReviewer").is_none());
+    }
+
+    #[test]
+    fn codex_permission_settings_maps_tiers_and_preserves_writable_roots() {
+        let roots = vec!["/repo/papers".to_string()];
+        let ask = codex_permission_settings("ask", &roots).unwrap();
+        assert_eq!(ask["approvalPolicy"], "on-request");
+        assert_eq!(ask["approvalsReviewer"], "user");
+        assert_eq!(ask["sandboxPolicy"]["type"], "workspaceWrite");
+        assert_eq!(ask["sandboxPolicy"]["writableRoots"][0], "/repo/papers");
+
+        let auto = codex_permission_settings("auto", &[]).unwrap();
+        assert_eq!(auto["approvalsReviewer"], "auto_review");
+        assert_eq!(auto["sandboxPolicy"]["type"], "workspaceWrite");
+        assert!(auto["sandboxPolicy"].get("writableRoots").is_none());
+
+        let full = codex_permission_settings("full", &roots).unwrap();
+        assert_eq!(full["approvalPolicy"], "never");
+        assert_eq!(full["sandboxPolicy"]["type"], "dangerFullAccess");
+
+        let discuss = codex_permission_settings("discuss", &roots).unwrap();
+        assert_eq!(discuss["sandboxPolicy"]["type"], "readOnly");
+
+        assert!(codex_permission_settings("unknown", &[]).is_err());
+    }
+
+    #[test]
+    fn codex_collaboration_mode_maps_discuss_plan_and_writable_default() {
+        let plan = codex_collaboration_mode(Some("discuss"), Some("gpt-5.4"), Some("high")).unwrap();
+        assert_eq!(plan["mode"], "plan");
+        assert_eq!(plan["settings"]["model"], "gpt-5.4");
+        assert_eq!(plan["settings"]["reasoning_effort"], "high");
+        assert!(plan["settings"]["developer_instructions"].is_null());
+
+        let off = codex_collaboration_mode(Some("discuss"), Some("gpt-5.4"), Some("off")).unwrap();
+        assert_eq!(off["settings"]["reasoning_effort"], "none");
+
+        let def_eff = codex_collaboration_mode(Some("auto"), Some("gpt-5.4"), Some("default")).unwrap();
+        assert_eq!(def_eff["mode"], "default");
+        assert!(def_eff["settings"]["reasoning_effort"].is_null());
+
+        assert_eq!(
+            codex_collaboration_mode(Some("ask"), Some("gpt-5.4"), None).unwrap()["mode"],
+            "default"
+        );
+        assert_eq!(
+            codex_collaboration_mode(Some("full"), Some("gpt-5.4"), None).unwrap()["mode"],
+            "default"
+        );
+        assert!(codex_collaboration_mode(None, Some("gpt-5.4"), Some("high")).is_none());
+        assert!(codex_collaboration_mode(Some("discuss"), None, Some("high")).is_none());
+        assert!(codex_collaboration_mode(Some("discuss"), Some("   "), Some("high")).is_none());
+
+        assert!(codex_rejects_collaboration_mode("unknown field `collaborationMode`"));
+        assert!(codex_rejects_collaboration_mode("Invalid params: experimental API disabled"));
+        assert!(!codex_rejects_collaboration_mode("thread is busy"));
+    }
+
+    #[test]
+    fn codex_request_user_input_maps_native_questions_and_formats_rpc_reply() {
+        let mut st = CodexState::default();
+        st.thread = Some("thr-1".into());
+        let mut t = Tracker::new("t1", "codex", "codex");
+        let req = json!({
+            "id": 42,
+            "method": "item/tool/requestUserInput",
+            "params": {
+                "threadId": "thr-1",
+                "turnId": "turn-1",
+                "itemId": "item-1",
+                "isBlocking": true,
+                "questions": [
+                    {
+                        "id": "lang_choice",
+                        "header": "语言",
+                        "question": "用哪种语言写脚本？Bearer sk-live-secret-123456",
+                        "isOther": false,
+                        "isSecret": false,
+                        "options": [
+                            { "label": "Python", "description": "跨平台脚本" },
+                            { "label": "Node.js", "description": "直接复用前端环境" }
+                        ]
+                    },
+                    {
+                        "id": "api_token",
+                        "header": "密钥",
+                        "question": "可选 webhook token",
+                        "isOther": true,
+                        "isSecret": true,
+                        "options": null
+                    }
+                ]
+            }
+        });
+        for ev in map_codex(&req, &mut st).0 {
+            t.apply(ev, 1);
+        }
+        assert_eq!(t.snap.turn.as_ref().unwrap().status, "awaiting_approval");
+        let a = t.snap.approval.as_ref().unwrap();
+        assert!(a.replyable, "带有效题目的 Codex requestUserInput 应为原生可回复提问卡");
+        assert_eq!(a.request_id.as_deref(), Some("42"));
+        assert_eq!(a.tool_name.as_deref(), Some("requestUserInput"));
+        let qs = a.questions.as_ref().and_then(Value::as_array).expect("questions 应已写入快照");
+        assert_eq!(qs.len(), 2);
+        assert_eq!(qs[0]["id"], "lang_choice");
+        assert_eq!(qs[0]["isOther"], false);
+        assert_eq!(qs[1]["id"], "api_token");
+        assert_eq!(qs[1]["isSecret"], true);
+        assert_eq!(qs[1]["options"], json!([]));
+
+        // 出站脱敏：题目正文中的敏感串被脱敏，同时保留 question.id 原值
+        let out = outbound(&t.snap);
+        let out_qs = out.approval.as_ref().unwrap().questions.as_ref().unwrap().as_array().unwrap();
+        assert_eq!(out_qs[0]["id"], "lang_choice");
+        assert!(!out_qs[0]["question"].as_str().unwrap().contains("sk-live-secret-123456"));
+
+        let pending = st.pending.get("42").expect("pending 应登记该请求");
+        // 按 id 映射答案
+        let by_id = codex_request_user_input_result(
+            pending,
+            "allow",
+            Some(&json!({ "lang_choice": "Python", "api_token": "tok_abc" })),
+        );
+        assert_eq!(
+            by_id,
+            json!({
+                "answers": {
+                    "lang_choice": { "answers": ["Python"] },
+                    "api_token": { "answers": ["tok_abc"] }
+                }
+            })
+        );
+        // 兼容按题目文本作键回退，空答案忽略
+        let by_question = codex_request_user_input_result(
+            pending,
+            "allow",
+            Some(&json!({
+                "用哪种语言写脚本？Bearer sk-live-secret-123456": "Node.js",
+                "api_token": "   "
+            })),
+        );
+        assert_eq!(
+            by_question,
+            json!({ "answers": { "lang_choice": { "answers": ["Node.js"] } } })
+        );
+        // 取消 / 跳过回空 answers
+        assert_eq!(codex_request_user_input_result(pending, "deny", None), json!({ "answers": {} }));
+
+        // 结案后 native_questions 应清掉
+        for ev in map_codex(&json!({"method":"serverRequest/resolved","params":{"threadId":"thr-1","requestId":42}}), &mut st).0 {
+            t.apply(ev, 2);
+        }
+        assert!(t.snap.approval.is_none());
+        assert!(t.native_questions.is_empty());
+    }
+
+    #[test]
+    fn codex_attach_args_handles_rollout_resume_and_zero_turn_fresh_attach() {
+        let cfg = CodexLazyTuiConfig {
+            binary: PathBuf::from("codex"),
+            cwd: "/proj".into(),
+            port: 43210,
+            tui_base_args: vec![
+                "-c".into(),
+                "check_for_update_on_startup=false".into(),
+                "-c".into(),
+                "model_reasoning_effort=\"medium\"".into(),
+                "-s".into(),
+                "workspace-write".into(),
+                "-a".into(),
+                "on-request".into(),
+                "-m".into(),
+                "gpt-5.2".into(),
+            ],
+            env: vec![],
+            env_remove: vec![],
+        };
+
+        // 1) 已有 rollout：走 resume <tid> --remote，剔除权限/沙箱与旧模型，并按最新热切思考档对齐 TUI 底栏
+        let resumed = codex_attach_args(&cfg, Some("thr-1"), true, Some("gpt-5.4"), Some("high"), Some("full"));
+        assert_eq!(
+            resumed,
+            vec![
+                "resume",
+                "thr-1",
+                "--remote",
+                "ws://127.0.0.1:43210",
+                "--remote-auth-token-env",
+                "CCODE_CODEX_TOKEN",
+                "-c",
+                "check_for_update_on_startup=false",
+                "-c",
+                "model_reasoning_effort=\"high\"",
+            ]
+        );
+
+        // 2) 0 轮空白线程（has_rollout = false）：不带 resume，按热切后的模型 / 权限 / 思考档启动 TUI
+        let fresh = codex_attach_args(&cfg, Some("thr-0"), false, Some("gpt-5.4"), Some("off"), Some("auto"));
+        assert_eq!(
+            fresh,
+            vec![
+                "--remote",
+                "ws://127.0.0.1:43210",
+                "--remote-auth-token-env",
+                "CCODE_CODEX_TOKEN",
+                "-c",
+                "check_for_update_on_startup=false",
+                "-m",
+                "gpt-5.4",
+                "-s",
+                "workspace-write",
+                "--approve-for-me",
+                "-c",
+                "model_reasoning_effort=\"none\"",
+            ]
+        );
+
+        // 3) 思考档切回 default 时清掉旧 model_reasoning_effort，不再注入覆写
+        let cleared = codex_attach_args(&cfg, Some("thr-1"), true, None, Some("default"), None);
+        assert!(!cleared.iter().any(|a| a.contains("model_reasoning_effort")));
+    }
+
+    #[test]
+    fn map_codex_headless_boot_takeover_and_fallback() {
+        // 1) 无头新开：initialize 回包发出 thread/start；并发早到的 thread/started 不得冲掉 boot_start
+        let mut st = CodexState {
+            boot: Some(CodexHeadlessBoot {
+                cwd: "/proj".into(),
+                model: Some("gpt-5.4".into()),
+                effort: Some("high".into()),
+                permission_tier: Some("ask".into()),
+                resume_session_id: None,
+            }),
+            ..Default::default()
+        };
+        let init_req = st.call("initialize", json!({}), "initialize");
+        let init_id = init_req["id"].as_i64().unwrap();
+        let (evs, send) = map_codex(&json!({ "id": init_id, "result": {} }), &mut st);
+        assert!(evs.is_empty());
+        assert_eq!(send.len(), 1);
+        assert_eq!(send[0]["method"], "thread/start");
+        assert!(st.boot_pending);
+        let boot_id = send[0]["id"].as_i64().unwrap();
+
+        // 早到的 thread/started 通知在 boot_pending 期间必须忽略，不得清空 calls
+        let (early_evs, early_send) = map_codex(
+            &json!({ "method": "thread/started", "params": { "thread": { "id": "thr-new", "threadSource": "user" } } }),
+            &mut st,
+        );
+        assert!(early_evs.is_empty());
+        assert!(early_send.is_empty());
+        assert!(st.calls.contains_key(&boot_id));
+
+        // boot_start 回包：绑定线程、标记 subscribed=true / has_rollout=false、发出 Session + NativeConfig
+        let (evs, send) = map_codex(
+            &json!({
+                "id": boot_id,
+                "result": {
+                    "thread": { "id": "thr-new", "path": "/tmp/rollout-new.jsonl" },
+                    "model": "gpt-5.4",
+                    "reasoningEffort": "high",
+                }
+            }),
+            &mut st,
+        );
+        assert!(send.is_empty());
+        assert!(!st.boot_pending);
+        assert_eq!(st.thread.as_deref(), Some("thr-new"));
+        assert!(st.joined && st.subscribed && !st.has_rollout);
+        assert!(evs.iter().any(|e| matches!(e, ChannelEvent::Session { id, .. } if id == "thr-new")));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            ChannelEvent::NativeConfig(cfg)
+                if cfg.can_set_model && cfg.can_set_effort && cfg.model.as_deref() == Some("gpt-5.4") && cfg.effort.as_deref() == Some("high")
+        )));
+
+        // 2) 0 轮按需挂 TUI 接管：awaiting_tui_takeover=true 时允许切到 TUI 新建的主线程（哪怕无 threadSource）
+        st.awaiting_tui_takeover = true;
+        let (evs, send) = map_codex(
+            &json!({ "method": "thread/started", "params": { "thread": { "id": "thr-tui" } } }),
+            &mut st,
+        );
+        assert!(!st.awaiting_tui_takeover);
+        assert_eq!(st.thread.as_deref(), Some("thr-tui"));
+        assert!(evs.iter().any(|e| matches!(e, ChannelEvent::Session { id, .. } if id == "thr-tui")));
+        assert_eq!(send.len(), 1);
+        assert_eq!(send[0]["method"], "thread/resume");
+
+        // 3) turn/started 置位 has_rollout = true
+        let _ = map_codex(
+            &json!({ "method": "turn/started", "params": { "threadId": "thr-tui", "turn": { "id": "t1" } } }),
+            &mut st,
+        );
+        assert!(st.has_rollout);
+
+        // 4) boot_resume 失败触发 NativeFallback(compat)
+        let mut st_err = CodexState {
+            boot: Some(CodexHeadlessBoot {
+                cwd: "/proj".into(),
+                resume_session_id: Some("thr-missing".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let init_req = st_err.call("initialize", json!({}), "initialize");
+        let (_, send) = map_codex(&json!({ "id": init_req["id"], "result": {} }), &mut st_err);
+        assert_eq!(send[0]["method"], "thread/resume");
+        let (evs, _) = map_codex(
+            &json!({ "id": send[0]["id"], "error": { "code": -32600, "message": "no rollout found" } }),
+            &mut st_err,
+        );
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            ChannelEvent::NativeFallback { kind: "compat", reason } if reason.contains("no rollout found")
+        )));
+
+        // 5) boot_resume 回包缺 thread.id 同样触发 NativeFallback(compat)，不静默挂死
+        let mut st_empty = CodexState {
+            boot: Some(CodexHeadlessBoot {
+                cwd: "/proj".into(),
+                resume_session_id: Some("thr-empty".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let init_req = st_empty.call("initialize", json!({}), "initialize");
+        let (_, send) = map_codex(&json!({ "id": init_req["id"], "result": {} }), &mut st_empty);
+        let (evs, _) = map_codex(&json!({ "id": send[0]["id"], "result": {} }), &mut st_empty);
+        assert!(evs.iter().any(|e| matches!(e, ChannelEvent::NativeFallback { kind: "compat", .. })));
+    }
+
+    /// 真机端到端验真（Windows ConPTY + 真实 codex CLI + 本地假网关）：
+    /// 1) 0 轮无头启动 → WS 热切模型 / 思考档 / 权限 → 0 轮按需挂全新 TUI（不带 resume）成功接管新主线程；
+    /// 2) 有回合无头启动 → 经通道发首句触发命令审批 → 结构化 `codex:0` 批准走完首轮 →
+    ///    WS 热切模型 / 思考档 / 权限 + `/compact` → 同服务按需晚挂 `codex resume <tid> --remote` →
+    ///    晚挂后发第二句由 TUI 同步画出并完整收尾；
+    /// 3) 无头接回已有对话（默认权限 `None`）→ `session_id` 出现瞬间立刻发首句零竞态跑完第三轮
+    #[test]
+    #[ignore]
+    fn e2e_codex_headless_lazy_tui() {
+        let plans: Value = serde_json::from_str(
+            &std::fs::read_to_string(std::env::var("E2E_PLANS").expect("E2E_PLANS")).unwrap(),
+        )
+        .unwrap();
+        let plan = &plans["codex"];
+        let home = std::env::temp_dir().join(format!("mesa-e2e-lazy-{}", uuid::Uuid::new_v4().simple()));
+        let work = home.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+
+        let strs = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default()
+        };
+        let args = strs(&plan["args"]);
+        let mut base_env: Vec<(String, String)> = plan["env"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| {
+                        let k = p.get(0)?.as_str()?;
+                        let v = p.get(1)?.as_str()?;
+                        Some((k.to_string(), v.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            base_env.iter().any(|(k, _)| k == "CODEX_API_KEY" || k == "OPENAI_API_KEY"),
+            "launch plan env 应包含本地假网关密钥：{:?}",
+            plan["env"]
+        );
+        let home_s = home.to_string_lossy().into_owned();
+        base_env.push(("HOME".into(), home_s.clone()));
+        base_env.push(("USERPROFILE".into(), home_s.clone()));
+        base_env.push(("CODEX_HOME".into(), home.join(".codex").to_string_lossy().into_owned()));
+        let env_remove = strs(&plan["env_remove"]);
+        let bin = crate::agents::resolve_binary("codex").expect("本机已装 codex");
+        let work_s = work.to_string_lossy().into_owned();
+
+        let spawn_lazy_tui = |cfg: &CodexLazyTuiConfig, tui_args: &[String]| {
+            let mut cmd = crate::process::pty_command(&cfg.binary, tui_args);
+            for (k, v) in &cfg.env {
+                cmd.env(k, v);
+            }
+            for k in &cfg.env_remove {
+                cmd.env_remove(k);
+            }
+            cmd.env("TERM", "xterm-256color");
+            cmd.env("COLORTERM", "truecolor");
+            cmd.env("TERM_PROGRAM", "Mesa");
+            cmd.cwd(&cfg.cwd);
+            let pair = portable_pty::native_pty_system()
+                .openpty(portable_pty::PtySize { rows: 36, cols: 120, pixel_width: 0, pixel_height: 0 })
+                .expect("openpty");
+            let child = pair.slave.spawn_command(cmd).expect("spawn codex TUI");
+            let mut reader = pair.master.try_clone_reader().expect("reader");
+            let writer = Arc::new(Mutex::new(pair.master.take_writer().expect("writer")));
+            let screen = Arc::new(Mutex::new(String::new()));
+            let screen_bg = screen.clone();
+            let writer_bg = writer.clone();
+            std::thread::spawn(move || {
+                let mut queries = crate::term_query::QueryScanner::with_headless_dsr(false, true);
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = reader.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    for reply in queries.feed(&buf[..n]) {
+                        if let Ok(mut w) = writer_bg.lock() {
+                            let _ = w.write_all(&reply);
+                            let _ = w.flush();
+                        }
+                    }
+                    screen_bg.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+            });
+            (child, pair.master, screen)
+        };
+
+        // ===== Phase 1：0 轮无头启动 → 热切 → 0 轮按需挂全新 TUI 接管 =====
+        let (prepared0, _pid0, attach_cfg0) = prepare_codex_headless(
+            Some("e2e-lazy-0"),
+            &work_s,
+            &bin,
+            &args,
+            &base_env,
+            &base_env,
+            &env_remove,
+            Some("ask"),
+            None,
+        )
+        .expect("Phase 1 应成功启动无头 Codex app-server");
+        let snaps0: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps0_bg = snaps0.clone();
+        start_with_sink(
+            "e2e-lazy-pty-0",
+            prepared0,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps0_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+        let t0 = Instant::now();
+        let tid0 = loop {
+            assert!(t0.elapsed() < Duration::from_secs(15), "Phase 1 超时未绑定线程");
+            let cur = snaps0.lock().unwrap().last().cloned();
+            if let Some(s) = cur {
+                if s.connection == Some("connected") && s.session_id.is_some() && s.native_config.is_some() {
+                    break s.session_id.unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let st0 = codex_thread_attach_state("e2e-lazy-pty-0").expect("应查得到 attach 状态");
+        assert!(!st0.has_rollout, "0 轮线程尚未落 rollout");
+        assert_eq!(set_model_impl("e2e-lazy-0", "e2e-default").as_deref(), Ok("e2e-default"));
+        assert_eq!(set_effort_impl("e2e-lazy-0", "high").as_deref(), Ok("high"));
+        assert!(set_permission_impl("e2e-lazy-0", "ask").is_ok());
+
+        let st0 = codex_thread_attach_state("e2e-lazy-pty-0").unwrap();
+        let tui_args0 = codex_attach_args(
+            &attach_cfg0,
+            st0.thread_id.as_deref(),
+            st0.has_rollout,
+            st0.current_model.as_deref(),
+            st0.current_effort.as_deref(),
+            st0.current_permission.as_deref(),
+        );
+        assert_ne!(tui_args0.first().map(String::as_str), Some("resume"), "0 轮按需挂 TUI 不得带 resume");
+        set_codex_tui_takeover("e2e-lazy-pty-0", true);
+        let (mut child0, _master0, screen0) = spawn_lazy_tui(&attach_cfg0, &tui_args0);
+        let t1 = Instant::now();
+        let took_over = loop {
+            if t1.elapsed() >= Duration::from_secs(20) {
+                break None;
+            }
+            let cur = snaps0.lock().unwrap().last().cloned();
+            if let Some(id) = cur.and_then(|s| s.session_id).filter(|id| id != &tid0) {
+                break Some(id);
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        };
+        let pid_tui0 = child0.process_id();
+        close_for_pty("e2e-lazy-pty-0");
+        if let Some(pid) = pid_tui0 {
+            crate::pty::kill_process_tree(pid);
+        }
+        let _ = child0.kill();
+        let _ = child0.wait();
+        let scr0 = crate::updater::strip_ansi_keep_cr(&screen0.lock().unwrap());
+        assert!(
+            took_over.is_some(),
+            "0 轮按需挂全新 TUI 后通道应接管 TUI 新主线程（旧={tid0}），屏幕尾部: {:?}",
+            scr0.chars().rev().take(600).collect::<String>().chars().rev().collect::<String>()
+        );
+        println!("Phase 1 通过：0 轮无头启动 + 热切 + 按需挂 TUI 接管 ({tid0} -> {})", took_over.unwrap());
+
+        // ===== Phase 2：无头跑首轮（带审批） → 热切 + /compact → 晚挂 resume TUI + 第二轮同步 =====
+        let (prepared1, _pid1, attach_cfg1) = prepare_codex_headless(
+            Some("e2e-lazy-1"),
+            &work_s,
+            &bin,
+            &args,
+            &base_env,
+            &base_env,
+            &env_remove,
+            Some("ask"),
+            None,
+        )
+        .expect("Phase 2 应成功启动无头 Codex app-server");
+        let snaps1: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps1_bg = snaps1.clone();
+        start_with_sink(
+            "e2e-lazy-pty-1",
+            prepared1,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps1_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+        let t2 = Instant::now();
+        let tid1 = loop {
+            assert!(t2.elapsed() < Duration::from_secs(15), "Phase 2 超时未绑定线程");
+            let cur = snaps1.lock().unwrap().last().cloned();
+            if let Some(s) = cur {
+                if s.connection == Some("connected") && s.session_id.is_some() {
+                    break s.session_id.unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        send_impl("e2e-lazy-1", "TRIGGER_TOOL TRIGGER_ESC 跑一下").expect("无头首轮 turn/start 应成功");
+        let probe = work.join("mesa_probe.txt");
+        let mut approved = false;
+        let t3 = Instant::now();
+        while t3.elapsed() < Duration::from_secs(40) {
+            let last = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+            if !approved {
+                if let Some(a) = last.approval.as_ref().filter(|a| a.replyable && a.request_id.is_some()) {
+                    assert!(!a.choices.is_empty(), "无头 Codex 审批应携带结构化 choices");
+                    let choice_id = a.choices[0].id.clone();
+                    tauri::async_runtime::block_on(reply_impl(
+                        "e2e-lazy-1",
+                        a.request_id.as_deref().unwrap(),
+                        &choice_id,
+                        None,
+                        None,
+                    ))
+                    .expect("结构化 codex:0 批准应成功");
+                    approved = true;
+                    println!("Phase 2：无头审批已用 {} 批准（共 {} 项）", choice_id, a.choices.len());
+                }
+            }
+            if last.turn.as_ref().is_some_and(|t| matches!(t.status, "completed" | "failed" | "cancelled")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let last1 = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(approved, "无头首轮应弹出结构化命令审批卡并完成批准");
+        assert_eq!(last1.turn.as_ref().map(|t| t.status), Some("completed"), "首轮应完成: {:?}", last1.turn);
+        assert!(probe.exists(), "批准后命令应真实执行生成探针文件");
+
+        // 仍处于无头态：WS 热切模型 / 思考档 / 权限 + /compact
+        assert_eq!(set_model_impl("e2e-lazy-1", "e2e-default").as_deref(), Ok("e2e-default"));
+        assert_eq!(set_effort_impl("e2e-lazy-1", "high").as_deref(), Ok("high"));
+        assert!(set_permission_impl("e2e-lazy-1", "auto").is_ok());
+        send_impl("e2e-lazy-1", "/compact").expect("无头 /compact 应经 thread/compact/start 成功");
+        // 等压缩回合（若服务端发起）收尾，再晚挂 TUI
+        std::thread::sleep(Duration::from_millis(400));
+        let tc = Instant::now();
+        while tc.elapsed() < Duration::from_secs(10) {
+            let open = snaps1
+                .lock()
+                .unwrap()
+                .last()
+                .and_then(|s| s.turn.as_ref())
+                .is_some_and(|t| matches!(t.status, "running" | "waiting"));
+            if !open {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        // 晚挂 TUI 到同一个 app-server 的同一线程 tid1
+        let st1 = codex_thread_attach_state("e2e-lazy-pty-1").unwrap();
+        assert!(st1.has_rollout, "跑过首轮后 has_rollout 应为 true");
+        let tui_args1 = codex_attach_args(
+            &attach_cfg1,
+            st1.thread_id.as_deref(),
+            st1.has_rollout,
+            st1.current_model.as_deref(),
+            st1.current_effort.as_deref(),
+            st1.current_permission.as_deref(),
+        );
+        assert_eq!(tui_args1[0], "resume");
+        assert_eq!(tui_args1[1], tid1);
+        let (mut child1, _master1, screen1) = spawn_lazy_tui(&attach_cfg1, &tui_args1);
+        // 等 TUI 连上并画出历史（约 2 秒），再发第二轮验证双端同步
+        std::thread::sleep(Duration::from_secs(3));
+        let prev_seq = snaps1.lock().unwrap().last().and_then(|s| s.turn.as_ref().map(|t| t.seq)).unwrap_or(0);
+        send_impl("e2e-lazy-1", "SECOND_TURN_AFTER_LAZY_ATTACH").expect("晚挂 TUI 后经通道发第二轮应成功");
+        let t4 = Instant::now();
+        while t4.elapsed() < Duration::from_secs(25) {
+            let last = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+            if last.turn.as_ref().is_some_and(|t| t.seq > prev_seq && t.status == "completed") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        std::thread::sleep(Duration::from_millis(800));
+        let last2 = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+        let scr1 = crate::updater::strip_ansi_keep_cr(&screen1.lock().unwrap());
+        let pid_tui1 = child1.process_id();
+        close_for_pty("e2e-lazy-pty-1");
+        if let Some(pid) = pid_tui1 {
+            crate::pty::kill_process_tree(pid);
+        }
+        let _ = child1.kill();
+        let _ = child1.wait();
+
+        assert!(
+            last2.turn.as_ref().is_some_and(|t| t.seq > prev_seq && t.status == "completed"),
+            "晚挂 TUI 后第二轮应完成：{:?}",
+            last2.turn
+        );
+        assert!(
+            scr1.contains("SECOND_TURN_AFTER_LAZY_ATTACH") || scr1.contains("TRIGGER_TOOL"),
+            "晚挂 TUI 应同步画出会话内容，屏幕尾部: {:?}",
+            scr1.chars().rev().take(600).collect::<String>().chars().rev().collect::<String>()
+        );
+        println!("Phase 2 通过：无头首轮审批 + 热切 + /compact + 晚挂 resume TUI 双端同步全绿！");
+
+        // ===== Phase 3：无头接回已有对话（permission_tier=None，复现 2026-12-01 首句竞态）=====
+        let (prepared2, _pid2, _attach_cfg2) = prepare_codex_headless(
+            Some("e2e-lazy-2"),
+            &work_s,
+            &bin,
+            &args,
+            &base_env,
+            &base_env,
+            &env_remove,
+            None,
+            Some(&tid1),
+        )
+        .expect("Phase 3 应成功启动无头接回 Codex app-server");
+        assert!(
+            prepared2.session.is_none(),
+            "无头接回不得提前暴露 session，须等 boot_resume 真正绑定 st.thread"
+        );
+        let snaps2: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps2_bg = snaps2.clone();
+        start_with_sink(
+            "e2e-lazy-pty-2",
+            prepared2,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps2_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+        let t5 = Instant::now();
+        let resumed_tid = loop {
+            assert!(t5.elapsed() < Duration::from_secs(15), "Phase 3 无头接回超时未绑定线程");
+            let cur = snaps2.lock().unwrap().last().cloned();
+            if let Some(s) = cur {
+                if s.connection == Some("connected") && s.session_id.is_some() {
+                    break s.session_id.unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(resumed_tid, tid1, "无头接回绑定的线程应与原会话一致");
+        // session_id 刚出现的一瞬间立刻发消息，绝不得撞上「还没认出这段对话」
+        send_impl("e2e-lazy-2", "THIRD_TURN_AFTER_HEADLESS_RESUME")
+            .expect("无头接回一出现 session_id 立即发首句应直接成功");
+        let t6 = Instant::now();
+        while t6.elapsed() < Duration::from_secs(25) {
+            let last = snaps2.lock().unwrap().last().cloned().unwrap_or_default();
+            if last.turn.as_ref().is_some_and(|t| t.status == "completed") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let last3 = snaps2.lock().unwrap().last().cloned().unwrap_or_default();
+        let st2 = codex_thread_attach_state("e2e-lazy-pty-2").unwrap();
+        close_for_pty("e2e-lazy-pty-2");
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(st2.has_rollout, "无头接回已有对话后 has_rollout 应为 true");
+        assert_eq!(
+            last3.turn.as_ref().map(|t| t.status),
+            Some("completed"),
+            "Phase 3 无头接回首轮应完成：{:?}",
+            last3.turn
+        );
+        println!("Phase 3 通过：无头接回已有对话 ({resumed_tid}) 立即发首句零竞态全绿！");
+    }
+
+    #[test]
+    fn opencode_headless_config_and_attach_args_cover_v1_and_v2() {
+        let base_env = vec![(
+            "OPENCODE_CONFIG_CONTENT".to_string(),
+            json!({
+                "provider": {
+                    "ccode-oc": {
+                        "models": {
+                            "e2e-default": { "name": "default" },
+                            "e2e-picked": { "name": "picked" }
+                        }
+                    }
+                },
+                "model": "ccode-oc/e2e-default"
+            })
+            .to_string(),
+        )];
+        let (pid, mid, models) = opencode_parse_inline_config(&base_env);
+        assert_eq!(pid.as_deref(), Some("ccode-oc"));
+        assert_eq!(mid.as_deref(), Some("e2e-default"));
+        assert!(models.iter().any(|m| m == "e2e-default"));
+        assert!(models.iter().any(|m| m == "e2e-picked"));
+
+        // full 权限折进 OPENCODE_CONFIG_CONTENT 的 permission: {"*": "allow"}
+        let full_env = opencode_headless_server_env(&base_env, false, Some("full"));
+        let full_cfg: Value = serde_json::from_str(
+            &full_env.iter().find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT").unwrap().1,
+        )
+        .unwrap();
+        assert_eq!(full_cfg["permission"]["*"], "allow");
+
+        // discuss 补齐 default_agent=plan
+        let plan_env = opencode_headless_server_env(&base_env, true, None);
+        let plan_cfg: Value = serde_json::from_str(
+            &plan_env.iter().find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT").unwrap().1,
+        )
+        .unwrap();
+        assert_eq!(plan_cfg["default_agent"], "plan");
+
+        // 1.x attach 参数：opencode attach <url> --dir <cwd> --session <sid>
+        let cfg1 = OpenCodeLazyTuiConfig {
+            binary: PathBuf::from("opencode"),
+            cwd: "/proj".into(),
+            is_v2: false,
+            server_url: "http://127.0.0.1:18100".into(),
+            tui_base_args: vec!["--auto".into(), "--session".into(), "old".into()],
+            env: vec![],
+            env_remove: vec![],
+        };
+        assert_eq!(
+            opencode_attach_args(&cfg1, Some("ses_live")),
+            vec!["attach", "http://127.0.0.1:18100", "--dir", "/proj", "--session", "ses_live"]
+        );
+
+        // 2.x attach 参数：剥掉冲突的 --standalone / --auto / --port / 旧 --session / --prompt，拼 --server 与最新 --session
+        let cfg2 = OpenCodeLazyTuiConfig {
+            binary: PathBuf::from("opencode"),
+            cwd: "/proj".into(),
+            is_v2: true,
+            server_url: "http://127.0.0.1:18200".into(),
+            tui_base_args: vec![
+                "--standalone".into(),
+                "--auto".into(),
+                "--session".into(),
+                "old".into(),
+                "--prompt".into(),
+                "hi".into(),
+                "--pure".into(),
+            ],
+            env: vec![],
+            env_remove: vec![],
+        };
+        assert_eq!(
+            opencode_attach_args(&cfg2, Some("ses_v2")),
+            vec!["--pure", "--server", "http://127.0.0.1:18200", "--session", "ses_v2"]
+        );
+    }
+
+    #[test]
+    fn opencode_prompt_request_with_runtime_handles_model_agent_and_compact() {
+        let rt = OpenCodeRuntime {
+            provider_id: Some("ccode-oc".into()),
+            model_id: Some("e2e-picked".into()),
+            available_models: vec!["e2e-default".into(), "e2e-picked".into()],
+            discuss: true,
+        };
+        let r1 = Replier::OpenCode { port: 18001, password: "p1".into() };
+        let (u1, _, b1) = opencode_prompt_request_with_runtime(&r1, "ses_1", "分析一下", &rt).unwrap();
+        assert_eq!(u1.as_str(), "http://127.0.0.1:18001/session/ses_1/prompt_async");
+        assert_eq!(b1["model"], json!({ "providerID": "ccode-oc", "modelID": "e2e-picked" }));
+        assert_eq!(b1["agent"], "plan");
+
+        let (uc1, _, bc1) = opencode_prompt_request_with_runtime(&r1, "ses_1", "/compact", &rt).unwrap();
+        assert_eq!(uc1.as_str(), "http://127.0.0.1:18001/session/ses_1/summarize");
+        assert_eq!(bc1, json!({ "providerID": "ccode-oc", "modelID": "e2e-picked" }));
+
+        let r2 = Replier::OpenCode2 { base: "http://127.0.0.1:18002".into(), password: "p2".into() };
+        let (uc2, _, bc2) = opencode_prompt_request_with_runtime(&r2, "ses_2", "/compact", &rt).unwrap();
+        assert_eq!(uc2.as_str(), "http://127.0.0.1:18002/api/session/ses_2/compact");
+        assert_eq!(bc2, json!({}));
+    }
+
+    /// 真机端到端验真（Windows ConPTY + 真实 opencode CLI + 本地假网关）：
+    /// 1) 无头启动 opencode serve → POST /session → 首句触发 bash 审批 → 聊天通道批准生成探针文件 →
+    ///    协议内原地热切模型 + `/compact` → 同服务按需晚挂 `opencode attach` 并经通道发第二轮同步验证；
+    /// 2) 无头接回已有会话 → `session_id` 出现瞬间立刻发首句零竞态跑完第三轮
+    #[test]
+    #[ignore]
+    fn e2e_opencode_headless_lazy_tui() {
+        let plans: Value = serde_json::from_str(
+            &std::fs::read_to_string(std::env::var("E2E_PLANS").expect("E2E_PLANS")).unwrap(),
+        )
+        .unwrap();
+        let plan = &plans["opencode"];
+        let home = std::env::temp_dir().join(format!("mesa-e2e-oc-lazy-{}", uuid::Uuid::new_v4().simple()));
+        let work = home.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+
+        let strs = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default()
+        };
+        let args = strs(&plan["args"]);
+        let mut base_env: Vec<(String, String)> = plan["env"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| {
+                        let k = p.get(0)?.as_str()?;
+                        let v = p.get(1)?.as_str()?;
+                        Some((k.to_string(), v.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // 开启 bash: ask，验证无头模式下真实弹出 permission.asked 并经 HTTP 通道批准执行
+        if let Some((_, val)) = base_env.iter_mut().find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT") {
+            let mut cfg: Value = serde_json::from_str(val).unwrap();
+            cfg["permission"] = json!({ "bash": "ask" });
+            *val = cfg.to_string();
+        }
+        let home_s = home.to_string_lossy().into_owned();
+        base_env.push(("HOME".into(), home_s.clone()));
+        base_env.push(("USERPROFILE".into(), home_s.clone()));
+        base_env.push(("XDG_DATA_HOME".into(), home.join("data").to_string_lossy().into_owned()));
+        base_env.push(("XDG_CONFIG_HOME".into(), home.join("config").to_string_lossy().into_owned()));
+        base_env.push(("XDG_CACHE_HOME".into(), home.join("cache").to_string_lossy().into_owned()));
+        base_env.push(("XDG_STATE_HOME".into(), home.join("state").to_string_lossy().into_owned()));
+        let env_remove = strs(&plan["env_remove"]);
+        let bin = crate::agents::resolve_binary("opencode").expect("本机已装 opencode");
+        let work_s = work.to_string_lossy().into_owned();
+
+        // ===== Phase 1：无头新开 → 首轮审批 → 热切模型 + /compact → 晚挂 opencode attach + 第二轮 =====
+        let (prepared1, _pid1, attach_cfg1) = prepare_opencode_headless(
+            Some("e2e-oc-1"),
+            &work_s,
+            &bin,
+            &args,
+            &base_env,
+            &base_env,
+            &env_remove,
+            false,
+            None,
+            None,
+        )
+        .expect("Phase 1 应成功启动无头 opencode serve");
+        assert!(prepared1.session.is_none(), "无头新开不得提前暴露 session");
+        let snaps1: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps1_bg = snaps1.clone();
+        start_with_sink(
+            "e2e-oc-pty-1",
+            prepared1,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps1_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+        let t0 = Instant::now();
+        let sid1 = loop {
+            assert!(t0.elapsed() < Duration::from_secs(20), "Phase 1 无头 OpenCode 超时未建会话");
+            let cur = snaps1.lock().unwrap().last().cloned();
+            if let Some(s) = cur {
+                if s.connection == Some("connected") && s.session_id.is_some() && s.native_config.is_some() {
+                    break s.session_id.unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        send_impl("e2e-oc-1", "TRIGGER_TOOL 跑一下").expect("无头 OpenCode 首轮发话应成功");
+        let probe = work.join("mesa_probe.txt");
+        let mut approved = false;
+        let t1 = Instant::now();
+        while t1.elapsed() < Duration::from_secs(40) {
+            let last = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+            if !approved {
+                if let Some(a) = last.approval.as_ref().filter(|a| a.replyable && a.request_id.is_some()) {
+                    tauri::async_runtime::block_on(reply_impl(
+                        "e2e-oc-1",
+                        a.request_id.as_deref().unwrap(),
+                        "allow",
+                        None,
+                        None,
+                    ))
+                    .expect("OpenCode 无头审批批准应成功");
+                    approved = true;
+                    println!("OpenCode Phase 1：无头审批已批准 ({})", a.request_id.as_deref().unwrap_or(""));
+                }
+            }
+            if last.turn.as_ref().is_some_and(|t| matches!(t.status, "completed" | "failed" | "cancelled")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let last1 = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(approved, "无头 OpenCode 首轮应弹出 bash 审批并批准");
+        assert_eq!(last1.turn.as_ref().map(|t| t.status), Some("completed"), "首轮应完成: {:?}", last1.turn);
+        assert!(probe.exists(), "批准后命令应真实执行生成 mesa_probe.txt");
+
+        // 协议内原地热切模型 + /compact
+        assert_eq!(set_model_impl("e2e-oc-1", "e2e-picked").as_deref(), Ok("e2e-picked"));
+        send_impl("e2e-oc-1", "/compact").expect("无头 OpenCode /compact 应经 /summarize 成功");
+        std::thread::sleep(Duration::from_millis(400));
+        let tc = Instant::now();
+        while tc.elapsed() < Duration::from_secs(15) {
+            let open = snaps1
+                .lock()
+                .unwrap()
+                .last()
+                .and_then(|s| s.turn.as_ref())
+                .is_some_and(|t| matches!(t.status, "running" | "waiting"));
+            if !open {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        // 按需晚挂 TUI（Windows ConPTY）并经通道发第二轮
+        let cur_sid = opencode_session_id("e2e-oc-pty-1").expect("应查得到 OpenCode 会话 id");
+        assert_eq!(cur_sid, sid1);
+        let tui_args = opencode_attach_args(&attach_cfg1, Some(&cur_sid));
+        let mut cmd = crate::process::pty_command(&attach_cfg1.binary, &tui_args);
+        for (k, v) in &attach_cfg1.env {
+            cmd.env(k, v);
+        }
+        for k in &attach_cfg1.env_remove {
+            cmd.env_remove(k);
+        }
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("TERM_PROGRAM", "Mesa");
+        cmd.cwd(&attach_cfg1.cwd);
+        let pair = portable_pty::native_pty_system()
+            .openpty(portable_pty::PtySize { rows: 36, cols: 120, pixel_width: 0, pixel_height: 0 })
+            .expect("openpty");
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn opencode attach");
+        let mut reader = pair.master.try_clone_reader().expect("reader");
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().expect("writer")));
+        let screen = Arc::new(Mutex::new(String::new()));
+        let screen_bg = screen.clone();
+        let writer_bg = writer.clone();
+        std::thread::spawn(move || {
+            let mut queries = crate::term_query::QueryScanner::with_headless_dsr(false, true);
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                for reply in queries.feed(&buf[..n]) {
+                    if let Ok(mut w) = writer_bg.lock() {
+                        let _ = w.write_all(&reply);
+                        let _ = w.flush();
+                    }
+                }
+                screen_bg.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        });
+        std::thread::sleep(Duration::from_secs(3));
+        let prev_seq = snaps1.lock().unwrap().last().and_then(|s| s.turn.as_ref().map(|t| t.seq)).unwrap_or(0);
+        send_impl("e2e-oc-1", "SECOND_TURN_OC_LAZY").expect("晚挂 TUI 后第二轮应成功");
+        let t2 = Instant::now();
+        while t2.elapsed() < Duration::from_secs(25) {
+            let last = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+            if last.turn.as_ref().is_some_and(|t| t.seq > prev_seq && t.status == "completed") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        let last2 = snaps1.lock().unwrap().last().cloned().unwrap_or_default();
+        let scr = crate::updater::strip_ansi_keep_cr(&screen.lock().unwrap());
+        let tui_pid = child.process_id();
+        close_for_pty("e2e-oc-pty-1");
+        if let Some(pid) = tui_pid {
+            crate::pty::kill_process_tree(pid);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            last2.turn.as_ref().is_some_and(|t| t.seq > prev_seq && t.status == "completed"),
+            "OpenCode 晚挂 TUI 后第二轮应完成：{:?}",
+            last2.turn
+        );
+        assert!(
+            !scr.trim().is_empty(),
+            "晚挂 opencode attach 应在 ConPTY 里画出界面"
+        );
+        println!("OpenCode Phase 1 通过：无头审批 + 模型热切 + /compact + 晚挂 attach 第二轮全绿！");
+
+        // ===== Phase 2：无头接回已有会话 → session_id 出现瞬间立刻发首句零竞态 =====
+        let (prepared2, _pid2, _attach_cfg2) = prepare_opencode_headless(
+            Some("e2e-oc-2"),
+            &work_s,
+            &bin,
+            &args,
+            &base_env,
+            &base_env,
+            &env_remove,
+            false,
+            None,
+            Some(&sid1),
+        )
+        .expect("Phase 2 应成功启动无头接回 opencode serve");
+        assert!(prepared2.session.is_none(), "无头接回不得提前暴露 session");
+        let snaps2: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps2_bg = snaps2.clone();
+        start_with_sink(
+            "e2e-oc-pty-2",
+            prepared2,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps2_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+        let t3 = Instant::now();
+        let resumed_sid = loop {
+            assert!(t3.elapsed() < Duration::from_secs(20), "Phase 2 无头接回超时未绑定会话");
+            let cur = snaps2.lock().unwrap().last().cloned();
+            if let Some(s) = cur {
+                if s.connection == Some("connected") && s.session_id.is_some() {
+                    break s.session_id.unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(resumed_sid, sid1, "无头接回的会话编号应与原会话一致");
+        send_impl("e2e-oc-2", "THIRD_TURN_OC_RESUME").expect("无头接回首句应零竞态成功");
+        let t4 = Instant::now();
+        while t4.elapsed() < Duration::from_secs(25) {
+            let last = snaps2.lock().unwrap().last().cloned().unwrap_or_default();
+            if last.turn.as_ref().is_some_and(|t| t.status == "completed") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let last3 = snaps2.lock().unwrap().last().cloned().unwrap_or_default();
+        close_for_pty("e2e-oc-pty-2");
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(
+            last3.turn.as_ref().map(|t| t.status),
+            Some("completed"),
+            "OpenCode Phase 2 无头接回首轮应完成：{:?}",
+            last3.turn
+        );
+        println!("OpenCode Phase 2 通过：无头接回已有对话 ({resumed_sid}) 立即发首句零竞态全绿！");
+    }
+
+    /// 端到端实测本机真实 `codex app-server`：
+    /// 1) 「先出方案」（`discuss`）首轮自动带 `collaborationMode: plan`，真实解锁 `request_user_input` 工具；
+    /// 2) 假 Responses 网关触发 `request_user_input` → Mesa 快照出现 `replyable=true` 且带结构化 `questions` 的原生提问卡；
+    /// 3) 调 `reply_impl` 按 `question.id` 回传答案 → 卡片立即结案（不闪兜底卡），Codex 收到 `function_call_output` 完成本轮；
+    /// 4) 调 `set_permission_impl("auto")` 切出「先出方案」→ 第二轮回落 `default` 模式（不再携带 `request_user_input` 工具）。
+    #[test]
+    #[ignore]
+    fn e2e_codex_plan_mode_and_request_user_input() {
+        let bin = crate::agents::resolve_binary("codex").expect("本机已装 codex");
+        let home = std::env::temp_dir().join(format!("mesa-e2e-plan-ask-{}", uuid::Uuid::new_v4().simple()));
+        let work = home.join("work");
+        let codex_home = home.join(".codex");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&codex_home).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock responses");
+        let port = listener.local_addr().unwrap().port();
+        let stop_srv = Arc::new(AtomicBool::new(false));
+        let stop_bg = stop_srv.clone();
+        let seen_bodies: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let bodies_bg = seen_bodies.clone();
+        let _ = listener.set_nonblocking(true);
+
+        let srv_handle = std::thread::spawn(move || {
+            let read_http = |s: &mut TcpStream| -> Option<(String, Vec<u8>)> {
+                let _ = s.set_nonblocking(false);
+                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let header_end = loop {
+                    let n = s.read(&mut tmp).ok()?;
+                    if n == 0 { return None; }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+                let mut content_len: Option<usize> = None;
+                let mut chunked = false;
+                for line in head.lines().skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.eq_ignore_ascii_case("content-length") {
+                            content_len = v.trim().parse().ok();
+                        } else if k.eq_ignore_ascii_case("transfer-encoding")
+                            && v.to_ascii_lowercase().contains("chunked")
+                        {
+                            chunked = true;
+                        }
+                    }
+                }
+                let mut rest = buf.split_off(header_end);
+                if let Some(len) = content_len {
+                    while rest.len() < len {
+                        let n = s.read(&mut tmp).ok()?;
+                        if n == 0 { break; }
+                        rest.extend_from_slice(&tmp[..n]);
+                    }
+                    rest.truncate(len);
+                    return Some((head, rest));
+                }
+                if chunked {
+                    let mut decoded = Vec::new();
+                    let mut pos = 0usize;
+                    loop {
+                        while !rest[pos..].windows(2).any(|w| w == b"\r\n") {
+                            let n = s.read(&mut tmp).ok()?;
+                            if n == 0 { return Some((head, decoded)); }
+                            rest.extend_from_slice(&tmp[..n]);
+                        }
+                        let crlf = rest[pos..].windows(2).position(|w| w == b"\r\n").unwrap();
+                        let size_hex = String::from_utf8_lossy(&rest[pos..pos + crlf]);
+                        let size = usize::from_str_radix(size_hex.split(';').next().unwrap_or("").trim(), 16).ok()?;
+                        pos += crlf + 2;
+                        if size == 0 {
+                            break;
+                        }
+                        while rest.len() < pos + size + 2 {
+                            let n = s.read(&mut tmp).ok()?;
+                            if n == 0 { break; }
+                            rest.extend_from_slice(&tmp[..n]);
+                        }
+                        decoded.extend_from_slice(&rest[pos..pos + size]);
+                        pos += size + 2;
+                    }
+                    return Some((head, decoded));
+                }
+                Some((head, rest))
+            };
+            while !stop_bg.load(Ordering::Acquire) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                let Some((head, raw_body)) = read_http(&mut stream) else { continue };
+                let req_line = head.lines().next().unwrap_or("");
+                if req_line.starts_with("GET ") {
+                    let body = json!({"object":"list","data":[{"id":"e2e-plan-model","object":"model","owned_by":"e2e"}]}).to_string();
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                    continue;
+                }
+                let body: Value = serde_json::from_slice(&raw_body).unwrap_or(Value::Null);
+                let raw_str = String::from_utf8_lossy(&raw_body).into_owned();
+                let model = body.get("model").and_then(Value::as_str).unwrap_or("e2e-plan-model").to_string();
+                let has_req_input_tool = body
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| arr.iter().any(|t| t.get("name").and_then(Value::as_str) == Some("request_user_input")));
+                let has_tool_output = raw_str.contains("\"function_call_output\"");
+                bodies_bg.lock().unwrap().push(body.clone());
+
+                let mut sse = String::new();
+                let mut push_ev = |name: &str, data: Value| {
+                    sse.push_str(&format!("event: {name}\ndata: {}\n\n", data));
+                };
+                let base_resp = json!({
+                    "id": "resp_e2e_plan",
+                    "object": "response",
+                    "created_at": 1700000000,
+                    "status": "in_progress",
+                    "model": model,
+                    "output": []
+                });
+                push_ev("response.created", json!({ "type": "response.created", "response": base_resp }));
+
+                let item = if has_req_input_tool && !has_tool_output && raw_str.contains("ASK_NOW") {
+                    let args_str = json!({
+                        "questions": [{
+                            "id": "q_fmt",
+                            "header": "格式",
+                            "question": "周报希望输出哪种格式？",
+                            "options": [
+                                { "label": "Markdown", "description": "纯文本格式" },
+                                { "label": "HTML", "description": "带样式网页" }
+                            ]
+                        }]
+                    })
+                    .to_string();
+                    let item = json!({
+                        "id": "fc_ask_1",
+                        "type": "function_call",
+                        "status": "completed",
+                        "call_id": "call_ask_1",
+                        "name": "request_user_input",
+                        "arguments": args_str
+                    });
+                    push_ev("response.output_item.added", json!({
+                        "type": "response.output_item.added",
+                        "output_index": 0,
+                        "item": { "id": "fc_ask_1", "type": "function_call", "status": "in_progress", "call_id": "call_ask_1", "name": "request_user_input", "arguments": "" }
+                    }));
+                    push_ev("response.function_call_arguments.delta", json!({
+                        "type": "response.function_call_arguments.delta",
+                        "item_id": "fc_ask_1",
+                        "output_index": 0,
+                        "delta": args_str
+                    }));
+                    push_ev("response.function_call_arguments.done", json!({
+                        "type": "response.function_call_arguments.done",
+                        "item_id": "fc_ask_1",
+                        "output_index": 0,
+                        "arguments": args_str
+                    }));
+                    push_ev("response.output_item.done", json!({ "type": "response.output_item.done", "output_index": 0, "item": item }));
+                    item
+                } else {
+                    let text = if has_tool_output {
+                        "已收到你的选择，这是整理好的周报方案。"
+                    } else {
+                        "已切回执行模式并开始实施。"
+                    };
+                    let item = json!({
+                        "id": "msg_plan_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{ "type": "output_text", "text": text, "annotations": [] }]
+                    });
+                    push_ev("response.output_item.added", json!({
+                        "type": "response.output_item.added",
+                        "output_index": 0,
+                        "item": { "id": "msg_plan_1", "type": "message", "role": "assistant", "status": "in_progress", "content": [] }
+                    }));
+                    push_ev("response.output_text.delta", json!({
+                        "type": "response.output_text.delta",
+                        "item_id": "msg_plan_1",
+                        "output_index": 0,
+                        "content_index": 0,
+                        "delta": text
+                    }));
+                    push_ev("response.output_text.done", json!({
+                        "type": "response.output_text.done",
+                        "item_id": "msg_plan_1",
+                        "output_index": 0,
+                        "content_index": 0,
+                        "text": text
+                    }));
+                    push_ev("response.output_item.done", json!({ "type": "response.output_item.done", "output_index": 0, "item": item }));
+                    item
+                };
+                push_ev(
+                    "response.completed",
+                    json!({
+                        "type": "response.completed",
+                        "response": {
+                            "id": "resp_e2e_plan",
+                            "object": "response",
+                            "created_at": 1700000000,
+                            "status": "completed",
+                            "model": model,
+                            "output": [item],
+                            "usage": {
+                                "input_tokens": 10,
+                                "output_tokens": 5,
+                                "total_tokens": 15,
+                                "input_tokens_details": { "cached_tokens": 0 },
+                                "output_tokens_details": { "reasoning_tokens": 0 }
+                            }
+                        }
+                    }),
+                );
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n{sse}"
+                );
+            }
+        });
+
+        let config_toml = format!(
+            "model = \"e2e-plan-model\"\nmodel_provider = \"mesa_mock\"\n[model_providers.mesa_mock]\nname = \"mesa_mock\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\nenv_key = \"OPENAI_API_KEY\"\nwire_api = \"responses\"\n"
+        );
+        std::fs::write(codex_home.join("config.toml"), config_toml).unwrap();
+
+        let home_s = home.to_string_lossy().into_owned();
+        let work_s = work.to_string_lossy().into_owned();
+        let env = vec![
+            ("OPENAI_API_KEY".into(), "sk-e2e-mock-key".into()),
+            ("CODEX_API_KEY".into(), "sk-e2e-mock-key".into()),
+            ("HOME".into(), home_s.clone()),
+            ("USERPROFILE".into(), home_s),
+            ("CODEX_HOME".into(), codex_home.to_string_lossy().into_owned()),
+        ];
+        let args = vec!["-m".into(), "e2e-plan-model".into()];
+        let (prepared, _pid, _attach_cfg) = prepare_codex_headless(
+            Some("e2e-plan-ask"),
+            &work_s,
+            &bin,
+            &args,
+            &env,
+            &env,
+            &[],
+            Some("discuss"),
+            None,
+        )
+        .expect("应成功启动无头 Codex（discuss 档）");
+        let snaps: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let snaps_bg = snaps.clone();
+        start_with_sink(
+            "e2e-plan-ask-pty",
+            prepared,
+            Arc::new(move |_, s| {
+                if let Some(s) = s {
+                    snaps_bg.lock().unwrap().push(s);
+                }
+            }),
+        );
+
+        // 等待线程绑定完成
+        let t0 = Instant::now();
+        loop {
+            assert!(t0.elapsed() < Duration::from_secs(15), "超时未绑定线程");
+            let cur = snaps.lock().unwrap().last().cloned();
+            if cur.as_ref().is_some_and(|s| s.connection == Some("connected") && s.session_id.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+
+        // Turn 1（先出方案）：应自动进入 Plan 模式解锁 request_user_input 并弹出原生提问卡
+        send_impl("e2e-plan-ask", "ASK_NOW 请先用提问工具确认周报格式").expect("Plan 首轮 turn/start 应成功");
+        let mut answered_ask = false;
+        let mut saw_unreplyable_flash = false;
+        let t1 = Instant::now();
+        while t1.elapsed() < Duration::from_secs(25) {
+            let last = snaps.lock().unwrap().last().cloned().unwrap_or_default();
+            if !answered_ask {
+                if let Some(a) = last.approval.as_ref() {
+                    if a.tool_name.as_deref() == Some("requestUserInput") {
+                        assert!(a.replyable, "Codex requestUserInput 应为 replyable=true: {a:?}");
+                        let qs = a.questions.as_ref().and_then(Value::as_array).expect("应携带结构化 questions");
+                        assert_eq!(qs.len(), 1);
+                        assert_eq!(qs[0]["id"], "q_fmt");
+                        let rid = a.request_id.as_deref().unwrap().to_string();
+                        tauri::async_runtime::block_on(reply_impl(
+                            "e2e-plan-ask",
+                            &rid,
+                            "allow",
+                            Some(&json!({ "q_fmt": "Markdown" })),
+                            None,
+                        ))
+                        .expect("回复 requestUserInput 应成功");
+                        answered_ask = true;
+                    }
+                }
+            } else if last.approval.as_ref().is_some_and(|a| !a.replyable) {
+                saw_unreplyable_flash = true;
+            }
+            if last.turn.as_ref().is_some_and(|t| matches!(t.status, "completed" | "failed" | "cancelled")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        let turn1 = snaps.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(answered_ask, "应收到原生 requestUserInput 提问卡并完成回传");
+        assert!(!saw_unreplyable_flash, "回复提问卡后不得闪现 replyable=false 兜底态");
+        assert_eq!(turn1.turn.as_ref().map(|t| t.status), Some("completed"), "Plan 首轮应完成: {:?}", turn1.turn);
+
+        // 切出先出方案（按方案开工 → auto），验证第二轮退出 Plan 模式
+        set_permission_impl("e2e-plan-ask", "auto").expect("切出 discuss 到 auto 应成功");
+        let prev_seq = turn1.turn.as_ref().map(|t| t.seq).unwrap_or(0);
+        send_impl("e2e-plan-ask", "按上面的方案开始实施。").expect("切出后第二轮应成功");
+        let t2 = Instant::now();
+        while t2.elapsed() < Duration::from_secs(20) {
+            let last = snaps.lock().unwrap().last().cloned().unwrap_or_default();
+            if last.turn.as_ref().is_some_and(|t| t.seq > prev_seq && matches!(t.status, "completed" | "failed" | "cancelled")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        let turn2 = snaps.lock().unwrap().last().cloned().unwrap_or_default();
+        close_for_pty("e2e-plan-ask-pty");
+        stop_srv.store(true, Ordering::Release);
+        let _ = srv_handle.join();
+        let _ = std::fs::remove_dir_all(&home);
+
+        assert_eq!(turn2.turn.as_ref().map(|t| t.status), Some("completed"), "切出 Plan 后第二轮应完成: {:?}", turn2.turn);
+
+        let bodies = seen_bodies.lock().unwrap();
+        assert!(bodies.len() >= 3, "应至少发出 3 次模型请求（提问、答复后出方案、切出 Plan 后实施），实际 {}", bodies.len());
+        let has_tool = |b: &Value, name: &str| {
+            b.get("tools")
+                .and_then(Value::as_array)
+                .is_some_and(|arr| arr.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(name)))
+        };
+        assert!(has_tool(&bodies[0], "request_user_input"), "先出方案首轮应进入 Plan 模式并暴露 request_user_input 工具");
+        let req2_str = bodies[1].to_string();
+        assert!(req2_str.contains("Markdown"), "第二轮请求应带回用户选中的 Markdown 答案: {req2_str}");
+        let last_req = bodies.last().unwrap();
+        let dev_texts = |b: &Value| -> Vec<String> {
+            b.get("input")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|m| m.get("role").and_then(Value::as_str) == Some("developer"))
+                        .map(|m| m.to_string())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let req0_devs = dev_texts(&bodies[0]).join("\n");
+        let last_devs = dev_texts(last_req);
+        let last_dev = last_devs.last().cloned().unwrap_or_default();
+        assert!(
+            req0_devs.contains("Plan Mode"),
+            "先出方案首轮应注入 Codex 内置 Plan Mode 协作指令：{req0_devs}"
+        );
+        assert!(
+            last_dev.contains("Default mode") || last_dev.contains("Default Mode"),
+            "切出先出方案后应注入 Codex 内置 Default mode 协作指令，实际最新 developer 消息：{last_dev}"
+        );
+        println!("Codex Plan 模式 + requestUserInput 原生提问卡端到端实测全绿！（共 {} 次模型请求）", bodies.len());
     }
 }

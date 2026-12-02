@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   Bot,
   BookOpen,
@@ -13,13 +13,13 @@ import {
   FileText,
   FolderOpen,
   GitFork,
-  MessageSquareWarning,
   Globe,
   ListTodo,
   MessageCircleQuestion,
   PencilLine,
   Plug,
   Quote,
+  RotateCcw,
   Search,
   SquareTerminal,
   Terminal,
@@ -31,6 +31,9 @@ import { Collapse, FoldMark } from "./PageFrame";
 import ChatMarkdown, { ChatCodeBlock, ChatFileCard, ChatImageCard } from "./ChatMarkdown";
 import ChatSelectionBar from "./ChatSelectionBar";
 import ImageModelMark from "./ImageModelMark";
+import TurnDiffCard from "./TurnDiffCard";
+import { summarizeTurnDiff } from "../turn-diff";
+import { checkpointForUserTurn, userTurnIndexMap, type CheckpointEntry } from "../turn-checkpoints";
 import { rangePlainText } from "../chat-copy";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import { splitLaunchPrompt } from "../project-context";
@@ -195,7 +198,7 @@ export function OutputView({ command, text, full = false, searchHit = false }: {
 }
 
 /** 这一轮的计划（各家待办 / update_plan 收成一份；同一轮只画最新那份，ACP plan 语义） */
-function PlanCard({ entries }: { entries: PlanEntry[] }) {
+export function PlanCard({ entries }: { entries: PlanEntry[] }) {
   const done = entries.filter((e) => e.status === "completed").length;
   return (
     <div className="my-2 rounded-md border border-hairline px-3 py-2 ccode-chat-meta">
@@ -288,8 +291,11 @@ export default function ConversationView({
   awaiting,
   onEditResend,
   onForkHere,
-  onReportMismatch,
   onQuote,
+  onInsertReview,
+  checkpoints = null,
+  hasOlder = false,
+  onRewindTurn,
   queuedNote,
   onOpenFile,
   suppressLiveMark = false,
@@ -314,9 +320,15 @@ export default function ConversationView({
   onEditResend?: (text: string) => void;
   /** 助手消息「从这里分叉」：带着到这条为止的对话开分叉标签（聊天层传；回放页不传 = 不显示） */
   onForkHere?: (text: string) => void;
-  /** 最新一条回答下面的「和终端对不上」：带上两边当时的内容去反馈（聊天层传，chat-mismatch.ts；回放页不传） */
-  onReportMismatch?: () => void;
   onQuote?: (quote: ChatQuote) => void;
+  /** 每轮改动摘要卡里的行内批注一键带入输入框（聊天层传；只读回放页不传） */
+  onInsertReview?: (text: string) => void;
+  /** 本对话已拍摄的回合工作区检查点（聊天层传；回放页不传 = 不显示「回退到此步」） */
+  checkpoints?: readonly CheckpointEntry[] | null;
+  /** 对话是否处于分页裁剪态（未加载最早页时检查点仅按唯一标题匹配） */
+  hasOlder?: boolean;
+  /** 点击用户气泡「回退到此步」：打开差异预览与确认回退弹窗 */
+  onRewindTurn?: (checkpoint: CheckpointEntry, userText: string) => void;
   /** 排队气泡下那一行怎么写（聊天层按这家 CLI 的真实行为传，mid-turn-send.ts）；action 只挂在最后一条排着的气泡上 */
   queuedNote?: {
     text: string;
@@ -343,7 +355,7 @@ export default function ConversationView({
    *  浮着不占高度（2026-10-25 用户：对话间距太松）：都挂在消息下面那段留白里
    *  （父元素 relative，下方留白 ≥ 这一行高，App.css .ccode-chat-user-row 一段）；用户消息的靠气泡右缘
    *  （同日用户：贴在气泡左边「怎么跑到左边去了」） */
-  // 最新一条回答（「和终端对不上」只挂在它下面：对照的是此刻的终端，旧回答对不上的画面早已滚走）
+  // 最新一条回答（未在生成中且其后无用户发言时，操作栏与相对时间常显）
   let lastAnswerIndex = -1;
   messages.forEach((m, i) => {
     if (m.role === "assistant" && !m.queued) lastAnswerIndex = i;
@@ -353,12 +365,14 @@ export default function ConversationView({
     lastAnswerIndex >= 0 &&
     messages.slice(lastAnswerIndex + 1).some((m) => m.role === "user" && !m.queued);
   const pinLatestActions = !working && lastAnswerIndex >= 0 && !hasUserAfterLastAnswer;
+  const turnIndexByMsg = useMemo(() => userTurnIndexMap(messages), [messages]);
   function messageActions(
     m: ChatMessageDto,
     mk: string,
     align: "left" | "right",
     sources: ChatMessageDto[] = [m],
     latest = false,
+    userTurnIndex?: number,
   ) {
     const text = m.blocks
       .filter((b) => b.kind === "text")
@@ -374,6 +388,10 @@ export default function ConversationView({
       [...sources].reverse().find((src) => src.timestamp)?.timestamp ??
       null;
     const when = align === "left" ? shortWhen(ts, nowMs) : "";
+    const checkpoint =
+      align === "right" && onRewindTurn && checkpoints?.length
+        ? checkpointForUserTurn(checkpoints, userTurnIndex, text, hasOlder)
+        : null;
     // 只放图标（2026-10-31 用户：去掉文字），说明在悬停提示和 aria-label 里
     const btn =
       "inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 hover:bg-hover hover:text-l1 focus-visible:outline-2 focus-visible:outline-cta";
@@ -386,7 +404,7 @@ export default function ConversationView({
             ? "opacity-100"
             : "opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100"
         } ${
-          align === "right" ? "right-0 top-full mt-0.5 justify-end" : "left-0 top-full mt-0.5"
+          align === "right" ? "right-0 top-full mt-0.5 justify-end" : "-left-1.5 top-full mt-1"
         }`}
       >
         <button
@@ -395,10 +413,13 @@ export default function ConversationView({
           aria-label={copiedKey === mk ? "已复制" : "复制"}
           title="复制这条的 Markdown 原文；只要文字就先选中，在浮出的小条里点「复制」"
           onClick={() => {
-            void navigator.clipboard.writeText(text).then(() => {
-              setCopiedKey(mk);
-              window.setTimeout(() => setCopiedKey((k) => (k === mk ? null : k)), 1200);
-            });
+            void navigator.clipboard
+              .writeText(text)
+              .then(() => {
+                setCopiedKey(mk);
+                window.setTimeout(() => setCopiedKey((k) => (k === mk ? null : k)), 1200);
+              })
+              .catch(() => {});
           }}
         >
           {copiedKey === mk ? (
@@ -410,6 +431,17 @@ export default function ConversationView({
         {align === "right" && onEditResend && (
           <button type="button" className={btn} onClick={() => onEditResend(text)} aria-label="编辑后重发" title="编辑后重发：把这句放回输入框，改完再发">
             <PencilLine size={13} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        )}
+        {align === "right" && checkpoint && onRewindTurn && (
+          <button
+            type="button"
+            className={btn}
+            onClick={() => onRewindTurn(checkpoint, text)}
+            aria-label="回退到此步"
+            title="回退到此步：预览并将工作区文件恢复到发送这句之前的状态"
+          >
+            <RotateCcw size={13} strokeWidth={1.8} aria-hidden="true" />
           </button>
         )}
         {align === "left" && onForkHere && (
@@ -432,17 +464,6 @@ export default function ConversationView({
               const selected = selection && selection.rangeCount > 0 && content?.contains(selection.anchorNode) && content.contains(selection.focusNode) ? rangePlainText(selection.getRangeAt(0)) : "";
               onQuote(makeChatQuote(sources, text, selected));
             }}><Quote size={13} strokeWidth={1.8} aria-hidden="true" /></button>
-        )}
-        {align === "left" && latest && onReportMismatch && (
-          <button
-            type="button"
-            className={btn}
-            onClick={onReportMismatch}
-            aria-label="和终端对不上"
-            title="和终端对不上：聊天里显示的和终端里的不一样？把两边当时的内容（已去掉密钥）附上去反馈"
-          >
-            <MessageSquareWarning size={13} strokeWidth={1.8} aria-hidden="true" />
-          </button>
         )}
         {when && (
           <span
@@ -1010,6 +1031,17 @@ export default function ConversationView({
         {seg.answer && (
           <>
             <div data-chat-answer="1" data-search-block={hit && messages[focusIndex]?.blocks.some((block) => seg.answer!.blocks.includes(block)) || undefined}>{renderBlocks(seg.answer, answerKey, false, hit)}</div>
+            {!seg.live && (() => {
+              const turnDiff = summarizeTurnDiff(seg.items, cwd ?? null, IS_WINDOWS);
+              return turnDiff ? (
+                <TurnDiffCard
+                  summary={turnDiff}
+                  cwd={cwd}
+                  onOpenFile={onOpenFile}
+                  onInsertReview={onInsertReview}
+                />
+              ) : null;
+            })()}
             {messageActions(
               seg.answer,
               answerKey,
@@ -1019,6 +1051,17 @@ export default function ConversationView({
             )}
           </>
         )}
+        {!seg.answer && !seg.live && (() => {
+          const turnDiff = summarizeTurnDiff(seg.items, cwd ?? null, IS_WINDOWS);
+          return turnDiff ? (
+            <TurnDiffCard
+              summary={turnDiff}
+              cwd={cwd}
+              onOpenFile={onOpenFile}
+              onInsertReview={onInsertReview}
+            />
+          ) : null;
+        })()}
       </div>
     );
   }
@@ -1061,35 +1104,16 @@ export default function ConversationView({
         const mi = seg.index;
         const mk = msgKey(m, mi);
         const hit = mi === focusIndex;
-        // 斜杠命令 / ! 命令及其本地输出（sessions.rs claude_command_block）：一行「命令 → 结果」，
-        // 不当用户气泡——那是操作记录，不是对 AI 说的话
+        // 斜杠命令 / ! 命令及其本地输出（sessions.rs claude_command_block）：
+        // 单行简短回执保持轻量一行；多行结构化输出（/usage、/list-agents、/context、/help）用等宽可折叠卡片承接
         if (m.blocks.length > 0 && m.blocks.every(isCommandBlock)) {
           return (
-            <div
+            <CommandRecordRow
               key={hit ? `${mk}:${focusRenderKey}` : mk}
-              ref={hit ? hitRef : undefined}
-              data-search-hit={hit ? "1" : undefined}
-              className={`mb-3 flex items-start gap-2 ccode-chat-meta text-l4 ${
-                hit ? "rounded-md bg-seg-sel px-2 py-1" : ""
-              }`}
-            >
-              <span className="ccode-icon-line">
-                <Terminal size={12} strokeWidth={1.8} aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                {m.blocks.map((b, bi) =>
-                  b.kind === "command" ? (
-                    <code key={bi} className="block break-all font-mono text-l3">
-                      {b.text}
-                    </code>
-                  ) : (
-                    <div key={bi} className="mt-0.5 whitespace-pre-wrap break-words">
-                      {b.text}
-                    </div>
-                  ),
-                )}
-              </div>
-            </div>
+              innerRef={hit ? hitRef : undefined}
+              blocks={m.blocks}
+              hit={hit}
+            />
           );
         }
         const relayHead =
@@ -1119,7 +1143,7 @@ export default function ConversationView({
               }`}
             >
               {renderBlocks(m, mk, true, hit)}
-              {!m.queued && messageActions(m, mk, "right")}
+              {!m.queued && messageActions(m, mk, "right", [m], false, turnIndexByMsg.get(mi))}
             </div>
             )}
             {m.queued && (
@@ -1172,6 +1196,123 @@ export default function ConversationView({
         }
       />
     </>
+  );
+}
+
+/**
+ * 本地斜杠命令 / ! 命令及其输出：
+ * - 单行简短回执（切换模型、接回提示等）保持轻量一行，不当用户气泡；
+ * - 多行结构化输出（/usage、/list-agents、/context、/help）用等宽可折叠卡片展示，列对齐且可一键复制或收起。
+ */
+function CommandRecordRow({
+  blocks,
+  hit,
+  innerRef,
+}: {
+  blocks: readonly BlockDto[];
+  hit: boolean;
+  innerRef?: Ref<HTMLDivElement>;
+}) {
+  const cmdBlock = blocks.find((b) => b.kind === "command");
+  const outputs = blocks.filter((b) => b.kind === "command_output").map((b) => b.text);
+  const rawOutput = outputs.join("\n").trimEnd();
+  // 只有 command_output 且首行以 / 开头（如 Kimi ACP `/usage\n本月已用 12%`）：拆首行作命令标题
+  let commandText = cmdBlock?.text.trim() ?? "";
+  let bodyText = rawOutput;
+  if (!commandText && rawOutput.includes("\n")) {
+    const nl = rawOutput.indexOf("\n");
+    const first = rawOutput.slice(0, nl).trim();
+    if (first.startsWith("/")) {
+      commandText = first;
+      bodyText = rawOutput.slice(nl + 1).trimEnd();
+    }
+  }
+  const bodyLines = bodyText ? bodyText.split(/\r?\n/) : [];
+  const isMultilineCard = bodyLines.length >= 2 || bodyText.length > 140;
+  // 12 行以内默认展开（如 /usage、/list-agents 一眼看到结果），超长输出（如 /help）默认收起
+  const [open, setOpen] = useState(() => bodyLines.length <= 12);
+  const [copied, setCopied] = useState(false);
+  const expanded = hit || open;
+
+  if (!isMultilineCard) {
+    return (
+      <div
+        ref={innerRef}
+        data-search-hit={hit ? "1" : undefined}
+        className={`mb-3 flex items-start gap-2 ccode-chat-meta text-l4 ${
+          hit ? "rounded-md bg-seg-sel px-2 py-1" : ""
+        }`}
+      >
+        <span className="ccode-icon-line">
+          <Terminal size={12} strokeWidth={1.8} aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          {commandText && (
+            <code className="block break-all font-mono text-l3">{commandText}</code>
+          )}
+          {bodyText && (
+            <div className={commandText ? "mt-0.5 font-mono text-micro leading-5 text-l4 whitespace-pre-wrap break-words" : "whitespace-pre-wrap break-words"}>
+              {bodyText}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={innerRef}
+      data-command-card="1"
+      data-search-hit={hit ? "1" : undefined}
+      className={`mb-3 rounded-lg border border-hairline bg-raised/40 px-3 py-1.5 ${
+        hit ? "ring-1 ring-cta-bd" : ""
+      }`}
+    >
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setOpen((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left text-xs text-l2 hover:text-l1"
+        >
+          <FoldMark open={expanded} />
+          <Terminal size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+          <code className="min-w-0 truncate font-mono text-xs text-l2">
+            {commandText || "命令输出"}
+          </code>
+          <span className="ml-1 shrink-0 font-mono text-micro tabular-nums text-l4">
+            {bodyLines.length} 行
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-label={copied ? "已复制命令输出" : "复制命令输出"}
+          title="复制输出"
+          onClick={() => {
+            void navigator.clipboard
+              .writeText(bodyText)
+              .then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1200);
+              })
+              .catch(() => {});
+          }}
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+        >
+          {copied ? (
+            <Check size={12} strokeWidth={2} aria-hidden="true" />
+          ) : (
+            <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
+          )}
+        </button>
+      </div>
+      {expanded && (
+        <pre className="mt-1.5 max-h-72 overflow-auto border-t border-hairline/70 pt-1.5 font-mono text-micro leading-[19px] tabular-nums text-l3 whitespace-pre">
+          {bodyText}
+        </pre>
+      )}
+    </div>
   );
 }
 

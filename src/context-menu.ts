@@ -45,3 +45,39 @@ export function normalizeMenuItems(items: ContextMenuItem[]): ContextMenuItem[] 
   while (out.length && out[out.length - 1].separator) out.pop();
   return out;
 }
+
+/**
+ * 将视口坐标（如 getBoundingClientRect()）换算为浮层容器内部的定位坐标，并钳制在视口内。
+ * Windows 下 `.ccode-app-shell .fixed.inset-0.z-50` 刻意从 `top: var(--ccode-titlebar-h)` 起铺
+ * 以免遮挡自绘窗口按钮，直接把视口 `y` 交给内部 `absolute` 面板会二次叠加上标题栏高度；
+ * 传入遮罩层自身的 `originLeft / originTop`（由 getBoundingClientRect 实测）即可统一抵消。
+ */
+export function computeAnchoredMenuPos(opts: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  alignRight?: boolean;
+  originLeft?: number;
+  originTop?: number;
+  margin?: number;
+}): { left: number; top: number } {
+  const margin = opts.margin ?? 4;
+  const originLeft = opts.originLeft ?? 0;
+  const originTop = opts.originTop ?? 0;
+  const rawLeft = opts.alignRight ? opts.x - opts.width : opts.x;
+  const clampedLeft = Math.max(
+    originLeft + margin,
+    Math.min(rawLeft, opts.viewportWidth - opts.width - margin),
+  );
+  const clampedTop = Math.max(
+    originTop + margin,
+    Math.min(opts.y, opts.viewportHeight - opts.height - margin),
+  );
+  return {
+    left: clampedLeft - originLeft,
+    top: clampedTop - originTop,
+  };
+}

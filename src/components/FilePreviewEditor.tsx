@@ -1085,6 +1085,135 @@ function MarkdownView({
 }
 
 /**
+ * Markdown 阅读排版弹层（收合「衬线字体 + 阅读字号」进一枚 Aa 触发器，窄栏预览不挤行）。
+ */
+function ReadingTypographyPopover({
+  readingSerif,
+  onToggleSerif,
+  readingFont,
+  onChangeFont,
+}: {
+  readingSerif: boolean;
+  onToggleSerif: () => void;
+  readingFont: number;
+  onChangeFont: (next: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const hostRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (hostRef.current && !hostRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
+
+  const modified = readingSerif || readingFont !== READ_FONT_DEFAULT;
+
+  return (
+    <div ref={hostRef} className="relative shrink-0">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label="阅读排版与字号"
+        title={`阅读排版（${readingSerif ? "衬线" : "无衬线"} · ${readingFont}px）`}
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 font-serif text-xs transition-colors ${
+          open || modified
+            ? "bg-seg-sel font-medium text-l1"
+            : "text-l3 hover:bg-hover hover:text-l1"
+        }`}
+      >
+        Aa
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="阅读排版"
+          className="ccode-float-surface absolute right-0 top-[calc(100%+6px)] z-40 w-48 rounded-lg border border-field bg-raised p-2 text-xs"
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+            <span className="text-l3">字体风格</span>
+            <span className="inline-flex rounded-md bg-inset p-0.5">
+              <button
+                type="button"
+                aria-pressed={!readingSerif}
+                onClick={() => {
+                  if (readingSerif) onToggleSerif();
+                }}
+                className={`rounded-sm px-2 py-0.5 text-micro transition-colors ${
+                  !readingSerif ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:text-l1"
+                }`}
+              >
+                无衬线
+              </button>
+              <button
+                type="button"
+                aria-pressed={readingSerif}
+                onClick={() => {
+                  if (!readingSerif) onToggleSerif();
+                }}
+                className={`rounded-sm px-2 py-0.5 font-serif text-micro transition-colors ${
+                  readingSerif ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:text-l1"
+                }`}
+              >
+                衬线
+              </button>
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-hairline px-1 pt-1.5">
+            <span className="text-l3">阅读字号</span>
+            <span
+              className="flex h-6 shrink-0 items-center rounded-md bg-inset p-0.5"
+              title={`${IS_MAC ? "⌘" : "Ctrl+"}= 放大、${IS_MAC ? "⌘" : "Ctrl+"}- 缩小、${IS_MAC ? "⌘" : "Ctrl+"}0 还原`}
+            >
+              <button
+                type="button"
+                onClick={() => onChangeFont(writeReadingFont(stepReadingFont(readingFont, -1)))}
+                aria-label="缩小字号"
+                className="rounded-sm px-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+              >
+                A−
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeFont(writeReadingFont(READ_FONT_DEFAULT))}
+                title={`点一下还原默认字号（${READ_FONT_DEFAULT}px）`}
+                aria-label="还原默认字号"
+                className="rounded-sm px-1.5 font-mono text-micro tabular-nums text-l2 transition-colors hover:bg-hover hover:text-l1"
+              >
+                {readingFont}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeFont(writeReadingFont(stepReadingFont(readingFont, 1)))}
+                aria-label="放大字号"
+                className="rounded-sm px-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+              >
+                A+
+              </button>
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * 文件预览编辑器（P4）：Monaco 取代只读 pre。
  * 内容经 read_file_preview 加载（根目录约束、二进制/截断处理沿用后端），
  * 脏状态上报给调用方（预览页签的脏点），保存走 save_file_preview（原子写）。
@@ -2199,51 +2328,12 @@ function TextFilePreviewEditor({
           {ready && isMd && mode === "read" && (
             <>
               <MdToc bodyRef={mdBodyRef} watchKey={text} />
-              <button
-                type="button"
-                aria-pressed={readingSerif}
-                onClick={toggleReadingSerif}
-                title={readingSerif ? "当前为学术衬线排版，点一下切回无衬线" : "切换为学术衬线阅读排版"}
-                className={`inline-flex h-6 shrink-0 items-center rounded-md px-2 text-xs transition-colors ${
-                  readingSerif
-                    ? "bg-seg-sel font-medium text-l1"
-                    : "text-l3 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                衬线
-              </button>
-              <span
-                className="flex h-6 shrink-0 items-center rounded-md bg-inset p-0.5"
-                title={`阅读字号 ${readingFont}px（${IS_MAC ? "⌘" : "Ctrl+"}= 放大、${IS_MAC ? "⌘" : "Ctrl+"}- 缩小、${IS_MAC ? "⌘" : "Ctrl+"}0 还原）`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setReadingFont((v) => writeReadingFont(stepReadingFont(v, -1)))}
-                  aria-label="缩小字号"
-                  className="rounded-sm px-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
-                >
-                  A−
-                </button>
-                {readingFont !== READ_FONT_DEFAULT && (
-                  <button
-                    type="button"
-                    onClick={() => setReadingFont(writeReadingFont(READ_FONT_DEFAULT))}
-                    title={`点一下还原默认字号（${READ_FONT_DEFAULT}px）`}
-                    aria-label="还原默认字号"
-                    className="rounded-sm px-1 font-mono text-micro tabular-nums text-l2 transition-colors hover:bg-hover hover:text-l1"
-                  >
-                    {readingFont}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setReadingFont((v) => writeReadingFont(stepReadingFont(v, 1)))}
-                  aria-label="放大字号"
-                  className="rounded-sm px-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
-                >
-                  A+
-                </button>
-              </span>
+              <ReadingTypographyPopover
+                readingSerif={readingSerif}
+                onToggleSerif={toggleReadingSerif}
+                readingFont={readingFont}
+                onChangeFont={setReadingFont}
+              />
               <button
                 onClick={() => setFindTick((n) => n + 1)}
                 title={`在这份文件里查找（${IS_MAC ? "⌘" : "Ctrl+"}F）`}

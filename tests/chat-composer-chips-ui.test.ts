@@ -4,6 +4,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { parseClaudeAsk } from "../src/tui-ask.ts";
+import { initialNativeAsk, nativeAskForm, type NativeQuestion } from "../src/native-ask.ts";
 
 // 聊天输入框的三颗芯片（权限徽标 / 模型·思考 / 命令行渲染）：esbuild 内联打包 + JSDOM，口径同 settings-navigation-ui
 const bundle = await build({
@@ -94,6 +95,7 @@ async function mount() {
     textReads: [] as string[],
     pdfThumbs: [] as string[],
     pickDirs: [] as unknown[],
+    verifiedAdvanced: {} as Record<string, string>,
   };
   dom.window.HTMLElement.prototype.scrollIntoView = function () { this.dataset.scrolled = "1"; };
   Object.assign(dom.window, {
@@ -141,6 +143,9 @@ async function mount() {
         }
         if (command === "combo_surface") {
           return { showNativeEffort: true, effortLevels: [], launchEffort: "high", thinking: true, mixedModelsNote: null, injectEffortAllowed: true };
+        }
+        if (command === "cli_verified_advanced") {
+          return host.verifiedAdvanced;
         }
         throw new Error(`Unexpected IPC: ${command}`);
       },
@@ -624,7 +629,7 @@ test("模型菜单：Agent 停了还能接着聊时，改选「接着聊用」�
   }
 });
 
-test("等你决定卡片：照 CLI 原文摆选项，高亮项是主按钮（CTA、在最右、带键帽），总有「打开终端」", async () => {
+test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主按钮（最右带键帽），总有「打开终端」；原生模式右上角不放终端去处", async () => {
   const ui = await mount();
   try {
     const hits: string[] = [];
@@ -644,13 +649,38 @@ test("等你决定卡片：照 CLI 原文摆选项，高亮项是主按钮（CTA
     );
     assert.match(ui.el.textContent ?? "", /Switch model\?/);
     const yes = ui.button("Yes, switch to glm-other");
-    assert.match(yes.className, /bg-cta/);
+    assert.match(yes.className, /\bbg-l1\b/);
+    assert.match(yes.className, /\btext-canvas\b/);
     // 主按钮在最右：底栏最后一个按钮
     const footerButtons = Array.from(ui.el.querySelectorAll("footer button"));
     assert.equal(footerButtons[footerButtons.length - 1], yes);
     await ui.click("No, go back");
     await ui.click("打开终端");
     assert.deepEqual(hits, ["no", "terminal"]);
+
+    // 纯协议原生模式 + 错误语气：右上角不放去处（2026-11-29 起不出「查看日志」），卡片挂 data-tone="error"
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "approval:native",
+          tone: "error",
+          title: "Claude Code 要改文件 · a.ts",
+          detail: "~/proj/a.ts",
+          detailMono: true,
+          options: [
+            { label: "允许", primary: true, onClick: () => {} },
+            { label: "拒绝", tone: "deny", onClick: () => {} },
+          ],
+        },
+        nativeRuntime: true,
+        onOpenTerminal: () => {},
+      }),
+    );
+    const section = ui.el.querySelector("section");
+    assert.equal(section?.getAttribute("data-tone"), "error");
+    const top = Array.from(ui.el.querySelectorAll("header button")).map((b) => b.textContent ?? "");
+    assert.equal(top.some((t) => /查看日志|打开终端|露出终端|对不上/.test(t)), false, "纯协议原生卡片右上角不放日志 / 终端入口");
+    assert.match(ui.button("拒绝").className, /hover:text-err-text/);
   } finally {
     await ui.close();
   }
@@ -680,6 +710,35 @@ test("对话里的斜杠命令渲染成一行「命令 → 结果」，不当用
     assert.match(ui.el.textContent ?? "", /Set model to/);
     assert.equal(ui.el.querySelectorAll(".bg-chat-bubble").length, 1, "只有真正的问题是气泡");
     assert.doesNotMatch(ui.el.innerHTML, /command-name|local-command-stdout/);
+
+    // 多行命令输出（如 /usage）：等宽可折叠卡片展示，点标题可收起与展开
+    await ui.render(
+      ui.h(ui.Conversation, {
+        messages: [
+          {
+            role: "user",
+            timestamp: "t3",
+            usage: null,
+            blocks: [
+              { kind: "command", text: "/usage", toolName: null },
+              {
+                kind: "command_output",
+                text: "Estimated cost:     $0.0889\nTotal duration (API): 2s\nTotal duration (wall): 23s",
+                toolName: null,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const card = ui.el.querySelector("[data-command-card='1']") as HTMLElement;
+    assert.ok(card, "多行斜杠命令结果应渲染为轻量卡片");
+    assert.ok(card.querySelector("pre.font-mono"), "命令输出正文应使用等宽字体对齐列");
+    const toggle = card.querySelector("button[aria-expanded]") as HTMLButtonElement;
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    await ui.act(async () => toggle.click());
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(card.querySelector("pre"), null, "折叠后隐藏多行输出正文");
   } finally {
     await ui.close();
   }
@@ -788,7 +847,7 @@ test("输入框「+ → 引用项目文件」：弹层列最近改过的文件�
   }
 });
 
-test("输入框长文：换行后字占满整宽、+ 和发送挪到下一排；超出高度给渐隐和「展开」，Esc 收回", async () => {
+test("输入框长文：换行保持 + · 字 · 发送左右贴底单排（不在下方空出一排）；超出高度给渐隐和「展开」，Esc 收回", async () => {
   const ui = await mount();
   try {
     await ui.render(ui.h(ui.Composer, { onSend: async () => null, cwd: "/proj" }));
@@ -796,8 +855,8 @@ test("输入框长文：换行后字占满整宽、+ 和发送挪到下一排；
     const box = await typeInto(ui, "一句话");
     assert.equal(row().hasAttribute("data-stacked"), false, "一行时 + · 字 · 发送同一排");
     await typeInto(ui, "第一行\n第二行");
-    assert.equal(row().hasAttribute("data-stacked"), true, "有换行就换成上下两层");
-    assert.equal(ui.el.querySelector("textarea"), box, "换层不重建输入框（焦点、光标不丢）");
+    assert.equal(row().hasAttribute("data-stacked"), false, "多行也保持左右贴底单排，不在正文下方留空行");
+    assert.equal(ui.el.querySelector("textarea"), box, "不重建输入框（焦点、光标不丢）");
     assert.equal(ui.el.querySelector('button[aria-label="展开输入框"]'), null, "没超出高度不给展开");
 
     // JSDOM 不做布局：假装内容比框高、停在顶上
@@ -1563,7 +1622,7 @@ test("等你决定卡片：焦点在卡片所在的聊天区里按 Ctrl/⌘+Ente
   }
 });
 
-test("等你决定卡片：选项多或很长（Claude 审批菜单）时摆成整行列表，高亮那项序号用 CTA 并标键帽", async () => {
+test("等你决定卡片：选项多或很长（Claude 审批菜单）时摆成整行列表，高亮那项序号用 Mesa 琥珀并标键帽", async () => {
   const ui = await mount();
   try {
     const hits: number[] = [];
@@ -1581,7 +1640,8 @@ test("等你决定卡片：选项多或很长（Claude 审批菜单）时摆成�
     assert.equal(ui.el.querySelector("footer"), null, "列表时没有按钮底栏");
     const rows = Array.from(ui.el.querySelectorAll<HTMLButtonElement>('[role="listitem"]'));
     assert.deepEqual(rows.map((r) => r.textContent?.replace(/Ctrl ↵$/, "")), labels.map((l, i) => `${i + 1}${l}`));
-    assert.match(rows[0].querySelector("span")!.className, /bg-cta/);
+    assert.match(rows[0].querySelector("span")!.className, /\bbg-l1\b/);
+    assert.match(rows[0].querySelector("span")!.className, /\btext-canvas\b/);
     await ui.act(async () => rows[2].click());
     assert.deepEqual(hits, [2]);
   } finally {
@@ -2164,10 +2224,9 @@ test("出图模式：胶囊挂在输入框「+」旁边、占位字换成描述�
   }
 });
 
-test("原生模式开关在模型菜单的说明页里：点亮的家才出，点一下只回报新值；说明只剩一句（2026-11-26）", async () => {
+test("模型菜单说明页：正常原生隐藏常驻图标、仅兼容模式或新版 CLI 显示 Info 图标（2026-12-01）", async () => {
   const ui = await mount();
   try {
-    const flips: boolean[] = [];
     const props = {
       kind: "runtime",
       status: status({ agentId: "codex", model: "gpt-5.3" }),
@@ -2181,37 +2240,44 @@ test("原生模式开关在模型菜单的说明页里：点亮的家才出，�
       await ui.click("gpt-5.3");
       const hint = ui.el.querySelector<HTMLButtonElement>("[data-beta-hint]");
       assert.ok(hint);
+      assert.ok(hint.querySelector("svg.lucide-info"), "说明图标统一使用 Info，不用烧瓶");
+      assert.equal(hint.querySelector("svg.lucide-flask-conical"), null);
       await ui.act(async () => hint.click());
     };
-    await ui.render(ui.h(ui.Menu, { ...props, native: { on: false, onToggle: (on: boolean) => flips.push(on) } }));
+    // 兼容模式：保留「聊天是测试版」，用中性 Info 图标（不再用烧瓶），不再展示每对话原生模式开关
+    await ui.render(ui.h(ui.Menu, { ...props, native: { on: false, onToggle: () => {} } }));
     await openNotes();
-    assert.match(ui.el.textContent ?? "", /原生模式/);
-    assert.match(ui.el.textContent ?? "", /消息和停止直接交给 Codex/);
-    // 精简后：一行开关、一句话，不再有「通常能力」「要回终端做的」两段（2026-11-26 用户）
+    assert.match(ui.el.textContent ?? "", /聊天是测试版/);
     assert.doesNotMatch(ui.el.textContent ?? "", /通常能力|要回终端做的|从终端整理出来/);
     assert.match(ui.el.textContent ?? "", /以终端为准；.*要回终端。/);
-    const sw = ui.el.querySelector<HTMLButtonElement>('[role="switch"][aria-label="原生模式"]');
-    assert.ok(sw);
-    assert.equal(sw.getAttribute("aria-checked"), "false");
-    await ui.act(async () => sw.click());
-    assert.deepEqual(flips, [true]);
+    assert.equal(ui.el.querySelector('[role="switch"][aria-label="原生模式"]'), null);
     await ui.close();
 
+    // 正常原生开启（未超核对版本）时：右上角不再常驻说明图标
     const ui2 = await mount();
     try {
-      await ui2.render(ui2.h(ui2.Menu, props));
-      await ui2.click("gpt-5.3");
-      const hint = ui2.el.querySelector<HTMLButtonElement>("[data-beta-hint]");
-      assert.ok(hint);
-      await ui2.act(async () => hint.click());
-      assert.doesNotMatch(ui2.el.textContent ?? "", /原生模式/, "没点亮的家不出开关");
+      await ui2.render(
+        ui2.h(ui2.Menu, {
+          ...props,
+          status: status({ agentId: "claude-code", model: "claude-sonnet-4-5" }),
+          profileModels: ["claude-sonnet-4-5"],
+          native: { on: true, onToggle: () => {} },
+          onOpenTerminal: () => {},
+        }),
+      );
+      await ui2.click("claude-sonnet-4-5");
+      assert.equal(ui2.el.querySelector("[data-beta-hint]"), null, "正常原生聊天不显示右上角说明图标");
     } finally {
       await ui2.close();
     }
 
-    // 纯协议原生开启时：顶栏显「已启用」，底栏按钮切为「查看运行日志」
+    // 原生模式 + 本机 CLI 新于核对版本时：显示带点 Info 图标，点开可见版本提醒与「改用终端模式打开」
     const ui3 = await mount();
     try {
+      ui3.host.verifiedAdvanced = { "claude-code": "2.0.0" };
+      ui3.useAppStore.setState({
+        agents: [{ id: "claude-code", installed: true, version: "2.1.0" }],
+      });
       await ui3.render(
         ui3.h(ui3.Menu, {
           ...props,
@@ -2223,11 +2289,16 @@ test("原生模式开关在模型菜单的说明页里：点亮的家才出，�
       );
       await ui3.click("claude-sonnet-4-5");
       const hint = ui3.el.querySelector<HTMLButtonElement>("[data-beta-hint]");
-      assert.ok(hint);
+      assert.ok(hint, "本机 CLI 新于核对版本时显示说明图标");
+      assert.ok(hint.querySelector("svg.lucide-info"), "统一用 Info 图标");
       await ui3.act(async () => hint.click());
-      assert.match(ui3.el.textContent ?? "", /已启用/);
-      assert.match(ui3.el.textContent ?? "", /查看运行日志/);
+      assert.match(ui3.el.textContent ?? "", /原生聊天/);
+      assert.doesNotMatch(ui3.el.textContent ?? "", /测试版/);
+      assert.match(ui3.el.textContent ?? "", /比 Mesa 核对过的 2\.0\.0 新/);
+      assert.doesNotMatch(ui3.el.textContent ?? "", /运行日志/);
+      assert.ok(Array.from(ui3.el.querySelectorAll("button")).some((b) => b.textContent?.trim() === "改用终端模式打开"));
       assert.doesNotMatch(ui3.el.textContent ?? "", /切到终端/);
+      assert.equal(ui3.el.querySelector('[role="switch"]'), null);
     } finally {
       await ui3.close();
     }
@@ -2264,6 +2335,323 @@ test("原生模式的纯协议运行时（Kimi）：换模型停下按会话接�
     await openModels(ui);
     await ui.click("glm-5.2");
     assert.equal(sent.length, 1);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("原生模式原地热切模型与思考档：通道支持时走 onInlineSwitch 不重启，不在表内的模型回退重开", async () => {
+  const ui = await mount();
+  try {
+    const inlineCalls: unknown[] = [];
+    const relaunched: unknown[] = [];
+    const channel = {
+      tabId: "t1",
+      agent: "qwen",
+      kind: "acp",
+      connection: "connected",
+      sessionId: "s1",
+      transcriptPath: null,
+      sessionSeq: 0,
+      sessionSource: null,
+      turn: null,
+      approval: null,
+      liveText: null,
+      notice: null,
+      activity: null,
+      thinking: null,
+      nativeConfig: {
+        model: "qwen3-coder-plus",
+        models: ["qwen3-coder-plus", "qwen3-max"],
+        canSetModel: true,
+        effort: "medium",
+        effortOptions: ["none", "low", "medium", "high"],
+        canSetEffort: true,
+      },
+    };
+    const props = {
+      kind: "runtime",
+      channel,
+      status: status({ agentId: "qwen", model: "qwen3-coder-plus", launchModel: "qwen3-coder-plus", nativeRuntime: true }),
+      profileModels: ["qwen3-coder-plus", "qwen3-max", "custom-gw-model"],
+      modelSwitch: { kind: "direct", command: "/model {model}" },
+      effort: null,
+      submitCsiU: false,
+      onTuiCommand: () => {
+        throw new Error("原生模式不应向终端打命令");
+      },
+      onRelaunch: (patch: unknown) => relaunched.push(patch),
+      onInlineSwitch: (patch: unknown) => {
+        inlineCalls.push(patch);
+      },
+    };
+    await ui.render(ui.h(ui.Menu, props));
+    await ui.click("qwen3-coder-plus");
+    await openModels(ui);
+    // 在原生可选列表内：原地热切，不重开
+    await ui.click("qwen3-max");
+    assert.deepEqual(inlineCalls, [{ model: "qwen3-max" }]);
+    assert.deepEqual(relaunched, []);
+
+    // 不在原生可选列表内的自定义网关模型：平滑回退到重开接回
+    await ui.click("qwen3-coder-plus");
+    await openModels(ui);
+    await ui.click("custom-gw-model");
+    assert.deepEqual(relaunched, [{ model: "custom-gw-model" }]);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("审批卡（2026-11-29 参照成熟客户端）：风险写在命令上面；点了就锁住、底栏换成一行回执", async () => {
+  const ui = await mount();
+  try {
+    const hits: string[] = [];
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "channel:r1",
+          title: "Kimi 要运行一条命令",
+          preview: { kind: "command", text: "rm -rf data/raw" },
+          risk: ["会删除文件，删掉后不能撤销"],
+          lockOnReply: true,
+          options: [
+            { label: "允许", primary: true, receipt: "已允许这一次，等它接着做", onClick: () => hits.push("allow") },
+            { label: "拒绝", tone: "deny", receipt: "已拒绝，它会换个办法", onClick: () => hits.push("deny") },
+          ],
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    const risk = ui.el.querySelector('[aria-label="风险提示"]');
+    assert.ok(risk, "有风险提示");
+    assert.match(risk!.textContent ?? "", /会删除文件，删掉后不能撤销/);
+    // 风险在命令预览前面：先看到风险再看命令
+    const html = ui.el.innerHTML;
+    assert.ok(html.indexOf("风险提示") < html.indexOf("rm -rf data/raw"), "风险写在预览上面");
+    await ui.click("允许");
+    assert.deepEqual(hits, ["allow"]);
+    const footer = ui.el.querySelector("footer")!;
+    assert.match(footer.textContent ?? "", /已允许这一次，等它接着做/);
+    assert.equal(footer.querySelectorAll("button").length, 0, "点过之后按钮收起，不能连点");
+    assert.equal(ui.el.querySelector("section")!.getAttribute("aria-busy"), "true");
+    // 通道收掉这一问、来了下一问（换 key）：新卡照常可点
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "channel:r2",
+          title: "Kimi 要运行一条命令",
+          lockOnReply: true,
+          options: [{ label: "允许", primary: true, onClick: () => hits.push("allow2") }],
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    assert.equal(ui.el.querySelector('[aria-label="风险提示"]'), null, "没风险不出提示");
+    await ui.click("允许");
+    assert.deepEqual(hits, ["allow", "allow2"]);
+    assert.match(ui.el.querySelector("footer")!.textContent ?? "", /已选「允许」/, "没给回执说法时照选项名写");
+  } finally {
+    await ui.close();
+  }
+});
+
+test("提问卡：多题写明还剩几题没答、选项标序号且数字键可选；确认页点一题回去改，没答的标出来", async () => {
+  const ui = await mount();
+  try {
+    const qs: NativeQuestion[] = [
+      { question: "用哪种检验？", header: "检验", multiSelect: false, options: [{ label: "t 检验", description: "两组均值" }, { label: "Mann-Whitney", description: null }] },
+      { question: "要不要做多重比较校正？", header: "校正", multiSelect: false, options: [{ label: "要", description: null }, { label: "不要", description: null }] },
+    ];
+    const actions: unknown[] = [];
+    const st = initialNativeAsk(qs);
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: { key: "ask", title: "Claude Code 在问你", options: [], ask: { form: nativeAskForm(qs, st), pending: false, onAction: (a: unknown) => actions.push(a) } },
+        onOpenTerminal: () => {},
+      }),
+    );
+    const text = ui.el.textContent ?? "";
+    assert.match(text, /还有 2 题没答/);
+    assert.match(text, /按序号选，也可以在下面的输入框里写答案/);
+    const rows = Array.from(ui.el.querySelectorAll<HTMLButtonElement>('[role="listitem"]'));
+    assert.deepEqual(rows.map((r) => r.querySelector("kbd")?.textContent), ["1", "2"], "每项行尾标序号");
+    // 焦点在卡上时按 2 = 选第二项；焦点在「自己写」输入框里时数字是要写的字，不抢
+    rows[0].focus();
+    await ui.act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "2", bubbles: true }));
+    });
+    assert.deepEqual(actions, [{ kind: "pick", index: 1 }]);
+    ui.el.querySelector<HTMLInputElement>('input[aria-label="自己写答案"]')!.focus();
+    await ui.act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "1", bubbles: true }));
+    });
+    assert.equal(actions.length, 1, "输入框里打数字不当选项");
+
+    // 确认页：答了第一题、第二题空着
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "ask",
+          title: "Claude Code 在问你",
+          options: [],
+          ask: { form: nativeAskForm(qs, { current: 2, picks: [["t 检验"], []], free: [null, null] }), pending: false, onAction: (a: unknown) => actions.push(a) },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    const review = ui.el.textContent ?? "";
+    assert.match(review, /还有题没答，没答的会空着交上去/);
+    assert.match(review, /没答 · 点这里去答/);
+    assert.match(review, /点一题回去改/);
+    await ui.click("要不要做多重比较校正？");
+    assert.deepEqual(actions.at(-1), { kind: "tab", index: 1 }, "点那一题回去答");
+    await ui.click("提交回答");
+    assert.deepEqual(actions.at(-1), { kind: "confirm" });
+
+    // Codex requestUserInput：纯选择题（allowFree=false）隐藏自由输入框；敏感题（secret=true）渲染 password 输入框且确认页掩码
+    const codexQs: NativeQuestion[] = [
+      {
+        id: "lang",
+        question: "目标语言？",
+        header: "语言",
+        multiSelect: false,
+        allowFree: false,
+        secret: false,
+        options: [{ label: "Python", description: null }, { label: "TS", description: null }],
+      },
+      {
+        id: "tok",
+        question: "推送密钥",
+        header: "密钥",
+        multiSelect: false,
+        allowFree: true,
+        secret: true,
+        options: [],
+      },
+    ];
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "codex-ask-0",
+          title: "Codex 在问你",
+          options: [],
+          ask: { form: nativeAskForm(codexQs, initialNativeAsk(codexQs)), pending: false, onAction: () => {} },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    assert.equal(ui.el.querySelector("input"), null, "纯选择题不应渲染自由输入框");
+    assert.match(ui.el.textContent ?? "", /点选或按序号选择/);
+
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "codex-ask-1",
+          title: "Codex 在问你",
+          options: [],
+          ask: { form: nativeAskForm(codexQs, { current: 1, picks: [["Python"], []], free: [null, null] }), pending: false, onAction: () => {} },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    const pwd = ui.el.querySelector<HTMLInputElement>('input[type="password"]');
+    assert.ok(pwd, "敏感输入题应渲染 password 类型输入框");
+    assert.match(ui.el.textContent ?? "", /请在上方掩码输入框中填写/);
+
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "codex-ask-review",
+          title: "Codex 在问你",
+          options: [],
+          ask: { form: nativeAskForm(codexQs, { current: 2, picks: [["Python"], []], free: [null, "my-secret-token"] }), pending: false, onAction: () => {} },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    assert.ok(!(ui.el.textContent ?? "").includes("my-secret-token"), "确认页不得明文回显敏感内容");
+    assert.match(ui.el.textContent ?? "", /••••••/);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("其余卡片（2026-11-29）：长说明先收起可展开；启动失败的重新启动点了就锁；跳转类按钮不锁；方案卡开工留回执", async () => {
+  const ui = await mount();
+  try {
+    const hits: string[] = [];
+    const long = Array.from({ length: 8 }, (_, i) => `第 ${i + 1} 行：{"error":{"type":"rate_limit_error","message":"too many requests"}}`).join("\n");
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "conn",
+          tone: "error",
+          title: "「GLM」连接的额度用完了",
+          detail: long,
+          options: [
+            { label: "去添加连接", primary: true, onClick: () => hits.push("profiles") },
+            { label: "先不换", tone: "quiet", onClick: () => hits.push("dismiss") },
+          ],
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    const clamp = ui.el.querySelector(".line-clamp-4");
+    assert.ok(clamp, "长说明先收成 4 行");
+    await ui.click("展开全部");
+    assert.equal(ui.el.querySelector(".line-clamp-4"), null, "展开后不再截");
+    assert.ok(ui.button("收起"));
+    // 跳转类（没有回执）：点了不锁，回来还能点
+    await ui.click("去添加连接");
+    await ui.click("去添加连接");
+    assert.deepEqual(hits, ["profiles", "profiles"]);
+
+    // 启动失败卡（终端原文 + 重新启动）：重新启动点了就锁，换成回执
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "launch-failed",
+          tone: "error",
+          title: "Claude Code 没能启动",
+          options: [{ label: "重新启动", primary: true, receipt: "已重新启动，等它起来", onClick: () => hits.push("relaunch") }],
+          screen: { lines: ["Error: something"], live: false, numbered: 0, links: [], typeIn: false, keys: false, esc: false, onKey: () => {}, onOpenLink: () => {} },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    await ui.click("重新启动");
+    assert.match(ui.el.querySelector("footer")!.textContent ?? "", /已重新启动，等它起来/);
+    assert.equal(Array.from(ui.el.querySelectorAll("footer button")).length, 0, "不能连点重新启动");
+    assert.deepEqual(hits.slice(-1), ["relaunch"]);
+
+    // 方案卡：开工项带回执 = 点了就锁，其余开工项停用、改方案那一行收起
+    await ui.render(
+      ui.h(ui.Decision, {
+        decision: {
+          key: "native-plan",
+          title: "方案写好了，要按它开工吗？",
+          options: [],
+          plan: {
+            text: "1. 写测试",
+            path: null,
+            go: [
+              { label: "按方案开工（帮我批准）", primary: true, receipt: "已开工，日常操作自动放行", onClick: () => hits.push("go-auto") },
+              { label: "按方案开工（每次问我）", receipt: "已开工，改文件、跑命令前会先问你", onClick: () => hits.push("go-ask") },
+            ],
+            others: [],
+            onRevise: () => hits.push("revise"),
+            reviseReceipt: "已把意见交回去，它在改方案",
+          },
+        },
+        onOpenTerminal: () => {},
+      }),
+    );
+    await ui.act(async () => (ui.el.querySelectorAll('[role="listitem"]')[0] as HTMLButtonElement).click());
+    assert.match(ui.el.querySelector("footer")!.textContent ?? "", /已开工，日常操作自动放行/);
+    assert.equal((ui.el.querySelectorAll('[role="listitem"]')[1] as HTMLButtonElement).disabled, true);
+    assert.equal(ui.el.querySelector('input[aria-label="接着改方案：写下要改哪里"]'), null, "开工后不再给改方案");
+    assert.deepEqual(hits.slice(-1), ["go-auto"]);
   } finally {
     await ui.close();
   }

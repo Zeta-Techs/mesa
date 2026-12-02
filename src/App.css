@@ -78,10 +78,11 @@
   --color-ok-text: var(--color-done);
   --color-err: #381e24;
   --color-err-text: #f07070;
-  --color-warn: #37300f;
-  --color-warn-text: #f0c010;
-  /* 「完全访问」这类需要留心、但不是报错的状态：把警告黄往正文灰里调和一截，成一支哑光琥珀，
-     不用纯黄整行染色（2026-10-21 用户：那个黄太丑）。随主题的 warn-text / l2 变，深浅主题自动成套 */
+  /* 2026-12-01 用户拍板（方向 A）：警告黄对齐通过绿的低饱和口径，从高饱和荧光黄 #f0c010 收为暖沙琥珀 #d4a759，
+     深色底按 14% 混入当前画布，避免整段黄字与发闷底色刺眼 */
+  --color-warn: color-mix(in srgb, var(--color-warn-text) 14%, var(--color-canvas));
+  --color-warn-text: #d4a759;
+  /* 「完全访问」这类需要留心、但不是报错的状态：把暖沙色再往正文灰里调和一截，深浅主题自动成套 */
   --color-caution-text: color-mix(in srgb, var(--color-warn-text) 62%, var(--color-l2));
   /* Mesa 光标琥珀（M▁ 那一道，与图标源 / MesaMark 同值）：聊天输入框的插入符、发送钮光标块、思考强度滑块。
      品牌色不随主题换色相，只在浅色底深一档（下方 -light 覆写）；ink 是压在琥珀上的字 / 图标色 */
@@ -2640,6 +2641,9 @@ select:focus-visible {
 .ccode-chat-composer textarea,
 .ccode-chat-composer textarea:focus,
 .ccode-chat-composer textarea:focus-visible,
+.ccode-composer-box textarea,
+.ccode-composer-box textarea:focus,
+.ccode-composer-box textarea:focus-visible,
 .ccode-assistant-composer textarea,
 .ccode-assistant-composer textarea:focus,
 .ccode-assistant-composer textarea:focus-visible,
@@ -2684,21 +2688,14 @@ select:focus-visible {
 [data-theme$="-light"] .ccode-composer-box {
   box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.03);
 }
-/* 输入框里那一排（ChatComposer）：一行时「+ · 正在写的话 · 发送」，+ 和发送贴底；字一折行就换成上下两层
-   （2026-10-26 对照 Codex 网页端：左边一列 + 把长文挤成窄条）——字占满整宽在上，+ 和发送挪到下面一排。
-   三格节点不动，只换 grid 区域，换层时焦点和光标不丢 */
+/* 输入框里那一排（ChatComposer / TerminalLaunchPanel）：始终保持「+ · 正在写的话 · 发送」左右贴底单排，
+   文本折行或换行时在中列自然增高，避免切两层后单行正文下方空出一整排（2026-12-01 用户反馈） */
 .ccode-composer-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "add text send";
   align-items: end;
   column-gap: 0.25rem;
-}
-.ccode-composer-row[data-stacked] {
-  grid-template-areas:
-    "text text text"
-    "add . send";
-  row-gap: 0.125rem;
 }
 .ccode-composer-row > [data-slot="add"] {
   grid-area: add;
@@ -2901,8 +2898,61 @@ select:focus-visible {
 [data-theme$="-light"] .ccode-effort-knob {
   box-shadow: none;
 }
+/* 聊天层交互卡（审批 / 提问表单 / 方案确认 / 终端在等你 / 故障提醒，2026-11-27 贴合 Mesa 聊天三层）：
+   沿用与输入框同源的 --color-composer / --color-composer-edge 底与边，顶部 1px 琥珀微光呼应 M▁ 与发送块；
+   主动作统一走 Mesa 琥珀（与上方「等你决定」及下方发送钮同一视觉锚点，不再在非琥珀主题下冒出异色蓝块）。 */
+.ccode-decision-card {
+  --ccode-surface-base: var(--color-canvas);
+  background-color: var(--color-composer);
+  border: 1px solid var(--color-composer-edge);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-warn-text) 30%, transparent);
+  animation: ccode-pop 150ms var(--ccode-motion-ease);
+}
+.ccode-decision-card[data-tone="error"] {
+  border-color: color-mix(in srgb, var(--color-err-text) 32%, var(--color-composer-edge));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-err-text) 44%, transparent);
+}
+[data-theme$="-light"] .ccode-decision-card {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-warn-text) 38%, transparent),
+    inset 0 -1px 0 rgb(0 0 0 / 0.03);
+}
+[data-theme$="-light"] .ccode-decision-card[data-tone="error"] {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-err-text) 46%, transparent),
+    inset 0 -1px 0 rgb(0 0 0 / 0.03);
+}
+/* 卡片内的命令 / Diff 预览退回 canvas 一档，与 composer 卡片底拉开清晰层次、圆角与外卡同心 */
+.ccode-decision-preview > div {
+  background-color: var(--color-canvas);
+  border-radius: 0.5rem;
+}
+/* 卡片内自定义输入行去掉全局焦点环，聚焦态由行底色与琥珀插入符承载 */
+.ccode-decision-card input:focus,
+.ccode-decision-card input:focus-visible {
+  outline: 0;
+}
+.ccode-decision-primary {
+  transition:
+    opacity 140ms var(--ccode-motion-ease),
+    transform 140ms var(--ccode-motion-ease);
+}
+.ccode-decision-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.ccode-decision-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ccode-decision-card,
+  .ccode-decision-primary {
+    animation: none;
+    transition: none;
+  }
+}
 @media (forced-colors: active) {
-  .ccode-send-block {
+  .ccode-send-block,
+  .ccode-decision-primary {
     border: 1px solid ButtonText;
   }
 }
@@ -3443,9 +3493,9 @@ select:focus-visible {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.md-body h1:first-child,
-.md-body h2:first-child,
-.md-body h3:first-child {
+.md-body > h1:first-child,
+.md-body > h2:first-child,
+.md-body > h3:first-child {
   margin-top: 0;
 }
 .md-body h1 {
@@ -3540,10 +3590,12 @@ select:focus-visible {
   line-height: 1.6;
 }
 .md-body pre code {
+  display: block;
   background: transparent;
   border: none;
   padding: 0;
   font-size: 0.85em;
+  line-height: 1.55;
   color: inherit;
 }
 .md-body .md-code {
@@ -3579,8 +3631,10 @@ select:focus-visible {
 }
 .md-body .md-code pre {
   margin: 0;
+  padding: 0.65em 0.95em;
   border: none;
   border-radius: 0;
+  scrollbar-width: thin;
 }
 .md-body .md-mermaid {
   margin: 0.9em 0;
@@ -3817,6 +3871,16 @@ select:focus-visible {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3lh), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 3lh), transparent);
 }
+/* 实时思考流默认视窗（2026-11-27）：约 6 行、滚轮穿透不截留，由组件自动滚到底展示最新内容；溢出时顶部 1.6 行柔和渐隐，点「展开」看全文 */
+.ccode-thinking-window {
+  max-height: 9.75em;
+  max-height: calc(1lh * 6);
+  overflow: hidden;
+}
+.ccode-thinking-window-fade {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.6lh);
+  mask-image: linear-gradient(to bottom, transparent, #000 1.6lh);
+}
 .md-chat p,
 .md-chat ul,
 .md-chat ol {
@@ -3874,11 +3938,12 @@ select:focus-visible {
 .md-chat > :last-child {
   margin-bottom: 0;
 }
-/* 行内代码去描边：笔记阅读的胶囊边在对话里会把 `model` 挤成标签云。围栏代码块不动。 */
+/* 行内代码去描边：笔记阅读的胶囊边在对话里会把 `model` 挤成标签云。收紧上下内边距，避免相邻两行代码底块紧贴。围栏代码块不动。 */
 .md-chat :not(pre) > code {
   border: none;
-  padding: 0.1em 0.28em;
-  border-radius: 3px;
+  padding: 0.04em 0.32em;
+  border-radius: 4px;
+  font-size: 0.86em;
 }
 /* 对话里的链接带细下划线：只靠蓝色在长段落里和正文区分不开；悬停时线跟着实色。 */
 .md-chat a {
@@ -3948,6 +4013,7 @@ select:focus-visible {
    折叠箭头挂在标题左侧留白里，悬停 / 聚焦 / 已收起时才出现 */
 .md-chat .md-fold-head {
   position: relative;
+  margin: 1.25em 0 0.45em;
   cursor: pointer;
 }
 .md-chat .md-fold-toggle {
@@ -4030,6 +4096,25 @@ select:focus-visible {
 .md-chat .md-file-link:hover {
   text-decoration-style: solid;
   text-decoration-color: currentColor;
+}
+/* 链接包行内代码（如 [`foo.ts:1`](...)）与正文自动识别的项目文件代码：
+   统一用链接蓝 + 浅蓝底与普通行内代码拉开区分，去掉压在底块里的下划线，悬停亮底加细内描边 */
+.md-chat a:has(> code:only-child),
+.md-chat a:has(> code:only-child):hover {
+  text-decoration: none;
+}
+.md-chat a > code,
+.md-chat code.md-file-link {
+  color: var(--color-link);
+  background: color-mix(in srgb, var(--color-link) 11%, transparent);
+  text-decoration: none;
+  transition: background-color 120ms var(--ccode-motion-ease), box-shadow 120ms var(--ccode-motion-ease);
+}
+.md-chat a:hover > code,
+.md-chat code.md-file-link:hover {
+  background: color-mix(in srgb, var(--color-link) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-link) 30%, transparent);
+  text-decoration: none;
 }
 /* 商量任务书对话里的「开始」（discuss-step-start.ts）：点了去那一步开工确认；强调色 + 虚下划线，悬停转实线 */
 .md-chat .md-step-start {
@@ -4200,6 +4285,23 @@ select:focus-visible {
   font-family: var(--font-mono, monospace);
   font-size: 0.92em;
   color: var(--color-l3);
+}
+/* 流式未闭合块级公式：居中稳定占位承接正在输出的 TeX，避免在 KaTeX、报错框与左对齐裸 $$ 间来回跳闪 */
+.md-body .md-math-streaming {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.4em;
+  padding: 0.45em 0.9em;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-inset) 55%, transparent);
+  color: var(--color-l2);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.88em;
+  line-height: 1.55;
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* 有界脉冲：播 3 个周期（约 6s）后静止——状态刚变化时提示，长期无限脉冲是注意力消耗。

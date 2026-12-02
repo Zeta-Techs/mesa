@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ChevronDown, ChevronUp, Copy, ExternalLink, FolderOpen, FolderTree, History, MoreHorizontal } from "lucide-react";
 import { ConfirmDialogHost, confirmDialog } from "../components/ConfirmDialog";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
@@ -251,7 +250,7 @@ export default function FileViewerApp() {
     {
       label: revealFolderLabel(IS_MAC, IS_WINDOWS),
       icon: FolderOpen,
-      onSelect: () => void revealItemInDir(state.path).catch((reason) => setError(String(reason))),
+      onSelect: () => void invoke("reveal_in_folder", { path: state.path }).catch((reason) => setError(String(reason))),
     },
     {
       label: "复制路径",

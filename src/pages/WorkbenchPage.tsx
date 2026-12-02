@@ -890,7 +890,7 @@ function WorkbenchPage({ visible }: { visible?: boolean }) {
       if (!snap || !a || !a.requestId || snap.turn?.status !== "awaiting_approval") continue;
       const choices = approvalChoices(a, snap.agent);
       const allow = choices.find((c) => c.decision === "allow");
-      const deny = choices.find((c) => c.decision === "deny");
+      const deny = choices.find((c) => c.decision === "deny" && !c.persistent) ?? choices.find((c) => c.decision === "deny");
       if (!allow || !deny) continue;
       out[key] = {
         tabId,

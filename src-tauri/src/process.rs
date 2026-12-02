@@ -858,6 +858,53 @@ impl Drop for CaptureRegistration {
     }
 }
 
+/// 非 `capture_command_streaming` 路径（如项目助手 ACP 会话）的取消与活跃度句柄，
+/// 接入统一的 `cancel_capture(run_id)` 与 `shutdown_captures()`，Drop 时自动注销。
+pub(crate) struct CaptureHandle {
+    pub(crate) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) activity: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    _reg: CaptureRegistration,
+}
+
+impl CaptureHandle {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire) || shutting_down()
+    }
+
+    pub(crate) fn touch(&self) {
+        self.activity
+            .store(now_unix_ms(), std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn idle_ms(&self) -> u64 {
+        let last = self.activity.load(std::sync::atomic::Ordering::Acquire);
+        now_unix_ms().saturating_sub(last)
+    }
+}
+
+pub(crate) fn register_capture_handle(id: &str) -> Result<CaptureHandle, String> {
+    if shutting_down() {
+        return Err("应用正在退出，拒绝启动新进程".into());
+    }
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let activity = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(now_unix_ms()));
+    captures()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            id.to_string(),
+            ActiveCapture {
+                cancelled: cancelled.clone(),
+                activity: activity.clone(),
+            },
+        );
+    Ok(CaptureHandle {
+        cancelled,
+        activity,
+        _reg: CaptureRegistration(id.to_string()),
+    })
+}
+
 #[cfg(windows)]
 struct CaptureJob(windows_sys::Win32::Foundation::HANDLE);
 #[cfg(windows)]

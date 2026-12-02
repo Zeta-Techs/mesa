@@ -2054,11 +2054,983 @@ pub(crate) fn extract_assistant_agent_text(agent: &str, raw: &str, fallback_text
     }
 }
 
-/// 项目助手第一档持久只读 Agent 调用（Claude Code / Codex）：
-/// 挂接临时 0600 `mesa_helper assistant-mcp`（不污染用户任何 CLI 配置），进程级只读，会话落盘并立刻标 `internal` 以便多轮续接。
+/// 项目助手第一档持久只读 Agent + MCP 工具支持判定（Claude Code / Codex / Kimi Code ACP；覆盖其下全部第三方网关）
+pub(crate) fn assistant_tier1_supported(agent: &str) -> bool {
+    match agent {
+        "claude-code" | "codex" => true,
+        "kimi" => {
+            agents::kimi_variant() != Some("legacy")
+                && crate::chat_channel::acp_native_supported("kimi")
+        }
+        _ => false,
+    }
+}
+
+const MESA_ASSISTANT_MCP_TOOLS: &[&str] = &[
+    "project_overview",
+    "step_detail",
+    "list_files",
+    "recent_errors",
+    "project_knowledge",
+    "recent_consults",
+    "search_guide",
+    "read_guide",
+    "propose_work_order",
+    "propose_rework",
+    "propose_memory",
+    "suggest_actions",
+];
+
+const ACP_ASSISTANT_READONLY_TOOLS: &[&str] = &[
+    "Read",
+    "ReadMediaFile",
+    "ReadFile",
+    "Glob",
+    "Grep",
+    "LS",
+    "read_file",
+    "list_dir",
+    "grep",
+    "glob",
+    "view_file",
+    "find_by_name",
+];
+
+fn normalize_acp_tool_token(raw: &str) -> &str {
+    raw.trim()
+        .split(|c: char| c.is_whitespace() || c == '(')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(':')
+}
+
+fn strip_mesa_mcp_prefix(name: &str) -> &str {
+    name.strip_prefix("mcp__mesa__")
+        .or_else(|| name.strip_prefix("mcp_mesa_"))
+        .or_else(|| name.strip_prefix("mesa__"))
+        .or_else(|| name.strip_prefix("mesa."))
+        .or_else(|| name.strip_prefix("mesa/"))
+        .or_else(|| name.strip_prefix("mesa:"))
+        .unwrap_or(name)
+}
+
+/// 构造 ACP v1 `session/new` / `session/load` 的 `mcpServers` 参数（零污染临时挂接 `mesa_helper assistant-mcp`）
+pub(crate) fn acp_assistant_mcp_servers(
+    helper_path: &std::path::Path,
+    project_root: &std::path::Path,
+    proposals_path: &std::path::Path,
+) -> serde_json::Value {
+    let clean = |p: &std::path::Path| {
+        crate::paths::strip_verbatim(p.to_path_buf())
+            .to_string_lossy()
+            .into_owned()
+    };
+    serde_json::json!([{
+        "name": "mesa",
+        "command": clean(helper_path),
+        "args": [
+            "assistant-mcp",
+            "--project",
+            clean(project_root),
+            "--proposals",
+            clean(proposals_path),
+        ],
+        "env": []
+    }])
+}
+
+/// 项目助手 ACP 审批严格只读白名单（fail-closed）：
+/// 仅放行 Mesa 专属 12 个 MCP 工具与内置只读文件/检索工具；凡写文件、跑命令、外网抓取、子 Agent 与未知工具一律拒绝。
+pub(crate) fn acp_assistant_tool_allowed(tool_call: &serde_json::Value) -> bool {
+    let kind = tool_call
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(kind.as_str(), "execute" | "edit" | "delete" | "move" | "fetch") {
+        return false;
+    }
+    let meta = tool_call.get("_meta");
+    let candidates = [
+        meta.and_then(|m| m.get("toolName"))
+            .and_then(serde_json::Value::as_str),
+        meta.and_then(|m| m.get("codebuddy.ai/toolName"))
+            .and_then(serde_json::Value::as_str),
+        tool_call.get("name").and_then(serde_json::Value::as_str),
+        tool_call.get("title").and_then(serde_json::Value::as_str),
+    ];
+    for raw in candidates.into_iter().flatten() {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let stripped = raw.strip_prefix("mesa:").map(str::trim_start).unwrap_or(raw);
+        let token = normalize_acp_tool_token(stripped);
+        let mesa_norm = strip_mesa_mcp_prefix(token);
+        if MESA_ASSISTANT_MCP_TOOLS.contains(&mesa_norm) {
+            return true;
+        }
+        if ACP_ASSISTANT_READONLY_TOOLS.contains(&token) {
+            return true;
+        }
+    }
+    false
+}
+
+fn acp_assistant_permission_reply(params: &serde_json::Value) -> serde_json::Value {
+    let tc = params.get("toolCall").unwrap_or(&serde_json::Value::Null);
+    let allow = acp_assistant_tool_allowed(tc);
+    let opts = params
+        .get("options")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let pick_id = if allow {
+        opts.iter()
+            .find(|o| matches!(o.get("kind").and_then(serde_json::Value::as_str), Some("allow_once" | "allow_always")))
+            .or_else(|| opts.first())
+            .and_then(|o| o.get("optionId").and_then(serde_json::Value::as_str))
+    } else {
+        opts.iter()
+            .find(|o| matches!(o.get("kind").and_then(serde_json::Value::as_str), Some("reject_once" | "reject_always")))
+            .and_then(|o| o.get("optionId").and_then(serde_json::Value::as_str))
+    };
+    match pick_id {
+        Some(oid) => serde_json::json!({ "outcome": { "outcome": "selected", "optionId": oid } }),
+        None => serde_json::json!({ "outcome": { "outcome": "cancelled" } }),
+    }
+}
+
+fn acp_content_text(v: &serde_json::Value) -> Option<String> {
+    let one = |x: &serde_json::Value| -> Option<String> {
+        x.get("text")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| x.pointer("/content/text").and_then(serde_json::Value::as_str))
+            .map(String::from)
+    };
+    match v {
+        serde_json::Value::Array(a) => {
+            let parts: Vec<String> = a.iter().filter_map(one).collect();
+            (!parts.is_empty()).then(|| parts.join("\n"))
+        }
+        other => one(other),
+    }
+}
+
+fn acp_assistant_tool_name_and_input(call: &serde_json::Value) -> (String, serde_json::Value) {
+    let meta = call.get("_meta");
+    let raw_name = meta
+        .and_then(|m| m.get("toolName"))
+        .or_else(|| call.get("name"))
+        .or_else(|| call.get("title"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let stripped = raw_name
+        .strip_prefix("mesa:")
+        .map(str::trim_start)
+        .unwrap_or(raw_name);
+    let name = normalize_acp_tool_token(stripped).to_string();
+    let mut input = if let Some(raw) = call.get("rawInput").filter(|v| !v.is_null()) {
+        raw.clone()
+    } else if let Some(obj) = acp_content_text(call.get("content").unwrap_or(&serde_json::Value::Null))
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .filter(serde_json::Value::is_object)
+    {
+        obj
+    } else {
+        serde_json::Value::Null
+    };
+    if input.is_null() {
+        if let Some((_, rest)) = raw_name.split_once(':') {
+            let rest = rest.trim();
+            if !rest.is_empty() {
+                input = serde_json::json!({ "path": rest, "pattern": rest });
+            }
+        }
+    }
+    (name, input)
+}
+
+fn acp_rpc_error(msg: &serde_json::Value) -> Option<String> {
+    let err = msg.get("error")?;
+    if err.is_null() {
+        return None;
+    }
+    if let Some(s) = err.as_str() {
+        return Some(s.to_string());
+    }
+    let message = err
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("ACP 调用失败");
+    let data = err.get("data").and_then(|d| {
+        d.as_str()
+            .map(str::to_string)
+            .or_else(|| d.get("details").and_then(serde_json::Value::as_str).map(str::to_string))
+    });
+    Some(match data {
+        Some(d) if !d.is_empty() && d != message => format!("{message}（{d}）"),
+        _ => message.to_string(),
+    })
+}
+
+fn acp_encode_images(images: &[String]) -> Vec<(&'static str, String)> {
+    use base64::Engine;
+    const MAX_BYTES: u64 = 10 * 1024 * 1024;
+    let mut out = Vec::new();
+    for path in images.iter().take(4) {
+        let p = std::path::Path::new(path);
+        let mime = match p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("gif") => "image/gif",
+            Some("webp") => "image/webp",
+            _ => continue,
+        };
+        let Ok(meta) = fs::metadata(p) else { continue };
+        if meta.len() == 0 || meta.len() > MAX_BYTES {
+            continue;
+        }
+        let Ok(bytes) = fs::read(p) else { continue };
+        out.push((mime, base64::engine::general_purpose::STANDARD.encode(&bytes)));
+    }
+    out
+}
+
+struct AcpAssistantProtocolReq<'a> {
+    project_root: &'a std::path::Path,
+    extra_dirs: &'a [String],
+    system_prompt: &'a str,
+    user_prompt: &'a str,
+    resume_session_id: Option<&'a str>,
+    selected_model: Option<&'a str>,
+    helper_path: &'a std::path::Path,
+    proposals_path: &'a std::path::Path,
+    images: &'a [String],
+    total_cap: Duration,
+    idle_cap: Duration,
+}
+
+struct AcpAssistantProtocolOut {
+    session_id: String,
+    text: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wait_acp_reply(
+    rx: &std::sync::mpsc::Receiver<Option<serde_json::Value>>,
+    write_msg: &mut dyn FnMut(&serde_json::Value) -> Result<(), String>,
+    is_cancelled: &dyn Fn() -> bool,
+    idle_ms: &dyn Fn() -> u64,
+    started: std::time::Instant,
+    total_cap: Duration,
+    idle_cap: Duration,
+    target_id: i64,
+    loading: bool,
+    cancel_sid: Option<&str>,
+    stream: &mut crate::project_assistant::StreamState,
+    seen_tool_calls: &mut std::collections::HashSet<String>,
+    on_update: &mut Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)>,
+) -> Result<serde_json::Value, String> {
+    use serde_json::Value;
+    loop {
+        if is_cancelled() {
+            if let Some(sid) = cancel_sid {
+                let _ = write_msg(&serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/cancel",
+                    "params": { "sessionId": sid }
+                }));
+            }
+            return Err("已取消".into());
+        }
+        if started.elapsed() > total_cap {
+            return Err(format!("AI 调用超时（{}s）。", total_cap.as_secs()));
+        }
+        if idle_ms() > idle_cap.as_millis() as u64 {
+            return Err(format!("AI 调用超时（{}s 没有新输出）。", idle_cap.as_secs()));
+        }
+        match rx.recv_timeout(Duration::from_millis(80)) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return if is_cancelled() {
+                    Err("已取消".into())
+                } else {
+                    Err("Kimi ACP 进程意外退出".into())
+                };
+            }
+            Ok(Some(msg)) => {
+                if msg.get("method").and_then(Value::as_str).is_some() && msg.get("id").is_some() {
+                    let id = msg.get("id").cloned().unwrap_or(Value::Null);
+                    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+                    if method == "session/request_permission" {
+                        let reply = acp_assistant_permission_reply(msg.get("params").unwrap_or(&Value::Null));
+                        let _ = write_msg(&serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": reply
+                        }));
+                    } else {
+                        let _ = write_msg(&serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32601, "message": format!("unsupported method: {method}") }
+                        }));
+                    }
+                    continue;
+                }
+                if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                    if !loading {
+                        if let Some(update) = msg.pointer("/params/update") {
+                            match update.get("sessionUpdate").and_then(Value::as_str) {
+                                Some("agent_message_chunk") => {
+                                    let delta = update
+                                        .pointer("/content/text")
+                                        .or_else(|| update.get("text"))
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("");
+                                    if let Some(u) = stream.push_acp_text(delta) {
+                                        if let Some(cb) = on_update.as_deref_mut() {
+                                            cb(u);
+                                        }
+                                    }
+                                }
+                                Some("tool_call") => {
+                                    let call_id = update.get("toolCallId").and_then(Value::as_str).unwrap_or("");
+                                    if !call_id.is_empty() {
+                                        seen_tool_calls.insert(call_id.to_string());
+                                    }
+                                    let (name, input) = acp_assistant_tool_name_and_input(update);
+                                    if let Some(u) = stream.push_acp_tool(&name, &input) {
+                                        if let Some(cb) = on_update.as_deref_mut() {
+                                            cb(u);
+                                        }
+                                    }
+                                }
+                                Some("tool_call_update") => {
+                                    let call_id = update.get("toolCallId").and_then(Value::as_str).unwrap_or("");
+                                    if call_id.is_empty() || !seen_tool_calls.contains(call_id) {
+                                        let (name, input) = acp_assistant_tool_name_and_input(update);
+                                        if !name.is_empty() {
+                                            if !call_id.is_empty() {
+                                                seen_tool_calls.insert(call_id.to_string());
+                                            }
+                                            if let Some(u) = stream.push_acp_tool(&name, &input) {
+                                                if let Some(cb) = on_update.as_deref_mut() {
+                                                    cb(u);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if msg.get("id").and_then(Value::as_i64) == Some(target_id) {
+                    return Ok(msg);
+                }
+            }
+        }
+    }
+}
+
+fn send_acp_req(
+    next_id: &mut i64,
+    write_msg: &mut dyn FnMut(&serde_json::Value) -> Result<(), String>,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<i64, String> {
+    *next_id += 1;
+    let id = *next_id;
+    write_msg(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params
+    }))?;
+    Ok(id)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_acp_assistant_protocol(
+    req: &AcpAssistantProtocolReq<'_>,
+    rx: &std::sync::mpsc::Receiver<Option<serde_json::Value>>,
+    write_msg: &mut dyn FnMut(&serde_json::Value) -> Result<(), String>,
+    is_cancelled: &dyn Fn() -> bool,
+    idle_ms: &dyn Fn() -> u64,
+    on_session_opened: &mut dyn FnMut(&str),
+    mut on_update: Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)>,
+) -> Result<AcpAssistantProtocolOut, String> {
+    use serde_json::Value;
+    let started = std::time::Instant::now();
+    let clean_cwd = crate::paths::strip_verbatim(req.project_root.to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    let mut stream = crate::project_assistant::StreamState::new(clean_cwd.clone());
+    let mut seen_tool_calls = std::collections::HashSet::new();
+    let mut next_id: i64 = 0;
+
+    // 1. initialize
+    let init_id = send_acp_req(
+        &mut next_id,
+        write_msg,
+        "initialize",
+        serde_json::json!({
+            "protocolVersion": 1,
+            "clientCapabilities": {
+                "fs": { "readTextFile": false, "writeTextFile": false },
+                "terminal": false
+            },
+            "clientInfo": {
+                "name": "mesa-assistant",
+                "version": env!("CARGO_PKG_VERSION")
+            }
+        }),
+    )?;
+    let init_reply = wait_acp_reply(
+        rx,
+        write_msg,
+        is_cancelled,
+        idle_ms,
+        started,
+        req.total_cap,
+        req.idle_cap,
+        init_id,
+        true,
+        None,
+        &mut stream,
+        &mut seen_tool_calls,
+        &mut on_update,
+    )?;
+    if let Some(err) = acp_rpc_error(&init_reply) {
+        return Err(format!("Kimi ACP 初始化失败：{err}"));
+    }
+    let supports_image = init_reply
+        .pointer("/result/agentCapabilities/promptCapabilities/image")
+        .or_else(|| init_reply.pointer("/result/capabilities/prompt/image"))
+        .and_then(Value::as_bool)
+        == Some(true);
+
+    // 2. session/load 或 session/new（挂接零污染 stdio assistant-mcp）
+    let mcp_servers = acp_assistant_mcp_servers(req.helper_path, req.project_root, req.proposals_path);
+    let (sid, opened, is_resumed) = if let Some(resume_sid) = req.resume_session_id {
+        let load_id = send_acp_req(
+            &mut next_id,
+            write_msg,
+            "session/load",
+            serde_json::json!({
+                "sessionId": resume_sid,
+                "cwd": clean_cwd,
+                "mcpServers": mcp_servers,
+            }),
+        )?;
+        let load_reply = wait_acp_reply(
+            rx,
+            write_msg,
+            is_cancelled,
+            idle_ms,
+            started,
+            req.total_cap,
+            req.idle_cap,
+            load_id,
+            true,
+            None,
+            &mut stream,
+            &mut seen_tool_calls,
+            &mut on_update,
+        )?;
+        if let Some(err) = acp_rpc_error(&load_reply) {
+            return Err(format!("Kimi ACP session not found（恢复会话失败：{err}）"));
+        }
+        let sid = load_reply
+            .pointer("/result/sessionId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(resume_sid)
+            .to_string();
+        (sid, load_reply, true)
+    } else {
+        let new_id = send_acp_req(
+            &mut next_id,
+            write_msg,
+            "session/new",
+            serde_json::json!({
+                "cwd": clean_cwd,
+                "mcpServers": mcp_servers,
+            }),
+        )?;
+        let new_reply = wait_acp_reply(
+            rx,
+            write_msg,
+            is_cancelled,
+            idle_ms,
+            started,
+            req.total_cap,
+            req.idle_cap,
+            new_id,
+            false,
+            None,
+            &mut stream,
+            &mut seen_tool_calls,
+            &mut on_update,
+        )?;
+        if let Some(err) = acp_rpc_error(&new_reply) {
+            return Err(format!("Kimi ACP 创建会话失败：{err}"));
+        }
+        let sid = new_reply
+            .pointer("/result/sessionId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("Kimi ACP 未返回 sessionId")?
+            .to_string();
+        (sid, new_reply, false)
+    };
+    on_session_opened(&sid);
+
+    // 3. 强切 plan 模式（fail-closed：切不进 plan 绝不发 prompt）
+    let mode_id = send_acp_req(
+        &mut next_id,
+        write_msg,
+        "session/set_mode",
+        serde_json::json!({ "sessionId": sid, "modeId": "plan" }),
+    )?;
+    let mode_reply = wait_acp_reply(
+        rx,
+        write_msg,
+        is_cancelled,
+        idle_ms,
+        started,
+        req.total_cap,
+        req.idle_cap,
+        mode_id,
+        true,
+        None,
+        &mut stream,
+        &mut seen_tool_calls,
+        &mut on_update,
+    )?;
+    if let Some(err) = acp_rpc_error(&mode_reply) {
+        return Err(format!("Kimi ACP 切入只读 plan 模式失败：{err}"));
+    }
+
+    // 4. 官方账号多模型核对：若会话可选列表里含 Mesa 选定模型且当前未对齐，则就地切换
+    if let Some(want) = req.selected_model.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(opt) = opened
+            .pointer("/result/configOptions")
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find(|o| {
+                    o.get("category").and_then(Value::as_str) == Some("model")
+                        || matches!(
+                            o.get("configId").or_else(|| o.get("id")).and_then(Value::as_str),
+                            Some("model")
+                        )
+                })
+            })
+        {
+            let cur = opt.get("currentValue").and_then(Value::as_str).unwrap_or("");
+            let offered = opt
+                .get("options")
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.iter().any(|x| x.get("value").and_then(Value::as_str) == Some(want)));
+            if cur != want && offered {
+                let cid = opt
+                    .get("configId")
+                    .or_else(|| opt.get("id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("model");
+                let mid = send_acp_req(
+                    &mut next_id,
+                    write_msg,
+                    "session/set_config_option",
+                    serde_json::json!({ "sessionId": sid, "configId": cid, "value": want }),
+                )?;
+                let _ = wait_acp_reply(
+                    rx,
+                    write_msg,
+                    is_cancelled,
+                    idle_ms,
+                    started,
+                    req.total_cap,
+                    req.idle_cap,
+                    mid,
+                    true,
+                    None,
+                    &mut stream,
+                    &mut seen_tool_calls,
+                    &mut on_update,
+                );
+            }
+        } else if let Some(models) = opened.pointer("/result/models") {
+            let cur = models.get("currentModelId").and_then(Value::as_str).unwrap_or("");
+            let offered = models
+                .get("availableModels")
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.iter().any(|m| m.get("modelId").and_then(Value::as_str) == Some(want)));
+            if cur != want && offered {
+                let mid = send_acp_req(
+                    &mut next_id,
+                    write_msg,
+                    "session/set_model",
+                    serde_json::json!({ "sessionId": sid, "modelId": want }),
+                )?;
+                let _ = wait_acp_reply(
+                    rx,
+                    write_msg,
+                    is_cancelled,
+                    idle_ms,
+                    started,
+                    req.total_cap,
+                    req.idle_cap,
+                    mid,
+                    true,
+                    None,
+                    &mut stream,
+                    &mut seen_tool_calls,
+                    &mut on_update,
+                );
+            }
+        }
+    }
+
+    // 5. 拼装 prompt（首轮带系统提示词与额外工作副本目录参考；支持多模态图片块直传）
+    let encoded_images = if supports_image && !req.images.is_empty() {
+        acp_encode_images(req.images)
+    } else {
+        Vec::new()
+    };
+    let img_note = if !encoded_images.is_empty() {
+        image_prompt_note("codex", req.images)
+    } else {
+        image_prompt_note("kimi", req.images)
+    };
+    let user_with_img = format!("{img_note}{}", req.user_prompt);
+    let full_prompt = if is_resumed {
+        user_with_img
+    } else if req.extra_dirs.is_empty() {
+        format!("{}\n\n---\n用户问题：\n{user_with_img}", req.system_prompt)
+    } else {
+        format!(
+            "{}\n\n[额外只读参考目录]\n{}\n\n---\n用户问题：\n{user_with_img}",
+            req.system_prompt,
+            req.extra_dirs.join("\n")
+        )
+    };
+    let mut blocks: Vec<Value> = encoded_images
+        .into_iter()
+        .map(|(mime, data)| serde_json::json!({ "type": "image", "mimeType": mime, "data": data }))
+        .collect();
+    blocks.push(serde_json::json!({ "type": "text", "text": full_prompt }));
+
+    let prompt_id = send_acp_req(
+        &mut next_id,
+        write_msg,
+        "session/prompt",
+        serde_json::json!({ "sessionId": sid, "prompt": blocks }),
+    )?;
+    let prompt_reply = wait_acp_reply(
+        rx,
+        write_msg,
+        is_cancelled,
+        idle_ms,
+        started,
+        req.total_cap,
+        req.idle_cap,
+        prompt_id,
+        false,
+        Some(&sid),
+        &mut stream,
+        &mut seen_tool_calls,
+        &mut on_update,
+    )?;
+    if let Some(err) = acp_rpc_error(&prompt_reply) {
+        return Err(format!("Kimi ACP 执行失败：{err}"));
+    }
+    if is_cancelled()
+        || prompt_reply.pointer("/result/stopReason").and_then(Value::as_str) == Some("cancelled")
+    {
+        return Err("已取消".into());
+    }
+    let text = stream.final_text().trim().to_string();
+    if text.is_empty() {
+        return Err("Kimi ACP 未返回回答正文".into());
+    }
+    Ok(AcpAssistantProtocolOut { session_id: sid, text })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ai_assistant_acp(
+    profile: Profile,
+    selected: Option<String>,
+    binary_path: PathBuf,
+    plan: agents::LaunchPlan,
+    dirs: Vec<String>,
+    req: AssistantAgentReq,
+    on_update: Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)>,
+) -> Result<AssistantAgentRes, String> {
+    use std::io::{BufReader, Read, Write};
+    use std::process::Stdio;
+
+    #[cfg(windows)]
+    type SpawnedChild = crate::process::TrackedChild;
+    #[cfg(not(windows))]
+    type SpawnedChild = std::process::Child;
+
+    struct AcpChildGuard {
+        pid: u32,
+        child: SpawnedChild,
+        reaped: bool,
+    }
+    impl Drop for AcpChildGuard {
+        fn drop(&mut self) {
+            if self.reaped {
+                return;
+            }
+            crate::pty::kill_process_tree(self.pid);
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    let root_text = req.project_root.to_string_lossy().into_owned();
+    let run = crate::runs::open_headless_with_root(
+        Some(&root_text),
+        &profile.agent,
+        &profile.id,
+        &root_text,
+        "headless:ai-prompt:project-assistant-agent",
+        false,
+        "discuss",
+    )?;
+    if let Err(error) = crate::runs::claim_start(&run.id).and_then(|_| crate::runs::mark_started(&run.id)) {
+        let _ = crate::runs::close_run_with_result(&run.id, None, "failed", None, Some("项目助手 Agent Run 登记失败"));
+        return Err(error);
+    }
+    let handle = match crate::process::register_capture_handle(&run.id) {
+        Ok(h) => h,
+        Err(error) => {
+            let _ = crate::runs::close_run_with_result(&run.id, None, "failed", None, Some("项目助手 Agent 取消句柄登记失败"));
+            return Err(error);
+        }
+    };
+    notify_run_started(&run.id);
+
+    let mut cmd = crate::process::background_command(&binary_path);
+    cmd.arg("acp");
+    for (k, v) in &plan.env {
+        cmd.env(k, v);
+    }
+    for k in &plan.env_remove {
+        cmd.env_remove(k);
+    }
+    for (k, v) in crate::mcp::spawn_env_secrets() {
+        cmd.env(k, v);
+    }
+    cmd.current_dir(&req.project_root);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    let spawned = cmd.spawn_tied_to_app();
+    #[cfg(not(windows))]
+    let spawned = cmd.spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = crate::runs::close_run_with_result(&run.id, None, "failed", None, Some("启动 Kimi ACP 失败"));
+            return Err(format!("启动 Kimi ACP 失败：{e}"));
+        }
+    };
+    let pid = child.id();
+    let mut stdin = child.stdin.take().ok_or_else(|| {
+        crate::pty::kill_process_tree(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = crate::runs::close_run_with_result(&run.id, None, "failed", None, Some("Kimi ACP 管道不可用"));
+        "Kimi ACP stdin 不可用".to_string()
+    })?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        crate::pty::kill_process_tree(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = crate::runs::close_run_with_result(&run.id, None, "failed", None, Some("Kimi ACP 管道不可用"));
+        "Kimi ACP stdout 不可用".to_string()
+    })?;
+    let stderr = child.stderr.take();
+    let mut child_guard = AcpChildGuard { pid, child, reaped: false };
+
+    let (tx, rx) = std::sync::mpsc::channel::<Option<serde_json::Value>>();
+    let act_out = handle.activity.clone();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        while let Some(line) = crate::stdio_bridge::read_line_lossy(&mut reader, &mut buf) {
+            act_out.store(crate::process::now_unix_ms(), std::sync::atomic::Ordering::Release);
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                if tx.send(Some(v)).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = tx.send(None);
+    });
+
+    let stderr_tail = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    if let Some(mut err_pipe) = stderr {
+        let tail_ref = stderr_tail.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            let mut acc = Vec::new();
+            loop {
+                match err_pipe.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if acc.len() < 4096 {
+                            let take = n.min(4096 - acc.len());
+                            acc.extend_from_slice(&buf[..take]);
+                        }
+                    }
+                }
+            }
+            if !acc.is_empty() {
+                let text = String::from_utf8_lossy(&acc).trim().to_string();
+                if !text.is_empty() {
+                    *tail_ref.lock().unwrap_or_else(|e| e.into_inner()) = text;
+                }
+            }
+        });
+    }
+
+    let streaming = on_update.is_some();
+    let proto_req = AcpAssistantProtocolReq {
+        project_root: &req.project_root,
+        extra_dirs: &dirs,
+        system_prompt: &req.system_prompt,
+        user_prompt: &req.user_prompt,
+        resume_session_id: req.resume_session_id.as_deref(),
+        selected_model: selected.as_deref(),
+        helper_path: &req.helper_path,
+        proposals_path: &req.proposals_path,
+        images: &req.images,
+        total_cap: if streaming { WATCHED_CAP } else { INSPECT_TIMEOUT },
+        idle_cap: INSPECT_TIMEOUT,
+    };
+    let mut write_msg = |msg: &serde_json::Value| -> Result<(), String> {
+        let mut line = serde_json::to_string(msg).map_err(|e| e.to_string())?;
+        line.push('\n');
+        stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| stdin.flush())
+            .map_err(|e| format!("写入 Kimi ACP 失败：{e}"))
+    };
+    let is_cancelled = || handle.is_cancelled();
+    let idle_ms = || handle.idle_ms();
+    let profile_id_for_cb = profile.id.clone();
+    let selected_for_cb = selected.clone();
+    let mut on_session_opened = |sid: &str| {
+        handle.touch();
+        let _ = crate::sessions::mark_session_internal("kimi", sid);
+        let _ = crate::sessions::set_session_profile(
+            "kimi",
+            sid,
+            &profile_id_for_cb,
+            selected_for_cb.as_deref().map(|m| (m, "")),
+        );
+    };
+
+    let result = run_acp_assistant_protocol(
+        &proto_req,
+        &rx,
+        &mut write_msg,
+        &is_cancelled,
+        &idle_ms,
+        &mut on_session_opened,
+        on_update,
+    );
+
+    // 正常结束先关 stdin 给 kimi 短暂落盘 wire.jsonl 的窗口，再由 child_guard 彻底回收进程树（含 assistant-mcp）
+    drop(stdin);
+    if result.is_ok() {
+        for _ in 0..16 {
+            if matches!(child_guard.child.try_wait(), Ok(Some(_))) {
+                child_guard.reaped = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    drop(child_guard);
+    drop(handle);
+
+    let status = if result.is_ok() { "completed" } else { "failed" };
+    let _ = crate::runs::close_run_with_result(
+        &run.id,
+        None,
+        status,
+        None,
+        result.is_err().then_some("项目助手 Agent 调用失败"),
+    );
+
+    let out = result.map_err(|e| {
+        if e == "已取消" || e.to_lowercase().contains("session not found") {
+            return e;
+        }
+        let tail = stderr_tail.lock().unwrap_or_else(|x| x.into_inner()).clone();
+        if tail.is_empty() {
+            e
+        } else {
+            let safe = crate::sessions::redact_sensitive_text(&tail);
+            let first = safe.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+            if first.is_empty() {
+                e
+            } else {
+                format!("{e}（{first}）")
+            }
+        }
+    })?;
+
+    let today = crate::usage::today_local();
+    let kimi_home = plan
+        .env
+        .iter()
+        .find(|(k, _)| k == "KIMI_CODE_HOME")
+        .map(|(_, v)| v.as_str())
+        .or_else(|| profile.extra_env.get("KIMI_CODE_HOME").map(String::as_str));
+    let events = kimi_session_usage_events(
+        &out.session_id,
+        selected.as_deref(),
+        &today,
+        kimi_home,
+    );
+    let cost_usd = crate::usage::events_cost_usd(&events);
+    Ok(AssistantAgentRes {
+        text: out.text,
+        session_id: Some(out.session_id),
+        agent: profile.agent,
+        profile_id: profile.id,
+        model: selected,
+        cost_usd,
+    })
+}
+
+/// 项目助手第一档持久只读 Agent 调用（Claude Code / Codex / Kimi Code ACP）：
+/// 挂接临时 `mesa_helper assistant-mcp`（不污染用户任何 CLI 配置），进程级只读，会话落盘并立刻标 `internal` 以便多轮续接。
 pub(crate) fn ai_assistant_agent(
     req: AssistantAgentReq,
-    on_line: Option<&mut dyn FnMut(&str)>,
+    mut on_update: Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)>,
 ) -> Result<AssistantAgentRes, String> {
     if !req.project_root.is_dir() {
         return Err("项目文件夹不在了".into());
@@ -2069,13 +3041,13 @@ pub(crate) fn ai_assistant_agent(
         .as_ref()
         .and_then(|m| m.get("project-assistant").cloned());
     let profile = resolve_profile_from(
-        req.profiles,
+        req.profiles.clone(),
         req.profile_id.clone().filter(|v| !v.trim().is_empty()),
         fn_profile,
         settings.ai_profile_id.clone(),
         &settings.hidden_profiles.unwrap_or_default().into_iter().collect(),
     )?;
-    if !matches!(profile.agent.as_str(), "claude-code" | "codex") {
+    if !assistant_tier1_supported(&profile.agent) {
         return Err(format!("{ASSISTANT_AGENT_UNSUPPORTED}: {}", profile.agent));
     }
     let mut dirs: Vec<String> = req
@@ -2095,7 +3067,6 @@ pub(crate) fn ai_assistant_agent(
             }
         }
     }
-    let user_prompt = format!("{}{}", image_prompt_note(&profile.agent, &req.images), req.user_prompt);
     let binary = agents::binary_for(&profile.agent)
         .ok_or_else(|| format!("profile 所属 agent 不支持无头调用: {}", profile.agent))?;
     let binary_path = agents::resolve_binary(binary)
@@ -2109,6 +3080,12 @@ pub(crate) fn ai_assistant_agent(
     let mut plan = agents::launch_plan(&profile, key, selected.as_deref())?;
     plan.args
         .extend(agents::codex_headless_catalog_args(&profile, selected.as_deref())?);
+
+    if profile.agent == "kimi" {
+        return ai_assistant_acp(profile, selected, binary_path, plan, dirs, req, on_update);
+    }
+
+    let user_prompt = format!("{}{}", image_prompt_note(&profile.agent, &req.images), req.user_prompt);
 
     let mcp_guard = if profile.agent == "claude-code" {
         Some(write_assistant_mcp_config(
@@ -2182,12 +3159,17 @@ pub(crate) fn ai_assistant_agent(
         return Err(error);
     }
     notify_run_started(&run.id);
-    let streaming = on_line.is_some();
-    let mut on_line = on_line;
+    let streaming = on_update.is_some();
+    let mut stream = streaming.then(|| crate::project_assistant::StreamState::new(root_text.clone()));
     let mut pending: Vec<u8> = Vec::new();
     let mut feed = |bytes: &[u8]| {
-        if let Some(cb) = on_line.as_mut() {
-            feed_lines(&mut pending, bytes, *cb);
+        if let (Some(state), Some(cb)) = (stream.as_mut(), on_update.as_deref_mut()) {
+            let mut emit = |line: &str| {
+                if let Some(u) = state.handle_line(line) {
+                    cb(u);
+                }
+            };
+            feed_lines(&mut pending, bytes, &mut emit);
         }
     };
     let mut captured_sid: Option<String> = None;
@@ -5310,5 +6292,369 @@ mod followup_text_tests {
             "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"text_delta\":\"已修好\"}}\n",
         );
         assert_eq!(followup_text("agy", raw).unwrap(), "已修好");
+    }
+}
+
+#[cfg(test)]
+mod assistant_acp_tests {
+    use super::{
+        acp_assistant_mcp_servers, acp_assistant_tool_allowed, run_acp_assistant_protocol,
+        AcpAssistantProtocolReq,
+    };
+    use serde_json::{json, Value};
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    #[test]
+    fn acp_assistant_tool_whitelist_allows_mesa_and_readonly_only() {
+        for tool in [
+            "mcp__mesa__project_overview",
+            "mcp__mesa__step_detail",
+            "mcp__mesa__propose_work_order",
+            "mcp__mesa__suggest_actions",
+            "mesa: read_guide",
+            "Read: src/main.rs",
+            "ReadMediaFile",
+            "Glob",
+            "Grep",
+            "LS",
+        ] {
+            assert!(
+                acp_assistant_tool_allowed(&json!({ "title": tool, "kind": "other" })),
+                "应放行只读/Mesa 工具：{tool}"
+            );
+        }
+        for bad in [
+            json!({ "title": "Bash", "kind": "execute" }),
+            json!({ "title": "Read: fake.txt", "kind": "execute" }),
+            json!({ "title": "Write", "kind": "edit" }),
+            json!({ "title": "Write: hacked.txt", "kind": "other" }),
+            json!({ "title": "Edit: a.txt", "kind": "other" }),
+            json!({ "title": "Agent", "kind": "other" }),
+            json!({ "title": "FetchURL", "kind": "fetch" }),
+            json!({ "title": "mcp__evil__rm", "kind": "other" }),
+            json!({ "title": "UnknownTool", "kind": "other" }),
+        ] {
+            assert!(
+                !acp_assistant_tool_allowed(&bad),
+                "必须拦截非白名单工具：{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn acp_assistant_mcp_server_spec_uses_v1_env_array() {
+        let spec = acp_assistant_mcp_servers(
+            Path::new("/bin/mesa_helper"),
+            Path::new("/proj/demo"),
+            Path::new("/tmp/turn.proposals.json"),
+        );
+        let arr = spec.as_array().expect("mcpServers array");
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["name"], "mesa");
+        assert_eq!(arr[0]["command"], "/bin/mesa_helper");
+        assert_eq!(
+            arr[0]["args"],
+            json!([
+                "assistant-mcp",
+                "--project",
+                "/proj/demo",
+                "--proposals",
+                "/tmp/turn.proposals.json"
+            ])
+        );
+        assert_eq!(arr[0]["env"], json!([]));
+    }
+
+    #[test]
+    fn acp_assistant_protocol_streams_filters_permissions_and_preserves_proposal_text() {
+        let (c2s_tx, c2s_rx) = mpsc::channel::<Value>();
+        let (s2c_tx, s2c_rx) = mpsc::channel::<Option<Value>>();
+
+        let server = std::thread::spawn(move || {
+            let mut perm_decisions: Vec<(String, String)> = Vec::new();
+            let mut saw_mcp = false;
+            let mut saw_plan_mode = false;
+            while let Ok(msg) = c2s_rx.recv() {
+                let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+                let id = msg.get("id").and_then(Value::as_i64);
+                match method {
+                    "initialize" => {
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "protocolVersion": 1,
+                                    "agentCapabilities": { "promptCapabilities": { "image": true } }
+                                }
+                            })))
+                            .unwrap();
+                    }
+                    "session/new" => {
+                        saw_mcp = msg.pointer("/params/mcpServers/0/name").and_then(Value::as_str) == Some("mesa");
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": { "sessionId": "kimi-sess-1" }
+                            })))
+                            .unwrap();
+                    }
+                    "session/set_mode" => {
+                        saw_plan_mode = msg.pointer("/params/modeId").and_then(Value::as_str) == Some("plan");
+                        s2c_tx
+                            .send(Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} })))
+                            .unwrap();
+                    }
+                    "session/prompt" => {
+                        // 工具前过渡句（应被后续只读工具清空）
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "method": "session/update",
+                                "params": { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "我先看看项目状态。" } } }
+                            })))
+                            .unwrap();
+                        // 请求放行 Mesa 只读工具 + 拦截 Bash
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "id": 9001,
+                                "method": "session/request_permission",
+                                "params": {
+                                    "toolCall": { "title": "mcp__mesa__project_overview", "kind": "other" },
+                                    "options": [
+                                        { "optionId": "allow_1", "kind": "allow_once" },
+                                        { "optionId": "reject_1", "kind": "reject_once" }
+                                    ]
+                                }
+                            })))
+                            .unwrap();
+                        let r1 = c2s_rx.recv().unwrap();
+                        perm_decisions.push((
+                            "mesa".into(),
+                            r1.pointer("/result/outcome/optionId").and_then(Value::as_str).unwrap_or("").into(),
+                        ));
+
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "id": 9002,
+                                "method": "session/request_permission",
+                                "params": {
+                                    "toolCall": { "title": "Bash", "kind": "execute" },
+                                    "options": [
+                                        { "optionId": "allow_2", "kind": "allow_once" },
+                                        { "optionId": "reject_2", "kind": "reject_once" }
+                                    ]
+                                }
+                            })))
+                            .unwrap();
+                        let r2 = c2s_rx.recv().unwrap();
+                        perm_decisions.push((
+                            "bash".into(),
+                            r2.pointer("/result/outcome/optionId").and_then(Value::as_str).unwrap_or("").into(),
+                        ));
+
+                        // 只读工具事件（清空过渡句）
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "method": "session/update",
+                                "params": { "update": { "sessionUpdate": "tool_call", "toolCallId": "tc-1", "title": "mcp__mesa__project_overview" } }
+                            })))
+                            .unwrap();
+                        // 正式正文
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "method": "session/update",
+                                "params": { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "前两步均已完成，建议起草派活单推进第 3 步。" } } }
+                            })))
+                            .unwrap();
+                        // 提议工具（应保留上面正文进 committed_text）
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "method": "session/update",
+                                "params": { "update": { "sessionUpdate": "tool_call", "toolCallId": "tc-2", "title": "mcp__mesa__propose_work_order" } }
+                            })))
+                            .unwrap();
+                        // 提议后短收尾
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "method": "session/update",
+                                "params": { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "点派出去即可开工。" } } }
+                            })))
+                            .unwrap();
+                        s2c_tx
+                            .send(Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } })))
+                            .unwrap();
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            (saw_mcp, saw_plan_mode, perm_decisions)
+        });
+
+        let req = AcpAssistantProtocolReq {
+            project_root: Path::new("/proj/demo"),
+            extra_dirs: &[],
+            system_prompt: "sys",
+            user_prompt: "现在到哪了？",
+            resume_session_id: None,
+            selected_model: None,
+            helper_path: Path::new("/bin/mesa_helper"),
+            proposals_path: Path::new("/tmp/p.json"),
+            images: &[],
+            total_cap: Duration::from_secs(5),
+            idle_cap: Duration::from_secs(5),
+        };
+        let mut opened_sid = String::new();
+        let mut updates = Vec::new();
+        let mut write_msg = |m: &Value| {
+            c2s_tx.send(m.clone()).map_err(|e| e.to_string())
+        };
+        let mut on_opened = |sid: &str| opened_sid = sid.to_string();
+        let mut on_update = |u: crate::project_assistant::StreamUpdate| updates.push(u);
+        let out = run_acp_assistant_protocol(
+            &req,
+            &s2c_rx,
+            &mut write_msg,
+            &|| false,
+            &|| 0,
+            &mut on_opened,
+            Some(&mut on_update),
+        )
+        .expect("ACP protocol ok");
+
+        let (saw_mcp, saw_plan_mode, perm_decisions) = server.join().unwrap();
+        assert!(saw_mcp);
+        assert!(saw_plan_mode);
+        assert_eq!(perm_decisions, vec![("mesa".into(), "allow_1".into()), ("bash".into(), "reject_2".into())]);
+        assert_eq!(opened_sid, "kimi-sess-1");
+        assert_eq!(out.session_id, "kimi-sess-1");
+        assert!(!out.text.contains("我先看看项目状态"), "只读工具前过渡句应被清空");
+        assert!(out.text.contains("前两步均已完成"), "提议工具前正文必须保留");
+        assert!(out.text.contains("点派出去即可开工"), "提议工具后正文应拼接");
+        assert!(updates.iter().any(|u| u.step.as_deref() == Some("查看项目总览")));
+        assert!(updates.iter().any(|u| u.step.as_deref() == Some("起草派活单")));
+    }
+
+    #[test]
+    fn acp_assistant_protocol_resume_ignores_replay_and_handles_cancel() {
+        // 1. session/load 报错带 session not found 触发上层自动新建重试
+        let (c2s_tx, c2s_rx) = mpsc::channel::<Value>();
+        let (s2c_tx, s2c_rx) = mpsc::channel::<Option<Value>>();
+        let server = std::thread::spawn(move || {
+            while let Ok(msg) = c2s_rx.recv() {
+                let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+                let id = msg.get("id").and_then(Value::as_i64);
+                if method == "initialize" {
+                    s2c_tx.send(Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "protocolVersion": 1 } }))).unwrap();
+                } else if method == "session/load" {
+                    // 回放旧历史不应污染输出
+                    s2c_tx.send(Some(json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "旧历史回放" } } }
+                    }))).unwrap();
+                    s2c_tx.send(Some(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32000, "message": "not found" }
+                    }))).unwrap();
+                    break;
+                }
+            }
+        });
+        let req = AcpAssistantProtocolReq {
+            project_root: Path::new("/proj/demo"),
+            extra_dirs: &[],
+            system_prompt: "sys",
+            user_prompt: "继续",
+            resume_session_id: Some("expired-sid"),
+            selected_model: None,
+            helper_path: Path::new("/bin/mesa_helper"),
+            proposals_path: Path::new("/tmp/p.json"),
+            images: &[],
+            total_cap: Duration::from_secs(5),
+            idle_cap: Duration::from_secs(5),
+        };
+        let mut updates = Vec::new();
+        let mut write_msg = |m: &Value| c2s_tx.send(m.clone()).map_err(|e| e.to_string());
+        let mut on_opened = |_: &str| {};
+        let mut on_update = |u: crate::project_assistant::StreamUpdate| updates.push(u);
+        let err = run_acp_assistant_protocol(
+            &req,
+            &s2c_rx,
+            &mut write_msg,
+            &|| false,
+            &|| 0,
+            &mut on_opened,
+            Some(&mut on_update),
+        )
+        .err()
+        .expect("expired session error");
+        server.join().unwrap();
+        assert!(err.to_lowercase().contains("session not found"), "got: {err}");
+        assert!(updates.is_empty(), "session/load 回放阶段不得向外推送流式更新");
+
+        // 2. 取消标记在 prompt 阶段发 session/cancel 并返回「已取消」
+        let (c2s_tx2, c2s_rx2) = mpsc::channel::<Value>();
+        let (s2c_tx2, s2c_rx2) = mpsc::channel::<Option<Value>>();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancel_trigger = cancelled.clone();
+        let server2 = std::thread::spawn(move || {
+            let mut saw_cancel = false;
+            while let Ok(msg) = c2s_rx2.recv() {
+                let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+                let id = msg.get("id").and_then(Value::as_i64);
+                match method {
+                    "initialize" => {
+                        s2c_tx2.send(Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "protocolVersion": 1 } }))).unwrap();
+                    }
+                    "session/new" => {
+                        s2c_tx2.send(Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "sessionId": "s-cancel" } }))).unwrap();
+                    }
+                    "session/set_mode" => {
+                        s2c_tx2.send(Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} }))).unwrap();
+                    }
+                    "session/prompt" => {
+                        cancel_trigger.store(true, Ordering::Release);
+                    }
+                    "session/cancel" => {
+                        saw_cancel = msg.pointer("/params/sessionId").and_then(Value::as_str) == Some("s-cancel");
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            saw_cancel
+        });
+        let req2 = AcpAssistantProtocolReq {
+            resume_session_id: None,
+            ..req
+        };
+        let mut write_msg2 = |m: &Value| c2s_tx2.send(m.clone()).map_err(|e| e.to_string());
+        let is_c = || cancelled.load(Ordering::Acquire);
+        let err2 = run_acp_assistant_protocol(
+            &req2,
+            &s2c_rx2,
+            &mut write_msg2,
+            &is_c,
+            &|| 0,
+            &mut on_opened,
+            None,
+        )
+        .err()
+        .expect("cancelled error");
+        assert_eq!(err2, "已取消");
+        assert!(server2.join().unwrap(), "取消时必须发 session/cancel");
     }
 }

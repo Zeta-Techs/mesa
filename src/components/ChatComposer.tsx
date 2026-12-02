@@ -30,8 +30,9 @@ import { firstImageItem, imageExtFromMime } from "../terminal-input";
 import { saveClipboardImage } from "../clipboard-image";
 import {
   filterSlashCommands,
-  slashCommandsFor,
+  mergeSlashCommands,
   slashQueryOf,
+  type DynamicSlashCommand,
 } from "../slash-commands";
 import { imeBlocksEnter } from "../ime-guard";
 import { escInterruptSafe } from "../agent-caps";
@@ -50,6 +51,14 @@ import { quotePayload, type ChatQuote } from "../chat-navigation";
 import { applyPrompt, filterPrompts, promptLabel, promptPreview, type PromptItem } from "../prompts";
 import { usePromptStore } from "../prompt-store";
 import { parseBtwInput } from "../chat-aside";
+import {
+  clearComposerDraft,
+  formatByteSize,
+  isDraftEmpty,
+  migrateComposerDraft,
+  readComposerDraft,
+  writeComposerDraft,
+} from "../composer-drafts";
 
 /** 按扩展名认图片附件（选来的、读不出缩略图的也要算） */
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|heic|heif|tiff?)$/i;
@@ -438,6 +447,7 @@ export default function ChatComposer({
   narrow = false,
   cwd = null,
   mesaCommands = [],
+  dynamicSlashCommands = null,
   recallHistory = [],
   tone = null,
   toneFlash: toneFlashGiven,
@@ -456,6 +466,11 @@ export default function ChatComposer({
   onAside = null,
   floatingFooter = false,
   onEmptySlideSettled,
+  draftKey = null,
+  queueTray = null,
+  onEditLatestQueued = null,
+  onImmediateSend = null,
+  onTriggerQueuedSendNow = null,
 }: {
   disabled?: boolean;
   busy?: boolean;
@@ -463,6 +478,16 @@ export default function ChatComposer({
   skills?: SkillDto[];
   mcps?: McpServerDto[];
   onSend: (text: string) => Promise<string | null>;
+  /** 按对话持久化草稿键（session:<id> 或 tab:<id>）；切走与重开后自动还原，发送成功后清除 */
+  draftKey?: string | null;
+  /** 停靠在输入框正上方的待发队列卡（原生模式排队消息） */
+  queueTray?: ReactNode;
+  /** 输入框全空按 ↑ 时优先进入最新一条 ACP 排队消息的原地编辑；返回 true 表示已接管 */
+  onEditLatestQueued?: (() => boolean) | null;
+  /** 回合进行中按 ⌘/Ctrl+Enter 且输入框有内容时直接立即发送（停当前轮并发这一句） */
+  onImmediateSend?: ((text: string) => Promise<string | null>) | null;
+  /** 回合进行中按 ⌘/Ctrl+Enter 且输入框为空时触发当前队首「立即发送」；返回 true 表示已触发 */
+  onTriggerQueuedSendNow?: (() => boolean) | null;
   /** 聊天层常驻挂载仅隐藏后，可见性翻转时重新聚焦输入框（替代挂载期一次性 autofocus） */
   focusWhen?: boolean;
   /** 当前 Agent id：斜杠命令面板按 Agent 出命令清单 */
@@ -489,6 +514,8 @@ export default function ChatComposer({
   cwd?: string | null;
   /** 斜杠面板上半组「Mesa」操作（由 Mesa 执行，不写进终端） */
   mesaCommands?: MesaCommand[];
+  /** CLI 原生协议实时通告的斜杠命令清单（ACP available_commands_update / Claude init） */
+  dynamicSlashCommands?: readonly DynamicSlashCommand[] | null;
   /** 自己发过的话（最近的在前）：输入框为空时按 ↑ 取第一条，接着 ↑ / ↓ 在这串里走 */
   recallHistory?: readonly string[];
   /** 权限写在输入框本身上（2026-10-22）：切到完全访问时上沿亮一下 caution 细线再淡掉（不常驻）；只讨论虚线框。其余档不加任何东西 */
@@ -572,13 +599,37 @@ export default function ChatComposer({
   // edit：从对话里点进来接着改的图（标注台给改图提示与常用说法；标过的话发送时另写一行原图路径，AI 改图要用原图）
   // shared：url 是从聊天图片缓存借来的（image-cache），用完还回去，不能自己 revoke
   const [attachments, setAttachments] = useState<
-    { path: string; url: string | null; phoneId?: string; markup?: Markup; thumb?: string; edit?: boolean; shared?: boolean }[]
+    {
+      path: string;
+      url: string | null;
+      phoneId?: string;
+      markup?: Markup;
+      thumb?: string;
+      edit?: boolean;
+      shared?: boolean;
+      size?: number | null;
+    }[]
   >([]);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
-  // 卸载时回收所有 object URL（借来的还回去）
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const quoteRef = useRef(quote);
+  quoteRef.current = quote;
+  const draftKeyRef = useRef<string | null>(draftKey);
+  draftKeyRef.current = draftKey;
+  const prevDraftKeyRef = useRef<string | null | undefined>(undefined);
+  const hydratedDraftKeyRef = useRef<string | null | undefined>(undefined);
+  // 卸载时回收所有 object URL（借来的还回去），并将当前对话草稿即时落盘
   useEffect(
     () => () => {
+      if (draftKeyRef.current) {
+        writeComposerDraft(draftKeyRef.current, {
+          text: valueRef.current,
+          paths: attachmentsRef.current.map((a) => a.path),
+          quote: quoteRef.current,
+        });
+      }
       attachmentsRef.current.forEach(dropUrl);
     },
     [],
@@ -642,6 +693,7 @@ export default function ChatComposer({
       if (!path || attachmentsRef.current.some((a) => a.path === path)) continue;
       setAttachments((cur) => [...cur, { path, url: null, phoneId: item.id }]);
       if (item.kind === "image") loadThumb(path);
+      loadFileSize(path);
     }
     // insertResourceText 每次渲染重建，只按送达队列翻转
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -673,7 +725,18 @@ export default function ChatComposer({
       .catch(() => undefined);
   }
 
-  /** 加一批按路径的附件（选文件 / 拖进来 / 编辑后重发还原的图）：去重，图片补缩略图、文档补首页预览 */
+  /** 附件体积探查：复用白名单 file_stamp，在附件卡上展示紧凑体积（单测或白名单外静默跳过） */
+  function loadFileSize(path: string) {
+    void invoke<{ size: number }>("file_stamp", { path, cwdHint: cwd ?? null })
+      .then((stamp) => {
+        if (typeof stamp?.size === "number" && Number.isFinite(stamp.size)) {
+          setAttachments((cur) => cur.map((a) => (a.path === path ? { ...a, size: stamp.size } : a)));
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  /** 加一批按路径的附件（选文件 / 拖进来 / 编辑后重发还原的图）：去重，图片补缩略图、文档补首页预览、补体积 */
   function addPathAttachments(paths: readonly string[]) {
     const fresh = paths.filter(
       (p, i) => paths.indexOf(p) === i && !attachmentsRef.current.some((a) => a.path === p),
@@ -685,7 +748,110 @@ export default function ChatComposer({
     ]);
     fresh.filter((p) => IMAGE_EXT.test(p)).forEach(loadThumb);
     fresh.filter((p) => docThumbKind(p) !== null).forEach(loadDocThumb);
+    fresh.forEach(loadFileSize);
   }
+
+  // 按对话持久化草稿：初次挂载 / 切到另一段对话时还原草稿，tab:* 锁定 sessionId 时无感迁移
+  useEffect(() => {
+    const nextKey = draftKey ?? null;
+    const prevKey = prevDraftKeyRef.current;
+    prevDraftKeyRef.current = nextKey;
+
+    const restoreSaved = (key: string | null) => {
+      const saved = readComposerDraft(key);
+      if (!saved) {
+        setValue("");
+        setQuote(null);
+        return;
+      }
+      setValue(saved.text);
+      setQuote(saved.quote ?? null);
+      if (saved.paths.length > 0) {
+        const fresh = saved.paths.filter((p, i) => saved.paths.indexOf(p) === i);
+        setAttachments(fresh.map((p) => ({ path: p, url: null })));
+        fresh.filter((p) => IMAGE_EXT.test(p)).forEach(loadThumb);
+        fresh.filter((p) => docThumbKind(p) !== null).forEach(loadDocThumb);
+        fresh.forEach(loadFileSize);
+      }
+    };
+
+    if (prevKey === undefined) {
+      if (
+        nextKey &&
+        valueRef.current === "" &&
+        attachmentsRef.current.length === 0 &&
+        !quoteRef.current
+      ) {
+        const saved = readComposerDraft(nextKey);
+        if (saved) {
+          setValue(saved.text);
+          setQuote(saved.quote ?? null);
+          if (saved.paths.length > 0) addPathAttachments(saved.paths);
+        }
+      }
+      hydratedDraftKeyRef.current = nextKey;
+      return;
+    }
+
+    if (prevKey === nextKey) {
+      hydratedDraftKeyRef.current = nextKey;
+      return;
+    }
+
+    // 新建标签锁出 sessionId（tab:* -> session:*）：
+    // - 当前框里已打字：保留当前内存态并搬移到 session 键下；
+    // - 当前框为空（如从侧栏点开旧对话刚读出 sessionId）：优先还原该 session 既有的持久化草稿
+    if (prevKey?.startsWith("tab:") && nextKey?.startsWith("session:")) {
+      const curDraft = {
+        text: valueRef.current,
+        paths: attachmentsRef.current.map((a) => a.path),
+        quote: quoteRef.current,
+      };
+      if (!isDraftEmpty(curDraft)) {
+        writeComposerDraft(nextKey, curDraft);
+        clearComposerDraft(prevKey);
+      } else {
+        migrateComposerDraft(prevKey, nextKey);
+        const saved = readComposerDraft(nextKey);
+        if (saved) {
+          setValue(saved.text);
+          setQuote(saved.quote ?? null);
+          if (saved.paths.length > 0) addPathAttachments(saved.paths);
+        }
+      }
+      hydratedDraftKeyRef.current = nextKey;
+      return;
+    }
+
+    // 切换到另一段对话：先把旧对话草稿落盘，再清空并载入新对话草稿
+    if (prevKey) {
+      writeComposerDraft(prevKey, {
+        text: valueRef.current,
+        paths: attachmentsRef.current.map((a) => a.path),
+        quote: quoteRef.current,
+      });
+    }
+    attachmentsRef.current.forEach(dropUrl);
+    setAttachments([]);
+    setViewing(null);
+    setQuoteUnavailable(false);
+    setError(null);
+    restoreSaved(nextKey);
+    hydratedDraftKeyRef.current = nextKey;
+    // 只在 draftKey 切换时同步加载/迁移
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  // 输入内容、附件或引用变动时防抖落盘（200ms）
+  useEffect(() => {
+    const key = draftKey ?? null;
+    if (!key || hydratedDraftKeyRef.current !== key) return;
+    const paths = attachments.map((a) => a.path);
+    const timer = window.setTimeout(() => {
+      writeComposerDraft(key, { text: value, paths, quote });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, value, attachments, quote]);
 
   // 看图标注台（2026-10-23 用户：点图只能放大、看不着编辑消息）：点缩略图在输入框上方展开、盖住对话区，
   // 输入框照常能写；再点一次同一张或 Esc 收起
@@ -804,9 +970,10 @@ export default function ChatComposer({
     try {
       const buf = await file.arrayBuffer();
       const path = await saveClipboardImage(buf, imageExtFromMime(file.type));
+      const size = typeof file.size === "number" && Number.isFinite(file.size) ? file.size : buf.byteLength;
       setAttachments((cur) => [
         ...cur,
-        { path, url: URL.createObjectURL(file) },
+        { path, url: URL.createObjectURL(file), size },
       ]);
       setError(null);
     } catch (reason) {
@@ -950,13 +1117,10 @@ export default function ChatComposer({
     if (!disabled && focusWhen) ref.current?.focus();
   }, [disabled, focusWhen]);
 
-  // ---- 长文本（2026-10-26 对照 Codex 网页端）：一折行就把字放到整宽的上层、+ 和发送挪到下面一排；
-  // 超出高度时滚动条同侧栏树（滚时出现、停下消失）、按还能往哪边滚给上下沿渐隐，右上角给「展开」写长文 ----
-  const [stacked, setStacked] = useState(false);
+  // ---- 长文本：始终保持「+ · 文本 · 发送」左右贴底单排，文本在中列随内容自然增高、不在底下空出一整排；
+  // 超出九行高度时滚动条同侧栏树（滚时出现、停下消失）、按还能往哪边滚给上下沿渐隐，右上角给「展开」写长文 ----
   const [expanded, setExpanded] = useState(false);
   const [fade, setFade] = useState({ top: false, bottom: false, overflow: false });
-  // 因为折行才换成两层时的字数：删到比它短（且没有换行）就回到一行；因换行进来的记 null，删掉换行就试着回一行
-  const wrapLenRef = useRef<number | null>(null);
   const scrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (scrollIdleRef.current) clearTimeout(scrollIdleRef.current);
@@ -969,14 +1133,12 @@ export default function ChatComposer({
       cur.top === top && cur.bottom === bottom && cur.overflow === overflow ? cur : { top, bottom, overflow },
     );
   }
-  // 随内容自动增高（封顶在 CSS max-height，超出内部滚动）；换层在绘制前定下，不闪
+  // 随内容自动增高（封顶在 CSS max-height，超出内部滚动）
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (value === "") {
       el.style.height = "";
-      wrapLenRef.current = null;
-      setStacked(false);
       setExpanded(false);
       syncFade(el);
       return;
@@ -986,21 +1148,9 @@ export default function ChatComposer({
     el.style.height = "0";
     el.style.height = `${el.scrollHeight}px`;
     el.scrollTop = keepTop;
-    const hasBreak = value.includes("\n");
-    if (!stacked) {
-      const css = getComputedStyle(el);
-      const oneLine =
-        parseFloat(css.lineHeight) * 1.5 + parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
-      if (hasBreak || el.scrollHeight > oneLine) {
-        wrapLenRef.current = hasBreak ? null : value.length;
-        setStacked(true);
-      }
-    } else if (!hasBreak && (wrapLenRef.current === null || value.length < wrapLenRef.current)) {
-      setStacked(false);
-    }
     syncFade(el);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, stacked, expanded]);
+  }, [value, expanded]);
   function toggleExpanded() {
     setExpanded((cur) => !cur);
     requestAnimationFrame(() => ref.current?.focus());
@@ -1012,8 +1162,8 @@ export default function ChatComposer({
   );
 
   const submittingRef = useRef(false);
-  // raw：斜杠命令原样写进终端，不套出图那一行
-  async function submit(override?: string, raw = false) {
+  // raw：斜杠命令原样写进终端，不套出图那一行；immediate：回合进行中 ⌘/Ctrl+Enter 走立即发送通道
+  async function submit(override?: string, raw = false, immediate = false) {
     const text = (override ?? value).trim();
     if ((!text && attachments.length === 0 && !quote) || disabled || busy || submittingRef.current) return;
     setError(null);
@@ -1023,6 +1173,7 @@ export default function ChatComposer({
       if (btw) {
         setValue("");
         setSlashDismissed(false);
+        clearComposerDraft(draftKey);
         onAside(btw.kind === "ask" ? btw.question : undefined);
         return;
       }
@@ -1074,8 +1225,11 @@ export default function ChatComposer({
       setSlashDismissed(false);
       setViewing(null);
       setAttachments([]);
+      // 发出后保持光标留在输入框（包括鼠标点发送钮），人可以立刻接着打下一句
+      if (!disabled) ref.current?.focus();
+      const sender = immediate && onImmediateSend ? onImmediateSend : onSend;
       let err: string | null;
-      try { err = await onSend(payload); } catch (reason) { err = String(reason); }
+      try { err = await sender(payload); } catch (reason) { err = String(reason); }
       if (err) {
         setError(err);
         setValue((cur) => (cur === "" ? sent.value : cur));
@@ -1083,6 +1237,7 @@ export default function ChatComposer({
         setQuote((cur) => cur ?? sent.quote);
         return;
       }
+      clearComposerDraft(draftKey);
       markCounterRef.current = 0;
       if (asImage) imageGen?.onSent(text);
       sent.attachments.forEach(dropUrl);
@@ -1100,7 +1255,7 @@ export default function ChatComposer({
   const cliList =
     slashQuery === null
       ? []
-      : filterSlashCommands(slashCommandsFor(agentId), slashQuery);
+      : filterSlashCommands(mergeSlashCommands(agentId, dynamicSlashCommands), slashQuery);
   // 提示词组：/ 后面打名字或正文里的字就能搜到；排在最后，不改变「/clear 回车」这类命令原来选中谁
   const prompts = usePromptStore((s) => s.items);
   const slashOpen = slashQuery !== null;
@@ -1114,6 +1269,12 @@ export default function ChatComposer({
     ...promptList.map((p) => ({ cmd: `prompt:${p.id}`, hint: promptLabel(p), prompt: p })),
   ];
   const slashActive = Math.min(slashIdx, Math.max(0, slashList.length - 1));
+  const slashListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!slashOpen || slashList.length === 0) return;
+    const el = slashListRef.current?.querySelector<HTMLElement>(`[data-slash-idx="${slashActive}"]`);
+    el?.scrollIntoView?.({ block: "nearest" });
+  }, [slashOpen, slashActive, slashList.length]);
 
   /** 提示词进输入框：只填不发，光标停在末尾，人改完再发 */
   function insertPrompt(p: PromptItem, fromSlash: boolean) {
@@ -1177,6 +1338,7 @@ export default function ChatComposer({
       )}
       {/* 开聊后与对话流同一条中轴：栏宽跟聊天字号走（App.css .ccode-chat-column） */}
       <div className={`ccode-composer-col mx-auto w-full ${narrow ? "max-w-[45rem]" : "ccode-chat-column"}`}>
+        {queueTray}
         {quote && <div className="mb-2 rounded-md border-l-2 border-cta-bd bg-inset px-3 py-1.5 text-xs text-l2" aria-label="引用草稿">
           <div className="flex items-center gap-1.5">
             <Quote size={13} aria-hidden="true" /><span>引用追问</span>
@@ -1193,63 +1355,88 @@ export default function ChatComposer({
           data-tone-flash={toneFlash || undefined}
           className="ccode-composer-box relative overflow-visible rounded-xl border border-composer-edge bg-composer transition-colors focus-within:border-l4"
         >
-          {/* 斜杠命令面板：/ 开头弹出（命令表是各家 CLI 的保守常用集，见 src/slash-commands.ts） */}
+          {/* 斜杠命令面板：空态居中（narrow）时输入框偏上、改为向下弹出防被窗口顶边裁掉；正常贴底时浮在上方 */}
           {slashList.length > 0 && (
-            <div className="border-b border-hairline px-1.5 py-1.5">
-              {slashList.map((c, i) => (
-                <div key={`${c.mesa ? "m" : "c"}${c.cmd}`}>
-                  {i === 0 && mesaList.length > 0 && (
-                    <div className="px-2 pb-0.5 pt-0.5 text-micro text-l4">Mesa</div>
-                  )}
-                  {i === mesaList.length && cliList.length > 0 && (
-                    <div
-                      className={`px-2 pb-0.5 pt-1 text-micro text-l4 ${
-                        mesaList.length > 0 ? "mt-1 border-t border-hairline" : ""
-                      }`}
-                    >
-                      {agentId ? "命令（写进终端）" : "命令"}
-                    </div>
-                  )}
-                  {i === mesaList.length + cliList.length && promptList.length > 0 && (
-                    <div
-                      className={`px-2 pb-0.5 pt-1 text-micro text-l4 ${
-                        mesaList.length + cliList.length > 0 ? "mt-1 border-t border-hairline" : ""
-                      }`}
-                    >
-                      提示词（填进输入框，不直接发）
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onMouseEnter={() => setSlashIdx(i)}
-                    onClick={() => pickSlash(c.cmd, Boolean(c.mesa))}
-                    title={c.prompt?.body}
-                    className={`flex w-full items-baseline gap-2 rounded-sm px-2 py-1 text-left text-xs ${
-                      i === slashActive ? "bg-hover text-l1" : "text-l2"
-                    }`}
-                  >
-                    {c.prompt ? (
-                      <>
-                        <MessageSquareText size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 self-center text-l3" />
-                        <span className="shrink-0">{promptLabel(c.prompt)}</span>
-                        <span className="min-w-0 truncate text-l4">{promptPreview(c.prompt)}</span>
-                      </>
-                    ) : c.mesa ? (
-                      <>
-                        <span className="shrink-0">{c.mesa.label}</span>
-                        <span className="min-w-0 truncate text-l4">{c.mesa.hint}</span>
-                        <span className="ml-auto shrink-0 font-mono text-micro text-l4">{c.cmd}</span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="shrink-0 font-mono">{c.cmd}</span>
-                        <span className="min-w-0 truncate text-l4">{c.hint}</span>
-                      </>
+            <div
+              data-slash-panel="1"
+              className={`absolute inset-x-0 z-40 overflow-hidden rounded-xl border border-field ccode-float-surface ccode-menu-surface shadow-lg ${
+                narrow ? "top-full mt-2" : "bottom-full mb-2"
+              }`}
+            >
+              <div
+                ref={slashListRef}
+                role="listbox"
+                aria-label="斜杠命令"
+                className="max-h-[min(19rem,45vh)] overflow-y-auto p-1.5"
+              >
+                {slashList.map((c, i) => (
+                  <div key={`${c.mesa ? "m" : "c"}${c.cmd}`}>
+                    {i === 0 && mesaList.length > 0 && (
+                      <div className="px-2.5 pb-0.5 pt-0.5 text-micro text-l4">Mesa</div>
                     )}
-                  </button>
-                </div>
-              ))}
-              <p className="px-2 pt-1 text-micro text-l4">
+                    {i === mesaList.length && cliList.length > 0 && (
+                      <div
+                        className={`flex items-center justify-between px-2.5 pb-0.5 pt-1 text-micro text-l4 ${
+                          mesaList.length > 0 ? "mt-1 border-t border-hairline pt-1.5" : ""
+                        }`}
+                      >
+                        <span>
+                          {agentId
+                            ? dynamicSlashCommands?.length
+                              ? "命令"
+                              : "命令（写进终端）"
+                            : "命令"}
+                        </span>
+                        {cliList.length > 8 && (
+                          <span className="font-mono tabular-nums">{cliList.length}</span>
+                        )}
+                      </div>
+                    )}
+                    {i === mesaList.length + cliList.length && promptList.length > 0 && (
+                      <div
+                        className={`px-2.5 pb-0.5 pt-1 text-micro text-l4 ${
+                          mesaList.length + cliList.length > 0 ? "mt-1 border-t border-hairline pt-1.5" : ""
+                        }`}
+                      >
+                        提示词（填进输入框，不直接发）
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={i === slashActive}
+                      data-slash-idx={i}
+                      onMouseEnter={() => setSlashIdx(i)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => pickSlash(c.cmd, Boolean(c.mesa))}
+                      title={c.prompt?.body ?? (c.hint || undefined)}
+                      className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                        i === slashActive ? "bg-hover text-l1" : "text-l2"
+                      }`}
+                    >
+                      {c.prompt ? (
+                        <>
+                          <MessageSquareText size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                          <span className="shrink-0 font-medium">{promptLabel(c.prompt)}</span>
+                          <span className="min-w-0 truncate text-l4">{promptPreview(c.prompt)}</span>
+                        </>
+                      ) : c.mesa ? (
+                        <>
+                          <span className="shrink-0 font-medium">{c.mesa.label}</span>
+                          <span className="min-w-0 truncate text-l4">{c.mesa.hint}</span>
+                          <span className="ml-auto shrink-0 font-mono text-micro text-l4">{c.cmd}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="shrink-0 font-mono font-medium">{c.cmd}</span>
+                          {c.hint && <span className="min-w-0 truncate text-l4">{c.hint}</span>}
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <p className="border-t border-hairline px-3 py-1.5 text-micro text-l4">
                 Enter 发送选中命令（提示词只填进输入框）· Tab 只补全不发送 · Esc 收起
               </p>
             </div>
@@ -1257,26 +1444,32 @@ export default function ChatComposer({
           {/* @ 引用项目文件：刚打的 @ 列最近改过的文件，接着打字在工作目录里搜（search_files）；
               搜不到不露面板，免得「@张三」也弹 */}
           {mention && mentionHits.length > 0 && (
-            <div className="border-b border-hairline px-1.5 py-1.5">
-              {mention.query === "" && (
-                <p className="px-2 pb-0.5 text-micro text-l4">最近改过的文件 · 接着打字搜整个文件夹</p>
-              )}
-              {mentionHits.map((h, i) => (
-                <button
-                  key={h.path}
-                  type="button"
-                  onMouseEnter={() => setMentionIdx(i)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => pickMention(h)}
-                  className={`flex w-full items-baseline gap-2 rounded-sm px-2 py-1 text-left text-xs ${
-                    i === mentionIdx ? "bg-hover text-l1" : "text-l2"
-                  }`}
-                >
-                  <span className="shrink-0">{h.name}{h.isDir ? "/" : ""}</span>
-                  <span className="min-w-0 truncate font-mono text-micro text-l4">{h.rel}</span>
-                </button>
-              ))}
-              <p className="px-2 pt-1 text-micro text-l4">
+            <div
+              className={`absolute inset-x-0 z-40 overflow-hidden rounded-xl border border-field ccode-float-surface ccode-menu-surface shadow-lg ${
+                narrow ? "top-full mt-2" : "bottom-full mb-2"
+              }`}
+            >
+              <div className="max-h-[min(17rem,40vh)] overflow-y-auto p-1.5">
+                {mention.query === "" && (
+                  <p className="px-2.5 pb-0.5 text-micro text-l4">最近改过的文件 · 接着打字搜整个文件夹</p>
+                )}
+                {mentionHits.map((h, i) => (
+                  <button
+                    key={h.path}
+                    type="button"
+                    onMouseEnter={() => setMentionIdx(i)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pickMention(h)}
+                    className={`flex w-full items-baseline gap-2 rounded-md px-2.5 py-1.5 text-left text-xs ${
+                      i === mentionIdx ? "bg-hover text-l1" : "text-l2"
+                    }`}
+                  >
+                    <span className="shrink-0">{h.name}{h.isDir ? "/" : ""}</span>
+                    <span className="min-w-0 truncate font-mono text-micro text-l4">{h.rel}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="border-t border-hairline px-3 py-1.5 text-micro text-l4">
                 Enter 选中 · 空格或 Esc 当普通 @ · 引用的是相对路径，AI 会自己去读
               </p>
             </div>
@@ -1339,9 +1532,20 @@ export default function ChatComposer({
                           <MarkupLayer markup={a.markup} />
                         </svg>
                       )}
+                      {(() => {
+                        const sizeLabel = formatByteSize(a.size);
+                        return sizeLabel ? (
+                          <span
+                            data-attachment-size="1"
+                            className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-black/65 px-1 py-px text-micro leading-tight text-white/90"
+                          >
+                            {sizeLabel}
+                          </span>
+                        ) : null;
+                      })()}
                     </button>
                   ) : (
-                    // 文件卡：左边首页预览（PDF / Word / 表格），读不出预览的画类型色块；右边文件名 + 类型，和图片卡同高
+                    // 文件卡：左边首页预览（PDF / Word / 表格），读不出预览的画类型色块；右边文件名 + 类型与体积，和图片卡同高
                     <span className="flex h-14 w-52 items-center gap-2 overflow-hidden rounded-md border border-hairline bg-canvas pr-2.5">
                       {a.thumb ? (
                         <img
@@ -1356,7 +1560,18 @@ export default function ChatComposer({
                         <span className="line-clamp-2 break-all text-xs leading-snug text-l2">
                           {a.path.split(/[\\/]/).pop()}
                         </span>
-                        <span className="text-micro text-l4">{docTypeLabel(a.path)}</span>
+                        {(() => {
+                          const sizeLabel = formatByteSize(a.size);
+                          return (
+                            <span
+                              className="text-micro text-l4"
+                              data-attachment-size={sizeLabel ? "1" : undefined}
+                            >
+                              {docTypeLabel(a.path)}
+                              {sizeLabel ? ` · ${sizeLabel}` : ""}
+                            </span>
+                          );
+                        })()}
                       </span>
                     </span>
                   )}
@@ -1405,14 +1620,9 @@ export default function ChatComposer({
               {error}
             </p>
           )}
-          {/* 框里只有一行：+ · 正在写的话 · 发送（2026-10-23 用户：照 Claude 客户端那样简洁）；
-              权限、项目、模型挪到框下面那一行。居中空态也是一行（同日用户：两行高、上下两排都嫌大），只是栏宽收窄。
-              字一折行就换成上下两层（2026-10-26 对照 Codex 网页端）：字占满整宽，+ 和发送挪到下面一排；
-              同一组节点只换 grid 区域（App.css .ccode-composer-row），焦点和光标不丢 */}
-          <div
-            data-stacked={stacked || undefined}
-            className={`ccode-composer-row px-2 ${stacked ? "pb-1.5 pt-2" : "py-1.5"}`}
-          >
+          {/* 框里始终保持「+ · 正在写的话 · 发送」底对齐单排（权限、项目、模型挪到框下）；
+              多行时文本在中列自然长高，+ 和发送贴底留在两侧，不在正文下方空出一整排 */}
+          <div className="ccode-composer-row px-2 py-1.5">
           <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">
             <AddMenu
               skills={skills}
@@ -1438,7 +1648,9 @@ export default function ChatComposer({
           <textarea
             ref={ref}
             value={value}
-            disabled={disabled || busy}
+            // 发送中（busy）不再禁用输入框：浏览器禁用瞬间会强制失焦，导致发完一条必须再点一次输入框才能继续打字；
+            // 提交防重入由 submit() 与 SendBlock 的 busy 守卫兜底
+            disabled={disabled}
             data-fade-top={fade.top || undefined}
             data-fade-bottom={fade.bottom || undefined}
             onPaste={(e) => {
@@ -1518,6 +1730,23 @@ export default function ChatComposer({
                 acceptSuggestion();
                 return;
               }
+              // 原生 ACP 队列里有待发消息且输入框全空：按 ↑ 直接进入最新一条待发消息的原地编辑
+              if (
+                e.key === "ArrowUp" &&
+                !e.shiftKey &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                !e.altKey &&
+                !value &&
+                attachments.length === 0 &&
+                !quote &&
+                slashList.length === 0 &&
+                mentionHits.length === 0 &&
+                onEditLatestQueued?.()
+              ) {
+                e.preventDefault();
+                return;
+              }
               // ↑ 一路往回取自己发过的话（终端历史同习惯）：输入框为空时开始；翻出来的那条没改过才接着翻，
               // 多行的那条光标在第一行才往更早翻、在最后一行 ↓ 才往回翻，其余时候 ↑ ↓ 照常在文字里移动
               if ((e.key === "ArrowUp" || e.key === "ArrowDown") && slashList.length === 0 && recallHistory.length > 0) {
@@ -1584,6 +1813,20 @@ export default function ChatComposer({
                 closeStage();
                 return;
               }
+              // 生成中按 ⌘/Ctrl+Enter：有内容直接立即发送（停当前轮并发这一句）；空框触发当前队首「立即发送」
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.shiftKey && running) {
+                const empty = !value.trim() && attachments.length === 0 && !quote;
+                if (empty) {
+                  if (onTriggerQueuedSendNow?.()) {
+                    e.preventDefault();
+                    return;
+                  }
+                } else if (onImmediateSend) {
+                  e.preventDefault();
+                  void submit(undefined, false, true);
+                  return;
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void submit();
@@ -1600,9 +1843,9 @@ export default function ChatComposer({
             // 平时封顶九行，「展开」后至少占四成窗口高（App.css .ccode-composer-text：滚动条滚时才出、上下沿渐隐）
             className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-mesa-amber outline-none focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l3 disabled:cursor-not-allowed disabled:opacity-60 ${
               expanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
-            } ${ghost ? "pr-20" : stacked && (fade.overflow || expanded) ? "pr-8" : ""}`}
+            } ${ghost ? "pr-20" : fade.overflow || expanded ? "pr-8" : ""}`}
           />
-          {stacked && (fade.overflow || expanded) && (
+          {(fade.overflow || expanded) && (
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}

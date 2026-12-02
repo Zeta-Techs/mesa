@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
-import { normalizeMenuItems, type ContextMenuItem } from "../context-menu";
+import { computeAnchoredMenuPos, normalizeMenuItems, type ContextMenuItem } from "../context-menu";
 import { useAnimatedDismiss } from "../exit-animation";
 
 export type { ContextMenuItem };
@@ -27,6 +27,7 @@ export default function ContextMenu({
   onClose: () => void;
   alignRight?: boolean;
 }) {
+  const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [measured, setMeasured] = useState<{
     left: number;
@@ -65,18 +66,25 @@ export default function ContextMenu({
     // dismiss 是稳定引用（useCallback 仅依赖时长），不随 onClose 内联换引用而重挂
   }, [onClose, dismiss]);
 
-  // 实测面板宽高后钳制在视口内；useLayoutEffect 保证绘制前完成修正，不闪动
+  // 实测面板宽高与遮罩起点后钳制在视口内；useLayoutEffect 保证绘制前完成修正，不闪动
   useLayoutEffect(() => {
     const el = panelRef.current;
     if (!el) return;
     const { offsetWidth: w, offsetHeight: h } = el;
-    setMeasured({
-      left: Math.max(
-        4,
-        Math.min(alignRight ? x - w : x, window.innerWidth - w - 4),
-      ),
-      top: Math.max(4, Math.min(y, window.innerHeight - h - 4)),
-    });
+    const box = overlayRef.current?.getBoundingClientRect();
+    setMeasured(
+      computeAnchoredMenuPos({
+        x,
+        y,
+        width: w,
+        height: h,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        alignRight,
+        originLeft: box?.left ?? 0,
+        originTop: box?.top ?? 0,
+      }),
+    );
   }, [alignRight, x, y, items.length, armed]);
 
   // 打开即聚焦首个可用项（键盘可直接上下选）；preventScroll 防长清单把面板滚走触发关闭
@@ -118,6 +126,7 @@ export default function ContextMenu({
 
   return (
     <div
+      ref={overlayRef}
       className={`fixed inset-0 z-50${exiting ? " ccode-exiting" : ""}`}
       onClick={dismiss}
       onContextMenu={(e) => {

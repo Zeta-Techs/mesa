@@ -84,7 +84,7 @@ pub fn helper_stdio_bridge_cli(args: &[String]) -> i32 {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| program.clone());
     println!("Mesa 原生模式：{name} 已在协议模式下运行，对话在聊天里进行；这里只显示它的运行日志。");
-    println!("要用终端界面，在聊天里关掉「原生模式」，空闲时会自动接回成终端模式。");
+    println!("要用终端界面，请在右上角 ⋯ 菜单里选择「改用终端模式打开」。");
     let _ = std::io::stdout().flush();
 
     // CLI 标准输出 → 连接
@@ -113,10 +113,13 @@ pub fn helper_stdio_bridge_cli(args: &[String]) -> i32 {
         }
         drop(cli_in);
     });
-    // CLI 标准错误 → 终端页（逐行，免得和状态行混在一行里）
+    // CLI 标准错误 → 终端页（逐行，免得和状态行混在一行里）。按字节切行：中文 Windows 上子进程常吐 GBK，
+    // BufRead::lines 遇到一行非 UTF-8 就报错、读线程随之退出，没人再排空管道，写满后 CLI 卡死在写 stderr 上
     if let Some(err) = child.stderr.take() {
         std::thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
+            let mut reader = BufReader::new(err);
+            let mut buf = Vec::new();
+            while let Some(line) = read_console_line(&mut reader, &mut buf) {
                 println!("{line}");
             }
         });
@@ -148,6 +151,37 @@ pub fn helper_stdio_bridge_cli(args: &[String]) -> i32 {
     code
 }
 
+/// 读一行（不含行尾），EOF / 读错为 None。按字节切行、坏字节换成 U+FFFD，不因为一行非 UTF-8 就停下：
+/// 协议读循环（ACP / Claude stream-json）里杂音行本来就跳过，用 BufRead::lines 则整条连接跟着断
+pub(crate) fn read_line_lossy(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> Option<String> {
+    read_line_with(reader, buf, |b| String::from_utf8_lossy(b).into_owned())
+}
+
+/// 同 read_line_lossy，给人看的日志行：不是 UTF-8 时按中文 Windows 控制台的 GB18030（兼容 GBK）解
+fn read_console_line(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> Option<String> {
+    read_line_with(reader, buf, decode_console)
+}
+
+fn decode_console(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => encoding_rs::GB18030.decode_without_bom_handling(bytes).0.into_owned(),
+    }
+}
+
+fn read_line_with(reader: &mut impl BufRead, buf: &mut Vec<u8>, decode: impl Fn(&[u8]) -> String) -> Option<String> {
+    buf.clear();
+    match reader.read_until(b'\n', buf) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => {
+            while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                buf.pop();
+            }
+            Some(decode(buf))
+        }
+    }
+}
+
 /// Mesa 起 PTY 前就在监听；PTY 里的桥起来要一点时间，连接失败稍等重试
 fn connect(addr: SocketAddr) -> Option<TcpStream> {
     for _ in 0..50 {
@@ -163,8 +197,26 @@ fn connect(addr: SocketAddr) -> Option<TcpStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::BufRead;
     use std::net::TcpListener;
+
+    /// 一行非 UTF-8（中文 Windows 子进程吐的 GBK）不能让读循环停下：后面的行照读
+    #[test]
+    fn non_utf8_lines_do_not_stop_reading() {
+        let (gbk, _, _) = encoding_rs::GBK.encode("系统找不到指定的路径。");
+        let mut raw = gbk.into_owned();
+        raw.extend_from_slice(b"\r\n{\"ok\":1}\nlast-no-newline");
+        let mut r = std::io::Cursor::new(raw.clone());
+        let mut buf = Vec::new();
+        let first = read_line_lossy(&mut r, &mut buf).unwrap();
+        assert!(first.contains('\u{FFFD}'), "协议读循环：坏字节替换掉，不报错");
+        assert_eq!(read_line_lossy(&mut r, &mut buf).as_deref(), Some("{\"ok\":1}"));
+        assert_eq!(read_line_lossy(&mut r, &mut buf).as_deref(), Some("last-no-newline"));
+        assert_eq!(read_line_lossy(&mut r, &mut buf), None);
+        // 给人看的日志行按 GB18030 解回中文
+        let mut r = std::io::Cursor::new(raw);
+        assert_eq!(read_console_line(&mut r, &mut buf).as_deref(), Some("系统找不到指定的路径。"));
+        assert_eq!(read_console_line(&mut r, &mut buf).as_deref(), Some("{\"ok\":1}"));
+    }
 
     /// 桥把 CLI 的标准输入输出原样接到连接上，先送令牌；连接这头关了 CLI 就收掉
     #[cfg(unix)]
@@ -195,5 +247,105 @@ mod tests {
         assert_eq!(bridge.join().unwrap(), 3, "按 CLI 的退出码退出");
         std::env::remove_var(ADDR_ENV);
         std::env::remove_var(TOKEN_ENV);
+    }
+
+    /// Windows 专项：npm `.cmd` shim 深化直启、带空格/引号/中文参数与 UTF-8 双向流，以及断连后进程树连带清理
+    #[cfg(windows)]
+    #[test]
+    fn windows_bridge_handles_cmd_shim_utf8_quoting_and_kills_process_tree() {
+        let dir = std::env::temp_dir().join(format!("ccode-bridge-win-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let js = dir.join("mock_cli.js");
+        let shim = dir.join("mock_cli.cmd");
+        std::fs::write(
+            &js,
+            concat!(
+                "const fs = require('fs');\n",
+                "const cp = require('child_process');\n",
+                "const mode = process.argv[2];\n",
+                "if (mode === 'echo') {\n",
+                "  let buf = '';\n",
+                "  process.stdin.setEncoding('utf8');\n",
+                "  process.stdin.on('data', (c) => {\n",
+                "    buf += c;\n",
+                "    const nl = buf.indexOf('\\n');\n",
+                "    if (nl !== -1) {\n",
+                "      process.stdout.write(JSON.stringify({ arg: process.argv[3], line: buf.slice(0, nl) }) + '\\n');\n",
+                "      process.exit(5);\n",
+                "    }\n",
+                "  });\n",
+                "} else if (mode === 'tree') {\n",
+                "  const grand = cp.spawn(process.execPath, ['-e', 'setInterval(() => {}, 10000)'], { stdio: 'ignore' });\n",
+                "  process.stdout.write(JSON.stringify({ child: process.pid, grand: grand.pid }) + '\\n');\n",
+                "  setInterval(() => {}, 10000);\n",
+                "}\n",
+            ),
+        )
+        .unwrap();
+        // 典型 npm .cmd shim 格式（background_command 会解析并改为 node 直启，不经 cmd /c 破坏引号）
+        std::fs::write(&shim, "@ECHO off\r\n\"node\" \"%~dp0\\mock_cli.js\" %*\r\n").unwrap();
+
+        // 1) .cmd shim + 引号/空格/中文参数 + 中文 UTF-8 往返
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::env::set_var(ADDR_ENV, addr.to_string());
+        std::env::set_var(TOKEN_ENV, "tok-win-1");
+        let shim_arg = shim.to_string_lossy().into_owned();
+        let tagged = "含空格 \"引号\" 中文|a&b%PATH%";
+        let tagged_owned = tagged.to_string();
+        let bridge = std::thread::spawn(move || {
+            helper_stdio_bridge_cli(&["--".into(), shim_arg, "echo".into(), tagged_owned])
+        });
+        let (conn, _) = listener.accept().unwrap();
+        let mut r = BufReader::new(conn.try_clone().unwrap());
+        let mut first = String::new();
+        r.read_line(&mut first).unwrap();
+        assert_eq!(first, "tok-win-1\n");
+        (&conn).write_all("{\"msg\":\"你好，世界\"}\n".as_bytes()).unwrap();
+        let mut back = String::new();
+        r.read_line(&mut back).unwrap();
+        let v: serde_json::Value = serde_json::from_str(back.trim()).unwrap();
+        assert_eq!(v["arg"], tagged);
+        assert_eq!(v["line"], "{\"msg\":\"你好，世界\"}");
+        assert_eq!(bridge.join().unwrap(), 5);
+
+        // 2) 断连后 kill_process_tree 连带清掉孙进程
+        let listener2 = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr2 = listener2.local_addr().unwrap();
+        std::env::set_var(ADDR_ENV, addr2.to_string());
+        std::env::set_var(TOKEN_ENV, "tok-win-2");
+        let shim_arg2 = shim.to_string_lossy().into_owned();
+        let bridge2 = std::thread::spawn(move || {
+            helper_stdio_bridge_cli(&["--".into(), shim_arg2, "tree".into()])
+        });
+        let (conn2, _) = listener2.accept().unwrap();
+        let mut r2 = BufReader::new(conn2.try_clone().unwrap());
+        let mut tok2 = String::new();
+        r2.read_line(&mut tok2).unwrap();
+        assert_eq!(tok2, "tok-win-2\n");
+        let mut pids_line = String::new();
+        r2.read_line(&mut pids_line).unwrap();
+        let pids: serde_json::Value = serde_json::from_str(pids_line.trim()).unwrap();
+        let child_pid = pids["child"].as_u64().unwrap() as u32;
+        let grand_pid = pids["grand"].as_u64().unwrap() as u32;
+        let _ = conn2.shutdown(std::net::Shutdown::Both);
+        drop(r2);
+        drop(conn2);
+        let _ = bridge2.join().unwrap();
+        let alive = |pid: u32| {
+            let out = crate::process::background_command("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default();
+            out.contains(&format!("\"{pid}\""))
+        };
+        assert!(!alive(child_pid), "断连后 CLI 子进程应已清理（pid={child_pid}）");
+        assert!(!alive(grand_pid), "断连后 CLI 孙进程应已清理（pid={grand_pid}）");
+
+        std::env::remove_var(ADDR_ENV);
+        std::env::remove_var(TOKEN_ENV);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

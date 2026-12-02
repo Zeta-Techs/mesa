@@ -182,6 +182,7 @@ mod win_snap;
 mod window_close;
 mod step_loop;
 mod file_versions;
+mod turn_checkpoints;
 mod workspaces;
 mod help_requests;
 mod schedule_events;
@@ -279,8 +280,10 @@ pub fn run() {
             pty::purge_cwd_track_files();
             // 旧版 Antigravity 托管多号（复制凭据、切号写钥匙串、自己刷新令牌）2026-12-01 撤下：删快照库、清残留引用（幂等）
             official_accounts::retire_agy_snapshots(&app.state::<profiles::ProfileStore>());
-            if let Err(e) = runs::reconcile_stale_runs() {
-                logbuf::record("warn", "runs", &format!("收口上次未完成 Run 失败: {e}"));
+            match runs::reconcile_stale_runs_detail() {
+                // 锁还被上一个实例没退干净的进程占着的，30 秒后再收一次
+                Ok((_, busy)) => runs::reconcile_busy_later(busy, std::time::Duration::from_secs(30)),
+                Err(e) => logbuf::record("warn", "runs", &format!("收口上次未完成 Run 失败: {e}")),
             }
             if let Err(e) = skills::seed_builtin_skills() {
                 logbuf::record("warn", "skills", &format!("内置技能播种失败: {e}"));
@@ -699,7 +702,9 @@ pub fn run() {
             global_config::restore_original_backup,
             pty::pty_spawn,
             pty::pty_spawn_custom,
+            pty::pty_attach_lazy_tui,
             pty::pty_id_for_run,
+            pty::pty_adopt_tab,
             runs::run_open_custom,
             runs::run_close,
             runs::run_cancel,
@@ -753,6 +758,7 @@ pub fn run() {
             terminal_replay::prune_terminal_replays,
             pty::pty_set_visible,
             pty::pty_subscribe,
+            pty::pty_native_log,
             pty::pty_ack,
             pty::pty_get_cwd,
             pty::terminal_shell_options,
@@ -866,6 +872,7 @@ pub fn run() {
             fs_tree::existing_files,
             fs_tree::list_office_docs,
             fs_tree::open_in_system,
+            fs_tree::reveal_in_folder,
             fs_tree::fs_create_dir,
             fs_tree::fs_create_file,
             fs_tree::fs_rename_path,
@@ -1038,6 +1045,7 @@ pub fn run() {
             consult::consult_record_adoption,
             ask_aside::run_ask_aside,
             ask_aside::chat_ask_aside,
+            ask_aside::chat_ask_aside_cancel,
             consult::consult_delete,
             project_assistant::assistant_log_append,
             project_assistant::assistant_mark_dispatched,
@@ -1140,6 +1148,8 @@ pub fn run() {
             chat_channel::chat_channel_interrupt,
             chat_channel::chat_channel_send,
             chat_channel::chat_channel_set_permission,
+            chat_channel::chat_channel_set_model,
+            chat_channel::chat_channel_set_effort,
             context_breakdown::context_breakdown,
             ai::ai_prompt,
             ai::ai_commit_message,
@@ -1214,6 +1224,10 @@ pub fn run() {
             file_versions::file_version_preview,
             file_versions::file_version_compare,
             file_versions::file_version_export,
+            turn_checkpoints::checkpoint_capture,
+            turn_checkpoints::checkpoint_list,
+            turn_checkpoints::checkpoint_preview,
+            turn_checkpoints::checkpoint_restore,
             fs_tree::save_research_ledger,
             journal_metrics::lookup_journal_metrics,
             journal_metrics::journal_metrics_status,
@@ -1242,7 +1256,6 @@ pub fn run() {
             about::build_info,
             feedback::feedback_endpoint,
             feedback::feedback_error_log,
-            feedback::feedback_chat_snapshot,
             feedback::submit_feedback,
             feedback::test_feedback_smtp,
             feedback::save_feedback_images,

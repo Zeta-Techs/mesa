@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   confirmChoices,
+  fileRefLine,
   fileRefPath,
   findFileRefs,
   isProseCodeSpan,
@@ -194,4 +195,14 @@ test("反引号里的中文说法按正文排，带代码符号的仍是代码",
   for (const t of ["glm-5.3-flash", "+", "↑", "notes/笔记.md", "f(中文)", "key=值", "npm test"]) {
     assert.equal(isProseCodeSpan(t), false, t);
   }
+});
+
+test("fileRefLine / fileRefPath 保留 :行号 与 #L10-L20 以便点开直达目标行", () => {
+  assert.equal(fileRefPath("src/App.tsx:42"), "src/App.tsx");
+  assert.equal(fileRefLine("src/App.tsx:42"), 42);
+  assert.equal(fileRefPath("src/App.tsx:10:5"), "src/App.tsx");
+  assert.equal(fileRefLine("src/App.tsx:10:5"), 10);
+  assert.equal(fileRefPath("src/App.tsx#L18-L25"), "src/App.tsx");
+  assert.equal(fileRefLine("src/App.tsx#L18-L25"), 18);
+  assert.equal(fileRefLine("src/App.tsx"), null);
 });

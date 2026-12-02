@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, MessageSquarePlus, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import ConversationView from "./ConversationView";
+import ConversationView, { PlanCard } from "./ConversationView";
+import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } from "../inline-review";
+import { createImeLock } from "../ime-guard";
 import { memoWithLatestFunctions } from "../stable-props";
 import ChatSearch from "./ChatSearch";
 import { locateChatQuote, messageIdentity } from "../chat-navigation";
@@ -52,7 +54,7 @@ import type {
 } from "../pages/TerminalPage";
 import type { MenuAnswer, TuiMenu } from "../tui-menu";
 import type { PermissionTierId } from "../chat-permission";
-import { dropAskedEchoOffset, liveReplySupported, sameAsEarlierReply, sameAsPrevReply, unsyncedTailOffset, type LiveStyledLine } from "../live-reply";
+import { dropAskedEchoOffset, liveReplySupported, sameAsEarlierReply, unsyncedTailOffset, type LiveStyledLine } from "../live-reply";
 import { unsyncedMarkdownTail } from "../live-markdown";
 import { CUT_OFF_CONTINUE_TEXT } from "../terminal-tab-persistence";
 import { useRevealedText } from "../text-reveal";
@@ -65,8 +67,9 @@ import type {
   SessionSyncState,
   SkillDto,
 } from "../types";
-import { IS_WINDOWS } from "../hotkeys";
-import { pathWithin, samePath } from "../path-utils";
+import { IS_MAC, IS_WINDOWS } from "../hotkeys";
+import { draftKeyFor } from "../composer-drafts";
+import { abbrevHome, pathWithin, samePath } from "../path-utils";
 import { dropHitsRect } from "../terminal-input";
 import {
   approvalExtraHint,
@@ -84,8 +87,7 @@ import {
   type ShownStatus,
 } from "../chat-status";
 import { confirmChoices } from "../chat-reply";
-import ChatDecisionCard, { decisionOptionLabels, decisionShowsNumbers, type ChatDecision } from "./ChatDecisionCard";
-import type { MismatchFrom } from "../chat-mismatch";
+import ChatDecisionCard, { decisionShowsNumbers, type ChatDecision } from "./ChatDecisionCard";
 import { useCliNewer } from "../cli-verified";
 import { connIssueDecision, grokLoginDecision, replyEndsWithQuestion } from "../chat-decision";
 import { cwdChipLabel } from "../terminal-welcome";
@@ -106,14 +108,19 @@ import { applyNativeAsk, initialNativeAsk, nativeAskForm, parseNativeQuestions, 
 import { classifierBillingNotice, classifierNoticeText, setClassifierNoticeAutoSkip } from "../cli-notices";
 import { isPlanMenu, latestPlanText, planCardChoices, planChoice, planFeedbackText, planMenuTitle } from "../plan-approval";
 import {
+  channelContextUsage,
   channelDeliversLiveText,
   channelInfersApproval,
+  channelLivePlan,
   channelSourceNote,
   channelOutcome,
+  channelTurnOpen,
   interruptRoute,
   isQuestionApproval,
   approvalChoices,
+  approvalChoiceTitle,
   approvalPreview,
+  approvalReceipt,
   approvalTitle,
   menuOutgrowsChannel,
   nativeInlinePermissionSpec,
@@ -122,13 +129,119 @@ import {
   type ChannelReplyDecision,
   type ChatChannelSnapshot,
 } from "../chat-channel";
+import { supportsMesaQueue, supportsMesaQueueSteer, type AcpQueueState } from "../acp-queue";
+import AcpQueuedBubbles, { type AcpQueueActions } from "./AcpQueuedBubbles";
+import LiveTurnTimeline from "./LiveTurnTimeline";
+import CheckpointRewindDialog from "./CheckpointRewindDialog";
+import {
+  formatRestoreSummary,
+  type CheckpointEntry,
+  type CheckpointPreview,
+  type CheckpointRestoreResult,
+} from "../turn-checkpoints";
+import { persistedCurrentTurnCallIds } from "../live-turn";
 import { nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
+import { approvalRisk } from "../approval-risk";
 
 /**
  * 对话区不陪 ChatSurface 重画（2026-11-25 打点）：实时预览逐帧放字、生成计时每秒一跳，ChatSurface 一直在重画，
  * 原先整段对话（连带每条 Markdown）跟着逐帧重画；props 没变就跳过。queuedNote 里嵌着 action.onClick
  */
 const StableConversationView = memoWithLatestFunctions(ConversationView, { queuedNote: 3 });
+
+/** 思考流里的轻量行内粗体（如 Codex 推理摘要 `**小标题**`）：保留原样换行与紧凑行高，不露出裸星号 */
+function renderThinkingInline(text: string): ReactNode {
+  if (!text.includes("**")) return text;
+  const parts: ReactNode[] = [];
+  const re = /\*\*([^\n*]+?)\*\*/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let k = 0;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    parts.push(
+      <strong key={k++} className="font-medium text-l2">
+        {m[1]}
+      </strong>,
+    );
+    last = m.index + m[0].length;
+  }
+  if (last === 0) return text;
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+/**
+ * 实时思考预览（全十家统一，2026-11-27）：默认限高 6 行并自动滚到底展示最新几行（溢出时顶部渐隐），
+ * 既能看到思考持续推进又不撑爆对话区；点「展开」随时看当前完整思考原文，正文到来后整体让位。
+ */
+function LiveThinkingPreview({
+  text,
+  elapsed,
+  sweep,
+}: {
+  text: string;
+  elapsed: number;
+  sweep: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!el || expanded) return;
+    if (el.clientHeight > 0) {
+      setOverflow(el.scrollHeight > el.clientHeight + 4);
+      el.scrollTop = el.scrollHeight;
+    } else {
+      // 无布局环境（JSDOM 测试）按行数 / 字数估算是否超过 6 行视窗
+      setOverflow(text.split("\n").length > 6 || text.length > 260);
+    }
+  }, [text, expanded]);
+  const showToggle = overflow || expanded;
+  const clamped = !expanded;
+  return (
+    <div className="mb-2">
+      <div className="mb-1 flex min-w-0 items-center gap-2 text-xs text-l3">
+        <MesaStatusLead text="思考中" motion="thinking" sweep={sweep} />
+        {elapsed >= 10 && (
+          <span className="shrink-0 tabular-nums text-l4" aria-hidden="true">
+            {fmtElapsed(elapsed)}
+          </span>
+        )}
+        {showToggle && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+            className="shrink-0 text-micro text-l4 hover:text-l2"
+          >
+            {expanded ? "收起" : "展开"}
+          </button>
+        )}
+      </div>
+      <div className="border-l border-hairline pl-3">
+        <div
+          ref={boxRef}
+          className={`ccode-chat-meta whitespace-pre-wrap break-words leading-relaxed text-l3 ${
+            clamped ? `ccode-thinking-window${overflow ? " ccode-thinking-window-fade" : ""}` : ""
+          }`}
+        >
+          {renderThinkingInline(text)}
+        </div>
+        {expanded && overflow && (
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            className="mt-1 text-micro text-l4 hover:text-l2"
+          >
+            收起
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function ChatSurface({
   messages,
@@ -212,12 +325,16 @@ export default function ChatSurface({
   onDismissGrokLogin,
   onOpenProfiles,
   onForkFrom,
-  onReportMismatch,
   channel = null,
   nativeOn = null,
   onNativeToggle,
   onChannelReply,
   onSendNow,
+  acpQueue = null,
+  acpQueueActions,
+  checkpoints = null,
+  onPreviewCheckpoint,
+  onRestoreCheckpoint,
   waitScreen = null,
   onWaitKey,
   onOpenLink,
@@ -237,6 +354,11 @@ export default function ChatSurface({
   sessionFile = null,
   asideSlot = null,
   asideToggleRequest = 0,
+  asideEmbedded = false,
+  asideEmbeddedOpen = false,
+  asideAskRequest = null,
+  onAsideRequestOpen,
+  onAsideRequestClose,
   onAsideStateChange,
 }: {
   messages: ChatMessageDto[];
@@ -324,6 +446,8 @@ export default function ChatSurface({
     submitCsiU: boolean;
     /** 停下 Agent、带新模型 / 思考档接回原对话（会写回 CLI 全局配置的切换走这条） */
     onRelaunch?: (patch: { model?: string; effort?: string | null }) => void;
+    /** 原生模式会话内原地热切模型 / 思考档（ACP / Claude 原生，不重启进程） */
+    onInlineModelEffort?: (patch: { model?: string; effort?: string | null }) => void | Promise<boolean>;
   } | null;
   /** 写一条 TUI 命令并盯屏（标签动作 runTuiCommand） */
   onTuiCommand?: (cmd: string) => void;
@@ -343,7 +467,7 @@ export default function ChatSurface({
   tuiNotice?: string[] | null;
   /** 终端画面或结构化旁路里这一轮正在写的回复（live-reply.ts / chat-channel.ts）；会话文件追上的行由这里剔掉 */
   liveReply?: string[] | null;
-  /** liveReply 的来源：markdown = 旁路原始 Markdown（Codex / Qwen / OpenCode）；screen = 终端读屏 */
+  /** liveReply 的来源：markdown = 原生 / 结构化通道原始 Markdown（Codex / Qwen / OpenCode / ACP / Claude 原生）；screen = 终端读屏 */
   liveReplySource?: "markdown" | "screen" | null;
   /** 读屏来源时按行还原的样式片段，与 liveReply 一一对应 */
   liveReplyStyled?: LiveStyledLine[] | null;
@@ -355,8 +479,8 @@ export default function ChatSurface({
   promptSuggestion?: string | null;
   /** 运行中换权限：停下 Agent、带新权限接回原会话（标签动作 restartWithPermission） */
   onRestartPermission?: () => void;
-  /** 会话里直接换权限（Kimi / Codex / Qwen，不重开）：发这家的换档命令 */
-  onInlinePermission?: (tier: "ask" | "auto" | "full") => void;
+  /** 会话里直接换权限（Kimi / Codex / Qwen，不重开）：发这家的换档命令，返回 false 表示切换失败 */
+  onInlinePermission?: (tier: "ask" | "auto" | "full") => Promise<boolean> | void;
   /** 斜杠面板上半组「Mesa」操作（新对话、压缩、分叉、看改动、导出、打开终端） */
   mesaCommands?: MesaCommand[];
   /** 外部送进来的一段话或要标注的图（终端/右栏选中文字或图片）：edit 给了打开看图标注台；send=true 直接发，否则填进输入框 */
@@ -380,8 +504,6 @@ export default function ChatSurface({
   onOpenProfiles?: () => void;
   /** 助手消息「从这里分叉」：带着到这条为止的对话开一个分叉标签 */
   onForkFrom?: (text: string) => void;
-  /** 「聊天和终端对不上」反馈（chat-mismatch.ts）：from = 从哪点的；确认卡上点的带上卡的标题和按钮原文 */
-  onReportMismatch?: (from: MismatchFrom, card?: { title: string; options: string[] } | null) => void;
   /** 结构化旁路快照（chat-channel.ts）：审批的结构化内容、能否从聊天层答 */
   channel?: ChatChannelSnapshot | null;
   /** 这段对话开没开「原生模式」（模型菜单底部说明页里的开关）；这家还没点亮为 null，不出开关 */
@@ -391,13 +513,21 @@ export default function ChatSurface({
   /** answers：原生模式 Claude 提问表单的答案（题目 → 答案，native-ask.ts） */
   onChannelReply?: (
     requestId: string,
-    decision: ChannelReplyDecision,
+    decision: ChannelReplyDecision | string,
     answers?: Record<string, string>,
     /** 拒绝时交给模型的话（原生模式 Claude 计划卡「接着改方案」的意见） */
     message?: string,
   ) => void | Promise<boolean>;
   /** 往终端写一串键（「立即发送」：这家 CLI 让排着的那句马上处理的键，mid-turn-send.ts） */
   onSendNow?: (keys: string) => void;
+  /** 原生 ACP 模式 Mesa 侧待发队列（显示在对话流最底，支持原地编辑、撤回与立即发送） */
+  acpQueue?: AcpQueueState | null;
+  acpQueueActions?: AcpQueueActions;
+  /** 本对话回合工作区检查点列表（供用户气泡「回退到此步」预览与恢复文件） */
+  checkpoints?: readonly CheckpointEntry[] | null;
+  /** 可选自定义预览/回退注入（未传时直调 Tauri checkpoint_preview / checkpoint_restore） */
+  onPreviewCheckpoint?: (cp: CheckpointEntry) => Promise<CheckpointPreview>;
+  onRestoreCheckpoint?: (cp: CheckpointEntry) => Promise<CheckpointRestoreResult>;
   /** 终端里「在等你」的那一块（terminal-wait.ts waitScreenOf）；noInputBox = 这家有画面布局表且屏上没有它的输入框 */
   waitScreen?: (WaitScreen & { noInputBox: boolean }) | null;
   /** 通用卡上的按键：照这家的口径写进终端（标签动作 pressWaitKey） */
@@ -430,10 +560,20 @@ export default function ChatSurface({
   sessionId?: string | null;
   /** 已关联的会话文件路径：聊天页「问它一句」直读原记录，免等扫描缓存 */
   sessionFile?: string | null;
-  /** pane-body 右侧全高插槽：宽屏时侧边提问经 portal 挂入，使主状态栏仅归属左侧主对话 */
+  /** pane-body 右侧全高插槽：宽屏或嵌入统一右栏时侧边提问经 portal 挂入 */
   asideSlot?: HTMLElement | null;
   /** 顶栏侧边提问图标触发的开合请求序号（递增翻转） */
   asideToggleRequest?: number;
+  /** 侧边提问是否嵌入统一右侧工作栏 */
+  asideEmbedded?: boolean;
+  /** 嵌入模式下统一右栏当前是否处于「侧边对话」页签 */
+  asideEmbeddedOpen?: boolean;
+  /** 外部发往侧边对话的提问请求（如从辅助终端选区「问侧边对话」） */
+  asideAskRequest?: { text: string; seq: number } | null;
+  /** 侧边对话主动打开（如 /btw）时通知统一右栏打开并切到「侧边对话」 */
+  onAsideRequestOpen?: () => void;
+  /** 侧边对话主动收起（如 Esc）时通知统一右栏 */
+  onAsideRequestClose?: () => void;
   /** 上报侧边提问栏开合与活跃状态给顶栏图标点亮 */
   onAsideStateChange?: (summary: AsidePaneSummary) => void;
 }) {
@@ -474,6 +614,59 @@ export default function ChatSurface({
   const [atEnd, setAtEnd] = useState(true);
   const [stuckWaiting, setStuckWaiting] = useState(false);
   const [seedInsert, setSeedInsert] = useState<string | ComposerSeed | null>(null);
+  // 回合检查点回退确认弹层与结果提示
+  const [rewindModal, setRewindModal] = useState<{
+    checkpoint: CheckpointEntry;
+    userText: string;
+    loading: boolean;
+    preview: CheckpointPreview | null;
+    error: string | null;
+    restoring: boolean;
+    restoreToComposer: boolean;
+  } | null>(null);
+  const [rewindNotice, setRewindNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!rewindNotice) return;
+    const t = window.setTimeout(() => setRewindNotice(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [rewindNotice]);
+
+  const openRewindDialog = useCallback(
+    (checkpoint: CheckpointEntry, userText: string) => {
+      setRewindModal({
+        checkpoint,
+        userText,
+        loading: true,
+        preview: null,
+        error: null,
+        restoring: false,
+        restoreToComposer: true,
+      });
+      const loader = onPreviewCheckpoint
+        ? onPreviewCheckpoint(checkpoint)
+        : invoke<CheckpointPreview>("checkpoint_preview", {
+            sessionKey: checkpoint.sessionKey,
+            checkpointId: checkpoint.id,
+          });
+      void loader
+        .then((preview) => {
+          setRewindModal((cur) =>
+            cur && cur.checkpoint.id === checkpoint.id
+              ? { ...cur, loading: false, preview, error: null }
+              : cur,
+          );
+        })
+        .catch((err) => {
+          setRewindModal((cur) =>
+            cur && cur.checkpoint.id === checkpoint.id
+              ? { ...cur, loading: false, error: `无法预览检查点差异：${String(err)}` }
+              : cur,
+          );
+        });
+    },
+    [onPreviewCheckpoint],
+  );
+
   // 输入框当前的字（不进 state，打字不重画）：空态「请几家研讨」带过去当问题
   const draftTextRef = useRef("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -615,6 +808,17 @@ export default function ChatSurface({
   useLayoutEffect(() => {
     if (!loadingOlder) loadingOlderRef.current = false;
   }, [loadingOlder]);
+  // 待发队列里原地编辑结束（保存或取消）后，把焦点还回主输入框
+  const acpQueueCount = acpQueue?.items.length ?? 0;
+  const acpEditingId = acpQueue?.editingId ?? null;
+  const prevAcpEditingIdRef = useRef<string | null>(acpEditingId);
+  useEffect(() => {
+    const prev = prevAcpEditingIdRef.current;
+    prevAcpEditingIdRef.current = acpEditingId;
+    if (prev && !acpEditingId && active) {
+      setComposerFocus((n) => n + 1);
+    }
+  }, [acpEditingId, active]);
 
   // 拖放监听只挂一次：开聊前能不能换目录随渲染变，经 ref 读最新的
   const dropPickDirRef = useRef<((pick: DirPick) => void) | null>(null);
@@ -691,6 +895,7 @@ export default function ChatSurface({
   const emptyStart =
     state === "idle" &&
     messages.length === 0 &&
+    acpQueueCount === 0 &&
     !stuckWaiting &&
     launchPick?.preview !== "loading" &&
     !recordPending;
@@ -794,19 +999,22 @@ export default function ChatSurface({
   const genElapsed = genStartedAt === null ? 0 : Math.floor((Date.now() - genStartedAt) / 1000);
   // 「这一轮现在在做什么」（chat-status.ts）：说在做的事，不说阶段；过程里已经在动的那一行不在这里重复
   const activity = channel?.activity ?? null;
-  // 原生模式（Kimi、Claude）的思考是原文、整段显示在预览位置（shownThinking）：状态行同终端模式只写「思考中」，不拿原文第一句重复
-  const thinking = nativeRuntimeKind(channel?.kind) ? null : (channel?.thinking ?? null);
+  const activities = channel?.activities ?? null;
+  // 旁路直接给了实时思考原文（ACP / Claude 原生 / Codex / Qwen / OpenCode）时，原文整段显示在预览位置（shownThinking），
+  // 状态行只写「思考中」，不再把思考截成 48 字单行摘要
+  const thinking = channel?.thinkingLive ? null : (channel?.thinking ?? null);
   const statusLine = channel?.statusLine ?? null;
   const statusInput = useMemo(
     () => ({
       messages,
       activity,
+      activities,
       thinking,
       statusLine,
       cwd: cwd ?? null,
       isWindows: IS_WINDOWS,
     }),
-    [messages, activity, thinking, statusLine, cwd],
+    [messages, activity, activities, thinking, statusLine, cwd],
   );
   const statusBase = useMemo(() => chatStatus(statusInput), [statusInput]);
   const statusPartsBase = useMemo(() => chatStatusParts(statusInput, statusBase), [statusInput, statusBase]);
@@ -861,24 +1069,21 @@ export default function ChatSurface({
     const t = window.setTimeout(() => setSettling(false), settleHoldMs(settleBase));
     return () => window.clearTimeout(t);
   }, [settling, settleBase]);
-  // 实时预览：旁路流式 Markdown（Codex / Qwen / OpenCode）或终端读屏富文本（生成中与刚结束的那一会儿显示，追上了自动让位）
+  // 实时预览：原生 / 结构化通道流式 Markdown 或终端读屏富文本（生成中、审批暂停与刚结束收尾期间显示，追上了自动让位）
   const livePreviewMode: "markdown" | "screen" =
     liveReplySource ?? (channelDeliversLiveText(channel) ? "markdown" : "screen");
   const emptyPreview = { livePreview: [] as string[], livePreviewStyled: null as LiveStyledLine[] | null };
   // 还没落进会话文件的那截回复（不看在不在生成：停下那一刻要靠它判断还要不要收尾）
   const previewCandidate = (() => {
     const empty = emptyPreview;
-    // 有「等你决定」时屏上是菜单，不是回复（decision 在下方算，这里直接看三个来源）
+    if (!liveReply?.length || connIssue || grokLoginStuck) return empty;
+    // 读屏来源在弹审批 / 菜单 / 面板时终端上画的是菜单不是回复；原生/结构化 Markdown 来源直接走协议正文流，审批期间照常保留说明文字
     if (
-      !liveReply?.length ||
-      attention === "confirm" ||
-      trustPrompt ||
-      connIssue ||
-      grokLoginStuck ||
-      menuPrompt ||
-      tuiPanel
-    )
+      livePreviewMode === "screen" &&
+      (attention === "confirm" || trustPrompt || menuPrompt || tuiPanel)
+    ) {
       return empty;
+    }
     let lastUser = -1;
     let prevUser = -1;
     messages.forEach((m, i) => {
@@ -895,7 +1100,7 @@ export default function ChatSurface({
         .join("\n");
     const synced = replyText(lastUser + 1, messages.length);
     if (livePreviewMode === "markdown") {
-      if (lastUser >= 0 && sameAsPrevReply(liveReply, replyText(prevUser + 1, lastUser))) return empty;
+      // 协议通道每轮 start_turn 已重置 live_text，不做读屏专用的 sameAsPrevReply 拦截，免得吞掉「好的」等短开头
       return { livePreview: unsyncedMarkdownTail(liveReply, synced), livePreviewStyled: null };
     }
     // 分几段的提问（带项目说明的第一句）在终端里隔着空行回显，读屏只认得第一段：其余几段不当回复
@@ -925,18 +1130,20 @@ export default function ChatSurface({
       livePreviewStyled: alignedStyled ? alignedStyled.slice(tailOff) : null,
     };
   })();
+  const markdownAwaitingApproval = livePreviewMode === "markdown" && running && attention === "confirm";
   if (prevGenerating !== generating) {
     setPrevGenerating(generating);
-    // 停下时会话文件已追上（没有没落盘的预览）就直接收，不进收尾
-    const pendingTail = !generating && previewCandidate.livePreview.length > 0;
+    // 停下时会话文件已追上（没有没落盘的预览）就直接收；审批暂停期本轮仍未结束，不启收尾倒计时
+    const pendingTail = !generating && !markdownAwaitingApproval && previewCandidate.livePreview.length > 0;
     setSettling(pendingTail);
     setSettleBase(pendingTail ? messages : null);
   }
-  const { livePreview, livePreviewStyled } = generating || settling ? previewCandidate : emptyPreview;
+  const { livePreview, livePreviewStyled } =
+    generating || settling || markdownAwaitingApproval ? previewCandidate : emptyPreview;
   // 终端里正在想（Grok 的思考框）：正文出来前照终端原样显示在实时预览的位置，竖线、「◆ Thinking…」、折叠的「…」已在读屏时去掉
   // （2026-10-26 用户：就要原生的思考显示，只把无关的去掉）；正文一出来就让位
-  // 原生模式（Kimi、Claude 没有终端界面）：屏上没有思考框可读，思考原文由协议给（channel.thinkingLive），显示法同上
-  const shownThinking = liveThinking || (nativeRuntimeKind(channel?.kind) ? (channel?.thinkingLive ?? null) : null);
+  // 结构化通道（ACP / Claude 原生 / Codex / Qwen / OpenCode）直接给出实时思考原文（channel.thinkingLive），照思考预览框流式显示
+  const shownThinking = liveThinking || (channel?.thinkingLive ?? null);
   const thinkingPreview =
     livePreview.length === 0 &&
     generating &&
@@ -969,7 +1176,15 @@ export default function ChatSurface({
   const preview = approvalPreview(channelApproval);
   // CLI 比 Mesa 核对过的新（cli-verified.ts）：卡上的选项是读屏认出来的，画面变了可能按不准，提醒一句
   const cliNewer = useCliNewer(agentId);
-  const channelChoices = channelApproval ? approvalChoices(channelApproval, agentId ?? null) : [];
+  // 风险提示（approval-risk.ts）：删文件 / 强推 / 项目外路径 / 看不见的字符…；有风险时不给「本会话都允许」
+  const approvalCwd = cwd ? resolveChatCwd(cwd, homeDir ?? "") || null : null;
+  const channelRisk = approvalRisk(channelApproval, approvalCwd, IS_WINDOWS);
+  const channelChoices = channelApproval
+    ? approvalChoices(channelApproval, agentId ?? null).filter((c) => !(channelRisk.noAlways && c.decision === "allow_always"))
+    : [];
+  // 原生 Claude 的审批：拒绝能带一句话交给模型（can_use_tool deny.message），它照着换做法、这一轮不停——
+  // 卡开着时输入框里写的就是这句（Codex「No, and tell Codex what to do differently」、Claude Code 拒绝时 Tab 加说明同一用意）
+  const denyWithText = channel?.kind === "claude-native";
   // 原生模式 Claude 的提问表单（AskUserQuestion 的题目结构由通道直接给）：照终端模式同一种表单画，答案一次经通道交回
   const nativeQs = useMemo(() => parseNativeQuestions(channelApproval?.questions), [channelApproval?.questions]);
   const [nativeAsk, setNativeAsk] = useState<{ id: string; st: NativeAskState } | null>(null);
@@ -1082,12 +1297,15 @@ export default function ChatSurface({
     launchFailure && !running
       ? {
           key: `launch-failed:${launchFailure.code}:${launchFailure.lines.join("\n")}`,
+          tone: "error",
           title: `${agentLabel(agentId)} 没能启动`,
           detail: `它一启动就退出了${launchFailure.code > 0 ? `（退出码 ${launchFailure.code}）` : ""}。终端里的最后几行：`,
           hint: launchFailureHint(launchFailure.lines, launchFailure.code),
           options: [
-            ...(onDismissLaunchFailure ? [{ label: "知道了", onClick: onDismissLaunchFailure }] : []),
-            ...(onLaunchAgain ? [{ label: "重新启动", primary: true, onClick: onLaunchAgain }] : []),
+            ...(onDismissLaunchFailure ? [{ label: "知道了", tone: "quiet" as const, onClick: onDismissLaunchFailure }] : []),
+            ...(onLaunchAgain
+              ? [{ label: "重新启动", primary: true, receipt: "已重新启动，等它起来", onClick: onLaunchAgain }]
+              : []),
           ],
           screen: {
             lines: launchFailure.lines,
@@ -1113,7 +1331,15 @@ export default function ChatSurface({
           options: [
             ...(onDismissLaunchBlock ? [{ label: "先不用", onClick: onDismissLaunchBlock }] : []),
             ...(onFixGeminiAuth
-              ? [{ label: "设成 API Key 并启动", primary: true, title: "改 ~/.gemini/settings.json 的认证方式（先备份），然后启动 Gemini", onClick: onFixGeminiAuth }]
+              ? [
+                  {
+                    label: "设成 API Key 并启动",
+                    primary: true,
+                    title: "改 ~/.gemini/settings.json 的认证方式（先备份），然后启动 Gemini",
+                    receipt: "已改认证方式（先备份了），正在启动",
+                    onClick: onFixGeminiAuth,
+                  },
+                ]
               : []),
           ],
         }
@@ -1188,6 +1414,7 @@ export default function ChatSurface({
                     label: "按方案开工（帮我批准）",
                     description: "日常操作自动放行，有风险才问你",
                     primary: true,
+                    receipt: "已开工，日常操作自动放行",
                     onClick: () => {
                       void Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
                         if (ok === false) return;
@@ -1200,6 +1427,7 @@ export default function ChatSurface({
                     label: "按方案开工（每次问我）",
                     description: "改文件、跑命令前都先问你",
                     primary: false,
+                    receipt: "已开工，改文件、跑命令前会先问你",
                     onClick: () => {
                       void Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
                         if (ok === false) return;
@@ -1212,6 +1440,7 @@ export default function ChatSurface({
             onRevise: (feedback: string) => {
               void onChannelReply?.(nativePlanId, "deny", undefined, feedback);
             },
+            reviseReceipt: "已把意见交回去，它在改方案",
           },
         }
       : nativeAskId && nativeAskState && !trustPrompt
@@ -1234,14 +1463,28 @@ export default function ChatSurface({
       ? {
           key: `channel:${channelApproval.requestId ?? ""}`,
           title: approvalTitle(channelApproval, agentLabel(agentId)),
-          detail: channelApproval.kind === "execute" ? channelApproval.detail : channelApproval.path,
-          hint: "终端里也在等这一问，哪边先答算哪边",
+          detail:
+            channelApproval.kind === "execute"
+              ? channelApproval.detail
+              : channelApproval.path
+                ? abbrevHome(channelApproval.path, homeDir ?? "", IS_WINDOWS)
+                : channelApproval.detail,
+          detailTitle: channelApproval.kind === "execute" ? null : channelApproval.path,
+          detailMono: channelApproval.kind !== "execute" && Boolean(channelApproval.path),
+          hint: isNativeRuntime ? null : "终端里也可直接操作",
           preview,
+          risk: channelRisk.notes,
+          lockOnReply: true,
+          onReplyText: denyWithText
+            ? (text: string) => void onChannelReply?.(channelApproval.requestId!, "deny", undefined, text)
+            : null,
           options: channelChoices.map((c) => ({
             label: c.label,
             primary: c.primary,
-            title: c.decision === "deny" ? "不让它做，它会接着想别的办法" : undefined,
-            onClick: () => onChannelReply?.(channelApproval.requestId!, c.decision),
+            tone: c.decision === "deny" ? "deny" : undefined,
+            title: c.title ?? approvalChoiceTitle(c.decision, denyWithText, channelApproval.alwaysLabel),
+            receipt: c.receipt ?? approvalReceipt(c.decision, channelApproval.alwaysLabel),
+            onClick: () => onChannelReply?.(channelApproval.requestId!, c.choiceId ?? c.decision),
           })),
         }
       : isQuestionApproval(channelApproval) && !menuPrompt && !trustPrompt
@@ -1293,6 +1536,7 @@ export default function ChatSurface({
           detail: confirmDetail ?? channelApproval?.detail ?? "终端里有待处理的批准、登录或菜单选择",
           hint: extraHint,
           preview,
+          risk: channelRisk.notes,
           options: [
             ...confirmChoices(confirmDetail).map((choice) => ({
               label: choice.label,
@@ -1309,11 +1553,15 @@ export default function ChatSurface({
       : trustPrompt
         ? {
             key: `trust:${trustPrompt.path ?? ""}`,
-            title: `启动前要你确认：是否信任这个目录${trustPrompt.path ? `（${trustPrompt.path}）` : ""}`,
-            detail: "信任后它可以读、改、运行这个目录里的文件；不信任会直接退出。",
-            hint:
+            // 标题是一句问话，路径另起一行等宽缩写（悬停看全路径）：原先整条路径塞在标题括号里，长了把问句挤断
+            title: "信任这个目录吗？",
+            detail: trustPrompt.path ? abbrevHome(trustPrompt.path, homeDir ?? "", IS_WINDOWS) : null,
+            detailMono: Boolean(trustPrompt.path),
+            detailTitle: trustPrompt.path ?? null,
+            hint: `${agentLabel(agentId)} 启动前要你确认：信任后它可以读、改、运行这个目录里的文件；不信任会直接退出`,
+            risk:
               homeDir && trustPrompt.path && samePath(trustPrompt.path, homeDir, IS_WINDOWS)
-                ? "这是主目录，范围很大——只是随便问问，可以改到「随手聊」目录再开始。"
+                ? ["这是你的主目录，范围很大：只是随便问问的话，可以改到「随手聊」目录再开始"]
                 : null,
             options: [
               {
@@ -1324,6 +1572,7 @@ export default function ChatSurface({
               },
               {
                 label: "不信任，退出",
+                tone: "deny",
                 title: `在终端菜单里选「${trustPrompt.options[trustPrompt.noIndex]}」`,
                 onClick: () => onAnswerTrust?.(false),
               },
@@ -1364,6 +1613,8 @@ export default function ChatSurface({
               detail: menuPrompt.detail,
               // 审批菜单：旁路给了要做的事（命令 / 差异）就画在卡上，选项仍照终端原文
               preview: channel?.turn?.status === "awaiting_approval" ? preview : null,
+              // 风险照样写（approval-risk.ts）；选项是终端原文，不像通道卡那样去掉「以后都允许」
+              risk: channel?.turn?.status === "awaiting_approval" ? channelRisk.notes : null,
               hint: cliNewer
                 ? "这版 CLI Mesa 还没核对过：选项照终端原文，按不对就点「露出终端」在终端里选"
                 : "选项照终端原文；高亮的是终端当前默认的那一项",
@@ -1434,6 +1685,11 @@ export default function ChatSurface({
       decision.plan.onRevise(t);
       return null;
     }
+    // 原生 Claude 审批开着时，输入框里写的话 = 带着这句拒绝（它照着换做法），不当新消息绕过这一问
+    if (decision?.onReplyText) {
+      decision.onReplyText(text);
+      return null;
+    }
     // 卡片上的选项带序号时，输入框里只打一个序号 = 选那一项（2026-10-28 用户截图：连接出错卡上想选第 1 项，打了「1」「2」
     // 却当成消息发给了一条钥匙已被拒的连接）。序号超出范围、或带别的字，照旧当回复发出
     const picked = decision && decisionShowsNumbers(decision) ? /^\s*([1-9])\s*$/.exec(text) : null;
@@ -1441,11 +1697,20 @@ export default function ChatSurface({
       decision!.options[Number(picked[1]) - 1].onClick();
       return null;
     }
-    // 提问表单开着时（终端读屏或原生模式 AskUserQuestion），输入框里写的就是当前题的自由回答；
+    // 提问表单开着时（终端读屏或原生模式 AskUserQuestion / Codex requestUserInput），输入框里写的就是当前题的自由回答；
     // 确认页没有地方写字，让人先在卡片上提交或取消
     if (decision?.ask) {
       if (decision.ask.pending) return "上一步还在交给终端，稍等一下再发";
       if (decision.ask.form.kind === "review") return "先在上面点「提交回答」或「整组不答」";
+      // 只打一个序号 = 选这一题的第几项（同通用卡；卡上每项行尾标了序号）
+      const n = /^\s*([1-9])\s*$/.exec(text);
+      const form = decision.ask.form;
+      if (n && Number(n[1]) <= form.options.length) {
+        decision.ask.onAction({ kind: "pick", index: Number(n[1]) - 1 });
+        return null;
+      }
+      if (form.secret) return "这一题是敏感输入，请在上方卡片的掩码输入框里填写";
+      if (form.allowFree === false && form.options.length > 0) return "请从上方卡片的选项里点选，或输入对应序号";
       decision.ask.onAction({ kind: "text", text, submit: true });
       return null;
     }
@@ -1526,6 +1791,39 @@ export default function ChatSurface({
     attention,
   });
   const imageMissNotice = imageGen.missedNotice((said) => setSeedInsert({ text: said, paths: [] }));
+  async function confirmRewind() {
+    if (!rewindModal || rewindModal.loading || rewindModal.restoring) return;
+    const { checkpoint, userText, preview, restoreToComposer } = rewindModal;
+    const hasFileDiff = !preview || preview.files.length > 0;
+    if (hasFileDiff && generating) return;
+    setRewindModal((cur) => (cur ? { ...cur, restoring: true, error: null } : null));
+    try {
+      let summary = "";
+      if (hasFileDiff) {
+        const res = onRestoreCheckpoint
+          ? await onRestoreCheckpoint(checkpoint)
+          : await invoke<CheckpointRestoreResult>("checkpoint_restore", {
+              sessionKey: checkpoint.sessionKey,
+              checkpointId: checkpoint.id,
+            });
+        summary = formatRestoreSummary(res);
+      }
+      if (restoreToComposer && userText) {
+        const gen = splitImageGenDirective(userText);
+        if (gen) imageGen.composer.setOn(true);
+        const text = gen ? gen.said : userText;
+        const split = splitImagePaths(text);
+        const docs = splitDocPaths(split.text);
+        setSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });
+      }
+      setRewindModal(null);
+      if (summary) setRewindNotice(summary);
+    } catch (err) {
+      setRewindModal((cur) =>
+        cur ? { ...cur, restoring: false, error: `回退工作区文件失败：${String(err)}` } : null,
+      );
+    }
+  }
   // 侧边「问它一句（不打断）」（ChatAsideCard.tsx）：不打断主对话、不覆盖主框草稿、支持 10 家 Agent 与卡内连续追问
   const asideProfileId = runtime?.status?.profileId ?? launchPick?.profileId ?? null;
   const asideModel =
@@ -1548,6 +1846,11 @@ export default function ChatSurface({
     containerWidth: rootWidth,
     asideSlot,
     toggleRequest: asideToggleRequest,
+    embedded: asideEmbedded,
+    embeddedOpen: asideEmbeddedOpen,
+    askRequest: asideAskRequest,
+    onRequestOpen: onAsideRequestOpen,
+    onRequestClose: onAsideRequestClose,
     onSummaryChange: onAsideStateChange,
     onInsertToMain: insertAsideToMain,
     onReturnFocus: focusMainComposer,
@@ -1582,9 +1885,10 @@ export default function ChatSurface({
   // 权限写在输入框身上：切到完全访问时上沿细线亮一下、只讨论虚线框（其余档不加东西）
   const launchAgentLabel = AGENTS.find((a) => a.id === launchPick?.agentId)?.label ?? "这家 CLI";
   const launchAgentVersion = useAppStore((s) => s.agents.find((a) => a.id === launchPick?.agentId)?.version ?? null);
-  // 纯协议运行时直接走官方协议原地热切权限（Kimi 三档、Claude ask/auto；不走 /permission 读屏路径）
+  // 纯协议运行时及连着的 Codex 通道直接走官方协议原地热切权限（不走 /permissions 读屏路径，不拉起后台 TUI）
+  const codexChannelInline = channel?.kind === "codex" && channel.connection === "connected";
   const inlinePermission = launchPick
-    ? isNativeRuntime
+    ? isNativeRuntime || codexChannelInline
       ? nativeInlinePermissionSpec(channel?.kind, launchPick.agentId)
       : inSessionPermissionSwitch(launchPick.agentId, launchAgentVersion)
     : null;
@@ -1641,7 +1945,8 @@ export default function ChatSurface({
     [launchPickOpen, chatDir, storeProfiles, launchPick?.agentId, launchPick?.profileId],
   );
   const contextSnapshot = useMemo(() => lastContextSnapshot(messages), [messages]);
-  const contextUsed = contextSnapshot?.used ?? lastContextTokens(messages);
+  const channelUsage = channelContextUsage(channel);
+  const contextUsed = contextSnapshot?.used ?? lastContextTokens(messages) ?? channelUsage?.used ?? null;
 
   // 回到一段很长的对话、缓存多半已过期：框上方提醒一句「这一发会整段重读，先压缩？」（prompt-cache.ts）。
   // 只提醒不拦：照常发送就照常发；点过「照常发送」同一轮不再说
@@ -1664,6 +1969,7 @@ export default function ChatSurface({
     return () => window.clearTimeout(t);
   }, [coldAt]);
   const [coldDismissed, setColdDismissed] = useState<string | null>(null);
+  const [acpPlanDismissed, setAcpPlanDismissed] = useState<string | null>(null);
   const coldHint =
     running && !generating && !decision && compactRun
       ? coldCacheHint({ ...cacheInput, now: Date.now() })
@@ -1819,7 +2125,9 @@ export default function ChatSurface({
     return c?.context && c.context > 0 ? c.context : null;
   })();
   const inlineContextWindow =
-    inlineContextState.key === inlineComboKey ? inlineContextState.win : cachedInlineWin;
+    (inlineContextState.key === inlineComboKey ? inlineContextState.win : cachedInlineWin) ??
+    channelUsage?.window ??
+    null;
   useEffect(() => {
     if (metaSlotted || !activeQuotaProfileId) return;
     const key = `${activeQuotaProfileId}\t${activeContextModel ?? ""}`;
@@ -1912,11 +2220,13 @@ export default function ChatSurface({
           onTuiCommand={onTuiCommand}
           onPicker={openPicker}
           contextUsed={contextUsed}
+          contextWindowFallback={channelUsage?.window ?? null}
           contextSnapshot={contextSnapshot}
           // 无论挂状态栏还是未挂状态栏，上下文饼盘都固定在余量环左侧（inlineContextRing / TerminalStatusBar），这里不再重复画
           showRing={false}
           onCompact={mesaCommands.find((c) => c.cmd === "/compact")?.run ?? null}
           onRelaunch={runtime.onRelaunch}
+          onInlineSwitch={runtime.onInlineModelEffort}
           // 换同家另一条连接接着聊：有会话可接回才给（标签动作 switchConnection，同终端「这次启动」卡）
           onSwitchConnection={onSwitchConnection && runtime.status?.sessionId ? onSwitchConnection : null}
           busy={generating}
@@ -1924,7 +2234,6 @@ export default function ChatSurface({
           imageKind={imageKind}
           onImageWarning={setImageWarning}
           onOpenTerminal={onOpenTerminal}
-          onReportMismatch={running && onReportMismatch ? () => onReportMismatch("notes") : undefined}
           native={native}
           // 进程退出、还能接着聊：改选「接着聊用哪个模型」，写标签的启动选择（与终端启动栏同一份）
           next={
@@ -2112,8 +2421,11 @@ export default function ChatSurface({
                 setSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });
               }}
               onForkHere={onForkFrom}
-              onReportMismatch={running && onReportMismatch ? () => onReportMismatch("turn") : undefined}
               onQuote={(quote) => setSeedInsert({ text: "", paths: [], quote })}
+              onInsertReview={(text) => setSeedInsert({ text, paths: [] })}
+              checkpoints={checkpoints}
+              hasOlder={Boolean(hasOlder || firstShown > 0)}
+              onRewindTurn={readOnly ? undefined : openRewindDialog}
               onOpenFile={(file) => {
                 if (onOpenFile) {
                   onOpenFile(file);
@@ -2139,12 +2451,41 @@ export default function ChatSurface({
             </ChatImageCaptionContext.Provider>
             </ChatImageEditContext.Provider>
           )}
+          {/* 原生 ACP 实时计划进度（plan / plan_update）：当前轮未落盘前直接画在实时回复上方 */}
+          {(generating || settling) && channelLivePlan(channel).length > 0 && (
+            <div data-live-channel-plan="1">
+              <PlanCard entries={channelLivePlan(channel)} />
+            </div>
+          )}
+          {/* 原生活跃回合实时工具时间线（流式输出、ACP diff、子 Agent 折叠进展）：已落盘步骤自动让位 */}
+          {(generating || settling) &&
+            channel?.connection !== "disconnected" &&
+            (channel?.liveTools?.length ?? 0) > 0 && (
+              <LiveTurnTimeline
+                tools={channel!.liveTools!}
+                persistedIds={persistedCurrentTurnCallIds(shownMessages)}
+                cwd={cwd}
+              />
+            )}
           {livePreview.length > 0 &&
             (livePreviewMode === "markdown" ? (
               <StreamingMarkdown
                 text={livePreviewText}
                 showCaret={generating && !decision}
                 light={isLightTheme(theme)}
+                cwd={cwd}
+                onOpenFile={(file) => {
+                  if (onOpenFile) {
+                    onOpenFile(file);
+                    return;
+                  }
+                  useAppStore.getState().setPreviewReq({
+                    path: file.path,
+                    name: file.path.split(/[\\/]/).pop() ?? file.path,
+                    root: file.root,
+                    line: file.line,
+                  });
+                }}
               />
             ) : (
               <LiveScreenPreview
@@ -2156,34 +2497,43 @@ export default function ChatSurface({
               />
             ))}
           {livePreview.length === 0 && thinkingPreview && (
-            // 终端里的思考（Grok 思考框、Kimi「thinking…」下的两行）：上面固定一行「M▁ 思考中」，原文在下面，
-            // 换成别家思考展开后的样子（ConversationView 过程「思考」行的正文：过程行那一档字号 .ccode-chat-meta、左边一条细线，
-            // 与正文分开，2026-10-26 用户）。Kimi 的思考原文读屏时有时无，原先在这一块与「M▁ 思考中」那一行之间整块换样子；
-            // 现在表头不动，只有下面的原文出没（2026-10-29 用户）
-            <div className="mb-2">
-              <div className="mb-1 flex min-w-0 items-center gap-2 text-xs text-l3">
-                <MesaStatusLead text="思考中" motion="thinking" sweep={!trustPrompt} />
-                {genElapsed >= 10 && (
-                  <span className="shrink-0 tabular-nums text-l4" aria-hidden="true">
-                    {fmtElapsed(genElapsed)}
-                  </span>
-                )}
-              </div>
-              <div className="ccode-chat-meta whitespace-pre-wrap break-words border-l border-hairline pl-3 leading-relaxed text-l3">
-                {livePreviewText}
-              </div>
-            </div>
+            <LiveThinkingPreview
+              text={livePreviewText}
+              elapsed={genElapsed}
+              sweep={!trustPrompt}
+            />
           )}
           {/* 出图进度（ChatImageGen.tsx）：按出图工具的调用记录画，不靠这家 Agent 报状态 */}
           {imageGen.progress}
           {running && !connIssue && channel?.retry && (
-            <p role="status" className="mb-2 text-xs text-caution-text">{channel.retry}</p>
+            <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
+              <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+              <span>{channel.retry}</span>
+            </p>
           )}
           {running && !generating && !connIssue && channelOutcome(channel) && (
-            <p role="status" className="mb-2 text-xs text-caution-text">{channelOutcome(channel)}</p>
+            channel?.turn?.status === "cancelled" ? (
+              <p role="status" className="mb-2 inline-flex items-center gap-1.5 text-xs text-l3">
+                <span
+                  className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-field"
+                  aria-hidden="true"
+                >
+                  <span className="size-1.5 rounded-xs bg-l3" />
+                </span>
+                <span>{channelOutcome(channel)}</span>
+              </p>
+            ) : (
+              <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
+                <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+                <span>{channelOutcome(channel)}</span>
+              </p>
+            )
           )}
           {running && channel?.connection === "disconnected" && (
-            <p role="status" className="mb-2 text-xs text-caution-text">{channelSourceNote(channel)}</p>
+            <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
+              <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+              <span>{channelSourceNote(channel)}</span>
+            </p>
           )}
           {firstRunNote && (firstRunNote.theme || firstRunNote.security) && <FirstRunLine note={firstRunNote} agent={agentLabel(agentId)} />}
           {quotaLimitHint && !decision && (
@@ -2231,8 +2581,9 @@ export default function ChatSurface({
             </div>
           )}
           {helpHere && !decision && (
-            <p role="status" className="mb-2 flex items-center gap-2 text-xs text-caution-text">
+            <p role="status" className="mb-2 flex items-center gap-2 text-xs text-l2">
               {/* 不说「AI 写了」：项目根是几段对话共用的，问题未必是眼前这段写的（2026-11-03 用户截图：出图对话下挂着 21 个旧问题） */}
+              <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
               <span>这个目录里有 {helpHere[1]} 个等你拍板的问题（不回会按兜底继续）</span>
               <button
                 type="button"
@@ -2249,11 +2600,6 @@ export default function ChatSurface({
               onOpenTerminal={onOpenTerminal}
               onPeek={isNativeRuntime ? undefined : onTogglePeek && !peek ? onTogglePeek : undefined}
               nativeRuntime={isNativeRuntime}
-              onReportMismatch={
-                onReportMismatch
-                  ? () => onReportMismatch("decision", { title: decision.title, options: decisionOptionLabels(decision) })
-                  : undefined
-              }
             />
           )}
           {generating &&
@@ -2296,6 +2642,58 @@ export default function ChatSurface({
               )}
             </div>
           )}
+          {/* 原生模式（Codex / ACP）先出方案收尾：展示方案确认卡，支持逐段批注与无重启切出先出方案并直接开工 */}
+          {(() => {
+            if (
+              !running ||
+              generating ||
+              settling ||
+              decision ||
+              readOnly ||
+              planStartBlocked ||
+              launchPick?.permission !== "discuss" ||
+              (channel?.kind !== "acp" && channel?.kind !== "codex") ||
+              channel.connection !== "connected" ||
+              channel.turn?.status === "cancelled" ||
+              channel.turn?.status === "failed" ||
+              !onInlinePermission ||
+              shownMessages.length === 0
+            ) {
+              return null;
+            }
+            const lastMsg = shownMessages[shownMessages.length - 1];
+            if (!lastMsg || lastMsg.role !== "assistant" || lastMsg.queued) return null;
+            const lastText = lastMsg.blocks
+              .filter((b) => b.kind === "text")
+              .map((b) => b.text)
+              .join("\n")
+              .trim();
+            if (!lastText) return null;
+            const spec = nativeInlinePermissionSpec(channel.kind, agentId);
+            if (!spec || (!spec.args.auto && !spec.args.ask)) return null;
+            const planKey = chatMessageKey(lastMsg);
+            if (acpPlanDismissed === planKey) return null;
+            return (
+              <NativePlanReadyCard
+                key={planKey}
+                agentLabel={launchAgentLabel}
+                planText={lastText}
+                canAuto={Boolean(spec.args.auto)}
+                canAsk={Boolean(spec.args.ask)}
+                onStart={async (tier) => {
+                  const ok = await onInlinePermission(tier);
+                  if (ok === false) return;
+                  setAcpPlanDismissed(planKey);
+                  onPlanLeft?.(tier);
+                  void sendFromComposer("按上面的方案开始实施。");
+                }}
+                onRevise={(text) => {
+                  void sendFromComposer(text);
+                }}
+                onDismiss={() => setAcpPlanDismissed(planKey)}
+              />
+            );
+          })()}
         </div>
         </div>
         {!emptyLayout && (
@@ -2362,6 +2760,59 @@ export default function ChatSurface({
         skills={skills}
         mcps={mcps}
         onSend={sendFromComposer}
+        draftKey={draftKeyFor({ sessionId, tabId })}
+        queueTray={
+          acpQueue && acpQueue.items.length > 0 && acpQueueActions ? (
+            <AcpQueuedBubbles
+              queue={acpQueue}
+              turnOpen={Boolean(supportsMesaQueue(channel, Boolean(nativeOn)) && channelTurnOpen(channel))}
+              canSteer={supportsMesaQueueSteer(channel, Boolean(nativeOn))}
+              cwd={cwd}
+              actions={acpQueueActions}
+            />
+          ) : null
+        }
+        onEditLatestQueued={
+          acpQueue && acpQueue.items.length > 0 && acpQueueActions && !acpQueue.editingId && !acpQueue.sendingNowId
+            ? () => {
+                const latest = acpQueue.items[acpQueue.items.length - 1];
+                if (!latest) return false;
+                acpQueueActions.startEdit(latest.id);
+                return true;
+              }
+            : null
+        }
+        onImmediateSend={
+          running && generating && !decision && midTurn.delivery === "mesa_queue" && acpQueueActions?.sendImmediate
+            ? async (text) => {
+                setLastSentAt(Date.now());
+                followRef.current = true;
+                scrollBottom();
+                return acpQueueActions.sendImmediate!(text);
+              }
+            : null
+        }
+        onTriggerQueuedSendNow={
+          running && generating && !decision
+            ? () => {
+                if (
+                  acpQueue &&
+                  acpQueue.items.length > 0 &&
+                  !acpQueue.editingId &&
+                  !acpQueue.sendingNowId &&
+                  acpQueueActions
+                ) {
+                  acpQueueActions.sendNow(acpQueue.items[0].id);
+                  return true;
+                }
+                if (sendNow && !sentNowAt && shownMessages.some((m) => m.queued)) {
+                  pressSendNow();
+                  return true;
+                }
+                return false;
+              }
+            : null
+        }
         focusWhen={active}
         agentId={agentId}
         seedInsert={seedInsert}
@@ -2382,12 +2833,21 @@ export default function ChatSurface({
               : "写你自己的答案，发出去就交这一题"
             : decision?.plan?.onRevise
             ? "要改方案就写在这里，发出去它先改方案、不开工"
+            : decision?.onReplyText
+            ? "先在上面选一项；不同意就直接写想让它怎么做"
             : decision
             ? "先在上面选一项，或者直接回复"
             : readOnly
             ? `这是${readOnlyFork ? "只读分叉" : "只读对话"}；可以提问、分析和规划`
             : generating && running
-              ? runningPlaceholder(midTurn, null)
+              ? runningPlaceholder(
+                  midTurn,
+                  midTurn.delivery === "mesa_queue" && acpQueueActions?.sendImmediate
+                    ? IS_MAC
+                      ? "⌘"
+                      : "Ctrl+"
+                    : null,
+                )
             : messages.length === 0
               ? "问一个问题"
               : undefined
@@ -2420,6 +2880,7 @@ export default function ChatSurface({
         narrow={emptyLayout}
         cwd={cwd ?? null}
         mesaCommands={composerCommands}
+        dynamicSlashCommands={channel?.connection === "disconnected" ? null : (channel?.commands ?? null)}
         recallHistory={recallHistory}
         tone={composerTone}
         toneFlash={toneFlash}
@@ -2434,7 +2895,14 @@ export default function ChatSurface({
         queueHint={queueSendHint(midTurn)}
         stopTitle={stopTitle(midTurn, agentId, { viaChannel: stopViaChannel })}
         stopViaChannel={stopViaChannel}
-        notice={relayNotice ?? cutOffNotice ?? imageMissNotice ?? cacheNotice}
+        notice={
+          rewindNotice
+            ? {
+                text: rewindNotice,
+                actions: [{ label: "知道了", onClick: () => setRewindNotice(null) }],
+              }
+            : (relayNotice ?? cutOffNotice ?? imageMissNotice ?? cacheNotice)
+        }
         imageGen={readOnly ? null : imageGen.composer}
         onAside={aside.openCard}
       />
@@ -2476,6 +2944,23 @@ export default function ChatSurface({
       )}
       </div>
       {aside.pane}
+      {rewindModal && (
+        <CheckpointRewindDialog
+          checkpoint={rewindModal.checkpoint}
+          userText={rewindModal.userText}
+          loading={rewindModal.loading}
+          preview={rewindModal.preview}
+          error={rewindModal.error}
+          restoring={rewindModal.restoring}
+          generating={generating}
+          restoreToComposer={rewindModal.restoreToComposer}
+          onToggleRestoreToComposer={(checked) =>
+            setRewindModal((cur) => (cur ? { ...cur, restoreToComposer: checked } : null))
+          }
+          onConfirm={() => void confirmRewind()}
+          onClose={() => setRewindModal(null)}
+        />
+      )}
     </div>
   );
 }
@@ -2546,6 +3031,266 @@ function FirstRunLine({ note, agent }: { note: FirstRunNote; agent: string }) {
           {note.security.join("\n")}
         </pre>
       )}
+    </div>
+  );
+}
+
+/**
+ * 原生模式（Codex / ACP）先出方案收尾方案卡：
+ * 方案正文已在上方对话流完整排好，卡片保持紧凑不重复铺全文，默认提供「逐段批注」「按方案开工（帮我批准 / 请求批准）」「继续讨论」；
+ * 点「逐段批注」可在卡片内按章节逐条写意见，一键打包发回继续改方案（仍在先出方案内，不切权限）。
+ */
+function NativePlanReadyCard({
+  agentLabel,
+  planText,
+  canAuto,
+  canAsk,
+  onStart,
+  onRevise,
+  onDismiss,
+}: {
+  agentLabel: string;
+  planText: string;
+  canAuto: boolean;
+  canAsk: boolean;
+  onStart: (tier: "auto" | "ask") => Promise<void>;
+  onRevise: (text: string) => void;
+  onDismiss: () => void;
+}) {
+  const sections = useMemo(() => splitPlanSections(planText), [planText]);
+  const [annotateOpen, setAnnotateOpen] = useState(false);
+  const [activeSec, setActiveSec] = useState<string | null>(null);
+  const [secDraft, setSecDraft] = useState("");
+  const [annotations, setAnnotations] = useState<ReviewAnnotation[]>([]);
+  const [startingTier, setStartingTier] = useState<"auto" | "ask" | null>(null);
+  const secImeRef = useRef(createImeLock());
+  useEffect(() => () => secImeRef.current.dispose(), []);
+
+  async function handleStart(tier: "auto" | "ask") {
+    if (startingTier) return;
+    setStartingTier(tier);
+    try {
+      await onStart(tier);
+    } finally {
+      setStartingTier(null);
+    }
+  }
+
+  function addSectionAnnotation(sec: { id: string; heading: string; body: string }) {
+    if (!secDraft.trim()) return;
+    setAnnotations((prev) => [
+      ...prev,
+      {
+        id: `${sec.id}:${Date.now()}`,
+        source: `方案 · ${sec.heading}`,
+        excerpt: sec.body || sec.heading,
+        comment: secDraft.trim(),
+      },
+    ]);
+    setSecDraft("");
+    setActiveSec(null);
+  }
+
+  function submitAnnotations() {
+    if (annotations.length === 0) return;
+    const text = formatReviewAnnotations(annotations, "请按以下方案批注修改方案，先不开工：");
+    if (!text) return;
+    onRevise(text);
+    setAnnotations([]);
+    setAnnotateOpen(false);
+  }
+
+  return (
+    <div
+      data-acp-plan-bar="1"
+      className="relative mb-3 overflow-hidden rounded-xl border border-field bg-composer shadow-xs"
+    >
+      <div
+        aria-hidden="true"
+        className="h-px bg-gradient-to-r from-warn-text/45 via-warn-text/15 to-transparent"
+      />
+      <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
+        <span className="h-0.5 w-2.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-medium text-l1">
+            {agentLabel} 写好了方案，等你决定要不要开工
+          </div>
+          <div className="mt-0.5 text-micro text-l4">
+            {sections.length > 1 ? `已识别 ${sections.length} 个章节 · ` : ""}
+            确认后将无重启切出先出方案并直接实施
+          </div>
+        </div>
+        {sections.length > 0 && (
+          <button
+            type="button"
+            disabled={Boolean(startingTier)}
+            onClick={() => {
+              setAnnotateOpen((v) => !v);
+              setActiveSec(null);
+            }}
+            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-micro transition-colors disabled:opacity-45 ${
+              annotateOpen
+                ? "border-l3 bg-hover text-l1"
+                : "border-hairline bg-canvas/70 text-l2 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            <MessageSquarePlus size={12} aria-hidden="true" />
+            <span>{annotateOpen ? "收起批注" : "逐段批注"}</span>
+            {annotations.length > 0 && (
+              <span className="ml-0.5 rounded-full bg-l1/15 px-1 font-mono text-micro text-l1">
+                {annotations.length}
+              </span>
+            )}
+          </button>
+        )}
+      </div>
+
+      {annotateOpen && sections.length > 0 && (
+        <div className="border-t border-hairline/70 bg-canvas/60 px-3.5 py-2.5">
+          <div data-plan-annotate-list="1" className="max-h-64 space-y-2 overflow-y-auto ccode-chat-scroll">
+            {sections.map((sec) => (
+              <div key={sec.id} className="rounded-lg border border-hairline/80 bg-raised/35 px-2.5 py-2">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-l1">{sec.heading}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSec(sec.id);
+                      setSecDraft("");
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+                  >
+                    <MessageSquarePlus size={11} aria-hidden="true" />
+                    <span>批注</span>
+                  </button>
+                </div>
+                {sec.body && (
+                  <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-xs leading-5 text-l3">
+                    {sec.body}
+                  </div>
+                )}
+                {activeSec === sec.id && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      addSectionAnnotation(sec);
+                    }}
+                    className="mt-2 flex items-center gap-1.5 border-t border-hairline pt-1.5"
+                  >
+                    <input
+                      autoFocus
+                      value={secDraft}
+                      onChange={(e) => setSecDraft(e.target.value)}
+                      onCompositionStart={secImeRef.current.onCompositionStart}
+                      onCompositionEnd={secImeRef.current.onCompositionEnd}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && secImeRef.current.blocksKey(e)) e.preventDefault();
+                      }}
+                      aria-label={`批注方案：${sec.heading}`}
+                      placeholder="写下对这一节的修改意见…"
+                      className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!secDraft.trim()}
+                      className="rounded bg-l1 px-2 py-0.5 text-micro font-medium text-canvas disabled:opacity-40"
+                    >
+                      添加
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="取消这一节批注"
+                      onClick={() => setActiveSec(null)}
+                      className="rounded p-1 text-l4 hover:bg-hover hover:text-l1"
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  </form>
+                )}
+              </div>
+            ))}
+          </div>
+          {annotations.length > 0 && (
+            <div
+              data-plan-annotations="1"
+              className="mt-2 rounded-md border border-field bg-raised/50 px-2.5 py-2 text-xs"
+            >
+              <div className="mb-1 flex items-center gap-2">
+                <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>
+                <button
+                  type="button"
+                  onClick={submitAnnotations}
+                  className="ml-auto rounded-md bg-l1 px-2.5 py-1 text-micro font-medium text-canvas hover:opacity-90"
+                >
+                  按批注改方案
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnnotations([])}
+                  className="rounded px-1.5 py-1 text-micro text-l4 hover:bg-hover hover:text-l2"
+                >
+                  清空
+                </button>
+              </div>
+              <ul className="space-y-1">
+                {annotations.map((a) => (
+                  <li key={a.id} className="flex items-start gap-1.5 text-micro text-l2">
+                    <span className="min-w-0 flex-1">
+                      <span className="font-medium text-l3">{a.source}</span>：{a.comment}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="删除这条方案批注"
+                      onClick={() => setAnnotations((prev) => prev.filter((item) => item.id !== a.id))}
+                      className="shrink-0 rounded p-0.5 text-l4 hover:bg-hover hover:text-l1"
+                    >
+                      <X size={11} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 border-t border-hairline/70 px-3.5 py-2 text-xs">
+        <span className="mr-auto text-micro text-l4">
+          {startingTier ? "正在切换权限并开始实施…" : "也可以直接在下方输入框提出修改意见"}
+        </span>
+        <button
+          type="button"
+          disabled={Boolean(startingTier)}
+          onClick={onDismiss}
+          className="rounded px-2 py-1 text-xs text-l4 hover:bg-hover hover:text-l2 disabled:opacity-45"
+        >
+          继续讨论
+        </button>
+        {canAsk && (
+          <button
+            type="button"
+            disabled={Boolean(startingTier)}
+            onClick={() => void handleStart("ask")}
+            className={
+              canAuto
+                ? "rounded-md border border-field bg-canvas px-2.5 py-1 text-xs text-l2 hover:bg-hover hover:text-l1 disabled:opacity-45"
+                : "ccode-decision-primary rounded-md bg-l1 px-2.5 py-1 text-xs font-medium text-canvas disabled:opacity-45"
+            }
+          >
+            按方案开工（请求批准）
+          </button>
+        )}
+        {canAuto && (
+          <button
+            type="button"
+            disabled={Boolean(startingTier)}
+            onClick={() => void handleStart("auto")}
+            className="ccode-decision-primary rounded-md bg-l1 px-2.5 py-1 text-xs font-medium text-canvas disabled:opacity-45"
+          >
+            按方案开工（帮我批准）
+          </button>
+        )}
+      </div>
     </div>
   );
 }

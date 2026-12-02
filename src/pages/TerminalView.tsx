@@ -68,6 +68,7 @@ import {
 } from "../terminal-protocols";
 import { hitCellRange, terminalPathHits } from "../terminal-links";
 import { pasteGuardPlan } from "../paste-guard";
+import { createImeLock } from "../ime-guard";
 import type { TerminalProgress } from "../terminal-notify";
 import { REPLAY_HEAD, REPLAY_TAIL, terminalReplayText } from "../terminal-replay";
 import {
@@ -103,6 +104,7 @@ import {
 import { applyRouteFix, findRouteFix, setRouteAlertFromCheck } from "../route-watch";
 import {
   canSendViaChannel,
+  decideNativeFallback,
   nativeRuntimeKind,
   resolveExitResumeSessionId,
   wantsChannelSend,
@@ -116,6 +118,7 @@ import {
   hooksApprovalAnswered,
   menuOutgrowsChannel,
   sessionSwitchNote,
+  shouldAcceptChannelLiveText,
   type ChatChannelSnapshot,
 } from "../chat-channel";
 import { resolveCustomRuntimeCwd } from "../custom-runtime";
@@ -126,8 +129,34 @@ import { composeRelayPrompt, splitRelayPrompt, type RelayOptionDto, type RelayTa
 import { loadProjectContextPack } from "../project-context-load";
 import { normalizeWorkMode } from "../work-mode";
 import { exitCodeClause, exitCodeSummary, exitToneClass } from "../exit-code";
+import {
+  cancelEditAcpPrompt,
+  clearSendingNowAcpPrompt,
+  commitEditAcpPrompt,
+  decideAcpQueueOnTurnEnd,
+  emptyAcpQueue,
+  enqueueAcpPrompt,
+  pauseAcpQueue,
+  popAcpPromptNow,
+  requestSendNowAcpPrompt,
+  restoreFailedAcpDispatch,
+  startEditAcpPrompt,
+  supportsMesaQueue,
+  supportsMesaQueueSteer,
+  withdrawAcpPrompt,
+  type AcpQueueItem,
+  type AcpQueueState,
+} from "../acp-queue";
+import {
+  checkpointSessionKey,
+  countCheckpointUserTurns,
+  mergeCheckpoints,
+  shouldCaptureCheckpointForPrompt,
+  type CheckpointEntry,
+} from "../turn-checkpoints";
 import ChatSurface from "../components/ChatSurface";
-import { nativeRuntime } from "../chat-fidelity";
+import { nativeModeAllowed, nativeRuntime } from "../chat-fidelity";
+import { shouldDeferTerminal, stripAnsiLog } from "../tab-surface";
 import { confirmDialog, alertDialog } from "../components/ConfirmDialog";
 import ContextMenu from "../components/ContextMenu";
 import InsertMenuItems from "../components/InsertMenuItems";
@@ -160,16 +189,16 @@ import {
 import { connectionModels, readModelHistory } from "../model-history";
 import { modelKind } from "../model-kinds";
 import TerminalStatusBar from "../components/TerminalStatusBar";
-import LaunchMenu, {
-  DownMenu,
-  useDownMenu,
-  type LaunchMenuOption,
-} from "../components/LaunchMenu";
+import TerminalLaunchPanel from "../components/TerminalLaunchPanel";
+import ChatModelMenu from "../components/ChatModelMenu";
+import type { LaunchMenuOption } from "../components/LaunchMenu";
+import { recordCombo } from "../launch-combos";
 import { wireWorkspaceLaunchGuard } from "../pipeline-start";
 import { projectChatLaunch } from "../project-agents";
 import type { DirPick } from "../components/ChatProjectPicker";
 import { skipDisconnectedOfficial } from "../resume-profile";
 import { fittedPtySize } from "../terminal-resume";
+import { deferUnlessRemounted } from "../unmount-guard";
 import {
   allowSpawn,
   launchChromeBeforeMeasure,
@@ -246,7 +275,6 @@ import { looksLikeModelId, modelOnProfileSwitch, officialModelAllowed } from "..
 import { isSoftwareWebGL } from "../diagnostics";
 import { wantsWebglRenderer, webglLetterSpacing } from "../terminal-renderer";
 import {
-  ChevronDown,
   ClipboardPaste,
   MessageCircleQuestion,
   MessageSquareQuote,
@@ -254,21 +282,20 @@ import {
   TriangleAlert,
   Copy,
   Eye,
-  FolderOpen,
   FolderPlus,
   GitFork,
   MessageSquare,
   MessagesSquare,
   PanelTopClose,
+  Plus,
   Search,
-  SlidersHorizontal,
   SquareTerminal,
   SquarePen,
   Minimize2,
   Download,
   GitCompare,
 } from "lucide-react";
-import {
+import ChatPermissionBadge, {
   PERMISSION_TIERS,
   confirmPermissionChoice,
   type PermissionTier,
@@ -278,8 +305,6 @@ import { directoryUnavailableMessage } from "../terminal-cwd";
 import {
   idleTabTitle,
   isTerminalIdle,
-  welcomeCwdActionLabel,
-  welcomeDirChoices,
 } from "../terminal-welcome";
 import {
   PTY_WORKING_SILENCE_MS,
@@ -313,6 +338,7 @@ export const StableChatSurface = memoWithLatestFunctions(ChatSurface, {
   onPickLaunch: 2,
   runtime: 2,
   mesaCommands: 3,
+  acpQueueActions: 2,
 });
 export const StableTerminalStatusBar = memoWithLatestFunctions(TerminalStatusBar, { colors: 2 });
 
@@ -476,8 +502,6 @@ export interface FocusTabActions {
   restartWritable: () => Promise<ChatSendResult>;
   /** 往当前 PTY 直接写字节（聊天层审批 y/n/Esc、生成中暂停 Esc；无存活 PTY 时静默丢弃） */
   writePty: (data: string) => void;
-  /** 终端最后 maxLines 行的文字（全屏 TUI 时是可视区）：「聊天和终端对不上」反馈附上 */
-  terminalText: (maxLines: number) => string;
   /** 往 PTY 写一条 TUI 命令并提交（模型/思考档直切；picker 由调用方再窥视终端） */
   writeCommand: (cmd: string) => void;
   /** 用户刚提交一轮（聊天发送 / 注入并回车）：允许随后的 PTY 输出点亮「生成中」 */
@@ -492,8 +516,6 @@ export interface FocusTabActions {
   pickLaunchModel: (model: string) => void;
   /** 恢复占位标签接回上次的会话（同终端空态卡「恢复任务」） */
   restoreHere: () => void;
-  /** 在指定位置弹出目录菜单（项目 / 随手聊 / 主目录 / 选择文件夹… / 新建项目…；聊天输入框目录芯片用） */
-  openDirMenu: (x: number, y: number) => void;
   /** 开聊前换目录（聊天项目弹层 / 拖进文件夹）：选了项目且这个标签没手动换过 Agent，就带上项目的对话默认（chat 槽 > 项目默认） */
   pickDir: (pick: DirPick) => void;
   /** 「新建项目…」：去项目页建，建好回到这个标签 */
@@ -514,6 +536,8 @@ export interface FocusTabActions {
   restartWithPermission: () => void;
   /** 会话里直接换权限、不重开（Kimi / Codex / Qwen，switch-strategy inSessionPermissionSwitch）；false = 这家这个版本不能 */
   switchPermissionInSession: (tier: "ask" | "auto" | "full") => Promise<boolean>;
+  /** 原生模式会话内原地热切模型 / 思考档（ACP / Claude 原生，不重启进程）；失败且空闲时自动回退重开接回 */
+  switchModelEffortInSession: (patch: { model?: string; effort?: string | null }) => Promise<boolean>;
   /** 停下 Agent，带着新模型 / 思考档接回原来那段对话（会写回 CLI 全局配置的切换走这条，switch-strategy.ts） */
   relaunchWith: (patch: { model?: string; effort?: string | null }) => void;
   /** 换一条连接接着这段对话：停下 Agent，换成 profileId 那条连接（模型按新连接的名单），再按原会话接回 */
@@ -535,6 +559,15 @@ export interface FocusTabActions {
   /** Gemini 卡：只把认证方式设成 API Key（先备份）再启动 */
   fixGeminiAuth: () => void;
   dismissLaunchBlock: () => void;
+  /** 原生 ACP 侧发送队列操作（撤回 / 编辑 / 立即发送） */
+  withdrawAcpQueued: (id: string) => void;
+  startEditAcpQueued: (id: string) => void;
+  cancelEditAcpQueued: () => void;
+  commitEditAcpQueued: (id: string, text: string) => void;
+  sendNowAcpQueued: (id: string) => void;
+  steerAcpQueued: (id: string) => void;
+  /** 回合进行中按 ⌘/Ctrl+Enter：将新输入直接入队并立刻停本轮发出 */
+  sendImmediateAcp: (text: string) => Promise<ChatSendResult>;
 }
 
 async function resolveLaunchCwdForCustom(
@@ -684,7 +717,7 @@ export interface SessionLinkState {
   grokLoginStuck: boolean;
   /** 终端画面或结构化旁路里这一轮正在写的回复（live-reply.ts / chat-channel.ts） */
   liveReply: string[] | null;
-  /** liveReply 的来源：markdown = 结构化旁路原始 Markdown（Codex / Qwen / OpenCode）；screen = 终端读屏 */
+  /** liveReply 的来源：markdown = 原生 / 结构化通道原始 Markdown（Codex / Qwen / OpenCode / ACP / Claude 原生）；screen = 终端读屏 */
   liveReplySource: "markdown" | "screen" | null;
   /** 读屏来源时按行还原的样式片段，与 liveReply 一一对应；旁路来源为 null */
   liveReplyStyled: LiveStyledLine[] | null;
@@ -707,6 +740,10 @@ export interface SessionLinkState {
   mcps: McpServerDto[];
   /** 结构化旁路快照（chat_channel.rs：hooks / Qwen Dual Output / OpenCode 服务 / Codex app-server）；没接上为 null */
   channel: ChatChannelSnapshot | null;
+  /** 原生 ACP 模式 Mesa 侧待发队列（回合结束后按序自动发出；发出前支持编辑、撤回与立即发送） */
+  acpQueue: AcpQueueState;
+  /** 本对话已拍摄的回合工作区检查点（支持在用户气泡上预览并回退文件） */
+  checkpoints: CheckpointEntry[];
 }
 
 export interface QuotaLimitHint {
@@ -730,8 +767,8 @@ const CONVERSATION_ACTION_ICONS: Record<string, typeof SquarePen | undefined> = 
 
 /** 在跑、这么久没出一个字算「可能卡住了」（统一「卡在哪」的兜底） */
 const STALLED_MS = 10 * 60_000;
-/** 原生模式接回旧对话后，等通道认出这段对话的上限（Codex 接回后经 thread/loaded/list 认出，本机实测一两秒）；过了就照旧打进终端 */
-const NATIVE_RELAUNCH_WAIT_MS = 8000;
+/** 原生模式接回或首次启动后，等通道连上的上限（须大于后端 ACCEPT_TIMEOUT = 10s，确保超时自动回落优先于前端报错） */
+const NATIVE_RELAUNCH_WAIT_MS = 12_000;
 export const RIGHT_PANEL_WIDTH_KEY = "ccode.terminalRightWidth";
 export const RIGHT_PANEL_DEFAULT_WIDTH = RIGHT_DEFAULT_PX;
 export const RIGHT_PANEL_MIN_WIDTH = RIGHT_MIN_PX;
@@ -906,6 +943,7 @@ export const TerminalView = memo(function TerminalView({
   getConversationActions,
   onOpenPath,
   onProgress,
+  onNativeFallback,
 }: {
   visible: boolean;
   /** 分屏时只有活跃 pane 绑定窗口级 ⌘F 兜底；xterm 聚焦时的拦截不受影响 */
@@ -1008,6 +1046,11 @@ export const TerminalView = memo(function TerminalView({
   /** 终端上报的任务进度（OSC 9;4，kimi/grok/codebuddy 发）→ 标签条小徽章。
    *  带 tabId 的稳定回调（memo 不失效，进度 1Hz 更新不级联全部终端重渲染）。 */
   onProgress?: (tabId: string, progress: TerminalProgress | null) => void;
+  /** 原生模式启动阶段握手失败或未登录时的自动回落通知（带 tabId 的稳定回调） */
+  onNativeFallback?: (
+    tabId: string,
+    fallback: { kind: "auth" | "compat"; reason: string; agentId: string },
+  ) => void;
 }) {
   const profiles = useAppStore((s) => s.profiles);
   const settings = useAppStore((s) => s.settings);
@@ -1171,13 +1214,6 @@ export const TerminalView = memo(function TerminalView({
   // 扫屏回调里要拿「出错时用的是哪条连接」，不能读闭包里的旧值
   const selectedProfileRef = useRef(selectedProfile);
   selectedProfileRef.current = selectedProfile;
-  // 模型 combo：下拉开合状态 + 选项来源（profile 预设 + 本 Agent 历史，去重）
-  const [modelOpen, setModelOpen] = useState(false);
-  // Agent / 配置同时只开一个，且不跟模型清单叠在一起
-  const [openPick, setOpenPick] = useState<
-    null | "agent" | "profile" | "effort" | "permission"
-  >(null);
-  const modelAnchorRef = useRef<HTMLSpanElement>(null);
   // 换 profile 时保留了手填模型：说明行据此提示「仍按原样注入」（选中预设即消）
   const [modelKept, setModelKept] = useState(false);
   // 官方账号：丢掉上次中转留下的 DeepSeek 等模型，避免 -m 进 ChatGPT 通道
@@ -1218,24 +1254,6 @@ export const TerminalView = memo(function TerminalView({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProfile, modelOptions]);
-  const {
-    box: modelMenuBox,
-    exiting: modelMenuExiting,
-    closeNow: modelMenuCloseNow,
-  } = useDownMenu(modelOpen && modelOptions.length > 0, modelAnchorRef, 0);
-  // 模型清单挂在 body 上，点输入框外要收起（箭头按钮在锚点内，不误关）
-  useEffect(() => {
-    if (!modelOpen) return;
-    const onDoc = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (modelAnchorRef.current?.contains(target)) return;
-      const menu = document.getElementById(`mesa-launch-model-menu-${tabId}`);
-      if (menu?.contains(target)) return;
-      setModelOpen(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [modelOpen, tabId]);
   const [cwd, setCwd] = useState(initialCwd ?? "~");
   const [cwdIssue, setCwdIssue] = useState<string | null>(null);
   const [cwdChecking, setCwdChecking] = useState(false);
@@ -1306,7 +1324,7 @@ export const TerminalView = memo(function TerminalView({
   const [promptText, setPromptText] = useState(presetPrompt ?? "");
   // 分叉会话允许“重启为可写”时仍需保留最初的摘要指令；启动成功后启动栏文本会被清空。
   const forkPromptRef = useRef(presetPrompt ?? "");
-  const [showPrompt, setShowPrompt] = useState(!!presetPrompt);
+  const [, setShowPrompt] = useState(!!presetPrompt);
   const [running, setRunning] = useState(false); // agent 正在运行
   // 去终端看看命中已有闲置标签：把启动栏改成这次解析出的 Agent/连接/模型。
   // 跑着的会话不改（活会话仍是原 Agent）。
@@ -1370,6 +1388,18 @@ export const TerminalView = memo(function TerminalView({
   onOpenPathRef.current = onOpenPath;
   const onProgressRef = useRef(onProgress);
   onProgressRef.current = onProgress;
+  const onNativeFallbackRef = useRef(onNativeFallback);
+  onNativeFallbackRef.current = onNativeFallback;
+  /** 单次启动最多自动回落一次，避免原生握手反复失败死循环 */
+  const nativeFallbackUsedRef = useRef(false);
+  /** 收到回落信号、等待旧原生进程退出后立刻兼容重开（携带尚未发出的首条消息） */
+  const pendingNativeFallbackRef = useRef<{
+    kind: "auth" | "compat";
+    reason: string;
+    prompt: string | null;
+  } | null>(null);
+  /** deliverAfterRelaunch 正在等原生通道连上时的待发消息，用于 compat 回落后无感补发 */
+  const nativeFallbackPromptRef = useRef<string | null>(null);
   const onForkChatRef = useRef(onForkChat);
   onForkChatRef.current = onForkChat;
   const [inlineImageUrl, setInlineImageUrl] = useState<string | null>(null);
@@ -1397,13 +1427,10 @@ export const TerminalView = memo(function TerminalView({
     x: number;
     y: number;
   } | null>(null);
-  // 空态卡「将在 … 启动」点开的目录菜单（随手聊 / 最近项目 / 主目录 / 选择文件夹…）
-  const [welcomeDirMenu, setWelcomeDirMenu] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
-  const storeProjectPaths = useAppStore((s) => s.projectPaths);
   const storeRecentRepos = useAppStore((s) => s.recentRepos);
+  // 退出后可收起中央启动面板以便完整查看终端输出；新一次退出或重新运行时复位
+  const [exitedPanelDismissed, setExitedPanelDismissed] = useState(false);
+  const [panelLaunching, setPanelLaunching] = useState(false);
   // 终端画布右键菜单（复制/粘贴/全选/清屏/查找）
   const [termCtxMenu, setTermCtxMenu] = useState<{ x: number; y: number } | null>(
     null,
@@ -1641,6 +1668,8 @@ export const TerminalView = memo(function TerminalView({
     if (!wasCovered && coveredByChat) {
       const buf = termRef.current?.buffer.active;
       chatCoverPinnedBottomRef.current = !buf || buf.viewportY >= buf.baseY;
+      // 切回聊天层时补一次提示词建议扫描（终端模式下跳过此扫描）
+      if (ptyKindRef.current === "agent") scanSuggestionSoon();
     } else if (wasCovered && !coveredByChat) {
       // content-visibility: hidden 期间 xterm RenderService 暂停，Viewport 可能把 ydisp 卡在半路；
       // 揭开后重新 fit，盖住前本来就在底部的恢复贴底。
@@ -1712,6 +1741,72 @@ export const TerminalView = memo(function TerminalView({
   const channelRef = useRef<ChatChannelSnapshot | null>(null);
   const channelSeqSeenRef = useRef(0);
   const channelEndHandledRef = useRef<number | null>(null);
+  // 原生 ACP 模式的 Mesa 侧发送队列（回合进行中暂存，回合结束后自动按序发出；发出前可原地编辑、撤回与立即发送）
+  const [acpQueue, setAcpQueueState] = useState<AcpQueueState>(emptyAcpQueue);
+  const acpQueueRef = useRef<AcpQueueState>(acpQueue);
+  /** 已调 chat_channel_send 发往 ACP、还没收到对应 TurnStart/TurnEnd 快照的极短窗口（<150ms） */
+  const acpSendingRef = useRef(false);
+  /** 「立即发送」发出 session/cancel 后的超时兜底句柄 */
+  const acpSendNowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function clearAcpSendNowTimer() {
+    if (acpSendNowTimerRef.current) {
+      clearTimeout(acpSendNowTimerRef.current);
+      acpSendNowTimerRef.current = null;
+    }
+  }
+  function setAcpQueue(next: AcpQueueState) {
+    if (!next.sendingNowId) clearAcpSendNowTimer();
+    acpQueueRef.current = next;
+    setAcpQueueState(next);
+  }
+  // 本对话回合工作区检查点（每发一轮前拍轻量快照，支持用户在历史用户气泡上预览差异并回退文件）
+  const [checkpoints, setCheckpoints] = useState<CheckpointEntry[]>([]);
+  const convTurnCountRef = useRef(0);
+  convTurnCountRef.current = countCheckpointUserTurns(conv);
+  const linkedSessionIdRef = useRef<string | null>(linkedSessionId);
+  linkedSessionIdRef.current = linkedSessionId;
+  useEffect(() => {
+    const key = checkpointSessionKey({ sessionId: linkedSessionId, tabId });
+    if (!key) return;
+    let stale = false;
+    void invoke<CheckpointEntry[]>("checkpoint_list", { sessionKey: key })
+      .then((list) => {
+        if (stale || !Array.isArray(list)) return;
+        setCheckpoints((prev) => mergeCheckpoints(prev, list));
+      })
+      .catch(() => undefined);
+    return () => {
+      stale = true;
+    };
+  }, [linkedSessionId, tabId]);
+
+  /** 发送前为当前工作区拍摄一帧轻量检查点（失败或超时静默跳过，绝不阻断发送或拖慢气泡上屏） */
+  async function captureTurnCheckpoint(promptText: string, turnIndex: number, maxWaitMs = 400) {
+    if (permission === "discuss") return;
+    const dir = cwdRef.current?.trim();
+    if (!dir || !shouldCaptureCheckpointForPrompt(promptText)) return;
+    const key = checkpointSessionKey({ sessionId: linkedSessionIdRef.current, tabId });
+    if (!key) return;
+    const task = invoke<CheckpointEntry>("checkpoint_capture", {
+      sessionKey: key,
+      turnIndex,
+      label: promptText,
+      cwd: dir,
+    })
+      .then((entry) => {
+        if (entry) setCheckpoints((prev) => mergeCheckpoints(prev, [entry]));
+        return entry;
+      })
+      .catch(() => null);
+    if (maxWaitMs <= 0) {
+      void task;
+      return;
+    }
+    await Promise.race<CheckpointEntry | null>([
+      task,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), maxWaitMs)),
+    ]);
+  }
   const lastSendAtRef = useRef(0);
   const olderRef = useRef<ChatMessageDto[]>([]);
   const latestWindowRef = useRef<ChatMessageDto[]>([]);
@@ -1861,6 +1956,7 @@ export const TerminalView = memo(function TerminalView({
   const sessionWatchIdRef = useRef<string | null>(null);
   const sessionWatchUnlistenRef = useRef<(() => void) | null>(null);
   const sessionWatchStartingRef = useRef(false);
+  const retargetingPathRef = useRef<string | null>(null);
   const linkStartedAtRef = useRef(0);
   const conversationRequestRef = useRef(0);
   // 收尾被 ptyLive 推迟后的保证重试定时器（去重：同屏最多挂一个）
@@ -2115,6 +2211,10 @@ export const TerminalView = memo(function TerminalView({
   nativeModeRef.current = nativeMode;
   /** 当前这个进程是不是按纯协议运行时起的（PTY 里是 stdio 桥）：开关翻了但还没接回时，发话照旧按进程实际的样子走 */
   const launchedNativeRef = useRef(false);
+  /** Codex 按需挂 TUI 模式：当前只跑着 app-server，尚未开 PTY / TUI（切到终端或打斜杠 / ! 命令时再现挂） */
+  const lazyTuiRef = useRef(false);
+  /** 序列化同一 PTY 上的按需挂 TUI 请求，避免切终端与发命令并发触发两次 */
+  const lazyAttachPromiseRef = useRef<{ ptyId: string; promise: Promise<boolean> } | null>(null);
   // 从会话文件读到的实际权限档（Kimi / Codex）：徽标写它，不加「已选 ·」
   const [observedTier, setObservedTier] = useState<"ask" | "auto" | "full" | null>(null);
   const launchEffortLevels = useMemo(
@@ -2214,21 +2314,6 @@ export const TerminalView = memo(function TerminalView({
       : (launchPick.permissionMode ?? cliPermissionNote?.tier ?? "");
   const permAvailable = (id: PermissionTier) =>
     id === "discuss" ? launchPick.readonlySupported : launchPick.permissionModes.includes(id);
-  const permOptions = PERMISSION_TIERS.map((t) => {
-    const ok = permAvailable(t.id);
-    return {
-      value: t.id,
-      label: t.label,
-      disabled: !ok,
-      title: ok ? t.desc : `${agentLabel(agentId)} 没有这一档的启动参数`,
-      hint: !ok
-        ? "没有这一档"
-        : permFollowsLocal && cliPermissionNote?.tier === t.id
-          ? "本机设置"
-          : undefined,
-      tone: t.id === "full" ? ("warn" as const) : undefined,
-    };
-  });
   const permText =
     PERMISSION_TIERS.find((t) => t.id === permTier)?.label ??
     cliPermissionNote?.short ??
@@ -2408,7 +2493,7 @@ export const TerminalView = memo(function TerminalView({
   /** 「插入」pill：技能 + MCP 合并为一颗（聊天输入条「插入」菜单同口径）。
       up=true 向上弹出，收缩栏在页面顶部须向下；alignRight=true 右对齐——
       收缩态 pill 在 ml-auto 右侧，默认左对齐会溢出屏幕右缘。两边都空不渲染。 */
-  function renderInsertMenu(up: boolean, alignRight = false) {
+  function renderInsertMenu(up: boolean, alignRight = false, compactIcon = false) {
     if (agentSkills.length === 0 && agentMcps.length === 0) return null;
     return (
       <span className="relative" ref={insertAnchor}>
@@ -2421,10 +2506,15 @@ export const TerminalView = memo(function TerminalView({
             setInsertMenuFrom((v) => (v === "bar" ? null : "bar"));
           }}
           title={`已启用 ${skillCount} 个技能、${agentMcps.length} 个 MCP，点击插入`}
+          aria-label="插入技能或 MCP"
           aria-expanded={insertMenuFrom === "bar"}
-          className="rounded-sm px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+          className={
+            compactIcon
+              ? "inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+              : "rounded-sm px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+          }
         >
-          插入
+          {compactIcon ? <Plus size={15} strokeWidth={1.8} aria-hidden="true" /> : "插入"}
         </button>
         {insertMenuFrom === "bar" && (
           <>
@@ -2509,8 +2599,12 @@ export const TerminalView = memo(function TerminalView({
     };
   }, [visible, activePtyId, running, shellActive]);
 
-  // 空态引导卡可见性（画布中央卡片 + 启动栏主按钮降级 + ⌘↵ 快捷键共用同一条件）
+  // 空态启动面板可见性（画布中央居中面板 + ⌘↵ 快捷键共用同一条件）
   const welcomeVisible = !shellOnly && !running && !shellActive;
+  const welcomePanelVisible = welcomeVisible && !(exited && exitedPanelDismissed);
+  useEffect(() => {
+    if (running || !exited) setExitedPanelDismissed(false);
+  }, [running, exited]);
   // 退出码白话（后端 pty-exit 的 payload 已接住）：状态行与紧凑行共用同一份解释。
   const exitSummary = exitCode === null ? null : exitCodeSummary(exitCode);
   // 启动栏第二行（状态提示行）有内容才渲染——只有 ⋯ 时整行像悬空碎片（v3.92 修）
@@ -2522,22 +2616,66 @@ export const TerminalView = memo(function TerminalView({
     (!running &&
       (shellActive || exited))
   );
+  // 从终端启动面板（或 ⌘/Ctrl+Enter）启动：
+  // 有输入首句时走 sendMessage（自动处理新会话附带项目说明 / Kimi 落盘补发 / 恢复会话先接回再发送）；
+  // 留空时直接拉起交互终端（恢复/续接会话则接回原会话）。
+  async function launchFromPanel() {
+    if (panelLaunching) return;
+    if (!profileId && !customRuntimeId) return;
+    const text = promptText.trim();
+    const isResuming = Boolean((restored || resumeSessionId) && !customRuntimeId);
+    const canContinueExited = Boolean(!running && exited && lastResumeRef.current && !customRuntimeId);
+    if (cwd && profileId && !customRuntimeId && !isResuming && !exited) {
+      recordCombo(
+        cwd,
+        {
+          agentId,
+          profileId,
+          model: model.trim(),
+          effort: effortOverride?.trim() ?? "",
+        },
+        IS_WINDOWS,
+      );
+    }
+    setPanelLaunching(true);
+    try {
+      if (text && !customRuntimeId) {
+        setPromptText("");
+        setShowPrompt(false);
+        const res = await sendMessage(text);
+        if (res.error) {
+          setPromptText(text);
+          setError(res.error);
+        }
+        return;
+      }
+      if (restored && !customRuntimeId) {
+        await restoreTask();
+      } else if (canContinueExited && lastResumeRef.current) {
+        await launch(lastResumeRef.current, { prompt: "" });
+      } else {
+        await launch(undefined, { prompt: "" });
+      }
+    } finally {
+      setPanelLaunching(false);
+    }
+  }
   // ⌘↵ 直启动作经 ref 转发（xterm 键盘层 handler 是挂载期闭包，只能经 ref 拿最新状态）
   const launchNowRef = useRef<() => void>(() => {});
   launchNowRef.current = () => {
-    if (!profileId && !customRuntimeId) return;
-    if (restored && !customRuntimeId) void restoreTask();
-    else void launch();
+    void launchFromPanel();
   };
   const welcomeVisibleRef = useRef(welcomeVisible);
   welcomeVisibleRef.current = welcomeVisible;
   // xterm 键盘层 handler 是挂载期闭包，agentId 也要经 ref 拿最新值（切 Agent 后 Enter/Ctrl+V 改写才跟随）
   const agentIdRef = useRef(agentId);
   agentIdRef.current = agentId;
-  // ⌘/Ctrl+Enter 直接启动（打字中不抢；终端聚焦时按键被 xterm 吞掉、走不到 window，
-  // 那条路径由 attachCustomKeyEventHandler 里的同款分支兜底——与 ⌘F 同一处理模式）
+  // ⌘/Ctrl+Enter 直接启动（打字中不抢；聊天模式遮盖时绝不穿透触发终端启动；
+  // 终端聚焦时按键被 xterm 吞掉、走不到 window，由 attachCustomKeyEventHandler 兜底）
+  const launchPromptImeRef = useRef(createImeLock());
+  useEffect(() => () => launchPromptImeRef.current.dispose(), []);
   useEffect(() => {
-    if (!visible || !primaryFocus || !welcomeVisible) return;
+    if (!visible || !primaryFocus || !welcomeVisible || coveredByChat) return;
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
       const el = document.activeElement as HTMLElement | null;
@@ -2556,7 +2694,7 @@ export const TerminalView = memo(function TerminalView({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, primaryFocus, welcomeVisible]);
+  }, [visible, primaryFocus, welcomeVisible, coveredByChat]);
   const [runId, setRunId] = useState<string | null>(initialRunId ?? null);
   // 轮询 / 旁路回调的闭包是 launch 那一轮捕获的，那时 setRunId 还没生效——在里面读 runId 永远是旧值（新标签是 null），
   // lockLink 就不给 Run 登记会话，换权限重开时报「此 Run 不支持恢复」（2026-10-21：Gemini / Kimi / OpenCode 的交互 Run
@@ -2658,8 +2796,8 @@ export const TerminalView = memo(function TerminalView({
       }
       const term = termRef.current;
       if (!term || ptyKindRef.current !== "agent") return;
-      // 原生模式的纯协议运行时没有信任菜单可读（运行日志那一屏）
-      if (launchedNativeRef.current) return;
+      // 原生模式的纯协议运行时与无头 Codex（尚未挂 TUI）都没有信任菜单可读
+      if (launchedNativeRef.current || lazyTuiRef.current) return;
       const lines = screenLines();
       const next = parseTrustPrompt(lines);
       if (next) trustOptionsRef.current = next.options;
@@ -2693,6 +2831,19 @@ export const TerminalView = memo(function TerminalView({
     }
     const timer = window.setInterval(() => {
       const silence = Date.now() - lastOutputAtRef.current;
+      if (lazyTuiRef.current) {
+        // 无头 Codex 没有 PTY 字节流：只在一轮真正开着且十分钟无通道进展时才标 stalled，不误亮 ptyQuiet
+        if (
+          !stalledRef.current &&
+          channelTurnOpen(channelRef.current) &&
+          lastOutputAtRef.current > 0 &&
+          silence >= STALLED_MS
+        ) {
+          stalledRef.current = true;
+          setStalled(true);
+        }
+        return;
+      }
       if (!stalledRef.current && lastOutputAtRef.current > 0 && silence >= STALLED_MS) {
         stalledRef.current = true;
         setStalled(true);
@@ -2859,9 +3010,9 @@ export const TerminalView = memo(function TerminalView({
   function runMenuScan() {
     menuScanTimerRef.current = null;
     if (!termRef.current || ptyKindRef.current !== "agent") return;
-    // 原生模式的纯协议运行时：终端页只是运行日志，没有 CLI 界面可读——菜单、通知、面板、「终端在等你」这些读屏的卡一律不出
+    // 原生模式的纯协议运行时与无头 Codex（尚未挂 TUI）没有 CLI 界面可读——菜单、通知、面板、「终端在等你」这些读屏的卡一律不出
     // （2026-11-26 用户截图：运行日志被当成「终端在等你」）
-    if (launchedNativeRef.current) {
+    if (launchedNativeRef.current || lazyTuiRef.current) {
       setSpecialScreenState(null);
       setTuiNoticeLines(null);
       setPanelOpen(false);
@@ -3008,6 +3159,8 @@ export const TerminalView = memo(function TerminalView({
   const [firstRunNote, setFirstRunNote] = useState<FirstRunNote | null>(null);
   // Agent 一启动就退出（接上不到 30 秒、非零退出码）：聊天里出「没能启动」卡，原先只在终端里留一行红字、对话区空着
   const [launchFailure, setLaunchFailure] = useState<LaunchFailure | null>(null);
+  // 纯协议原生无 xterm 态保留末段日志文本，供 30 秒内意外崩退时填充「没能启动」卡
+  const nativeTailRef = useRef("");
   // 启动被拦、聊天层能给出处理办法（Gemini 还没把认证方式设成 API Key）：聊天里出带按钮的卡
   const [launchBlock, setLaunchBlock] = useState<LaunchBlock | null>(null);
   // 认得出的首次启动屏（Gemini 要存密钥、Cursor 要登录，terminal-wait.ts specialScreenOf）：专门的卡
@@ -3117,6 +3270,9 @@ export const TerminalView = memo(function TerminalView({
   // （2026-10-27 用户截图）。writeChatMessage 记下发送前的屏之后放开
   const liveHoldRef = useRef(false);
   function scanLiveReplySoon() {
+    // 终端模式下用户直看 xterm，跳过仅给聊天层预览用的正文 / 思考 / token 读屏扫描
+    // （保留 menuPrompt / trustPrompt / tuiNotice / promptIdle / 通道与 hooks 注意力，保证收件箱、通知与计费略过不受影响）
+    if (!coveredByChatRef.current) return;
     const agent = launchAgentRef.current;
     if (!liveReplySupported(agent) && !outputTokensSupported(agent)) return;
     if (liveHoldRef.current) return;
@@ -3130,6 +3286,7 @@ export const TerminalView = memo(function TerminalView({
   }
   function scanLiveReplyNow() {
     liveScanTimerRef.current = null;
+    if (!coveredByChatRef.current) return;
     if (liveHoldRef.current) return;
     if (channelDeliversLiveText(channelRef.current)) return;
     const term = termRef.current;
@@ -3246,6 +3403,8 @@ export const TerminalView = memo(function TerminalView({
     setPromptSuggestion(next);
   }
   function scanSuggestionSoon() {
+    // 灰字续句建议仅聊天输入框消费，终端模式直接跳过读屏
+    if (!coveredByChatRef.current) return;
     if (suggestionScanTimerRef.current || !promptSuggestionSupported(launchAgentRef.current)) return;
     let waits = 0;
     const run = () => {
@@ -3406,8 +3565,11 @@ export const TerminalView = memo(function TerminalView({
    * 返回 false = 这家这个版本不能在会话里换
    */
   async function switchPermissionInSession(tier: "ask" | "auto" | "full"): Promise<boolean> {
-    // 原生模式的纯协议运行时（Kimi ACP / Claude -p）：直接经官方协议原地热切权限，不重开、不打断后台任务
-    if (launchedNativeRef.current) {
+    // 原生模式的纯协议运行时（Kimi ACP / Claude -p）与连着的 Codex 通道：直接经官方协议原地热切权限，不重开、不打断后台任务、不拉起 TUI
+    const viaProtocol =
+      launchedNativeRef.current ||
+      (channelRef.current?.kind === "codex" && channelRef.current.connection === "connected");
+    if (viaProtocol) {
       try {
         await invoke("chat_channel_set_permission", { tabId, tier });
         setObservedTier(tier);
@@ -3442,6 +3604,47 @@ export const TerminalView = memo(function TerminalView({
     menuWatchUntilRef.current = Math.max(menuWatchUntilRef.current, Date.now() + 6000);
     scanMenuSoon();
     return true;
+  }
+  /**
+   * 原生模式会话内原地热切模型 / 思考档（ACP session/set_config_option / set_model，Claude set_model）：
+   * 不重启进程、不打断后台任务；若协议报错且当前空闲，自动回退重开接回，生成中则仅提示而不打断当前回合。
+   */
+  async function switchModelEffortInSession(patch: {
+    model?: string;
+    effort?: string | null;
+  }): Promise<boolean> {
+    const viaProtocol =
+      launchedNativeRef.current ||
+      nativeRuntimeKind(channelRef.current?.kind) ||
+      (channelRef.current?.kind === "codex" && channelRef.current.connection === "connected");
+    if (!viaProtocol) return false;
+    try {
+      if (patch.model !== undefined) {
+        const applied = await invoke<string>("chat_channel_set_model", { tabId, model: patch.model });
+        setModel(applied);
+        setModelKept(false);
+        setModelSeen(applied);
+      }
+      if (patch.effort !== undefined) {
+        const applied = await invoke<string>("chat_channel_set_effort", {
+          tabId,
+          effort: patch.effort ?? "",
+        });
+        const normalized = applied.toLowerCase() === "none" ? "off" : applied;
+        setEffortSeen(normalized === "default" ? null : normalized);
+        onPatchLaunch?.(tabId, { effort: patch.effort });
+      }
+      setNotice(null);
+      return true;
+    } catch (e) {
+      const busy = channelTurnOpen(channelRef.current) || attention === "working";
+      if (!busy) {
+        relaunchWith(patch);
+      } else {
+        setNotice(`正在生成时没能原地切换：${String(e)}`);
+      }
+      return false;
+    }
   }
   /**
    * Kimi 2.5.3 会话内换思考档（2026-11-11 实测）：发不带参数的 /effort 唤出横排选择器，←→ 挪到要的档，读屏核对方括号停在它上面，
@@ -3483,12 +3686,30 @@ export const TerminalView = memo(function TerminalView({
     window.setTimeout(() => wait(0), 150);
   }
   /** 写一条 TUI 命令（聊天层 / 底栏切模型、思考档、压缩上下文），随后盯 5 秒屏幕看 CLI 有没有弹确认；
-   *  纯协议原生模式没有可打字的终端，命令改走协议通道（/compact 等） */
+   *  纯协议原生模式与 Codex /compact 改走协议通道；无头 Codex 打其余斜杠命令时按需现挂 TUI 再发 */
   function runTuiCommand(cmd: string) {
     const id = ptyIdRef.current;
     if (!id) return;
-    if (launchedNativeRef.current || nativeRuntimeKind(channelRef.current?.kind)) {
+    if (
+      launchedNativeRef.current ||
+      nativeRuntimeKind(channelRef.current?.kind) ||
+      (channelRef.current?.kind === "codex" && channelRef.current.connection === "connected" && cmd.trim() === "/compact")
+    ) {
       void sendMessage(cmd);
+      return;
+    }
+    if (lazyTuiRef.current) {
+      void attachLazyTuiIfNeeded(id).then((ok) => {
+        if (!ok || !mountedRef.current || ptyIdRef.current !== id) return;
+        void waitAgentInputReady(id).then(() => {
+          if (!mountedRef.current || ptyIdRef.current !== id) return;
+          const enter = submitCsiU ? KIMI_CSI_U_ENTER : "\r";
+          menuBaselineRef.current = screenMenu();
+          writeInteractivePty(id, `${cmd}${enter}`);
+          menuWatchUntilRef.current = Date.now() + 5000;
+          scanMenuSoon();
+        });
+      });
       return;
     }
     // Kimi 换思考档：带参数的 /effort 会存成默认，改走选择器只改本段（switch-strategy kimiEffortPickLevel）
@@ -3732,8 +3953,9 @@ export const TerminalView = memo(function TerminalView({
               ? "working"
               : attention
           : null,
-      nativeRuntime: running && !shellActive && launchedNativeRef.current,
-      canResume: shellActive && lastResumeRef.current != null,
+      nativeRuntime:
+        running && !shellActive && (launchedNativeRef.current || nativeRuntimeKind(channel?.kind)),
+      canResume: (shellActive || exited) && lastResumeRef.current != null,
       startedAt,
       sessionId:
         linkCtxRef.current?.sessionId ??
@@ -3828,6 +4050,8 @@ export const TerminalView = memo(function TerminalView({
       skills: agentSkills,
       mcps: agentMcps,
       channel,
+      acpQueue,
+      checkpoints,
     });
   }, [
     sessionFile,
@@ -3867,20 +4091,30 @@ export const TerminalView = memo(function TerminalView({
     agentSkills,
     agentMcps,
     channel,
+    acpQueue,
+    checkpoints,
     onSessionUpdate,
   ]);
 
-  // 从工作树带入目录创建的标签：聚焦配置选择，选好即可启动
-  const profileSelectRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (initialCwd) profileSelectRef.current?.focus();
-  }, [initialCwd]);
-
   // 懒挂载：首次可见时才创建 xterm，未展示过的标签不占用终端资源。
-  // 被聊天层盖着、也不自动启动的（侧栏点开只看的对话、重启恢复的占位标签）用到才建：切到终端层 / 窥视、
-  // 发第一句接回（launch 里 ensureTerminal 现建）。建 xterm + WebGL 约 30ms：原先推到第一帧之后建，
-  // 每点一段只看的对话仍白建一个、切完紧跟一次长任务（2026-10-26 改为用到才建）
-  const deferTerminal = coveredByChat && !autoStart && !resumeKick;
+  // 被聊天层盖着、也不自动启动的（侧栏点开只看的对话、重启恢复的占位标签）以及预期走纯协议原生运行（stdio-bridge 无 TUI，
+  // 日志已由纯文本 NativeLogDrawer 承载）的标签一律推迟创建，不白建 xterm 与 WebGL 上下文；
+  // 若后端实际回落到终端（nativeRuntime=false）或用户切到终端模式，再由 ensureTerminal() / coveredByChat=false 现建
+  const expectPureProtocolNative = Boolean(
+    coveredByChat &&
+      nativeMode &&
+      !customRuntimeId &&
+      !shellOnly &&
+      (nativeRuntime(agentId) || agentId === "codex" || agentId === "opencode") &&
+      nativeModeAllowed(agentId, selectedProfile?.accountType ?? null) &&
+      (!forkSessionId || agentId === "claude-code"),
+  );
+  const deferTerminal = shouldDeferTerminal({
+    coveredByChat,
+    autoStart: Boolean(autoStart),
+    resumeKick: Boolean(resumeKick),
+    expectPureProtocolNative,
+  });
   const [everVisible, setEverVisible] = useState(visible && !deferTerminal);
   everVisibleRef.current = everVisible;
   useEffect(() => {
@@ -3900,11 +4134,128 @@ export const TerminalView = memo(function TerminalView({
     return true;
   }
 
+  /** 无头 Codex / OpenCode 按需挂载远程 TUI：切到终端模式、发斜杠 / ! 命令或遇到仅终端可答的提示时现建 xterm 并连上同一后台服务 */
+  async function attachLazyTuiIfNeeded(targetPtyId: string): Promise<boolean> {
+    if (!lazyTuiRef.current) return true;
+    if (ptyIdRef.current !== targetPtyId) return false;
+    const inflight = lazyAttachPromiseRef.current;
+    if (inflight && inflight.ptyId === targetPtyId) return inflight.promise;
+    const promise = (async () => {
+      try {
+        if (!(await ensureTerminal())) return false;
+        if (!mountedRef.current || ptyIdRef.current !== targetPtyId) return false;
+        const term = termRef.current;
+        try {
+          fitRef.current?.fit();
+        } catch {}
+        const fitted = term ? fittedPtySize(fitRef.current, term) : null;
+        const cols = fitted?.cols ?? 120;
+        const rows = fitted?.rows ?? 36;
+        const attached = await invoke<boolean>("pty_attach_lazy_tui", {
+          ptyId: targetPtyId,
+          cols,
+          rows,
+        });
+        if (!mountedRef.current || ptyIdRef.current !== targetPtyId) return false;
+        lazyTuiRef.current = false;
+        if (
+          attached &&
+          shouldReportTerminalColors({
+            isWindows: IS_WINDOWS,
+            kind: "agent",
+            agentId: launchAgentRef.current,
+            themeId: settingsRef.current?.theme,
+            enabled: settingsRef.current?.terminalColorReport ?? true,
+          })
+        ) {
+          const themeColors = buildXtermTheme(
+            settingsRef.current?.theme ?? "midnight-light",
+            settingsRef.current?.terminalPalette,
+            settingsRef.current?.customTheme,
+          );
+          const reports = [
+            xtermOscColorReport(10, themeColors.foreground),
+            xtermOscColorReport(11, themeColors.background),
+          ].filter((r): r is string => r !== null);
+          if (reports.length > 0) {
+            invoke("pty_report_terminal_colors", { ptyId: targetPtyId, reports }).catch(() => {});
+          }
+        }
+        if (term && !coveredByChatRef.current && visible && primaryFocus) {
+          term.focus();
+        }
+        return true;
+      } catch (e) {
+        setNotice(`没能连接远程终端：${String(e)}`);
+        return false;
+      } finally {
+        if (lazyAttachPromiseRef.current?.ptyId === targetPtyId) {
+          lazyAttachPromiseRef.current = null;
+        }
+      }
+    })();
+    lazyAttachPromiseRef.current = { ptyId: targetPtyId, promise };
+    return promise;
+  }
+
+  // 用户在无头 Codex 对话中点「改用终端模式打开」（coveredByChat 翻为 false）：立即按需把远程 TUI 挂到同一台 app-server
+  useEffect(() => {
+    if (coveredByChat || !running) return;
+    const id = ptyIdRef.current;
+    if (!id || !lazyTuiRef.current) return;
+    void attachLazyTuiIfNeeded(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coveredByChat, running, activePtyId]);
+
   // 恢复占位标签只做目录检查，不自动启动或偷偷迁移目录；失效时把修复入口放进空态卡。
   useEffect(() => {
     if (!restored || !visible) return;
     void checkWorkingDirectory(cwd);
   }, [restored, visible, cwd]);
+
+  // 组件级卸载清理（独立于 xterm 懒挂载）：纯协议原生聊天全程不创建 xterm（everVisible=false），
+  // 关掉标签卸载时仍必须释放 liveSessions 登记、杀掉后台 PTY、回收会话认领与事件监听，
+  // 否则侧栏再点该对话会命中已关闭 tabId 永久点不开，且后台 CLI 进程泄漏。
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      // 开发热更新（React Refresh 换了组件类型会无视依赖、把这个 effect 拆了重跑）与 StrictMode 假卸载：
+      // 拆完同一帧里又挂上了，那不是关标签——推到下一拍，届时重新挂上就什么都不收，否则每存一次代码就杀光进程
+      // （见 unmount-guard.ts；2026-11-28 核实）
+      deferUnlessRemounted(mountedRef, releaseOnUnmount);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** 标签真被关掉 / 卸载时的进程级收尾（PTY、liveSessions、会话认领、监听） */
+  function releaseOnUnmount() {
+    {
+      stopLinkTimer();
+      stopSessionWatcher();
+      stopPendingReplyPolling();
+      clearAcpSendNowTimer();
+      if (settleRetryTimerRef.current != null) {
+        clearTimeout(settleRetryTimerRef.current);
+        settleRetryTimerRef.current = null;
+      }
+      const sid = linkCtxRef.current?.sessionId;
+      const linkedAgent = linkCtxRef.current?.agentId;
+      if (sid && linkedAgent) setLiveSession(linkedAgent, sid, null);
+      invoke("release_session_claim", { claimId: tabId }).catch(() => {});
+      // 注意：这里不存回放。关标签 = 标签即将消失，replay 文件由 requestCloseTab
+      // 先 drop；「上次离开时的画面」在 pty-exit / 页面隐藏 / 关窗守卫三处存
+      // （2026-10-10 修：原先只在卸载时存，应用退出不触发卸载 → 占位标签永远空）。
+      const id = ptyIdRef.current;
+      ptyIdRef.current = null;
+      ptyKindRef.current = null;
+      lazyTuiRef.current = false;
+      lazyAttachPromiseRef.current = null;
+      if (id) invoke("pty_kill", { ptyId: id }).catch(() => {});
+      unlistenRef.current.forEach((u) => u());
+      unlistenRef.current = [];
+    }
+  }
 
   useEffect(() => {
     if (!everVisible) return;
@@ -3998,7 +4349,6 @@ export const TerminalView = memo(function TerminalView({
       if (!term.getSelection().trim()) setTermPick(null);
     });
     containerRef.current?.addEventListener("mouseup", onPickPointerUp);
-    mountedRef.current = true;
     fitRef.current = fit;
     searchRef.current = search;
 
@@ -4023,6 +4373,16 @@ export const TerminalView = memo(function TerminalView({
       // Ctrl+V 在 WKWebView 里不产生 paste 事件也不进 PTY，须在键盘层改写为 \x16。
       // 只拦 macOS：Windows 各家贴图用 Alt+V（本就透传为 ESC+v），
       // Windows/Linux 的 Ctrl+V 保留文本粘贴语义（走下方 paste 事件路径）。
+      if (
+        e.type === "keydown" &&
+        e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === "`" || e.code === "Backquote")
+      ) {
+        return false;
+      }
       if (
         e.type === "keydown" &&
         (e.metaKey || e.ctrlKey) &&
@@ -4523,9 +4883,8 @@ export const TerminalView = memo(function TerminalView({
     termTextarea?.addEventListener("focus", onTermFocusChange);
     termTextarea?.addEventListener("blur", onTermFocusChange);
 
-    // 只在组件卸载（标签被关闭 / 应用退出）时清理 PTY；隐藏不触发
+    // 只清理 xterm 与 DOM 监听；PTY / liveSessions / watcher 等进程级清理由上方组件级 effect 统一负责
     return () => {
-      mountedRef.current = false;
       window.removeEventListener("resize", onWinResize);
       resizeObs.disconnect();
       if (resizeCoalesceTimer) clearTimeout(resizeCoalesceTimer);
@@ -4536,26 +4895,6 @@ export const TerminalView = memo(function TerminalView({
       subs.forEach((s) => s.dispose());
       onPickCleared.dispose();
       container.removeEventListener("mouseup", onPickPointerUp);
-      stopLinkTimer();
-      stopSessionWatcher();
-      stopPendingReplyPolling();
-      if (settleRetryTimerRef.current != null) {
-        clearTimeout(settleRetryTimerRef.current);
-        settleRetryTimerRef.current = null;
-      }
-      // 释放 liveSessions 登记（「进行中」标记随标签消失）
-      const sid = linkCtxRef.current?.sessionId;
-      const linkedAgent = linkCtxRef.current?.agentId;
-      if (sid && linkedAgent) setLiveSession(linkedAgent, sid, null);
-      invoke("release_session_claim", { claimId: tabId }).catch(() => {});
-      // 注意：这里不存回放。关标签 = 标签即将消失，replay 文件由 requestCloseTab
-      // 先 drop；「上次离开时的画面」在 pty-exit / 页面隐藏 / 关窗守卫三处存
-      // （2026-10-10 修：原先只在卸载时存，应用退出不触发卸载 → 占位标签永远空）。
-      const id = ptyIdRef.current;
-      ptyIdRef.current = null;
-      ptyKindRef.current = null;
-      if (id) invoke("pty_kill", { ptyId: id }).catch(() => {});
-      unlistenRef.current.forEach((u) => u());
       teardownWheelCoalescing();
       teardownRowReuse();
       teardownWebglRecovery();
@@ -4765,7 +5104,7 @@ export const TerminalView = memo(function TerminalView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    if (!autoStart || !visible || !everVisible || autoLaunchedRef.current)
+    if (!autoStart || !visible || (!everVisible && !expectPureProtocolNative) || autoLaunchedRef.current)
       return;
     const profile = customRuntimeId
       ? undefined
@@ -4825,18 +5164,18 @@ export const TerminalView = memo(function TerminalView({
     }, 0);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, everVisible, autoStart, profileId, profiles, restored, officialSt, officialStReady]);
+  }, [visible, everVisible, expectPureProtocolNative, autoStart, profileId, profiles, restored, officialSt, officialStReady]);
 
   const lastResumeKickRef = useRef(0);
   useEffect(() => {
     if (!resumeKick || resumeKick === lastResumeKickRef.current) return;
     // Agent 还在跑：先不消费这次 kick，等它停了再拉起。
     // 标签还藏着时不预热：fit 会落到 0×0，再拉宽就把窄画面写进滚动记录。
-    if (!visible || !everVisible || running) return;
+    if (!visible || (!everVisible && !expectPureProtocolNative) || running) return;
     lastResumeKickRef.current = resumeKick;
     void launch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resumeKick, visible, everVisible, running]);
+  }, [resumeKick, visible, everVisible, expectPureProtocolNative, running]);
 
   /** 终端自己发的通知（OSC 9/777 标题、BEL）：与注意力通知同一套门——
    *  设置关了不发、前台当前标签不打扰（画面就在眼前）、按标签限频。
@@ -4855,21 +5194,24 @@ export const TerminalView = memo(function TerminalView({
     );
   }
 
-  /** 把一个 PTY 接到 xterm 上；agent 退出时自动回落到 shell */
+  /** 把一个 PTY 接到 xterm 上（纯协议原生无 xterm 态同样接住流控、信号与退出事件）；agent 退出时自动回落到 shell */
   async function attach(
     ptyId: string,
     kind: PtyKind,
     opts?: { reset?: boolean; focus?: boolean; reattach?: boolean },
   ) {
-    // await 途中组件可能已卸载（关标签）：杀掉没人持有的 PTY，不碰已 dispose 的 xterm
-    if (!mountedRef.current || !termRef.current) {
+    // await 途中组件可能已卸载（关标签）：杀掉没人持有的 PTY；
+    // 纯协议原生运行时与无头 Codex（按需挂 TUI）均允许无 xterm 接管（headlessNative），不得因 !termRef.current 误杀 PTY
+    const headlessNative =
+      kind === "agent" && (launchedNativeRef.current || lazyTuiRef.current) && !termRef.current;
+    if (!mountedRef.current || (!termRef.current && !headlessNative)) {
       invoke("pty_kill", { ptyId }).catch(() => {});
       return;
     }
     const term = termRef.current;
     chatCoverPinnedBottomRef.current = true;
     if (opts?.reset) {
-      term.reset();
+      term?.reset();
       void invoke("drop_terminal_replay", { tabId }).catch(() => {});
     }
     unlistenRef.current.forEach((u) => u());
@@ -4880,7 +5222,18 @@ export const TerminalView = memo(function TerminalView({
       // 接回仍在运行的既有进程（页面刷新/热重载重挂）：CLI 早已完成启动，不重锁输入与启动稳定闸
       inputReadyRef.current = Boolean(opts?.reattach);
       startupSettledRef.current = Boolean(opts?.reattach);
+      // 进程的旁路 / 出图记录可能还登记在启动它的那个标签名下（那个标签已关、侧栏重开同一段对话按 Run 接回了它）：
+      // 改归本标签并立刻取一次快照，否则原生模式一直等不到「已连上」（2026-11-28 实测）。还开着的原标签会收到
+      // pty-adopted 自己松手（releaseAdoptedPty）
+      if (opts?.reattach) {
+        void invoke<ChatChannelSnapshot | null>("pty_adopt_tab", { ptyId, tabId })
+          .then((s) => {
+            if (s && mountedRef.current && ptyIdRef.current === ptyId) applyChannelRef.current(s);
+          })
+          .catch(() => {});
+      }
     }
+    nativeTailRef.current = "";
     kkpArmedRef.current = false;
     queryPendingRef.current = "";
     hostPendingRef.current = "";
@@ -4956,20 +5309,21 @@ export const TerminalView = memo(function TerminalView({
         if (image) {
           setInlineImageUrl(`data:${image.mime};base64,${image.payload}`);
         }
-        if (host.text) {
+        const curTerm = termRef.current;
+        if (host.text && curTerm) {
           // 带清回滚区（ESC[3J）的整屏重画（Ink 回复超一屏时每帧「清屏 + 整段历史重打」）：用户正往上翻着时，
           // xterm 清掉回滚区后把视口钉在新历史的最顶端、此后每帧都回到顶，往下滚也被拽回去，看着像滚轮反了。
           // 历史是从头原样重打的，按原来的行号把视口放回去，用户看的还是那一段。
           // 聊天层从头盖着时（content-visibility: hidden）viewportY 小于 baseY 是 xterm Viewport 自己卡住，不是用户翻的
-          const buf = term.buffer.active;
+          const buf = curTerm.buffer.active;
           const userScrolled =
             buf.viewportY < buf.baseY && (!coveredByChatRef.current || !chatCoverPinnedBottomRef.current);
           const keepLine = host.text.includes("\x1b[3J") && userScrolled ? buf.viewportY : null;
           // term.write 走 WriteBuffer 异步分片解析：读屏必须在这一块落进 buffer 之后排，
           // 否则多块回放分片 >250ms 时定时器在半截画面上跑完，尾块落完却没人再触发扫屏
-          term.write(host.text, () => {
+          curTerm.write(host.text, () => {
             if (keepLine !== null) {
-              term.scrollToLine(Math.min(keepLine, term.buffer.active.baseY));
+              curTerm.scrollToLine(Math.min(keepLine, curTerm.buffer.active.baseY));
             }
             ackDrawn(payload.length);
             if (kind === "agent" && mountedRef.current && ptyIdRef.current === ptyId) {
@@ -4983,6 +5337,11 @@ export const TerminalView = memo(function TerminalView({
             }
           });
         } else {
+          if (host.text) {
+            const combined = nativeTailRef.current + host.text;
+            nativeTailRef.current = combined.length > 4096 ? combined.slice(-4096) : combined;
+          }
+          // 无 xterm 的纯协议原生模式同样及时回 pty_ack，确保后端 FlowGate 不停读、运行日志环形缓冲持续入队
           ackDrawn(payload.length);
         }
         if (kind === "agent" && host.text) {
@@ -5030,6 +5389,10 @@ export const TerminalView = memo(function TerminalView({
       await listen<number>(`pty-exit-${ptyId}`, (e) => {
         void onPtyExit(ptyId, e.payload);
       }),
+      // 别的标签接回了这个进程（pty_adopt_tab）：本标签松手、不杀进程，免得关掉本标签连带掐断那边的对话
+      await listen<string>(`pty-adopted-${ptyId}`, (e) => {
+        if (e.payload !== tabId) releaseAdoptedPty(ptyId);
+      }),
       // 后台标签的带外信号（Rust route_output 在不可见时对含 OSC 9/777/BEL 的帧照发）：
       // 只喂通知/进度解析，不写画面——正文仍在 backlog 里等切回补发；补发时的重复
       // 通知由限频消化、进度幂等。没有这条，通知与进度徽章的主场景（后台标签）失效。
@@ -5057,8 +5420,9 @@ export const TerminalView = memo(function TerminalView({
       invoke("pty_kill", { ptyId }).catch(() => {});
       return;
     }
-    // 监听都挂好了再接通道：接上之前的输出在后端 backlog 里，可见就当场补发，不会丢开屏
-    await invoke("pty_subscribe", { ptyId, channel: output }).catch(() => {});
+    // 监听都挂好了再接通道：接上之前的输出在后端 backlog 里，可见就当场补发，不会丢开屏；
+    // 整页重载/重挂既有原生桥进程时带 replay=true，从后端 64 KB 环形日志补发启动引导与历史 stderr
+    await invoke("pty_subscribe", { ptyId, channel: output, replay: Boolean(opts?.reattach) }).catch(() => {});
     // Windows/ConPTY 吞掉 Agent 的 OSC 10/11 底色查询（两个方向都不通，见
     // docs/conventions/terminal.md），xterm 的内置回报永远送不到子进程。
     // 改为不等查询、attach 后主动推一次：浅色主题下把当前前景/底色告诉 Agent，
@@ -5085,37 +5449,77 @@ export const TerminalView = memo(function TerminalView({
         invoke("pty_report_terminal_colors", { ptyId, reports }).catch(() => {});
       }
     }
-    try {
-      fitRef.current?.fit();
-    } catch {}
-    const fitted = fittedPtySize(fitRef.current, term);
-    if (fitted) {
-      if (opts?.reattach && fitted.cols > 20) {
-        // 接回空闲中的既有 TUI 进程：同尺寸 pty_resize 在 macOS 上不触发 SIGWINCH 重绘，
-        // 1 列微幅回弹促发 CLI 立即重画真实活画面，清掉「点恢复任务后重新接上」占位
-        await invoke("pty_resize", {
-          ptyId,
-          cols: fitted.cols - 1,
-          rows: fitted.rows,
-        }).catch(() => {});
-        window.setTimeout(() => {
-          if (!mountedRef.current || ptyIdRef.current !== ptyId) return;
-          void invoke("pty_resize", {
+    if (term) {
+      try {
+        fitRef.current?.fit();
+      } catch {}
+      const fitted = fittedPtySize(fitRef.current, term);
+      if (fitted) {
+        if (opts?.reattach && fitted.cols > 20) {
+          // 接回空闲中的既有 TUI 进程：同尺寸 pty_resize 在 macOS 上不触发 SIGWINCH 重绘，
+          // 1 列微幅回弹促发 CLI 立即重画真实活画面，清掉「点恢复任务后重新接上」占位
+          await invoke("pty_resize", {
+            ptyId,
+            cols: fitted.cols - 1,
+            rows: fitted.rows,
+          }).catch(() => {});
+          window.setTimeout(() => {
+            if (!mountedRef.current || ptyIdRef.current !== ptyId) return;
+            void invoke("pty_resize", {
+              ptyId,
+              cols: fitted.cols,
+              rows: fitted.rows,
+            }).catch(() => {});
+          }, 40);
+        } else {
+          await invoke("pty_resize", {
             ptyId,
             cols: fitted.cols,
             rows: fitted.rows,
           }).catch(() => {});
-        }, 40);
-      } else {
-        await invoke("pty_resize", {
-          ptyId,
-          cols: fitted.cols,
-          rows: fitted.rows,
-        }).catch(() => {});
+        }
       }
+      // 退出回落等被动 attach 不抢焦点（分屏下用户在另一个 pane 打字）
+      if (opts?.focus !== false) term.focus();
     }
-    // 退出回落等被动 attach 不抢焦点（分屏下用户在另一个 pane 打字）
-    if (opts?.focus !== false) term.focus();
+  }
+
+  /** 接回的纯协议原生活进程还有没有旁路（顺带改归本标签，见 pty_adopt_tab）。没有（启动它的标签早关了、旁路已随之收掉）
+      就再等也连不上——收掉它，返回 false 让调用方按会话重起；查询本身失败不动它 */
+  async function nativePtyUsable(ptyId: string): Promise<boolean> {
+    let snap: ChatChannelSnapshot | null;
+    try {
+      snap = await invoke<ChatChannelSnapshot | null>("pty_adopt_tab", { ptyId, tabId });
+    } catch {
+      return true;
+    }
+    if (snap) return true;
+    await invoke("pty_kill", { ptyId }).catch(() => {});
+    return false;
+  }
+
+  /** 进程被别的标签接走了：本标签不再持有它（不杀、不起回落 shell），停在「已结束」态；
+      在这里再发一句会按会话接回（届时轮到那边松手） */
+  function releaseAdoptedPty(adoptedId: string) {
+    if (ptyIdRef.current !== adoptedId) return;
+    const sessionId = linkCtxRef.current?.sessionId ?? channelRef.current?.sessionId ?? linkCtxRef.current?.hint ?? null;
+    unlistenRef.current.forEach((u) => u());
+    unlistenRef.current = [];
+    ptyIdRef.current = null;
+    ptyKindRef.current = null;
+    launchedNativeRef.current = false;
+    lazyTuiRef.current = false;
+    lazyAttachPromiseRef.current = null;
+    if (sessionId) lastResumeRef.current = sessionId;
+    applyChannelRef.current(null);
+    setActivePtyId(null);
+    setRunning(false);
+    setShellActive(false);
+    setExited(true);
+    setAttention(null);
+    clearLiveReply();
+    onProgressRef.current?.(tabId, null);
+    setNotice("这段对话已在另一个标签里接着跑；在这里发消息会把它接回来");
   }
 
   async function onPtyExit(exitedId: string, code: number) {
@@ -5139,6 +5543,10 @@ export const TerminalView = memo(function TerminalView({
     onProgressRef.current?.(tabId, null);
     ptyWorkingArmedRef.current = false;
     hadPtyWorkingOutputRef.current = false;
+    acpSendingRef.current = false;
+    if (acpQueueRef.current.items.length > 0) {
+      setAcpQueue(pauseAcpQueue(acpQueueRef.current));
+    }
     setAttention(null); // agent 退出：清除注意力标记
     clearTrustPrompt();
     menuPromptRef.current = null;
@@ -5148,9 +5556,20 @@ export const TerminalView = memo(function TerminalView({
     setWaitScreenState(null);
     setSpecialScreenState(null);
     // 一启动就退出：xterm 解析是异步的，排在退出横幅前面读屏，读到的是进程最后画的样子
-    if (kind === "agent" && code > 0 && Date.now() - ptyAttachedAtRef.current < 30_000) {
-      termRef.current?.write("", () => setLaunchFailure({ code, lines: exitTail(screenLines()) }));
+    // 正在自动回落到兼容模式或引导登录时不出红色异常退出卡，免得吓人
+    if (
+      kind === "agent" &&
+      code > 0 &&
+      !pendingNativeFallbackRef.current &&
+      Date.now() - ptyAttachedAtRef.current < 30_000
+    ) {
+      if (termRef.current) {
+        termRef.current.write("", () => setLaunchFailure({ code, lines: exitTail(screenLines()) }));
+      } else {
+        setLaunchFailure({ code, lines: exitTail(stripAnsiLog(nativeTailRef.current).split("\n")) });
+      }
     }
+    nativeTailRef.current = "";
     // 换权限重开 / 退出：下一次接上的运行重新取基线，旧运行的切换不再上报
     permBaselineRef.current = null;
     setObservedTier(null);
@@ -5173,12 +5592,24 @@ export const TerminalView = memo(function TerminalView({
       });
       // 这个进程退了：之后起的（回落的 shell、自定义运行时）不是原生模式的桥，读屏照常
       launchedNativeRef.current = false;
+      lazyTuiRef.current = false;
+      lazyAttachPromiseRef.current = null;
+      const pendingFallback = pendingNativeFallbackRef.current;
+      if (pendingFallback?.kind === "compat") {
+        pendingNativeFallbackRef.current = null;
+        termRef.current?.write(`\r\n\x1b[90m── ${pendingFallback.reason} ──\x1b[0m\r\n`);
+        runCompatFallbackRelaunch(pendingFallback.prompt);
+        return;
+      }
+      if (pendingFallback?.kind === "auth") {
+        pendingNativeFallbackRef.current = null;
+      }
       // agent 退出（含手动停止）→ 同一终端自动回落到登录 shell。
       // 异常横幅只认 code > 0：负数（-1 等）是 pty_kill/丢弃/等待超时的「原因未知」
       // 哨兵（exit-code.ts），手动「停止」正是走它——code≠0 会把每次停止都误报成崩溃
       //（2026-10-11 复核实证）。死因横幅随回放持久（借鉴 VS Code）。
       const clause = exitCodeClause(code);
-      if (code > 0) {
+      if (code > 0 && !pendingFallback) {
         // 屏上认得出原因就在横幅下面补一句白话（比如 Codex 官方账号连不上 OpenAI）
         const hint = launchFailureHint(exitTail(screenLines()), code);
         termRef.current?.write(
@@ -5192,8 +5623,14 @@ export const TerminalView = memo(function TerminalView({
       }\x1b[0m\r\n`;
       // 快照放在末段横幅的 write 回调里：xterm.write 是异步解析，同步快照读不到刚写的字节
       const t = termRef.current;
-      if (t) t.write(fallbackBanner, () => saveTerminalReplayNow());
-      else saveTerminalReplayNow();
+      if (!t) {
+        // 纯协议原生无 xterm 态退出：不白起隐藏回落 shell（也避免 fittedPtySize(null) 报尺寸错），标记 exited 等发下一句或重启接回
+        setShellActive(false);
+        setExited(true);
+        void finalizeLink();
+        return;
+      }
+      t.write(fallbackBanner, () => saveTerminalReplayNow());
       try {
         // 用 cwdRef 取最新目录：运行期间 pty_get_cwd 轮询更新的 cwd 不进本闭包
         const size = fittedPtySize(fitRef.current, termRef.current);
@@ -5240,6 +5677,10 @@ export const TerminalView = memo(function TerminalView({
     const id = ptyIdRef.current;
     ptyIdRef.current = null;
     ptyKindRef.current = null;
+    lazyTuiRef.current = false;
+    lazyAttachPromiseRef.current = null;
+    // 同步清空旧通道快照，避免重开/接回后 deliverAfterRelaunch 误读上一进程残留的 connected+sessionId
+    applyChannel(null);
     // 重启/换会话时旧进度徽章不得残留到新进程第一个进度到来
     onProgressRef.current?.(tabId, null);
     if (id) await invoke("pty_kill", { ptyId: id }).catch(() => {});
@@ -5699,10 +6140,30 @@ export const TerminalView = memo(function TerminalView({
     startLinkPolling(5000);
   }
 
+  /** 同一段会话底层文件换了路径（如 Codex 接回压缩旧会话将 .jsonl.zst 原地解压为 .jsonl）：
+   *  静默改盯新文件并重启监听与强制刷新，保留现有对话、乐观气泡与实时流式正文，不插换会话提示 */
+  function retargetLinkFile(filePath: string) {
+    const ctx = linkCtxRef.current;
+    if (!ctx || !ctx.filePath || samePath(ctx.filePath, filePath, IS_WINDOWS)) return;
+    const prevPath = ctx.filePath;
+    ctx.filePath = filePath;
+    if (localRecordsRef.current.file && samePath(localRecordsRef.current.file, prevPath, IS_WINDOWS)) {
+      localRecordsRef.current = { ...localRecordsRef.current, file: filePath };
+    }
+    if (permBaselineRef.current && samePath(permBaselineRef.current.file, prevPath, IS_WINDOWS)) {
+      permBaselineRef.current = { ...permBaselineRef.current, file: filePath };
+    }
+    convSigRef.current = "";
+    setSessionFile(filePath);
+    void startSessionWatcher(filePath, ctx.agentId);
+    void fetchConversation(true);
+  }
+
   async function startSessionWatcher(filePath: string, agent: string) {
     if (sessionWatchStartingRef.current) return;
     sessionWatchStartingRef.current = true;
     stopSessionWatcher();
+    let retryTarget: { filePath: string; agent: string } | null = null;
     try {
       const watchId = await invoke<string>("watch_session", {
         agent,
@@ -5715,6 +6176,7 @@ export const TerminalView = memo(function TerminalView({
       if (!ctx || ctx.filePath !== filePath) {
         unlisten();
         void invoke("unwatch_session", { watchId });
+        if (ctx?.filePath) retryTarget = { filePath: ctx.filePath, agent: ctx.agentId };
         return;
       }
       sessionWatchIdRef.current = watchId;
@@ -5727,6 +6189,7 @@ export const TerminalView = memo(function TerminalView({
     } finally {
       sessionWatchStartingRef.current = false;
     }
+    if (retryTarget) void startSessionWatcher(retryTarget.filePath, retryTarget.agent);
   }
 
   // ===== 聊天层结构化旁路（chat_channel.rs / chat-channel.ts，docs/design-chat-structured-channels.md）=====
@@ -5738,6 +6201,7 @@ export const TerminalView = memo(function TerminalView({
     const ctx = linkCtxRef.current;
     if (!ctx) return;
     stopSessionWatcher();
+    retargetingPathRef.current = null;
     if (ctx.sessionId) setLiveSession(ctx.agentId, ctx.sessionId, null);
     // 换对象使上一会话尚未返回的读取失效；新文件没出现时也不能继续展示旧会话。
     linkCtxRef.current = { ...ctx, filePath: null, sessionId: null, hint: sessionId, createdAt: null };
@@ -5758,6 +6222,12 @@ export const TerminalView = memo(function TerminalView({
     pendingUsersRef.current = [];
     pendingAssistantKeysRef.current = new Set();
     setPendingReply(false);
+    acpSendingRef.current = false;
+    if (source === "clear") {
+      setAcpQueue(emptyAcpQueue());
+    } else if (acpQueueRef.current.items.length > 0) {
+      setAcpQueue(pauseAcpQueue(acpQueueRef.current));
+    }
     clearLiveReply();
     const note: ChatMessageDto = {
       role: "user",
@@ -5772,6 +6242,30 @@ export const TerminalView = memo(function TerminalView({
     else void linkTick();
   }
 
+  function runCompatFallbackRelaunch(prompt: string | null) {
+    if (!mountedRef.current) return;
+    const resume = lastResumeRef.current ?? undefined;
+    keepPreviewConvRef.current = Boolean(resume);
+    setLaunchFailure(null);
+    void launch(resume, {
+      prompt: resume ? "" : (prompt ?? ""),
+      freshRun: true,
+      typeDroppedPrompt: Boolean(!resume && prompt),
+      isFallbackRelaunch: true,
+    })
+      .then(async (res) => {
+        if (!res || !mountedRef.current) return;
+        if (!prompt || (!resume && !res.promptDropped)) return;
+        await new Promise((r) => setTimeout(r, 1200));
+        if (!mountedRef.current || ptyIdRef.current !== res.ptyId) return;
+        armPtyWorking();
+        await writeChatMessage(res.ptyId, prompt);
+      })
+      .finally(() => {
+        keepPreviewConvRef.current = false;
+      });
+  }
+
   function applyChannel(snap: ChatChannelSnapshot | null) {
     const prev = channelRef.current;
     channelRef.current = snap;
@@ -5779,12 +6273,80 @@ export const TerminalView = memo(function TerminalView({
     // 旁路的审批卡撤了（聊天层答过 / 终端里答过）：终端菜单撤掉前那一下读屏不再认（scanMenuSoon）
     if (prev?.approval && !snap?.approval) channelApprovalGoneAtRef.current = Date.now();
     if (!snap) return;
+    // 原生模式启动阶段失败：在判断 disconnected 之前接住（disconnect 与 fallback 可能紧挨着到达）
+    const fb = decideNativeFallback(snap, nativeFallbackUsedRef.current);
+    if (fb) {
+      nativeFallbackUsedRef.current = true;
+      const agent = launchAgentRef.current || snap.agent;
+      if (fb.kind === "compat") {
+        const pendingPrompt = nativeFallbackPromptRef.current;
+        nativeFallbackPromptRef.current = null;
+        nativeModeRef.current = false;
+        onNativeFallbackRef.current?.(tabId, { kind: "compat", reason: fb.reason, agentId: agent });
+        toast(fb.reason, "warning");
+        const activeId = ptyIdRef.current;
+        if (ptyKindRef.current === "agent" && activeId) {
+          pendingNativeFallbackRef.current = { kind: "compat", reason: fb.reason, prompt: pendingPrompt };
+          // 正常情况下后端 250ms 后会关桥让 CLI 自退；万一进程卡住不退，1.5s 后主动收掉触发兼容重开
+          window.setTimeout(() => {
+            if (
+              mountedRef.current &&
+              ptyIdRef.current === activeId &&
+              pendingNativeFallbackRef.current?.kind === "compat"
+            ) {
+              void invoke("pty_kill", { ptyId: activeId }).catch(() => {});
+            }
+          }, 1500);
+        } else {
+          runCompatFallbackRelaunch(pendingPrompt);
+        }
+      } else {
+        nativeFallbackPromptRef.current = null;
+        pendingNativeFallbackRef.current = { kind: "auth", reason: fb.reason, prompt: null };
+        onNativeFallbackRef.current?.(tabId, { kind: "auth", reason: fb.reason, agentId: agent });
+      }
+    }
     if (snap.connection === "disconnected") {
+      acpSendingRef.current = false;
+      if (acpQueueRef.current.items.length > 0) {
+        setAcpQueue(pauseAcpQueue(acpQueueRef.current));
+      }
       setAttention(null);
       clearLiveReply();
       scanMenuSoon();
       void fetchConversation(true);
       return;
+    }
+    if (supportsMesaQueue(snap, nativeModeRef.current) && snap.turn?.seq !== prev?.turn?.seq) {
+      acpSendingRef.current = false;
+    }
+    if (lazyTuiRef.current) {
+      lastOutputAtRef.current = Date.now();
+      if (ptyQuietRef.current) {
+        ptyQuietRef.current = false;
+        setPtyQuiet(false);
+      }
+      if (stalledRef.current) {
+        stalledRef.current = false;
+        setStalled(false);
+      }
+      // 仅终端可答的提示（如 Codex requestUserInput / elicitation）：在后台顺手把 TUI 挂上去，让读屏或切终端都能直接答
+      if (snap.approval && !snap.approval.replyable && ptyIdRef.current) {
+        void attachLazyTuiIfNeeded(ptyIdRef.current);
+      }
+    }
+    if (snap.nativeConfig) {
+      const ncModel = snap.nativeConfig.model?.trim();
+      if (ncModel && ncModel !== "__kimi_env_model__" && ncModel !== prev?.nativeConfig?.model) {
+        setModelSeen((cur) => (cur === ncModel ? cur : ncModel));
+      }
+      const ncEffort = snap.nativeConfig.effort?.trim();
+      if (ncEffort && ncEffort !== prev?.nativeConfig?.effort) {
+        const normalized = ncEffort.toLowerCase() === "none" ? "off" : ncEffort;
+        if (normalized.toLowerCase() !== "default") {
+          setEffortSeen((cur) => (cur === normalized ? cur : normalized));
+        }
+      }
     }
     const ctx = linkCtxRef.current;
     if (ctx && snap.agent === ctx.agentId) {
@@ -5797,6 +6359,22 @@ export const TerminalView = memo(function TerminalView({
       channelSeqSeenRef.current = snap.sessionSeq;
       if (rel.kind === "switch") {
         relinkTo(rel.path, rel.sessionId, snap.sessionSource);
+      } else if (rel.kind === "retarget") {
+        const path = rel.path;
+        const sid = rel.sessionId;
+        if (retargetingPathRef.current !== path) {
+          retargetingPathRef.current = path;
+          void invoke<[number, number] | null>("session_file_sig", { filePath: path })
+            .then((sig) => {
+              if (retargetingPathRef.current === path) retargetingPathRef.current = null;
+              const cur = linkCtxRef.current;
+              if (cur !== ctx || !cur.filePath || channelRef.current?.sessionId !== sid) return;
+              if (sig) retargetLinkFile(path);
+            })
+            .catch(() => {
+              if (retargetingPathRef.current === path) retargetingPathRef.current = null;
+            });
+        }
       } else if (rel.kind === "lock") {
         // 新会话的文件在第一条消息之后才落盘：在了就直接锁，不在就先记 id，等文件出现按 id 认
         const path = rel.path;
@@ -5829,8 +6407,10 @@ export const TerminalView = memo(function TerminalView({
     // 回合结束：马上读一次会话文件；文件稍慢于事件，2.5 秒后再读一次，这一轮开始前发出的话算 CLI 已收下
     // （落盘原文对不上也不再挂着「正在生成回复」、同一句画两遍，见 pendingAfterTurn），都收下了就结束等待
     const turn = snap.turn;
-    if (turn?.endedAt && turn.endedAt !== channelEndHandledRef.current) {
+    const prevHandledEndAt = channelEndHandledRef.current;
+    if (turn?.endedAt && turn.endedAt !== prevHandledEndAt) {
       channelEndHandledRef.current = turn.endedAt;
+      acpSendingRef.current = false;
       // 原生模式的 Kimi（ACP）：斜杠命令的结果只经协议的文字增量回来、不写进会话文件——这一轮一结束就留成「命令 + 结果」，
       // 不然预览一收就什么都看不到了（2026-11-26 实测 /usage、/help）
       if (snap.kind === "acp") {
@@ -5839,13 +6419,38 @@ export const TerminalView = memo(function TerminalView({
           if (/^\/\S/.test(pu.blocks[0]?.text ?? "")) settleSlashLocally(pu, output.length ? output : ["已执行"]);
         }
       }
-      void fetchConversation(true);
+      const fetchDone = fetchConversation(true);
+      // 原生队列续发（ACP 七家 + Claude / Codex / OpenCode 原生）：等本轮会话文件先拉取一次，再按本轮结束状态决定自动续发还是暂停
+      if (supportsMesaQueue(snap, nativeModeRef.current) && acpQueueRef.current.items.length > 0) {
+        const endStatus = turn.status === "cancelled" || turn.status === "failed" ? turn.status : "completed";
+        const endedCtx = linkCtxRef.current;
+        void fetchDone.finally(() => {
+          if (
+            !mountedRef.current ||
+            linkCtxRef.current !== endedCtx ||
+            !supportsMesaQueue(channelRef.current, nativeModeRef.current) ||
+            channelTurnOpen(channelRef.current) ||
+            acpSendingRef.current
+          ) {
+            return;
+          }
+          const { nextState, dispatch } = decideAcpQueueOnTurnEnd(acpQueueRef.current, endStatus, {
+            suppressAutoDrain: nativeSwitchPendingRef.current,
+          });
+          setAcpQueue(nextState);
+          if (dispatch) void dispatchAcpQueuedItem(dispatch);
+        });
+      }
       if (pendingReplyRef.current) {
         const endedCtx = linkCtxRef.current;
+        const endedSeq = turn.seq;
         window.setTimeout(() => {
           if (linkCtxRef.current !== endedCtx) return;
+          // 期间已开启新一轮（例如 ACP 队列自动续发下一条）：旧轮的 2.5 秒收尾计时作废，不得误关新一轮等待
+          if (channelRef.current?.turn?.seq !== endedSeq) return;
           void fetchConversation(true).then(() => {
             if (linkCtxRef.current !== endedCtx || !pendingReplyRef.current) return;
+            if (channelRef.current?.turn?.seq !== endedSeq) return;
             flushSlashAtTurnEnd();
             pendingUsersRef.current = pendingAfterTurn(pendingUsersRef.current, turn.startedAt);
             if (pendingUsersRef.current.length > 0) return;
@@ -5869,15 +6474,15 @@ export const TerminalView = memo(function TerminalView({
       });
       void fetchConversation(true);
     }
-    // 旁路送来的实时文字（Qwen / OpenCode / Codex）取代读屏预览，保留原始 Markdown 走流式渲染：
+    // 原生 / 结构化通道送来的实时文字取代读屏预览，保留原始 Markdown 走流式渲染：
     // - 新回合开始且还没有新正文时清空上一轮残留（直接从终端发话或排队回合续跑时不会闪旧正文）；
-    // - 回合结束那帧若带着最后一段增量（snap.turn.endedAt），一并更新供 settling 期间完整展示，避免尾句截断
+    // - 回合结束那帧（含 150ms 内走完 TurnStart → TextDelta → TurnEnd 的极短回合）同样更新供 settling 期间完整展示，
+    //   已处理过的旧回合后续无关快照不再把旧正文重新写回（shouldAcceptChannelLiveText）
     const live = channelLiveLines(snap);
     if (channelDeliversLiveText(snap) && snap.turn?.seq !== prev?.turn?.seq && !live) {
       clearLiveReply();
     }
-    const acceptClosingLive = Boolean(snap.turn?.endedAt && snap.turn.seq === prev?.turn?.seq);
-    if (live && (channelTurnOpen(snap) || acceptClosingLive)) {
+    if (live && shouldAcceptChannelLiveText(snap, prev, prevHandledEndAt, Date.now())) {
       const prevLive = liveReplyRef.current?.join("\n") ?? null;
       if (prevLive !== live.join("\n") || liveReplySourceRef.current !== "markdown") {
         liveReplyRef.current = live;
@@ -6030,6 +6635,7 @@ export const TerminalView = memo(function TerminalView({
   function resetLink() {
     stopLinkTimer();
     stopSessionWatcher();
+    retargetingPathRef.current = null;
     const sid = linkCtxRef.current?.sessionId;
     const linkedAgent = linkCtxRef.current?.agentId;
     if (sid && linkedAgent) setLiveSession(linkedAgent, sid, null);
@@ -6068,6 +6674,7 @@ export const TerminalView = memo(function TerminalView({
     }
     ptyWorkingArmedRef.current = false;
     hadPtyWorkingOutputRef.current = false;
+    acpSendingRef.current = false;
     setAttention(null);
     setConfirmDetail(null);
     clearTrustPrompt();
@@ -6121,11 +6728,16 @@ export const TerminalView = memo(function TerminalView({
       typeDroppedPrompt?: boolean;
       freshRun?: boolean;
       relay?: { resume: string | null; provider: string | null };
+      isFallbackRelaunch?: boolean;
     },
   ): Promise<{ ptyId: string; promptDropped: boolean } | null> {
     setError(null);
     setNotice(null);
     launchCancelRef.current = null;
+    if (!options?.isFallbackRelaunch && nativeModeRef.current) {
+      nativeFallbackUsedRef.current = false;
+      pendingNativeFallbackRef.current = null;
+    }
     if (customRuntimeId) {
       if (restored) {
         setError("自定义 Runtime 不支持恢复；点击“运行”会创建新的 Run");
@@ -6137,10 +6749,13 @@ export const TerminalView = memo(function TerminalView({
           return null;
         }
         const probeRun = (runId ?? initialRunId ?? "").trim();
-        if (
-          probeRun &&
-          (await invoke<string | null>("pty_id_for_run", { runId: probeRun }))
-        ) {
+        const existingCustom = probeRun
+          ? await invoke<{ ptyId: string; nativeRuntime: boolean } | null>("pty_id_for_run", {
+              runId: probeRun,
+            })
+          : null;
+        if (existingCustom) {
+          launchedNativeRef.current = existingCustom.nativeRuntime;
           setNotice("已接回正在跑的进程，画面大小先不动");
           return null;
         }
@@ -6263,7 +6878,7 @@ export const TerminalView = memo(function TerminalView({
         return null;
       }
     }
-    if (!visible || !(await ensureTerminal())) {
+    if (!visible) {
       setError("这次没能按画面大小启动");
       return null;
     }
@@ -6287,6 +6902,18 @@ export const TerminalView = memo(function TerminalView({
     // 原生分叉只在第一次启动用（launch 成功即从标签清掉）；换了目录 / Agent 分不了原会话
     const forkFrom = relayLaunch || resumeFrom || sessionMoved ? undefined : forkSessionId;
     const isResume = Boolean(resumeFrom);
+    // 预期走纯协议原生运行或无头 Codex / OpenCode 且当前在聊天层：先不建 xterm（若后端实际回落到终端，下面 pty_spawn 回来再补 ensureTerminal）
+    const expectNativeRuntime = Boolean(
+      coveredByChatRef.current &&
+        nativeModeRef.current &&
+        (nativeRuntime(agentId) || agentId === "codex" || agentId === "opencode") &&
+        nativeModeAllowed(agentId, selectedProfile?.accountType ?? null) &&
+        (!forkFrom || agentId === "claude-code"),
+    );
+    if (!expectNativeRuntime && !(await ensureTerminal())) {
+      setError("这次没能按画面大小启动");
+      return null;
+    }
     const chrome = launchChromeBeforeMeasure({
       resume: isResume,
       prompt: launchPrompt,
@@ -6297,13 +6924,23 @@ export const TerminalView = memo(function TerminalView({
       advanced: advancedLaunchOpenRef.current,
     };
     const probeRun = freshRun ? "" : (runId ?? initialRunId ?? "").trim();
-    let existingPty: string | null = null;
+    let existingPty: { ptyId: string; nativeRuntime: boolean; lazyTui?: boolean } | null = null;
     if (probeRun) {
-      existingPty = await invoke<string | null>("pty_id_for_run", {
+      existingPty = await invoke<{ ptyId: string; nativeRuntime: boolean; lazyTui?: boolean } | null>("pty_id_for_run", {
         runId: probeRun,
       });
     }
+    // 纯协议原生或无头 Codex 的活进程没有旁路（再等也连不上）：已收掉，下面按会话新起
+    if ((existingPty?.nativeRuntime || existingPty?.lazyTui) && !(await nativePtyUsable(existingPty.ptyId))) {
+      existingPty = null;
+    }
     if (existingPty) {
+      launchedNativeRef.current = existingPty.nativeRuntime;
+      lazyTuiRef.current = Boolean(existingPty.lazyTui);
+      if (!existingPty.nativeRuntime && !existingPty.lazyTui && !termRef.current && !(await ensureTerminal())) {
+        setError("这次没能按画面大小启动");
+        return null;
+      }
       resizeLatchRef.current = { kind: "frozen" };
       // 接回活进程也要先立关联上下文：标签重新挂载后 linkCtxRef 是空的，linkTick 见空直接返回，
       // 聊天层永远停在「正在连接当前会话…」、20 秒超时也不触发（2026-10-23 用户点随手聊会话实测）。
@@ -6331,7 +6968,7 @@ export const TerminalView = memo(function TerminalView({
       setSyncState("detecting");
       linkStartedAtRef.current = Date.now();
       startLinkPolling(500);
-      await attach(existingPty, "agent", { reset: Boolean(restored), reattach: true });
+      await attach(existingPty.ptyId, "agent", { reset: Boolean(restored), reattach: true });
       setExited(false);
       setExitCode(null);
       setShellActive(false);
@@ -6340,13 +6977,16 @@ export const TerminalView = memo(function TerminalView({
       setNotice("已接回正在跑的进程，画面大小先不动");
       if (restored) onRestoreComplete?.(tabId);
       if (resumeSessionId) onConsumeResume?.(tabId);
-      return { ptyId: existingPty, promptDropped: false };
+      return { ptyId: existingPty.ptyId, promptDropped: false };
     }
     if (chrome.kind === "collapse") {
       setAdvancedLaunchOpen(false);
       setBarExpanded(false);
     }
-    const size = await waitForTerminalGrid();
+    const size =
+      expectNativeRuntime && !termRef.current
+        ? { cols: 120, rows: 36 }
+        : await waitForTerminalGrid();
     if (!allowSpawn(size)) {
       setBarExpanded(chromeSnapshot.bar);
       setAdvancedLaunchOpen(chromeSnapshot.advanced);
@@ -6387,7 +7027,7 @@ export const TerminalView = memo(function TerminalView({
         reuseKey && (reuseKey.startsWith("lane:") || reuseKey.startsWith("wt:"))
           ? (await invoke<ProjectDto[]>("list_projects").catch(() => [])).map((p) => p.path)
           : [];
-      const res = await invoke<{
+      const spawnPty = () => invoke<{
         ptyId: string;
         sessionHint: string | null;
         promptDropped: boolean;
@@ -6397,6 +7037,7 @@ export const TerminalView = memo(function TerminalView({
         resumeUnwritten?: boolean;
         proxyDown?: string | null;
         nativeRuntime?: boolean;
+        lazyTui?: boolean;
       }>("pty_spawn", {
         agentId,
         profileId,
@@ -6417,8 +7058,11 @@ export const TerminalView = memo(function TerminalView({
         // 会话恢复（无则全新会话）；换了目录 / Agent 不再接原会话
         resumeSessionId: resumeFrom ?? null,
         forkSessionId: forkFrom ?? null,
-        // 原生模式且这家走纯协议运行时（Kimi）：后端在 PTY 里改起 stdio 桥（chat_channel::prepare_native）
-        native: nativeModeRef.current && nativeRuntime(agentId),
+        // 原生模式：纯协议运行时（Kimi / Claude API 等）起 stdio 桥；Codex / OpenCode 聊天层起无头后台服务（按需挂 TUI）
+        native:
+          nativeModeRef.current &&
+          (nativeRuntime(agentId) ||
+            ((agentId === "codex" || agentId === "opencode") && coveredByChatRef.current)),
         resumeProvider: relayLaunch ? relayLaunch.provider : sessionMoved ? null : (resumeProvider ?? null),
         // 一键开步的首条指令（恢复会话由后端忽略注入）
         initialPrompt: (options?.prompt ?? promptText).trim() || null,
@@ -6449,9 +7093,19 @@ export const TerminalView = memo(function TerminalView({
         cols: size.cols,
         rows: size.rows,
       });
+      let res = await spawnPty();
+      // 交回的是纯协议原生或无头 Codex 活进程却没有旁路：收掉它按会话重起一次（关掉 Run 后后端按同一会话另登记，不会再交回它）
+      if (res.adopted && (res.nativeRuntime || res.lazyTui) && !(await nativePtyUsable(res.ptyId))) {
+        res = await spawnPty();
+      }
       if (res.adopted) resizeLatchRef.current = { kind: "frozen" };
-      // 这个进程按原生模式的纯协议运行时起了没有（含从已有运行中 PTY 接回时，由后端照实回传）
+      // 这个进程按原生模式的纯协议运行时 / 无头 Codex 起了没有（含从已有运行中 PTY 接回时，由后端照实回传）
       launchedNativeRef.current = !!res.nativeRuntime;
+      lazyTuiRef.current = !!res.lazyTui;
+      // 预期走原生而后端回落到真终端（如连接闸门、版本过低、helper 缺失）：现建 xterm，attach 随后会 fit 并 pty_resize
+      if (!res.nativeRuntime && !res.lazyTui && !termRef.current) {
+        await ensureTerminal();
+      }
       if (res.runId) {
         runIdRef.current = res.runId;
         setRunId(res.runId);
@@ -6712,6 +7366,7 @@ export const TerminalView = memo(function TerminalView({
     restartWithPermission();
   }
   useEffect(() => {
+    if (nativeMode) nativeFallbackUsedRef.current = false;
     nativeSwitchPendingRef.current = true;
     maybeSwitchNative();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -6722,7 +7377,7 @@ export const TerminalView = memo(function TerminalView({
   }, [attention, channel?.turn?.status]);
 
   useEffect(() => {
-    if (!permissionRestartRef.current || running || !shellActive) return;
+    if (!permissionRestartRef.current || running || (!shellActive && !exited)) return;
     permissionRestartRef.current = false;
     // 另开一条 Run 接回原对话：旧 Run 已停、权限也变了（只讨论 ↔ 可改文件是 Run 身份的一部分）。
     // 接回途中原来的对话留在画面上，接上后会话文件刷新整份替换——原先 launch 先清空聊天，换权限 / 换模型像整页刷新了一次（2026-10-25 用户）
@@ -6732,7 +7387,7 @@ export const TerminalView = memo(function TerminalView({
       keepPreviewConvRef.current = false;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, shellActive]);
+  }, [running, shellActive, exited]);
 
   // 出错换连接（2026-10-17）：先把标签的连接 / 模型换成新的，再停下 Agent；回落 shell 后（下方 effect）
   // 按原会话接回。Agent 已经停了（还能接着聊）就直接接回。模型：新连接名单里有当前模型就留着，没有用它的第一个
@@ -6797,7 +7452,7 @@ export const TerminalView = memo(function TerminalView({
   }
   useEffect(() => {
     const target = switchPendingRef.current;
-    if (!target || running || !shellActive || profileId !== target) return;
+    if (!target || running || (!shellActive && !exited) || profileId !== target) return;
     switchPendingRef.current = null;
     if (!lastResumeRef.current) return;
     // 同换权限：接回途中原来的对话留在画面上
@@ -6806,11 +7461,11 @@ export const TerminalView = memo(function TerminalView({
       keepPreviewConvRef.current = false;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, shellActive, profileId]);
+  }, [running, shellActive, exited, profileId]);
   // 退出 Grok 官方登录：等 Grok 停下（它不再占着登录文件锁）再 grok logout，然后按原会话接回。
   // logout 没清掉（别的 Grok 标签还卡着）照样接回，把原因报出来
   useEffect(() => {
-    if (!grokLogoutPendingRef.current || running || !shellActive) return;
+    if (!grokLogoutPendingRef.current || running || (!shellActive && !exited)) return;
     grokLogoutPendingRef.current = false;
     void (async () => {
       try {
@@ -6826,7 +7481,7 @@ export const TerminalView = memo(function TerminalView({
       });
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, shellActive]);
+  }, [running, shellActive, exited]);
 
   async function stop() {
     const id = ptyIdRef.current;
@@ -6875,20 +7530,35 @@ export const TerminalView = memo(function TerminalView({
   /** 原生模式：经 CLI 官方接口发起这一轮（chat_channel_send），不往终端里打字 */
   function sendViaChannel(text: string): Promise<ChatSendResult> {
     lastSentRef.current = text;
+    // 只在空闲起新轮时打标，防新 turn.seq 到达前的极短窗口里连发撞车；回合已开时的「插进这一轮」不会产生新 turn.seq，不打标
+    const trackPendingSend =
+      supportsMesaQueue(channelRef.current, nativeModeRef.current) &&
+      !channelTurnOpen(channelRef.current);
+    if (trackPendingSend) acpSendingRef.current = true;
     return invoke("chat_channel_send", { tabId, text }).then(
       () => {
         if (linkCtxRef.current) linkCtxRef.current.hadTurn = true;
         return { error: null };
       },
-      (e) => ({ error: `没发出去：${String(e)}` }),
+      (e) => {
+        if (trackPendingSend) acpSendingRef.current = false;
+        return { error: `没发出去：${String(e)}` };
+      },
     );
   }
 
   /** 这一句该交给通道：纯协议运行时（原生模式的 Kimi，没有终端界面）连斜杠命令都只能走通道；
-      Codex 原生模式只把说的话交给通道（斜杠 / ! 命令是终端自己的功能） */
+      Codex 原生模式把说的话和 /compact 交给通道（其余斜杠 / ! 命令按需挂终端执行） */
   function channelOwnsSend(text: string): boolean {
     if (nativeRuntimeKind(channelRef.current?.kind) || launchedNativeRef.current) return true;
-    return wantsChannelSend(nativeModeRef.current, text);
+    const kind =
+      channelRef.current?.kind ??
+      (launchAgentRef.current === "codex"
+        ? "codex"
+        : launchAgentRef.current === "opencode"
+          ? "opencode"
+          : null);
+    return wantsChannelSend(nativeModeRef.current, text, kind);
   }
 
   /** 接回旧对话之后送出这一句：原生模式等通道认出这段对话（最多 NATIVE_RELAUNCH_WAIT_MS）再经官方接口发；
@@ -6896,20 +7566,46 @@ export const TerminalView = memo(function TerminalView({
       纯协议运行时没有终端可打字：等不到就如实报错，不往运行日志里敲 */
   async function deliverAfterRelaunch(ptyId: string, text: string): Promise<ChatSendResult> {
     if (channelOwnsSend(text)) {
+      nativeFallbackPromptRef.current = text;
       const deadline = Date.now() + NATIVE_RELAUNCH_WAIT_MS;
       while (Date.now() < deadline && mountedRef.current && ptyIdRef.current === ptyId) {
-        if (canSendViaChannel(channelRef.current)) return sendViaChannel(text);
+        if (pendingNativeFallbackRef.current?.kind === "compat") {
+          return { error: null };
+        }
+        if (pendingNativeFallbackRef.current?.kind === "auth") {
+          return { error: pendingNativeFallbackRef.current.reason };
+        }
+        if (canSendViaChannel(channelRef.current)) {
+          nativeFallbackPromptRef.current = null;
+          return sendViaChannel(text);
+        }
         await new Promise((r) => setTimeout(r, 150));
       }
+      nativeFallbackPromptRef.current = null;
       if (!mountedRef.current) return { error: null };
+      if (pendingNativeFallbackRef.current?.kind === "compat") return { error: null };
+      if (pendingNativeFallbackRef.current?.kind === "auth") {
+        return { error: pendingNativeFallbackRef.current.reason };
+      }
+      if (ptyIdRef.current !== ptyId) {
+        if (nativeFallbackUsedRef.current && !nativeModeRef.current) return { error: null };
+        return { error: "原生模式未能启动，请重试" };
+      }
       if (nativeRuntimeKind(channelRef.current?.kind) || launchedNativeRef.current) {
-        return { error: "原生模式还没连上，稍等再发；一直不行就关掉原生模式" };
+        return { error: "原生模式还没连上，稍等再发；一直不行可从右上角 ⋯ 改用终端模式打开" };
       }
     }
     return writeChatMessage(ptyId, text);
   }
 
   async function writeChatMessage(ptyId: string, text: string): Promise<ChatSendResult> {
+    if (lazyTuiRef.current) {
+      const ok = await attachLazyTuiIfNeeded(ptyId);
+      if (!ok) {
+        liveHoldRef.current = false;
+        return { error: "没能连接远程终端，请切到终端模式再试" };
+      }
+    }
     await waitAgentInputReady(ptyId);
     if (ptyIdRef.current !== ptyId) {
       liveHoldRef.current = false;
@@ -6996,8 +7692,12 @@ export const TerminalView = memo(function TerminalView({
       usage: null,
       ...(queued ? { queued: true } : {}),
     };
+    const knownMessages =
+      latestWindowRef.current.length > 0
+        ? [...olderRef.current, ...latestWindowRef.current]
+        : conv;
     pendingAssistantKeysRef.current = new Set(
-      conv
+      knownMessages
         .filter((item) => item.role !== "user")
         .map((item) => messageKey(item)),
     );
@@ -7019,6 +7719,172 @@ export const TerminalView = memo(function TerminalView({
     pendingUsersRef.current = pendingUsersRef.current.filter((m) => m !== message);
     setConv((current) => current.filter((m) => m !== message));
     setPendingReply(wasPending);
+  }
+
+  /** 把已出队的原生队列消息真正发出去；失败时插回队首并暂停，绝不丢用户写的话 */
+  async function dispatchAcpQueuedItem(item: AcpQueueItem) {
+    const currentPtyId = ptyIdRef.current;
+    if (
+      ptyKindRef.current !== "agent" ||
+      !currentPtyId ||
+      !supportsMesaQueue(channelRef.current, nativeModeRef.current)
+    ) {
+      // 进程已退出或未连上时，交由 sendMessage 走常规恢复会话路径
+      const res = await sendMessage(item.text);
+      if (res.error) {
+        setAcpQueue(restoreFailedAcpDispatch(acpQueueRef.current, item));
+        toast(res.error, "error");
+      }
+      return;
+    }
+    const turnIndex = convTurnCountRef.current;
+    armPtyWorking();
+    const shown = showOptimisticUserMessage(item.text, false);
+    await captureTurnCheckpoint(item.text, turnIndex, 400);
+    const result = await sendViaChannel(item.text);
+    if (result.error) {
+      disarmPtyWorking();
+      retractOptimisticUserMessage(shown, false);
+      setAcpQueue(restoreFailedAcpDispatch(acpQueueRef.current, item));
+      toast(result.error, "error");
+    }
+  }
+
+  function withdrawAcpQueued(id: string) {
+    setAcpQueue(withdrawAcpPrompt(acpQueueRef.current, id));
+  }
+
+  function startEditAcpQueued(id: string) {
+    setAcpQueue(startEditAcpPrompt(acpQueueRef.current, id));
+  }
+
+  function cancelEditAcpQueued() {
+    const turnOpen = Boolean(
+      supportsMesaQueue(channelRef.current, nativeModeRef.current) &&
+        (channelTurnOpen(channelRef.current) || acpSendingRef.current),
+    );
+    setAcpQueue(cancelEditAcpPrompt(acpQueueRef.current, turnOpen));
+  }
+
+  function commitEditAcpQueued(id: string, text: string) {
+    const next = commitEditAcpPrompt(acpQueueRef.current, id, text);
+    setAcpQueue(next);
+    // 若编辑期间当前轮已经自然结束且未暂停，点「保存并发送」立刻把队首发出
+    const snap = channelRef.current;
+    const turnOpen = Boolean(
+      supportsMesaQueue(snap, nativeModeRef.current) &&
+        (channelTurnOpen(snap) || acpSendingRef.current),
+    );
+    if (
+      !turnOpen &&
+      !next.paused &&
+      !nativeSwitchPendingRef.current &&
+      next.items[0]?.id === id
+    ) {
+      const { nextState, item } = popAcpPromptNow(next, id);
+      setAcpQueue(nextState);
+      if (item) void dispatchAcpQueuedItem(item);
+    }
+  }
+
+  async function sendNowAcpQueued(id: string) {
+    const snap = channelRef.current;
+    const cur = acpQueueRef.current;
+    if (!cur.items.some((x) => x.id === id) || cur.sendingNowId) return;
+    const queueReady = supportsMesaQueue(snap, nativeModeRef.current);
+    const turnOpen = Boolean(queueReady && channelTurnOpen(snap));
+    if (!turnOpen && !acpSendingRef.current) {
+      const { nextState, item } = popAcpPromptNow(cur, id);
+      setAcpQueue(nextState);
+      if (item) await dispatchAcpQueuedItem(item);
+      return;
+    }
+    if (
+      !snap ||
+      !queueReady ||
+      !snap.turn ||
+      (snap.kind !== "claude-native" && !snap.sessionId)
+    ) {
+      toast("这一轮刚开始，稍等一下再点立即发送", "info");
+      return;
+    }
+    setAcpQueue(requestSendNowAcpPrompt(cur, id));
+    clearAcpSendNowTimer();
+    acpSendNowTimerRef.current = setTimeout(() => {
+      acpSendNowTimerRef.current = null;
+      if (acpQueueRef.current.sendingNowId === id) {
+        setAcpQueue(clearSendingNowAcpPrompt(acpQueueRef.current));
+        toast("停止当前回合超时，可点停止或稍后重试", "warning");
+      }
+    }, 10_000);
+    try {
+      await invoke("chat_channel_interrupt", {
+        tabId,
+        sessionId: snap.sessionId ?? "",
+        turnSeq: snap.turn.seq,
+      });
+    } catch (e) {
+      // cancel 到达前当前轮恰好自然结束：直接立即发出
+      const latest = channelRef.current;
+      if (
+        supportsMesaQueue(latest, nativeModeRef.current) &&
+        !channelTurnOpen(latest) &&
+        acpQueueRef.current.sendingNowId === id
+      ) {
+        const { nextState, item } = popAcpPromptNow(acpQueueRef.current, id);
+        setAcpQueue(nextState);
+        if (item) await dispatchAcpQueuedItem(item);
+        return;
+      }
+      if (acpQueueRef.current.sendingNowId === id) {
+        setAcpQueue(clearSendingNowAcpPrompt(acpQueueRef.current));
+      }
+      toast(`没能停止当前回合：${String(e)}`, "error");
+    }
+  }
+
+  /** Claude / Codex / OpenCode 原生：不打断当前轮，立刻将排队中的这条送进 CLI 在下一步并入本轮 */
+  async function steerAcpQueued(id: string) {
+    const snap = channelRef.current;
+    const cur = acpQueueRef.current;
+    const item = cur.items.find((x) => x.id === id);
+    if (!item || cur.sendingNowId) return;
+    if (!supportsMesaQueueSteer(snap, nativeModeRef.current) || !channelTurnOpen(snap)) {
+      const { nextState, item: popped } = popAcpPromptNow(cur, id);
+      setAcpQueue(nextState);
+      if (popped) await dispatchAcpQueuedItem(popped);
+      return;
+    }
+    setAcpQueue(withdrawAcpPrompt(cur, id));
+    const wasPending = pendingReplyRef.current;
+    const shown = showOptimisticUserMessage(item.text, true);
+    const result = await sendViaChannel(item.text);
+    if (result.error) {
+      retractOptimisticUserMessage(shown, wasPending);
+      setAcpQueue(restoreFailedAcpDispatch(acpQueueRef.current, item));
+      toast(result.error, "error");
+    }
+  }
+
+  /** 原生通道回合进行中按 ⌘/Ctrl+Enter：将新消息直接入队并立即停当前回合发出 */
+  async function sendImmediateAcp(text: string): Promise<ChatSendResult> {
+    const message = text.trim();
+    if (!message) return { error: null };
+    const snap = channelRef.current;
+    if (
+      ptyKindRef.current === "agent" &&
+      ptyIdRef.current &&
+      supportsMesaQueue(snap, nativeModeRef.current) &&
+      channelOwnsSend(message) &&
+      (channelTurnOpen(snap) || acpSendingRef.current)
+    ) {
+      const next = enqueueAcpPrompt(acpQueueRef.current, message);
+      setAcpQueue(next);
+      const added = next.items[next.items.length - 1];
+      if (added) void sendNowAcpQueued(added.id);
+      return { error: null };
+    }
+    return sendMessage(message);
   }
 
   /** 这个目录是已添加的项目：取它开聊附带的项目说明（自动 / 自定义 / 不附带，见项目设置）；不是项目或读不到给空串 */
@@ -7048,12 +7914,25 @@ export const TerminalView = memo(function TerminalView({
     // 聊天层与终端层共享这个 PTY；刚启动或刚从 shell 回落时，React 状态可能尚未完成一帧更新。
     const currentPtyId = ptyIdRef.current;
     if (ptyKindRef.current === "agent" && currentPtyId) {
+      // 全十家原生模式（ACP 七家 + Claude / Codex / OpenCode 原生）：本轮仍在运行（或刚发出还没收到首个快照）时
+      // 暂存在 Mesa 队列里，回合结束后按序自动发出；发出前支持编辑、撤回、立即发送（三家 steer 家还支持「插进这一轮」）
+      const snap = channelRef.current;
+      if (
+        supportsMesaQueue(snap, nativeModeRef.current) &&
+        channelOwnsSend(message) &&
+        (channelTurnOpen(snap) || acpSendingRef.current)
+      ) {
+        setAcpQueue(enqueueAcpPrompt(acpQueueRef.current, message));
+        return { error: null };
+      }
+      const turnIndex = convTurnCountRef.current;
       const wasPending = pendingReplyRef.current;
       const queued = wasPending || attention === "working";
       armPtyWorking();
       // 气泡先出、再往终端里写（要等 CLI 能收键、多行正文还要等 0.65 秒才按提交）：输入框一清空，这句就在对话里了，
       // 不留一段「哪儿都看不见」的空当（2026-10-25 用户：发送不够丝滑）。没写进去再撤掉
       const shown = showOptimisticUserMessage(message, queued);
+      await captureTurnCheckpoint(message, turnIndex, 400);
       if (/^[/!]\S/.test(message)) {
         slashBaselineRef.current.set(shown, screenLines());
         slashMenuOwnerRef.current = { sent: shown, at: Date.now() };
@@ -7071,8 +7950,10 @@ export const TerminalView = memo(function TerminalView({
       return result;
     }
 
-    // Agent 已回落 shell：聊天框继续沿用最后一个会话，而不是启动新上下文。
-    if (!running && shellActive && lastResumeRef.current) {
+    // 冷启动 / 恢复会话：CLI 进程拉起与首轮握手本身需 1~2 秒，检查点与 launch 并行执行，0ms 额外阻塞气泡上屏与建 Run
+    void captureTurnCheckpoint(message, convTurnCountRef.current, 0);
+    // Agent 已回落 shell（或纯协议原生无 xterm 态干净退出）：聊天框继续沿用最后一个会话，而不是启动新上下文。
+    if (!running && (shellActive || exited) && lastResumeRef.current) {
       const early = showEarlyBubble(message);
       liveHoldRef.current = true;
       const res = await launch(lastResumeRef.current, { prompt: "" }).finally(endEarlyBubbleLaunch);
@@ -7334,7 +8215,7 @@ export const TerminalView = memo(function TerminalView({
     if (res.promptDropped) {
       if (!mountedRef.current || ptyIdRef.current !== res.ptyId) return { error: null };
       armPtyWorking();
-      const result = await writeChatMessage(res.ptyId, prompt);
+      const result = await deliverAfterRelaunch(res.ptyId, prompt);
       if (result.error) disarmPtyWorking();
       return result;
     }
@@ -7394,7 +8275,6 @@ export const TerminalView = memo(function TerminalView({
     sendMessage: async () => ({ error: "终端尚未准备好" }),
     restartWritable: async () => ({ error: "这段对话不是可写分叉" }),
     writePty: () => {},
-    terminalText: () => "",
     writeCommand: () => {},
     noteUserTurn: () => {},
     loadOlderConversation: async () => {},
@@ -7405,7 +8285,6 @@ export const TerminalView = memo(function TerminalView({
     pickRelay: () => {},
     loadRelayOptions: () => {},
     restoreHere: () => {},
-    openDirMenu: () => {},
     pickDir: () => {},
     newProject: () => {},
     applyLaunchCombo: () => {},
@@ -7414,6 +8293,7 @@ export const TerminalView = memo(function TerminalView({
     answerAsk: () => {},
     restartWithPermission: () => {},
     switchPermissionInSession: async () => false,
+    switchModelEffortInSession: async () => false,
     relaunchWith: () => {},
     switchConnection: () => {},
     dismissConnIssue: () => {},
@@ -7426,6 +8306,13 @@ export const TerminalView = memo(function TerminalView({
     dismissLaunchFailure: () => {},
     fixGeminiAuth: () => {},
     dismissLaunchBlock: () => {},
+    withdrawAcpQueued: () => {},
+    startEditAcpQueued: () => {},
+    cancelEditAcpQueued: () => {},
+    commitEditAcpQueued: () => {},
+    sendNowAcpQueued: () => {},
+    steerAcpQueued: () => {},
+    sendImmediateAcp: async () => ({ error: null }),
   });
   actionsRef.current = {
     stop: () => void stop(),
@@ -7466,7 +8353,6 @@ export const TerminalView = memo(function TerminalView({
       const id = ptyIdRef.current;
       if (id) writeInteractivePty(id, data);
     },
-    terminalText: (n) => bufferTailLines(n).join("\n"),
     writeCommand: (cmd) => {
       const id = ptyIdRef.current;
       if (!id) return;
@@ -7482,7 +8368,6 @@ export const TerminalView = memo(function TerminalView({
     pickRelay,
     loadRelayOptions,
     restoreHere: () => void restoreTask(),
-    openDirMenu: (x, y) => setWelcomeDirMenu({ x, y }),
     pickDir: (pick) => void pickDir(pick),
     newProject: openNewProject,
     applyLaunchCombo,
@@ -7491,6 +8376,7 @@ export const TerminalView = memo(function TerminalView({
     answerAsk,
     restartWithPermission,
     switchPermissionInSession,
+    switchModelEffortInSession,
     relaunchWith,
     switchConnection,
     dismissConnIssue,
@@ -7506,6 +8392,13 @@ export const TerminalView = memo(function TerminalView({
     dismissLaunchFailure: () => setLaunchFailure(null),
     fixGeminiAuth: () => void fixGeminiAuth(),
     dismissLaunchBlock: () => setLaunchBlock(null),
+    withdrawAcpQueued,
+    startEditAcpQueued,
+    cancelEditAcpQueued,
+    commitEditAcpQueued,
+    sendNowAcpQueued: (id) => void sendNowAcpQueued(id),
+    steerAcpQueued: (id) => void steerAcpQueued(id),
+    sendImmediateAcp,
   };
   useEffect(() => {
     onActions?.(tabId, {
@@ -7522,7 +8415,6 @@ export const TerminalView = memo(function TerminalView({
       sendMessage: (text) => actionsRef.current.sendMessage(text),
       restartWritable: () => actionsRef.current.restartWritable(),
       writePty: (data) => actionsRef.current.writePty(data),
-      terminalText: (n) => actionsRef.current.terminalText(n),
       writeCommand: (cmd) => actionsRef.current.writeCommand(cmd),
       noteUserTurn: () => actionsRef.current.noteUserTurn(),
       loadOlderConversation: (settle) => actionsRef.current.loadOlderConversation(settle),
@@ -7533,7 +8425,6 @@ export const TerminalView = memo(function TerminalView({
       pickRelay: (t) => actionsRef.current.pickRelay(t),
       loadRelayOptions: () => actionsRef.current.loadRelayOptions(),
       restoreHere: () => actionsRef.current.restoreHere(),
-      openDirMenu: (x, y) => actionsRef.current.openDirMenu(x, y),
       pickDir: (pick) => actionsRef.current.pickDir(pick),
       newProject: () => actionsRef.current.newProject(),
       applyLaunchCombo: (c) => actionsRef.current.applyLaunchCombo(c),
@@ -7542,6 +8433,7 @@ export const TerminalView = memo(function TerminalView({
       answerAsk: (a) => actionsRef.current.answerAsk(a),
       restartWithPermission: () => actionsRef.current.restartWithPermission(),
       switchPermissionInSession: (tier) => actionsRef.current.switchPermissionInSession(tier),
+      switchModelEffortInSession: (patch) => actionsRef.current.switchModelEffortInSession(patch),
       relaunchWith: (patch) => actionsRef.current.relaunchWith(patch),
       switchConnection: (id) => actionsRef.current.switchConnection(id),
       dismissConnIssue: () => actionsRef.current.dismissConnIssue(),
@@ -7554,16 +8446,19 @@ export const TerminalView = memo(function TerminalView({
       dismissLaunchFailure: () => actionsRef.current.dismissLaunchFailure(),
       fixGeminiAuth: () => actionsRef.current.fixGeminiAuth(),
       dismissLaunchBlock: () => actionsRef.current.dismissLaunchBlock(),
+      withdrawAcpQueued: (id) => actionsRef.current.withdrawAcpQueued(id),
+      startEditAcpQueued: (id) => actionsRef.current.startEditAcpQueued(id),
+      cancelEditAcpQueued: () => actionsRef.current.cancelEditAcpQueued(),
+      commitEditAcpQueued: (id, text) => actionsRef.current.commitEditAcpQueued(id, text),
+      sendNowAcpQueued: (id) => actionsRef.current.sendNowAcpQueued(id),
+      steerAcpQueued: (id) => actionsRef.current.steerAcpQueued(id),
+      sendImmediateAcp: (text) => actionsRef.current.sendImmediateAcp(text),
     });
   }, [onActions, tabId]);
 
   // P1b：启动栏输入框统一 inset 底（浮起层级），聚焦边线不变
   const select =
     "h-8 rounded-md border border-field bg-inset px-2 text-sm text-l2 outline-none placeholder:text-l4 focus:border-l4";
-  // 分段容器内的无边框控件（v3.92：Agent/配置/模型三组收进同一条分段工具条，
-  // 段与段之间留真空隙（gap）各自成小胶囊、不靠分隔线粘连，hover 单段高亮）
-  const seg =
-    "h-7 rounded-sm bg-transparent px-2 text-sm text-l2 outline-none placeholder:text-l4 hover:bg-hover focus:bg-hover disabled:hover:bg-transparent";
 
   function openTerminalActionMenu(event: React.MouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -7582,25 +8477,16 @@ export const TerminalView = memo(function TerminalView({
           },
         ]
       : []),
-    ...(!ptyIdRef.current
+    ...(ptyIdRef.current
       ? [
-          {
-            icon: SlidersHorizontal,
-            label: advancedLaunchOpen ? "收起高级启动选项" : "显示高级启动选项",
-            onSelect: () => {
-              setBarExpanded(true);
-              setAdvancedLaunchOpen((v) => !v);
-            },
-          },
-        ]
-      : [
           {
             icon: Eye,
             label: "这次启动…",
             title: "看这次用的连接、模型、思考档和权限；可以换权限、换连接接着聊",
             onSelect: () => setLaunchInfoOpen(true),
           },
-        ]),
+        ]
+      : []),
     ...(sessionFile && linkedSessionId
       ? [
           ...(onForkChat
@@ -7676,12 +8562,24 @@ export const TerminalView = memo(function TerminalView({
   }
   // 「存进笔记」写项目根的 notes/clips.md：只在科研 / 办公项目里（编程仓库不往里塞 notes/，随手聊目录没有项目可存）
   const projectsVersion = useAppStore((st) => st.projectsVersion);
+  const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [clipRoot, setClipRoot] = useState<string | null>(null);
+  const profileIds = useMemo(() => new Set(profiles.map((p) => p.id)), [profiles]);
+  const modelWarning = useMemo(() => {
+    const prof = profiles.find((p) => p.id === profileId);
+    const emptyModels = !!prof && prof.models.length === 0 && !model.trim();
+    const odd = model.trim() !== "" && !looksLikeModelId(model);
+    if (modelKept) return "不在这个配置的模型列表里，仍按原样用。";
+    if (emptyModels) return "这个配置没填模型，会用 CLI 自己的默认值。";
+    if (odd) return "这串不太像模型名，确认一下。";
+    return null;
+  }, [profiles, profileId, model, modelKept]);
   useEffect(() => {
     let stale = false;
     invoke<ProjectDto[]>("list_projects")
       .then((list) => {
         if (stale) return;
+        setProjects(list);
         const owner = list
           .filter((p) => pathWithin(cwd, p.path) && normalizeWorkMode(p.workMode) !== "coding")
           .sort((a, b) => b.path.length - a.path.length)[0];
@@ -7960,197 +8858,101 @@ export const TerminalView = memo(function TerminalView({
           design-embedded-terminal.md 方案 C（PR4）的形态——portal 与底栏身份
           没做之前不得提前藏整条栏（2026-10-08 回归修复：activePtyId 一挂就把
           ⋯ 全藏掉，快速开聊转正出口在会话存活期间不可达）。 */}
-      {embedInPeek ? null : barExpanded ? (
+      {/* 未启动且显示居中启动面板时隐藏顶部启动条，避免上下两套控件重复；
+          shell 模式或收起退出面板后展开顶部条，复用与聊天层同一套模型与权限菜单。 */}
+      {embedInPeek || (welcomePanelVisible && !coveredByChat) ? null : barExpanded ? (
         <>
-          <div className="mb-1 flex min-w-0 flex-wrap items-start gap-x-1.5 gap-y-2">
-            {/* Agent/配置/模型收进同一条分段工具条：段间留空隙各自成胶囊。
-                菜单从按钮下沿向下展开（系统 select 会把当前项钉在按钮上、整单往上长）。 */}
-            <div className="flex w-fit min-w-0 max-w-full flex-[0_1_auto] items-center gap-1 overflow-hidden rounded-md border border-field bg-inset p-0.5">
-            <LaunchMenu
-              label="Agent"
-              value={agentId}
-              placeholder="选择 Agent"
-              options={AGENTS.map((a) => ({ value: a.id, label: a.label }))}
-              disabled={running}
-              open={openPick === "agent"}
-              onOpenChange={(next) => {
-                setOpenPick(next ? "agent" : null);
-                if (next) setModelOpen(false);
-              }}
-              onChange={pickLaunchAgent}
-              className={`${seg} w-[clamp(7.5rem,12vw,10rem)] min-w-[7.5rem] max-w-[10rem] shrink`}
-            />
-            <LaunchMenu
-              label="配置"
-              value={profileId}
-              placeholder="选择配置"
-              options={profileMenuOptions}
-              emptyHint="还没有配置"
-              disabled={running}
-              open={openPick === "profile"}
-              onOpenChange={(next) => {
-                setOpenPick(next ? "profile" : null);
-                if (next) setModelOpen(false);
-              }}
-              onChange={pickLaunchProfile}
-              buttonRef={profileSelectRef}
-              className={`${seg} w-[clamp(6.5rem,12vw,9rem)] min-w-[6.5rem] max-w-[9rem] shrink`}
-            />
-            {selectedProfile && (
-              // 模型 combo-box：可输可选（profile 预设 + 本 Agent 历史），输入即筛选，
-              // 自由输入的模型启动成功后记入历史（ccode.modelHistory.<agent>.<连接>），下次直接可选
-              <>
-              <span
-                ref={modelAnchorRef}
-                className="flex w-[clamp(10rem,22vw,18rem)] min-w-[9rem] max-w-[18rem] shrink items-center"
-              >
-                <input
-                  className={`${seg} min-w-0 flex-1`}
-                  value={model}
-                  /* 长模型 id（deepseek-v4-flash-0731 这类）会被这格宽度截断，
-                     而输入框是横向滚动的、没有省略号，截掉的部分看不出"还有"。
-                     title 给出完整值：悬停即可读全，不用点进去按 Home/End 挪光标。 */
-                  title={model || "选择或输入本次启动使用的模型"}
-                  onChange={(e) => {
-                    setModel(e.target.value);
-                    setModelKept(false);
-                    setOpenPick(null);
-                    setModelOpen(true);
-                  }}
-                  onFocus={() => {
-                    setOpenPick(null);
-                    setModelOpen(true);
-                  }}
-                  onBlur={() => setModelOpen(false)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape" || e.key === "Enter")
-                      setModelOpen(false);
-                  }}
-                  placeholder="模型，可输入"
-                  disabled={running}
-                />
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label="展开模型列表"
-                  disabled={running || modelOptions.length === 0}
-                  className="mr-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-l4 hover:bg-hover hover:text-l2 disabled:opacity-40"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setOpenPick(null);
-                    setModelOpen((v) => !v);
-                  }}
-                >
-                  <ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
-                <DownMenu
-                  box={
-                    modelMenuBox &&
-                    modelOptions.some((m) =>
-                      m.toLowerCase().includes(model.trim().toLowerCase()),
-                    )
-                      ? modelMenuBox
-                      : null
+          <div className="mb-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+            {!customRuntimeId && (
+              <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-hairline bg-inset/60 px-1.5 py-0.5">
+                <ChatModelMenu
+                  kind="launch"
+                  hideChatBeta
+                  pick={
+                    !launchPickEditable
+                      ? { ...launchPick, resumePick: true }
+                      : launchPick
                   }
-                  exiting={modelMenuExiting}
-                  id={`mesa-launch-model-menu-${tabId}`}
-                  labelledBy="模型"
-                >
-                  <ul>
-                    {modelOptions
-                      .filter((m) =>
-                        m.toLowerCase().includes(model.trim().toLowerCase()),
-                      )
-                      .map((m) => (
-                        <li key={m}>
-                          <button
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setModel(m);
-                              setModelKept(false);
-                              modelMenuCloseNow();
-                              setModelOpen(false);
-                            }}
-                            className={`flex h-8 w-full items-center truncate px-2.5 text-left text-sm ${
-                              m === model
-                                ? "bg-hover text-l1"
-                                : "text-l2 hover:bg-hover hover:text-l1"
-                            }`}
-                          >
-                            {m}
-                          </button>
-                        </li>
-                      ))}
-                  </ul>
-                </DownMenu>
-              </span>
-              </>
+                  onAgent={pickLaunchAgent}
+                  onProfile={pickLaunchProfile}
+                  onModel={(m) => {
+                    setModel(m);
+                    setModelKept(false);
+                  }}
+                  onEffort={(lv) => onPatchLaunch?.(tabId, { effort: lv || null })}
+                  onPermission={(perm, mode) =>
+                    onPatchLaunch?.(tabId, { permission: perm, permissionMode: mode ?? null })
+                  }
+                  onCombo={(c) => {
+                    applyLaunchCombo(c);
+                    onPatchLaunch?.(tabId, { effort: c.effort || null });
+                  }}
+                />
+                {!readonly && onPatchLaunch && (
+                  <>
+                    <span className="h-3.5 w-px bg-hairline" aria-hidden="true" />
+                    <ChatPermissionBadge
+                      agentLabel={agentLabel(agentId)}
+                      agentId={agentId}
+                      permission={launchPick.permission}
+                      mode={launchPick.permissionMode}
+                      modes={launchPick.permissionModes}
+                      readonlySupported={launchPick.readonlySupported}
+                      note={launchPick.permissionNote}
+                      remember={launchPick.rememberPermission}
+                      editable={!running}
+                      onPermission={(perm, mode) => {
+                        onPatchLaunch(tabId, { permission: perm, permissionMode: mode ?? null });
+                        if (launchPick.rememberPermission) {
+                          rememberChatPermission(launchPick.profileId, perm, perm === "discuss" ? null : mode);
+                        }
+                      }}
+                    />
+                  </>
+                )}
+              </div>
             )}
-            {/* 思考 / 权限两格（2026-10-18 与聊天输入框同步）：原先只在聊天层能选，终端里点运行照样生效却看不见 */}
-            {selectedProfile && launchPick.effortLevels.length > 0 && onPatchLaunch && (
-              <LaunchMenu
-                label="思考"
-                value={launchPick.effort}
-                placeholder="默认"
-                options={[
-                  { value: "", label: "默认", title: "按连接给这个模型设的思考档" },
-                  ...launchPick.effortLevels.map((l) => ({ value: l, label: l })),
-                ]}
-                disabled={running}
-                open={openPick === "effort"}
-                onOpenChange={(next) => {
-                  setOpenPick(next ? "effort" : null);
-                  if (next) setModelOpen(false);
+            {!shellOnly && !customRuntimeId && !running && (
+              <input
+                className={`${select} h-7 min-w-[11rem] flex-1 py-0.5 text-xs`}
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+                onCompositionStart={launchPromptImeRef.current.onCompositionStart}
+                onCompositionEnd={launchPromptImeRef.current.onCompositionEnd}
+                onKeyDown={(e) => {
+                  if (launchPromptImeRef.current.blocksKey(e)) return;
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void launchFromPanel();
+                  }
                 }}
-                onChange={(v) => onPatchLaunch(tabId, { effort: v || null })}
-                preferredWidth={180}
-                className={`${seg} w-[clamp(5rem,8vw,6.5rem)] min-w-[5rem] max-w-[6.5rem] shrink`}
+                placeholder="可选：输入首条指令，按 Enter 启动并发送"
+                disabled={running}
               />
             )}
-            {!customRuntimeId && onPatchLaunch && (
-              <LaunchMenu
-                label="权限"
-                value={permTier}
-                placeholder={permText}
-                options={permOptions}
-                disabled={running}
-                open={openPick === "permission"}
-                onOpenChange={(next) => {
-                  setOpenPick(next ? "permission" : null);
-                  if (next) setModelOpen(false);
-                }}
-                onChange={(v) => void pickLaunchPermission(v as PermissionTier, false)}
-                preferredWidth={220}
-                className={`${
-                  permTier === "full" ? seg.replace("text-l2", "text-caution-text") : seg
-                } w-[clamp(6rem,9vw,7.5rem)] min-w-[6rem] max-w-[7.5rem] shrink`}
-              />
-            )}
-            </div>
             <span className="ml-auto flex shrink-0 items-center gap-1.5">
-              {/* 未启动欢迎态不渲染「插入」：一键注入的落点（首条指令）此时默认折叠、
-                  MCP 提及没有输入框可进；启动后的收缩栏保留（v3.213 口径不变） */}
-              {!welcomeVisible && renderInsertMenu(false, true)}
-              {/* 欢迎卡可见时不渲染第二个「运行」：卡片主按钮是唯一主动作（⌘↵ 仍可用），
-                  同视野双主按钮是页面显乱的根源；运行中显示「停止」，
-                  shell 面板态（无欢迎卡）才保留启动钮 */}
+              {renderInsertMenu(false, true)}
               {!shellOnly &&
-                (running || !welcomeVisible) &&
                 (running ? (
                   <button
                     onClick={stop}
-                    className="inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-field bg-inset px-3 text-sm text-err-text hover:bg-hover"
+                    className="inline-flex h-7 shrink-0 items-center justify-center rounded-md border border-field bg-inset px-3 text-xs text-err-text hover:bg-hover"
                   >
                     停止
                   </button>
                 ) : (
                   <button
-                    onClick={() => (restored && !customRuntimeId ? void restoreTask() : void launch())}
-                    disabled={!profileId || !!profiles.find((p) => p.id === profileId)?.slotMissing}
-                    className="inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-cta-bd bg-cta px-3 text-sm text-cta-text hover:brightness-110 disabled:opacity-50"
+                    onClick={() => void launchFromPanel()}
+                    disabled={panelLaunching || (!customRuntimeId && (!profileId || !!profiles.find((p) => p.id === profileId)?.slotMissing))}
+                    className="inline-flex h-7 shrink-0 items-center justify-center rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
                   >
-                    {restored && !customRuntimeId ? "恢复任务" : "运行"}
+                    {panelLaunching
+                      ? "启动中…"
+                      : promptText.trim()
+                        ? "启动并发送"
+                        : restored && !customRuntimeId
+                          ? "恢复任务"
+                          : "运行"}
                   </button>
                 ))}
               <button
@@ -8158,76 +8960,17 @@ export const TerminalView = memo(function TerminalView({
                 onClick={openTerminalActionMenu}
                 title="更多终端操作"
                 aria-label="更多终端操作"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sm text-l3 hover:bg-hover hover:text-l1"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sm text-l3 hover:bg-hover hover:text-l1"
               >
                 ⋯
               </button>
             </span>
-            {/* 模型相关的异常提示独占下一行，不挤压右侧动作组。 */}
-            {(() => {
-              const prof = profiles.find((p) => p.id === profileId);
-              const emptyModels =
-                !!prof && prof.models.length === 0 && !model.trim();
-              const odd = model.trim() !== "" && !looksLikeModelId(model);
-              const line = modelKept
-                ? "不在这个配置的模型列表里，仍按原样用。"
-                : emptyModels
-                  ? "这个配置没填模型，会用 CLI 自己的默认值。"
-                  : odd
-                    ? "这串不太像模型名，确认一下。"
-                    : null;
-              return line ? (
-                <span
-                    className={`order-last w-full truncate text-micro leading-4 ${
-                    modelKept || emptyModels || odd ? "text-warn-text" : "text-l4"
-                  }`}
-                >
-                  {line}
-                </span>
-              ) : null;
-            })()}
+            {modelWarning && (
+              <span className="order-last w-full truncate text-micro leading-4 text-warn-text">
+                {modelWarning}
+              </span>
+            )}
           </div>
-          {advancedLaunchOpen ? (
-            <div className="mb-2 rounded-md ccode-well px-2.5 py-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="shrink-0 text-xs text-l3">高级启动选项</span>
-                {!showPrompt && !shellOnly && (
-                  <button
-                    type="button"
-                    className="ml-auto h-7 rounded-sm px-2 text-micro text-l4 hover:bg-hover hover:text-l2"
-                    onClick={() => setShowPrompt(true)}
-                  >
-                    添加首条指令
-                  </button>
-                )}
-              </div>
-              {/* 一键开步的首条指令：可编辑，留空 = 不注入；注入成功即清除。 */}
-              {showPrompt && !shellOnly && (
-                <div className="mt-2 flex items-center gap-2">
-                  <span className="shrink-0 text-xs text-l3">启动后自动发送：</span>
-                  <input
-                    className={`${select} min-w-0 flex-1 py-1 text-xs`}
-                    value={promptText}
-                    onChange={(e) => setPromptText(e.target.value)}
-                    placeholder="留空则不注入首条指令"
-                    disabled={running}
-                  />
-                  {running && promptText.trim() && (
-                    <button
-                      type="button"
-                      title="复制指令到剪贴板"
-                      onClick={() =>
-                        void navigator.clipboard.writeText(promptText).catch(() => {})
-                      }
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-sm text-l3 hover:bg-hover hover:text-l1"
-                    >
-                      ⧉
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : null}
           {/* 第二行（状态提示行）有内容才渲染；⋯ 已挪到第一行末尾（v3.92） */}
           {showBarMeta && (
           <div className="mb-1 flex min-h-0 flex-wrap items-center gap-2 text-xs">
@@ -8673,124 +9416,74 @@ export const TerminalView = memo(function TerminalView({
             )}
           </div>
         )}
-        {/* 未启动空态引导（v3.91 / v3.213）：画布中央一张卡，只回答「在这个目录运行」。
-            身份（agent / 配置 / 模型）只活在启动栏，不在卡上再说一遍。
-            xterm 保持挂载在底层（移树会杀 PTY 语义）；浮层壳 pointer-events-none 不挡画布 */}
-        {welcomeVisible && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-            {/* 内容井 + 极浅勾边（v3.213：去掉玻璃拟态和大投影——浅色空画布上
-                blur 无物可透，shadow-lg 像登录卡）。勾边仍用 l1 12% 混合。
-                无顶部图标盒、无说明小字；卡片 w-80，主按钮 min-w-40 自适应。 */}
-            <div
-              className="ccode-well pointer-events-auto relative flex w-80 flex-col items-center gap-3 rounded-lg border px-5 py-5 text-center"
-              style={{
-                borderColor:
-                  "color-mix(in srgb, var(--color-l1) 12%, transparent)",
-              }}
-            >
-              {cwdIssue && (
-                <div className="w-full rounded-md border border-field ccode-well px-3 py-2 text-left text-xs">
-                  <div className="font-medium text-warn-text">工作目录不可用</div>
-                  <div className="mt-1 truncate font-mono text-micro text-l3" title={cwdIssue}>
-                    {cwdIssue}
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void chooseWorkingDirectory()}
-                      disabled={cwdChecking}
-                      className="rounded-sm border border-cta-bd bg-cta px-2 py-1 text-micro text-cta-text disabled:opacity-50"
-                    >
-                      选择新目录
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void returnToHomeDirectory()}
-                      disabled={cwdChecking}
-                      className="rounded-sm border border-field bg-inset px-2 py-1 text-micro text-l2 disabled:opacity-50"
-                    >
-                      回到主目录
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void checkWorkingDirectory()}
-                      disabled={cwdChecking}
-                      className="rounded-sm px-2 py-1 text-micro text-l3 hover:bg-hover disabled:opacity-50"
-                    >
-                      {cwdChecking ? "检查中…" : "重新检查"}
-                    </button>
-                  </div>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={(event) => {
-                  // 有家目录才能拼出随手聊/主目录候选；问不到时退回系统选目录窗
-                  if (!homeDir) {
-                    void chooseWorkingDirectory();
-                    return;
+        {/* 终端模式未启动启动与配置面板（2026-11-30）：居中输入框 + 聊天层同款权限 / 项目 / 模型菜单，
+            xterm 仍保持挂载在底层（移树会杀 PTY 语义）；浮层壳 pointer-events-none 不挡画布 */}
+        {welcomePanelVisible && (
+          <TerminalLaunchPanel
+            activeFocus={visible && primaryFocus && !coveredByChat}
+            exited={exited}
+            exitBadge={
+              exitSummary
+                ? {
+                    label: exitSummary.label,
+                    toneClass: exitToneClass(exitSummary.tone),
+                    title:
+                      exitSummary.code === null
+                        ? "结束原因未知：手动停止、进程回收或回收超时"
+                        : `退出码 ${exitSummary.code}`,
                   }
-                  const r = event.currentTarget.getBoundingClientRect();
-                  setWelcomeDirMenu({ x: r.left, y: r.bottom + 4 });
-                }}
-                disabled={cwdChecking}
-                aria-haspopup="menu"
-                title={`${cwd === "~" && homeDir ? homeDir : cwd}\n点击换目录`}
-                className="flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 font-mono text-xs text-l3 hover:bg-hover hover:text-l1 disabled:cursor-default disabled:opacity-50"
-              >
-                <FolderOpen
-                  size={13}
-                  strokeWidth={1.8}
-                  className="shrink-0 text-l4"
-                  aria-hidden="true"
-                />
-                {/* 图标 + 文字改成 inline-flex 后，省略号要落在文字这一格上：
-                    按钮自身不带 truncate（它现在还要容纳图标），给文字套一层 min-w-0。 */}
-                <span className="min-w-0 truncate">
-                  {welcomeCwdActionLabel(cwd, homeDir, !!restored, IS_WINDOWS)}
-                </span>
-              </button>
-              {agentProfiles.length === 0 ? (
-                /* 无配置时主按钮换成有效引导（禁用的「启动」是死按钮，v3.92 修） */
-                <button
-                  type="button"
-                  onClick={() => setPage("profiles")}
-                  className="inline-flex h-9 min-w-40 cursor-pointer items-center justify-center rounded-md border border-cta-bd bg-cta px-5 text-sm text-cta-text hover:brightness-110"
-                >
-                  去连接页
-                </button>
-              ) : (
-                <>
-                  {/* 2026-10-18 用户：快速开聊落到聊天层、终端这一面像没启动的坏标签。说清楚它在等什么 */}
-                  {!(restored && !customRuntimeId) && (
-                    <p className="text-xs text-l3">在聊天里发出第一句时自动运行</p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      restored && !customRuntimeId ? void restoreTask() : void launch()
-                    }
-                    disabled={!profileId || cwdChecking || !!profiles.find((p) => p.id === profileId)?.slotMissing}
-                    className="inline-flex h-9 min-w-40 cursor-pointer items-center justify-center gap-2 rounded-md border border-cta-bd bg-cta px-5 text-sm text-cta-text hover:brightness-110 disabled:cursor-default disabled:opacity-50"
-                  >
-                    {restored && !customRuntimeId ? "恢复任务" : "现在运行"}
-                    {/* 快捷键说明：括号小字随按钮文字整体居中，不加胶囊底色
-                        （18% 混合底在纯色按钮上是块显眼补丁，用户否为「色差」）；勿绝对定位钉右缘 */}
-                    <span className="text-micro opacity-80">
-                      （{IS_MAC ? "⌘ + Enter" : "Ctrl + Enter"}）
-                    </span>
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => void openShell()}
-                className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-l4 hover:bg-hover hover:text-l2"
-              >
-                打开普通 Shell
-              </button>
-            </div>
-          </div>
+                : null
+            }
+            onDismissExited={() => {
+              setExitedPanelDismissed(true);
+              setBarExpanded(false);
+            }}
+            restored={Boolean(restored)}
+            resuming={Boolean(resumeSessionId)}
+            customRuntimeId={customRuntimeId}
+            customRuntimeLabel={initialTitle}
+            readOnly={Boolean(readonly)}
+            cwd={cwd}
+            homeDir={homeDir}
+            projects={projects}
+            recentRepos={storeRecentRepos}
+            cwdIssue={cwdIssue}
+            cwdChecking={cwdChecking}
+            onChooseCwd={() => void chooseWorkingDirectory()}
+            onReturnHome={() => void returnToHomeDirectory()}
+            onRecheckCwd={() => void checkWorkingDirectory()}
+            onPickDir={(pick) => void pickDir(pick)}
+            onNewProject={openNewProject}
+            launchPick={launchPick}
+            agentProfilesCount={agentProfiles.length}
+            profileSlotMissing={Boolean(profiles.find((p) => p.id === profileId)?.slotMissing)}
+            profileIds={profileIds}
+            onGoProfiles={() => setPage("profiles")}
+            onPickAgent={pickLaunchAgent}
+            onPickProfile={pickLaunchProfile}
+            onPickModel={(m) => {
+              setModel(m);
+              setModelKept(false);
+            }}
+            onPickEffort={(lv) => onPatchLaunch?.(tabId, { effort: lv || null })}
+            onPickPermission={(perm, mode) =>
+              onPatchLaunch?.(tabId, { permission: perm, permissionMode: mode ?? null })
+            }
+            onPickCombo={(c) => {
+              applyLaunchCombo(c);
+              onPatchLaunch?.(tabId, { effort: c.effort || null });
+            }}
+            promptText={promptText}
+            onPromptChange={setPromptText}
+            launching={panelLaunching}
+            onLaunch={() => void launchFromPanel()}
+            onOpenShell={() => void openShell()}
+            insertMenu={renderInsertMenu(true, false, true)}
+            hasWorkspacePorts={Boolean(initialExtraEnv && Object.keys(initialExtraEnv).length > 0)}
+            modelWarning={modelWarning}
+            error={error}
+            notice={notice}
+          />
         )}
       </div>
       {terminalActionMenu && (
@@ -8799,41 +9492,6 @@ export const TerminalView = memo(function TerminalView({
           y={terminalActionMenu.y}
           onClose={() => setTerminalActionMenu(null)}
           items={terminalMenuItems}
-        />
-      )}
-      {welcomeDirMenu && (
-        <ContextMenu
-          x={welcomeDirMenu.x}
-          y={welcomeDirMenu.y}
-          onClose={() => setWelcomeDirMenu(null)}
-          items={[
-            ...welcomeDirChoices({
-              cwd,
-              home: homeDir,
-              projectPaths: storeProjectPaths,
-              recentRepos: storeRecentRepos,
-              isWindows: IS_WINDOWS,
-            }).map((choice) => ({
-              label: choice.label,
-              checked: choice.current,
-              title: choice.path,
-              hint: choice.kind === "home" ? "~" : undefined,
-              // 与聊天输入框的项目弹层同一个入口：随手聊按需创建，选项目带上项目的对话默认
-              onSelect: () => void pickDir({ kind: choice.kind, path: choice.path }),
-            })),
-            { separator: true },
-            {
-              icon: FolderOpen,
-              label: "选择文件夹…",
-              onSelect: () => void chooseWorkingDirectory(),
-            },
-            {
-              icon: FolderPlus,
-              label: "新建项目…",
-              title: "起个名字建一个新文件夹，定好工作方式后登记为项目（在项目页完成）",
-              onSelect: openNewProject,
-            },
-          ]}
         />
       )}
       {termPickView !== null && (

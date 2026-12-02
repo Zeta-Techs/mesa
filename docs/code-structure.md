@@ -15,7 +15,7 @@ pages/McpPage.tsx          # MCP 页（matrix §10 调研落地）：五列网�
 pages/ProfilesPage.tsx     # 连接页：按 agent 分组的连接清单（五列：名称｜端点｜模型｜状态｜操作；组折叠记 localStorage ccode.profiles.collapsed，空组默认折叠；状态列/标记胶囊/诊断在组件内）＋添加/编辑连接整页面板 ProfileModal（PagePanel，2026-11-01 由弹层改来；导出供 UI 测试挂载）＋官方账号登录/登出引导（登出走 CLI 自己的 logout、Mesa 不删 auth 文件）＋三层验证 ValidationDialog、启动计划预览 PreviewDialog、「设为全局默认」GlobalWritePreviewDialog（脱敏预览）→ GlobalApplyDialog＋漂移检查 check_global_drift 组头胶囊＋CLI 安装与更新（check_agent_updates、winget 安装帮助、interactiveTui 自更新经 update-routing 开终端）＋导入导出 v2；网关库 GatewayLibrary（同为整页面板，与 ProfileModal 层层返回）与出图模型 ImageGenPanel 唯一挂载在本页（页尾）。行状态纯逻辑在 profile-connection-ui.ts。唯一挂载 App.tsx page==="profiles"（懒加载）
 pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 十一档顺序即导航顺序（基础：外观/终端/通用/快捷键；管理：AI 与 Agent/网络/用量/更新/诊断/数据与存储/关于；id 与 settings-search.ts SettingSectionId 一一对应，搜索命中经 CommandPalette / settingsSectionReq 一次性请求深链定位分区）。版式原子 Section/SubHeading/Card/CardRow/RowGroup（相邻 Row 自动并成分组卡，design-system 设置页规格）；自带终端预览 TerminalPreview、快捷键录制 HotkeyCapture（录制互斥）、外部终端/shell 下拉按平台、一键卸载 UninstallRow（两次确认、第二次输原名）、自定义运行时 CustomRuntimeBlock、AI 功能按功能配置行（键对应 ai.rs FN_*）、应用图标三选一；调色板/聊天排版/罩色等与 settings.rs KNOWN_* 白名单逐表镜像——加选项两头同步，否则静默回落。唯一挂载 App.tsx page==="settings"（懒加载）；「更新」分区是应用更新安装入口（更新提示本体走收件箱 update:）
 pages/TerminalPage.tsx     # 运行页：标签（Tab）管理、页面级布局、跨标签的请求与持久化；一个标签的内容交给 TerminalView；对外的 TabStatus 等类型从 TerminalView 转出（老导入路径不变）
-pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层 + 右栏（文件 / 改动 / 预览）+ 启动、会话联动与注意力；2026-11-07 从 TerminalPage.tsx 原样拆出（终端配色 XTERM_BG_FG 在这里，tests/theme-tokens.test.ts 读它）
+pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层 + 右栏（文件 / 改动 / 预览）+ 启动、会话联动与注意力；2026-11-07 从 TerminalPage.tsx 原样拆出（终端配色 XTERM_BG_FG 在这里，tests/theme-tokens.test.ts 读它）；未启动终端居中启动面板见 components/TerminalLaunchPanel.tsx
                              # 定时任务不是侧栏页（2026-09-13 用户移除）：只是项目「定时任务」页签；
                              #   页切快捷键（hotkeys.ts PAGE_HOTKEY_DEFS）、设置页「启动时进入」与 settings.rs KNOWN_PAGES 同为九页清单，
                              #   全局 page id schedules 仅作旧值重定向（App.tsx 转项目定时任务页签），SchedulesPage.tsx 已删
@@ -175,10 +175,24 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
                              #   对比几个（compare / pickMulti，最多 MAX_COMPARE，只在前端，按标签存 localStorage）：headerAction「对比几个 / 只用一个」，onEditImage 挑中结果回单个模型；
                              #   出图进度 ImageGenProgress（生成中每 2 秒读调用记录，inflightCalls 每条一根估算进度，耗时与连接页共用 ccode.imageGen.durations）
                              #   （tests/chat-image-gen-ui.test.ts）
-  components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25）：useChatAside + ChatAsidePane 右侧全高独立分栏
+  components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问
+  components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「铺满 / 收起」；全关后安静显示「新建工作视图」
+  components/RightPaneOverview.tsx # 运行页对话顶栏「工作概览」浮层（2026-12-01）：零红点替代方案，不展开右栏即可扫览改动增删行、已开文件、监听端口、侧边对话、子 Agent 清单、对话后台任务与后台运行数并一步直达
+  components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 6 行实况入口 + 本轮修改文件快捷芯片
+  components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换
+  components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI 与系统浏览器打开
+  components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止
                              #   （宽屏经 asideSlot portal 挂进 pane-body 右列与左侧主对话+主状态栏平级并排，可拖宽记 localStorage，窄容器自动叠加）；
                              #   单行页签顶栏（+ 新建 / × 关单条 / 清空 / 收起）+ 与左侧同高单行输入盒 + 32px 底栏（只读徽标 + AsideModelPicker 独立模型选择器）；
                              #   联动顶栏开合按钮与微点状态；支持 `/btw <问题>` 直发 / 斜杠 `/btw`（Tab 补全）/「+」菜单呼出、ChatMarkdown 渲染、复制与带入主输入框（tests/chat-aside-ui.test.ts）
+  components/AcpQueuedBubbles.tsx # 原生 ACP 七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）的 Mesa 侧排队气泡（2026-11-30）：
+                             #   挂在 ChatSurface 滚动流最底（当前轮实时回复下方），展示每条待发消息与附件卡、气泡内原地编辑器（IME 护栏、保留出图抬头与附件路径、回合已结束时显示「保存并发送」）、撤回与队首「立即发送 / 发送」
+  components/LiveTurnTimeline.tsx # 原生活跃回合实时工具时间线（2026-11-30）：
+                             #   直接消费 `channel.liveTools` 渲染进行中/刚结束步骤、流式输出尾段、ACP 行内 diff 与子 Agent 折叠进展，已落盘普通步骤按 callId 自动让位给 ConversationView
+  components/TurnDiffCard.tsx # 每轮改动摘要卡（2026-11-30）：
+                             #   挂在已完成并修改过文件的助手回答下方，默认折叠成「本轮改动 · N 个文件 +X −Y」，展开支持逐文件 diff、跳转预览/改动面板以及对任意差异行写行内批注并一键带入输入框
+  components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗（2026-11-30）：
+                             #   展示 checkpoint_preview 差异文件清单（恢复修改 / 找回已删 / 删除新增）、声明不改写 CLI 原始对话记录、生成中禁用确认，并可选同时把原提问放回输入框修改
   components/ImageModelMark.tsx # 聊天出图模式里出图模型的标识：vendorForModel 认得出画 VendorIcon，认不出 / 没选画 Lucide Palette（不用图片图标，
                              #   放「+」旁像附件）；胶囊、「+」菜单「画图」、消息上方「出图 · 模型」三处共用；尺寸只收 12/13/14（Tailwind 类名写死）
   components/ImageModelPicker.tsx # 出图模型选择浮层：搜索 → 最近用过 → 推荐（各家最新）→ 按家族折叠；下方放不下翻到上方；
@@ -264,7 +278,7 @@ types.ts                   # 共享 DTO 与小闭集总表（全前端 100+ 文�
   components/UpdateNotes.tsx # 更新说明渲染（Markdown→浅底框，原始 HTML 转义、链接/图片只留文字）；设置→更新卡片与帮助「检查更新」弹窗共用
   components/UpdateProgressBar.tsx # 更新下载进度条（总大小未知画不定进度、已知按真实字节，不用固定宽度占位）＋ UpdateInstallProgress 整块进度（分段文案 + 百分比 + 条，下完保持满格换字）；设置→更新卡片与帮助「检查更新」弹窗共用
 components/BackgroundTasksPanel.tsx  # 设置页「后台任务」卡（SettingsPage 唯一挂载）：active_background_runs 2 秒轮询列 Mesa 替你跑的无头 Agent（定时任务、起名摘要等），run_cancel 停单条——给无头任务一个人能停的出口，不用干等超时（tests/background-tasks-panel.test.ts）
-  components/ChatBetaBadge.tsx # 聊天层「测试版」说明（useChatBeta + ChatBetaNotes）：2026-10-23 起在模型菜单底部一行的二级页，说这一家的档与要回终端的事，CLI 比核对过的新时菜单里那一行带点并提醒（芯片上不挂点）
+  components/ChatBetaBadge.tsx # 聊天层说明（useChatBeta + ChatBetaNotes）：仅在兼容模式（测试版/简化）或本机 CLI 新于核对版本时在模型菜单右上角显示统一 Info 图标，提供版本提醒与「改用终端模式打开 / 切到终端」兜底；正常原生聊天不常驻
   components/HelpDialogs.tsx # 帮助菜单三个内容弹窗：诊断与日志（日志按级别筛/计数/复制 + 导出诊断包 → 附到反馈）、检查更新（打开即查；状态/更新说明/下载进度/安装，安装走 useAppUpdateInstall）、关于（图标/版本复制/更新状态只读 store/仓库与许可入口，许可页同弹窗切换）；快捷键速查曾短暂存在后按「不与命令面板/设置/说明书重复」删除（2026-10-12）
   components/InboxPopover.tsx # 顶栏「待处理」胶囊（macOS / Windows）与页内条（Linux）共用的收件箱下拉列表：统一 ccode-menu-surface 菜单材质、粘性表头与带字「已读 N 条通知」、两行可读不强截断、整行点击、紧迫/通知分层、悬停 Lucide 忽略钮、↑/↓/Home/End 键盘导航，含开发版预览开关
   components/ThirdPartyNotices.tsx # 「开源许可与致谢」内容区（帮助→关于、设置→关于共用）：致谢与数据来源（Markdown 阅读版式，许可全文收进 details，链接交系统浏览器）/ 组件许可（可搜索）两页签；清单读一次进程内缓存
@@ -729,7 +743,7 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   builtin-tasks.ts           # 内置科研任务（2026-11-05；11-08 加审改已有稿件，引文域只体检；11-24 加审稿意见回复与换刊适配与投稿材料）：组会汇报 / 进展周报 / 实验规划 / 审改已有稿件 / 审稿意见回复 / 换刊适配与投稿材料的做法数据；不是流程模板、不进 pipeline-presets。findBuiltinTask、builtinTaskMethod（派活单附上的做法）、builtinTaskGoalText（新建目标当模板）（tests/builtin-tasks.test.ts）
   project-assistant-run.ts   # 项目助手前端薄封装（2026-11-24 重构，删除原 project-snapshot.ts 与 17 路拼装）：gatherBriefInput 单次调 Rust 唯一真源 assistant_project_brief 再叠加实时终端状态（working/confirm）；
                              # assistantConnection（assistant 槽 > 项目默认 > AI 功能连接）、readonlyInspectFallback（不可只读连接时的临时借用）、planAsk（等待文案）；
-                             # askProjectAssistant 直连 Rust project_assistant_chat（第一档 Claude Code / Codex 持久只读 Agent + MCP 工具与结构化 proposals；第二档直连 Rust 真源上下文回落）
+                             # askProjectAssistant 直连 Rust project_assistant_chat（第一档 Claude Code / Codex / Kimi Code ACP 持久只读 Agent + MCP 工具与结构化 proposals；第二档直连 Rust 真源上下文回落）
   assistant-actions.ts       # 项目助手回答按钮的全局执行（看第 N 步→workbenchTaskReq、去评审、确认后留话、商量、报告…），不依赖工作台状态；常驻侧栏时跳转不关面板
   assistant-brief.ts         # 项目助手「现在的情况」卡与按状态换的常用问题（2026-11-08，纯逻辑；setReviewingStep 评审页开着哪一步）：briefLines（出错 / 等确认 / 待评审 / 核验待判断 / 目标待验收与上次打开以来的保存、完成）、quickAsks（出错→为什么、待评审→先帮你过一遍、没流程→想做什么）、reviewPrereadFocus（评审前只读看一遍的重点，评审页同用）、knowledgeDraftFocus（项目知识还是空的时提议从项目文件起草，最多五条 :::记下，人逐条点）、summaryDue / summaryFocus（聊满 10 轮提议整理定下的事，点了才调 AI）；取数在 project-assistant-run gatherBriefInput，不调 AI（tests/assistant-brief.test.ts）
   file-window-open.ts        # 独立文件查看窗口（file-viewer）的通用零 store 入口：openFileInWindow / popOutFileToWindow（自动经 file-draft-handoff 交接未保存改动），供对话页右栏、文件树右键菜单、项目文件页签、步骤评审与项目文件栏统一复用
@@ -793,7 +807,6 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
                              # 单一出处、parseVersion / verifiedVersion（本平台基线优先）/ versionTrust（比核对过的新 = newer）/
                              # baselineKey（OpenCode 2.x 比 opencode2 那份基线）；nativeModeAvailable = 能开「原生模式」的家（2026-11-26 首批 Codex，
                              # docs/design-chat-native-mode.md）
-  chat-mismatch.ts           # 「聊天和终端对不上」一键对照反馈（2026-10-30，tests/chat-mismatch.test.ts）：入口标签、标题、详情脚手架、聊天侧 / 终端侧摘录与对照全文拼法；只拼不脱敏（出站前经 feedback.rs feedback_chat_snapshot），事件 mesa:report-chat-mismatch 由 App 接、打开 FeedbackModal
   cli-verified.ts            # 已核对 CLI 版本：构建时 import.meta.glob 读金丝雀基线的 version（测试里兜成空表），与后端 cli_verified_advanced 联网前移的取较新；useCliNewer 给降级用
 vite-env.d.ts              # Vite client 类型引用一行：import.meta.glob（cli-verified.ts 构建期读金丝雀基线用）与 import.meta.env 的 TS 类型来源
 __conv-harness.tsx         # 本地截图 harness（非产品代码，.gitignore 钉死不进仓）：内嵌一段真会话 JSON 按 ?s= 参数切十片挂 ConversationView，供开发用 Vite 17575＋headless Chrome 截对话组件（memory「组件截图 harness」流程）；验完即删，tsc 会扫到它、别提交
@@ -851,7 +864,17 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              # findFileRefs，真假由 existing_files 核实）与本机音频（mentionedAudioFiles → ChatMarkdown 播放条）、本机视频（mentionedVideoFiles → 视频卡）、本机图片（mentionedImageFiles → 正文下图片卡，读不到不出卡）、
                              # 确认按钮是否给出（tests/chat-reply.test.ts）
   mid-turn-send.ts           # 生成中再发一句：各家 CLI 把这句插进这一轮还是排到轮后、「立即发送」按哪个键（Esc / 回车 / Ctrl+S），
-                             # 排队气泡与占位字的写法；依据 matrix §14「生成中再发一句」逐家实测（tests/mid-turn-send.test.ts）
+                             # 原生 ACP 七家走 `mesa_queue`（Mesa 侧队列），排队气泡与占位字的写法；依据 matrix §14「生成中再发一句」逐家实测（tests/mid-turn-send.test.ts）
+  acp-queue.ts               # 原生 ACP 七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）Mesa 侧发送队列纯状态机（2026-11-30，tests/acp-queue.test.ts）：
+                             # 入队、FIFO 出队判定（completed 自动续发 / cancelled·failed·切模式暂停 / sendingNowId 打断后立即发出 / 编辑队首暂缓）、失败插回队首防丢消息、原地编辑 payload 拆分与还原（保留出图抬头与附件路径）
+  live-turn.ts               # 原生活跃回合实时工具时间线纯逻辑（2026-11-30，tests/live-turn.test.ts）：
+                             # 从当前回合已落盘消息提取 callId 去重，分组主会话与子 Agent 步骤，复用 lineDiff 与输出尾段截断
+  turn-diff.ts               # 每轮改动摘要卡纯逻辑（2026-11-30，tests/turn-diff.test.ts）：
+                             # 聚合已完成助手回合中 edit/write/delete 成功工具，合并同文件多处改动与行数统计
+  inline-review.ts           # 文件改动与方案行内批注纯逻辑（2026-11-30，tests/turn-diff.test.ts）：
+                             # Markdown 方案按标题/段落拆分与多条批注结构化格式化回传
+  turn-checkpoints.ts        # 聊天回合工作区检查点纯逻辑与 DTO 类型（2026-11-30，tests/turn-checkpoints.test.ts）：
+                             # 会话键推导、用户回合序号映射、分页兜底匹配、清单去重合并与回退动作/摘要文案
   chat-cite.ts               # 聊天回复里的 [@key] 引用段（与 citation.rs extract_cite_keys 同口径）、胶囊字样 citeLabel、cite_lookup 30 秒缓存
   chat-inline-refs.ts        # 回复上屏后的就地加工：文件路径 → .md-file-link（existing_files 核实、15 秒缓存）、引用键 → .md-cite-item
                              # （先键名占位再换作者年份）、商量对话里的「开始」→ .md-step-start（linkStepStart，只在商量对话调）；只动 DOM，sanitize 之后做（tests/chat-inline-refs.test.ts）
@@ -906,8 +929,8 @@ terminal-cwd.ts            # 目录读取错误统一人话（FileTree / Termina
   agent-group-order.ts       # 连接页 Agent 分组顺序与组内连接顺序：存下的 id 列表合并默认顺序、只在看得见的项之间挪（localStorage）
   tab-drag.ts                # 标签条拖拽排序纯逻辑（侧栏项目树、连接页分组共用）：位移钳制 + 目标槽位判定（>= 中线守末槽边界）+ 高矮不一的块的让位 / 吸附
                              # （tabDragShift / tabDragSettleDx，侧栏项目树展开对话后用；tests/tab-drag.test.ts）
-  tab-surface.ts             # 打开对话先显示聊天还是终端（2026-10-22，tests/tab-surface.test.ts）：设置 openSurface 默认值 +
-                             # pendingTerminal 落标签定层（shell 恒终端 / 写死照写 / 复用不动 / 新开跟设置）；进对话的入口禁写死 surface
+  tab-surface.ts             # 打开对话先显示聊天还是终端（2026-10-22，2026-11-30 新对话同步跟设置，tests/tab-surface.test.ts）：设置 openSurface 默认值 +
+                             # pendingTerminal 落标签定层（shell 恒终端 / 写死照写 / 复用不动 / 新开跟设置）+ shouldSyncBlankTabSurface（切换设置同步空白未启动标签）；进对话的入口（含新对话）禁写死 surface
   terminal-palettes.ts       # 终端调色板共享表（设置页与终端同源）：四套深色 + 四套配对浅色 twin，
 terminal-font.ts           # 终端字体族单一出处（设置页下拉与 xterm 建链共用，禁页面各自拼字体串）：TERMINAL_FONT_CHOICES（加字体＝加一条；ui-monospace 是 macOS 拿系统等宽 SF Mono 的唯一写法、SF Mono 需自装并如实标注）；terminalFontStack＝已选族名排最前＋共享回退链（读 App.css --font-mono 与全局等宽同一出处，MONO_FALLBACK_STACK 字面量仅供无 DOM/读空兜底，测试比对防漂移），去重不去末位 monospace；2026-09-21 实测：回退链里 ui-monospace 必须排在 Menlo 之前否则永远落 Menlo，默认 JetBrains Mono 对齐 Ghostty 自带（tests/terminal-font.test.ts）
                              # ANSI 16 色 + 光标 + 选区全在表内；resolvePaletteId 按主题亮暗自动换 twin；
@@ -936,7 +959,7 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
    2026-11-26 加原生层：native_phase 用 e2e_channel 的 E2E_NATIVE 跑发出 + 审批、发出 + 停止两趟（Codex、Qwen、OpenCode、Kimi、Claude Code；Qwen 无停止），只进检查（macOS）；见其 README）
   （scripts/native-probe/：聊天层原生模式第 0 步探针（2026-11-26，docs/design-chat-native-mode.md）——prepare.py 起假网关并按 e2e_dump_launch_plans
    出计划；claude_probe.py 驱动 claude -p 双向 stream-json（can_use_tool 审批 / 提问表单 / 计划模式 / 斜杠命令 / 续接）；acp_probe.py 是通用 ACP 客户端
-   （initialize / session/new|load / prompt / request_permission，Kimi、agy 实测）；tui_resume.py 在伪终端里用 TUI 接回协议会话，看请求带不带旧轮；不进任何测试基线）
+   （initialize / session/new|load / prompt / request_permission，Kimi、agy 实测）；acp_init_probe.py 只做 initialize 握手，对六家 ACP 分别发 v2 / v1 看回哪一版（2026-11-28 版本协商）；qwen_acp_probe.py 是 Qwen 改走 ACP 前的实测（2026-11-30：模式 / 配置项、审批选项、停止、切档、会话文件、接回）；tui_resume.py 在伪终端里用 TUI 接回协议会话，看请求带不带旧轮；不进任何测试基线）
   （docs/agent-skills/：维护 Mesa 仓库本身的 Agent 技能（不随应用分发），装法见同目录 README；mesa-cli-canary = 金丝雀日常维护；
    mesa-neat = 整理收尾（文档 / 代码地图 / 记忆对齐，删无调用方命令与只剩测试在用的前端代码），docs/agent-skills/mesa-neat/scripts/inventory.mjs 只读盘点）
   （scripts/screen-corpus/：抓屏语料库——corpus.ts 读一屏（菜单 / 信任 / 实时预览 / 输入框）、add-from-capture.ts 从抓屏挑三屏存进
@@ -961,6 +984,7 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
   composer-assist.ts         # 聊天输入框的纯逻辑：@ 引用（mentionQueryAt / applyMention，带空格加引号）、斜杠面板 Mesa 组（MesaCommand / filterMesaCommands）、
                              # ↑ 一路往回翻（userTextHistory）、上下文圆环数据（lastContextTokens）；Mesa 组的内容由 TerminalPage mesaCommandsFor 组装，
                              # ↑ 取回跳过项目上下文包（splitLaunchPrompt）（tests/composer-assist.test.ts）
+  composer-drafts.ts         # 聊天输入框按对话持久化草稿（localStorage `mesa.composer.drafts.v1`，LRU 40 条，`session:*` 优先 / `tab:*` 自动迁移）与紧凑文件体积格式化（formatByteSize）（tests/composer-drafts.test.ts）
   notebook.ts                # .ipynb 解析（nbformat 4）：单元 / 输出归一、相邻流合并、svg 转图、traceback 去 ANSI（tests/notebook.test.ts）
   pdf-organize.ts            # PDF 选段「整理为笔记」：写 notes/excerpts.md，精读步在跑时写工作区并预填终端（运行页与项目文件页共用）
   office-convert.ts          # LibreOffice 转换器探测（进程内只问一次）/ 转 PDF / docxDroppedSummary（tests/office-convert.test.ts）
@@ -992,6 +1016,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   launch-combos.ts           # 模型菜单「最近在这个项目用过」：按工作目录记 Agent + 连接 + 模型 + 思考档，最多 3 套，localStorage 只存 id（tests/launch-combos.test.ts）
   effort-depth.ts            # 思考档深度 0..1 与一句白话（effortDepth / effortGloss / effortValleyY）；小 M 画在 components/EffortMark.tsx（tests/effort-depth.test.ts）
   token-format.ts            # 聊天变体状态栏的 token 中文计数（千分位 / 万 / 亿，fmtTokensZh）；终端变体仍用 k / M（tests/token-format.test.ts）
+  approval-risk.ts           # 审批卡风险行（2026-11-29）：commandRisks 按段认删文件 / 强推 / 丢改动 / 提权 / 下载即执行 / 改磁盘 / 改权限 / 删库，approvalRisk 另判项目外路径与看不见的字符；有风险 noAlways = 不给「本会话都允许」（纯函数，tests/approval-risk.test.ts）
   chat-decision.ts           # 「等你决定」卡的纯逻辑：连接出问题 → 卡片（connIssueDecision：同家连接最多三个「换到 X」按钮 / 去添加连接 / 先不换，提示按错误种类给另一条路）；Grok 卡在官方登录上 → grokLoginDecision（退出官方登录接着聊 / 先不管）；方案确认卡的认屏与选项在 plan-approval.ts
   connection-snippet.ts      # 编辑连接「配置」视图的表单 ⇄ 片段字段：fieldsFromForm / applyFieldsToForm、gatewayOwnedChanges（地址、密钥、请求参数归网关，改了拦）、snippetFileTag（「打开文件」定位哪个文件）（tests/connection-snippet.test.ts）
   config-file-editor.ts      # 「编辑配置文件」弹层的纯逻辑：ConfigFileDto、formatJsonText（只格式化严格 JSON）、fileHint、dirtyTags（tests/config-file-editor.test.ts）
@@ -1084,6 +1109,7 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
   start-page.ts              # 「启动时进入」四种去处（2026-10-24）：工作台 / 上次的对话 / 上次的项目 / 新对话，旧存值当工作台；与 settings.rs KNOWN_START_PAGES 同步；上次的项目 = 最后看的那段对话所在的项目（projectOfCwd 取最深的项目根），App 在运行页正看着时写 localStorage ccode.lastProject（tests/start-page.test.ts）
   run-layout.ts              # 运行页两块宽度（2026-10-24，文件树并进右栏后由三块变两块）：对话 ≥ 360、右栏默认 460 / ≥ 360，偏好与实际分开，不够时只压右栏
                              # （runLayout；tests/run-layout.test.ts）
+  right-pane.ts              # 统一右侧工作栏（Scheme D，2026-12-01）纯状态逻辑：按需动态标签开合/切换/全关回空态、辅助终端右栏⇄底栏停靠切换、空态启动页输入分类（:PORT/localhost/URL vs 文件搜索）、文件树噪音目录过滤、会话工具调用改过文件提取（BlockDto tool_use）、Diff 行级批注格式化与端口归属排序（tests/right-pane.test.ts、tests/right-pane-ui.test.ts）
   idle-stop.ts               # 空闲对话的后台进程自动收（2026-10-24 用户拍板 A）：普通对话（isPlainChatTab）Agent 回完话、没在看、输入框没字，
                              # 满 30 分钟（IDLE_STOP_MS）该收哪些（idleStopPass 维护开始空闲时刻）；纯终端 / 步骤 / 车道 / 阅读 / 自定义运行时不收
                              # （tests/idle-stop.test.ts；TerminalPage 每分钟一检）；Agent 退出、退回 shell 的普通对话（isExitedAgentTab / exitedCollectPass，
@@ -1322,6 +1348,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   step-decisions.ts          # 决策项：答案落任务书草稿固定小节；isTaskMdStub = 空/仅决策/仅评审沉淀不算可执行正文，resolveTaskMdSource 走模板拼装并接沉淀（decisionGate/orderedAnswers/parseDecisions，tests/step-decisions.test.ts）
   terminal-resume.ts         # 终端会话恢复的标签复用与配置挑选纯逻辑（2026-09-08 审计修复）；接着聊用会话自己的连接 resumeProfileChoice、
                              # 模型在连接名单里才带 resumeModelChoice、最近一分钟的写入是不是 Mesa 自己刚停掉的 lastWriteIsMesas（2026-10-24）
+  unmount-guard.ts           # 卸载收尾推一拍（deferUnlessRemounted）：开发热更新 / StrictMode 拆了又挂上的不算关标签，不杀进程（2026-11-28，tests/unmount-guard.test.ts）
   terminal-geometry.ts       # 启动前收不收栏、没量到格子就不起进程、起来之后谁可以改行列
   terminal-renderer.ts       # 用哪种渲染器：设置「终端渲染」（自动 = WebGL，两个平台同；只有「兼容（DOM）」不走）；
                              # webglLetterSpacing = WebGL 单元格宽就近取整的补位（tests/terminal-renderer.test.ts）
@@ -1350,9 +1377,9 @@ src-tauri/src/
                              #   只认二进制/配置 schema 实证，调研录 matrix §9 第 8 条；agents.rs
                              #   apply_request_policy_env 按表注入启动 env，未实证一律不注）；
                              #   resolve_binary 兜底候选目录 binary_candidate_dirs 同在本模块（macOS 含 /Library/TeX/texbin、/Applications/quarto/bin；Linux /opt/quarto/bin；Windows Program Files\Quarto\bin）
-  ask_aside.rs               # 问它一句（不打断，2026-11-11 工作台版；2026-11-25 扩展聊天页与全 10 家 Agent）：run_ask_aside 与 chat_ask_aside 共用 execute_aside——
-                             #   Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），Codex/Kimi/Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答
-                             #   （无只读 CLI 时回落纯文本按记录答）；支持卡内最近 8 轮追问历史与 session_markdown_with_path 直读；fork_real_run 真跑钉住原会话不变
+  ask_aside.rs               # 问它一句（不打断，2026-11-11 工作台版；2026-11-25 扩展聊天页与全 10 家 Agent；2026-12-01 接入流式步骤/取消与 Codex 常驻 app-server 无落盘分叉）：run_ask_aside / chat_ask_aside / chat_ask_aside_cancel 共用 execute_aside——
+                             #   Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），运行中的 Codex 优先复用主对话常驻 app-server 走 thread/fork (ephemeral + read-only + approvalPolicy=never)，已关闭 Codex / Kimi / Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答
+                             #   （无只读 CLI 时回落纯文本按记录答）；支持卡内最近 8 轮追问历史、aside-stream-<streamId> 实时流式推送与取消；fork_real_run 真跑钉住原会话不变
   agents.rs                  # 适配器分发入口 + resolve_binary 二进制解析（GUI 短 PATH 兜底；Windows 最后再查注册表 PATH，接住 winget 无开发者模式时只改 PATH 的安装；resolve_binary_all 列全部候选给占位程序场景）+ readonly_launch_args（聊想法只读注入）；
                              # 官方账号 Codex：apply_official_inject 必带 -c model_provider="openai"（内置 ChatGPT 渠道；磁盘
                              #   config.toml 的网关默认会盖过订阅，不得省略；只影响本进程、不写 model_providers 块）；
@@ -1557,8 +1584,10 @@ src-tauri/src/
                              # terminal_link_target = 终端相对路径点击的终审（cwd 拼 + ~ 展开 + 存在性）；
                              # pty_report_terminal_colors = Windows 底色告知（win32-input-mode 记录逐条投递，
                              #   条间 2ms；ConPTY 双向吞 OSC 的实测结论见 conventions/terminal.md，别改回 OSC）
-                             # pty_spawn / shell_spawn / pty_spawn_custom / pty_kill 是 async 命令、在后台线程干活（*_sync 是原体），
-                             #   三种拉起经 SPAWN_LOCK 逐个进行（2026-10-21，conventions/terminal.md「会等待的命令不占主线程」）；
+                             # pty_spawn / shell_spawn / pty_spawn_custom / pty_attach_lazy_tui / pty_kill 是 async 命令、在后台线程干活（*_sync 是原体），
+                             #   四种拉起经 SPAWN_LOCK 逐个进行（2026-10-21，conventions/terminal.md「会等待的命令不占主线程」）；
+                             #   PtyEntry 拆出 LivePty（live: Option<LivePty>）与 LazyTuiConfig::{Codex, OpenCode}：Codex / OpenCode 聊天模式无头起后台服务时 live=None、记录 headless_pid，
+                             #   切终端 / 执行 TUI 独有斜杠或 ! 命令时经 pty_attach_lazy_tui 在同一 pty_id 原地补建 PTY 并零重启挂上远程 TUI（2026-12-01）；
                              # 输出：发送线程 route_output → OutputSink（前端 pty_subscribe 交来的 Channel + 隐藏期 backlog，同锁）；
                              #   ≥8KB 的帧发原始字节；FlowGate 流控（pty_ack 确认，未确认超 10 万字读线程停读，5 秒失联放行）；
                              # 内置终端 shell 可选（2026-10-20，设置 terminal_shell）：shell_candidates 只列本机找得到的
@@ -1579,11 +1608,14 @@ src-tauri/src/
                              # 关 hooks；Qwen `-p --resume`），解析分类表；不调用模型、不改会话文件。只有这两家能无头跑，其余家前端只显示总量
   stdio_bridge.rs            # 原生模式的 stdio 桥（2026-11-26，docs/design-chat-native-mode.md）：mesa_helper stdio-bridge -- <CLI>，连回 Mesa 的 127.0.0.1 一次性口（令牌经 MESA_BRIDGE_TOKEN），接 CLI 标准输入输出，标准错误打到终端页；不监听、不读密钥
   chat_channel/claude_native.rs # 原生模式的 Claude Code（2026-11-26，只对 API 密钥 / 中转网关连接）：prepare（桥里起 claude -p 双向 stream-json）、run（读 system / stream_event / assistant / user / control_request / result）、map_message / result_events / permission_reply / session_only（纯函数，单测）、send / cancel（interrupt）/ reply（带提问表单答案）
-  chat_channel/acp.rs        # 原生模式的 ACP 客户端（2026-11-26，首家 Kimi）：prepare（PTY 改起桥）、run（等桥连回、initialize / session/new|load / set_mode / 模型核对）、map_update / approval_event / pick_option（纯函数，单测）、send / cancel / reply
+  chat_channel/acp.rs        # 原生模式的 ACP 客户端（2026-11-26，首家 Kimi）：prepare（PTY 改起桥）、run（等桥连回、initialize 先发 v2 协商并回落 v1（negotiate，2026-11-28）/ session/new|load|resume / set_mode / 模型核对）、map_update / approval_event / pick_option / normalize_permission / idle_end_events / turn_busy（纯函数，单测；v1 / v2 消息形状与回合占用按 AcpState.protocol 分支）、send / cancel / reply
   chat_channel.rs            # 聊天层结构化旁路（2026-10-20，docs/design-chat-structured-channels.md）：pty_spawn 起进程前
                              #   prepare 按家改参数（Claude / CodeBuddy --settings hooks、Qwen Dual Output、OpenCode 1.x --port + 口令、
-                             #   OpenCode 2.x 自起私有 serve（start_opencode2_server，stdin 租约）+ TUI --server、
-                             #   Codex 私有 app-server + TUI --remote，split_codex_args 恢复时把权限参数改成服务配置），
+                             #   OpenCode 1.x/2.x 聊天模式无头起私有 serve（prepare_opencode_headless：1.x start_opencode1_server / 2.x start_opencode2_server，
+                             #   SSE 连上后主动建线或核实接回，支持同连接模型热切 opencode_set_model 与 /compact，按需挂 TUI 走 opencode_attach_args：1.x attach / 2.x --server；终端与分叉照旧直接起 TUI）、
+                             #   Codex 聊天模式无头起私有 app-server（prepare_codex_headless，initialize 声明 experimentalApi 接收 availableDecisions 结构化审批，
+                             #   协议内走 thread/start|resume、thread/settings/update 热切模型/思考档/权限、thread/compact/start 压缩上下文；
+                             #   按需挂 TUI 时 codex_attach_args 区分已落 rollout 传 resume <tid> 与 0 轮空白线程直起接管；终端模式与分叉照旧直接起 TUI --remote），
                              #   start 起读取线程（状态日志 / 事件文件追加读、OpenCode SSE（1.x map_opencode / 2.x map_opencode2）、Codex ws 客户端，手写最小 WebSocket），
                              #   Tracker = 回合状态机（幂等开始 / 结束、审批、实时文字、会话跟随），快照推 chat-channel-<tabId>；
                              #   快照另带 activity（正在跑的工具，track_activity 按开始 / 结束登记，参数 slim_input 截断脱敏）与 thinking
@@ -1828,7 +1860,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   cli_permission.rs          # 各家 CLI 本机默认权限的只读探查（cli_default_permission：Claude permissions.defaultMode、Codex approval_policy/sandbox_mode → 白话一句），返回 {tier, short, detail}（tier = 对应权限菜单哪一档；Codex 因 Mesa 强制 workspace-write 只看 approval_policy），聊天权限菜单标「本机设置」用；不改任何 CLI 设置
   app_icon.rs                # 设置 → 外观「应用图标」：跟随系统 / 深色 / 浅色，只换运行中的程序坞（NSApp）、主窗与托盘图标；图像由 scripts/gen-icons.mjs 生成在 icons/runtime/，打包图标不归这里管
   about.rs                   # 「关于」分区后端：read_third_party_notices（include_str! 嵌随包许可清单）+ build_info（平台/架构/渠道）；清单由 scripts/gen-third-party-notices.mjs 生成，改依赖后必须 npm run gen:notices 再提交
-  feedback.rs                # 反馈通道后端：FEEDBACK_ENDPOINT 常量（None=mailto 回落，公司端点上线改这一行）+ submit_feedback（POST JSON，15s 超时，表单+环境行+截图 Base64）+ save_feedback_images（邮件通道截图落盘 Downloads/ccode-exports/mesa-feedback-<时间>/）+ 邮箱直发（send_feedback_smtp：lettre+rustls，截图与诊断包真实附件；授权码经 profiles::set_shared_key 存 keys.json 键 feedback-smtp，0600 持锁；配置存 settings feedbackSmtp）。诊断包附件只收路径、后端经 checked_diagnostics_path 白名单（导出目录 + ccode-diagnostics-*.zip + 非链接 + ≤20MB）自读。端点启用前需验证 8MB 级 JSON 的 IPC 与超时。feedback_chat_snapshot：聊天层「对不上」对照材料出站前去控制字符、按已存密钥与常见前缀打码、超长留尾（chat_snapshot_text 纯函数，submit_feedback 的 chatSnapshot 再过一次）
+  feedback.rs                # 反馈通道后端：FEEDBACK_ENDPOINT 常量（None=mailto 回落，公司端点上线改这一行）+ submit_feedback（POST JSON，15s 超时，表单+环境行+截图 Base64）+ save_feedback_images（邮件通道截图落盘 Downloads/ccode-exports/mesa-feedback-<时间>/）+ 邮箱直发（send_feedback_smtp：lettre+rustls，截图与诊断包真实附件；授权码经 profiles::set_shared_key 存 keys.json 键 feedback-smtp，0600 持锁；配置存 settings feedbackSmtp）。诊断包附件只收路径、后端经 checked_diagnostics_path 白名单（导出目录 + ccode-diagnostics-*.zip + 非链接 + ≤20MB）自读。端点启用前需验证 8MB 级 JSON 的 IPC 与超时。submit_feedback 的 chatSnapshot 经 chat_snapshot_text 纯函数去控制字符、按已存密钥与常见前缀打码、超长留尾（供项目助手「报告给开发者」附带问答记录）
   settings.rs                # 应用设置（settings.json）：字体/scrollback/渲染器（terminal_renderer：auto/dom/webgl，Mac 默认清晰、Windows 默认流畅，读时闭集过滤）/汇率/镜像/主题/OS 通知/精确注意力
                              # （hooks_attention 按 agent map，旧 claude_hooks_attention 仅反序列化兼容迁移）
                              # /会话自动命名开关（auto_title_sessions 默认开，关 = ai.rs 起名/补名命令全停；
@@ -2157,7 +2189,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   ai.rs 拆出 build_headless_command（定时任务与目标共用）、run_goal_headless_to_exit；process.rs capture_command_streaming_both（stdout + stderr 都流）
   assistant_state.rs         # 项目助手 Rust 唯一真源（2026-11-24）：直读 app.db / project.toml / workspaces / checks / human_tasks / schedules / consults / closeout / memory / mesa_errors，统一过滤 pipeline_step 内部任务、应用异常退出、已保存步骤历史失败与已归档副本目录消失噪点；提供 project_overview / step_detail / list_files / recent_errors / project_knowledge / recent_consults / render_compact_context 与 Tauri 命令 assistant_project_brief（桌面顶部状态条 / 飞书 / 桌宠同源）
   assistant_mcp.rs           # 项目助手本地只读 + 提议 stdio MCP Server（2026-11-24，经 mesa_helper assistant-mcp 启停，支持 --probe）：零外部依赖纯 Rust JSON-RPC 2.0，暴露 8 个只读工具与 4 个严格 schema / 路径校验的提议工具（propose_work_order / propose_rework / propose_memory / suggest_actions），仅写本轮 0600 proposals.json，绝不改项目文件或 CLI 配置
-  project_assistant.rs       # 项目助手（2026-11-04；2026-11-24 升级真 Agent 持久会话）：Mesa 出错记录 mesa_error_record / mesa_errors_read（同处错 10 分钟内只加次数、30 天 / 500 条）、问答记录 assistant_log_read / _clear（200 轮，keep_dispatches 留在途派活与对应回音，清空同步重置 session.json）、持久会话引擎 project_assistant_chat（第一档 Claude Code / Codex 经 ai::ai_assistant_agent + 临时 0600 mesa_helper assistant-mcp 多轮续接、会话标 internal、消费 proposals.json 并把 mcp__mesa__* 流式译成白话步骤；第二档直连 assistant_state::render_compact_context + guide_search 回落），
+  project_assistant.rs       # 项目助手（2026-11-04；2026-11-24 升级真 Agent 持久会话；2026-12-01 一档经 Kimi ACP 扩至三家）：Mesa 出错记录 mesa_error_record / mesa_errors_read（同处错 10 分钟内只加次数、30 天 / 500 条）、问答记录 assistant_log_read / _clear（200 轮，keep_dispatches 留在途派活与对应回音，清空同步重置 session.json）、持久会话引擎 project_assistant_chat（第一档 Claude Code / Codex / Kimi Code 经 ai::ai_assistant_agent + 临时 mesa_helper assistant-mcp 多轮续接——Claude 走 --mcp-config、Codex 走 -c mcp_servers.mesa、Kimi 走 `kimi acp` `mcpServers` + plan 模式 + 严格只读审批白名单 + `session/load`/`session/cancel`——会话标 internal、消费 proposals.json 并把 mcp__mesa__* 流式译成白话步骤；第二档直连 assistant_state::render_compact_context + guide_search 回落），
   consult.rs                 # 研讨（2026-11-11，2026-11-14 INSPECT_AGENTS 扩为四家）：记录 .ccode/consults/<id>.jsonl（meta / msg / title 行，同 id 消息后写覆盖、人改的标题不被自动覆盖）；回答尾段解析（结论 / 依据 / 没把握的）、依据路径核对（ok / missing / unseen）、@ 解析、[PASS]、提示词（第一轮看不到别人）；调度：每位每次一次性只读无头调用（Claude Code / Codex / Kimi Code / Grok Build 走 ai_inspect_readonly，其余含 agy 走 ai_prompt 临时目录 + 材料摘录），第一轮并发 → 交叉 N 轮 → 人追问后按 @ 接力（人不说话时 relay_limit 次封顶）；停单家经 ai::with_run_hook 拿 Run id 再 process::cancel_capture；read_root = 评审页发起时成员读的工作副本，step = 步骤卡发起时的步骤名（研讨页结论据此给「带回商量」）；开答先写 running 占位，出线时不在答的标 interrupted；consult_existing_files 给步骤卡 / 评审页预填材料筛出已存在的文件；consult_attach_session 把一段对话、consult_attach_text 把步骤卡未开工时的任务书预览存成 .ccode/consults/attachments/ 里的材料（预览不进 drafts/）；图片材料（kind=image）在 consult_create 拷进 attachments、只给 sees_images 的成员；consult_cost_stats 按连接 × 模型给以往每次平均花费；consult_record_adoption 在结论提升到研究档案后给答过话的成员各记一条研究记录（research_record::record_consult_members）；调度经事件回调 Sink（命令里接 consult-event，真跑测试 consult_real_run 打到标准错误）
                              # 都在配置目录 project-assistant/<项目路径哈希>/，不写项目；
                              # 带 inspect 时走 ai::ai_inspect_readonly（项目根进程级只读：Claude Code / Codex / Kimi Code / Grok Build）；带 images（粘贴目录里的图、≤4）也走这条：
@@ -2190,6 +2222,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   step_rounds_at / round_changes 只留作测试读取轮次的工具）；
                              #   step_followup_scope 只读算基准分支在本工作区之后改过的文件（HEAD...base）。恢复 / 并入 / 开对话复用已有命令，本文件不做 git 写
   file_versions.rs           # 文件版本：项目 .ccode/versions 索引与内容寻址副本，进程锁+OS锁读改写；已提交内容引用 Git blob，未提交文本/非Git文件独立留存，采纳按原提交/冻结内容记录且失败不改流程；历史按需读验收账本+Git无需跟踪或写索引，临时标识预览/比较/另存前复核归属；只读预览复制到配置 tmp、文本对照脱敏，file_version_compare 同时支持历史与磁盘现稿（有界/读后核验、图片双侧私有冻结缓存）、另存目标由Rust系统保存窗口选出（可在项目外），拒覆盖/内部目录/保护路径，删除按引用计数回收
+  turn_checkpoints.rs        # 聊天回合工作区检查点（2026-11-30，异步命令 checkpoint_capture / checkpoint_list / checkpoint_preview / checkpoint_restore）：清单与非 Git blob 存 Mesa config_dir/ccode/checkpoints（每会话上限 30 条，绝不碰 CLI 会话目录与项目 .git/index / HEAD）；cwd 恰为 Git 根时用私有临时 GIT_INDEX_FILE + git write-tree / checkout-index -f --stdin -z；非 Git 目录走 SHA-256 文件快照（≤5 MB/文件、≤500 文件 / 50 MB、拒符号链接与穿越）
   workspaces.rs              # 任务工作区（§6.10）：worktree + ccode/<name> 分支 CRUD、files-to-copy、CCODE_PORT、
                              #   子模块 doctor.rs（项目体检：diagnose_impl 列异常、自动处理 / 一键 fix_impl / goto，命令 workspace_doctor / workspace_doctor_fix；
                              #   heal_missing_worktree：pty_spawn 前把恢复出的标签指着的、已没了的工作副本放回来）、
@@ -2350,6 +2383,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   image_gen_chat.rs          # 聊天出图模式（2026-11-24）：对话里选的出图模型 <配置根>/image-gen-chats.json（按标签 id，带会话 id 供侧栏重开找回，
                              #   上限 300、config_lock 读改写、原子替换）+ 出图调用记录 image-gen-calls.jsonl（start/done/failed，不记描述与密钥，
                              #   无标签不记，超 512 KB 滚 .1）；MESA_IMAGE_TAB 由 pty.rs 从 link_claim_id 注入 PTY 与 Codex app-server；
+                             #   别的标签接回活进程时记 redirects（启动标签 → 持有标签，pty_adopt_tab 调 redirect_tab），读选择 / 查调用都跟着转；
                              #   命令 image_gen_chat_sync / image_gen_chat_set / image_gen_chat_calls
   svg_render.rs              # 科研做图（2026-11-05，design-research-figures.md §4.3.1）：mesa_helper svg-render 把图纸 SVG 转 PNG（resvg，--dpi 按 mm/in/pt
                              #   物理尺寸换算、写 pHYs；--width-px 出冷读缩略图）与 PDF（svg2pdf，文字嵌子集字体可选中、不转曲，页面即物理尺寸）；

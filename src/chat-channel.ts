@@ -28,6 +28,16 @@ export interface ChannelTurn {
   endedAt: number | null;
 }
 
+export interface ChannelApprovalChoice {
+  id: string;
+  label: string;
+  kind: ChannelReplyDecision;
+  persistent?: boolean;
+  title?: string | null;
+  receipt?: string | null;
+  primary?: boolean;
+}
+
 export interface ChannelApproval {
   requestId: string | null;
   /** 可经 CLI 官方通道从聊天层答（Qwen / OpenCode / Codex）；false = 只能在终端菜单里答 */
@@ -41,10 +51,67 @@ export interface ChannelApproval {
   diff: string | null;
   detail: string | null;
   alwaysLabel: string | null;
+  /** 结构化审批选项（Codex 命令前缀 / 网络规则等）：非空时优先按它直接渲染并按精确 id 回传 */
+  choices?: ChannelApprovalChoice[];
   /** Claude 计划模式出完方案、问要不要开工（ExitPlanMode）时的方案原文（Markdown）；旧版后端没有这个字段 */
   plan?: string | null;
   /** 原生模式 Claude 的提问表单（AskUserQuestion 的 questions 原样，native-ask.ts 解析） */
   questions?: unknown;
+}
+
+export interface ChannelFallback {
+  kind: "auth" | "compat";
+  reason: string;
+}
+
+/** 原生运行时在当前会话里通告的模型 / 思考档与原地热切能力（ACP / Claude 原生） */
+export interface ChannelNativeConfig {
+  model?: string | null;
+  models?: string[];
+  canSetModel: boolean;
+  effort?: string | null;
+  effortOptions?: string[];
+  canSetEffort: boolean;
+}
+
+/** 原生协议上报的动态斜杠命令（ACP available_commands_update / Claude init） */
+export interface ChannelCommand {
+  name: string;
+  description?: string | null;
+  inputHint?: string | null;
+}
+
+/** 原生协议实时计划条目（ACP plan / plan_update） */
+export interface ChannelPlanEntry {
+  text: string;
+  status: "pending" | "in_progress" | "completed";
+  priority?: string | null;
+}
+
+/** 原生协议实时上下文用量（ACP usage_update） */
+export interface ChannelUsage {
+  used: number;
+  size?: number | null;
+}
+
+/** 原生实时工具流里的结构化文件差异（ACP diff） */
+export interface ChannelLiveToolDiff {
+  path: string;
+  oldText?: string | null;
+  newText?: string | null;
+}
+
+/** 原生活跃回合实时工具调用条目（含流式输出尾段、文件 diff 与子 Agent 归属） */
+export interface ChannelLiveTool {
+  callId: string;
+  parentId?: string | null;
+  name: string;
+  input: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  outputTail?: string | null;
+  diff?: ChannelLiveToolDiff | null;
+  startedAt: number;
+  endedAt?: number | null;
 }
 
 export interface ChatChannelSnapshot {
@@ -60,14 +127,28 @@ export interface ChatChannelSnapshot {
   approval: ChannelApproval | null;
   liveText: string | null;
   notice: { seq: number; text: string } | null;
+  /** 原生模式启动阶段失败时通知前端自动回落（auth 引去登录 / compat 自动改用兼容模式重开） */
+  fallback?: ChannelFallback | null;
+  /** 原生运行时会话内模型 / 思考档与可热切能力（旧版后端没有） */
+  nativeConfig?: ChannelNativeConfig | null;
+  /** 原生协议通告的动态斜杠命令清单（旧版后端没有） */
+  commands?: ChannelCommand[];
+  /** 原生协议当前回合实时计划（旧版后端没有） */
+  plan?: ChannelPlanEntry[];
+  /** 原生协议实时上下文用量（旧版后端没有） */
+  usage?: ChannelUsage | null;
+  /** 原生活跃回合实时工具时间线（旧版后端没有） */
+  liveTools?: ChannelLiveTool[];
   /** 正在跑的工具（最近开始、还没结束的那个；input 是参数 JSON，已截断脱敏）；没有为 null */
   activity: { name: string; input: string; startedAt: number } | null;
+  /** 当前并行在跑的全部工具（按开始先后，最多 8 条）；旧版后端没有该字段 */
+  activities?: Array<{ name: string; input: string; startedAt: number }>;
   /** 这一段思考的摘要（Codex 推理摘要、Qwen / OpenCode 思考增量）；工具开始或正文开始写就清掉 */
   thinking: string | null;
   /** CLI 自己报的一句现状（程序状态旁路的 msg，如 Grok「Connection failed | Retrying (1/15)」）；回合开始 / 结束清掉 */
   statusLine?: string | null;
   retry?: string | null;
-  /** 原生模式（没有终端界面的 Kimi、Claude）这一段思考的原文（最近一截，已脱敏）：照终端模式读屏的思考框那样显示；旧版后端没有 */
+  /** 结构化通道（ACP / Claude 原生 / Codex / Qwen / OpenCode）这一段思考的实时原文（最近一截，已脱敏）：正文出来前照思考预览框流式显示；旧版后端没有 */
   thinkingLive?: string | null;
   /** 这个进程里起过几个后台任务（run_in_background 的命令 / 子 Agent、Claude 的 Monitor）；看不到工具参数的旁路为 0；旧版后端没有 */
   backgroundStarted?: number;
@@ -100,6 +181,15 @@ export function nativeRuntimeKind(kind: ChannelKind | null | undefined): boolean
   return kind === "acp" || kind === "claude-native";
 }
 
+/** 原生模式启动阶段自动回落的单次护栏：每个标签一次启动最多自动回落一次，避免失败死循环 */
+export function decideNativeFallback(
+  snap: Pick<ChatChannelSnapshot, "fallback"> | null | undefined,
+  alreadyUsed: boolean,
+): ChannelFallback | null {
+  if (alreadyUsed || !snap?.fallback) return null;
+  return snap.fallback;
+}
+
 /**
  * 原生模式下能经官方协议「原地热切、不重启进程」的权限档（与 switch-strategy InSessionPermission 同形）：
  * - Kimi ACP（2.8.0 实测）：session/set_mode 支持 default / auto / yolo 三档原地热切
@@ -122,10 +212,87 @@ export function nativeInlinePermissionSpec(
   if (kind === "acp" && agentId === "agy") {
     return { command: "", args: { ask: "default" }, midTurn: "now" };
   }
+  // qwen 0.28.4 ACP：default / auto（AI 分类器）/ yolo 都能 session/set_mode 原地切（plan 另由只讨论档走）
+  if (kind === "acp" && agentId === "qwen") {
+    return { command: "", args: { ask: "default", auto: "auto", full: "yolo" }, midTurn: "now" };
+  }
   if (kind === "claude-native") {
     return { command: "", args: { ask: "default", auto: "auto" }, midTurn: "now" };
   }
+  // Codex app-server（0.172 实测）：thread/settings/update 支持 ask / auto / full 三档原地热切，无需启动或操控后台 TUI
+  if (kind === "codex") {
+    return { command: "", args: { ask: "ask", auto: "auto", full: "full" }, midTurn: "now" };
+  }
   return null;
+}
+
+/**
+ * 原生模式能不能经官方协议「原地热切模型、不重启进程」：
+ * - ACP：会话在 `configOptions` 或 v1 `models` 里给出了可选模型列表且目标模型在表内（或未指定目标时表非空）
+ * - Claude 原生 / Codex app-server：`set_model` / `thread/settings/update` 不限白名单（models 为空），连着就能热切
+ */
+export function nativeCanInlineModel(
+  snap: Pick<ChatChannelSnapshot, "connection" | "nativeConfig"> | null | undefined,
+  targetModel?: string | null,
+): boolean {
+  if (!snap || snap.connection !== "connected" || !snap.nativeConfig?.canSetModel) return false;
+  const offered = snap.nativeConfig.models ?? [];
+  if (!targetModel || offered.length === 0) return true;
+  const want = targetModel.trim().toLowerCase();
+  if (!want) return false;
+  return offered.some((m) => m.toLowerCase() === want);
+}
+
+/**
+ * 原生模式能不能经官方协议「原地热切思考档、不重启进程」（ACP thinking / thought_level / reasoning_effort，Codex thread/settings/update）
+ */
+export function nativeCanInlineEffort(
+  snap: (Pick<ChatChannelSnapshot, "connection" | "nativeConfig"> & { kind?: ChannelKind | null }) | null | undefined,
+  targetEffort?: string | null,
+): boolean {
+  if (!snap || snap.connection !== "connected" || !snap.nativeConfig?.canSetEffort) return false;
+  const offered = snap.nativeConfig.effortOptions ?? [];
+  // Codex app-server 不下发思考档白名单，档表由 combo_surface 按模型提供，连着就能热切
+  if (offered.length === 0) return snap.kind === "codex";
+  if (targetEffort == null) return true;
+  const want = targetEffort.trim().toLowerCase();
+  const has = (v: string) => offered.some((o) => o.toLowerCase() === v);
+  if (want === "") return has("default");
+  if (has(want)) return true;
+  if (want === "off" || want === "none") return has("none") || has("off");
+  if (has("on") && has("off") && ["low", "medium", "high", "xhigh", "max", "minimal", "on"].includes(want)) {
+    return true;
+  }
+  return false;
+}
+
+/** 原生通道自身上报的思考档列表（当 combo_surface 没给原生档表时作为补充，过滤占位默认） */
+export function nativeEffortLevels(
+  snap: Pick<ChatChannelSnapshot, "nativeConfig"> | null | undefined,
+): string[] {
+  const opts = snap?.nativeConfig?.effortOptions ?? [];
+  return opts
+    .map((o) => (o.toLowerCase() === "none" ? "off" : o))
+    .filter((o, i, arr) => o.toLowerCase() !== "default" && arr.indexOf(o) === i);
+}
+
+/** 原生通道上报的实时上下文用量（供不写用量进会话文件的 ACP 家显示上下文圆环） */
+export function channelContextUsage(
+  snap: Pick<ChatChannelSnapshot, "connection" | "usage"> | null | undefined,
+): { used: number; window: number | null } | null {
+  if (!snap || snap.connection === "disconnected" || !snap.usage) return null;
+  const used = Number(snap.usage.used ?? 0);
+  const win = snap.usage.size && snap.usage.size > 0 ? snap.usage.size : null;
+  if (used <= 0 && !win) return null;
+  return { used, window: win };
+}
+
+/** 原生通道上报的当前回合实时计划（断连时清零） */
+export function channelLivePlan(
+  snap: Pick<ChatChannelSnapshot, "connection" | "plan"> | null | undefined,
+): ChannelPlanEntry[] {
+  if (!snap || snap.connection === "disconnected" || !snap.plan || snap.plan.length === 0) return [];
+  return snap.plan;
 }
 
 export interface InterruptRoute {
@@ -165,9 +332,16 @@ export function interruptRoute(opts: {
   return { viaChannel: false, sessionId: null };
 }
 
-/** 原生模式下这句该不该经通道发：斜杠 / ! 命令是终端自己的功能，照旧打进终端 */
-export function wantsChannelSend(native: boolean, message: string): boolean {
-  return native && !/^[/!]/.test(message.trim());
+/** 原生模式下这句该不该经通道发：斜杠 / ! 命令一般交给终端，Codex / OpenCode 的 /compact 原生走协议压缩不必拉起 TUI */
+export function wantsChannelSend(
+  native: boolean,
+  message: string,
+  kind?: ChannelKind | null,
+): boolean {
+  if (!native) return false;
+  const trimmed = message.trim();
+  if ((kind === "codex" || kind === "opencode") && trimmed === "/compact") return true;
+  return !/^[/!]/.test(trimmed);
 }
 
 /**
@@ -229,6 +403,8 @@ export function hooksApprovalAnswered(snap: ChatChannelSnapshot | null, promptId
 /**
  * 旁路告诉的会话与聊天层现在盯的文件对不上时怎么办：
  * - lock：还没认出会话文件，旁路直接给了路径 → 按它锁定（不再按目录排队猜）
+ * - retarget：仍是同一段会话，但底层换了文件（如 Codex 接回压缩旧会话时原地把 .jsonl.zst 解压为 .jsonl）
+ *   → 静默改盯新路径，不清空对话、不插「已接回另一段对话」提示
  * - switch：已经盯着一个文件，CLI 换了会话（/clear、恢复别的会话）→ 改盯新文件
  * - hint：只给了会话 id（Qwen / OpenCode）→ 交给按 id 找文件
  */
@@ -236,12 +412,21 @@ export function channelRelink(
   snap: ChatChannelSnapshot | null,
   current: { filePath: string | null; hint: string | null; seenSeq: number; sessionId?: string | null },
   isWindows: boolean,
-): { kind: "none" } | { kind: "lock" | "switch"; path: string; sessionId: string | null } | { kind: "hint"; sessionId: string } {
+):
+  | { kind: "none" }
+  | { kind: "lock" | "retarget" | "switch"; path: string; sessionId: string | null }
+  | { kind: "hint"; sessionId: string } {
   if (!snap || snap.connection === "disconnected") return { kind: "none" };
   if (snap.transcriptPath) {
     if (!current.filePath) return { kind: "lock", path: snap.transcriptPath, sessionId: snap.sessionId };
-    if (snap.sessionSeq > current.seenSeq && !samePath(snap.transcriptPath, current.filePath, isWindows)) {
-      return { kind: "switch", path: snap.transcriptPath, sessionId: snap.sessionId };
+    if (!samePath(snap.transcriptPath, current.filePath, isWindows)) {
+      const curSid = current.sessionId ?? current.hint;
+      if (snap.sessionId && curSid && snap.sessionId === curSid) {
+        return { kind: "retarget", path: snap.transcriptPath, sessionId: snap.sessionId };
+      }
+      if (snap.sessionSeq > current.seenSeq) {
+        return { kind: "switch", path: snap.transcriptPath, sessionId: snap.sessionId };
+      }
     }
     return { kind: "none" };
   }
@@ -276,12 +461,37 @@ export function channelDeliversLiveText(
   );
 }
 
-/** 旁路送来的这一轮实时文字（Qwen / OpenCode / Codex）；保留首行缩进（缩进代码块 / 嵌套列表），只去掉开头空行与尾部空白 */
+/** 旁路送来的这一轮实时文字（Qwen / OpenCode / Codex / ACP / Claude 原生）；保留首行缩进（缩进代码块 / 嵌套列表），只去掉开头空行与尾部空白 */
 export function channelLiveLines(snap: ChatChannelSnapshot | null): string[] | null {
   if (!snap?.liveText || !snap.turn || snap.connection === "disconnected") return null;
   if (!snap.liveText.trim()) return null;
   const text = snap.liveText.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/\s+$/, "");
   return text ? text.split(/\r?\n/) : null;
+}
+
+/** 重新挂载 / 接回已有进程时，超过该时长前就已结束的旧回合不再当成刚收尾的流式正文 */
+const STALE_CLOSED_TURN_MS = 5000;
+
+/**
+ * 这一帧旁路快照里的 liveText 该不该更新进聊天层实时预览：
+ * - 回合仍开着（running / awaiting_approval）：收；
+ * - 这一帧是首次观测到本轮结束（endedAt !== lastHandledEndAt）：即使极短回合在后端 150ms 合并推送内
+ *   一次走完 TurnStart → TextDelta → TurnEnd（prev.turn.seq !== snap.turn.seq），同样收进 settling 展示，
+ *   但重挂时已结束很久的旧回合（prev === null 且超过 STALE_CLOSED_TURN_MS）不误收；
+ * - 已处理过的旧回合后续再收到无关快照（如发新消息前）：绝不把上一轮的 liveText 重新写回。
+ */
+export function shouldAcceptChannelLiveText(
+  snap: ChatChannelSnapshot | null | undefined,
+  prev: ChatChannelSnapshot | null | undefined,
+  lastHandledEndAt: number | null,
+  now = Date.now(),
+): boolean {
+  if (!snap || !channelDeliversLiveText(snap)) return false;
+  if (channelTurnOpen(snap)) return true;
+  const endedAt = snap.turn?.endedAt;
+  if (!endedAt || endedAt === lastHandledEndAt) return false;
+  if (!prev && now - endedAt > STALE_CLOSED_TURN_MS) return false;
+  return true;
 }
 
 export type DecisionPreview =
@@ -367,9 +577,18 @@ export function approvalTitle(a: ChannelApproval, agentLabel: string): string {
   return base;
 }
 
-/** 眼下这一问聊天层卡上就能答（Codex / Qwen / OpenCode 经官方通道）：不必再把终端拉出来 */
+/** 眼下这一问聊天层卡上就能答（Codex / Qwen / OpenCode 经官方通道，或原生结构化提问表单）：不必再把终端拉出来 */
 export function channelCanAnswer(snap: ChatChannelSnapshot | null, agent: string | null): boolean {
-  return Boolean(snap?.connection !== "disconnected" && snap?.approval && approvalChoices(snap.approval, agent).length);
+  if (!snap || snap.connection === "disconnected" || !snap.approval) return false;
+  if (
+    snap.approval.replyable &&
+    snap.approval.requestId &&
+    Array.isArray(snap.approval.questions) &&
+    snap.approval.questions.length > 0
+  ) {
+    return true;
+  }
+  return approvalChoices(snap.approval, agent).length > 0;
 }
 
 /**
@@ -385,16 +604,44 @@ export function menuOutgrowsChannel(
 ): boolean {
   if (!snap?.approval) return false;
   const choices = approvalChoices(snap.approval, agent).length;
-  // Codex 的第二项可能是命令前缀或网络规则，不能用固定的会话授权替代。
-  return choices > 0 && (agent === "codex" ? menuOptions > 0 : menuOptions > choices);
+  if (choices === 0) return false;
+  // Codex 通道已给出完整结构化选项（命令前缀 / 网络规则等）时直接由原生卡接管，不再退回扫后台 TUI 菜单；
+  // 仅旧版后端或遇到未知决策变体导致 choices 为空时保留按终端菜单优先的兜底。
+  if (agent === "codex") {
+    return snap.approval.choices?.length ? false : menuOptions > 0;
+  }
+  return menuOptions > choices;
 }
 
-/** 可从聊天层答的审批给哪几个按钮（只摆 CLI 支持的，不替用户选） */
+export interface ApprovalChoice {
+  decision: ChannelReplyDecision;
+  /** 后端要求精确回传的选项标识（如 Codex 的 "codex:1"）；缺省则传 decision */
+  choiceId?: string;
+  label: string;
+  primary?: boolean;
+  persistent?: boolean;
+  title?: string | null;
+  receipt?: string | null;
+}
+
+/** 可从聊天层答的审批给哪几个按钮（只摆 CLI 支持的，不替用户选）；提问表单由 AskCard 接管，不生成允许/拒绝按钮 */
 export function approvalChoices(
   a: ChannelApproval,
   agent: string | null,
-): Array<{ decision: ChannelReplyDecision; label: string; primary?: boolean }> {
+): ApprovalChoice[] {
   if (!a.replyable || !a.requestId) return [];
+  if (isQuestionApproval(a) || (Array.isArray(a.questions) && a.questions.length > 0)) return [];
+  if (a.choices && a.choices.length > 0) {
+    return a.choices.map((c) => ({
+      decision: c.kind,
+      choiceId: c.id,
+      label: c.label,
+      primary: c.primary,
+      persistent: c.persistent,
+      title: c.title,
+      receipt: c.receipt,
+    }));
+  }
   // 后端给了说法（原生模式 ACP 的「本会话都允许」）就用它；OpenCode 另有固定说法
   const always = a.alwaysLabel ?? (agent === "opencode" ? "总是允许这类操作" : null);
   return [
@@ -405,12 +652,42 @@ export function approvalChoices(
 }
 
 
+/**
+ * 审批按钮的悬停说明：写清楚这一下的范围（成熟客户端都把「以后都允许」的范围写明，2026-11-29）。
+ * 「本会话都允许」= 这段对话里同类操作不再问，关掉对话就失效，不写进 CLI 的设置文件
+ */
+export function approvalChoiceTitle(
+  decision: ChannelReplyDecision,
+  denyWithText = false,
+  /** 后端给的「总是允许」说法：不是「本会话都允许」时（如 Qwen 的「这个项目里都允许：…」）它会写进 CLI 的设置 */
+  alwaysLabel?: string | null,
+): string {
+  if (decision === "allow") return "只允许这一次，下次同类操作还会问你";
+  if (decision === "allow_always" && alwaysLabel && !alwaysLabel.includes("本会话")) {
+    return "以后在这个项目里同类操作都不再问你：会写进这家 CLI 的项目设置，关掉对话、在终端里用也一样生效";
+  }
+  if (decision === "allow_always") return "这段对话里同类操作不再问你；关掉这段对话后失效，不改 CLI 的设置";
+  return denyWithText
+    ? "不让它做，它会换个办法接着做；想告诉它怎么做，直接在下面的输入框里写"
+    : "不让它做，它会接着想别的办法";
+}
+
+/** 点了之后卡上留的一行回执（等通道把这一问收掉之前） */
+export function approvalReceipt(decision: ChannelReplyDecision, alwaysLabel?: string | null): string {
+  if (decision === "allow") return "已允许这一次，等它接着做";
+  if (decision === "allow_always" && alwaysLabel && !alwaysLabel.includes("本会话")) {
+    return "已允许，这个项目里同类操作以后不再问";
+  }
+  if (decision === "allow_always") return "已允许，这段对话里同类操作不再问";
+  return "已拒绝，它会换个办法";
+}
+
 /** 本次实际取数来源；能力表描述通常支持什么，不能代替连接状态。 */
 export function channelSourceNote(snap: ChatChannelSnapshot | null | undefined): string {
   if (snap?.connection === "disconnected") return "实时通道已断开，当前按会话文件和终端画面更新；实时状态可能延迟，可切到终端继续。";
   if (snap?.connection === "connecting") return "正在连接实时通道，当前按会话文件和终端画面更新。";
   if (!snap) return "本次未接入实时通道，当前按会话文件和终端画面更新。";
-  if (nativeRuntimeKind(snap.kind)) return "本次是原生模式：对话、停止和确认都经 CLI 官方协议在聊天里完成；终端页只显示运行日志。";
+  if (nativeRuntimeKind(snap.kind)) return "本次是原生模式：对话、停止和确认都经 CLI 官方协议在聊天里完成；要用终端，在 ⋯ 里改用终端模式打开。";
   if (snap.kind === "hooks") return "本次通过 CLI 事件与会话文件更新；确认选项仍以终端菜单为准。";
   if (snap.kind === "program-status") return "本次通过终端程序状态与会话文件更新。";
   return "本次已接入 CLI 实时通道。";

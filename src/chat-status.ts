@@ -24,6 +24,8 @@ export interface StatusActivity {
 export interface ChatStatusInput {
   messages: readonly ChatMessageDto[];
   activity: StatusActivity | null;
+  /** 旁路当前并行在跑的全部工具（存在多条时在状态行标出「等 N 项」） */
+  activities?: readonly StatusActivity[] | null;
   /** 旁路的思考摘要（Codex 推理摘要 / Qwen、OpenCode 思考增量） */
   thinking: string | null;
   /** CLI 自己报的一句现状（程序状态旁路的 msg）；照原文显示，只在比「思考中」多说了点什么时用 */
@@ -133,7 +135,10 @@ export function chatStatus(input: ChatStatusInput): ChatStatus {
   if (turn.pendingVisible) return turn.planStep ? { kind: "plan", text: turn.planStep } : { kind: "tool", text: null };
   if (input.activity) {
     const text = describeActivity(input.activity, input.cwd, input.isWindows);
-    if (text) return { kind: "tool", text };
+    if (text) {
+      const parallel = input.activities && input.activities.length > 1 ? input.activities.length : 0;
+      return { kind: "tool", text: parallel ? clip(`${text} 等 ${parallel} 项`, 72) : text };
+    }
   }
   const thought = thinkingHeadline(input.thinking);
   if (thought) return { kind: "thinking", text: thought };
@@ -262,22 +267,27 @@ export function chatStatusParts(
     const a = acts[0];
     if (a) {
       const motion = activityCaretMotion(a.kind);
+      const parallel = input.activities && input.activities.length > 1 ? input.activities.length : 0;
       if (a.kind === "mcp" && a.note) {
         return {
           motion,
           verb: a.verb,
           target: clip(`${a.note} · ${a.target}`, 64),
           targetKind: "cmd",
+          ...(parallel ? { note: `等 ${parallel} 项` } : {}),
         };
       }
       const isFile = a.kind === "edit" || a.kind === "write" || a.kind === "delete" || a.kind === "read";
       const targetKind = isFile ? "file" : a.kind === "run" ? "cmd" : "plain";
+      const noteParts: string[] = [];
+      if (acts.length > 1) noteParts.push(`等 ${acts.length} 个文件`);
+      if (parallel) noteParts.push(`共 ${parallel} 项并行`);
       return {
         motion,
         verb: a.verb,
         target: a.target ? clip(a.target, 64) : null,
         targetKind,
-        note: acts.length > 1 ? `等 ${acts.length} 个文件` : null,
+        note: noteParts.length ? noteParts.join(" · ") : null,
         added: a.added,
         removed: a.removed,
       };

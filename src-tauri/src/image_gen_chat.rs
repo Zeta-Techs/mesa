@@ -37,6 +37,68 @@ pub struct ChatChoice {
 struct ChoicesFile {
     #[serde(default)]
     tabs: BTreeMap<String, ChatChoice>,
+    /// 启动标签 → 现在持有这个进程的标签：别的标签接回活进程时记（pty_adopt_tab）。出图工具的 MESA_IMAGE_TAB
+    /// 进程活着就改不了，按它读选择、记调用都转到新标签名下，不然新标签换的模型不生效、图下也认不出调用
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    redirects: BTreeMap<String, TabRedirect>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TabRedirect {
+    to: String,
+    #[serde(default)]
+    at: u64,
+}
+
+/// 转向最多跟几跳（A 交给 B、B 关掉后 C 又接回 A 时直接改记 A → C，正常只有一跳；防坏数据成环）
+const MAX_REDIRECT_HOPS: usize = 8;
+
+fn resolve_in(f: &ChoicesFile, tab: &str) -> String {
+    let mut cur = tab.to_string();
+    for _ in 0..MAX_REDIRECT_HOPS {
+        match f.redirects.get(&cur) {
+            Some(r) if r.to != cur => cur = r.to.clone(),
+            _ => break,
+        }
+    }
+    cur
+}
+
+fn redirect_in(f: &mut ChoicesFile, from: &str, to: &str, now: u64) {
+    // 新标签自己若曾被转走（它的号在别处当过启动标签），现在它是持有者，撤掉那条
+    f.redirects.remove(to);
+    if from == to {
+        return;
+    }
+    f.redirects.insert(from.to_string(), TabRedirect { to: to.to_string(), at: now });
+    // 启动标签没选过、新标签也没选过时不用搬；新标签没选过就把启动标签的选择带过去（接回后沿用原来选的模型）
+    if !f.tabs.contains_key(to) {
+        if let Some(c) = f.tabs.get(from).cloned() {
+            f.tabs.insert(to.to_string(), ChatChoice { updated_at: now, ..c });
+        }
+    }
+    if f.redirects.len() > MAX_CHOICES {
+        let mut order: Vec<(u64, String)> = f.redirects.iter().map(|(k, v)| (v.at, k.clone())).collect();
+        order.sort();
+        let drop = order.len() - MAX_CHOICES;
+        for (_, k) in order.into_iter().take(drop) {
+            f.redirects.remove(&k);
+        }
+    }
+    prune(f);
+}
+
+/// 别的标签接回了 `from` 起的进程：出图选择与调用记录从此按 `to` 认
+pub fn redirect_tab(from: &str, to: &str) -> Result<(), String> {
+    let (Some(from), Some(to)) = (clean_tab(from), clean_tab(to)) else {
+        return Err("标签 id 不对".into());
+    };
+    let _lock = crate::storage::config_lock("image-gen-chats")?;
+    let path = root()?.join(CHOICES_FILE);
+    let mut f = read_choices_at(&path);
+    redirect_in(&mut f, &from, &to, now_ms());
+    write_choices_at(&path, &f)
 }
 
 /// 出图工具每调用一次记的一行（前端 chat-image-gen.ts ImageGenCall）
@@ -174,9 +236,9 @@ fn set_in(f: &mut ChoicesFile, tab: &str, session: Option<&str>, pick: Option<(&
 pub fn choice_for_tab(tab: &str) -> Option<ChatChoice> {
     let tab = clean_tab(tab)?;
     let path = root().ok()?.join(CHOICES_FILE);
-    read_choices_at(&path)
-        .tabs
-        .get(&tab)
+    let f = read_choices_at(&path);
+    f.tabs
+        .get(&resolve_in(&f, &tab))
         .cloned()
         .filter(|c| !c.model.trim().is_empty())
 }
@@ -233,6 +295,8 @@ pub fn record_call(call: &ImageCall) {
 }
 
 fn calls_at(dir: &Path, tab: &str, since: u64) -> Vec<ImageCall> {
+    // 记在启动标签名下、已转给本标签的调用一并算（接回的活进程出图仍记它的启动标签）
+    let choices = read_choices_at(&dir.join(CHOICES_FILE));
     let mut out: Vec<ImageCall> = Vec::new();
     for name in [CALLS_OLD_FILE, CALLS_FILE] {
         let Ok(text) = std::fs::read_to_string(dir.join(name)) else {
@@ -241,7 +305,8 @@ fn calls_at(dir: &Path, tab: &str, since: u64) -> Vec<ImageCall> {
         out.extend(
             text.lines()
                 .filter_map(|l| serde_json::from_str::<ImageCall>(l).ok())
-                .filter(|c| c.tab.as_deref() == Some(tab) && c.at >= since),
+                .filter(|c| c.at >= since)
+                .filter(|c| c.tab.as_deref().is_some_and(|t| t == tab || resolve_in(&choices, t) == tab)),
         );
     }
     out.sort_by_key(|c| c.at);
@@ -441,6 +506,45 @@ mod tests {
         assert!(!dir.path().join(CALLS_FILE).exists());
         record_call(&call(Some("t1"), 2, "start"));
         assert_eq!(calls_at(dir.path(), "t1", 0).len(), 1);
+    }
+
+    /// 别的标签接回活进程：进程仍按启动标签读选择、记调用，都要转到新标签名下
+    #[test]
+    fn adopted_process_follows_new_tab_for_choice_and_calls() {
+        let dir = tempdir();
+        let _root = crate::storage::redirect_config_root(dir.path());
+        set_choice("born", Some("s1"), Some(("gw", "gpt-image-2.5"))).unwrap();
+        redirect_tab("born", "holder").unwrap();
+        // 新标签没选过：沿用启动标签原来选的
+        assert_eq!(choice_for_tab("holder").unwrap().model, "gpt-image-2.5");
+        // 新标签换了模型：进程（MESA_IMAGE_TAB=born）读到的也是新选的
+        set_choice("holder", Some("s1"), Some(("gw", "doubao-seedream-4-0"))).unwrap();
+        assert_eq!(choice_for_tab("born").unwrap().model, "doubao-seedream-4-0");
+        // 进程记在启动标签名下的调用，新标签看得到
+        record_call(&call(Some("born"), 7, "done"));
+        record_call(&call(Some("other"), 8, "done"));
+        let got = calls_at(dir.path(), "holder", 0);
+        assert_eq!(got.iter().map(|c| c.at).collect::<Vec<_>>(), vec![7]);
+        // 又被第三个标签接回：直接改记 born → third，holder 名下不再认
+        redirect_tab("born", "third").unwrap();
+        assert_eq!(calls_at(dir.path(), "third", 0).len(), 1);
+        assert!(calls_at(dir.path(), "holder", 0).is_empty());
+        assert!(redirect_tab("../x", "third").is_err());
+    }
+
+    #[test]
+    fn redirects_never_loop_and_holder_drops_its_own_redirect() {
+        let mut f = ChoicesFile::default();
+        redirect_in(&mut f, "a", "b", 1);
+        redirect_in(&mut f, "b", "a", 2);
+        // b 接回时撤掉了 a 自己的转向（a 现在是持有者），不成环
+        assert_eq!(resolve_in(&f, "b"), "a");
+        assert_eq!(resolve_in(&f, "a"), "a");
+        f.redirects.insert("x".into(), TabRedirect { to: "y".into(), at: 3 });
+        f.redirects.insert("y".into(), TabRedirect { to: "x".into(), at: 3 });
+        let _ = resolve_in(&f, "x"); // 坏数据成环也会停
+        redirect_in(&mut f, "same", "same", 4);
+        assert!(!f.redirects.contains_key("same"));
     }
 
     #[test]

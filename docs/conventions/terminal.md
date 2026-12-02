@@ -118,8 +118,7 @@
   屏上没有说完的一句时还和「思考中」来回跳）；③逐帧拼出思考全文（用户：就要原生的思考显示）。Windows 上转圈是 ASCII 竖线 / 斜线 / 横线，
   不归 SPINNER 管，「Waiting for response… / Thinking… N.Ns」与按 Ctrl+C 后的「Press Ctrl+c to cancel the turn」进 skip。
   样本 `tests/fixtures/screens/grok/win32-1.0.70-*`。
-  **各家统一（同日用户：Grok 思考时就有细线，Kimi 要想完才有，统一）**：凡终端里看得见思考原文的家，思考中一律走这一套
-  （`thinkingPreview`，细线样式），不得当成回复正文显示。新增一家给 `Layout.thinkBlock`（头一行）+ `thinkGutter`（框里的行，默认竖线）。
+  **各家统一（同日用户：Grok 思考时就有细线，Kimi 要想完才有，统一；2026-11-27 拍板限高视窗）**：凡终端读屏或结构化通道（ACP / Claude 原生 / Codex / Qwen / OpenCode）给出实时思考原文的家，思考中一律走 `LiveThinkingPreview` 细线样式——默认限高 6 行（`.ccode-thinking-window`，`overflow: hidden` 滚轮穿透不截留）自动滚到底展示最新内容，超出 6 行时顶部 1.6 行柔和渐隐（`.ccode-thinking-window-fade`）并在标题行给出 **展开 / 收起** 随时看完整思考；正文开始后让位，落盘后折进过程行。新增一家给 `Layout.thinkBlock`（头一行）+ `thinkGutter`（框里的行，默认竖线）或接 `thinking_live`。
   Kimi 2.3.2：思考中画「⠋ thinking…」、下面缩进两格只留最后两行（`thinkGutter` = 缩进两格以上、到空行为止）；想完收成「● 第一行 / 续行 /
   … (N more lines, ctrl+o to expand)」，行首 ● 与回复正文一模一样、只差整段斜体浅字——`Layout.thinkItalic` 让调用方按单元格斜体
   （`screen-cells.ts italicLine`）把这几行剔出回复预览，提示行进 skip。
@@ -265,13 +264,7 @@
   main 上本平台基线的指纹（除 version / checks）与随包的完全一样才认它更新的版本，两者取较新——指纹变过就照旧降级。用户的 CLI 更新时（`useCliNewer`）：**不替人自动按任何一步**
   （Claude 提问表单交卷后的自动「Submit answers」停掉）、菜单卡提示「这版 CLI Mesa 还没核对过」、徽标带点；读不到版本不降级。
   新加「替人按键」的自动动作必须同样看 `cliNewerRef`。esbuild 打包组件的测试里没有 `import.meta.glob`，`cli-verified.ts` 用 try 兜成空表。
-- **聊天和终端对不上：如实说明 + 一键对照反馈（2026-10-30 用户）**：聊天层不是 CLI 原生数据，说明里如实写「聊天是 Mesa 从终端整理出来的，
-  以终端为准」，并**请用户对照反馈**——口气是请求，不写「仅供参考」式免责；**不做常驻横幅**；说明只一句，会附什么由按钮 title 和表单预览讲（同日用户嫌字多）。
-  入口只放三处、只在 Agent 运行中给：模型菜单底部聊天层说明的「对不上？反馈」、确认卡头「对不上？」（`CardShell` 经 context 取，各种卡共用）、
-  最新一条回答下的悬停操作「和终端对不上」。点了由 `TerminalPage reportChatMismatch` 收齐：Agent / 装的版本 / 核对过的版本、聊天分档、
-  `channelSourceNote` 取数来源、确认卡标题与按钮原文、聊天最近几条（工具只写名字首行）、终端最后 120 行（`terminalText` 动作，全屏 TUI 取可视区），
-  拼法在 `chat-mismatch.ts`；**出站前一律经后端 `feedback_chat_snapshot` 去控制字符、按已存密钥与常见前缀打码、超长留尾**，表单预览与发出的是同一份。
-  反馈表单里对照材料单独一个勾选（默认勾、可预览），不跟「附环境」同进退；端点通道走负载 `chatSnapshot` 字段（后端再过一次同一函数）。
+- **聊天和终端对不上（2026-10-30 建，2026-12-01 用户拍板撤除）**：原三处快捷反馈入口（最新回答底部、确认卡右上角、模型菜单说明页底栏）、`chat-mismatch.ts`、`TerminalPage reportChatMismatch`、`TerminalView terminalText` 与后端 `feedback_chat_snapshot` 命令已整体移除（聊天层现默认原生协议，且消息底栏常驻反馈图标冗余）；用户反馈统一走顶栏帮助菜单「反馈与提需求」。`FeedbackModal` 的预填事件（改为 `feedback.ts` `FEEDBACK_PREFILL_EVENT` / `FeedbackPrefill`）与 `submit_feedback` 的 `chat_snapshot` 脱敏字段保留，继续服务项目助手「报告给开发者」。
 - **实时预览匀速显示（2026-10-22，`src/text-reveal.ts`，借 Paseo 的 paced reveal）**：预览一块一块到（读屏 400ms、旁路 150ms），到一块贴一块看着一顿一顿。
   到达只改目标，每帧放出积压量 × 帧长 / 220ms（至少一个字），追得快但不跳；**第一次见到的文字整段显示，只有接着原文往后长的才匀速放**
   （预览被会话文件追上换了一段、读屏重排都当新文字）；不在生成了一次放完；切口不切开代理对、组合符、零宽连接的表情。只节流显示，贴底按显示出来的那一截算。
@@ -330,6 +323,10 @@
   发不带参数的 /effort → `parseKimiEffortPicker` 认横排「[ On ]  Off」→ ←→ 挪 → 读屏核对方括号停对 → Alt+S 的 CSI-u `\x1b[115;3u`；
   核对不上按 Esc）。带参数的 /effort、选择器里回车都会写 config.toml thinking，禁止；没有 `runTuiCommand` 的调用方（直接写终端）不给 Kimi 会话内切换。
   生成中也收、下一轮生效。
+  **2026-11-30 原生模式会话内原地热切模型 / 思考档（`chat_channel_set_model` / `chat_channel_set_effort`）**：ACP（`session/set_config_option`
+  及 v1 `session/set_model`，同步消费 `config_option_update`）与 Claude 原生（`control_request` `set_model`）在 `ChannelSnapshot.nativeConfig`
+  上报当前模型 / 思考档与可选列表（过滤 `__kimi_env_model__` 占位符）；目标在协议支持范围内时，经 `switchModelEffortInSession` 原地热切、不重启进程、
+  不打断后台任务；不在原生可选表内的自定义网关模型或空闲时协议失败自动平滑回退 `relaunchWith`，生成中协议拒绝仅提示不打断当前轮。
 - **聊天里发的斜杠命令收成「命令 + 结果」（2026-11-11，`chat-handoff.ts` slashResultLines / slashSettlesAtTurnEnd）**：不把斜杠命令写进会话文件的家，
   命令在本机处理完就留成一条只在这次打开的聊天里有的记录。收尾看三样，任一出现即收，不再要求终端静下来：① 它唤出的选择器在聊天卡上答完
   （记「选了：<原文>」+ 结果行）；② 屏上出现这条命令新的结果行（按家按命令登记，实测文案见 matrix「会话内换权限 / 思考档」；与发出那一刻的屏比，
@@ -368,6 +365,21 @@
   原先两者都等写进 PTY（等 CLI 能收键 + 多行粘贴后 0.65 秒）才动，字在框里停一下（用户：不够丝滑）。
   **2026-10-22 起气泡写法与「立即发送」按各家实测走 `mid-turn-send.ts`**（下一步就交 / 这一轮说完再交；Esc / 回车 / Ctrl+S 各家不同，
   依据 matrix §14「生成中再发一句」）——CLI 升级改了行为改那张表，别在组件里各写一份；按键经 `writePty` 原样写，不加回车。
+  **2026-11-30 原生 ACP 七家 Mesa 侧发送队列（`acp-queue.ts` + `AcpQueuedBubbles.tsx`）**：ACP 一轮只挂一个进行中 `session/prompt`，
+  七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）原生模式改为 `delivery: "mesa_queue"`，回合进行中发的话暂存在
+  `TerminalView` 队列并在 `ChatSurface` 滚动流最底（当前轮实时回复之后，不混进 `messages` / `pendingUsersRef`，也不清 `liveReply`）显示气泡；
+  当前轮 `completed` 后先拉取本轮会话文件再按 FIFO 自动发出下一条，普通停止（`cancelled`）或失败（`failed`）或切模式 / 断连时置 `paused` 保留气泡不擅自续发；
+  发出前支持气泡内原地编辑（保留顺序、不覆盖主框草稿、保留出图抬头与附件原行，编辑队首途中本轮结束则暂缓、主钮改「保存并发送」）、撤回，
+  以及队首「立即发送」（先经 `chat_channel_interrupt` 发 `session/cancel`，收到收尾后立刻发出）。`acp.rs` v2 另以 `turn_busy()` 按 `running` 判占用并在 `idle` 时清 `prompt`。
+  **2026-11-30 按对话草稿持久化、排队快捷键与附件大小感知（`composer-drafts.ts` + `ChatComposer.tsx`）**：输入框正文 / 附件路径 / 引用条按
+  `draftKeyFor({ sessionId, tabId })` 存单键 `mesa.composer.drafts.v1`（LRU 40 条），`tab:*` → `session:*` 无感迁移（空框回读已有 session 草稿，有字搬移），
+  发送成功立即清除；空框按 `↑` 优先进入最新一条 ACP 排队消息编辑，生成中按 `⌘/Ctrl+Enter` 有内容走 `sendImmediateAcp`（入队并立刻停本轮发出）、
+  空框触发队首 `sendNow`；附件卡通过白名单 `file_stamp`（剪贴板图片直取 `file.size`）补体积徽标。
+  **2026-11-30 聊天回合工作区检查点（`turn_checkpoints.rs` + `turn-checkpoints.ts` + `CheckpointRewindDialog.tsx`）**：每次非只讨论、
+  非 `/!` 命令的发话前异步拍一份工作区快照（最多等 1.5s，失败静默不阻断发话），清单与非 Git blob 存 Mesa 自身 `config_dir/ccode/checkpoints/`
+  （每会话上限 30 个，绝不碰 CLI 会话目录与项目内 `.git/index` / `HEAD` / `stash`）：`cwd` 恰为 Git 根时用私有临时 `GIT_INDEX_FILE` +
+  `git write-tree` / `checkout-index -f --stdin -z`，非 Git 目录或父仓库子目录走 SHA-256 文件快照（≤ 5 MB/文件、≤ 500 文件 / 50 MB、拒符号链接与穿越）；
+  用户气泡悬停 **回退到此步** 先经 `checkpoint_preview` 展示全部恢复/找回/删除清单，生成中禁回退，确认后执行 `checkpoint_restore` 并可选带回原提问。
   ②**乐观消息放回位置**（`placePendingUsers`，chat-handoff.ts）：排队中的接末尾；其余插在「发送那一刻还没有的第一条回复」前
   （`pendingAssistantKeysRef`）。原口径插在整页第一条回复前，长对话里刚发的那句会跳到页顶。
   **认「已落盘」不逐字比（2026-10-21）**：`userTextRecorded` 包含即算，再去空白与 BMP 外字符宽松比（Windows 上 Codex 吞 emoji，
@@ -500,6 +512,8 @@
 - **快速开聊**：`pt.clean` 只关右栏，不另造专注态。
 - **卡在哪（2026-11-06，run-blocker.ts）**：`RunOverviewInput.blocker` 是唯一出处，终端页从各标签的会话状态（trustPrompt、menuPrompt、waitScreen、launchFailure、specialScreen、connIssue、grokLoginStuck、stalled）与 attention 现算；
   `stalled` = 在跑且十分钟没出一个字（`STALLED_MS`，出字即清）。只按卡法本身变化重算（序列化签名），不跟着对话刷新。
+- **对话头右上角统一三键与模式切换分流（2026-11-27 单一工作界面预设；2026-11-29 撤掉纯文本运行日志抽屉；2026-12-02 兼容模式同步撤掉顶栏 `>_`）**：
+  右上角全模式统一保持「工作概览 / 右栏开关 / `⋯`」三键（不再单向留 `>_`，避免聊天一键切去终端后回不来的不对称）；模式切换对称收进 `⋯` 菜单与切换快捷键（`⌘⇧T` / `Ctrl+Shift+T`），由 `tab-surface.ts topBarModeSpec` 按当前运行实态决定切换语义：① **纯协议原生聊天**（Claude 网关 / Kimi / Gemini / CodeBuddy / Grok / Cursor / agy 官方号）：`⋯` 放 **改用终端模式打开**（空闲重启按会话接回，切前确认），后端 `pty_native_log` 环形缓冲保留未动；② **双客户端原生聊天**（Codex / OpenCode；Qwen 2026-11-30 起改走 ACP、归入①，0.28.4 以下仍是 Dual Output 双客户端）与 **兼容模式聊天**（Claude 官方订阅 / agy 网关 / ACP 分叉或自动回落）：`⋯` 放 **改用终端模式打开**（同进程当场切换不重启）；③ **终端模式**：去掉侧边提问（`/btw` 仅聊天模式提供），`⋯` 放 **改用聊天模式打开**。`/terminal`、`/chat`、`ChatBetaNotes` 及研讨「带回商量」（终端模式改走 bracketed paste 填入）全部对齐同一套分流；从 `⋯` 菜单在聊天与终端间反复切换仍触发 `noteMouseToggleSurface` 快捷键提醒。
 - **对话头右上角四个与两块宽度（2026-10-24，用户贴 Claude 客户端那一排；「文件、改动是分开的」「可以，改吧」）**：
   右上角是 **>_ 终端**（亮着 = 正看着这段对话的终端）、**± 改动**（`FileDiff`，右栏改动窗格，有改动右上角一个小点、文件数放悬停——那是整个文件夹没提交的数，写大数字像是这段对话改的）、
   **文件**（`FolderTree`，右栏文件窗格）、**⋯ 更多**（分屏对照 / 查找终端输出 / 显示启动配置行〔被收起时〕；原「打开文件预览」项取消，文件钮就是它）。
@@ -564,7 +578,7 @@
   **重启只回到上次那段**：恢复占位仍按存档建出来，挂载后除活跃那个外逐个 `pty_id_for_run` 查进程，不在的（应用重启过）收掉、drop 回放；
   网页重载（开发热更新）时进程还活着的照旧 adopt。
 - **聊天层模型/思考档与拖入（v3.168）**：头部模型菜单与状态栏同一套 `modelSwitch`/`effort`（直切写 PTY 命令；picker 写命令，选择器认不出时出「终端在等你」卡，2026-10-27 起不再窥视）。拖入文件进聊天输入框（一行一个路径），盖住终端的坐标不再写 PTY。Kimi 的 CSI-u Enter / Ctrl+V 序列集中在 `terminal-input.ts`（`KIMI_CSI_U_ENTER` / `KIMI_CSI_U_CTRL_V`）。
-- **表层默认（2026-10-22 起由设置决定，`tab-surface.ts`；2026-10-17 起聊天为默认，此前 09-02–10-17 为终端）**：设置「外观 → 打开对话时先显示」（`openSurface`，缺省与未知值 = chat）。pendingTerminal 落标签时经 `launchSurface` 定层：纯 shell / 预填命令（登录、更新、run 脚本）恒终端；入口写死 `surface` 的照写——只许两类：「新对话」固定 chat（选 Agent / 模型在聊天空态），没有对话可看的固定 terminal（MCP 登录、自定义运行时、「去终端看看」）；**切回已开着的标签不动它当前的层**（人切过的算数）；新开的按设置并当场钉住，之后改设置不翻正在用的标签（不经 pendingTerminal 开的「＋」、重启恢复的标签不钉，跟当前设置）。凡进入 Agent 对话的入口（问 AI、开始、跟 AI 商量一下、聊想法、继续、对话页接着聊、接力、精读）**禁止再写死 surface**——10-17 改默认时商量 / 聊想法 / 继续因写死终端漏改，用户看到「有的跳聊天有的跳终端」。恢复占位标签在聊天层由空态「这个标签上次的对话」给接着聊 / 看离开时的画面，直接发送会先按原会话恢复、等 1.2s 再写入（恢复启动忽略首条注入，不能带 prompt 启动）。纯 shell/脚本标签（官方账号登录、CLI 自更新、run 脚本——shellOnly/prefillCommand）创建时仍显式置终端面，守住「默认值再变也不回到 chat 盖住登录输出」的口径；agent 启动被会话前确认卡住（信任此目录/登录菜单，attention 门控要求 sessionFile 存在、管不到这段）时，聊天空态 8 秒无会话文件即显示「终端里可能有待处理的确认」+「打开终端处理」出口（8s 延迟防正常启动误闪现）。
+- **表层默认（2026-10-22 起由设置决定，`tab-surface.ts`；2026-10-17 起聊天为默认，此前 09-02–10-17 为终端；2026-11-30 新对话同步跟工作界面预设）**：设置「外观 → 工作界面」（`openSurface`，缺省与未知值 = chat）。pendingTerminal 落标签时经 `launchSurface` 定层：纯 shell / 预填命令（登录、更新、run 脚本）恒终端；入口写死 `surface` 的照写——只许没有对话可看的纯终端类入口（MCP 登录、自定义运行时、「去终端看看」）；**新对话**（随手聊、项目行 ＋ 新对话、连接页新对话）不再写死 `surface: "chat"`，一律跟设置「工作界面」走；列表点开未运行的历史对话（`resumeLazy`）无论预设为何都先在聊天层展示可读历史记录（终端预设下记 `resumeToTerminal` 且 `nativeMode = false`），发出第一句真正拉起 CLI 进程时自动切到终端面；**切回已开着的标签不动它当前的层**（人切过的算数）；用户在设置页主动切换「工作界面」时，尚未启动且无会话的空白普通对话标签（`shouldSyncBlankTabSurface`）自动同步到新预设，正在运行或已有会话的标签绝不翻面。凡进入 Agent 对话的入口（新对话、问 AI、开始、跟 AI 商量一下、聊想法、继续、对话页接着聊、接力、精读）**禁止再写死 surface**。恢复占位标签在聊天层由空态「这个标签上次的对话」给接着聊 / 看离开时的画面，直接发送会先按原会话恢复、等 1.2s 再写入（恢复启动忽略首条注入，不能带 prompt 启动）。纯 shell/脚本标签（官方账号登录、CLI 自更新、run 脚本——shellOnly/prefillCommand）创建时仍显式置终端面，守住「默认值再变也不回到 chat 盖住登录输出」的口径；agent 启动被会话前确认卡住（信任此目录/登录菜单，attention 门控要求 sessionFile 存在、管不到这段）时，聊天空态 8 秒无会话文件即显示「终端里可能有待处理的确认」+「打开终端处理」出口（8s 延迟防正常启动误闪现）。
 - **聊天资源入口（v3.126，v3.130 修订）**：聊天 composer 与 TerminalView 复用当前 Agent 的技能/MCP 清单。点技能或 MCP 只把提示插入聊天输入框，不自动调用发送链路；用户补充后按 Enter 才写入当前 PTY（未启动时沿用自动启动/首条 prompt 语义），MCP 菜单可跳转 MCP 管理页；不复制终端专属 TUI 菜单解析器。
 - **聊天发送链路（v3.125）**：Enter 发送、Shift+Enter 换行；运行中的 Agent 直接写当前 PTY，已结束会话自动 resume，未启动标签自动启动并把首条消息作为启动 prompt。Kimi 等不支持启动注入的 CLI（2026-10-20 改）不再切到终端、不复制、不报错：先不带指令启动、启动栏照常收起，等输入框就绪（`waitAgentInputReady`）后把首条消息当普通消息写进 PTY，与之后每句同一条路（「重启为可写」的分叉摘要同理）；开步、终端启动栏「启动」、接力 / 提炼接力弹层等其它带首条指令的入口同样自动写入（2026-11-10 用户：开步换成 Kimi 只给「已复制，请粘贴」），弹层不再停一步让人复制；只有写入失败才复制并报「首条指令没能自动发出」，外部终端续作仍复制指令手动发；终端专属确认、登录和选择器统一提示「需要终端操作」，不复制脆弱菜单解析器。
 - **聊天输入法 Enter（v3.168）**：组词未上屏时的回车只确认候选，不发送。WKWebView 上确认候选的 Enter 在 compositionend 之后、`isComposing` 已是 false，只看 `isComposing` 会误发——组词锁 + keyCode 229 + compositionend 后再留一帧（`ime-guard.ts`）。
@@ -585,10 +599,7 @@
   工作目录不占启动栏。未启动时：空态卡写「将在 … 启动/恢复」（点击弹目录菜单：随手聊 → 最近已添加项目 ≤6 → 主目录 → 选择文件夹…，当前项打勾，`welcomeDirChoices`；2026-10-17 起，原为直接弹系统选目录窗）；底栏只留状态点 + 目录胶囊
   （点开浮层可键入路径，支持 `~`）。运行/shell 中 cwd 由 pty_get_cwd 4s 回写跟随，shell 里 `cd` 即可；
   底栏此时才显示 agent · 配置 · 模型芯片 / git / token。
-  **空态卡（v3.93 收敛 + v3.213 去重）**：无顶部图标盒、**无 agent/配置身份行**
-  （同一事实只说一次，身份归启动栏）。唯一一行说明是「在聊天里发出第一句时自动运行」，主按钮「现在运行」
-  （2026-10-18 用户：快速开聊落到聊天层，切到终端像没启动的坏标签；恢复占位不写这行、按钮仍是「恢复任务」）。卡片 `w-80` 走 `.ccode-well` + 极浅勾边，不加投影/毛玻璃；
-  画布垫 18px 点阵。主按钮宽 `min-w-40 px-5` 自适应内容——勿按比例（w-2/3）随卡片宽缩放。
+  **终端未启动居中启动面板（2026-11-30，`TerminalLaunchPanel.tsx`，取代原顶部五段启动栏 + 中央 w-80 卡片）**：未启动且显示面板时隐藏顶部启动条，画布中央单行紧凑 `.ccode-composer-box`（`.ccode-composer-row`，多行自动切两层，内部 textarea 在 `App.css` 豁免全局焦点环）直接提供可选首条指令输入框（输入后 Enter 立即启动终端并自动发送，历史/退出会话同样支持接回并发送；留空按 `⌘/Ctrl+Enter` 或点「启动」直接进交互 TUI），底部复用与聊天层完全一致的 `ChatPermissionBadge`、`ChatProjectPicker`、`ChatQuotaRing` 与 `ChatModelMenu`（`hideChatBeta`），顶行给 Agent 身份标与「打开 Shell」；进程退出后浮于终端回滚区之上并支持点 `×` 收起查看输出。shell 模式或收起退出面板后展开顶部条，同样复用 `ChatModelMenu` + `ChatPermissionBadge` + 内联首条指令输入框。
   纯逻辑 `src/terminal-welcome.ts`。
 - **文件树系统目录置灰（v3.91）**：`list_dir` 对家目录直下命中平台清单的目录（macOS：Library/Applications；
   Windows：AppData 等）标 `isSystem`，前端行 opacity-50 + title 注「系统目录」；普通用户目录不置灰，交互不变。
@@ -629,6 +640,7 @@
   **同日改为用到才建**：只看不接、被聊天层盖着的标签不建 xterm——切到终端层 / 窥视时建，发第一句接回时 `launch` 先 `ensureTerminal()`
   现建（等它挂好再等一帧让 fit 量到真实大小，最多等 2 秒）。原先第一帧之后照样建，每点一段只看的对话仍白建一个、切完紧跟一次约 30ms 长任务。
   有 `resumeKick` 的不推迟（要立刻拉起）；恢复占位标签的目录检查不再等终端建好。
+  **纯协议原生聊天同样延后建终端，终端模式精简聊天读屏（2026-11-27）**：`shouldDeferTerminal`（`src/tab-surface.ts`）把预计走纯协议原生的聊天标签（`nativeModeAllowed && !dualClient && !customCommand`）也纳入「用到才建」，即使 `autoStart` / `resumeKick` 也不在聊天模式下预建 xterm/WebGL。`launch()` 改按 `{ cols: 120, rows: 36 }` 直接 `pty_spawn`，若后端接回或回落返回 `nativeRuntime === false` 再即时 `await ensureTerminal()`；`attach()` 在无 xterm 的原生运行期跳过写入终端但照常 `ackDrawn(payload.length)`，防止后端 `FlowGate` 卡死。切到终端模式（`!coveredByChat`）时跳过只服务聊天层的 `scanLiveReplySoon`/`scanLiveReplyNow`/`scanSuggestionSoon`，但保留 `menuPrompt`、`trustPrompt`、`tuiNotice`（含计费自动跳过）、`promptIdle`、底栏模型与连接检测，避免破坏收件箱、通知与等待态。
 - **终端输出走通道 + 流控（2026-10-21）**：PTY 输出不再走 `pty-output-<id>` 事件（JSON 拼进一段脚本执行），改由前端 attach 时
   新建 `Channel` 交给 `pty_subscribe`：小于 8KB 的帧仍按 JSON 字符串直接执行，≥8KB 的帧发原始字节（Tauri 用 fetch 取回，
   不转义、不拼脚本），前端用 `TextDecoder` 解码。后端 sink（`OutputSink`）把通道与隐藏期 backlog 放同一把锁：没接上通道或不可见
@@ -1464,3 +1476,4 @@
   prompt_toolkit 只看按下）收到的不变；开 VT 输入的程序在粘贴包里照样收到原字、包首尾不变。macOS 不走这条。
 
 - **聊天层标签条不放 ⋯ 与 ✦（2026-10-21 用户拍板）**：⋯「对话操作」与聊天态 ✦「插入技能 / MCP」都与输入框重复（`/` 面板 Mesa 组、＋ 菜单），标签条只留名称、进度、关闭。终端层的 ✦ 保留（那里没有输入框 ＋）；启动行的「更多终端操作」⋯ 不动。
+- **统一右侧工作栏与对话顶栏三键（2026-12-01 用户拍板方案 D；2026-12-02 顶栏全模式统一三键并补齐工作概览子 Agent 与对话后台任务）**：右侧只留单一伴生工作栏，不再与 `asideSlot` 形成右侧双栏；对话顶栏零焦虑红点，全模式统一只放 **工作概览** 浮层（`RightPaneOverview`）+ **右栏开关** + **三段式 `⋯` 菜单**（「关掉这段对话」保持中性字色不染红）。工作概览与右侧 **后台任务** 面板（`RightPaneTasks`）经 `extractSessionWorkItems`（`src/right-pane.ts`）从当前对话消息与实时 `liveTools` 统一汇总 **子 Agent**（各家 `Agent` / `Task` / `invoke_subagent` / `spawn_agent` / `swarm add`）与 **对话内后台命令**（`run_in_background` / `IsDaemon` / `Monitor` / 异步转后台命令），并与本机监听端口和无头后台 Run 合并展示；无数据时在概览中完全隐藏，有数据时按节各露最多 3 条 + **查看全部**，点击直达右栏对应筛选并展开输出详情。右栏顶栏（`RightPaneTabBar`）按需动态开合 **文件 / 改动 / 终端 / 本地预览 / 侧边对话 / 后台任务** 六大模块（`+` 两组浮层带实况数字，右缘「铺满 / 收起」恒定 `shrink-0`），全关回 **空态启动页**（`RightPaneLauncher`），底条仅在有运行中的子 Agent、后台命令、后台 Run 或本地监听端口且未看「后台任务」时出现。辅助终端（`RightPaneTerminal`）以单一保活实例经 `createPortal` 在右栏与主对话底抽屉间无损停靠切换，禁止卸载重起 PTY；本地预览（`RightPanePreview`）严守本地端口（`portwatch`）与本地 HTML（`HtmlPreview`）边界，不做重型外网浏览器。快捷键统一为 `⌘;/Ctrl+;`（侧边对话）、`⌃\`/Ctrl+\``（辅助终端）、`⇧⌘G/Ctrl+Shift+G`（改动）、`⇧⌘E/Ctrl+Shift+E`（文件）、`⇧⌘B/Ctrl+Shift+B`（本地预览），避让 `mod+j` / `mod+shift+f` / `mod+e`。纯状态逻辑在 `src/right-pane.ts`（`tests/right-pane.test.ts`、`tests/right-pane-ui.test.ts`）。

@@ -519,15 +519,16 @@ def global_phase(agent, gw, adir):
 
 # 原生模式（docs/design-chat-native-mode.md）点亮的家：双客户端的（终端照样画出这一轮）与纯协议运行时的（PTY 里是 stdio 桥）
 # 注：agy 仅限官方 Google 登录、Cursor 仅走云端账号，均无法在临时 HOME 连假网关，因此不进无账号金丝雀 native_phase
-NATIVE_DUAL = {"codex", "qwen", "opencode", "opencode2"}
-NATIVE_RUNTIME = {"kimi", "claude-code", "gemini", "codebuddy", "grok"}
-# 停止也经通道的家（Qwen 的命令文件没有停止）
-NATIVE_STOP = {"codex", "opencode", "opencode2", "kimi", "claude-code", "gemini", "codebuddy", "grok"}
+# Qwen 2026-11-30 起原生模式改走 ACP（`qwen --acp`），从双客户端挪到纯协议运行时，停止也经通道（session/cancel）
+NATIVE_DUAL = {"codex", "opencode", "opencode2"}
+NATIVE_RUNTIME = {"kimi", "claude-code", "gemini", "codebuddy", "grok", "qwen"}
+# 停止也经通道的家
+NATIVE_STOP = {"codex", "opencode", "opencode2", "kimi", "claude-code", "gemini", "codebuddy", "grok", "qwen"}
 
 
 def native_phase(agent, gw, out, adir):
     """原生模式：聊天层经通道发起这一轮、在聊天里答审批、经通道停下，一个键都不往终端里敲（macOS / Windows 双平台）。
-    e2e_channel 的 E2E_NATIVE 跑两趟（发出 + 审批、发出 + 停止；Qwen 没有停止只跑一趟）。双客户端的家另核对终端里的 TUI
+    e2e_channel 的 E2E_NATIVE 跑两趟（发出 + 审批、发出 + 停止）。双客户端的家另核对终端里的 TUI
     画出了这一轮；纯协议运行时的家要随包的 mesa_helper（stdio 桥），先 cargo build --bin mesa_helper。
     OpenCode 1.x / 2.x 认出对话要等第一句建会话：发出那趟用 E2E_RESUME 在接回的那段里经通道发。只进检查、不进指纹"""
     checks = {}

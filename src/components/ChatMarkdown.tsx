@@ -455,7 +455,9 @@ function MarkdownBody({
     const fileLink = target.closest<HTMLElement>(".md-file-link");
     if (fileLink?.dataset.fileAbs && cwd) {
       const abs = fileLink.dataset.fileAbs;
-      setPreviewReq({ path: abs, name: abs.split(/[\\/]/).pop() ?? abs, root: previewRoot(abs, cwd, IS_WINDOWS) });
+      const rawLine = fileLink.dataset.fileLine ? Number(fileLink.dataset.fileLine) : null;
+      const line = rawLine != null && Number.isFinite(rawLine) && rawLine >= 1 ? rawLine : null;
+      setPreviewReq({ path: abs, name: abs.split(/[\\/]/).pop() ?? abs, root: previewRoot(abs, cwd, IS_WINDOWS), line });
       return;
     }
     const img = target.closest("img");

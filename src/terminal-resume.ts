@@ -215,3 +215,27 @@ export function lastWriteIsMesas(
   if (Number.isNaN(wrote) || Number.isNaN(closed)) return false;
   return wrote <= closed + 5000;
 }
+
+/** 解析侧栏/列表点开会话时在运行页里的有效持有标签：
+ *  liveSessions 若指向已关闭且不在 terminalRunInputs 里的死 tabId，标为 stale 并忽略，
+ *  避免侧栏再点该会话把失效 tabId 交给 focusTab 后静默丢弃、永久点不开（2026-11-27 实证）。 */
+export function resolveActiveSessionHolder(
+  liveSessions: Record<string, string>,
+  terminalRunInputs: ReadonlyArray<{ tabId: string; agentId?: string | null; sessionId?: string | null }>,
+  runtimeKey: string,
+  agent: string,
+  sessionId: string,
+): { holder: string | null; stale: boolean } {
+  const liveTab = liveSessions[runtimeKey] ?? null;
+  if (liveTab) {
+    const valid =
+      terminalRunInputs.length === 0 || terminalRunInputs.some((r) => r.tabId === liveTab);
+    if (valid) return { holder: liveTab, stale: false };
+    const fallback =
+      terminalRunInputs.find((r) => r.agentId === agent && r.sessionId === sessionId)?.tabId ?? null;
+    return { holder: fallback, stale: true };
+  }
+  const byRun =
+    terminalRunInputs.find((r) => r.agentId === agent && r.sessionId === sessionId)?.tabId ?? null;
+  return { holder: byRun, stale: false };
+}

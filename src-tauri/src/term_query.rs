@@ -29,11 +29,20 @@ pub(crate) struct QueryScanner {
     tail: Vec<u8>,
     /// 答不答 `OSC 7501 ; ?`（这个标签用程序状态当旁路时才答）
     program_status: bool,
+    /// 无 xterm 的纯协议原生运行时（Windows ConPTY 带 PSEUDOCONSOLE_INHERIT_CURSOR 启动即发 `ESC[6n`
+    /// 等宿主回 `ESC[1;1R`，否则子进程初始化与退出的控制台回收全部卡死）：由后端就地应答 DSR，
+    /// 有 xterm 的常规标签仍交给 xterm 按真实光标位置答
+    answer_dsr: bool,
 }
 
 impl QueryScanner {
+    #[cfg(test)]
     pub(crate) fn new(program_status: bool) -> Self {
-        Self { tail: Vec::new(), program_status }
+        Self::with_headless_dsr(program_status, false)
+    }
+
+    pub(crate) fn with_headless_dsr(program_status: bool, answer_dsr: bool) -> Self {
+        Self { tail: Vec::new(), program_status, answer_dsr }
     }
 
     /// 喂一块输出，返回这块里（含上一块留下的半截）完整查询的应答，按出现顺序
@@ -44,7 +53,7 @@ impl QueryScanner {
         let mut i = 0;
         while let Some(off) = hay[i..].iter().position(|&b| b == 0x1b) {
             let at = i + off;
-            match parse(&hay[at..], self.program_status) {
+            match parse(&hay[at..], self.program_status, self.answer_dsr) {
                 Parse::Query(len, reply) => {
                     if let Some(reply) = reply {
                         replies.push(reply.into_bytes());
@@ -87,7 +96,7 @@ fn parse_program_status_query(s: &[u8]) -> Parse {
     }
 }
 
-fn parse(s: &[u8], program_status: bool) -> Parse {
+fn parse(s: &[u8], program_status: bool, answer_dsr: bool) -> Parse {
     use Parse::*;
     let Some(&kind) = s.get(1) else { return Partial };
     match kind {
@@ -96,6 +105,16 @@ fn parse(s: &[u8], program_status: bool) -> Parse {
             let Some(&lead) = s.get(2) else { return Partial };
             match lead {
                 b'c' => Query(3, Some("\x1b[?1;2c".into())),
+                b'6' if answer_dsr => match s.get(3) {
+                    None => Partial,
+                    Some(b'n') => Query(4, Some("\x1b[1;1R".into())),
+                    Some(_) => NotQuery,
+                },
+                b'5' if answer_dsr => match s.get(3) {
+                    None => Partial,
+                    Some(b'n') => Query(4, Some("\x1b[0n".into())),
+                    Some(_) => NotQuery,
+                },
                 b'?' => match s.get(3) {
                     None => Partial,
                     Some(b'u') => Query(4, Some(format!("\x1b[?{KKP_FLAGS}u"))),
@@ -249,5 +268,19 @@ mod tests {
         assert!(feed_all(&["\x1bP+q544e\x1b\\"]).is_empty());
         // 其余 DCS（Sixel 等）不是查询
         assert!(feed_all(&["\x1bPq#0;2;0;0;0\x1b\\"]).is_empty());
+    }
+
+    #[test]
+    fn headless_dsr_answers_conpty_cursor_query_without_affecting_xterm_tabs() {
+        // 常规 xterm 标签（answer_dsr = false）不截答 CSI 6n / 5n，交给 xterm 按真实光标回
+        assert!(feed_all(&["\x1b[?9001h\x1b[?1004h\x1b[6n", "\x1b[5n"]).is_empty());
+        // 纯协议原生无 xterm 标签（answer_dsr = true）当场答 ConPTY INHERIT_CURSOR 的 ESC[6n，跨块拆开也能答
+        let mut scanner = QueryScanner::with_headless_dsr(false, true);
+        let got: Vec<String> = ["\x1b[?9001h\x1b[?1004h\x1b[6", "n", "\x1b[5n"]
+            .iter()
+            .flat_map(|c| scanner.feed(c.as_bytes()))
+            .map(|r| String::from_utf8(r).unwrap())
+            .collect();
+        assert_eq!(got, vec!["\x1b[1;1R", "\x1b[0n"]);
     }
 }

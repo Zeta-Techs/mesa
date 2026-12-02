@@ -70,6 +70,10 @@ test("小标签：还在测试写「测试版」，第三四档写「简化」�
   assert.equal(fidelityBadge(null, false), null);
   assert.equal(fidelityBadge(chatFidelity("cursor"), false), "简化");
   assert.equal(fidelityBadge(chatFidelity("codex"), false), "测试版");
+  // 原生模式已摘掉「测试版」标，仅 CLI 比核对过的新时标「未核对」；兼容模式仍保留「测试版」
+  assert.equal(fidelityBadge(chatFidelity("claude-code"), false, true), null);
+  assert.equal(fidelityBadge(chatFidelity("claude-code"), true, true), "未核对");
+  assert.equal(fidelityBadge(chatFidelity("claude-code"), false, false), "测试版");
 });
 
 test("联网前移的核对版本与随包的取较新，一边读不出取另一边", () => {
@@ -80,21 +84,20 @@ test("联网前移的核对版本与随包的取较新，一边读不出取另�
   assert.equal(newerVersion(null, null), null);
 });
 
-test("原生模式十家全部点亮：按连接资格闸门控制（Claude 仅非官方，agy 仅官方），Qwen 停止仍走终端", () => {
+test("原生模式十家全部点亮：按连接资格闸门控制（Claude 仅非官方，agy 仅官方），Qwen 改走 ACP 后停止也经通道", () => {
   for (const id of ["codex", "kimi", "claude-code", "qwen", "opencode", "agy", "gemini", "codebuddy", "grok", "cursor"]) {
     assert.equal(nativeModeAvailable(id), true, id);
   }
   assert.equal(nativeModeAvailable("custom"), false);
-  // Qwen 只有发话经通道，停止仍按 Esc；其余九家停止都走通道
-  assert.equal(nativeStopViaChannel("qwen"), false);
-  for (const id of ["codex", "kimi", "claude-code", "opencode", "agy", "gemini", "codebuddy", "grok", "cursor"]) {
+  // 2026-11-30 Qwen 改走 ACP（session/cancel）：十家停止都走通道（老版本 Dual Output 由 interruptRoute 按实际形态退回 Esc）
+  for (const id of ["codex", "kimi", "claude-code", "opencode", "agy", "gemini", "codebuddy", "grok", "cursor", "qwen"]) {
     assert.equal(nativeStopViaChannel(id), true, id);
   }
-  // 纯协议运行时（stdio 桥）vs 双客户端
-  for (const id of ["kimi", "claude-code", "agy", "gemini", "codebuddy", "grok", "cursor"]) {
+  // 纯协议运行时（stdio 桥）vs 双客户端（Qwen 2026-11-30 起是纯协议）
+  for (const id of ["kimi", "claude-code", "agy", "gemini", "codebuddy", "grok", "cursor", "qwen"]) {
     assert.equal(nativeRuntime(id), true, id);
   }
-  for (const id of ["codex", "qwen", "opencode"]) {
+  for (const id of ["codex", "opencode"]) {
     assert.equal(nativeRuntime(id), false, id);
   }
   // Claude 只对 API 密钥 / 中转网关连接开放；agy 只对官方登录账号开放
@@ -110,7 +113,7 @@ test("原生模式十家全部点亮：按连接资格闸门控制（Claude 仅�
 });
 
 test("原生模式下没有终端界面的家，说明页换成官方协议的说法；双客户端的家照旧", () => {
-  for (const id of ["kimi", "claude-code", "agy", "gemini", "codebuddy", "grok", "cursor"]) {
+  for (const id of ["kimi", "claude-code", "agy", "gemini", "codebuddy", "grok", "cursor", "qwen"]) {
     assert.match(nativeFidelityNote(id)?.source ?? "", /原生模式/, id);
   }
   assert.match(nativeFidelityNote("claude-code")?.terminalOnly ?? "", /终端面板/);

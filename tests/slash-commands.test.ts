@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   filterSlashCommands,
+  mergeSlashCommands,
   slashCommandsFor,
   slashQueryOf,
 } from "../src/slash-commands.ts";
@@ -44,4 +45,48 @@ test("slashQueryOf：/ 开头且无空格无换行才算输入中", () => {
   assert.equal(slashQueryOf("/model\nxx"), null);
   assert.equal(slashQueryOf("hello"), null);
   assert.equal(slashQueryOf(""), null);
+});
+
+test("mergeSlashCommands：CLI 动态命令优先，已知命令保留中文说明、新增技能/插件展示原生说明", () => {
+  assert.deepEqual(mergeSlashCommands("codex", []), slashCommandsFor("codex"));
+  const merged = mergeSlashCommands("kimi", [
+    { name: "model", description: "Switch active model" },
+    { name: "/custom-skill", description: "Run custom skill" },
+    { name: "search-docs", inputHint: "query" },
+    { name: "MODEL", description: "duplicate ignored" },
+  ]);
+  assert.deepEqual(merged, [
+    { cmd: "/model", hint: "切换模型（吃别名）" },
+    { cmd: "/custom-skill", hint: "Run custom skill" },
+    { cmd: "/search-docs", hint: "参数：query" },
+  ]);
+});
+
+test("mergeSlashCommands：过滤双下划线内部命令、常用命令置顶、无说明不重复填 CLI 原生命令", () => {
+  const merged = mergeSlashCommands("claude-code", [
+    { name: "heapdump" },
+    { name: "__remote-workflow" },
+    { name: "context" },
+    { name: "model" },
+    { name: "compact" },
+    { name: "custom-tool", description: "自定义工具" },
+  ]);
+  assert.deepEqual(merged, [
+    { cmd: "/model", hint: "切换模型" },
+    { cmd: "/compact", hint: "压缩上下文" },
+    { cmd: "/context", hint: "查看上下文占用" },
+    { cmd: "/custom-tool", hint: "自定义工具" },
+    { cmd: "/heapdump", hint: "" },
+  ]);
+  // 关键词过滤：前缀命中优先于子串命中
+  assert.deepEqual(
+    filterSlashCommands(
+      [
+        { cmd: "/security-review", hint: "安全审查改动" },
+        { cmd: "/review", hint: "让 Agent 评审改动" },
+      ],
+      "rev",
+    ).map((c) => c.cmd),
+    ["/review", "/security-review"],
+  );
 });
