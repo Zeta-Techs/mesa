@@ -60,7 +60,13 @@ fn prepare(cmd: &mut crate::process::BackgroundCommand, outbound: &[(String, Str
     }
 }
 
-fn wait_child(child: &mut std::process::Child, timeout: Duration) -> Option<std::process::ExitStatus> {
+/// background_command().spawn() 在 Windows 上返回带诊断追踪的 TrackedChild，其他平台是 Child（同 mobile_workbench.rs）
+#[cfg(windows)]
+type BgChild = crate::process::TrackedChild;
+#[cfg(not(windows))]
+type BgChild = std::process::Child;
+
+fn wait_child(child: &mut BgChild, timeout: Duration) -> Option<std::process::ExitStatus> {
     let deadline = std::time::Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -186,7 +192,7 @@ pub(crate) fn claude_usage(config_dir: Option<&Path>, outbound: &[(String, Strin
 
 /// 一次 `codex app-server` 会话（stdio JSON-RPC）。drop 时关掉进程
 pub(crate) struct CodexAppServer {
-    child: std::process::Child,
+    child: BgChild,
     stdin: Option<std::process::ChildStdin>,
     lines: std::sync::mpsc::Receiver<String>,
     next_id: i64,
