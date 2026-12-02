@@ -51,8 +51,8 @@ test("登录、更新、run 脚本永远落终端；纯协议原生运行中点�
   );
 });
 
-test("顶栏分流：原生（纯协议 / 双客户端）→不放 >_、兼容模式→保留终端、终端模式→去回聊天与侧边提问", () => {
-  // 纯协议原生运行中：右上角不放按钮（2026-11-29 去掉「运行日志」），⋯ 改用终端模式（需重启接回）
+test("顶栏分流：全模式统一三键（不放 >_），按运行方式决定 ⋯ 菜单切换语义", () => {
+  // 纯协议原生运行中：⋯ 改用终端模式（需重启接回）
   assert.deepEqual(
     topBarModeSpec({
       surface: "chat",
@@ -63,13 +63,12 @@ test("顶栏分流：原生（纯协议 / 双客户端）→不放 >_、兼容�
       hasPty: true,
     }),
     {
-      primaryButton: "none",
       menuSwitch: { label: "改用终端模式打开", targetSurface: "terminal", switchNative: true },
       showAsideButton: true,
     },
   );
-  // 纯协议原生未启动前同样不放
-  assert.equal(
+  // 纯协议原生未启动前同样走重启接回语义
+  assert.deepEqual(
     topBarModeSpec({
       surface: "chat",
       terminalOnly: false,
@@ -77,10 +76,13 @@ test("顶栏分流：原生（纯协议 / 双客户端）→不放 >_、兼容�
       plannedNativeRuntime: true,
       dualClientNative: false,
       hasPty: false,
-    }).primaryButton,
-    "none",
+    }),
+    {
+      menuSwitch: { label: "改用终端模式打开", targetSurface: "terminal", switchNative: true },
+      showAsideButton: true,
+    },
   );
-  // 双客户端（Codex / Qwen / OpenCode）：不显示 >_，⋯ 同进程当场切换
+  // 双客户端（Codex / OpenCode）：⋯ 同进程当场切换
   assert.deepEqual(
     topBarModeSpec({
       surface: "chat",
@@ -91,12 +93,11 @@ test("顶栏分流：原生（纯协议 / 双客户端）→不放 >_、兼容�
       hasPty: true,
     }),
     {
-      primaryButton: "none",
       menuSwitch: { label: "改用终端模式打开", targetSurface: "terminal", switchNative: false },
       showAsideButton: true,
     },
   );
-  // 兼容模式（Claude 官方订阅 / agy 网关 / 自动回落）：保留 >_ 终端入口
+  // 兼容模式（Claude 官方订阅 / agy 网关 / 自动回落）：同样不放 >_，⋯ 同进程当场切换
   assert.deepEqual(
     topBarModeSpec({
       surface: "chat",
@@ -107,12 +108,11 @@ test("顶栏分流：原生（纯协议 / 双客户端）→不放 >_、兼容�
       hasPty: true,
     }),
     {
-      primaryButton: "terminal",
       menuSwitch: { label: "改用终端模式打开", targetSurface: "terminal", switchNative: false },
       showAsideButton: true,
     },
   );
-  // 终端模式：去掉「回聊天」与侧边提问钮，⋯ 放「改用聊天模式打开」
+  // 终端模式：去掉侧边提问，⋯ 放「改用聊天模式打开」
   assert.deepEqual(
     topBarModeSpec({
       surface: "terminal",
@@ -123,7 +123,6 @@ test("顶栏分流：原生（纯协议 / 双客户端）→不放 >_、兼容�
       hasPty: true,
     }),
     {
-      primaryButton: "none",
       menuSwitch: { label: "改用聊天模式打开", targetSurface: "chat", switchNative: true },
       showAsideButton: false,
     },
@@ -138,7 +137,7 @@ test("顶栏分流：原生（纯协议 / 双客户端）→不放 >_、兼容�
       dualClientNative: false,
       hasPty: true,
     }),
-    { primaryButton: "none", menuSwitch: null, showAsideButton: false },
+    { menuSwitch: null, showAsideButton: false },
   );
 });
 

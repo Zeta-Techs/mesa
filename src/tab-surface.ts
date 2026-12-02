@@ -77,8 +77,6 @@ export interface TopBarModeInput {
 }
 
 export interface TopBarModeSpec {
-  /** 顶栏原 >_ 位置：terminal = 兼容模式终端入口，none = 不显示（2026-11-29 起纯协议原生不再放「运行日志」） */
-  primaryButton: "terminal" | "none";
   /** ⋯ 菜单里的单次模式切换项；null = 纯 shell / 自定义运行时不给 */
   menuSwitch: {
     label: "改用终端模式打开" | "改用聊天模式打开";
@@ -91,20 +89,18 @@ export interface TopBarModeSpec {
 }
 
 /**
- * 顶栏右上角三路分流（2026-11-27 单一工作界面预设）：
- * 按「当前这段对话实际怎么跑」决定，不在界面层写死十家矩阵：
- * - 纯协议原生聊天 → 右上角不放按钮（2026-11-29 用户：运行日志没什么实际用途，去掉），⋯ 放「改用终端模式打开」（空闲重启接回）
- * - 双客户端原生聊天（Codex / Qwen / OpenCode）→ 不显示 >_，⋯ 放「改用终端模式打开」（同进程当场切）
- * - 兼容模式聊天（Claude 官方订阅 / agy 网关 / ACP 分叉或自动回落）→ 保留 >_ 终端入口，⋯ 同左
- * - 终端模式 → 去掉「回聊天」与侧边提问钮，⋯ 放「改用聊天模式打开」
+ * 顶栏右上角模式切换分流（2026-11-27 单一工作界面预设；2026-12-02 兼容模式同步撤掉顶栏 >_）：
+ * 顶栏右上角所有对话统一保持「工作概览 / 右侧工作栏 / ⋯」三键，模式切换对称收进 ⋯ 菜单与 ⌘⇧T：
+ * - 纯协议原生聊天 → ⋯ 放「改用终端模式打开」（空闲重启接回）
+ * - 双客户端原生聊天（Codex / OpenCode）与兼容模式聊天（Claude 官方订阅 / agy 网关 / 自动回落）→ ⋯ 放「改用终端模式打开」（同进程当场切）
+ * - 终端模式 → 去掉侧边提问，⋯ 放「改用聊天模式打开」
  */
 export function topBarModeSpec(input: TopBarModeInput): TopBarModeSpec {
   if (input.terminalOnly) {
-    return { primaryButton: "none", menuSwitch: null, showAsideButton: false };
+    return { menuSwitch: null, showAsideButton: false };
   }
   if (input.surface !== "chat") {
     return {
-      primaryButton: "none",
       menuSwitch: {
         label: "改用聊天模式打开",
         targetSurface: "chat",
@@ -115,7 +111,6 @@ export function topBarModeSpec(input: TopBarModeInput): TopBarModeSpec {
   }
   if (input.actualNativeRuntime || input.plannedNativeRuntime) {
     return {
-      primaryButton: "none",
       menuSwitch: {
         label: "改用终端模式打开",
         targetSurface: "terminal",
@@ -124,19 +119,7 @@ export function topBarModeSpec(input: TopBarModeInput): TopBarModeSpec {
       showAsideButton: true,
     };
   }
-  if (input.dualClientNative) {
-    return {
-      primaryButton: "none",
-      menuSwitch: {
-        label: "改用终端模式打开",
-        targetSurface: "terminal",
-        switchNative: false,
-      },
-      showAsideButton: true,
-    };
-  }
   return {
-    primaryButton: "terminal",
     menuSwitch: {
       label: "改用终端模式打开",
       targetSurface: "terminal",

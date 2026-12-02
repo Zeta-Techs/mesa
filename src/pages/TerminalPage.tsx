@@ -534,6 +534,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   }, [auxTermHost, rightPane.terminalDock, auxTermBottomSlot, auxTermRightSlot]);
   const [overviewAnchor, setOverviewAnchor] = useState<{ right: number; bottom: number } | null>(null);
   const overviewTriggerRef = useRef<HTMLButtonElement>(null);
+  const headMenuButtonRef = useRef<HTMLButtonElement>(null);
   const renameImeRef = useRef(createImeLock());
   useEffect(() => () => renameImeRef.current.dispose(), []);
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
@@ -1031,13 +1032,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     if (mode === "terminal") useAppStore.getState().ackOnboarding("terminal");
   }
 
-  /** 快捷键与顶栏按钮复用：按当前模式分流（纯协议原生没有运行日志入口，走「改用终端模式打开」，切前有确认框） */
+  /** 快捷键与 ⋯ 菜单复用：按当前模式分流（纯协议原生切前有确认框，双客户端/兼容模式同进程切换） */
   function toggleSurface() {
     const spec = topBarModeFor(focusedId);
-    if (spec.primaryButton === "terminal") {
-      switchSurface("terminal");
-      return;
-    }
     if (spec.menuSwitch) {
       if (spec.menuSwitch.targetSurface === "terminal") openTabInTerminalMode(focusedId);
       else openTabInChatMode(focusedId);
@@ -1110,7 +1107,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         cmd: "/terminal",
         ...(() => {
           const spec = topBarModeFor(tabId);
-          if (spec.primaryButton === "none" && spec.menuSwitch?.targetSurface === "terminal") {
+          if (spec.menuSwitch?.targetSurface === "terminal") {
             return {
               label: "改用终端模式打开",
               hint: spec.menuSwitch.switchNative
@@ -4624,10 +4621,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             );
           })()}
           {/* 右上角极简三键（Scheme D · 零红点零焦虑）：
-              兼容模式保留 >_，其余统一收束为「工作概览」「右栏开关」「⋯ 三段式更多菜单」 */}
+              全模式统一收束为「工作概览」「右栏开关」「⋯ 三段式更多菜单」 */}
           {(() => {
             const barSpec = topBarModeFor(focusedId);
-            const hasLeftGroup = barSpec.primaryButton !== "none";
             const count = gitTotals?.isRepo ? gitTotals.files.length : 0;
             const hasLines = Boolean(gitTotals && (gitTotals.add > 0 || gitTotals.del > 0));
             const link = focusedId ? sessionByTab[focusedId] : undefined;
@@ -4656,6 +4652,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             : "同一进程切到终端界面，不重启"
                           : "把这段对话改用聊天模式打开",
                       onSelect: () => {
+                        if (headMenuButtonRef.current) {
+                          noteMouseToggleSurface(
+                            headMenuButtonRef.current.getBoundingClientRect(),
+                            toggleSurfaceCombo,
+                          );
+                        }
                         if (barSpec.menuSwitch!.targetSurface === "terminal") {
                           openTabInTerminalMode(focusedId);
                         } else {
@@ -4737,21 +4739,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             return (
               <>
                 <span className="ml-auto flex shrink-0 items-center gap-0.5">
-                  {barSpec.primaryButton === "terminal" && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        noteMouseToggleSurface(e.currentTarget.getBoundingClientRect(), toggleSurfaceCombo);
-                        switchSurface("terminal");
-                      }}
-                      title={`看这段对话的终端${toggleSurfaceCombo ? `（${comboLabel(toggleSurfaceCombo)}）` : ""}`}
-                      aria-label="看这段对话的终端"
-                      className="flex size-7 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l2"
-                    >
-                      <TerminalIcon size={15} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
-                  )}
-                  {hasLeftGroup && <span className="mx-1 h-3.5 w-px bg-hairline" aria-hidden="true" />}
                   <button
                     ref={overviewTriggerRef}
                     type="button"
@@ -4798,6 +4785,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     <PanelRight size={15} strokeWidth={1.8} aria-hidden="true" />
                   </button>
                   <button
+                    ref={headMenuButtonRef}
                     type="button"
                     onClick={(e) => {
                       const r = e.currentTarget.getBoundingClientRect();

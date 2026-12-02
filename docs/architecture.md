@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 对话顶栏右上角彻底统一三键，撤除兼容模式遗留的 `>_` 终端快捷按钮
+
+用户在 macOS 真机点验 `agy` 网关对话时指出：兼容模式聊天在右上角单独留着 `>_` 可一键切去终端，但切过去之后按钮消失、无法一键切回聊天，既不对称又破坏方案 D 三键顶栏的一致性；拍板统一去掉兼容模式的 `>_`。现全模式对话顶栏右上角一律只保留 **工作概览 / 右侧工作栏 / `⋯`** 三键，`topBarModeSpec` 移除 `primaryButton`，聊天与终端互切对称收进 `⋯` 菜单的 **改用终端模式打开 / 改用聊天模式打开** 与快捷键 `⌘⇧T`（Windows `Ctrl+Shift+T`），菜单内来回切时继续挂载 `noteMouseToggleSurface` 快捷键提示。细则见 `docs/conventions/terminal.md`「对话头右上角统一三键与模式切换分流」。
+
 ### 2026-12-01 · 侧边对话接入流式取消与 Codex `app-server` 原生无落盘分叉；项目助手一档经 ACP 扩展至 Kimi Code
 
 主聊天全部十家 CLI 迁至原生协议后，用户追问侧边对话（`/btw`）与项目助手是否需同步更新协议，经分析利弊并获拍板「执行三项高收益演进、不做项目助手常驻进程池」：① **侧边对话实时流式与真取消**：`chat_ask_aside` 复用项目助手同源 `StreamState` 经 `aside-stream-<streamId>` 边跑边推脱敏正文与只读步骤，新增 `chat_ask_aside_cancel` 真正终止后台子进程/分叉回合，关栏/切会话/卸载自动取消；Claude 官方订阅因合规红线继续保持单次 `claude -p --fork-session --no-session-persistence` 而不改双向控制协议；② **Codex 侧边对话零冷启动无落盘分叉**：真机探针核实 `codex 0.172.0` `app-server` 支持 `thread/fork`（`ephemeral: true`、`sandbox: "read-only"`、`approvalPolicy: "never"`），在主线程流式忙时仍可并发分叉并在 63ms 内读全记忆、零新增 rollout 文件、写文件 100% 拦下且支持 `turn/interrupt` 与 `thread/unsubscribe`；`ask_aside.rs` 在主对话为运行中 Codex 且侧边同连接（不跨网关串凭据）时直连该私有 `app-server` 短连 WebSocket，不可用时静默回落 `codex exec --ephemeral`；③ **项目助手一档扩展至 Kimi Code（一等 CLI）**：真机探针核实 `kimi 2.8.1` `kimi acp` 的 `session/new` / `session/load` 原生支持 `mcpServers` 直曝全部 `mcp__mesa__*` 工具（`-p` 模式无 `--mcp-config` 旗标），叠加 `session/set_mode("plan")` + 宿主 fail-closed 白名单拦截 `Bash`/`Write`/`Edit`/`Agent`/`FetchURL`，同时补齐逐字流式、原生多模态图片块直传与 `session/cancel`；同批探针测得 Gemini CLI 0.71.1 忽略 `mcpServers`、维护级 Qwen 0.28.4 / CodeBuddy 2.186.0 / Grok 1.0.92 将 MCP 工具藏在延迟搜索后未直曝，故不强扩一档、保持第二档 Rust 真源回落；项目助手属低频按需问答，不做跨项目常驻进程池以免浪费内存。
