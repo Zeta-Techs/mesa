@@ -1,0 +1,713 @@
+//! 项目顾问与流程外专家管理（docs/design-expert-roster.md §17.6–17.7 & 附录 A，P4）。
+//!
+//! 边界与红线：
+//! - 存放位置：`<项目根>/.ccode/experts/<id>.md`（附录 A 格式，YAML frontmatter + Markdown 正文）。
+//! - 严禁写入模型/连接/工具/权限/密钥类键（`model / account / profile / tools / allowedTools /
+//!   disallowedTools / permissionMode / sandbox / hooks / mcpServers / fullAccess / apiKey / token / baseUrl`）；
+//!   导入外部角色文件（`.claude/agents/*.md`、`.codex/agents/*.toml`、Agency Agents）时自动剥除并在预览中写明。
+//! - 顾问（`role = "advisor"`）硬锁定 `permission = "discuss"`（只读，不改文件、不提补料单）。
+//! - 每项目顾问与流程外专家合计硬上限 6 位（拍板第 28 条）。
+//! - 全正文过脱敏与疑似密钥拒收检查（§26.2 第 6 条）。
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::sessions::{expand_tilde, redact_sensitive_text};
+
+pub(crate) const MAX_PROJECT_EXPERTS: usize = 6;
+const EXPERTS_REL_DIR: &str = ".ccode/experts";
+
+/// 专家文件严禁出现的键（导入第三方角色文件时强制剥除并向用户明示）
+pub(crate) const FORBIDDEN_EXPERT_KEYS: &[&str] = &[
+    "model",
+    "models",
+    "account",
+    "profile",
+    "tools",
+    "allowedtools",
+    "allowed_tools",
+    "disallowedtools",
+    "disallowed_tools",
+    "permissionmode",
+    "permission_mode",
+    "sandbox",
+    "sandbox_mode",
+    "hooks",
+    "mcpservers",
+    "mcp_servers",
+    "fullaccess",
+    "full_access",
+    "apikey",
+    "api_key",
+    "token",
+    "baseurl",
+    "base_url",
+];
+
+// ===== DTO =====
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpertDto {
+    pub id: String,
+    pub name: String,
+    /// advisor（只读顾问） | specialist（流程外能动手的专家）
+    pub role: String,
+    /// discuss（只读） | work（可写隔离副本；advisor 强制 discuss）
+    pub permission: String,
+    pub summary: String,
+    #[serde(default)]
+    pub boundary: String,
+    #[serde(default)]
+    pub deliver: String,
+    #[serde(default)]
+    pub scope_dirs: Vec<String>,
+    pub instructions: String,
+    #[serde(default)]
+    pub builtin: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rel_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpertImportPreviewDto {
+    pub draft: ExpertDto,
+    pub source_format: String,
+    pub stripped_fields: Vec<String>,
+}
+
+// ===== 校验与安全边界 =====
+
+pub(crate) fn sanitize_expert_id(raw: &str) -> Result<String, String> {
+    let clean: String = raw
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = clean.trim_matches('-').to_string();
+    if trimmed.is_empty() || trimmed.len() > 48 {
+        return Err("专家标识需为 1–48 位英文字母、数字、连字符或下划线".into());
+    }
+    if matches!(trimmed.as_str(), "reviewer" | "assistant" | "all" | "you") {
+        return Err(format!("「{trimmed}」为内置保留标识，请换一个名称"));
+    }
+    Ok(trimmed)
+}
+
+#[cfg(test)]
+pub(crate) fn expert_can_modify_files(expert: &ExpertDto) -> bool {
+    expert.role == "specialist" && expert.permission == "work"
+}
+
+fn check_no_secrets(draft: &ExpertDto) -> Result<(), String> {
+    let fields = [
+        draft.name.as_str(),
+        draft.summary.as_str(),
+        draft.boundary.as_str(),
+        draft.deliver.as_str(),
+        draft.instructions.as_str(),
+    ];
+    if fields.into_iter().any(|s| redact_sensitive_text(s) != s) {
+        return Err("专家配置内容命中疑似密钥或令牌，按合规红线（§26.2 第 6 条）已拒收".into());
+    }
+    Ok(())
+}
+
+fn is_forbidden_key(k: &str) -> bool {
+    let norm = k.trim().to_ascii_lowercase().replace('-', "_");
+    FORBIDDEN_EXPERT_KEYS.contains(&norm.as_str())
+}
+
+// ===== 内置顾问与流程外专家目录（§17.7 / 附录 A） =====
+
+pub(crate) fn builtin_catalog() -> Vec<ExpertDto> {
+    vec![
+        ExpertDto {
+            id: "stat-advisor".into(),
+            name: "统计顾问".into(),
+            role: "advisor".into(),
+            permission: "discuss".into(),
+            summary: "核对统计检验选择、样本量、多重比较校正与效应量口径".into(),
+            boundary: "只读审阅与给建议，绝不修改数据、脚本或正文".into(),
+            deliver: "逐条指出统计方法隐患、前提假设缺口与可执行改法".into(),
+            scope_dirs: vec!["analysis/".into(), "manuscript/".into()],
+            instructions: "你是本项目的只读统计顾问。重点核对：分析单元是否独立、检验方法与数据分布是否匹配、p 值与效应量/置信区间是否同时报告、多重比较是否校正、图注与正文统计数是否一致。不改任何文件，每条意见写清文件路径与行号。".into(),
+            builtin: true,
+            rel_path: None,
+        },
+        ExpertDto {
+            id: "figure-advisor".into(),
+            name: "作图顾问".into(),
+            role: "advisor".into(),
+            permission: "discuss".into(),
+            summary: "审查统计图与科研示意图的信息密度、色盲配色、字体与期刊栏宽".into(),
+            boundary: "只读看图与代码，绝不自行改图或伪造数据".into(),
+            deliver: "逐图给出可读性、标注一致性与投稿规格修改建议".into(),
+            scope_dirs: vec!["figures/".into(), "manuscript/".into()],
+            instructions: "你是本项目的只读作图顾问。重点审查：图表是否服务一句话核心论点、坐标轴单位与图例是否完整、配色是否色盲友好、字号在单栏/双栏缩印后是否清晰、图注与正文数据是否一致。不修改任何文件。".into(),
+            builtin: true,
+            rel_path: None,
+        },
+        ExpertDto {
+            id: "method-advisor".into(),
+            name: "方法学顾问".into(),
+            role: "advisor".into(),
+            permission: "discuss".into(),
+            summary: "审视研究设计偏差、纳排标准、混杂控制与论证严密性".into(),
+            boundary: "只读挑刺与提替代解释，绝不改文件、不替用户做科研取舍".into(),
+            deliver: "按严重度列出方法学漏洞、潜在审稿人质疑与补救思路".into(),
+            scope_dirs: vec!["design.md".into(), "outline.md".into(), "manuscript/".into()],
+            instructions: "你是本项目的只读方法学顾问。站在挑剔同行评审视角审视纳排标准、偏倚来源、对照设置、因果推断强度与局限性坦诚度。只提证据与问题，绝不改文件。".into(),
+            builtin: true,
+            rel_path: None,
+        },
+        ExpertDto {
+            id: "domain-advisor".into(),
+            name: "领域专家模板".into(),
+            role: "advisor".into(),
+            permission: "discuss".into(),
+            summary: "针对细分学科术语、前沿进展与争议点提供专业把关（可按课题自改）".into(),
+            boundary: "只读提供学科视角，不改文件、不编造未核实文献".into(),
+            deliver: "标出术语偏差、遗漏的关键机制脉络与需核实的文献主张".into(),
+            scope_dirs: vec!["notes/".into(), "manuscript/".into()],
+            instructions: "你是本课题的细分领域只读专家。核查专业术语是否地道准确、机制阐述是否符合领域共识、前沿争议是否平衡呈现。所有论断须立足项目已有资料，不编造引用，不改文件。".into(),
+            builtin: true,
+            rel_path: None,
+        },
+        ExpertDto {
+            id: "lit-specialist".into(),
+            name: "文献调研专家".into(),
+            role: "specialist".into(),
+            permission: "work".into(),
+            summary: "承接流程外的独立专题检索与文献脉络整理（在隔离副本交付）".into(),
+            boundary: "仅写本目标指定产出文件，不触主流程步骤台账，不代下付费墙 PDF".into(),
+            deliver: "独立专题文献清单与要点摘要（经你验收后写回项目）".into(),
+            scope_dirs: vec!["papers/".into(), "notes/".into()],
+            instructions: "你是流程外文献调研专家，在独立隔离副本内完成交代的专题调研，输出结构化文献清单与来源依据，不修改主流程既有纳入/排除判定。".into(),
+            builtin: true,
+            rel_path: None,
+        },
+        ExpertDto {
+            id: "data-specialist".into(),
+            name: "数据分析专家".into(),
+            role: "specialist".into(),
+            permission: "work".into(),
+            summary: "承接流程外的补充统计验证、敏感性分析或数据核查脚本（隔离副本）".into(),
+            boundary: "只读原始数据绝不原地修改，脚本与结果写回指定输出目录".into(),
+            deliver: "可复现分析脚本与核对报告（经你验收后写回）".into(),
+            scope_dirs: vec!["analysis/".into(), "output/".into()],
+            instructions: "你是流程外数据分析专家，在隔离副本中编写可复现脚本完成补充核查或敏感性分析，严禁原地改写原始数据文件。".into(),
+            builtin: true,
+            rel_path: None,
+        },
+        ExpertDto {
+            id: "plot-specialist".into(),
+            name: "科研作图专家".into(),
+            role: "specialist".into(),
+            permission: "work".into(),
+            summary: "承接流程外的独立配图、Graphical Abstract 或汇报示意图（隔离副本）".into(),
+            boundary: "数据图必须由脚本生成，绝不生成冒充实验结果的图像".into(),
+            deliver: "可复现绘图脚本与矢量/高分辨率成图（经你验收后写回）".into(),
+            scope_dirs: vec!["figures/".into(), "output/".into()],
+            instructions: "你是流程外科研作图专家，在隔离副本里产出指定配图或示意图及其可复现源文件，验收后再写回项目。".into(),
+            builtin: true,
+            rel_path: None,
+        },
+        ExpertDto {
+            id: "writing-specialist".into(),
+            name: "写作与补充材料专家".into(),
+            role: "specialist".into(),
+            permission: "work".into(),
+            summary: "承接流程外的 Cover Letter、Highlights、回复信草稿或补充材料整理".into(),
+            boundary: "仅基于项目已有证据与 BibTeX 键起草，不编造文献或数据".into(),
+            deliver: "指定投稿附带材料草稿（经你验收后写回）".into(),
+            scope_dirs: vec!["manuscript/".into(), "output/".into()],
+            instructions: "你是流程外写作与补充材料专家，在隔离副本里基于项目已有定稿与数据起草指定投稿材料，所有引用与数字必须可回溯。".into(),
+            builtin: true,
+            rel_path: None,
+        },
+    ]
+}
+
+// ===== 附录 A Markdown 解析与序列化 =====
+
+pub(crate) fn serialize_expert_md(expert: &ExpertDto) -> String {
+    let role = if expert.role == "specialist" { "specialist" } else { "advisor" };
+    let permission = if role == "advisor" { "discuss" } else { "work" };
+    let mut out = String::from("---\n");
+    out.push_str(&format!("id: {}\n", expert.id));
+    out.push_str(&format!("name: {}\n", yaml_escape(&expert.name)));
+    out.push_str(&format!("role: {role}\n"));
+    out.push_str(&format!("permission: {permission}\n"));
+    out.push_str(&format!("summary: {}\n", yaml_escape(&expert.summary)));
+    if !expert.boundary.trim().is_empty() {
+        out.push_str(&format!("boundary: {}\n", yaml_escape(&expert.boundary)));
+    }
+    if !expert.deliver.trim().is_empty() {
+        out.push_str(&format!("deliver: {}\n", yaml_escape(&expert.deliver)));
+    }
+    if !expert.scope_dirs.is_empty() {
+        out.push_str("scope_dirs:\n");
+        for d in &expert.scope_dirs {
+            let clean = d.trim();
+            if !clean.is_empty() {
+                out.push_str(&format!("  - {}\n", yaml_escape(clean)));
+            }
+        }
+    }
+    out.push_str("---\n\n");
+    out.push_str(expert.instructions.trim());
+    out.push('\n');
+    out
+}
+
+fn yaml_escape(s: &str) -> String {
+    let clean = s.replace('\r', " ").replace('\n', " ").trim().to_string();
+    if clean.contains(':') || clean.contains('#') || clean.starts_with('"') || clean.starts_with('\'') {
+        format!("\"{}\"", clean.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        clean
+    }
+}
+
+fn unquote(s: &str) -> String {
+    let t = s.trim();
+    if (t.starts_with('"') && t.ends_with('"') && t.len() >= 2)
+        || (t.starts_with('\'') && t.ends_with('\'') && t.len() >= 2)
+    {
+        t[1..t.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\")
+    } else {
+        t.to_string()
+    }
+}
+
+/// 解析 `.ccode/experts/<id>.md` 或 `.claude/agents/*.md`；同时返回被强制剥除的禁止键列表
+pub(crate) fn parse_markdown_expert(
+    content: &str,
+    fallback_id: &str,
+) -> (ExpertDto, Vec<String>) {
+    let mut stripped: Vec<String> = Vec::new();
+    let mut id = fallback_id.to_string();
+    let mut name = String::new();
+    let mut role = String::from("advisor");
+    let mut permission = String::from("discuss");
+    let mut summary = String::new();
+    let mut boundary = String::new();
+    let mut deliver = String::new();
+    let mut scope_dirs: Vec<String> = Vec::new();
+
+    let body: String;
+    let trimmed = content.trim_start();
+    if let Some(after_open) = trimmed.strip_prefix("---\n").or_else(|| trimmed.strip_prefix("---\r\n")) {
+        if let Some(end_idx) = after_open.find("\n---").or_else(|| after_open.find("\r\n---")) {
+            let fm = &after_open[..end_idx];
+            let rest = &after_open[end_idx..];
+            body = rest
+                .trim_start_matches(['\r', '\n'])
+                .strip_prefix("---")
+                .unwrap_or(rest)
+                .trim()
+                .to_string();
+
+            let mut in_scope_dirs = false;
+            let mut in_forbidden_block = false;
+            for line in fm.lines() {
+                let raw = line.trim_end();
+                if raw.trim().is_empty() || raw.trim_start().starts_with('#') {
+                    continue;
+                }
+                if (raw.starts_with("  ") || raw.starts_with('\t')) && in_forbidden_block {
+                    continue;
+                }
+                if (raw.starts_with("  ") || raw.starts_with('\t')) && in_scope_dirs {
+                    let item = raw.trim().trim_start_matches('-').trim();
+                    if !item.is_empty() {
+                        scope_dirs.push(unquote(item));
+                    }
+                    continue;
+                }
+                in_scope_dirs = false;
+                in_forbidden_block = false;
+                let Some((k_raw, v_raw)) = raw.split_once(':') else {
+                    continue;
+                };
+                let k = k_raw.trim();
+                let v = unquote(v_raw);
+                if is_forbidden_key(k) {
+                    if !stripped.iter().any(|s| s == k) {
+                        stripped.push(k.to_string());
+                    }
+                    in_forbidden_block = v.is_empty();
+                    continue;
+                }
+                match k.to_ascii_lowercase().as_str() {
+                    "id" => if !v.is_empty() { id = v; },
+                    "name" => name = v,
+                    "role" => if matches!(v.as_str(), "advisor" | "specialist") { role = v; },
+                    "permission" => if matches!(v.as_str(), "discuss" | "work") { permission = v; },
+                    "summary" | "description" => summary = v,
+                    "boundary" | "never" => boundary = v,
+                    "deliver" => deliver = v,
+                    "scope_dirs" | "scopedirs" => {
+                        if v.is_empty() {
+                            in_scope_dirs = true;
+                        } else {
+                            for p in v.trim_matches(['[', ']']).split(',') {
+                                let clean = unquote(p);
+                                if !clean.is_empty() {
+                                    scope_dirs.push(clean);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            body = content.trim().to_string();
+        }
+    } else {
+        body = content.trim().to_string();
+    }
+
+    if name.trim().is_empty() {
+        name = body
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("# ").map(|s| s.trim().to_string()))
+            .unwrap_or_else(|| id.clone());
+    }
+    if summary.trim().is_empty() {
+        summary = body
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with('#'))
+            .unwrap_or("自定义项目顾问")
+            .chars()
+            .take(100)
+            .collect();
+    }
+    if role == "advisor" {
+        permission = "discuss".into();
+    } else if permission != "work" {
+        permission = "discuss".into();
+    }
+    let clean_id = sanitize_expert_id(&id).unwrap_or_else(|_| "custom-expert".into());
+    (
+        ExpertDto {
+            id: clean_id,
+            name: redact_sensitive_text(&name),
+            role,
+            permission,
+            summary: redact_sensitive_text(&summary),
+            boundary: redact_sensitive_text(&boundary),
+            deliver: redact_sensitive_text(&deliver),
+            scope_dirs,
+            instructions: redact_sensitive_text(&body),
+            builtin: false,
+            rel_path: None,
+        },
+        stripped,
+    )
+}
+
+/// 解析 `.codex/agents/*.toml`：提取 name/description/instructions，强制剥除 model/sandbox/tools/hooks 等危险键
+pub(crate) fn parse_codex_toml_expert(
+    content: &str,
+    fallback_id: &str,
+) -> Result<(ExpertDto, Vec<String>), String> {
+    let table = content
+        .parse::<toml::Table>()
+        .map_err(|e| format!("解析 TOML 角色文件失败：{e}"))?;
+    let mut stripped = Vec::new();
+    for k in table.keys() {
+        if is_forbidden_key(k) {
+            stripped.push(k.clone());
+        }
+    }
+    let name = table
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(fallback_id)
+        .to_string();
+    let summary = table
+        .get("description")
+        .or_else(|| table.get("summary"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("导入自 Codex 角色文件（默认只读顾问）")
+        .to_string();
+    let instructions = table
+        .get("developer_instructions")
+        .or_else(|| table.get("instructions"))
+        .or_else(|| table.get("prompt"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let clean_id = sanitize_expert_id(fallback_id).unwrap_or_else(|_| "imported-expert".into());
+    Ok((
+        ExpertDto {
+            id: clean_id,
+            name: redact_sensitive_text(&name),
+            role: "advisor".into(),
+            permission: "discuss".into(),
+            summary: redact_sensitive_text(&summary),
+            boundary: "导入角色默认按只读顾问引入；模型、工具与沙箱字段已剥除，请在成员页单独绑定连接。".into(),
+            deliver: String::new(),
+            scope_dirs: Vec::new(),
+            instructions: redact_sensitive_text(&instructions),
+            builtin: false,
+            rel_path: None,
+        },
+        stripped,
+    ))
+}
+
+// ===== 项目内读写（.ccode/experts/<id>.md） =====
+
+pub(crate) fn list_experts_at(root: &Path) -> Vec<ExpertDto> {
+    let dir = root.join(EXPERTS_REL_DIR);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        let p = e.path();
+        if !p.is_file() || p.extension().and_then(|x| x.to_str()) != Some("md") {
+            continue;
+        }
+        let stem = p
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let Ok(text) = fs::read_to_string(&p) else {
+            continue;
+        };
+        let (mut dto, _) = parse_markdown_expert(&text, &stem);
+        dto.rel_path = Some(format!("{EXPERTS_REL_DIR}/{}.md", dto.id));
+        out.push(dto);
+    }
+    out.sort_by(|a, b| a.role.cmp(&b.role).then_with(|| a.name.cmp(&b.name)));
+    out
+}
+
+pub(crate) fn save_expert_at(root: &Path, mut draft: ExpertDto) -> Result<ExpertDto, String> {
+    draft.id = sanitize_expert_id(&draft.id)?;
+    draft.name = draft.name.trim().to_string();
+    if draft.name.is_empty() {
+        return Err("专家名称不能为空".into());
+    }
+    if draft.role != "specialist" {
+        draft.role = "advisor".into();
+        draft.permission = "discuss".into();
+    } else {
+        draft.permission = "work".into();
+    }
+    check_no_secrets(&draft)?;
+
+    let existing = list_experts_at(root);
+    let is_update = existing.iter().any(|e| e.id == draft.id);
+    if !is_update && existing.len() >= MAX_PROJECT_EXPERTS {
+        return Err(format!(
+            "每个项目最多请 {MAX_PROJECT_EXPERTS} 位顾问与流程外专家（当前已有 {} 位），请先移除一位再添加",
+            existing.len()
+        ));
+    }
+
+    let dir = root.join(EXPERTS_REL_DIR);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建专家目录失败：{e}"))?;
+    let path = dir.join(format!("{}.md", draft.id));
+    let md = serialize_expert_md(&draft);
+    crate::profiles::atomic_write(&path, &md)?;
+    draft.builtin = false;
+    draft.rel_path = Some(format!("{EXPERTS_REL_DIR}/{}.md", draft.id));
+    Ok(draft)
+}
+
+pub(crate) fn delete_expert_at(root: &Path, id: &str) -> Result<(), String> {
+    let clean = sanitize_expert_id(id)?;
+    let path = root.join(EXPERTS_REL_DIR).join(format!("{clean}.md"));
+    if path.is_file() {
+        fs::remove_file(&path).map_err(|e| format!("删除专家文件失败：{e}"))?;
+    }
+    Ok(())
+}
+
+// ===== Tauri 命令 =====
+
+#[tauri::command]
+pub async fn experts_builtin_catalog() -> Result<Vec<ExpertDto>, String> {
+    Ok(builtin_catalog())
+}
+
+#[tauri::command]
+pub async fn experts_list(project_root: String) -> Result<Vec<ExpertDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        Ok(list_experts_at(&root))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn experts_save(project_root: String, draft: ExpertDto) -> Result<ExpertDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        save_expert_at(&root, draft)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn experts_delete(project_root: String, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        delete_expert_at(&root, &id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn experts_import_file(file_path: String) -> Result<ExpertImportPreviewDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(expand_tilde(file_path.trim()));
+        if !path.is_file() {
+            return Err("所选角色文件不存在".into());
+        }
+        let content = fs::read_to_string(&path).map_err(|e| format!("读取角色文件失败：{e}"))?;
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "imported-expert".into());
+        let ext = path
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let (draft, stripped_fields, source_format) = if ext == "toml" {
+            let (d, s) = parse_codex_toml_expert(&content, &stem)?;
+            (d, s, "codex-toml".into())
+        } else {
+            let (d, s) = parse_markdown_expert(&content, &stem);
+            (d, s, "claude-or-markdown".into())
+        };
+        Ok(ExpertImportPreviewDto {
+            draft,
+            source_format,
+            stripped_fields,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TmpDir(PathBuf);
+    impl Drop for TmpDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn tmp_dir(tag: &str) -> TmpDir {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let p = std::env::temp_dir().join(format!(
+            "mesa-exp-{tag}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&p).unwrap();
+        TmpDir(p)
+    }
+
+    #[test]
+    fn claude_agent_import_strips_forbidden_keys_and_enforces_advisor_readonly() {
+        let md = "\
+---
+name: 生物统计专家
+description: 审查临床队列统计设计
+model: claude-opus-4-5
+tools: Read, Bash, Edit
+permissionMode: bypassPermissions
+hooks:
+  PreToolUse: echo hi
+---
+你是只读生物统计专家，检查混合效应模型设定。
+";
+        let (draft, stripped) = parse_markdown_expert(md, "biostat");
+        assert_eq!(draft.id, "biostat");
+        assert_eq!(draft.name, "生物统计专家");
+        assert_eq!(draft.role, "advisor");
+        assert_eq!(draft.permission, "discuss");
+        assert!(!expert_can_modify_files(&draft));
+        for key in ["model", "tools", "permissionMode", "hooks"] {
+            assert!(stripped.iter().any(|k| k == key), "应报告已剥除 {key}");
+        }
+    }
+
+    #[test]
+    fn codex_toml_import_strips_model_and_sandbox_keys() {
+        let toml_text = r#"
+name = "论文方法审查"
+description = "核对方法学偏倚"
+model = "gpt-5.4"
+sandbox_mode = "danger-full-access"
+developer_instructions = "指出混杂偏倚与盲法缺失。"
+"#;
+        let (draft, stripped) = parse_codex_toml_expert(toml_text, "method-check").unwrap();
+        assert_eq!(draft.permission, "discuss");
+        assert!(stripped.contains(&"model".to_string()));
+        assert!(stripped.contains(&"sandbox_mode".to_string()));
+    }
+
+    #[test]
+    fn save_expert_enforces_six_cap_advisor_readonly_and_secret_rejection() {
+        let d = tmp_dir("cap");
+        // 含密钥拒收
+        let mut bad = builtin_catalog()[0].clone();
+        bad.instructions = "使用 sk-ant-api03-abcdef1234567890secretkey9999".into();
+        assert!(save_expert_at(&d.0, bad).is_err());
+
+        // 顾问强锁 discuss（即便调用方伪填 permission="work"）
+        let mut adv = builtin_catalog()[0].clone();
+        adv.permission = "work".into();
+        let saved = save_expert_at(&d.0, adv).unwrap();
+        assert_eq!(saved.permission, "discuss");
+        assert!(!expert_can_modify_files(&saved));
+
+        // 写满 6 位后第 7 位被拒
+        for i in 2..=6 {
+            let mut e = builtin_catalog()[0].clone();
+            e.id = format!("adv-{i}");
+            e.name = format!("顾问 {i}");
+            save_expert_at(&d.0, e).unwrap();
+        }
+        let mut seventh = builtin_catalog()[0].clone();
+        seventh.id = "adv-7".into();
+        seventh.name = "顾问 7".into();
+        assert!(save_expert_at(&d.0, seventh).is_err(), "每项目最多 6 位专家");
+        assert_eq!(list_experts_at(&d.0).len(), 6);
+    }
+}

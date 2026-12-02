@@ -66,6 +66,29 @@ pub struct HandbackSummaryDto {
     pub review_on_desktop: bool,
 }
 
+/// §17.5 群里研讨线程摘要（读自已有 .ccode/consults/*.json，只列每位一句结论，Mesa 不总结不投票）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupConsultMemberConclusionDto {
+    pub name: String,
+    pub agent: String,
+    pub answered: bool,
+    pub conclusion: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupConsultSummaryDto {
+    pub id: String,
+    pub title: String,
+    pub question: String,
+    pub updated_at: String,
+    pub member_count: usize,
+    pub answered_count: usize,
+    pub same_family_warning: bool,
+    pub conclusions: Vec<GroupConsultMemberConclusionDto>,
+}
+
 /// §8.1 负责人间问事折叠行（读自已有 project_mail）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -318,6 +341,12 @@ pub struct GroupOverviewDto {
     /// P2 / §8.1：负责人间问事折叠摘要行
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peer_mail_summaries: Vec<PeerMailSummaryDto>,
+    /// P4 / §17.5：群里发起的只读研讨线程卡列表（读自 .ccode/consults/）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consult_threads: Vec<GroupConsultSummaryDto>,
+    /// P4 / §17.7：本项目已请的顾问与流程外专家（.ccode/experts/*.md）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub experts: Vec<crate::experts::ExpertDto>,
 }
 
 // ===== 群界面状态持久化（配置目录 project-assistant/<项目键>/group.json） =====
@@ -902,6 +931,70 @@ fn build_peer_mail_summaries(root: &Path, runs: &[RunDto]) -> Vec<PeerMailSummar
         .collect();
     out.sort_by(|a, b| b.latest_at.cmp(&a.latest_at));
     out.truncate(12);
+    out
+}
+
+/// §17.5：从项目 .ccode/consults/ 派生群里的只读研讨线程摘要卡（只列每位成员一句结论，Mesa 不总结不投票）
+fn build_group_consult_summaries(root: &Path) -> Vec<GroupConsultSummaryDto> {
+    let summaries = crate::consult::list_at(root);
+    let mut out = Vec::new();
+    for s in summaries.into_iter().take(8) {
+        let Ok(full) = crate::consult::read_at(root, &s.id) else {
+            continue;
+        };
+        let mut seen_families: HashSet<String> = HashSet::new();
+        let mut same_family_warning = false;
+        for m in &full.meta.members {
+            let fam = m
+                .family
+                .as_deref()
+                .filter(|f| !f.trim().is_empty())
+                .unwrap_or(&m.agent)
+                .to_ascii_lowercase();
+            if !seen_families.insert(fam) {
+                same_family_warning = true;
+            }
+        }
+        let mut conclusions = Vec::new();
+        let mut answered_count = 0usize;
+        for m in &full.meta.members {
+            let latest_msg = full
+                .messages
+                .iter()
+                .rev()
+                .find(|msg| msg.member.as_deref() == Some(m.id.as_str()) && msg.status == "ok");
+            let answered = latest_msg.is_some();
+            if answered {
+                answered_count += 1;
+            }
+            let snippet = latest_msg
+                .map(|msg| {
+                    let raw = msg
+                        .conclusion
+                        .as_deref()
+                        .filter(|c| !c.trim().is_empty())
+                        .unwrap_or(&msg.text);
+                    clip(&redact_sensitive_text(raw), 90)
+                })
+                .unwrap_or_else(|| "尚未回答".into());
+            conclusions.push(GroupConsultMemberConclusionDto {
+                name: m.name.clone(),
+                agent: m.agent.clone(),
+                answered,
+                conclusion: snippet,
+            });
+        }
+        out.push(GroupConsultSummaryDto {
+            id: full.meta.id,
+            title: redact_sensitive_text(&full.meta.title),
+            question: clip(&redact_sensitive_text(&full.meta.question), 140),
+            updated_at: s.updated_at,
+            member_count: full.meta.members.len(),
+            answered_count,
+            same_family_warning,
+            conclusions,
+        });
+    }
     out
 }
 
@@ -2437,6 +2530,8 @@ fn build_overview_with_scan(snap: &Snapshot, scan: Option<&crate::sessions::Scan
     todos.sort_by(|a, b| a.priority.cmp(&b.priority).then_with(|| a.step_n.cmp(&b.step_n)));
     let delegation_promotions = crate::delegation::compute_promotions(&deleg);
     let peer_mail_summaries = build_peer_mail_summaries(&snap.root, &snap.runs);
+    let consult_threads = build_group_consult_summaries(&snap.root);
+    let experts = crate::experts::list_experts_at(&snap.root);
 
     let has_pipeline = !snap.cfg.steps.is_empty();
     let has_existing_work = !snap.workspaces.is_empty()
@@ -2478,6 +2573,8 @@ fn build_overview_with_scan(snap: &Snapshot, scan: Option<&crate::sessions::Scan
         pending_orders,
         delegation_promotions,
         peer_mail_summaries,
+        consult_threads,
+        experts,
     }
 }
 

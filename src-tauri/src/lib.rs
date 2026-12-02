@@ -100,6 +100,7 @@ pub fn helper_rework(args: &[String]) -> i32 {
 }
 mod codex_continuity;
 mod delegation;
+mod experts;
 mod reviewer;
 mod sleep_guard;
 mod stdio_bridge;
@@ -1088,6 +1089,11 @@ pub fn run() {
             reviewer::reviewer_set_auto,
             reviewer::reviewer_remember_rule,
             reviewer::reviewer_scan_figure_permits,
+            experts::experts_builtin_catalog,
+            experts::experts_list,
+            experts::experts_save,
+            experts::experts_delete,
+            experts::experts_import_file,
             sleep_guard::sleep_guard_set_interactive,
             sleep_guard::sleep_guard_active,
             consult::consult_create,

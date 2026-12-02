@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 项目群 P4 落地：顾问与加专家三种办法、导入禁止键剥除、助手跨厂商会诊与群里研讨
+
+落地 `docs/design-expert-roster.md` P4（§17.5–17.7 / §26.4 / §26.10 / 附录 A）：① 后端新增 `experts.rs`，实现 `.ccode/experts/<id>.md` 附录 A 格式读写、内置 4 位只读顾问（统计/作图/方法学/领域模板）与 4 位流程外专家、导入 `.claude/agents/*.md` 与 `.codex/agents/*.toml` 自动剥除 `model / tools / permissionMode / sandbox / hooks / mcpServers / apiKey` 等禁止键并回传 `stripped_fields` 明示、顾问硬锁 `permission = "discuss"` 只读边界、每项目上限 6 位（拍板第 28 条）及全正文密钥拦截；② `assistant_mcp.rs` 新增 `propose_expert`（出起草卡，用户点「请进项目」才落盘）与 `consult`（只读第二意见，`pick_cross_vendor_inspect_profile` 默认优先挑选与主助手不同厂商的 `INSPECT_AGENTS` 连接）；③ `project_group.rs` 现算群里研讨线程摘要卡（`consult_threads`，读自 `.ccode/consults/`，只列每位成员一句结论与同模型族提醒，不总结不投票）与 `experts` 列表；④ 成员页签挂载顾问与流程外专家区及 `AddExpertModal` 三入口（内置/导入/自定义），项目群挂载 `GroupConsultCard` 与「请几位研讨…」入口，撤掉旧步骤卡 `TaskCardsSection` 的冗余「方案研讨」链接。
+
 ### 2026-12-02 · 项目群 P3 落地：只读审稿人、长期要求沉淀（含 #63 同步我的团）与 K12 转载许可提前提醒
 
 落地 `docs/design-expert-roster.md` P3（§9 / §7.7 / 拍板第 63 条 / K12）：① `projects.rs` 槽位白名单新增 `reviewer`，`validate_slot_agent` 硬限为进程级只读四家 `INSPECT_AGENTS`（`claude-code / codex / kimi / grok`），非四家直接拒绝并给中文原因；② 后端新增 `reviewer.rs`，复用 `ai::ai_inspect_readonly` 在步骤工作区只读审阅、前后对非 `.ccode/` 文件做 SHA-256 字节校验防任何写盘、按 `(step_key, commit_sha)` 落 `.ccode/local/reviewer-cache.json` 同轮去重、结果逐行解析并经 `redact_sensitive_text` 脱敏、初稿/定稿自动审开关持久化在 `[group.reviewer]`；③ 长期要求「记住你的口径」经 `reviewer_remember_rule` 写入 `.ccode/project.toml` 对应步骤简报的「本步补充要求」（去重 + 密钥拦截），勾选「也记进我的团」（#63）时调 `task_packs::append_rule_to_pack_step` 同步更新自定义任务包同名步骤简报（尚无自建团时前端唤起 `SavePackModal`）；④ K12 `scan_original_figure_permits` 扫描初稿/图清单中的直接引原图字样，自动浮进项目群「要你」与评审页顶部提醒尽早申请转载许可；⑤ 评审页挂载 `ReviewerGroupPanel` + `RememberRuleCard`，成员页挂载 `审稿人（只读）` 绑定槽，线程详情页接入审稿人只读气泡。

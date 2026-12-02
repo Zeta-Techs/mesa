@@ -92,11 +92,28 @@ pub struct ProposedActionDto {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct ProposedExpertDto {
+    pub id: String,
+    pub name: String,
+    /// advisor | specialist
+    pub role: String,
+    pub summary: String,
+    #[serde(default)]
+    pub boundary: String,
+    #[serde(default)]
+    pub deliver: String,
+    pub instructions: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct AssistantProposalsDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_order: Option<ProposedWorkOrderDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rework_order: Option<ProposedReworkOrderDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed_expert: Option<ProposedExpertDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memories: Vec<ProposedMemoryDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -109,6 +126,7 @@ impl AssistantProposalsDto {
     pub(crate) fn is_empty(&self) -> bool {
         self.work_order.is_none()
             && self.rework_order.is_none()
+            && self.proposed_expert.is_none()
             && self.memories.is_empty()
             && self.actions.is_empty()
             && self.guide_headings.is_empty()
@@ -284,6 +302,8 @@ impl McpSession {
             "ask" => self.handle_ask(args),
             "task_status" => self.handle_task_status(args),
             "stop" => self.handle_stop(args),
+            "propose_expert" => self.handle_propose_expert(args),
+            "consult" => self.handle_consult(args),
             other => Err(format!("未知工具：{other}")),
         }
     }
@@ -662,6 +682,151 @@ impl McpSession {
         }))
         .map_err(|e| e.to_string())
     }
+
+    /// P4（§17.7 ②）：起草一位顾问或流程外专家卡片，用户点「请进项目」后才落盘 `.ccode/experts/<id>.md`
+    fn handle_propose_expert(&mut self, args: &Value) -> Result<String, String> {
+        let id_raw = req_str(args, "id", 60)?;
+        let id = crate::experts::sanitize_expert_id(&id_raw)?;
+        let name = req_str(args, "name", 60)?;
+        let role = opt_str(args, "role", 20).unwrap_or_else(|| "advisor".into());
+        if role != "advisor" && role != "specialist" {
+            return Err("role 必须是 \"advisor\"（只读顾问）或 \"specialist\"（流程外专家）".into());
+        }
+        let summary = req_str(args, "summary", 240)?;
+        let boundary = opt_str(args, "boundary", 400).unwrap_or_default();
+        let deliver = opt_str(args, "deliver", 400).unwrap_or_default();
+        let instructions = req_str(args, "instructions", 4000)?;
+        for s in [&name, &summary, &boundary, &deliver, &instructions] {
+            if crate::sessions::redact_sensitive_text(s) != *s {
+                return Err("专家起草内容命中疑似密钥或令牌，已拒收".into());
+            }
+        }
+        let existing = crate::experts::list_experts_at(Path::new(&self.project_root));
+        if existing.len() >= crate::experts::MAX_PROJECT_EXPERTS
+            && !existing.iter().any(|e| e.id == id)
+        {
+            return Err(format!(
+                "项目已有 {} 位专家，已达上限（{} 位）",
+                existing.len(),
+                crate::experts::MAX_PROJECT_EXPERTS
+            ));
+        }
+        self.proposals.proposed_expert = Some(ProposedExpertDto {
+            id: id.clone(),
+            name: name.clone(),
+            role: role.clone(),
+            summary,
+            boundary,
+            deliver,
+            instructions,
+        });
+        self.flush_proposals()?;
+        serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "id": id,
+            "name": name,
+            "role": role,
+            "message": "已生成专家起草卡，等待用户点击「请进项目」后再落盘 .ccode/experts/"
+        }))
+        .map_err(|e| e.to_string())
+    }
+
+    /// P4（§26.4 / §26.10）：请顾问或审稿人给只读第二意见，默认优先选与当前助手不同厂商的只读连接
+    fn handle_consult(&self, args: &Value) -> Result<String, String> {
+        let question = req_str(args, "question", 1200)?;
+        if crate::sessions::redact_sensitive_text(&question) != question {
+            return Err("研讨问题命中疑似密钥或令牌，按合规红线已拒收".into());
+        }
+        let advisor_name = opt_str(args, "advisor", 80).unwrap_or_else(|| "审稿人".into());
+        let dry_run = args.get("dryRun").and_then(|v| v.as_bool()).unwrap_or(false);
+        let root = Path::new(&self.project_root);
+        let project = crate::workspaces::db()
+            .ok()
+            .and_then(|c| crate::projects::list_projects_in(&c).ok())
+            .and_then(|list| {
+                list.into_iter()
+                    .find(|p| crate::paths::same_path(&p.path, &self.project_root))
+            });
+        let profiles = crate::profiles::ProfileStore::existing()
+            .and_then(|s| s.list().ok())
+            .unwrap_or_default();
+
+        let primary_agent = project
+            .as_ref()
+            .and_then(|p| {
+                p.task_bindings
+                    .get("assistant")
+                    .and_then(|b| profiles.iter().find(|pr| pr.id == b.profile).map(|pr| pr.agent.as_str()))
+                    .or(p.default_agent.as_deref())
+            })
+            .unwrap_or("");
+        let (picked, cross_vendor) = pick_cross_vendor_inspect_profile(&profiles, primary_agent);
+
+        if dry_run {
+            return serde_json::to_string_pretty(&json!({
+                "ok": true,
+                "advisor": advisor_name,
+                "crossVendor": cross_vendor,
+                "pickedAgent": picked.map(|p| p.agent.as_str()),
+                "pickedProfile": picked.map(|p| p.name.as_str()),
+            }))
+            .map_err(|e| e.to_string());
+        }
+
+        let Some(profile) = picked else {
+            return Err("尚未配置支持只读看项目的连接（Claude Code / Codex / Kimi / Grok），无法发起只读会诊".into());
+        };
+        let expert_inst = crate::experts::list_experts_at(root)
+            .into_iter()
+            .find(|e| e.name == advisor_name || e.id == advisor_name)
+            .map(|e| e.instructions)
+            .unwrap_or_else(|| "你是本项目的只读审稿人与第二意见顾问，不修改任何文件，逐条给出客观审视意见。".into());
+        let prompt = format!(
+            "{expert_inst}\n\n严格只读，绝不修改任何文件。\n问题：{question}"
+        );
+        let mut cost_usd: Option<f64> = None;
+        let raw = crate::ai::ai_inspect_readonly(
+            profiles.clone(),
+            Some(profile.id.clone()),
+            profile.models.first().cloned(),
+            root,
+            &[],
+            prompt,
+            None,
+            None,
+            Some(&mut cost_usd),
+            &[],
+        )?;
+        let reply = crate::sessions::redact_sensitive_text(&raw);
+        serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "advisor": advisor_name,
+            "agent": profile.agent,
+            "crossVendor": cross_vendor,
+            "costUsd": cost_usd,
+            "reply": reply.chars().take(1500).collect::<String>()
+        }))
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// 跨厂商只读会诊挑选器（§26.4 / §26.10）：优先挑与主助手不同 agent 的进程级只读四家连接，实在没有才退回同家
+pub(crate) fn pick_cross_vendor_inspect_profile<'a>(
+    profiles: &'a [crate::profiles::Profile],
+    primary_agent: &str,
+) -> (Option<&'a crate::profiles::Profile>, bool) {
+    let inspect_candidates: Vec<&crate::profiles::Profile> = profiles
+        .iter()
+        .filter(|p| crate::consult::INSPECT_AGENTS.contains(&p.agent.as_str()))
+        .collect();
+    if let Some(diff) = inspect_candidates
+        .iter()
+        .copied()
+        .find(|p| !primary_agent.is_empty() && p.agent != primary_agent)
+    {
+        return (Some(diff), true);
+    }
+    (inspect_candidates.into_iter().next(), false)
 }
 
 fn req_str(args: &Value, key: &str, max_chars: usize) -> Result<String, String> {
@@ -936,6 +1101,36 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["id"]
             }
+        },
+        {
+            "name": "propose_expert",
+            "description": "起草一位项目顾问（只读）或流程外专家（隔离副本单路）卡片，不直接落盘，等用户点击「请进项目」后再写入 .ccode/experts/<id>.md（每项目上限 6 位，严禁写模型或密钥）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "英文/数字/连字符标识，如 biostat-advisor" },
+                    "name": { "type": "string", "description": "中文岗位名，如 生物统计顾问" },
+                    "role": { "type": "string", "enum": ["advisor", "specialist"], "description": "advisor=只读顾问，specialist=流程外能动手的专家" },
+                    "summary": { "type": "string", "description": "一句话职责" },
+                    "boundary": { "type": "string", "description": "不做什么的边界说明（可省）" },
+                    "deliver": { "type": "string", "description": "交付物或意见形式（可省）" },
+                    "instructions": { "type": "string", "description": "具体工作规范与审查要点" }
+                },
+                "required": ["id", "name", "summary", "instructions"]
+            }
+        },
+        {
+            "name": "consult",
+            "description": "请审稿人或指定顾问提供只读第二意见，默认自动优先挑选与主助手不同厂商的进程级只读连接，绝不修改任何文件。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "question": { "type": "string", "description": "需要第二意见的具体问题" },
+                    "advisor": { "type": "string", "description": "顾问名称或标识，默认「审稿人」" },
+                    "dryRun": { "type": "boolean", "description": "仅检查将选中的跨厂商连接而不发起调用（可省）" }
+                },
+                "required": ["question"]
+            }
         }
     ])
 }
@@ -1023,7 +1218,7 @@ mod tests {
         let list = sess
             .handle_message(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
             .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 19);
 
         let group = sess
             .handle_message(&json!({
@@ -1221,6 +1416,63 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(ask_ok["result"]["isError"], false);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mcp_p4_propose_expert_and_cross_vendor_consult_selection() {
+        let tmp = std::env::temp_dir().join(format!("mesa-mcp-p4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let props = tmp.join("proposals.json");
+        let mut sess = McpSession::new(tmp.to_string_lossy().into_owned(), Some(props.clone()));
+
+        let res = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 40,
+                "method": "tools/call",
+                "params": {
+                    "name": "propose_expert",
+                    "arguments": {
+                        "id": "biostat-adv",
+                        "name": "生物统计顾问",
+                        "role": "advisor",
+                        "summary": "审查临床队列统计检验与多重比较",
+                        "boundary": "只读审阅，不改数据",
+                        "instructions": "检查混合效应模型与功效计算。"
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(res["result"]["isError"], false);
+        let saved: AssistantProposalsDto =
+            serde_json::from_str(&std::fs::read_to_string(&props).unwrap()).unwrap();
+        let pe = saved.proposed_expert.expect("应落盘专家起草提议");
+        assert_eq!(pe.id, "biostat-adv");
+        assert_eq!(pe.role, "advisor");
+
+        // 跨厂商只读连接选择器：主助手为 claude-code 时，应优先挑 codex
+        let make_p = |id: &str, agent: &str| -> crate::profiles::Profile {
+            serde_json::from_value(json!({
+                "id": id,
+                "agent": agent,
+                "name": id,
+                "models": ["m1"],
+                "hasKey": true
+            }))
+            .unwrap()
+        };
+        let list = vec![make_p("p1", "claude-code"), make_p("p2", "codex"), make_p("p3", "qwen")];
+        let (picked, cross) = pick_cross_vendor_inspect_profile(&list, "claude-code");
+        assert!(cross, "有其他只读厂商时应优先跨厂商");
+        assert_eq!(picked.unwrap().agent, "codex");
+
+        let only_claude = vec![make_p("p1", "claude-code"), make_p("p3", "qwen")];
+        let (picked2, cross2) = pick_cross_vendor_inspect_profile(&only_claude, "claude-code");
+        assert!(!cross2, "无其他只读厂商时回落同家只读连接（绝不挑 qwen）");
+        assert_eq!(picked2.unwrap().agent, "claude-code");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
