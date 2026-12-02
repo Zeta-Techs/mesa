@@ -240,6 +240,9 @@ export function mcpEnvRefNames(pairs: ReadonlyArray<{ value: string }>): string[
 
 export function mcpSecretFieldLabel(name: string): string {
   if (name === "CONSENSUS_API_KEY") return "Consensus API 密钥";
+  if (name === "GITHUB_PERSONAL_ACCESS_TOKEN") return "GitHub 个人访问令牌（PAT）";
+  if (name === "CONTEXT7_API_KEY") return "Context7 API 密钥";
+  if (name === "DSN") return "数据库连接串（DSN）";
   return name;
 }
 

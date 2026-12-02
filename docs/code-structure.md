@@ -525,7 +525,7 @@ task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTa
   mcp-presets.ts             # MCP 内置预设表（加预设 = 加一条；密钥一律 ${VAR} 引用；
                              #   remote 填 url/headers，stdio 填 command/args/env，`{home}` 打开表单时展开为家目录、
                              #   `{browser_captures}` 展开为 Mesa 托管浏览器截图目录；需本机安装的用 setup 步骤与只读探测引导，不代装；
-                             #   含 Playwright / Chrome DevTools 官方浏览器验收预设与 isBrowserMcpName / applyBrowserMcpProbe）
+                             #   含 Playwright / Chrome DevTools 浏览器验收、Context7 最新库文档、GitHub 官方托管、DBHub 数据库探查等预设与 isBrowserMcpName / applyBrowserMcpProbe）
   mcp-display.ts             # MCP 页展示纯逻辑：协议徽章固定识别色（stdio 紫/remote 蓝）+ 命令路径智能缩略
                              # （家目录折 ~、段数>3 且 >28 字符才砍中段留首尾）+ 收编条目判定与删除影响面
                              # （isAdoptedMcp/mcpDeleteImpact/mcpOriginLabel，tests/mcp-display.test.ts）+
@@ -1017,7 +1017,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   launch-combos.ts           # 模型菜单「最近在这个项目用过」：按工作目录记 Agent + 连接 + 模型 + 思考档，最多 3 套，localStorage 只存 id（tests/launch-combos.test.ts）
   effort-depth.ts            # 思考档深度 0..1 与一句白话（effortDepth / effortGloss / effortValleyY）；小 M 画在 components/EffortMark.tsx（tests/effort-depth.test.ts）
   token-format.ts            # 聊天变体状态栏的 token 中文计数（千分位 / 万 / 亿，fmtTokensZh）；终端变体仍用 k / M（tests/token-format.test.ts）
-  approval-risk.ts           # 审批卡风险行（2026-11-29）：commandRisks 按段认删文件 / 强推 / 丢改动 / 提权 / 下载即执行 / 改磁盘 / 改权限 / 删库，browserMcpRisks 认浏览器 MCP 访问外部非本机网页 / 执行页面脚本 / 上传本机文件（本机 localhost 零误报），approvalRisk 另判项目外路径与看不见的字符；有风险 noAlways = 不给「本会话都允许」（纯函数，tests/approval-risk.test.ts）
+  approval-risk.ts           # 审批卡风险行（2026-11-29）：commandRisks 按段认删文件 / 强推 / 丢改动 / 提权 / 下载即执行 / 改磁盘 / 改权限 / 删库，browserMcpRisks 认浏览器 MCP 访问外网 / 执行脚本 / 上传文件，databaseMcpRisks 认数据库 MCP 删表 / 删记录 / 写数据（剥单引号字面量，纯 SELECT 零误报），githubMcpRisks 认 GitHub 删分支 / 合并推送 / 对外发评论与 Issue，approvalRisk 另判项目外路径与看不见的字符；有风险 noAlways = 不给「本会话都允许」（纯函数，tests/approval-risk.test.ts）
   chat-decision.ts           # 「等你决定」卡的纯逻辑：连接出问题 → 卡片（connIssueDecision：同家连接最多三个「换到 X」按钮 / 去添加连接 / 先不换，提示按错误种类给另一条路）；Grok 卡在官方登录上 → grokLoginDecision（退出官方登录接着聊 / 先不管）；方案确认卡的认屏与选项在 plan-approval.ts
   connection-snippet.ts      # 编辑连接「配置」视图的表单 ⇄ 片段字段：fieldsFromForm / applyFieldsToForm、gatewayOwnedChanges（地址、密钥、请求参数归网关，改了拦）、snippetFileTag（「打开文件」定位哪个文件）（tests/connection-snippet.test.ts）
   config-file-editor.ts      # 「编辑配置文件」弹层的纯逻辑：ConfigFileDto、formatJsonText（只格式化严格 JSON）、fileHint、dirtyTags（tests/config-file-editor.test.ts）

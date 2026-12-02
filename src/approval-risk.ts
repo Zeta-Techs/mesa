@@ -100,6 +100,63 @@ export function browserMcpRisks(a: ChannelApproval): string[] {
   return notes;
 }
 
+const DB_TOOL_RE =
+  /(?:^|__)(?:dbhub|postgres|postgresql|sqlite|mysql|mariadb|mssql|duckdb)(?:__|$)|(?:^|__|_)(?:execute_sql|run_sql|sql_query|write_query|read_query|query)(?:$)/i;
+const SQL_DDL_DESTRUCTIVE_RE =
+  /(?:^|;)\s*(?:DROP|TRUNCATE|ALTER)\b|\b(?:DROP\s+(?:TABLE|DATABASE|SCHEMA|INDEX|VIEW)|TRUNCATE\s+TABLE)\b/i;
+const SQL_DELETE_RE = /(?:^|;)\s*DELETE\b|\bDELETE\s+FROM\b/i;
+const SQL_WRITE_RE =
+  /(?:^|;)\s*(?:UPDATE|INSERT|REPLACE|MERGE|GRANT|REVOKE)\b|\b(?:UPDATE\s+\S+\s+SET|INSERT\s+INTO)\b/i;
+
+/** 剥掉单引号字符串字面量，避免 SELECT ... WHERE msg = 'DELETE FROM x' 误报 */
+function stripSqlStringLiterals(sql: string): string {
+  return sql.replace(/'(?:''|[^'])*'/g, "''");
+}
+
+/** 数据库 MCP 写操作与删表风险提醒：纯 SELECT / EXPLAIN / SHOW / PRAGMA 零误报 */
+export function databaseMcpRisks(a: ChannelApproval): string[] {
+  const tool = (a.toolName ?? "").trim();
+  if (!tool || !DB_TOOL_RE.test(tool)) return [];
+  const raw = [a.command, a.detail].filter(Boolean).join("\n").trim();
+  if (!raw) return [];
+  const sql = stripSqlStringLiterals(raw);
+  const notes: string[] = [];
+  const add = (n: string) => {
+    if (!notes.includes(n)) notes.push(n);
+  };
+  if (SQL_DDL_DESTRUCTIVE_RE.test(sql)) add("会删除或改动数据库表结构，可能无法恢复");
+  if (SQL_DELETE_RE.test(sql)) add("会删除数据库里的记录，可能无法恢复");
+  if (SQL_WRITE_RE.test(sql)) add("会修改数据库里的数据或权限");
+  return notes;
+}
+
+const GITHUB_DELETE_RE =
+  /(?:^|__|_)(?:delete_branch|delete_file|delete_release|delete_repository)(?:$)/i;
+const GITHUB_PUSH_MERGE_RE =
+  /(?:^|__|_)(?:merge_pull_request|push_files|create_or_update_file|update_pull_request_branch)(?:$)/i;
+const GITHUB_PUBLISH_RE =
+  /(?:^|__|_)(?:create_pull_request|create_issue|update_issue|add_issue_comment|create_pull_request_review|submit_pending_pull_request_review|create_release|create_repository|fork_repository)(?:$)/i;
+
+/** GitHub MCP 对外写操作风险提醒：只读查 PR / Issue / 搜索代码零误报 */
+export function githubMcpRisks(a: ChannelApproval): string[] {
+  const tool = (a.toolName ?? "").trim();
+  if (!tool) return [];
+  const isGithubTool =
+    /(?:^|__)github(?:__|$)/i.test(tool) ||
+    GITHUB_DELETE_RE.test(tool) ||
+    GITHUB_PUSH_MERGE_RE.test(tool) ||
+    GITHUB_PUBLISH_RE.test(tool);
+  if (!isGithubTool) return [];
+  const notes: string[] = [];
+  const add = (n: string) => {
+    if (!notes.includes(n)) notes.push(n);
+  };
+  if (GITHUB_DELETE_RE.test(tool)) add("会在 GitHub 仓库里删除分支、文件或发布版本");
+  if (GITHUB_PUSH_MERGE_RE.test(tool)) add("会直接向 GitHub 远程仓库推送或合并改动");
+  if (GITHUB_PUBLISH_RE.test(tool)) add("会在 GitHub 上对外公开发布或修改评论/PR/Issue");
+  return notes;
+}
+
 export interface ApprovalRisk {
   /** 卡上一条一行的风险说法；空 = 没看出风险 */
   notes: string[];
@@ -112,7 +169,7 @@ export function approvalRisk(a: ChannelApproval | null, cwd: string | null, isWi
   if (!a) return { notes: [], noAlways: false };
   const notes: string[] = [];
   if (a.command) notes.push(...commandRisks(a.command));
-  for (const note of browserMcpRisks(a)) {
+  for (const note of [...browserMcpRisks(a), ...databaseMcpRisks(a), ...githubMcpRisks(a)]) {
     if (!notes.includes(note)) notes.push(note);
   }
   const path = a.path?.trim() || null;

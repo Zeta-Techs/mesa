@@ -356,6 +356,51 @@ export const MCP_PRESETS: McpPreset[] = [
         "点「添加并启用」后新开对话生效。默认使用 --isolated 隔离配置，不碰个人 Chrome 登录态；若不想弹浏览器窗口，可在参数里补一行 --headless。首次启动下载依赖需稍等片刻。",
     },
   },
+  // Context7 官方远程 MCP（upstash/context7）：写代码时实时查主流库与框架的最新官方文档，纯只读。
+  {
+    label: "Context7（查最新代码库文档）",
+    note: "Upstash 官方 Context7 托管 MCP：让各家 CLI 写代码时实时查询各框架与库的最新官方文档，避免用过时 API。纯只读，不填密钥即可直接试用（有匿名频次上限）；高频使用时可在 context7.com 免费申请 API key，在下方请求头添加一行 Authorization = Bearer ${CONTEXT7_API_KEY} 提额。",
+    name: "context7",
+    kind: "remote",
+    url: "https://mcp.context7.com/mcp",
+  },
+  // GitHub 官方托管 MCP（github/github-mcp-server）：直连 api.githubcopilot.com/mcp/，用 Fine-grained PAT 或 OAuth 授权。
+  {
+    label: "GitHub（查 PR 评论、Issue 与仓库）",
+    note: "GitHub 官方托管 MCP：让各家 CLI 直接看 PR 评论、Issue 讨论、CI 失败日志与搜索代码。把 GitHub 个人访问令牌（Fine-grained PAT）填到下方密钥栏即可，密钥加密保存并一次分发给各家 CLI。若只想让 AI 只读、禁止发评论或改仓，请把上方 URL 改为 https://api.githubcopilot.com/mcp/readonly；想改用浏览器 OAuth 登录可删掉下方 Authorization 请求头。",
+    name: "github",
+    kind: "remote",
+    url: "https://api.githubcopilot.com/mcp/",
+    headers: [
+      { key: "Authorization", value: "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" },
+    ],
+  },
+  // Bytebase 开源 DBHub MCP（bytebase/dbhub）：统一连接 SQLite / PostgreSQL / MySQL / MariaDB / SQL Server。
+  // 用同名环境变量 DSN=${DSN}，同时满足 Codex env_vars 同名转发校验与 Mesa 密钥不落明文红线。
+  {
+    label: "DBHub（数据库探查：SQLite / Postgres / MySQL）",
+    note: "Bytebase 开源 DBHub MCP：一套接口查 SQLite、PostgreSQL、MySQL 等数据库表结构与抽样数据。把连接串（DSN）填进下方密钥栏，密钥不落各家 CLI 配置文件。强烈建议使用仅含 SELECT 权限的只读账号；Mesa 审批卡也会自动拦截写库和删表语句。",
+    name: "dbhub",
+    kind: "stdio",
+    command: "npx",
+    args: ["-y", "@bytebase/dbhub@latest"],
+    env: [{ key: "DSN", value: "${DSN}" }],
+    startupTimeoutMs: 30_000,
+    probeKind: "browser",
+    setup: {
+      intro:
+        "通过本地 DBHub 进程连接 SQLite、PostgreSQL、MySQL 等数据库，让各家 CLI 查表结构和采样数据不必手写脚本。连接串会加密存在 Mesa 密钥库里，不以明文写进各家 CLI 配置。",
+      steps: [
+        {
+          id: "npx",
+          label: "安装 Node.js 18 或更新版本（提供 npx 启动 @bytebase/dbhub）",
+          href: NODE_INSTALL,
+        },
+      ],
+      after:
+        "下方密钥栏 DSN 示例：SQLite 填 sqlite:///绝对路径/data.db（或相对路径 sqlite:///./data.db），PostgreSQL 填 postgresql://只读账号:密码@localhost:5432/库名。强烈建议使用只读数据库账号；审批卡会自动对 DROP / DELETE / TRUNCATE / UPDATE / ALTER 等写库语句亮风险提醒。",
+    },
+  },
   // Consensus 官方 hosted MCP（lit-search 技能推荐）；需 Consensus API key。
   // Bearer 后用 ${VAR} 带括号写法：claude/codebuddy/cursor 只插值 ${VAR} 形式（matrix §10.3）
   {

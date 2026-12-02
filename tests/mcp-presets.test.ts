@@ -169,6 +169,36 @@ test("从预设启用跳过本机没装的 agent；检测未就位时不过滤",
   assert.deepEqual(writableMcpAgentIds(["claude", "cursor"], caps, []), ["claude", "cursor"]);
 });
 
+test("高频官方外挂预设：Context7 免密钥只读、GitHub PAT 密钥引用、DBHub 同名 DSN 与单步 npx 探测", () => {
+  const ctx7 = applyMcpPreset(preset("context7"), "/Users/alice", false);
+  assert.equal(ctx7.kind, "remote");
+  assert.equal(ctx7.url, "https://mcp.context7.com/mcp");
+  assert.deepEqual(ctx7.headers, []);
+
+  const gh = applyMcpPreset(preset("github"), "/Users/alice", false);
+  assert.equal(gh.kind, "remote");
+  assert.equal(gh.url, "https://api.githubcopilot.com/mcp/");
+  assert.deepEqual(gh.headers, [
+    { key: "Authorization", value: "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" },
+  ]);
+
+  const db = applyMcpPreset(preset("dbhub"), "/Users/alice", false);
+  assert.equal(db.kind, "stdio");
+  assert.equal(db.command, "npx");
+  assert.ok(db.args.includes("@bytebase/dbhub@latest"));
+  // 同名 DSN=${DSN} 兼容 Codex env_vars 白名单转发且不落明文连接串
+  assert.deepEqual(db.env, [{ key: "DSN", value: "${DSN}" }]);
+  assert.ok(db.setup);
+  const dbReady = applyBrowserMcpProbe(db.setup, {
+    npx: { status: "ok", detail: "Node v22.14.0" },
+    chrome: { status: "missing" },
+    outputDir: "",
+  });
+  assert.equal(dbReady.steps.length, 1);
+  assert.equal(dbReady.steps[0]?.status, "done");
+  assert.match(dbReady.progress ?? "", /已就绪/);
+});
+
 test("remote 预设不依赖家目录、不带 stdio 命令", () => {
   const applied = applyMcpPreset(preset("consensus"), "", false);
   assert.equal(applied.kind, "remote");

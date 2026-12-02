@@ -141,3 +141,107 @@ test("浏览器 MCP 风险：访问外网、页面执行脚本、上传本机文
   );
   assert.deepEqual(uploadRisk, { notes: ["会把本机文件上传到网页"], noAlways: true });
 });
+
+test("数据库与 GitHub MCP 风险：拦截删表/改数据与对外发布/合并/删分支，纯只读零误报", () => {
+  const cwd = "/Users/me/proj";
+  // 数据库纯 SELECT 及字符串字面量里的关键词不误报
+  assert.deepEqual(
+    approvalRisk(
+      {
+        ...base,
+        kind: "other",
+        toolName: "mcp__dbhub__execute_sql",
+        detail: "SELECT id, note FROM logs WHERE note = 'DELETE FROM users; DROP TABLE x' LIMIT 10",
+      },
+      cwd,
+      false,
+    ),
+    { notes: [], noAlways: false },
+  );
+  // 删表与删记录标高风险并禁一律允许
+  assert.deepEqual(
+    approvalRisk(
+      {
+        ...base,
+        kind: "other",
+        toolName: "mcp__dbhub__execute_sql",
+        detail: "DELETE FROM experiments WHERE id = 3; DROP TABLE tmp_cache;",
+      },
+      cwd,
+      false,
+    ),
+    {
+      notes: ["会删除或改动数据库表结构，可能无法恢复", "会删除数据库里的记录，可能无法恢复"],
+      noAlways: true,
+    },
+  );
+  // UPDATE 写数据
+  assert.deepEqual(
+    approvalRisk(
+      {
+        ...base,
+        kind: "other",
+        toolName: "mcp__postgres__query",
+        detail: "UPDATE samples SET label = 'ok' WHERE id = 1",
+      },
+      cwd,
+      false,
+    ),
+    { notes: ["会修改数据库里的数据或权限"], noAlways: true },
+  );
+
+  // GitHub 只读查 PR 零误报
+  assert.deepEqual(
+    approvalRisk(
+      {
+        ...base,
+        kind: "other",
+        toolName: "mcp__github__list_pull_requests",
+        detail: "owner/repo",
+      },
+      cwd,
+      false,
+    ),
+    { notes: [], noAlways: false },
+  );
+  // GitHub 合并 PR / 删除分支 / 发评论标风险
+  assert.deepEqual(
+    approvalRisk(
+      {
+        ...base,
+        kind: "other",
+        toolName: "mcp__github__merge_pull_request",
+        detail: "PR #42",
+      },
+      cwd,
+      false,
+    ),
+    { notes: ["会直接向 GitHub 远程仓库推送或合并改动"], noAlways: true },
+  );
+  assert.deepEqual(
+    approvalRisk(
+      {
+        ...base,
+        kind: "other",
+        toolName: "mcp__github__delete_branch",
+        detail: "feat/old",
+      },
+      cwd,
+      false,
+    ),
+    { notes: ["会在 GitHub 仓库里删除分支、文件或发布版本"], noAlways: true },
+  );
+  assert.deepEqual(
+    approvalRisk(
+      {
+        ...base,
+        kind: "other",
+        toolName: "mcp__github__add_issue_comment",
+        detail: "LGTM",
+      },
+      cwd,
+      false,
+    ),
+    { notes: ["会在 GitHub 上对外公开发布或修改评论/PR/Issue"], noAlways: true },
+  );
+});

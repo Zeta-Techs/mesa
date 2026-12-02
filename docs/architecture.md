@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · MCP 页补齐 Context7 / GitHub / DBHub 三套官方预设与数据库 / GitHub 审批护栏
+
+用户在浏览器验收闭环后进一步拍板同时补齐高频外挂 MCP 预设与对应风险护栏：① `src/mcp-presets.ts` 新增 **Context7**（`https://mcp.context7.com/mcp`，免费只读免密钥可试用）、**GitHub 官方托管 MCP**（`https://api.githubcopilot.com/mcp/`，`Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}` 一次填完分发各家 CLI，说明里注明 `/readonly` 只读端点与 OAuth 切法）与 **DBHub**（`npx -y @bytebase/dbhub@latest` + 同名 `DSN=${DSN}` 满足 Codex `env_vars` 转发规则且不落明文，复用本机 `npx` 只读探测；注意新版 DBHub 已移除 `--readonly` 命令行参数故不写该 flag），`src/mcp-display.ts` 补齐三项中文密钥字段名；② `src/approval-risk.ts` 新增 `databaseMcpRisks`（先剥 SQL 单引号字面量防误报，拦截 `DROP/TRUNCATE/ALTER/DELETE/UPDATE/INSERT/GRANT/REVOKE`，纯 `SELECT` 零误报）与 `githubMcpRisks`（拦截删分支/删文件/合并推送/公开发评论与 PR/Issue，只读查 PR/Issue 零误报），全部接入 `approvalRisk` 并强制 `noAlways: true`。
+
 ### 2026-12-02 · 为各家 CLI 补齐浏览器验证与验收闭环（Playwright / Chrome DevTools MCP 预设 + 截图直显 + 安全护栏 + `web-verify` 技能 + 预览一键验收）
 
 用户询问 Mesa 内运行各家 CLI 时能否像桌面客户端那样操控浏览器做页面验证与验收，拍板走 **路线一（标准浏览器 MCP 一键化 + Mesa 验收体验闭环）** 并一次做齐五块：① **官方预设与只读环境探测**：新增 `src-tauri/src/mcp_browser.rs`（`probe_browser_mcp_setup` 异步命令 + `<config_root>/browser-captures` 托管截图目录及 7 天启动清理），在 `src/mcp-presets.ts` 与 `src/pages/McpPage.tsx` 加入 **Playwright 浏览器验收**（`npx -y @playwright/mcp@latest --isolated` + `PLAYWRIGHT_MCP_OUTPUT_DIR={browser_captures}`，借环境变量避开 macOS `Application Support` 路径含空格导致的 `argsText` 切分坑）与 **Chrome DevTools 调试验收**（`npx -y chrome-devtools-mcp@latest --isolated`）两套隔离预设；② **聊天截图直显**：`src-tauri/src/pdf.rs` 白名单仅追加 Mesa 托管 `browser-captures` 目录（不开放系统 `/tmp`），`src/chat-reply.ts` 升级路径提取以兼容含空格绝对路径并导出 `extractToolResultImagePaths`，`ConversationView.tsx` 在 MCP 工具结果下直接渲染 `<ChatImageCard>` 缩略图与放大查看；③ **安全护栏**：`src/approval-risk.ts` 新增 `browserMcpRisks`，对访问非本机外部网页、网页执行脚本及上传本机文件出中文风险提示并 `noAlways: true`（本机 `localhost`/`127.0.0.1` 零误报）；④ **内置验收规范**：新增 `src-tauri/resources/skills/web-verify/SKILL.md`（登记进 `skills.rs` 与 `skill-list-display.ts`），约束端口检查 → 页面打开 → 控制台与网络报错排查 → 关键交互 → 截图留证 → 登录/验证码/破坏性动作停下交回人；⑤ **一键验收入口**：`RightPanePreview.tsx` 工具栏新增 **验收** 按钮，已开浏览器 MCP 时把当前地址、视口和验收要求一键发入主对话，未开时给出轻提示直跳 MCP 页 Playwright 预设。
