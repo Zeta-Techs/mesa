@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 项目群 P1b 落地：每步待办箱与同类合轮（含按件退回验证结论）、交前自查、下游通知与 K1/K5/K9
+
+落地 `docs/design-expert-roster.md` P1b（岗位行为与 K1/K5/K9）：① 后端新增 `owner_inbox.rs`，每步待办箱落 `<项目根>/.ccode/local/owner-inbox/<步骤键>.jsonl`（顺应 `git_exemptions.rs` `.ccode/local/` 豁免、只追加、持锁读写、出站脱敏），覆盖四种来源（`you / owner:<步> / assistant / mesa`）、同类去重（同一上游多次保存合并、同一新全文只进一次）、`pending → in_round → done` 状态流转与启动失败自动释放；② **§7.3 按件退回技术验证结论**：因 Git 单工作树一轮共享改动树无法对混改同一文件的异类待办无损按件回滚，落地按 §7.3 回退口径——`selectBatchableInboxItems` 仅合并同类待办（上游更新 / 新全文 / 核验拦下合并；你交代的话与跨步补料单按类分轮；实验步永不合轮），并在 `WorkspaceReviewView` 顶部列出本轮认领的全部待办条目支持一键「针对此项退回」；③ `step_loop.rs` `RoundStart.kind` 新增 `inbox` 并记录 `inbox_item_ids`；`workspaces.rs` `merge_workspace` 合并成功后后台完结本步待办并自动向下游待办箱写 `upstream_saved`；④ `owner_self_check_eval` 实现交前自查（`dry_run` 只读窥探不扣次、正式返工最多 2 次、崩溃/撞额度/手动停下不扣次、「待你判断」留给人）；⑤ `project_group.rs` 现算工位事实计数（拍板第 64 条）并把重启前未处理待办并入 `pending_resumes`；⑥ 前端落地群内快捷 `@负责人`（交给他做直写待办箱不调 AI / 问他一句只读）、私聊运行中「排到下一轮」真写待办箱、开工前主动提问、固定三段交差说明、对话页「去负责人页」、K1 待获取分三档（必须下/建议下/可以不下）与纯文本文献传递清单、K5 三大订阅库检索式复制卡、K9 检索评审边界篇优先折叠。
+
 ### 2026-12-02 · 项目群 P1w 落地：专家团页取代工作台、顶栏待处理浮层接管拍板队列、默认启动落点改为「上次待的地方」
 
 落地 `docs/design-expert-roster.md` P1w（§25 专家团页与撤工作台）：① 撤掉旧 `WorkbenchPage` 及专属子组件（`WorkbenchProjectGroup` / `WorkbenchTaskPanel` / `WorkbenchSchedules` / `workbench-hero.ts`），在同一内部页面 id `workbench` 上替换为 `ExpertTeamsPage`（侧栏与灵动岛改名「专家团」、图标 `Users`），直接从 `PIPELINE_TEMPLATES` 与任务包派生内置 6 团、「我的团」及「不套流程」三张小卡，右栏展示成员职责、技能、要你动手、「不做什么」边界（拍板第 65 条）与只读审稿人（P2 落地前不展示默认能自己办的事），支持一键「用这个团开项目」与「请进已有项目」，0 项目时页顶出现首次使用引导；② 顶栏与 Linux 页内 `InboxPopover` 经 `use-inbox-queue.ts` 接管原工作台拍板队列——收件箱与 `pending_review` 待验收目标按项目分组，支持行内「允许一次 / 拒绝」、5 秒撤销窗口与键盘 `J/K/Enter/A/R/E/Esc`；③ 「启动时进入」默认改为 `last-place`（上次待的地方：直接回到上次停留的项目群、负责人私聊或对话页，还没有项目时落到专家团页，正式推翻 2026-10 默认进工作台口径），同步扩展 Rust `settings.rs` `KNOWN_START_PAGES`。

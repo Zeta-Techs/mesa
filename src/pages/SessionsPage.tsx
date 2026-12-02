@@ -2985,8 +2985,46 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                         : `工作区：${selected.workspace}`
                     }
                   >
-                    ⎇ {selected.stepName ?? selected.workspace}
+                    ⎇ {selected.stepName ? `${selected.stepName}的对话` : selected.workspace}
                   </span>
+                )}
+                {selected.stepName && selected.projectPath && (
+                  <button
+                    type="button"
+                    className="shrink-0 rounded-sm bg-cta-pill px-1.5 py-0.5 text-cta-pill-text transition-colors hover:brightness-110"
+                    title={`回到「${selected.stepName}」的负责人私聊页`}
+                    onClick={() => {
+                      const root = selected.projectPath;
+                      const stepName = selected.stepName;
+                      const wsName = selected.workspace;
+                      void invoke<{ config: { steps: { name: string; workspaceName: string }[] } }>(
+                        "read_project_config",
+                        { path: root },
+                      )
+                        .then((read) => {
+                          const idx = read.config.steps.findIndex(
+                            (st) =>
+                              st.name === stepName ||
+                              (wsName && st.workspaceName === wsName),
+                          );
+                          const st = useAppStore.getState();
+                          st.setProjectSurfaceReq("group");
+                          if (idx >= 0) {
+                            st.setOwnerDmReq({ projectRoot: root, stepIndex: idx, nonce: Date.now() });
+                          }
+                          st.setSelectProjectReq(root);
+                          st.setPage("workspaces");
+                        })
+                        .catch(() => {
+                          const st = useAppStore.getState();
+                          st.setProjectSurfaceReq("group");
+                          st.setSelectProjectReq(root);
+                          st.setPage("workspaces");
+                        });
+                    }}
+                  >
+                    去负责人页
+                  </button>
                 )}
                 {selected.forkedFrom && (
                   <button

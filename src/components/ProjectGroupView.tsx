@@ -77,6 +77,9 @@ export default function ProjectGroupView({
   const [previewRelPath, setPreviewRelPath] = useState<string | null>(null);
   const [legacyNoticeHidden, setLegacyNoticeHidden] = useState(false);
   const [assistantAsk, setAssistantAsk] = useState<AssistantAsk | null>(null);
+  const [quickTargetIdx, setQuickTargetIdx] = useState<number>(0);
+  const [quickNote, setQuickNote] = useState("");
+  const [quickBusy, setQuickBusy] = useState(false);
   const threadsSectionRef = useRef<HTMLDivElement>(null);
 
   const openOwnerDm = useCallback(
@@ -334,8 +337,91 @@ export default function ProjectGroupView({
     onOpenThread: (tid: string) => setOpenThreadId(tid),
   };
 
+  async function handleQuickAssignOwner() {
+    const target = overview?.members[quickTargetIdx] ?? overview?.members[0];
+    const text = quickNote.trim();
+    if (!target || !text || quickBusy) return;
+    setQuickBusy(true);
+    try {
+      await invoke("owner_inbox_add", {
+        projectRoot: project.path,
+        input: {
+          stepKey: target.workspaceName || target.name,
+          stepName: target.name,
+          source: "you",
+          kind: "instruction",
+          summary: text,
+        },
+      });
+      setQuickNote("");
+      setLocalTick((n) => n + 1);
+      onRefreshProject();
+      toast(`已放进「${target.shortName}」待办箱（不调 AI，随时可合轮处理）`, "success");
+    } catch (reason) {
+      toast(`写入待办失败：${String(reason)}`, "error");
+    } finally {
+      setQuickBusy(false);
+    }
+  }
+
+  function handleQuickAskOwner() {
+    const target = overview?.members[quickTargetIdx] ?? overview?.members[0];
+    if (!target) return;
+    openOwnerDm(target.stepIndex);
+  }
+
   const streamTop = (
     <div className="space-y-3">
+      {/* §7.8 群里快捷 @负责人：交给他做（直写待办箱，不调 AI） / 问他一句（只读进私聊） */}
+      {overview.members.length > 0 && (
+        <section
+          aria-label="快捷交代或询问负责人"
+          className="ccode-well flex flex-wrap items-center gap-1.5 rounded-xl px-3 py-2 text-xs"
+        >
+          <select
+            aria-label="选择要交代或询问的负责人"
+            value={Math.min(quickTargetIdx, Math.max(0, overview.members.length - 1))}
+            onChange={(e) => setQuickTargetIdx(Number(e.target.value))}
+            className="h-7 max-w-[130px] rounded-md border border-field bg-canvas px-2 text-micro text-l1"
+          >
+            {overview.members.map((m) => (
+              <option key={m.id} value={m.stepIndex}>
+                @{m.shortName}
+                {(m.inboxPendingCount ?? 0) > 0 ? `（待办 ${m.inboxPendingCount}）` : ""}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            value={quickNote}
+            onChange={(e) => setQuickNote(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void handleQuickAssignOwner();
+              }
+            }}
+            placeholder="交代一件要他做的事，或点「问他一句」只读聊聊…"
+            className="h-7 min-w-[160px] flex-1 rounded-md border border-field bg-canvas px-2.5 text-xs text-l1 placeholder:text-l4 focus:border-cta-bd focus:outline-none"
+          />
+          <button
+            type="button"
+            disabled={quickBusy || !quickNote.trim()}
+            onClick={() => void handleQuickAssignOwner()}
+            className={`${secondaryActionClass} !h-7 !px-2.5 !text-micro disabled:opacity-50`}
+          >
+            {quickBusy ? "写入中…" : "交给他做"}
+          </button>
+          <button
+            type="button"
+            onClick={handleQuickAskOwner}
+            className={`${ghostActionClass} !h-7 !px-2 !text-micro`}
+          >
+            问他一句
+          </button>
+        </section>
+      )}
+
       {/* 重启后合并确认卡（拍板第 70 条） */}
       {overview.pendingResumes.length > 0 && (
         <section
@@ -523,7 +609,7 @@ export default function ProjectGroupView({
                   <span className="max-w-full truncate text-xs font-medium text-l1">
                     {member.shortName}
                   </span>
-                  {st.statusLine && (
+                  {(st.statusLine || (member.inboxPendingCount ?? 0) > 0) && (
                     <span
                       className={`max-w-full truncate text-micro ${
                         member.state === "review" ||
@@ -536,7 +622,7 @@ export default function ProjectGroupView({
                             : "text-l4"
                       }`}
                     >
-                      {st.statusLine}
+                      {st.statusLine || `待办 ${member.inboxPendingCount}`}
                     </span>
                   )}
                 </button>

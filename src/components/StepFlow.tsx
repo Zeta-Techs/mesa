@@ -1,6 +1,12 @@
 import { AppWindow, ArrowRight, BookmarkPlus, Check, Compass, Copy, FileText, Maximize2, PanelRight, RotateCcw, Search, X } from "lucide-react";
 import { addProjectKnowledge } from "../assistant-desk";
 import {
+  classifyToFetchItems,
+  FETCH_TIER_META,
+  formatIllRequestList,
+  type FetchPriorityTier,
+} from "../owner-inbox";
+import {
   defaultActionButtonText,
   isEndnoteExportStep,
   matchesPriorityFetch,
@@ -1864,6 +1870,9 @@ export default function StepFlow({
   const [paywallModalOpen, setPaywallModalOpen] = useState(false);
   const [paywallQuery, setPaywallQuery] = useState("");
   const [paywallOnlyMissing, setPaywallOnlyMissing] = useState(false);
+  // P1b K1：待获取三档筛选（必须下 / 建议下 / 可以不下）与大纲内容快照
+  const [paywallTierFilter, setPaywallTierFilter] = useState<"all" | FetchPriorityTier>("all");
+  const [outlineTextForFetch, setOutlineTextForFetch] = useState<string>("");
   const [paywallPriority, setPaywallPriority] = useState<{
     label: string;
     dois: string[];
@@ -1990,6 +1999,22 @@ export default function StepFlow({
     }
     return out;
   }, [toFetchItems, paywallPriority]);
+  const classifiedToFetchMap = useMemo(() => {
+    const classified = classifyToFetchItems(toFetchItems, {
+      outlineMd: outlineTextForFetch,
+      priorityLines: paywallPriorityMatchSet,
+    });
+    return {
+      list: classified,
+      byLine: new Map(classified.map((c) => [c.item.line, c])),
+      counts: {
+        must: classified.filter((c) => c.tier === "must").length,
+        recommended: classified.filter((c) => c.tier === "recommended").length,
+        optional: classified.filter((c) => c.tier === "optional").length,
+      },
+    };
+  }, [toFetchItems, outlineTextForFetch, paywallPriorityMatchSet]);
+
   const visibleToFetchItems = useMemo(() => {
     const terms = paywallQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const filtered = toFetchItems.filter((item) => {
@@ -1998,6 +2023,10 @@ export default function StepFlow({
       if (paywallOnlyMissing && (done || skipped)) return false;
       if (paywallOnlyPriority && paywallPriorityMatchSet.size > 0 && !paywallPriorityMatchSet.has(item.line)) {
         return false;
+      }
+      if (paywallTierFilter !== "all") {
+        const tier = classifiedToFetchMap.byLine.get(item.line)?.tier;
+        if (tier !== paywallTierFilter) return false;
       }
       if (terms.length > 0) {
         const hay = `${item.title} ${item.venue} ${item.url}`.toLowerCase();
@@ -2035,6 +2064,8 @@ export default function StepFlow({
     paywallQuery,
     paywallOnlyMissing,
     paywallOnlyPriority,
+    paywallTierFilter,
+    classifiedToFetchMap,
     paywallPriorityMatchSet,
     paywallSort,
     paywallMetrics,
@@ -2598,12 +2629,18 @@ export default function StepFlow({
     if (!next || paywallList.text != null || paywallList.error) return;
     await loadPaywallList();
   }
-  /** 读 to-fetch.md（步骤工作区优先回落项目根）；恢复展开的挂载路径也走这里 */
+  /** 读 to-fetch.md（步骤工作区优先回落项目根）；同时轻量读 outline.md 供 K1 分三档 */
   async function loadPaywallList() {
     const next = await loadPaywallListSnapshot(projectPath, dataWs);
     paywallListCache.set(paywallCacheKey, next);
     if (next.text != null) paywallListCache.set(projectPath, next);
     setPaywallList((cur) => (samePaywallList(cur, next) ? cur : next));
+    void invoke<{ text: string }>("read_file_preview", {
+      path: `${projectPath.replace(/[\\/]+$/, "")}/outline.md`,
+      root: projectPath,
+    })
+      .then((res) => setOutlineTextForFetch(res.text ?? ""))
+      .catch(() => setOutlineTextForFetch(""));
   }
 
   async function loadPaywallMetrics(text: string) {
@@ -3676,6 +3713,62 @@ export default function StepFlow({
                         仅看未下 {missing}
                       </button>
                     )}
+                    {/* P1b K1：待获取三档筛选（必须下 / 建议下 / 可以不下）与文献传递清单导出 */}
+                    {(["must", "recommended", "optional"] as const).map((tier) => {
+                      const cnt = classifiedToFetchMap.counts[tier];
+                      if (cnt === 0) return null;
+                      const active = paywallTierFilter === tier;
+                      return (
+                        <button
+                          key={tier}
+                          type="button"
+                          title={FETCH_TIER_META[tier].hint}
+                          onClick={() => setPaywallTierFilter((cur) => (cur === tier ? "all" : tier))}
+                          className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
+                            active
+                              ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
+                              : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
+                          }`}
+                        >
+                          {FETCH_TIER_META[tier].label} {cnt}
+                        </button>
+                      );
+                    })}
+                    {missing > 0 && (
+                      <button
+                        type="button"
+                        title="把未下载篇目按优先级整理成纯文本清单，方便直接提交学校图书馆文献传递（不自动联网下载）"
+                        onClick={() => {
+                          const doneSet = new Set(
+                            Object.entries(toFetchDone)
+                              .filter(([, v]) => Boolean(v))
+                              .map(([k]) => Number(k)),
+                          );
+                          const skippedSet = new Set(
+                            toFetchItems
+                              .filter((it) => isToFetchSkipped(it, toFetchSkipped))
+                              .map((it) => it.line),
+                          );
+                          const text = formatIllRequestList(classifiedToFetchMap.list, {
+                            onlyMissing: true,
+                            doneLines: doneSet,
+                            skippedLines: skippedSet,
+                          });
+                          if (!text) {
+                            toast("当前没有缺全文的篇目需要导出", "info");
+                            return;
+                          }
+                          void navigator.clipboard
+                            .writeText(text)
+                            .then(() => toast("已复制文献传递申请清单（可直接提交图书馆）", "success"))
+                            .catch(() => toast("复制失败，请检查剪贴板权限", "error"));
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-hairline bg-inset/60 px-2 py-0.5 text-micro text-l3 transition-colors hover:border-field hover:text-l1"
+                      >
+                        <Copy size={10} strokeWidth={1.8} aria-hidden="true" />
+                        文献传递清单
+                      </button>
+                    )}
                     {paywallPriority && paywallPriorityMatchSet.size > 0 && (
                       <span className="inline-flex items-center gap-0.5">
                         <button
@@ -3815,6 +3908,24 @@ export default function StepFlow({
                           >
                             {displayCitationTitle(item.title)}
                           </button>
+                          {(() => {
+                            const info = classifiedToFetchMap.byLine.get(item.line);
+                            if (!info || done || skipped) return null;
+                            const tone =
+                              info.tier === "must"
+                                ? "bg-warn-bg text-warn-text"
+                                : info.tier === "recommended"
+                                  ? "bg-inset text-l2"
+                                  : "bg-inset/60 text-l4";
+                            return (
+                              <span
+                                title={info.reason}
+                                className={`shrink-0 rounded-sm px-1 text-micro ${tone}`}
+                              >
+                                {FETCH_TIER_META[info.tier].label}
+                              </span>
+                            );
+                          })()}
                           {paywallPriorityMatchSet.has(item.line) && (
                             <span
                               className="shrink-0 rounded-sm bg-cta-pill px-1 text-micro font-medium text-cta-pill-text"

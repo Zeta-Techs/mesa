@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Copy,
   FileText,
   Play,
+  RotateCw,
   Sparkles,
   Wrench,
 } from "lucide-react";
@@ -14,6 +16,11 @@ import {
   formatHistoricalCost,
   type OwnerDmEntryDto,
 } from "../owner-dm";
+import {
+  parseHandbackSections,
+  type OwnerSelfCheckEvalDto,
+  type SubscriptionQueryItem,
+} from "../owner-inbox";
 import {
   decisionAsk,
   formatDecisionAnswer,
@@ -478,9 +485,15 @@ export function OwnerProposeTaskCard({
  */
 export function OwnerHandbackCard({
   member,
+  lastReplyText,
+  selfCheck,
+  onRunSelfCheckRetry,
   onOpenReview,
 }: {
   member: GroupMemberDto;
+  lastReplyText?: string | null;
+  selfCheck?: OwnerSelfCheckEvalDto | null;
+  onRunSelfCheckRetry?: () => void;
   onOpenReview: () => void;
 }) {
   if (
@@ -493,6 +506,7 @@ export function OwnerHandbackCard({
   const isErr = member.state === "conflict" || member.state === "failed";
   const checkTotal =
     member.checksPassed + member.checksBlocked + member.checksNeedsHuman;
+  const handback = parseHandbackSections(lastReplyText);
 
   return (
     <section
@@ -516,16 +530,66 @@ export function OwnerHandbackCard({
                 : `${member.shortName} · 做完了，等你审`}
           </span>
         </div>
-        {member.workspaceId && (
-          <button
-            type="button"
-            onClick={onOpenReview}
-            className={compactPrimaryActionClass}
-          >
-            {member.state === "conflict" ? "去处理冲突" : "去评审"}
-          </button>
-        )}
+        <div className="flex items-center gap-1.5">
+          {selfCheck?.action === "retry" && onRunSelfCheckRetry && (
+            <button
+              type="button"
+              onClick={onRunSelfCheckRetry}
+              className={secondaryActionClass}
+            >
+              <RotateCw size={12} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
+              交回自查改（{selfCheck.attempt}/{selfCheck.maxAttempts}）
+            </button>
+          )}
+          {member.workspaceId && (
+            <button
+              type="button"
+              onClick={onOpenReview}
+              className={compactPrimaryActionClass}
+            >
+              {member.state === "conflict" ? "去处理冲突" : "去评审"}
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* §7.6 固定三段交差说明 */}
+      {handback.structured && (
+        <div className="mt-2.5 space-y-1.5 rounded-lg border border-hairline bg-canvas px-2.5 py-2 text-micro leading-5">
+          {handback.did && (
+            <div>
+              <span className="font-medium text-l1">做了什么：</span>
+              <span className="whitespace-pre-wrap text-l2">{handback.did}</span>
+            </div>
+          )}
+          {handback.needsDecision && (
+            <div>
+              <span className="font-medium text-l1">要你判断的：</span>
+              <span className="whitespace-pre-wrap text-l2">{handback.needsDecision}</span>
+            </div>
+          )}
+          {handback.downstreamImpact && (
+            <div>
+              <span className="font-medium text-l1">对下游的影响：</span>
+              <span className="whitespace-pre-wrap text-l3">{handback.downstreamImpact}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* §7.5 交前自查摘要（最多 2 次，崩溃/撞额度/停下不扣次） */}
+      {selfCheck && (
+        <p
+          className={`mt-2 text-micro ${
+            selfCheck.action === "handback_with_blockers" || selfCheck.action === "retry"
+              ? "text-warn-text"
+              : "text-l3"
+          }`}
+        >
+          {selfCheck.summary}
+        </p>
+      )}
+
       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-micro text-l3">
         {member.ahead > 0 && <span>工作区新增 {member.ahead} 个保存点</span>}
         {checkTotal > 0 && (
@@ -539,6 +603,89 @@ export function OwnerHandbackCard({
           <span className="text-warn-text">{member.failure}</span>
         )}
       </div>
+    </section>
+  );
+}
+
+/**
+ * K5 订阅库检索式清单卡（§23 K5）：
+ * 针对 Web of Science / Embase / Scopus 提供一键复制检索式，用户在学校网络粘贴并导出 RIS 后拖进项目导入，
+ * 绝不代爬订阅库。
+ */
+export function RetrievalQueryCard({
+  queries,
+  onImportRis,
+}: {
+  queries: readonly SubscriptionQueryItem[];
+  onImportRis?: () => void;
+}) {
+  const [copiedDb, setCopiedDb] = useState<string | null>(null);
+
+  async function copyQuery(item: SubscriptionQueryItem) {
+    try {
+      await navigator.clipboard.writeText(item.query);
+      setCopiedDb(item.database);
+      setTimeout(() => setCopiedDb((cur) => (cur === item.database ? null : cur)), 1800);
+    } catch {
+      /* 剪贴板不可用时静默 */
+    }
+  }
+
+  return (
+    <section aria-label="订阅库检索式清单" className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-micro font-medium text-l3">订阅库检索式（复制去学校网查）</h3>
+        {onImportRis && (
+          <button
+            type="button"
+            onClick={onImportRis}
+            className="text-micro text-cta hover:underline"
+          >
+            导入 RIS
+          </button>
+        )}
+      </div>
+      <ul className="space-y-1.5">
+        {queries.map((q) => {
+          const copied = copiedDb === q.database;
+          return (
+            <li
+              key={q.database}
+              className="rounded-lg border border-hairline bg-canvas px-2.5 py-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-l1">
+                  {q.database}
+                  <span className="ml-1.5 text-micro font-normal text-l4">
+                    {q.source === "project" ? "本步已写" : "起手模板"}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyQuery(q)}
+                  className={`${inlineActionClass} !h-6 !px-2 !text-micro`}
+                >
+                  {copied ? (
+                    <>
+                      <Check size={11} strokeWidth={2} className="mr-1 text-ok-text" aria-hidden="true" />
+                      已复制
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={11} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
+                      复制
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-inset/60 px-2 py-1 font-mono text-micro text-l2">
+                {q.query}
+              </pre>
+              <p className="mt-1 text-micro text-l4">{q.exportHint}</p>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

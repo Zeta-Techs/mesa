@@ -16,6 +16,7 @@ import { toast } from "../toast";
 import { IS_WINDOWS } from "../hotkeys";
 import type { GroupMemberDto, GroupOverviewDto } from "../project-group";
 import {
+  buildDecidedSummary,
   buildDmTimelineSections,
   buildOwnerAsideFallbackTranscript,
   consecutiveAdvisorTurns,
@@ -27,6 +28,18 @@ import {
   type OwnerDmRunningMode,
   type OwnerDmSnapshotDto,
 } from "../owner-dm";
+import {
+  buildInboxRoundPrompt,
+  parseSubscriptionQueries,
+  selectBatchableInboxItems,
+  type OwnerInboxItemDto,
+  type OwnerSelfCheckEvalDto,
+  type SubscriptionQueryItem,
+} from "../owner-inbox";
+import { bringLatest } from "../step-latest";
+import { assertRoundable, ensureActive, launchRound, recordRound } from "../step-round";
+import { readResearchLedger } from "../research-report-load";
+import { confirmDialog } from "./ConfirmDialog";
 import {
   projectAgentLaunch,
   projectAgentPrefs,
@@ -156,6 +169,10 @@ export default function OwnerDmView({
     step?: string;
   } | null>(null);
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
+  const [inboxItems, setInboxItems] = useState<OwnerInboxItemDto[]>([]);
+  const [runningInbox, setRunningInbox] = useState(false);
+  const [selfCheck, setSelfCheck] = useState<OwnerSelfCheckEvalDto | null>(null);
+  const [subscriptionQueries, setSubscriptionQueries] = useState<SubscriptionQueryItem[]>([]);
   const streamEndRef = useRef<HTMLDivElement>(null);
 
   const step: ProjectStepDto | undefined = useMemo(() => {
@@ -251,7 +268,8 @@ export default function OwnerDmView({
   const loadAll = useCallback(async () => {
     if (!member) return;
     try {
-      const [cfgRead, draftRes, dmSnap] = await Promise.all([
+      const stepKey = member.workspaceName || member.name;
+      const [cfgRead, draftRes, dmSnap, inboxList] = await Promise.all([
         invoke<ProjectConfigReadDto>("read_project_config", { path: project.path }),
         invoke<TaskDraftDto>("read_task_draft", {
           projectRoot: project.path,
@@ -261,17 +279,50 @@ export default function OwnerDmView({
           projectRoot: project.path,
           stepName: member.name,
         }),
+        invoke<OwnerInboxItemDto[]>("owner_inbox_list", {
+          projectRoot: project.path,
+          stepKey,
+        }).catch(() => [] as OwnerInboxItemDto[]),
       ]);
       setCfg(cfgRead.config);
       setDraft(draftRes);
       setDm(dmSnap);
+      setInboxItems(inboxList);
+      // K5：检索步加载订阅库检索式（优先 papers/queries.md，次选 screening.md，未写则给起手模板）
+      if (member.stepKind === "search") {
+        const searchRoot = workspace?.worktreePath ?? project.path;
+        const qFile =
+          (await readResearchLedger(searchRoot, "papers/queries.md").catch(() => null)) ??
+          (await readResearchLedger(searchRoot, "papers/screening.md").catch(() => null));
+        setSubscriptionQueries(
+          parseSubscriptionQueries(qFile?.text, cfgRead.config.topic ?? project.name),
+        );
+      } else {
+        setSubscriptionQueries([]);
+      }
+      // §7.5：交差待审且存在核验拦下时只读窥探自查状态（dryRun: true 绝不扣次数；点「交回自查改」才正式记次）
+      if (member.state === "review" && member.checksBlocked > 0 && workspace?.worktreePath) {
+        const latestRunId = dmSnap.runs[dmSnap.runs.length - 1]?.runId ?? `rev:${workspace.id}`;
+        const evalRes = await invoke<OwnerSelfCheckEvalDto>("owner_self_check_eval", {
+          projectRoot: project.path,
+          stepKey,
+          stepName: member.name,
+          worktreePath: workspace.worktreePath,
+          roundId: latestRunId,
+          exitKind: "normal",
+          dryRun: true,
+        }).catch(() => null);
+        setSelfCheck(evalRes);
+      } else {
+        setSelfCheck(null);
+      }
       setError(null);
     } catch (reason) {
       setError(String(reason));
     } finally {
       setLoading(false);
     }
-  }, [project.path, member]);
+  }, [project.path, project.name, member, workspace?.id, workspace?.worktreePath]);
 
   useEffect(() => {
     setLoading(true);
@@ -637,19 +688,20 @@ export default function OwnerDmView({
       return;
     }
 
-    // 运行中三态发送（§22.3 #7，拍板第 42 / 66 条）
+    // 运行中三态发送（§22.3 #7，拍板第 42 / 66 条；P1b「排到下一轮」真写入待办箱）
     if (isRunning && runningMode !== "aside") {
-      const targetRunId = workspace
-        ? runIdForPath(terminalRunInputs, workspace.worktreePath, IS_WINDOWS)
-        : null;
-      if (targetRunId) {
+      if (runningMode === "queue") {
         try {
-          await invoke("mail_send", {
-            toRun: targetRunId,
-            text:
-              runningMode === "steer"
-                ? `[插一句] ${raw}`
-                : `[排到下一轮] ${raw}`,
+          const stepKey = member.workspaceName || member.name;
+          await invoke("owner_inbox_add", {
+            projectRoot: project.path,
+            input: {
+              stepKey,
+              stepName: member.name,
+              source: "you",
+              kind: "instruction",
+              summary: raw,
+            },
           });
           await invoke("owner_dm_append", {
             projectRoot: project.path,
@@ -657,18 +709,40 @@ export default function OwnerDmView({
             entry: {
               kind: "system",
               actorName: "你",
-              text:
-                runningMode === "steer"
-                  ? `已插一句捎给正在干活的「${member.shortName}」：${raw}`
-                  : `已排到下一轮交给「${member.shortName}」：${raw}`,
+              text: `已加入「${member.shortName}」待办箱（排到下一轮）：${raw}`,
             },
           });
           setInputText("");
           setLocalTick((n) => n + 1);
-          toast(
-            runningMode === "steer" ? "已捎给正在干活的负责人" : "已排到下一轮",
-            "success",
-          );
+          onRefreshProject();
+          toast("已记进本步待办箱，本轮结束后可一键合轮处理", "success");
+          return;
+        } catch (reason) {
+          toast(`写入待办箱失败：${String(reason)}`, "error");
+          return;
+        }
+      }
+      const targetRunId = workspace
+        ? runIdForPath(terminalRunInputs, workspace.worktreePath, IS_WINDOWS)
+        : null;
+      if (targetRunId) {
+        try {
+          await invoke("mail_send", {
+            toRun: targetRunId,
+            text: `[插一句] ${raw}`,
+          });
+          await invoke("owner_dm_append", {
+            projectRoot: project.path,
+            stepName: member.name,
+            entry: {
+              kind: "system",
+              actorName: "你",
+              text: `已插一句捎给正在干活的「${member.shortName}」：${raw}`,
+            },
+          });
+          setInputText("");
+          setLocalTick((n) => n + 1);
+          toast("已捎给正在干活的负责人", "success");
           return;
         } catch (reason) {
           toast(`捎话失败：${String(reason)}`, "error");
@@ -706,6 +780,106 @@ export default function OwnerDmView({
       setLocalTick((n) => n + 1);
     } catch (reason) {
       toast(`清空失败：${String(reason)}`, "error");
+    }
+  }
+
+  /** P1b §7.3：点一下「处理待办（N 件）」，同类打包认领 → 并入最新 → 拼合轮开场话 → 开轮；任一环节失败自动释放回待办箱 */
+  async function handleRunInboxRound() {
+    if (!member || !step || runningInbox) return;
+    const batch = selectBatchableInboxItems(inboxItems, member.stepKind);
+    if (!batch || batch.items.length === 0) return;
+    if (!workspace) {
+      setInlineKickoffOpen(true);
+      toast("这一步还没开过工作区，先在开工卡确认后开第一轮（待办会一并带上）", "info");
+      return;
+    }
+    const stepKey = member.workspaceName || member.name;
+    const roundId = `inbox-${Date.now().toString(36)}`;
+    const ids = batch.items.map((i) => i.id);
+    setRunningInbox(true);
+    let claimed = false;
+    try {
+      const ws = await ensureActive(workspace, member.name);
+      await assertRoundable(ws, member.name);
+      const got = await bringLatest(ws, member.name, confirmDialog);
+      if (got === null) return;
+      await invoke("owner_inbox_claim", {
+        projectRoot: project.path,
+        stepKey,
+        itemIds: ids,
+        roundId,
+      });
+      claimed = true;
+      const prompt = buildInboxRoundPrompt(member.name, batch.items, {
+        mode: "fresh",
+        mergedLatestNote:
+          got.length > 0
+            ? `开轮前已并入项目最新（${got.slice(0, 4).join("、")}${got.length > 4 ? ` 等 ${got.length} 份文件` : ""}）。`
+            : undefined,
+      });
+      await launchRound(ws, member.name, prompt, memberWorkResolved.launch);
+      await recordRound(project.path, ws, member.name, "inbox", undefined, ids);
+      await invoke("owner_dm_append", {
+        projectRoot: project.path,
+        stepName: member.name,
+        entry: {
+          kind: "system",
+          actorName: "Mesa",
+          text: `已开待办轮（合并 ${batch.items.length} 件待办）：${batch.items.map((i) => i.summary).join("；")}`,
+        },
+      }).catch(() => {});
+      setLocalTick((n) => n + 1);
+      onRefreshProject();
+    } catch (reason) {
+      if (claimed) {
+        await invoke("owner_inbox_release", {
+          projectRoot: project.path,
+          stepKey,
+          roundId,
+        }).catch(() => {});
+      }
+      toast(`开启待办轮失败：${String(reason)}`, "error");
+    } finally {
+      setRunningInbox(false);
+    }
+  }
+
+  /** P1b §7.5：交前自查发现拦下项时，一键交回同一位负责人修改（正式记 1 次，最多 2 次） */
+  async function handleRunSelfCheckRetry() {
+    if (!member || !workspace) return;
+    try {
+      const ws = await ensureActive(workspace, member.name);
+      await assertRoundable(ws, member.name, { allowUnsaved: true });
+      const stepKey = member.workspaceName || member.name;
+      const latestRunId = dm?.runs[dm.runs.length - 1]?.runId ?? `rev:${workspace.id}`;
+      const committed = await invoke<OwnerSelfCheckEvalDto>("owner_self_check_eval", {
+        projectRoot: project.path,
+        stepKey,
+        stepName: member.name,
+        worktreePath: ws.worktreePath,
+        roundId: latestRunId,
+        exitKind: "normal",
+        dryRun: false,
+      });
+      setSelfCheck(committed);
+      if (committed.action !== "retry" || !committed.retryPrompt) {
+        toast(committed.summary, "info");
+        return;
+      }
+      await launchRound(ws, member.name, committed.retryPrompt, memberWorkResolved.launch);
+      await invoke("owner_dm_append", {
+        projectRoot: project.path,
+        stepName: member.name,
+        entry: {
+          kind: "system",
+          actorName: "Mesa",
+          text: committed.summary,
+        },
+      }).catch(() => {});
+      setLocalTick((n) => n + 1);
+      onRefreshProject();
+    } catch (reason) {
+      toast(`交回自查改失败：${String(reason)}`, "error");
     }
   }
 
@@ -932,8 +1106,39 @@ export default function OwnerDmView({
             <>
               <OwnerHandbackCard
                 member={member}
+                lastReplyText={dm?.runs[dm.runs.length - 1]?.lastReplySnippet}
+                selfCheck={selfCheck}
+                onRunSelfCheckRetry={
+                  selfCheck?.action === "retry"
+                    ? () => void handleRunSelfCheckRetry()
+                    : undefined
+                }
                 onOpenReview={() => member.workspaceId && onOpenReviewWorkspace(member.workspaceId)}
               />
+
+              {/* §7.4 开工前它来问你：上一步已保存、本步未开工且还有未拍板决定时，负责人主动先问 */}
+              {step &&
+                !workspace &&
+                member.stepIndex > 0 &&
+                overview.members[member.stepIndex - 1]?.saved &&
+                buildDecidedSummary(cfg, step, draftText).unanswered.length > 0 && (
+                  <div
+                    aria-label="开工前主动提问提示"
+                    className="ccode-well flex items-start gap-2.5 rounded-xl border border-cta-bd/30 px-3.5 py-2.5 text-xs"
+                  >
+                    <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-cta-pill text-micro font-medium text-cta-pill-text">
+                      {member.avatar}
+                    </span>
+                    <div className="min-w-0 flex-1 leading-5 text-l2">
+                      <span className="font-medium text-l1">{member.shortName}</span>：上一步「
+                      {overview.members[member.stepIndex - 1].shortName}」已经保存了。开工前请先帮我定一下下面还没拍板的{" "}
+                      <strong className="font-medium text-l1">
+                        {buildDecidedSummary(cfg, step, draftText).unanswered.length}
+                      </strong>{" "}
+                      件事，每项我都附了建议，选好就能直接开工。
+                    </div>
+                  </div>
+                )}
 
               {step && (
                 <OwnerDecisionCard
@@ -1421,6 +1626,18 @@ export default function OwnerDmView({
             onRefreshProject();
             setLocalTick((n) => n + 1);
           }}
+          inboxItems={inboxItems}
+          onRunInboxRound={() => void handleRunInboxRound()}
+          runningInbox={runningInbox}
+          subscriptionQueries={subscriptionQueries}
+          onImportRis={
+            member.stepKind === "search"
+              ? () => {
+                  toast("把导出的 RIS / 题录文件直接拖进本页，或点右侧「项目文件」添加即可", "info");
+                  onRequestChrome?.("settings");
+                }
+              : undefined
+          }
         />
       )}
 

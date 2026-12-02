@@ -156,7 +156,7 @@ export function chainWhere(
   return saved && Date.parse(saved) > Date.parse(since) ? { kind: "done" } : { kind: "waiting", step: prev };
 }
 
-export type RoundCause = "first" | "rework" | "followup" | "fresh" | "manual" | "comments" | "catchup";
+export type RoundCause = "first" | "rework" | "followup" | "fresh" | "manual" | "comments" | "catchup" | "inbox";
 
 export type DiffLine = { kind: "add" | "del" | "ctx" | "gap"; text: string };
 
@@ -647,6 +647,8 @@ export function roundCauseLabel(cause: RoundCause): string {
       return "处理批注";
     case "catchup":
       return "补读全文";
+    case "inbox":
+      return "待办轮";
   }
 }
 

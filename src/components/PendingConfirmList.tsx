@@ -43,6 +43,7 @@ import {
   notePathForRecord,
   paperHasDoiPdf,
   parseIncludedRecords,
+  partitionBorderlineRecords,
   patchIncludedJson,
   patchIncludedMd,
   pendingConfirmCleared,
@@ -176,6 +177,9 @@ export default forwardRef<PendingConfirmHandle, {
   const [metricsLoading, setMetricsLoading] = useState(false);
   const [excludedOpen, setExcludedOpen] = useState(false);
   const [includedAllOpen, setIncludedAllOpen] = useState(false);
+  // P1b K9：检索评审大窗默认优先把边界篇置顶，高确定性明确纳入折叠在下面
+  const [borderlineFirst, setBorderlineFirst] = useState(() => fill);
+  const [clearExpanded, setClearExpanded] = useState(false);
   const [query, setQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState<ScreeningQuickFilter>("all");
   const [openAbstracts, setOpenAbstracts] = useState<Set<string>>(new Set());
@@ -769,9 +773,25 @@ export default forwardRef<PendingConfirmHandle, {
   const includedView = shown(
     records.filter((row) => row.decision === "included" || removedHere.has(includedRecordKey(row))),
   ).filter(matchRow);
+  // P1b K9：边界篇分桶（仅依据检索标注 / 补检新增 / 弱理由或仅摘要 / 缺摘要，由程序确定性排序）
+  const borderlinePart = partitionBorderlineRecords(includedView, newKeys);
+  const useBorderlineSplit =
+    borderlineFirst &&
+    !filtering &&
+    borderlinePart.borderline.length > 0 &&
+    borderlinePart.clear.length > 0;
   // 已纳入一长串平铺会把下面按钮挤出视野：非筛选态且非大窗时默认先列前 20 篇
-  const includedFolded = !fill && !filtering && !includedAllOpen && includedView.length > INCLUDED_PREVIEW + INCLUDED_FOLD_SLACK;
-  const includedVisible = includedFolded ? includedView.slice(0, INCLUDED_PREVIEW) : includedView;
+  const includedFolded = !useBorderlineSplit && !fill && !filtering && !includedAllOpen && includedView.length > INCLUDED_PREVIEW + INCLUDED_FOLD_SLACK;
+  const includedVisible = useBorderlineSplit
+    ? clearExpanded
+      ? [...borderlinePart.borderline.map((b) => b.row), ...borderlinePart.clear]
+      : borderlinePart.borderline.map((b) => b.row)
+    : includedFolded
+      ? includedView.slice(0, INCLUDED_PREVIEW)
+      : includedView;
+  const borderlineTagByKey = new Map(
+    borderlinePart.borderline.map((b) => [includedRecordKey(b.row), b.tag]),
+  );
   const includedVisibleActive = includedVisible.filter((row) => row.decision === "included");
   const excludedShown = shown(
     records.filter((row) => row.decision === "excluded" || restoredHere.has(includedRecordKey(row))),
@@ -1064,6 +1084,20 @@ export default forwardRef<PendingConfirmHandle, {
           ? ` · 本轮新增 ${included.filter((row) => newKeys.has(includedRecordKey(row))).length}（排在最前）`
           : ""}
       </p>
+      {borderlinePart.borderline.length > 0 && borderlinePart.clear.length > 0 && !filtering && (
+        <button
+          type="button"
+          onClick={() => setBorderlineFirst((v) => !v)}
+          title="优先列出理由偏弱、仅摘要或补检新增的边界篇，高确定性篇目折叠在下方"
+          className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
+            borderlineFirst
+              ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
+              : "border-hairline bg-inset/60 text-l3 hover:text-l1"
+          }`}
+        >
+          边界篇优先（{borderlinePart.borderline.length}）
+        </button>
+      )}
       <button
         type="button"
         disabled={includingAll || includedOrderKeys.length === 0}
@@ -1307,17 +1341,25 @@ export default forwardRef<PendingConfirmHandle, {
                   true,
                 );
               }
+              const bTag = useBorderlineSplit ? borderlineTagByKey.get(key) : null;
               return rowBody(
                 row,
-                <button
-                  type="button"
-                  disabled={busyKey === key || includingAll}
-                  onClick={() => void removeRow(row)}
-                  title="改成排除，并从纳入清单和待获取里拿掉。笔记和引文不动。"
-                  className="rounded-sm px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
-                >
-                  {busyKey === key ? "移出中…" : "移出"}
-                </button>,
+                <div className="flex items-center gap-1.5">
+                  {bTag && (
+                    <span className="rounded bg-warn-bg px-1.5 py-px text-micro text-warn-text">
+                      {bTag}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busyKey === key || includingAll}
+                    onClick={() => void removeRow(row)}
+                    title="改成排除，并从纳入清单和待获取里拿掉。笔记和引文不动。"
+                    className="rounded-sm px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
+                  >
+                    {busyKey === key ? "移出中…" : "移出"}
+                  </button>
+                </div>,
                 {
                   picked: pickedIncluded,
                   toggle: (k, shift) => toggleWithRange(setPickedIncluded, includedAnchorRef, includedOrderKeys, k, shift),
@@ -1326,6 +1368,18 @@ export default forwardRef<PendingConfirmHandle, {
               );
             })}
           </ul>
+          {useBorderlineSplit && (
+            <button
+              type="button"
+              onClick={() => setClearExpanded((v) => !v)}
+              aria-expanded={clearExpanded}
+              className="mt-1.5 text-micro text-l3 hover:text-l1"
+            >
+              {clearExpanded
+                ? `收起其余明确纳入（${borderlinePart.clear.length} 篇）`
+                : `展开其余明确纳入（${borderlinePart.clear.length} 篇，上方先列 ${borderlinePart.borderline.length} 篇边界篇）`}
+            </button>
+          )}
           {includedFolded && (
             <button
               type="button"

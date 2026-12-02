@@ -208,6 +208,8 @@ export interface IncludedRecord {
   pdf?: string;
   /** 文献类型（综述回路三期，检索时判、人可改）：review / research / other；没标不出这个键。不进任何 RIS */
   kind?: string;
+  /** P1b K9：检索交差标出的边界篇（纳入理由弱 / 仅按摘要判 / 补检新增）；Mesa 只按它优先排序 */
+  borderline?: boolean;
 }
 
 function stringField(rec: Record<string, unknown>, keys: string[]): string {
@@ -739,6 +741,10 @@ export function parseIncludedRecords(text: string): IncludedRecord[] {
       language: stringField(rec, ["language"]),
       ...(stringField(rec, ["pdf"]) ? { pdf: stringField(rec, ["pdf"]) } : {}),
       ...(stringField(rec, ["kind"]) ? { kind: stringField(rec, ["kind"]) } : {}),
+      ...(rec.borderline === true ||
+      stringField(rec, ["tier", "confidence"]).toLowerCase() === "borderline"
+        ? { borderline: true }
+        : {}),
     });
   }
   return out;
@@ -1422,4 +1428,38 @@ export function pickRangeKeys(
   if (a < 0 || b < 0) return [targetKey];
   const [from, to] = a <= b ? [a, b] : [b, a];
   return orderedKeys.slice(from, to + 1);
+}
+
+const BORDERLINE_REASON_RE =
+  /边界|勉强|存疑|待确认|仅按摘要|仅摘要|摘要判|理由较弱|弱相关|borderline|abstract\s*only|weak\s+inclusion/i;
+
+/**
+ * P1b K9：判断一篇已纳入记录是否属于「边界篇」（先列给人审，其余高确定性篇目默认折叠）：
+ * 仅依据检索交差标注、纳入理由关键词、仅摘要线索或本轮补检新增，由程序确定性归类。
+ */
+export function borderlineTagOf(
+  row: Pick<IncludedRecord, "id" | "title" | "reason" | "abstract" | "borderline">,
+  newKeys?: ReadonlySet<string>,
+): string | null {
+  if (row.borderline) return "检索标为边界";
+  if (newKeys && newKeys.has(includedRecordKey(row))) return "补检新增";
+  if (BORDERLINE_REASON_RE.test(row.reason)) return "理由偏弱 / 仅摘要";
+  if (!hasReadableAbstract(row.abstract)) return "缺摘要";
+  return null;
+}
+
+export function partitionBorderlineRecords<
+  T extends Pick<IncludedRecord, "id" | "title" | "reason" | "abstract" | "borderline">,
+>(
+  rows: readonly T[],
+  newKeys?: ReadonlySet<string>,
+): { borderline: Array<{ row: T; tag: string }>; clear: T[] } {
+  const borderline: Array<{ row: T; tag: string }> = [];
+  const clear: T[] = [];
+  for (const row of rows) {
+    const tag = borderlineTagOf(row, newKeys);
+    if (tag) borderline.push({ row, tag });
+    else clear.push(row);
+  }
+  return { borderline, clear };
 }

@@ -105,6 +105,7 @@ mod project_mail;
 mod split_plan;
 mod project_assistant;
 mod project_group;
+mod owner_inbox;
 mod assistant_state;
 mod assistant_mcp;
 mod consult;
@@ -1059,6 +1060,13 @@ pub fn run() {
             project_group::owner_dm_append,
             project_group::owner_dm_update_card,
             project_group::owner_dm_clear,
+            owner_inbox::owner_inbox_list,
+            owner_inbox::owner_inbox_add,
+            owner_inbox::owner_inbox_claim,
+            owner_inbox::owner_inbox_release,
+            owner_inbox::owner_inbox_complete,
+            owner_inbox::owner_self_check_eval,
+            owner_inbox::owner_fact_stats,
             sleep_guard::sleep_guard_set_interactive,
             sleep_guard::sleep_guard_active,
             consult::consult_create,

@@ -95,6 +95,12 @@ pub struct GroupMemberDto {
     pub failure: Option<String>,
     pub has_uncommitted: bool,
     pub ahead: u32,
+    /// P1b：本步待办箱当前 pending 件数
+    #[serde(default)]
+    pub inbox_pending_count: usize,
+    /// P1b / 拍板第 64 条：工位事实计数（交了几轮 / 原样保存 / 退回 / 核验拦下）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact_stats: Option<crate::owner_inbox::OwnerFactStatsDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -794,6 +800,7 @@ fn load_snapshot(project_root: &str, process_started_override: Option<String>) -
         .map(|s| (s.name, s.provides))
         .collect();
     let human_states = list_human_task_states_at(&root);
+    let _ = crate::owner_inbox::sync_new_fulltext_at(&root);
 
     Ok(Snapshot {
         root_str,
@@ -880,6 +887,17 @@ fn build_members(snap: &Snapshot) -> Vec<GroupMemberDto> {
                 } else {
                     ("open", "进行中")
                 };
+                let step_key = crate::owner_inbox::step_key_for(step);
+                let inbox_pending_count = crate::owner_inbox::read_inbox_at(&snap.root, &step_key)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|i| i.status == "pending")
+                    .count();
+                let fact_stats = Some(crate::owner_inbox::compute_owner_fact_stats_at(
+                    &snap.root,
+                    step,
+                    ahead,
+                ));
                 GroupMemberDto {
                     id: format!("step:{}", step.workspace_name),
                     step_index: idx,
@@ -909,8 +927,21 @@ fn build_members(snap: &Snapshot) -> Vec<GroupMemberDto> {
                     failure,
                     has_uncommitted: uncommitted,
                     ahead,
+                    inbox_pending_count,
+                    fact_stats,
                 }
             } else if let Some(arch) = archived_merged {
+                let step_key = crate::owner_inbox::step_key_for(step);
+                let inbox_pending_count = crate::owner_inbox::read_inbox_at(&snap.root, &step_key)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|i| i.status == "pending")
+                    .count();
+                let fact_stats = Some(crate::owner_inbox::compute_owner_fact_stats_at(
+                    &snap.root,
+                    step,
+                    0,
+                ));
                 GroupMemberDto {
                     id: format!("step:{}", step.workspace_name),
                     step_index: idx,
@@ -940,9 +971,22 @@ fn build_members(snap: &Snapshot) -> Vec<GroupMemberDto> {
                     failure: None,
                     has_uncommitted: false,
                     ahead: 0,
+                    inbox_pending_count,
+                    fact_stats,
                 }
             } else {
                 let saved = step.seed_complete;
+                let step_key = crate::owner_inbox::step_key_for(step);
+                let inbox_pending_count = crate::owner_inbox::read_inbox_at(&snap.root, &step_key)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|i| i.status == "pending")
+                    .count();
+                let fact_stats = Some(crate::owner_inbox::compute_owner_fact_stats_at(
+                    &snap.root,
+                    step,
+                    0,
+                ));
                 GroupMemberDto {
                     id: format!("step:{}", step.workspace_name),
                     step_index: idx,
@@ -972,6 +1016,8 @@ fn build_members(snap: &Snapshot) -> Vec<GroupMemberDto> {
                     failure: None,
                     has_uncommitted: false,
                     ahead: 0,
+                    inbox_pending_count,
+                    fact_stats,
                 }
             }
         })
@@ -2081,6 +2127,41 @@ fn build_overview_from_snapshot(snap: &Snapshot) -> GroupOverviewDto {
     sort_threads(&mut active_threads);
     sort_threads(&mut archived_threads);
     archived_threads.truncate(ARCHIVED_THREAD_CAP);
+
+    // P1b（拍板第 70 条）：重启前遗留在待办箱的待处理事项一并并入重启合并确认卡
+    for (idx, _step_name, items) in crate::owner_inbox::pending_inbox_before_start_at(
+        &snap.root,
+        &snap.cfg.steps,
+        &snap.process_started_at,
+    ) {
+        let Some(member) = members.get(idx) else { continue };
+        let latest_at = items
+            .iter()
+            .map(|i| i.at.as_str())
+            .max()
+            .unwrap_or("")
+            .to_string();
+        let key = format!("inbox:{}:{}", member.workspace_name, latest_at);
+        if snap.ui_state.dismissed_resumes.iter().any(|k| k == &key) {
+            continue;
+        }
+        let preview: Vec<&str> = items.iter().take(2).map(|i| i.summary.as_str()).collect();
+        let summary = if items.len() > 2 {
+            format!("{} 等 {} 件待办", preview.join("；"), items.len())
+        } else {
+            preview.join("；")
+        };
+        pending_resumes.push(GroupPendingResumeDto {
+            key,
+            thread_id: format!("owner-inbox:{idx}"),
+            thread_title: format!("{} · 待办 {} 件", member.short_name, items.len()),
+            from_step: "待办箱".into(),
+            next_step: member.short_name.clone(),
+            next_step_n: Some(member.step_n),
+            saved_at: latest_at,
+            summary,
+        });
+    }
 
     let todos = build_todos(snap, &members, &active_threads, &pending_resumes);
     let has_pipeline = !snap.cfg.steps.is_empty();
@@ -3245,6 +3326,7 @@ mod tests {
             step: "文献检索与筛选".into(),
             kind: "rework".into(),
             rework_id: Some("rw-mix".into()),
+            inbox_item_ids: Vec::new(),
             at: "2026-12-01T10:01:00+08:00".into(),
         });
         snap.rounds.push(RoundStart {
@@ -3252,6 +3334,7 @@ mod tests {
             step: "文献检索与筛选".into(),
             kind: "fresh".into(),
             rework_id: None,
+            inbox_item_ids: Vec::new(),
             at: "2026-12-01T10:20:00+08:00".into(),
         });
         let ov = build_overview_from_snapshot(&snap);

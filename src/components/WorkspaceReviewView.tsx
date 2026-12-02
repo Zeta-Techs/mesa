@@ -39,6 +39,12 @@ import {
   writingScanSourcePath,
   type WritingReviewHit,
 } from "../draft-review";
+import {
+  inboxKindLabel,
+  inboxSourceLabel,
+  PER_ITEM_RETURN_VERIFICATION_NOTE,
+  type OwnerInboxItemDto,
+} from "../owner-inbox";
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
 import { stepSlotKey, taskBindingLaunch } from "../project-agents";
 import ProjectFilePreview from "./ProjectFilePreview";
@@ -1423,6 +1429,8 @@ function LiveWorkspaceReviewView({
     null,
   );
   const [showBlockers, setShowBlockers] = useState(false);
+  // P1b §7.3：本轮待办轮认领的待办清单（供评审页逐条对照与定向写退回意见）
+  const [roundInboxItems, setRoundInboxItems] = useState<OwnerInboxItemDto[]>([]);
   // 主仓脏拦截的内联快速提交：repoPath 取工作区所属主仓库，面板不跳转页面
   const [repoPath, setRepoPath] = useState<string | null>(null);
   const [mainCommitOpen, setMainCommitOpen] = useState(false);
@@ -1861,6 +1869,32 @@ function LiveWorkspaceReviewView({
       stale = true;
     };
   }, [worktreePath]);
+
+  // P1b §7.3：加载本步当前待办轮认领的待办清单，供评审页逐条对照与定向退回
+  useEffect(() => {
+    let stale = false;
+    const step = researchContext?.step;
+    if (!repoPath || !step) {
+      setRoundInboxItems([]);
+      return;
+    }
+    const stepKey = step.workspaceName || step.name;
+    void invoke<OwnerInboxItemDto[]>("owner_inbox_list", {
+      projectRoot: repoPath,
+      stepKey,
+    })
+      .then((list) => {
+        if (!stale) {
+          setRoundInboxItems(list.filter((it) => it.status === "in_round"));
+        }
+      })
+      .catch(() => {
+        if (!stale) setRoundInboxItems([]);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [repoPath, researchContext?.step?.name, researchContext?.step?.workspaceName, revision]);
 
   // 合并成功后定位流水线下一步，同时检查本步是否有未处理的「后续建议」或刚解锁的「保存后可做」：
   // 当前步 = 与本工作区同名的步骤；下一步 = 其后第一个尚未开步的步骤。
@@ -3475,6 +3509,48 @@ function LiveWorkspaceReviewView({
             )}
           </div>
         </div>
+
+        {/* P1b §7.3：本轮待办清单（单工作树只合并同类待办；评审页逐条列出来源并支持针对某项写退回意见） */}
+        {roundInboxItems.length > 0 && (
+          <div
+            aria-label="本轮待办清单"
+            title={PER_ITEM_RETURN_VERIFICATION_NOTE}
+            className="flex flex-wrap items-center gap-2 border-t border-hairline bg-inset/40 px-3 py-1.5 text-micro"
+          >
+            <span className="shrink-0 font-medium text-l2">
+              本轮合并处理 {roundInboxItems.length} 件待办：
+            </span>
+            <ul className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              {roundInboxItems.map((it) => (
+                <li
+                  key={it.id}
+                  className="inline-flex max-w-[320px] items-center gap-1.5 rounded-md border border-hairline bg-canvas px-2 py-0.5 text-l2"
+                >
+                  <span className="shrink-0 text-l4">
+                    {inboxSourceLabel(it.source)} · {inboxKindLabel(it.kind)}
+                  </span>
+                  <span className="truncate text-l1" title={it.summary}>
+                    {it.summary}
+                  </span>
+                  {canReturn && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReviewNotes((cur) =>
+                          appendReviewLine(cur, `[针对「${it.summary}」] `),
+                        );
+                        setNotesOpen(true);
+                      }}
+                      className="shrink-0 text-cta hover:underline"
+                    >
+                      针对此项退回
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* 条件工具行：仅冲突批量选边或有未提交改动需要写提交说明时展开；平时收进顶栏摘要，省去整行冗余 */}
         {diff && (conflictMode || hasUncommitted) && (

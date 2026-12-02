@@ -461,6 +461,8 @@ export function renderTaskMd(
     "派生产物只写本工作区产物目录（评审合并后自动进项目根对应目录）；文献 PDF 写项目根 papers/。绕开这两条（例如派生产物直写项目根）的产物属于未验收产物，不保证保留。",
     // 2026-11-21 用户：对话结尾给了很多执行建议，回到任务面板不知下一步该点什么
     "收尾提交前顺手在本工作区写一份 `.ccode/next-actions.json`（不进 git，供 Mesa 步骤卡展示「下一步建议」导航卡）：字段 `{ \"readiness\": \"ready\"|\"blocked\", \"summary\": \"一句话主线结论\", \"optional\": [{\"id\":\"...\",\"label\":\"一句话做什么\",\"detail\":\"可选补充\",\"action\":\"fetch_pdf\"|\"return_step\"|\"remember\"|\"open_file\"|\"spot_check\"|\"confirm_pending\"|\"continue_chat\",\"buttonText\":\"短按钮名\",\"targetStep\":\"退回目标步骤名\",\"topics\":\"预填退回/找新文献主题\",\"reads\":\"补文献时预填精读已有的篇目\",\"reason\":\"预填退回原因\",\"priorityDois\":[\"优先补全文的DOI\"],\"memoryText\":\"要记进项目知识的一句话\",\"file\":\"相对路径\"}], \"handedOff\": \"已写入交接文件、无需人现在操心的一句话\" }`（其中 `spot_check` 仅限精读步「抽查 3 篇笔记」面板；打开图表清单、核对报告等文件一律用 `open_file` 配 `file`）；没有顺手可做项时 `optional` 留空数组。",
+    // P1b（§7.6）：负责人交差说明固定三段与接单复述（精简口径，控 TASK.md 体积）
+    "接多项待办先简复述；每轮交差末尾按「做了什么 / 要你判断的 / 对下游的影响」三段写清。",
   );
   return `${lines.join("\n")}\n`;
 }
