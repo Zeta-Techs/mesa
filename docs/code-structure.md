@@ -600,6 +600,7 @@ components/RememberRuleCard.tsx    # §7.7 / #63「记住你的口径」长期�
 experts.ts                 # 项目顾问与流程外专家纯逻辑（P4 §17.6–17.7 / 附录 A）：DTO 镜像、6 位上限、只读边界与禁止键剥除文案（tests/experts.test.ts）
 components/AddExpertModal.tsx      # 成员页签「＋ 请一位专家」三入口弹框：内置挑选 / 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示剥除字段）/ 自定义填写（tests/experts-ui.test.ts）
 components/GroupConsultCard.tsx    # 项目群只读研讨线程卡（§17.5）：展示参与人数、回答进度、每位一句结论与同模型族提示，不总结不投票（tests/experts-ui.test.ts）
+p5-group.ts                # 流程外专家单路任务、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
 expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡、文件夹名清洗）（tests/expert-teams.test.ts）
   workbench-queue.ts         # 拍板队列纯逻辑（2026-10-27 起，P1w 改由顶栏待处理浮层复用）：收件箱条目 + 待验收目标分三档稳定排序、groupQueueRowsByProject 按项目分组并按最急等级排、

@@ -69,12 +69,15 @@ import {
 import { beginAskAi } from "./AskAiModal";
 import { AGENTS, type AgentCapabilitiesDto, type GrantNetwork } from "../types";
 import type {
+  ProjectConfigReadDto,
+  ProjectStepDto,
   RunRecordDto,
   ScheduleDto,
   SchedulerRunDonePayload,
   SkillDto,
   WatchSkillDraftDto,
 } from "../types";
+import { resolveScheduleAssignee } from "../p5-group";
 import { SubscriptionsModal } from "./LitWatchCard";
 import type { WatchSubscriptionDto } from "../lit-watch";
 import { headlessWriteBlocked, headlessWriteCaution, headlessWriteNote } from "../agent-caps";
@@ -427,7 +430,22 @@ function CreateScheduleModal({
   const [cadence, setCadence] = useState<CadenceValue>(DEFAULT_CADENCE);
   const [profileId, setProfileId] = useState("");
   const [modelId, setModelId] = useState("");
+  const [projectSteps, setProjectSteps] = useState<ProjectStepDto[]>([]);
+  const [linkedStep, setLinkedStep] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot })
+      .then((read) => {
+        const steps = read.config.steps ?? [];
+        setProjectSteps(steps);
+        if (steps.length > 0) {
+          const def = resolveScheduleAssignee({ skill, linkedStep: null }, steps);
+          if (def) setLinkedStep((cur) => cur || def.stepName);
+        }
+      })
+      .catch(() => setProjectSteps([]));
+  }, [projectRoot, skill]);
   const [busy, setBusy] = useState(false);
   // 关键词跟着任务走：新建时还没有任务 id，订阅在建好后从任务行打开。
   // 事件规则（2026-11-02）：「什么时候跑」可选本机事件；新建默认只记录，看过记录再改成直接跑
@@ -536,7 +554,7 @@ function CreateScheduleModal({
           ...fields,
           profileId: profileId || null,
           model: modelId || null,
-          linkedStep: null,
+          linkedStep: linkedStep.trim() || null,
           event: byEvent
             ? {
                 kind: trigger,
@@ -620,6 +638,27 @@ function CreateScheduleModal({
               required
               placeholder="例如：每天查各家服务商有没有上新模型、参数有没有变，对照项目里的表格列出差异。先写进待审核清单，不要直接改表。"
             />
+          </label>
+        )}
+        {!isNew && projectSteps.length > 0 && (
+          <label className="mb-3 block text-sm">
+            <span className="mb-1 block text-xs text-l3">交给谁（定时职责归属）</span>
+            <select
+              aria-label="交给哪位步骤负责人"
+              className={fieldClass}
+              value={linkedStep}
+              onChange={(e) => setLinkedStep(e.target.value)}
+            >
+              <option value="">自动按技能归属（文献雷达默认归检索负责人）</option>
+              {projectSteps.map((st) => (
+                <option key={st.name} value={st.name}>
+                  {st.name}
+                </option>
+              ))}
+            </select>
+            <span className="mt-1 block text-micro text-l4">
+              跑完有新内容时，结果会自动记进这位负责人的待办箱，并在项目群里开一条动态。
+            </span>
           </label>
         )}
         {canEvent && (
@@ -1438,6 +1477,13 @@ export default function ScheduleSection({
     null,
   );
   const [skills, setSkills] = useState<SkillDto[]>([]);
+  const [projectSteps, setProjectSteps] = useState<ProjectStepDto[]>([]);
+
+  useEffect(() => {
+    invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot })
+      .then((read) => setProjectSteps(read.config.steps ?? []))
+      .catch(() => setProjectSteps([]));
+  }, [projectRoot]);
   /** 每条文献雷达自己的关键词数。缺这一项 = 还没拉到，不拦立即跑 */
   const [subCounts, setSubCounts] = useState<Record<string, number>>({});
   /** 同一份订阅的关键词原文：只有 1 个时行内直接显示内容（2026-10-16 优化计划 2b），其余回计数 */
@@ -1858,6 +1904,21 @@ export default function ScheduleSection({
                     >
                       {s.name}
                     </span>
+                    {(() => {
+                      const assignee = resolveScheduleAssignee(s, projectSteps);
+                      if (!assignee) return null;
+                      return (
+                        <span
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-hairline px-2 py-0.5 text-micro text-l2"
+                          title={`定时职责归属：${assignee.stepName}（跑完自动写进待办箱）`}
+                        >
+                          <span className="flex size-4 items-center justify-center rounded-full bg-inset text-micro font-medium text-l1">
+                            {assignee.avatar}
+                          </span>
+                          <span>{assignee.shortName}</span>
+                        </span>
+                      );
+                    })()}
                     <span
                       className="shrink-0 rounded-full bg-inset px-2 py-0.5 text-micro text-l3"
                       title={s.nextRunAt ? `下一次：${slotLabel(s.nextRunAt)}` : undefined}

@@ -66,6 +66,20 @@ pub struct HandbackSummaryDto {
     pub review_on_desktop: bool,
 }
 
+/// §17.8 定时职责在群里的线程摘要（如「文献雷达 · 12-02」，带所属成员头像与结果）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupScheduleThreadDto {
+    pub schedule_id: String,
+    pub schedule_name: String,
+    pub skill: String,
+    pub assignee_name: String,
+    pub assignee_avatar: String,
+    pub last_run_at: String,
+    pub new_entries: Option<u32>,
+    pub summary: String,
+}
+
 /// §17.5 群里研讨线程摘要（读自已有 .ccode/consults/*.json，只列每位一句结论，Mesa 不总结不投票）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -347,6 +361,12 @@ pub struct GroupOverviewDto {
     /// P4 / §17.7：本项目已请的顾问与流程外专家（.ccode/experts/*.md）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub experts: Vec<crate::experts::ExpertDto>,
+    /// P5 / §17.7 & §26.4：流程外专家单路任务与助手的活（assistant#work）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub specialist_tasks: Vec<crate::experts::SpecialistTaskDto>,
+    /// P5 / §17.8：挂到成员的定时职责最近动态（如文献雷达命中）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedule_threads: Vec<GroupScheduleThreadDto>,
 }
 
 // ===== 群界面状态持久化（配置目录 project-assistant/<项目键>/group.json） =====
@@ -995,6 +1015,50 @@ fn build_group_consult_summaries(root: &Path) -> Vec<GroupConsultSummaryDto> {
             conclusions,
         });
     }
+    out
+}
+
+/// §17.8：汇总本项目定时任务的最近一次有效运行，归属到对应步骤负责人（lit-watch 默认归检索负责人）
+fn build_group_schedule_threads(
+    project_root: &str,
+    members: &[GroupMemberDto],
+) -> Vec<GroupScheduleThreadDto> {
+    let schedules = crate::scheduler::list_schedules_for_project_sync(project_root);
+    let mut out = Vec::new();
+    for sc in schedules {
+        let Some(rec) = sc
+            .history
+            .iter()
+            .find(|r| r.status == "ok" && !r.noop)
+        else {
+            continue;
+        };
+        let member = if let Some(ls) = sc.linked_step.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let clean = ls.strip_prefix("step:").unwrap_or(ls);
+            members
+                .iter()
+                .find(|m| m.name == clean || m.workspace_name == clean || m.short_name == clean)
+        } else if sc.skill == "lit-watch" {
+            members.iter().find(|m| m.step_kind == "search")
+        } else {
+            None
+        };
+        let (assignee_name, assignee_avatar) = member
+            .map(|m| (m.short_name.clone(), m.avatar.clone()))
+            .unwrap_or_else(|| ("项目助手".into(), "助".into()));
+        out.push(GroupScheduleThreadDto {
+            schedule_id: sc.id,
+            schedule_name: redact_sensitive_text(&sc.name),
+            skill: sc.skill,
+            assignee_name,
+            assignee_avatar,
+            last_run_at: rec.at.clone(),
+            new_entries: rec.new_entries,
+            summary: clip(&redact_sensitive_text(&rec.summary), 140),
+        });
+    }
+    out.sort_by(|a, b| b.last_run_at.cmp(&a.last_run_at));
+    out.truncate(8);
     out
 }
 
@@ -2532,6 +2596,8 @@ fn build_overview_with_scan(snap: &Snapshot, scan: Option<&crate::sessions::Scan
     let peer_mail_summaries = build_peer_mail_summaries(&snap.root, &snap.runs);
     let consult_threads = build_group_consult_summaries(&snap.root);
     let experts = crate::experts::list_experts_at(&snap.root);
+    let specialist_tasks = crate::experts::list_specialist_tasks_at(&snap.root);
+    let schedule_threads = build_group_schedule_threads(&snap.root_str, &members);
 
     let has_pipeline = !snap.cfg.steps.is_empty();
     let has_existing_work = !snap.workspaces.is_empty()
@@ -2575,6 +2641,8 @@ fn build_overview_with_scan(snap: &Snapshot, scan: Option<&crate::sessions::Scan
         peer_mail_summaries,
         consult_threads,
         experts,
+        specialist_tasks,
+        schedule_threads,
     }
 }
 

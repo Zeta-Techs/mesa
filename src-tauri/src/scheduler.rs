@@ -2830,6 +2830,20 @@ fn execute_one(id: &str, mut ctx: RunContext) -> RunDonePayload {
             crate::logbuf::record("warn", "scheduler", &format!("记授权请求失败: {e}"));
         }
     }
+    // P5（§17.8）：跑完且有新内容时，把命中结果自动写入所属负责人的待办箱（lit-watch 默认归检索负责人）
+    if status == "ok" && !noop {
+        let _ = deliver_schedule_result_to_member_inbox(
+            Path::new(&task.project_root),
+            id,
+            &task.name,
+            &task.skill,
+            task.linked_step.as_deref(),
+            new_entries,
+            &artifacts,
+            &summary,
+            &crate::sessions::now_iso(),
+        );
+    }
     RunDonePayload {
         schedule_id: id.to_string(),
         project_root: task.project_root,
@@ -2851,6 +2865,80 @@ fn is_noop(is_lit_watch: bool, new_entries: Option<u32>, changed_files: Option<u
     } else {
         changed_files == Some(0)
     }
+}
+
+/// P5（§17.8）：把定时任务/文献雷达产出写入所属负责人的待办箱（lit-watch 缺省归检索负责人）
+pub(crate) fn deliver_schedule_result_to_member_inbox(
+    root: &Path,
+    schedule_id: &str,
+    schedule_name: &str,
+    skill: &str,
+    linked_step: Option<&str>,
+    new_entries: Option<u32>,
+    artifacts: &[String],
+    summary: &str,
+    run_at: &str,
+) -> Option<String> {
+    if !root.is_dir() {
+        return None;
+    }
+    let cfg = crate::projects::read_config_at(root).config;
+    if cfg.steps.is_empty() {
+        return None;
+    }
+    let target_step = if let Some(raw) = linked_step.map(str::trim).filter(|s| !s.is_empty()) {
+        let clean = raw.strip_prefix("step:").unwrap_or(raw);
+        cfg.steps.iter().find(|s| {
+            s.name == clean
+                || s.workspace_name == clean
+                || crate::project_group::short_step_name(&s.name) == clean
+        })
+    } else if skill == "lit-watch" {
+        cfg.steps
+            .iter()
+            .find(|s| s.skills.iter().any(|k| k == "lit-search") || s.workspace_name == "lit-search")
+    } else {
+        cfg.steps
+            .iter()
+            .find(|s| s.skills.iter().any(|k| k == skill))
+    }?;
+    let step_key = crate::owner_inbox::step_key_for(target_step);
+    let headline = if skill == "lit-watch" {
+        match new_entries {
+            Some(n) if n > 0 => format!("文献雷达命中 {n} 篇新文献（{schedule_name}）"),
+            _ => format!("文献雷达完成一轮巡检（{schedule_name}）"),
+        }
+    } else if !artifacts.is_empty() {
+        format!("定时职责「{schedule_name}」完成，带回 {} 份产出", artifacts.len())
+    } else {
+        format!("定时职责「{schedule_name}」已完成")
+    };
+    let _ = crate::owner_inbox::add_inbox_item_at(
+        root,
+        crate::owner_inbox::OwnerInboxAddInput {
+            step_key,
+            step_name: target_step.name.clone(),
+            source: "mesa".into(),
+            kind: "schedule".into(),
+            thread_id: Some(format!("schedule:{schedule_id}")),
+            summary: headline,
+            detail: Some(summary.chars().take(400).collect()),
+            dedupe_key: Some(format!("schedule:{schedule_id}:{run_at}")),
+        },
+    );
+    Some(target_step.name.clone())
+}
+
+/// 供 `project_group.rs` 只读列出某项目的定时任务与最近一次非空运行
+pub(crate) fn list_schedules_for_project_sync(project_root: &str) -> Vec<ScheduleDto> {
+    let Ok(path) = schedules_path() else {
+        return Vec::new();
+    };
+    let list = read_schedules_at(&path).unwrap_or_default();
+    list.into_iter()
+        .filter(|s| crate::paths::same_path(&s.project_root, project_root))
+        .map(ScheduleDto::from)
+        .collect()
 }
 
 /// 没有窗口（独立后台）时事件写进后台信箱，桌面开着时转给界面

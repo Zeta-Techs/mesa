@@ -103,7 +103,6 @@ pub(crate) fn sanitize_expert_id(raw: &str) -> Result<String, String> {
     Ok(trimmed)
 }
 
-#[cfg(test)]
 pub(crate) fn expert_can_modify_files(expert: &ExpertDto) -> bool {
     expert.role == "specialist" && expert.permission == "work"
 }
@@ -620,6 +619,252 @@ pub async fn experts_import_file(file_path: String) -> Result<ExpertImportPrevie
     .map_err(|e| e.to_string())?
 }
 
+// ===== P5：流程外专家单路任务 & 助手的活（assistant#work，同时最多 1 路） + §26.6 无人值守提示 =====
+
+const SPECIALIST_TASKS_REL: &str = ".ccode/local/specialist-tasks.jsonl";
+const SPECIALIST_TASKS_LOCK_REL: &str = ".ccode/local/.specialist-tasks.lock";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SpecialistTaskDto {
+    pub id: String,
+    pub at: String,
+    /// `expert:<id>` | `assistant#work`
+    pub owner_slot: String,
+    pub owner_name: String,
+    pub title: String,
+    pub instructions: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliver: Option<String>,
+    /// active | done | stopped
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<String>,
+}
+
+pub(crate) fn list_specialist_tasks_at(root: &Path) -> Vec<SpecialistTaskDto> {
+    let Ok(text) = fs::read_to_string(root.join(SPECIALIST_TASKS_REL)) else {
+        return Vec::new();
+    };
+    let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out: Vec<SpecialistTaskDto> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let Ok(mut item) = serde_json::from_str::<SpecialistTaskDto>(t) else {
+            continue;
+        };
+        item.title = redact_sensitive_text(&item.title);
+        item.instructions = redact_sensitive_text(&item.instructions);
+        item.deliver = item.deliver.map(|d| redact_sensitive_text(&d));
+        if let Some(&pos) = index.get(&item.id) {
+            out[pos] = item;
+        } else {
+            index.insert(item.id.clone(), out.len());
+            out.push(item);
+        }
+    }
+    out.sort_by(|a, b| b.at.cmp(&a.at));
+    out
+}
+
+fn append_specialist_task_at(root: &Path, item: &SpecialistTaskDto) -> Result<(), String> {
+    use std::io::Write;
+    let path = root.join(SPECIALIST_TASKS_REL);
+    if let Some(p) = path.parent() {
+        fs::create_dir_all(p).map_err(|e| format!("建任务台账目录失败：{e}"))?;
+    }
+    let line = serde_json::to_string(item).map_err(|e| e.to_string())?;
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| format!("写单路任务记录失败：{e}"))?;
+    writeln!(f, "{line}").map_err(|e| format!("写单路任务记录失败：{e}"))
+}
+
+pub(crate) fn dispatch_specialist_task_at(
+    root: &Path,
+    owner_slot: &str,
+    title: String,
+    instructions: String,
+    deliver: Option<String>,
+) -> Result<SpecialistTaskDto, String> {
+    let title = title.trim().to_string();
+    let instructions = instructions.trim().to_string();
+    if title.is_empty() || instructions.is_empty() {
+        return Err("单路任务标题与说明均不能为空".into());
+    }
+    if redact_sensitive_text(&title) != title
+        || redact_sensitive_text(&instructions) != instructions
+        || deliver.as_deref().is_some_and(|d| redact_sensitive_text(d) != d)
+    {
+        return Err("单路任务正文命中疑似密钥或令牌，按合规红线已拒收".into());
+    }
+
+    let owner_name = if owner_slot == "assistant#work" {
+        "项目助手（动手）".to_string()
+    } else if let Some(eid) = owner_slot.strip_prefix("expert:") {
+        let clean_id = sanitize_expert_id(eid)?;
+        let experts = list_experts_at(root);
+        let Some(exp) = experts.into_iter().find(|e| e.id == clean_id) else {
+            return Err(format!("项目里还没有名为「{clean_id}」的流程外专家"));
+        };
+        if !expert_can_modify_files(&exp) {
+            return Err(format!("「{}」是只读顾问，不能派发动手任务（请改为只读问答或研讨）", exp.name));
+        }
+        exp.name
+    } else {
+        return Err(format!("不支持的派活对象槽位：{owner_slot}"));
+    };
+
+    let lock_path = root.join(SPECIALIST_TASKS_LOCK_REL);
+    if let Some(p) = lock_path.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    let _lock = crate::storage::lock_at(&lock_path)?;
+
+    let existing = list_specialist_tasks_at(root);
+    let active_same = existing
+        .iter()
+        .filter(|t| t.owner_slot == owner_slot && t.status == "active")
+        .count();
+    if active_same >= 1 {
+        return Err(format!(
+            "「{owner_name}」当前已有 1 路单路任务在办（上限 1 路），请等验收或停掉后再派下一路"
+        ));
+    }
+
+    let item = SpecialistTaskDto {
+        id: format!(
+            "sp-{:x}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ),
+        at: crate::sessions::now_iso(),
+        owner_slot: owner_slot.to_string(),
+        owner_name,
+        title,
+        instructions,
+        deliver: deliver.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        status: "active".into(),
+        resolved_at: None,
+    };
+    append_specialist_task_at(root, &item)?;
+    Ok(item)
+}
+
+pub(crate) fn resolve_specialist_task_at(
+    root: &Path,
+    task_id: &str,
+    new_status: &str,
+) -> Result<SpecialistTaskDto, String> {
+    if !matches!(new_status, "done" | "stopped") {
+        return Err(format!("不支持的状态：{new_status}"));
+    }
+    let lock_path = root.join(SPECIALIST_TASKS_LOCK_REL);
+    if let Some(p) = lock_path.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    let _lock = crate::storage::lock_at(&lock_path)?;
+    let list = list_specialist_tasks_at(root);
+    let mut target = list
+        .into_iter()
+        .find(|t| t.id == task_id)
+        .ok_or_else(|| format!("找不到单路任务：{task_id}"))?;
+    target.status = new_status.into();
+    target.resolved_at = Some(crate::sessions::now_iso());
+    append_specialist_task_at(root, &target)?;
+    Ok(target)
+}
+
+/// §26.6 无人值守槽位合规提示（只提示，不拦截）：判断某条连接是否属于官方订阅登录或编程套餐 URL
+pub(crate) fn unattended_compliance_hint_for_profile(profile: &crate::profiles::Profile) -> Option<String> {
+    if profile.account_type == crate::profiles::AccountType::Official {
+        return Some(
+            "这一格会在你不在时自动跑。订阅账号按条款面向个人正常使用，跑得多时建议换成按量计费的标准 API Key 连接。"
+                .into(),
+        );
+    }
+    if let Some(url) = profile.base_url.as_deref() {
+        if crate::subscription_quota::is_coding_plan_url(url) {
+            return Some(
+                "这一格会在你不在时自动跑。编程套餐的密钥按条款只许在指定工具里交互使用，建议换成按量计费的标准 API Key 连接。"
+                    .into(),
+            );
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn specialist_tasks_list(project_root: String) -> Result<Vec<SpecialistTaskDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        Ok(list_specialist_tasks_at(&root))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn specialist_task_dispatch(
+    project_root: String,
+    owner_slot: String,
+    title: String,
+    instructions: String,
+    deliver: Option<String>,
+) -> Result<SpecialistTaskDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        dispatch_specialist_task_at(&root, &owner_slot, title, instructions, deliver)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn specialist_task_resolve(
+    project_root: String,
+    task_id: String,
+    status: String,
+) -> Result<SpecialistTaskDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        resolve_specialist_task_at(&root, &task_id, &status)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn unattended_slot_compliance_hint(profile_id: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let profiles = crate::profiles::ProfileStore::existing()
+            .and_then(|s| s.list().ok())
+            .unwrap_or_default();
+        Ok(profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .and_then(unattended_compliance_hint_for_profile))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -709,5 +954,103 @@ developer_instructions = "指出混杂偏倚与盲法缺失。"
         seventh.name = "顾问 7".into();
         assert!(save_expert_at(&d.0, seventh).is_err(), "每项目最多 6 位专家");
         assert_eq!(list_experts_at(&d.0).len(), 6);
+    }
+
+    #[test]
+    fn p5_slots_specialist_single_lane_schedule_inbox_and_compliance_hints() {
+        // 1) 槽位校验：assistant#work 与 expert:<id> 合法，非法格式拒收
+        assert!(crate::projects::valid_agent_binding_slot("assistant#work"));
+        assert!(crate::projects::valid_agent_binding_slot("expert:lit-specialist"));
+        assert!(!crate::projects::valid_agent_binding_slot("assistant#unknown"));
+        assert!(!crate::projects::valid_agent_binding_slot("expert:reviewer"));
+        assert!(!crate::projects::valid_agent_binding_slot("expert:"));
+
+        let d = tmp_dir("p5");
+        crate::projects::write_config_at(
+            &d.0,
+            &crate::projects::ProjectConfigDto {
+                work_mode: "research".into(),
+                steps: vec![crate::projects::StepDto {
+                    name: "文献检索与筛选".into(),
+                    workspace_name: "lit-search".into(),
+                    skills: vec!["lit-search".into()],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // 2) 只读顾问不能派发动手任务；流程外专家支持单路（上限 1 路）
+        let adv = builtin_catalog().into_iter().find(|e| e.role == "advisor").unwrap();
+        let spec = builtin_catalog().into_iter().find(|e| e.role == "specialist").unwrap();
+        save_expert_at(&d.0, adv.clone()).unwrap();
+        save_expert_at(&d.0, spec.clone()).unwrap();
+
+        assert!(
+            dispatch_specialist_task_at(&d.0, &format!("expert:{}", adv.id), "改文件".into(), "尝试".into(), None).is_err(),
+            "只读顾问绝不能派发动手任务"
+        );
+        let t1 = dispatch_specialist_task_at(
+            &d.0,
+            &format!("expert:{}", spec.id),
+            "专题补充调研".into(),
+            "检索 2025 年最新综述".into(),
+            Some("output/extra.md".into()),
+        )
+        .unwrap();
+        assert!(
+            dispatch_specialist_task_at(&d.0, &format!("expert:{}", spec.id), "第二路".into(), "并发".into(), None).is_err(),
+            "流程外专家单路任务同时最多 1 路"
+        );
+        resolve_specialist_task_at(&d.0, &t1.id, "done").unwrap();
+        assert!(
+            dispatch_specialist_task_at(&d.0, &format!("expert:{}", spec.id), "第二路".into(), "完结后再派".into(), None).is_ok()
+        );
+
+        // 3) 定时雷达跑完自动写入检索负责人待办箱（去重）
+        let delivered = crate::scheduler::deliver_schedule_result_to_member_inbox(
+            &d.0,
+            "sched-radar",
+            "每日文献雷达",
+            "lit-watch",
+            None,
+            Some(5),
+            &["notes/inbox.md".into()],
+            "命中 5 篇新文献",
+            "2026-12-02T09:00:00Z",
+        );
+        assert_eq!(delivered.as_deref(), Some("文献检索与筛选"));
+        let inbox = crate::owner_inbox::read_inbox_at(&d.0, "lit-search").unwrap();
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(inbox[0].kind, "schedule");
+        assert!(inbox[0].summary.contains("命中 5 篇"));
+
+        // 4) §26.6 无人值守合规提示（订阅登录 vs 编程套餐 vs 标准 API）
+        let mk = |acct: Option<&str>, url: Option<&str>| -> crate::profiles::Profile {
+            serde_json::from_value(serde_json::json!({
+                "id": "p1",
+                "agent": "claude-code",
+                "name": "test",
+                "models": ["m"],
+                "hasKey": true,
+                "accountType": acct,
+                "baseUrl": url
+            }))
+            .unwrap()
+        };
+        assert!(
+            unattended_compliance_hint_for_profile(&mk(Some("official"), None))
+                .unwrap()
+                .contains("订阅账号")
+        );
+        assert!(
+            unattended_compliance_hint_for_profile(&mk(Some("api"), Some("https://open.bigmodel.cn/api/coding/paas/v4")))
+                .unwrap()
+                .contains("编程套餐")
+        );
+        assert!(
+            unattended_compliance_hint_for_profile(&mk(Some("api"), Some("https://api.anthropic.com"))).is_none()
+        );
     }
 }
