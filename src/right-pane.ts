@@ -3,6 +3,7 @@
  * 与 DOM / React 解耦，可直接用 `node --test tests/right-pane.test.ts` 单测。
  */
 import type { ChatMessageDto, PortInfoDto } from "./types.ts";
+import type { ChannelLiveTool } from "./chat-channel.ts";
 import { joinRepoPath, normSep, pathWithin } from "./path-utils.ts";
 
 /** 右侧本地预览 iframe 允许内嵌的地址：仅限本机回环（与 tauri.conf.json frame-src 白名单一致） */
@@ -329,4 +330,391 @@ export function sortPreviewPorts(ports: readonly PortInfoDto[]): PortInfoDto[] {
     out.push(p);
   }
   return out;
+}
+
+export type SessionWorkStatus = "running" | "completed" | "failed" | "cancelled";
+
+export interface SessionSubagentItem {
+  id: string;
+  title: string;
+  detail: string | null;
+  status: SessionWorkStatus;
+  output: string | null;
+  childStepCount: number;
+}
+
+export interface SessionBackgroundTaskItem {
+  id: string;
+  title: string;
+  detail: string | null;
+  status: SessionWorkStatus;
+  isDaemon: boolean;
+  output: string | null;
+}
+
+export interface SessionWorkSummary {
+  subagents: SessionSubagentItem[];
+  backgroundTasks: SessionBackgroundTaskItem[];
+}
+
+const SUBAGENT_SPAWN_TOOLS = new Set([
+  "agent",
+  "task",
+  "subagent",
+  "spawnagent",
+  "dispatchagent",
+  "invokesubagent",
+]);
+
+const COMMAND_TOOLS = new Set([
+  "bash",
+  "shell",
+  "runshellcommand",
+  "execcommand",
+  "commandexecution",
+  "runterminalcmd",
+  "runcommand",
+  "runterminalcommand",
+  "localshell",
+]);
+
+const ALWAYS_BG_TOOLS = new Set(["monitor", "schedule", "runworkflow"]);
+
+const BG_RESULT_RE =
+  /running\s+(?:as\s+a\s+)?background\s+task|command\s+running\s+in\s+background|started\s+in\s+background|background\s+task\s+id/i;
+
+function normToolName(name: string | null | undefined): string {
+  return (name ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function parseJsonObject(text: string | null | undefined): Record<string, unknown> | null {
+  const s = (text ?? "").trim();
+  if (!s.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(s);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function firstString(obj: Record<string, unknown> | null, keys: readonly string[]): string | null {
+  if (!obj) return null;
+  for (const key of keys) {
+    const v = obj[key];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return null;
+}
+
+function firstLine(text: string | null | undefined, maxLen = 120): string {
+  const line = (text ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean);
+  if (!line) return "";
+  return line.length > maxLen ? `${line.slice(0, maxLen - 1)}…` : line;
+}
+
+function capOutput(text: string | null | undefined, maxLen = 2000): string | null {
+  const trimmed = (text ?? "").trim();
+  if (!trimmed) return null;
+  return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen)}…` : trimmed;
+}
+
+function isSubagentSpawn(normName: string, args: Record<string, unknown> | null): boolean {
+  if (SUBAGENT_SPAWN_TOOLS.has(normName)) return true;
+  if (normName === "swarm") {
+    return firstString(args, ["action", "Action"])?.toLowerCase() === "add";
+  }
+  return false;
+}
+
+function isBackgroundCommandArgs(normName: string, args: Record<string, unknown> | null): {
+  isBg: boolean;
+  isDaemon: boolean;
+} {
+  if (ALWAYS_BG_TOOLS.has(normName)) {
+    const daemon = normName === "monitor" || args?.IsDaemon === true || args?.isDaemon === true;
+    return { isBg: true, isDaemon: daemon };
+  }
+  if (!COMMAND_TOOLS.has(normName)) return { isBg: false, isDaemon: false };
+  const isDaemon = args?.IsDaemon === true || args?.isDaemon === true;
+  const isBg =
+    isDaemon ||
+    args?.run_in_background === true ||
+    args?.runInBackground === true ||
+    args?.background === true ||
+    args?.isBackground === true;
+  return { isBg, isDaemon };
+}
+
+function extractSubagentMeta(
+  toolName: string,
+  rawInput: string,
+  args: Record<string, unknown> | null,
+): { title: string; detail: string | null } {
+  const title =
+    firstLine(
+      firstString(args, [
+        "role",
+        "Role",
+        "description",
+        "Description",
+        "name",
+        "Name",
+        "nickname",
+        "agent_name",
+        "title",
+      ]),
+    ) ||
+    firstLine(firstString(args, ["prompt", "Prompt", "brief", "task", "instructions"])) ||
+    firstLine(firstString(args, ["subagent_type", "TypeName", "agent_type"])) ||
+    firstLine(rawInput) ||
+    toolName;
+  const rawDetail = firstString(args, ["subagent_type", "TypeName", "agent_type", "model", "Model"]);
+  const detail = rawDetail && rawDetail !== title ? rawDetail : null;
+  return { title, detail };
+}
+
+function extractBackgroundMeta(
+  toolName: string,
+  rawInput: string,
+  args: Record<string, unknown> | null,
+): { title: string; detail: string | null } {
+  const summary = firstLine(
+    firstString(args, ["toolSummary", "description", "Description", "title", "Prompt", "prompt"]),
+  );
+  const cmd = firstLine(firstString(args, ["command", "CommandLine", "cmd", "script"]));
+  const title = summary || cmd || firstLine(rawInput) || toolName;
+  const detail = cmd && cmd !== title ? cmd : null;
+  return { title, detail };
+}
+
+function normalizeLiveStatus(status: string | null | undefined): SessionWorkStatus {
+  if (status === "running" || status === "completed" || status === "failed" || status === "cancelled") {
+    return status;
+  }
+  return "completed";
+}
+
+function sortWorkItems<T extends { status: SessionWorkStatus }>(items: readonly T[]): T[] {
+  const running: T[] = [];
+  const rest: T[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.status === "running") running.push(item);
+    else rest.push(item);
+  }
+  return [...running, ...rest];
+}
+
+/**
+ * 从当前对话历史消息与实时原生通道工具流中汇总：
+ * 1) 子 Agent 清单（各家 Agent / Task / invoke_subagent / spawn_agent / swarm add）；
+ * 2) 当前对话内启动的后台任务 / 命令（run_in_background / IsDaemon / Monitor / 异步转后台命令）。
+ * 排序规则：进行中的置顶，其余按最新优先；同 callId 去重并合并实时状态与输出尾段。
+ */
+export function extractSessionWorkItems(
+  messages: readonly ChatMessageDto[],
+  liveTools?: readonly ChannelLiveTool[] | null,
+  opts?: { agentBusy?: boolean; sessionAlive?: boolean },
+): SessionWorkSummary {
+  const agentBusy = Boolean(opts?.agentBusy);
+  const sessionAlive = Boolean(opts?.sessionAlive ?? agentBusy);
+
+  // 先建立全对话的 tool_result 索引（按 callId 精确匹配），并记录被显式 kill/stop 的后台任务 id
+  const resultByCallId = new Map<string, { text: string; isError: boolean }>();
+  const killedTaskIds = new Set<string>();
+  let lastUserPromptIdx = -1;
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (
+      msg.role === "user" &&
+      msg.blocks.some((b) => b.kind === "text" && b.text.trim().length > 0)
+    ) {
+      lastUserPromptIdx = i;
+    }
+    for (const b of msg.blocks) {
+      if (b.kind === "tool_result" && b.callId) {
+        resultByCallId.set(b.callId, { text: b.text ?? "", isError: Boolean(b.isError) });
+      } else if (b.kind === "tool_use") {
+        const norm = normToolName(b.toolName);
+        if (norm === "managetask" || norm === "taskstop") {
+          const args = parseJsonObject(b.text);
+          const action = firstString(args, ["Action", "action"])?.toLowerCase();
+          if (norm === "taskstop" || action === "kill" || action === "stop") {
+            const tid = firstString(args, ["TaskId", "taskId", "task_id", "id"]);
+            if (tid) killedTaskIds.add(tid);
+          }
+        }
+      }
+    }
+  }
+
+  const subagentOrder: string[] = [];
+  const subagentMap = new Map<string, SessionSubagentItem>();
+  const bgOrder: string[] = [];
+  const bgMap = new Map<string, SessionBackgroundTaskItem>();
+
+  const upsertSubagent = (item: SessionSubagentItem) => {
+    if (!subagentMap.has(item.id)) subagentOrder.push(item.id);
+    subagentMap.set(item.id, item);
+  };
+  const upsertBg = (item: SessionBackgroundTaskItem) => {
+    if (!bgMap.has(item.id)) bgOrder.push(item.id);
+    bgMap.set(item.id, item);
+  };
+
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    const inLastTurn = i > lastUserPromptIdx;
+    for (let j = 0; j < msg.blocks.length; j++) {
+      const b = msg.blocks[j];
+      if (b.kind !== "tool_use" || !b.toolName) continue;
+      const norm = normToolName(b.toolName);
+      const args = parseJsonObject(b.text);
+      const id = b.callId || `msg-${i}-blk-${j}`;
+
+      // 优先按 callId 找结果，缺 callId 时看同条或下条消息里的相邻 tool_result
+      let res = b.callId ? resultByCallId.get(b.callId) : undefined;
+      if (!res && !b.callId) {
+        const nextSame = msg.blocks[j + 1];
+        if (nextSame?.kind === "tool_result" && !nextSame.callId) {
+          res = { text: nextSame.text ?? "", isError: Boolean(nextSame.isError) };
+        }
+      }
+
+      if (isSubagentSpawn(norm, args)) {
+        const { title, detail } = extractSubagentMeta(b.toolName, b.text ?? "", args);
+        let status: SessionWorkStatus;
+        if (res) {
+          status = res.isError ? "failed" : "completed";
+        } else {
+          status = inLastTurn && agentBusy ? "running" : "cancelled";
+        }
+        upsertSubagent({
+          id,
+          title,
+          detail,
+          status,
+          output: capOutput(res?.text),
+          childStepCount: 0,
+        });
+        continue;
+      }
+
+      const bgInfo = isBackgroundCommandArgs(norm, args);
+      const resultMentionsBg = Boolean(res && !res.isError && COMMAND_TOOLS.has(norm) && BG_RESULT_RE.test(res.text));
+      if (bgInfo.isBg || resultMentionsBg) {
+        const { title, detail } = extractBackgroundMeta(b.toolName, b.text ?? "", args);
+        const taskIdMatch = res?.text ? /task\s+id[:\s]+"?([^\s"\n]+)"?/i.exec(res.text)?.[1] : undefined;
+        const wasKilled = Boolean(taskIdMatch && killedTaskIds.has(taskIdMatch));
+        let status: SessionWorkStatus;
+        if (wasKilled) {
+          status = "cancelled";
+        } else if (res) {
+          if (res.isError) status = "failed";
+          else if (bgInfo.isDaemon && sessionAlive) status = "running";
+          else status = "completed";
+        } else {
+          status = inLastTurn && agentBusy ? "running" : "cancelled";
+        }
+        upsertBg({
+          id,
+          title,
+          detail,
+          status,
+          isDaemon: bgInfo.isDaemon,
+          output: capOutput(res?.text),
+        });
+      }
+    }
+  }
+
+  // 合并原生通道当前回合的 liveTools（补齐尚未落盘的实时状态、输出尾段与子 Agent 子步骤计数）
+  const childCountByParent = new Map<string, { total: number; running: number; failed: number }>();
+  for (const t of liveTools ?? []) {
+    if (t.parentId) {
+      const cur = childCountByParent.get(t.parentId) ?? { total: 0, running: 0, failed: 0 };
+      cur.total += 1;
+      if (t.status === "running") cur.running += 1;
+      if (t.status === "failed") cur.failed += 1;
+      childCountByParent.set(t.parentId, cur);
+      continue;
+    }
+
+    const norm = normToolName(t.name);
+    const args = parseJsonObject(t.input);
+    const liveStatus = normalizeLiveStatus(t.status);
+
+    if (isSubagentSpawn(norm, args)) {
+      const existing = subagentMap.get(t.callId);
+      const meta = extractSubagentMeta(t.name, t.input, args);
+      const status: SessionWorkStatus =
+        liveStatus === "running"
+          ? "running"
+          : existing?.status === "completed" || existing?.status === "failed"
+            ? existing.status
+            : liveStatus;
+      upsertSubagent({
+        id: t.callId,
+        title: existing?.title || meta.title,
+        detail: existing?.detail ?? meta.detail,
+        status,
+        output: capOutput(t.outputTail) ?? existing?.output ?? null,
+        childStepCount: existing?.childStepCount ?? 0,
+      });
+      continue;
+    }
+
+    const bgInfo = isBackgroundCommandArgs(norm, args);
+    if (bgInfo.isBg || bgMap.has(t.callId)) {
+      const existing = bgMap.get(t.callId);
+      const meta = extractBackgroundMeta(t.name, t.input, args);
+      const status: SessionWorkStatus =
+        liveStatus === "running"
+          ? "running"
+          : existing?.status === "completed" || existing?.status === "failed"
+            ? existing.status
+            : liveStatus;
+      upsertBg({
+        id: t.callId,
+        title: existing?.title || meta.title,
+        detail: existing?.detail ?? meta.detail,
+        status,
+        isDaemon: existing?.isDaemon || bgInfo.isDaemon,
+        output: capOutput(t.outputTail) ?? existing?.output ?? null,
+      });
+    }
+  }
+
+  // 把子步骤计数与活跃状态挂到对应父子 Agent，孤立 parentId 单独汇总一条
+  for (const [parentId, stats] of childCountByParent.entries()) {
+    const existing = subagentMap.get(parentId);
+    if (existing) {
+      existing.childStepCount = stats.total;
+      if (stats.running > 0) existing.status = "running";
+    } else if (stats.total > 0) {
+      upsertSubagent({
+        id: parentId,
+        title: "子 Agent",
+        detail: null,
+        status: stats.running > 0 ? "running" : stats.failed > 0 ? "failed" : "completed",
+        output: null,
+        childStepCount: stats.total,
+      });
+    }
+  }
+
+  const subagents = sortWorkItems(
+    subagentOrder.map((id) => subagentMap.get(id)!).filter(Boolean),
+  );
+  const backgroundTasks = sortWorkItems(
+    bgOrder.map((id) => bgMap.get(id)!).filter(Boolean),
+  );
+
+  return { subagents, backgroundTasks };
 }

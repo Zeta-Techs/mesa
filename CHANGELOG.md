@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 新增：**工作概览与右侧「后台任务」面板展示当前对话的「子 Agent」与「对话内后台任务」**——从对话记录与原生实时工具流中自动汇总各家 CLI 派出的子 Agent（角色/任务名、进行中/已完成/失败状态与实时子步骤数）以及放进后台运行的命令与监控任务；工作概览浮层按「有才显示、没有留白」原则展示最近 3 条并提供「查看全部」，点击任一条或「查看全部」直接打开右侧「后台任务」面板对应筛选并展开结果/输出尾段。
 - 改进：**对话顶栏右上角全模式统一为「工作概览 / 右侧工作栏 / ⋯」三键**——撤除兼容模式聊天在右上角单独遗留的 `>_` 终端快捷按钮（消除一键切去终端后无法一键切回的不对称）；聊天与终端互切统一对称收进 `⋯` 菜单的 **改用终端模式打开 / 改用聊天模式打开** 与快捷键 `⌘⇧T`（Windows `Ctrl+Shift+T`），并通过 `⋯` 菜单反复切换时继续触发快捷键提醒。
 - 修复：**右侧面板点开工作目录外的文件（如 Claude 计划文件 `~/.claude/plans/*.md`）报「路径超出项目根目录，拒绝预览」**——右侧启动页、改动面板「本轮修改文件」与 `openPreview` 原先直接将当前会话目录 `activeCwd` / `gitPanelCwd` 当作预览根传给后端，导致项目外的文件被 `read_file_preview` 拒读。现统一经 `previewRoot` 归一（目录内取工作目录、目录外取文件所在目录），与对话流点文件保持同一口径，同时保留后端路径穿越与类型校验。
 - 改进：**Codex 原生模式接入交互式提问卡（`item/tool/requestUserInput`）与「先出方案」真实 Plan 协作模式（`collaborationMode`）**——① Rust 通道层将带有效题目的 Codex `item/tool/requestUserInput` 请求直接映射为原生可回复提问表单（出站前按字段脱敏且保留 `question.id`），前端 `AskCard` 新增按 `id` 回传、纯选择题（`isOther: false` 隐藏自由输入）、开放式自由问答（`options: null`）及敏感内容掩码输入/确认页掩码展示，回复后立即按 Codex `ToolRequestUserInputResponse` 格式回包并结案（跳过/取消回 `{ answers: {} }`），不再退回或误拉起后台终端；② Codex 在 **先出方案**（`discuss` 档）发起回合时自动经 `turn/start` 传入 `collaborationMode: "plan"` 启用 Codex 原生计划模式与交互式提问工具，热切模型/思考档同步维持当前协作模式，点击 **按方案开工** 或切到可写权限档时经 `thread/settings/update` 切回 `collaborationMode: "default"`（对不支持该字段的旧版 Codex 自动降级重试；默认模式仍遵循约定不强开开发中开关 `features.default_mode_request_user_input`）。

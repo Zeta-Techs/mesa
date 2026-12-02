@@ -64,6 +64,7 @@ import {
   closeRightPaneModule,
   createInitialRightPaneState,
   extractSessionTouchedFiles,
+  extractSessionWorkItems,
   openRightPaneModule,
   RIGHT_PANE_TABS_KEY,
   setTerminalDockMode,
@@ -78,7 +79,10 @@ import RightPaneOverview from "../components/RightPaneOverview";
 import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
-import RightPaneTasks from "../components/RightPaneTasks";
+import RightPaneTasks, {
+  type RightPaneTaskFilter,
+  type RightPaneTasksFocus,
+} from "../components/RightPaneTasks";
 import WorkspaceReviewView from "../components/WorkspaceReviewView";
 import ReaderOverlay from "../components/ReaderOverlay";
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
@@ -1230,10 +1234,47 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   }, [visible, activeCwd, gitPanelCwd, refreshBackgroundTasks]);
 
   const sortedBgPorts = useMemo(() => sortPreviewPorts(bgPorts), [bgPorts]);
-  const focusedConv = focusedId ? (sessionByTab[focusedId]?.conv ?? []) : [];
+  const focusedSessionLink = focusedId ? sessionByTab[focusedId] : undefined;
+  const focusedStatus = focusedId ? statuses[focusedId] : undefined;
+  const focusedConv = focusedSessionLink?.conv ?? [];
+  const focusedLiveTools = focusedSessionLink?.channel?.liveTools ?? null;
+  const focusedAgentBusy = Boolean(
+    focusedStatus?.attention === "working" ||
+      focusedStatus?.attention === "confirm" ||
+      focusedSessionLink?.pendingReply,
+  );
+  const focusedSessionAlive = Boolean(focusedStatus?.running || focusedStatus?.ptyId);
   const sessionTouchedFiles = useMemo(
     () => extractSessionTouchedFiles(focusedConv, activeCwd, IS_WINDOWS),
     [focusedConv, activeCwd],
+  );
+  const sessionWork = useMemo(
+    () =>
+      extractSessionWorkItems(focusedConv, focusedLiveTools, {
+        agentBusy: focusedAgentBusy,
+        sessionAlive: focusedSessionAlive,
+      }),
+    [focusedConv, focusedLiveTools, focusedAgentBusy, focusedSessionAlive],
+  );
+  const activeSubagentCount = useMemo(
+    () => sessionWork.subagents.filter((s) => s.status === "running").length,
+    [sessionWork.subagents],
+  );
+  const activeSessionBgTaskCount = useMemo(
+    () => sessionWork.backgroundTasks.filter((t) => t.status === "running").length,
+    [sessionWork.backgroundTasks],
+  );
+  const [tasksFocus, setTasksFocus] = useState<RightPaneTasksFocus | null>(null);
+  const openTasksPanel = useCallback(
+    (opts?: { filter?: RightPaneTaskFilter; itemId?: string }) => {
+      setTasksFocus((prev) => ({
+        filter: opts?.filter,
+        itemId: opts?.itemId,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      openRightModule("tasks");
+    },
+    [openRightModule],
   );
   const focusedAsideState = focusedId ? chatAsideStateByTab[focusedId] : undefined;
   const rightPaneSummary: RightPaneLiveSummary = useMemo(
@@ -1251,6 +1292,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       asideBusy: Boolean(focusedAsideState?.busy),
       bgRunCount: bgRuns.length,
       bgPortCount: sortedBgPorts.length,
+      subagentCount: sessionWork.subagents.length,
+      activeSubagentCount,
+      sessionBgTaskCount: sessionWork.backgroundTasks.length,
+      activeSessionBgTaskCount,
     }),
     [
       gitTotals,
@@ -1262,6 +1307,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       focusedAsideState?.activeThreads,
       focusedAsideState?.busy,
       bgRuns.length,
+      sessionWork.subagents.length,
+      activeSubagentCount,
+      sessionWork.backgroundTasks.length,
+      activeSessionBgTaskCount,
     ],
   );
 
@@ -4826,6 +4875,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     },
                     onOpenPr: gitPanelOpenPr,
                   }}
+                  work={{
+                    subagents: sessionWork.subagents,
+                    backgroundTasks: sessionWork.backgroundTasks,
+                    runs: bgRuns,
+                    ports: sortedBgPorts,
+                    onOpenTasks: openTasksPanel,
+                  }}
                   onSelect={(mod) => {
                     setOverviewAnchor(null);
                     openRightModule(mod);
@@ -6241,36 +6297,45 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         {/* 后台任务与本地端口模块 */}
         {rightActive === "tasks" && (
           <RightPaneTasks
+            subagents={sessionWork.subagents}
+            sessionTasks={sessionWork.backgroundTasks}
             runs={bgRuns}
             ports={sortedBgPorts}
             loading={bgTasksLoading}
             error={bgTasksError}
+            focusRequest={tasksFocus}
             onRefresh={() => void refreshBackgroundTasks()}
             onOpenPreviewUrl={openPreviewUrl}
           />
         )}
 
-        {/* 右栏底部自动隐藏的后台状态条：仅在有后台 Run 或本地监听端口且未停在「后台任务」页签时出现 */}
-        {rightActive !== "tasks" && (bgRuns.length > 0 || sortedBgPorts.length > 0) && (
-          <button
-            type="button"
-            onClick={() => openRightModule("tasks")}
-            title="打开后台任务与本地端口面板"
-            className="flex h-7 shrink-0 items-center gap-2 border-t border-hairline bg-strip px-2.5 text-left text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
-          >
-            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-ok-text" aria-hidden="true" />
-            <Activity size={12} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate tabular-nums">
-              {[
-                bgRuns.length > 0 ? `${bgRuns.length} 个后台运行` : "",
-                sortedBgPorts.length > 0 ? `${sortedBgPorts.length} 个本地端口` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
-            <span className="shrink-0 text-l4">查看</span>
-          </button>
-        )}
+        {/* 右栏底部自动隐藏的后台状态条：仅在有活跃子 Agent / 后台任务 / 后台 Run / 本地端口且未停在「后台任务」页签时出现 */}
+        {rightActive !== "tasks" &&
+          (activeSubagentCount > 0 ||
+            activeSessionBgTaskCount > 0 ||
+            bgRuns.length > 0 ||
+            sortedBgPorts.length > 0) && (
+            <button
+              type="button"
+              onClick={() => openTasksPanel({ filter: "all" })}
+              title="打开子 Agent、后台任务与本地端口面板"
+              className="flex h-7 shrink-0 items-center gap-2 border-t border-hairline bg-strip px-2.5 text-left text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-ok-text" aria-hidden="true" />
+              <Activity size={12} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate tabular-nums">
+                {[
+                  activeSubagentCount > 0 ? `${activeSubagentCount} 个子 Agent 进行中` : "",
+                  activeSessionBgTaskCount > 0 ? `${activeSessionBgTaskCount} 个后台命令` : "",
+                  bgRuns.length > 0 ? `${bgRuns.length} 个后台运行` : "",
+                  sortedBgPorts.length > 0 ? `${sortedBgPorts.length} 个本地端口` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+              <span className="shrink-0 text-l4">查看</span>
+            </button>
+          )}
       </div>
 
       {/* 辅助终端单一保活实例：始终 portal 在同一持久节点内，切右栏/底部停靠仅搬运 DOM 节点，绝不卸载杀掉正在跑的 Shell */}

@@ -5,6 +5,7 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  CheckCircle2,
   ChevronRight,
   ClipboardCheck,
   FileDiff,
@@ -14,20 +15,29 @@ import {
   GitCommitHorizontal,
   GitPullRequest,
   Globe,
+  Loader2,
   MessagesSquare,
+  MinusCircle,
   RefreshCw,
   Sparkles,
   Terminal as TerminalIcon,
   X,
+  XCircle,
 } from "lucide-react";
 import { defaultCommitMessage } from "../git-commit-message";
 import { IS_MAC } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
-import type { RightPaneModule } from "../right-pane";
+import type {
+  RightPaneModule,
+  SessionBackgroundTaskItem,
+  SessionSubagentItem,
+  SessionWorkStatus,
+} from "../right-pane";
 import { toast } from "../toast";
-import type { CodingOpDto, GitCommitResultDto } from "../types";
+import type { CodingOpDto, GitCommitResultDto, PortInfoDto, RunDto } from "../types";
 import type { GitSummary } from "./GitPanel";
 import type { RightPaneLiveSummary } from "./RightPaneTabBar";
+import type { RightPaneTaskFilter } from "./RightPaneTasks";
 
 export interface RightPaneOverviewGitContext {
   cwd: string;
@@ -38,6 +48,27 @@ export interface RightPaneOverviewGitContext {
   onRefreshGit: () => void;
   onOpenReview?: (cwd: string) => void;
   onOpenPr?: (cwd: string) => void | Promise<void>;
+}
+
+export interface RightPaneOverviewWorkContext {
+  subagents: readonly SessionSubagentItem[];
+  backgroundTasks: readonly SessionBackgroundTaskItem[];
+  runs: readonly RunDto[];
+  ports: readonly PortInfoDto[];
+  onOpenTasks: (opts?: { filter?: RightPaneTaskFilter; itemId?: string }) => void;
+}
+
+function OverviewStatusIcon({ status }: { status: SessionWorkStatus }) {
+  if (status === "running") {
+    return <Loader2 size={13} strokeWidth={2} className="shrink-0 animate-spin text-mesa-amber" aria-hidden="true" />;
+  }
+  if (status === "failed") {
+    return <XCircle size={13} strokeWidth={1.8} className="shrink-0 text-err-text" aria-hidden="true" />;
+  }
+  if (status === "cancelled") {
+    return <MinusCircle size={13} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />;
+  }
+  return <CheckCircle2 size={13} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />;
 }
 
 /**
@@ -52,6 +83,7 @@ export default function RightPaneOverview({
   triggerRef,
   summary,
   git = null,
+  work = null,
   onSelect,
   onClose,
 }: {
@@ -62,6 +94,7 @@ export default function RightPaneOverview({
   cwdLabel?: string;
   summary: RightPaneLiveSummary;
   git?: RightPaneOverviewGitContext | null;
+  work?: RightPaneOverviewWorkContext | null;
   onSelect: (id: RightPaneModule) => void;
   onClose: () => void;
 }) {
@@ -116,8 +149,15 @@ export default function RightPaneOverview({
 
   if (!open || !anchorRect || typeof document === "undefined") return null;
 
+  const subagents = work?.subagents ?? [];
+  const sessionBgTasks = work?.backgroundTasks ?? [];
+  const bgRunsList = work?.runs ?? [];
+  const bgPortsList = work?.ports ?? [];
   const bgTotal = summary.bgRunCount + summary.bgPortCount;
-  const MENU_W = commitOpen ? 280 : 244;
+  const detailedBgTotal = sessionBgTasks.length + bgRunsList.length + bgPortsList.length;
+  const hasWorkPreview = subagents.length > 0 || detailedBgTotal > 0;
+
+  const MENU_W = commitOpen || hasWorkPreview ? 280 : 244;
   const top = anchorRect.bottom + 6;
   const maxHeight = Math.max(180, window.innerHeight - top - 12);
   const left = Math.max(
@@ -602,27 +642,194 @@ export default function RightPaneOverview({
         </>
       )}
 
-      {/* 底部：后台任务与本地端口（空闲时完全隐藏） */}
-      {bgTotal > 0 && (
+      {/* 底部：子 Agent 清单（仅当前对话派出过子 Agent 时展示，最多 3 条） */}
+      {work && subagents.length > 0 && (
         <>
           <div className="my-1.5 h-px bg-hairline" />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClose();
-              onSelect("tasks");
-            }}
-            className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
-          >
-            <Activity size={14} strokeWidth={1.8} className="shrink-0 text-ok-text" aria-hidden="true" />
-            <span className="shrink-0 whitespace-nowrap">后台任务与端口</span>
-            <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-micro text-ok-text">
-              <span>{bgTotal} 运行中</span>
-              <ChevronRight size={12} strokeWidth={2} aria-hidden="true" />
-            </span>
-          </button>
+          <div className="px-1 py-0.5">
+            <div className="mb-1 flex items-center gap-1.5 px-1">
+              <span className="text-micro font-medium text-l3">子 Agent</span>
+              <span className="rounded-full bg-inset px-1.5 py-0.25 text-micro tabular-nums text-l3">
+                {subagents.length}
+              </span>
+              {subagents.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    work.onOpenTasks({ filter: "subagents" });
+                  }}
+                  className="ml-auto text-micro text-l4 transition-colors hover:text-l1"
+                >
+                  查看全部
+                </button>
+              )}
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {subagents.slice(0, 3).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  title={item.detail ? `${item.title} (${item.detail})` : item.title}
+                  onClick={() => {
+                    onClose();
+                    work.onOpenTasks({ filter: "subagents", itemId: item.id });
+                  }}
+                  className="flex h-7 w-full items-center gap-2 rounded-lg px-1.5 text-left text-xs text-l1 transition-colors hover:bg-hover"
+                >
+                  <OverviewStatusIcon status={item.status} />
+                  <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                  {item.status === "running" && item.childStepCount > 0 && (
+                    <span className="shrink-0 text-micro tabular-nums text-l4">
+                      {item.childStepCount} 步
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
         </>
+      )}
+
+      {/* 底部：后台任务与本地端口（优先展示活跃无头运行 / 后台命令 / 本地端口，最多 3 条 + 查看全部；空闲完全隐藏） */}
+      {work && detailedBgTotal > 0 ? (
+        <>
+          <div className="my-1.5 h-px bg-hairline" />
+          <div className="px-1 py-0.5">
+            <div className="mb-1 flex items-center gap-1.5 px-1">
+              <span className="text-micro font-medium text-l3">后台任务</span>
+              <span className="rounded-full bg-inset px-1.5 py-0.25 text-micro tabular-nums text-l3">
+                {detailedBgTotal}
+              </span>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {(() => {
+                type PreviewRow = {
+                  key: string;
+                  kind: "run" | "port" | "task";
+                  title: string;
+                  running?: boolean;
+                  failed?: boolean;
+                  filter: RightPaneTaskFilter;
+                  itemId?: string;
+                };
+                const rows: PreviewRow[] = [];
+                for (const run of bgRunsList) {
+                  rows.push({
+                    key: `run:${run.id}`,
+                    kind: "run",
+                    title: run.taskRef || run.projectRoot || "AI 后台任务",
+                    running: true,
+                    filter: "tasks",
+                  });
+                }
+                for (const task of sessionBgTasks) {
+                  if (task.status === "running") {
+                    rows.push({
+                      key: `task:${task.id}`,
+                      kind: "task",
+                      title: task.title,
+                      running: true,
+                      filter: "tasks",
+                      itemId: task.id,
+                    });
+                  }
+                }
+                for (const port of bgPortsList) {
+                  rows.push({
+                    key: `port:${port.pid}-${port.port}`,
+                    kind: "port",
+                    title: `:${port.port} ${port.process || "本地服务"}`,
+                    running: true,
+                    filter: "ports",
+                  });
+                }
+                for (const task of sessionBgTasks) {
+                  if (task.status !== "running") {
+                    rows.push({
+                      key: `task:${task.id}`,
+                      kind: "task",
+                      title: task.title,
+                      failed: task.status === "failed",
+                      filter: "tasks",
+                      itemId: task.id,
+                    });
+                  }
+                }
+                return rows.slice(0, 3).map((row) => (
+                  <button
+                    key={row.key}
+                    type="button"
+                    role="menuitem"
+                    title={row.title}
+                    onClick={() => {
+                      onClose();
+                      work.onOpenTasks({ filter: row.filter, itemId: row.itemId });
+                    }}
+                    className="flex h-7 w-full items-center gap-2 rounded-lg px-1.5 text-left text-xs text-l1 transition-colors hover:bg-hover"
+                  >
+                    {row.kind === "task" ? (
+                      <TerminalIcon
+                        size={13}
+                        strokeWidth={1.8}
+                        className={`shrink-0 ${
+                          row.running
+                            ? "text-mesa-amber"
+                            : row.failed
+                              ? "text-err-text"
+                              : "text-l4"
+                        }`}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span
+                        className={`ml-0.5 size-1.5 shrink-0 rounded-full ${
+                          row.kind === "run" ? "animate-pulse bg-mesa-amber" : "bg-ok-text"
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                  </button>
+                ));
+              })()}
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                work.onOpenTasks({ filter: "all" });
+              }}
+              className="mt-0.5 flex h-7 w-full items-center rounded-lg px-1.5 text-left text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              查看全部
+            </button>
+          </div>
+        </>
+      ) : (
+        bgTotal > 0 && (
+          <>
+            <div className="my-1.5 h-px bg-hairline" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                onSelect("tasks");
+              }}
+              className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+            >
+              <Activity size={14} strokeWidth={1.8} className="shrink-0 text-ok-text" aria-hidden="true" />
+              <span className="shrink-0 whitespace-nowrap">后台任务与端口</span>
+              <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-micro text-ok-text">
+                <span>{bgTotal} 运行中</span>
+                <ChevronRight size={12} strokeWidth={2} aria-hidden="true" />
+              </span>
+            </button>
+          </>
+        )
       )}
     </div>,
     portalTarget,

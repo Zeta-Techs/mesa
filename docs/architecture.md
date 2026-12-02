@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 工作概览与后台任务面板补齐「子 Agent」与「对话内后台任务」实况
+
+用户对照 Antigravity 概览卡询问 Mesa 工作概览能否展示当前对话的子 Agent 清单与后台命令，经核对现有数据通道（无需新增后端协议）并拍板加上：① `src/right-pane.ts` 新增纯逻辑 `extractSessionWorkItems`，合并对话历史 `tool_use`/`tool_result` 与实时通道 `liveTools`，统一汇总各家子 Agent（`Agent`/`Task`/`invoke_subagent`/`spawn_agent`/`swarm add` 及 `parentId` 实时子步骤计数）与对话内后台命令（`run_in_background`/`IsDaemon`/`Monitor`/异步转后台命令，剔除普通命令并感知 `manage_task`/`taskstop` 停止状态）；② `RightPaneOverview` 保持零空态噪音原则，仅在存在数据时于底部新增「子 Agent (N)」与「后台任务 (N)」两小节（各露最多 3 条 + **查看全部**），点击直达右栏并定位展开；③ `RightPaneTasks` 升级支持「全部 / 子 Agent / 任务 / 端口」筛选与输出展开，右栏底条仅在存在活跃进行项时自动浮现。细则见 `docs/conventions/terminal.md`「统一右侧工作栏与对话顶栏三键」。
+
 ### 2026-12-02 · 对话顶栏右上角彻底统一三键，撤除兼容模式遗留的 `>_` 终端快捷按钮
 
 用户在 macOS 真机点验 `agy` 网关对话时指出：兼容模式聊天在右上角单独留着 `>_` 可一键切去终端，但切过去之后按钮消失、无法一键切回聊天，既不对称又破坏方案 D 三键顶栏的一致性；拍板统一去掉兼容模式的 `>_`。现全模式对话顶栏右上角一律只保留 **工作概览 / 右侧工作栏 / `⋯`** 三键，`topBarModeSpec` 移除 `primaryButton`，聊天与终端互切对称收进 `⋯` 菜单的 **改用终端模式打开 / 改用聊天模式打开** 与快捷键 `⌘⇧T`（Windows `Ctrl+Shift+T`），菜单内来回切时继续挂载 `noteMouseToggleSurface` 快捷键提示。细则见 `docs/conventions/terminal.md`「对话头右上角统一三键与模式切换分流」。

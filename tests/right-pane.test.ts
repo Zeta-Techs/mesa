@@ -5,6 +5,7 @@ import {
   closeRightPaneModule,
   createInitialRightPaneState,
   extractSessionTouchedFiles,
+  extractSessionWorkItems,
   formatDiffReviewComments,
   isLoopbackPreviewUrl,
   openRightPaneModule,
@@ -213,4 +214,168 @@ test("extractSessionTouchedFiles 保留 ~/.claude 外部路径与 .env/.gitignor
     files.map((f) => f.path),
     ["/repo/.gitignore", "/repo/.env", "~/.claude/plans/p1.md"],
   );
+});
+
+test("extractSessionWorkItems 汇总各家子 Agent 与对话内后台任务并合并 liveTools 实时状态", () => {
+  const messages: ChatMessageDto[] = [
+    {
+      role: "user",
+      timestamp: null,
+      usage: null,
+      blocks: [{ kind: "text", text: "帮我核查 macOS 并拉起开发服务器", toolName: null }],
+    },
+    {
+      role: "assistant",
+      timestamp: null,
+      usage: null,
+      blocks: [
+        {
+          kind: "tool_use",
+          toolName: "invoke_subagent",
+          callId: "sa-1",
+          text: JSON.stringify({
+            TypeName: "research",
+            Role: "macOS Rust Backend & Protocol Auditor",
+            Prompt: "审计 Rust 后端",
+          }),
+        },
+        {
+          kind: "tool_use",
+          toolName: "Agent",
+          callId: "sa-2",
+          text: JSON.stringify({
+            subagent_type: "Explore",
+            description: "macOS UI & WKWebView Auditor",
+            prompt: "检查浮层和输入法",
+          }),
+        },
+        {
+          kind: "tool_use",
+          toolName: "Bash",
+          callId: "bg-1",
+          text: JSON.stringify({
+            command: "npm run tauri:dev",
+            description: "Restart Mesa Dev hot-reload window on 17575",
+            run_in_background: true,
+          }),
+        },
+        {
+          kind: "tool_use",
+          toolName: "run_command",
+          callId: "bg-2",
+          text: JSON.stringify({
+            CommandLine: "npm run tauri:dev",
+            IsDaemon: true,
+            toolSummary: "Start Mesa Dev hot-reload window on 17575",
+          }),
+        },
+        {
+          kind: "tool_use",
+          toolName: "run_command",
+          callId: "bg-3",
+          text: JSON.stringify({
+            CommandLine: "npm run build",
+            toolSummary: "Verify production build",
+          }),
+        },
+        // 普通非后台命令与 manage_subagents 不应混入
+        {
+          kind: "tool_use",
+          toolName: "Bash",
+          callId: "normal-1",
+          text: JSON.stringify({ command: "git status" }),
+        },
+        {
+          kind: "tool_use",
+          toolName: "manage_subagents",
+          callId: "mgmt-1",
+          text: JSON.stringify({ Action: "list" }),
+        },
+        {
+          kind: "tool_use",
+          toolName: "manage_task",
+          callId: "kill-bg2",
+          text: JSON.stringify({ Action: "kill", TaskId: "task-470" }),
+        },
+      ],
+    },
+    {
+      role: "user",
+      timestamp: null,
+      usage: null,
+      blocks: [
+        { kind: "tool_result", toolName: "invoke_subagent", callId: "sa-1", text: "发现 4 处后端问题" },
+        { kind: "tool_result", toolName: "Agent", callId: "sa-2", text: "扫描报错", isError: true },
+        { kind: "tool_result", toolName: "Bash", callId: "bg-1", text: "started in background" },
+        {
+          kind: "tool_result",
+          toolName: "run_command",
+          callId: "bg-2",
+          text: "Tool is running as a background task with task id: task-470",
+        },
+        {
+          kind: "tool_result",
+          toolName: "run_command",
+          callId: "bg-3",
+          text: "Tool is running as a background task with task id: task-609",
+        },
+        { kind: "tool_result", toolName: "Bash", callId: "normal-1", text: "clean" },
+      ],
+    },
+  ];
+
+  const work = extractSessionWorkItems(
+    messages,
+    [
+      {
+        callId: "sa-3",
+        name: "spawn_agent",
+        input: JSON.stringify({ name: "macOS Shortcuts & Paths Auditor" }),
+        status: "running",
+        startedAt: 100,
+      },
+      {
+        callId: "child-1",
+        parentId: "sa-3",
+        name: "Grep",
+        input: '{"pattern":"reveal"}',
+        status: "running",
+        startedAt: 101,
+      },
+      {
+        callId: "bg-live",
+        name: "Monitor",
+        input: JSON.stringify({ description: "监控构建日志" }),
+        status: "running",
+        outputTail: "compiling...",
+        startedAt: 102,
+      },
+    ],
+    { agentBusy: true, sessionAlive: true },
+  );
+
+  // 子 Agent：进行中置顶，其余按最新优先；含子步骤计数
+  assert.deepEqual(
+    work.subagents.map((s) => [s.id, s.title, s.status, s.childStepCount]),
+    [
+      ["sa-3", "macOS Shortcuts & Paths Auditor", "running", 1],
+      ["sa-2", "macOS UI & WKWebView Auditor", "failed", 0],
+      ["sa-1", "macOS Rust Backend & Protocol Auditor", "completed", 0],
+    ],
+  );
+  assert.equal(work.subagents[2].detail, "research");
+  assert.equal(work.subagents[2].output, "发现 4 处后端问题");
+
+  // 后台任务：普通 git status 不收录；被 kill 的 task-470 标 cancelled；实时 Monitor 置顶
+  assert.deepEqual(
+    work.backgroundTasks.map((t) => [t.id, t.title, t.status]),
+    [
+      ["bg-live", "监控构建日志", "running"],
+      ["bg-3", "Verify production build", "completed"],
+      ["bg-2", "Start Mesa Dev hot-reload window on 17575", "cancelled"],
+      ["bg-1", "Restart Mesa Dev hot-reload window on 17575", "completed"],
+    ],
+  );
+  assert.equal(work.backgroundTasks[0].output, "compiling...");
+  assert.equal(work.backgroundTasks[3].detail, "npm run tauri:dev");
 });

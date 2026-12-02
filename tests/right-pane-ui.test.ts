@@ -12,6 +12,7 @@ const bundle = await build({
       export { default as RightPaneTabBar } from './src/components/RightPaneTabBar';
       export { default as RightPaneOverview } from './src/components/RightPaneOverview';
       export { default as RightPaneLauncher } from './src/components/RightPaneLauncher';
+      export { default as RightPaneTasks } from './src/components/RightPaneTasks';
       export { default as GitPanel } from './src/components/GitPanel';
     `,
     resolveDir: process.cwd(),
@@ -434,6 +435,146 @@ test("GitPanel：Diff 行级批注可汇总发回主对话，非 Git 目录展�
       initBtn.click();
     });
     assert.ok(calls.some((c) => c.cmd === "ensure_git_repo" && c.args.path === "/scratch"));
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});
+
+test("RightPaneOverview 与 RightPaneTasks：按需展示子 Agent 与对话后台任务，点条目或查看全部直达并展开详情", async () => {
+  const env = setupDom();
+  const { createElement: h, act, createRoot, RightPaneOverview, RightPaneTasks } = loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+  const opened: Array<{ filter?: string; itemId?: string }> = [];
+
+  const subagents = [
+    {
+      id: "sa-1",
+      title: "macOS Rust Backend & Protocol Auditor",
+      detail: "research",
+      status: "completed",
+      output: "Rust 后端核查完成，无遗留告警",
+      childStepCount: 0,
+    },
+    {
+      id: "sa-2",
+      title: "macOS Shortcuts & Paths Auditor",
+      detail: "research",
+      status: "running",
+      output: null,
+      childStepCount: 2,
+    },
+    {
+      id: "sa-3",
+      title: "macOS UI & WKWebView Auditor",
+      detail: "Explore",
+      status: "completed",
+      output: "UI 审查通过",
+      childStepCount: 0,
+    },
+  ];
+  const sessionTasks = [
+    {
+      id: "bg-1",
+      title: "Restart Mesa Dev hot-reload window on 17575",
+      detail: "npm run tauri:dev",
+      status: "running",
+      isDaemon: true,
+      output: "VITE ready on 17575",
+    },
+  ];
+
+  try {
+    const doc = env.dom.window.document;
+    // 1. 概览浮层展示子 Agent (3) 与后台任务 (1) + 查看全部
+    await act(async () => {
+      root.render(
+        h(RightPaneOverview, {
+          open: true,
+          anchorRect: { right: 900, bottom: 44 },
+          summary: {
+            ...SAMPLE_SUMMARY,
+            bgRunCount: 0,
+            bgPortCount: 0,
+            subagentCount: 3,
+            activeSubagentCount: 1,
+            sessionBgTaskCount: 1,
+            activeSessionBgTaskCount: 1,
+          },
+          work: {
+            subagents,
+            backgroundTasks: sessionTasks,
+            runs: [],
+            ports: [],
+            onOpenTasks: (opts: { filter?: string; itemId?: string }) => opened.push(opts),
+          },
+          onSelect: () => {},
+          onClose: () => {},
+        }),
+      );
+    });
+    const ovText = doc.body.textContent ?? "";
+    assert.ok(ovText.includes("子 Agent"), "概览应显示子 Agent 小节");
+    assert.ok(ovText.includes("macOS Rust Backend & Protocol Auditor"));
+    assert.ok(ovText.includes("2 步"), "运行中的子 Agent 应显示子步骤数");
+    assert.ok(ovText.includes("后台任务") && ovText.includes("Restart Mesa Dev hot-reload window on 17575"));
+    assert.ok(ovText.includes("查看全部"), "后台任务底部应提供「查看全部」入口");
+
+    // 点击子 Agent 条目直达子 Agent 筛选并定位 itemId
+    const saBtn = Array.from(doc.querySelectorAll('button[role="menuitem"]')).find((el) =>
+      el.textContent?.includes("macOS Rust Backend & Protocol Auditor"),
+    ) as HTMLButtonElement;
+    assert.ok(saBtn);
+    await act(async () => {
+      saBtn.click();
+    });
+    assert.deepEqual(opened[0], { filter: "subagents", itemId: "sa-1" });
+
+    // 点击「查看全部」打开完整后台任务面板
+    const seeAllBtn = Array.from(doc.querySelectorAll('button[role="menuitem"]')).find(
+      (el) => el.textContent?.trim() === "查看全部",
+    ) as HTMLButtonElement;
+    assert.ok(seeAllBtn);
+    await act(async () => {
+      seeAllBtn.click();
+    });
+    assert.deepEqual(opened[1], { filter: "all" });
+
+    // 2. 右侧 RightPaneTasks 接收 focusRequest 后自动切到子 Agent 筛选并展开对应结果输出
+    await act(async () => {
+      root.render(
+        h(RightPaneTasks, {
+          subagents,
+          sessionTasks,
+          runs: [],
+          ports: [],
+          loading: false,
+          error: null,
+          focusRequest: { filter: "subagents", itemId: "sa-1", seq: 1 },
+          onRefresh: () => {},
+          onOpenPreviewUrl: () => {},
+        }),
+      );
+    });
+    assert.ok(doc.body.textContent?.includes("Rust 后端核查完成，无遗留告警"), "定位项的结果应自动展开");
+    assert.ok(!doc.body.textContent?.includes("Restart Mesa Dev hot-reload window on 17575"), "切到子 Agent 筛选时应隐藏后台任务");
+
+    // 切到「任务」筛选并展开后台命令输出
+    const tasksTab = Array.from(doc.querySelectorAll('button[role="tab"]')).find((el) =>
+      el.textContent?.includes("任务"),
+    ) as HTMLButtonElement;
+    assert.ok(tasksTab);
+    await act(async () => {
+      tasksTab.click();
+    });
+    assert.ok(doc.body.textContent?.includes("Restart Mesa Dev hot-reload window on 17575"));
+    const bgRow = Array.from(doc.querySelectorAll("button")).find((el) =>
+      el.textContent?.includes("Restart Mesa Dev hot-reload window on 17575"),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      bgRow.click();
+    });
+    assert.ok(doc.body.textContent?.includes("VITE ready on 17575"), "点击后台任务行应展开输出尾段");
   } finally {
     await act(async () => root.unmount());
     env.cleanup();

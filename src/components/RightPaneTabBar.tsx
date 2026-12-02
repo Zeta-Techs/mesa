@@ -31,6 +31,10 @@ export interface RightPaneLiveSummary {
   asideBusy: boolean;
   bgRunCount: number;
   bgPortCount: number;
+  subagentCount?: number;
+  activeSubagentCount?: number;
+  sessionBgTaskCount?: number;
+  activeSessionBgTaskCount?: number;
 }
 
 const MODULE_META: Record<
@@ -113,7 +117,12 @@ export default function RightPaneTabBar({
     };
   }, [plusOpen]);
 
-  const bgTotal = summary.bgRunCount + summary.bgPortCount;
+  const bgActive =
+    summary.bgRunCount +
+    summary.bgPortCount +
+    (summary.activeSubagentCount ?? 0) +
+    (summary.activeSessionBgTaskCount ?? 0);
+  const sessionWorkTotal = (summary.subagentCount ?? 0) + (summary.sessionBgTaskCount ?? 0);
 
   const renderMenuRow = (id: RightPaneModule, inlineExtra?: React.ReactNode) => {
     const meta = MODULE_META[id];
@@ -203,10 +212,14 @@ export default function RightPaneTabBar({
             )}
             {renderMenuRow(
               "tasks",
-              bgTotal > 0 ? (
+              bgActive > 0 ? (
                 <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-micro text-ok-text">
                   <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
-                  {bgTotal} 运行中
+                  {bgActive} 运行中
+                </span>
+              ) : sessionWorkTotal > 0 ? (
+                <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
+                  {sessionWorkTotal} 条
                 </span>
               ) : (
                 <span className="shrink-0 whitespace-nowrap text-micro text-l4">空闲</span>
