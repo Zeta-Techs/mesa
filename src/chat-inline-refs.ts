@@ -7,7 +7,7 @@
  * React 换整段 HTML 时这些节点跟着丢，调用方按 html 重跑。
  */
 import { invoke } from "@tauri-apps/api/core";
-import { fileRefPath, findFileRefs } from "./chat-reply.ts";
+import { fileRefLine, fileRefPath, findFileRefs } from "./chat-reply.ts";
 import {
   citeLabel,
   citeTipText,
@@ -95,7 +95,10 @@ async function existingFiles(cwd: string, paths: string[]): Promise<Map<string, 
 export async function linkFileRefs(host: HTMLElement, cwd: string): Promise<void> {
   const codes = Array.from(host.querySelectorAll<HTMLElement>("code"))
     .filter((el) => !el.closest(SKIP) && !el.dataset.fileChecked)
-    .map((el) => ({ el, path: fileRefPath(el.textContent ?? "") }));
+    .map((el) => {
+      const raw = el.textContent ?? "";
+      return { el, path: fileRefPath(raw), line: fileRefLine(raw) };
+    });
   for (const c of codes) c.el.dataset.fileChecked = "1";
   const texts = plainTextNodes(host, "code").map((node) => ({
     node,
@@ -108,12 +111,13 @@ export async function linkFileRefs(host: HTMLElement, cwd: string): Promise<void
   if (paths.size === 0) return;
   const exists = await existingFiles(cwd, [...paths]);
   if (exists.size === 0) return;
-  for (const { el, path } of codes) {
+  for (const { el, path, line } of codes) {
     const abs = path ? exists.get(path) : undefined;
     if (!abs || !el.isConnected) continue;
     el.classList.add("md-file-link");
     el.dataset.fileAbs = abs;
-    el.title = "点开预览这个文件";
+    if (line != null) el.dataset.fileLine = String(line);
+    el.title = line != null ? `点开预览这个文件（第 ${line} 行）` : "点开预览这个文件";
   }
   for (const t of texts) {
     const hits = t.hits.filter((h) => exists.has(h.path));
@@ -125,9 +129,11 @@ export async function linkFileRefs(host: HTMLElement, cwd: string): Promise<void
         length: h.raw.length,
         make: (text) => {
           const span = t.node.ownerDocument.createElement("span");
+          const line = fileRefLine(h.raw);
           span.className = "md-file-link";
           span.dataset.fileAbs = exists.get(h.path);
-          span.title = "点开预览这个文件";
+          if (line != null) span.dataset.fileLine = String(line);
+          span.title = line != null ? `点开预览这个文件（第 ${line} 行）` : "点开预览这个文件";
           span.textContent = text;
           return span;
         },

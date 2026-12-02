@@ -34,15 +34,21 @@ export function samePath(a: string, b: string, isWindows = false): boolean {
   return pathKey(a, isWindows) === pathKey(b, isWindows);
 }
 
-/** 子路径是否落在根目录内（段边界，含根自身）。比较走 pathKey。 */
+/** macOS 顶层软链接归一化（/private/tmp -> /tmp、/private/var -> /var、/private/etc -> /etc），仅用于跨来源包含判定 */
+function normMacPrivateRoot(p: string, isWindows: boolean): string {
+  if (isWindows) return p;
+  return p.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, "");
+}
+
+/** 子路径是否落在根目录内（段边界，含根自身）。比较走 pathKey（非 Windows 兼容 macOS /private/tmp 等系统软链接）。 */
 export function pathWithin(
   child: string,
   root: string,
   isWindows = false,
 ): boolean {
   if (!child || !root) return false;
-  const c = pathKey(child, isWindows);
-  const r = pathKey(root, isWindows);
+  const c = normMacPrivateRoot(pathKey(child, isWindows), isWindows);
+  const r = normMacPrivateRoot(pathKey(root, isWindows), isWindows);
   if (!c || !r) return false;
   return c === r || c.startsWith(`${r}/`);
 }
@@ -108,7 +114,7 @@ export function revealFolderLabel(isMac: boolean, isWindows: boolean): string {
   return "在文件管理器中显示";
 }
 /** filePath 落在 root 内时给相对路径（正斜杠，写进给 Agent 的指令），否则原样（剥 verbatim）。
- *  跨方言判定走 pathWithin：Windows 上后端给 `\` 分隔，旧写法拼 `${root}/` 永不命中。 */
+ *  跨方言判定走 pathWithin：Windows 上后端给 `\` 分隔，macOS 兼容 /tmp <-> /private/tmp。 */
 export function relativeUnder(
   filePath: string,
   root: string,
@@ -116,13 +122,13 @@ export function relativeUnder(
 ): string {
   const shown = stripVerbatim(filePath);
   if (!root || !pathWithin(filePath, root, isWindows)) return shown;
-  const c = normSep(shown);
-  const r = normSep(stripVerbatim(root)).replace(/\/+$/, "");
+  const c = normMacPrivateRoot(normSep(shown), isWindows);
+  const r = normMacPrivateRoot(normSep(stripVerbatim(root)).replace(/\/+$/, ""), isWindows);
   return c.length > r.length + 1 ? c.slice(r.length + 1) : shown;
 }
 
-/** 仓库根与相对路径拼接；若 rel 本身已是绝对路径（含 Windows 盘符 / UNC / verbatim）则直接剥 verbatim 返回，
- *  避免拼出 `C:\repo/C:/repo/a.ts` 触发 Windows os error 123。 */
+/** 仓库根与相对路径拼接；若 rel 本身已是绝对路径（含 ~/ / Windows 盘符 / UNC / verbatim）则直接剥 verbatim 返回，
+ *  避免拼出 `C:\repo/C:/repo/a.ts` 触发 Windows os error 123；仅剥前导 `./` 而保留 `.env`/`.gitignore` 等点开头文件。 */
 export function joinRepoPath(cwd: string, rel: string): string {
   const shown = stripVerbatim(rel);
   if (
@@ -134,6 +140,6 @@ export function joinRepoPath(cwd: string, rel: string): string {
     return shown;
   }
   const base = stripVerbatim(cwd).replace(/[\\/]+$/, "");
-  const cleanRel = shown.replace(/\\/g, "/").replace(/^\/+/, "");
+  const cleanRel = shown.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/^\/+/, "");
   return `${base}/${cleanRel}`;
 }

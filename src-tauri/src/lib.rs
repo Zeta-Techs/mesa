@@ -872,6 +872,7 @@ pub fn run() {
             fs_tree::existing_files,
             fs_tree::list_office_docs,
             fs_tree::open_in_system,
+            fs_tree::reveal_in_folder,
             fs_tree::fs_create_dir,
             fs_tree::fs_create_file,
             fs_tree::fs_rename_path,

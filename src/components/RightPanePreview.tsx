@@ -11,8 +11,11 @@ import {
   RefreshCw,
   Smartphone,
 } from "lucide-react";
+import { IS_WINDOWS } from "../hotkeys";
+import { previewRoot } from "../path-utils";
 import {
   classifyLauncherInput,
+  isLoopbackPreviewUrl,
   previewUrlForPort,
   sortPreviewPorts,
 } from "../right-pane";
@@ -84,9 +87,9 @@ export default function RightPanePreview({
   useEffect(() => {
     if (!visible || !cwd) return;
     let cancelled = false;
-    void invoke<SearchResultDto[]>("search_files", { root: cwd, query: ".html", limit: 8 })
+    void invoke<SearchResultDto[]>("search_files", { root: cwd, query: ".html", showHidden: false })
       .then((rows) => {
-        if (!cancelled) setHtmlFiles(rows.filter((r) => !r.isDir && /\.html?$/i.test(r.name)));
+        if (!cancelled) setHtmlFiles(rows.filter((r) => !r.isDir && /\.html?$/i.test(r.name)).slice(0, 8));
       })
       .catch(() => {
         if (!cancelled) setHtmlFiles([]);
@@ -331,7 +334,32 @@ export default function RightPanePreview({
             viewport === "mobile" ? "mx-auto my-3 w-[375px] max-w-full overflow-hidden rounded-xl border border-hairline" : ""
           }`}
         >
-          <HtmlPreview key={`${target.path}-${reloadKey}`} html="" filePath={target.path} root={cwd} truncated />
+          <HtmlPreview
+            key={`${target.path}-${reloadKey}`}
+            html=""
+            filePath={target.path}
+            root={previewRoot(target.path, cwd, IS_WINDOWS)}
+            truncated
+          />
+        </div>
+      ) : !isLoopbackPreviewUrl(target.url) ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+          <Globe size={22} strokeWidth={1.6} className="text-l4" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-l1">外部网址不支持在右栏内嵌预览</p>
+            <p className="max-w-[20rem] break-all font-mono text-micro text-l4">{target.url}</p>
+            <p className="max-w-[20rem] text-micro leading-relaxed text-l4">
+              为保障安全，右侧预览仅内嵌本机回环服务（localhost / 127.0.0.1）与本地 HTML；外部地址请使用系统浏览器打开。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void openUrl(target.url).catch(() => {})}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md bg-l1 px-3 text-xs font-medium text-canvas transition-opacity hover:opacity-90"
+          >
+            <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />
+            在系统浏览器打开
+          </button>
         </div>
       ) : (
         <div

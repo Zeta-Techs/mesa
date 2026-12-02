@@ -62,10 +62,10 @@ export default function RightPaneLauncher({
       void invoke<SearchResultDto[]>("search_files", {
         root: cwd,
         query: classified.query,
-        limit: 12,
+        showHidden: false,
       })
         .then((rows) => {
-          if (!cancelled) setResults(rows.filter((r) => !r.isDir));
+          if (!cancelled) setResults(rows.filter((r) => !r.isDir).slice(0, 12));
         })
         .catch(() => {
           if (!cancelled) setResults([]);

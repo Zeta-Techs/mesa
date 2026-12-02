@@ -12,10 +12,13 @@ test("CSP：生产禁止脚本内联与 eval，保留 IPC、worker 和图片功�
   assert.ok(!scripts.includes("'unsafe-eval'"));
   for (const directive of ["object-src 'none'", "base-uri 'none'", "form-action 'none'", "worker-src 'self' blob:", "ipc:"]) assert.ok(policy.includes(directive), directive);
   assert.ok(config.app.security.devCsp.includes("ws://127.0.0.1:*"));
-  // 框只放本地 HTML 预览的专用协议（页面自带隔离 CSP，html_preview.rs），不放任何网页地址
+  // 框只放本地 HTML 预览专用协议与本机回环开发服务（右栏本地预览），严禁放行外部网站地址
   for (const csp of [policy, config.app.security.devCsp as string]) {
     const frames = csp.split(";").find((part) => part.trim().startsWith("frame-src"))!;
-    assert.equal(frames.trim(), "frame-src mesa-html: http://mesa-html.localhost");
+    assert.equal(
+      frames.trim(),
+      "frame-src mesa-html: http://mesa-html.localhost http://localhost:* http://127.0.0.1:*",
+    );
   }
 });
 

@@ -234,18 +234,27 @@ fn read_capped_sync(
 ) -> Result<FilePreviewDto, String> {
     let root_exp = expand_tilde(root);
     let path_exp = expand_tilde(path);
-    // 保留用户从树中预览外链 symlink 的能力，但不允许 ../ 绕过词法根边界。
+    // 保留用户从树中预览外链 symlink 的能力，但不允许 ../ 绕过词法根边界；
+    // macOS 上 /tmp <-> /private/tmp、/var <-> /private/var 词法不等价，允许按规范化路径再核一次。
     if std::path::Path::new(&path_exp)
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
-        || !(crate::paths::path_within(&path_exp, &root_exp) || root_exp == "/")
     {
         return Err("路径超出项目根目录，拒绝预览".into());
     }
+    let lexical_ok = crate::paths::path_within(&path_exp, &root_exp) || root_exp == "/";
     let root_c = crate::paths::canonicalize_plain(std::path::Path::new(&root_exp))
         .map_err(|e| format!("项目根目录无效: {e}"))?;
     let path_c = crate::paths::canonicalize_plain(std::path::Path::new(&path_exp))
         .map_err(|e| format!("文件不存在或不可读: {e}"))?;
+    if !lexical_ok
+        && !crate::paths::path_within(
+            &path_c.to_string_lossy(),
+            &root_c.to_string_lossy(),
+        )
+    {
+        return Err("路径超出项目根目录，拒绝预览".into());
+    }
     let md = fs::metadata(&path_c).map_err(|e| format!("读取文件失败: {e}"))?;
     if md.is_dir() {
         return Err("目录不支持预览".into());
@@ -1712,6 +1721,22 @@ pub async fn open_in_system(path: String, root: String) -> Result<Option<String>
     tauri::async_runtime::spawn_blocking(move || open_in_system_sync(&path, &root))
         .await
         .map_err(|e| format!("无法用系统应用打开: {e}"))?
+}
+
+/// 在系统文件管理器（访达 / 资源管理器）中定位并选中文件或目录：先展开 `~/`，避免 `~/.claude/plans/*.md` 直接传给 opener 报 os error 2
+#[tauri::command]
+pub async fn reveal_in_folder(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let expanded = expand_tilde(path.trim());
+        if expanded.is_empty() {
+            return Err("路径为空".into());
+        }
+        let clean = crate::paths::strip_verbatim(PathBuf::from(expanded));
+        tauri_plugin_opener::reveal_item_in_dir(clean)
+            .map_err(|e| format!("无法在文件管理器中显示: {e}"))
+    })
+    .await
+    .map_err(|e| format!("无法在文件管理器中显示: {e}"))?
 }
 
 #[tauri::command]

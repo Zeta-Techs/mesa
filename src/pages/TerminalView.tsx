@@ -4372,6 +4372,16 @@ export const TerminalView = memo(function TerminalView({
       // Windows/Linux 的 Ctrl+V 保留文本粘贴语义（走下方 paste 事件路径）。
       if (
         e.type === "keydown" &&
+        e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === "`" || e.code === "Backquote")
+      ) {
+        return false;
+      }
+      if (
+        e.type === "keydown" &&
         (e.metaKey || e.ctrlKey) &&
         !e.altKey &&
         !e.shiftKey &&

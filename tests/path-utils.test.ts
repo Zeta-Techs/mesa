@@ -141,4 +141,11 @@ test("joinRepoPath：相对路径正常拼接，绝对路径直接返回不再�
     String.raw`C:\Users\10783\ccode\scratch\playground_demo.ts`,
   );
   assert.equal(joinRepoPath("/repo", "/repo/src/a.ts"), "/repo/src/a.ts");
+  // 点开头文件不得剥掉前导点；./ 前缀正常归一化；~/ 视为绝对路径不双拼
+  assert.equal(joinRepoPath("/repo", ".gitignore"), "/repo/.gitignore");
+  assert.equal(joinRepoPath("/repo", "./.env"), "/repo/.env");
+  assert.equal(joinRepoPath("/repo", "~/.claude/plans/foo.md"), "~/.claude/plans/foo.md");
+  // macOS /tmp <-> /private/tmp、/var <-> /private/var 软链接归一
+  assert.equal(pathWithin("/private/tmp/proj/src/a.ts", "/tmp/proj", false), true);
+  assert.equal(relativeUnder("/private/tmp/proj/src/a.ts", "/tmp/proj", false), "src/a.ts");
 });

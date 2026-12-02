@@ -468,14 +468,30 @@ export function fileUrlToPath(src: string): string | null {
   return p || null;
 }
 
-/** 从链接末尾的 `#L10` / `#L10-L20` 提取起始行号；没有返回 null */
+/** 判断字符串是否形如 `file.ext:42` / `src/App.tsx:10:5`（排除 Windows 盘符 `C:/` 和真正的 URI 协议） */
+function splitColonLineSuffix(raw: string): { path: string; line: number | null } {
+  const m = raw.match(/^(.*?):(\d+)(?::\d+)?$/);
+  if (!m) return { path: raw, line: null };
+  const base = m[1];
+  // 排除单字母盘符或空基址
+  if (!base || /^[A-Za-z]$/.test(base)) return { path: raw, line: null };
+  const n = Number(m[2]);
+  return Number.isFinite(n) && n >= 1 ? { path: base, line: n } : { path: raw, line: null };
+}
+
+/** 从链接末尾的 `#L10` / `#L10-L20` 或 `:10` / `:10:5` 提取起始行号；没有返回 null */
 export function mdHrefLine(href: string): number | null {
   const hash = href.indexOf("#");
-  if (hash < 0) return null;
-  const m = href.slice(hash + 1).match(/^L(\d+)(?:-L?\d+)?$/i);
-  if (!m) return null;
-  const n = Number(m[1]);
-  return Number.isFinite(n) && n >= 1 ? n : null;
+  if (hash >= 0) {
+    const m = href.slice(hash + 1).match(/^L(\d+)(?:-L?\d+)?$/i);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n >= 1) return n;
+    }
+  }
+  const before = href.split(/[?#]/, 1)[0];
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(before)) return null;
+  return splitColonLineSuffix(before).line;
 }
 
 /** md 图片 src → 本地绝对路径；http(s) 返回 null（由调用方决定是否直链显示） */
@@ -486,27 +502,34 @@ export function mdImageAbsPath(src: string, fromFile: string): string | null {
   return resolveMdPath(fromFile, src);
 }
 
-/** md 链接分类：# 锚点 / http(s) 与协议相对 // 外链 / mailto: 等其它协议 / 本地路径（相对与绝对） */
+/** md 链接分类：# 锚点 / http(s) 与协议相对 // 外链 / mailto: 等其它协议 / 本地路径（相对与绝对，兼容 `App.tsx:42`） */
 export function classifyMdHref(href: string): MdHrefKind {
   const t = href.trim();
   if (t.startsWith("#")) return "anchor";
   if (/^https?:\/\//i.test(t) || t.startsWith("//")) return "external";
-  if (/^[a-z][a-z0-9+.-]*:/i.test(t) && !/^[A-Za-z]:[\\/]/.test(t)) return "other";
+  if (/^[A-Za-z]:[\\/]/.test(t)) return "local";
+  // `App.tsx:42` / `src/App.tsx:10:5`：冒号前含点或斜杠且冒号后为行号，归为本地文件而非 URI 协议
+  const beforeHash = t.split(/[?#]/, 1)[0];
+  if (/^(?:~[\\/]|[\\/])?[^:\s]+[./\\][^:\s]*:\d+(?::\d+)?$/.test(beforeHash)) return "local";
+  if (/^[a-z][a-z0-9+.-]*:/i.test(t)) return "other";
   return "local";
 }
 
-/** 去掉 href 的 ?query/#fragment 并 URI 解码（解码失败保留原样） */
+/** 去掉 href 的 ?query/#fragment 与末尾 `:行号(:列号)` 并 URI 解码（解码失败保留原样） */
 export function stripMdHrefSuffix(href: string): string {
   const cut = href.split(/[?#]/, 1)[0];
+  let decoded = cut;
   try {
-    return decodeURIComponent(cut);
+    decoded = decodeURIComponent(cut);
   } catch {
-    return cut;
+    decoded = cut;
   }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(decoded)) return decoded;
+  return splitColonLineSuffix(decoded).path;
 }
 
 function isAbsPath(p: string): boolean {
-  return p.startsWith("/") || /^[A-Za-z]:\//.test(p);
+  return p.startsWith("/") || p === "~" || p.startsWith("~/") || /^[A-Za-z]:\//.test(p);
 }
 
 /** 折叠 . 与 ..（绝对路径口径：.. 到根/盘符为止不再上爬） */
@@ -515,8 +538,8 @@ function foldPathSegments(segs: string[]): string[] {
   for (const s of segs) {
     if (s === "" || s === ".") continue;
     if (s === "..") {
-      // 盘符段不可被 .. 弹掉（C:/.. 仍在盘符根）
-      const min = out.length > 0 && /^[A-Za-z]:$/.test(out[0]) ? 1 : 0;
+      // 盘符段或 ~ 根不可被 .. 弹掉（C:/.. 仍在盘符根，~/.. 仍在 ~）
+      const min = out.length > 0 && (/^[A-Za-z]:$/.test(out[0]) || out[0] === "~") ? 1 : 0;
       if (out.length > min && out[out.length - 1] !== "..") out.pop();
       continue;
     }
@@ -525,11 +548,14 @@ function foldPathSegments(segs: string[]): string[] {
   return out;
 }
 
-/** 相对当前 md 文件目录把 href 解析成绝对路径（分隔符归一为 /） */
+/** 相对当前 md 文件目录把 href 解析成绝对路径（分隔符归一为 /，保留 ~/ 路径） */
 export function resolveMdPath(fromFile: string, href: string): string {
   const target = stripMdHrefSuffix(href.replace(/\\/g, "/"));
   if (isAbsPath(target)) {
     const segs = foldPathSegments(target.split("/"));
+    if (target === "~" || target.startsWith("~/")) {
+      return segs.join("/") || "~";
+    }
     return `/${segs.join("/")}`.replace(/^\/(?=[A-Za-z]:\/)/, "");
   }
   const dirSegs = fromFile.replace(/\\/g, "/").split("/").slice(0, -1);

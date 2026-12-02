@@ -6,6 +6,7 @@ import {
   createInitialRightPaneState,
   extractSessionTouchedFiles,
   formatDiffReviewComments,
+  isLoopbackPreviewUrl,
   openRightPaneModule,
   previewUrlForPort,
   setTerminalDockMode,
@@ -188,4 +189,28 @@ test("formatDiffReviewComments 整理行内批注为可读消息；sortPreviewPo
     ],
   );
   assert.equal(previewUrlForPort(5173), "http://localhost:5173");
+  assert.equal(isLoopbackPreviewUrl("http://localhost:5173/app"), true);
+  assert.equal(isLoopbackPreviewUrl("http://127.0.0.1:8080"), true);
+  assert.equal(isLoopbackPreviewUrl("https://example.com"), false);
+  assert.equal(isLoopbackPreviewUrl("http://192.168.1.10:3000"), false);
+});
+
+test("extractSessionTouchedFiles 保留 ~/.claude 外部路径与 .env/.gitignore 点开头文件", () => {
+  const messages: ChatMessageDto[] = [
+    {
+      role: "assistant",
+      timestamp: null,
+      usage: null,
+      blocks: [
+        { kind: "tool_use", toolName: "Write", text: '{"file_path":"~/.claude/plans/p1.md"}', isError: false },
+        { kind: "tool_use", toolName: "Edit", text: '{"file_path":".env"}', isError: false },
+        { kind: "tool_use", toolName: "Edit", text: '{"file_path":"./.gitignore"}', isError: false },
+      ],
+    },
+  ];
+  const files = extractSessionTouchedFiles(messages, "/repo", false);
+  assert.deepEqual(
+    files.map((f) => f.path),
+    ["/repo/.gitignore", "/repo/.env", "~/.claude/plans/p1.md"],
+  );
 });

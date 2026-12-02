@@ -889,3 +889,16 @@ test("parseParallelBatch：按编号切开，只认本批编号，容忍代码�
   ]);
   assert.equal(parseParallelBatch("没有编号的回答", ["P1"]).size, 0);
 });
+
+test("Markdown 本地链接兼容 ~/ 外部路径与 :行号 后缀（不误判为外链协议）", () => {
+  assert.equal(classifyMdHref("~/.claude/plans/foo.md"), "local");
+  assert.equal(resolveMdPath("/repo/_", "~/.claude/plans/foo.md"), "~/.claude/plans/foo.md");
+  assert.equal(classifyMdHref("App.tsx:42"), "local");
+  assert.equal(classifyMdHref("src/App.tsx:10:5"), "local");
+  assert.equal(classifyMdHref("mailto:a@b.com"), "other");
+  assert.equal(mdHrefLine("src/App.tsx:42"), 42);
+  assert.equal(mdHrefLine("src/App.tsx:10:5"), 10);
+  assert.equal(mdHrefLine("src/App.tsx#L18-L22"), 18);
+  assert.equal(resolveMdPath("/repo/_", "src/App.tsx:42"), "/repo/src/App.tsx");
+  assert.equal(resolveMdPath("/repo/_", "~/.claude/plans/foo.md:12"), "~/.claude/plans/foo.md");
+});

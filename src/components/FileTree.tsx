@@ -19,7 +19,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import ContextMenu from "./ContextMenu";
 import { confirmDialog } from "./ConfirmDialog";
 import { FileTypeGlyph } from "./FileTypeMark";
@@ -1024,7 +1023,7 @@ function FileTree({
               label: revealFolderLabel(IS_MAC, IS_WINDOWS),
               icon: FolderOpen,
               onSelect: () => {
-                void revealItemInDir(menu.path).catch((e) =>
+                void invoke("reveal_in_folder", { path: menu.path }).catch((e) =>
                   setError(String(e)),
                 );
               },

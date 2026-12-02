@@ -11,7 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { saveClipboardImage } from "../clipboard-image";
 import { imageExtFromMime } from "../terminal-input";
 import "@xterm/xterm/css/xterm.css";
@@ -517,6 +517,20 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [bottomTerminalOpen, setBottomTerminalOpen] = useState(false);
   const [auxTermRightSlot, setAuxTermRightSlot] = useState<HTMLDivElement | null>(null);
   const [auxTermBottomSlot, setAuxTermBottomSlot] = useState<HTMLDivElement | null>(null);
+  // 持久离屏容器：createPortal 始终锚定在此节点，切换右栏/底部停靠时只做 appendChild 搬运 DOM，绝不卸载重建 Shell
+  const [auxTermHost] = useState<HTMLDivElement | null>(() => {
+    if (typeof document === "undefined") return null;
+    const el = document.createElement("div");
+    el.className = "flex min-h-0 flex-1 flex-col";
+    return el;
+  });
+  useLayoutEffect(() => {
+    if (!auxTermHost) return;
+    const target = rightPane.terminalDock === "bottom" ? auxTermBottomSlot : auxTermRightSlot;
+    if (target && auxTermHost.parentElement !== target) {
+      target.appendChild(auxTermHost);
+    }
+  }, [auxTermHost, rightPane.terminalDock, auxTermBottomSlot, auxTermRightSlot]);
   const [overviewAnchor, setOverviewAnchor] = useState<{ right: number; bottom: number } | null>(null);
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
   // 顶栏 ⋯ 菜单「在客户端打开 / 在外部终端继续 / 重命名对话」复用已有组件与后端命令
@@ -1413,19 +1427,28 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   );
 
   // 右栏高频快捷键（避开全部已占组合：mod+j 项目助手、mod+shift+f 全局搜索、mod+e 沉浸阅读）
+  // 走捕获阶段 + 兼容物理键码（e.code）：聚焦在 xterm 辅助终端或开启 macOS 中文输入法时 ⌃` / ⌘; 仍可切换
   useEffect(() => {
     if (!visible || reader || reviewPath) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || confirmDialogOpen()) return;
       if (document.querySelector('[role="dialog"]')) return;
       // ⌃` / Ctrl+`：切辅助终端（无论右栏还是底抽屉）
-      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === "`") {
+      if (
+        e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === "`" || e.code === "Backquote")
+      ) {
         e.preventDefault();
+        e.stopPropagation();
         toggleRightModuleShortcut("terminal");
         return;
       }
-      // ⌘; / Ctrl+;：切侧边对话
-      if (eventMatchesCombo(e, "mod+;")) {
+      // ⌘; / Ctrl+;：切侧边对话（中文输入法下 e.key 可能是全角 `；`，回退认物理键码 Semicolon）
+      const modOnly = (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey;
+      if (eventMatchesCombo(e, "mod+;") || (modOnly && e.code === "Semicolon")) {
         e.preventDefault();
         if (focusedSurfaceMode === "chat" && !splitActive) {
           toggleRightModuleShortcut("aside");
@@ -1435,6 +1458,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         return;
       }
       if (eventMatchesCombo(e, "mod+shift+g")) {
+        // 避让 macOS 查找栏与 Monaco 编辑器里的「查找上一个（⇧⌘G）」
+        const target = e.target as HTMLElement | null;
+        if (
+          target?.closest('[role="search"], [data-terminal-search], .monaco-editor') ||
+          document.querySelector('[role="search"] input:focus, [data-terminal-search] input:focus')
+        ) {
+          return;
+        }
         e.preventDefault();
         toggleRightModuleShortcut("git");
         return;
@@ -1449,8 +1480,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         toggleRightModuleShortcut("preview");
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [visible, reader, reviewPath, toggleRightModuleShortcut, focusedSurfaceMode, splitActive, focusedId]);
 
   // 终端启动栏「思考」「权限」与「这次启动」卡写回标签级选择——与聊天输入框写的是同一份（2026-10-18 终端层同步）
@@ -1693,10 +1724,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
   async function popOutPreviewToWindow() {
     if (!preview) return;
-    const baseRoot = preview.root ?? activeCwd;
+    const baseRoot = previewRoot(preview.path, preview.root ?? activeCwd, IS_WINDOWS);
     const list =
       previewFiles.length > 1
-        ? previewFiles.map((f) => ({ path: f.path, name: f.name, root: baseRoot }))
+        ? previewFiles.map((f) => ({
+            path: f.path,
+            name: f.name,
+            root: previewRoot(f.path, baseRoot, IS_WINDOWS),
+          }))
         : undefined;
     const line =
       previewReveal && previewReveal.path === preview.path ? previewReveal.line : undefined;
@@ -4670,14 +4705,16 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     },
                   ]
                 : []),
-              ...(activeCwd && activeCwd !== "~"
+              ...(activeCwd
                 ? [
                     {
                       label: revealFolderLabel(IS_MAC, IS_WINDOWS),
                       icon: FolderOpen,
                       title: activeCwd,
                       onSelect: () =>
-                        void revealItemInDir(activeCwd).catch((e) => toast(String(e), "error")),
+                        void invoke("reveal_in_folder", { path: activeCwd }).catch((e) =>
+                          toast(String(e), "error"),
+                        ),
                     },
                   ]
                 : []),
@@ -5779,7 +5816,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                               disabled={idx <= 0}
                               aria-label="上一个文件"
                               className="flex size-5 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
-                              title="上一个文件（Alt+↑）"
+                              title={IS_MAC ? "上一个文件（⌥↑）" : "上一个文件（Alt+↑）"}
                             >
                               <ChevronUp size={12} strokeWidth={1.8} aria-hidden="true" />
                             </button>
@@ -5789,7 +5826,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                               disabled={idx < 0 || idx >= previewFiles.length - 1}
                               aria-label="下一个文件"
                               className="flex size-5 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
-                              title="下一个文件（Alt+↓）"
+                              title={IS_MAC ? "下一个文件（⌥↓）" : "下一个文件（Alt+↓）"}
                             >
                               <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
                             </button>
@@ -5886,14 +5923,16 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                       onSelect: () =>
                         void invoke("open_in_system", {
                           path: preview.path,
-                          root: preview.root ?? activeCwd,
+                          root: previewEffectiveRoot,
                         }).catch((e) => toast(String(e), "error")),
                     },
                     {
                       label: revealFolderLabel(IS_MAC, IS_WINDOWS),
                       icon: FolderOpen,
                       onSelect: () =>
-                        void revealItemInDir(preview.path).catch((e) => toast(String(e), "error")),
+                        void invoke("reveal_in_folder", { path: preview.path }).catch((e) =>
+                          toast(String(e), "error"),
+                        ),
                     },
                     {
                       label: "复制路径",
@@ -6240,8 +6279,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         )}
       </div>
 
-      {/* 辅助终端单一保活实例：随 dock 状态在右栏插槽与底部抽屉插槽之间无缝迁移，绝不杀掉正在跑的 Shell */}
-      {(rightPane.terminalDock === "bottom" ? auxTermBottomSlot : auxTermRightSlot) &&
+      {/* 辅助终端单一保活实例：始终 portal 在同一持久节点内，切右栏/底部停靠仅搬运 DOM 节点，绝不卸载杀掉正在跑的 Shell */}
+      {auxTermHost &&
+        (auxTermBottomSlot || auxTermRightSlot) &&
         createPortal(
           <RightPaneTerminal
             cwd={activeCwd}
@@ -6263,7 +6303,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 : undefined
             }
           />,
-          (rightPane.terminalDock === "bottom" ? auxTermBottomSlot : auxTermRightSlot)!,
+          auxTermHost,
         )}
 
       {reviewPath && (

@@ -142,15 +142,24 @@ function imagePathKey(path: string): string {
   return path.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
 }
 
+/** 从路径引用尾部提取起始行号（支持 `:42` / `:42:5` / `:42-50` / `#L42` / `#L42-L50`） */
+export function fileRefLine(token: string): number | null {
+  const t = token.trim();
+  const m = t.match(/(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:-L?\d+)?)$/i);
+  if (!m) return null;
+  const n = Number(m[1] ?? m[2]);
+  return Number.isFinite(n) && n >= 1 ? n : null;
+}
+
 /**
- * 一段文字是不是项目里的文件路径（回复里就地可点，md-file-links）：相对、绝对、~/ 都收，可带「:行号」，
+ * 一段文字是不是项目里的文件路径（回复里就地可点，md-file-links）：相对、绝对、~/ 都收，可带「:行号」或「#L行号」，
  * 返回去掉行号与 ./ 前缀的路径；网址、带空白的、没有扩展名的、音频（另有播放条）返回 null。
  * 只是长得像——真假由后端 existing_files 按会话目录核实，核实过的才变成链接。
  */
 export function fileRefPath(token: string): string | null {
   let t = token.trim();
   if (!t || /\s/.test(t) || t.includes("://")) return null;
-  t = t.replace(/:\d+(?:[:-]\d+)?$/, "").replace(/^\.[\\/]/, "");
+  t = t.replace(/(?::\d+(?:[:-]\d+)?|#L\d+(?:-L?\d+)?)$/i, "").replace(/^\.[\\/]/, "");
   // 目录名与文件名收任意文字（\p{L}\p{N}）：「Mesa-README-综述.mp4」这种中文名原先认不出、不可点（2026-10-30 用户对照 Claude 客户端）
   if (!/^(?:~[\\/]|[\\/]|[A-Za-z]:[\\/])?(?:[\p{L}\p{N}_.@+-]+[\\/])*[\p{L}\p{N}_@+-][\p{L}\p{N}_.@+-]*\.[A-Za-z][A-Za-z0-9]{0,7}$/u.test(t)) return null;
   if (AUDIO_EXT.test(t)) return null;

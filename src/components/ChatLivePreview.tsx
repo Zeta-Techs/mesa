@@ -44,7 +44,9 @@ function handleStreamingPreviewClick(
   const fileLink = target.closest<HTMLElement>(".md-file-link");
   if (fileLink?.dataset.fileAbs && cwd && onOpenFile) {
     const abs = fileLink.dataset.fileAbs;
-    onOpenFile({ path: abs, root: previewRoot(abs, cwd, IS_WINDOWS), line: null });
+    const rawLine = fileLink.dataset.fileLine ? Number(fileLink.dataset.fileLine) : null;
+    const line = rawLine != null && Number.isFinite(rawLine) && rawLine >= 1 ? rawLine : null;
+    onOpenFile({ path: abs, root: previewRoot(abs, cwd, IS_WINDOWS), line });
     return;
   }
   const img = target.closest("img");

@@ -3,7 +3,19 @@
  * 与 DOM / React 解耦，可直接用 `node --test tests/right-pane.test.ts` 单测。
  */
 import type { ChatMessageDto, PortInfoDto } from "./types.ts";
-import { normSep, pathWithin } from "./path-utils.ts";
+import { joinRepoPath, normSep, pathWithin } from "./path-utils.ts";
+
+/** 右侧本地预览 iframe 允许内嵌的地址：仅限本机回环（与 tauri.conf.json frame-src 白名单一致） */
+export function isLoopbackPreviewUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+  } catch {
+    return false;
+  }
+}
 
 export type RightPaneModule = "files" | "git" | "terminal" | "preview" | "aside" | "tasks";
 export type RightPaneActive = RightPaneModule | "empty";
@@ -228,11 +240,12 @@ function extractPatchPaths(text: string, out: string[]): void {
 function resolveTouchedPath(raw: string, cwd: string | null, isWindows: boolean): string {
   const cleaned = raw.trim().replace(/^["']|["']$/g, "");
   if (!cleaned) return "";
-  const isAbs = isWindows ? /^[a-zA-Z]:[\\/]|^\\\\/.test(cleaned) : cleaned.startsWith("/");
-  if (isAbs || !cwd) return cleaned;
-  const base = cwd.replace(/[\\/]+$/, "");
-  const sep = isWindows && base.includes("\\") ? "\\" : "/";
-  return `${base}${sep}${cleaned.replace(/^[./\\]+/, "")}`;
+  if (!cwd) return cleaned;
+  const joined = joinRepoPath(cwd, cleaned);
+  if (isWindows && cwd.includes("\\") && joined.startsWith(`${cwd.replace(/[\\/]+$/, "")}/`)) {
+    return `${cwd.replace(/[\\/]+$/, "")}\\${joined.slice(cwd.replace(/[\\/]+$/, "").length + 1)}`;
+  }
+  return joined;
 }
 
 function baseNameOf(p: string): string {

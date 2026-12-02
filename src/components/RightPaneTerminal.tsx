@@ -16,11 +16,14 @@ import {
   RotateCw,
   X,
 } from "lucide-react";
-import { IS_MAC } from "../hotkeys";
+import { IS_MAC, IS_WINDOWS } from "../hotkeys";
+import { pasteGuardPlan } from "../paste-guard";
 import { useAppStore } from "../store";
 import { buildXtermTheme } from "../pages/TerminalView";
 import { monoFallbackStack, terminalFontStack } from "../terminal-font";
+import { macLineEditKey } from "../terminal-input";
 import { DEFAULT_THEME_ID } from "../themes";
+import { confirmDialog } from "./ConfirmDialog";
 import { iconActionClass } from "./PageFrame";
 
 interface ShellTab {
@@ -80,6 +83,10 @@ function AuxShellInstance({
       fontFamily,
       lineHeight: 1.35,
       scrollback: 3000,
+      scrollSensitivity: IS_MAC ? 3 : 1,
+      fastScrollSensitivity: IS_MAC ? 8 : 5,
+      macOptionClickForcesSelection: true,
+      minimumContrastRatio: 4.5,
       theme: buildXtermTheme(themeId, paletteId, customTheme),
       allowProposedApi: true,
     });
@@ -97,27 +104,92 @@ function AuxShellInstance({
     termRef.current = term;
     fitRef.current = fit;
 
-    // 常用复制/粘贴快捷键：有选区时 Ctrl/⌘+C 复制而不发送 SIGINT；Ctrl/⌘+V 走剪贴板粘贴
+    // 与主终端同口径粘贴防线：250ms 去重 + bracketedPasteMode 包裹 + shell 多行确认与去尾回车
+    let lastPaste: { data: string; at: number } | null = null;
+    const writeAuxPaste = (data: string) => {
+      const id = ptyIdRef.current;
+      if (!id || !data) return;
+      const now = performance.now();
+      if (lastPaste && lastPaste.data === data && now - lastPaste.at < 250) return;
+      lastPaste = { data, at: now };
+      const wrapped = term.modes.bracketedPasteMode ? `\x1b[200~${data}\x1b[201~` : data;
+      void invoke("pty_write", { ptyId: id, data: wrapped }).catch(() => {});
+    };
+    const handleAuxTextPaste = (text: string) => {
+      const plan = pasteGuardPlan({
+        text,
+        kind: "shell",
+        alternateScreen: term.buffer.active.type === "alternate",
+      });
+      if (plan.action === "confirm") {
+        void confirmDialog(
+          `${plan.trimmed ? "首尾换行已去掉。" : ""}要粘贴 ${plan.lines} 行内容，确认粘贴？`,
+          { danger: true },
+        ).then((ok) => {
+          if (ok) writeAuxPaste(plan.data);
+        });
+        return;
+      }
+      if (plan.data) writeAuxPaste(plan.data);
+    };
+    const pasteFromClipboard = async () => {
+      const area = term.textarea;
+      if (area) {
+        area.focus();
+        try {
+          if (document.execCommand("paste")) return;
+        } catch {
+          /* WKWebView 不支持或被拒时回退 readText */
+        }
+      }
+      if (navigator.clipboard?.readText) {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text) handleAuxTextPaste(text);
+        } catch {
+          /* 忽略无权限报错 */
+        }
+      }
+    };
+    const onPasteCapture = (ev: ClipboardEvent) => {
+      const text = ev.clipboardData?.getData("text/plain") ?? "";
+      if (!text) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      handleAuxTextPaste(text);
+    };
+    host.addEventListener("paste", onPasteCapture, true);
+
+    // 常用复制/粘贴、行内编辑与窗口快捷键放行（对齐主终端 macOS 手感）
     term.attachCustomKeyEventHandler((ev) => {
       if (ev.type !== "keydown") return true;
+      // 放行 ⌃` 给外层窗口切换辅助终端显隐，避免 xterm 吃掉并写入 NUL
+      if (ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && (ev.key === "`" || ev.code === "Backquote")) {
+        return false;
+      }
       const mod = IS_MAC ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey;
       if (mod && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "c" && term.hasSelection()) {
+        ev.preventDefault();
         void navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
-        term.clearSelection();
+        // Windows 的 Ctrl+C 兼复制与打断须清选区；macOS ⌘C 按系统习惯保留选区
+        if (IS_WINDOWS) term.clearSelection();
         return false;
       }
       if (mod && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "v") {
-        const id = ptyIdRef.current;
-        if (id && navigator.clipboard?.readText) {
-          ev.preventDefault();
-          void navigator.clipboard
-            .readText()
-            .then((text) => {
-              if (text && ptyIdRef.current === id) {
-                void invoke("pty_write", { ptyId: id, data: text }).catch(() => {});
-              }
-            })
-            .catch(() => {});
+        if (IS_MAC) {
+          // macOS 走原生 Edit→Paste / execCommand("paste") → onPasteCapture，避免与 WKWebView 双贴或弹权限钮
+          void pasteFromClipboard();
+          return false;
+        }
+        ev.preventDefault();
+        void pasteFromClipboard();
+        return false;
+      }
+      if (IS_MAC) {
+        const lineEdit = macLineEditKey(ev, false);
+        if (lineEdit) {
+          const id = ptyIdRef.current;
+          if (id) void invoke("pty_write", { ptyId: id, data: lineEdit }).catch(() => {});
           return false;
         }
       }
@@ -153,6 +225,7 @@ function AuxShellInstance({
     return () => {
       mountedRef.current = false;
       if (resizeTimer != null) window.clearTimeout(resizeTimer);
+      host.removeEventListener("paste", onPasteCapture, true);
       ro.disconnect();
       dataSub.dispose();
       selSub.dispose();
@@ -350,7 +423,10 @@ function AuxShellInstance({
           </button>
         </div>
       )}
-      <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden px-2 py-1.5" />
+      {/* 内边距挂在外层容器：避免 FitAddon 按 border-box 算高把 padding 当内容区导致底栏末行被裁 */}
+      <div className="flex min-h-0 flex-1 flex-col px-2 py-1.5">
+        <div ref={hostRef} className="min-h-0 w-full flex-1 overflow-hidden" />
+      </div>
     </div>
   );
 }

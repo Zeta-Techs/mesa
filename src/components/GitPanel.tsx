@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   ArrowDown,
   ArrowUp,
@@ -1192,7 +1191,7 @@ function GitPanel({
             <button
               type="button"
               onClick={() =>
-                void revealItemInDir(joinRepoPath(cwd, f.path)).catch((e) => setError(String(e)))
+                void invoke("reveal_in_folder", { path: joinRepoPath(cwd, f.path) }).catch((e) => setError(String(e)))
               }
               title={revealFolderLabel(IS_MAC, IS_WINDOWS)}
               aria-label={revealFolderLabel(IS_MAC, IS_WINDOWS)}
@@ -1801,7 +1800,7 @@ function GitPanel({
                     <button
                       type="button"
                       onClick={() =>
-                        void revealItemInDir(a.path).catch((e) => setError(String(e)))
+                        void invoke("reveal_in_folder", { path: a.path }).catch((e) => setError(String(e)))
                       }
                       className="shrink-0 rounded-md px-1.5 py-0.5 text-l3 transition-colors hover:bg-hover hover:text-l1"
                     >
