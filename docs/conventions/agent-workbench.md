@@ -135,7 +135,7 @@ Run 只引用 `isolationPath`。禁止把编程树并进 `workspaces` 表（`cod
 | `ws:<worktreePath>` | 科研工作区 | `workspaceReuseKey` |
 | `reader:<projectRoot>` | 沉浸阅读注入 | TerminalPage |
 | `login:<agentId>` | 官方账号登录 | ProfilesPage |
-| `office:…` | 办公问 AI（按文件/项目） | `officeFileReuseKey` / `projectChatReuseKey` |
+| `office:…` | 办公问 AI（按文件/项目） | `projectChatReuseKey` |
 | 编程车道 | `lane:<worktreePath>` | 当前使用；旧 `wt:` 入口升格为 `lane:` |
 | Custom Runtime | `custom:<runtimeId>:<cwd>` | 隔离目录决定 Task 种类，不当成固定编程车道 |
 | 定时任务 | `watch:<scheduleId>:<isolation>` | 当前使用；每次执行绑定隔离路径 |
@@ -211,7 +211,6 @@ runs: {
 规则：
 
 - 主卡 / 紧凑行展示 `runs`（待确认在前）；「继续」仍跳优先级最高的那条（confirm > working > 其余）。2026-10-27 起主卡删掉，改为项目分组：每条活标签按目标 taskId / 工作副本目录归到它那一行（步骤 / 分支 / 目标），对不上的单列「对话」行，一条标签只归一行（`workbench-cards.ts`）
-- ~~`heroStatusLine`：多次时「2 个 Agent 在跑 · Codex 在等你确认」~~（2026-10-27 随主卡删掉；项目行写「N 个运行中」）
 - `tabId/agentId/attention` 三字段保留为「继续」指针，等于 `runs[0]` 的优先条，避免全站改调用
 - 纯逻辑 `src/workbench-hero.ts`，测试先改再接线 `WorkbenchPage.tsx`
 
@@ -541,6 +540,8 @@ Headless 支持取消但不承诺会话恢复；定时任务行显示「停止�
   按什么拆）→ 人批准一次 → 一次开齐；③免批准自动展开只限模板 / 任务包声明的可机械分片步骤（几路由数据定、每路只写自己的文件、有预算上限、合成一次评审）。
   模型路由仍不自动（模板 / 包可写明人选的模型）。再往前（AI 不经批准拆）要等核验降评审成本、预算闸门、能看全局的汇总三样就位后另拍板。
 - **跨项目不直连**：只经「提升到研究档案」或人转发。
+- **项目群（2026-11-27 拍板，未落地，`docs/design-expert-roster.md`）**：项目内传话进项目群按对折叠显示；新增 `mesa_helper rework`（同 `tell` 写发单方自己工作目录 `.ccode/outbox-rework.jsonl`），由 Mesa 校验发单方与目标步、按授权清单决定自动发还是进「等你的事」；`RELAY_CAP` 不变。
+- **Agent 调 Agent（2026-12-01 拍板，未落地，`docs/design-expert-roster.md` §26）**：调度归 Mesa 程序、不设常驻协调 Agent；补料单与交代统一成委派单，回执只发一次、不叫醒 AI；子任务权限不宽于发起方、只有一层、确认只给人；合规底线（只拉起官方 CLI 用用户自己的登录、不碰订阅令牌、一人一号、按人的节奏）授权清单不能放开。落地前以下各条照旧。
 - **项目内传话**（二期，已落地）：自动送达，全部留记录、工作台可见、可撤回。`mesa_helper tell --to 名 "…"` 写**发话方自己工作目录**的
   `.ccode/outbox.jsonl`（沙箱只让写工作目录）；Mesa 汇总时只认 from 的工作目录确实在此、to 是同项目 Run；送达只在收话方 Agent 开着、不是 shell、
   不在干活 / 等确认、输入框没有草稿时经它自己的 sendMessage（TerminalPage），送不出退回；状态记配置目录 `mail-state.json`；一条最多 2000 字、7 天内。**来回上限**（2026-11-11，借 ClawChat 接力上限）：同一对工作之间 AI 发给 AI 的，从你最后一次插手（给其中一方留话、或点「接着送」= `mail_release`，记 `released`）之后送满 `RELAY_CAP`=4 条，这一对还没送的标 `held` 不送，工作台写明等你看一眼；不自动放行。**问它一句（不打断）**（2026-11-11，借 ClawChat 分身）：任务面板对开着的 Claude Code / Codex 工作只读问一句、答完就丢——Claude Code 走原生分叉（`--resume <会话> --fork-session` + `--no-session-persistence` + 只读工具，`ai::with_fork_session`，真跑验过原会话文件逐字节不变）；Codex 的 fork 只有交互形态、`exec resume` 会写回原会话，改用记忆副本（`session_markdown` 尾部 4 万字 + 问题，同连接只读调用）。答案只进面板，不进它的对话、不当留话。**人也能留话**：工作台任务面板「给它留话」由 Mesa 记进 `mail-state.json` 的 `from_you`，同一条送达 / 撤回链路；

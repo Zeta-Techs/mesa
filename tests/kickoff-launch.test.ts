@@ -9,7 +9,6 @@ import {
   saveKickoffLast,
 } from "../src/kickoff-launch.ts";
 import {
-  expectedDeliverLine,
   expectedDeliverNames,
   formatKickoffChip,
   chipFileName,
@@ -252,11 +251,6 @@ test("expectedDeliverLine：列出本步产物短名", () => {
     "notes/",
     "references.bib",
   ]);
-  assert.equal(
-    expectedDeliverLine(["notes/*.md", "references.bib"]),
-    "本步要交：notes/、references.bib",
-  );
-  assert.equal(expectedDeliverLine([]), "按任务书交付本步产物");
 });
 
 test("kickoffLast：项目级开工记忆往返与坏值回落（B1 与问 AI 记忆分键）", () => {

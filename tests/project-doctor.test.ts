@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  forgetPasses,
   gotoHint,
   isBlocked,
   orderFindings,
@@ -37,7 +36,6 @@ test("评审页已有入口的状态不在体检条里重复列", () => {
 });
 
 test("刚体检过的同一入口五秒内不再跑，换入口或过时照跑", () => {
-  forgetPasses();
   rememberPass("w1", "round", 1000);
   assert.equal(recentlyPassed("w1", "round", 3000), true);
   assert.equal(recentlyPassed("w1", "save", 3000), false);

@@ -23,7 +23,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { useAppStore } from "../store";
 import { cacheComboSurface, cachedComboSurface } from "../runtime-model-effort";
-import type { AgyActiveSessionDto, ComboSurfaceDto } from "../types";
+import type { ComboSurfaceDto } from "../types";
 
 /** 本机默认权限探查缓存（按 Agent）：切换侧栏对话时首帧直出真实权限档，不先闪「默认权限」再跳档名 */
 const cliPermNoteCache = new Map<string, CliPermissionNote | null>();
@@ -3509,29 +3509,6 @@ export const TerminalView = memo(function TerminalView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     conv.length,
   ]);
-  // Antigravity 单活护栏：收到其他标签发来的停止请求时，若匹配本 tabId 则立刻停掉 PTY 并注销活跃登记
-  useEffect(() => {
-    const onStopTab = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ tabId?: string }>).detail;
-      if (detail?.tabId !== tabId) return;
-      invoke("official_agy_unregister_session", { tabId }).catch(() => {});
-      if (ptyKindRef.current === "agent" && ptyIdRef.current) {
-        void stop();
-      }
-    };
-    window.addEventListener("mesa:stop-tab", onStopTab);
-    return () => {
-      window.removeEventListener("mesa:stop-tab", onStopTab);
-      invoke("official_agy_unregister_session", { tabId }).catch(() => {});
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabId]);
-  // 进程退出或回落 shell 时立刻注销 Antigravity 官方活跃状态，释放单活锁
-  useEffect(() => {
-    if (!running || shellActive) {
-      invoke("official_agy_unregister_session", { tabId }).catch(() => {});
-    }
-  }, [running, shellActive, tabId]);
   // Grok 卡在续期官方登录上（2026-10-26，grok_login.rs）：用 API 连接启动的 Grok 也会先续期本地存着的 xAI 官方登录，
   // 连不上 auth.x.ai 时每条消息卡半分钟以上、屏上没有任何报错。启动时探一次登录服务器，运行中每 8 秒看一眼 Grok 日志
   const [grokLoginStuck, setGrokLoginStuck] = useState(false);
@@ -6825,40 +6802,6 @@ export const TerminalView = memo(function TerminalView({
         return null;
       }
     }
-    // Antigravity 官方多号单活防串号护栏：全局仅一条系统钥匙串，若已有异号 agy 官方对话在跑，先经用户确认停掉再切钥匙串
-    if (selectedProfile?.accountType === "official" && agentId === "agy") {
-      try {
-        const conflicts = await invoke<AgyActiveSessionDto[]>("official_agy_check_conflicts", {
-          bindingId: selectedProfile.id,
-          excludeTabId: tabId,
-        });
-        if (conflicts.length > 0) {
-          const names = conflicts.map((c) => `「${c.label}」`).join("、");
-          const ok = await confirmDialog(
-            `Antigravity 官方登录同一时间只支持一个账号在运行。\n\n当前还有 ${conflicts.length} 个对话正在使用其他账号（${names}）。是否先停止它们，再切换到「${selectedProfile.name}」？`,
-            { confirmText: "停止并切换" },
-          );
-          if (!ok) {
-            launchCancelRef.current = "已取消切换 Antigravity 账号";
-            return null;
-          }
-          for (const c of conflicts) {
-            window.dispatchEvent(new CustomEvent("mesa:stop-tab", { detail: { tabId: c.tabId } }));
-            await invoke("official_agy_unregister_session", { tabId: c.tabId }).catch(() => {});
-          }
-          await new Promise((r) => setTimeout(r, 350));
-        }
-        if (officialAccountModeOf(selectedProfile) === "managedSnapshot") {
-          await invoke("official_agy_activate", {
-            bindingId: selectedProfile.id,
-            excludeTabId: tabId,
-          });
-        }
-      } catch (e) {
-        setError(`切换 Antigravity 账号失败：${String(e)}`);
-        return null;
-      }
-    }
     // 线路体检（design-outbound-route.md）：官方账号启动前取 5 分钟内的结果，没有就当场测（最多约 6 秒）。
     // 拦下 = 问一句；待你判断 = 启动后提一句；没有探测点的那几家后端报错，这里当没测
     let routeBlocked = false;
@@ -7149,13 +7092,6 @@ export const TerminalView = memo(function TerminalView({
       // 预期走原生而后端回落到真终端（如连接闸门、版本过低、helper 缺失）：现建 xterm，attach 随后会 fit 并 pty_resize
       if (!res.nativeRuntime && !res.lazyTui && !termRef.current) {
         await ensureTerminal();
-      }
-      if (selectedProfile?.accountType === "official" && agentId === "agy") {
-        void invoke("official_agy_register_session", {
-          tabId,
-          bindingId: selectedProfile.id,
-          label: selectedProfile.name,
-        }).catch(() => {});
       }
       if (res.runId) {
         runIdRef.current = res.runId;

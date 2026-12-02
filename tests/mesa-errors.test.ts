@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   attributeProject,
-  mesaErrorLine,
   pathLikeArgs,
   recentMesaErrors,
   shouldRecordFailure,
@@ -36,17 +35,6 @@ test("按项目根或工作副本归属，取最具体的根", () => {
 });
 
 test("出错一行写清次数与用户看到的提示", () => {
-  const line = mesaErrorLine({
-    at: "2026-11-04T10:00:00+08:00",
-    firstAt: "",
-    count: 3,
-    source: "invoke",
-    command: "save_step",
-    message: "nothing added",
-    notice: "保存进项目失败：nothing added",
-    version: "0.2.0",
-  });
-  assert.match(line, /save_step 失败（10 分钟内 3 次）：nothing added；你看到的提示：保存进项目失败/);
   const now = Date.parse("2026-11-05T09:00:00+08:00");
   const rows = [
     { at: "2026-11-04T10:00:00+08:00", firstAt: "", count: 1, source: "invoke", command: "a", message: "x", version: "" },

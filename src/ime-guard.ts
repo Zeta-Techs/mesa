@@ -14,8 +14,6 @@ export function imeBlocksEnter(input: {
   return input.isComposing || input.keyCode === 229 || input.composingLock;
 }
 
-export const imeBlocksKey = imeBlocksEnter;
-
 export interface KeyLikeEvent {
   isComposing?: boolean;
   keyCode?: number;

@@ -107,26 +107,6 @@ export function parseGitRemoteUrl(
   };
 }
 
-export function abbrevGitRemoteUrl(raw: string): string | null {
-  const p = parseGitRemoteUrl(raw);
-  return p.ok ? p.display : null;
-}
-
-function encodeRef(ref: string): string {
-  return ref
-    .split("/")
-    .map((part) => encodeURIComponent(part))
-    .join("/");
-}
-
-export function githubCompareUrl(opts: {
-  ownerRepo: string;
-  base: string;
-  head: string;
-}): string {
-  return `https://github.com/${opts.ownerRepo}/compare/${encodeRef(opts.base)}...${encodeRef(opts.head)}`;
-}
-
 export function shouldWarnEnterPrimaryBase(input: {
   isPrimary: boolean;
   isBase: boolean;

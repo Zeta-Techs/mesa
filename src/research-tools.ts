@@ -8,13 +8,6 @@ function stepTakesReading(step: Pick<ProjectStepDto, "skills">, providesByName: 
   // 技能位判定：用户技能声明 provides 含锚名即顶位（lit-search/lit-notes）
   return stepFillsAnySlot(step.skills, ["lit-search", "lit-notes"], providesByName);
 }
-function stepTakesLibraryExport(step: Pick<ProjectStepDto, "skills" | "workspaceName">, providesByName: SkillProvides): boolean {
-  // 文献库是 Zotero 与 EndNote 的同一种选择，挂在有定稿交接或精读的流程上。
-  if (stepFillsAnySlot(step.skills, ["lit-notes"], providesByName)) return true;
-  return step.workspaceName === "submission-materials"
-    || step.workspaceName === "journal-format"
-    || /^rebuttal-r\d+$/.test(step.workspaceName ?? "");
-}
 /** 流程线只在没有精读的投稿链上问 EndNote。Zotero 进库不是设定，是检索步待获取里的「同步到 Zotero」。 */
 function stepAsksLibraryExport(step: Pick<ProjectStepDto, "skills" | "workspaceName">, providesByName: SkillProvides): boolean {
   if (stepFillsAnySlot(step.skills, ["lit-notes"], providesByName)) return false;
@@ -74,27 +67,11 @@ export function researchToolStageOutputs(
   }
   return {};
 }
-function stepTakesManuscript(step: Pick<ProjectStepDto, "name" | "workspaceName">): boolean {
-  return /论文|初稿|定稿|格式|投稿|回复/.test(step.name)
-    || step.workspaceName === "journal-format"
-    || step.workspaceName === "submission-materials"
-    || /^rebuttal-r\d+$/.test(step.workspaceName ?? "");
-}
 /** 真正换正式稿输入/产物的步骤；综述/论文写作步只加说明，不在这里问载体。 */
 function stepAsksManuscript(step: Pick<ProjectStepDto, "workspaceName">): boolean {
   return step.workspaceName === "journal-format"
     || step.workspaceName === "submission-materials"
     || /^rebuttal-r\d+$/.test(step.workspaceName ?? "");
-}
-/** 选定模板后只出示与这套步骤有关的工具字段；文献来源不在此列。 */
-export function researchToolFieldsForSteps(steps: readonly ProjectStepDto[], providesByName?: SkillProvides): ResearchToolField[] {
-  return RESEARCH_TOOL_FIELDS.filter((field) => steps.some((step) => {
-    if (field.key === "libraryExport") return stepTakesLibraryExport(step, providesByName);
-    if (field.key === "plotting") return stepTakesPlotting(step, providesByName);
-    if (field.key === "illustration") return stepTakesIllustration(step);
-    if (field.key === "experiment") return stepTakesExperiment(step);
-    return stepTakesManuscript(step);
-  }));
 }
 function stepMatchesAsk(field: ResearchToolField, step: Pick<ProjectStepDto, "name" | "workspaceName" | "skills" | "requiredSkills" | "expectedArtifacts">, providesByName: SkillProvides): boolean {
   if (field.key === "libraryExport") return stepAsksLibraryExport(step, providesByName);

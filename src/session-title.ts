@@ -123,19 +123,6 @@ export function projectSessionLabel(shown: TidySessionTitle): string {
   return shown.unnamed ? "对话" : shown.title;
 }
 
-export function splitRecentItems<T>(
-  items: readonly T[],
-  limit = 8,
-): { recent: T[]; older: T[] } {
-  if (limit < 1 || items.length <= limit) {
-    return { recent: [...items], older: [] };
-  }
-  return {
-    recent: items.slice(0, limit),
-    older: items.slice(limit),
-  };
-}
-
 /**
  * 聊天中途校正标题的节点：用户说到第 3、第 8 句时各补一次（Agent 退出时再收一次尾）。
  * 返回已到达的最高节点，0 = 还没到。重开旧对话时一上来就过节点也无妨：

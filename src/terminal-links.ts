@@ -78,10 +78,6 @@ export function terminalPathHits(line: string): TerminalPathHit[] {
   return hits;
 }
 
-export function terminalPathHit(line: string): TerminalPathHit | null {
-  return terminalPathHits(line)[0] ?? null;
-}
-
 /**
  * 把 hit 的字符下标换算成 xterm 的单元格列号（宽字符占 2 格，字符下标当列号会整体错位）。
  * columns 是链接提供方逐格自算的「每个字符 → 所在单元格列号」数组

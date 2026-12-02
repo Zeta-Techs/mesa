@@ -862,39 +862,27 @@ fn reader_key_carries_paper() {
     assert_eq!(infer_project_root("reader:/p\n/p/a.pdf", "/p").as_deref(), Some("/p"));
 }
 
+/// 与前端 run-model.ts 共读 tests/fixtures/run-task-kind.json，改推断规则先改夹具
 #[test]
-fn infer_task_kind_prefixes() {
-    assert_eq!(infer_task_kind("login:claude-code", "/x"), "login");
-    assert_eq!(infer_task_kind("reader:/p", "/p"), "reader");
-    assert_eq!(infer_task_kind("reader:/p\n/p/papers/a.pdf", "/p"), "reader");
-    assert_eq!(infer_task_kind("watch:s1:/p", "/p"), "watch");
-    assert_eq!(infer_task_kind("office:/p:file", "/p"), "office_doc");
-    assert_eq!(infer_task_kind("free:/p:task", "/p"), "free_research");
-    assert_eq!(infer_task_kind("ws:/wt", "/wt"), "pipeline_step");
-    assert_eq!(canonicalize_reuse_key("wt:/t"), "lane:/t");
-    assert_eq!(infer_task_kind("wt:/t", "/t"), "coding_lane");
-    assert_eq!(infer_task_kind("lane:/t", "/t"), "coding_lane");
-    assert_eq!(
-        infer_task_kind(
-            "custom:r1:/Users/me/ccode/worktrees/r/feat",
-            "/Users/me/ccode/worktrees/r/feat"
-        ),
-        "coding_lane"
-    );
-    assert_eq!(
-        infer_task_kind("coding:/repo:project", "/repo"),
-        "coding_lane"
-    );
-    assert_eq!(infer_task_kind("headless:ai-prompt:x", "/tmp"), "scratch");
-    assert_eq!(infer_task_kind("", "/Users/me/ccode/scratch/a"), "scratch");
-    assert_eq!(
-        infer_task_kind("", "/Users/me/ccode/workspaces/r/lit"),
-        "pipeline_step"
-    );
-    assert_eq!(
-        infer_task_kind("", "/Users/me/ccode/worktrees/r/feat"),
-        "coding_lane"
-    );
+fn infer_task_kind_matches_shared_fixture() {
+    let doc: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/run-task-kind.json")).unwrap();
+    let mut failures = Vec::new();
+    for c in doc["canonical"].as_array().unwrap() {
+        let key = c["key"].as_str().unwrap();
+        let got = canonicalize_reuse_key(key);
+        if got != c["expect"].as_str().unwrap() {
+            failures.push(format!("canonicalize {key:?} → {got:?}，夹具 {}", c["expect"]));
+        }
+    }
+    for c in doc["cases"].as_array().unwrap() {
+        let (key, iso) = (c["key"].as_str().unwrap(), c["isolation"].as_str().unwrap());
+        let got = infer_task_kind(key, iso);
+        if got != c["kind"].as_str().unwrap() {
+            failures.push(format!("infer {key:?} @ {iso:?} → {got}，夹具 {}", c["kind"]));
+        }
+    }
+    assert!(failures.is_empty(), "与夹具不一致：\n{}", failures.join("\n"));
 }
 
 #[test]

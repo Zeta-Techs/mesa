@@ -1,0 +1,95 @@
+{
+  "_doc": "对话搜索框语法的前后端共读夹具：src-tauri/src/session_search.rs parse_query 与 src/session-search.ts parseSearchQuery 都按这份逐条比对（tests/session-search.test.ts、session_search.rs 测试）。改语法先改这里，两边测试都要绿。expect 只列两边共有的字段；后端独有的 free 不在此。",
+  "cases": [
+    {
+      "note": "既有综合用例：筛选、三种引号、认不出的 x:y 当普通词",
+      "query": "agent:Claude 角色：我 after:2026-10 before:2026/10/20 \"回复 超过\" 「1500 字」 消融 http://x.y",
+      "expect": { "tokens": ["回复 超过", "1500 字", "消融", "http://x.y"], "phrases": ["回复 超过", "1500 字"], "agents": ["claude"], "role": "user", "after": "2026-10", "before": "2026-10-20" }
+    },
+    {
+      "note": "认不出的值不吞，当普通词",
+      "query": "role:随便 after:昨天",
+      "expect": { "tokens": ["role:随便", "after:昨天"], "phrases": [], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "引号没闭合：剩下的整段当整句",
+      "query": "\"没闭合 的引号",
+      "expect": { "tokens": ["没闭合 的引号"], "phrases": ["没闭合 的引号"], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "短英文单字母丢掉，中文保留",
+      "query": "消融 实验 a 方差",
+      "expect": { "tokens": ["消融", "实验", "方差"], "phrases": [], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "小写去重；中日韩单字保留",
+      "query": "Hello hello HELLO 中 あ 한",
+      "expect": { "tokens": ["hello", "中", "あ", "한"], "phrases": [], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "三种引号都认，整句在前、普通词在后按出现序",
+      "query": "\"回复 超过\" “全角 引号” 「直角 引号」 余词",
+      "expect": { "tokens": ["回复 超过", "全角 引号", "直角 引号", "余词"], "phrases": ["回复 超过", "全角 引号", "直角 引号"], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "整句里的多余空白收成一个",
+      "query": "\"  多余   空白  \"",
+      "expect": { "tokens": ["多余 空白"], "phrases": ["多余 空白"], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "空引号跳过；整句与普通词同名只算一次",
+      "query": "\"\" 词语 \"重复\" 重复",
+      "expect": { "tokens": ["词语", "重复"], "phrases": ["重复"], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "agent / 来自：去空格连字符下划线；可写多个",
+      "query": "agent:Claude-Code 来自:open_code agent:kimi 词",
+      "expect": { "tokens": ["词"], "phrases": [], "agents": ["claudecode", "opencode", "kimi"], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "role 各种写法；后写的覆盖先写的；键值都不分大小写",
+      "query": "role:me 角色：回复 ROLE:AI 你好",
+      "expect": { "tokens": ["你好"], "phrases": [], "agents": [], "role": "ai", "after": null, "before": null }
+    },
+    {
+      "note": "role 认 user 一侧的中文写法",
+      "query": "角色:你 测试",
+      "expect": { "tokens": ["测试"], "phrases": [], "agents": [], "role": "user", "after": null, "before": null }
+    },
+    {
+      "note": "日期三种分隔、只写年、月日补零",
+      "query": "从:2026.1.5 到:2026",
+      "expect": { "tokens": [], "phrases": [], "agents": [], "role": null, "after": "2026-01-05", "before": "2026" }
+    },
+    {
+      "note": "非法日期不当筛选：月份越界、年不是四位、段数过多",
+      "query": "after:2026-13 before:26-01-01 after:2026-01-02-03",
+      "expect": { "tokens": ["after:2026-13", "before:26-01-01", "after:2026-01-02-03"], "phrases": [], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "日期各段只认数字，带正负号不算",
+      "query": "after:2026-+3",
+      "expect": { "tokens": ["after:2026-+3"], "phrases": [], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "筛选键后面没写值：当普通词并去掉尾冒号",
+      "query": "agent: 词",
+      "expect": { "tokens": ["agent", "词"], "phrases": [], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "首尾标点：ASCII 标点全集（含 - _）与中文标点、弯引号都去掉",
+      "query": "--resume -v snake_ foo” ‘bar’ （括号） 《书名》 a.",
+      "expect": { "tokens": ["resume", "snake", "foo", "bar", "括号", "书名"], "phrases": [], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "全角空格也是分隔",
+      "query": "甲乙　丙丁",
+      "expect": { "tokens": ["甲乙", "丙丁"], "phrases": [], "agents": [], "role": null, "after": null, "before": null }
+    },
+    {
+      "note": "空查询",
+      "query": "   ",
+      "expect": { "tokens": [], "phrases": [], "agents": [], "role": null, "after": null, "before": null }
+    }
+  ]
+}

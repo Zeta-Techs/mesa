@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { menuAnswerKeys, menuEchoesText, menuReadyToConfirm, parseKimiEffortPicker, parseTuiMenu, pickerTargetIndex, sameTuiMenu } from "../src/tui-menu.ts";
+import {
+  menuEchoesText,
+  menuReadyToConfirm,
+  parseKimiEffortPicker,
+  parseTuiMenu,
+  pickerTargetIndex,
+  sameTuiMenu,
+} from "../src/tui-menu.ts";
 
 test("认出切换确认菜单：问句、选项、当前高亮", () => {
   const menu = parseTuiMenu([
@@ -18,8 +25,6 @@ test("认出切换确认菜单：问句、选项、当前高亮", () => {
   assert.equal(menu.detail, null);
   assert.deepEqual(menu.options, ["Yes, switch to glm-5.3", "No, keep current model"]);
   assert.equal(menu.selected, 0);
-  assert.deepEqual(menuAnswerKeys(menu, 1), ["\x1b[B", "\r"]);
-  assert.deepEqual(menuAnswerKeys(menu, 0), ["\r"]);
 });
 
 test("高亮在中间也能往上挪", () => {
@@ -27,7 +32,6 @@ test("高亮在中间也能往上挪", () => {
   assert.ok(menu);
   assert.equal(menu.selected, 1);
   assert.deepEqual(menu.options, ["low", "medium", "high"]);
-  assert.deepEqual(menuAnswerKeys(menu, 0), ["\x1b[A", "\r"]);
 });
 
 test("单独一行的输入提示、边框线、普通对话不算菜单", () => {
@@ -100,7 +104,6 @@ test("Claude Code 完全访问启动警告：按键提示行不算选项（2.1.2
   assert.equal(menu.question, "WARNING: Claude Code running in Bypass Permissions mode");
   assert.deepEqual(menu.options, ["No, exit", "Yes, I accept"]);
   assert.equal(menu.selected, 0);
-  assert.deepEqual(menuAnswerKeys(menu, 1), ["\x1b[B", "\r"]);
   // 紧贴在选项下面也不算
   assert.deepEqual(
     parseTuiMenu(["Q?", "  ❯ No, exit", "    Yes, I accept", "  Enter to confirm · Esc to cancel"])?.options,
@@ -249,7 +252,6 @@ test("Kimi Code 2.2「▶ 1.」、Gemini 0.64 方框里的「● 1.」、Grok 1.
   assert.ok(grok);
   assert.equal(grok.selected, 1, "单选的实心圈是当前项");
   assert.deepEqual(grok.options[1], "Yes, proceed");
-  assert.deepEqual(menuAnswerKeys(grok, 2), ["\x1b[B", "\r"]);
 });
 
 // 2026-10-26 用户 Windows 截图：Claude Code 回复以编号清单开头，「● 1. …」被当成 Gemini 式的选中项，出了一张三项的确认卡，点了一遍遍弹
@@ -365,7 +367,6 @@ test("Kimi Code 2.3 选择器：每项下面的灰字说明靠字色和选项分
   assert.equal(menu.question, "Select permission mode");
   assert.deepEqual(menu.options, ["Always Ask ← current", "Ask When Needed", "Never Ask"]);
   assert.equal(menu.selected, 1);
-  assert.deepEqual(menuAnswerKeys(menu, 2), ["\x1b[B", "\r"]);
   // 没有字色信息时照旧（读不到样子就按文字认）
   assert.equal(parseTuiMenu(lines)?.options.length, 6);
 });

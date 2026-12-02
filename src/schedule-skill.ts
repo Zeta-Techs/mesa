@@ -71,25 +71,6 @@ export function followSkillName(
   return untouched ? defaultScheduleName(nextSkillId, skills) : currentName;
 }
 
-/** 草稿相对项目根：`.ccode/drafts/watch-<id>.md`（id 已是落盘安全名） */
-export function watchDraftRelPath(id: string): string {
-  return `.ccode/drafts/watch-${id}.md`;
-}
-
-export function watchDraftMetaRelPath(id: string): string {
-  return `.ccode/drafts/watch-${id}.meta.json`;
-}
-
-/** 任务名 → 技能目录名候选（后端还会再校验） */
-export function suggestWatchSkillName(taskName: string): string {
-  const s = taskName
-    .trim()
-    .replace(/[^\p{L}\p{N}_-]+/gu, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-  return s || "watch-skill";
-}
-
 export function isLitWatchSkill(skill: string): boolean {
   return skill === LIT_WATCH_SKILL;
 }

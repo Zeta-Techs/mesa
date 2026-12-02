@@ -26,34 +26,6 @@ export interface SheetMerge {
   colspan: number;
 }
 
-/** 把合并区裁进已显示的行×列窗口；1×1 或完全在窗外则丢掉 */
-export function clipSheetMerge(
-  m: SheetMerge,
-  maxRows: number,
-  maxCols: number,
-): SheetMerge | null {
-  if (
-    !Number.isInteger(m.r) ||
-    !Number.isInteger(m.c) ||
-    !Number.isInteger(m.rowspan) ||
-    !Number.isInteger(m.colspan) ||
-    m.r < 0 ||
-    m.c < 0 ||
-    m.rowspan < 1 ||
-    m.colspan < 1 ||
-    maxRows < 1 ||
-    maxCols < 1
-  ) {
-    return null;
-  }
-  if (m.r >= maxRows || m.c >= maxCols) return null;
-  const rowspan = Math.min(m.rowspan, maxRows - m.r);
-  const colspan = Math.min(m.colspan, maxCols - m.c);
-  if (rowspan < 1 || colspan < 1) return null;
-  if (rowspan === 1 && colspan === 1) return null;
-  return { r: m.r, c: m.c, rowspan, colspan };
-}
-
 /** 该格被别人的合并挡住（自己不是起点）——不渲染 td */
 export function sheetCellHidden(
   merges: readonly SheetMerge[],

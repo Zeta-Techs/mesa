@@ -125,11 +125,3 @@ export function formatPairingCountdown(secs: number): string {
   const s = safe % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
 }
-
-/** 顶行状态一句话摘要 */
-export function mobileWorkbenchSummary(status: MobileWorkbenchStatusDto): string {
-  if (!status.enabled) return "未开启";
-  if (!status.running) return status.lastError ? `启动失败：${status.lastError}` : "正在启动本机服务…";
-  if (status.publicUrl) return `已就绪 · ${status.publicUrl}`;
-  return `仅本机回环运行（${status.localUrl ?? `127.0.0.1:${status.port}`}），尚未开启外网加密通道`;
-}

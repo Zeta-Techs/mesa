@@ -34,6 +34,7 @@ pub struct DoctorReport {
     pub findings: Vec<DoctorFinding>,
 }
 
+#[cfg(test)]
 impl DoctorReport {
     pub fn blocked(&self) -> bool {
         self.findings.iter().any(|f| f.blocks)

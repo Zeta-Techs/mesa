@@ -2667,6 +2667,30 @@ pub(crate) fn memory_path(root: &Path) -> PathBuf {
     root.join(".ccode").join("memory.md")
 }
 
+/// 台账 marker 段名（gitignore_text 里的积累台账段用；模板钉住测试断言它存在）。
+/// 2026-10-13 迁移命令按「未发布无用即删」拍板移除——存量项目当日已手工迁移完。
+#[cfg(test)]
+pub(crate) const GITIGNORE_LEDGER_MARKER: &str = "# Mesa 雷达与积累台账";
+
+/// gitignore 模板里的台账忽略路径清单（模板钉住测试逐条断言，二者必须同步改）。
+#[cfg(test)]
+pub(crate) const LEDGER_IGNORE_PATHS: [&str; 14] = [
+    "/papers/reading-list.md",
+    "/notes/inbox.md",
+    "/papers/watch-seen.md",
+    "/papers/watch-followup.md",
+    "/.ccode/watch-explains.json",
+    "/.ccode/pending-registrations.json",
+    "/.ccode/acceptance-log.jsonl",
+    "/.ccode/acceptance-log.lock",
+    "/.ccode/watch/",
+    "/.ccode/record.jsonl",
+    "/.ccode/record.lock",
+    "/.ccode/ai-usage.md",
+    "/.ccode/checks/",
+    "/.ccode/record/",
+];
+
 #[cfg(test)]
 pub(crate) fn read_memory_at(root: &Path) -> String {
     crate::project_memory::read_raw(root).unwrap()
@@ -3371,28 +3395,6 @@ pub(crate) fn gitignore_text(work_mode: &str, artifact_dir: &str) -> String {
          # /figures/\n"
     )
 }
-
-/// 台账 marker 段名（gitignore_text 里的积累台账段用；模板钉住测试断言它存在）。
-/// 2026-10-13 迁移命令按「未发布无用即删」拍板移除——存量项目当日已手工迁移完。
-pub(crate) const GITIGNORE_LEDGER_MARKER: &str = "# Mesa 雷达与积累台账";
-
-/// gitignore 模板里的台账忽略路径清单（模板钉住测试逐条断言，二者必须同步改）。
-pub(crate) const LEDGER_IGNORE_PATHS: [&str; 14] = [
-    "/papers/reading-list.md",
-    "/notes/inbox.md",
-    "/papers/watch-seen.md",
-    "/papers/watch-followup.md",
-    "/.ccode/watch-explains.json",
-    "/.ccode/pending-registrations.json",
-    "/.ccode/acceptance-log.jsonl",
-    "/.ccode/acceptance-log.lock",
-    "/.ccode/watch/",
-    "/.ccode/record.jsonl",
-    "/.ccode/record.lock",
-    "/.ccode/ai-usage.md",
-    "/.ccode/checks/",
-    "/.ccode/record/",
-];
 
 #[cfg(test)]
 fn ensure_git_at(project: &Path) -> Result<EnsureGitDto, String> {
@@ -5155,51 +5157,6 @@ pub async fn apply_pipeline_template(
     })
     .await
     .map_err(|e| format!("应用研究流程模板失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn append_pipeline_steps(
-    project_root: String,
-    steps: Vec<ProjectStepDto>,
-) -> Result<AppendStepsResultDto, String> {
-    if steps.is_empty() {
-        return Err("没有可追加的步骤（模板为空）".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let root =
-            ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
-        apply_pipeline_template_at(&root, steps, Vec::new(), "append", None, None, None)
-    })
-    .await
-    .map_err(|e| format!("追加模板步骤失败: {e}"))?
-}
-
-/// 投稿/返修分支专用追加：步骤与分支元数据在同一次 project.toml 读-改-原子写中落盘。
-#[tauri::command]
-pub async fn append_pipeline_steps_with_submission(
-    project_root: String,
-    steps: Vec<StepDto>,
-    submission_mode: String,
-    submission_round: Option<u32>,
-) -> Result<AppendStepsResultDto, String> {
-    if steps.is_empty() {
-        return Err("没有可追加的步骤（模板为空）".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let root =
-            ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
-        apply_pipeline_template_at(
-            &root,
-            steps,
-            Vec::new(),
-            "append",
-            None,
-            Some(submission_mode.as_str()),
-            submission_round,
-        )
-    })
-    .await
-    .map_err(|e| format!("追加投稿/返修步骤失败: {e}"))?
 }
 
 /// 追加实现（root 需已过项目门槛校验；测试直接调这里）。

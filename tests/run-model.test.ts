@@ -1,36 +1,25 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   canonicalizeReuseKey,
   compareRunIdentity,
   inferTaskKind,
-  isDiscussPermission,
   isRunProcessLive,
   isWorkbenchActiveRun,
   isWorkbenchSurfaceRun,
   pickRecoverableRun,
 } from "../src/run-model.ts";
 
-test("canonicalizeReuseKey：wt: 升格为 lane:", () => {
-  assert.equal(canonicalizeReuseKey("wt:/t"), "lane:/t");
-  assert.equal(canonicalizeReuseKey("lane:/t"), "lane:/t");
-});
-
-test("inferTaskKind 按 reuseKey 前缀", () => {
-  assert.equal(inferTaskKind("login:codex", "/x"), "login");
-  assert.equal(inferTaskKind("reader:/p", "/p"), "reader");
-  assert.equal(inferTaskKind("watch:s:/p", "/p"), "watch");
-  assert.equal(inferTaskKind("office:/p:f", "/p"), "office_doc");
-  assert.equal(inferTaskKind("ws:/wt", "/wt"), "pipeline_step");
-  assert.equal(inferTaskKind("wt:/t", "/t"), "coding_lane");
-  assert.equal(inferTaskKind("lane:/t", "/t"), "coding_lane");
-  assert.equal(inferTaskKind("coding:/repo:project", "/repo"), "coding_lane");
-  assert.equal(inferTaskKind("headless:ai-prompt:commit", "/tmp"), "scratch");
-  assert.equal(inferTaskKind("", "/Users/a/ccode/scratch/x"), "scratch");
-  assert.equal(
-    inferTaskKind("", "/Users/a/ccode/workspaces/r/lit"),
-    "pipeline_step",
-  );
+test("canonicalizeReuseKey / inferTaskKind 与后端 runs.rs 共读 tests/fixtures/run-task-kind.json", () => {
+  const doc = JSON.parse(readFileSync("tests/fixtures/run-task-kind.json", "utf8")) as {
+    canonical: { key: string; expect: string }[];
+    cases: { key: string; isolation: string; kind: string }[];
+  };
+  for (const c of doc.canonical) assert.equal(canonicalizeReuseKey(c.key), c.expect, c.key);
+  for (const c of doc.cases) {
+    assert.equal(inferTaskKind(c.key, c.isolation), c.kind, `${c.key} @ ${c.isolation}`);
+  }
 });
 
 test("isWorkbenchSurfaceRun：登录与空闲 shell 不算正在进行", () => {
@@ -78,12 +67,6 @@ test("isWorkbenchSurfaceRun：登录与空闲 shell 不算正在进行", () => {
     isWorkbenchSurfaceRun({ running: true, attention: "working" }),
     true,
   );
-});
-
-test("isDiscussPermission：permission 优先于 readonly", () => {
-  assert.equal(isDiscussPermission("discuss", false), true);
-  assert.equal(isDiscussPermission("write_tree", true), false);
-  assert.equal(isDiscussPermission(undefined, true), true);
 });
 
 test("isWorkbenchActiveRun：空闲老标签不进「正在进行」，主卡口径不受影响", () => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   applySearchHits,
@@ -8,7 +9,7 @@ import {
   parseSearchQuery,
   sessionPassesFilters,
   searchHitKey,
-  tokenizeSearchQuery,
+  type ParsedSearchQuery,
 } from "../src/session-search.ts";
 import type {
   ChatMessageDto,
@@ -47,16 +48,6 @@ function s(over: Partial<SessionMetaDto> = {}): SessionMetaDto {
     ...over,
   };
 }
-
-test("tokenizeSearchQuery 空白分词、丢掉短英文、保留汉字", () => {
-  assert.deepEqual(tokenizeSearchQuery("  消融  transformer,  a  IF  "), [
-    "消融",
-    "transformer",
-    "if",
-  ]);
-  assert.deepEqual(tokenizeSearchQuery("酶"), ["酶"]);
-  assert.deepEqual(tokenizeSearchQuery(" ，， "), []);
-});
 
 test("metadataMatchesQuery 任一关键词即可", () => {
   const row = s({ title: "消融实验", tags: ["方差"] });
@@ -223,21 +214,11 @@ test("focusFromMatch：每一处命中各自带时间戳和摘录，同一秒多
   assert.equal(findFocusMessageIndex(messages, focus), 1);
 });
 
-test("parseSearchQuery：引号整句与筛选写法，与后端 parse_query 同口径", () => {
-  const pq = parseSearchQuery(
-    'agent:Claude 角色：我 after:2026-10 before:2026/10/20 "回复 超过" 「1500 字」 消融 http://x.y',
-  );
-  assert.deepEqual(pq.agents, ["claude"]);
-  assert.equal(pq.role, "user");
-  assert.equal(pq.after, "2026-10");
-  assert.equal(pq.before, "2026-10-20");
-  assert.deepEqual(pq.phrases, ["回复 超过", "1500 字"]);
-  assert.deepEqual(pq.tokens, ["回复 超过", "1500 字", "消融", "http://x.y"]);
-  const odd = parseSearchQuery("role:随便 after:昨天");
-  assert.equal(odd.role, null);
-  assert.equal(odd.after, null);
-  assert.deepEqual(odd.tokens, ["role:随便", "after:昨天"]);
-  assert.deepEqual(parseSearchQuery('"没闭合 的引号').phrases, ["没闭合 的引号"]);
+test("parseSearchQuery 与后端 parse_query 共读 tests/fixtures/session-search-query.json", () => {
+  const { cases } = JSON.parse(
+    readFileSync("tests/fixtures/session-search-query.json", "utf8"),
+  ) as { cases: { query: string; expect: ParsedSearchQuery }[] };
+  for (const c of cases) assert.deepEqual(parseSearchQuery(c.query), c.expect, c.query);
 });
 
 test("只写筛选不写词：按 Agent / 日期筛列表；按角色搜时不拿标题先顶上", () => {

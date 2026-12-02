@@ -2262,7 +2262,7 @@ pub fn terminal_shell_options() -> Vec<ShellOptionDto> {
 
 /// PowerShell 的 prompt 包装：先记目录再交回原来的 prompt（用户 profile 里的主题照常生效）。
 /// 只用单引号：整段经 CreateProcess 命令行传，不能含双引号
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))]
 const PS_CWD_HOOK: &str = "$global:__ccodeCwdFile = $env:CCODE_CWD_FILE; \
 $global:__ccodePrompt = $function:prompt; \
 function global:prompt { if ($global:__ccodeCwdFile -and $PWD.Provider.Name -eq 'FileSystem') { \
@@ -3070,7 +3070,7 @@ mod tests {
             (
                 "agents.rs",
                 include_str!("agents.rs"),
-                &["resume_external_terminal", "new_external_terminal", "digest_external_terminal"],
+                &["resume_external_terminal", "new_external_terminal"],
             ),
             (
                 "runs.rs",
@@ -3087,9 +3087,7 @@ mod tests {
                     "task_unarchive",
                     "task_purge_archived",
                     "task_get",
-                    "run_events",
                     "task_goal_events",
-                    "run_open",
                     "run_cancel",
                     "run_attach_session",
                     "run_open_custom",
@@ -3143,7 +3141,7 @@ mod tests {
             (
                 "combo.rs",
                 include_str!("combo.rs"),
-                &["combo_surface_for_gateway", "combo_surface_for_gateway_batch"],
+                &["combo_surface_for_gateway_batch"],
             ),
             (
                 "projects.rs",
@@ -3996,7 +3994,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn child_running_tracks_lifecycle() {
-        use portable_pty::Child as _;
         let mut child = std::process::Command::new("sleep")
             .arg("30")
             .spawn()

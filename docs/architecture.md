@@ -1,7 +1,7 @@
 # Mesa 架构方案
 
-> 一个「AI 科研工作台」：以 Project 为家，让不同 Agent 在长期环境里完成目标、结果经人验收。底层仍是九个 Agent CLI 的适配（启动器 + 配置 + 会话只读），表面是科研流水线，并覆盖编程/办公。**AI 负责干活，Mesa 负责环境和验收，人负责拍板。** 不是 CLI 聚合器，也不是任务编排器。
-> 本文档是项目的总体逻辑架构，配合 `docs/agent-integration-matrix.md`（九个 CLI 的适配细节）使用。
+> 一个「AI 科研工作台」：以 Project 为家，让不同 Agent 在长期环境里完成目标、结果经人验收。底层仍是十个 Agent CLI 的适配（启动器 + 配置 + 会话只读），表面是科研流水线，并覆盖编程/办公。**AI 负责干活，Mesa 负责环境和验收，人负责拍板。** 不是 CLI 聚合器，也不是任务编排器。
+> 本文档是项目的总体逻辑架构，配合 `docs/agent-integration-matrix.md`（十个 CLI 的适配细节）使用。
 > 所有关于各 CLI 的事实均来自 2026-07-30 对官方文档/源码的调研，标注「易漂移」的字段需防御式处理。
 > v0.2：固化五项产品决策（命名 Ccode、项目自动聚合、终端↔对话联动、token 统计留在 P3、三平台同步）。
 > v3.4：定位演进为 AI 科研工作台（§11 演进线）；通用控制台架构（§1–§10）作为其底层继续成立。
@@ -12,7 +12,7 @@
 
 让用户在一个桌面应用里：
 
-1. 为多个终端 AI agent（Claude Code、Codex、Gemini CLI、Qwen Code、OpenCode、Kimi Code、CodeBuddy Code、Cursor CLI、Grok Build）管理**多套 API 配置**（端点 + 密钥 + 模型），一键切换；
+1. 为多个终端 AI agent（Claude Code、Codex、Gemini CLI、Qwen Code、OpenCode、Kimi Code、CodeBuddy Code、Cursor CLI、Grok Build、Antigravity CLI）管理**多套 API 配置**（端点 + 密钥 + 模型），一键切换；
 2. 在**内嵌终端**里一键拉起任意 agent + 任意配置 + 任意项目目录；
 3. **可视化浏览**各 agent 的历史会话（按项目自动聚合组织），并与内嵌终端联动，实时观看进行中的对话。
 
@@ -34,7 +34,7 @@
 | 切换机制 | 双模式：默认**启动时注入环境变量**（零污染），另提供「设为全局默认」写入 CLI 配置文件 |
 | 终端形态 | 内嵌终端（xterm.js + Rust PTY），**与会话视图联动** |
 | 项目来源 | **从各 agent 历史会话自动聚合「常用项目」并分类**，辅以手动添加 |
-| Agent 范围 | 六个全部进 MVP，通过适配器接口隔离差异（v3.23/v3.24 起八家，v3.80 起九家） |
+| Agent 范围 | 十家（MVP 时六家；v3.23/v3.24 起八家，v3.80 起九家，2026-11-14 加入 Antigravity CLI），差异由 `agent_specs.rs` 规格与各领域适配函数吸收 |
 | 分发 | **三平台（macOS / Windows / Linux）同步**，代码从第一天起保持跨平台 |
 | token/费用统计 | P3 顺带做（usage 字段已确认可解析） |
 | 实现方式 | 主要由 AI 编码，架构保持简单直接 |
@@ -55,7 +55,7 @@
 ├────────────────── Tauri IPC（commands + events）────────┤
 │ Rust 核心                                               │
 │  ├─ ProfileStore    网关+绑定持久化（JSON + 0600 keys.json） │
-│  ├─ AgentAdapter    trait，九个实现（见 §4）            │
+│  ├─ AgentSpec       agent_specs.rs 注册表，十家（见 §4）  │
 │  ├─ PtyManager      portable-pty 拉起/管理 CLI 进程     │
 │  ├─ SessionIndexer  扫描各 agent 会话目录 → 统一索引    │
 │  ├─ SessionParser   每种格式一个 parser（防御式）       │
@@ -93,7 +93,7 @@ trait AgentAdapter {
 }
 ```
 
-九个 agent 的关键适配结论（细节见 matrix 文档，此处只列**影响架构的事实**）：
+十个 agent 的关键适配结论（细节见 matrix 文档，此处只列**影响架构的事实**）：
 
 | Agent | 注入模式可行？ | 注意点 |
 |---|---|---|
@@ -103,6 +103,7 @@ trait AgentAdapter {
 | Qwen Code | ✅ `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` + `--auth-type openai` | 多协议（openai/anthropic/gemini），profile 需记录协议类型；`--session-id` 可用 |
 | OpenCode | ⚠️ **无通用 key/baseURL 环境变量** | 用 `OPENCODE_CONFIG_CONTENT`（内联配置 JSON）+ `OPENCODE_AUTH_CONTENT`（内联凭证）注入，优先级足够高且确定 |
 | Kimi Code | ⚠️ **新版故意忽略 shell env 里的 API key** | 新版只能用 `KIMI_MODEL_NAME/API_KEY/BASE_URL/PROVIDER_TYPE` 合成模型通道，或写 config.toml；旧版（Python）可直接 `KIMI_API_KEY`/`KIMI_BASE_URL`。两个产品命令都叫 `kimi`，检测时必须区分 |
+| Antigravity CLI | ⚠️ 只从环境变量读端点与密钥 `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL` | 模型写会话级设置文件 `<config_root>/agy-settings/<uuid>.json` 传 `--model`，不改用户 settings；配置文件没有 baseUrl / apiKey 字段，「设为全局」只支持官方 Google 账号（matrix §9b） |
 
 结论：注入模式**不能假设「每个 agent 都有统一的 env 三件套」**，`launch_plan` 返回 `env + args` 组合正是为了吸收这种差异（Codex/OpenCode 主要靠 args/env 内联配置）。
 
@@ -493,6 +494,84 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 ### 2026-11-27 · 工作界面收口为「聊天 / 终端」单一预设，聊天模式默认原生并摘掉测试版标签
 
 用户在实测原生模式后拍板彻底拆清聊天模式与终端模式：工作界面按用户单一预设决定（设置 → 外观 **工作界面：聊天 / 终端**，复用 `openSurface`，默认聊天；移除设置里的「新建对话默认开启原生模式」和模型菜单里的每对话原生开关）。① **聊天模式默认原生且摘掉「测试版」标签**，用四道工程护栏替代原测试版保护：ACP / Claude 原生启动失败自动回落兼容模式继续（未登录直接引去终端登录）、每日双平台金丝雀继续跑作告警、本机 CLI 新于核对版本时保留提醒并附「改用终端模式打开」按钮、Windows 真机冒烟覆盖；② **兼容模式保留既有测试版标**：Claude 官方订阅账号、Antigravity 第三方网关、ACP 分叉回落与启动自动回落的对话继续走后台终端 + 读屏聊天层，沿用 `chat-fidelity.ts` 分档与测试版标记；③ **Codex / Qwen / OpenCode 保持双客户端**（保留 PTY 以承接斜杠/`!` 命令、Qwen Esc 停止、进程树回收与零重启模式切换）；④ **推翻 2026-11-26「终端模式保留且默认、原生标测试版」**。决策正文 `product-decisions.md`「单一工作界面预设与聊天层原生模式」。
+
+### 2026-12-01 · 编程套餐密钥：网关测试不直连、后台自动挑连接不挑套餐
+
+官方订阅令牌整改之后接着核对编程套餐（用户在连接页配的网关密钥，不是官方登录）。智谱 GLM Coding Plan 常见问题与使用须知写明只能在官方支持的指定工具与产品环境中使用，指定工具之外调用不能用套餐额度，违规限流、冻结，3 次以上可能封号；Kimi For Coding 帮助中心与社区准则写明套餐密钥只能在列出的工具里用、仅供交互式使用，脚本批量执行等非交互用途超出正常使用；MiniMax 没查到条款，按同类处理。Mesa 有两处踩线：网关体检探针绕开 CLI、由 Mesa 直接拿密钥发最小对话请求；内置 AI 功能「自动（最近使用）」可能挑到 Kimi 套餐去跑起标题、翻译。用户拍板「改必要的三处」：探针对套餐端点改为只读模型列表（`profile_validation::probe_mode`，按测试模型记结论，连接状态照常亮通过 / 失败，流式与参数不测）；`ai::resolve_profile_from` 的自动回落整档跳过套餐连接，只剩套餐时报错让人去设置选，点名的照常尊重；设计稿 §26.2 第 5 条、§26.6 的无人值守提示改为「按量计费的标准 API Key」，绑套餐同样提示。套餐识别复用额度查询的规则，抽成 `subscription_quota::is_coding_plan_url`，与前端 `gatewayHasPlanQuota` 共读 `tests/fixtures/coding-plan-urls.json`。取舍：按域名认，智谱 `/api/anthropic` 两种计费共用、MiniMax 套餐与按量同址，分不出时按套餐处理，这部分按量用户的测试也只读模型列表、自动挑选也跳过——宁可少测，不冒封号的险。核对过 `gateway_store.rs`（无网络请求）、`gateway_balance.rs`（只 GET 钱包站余额），没有别处拿套餐密钥直发对话；官方账号行的「测试」（经 CLI 无头发一句）不在此列。
+
+### 2026-12-01 · 合规底线加「不做反代」，对照 Antigravity 附加条款第 6 条
+
+用户给出 Antigravity 新条款问调用 agy 要不要改方案。第 6 条明确允许经 ACP 套第三方界面、从另一个框架当工具或子 Agent 调用、无头运行、接 MCP 与技能；禁止把凭证拿到官方程序外用、改动或绕开官方程序、把它改作外部循环或推理后端的纯模型代理、多人共用权益；处罚只停 Antigravity、可申诉。核对后 Mesa 拉起完整官方 agy 的用法（负责人、委派、定时、项目助手接 MCP、研讨、一次性无头调用）都在允许一侧，凭证一条已由同日整改撤掉，代码不改；只在 `docs/design-expert-roster.md` §26.2 加第 8 条「不做反代」并把 Google 依据换成条款原文。
+
+### 2026-12-01 · 官方余量只经官方 CLI：不读令牌、不直连厂商接口
+
+同一条红线下核对余量卡：Claude 从钥匙串读登录令牌调 `api.anthropic.com/api/oauth/usage`；Codex 读 `auth.json`（及 cc-switch 暂存文件）里的令牌、带 `User-Agent: Mozilla/5.0` 调 `chatgpt.com/backend-api/wham/usage`，用重置卡直接 POST `wham/rate-limit-reset-credits/consume`；Grok 读 `auth.json` 令牌、冒充 grok.com 网页调计费接口；Kimi 读凭据和设备 ID、带 `X-Msh-Platform: kimi_code_cli` 冒充 Kimi Code CLI 调 `/usages`、`/me`。本机实测找到的官方渠道：Claude Code 2.1.326 `claude auth status --json`（账号、套餐）+ `claude -p /usage`（本地命令、0 token，文字里有本次会话 / 本周百分比与重置时刻，令牌过期时 CLI 自己续期）；Codex 0.172.0 `codex app-server` 的 `account/read`、`account/rateLimits/read`（窗口、重置卡明细、此刻是否被卡住）与 `account/rateLimitResetCredit/consume`；Grok 1.0.92 的 `grok usage --json` 要走后台服务、本机无官方登录未实测；Kimi 2.8.0 只有界面 `/usage`。用户拍板：Codex 重置卡改走官方 app-server（功能不减）；后台自动查沿用 11-26 口径，**配了出网代理才自动拉 CLI，没配只在用户点刷新时查一次**。定下：新模块 `official_cli.rs` 取代 `official_renew.rs`（续期并进查询本身）；`official_quota.rs` 不再有任何 HTTP 请求；Claude 文字只认两行、认不出就写「没报」；Codex 登录在不在只看 `auth.json` 有没有 `tokens` 段（`IgnoredAny` 跳过内容），不再回落 cc-switch 暂存；Grok / Kimi 登录在只出一行「暂不提供」（`PlanQuotaDto.note`，前端中性色）；删 Claude 隔离号改用 `claude auth logout`，不再直接删钥匙串项；连接页 Claude 隔离号探测改问 `claude auth status`，隔离号探测并发跑。真机端到端（ignored 测试 `official_cli_real_claude_and_codex`）跑通。连接页的账号邮箱 / 套餐同口径不再解 id_token：Codex（默认号与隔离号）改问 app-server `account/read`（不带 refreshToken；实测把代理指向不通端口照常应答、无外连，故不受出网代理条件限制，按 `auth.json` 修改时间缓存），Gemini 读 `google_accounts.json`，Grok 只认明文 `email` 字段。
+
+### 2026-12-01 · 官方订阅令牌红线：撤下 Antigravity 托管快照多号
+
+起因是账号安全：Anthropic 法务页写明第三方不得收集、存储或经手 Claude.ai 凭证与会话令牌，也不得用订阅凭证替用户路由请求；Google 2026 年起封禁把 Antigravity 登录令牌用于非 Antigravity 客户端的付费账号。核对代码发现 Antigravity 托管多号正踩在线上：把钥匙串里的 agy 凭据（含刷新令牌）复制进 `official-accounts/agy-accounts.json`，切号时写回钥匙串，用内嵌的 agy OAuth 客户端密钥自己去 Google 刷新令牌，再带 `antigravity/cli` 标识调 `daily-cloudcode-pa` 内部接口查非激活号余量。agy 1.5.20 没有多账号参数或环境变量。用户拍板：撤下并删快照库。定下：Antigravity 只留一个默认官方号；`OfficialAccountMode::ManagedSnapshot` 读入时并成 `Default`（serde 别名），启动时 `official_accounts::retire_agy_snapshots` 删掉快照库、清掉旧托管连接残留的快照 ID 与收录时记下的邮箱（已不对应 agy 当前登录的号），连接 ID、模型与各处引用不动；收录、切号、单活护栏、余量卡「当前激活」标记一并去掉。迁移在本机连接配置副本上干跑过（21 条连接，改 2 条）。同一条红线下余量查询的整改另记。细则 safety.md「官方订阅令牌红线」。
+### 2026-12-01 · Agent 调 Agent：调度归程序，委派单做完回执；定下合规底线
+
+用户问 Mesa 能否让一个 Agent 调用、协调别的 Agent，项目助手能否动手改活，并强调调用必须合规、不能触发风控封号。调研 Paseo、Orca、T3 Code、vibe-kanban、happy、magpie、ekko-studio 与 Claude Code / Codex 自带多 Agent，核对 Anthropic、OpenAI、Google 条款与封号案例后定为（`docs/design-expert-roster.md` §26）：
+调度由 Mesa 的程序做，不设常驻协调 Agent（不学 Orca 协调者循环、Paseo 心跳）；补料单与交代统一成委派单（交接书八栏），回执只发一次、写明成没成、交给程序与用户而不叫醒 AI；子任务权限不宽于发起方（借 T3）、只有一层（借 Orca）、权限确认只给人；项目助手新增发单、传话、请顾问（默认跨厂商）、自己的活（隔离副本 + 验收）、起草管理文件等工具；合规底线七条授权清单不能放开，magpie 的号池 / 换号 / 预热列为反例。核对中查出订阅余量与多官方账号读取、刷新令牌并带伪装标识调厂商内部接口（agy 风险最高），同日另起会话整改，方案由用户拍板。分期并入 P2 / P4 / P5。
+
+### 2026-11-30 · 工作台改为「专家团」页：开项目的起点，拍板队列搬进「待处理」浮层
+
+用户：「我好像平时根本也不会去看这个工作台……工作台是否可以展示各种预设专家团，让用户一键启用」。核对后，工作台几块在项目群下全是重复：等你拍板 = 顶栏「待处理」浮层同一份数据，正在进行 = 侧栏光标与项目群「概况」，定时任务 = 项目页签。
+定为（`docs/design-expert-roster.md` §25）：侧栏「工作台」改「专家团」，一个团就是一套流程模板（`PIPELINE_TEMPLATES` + 我的任务），不新建团文件；「用这个团开项目」只问文件夹，课题进项目群后由项目助手问；拍板队列的行内审批、5 秒撤销与键盘搬进「待处理」浮层，按项目分组；跨项目的定时总览与离开摘要不留；默认打开上次待的地方，推翻「默认打开工作台」；「科研项目不先套流程」不变。新增 P1w 期，排在 P1a 后。
+
+### 2026-11-30 · 项目群侧栏收紧；执行原则「先用 Mesa 现有设计」
+
+用户看界面稿侧栏问「列这么多东西吗」：每位成员两行、九位加子行占满一屏，还和步进器、概况重复。按推荐改为七条（`docs/design-expert-roster.md` §22.2，取代同日原 1–4 条）：一行一个、不写预览；只列在做 / 要你 / 没看完的负责人，其余收进「另外 N 位」；审稿人顾问不进；不挂子行。
+用户同时定执行原则（§24）：「真正执行的时候要更多关注那些可以用 Mesa 现有设计，那些现有设计过时了或不适合，那就重新设计」，每期开工前列复用盘点表。照此把侧栏另三条改为沿用现有：状态只用 `RunCaret` 四态（不另造转圈圆点）、项目行用现有合并光标不加数字（守「侧栏不显示统计数字」）、不加「在做」分组与额度条（守 2026-10-24 撤「运行」行），用户同日「按沿用现有定」。
+
+### 2026-11-30 · 项目群走查：28 步、14 处卡点，改法按推荐定
+
+用户要看「整个科研项目工作流程是怎样的，哪里还有卡点」。按设计稿 §0–§22 把一篇英文综述从建项目走到定稿做成逐步演示（`docs/design-project-group-walkthrough.html`），
+示例估算：回答与逐条决定 39 件、审 12 次、下全文 9 篇、机器干活约 5 小时。高的五处：付费墙全文一篇篇下、合盖就停、审的次数多、撞额度中途停、订阅库查不到。
+「按推荐写进去」（`docs/design-expert-roster.md` §23、§15 第 44–46 条）：付费墙守住 2026-11-09「不代下」，保持手动下（同日用户再定：「依次打开官网」也不做，用户实测程序代下会被出版商封 IP，批量找全文同险），只把待获取清单按需要分三档、提醒跟大纲走；开工卡写预计时长与额度、跑活时防睡眠；
+薄节合成一张补文献单；订阅库出检索式清单卡由人导出 RIS；「已定方向」总表防重复问；决策卡组「剩下的都按建议」；检索评审先列边界篇；开场卡附导览；转载许可提前列出。
+碰旧规则的两条用户定：建项目表单多问一句是否写整篇（补充 2026-11-08「科研项目不先套流程」，不弹选模板、不默认套）；授权清单加「撞额度停了，额度恢复后自动重开」，默认关（改 §18.3）。
+
+### 2026-11-30 · 整体三栏：中间对话、右栏概况；侧栏带成员状态，聊天层收拢过程（借鉴 Orca 与 T3 Code）
+
+用户给了 Orca 与 T3 Code 的截图，要求读两家项目，看聊天面板、工作面板、侧边栏、聊天层与整体布局可借鉴之处。两家共同点：中间永远是对话，右边是这件事的工作面板，左边一眼看出谁在等你、谁在做。
+「按推荐定」（`docs/design-expert-roster.md` §22、§15 第 41–43 条）：工位从「点圆圈就地展开」改进右栏「概况」，「要你」改为概况角标（推翻同日 §20.4 两条）；负责人运行中发话默认「排到下一轮」，「插一句」一键可选（改 §7.8）；
+其余为加法：侧栏成员状态行、成员下挂轮次与分路、在做分组、额度条；聊天层过程折叠、动作行 + 对象胶囊、分路块、定时标记、输入框记号与上下文；概况按要你 / 在做 / 待办 / 做完 / 定时职责排。
+不学：全局 bot、新对话默认完全访问、侧栏写分支名、外部聊天来源挂成员对话。过程折叠、分路块、两种发话方式取聊天层数据，待用户原生模式完善版合并后复核。
+
+### 2026-11-30 · 项目群：开工在私聊里聊出来，执行卡片进对话，Agent 绑定改按成员
+
+用户不想在卡片上点开工：「我在专家团里和检索步骤专家私聊好任务书，或者添加专家进行方案研讨……随时可以 @ 别的专家一起讨论，然后由他引导我来进行开工，甚至聊天页面就可以加上各种执行卡片」，
+并指出这牵涉原来的 Agent 绑定，「可能需要换成每个专家下的任务 agent 绑定」。按推荐定（`docs/design-expert-roster.md` §20、§15 第 34–38 条）：
+负责人在私聊里一次一问、答清写进任务书，聊完经 `mesa_helper kickoff-ready` 由 Mesa 出开工卡；第一步你点开工，后面没要定的按授权清单直接开；@ 人默认「拉进来一起聊」（只读调用、带对话尾部、接话封顶 4 次），
+研讨改为明确的「请他们各自想」；卡片由 Mesa 按现有记录现算、AI 不能自己画卡，「要你做的」只是索引；花名册改用步进器画法、点圆圈就地展开。
+绑定改为成员主绑定 + 任务绑定（`step:<步骤名>#discuss|#lane|#schedule|#consult`、`reviewer`、`expert:<id>`），解析塔变为本次手选 > 成员任务 > 成员主绑定 > 项目默认，`chat` / `reader` / `discuss` 只管非成员入口；
+由此推翻 2026-10-15「商量类不吃步骤绑定」，步骤「继续」链去掉 `discuss` 一层。槽位与解析塔细节待用户修缮；落地前 `agent-binding.md` 照现行口径。
+
+### 2026-11-30 · 项目页改为群为主：花名册 + 要你做的 + 群，负责人页 = 工位 + 私聊
+
+用户问流程面板要不要重构、能不能和每位专家私聊、方案研讨能不能在群里、怎么加专家、项目页各页签怎么优化。调研 Grok Bot、MuleRun、Slack、Claude agent teams、Virtual Lab、Claude `/agents`、WorkBuddy、Paperclip、Multica、ChatGPT Projects：
+共同点是一份成员名册、每位成员能一对一说话、群用来协调、定时的活归某位成员、加人 = 说一句 → 起草 → 人批准。
+用户定（`docs/design-expert-roster.md` §17、§15 第 23–30 条）：有流程项目页签改为项目群 / 文件 / 定时任务 / 成员，撤「科研任务」；步进器变花名册；「要你做的」并入原「等你的事」成为唯一一份轮到你的清单；
+负责人页 = 工位 + 私聊，私聊里交代的活进群、商量不进；方案研讨改在群里；「Agent 分工」改名「成员」；加专家做顾问 + 流程外能动手的专家（提前附录 A 的专家文件与单路）；定时任务挂到成员。
+落地那一期改写 `step-panel.md`（R6 与 2026-11-16「步骤卡只回答现在该做什么」改为工位口径）、`codex-style-ui.md` §6.3–6.4、user-guide §3.4 与 §4。同日用户「按建议定」：审稿人默认进研讨、顾问 + 流程外专家上限 6、雷达命中按补检类走清单。
+
+### 2026-11-30 · 项目群负责人改为岗位：待办箱、几件事合成一轮、交前自查
+
+用户追问：「如果每个步骤所有操作不变，那项目专家的意义在哪」。第二版初稿只给步骤 AI 起了名字，哪个按钮该点、什么时候点仍要人判断，协调者还是人。
+改定（「先按照这个更新设计稿」，`docs/design-expert-roster.md` §7、§15 第 15–22 条）：负责人是这一步的岗位，对交付物长期负责；每步一个由 Mesa 管的待办箱（`.ccode/owner-inbox/<步骤键>.jsonl`，四种来源）；
+能一起做的合成待办轮（`RoundStart.kind = inbox`），按件退回先验证、做不到只合同类；开工前它带建议来问七类必问；交给人前按核验拦下的自己改最多两次；交差三段并往下游待办放「上游变了」；步骤卡变工位、原按钮收进「我自己来」；
+授权清单加三项（保存后自动往下走、新全文自动补读、交前自己改）。负责人不是常驻进程，有待办时 Mesa 才拉起。每步每天自动开轮上限 4（同日用户「按建议定」）。流程面板与项目页的重构另议（设计稿 §17）。
+
+### 2026-11-27 · 项目群：每步一位负责人，负责人之间按授权清单自己办，人只审结果
+
+用户要「一个项目总管统筹几位专职专家」，讨论中明确：科研流程每步是一个工作区，每步有一位专家掌控，有需求只跟他说；专家之间能互相沟通，补什么文献、补读什么笔记不用人协调、点很多按钮，人只负责审阅结果。
+调研二十多个产品（本地多 CLI 控制台、总管 + 专家团、官方 agent teams / subagents、国内 WorkBuddy / 豆包 / MuleRun、科研 Virtual Lab / Kosmos）后的共同点：群只是外壳，底下是程序维护的任务清单；能动手的各干各的；群聊一定封顶；自报完成不等于做完。
+拍板（「按建议采纳」，设计稿 `docs/design-expert-roster.md` §15 共 14 条）：先做有流程项目；步骤工作区 AI 即负责人；@ 负责人「交给他做」以人写的话为批准；负责人用 `mesa_helper rework` 提补料单，单的类由 Mesa 按目标步的步骤类型机械认，
+授权清单内自动发出、清单外进「等你的事」，封顶写在程序里；先逐步审、整件审先做技术验证；初稿、定稿每轮自动请审稿人只读看一遍；线程从现有补料单、轮次、派活记录现算；链只在 Mesa 开着时走。
+由此推翻：流程贯通（2026-11-06）不做项「步骤间靠留言传话、AI 自己决定回头」、按大纲的节转回路（2026-11-11）不做项「AI 自己发单」、补料单「人点才生效」——三者改为授权清单内例外；保存进项目仍只由人点，自动保存仍不做。
+同日上午的第一版（独立专家文件 + 专家团 + 多路派活账本）压成设计稿附录 A，留给无流程项目以后做。已在 `product-decisions.md`、`pipeline.md`、`agent-workbench.md` 相关条旁标「落地前照旧」，各期落地时改写正文。
 
 ### 2026-11-26 · 订阅余量 Claude / Codex 令牌过期时代调官方 CLI 续期，没配出网代理不调
 
@@ -5314,13 +5393,13 @@ Claude Code 用量无法恢复。
 
 ## 11. 演进线（2026-08 定稿）
 
-定位从「通用 Agent 控制台」演进为 **AI 科研工作台**：底层仍是九个 Agent CLI（Claude Code / Codex / Gemini / Qwen / OpenCode / Kimi / CodeBuddy / Cursor / Grok Build）的统一控制台，表面是科研流水线（读文献 → 整数据 → 做图 → 写论文）。一句话：**AI 负责干活，Mesa 负责管活，人负责拍板。**
+定位从「通用 Agent 控制台」演进为 **AI 科研工作台**：底层仍是十个 Agent CLI（Claude Code / Codex / Gemini / Qwen / OpenCode / Kimi / CodeBuddy / Cursor / Grok Build / Antigravity）的统一控制台，表面是科研流水线（读文献 → 整数据 → 做图 → 写论文）。一句话：**AI 负责干活，Mesa 负责管活，人负责拍板。**
 
 ### 11.1 三条纪律
 
 1. **科研语义进模板和数据，不进逻辑**：流水线步骤、任务简报、技能包都是可编辑预设；引擎保持通用，不认识「文献」「论文」这些概念。
 2. **验收层是护城河**：每一步成果必须人工评审才合并进入下一步（沿用 §6.10 评审流与全宽评审覆盖层）。
-3. **跨厂商中立是生存线**：九个 CLI 平等支持；API 与官方账号双轨并行（§11.4 P1a）。
+3. **跨厂商中立是生存线**：十个 CLI 平等支持；API 与官方账号双轨并行（§11.4 P1a）。
 
 ### 11.2 量化目标
 
@@ -5440,8 +5519,7 @@ Claude Code 用量无法恢复。
 - **普通目标待拍板（2026-10-22 立，见 §10 同日「新建目标补齐」）**：~~①进行中的目标卡没有「停止」，只能去终端关标签~~ ✅ 2026-10-26 加了「停止」（§10 同日「操作流畅性一批」七）；
   ②「先出方案」目标（旧称只讨论目标，2026-10-26 改名）没有验收环，CLI 退出即「已完成」，是否需要人点「完成」；③「验收后写入」开聊建的目标都叫「项目对话（验收后写入）」，
   在目标列表里会出现多条同名，是否改用首句提问做名字或单独分组。
-- ~~**侧栏挂对话第二期待定**~~ ✅ 2026-10-24 落地（§10 同日「侧栏挂对话（第二期）」）：标签条退场、空闲 30 分钟自动收、重启只回上次那段。
-  遗留：~~侧栏收成图标时只有活动芯片（只列在跑的）与 ⌃Tab 能切对话，没说话的新对话 / 纯终端在那种形态下找不到入口~~（同日稍后「探出整栏 + 岛上对话切换器」已解决，2026-10-26 核对补记）；阅读区仍是运行页内的覆盖层，没进树。
+- **阅读区进侧栏树（侧栏挂对话第二期遗留，§10 2026-10-24）**：阅读区仍是运行页内的覆盖层，没进树。
 - **Mac 字号阶梯倒挂（2026-10-22 立，见 §10 同日「工作台按 HIG 审查收口」）**：Mac `html` 根字号 14px，`text-xs` 实际 10.5px、`text-sm` 12.25px，
   而 `text-micro` 固定 11px——design-system「字号阶梯令牌化」写的 micro 11 → xs 12 → sm 14 只在 Windows（根 16px）成立，Mac 上 xs 低于自定的 11px 下限。
   工作台已绕开；全站怎么收（xs/sm 改固定 px、或 micro 跟 rem 走）会动所有页面的字号。同日用户先说「全站先不动」，随后改口「有必要就现在改」：
@@ -5513,14 +5591,7 @@ Claude Code 用量无法恢复。
 
 **当前待办**：
 
-- ~~用量页活跃度热力图二期~~ **已于 2026-10-12 当日提前实装**（用户拍板「第二期做上」）：
-  ①点格下钻 `usage_day_detail(day)`——日详情浮层（四分类 + 按 agent 分解条 + 当日会话
-  列表，标题过 redact_sensitive_text），会话行走既有 `setOpenSessionReq` + `setPage("sessions")`
-  通路直跳结构化会话视图（Mesa 差异化主打）；日期出口走 `sessionScopeReq` 的 `kind:"day"`
-  （session-filter.ts 匹配器按会话最近更新时间本机归日 + SCOPE_KIND_LABEL「日期」）。
-  ②`usage_activity_agents(year)` day×agent 矩阵 + 按 agent 筛选胶囊（单选、AGENT_BRAND
-  色相、分档/统计按该 agent 重算、streak 限所选年并注明口径）；codebuddy/cursor 胶囊
-  title 披露「数据可能偏薄」。遗留观感项：浮层与胶囊的 GUI 验收待 `npm run tauri:dev`。
+- **用量页热力图下钻与 Agent 筛选的界面验收**：2026-10-12 实装（`usage_day_detail` / `usage_activity_agents`）时浮层与胶囊没在 Mesa Dev 验收过。
 - **架构审计基线（2026-09-09）**：`docs/audits/architecture-audit-2026-09-09.md` 记录了
   「执行/结果/验收/项目状态未分离」十大问题清单。**P0 全部落地**：§4.3 复用目录误删修复、
   §4.2 评审冻结（开工基线 + 收尾冻结 + 采纳三向判定，`docs/conventions/review-freeze.md`）、
@@ -5554,8 +5625,5 @@ Claude Code 用量无法恢复。
   staleUpstream 口径只提醒不阻断）。
   当前规则：默认定时任务进入隔离 worktree，无法创建或校验失败则 fail-closed；启动前登记 Run，启动失败也保留 failed Run 记录；超时与真失败分列。成功产物经只读评审，人点「采纳进主仓」才拷回项目根，不自动合并。当前没有主仓 sentinel 配置入口，不能把定时成功理解为已写入主仓。不同 Agent 的无头权限差异仍以能力表和实机验证为准。关标签后交互 Run 按 `runId` 从工作台「继续」或收件箱找回。
 - macOS 签名公证：**workflow 已接好**（2026-10-20），六个 APPLE_* secrets 配齐自动启用；剩开通 Apple Developer 账号与配 secrets（docs/release.md）
-- Intel macOS 安装包 ✅（2026-10-20 用户「全部做」推翻暂缓：Apple 芯片 runner 交叉编译 x86_64，latest.json 带 darwin-x86_64，verify-release 校验）
 - Windows 代码签名（未做：要证书；SmartScreen 的点法已写进 README 与说明书）
 - 应用内更新的国内镜像：**流程已接好**（2026-10-20 拍板：公司对象存储 + CDN，Release 发布时同步）；剩建桶、绑域名、配变量与 secrets（docs/release.md）
-- OpenCode Windows 数据路径 ✅：`sessions.rs` 依次探测 `OPENCODE_DB` / `%LOCALAPPDATA%\opencode` / `%APPDATA%\opencode` / `~/.local/share/opencode`（2026-08-31）
-- Skills 一键更新 ✅：更新检测（check_skill_updates）+ 检测后一键应用更新（apply_skill_update，v3.53）均已落地

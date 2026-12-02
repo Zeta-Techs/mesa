@@ -12,7 +12,6 @@ import {
   waitedText,
   splitImageGenDirective,
   stripImageGenDirective,
-  withImageGenDirective,
   type ImageGenCall,
 } from "../src/chat-image-gen.ts";
 import { userSaid } from "../src/chat-relay.ts";
@@ -26,39 +25,11 @@ test("出图模式发出去的第一行点名模型并写明出图工具", () =>
   assert.ok(imageGenDirective(" gpt-image-2.5 ", true).startsWith("使用 image-gen 技能改图（出图模型 gpt-image-2.5，"));
 });
 
-test("拆回模型与人说的话；改图带原图行照样留在人话里", () => {
-  const sent = withImageGenDirective("一只在实验台上的猫\n原图：/p/figures/cat.png", "doubao-seedream-4-0-250828", true);
-  assert.deepEqual(splitImageGenDirective(sent), {
-    model: "doubao-seedream-4-0-250828",
-    models: ["doubao-seedream-4-0-250828"],
-    compare: false,
-    edit: true,
-    said: "一只在实验台上的猫\n原图：/p/figures/cat.png",
-  });
-  assert.deepEqual(splitImageGenDirective(withImageGenDirective("封面", "vendor/flux-1.1", false)), {
-    model: "vendor/flux-1.1",
-    models: ["vendor/flux-1.1"],
-    compare: false,
-    edit: false,
-    said: "封面",
-  });
-});
-
 test("不是这一行写法的不拆：普通「使用 X 技能：」、句中提到、被改过的", () => {
   assert.equal(splitImageGenDirective("使用 image-gen 技能：画一只猫"), null);
   assert.equal(splitImageGenDirective("我想使用 image-gen 技能出图（出图模型 a）：画猫"), null);
   assert.equal(splitImageGenDirective("使用 image-gen 技能出图（随便）：\n画猫"), null);
   assert.equal(stripImageGenDirective("普通的一句话"), "普通的一句话");
-});
-
-test("取回历史、列表标题只要人说的那句（userSaid / userTextHistory）", () => {
-  const sent = withImageGenDirective("画一张组会封面", "gpt-image-2.5", false);
-  assert.equal(userSaid(sent), "画一张组会封面");
-  const history = userTextHistory([
-    { role: "user", blocks: [{ kind: "text", text: sent }] },
-    { role: "assistant", blocks: [{ kind: "text", text: "好的" }] },
-  ]);
-  assert.deepEqual(history, ["画一张组会封面"]);
 });
 
 test("发之前查：没工具 > 没模型 > 没开技能；只有前两条拦发送", () => {

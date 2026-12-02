@@ -19,13 +19,6 @@ export function relFileSegments(rel: string, stripPrefix?: string): string[] {
   return p.split("/").filter(Boolean);
 }
 
-/** 父目录路径；根文件为 null。保留给单测与旧调用。 */
-export function fileDirKey(rel: string, stripPrefix?: string): string | null {
-  const segs = relFileSegments(rel, stripPrefix);
-  if (segs.length <= 1) return null;
-  return segs.slice(0, -1).join("/");
-}
-
 export type FolderNode<T> = {
   name: string;
   path: string;

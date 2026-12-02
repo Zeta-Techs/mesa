@@ -1,11 +1,11 @@
 ---
 name: mesa-cli-canary
-description: Mesa（ccode）仓库让 Mesa 跟上九家 CLI 的维护。日常看 cli-canary 工作流的结果，分清环境故障、Mesa 自身问题还是某家 CLI 变了（含「设为全局」写进去的配置外部 CLI 还认不认）；CLI 变了就适配 Mesa、更新基线与抓屏语料库。发版前逐家复核官方配置文档，改连接 / 设为全局写法时按九条规则核对并用真 CLI 验证。最后用中文报告。用户说「做金丝雀维护」「看看金丝雀」「CLI 更新了聊天层 / 连接有没有坏」「设为全局外面不认了」「发版前复核各家配置文档」「检查哪家可以摘测试版」时使用。只在 Mesa 仓库根目录里用。
+description: Mesa（ccode）仓库让 Mesa 跟上十家 CLI 的维护。日常看 cli-canary 工作流的结果，分清环境故障、Mesa 自身问题还是某家 CLI 变了（含「设为全局」写进去的配置外部 CLI 还认不认）；CLI 变了就适配 Mesa、更新基线与抓屏语料库。发版前逐家复核官方配置文档，改连接 / 设为全局写法时按九条规则核对并用真 CLI 验证。最后用中文报告。用户说「做金丝雀维护」「看看金丝雀」「CLI 更新了聊天层 / 连接有没有坏」「设为全局外面不认了」「发版前复核各家配置文档」「检查哪家可以摘测试版」时使用。只在 Mesa 仓库根目录里用。
 ---
 
 # Mesa CLI 金丝雀维护
 
-Mesa 的聊天层建在九家 CLI（Claude Code、Codex、Gemini、Qwen Code、OpenCode、Kimi、CodeBuddy、Cursor、Grok）的终端上，连接页又替用户
+Mesa 的聊天层建在十家 CLI（Claude Code、Codex、Gemini、Qwen Code、OpenCode、Kimi、CodeBuddy、Cursor、Grok、Antigravity）的终端上，连接页又替用户
 把连接写进各家的配置文件（「设为全局默认」）。各家几乎每天发版，金丝雀每天装最新版，把 Mesa 依赖的四层（请求、旁路、会话文件、终端画面）抽成指纹，
 和 `scripts/cli-canary/baseline/<平台>/<家>.json` 比；另有一层「全局配置」检查：Mesa 写进去的配置，外部直接用 CLI 时还认不认（2026-10-30 起）。
 

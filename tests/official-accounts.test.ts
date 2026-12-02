@@ -67,18 +67,21 @@ function makeQuota(patch: Partial<PlanQuotaDto> & { gatewayId: string; provider:
 
 describe("official-accounts multi-account routing & limit hint", () => {
   it("recognizes multi-official capable agents", () => {
-    for (const id of ["claude-code", "codex", "agy", "grok", "kimi", "gemini", "codebuddy"]) {
+    for (const id of ["claude-code", "codex", "grok", "kimi", "gemini", "codebuddy"]) {
       assert.equal(supportsMultiOfficial(id), true, id);
     }
-    for (const id of ["opencode", "cursor", "qwen"]) {
+    // Antigravity 没有官方多账号参数，旧版托管快照多号已撤下（2026-12-01）
+    for (const id of ["agy", "opencode", "cursor", "qwen"]) {
       assert.equal(supportsMultiOfficial(id), false, id);
     }
     assert.equal(isolatedEnvVarOf("grok"), "GROK_HOME");
     assert.equal(isolatedEnvVarOf("kimi"), "KIMI_CODE_HOME");
     assert.equal(isolatedEnvVarOf("gemini"), "GEMINI_CLI_HOME");
     assert.equal(isolatedEnvVarOf("codebuddy"), "CODEBUDDY_CONFIG_DIR");
-    assert.equal(hasOfficialQuotaCard("grok"), true);
-    assert.equal(hasOfficialQuotaCard("kimi"), true);
+    // Grok / Kimi 没有可用的非交互官方额度命令（2026-12-01 起只经官方 CLI）
+    assert.equal(hasOfficialQuotaCard("grok"), false);
+    assert.equal(hasOfficialQuotaCard("kimi"), false);
+    assert.equal(hasOfficialQuotaCard("codex"), true);
     assert.equal(hasOfficialQuotaCard("gemini"), false);
     assert.equal(hasOfficialQuotaCard("codebuddy"), false);
     assert.equal(planProviderLabel("grok"), "Grok");
@@ -118,22 +121,9 @@ describe("official-accounts multi-account routing & limit hint", () => {
       hasKey: true,
       gatewayId: "gw-2",
     });
-    const agyA = makeProfile({
-      id: "a1",
-      agent: "agy",
-      name: "主号",
-      officialRef: { mode: "managedSnapshot", snapshotId: "sub-1" },
-    });
-    const agyB = makeProfile({
-      id: "a2",
-      agent: "agy",
-      name: "备用号",
-      officialRef: { mode: "managedSnapshot", snapshotId: "sub-2" },
-    });
 
     assert.equal(needsRelayOnSameAgentSwitch(claudeDefault, claudeIso), true);
     assert.equal(needsRelayOnSameAgentSwitch(claudeIso, gwA), true);
-    assert.equal(needsRelayOnSameAgentSwitch(agyA, agyB), true);
     // 普通同目录网关切换仍走原会话接回
     assert.equal(needsRelayOnSameAgentSwitch(gwA, gwB), false);
     assert.equal(needsRelayOnSameAgentSwitch(gwA, gwA), false);

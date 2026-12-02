@@ -158,10 +158,3 @@ export function reproductionCommandFromContract(
   args.push(contract.inputFlag, quoteShellArg(input), contract.outputFlag, quoteShellArg(output));
   return `${python} ${args.join(" ")}`;
 }
-
-// 保留给旧测试：不再把输出默认写进项目内。
-export function reproductionCommand(entry: string, output: string, windows: boolean): string {
-  const contract = parseReproductionContract(entry, "add_parser('reproduce')");
-  if (!contract) return "";
-  return reproductionCommandFromContract(contract, ".", output, windows);
-}

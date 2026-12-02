@@ -561,7 +561,7 @@ pub fn parse(agent: &str, account_type: &str, text: &str) -> Result<SnippetField
     let mut f = SnippetFields { account_type: account_type.to_string(), ..Default::default() };
     let mut key: Option<String> = None;
     let mut url: Option<String> = None;
-    let mut default: Option<String> = None;
+    let mut default: Option<String>;
     let mut native_models: Option<Vec<String>> = None;
     match agent {
         "claude-code" | "codebuddy" => {

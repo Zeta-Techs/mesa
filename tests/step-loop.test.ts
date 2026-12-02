@@ -7,9 +7,6 @@ import {
   followupPrompt,
   followupScale,
   followupConfirmText,
-  readableDiff,
-  roundChangeLabel,
-  isLedgerFile,
   catchUpConfirmText,
   notesFollowupIds,
   notesDroppedIds,
@@ -417,35 +414,6 @@ test("跟进 / 补读确认框：问句标题 + 一两句后果；上一轮没�
     catchUpConfirmText(["Kim2025"], { unsaved: true, stepName: "文献精读与笔记" }),
     /^在「文献精读与笔记」里补读 1 篇新到的全文？[\s\S]*两轮会一起评审。$/,
   );
-});
-
-test("看这一轮：差异去掉文件头、段头换分隔、增删去掉 +/-；台账文件与标签", () => {
-  const diff = [
-    "diff --git a/notes/a.md b/notes/a.md",
-    "index 1690b6b..5d35784 100644",
-    "--- a/notes/a.md",
-    "+++ b/notes/a.md",
-    "@@ -1,3 +1,3 @@",
-    " # 标题",
-    "-旧的一句",
-    "+新的一句",
-    "@@ -10,2 +10,2 @@",
-    "--- 删掉的分隔线",
-    " 末尾",
-    "",
-  ].join("\n");
-  assert.deepEqual(readableDiff(diff), [
-    { kind: "ctx", text: "# 标题" },
-    { kind: "del", text: "旧的一句" },
-    { kind: "add", text: "新的一句" },
-    { kind: "gap", text: "" },
-    { kind: "del", text: "-- 删掉的分隔线" },
-    { kind: "ctx", text: "末尾" },
-  ]);
-  assert.equal(roundChangeLabel("added"), "新加");
-  assert.equal(roundChangeLabel(""), "");
-  assert.ok(isLedgerFile("papers/to-fetch.md"));
-  assert.ok(!isLedgerFile("papers/screening.md"));
 });
 
 test("litOrder：有找新文献退回检索、精读几条随单走并锁进链；只精读退回精读；两栏空不发", async () => {

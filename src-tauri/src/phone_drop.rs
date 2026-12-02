@@ -1703,11 +1703,6 @@ pub async fn phone_drop_stop(app: tauri::AppHandle) -> Result<PhoneDropStatusDto
     .map_err(|e| format!("停止接收失败: {e}"))?
 }
 
-#[tauri::command]
-pub fn phone_drop_status() -> PhoneDropStatusDto {
-    current_status()
-}
-
 /// 启动时与配对名单变了之后对一次：该常驻等候就开，不该就停
 #[tauri::command]
 pub async fn phone_drop_sync(app: tauri::AppHandle) -> Result<PhoneDropStatusDto, String> {

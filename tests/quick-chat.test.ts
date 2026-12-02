@@ -10,7 +10,6 @@ import {
   codexSandboxCoversHome,
   pickQuickChatDefault,
   profileCanAutoStart,
-  sessionHomeLabel,
   sessionDisplayTitle,
 } from "../src/quick-chat.ts";
 import type { SessionMetaDto } from "../src/types.ts";
@@ -45,21 +44,6 @@ function session(over: Partial<SessionMetaDto>): SessionMetaDto {
     ...over,
   };
 }
-
-const SCRATCH = "/Users/u/ccode/scratch";
-
-test("归属标注：工作区会话显工作区名，否则目录尾段", () => {
-  assert.equal(
-    sessionHomeLabel(session({ workspace: "lit-search" })),
-    "⛁ lit-search",
-  );
-  assert.equal(sessionHomeLabel(session({ projectPath: "/repo/sub" })), "sub");
-  assert.equal(
-    sessionHomeLabel(session({ projectPath: "/repo/sub/" })),
-    "sub",
-    "尾斜杠不影响",
-  );
-});
 
 test("标题优先级：自定义 > 会话标题 > 摘要 > 兜底", () => {
   assert.equal(

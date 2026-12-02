@@ -296,15 +296,6 @@ pub(crate) fn add_project_rule(root: &Path, text: &str, source_note: &str) -> Re
     append_entry(root, "已定", text, None, source_note)
 }
 
-/// 人在人工请求卡片上勾「以后同类照此办」：分类「已定」或「不做」（goal_name 当分类，同研究档案），
-/// 依据是那条问题与人的回答。仍是人确认的条目，Agent 不能写。
-pub(crate) fn append_human_decision(root: &Path, kind: &str, text: &str) -> Result<(), String> {
-    if !matches!(kind, "已定" | "不做") {
-        return Err("只能记为「已定」或「不做」".into());
-    }
-    append_entry(root, kind, text, None, "人工请求里由人选定")
-}
-
 /// 人工请求「以后同类照此办」：同一个问题已经记过（还有效的「已定 / 不做」、正文以「问题 → 」开头）就把旧的标成被替换、新的接上，
 /// 不叠两条互相矛盾的（2026-11-03 自查：改答后旧答案还留在任务书「以前定过的事」里）
 pub(crate) fn record_human_decision(root: &Path, kind: &str, question: &str, answer: &str) -> Result<(), String> {

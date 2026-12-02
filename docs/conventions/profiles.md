@@ -91,7 +91,7 @@ Binding
 
 **自拼版本段的槽位地址归一（2026-10-19 定）**：gemini CLI 对 `GOOGLE_GEMINI_BASE_URL` 无条件追加 `/v1beta/models/<模型>:…`、Claude Code 对 `ANTHROPIC_BASE_URL` 自拼 `/v1/messages`（当日本机探针实测：base 带 `/v1` 分别拼出 `/v1/v1beta/…`、`/v1/v1/messages?beta=true`，中转 404，gemini 报「Model … not found or is invalid」）。用户把 OpenAI 风格 `/v1` 地址填进这两槽是常态——网关保存把主地址折进全部槽，同址网关必然如此。所以 `gateway_store::materialize` 对 **gemini / claude-code** 绑定剥掉槽位末尾版本段（`models::strip_trailing_version_segment`），启动注入 / 设为全局 / 验证拉目录拿到的都是 CLI 真正要的 base；gemini 拉目录候选链（`models::model_list_candidates`）同口径。**仅限已实证的两家**——qwen / kimi 的 anthropic 协议通道未实证自拼行为，不剥，等实测后再收；openai 系（codex / grok / opencode / qwen / kimi 的 openai 协议）版本段是约定的一部分，原样保留。
 
-显示名：绑定无独立名字时列表回退网关名（一对一）。默认官方绑定缺省叫「官方账号」；Claude Code / Codex / Antigravity 支持多条官方账号绑定（`official_ref` 区分 `Default` / `IsolatedDir` / `ManagedSnapshot`，2026-11-21，设计稿 `docs/design-multi-official-accounts.md`），每条可自定义备注名；隔离目录官方号仅在 Mesa 进程内生效，不写入外部 CLI 全局默认。
+显示名：绑定无独立名字时列表回退网关名（一对一）。默认官方绑定缺省叫「官方账号」；Claude Code / Codex / Grok Build / Kimi Code / Gemini CLI / CodeBuddy 支持多条官方账号绑定（`official_ref` 区分 `Default` / `IsolatedDir`，2026-11-21，设计稿 `docs/design-multi-official-accounts.md`；Antigravity 托管快照多号 2026-12-01 撤下，旧的 `managedSnapshot` 读入时并成 `Default`），每条可自定义备注名；隔离目录官方号仅在 Mesa 进程内生效，不写入外部 CLI 全局默认。
 
 「复制到其他 agent」改为：**把该网关绑到目标 Agent**。缺槽当场补 URL，不复制密钥。
 
@@ -146,7 +146,7 @@ provider_id(gateway) = "ccode-" + gateway.id 去掉连字符后的前 8 位十�
 
 ## 5. 求交器
 
-纯逻辑，**后端单算、前端消费 DTO**（测试锁死）。前端不得自己查能力链——能力链在 `model_registry.rs`，状态栏隐藏 `/effort` 与网关库三态字段都只读 `combo_surface` / `combo_surface_for_gateway`。
+纯逻辑，**后端单算、前端消费 DTO**（测试锁死）。前端不得自己查能力链——能力链在 `model_registry.rs`，状态栏隐藏 `/effort` 与网关库三态字段都只读 `combo_surface` / `combo_surface_for_gateway_batch`。
 
 ```
 surface(agent, modelId, gatewayId, slot, launchSelected: bool) → ControlSurface
@@ -303,7 +303,7 @@ catalog 条目不写 `apply_patch_tool_type`（freeform＝type=custom 工具会�
 - **「验证并获取」合并原「测试」/「获取模型」**：force 真实请求一次完成验证 + 拉目录 + 自动选模，不再走缓存与 ↻。选用已有网关的「获取模型」（现拉并写入网关目录）路径不变。
 - **表单 Base URL 是便利层，slots 是唯一真相（2026-09-26）**：网关编辑器只暴露一个 Base URL 输入框，`masterUrl` 仅存在于草稿态；**保存时 `effectiveSlotUrl(slots, key, masterUrl)` 把主输入折进五个槽再序列化**（`GatewayLibrary.tsx` save）。读取路径一直用这个函数（探测、拉目录、槽体检、告警都走它），所以只序列化原始 `slots` 会让「只填 Base URL、不展开槽区」的网关存成**五槽全空**：当次探测正常（读路径有 masterUrl 兜底），保存后地址凭空消失，再次打开全是空槽。禁止写回任何 `masterUrl` 字段——后端只有 `slots`。
 - **「同时绑到」**：新建网关时勾选额外 Agent，保存走 saveGateway → bindGateway×N（**不走 create_profile**——它一次只建一条绑定且只填一个槽）。槽位由 `gatewayDraftSlots` 拼装：主槽永远 = 表单 Base URL（预设不覆盖用户正在填的地址）；预设定义的其他槽以预设值为准（智谱 responses 专用端点不被同址回落盖掉）；无预设时额外 Agent 的槽回落同一地址（中转同址惯例）。额外绑定的协议由 `extraBindTargets` 推导（复用 `apiKindOf` 同族过滤；多协议 Agent 优先 openai——第三方端点最稳；kimi 官方 kimi 协议只认预设 `protocolByAgent` 显式给）。绑定失败**不回滚网关**，错误文案指路网关库补绑（避免重试再建重复网关）。
-- ~~**网关库新建即绑**：新建保存后自动展开 Agent 配置区，在库里直接选 Agent 和模型建绑定~~（2026-10-31 用户拍板推翻，见下条）。仍有效的部分：新建表单可选预设（同址只填主输入、分槽直填并展开槽区；推荐模型仅在目录为空时播种，不动手填内容）；`save_gateway` / `bind_gateway` command 返回保存后的 DTO（store 透传），前端禁止再用「列表末位」猜新建网关。
+- **网关库新建表单**：新建表单可选预设（同址只填主输入、分槽直填并展开槽区；推荐模型仅在目录为空时播种，不动手填内容）；`save_gateway` / `bind_gateway` command 返回保存后的 DTO（store 透传），前端禁止再用「列表末位」猜新建网关。
 - **建连接只有一个入口（2026-10-31 用户拍板）**：网关库里原先的「Agent 配置」（名称自动起、不能改，没有模型分工和 Claude 映射表，协议下拉列内部值，默认模型靠勾选顺序）撤掉，改为「用这个网关的连接」：列出已绑连接（点一下打开它的编辑弹层），底下「＋ 为此网关添加连接」打开预选好这个网关的添加连接弹层（`addConnectionDefaults` 的 `presetGatewayId`）；从库里进去的弹层关掉后回到库里这个网关。新建网关保存后自动展开这一块并滚到眼前。离开库前有没保存的修改先问（`confirmDiscard`）。
 
 **一键配置各 CLI（2026-11-04 用户拍板，`gateway-autoconfig.ts` / `GatewayAutoConfig.tsx`）**：网关库编辑页，给每个已安装 CLI 在这个网关上各建一条连接。规则：
@@ -422,7 +422,7 @@ Claude `POST api.anthropic.com/v1/messages` 回 401 authentication_error = 放�
 OpenAI `GET api.openai.com/compliance/cookie_requirements` 带 unsupported_country = 被拒、有 cookie_consent_required = 放行。服务方明确答复以它为准（放行不再按名单拦），界面写「Claude 支持这个地区」/「英国，Claude 不支持这个地区」（2026-11-07 用户嫌「官方确认」看不懂，与官方「支持的国家和地区」同一说法），
 没答复（网络错、Cloudflare 拦脚本）才用 `AI_UNSUPPORTED_REGIONS` 兜底。不做：抓取第三方站点内嵌密钥查风险分、ip-api 免费版（禁商用）、时区不一致算风险（无证据）。
 **2026-11-25 线路体检与出网代理系统修复**：`reqwest` 开启 `socks` 后全链路直测 SOCKS 代理不再降级；体检与服务方探测同步生效 `NO_PROXY` 并在缓存键比对 `(proxy_source, proxy, no_proxy)`、改设置即清缓存；`proxy_url_alive` 遍历 `ToSocketAddrs` 全地址消除 `localhost` IPv6 误报；非地区探测拦 `407` / `5xx` / 明确地理封锁 `403` 防假绿；网页 trace 落不支持地区而服务方放行判 `Review`「接口出口不同」防矛盾标绿；`Block` 地区不写入 `route-history.json`；`route_exit_type` 按 `agent|profile` 精准命中本次探测地区与同源代理、并行查 ipinfo + RDAP 且仅缓存 2xx 响应；体检卡支持同家多代理官方号、分代理行内标注、请求代次防竞态、重测清旧出口类型与 TUN「改走直连」修复，`useRouteWatch` 监听代理变化即时消警。
-**对话太长的慢**：`context-breakdown.ts::longContextHint` 过 30 万 token 在上下文圆环弹层提示新开对话（实测 54 万 token 首字 30–176 秒）。
+**对话太长的慢**：实测 54 万 token 首字 30–176 秒（上下文圆环弹层里「过 30 万 token 提示新开对话」已不再显示，`longContextHint` 2026-12-01 删除）。
 Mesa 不切代理节点、不调代理软件接口、不写系统代理。
 
 ## 12. 设为全局与托盘

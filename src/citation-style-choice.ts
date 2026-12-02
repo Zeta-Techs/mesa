@@ -39,14 +39,6 @@ export function journalAsk(name: string): string {
   return `正文引用按《${journal}》重排。先读该刊作者须知，再从 references.bib 里取该刊最近 2–3 篇综述，核对正文引用和文末文献表实际怎么排；库里没有就写明，不另找。须知和这几篇不一致时停下来问，不猜。`;
 }
 
-/** 老 citation-style.md 里写明的目标期刊。文末「选定：作者-年」不算期刊名。 */
-export function currentJournal(styleMd: string): string | null {
-  const hits = [...styleMd.matchAll(/按期刊[：:]\s*([^\n（(]+)/g)];
-  const last = hits[hits.length - 1];
-  const name = last?.[1]?.replace(/[。.\s]+$/, "").trim() ?? "";
-  return name.length > 1 ? name : null;
-}
-
 /** submission/target-journal.md 里已定的期刊。这是「沿用」按钮的唯一来源。 */
 export function parseTargetJournal(doc: string): string | null {
   const hit = doc.match(/^期刊[：:][ \t]*(.+)$/m);
@@ -124,13 +116,4 @@ export function topJournals(bib: string): { name: string; count: number }[] {
 /** 交给原对话的一句。只说要哪种引用，四份成稿由 Agent 按这一步已有任务重做。 */
 export function citationRerenderPrompt(ask: string): string {
   return `${ask}重新渲染 PDF 和普通 Word，并重新生成 output/endnote.docx 与 output/zotero.docx。LaTeX 稿不生成这两份域稿。渲完把结果告诉我。`;
-}
-
-/** 定稿开工时问一次：沿用初稿编号，还是改成目标期刊。 */
-export function citationCarryAsk(journal: string | null): string {
-  const keep = "初稿是编号制。沿用就继续用编号；";
-  if (journal) {
-    return `${keep}改投《${journal}》就按该刊作者须知，并对照 references.bib 里该刊最近 2–3 篇综述。你选哪一种？`;
-  }
-  return `${keep}换期刊就先告诉我刊名。你选哪一种？`;
 }

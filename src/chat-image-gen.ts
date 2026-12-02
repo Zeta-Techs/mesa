@@ -23,11 +23,6 @@ export function imageGenDirective(models: string | readonly string[], edit: bool
   return `${HEAD}${edit ? "改图" : "出图"}（出图模型 ${named}，用 $MESA_IMAGE_TOOL 出图工具）：`;
 }
 
-/** 输入框里写的话前面加上固定写法那一行 */
-export function withImageGenDirective(text: string, models: string | readonly string[], edit: boolean): string {
-  return `${imageGenDirective(models, edit)}\n${text}`;
-}
-
 /** 一条消息是不是出图模式发的：是就拆出点名的模型（对比时几个）与人说的话 */
 export function splitImageGenDirective(
   text: string,

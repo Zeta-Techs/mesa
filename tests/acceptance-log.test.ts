@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  acceptanceEntryHeadline,
   acceptanceEntryRow,
   acceptanceEntryKey,
   acceptanceKindLabel,
@@ -26,17 +25,6 @@ test("shortVersionId keeps 8 hex and run:seq tail", () => {
   assert.equal(shortVersionId("abcdef0123456789"), "abcdef01");
   assert.equal(shortVersionId("run-1:3"), "3");
   assert.equal(shortVersionId(""), "");
-});
-
-test("headline includes kind and short sha", () => {
-  assert.equal(
-    acceptanceEntryHeadline({
-      kind: "pipeline_merge",
-      goalName: "文献精读 / lit",
-      versionId: "aabbccddeeff0011",
-    }),
-    "文件已进入项目 · 文献精读 / lit · aabbccdd",
-  );
 });
 
 test("merge admission is file in, not scientific accept", () => {

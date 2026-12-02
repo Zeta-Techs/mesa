@@ -461,12 +461,12 @@
   不走整份 write_project_config 往返），步骤名/简报等结构字段仍只在编辑器改。**「＋ 从模板追加」（v3.78，
   模板接壤的 UI 落点）**：编辑器工具区「+ 添加步骤」旁，列出内置六套 + 用户另存模板，选定后把模板步骤
   **追加**到 steps 末尾（区别于「使用模板 = 整体替换」；步骤链/提货单/资源机制对新步骤天然生效）。后端
-  command `append_pipeline_steps`（projects.rs）：过 `ensure_task_project_root` 写门槛；读-改-原子写；
+  command `apply_pipeline_template`（追加走 projects.rs `append_pipeline_steps_at`）：过 `ensure_task_project_root` 写门槛；读-改-原子写；
   **步骤名与交付同时相容才跳过**——同名但预期交付不同必须拒绝整次追加，由界面确认改名追加或取消；不能仅按显示名复用；仅非空 workspace_name 冲突时自动追加
   `-2`、`-3` 等后缀，返回 `{appended, skipped, renamed}` 供行内提示，避免模板步骤因工作区名冲突被静默丢弃；全部被跳过
   不落盘、空批次直接拒绝。追加**直接写盘、不经编辑器未保存草稿**：dirty 时先弹确认（未保存改动将丢失），
   成功后前端重读 `read_project_config` 刷新步骤卡与脏检查基准（`onConfigReload` 回推父组件同步
-  cfg/warnings）。**投稿与返修模板例外走 `append_pipeline_steps_with_submission`**：所选首投/返修分支、返修轮次、追加步骤与
+  cfg/warnings）。**投稿与返修模板经同一命令带 `submissionMode` / `submissionRound`（`append_pipeline_steps_at_with_submission`）**：所选首投/返修分支、返修轮次、追加步骤与
   `pipeline_opt_out` 清理在同一次 project.toml 读-改-原子写中完成；返修轮次缺省或非法低值归一为第 1 轮，即使步骤名全部重复跳过，
   分支元数据也会写入，避免「步骤没新增所以分支选择丢失」。
 
@@ -532,12 +532,13 @@
   ②项目助手可起草「:::补料」卡，人点「退回去补」才发，走步骤卡同一条路；③退回入口在步骤开过工后就有（含进行中、待评审）；
   ④补料单可勾下游链，目标步保存后下一步自动开跟进（不弹规模确认，规模 0 记 ack 往下走），每步仍评审保存；链断留「待跟进」；只在 Mesa 看见那次保存时自动走；
   ⑤项目页「资料全貌」：每份资料的机械计数、跟上游对齐没有、在途的回头与链。不做：合并前三步为一个工作区、步骤间靠留言传话、AI 自己决定回头、自动保存。
+  （2026-11-27 项目群拍板，`docs/design-expert-roster.md`：落地后负责人可用 `mesa_helper rework` 自己提补料单，授权清单内自动发出；「步骤间靠留言传话、AI 自己决定回头」在清单内例外，自动保存仍不做。落地前照旧。）
   - **① 已落地**：`src/step-latest.ts bringLatest`（落后才并：`workspace_health.behind` + `workspace_incoming` 滤过程文件；AI 在忙报错、有没提交的先问、`workspace_sync_base`）；
     接入继续 / 新开一轮 / 接力（TaskCardsSection `openStepContinuation`）、补料 / 跟进、评审「退回修改」（仅流程步骤）、项目助手派活交给第 N 步（`sendToWorkspace` 的 `latest`；
     AI 在忙只留话注明没并；手机上派 `confirm: null` 不问、报回桌面处理；调度台转达回答**不并**）。开场话尾附 `step-loop.ts latestNote`。
     并入成功（含评审「完成解决并合并」）后端 `step_loop::record_sync` 记 kind=sync（只记流程步骤的工作区，不算一轮）；`followed_at` 认 sync / ack / followup / rework；
     `stale_upstream_for` 不再拿本步 merged_at 当进度。进行中 / 待评审的步骤待跟进时「AI 干活」行写一句（不另给按钮）。
-  - **② 已落地**：`project-assistant.ts REWORK_RULES / parseReworkOrder`（`:::补料` 块：退回到 / 从 / 要补 / 为什么 / 线索 / 规模；越界或退回目标不在「从」之前就不要），
+  - **② 已落地**：后端 `project_assistant.rs` 的补料规矩 + 前端 `project-assistant.ts parseReworkOrder`（`:::补料` 块：退回到 / 从 / 要补 / 为什么 / 线索 / 规模；越界或退回目标不在「从」之前就不要），
     项目类与要做事两种提问都带这条规矩；`components/ReworkOrderCard.tsx` 卡片「看一看，退回去补…」打开步骤卡同一个 `ReworkDialog`（`initial` 整张预填），
     人点「退回去补」才经 `src/step-round.ts sendReworkRound` 发（步骤卡的退回补料也改走它：找工作副本 → 恢复 → 拦 → 并入 → 写单 → 开轮 → 记轮次）。
     发过记在那一轮的 `dispatched`（mode=resume，回音巡视照常补进展）。手机上只说去桌面点（`assistant-ops` 新增 `rework` = desktop）。
@@ -549,10 +550,7 @@
     补料链默认不勾 experiment（`chainDefaultOff`，弹窗写「会重跑实验，默认不勾」）。~~资料全貌按类读文件（实验矩阵、清洗待裁决、分析图数与结论条目）~~（2026-11-11 随资料全貌撤掉）。任务书「本步骤输入」末尾固定一句：发现上游产物有问题不改上游交的文件（本步预期产物除外），
     写进报告并提醒人点「退回上一步补料 / 修改…」（`task-md.ts`，各模板任务书长度上限同涨）。项目助手补料单规矩把清洗、实验也列进能回头的事。
   - **⑤ 2026-11-11 撤掉**（用户：项目页「很杂乱、非常多的小字」，拍板在原样式上做减法）：资料全貌整块删除，计数只留在各步骤卡「AI 干活」下那一行，
-    独有的在途补料链改成步进器卡底部一行（`step-loop.ts reworkPath`，ProjectGroup），补完且链走完不出；发出补料单的步骤在进度条写「等补料」（`reworkWaiting`）。以下为当时的落地记录：
-    `components/MaterialsOverview.tsx`（ProjectGroup 流程线上方、回路提示之前）+ 纯逻辑 `src/materials-overview.ts`：资料按技能槽 / 交 outline.md 认（`assetKind`），
-    现状只从项目根文件机械数（复用 `notes-progress.ts`），对齐按 `staleUpstream`，在途回头按 `reworkLine`（补完且链走完 / 停掉不列，最多 4 条），可「停掉这条链」。
-    两步以上开过工才出；有没跟上的或在途的回头时默认展开。**落地与设计不同**：行上不放「跟进」按钮，只点步骤名跳过去——跟进在步骤卡上（主路径唯一）。
+    独有的在途补料链改成步进器卡底部一行（`step-loop.ts reworkPath`，ProjectGroup），补完且链走完不出；发出补料单的步骤在进度条写「等补料」（`reworkWaiting`）。
   - **④ 已落地**：补料单 `chain`（`step_loop.rs ReworkDraft.chain`）+ 链状态 `.ccode/rework/chain/<id>.json`（`ChainState.started[{step, at, skipped}]` / `stopped`，锁里读改写；
     `rework_chain_claim` 原子认领、`rework_chain_skip`、`rework_chain_stop`；补料单文件本身只写一次不改）。下一步谁跟进由 `step-loop.ts chainNext` 算
     （上一步「开了之后又保存过」才轮到；skipped 不算上一步），`chainWhere` 给显示用。TaskCardsSection 在 `workspaces` 变化时检查，只认 `SESSION_STARTED_AT` 之后的保存，
@@ -565,6 +563,7 @@
   ②从大纲补检来的新篇（补料单发起步有 outline.md 覆盖检查）精读跟进直接写完整笔记；第一轮「研究论文全部速读」与非大纲来源的新篇照旧速读。
   ③覆盖检查「可写正文 / 仅线索 / 最新年份」由 Mesa 按大纲各节键与 `notes/index.json` 数，AI 只判够 / 薄；薄节数写在大纲步骤卡计数行（资料全貌已撤）。
   ④积累清单可挂到大纲的节，补文献单自动带上。不做：AI 自己发单、合并检索与精读、自动保存。
+  （2026-11-27 项目群拍板：「AI 自己发单」落地后在授权清单内例外，单的类由 Mesa 按目标步的步骤类型认；落地前照旧。）
   - **① 已落地**：`ReworkDialog` 下拉把检索、精读并成一项「补文献（找新文献 / 精读已有的）」（`searchTarget` / `notesTarget` 按 lit-search / lit-notes 槽取最近的上游），
     两栏怎么发由 `step-loop.ts litOrder` 定；补料单 `reads`（`step_loop.rs ReworkDraft.reads`，有 reads 而链空则拒发）。精读跟进带 reads：链自动那一路由调用方传，
     人手动点「跟进更新」按 `pendingChainReads`（只认轮到这一步的单）取并 `rework_chain_claim` 记链已开；`followupPrompt` / `followupScale` / `followupConfirmText` 写明点名精读几条、写完整笔记。
@@ -1133,7 +1132,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
     工作台步骤行认 `help:<工作副本>` 写「AI 在等你回答问题」并标待拍板，项目根上的作项目头要点。
   - **收件箱**：来源里有没答的、或答了未送的才出条目，文案先说第一条没答的问题，全答了说「N 条回答还没交给 Agent」，动作「去回答」；
     忽略签名 = 要人管的条目 id + 回答（`helpItemsSignature`），答了或换题自动复现。**忽略在各处一起生效**（2026-11-11 用户）：步骤卡「回答问题」、聊天层底部、评审页（`helpPending`）、调度台 / 桌宠、手机推送都先过 `helpNotDismissed`，不只收件箱。
-  - **决策账本**：卡片勾「以后同类照此办」并选「已定 / 不做」，答的同时 `project_memory::append_human_decision` 写一条项目知识（goal_name 当分类，
+  - **决策账本**：卡片勾「以后同类照此办」并选「已定 / 不做」，答的同时 `project_memory::record_human_decision` 写一条项目知识（goal_name 当分类，
     依据「问题 → 回答」，仍是人确认、Agent 不能写；写不进时回答照记、报错说明）。开工拼任务书时取后端 `project_memory_for_ai` 的那一份（见下条「交给 AI 的项目知识只算一份」），渲成「## 项目知识」，已定照办不再问、不做不再提；
     **交给 AI 的项目知识只算一份（2026-11-08 用户「全部修复」）**：`project_memory::knowledge_for_ai` 是唯一出口——任务书（`project_memory_for_ai`）、
     开对话 / 目标的项目说明与目标冻结（`context_at`）、项目助手快照、项目设置里的「看 AI 拿到的原文」都用它，任何入口不得再自行截条数或字数。
@@ -1440,7 +1439,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
     期刊名（journal 优先、source 回落）查表 enrichment，**展示时现算、不落 inbox.md**——技能规范与收件箱格式不变，
     旧条目装表后同样生效。指标表 = 用户本机 `config_dir/ccode/journal-metrics/` 下的 JCR 与中科院分区 CSV
     （默认来源社区开源项目 `hitfyd/ShowJCR`，版权数据**绝不随安装包内置分发**，支持本机 `sources.json` /
-    `MESA_JOURNAL_MANIFEST_URL` 指针覆盖及 `import_journal_metrics_csv` 本地导入兜底）。**2026-11-20 拍板升级为
+    `MESA_JOURNAL_MANIFEST_URL` 指针覆盖）。**2026-11-20 拍板升级为
     「拿来就用」**：不再硬编码 `2025` 年份文件名，本地按目录自动选最新年份 `JCR{YYYY}*.csv` / `FQBJCR{YYYY}*.csv`
     （兼表头嗅探自定义 CSV、剥 UTF-8 BOM）；远端按 `sources.json` → jsDelivr 文件列表 API（无 60次/h 限流）→
     Gitee Contents API → GitHub Contents API 动态发现最新年份，下载走 jsDelivr / Fastly / Gitee / GitHub raw 多镜像并
@@ -1463,8 +1462,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
     筛选把列表清空时给「隐藏了全部 N 条，点不限看全部」空态。精读清单是用户自选的不过滤。
   - **快筛解读（v3.192）**：雷达「◈ 解读」按标题+摘要写五节（问题与动机 / 做法与对象 / 摘要声称的结果 / 局限与未写明 / 对本课题的用处或适用研究方向），禁止三行口号和编造；结果落 `.ccode/watch-explains.json`（规范化标题去重，上限 500），`list_watch_entries` 出口挂 `WatchEntryDto.explain`，下次点解读直接展开不重跑。不写 `notes/inbox.md`。加载中禁止再用与底板同色的 `LoadingRows`（inset 上套 inset 是白板），改为「解读进行中…」。
   - **无头 AI 不进本项目会话（v3.193 / v3.194）**：解读与定时巡检归对话页「内部 AI」。问 AI（「看这份文件」）、沉浸阅读注入、接力简报也不进项目页会话列表，但仍在对话页。`sessionExcludedFromProjectList` 是项目列表口径；不要把项目路径写入 `usage_provenance.internal`。
-  - **下载白名单与资源登记**：download_paper_pdf 仅 http/https、60MB 上限流式中止、%PDF- 魔数校验、文件名
-    sanitize、落 papers/ 重名 -2/-3、自动登记 project.toml `[[resources]]` type="paper"；非直链（出版商页）前端
+  - **付费墙与资源登记**（雷达卡直链下载 `download_paper_pdf` 自 2026-10-03 改版后无入口，2026-12-01 删除）：
     付费墙文献走 watch-followup.md 跟进队列（旧界面的「待人工下载」折叠区已删，数据层仍写该文件）。两种写法都认：一行一条
     （`- 标题 — 作者 — 链接 — 原因`），以及和收件箱同构的多行（`## 标题` 下挂来源/作者/缺失原因）。
     多行时标题取 `##` 行，链接取来源行里的 DOI，期刊、日期、作者和缺失原因并进备注。
@@ -1475,36 +1473,21 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
     与 **⋯ 更多 → 关联本地 PDF…**。
     **忽略这条**只记本机（`ccode.litDismissed`），只藏雷达行本身，不改 `watch-followup.md`。
     **加入积累**（2026-10-13 由「加入精读」改名）写入积累账 `papers/reading-list.md`（gitignored，去重域＝两表并集，已在正典 included.md 的不重复记）。只写账不跳转（2026-10-14 拍板：不跳精读、不开全文，toast 指路）；再点已积累的书标＝展开抽屉定位该篇，移出只走抽屉 ✕；仅在正典的书标点击＝打开已存全文，没有全文才说明去处。抽屉「精读」进沉浸阅读，有笔记显「继续精读」。开工接驳与检索步进料见「流水线开步与模板」/「评审与采纳口径·双台账」。
-  - **机构访问通道（2026-09-16，fetch_paper_fulltext 逐篇获取阶梯）**：形态是**人登录一次、系统复用会话**——
+  - **机构访问通道（2026-09-16 起；程序化逐篇获取 2026-11-09 已撤）**：形态是**人登录一次、系统复用会话**——
     用户在检索步「下载付费墙文献全文」展开「待获取」后点「登录学校账号」（2026-10-22 起直接调起浏览器，不再先跳设置页；旁边「校外访问」跳设置 → 网络），或自己打开设置 → 网络「学校图书馆」点「登录学校账号」（默认 CARSI，不摆地址框）完成学校
     SSO（含 MFA）。**浏览器通道的「已登录」是人标记的**：Mesa 读不到系统浏览器里的会话，打开登录页后出「登录好了」，
     点了记本机时间（localStorage `ccode.instBrowserLoginAt`，两处经 `INST_BROWSER_LOGIN_EVENT` 同步），7 天内两处显「已登录」+「重新登录」，
-    过期按钮回来；这个标记**只管显示**，不让 `canAttemptFulltext` / 无头取全文当成机构通道可用（那只认前缀或内嵌会话）。内嵌窗通道：后端 `inst_access.rs` 读取登录窗 Cookie 落 0600 `inst-session.json`（与 keys.json 同纪律，
-    值绝不出站）。获取入口三处：检索步付费墙事项的 to-fetch 清单条目、雷达卡「来源」态命中行、watch-followup
-    待办行；按钮按 `canAttemptFulltext`（裸 DOI/doi.org 恒可试开放副本查证，其余落地页仅通道可用才摆）。
+    过期按钮回来；这个标记**只管显示**。内嵌窗通道：后端 `inst_access.rs` 读取登录窗 Cookie 落 0600 `inst-session.json`（与 keys.json 同纪律，
+    值绝不出站）。
     `parseToFetchItems` 兼容三代清单格式（编号式 / `- ` 列表符号式 / 旧裸行「标题 — DOI」——
     2026-09-16 实测老项目裸行清单解析出 0 条回落纯文本预览，按钮整个不出现；裸行必须带
     DOI/链接尾巴才认，说明文字不误收）。
-    阶梯 = 开放直链 → DOI 合法开放副本（Unpaywall `best_oa_location.url_for_pdf` 优先、OpenAlex 回落，
-    10s best-effort）→ 机构通道（前缀 `?url=` 改写 + 会话 Cookie 逐跳注入 + 落地页 `citation_pdf_url`
-    meta/常见 PDF 链接形态提取，登录页密码框探测提示重登）。落点/登记与 download_paper_pdf 同口径
-    （papers/ + resources，口径 C 原始资料直写项目根）。**三条硬边界**：只由人逐篇触发，scheduler/无头 Run
-    不携带机构会话、不做批量（出版商风控连坐全校 IP）；失败即回落 to-fetch.md/watch-followup.md 人工获取，
-    不自动重试；不存机构账号密码、不做无人值守自动登录（MFA 过不去）。
-    **2026-11-08 用户拍板放宽第一条（`docs/design-autonomy-roadmap.md` §6）**：AI（含无头 / 定时）可经 `mesa_helper paper fetch <DOI>`
-    请求代下，只下项目清单里有的 DOI（清单外进「等你的事」由人放行；**人把这一步评审保存进项目 = 认了这份清单**，等放行的篇 DOI 进了项目清单就自动放行，`paper_fetch::release_listed`，2026-11-09 HER 检索步 46 篇实测）；Mesa 全局单线程队列执行，硬规矩由 Mesa 计量不靠 AI 自觉——
-    同一出版商间隔随机 15–45 秒（2026-11-09 用户同意从 30–90 放宽，最短可调到 10 秒）、经学校身份每出版商每天 ≤30 篇、总量每天 ≤80 篇（人可调低、调高有上限），只取文章 PDF 不爬目录，
-    遇 403 / 429 / 验证码 / 登录页 / 异常访问页该出版商熔断 24 小时并交还给人，连续 3 篇失败整队暂停，每次出门记日志。
-    真浏览器一级走浏览器扩展后台标签页内取 PDF，AI 只在该标签里指候选链接，不接管整块屏幕、不解验证码、不填表。
-    **2026-11-09 用户拍板收窄（HER 实测「根本不可行」：Wiley / RSC 拒脚本请求 403，Elsevier 封 IP，只有 ACS 下成）**：代下只走开放获取一级（Unpaywall / OpenAlex 合法副本，不用学校身份），找不到的记成交给人（`STATUS_MANUAL`），待获取清单行尾写「没有免费版，点官网」，人点「官网」用学校账号自己下，存进「下载」文件夹由收货链收进 papers/。~~学校通道直取~~、~~浏览器扩展后台标签取与 AI 指候选链接（`paper pick`）~~、上面的按出版商间隔 / 每天上限 / 熔断 / 连续失败整队暂停一并撤掉，队列里不留这些状态与设置项。浏览器扩展改为可选，只做文献页「存到 Mesa」与收别处的下载；它的心跳（`mesa-poll-jobs`）只记「来过」、不发活。AI 交 DOI 的范围检查（清单外等人放行、保存进项目自动放行）不变。以后要让 Mesa 经学校身份或浏览器批量去取，须重新拍板，并先在真实项目上干跑一遍。
-    **同日再拍板：代下队列整个撤掉**（HER 46 篇交给队列只多下到 1 篇，还是检索技能按「来源级别」故意不下的投稿版；能免费下的检索步 `lit_records.py fetch` 已经下过）。
-    `paper_fetch.rs`、`mesa_helper paper`、`MESA_PAPER_TOOL`、待获取清单「让 Mesa 找免费版」、设置「代下全文 / 进行中 / 下载记录」、Run 事实 `fetched` 一并删除；
-    上面 2026-11-08 放宽与本日收窄两条、以及下面「已落地（`paper_fetch.rs`）」的队列说明作废。付费墙全文由人在待获取清单逐篇点「官网」下、经下载收货链进 `papers/`；
-    AI（含定时）不自己去出版商网站下，写进 to-fetch 交给人。~~浏览器扩展只做「存到 Mesa」与收别处的下载~~（同日再撤：扩展、浏览器桥、helper 的 native messaging 一并删除，见下「通道 C」条）。
-    同批删掉更早的人逐篇触发阶梯 `fetch_paper_fulltext`（界面早已不调用）与只给它用的 `fetch_via_channel`、`oa_pdf_url_for`、`institutional_failure_hint`、
-    前端 `canAttemptFulltext`：本条上面「机构访问通道（2026-09-16）」里的阶梯、获取按钮与分流提示口径作废，登录窗、会话罐、前缀改写照旧。
-    开放获取一级不用学校身份、不计配额。「不存密码、不自动登录、会话不进 Agent env」与失败回落人工照旧。**已落地（`paper_fetch.rs`，2026-11-08）**：队列 `<config>/ccode/paper-fetch/queue.json` 跨进程持文件锁读改写，后台线程每 5 秒推进一步；Wiley / Elsevier（按 TLS 指纹拦非浏览器）直接交浏览器一级、不耗学校通道配额；学校通道遇 429 熔断、停在登录 / SAML 页记会话过期（只停学校通道，浏览器一级照常）；扩展 30 分钟没来领的交还给人；人交的不查清单范围（人点即放行）。出门日志 `log.jsonl` 0600，带 runId，Run 事实 `fetched` 字段与 ai-usage.md 按它写。「安装浏览器桥」按钮随「代下全文」一块回到设置 → 网络（用户 11-08「怎么方便怎么设计」）。前缀式先行，深信服类 WebVPN 私有
-    重写规则不泛化（留二期）。失败文案区分「会话过期重登」与「不在订阅范围」。
+    **现行口径（2026-11-09 代下队列整个撤掉，§10 同日条）**：Mesa 不再代下全文。能免费下的由检索步 `lit_records.py fetch` 按版本规则下；
+    付费墙全文由人在待获取清单逐篇点「官网」下、经下载收货链进 `papers/`（落点 / 登记 = papers/ + resources，口径 C 原始资料直写项目根）；
+    AI（含定时）不自己去出版商网站下，写进 to-fetch 交给人。开放副本阶梯 `fetch_paper_fulltext`、代下队列 `paper_fetch.rs`、浏览器扩展通道
+    已一并删除，细节见 git 历史；登录窗、会话罐、前缀改写照旧（2026-10-31「只藏不删」）。
+    **硬边界**：机构会话不进 scheduler / 无头 Run / Agent env、不做批量（出版商风控连坐全校 IP）；不存机构账号密码、不做无人值守自动登录
+    （MFA 过不去）；失败回落人工获取，不自动重试。
     2026-09-16 二轮实测修订：① 登录窗注入 initialization_script 改写 `target=_blank` /
     window.open（CARSI 资源页等在新窗口语义下内嵌 WebView 点不动——「点击不进去」的
     根因）；② 登录窗**不自动关**，轮询按「域名+Cookie 名+值哈希」指纹增量落罐（CARSI 要在窗里
@@ -1716,36 +1699,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
       fetch_via_channel、桥的启动自愈都保留；存量内嵌会话在折叠里仍显示状态和「退出」。要重新露出先拍板。
     - **2026-11-09 用户拍板：通道 C 整个撤掉**（实际只用过两次；「存到 Mesa」与点「官网」后在浏览器里下载等价，扩展报告的别处下载由收货链读浏览器设置覆盖，
       装扩展要开开发者模式、写各浏览器清单，维护成本远大于用处）。`extension/`、`browser_bridge.rs`、`mesa_helper` 的消息循环、收货链的 `dl-reports`、
-      卸载时删桥清单、打包带扩展目录一并删除；付费墙全文只走「官网」→ 浏览器下载 → 收货链 / 「关联」。下面通道 C 各条作废，留作记录。
-    - ~~**通道 C（浏览器扩展 + native messaging，`extension/` + `bin/mesa_helper.rs`~~
-      + `browser_bridge.rs`）**：扩展（MV3，ID 固定 `dmjplopfhbdamkihimfllomdmkfainnn`，manifest
-      内置 key）在文献页（有 citation_doi）插「存到 Mesa」——页内 fetch
-      （citation_pdf_url → 唯一 pdfish 链 → pdfish 内嵌；>40MB 改道浏览器下载栈
-      交给通道 A——Chrome 发往 native host 的单条消息上限 64MiB，base64 膨胀后
-      约 48MiB 即被拒发；跨源代取仅限与发起页同源的地址）取字节验魔数 → base64 →
-      service worker connectNative(`dev.ccode.mesa`) → helper 读 4 字节帧、按
-      helper-context.json 的当前项目调 `ccode_lib::helper_ingest`（同一落盘口径；
-      语境带这篇的 **title/doi**——PDF 阅读器页没有 citation_title 时用它起文件名，
-      禁止再落 `paper.pdf` / `paper-5.pdf`（清单短边 ≥8 对不上「已存」）；
-      `pick_paper_name_hint`：页上正经标题 → 同篇/匿名时的语境标题 → DOI；
-      **待获取清单认「已存」不靠文件名**（paper-5.pdf 照样认）：资源 name/note 写打开
-      那篇的标题/DOI，回执监听 `stamp_paper_identity` **并把通用文件名改成标题**；
-      对不上文件名时用 pending/helper-context 把最近落下的 PDF 挂到那一行并改名。
-      回执监听 **250ms**（旧 2s 让扩展「已存」明显慢于直接下载）。
-      待获取点「浏览器」的行加主题强调框（行内 `ring-inset ring-cta-bd`，避免
-      overflow 裁左右），框留到点下一篇才换。
-      语境 **24 小时过期**——过期回执要求先在 Mesa 里点一次「浏览器打开」；每次
-      收货追加 helper-receipts.jsonl 0600 回执日志，主程序消费对应 pending 并广播
-      `inst-papers-changed`（带 title/doi/saved），待获取清单对上即清「等待收货」）→ 回 `{ok, saved, project}`。
-      **工具栏图标优先走页内「存到 Mesa」**（与右下角按钮同一条 fetch）；出版商对
-      `chrome.downloads` 下载式请求常回 HTML（SD 型），旧口径会删掉垃圾文件让用户
-      看见「已删除」。downloads 只在没有 content script 时作末路。
-      「安装浏览器桥」写 NativeMessagingHosts 清单（macOS/
-      Linux 各浏览器目录、Windows 清单+注册表经 background_command），allowed_
-      origins 只锁扩展 ID；**启动时自愈**（清单里写死的 helper 绝对路径与应用
-      移动/重装后不一致就幂等重写）；扩展目录随打包资源就位到
-      `<config>/ccode/extension`（打包用户可点的稳定路径，安装结果里带实际路径）。
-      出版商看到的是真实登录用户的正常请求，零分型适配。
+      卸载时删桥清单、打包带扩展目录一并删除；付费墙全文只走「官网」→ 浏览器下载 → 收货链 / 「关联」。通道 C 原规格见 git 历史。
     - **2026-09-17 审计修复摘要**（全链 45 条，详见提交）：会话指纹含值哈希
       （重新登录立即落罐）；清除会话三步走（删文件 + 清登录窗 cookie store +
       关窗 + 轮询代际防复活）；会话「可信」判据（入口页 pre-auth Cookie 不点亮
@@ -1780,8 +1734,8 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
   编程车道 goal 的目标包**不受影响**——验收门/权限合同行不开放自由改写。custom＝占位符模板（`{{课题主题}}`
   `{{项目规则}}` `{{文件地图}}` `{{长期知识}}` `{{已验收}}` 等，清单单一出处 `SESSION_TEMPLATE_VARS`），开对话按项目
   当时数据填入、空段消隐、未知占位符原样保留；纯文本＝完全自定。占位符渲染与自动包共用 `packSections` 分块单一
-  出处（`DEFAULT_SESSION_TEMPLATE` 与自动包逐字节一致，测试钉住）。改注入相关逻辑前先跑
-  `tests/project-context.test.ts` 的等价性守卫。**包内容口径（2026-10-26）**：①文件地图目录在前、零散文件在后，
+  出处（默认模板常量 2026-11-16 设置页改版后不再使用，2026-12-01 删除）。改注入相关逻辑前先跑
+  `tests/project-context.test.ts`。**包内容口径（2026-10-26）**：①文件地图目录在前、零散文件在后，
   同一扩展名 ≥6 个折成一行计数、不占 24 项上限（防 PDF 堆把 references.bib 挤掉）；②规则渲染经 `readableRuleLines`
   把 `科研工具/<key>：<value>` 换成 `RESEARCH_TOOL_FIELDS` 的界面说法（认不出的工具键不带），档案卡仍存机器键，
   开工任务书 TASK.md 同口径；③会话包「工作环境」只写环境事实 + 新文件放哪（科研：已有对应目录，否则 output/），
@@ -1794,9 +1748,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
   created_at；now_iso 定宽串字典序即时间序）发生合并 → `WorkspaceDto.staleUpstream` 回填最晚合并的上游步骤名
   （仅 list_workspaces 计算）；本步再次合并自然恢复新鲜，不加状态位。前端三处同文案警告色提醒（步进器悬浮卡 /
   任务行状态详情 / 评审覆盖层顶部），只提醒不阻断。
-- **评审「沉淀到下一步」走草稿、DigestPicker 单页化**（v3.63 起 AI 起草，v3.77 拆除定稿中间层）：评审沉淀 =
-  「◈ AI 起草」（`ai_distill_review`，上下文 = 本步提交清单 + diff numstat + TASK.md）→ 人改 → `append_step_draft`
-  落下一步草稿（DigestPicker 2026-11-11 已删）。**功能键复用 `digest` 不新增设置项**，失败行内报错可重试，不静默降级。
+- **评审「沉淀到下一步」走草稿**：人写，`append_step_draft` 落下一步草稿（AI 起草 `ai_distill_review` 与 DigestPicker 已删）。
 - **评审「基础检查」行**（原「可信度」，2026-09-07 明确不代表科学质量）：`check_citation_health`（citation.rs，纯 Rust 无 AI）扫 .md 引用键
   （`[@key]`/`[@k1; @k2]`/`[-@key]`；保守口径——项必须以 `[-]@key` 起头，带前缀的 `[cf. @k]` 不收）对照
   references.bib（根目录优先、其次 manuscript/）+ 产物 X/Y 摘要（复用 ArtifactChecklist 定位机制）；
@@ -1829,7 +1781,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
 - 保留六套模板；科研论文在结果分析与初稿之间多一步「论文大纲」，其余模板阶段数不变。会改已有成稿的步骤先出审查报告，人逐条决定后才改稿。工具是项目选择，不增设独立编排系统，不自动路由或自动并行。选择保存在 settings 的闭集 `科研工具/<key>：<value>`（`libraryExport` / `plotting` / `illustration` / `manuscript`），由 `research-tools.ts` 在应用/编辑步骤时补全技能、必需子集、交付、人工事项。**文献从哪来只认 `config.lit_source`**（流程线「确定文献来源」），不再写 `科研工具/literature`；切换来源时重应用合同，选 Zotero 才给检索/精读步挂 `zotero-sync`。外部库**交付**仍走 `libraryExport`，与来源分开；只认一份主 references.bib。Zotero 进库只有文献来源选了 Zotero 时才挂 `zotero-sync`（用户点一下才写库），不跟 `libraryExport` 重复。英文综述的检索步不默认写 `papers/zotero-sync.md`，精读步按钮是「同步到文献库」，不再叫「导入到 EndNote」。项目设置「文献库」仍是 Zotero 与 EndNote 的同一种选择，管导入和同步，不管定稿交哪一份。定稿、学位论文格式与定稿、期刊格式适配同时交两份带域的 Word：`output/endnote.docx`（Update 一次）和 `output/zotero.docx`（Refresh 一次）。LaTeX 载体不交。没有精读步才在期刊格式适配上问文献库选项。创建项目时设定屏只填全局设定。稿件载体问在会换正式稿的步骤（期刊格式适配 / 返修 / 投稿材料）；Origin、Blender 问在用得上的那一步且不挡主动作。综述大纲不问 Blender。答案仍是项目级 `科研工具/*`，所有匹配步骤（含以后追加）一起补。不挡在模板列表前面。
 - 自动补入项以简报中的 `mesa-research-tools` 记录，反复应用幂等；撤销只移除本机制加入项。原生稿件替换字段若被手改，拒绝静默覆盖。更新旧步骤必须逐项预览、载入编辑草稿；不改旧 TASK.md 或产物。
 - Zotero 用只读 SQLite 在线备份到内存取得一致快照；不再顺序复制主库/WAL，不产生明文临时数据库。首次 bib、增量唯一候选、条目映射与 PDF 资源可追溯；来源与资源同次配置写回，不得前端回写旧 cfg。链接附件基目录须由人显式选择；读库绝不写个人库。
-- Zotero 导出的新键来自 library/item 稳定身份；已有主库键必须通过 DOI/条目差异人工保留，不自动换键。题录候选按 reference 资源登记；已登记只读外部 PDF 精确放行阅读/建笔记，不放行目录、不复制改名附件。2026-09-16 补：to-fetch 清单有「同步到 Zotero」按钮（zotero_attach_fulltexts，免 agent 会话）——papers/ 已拿到的全文按 DOI 匹配挂 linked_file 附件（引用 papers/ 绝对路径、不复制进 Zotero 存储），条目不存在时优先用同源 to-fetch.ris 的全题录新建（作者/年份/来源；RIS 缺失回落标题+DOI 最小条目）；无 DOI 的不同步（避免重复建条）。前提 Zotero 运行中 + 「允许其他应用与本机通信」+ 首次写入授权。写库规则放宽：技能或 UI 显式动作皆算用户意图。**2026-09-17 实机（Zotero 9.0.6）**：官方 local API（`/api/users/0/items`）只读——源码写明 Write access is not yet supported，POST 回纯文本 `Endpoint does not support method`；对着 `.json()` 会变成 reqwest「error decoding response body」。现先探一次写入，只读则停并提示把 papers/ PDF 拖到对应条目（没有条目先拖 to-fetch.ris）。Connector `/connector/saveItems` 能建条目但不能给已有条目挂 linked_file，不走那条以免复制/重复建条。「同步到 Zotero」打开 `to-fetch.ris`（优先项目根）；导入前 GET 对照 DOI，库里已有则确认防重复。PDF 直接拖进 Zotero，客户端一般按元数据对上已有条目。`zotero-sync` 技能只交 RIS/报告，禁止 POST 只读 `/api/`。
+- Zotero 导出的新键来自 library/item 稳定身份；已有主库键必须通过 DOI/条目差异人工保留，不自动换键。题录候选按 reference 资源登记；已登记只读外部 PDF 精确放行阅读/建笔记，不放行目录、不复制改名附件。「同步到 Zotero」不写库（2026-09-16 的按 DOI 挂附件 `zotero_attach_fulltexts` 已无入口，2026-12-01 删除），理由是 **2026-09-17 实机（Zotero 9.0.6）**：官方 local API（`/api/users/0/items`）只读——源码写明 Write access is not yet supported，POST 回纯文本 `Endpoint does not support method`；对着 `.json()` 会变成 reqwest「error decoding response body」。Connector `/connector/saveItems` 能建条目但不能给已有条目挂 linked_file，不走那条以免复制/重复建条。「同步到 Zotero」打开 `to-fetch.ris`（优先项目根）；导入前 GET 对照 DOI，库里已有则确认防重复。PDF 直接拖进 Zotero，客户端一般按元数据对上已有条目。`zotero-sync` 技能只交 RIS/报告，禁止 POST 只读 `/api/`。
 - `origin-plot` 仅 Windows 有许可证本机，`endnote-bridge` 负责题录/域稿桥接（`[@键]` → `output/endnote.docx` 的 `ADDIN EN.CITE`，traveling library；未匹配 fail-closed），**严禁键鼠模拟点击与无人值守点 Word CWYW 插件，但优先调用外部软件自身的官方原生接口吃掉手工导库步骤（2026-11-16 用户拍板）**：① 同步同时产出保留 `<style face="subscript|superscript">` 真上下标的 `papers/endnote-library.xml` / `zotero-library.xml` 与纯文本 `.ris`（`library_attach.rs` 在单篇精读笔记缺失时回落 `notes/skim.md` 速读表拼出子笔记/研究笔记）；② macOS 上若 EndNote 已打开 `.enl` 库或项目已存 `papers/endnote-library.path`，Mesa 直接调用 `EndNote.sdef` 原生 AppleScript `import`（RSXML）把条目、真上下标、`papers/` PDF 永久路径与研究笔记一键写入库并建同名课题群组，不弹手工选文件框；题名无上下标且无需直导 XML 时走 `.ris` 系统关联一键导入；Windows 或未开库回退人工导入 XML 时，必须复制置顶到系统「下载/`<课题名>-EndNote导入.xml`」并附一键定位按钮与切换 `EndNote generated XML`（避开默认 `PDF File or Folder`）提示，禁止让人去项目深层目录翻找；③ macOS 26+ 搭配 Mac App Store 沙盒版 Word 时，只读检测 Zotero 自带 `Zotero.scpt` 的 `bundle id` 沙盒路径误判（误报「Open in Rosetta」）并在同步结果与 `zotero-cite-report.md` 给出单行修复命令；`blender-research` 仅用户指定的科研示意。随包脚本与 SKILL.md 一同播种/更新，执行前核对参数；转换/示意成功不能作为科学真实性证明。Blender MCP 不在 worktree 沙箱内，交互只面向受控工程；最后保存脚本+场景并后台重建。
 - **定稿两份域稿（2026-09-28，取代「文献库选一份才交」；2026-11-16 补静默重绑与花括号防呆）**：`polish` / `research-paper-polish` / `thesis-final` / `journal-format` 默认同时交 `output/endnote.docx`（`ADDIN EN.CITE`）和 `output/zotero.docx`（`ADDIN ZOTERO_ITEM CSL_CITATION`），外加两份 cite-report。未匹配键哪一份都不交。初稿不出域稿。不覆盖 `manuscript/source.docx`。EndNote 打开后点一次 Update Citations and Bibliography；Zotero 打开后点一次 Refresh。LaTeX 载体不挂。`output/zotero.rtf` 不再是定稿产物。生成时只读人指定的一个库。EndNote 的 `.enl` 绝对路径写在项目 `papers/endnote-library.path`（gitignored）一行里，不扫磁盘。Zotero 只读当前默认配置的 `extensions.zotero.dataDir`，只查用户库。DOI 归一后整段相同且只有一条活记录才写入编号；多条、没有、库不唯一都不猜，报告点名，这条刷新仍用稿内题录（`zotero.docx` 对未唯一绑定的引文必须写入确定性本地占位 URI + 完整 `itemData` CSL 题录，禁止写出空 `citationItems: []` 导致 Refresh 清空引注）。RIS 的 `ID` 导入后不进 Zotero，不能用来对。**原装域稿静默重绑**：只要 `.docx` 尚未经 Word/WPS/插件编辑保存（不含 `w:rsid` / `mc:Ignorable` / `_ENREF_` / `EndNoteBibliography` / `ZOTERO_BIBL`），保存 `endnote-library.path`、一键导入 EndNote 完成或点「Word 打开」时自动按最新库指针与记录号重绑；人一旦保存改过立即停手不覆盖。**学术花括号防呆**：正文含 `{110}`、`{001}` 等非引文花括号符号时保持标准 ASCII 原样写出（不篡改科学记号、不预写缺 `<Style>` 会报错 `22047` 的 `EN.Layout`），在 `endnote-cite-report.md` 与「Word 打开 EndNote 版」行内提示点「全部忽略」（勿点「插入」）或改临时引文分隔符为 `{{ }}`。
 - 开工检测以所选 Agent 的实际技能目录摘要为准，必需技能缺失/漂移不可启动；可选技能缺失只报告。Zotero 通道离线可继续已导入文件；读取可用不等于写入授权；不得把模板选择当成批量写库批准。
@@ -1840,6 +1792,8 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
 
 ## 项目助手接活（2026-11-05，design-assistant-intake.md）
 
+> 2026-11-27 项目群拍板（`docs/design-expert-roster.md`，未落地）：抽屉升级为项目群；有流程项目里 @ 步骤负责人「交给他做」不出起草卡；你在群里说的事转成的补料单按授权清单走（清单内自动发出、清单外出卡）。落地前照下文。
+
 - **面板主动给情况、问题按状态换（2026-11-08 用户「全部做 按你推荐」）**：打开面板时的「现在的情况」卡和常用问题都由 `assistant-brief.ts` 按记录算，
   **不调 AI、不花钱**，没有要看的事不出卡；上次打开时间按项目存在本机。常用问题不得退回固定的三句进度问题（没流程的新项目问「到哪了」没有意义）。
 - **评审前先看一遍（同日）**：评审页「让项目助手先看一遍」= 带 `reviewPrereadFocus` 的一次只读问答，只列值得人看的地方（文件与位置），
@@ -1849,15 +1803,13 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
   「不用了」按项目记在本机。平时一次回答仍最多一块 `:::记下`。
   **有来源才提议、问过即收（2026-11-09 HER 实测）**：项目根没有 README / CLAUDE / AGENTS / CONTRIBUTING / 写作规范一类文件就不提议（`hasKnowledgeSources`）——
   项目规则每次派活本来就写进任务书，不算起草来源；点过「起草几条」同「不用了」一样按项目收起，起草出的在那条回答里逐条点。
-- **翻出更早的相关问答（同日）**：问答记录只带最近 3 / 4 / 6 轮之外，按问题里的词（英文词、中文两字）与更早的问答重合挑，至少共有 2 个词、最多 2 轮，
-  标「可能已经过时，以快照为准」；闲聊不翻；纯前端、不调 AI（`recallOlderTurns`）。不得为此常开会话或把 200 轮全带。
 - **聊久了提议整理（同日）**：上次整理或点「不用」之后满 10 轮问答（派活进展不算），输入框上方提一句；**点「整理一下」才调一次 AI**，
   附最近至多 16 轮的问答摘要，产出「定下了什么 / 还悬着什么」与至多五块 `:::记下`，人逐条点才记；不自动整理、不自动写项目知识。
 - **回答的主次与界面克制（2026-11-24 修订）**：一条回答只一个显眼按钮（有派活单 / 补料单时就是单上的主按钮）；撤掉暴露内部分流的「没答到点上？换个查法」整行，回答底部只留极淡的 `依据` 一行（翻出轮数与花费进悬停），「复制回答 / 据此起草派活 / 进文件核对（或借用只读 Agent 查文件）」收进回答右上角悬停才露的 `⋯` 菜单；「等你的事」与「现在的情况」合并为顶部唯一可折叠状态条；搜索（含仅派活）、项目知识、整理与清空收进顶栏图标，输入框下方只留模型入口；已有对话后常用问题收进输入框左侧按需展开；派活单查看态与编辑态均两层折叠（编辑态核心 4 栏直出、其余 6 栏折进「更多合同项」）。
 - **不按场景补功能**：科研需求（组会、周报、实验规划、数据异常、改图…）不做专门按钮 / 页面 / 入口，统一由项目助手按
   问 / 做 / 定 / 常做 / 改流程 / 范围外接住；具体做法沉淀为内置科研任务、我的任务、项目知识。新增一种科研需求时先问「通用链路缺什么」，不加场景入口。
 - **分流**：`classifyQuestion` 的 `request`（交代要做的事；问「为什么 / 报错」的仍是查错；只说「帮我看看」判不出）；上一轮回答带 `:::问` 时这一轮一律 request，
-  带未派的 `:::派活` 且这一句判不出别的类时接着 request（`previousTurnHint`）。request 带快照 + 项目地图 + 能力清单、最近 6 轮，起草前只读查看（Claude Code / Codex / Kimi Code / Grok Build，`inspectRules(…, "intake")`）。
+  带未派的 `:::派活` 且这一句判不出别的类时接着 request（`previousTurnHint`）。request 带快照 + 项目地图 + 能力清单、最近 6 轮，起草前只读查看（Claude Code / Codex / Kimi Code / Grok Build）。
 - **项目地图**：后端 `project_file_map` 只列文件（路径、大小、修改时间），不读内容；跳过隐藏项、依赖 / 缓存目录、符号链接，4000 条 / 8 层封顶。
   折叠与「新」标记在前端 `project-map.ts`（上次问的时间之后改过的标「新」）。
 - **问清楚**：回答末尾 `:::问` 块（问题 + 最多四个选项），一次一个、最多三问，余下写进「先定下的假设」；一次回答问题与派活单二选一。只有最后一轮的问题可点选作答。

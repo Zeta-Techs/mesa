@@ -25,11 +25,6 @@ const PREFERRED_REVIEW_FILES = [
   "papers/to-fetch.md",
 ] as const;
 
-const PREFERRED_DIFF_FILES = [
-  "papers/to-fetch.md",
-  "papers/screening.md",
-] as const;
-
 export function normReviewPath(path: string): string {
   return path.replace(/\\/g, "/");
 }
@@ -142,44 +137,6 @@ export function screeningSearchLog(text: string): string {
     out.push(lines[i]);
   }
   return out.join("\n").trim();
-}
-
-export function isScreeningListFile(path: string): boolean {
-  const base = fileName(path);
-  return base === "included.md" || base === "included.json";
-}
-
-export function preferredReviewPath(paths: readonly string[]): string | null {
-  if (!paths.length) return null;
-  const normalized = paths.map((p) => ({ raw: p, n: normReviewPath(p) }));
-  for (const want of PREFERRED_REVIEW_FILES) {
-    const hit = normalized.find((p) => p.n === want || p.n.endsWith(`/${want}`));
-    if (hit) return hit.raw;
-  }
-  const list = normalized.filter((p) => reviewFileGroup(p.n) === "list");
-  if (list.length) return list[0].raw;
-  return paths[0];
-}
-
-/** 纳入表已经覆盖清单，diff 默认打开待获取或筛选记录，避免和表重复。 */
-export function preferredDiffPath(paths: readonly string[]): string | null {
-  const rest = paths.filter((p) => !isScreeningListFile(p));
-  if (!rest.length) return null;
-  const normalized = rest.map((p) => ({ raw: p, n: normReviewPath(p) }));
-  for (const want of PREFERRED_DIFF_FILES) {
-    const hit = normalized.find((p) => p.n === want || p.n.endsWith(`/${want}`));
-    if (hit) return hit.raw;
-  }
-  return rest[0];
-}
-
-export function stackedReviewPaths(paths: readonly string[], activePath: string | null): string[] {
-  const rest = sortReviewPaths(
-    paths.filter((p) => !isScreeningListFile(p) || p === activePath),
-  );
-  const preferred = preferredDiffPath(rest);
-  if (!preferred) return rest;
-  return [preferred, ...rest.filter((p) => p !== preferred)];
 }
 
 function preferredRank(path: string): number {
@@ -821,123 +778,12 @@ export function screeningCountLine(counts: ScreeningCounts): string {
   return parts.join(" · ");
 }
 
-export function extraDecisionsFromSummary(summaryText: string): string[] {
-  const out: string[] = [];
-  for (const raw of summaryText.split(/\r?\n/)) {
-    const line = raw.trim();
-    const m =
-      /^(?:\d+\.\s*)?(?:\*\*)?(?:需要人决定|待人决定)(?:\*\*)?[：:]\s*(.+)$/.exec(
-        line,
-      );
-    if (!m) continue;
-    for (const part of m[1].split(/[；;]/)) {
-      const t = part.trim().replace(/[。．]$/, "");
-      if (t) out.push(t);
-    }
-  }
-  return out;
-}
-
-function coveredByCounts(text: string, counts: ScreeningCounts): boolean {
-  const n = text.toLowerCase();
-  if (counts.pending > 0 && /pending|待确认/.test(n)) return true;
-  if (counts.toFetch > 0 && /付费|全文|待获取|to-fetch/.test(n)) return true;
-  return false;
-}
-
-export function screeningDecisionLines(
-  counts: ScreeningCounts,
-  extras: readonly string[] = [],
-): string[] {
-  const lines: string[] = [];
-  if (counts.pending > 0) lines.push(`确认 ${counts.pending} 篇 pending 是否纳入`);
-  if (counts.toFetch > 0) lines.push(`获取 ${counts.toFetch} 篇付费全文`);
-  for (const extra of extras) {
-    const t = extra.trim();
-    if (!t || coveredByCounts(t, counts)) continue;
-    if (lines.includes(t)) continue;
-    lines.push(t);
-  }
-  return lines;
-}
-
-/** 这一屏唯一的当前动作；付费全文和库授权不是现在的事。 */
-export function screeningNowLine(counts: ScreeningCounts): string {
-  if (counts.pending > 0) return `现在：核对 ${counts.pending} 篇待确认`;
-  if (counts.total === 0) return "现在：清单是空的，先看筛选记录";
-  return "现在：看完纳入清单，记下筛选决定";
-}
-
-export function screeningReviewNote(counts: ScreeningCounts): string {
-  if (counts.pending > 0) {
-    return `下面是要进课题的文件。还有 ${counts.pending} 篇待确认，先回步骤卡核对。`;
-  }
-  return "下面是要进课题的文件。看过就点右上角保存进项目。";
-}
-
-export function screeningLaterLines(
-  counts: ScreeningCounts,
-  extras: readonly string[] = [],
-): string[] {
-  const lines: string[] = [];
-  if (counts.toFetch > 0) {
-    lines.push(`${counts.toFetch} 篇付费全文，保存进项目后再获取`);
-  }
-  for (const extra of extras) {
-    const t = extra.trim();
-    if (!t || coveredByCounts(t, counts)) continue;
-    if (lines.includes(t)) continue;
-    lines.push(t);
-  }
-  return lines;
-}
-
 export function blockerPrimaryText(
   blockers: readonly { text: string }[],
 ): string {
   if (!blockers.length) return "";
   if (blockers.length === 1) return blockers[0].text;
   return `${blockers[0].text}（另有 ${blockers.length - 1} 项）`;
-}
-
-export type DecisionTone = "ok" | "warn" | "muted";
-
-export function decisionBadge(decision: string): {
-  label: string;
-  tone: DecisionTone;
-} {
-  if (decision === "included") return { label: "纳入", tone: "ok" };
-  if (decision === "pending") return { label: "待确认", tone: "warn" };
-  if (decision === "excluded") return { label: "排除", tone: "muted" };
-  return { label: decision || "未标", tone: "muted" };
-}
-
-/**
- * tone → 文字色类名。纳入清单里「待确认」是唯一需要用户再看一眼的行，
- * 早先这里把三档都渲染成 `text-ok-text`，待确认和排除看起来都像已通过。
- */
-export function decisionToneClass(tone: DecisionTone): string {
-  if (tone === "ok") return "text-ok-text";
-  if (tone === "warn") return "text-warn-text";
-  return "text-l4";
-}
-
-export type ScreeningTableFilter = "pending" | "included" | "all";
-
-export function defaultScreeningTableFilter(
-  counts: ScreeningCounts,
-): ScreeningTableFilter {
-  if (counts.pending > 0) return "pending";
-  if (counts.included > 0) return "included";
-  return "all";
-}
-
-export function filterIncludedRecords(
-  records: readonly IncludedRecord[],
-  filter: ScreeningTableFilter,
-): IncludedRecord[] {
-  if (filter === "all") return [...records];
-  return records.filter((row) => row.decision === filter);
 }
 
 export function includedRecordMeta(row: IncludedRecord): string {
@@ -1305,52 +1151,6 @@ export function appendToFetchEntry(md: string, row: IncludedRecord): string {
   return `${md.replace(/\s*$/, "")}\n${line}\n`;
 }
 
-function lineMentionsRecord(
-  line: string,
-  row: Pick<IncludedRecord, "title" | "id" | "url">,
-): boolean {
-  const doi = doiToken(row.id, row.url);
-  if (doi && line.toLowerCase().includes(doi.toLowerCase())) return true;
-  return Boolean(row.title) && line.includes(row.title);
-}
-
-/**
- * 移出时拿掉待获取里这一篇。编号不重排，避免和已经勾掉的行错位。
- * 只删含 DOI 或标题的行；空文件原样返回。
- */
-export function removeToFetchEntry(
-  md: string,
-  row: Pick<IncludedRecord, "title" | "id" | "url">,
-): string {
-  if (!md.trim()) return md;
-  const lines = md.replace(/\r\n/g, "\n").split("\n");
-  const kept = lines.filter((line) => !lineMentionsRecord(line, row));
-  if (kept.length === lines.length) return md;
-  return `${kept.join("\n").replace(/\n+$/, "")}\n`;
-}
-
-/** 移出时按 DOI 或标题拿掉 RIS 里对应的一整条。对不上则原样返回。 */
-export function removeRisRecord(
-  ris: string,
-  row: Pick<IncludedRecord, "title" | "id" | "url">,
-): string {
-  const doi = doiToken(row.id, row.url).toLowerCase();
-  const title = risValue(row.title).toLowerCase();
-  if (!doi && !title) return ris;
-  const blocks = risBlocks(ris);
-  if (blocks.length === 0) return ris;
-  const kept = blocks.filter((block) => {
-    const blockDoi = doiToken("", blockField(block, "DO")).toLowerCase();
-    const blockTitle = blockField(block, "TI").toLowerCase();
-    if (doi && blockDoi === doi) return false;
-    if (title && blockTitle === title) return false;
-    return true;
-  });
-  if (kept.length === blocks.length) return ris;
-  const body = kept.map((block) => block.trim()).filter(Boolean).join("\r\n\r\n");
-  return body ? `${body}\r\n` : "";
-}
-
 /** 精读索引里这篇已经写了笔记路径。读不到索引、或 notePath 为空，都不算有笔记。 */
 export function notePathForRecord(indexText: string, id: string): string | null {
   if (!id.trim()) return null;
@@ -1506,11 +1306,6 @@ export function recordToZoteroRis(row: IncludedRecord): string {
 /** 给 EndNote 2025 RefMan RIS 的记录。页写 SP，起始页码写 M2，文章类型写 M3。 */
 export function recordToEndnoteRis(row: IncludedRecord): string {
   return risBody(row, "endnote").join("\r\n");
-}
-
-/** 检索时写入 included.json 的完整题录，写成 EndNote 认的 RIS。不再另查。 */
-export function recordToRis(row: IncludedRecord): string {
-  return recordToEndnoteRis(row);
 }
 
 function appendRisRecord(

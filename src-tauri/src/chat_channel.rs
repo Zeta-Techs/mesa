@@ -8113,7 +8113,7 @@ mod tests {
     fn codex_join_approval_and_turn_end() {
         let mut st = CodexState::default();
         let mut t = Tracker::new("tab-c", "codex", "codex");
-        let mut apply = |msg: Value, st: &mut CodexState, t: &mut Tracker| {
+        let apply = |msg: Value, st: &mut CodexState, t: &mut Tracker| {
             let (evs, send) = map_codex(&msg, st);
             for ev in evs {
                 t.apply(ev, 1);
@@ -9306,7 +9306,7 @@ mod e2e {
             if let Some(at) = esc_at.filter(|_| !interrupt_settled) {
                 if at.elapsed() >= Duration::from_millis(1500) {
                     let before = snaps.lock().unwrap().last().cloned().unwrap_or_default();
-                    let status = before.turn.as_ref().map(|t| t.status.clone()).unwrap_or_default();
+                    let status = before.turn.as_ref().map(|t| t.status).unwrap_or_default();
                     let r = chat_channel_settle_interrupted("e2e-tab".into());
                     println!("{agent}: Esc 1.5 秒后回合状态 {status}，chat_channel_settle_interrupted → {r}");
                     interrupt_settled = true;

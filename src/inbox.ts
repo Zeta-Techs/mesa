@@ -67,10 +67,6 @@ export function inboxCategoryOf(key: string): InboxCategory {
   return "confirm";
 }
 
-export function inboxCategoryLabel(category: InboxCategory): string {
-  return INBOX_CATEGORIES.find((meta) => meta.id === category)?.label ?? "待确认";
-}
-
 export interface InboxGroup<T> {
   category: InboxCategory;
   label: string;
@@ -195,11 +191,6 @@ export function loadInboxDismissed(): Record<string, string> {
   } catch {
     return {};
   }
-}
-
-/** 请求条目签名：文件内容变化（签名不同）时旧屏蔽自动失效、条目复现 */
-export function helpSignature(items: readonly string[]): string {
-  return items.join("|");
 }
 
 /** 命中屏蔽表且签名一致 = 不生成该 help 条目 */

@@ -1670,10 +1670,6 @@ export const useAppStore = create<AppState>((set, get) => {
   };
 });
 
-export function useProfilesByAgent(agentId: string): Profile[] {
-  return useAppStore((s) => s.profiles).filter((p) => p.agent === agentId);
-}
-
 const NO_HIDDEN_PROFILES: string[] = [];
 /** zustand 5 的选择器结果按引用比较：`?? []` 每次给新数组，hiddenProfiles 为 null 时组件
  *  一挂载就无限重渲染（Maximum update depth exceeded，2026-10-19 Windows 实证：项目页起不来）。

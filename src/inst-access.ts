@@ -24,13 +24,6 @@ export interface InstSessionStatus {
   domains: string[];
 }
 
-/** 通道可用：配了有效前缀（含校园 IP 经代理）或已有**可信**登录会话（校园 IP
- *  直连）——会话存在但只有入口页 Cookie 时不算可用（2026-09-17 审计） */
-export function instActiveFrom(status: InstSessionStatus | null): boolean {
-  if (!status) return false;
-  return status.prefixConfigured || (status.sessionPresent && status.sessionCredible !== false);
-}
-
 /** 会话状态行的白话摘要（设置页/雷达卡共用）。只有入口页 Cookie 的罐子如实
  *  标注「尚未确认机构登录」——用户没真登录时不说「已保存可取全文」 */
 export function instSessionLabel(status: InstSessionStatus | null): string {

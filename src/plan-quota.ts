@@ -233,17 +233,6 @@ export function formatResetCountdown(resetsAt: number | null, now: number): stri
   return `${days} 天 ${hours % 24} 小时后重置`;
 }
 
-/** 主窗口脚注：「09-27 08:00 重置（还有 6 天 3 小时）」。
- *  倒计时上屏，不再只藏在悬停里——「还要等多久」是这张卡的第二个核心问题，
- *  每次都得悬停才看得见等于没给；已过时间点则不带括号（避免「…重置（已到重置时间）」） */
-export function planResetFootnote(resetsAt: number | null, now: number): string | null {
-  const point = formatResetPoint(resetsAt, now);
-  if (!point) return null;
-  if (resetsAt == null || resetsAt - now <= 0) return point;
-  const remain = formatResetCountdown(resetsAt, now)?.replace(/后重置$/, "") ?? "";
-  return remain ? `${point}（还有 ${remain}）` : point;
-}
-
 /** 卡面倒计时：「还有 28 小时 51 分」／「已到重置时间」。
  *  具体时刻（09-22 16:22:32）放悬停，不和时间戳叠成一句灰字 */
 export function planResetRemain(resetsAt: number | null, now: number): string | null {
@@ -367,25 +356,6 @@ export function planRemainingQuotaPair(
   return `${formatQuotaPoints(remain)} / ${formatQuotaPoints(total)}`;
 }
 
-/** 百分比旁的已用绝对值「140,000 / 140,000」；已用超过总量时按总量封顶（智谱周窗会到 140,023） */
-export function planAbsoluteQuotaPair(
-  used: number | null | undefined,
-  total: number | null | undefined,
-): string | null {
-  if (used == null || total == null) return null;
-  const shown = total > 0 && used > total ? total : used;
-  return `${formatQuotaPoints(shown)} / ${formatQuotaPoints(total)}`;
-}
-
-/** 绝对值行「已用 140,023 / 140,000」；只给百分比（或只给了总量）时返回 null——不摆半截数 */
-export function planAbsoluteQuotaLine(
-  used: number | null | undefined,
-  total: number | null | undefined,
-): string | null {
-  const pair = planAbsoluteQuotaPair(used, total);
-  return pair ? `已用 ${pair}` : null;
-}
-
 /** 该窗口当前一点没用到（智谱实测 5 小时 0%）——**只用于劝退上色，不用来禁用按钮**
  *  （2026-09-21 用户拍板：「看着劝退吧 不拦截」）。后端 `plan_use_reset_card` 不校验窗口用量：
  *  它查一遍卡列表就真发 `POST /api/biz/customer-package-reset/use` 扣掉最早过期的那张，
@@ -420,8 +390,8 @@ export function resetCardExpiryNote(
   };
 }
 
-/** 网关是否配了订阅套餐端点（与后端 detect_plan_provider 同口径；骨架占位判断用，
- *  避免没有套餐网关的用户看到闪一下就消失的骨架） */
+/** 网关是否配了订阅套餐端点（与后端 detect_plan_provider / is_coding_plan_url 同口径，共读
+ *  tests/fixtures/coding-plan-urls.json；骨架占位判断用，避免没有套餐网关的用户看到闪一下就消失的骨架） */
 export function gatewayHasPlanQuota(gateway: {
   slots?:
     | {

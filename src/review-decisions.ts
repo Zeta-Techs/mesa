@@ -222,10 +222,6 @@ export function parseReviewItems(text: string, kind: ReviewItemKind): ReviewItem
   return items;
 }
 
-export function reviewItemsCleared(items: readonly ReviewItem[]): boolean {
-  return items.length > 0 && items.every((item) => item.verdict != null);
-}
-
 export function countReviewVerdicts(items: readonly ReviewItem[]): ReviewVerdictCounts {
   let open = 0;
   let accepted = 0;

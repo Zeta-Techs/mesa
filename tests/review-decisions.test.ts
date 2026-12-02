@@ -16,7 +16,6 @@ import {
   reviewItemMatchesQuery,
   reviewItemSourceTag,
   reviewItemSummary,
-  reviewItemsCleared,
   reviewVerdictsSignature,
   tokenizeDecisionSummary,
 } from "../src/review-decisions.ts";
@@ -67,7 +66,6 @@ test("审查报告按编号拆条，决定行不算进正文", () => {
   assert.equal(items[0]?.verdict, "修改");
   assert.equal(items[0]?.note, "改回 12%");
   assert.equal(items[1]?.verdict, null);
-  assert.equal(reviewItemsCleared(items), false);
   assert.match(twice, /决定：修改：改回 12%/);
   assert.equal(twice.split("决定：").length, 2);
 });
@@ -83,8 +81,6 @@ test("待核实清单把三个按钮写成确认、删除、改正为", () => {
   assert.equal(items[1]?.verdict, "修改");
   assert.match(revised, /V001 \| 位置：review-final\.md:4 \| 原文摘要：容量 21% \| 来源：\[@lee\] \| 裁决：确认 \| 依据：/);
   assert.match(revised, /裁决：改正为180 次 \| 依据：180 次/);
-  assert.equal(reviewItemsCleared(items), true);
-  assert.equal(reviewItemsCleared(parseReviewItems(source, "verify")), false);
 });
 
 test("拒绝写删除该论断，旧的确认和删除也能读回来", () => {

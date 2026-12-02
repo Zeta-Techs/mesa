@@ -346,9 +346,7 @@
   项目页身份头（`ProjectIdentityHeader`）复用同一类（rail2 基色自动跟随 `data-surface="workspace"`）；
   全站页面级 sticky 头只此一套玻璃配方，**禁止再各自铺实心底**。
   **项目页签不进滚动层（2026-09-29）**：课题名和「对话 / 任务 / 定时任务 / 文件 / Agents」钉在项目主区顶部（`PageFrame fill` + `ProjectSurfaceTabs` 的页签行 `shrink-0`）。滚动只发生在页签下面的 `data-project-main-scroll`。文件页、对话页的列表在这块里自己滚，不再用 `100dvh` 估一整屏高度。
-- ~~**终端标签条与画布同底（2026-09-13）**：标签条不再铺 `bg-strip` 实心带；未激活标签 = 裸文字 + hairline
-  分隔、激活 `bg-raised` 胶囊……「＋」新建钮是同高圆形胶囊~~（2026-10-24 标签条整条退场，换成对话头，见「侧栏挂对话」第二期；对话头同样不铺实心带、与画布同底）。
-  对话页快筛/建议 chips 与会话行内 meta 丸
+- 对话页快筛/建议 chips 与会话行内 meta 丸
   不铺底色块（hover 才现底、激活筛选 `bg-seg-sel`，禁 CTA 粉填充——筛选不是主操作）；工作台内容卡
   不带描边、空态不套虚线壳。
 - **曲率三档（2026-09-13 调整）**：`--ccode-radius-panel`（内容卡/面板，`rounded-lg`）9→**12px**——

@@ -18,12 +18,12 @@
   `run_close`、`list_profiles` / `list_gateways`（带文件锁读几百 KB 网关目录，2026-11-04 网关库打开卡滑入）、`delete_schedule` / `schedule_run_delete` / `adopt_watch_run`、`save_clipboard_image`（pty.rs `waiting_commands_stay_off_main_thread` 钉住）、
   `run_find`（侧栏点开对话要等它，2026-10-24）、`pty_get_cwd`（原先在 PTY 全局锁里起 lsof，连 `pty_ack` / `pty_write` 一起挡住；现在锁内只取 pid，2026-10-24）、`task_list` / `run_list` / `run_get` / `list_schedules`（页面轮询 / 挂载时调，要开 app.db，2026-10-24；Rust 内部调用走 `run_get_sync` / `run_list_sync`，别回头调 async 版）；
   2026-10-26 一批收齐写 app.db 或扫目录的：目标与 Run 的增删改查（`task_create` / `task_update` / `task_delete` / `task_unarchive` /
-  `task_purge_archived` / `task_set_launch` / `task_get` / `run_events` / `task_goal_events` / `run_open` / `run_open_custom` /
+  `task_purge_archived` / `task_set_launch` / `task_get` / `task_goal_events` / `run_open_custom` /
   `run_attach_session` / `run_cancel`）、对话元数据（`set_session_meta` / `unpin_session` / `assign_session_task` /
   `set_session_profile_command` / 两个 `claim_next_session_for_*`）、`mark_handoff` / `handoff_targets`、自定义运行时三件、
   `profile_usage_refs`、`model_db_status`、`read_project_status`（打开项目顺带回放 PDF 登记）/ `read_acceptance_log`、`run_artifacts`、
   雷达技能草稿的列 / 提交与 `ensure_schedule_skill_distributed`（拷技能目录）、`cancel_schedule_run` / `run_schedule_now` / `schedule_grant_once` / `schedule_grant_dismiss` / `schedule_missed_resolve` / `schedule_memory_read` / `schedule_memory_write`、`font_status`（扫字体目录）、
-  `combo_surface_for_gateway(_batch)` / `model_capabilities`（读网关目录与能力库；2026-11-07 开发版逐帧实测：网关库点进编辑页第一帧晚到 300–440ms，挪出后 30–40ms；批量版网关文件只读一次）。
+  `combo_surface_for_gateway_batch` / `model_capabilities`（读网关目录与能力库；2026-11-07 开发版逐帧实测：网关库点进编辑页第一帧晚到 300–440ms，挪出后 30–40ms；批量版网关文件只读一次）。
   写法统一为 async 外壳 + 同名 `_sync` 本体；**新增写 app.db 的命令默认就照这样写**，并补进守卫测试名单。
   **app.db 的轮询读不得申请写锁**：`runs::db()` 每次调用都过 `ensure_schema`，其中项目归属回填的 UPDATE 命中 0 行也要写锁，所以必须先用只读 EXISTS 判断有无可回填行
   （`ensure_schema_needs_no_write_lock_when_nothing_to_backfill` 钉住）；新增每次开库都跑的迁移同口径，没事可做就不写。`journal_mode=WAL` 由 `sessions::ensure_wal_mode` 在进程内第一次开库时尝试，
@@ -50,7 +50,6 @@
 
 - **Run 与标签（v3.221 / v3.223 / v3.225）**：终端标签是一次 Run 的视图，不是身份。同一 `reuseKey` 只留一个活标签；标题先任务名（工作区/分支/文档）后 Agent（Agent 只在进程起来后的状态栏）。交互 `pty_spawn` 必先登记 `runs` 行（登录标签除外）；无头标 `internal` 不进工作台。启动入口用 `permission`（`discuss` / `write_tree`），旧 `readonly` 仅回落。重启白名单含 `runId` 与工作区复用键（只留 `ws:` 前缀，2026-10-22），仍禁 PTY/密钥/env。关标签后按 `runId` 恢复。会话恢复自动启动必须可取消（开发态 StrictMode 假卸载），失败不得写成「进程已退出」。细则 `docs/conventions/agent-workbench.md`。
 - **启动几何合同（2026-09-26 落地，`src/terminal-geometry.ts` / `terminal-resume.ts`，合同全文 `docs/design-embedded-terminal.md`）**：进程看到的第一帧尺寸 = 布局提交后 `fittedPtySize` 量到的格子——会重放画面的 spawn 量不到格子就**不启动**（禁止回落 80×24）；测量前按 `launchChromeBeforeMeasure` 收启动栏。进程起来之后只有一份白名单手势才 `pty_resize`（拖窗口/拖分隔/改字号字体/开关文件树·右栏·拉起·分屏/阅读区搬进搬回/底部状态栏开关），查找条与运行中「修改」改高度不发 SIGWINCH；收养（attach 已有 PTY）不 resize。切聊天/终端层铺满同一容器、行列不变。
-- ~~**运行页上下文分工（v3.127）**~~（2026-10-24 左栏重做后作废：项目区删了、文件树不再钻取换根，见下文「左栏只剩这段对话的文件」）：左栏「项目与工作区」只负责切换终端上下文；目录浏览、搜索、钻取和返回由「文件树」独立负责。文件树悬停「进入」才改变浏览根，不改变 Agent 实际运行目录；单击文件夹只原地展开/收起。两者不一致时必须显示「正在浏览 … · 终端仍在 …」并提供「回到当前目录」。Agent 运行中点击项目/工作区不得静默失败，改为在新标签打开目标上下文并给出短提示。
 - **聊天/终端按标签隔离（v3.127）**：每个终端标签独立保存显示层（聊天或终端），切换标签不继承另一标签的显示选择；两种显示层仍共享同一 PTY、会话文件和 TerminalView。
 - **项目区问 AI（v3.186）**：第一次选 Agent / 配置 / 模型，可设为默认（`ccode.askAi`）；未设默认不沿用 `lastLaunch` / 快速开聊。先显示哪一层跟设置「打开对话时先显示」（见下「表层默认」）；`previewPath` 打开右栏预览，PDF 与「查看」一样撑开。⌘/Ctrl 点问 AI 强制重选。指定了 `profileId` 时启动栏不得用上次留下的模型。
 - **顶部终端标签（v3.135 / v3.153 / v3.177）**：终端标签名与「＋」放进同一个 Ghostty 式轻量圆角胶囊；显示层、成果面板、分屏、查找不并入标签胶囊。聊天/终端是同一位置的单击切换（图标显示当前层，再点切到另一层）；成果面板是标签栏右侧常驻按钮（与左侧文件树按钮对仗）；分屏对照与查找终端输出同样是标签栏右侧 lucide 图标（与聊天/终端、成果面板同一套描边），不再经过布局菜单。标签栏右侧到查找为止，不放 `⋯`。没有「专注终端」入口：需要干净画布时收起左边工作树。
@@ -105,7 +104,7 @@
   CodeBuddy（生成中屏上只有转圈）与 OpenCode（分栏整屏重绘）不认，仍给「看实时输出」。新增一家必须先用 `chat-capture.py`
   抓屏、样本进 `tests/live-reply.test.ts`，不凭帮助文字或印象加。
   **分段提问的回显（2026-10-26）**：回显续行只跳到第一个空行，几段之间隔空行的提问（带项目说明的第一句）其余几段会被读成回复；
-  聊天层算预览时先过 `dropAskedEcho`（按顺序去掉开头能在最近一条用户消息里找到的行，短行只在紧接上一行时算），各家共用。
+  聊天层算预览时先过 `dropAskedEchoOffset`（按顺序去掉开头能在最近一条用户消息里找到的行，短行只在紧接上一行时算），各家共用。
   **Grok 提问续行与去重锚点（2026-10-21）**：Grok 回复长过一屏后把提问钉在屏顶（sticky header，长提问折成三行、末行「… …」），
   下面跟一行「▲」滚动提示——续行缩进到回显正文那一列（7），回复只缩进 5，`echoStart` 按这一列跳过续行，「▲ / ▼」进 skip。
   `unsyncedTail` 以「最后一行够长（≥8 字）且已落盘的」为锚，锚之前的一律算过去：开头混进一行非回复（续行、工具输出），
@@ -510,7 +509,7 @@
   否则 `setRightOpen(false)` 只剩终端。判定用
   `useAppStore.getState()` 现查（交接与切页是同一批 store 更新），不依赖 effect 顺序；页内动作
   （单击文件树文件、◫ 工作台、对话联动）照常展开，不受影响。
-- ~~**文件树默认可收起（用户拍板）**~~（2026-10-24 文件树并进右栏文件窗格后作废：不再有单占一列的树、`ccode.terminal.treeOpen` / `ccode.terminal.treeWidth` 弃用、「主目录树自动收一次」`collapseHomeTreeOnce` 删除；右栏本就不跨重启、默认收起）。快速开聊 `pt.clean` 只关右栏，不另造专注态。
+- **快速开聊**：`pt.clean` 只关右栏，不另造专注态。
 - **卡在哪（2026-11-06，run-blocker.ts）**：`RunOverviewInput.blocker` 是唯一出处，终端页从各标签的会话状态（trustPrompt、menuPrompt、waitScreen、launchFailure、specialScreen、connIssue、grokLoginStuck、stalled）与 attention 现算；
   `stalled` = 在跑且十分钟没出一个字（`STALLED_MS`，出字即清）。只按卡法本身变化重算（序列化签名），不跟着对话刷新。
 - **对话头右上角三路分流（2026-11-27 单一工作界面预设，替代原常驻 `>_` 双层切换；2026-11-29 撤掉纯文本运行日志抽屉）**：
@@ -527,8 +526,6 @@
   **两块宽度**（纯逻辑 `run-layout.ts`）：对话 ≥ 360px（主角，正文另由 `.ccode-chat-column` 封顶约 52 字、居中）；右栏默认 460px、最窄 360、拖、记 `ccode.terminalRightWidth`。偏好不随窗口被改写，实际宽度每次现算；地方不够时只压右栏。
   「专注内容」＝右栏拉到窗口宽约六成（`expandRight()`）；**PDF 自动放宽只到四成半**（`expandRight(0.45)`，2026-11-06 用户嫌六成太宽、对话挤没了），
   人自己拖得比目标宽时不动；不再有「文件树收起」这回事，树与预览仍是互斥显示、默认不并排（并排会让 PDF 阅读区变窄），要并排用上面的并排钮。
-- ~~**成果面板常驻按钮（v3.153）**~~（2026-10-24 取消，见上条）：标签栏右侧「显示成果面板」与左侧文件树按钮对仗；点按切换并写入
-  `ccode.terminal.rightOpen`。打开后同一按钮变为「隐藏成果面板」（选中态）。页内点文件或交接请求仍可临时打开右栏。
 - **标签条变更芯片（v3.83，Codex 式，用户拍板）**：标签条右侧常驻镜像改动面板摘要（`⑂ 分支 +N -M`，仅当前目录
   是仓库且有未提交改动时出现）；点数字 = 打开右栏「改动」页签，「✓ 保存」= 全量快速提交（message 走
   defaultCommitMessage 本地生成，工作区视图 paths 传 null——与面板「快速保存到历史」完全同口径，行内
@@ -539,7 +536,6 @@
 - **终端右栏统一称“对话”，有界实时视图（历史）**：仅最近 50 条；该实时视图已在 v3.125 移到主工作区聊天层，右栏只保留文件与改动。
 - **同会话双界面（v3.126 / v3.153 / v3.168）**：主工作区默认显示终端（2026-09-02 起，此前默认聊天；默认值单一出处 `DEFAULT_SURFACE_MODE`，TerminalPage.tsx），模式切换收进终端标签栏同一个单击按钮（图标显示当前层，再点切到另一层），不再单独占用一行、也不再并排两个按钮。两者共享同一个 TerminalView、xterm、PTY 和会话文件；聊天层隐藏终端画面但不卸载，切回终端不重建进程、不丢滚动缓冲。进入聊天模式自动退出分屏，切回终端不自动恢复分屏；聊天模式隐藏完整 TerminalStatusBar，必要上下文移到聊天头部与 composer，终端模式保留状态栏；该显示策略只存运行态，不增加持久化设置。右侧工作台只保留「文件 / 改动」，不再显示重复的对话面板。
 - **聊天层拉起终端（v3.168 / v3.177）**：聊天与终端仍是同一 PTY 的两层，不是两个会话。拉起 = 底栏真实分栏（约 32% 高度），终端按此高度 fit，TUI 才能画进可见区域。不能只裁全高 xterm 的底部——Codex 主对话是 inline viewport，内容靠上、底下是空行，裁底就是白板。切聊天/终端仍铺满同一容器、行列数不变；**只有拉起开合**会 SIGWINCH 一次（Codex 可能重放历史，这是能看见 TUI 的代价）。默认关；`attention === confirm`、8 秒无会话文件、斜杠 `/model` 无参 / `/models` / `/login`、以及聊天层点 picker 模型时自动打开。**确认态例外（2026-10-20）**：聊天卡上能答的不拉——旁路经官方通道能答（`channelCanAnswer`：Codex / Qwen / OpenCode）、或屏上认出了菜单 / 信任菜单；确认态出现后先等 1.5 秒再判（旁路的审批事件比屏上画出菜单早到，读屏还有 250ms 防抖），过了仍答不了才拉起。用户手动收起后本轮不再自动打开。开关只在聊天头部（「拉起终端」/「收起终端」），不在标签栏菜单重复。不复制九家 TUI 菜单解析器；交接表在 `src/chat-handoff.ts`（chat_ok / peek / must_switch）。
-- ~~**聊天层转到终端要记数（2026-10-22）**~~（2026-11-23 用户拍板删除：日常计数九成是顶部切换钮来回切，没有实用价值，前后端计数、诊断包 `chat-handoffs.json` 与设置「诊断 → 聊天层转到终端」模块一并移除）。
 - **聊天等待态与历史窗（v3.168；2026-10-21 改写）**：生成中那一行不再按「已送出 / 正在生成回复 / 正在用 {工具}」分阶段说，改说这一轮在做的事（`chat-status.ts`，规则见 design-system「生成中那一行」）；取数先用旁路快照的 `activity`（正在跑的工具，chat_channel.rs 按工具开始 / 结束登记，开始写正文或一轮结束清空）与 `thinking`（Codex 推理摘要、Qwen / OpenCode 思考增量；工具开始或正文开始清空），没有旁路的家用会话文件里还没回结果的调用与计划。卡住 8 秒无会话文件仍写「会话文件还没出现」（`CHAT_NO_SESSION_TEXT`）。「看实时输出」（露出终端：聊天层按会话文件一段一段同步，终端是逐字的）只给没有实时预览的家、且安静满 10 秒才给。工具块一旦进会话文件立即渲染，不必等 assistant 正文才结束等待。聊天主区展示会话文件尾窗（后端 192KB 分页），可「加载更早的消息」；完整回放仍走对话页。压缩会话（zstd）没有更早一页。JSONL 超长行（Codex 工具输出常 >192KB）必须整行跳过，且空窗在同一请求里继续往前，禁止把 cursor 钉在行尾。
 - **聊天空态（v3.214）**：未开始时头部不写「等待会话文件」（`chatHeaderStatus`：没跑、也没消息则空着；可恢复占位除外）。画布不写「从一个问题开始」、**不加点阵**。输入框占位「问一个问题…」，目录短句收进 composer 底栏「将在 … 开始」（点选目录，`welcomeCwdLine`）。＋新建 / 历史等会话建立后才出现。模型芯片未启动不做成假下拉。画布内容见 design-system「聊天空态内容」（2026-10-17：最近在这个目录 + 试试，贴输入框上方）。
 - **只看不接（2026-10-23 侧栏挂对话第一期）**：列表里点一段对话（侧栏项目树、工作台「最近对话」、对话页「继续」，统一 `openConversation`）
@@ -613,10 +609,6 @@
   「回到当前目录 / 正在浏览…」、主项目 ⇄ 分支互切、悬停 ↗。搜索命中改为从根逐级展开到那一项并亮一下（不换根）。
   「在此打开新终端」（树右键、项目 ⋯「在终端打开」、项目文件页、步骤 ⋯「在终端打开工作区」）一律开**纯终端**（`shellOnly`），不再借 `enterCwdReq`
   去改正在聊的那段；`enterCwdReq` 只剩「进这个目录」：正看着的是空白新对话就挪过去，否则另开一段。
-- ~~**终端左栏两段化（v3.42 / v3.208）**~~（被上条取代）：常驻 = 项目区（ProjectRail）+ 文件树；「打开的标签」折叠区已删除（runInputs 镜像保留）；
-  「最近项目」收进文件树搜索行 ⌄ 浮层（真进入/↗ 新标签语义不变）；区间靠留白分层。**文件树一次只跟当前标签一棵**。
-  **项目区**列出：科研活跃工作区所在仓 ∪ 正在跑/等确认的已添加项目（含编程工作树、办公目录归属）∪ 当前标签所属项目；
-  当前项置顶标「当前」。不铺编程工作树/办公文档。纯逻辑 `src/project-rail.ts`。行内交互（真进入/悬浮/size-2 状态点）不变。
 - **右栏可调分栏，不新增普通内容全屏路由**：左缘拖拽调宽并记忆；**宽度上限不写死像素**（v3.60 前曾限 820px），
   随窗口自由拉宽、只给中带终端保留 340px 最小宽度（`TERMINAL_MIN_RESERVE`），下限 360px；宽屏动作暂隐工作树但保留终端，再执行恢复，双击
   对话/预览/改动页签同义；宽度变化必须触发 xterm 重新 fit；任务评审仍用全宽覆盖层。
@@ -1107,8 +1099,8 @@
   三处统一走 `reader_for_note`（reader.rs）一次给齐归属项目根 + 配对 PDF + 实际笔记路径：归属反查 = 注册项目根
   canonical 前缀直含 → 工作区 worktree 包含则映射主仓副本（主仓还没有 = 未合并，明确报错「评审合并后再进」）；
   配对 = 笔记 stem 与 project.toml `type="paper"` 资源的文件 stem 做 `normalize_title`（lit_watch.rs，已提
-  pub(crate) 复用）**互相包含**（与前端 lit-watch.ts `paperResourceFor` 同口径），多命中取规范化最长者，
-  无命中报错透出。另有根已知的变体 `pdf_for_note`（返回 Option，供已知 projectRoot 的调用方）。
+  pub(crate) 复用）**互相包含**，多命中取规范化最长者，
+  无命中报错透出。
 - **抽查核对档（2026-10-23 用户拍板「都按推荐做」）**：精读步人工事项「抽查 3 篇笔记」点一篇 → `readerReq.spotCheck`
   （`src/spot-check.ts SpotCheckSession`：三篇、index.json 所在根 base、步骤名/事项标题、工作区）→ 阅读区不跳运行页、
   退出回流程页。**pdfPath/notePath 由阅读区按篇经 `spot_check_item`（reader.rs）解析**：笔记限 base/notes 内；
@@ -1417,7 +1409,7 @@
   上游 issue 簇 openai/codex#38839/#38479/#25622 全部 open，原 reflow 开关已移除（恒开），
   唯一官方旋钮 `tui.terminal_resize_reflow_max_rows` 有 resume 丢历史的副作用（#21635/#26570），不预设。
   本端缓解：拖拽的多次 fit 仍用 150ms 收成一次，但 `onResize` 与 `attach` 在进程活着之后
-  不再自己 `pty_resize`（`allowPtyResize`：`measured` 与 `frozen` 一律 false）。
+  不再自己 `pty_resize`。
   拉起时按当前 xterm 格子开 PTY。带首条指令、且这家能注入的新会话，先收起高级选项再量格子
   （`launchChromeBeforeMeasure`）。「退回修改」不收栏：意见是起来之后再写进去的。
   量不到格子就不起进程，不把 null 交给 `pty_size_from` 的 24×80。

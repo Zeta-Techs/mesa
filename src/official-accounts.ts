@@ -3,7 +3,6 @@ import type { PlanQuotaDto, Profile } from "./types";
 const MULTI_OFFICIAL_AGENTS = new Set([
   "claude-code",
   "codex",
-  "agy",
   "grok",
   "kimi",
   "gemini",
@@ -19,7 +18,8 @@ const ISOLATED_ENV_VARS: Record<string, string> = {
   codebuddy: "CODEBUDDY_CONFIG_DIR",
 };
 
-const OFFICIAL_QUOTA_AGENTS = new Set(["claude-code", "codex", "agy", "grok", "kimi"]);
+/** 官方 CLI 能报出订阅额度的几家（2026-12-01 起只经官方 CLI；Grok / Kimi 没有可用的非交互命令，余量卡只写「暂不提供」） */
+const OFFICIAL_QUOTA_AGENTS = new Set(["claude-code", "codex", "agy"]);
 
 export function supportsMultiOfficial(agentId: string): boolean {
   return MULTI_OFFICIAL_AGENTS.has(agentId);
@@ -35,22 +35,14 @@ export function hasOfficialQuotaCard(agentId: string): boolean {
 
 export function officialAccountModeOf(
   profile: Pick<Profile, "accountType" | "officialRef"> | null | undefined,
-): "default" | "isolatedDir" | "managedSnapshot" | null {
+): "default" | "isolatedDir" | null {
   if (!profile || profile.accountType !== "official") return null;
   return profile.officialRef?.mode ?? "default";
-}
-
-export function isNonDefaultOfficial(
-  profile: Pick<Profile, "accountType" | "officialRef"> | null | undefined,
-): boolean {
-  const mode = officialAccountModeOf(profile);
-  return mode === "isolatedDir" || mode === "managedSnapshot";
 }
 
 /**
  * 同 Agent 内切换连接时，判断是否必须走「接力简报（relay_prepare）」而非原 session_id 直连：
  * - Claude / Codex 隔离目录官方号与默认目录或其他隔离目录之间，session 文件互相隔离，不能原 ID 接回；
- * - Antigravity 跨官方账号（不同托管快照 / 默认槽位）涉及账号归属与签名，统一走接力简报更安全；
  * - 同目录普通网关之间的切换仍走原有 switchConnection 原会话接回。
  */
 export function needsRelayOnSameAgentSwitch(

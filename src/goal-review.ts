@@ -186,15 +186,6 @@ export function goalReviewFacts(input: {
   return lines;
 }
 
-/** 编程不走目标验收弹层，验收是改动面板 / 合进基准 / PR。 */
-export function codingReviewHint(): string {
-  return "编程的验收在工作树：查看改动，合进基准或开 Pull Request。";
-}
-
-export function isCodingWorkMode(workMode?: string | null): boolean {
-  return normalizeWorkMode(workMode) === "coding";
-}
-
 /** PPT 等无法原生预览的成品，只关联同次冻结集合里的同名 PDF，不猜其它目录或旧版本。 */
 export function companionPdfPath(path: string, candidates: readonly ReviewChange[]): string | null {
   if (!/\.(pptx?|odp)$/i.test(path)) return null;

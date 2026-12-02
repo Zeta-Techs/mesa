@@ -5,7 +5,6 @@ import {
   projectSessionLabel,
   replaceAbsFsPaths,
   sessionIsInterrupted,
-  splitRecentItems,
   tidySessionText,
   tidySessionTitle,
   unwrapPromptTags,
@@ -127,11 +126,6 @@ test("项目侧栏未命名写成对话，旧的收在更早", () => {
     projectSessionLabel({ title: "综述角度", interrupted: false, unnamed: false }),
     "综述角度",
   );
-  assert.deepEqual(splitRecentItems([1, 2, 3], 8), { recent: [1, 2, 3], older: [] });
-  assert.deepEqual(splitRecentItems([1, 2, 3, 4], 3), {
-    recent: [1, 2, 3],
-    older: [4],
-  });
 });
 
 test("聊天中途校正标题只在第 3、第 8 句各一次", () => {

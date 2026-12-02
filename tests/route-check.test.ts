@@ -12,7 +12,6 @@ import {
   routeInboxFields,
   routeProxyKey,
   runningOfficialTargets,
-  exitTypeText,
   formatNoProxyLines,
   nativeText,
   noRegionProbeNote,
@@ -160,7 +159,6 @@ test("修复只在代理没在运行时给：设置里的代理优先换成在�
   const msg = preflightFixMessage({ ...base, verdict: "block", reason: "代理 127.0.0.1:7888 没开" }, "Claude Code", sw!);
   assert.match(msg, /7897 在运行/);
   const noReg = { registeredCountry: null, registeredCountryName: null, native: null };
-  assert.equal(exitTypeText({ kind: "residential", label: "住宅", org: "AS2856 British Telecommunications Limited", ...noReg }), "住宅 · British Telecommunications");
 });
 
 test("服务方确认可用才标「Claude 支持这个地区」；没这项检查或没答复不标", () => {

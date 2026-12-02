@@ -14,7 +14,6 @@ import {
   fileUrlToPath,
   mdHrefLine,
   mdImageAbsPath,
-  escapeGlossaryCell,
   findGlossaryMatches,
   glossaryForTranslation,
   buildParallelBatchPrompt,
@@ -45,7 +44,6 @@ import {
   pdfWheelZoomFactor,
   normCaptureRect,
   paragraphBounds,
-  parseGlossaryTable,
   readerColumnWidths,
   readerDarkKey,
   readerPanelSlideMargin,
@@ -53,10 +51,8 @@ import {
   readerReuseKey,
   readerSessionFor,
   relMdLinkPath,
-  renderGlossaryTable,
   resolveMdPath,
   rewriteMdImageHtml,
-  splitGlossaryRow,
   stripMdHrefSuffix,
   translationSavedToast,
   upsertTlEntry,
@@ -137,7 +133,6 @@ test("pdfPinchScale：相对手势起点，坏倍率保持起点", () => {
   assert.equal(pdfPinchScale(1, Number.NaN), 1);
   assert.equal(pdfPinchScale(Number.NaN, 2), 2);
 });
-
 
 test("pdfCanvasOutputScale：普通页按 dpr，超限按像素/单边收缩", () => {
   assert.deepEqual(pdfCanvasOutputScale(100, 80, 2), { sx: 2, sy: 2 });
@@ -585,47 +580,6 @@ test("译文悬浮卡尺寸：下限常量、上限随栏钳制、坏值兜底�
   assert.equal(store.get("ccode.readerTlCard"), undefined);
 });
 
-test("splitGlossaryRow 转义还原与尾单元处理", () => {
-  assert.deepEqual(splitGlossaryRow("| a | b | c |"), ["a", "b", "c"]);
-  assert.deepEqual(splitGlossaryRow("| C\\|D | x | y |"), ["C|D", "x", "y"]);
-  // 缺尾竖线也能切
-  assert.deepEqual(splitGlossaryRow("| a | b"), ["a", "b"]);
-  // 非 | 起头不是表行
-  assert.deepEqual(splitGlossaryRow("普通一行"), []);
-  assert.deepEqual(splitGlossaryRow("|术语|释义|出处|"), ["术语", "释义", "出处"]);
-});
-
-test("escapeGlossaryCell 管道转义 + 换行折空格", () => {
-  assert.equal(escapeGlossaryCell("a|b\nc"), "a\\|b c");
-});
-
-test("parseGlossaryTable 容错：非表行/表头/分隔/短行/空术语全跳过", () => {
-  const text = [
-    "# 生词本",
-    "",
-    "随手记",
-    "| 术语 | 释义 | 出处 |",
-    "| --- | --- | --- |",
-    "| Alpha | 甲 | p1 |",
-    "| 两列 | x |",
-    "| | 空术语 | x |",
-    "尾部备注",
-  ].join("\n");
-  assert.deepEqual(parseGlossaryTable(text), [
-    { term: "Alpha", meaning: "甲", source: "p1" },
-  ]);
-});
-
-test("glossary 渲染→解析往返稳定（格式契约锚点）", () => {
-  const entries = [
-    { term: "C|D 键", meaning: "某释义", source: "《p》第 1 页" },
-    { term: "界面阻抗", meaning: "interfacial resistance", source: "《p》第 2 页" },
-  ];
-  const text = renderGlossaryTable(entries);
-  assert.ok(text.startsWith("| 术语 | 释义 | 出处 |\n| --- | --- | --- |\n"));
-  assert.deepEqual(parseGlossaryTable(text), entries);
-});
-
 test("groupTextLines 同视觉行拼接、跨行分行", () => {
   const spans = [
     { top: 100.2, left: 60, height: 12, text: "world" },
@@ -725,14 +679,12 @@ test("findGlossaryMatches 术语含正则字符不炸", () => {
   assert.deepEqual(findGlossaryMatches("in C++11", terms).length, 1);
 });
 
-
 test("translationSavedToast：笔记栏脏时明示不回显，干净时简洁口径", () => {
   assert.equal(translationSavedToast(false), "已存到笔记「译段」");
   const dirty = translationSavedToast(true);
   assert.ok(dirty.startsWith("已存到笔记「译段」"));
   assert.ok(dirty.includes("未保存改动"));
 });
-
 
 const tl = (original: string, over: Partial<TlHistoryEntry> = {}): TlHistoryEntry => ({
   original,
@@ -775,7 +727,6 @@ test("markTlEntrySaved：按原文标记，找不到原样返回", () => {
   assert.deepEqual(markTlEntrySaved(list, "zzz").map((e) => e.saved), [false, false]);
 });
 
-
 test("parseBilingual：正常多对解析（全/半角冒号都收）", () => {
   const raw = "原：Redox mediators are promising.\n译：氧化还原介体很有前景。\n\n原:They stabilize sulfur.\n译:它们能稳定硫。";
   assert.deepEqual(parseBilingual(raw), [
@@ -807,7 +758,6 @@ test("plainFromBilingual：只取译行逐句拼接（存进笔记的纯译文�
   const pairs = parseBilingual("原：A one.\n译：甲一。\n\n原：B two.\n译：乙二。")!;
   assert.equal(plainFromBilingual(pairs), "甲一。\n乙二。");
 });
-
 
 test("reflowBlockText：断词接回 / 英文单换行转空格", () => {
   assert.equal(

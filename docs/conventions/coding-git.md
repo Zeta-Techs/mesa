@@ -481,7 +481,7 @@ export function cwdIsCodingWorktree(
 
 - 编码页传入项目根 `repoPath` + 工作树 `cwd`。
 - GitPanel/终端往往只有 cwd：允许 **`repo_path` 等于 `cwd`**。后端 **不要** 把 `rev-parse --show-toplevel` 当成主仓（在工作树里它就是**该工作树根**）。
-- 后端：canonicalize `cwd`；从该 git **现场** `git worktree list`，`cwd` 必须是列表中一员（`same_path`）；origin **现场** `git remote get-url`，走与 `abbrevGitRemoteUrl` **同一解析器**。`github.com.evil.com` 解析为 `hostKind=other`，入口走 `not_github`，不是 `invalid_url`。
+- 后端：canonicalize `cwd`；从该 git **现场** `git worktree list`，`cwd` 必须是列表中一员（`same_path`）；origin **现场** `git remote get-url`，走 `parse_git_remote_url`（与前端 `parseGitRemoteUrl` **同一张表**）。`github.com.evil.com` 解析为 `hostKind=other`，入口走 `not_github`，不是 `invalid_url`。
 - 不得把前端缓存的 URL 拿来拼 compare。
 
 锁死算法：
@@ -490,7 +490,7 @@ export function cwdIsCodingWorktree(
 2. `!hasUpstream` → 入口禁用；调用 → `code=no_upstream`，**禁止** compare URL。
 3. 入口点下去立刻「打开中…」（禁用防连点）。不先跑 `gh auth status`（会空等数秒，点完像没反应）。
 4. 有 `gh` 时短超时（5s）试 `gh pr view --web`（已有 PR 则 gh 自己开浏览器）。失败或未安装 → 立刻返回 `method="compare-url"`，前端 `openUrl`。不再等 `pr create --web`（比较页即可创建）。
-5. `githubCompareUrl`：host 仅 `github.com`；path 用解析出的 `owner/repo`；`base`/`head` **按路径分段 encode**（单测 `feature/login`、含 `#` 的畸形名）。https 由前端 `openUrl`（`opener:default` 已放行 https）。Desktop 自定义协议不要走前端 opener。
+5. `github_compare_url`（coding.rs）：host 仅 `github.com`；path 用解析出的 `owner/repo`；`base`/`head` **按路径分段 encode**（单测 `feature/login`、含 `#` 的畸形名）。https 由前端 `openUrl`（`opener:default` 已放行 https）。Desktop 自定义协议不要走前端 opener。
 
 不在 overview 里跑 `gh`。
 
@@ -661,8 +661,6 @@ export interface CodingWorktreeDto {
 双端镜像（Rust 拒写，TS 表单即时提示），测例两边各一份：
 
 - `parseGitRemoteUrl(url) -> { ok, host, ownerRepo, display, hostKind, hasUserinfo } | { ok:false }`
-- `abbrevGitRemoteUrl` 基于上一函数
-- `githubCompareUrl({ ownerRepo, base, head })` 分段 encode
 - `codingFactChips`（`tip` + `baseBranch` + `upstreamBehind` + `hostKind`）
 - `shouldWarnEnterPrimaryBase` + `runningOnPrimary` 由调用方用 `pathWithin(..., isWindows)` 算好再传入
 - `cwdIsCodingWorktree(cwd, overviews, isWindows)`：`onOpenPr` 门控；根来自 `coding_overview.worktrees[].path`，禁止 `pathWithin(cwd, project.path)` 当主公式

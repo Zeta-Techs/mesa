@@ -1496,11 +1496,6 @@ fn apply_to_agent(agent: &str, server: &McpServerDto, install: bool) -> Result<(
     }
 }
 
-/// 读某 agent 配置里现有的 server 名列表（现状展示 + 漂移检测用）
-fn agent_server_names(agent: &str) -> Result<Vec<String>, String> {
-    Ok(agent_entries(agent)?.into_iter().map(|(k, _)| k).collect())
-}
-
 /// codex 的 TOML 表转 JSON 值（只收 string/array/table，够用且防御）
 fn toml_to_json(item: &toml_edit::Item) -> serde_json::Value {
     use serde_json::{Map, Value};
@@ -2179,19 +2174,6 @@ fn delete_impl(
     list.remove(pos);
     write_store(&list)?;
     Ok(list)
-}
-
-/// 各 agent 用户级配置里现有的 server 名（含非 Mesa 管理的；前端用于漂移/现状展示）
-#[tauri::command]
-pub async fn mcp_agent_status() -> HashMap<String, Result<Vec<String>, String>> {
-    tauri::async_runtime::spawn_blocking(|| {
-        crate::agent_specs::all_agent_specs()
-            .iter()
-            .map(|s| (s.id.to_string(), agent_server_names(s.id)))
-            .collect()
-    })
-    .await
-    .unwrap_or_default()
 }
 
 // ===== 收编现有配置 + 粘贴 JSON 导入 =====
@@ -4041,6 +4023,27 @@ done
         assert!(!codex_oauth_account_is("other|abc", "undermind"));
     }
 
+    /// 多个 OAuth MCP 各占一条钥匙串项：后面的那条也要认得出
+    #[test]
+    fn codex_keychain_matches_any_account_not_just_first() {
+        let accounts = vec!["other|0123456789abcdef".to_string(), "undermind|fedcba9876543210".to_string()];
+        assert!(keychain_accounts_have(&accounts, "undermind"));
+        assert!(keychain_accounts_have(&accounts, "other"));
+        assert!(!keychain_accounts_have(&accounts, "missing"));
+        assert!(!keychain_accounts_have(&[], "undermind"));
+    }
+
+    /// 实机：列出本机 Codex MCP 钥匙串项的账户名（只取属性；不应弹授权框）。
+    /// `cargo test --lib codex_keychain_accounts_real -- --ignored --nocapture`
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "读本机钥匙串属性"]
+    fn codex_keychain_accounts_real() {
+        let accounts = codex_keychain_accounts();
+        let heads: Vec<&str> = accounts.iter().map(|a| a.split('|').next().unwrap_or("")).collect();
+        eprintln!("Codex MCP 钥匙串项 {} 条：{heads:?}", accounts.len());
+    }
+
     #[test]
     fn opencode_auth_list_parser_reads_named_row() {
         // 本机 opencode 1.19.5 原样输出（含 ANSI 与框线字符）
@@ -4909,35 +4912,39 @@ fn codex_oauth_account_is(account: &str, server: &str) -> bool {
             .is_some_and(|head| head.eq_ignore_ascii_case(server))
 }
 
+/// 钥匙串里这些账户名中有没有这个服务器的（任意一条命中即算）
+fn keychain_accounts_have(accounts: &[String], server: &str) -> bool {
+    accounts.iter().any(|acct| codex_oauth_account_is(acct, server))
+}
+
+/// Codex 存 MCP 登录的全部钥匙串项（服务名 `Codex MCP Credentials`，每个服务器一条）的账户名。
+/// 只要属性、不要数据（kSecReturnAttributes，不带 kSecReturnData）：不取口令、不弹授权框；
+/// kSecMatchLimitAll 一次取全部——`security find-generic-password` 只返回第一条，多个 OAuth MCP 时后面的认不出
+#[cfg(target_os = "macos")]
+fn codex_keychain_accounts() -> Vec<String> {
+    use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+    ItemSearchOptions::new()
+        .class(ItemClass::generic_password())
+        .service("Codex MCP Credentials")
+        .load_attributes(true)
+        .limit(Limit::All)
+        .search()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| r.simplify_dict()?.remove("acct"))
+        .collect()
+}
+
+/// Codex 的 MCP 登录记录在不在钥匙串里（只看账户名，不读口令）
 fn codex_keychain_has_oauth(server: &str) -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = server;
-        return false;
+        false
     }
     #[cfg(target_os = "macos")]
     {
-        let Ok(output) = crate::process::background_command("security")
-            .args(["find-generic-password", "-s", "Codex MCP Credentials", "-g"])
-            .output()
-        else {
-            return false;
-        };
-        let text = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let combined = format!("{text}\n{stdout}");
-        for line in combined.lines() {
-            let Some(rest) = line.split("\"acct\"").nth(1) else {
-                continue;
-            };
-            let Some(blob) = rest.split("=\"").nth(1).and_then(|s| s.split('"').next()) else {
-                continue;
-            };
-            if codex_oauth_account_is(blob, server) {
-                return true;
-            }
-        }
-        false
+        keychain_accounts_have(&codex_keychain_accounts(), server)
     }
 }
 

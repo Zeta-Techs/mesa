@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  listSameAgentPeers,
-  profileQuotaKind,
-  resolveChatQuotaView,
-} from "../src/chat-quota.ts";
+import { profileQuotaKind, resolveChatQuotaView } from "../src/chat-quota.ts";
 import type { Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
 
 function makeProfile(overrides: Partial<Profile>): Profile {
@@ -221,39 +217,4 @@ test("profileQuotaKind：区分官方套餐、网关套餐与 New API 钱包", (
     profileQuotaKind(makeProfile({ agent: "gemini", accountType: "official" }), gateways),
     null,
   );
-});
-
-test("listSameAgentPeers：优先同类型且已用比例更低的备选号，排除隐藏项与自身", () => {
-  const cur = makeProfile({ id: "a1", name: "主力", agent: "agy", accountType: "official" });
-  const a2 = makeProfile({ id: "a2", name: "备用高", agent: "agy", accountType: "official" });
-  const a3 = makeProfile({ id: "a3", name: "备用低", agent: "agy", accountType: "official" });
-  const aHidden = makeProfile({ id: "a4", name: "隐藏", agent: "agy", accountType: "official" });
-  const gw = makeProfile({
-    id: "g1",
-    name: "网关",
-    agent: "agy",
-    accountType: "gateway",
-    hasKey: true,
-  });
-  const planRows: PlanQuotaDto[] = [
-    makePlanRow({
-      gatewayId: "official:agy:a2",
-      bindingId: "a2",
-      provider: "agy",
-      windows: [{ window: "five_hour", usedPercent: 75, resetsAt: null, used: null, total: null }],
-    }),
-    makePlanRow({
-      gatewayId: "official:agy:a3",
-      bindingId: "a3",
-      provider: "agy",
-      windows: [{ window: "five_hour", usedPercent: 18, resetsAt: null, used: null, total: null }],
-    }),
-  ];
-  const peers = listSameAgentPeers(cur, [cur, a2, a3, aHidden, gw], planRows, ["a4"]);
-  assert.deepEqual(
-    peers.map((p) => p.profile.id),
-    ["a3", "a2", "g1"],
-  );
-  assert.equal(peers[0].remainPct, 82);
-  assert.equal(peers[1].tone, "warn");
 });

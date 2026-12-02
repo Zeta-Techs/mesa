@@ -71,12 +71,11 @@ export interface Profile {
   officialRef?: OfficialAccountRef | null;
 }
 
-export type OfficialAccountMode = "default" | "isolatedDir" | "managedSnapshot";
+export type OfficialAccountMode = "default" | "isolatedDir";
 
 export interface OfficialAccountRef {
   mode: OfficialAccountMode;
   localDirId?: string | null;
-  snapshotId?: string | null;
   accountHint?: string | null;
 }
 
@@ -89,7 +88,6 @@ export interface OfficialBindingStatusDto {
   detail: string | null;
   email: string | null;
   plan: string | null;
-  isActiveSlot: boolean | null;
   loginCommand: string | null;
   loginEnv: Record<string, string>;
   isolatedDir: string | null;
@@ -100,13 +98,6 @@ export interface CreateOfficialAccountResult {
   loginCommand: string | null;
   loginEnv: Record<string, string>;
   alreadyConnected: boolean;
-}
-
-export interface AgyActiveSessionDto {
-  tabId: string;
-  bindingId: string;
-  snapshotId: string | null;
-  label: string;
 }
 
 export type ProbeStatus = "never" | "passed" | "failed";
@@ -406,8 +397,8 @@ export interface PlanQuotaDto {
   bindingId?: string | null;
   /** 账号区分副标题（如邮箱/组织名） */
   accountHint?: string | null;
-  /** 仅 Antigravity 托管账号：系统钥匙串当前是否正激活该号 */
-  isActiveSlot?: boolean | null;
+  /** 这一行按设计就没有数据时的说明（不是出错）：这家不提供官方额度、要先配出网代理等，用中性色显示 */
+  note?: string | null;
 }
 
 /** 网关余额（用量页「网关余额」卡）：New API 预付钱包，与订阅余量并列 */
@@ -811,12 +802,6 @@ export interface ImportPreviewDto {
   appVersion: string;
   entries: ImportPreviewEntryDto[];
   codexBindings: CodexBindingDto[];
-}
-
-export interface ImportDecisionDto {
-  index: number;
-  skip: boolean;
-  targetDir: string | null;
 }
 
 export interface ImportItemReportDto {
@@ -2491,49 +2476,6 @@ export type GrantNetwork = "mesa_only" | "academic" | "open";
 export interface ScheduleGrant {
   network: GrantNetwork;
   budgetUsd?: number | null;
-}
-
-export interface CreateScheduleInput {
-  name?: string;
-  projectRoot: string;
-  skill?: string;
-  profileId?: string | null;
-  /** 任务钉住的模型；空 = 名单第一 */
-  model?: string | null;
-  frequency: string;
-  weekday?: number | null;
-  intervalHours?: number | null;
-  hour: number;
-  minute: number;
-  skipIfUnreviewed?: boolean | null;
-  timeoutMinutes?: number | null;
-  /** 固定不传。旧客户端若还带着，后端仍能收下，界面不再提供。 */
-  linkedStep?: string | null;
-  /** 事件规则（有它就不按时间跑） */
-  event?: EventRuleDto | null;
-}
-
-/** 更新补丁：字段全可选（不传 = 不改）。profileId 清掉必须传**空串**——后端 Option<Option>
- *  语义下显式 null 与缺失同为「不改」（scheduler.rs 测试钉死），发 null 的清除会静默失效 */
-export interface UpdateSchedulePatch {
-  name?: string;
-  skill?: string;
-  profileId?: string | null;
-  frequency?: string;
-  weekday?: number | null;
-  intervalHours?: number | null;
-  hour?: number;
-  minute?: number;
-  enabled?: boolean;
-  skipIfUnreviewed?: boolean;
-  /** 0 = 回到默认 30 分钟 */
-  timeoutMinutes?: number;
-  /** 传 null 清掉旧的关联步骤。 */
-  linkedStep?: string | null;
-  /** 事件规则：「record」只记录 /「run」直接跑 */
-  eventMode?: string;
-  /** 事件规则每周花费上限（美元）；0 = 不设 */
-  eventWeeklyCapUsd?: number;
 }
 
 /** 新建巡检技能：确认落盘前的草稿（.ccode/drafts/watch-*.meta.json） */

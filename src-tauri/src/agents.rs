@@ -574,6 +574,29 @@ fn claude_auth_status() -> Option<(bool, String, Option<i64>)> {
     Some((logged_in, method, v.get("loginExpiresAt").and_then(expiry_epoch_secs)))
 }
 
+/// 问 Claude Code 一条子命令（`auth status --json`、`auth logout`），且让它看不到网关令牌：
+/// 隔离目录带 `CLAUDE_CONFIG_DIR`、令牌类变量置空；默认目录被 settings.json / 环境变量里的令牌遮住时走中性环境（同 `claude_auth_status`）。
+/// official_cli.rs 用它拿官方账号的登录与套餐，不读钥匙串
+pub(crate) fn claude_cli_output(
+    args: &[&str],
+    config_dir: Option<&std::path::Path>,
+    timeout: std::time::Duration,
+) -> Option<String> {
+    let path = resolve_binary("claude")?;
+    match config_dir {
+        Some(dir) => {
+            let mut envs: Vec<(String, String)> = crate::settings::official_outbound_env();
+            for k in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] {
+                envs.push((k.to_string(), String::new()));
+            }
+            envs.push(("CLAUDE_CONFIG_DIR".into(), dir.to_string_lossy().into_owned()));
+            cli_output_with_env(&path, args, &envs, timeout)
+        }
+        None if claude_token_shadowed() => cli_output_neutral_claude(&path, args, timeout),
+        None => cli_output_with_timeout(&path, args, timeout),
+    }
+}
+
 /// 到期时间读成秒：ISO 时间串，或数字（毫秒 / 秒）。格式认不出返回 None（不猜）
 fn expiry_epoch_secs(v: &serde_json::Value) -> Option<i64> {
     if let Some(s) = v.as_str() {
@@ -1035,7 +1058,6 @@ pub(crate) fn claude_model_env(profile: &Profile, model: Option<&str>, user_keys
     // 空槽只在绑定列了模型（第三方网关）时补：没列模型 = 用 Claude 自己的别名映射，不去改它
     let slot_fill = if profile.models.is_empty() { None } else { fill };
     // 连接里「模型分工」指定的后台小模型 / 子 Agent 模型（RoleModels）：指定了就用，没指定跟主模型
-    let small = profile.role_models.small.as_deref();
     let subagent = profile.role_models.subagent.as_deref();
     let display = |m: &str| {
         profile
@@ -3548,18 +3570,14 @@ pub(crate) fn agy_official_settings_model(model: &str) -> Option<String> {
         .map(|(_, display)| (*display).to_string())
 }
 
-/// `agy models` 的输出。本机确定未登录或令牌已过期时不跑：未登录或静默刷新失败的 `agy models` 会转去交互式 OAuth、
-/// 自己弹出浏览器登录页，而 Mesa 几秒后就杀掉进程，回调成了死路（official_accounts::agy_safe_for_cli_probe）。
+/// `agy models` 的输出。本机确定没有 Antigravity 登录凭据时不跑：未登录的 `agy models` 会转去交互式 OAuth、
+/// 自己弹出浏览器登录页，而 Mesa 几秒后就杀掉进程，回调成了死路（official_accounts::agy_credential_present）。
 /// 查官方状态、启动、换模型显示名这几处都走这里
 fn agy_models_output(path: &std::path::Path, timeout: std::time::Duration) -> Option<String> {
-    if !crate::official_accounts::agy_safe_for_cli_probe()
-        || crate::settings::official_proxy_down().is_some()
-    {
+    if crate::official_accounts::agy_credential_present() == Some(false) {
         return None;
     }
-    // 上限卡在 9 秒内（短于 agy 内部 10 秒 keyringAuth 静默超时），防后台探针落入浏览器 OAuth
-    let capped = timeout.min(std::time::Duration::from_secs(9));
-    cli_output_with_env(path, &["models"], &agy_models_probe_env(), capped)
+    cli_output_with_env(path, &["models"], &agy_models_probe_env(), timeout)
 }
 
 fn agy_models_probe_env() -> Vec<(String, String)> {
@@ -7083,38 +7101,6 @@ pub async fn new_external_terminal(
 /// Unsupported（目前仅 kimi）报错，由前端改为复制指令文本。
 /// 与 resume 命令同一口径：不带 profile env，外部用的是用户全局配置。
 // 运行路径仅 unix（sh 引号口径）；Windows 仅测试调用
-#[cfg_attr(not(any(unix, test)), allow(dead_code))]
-fn digest_command_line_with(
-    agent_id: &str,
-    cwd: &str,
-    prompt: &str,
-    binary: &str,
-) -> Result<String, String> {
-    let mut cmd = format!(
-        "cd {} && {}",
-        sh_quote_if_needed(cwd),
-        sh_quote_if_needed(binary)
-    );
-    match agent_spec(agent_id).map(|s| s.prompt_inject) {
-        Some(crate::agent_specs::PromptInject::Positional) => {
-            cmd.push(' ');
-            cmd.push_str(&sh_quote_if_needed(prompt));
-        }
-        Some(crate::agent_specs::PromptInject::Flag(flag)) => {
-            cmd.push(' ');
-            cmd.push_str(flag);
-            cmd.push(' ');
-            cmd.push_str(&sh_quote_if_needed(prompt));
-        }
-        Some(crate::agent_specs::PromptInject::Unsupported) => {
-            return Err(format!(
-                "{agent_id} 无启动注入参数，简报指令需启动后手动发送"
-            ));
-        }
-        None => return Err(format!("未知 agent: {agent_id}")),
-    }
-    Ok(cmd)
-}
 
 /// PowerShell 方言的提炼接力命令行（镜像 windows_resume_command_line）
 #[cfg(any(windows, test))]
@@ -7137,46 +7123,6 @@ fn windows_digest_command_line(
         None => return Err(format!("未知 agent: {agent_id}")),
     };
     Ok(windows_ps_invoke(cwd, binary, extra))
-}
-
-/// 复制用：提炼接力的外部续作命令行（裸命令名，同 session_resume_command 口径）
-#[tauri::command]
-pub fn session_digest_command(agent_id: &str, cwd: &str, prompt: &str) -> Result<String, String> {
-    let binary = binary_for(agent_id).ok_or_else(|| format!("未知 agent: {agent_id}"))?;
-    #[cfg(target_os = "windows")]
-    return windows_digest_command_line(agent_id, cwd, prompt, &windows_paste_binary(binary));
-    #[cfg(not(target_os = "windows"))]
-    digest_command_line_with(agent_id, cwd, prompt, binary)
-}
-
-/// 在外部终端应用中以「读简报续作」开新会话；使用与内嵌启动相同的 profile 注入计划。
-#[tauri::command]
-pub async fn digest_external_terminal(
-    app: tauri::AppHandle,
-    agent_id: String,
-    cwd: String,
-    prompt: String,
-    profile_id: Option<String>,
-    model: Option<String>,
-    full_access: Option<bool>,
-) -> Result<(), String> {
-    open_external_off_main(app, move |store| {
-        open_external_profiled(
-            store,
-            &agent_id,
-            profile_id.as_deref(),
-            None,
-            None,
-            model.as_deref(),
-            None,
-            &cwd,
-            None,
-            Some(&prompt),
-            None,
-            full_access,
-        )
-    })
-    .await
 }
 
 /// 应用装在哪：/Applications 或用户自己的 ~/Applications（不用管理员权限装的 iTerm / Ghostty 常在后者，
@@ -8232,28 +8178,6 @@ fn claude_identity(v: &serde_json::Value) -> (Option<String>, Option<String>) {
     )
 }
 
-/// ~/.codex/auth.json：只解 tokens.id_token 的载荷段取 (chatgpt_plan_type, email)，令牌本身不出这个函数
-fn codex_identity(v: &serde_json::Value) -> (Option<String>, Option<String>) {
-    use base64::Engine as _;
-    let claims = (|| {
-        let token = v.get("tokens")?.get("id_token")?.as_str()?;
-        let payload = token.split('.').nth(1)?;
-        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(payload.trim_end_matches('='))
-            .ok()?;
-        serde_json::from_slice::<serde_json::Value>(&bytes).ok()
-    })();
-    let Some(claims) = claims else { return (None, None) };
-    (
-        claims
-            .get("https://api.openai.com/auth")
-            .and_then(|a| a.get("chatgpt_plan_type"))
-            .and_then(|x| x.as_str())
-            .and_then(plan_label),
-        email_of(claims.get("email")),
-    )
-}
-
 /// `cursor-agent status` 的「✓ Logged in as a@b.com」
 fn cursor_email(line: &str) -> Option<String> {
     let rest = line.split("Logged in as").nth(1)?;
@@ -8289,7 +8213,7 @@ fn grok_plan(v: &serde_json::Value) -> Option<String> {
         .and_then(plan_label)
 }
 
-/// 已登录账号的 (套餐, 邮箱)：各家实测过的来源（2026-10-28 本机核对）；读不到的就 None，不猜。
+/// 已登录账号的 (套餐, 邮箱)：各家实测过的来源（2026-10-28 本机核对；2026-12-01 起不解任何令牌）；读不到的就 None，不猜。
 /// Gemini 本地只存当前账号邮箱，套餐（Code Assist 档位）要联网问，不取
 fn official_identity(agent_id: &str, home: &std::path::Path) -> (Option<String>, Option<String>) {
     let read = |rel: &str| -> Option<serde_json::Value> {
@@ -8297,7 +8221,10 @@ fn official_identity(agent_id: &str, home: &std::path::Path) -> (Option<String>,
     };
     match agent_id {
         "claude-code" => read(".claude.json").map(|v| claude_identity(&v)).unwrap_or_default(),
-        "codex" => read(".codex/auth.json").map(|v| codex_identity(&v)).unwrap_or_default(),
+        // 不解 auth.json 里的 id_token：问 Codex app-server 的 account/read（本地读，official_cli::codex_identity）
+        "codex" => crate::official_cli::codex_identity(&home.join(".codex"))
+            .map(|(email, plan)| (plan.as_deref().and_then(plan_label), email))
+            .unwrap_or_default(),
         "grok" => (
             read(".grok/settings_cache.json").and_then(|v| grok_plan(&v)),
             read(".grok/auth.json").and_then(|v| grok_email(&v)),
@@ -8321,7 +8248,7 @@ pub(crate) fn official_account_status_sync_pub(agent_id: &str) -> OfficialAccoun
 /// 子进程探测型官方账号（agy / claude-code / cursor）的短期已登录缓存（60 秒）：
 /// 每次新开标签都会调 `official_account_status`，无缓存时每次跑 2–5 秒子进程（`agy models` / `claude auth status`），
 /// 导致点「与 AI 商量一下」跳到新对话页后白等几秒才发开场话。
-/// 只缓存 `connected == true`（未登录永不缓存，登完马上能认出）；切号 / 捕获账号时主动失效。
+/// 只缓存 `connected == true`（未登录永不缓存，登完马上能认出）。
 static OFFICIAL_STATUS_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, OfficialAccountStatusDto)>>,
 > = std::sync::OnceLock::new();
@@ -8352,14 +8279,6 @@ fn store_official_status(agent_id: &str, st: &OfficialAccountStatusDto) {
         .lock()
     {
         guard.insert(agent_id.to_string(), (std::time::Instant::now(), st.clone()));
-    }
-}
-
-pub(crate) fn invalidate_official_status_cache(agent_id: &str) {
-    if let Some(m) = OFFICIAL_STATUS_CACHE.get() {
-        if let Ok(mut guard) = m.lock() {
-            guard.remove(agent_id);
-        }
     }
 }
 

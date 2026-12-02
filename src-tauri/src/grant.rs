@@ -54,18 +54,11 @@ pub struct Grant {
     pub budget_usd: Option<f64>,
 }
 
+#[cfg(test)]
 impl Grant {
     /// 没设授权的老路径（目标无头运行等）：照旧全权限
     pub fn legacy_open() -> Self {
         Grant { network: Network::Open, budget_usd: None }
-    }
-
-    pub fn network_label(&self) -> &'static str {
-        match self.network {
-            Network::MesaOnly => "不联网",
-            Network::Academic => "只访问学术网站",
-            Network::Open => "不限制",
-        }
     }
 }
 

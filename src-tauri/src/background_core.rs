@@ -424,11 +424,6 @@ fn stop_locked() -> Result<(), String> {
     Err("后台尚未停止，未继续更新或删除；请稍后重试".into())
 }
 
-pub(crate) fn stop() -> Result<(), String> {
-    let _guard = LIFECYCLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    stop_locked()
-}
-
 /// 更新 / 卸载前停后台：停成后本进程不再拉起它（新版本启动时会按开关重新拉起）
 pub(crate) fn stop_for_exit() -> Result<(), String> {
     let _guard = LIFECYCLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());

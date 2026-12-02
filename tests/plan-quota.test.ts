@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   planSwipeTarget,
@@ -10,8 +11,6 @@ import {
   formatResetCountdown,
   formatResetPoint,
   gatewayHasPlanQuota,
-  planAbsoluteQuotaLine,
-  planAbsoluteQuotaPair,
   planAccountSuffix,
   planCapsuleLabel,
   planPrimaryWindowIndex,
@@ -22,7 +21,6 @@ import {
   planLevelLabel,
   planQuotaDataAt,
   planResetCardHighlight,
-  planResetFootnote,
   planResetClock,
   planResetRemain,
   planTabLabel,
@@ -257,36 +255,12 @@ test("配额点数格式化：千分位手写（不依赖 locale），小数留�
 });
 
 test("绝对值行：只给百分比（或只给总量）不摆半截数", () => {
-  assert.equal(planAbsoluteQuotaPair(80000, 140000), "80,000 / 140,000");
-  assert.equal(planAbsoluteQuotaLine(0, 28000), "已用 0 / 28,000");
-  assert.equal(planAbsoluteQuotaLine(null, 28000), null);
-  assert.equal(planAbsoluteQuotaLine(5, null), null);
-  assert.equal(planAbsoluteQuotaLine(null, null), null);
-  // 超发在卡面封顶，避免 140,023 / 140,000 看起来像坏了
-  assert.equal(planAbsoluteQuotaPair(140023, 140000), "140,000 / 140,000");
-  assert.equal(planAbsoluteQuotaLine(140023, 140000), "已用 140,000 / 140,000");
   // 剩余绝对值：80k / 140k → 剩 60k；0 用量 → 满总量；超发封底 0
   assert.equal(planRemainingQuotaPair(80000, 140000), "60,000 / 140,000");
   assert.equal(planRemainingQuotaPair(0, 28000), "28,000 / 28,000");
   assert.equal(planRemainingQuotaPair(140023, 140000), "0 / 140,000");
   assert.equal(planRemainingQuotaPair(null, 28000), null);
   assert.equal(planRemainingQuotaPair(5, null), null);
-});
-
-test("重置脚注：时间点 + 倒计时同屏（不再只藏在悬停）", () => {
-  const in20h = new Date(2026, 8, 20, 8, 5, 0).getTime();
-  assert.equal(
-    planResetFootnote(in20h, NOW),
-    "09-20 08:05:00 重置（还有 20 小时 5 分）",
-  );
-  const in6d = new Date(2026, 8, 26, 15, 0, 0).getTime();
-  assert.equal(
-    planResetFootnote(in6d, NOW),
-    "09-26 15:00:00 重置（还有 7 天 3 小时）",
-  );
-  // 已过时间点不带括号（避免「…重置（已到重置时间）」这种同义重复）
-  assert.equal(planResetFootnote(NOW - 1, NOW), "11:59:59 重置");
-  assert.equal(planResetFootnote(null, NOW), null);
 });
 
 test("卡面倒计时只写还剩多久，时刻放悬停", () => {
@@ -338,6 +312,16 @@ test("骨架占位判定与后端探测同口径", () => {
   assert.ok(!gatewayHasPlanQuota(gw("https://api.deepseek.com/v1")));
   assert.ok(!gatewayHasPlanQuota(gw("https://api.moonshot.cn/v1")));
   assert.ok(!gatewayHasPlanQuota({ slots: null }));
+});
+
+test("编程套餐端点识别与后端 is_coding_plan_url 共读 tests/fixtures/coding-plan-urls.json", () => {
+  const doc = JSON.parse(readFileSync("tests/fixtures/coding-plan-urls.json", "utf8")) as {
+    cases: { url: string; plan: boolean }[];
+  };
+  assert.ok(doc.cases.length >= 10);
+  for (const c of doc.cases) {
+    assert.equal(gatewayHasPlanQuota({ slots: { openai: c.url } }), c.plan, c.url);
+  }
 });
 
 test("缓存数据标注", () => {

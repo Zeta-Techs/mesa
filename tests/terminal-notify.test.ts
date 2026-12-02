@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  notificationTitle,
-  takeTerminalNotifications,
-} from "../src/terminal-notify.ts";
+import { takeTerminalNotifications } from "../src/terminal-notify.ts";
 
 test("OSC 9 和 OSC 777 抽出标题，不留在画面文字里", () => {
   const taken = takeTerminalNotifications("前\x1b]9;做完了\x07后\x1b]777;notify;标题\x1b\\");
@@ -20,9 +17,6 @@ test("OSC 9;4 进度序列不是通知（kimi/grok/codebuddy 高频发送），�
   assert.deepEqual(taken.titles, []);
   assert.equal(taken.text, "跑完");
   assert.deepEqual(taken.progress, { state: 0, progress: 0 });
-  assert.equal(notificationTitle("4;3"), null);
-  // 畸形形态（状态非数字）也属于进度家族：吞掉，绝不漏成标题「4;x」
-  assert.equal(notificationTitle("4;x"), null);
   assert.deepEqual(takeTerminalNotifications("\x1b]9;4;x\x07t").titles, []);
 });
 

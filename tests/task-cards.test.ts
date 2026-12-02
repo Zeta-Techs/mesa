@@ -102,15 +102,9 @@ test("taskMdEditorReduce：脏态防覆盖，重置恢复跟随拼装", () => {
   assert.deepEqual(st, { text: "默认v5", dirty: false });
 });
 
-
 // ===== 人工事项 =====
 
-import {
-  blockingHumanTasks,
-  closingHumanTasks,
-  humanTimingLabel,
-  pendingHumanTasks,
-} from "../src/task-cards.ts";
+import { blockingHumanTasks, closingHumanTasks, pendingHumanTasks } from "../src/task-cards.ts";
 import type { HumanTaskStateDto } from "../src/types.ts";
 
 function ht(partial: Partial<HumanTaskStateDto>): HumanTaskStateDto {
@@ -127,13 +121,6 @@ function ht(partial: Partial<HumanTaskStateDto>): HumanTaskStateDto {
     ...partial,
   };
 }
-
-test("humanTimingLabel：三档白话标签，未知值按进行中", () => {
-  assert.equal(humanTimingLabel("before"), "开始前");
-  assert.equal(humanTimingLabel("during"), "进行中");
-  assert.equal(humanTimingLabel("after"), "收尾");
-  assert.equal(humanTimingLabel("whenever"), "进行中");
-});
 
 test("pending/blocking/closing：按步骤过滤未完成，blocking 只收开工前，closing 只收收尾", () => {
   const states = [

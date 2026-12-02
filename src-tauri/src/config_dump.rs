@@ -137,14 +137,6 @@ fn build_dump(project_root: Option<String>) -> Result<String, String> {
     render_dump(&collect_dump(project_root)?)
 }
 
-/// 当前生效配置快照（pretty JSON 字符串，已脱敏）
-#[tauri::command]
-pub async fn dump_effective_config(project_root: Option<String>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || build_dump(project_root))
-        .await
-        .map_err(|e| format!("生成配置快照失败: {e}"))?
-}
-
 /// 导出到 ~/Downloads/ccode-exports/ccode-effective-config-<时间戳>.json，返回文件路径
 /// （交互口径与 export_app_log / export_diagnostics_bundle 一致：一键落盘，不弹对话框）
 #[tauri::command]

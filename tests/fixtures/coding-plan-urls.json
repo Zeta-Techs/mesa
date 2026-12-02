@@ -1,0 +1,25 @@
+{
+  "_doc": "编程套餐端点识别的前后端共读夹具：src-tauri/src/subscription_quota.rs is_coding_plan_url（额度查询、网关测试不直连、后台自动挑连接排除都用它）与 src/plan-quota.ts gatewayHasPlanQuota 都按这份逐条比对（subscription_quota.rs 测试、tests/plan-quota.test.ts）。按域名认，智谱 /api/anthropic 两种计费共用、MiniMax 套餐与按量同址，认不出时按套餐处理。改规则先改这里，两边测试都要绿。",
+  "cases": [
+    { "url": "https://open.bigmodel.cn/api/anthropic", "plan": true },
+    { "url": "https://open.bigmodel.cn/api/coding/paas/v4", "plan": true },
+    { "url": "https://open.bigmodel.cn/api/paas/v4", "plan": true },
+    { "url": "https://open.bigmodel.cn/api/v1", "plan": true },
+    { "url": "https://api.z.ai/api/paas/v4", "plan": true },
+    { "url": "https://api.z.ai/api/coding/paas/v4", "plan": true },
+    { "url": "https://api.kimi.com/coding/", "plan": true },
+    { "url": "https://api.kimi.com/coding/v1", "plan": true },
+    { "url": "https://api.kimi.ai/coding/v1", "plan": true },
+    { "url": "https://api.minimax.cn/anthropic", "plan": true },
+    { "url": "https://api.minimaxi.com/v1", "plan": true },
+    { "url": "https://api.minimax.io/anthropic", "plan": true },
+    { "url": "HTTPS://API.KIMI.COM/CODING/V1", "plan": true },
+    { "url": "https://api.moonshot.cn/v1", "plan": false },
+    { "url": "https://api.deepseek.com/v1", "plan": false },
+    { "url": "https://api.deepseek.com/anthropic", "plan": false },
+    { "url": "https://dashscope.aliyuncs.com/compatible-mode/v1", "plan": false },
+    { "url": "https://ent.zetatechs.com/v1", "plan": false },
+    { "url": "http://127.0.0.1:8080/v1", "plan": false },
+    { "url": "", "plan": false }
+  ]
+}

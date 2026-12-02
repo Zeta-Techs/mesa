@@ -787,22 +787,6 @@ impl ProfileStore {
             }) {
                 return Err("该 Agent 已有默认官方账号绑定；如需添加更多账号请使用「添加官方账号」".into());
             }
-            if input.agent == "agy"
-                && bindings.iter().any(|b| {
-                    b.agent == "agy"
-                        && b.kind == BindingKind::Official
-                        && b.official_ref
-                            .as_ref()
-                            .is_some_and(|r| {
-                                r.mode == crate::official_accounts::OfficialAccountMode::ManagedSnapshot
-                            })
-                })
-            {
-                return Err(
-                    "Antigravity 已收录托管官方账号；如需接入更多账号请点组头的「＋ 添加官方号」"
-                        .into(),
-                );
-            }
             let binding = Binding {
                 id: uuid::Uuid::new_v4().to_string(),
                 agent: input.agent,
@@ -1115,7 +1099,7 @@ impl ProfileStore {
         Ok(profile)
     }
 
-    /// 解绑。不删网关、不动密钥；若为附加官方账号（隔离目录或 agy 托管快照），同步清理 Mesa 侧本地副本。
+    /// 解绑。不删网关、不动密钥；若为附加官方账号（隔离目录），同步清理 Mesa 侧本地目录。
     pub fn delete(&self, id: &str) -> Result<(), String> {
         let _g = store_lock()?;
         self.ensure_split_locked()?;
@@ -1130,11 +1114,6 @@ impl ProfileStore {
                         crate::official_accounts::OfficialAccountMode::IsolatedDir => {
                             if let Some(dir_id) = r.local_dir_id.as_deref() {
                                 let _ = crate::official_accounts::remove_isolated_dir(&b.agent, dir_id);
-                            }
-                        }
-                        crate::official_accounts::OfficialAccountMode::ManagedSnapshot => {
-                            if let Some(sid) = r.snapshot_id.as_deref() {
-                                let _ = crate::official_accounts::agy_delete_snapshot(sid);
                             }
                         }
                         crate::official_accounts::OfficialAccountMode::Default => {}
@@ -1157,7 +1136,7 @@ impl ProfileStore {
         Ok(())
     }
 
-    /// 创建附加官方账号绑定（Claude/Codex 隔离目录，或 Antigravity 托管快照）
+    /// 创建附加官方账号绑定（目录隔离的六家）
     pub fn create_official_with_ref(
         &self,
         agent: &str,
@@ -1193,87 +1172,16 @@ impl ProfileStore {
         Ok(profile)
     }
 
-    /// 将指定 Agent 现有的裸默认「官方账号」绑定原地升级为托管/指定官方引用（保留 ID、模型与所有引用，避免留出重复默认行）
-    pub fn upgrade_default_official_to_ref(
-        &self,
-        agent: &str,
-        name: &str,
-        official_ref: crate::official_accounts::OfficialAccountRef,
-    ) -> Result<Option<Profile>, String> {
+    /// 旧版 Antigravity 托管快照连接退役（`official_accounts::retire_agy_snapshots`）：持锁改写、有改动才落盘
+    pub fn retire_agy_snapshot_refs(&self) -> Result<usize, String> {
         let _g = store_lock()?;
         self.ensure_split_locked()?;
         let mut bindings = crate::gateway_store::load_bindings()?;
-        let Some(b) = bindings.iter_mut().find(|b| {
-            b.agent == agent
-                && b.kind == BindingKind::Official
-                && b.official_ref
-                    .as_ref()
-                    .map(|r| &r.mode)
-                    .unwrap_or(&crate::official_accounts::OfficialAccountMode::Default)
-                    == &crate::official_accounts::OfficialAccountMode::Default
-        }) else {
-            return Ok(None);
-        };
-        let clean_name = name.trim();
-        if !clean_name.is_empty() {
-            b.name = clean_name.to_string();
+        let n = crate::official_accounts::strip_legacy_agy_refs(&mut bindings);
+        if n > 0 {
+            crate::gateway_store::save_bindings(&bindings)?;
         }
-        b.official_ref = Some(official_ref);
-        let profile = crate::gateway_store::materialize(b, None, None);
-        crate::profile_validation::validate_profile_fields(&profile)?;
-        crate::gateway_store::save_bindings(&bindings)?;
-        Ok(Some(profile))
-    }
-
-    /// 更新官方账号绑定的展示名或账号提示（如登录后回填邮箱）
-    pub fn update_official_meta(
-        &self,
-        id: &str,
-        name: Option<&str>,
-        account_hint: Option<&str>,
-    ) -> Result<Profile, String> {
-        let _g = store_lock()?;
-        self.ensure_split_locked()?;
-        let mut bindings = crate::gateway_store::load_bindings()?;
-        let b = bindings
-            .iter_mut()
-            .find(|b| b.id == id && b.kind == BindingKind::Official)
-            .ok_or_else(|| format!("官方账号绑定不存在: {id}"))?;
-        if let Some(n) = name.map(str::trim).filter(|s| !s.is_empty()) {
-            b.name = n.to_string();
-        }
-        if let Some(hint) = account_hint.map(str::trim).filter(|s| !s.is_empty()) {
-            let r = b.official_ref.get_or_insert_with(Default::default);
-            r.account_hint = Some(hint.to_string());
-        }
-        let profile = crate::gateway_store::materialize(b, None, None);
-        crate::gateway_store::save_bindings(&bindings)?;
-        Ok(profile)
-    }
-
-    pub fn clear_key(&self, id: &str) -> Result<(), String> {
-        let _g = store_lock()?;
-        self.ensure_split_locked()?;
-        let bindings = crate::gateway_store::load_bindings()?;
-        let b = bindings
-            .iter()
-            .find(|b| b.id == id)
-            .ok_or_else(|| format!("profile 不存在: {id}"))?;
-        let Some(gid) = &b.gateway_id else {
-            return Ok(());
-        };
-        let mut gateways = crate::gateway_store::load_gateways()?;
-        let old_gateways = gateways.clone();
-        if let Some(g) = gateways.iter_mut().find(|g| g.id == *gid) {
-            g.key_hint = None;
-            crate::gateway_store::invalidate_all_probes(g);
-        }
-        crate::gateway_store::save_gateways(&gateways)?;
-        if let Err(error) = delete_key(gid) {
-            let _ = crate::gateway_store::save_gateways(&old_gateways);
-            return Err(error);
-        }
-        Ok(())
+        Ok(n)
     }
 
     /// 每次用于启动即刷新 last_used_at（§6.12 E）；失败静默，不影响启动
@@ -2194,11 +2102,6 @@ pub fn delete_profile(store: tauri::State<'_, ProfileStore>, id: String) -> Resu
 }
 
 #[tauri::command]
-pub fn clear_profile_key(store: tauri::State<'_, ProfileStore>, id: String) -> Result<(), String> {
-    store.clear_key(&id)
-}
-
-#[tauri::command]
 pub fn duplicate_profile(
     store: tauri::State<'_, ProfileStore>,
     id: String,
@@ -2214,19 +2117,6 @@ pub fn copy_profile_to_agent(
     target_agent: String,
 ) -> Result<Profile, String> {
     store.copy_to_agent(&profile_id, &target_agent)
-}
-
-/// 导出全部 profile 到指定路径；密钥本体与尾号一律不导出
-#[tauri::command]
-pub fn export_profiles(store: tauri::State<'_, ProfileStore>, path: String) -> Result<(), String> {
-    let mut profiles = store.list()?;
-    for p in &mut profiles {
-        p.has_key = false;
-        p.key_hint = None;
-        p.extra_env.retain(|name, _| !sensitive_env_name(name));
-    }
-    let text = serde_json::to_string_pretty(&profiles).map_err(|e| e.to_string())?;
-    atomic_write(std::path::Path::new(&path), &text)
 }
 
 /// 从指定路径导入 profile：id 冲突换发新 id；(agent, name, base_url) 完全相同的跳过；
@@ -2731,16 +2621,6 @@ pub async fn list_gateways() -> Result<Vec<Gateway>, String> {
     tauri::async_runtime::spawn_blocking(|| ProfileStore::new()?.list_gateways())
         .await
         .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub fn merge_gateway_models(
-    store: tauri::State<'_, ProfileStore>,
-    gateway_id: String,
-    slot: String,
-    ids: Vec<String>,
-) -> Result<Gateway, String> {
-    store.merge_fetched_models(&gateway_id, &slot, ids)
 }
 
 #[tauri::command]

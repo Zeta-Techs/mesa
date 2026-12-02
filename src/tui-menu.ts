@@ -428,11 +428,6 @@ export interface MenuAnswer {
   onDone?: () => void;
 }
 
-/** 选第 target 项要按的键：方向键从当前高亮挪过去再回车，每个键单独写（Ink 一次只认一个键） */
-export function menuAnswerKeys(menu: TuiMenu, target: number): string[] {
-  return [...menuMoveKeys(menu, target), "\r"];
-}
-
 /** 只挪高亮、不回车：认准了再按（menuReadyToConfirm） */
 export function menuMoveKeys(menu: TuiMenu, target: number): string[] {
   const delta = target - menu.selected;

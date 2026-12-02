@@ -990,7 +990,7 @@ fn official_provenance_marks_rows_and_splits_cost_buckets() {
 fn session_usage_aggregates_per_session_with_pricing() {
     let conn = Connection::open_in_memory().unwrap();
     ensure_usage_schema(&conn).unwrap();
-    let mut ins = |session: &str, model: &str, i: i64, o: i64, cr: i64, cw: i64| {
+    let ins = |session: &str, model: &str, i: i64, o: i64, cr: i64, cw: i64| {
         conn.execute(
             "INSERT INTO usage_daily(day, agent, model, project_path, session_id,
                  input, output, cache_read, cache_write) VALUES ('2026-08-17','claude-code',?1,'/p',?2,?3,?4,?5,?6)",

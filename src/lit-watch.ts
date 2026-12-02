@@ -306,50 +306,10 @@ export function groupEntriesByDay(
     .filter((g) => g.entries.length > 0);
 }
 
-// ===== 关键词分组 =====
-
-/** 无命中关键词条目的固定归属组名 */
-export const UNCATEGORIZED_KEYWORD = "未分类";
-
-export interface KeywordGroup {
-  keyword: string;
-  entries: WatchEntryDto[];
-}
-
 /** 关键词展示名：数据里的来源后缀不进界面——「关联推荐（S2）」显示为「关联推荐」
  *  （2026-10-16 用户反馈括号多余）。数据仍存全称留溯源，筛选/分组匹配用原值。 */
 export function watchKeywordLabel(keyword: string): string {
   return keyword.replace(/（S2）$/, "");
-}
-
-/** 按关键词分组：每条只归入 keywordsHit 的第一个关键词（多命中不重复出现），
- *  无关键词归「未分类」；组按条目数降序、同数按关键词字母序，「未分类」恒排最后；
- *  组内与日分组同口径（相关性排序 + 同级稳定序）；空组不出现 */
-export function groupEntriesByKeyword(
-  entries: readonly WatchEntryDto[],
-): KeywordGroup[] {
-  const buckets = new Map<string, WatchEntryDto[]>();
-  for (const entry of entries) {
-    const kw = entry.keywordsHit[0]?.trim() || UNCATEGORIZED_KEYWORD;
-    const bucket = buckets.get(kw);
-    if (bucket) bucket.push(entry);
-    else buckets.set(kw, [entry]);
-  }
-  const byRank = (a: WatchEntryDto, b: WatchEntryDto) =>
-    relevanceRank(a.relevance) - relevanceRank(b.relevance);
-  return [...buckets.entries()]
-    .map(([keyword, list]) => ({
-      keyword,
-      entries: [...list].sort(byRank),
-    }))
-    .sort((a, b) => {
-      if (a.keyword === UNCATEGORIZED_KEYWORD) return 1;
-      if (b.keyword === UNCATEGORIZED_KEYWORD) return -1;
-      return (
-        b.entries.length - a.entries.length ||
-        a.keyword.localeCompare(b.keyword)
-      );
-    });
 }
 
 // ===== 来源展示名 =====
@@ -396,40 +356,6 @@ function weekStart(d: Date): Date {
   return new Date(day.getFullYear(), day.getMonth(), day.getDate() - back);
 }
 
-/** 近 weeks 周每周命中计数（旧→新，含 0 计数的周；无 date 的条目不知道归哪周，不计） */
-export function weeklyBuckets(
-  entries: readonly WatchEntryDto[],
-  weeks = 8,
-  now: Date = new Date(),
-): WeekBucket[] {
-  const thisWeek = weekStart(now);
-  const starts: Date[] = [];
-  for (let i = weeks - 1; i >= 0; i--) {
-    starts.push(
-      new Date(
-        thisWeek.getFullYear(),
-        thisWeek.getMonth(),
-        thisWeek.getDate() - i * 7,
-      ),
-    );
-  }
-  const counts = new Map<string, number>();
-  for (const entry of entries) {
-    if (!entry.date) continue;
-    const day = parseLocalDay(entry.date);
-    if (!day) continue;
-    const key = localDayKey(weekStart(day));
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return starts.map((start) => ({
-    start,
-    label: `${start.getMonth() + 1}月${start.getDate()}日周`,
-    count: counts.get(localDayKey(start)) ?? 0,
-    key: localDayKey(start),
-    recommendedCount: 0,
-  }));
-}
-
 /** 上海日历日 YYYY-MM-DD。巡检批次只认这个，不用论文发表日期。 */
 export function shanghaiDay(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -462,20 +388,6 @@ export function undatedWatchRuns(
     }
   }
   return [...days].sort().map((day) => ({ day }));
-}
-
-/** 缺日期与确实为零分开呈现；趋势仍统计全部命中，不受忽略/筛选影响。 */
-export function weeklyTrend(
-  entries: readonly WatchEntryDto[],
-  weeks = 8,
-  now: Date = new Date(),
-): {
-  buckets: WeekBucket[];
-  undatedCount: number;
-  showChart: boolean;
-  note: string | null;
-} {
-  return { ...trendSummary(entries, "week", now), buckets: weeklyBuckets(entries, weeks, now) };
 }
 
 // ===== 趋势图多粒度（天/周/月，2026-10-14） =====
@@ -644,41 +556,6 @@ export function trendSummary(
   };
 }
 
-// ===== PDF 直链 =====
-
-/** 全文 PDF 直链：arXiv abs 页 → pdf 直链；其余 http(s) 原样；非 http(s)（空串/DOI 等）返回 null */
-export function pdfUrlFor(url: string): string | null {
-  const u = url.trim();
-  if (!/^https?:\/\//i.test(u)) return null;
-  const abs = /^https?:\/\/(?:www\.)?arxiv\.org\/abs\/([^?#]+)/i.exec(u);
-  if (abs) return `https://arxiv.org/pdf/${abs[1]}`;
-  return u;
-}
-
-// ===== 全文可得性 =====
-
-/** 全文链接分类：pdf = 开放获取直链（可下载）；source = 出版商落地页/DOI（只能打开来源）；none = 无链接 */
-export type FulltextLink =
-  | { kind: "pdf"; url: string }
-  | { kind: "source"; url: string }
-  | { kind: "none" };
-
-/** 判定命中的全文可得性，供「↓ 全文 / ↗ 来源」按钮分流：
- *  只有 arXiv abs 页与 .pdf 结尾的 URL 视为可直接下载；DOI、doi.org 及其他 http(s) 落地页
- *  一律当来源页（直链下载也过不了后端 %PDF- 魔数校验），前端直接给「来源」入口，不摆装死的下载钮 */
-export function fulltextLinkFor(rawUrl: string): FulltextLink {
-  const u = rawUrl.trim();
-  if (/^(?:doi:\s*)?10\.\d{4,9}\/\S+$/i.test(u)) {
-    return { kind: "source", url: u };
-  }
-  if (!/^https?:\/\//i.test(u)) return { kind: "none" };
-  if (/^https?:\/\/(?:www\.)?arxiv\.org\/abs\//i.test(u)) {
-    return { kind: "pdf", url: pdfUrlFor(u)! };
-  }
-  if (/\.pdf([?#].*)?$/i.test(u)) return { kind: "pdf", url: u };
-  return { kind: "source", url: u };
-}
-
 // ===== 清单行拼装（included.md 正典与 reading-list.md 积累账同构）=====
 
 /**
@@ -753,26 +630,6 @@ export function normalizeTitle(s: string): string {
     .replace(/\s+/g, " ");
 }
 
-/** 精读条目是否已读：规范化标题与任一笔记文件名（去扩展名）互相包含即已读；
- *  无 notes 目录/无笔记（空调用方传空表）→ 全部未读。诚实回落，不做模糊猜测 */
-export function isRead(
-  entry: { title: string },
-  noteFileNames: readonly string[],
-): boolean {
-  const t = normalizeTitle(entry.title);
-  if (!t) return false;
-  return noteFileNames.some((name) => {
-    const stem = name.replace(/\.[^.]*$/, "");
-    const n = normalizeTitle(stem);
-    if (n === "" || n === t) return n !== "";
-    if (!(n.includes(t) || t.includes(n))) return false;
-    // 仅允许较长、多词标题做包含匹配，避免「review」「battery」等短片段
-    // 把另一篇论文误判成已读。
-    const shorter = n.length < t.length ? n : t;
-    return shorter.length >= 20 && shorter.split(" ").filter(Boolean).length >= 4;
-  });
-}
-
 export interface PaperNoteLink {
   notePath: string;
   noteName: string;
@@ -845,24 +702,6 @@ export function paperIsIncluded(
     const shorter = n.length < t.length ? n : t;
     return shorter.length >= 12;
   });
-}
-
-/** 精读条目对应的已下载 PDF：登记资源里 type=paper 且文件名与标题规范化互相包含 */
-export function paperResourceFor(
-  entry: { title: string },
-  resources: readonly { path: string; type: string }[],
-): string | null {
-  const t = normalizeTitle(entry.title);
-  if (!t) return null;
-  for (const r of resources) {
-    if (r.type !== "paper") continue;
-    // 后端 discover 出的路径已由 norm_path_key 统一成正斜杠，但配置文件里手写的
-    // resources.path 可能是 Windows 反斜杠，取文件名前先归一化，否则整条路径会被当成文件名参与匹配
-    const fileName = r.path.replace(/\\/g, "/").split("/").pop() ?? r.path;
-    const n = normalizeTitle(fileName.replace(/\.[^.]*$/, ""));
-    if (n !== "" && (n.includes(t) || t.includes(n))) return r.path;
-  }
-  return null;
 }
 
 // ===== 收件箱「文献」候选 =====
@@ -1001,70 +840,6 @@ export function filterLitDismissed<T extends { id: string }>(
   dismissed: ReadonlySet<string>,
 ): T[] {
   return entries.filter((e) => !dismissed.has(e.id));
-}
-
-/** 两篇是不是同一篇。规范化后互相包含，短边至少 12；
- *  两边都到 24 个字符时，开头 24 个相同也算（巡检常把标题写断）。 */
-export function titlesLookSame(a: string, b: string): boolean {
-  const left = normalizeTitle(a);
-  const right = normalizeTitle(b);
-  if (!left || !right) return false;
-  if (left === right) return true;
-  if (left.includes(right) || right.includes(left)) {
-    const shorter = left.length < right.length ? left : right;
-    return shorter.length >= 12;
-  }
-  const head = 24;
-  return left.length >= head && right.length >= head && left.slice(0, head) === right.slice(0, head);
-}
-
-/** 待获取：这次命中里 papers/ 还没有 PDF 的，加上跟进队列里对不上任何命中的。
- *  已有 PDF 的不出现。忽略的命中和跟它对上的跟进行都不出现。
- *  不看巡检有没有把跟进队列写全。 */
-export function pendingDownloads(
-  hits: readonly { id: string; title: string; url: string }[],
-  followups: readonly { title: string; url: string; note: string }[],
-  savedIds: ReadonlySet<string>,
-  dismissed: ReadonlySet<string>,
-): { key: string; title: string; url: string; note: string; entryId: string | null }[] {
-  const open = hits.filter((hit) => !dismissed.has(hit.id));
-  // 显式行类型：跟进待办没有命中条目 id（null），不能让首段 map 把 rows 推窄成 string
-  const rows: { key: string; title: string; url: string; note: string; entryId: string | null }[] = open
-    .filter((hit) => !savedIds.has(hit.id))
-    .map((hit) => {
-      const note = followups.find((item) => titlesLookSame(item.title, hit.title));
-      return {
-        key: hit.id,
-        title: hit.title,
-        url: hit.url || note?.url || "",
-        note: note?.note ?? "",
-        entryId: hit.id,
-      };
-    });
-  for (const item of followups) {
-    const same = hits.find((hit) => titlesLookSame(item.title, hit.title));
-    if (same) continue;
-    if (followupMatchesDismissed(item.title, hits, dismissed)) continue;
-    rows.push({
-      key: `f:${normalizeTitle(item.title)}`,
-      title: item.title,
-      url: item.url,
-      note: item.note,
-      entryId: null,
-    });
-  }
-  return rows;
-}
-
-/** 待人工下载与上面的命中是同一篇时，忽略后下面也消失。 */
-export function followupMatchesDismissed(
-  followupTitle: string,
-  hits: readonly { id: string; title: string }[],
-  dismissed: ReadonlySet<string>,
-): boolean {
-  return hits.some(
-    (hit) => dismissed.has(hit.id) && titlesLookSame(followupTitle, hit.title),
-  );
 }
 
 // ---- localStorage 薄层（以下依赖 DOM，不进 node 测试） ----

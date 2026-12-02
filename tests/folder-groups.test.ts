@@ -3,23 +3,11 @@ import test from "node:test";
 import {
   buildFolderTree,
   countTreeFiles,
-  fileDirKey,
   folderFoldStorageKey,
   parseExpandedFolders,
   serializeExpandedFolders,
   treeHasFolders,
 } from "../src/folder-groups.ts";
-
-test("相对路径取父目录，可剥 papers/ notes/", () => {
-  assert.equal(fileDirKey("价格.xlsx"), null);
-  assert.equal(fileDirKey("./价格.xlsx"), null);
-  assert.equal(fileDirKey("财务/价格.xlsx"), "财务");
-  assert.equal(fileDirKey("a\\b\\价格.xlsx"), "a/b");
-  assert.equal(fileDirKey("papers/a.pdf", "papers"), null);
-  assert.equal(fileDirKey("papers/综述/a.pdf", "papers"), "综述");
-  assert.equal(fileDirKey("notes/课题A/01-x.md", "notes"), "课题A");
-  assert.equal(fileDirKey("notes/01-x.md", "notes"), null);
-});
 
 test("分级树：本层文件与子文件夹并列，剥默认目录后不再套一层", () => {
   const items = [

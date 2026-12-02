@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyMention,
-  contextUsage,
   filterMesaCommands,
   lastContextSnapshot,
-  lastUserText,
   mentionQueryAt,
   typedMentionAt,
   armedMentionAt,
@@ -60,25 +58,12 @@ test("Mesa 操作按命令名前缀或中文名匹配", () => {
   assert.equal(filterMesaCommands(list, "").length, 2);
 });
 
-test("↑ 取回上一句：跳过命令行和助手消息", () => {
-  const msgs = [
-    { role: "user", blocks: [{ kind: "text", text: "第一句" }] },
-    { role: "assistant", blocks: [{ kind: "text", text: "回答" }] },
-    { role: "user", blocks: [{ kind: "command", text: "/model x" }] },
-  ];
-  assert.equal(lastUserText(msgs), "第一句");
-  assert.equal(lastUserText([]), null);
-});
-
 test("上下文用量：最后一条带用量的助手消息 ÷ 窗口；窗口未知不画", () => {
   const msgs = [
     { role: "assistant", usage: { input: 1000, cacheRead: 9000, cacheWrite: 0 } },
     { role: "user", usage: null },
     { role: "assistant", usage: { input: 2000, cacheRead: 60000, cacheWrite: 1000 } },
   ];
-  assert.deepEqual(contextUsage(msgs, 200000), { used: 63000, ratio: 0.315 });
-  assert.equal(contextUsage(msgs, null), null);
-  assert.equal(contextUsage([], 200000), null);
   assert.deepEqual(
     lastContextSnapshot([
       { role: "assistant", usage: { input: 2000, cacheRead: 78000, cacheWrite: 0 } },
@@ -96,13 +81,4 @@ test("↑ 历史：最近的在前，连着发的同一句只留一条，只认�
   assert.deepEqual(userTextHistory(msgs), ["第三句", "第二句", "第一句"]);
   assert.deepEqual(userTextHistory(msgs, 2), ["第三句", "第二句"]);
   assert.deepEqual(userTextHistory([]), []);
-});
-
-test("↑ 取回上一句：第一句前面 Mesa 塞的项目说明不取回", () => {
-  const msg = (text: string) => ({ role: "user", blocks: [{ kind: "text", text }] });
-  assert.equal(
-    lastUserText([msg("你正在项目「测试项目」中工作。\n工作方式：科研\n\n----\n\n帮我整理文献")]),
-    "帮我整理文献",
-  );
-  assert.equal(lastUserText([msg("先这样"), msg("你正在项目「测试项目」中工作。")]), "先这样");
 });

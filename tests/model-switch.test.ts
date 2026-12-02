@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   MODEL_SWITCH,
-  launchModelNote,
   looksLikeModelId,
   modelOnProfileSwitch,
   officialModelAllowed,
@@ -16,29 +15,8 @@ test("能力表只收录真实 Agent id", () => {
     assert.ok(ids.has(id), `${id} 不是已知 agent`);
 });
 
-test("单模型 CLI 一律给「只认一个模型」提示", () => {
-  for (const id of ["gemini", "qwen", "kimi"])
-    assert.match(launchModelNote(id, 1) ?? "", /只认一个模型/, id);
-});
-
 test("Grok 支持启动时列出并运行中切换多个模型", () => {
-  assert.equal(launchModelNote("grok", 3), null);
   assert.match(MODEL_SWITCH.grok.hint, /\/model|切换/);
-});
-
-test("codex 与 cursor 给各自的重启/参数提示", () => {
-  assert.match(launchModelNote("codex", 3) ?? "", /停下 AI 再接着聊/);
-  assert.match(launchModelNote("cursor", 3) ?? "", /启动参数|不能在会话/);
-});
-
-test("claude-code 超过选择器上限才提示", () => {
-  assert.equal(launchModelNote("claude-code", 5), null);
-  assert.match(launchModelNote("claude-code", 6) ?? "", /第 6 个起/);
-});
-
-test("未知 Agent 与不限量 CLI 不啰嗦", () => {
-  assert.equal(launchModelNote("不存在的-agent", 3), null);
-  assert.equal(launchModelNote("opencode", 9), null);
 });
 
 test("模型名软校验放得松（中转模型名千奇百怪，宁可漏报）", () => {

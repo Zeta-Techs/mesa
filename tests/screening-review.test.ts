@@ -3,7 +3,6 @@ import test from "node:test";
 import type { IncludedRecord } from "../src/screening-review.ts";
 import {
   blockerPrimaryText,
-  extraDecisionsFromSummary,
   groupReviewFiles,
   isScreeningReviewFile,
   isScreeningReviewStep,
@@ -24,25 +23,14 @@ import {
   patchIncludedJson,
   patchIncludedMd,
   syncIncludedSummary,
-  removeToFetchEntry,
-  removeRisRecord,
   notePathForRecord,
   bibMentionsRecord,
   removeReason,
   restorePendingReason,
-  defaultScreeningTableFilter,
-  filterIncludedRecords,
-  isScreeningListFile,
-  preferredDiffPath,
-  preferredReviewPath,
   reviewFileGroup,
-  stackedReviewPaths,
   screeningCountLine,
   screeningSearchLog,
   screeningCounts,
-  screeningDecisionLines,
-  screeningLaterLines,
-  screeningNowLine,
   shouldPrioritizeScreeningFiles,
   sortReviewPaths,
   shortAuthors,
@@ -117,20 +105,6 @@ test("同时有 screening 与 included 时按筛选排文件", () => {
     "papers/zotero-sync.md",
     "scripts/build_outputs.py",
   ]);
-  assert.equal(preferredReviewPath(paths), "papers/included.md");
-  assert.equal(preferredDiffPath(paths), "papers/to-fetch.md");
-  assert.equal(preferredDiffPath(["papers/included.md", "papers/included.json"]), null);
-  assert.deepEqual(stackedReviewPaths(paths, null), [
-    "papers/to-fetch.md",
-    "papers/screening.md",
-    "papers/zotero-sync.md",
-    "scripts/build_outputs.py",
-  ]);
-  assert.equal(stackedReviewPaths(paths, "papers/included.md")[0], "papers/to-fetch.md");
-  assert.ok(stackedReviewPaths(paths, "papers/included.md").includes("papers/included.md"));
-  assert.equal(isScreeningListFile("papers/included.md"), true);
-  assert.equal(isScreeningListFile("papers/screening.md"), false);
-  assert.equal(preferredReviewPath(["papers/included.json", "scripts/a.py"]), "papers/included.json");
   assert.equal(reviewFileGroup("papers/included.json"), "machine");
   assert.equal(reviewFileGroup("scripts/rename_downloads.py"), "machine");
   assert.equal(reviewFileGroup(".ccode/help-wanted.md"), "machine");
@@ -290,28 +264,6 @@ test("纳入 JSON 计数与待拍板去重", () => {
   ]));
   assert.deepEqual(aliased.map((row) => row.decision), ["included", "excluded"]);
   assert.equal(screeningCounts(aliased, 0).included, 1);
-  const extras = extraDecisionsFromSummary(
-    "1. 回答了什么：完成筛选。\n5. 需要人决定：确认 pending 项；获取付费全文；如需写 Zotero 库须另行明确授权。",
-  );
-  assert.deepEqual(extras, [
-    "确认 pending 项",
-    "获取付费全文",
-    "如需写 Zotero 库须另行明确授权",
-  ]);
-  assert.deepEqual(screeningDecisionLines(counts, extras), [
-    "确认 1 篇 pending 是否纳入",
-    "获取 3 篇付费全文",
-    "如需写 Zotero 库须另行明确授权",
-  ]);
-  assert.equal(screeningNowLine(counts), "现在：核对 1 篇待确认");
-  assert.deepEqual(screeningLaterLines(counts, extras), [
-    "3 篇付费全文，保存进项目后再获取",
-    "如需写 Zotero 库须另行明确授权",
-  ]);
-  assert.equal(
-    screeningNowLine({ total: 2, included: 2, pending: 0, toFetch: 0 }),
-    "现在：看完纳入清单，记下筛选决定",
-  );
   assert.deepEqual(parseIncludedRecords("not json"), []);
   assert.equal(
     matchPaperPdf(
@@ -378,14 +330,6 @@ test("纳入 JSON 计数与待拍板去重", () => {
     }),
     fetchMd,
   );
-  const removedFetch = removeToFetchEntry(
-    "1. Old — 10.0/aaa\n2. New Paper — 10.0/bbb\n3. Keep — 10.0/ccc\n",
-    { ...emptyRecord, id: "doi:10.0/bbb", title: "New Paper", url: "https://doi.org/10.0/bbb" },
-  );
-  assert.match(removedFetch, /1\. Old/);
-  assert.match(removedFetch, /3\. Keep/);
-  assert.doesNotMatch(removedFetch, /New Paper/);
-  assert.equal(removeToFetchEntry(removedFetch, { ...emptyRecord, id: "", title: "", url: "" }), removedFetch);
   const ris = [
     "TY  - JOUR",
     "TI  - New Paper",
@@ -397,15 +341,6 @@ test("纳入 JSON 计数与待拍板去重", () => {
     "DO  - 10.0/ccc",
     "ER  - ",
   ].join("\r\n");
-  const removedRis = removeRisRecord(ris, {
-    ...emptyRecord,
-    id: "doi:10.0/bbb",
-    title: "New Paper",
-    url: "",
-  });
-  assert.doesNotMatch(removedRis, /New Paper/);
-  assert.match(removedRis, /TI  - Keep/);
-  assert.equal(removeRisRecord(removedRis, { ...emptyRecord, id: "", title: "No Such", url: "" }), removedRis);
   assert.equal(removeReason("纳入：评审确认。题目相关"), "排除：人工移出。题目相关");
   assert.equal(restorePendingReason("排除：人工移出。题目相关"), "待确认：从排除恢复。题目相关");
   assert.equal(
@@ -438,12 +373,6 @@ test("纳入 JSON 计数与待拍板去重", () => {
   assert.match(titled, /终判纳入 2 篇。\n1\. B — 2021\n\n1\. A — 2020/);
   assert.equal((titled.match(/^## 纳入/m) ?? []).length, 0);
   assert.equal((md.match(/B —/g) ?? []).length, 1);
-  assert.equal(defaultScreeningTableFilter(counts), "pending");
-  assert.deepEqual(
-    filterIncludedRecords(records, "pending").map((r) => r.title),
-    ["B"],
-  );
-  assert.equal(defaultScreeningTableFilter({ total: 2, included: 2, pending: 0, toFetch: 0 }), "included");
   const many = patchIncludedJsonMany(
     JSON.stringify([
       { id: "doi:1", title: "A", decision: "pending", reason: "相邻" },

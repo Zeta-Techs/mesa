@@ -96,23 +96,6 @@ export function userTextHistory(
   return out;
 }
 
-/** 输入框为空时按 ↑：取回自己上一句（只取纯文字块；命令行、乐观消息之外的才算） */
-export function lastUserText(
-  messages: readonly { role: string; blocks: readonly { kind: string; text: string }[] }[],
-): string | null {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role !== "user") continue;
-    const text = m.blocks
-      .filter((b) => b.kind === "text")
-      .map((b) => userSaid(b.text))
-      .join("\n")
-      .trim();
-    if (text) return text;
-  }
-  return null;
-}
-
 /** 上一轮请求喂进去的 token（输入 + 缓存读 + 缓存写）：最后一条带用量的助手消息；没有为 null */
 export interface ContextSnapshot {
   used: number;
@@ -161,14 +144,4 @@ export function lastContextTokens(
     if (used > 0) return used;
   }
   return null;
-}
-
-/** 上下文用量：上一轮输入占模型窗口的比例。窗口未知或没有用量返回 null（不画圆环，不猜） */
-export function contextUsage(
-  messages: Parameters<typeof lastContextTokens>[0],
-  contextWindow: number | null | undefined,
-): { used: number; ratio: number } | null {
-  if (!contextWindow || contextWindow <= 0) return null;
-  const used = lastContextTokens(messages);
-  return used === null ? null : { used, ratio: Math.min(1, used / contextWindow) };
 }

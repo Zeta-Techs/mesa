@@ -11,9 +11,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// 预览 / 比较输出上限：大纲、笔记、清单都远小于它；超了截断并如实说
-const SHOW_CAP: usize = 512 * 1024;
-
 fn project_root(root: &str) -> Result<PathBuf, String> {
     let dir = PathBuf::from(crate::sessions::expand_tilde(root));
     // 只认 Mesa 项目（有 .ccode/project.toml），不往任意目录写
@@ -235,6 +232,54 @@ fn claim_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
     })
 }
 
+#[cfg(test)]
+fn step_rounds_at(root: &Path, workspace_id: &str) -> StepRoundsDto {
+    let mut saves: Vec<_> = crate::projects::read_acceptance_log_at(root)
+        .into_iter()
+        .filter(|e| {
+            e.kind == crate::review_contract::KIND_PIPELINE_MERGE
+                && e.scene_ref.as_deref() == Some(workspace_id)
+        })
+        .collect();
+    saves.sort_by(|a, b| a.decided_at.cmp(&b.decided_at));
+    let starts: Vec<RoundStart> = read_rounds_at(root)
+        .into_iter()
+        .filter(|s| s.workspace_id == workspace_id && s.kind != "ack" && s.kind != "sync")
+        .collect();
+    let reworks = list_reworks_at(root);
+    let rework_of = |s: &RoundStart| {
+        s.rework_id
+            .as_ref()
+            .and_then(|id| reworks.iter().find(|r| &r.id == id).cloned())
+    };
+    let mut rounds = Vec::new();
+    let mut prev = String::new();
+    for (i, save) in saves.iter().enumerate() {
+        let start = cause_in(&starts, &prev, Some(&save.decided_at));
+        let cause = match start {
+            Some(s) => s.kind.clone(),
+            None if i == 0 => "first".into(),
+            None => "manual".into(),
+        };
+        rounds.push(StepRoundDto {
+            index: i + 1,
+            saved_at: save.decided_at.clone(),
+            cause,
+            rework: start.and_then(rework_of),
+            sha: save.reviewed_sha.clone().unwrap_or_default(),
+            paths: save.paths.clone(),
+            changes: round_changes(root, &save.version_id, save.reviewed_sha.as_deref(), &save.paths),
+        });
+        prev = save.decided_at.clone();
+    }
+    let open = cause_in(&starts, &prev, None);
+    StepRoundsDto {
+        rounds,
+        open_cause: open.map(|s| s.kind.clone()),
+        open_rework: open.and_then(rework_of),
+    }
+}
+
 #[tauri::command]
 pub async fn rework_chain_claim(root: String, rework_id: String, step: String) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || claim_chain_at(&project_root(&root)?, &rework_id, &step))
@@ -383,25 +428,7 @@ pub async fn step_round_record(root: String, entry: RoundStart) -> Result<(), St
 
 // ===== 这一步的几轮 =====
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct StepRoundDto {
-    /// 第几轮（1 起）
-    pub index: usize,
-    /// 保存进项目的时间
-    pub saved_at: String,
-    /// first | rework | followup | fresh | comments | catchup | manual（没记起因、人在原对话里接着改的）
-    pub cause: String,
-    /// 补料轮的补料单（主题与原因给界面写一句）
-    pub rework: Option<ReworkDto>,
-    /// 这一轮所审的版本（工作区分支提交）；看这一版 / 和上一轮比都按它
-    pub sha: String,
-    /// 这一轮带回项目的文件
-    pub paths: Vec<String>,
-    /// 与 paths 一一对应：added | modified | deleted；比不出（不在 Git 里的产物、老记录）为空串
-    pub changes: Vec<String>,
-}
-
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct StepRoundsDto {
@@ -430,62 +457,25 @@ pub(crate) fn saved_round_origin(root: &Path, workspace_id: &str, saved_at: &str
     (saves.len().max(1), cause)
 }
 
-fn step_rounds_at(root: &Path, workspace_id: &str) -> StepRoundsDto {
-    let mut saves: Vec<_> = crate::projects::read_acceptance_log_at(root)
-        .into_iter()
-        .filter(|e| {
-            e.kind == crate::review_contract::KIND_PIPELINE_MERGE
-                && e.scene_ref.as_deref() == Some(workspace_id)
-        })
-        .collect();
-    saves.sort_by(|a, b| a.decided_at.cmp(&b.decided_at));
-    let starts: Vec<RoundStart> = read_rounds_at(root)
-        .into_iter()
-        .filter(|s| s.workspace_id == workspace_id && s.kind != "ack" && s.kind != "sync")
-        .collect();
-    let reworks = list_reworks_at(root);
-    let rework_of = |s: &RoundStart| {
-        s.rework_id
-            .as_ref()
-            .and_then(|id| reworks.iter().find(|r| &r.id == id).cloned())
-    };
-    let mut rounds = Vec::new();
-    let mut prev = String::new();
-    for (i, save) in saves.iter().enumerate() {
-        let start = cause_in(&starts, &prev, Some(&save.decided_at));
-        let cause = match start {
-            Some(s) => s.kind.clone(),
-            None if i == 0 => "first".into(),
-            None => "manual".into(),
-        };
-        rounds.push(StepRoundDto {
-            index: i + 1,
-            saved_at: save.decided_at.clone(),
-            cause,
-            rework: start.and_then(rework_of),
-            sha: save.reviewed_sha.clone().unwrap_or_default(),
-            paths: save.paths.clone(),
-            changes: round_changes(root, &save.version_id, save.reviewed_sha.as_deref(), &save.paths),
-        });
-        prev = save.decided_at.clone();
-    }
-    let open = cause_in(&starts, &prev, None);
-    StepRoundsDto {
-        rounds,
-        open_cause: open.map(|s| s.kind.clone()),
-        open_rework: open.and_then(rework_of),
-    }
-}
-
-#[tauri::command]
-pub async fn step_rounds(root: String, workspace_id: String) -> Result<StepRoundsDto, String> {
-    tauri::async_runtime::spawn_blocking(move || Ok(step_rounds_at(&project_root(&root)?, &workspace_id)))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
 /// 这一轮每个文件相对保存前的项目是新加、改了还是删了：保存那次合并提交的第一父（保存前的项目）比所审版本。
 /// 版本不全或 git 失败时全给空串（界面不标）
+#[cfg(test)]
+fn valid_sha(sha: &str) -> bool {
+    (7..=64).contains(&sha.len()) && sha.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// 只认项目内相对路径：不准绝对路径、不准 ..、不准以 - 开头（防被 git 当参数）
+#[cfg(test)]
+fn valid_rel(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    !p.is_empty()
+        && !p.starts_with('/')
+        && !p.starts_with('-')
+        && !p.contains(':')
+        && p.split('/').all(|seg| !seg.is_empty() && seg != "..")
+}
+
+#[cfg(test)]
 fn round_changes(root: &Path, version_id: &str, reviewed: Option<&str>, paths: &[String]) -> Vec<String> {
     let blank = vec![String::new(); paths.len()];
     let Some(reviewed) = reviewed.filter(|s| valid_sha(s)) else {
@@ -521,119 +511,27 @@ fn round_changes(root: &Path, version_id: &str, reviewed: Option<&str>, paths: &
 
 // ===== 看某一版 / 两轮之间比 =====
 
-fn valid_sha(sha: &str) -> bool {
-    (7..=64).contains(&sha.len()) && sha.chars().all(|c| c.is_ascii_hexdigit())
-}
-
-/// 只认项目内相对路径：不准绝对路径、不准 ..、不准以 - 开头（防被 git 当参数）
-fn valid_rel(path: &str) -> bool {
-    let p = path.replace('\\', "/");
-    !p.is_empty()
-        && !p.starts_with('/')
-        && !p.starts_with('-')
-        && !p.contains(':')
-        && p.split('/').all(|seg| !seg.is_empty() && seg != "..")
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoundTextDto {
-    pub text: String,
-    pub truncated: bool,
-}
-
-fn capped(text: String) -> Result<RoundTextDto, String> {
-    if text.contains('\0') {
-        return Err("这是二进制文件，不能按文字看".into());
-    }
-    if text.len() <= SHOW_CAP {
-        return Ok(RoundTextDto { text, truncated: false });
-    }
-    let mut end = SHOW_CAP;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    Ok(RoundTextDto { text: text[..end].to_string(), truncated: true })
-}
-
-/// 早期保存记录可能没记所审版本（reviewed_sha 为空）：如实说看不了，不报「版本不对」
-const NO_SHA: &str = "这一轮保存时没记下版本，看不了这一版";
-
-fn round_file_at(root: &Path, sha: &str, path: &str) -> Result<RoundTextDto, String> {
-    if sha.trim().is_empty() {
-        return Err(NO_SHA.into());
-    }
-    if !valid_sha(sha) || !valid_rel(path) {
-        return Err("版本或文件路径不对".into());
-    }
-    let spec = format!("{sha}:{}", path.replace('\\', "/"));
-    let text = crate::workspaces::run_git_raw(root, &["show", &spec])
-        .map_err(|e| format!("这一版里没有 {path}：{e}"))?;
-    capped(text)
-}
-
-fn round_diff_at(root: &Path, from: &str, to: &str, path: &str) -> Result<RoundTextDto, String> {
-    if from.trim().is_empty() || to.trim().is_empty() {
-        return Err(NO_SHA.into());
-    }
-    if !valid_sha(from) || !valid_sha(to) || !valid_rel(path) {
-        return Err("版本或文件路径不对".into());
-    }
-    let rel = path.replace('\\', "/");
-    let text = crate::workspaces::run_git_raw(
-        root,
-        &["diff", "--no-color", "--no-ext-diff", from, to, "--", &rel],
-    )?;
-    capped(text)
-}
-
-/// 「看这一轮」里文献清单类文件：两版纳入清单之间改了什么，一句白话（conflict_hint::ledger_change_summary）。
-/// from 为空 = 第一轮。读不到 / 解析不了返回 None，界面退回逐行比
-fn round_ledger_at(root: &Path, from: Option<&str>, to: &str) -> Result<Option<String>, String> {
-    if !valid_sha(to) || from.is_some_and(|f| !valid_sha(f)) {
-        return Err("版本不对".into());
-    }
-    let show = |sha: &str| crate::workspaces::run_git_raw(root, &["show", &format!("{sha}:papers/included.json")]).ok();
-    let Some(new) = show(to) else { return Ok(None) };
-    let old = match from {
-        Some(f) => match show(f) {
-            Some(text) => Some(text),
-            None => return Ok(None),
-        },
-        None => None,
-    };
-    Ok(crate::conflict_hint::ledger_change_summary(old.as_deref(), &new))
-}
-
-#[tauri::command]
-pub async fn step_round_ledger(root: String, from: Option<String>, to: String) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        round_ledger_at(&project_root(&root)?, from.as_deref().filter(|f| !f.is_empty()), &to)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn step_round_file(root: String, sha: String, path: String) -> Result<RoundTextDto, String> {
-    tauri::async_runtime::spawn_blocking(move || round_file_at(&project_root(&root)?, &sha, &path))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn step_round_diff(
-    root: String,
-    from: String,
-    to: String,
-    path: String,
-) -> Result<RoundTextDto, String> {
-    tauri::async_runtime::spawn_blocking(move || round_diff_at(&project_root(&root)?, &from, &to, &path))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
 // ===== 跟进更新：只读算出项目里有、这一步还没有的改动 =====
+
+#[cfg(test)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StepRoundDto {
+    /// 第几轮（1 起）
+    pub index: usize,
+    /// 保存进项目的时间
+    pub saved_at: String,
+    /// first | rework | followup | fresh | comments | catchup | manual（没记起因、人在原对话里接着改的）
+    pub cause: String,
+    /// 补料轮的补料单（主题与原因给界面写一句）
+    pub rework: Option<ReworkDto>,
+    /// 这一轮所审的版本（工作区分支提交）；看这一版 / 和上一轮比都按它
+    pub sha: String,
+    /// 这一轮带回项目的文件
+    pub paths: Vec<String>,
+    /// 与 paths 一一对应：added | modified | deleted；比不出（不在 Git 里的产物、老记录）为空串
+    pub changes: Vec<String>,
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -911,24 +809,9 @@ mod tests {
         assert!(record_round_at(dir.path(), start("sync", "")).is_ok());
     }
 
-    #[test]
-    fn rel_and_sha_guards() {
-        assert!(valid_rel("notes/a.md"));
-        assert!(!valid_rel("../x"));
-        assert!(!valid_rel("/etc/passwd"));
-        assert!(!valid_rel("-p"));
-        assert!(!valid_rel("C:/x"));
-        assert!(!valid_rel("a//b"));
-        assert!(valid_sha("abc1234"));
-        assert!(!valid_sha("HEAD"));
-        assert!(!valid_sha("abc"));
-        assert_eq!(round_file_at(Path::new("."), "", "a.md").unwrap_err(), NO_SHA);
-        assert_eq!(round_diff_at(Path::new("."), "abc1234", " ", "a.md").unwrap_err(), NO_SHA);
-    }
-
     #[cfg(unix)]
     #[test]
-    fn followup_scope_and_round_views_against_real_git() {
+    fn followup_scope_against_real_git() {
         let git = |dir: &Path, args: &[&str]| {
             let bin = crate::agents::resolve_binary("git").expect("测试环境找不到 git");
             let out = std::process::Command::new(bin)
@@ -947,7 +830,6 @@ mod tests {
         fs::write(repo.join("outline.md"), "v1\n").unwrap();
         git(repo, &["add", "outline.md"]);
         git(repo, &["commit", "-qm", "one"]);
-        let v1 = git(repo, &["rev-parse", "HEAD"]);
         let wt_holder = temp("wt");
         let wt = wt_holder.path().join("wt");
         git(repo, &["worktree", "add", "-q", "-b", "step", wt.to_str().unwrap()]);
@@ -957,14 +839,9 @@ mod tests {
         fs::write(repo.join("outline.md"), "v2\n").unwrap();
         git(repo, &["add", "notes/new.md", "outline.md"]);
         git(repo, &["commit", "-qm", "two"]);
-        let v2 = git(repo, &["rev-parse", "HEAD"]);
         let scope = followup_scope_at(&wt, "main", None).unwrap();
         assert_eq!(scope.behind, 1);
         assert_eq!(scope.files, vec!["notes/new.md".to_string(), "outline.md".to_string()]);
-        assert_eq!(round_file_at(repo, &v1, "outline.md").unwrap().text, "v1\n");
-        let diff = round_diff_at(repo, &v1, &v2, "outline.md").unwrap().text;
-        assert!(diff.contains("-v1") && diff.contains("+v2"), "{diff}");
-        assert!(round_file_at(repo, &v1, "../outline.md").is_err());
     }
 
     #[cfg(unix)]

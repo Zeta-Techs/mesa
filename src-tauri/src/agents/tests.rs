@@ -1548,14 +1548,16 @@ fn official_identity_reads_plan_and_email() {
     assert_eq!(claude_identity(&claude), (Some("Max".into()), Some("a@b.com".into())));
     assert_eq!(claude_identity(&serde_json::json!({})), (None, None));
 
+    // Codex 不解 auth.json 里的 id_token（2026-12-01 官方订阅令牌红线）：身份只问 app-server，单测里不拉进程 → 读不到就 None
     use base64::Engine as _;
+    let home = std::env::temp_dir().join(format!("mesa-identity-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
     let claims = serde_json::json!({ "email": "c@d.com", "https://api.openai.com/auth": { "chatgpt_plan_type": "plus" } });
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string());
     let auth = serde_json::json!({ "tokens": { "id_token": format!("h.{payload}.sig"), "access_token": "secret" } });
-    assert_eq!(codex_identity(&auth), (Some("Plus".into()), Some("c@d.com".into())));
-    // API Key 模式没有 id_token
-    assert_eq!(codex_identity(&serde_json::json!({ "OPENAI_API_KEY": "sk-x" })), (None, None));
-    assert_eq!(codex_identity(&serde_json::json!({ "tokens": { "id_token": "garbage" } })), (None, None));
+    std::fs::write(home.join(".codex/auth.json"), auth.to_string()).unwrap();
+    assert_eq!(official_identity("codex", &home), (None, None));
+    std::fs::remove_dir_all(&home).ok();
 
     assert_eq!(cursor_email("✓ Logged in as e@f.com").as_deref(), Some("e@f.com"));
     assert_eq!(cursor_email("✓ Logged in"), None);
@@ -3558,47 +3560,6 @@ fn windows_resume_line_uses_powershell_dialect() {
         with_provider.contains(r#"model_provider="ccode""#)
             || with_provider.contains("'model_provider=")
     );
-}
-
-#[test]
-fn digest_command_line_formats_per_agent() {
-    let prompt = "读 .ccode/handoff-x.md 接力简报，继续完成任务";
-    // Positional：prompt 追加为位置参数（含空格/中文 → 单引号包裹）
-    assert_eq!(
-        digest_command_line_with("claude-code", "/tmp/proj", prompt, "claude").unwrap(),
-        format!("cd /tmp/proj && claude '{prompt}'")
-    );
-    assert_eq!(
-        digest_command_line_with("codex", "/tmp/proj", prompt, "codex").unwrap(),
-        format!("cd /tmp/proj && codex '{prompt}'")
-    );
-    // Flag：-i '<prompt>'
-    assert_eq!(
-        digest_command_line_with("gemini", "/tmp/proj", prompt, "gemini").unwrap(),
-        format!("cd /tmp/proj && gemini -i '{prompt}'")
-    );
-    // Unsupported（kimi）与未知 agent 报错；OpenCode 1.18.x 已支持 --prompt
-    assert!(digest_command_line_with("kimi", "/tmp/proj", prompt, "kimi").is_err());
-    assert_eq!(
-        digest_command_line_with("opencode", "/tmp/proj", prompt, "opencode").unwrap(),
-        format!("cd /tmp/proj && opencode --prompt '{prompt}'")
-    );
-    assert!(digest_command_line_with("no-such", "/tmp", prompt, "x").is_err());
-    // cwd 与绝对路径二进制的转义（同 resume 口径）
-    assert_eq!(
-        digest_command_line_with(
-            "qwen",
-            "/tmp/我的 项目",
-            prompt,
-            "/Users/x/My Apps/bin/qwen"
-        )
-        .unwrap(),
-        format!("cd '/tmp/我的 项目' && '/Users/x/My Apps/bin/qwen' -i '{prompt}'")
-    );
-    // prompt 内嵌单引号 → POSIX 转义
-    let quoted =
-        digest_command_line_with("claude-code", "/tmp", "读 it's 简报", "claude").unwrap();
-    assert_eq!(quoted, "cd /tmp && claude '读 it'\\''s 简报'");
 }
 
 #[test]

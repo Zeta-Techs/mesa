@@ -241,12 +241,6 @@ function readDndUntil(): number {
   }
 }
 
-/** 连上了、绑定过才可用 */
-export async function imReady(): Promise<boolean> {
-  const cfg = await getImConfig();
-  return !!cfg?.enabled && !!cfg.boundUser && cfg.status === "online";
-}
-
 /** 主动后台推送门控：连上且不在免打扰时段 */
 async function imPushAllowed(): Promise<FeishuConfig | null> {
   const cfg = await getImConfig();
@@ -271,11 +265,6 @@ export async function reconnectImIfNeeded(): Promise<void> {
   lastAutoReconnectAt = now;
   forgetImConfig();
   await invoke("feishu_reconnect").catch(() => {});
-}
-
-/** 推一句文字到手机（派活回音用）；没连上或在免打扰就算了 */
-export async function imPushText(text: string): Promise<void> {
-  if (await imPushAllowed()) await sendText(text);
 }
 
 async function stepCount(path: string): Promise<number> {

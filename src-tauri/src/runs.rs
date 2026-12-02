@@ -802,6 +802,16 @@ fn estimate_task_inputs(root: &Path, paths: &[String]) -> Result<TaskInputEstima
     })
 }
 
+#[cfg(test)]
+fn run_events_sync(id: String) -> Result<Vec<RunEventDto>, String> {
+    let conn = db()?;
+    let mut stmt = conn.prepare("SELECT id,run_id,event_type,payload,created_at FROM run_events WHERE run_id=?1 ORDER BY rowid").map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([id], map_run_event)
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn task_input_estimate(task_id: String) -> Result<TaskInputEstimate, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -3982,21 +3992,6 @@ fn map_run_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<RunEventDto> {
 }
 
 #[tauri::command]
-pub async fn run_events(id: String) -> Result<Vec<RunEventDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || run_events_sync(id))
-        .await
-        .map_err(|e| e.to_string())?
-}
-fn run_events_sync(id: String) -> Result<Vec<RunEventDto>, String> {
-    let conn = db()?;
-    let mut stmt = conn.prepare("SELECT id,run_id,event_type,payload,created_at FROM run_events WHERE run_id=?1 ORDER BY rowid").map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([id], map_run_event)
-        .map_err(|e| e.to_string())?;
-    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub async fn task_goal_events(project_root: Option<String>) -> Result<Vec<RunEventDto>, String> {
     tauri::async_runtime::spawn_blocking(move || task_goal_events_sync(project_root))
         .await
@@ -4137,15 +4132,6 @@ fn reconcile_ids(conn: &Connection, dir: &Path, ids: &[String]) -> Result<(usize
     Ok((closed, busy))
 }
 
-#[tauri::command]
-pub async fn run_open(input: OpenRunInput) -> Result<RunDto, String> {
-    tauri::async_runtime::spawn_blocking(move || run_open_sync(input))
-        .await
-        .map_err(|e| e.to_string())?
-}
-fn run_open_sync(input: OpenRunInput) -> Result<RunDto, String> {
-    open_run_impl(input)
-}
 // 前端轮询 / 页面挂载时调：开库要等文件锁，放后台线程，不和终端输出抢主线程（Rust 内部调用走 *_sync）
 #[tauri::command]
 pub async fn run_get(id: String) -> Result<Option<RunDto>, String> {
@@ -4388,16 +4374,6 @@ pub(crate) fn goal_headless_block_reason(agent: &str, permission: &str) -> Optio
     }
     (!matches!(agent, "claude-code" | "codex"))
         .then(|| "只讨论的目标目前只有 Claude Code / Codex 能无头运行，请在终端里运行".into())
-}
-
-/// 这家 Agent 的可写目标能不能无头跑（前端据此决定派活走无头还是开终端）
-#[tauri::command]
-pub async fn run_headless_supported(agent: String) -> bool {
-    tauri::async_runtime::spawn_blocking(move || {
-        goal_headless_block_reason(&agent, "write_tree").is_none()
-    })
-    .await
-    .unwrap_or(false)
 }
 
 /// 刚由 task_prepare_run 登记、还没起进程的目标 Run（status=created）才能无头启动

@@ -107,11 +107,6 @@ export function packSkillNames(pack: Pick<TaskPackDto, "steps">): string[] {
   return out;
 }
 
-/** 这一步还没填（或填得不合规）的参数（开工前提醒） */
-export function missingParams(step: ProjectStepDto): StepParamDto[] {
-  return (step.params ?? []).filter((p) => !p.value.trim() || paramValueProblem(p.kind, p.value));
-}
-
 /** 参数键：按顺序 p1、p2……（人看的是 label，键只给占位用） */
 export function nextParamKey(existing: readonly { key: string }[]): string {
   let n = existing.length + 1;

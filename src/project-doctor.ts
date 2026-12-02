@@ -67,7 +67,3 @@ export function recentlyPassed(workspaceId: string, intent: DoctorIntent, now = 
 export function rememberPass(workspaceId: string, intent: DoctorIntent, now = Date.now()): void {
   passed.set(`${workspaceId}:${intent}`, now);
 }
-
-export function forgetPasses(): void {
-  passed.clear();
-}

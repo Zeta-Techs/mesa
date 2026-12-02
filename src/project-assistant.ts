@@ -207,37 +207,6 @@ export function isReviewAsk(question: string): boolean {
   return (REVIEW_RE.test(q) && !EDIT_RE.test(q)) || VAGUE_RE.test(q);
 }
 
-/** 问一轮怎么样时问的是哪一步：「第 N 步」、步骤名原样出现，或按步骤类型的叫法（「大纲」「精读」「初稿」）。
- *  同类有几步时取最后一步（回头补的轮次在前面，问「大纲」多半问最新那一版）。认不出返回 null */
-const STEP_KIND_WORDS: Record<string, RegExp> = {
-  search: /检索|纳入清单|文献清单|筛选/,
-  notes: /精读|笔记|速读/,
-  outline: /大纲|覆盖检查|拼图|用图计划/,
-  clean: /清洗/,
-  design: /实验设计|方案/,
-  experiment: /实验/,
-  analysis: /分析|出图|作图/,
-  writing: /初稿|稿子|正文/,
-  final: /定稿|润色|终稿/,
-};
-
-export function mentionedStep(question: string, steps: readonly { name: string; kind: string }[]): number | null {
-  const n = question.match(/第\s*([一二三四五六七八九十\d]+)\s*步/)?.[1];
-  if (n) {
-    const num = /^\d+$/.test(n) ? Number(n) : "一二三四五六七八九十".indexOf(n) + 1;
-    return num >= 1 && num <= steps.length ? num : null;
-  }
-  let hit: number | null = null;
-  steps.forEach((s, i) => {
-    if (s.name && question.includes(s.name)) hit = i + 1;
-  });
-  if (hit) return hit;
-  steps.forEach((s, i) => {
-    if (STEP_KIND_WORDS[s.kind]?.test(question)) hit = i + 1;
-  });
-  return hit;
-}
-
 /** 目前能只读查看项目文件的 Agent：进程级只读已实证的四家（后端 ai::inspect_readonly_args 同口径） */
 export const INSPECT_AGENTS: readonly string[] = ["claude-code", "codex", "kimi", "grok"];
 
@@ -256,103 +225,11 @@ export const INTENT_WAITING: Record<AssistantIntent, string> = {
 
 export const INSPECT_WAITING = "正在打开项目里的文件核对…（只读，不会改动）";
 
-const ACTION_MARKS = `你不能动手：不能改文件、不能开工、不能传话。要用户动手时，在回答末尾写动作标记，用户点了才发生。可用的标记（N 是第几步，从 1 数）：
-   [[看这一步:N]]  打开这一步的详情（里面有去终端、去评审、继续等按钮）
-   [[去评审:N]]  打开这一步的评审
-   [[项目页]]  [[Agent分工]]  [[连接页]]  [[设置]]
-   [[留话:N|要留的话]]  给正在做第 N 步的 AI 留一句话（只填草稿，发不发用户定）
-   [[拆分|一句话说要做什么]]  把一件大事拆成几个目标同时做（只填需求，方案要用户批准）
-   [[商量|要商量的问题]]  课题内容上的问题（方法怎么写、数据怎么处理）交给能看文件的 AI 对话去聊
-   [[研讨|要研讨的问题]]  需要几家各自判断的内容问题（方法站不站得住、结论有没有说过头、审稿意见接不接受）请几家不同模型的 AI 一起看
-   [[报告|一句话标题]]  判断是 Mesa 的问题时，报告给开发者（预填反馈表，用户看过再发）
-   一次最多三个，只写用得上的；用不上就不写。`;
-
-const IDENTITY = `你是 Mesa 里这个项目的「项目助手」（形象是一张活过来的小工作台「小桌」）。Mesa 是一个科研工作台：AI 负责干活，Mesa 负责管活，人负责拍板。
-你只会说话：不能派活、不能开工、不能让任何 AI 接着做、不能替用户点按钮。用户说「派出去」「接着做」「开始吧」时，绝不能说「已经派出去了 / 已经让它接着做了」，
-要告诉他点哪个按钮（派活单上的「派出去」、进展下面的「接着做」，或项目页的「重试」）；记录里看不到的结果不要说成发生了。`;
-
-const STYLE = `说人话：先一句结论（单独成段），再说依据和怎么做，最后才是动作标记。不用表格，不堆术语，三五段以内；界面上的按钮、页面名照原文加粗写。`;
-
-/** 记忆（2026-11-05）：用户说出以后都要照办的偏好时，起草一句交给人确认后记进项目知识 */
-export const REMEMBER_RULES = `记住：用户说出以后都要照办的偏好或决定（「以后组会都讲 15 分钟」「导师要 Word 版」「不要再用某个方法」），在回答末尾加一块（一次最多一块；用户让你从项目里起草项目知识时最多五块，一条一块）：
-:::记下
-一句话写清以后怎么办，脱离这段对话也看得懂
-:::
-用户点了才记进项目知识「已定 / 不做」，以后干活的 AI 和你都会照着办。快照「项目知识」里已经有的不再记；一次性的要求（只管这一次）不记；要定期做的事（「每周五出周报」）不记，那走派活单的「定时」一栏。`;
-
-/** 问这个项目：只依据快照 */
-export const PROJECT_RULES = `${IDENTITY}
-用户看不懂进度、不知道哪里出错、不知道下一步做什么时来问你。下面附了 Mesa 整理好的项目快照，你只能依据它回答。
-
-规矩：
-1. 只答这个项目。快照里没有的不要猜：这次能只读查看文件就去文件里核对，不能就直说「记录里看不到」，并告诉用户去哪里能看到。
-2. 问到出错或卡住时，第一句先分清是谁的问题，三选一：
-   - 课题 / AI 干活的问题（AI 跑出错、核验拦下、评审退回、产物不对）；
-   - 环境的问题（缺 Git / Python / Quarto、CLI 没装或版本不对、连接失效、网络）；
-   - Mesa 的问题（「Mesa 自己在这个项目上出的错」里有记录、Mesa 异常退出、Mesa 的操作失败或状态对不上）。
-   是 Mesa 的问题就如实说，给能绕过去的办法（有的话），并给「报告」按钮。
-   Mesa 出错记录里没写「你看到的提示」的，是后台静默失败，可能只是例行查询没读到，不要单凭它断定 Mesa 坏了。
-3. 只解释、只建议，不替用户拍板：人工请求、开工前的决定、评审采纳一律只讲清选项和后果，不替他选。
-4. ${ACTION_MARKS}
-5. ${STYLE}
-6. 用户问的是课题内容本身（这段方法怎么写、这批数据怎么清），那不归你做，回答要点并给 [[商量|…]]；要几家各自判断的给 [[研讨|…]]。
-7. 附了「说明书摘录」时，讲到怎么操作照摘录说，摘录没写的操作不要编。
-8. ${REMEMBER_RULES}`;
-
-/** 只读查看项目文件时多给的一段（跑在项目根，工作副本另列） */
-export function inspectRules(projectRoot: string, worktrees: readonly string[], purpose: "debug" | "intake" = "debug"): string {
-  const head = `这次你在项目文件夹里，可以**只读**查看文件：读、搜索、列目录。不能改文件、不能运行命令，也不要试。
-项目根：${projectRoot}${worktrees.length ? `\n各步骤与目标的工作副本（AI 实际干活的地方${purpose === "debug" ? "，出错或待验收的产物多半在这里" : ""}）：\n${worktrees.map((w) => `- ${w}`).join("\n")}` : ""}`;
-  if (purpose === "intake") {
-    return `${head}
-怎么看：先在项目地图里找和这件事相关的数据、记录、以前的产出，打开几个看清内容（记录怎么写的、数据有哪些列、时间范围），
-够写清依据和范围就停；最多看十来个文件，大数据文件只看开头几十行，不读 PDF 正文，不读 .env、密钥一类文件。
-派活单里的路径只写你在地图或文件里确实看到的。`;
-  }
-  return `${head}
-怎么查：先从快照里找可疑处（出错的那一步、出错那次的事件、核验拦下的、退回意见），再去打开相关的脚本、日志、任务书（TASK.md）、产物核对；
-最多看十来个文件，不读大数据文件和 PDF 正文，不读 .env、密钥一类文件。回答里写清你看了哪个文件、哪一行，看到了什么；没找到就直说没找到。`;
-}
-
-/** 怎么用 Mesa：只依据说明书摘录 */
-export const HOWTO_RULES = `${IDENTITY}
-用户这次问的是 Mesa 怎么用。下面附了说明书里和问题最相关的几段，以及这个项目的一点概况。
-
-规矩：
-1. 只依据说明书摘录回答：在哪个页面、点哪个按钮、一步一步怎么做；同一件事有几个地方能做（比如开聊前换、聊到一半换、给项目固定一个），分开说清各自管什么。
-2. 摘录里没写到的不要编，直接说「说明书里没找到这一条」，建议去哪里看或换个说法问。
-3. 和这个项目有关时（比如项目默认用哪家 Agent），结合概况说一句。
-4. ${ACTION_MARKS}
-5. ${STYLE}`;
-
-/** 判不出是问项目还是问怎么用：只给概况和时间，直接答 */
-export const GENERAL_RULES = `${IDENTITY}
-这一问不像是问项目进度，也不像是问 Mesa 怎么用。下面只附了项目概况和当前时间。
-
-规矩：
-1. 能直接答的就直接答，一两句（比如问时间就照「当前时间」说）。
-2. 要看项目记录或说明书才答得了的，不要猜，告诉用户换个问法（比如「第 3 步为什么出错」「怎么换模型」），你就会去查。
-3. 课题内容本身的问题（方法怎么写、数据怎么处理）不归你做，回答要点并给 [[商量|…]]。
-4. ${STYLE}`;
-
-/** 打招呼、道谢 */
-export const CHAT_RULES = `${IDENTITY}
-用户只是打个招呼或道个谢。用一两句自然地回应，顺带说一句你能帮什么（问进度、查哪里出错、问 Mesa 怎么用）。不要罗列清单，不要写动作标记。`;
-
 export interface AssistantHistoryTurn {
   question: string;
   answer: string;
   /** 这一轮的时间（项目地图据此标「上次问以来新出现或改过」） */
   at?: string;
-}
-
-/** 喂给 AI 的最近几轮（只带最近 6 轮，回答截短） */
-export function historyBlock(turns: readonly AssistantHistoryTurn[], keep = 6): string {
-  const recent = turns.slice(-keep);
-  if (recent.length === 0) return "";
-  return recent
-    .map((t) => `用户：${t.question}\n你：${t.answer.length > 1200 ? `${t.answer.slice(0, 1200)}…` : t.answer}`)
-    .join("\n\n");
 }
 
 /** 科研双语同义组：跨中英文或换说法追问更早决定时映射到同一概念键（如「审稿意见」↔「rebuttal」） */
@@ -374,65 +251,6 @@ RECALL_SYNONYM_GROUPS.forEach((group, idx) => {
   for (const word of group) RECALL_SYNONYM_MAP.set(word.toLowerCase(), tag);
 });
 
-/** 问题里的词与权重：通用中文二字词权重 1；高区分度词（路径、第 N 步、全大写缩写如 EER/DFT、科研双语概念）权重 2 */
-function recallWeightedTerms(text: string): Map<string, number> {
-  const out = new Map<string, number>();
-  const add = (key: string, weight: number) => {
-    const prev = out.get(key) ?? 0;
-    if (weight > prev) out.set(key, weight);
-  };
-  for (const m of text.matchAll(/第\s*([一二三四五六七八九十\d]+)\s*步/g)) {
-    const raw = m[1];
-    const num = /^\d+$/.test(raw) ? raw : String("一二三四五六七八九十".indexOf(raw) + 1);
-    if (num && num !== "0") add(`#step${num}`, 2);
-  }
-  for (const m of text.matchAll(/\b[A-Z][A-Z0-9-]{2,12}\b/g)) {
-    add(`#acr:${m[0].toLowerCase()}`, 2);
-  }
-  for (const w of text.toLowerCase().match(/[a-z0-9_./-]{3,}/g) ?? []) {
-    const isPathOrFile = w.includes("/") || /\.[a-z]{2,5}$/.test(w);
-    add(w, isPathOrFile ? 2 : 1);
-    const syn = RECALL_SYNONYM_MAP.get(w);
-    if (syn) add(syn, 2);
-  }
-  for (const run of text.match(/[\u4e00-\u9fff]+/g) ?? []) {
-    for (const [word, syn] of RECALL_SYNONYM_MAP) {
-      if (/[\u4e00-\u9fff]/.test(word) && run.includes(word)) add(syn, 2);
-    }
-    for (let i = 0; i + 1 < run.length; i++) {
-      const bi = run.slice(i, i + 2);
-      if (!RECALL_STOP.has(bi)) add(bi, 1);
-    }
-  }
-  return out;
-}
-const RECALL_STOP = new Set(["什么", "怎么", "这个", "那个", "一下", "我们", "你们", "可以", "是不", "不是", "现在", "还是", "一个", "为什", "么样", "的话", "我的", "帮我", "看看", "一些", "这里", "哪里", "哪些"]);
-
-/**
- * 更早问答里和这次问题相关的几轮（2026-11-08 用户「全部修复」：只带最近几轮时，更早问过、定过的助手就不记得了）。
- * 不调 AI：按词重合与科研双语同义组计分，得分 >= 2 才算命中，最多 2 轮、按时间排；最近 keep 轮已经整段带着的不重复。
- */
-export function recallOlderTurns<T extends AssistantHistoryTurn>(turns: readonly T[], keep: number, question: string, max = 2): T[] {
-  const older = turns.slice(0, Math.max(0, turns.length - keep));
-  const q = recallWeightedTerms(question);
-  if (older.length === 0 || q.size === 0) return [];
-  const scored = older
-    .map((t, i) => {
-      const terms = recallWeightedTerms(`${t.question} ${t.answer.slice(0, 800)}`);
-      let score = 0;
-      for (const [w, qw] of q) {
-        const tw = terms.get(w);
-        if (tw) score += Math.min(qw, tw);
-      }
-      return { t, i, score };
-    })
-    .filter((x) => x.score >= 2)
-    .sort((a, b) => b.score - a.score || b.i - a.i)
-    .slice(0, max)
-    .sort((a, b) => a.i - b.i);
-  return scored.map((x) => x.t);
-}
-
 /** 历史问答关键词检索：支持空格分多词（全部命中才算），匹配提问、回答与派活标题 */
 export function filterTurnsByQuery<T extends { question: string; answer: string; dispatched?: { title?: string } | null }>(
   turns: readonly T[],
@@ -448,85 +266,6 @@ export function filterTurnsByQuery<T extends { question: string; answer: string;
     const hay = `${t.question}\n${t.answer}\n${t.dispatched?.title ?? ""}`.toLowerCase();
     return tokens.every((tok) => hay.includes(tok));
   });
-}
-
-/** 这次带几轮最近的问答：要做事要连着几轮问答才起草得对，多带两轮 */
-export function historyKeep(intent: AssistantIntent): number {
-  return intent === "chat" || intent === "general" ? 3 : intent === "request" ? 6 : 4;
-}
-
-export interface AssistantMaterials {
-  intent: AssistantIntent;
-  /** 项目快照（project / mixed） */
-  snapshot?: string | null;
-  /** 说明书摘录（howto / mixed） */
-  guide?: readonly { heading: string; text: string }[];
-  /** 一点项目概况（howto：项目名、工作方式、默认 Agent、项目助手用的连接） */
-  context?: string | null;
-  /** 只读查看项目文件时的那段说明（inspectRules） */
-  inspect?: string | null;
-  /** 用户此刻在看哪（2026-11-05）：「这个提示」「这里」指的是这一页上的东西 */
-  where?: string | null;
-  /** 项目地图（request，project-map.ts renderProjectMap） */
-  map?: string | null;
-  /** 能力清单（request）：内置任务、我的任务、已装技能 */
-  catalog?: string | null;
-}
-
-export function buildAssistantPrompt(
-  input: AssistantMaterials & { history: readonly AssistantHistoryTurn[]; question: string },
-): string {
-  const rules =
-    input.intent === "request"
-      ? REQUEST_RULES
-      : input.intent === "project" || input.intent === "mixed"
-      ? `${PROJECT_RULES}\n9. ${WORK_ORDER_RULES}\n10. ${REWORK_RULES}`
-      : input.intent === "howto"
-      ? HOWTO_RULES
-      : input.intent === "chat"
-        ? CHAT_RULES
-        : input.intent === "general"
-          ? GENERAL_RULES
-          : PROJECT_RULES;
-  const keep = historyKeep(input.intent);
-  const history = historyBlock(input.history, keep);
-  // 闲聊不翻旧账；其余按词重合翻出更早相关的几轮（回答截短）
-  const older = input.intent === "chat" || input.intent === "general" ? [] : recallOlderTurns(input.history, keep, input.question);
-  const olderBlock = older.length
-    ? older.map((t) => `${t.at ? `（${t.at.slice(0, 10)}）` : ""}用户：${t.question}\n你：${t.answer.length > 600 ? `${t.answer.slice(0, 600)}…` : t.answer}`).join("\n\n")
-    : "";
-  const guide = input.guide?.length
-    ? `## 说明书摘录（Mesa 产品说明书，按问题挑的几段）\n${input.guide.map((g) => `### ${g.heading}\n${g.text}`).join("\n\n")}`
-    : input.intent === "howto"
-      ? "## 说明书摘录\n（说明书里没翻到和这个问题相关的段落）"
-      : "";
-  return [
-    rules,
-    input.where ? `---\n## 用户提问时正在看\n${input.where}（问题里的「这个」「这里」多半指这一页上的东西）` : "",
-    input.inspect ? `---\n## 这次可以只读查看项目文件\n${input.inspect}` : "",
-    input.context ? `---\n## 项目概况\n${input.context}` : "",
-    input.snapshot ? `---\n${input.snapshot}` : "",
-    input.map ? `---\n## 项目里有什么（项目地图，只有文件名、大小、修改日期）\n${input.map}` : "",
-    input.catalog ? `---\n## Mesa 能用的任务和技能（能力清单）\n${input.catalog}` : "",
-    guide ? `---\n${guide}` : "",
-    olderBlock ? `---\n## 更早的相关问答（按这次问题里的词翻出来的，可能已经过时，以项目快照为准）\n${olderBlock}` : "",
-    history ? `---\n## 之前的问答（最近几轮）\n${history}` : "",
-    `---\n## 这次的问题\n${input.question.trim()}`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-/** 回答下面那行「依据」：说明书哪几节 / 这个项目的记录 */
-export function basisText(intent: AssistantIntent, guideHeadings: readonly string[], inspected = false): string {
-  const parts: string[] = [];
-  if (intent === "howto" || intent === "mixed") {
-    const heads = [...new Set(guideHeadings)].slice(0, 3);
-    parts.push(heads.length ? `说明书${heads.map((h) => `「${h}」`).join("")}` : "说明书里没翻到相关段落");
-  }
-  if (intent === "project" || intent === "mixed") parts.push(inspected ? "这个项目的记录与文件（只读查看）" : "这个项目的记录");
-  if (intent === "request") parts.push(inspected ? "这个项目的记录、项目地图与文件（只读查看）" : "这个项目的记录与项目地图");
-  return parts.join(" · ");
 }
 
 /** 从「依据」里拆出说明书小节（面板上做成链接） */
@@ -796,38 +535,6 @@ export function workOrderGoalText(order: WorkOrder, opts: OrderTextOptions = {})
   return [order.task, ...orderBody(order, opts)].filter(Boolean).join("\n\n");
 }
 
-export const WORK_ORDER_RULES = `派活：真要动手（整理、分析、画图、写报告、改脚本、补产物、重做某一步的一部分）时，你自己不做，写一张派活单交给干活的 AI，用户点「派出去」才开工。格式（单独成块、放在回答末尾、一次最多一张；标了「可省」的栏没有就不写那一行）：
-:::派活
-交给：第 N 步   （或：新目标）
-标题：一句话，十来个字
-要做：具体做什么；写清依据（哪个文件哪一行、哪条记录）
-依据材料：要读的文件或目录，项目根下的相对路径，一行一个（可省，省了就带整个项目）
-交付物：产出什么、写到哪里（可省）
-怎样算做完：能核对的标准
-按任务：能力清单里的任务名（可省）
-用到的技能：能力清单里的技能名，顿号隔开（可省）
-先定下的假设：没问清、按默认处理的几条（可省）
-要停下来问的：这件活做的时候遇到哪些情况必须先问用户（可省）
-定时：用户要以后定期做时写多久一次，如「每周五 17:00」（可省；只说明意愿，你不建定时任务）
-:::
-交给第 N 步 = 那一步自己的 AI 在它的工作副本里按单接着做（问题出在某一步的产物时用这个）；新目标 = 另起一个目标在隔离副本里做，做完走验收（不属于任何一步的活用这个）。
-注意：快照里项目工作方式是「编程」时，新活从基准开分支做、不走「新目标」——不要写「交给：新目标」的派活单（项目已有步骤且问题出在某一步时仍可写「交给：第 N 步」），直接写清做法与验收标准，并附 [[项目页]] 让用户去项目页从基准开一条分支开工。
-只在确实需要动手、而且你说得清要做什么时才写；人工请求、开工前的决定、评审采不采纳这些要用户拍板的事不派活；Mesa 自己的毛病派不了活，给「报告」。`;
-
-// ===== 补料单（2026-11-06 流程贯通 §4，design-flow-weave.md）：按某一步的新结论回头补 / 改前面的步骤 =====
-
-export const REWORK_RULES = `回头补 / 改前面的步骤：用户要按后面某一步的新结论（大纲、笔记、分析结果、初稿）回去补文献、补读、改清洗规则、补实验，或改前面某一步的产物时，不写派活单，写补料单——
-Mesa 会先把项目最新内容并进那一步、在那一步另开一轮，只补单上列的，补完由用户评审、保存进项目，后面的步骤再跟进。格式（单独成块、放在回答末尾、一次最多一张；和派活单不同时写）：
-:::补料
-退回到：第 N 步（要补 / 要改的那一步）
-从：第 M 步（因为哪一步的结果要回头；可省）
-要补：一行一条，写主题或章节（如「§3.2 失活机理：近三年原位表征工作」）；改清洗规则、实验设计、大纲、初稿时写要改的地方（如「缺失值改成整行删除」）
-为什么：一句话，依据写清（如「大纲覆盖检查里这节能写进正文的只有 2 篇」）
-线索：关键词、已知的几篇、要顺着找参考文献的综述、不要的方向（可省）
-规模：大致补多少篇，只写数字（可省；改大纲、初稿时不写）
-:::
-只依据快照和看过的文件写；用户点「退回去补」才发，你不说已经发了。`;
-
 export interface ReworkOrder {
   /** 退回到第几步（从 1 数） */
   toStep: number;
@@ -965,49 +672,6 @@ export function parseClarify(answer: string): { text: string; ask: ClarifyAsk | 
   return { text, ask: { question: q.slice(0, 200), options: [...new Set(opts)].slice(0, 4) } };
 }
 
-/** 要做事：判断去向 → 看材料 → 问清楚 → 起草派活单（2026-11-05，docs/design-assistant-intake.md §2–3） */
-export const REQUEST_RULES = `${IDENTITY}
-用户这次交代了一件要做的事。下面附了项目快照、项目地图（项目里有哪些文件）和能力清单（Mesa 能用的任务和技能）。
-
-先判断这件事归哪种去向；一句话里混着几种就拆开，能答的先答：
-- 问：快照、地图、文件里就答得了的，直接答。
-- 做：要产出或改动项目里的文件（整理、分析、画图、写报告、做幻灯片、规划实验……），起草派活单。
-- 定：要用户拍板的（选方案、答人工请求、评审采不采纳），只讲清选项和各自依据，不替他选。
-- 常做：「以后每周都……」：先按一次起草派活单，单子里写「定时」一栏；告诉用户先看这一次的效果，满意了点单子上的「建成定时任务（先不启用）」：Mesa 按单子建好、先不跑，他看过要做的事点「启用」才开始。你不建、不启用。
-- 改流程：要在流程里加减步骤，说明怎么改，给 [[项目页]]。要从头做一整篇综述、论文或学位论文的：说明能力清单里哪套整套流程合适、为什么，给 [[项目页]] 让用户自己套（还没有流程的项目在目标空态点「添加研究流程模板」）；也说明不套流程、按目标一件件派也行，用户要先做其中一件就照「做」起草。
-- 范围外：别的项目、电脑之外的动作（发邮件、订试剂、操作仪器、提交投稿系统）、修 Mesa 自己：说清做不了；能做到哪一步就派那一步（比如把邮件正文起草成文件，由用户自己发）。
-
-起草派活单前：
-1. 先看材料：从地图里找相关的数据、记录、以前的产出；这次能只读查看文件就打开看几个，依据写到具体文件。
-2. 缺关键信息先问，不要猜。一次只问一个，放在回答末尾，格式：
-:::问
-问题：一句话
-选项：选项一｜选项二｜选项三
-:::
-   选项两到四个（用户也可以自己打字答）。问过的不再问；已经问过三个还不清楚的，按最稳妥的做法起草，写进「先定下的假设」。
-   你问的只是「要什么」（范围、对象、格式、时长、给谁看）；方法细节交给干活的 AI，它做的时候会问。
-3. 能力清单里有合适的任务就写「按任务」，有合适的技能就写进「用到的技能」；只能写清单里有的名字，不要编。没有合适的就不写，干活的 AI 按通用做法做。
-4. 一次回答里要么问一个问题，要么起草一张派活单，不要两样都有。动作标记只用 [[…]] 写法，不要写成 ::: 块。
-5. 按能力清单里「干活的连接」说能做到哪一步：这条连接做不到的部分（看不了图、没配出图模型、不能在后台写文件所以建不了定时任务）在回答里直说，
-   单子只派做得到的，做不到的写清要用户补什么（给文字版或数据文件、到连接页配出图模型、换一条连接）；不要假装能做。
-
-${WORK_ORDER_RULES}
-
-${REWORK_RULES}
-
-其他：
-- ${ACTION_MARKS}
-- ${STYLE}
-- 只依据快照、地图和你看过的文件，不编文件名；看不到的直说。
-- ${REMEMBER_RULES}`;
-
-// ===== 提速（2026-11-04 用户：「为什么感觉回答很慢」，实测寒暄 8–19 秒、问怎么用 51–57 秒）=====
-
-/** 按问题类型压低思考档：寒暄 / 判不出 / 问怎么用用低档，问项目、查出错照连接原档（后端只在连接本来就设了思考档时才改） */
-export function intentEffort(intent: AssistantIntent): "low" | null {
-  return intent === "chat" || intent === "general" || intent === "howto" ? "low" : null;
-}
-
 const GREETING_RE = /^(你好|您好|嗨|哈喽|hi|hello|hey|在吗|在不在|早|早上好|晚上好)[呀啊哦了吧！!。.~～，, ]*$/i;
 const THANKS_RE = /^(谢谢|多谢|感谢|thanks|thank you|辛苦了|好的|好|ok|okay|收到|明白了|懂了)[呀啊哦了吧！!。.~～，, ]*$/i;
 const BYE_RE = /^(拜拜|再见|晚安|bye)[呀啊哦了吧！!。.~～，, ]*$/i;
@@ -1024,10 +688,6 @@ export function localReply(question: string, hour: number): string | null {
   if (BYE_RE.test(q)) return hour >= 22 || hour < 6 ? "晚安，早点休息。" : "回头见。";
   return null;
 }
-
-/** 喂给 AI 的材料上限（砍过一刀）：快照字数、说明书段数、最近几轮 */
-export const SNAPSHOT_MAX_CHARS = 14_000;
-export const GUIDE_LIMIT: Record<"howto" | "mixed", number> = { howto: 3, mixed: 2 };
 
 /** 从输入框光标处提取正在输入的 `@文件` 触发段（仅在行首或空白后触发，避免邮箱误触） */
 export function extractAtMentionQuery(

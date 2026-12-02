@@ -19,37 +19,6 @@ export function displayFileTitle(name: string): string {
   return stripped.trim() ? stripped : base;
 }
 
-/** 笔记 `01-标题.md` / `100_标题`：前缀数字单独成列 */
-export function splitNoteSeq(name: string): { seq: string | null; title: string } {
-  const title = displayFileTitle(name);
-  const m = title.match(/^(\d+)[-_.\s]+(.+)$/u);
-  if (!m) return { seq: null, title };
-  return { seq: m[1], title: m[2] };
-}
-
-export function compareNotesBySeq(a: string, b: string): number {
-  const aa = splitNoteSeq(a);
-  const bb = splitNoteSeq(b);
-  const an = aa.seq ? Number(aa.seq) : Number.POSITIVE_INFINITY;
-  const bn = bb.seq ? Number(bb.seq) : Number.POSITIVE_INFINITY;
-  if (an !== bn) return an - bn;
-  return aa.title.localeCompare(bb.title, "zh");
-}
-
-const SKIP_CONTINUE_NOTES = new Set(["index", "glossary", "inbox"]);
-
-/** 精读步「继续精读笔记」打开哪一篇：按序号，跳过索引/生词本/收件箱。 */
-export function pickContinueNotePath(names: readonly string[]): string | null {
-  const notes = names.filter((name) => {
-    const base = name.replace(/\\/g, "/").split("/").pop() ?? name;
-    if (!/\.md$/i.test(base)) return false;
-    const stem = base.replace(/\.md$/i, "").toLowerCase();
-    return !SKIP_CONTINUE_NOTES.has(stem);
-  });
-  if (!notes.length) return null;
-  return [...notes].sort(compareNotesBySeq)[0] ?? null;
-}
-
 export type LitReadState = "read" | "queued" | "accumulated" | "unread";
 
 /** 双台账口径：已有笔记 > 已在精读清单（流程正典 included.md）> 已积累（积累清单 reading-list.md）> 未读 */
@@ -140,21 +109,6 @@ export function litRowMatches(
   const n = title.toLowerCase();
   const p = path.replace(/\\/g, "/").toLowerCase();
   return n.includes(q) || p.includes(q);
-}
-
-export type NoteSort = "seq" | "recent";
-
-export function compareNotes(
-  a: { name: string; modified?: string | null },
-  b: { name: string; modified?: string | null },
-  sort: NoteSort,
-): number {
-  if (sort === "recent") {
-    const ta = Date.parse(a.modified || "") || 0;
-    const tb = Date.parse(b.modified || "") || 0;
-    if (tb !== ta) return tb - ta;
-  }
-  return compareNotesBySeq(a.name, b.name);
 }
 
 /** 未搜索时文献/笔记/数据先露这么多，底部「显示全部」 */

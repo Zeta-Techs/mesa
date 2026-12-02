@@ -3,14 +3,10 @@ import test from "node:test";
 import {
   assistantErrorText,
   basisGuideHeadings,
-  basisText,
-  buildAssistantPrompt,
   classifyQuestion,
   guideAnchor,
   isReviewAsk,
-  mentionedStep,
   wantsInspect as wantsInspectFn,
-  historyBlock,
   INSPECT_AGENTS,
   parseAssistantAnswer,
   resolveTurnParts,
@@ -40,36 +36,6 @@ test("动作标记：缺内容的不要，同一种只留一个，全角冒号�
   assert.deepEqual(actions.map((a) => a.kind), ["discuss", "step"]);
 });
 
-test("提示词按分流带材料：问项目带快照，问怎么用带说明书与概况，打招呼什么都不带", () => {
-  const history = [{ question: "到哪了", answer: "第 2 步" }];
-  const project = buildAssistantPrompt({ intent: "project", snapshot: "# 项目快照", history, question: "哪里出错了" });
-  assert.match(project, /先分清是谁的问题/);
-  assert.match(project, /# 项目快照/);
-  assert.match(project, /用户：到哪了\n你：第 2 步/);
-  assert.match(project, /## 这次的问题\n哪里出错了$/);
-  assert.doesNotMatch(project, /## 说明书摘录/);
-
-  const howto = buildAssistantPrompt({
-    intent: "howto",
-    guide: [{ heading: "8.1 聊天 / 终端", text: "**换 Agent、模型和思考强度**：……" }],
-    context: "项目：综述",
-    history,
-    question: "如何换模型",
-  });
-  assert.match(howto, /Mesa 怎么用/);
-  assert.match(howto, /### 8\.1 聊天 \/ 终端/);
-  assert.match(howto, /## 项目概况\n项目：综述/);
-  assert.doesNotMatch(howto, /项目快照/);
-  assert.match(buildAssistantPrompt({ intent: "howto", guide: [], history: [], question: "x" }), /说明书里没翻到/);
-
-  const chat = buildAssistantPrompt({ intent: "chat", history, question: "谢谢" });
-  assert.match(chat, /打个招呼/);
-  assert.doesNotMatch(chat, /项目快照|## 说明书摘录/);
-
-  const many = Array.from({ length: 10 }, (_, i) => ({ question: `q${i}`, answer: "a" }));
-  assert.ok(!historyBlock(many).includes("q3") && historyBlock(many).includes("q4"));
-});
-
 test("问题分流：怎么用 / 问项目 / 两样都沾 / 打招呼", () => {
   assert.equal(classifyQuestion("如何跟换模型"), "howto");
   assert.equal(classifyQuestion("在哪设置快捷键？"), "howto");
@@ -88,11 +54,6 @@ test("问题分流：怎么用 / 问项目 / 两样都沾 / 打招呼", () => {
 });
 
 test("依据一行：说明书哪几节 + 项目记录；小节能拆出来做链接", () => {
-  const b = basisText("mixed", ["8.1 聊天 / 终端", "8.1 聊天 / 终端", "9.7 思考档位"]);
-  assert.equal(b, "说明书「8.1 聊天 / 终端」「9.7 思考档位」 · 这个项目的记录");
-  assert.deepEqual(basisGuideHeadings(b), ["8.1 聊天 / 终端", "9.7 思考档位"]);
-  assert.equal(basisText("howto", []), "说明书里没翻到相关段落");
-  assert.equal(basisText("chat", []), "");
   assert.equal(guideAnchor("8.1 聊天 / 终端"), "81-聊天--终端");
   assert.equal(guideAnchor("9.2 加一条连接（中转 / API 密钥）"), "92-加一条连接中转--api-密钥");
 });
@@ -157,78 +118,14 @@ test("resolveTurnParts：优先消费第一档 MCP 结构化提议，缺省无�
   assert.deepEqual(tier2.guideHeadings, ["2 工作台"]);
 });
 
-test("只读查看项目文件：只在问出错原因、或带着某次运行进来时", async () => {
-  const { wantsInspect, basisText, inspectRules, buildAssistantPrompt } = await import("../src/project-assistant.ts");
-  assert.equal(wantsInspect("第 2 步为什么出错", "project"), true);
-  assert.equal(wantsInspect("第3步出错了怎么办", "mixed"), true);
-  assert.equal(wantsInspect("现在到哪了？", "project"), false);
-  assert.equal(wantsInspect("我下一步该做什么？", "project"), false);
-  assert.equal(wantsInspect("现在到哪了？", "project", true), true, "带着某次运行进来的要查");
-  assert.equal(wantsInspect("为什么换模型没生效", "howto"), false, "问怎么用不进项目文件");
-  assert.equal(basisText("project", [], true), "这个项目的记录与文件（只读查看）");
-  const rules = inspectRules("/p/x", ["/w/s1"]);
-  assert.match(rules, /只读/);
-  assert.match(rules, /- \/w\/s1/);
-  assert.match(rules, /不读 \.env/);
-  const prompt = buildAssistantPrompt({ intent: "project", snapshot: "# 快照", inspect: rules, history: [], question: "为什么出错" });
-  assert.match(prompt, /## 这次可以只读查看项目文件/);
-});
-
-test("派活单：从回答里取出来，去处只认第 N 步 / 新目标，没写要做什么的不要", async () => {
-  const { parseWorkOrder, workOrderMessage, workOrderGoalText, buildAssistantPrompt } = await import("../src/project-assistant.ts");
-  const answer = [
-    "是课题的问题：清洗脚本取了不存在的列。",
-    "",
-    ":::派活",
-    "交给：第 2 步",
-    "标题：修正清洗脚本列名",
-    "要做：scripts/clean.py 第 3 行把 sample_id 改成 id，",
-    "  并重跑清洗。",
-    "怎样算做完：output/clean.csv 生成、行数与原始一致",
-    ":::",
-  ].join("\n");
-  const { text, order } = parseWorkOrder(answer, 3);
-  assert.equal(text, "是课题的问题：清洗脚本取了不存在的列。");
-  assert.equal(order?.target, "step");
-  assert.equal(order?.step, 2);
-  assert.equal(order?.title, "修正清洗脚本列名");
-  assert.match(order?.task ?? "", /sample_id 改成 id，\n\s*并重跑清洗。/);
-  assert.match(order?.done ?? "", /行数与原始一致/);
-  assert.match(workOrderMessage(order!), /^【项目助手起草、我在 Mesa 工作台批准的一件活】\n要做：/);
-  assert.match(workOrderGoalText(order!), /怎样算做完：/);
-
-  const goal = parseWorkOrder(":::派活\n交给：新目标\n要做：补一份数据说明\n:::", 0);
-  assert.equal(goal.order?.target, "goal");
-  assert.equal(goal.order?.title, "补一份数据说明");
-  assert.equal(parseWorkOrder(":::派活\n交给：第 9 步\n要做：x\n:::", 3).order, null, "越界的步骤不要");
-  assert.equal(parseWorkOrder(":::派活\n交给：第 1 步\n标题：空的\n:::", 3).order, null, "没写要做什么不要");
-  assert.equal(parseWorkOrder(":::派活\n交给：隔壁\n要做：x\n:::", 3).order, null, "不认识的去处不要");
-  assert.equal(parseWorkOrder("没有派活单", 3).order, null);
-
-  assert.match(buildAssistantPrompt({ intent: "project", snapshot: "s", history: [], question: "q" }), /:::派活/);
-  assert.doesNotMatch(buildAssistantPrompt({ intent: "howto", history: [], question: "q" }), /:::派活/);
-});
-
-test("提速：寒暄本地回、按类型压低思考档", async () => {
-  const { localReply, intentEffort } = await import("../src/project-assistant.ts");
+test("提速：寒暄本地回", async () => {
+  const { localReply } = await import("../src/project-assistant.ts");
   assert.match(localReply("你好", 15) ?? "", /^你好！/);
   assert.match(localReply("你好呀", 8) ?? "", /^早！/);
   assert.match(localReply("hi", 23) ?? "", /这么晚/);
   assert.equal(localReply("谢谢！", 10), "不客气，有事再叫我。");
   assert.equal(localReply("你好，第 3 步为什么出错", 10), null, "带了正事的交给 AI");
   assert.equal(localReply("现在几点", 10), null);
-  assert.equal(intentEffort("chat"), "low");
-  assert.equal(intentEffort("howto"), "low");
-  assert.equal(intentEffort("general"), "low");
-  assert.equal(intentEffort("project"), null);
-  assert.equal(intentEffort("mixed"), null);
-});
-
-test("提问时附上用户正在看哪一页；没有就不写这一段", async () => {
-  const { buildAssistantPrompt } = await import("../src/project-assistant.ts");
-  const withWhere = buildAssistantPrompt({ intent: "mixed", history: [], question: "这个提示什么意思", where: "项目页 · 「HER」 · 「定时任务」页签" });
-  assert.match(withWhere, /## 用户提问时正在看\n项目页 · 「HER」 · 「定时任务」页签/);
-  assert.doesNotMatch(buildAssistantPrompt({ intent: "mixed", history: [], question: "q" }), /正在看/);
 });
 
 // ===== 接活（2026-11-05，docs/design-assistant-intake.md）=====
@@ -312,25 +209,6 @@ test("问清楚：一次一个问题，选项最多四个", async () => {
   assert.equal(parseClarify("没有问题").ask, null);
 });
 
-test("要做事的提示词：带接活规矩、项目地图与能力清单，多带两轮问答", async () => {
-  const { buildAssistantPrompt } = await import("../src/project-assistant.ts");
-  const history = Array.from({ length: 8 }, (_, i) => ({ question: `问${i}`, answer: `答${i}` }));
-  const prompt = buildAssistantPrompt({
-    intent: "request",
-    snapshot: "## 项目快照",
-    map: "共 2 个文件",
-    catalog: "- 内置任务「组会汇报」",
-    history,
-    question: "帮我准备组会",
-  });
-  assert.match(prompt, /先判断这件事归哪种去向/);
-  assert.match(prompt, /:::派活/);
-  assert.match(prompt, /项目工作方式是「编程」时，新活从基准开分支做、不走「新目标」/);
-  assert.match(prompt, /## 项目里有什么（项目地图/);
-  assert.match(prompt, /## Mesa 能用的任务和技能（能力清单）\n- 内置任务「组会汇报」/);
-  assert.ok(prompt.includes("问2") && !prompt.includes("问1"), "带最近 6 轮");
-});
-
 test("接活干跑实证：同一栏写好几行要累加；动作标记写成 ::: 块也认", async () => {
   const { parseWorkOrder, parseAssistantAnswer } = await import("../src/project-assistant.ts");
   const { order, text } = parseWorkOrder(
@@ -344,36 +222,10 @@ test("接活干跑实证：同一栏写好几行要累加；动作标记写成 :
   assert.match(parseAssistantAnswer(":::不认识\n:::", 0).text, /不认识/, "不认识的块照原文留着");
 });
 
-test("接活二期：规矩里写按干活的连接说能做到哪一步", async () => {
-  const { REQUEST_RULES } = await import("../src/project-assistant.ts");
-  assert.match(REQUEST_RULES, /按能力清单里「干活的连接」说能做到哪一步/);
-  assert.match(REQUEST_RULES, /不要假装能做/);
-});
-
-test("记忆：以后都要照办的偏好按问项目走，回答里 :::记下 一句交人确认", async () => {
-  const { classifyQuestion, parseRemember, buildAssistantPrompt, REQUEST_RULES } = await import("../src/project-assistant.ts");
-  assert.equal(classifyQuestion("以后组会都讲 15 分钟"), "project");
-  assert.equal(classifyQuestion("导师要求报告都交 Word 版"), "project");
-  assert.equal(classifyQuestion("以后怎么换模型"), "howto", "问怎么用的不算");
-  const { text, remember } = parseRemember("好的，记住了。\n\n:::记下\n组会汇报一律按 15 分钟准备，\n约 8 页。\n:::");
-  assert.equal(text, "好的，记住了。");
-  assert.equal(remember, "组会汇报一律按 15 分钟准备， 约 8 页。");
-  assert.equal(parseRemember(":::记下\n\n:::").remember, null);
-  const prompt = buildAssistantPrompt({ intent: "project", snapshot: "快照", history: [], question: "以后组会都讲 15 分钟" });
-  assert.match(prompt, /:::记下/);
-  assert.match(REQUEST_RULES, /:::记下/);
-});
-
 test("三期：派活单「定时」一栏", async () => {
-  const { parseWorkOrder, REQUEST_RULES } = await import("../src/project-assistant.ts");
+  const { parseWorkOrder } = await import("../src/project-assistant.ts");
   const { order } = parseWorkOrder(":::派活\n交给：新目标\n要做：出周报\n定时：每周五 17:00\n:::", 0);
   assert.equal(order!.schedule, "每周五 17:00");
-  assert.match(REQUEST_RULES, /建成定时任务（先不启用）/);
-});
-
-test("项目助手不能说自己做了动作（2026-11-06 实证：回「让他接着做」被说成已经派出去了）", async () => {
-  const { PROJECT_RULES, REQUEST_RULES, GENERAL_RULES } = await import("../src/project-assistant.ts");
-  for (const rules of [PROJECT_RULES, REQUEST_RULES, GENERAL_RULES]) assert.match(rules, /绝不能说「已经派出去了/);
 });
 
 test("话与事实分开：声称自己做了动作的句子换成如实说明，如实的话不动", async () => {
@@ -394,47 +246,6 @@ test("话与事实分开：声称自己做了动作的句子换成如实说明�
   assert.equal(list.text, `- ${CLAIM_NOTE}\n- 材料核对过了。`, "保留行首列表符");
 });
 
-test("补料单：退回到哪步、补什么、为什么都要有；退回目标要在「从」之前；正文去掉这一块", async () => {
-  const { parseReworkOrder, buildAssistantPrompt } = await import("../src/project-assistant.ts");
-  const answer = [
-    "大纲第 3 节文献不够，建议回检索补一轮。",
-    ":::补料",
-    "退回到：第 1 步",
-    "从：第 3 步",
-    "要补：",
-    "- §3.2 失活机理：近三年原位表征工作",
-    "- §3.4 动力学",
-    "为什么：这两节能写进正文的都不到 3 篇",
-    "线索：顺着 [@Wang2023] 的参考文献找",
-    "规模：约 10 篇",
-    ":::",
-  ].join("\n");
-  const { text, rework } = parseReworkOrder(answer, 5);
-  assert.equal(text, "大纲第 3 节文献不够，建议回检索补一轮。");
-  assert.deepEqual(rework, {
-    toStep: 1,
-    fromStep: 3,
-    topics: ["§3.2 失活机理：近三年原位表征工作", "§3.4 动力学"],
-    reason: "这两节能写进正文的都不到 3 篇",
-    clues: "顺着 [@Wang2023] 的参考文献找",
-    scale: 10,
-  });
-  // 越界、退回目标不在「从」之前、缺为什么：不要这张单子（正文照样去掉这一块）
-  const bad = (body: string) => parseReworkOrder(`说明\n:::补料\n${body}\n:::`, 5);
-  assert.equal(bad("退回到：第 6 步\n要补：x\n为什么：y").rework, null);
-  assert.equal(bad("退回到：第 3 步\n从：第 2 步\n要补：x\n为什么：y").rework, null);
-  assert.equal(bad("退回到：第 1 步\n要补：x").rework, null);
-  assert.equal(bad("退回到：第 1 步\n要补：x").text, "说明");
-  // 没写「从」也行；规模可省
-  assert.deepEqual(bad("退回到：第 2 步\n要补：改 §2 顺序\n为什么：读者看不懂").rework, {
-    toStep: 2, fromStep: null, topics: ["改 §2 顺序"], reason: "读者看不懂", clues: "", scale: null,
-  });
-  // 规矩写进项目类与要做事两种提问
-  for (const intent of ["project", "request"] as const) {
-    assert.match(buildAssistantPrompt({ intent, snapshot: "", history: [], question: "x" }), /:::补料/);
-  }
-});
-
 test("起草项目知识时一次可记多条：最多五块，去重，块前或块内依据行收进 items、不残留正文", async () => {
   const { parseRemember } = await import("../src/project-assistant.ts");
   const blocks = ["引用一律 [@键]", "图上画原始数据点", "引用一律 [@键]", "不用方法 X", "术语 HER 首次写全称", "温度单位用 °C", "多出来的"]
@@ -446,24 +257,6 @@ test("起草项目知识时一次可记多条：最多五块，去重，块前�
   assert.equal(r.items[1].source, "AGENTS.md");
   assert.equal(r.remember, "引用一律 [@键]");
   assert.equal(r.text, "从 README 里找到这些：");
-});
-
-test("更早的相关问答：按词重合翻出，至少两个词、最多两轮，最近几轮不重复，闲聊不翻", async () => {
-  const { recallOlderTurns, buildAssistantPrompt } = await import("../src/project-assistant.ts");
-  const turn = (q: string, a: string, at = "2026-11-01T00:00:00Z") => ({ question: q, answer: a, at });
-  const history = [
-    turn("组会汇报讲多长时间合适？", "导师要求组会汇报控制在 15 分钟。"),
-    turn("references.bib 里重复的条目怎么办？", "用 bib-check 查。"),
-    turn("天气", "不知道"),
-    ...Array.from({ length: 4 }, (_, i) => turn(`最近第 ${i} 问`, "答")),
-  ];
-  const got = recallOlderTurns(history, 4, "下周组会汇报准备几页？");
-  assert.deepEqual(got.map((t) => t.question), ["组会汇报讲多长时间合适？"]);
-  assert.deepEqual(recallOlderTurns(history, 4, "references.bib 又报重复了"), [history[1]]);
-  assert.deepEqual(recallOlderTurns(history, 10, "组会汇报"), [], "都在最近几轮里时不重复带");
-  const prompt = buildAssistantPrompt({ intent: "project", snapshot: "快照", history, question: "下周组会汇报准备几页？" });
-  assert.match(prompt, /更早的相关问答[\s\S]*15 分钟/);
-  assert.doesNotMatch(buildAssistantPrompt({ intent: "chat", history, question: "组会汇报" }), /更早的相关问答/);
 });
 
 test("问一轮怎么样（2026-11-11 大纲核对）：按问项目走、只读查看；说了要改的按要做事；问 Mesa 里怎么检查的两样都看", () => {
@@ -479,22 +272,6 @@ test("问一轮怎么样（2026-11-11 大纲核对）：按问项目走、只读
   assert.equal(isReviewAsk("帮我看看"), true, "在评审页只说一句也算，看评审页开着的那一步");
   assert.equal(isReviewAsk("检查一下引用并改掉"), false);
   assert.equal(isReviewAsk("现在到哪了"), false);
-});
-
-test("问的是哪一步：第 N 步、步骤名、按类型的叫法（同类取最后一步）", () => {
-  const steps = [
-    { name: "文献检索与筛选", kind: "search" },
-    { name: "文献精读与笔记", kind: "notes" },
-    { name: "综述大纲", kind: "outline" },
-    { name: "综述初稿", kind: "writing" },
-  ];
-  assert.equal(mentionedStep("第 2 步怎么样", steps), 2);
-  assert.equal(mentionedStep("第三步合不合格", steps), 3);
-  assert.equal(mentionedStep("第 9 步", steps), null);
-  assert.equal(mentionedStep("综述初稿有没有问题", steps), 4);
-  assert.equal(mentionedStep("大纲这轮怎么样", steps), 3);
-  assert.equal(mentionedStep("笔记帮我看看", steps), 2);
-  assert.equal(mentionedStep("这轮怎么样", steps), null);
 });
 
 test("resolveTurnParts：补料单提议越界拦截与正常解析", () => {
@@ -570,40 +347,6 @@ test("后续对话分流升级与 @ 文件引用补全", async () => {
   assert.deepEqual(
     filterMentionFiles(files, "out pdf").map((f) => f.path),
     ["output/review-final.pdf"],
-  );
-});
-
-test("长期回溯升级：中英文同义概念、缩写、文件路径与步骤号都能跨轮翻出，单泛词不误命中", async () => {
-  const { recallOlderTurns } = await import("../src/project-assistant.ts");
-  const turn = (q: string, a: string) => ({ question: q, answer: a, at: "2026-11-20T00:00:00Z" });
-  const history = [
-    turn("审稿意见里第二条说机理缺原位表征怎么处理？", "先补近三年原位拉曼文献，再逐条回复。"),
-    turn("目标期刊先定 EER 吗？", "是的，摘要和 Highlights 按 EER 字数控制。"),
-    turn("output/endnote.docx 怎么导入？", "把 RIS 文件拖进 EndNote 即可。"),
-    turn("第 3 步综述大纲还要加什么？", "把失活机理拆成独立一节。"),
-    turn("今天天气不错", "是的，适合干活。"),
-    ...Array.from({ length: 4 }, (_, i) => turn(`最近第 ${i} 问`, "答")),
-  ];
-  assert.deepEqual(
-    recallOlderTurns(history, 4, "帮我写 rebuttal").map((t) => t.question),
-    ["审稿意见里第二条说机理缺原位表征怎么处理？"],
-  );
-  assert.deepEqual(
-    recallOlderTurns(history, 4, "EER 换刊要改哪些？").map((t) => t.question),
-    ["目标期刊先定 EER 吗？"],
-  );
-  assert.deepEqual(
-    recallOlderTurns(history, 4, "output/endnote.docx 在哪？").map((t) => t.question),
-    ["output/endnote.docx 怎么导入？"],
-  );
-  assert.deepEqual(
-    recallOlderTurns(history, 4, "第三步当时怎么定的？").map((t) => t.question),
-    ["第 3 步综述大纲还要加什么？"],
-  );
-  assert.deepEqual(
-    recallOlderTurns(history, 4, "天气"),
-    [],
-    "单个通用二字词权重仅 1，不应误召回",
   );
 });
 

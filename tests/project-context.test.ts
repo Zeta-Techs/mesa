@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_SESSION_TEMPLATE,
   composeLaunchPrompt,
   defaultContextRules,
   effectiveProjectRules,
@@ -216,7 +215,6 @@ test("local Python hints: MESA_PYTHON on every platform, Windows adds python / -
   assert.match(auto, /本机 Python：\n- 跑 Python 用 `MESA_PYTHON`[^\n]*\n- 命令名用 `python`/);
   assert.match(auto, /-X utf8/);
   assert.match(renderSessionInjection("{{课题主题}}", base), /^课题主题：[\s\S]*本机 Python：/);
-  assert.equal(renderSessionInjection(DEFAULT_SESSION_TEMPLATE, base), auto);
   const mac = renderProjectContextPack(FULL_SESSION_INPUT);
   assert.match(mac, /本机 Python：\n- 跑 Python 用 `"\$MESA_PYTHON"`/);
   assert.doesNotMatch(mac, /-X utf8/);
@@ -225,7 +223,6 @@ test("local Python hints: MESA_PYTHON on every platform, Windows adds python / -
 test("retired 人的决定 placeholder renders empty in old custom templates", () => {
   assert.equal(renderSessionInjection("A\n\n{{人的决定}}\n\nB", FULL_SESSION_INPUT), "A\n\nB" + PY);
   assert.equal(isSessionTemplateKey("人的决定"), true);
-  assert.doesNotMatch(DEFAULT_SESSION_TEMPLATE, /人的决定/);
 });
 
 test("composeLaunchPrompt keeps pack and user text apart", () => {
@@ -370,26 +367,6 @@ const FULL_SESSION_INPUT = {
   accepted: [{ name: "文献检索", outputs: ["papers/included.md"] }],
 };
 
-test("default template renders byte-identical to the auto session pack", () => {
-  // 单一代码路径的回归守卫：默认模板 = 自动包版式
-  assert.equal(
-    renderSessionInjection(DEFAULT_SESSION_TEMPLATE, FULL_SESSION_INPUT),
-    renderProjectContextPack(FULL_SESSION_INPUT),
-  );
-  // 稀疏输入：空段消隐后相邻段仍恰好隔一空行，不多出空行
-  const sparse = {
-    name: "空项目",
-    path: "/tmp/empty",
-    workMode: "research",
-    topLevel: [],
-    kind: "session" as const,
-  };
-  assert.equal(
-    renderSessionInjection(DEFAULT_SESSION_TEMPLATE, sparse),
-    renderProjectContextPack(sparse),
-  );
-});
-
 test("custom template fills placeholders and collapses empty sections", () => {
   const rendered = renderSessionInjection(
     "{{课题主题}}\n\n{{项目规则}}\n\n回答先给结论。",
@@ -453,15 +430,10 @@ function tokenInner(token: string): string {
   return token.slice(2, -2);
 }
 
-test("equivalence holds for regular data; block-internal blank-line runs are custom-mode collapsed", () => {
-  // 等价性的已知边界：段内容自带连续空行（如 memory 条目间空两行）时，
-  // auto 包原样保留、custom 渲染统一折叠为一段空行——排版级差异、预览可见，
-  // 在此钉住语义，防止被当成等价性破绽误修
+test("auto pack keeps blank-line runs inside a section verbatim", () => {
   const airy = { ...FULL_SESSION_INPUT, memory: "第一条结论。\n\n\n\n第二条结论。" };
   const auto = renderProjectContextPack(airy);
   assert.match(auto, /第一条结论。\n\n\n\n第二条结论。/);
-  const custom = renderSessionInjection(DEFAULT_SESSION_TEMPLATE, airy);
-  assert.match(custom, /第一条结论。\n\n第二条结论。/);
 });
 
 test("memory cap applies inside the placeholder block", () => {
@@ -494,7 +466,6 @@ test("第一句里的项目说明和人说的话分开：气泡与取回只认�
 test("自定义模板：同项目还有别的工作开着时同样带「看一眼」那一句，没有就不带", () => {
   const withPeers = { ...FULL_SESSION_INPUT, peers: 2 };
   assert.match(renderSessionInjection("{{项目名}}", withPeers), /MESA_PEEK_TOOL/);
-  assert.equal(renderSessionInjection(DEFAULT_SESSION_TEMPLATE, withPeers), renderProjectContextPack(withPeers));
   assert.doesNotMatch(renderSessionInjection("{{项目名}}", FULL_SESSION_INPUT), /MESA_PEEK_TOOL/);
 });
 
@@ -508,7 +479,6 @@ test("research profile is its own section after project knowledge, not under it"
   const input = { ...FULL_SESSION_INPUT, profile };
   const auto = renderProjectContextPack(input);
   assert.match(auto, /项目长期知识（[^\n]*）：\n只用项目内文献。\n\n研究者档案（跨项目/);
-  assert.equal(renderSessionInjection(DEFAULT_SESSION_TEMPLATE, input), auto);
   // 老模板只写 {{长期知识}} 也带上研究档案
   assert.match(renderSessionInjection("{{长期知识}}", input), /少用被动句/);
   // 项目知识为空时研究档案照样单独出现，不冒用项目知识段头

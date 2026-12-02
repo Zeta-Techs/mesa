@@ -224,11 +224,11 @@ test("连接冲突分档：非 API 全局时的外部残留照常报 residual，
     "residual",
   );
 
-  // Antigravity 托管快照官方号属于默认配置作用域，仍检外部残留
+  // Antigravity 只有默认官方号，属于默认配置作用域，仍检外部残留
   const agy = agentConflictState({
     agentId: "agy",
     conflicts: ["~/.gemini/antigravity-cli/settings.json 中存在 modelProvider"],
-    profiles: [{ id: "agy-1", accountType: "official", name: "Google 主号", officialRef: { mode: "managedSnapshot" } }],
+    profiles: [{ id: "agy-1", accountType: "official", name: "Google 主号", officialRef: { mode: "default" } }],
     activeGlobalProfileId: null,
   });
   assert.equal(agy?.kind, "residual");

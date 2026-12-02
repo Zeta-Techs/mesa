@@ -2,27 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   codingStatusLine,
-  countTouchedSince,
   filterPortsForRepo,
   filterProjectSessions,
-  isProjectNotesPath,
-  isUserNoteFile,
-  officeContinueItems,
-  officeDirLabel,
-  officePromptSuggestions,
-  officeRecentPath,
-  officeShowContinueCard,
-  partitionResources,
   officeKindCounts,
-  officeStatusLine,
-  sessionMentionsFile,
   sortWorkspacesByAttention,
-  startOfYesterdayMs,
   workspaceAttentionRank,
   projectNowLine,
   goalsNeedAttention,
   goalCardMeta,
-  formatAcceptedStatusLine,
   acceptanceLogView,
   recentAcceptanceLog,
 } from "../src/project-status.ts";
@@ -38,27 +25,6 @@ test("编程状态行：工作树数 + 待合并 + 需同步", () => {
     }),
     "3 个工作树 · 1 个待合并 · 1 个需同步",
   );
-});
-
-test("办公状态行与昨天动过计数", () => {
-  assert.equal(officeStatusLine({ total: 0, touchedYesterday: 0 }), "还没有文档");
-  assert.equal(
-    officeStatusLine({ total: 47, touchedYesterday: 3 }),
-    "文档 47 · 昨天动过 3 篇",
-  );
-  const since = Date.parse("2026-09-02T00:00:00Z");
-  assert.equal(
-    countTouchedSince(
-      [
-        { modified: "2026-09-03T01:00:00Z" },
-        { lastOpenedAt: "2026-09-01T01:00:00Z" },
-        { modified: "2026-09-02T08:00:00Z" },
-      ],
-      since,
-    ),
-    2,
-  );
-  assert.ok(startOfYesterdayMs(Date.parse("2026-09-03T12:00:00Z")) < Date.parse("2026-09-03T00:00:00Z"));
 });
 
 test("工作区排序：冲突最先，等你验收其次", () => {
@@ -97,33 +63,6 @@ test("工作区排序：冲突最先，等你验收其次", () => {
   );
 });
 
-test("资源拆成文献与数据", () => {
-  const { papers, data } = partitionResources([
-    { path: "papers/a.pdf", type: "paper" },
-    { path: "data/t.csv", type: "dataset" },
-    { path: "notes/x.md", type: "other" },
-    { path: "raw.xlsx", type: "other" },
-    { path: "refs.bib", type: "reference" },
-  ]);
-  assert.deepEqual(
-    papers.map((r) => r.path),
-    ["papers/a.pdf", "refs.bib"],
-  );
-  assert.deepEqual(
-    data.map((r) => r.path),
-    ["data/t.csv", "raw.xlsx"],
-  );
-  assert.equal(isProjectNotesPath("notes/a.md"), true);
-  assert.equal(isProjectNotesPath("data/a.csv"), false);
-});
-
-test("笔记过滤：glossary 去掉，inbox 留下", () => {
-  assert.equal(isUserNoteFile("inbox.md", false), true);
-  assert.equal(isUserNoteFile("glossary.md", false), false);
-  assert.equal(isUserNoteFile("notes", true), false);
-  assert.equal(isUserNoteFile("a.txt", false), false);
-});
-
 test("办公筛选计数与继续上次", () => {
   const counts = officeKindCounts(["a.md", "b.pdf", "c.xlsx", "d.PDF"]);
   assert.equal(counts.all, 4);
@@ -131,52 +70,6 @@ test("办公筛选计数与继续上次", () => {
   assert.equal(counts.pdf, 2);
   assert.equal(counts.sheet, 1);
   const docs = [{ path: "/a" }, { path: "/b" }, { path: "/c" }];
-  assert.deepEqual(
-    officeContinueItems(docs, { "/c": "2026-09-03", "/a": "2026-09-01" }, 2).map(
-      (d) => d.path,
-    ),
-    ["/c", "/a"],
-  );
-  assert.equal(officeRecentPath(docs, { "/c": "2026-09-03" }), "/c");
-  assert.equal(officeShowContinueCard(1, 1), false);
-  assert.equal(officeShowContinueCard(3, 1), false);
-  assert.equal(officeShowContinueCard(4, 1), true);
-  assert.equal(officeShowContinueCard(8, 0), false);
-});
-
-test("办公相对路径只在有子目录时展示", () => {
-  assert.equal(officeDirLabel("价格.xlsx", "价格.xlsx"), null);
-  assert.equal(officeDirLabel("价格.xlsx", "./价格.xlsx"), null);
-  assert.equal(officeDirLabel("价格.xlsx", "财务/价格.xlsx"), "财务");
-  assert.equal(officeDirLabel("价格.xlsx", "a\\b\\价格.xlsx"), "a/b");
-});
-
-test("办公空对话建议跟最近打开的表格走", () => {
-  const docs = [
-    { path: "/p/国内外AI模型价格.xlsx", name: "国内外AI模型价格.xlsx" },
-    { path: "/p/说明.md", name: "说明.md" },
-  ];
-  const chips = officePromptSuggestions(
-    docs,
-    { "/p/国内外AI模型价格.xlsx": "2026-09-03" },
-    2,
-  );
-  assert.equal(chips.length, 2);
-  assert.equal(chips[0].label, "分析「国内外AI模型价格」");
-  assert.equal(chips[1].label, "提取核心数据");
-  assert.match(chips[0].prompt, /请分析这份表格/);
-  assert.deepEqual(officePromptSuggestions([], {}, 2), []);
-});
-
-test("会话标题对得上文件名才算对话徽标", () => {
-  assert.equal(
-    sessionMentionsFile({ customTitle: "报告.docx", title: "hi" }, "报告.docx"),
-    true,
-  );
-  assert.equal(
-    sessionMentionsFile({ customTitle: null, title: "别的" }, "报告.docx"),
-    false,
-  );
 });
 
 test("端口按仓库根过滤，前缀路径不算", () => {
@@ -318,17 +211,6 @@ test("goalCardMeta uses counts instead of repeating paths and distinguishes acce
   assert.equal(goalCardMeta({
     agentLabel: "Codex", outputPaths: ["output"], reviewRequired: false,
   }), "Codex · 只讨论");
-});
-
-test("formatAcceptedStatusLine keeps the verdict and note", () => {
-  assert.match(
-    formatAcceptedStatusLine({
-      name: "研究综述",
-      outputs: ["论文/综述.md"],
-      note: "引用太少",
-    }),
-    /已接受/,
-  );
 });
 
 test("acceptance log view and recent slice", () => {

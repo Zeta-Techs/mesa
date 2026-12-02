@@ -3,9 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   citationFormFamily,
-  citationCarryAsk,
   citationRerenderPrompt,
-  currentJournal,
   isCitationStyleTask,
   journalAsk,
   journalFromSettings,
@@ -31,7 +29,6 @@ test("文献里出现最多的期刊排在前面", () => {
 
 test("初稿期刊取正文里的按期刊，不取文末选定行", () => {
   const text = "## 选定\n\n按期刊：Energy Storage Materials（Elsevier 编号制）。\n\n选定：作者-年\n";
-  assert.equal(currentJournal(text), "Energy Storage Materials");
   assert.match(targetJournalDoc("Energy Storage Materials", "沿用已定"), /来源：沿用已定/);
 });
 
@@ -43,10 +40,6 @@ test("再渲同时重做 PDF、普通 Word 和两份域稿", () => {
   assert.match(prompt, /output\/endnote\.docx/);
   assert.match(prompt, /output\/zotero\.docx/);
   assert.doesNotMatch(prompt, /quarto/);
-  const carry = citationCarryAsk("Energy Storage Materials");
-  assert.match(carry, /沿用/);
-  assert.match(carry, /Energy Storage Materials/);
-  assert.match(citationCarryAsk(null), /先告诉我刊名/);
 });
 
 test("目标期刊文件读得出刊名", () => {

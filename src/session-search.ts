@@ -20,8 +20,9 @@ function isCjk(c: string): boolean {
   );
 }
 
+/** 与后端 is_trim_punct 同口径：ASCII 标点全集（含 - _）+ 中文标点与弯引号 */
 function isTrimPunct(c: string): boolean {
-  return /[.,;:!?()[\]{}"'`~@#$%^&*+=|\\/<>，。；：！？、""''（）【】《》]/.test(c);
+  return /^[!-/:-@[-`{-~，。；：！？、“”‘’（）【】《》]$/.test(c);
 }
 
 function trimPunct(s: string): string {
@@ -156,11 +157,6 @@ export function parseSearchQuery(query: string): ParsedSearchQuery {
     pq.tokens.push(lower);
   }
   return pq;
-}
-
-/** 空白切开、去首尾标点、短英文丢掉、中日韩单字保留；筛选写法（agent: 等）不算词。 */
-export function tokenizeSearchQuery(query: string): string[] {
-  return parseSearchQuery(query).tokens;
 }
 
 export function hasSearchFilters(pq: ParsedSearchQuery): boolean {

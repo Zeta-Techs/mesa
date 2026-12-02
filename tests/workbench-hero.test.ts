@@ -11,7 +11,6 @@ import {
   inboxItemProjectRoot,
   lastUserInstruction,
   latestProjectSession,
-  namedSessionTitle,
   pickWorkbenchHero,
   pickWorkbenchNow,
   taskLabelForRun,
@@ -315,21 +314,6 @@ test("保存进项目后又归档的步骤算完成，与项目页同口径", ()
     { name: "lit-search", status: "active", mergedAt: null },
   ];
   assert.equal(firstOpenStepName(steps, reopened), "文献检索与筛选");
-});
-
-test("namedSessionTitle 丢掉未命名对话", () => {
-  assert.equal(namedSessionTitle({ customTitle: "方向", title: "hi" }), "方向");
-  assert.equal(namedSessionTitle({ customTitle: null, title: "  " }), null);
-  assert.equal(namedSessionTitle({ customTitle: null, title: null }), null);
-  assert.equal(namedSessionTitle({ customTitle: null, title: "未命名对话" }), null);
-  assert.equal(
-    namedSessionTitle({
-      customTitle: null,
-      title: "https://example.com/a",
-      summary: "网页美观度对标顶尖AI网站",
-    }),
-    "网页美观度对标顶尖AI网站",
-  );
 });
 
 test("workbenchNowSubtitle prefers pending review over step fallback", () => {
@@ -935,7 +919,6 @@ test("流程进度：写明进行到第几步，全做完说都已完成；「�
   assert.equal(openStepProgress([], []), null);
   assert.equal(stepProgressLabel(null), null);
 });
-
 
 test("项目头文案与执行共用落点：活标签、可恢复 Run、项目与目录", () => {
   const recovered = { id: "old", internal: false, closedAt: "2026-10-27", taskKind: "office_doc", sessionId: "s", runtime: "cli", capabilities: { canResume: true }, projectRoot: "/p", isolationPath: "/p/.wt" } as const;

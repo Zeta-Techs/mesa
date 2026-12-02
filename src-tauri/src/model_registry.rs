@@ -669,6 +669,7 @@ pub(crate) struct DbPrice {
     pub cache_write: Option<f64>,
 }
 
+#[cfg(test)]
 impl DbPrice {
     fn io(input: f64, output: f64) -> Self {
         DbPrice { input, output, cache_read: None, cache_write: None }
@@ -1576,11 +1577,6 @@ pub fn model_capability_for(model: &str, gateway_id: Option<&str>) -> ModelCapab
         video,
         streaming: Some(true),
     }
-}
-
-#[tauri::command]
-pub fn model_capability_brief(gateway_id: String, model_id: String) -> ModelCapabilityDto {
-    model_capability_for(&model_id, Some(gateway_id.as_str()))
 }
 
 /// 查能力库与网关目录：async 外壳 + 后台线程，不占主线程（连接页、网关库打开时都会调）

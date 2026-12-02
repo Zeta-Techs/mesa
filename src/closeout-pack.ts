@@ -105,10 +105,6 @@ const GROUP_ORDER: CloseoutGroupId[] = [
 
 const CATALOG_BY_REL = new Map(CATALOG.map((item) => [item.rel, item]));
 
-export function closeoutGroupLabel(id: CloseoutGroupId): string {
-  return GROUP_LABEL[id];
-}
-
 /** 整条流程都已保存进项目，并且其中有定稿步，才在项目卡上给出完结文件。 */
 export function closeoutPackVisible(
   steps: readonly { workspaceName?: string | null; expectedArtifacts?: readonly string[] | null }[],

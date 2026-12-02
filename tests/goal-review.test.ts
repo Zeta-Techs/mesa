@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  codingReviewHint,
   companionPdfPath,
   resultReadinessLabel,
   goalReviewCopy,
@@ -13,7 +12,6 @@ import {
 
 test("coding does not share the goal-review modal", () => {
   assert.equal(goalReviewMode("coding"), null);
-  assert.match(codingReviewHint(), /合进基准/);
 });
 
 test("research review groups literature notes data and papers", () => {

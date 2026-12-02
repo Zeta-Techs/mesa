@@ -1,6 +1,6 @@
 # 多官方账号、用量卡多号展示与无缝换号接力设计方案
 
-> **状态**：已拍板落地（2026-11-21）
+> **状态**：已拍板落地（2026-11-21）；**2026-12-01 撤下 Antigravity 托管快照多号**（复制凭据、切号写钥匙串、自己刷新令牌都碰了官方订阅令牌，Google 已封过把 Antigravity 令牌用于非官方客户端的付费账号）。下文凡写 `ManagedSnapshot`、`agy-accounts.json`、单活护栏、`is_active_slot` 的都是旧设计，已不在代码里；现行红线见 `docs/conventions/safety.md`「官方订阅令牌红线」。
 > **范围**：连接页多官方账号模型（6 家目录隔离：Claude Code / Codex / Grok Build / Kimi Code / Gemini CLI / CodeBuddy + Antigravity CLI 托管快照）、用量页订阅余量卡（含新增 Grok Build / Kimi Code 官方额度）与网关余额卡的多号区分与轻量筛选/排序、对话内按会话选不同官方号、满额轻提示条与同厂跨官方号无缝接力、Antigravity 托管凭证快照库与单活防串号护栏。
 
 ---
@@ -80,5 +80,5 @@
 ## 4. 安全边界声明
 
 - Claude Code 与 Codex 的全部官方账号（含隔离号）严格保持**只读、绝不刷新、绝不回写**；
-- 仅对用户主动收录的 Antigravity (`agy`) 托管账号，允许写 `0600` 本地快照库、在用户触发切号时回写系统钥匙串（写入前必收回当前钥匙串防丢号），并在查非激活号余量时于本地副本刷新 Google access token（不写钥匙串）；
+- ~~仅对用户主动收录的 Antigravity (`agy`) 托管账号，允许写 `0600` 本地快照库、切号时回写系统钥匙串、查非激活号余量时在本地副本刷新 Google access token~~ —— 2026-12-01 撤下：Antigravity 只留一个默认官方号；启动时删掉旧快照库，旧托管连接改成普通官方连接（`official_accounts::retire_agy_snapshots`）；
 - 令牌绝不出站到 DTO、日志、诊断包、导出配置；切号与消费重置卡一律由人显式触发。

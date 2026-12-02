@@ -24,8 +24,6 @@ use std::path::{Path, PathBuf};
 const MAX_ENTRIES: usize = 500;
 /// 下载 PDF 上限：60MB，流式读取超限即中止
 pub(crate) const DOWNLOAD_CAP: usize = 60 * 1024 * 1024;
-/// 下载总超时（含连接）：60MB 在慢速网络下给足余量
-const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 /// 文件名 sanitize 后主干（不含扩展名）的字符上限
 const FILE_STEM_CAP: usize = 110;
 /// 快筛解读落盘：项目内 Ccode 痕迹，不进 inbox.md（巡检只增不改那份）
@@ -566,61 +564,6 @@ pub(crate) fn watch_inbox_from_text(text: &str) -> Vec<WatchEntryDto> {
         entry.metrics = crate::journal_metrics::lookup(name);
     }
     entries
-}
-
-/// 采纳时按评审「排除」决定剔除条目：按解析器同口径的行范围整段删掉被排除的条目，
-/// 其余原文保留；条目删空后遗留的批次标记行（其后到下一标记间再无内容）一并清掉。
-/// 传入 id 不在本文里的忽略；返回文本保持原结尾换行习惯。
-pub(crate) fn drop_inbox_entries(text: &str, excluded_ids: &std::collections::HashSet<&str>) -> String {
-    if excluded_ids.is_empty() {
-        return text.to_string();
-    }
-    let mut drop_lines = std::collections::HashSet::new();
-    for entry in parse_inbox_entries_with_cap(text, false) {
-        if excluded_ids.contains(entry.id.as_str()) {
-            for line in entry.raw_line_range[0]..=entry.raw_line_range[1] {
-                drop_lines.insert(line);
-            }
-        }
-    }
-    if drop_lines.is_empty() {
-        return text.to_string();
-    }
-    let kept: Vec<&str> = text
-        .lines()
-        .enumerate()
-        .filter(|(idx, _)| !drop_lines.contains(&(*idx as u32 + 1)))
-        .map(|(_, line)| line)
-        .collect();
-    // 清掉因此悬空的批次标记：标记行到下一标记行（或文末）之间只剩空行即删
-    let mut pruned: Vec<&str> = Vec::with_capacity(kept.len());
-    let mut marker_slots: Vec<usize> = Vec::new();
-    for line in kept {
-        let is_marker = line.trim().starts_with("<!-- watch-run:") || parse_batch_heading(line).is_some();
-        if is_marker {
-            // 回看已收下的行：上个标记之后若只有空行，标记作废
-            if let Some(&slot) = marker_slots.last() {
-                if pruned[slot + 1..].iter().all(|l| l.trim().is_empty()) {
-                    pruned.drain(slot..);
-                }
-            }
-            marker_slots.clear();
-            marker_slots.push(pruned.len());
-            pruned.push(line);
-            continue;
-        }
-        pruned.push(line);
-    }
-    if let Some(&slot) = marker_slots.last() {
-        if pruned[slot + 1..].iter().all(|l| l.trim().is_empty()) {
-            pruned.drain(slot..);
-        }
-    }
-    let mut result = pruned.join("\n");
-    if text.ends_with('\n') {
-        result.push('\n');
-    }
-    result
 }
 
 fn is_inbox_batch_line(line: &str) -> bool {
@@ -1429,51 +1372,6 @@ fn unique_pdf_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{stem}-{}{}", uuid::Uuid::new_v4().simple(), ext))
 }
 
-/// 网络段（async）：scheme 白名单 → 状态码 → content-length 预估 → 分块读取超限即中止 → 魔数校验
-pub(crate) async fn fetch_pdf_bytes(url: &str) -> Result<Vec<u8>, String> {
-    let parsed = reqwest::Url::parse(url).map_err(|e| format!("链接无效: {e}"))?;
-    match parsed.scheme() {
-        "http" | "https" => {}
-        s => return Err(format!("仅支持 http/https 链接（收到 {s}）")),
-    }
-    let client = reqwest::Client::builder()
-        .timeout(DOWNLOAD_TIMEOUT)
-        // 部分出版商/预印本站拦无 UA 请求
-        .user_agent("Mesa lit-watch (https://github.com/Zeta-Techs/mesa)")
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
-    let mut resp = client
-        .get(parsed)
-        .send()
-        .await
-        .map_err(|e| format!("下载请求失败: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("下载失败：HTTP {}", resp.status()));
-    }
-    if let Some(len) = resp.content_length() {
-        if len > DOWNLOAD_CAP as u64 {
-            return Err(format!(
-                "文件超过 60 MB（{:.1} MB），已中止下载",
-                len as f64 / 1024.0 / 1024.0
-            ));
-        }
-    }
-    let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("下载中断: {e}"))? {
-        if buf.len() + chunk.len() > DOWNLOAD_CAP {
-            return Err("文件超过 60 MB，已中止下载".into());
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    if buf.is_empty() {
-        return Err("下载内容为空".into());
-    }
-    if !looks_like_pdf(&buf) {
-        return Err("下载内容不是有效的 PDF（可能是需登录的页面或付费墙）".into());
-    }
-    Ok(buf)
-}
-
 /// papers/ 目录：不存在则创建，canonical 双校验在根内（堵 symlink 逃逸）。
 /// 必须剥 verbatim：root 来自 ensure_task_project_root（已 strip），裸 canonicalize
 /// 的 `\\?\` 与普通根按分量永不相等，下载/登记会误拒。
@@ -1930,18 +1828,7 @@ struct PdfFact {
     aliases: Vec<String>,
     /// PDF 正文里的标题。文件名对不上时才读。
     hints: Vec<String>,
-    hints_loaded: bool,
     mtime: std::time::SystemTime,
-}
-
-fn load_pdf_hints(pdf: &mut PdfFact) {
-    if pdf.hints_loaded {
-        return;
-    }
-    pdf.hints_loaded = true;
-    pdf.hints = std::fs::read(&pdf.path)
-        .map(|bytes| pdf_title_hints(&bytes))
-        .unwrap_or_default();
 }
 
 fn item_hits_pdf(it: &ToFetchProbe, pdf: &PdfFact) -> bool {
@@ -2226,7 +2113,6 @@ fn match_papers_pdfs(
                         path: e.path(),
                         aliases,
                         hints: Vec::new(),
-                        hints_loaded: false,
                         mtime,
                     })
                 })
@@ -2358,7 +2244,7 @@ pub(crate) fn save_paper_bytes(
 }
 
 /// 拖进待获取清单的 PDF：文件名、DOI、PDF 内标题都试。多篇命中时不猜。
-pub fn match_dropped_pdf(root: &Path, source: &Path, items: &[ToFetchProbe]) -> Result<usize, String> {
+pub fn match_dropped_pdf(source: &Path, items: &[ToFetchProbe]) -> Result<usize, String> {
     let name = source
         .file_name()
         .and_then(|n| n.to_str())
@@ -2374,7 +2260,6 @@ pub fn match_dropped_pdf(root: &Path, source: &Path, items: &[ToFetchProbe]) -> 
         path: source.to_path_buf(),
         aliases: vec![name.clone(), stem.clone()],
         hints: Vec::new(),
-        hints_loaded: true,
         mtime: std::time::SystemTime::UNIX_EPOCH,
     };
     let quick_hits: Vec<usize> = items
@@ -2417,7 +2302,6 @@ pub fn match_dropped_pdf(root: &Path, source: &Path, items: &[ToFetchProbe]) -> 
             }
             hints
         },
-        hints_loaded: true,
         mtime: std::time::SystemTime::UNIX_EPOCH,
     };
     let hits: Vec<usize> = items
@@ -2442,7 +2326,7 @@ pub async fn match_dropped_paper(
     tauri::async_runtime::spawn_blocking(move || {
         let root = gated_root(&project_root)?;
         let src = PathBuf::from(crate::sessions::expand_tilde(&source_path));
-        let index = match_dropped_pdf(&root, &src, &items)?;
+        let index = match_dropped_pdf(&src, &items)?;
         let title = items[index].title.clone();
         attach_pdf_at(&root, &source_path, &title)
     })
@@ -3018,27 +2902,6 @@ pub async fn freeze_reading_list_intake(
     .map_err(|e| format!("冻结进料快照失败: {e}"))?
 }
 
-/// 下载文献全文 PDF：网络段 async、落盘与登记段 spawn_blocking（文件操作风格同 pdf.rs）
-#[tauri::command]
-pub async fn download_paper_pdf(
-    project_root: String,
-    url: String,
-    file_name_hint: String,
-) -> Result<DownloadedPaperDto, String> {
-    let root = {
-        let pr = project_root.clone();
-        tauri::async_runtime::spawn_blocking(move || gated_root(&pr))
-            .await
-            .map_err(|e| format!("校验项目目录失败: {e}"))??
-    };
-    let bytes = fetch_pdf_bytes(&url).await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        save_and_register_pdf(&root, &file_name_hint, &bytes)
-    })
-    .await
-    .map_err(|e| format!("保存 PDF 失败: {e}"))?
-}
-
 
 /// 关联本地 PDF（精读清单/新命中的「关联本地 PDF…」）：付费墙等自动下载失败的场景，
 /// 用户手动下载后选中文件，一步完成 复制进 papers/ + 登记 project.toml
@@ -3163,7 +3026,7 @@ mod tests {
             title: "Boron-Dependency of Molybdenum Boride Electrocatalysts for the Hydrogen Evolution Reaction".into(),
             url: "10.1002/anie.2017".into(),
         }];
-        assert_eq!(match_dropped_pdf(&dir, &pdf, &items).unwrap(), 0);
+        assert_eq!(match_dropped_pdf(&pdf, &items).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3183,7 +3046,7 @@ mod tests {
                 url: "10.1000/cobalt".into(),
             },
         ];
-        assert_eq!(match_dropped_pdf(&dir, &pdf, &items).unwrap(), 1);
+        assert_eq!(match_dropped_pdf(&pdf, &items).unwrap(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3221,7 +3084,7 @@ mod tests {
         ];
         let pdf = dir.join("cs2c00851.pdf");
         std::fs::write(&pdf, ACS_HEAD).unwrap();
-        assert_eq!(match_dropped_pdf(&dir, &pdf, &items).unwrap(), 1);
+        assert_eq!(match_dropped_pdf(&pdf, &items).unwrap(), 1);
         // 已经躺在 papers/ 里的同一份：清单进度按开头 DOI 亮「已存」
         let papers = dir.join("papers");
         std::fs::create_dir_all(&papers).unwrap();
@@ -3473,33 +3336,6 @@ mod tests {
         assert!(legacy.id.starts_with("w-"));
         // 行范围：完整条目从 ## 行（14）起到块内最后一个非空行（24，含坏行/未知字段行）
         assert_eq!(full.raw_line_range, [14, 24]);
-    }
-
-    #[test]
-    fn drop_inbox_entries_removes_excluded_and_dangling_markers() {
-        let text = "# 文献收件箱\n\n<!-- watch-run: 2026-08-11 -->\n\n## 保留条目\n- 来源：arxiv — 2026-08-10 — https://arxiv.org/abs/2608.00001\n- 相关性：相关\n\n<!-- watch-run: 2026-08-18 -->\n\n## 排除条目\n- 来源：期刊 — 2026-08-17 — 10.1000/xyz123\n- 相关性：推荐\n";
-        let entries = parse_inbox_entries(text);
-        assert_eq!(entries.len(), 2);
-        let ids = std::collections::HashSet::from([entries[1].id.as_str()]);
-        let dropped = drop_inbox_entries(text, &ids);
-        assert!(!dropped.contains("排除条目"), "被排除条目整段删除");
-        assert!(dropped.contains("保留条目"), "其余条目原文保留");
-        assert!(!dropped.contains("2026-08-18"), "被删空的批次标记一并清掉");
-        assert!(dropped.contains("2026-08-11"), "仍有序列条目的批次标记保留");
-        assert_eq!(parse_inbox_entries(&dropped).len(), 1);
-        assert!(dropped.ends_with('\n'), "结尾换行保持");
-    }
-
-    #[test]
-    fn drop_inbox_entries_ignores_unknown_ids() {
-        let ids = std::collections::HashSet::from(["w-none"]);
-        assert_eq!(drop_inbox_entries(SAMPLE_INBOX, &ids), SAMPLE_INBOX);
-        // 混入未知 id 不影响命中 id 的剔除
-        let entries = parse_inbox_entries(SAMPLE_INBOX);
-        let ids = std::collections::HashSet::from(["w-none", entries[0].id.as_str()]);
-        let dropped = drop_inbox_entries(SAMPLE_INBOX, &ids);
-        assert!(!dropped.contains("旧条目没有新增字段"));
-        assert!(dropped.contains("完整字段条目"));
     }
 
     #[test]

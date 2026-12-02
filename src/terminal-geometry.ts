@@ -34,19 +34,3 @@ export type ResizeLatch =
   | { kind: "unset" }
   | { kind: "frozen" }
   | { kind: "measured"; cols: number; rows: number };
-
-/**
- * unset：还没有这次 spawn。本标签没有活 PTY 才允许。
- * frozen：这次接上的是已经在跑的进程。一律 false。
- * measured：新进程 openpty 的尺寸。任何差距都是 false，包括差两行以上。
- * attach 与防抖 onResize 都走这里，所以它们在进程活着之后不调用 pty_resize。
- * 用户改窗口、分屏、字号、侧栏、阅读区、底部状态栏时，由那些处理函数自己发一次。
- */
-export function allowPtyResize(
-  latch: ResizeLatch,
-  _next: { cols: number; rows: number },
-  livePty: boolean,
-): boolean {
-  if (latch.kind === "unset") return !livePty;
-  return false;
-}
