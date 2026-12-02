@@ -106,6 +106,9 @@ struct SessionManifest {
 #[serde(rename_all = "camelCase")]
 struct FsSnapshotFile {
     files: BTreeMap<String, String>,
+    /// Unix 文件权限位（0o777 掩码），用于非 Git 回退重建文件时保留脚本可执行位、避免落成 0600
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    modes: BTreeMap<String, u32>,
 }
 
 /// 临时文件自动清理守卫（用于私有 GIT_INDEX_FILE）
@@ -139,8 +142,8 @@ fn valid_hex_hash(value: &str) -> bool {
 }
 
 fn checkpoints_base_dir() -> Result<PathBuf, String> {
-    let cfg = crate::dirs::config_dir().ok_or("找不到 Mesa 配置目录")?;
-    Ok(cfg.join("ccode").join("checkpoints"))
+    let cfg = crate::storage::config_root().ok_or("找不到 Mesa 配置目录")?;
+    Ok(cfg.join("checkpoints"))
 }
 
 fn session_bucket_dir(base: &Path, session_key: &str) -> Result<PathBuf, String> {
@@ -165,11 +168,17 @@ fn temp_git_index_path() -> TempFileGuard {
     TempFileGuard(std::env::temp_dir().join(name))
 }
 
-/// 校验检查点内的相对路径，杜绝路径穿越与 .git / 盘符注入
+fn has_windows_drive_prefix(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+/// 校验检查点内的相对路径，杜绝路径穿越与 .git / 盘符注入（macOS 允许文件名带 `:`，不误杀）
 fn normalize_rel_path(raw: &str) -> Result<String, String> {
     let s = raw.replace('\\', "/");
     if s.is_empty()
-        || s.contains(':')
+        || has_windows_drive_prefix(&s)
+        || (cfg!(windows) && s.contains(':'))
         || s.starts_with('/')
         || s == ".git"
         || s.starts_with(".git/")
@@ -181,22 +190,25 @@ fn normalize_rel_path(raw: &str) -> Result<String, String> {
     Ok(s)
 }
 
-/// 在工作目录内解析目标路径，拒绝任何经由符号链接的路径段
+/// 在工作目录内解析目标路径，拒绝任何经由符号链接目录的路径段（叶节点自身为符号链接时由调用方不跟随地删除/替换）
 fn safe_target_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let norm = normalize_rel_path(rel)?;
+    let comps: Vec<_> = Path::new(&norm).components().collect();
     let mut cursor = root.to_path_buf();
-    for comp in Path::new(&norm).components() {
+    for (idx, comp) in comps.iter().enumerate() {
         if !matches!(comp, Component::Normal(_)) {
             return Err(format!("检查点路径无效：{rel}"));
         }
         cursor.push(comp);
-        match fs::symlink_metadata(&cursor) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(format!("路径经过符号链接，已拒绝回退：{rel}"));
+        if idx + 1 < comps.len() {
+            match fs::symlink_metadata(&cursor) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(format!("路径经过符号链接，已拒绝回退：{rel}"));
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.to_string()),
             }
-            Ok(_) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err.to_string()),
         }
     }
     Ok(cursor)
@@ -285,15 +297,15 @@ fn run_git_cmd(
     if let Some(idx) = index_file {
         cmd.env("GIT_INDEX_FILE", idx);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let mut child = cmd.spawn().map_err(|e| format!("启动 git 失败：{e}"))?;
     let pid = child.id();
 
-    if let Some(input) = stdin_bytes {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(input);
-        }
-    }
-
+    // 先拉起 stdout/stderr 排空线程再写 stdin，避免 macOS 管道缓冲写满时双向死锁
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let out_handle = std::thread::spawn(move || {
@@ -311,6 +323,15 @@ fn run_git_cmd(
         buf
     });
 
+    let stdin_handle = stdin_bytes.and_then(|input| {
+        let mut stdin = child.stdin.take()?;
+        let data = input.to_vec();
+        Some(std::thread::spawn(move || {
+            let _ = stdin.write_all(&data);
+            Vec::new()
+        }))
+    });
+
     let deadline = Instant::now() + GIT_TIMEOUT;
     let status = loop {
         match child.try_wait() {
@@ -326,10 +347,16 @@ fn run_git_cmd(
             }
             Err(err) => {
                 crate::pty::kill_process_tree(pid);
+                let _ = child.kill();
+                let _ = child.wait();
                 return Err(format!("等待 git 进程失败：{err}"));
             }
         }
     };
+
+    if let Some(h) = stdin_handle {
+        let _ = crate::process::join_with_timeout(h, Duration::from_secs(1));
+    }
 
     let stdout = crate::process::join_with_timeout(out_handle, Duration::from_secs(2));
     let stderr = crate::process::join_with_timeout(err_handle, Duration::from_secs(2));
@@ -492,10 +519,10 @@ fn restore_git(repo: &Path, tree_sha: &str) -> Result<CheckpointRestoreResultDto
         }
     }
 
-    // 2. 删除检查点之后新增的未忽略文件
+    // 2. 删除检查点之后新增的未忽略文件（用 symlink_metadata 覆盖悬空符号链接）
     let mut deleted = 0usize;
     for target in &to_delete {
-        if target.exists() {
+        if fs::symlink_metadata(target).is_ok() {
             fs::remove_file(target)
                 .map_err(|e| format!("删除新增文件 {} 失败：{e}", target.display()))?;
             prune_empty_parents(repo, target);
@@ -541,11 +568,15 @@ fn should_skip_fs_dir(name: &str) -> bool {
     FS_SKIP_DIRS.iter().any(|&skip| skip.eq_ignore_ascii_case(name))
 }
 
+/// 回退预览遍历的兜底上限：AI 单轮生成超过 500 个文件时仍允许回退清理，避免被建档上限反锁
+const MAX_FS_PREVIEW_FILES: usize = 10_000;
+
 fn walk_fs_files(
     root: &Path,
     dir: &Path,
     out: &mut BTreeMap<String, (PathBuf, u64)>,
     total_bytes: &mut u64,
+    enforce_capture_limits: bool,
 ) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|e| format!("扫描目录失败：{e}"))?;
     for entry in entries {
@@ -567,23 +598,29 @@ fn walk_fs_files(
             if should_skip_fs_dir(&name_str) {
                 continue;
             }
-            walk_fs_files(root, &path, out, total_bytes)?;
+            walk_fs_files(root, &path, out, total_bytes, enforce_capture_limits)?;
             continue;
         }
         if !meta.is_file() {
             continue;
         }
         let size = meta.len();
-        if size > MAX_FS_FILE_BYTES {
-            continue;
-        }
-        if out.len() >= MAX_FS_FILES {
+        if enforce_capture_limits {
+            if size > MAX_FS_FILE_BYTES {
+                continue;
+            }
+            if out.len() >= MAX_FS_FILES {
+                return Err(format!(
+                    "非 Git 目录文件超过 {MAX_FS_FILES} 个，已跳过自动文件快照"
+                ));
+            }
+            if total_bytes.saturating_add(size) > MAX_FS_TOTAL_BYTES {
+                return Err("非 Git 目录体积超过 50 MB，已跳过自动文件快照".into());
+            }
+        } else if out.len() >= MAX_FS_PREVIEW_FILES {
             return Err(format!(
-                "非 Git 目录文件超过 {MAX_FS_FILES} 个，已跳过自动文件快照"
+                "目录文件超过 {MAX_FS_PREVIEW_FILES} 个，无法执行非 Git 回退预览"
             ));
-        }
-        if total_bytes.saturating_add(size) > MAX_FS_TOTAL_BYTES {
-            return Err("非 Git 目录体积超过 50 MB，已跳过自动文件快照".into());
         }
         let rel_path = path
             .strip_prefix(root)
@@ -591,7 +628,7 @@ fn walk_fs_files(
             .to_string_lossy()
             .replace('\\', "/");
         if let Ok(norm) = normalize_rel_path(&rel_path) {
-            *total_bytes += size;
+            *total_bytes = total_bytes.saturating_add(size);
             out.insert(norm, (path, size));
         }
     }
@@ -601,12 +638,20 @@ fn walk_fs_files(
 fn capture_fs(base: &Path, bucket: &Path, cp_id: &str, cwd: &Path) -> Result<usize, String> {
     let mut found = BTreeMap::new();
     let mut total_bytes = 0u64;
-    walk_fs_files(cwd, cwd, &mut found, &mut total_bytes)?;
+    walk_fs_files(cwd, cwd, &mut found, &mut total_bytes, true)?;
     let bdir = blobs_dir(base);
     fs::create_dir_all(&bdir).map_err(|e| format!("创建快照存储目录失败：{e}"))?;
 
     let mut file_map = BTreeMap::new();
+    let mut modes = BTreeMap::new();
     for (rel, (full, _)) in &found {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = fs::metadata(full) {
+                modes.insert(rel.clone(), meta.permissions().mode() & 0o777);
+            }
+        }
         let bytes = fs::read(full).map_err(|e| format!("读取文件 {rel} 失败：{e}"))?;
         let hash = sha256_hex(&bytes);
         let blob_path = bdir.join(&hash);
@@ -615,7 +660,10 @@ fn capture_fs(base: &Path, bucket: &Path, cp_id: &str, cwd: &Path) -> Result<usi
         }
         file_map.insert(rel.clone(), hash);
     }
-    let snap = FsSnapshotFile { files: file_map };
+    let snap = FsSnapshotFile {
+        files: file_map,
+        modes,
+    };
     let snap_path = bucket.join(format!("{cp_id}.json"));
     let json = serde_json::to_vec(&snap).map_err(|e| e.to_string())?;
     crate::storage::atomic_write(&snap_path, &json, true)?;
@@ -640,16 +688,22 @@ fn preview_fs(bucket: &Path, cp_id: &str, cwd: &Path) -> Result<(Vec<CheckpointD
     let snap = load_fs_snapshot(bucket, cp_id)?;
     let mut current = BTreeMap::new();
     let mut total_bytes = 0u64;
-    walk_fs_files(cwd, cwd, &mut current, &mut total_bytes)?;
+    walk_fs_files(cwd, cwd, &mut current, &mut total_bytes, false)?;
 
     let mut files = Vec::new();
     let mut unchanged = 0usize;
 
     for (rel, saved_hash) in &snap.files {
         match current.get(rel) {
-            Some((full, _)) => {
-                let bytes = fs::read(full).map_err(|e| format!("读取文件 {rel} 失败：{e}"))?;
-                if &sha256_hex(&bytes) == saved_hash {
+            Some((full, size)) => {
+                // 超出快照单文件上限的新内容肯定与原摘要不同，直接判为需要恢复，避免整文件读入内存
+                let changed = if *size > MAX_FS_FILE_BYTES {
+                    true
+                } else {
+                    let bytes = fs::read(full).map_err(|e| format!("读取文件 {rel} 失败：{e}"))?;
+                    &sha256_hex(&bytes) != saved_hash
+                };
+                if !changed {
                     unchanged += 1;
                 } else {
                     files.push(CheckpointDiffFileDto {
@@ -694,7 +748,7 @@ fn restore_fs(
     }
 
     let bdir = blobs_dir(base);
-    let mut to_write: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut to_write: Vec<(PathBuf, Vec<u8>, Option<u32>)> = Vec::new();
     let mut to_delete: Vec<PathBuf> = Vec::new();
 
     // 预先校验全部路径与 blob 完整性
@@ -713,13 +767,14 @@ fn restore_fs(
             if &sha256_hex(&bytes) != hash {
                 return Err(format!("检查点文件校验失败：{}", item.path));
             }
-            to_write.push((target, bytes));
+            let saved_mode = snap.modes.get(&item.path).copied();
+            to_write.push((target, bytes, saved_mode));
         }
     }
 
     let mut deleted = 0usize;
     for target in &to_delete {
-        if target.exists() {
+        if fs::symlink_metadata(target).is_ok() {
             fs::remove_file(target)
                 .map_err(|e| format!("删除新增文件 {} 失败：{e}", target.display()))?;
             prune_empty_parents(cwd, target);
@@ -728,12 +783,20 @@ fn restore_fs(
     }
 
     let mut restored = 0usize;
-    for (target, bytes) in &to_write {
+    for (target, bytes, saved_mode) in &to_write {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("创建目录 {} 失败：{e}", parent.display()))?;
         }
         crate::storage::atomic_write(target, bytes, false)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = saved_mode.unwrap_or(0o644) & 0o777;
+            let _ = fs::set_permissions(target, fs::Permissions::from_mode(mode));
+        }
+        #[cfg(not(unix))]
+        let _ = saved_mode;
         restored += 1;
     }
 
@@ -1113,8 +1176,56 @@ mod tests {
         assert!(normalize_rel_path("../escape.txt").is_err());
         assert!(normalize_rel_path(".git/config").is_err());
         assert!(normalize_rel_path("C:/Windows/win.ini").is_err());
+        assert!(normalize_rel_path("d:\\foo.txt").is_err());
 
         let _ = fs::remove_dir_all(&base);
         let _ = fs::remove_dir_all(&work);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_checkpoint_preserves_exec_mode_allows_colon_names_and_handles_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let base = temp_dir("unix-base");
+        let work = temp_dir("unix-work");
+
+        // macOS 允许文件名含 `:`（如时间戳记录），不该被 Windows 盘符规则误拦
+        assert_eq!(normalize_rel_path("notes/meeting 14:30.md").unwrap(), "notes/meeting 14:30.md");
+
+        let script = work.join("run.sh");
+        let note = work.join("note 12:30.md");
+        fs::write(&script, "#!/bin/sh\necho ok\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&note, "hello\n").unwrap();
+        fs::set_permissions(&note, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let cp = capture_in_base(
+            &base,
+            "session:s-unix-1",
+            0,
+            "保留脚本执行位与冒号文件名",
+            work.to_str().unwrap(),
+        )
+        .unwrap();
+
+        // 删除脚本与冒号文件后回退：重建的脚本应保持 0755、普通文件保持 0644（绝不落成 0600）
+        fs::remove_file(&script).unwrap();
+        fs::remove_file(&note).unwrap();
+        let res = restore_in_base(&base, "session:s-unix-1", &cp.id).unwrap();
+        assert_eq!(res.restored, 2);
+        assert_eq!(fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(fs::metadata(&note).unwrap().permissions().mode() & 0o777, 0o644);
+
+        // 符号链接校验：祖先目录为符号链接必须拒绝，叶节点自身为符号链接（如 Git 新增链接）允许解析以执行删除
+        let outside = temp_dir("unix-outside");
+        symlink(&outside, work.join("linkdir")).unwrap();
+        symlink(outside.join("missing"), work.join("dangling-leaf")).unwrap();
+        assert!(safe_target_path(&work, "linkdir/sub.txt").is_err());
+        assert!(safe_target_path(&work, "dangling-leaf").is_ok());
+
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&work);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

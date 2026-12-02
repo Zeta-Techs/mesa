@@ -2853,9 +2853,10 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
 /// 把 Codex `execpolicy_amendment` 的 argv 剥掉外层 shell 包装（zsh -lc / pwsh -Command / cmd /c）给人看
 fn format_codex_execpolicy_prefix(tokens: &[String]) -> String {
     let raw = if tokens.len() >= 3 {
-        let exe = Path::new(&tokens[0])
-            .file_name()
-            .and_then(|n| n.to_str())
+        // 不能依赖 std::path::Path::file_name：Unix 上不会按 `\` 切分 Windows 绝对路径
+        let exe = tokens[0]
+            .rsplit(['/', '\\'])
+            .next()
             .unwrap_or(&tokens[0])
             .to_ascii_lowercase();
         let stem = exe.strip_suffix(".exe").unwrap_or(&exe);
@@ -5732,7 +5733,7 @@ pub(crate) fn close_for_pty(pty_id: &str) {
     let _ = close_channel(pty_id);
 }
 
-/// 收旁路；Windows 上返回收尾线程（应用退出时要等它杀完进程）
+/// 收旁路；返回收尾线程（先杀进程树再删旁路目录与 PID 文件，应用退出时等它杀完防止 macOS/Windows 残留）
 fn close_channel(pty_id: &str) -> Option<std::thread::JoinHandle<()>> {
     let ch = registry().lock().ok().and_then(|mut r| r.remove(pty_id))?;
     ch.stop.store(true, Ordering::Release);
@@ -5744,38 +5745,23 @@ fn close_channel(pty_id: &str) -> Option<std::thread::JoinHandle<()>> {
         }
     }
     let pid = ch.sidecar_pid.lock().ok().and_then(|mut p| p.take());
-    #[cfg(windows)]
-    {
-        // Windows 上进程开着的文件删不掉（Codex app-server 的 stderr 就写在旁路目录里）：先杀进程树再删目录，
-        // 句柄释放慢一拍就稍等重试
-        let dir = ch.dir.clone();
-        if pid.is_none() && dir.is_none() {
-            return None;
-        }
-        Some(std::thread::spawn(move || {
-            if let Some(pid) = pid {
-                crate::pty::kill_process_tree(pid);
-            }
-            if let Some(dir) = dir {
-                for _ in 0..10 {
-                    if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            }
-        }))
+    let dir = ch.dir.clone();
+    if pid.is_none() && dir.is_none() {
+        return None;
     }
-    #[cfg(not(windows))]
-    {
+    Some(std::thread::spawn(move || {
         if let Some(pid) = pid {
-            std::thread::spawn(move || crate::pty::kill_process_tree(pid));
+            crate::pty::kill_process_tree(pid);
         }
-        if let Some(dir) = &ch.dir {
-            let _ = std::fs::remove_dir_all(dir);
+        if let Some(dir) = dir {
+            for _ in 0..10 {
+                if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
-        None
-    }
+    }))
 }
 
 /// 应用退出
@@ -6385,6 +6371,7 @@ fn opencode_set_model(ch: &Channel, model: &str) -> Result<String, String> {
 
 /// OpenCode 1.x（`POST /session/<id>/prompt_async` / `/summarize`）与 2.x（`POST /api/session/<id>/prompt` / `/compact`）
 /// 发送请求的 URL 与请求体（纯函数，单测钉住）
+#[cfg(test)]
 fn opencode_prompt_request(
     replier: &Replier,
     sid: &str,

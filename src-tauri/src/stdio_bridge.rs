@@ -197,7 +197,6 @@ fn connect(addr: SocketAddr) -> Option<TcpStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::BufRead;
     use std::net::TcpListener;
 
     /// 一行非 UTF-8（中文 Windows 子进程吐的 GBK）不能让读循环停下：后面的行照读

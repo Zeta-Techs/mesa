@@ -36,6 +36,7 @@ pub(crate) struct QueryScanner {
 }
 
 impl QueryScanner {
+    #[cfg(test)]
     pub(crate) fn new(program_status: bool) -> Self {
         Self::with_headless_dsr(program_status, false)
     }

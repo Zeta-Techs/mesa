@@ -2783,9 +2783,13 @@ fn ai_assistant_acp(
     struct AcpChildGuard {
         pid: u32,
         child: SpawnedChild,
+        reaped: bool,
     }
     impl Drop for AcpChildGuard {
         fn drop(&mut self) {
+            if self.reaped {
+                return;
+            }
             crate::pty::kill_process_tree(self.pid);
             let _ = self.child.kill();
             let _ = self.child.wait();
@@ -2862,7 +2866,7 @@ fn ai_assistant_acp(
         "Kimi ACP stdout 不可用".to_string()
     })?;
     let stderr = child.stderr.take();
-    let mut child_guard = AcpChildGuard { pid, child };
+    let mut child_guard = AcpChildGuard { pid, child, reaped: false };
 
     let (tx, rx) = std::sync::mpsc::channel::<Option<serde_json::Value>>();
     let act_out = handle.activity.clone();
@@ -2962,6 +2966,7 @@ fn ai_assistant_acp(
     if result.is_ok() {
         for _ in 0..16 {
             if matches!(child_guard.child.try_wait(), Ok(Some(_))) {
+                child_guard.reaped = true;
                 break;
             }
             std::thread::sleep(Duration::from_millis(25));
@@ -2998,11 +3003,17 @@ fn ai_assistant_acp(
     })?;
 
     let today = crate::usage::today_local();
+    let kimi_home = plan
+        .env
+        .iter()
+        .find(|(k, _)| k == "KIMI_CODE_HOME")
+        .map(|(_, v)| v.as_str())
+        .or_else(|| profile.extra_env.get("KIMI_CODE_HOME").map(String::as_str));
     let events = kimi_session_usage_events(
         &out.session_id,
         selected.as_deref(),
         &today,
-        profile.extra_env.get("KIMI_CODE_HOME").map(String::as_str),
+        kimi_home,
     );
     let cost_usd = crate::usage::events_cost_usd(&events);
     Ok(AssistantAgentRes {

@@ -109,7 +109,8 @@ impl PtyManager {
                 crate::chat_channel::close_for_pty(&id);
                 if let Some(live) = entry.live {
                     terminate_pty_child(live.child);
-                } else if let Some(pid) = entry.headless_pid {
+                }
+                if let Some(pid) = entry.headless_pid {
                     kill_process_tree(pid);
                 }
                 if let Some(id) = entry.run_id {
@@ -1508,29 +1509,34 @@ fn pty_spawn_sync(
         crate::chat_channel::set_headless_on_exit(
             &mut prepared,
             Arc::new(move || {
-                let removed = {
-                    let mut map = exit_entries.lock().unwrap();
-                    if map.get(&exit_pty_id).is_some_and(|e| e.live.is_none()) {
-                        map.remove(&exit_pty_id)
-                    } else {
-                        None
+                let exit_app = exit_app.clone();
+                let exit_entries = exit_entries.clone();
+                let exit_pty_id = exit_pty_id.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let removed = {
+                        let mut map = exit_entries.lock().unwrap();
+                        if map.get(&exit_pty_id).is_some_and(|e| e.live.is_none()) {
+                            map.remove(&exit_pty_id)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(mut entry) = removed {
+                        entry.flow.close();
+                        forget_cwd_file(&mut entry);
+                        crate::chat_channel::close_for_pty(&exit_pty_id);
+                        if let Some(run_id) = entry.run_id {
+                            let _ = crate::runs::close_run_with_result(
+                                &run_id,
+                                None,
+                                "failed",
+                                Some(-1),
+                                Some(&format!("{svc_name} 后台服务意外退出")),
+                            );
+                        }
+                        let _ = exit_app.emit(&format!("pty-exit-{exit_pty_id}"), -1i64);
                     }
-                };
-                if let Some(mut entry) = removed {
-                    entry.flow.close();
-                    forget_cwd_file(&mut entry);
-                    crate::chat_channel::close_for_pty(&exit_pty_id);
-                    if let Some(run_id) = entry.run_id {
-                        let _ = crate::runs::close_run_with_result(
-                            &run_id,
-                            None,
-                            "failed",
-                            Some(-1),
-                            Some(&format!("{svc_name} 后台服务意外退出")),
-                        );
-                    }
-                    let _ = exit_app.emit(&format!("pty-exit-{exit_pty_id}"), -1i64);
-                }
+                });
             }),
         );
         crate::chat_channel::start(&app, &pty_id, prepared);
@@ -2921,7 +2927,16 @@ fn descendants_in(root: u32, table: &[(u32, u32)]) -> Vec<u32> {
 /// 文件让后续「归档工作区」失败。taskkill 的 `/T` 遍历整棵进程树。
 pub(crate) fn kill_process_tree(pid: u32) {
     #[cfg(unix)]
-    kill_process_group(pid);
+    {
+        // 先按 ppid 收掉另起进程组/会话的子孙，再杀整组并兜底杀根 pid 自身
+        kill_descendants(pid);
+        kill_process_group(pid);
+        if pid > 1 {
+            let _ = std::process::Command::new("/bin/kill")
+                .args(["-KILL", &pid.to_string()])
+                .status();
+        }
+    }
     #[cfg(windows)]
     {
         let mut cmd = crate::process::background_command("taskkill");
@@ -2973,7 +2988,8 @@ fn discard_spawned_pty(app: &AppHandle, manager: &PtyManager, id: &str) {
         crate::chat_channel::close_for_pty(id);
         if let Some(live) = entry.live {
             terminate_pty_child(live.child);
-        } else if let Some(pid) = entry.headless_pid {
+        }
+        if let Some(pid) = entry.headless_pid {
             kill_process_tree(pid);
         }
         let _ = app.emit(&format!("pty-exit-{id}"), -1);
@@ -2993,7 +3009,8 @@ pub async fn pty_kill(app: AppHandle, pty_id: String) -> Result<(), String> {
             crate::chat_channel::close_for_pty(&pty_id);
             if let Some(live) = entry.live {
                 terminate_pty_child(live.child);
-            } else if let Some(pid) = entry.headless_pid {
+            }
+            if let Some(pid) = entry.headless_pid {
                 kill_process_tree(pid);
             }
             if let Some(run_id) = entry.run_id {
