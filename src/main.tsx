@@ -71,5 +71,26 @@ function showBootFailure(err: unknown) {
 }
 
 void import("./main-app")
-  .then((m) => m.boot())
-  .catch(showBootFailure);
+  .then((m) => {
+    try {
+      sessionStorage.removeItem("ccode.devBootReload");
+    } catch {
+      // 忽略隐私模式等 storage 限制
+    }
+    m.boot();
+  })
+  .catch((err) => {
+    // 开发态 Vite 动态重编预构建依赖时可能返回 504 Outdated Optimize Dep，自动重载一次拿最新 hash
+    if (import.meta.env.DEV) {
+      try {
+        if (!sessionStorage.getItem("ccode.devBootReload")) {
+          sessionStorage.setItem("ccode.devBootReload", "1");
+          location.reload();
+          return;
+        }
+      } catch {
+        // 无法写 sessionStorage 时直接展示报错页
+      }
+    }
+    showBootFailure(err);
+  });
