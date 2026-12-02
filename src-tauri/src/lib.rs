@@ -897,6 +897,7 @@ pub fn run() {
             office_view::office_converter,
             office_view::office_to_pdf,
             office_view::render_doc_visual_pages,
+            office_view::peek_data_file,
             html_preview::html_preview_put,
             html_preview::html_preview_release,
             sheet_preview::read_sheet_preview,

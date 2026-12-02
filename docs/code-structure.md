@@ -837,6 +837,7 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              # 展开链 ancestorDirsToReveal / 上下文件步进 / 沉浸阅读判据唯一落点 /
                              # inTypingContext（方向键只在非打字焦点接管，Monaco/输入框放行；tests/project-files.test.ts）
   doc-visual-check.ts        # 成品文档视觉自检纯逻辑（2026-12-02）：PDF / Word / PPT 可检判定、幻灯片专项识别、缺失依赖错因识别与预渲染页面图自检提示词构造（tests/doc-visual-check.test.ts）
+  data-peek.ts               # 超大表格与实验数据只读探查纯逻辑（2026-12-02）：可探查扩展名判定、体积格式化、缺失依赖识别与结构化字段画像提示词构造（tests/data-peek.test.ts）
   sheet-preview.ts           # Excel 预览纯逻辑：列字母 / 单元格引用 / 截断文案 /
                              #   合并区 sheetCellHidden（tests/sheet-preview.test.ts）；
                              #   排序 compareSheetCells / sortedRowOrder、框选 normRange / rangeTsv（tests/sheet-sort.test.ts）
@@ -2265,7 +2266,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   只读源文件、不经 AI、同名不覆盖；render_sheet 表头与 step-loop.ts commentReworkDrafts 是契约（tests 在文件内）
   office_view.rs             # Office 预览补强：docx_features（mammoth 丢掉的公式 / 修订 / 批注 / 页眉页脚计数）、slides_outline（pptx 逐页大纲）、
                              #   office_converter / office_to_pdf（LibreOffice 转 PDF 到 config tmp，白名单内，超时杀树）、
-                             #   render_doc_visual_pages / prune_old_doc_visuals（将 PDF/Word/PPT 逐页渲染 PNG 到 config tmp/doc-visual 供视觉自检，7 天启动清理）
+                             #   render_doc_visual_pages / prune_old_doc_visuals（将 PDF/Word/PPT 逐页渲染 PNG 到 config tmp/doc-visual 供视觉自检，7 天启动清理）、
+                             #   peek_data_file（调用随包 data_peek.py 对 CSV/Excel/Parquet/JSONL/SQLite 做带上限只读画像）
                              #   slides_outline 另带 figure_preview（同目录有 render.json 才认、PPTX 比 PNG 新标 stale，figure_preview_for）
   pdf.rs                     # PDF/docx 字节读取：read_pdf_bytes 白名单 + canonicalize + 上限，base64 传输
                              #   （白名单根含 ccode/tmp 粘贴图与 phone_drop 暂存区，精确路径含 attach_grants 登记的文件）；

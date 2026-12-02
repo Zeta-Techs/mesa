@@ -374,6 +374,10 @@ static BUILTIN_SKILLS: &[(&str, &str)] = &[
         "doc-visual-check",
         include_str!("../resources/skills/doc-visual-check/SKILL.md"),
     ),
+    (
+        "data-peek",
+        include_str!("../resources/skills/data-peek/SKILL.md"),
+    ),
 ];
 
 /// 随技能一起播种/显式更新的驱动脚本，不能只更新 SKILL.md 留下失效入口。
@@ -1097,6 +1101,11 @@ static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
         "doc-visual-check",
         "scripts/render_pages.py",
         include_str!("../resources/skills/doc-visual-check/scripts/render_pages.py"),
+    ),
+    (
+        "data-peek",
+        "scripts/data_peek.py",
+        include_str!("../resources/skills/data-peek/scripts/data_peek.py"),
     ),
 ];
 

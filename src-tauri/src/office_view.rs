@@ -710,6 +710,182 @@ pub async fn render_doc_visual_pages(
     .map_err(|e| format!("文档视觉渲染失败: {e}"))?
 }
 
+// ---------- 超大表格与实验数据只读探查（CSV / Excel / Parquet / JSONL / SQLite） ----------
+
+const DATA_PEEK_SCRIPT: &str =
+    include_str!("../resources/skills/data-peek/scripts/data_peek.py");
+const DATA_PEEK_TIMEOUT_SECS: u64 = 30;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataPeekColumnDto {
+    pub name: String,
+    pub inferred_type: String,
+    pub missing_count: usize,
+    pub missing_pct: f64,
+    pub unique_label: String,
+    pub summary: String,
+    #[serde(default)]
+    pub samples: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataPeekSummaryDto {
+    pub input_path: String,
+    pub format: String,
+    pub size_bytes: u64,
+    pub encoding: String,
+    pub sheets: Vec<String>,
+    pub active_sheet: String,
+    pub total_rows: usize,
+    pub scanned_rows: usize,
+    pub rows_truncated: bool,
+    pub total_cols: usize,
+    pub columns: Vec<DataPeekColumnDto>,
+    pub sample_rows: Vec<Vec<String>>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DataPeekScriptOutput {
+    ok: bool,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    format: String,
+    #[serde(default)]
+    size_bytes: u64,
+    #[serde(default)]
+    encoding: String,
+    #[serde(default)]
+    sheets: Vec<String>,
+    #[serde(default)]
+    active_sheet: String,
+    #[serde(default)]
+    total_rows: usize,
+    #[serde(default)]
+    scanned_rows: usize,
+    #[serde(default)]
+    rows_truncated: bool,
+    #[serde(default)]
+    total_cols: usize,
+    #[serde(default)]
+    columns: Vec<DataPeekColumnDto>,
+    #[serde(default)]
+    sample_rows: Vec<Vec<String>>,
+    #[serde(default)]
+    warnings: Vec<String>,
+}
+
+fn ensure_data_peek_script() -> Result<PathBuf, String> {
+    let base = crate::dirs::config_dir()
+        .ok_or("找不到配置目录")?
+        .join("ccode")
+        .join("tmp")
+        .join("data-peek");
+    fs::create_dir_all(&base).map_err(|e| format!("创建数据探查缓存目录失败: {e}"))?;
+    let script_path = base.join("_data_peek.py");
+    let need_write = match fs::read_to_string(&script_path) {
+        Ok(existing) => existing != DATA_PEEK_SCRIPT,
+        Err(_) => true,
+    };
+    if need_write {
+        fs::write(&script_path, DATA_PEEK_SCRIPT)
+            .map_err(|e| format!("写入数据探查脚本失败: {e}"))?;
+    }
+    Ok(script_path)
+}
+
+fn parse_data_peek_output(stdout: &str, input_path: String) -> Result<DataPeekSummaryDto, String> {
+    let line = stdout
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| l.starts_with('{') && l.ends_with('}'))
+        .ok_or_else(|| "数据探查脚本未返回有效结果".to_string())?;
+    let parsed: DataPeekScriptOutput =
+        serde_json::from_str(line).map_err(|e| format!("解析数据探查结果失败: {e}"))?;
+    if !parsed.ok {
+        return Err(parsed
+            .error
+            .unwrap_or_else(|| "数据探查失败".to_string()));
+    }
+    Ok(DataPeekSummaryDto {
+        input_path,
+        format: parsed.format,
+        size_bytes: parsed.size_bytes,
+        encoding: parsed.encoding,
+        sheets: parsed.sheets,
+        active_sheet: parsed.active_sheet,
+        total_rows: parsed.total_rows,
+        scanned_rows: parsed.scanned_rows,
+        rows_truncated: parsed.rows_truncated,
+        total_cols: parsed.total_cols,
+        columns: parsed.columns,
+        sample_rows: parsed.sample_rows,
+        warnings: parsed.warnings,
+    })
+}
+
+fn peek_data_file_sync(
+    path: &str,
+    cwd_hint: Option<&str>,
+    sheet: Option<&str>,
+) -> Result<DataPeekSummaryDto, String> {
+    let src = crate::pdf::whitelisted_target(path, cwd_hint)?;
+    let script_path = ensure_data_peek_script()?;
+    let python = crate::dep_check::usable_python().ok_or(
+        "未找到可用的 Python 环境，请到「设置 → 诊断 → 依赖体检」安装 Python 后重试",
+    )?;
+    let mut cmd = crate::process::background_command(&python);
+    if let Some((k, v)) = crate::process::agent_python_io_env() {
+        cmd.env(k, v);
+    }
+    cmd.env("PYTHONUTF8", "1")
+        .arg(&script_path)
+        .args(["profile", "--input"])
+        .arg(&src)
+        .args(["--sample", "5", "--max-scan", "50000", "--max-cols", "40"]);
+    if let Some(s) = sheet.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.args(["--sheet", s]);
+    }
+    let out = crate::process::capture_command(
+        &mut cmd,
+        std::time::Duration::from_secs(DATA_PEEK_TIMEOUT_SECS),
+        2 * 1024 * 1024,
+    )?;
+    if out.timed_out {
+        return Err("数据探查超过 30 秒未完成，已停止".into());
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    match parse_data_peek_output(&stdout, src.to_string_lossy().into_owned()) {
+        Ok(dto) => Ok(dto),
+        Err(err) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if stderr.is_empty() || !out.stdout.is_empty() {
+                Err(err)
+            } else {
+                Err(format!("{err}：{stderr}"))
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn peek_data_file(
+    path: String,
+    cwd_hint: Option<String>,
+    sheet: Option<String>,
+) -> Result<DataPeekSummaryDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        peek_data_file_sync(&path, cwd_hint.as_deref(), sheet.as_deref())
+    })
+    .await
+    .map_err(|e| format!("数据探查失败: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -848,5 +1024,20 @@ mod tests {
         assert!(!tmp.join("fresh").exists());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parse_data_peek_script_json_ok_and_error() {
+        let ok_stdout = r#"{"ok":true,"format":"csv","sizeBytes":2048,"encoding":"utf-8","sheets":[],"activeSheet":"","totalRows":500,"scannedRows":500,"rowsTruncated":false,"totalCols":2,"columns":[{"name":"dose","inferredType":"float","missingCount":1,"missingPct":0.2,"uniqueLabel":"12","summary":"min=0.1, max=10","samples":["0.1","1.0"]}],"sampleRows":[["0.1","A"]],"warnings":["列「note」缺失率偏高（40.0%）"]}"#;
+        let dto = parse_data_peek_output(ok_stdout, "/proj/exp.csv".into()).unwrap();
+        assert_eq!(dto.input_path, "/proj/exp.csv");
+        assert_eq!(dto.format, "csv");
+        assert_eq!(dto.total_rows, 500);
+        assert_eq!(dto.columns.len(), 1);
+        assert_eq!(dto.warnings.len(), 1);
+
+        let err_stdout = r#"{"ok":false,"error":"读取 Parquet 文件需要 pyarrow 或 duckdb"}"#;
+        let err = parse_data_peek_output(err_stdout, "/proj/data.parquet".into()).unwrap_err();
+        assert!(err.contains("pyarrow"));
     }
 }

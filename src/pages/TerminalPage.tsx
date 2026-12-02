@@ -125,6 +125,12 @@ import {
   isVisualCheckableKind,
   type DocVisualRenderDto,
 } from "../doc-visual-check";
+import {
+  buildDataPeekPrompt,
+  isDataPeekPath,
+  isMissingDepDataPeekError,
+  type DataPeekSummaryDto,
+} from "../data-peek";
 import { DEFAULT_THEME_ID } from "../themes";
 import { runtimeModelSwitch } from "../model-switch";
 import {
@@ -2435,6 +2441,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [visualCheckErr, setVisualCheckErr] = useState<{ path: string; message: string } | null>(
     null,
   );
+  const [dataPeekingPath, setDataPeekingPath] = useState<string | null>(null);
+  const [dataPeekErr, setDataPeekErr] = useState<{ path: string; message: string } | null>(null);
 
   /** 右栏 PDF / Word / PPT「视觉自检」：先预渲染前 8 页高清图到白名单缓存，再把排查指令发入当前对话 */
   const runDocVisualCheck = useCallback(
@@ -2462,6 +2470,35 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       }
     },
     [focusedId, visualCheckingPath, injectToActiveAgent],
+  );
+
+  /** 右栏表格 / Parquet / JSONL / SQLite「只读探查」：流式扫全貌后把结构化画像发入当前对话 */
+  const runDataPeek = useCallback(
+    async (filePath: string, rootDir: string) => {
+      if (!focusedId || dataPeekingPath) return;
+      setDataPeekingPath(filePath);
+      setDataPeekErr(null);
+      try {
+        const res = await invoke<DataPeekSummaryDto>("peek_data_file", {
+          path: filePath,
+          cwdHint: rootDir,
+        });
+        const err = await injectToActiveAgent(buildDataPeekPrompt(res), true);
+        if (err) {
+          setDataPeekErr({ path: filePath, message: err });
+        } else {
+          toast(
+            `已只读探查 ${res.totalCols} 列（扫 ${res.scannedRows} 行）并发送给 AI 解读`,
+            "success",
+          );
+        }
+      } catch (reason) {
+        setDataPeekErr({ path: filePath, message: String(reason) });
+      } finally {
+        setDataPeekingPath(null);
+      }
+    },
+    [focusedId, dataPeekingPath, injectToActiveAgent],
   );
 
   /** 切换文件树根时关闭旧预览；脏文件先确认（异步内联确认框），且绝不映射新根下的同名文件。 */
@@ -6175,6 +6212,18 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                   {visualCheckingPath === preview.path ? "渲染中…" : "视觉自检"}
                                 </button>
                               )}
+                              {focusedId && isDataPeekPath(preview.path) && (
+                                <button
+                                  type="button"
+                                  disabled={dataPeekingPath !== null}
+                                  onClick={() => void runDataPeek(preview.path, previewEffectiveRoot)}
+                                  title="流式只读探查行列数、字段类型、缺失率、数值分布与样例行并发给当前 AI（不改动原文件）"
+                                  className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                                >
+                                  <Search size={13} strokeWidth={1.8} />
+                                  {dataPeekingPath === preview.path ? "探查中…" : "只读探查"}
+                                </button>
+                              )}
                               <FileVersionsButton
                                 root={previewEffectiveRoot}
                                 path={preview.path}
@@ -6184,33 +6233,48 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                               />
                             </div>
                           )}
-                          {visualCheckErr && visualCheckErr.path === preview.path && (
-                            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-surface px-3 py-1.5 text-xs text-l2">
-                              <span className="min-w-0 flex-1 break-words">{visualCheckErr.message}</span>
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                {isMissingDepVisualError(visualCheckErr.message) && (
+                          {((visualCheckErr && visualCheckErr.path === preview.path) ||
+                            (dataPeekErr && dataPeekErr.path === preview.path)) && (() => {
+                            const activeErr =
+                              visualCheckErr && visualCheckErr.path === preview.path
+                                ? {
+                                    message: visualCheckErr.message,
+                                    showDiag: isMissingDepVisualError(visualCheckErr.message),
+                                    clear: () => setVisualCheckErr(null),
+                                  }
+                                : {
+                                    message: dataPeekErr!.message,
+                                    showDiag: isMissingDepDataPeekError(dataPeekErr!.message),
+                                    clear: () => setDataPeekErr(null),
+                                  };
+                            return (
+                              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-surface px-3 py-1.5 text-xs text-l2">
+                                <span className="min-w-0 flex-1 break-words">{activeErr.message}</span>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  {activeErr.showDiag && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        useAppStore.getState().setSettingsSectionReq("diag");
+                                        setPage("settings");
+                                      }}
+                                      className="rounded border border-line bg-bg px-2 py-0.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
+                                    >
+                                      去依赖体检
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      useAppStore.getState().setSettingsSectionReq("diag");
-                                      setPage("settings");
-                                    }}
-                                    className="rounded border border-line bg-bg px-2 py-0.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
+                                    onClick={activeErr.clear}
+                                    aria-label="关闭提示"
+                                    className="flex h-5 w-5 items-center justify-center rounded text-l3 transition-colors hover:bg-hover hover:text-l1"
                                   >
-                                    去依赖体检
+                                    <X size={12} strokeWidth={1.8} />
                                   </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => setVisualCheckErr(null)}
-                                  aria-label="关闭提示"
-                                  className="flex h-5 w-5 items-center justify-center rounded text-l3 transition-colors hover:bg-hover hover:text-l1"
-                                >
-                                  <X size={12} strokeWidth={1.8} />
-                                </button>
+                                </div>
                               </div>
-                            </div>
-                          )}
+                            );
+                          })()}
                           {previewKind === "pdf" ? (
                             <PdfContinuousView
                               path={preview.path}
@@ -6258,13 +6322,27 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                               hideFileName
                               folderTick={fsChangeTick}
                               trailing={
-                                <FileVersionsButton
-                                  root={previewEffectiveRoot}
-                                  path={preview.path}
-                                  refreshKey={String(refreshKey)}
-                                  variant="toolbar"
-                                  onOpen={togglePreviewVersions}
-                                />
+                                <>
+                                  {focusedId && isDataPeekPath(preview.path) && (
+                                    <button
+                                      type="button"
+                                      disabled={dataPeekingPath !== null}
+                                      onClick={() => void runDataPeek(preview.path, previewEffectiveRoot)}
+                                      title="流式只读探查行列数、字段类型、缺失率、数值分布与样例行并发给当前 AI（不改动原文件）"
+                                      className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                                    >
+                                      <Search size={13} strokeWidth={1.8} />
+                                      {dataPeekingPath === preview.path ? "探查中…" : "只读探查"}
+                                    </button>
+                                  )}
+                                  <FileVersionsButton
+                                    root={previewEffectiveRoot}
+                                    path={preview.path}
+                                    refreshKey={String(refreshKey)}
+                                    variant="toolbar"
+                                    onOpen={togglePreviewVersions}
+                                  />
+                                </>
                               }
                               revealLine={
                                 previewReveal && previewReveal.path === preview.path

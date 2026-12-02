@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-02 · 补齐超大表格与实验数据「只读探查」闭环（`data-peek` 技能 + `peek_data_file` 后端命令 + 右栏一键探查）
+
+用户拍板把「超大表格与实验数据只读探查」一并补上，避免各家 CLI 对几百 MB 表格或多 Sheet Excel 手写全量加载脚本导致卡内存、烧上下文或误改原始数据：① 新增内置技能 `data-peek`（`src-tauri/resources/skills/data-peek/SKILL.md` + 随包脚本 `scripts/data_peek.py`，纳入 `BUILTIN_SKILLS`/`BUILTIN_SUPPORT` 与 `skill-list-display.ts`「数据与作图」分组）：脚本严格只读（SQLite 走 `?mode=ro` 只读 URI），纯标准库覆盖 CSV/TSV（自动识别 UTF-8 BOM / GB18030 中文编码与分隔符）/JSONL/SQLite，按需借 openpyxl/pandas/pyarrow/duckdb 覆盖 Excel/Parquet，提供 `profile`（流式扫表结构、缺失率、数值分布、混合列/常量列/重名表头警告）、`sample`（头行与随机水塘抽样）与 `groupby`（带上限流式分组统计）；② `src-tauri/src/office_view.rs` 新增异步命令 `peek_data_file`（白名单路径校验、`usable_python()` + UTF-8 IO 环境变量、30 秒超时与 5 万行/40 列摘要上限）；③ `src/data-peek.ts` 与 `TerminalPage.tsx` 在右侧 **文件** 预览的表格与数据文件顶栏新增一键 **只读探查** 按钮，秒出结构化字段画像发入当前对话。
+
 ### 2026-12-02 · 补齐成品文档「视觉自检」闭环（PDF / Word / PPT 逐页渲染 PNG + `doc-visual-check` 技能 + 右栏一键自检）
 
 用户拍板与高频 MCP 预设一并落地「成品文档视觉自检」，弥补各家 CLI 只能抽文字、看不见论文/Word/PPT 真实排版的短板：① 新增内置技能 `doc-visual-check`（`src-tauri/resources/skills/doc-visual-check/SKILL.md` + 随包脚本 `scripts/render_pages.py`，均纳入 `BUILTIN_SKILLS`/`BUILTIN_SUPPORT` 及 `skill-list-display.ts`「审查与校对」分组）：脚本只读原文件，Office 先走独立配置 LibreOffice 转 PDF，再用 PyMuPDF（回退 `pypdfium2`/`pdftoppm`）渲染指定页码为 PNG 并吐单行 JSON；② `src-tauri/src/office_view.rs` 复用该脚本（经 `dep_check::usable_python()` + UTF-8 IO 环境变量）新增异步命令 `render_doc_visual_pages` 与启动 7 天清理 `prune_old_doc_visuals`，渲染结果直接落进已在 `pdf.rs` 白名单内的 `<config>/ccode/tmp/doc-visual/<hash>/`（零额外白名单暴露面、零仓库污染）；③ `src/doc-visual-check.ts` 与 `TerminalPage.tsx` 在右侧文件预览补齐 `.pptx` 的 `SlidesPreview` 分支，并在 PDF / Word / PPT 预览顶栏新增 **视觉自检** 按钮，一键预渲染前 8 页并将截图路径与六类排版排查清单发入当前对话（缺 PyMuPDF 时给一键跳「设置 → 诊断 → 依赖体检」），AI 汇报问题页路径后由聊天层直接展示可放大缩略图。
