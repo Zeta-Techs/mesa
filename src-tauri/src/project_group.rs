@@ -3720,6 +3720,7 @@ mod tests {
             }),
             echo_of: None,
             proposals: None,
+            member: None,
         });
         snap.assistant_turns.push(AssistantTurnDto {
             at: "2026-12-02T09:12:00+08:00".into(),
@@ -3731,6 +3732,7 @@ mod tests {
             dispatched: None,
             echo_of: Some("2026-12-02T09:00:00+08:00".into()),
             proposals: None,
+            member: None,
         });
 
         let ov = build_overview_from_snapshot(&snap);

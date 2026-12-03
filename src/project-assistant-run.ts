@@ -5,6 +5,7 @@
  * - 问答统一走 Rust `project_assistant_chat`：第一档（Claude Code / Codex / Kimi Code）持久只读 Agent + 临时 stdio MCP 工具 +
  *   结构化 `proposals`；第二档（其余 CLI）由 Rust 唯一真源直接渲染精简上下文回落。
  */
+import type { MemberReply } from "./group-ask";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { IS_WINDOWS } from "./hotkeys";
@@ -45,6 +46,8 @@ export interface AssistantTurn {
   echoOf?: string | null;
   /** 第一档 MCP 提议工具产出的结构化提议（派活单 / 补料单 / 规矩 / 按钮 / 说明书标题） */
   proposals?: AssistantProposalsDto | null;
+  /** 项目群里被 @ 的负责人只读答的一句（group-ask.ts）：有它时这一条是成员发言，不是项目助手的回答 */
+  member?: MemberReply | null;
 }
 
 /** 「问问为什么」带进来的那件事 */

@@ -97,7 +97,7 @@ async function askFromPet(a: PetAsk, progress: (text: string) => void): Promise<
   if (quick === "dispatch") {
     const lastEntry = [...fullLog]
       .reverse()
-      .map((t) => ({ turn: t, order: !t.echoOf ? resolveTurnParts(t, steps).order : null }))
+      .map((t) => ({ turn: t, order: !t.echoOf && !t.member ? resolveTurnParts(t, steps).order : null }))
       .find((x) => !!x.order);
     const last = lastEntry?.turn ?? null;
     const order = lastEntry?.order ?? null;
@@ -136,7 +136,7 @@ async function askFromPet(a: PetAsk, progress: (text: string) => void): Promise<
     useAppStore.getState().bumpAssistantEchoTick();
     return { text: canned, clarify: null, deskOnly: [] };
   }
-  const history = fullLog.filter((t) => !t.echoOf);
+  const history = fullLog.filter((t) => !t.echoOf && !t.member);
   const turn = await askProjectAssistant({
     projectPath: project.path,
     project,

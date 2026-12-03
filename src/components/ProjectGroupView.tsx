@@ -27,6 +27,8 @@ import GroupThreadPage from "./GroupThreadPage";
 import GroupOverviewPane, { type GroupRightTab } from "./GroupOverviewPane";
 import GroupWelcomeCard from "./GroupWelcomeCard";
 import OwnerDmView from "./OwnerDmView";
+import { askOwnersInGroup } from "../group-ask-run";
+import type { AssistantTurn } from "../project-assistant-run";
 import {
   compactPrimaryActionClass,
   ghostActionClass,
@@ -72,6 +74,7 @@ export default function ProjectGroupView({
   const ownerDmReq = useAppStore((s) => s.ownerDmReq);
   const setOwnerDmReq = useAppStore((s) => s.setOwnerDmReq);
   const setActiveOwnerDm = useAppStore((s) => s.setActiveOwnerDm);
+  const profiles = useAppStore((s) => s.profiles);
 
   const [rawOverview, setRawOverview] = useState<GroupOverviewDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -449,6 +452,26 @@ export default function ProjectGroupView({
     avatar: m.avatar,
     inboxPendingCount: m.inboxPendingCount,
   }));
+
+  /** 群里 @ 了负责人的默认发法「问他们」：各位只读答一句，答上来的记进群；没答上的逐位提示 */
+  async function handleAskOwnersFromComposer(
+    stepIndexes: number[],
+    question: string,
+    recent: AssistantTurn[],
+  ): Promise<AssistantTurn[]> {
+    if (!overview) return [];
+    const { turns, failures } = await askOwnersInGroup({
+      project,
+      members: overview.members,
+      stepIndexes,
+      question,
+      recentTurns: recent,
+      profiles,
+    });
+    for (const f of failures) toast(`「${f.shortName}」没答上：${f.reason}`, "error");
+    if (turns.length > 0) setLocalTick((n) => n + 1);
+    return turns;
+  }
 
   async function handleAssignOwnerFromComposer(stepIndex: number, text: string): Promise<boolean> {
     const target = overview?.members.find((m) => m.stepIndex === stepIndex);
@@ -1023,6 +1046,7 @@ export default function ProjectGroupView({
             embeddedStreamTop={streamTop}
             embeddedOwners={embeddedOwners}
             onAssignOwner={handleAssignOwnerFromComposer}
+            onAskOwners={handleAskOwnersFromComposer}
             onAskOwner={(idx) => openOwnerDm(idx)}
             embeddedToolsHost={chatToolsHost}
             embeddedMenuExtra={[

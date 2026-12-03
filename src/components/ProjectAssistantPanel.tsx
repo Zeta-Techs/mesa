@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowDown, ArrowRight, ArrowUp, AtSign, BookMarked, MessageCircleQuestion, MoreHorizontal, Search, Square, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, AtSign, BookMarked, Check, MessageCircleQuestion, MoreHorizontal, Search, Square, X } from "lucide-react";
 import { SettingsDrawerShell } from "./ProjectSettingsDrawer";
+import { mentionLabel, toggleOwner } from "../group-ask";
 import { confirmDialog } from "./ConfirmDialog";
 import { ghostActionClass, secondaryActionClass } from "./PageFrame";
 import ChatMarkdown from "./ChatMarkdown";
@@ -155,6 +156,7 @@ export default function ProjectAssistantPanel({
   embeddedMenuExtra = [],
   embeddedOwners,
   onAssignOwner,
+  onAskOwners,
   onAskOwner,
   onDispatched,
 }: {
@@ -177,6 +179,8 @@ export default function ProjectAssistantPanel({
   embeddedOwners?: readonly EmbeddedOwnerTarget[];
   /** 在底部输入框选定某位负责人并发送时，直接写入其待办箱（不调 AI） */
   onAssignOwner?: (stepIndex: number, text: string) => Promise<boolean>;
+  /** 嵌入项目群：@ 了负责人后默认「问他们」——各位只读答一句，返回记进群记录的成员发言（group-ask-run.ts） */
+  onAskOwners?: (stepIndexes: number[], question: string, recent: AssistantTurn[]) => Promise<AssistantTurn[]>;
   /** 在底部输入框对某位负责人点「问他一句」，直接进其只读私聊 */
   onAskOwner?: (stepIndex: number) => void;
   /** 派出派活单 / 补料单后通知宿主刷新线程 */
@@ -202,33 +206,78 @@ export default function ProjectAssistantPanel({
   const [turns, setTurns] = useState<AssistantTurn[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  /** 嵌入项目群时底部唯一输入框选中的 @负责人（null = 发给项目助手） */
-  const [selectedOwnerIdx, setSelectedOwnerIdx] = useState<number | null>(null);
+  /** 嵌入项目群时底部唯一输入框 @ 的负责人（可多选，按流程顺序；空 = 发给项目助手） */
+  const [selectedOwnerIdxs, setSelectedOwnerIdxs] = useState<number[]>([]);
   const [ownerPickerOpen, setOwnerPickerOpen] = useState(false);
   const [assigningOwner, setAssigningOwner] = useState(false);
-  const selectedOwner =
-    embedded && selectedOwnerIdx !== null && embeddedOwners
-      ? embeddedOwners.find((o) => o.stepIndex === selectedOwnerIdx) ?? null
-      : null;
+  /** 正在问的那几位：问题与短名（「问他们」等回答时画在对话末尾） */
+  const [ownerAsking, setOwnerAsking] = useState<{ question: string; names: string } | null>(null);
+  const selectedOwners =
+    embedded && embeddedOwners ? embeddedOwners.filter((o) => selectedOwnerIdxs.includes(o.stepIndex)) : [];
+  const hasOwnerTarget = selectedOwners.length > 0;
+  const ownerLabel = embeddedOwners ? mentionLabel(selectedOwnerIdxs, embeddedOwners) : "";
+  const ownerBusy = assigningOwner || ownerAsking !== null;
 
   useEffect(() => {
-    setSelectedOwnerIdx(null);
+    setSelectedOwnerIdxs([]);
     setOwnerPickerOpen(false);
   }, [projectPath]);
 
+  function clearComposer() {
+    setDraft("");
+    if (inputRef.current) inputRef.current.style.height = "auto";
+  }
+
+  /** 交给他（们）做：写进各位的待办箱，下一轮干活时处理 */
   async function submitOwnerAssign() {
-    if (!selectedOwner || !onAssignOwner || assigningOwner) return;
+    if (!hasOwnerTarget || !onAssignOwner || ownerBusy) return;
     const text = draft.trim();
     if (!text) return;
     setAssigningOwner(true);
     try {
-      const ok = await onAssignOwner(selectedOwner.stepIndex, text);
-      if (ok) {
-        setDraft("");
-        if (inputRef.current) inputRef.current.style.height = "auto";
+      let allOk = true;
+      for (const owner of selectedOwners) {
+        allOk = (await onAssignOwner(owner.stepIndex, text)) && allOk;
       }
+      if (allOk) clearComposer();
     } finally {
       setAssigningOwner(false);
+    }
+  }
+
+  /** 问他（们）：被 @ 的各位同时只读答一句，答案记成成员发言进群对话（默认发法） */
+  async function submitOwnerAsk() {
+    if (!hasOwnerTarget || !onAskOwners || ownerBusy) return;
+    const text = draft.trim();
+    if (!text) return;
+    clearComposer();
+    setOwnerAsking({ question: text, names: ownerLabel });
+    try {
+      const added = await onAskOwners(
+        selectedOwners.map((o) => o.stepIndex),
+        text,
+        turns,
+      );
+      if (added.length > 0) {
+        setTurns((list) => [...list, ...added]);
+        setFreshAt(added[added.length - 1].at);
+      } else {
+        setDraft(text);
+      }
+    } catch (reason) {
+      setDraft(text);
+      toast(`没问成：${String(reason)}`, "error");
+    } finally {
+      setOwnerAsking(null);
+    }
+  }
+
+  function submitComposer() {
+    if (hasOwnerTarget) {
+      if (onAskOwners) void submitOwnerAsk();
+      else void submitOwnerAssign();
+    } else {
+      void send(draft, focus);
     }
   }
   const [pending, setPending] = useState<string | null>(null);
@@ -599,7 +648,7 @@ export default function ProjectAssistantPanel({
         const steps = stepCount;
         const lastEntry = [...turns]
           .reverse()
-          .map((t) => ({ turn: t, order: !t.echoOf ? resolveTurnParts(t, steps).order : null }))
+          .map((t) => ({ turn: t, order: !t.echoOf && !t.member ? resolveTurnParts(t, steps).order : null }))
           .find((x) => !!x.order);
         const last = lastEntry?.turn ?? null;
         const order = lastEntry?.order ?? null;
@@ -637,8 +686,8 @@ export default function ProjectAssistantPanel({
       }
       return;
     }
-    // 回音不是问答：不喂给 AI、不算「上一轮」
-    const qaTurns = turns.filter((t) => !t.echoOf);
+    // 回音与成员发言不是和项目助手的问答：不算「上一轮」（成员发言由后端写进它的上下文）
+    const qaTurns = turns.filter((t) => !t.echoOf && !t.member);
     const planned = planAsk(q, !!withFocus, project, forced, qaTurns);
     // 带截图的多半在问眼前这个项目里的东西：说明书和项目记录都看（2026-11-05：「这个提示什么意思」+ 截图只翻了说明书，没对上项目的实际产物）
     const plan =
@@ -845,6 +894,42 @@ export default function ProjectAssistantPanel({
 
   /** 一轮问答（或一条派活进展）的样子；换天分隔在调用处画 */
   function renderTurn(turn: AssistantTurn, i: number) {
+    if (turn.member) {
+      const m = turn.member;
+      // 同一次 @ 几位：问题只在第一位上面画一次
+      const prevTurn = i > 0 ? turns[i - 1] : null;
+      const firstOfAsk = !prevTurn?.member || prevTurn.member.askId !== m.askId;
+      const avatar = embeddedOwners?.find((o) => o.stepIndex === m.stepIndex)?.avatar ?? m.shortName.slice(0, 1);
+      return (
+        <article key={`${turn.at}-${i}`} className="flex flex-col gap-3" aria-label={`${m.shortName} 的回答`}>
+          {firstOfAsk && <QuestionBubble text={turn.question} at={turn.at} />}
+          <div>
+            <div className="mb-1.5 flex items-center gap-2">
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro font-medium text-l1" aria-hidden="true">
+                {avatar}
+              </span>
+              <button
+                type="button"
+                className="text-xs font-medium text-l2 hover:text-l1 hover:underline"
+                title={`进入「${m.shortName}」的私聊`}
+                onClick={() => onAskOwner?.(m.stepIndex)}
+              >
+                {m.shortName}
+              </button>
+              <span
+                className="text-xs text-l4"
+                title={`${absTime(turn.at)}${m.modelLabel ? ` · ${m.modelLabel}` : ""}${turn.costUsd != null ? ` · $${turn.costUsd.toFixed(3)}` : ""}`}
+              >
+                只读{m.modelLabel ? ` · ${m.modelLabel}` : ""} · {relTime(turn.at)}
+              </span>
+            </div>
+            <div className="text-sm text-l1">
+              <ChatMarkdown text={turn.answer} cwd={projectPath} />
+            </div>
+          </div>
+        </article>
+      );
+    }
     if (turn.echoOf) {
       const echo = parseAssistantAnswer(turn.answer, stepCount);
       // 停了 / 失败的派出去的目标：最新那条进展下面给「接着做」（2026-11-06）
@@ -1327,26 +1412,46 @@ export default function ProjectAssistantPanel({
           aria-label="选择发给哪位成员"
           className="rounded-xl border border-hairline bg-raised p-1.5 shadow-sm"
         >
-          <p className="px-2 pb-1 pt-0.5 text-micro text-l4">发给谁</p>
+          <p className="px-2 pb-1 pt-0.5 text-micro text-l4">发给谁（可多选）</p>
           <button
             type="button"
             role="option"
-            aria-selected={selectedOwner === null}
+            aria-selected={!hasOwnerTarget}
             onClick={() => {
-              setSelectedOwnerIdx(null);
+              setSelectedOwnerIdxs([]);
               setOwnerPickerOpen(false);
               inputRef.current?.focus();
             }}
             className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
-              selectedOwner === null ? "bg-seg-sel font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+              !hasOwnerTarget ? "bg-seg-sel font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
             }`}
           >
             <span>项目助手（默认）</span>
             <span className="text-micro text-l4">问进度 / 统筹</span>
           </button>
           <div className="my-1 border-t border-hairline" />
+          {embeddedOwners.length > 1 && (
+            <button
+              type="button"
+              role="option"
+              aria-selected={selectedOwners.length === embeddedOwners.length}
+              onClick={() => {
+                setSelectedOwnerIdxs(embeddedOwners.map((o) => o.stepIndex));
+                setOwnerPickerOpen(false);
+                inputRef.current?.focus();
+              }}
+              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+                selectedOwners.length === embeddedOwners.length
+                  ? "bg-seg-sel font-medium text-l1"
+                  : "text-l2 hover:bg-hover hover:text-l1"
+              }`}
+            >
+              <span className="font-medium">@所有负责人</span>
+              <span className="text-micro text-l4">各答一句 · 调 {embeddedOwners.length} 次</span>
+            </button>
+          )}
           {embeddedOwners.map((owner) => {
-            const active = selectedOwner?.stepIndex === owner.stepIndex;
+            const active = selectedOwnerIdxs.includes(owner.stepIndex);
             return (
               <div
                 key={owner.stepIndex}
@@ -1359,14 +1464,14 @@ export default function ProjectAssistantPanel({
                   role="option"
                   aria-selected={active}
                   onClick={() => {
-                    setSelectedOwnerIdx(owner.stepIndex);
-                    setOwnerPickerOpen(false);
+                    // 点一位加上或去掉，浮层不关，好接着点下一位
+                    setSelectedOwnerIdxs((cur) => toggleOwner(cur, owner.stepIndex));
                     inputRef.current?.focus();
                   }}
                   className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro font-medium text-l1">
-                    {owner.avatar}
+                    {active ? <Check size={11} strokeWidth={2.2} aria-hidden="true" /> : owner.avatar}
                   </span>
                   <span className="truncate font-medium">@{owner.shortName}</span>
                   {(owner.inboxPendingCount ?? 0) > 0 && (
@@ -1394,11 +1499,7 @@ export default function ProjectAssistantPanel({
         className="ccode-assistant-composer flex items-end gap-2 rounded-xl border border-hairline bg-inset px-3 py-2 focus-within:border-l4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (selectedOwner) {
-            void submitOwnerAssign();
-          } else {
-            void send(draft, focus);
-          }
+          submitComposer();
         }}
         onDragOver={(event) => {
           const items = Array.from(event.dataTransfer.items);
@@ -1429,21 +1530,21 @@ export default function ProjectAssistantPanel({
         }}
       >
         {embedded && embeddedOwners && embeddedOwners.length > 0 ? (
-          selectedOwner ? (
-            <span className="mb-0.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-cta-bd/40 bg-cta-pill px-1.5 text-micro font-medium text-cta-pill-text">
+          hasOwnerTarget ? (
+            <span className="mb-0.5 inline-flex h-6 max-w-[12rem] shrink-0 items-center gap-1 rounded-md border border-cta-bd/40 bg-cta-pill px-1.5 text-micro font-medium text-cta-pill-text">
               <button
                 type="button"
                 data-assistant-menu
                 onClick={() => setOwnerPickerOpen((v) => !v)}
-                className="hover:underline"
-                title="切换负责人或切回项目助手"
+                className="truncate hover:underline"
+                title="加减负责人或切回项目助手"
               >
-                @{selectedOwner.shortName}
+                @{ownerLabel}
               </button>
               <button
                 type="button"
                 aria-label="切回问项目助手"
-                onClick={() => setSelectedOwnerIdx(null)}
+                onClick={() => setSelectedOwnerIdxs([])}
                 className="inline-flex size-3.5 items-center justify-center rounded hover:bg-canvas/40"
               >
                 <X size={10} strokeWidth={2} aria-hidden="true" />
@@ -1455,7 +1556,7 @@ export default function ProjectAssistantPanel({
               data-assistant-menu
               aria-label="选择 @ 某位负责人"
               aria-expanded={ownerPickerOpen}
-              title="点这里 @ 某位负责人交代待办或去私聊；不选则直接问项目助手"
+              title="点这里 @ 负责人：默认请他们各答一句，也能交给他们做；不选则直接问项目助手"
               onClick={() => {
                 setQuickAsksOpen(false);
                 setOwnerPickerOpen((v) => !v);
@@ -1492,15 +1593,17 @@ export default function ProjectAssistantPanel({
           value={draft}
           maxLength={2000}
           placeholder={
-            selectedOwner
-              ? `交代给「${selectedOwner.shortName}」待办（回车直接写入待办箱）…`
+            hasOwnerTarget
+              ? onAskOwners
+                ? `问「${ownerLabel}」，各自只读答一句（回车发送；要他们去做点右边「交给${selectedOwners.length > 1 ? "他们" : "他"}做」）…`
+                : `交代给「${ownerLabel}」待办（回车直接写入待办箱）…`
               : embedded && embeddedOwners && embeddedOwners.length > 0
                 ? "直接问项目助手，或点左侧 @ 交代给负责人…"
                 : mood.restPose === "sleep"
                   ? "问点什么，它就醒…"
                   : "问点什么…（可 @ 引用文件或粘贴截图）"
           }
-          aria-label={selectedOwner ? `交代给 ${selectedOwner.shortName}` : "问项目助手"}
+          aria-label={hasOwnerTarget ? `问 ${ownerLabel}` : "问项目助手"}
           onPaste={(event) => {
             // 剪贴板里有图就接管（存成附图），纯文字照常粘贴
             const items = Array.from(event.clipboardData?.items ?? []);
@@ -1513,21 +1616,21 @@ export default function ProjectAssistantPanel({
           onChange={(event) => {
             const val = event.target.value;
             setDraft(val);
-            if (!selectedOwner) updateMentionFromInput(val, event.target.selectionStart);
+            if (!hasOwnerTarget) updateMentionFromInput(val, event.target.selectionStart);
             const el = event.target;
             el.style.height = "auto";
             el.style.height = `${el.scrollHeight}px`;
           }}
           onClick={(event) => {
-            if (!selectedOwner) updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
+            if (!hasOwnerTarget) updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
           }}
           onKeyUp={(event) => {
-            if (!selectedOwner && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+            if (!hasOwnerTarget && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
               updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
             }
           }}
           onKeyDown={(event) => {
-            if (!selectedOwner && mentionRange && mentionMatches.length > 0) {
+            if (!hasOwnerTarget && mentionRange && mentionMatches.length > 0) {
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setMentionIdx((i) => (i + 1) % mentionMatches.length);
@@ -1553,55 +1656,54 @@ export default function ProjectAssistantPanel({
               setMentionRange(null);
               return;
             }
-            if (event.key === "Backspace" && !draft && selectedOwner) {
-              setSelectedOwnerIdx(null);
+            if (event.key === "Backspace" && !draft && hasOwnerTarget) {
+              setSelectedOwnerIdxs([]);
               return;
             }
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              if (selectedOwner) {
-                void submitOwnerAssign();
-              } else {
-                void send(draft, focus);
-              }
+              submitComposer();
             }
           }}
         />
-        {selectedOwner && onAskOwner && (
+        {hasOwnerTarget && onAskOwners && onAssignOwner && (
           <button
             type="button"
-            onClick={() => onAskOwner(selectedOwner.stepIndex)}
+            disabled={ownerBusy || !draft.trim()}
+            onClick={() => void submitOwnerAssign()}
             className={`${ghostActionClass} mb-0.5 !h-6 shrink-0 whitespace-nowrap !px-2 !text-micro`}
-            title={`进入「${selectedOwner.shortName}」只读私聊`}
+            title={`写进「${ownerLabel}」的待办箱，下一轮干活时处理`}
           >
-            问他一句
+            交给{selectedOwners.length > 1 ? "他们" : "他"}做
           </button>
         )}
         {/* 发送钮与聊天输入框同一块 M▁ 光标（App.css .ccode-send-block）：没字是淡箭头，有字亮琥珀，问着时变成停止钮 */}
         <button
-          type={busy && !selectedOwner ? "button" : "submit"}
+          type={busy && !hasOwnerTarget ? "button" : "submit"}
           className="ccode-send-block mb-0.5"
           data-state={
-            busy && !selectedOwner
+            busy && !hasOwnerTarget
               ? "stop"
-              : draft.trim() || (!selectedOwner && images.length > 0)
+              : draft.trim() || (!hasOwnerTarget && images.length > 0)
                 ? "ready"
                 : "empty"
           }
           disabled={
-            selectedOwner
-              ? assigningOwner || !draft.trim()
+            hasOwnerTarget
+              ? ownerBusy || !draft.trim()
               : !busy && !draft.trim() && images.length === 0
           }
-          aria-label={selectedOwner ? "交给他做" : busy ? "停止" : "发送"}
+          aria-label={hasOwnerTarget ? (onAskOwners ? `问${ownerLabel}` : "交给他做") : busy ? "停止" : "发送"}
           title={
-            selectedOwner
-              ? `放入「${selectedOwner.shortName}」待办箱`
+            hasOwnerTarget
+              ? onAskOwners
+                ? `请「${ownerLabel}」各自只读答一句（Enter）`
+                : `放入「${ownerLabel}」待办箱`
               : busy
                 ? "停止这次提问（原问题放回输入框）"
                 : "Enter 发送 · Shift+Enter 换行"
           }
-          onClick={busy && !selectedOwner ? stopAsk : undefined}
+          onClick={busy && !hasOwnerTarget ? stopAsk : undefined}
         >
           <ArrowUp size={13} strokeWidth={2.4} aria-hidden="true" className="ccode-send-arrow" />
           <Square size={8} strokeWidth={0} fill="currentColor" aria-hidden="true" className="ccode-send-stop" />
@@ -1814,6 +1916,14 @@ export default function ProjectAssistantPanel({
                 </Fragment>
               );
             })
+          )}
+          {ownerAsking && (
+            <article className="flex flex-col gap-3" aria-label="负责人正在答">
+              <QuestionBubble text={ownerAsking.question} />
+              <div className="flex min-w-0 items-center gap-2 text-sm text-l3">
+                <MesaStatusLead text={`${ownerAsking.names} 正在答（只读）…`} motion="thinking" sweep />
+              </div>
+            </article>
           )}
           {busy && (
             <article className="flex flex-col gap-3">

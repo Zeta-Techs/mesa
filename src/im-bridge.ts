@@ -364,7 +364,7 @@ async function ask(
     }).catch(() => {});
   }
   const history = (await invoke<AssistantTurn[]>("assistant_log_read", { projectRoot: project.path }).catch(() => [] as AssistantTurn[])).filter(
-    (t) => !t.echoOf,
+    (t) => !t.echoOf && !t.member,
   );
   let lastProgressAt = 0;
   let lastStepText = "";
@@ -677,7 +677,7 @@ async function logOf(projectPath: string): Promise<AssistantTurn[]> {
 /** 派出最近一张还没派的单子 */
 async function dispatchLatest(project: ProjectDto): Promise<void> {
   const [log, steps] = await Promise.all([
-    logOf(project.path).then((l) => l.filter((t) => !t.echoOf)),
+    logOf(project.path).then((l) => l.filter((t) => !t.echoOf && !t.member)),
     stepCount(project.path),
   ]);
   const last = [...log].reverse().find((t) => !!resolveTurnParts(t, steps).order);

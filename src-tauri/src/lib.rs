@@ -1118,6 +1118,7 @@ pub fn run() {
             ask_aside::chat_ask_aside_cancel,
             consult::consult_delete,
             project_assistant::assistant_log_append,
+            project_assistant::assistant_log_append_member,
             project_assistant::assistant_mark_dispatched,
             project_assistant::assistant_guide_section,
             fan_out::fan_out_plan,

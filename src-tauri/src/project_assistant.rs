@@ -83,6 +83,25 @@ pub struct AssistantTurnDto {
     /// 真 Agent 模式下通过 MCP 提议工具生成的结构化卡片（派活单 / 补料单 / 记忆 / 跳转按钮 / 引用的说明书小节）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposals: Option<crate::assistant_mcp::AssistantProposalsDto>,
+    /// 项目群里被 @ 的负责人只读答的一句（2026-12-03，§20.2「拉进来一起聊」落到群里）：有它时这一条是成员发言，不是项目助手的回答
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<MemberReplyDto>,
+}
+
+/// 成员发言是谁说的：问题照旧记在 question，同一次 @ 几位共用 ask_id，界面上问题只画一次
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberReplyDto {
+    pub step_index: u32,
+    pub name: String,
+    pub short_name: String,
+    /// 给人看的「Claude Code · glm-5.3」
+    #[serde(default)]
+    pub model_label: String,
+    /// 怎么答的（fork / copy / text，同私聊只读提问）
+    #[serde(default)]
+    pub how: String,
+    pub ask_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -438,12 +457,62 @@ pub async fn assistant_log_append(project_root: String, question: String, answer
             dispatched: None,
             echo_of: None,
             proposals: None,
+            member: None,
         };
         append_turn(&project_root, turn.clone())?;
         Ok(turn)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// 项目群里 @ 的负责人只读答完（前端经 chat_ask_aside 问到）：记成一条成员发言，界面与项目助手的上下文都看得到
+#[tauri::command]
+pub async fn assistant_log_append_member(
+    project_root: String,
+    question: String,
+    answer: String,
+    member: MemberReplyDto,
+    cost_usd: Option<f64>,
+) -> Result<AssistantTurnDto, String> {
+    tauri::async_runtime::spawn_blocking(move || append_member_sync(&project_root, &question, &answer, member, cost_usd))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn append_member_sync(
+    project_root: &str,
+    question: &str,
+    answer: &str,
+    member: MemberReplyDto,
+    cost_usd: Option<f64>,
+) -> Result<AssistantTurnDto, String> {
+    let answer = truncate(&crate::sessions::redact_sensitive_text(answer.trim()), ANSWER_CAP);
+    if answer.is_empty() {
+        return Err(format!("「{}」没有回答", member.short_name));
+    }
+    let member = MemberReplyDto {
+        name: truncate(member.name.trim(), 120),
+        short_name: truncate(member.short_name.trim(), 40),
+        model_label: truncate(member.model_label.trim(), 200),
+        how: truncate(member.how.trim(), 20),
+        ask_id: truncate(member.ask_id.trim(), 80),
+        ..member
+    };
+    let turn = AssistantTurnDto {
+        at: now_fixed().to_rfc3339(),
+        question: truncate(&crate::sessions::redact_sensitive_text(question.trim()), FIELD_CAP),
+        answer,
+        connection: member.model_label.clone(),
+        basis: String::new(),
+        cost_usd,
+        dispatched: None,
+        echo_of: None,
+        proposals: None,
+        member: Some(member),
+    };
+    append_turn(project_root, turn.clone())?;
+    Ok(turn)
 }
 
 fn mark_dispatched_sync(project_root: &str, turn_at: &str, record: DispatchRecordDto) -> Result<(), String> {
@@ -534,6 +603,7 @@ fn echo_sync(project_root: &str, turn_at: &str, state: &str, text: &str) -> Resu
             dispatched: None,
             echo_of: Some(turn_at.to_string()),
             proposals: None,
+            member: None,
         });
         if let Some(e) = &echo {
             rows.push(e.clone());
@@ -829,7 +899,15 @@ fn build_tier2_prompt(
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
-        .map(|t| format!("用户：{}\n助手：{}", truncate(&t.question, 300), truncate(&t.answer, 600)))
+        .map(|t| match &t.member {
+            Some(m) => format!(
+                "用户在群里问负责人：{}\n「{}」负责人（只读）：{}",
+                truncate(&t.question, 300),
+                m.short_name,
+                truncate(&t.answer, 600)
+            ),
+            None => format!("用户：{}\n助手：{}", truncate(&t.question, 300), truncate(&t.answer, 600)),
+        })
         .collect();
     let mut parts = vec![
         "你是 Mesa 的只读项目助手：只解释、分析与起草建议，绝不声称自己已修改文件或已派活。用简洁中文回答，第一句先给结论。\n\
@@ -1255,6 +1333,7 @@ pub(crate) fn chat_sync(
         dispatched: None,
         echo_of: None,
         proposals,
+        member: None,
     };
     let _ = append_turn(&project_root, turn.clone());
     Ok(turn)
@@ -2582,6 +2661,35 @@ mod tests {
     }
 
     #[test]
+    fn member_replies_append_as_member_turns_and_feed_history() {
+        let tmp = std::env::temp_dir().join(format!("mesa-assistant-member-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let _guard = crate::storage::redirect_config_root(&tmp);
+        let who = |i: u32, short: &str| MemberReplyDto {
+            step_index: i,
+            name: format!("{short}步"),
+            short_name: short.into(),
+            model_label: "Claude Code · glm-5.3".into(),
+            how: "text".into(),
+            ask_id: "ask-1".into(),
+        };
+        let a = append_member_sync("/p/m", "大家觉得哪里最弱？", " 检索覆盖面还行 ", who(0, "检索"), Some(0.01)).unwrap();
+        append_member_sync("/p/m", "大家觉得哪里最弱？", "精读缺 4 篇全文", who(1, "精读"), None).unwrap();
+        assert_eq!(a.answer, "检索覆盖面还行");
+        assert_eq!(a.connection, "Claude Code · glm-5.3");
+        assert!(append_member_sync("/p/m", "q", "  ", who(2, "大纲"), None).is_err(), "空回答不记");
+        let rows = assistant_log_read_sync("/p/m").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].member.as_ref().map(|m| m.short_name.as_str()), Some("精读"));
+        assert!(rows.iter().all(|r| r.member.as_ref().is_some_and(|m| m.ask_id == "ask-1")));
+        // 旧记录没有 member 字段照常读
+        let legacy: AssistantTurnDto =
+            serde_json::from_str(r#"{"at":"2026-12-01T00:00:00+08:00","question":"q","answer":"a"}"#).unwrap();
+        assert!(legacy.member.is_none());
+        assert!(!serde_json::to_string(&legacy).unwrap().contains("member"));
+    }
+
+    #[test]
     fn records_and_turns_live_per_project_in_config_dir() {
         let tmp = std::env::temp_dir().join(format!("mesa-assistant-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
@@ -2594,7 +2702,7 @@ mod tests {
         assert_eq!(one[0].notice.as_deref(), Some("保存进项目失败：boom"));
         assert!(!project_dir("/p/one").unwrap().starts_with("/p/one"), "不写进项目目录");
         assert!(record_error_sync("/p/one", "weird", "", "x", None).is_err());
-        append_turn("/p/one", AssistantTurnDto { at: at(0), question: "q".into(), answer: "a".into(), connection: String::new(), basis: String::new(), cost_usd: None, dispatched: None, echo_of: None, proposals: None }).unwrap();
+        append_turn("/p/one", AssistantTurnDto { at: at(0), question: "q".into(), answer: "a".into(), connection: String::new(), basis: String::new(), cost_usd: None, dispatched: None, echo_of: None, proposals: None, member: None }).unwrap();
         let rec = DispatchRecordDto {
             at: at(0),
             target: "step".into(),
@@ -2638,6 +2746,7 @@ mod tests {
             dispatched: None,
             echo_of: None,
             proposals: None,
+            member: None,
         };
         // 上限裁剪：派过活的那一轮最旧也留着
         let mut rows: Vec<AssistantTurnDto> = (0..5).map(turn).collect();
@@ -2694,6 +2803,7 @@ mod tests {
             dispatched,
             echo_of: echo_of.map(Into::into),
             proposals: None,
+            member: None,
         };
         let mk_rec = |echoed: Option<&str>| DispatchRecordDto {
             at: now.to_rfc3339(),
