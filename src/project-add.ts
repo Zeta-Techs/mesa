@@ -8,7 +8,7 @@ import { useAppStore } from "./store";
  * 不先切页——切过去背景会露出上次选中的项目，像跳进了别的项目（2026-11-04 用户反馈）；建好后才切到项目页选中新项目。
  */
 export function openNewProject(opts?: {
-  workMode?: "research" | "coding" | "office";
+  workMode?: "research" | "coding" | "office" | "chat";
   skipTemplate?: boolean;
 }) {
   useAppStore.getState().setNewProjectOpenReq({

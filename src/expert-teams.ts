@@ -54,30 +54,33 @@ export const TEAM_REVIEWER_LINE =
 
 export interface NoPipelineCardDef {
   id: string;
-  workMode: "research" | "coding" | "office";
+  workMode: "chat" | "coding" | "office";
   title: string;
   hint: string;
 }
 
-/** §25.2「不套流程」三张小卡，点了走现有新建项目弹窗且跳过套模板 */
+/**
+ * 「不套研究流程」三张小卡（附录 B）：编程团、办公团是简单的团，请进来才有项目页；
+ * 「只要对话」建的是对话文件夹，没有项目页，同普通客户端。
+ */
 export const NO_PIPELINE_CARDS: readonly NoPipelineCardDef[] = [
-  {
-    id: "research-assistant",
-    workMode: "research",
-    title: "只要项目助手",
-    hint: "建一个科研文件夹，先不套研究流程，随时问项目助手或记独立目标",
-  },
   {
     id: "coding",
     workMode: "coding",
-    title: "编程",
+    title: "编程团",
     hint: "按 Git 分支与工作树做代码开发，评审后合并回主分支",
   },
   {
     id: "office",
     workMode: "office",
-    title: "办公",
+    title: "办公团",
     hint: "按目标清单推进文档、材料整理与日常汇报",
+  },
+  {
+    id: "chat",
+    workMode: "chat",
+    title: "只要对话",
+    hint: "只装对话的文件夹，没有项目页；以后想请团再请",
   },
 ];
 

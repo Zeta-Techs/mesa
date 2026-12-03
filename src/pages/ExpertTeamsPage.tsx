@@ -7,14 +7,16 @@ import {
   Briefcase,
   Code2,
   FolderPlus,
-  Sparkles,
+  MessageSquare,
   Users,
   X,
 } from "lucide-react";
 import { useAppStore } from "../store";
 import { toast } from "../toast";
 import { openNewProject } from "../project-add";
-import { normalizeWorkMode } from "../work-mode";
+import { teamChoiceOf } from "../project-kind";
+import { samePath } from "../path-utils";
+import { IS_WINDOWS } from "../hotkeys";
 import {
   buildBuiltinTeams,
   buildPackTeam,
@@ -275,6 +277,65 @@ function UseTeamNewProjectModal({
  * 「请进已有项目」选择弹框（§25.3 #3）：
  * 无流程的科研项目直接套上；已有流程的先确认替换（保留课题主题与资料登记）。
  */
+type TeamTargetDto = ProjectDto & { stepCount: number };
+
+/**
+ * 把一个研究流程团请进已有项目（卡片「请进已有项目」与从侧栏「请专家团进来…」共用）：
+ * 对话文件夹先改成科研再套流程；已有流程先确认替换。返回 false 表示用户取消。
+ */
+async function applyTeamToProject(
+  team: ExpertTeamViewModel,
+  p: TeamTargetDto,
+  submissionMode: SubmissionMode,
+  submissionRound: number,
+): Promise<boolean> {
+  if (
+    p.stepCount > 0 &&
+    !(await confirmDialog(
+      `「${p.name}」已有 ${p.stepCount} 步研究流程。换成「${team.name}」会替换步骤表，但课题主题、资料登记与已有工作区文件都原样保留。继续？`,
+      { danger: true, confirmText: "替换流程" },
+    ))
+  ) {
+    return false;
+  }
+  const scriptsNote = team.source === "pack" && team.pack ? importedScriptsNote(team.pack) : null;
+  if (scriptsNote && !(await confirmDialog(scriptsNote, { confirmText: "看过了，继续" }))) {
+    return false;
+  }
+  if (teamChoiceOf(p.workMode) === "chat") {
+    await invoke("set_work_mode", { projectRoot: p.path, mode: "research" });
+  }
+  if (team.source === "pack" && team.pack) {
+    await addPackToProject({
+      projectPath: p.path,
+      pack: team.pack,
+      values: Object.fromEntries(team.pack.params.map((x) => [x.key, x.value])),
+      withTrigger: false,
+      scriptsReviewed: Boolean(scriptsNote),
+    });
+  } else {
+    await invoke("apply_pipeline_template", {
+      projectRoot: p.path,
+      steps: team.steps,
+      projectSettings: team.projectSettings,
+      strategy: "replace",
+      topic: null,
+      submissionMode: team.builtin?.id === "submission-rebuttal" ? submissionMode : null,
+      submissionRound: team.builtin?.id === "submission-rebuttal" ? submissionRound : null,
+    });
+  }
+  useAppStore.getState().bumpProjectsVersion();
+  toast(`已把「${team.name}」请进「${p.name}」`, "success");
+  return true;
+}
+
+async function readTeamTarget(p: ProjectDto): Promise<TeamTargetDto> {
+  const read = await invoke<ProjectConfigReadDto>("read_project_config", { path: p.path }).catch(
+    () => null,
+  );
+  return { ...p, stepCount: read?.config.steps.length ?? 0 };
+}
+
 function ApplyTeamToExistingModal({
   team,
   submissionMode,
@@ -288,7 +349,7 @@ function ApplyTeamToExistingModal({
   onClose: () => void;
   onDone: (projectPath: string) => void;
 }) {
-  const [projects, setProjects] = useState<(ProjectDto & { stepCount: number })[]>([]);
+  const [projects, setProjects] = useState<TeamTargetDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -297,15 +358,12 @@ function ApplyTeamToExistingModal({
     let stale = false;
     invoke<ProjectDto[]>("list_projects")
       .then(async (list) => {
-        const research = list.filter((p) => normalizeWorkMode(p.workMode) === "research");
-        const enriched = await Promise.all(
-          research.map(async (p) => {
-            const read = await invoke<ProjectConfigReadDto>("read_project_config", {
-              path: p.path,
-            }).catch(() => null);
-            return { ...p, stepCount: read?.config.steps.length ?? 0 };
-          }),
-        );
+        // 科研项目与对话文件夹都能请研究流程团；编程团、办公团的项目不在这里换
+        const fit = list.filter((p) => {
+          const choice = teamChoiceOf(p.workMode);
+          return choice === "research" || choice === "chat";
+        });
+        const enriched = await Promise.all(fit.map(readTeamTarget));
         if (!stale) setProjects(enriched);
       })
       .catch((r) => {
@@ -319,49 +377,12 @@ function ApplyTeamToExistingModal({
     };
   }, []);
 
-  async function applyTo(p: ProjectDto & { stepCount: number }) {
+  async function applyTo(p: TeamTargetDto) {
     if (busyPath) return;
-    if (
-      p.stepCount > 0 &&
-      !(await confirmDialog(
-        `「${p.name}」已有 ${p.stepCount} 步研究流程。换成「${team.name}」会替换步骤表，但课题主题、资料登记与已有工作区文件都原样保留。继续？`,
-        { danger: true, confirmText: "替换流程" },
-      ))
-    ) {
-      return;
-    }
     setBusyPath(p.path);
     setError(null);
     try {
-      if (team.source === "pack" && team.pack) {
-        const scriptsNote = importedScriptsNote(team.pack);
-        if (scriptsNote && !(await confirmDialog(scriptsNote, { confirmText: "看过了，继续" }))) {
-          setBusyPath(null);
-          return;
-        }
-        await addPackToProject({
-          projectPath: p.path,
-          pack: team.pack,
-          values: Object.fromEntries(team.pack.params.map((x) => [x.key, x.value])),
-          withTrigger: false,
-          scriptsReviewed: Boolean(scriptsNote),
-        });
-      } else {
-        await invoke("apply_pipeline_template", {
-          projectRoot: p.path,
-          steps: team.steps,
-          projectSettings: team.projectSettings,
-          strategy: "replace",
-          topic: null,
-          submissionMode:
-            team.builtin?.id === "submission-rebuttal" ? submissionMode : null,
-          submissionRound:
-            team.builtin?.id === "submission-rebuttal" ? submissionRound : null,
-        });
-      }
-      useAppStore.getState().bumpProjectsVersion();
-      toast(`已把「${team.name}」请进「${p.name}」`, "success");
-      onDone(p.path);
+      if (await applyTeamToProject(team, p, submissionMode, submissionRound)) onDone(p.path);
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -374,10 +395,10 @@ function ApplyTeamToExistingModal({
       <div className="space-y-3 text-xs">
         {error && <NoticeBar tone="err">{error}</NoticeBar>}
         {loading ? (
-          <p className="py-4 text-center text-l4">正在读取科研项目…</p>
+          <p className="py-4 text-center text-l4">正在读取项目…</p>
         ) : projects.length === 0 ? (
           <p className="py-4 text-center text-l3">
-            还没有科研项目。可以直接点「用这个团开项目」新建一个。
+            还没有能请研究流程团的项目。可以直接点「用这个团开项目」新建一个。
           </p>
         ) : (
           <ul className="max-h-72 space-y-1.5 overflow-auto">
@@ -417,11 +438,15 @@ function ApplyTeamToExistingModal({
 /**
  * 专家团页（P1w，docs/design-expert-roster.md §25，取代旧工作台页）：
  * - 顶部：PageHeader + 无项目时的首次使用引导条；
- * - 主体左列：内置 6 团 + 我的团（复用 MyPacksSection）+ 不套流程 3 张小卡；
+ * - 主体左列：内置 6 团 + 我的团（复用 MyPacksSection）+ 不套研究流程三张小卡（编程团、办公团、只要对话）；
  * - 主体右栏：点卡展开团说明（每位负责人做什么、用哪些技能、要你动手、不做什么边界、审稿人一行、贯穿全程设定与底部操作）。
  */
 export default function ExpertTeamsPage({ visible = true }: { visible?: boolean }) {
   const projectPaths = useAppStore((s) => s.projectPaths);
+  // 从侧栏对话文件夹点「请专家团进来…」过来：卡片操作直接请进这个文件夹
+  const teamTarget = useAppStore((s) => s.teamTargetProject);
+  const setTeamTarget = useAppStore((s) => s.setTeamTargetProject);
+  const [targetBusy, setTargetBusy] = useState(false);
   const [submissionMode, setSubmissionMode] = useState<SubmissionMode>("initial");
   const [submissionRound, setSubmissionRound] = useState(1);
   const [packs, setPacks] = useState<TaskPackDto[]>([]);
@@ -533,18 +558,73 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
   }
 
   function enterProjectGroup(projectPath: string) {
+    enterProjectSurface(projectPath, "group");
+  }
+
+  const noPipelineIcon = (mode: "chat" | "coding" | "office") => {
+    if (mode === "coding") return Code2;
+    if (mode === "office") return Briefcase;
+    return MessageSquare;
+  };
+
+  function enterProjectSurface(projectPath: string, surface: "group" | "tasks") {
     const st = useAppStore.getState();
-    st.setProjectSurfaceReq("group");
+    st.setProjectSurfaceReq(surface);
     st.setOwnerDmReq(null);
     st.setSelectProjectReq(projectPath);
     st.setPage("workspaces");
   }
 
-  const noPipelineIcon = (mode: "research" | "coding" | "office") => {
-    if (mode === "coding") return Code2;
-    if (mode === "office") return Briefcase;
-    return Sparkles;
-  };
+  async function applyToTarget(team: ExpertTeamViewModel) {
+    if (!teamTarget || targetBusy) return;
+    setTargetBusy(true);
+    setError(null);
+    try {
+      const list = await invoke<ProjectDto[]>("list_projects");
+      const hit = list.find((p) => samePath(p.path, teamTarget.path, IS_WINDOWS));
+      if (!hit) throw new Error(`没找到「${teamTarget.name}」，它可能已从 Mesa 移除`);
+      const done = await applyTeamToProject(
+        team,
+        await readTeamTarget(hit),
+        submissionMode,
+        submissionRound,
+      );
+      if (done) {
+        setTeamTarget(null);
+        enterProjectGroup(hit.path);
+      }
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setTargetBusy(false);
+    }
+  }
+
+  /** 「不套研究流程」小卡：有目标文件夹时就地改成编程团 / 办公团，否则新建 */
+  async function pickNoPipelineCard(mode: "chat" | "coding" | "office") {
+    if (!teamTarget) {
+      openNewProject({ workMode: mode, skipTemplate: true });
+      return;
+    }
+    if (mode === "chat") {
+      setTeamTarget(null);
+      return;
+    }
+    setTargetBusy(true);
+    setError(null);
+    try {
+      await invoke("set_work_mode", { projectRoot: teamTarget.path, mode });
+      useAppStore.getState().bumpProjectsVersion();
+      toast(`已把「${mode === "coding" ? "编程团" : "办公团"}」请进「${teamTarget.name}」`, "success");
+      const path = teamTarget.path;
+      setTeamTarget(null);
+      enterProjectSurface(path, "tasks");
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setTargetBusy(false);
+    }
+  }
 
   return (
     <PageFrame width="wide">
@@ -571,6 +651,12 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
             新项目
           </button>
         </div>
+      )}
+
+      {teamTarget && (
+        <NoticeBar className="mb-4" onDismiss={() => setTeamTarget(null)}>
+          正在给「{teamTarget.name}」请团：点卡片上的「请进「{teamTarget.name}」」，或选下方编程团、办公团。不请就关掉这条，项目照旧。
+        </NoticeBar>
       )}
 
       {error && (
@@ -694,20 +780,33 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                       className="mt-3 flex flex-wrap items-center gap-2 border-t border-hairline pt-2.5"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={() => setNewProjectTeam(team)}
-                        className={compactPrimaryActionClass}
-                      >
-                        用这个团开项目
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setExistingProjectTeam(team)}
-                        className={inlineActionClass}
-                      >
-                        请进已有项目
-                      </button>
+                      {teamTarget ? (
+                        <button
+                          type="button"
+                          disabled={targetBusy}
+                          onClick={() => void applyToTarget(team)}
+                          className={compactPrimaryActionClass}
+                        >
+                          请进「{teamTarget.name}」
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setNewProjectTeam(team)}
+                            className={compactPrimaryActionClass}
+                          >
+                            用这个团开项目
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExistingProjectTeam(team)}
+                            className={inlineActionClass}
+                          >
+                            请进已有项目
+                          </button>
+                        </>
+                      )}
                     </div>
                   </li>
                 );
@@ -739,9 +838,9 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
             />
           </section>
 
-          {/* 3. 不套流程（§25.2 三张小卡） */}
-          <section aria-label="不套流程的项目">
-            <h2 className="mb-2.5 text-micro font-medium text-l3">不套流程</h2>
+          {/* 3. 不套研究流程（附录 B：编程团、办公团、只要对话） */}
+          <section aria-label="不套研究流程">
+            <h2 className="mb-2.5 text-micro font-medium text-l3">不套研究流程</h2>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               {NO_PIPELINE_CARDS.map((card) => {
                 const Icon = noPipelineIcon(card.workMode);
@@ -749,9 +848,8 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                   <button
                     key={card.id}
                     type="button"
-                    onClick={() =>
-                      openNewProject({ workMode: card.workMode, skipTemplate: true })
-                    }
+                    disabled={targetBusy}
+                    onClick={() => void pickNoPipelineCard(card.workMode)}
                     className="ccode-well group flex flex-col items-start rounded-xl p-3 text-left text-xs transition-colors hover:bg-hover/50"
                   >
                     <div className="flex w-full items-center justify-between gap-2">
@@ -865,20 +963,33 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
             </div>
 
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
-              <button
-                type="button"
-                onClick={() => setNewProjectTeam(selectedTeam)}
-                className={compactPrimaryActionClass}
-              >
-                用这个团开项目
-              </button>
-              <button
-                type="button"
-                onClick={() => setExistingProjectTeam(selectedTeam)}
-                className={secondaryActionClass}
-              >
-                请进已有项目
-              </button>
+              {teamTarget ? (
+                <button
+                  type="button"
+                  disabled={targetBusy}
+                  onClick={() => void applyToTarget(selectedTeam)}
+                  className={compactPrimaryActionClass}
+                >
+                  请进「{teamTarget.name}」
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setNewProjectTeam(selectedTeam)}
+                    className={compactPrimaryActionClass}
+                  >
+                    用这个团开项目
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExistingProjectTeam(selectedTeam)}
+                    className={secondaryActionClass}
+                  >
+                    请进已有项目
+                  </button>
+                </>
+              )}
               {selectedTeam.source === "builtin" && (
                 <button
                   type="button"

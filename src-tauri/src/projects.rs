@@ -378,7 +378,8 @@ pub struct ProjectConfigDto {
 /// 文献来源合法值；非法值解析期归一为 search
 pub const LIT_SOURCES: [&str; 4] = ["search", "zotero", "endnote", "folder"];
 pub const SUBMISSION_MODES: [&str; 2] = ["initial", "revision"];
-pub const WORK_MODES: [&str; 3] = ["research", "coding", "office"];
+/// `chat` = 对话文件夹：没请专家团的项目，只装对话、没有项目页（design-expert-roster 附录 B，2026-12-03）
+pub const WORK_MODES: [&str; 4] = ["research", "coding", "office", "chat"];
 /// 对话注入合法值；非法值解析期按 auto（现状行为）
 pub const SESSION_INJECTION_MODES: [&str; 3] = ["auto", "custom", "off"];
 
@@ -3479,7 +3480,8 @@ fn ensure_git_at_mode(project: &Path, work_mode: &str) -> Result<EnsureGitDto, S
 /// 已是仓库且有提交时什么都不做；刚 init 或还没有任何提交时把档案卡与 .gitignore 提交成第一笔（没有提交建不了 worktree）。
 /// 返回是否这次新建了仓库。
 pub(crate) fn ensure_research_git(root: &Path) -> Result<bool, String> {
-    if normalize_work_mode(&read_config_at(root).config.work_mode) != "research" {
+    // 对话文件夹同科研：定时任务也要 Git，替它 init；编程、办公的仓库归用户
+    if !matches!(normalize_work_mode(&read_config_at(root).config.work_mode).as_str(), "research" | "chat") {
         return Ok(false);
     }
     let ensured = ensure_git_at_mode(root, "research")?;

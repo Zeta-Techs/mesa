@@ -17,13 +17,24 @@ import {
 import { useExitRender } from "../exit-animation";
 import { useAppStore } from "../store";
 import { normalizeWorkMode, type WorkMode } from "../work-mode";
+import { TEAM_CHOICE_LABEL, teamChoiceOf, type ProjectKind, type TeamChoice } from "../project-kind";
+import { pathKey } from "../path-utils";
+import { IS_WINDOWS } from "../hotkeys";
 import type { AcceptanceLogEntryDto, ProjectConfigReadDto } from "../types";
 
-const WORK_MODE_ITEMS: readonly { id: WorkMode; label: string }[] = [
-  { id: "research", label: "科研" },
-  { id: "coding", label: "编程" },
-  { id: "office", label: "工作" },
-];
+/** 「专家团」一行（附录 B，取代原「工作方式」）：只要对话 / 研究流程团 / 编程团 / 办公团 */
+const TEAM_ITEMS: readonly { id: TeamChoice; label: string }[] = (
+  ["chat", "research", "coding", "office"] as const
+).map((id) => ({ id, label: TEAM_CHOICE_LABEL[id] }));
+
+/** 侧栏现算的归类 → 这一行亮哪一格；记过目标的老科研项目按办公团显示 */
+function teamOfKind(kind: ProjectKind | undefined, rawMode: string | null | undefined): TeamChoice {
+  if (kind === "chat") return "chat";
+  if (kind === "pipeline") return "research";
+  if (kind === "coding") return "coding";
+  if (kind === "goals") return "office";
+  return teamChoiceOf(rawMode);
+}
 
 const rowActionClass =
   "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-field px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-45";
@@ -284,16 +295,21 @@ function SettingsBasicSection({
   projectPath,
   projectName,
   activeMode,
+  team,
   onNameSaved,
-  onModeChanged,
+  onTeamChanged,
+  onPickResearchTeam,
   onSaved,
   onError,
 }: {
   projectPath: string;
   projectName: string;
   activeMode: WorkMode;
+  team: TeamChoice;
   onNameSaved: (nextName: string) => void;
-  onModeChanged: (nextMode: WorkMode) => void;
+  onTeamChanged: (next: TeamChoice) => void;
+  /** 还没有步骤的项目选研究流程团：得先到专家团页挑一个团 */
+  onPickResearchTeam: () => void;
   onSaved?: () => void;
   onError?: (message: string) => void;
 }) {
@@ -371,16 +387,32 @@ function SettingsBasicSection({
     }
   }
 
-  async function changeWorkMode(next: WorkMode) {
-    if (next === activeMode || modeBusy) return;
+  async function changeTeam(next: TeamChoice) {
+    if (next === team || modeBusy) return;
     setModeBusy(true);
     try {
+      if (next === "research") {
+        const read = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectPath });
+        if (read.config.steps.length === 0) {
+          onPickResearchTeam();
+          return;
+        }
+      }
+      if (
+        next === "chat" &&
+        !(await confirmDialog(
+          "改成「只要对话」后这个项目不再有项目页，侧栏只列对话；步骤、目标和文件都原样保留，以后再请团回来就能看到。继续？",
+          { confirmText: "改成只要对话" },
+        ))
+      ) {
+        return;
+      }
       await invoke("set_work_mode", { projectRoot: projectPath, mode: next });
-      onModeChanged(next);
+      onTeamChanged(next);
       useAppStore.getState().bumpProjectsVersion();
       onSaved?.();
     } catch (reason) {
-      onError?.(`切换工作方式失败：${String(reason)}`);
+      onError?.(`换专家团失败：${String(reason)}`);
     } finally {
       setModeBusy(false);
     }
@@ -525,16 +557,16 @@ function SettingsBasicSection({
         </div>
 
         <div className="flex items-center gap-2 pt-0.5">
-          <span className="w-20 shrink-0 text-xs text-l3">工作方式</span>
+          <span className="w-20 shrink-0 text-xs text-l3">专家团</span>
           <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
-            <SegTabs<WorkMode>
-              items={WORK_MODE_ITEMS}
-              value={activeMode}
-              onChange={(next) => void changeWorkMode(next)}
+            <SegTabs<TeamChoice>
+              items={TEAM_ITEMS}
+              value={team}
+              onChange={(next) => void changeTeam(next)}
               variant="boxed"
               size="sm"
             />
-            <span className="text-micro text-l4">只切换工作台界面，不改动磁盘文件</span>
+            <span className="text-micro text-l4">只换项目页，不改动磁盘文件</span>
           </div>
         </div>
       </div>
@@ -698,6 +730,8 @@ export default function ProjectSettingsDrawer({
 }) {
   const [liveName, setLiveName] = useState(projectName);
   const [activeMode, setActiveMode] = useState<WorkMode>(() => normalizeWorkMode(workMode));
+  const kind = useAppStore((s) => s.projectKinds[pathKey(projectPath, IS_WINDOWS)]);
+  const [team, setTeam] = useState<TeamChoice>(() => teamOfKind(kind, workMode));
 
   useEffect(() => {
     setLiveName(projectName);
@@ -706,6 +740,10 @@ export default function ProjectSettingsDrawer({
   useEffect(() => {
     setActiveMode(normalizeWorkMode(workMode));
   }, [workMode]);
+
+  useEffect(() => {
+    setTeam(teamOfKind(kind, workMode));
+  }, [kind, workMode]);
 
   function handlePreviewFile(relPath: string) {
     onClose();
@@ -722,13 +760,21 @@ export default function ProjectSettingsDrawer({
         projectPath={projectPath}
         projectName={liveName}
         activeMode={activeMode}
+        team={team}
         onNameSaved={(next) => {
           setLiveName(next);
           onProjectChanged?.();
         }}
-        onModeChanged={(next) => {
-          setActiveMode(next);
+        onTeamChanged={(next) => {
+          setTeam(next);
+          setActiveMode(normalizeWorkMode(next));
           onProjectChanged?.();
+        }}
+        onPickResearchTeam={() => {
+          const st = useAppStore.getState();
+          st.setTeamTargetProject({ path: projectPath, name: liveName });
+          st.setPage("workbench");
+          onClose();
         }}
         onSaved={onSaved}
         onError={onError}

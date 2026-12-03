@@ -45,6 +45,7 @@ import FeedbackModal from "./components/FeedbackModal";
 import ProjectAssistantHost from "./components/ProjectAssistantHost";
 import ProjectFilePaneHost from "./components/ProjectFilePaneHost";
 import ConsultHost from "./components/ConsultHost";
+import ProjectSettingsHost from "./components/ProjectSettingsHost";
 import { toggleProjectAssistant } from "./assistant-actions";
 import {
   HelpAboutDialog,
@@ -2765,6 +2766,7 @@ function App() {
           <ProjectAssistantHost />
           <ProjectFilePaneHost />
           <ConsultHost />
+          <ProjectSettingsHost />
           <PromptManager />
           <FeedbackModal
             open={feedbackOpen}

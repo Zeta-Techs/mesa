@@ -1,8 +1,10 @@
+import type { ProjectKind } from "./project-kind";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { type Effect } from "@tauri-apps/api/window";
 import { IS_WINDOWS } from "./hotkeys";
+import { pathKey } from "./path-utils";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { DEFAULT_THEME_ID, isCustomThemeId, isLightTheme } from "./themes";
 import { followedTheme } from "./theme-follow";
@@ -665,7 +667,7 @@ interface AppState {
   newProjectOpenReq: {
     token: number;
     returnTabId?: string;
-    workMode?: "research" | "coding" | "office";
+    workMode?: "research" | "coding" | "office" | "chat";
     skipTemplate?: boolean;
   } | null;
   setNewProjectOpenReq: (req: { token: number; returnTabId?: string } | null) => void;
@@ -936,6 +938,15 @@ interface AppState {
   /** K2 防睡眠是否在生效（App 常驻的 useSleepGuardSync 写，运行活动芯片读） */
   sleepGuardActive: boolean;
   setSleepGuardActive: (active: boolean) => void;
+  /** 各项目归哪一种（对话文件夹 / 研究流程团 / 编程团 / 办公团，project-kind.ts）：键 = pathKey；侧栏读档案卡时现算写入 */
+  projectKinds: Record<string, ProjectKind>;
+  setProjectKinds: (kinds: Record<string, ProjectKind>) => void;
+  /** 「请专家团进来…」：专家团页按这个项目给团卡出「请进「X」」（附录 B） */
+  teamTargetProject: { path: string; name: string } | null;
+  setTeamTargetProject: (target: { path: string; name: string } | null) => void;
+  /** 侧栏 ⋯「项目设置…」：对话文件夹没有项目页，设置抽屉由 App 常驻宿主打开 */
+  projectSettingsReq: { path: string; nonce: number } | null;
+  setProjectSettingsReq: (req: { path: string; nonce: number } | null) => void;
   /** 项目助手（2026-11-04 改成全局：工作台、项目页、红色报错提示都能叫出来；App 里的 ProjectAssistantHost 唯一消费）。
    *  question 有值 = 打开就问（nonce 变了才再问），focus = 「这次重点」 */
   assistantReq: {
@@ -1440,9 +1451,21 @@ export const useAppStore = create<AppState>((set, get) => {
   setActiveOwnerDm: (cur) => set({ activeOwnerDm: cur }),
   sleepGuardActive: false,
   setSleepGuardActive: (active) => set({ sleepGuardActive: active }),
+  projectKinds: {},
+  setProjectKinds: (kinds) => set({ projectKinds: kinds }),
+  teamTargetProject: null,
+  setTeamTargetProject: (target) => set({ teamTargetProject: target }),
+  projectSettingsReq: null,
+  setProjectSettingsReq: (req) => set({ projectSettingsReq: req }),
   assistantReq: null,
-  openAssistant: (path, question, focus) =>
-    set((st) => ({ assistantReq: { path, question, focus: focus ?? null, nonce: (st.assistantReq?.nonce ?? 0) + 1 }, dockFront: "assistant" })),
+  openAssistant: (path, question, focus) => {
+    // 对话文件夹（没请专家团）不出项目助手（附录 B）：请一个团进来才有
+    if (get().projectKinds[pathKey(path, IS_WINDOWS)] === "chat") {
+      toast("这个文件夹只装对话，没有项目助手；请一个专家团进来才有");
+      return;
+    }
+    set((st) => ({ assistantReq: { path, question, focus: focus ?? null, nonce: (st.assistantReq?.nonce ?? 0) + 1 }, dockFront: "assistant" }));
+  },
   closeAssistant: () => set({ assistantReq: null }),
   assistantEchoes: [],
   setAssistantEchoes: (items) => set({ assistantEchoes: items }),

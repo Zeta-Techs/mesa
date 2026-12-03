@@ -462,6 +462,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/RememberCard.tsx # 项目助手起草的「以后照这样办」：可改，点「记进项目知识」才 project_memory_update add；已记过同一句显示已记下
   components/AssistantProposalCards.tsx # 项目助手 MCP 起草、点了才落盘的两张卡：专家卡（请进项目 → experts_save）与管理类改动卡（任务书草稿追加 / 长期要求写入；定时与授权清单只复制草稿并带去对应页）
   components/ConsultView.tsx  # 研讨回放（2026-11-11）：useConsult（consult_read + consult-event 事件：started/done/idle 重读、step/text 只更新进行中）；第一轮并排卡片（有人还在答时只写「已答完 · 等其他几家」）、各家结论对照条（原话、不判谁对）、交叉与追问流、点名胶囊输入框；记进项目知识复用 RememberCard，起草派活单经 openAssistant 交给项目助手；MemberAvatar = 成员所选模型的厂商图标
+  components/ProjectSettingsHost.tsx # 没有项目页的对话文件夹的项目设置抽屉唯一挂载处（挂 App）：消费 store.projectSettingsReq（侧栏 ⋯「项目设置…」、兜底卡），list_projects 找到项目后开 ProjectSettingsDrawer，对话文件夹多挂「用哪家 Agent」（ProjectAgentsView chatOnly）与「定时任务」（ProjectSchedulesView chatOnly）两节
   components/ConsultHost.tsx  # 研讨发起弹层的唯一挂载处（挂 App，仿 ProjectAssistantHost）：消费 consultReq 原地打开、不跳页；开始后提示「研讨开始了，N 家在答」+「去看看」（showConsult → consultSelectReq，SessionsPage 消费选中）
   components/ConsultStartDialog.tsx # 发起研讨弹层：问题 / 材料（search_files，项目内相对路径，≤8）/ 请谁（默认 pickDefaultMembers：discuss 槽连接打头、模型族不同、同族优先能看项目；按项目记住上次）/ 交叉轮数；评审页入口带 readRoot（工作副本）时成员读那里
   components/ConsultListSection.tsx # 对话页列表顶上「研讨」一组：不混进会话行（键、↑↓、批量勾选只认会话），成员模型图标叠
@@ -589,6 +590,7 @@ coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.r
                              # （macOverlayPadClass / useMacFullscreen；tests/mac-titlebar.test.ts）；
                              # useMacFullscreenState 另给「全屏动画中」：原生预告先翻状态，onResized 查询经 resolveFullscreen 对账
   folder-groups.ts           # 项目页分级文件夹树（本层文件与子夹并列；可剥 papers/notes/data）
+project-kind.ts            # 对话文件夹与团项目归类（design-expert-roster 附录 B）：projectKind / projectKindWithoutGoals 按 work_mode 原值 + 步骤数 + 目标数现算 chat / pipeline / coding / goals，不写盘；PROJECT_ENTRY 侧栏入口行（项目群 / 编程 / 目标）；TeamChoice 与 teamChoiceOf / lockTeamFromConfig（chat 不被 normalizeWorkMode 归成科研）（ProjectTree 算好写进 store.projectKinds，WorkspacesPage / ProjectSettingsDrawer / 项目助手拦截读；tests/project-kind.test.ts）
 project-surface.ts         # 项目页页签闭集与持久化（P1a：有流程科研项目固定为 group/files/schedules/agents 且 agents 显示为「成员」，撤除旧 tasks；无流程科研/工作/编程维持 tasks/schedules/files/agents）：projectTaskLabel、projectAgentsLabel、hasProjectGroupTab、defaultProjectSurfaceTab、normalizeProjectSurfaceTab、每项目 localStorage ccode.projectSurface.<path>（store / ProjectSurfaceTabs / WorkspacesPage / TerminalPage 消费；tests/project-surface.test.ts）
 project-group.ts           # 项目群纯逻辑（P0，docs/design-expert-roster.md）：Rust project_group.rs DTO 镜像、步骤短名与防撞单字头像、把 terminalRunInputs（run-blocker.ts 同源）叠加为实时「在做 / 等你确认」并即时置顶进「要你」、合轮花费格式化、22px 步进器状态映射与开场卡全局设定解析（tests/project-group.test.ts）
 owner-dm.ts                # 负责人私聊纯逻辑（P1a，docs/design-expert-roster.md §17.4 / §20 / §23）：OwnerDm DTO 镜像、K6 已定方向总表（合并项目 settings 与步骤草稿已答）、/开工 /停下 @成员 输入解析、开工前商量与真实干活轮次时间线拼接、运行中三态发送与历史同类花费格式化（tests/owner-dm.test.ts；视图组件：OwnerDmView.tsx / OwnerDmCards.tsx / OwnerStationPane.tsx，tests/owner-dm-ui.test.ts）

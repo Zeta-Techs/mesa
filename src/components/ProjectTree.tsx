@@ -5,6 +5,7 @@ import {
   Replace,
   Check,
   ChevronDown,
+  Code2,
   ChevronRight,
   Columns2,
   BookOpen,
@@ -28,8 +29,11 @@ import {
   Search,
   SquareArrowOutUpRight,
   SquarePen,
+  Settings,
   SquareTerminal,
+  Target,
   Trash2,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -55,6 +59,8 @@ import {
 import { useAnimatedDismiss } from "../exit-animation";
 import { pathKey, revealFolderLabel, samePath } from "../path-utils";
 import { shortStepName } from "../project-group";
+import { PROJECT_ENTRY, projectKind, projectKindWithoutGoals, type ProjectKind } from "../project-kind";
+import { declaredTaskKindsForMode, visibleDeclaredTasks } from "../project-tasks";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import {
   applyOrder,
@@ -82,7 +88,7 @@ import RenameProjectModal from "./RenameProjectModal";
 import CoachTip, { showFloatingCoach } from "./CoachTip";
 import { noteMouseCloseChat } from "./shortcut-nudges";
 import { toast } from "../toast";
-import { AGENTS, type ProjectDto, type RunDto, type SessionMetaDto, type WorkspaceDto } from "../types";
+import { AGENTS, type ProjectDto, type RunDto, type SessionMetaDto, type TaskDto, type WorkspaceDto } from "../types";
 import {
   CHAT_PINS_KEY,
   chatDot,
@@ -1058,6 +1064,8 @@ export default function ProjectTree({
       }[]
     >
   >({});
+  /** 注册项目路径键 → 归类（附录 B）：团项目第一行是入口行，对话文件夹没有 */
+  const [kindByKey, setKindByKey] = useState<Record<string, ProjectKind>>({});
   /** 侧栏各项目「另外 N 位」闲置负责人展开态 */
   const [idleOwnersOpen, setIdleOwnersOpen] = useState<Record<string, boolean>>({});
   const activeOwnerDm = useAppStore((s) => s.activeOwnerDm);
@@ -1067,40 +1075,56 @@ export default function ProjectTree({
       .then((list) => {
         if (cancelled) return;
         setProjects(list);
-        const research = list.filter((p) => normalizeWorkMode(p.workMode) === "research");
+        // 每个项目现算归类（附录 B）：对话文件夹 / 研究流程团 / 编程团 / 办公团（含记过目标的老科研项目）
         void Promise.all(
-          research.map(async (p) => {
-            try {
-              const read = await invoke<{
-                config: { steps?: { name: string; workspaceName: string }[] };
-              }>("read_project_config", { path: p.path });
-              const steps = read.config.steps ?? [];
-              if (steps.length === 0) return null;
-              const pairs = steps.map((s) => ({
-                shortName: shortStepName(s.name),
-                name: s.name,
-              }));
-              return [
-                pathKey(p.path, IS_WINDOWS),
-                steps.map((s, idx) => ({
-                  stepIndex: idx,
-                  name: s.name,
-                  shortName: pairs[idx].shortName,
-                  workspaceName: s.workspaceName,
-                })),
-              ] as const;
-            } catch {
-              return null;
+          list.map(async (p) => {
+            const key = pathKey(p.path, IS_WINDOWS);
+            const mode = normalizeWorkMode(p.workMode);
+            let steps: { name: string; workspaceName: string }[] = [];
+            if (mode === "research") {
+              try {
+                const read = await invoke<{
+                  config: { steps?: { name: string; workspaceName: string }[] };
+                }>("read_project_config", { path: p.path });
+                steps = read.config.steps ?? [];
+              } catch {
+                steps = [];
+              }
             }
+            let kind = projectKindWithoutGoals({ workMode: p.workMode, stepCount: steps.length });
+            if (kind === null) {
+              const tasks = await invoke<TaskDto[]>("task_list", { projectRoot: p.path }).catch(
+                () => [] as TaskDto[],
+              );
+              kind = projectKind({
+                workMode: p.workMode,
+                stepCount: 0,
+                goalCount: visibleDeclaredTasks(tasks, declaredTaskKindsForMode("research")).length,
+              });
+            }
+            const pairs = steps.map((s) => ({ shortName: shortStepName(s.name), name: s.name }));
+            return {
+              key,
+              kind,
+              members: steps.map((s, idx) => ({
+                stepIndex: idx,
+                name: s.name,
+                shortName: pairs[idx].shortName,
+                workspaceName: s.workspaceName,
+              })),
+            };
           }),
         ).then((hits) => {
-          if (!cancelled) {
-            const next: typeof groupMembersByKey = {};
-            for (const item of hits) {
-              if (item) next[item[0]] = item[1];
-            }
-            setGroupMembersByKey(next);
+          if (cancelled) return;
+          const members: typeof groupMembersByKey = {};
+          const kinds: Record<string, ProjectKind> = {};
+          for (const item of hits) {
+            kinds[item.key] = item.kind;
+            if (item.members.length > 0) members[item.key] = item.members;
           }
+          setGroupMembersByKey(members);
+          setKindByKey(kinds);
+          useAppStore.getState().setProjectKinds(kinds);
         });
       })
       .catch(() => {
@@ -2141,6 +2165,15 @@ export default function ProjectTree({
           return { owner, dot, isCurrent, visibleByDefault };
         })
       : [];
+    // 编程团 / 办公团（含记过目标的老科研项目）第一行是入口行，进项目页走这一行（附录 B）
+    const entryKind = project ? kindByKey[pathKey(project.path, IS_WINDOWS)] : undefined;
+    const entry =
+      !hasGroupRow && project && (entryKind === "coding" || entryKind === "goals")
+        ? PROJECT_ENTRY[entryKind]
+        : null;
+    const entryActive = Boolean(
+      entry && active && selectedRoot && project && samePath(selectedRoot, project.path, IS_WINDOWS),
+    );
     const idleOwnersCount = ownerEntries.filter((e) => !e.visibleByDefault).length;
     const ownersExpanded = Boolean(idleOwnersOpen[folderKey]);
     const visibleOwnerEntries = ownersExpanded
@@ -2149,6 +2182,28 @@ export default function ProjectTree({
 
     return (
       <div role="group" aria-label={`${name} 的对话`} className="space-y-[3px] pb-1 pt-[3px]">
+        {entry && project && (
+          <button
+            type="button"
+            data-rail-nav
+            data-rail-entry-row={project.path}
+            onClick={() => {
+              useAppStore.getState().setProjectSurfaceReq(entry.surface);
+              onSelect(project.path);
+            }}
+            title={`打开「${name}」的${entry.label}`}
+            className={`group/erow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-1 text-left text-xs transition-colors ${
+              entryActive ? "bg-hover font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            {entryKind === "coding" ? (
+              <Code2 size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/erow:text-l1" aria-hidden="true" />
+            ) : (
+              <Target size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/erow:text-l1" aria-hidden="true" />
+            )}
+            <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">{entry.label}</span>
+          </button>
+        )}
         {hasGroupRow && project && (
           <>
             <button
@@ -2523,6 +2578,28 @@ export default function ProjectTree({
             },
           ]
         : []),
+      // 对话文件夹没有项目页（附录 B）：请团与项目设置从这里进
+      ...(row.project && kindByKey[pathKey(row.repoPath, IS_WINDOWS)] === "chat"
+        ? [
+            {
+              label: "请专家团进来…",
+              icon: UserPlus,
+              title: "到专家团页挑一个团请进这个文件夹，请进来才有项目页",
+              onSelect: () => {
+                const st = useAppStore.getState();
+                st.setTeamTargetProject({ path: row.repoPath, name: row.project!.name });
+                st.setPage("workbench");
+              },
+            },
+            {
+              label: "项目设置…",
+              icon: Settings,
+              title: "项目规则、用哪家 Agent、定时任务",
+              onSelect: () =>
+                useAppStore.getState().setProjectSettingsReq({ path: row.repoPath, nonce: Date.now() }),
+            },
+          ]
+        : []),
       ...(hasReaderChats(sessions, row.repoPath, IS_WINDOWS, terminalRunInputs)
         ? [
             {
@@ -2688,10 +2765,11 @@ export default function ProjectTree({
           folderHasUnread(fkey, chatsByRoot.get(fkey) ?? []) ? "unread" : null,
         ]);
     const menuOpen = menu?.row.key === row.key;
-    // 有项目群的课题（2026-12-03 用户）：进项目统一走下面的「项目群」行，点课题名只开合，同随手聊；
-    // 选中底只亮在项目群 / 负责人行上，收着时才由节头亮（不然看不出自己在哪）
-    const groupHere = Boolean(row.project && (groupMembersByKey[pathKey(row.repoPath, IS_WINDOWS)]?.length ?? 0) > 0);
-    const headActive = selected && active && (!groupHere || !open);
+    // 已添加的项目点名字只开合（2026-12-03 用户，附录 B）：团项目进项目页走下面的入口行（项目群 / 编程 / 目标），
+    // 对话文件夹没有项目页、只装对话。选中底亮在入口行上，收着时才由节头亮（不然看不出自己在哪）
+    const kind = row.project ? kindByKey[fkey] : undefined;
+    const hasEntry = kind !== undefined && kind !== "chat";
+    const headActive = selected && active && (!hasEntry || !open);
     // 拖动：源节跟手；落在「原位 → 目标」之间的节各让出源那么高（节高矮不一，见 tabDragShift）
     const inSection = drag?.section === section ? drag : null;
     const isSource = inSection?.key === row.key;
@@ -2739,25 +2817,25 @@ export default function ProjectTree({
                 suppressClickRef.current = false;
                 return;
               }
-              if (groupHere) {
+              if (row.project) {
                 toggleFolder(fkey, open);
                 return;
               }
+              // 还没添加的文件夹：点名字去添加页
               onSelect(row.repoPath);
-              // 进项目页的同时把它的对话展开（2026-10-24 用户）；收起只走名字后的箭头
               if (!open) toggleFolder(fkey, false);
             }}
             data-rail-nav
             data-rail-folder={fkey}
             data-rail-open={open ? "1" : "0"}
             title={
-              groupHere
-                ? `${row.repoPath}\n点名字展开或收起；进项目点下面的「项目群」`
-                : row.project
-                  ? row.repoPath
-                  : `${row.repoPath}\n这个文件夹还没添加到 Mesa`
+              row.project
+                ? hasEntry && kind
+                  ? `${row.repoPath}\n点名字展开或收起；进项目点下面的「${PROJECT_ENTRY[kind as Exclude<ProjectKind, "chat">].label}」`
+                  : `${row.repoPath}\n点名字展开或收起`
+                : `${row.repoPath}\n这个文件夹还没添加到 Mesa`
             }
-            aria-expanded={groupHere ? open : undefined}
+            aria-expanded={row.project ? open : undefined}
             aria-current={headActive ? "page" : undefined}
             // 课题名是分组标题（2026-10-25 用户对照 Claude 客户端；2026-10-27 用户：比 Claude 客户端看着糊）：13px 加粗、字色 l2，对话同字号 l2 常重，对话 13px 不缩进，靠图标与字重分层
             // 2026-10-28：课题名与分节标题同一档 l2 加粗，正看着的课题亮到 l1；里面有未读不再变亮（收着时节头行尾的蓝色光标在报）

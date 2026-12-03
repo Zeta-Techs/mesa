@@ -1720,6 +1720,10 @@ fn work_mode_roundtrip_default_research_omitted() {
     let raw = fs::read_to_string(config_path(&root)).unwrap();
     assert!(!raw.contains("work_mode"), "{raw}");
     assert_eq!(read_config_at(&root).config.work_mode, "research");
+    set_work_mode_at(&root, "chat").unwrap();
+    let raw = fs::read_to_string(config_path(&root)).unwrap();
+    assert!(raw.contains("work_mode = \"chat\""), "对话文件夹要落盘: {raw}");
+    assert_eq!(read_config_at(&root).config.work_mode, "chat");
     set_work_mode_at(&root, "nope").unwrap();
     assert_eq!(read_config_at(&root).config.work_mode, "research");
     std::fs::remove_dir_all(&dir).ok();

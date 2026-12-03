@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import type { ProjectConfigDto } from "../src/types.ts";
 
-test("统一项目设置抽屉：四段式结构、就地重命名与改简介、打开文件夹、切换工作方式、背景开关与从列表移除", async () => {
+test("统一项目设置抽屉：四段式结构、就地重命名与改简介、打开文件夹、换专家团、背景开关与从列表移除", async () => {
   const bundle = await build({
     stdin: {
       contents: `export {createElement, act} from 'react';
@@ -46,9 +46,14 @@ test("统一项目设置抽屉：四段式结构、就地重命名与改简介�
   const revealed: string[] = [];
   let bumped = 0;
   const previewReqs: Array<{ projectRoot: string; path: string }> = [];
+  const teamTargets: Array<{ path: string; name: string } | null> = [];
+  const pages: string[] = [];
   const store = {
+    projectKinds: {} as Record<string, string>,
     bumpProjectsVersion() { bumped += 1; },
     setFilePreviewReq(req: { projectRoot: string; path: string }) { previewReqs.push(req); },
+    setTeamTargetProject(target: { path: string; name: string } | null) { teamTargets.push(target); },
+    setPage(page: string) { pages.push(page); },
   };
   const restore: Array<[string, PropertyDescriptor | undefined]> = [];
   for (const [key, value] of Object.entries({
@@ -172,10 +177,16 @@ test("统一项目设置抽屉：四段式结构、就地重命名与改简介�
     await act(async () => buttonByText("打开文件夹").click());
     assert.deepEqual(revealed, ["/Users/me/mesa"]);
 
-    // 4. 切换工作方式（编程 -> 科研，标签同步变为「课题主题」）
-    await act(async () => buttonByText("科研").click());
-    assert.ok(ipcCalls.some((c) => c.cmd === "set_work_mode" && c.args.mode === "research"));
-    assert.match(host.textContent!, /课题主题/);
+    // 4. 换专家团（附录 B，取代「工作方式」）：还没步骤的项目选研究流程团先去专家团页挑团，不改档案卡
+    await act(async () => buttonByText("研究流程团").click());
+    assert.ok(!ipcCalls.some((c) => c.cmd === "set_work_mode"), "没步骤时不直接写 research");
+    assert.deepEqual(teamTargets, [{ path: "/Users/me/mesa", name: "Mesa Desktop" }]);
+    assert.deepEqual(pages, ["workbench"]);
+    assert.equal(closed, 1, "去专家团页时收起抽屉");
+    // 编程团 -> 办公团直接写 work_mode
+    await act(async () => buttonByText("办公团").click());
+    assert.ok(ipcCalls.some((c) => c.cmd === "set_work_mode" && c.args.mode === "office"));
+    assert.match(host.textContent!, /项目简介/);
     assert.ok(bumped >= 3);
 
     // 5. 新对话附带项目背景：单开关 + 预览全文
@@ -199,7 +210,7 @@ test("统一项目设置抽屉：四段式结构、就地重命名与改简介�
     )!;
     await act(async () => confirmBtn.click());
     assert.ok(ipcCalls.some((c) => c.cmd === "remove_project" && c.args.path === "/Users/me/mesa"));
-    assert.equal(closed, 1);
+    assert.equal(closed, 2);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

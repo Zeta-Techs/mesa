@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 // P1w 核心 UI 组件 JSDOM 行为测试：
 // 1. ExpertTeamsPage：6 套内置专家团、首次使用引导仅在 0 项目时出现、
 //    点击卡片切右栏详情（成员边界「不做什么」+ 审稿人只读行，且不提前写 P2「默认能自己办的事」）、
-//    「不套流程」三张小卡、一键「用这个团开项目」落盘调用链。
+//    「不套研究流程」三张小卡、一键「用这个团开项目」落盘调用链。
 // 2. InboxPopover（P1w 升级）：按项目分组、行内「允许一次 / 拒绝」、键盘 J/K/A/R/E/Escape 操作。
 const bundle = await build({
   stdin: {
@@ -144,13 +144,13 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       // 首次使用引导仅在 0 项目时出现
       assert.ok(doc.querySelector('[aria-label="首次使用引导"]'), "0 项目时应展示首次引导");
 
-      // 展示内置专家团与「不套流程」三张小卡
+      // 展示内置专家团与「不套研究流程」三张小卡（编程团、办公团、只要对话）
       const bodyText = rootEl.textContent ?? "";
       assert.match(bodyText, /英文综述/);
       assert.match(bodyText, /科研论文/);
-      assert.match(bodyText, /只要项目助手/);
-      assert.match(bodyText, /编程/);
-      assert.match(bodyText, /办公/);
+      assert.match(bodyText, /编程团/);
+      assert.match(bodyText, /办公团/);
+      assert.match(bodyText, /只要对话/);
 
       // 右栏详情含成员边界「不做什么」、只读审稿人与 P2「默认能自己办的事」
       const detail = doc.querySelector('aside[aria-label*="团说明"]');

@@ -124,14 +124,16 @@ import CodingProjectView, {
 } from "../components/CodingProjectView";
 import {
   WORK_MODE_HINT,
-  WORK_MODE_LABEL,
-  WORK_MODES,
-  lockWorkModeFromConfig,
   normalizeWorkMode,
-  type WorkMode,
 } from "../work-mode";
+import {
+  TEAM_CHOICE_LABEL,
+  lockTeamFromConfig,
+  teamChoiceOf,
+  type TeamChoice,
+} from "../project-kind";
 import { sortWorkspacesByAttention } from "../project-status";
-import { abbrevHome, samePath as samePathKey } from "../path-utils";
+import { abbrevHome, pathKey, samePath as samePathKey } from "../path-utils";
 import { toast } from "../toast";
 import { GitInstallOffer } from "../dep-install";
 import {
@@ -195,17 +197,17 @@ function AddProjectModal({
   path: string | null;
   /** 新建弹窗底部「添加已有文件夹…」选好了目录：宿主换成添加那一份（2026-11-16 两条路并进一个弹窗） */
   onPickExisting?: (path: string) => void;
-  /** 已注册项目的工作方式；有值则禁止改选（终身一张主界面） */
-  existingMode: WorkMode | null;
-  /** 从专家团页「不套流程」小卡进来时预选的工作方式 */
-  initialMode?: WorkMode | null;
+  /** 已注册项目的专家团（work_mode 原值）；有值则照旧不改 */
+  existingMode: TeamChoice | null;
+  /** 从专家团页「编程团 / 办公团 / 只要对话」小卡进来时预选的团 */
+  initialMode?: TeamChoice | null;
   /** 从「不套流程」进来时直接跳过套研究流程 */
   initialSkipTemplate?: boolean;
   onClose: () => void;
   onRegistered: (
     project: ProjectDto,
     scan: { added: number; total: number },
-    mode: WorkMode,
+    mode: TeamChoice,
     skipTemplate: boolean,
     pickTemplateNow?: boolean,
   ) => void;
@@ -240,11 +242,11 @@ function AddProjectModal({
       cancelled = true;
     };
   }, [creating, parent]);
-  const [mode, setMode] = useState<WorkMode>(existingMode ?? initialMode ?? "research");
+  // 附录 B（2026-12-03 用户定）：建项目不再问工作方式，默认是对话文件夹；要项目页到专家团页请团。
+  // 从专家团页编程团 / 办公团卡进来的带着那个团；文件夹档案卡里已定了的照旧
+  const [mode, setMode] = useState<TeamChoice>(existingMode ?? initialMode ?? "chat");
   const [modeLocked, setModeLocked] = useState(existingMode != null);
-  /** K8（拍板第 45 条）：科研项目默认不套流程，多问一句「要写整篇综述、论文或学位论文吗？」默认否 */
-  const [wantsPipeline, setWantsPipeline] = useState(false);
-  const skipPipelineToggle = Boolean(initialSkipTemplate);
+  void initialSkipTemplate;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -254,7 +256,7 @@ function AddProjectModal({
     invoke<ProjectConfigReadDto>("read_project_config", { path })
       .then((read) => {
         if (cancelled) return;
-        const lock = lockWorkModeFromConfig({
+        const lock = lockTeamFromConfig({
           existingMode,
           fileMode: read.config.workMode,
           stepCount: read.config.steps?.length ?? 0,
@@ -301,7 +303,7 @@ function AddProjectModal({
         const probe = await invoke<ProjectConfigReadDto>("read_project_config", {
           path,
         });
-        const lock = lockWorkModeFromConfig({
+        const lock = lockTeamFromConfig({
           existingMode,
           fileMode: probe.config.workMode,
           stepCount: probe.config.steps?.length ?? 0,
@@ -369,11 +371,7 @@ function AddProjectModal({
         const next = {
           ...read.config,
           workMode: chosen,
-          // 新科研项目默认不套流程（2026-11-08 拍板 + K8 第 45 条）：选了「要写整篇」才清掉 opt-out 并立即打开选流程
-          pipelineOptOut:
-            chosen === "research" && !skipTemplate
-              ? !wantsPipeline
-              : read.config.pipelineOptOut,
+          pipelineOptOut: read.config.pipelineOptOut,
           resources: [
             ...read.config.resources,
             ...fresh.map((d) => ({
@@ -404,7 +402,7 @@ function AddProjectModal({
         { added: autoAdded, total: totalResources },
         chosen,
         skipTemplate,
-        wantsPipeline && chosen === "research" && !skipTemplate,
+        false,
       );
     } catch (reason) {
       setError(String(reason));
@@ -477,63 +475,14 @@ function AddProjectModal({
             {path}
           </p>
         )}
-        <div
-          className="ccode-modal-seg grid grid-cols-3 gap-0.5 rounded-lg bg-inset p-0.5"
-          role="radiogroup"
-          aria-label="工作方式"
-        >
-          {WORK_MODES.map((id) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={mode === id}
-              disabled={modeLocked && mode !== id}
-              onClick={() => {
-                if (!modeLocked) setMode(id);
-              }}
-              title={WORK_MODE_HINT[id]}
-              className={`h-7 rounded-md text-sm transition-colors ${
-                mode === id ? "bg-seg-sel text-l1" : "text-l3 hover:text-l1"
-              } disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-l3`}
-            >
-              {WORK_MODE_LABEL[id]}
-            </button>
-          ))}
-        </div>
-        <p className="mt-2 text-xs text-l3">
-          {WORK_MODE_HINT[mode]}
-          {modeLocked ? "（已选定，不可更改）" : ""}
+        {/* 不再问工作方式（附录 B）：只写一句这次加进来是什么 */}
+        <p className="text-xs text-l3">
+          {modeLocked
+            ? `这个文件夹已是「${TEAM_CHOICE_LABEL[mode]}」，加进来照旧。`
+            : mode === "chat"
+              ? "加进来是一个装对话的文件夹，和普通客户端的项目一样。要研究流程、编程或办公的项目页，之后到专家团页请一个团进来。"
+              : `会请「${TEAM_CHOICE_LABEL[mode]}」进来：${WORK_MODE_HINT[mode === "office" ? "office" : mode === "coding" ? "coding" : "research"]}`}
         </p>
-        {mode === "research" && !modeLocked && !skipPipelineToggle && (
-          <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-inset px-3 py-2 text-xs">
-            <span className="text-l2">要写整篇综述、论文或学位论文吗？</span>
-            <div className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-canvas p-0.5" role="radiogroup" aria-label="是否套用研究流程">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={!wantsPipeline}
-                onClick={() => setWantsPipeline(false)}
-                className={`h-6 rounded px-2 text-micro transition-colors ${
-                  !wantsPipeline ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:text-l1"
-                }`}
-              >
-                否
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={wantsPipeline}
-                onClick={() => setWantsPipeline(true)}
-                className={`h-6 rounded px-2 text-micro transition-colors ${
-                  wantsPipeline ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:text-l1"
-                }`}
-              >
-                是，套流程
-              </button>
-            </div>
-          </div>
-        )}
         {error && <NoticeBar tone="err" className="mt-3">{error}</NoticeBar>}
         <div className="mt-5 flex items-center justify-end gap-2">
           {creating && !createdPath && onPickExisting && (
@@ -1490,7 +1439,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addProjectOpenReq]);
   const [newProjectPreset, setNewProjectPreset] = useState<{
-    workMode?: WorkMode;
+    workMode?: TeamChoice;
     skipTemplate?: boolean;
   } | null>(null);
   // 「新建项目…」的一次性请求：打开新建弹窗（不弹系统选目录窗）
@@ -1891,6 +1840,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   const selectedWorkMode = selectedGroup?.project
     ? normalizeWorkMode(selectedGroup.project.workMode)
     : null;
+  // 对话文件夹（没请专家团）没有项目页（附录 B）：被选中时只给一张兜底卡
+  const projectKinds = useAppStore((s) => s.projectKinds);
+  const selectedIsChatFolder = Boolean(
+    selectedGroup?.project && projectKinds[pathKey(selectedGroup.project.path, IS_WINDOWS)] === "chat",
+  );
   const [identityChrome, setIdentityChrome] = useState<{
     action: ProjectChromeAction;
     token: number;
@@ -2709,7 +2663,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
       {/* 课题列表已上移侧栏项目树（ProjectTree）：本页只保留选中课题的详情 */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <PageFrame width="fluid" surface="workspace" fill>
-      {selectedGroup && (
+      {selectedGroup && !selectedIsChatFolder && (
         <ProjectIdentityHeader
           project={selectedGroup.project}
           repoPath={selectedGroup.repoPath}
@@ -2781,7 +2735,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
       {groups.length === 0 ? (
         <EmptyState
           title="从一个项目文件夹开始"
-          detail="选一个文件夹添加进来，并选择科研、编程或工作。"
+          detail="选一个文件夹添加进来装对话；想要项目页，再请一个专家团进来。"
           action={
             <div className="flex items-center justify-center gap-2">
               <button
@@ -2800,6 +2754,49 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                 className={secondaryActionClass}
               >
                 添加已有文件夹…
+              </button>
+            </div>
+          }
+        />
+      ) : selectedGroup?.project && selectedIsChatFolder ? (
+        <EmptyState
+          title={`「${selectedGroup.project.name}」只装对话`}
+          detail="还没请专家团的文件夹没有项目页，它的对话都在左侧栏里。想要项目群、编程或目标页，请一个专家团进来。"
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => selectedGroup.project && startProjectChat(selectedGroup.project)}
+                className={primaryActionClass}
+              >
+                新对话
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const st = useAppStore.getState();
+                  if (!selectedGroup.project) return;
+                  st.setTeamTargetProject({
+                    path: selectedGroup.project.path,
+                    name: selectedGroup.project.name,
+                  });
+                  st.setPage("workbench");
+                }}
+                className={secondaryActionClass}
+              >
+                请专家团进来…
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  selectedGroup.project &&
+                  useAppStore
+                    .getState()
+                    .setProjectSettingsReq({ path: selectedGroup.project.path, nonce: Date.now() })
+                }
+                className={secondaryActionClass}
+              >
+                项目设置…
               </button>
             </div>
           }
@@ -3447,7 +3444,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           }}
           existingMode={
             addProjectPath && projects.find((p) => samePath(p.path, addProjectPath))
-              ? normalizeWorkMode(
+              ? teamChoiceOf(
                   projects.find((p) => samePath(p.path, addProjectPath))
                     ?.workMode,
                 )
@@ -3469,11 +3466,22 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
               s.setTabCwdReq({ tabId: returnTabId, cwd: project.path });
               s.setPage("terminal");
               toast(
-                mode === "research"
-                  ? `已新建「${project.name}」，在这里接着聊；要写整篇综述或论文时，再到项目页套流程`
+                mode === "chat"
+                  ? `已新建「${project.name}」，在这里接着聊；要研究流程、编程或办公的项目页，到专家团页请一个团进来`
                   : `已新建「${project.name}」，在这里接着聊`,
                 "success",
               );
+              return;
+            }
+            if (mode === "chat") {
+              // 对话文件夹没有项目页（附录 B）：落进侧栏，直接在里面开一段新对话，同普通客户端
+              const s = useAppStore.getState();
+              const next = { ...project, workMode: mode };
+              setProjects((prev) => [next, ...prev.filter((p) => !samePath(p.path, next.path))]);
+              s.setProjectPaths([next.path, ...s.projectPaths.filter((p) => !samePath(p, next.path))]);
+              s.bumpProjectsVersion();
+              startProjectChat(next);
+              void refresh();
               return;
             }
             useAppStore.getState().setPage("workspaces");
@@ -3509,7 +3517,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                 ? tail
                   ? `已添加为科研项目${tail}`
                   : null
-                : `已添加为${WORK_MODE_LABEL[mode]}项目${tail}`;
+                : `已添加，请进了「${TEAM_CHOICE_LABEL[mode]}」${tail}`;
             setNotice(notice);
             if (pickTemplateNow) {
               setTemplatePick({ path: project.path, name: project.name });

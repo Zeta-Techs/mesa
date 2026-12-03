@@ -183,6 +183,11 @@ async function renderTree(
         this.railSearchReq = false;
         return true;
       },
+      // 侧栏现算的项目归类（附录 B）与对话文件夹 ⋯ 的请团 / 项目设置
+      setProjectKinds: () => {},
+      setTeamTargetProject: () => {},
+      setProjectSettingsReq: () => {},
+      setProjectSurfaceReq: () => {},
       // ⌘0 的「光标落到侧栏」待办，同上领走即清
       focusRailReq: false,
       takeFocusRail(this: { focusRailReq: boolean }) {
@@ -338,7 +343,7 @@ test("「显示更多」在原地多列、列完了出「收起」；节头 ⋯ 
   }
 });
 
-test("行尾 ＋：项目里开新对话走 startProjectChat，随手聊走 openQuickChat；点项目名进项目页并展开它的对话", async () => {
+test("行尾 ＋：项目里开新对话走 startProjectChat，随手聊走 openQuickChat；点项目名只开合，编程团进项目页走「编程」入口行（附录 B）", async () => {
   const view = await renderTree();
   try {
     await view.act(async () => view.button("在「综述流程测试」里开新对话").click());
@@ -347,20 +352,25 @@ test("行尾 ＋：项目里开新对话走 startProjectChat，随手聊走 open
     assert.equal(start.length, 2, "不再有 ⌘ 点先选 Agent 的参数：Agent 在输入框里选");
     await view.act(async () => view.button("开一段新的随手聊").click());
     assert.ok(view.calls.some((c) => c[0] === "openQuickChat"));
+    // 对话文件夹（没请团的科研项目、也没记过目标）：点名字只开合，没有项目页
+    assert.ok(view.chatGroup("综述流程测试"));
     await view.act(async () => view.button("综述流程测试").click());
-    assert.ok(view.pages.includes(`project:${PROJECT.path}`));
-    // 收着的项目：点名字进项目页的同时展开（2026-10-24 用户），记进展开偏好
+    assert.equal(view.chatGroup("综述流程测试"), null, "点名字收起");
+    assert.ok(!view.pages.includes(`project:${PROJECT.path}`), "不进项目页");
+    // 编程团：点名字展开并记进展开偏好，不进项目页；进项目页走第一行「编程」
     assert.equal(view.chatGroup("Ccode"), null);
     await view.act(async () => view.button("Ccode").click());
-    assert.ok(view.pages.includes("project:/work/code"));
     assert.ok(view.chatGroup("Ccode"), "点名字后它的对话展开了");
+    assert.ok(!view.pages.includes("project:/work/code"));
     assert.equal(
       JSON.parse(globalThis.localStorage.getItem("ccode.projectTreeChats") ?? "{}")["/work/code"],
       true,
     );
-    // 再点名字不收起（收起只走箭头）
+    await view.act(async () => view.button("编程").click());
+    assert.ok(view.pages.includes("project:/work/code"), "入口行进项目页");
+    // 再点名字收起
     await view.act(async () => view.button("Ccode").click());
-    assert.ok(view.chatGroup("Ccode"));
+    assert.equal(view.chatGroup("Ccode"), null);
   } finally {
     await view.close();
   }
@@ -397,7 +407,7 @@ test("不再按科研 / 编程 / 工作分组：课题平铺成节，没在聊�
     assert.match(chatRow.className, /\bpl-2\b/, "对话不缩进，左缘对齐课题行图标（2026-10-25）");
     assert.ok(view.button("Ccode").querySelector(".ccode-rail-text.font-medium"), "课题名与对话同字号（13px）、加粗分层");
     assert.ok(view.button("Ccode").classList.contains("text-l2"), "课题名用 l2，保证对照 Claude 客户端时读得清");
-    // 名字右边的空白也能开合（2026-10-24 用户：点那里没反应）；点名字是进项目页
+    // 名字右边的空白也能开合（2026-10-24 用户：点那里没反应）；点名字也只开合（附录 B）
     const blank = head.children[2] as HTMLElement;
     await view.act(async () => blank.click());
     assert.ok(view.chatGroup("Ccode"), "点空白展开");
@@ -405,7 +415,8 @@ test("不再按科研 / 编程 / 工作分组：课题平铺成节，没在聊�
     assert.equal(view.chatGroup("Ccode"), null, "再点收起");
     await view.act(async () => chevron.click());
     assert.ok(view.chatGroup("Ccode"));
-    assert.equal(view.chatGroup("Ccode")!.textContent?.trim(), "还没有对话");
+    // 编程团第一行是「编程」入口行，下面才是对话
+    assert.equal(view.chatGroup("Ccode")!.textContent?.trim(), "编程还没有对话");
   } finally {
     await view.close();
   }

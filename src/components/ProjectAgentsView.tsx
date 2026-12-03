@@ -87,11 +87,14 @@ export default function ProjectAgentsView({
   onProjectChanged,
   onOpenGoals,
   onError,
+  chatOnly = false,
 }: {
   project: ProjectDto;
   onProjectChanged: (project: ProjectDto) => void;
   onOpenGoals?: () => void;
   onError: (message: string) => void;
+  /** 对话文件夹（附录 B）：只留项目默认与对话槽，不出项目助手、沉浸阅读、目标、步骤成员、开工 */
+  chatOnly?: boolean;
 }) {
   const profiles = useAppStore((state) => state.profiles);
   const agents = useAppStore((state) => state.agents ?? EMPTY_AGENTS);
@@ -575,15 +578,17 @@ export default function ProjectAgentsView({
   const staleStepCount = stepRows.filter((r) => r.stale).length;
   const workMode = normalizeWorkMode(project.workMode);
   const showStepGroup =
+    !chatOnly &&
     workMode === "research" &&
     ((pipelineSteps ?? []).length > 0 || staleStepCount > 0);
   const goals = tasks.filter(
     (task) => !task.archivedAt && taskKinds.has(task.kind) && isDeclaredTask(task),
   );
   const showGoals =
-    workMode === "office" ||
-    (workMode === "research" &&
-      (goals.length > 0 || (pipelineSteps !== null && pipelineSteps.length === 0)));
+    !chatOnly &&
+    (workMode === "office" ||
+      (workMode === "research" &&
+        (goals.length > 0 || (pipelineSteps !== null && pipelineSteps.length === 0))));
   const hasExclusiveBinding = Object.keys(taskBindings).some(
     (slot) =>
       slot === CHAT_BINDING_SLOT ||
@@ -936,26 +941,28 @@ export default function ProjectAgentsView({
             onClear={() => void saveSlotBinding(DISCUSS_BINDING_SLOT, "", "")}
             onAdd={() => setPage("profiles")}
           />
-          <SlotCard
-            label="项目助手"
-            tag={assistantBinding ? "已指定" : ""}
-            marked={Boolean(assistantBinding)}
-            binding={assistantBinding}
-            unboundAgentId={inherited.agentId}
-            unboundProfileId={inherited.profileId}
-            unboundLine={inherited.line}
-            unboundDetail={inherited.detail}
-            eligibleProfiles={assistantSlotProfiles}
-            agents={agents}
-            defaultProfiles={defaultProfiles}
-            presetMode="assistant"
-            note="推荐 Claude Code / Codex：持久只读 Agent，可自主查状态、读文件；其余按项目摘要作答"
-            disabled={saving}
-            onPick={(pid, mid) => void saveSlotBinding(ASSISTANT_BINDING_SLOT, pid, mid)}
-            onClear={() => void saveSlotBinding(ASSISTANT_BINDING_SLOT, "", "")}
-            onAdd={() => setPage("profiles")}
-          />
-          {workMode === "research" && (
+          {!chatOnly && (
+            <SlotCard
+              label="项目助手"
+              tag={assistantBinding ? "已指定" : ""}
+              marked={Boolean(assistantBinding)}
+              binding={assistantBinding}
+              unboundAgentId={inherited.agentId}
+              unboundProfileId={inherited.profileId}
+              unboundLine={inherited.line}
+              unboundDetail={inherited.detail}
+              eligibleProfiles={assistantSlotProfiles}
+              agents={agents}
+              defaultProfiles={defaultProfiles}
+              presetMode="assistant"
+              note="推荐 Claude Code / Codex：持久只读 Agent，可自主查状态、读文件；其余按项目摘要作答"
+              disabled={saving}
+              onPick={(pid, mid) => void saveSlotBinding(ASSISTANT_BINDING_SLOT, pid, mid)}
+              onClear={() => void saveSlotBinding(ASSISTANT_BINDING_SLOT, "", "")}
+              onAdd={() => setPage("profiles")}
+            />
+          )}
+          {workMode === "research" && !chatOnly && (
             <SlotCard
               label="沉浸阅读对话"
               tag={readerBinding ? "已指定" : ""}
@@ -1072,7 +1079,7 @@ export default function ProjectAgentsView({
           </ul>
         </div>
       )}
-      {workMode === "coding" && (
+      {workMode === "coding" && !chatOnly && (
         <div className="mt-8">
           <SectionHeading
             title="开工"

@@ -14,13 +14,16 @@ export default function ProjectSchedulesView({
   focusToken = null,
   onFocusHandled,
   onError,
+  chatOnly = false,
 }: {
   project: ProjectDto;
   focusToken?: number | null;
   onFocusHandled?: () => void;
   onError?: (msg: string) => void;
+  /** 对话文件夹（附录 B）：只列定时任务，不出文献雷达 */
+  chatOnly?: boolean;
 }) {
-  const research = normalizeWorkMode(project.workMode) === "research";
+  const research = !chatOnly && normalizeWorkMode(project.workMode) === "research";
   const [cfg, setCfg] = useState<ProjectConfigDto | null>(null);
   const [core, setCore] = useState<{ enabled: boolean; running: boolean } | null>(null);
   const [coreBusy, setCoreBusy] = useState(false);

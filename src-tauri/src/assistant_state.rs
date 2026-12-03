@@ -273,6 +273,8 @@ pub(crate) fn is_declared_goal(task: &TaskDto, work_mode: &str) -> bool {
         "office" => task.kind == "office_doc",
         "research" => task.kind == "free_research",
         "coding" => false,
+        // 对话文件夹没有目标（附录 B）
+        "chat" => false,
         _ => true,
     };
     kind_ok && (task.declared || is_declared_task_name(&task.name))

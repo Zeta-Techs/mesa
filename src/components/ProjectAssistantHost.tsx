@@ -5,7 +5,7 @@ import ProjectAssistantPanel from "./ProjectAssistantPanel";
 import { DockSwitch } from "./ProjectFilePaneHost";
 import { dockOccupant } from "../project-file-pane";
 import { useAppStore } from "../store";
-import { samePath } from "../path-utils";
+import { pathKey, samePath } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
 import { toast } from "../toast";
 import { runAssistantAction } from "../assistant-actions";
@@ -154,6 +154,11 @@ export default function ProjectAssistantHost() {
     if (before === undefined || !viewing || !req || page !== "workspaces") return;
     if (before && samePath(before, viewing, IS_WINDOWS)) return;
     if (samePath(req.path, viewing, IS_WINDOWS)) return;
+    // 换到对话文件夹：它没有项目助手（附录 B），收起来而不是跟过去
+    if (useAppStore.getState().projectKinds[pathKey(viewing, IS_WINDOWS)] === "chat") {
+      closeAssistant();
+      return;
+    }
     openAssistant(viewing);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contextLabel?.projectPath]);
