@@ -331,72 +331,54 @@ pub(crate) fn write_delegation_at(
     root: &Path,
     cfg: DelegationConfigDto,
 ) -> Result<DelegationConfigDto, String> {
+    use toml_edit::{Array, Item, Table};
     let clean = sanitize_delegation(cfg);
-    let dir = root.join(".ccode");
-    fs::create_dir_all(&dir).map_err(|e| format!("创建 .ccode 目录失败：{e}"))?;
-    let lock_path = root.join(DELEGATION_LOCK_REL);
-    if let Some(p) = lock_path.parent() {
-        let _ = fs::create_dir_all(p);
-    }
-    let _lock = crate::storage::lock_at(&lock_path)?;
-
-    let toml_path = project_toml_path(root);
-    let existing = fs::read_to_string(&toml_path).unwrap_or_default();
-    let mut doc: toml::Table = if existing.trim().is_empty() {
-        toml::Table::new()
-    } else {
-        existing
-            .parse::<toml::Table>()
-            .map_err(|e| format!("解析 project.toml 失败：{e}"))?
+    let str_array = |items: &[String]| {
+        let mut arr = Array::new();
+        for s in items {
+            arr.push(s.as_str());
+        }
+        Item::Value(arr.into())
     };
-
-    let mut deleg_tbl = toml::Table::new();
-    deleg_tbl.insert("paused".into(), toml::Value::Boolean(clean.paused));
-    deleg_tbl.insert(
-        "auto_allowed".into(),
-        toml::Value::Array(
-            clean
-                .auto_allowed
-                .iter()
-                .cloned()
-                .map(toml::Value::String)
-                .collect(),
-        ),
-    );
+    let mut deleg_tbl = Table::new();
+    deleg_tbl.insert("paused", toml_edit::value(clean.paused));
+    deleg_tbl.insert("auto_allowed", str_array(&clean.auto_allowed));
     if !clean.dismissed_promotions.is_empty() {
-        deleg_tbl.insert(
-            "dismissed_promotions".into(),
-            toml::Value::Array(
-                clean
-                    .dismissed_promotions
-                    .iter()
-                    .cloned()
-                    .map(toml::Value::String)
-                    .collect(),
-            ),
-        );
+        deleg_tbl.insert("dismissed_promotions", str_array(&clean.dismissed_promotions));
     }
     if !clean.clean_approvals.is_empty() {
-        let mut ca = toml::Table::new();
-        for (k, ids) in &clean.clean_approvals {
-            ca.insert(
-                k.clone(),
-                toml::Value::Array(ids.iter().cloned().map(toml::Value::String).collect()),
-            );
+        let mut ca = Table::new();
+        let mut kinds: Vec<&String> = clean.clean_approvals.keys().collect();
+        kinds.sort();
+        for k in kinds {
+            ca.insert(k, str_array(&clean.clean_approvals[k]));
         }
-        deleg_tbl.insert("clean_approvals".into(), toml::Value::Table(ca));
+        deleg_tbl.insert("clean_approvals", Item::Table(ca));
     }
-
-    let group_entry = doc
-        .entry("group".to_string())
-        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-    if let Some(gt) = group_entry.as_table_mut() {
-        gt.insert("delegation".into(), toml::Value::Table(deleg_tbl));
-    }
-
-    let serialized = toml::to_string_pretty(&doc).map_err(|e| format!("序列化 project.toml 失败：{e}"))?;
-    fs::write(&toml_path, serialized).map_err(|e| format!("写入 project.toml 失败：{e}"))?;
+    // 走档案卡同一把 project_config_lock + toml_edit 增量改 + 原子写（不重排、不丢注释）
+    crate::projects::edit_project_toml_at(root, move |doc| {
+        set_group_subtable(doc, "delegation", deleg_tbl);
+    })?;
     Ok(clean)
+}
+
+/// 把 `[group.<name>]` 整段换成给定表；`[group]` 不存在时建成隐式表（不落空的 `[group]` 头）
+pub(crate) fn set_group_subtable(doc: &mut toml_edit::DocumentMut, name: &str, table: toml_edit::Table) {
+    let group = doc
+        .entry("group")
+        .or_insert_with(|| {
+            let mut t = toml_edit::Table::new();
+            t.set_implicit(true);
+            toml_edit::Item::Table(t)
+        });
+    if !group.is_table() {
+        let mut t = toml_edit::Table::new();
+        t.set_implicit(true);
+        *group = toml_edit::Item::Table(t);
+    }
+    if let Some(gt) = group.as_table_mut() {
+        gt.insert(name, toml_edit::Item::Table(table));
+    }
 }
 
 // ===== 封顶计算与授权判定（§8.3 / §26.5） =====
@@ -1372,6 +1354,24 @@ mod tests {
         assert_eq!(saved.auto_allowed, vec!["search_lit"]);
         let back = read_delegation_at(d.path());
         assert_eq!(back.auto_allowed, vec!["search_lit"]);
+    }
+
+    #[test]
+    fn group_settings_writes_keep_comments_and_other_sections() {
+        let d = tmp_dir("keep");
+        let root = d.path();
+        fs::create_dir_all(root.join(".ccode")).unwrap();
+        let original = "# 课题档案卡（手写注释）\ntopic = \"催化稳定性\"\n\n[group.reviewer]\n# 审稿人设置\nauto_review_enabled = true\n";
+        fs::write(root.join(".ccode/project.toml"), original).unwrap();
+        write_delegation_at(root, recommended_delegation_config()).unwrap();
+        crate::reviewer::write_auto_review_enabled_at(root, false).unwrap();
+        let text = fs::read_to_string(root.join(".ccode/project.toml")).unwrap();
+        assert!(text.contains("# 课题档案卡（手写注释）"), "{text}");
+        assert!(text.contains("topic = \"催化稳定性\""), "{text}");
+        assert!(text.contains("auto_review_enabled = false"), "{text}");
+        assert!(!text.contains("\n[group]\n"), "不落空的 [group] 头：{text}");
+        assert!(read_delegation_at(root).configured);
+        assert!(!crate::reviewer::read_auto_review_enabled_at(root));
     }
 
     #[test]

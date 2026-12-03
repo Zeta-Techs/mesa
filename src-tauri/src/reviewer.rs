@@ -112,35 +112,17 @@ pub(crate) fn read_auto_review_enabled_at(root: &Path) -> bool {
 }
 
 pub(crate) fn write_auto_review_enabled_at(root: &Path, enabled: bool) -> Result<bool, String> {
-    let dir = root.join(".ccode");
-    fs::create_dir_all(&dir).map_err(|e| format!("创建 .ccode 目录失败：{e}"))?;
-    let lock_path = root.join(REVIEWER_LOCK_REL);
-    if let Some(p) = lock_path.parent() {
-        let _ = fs::create_dir_all(p);
-    }
-    let _lock = crate::storage::lock_at(&lock_path)?;
-    let toml_path = dir.join("project.toml");
-    let existing = fs::read_to_string(&toml_path).unwrap_or_default();
-    let mut doc: toml::Table = if existing.trim().is_empty() {
-        toml::Table::new()
-    } else {
-        existing
-            .parse::<toml::Table>()
-            .map_err(|e| format!("解析 project.toml 失败：{e}"))?
-    };
-    let group_entry = doc
-        .entry("group".to_string())
-        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-    if let Some(gt) = group_entry.as_table_mut() {
-        let rev_entry = gt
-            .entry("reviewer".to_string())
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-        if let Some(rt) = rev_entry.as_table_mut() {
-            rt.insert("auto_review_enabled".into(), toml::Value::Boolean(enabled));
-        }
-    }
-    let serialized = toml::to_string_pretty(&doc).map_err(|e| format!("序列化 project.toml 失败：{e}"))?;
-    fs::write(&toml_path, serialized).map_err(|e| format!("写入 project.toml 失败：{e}"))?;
+    // 走档案卡同一把 project_config_lock + toml_edit 增量改 + 原子写（只动这一个键）
+    crate::projects::edit_project_toml_at(root, |doc| {
+        let mut reviewer = doc
+            .get("group")
+            .and_then(|g| g.get("reviewer"))
+            .and_then(|r| r.as_table())
+            .cloned()
+            .unwrap_or_default();
+        reviewer.insert("auto_review_enabled", toml_edit::value(enabled));
+        crate::delegation::set_group_subtable(doc, "reviewer", reviewer);
+    })?;
     Ok(enabled)
 }
 
@@ -352,6 +334,8 @@ pub(crate) fn append_step_rule_at(
     if redact_sensitive_text(trimmed) != trimmed {
         return Err("长期要求内容命中疑似密钥或令牌，按合规红线已拒收".into());
     }
+    // 读改写整张档案卡：与编辑器保存同持 project_config_lock，防互相覆盖
+    let _guard = crate::projects::project_config_lock(root)?;
     let mut read = read_config_at(root);
     let Some(step) = read.config.steps.iter_mut().find(|s| {
         s.name == step_name

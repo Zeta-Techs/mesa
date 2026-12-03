@@ -2862,6 +2862,31 @@ pub(crate) fn write_config_at(project: &Path, config: &ProjectConfigDto) -> Resu
     crate::profiles::atomic_write(&path, &text)
 }
 
+/// 改 project.toml 里档案卡 DTO 管不到的段（如 `[group.delegation]` / `[group.reviewer]`）的唯一入口：
+/// 持 project_config_lock、toml_edit 增量改（保留注释与排版）、原子写回。
+/// 调用方不得已持 project_config_lock（进程内锁不可重入）
+pub(crate) fn edit_project_toml_at(
+    root: &Path,
+    edit: impl FnOnce(&mut toml_edit::DocumentMut),
+) -> Result<(), String> {
+    let _guard = project_config_lock(root)?;
+    let path = config_path(root);
+    let existing = if path.exists() {
+        fs::read_to_string(&path)
+            .map_err(|e| format!("读取现有 project.toml 失败，已停止写入: {e}"))?
+    } else {
+        String::new()
+    };
+    let mut doc = existing
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("现有 project.toml 解析失败，已停止写入: {e}"))?;
+    edit(&mut doc);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建 .ccode 目录失败: {e}"))?;
+    }
+    crate::profiles::atomic_write(&path, &doc.to_string())
+}
+
 // ===== 任务书草稿（v3.72：讨论直接服务于 TASK.md，砍掉「提炼→定稿→钉卡→拼装」中间层） =====
 // 每个步骤一份草稿 .ccode/drafts/<workspace_name>.md（项目根，随 .ccode 进 git——草稿是源、
 // 工作区 TASK.md 是开工那一刻的产物）；聊想法 = agent 只允许改这一个文件；开工弹层预览
