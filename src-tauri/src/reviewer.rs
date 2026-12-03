@@ -11,7 +11,6 @@
 //!   勾选「也记进我的团」（#63）时同步写入对应自定义任务包的同名步骤简报。
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -199,6 +198,25 @@ pub(crate) fn resolve_reviewer_binding<'a>(
 
 // ===== 工作区只读字节校验（§13 P3 验收硬要求） =====
 
+/// 审稿人只读校验要跳过的目录：版本库、Mesa 内部、依赖与环境、缓存（体积大、不是交付物，审稿人也不会去改）
+const SNAPSHOT_SKIP_DIRS: &[&str] = &[
+    ".git",
+    ".ccode",
+    "node_modules",
+    "target",
+    ".venv",
+    "venv",
+    "env",
+    "__pycache__",
+    ".ipynb_checkpoints",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".quarto",
+    ".Rproj.user",
+];
+
+/// 工作区文件指纹（相对路径 → 大小 + 修改时间）：只读元数据、不读内容，几个 G 的数据文件也是瞬间；
+/// 不跟随符号链接（防目录环、防走出工作区）。审稿人改过的文件大小或修改时间必然变化
 pub(crate) fn snapshot_worktree_hashes(dir: &Path) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     fn walk(base: &Path, cur: &Path, out: &mut BTreeMap<String, String>) {
@@ -209,20 +227,31 @@ pub(crate) fn snapshot_worktree_hashes(dir: &Path) -> BTreeMap<String, String> {
             let path = entry.path();
             let name = entry.file_name();
             let name_s = name.to_string_lossy();
-            if name_s == ".git" || name_s == ".ccode" || name_s == "node_modules" || name_s == "target" {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
-            }
-            if path.is_dir() {
-                walk(base, &path, out);
-            } else if path.is_file() {
-                if let Ok(bytes) = fs::read(&path) {
-                    let rel = path
-                        .strip_prefix(base)
-                        .map(|p| p.to_string_lossy().replace('\\', "/"))
-                        .unwrap_or_else(|_| name_s.into_owned());
-                    let hash = format!("{:x}", Sha256::digest(&bytes));
-                    out.insert(rel, hash);
+            };
+            let rel = || {
+                path.strip_prefix(base)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| name_s.to_string())
+            };
+            if meta.file_type().is_symlink() {
+                // 链接本身变了（被改指向 / 删掉）也算改动，但不进去走
+                let target = fs::read_link(&path).map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
+                out.insert(rel(), format!("link:{target}"));
+            } else if meta.is_dir() {
+                if SNAPSHOT_SKIP_DIRS.contains(&name_s.as_ref()) {
+                    continue;
                 }
+                walk(base, &path, out);
+            } else if meta.is_file() {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                out.insert(rel(), format!("{}:{mtime}", meta.len()));
             }
         }
     }
@@ -230,6 +259,25 @@ pub(crate) fn snapshot_worktree_hashes(dir: &Path) -> BTreeMap<String, String> {
         walk(dir, dir, &mut map);
     }
     map
+}
+
+/// 两次指纹之间变了的文件（新增 / 删除 / 改动），最多列几条给人看
+fn changed_between(before: &BTreeMap<String, String>, after: &BTreeMap<String, String>, limit: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (k, v) in after {
+        if before.get(k) != Some(v) {
+            out.push(k.clone());
+        }
+    }
+    for k in before.keys() {
+        if !after.contains_key(k) {
+            out.push(k.clone());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out.truncate(limit);
+    out
 }
 
 // ===== 按行解析审稿意见（出站脱敏，不打分、不判通过） =====
@@ -600,7 +648,11 @@ pub async fn reviewer_run(
         let after = snapshot_worktree_hashes(&wt);
         let readonly_verified = before == after;
         if !readonly_verified {
-            return Err("安全拦截：审稿人调用后检测到工作区文件内容发生变化，已拒绝采信本次审阅结果".into());
+            let changed = changed_between(&before, &after, 5);
+            return Err(format!(
+                "安全拦截：审稿人审阅期间工作区有文件变了（{}），已拒绝采信本次审阅结果。若这一步的负责人当时也在跑，等它停下后再审一次即可",
+                changed.join("、")
+            ));
         }
 
         let clean_raw = redact_sensitive_text(&raw);
@@ -750,7 +802,21 @@ mod tests {
         assert_eq!(h1, snapshot_worktree_hashes(&d.0));
         // 改动稿件一个字节即被检出
         fs::write(d.0.join("manuscript/draft.md"), "hello world!").unwrap();
-        assert_ne!(h1, snapshot_worktree_hashes(&d.0));
+        let h2 = snapshot_worktree_hashes(&d.0);
+        assert_ne!(h1, h2);
+        assert_eq!(changed_between(&h1, &h2, 5), vec!["manuscript/draft.md".to_string()]);
+        // 虚拟环境 / 缓存目录不进指纹
+        fs::create_dir_all(d.0.join(".venv/lib")).unwrap();
+        fs::write(d.0.join(".venv/lib/x.py"), "x").unwrap();
+        assert_eq!(h2, snapshot_worktree_hashes(&d.0));
+        // 指向工作区外的目录链接不跟进去（防目录环），只记链接本身
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&d.0, d.0.join("loop")).unwrap();
+            let h3 = snapshot_worktree_hashes(&d.0);
+            assert!(h3.get("loop").is_some_and(|v| v.starts_with("link:")));
+            assert!(!h3.keys().any(|k| k.starts_with("loop/")));
+        }
     }
 
     #[test]

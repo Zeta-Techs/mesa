@@ -58,8 +58,10 @@ export function shouldAutoRunReviewer(input: {
   eligibleAgent: boolean;
   hasCachedReport: boolean;
   commitSha: string;
+  /** 这一步的负责人还在这个工作区里跑：它写文件会让只读校验误报，也审不到最终稿 */
+  ownerRunning?: boolean;
 }): boolean {
-  if (!input.autoReviewEnabled || !input.eligibleAgent || input.hasCachedReport) {
+  if (!input.autoReviewEnabled || !input.eligibleAgent || input.hasCachedReport || input.ownerRunning) {
     return false;
   }
   if (!input.commitSha.trim()) {
@@ -107,4 +109,23 @@ export function formatRuleTargetLine(stepName: string, packName?: string | null)
   return packName
     ? `将同时写入本项目「${stepName}」简报与我的团「${packName} · ${stepName}」（已有其他项目不受影响）`
     : `将写入本项目「${stepName}」简报的「本步补充要求」（以后新开对话也会带着）`;
+}
+
+/**
+ * 审稿缓存用的版本键：有评审冻结的提交号就用它；没有时（还没提交的改动）用工作区 id + 改动清单摘要，
+ * 改动变了键就变，不会一直拿旧报告冒充（原先固定用工作区 id，后续改动永远命中旧缓存）
+ */
+export function reviewerRevisionKey(
+  reviewedSha: string | null | undefined,
+  workspaceId: string,
+  files: readonly { path: string; status?: string; additions?: number | null; deletions?: number | null }[],
+): string {
+  if (reviewedSha?.trim()) return reviewedSha.trim();
+  const sig = files
+    .map((f) => `${f.path}|${f.status ?? ""}|${f.additions ?? ""}|${f.deletions ?? ""}`)
+    .sort()
+    .join("\n");
+  let h = 5381;
+  for (let i = 0; i < sig.length; i++) h = ((h << 5) + h + sig.charCodeAt(i)) >>> 0;
+  return `wt:${workspaceId}:${h.toString(36)}`;
 }

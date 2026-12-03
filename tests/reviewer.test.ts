@@ -5,6 +5,7 @@ import {
   formatRuleTargetLine,
   isReviewerInspectAgent,
   shouldAutoRunReviewer,
+  reviewerRevisionKey,
 } from "../src/reviewer.ts";
 
 test("isReviewerInspectAgent allows only the 4 process-level readonly agents", () => {
@@ -77,4 +78,19 @@ test("K12 detectOriginalFigurePermits flags direct original-figure reuse and for
   assert.equal(hits[0].line, 2);
   assert.equal(hits[1].line, 4);
   assert.match(formatRuleTargetLine("综述初稿", "我的综述团"), /我的综述团 · 综述初稿/);
+});
+
+test("审稿版本键：有冻结提交号用它，没有时随改动清单变化", () => {
+  assert.equal(reviewerRevisionKey("abc123", "ws1", []), "abc123");
+  const a = reviewerRevisionKey(null, "ws1", [{ path: "draft.md", status: "M", additions: 3, deletions: 1 }]);
+  const b = reviewerRevisionKey(null, "ws1", [{ path: "draft.md", status: "M", additions: 5, deletions: 1 }]);
+  assert.ok(a.startsWith("wt:ws1:"));
+  assert.notEqual(a, b);
+  assert.equal(a, reviewerRevisionKey(undefined, "ws1", [{ path: "draft.md", status: "M", additions: 3, deletions: 1 }]));
+});
+
+test("负责人还在工作区里跑时不自动请审稿人", () => {
+  const base = { stepKind: "writing", autoReviewEnabled: true, eligibleAgent: true, hasCachedReport: false, commitSha: "abc" };
+  assert.equal(shouldAutoRunReviewer(base), true);
+  assert.equal(shouldAutoRunReviewer({ ...base, ownerRunning: true }), false);
 });

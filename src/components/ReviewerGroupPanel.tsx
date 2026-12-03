@@ -24,6 +24,7 @@ export default function ReviewerGroupPanel({
   worktreePath,
   commitSha,
   changedFiles,
+  ownerRunning = false,
   onPrefillRule,
 }: {
   projectRoot: string;
@@ -33,11 +34,14 @@ export default function ReviewerGroupPanel({
   worktreePath: string;
   commitSha: string;
   changedFiles: string[];
+  /** 这一步的负责人还在这个工作区里跑：不自动审、手动审先提醒（它写文件会让只读校验误报） */
+  ownerRunning?: boolean;
   onPrefillRule?: (text: string) => void;
 }) {
   const [info, setInfo] = useState<ReviewerReadDto | null>(null);
   const [permits, setPermits] = useState<FigurePermitNoticeDto[]>([]);
   const [running, setRunning] = useState(false);
+
   const [open, setOpen] = useState(true);
   const autoRanKeyRef = useRef<string | null>(null);
 
@@ -68,6 +72,10 @@ export default function ReviewerGroupPanel({
   const runReview = useCallback(
     async (force: boolean) => {
       if (running || !worktreePath) return;
+      if (ownerRunning) {
+        toast("这一步的负责人还在这个工作区里跑，等它停下再请审稿人看", "info");
+        return;
+      }
       setRunning(true);
       try {
         const rep = await invoke<ReviewerReportDto>("reviewer_run", {
@@ -91,7 +99,7 @@ export default function ReviewerGroupPanel({
         setRunning(false);
       }
     },
-    [changedFiles, commitSha, projectRoot, running, stepKey, stepName, worktreePath],
+    [changedFiles, commitSha, ownerRunning, projectRoot, running, stepKey, stepName, worktreePath],
   );
 
   // §9：writing / final 步骤首次进入评审页时按设置自动看一遍（同提交 SHA 只触发一次）
@@ -106,12 +114,13 @@ export default function ReviewerGroupPanel({
         eligibleAgent: info.eligibleAgent,
         hasCachedReport: Boolean(info.report && info.report.commitSha === commitSha),
         commitSha,
+        ownerRunning,
       })
     ) {
       autoRanKeyRef.current = key;
       void runReview(false);
     }
-  }, [commitSha, info, runReview, running, stepKey, stepKind]);
+  }, [commitSha, info, ownerRunning, runReview, running, stepKey, stepKind]);
 
   async function toggleAuto(enabled: boolean) {
     try {

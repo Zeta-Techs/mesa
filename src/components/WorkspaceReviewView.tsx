@@ -148,7 +148,7 @@ import { readStoredNotes, REVIEW_NOTES_EVENT, storeNotes } from "../review-notes
 import { parseReviewItems, readResolvedReviewKeys, type ReviewNoteItem } from "../review-checklist";
 import ReviewNotesSidebar from "./ReviewNotesSidebar";
 import { IS_WINDOWS } from "../hotkeys";
-import { samePath } from "../path-utils";
+import { pathWithin, samePath } from "../path-utils";
 import CoachTip from "./CoachTip";
 import CheckList from "./CheckList";
 import OutlineCoverageCompare from "./OutlineCoverageCompare";
@@ -171,6 +171,7 @@ import AgentModelPicker from "./AgentModelPicker";
 import { toast } from "../toast";
 import { revealSectionText, sectionAnchorForLine } from "../md-toc";
 import { AGENTS } from "../types";
+import { reviewerRevisionKey } from "../reviewer";
 
 const OfficePreviewModal = lazy(() => import("./OfficePreviewModal"));
 
@@ -1268,6 +1269,12 @@ function LiveWorkspaceReviewView({
   const activeContext =
     !readOnlyRunReview && researchContext?.root === worktreePath ? researchContext : null;
   const opening = openedPath !== worktreePath;
+  // 这一步的负责人还在这个工作区里跑（审稿人不自动审、手动审先提醒）：只订一个布尔，不让终端状态变化重绘整页
+  const ownerRunningHere = useAppStore((s) =>
+    s.terminalRunInputs.some(
+      (r) => r.running && !r.shell && !!activeContext && pathWithin(r.cwd, activeContext.workspace.worktreePath, IS_WINDOWS),
+    ),
+  );
   // 告诉项目助手评审页正开着哪一步：这时问「这轮怎么样」「帮我看看」默认看这一步（关掉评审就清）
   useEffect(() => {
     if (!activeContext) return;
@@ -3566,8 +3573,9 @@ function LiveWorkspaceReviewView({
               stepKey={activeContext.step.workspaceName || activeContext.step.name}
               stepKind={currentStepKind ?? "other"}
               worktreePath={activeContext.workspace.worktreePath}
-              commitSha={reviewedShaRef.current ?? activeContext.workspace.id}
+              commitSha={reviewerRevisionKey(reviewedShaRef.current, activeContext.workspace.id, diff?.files ?? [])}
               changedFiles={(diff?.files ?? []).map((f) => f.path)}
+              ownerRunning={ownerRunningHere}
               onPrefillRule={(text) => setPrefillRule(text)}
             />
             <RememberRuleCard
