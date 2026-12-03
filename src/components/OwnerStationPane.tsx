@@ -190,7 +190,7 @@ export default function OwnerStationPane({
     <aside
       ref={asideRef}
       aria-label={`${member.shortName} 的工位与文件`}
-      className="flex h-full w-[320px] shrink-0 flex-col border-l border-hairline bg-canvas"
+      className="flex h-full w-[268px] shrink-0 flex-col border-l border-hairline bg-canvas xl:w-[310px]"
     >
       {/* 方案 D 顶栏：工位 + 文件 + 收起 */}
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-hairline px-2">
@@ -274,7 +274,7 @@ export default function OwnerStationPane({
           </div>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 space-y-4 overflow-auto px-3 py-3 text-xs">
+        <div className="ccode-rail-scroll min-h-0 flex-1 space-y-4 overflow-auto px-3 py-3 text-xs">
           {/* 1. 前置条件（R1：确定文献来源等前置前提放最前） */}
           {step.asksLitSource && (
             <section aria-label="确定文献来源">
@@ -531,9 +531,11 @@ export default function OwnerStationPane({
               </button>
             </div>
             {step.brief.trim() && (
-              <p className="line-clamp-4 rounded-lg bg-inset/50 px-2.5 py-2 text-micro leading-5 text-l2">
-                {step.brief.trim()}
-              </p>
+              <div className="rounded-lg bg-inset/50 px-2.5 py-2">
+                <p className="line-clamp-4 text-micro leading-5 text-l2">
+                  {step.brief.trim()}
+                </p>
+              </div>
             )}
             {decidedItems.length > 0 && (
               <ul className="mt-2 space-y-1">

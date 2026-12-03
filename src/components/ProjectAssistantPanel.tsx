@@ -140,6 +140,7 @@ export default function ProjectAssistantPanel({
   embedded = false,
   hideDesk = false,
   embeddedStreamTop,
+  embeddedHeaderExtra,
   onDispatched,
 }: {
   /** 停在同一个项目的项目页旁边：页头已经写着项目名，标题下不再写一遍 */
@@ -150,6 +151,8 @@ export default function ProjectAssistantPanel({
   hideDesk?: boolean;
   /** 嵌入模式下插在聊天流上方的内容（如开场卡、线程卡列表） */
   embeddedStreamTop?: ReactNode;
+  /** 嵌入模式下放在顶栏右侧工具前的附加按钮（如「请几位研讨…」） */
+  embeddedHeaderExtra?: ReactNode;
   /** 派出派活单 / 补料单后通知宿主刷新线程 */
   onDispatched?: () => void;
   /** 用户此刻在看哪（「项目页 · HER催化综述 ·「定时任务」页签」）：提问时附上，问「这个提示什么意思」时它知道「这个」在哪 */
@@ -440,12 +443,14 @@ export default function ProjectAssistantPanel({
   }, [endEl]);
 
   useEffect(() => {
+    // 没问过时停在顶部，避免把嵌入模式顶部的快捷交代栏和引导卡滚出视野
+    if (turns.length === 0 && !busy && !error) return;
     endRef.current?.scrollIntoView({ block: "end" });
   }, [turns.length, busy, error]);
 
   // 流式出字 / 换步骤时只有本来就在底部才跟着滚；往上翻看旧记录时不抢滚动条
   useEffect(() => {
-    if (atEnd) endRef.current?.scrollIntoView({ block: "end" });
+    if (atEnd && (liveText || liveStep)) endRef.current?.scrollIntoView({ block: "end" });
   }, [liveText, liveStep, atEnd]);
 
   useEffect(() => {
@@ -1479,10 +1484,10 @@ export default function ProjectAssistantPanel({
           </div>
         )}
       </div>
-      {embedded && embeddedStreamTop && <div className="mb-4">{embeddedStreamTop}</div>}
+      {embedded && embeddedStreamTop && <div className="mb-3">{embeddedStreamTop}</div>}
       {empty ? (
         embedded ? (
-          <div className="px-1 pt-2">
+          <div className="px-1 pt-1">
             <p className="text-xs text-l3">可以直接问项目里的进展、问题，或交代要做的事：</p>
             <ul className="-mx-2 mt-2 space-y-0.5">
               {asks.map((a) => (
@@ -1688,17 +1693,20 @@ export default function ProjectAssistantPanel({
     if (!open || !projectPath) return null;
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline px-4">
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline px-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            <MesaBuddy size={20} pose={headPose} prop={busy || error || cheer ? null : mood.prop} />
+            <MesaBuddy size={18} pose={headPose} prop={busy || error || cheer ? null : mood.prop} />
             <span className="truncate text-xs font-medium text-l2">项目群对话</span>
           </div>
-          {headerTools}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {embeddedHeaderExtra}
+            {headerTools}
+          </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto px-4 pb-6 pt-3">
+        <div className="ccode-chat-scroll min-h-0 flex-1 overflow-auto px-3.5 pb-5 pt-2.5">
           {bodyContent}
         </div>
-        <div className="shrink-0 border-t border-hairline px-4 py-2.5">
+        <div className="shrink-0 border-t border-hairline px-3.5 py-2.5">
           {composer}
         </div>
       </div>

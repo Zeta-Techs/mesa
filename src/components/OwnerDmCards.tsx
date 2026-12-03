@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Copy,
   FileText,
   Play,
@@ -78,6 +80,11 @@ export function OwnerDecisionCard({
   );
   const [editingQ, setEditingQ] = useState<string | null>(null);
   const [customDraft, setCustomDraft] = useState<Record<string, string>>({});
+  // 全部已定且条目较多时默认收起成一行，避免把整个私聊对话区顶出首屏
+  const [expanded, setExpanded] = useState(
+    () => unanswered.length > 0 || decidedItems.length <= 4,
+  );
+  const showDecidedList = expanded || unanswered.length > 0 || Boolean(editingQ);
 
   const stepDecisions = step.decisions ?? [];
   if (stepDecisions.length === 0 && decidedItems.length === 0) return null;
@@ -105,36 +112,58 @@ export function OwnerDecisionCard({
   return (
     <section
       aria-label="决策与已定方向"
-      className="ccode-well rounded-xl px-3.5 py-3 text-xs"
+      className="ccode-well rounded-xl px-3.5 py-2.5 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <Sparkles size={13} strokeWidth={1.8} className="text-cta" aria-hidden="true" />
-          <h3 className="font-medium text-l1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Sparkles size={13} strokeWidth={1.8} className="shrink-0 text-cta" aria-hidden="true" />
+          <h3 className="truncate font-medium text-l1">
             {unanswered.length > 0
               ? `开工前还有 ${unanswered.length} 件事要拍板`
-              : "已定方向总表"}
+              : `已定方向总表 · ${decidedItems.length} 项`}
           </h3>
           {step.decisionMode === "hard_pause" && unanswered.length > 0 && (
-            <span className="rounded bg-warn-bg px-1.5 py-0.5 text-micro text-warn-text">
+            <span className="shrink-0 rounded bg-warn-bg px-1.5 py-0.5 text-micro text-warn-text">
               必答
             </span>
           )}
         </div>
-        {recommended.length > 0 && (
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void applyAllRecommended()}
-            className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
-          >
-            剩下的都按建议（{recommended.length}）
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {unanswered.length === 0 && decidedItems.length > 4 && (
+            <button
+              type="button"
+              aria-expanded={showDecidedList}
+              onClick={() => setExpanded((v) => !v)}
+              className={`${ghostActionClass} !h-6 gap-0.5 !px-2 !text-micro`}
+            >
+              {showDecidedList ? (
+                <>
+                  <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
+                  <span>收起</span>
+                </>
+              ) : (
+                <>
+                  <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" />
+                  <span>展开查看</span>
+                </>
+              )}
+            </button>
+          )}
+          {recommended.length > 0 && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void applyAllRecommended()}
+              className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
+            >
+              剩下的都按建议（{recommended.length}）
+            </button>
+          )}
+        </div>
       </div>
 
       {/* K6：已定方向紧凑汇总（按已定：… · 改） */}
-      {decidedItems.length > 0 && (
+      {showDecidedList && decidedItems.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5" aria-label="已定方向条目">
           {decidedItems.map((item) => {
             const rawStepQ = item.source === "step" ? item.key.slice("step:".length) : null;
@@ -148,8 +177,8 @@ export function OwnerDecisionCard({
                 className="inline-flex max-w-full items-center gap-1 rounded-md border border-hairline bg-canvas px-2 py-0.5 text-micro text-l2"
               >
                 <Check size={11} strokeWidth={2} className="shrink-0 text-ok-text" aria-hidden="true" />
-                <span className="text-l3">按已定：</span>
-                <span className="truncate font-medium text-l1" title={`${item.label}：${displayVal}`}>
+                <span className="shrink-0 whitespace-nowrap text-l3">按已定：</span>
+                <span className="min-w-0 truncate font-medium text-l1" title={`${item.label}：${displayVal}`}>
                   {item.label} · {displayVal}
                 </span>
                 {rawStepQ && (
@@ -159,7 +188,7 @@ export function OwnerDecisionCard({
                     onClick={() =>
                       setEditingQ((cur) => (cur === rawStepQ ? null : rawStepQ))
                     }
-                    className="ml-0.5 shrink-0 text-l3 underline-offset-2 hover:text-l1 hover:underline"
+                    className="ml-0.5 shrink-0 whitespace-nowrap text-l3 underline-offset-2 hover:text-l1 hover:underline"
                   >
                     改
                   </button>

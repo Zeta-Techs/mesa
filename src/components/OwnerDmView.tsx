@@ -926,22 +926,22 @@ export default function OwnerDmView({
     >
       {/* 主区：顶栏 + 私聊流 + 输入框与底栏 */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* 顶栏（§22.1 / 12-02 三钮规范：无 >_，终端收进 ⋯） */}
-        <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-3 py-2">
+        {/* 顶栏（§22.1 / 12-02 三钮规范：单行 h-9 与右栏工位顶线齐平，无 >_，终端收进 ⋯） */}
+        <header className="flex h-9 shrink-0 items-center gap-2 border-b border-hairline px-3">
           <button
             type="button"
             onClick={onBackToGroup}
-            className={`${ghostActionClass} !h-7 gap-1 !px-2`}
+            className={`${ghostActionClass} !h-7 shrink-0 gap-1 whitespace-nowrap !px-2`}
             title="回到项目群"
           >
             <ArrowLeft size={13} strokeWidth={1.8} aria-hidden="true" />
             <span>项目群</span>
           </button>
 
-          <span className="text-micro text-l4" aria-hidden="true">/</span>
+          <span className="shrink-0 text-micro text-l4" aria-hidden="true">/</span>
 
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro font-medium text-l1">
+          <div className="flex min-w-0 shrink items-center gap-1.5">
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-seg-sel text-micro font-medium text-l1">
               {member.avatar}
             </span>
             <h2 className="truncate text-xs font-semibold text-l1">
@@ -952,9 +952,9 @@ export default function OwnerDmView({
             )}
           </div>
 
-          {/* 迷你成员切丸 */}
+          {/* 迷你成员切丸（宽屏才展开，1100px 窗口左侧栏已列全部成员，不和右侧主按钮抢一行） */}
           <div
-            className="hidden items-center gap-1 lg:flex"
+            className="ccode-rail-scroll hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto xl:flex"
             aria-label="切换步骤负责人"
           >
             {overview.members.map((m) => {
@@ -965,7 +965,7 @@ export default function OwnerDmView({
                   type="button"
                   onClick={() => onSwitchMember(m.stepIndex)}
                   title={`${m.stepN}. ${m.name}${m.stateLabel ? `（${m.stateLabel}）` : ""}`}
-                  className={`inline-flex h-5 items-center rounded-full px-2 text-micro transition-colors ${
+                  className={`inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-full px-2 text-micro transition-colors ${
                     current
                       ? "bg-seg-sel font-medium text-l1"
                       : "text-l4 hover:bg-hover hover:text-l1"
@@ -1088,7 +1088,7 @@ export default function OwnerDmView({
         </header>
 
         {/* 中区私聊流 */}
-        <div className="min-h-0 flex-1 space-y-3 overflow-auto px-4 py-3">
+        <div className="ccode-chat-scroll min-h-0 flex-1 space-y-3 overflow-auto px-4 py-3">
           {loading && !dm ? (
             <LoadingRows />
           ) : error ? (
