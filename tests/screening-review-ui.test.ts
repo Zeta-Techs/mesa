@@ -214,7 +214,7 @@ test("检索步评审先出待确认与筛选决定，不重复摊 included.md",
     DOMMatrix: class { multiplySelf() { return this; } preMultiplySelf() { return this; } invertSelf() { return this; } translateSelf() { return this; } scaleSelf() { return this; } multiply() { return this; } inverse() { return this; } },
     requestAnimationFrame: (fn: () => void) => { fn(); return 0; },
     cancelAnimationFrame: () => {},
-    __reviewStore: { setPage() {}, setSelectProjectReq() {}, setFilePreviewReq() {}, setPendingTerminal() { throw new Error("no run expected"); }, runningScripts: {} },
+    __reviewStore: { setPage() {}, setSelectProjectReq() {}, setFilePreviewReq() {}, setPendingTerminal() { throw new Error("no run expected"); }, runningScripts: {}, terminalRunInputs: [] },
   })) {
     restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
