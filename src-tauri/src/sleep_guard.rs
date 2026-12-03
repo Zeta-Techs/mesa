@@ -41,6 +41,12 @@ impl GuardState {
         let need = self.active();
         #[cfg(all(target_os = "macos", not(test)))]
         {
+            // caffeinate 被外部杀掉（活动监视器、kill）后句柄还在：先收掉，下面按需重开
+            if let Some(child) = self.caffeinate.as_mut() {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    self.caffeinate = None;
+                }
+            }
             if need && self.caffeinate.is_none() {
                 let mut cmd = crate::process::background_command("/usr/bin/caffeinate");
                 cmd.args(["-i", "-w", &std::process::id().to_string()])

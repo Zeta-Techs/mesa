@@ -21,23 +21,31 @@ export function useRunActivity(): RunActivitySummary {
   return runActivitySummary(inputs, liveCount);
 }
 
-/** K2 全应用防睡眠同步：把当前运行中的会话数同步给后端引用计数守卫，返回防睡眠是否处于生效态 */
-function useSleepGuardSync(runningCount: number): boolean {
-  const [awakeActive, setAwakeActive] = useState(false);
+/** K2 全应用防睡眠同步：把当前运行中的会话数同步给后端引用计数守卫，生效态写进 store。
+ *  必须挂在常驻处（App 顶层）：运行活动芯片在侧栏展开态根本不渲染，挂在它身上会漏报、切换外形时还会把旧计数留在后端；
+ *  卸载时（窗口关闭前）报 0，后端不留残值 */
+export function useSleepGuardSync(): void {
+  const running = useRunActivity().running;
+  const setActive = useAppStore((s) => s.setSleepGuardActive);
   useEffect(() => {
     let cancelled = false;
-    invoke<boolean>("sleep_guard_set_interactive", { activeRuns: runningCount })
+    invoke<boolean>("sleep_guard_set_interactive", { activeRuns: running })
       .then((active) => {
-        if (!cancelled) setAwakeActive(Boolean(active));
+        if (!cancelled) setActive(Boolean(active));
       })
       .catch(() => {
-        if (!cancelled) setAwakeActive(false);
+        if (!cancelled) setActive(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [runningCount]);
-  return awakeActive;
+  }, [running, setActive]);
+  useEffect(
+    () => () => {
+      void invoke("sleep_guard_set_interactive", { activeRuns: 0 }).catch(() => {});
+    },
+    [],
+  );
 }
 
 /** 运行活动入口：一枚芯片报「谁在跑 / 谁在等你」，点开是 Agent 列表、点行直达那段对话。
@@ -53,7 +61,7 @@ export function RunActivityButton({
   tabIndex?: number;
 }) {
   const summary = useRunActivity();
-  const awakeActive = useSleepGuardSync(summary.running);
+  const awakeActive = useAppStore((s) => s.sleepGuardActive);
   const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(
     null,
   );

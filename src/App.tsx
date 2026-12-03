@@ -116,7 +116,7 @@ import { isLightTheme } from "./themes";
 import ProjectTree, { TitlebarProjectChip } from "./components/ProjectTree";
 import { openNewProject } from "./project-add";
 import { samePath } from "./path-utils";
-import { RunActivityButton } from "./components/RunActivity";
+import { RunActivityButton, useSleepGuardSync } from "./components/RunActivity";
 import { shellContextPlacement, shellMode } from "./shell-context";
 import RunCaret from "./components/RunCaret";
 import { RailPeek, useRailPeekTrigger } from "./components/RailPeek";
@@ -528,6 +528,8 @@ function App() {
   };
   // 运行状态镜像（任意页面可见）：播报与待确认提醒用；运行计数统一走 useRunActivity（shell-context 口径）
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
+  // K2 防睡眠：常驻同步运行中的会话数（不随运行活动芯片的显隐走）
+  useSleepGuardSync();
 
   // 跑完了没看的对话（chat-unread.ts，2026-10-24）：这一轮做完那一刻你没在看它就记一笔，看到就消。
   // 「在看」= 在运行页、是正看着的那段、Mesa 在前台；切回前台的那一下也要再算一次

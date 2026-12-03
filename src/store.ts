@@ -933,6 +933,9 @@ interface AppState {
   /** 当前正在查看的负责人私聊（供侧栏高亮当前负责人行） */
   activeOwnerDm: { projectRoot: string; stepIndex: number } | null;
   setActiveOwnerDm: (cur: { projectRoot: string; stepIndex: number } | null) => void;
+  /** K2 防睡眠是否在生效（App 常驻的 useSleepGuardSync 写，运行活动芯片读） */
+  sleepGuardActive: boolean;
+  setSleepGuardActive: (active: boolean) => void;
   /** 项目助手（2026-11-04 改成全局：工作台、项目页、红色报错提示都能叫出来；App 里的 ProjectAssistantHost 唯一消费）。
    *  question 有值 = 打开就问（nonce 变了才再问），focus = 「这次重点」 */
   assistantReq: {
@@ -1435,6 +1438,8 @@ export const useAppStore = create<AppState>((set, get) => {
   setOwnerDmReq: (req) => set({ ownerDmReq: req }),
   activeOwnerDm: null,
   setActiveOwnerDm: (cur) => set({ activeOwnerDm: cur }),
+  sleepGuardActive: false,
+  setSleepGuardActive: (active) => set({ sleepGuardActive: active }),
   assistantReq: null,
   openAssistant: (path, question, focus) =>
     set((st) => ({ assistantReq: { path, question, focus: focus ?? null, nonce: (st.assistantReq?.nonce ?? 0) + 1 }, dockFront: "assistant" })),
