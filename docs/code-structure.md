@@ -386,7 +386,7 @@ components/ReviewNotesSidebar.tsx  # 评审页右侧「批注与验改」栏（W
 components/FileKindFilters.tsx  # 文件页类型筛选胶囊（ProjectFilesView 唯一消费者）：全/文档/表格/幻灯/PDF/图片/其他带计数（OFFICE_FILTERS 在 work-mode.ts），「最近修改」是与类型筛选互斥的单选；只写字不画图标（2026-10-26 用户拍板：类型图标行与页面图标同形、一排里图标和字混着认不准）
 components/FolderGroupedList.tsx  # 按文件夹分组的资源列表通用件（ResourceListSection、LitWatchCard 共用）：folder-groups.ts 建树、展开状态按 scope 记 localStorage、reveal 展开父链揭示指定路径；useFolderChrome = 展开状态共享 hook，ListPreviewToggle = 列表⇄预览切换钮
 components/PortsSection.tsx  # 编程项目页「端口」区（CodingProjectView 唯一挂载）：list_listening_ports 按仓库根过滤（filterPortsForRepo），按归属着点（工作区/项目/范围/其他），kill_port_process 终止——非 Mesa 起的进程先危险确认；无端口无错误整块不渲染
-components/ProjectAgentsView.tsx  # 项目页「Agents」页签（WorkspacesPage 唯一挂载）：每家一行设项目默认连接/模型、槽位专属绑定（精读 reader、问 AI discuss、项目对话 chat，槽位清单与后端 PROJECT_AGENT_BINDING_SLOTS 同源）、步骤槽与悬空坏行、定时任务各自一条连接（写 schedules.json 不进项目槽位）、一键「全部跟随默认」；名册与解析单一出处 project-agents.ts（tests/project-agents-ui.test.ts）
+components/ProjectAgentsView.tsx  # 项目页「成员」页签（WorkspacesPage 唯一挂载）：三种团同一段序 项目默认 → 项目助手（含动手）→ 工作单元（科研步骤成员 / 目标 / 开工）→ 专家（三种团都有，编程办公只读）→ 其他用途（精读 reader、问 AI discuss、项目对话 chat，槽位清单与后端 PROJECT_AGENT_BINDING_SLOTS 同源）→ 定时任务（写 schedules.json 不进项目槽位）→ 遗留；步骤槽与悬空坏行、页头一键「全部跟随默认」；名册与解析单一出处 project-agents.ts（tests/project-agents-ui.test.ts）
 components/ProjectSurfaceTabs.tsx  # 项目面页签条（WorkspacesPage）：页签集合按工作方式出（project-surface.ts projectSurfaceTabsForMode：三种团同序 工作面 / 文件 / 定时任务 / 成员，第一个名同侧栏入口行；framed = 这一页自己是满高框，目标页用）；方向键只挪焦点不切换——几个页签各自拉真实数据，按住扫过一排会连发请求，Enter/Space 才切；键盘数学在 tab-keys.ts（tests/tab-keys.test.ts）
                              # Agent 产物（与终端树同一套，监听失败退回手动刷新）；刷新 = 根 + 已展开目录全部重读；
                              # 预览三宿主（侧栏/窄屏/窗口弹层）同屏只挂一份（窗口态侧栏不双挂）；未保存编辑在换文件/
@@ -612,7 +612,7 @@ reviewer.ts                # 只读审稿人、长期要求沉淀与 K12 转载�
 components/ReviewerGroupPanel.tsx  # 评审页只读审稿人意见组与 K12 原图转载许可提前提醒面板（tests/reviewer-ui.test.ts）
 components/RememberRuleCard.tsx    # §7.7 / #63「记住你的口径」长期要求沉淀卡，支持同步写入自定义任务包或引导 SavePackModal 另存（tests/reviewer-ui.test.ts）
 experts.ts                 # 项目顾问与流程外专家纯逻辑（P4 §17.6–17.7 / 附录 A）：DTO 镜像、6 位上限、只读边界与禁止键剥除文案（tests/experts.test.ts）
-components/AddExpertModal.tsx      # 成员页签「＋ 请一位专家」三入口弹框：内置挑选 / 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示剥除字段）/ 自定义填写（tests/experts-ui.test.ts）
+components/AddExpertModal.tsx      # 成员页签「＋ 添加专家」三入口弹框：内置挑选 / 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示剥除字段）/ 自定义填写；allowSpecialist=false（没有科研步骤的项目）只请只读的，能动手的按只读落盘（tests/experts-ui.test.ts、tests/project-agents-ui.test.ts）
 components/GroupConsultCard.tsx    # 项目群只读研讨线程卡（§17.5）：展示参与人数、回答进度、每位一句结论与同模型族提示，不总结不投票（tests/experts-ui.test.ts）
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
 specialist-run.ts          # 单路活真正开工：后端持锁认领 → 走项目助手「另起目标」同一条路（隔离副本 + 无头，退回终端）→ 回填目标 id 或失败原因；停掉时先停后台无头运行

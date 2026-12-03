@@ -25,17 +25,22 @@ type TabMode = "builtin" | "import" | "custom";
  * ① 从内置挑选（4 位只读顾问 + 4 位流程外专家）；
  * ② 导入现成角色文件（`.claude/agents/*.md` / `.codex/agents/*.toml`，自动剥除 model/tools/sandbox 并明示）；
  * ③ 自定义 / 按助手起草填入保存进 `.ccode/experts/<id>.md`。
+ * 编程、办公项目（没有科研步骤）只请只读的：能动手的专家只在项目群里接活，那里的活走开工单 / 派活单
+ * （docs/design-team-project-shell.md §3 ⑥）——内置里不列能动手的，导入的按只读请进来，自定义不给「能动手」。
  */
 export default function AddExpertModal({
   open,
   projectRoot,
   existingIds,
+  allowSpecialist = true,
   onClose,
   onSaved,
 }: {
   open: boolean;
   projectRoot: string;
   existingIds: string[];
+  /** false：只请只读专家（编程、办公项目） */
+  allowSpecialist?: boolean;
   onClose: () => void;
   onSaved: (expert: ExpertDto) => void;
 }) {
@@ -63,6 +68,8 @@ export default function AddExpertModal({
   }, [open]);
 
   const atCap = existingIds.length >= MAX_PROJECT_EXPERTS;
+  const shownCatalog = allowSpecialist ? catalog : catalog.filter((item) => item.role !== "specialist");
+  const importDraft = importPreview ? fitRole(importPreview.draft, allowSpecialist) : null;
 
   async function saveDraft(draft: ExpertDto) {
     if (busy) return;
@@ -70,7 +77,7 @@ export default function AddExpertModal({
     try {
       const saved = await invoke<ExpertDto>("experts_save", {
         projectRoot,
-        draft,
+        draft: fitRole(draft, allowSpecialist),
       });
       toast(`已请「${saved.name}」进入本项目（${saved.relPath ?? ".ccode/experts/"}）`, "success");
       onSaved(saved);
@@ -120,6 +127,11 @@ export default function AddExpertModal({
           {MAX_PROJECT_EXPERTS} 位）。文件存放在 <code className="font-mono">.ccode/experts/</code>
           ，不写模型与密钥，用哪家连接在成员页绑定。
         </p>
+        {!allowSpecialist && (
+          <p className="text-micro text-l3">
+            这个项目的专家都是只读的：只给意见，不改任何文件；要动手的活在项目对话里起草开工单或派活单。
+          </p>
+        )}
 
         <div className="flex items-center gap-1.5 border-b border-hairline pb-2" role="tablist">
           {(
@@ -149,7 +161,7 @@ export default function AddExpertModal({
 
         {tab === "builtin" && (
           <ul className="grid max-h-[52vh] grid-cols-1 gap-2 overflow-auto pr-1 sm:grid-cols-2">
-            {catalog.map((item) => {
+            {shownCatalog.map((item) => {
               const already = existingIds.includes(item.id);
               return (
                 <li
@@ -216,17 +228,20 @@ export default function AddExpertModal({
               </button>
             </div>
 
-            {importPreview && (
+            {importPreview && importDraft && (
               <div className="space-y-2 rounded-xl border border-hairline p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-l1">
-                    {importPreview.draft.name}（{importPreview.draft.id}）
+                    {importDraft.name}（{importDraft.id}）
                   </span>
                   <span className="rounded-full bg-inset px-2 py-0.5 text-micro text-l3">
-                    {expertRoleLabel(importPreview.draft.role)}
+                    {expertRoleLabel(importDraft.role)}
                   </span>
                 </div>
-                <p className="text-micro text-l2">{importPreview.draft.summary}</p>
+                <p className="text-micro text-l2">{importDraft.summary}</p>
+                {importDraft.role !== importPreview.draft.role && (
+                  <p className="text-micro text-l3">原文件是能动手的角色，这个项目里按只读请进来。</p>
+                )}
                 {formatStrippedNotice(importPreview.strippedFields) && (
                   <p className="flex items-start gap-1.5 rounded-lg border border-warn-text/30 px-2.5 py-1.5 text-micro text-warn-text">
                     <ShieldAlert size={13} strokeWidth={1.8} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -237,7 +252,7 @@ export default function AddExpertModal({
                   <button
                     type="button"
                     disabled={busy || atCap}
-                    onClick={() => void saveDraft(importPreview.draft)}
+                    onClick={() => void saveDraft(importDraft)}
                     className={`${compactPrimaryActionClass} disabled:opacity-50`}
                   >
                     确认添加
@@ -256,8 +271,8 @@ export default function AddExpertModal({
               void saveDraft({
                 id: id.trim() || `expert-${Date.now().toString(36)}`,
                 name: name.trim(),
-                role,
-                permission: role === "specialist" ? "work" : "discuss",
+                role: allowSpecialist ? role : "advisor",
+                permission: allowSpecialist && role === "specialist" ? "work" : "discuss",
                 summary: summary.trim(),
                 boundary: boundary.trim(),
                 deliver: "",
@@ -283,6 +298,7 @@ export default function AddExpertModal({
                 className={fieldClass}
               />
             </div>
+            {allowSpecialist ? (
             <div className="flex items-center gap-4 text-micro text-l2">
               <label className="inline-flex cursor-pointer items-center gap-1.5">
                 <input
@@ -309,6 +325,9 @@ export default function AddExpertModal({
                 <span>能动手（在隔离副本里做单件活，验收后写回）</span>
               </label>
             </div>
+            ) : (
+              <p className="text-micro text-l2">只读（只问事、审阅）</p>
+            )}
             <input
               required
               aria-label="一句话职责"
@@ -350,4 +369,17 @@ export default function AddExpertModal({
       </div>
     </Modal>
   );
+}
+
+/** 只请只读专家的项目：能动手的角色按只读请进来（边界改成只读那句，不带隔离副本的交付与目录） */
+function fitRole(draft: ExpertDto, allowSpecialist: boolean): ExpertDto {
+  if (allowSpecialist || draft.role !== "specialist") return draft;
+  return {
+    ...draft,
+    role: "advisor",
+    permission: "discuss",
+    boundary: "只读提供意见，绝不修改项目文件",
+    deliver: "",
+    scopeDirs: [],
+  };
 }

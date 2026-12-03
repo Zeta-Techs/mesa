@@ -14,7 +14,7 @@ import type { CodingOverviewDto, ProjectDto } from "../types";
 import ProjectAssistantPanel, { type AssistantAsk } from "./ProjectAssistantPanel";
 import CodingOverviewPane from "./CodingOverviewPane";
 import RunCaret from "./RunCaret";
-import { iconActionClass } from "./PageFrame";
+import { ghostActionClass, iconActionClass } from "./PageFrame";
 import { useEmbeddedAssistantSlot, useTodayProjectUsage } from "./use-project-page-hooks";
 
 /**
@@ -199,6 +199,16 @@ export default function CodingTeamView({
             ask={assistantAsk}
             where={`编程 · ${project.name}`}
             embeddedToolsHost={view === "chat" ? toolsHost : null}
+            embeddedHeaderExtra={
+              <button
+                type="button"
+                onClick={() => useAppStore.getState().openConsult({ projectRoot: project.path })}
+                className={`${ghostActionClass} !h-6 whitespace-nowrap !px-2 !text-micro`}
+                title="请 2–4 家模型对这个项目开一场只读研讨，谁都不改文件"
+              >
+                请几位研讨…
+              </button>
+            }
             embeddedMenuExtra={[
               { key: "refresh", label: "刷新分支", title: "重新读取分支与工作树", onSelect: () => setTick((n) => n + 1) },
             ]}

@@ -46,6 +46,8 @@ async function renderView(options: {
   tasks?: ProjectAgentTaskRef[];
   pipelineSteps?: { name: string; skills?: string[] }[];
   combo?: { injectEffortAllowed?: boolean; effortLevels?: string[] };
+  experts?: Array<Record<string, unknown>>;
+  catalog?: Array<Record<string, unknown>>;
   write?: (command: string) => Promise<void>;
 } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
@@ -54,6 +56,9 @@ async function renderView(options: {
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
+    // 添加专家弹框（Modal）挂载时要
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
@@ -77,6 +82,9 @@ async function renderView(options: {
         if (command === "list_schedules") return [];
         if (command === "agent_capabilities") return [];
         if (command === "coding_overview") return { worktrees: [] };
+        if (command === "experts_list") return options.experts ?? [];
+        if (command === "experts_builtin_catalog") return options.catalog ?? [];
+        if (command === "delegation_read") return null;
         // B1 流程步骤组：挂载读一次步骤清单（组件 catch 降级，这里正常回）
         if (command === "read_project_config") {
           return { config: { steps: options.pipelineSteps ?? [] }, warnings: [] };
@@ -566,4 +574,60 @@ test("项目默认面板可设思考强度与权限预设，名册上出预设�
   } finally {
     await view.close();
   }
+});
+
+// 三期（docs/design-team-project-shell.md §3 ⑥）：三种团的成员页同一个顺序——项目默认 → 项目助手 → 工作单元 → 专家 → 其他用途
+const sectionOrder = (host: HTMLElement) =>
+  Array.from(host.querySelectorAll("h2")).map((h) => (h.textContent ?? "").replace(/（.*$/, ""));
+
+test("成员页三种团同一顺序：项目默认 → 项目助手 → 工作单元 → 专家 → 其他用途；一键跟随默认在页头", async () => {
+  const coding = await renderView();
+  assert.deepEqual(sectionOrder(coding.host), ["本项目用哪家 Agent", "项目助手", "开工", "专家", "其他用途"]);
+  coding.button("全部跟随项目默认");
+  await coding.close();
+
+  const office = await renderView({ project: { workMode: "office" } });
+  assert.deepEqual(sectionOrder(office.host), ["本项目用哪家 Agent", "项目助手", "工作目标", "专家", "其他用途"]);
+  await office.close();
+
+  const research = await renderView({
+    project: { workMode: "research" },
+    pipelineSteps: [{ name: "文献检索" }],
+  });
+  assert.deepEqual(sectionOrder(research.host), ["本项目用哪家 Agent", "项目助手", "科研步骤成员", "专家", "其他用途"]);
+  const text = research.host.textContent ?? "";
+  assert.ok(text.includes("项目助手 · 动手"), "有步骤的科研项目：动手跟项目助手放一段");
+  assert.ok(text.indexOf("项目助手 · 动手") < text.indexOf("科研步骤成员"));
+  assert.ok(text.includes("审稿人（只读）"), "审稿人留在科研步骤成员里");
+  await research.close();
+});
+
+test("编程项目也能请专家：只请只读的，内置里不列能动手的，自定义没有「能动手」，已有的能动手专家不给动手连接", async () => {
+  const view = await renderView({
+    experts: [
+      { id: "sec", name: "安全审查", role: "specialist", permission: "work", summary: "看漏洞", boundary: "", deliver: "", scopeDirs: [], instructions: "x" },
+    ],
+    catalog: [
+      { id: "code-review", name: "代码审查", role: "advisor", permission: "discuss", summary: "看改动", boundary: "只读", deliver: "", scopeDirs: [], instructions: "x" },
+      { id: "fixer", name: "修复专员", role: "specialist", permission: "work", summary: "动手修", boundary: "隔离副本", deliver: "", scopeDirs: [], instructions: "x" },
+    ],
+  });
+  const text = () => view.host.ownerDocument.body.textContent ?? "";
+  assert.ok(text().includes("专家（已添加 1/"));
+  assert.ok(text().includes("常请代码审查、安全审查"));
+  assert.ok(text().includes("这个项目里按只读请他给意见"));
+  assert.ok(!text().includes("安全审查 · 动手连接"), "编程项目里能动手的专家不给动手连接");
+
+  await view.click("＋ 添加专家");
+  assert.ok(text().includes("这个项目的专家都是只读的"));
+  assert.ok(text().includes("代码审查"));
+  assert.ok(!text().includes("修复专员"), "内置里能动手的不列");
+  await view.act(async () =>
+    Array.from(view.host.ownerDocument.querySelectorAll("button"))
+      .find((b) => b.textContent?.includes("自定义填写"))!
+      .click(),
+  );
+  assert.ok(!text().includes("能动手（在隔离副本里做单件活"), "自定义不给「能动手」");
+  assert.ok(text().includes("只读（只问事、审阅）"));
+  await view.close();
 });
