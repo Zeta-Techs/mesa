@@ -6,6 +6,8 @@ import { useAppStore } from "../store";
 import type { GatewayBalanceDto, PlanQuotaDto } from "../types";
 import {
   profileQuotaKind,
+  QUOTA_TICKS,
+  quotaFilledTicks,
   resolveChatQuotaView,
   shortWindowTag,
   type ChatQuotaTone,
@@ -18,6 +20,7 @@ import {
   planResetClock,
   planResetRemain,
   planWindowLabel,
+  planWindowLimitLabel,
 } from "../plan-quota";
 import {
   formatBalanceAmount,
@@ -138,18 +141,34 @@ function textToneClass(tone: ChatQuotaTone): string {
   return "text-l3";
 }
 
-/** 浮层横条：正常档用主强调色（与用量页订阅卡同色），警示 / 危急换语义色 */
+/** 浮层刻度条：正常档固定语义绿（2026-12-03 用户：有的主题强调色偏粉 / 橙，会和黄、红撞上），
+ *  警示 / 危急换语义黄、红；底栏圆环平时仍是灰色 */
 function barToneClass(tone: ChatQuotaTone): string {
   if (tone === "danger") return "bg-err-text";
   if (tone === "warn") return "bg-caution-text";
-  return "bg-cta";
+  return "bg-ok-text";
+}
+
+/** 剩余量刻度条（2026-12-03 用户给参考图）：一排细竖格，按剩余比例从左点亮，暗格是已用掉的 */
+function QuotaTicks({ remainPct, tone }: { remainPct: number; tone: ChatQuotaTone }) {
+  const lit = quotaFilledTicks(remainPct);
+  return (
+    <div aria-hidden="true" className="mt-1.5 flex h-2.5 gap-0.5">
+      {Array.from({ length: QUOTA_TICKS }, (_, i) => (
+        <span
+          key={i}
+          className={`h-full min-w-0 flex-1 rounded-[1px] ${i < lit ? barToneClass(tone) : "bg-l1/10"}`}
+        />
+      ))}
+    </div>
+  );
 }
 
 /**
- * 聊天底栏「订阅用量 / 网关余额」静默单环（2026-11-25 用户拍板 A 方案，与上下文圆环同形同色）：
- * - 套餐写已用：圆环与数字都是最紧窗口的已用比例，越满越接近上限；平时灰，警示 / 危急才着色；
- * - 账户钱包写余额、不画比例环（total 是累计充值，不是上限），用同尺寸钱包图标；只有限额密钥才画已用环；
- * - 悬停出轻量提示，点击弹出 .ccode-float-surface 精简玻璃浮层查看各窗剩余、倒计时与手动刷新；
+ * 聊天底栏「订阅用量 / 网关余额」静默单环（与上下文圆环同形同色）：
+ * - 套餐写剩余（2026-12-03 用户拍板，取代 11-25 的已用口径）：圆环与数字都是最紧窗口的剩余比例；平时灰，警示 / 危急才着色；
+ * - 账户钱包写余额、不画比例环（total 是累计充值，不是上限），用同尺寸钱包图标；只有限额密钥才画剩余环；
+ * - 悬停直出 .ccode-float-surface 浮层：标题「X 用量」+ 更新时间，每窗「N 限额」+ 剩余刻度条 +「剩余 N% …… 重置时刻」；
  * - 当前连接无套餐/钱包余量时自动隐藏，绝不占空位。
  */
 export default function ChatQuotaRing({
@@ -338,7 +357,7 @@ export default function ChatQuotaRing({
   const updatedText = walletUpdatedAgo(view.row.queriedAt, now);
 
   const ariaLabel = isPlan
-    ? `${planProviderLabel(view.row.provider)} ${planWindowLabel(view.primary.window)}已用 ${view.usedPct}%`
+    ? `${planProviderLabel(view.row.provider)} ${planWindowLabel(view.primary.window)}剩余 ${view.remainPct}%`
     : `${view.row.gatewayName} 钱包余额 ${walletLabel}`;
 
   const resetCardCount =
@@ -366,9 +385,9 @@ export default function ChatQuotaRing({
         onMouseLeave={handleLeave}
       >
         {isPlan ? (
-          <MicroRing ratio={view.usedPct / 100} />
+          <MicroRing ratio={view.remainPct / 100} />
         ) : view.ringUsedPct != null ? (
-          <MicroRing ratio={view.ringUsedPct / 100} />
+          <MicroRing ratio={(100 - view.ringUsedPct) / 100} />
         ) : (
           <Wallet aria-hidden="true" strokeWidth={2.2} className="size-3.5 shrink-0" />
         )}
@@ -379,7 +398,7 @@ export default function ChatQuotaRing({
         {/* 钱包可切成只留图标（余额低时图标照样变黄 / 红，金额在浮层里看） */}
         {(isPlan || !walletIconOnly) && (
           <span className="text-micro font-normal tabular-nums">
-            {isPlan ? `${view.usedPct}%` : walletLabel}
+            {isPlan ? `${view.remainPct}%` : walletLabel}
           </span>
         )}
       </button>
@@ -399,113 +418,115 @@ export default function ChatQuotaRing({
               role="dialog"
               aria-label="当前账号余量详情"
               onClick={(e) => e.stopPropagation()}
-              className="ccode-float-surface w-[16.5rem] rounded-xl border border-field p-3 text-left text-xs shadow-lg"
+              className="ccode-float-surface w-[17.5rem] rounded-xl border border-field p-3 text-left text-xs shadow-lg"
             >
-              {/* 浮层顶栏：品牌图标 + 名称 + 刷新 */}
-              <div className="flex items-center justify-between gap-2 border-b border-hairline pb-2">
-                <div className="flex min-w-0 items-center gap-1.5">
+              {/* 浮层顶栏（参考图式）：品牌图标 +「X 用量」、下一行更新时间；右侧套餐档位 + 刷新 */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-start gap-1.5">
                   {isPlan &&
                     (view.row.provider === "agy" ? (
-                      <AgentIcon agent="agy" label="Antigravity" size={14} />
+                      <span className="mt-px shrink-0">
+                        <AgentIcon agent="agy" label="Antigravity" size={14} />
+                      </span>
                     ) : (
                       vendorForPlanProvider(view.row.provider) && (
                         <VendorIcon
                           vendor={vendorForPlanProvider(view.row.provider)}
                           name={planProviderLabel(view.row.provider)}
-                          className="h-3.5 w-3.5 shrink-0"
+                          className="mt-px h-3.5 w-3.5 shrink-0"
                         />
                       )
                     ))}
-                  <span className="truncate font-medium text-l1">{titleText}</span>
-                  {levelText && (
-                    <span className="shrink-0 rounded-full bg-inset px-1.5 py-px text-micro text-l3">
-                      {levelText}
-                    </span>
-                  )}
-                  {/* 钱包写站点域名：网关名常和 Agent 同名（如「Codex」），读不出是哪个站 */}
-                  {walletDetail?.host && (
-                    <span
-                      className="min-w-0 truncate rounded-full bg-inset px-1.5 py-px text-micro text-l3"
-                      title={view.kind === "wallet" ? view.row.origin : undefined}
-                    >
-                      {walletDetail.host}
-                    </span>
-                  )}
+                  <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-medium text-l1">
+                        {isPlan ? `${titleText} 用量` : titleText}
+                      </span>
+                      {/* 钱包写站点域名：网关名常和 Agent 同名（如「Codex」），读不出是哪个站 */}
+                      {walletDetail?.host && (
+                        <span
+                          className="min-w-0 truncate rounded-full bg-inset px-1.5 py-px text-micro text-l3"
+                          title={view.kind === "wallet" ? view.row.origin : undefined}
+                        >
+                          {walletDetail.host}
+                        </span>
+                      )}
+                    </div>
+                    {updatedText && <div className="mt-0.5 text-micro text-l4">{updatedText}</div>}
+                  </div>
                 </div>
                 <div className="flex shrink-0 items-center">
-                {!isPlan && (
+                  {levelText && (
+                    <span className="mr-1 text-micro font-medium text-l3">{levelText}</span>
+                  )}
+                  {!isPlan && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !walletIconOnly;
+                        setWalletIconOnly(next);
+                        writeWalletIconOnly(next);
+                      }}
+                      title={walletIconOnly ? "底栏显示金额" : "底栏不显示金额"}
+                      aria-label={walletIconOnly ? "底栏显示金额" : "底栏不显示金额"}
+                      aria-pressed={walletIconOnly}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      {walletIconOnly ? (
+                        <EyeOff aria-hidden="true" className="h-3 w-3" />
+                      ) : (
+                        <Eye aria-hidden="true" className="h-3 w-3" />
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      const next = !walletIconOnly;
-                      setWalletIconOnly(next);
-                      writeWalletIconOnly(next);
-                    }}
-                    title={walletIconOnly ? "底栏显示金额" : "底栏不显示金额"}
-                    aria-label={walletIconOnly ? "底栏显示金额" : "底栏不显示金额"}
-                    aria-pressed={walletIconOnly}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+                    disabled={refreshing}
+                    onClick={() => void handleRefresh()}
+                    title="立即刷新余量"
+                    aria-label="立即刷新余量"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
                   >
-                    {walletIconOnly ? (
-                      <EyeOff aria-hidden="true" className="h-3 w-3" />
-                    ) : (
-                      <Eye aria-hidden="true" className="h-3 w-3" />
-                    )}
+                    <RefreshCw
+                      aria-hidden="true"
+                      className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`}
+                    />
                   </button>
-                )}
-                <button
-                  type="button"
-                  disabled={refreshing}
-                  onClick={() => void handleRefresh()}
-                  title="立即刷新余量"
-                  aria-label="立即刷新余量"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
-                >
-                  <RefreshCw
-                    aria-hidden="true"
-                    className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`}
-                  />
-                </button>
                 </div>
               </div>
 
-              {/* 浮层主体：各窗「标签 · 重置时刻 · 已用%」+ 已用横条（倒计时放悬停） 或 网关钱包余额 */}
+              {/* 浮层主体：各窗「N 限额」+ 剩余刻度条 +「剩余 N% …… 重置时刻」（倒计时放悬停） 或 网关钱包余额 */}
               {isPlan ? (
-                <div className="mt-2.5 space-y-3">
+                <div className="mt-3 space-y-3.5">
                   {view.windows.map((w) => {
-                    const usedPct = 100 - w.remainPct;
                     const resetAt = planResetClock(w.resetsAt, now);
                     const remain = planResetRemain(w.resetsAt, now);
                     const remPair = planRemainingQuotaPair(w.used, w.total);
                     return (
                       <div key={w.window}>
+                        {/* 积分 / 点数绝对值放标题行右侧：和下面的重置时刻挤一行会被截断 */}
                         <div className="flex items-baseline justify-between gap-2">
-                          <span className="truncate text-l2">{planWindowLabel(w.window)}已用</span>
-                          <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
-                            {resetAt && (
-                              <span
-                                className="text-micro text-l4"
-                                title={remain && remain !== resetAt ? remain : undefined}
-                              >
-                                {resetAt}
-                              </span>
-                            )}
-                            <span
-                              className={`font-medium ${w.tone === "ok" ? "text-l1" : textToneClass(w.tone)}`}
-                            >
-                              {usedPct}%
-                            </span>
+                          <span className="truncate text-l2">{planWindowLimitLabel(w.window)}</span>
+                          {remPair && (
+                            <span className="shrink-0 text-micro tabular-nums text-l4">剩余 {remPair}</span>
+                          )}
+                        </div>
+                        <QuotaTicks remainPct={w.remainPct} tone={w.tone} />
+                        <div className="mt-1.5 flex items-baseline justify-between gap-2 tabular-nums">
+                          <span
+                            className={`font-medium ${w.tone === "ok" ? "text-l1" : textToneClass(w.tone)}`}
+                          >
+                            剩余 {w.remainPct}%
                           </span>
+                          {resetAt && (
+                            <span
+                              className="shrink-0 text-micro text-l4"
+                              title={remain && remain !== resetAt ? remain : undefined}
+                            >
+                              {resetAt}
+                            </span>
+                          )}
                         </div>
-                        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-l1/10">
-                          <div
-                            className={`h-full rounded-full ${barToneClass(w.tone)}`}
-                            style={{ width: `${Math.max(usedPct > 0 ? 2 : 0, Math.min(100, usedPct))}%` }}
-                          />
-                        </div>
-                        {remPair && (
-                          <div className="mt-1 text-micro tabular-nums text-l4">剩余 {remPair}</div>
-                        )}
                       </div>
                     );
                   })}
@@ -516,7 +537,7 @@ export default function ChatQuotaRing({
                   )}
                 </div>
               ) : (
-                <div className="mt-2.5 space-y-3">
+                <div className="mt-3 space-y-3">
                   {/* 主行：余额（或这把密钥的额度）；余额低才着色，平时不上色 */}
                   <div>
                     <div className="flex items-baseline justify-between gap-2">
@@ -530,12 +551,7 @@ export default function ChatQuotaRing({
                       </span>
                     </div>
                     {view.ringUsedPct != null && (
-                      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-l1/10">
-                        <div
-                          className={`h-full rounded-full ${barToneClass(view.tone)}`}
-                          style={{ width: `${view.ringUsedPct}%` }}
-                        />
-                      </div>
+                      <QuotaTicks remainPct={100 - view.ringUsedPct} tone={view.tone} />
                     )}
                     {walletDetail?.spentLine ? (
                       <div className="mt-1 text-micro tabular-nums text-l4">{walletDetail.spentLine}</div>
@@ -561,12 +577,7 @@ export default function ChatQuotaRing({
                         </span>
                       </div>
                       {walletDetail.key.usedPct != null && (
-                        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-l1/10">
-                          <div
-                            className={`h-full rounded-full ${barToneClass(walletDetail.key.tone)}`}
-                            style={{ width: `${Math.max(walletDetail.key.usedPct > 0 ? 2 : 0, walletDetail.key.usedPct)}%` }}
-                          />
-                        </div>
+                        <QuotaTicks remainPct={100 - walletDetail.key.usedPct} tone={walletDetail.key.tone} />
                       )}
                     </div>
                   )}
@@ -578,10 +589,6 @@ export default function ChatQuotaRing({
                 </div>
               )}
 
-              {/* 数据时间（两种浮层同一处）：点右上角刷新可重查 */}
-              {updatedText && (
-                <div className="mt-3 border-t border-hairline pt-2 text-micro text-l4">{updatedText}</div>
-              )}
             </div>
           </div>,
           document.body,

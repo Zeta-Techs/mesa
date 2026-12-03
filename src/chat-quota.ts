@@ -34,7 +34,7 @@ export type ChatQuotaView =
       windows: ChatQuotaWindowItem[];
       /** 最紧窗口的剩余百分比（0-100） */
       remainPct: number;
-      /** 最紧窗口的已用百分比（0-100 整数；底栏圆环与数字都写已用，越满越接近上限） */
+      /** 最紧窗口的已用百分比（0-100 整数）；底栏圆环与数字写的是 remainPct（2026-12-03 改回剩余口径） */
       usedPct: number;
       tone: ChatQuotaTone;
     }
@@ -51,6 +51,17 @@ export type ChatQuotaView =
       ringUsedPct: number | null;
       tone: ChatQuotaTone;
     };
+
+/** 浮层刻度条的格数（参考图式一排细竖格） */
+export const QUOTA_TICKS = 40;
+
+/** 剩余百分比对应点亮几格：向下取整（99% 留最后一格暗，看得出不是满的），
+ *  但只要还有剩余就至少亮一格，0% 才全暗 */
+export function quotaFilledTicks(pct: number, ticks: number = QUOTA_TICKS): number {
+  if (!Number.isFinite(pct) || pct <= 0) return 0;
+  const p = Math.min(100, pct);
+  return Math.max(1, Math.min(ticks, Math.floor((p / 100) * ticks)));
+}
 
 /** 将已用百分比换算为 0-100 的整数剩余百分比 */
 export function quotaRemainPercent(usedPercent: number): number {

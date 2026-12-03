@@ -197,6 +197,16 @@ export function planWindowLabel(window: string): string {
   return window;
 }
 
+/** 底栏用量浮层每窗的小标题（2026-12-03 用户给参考图）：「5 小时限额」「每周限额」 */
+export function planWindowLimitLabel(window: string): string {
+  if (window === "five_hour") return "5 小时限额";
+  if (window === "weekly") return "每周限额";
+  if (window === "monthly") return "每月限额";
+  if (window === "credits") return "额度";
+  if (window === "agy_argon_weekly") return "Argon 每周限额";
+  return window;
+}
+
 /** 具体时间点（官方口径）：今天 HH:mm:ss，跨天 MM-DD HH:mm:ss */
 export function formatPlanTimestamp(ms: number, now: number): string {
   const d = new Date(ms);

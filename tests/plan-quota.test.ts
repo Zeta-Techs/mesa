@@ -26,6 +26,7 @@ import {
   planTabLabel,
   planWindowCaption,
   planWindowLabel,
+  planWindowLimitLabel,
   planWindowsByTightness,
   planWindowUnused,
   quotaBarLevel,
@@ -137,6 +138,15 @@ test("窗口名映射与未知值透传", () => {
   assert.equal(planWindowLabel("monthly"), "本月");
   assert.equal(planWindowLabel("agy_argon_weekly"), "Argon 本周");
   assert.equal(planWindowLabel("custom-x"), "custom-x");
+});
+
+test("底栏浮层每窗小标题写「限额」", () => {
+  assert.equal(planWindowLimitLabel("five_hour"), "5 小时限额");
+  assert.equal(planWindowLimitLabel("weekly"), "每周限额");
+  assert.equal(planWindowLimitLabel("monthly"), "每月限额");
+  assert.equal(planWindowLimitLabel("credits"), "额度");
+  assert.equal(planWindowLimitLabel("agy_argon_weekly"), "Argon 每周限额");
+  assert.equal(planWindowLimitLabel("custom-x"), "custom-x");
 });
 
 test("重置时间点为官方风格的具体时刻（精确到秒）", () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { profileQuotaKind, resolveChatQuotaView } from "../src/chat-quota.ts";
+import { profileQuotaKind, quotaFilledTicks, QUOTA_TICKS, resolveChatQuotaView } from "../src/chat-quota.ts";
 import type { Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
 
 function makeProfile(overrides: Partial<Profile>): Profile {
@@ -217,4 +217,16 @@ test("profileQuotaKind：区分官方套餐、网关套餐与 New API 钱包", (
     profileQuotaKind(makeProfile({ agent: "gemini", accountType: "official" }), gateways),
     null,
   );
+});
+
+test("剩余刻度条：向下取整、有剩余至少亮一格、满格才全亮", () => {
+  assert.equal(QUOTA_TICKS, 40);
+  assert.equal(quotaFilledTicks(100), 40);
+  assert.equal(quotaFilledTicks(99), 39);
+  assert.equal(quotaFilledTicks(50), 20);
+  assert.equal(quotaFilledTicks(1), 1);
+  assert.equal(quotaFilledTicks(0), 0);
+  assert.equal(quotaFilledTicks(-5), 0);
+  assert.equal(quotaFilledTicks(150), 40);
+  assert.equal(quotaFilledTicks(Number.NaN), 0);
 });

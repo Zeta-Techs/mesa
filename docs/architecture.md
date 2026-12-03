@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-03 · 聊天底栏订阅用量改写剩余，浮层换成「X 用量」+ 剩余刻度条
+
+用户给出一张 Antigravity 用量小组件参考图，要求底栏用量显示照它做。对照既有规则逐条定：① **读数方向改回剩余**，底栏数字与圆环、浮层一起改（只改浮层会出现底栏 3%、浮层 97% 对不上），推翻 11-25「都写已用」中订阅用量那一半，上下文圆环仍写已用，两者靠 `5h` / `7d` 标签区分；② 浮层照参考图版式：顶栏「X 用量」+ 更新时间 + 套餐档位，每窗「N 限额」+ 40 格剩余刻度条 +「剩余 N% …… 重置时刻」，钱包浮层的条同步换成刻度条；③ 刻度条正常档先选了主题强调色，看过后用户改为**固定语义绿**——有的主题强调色偏粉 / 橙，会和警示黄、危急红撞色；底栏圆环平时仍是灰色，「平时不上绿」只对底栏成立；④ 底栏仍是 14px 小环 + 数字，否决参考图「环内放厂商图标」的大环（底栏只有一行高，会与上下文圆环不同大）；浮层跟主题走玻璃面，不强制黑底。参考图里 Antigravity 的 Claude / GPT 第三方桶照 11-15 决定不展示。细则 design-system.md「底栏用量浮层」「底栏读数圆环」。
+
 ### 2026-12-03 · 新版 Codex 客户端适配：保留共用 `custom` 兼容口径，补齐渠道展示名与客户端内切回识别
 
 基于本机 ChatGPT.app `26.1123.92249`（随包 `codex-cli 0.173.0-alpha.4.1`）源码与隔离 `CODEX_HOME` 双假网关实测确认：新版桌面客户端侧栏已通过 `codex.db` `local_thread_catalog`（`modelProviders: []`）同列全渠道本地会话，0.168+ 跨渠道续聊自动按会话记录的原渠道路由；但 `model_catalog_json` 仍全局覆盖含 `openai` 在内的 `model/list`，`auth.command` 仍与 `requires_openai_auth = true` 互斥，且旧版客户端与终端 `codex resume` 仍按默认渠道过滤。用户明确拍板：① **否决把 API 全局写入从共用 `custom` 拆成按网关 `ccode-<短id>`**，以兼容广大旧版客户端、终端 `codex resume` 与既有 `custom` / cc-switch 用户，并保留 `codex-global.json` 隐藏官方/老对话模型；② Mesa 写入 Codex `config.toml` 与内联 `-c` 的渠道展示名改为 `Mesa · <连接名>`（向后识别旧 `"Mesa"`，且漂移比对容忍旧盘 `"Mesa"` 不误报「外部改过」）；③ 新增 `codex_continuity::resolve_disk_active_profile` 与 `GlobalDriftDto.active_profile_id / switched_externally`，自动识别用户在 Codex 0.168+ 客户端/TUI 内切回官方或切到另一条 Mesa 渠道（连接页与托盘同步高亮生效项，不误报外部漂移、不暗写 `settings.json`，对 cc-switch/手写第三方绝不误认）；④ 同步更正 `restart_note`、冲突说明与说明书中关于侧栏隐藏与 0.166 拒续的过时表述（细则见 `docs/conventions/profiles.md` 与 `docs/agent-integration-matrix.md` §2）。

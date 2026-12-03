@@ -107,7 +107,7 @@ export function MicroRing({
   size = "sm",
   className = "",
 }: {
-  /** 0–1，已用比例 */
+  /** 0–1，弧长比例（上下文画已用，订阅余量画剩余） */
   ratio: number;
   /** 不传 = currentColor 36% 透明 */
   trackColor?: string;
