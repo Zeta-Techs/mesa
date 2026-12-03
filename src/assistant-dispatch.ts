@@ -3,7 +3,9 @@
  * 全走已有入口，不另起一套：
  * - 交给第 N 步：那一步的 AI 开着 → 留话（mail_send，它空闲时送进对话）；没开着 → 接回那一步上次的对话、带上派活单自动开跑
  *   （与评审「退回修改」同一条 buildWorkspaceTerminalRequest，步骤绑定优先）；
- * - 新目标：记成一条目标，用项目默认 Agent 在隔离副本里开工（与「拆成几路做」批准后开一路同一条 prepareGoalRun），做完进待验收。
+ * - 新目标：记成一条目标，用项目默认 Agent 在隔离副本里开工（与「拆成几路做」批准后开一路同一条 prepareGoalRun），做完进待验收；
+ * - 编程项目的开工单（同是「新目标」这一去处，2026-12-03 用户「都按推荐定」②）：从基准开一条新分支和工作树，
+ *   在那里开一段编程对话、单子作首句（与编程页「开工作树」同一条 openCodingLane）；做完看改动，合并 / 开 PR 由人点。
  * 返回给人看的一句；开不了的抛错，原因写成人话。
  */
 import { invoke } from "@tauri-apps/api/core";
@@ -16,18 +18,21 @@ import { taskPathsForScope } from "./project-tasks";
 import { goalRunTerminalFields, prepareGoalRun } from "./goal-run";
 import { projectDefaultProfile } from "./split-draft";
 import { openTerminalInTurn } from "./terminal-queue";
-import { workOrderGoalText, workOrderMessage, type OrderTextOptions, type WorkOrder } from "./project-assistant";
+import { workOrderBranchMessage, workOrderGoalText, workOrderMessage, type OrderTextOptions, type WorkOrder } from "./project-assistant";
 import { builtinTaskMethod, findBuiltinTask } from "./builtin-tasks";
 import { goalTextFromPack } from "./task-packs";
 import { bringLatest, incomingFor, stepBusy, type ConfirmFn } from "./step-latest";
 import { withLatestNote } from "./step-loop";
 import { stepDispatchStatus } from "./assistant-echo";
+import { openCodingLane, readCodingOverview } from "./coding-launch";
+import { branchNameProblem, codingDispatchStatus, suggestOrderBranch } from "./coding-team";
 import { confirmDialog } from "./components/ConfirmDialog";
-import type { ProjectConfigReadDto, ProjectDto, ProjectMailDto, RunDto, SkillDto, TaskDto, TaskPackDto, WorkspaceDto } from "./types";
+import type { CodingOpDto, ProjectConfigReadDto, ProjectDto, ProjectMailDto, RunDto, SkillDto, TaskDto, TaskPackDto, WorkspaceDto } from "./types";
 
 export interface DispatchResult {
   note: string;
-  mode: "mail" | "resume" | "goal";
+  /** branch = 编程开工单：开了新分支和工作树、在那里开了对话 */
+  mode: "mail" | "resume" | "goal" | "branch";
   mailId?: string;
   taskId?: string;
   worktreePath?: string;
@@ -48,7 +53,43 @@ export async function dispatchWorkOrder(input: {
   const based = await resolveBasedOn(order.basedOn);
   const opts: OrderTextOptions = { research: project?.workMode === "research", method: based?.method ?? null };
   if (order.target === "step") return dispatchToStep(order, projectPath, opts, input.confirm === undefined ? confirmDialog : input.confirm);
+  if (project?.workMode === "coding") return dispatchAsBranch(order, projectPath, project, opts);
   return dispatchAsGoal(order, projectPath, project, opts, based?.skills ?? [], input.goalLaunch ?? null);
+}
+
+/** 编程开工单：从基准开新分支 + 工作树，车道名用单子标题，在那棵树里开编程对话、单子作首句 */
+async function dispatchAsBranch(order: WorkOrder, repoPath: string, project: ProjectDto, opts: OrderTextOptions): Promise<DispatchResult> {
+  const branch = (order.branch ?? "").trim() || suggestOrderBranch(order);
+  const problem = branchNameProblem(branch);
+  if (problem) throw new Error(`${problem}：在卡片上「改一改」换个分支名再派`);
+  const r = await invoke<CodingOpDto>("coding_create_worktree", { repoPath, branch, source: { kind: "fromBase" } });
+  if (!r.ok) {
+    if (r.code === "branch_exists") {
+      throw new Error(`分支「${branch}」已经有了：「改一改」换个分支名再派；要接着那条分支做，到编程页「全部」里进它的工作树`);
+    }
+    throw new Error(r.message);
+  }
+  const tree = r.worktree;
+  if (!tree) throw new Error("分支开好了，但工作树列表里还看不到：到编程页「全部」里刷新看看");
+  const name = tree.branch || branch;
+  // 车道名用单子标题：车道条、编程页卡片上认得出是哪件活（起不了名不拦开工）
+  await invoke("coding_upsert_lane", { repoPath, worktreePath: tree.path, branch: name, name: order.title, theme: null, id: null }).catch(() => {});
+  const base = (await readCodingOverview(repoPath, 0).catch(() => null))?.baseBranch ?? "";
+  await openCodingLane({
+    project,
+    repoPath,
+    worktreePath: tree.path,
+    title: order.title,
+    goal: order.title,
+    firstMessage: workOrderBranchMessage(order, { branch: name, base }, opts),
+  });
+  const init = r.createdInitialCommit ? "（仓库原来没有提交，先补了一个初始提交）" : "";
+  return {
+    note: `已从 ${base || "基准"} 开分支 ${name}，在新工作树里开了一段对话、把单子发了过去${init}`,
+    mode: "branch",
+    worktreePath: tree.path,
+    baseAhead: 0,
+  };
 }
 
 /** 「按任务」写的是内置任务还是我的任务：取出做法与它点名的技能；都对不上就只在单子里写一句「按 X 的做法」 */
@@ -304,6 +345,20 @@ export async function dispatchStatus(
   rec: DispatchRecord,
   projectPath: string,
 ): Promise<{ text: string; tone: DispatchTone; phase?: DispatchPhase }> {
+  if (rec.mode === "branch") {
+    const path = rec.worktreePath;
+    const ov = await readCodingOverview(projectPath).catch(() => null);
+    if (!ov || !path) return { text: rec.note, tone: "idle" };
+    const tree = ov.worktrees.find((w) => samePath(w.path, path, IS_WINDOWS)) ?? null;
+    const live = useAppStore.getState().terminalRunInputs.find((r) => r.running && !r.shell && pathWithin(r.cwd, path, IS_WINDOWS));
+    return codingDispatchStatus({
+      tree,
+      base: ov.baseBranch,
+      baseAhead: rec.baseAhead,
+      live: live ? { attention: live.attention } : null,
+      reviewedBefore: rec.echoed === "review",
+    });
+  }
   if (rec.mode === "goal" && rec.taskId) {
     const task = await invoke<TaskDto | null>("task_get", { id: rec.taskId }).catch(() => null);
     if (!task) return { text: "目标找不到了（可能删了）", tone: "idle" };

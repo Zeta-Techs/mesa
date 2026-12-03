@@ -449,6 +449,8 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/OverviewAside.tsx # 团项目页右栏外壳（方案 D 统一右侧栏语法，design-team-project-shell.md §4.3）：顶条「概况 [要你角标] / 文件 [×]」+ 收起钮 + 文件预览，概况正文由宿主给；GroupOverviewPane、GoalsOverviewPane 共用
   components/GoalsTeamView.tsx # 目标页（办公团与记过目标的无流程科研，design-team-project-shell.md §4.1）：顶上目标条（goals-team.ts）+ 中间嵌入的项目助手（派活单 → 目标）+ 右栏 GoalsOverviewPane；原页面（ProjectUserTasksView / 无流程 ProjectGroup）作为 children 收进「全部」；点目标发 goalFocusReq、去验收发 taskReviewReq；GoalsTeamFrame 在没登记成项目或不是目标页时原样放行（tests/project-group-ui.test.ts 覆盖概况）
   components/GoalsOverviewPane.tsx # 目标页右栏概况：要你（去验收 / 看看）/ 在做 / 没开始 / 做完（最近 5 个 +「看全部」）+ 今天花费，外壳用 OverviewAside
+  components/CodingTeamView.tsx # 编程页（编程团，design-team-project-shell.md §4.1–4.2）：顶上车道条（coding-team.ts，点了进那条分支的对话）+ 中间嵌入的项目助手（开工单 → 开分支开对话，进展卡回到对话）+ 右栏 CodingOverviewPane；原 CodingProjectView 收进「全部」（项目头 ⋯ 请求、进展卡「合并 / 开 PR」的 codingLaneReq 来了切过去由它接手）；CodingTeamFrame 没登记成项目时原样放行
+  components/CodingOverviewPane.tsx # 编程页右栏概况：要你（合并冲突去处理 / 等确认去看看 / 有新提交看改动）/ 在做 / 闲着 + 看全部 + 今天花费，外壳用 OverviewAside
   components/use-project-page-hooks.ts # 团项目页共用钩子：useTodayProjectUsage（概况今天花费，沿用 get_usage_stats）、useEmbeddedAssistantSlot（项目页在前台时登记中间嵌着项目助手的项目；store.openAssistant 打到它改发 embeddedAskReq，宿主收下切回对话并转问，不开浮层）
   components/GroupThreadCard.tsx # 群内线程卡（方案 A 无框 .ccode-well 紧凑三行卡）：标题 + 来源 + 真实花费（合轮注「含合轮」）、链路步骤胶囊（RunCaret + 柔和语义色）、最新 Mesa 核对动作行
   components/GroupThreadPage.tsx # 线程详情页（主区打开 + 右栏基础信息 / 文件）：顶部返回 + 步骤链行（全页仅在当前等你审步骤放 1 枚主 CTA「去评审」）；时间线将负责人开口气泡与 Mesa 核对动作行并排；底部围绕本线程问项目助手 + 幽灵钮「停掉这件事」
@@ -598,6 +600,8 @@ project-kind.ts            # 对话文件夹与团项目归类（design-expert-r
 project-surface.ts         # 项目页页签闭集与持久化（P1a：有流程科研项目固定为 group/files/schedules/agents；2026-12-03 三种团同名同序，其余为 tasks/files/schedules/agents，tasks 名同侧栏入口行「编程 / 目标」，agents 一律「成员」）：projectTaskLabel、PROJECT_AGENTS_LABEL、hasProjectGroupTab、defaultProjectSurfaceTab、normalizeProjectSurfaceTab、每项目 localStorage ccode.projectSurface.<path>（store / ProjectSurfaceTabs / WorkspacesPage / TerminalPage 消费；tests/project-surface.test.ts）
 project-group.ts           # 项目群纯逻辑（P0，docs/design-expert-roster.md）：Rust project_group.rs DTO 镜像、步骤短名与防撞单字头像、把 terminalRunInputs（run-blocker.ts 同源）叠加为实时「在做 / 等你确认」并即时置顶进「要你」、合轮花费格式化、22px 步进器状态映射与开场卡全局设定解析（tests/project-group.test.ts）
 goals-team.ts              # 目标页纯逻辑（design-team-project-shell.md §4.1）：目标条排序与光标（待验收 / 出错琥珀、在跑呼吸）、概况分段（要你 / 在做 / 没开始 / 做完），只读 task_list 现有记录（tests/goals-team.test.ts）
+coding-team.ts             # 编程页纯逻辑（design-team-project-shell.md §4.2）：开工单分支名（branchNameProblem 与 git check-ref-format 常见规则一致、suggestOrderBranch）、车道条与概况分档（在做 / 等确认 / 有提交等你看 / 闲着，合并冲突进要你）、codingDispatchStatus（开工单进展与回音阶段：有新提交 / 说完了没提交 = review，关了没提交 = stopped，补过做完又不领先或工作树没了 = accepted）
+coding-launch.ts           # 编程对话共用入口：gateCodingAutoStart（连接停用 / 删了降为预填）、codingLaunchFor、openCodingLane（同树复用 lane:路径 标签，新分支带目标版背景 + 首句）、openLaneChanges（右栏 Git）、readCodingOverview（4 秒内同仓复用一次 coding_overview）；CodingProjectView 建树 / 进入、开工单派出、进展卡共用
 group-ask.ts               # 项目群「问他们」纯逻辑（2026-12-03，design-expert-roster §15 第 78 条）：MemberReply（Rust MemberReplyDto 镜像）、群里最近几轮摘录（同一次 @ 问题只写一次、派活回音不带）、给每位负责人的只读提问与兜底材料、@ 胶囊文字与多选开合（tests/group-ask.test.ts）
 group-ask-run.ts           # 项目群「问他们」执行：按各位 consult 绑定 > 项目默认解析连接，并发调 chat_ask_aside，答上来的按流程顺序经 assistant_log_append_member 记进群记录，没答上的回失败清单
 owner-dm.ts                # 负责人私聊纯逻辑（P1a，docs/design-expert-roster.md §17.4 / §20 / §23）：OwnerDm DTO 镜像、K6 已定方向总表（合并项目 settings 与步骤草稿已答）、/开工 /停下 @成员 输入解析、开工前商量与真实干活轮次时间线拼接、运行中三态发送与历史同类花费格式化（tests/owner-dm.test.ts；视图组件：OwnerDmView.tsx / OwnerDmCards.tsx / OwnerStationPane.tsx，tests/owner-dm-ui.test.ts）
@@ -768,7 +772,8 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   assistant-dock.ts          # 项目助手常驻侧栏纯逻辑（2026-11-05）：clampAssistantWidth（340–640）、canDockAssistant（主区留 720）、assistantWhere（此刻在看哪）、assistantShortcutTarget（⌘J / 命令面板问哪个项目）、assistantDayLabel / sameLocalDay（问答记录按天分隔）（tests/assistant-dock.test.ts）
   session-tail.ts            # 某一步最近那段对话里 AI 最后说的话（find_session + get_session_conversation_page 最后一页），aiReportsFailure 标出错；30 秒缓存
   assistant-dispatch.ts      # 另有 stepWorkspace / liveRunIn、DispatchResult / DispatchRecord、dispatchStatus（派出去的活现在怎样）； 派活单执行（调 invoke）：第 N 步 → AI 开着就 mail_send 留话、没开着就 buildWorkspaceTerminalRequest 接回带单自动开跑；
-                             # 新目标 → task_create + prepareGoalRun + openTerminalInTurn（项目默认 Agent、隔离副本，编程项目不走）；全走已有入口；
+                             # 新目标 → task_create + prepareGoalRun + openTerminalInTurn（项目默认 Agent、隔离副本）；全走已有入口；
+                             # 编程项目的新目标 = 开工单（mode branch）：coding_create_worktree 从基准开分支 + coding_upsert_lane 车道名 + openCodingLane 首句发单子；进展走 codingDispatchStatus；
                              # v2：依据材料作 inputPaths、技能只留已装的、resolveBasedOn 取内置科研任务 / 我的任务的做法，科研项目附科研通则
   desk-pet.ts                # 桌宠报信纯逻辑：等你的事 / 现在的情况 → 桌宠条目（键、能点什么、去看看去哪）、新来的比对、冒哪一句、反应与样子先后；
                              # 第二期：petSpeaksInstead（桌宠开着时等确认 / 人工请求不另弹系统通知，勿扰键主窗口与小窗共用）、defaultAskProject、deskOnlyNotes（tests/desk-pet.test.ts）

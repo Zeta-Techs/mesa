@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Send, X } from "lucide-react";
+import { GitBranch, Send, X } from "lucide-react";
 import { compactFieldClass, FoldMark, ghostActionClass, primaryActionClass, secondaryActionClass } from "./PageFrame";
 import { dispatchStatus, type DispatchRecord, type DispatchTone } from "../assistant-dispatch";
 import { relTime } from "../rel-time";
@@ -10,6 +10,7 @@ import OrderScheduleRow from "./OrderScheduleRow";
 import { BUILTIN_TASKS, builtinTaskMethod, findBuiltinTask } from "../builtin-tasks";
 import { suggestPackParams, workOrderScheduleIntent, workOrderToStep } from "../work-order-pack";
 import { parseOrderPaths, workOrderGoalText, type WorkOrder } from "../project-assistant";
+import { branchNameProblem, suggestOrderBranch } from "../coding-team";
 import { toast } from "../toast";
 import type { SkillDto, TaskPackDto } from "../types";
 
@@ -42,6 +43,8 @@ const TONE_CLASS: Record<DispatchTone, string> = {
  * 项目助手起草的派活单（2026-11-04 用户拍板「它起草、你点一下就派」）：看清交给谁、要做什么、怎样算做完，
  * 能就地改一改，点「派出去」才开工。派过的记在问答记录那一轮上（不再派第二次），卡片每 10 秒看一次进度：
  * 还没送到（对方停在等确认 / 对话关了）/ 在做 / 做完等评审 / 做完等验收 / 已保存进项目。项目助手自己不碰文件。
+ * 编程项目的「新目标」是开工单（2026-12-03 用户「都按推荐定」②）：卡片上多一栏能改的新分支名，点「开分支开工」从基准开分支、
+ * 在新工作树里开对话；派过以后露出看改动 / 合并到基准 / 开 PR / 接着做，合并和开 PR 交给编程页原来的确认与冲突处理。
  */
 export default function WorkOrderCard({
   order,
@@ -55,6 +58,7 @@ export default function WorkOrderCard({
   onPreread,
   onResumeGoal,
   onAskWhy,
+  onCodingLane,
 }: {
   order: WorkOrder;
   /** 派过了的记录；没派为 null */
@@ -68,6 +72,8 @@ export default function WorkOrderCard({
   onPreread?: (record: DispatchRecord) => void;
   onResumeGoal?: (taskId: string) => void;
   onAskWhy?: (record: DispatchRecord) => void;
+  /** 编程开工单派出去以后：看改动 / 合并到基准 / 开 PR / 接着做（回到那条分支的对话） */
+  onCodingLane?: (record: DispatchRecord, action: "changes" | "merge" | "pr" | "continue") => void;
 }) {
   const [draft, setDraft] = useState<WorkOrder>(order);
   // 依据材料按一行一个改，存回时同一套规则拆（绝对路径、.. 一律去掉）
@@ -83,9 +89,18 @@ export default function WorkOrderCard({
   const [missingPaths, setMissingPaths] = useState<Set<string>>(new Set());
   const [availableSkills, setAvailableSkills] = useState<string[] | null>(null);
   const [availablePacks, setAvailablePacks] = useState<string[] | null>(null);
+  // 编程开工单的新分支名：项目助手建议的，或按标题起一个；人能改
+  const [branchText, setBranchText] = useState(() => suggestOrderBranch(order));
   const shown = record ? { ...draft, title: record.title } : draft;
+  const codingBranch = record ? record.mode === "branch" : workMode === "coding" && draft.target === "goal";
+  const branchProblem = codingBranch && !record ? branchNameProblem(branchText) : null;
   const stepName = shown.target === "step" && shown.step ? steps?.[shown.step - 1]?.name : undefined;
-  const to = shown.target === "step" ? `第 ${shown.step} 步${stepName ? `「${stepName}」` : ""}的 AI` : "新目标（隔离副本里做，做完验收）";
+  const to =
+    shown.target === "step"
+      ? `第 ${shown.step} 步${stepName ? `「${stepName}」` : ""}的 AI`
+      : codingBranch
+        ? "新分支（从基准开工作树，在那里开一段对话做）"
+        : "新目标（隔离副本里做，做完验收）";
 
   useEffect(() => {
     if (!editing) setMoreEditOpen(false);
@@ -158,6 +173,7 @@ export default function WorkOrderCard({
       const inputs = parseOrderPaths(inputsText);
       await onDispatch({
         ...draft,
+        branch: codingBranch ? branchText.trim() : draft.branch,
         title: draft.title.trim() || draft.task.trim().slice(0, 40),
         inputs: inputs.length ? inputs : undefined,
         deliver: draft.deliver?.trim() || undefined,
@@ -186,12 +202,6 @@ export default function WorkOrderCard({
     s.setPage("workspaces");
   }
 
-  function openProjectBranch() {
-    const s = useAppStore.getState();
-    if (projectPath) s.setSelectProjectReq(projectPath);
-    s.setPage("workspaces");
-  }
-
   async function copyGoalText() {
     const inputs = parseOrderPaths(inputsText);
     const text = workOrderGoalText(
@@ -211,8 +221,6 @@ export default function WorkOrderCard({
       toast("复制失败", "error");
     }
   }
-
-  const codingGoalBlocked = !record && workMode === "coding" && draft.target === "goal";
 
   return (
     <section className="mt-3 rounded-xl border border-hairline p-3" aria-label="派活单">
@@ -239,8 +247,7 @@ export default function WorkOrderCard({
                   }
                 }}
               >
-                {workMode !== "coding" && <option value="goal">新目标（隔离副本里做，做完验收）</option>}
-                {workMode === "coding" && draft.target === "goal" && <option value="goal">新目标（编程项目不支持，请改选步骤）</option>}
+                <option value="goal">{workMode === "coding" ? "新分支（从基准开工作树，在那里开一段对话做）" : "新目标（隔离副本里做，做完验收）"}</option>
                 {steps!.map((s, idx) => (
                   <option key={`${idx + 1}-${s.name}`} value={`step:${idx + 1}`}>
                     第 {idx + 1} 步「{s.name}」的 AI
@@ -444,16 +451,65 @@ export default function WorkOrderCard({
         </div>
       )}
       {shown.schedule && !record && <p className="mt-1.5 text-xs text-l3">想定期做：{shown.schedule}。先派这一次，满意了再点「建成定时任务（先不启用）」。</p>}
-      {codingGoalBlocked && <p className="mt-1.5 text-xs text-warn-text">编程项目按分支开工，不走「新目标」——去项目页从基准开一条分支，把要求贴进去做。</p>}
+      {codingBranch && !record && (
+        <div className="mt-2">
+          <label className="flex min-w-0 items-center gap-2 text-xs text-l3">
+            <GitBranch size={13} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+            <span className="shrink-0">新分支</span>
+            <input
+              className={`${compactFieldClass} min-w-0 flex-1 font-mono`}
+              value={branchText}
+              maxLength={80}
+              aria-label="新分支名"
+              spellCheck={false}
+              onChange={(e) => setBranchText(e.target.value)}
+            />
+            <span className="shrink-0 text-l4">从基准拉出</span>
+          </label>
+          {branchProblem && <p className="mt-1 text-micro text-err-text">{branchProblem}</p>}
+        </div>
+      )}
       {error && <p className="mt-2 break-words text-xs text-err-text">没派出去：{error}</p>}
       <div className="mt-3 flex min-w-0 items-center gap-2">
         {record ? (
           <div className="min-w-0 text-xs leading-5">
             <p className="text-l3">
-              {relTime(record.at)}派出 · {record.mode === "mail" ? "留话给开着的 AI" : record.mode === "resume" ? "接回那一步的对话开跑" : "记成目标开工"}
+              {relTime(record.at)}派出 ·{" "}
+              {record.mode === "mail"
+                ? "留话给开着的 AI"
+                : record.mode === "resume"
+                  ? "接回那一步的对话开跑"
+                  : record.mode === "branch"
+                    ? "开了新分支，在它的工作树里开对话"
+                    : "记成目标开工"}
             </p>
             <p className={status ? TONE_CLASS[status.tone] : "text-l3"}>现在：{status?.text ?? "正在看…"}</p>
-            {status?.phase === "review" && (
+            {record.mode === "branch" && record.worktreePath && onCodingLane && status && status.phase !== "accepted" && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  className={status.phase === "review" ? secondaryActionClass : ghostActionClass}
+                  onClick={() => onCodingLane(record, "changes")}
+                  title="切到这条分支的对话，右栏打开 Git 看改了什么"
+                >
+                  看改动
+                </button>
+                {status.phase === "review" && (
+                  <>
+                    <button type="button" className={ghostActionClass} onClick={() => onCodingLane(record, "merge")} title="到编程页确认后合并进基准分支">
+                      合并到基准
+                    </button>
+                    <button type="button" className={ghostActionClass} onClick={() => onCodingLane(record, "pr")} title="推送这条分支并开 PR（到编程页做）">
+                      开 PR
+                    </button>
+                  </>
+                )}
+                <button type="button" className={ghostActionClass} onClick={() => onCodingLane(record, "continue")} title="回到这条分支的对话接着说">
+                  接着做
+                </button>
+              </div>
+            )}
+            {status?.phase === "review" && record.mode !== "branch" && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {record.mode === "goal" && record.taskId && onReviewGoal && (
                   <button type="button" className={secondaryActionClass} onClick={() => onReviewGoal(record.taskId!)}>
@@ -472,7 +528,7 @@ export default function WorkOrderCard({
                 )}
               </div>
             )}
-            {(status?.phase === "failed" || status?.phase === "stopped") && (
+            {(status?.phase === "failed" || status?.phase === "stopped") && record.mode !== "branch" && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {record.mode === "goal" && record.taskId && onResumeGoal && (
                   <button type="button" className={secondaryActionClass} onClick={() => onResumeGoal(record.taskId!)}>
@@ -506,17 +562,24 @@ export default function WorkOrderCard({
               </div>
             )}
           </div>
-        ) : codingGoalBlocked ? (
+        ) : codingBranch ? (
           <>
-            <button type="button" className={primaryActionClass} onClick={openProjectBranch}>
-              去项目页开分支
+            <button
+              type="button"
+              className={`${primaryActionClass} gap-1.5`}
+              disabled={busy || !draft.task.trim() || !!branchProblem}
+              onClick={() => void dispatch()}
+            >
+              <GitBranch size={13} strokeWidth={1.8} aria-hidden="true" />
+              {busy ? "开分支中…" : "开分支开工"}
             </button>
-            <button type="button" className={ghostActionClass} onClick={() => void copyGoalText()}>
-              复制要求
-            </button>
-            <button type="button" className={ghostActionClass} onClick={() => setEditing((v) => !v)}>
+            <button type="button" className={ghostActionClass} disabled={busy} onClick={() => setEditing((v) => !v)}>
               {editing ? "改好了" : "改一改"}
             </button>
+            <button type="button" className={ghostActionClass} disabled={busy} onClick={() => void copyGoalText()}>
+              复制要求
+            </button>
+            <span className="min-w-0 truncate text-micro text-l4">点了才开分支；做完你看改动，合并由你点</span>
           </>
         ) : (
           <>

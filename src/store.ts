@@ -936,6 +936,10 @@ interface AppState {
   /** 目标条 / 概况点一个目标 → 「全部」页展开那个目标的详情（ProjectUserTasksView 消费并清空） */
   goalFocusReq: { projectRoot: string; taskId: string; token: number } | null;
   setGoalFocusReq: (req: { projectRoot: string; taskId: string; token: number } | null) => void;
+  /** 别处要编程页「全部」对某条分支做一件事（开工单进展卡上的「合并到基准」「开 PR」、概况「要你」里的合并冲突）：
+   *  编程团页收到就切到「全部」，编程页照原来的确认、冲突处理接手（design-team-project-shell.md §4.2） */
+  codingLaneReq: { repoPath: string; worktreePath: string | null; action: "merge" | "pr" | "show"; token: number } | null;
+  setCodingLaneReq: (req: { repoPath: string; worktreePath: string | null; action: "merge" | "pr" | "show"; token: number } | null) => void;
   selectProjectReq: string | null;
   projectFocusReq: {
     projectRoot: string;
@@ -1465,6 +1469,8 @@ export const useAppStore = create<AppState>((set, get) => {
   setEmbeddedAskReq: (req) => set({ embeddedAskReq: req }),
   goalFocusReq: null,
   setGoalFocusReq: (req) => set({ goalFocusReq: req }),
+  codingLaneReq: null,
+  setCodingLaneReq: (req) => set({ codingLaneReq: req }),
   selectProjectReq: null,
   projectFocusReq: null,
   setProjectFocusReq: (req) => set({ projectFocusReq: req }),

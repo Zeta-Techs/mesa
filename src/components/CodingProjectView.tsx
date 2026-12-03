@@ -47,8 +47,8 @@ import {
   rowActionClass,
   secondaryActionClass,
 } from "./PageFrame";
-import { selectHiddenProfiles, useAppStore } from "../store";
-import { pathWithin, revealFolderLabel } from "../path-utils";
+import { useAppStore } from "../store";
+import { pathWithin, revealFolderLabel, samePath } from "../path-utils";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import {
   nextLaneBranchName,
@@ -63,11 +63,7 @@ import {
   overlayLanes,
   type LaneOverlay,
 } from "../coding-lanes";
-import { loadAskAiRemembered } from "../ask-ai";
-import { codingTerminalLaunch } from "../kickoff-launch";
-import { toast } from "../toast";
-import { projectAgentPrefs } from "../project-agents";
-import { loadProjectContextPack } from "../project-context-load";
+import { openCodingLane } from "../coding-launch";
 import { absTime, relTime } from "../rel-time";
 import { imeBlocksEnter } from "../ime-guard";
 import {
@@ -514,8 +510,6 @@ export default function CodingProjectView({
 }) {
   const setPage = useAppStore((s) => s.setPage);
   const setPendingTerminal = useAppStore((s) => s.setPendingTerminal);
-  const profiles = useAppStore((s) => s.profiles);
-  const hiddenProfiles = useAppStore(selectHiddenProfiles);
   const branchInputRef = useRef<HTMLInputElement>(null);
   const [ov, setOv] = useState<CodingOverviewDto | null>(
     () => overviewCache.get(repoPath) ?? null,
@@ -526,6 +520,8 @@ export default function CodingProjectView({
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [initNote, setInitNote] = useState(false);
+  /** 这次进来后已经现读过一次概况（缓存里那份可能还没有刚开的分支） */
+  const [ovFresh, setOvFresh] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const chromeConsumed = useRef<number | null>(null);
   useEffect(() => {
@@ -584,6 +580,7 @@ export default function CodingProjectView({
       });
       overviewCache.set(repoPath, next);
       setOv(next);
+      setOvFresh(true);
       setLedgerPendingBranch(next.worktrees.find((tree) => tree.ledgerPending)?.branch ?? null);
       try {
         setCustomRuntimes(await invoke<CustomRuntimeDto[]>("list_custom_runtimes"));
@@ -598,6 +595,7 @@ export default function CodingProjectView({
   }
 
   useEffect(() => {
+    setOvFresh(false);
     const cached = overviewCache.get(repoPath);
     if (cached) {
       setOv(cached);
@@ -638,6 +636,23 @@ export default function CodingProjectView({
     });
   }, [ov]);
 
+  // 开工单进展卡上点「合并到基准」「开 PR」（编程团页切到「全部」交过来）：照这一页原来的确认与冲突处理做
+  const codingLaneReq = useAppStore((s) => s.codingLaneReq);
+  useEffect(() => {
+    if (!codingLaneReq || !ov || !ovFresh || !samePath(codingLaneReq.repoPath, repoPath, IS_WINDOWS)) return;
+    useAppStore.getState().setCodingLaneReq(null);
+    const want = codingLaneReq.worktreePath;
+    const tree = want ? trees.find((t) => samePath(t.path, want, IS_WINDOWS)) : undefined;
+    if (codingLaneReq.action === "show") return;
+    if (!tree) {
+      onError("那条分支的工作树不在了：可能已经合并清理");
+      return;
+    }
+    if (codingLaneReq.action === "merge" && tree.branch) void mergeBranch(tree.branch);
+    else if (codingLaneReq.action === "pr") void openPr(tree.path);
+    // mergeBranch / openPr 每次渲染新建，不进依赖：只在请求来了、概况读到时做一次
+  }, [codingLaneReq, ov, ovFresh, repoPath, trees]);
+
   const branchMap = useMemo(
     () =>
       arrangeBranchMap(
@@ -647,21 +662,6 @@ export default function CodingProjectView({
       ),
     [trees, ov],
   );
-
-  /** C2a（拍板②推荐形态）：进入/建树默认仍即点即拉起；但解析出的连接已停用或
-   *  已删时降为预填不自动拉起——停用想规避的问题（过期密钥、旧供应商计费）不该
-   *  在无交互的路径上复现。选择权留在启动栏（「本次用 X」事实回执由启动栏自持）。 */
-  function gateCodingAutoStart<
-    T extends { profileId: string; autoStart: boolean },
-  >(launch: T | null): T | null {
-    if (!launch || !launch.autoStart) return launch;
-    const ok = profiles.some(
-      (p) => p.id === launch.profileId && !hiddenProfiles.includes(p.id),
-    );
-    if (ok) return launch;
-    toast("原配置已停用或失效：已预填启动栏，选好连接再启动。", "warning");
-    return { ...launch, autoStart: false };
-  }
 
   async function enterTree(w: CodingWorktreeDto, title: string) {
     const primaryPath = trees.find((t) => t.isPrimary)?.path ?? repoPath;
@@ -682,31 +682,14 @@ export default function CodingProjectView({
       );
       if (!ok) return;
     }
-    const prefs = projectAgentPrefs(project);
-    const launch = gateCodingAutoStart(
-      codingTerminalLaunch(
-        profiles,
-        loadAskAiRemembered(),
-        prefs.preferredAgent,
-        prefs.preferredProfile,
-        prefs.preferredModel,
-      ),
-    );
-    const pack = await loadProjectContextPack({
-      name: project?.name ?? title,
-      path: repoPath,
-      workMode: "coding",
-      kind: "session",
-    });
-    setPendingTerminal({
-      cwd: w.path,
-      extraEnv: {},
+    // 连接停用闸、项目背景、同树复用标签都在 coding-launch.ts（开工单派出去、进展卡「接着做」同一处）
+    await openCodingLane({
+      project,
+      repoPath,
+      worktreePath: w.path,
       title,
-      reuseKey: w.isPrimary ? `primary:${w.path}` : `lane:${w.path}`,
-      ...launch,
-      initialPrompt: pack,
+      primary: w.isPrimary,
     });
-    setPage("terminal");
   }
 
   async function startCustomRuntime(
@@ -799,33 +782,14 @@ export default function CodingProjectView({
         onNotice(r.message);
         await reload();
         if (r.worktree) {
-          const name = r.worktree.branch;
-          const prefs = projectAgentPrefs(project);
-          const launch = gateCodingAutoStart(
-            codingTerminalLaunch(
-              profiles,
-              loadAskAiRemembered(),
-              prefs.preferredAgent,
-              prefs.preferredProfile,
-              prefs.preferredModel,
-            ),
-          );
-          const pack = await loadProjectContextPack({
-            name: project?.name ?? name,
-            path: repoPath,
-            workMode: "coding",
-            goal: name || r.worktree.branch || branch,
-            kind: "goal",
+          const name = r.worktree.branch || branch;
+          await openCodingLane({
+            project,
+            repoPath,
+            worktreePath: r.worktree.path,
+            title: name,
+            goal: name,
           });
-          setPendingTerminal({
-            cwd: r.worktree.path,
-            extraEnv: {},
-            title: name || r.worktree.branch || branch,
-            reuseKey: `lane:${r.worktree.path}`,
-            ...(launch ?? {}),
-            initialPrompt: `${pack}\n\n----\n\n先读 TASK.md 再动手`,
-          });
-          setPage("terminal");
         }
         return;
       }

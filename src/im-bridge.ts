@@ -286,7 +286,8 @@ function buildAnswerInputFromTurn(
     desktopOnly.push(`补料单（退回第 ${resolved.rework.toStep} 步）：在桌面的项目助手里点「退回去补」`);
   }
   const codingGoalBlocked = project.workMode === "coding" && resolved.order?.target === "goal";
-  if (codingGoalBlocked) desktopOnly.push("编程项目按分支开工：回桌面的项目页从基准开一条分支来做");
+  // 编程开工单要在桌面上开分支、开对话：手机上只看，回桌面点
+  if (codingGoalBlocked) desktopOnly.push("编程开工单（开新分支做）：回桌面的项目助手里点「开分支开工」");
   return {
     project: asRoute(project),
     turnAt: turn.at,

@@ -119,6 +119,7 @@ import type {
   WorkspaceHealthDto,
   WsSettingsDto,
 } from "../types";
+import { CodingTeamFrame } from "../components/CodingTeamView";
 import CodingProjectView, {
   prefetchCodingOverview,
 } from "../components/CodingProjectView";
@@ -1847,13 +1848,18 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
       !selectedHasGroup &&
       (selectedWorkMode === "office" || selectedWorkMode === "research"),
   );
-  const goalsTeamOnTasks = selectedGoalsTeam && selectedSurfaceTab === "tasks";
+  // 编程团：「编程」页签是车道条 + 项目对话 + 概况（同 §4.1），原编程页收进「全部」
+  const selectedCodingTeam = Boolean(
+    selectedGroup?.project && !selectedIsChatFolder && selectedWorkMode === "coding",
+  );
+  // 「目标」「编程」页签中间嵌着项目助手（三种团同一种页面）
+  const teamPageOnTasks = (selectedGoalsTeam || selectedCodingTeam) && selectedSurfaceTab === "tasks";
   useEffect(() => {
-    // 切进「项目群」或目标页（中间嵌着项目助手）时收起浮层项目助手抽屉，避免两份项目助手并排（拍板第 67 条）
-    if (visible && (selectedSurfaceTab === "group" || goalsTeamOnTasks) && assistantOn) {
+    // 切进「项目群」或目标页 / 编程页（中间嵌着项目助手）时收起浮层项目助手抽屉，避免两份项目助手并排（拍板第 67 条）
+    if (visible && (selectedSurfaceTab === "group" || teamPageOnTasks) && assistantOn) {
       closeAssistant();
     }
-  }, [visible, selectedSurfaceTab, goalsTeamOnTasks, assistantOn, closeAssistant]);
+  }, [visible, selectedSurfaceTab, teamPageOnTasks, assistantOn, closeAssistant]);
   const [identityChrome, setIdentityChrome] = useState<{
     action: ProjectChromeAction;
     token: number;
@@ -1940,11 +1946,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             projectPath: contextProjectPath,
             step: null,
             hasPipelineGroup: selectedHasGroup,
-            embeddedAssistantTab: selectedHasGroup ? "group" : selectedGoalsTeam ? "tasks" : null,
+            embeddedAssistantTab: selectedHasGroup ? "group" : selectedGoalsTeam || selectedCodingTeam ? "tasks" : null,
           }
         : null,
     );
-  }, [contextProject, contextProjectPath, selectedHasGroup, selectedGoalsTeam, setContextLabel]);
+  }, [contextProject, contextProjectPath, selectedHasGroup, selectedGoalsTeam, selectedCodingTeam, setContextLabel]);
   const groupKeySignature = groups.map((group) => group.key).join("\n");
   useEffect(() => {
     if (groups.length === 0) {
@@ -2818,7 +2824,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           hasSteps={selectedHasGroup}
           active={selectedSurfaceTab}
           onChange={selectProjectSurface}
-          framed={goalsTeamOnTasks}
+          framed={teamPageOnTasks}
           taskPanel={
             selectedGroup.project && selectedWorkMode === "office" ? (
               <GoalsTeamView project={selectedGroup.project} visible={visible} chromeReq={identityChrome}>
@@ -2836,7 +2842,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             // 停在「项目群」或目标页（中间已嵌着项目助手）时不再重复放右上角「项目助手」抽屉按钮
             selectedGroup.project ? (
               <>
-                {selectedSurfaceTab !== "group" && !goalsTeamOnTasks && (
+                {selectedSurfaceTab !== "group" && !teamPageOnTasks && (
                   <button
                     type="button"
                     aria-pressed={assistantOn}
@@ -2927,6 +2933,12 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             onError={setError}
           />
         ) : selectedWorkMode === "coding" ? (
+          <CodingTeamFrame
+            project={selectedIsChatFolder ? null : selectedGroup.project}
+            repoPath={selectedGroup.repoPath}
+            visible={visible}
+            chromeReq={identityChrome}
+          >
           <CodingProjectView
             project={selectedGroup.project}
             repoPath={selectedGroup.repoPath}
@@ -2936,6 +2948,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             onError={setError}
             onNotice={setNotice}
           />
+          </CodingTeamFrame>
         ) : selectedWorkMode === "office" ? null : (
           <GoalsTeamFrame project={selectedGroup.project} enabled={selectedGoalsTeam} visible={visible} chromeReq={identityChrome}>
           <ProjectGroup

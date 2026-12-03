@@ -14,6 +14,7 @@ import { absTime, relTime } from "../rel-time";
 import { toast } from "../toast";
 import { useAppStore } from "../store";
 import { resumeDispatchedGoal } from "../assistant-dispatch";
+import { openCodingLane, openLaneChanges } from "../coding-launch";
 import { quickIntent } from "../im-route";
 import { buddyDayPart, buddyMood } from "../buddy-time";
 import {
@@ -575,6 +576,27 @@ export default function ProjectAssistantPanel({
     }
   }
 
+  /** 编程开工单进展卡上的按钮：看改动、接着做直接到那条分支的对话；合并、开 PR 交给编程页「全部」原来的确认与冲突处理 */
+  function codingLane(rec: DispatchRecord, action: "changes" | "merge" | "pr" | "continue") {
+    const path = rec.worktreePath;
+    if (!projectPath || !path) return;
+    if (action === "changes") {
+      openLaneChanges(path, rec.title);
+      return;
+    }
+    if (action === "continue") {
+      void openCodingLane({ project, repoPath: projectPath, worktreePath: path, title: rec.title }).catch((reason) =>
+        toast(`没打开那段对话：${String(reason)}`, "error"),
+      );
+      return;
+    }
+    const st = useAppStore.getState();
+    st.setCodingLaneReq({ repoPath: projectPath, worktreePath: path, action, token: Date.now() });
+    st.setSelectProjectReq(projectPath);
+    st.setProjectSurfaceReq("tasks");
+    st.setPage("workspaces");
+  }
+
   /** 派活卡上点「先帮我过一遍」：按步骤或目标隔离副本发起只读预读 */
   async function prereadDispatch(rec: DispatchRecord) {
     if (!projectPath || busy) return;
@@ -1134,6 +1156,7 @@ export default function ProjectAssistantPanel({
               onPreread={(rec) => void prereadDispatch(rec)}
               onResumeGoal={(taskId) => void resume(taskId)}
               onAskWhy={(rec) => void askWhyDispatch(rec)}
+              onCodingLane={codingLane}
             />
           )}
           {resolved.actions.length > 0 && (

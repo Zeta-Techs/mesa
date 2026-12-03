@@ -28,6 +28,19 @@ export function stepDispatchStatus(input: {
 
 export function echoText(rec: Pick<DispatchRecord, "target" | "step" | "title" | "mode" | "taskId">, phase: DispatchPhase): string {
   const what = rec.target === "step" ? `派给第 ${rec.step} 步的「${rec.title}」` : `派出去的「${rec.title}」`;
+  // 编程开工单（分支 + 工作树里的对话）：看改动、合并 / 开 PR、接着做都在那张单子上，合并由人点
+  if (rec.mode === "branch") {
+    switch (phase) {
+      case "review":
+        return `${what}做完这一轮了，分支上有新改动等你看：看改动、合并到基准或开 PR，都在那张派活单上点。`;
+      case "stopped":
+        return `${what}停下了，改动还没提交。要接着做，点那张派活单上的「接着做」（回到那条分支的对话）。`;
+      case "failed":
+        return `${what}没做成。想知道原因可以直接问我；要接着做，点那张派活单上的「接着做」。`;
+      case "accepted":
+        return "";
+    }
+  }
   switch (phase) {
     case "review":
       return rec.target === "step"

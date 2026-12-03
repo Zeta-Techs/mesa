@@ -29,6 +29,9 @@ test("编程页：分支地图以基准为根、分支不重复、菜单原操�
       setup(b) {
         b.onResolve({ filter: /^(\.\.\/store|\.\.\/project-context-load|\.\/ProjectSettingsDrawer|\.\/PortsSection|\.\/ConfirmDialog)$/ },
           ({ path }) => ({ path, namespace: "coding-stub" }));
+        // 开对话的共用入口（src/coding-launch.ts）里的 store / 项目背景也接到同一个宿主
+        b.onResolve({ filter: /^\.\/(store|project-context-load)$/ }, ({ path, importer }) =>
+          /coding-launch\.ts$/.test(importer) ? { path: `.${path}`, namespace: "coding-stub" } : undefined);
         b.onLoad({ filter: /.*/, namespace: "coding-stub" }, ({ path }) => ({
           loader: "js",
           contents: path === "../store"

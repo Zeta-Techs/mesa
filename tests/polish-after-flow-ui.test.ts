@@ -47,7 +47,7 @@ test("定稿步逐条裁决走完后：后续三项不发灰、行内逐步引�
             asset: 'export default "data:text/javascript,";',
             webviewWindow: "export const getCurrentWebviewWindow=()=>({onDragDropEvent:async()=>()=>{}});",
             store:
-              "const state={terminalRunInputs:[],helpPending:{},settings:{},humanTasksTick:0,setPendingTerminal(){},setWorkspaceReviewRequest(){},setPage(){},setPreviewReq(){},setHelpViewReq(){}}; export const useAppStore=Object.assign(fn=>fn(state),{getState:()=>state,setState(){},subscribe(){}});",
+              "const state={terminalRunInputs:[],helpPending:{},settings:{},humanTasksTick:0,setPendingTerminal(){},setWorkspaceReviewRequest(){},setPage(){},setPreviewReq(){},setHelpViewReq(){}}; export const useAppStore=Object.assign(fn=>fn(state),{getState:()=>state,setState(){},subscribe(){}}); export const selectHiddenProfiles=s=>s.settings?.hiddenProfiles??[];",
             "../pipeline-start": "export const buildWorkspaceTerminalRequest=async(_ws,prompt)=>({initialPrompt:prompt});",
             "../md-math": "export const renderMathInto=async()=>{};",
           };

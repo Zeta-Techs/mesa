@@ -357,10 +357,12 @@ export interface WorkOrder {
   mustAsk?: string;
   /** 想多久做一次（「常做」才有，如「每周五 17:00」）：卡片据此给「建成定时任务（先不启用）」，人点了才建、点「启用」才跑（2026-11-08） */
   schedule?: string;
+  /** 编程项目的开工单：从基准开的新分支名（项目助手建议、卡片上能改；没写由卡片按标题起一个，docs/design-team-project-shell.md §4.2） */
+  branch?: string;
 }
 
 const ORDER_BLOCK = /:::\s*派活\s*\n([\s\S]*?)\n\s*:::/;
-type OrderField = "target" | "title" | "task" | "done" | "inputs" | "deliver" | "basedOn" | "skills" | "assumptions" | "mustAsk" | "schedule";
+type OrderField = "target" | "title" | "task" | "done" | "inputs" | "deliver" | "basedOn" | "skills" | "assumptions" | "mustAsk" | "schedule" | "branch";
 const ORDER_FIELDS: [OrderField, RegExp][] = [
   ["target", /^交给[:：]\s*/],
   ["title", /^标题[:：]\s*/],
@@ -373,6 +375,7 @@ const ORDER_FIELDS: [OrderField, RegExp][] = [
   ["assumptions", /^先定下的假设[:：]\s*/],
   ["mustAsk", /^要停下来问的[:：]\s*/],
   ["schedule", /^定时[:：]\s*/],
+  ["branch", /^分支[:：]\s*/],
 ];
 
 const NONE_RE = /^(无|没有|不写|暂无|—|-|（?无）?)$/;
@@ -461,7 +464,8 @@ export function parseWorkOrder(answer: string, stepCount: number): { text: strin
   }
   const targetText = (fields.target ?? "").replace(/\s+/g, "");
   const stepMatch = targetText.match(/^第(\d+)步/);
-  const target: WorkOrder["target"] | null = stepMatch ? "step" : /新目标|目标/.test(targetText) ? "goal" : null;
+  // 编程项目的开工单写「交给：新分支」，与新目标同一种去处（派出时按项目类型开分支）
+  const target: WorkOrder["target"] | null = stepMatch ? "step" : /新目标|目标|新分支|分支/.test(targetText) ? "goal" : null;
   const step = stepMatch ? Number(stepMatch[1]) : null;
   const task = (fields.task ?? "").trim();
   if (!target || !task || (target === "step" && (step === null || step < 1 || step > stepCount))) {
@@ -488,6 +492,8 @@ export function parseWorkOrder(answer: string, stepCount: number): { text: strin
   if (mustAsk) order.mustAsk = mustAsk;
   const schedule = optional(fields.schedule, 80);
   if (schedule) order.schedule = schedule;
+  const branch = optional(fields.branch?.replace(/[`「」]/g, ""), 80);
+  if (branch) order.branch = branch;
   return { text, order };
 }
 
@@ -534,6 +540,19 @@ export function workOrderMessage(order: WorkOrder, opts: OrderTextOptions = {}):
 /** 新目标的目标原文（要求写清、做完怎样算数） */
 export function workOrderGoalText(order: WorkOrder, opts: OrderTextOptions = {}): string {
   return [order.task, ...orderBody(order, opts)].filter(Boolean).join("\n\n");
+}
+
+/** 编程开工单在新工作树那段对话里的第一句：做完提交到这条分支就停，合并、推送、开 PR 由人点（agent-workbench.md §5.4） */
+export function workOrderBranchMessage(order: WorkOrder, where: { branch: string; base: string }, opts: OrderTextOptions = {}): string {
+  return [
+    "【项目助手起草、我在 Mesa 工作台批准的一件活】",
+    `要做：${order.task}`,
+    ...orderBody(order, opts),
+    `你在分支 ${where.branch} 的独立工作树里（从 ${where.base || "基准"} 拉出）：只改这棵树，不要切回主仓文件夹。`,
+    "做完把改动提交到这条分支（一句中文提交信息），然后停下等我看改动；不要自己合并、推送或开 PR。",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export interface ReworkOrder {
@@ -762,6 +781,7 @@ export interface ProposedWorkOrderDto {
   assumptions?: string | null;
   mustAsk?: string | null;
   schedule?: string | null;
+  branch?: string | null;
 }
 
 export interface ProposedReworkOrderDto {
@@ -915,6 +935,8 @@ function mapProposedWorkOrder(raw: ProposedWorkOrderDto | null | undefined, step
   if (mustAsk) order.mustAsk = mustAsk;
   const schedule = optional(raw.schedule ?? undefined, 80);
   if (schedule) order.schedule = schedule;
+  const branch = optional(raw.branch ?? undefined, 80);
+  if (branch) order.branch = branch;
   return order;
 }
 
