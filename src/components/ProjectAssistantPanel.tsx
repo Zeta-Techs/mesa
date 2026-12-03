@@ -1354,7 +1354,7 @@ export default function ProjectAssistantPanel({
           ))}
           {!imageCapable && (
             <span className="min-w-0 flex-1 text-micro text-warn-text">
-              现在的连接看不了图：到 Agent 分工换成 Claude Code / Codex / Kimi Code / Grok Build，或把图里的字打出来
+              现在的连接看不了图：到成员页换成 Claude Code / Codex / Kimi Code / Grok Build，或把图里的字打出来
               {inspectFallback && (
                 <>
                   {" · "}
@@ -1730,10 +1730,10 @@ export default function ProjectAssistantPanel({
         <button
           type="button"
           className="flex min-w-0 items-center gap-1.5 truncate text-l4 hover:text-l2"
-          title={`${conn.line}${conn.bound ? "（Agent 分工里给项目助手绑的）" : "（跟随项目默认）"}\n${conn.modeHint}${
+          title={`${conn.line}${conn.bound ? "（成员页里给项目助手绑的）" : "（跟随项目默认）"}\n${conn.modeHint}${
             !imageCapable && inspectFallback ? `；回答右上角 ⋯ 可借用 ${inspectFallback.agentLabel} 查文件` : ""
-          }\n点击去 Agent 分工切换`}
-          onClick={() => onAction({ kind: "agents", step: null, text: "", label: "去 Agent 分工" }, { at: "", question: "", answer: "", connection: "" })}
+          }\n点击去成员页切换`}
+          onClick={() => onAction({ kind: "agents", step: null, text: "", label: "去成员页" }, { at: "", question: "", answer: "", connection: "" })}
         >
           <span className="truncate text-micro">{conn.shortLine}</span>
         </button>

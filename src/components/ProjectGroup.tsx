@@ -448,7 +448,7 @@ export default function ProjectGroup({
   surfaceHidden?: boolean;
   onOverlayIdle?: () => void;
   chromeReq?: { action: string; token: number } | null;
-  /** 刚添加的项目还没设默认 Agent 时，欢迎条/起步清单切到 Agent 分工页 */
+  /** 刚添加的项目还没设默认 Agent 时，欢迎条/起步清单切到成员页 */
   onOpenAgents?: () => void;
   /** 无流程新科研项目的起步清单「新建定时文献推送」：切到定时任务页并聚焦文献雷达 */
   onOpenSchedules?: () => void;

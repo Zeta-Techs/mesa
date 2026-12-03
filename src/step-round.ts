@@ -71,7 +71,7 @@ export async function hasUnsavedRound(ws: WorkspaceDto): Promise<boolean> {
   return h.ahead > 0;
 }
 
-/** 这一步在 Agent 分工里绑的连接；没绑返回 null（开对话时按这个工作区上次用的预填） */
+/** 这一步在成员页里绑的连接；没绑返回 null（开对话时按这个工作区上次用的预填） */
 export async function boundStepLaunch(projectPath: string, stepName: string): Promise<Launch | null> {
   try {
     const b = await invoke<{

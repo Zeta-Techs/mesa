@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bot, Clock3, Files, ListChecks, Users } from "lucide-react";
 import {
-  projectAgentsLabel,
+  PROJECT_AGENTS_LABEL,
   projectTaskLabel,
   projectSurfaceTabsForMode,
   type ProjectSurfaceTab,
@@ -101,7 +101,7 @@ export default function ProjectSurfaceTabs({
     tasks: projectTaskLabel(project.workMode),
     schedules: "定时任务",
     files: "文件",
-    agents: projectAgentsLabel(project.workMode, hasSteps),
+    agents: PROJECT_AGENTS_LABEL,
   };
   const tabs = tabIds.map((id) => ({ id, label: labels[id] }));
   // 游标停在哪一格：优先键盘焦点，焦点值失效时回落到当前选中项

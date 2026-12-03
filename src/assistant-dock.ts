@@ -2,7 +2,7 @@
  * 项目助手常驻侧栏（2026-11-05 用户拍板「右侧常驻侧栏」）的纯逻辑：宽度夹紧、够不够宽常驻、提问时「用户此刻在看哪」。
  * 宿主 ProjectAssistantHost 量主区宽度、读 store，这里只算；配 tests/assistant-dock.test.ts。
  */
-import { projectTaskLabel, type ProjectSurfaceTab } from "./project-surface.ts";
+import { PROJECT_AGENTS_LABEL, projectTaskLabel, type ProjectSurfaceTab } from "./project-surface.ts";
 
 export const ASSISTANT_WIDTH_DEFAULT = 420;
 export const ASSISTANT_WIDTH_MIN = 340;
@@ -35,10 +35,11 @@ const PAGE_LABEL: Record<string, string> = {
 };
 
 function tabLabel(tab: ProjectSurfaceTab, workMode: string | null | undefined): string {
+  if (tab === "group") return "项目群";
   if (tab === "tasks") return projectTaskLabel(workMode);
   if (tab === "schedules") return "定时任务";
   if (tab === "files") return "文件";
-  return "Agent 分工";
+  return PROJECT_AGENTS_LABEL;
 }
 
 /**

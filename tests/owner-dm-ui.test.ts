@@ -9,7 +9,7 @@ import { JSDOM } from "jsdom";
 // OwnerKickoffCard（无预测百分比、历史同类参考费用、临时切换连接 + 存为默认）、
 // OwnerProposeTaskCard（「交给它做」显式确认）、
 // OwnerStationPane（方案 D「工位 / 文件」切换、前置文献来源 R1、点交付物原地开文件、⋯ 我自己来）、
-// ProjectSurfaceTabs（有流程科研项目撤「科研任务」且「Agent 分工」改名「成员」）。
+// ProjectSurfaceTabs（三种团同名同序，2026-12-03）。
 const bundle = await build({
   stdin: {
     contents: `
@@ -337,7 +337,7 @@ test("OwnerStationPane switches 工位/文件 in-place and exposes prerequisites
   });
 });
 
-test("ProjectSurfaceTabs hides 科研任务 and renames Agent 分工 to 成员 for pipelined research", async () => {
+test("ProjectSurfaceTabs：有流程科研是项目群 / 文件 / 定时任务 / 成员，编程团同序、第一个叫「编程」", async () => {
   await withDom(async () => null, async ({ doc, rootEl, mod }) => {
     const { createElement, act, createRoot, ProjectSurfaceTabs } = mod;
     const root = createRoot(rootEl);
@@ -357,6 +357,19 @@ test("ProjectSurfaceTabs hides 科研任务 and renames Agent 分工 to 成员 f
       el.textContent?.trim(),
     );
     assert.deepEqual(tabs, ["项目群", "文件", "定时任务", "成员"]);
+
+    await act(async () => {
+      root.render(
+        createElement(ProjectSurfaceTabs, {
+          project: { path: "/repo/c", name: "网站", workMode: "coding" },
+          hasSteps: false,
+          active: "tasks",
+          onChange: () => {},
+        }),
+      );
+    });
+    const codingTabs = Array.from(doc.querySelectorAll('[role="tab"]')).map((el) => el.textContent?.trim());
+    assert.deepEqual(codingTabs, ["编程", "文件", "定时任务", "成员"]);
 
     await act(async () => root.unmount());
   });

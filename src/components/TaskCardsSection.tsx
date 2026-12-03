@@ -1039,7 +1039,7 @@ export default function TaskCardsSection({
     }
     if (!launch?.profileId) launch = stepLaunchFor(stepName);
     if (!launch?.profileId) {
-      toast("还没解析到可用连接：去「Agent 分工」页签给这一步绑一条，或确认项目默认 Agent 有连接。", "error");
+      toast("还没解析到可用连接：去「成员」页签给这一步绑一条，或确认项目默认 Agent 有连接。", "error");
       return;
     }
     // 先把项目最新内容并进来（2026-11-06 流程贯通 §3）：后面步骤保存的笔记、大纲，这一步的 AI 接着做时就在手边
@@ -1264,7 +1264,7 @@ export default function TaskCardsSection({
     }
     if (!launch?.profileId) launch = stepLaunchFor(stepName);
     if (!launch?.profileId) {
-      throw new Error(`「${stepName}」还没解析到可用连接：去「Agent 分工」页签给它绑一条，或确认项目默认 Agent 有连接。`);
+      throw new Error(`「${stepName}」还没解析到可用连接：去「成员」页签给它绑一条，或确认项目默认 Agent 有连接。`);
     }
     return launch;
   }

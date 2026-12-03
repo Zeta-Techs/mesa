@@ -3,15 +3,18 @@ import assert from "node:assert/strict";
 import {
   normalizeProjectSurfaceTab,
   projectSurfaceStorageKey,
+  PROJECT_AGENTS_LABEL,
   projectTaskLabel,
   projectSurfaceTabsForMode,
   readProjectSurfaceTab,
 } from "../src/project-surface.ts";
+import { PROJECT_ENTRY } from "../src/project-kind.ts";
 
-test("projectTaskLabel keeps the user-facing mode names", () => {
-  assert.equal(projectTaskLabel("research"), "科研任务");
-  assert.equal(projectTaskLabel("office"), "工作任务");
-  assert.equal(projectTaskLabel("coding"), "编程任务");
+test("第一个页签名同侧栏入口行：编程团「编程」，办公团与记过目标的科研「目标」", () => {
+  assert.equal(projectTaskLabel("coding"), PROJECT_ENTRY.coding.label);
+  assert.equal(projectTaskLabel("office"), PROJECT_ENTRY.goals.label);
+  assert.equal(projectTaskLabel("research"), PROJECT_ENTRY.goals.label);
+  assert.equal(PROJECT_AGENTS_LABEL, "成员");
 });
 
 test("project surface tabs normalize damaged values to tasks", () => {
@@ -24,25 +27,11 @@ test("project surface tabs normalize damaged values to tasks", () => {
   assert.equal(normalizeProjectSurfaceTab(null), "tasks");
 });
 
-test("all work modes put tasks, schedules, files, and agents in that order", () => {
-  assert.deepEqual(projectSurfaceTabsForMode("office"), [
-    "tasks",
-    "schedules",
-    "files",
-    "agents",
-  ]);
-  assert.deepEqual(projectSurfaceTabsForMode("research"), [
-    "tasks",
-    "schedules",
-    "files",
-    "agents",
-  ]);
-  assert.deepEqual(projectSurfaceTabsForMode("coding"), [
-    "tasks",
-    "schedules",
-    "files",
-    "agents",
-  ]);
+test("三种团同序：工作面 / 文件 / 定时任务 / 成员", () => {
+  assert.deepEqual(projectSurfaceTabsForMode("office"), ["tasks", "files", "schedules", "agents"]);
+  assert.deepEqual(projectSurfaceTabsForMode("research"), ["tasks", "files", "schedules", "agents"]);
+  assert.deepEqual(projectSurfaceTabsForMode("coding"), ["tasks", "files", "schedules", "agents"]);
+  assert.deepEqual(projectSurfaceTabsForMode("research", true), ["group", "files", "schedules", "agents"]);
   assert.equal(normalizeProjectSurfaceTab("files", "office"), "files");
   assert.equal(
     readProjectSurfaceTab("/repo/a", {

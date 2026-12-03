@@ -106,7 +106,7 @@ export default function SplitPlanDialog({
     if (lanes.length === 0) return;
     const profile = projectDefaultProfile(project);
     if (!profile) {
-      setError("还没有可用连接，先到连接页配一个，或在项目的 Agent 分工里定默认。");
+      setError("还没有可用连接，先到连接页配一个，或在项目的成员页里定默认。");
       return;
     }
     setBusy(true);
@@ -318,7 +318,7 @@ export default function SplitPlanDialog({
         </form>
         {reviseNote && <p className="text-xs text-l3">{reviseNote}</p>}
         {project && eligible && (
-          <p className="text-xs text-l3">用项目默认的 Agent 开（{project.defaultAgent || "跟随全局默认"}）；要换在开之前去项目的 Agent 分工里改。</p>
+          <p className="text-xs text-l3">用项目默认的 Agent 开（{project.defaultAgent || "跟随全局默认"}）；要换在开之前去项目的成员页里改。</p>
         )}
       </div>
     </Modal>

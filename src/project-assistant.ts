@@ -33,6 +33,7 @@ const KIND_WORDS: Record<string, AssistantActionKind> = {
   去评审: "review",
   项目页: "project",
   Agent分工: "agents",
+  成员页: "agents",
   连接页: "profiles",
   设置: "settings",
   留话: "mail",
@@ -55,7 +56,7 @@ export function actionLabel(kind: AssistantActionKind, step: number | null, text
     case "project":
       return text.startsWith("goal:") ? "去验收" : text === "schedule" ? "去定时任务核对" : "去项目页";
     case "agents":
-      return "去 Agent 分工";
+      return "去成员页";
     case "profiles":
       return "去连接页";
     case "settings":
@@ -314,14 +315,14 @@ export function assistantErrorText(reason: string): string {
   if (timeout) {
     const mins = minutesText(Number(timeout[1]));
     return timeout[2]
-      ? `${mins}没有任何新动静，多半是这条连接卡住了或网络不稳。可以再问一次，或在 Agent 分工 → 专属绑定 → 项目助手 换一条连接。`
-      : `答了${mins}还没答完，这条连接太慢了。可以把问题问得具体些再问一次，或在 Agent 分工 → 专属绑定 → 项目助手 换一条快一点的连接。`;
+      ? `${mins}没有任何新动静，多半是这条连接卡住了或网络不稳。可以再问一次，或在 成员 → 专属绑定 → 项目助手 换一条连接。`
+      : `答了${mins}还没答完，这条连接太慢了。可以把问题问得具体些再问一次，或在 成员 → 专属绑定 → 项目助手 换一条快一点的连接。`;
   }
   if (/AI 调用超时/.test(r)) {
-    return "等了很久还没答完，多半是这条连接太慢或网络不稳。可以再问一次，或在 Agent 分工 → 专属绑定 → 项目助手 换一条快一点的连接。";
+    return "等了很久还没答完，多半是这条连接太慢或网络不稳。可以再问一次，或在 成员 → 专属绑定 → 项目助手 换一条快一点的连接。";
   }
   if (/未找到 .+（PATH/.test(r)) return `这条连接对应的 Agent 在这台电脑上找不到：${r}。去连接页装好，或给项目助手换一条连接。`;
-  if (/不支持无头调用/.test(r)) return "这条连接所属的 Agent 不能后台问答，给项目助手换一条连接（Agent 分工 → 专属绑定 → 项目助手）。";
+  if (/不支持无头调用/.test(r)) return "这条连接所属的 Agent 不能后台问答，给项目助手换一条连接（成员 → 专属绑定 → 项目助手）。";
   if (/密钥|api key|401|403|unauthorized|forbidden/i.test(r)) return `连接的密钥或登录不对：${r}。去连接页检查这条连接。`;
   if (/network|connect|ENOTFOUND|ECONNREFUSED|网络/i.test(r)) return `网络没连上：${r}。检查网络或代理后再问一次。`;
   return r;

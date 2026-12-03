@@ -42,7 +42,6 @@ test("概况今天用量：只算本项目，订阅与按量分开写，没价�
 import {
   defaultProjectSurfaceTab,
   normalizeProjectSurfaceTab,
-  projectAgentsLabel,
   projectSurfaceTabsForMode,
   readProjectSurfaceTab,
 } from "../src/project-surface.ts";
@@ -96,9 +95,6 @@ test("project surface tabs remove tasks and rename agents to 成员 for pipeline
     "schedules",
     "agents",
   ]);
-  assert.equal(projectAgentsLabel("research", true), "成员");
-  assert.equal(projectAgentsLabel("research", false), "Agent 分工");
-  assert.equal(projectAgentsLabel("coding", true), "Agent 分工");
   assert.equal(defaultProjectSurfaceTab("research", true), "group");
   assert.equal(normalizeProjectSurfaceTab(null, "research", true), "group");
   assert.equal(normalizeProjectSurfaceTab("tasks", "research", true), "group");

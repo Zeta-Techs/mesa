@@ -934,7 +934,7 @@ export default function KickoffConfirmDialog({
           effort: launch.effort || null,
           permissionTier: launch.permissionMode || null,
         }).catch((reason) => {
-          toast(`本步骤默认没存成：${String(reason)}。开工不受影响，可去「Agent 分工」页签重存。`, "warning");
+          toast(`本步骤默认没存成：${String(reason)}。开工不受影响，可去「成员」页签重存。`, "warning");
         });
       }
     }
@@ -1128,7 +1128,7 @@ export default function KickoffConfirmDialog({
             {selectionMatchesSlot && (
               <span
                 className="shrink-0 text-micro text-l4"
-                title="本步骤已存专属默认（「Agent 分工」→ 专属绑定可改可清）"
+                title="本步骤已存专属默认（「成员」→ 专属绑定可改可清）"
               >
                 · 本步骤默认
               </span>

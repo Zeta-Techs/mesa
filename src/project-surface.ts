@@ -1,6 +1,8 @@
 /** 项目页页签。「对话」2026-10-23 撤掉（侧栏挂对话第一期）：项目的对话挂在侧栏项目树下面，
- *  项目页只管课题本身；2026-12-02 P1a：有流程步骤的科研项目固定为「项目群 / 文件 / 定时任务 / 成员」，
- *  撤除旧「科研任务」页签（点步骤或负责人直达私聊 + 工位右栏）；无流程科研 / 编程 / 工作项目保持原顺序与默认「任务」页签。 */
+ *  项目页只管课题本身；2026-12-02 P1a：有流程步骤的科研项目固定为「项目群 / 文件 / 定时任务 / 成员」。
+ *  2026-12-03 三种团同名同序（design-team-project-shell.md §4.3）：所有团项目都是「工作面 / 文件 / 定时任务 / 成员」，
+ *  第一个页签名同侧栏入口行（项目群 / 编程 / 目标，见 project-kind.ts PROJECT_ENTRY），「Agent 分工」统一叫「成员」；
+ *  页签 id 不变，记住的页签照常打开。 */
 export type ProjectSurfaceTab =
   | "group"
   | "tasks"
@@ -10,10 +12,9 @@ export type ProjectSurfaceTab =
 
 export const DEFAULT_PROJECT_SURFACE_TAB: ProjectSurfaceTab = "tasks";
 
+/** 「tasks」页签的名字 = 侧栏入口行：编程团「编程」，办公团与记过目标的无流程科研「目标」 */
 export function projectTaskLabel(workMode: string | null | undefined): string {
-  if (workMode === "coding") return "编程任务";
-  if (workMode === "office") return "工作任务";
-  return "科研任务";
+  return workMode === "coding" ? "编程" : "目标";
 }
 
 export function hasProjectGroupTab(
@@ -23,12 +24,7 @@ export function hasProjectGroupTab(
   return Boolean(hasSteps) && (workMode ?? "research") === "research";
 }
 
-export function projectAgentsLabel(
-  workMode: string | null | undefined,
-  hasSteps?: boolean,
-): string {
-  return hasProjectGroupTab(workMode, hasSteps) ? "成员" : "Agent 分工";
-}
+export const PROJECT_AGENTS_LABEL = "成员";
 
 export function defaultProjectSurfaceTab(
   workMode?: string | null,
@@ -44,7 +40,7 @@ export function projectSurfaceTabsForMode(
   if (hasProjectGroupTab(workMode, hasSteps)) {
     return ["group", "files", "schedules", "agents"];
   }
-  return ["tasks", "schedules", "files", "agents"];
+  return ["tasks", "files", "schedules", "agents"];
 }
 
 export function normalizeProjectSurfaceTab(

@@ -133,7 +133,7 @@ function goalSettingLines(
       `Agent：${[agentLabel(task.agent ?? profile?.agent ?? ""), profile?.name ?? "连接已删除", task.model].filter(Boolean).join(" / ")}`,
     );
   } else {
-    lines.push("Agent：跟随项目默认（开始时按「Agent 分工」页签的项目默认）");
+    lines.push("Agent：跟随项目默认（开始时按「成员」页签的项目默认）");
   }
   return lines;
 }
@@ -164,9 +164,9 @@ export default function ProjectUserTasksView({
   onPickTemplate?: () => void;
   /** 无流程科研项目：空态引导列表「新建定时文献推送」（切到定时任务页签并定位文献雷达） */
   onOpenSchedules?: () => void;
-  /** 无流程科研项目：空态引导列表「配置 Agent 分工」（切到 Agent 分工页签） */
+  /** 无流程科研项目：空态引导列表「定用哪家 Agent」（切到成员页签） */
   onOpenAgents?: () => void;
-  /** 项目尚未设置默认 Agent：在「配置 Agent 分工」行右侧给出轻提示 */
+  /** 项目尚未设置默认 Agent：在「定用哪家 Agent」行右侧给出轻提示 */
   needsDefaultAgent?: boolean;
   /** 有流程的科研项目：接在步骤线下面；没记过目标时不铺空态，只留「新建目标」一行入口 */
   compactWhenEmpty?: boolean;
@@ -444,7 +444,7 @@ export default function ProjectUserTasksView({
     });
     if (bound?.kind === "missing") {
       setError(
-        "这条目标绑定的连接已删除，启动已停：去「Agent 分工」页签这条目标的行内重绑，或清掉绑定跟随项目默认。",
+        "这条目标绑定的连接已删除，启动已停：去「成员」页签这条目标的行内重绑，或清掉绑定跟随项目默认。",
       );
       return;
     }
@@ -784,7 +784,7 @@ export default function ProjectUserTasksView({
         ) : tasks.length === 0 ? (
           !loadError && (
             freeResearch && archivedTasks.length === 0 ? (
-              // 无流程新科研项目空态：居中定宽，上主（直接开工）下辅（套模板 / 定时文献 / Agent 分工纵列列表）
+              // 无流程新科研项目空态：居中定宽，上主（直接开工）下辅（套模板 / 定时文献 / 定用哪家 Agent 纵列列表）
               <div className="flex min-h-[58vh] flex-col items-center justify-center px-4 py-8">
                 <div className="mx-auto flex w-full max-w-[460px] flex-col items-center">
                   <p className="text-base font-semibold text-l1">这次想完成什么？</p>
@@ -886,7 +886,7 @@ export default function ProjectUserTasksView({
                               aria-hidden="true"
                             />
                             <span className="min-w-0 flex-1 truncate text-sm text-l1">
-                              配置 Agent 分工
+                              定用哪家 Agent
                             </span>
                             <span className="hidden shrink-0 text-xs text-l4 transition-colors group-hover:text-l3 sm:inline">
                               {needsDefaultAgent ? "未设默认模型" : "为任务指定默认模型"}

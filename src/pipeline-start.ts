@@ -403,7 +403,7 @@ export interface WorkspaceLaunchGuardSource {
     | undefined;
 }
 
-/** 项目默认给这家的思考强度与权限预设（Agent 分工页顶部「换默认模型」里设的）；读不到当没设 */
+/** 项目默认给这家的思考强度与权限预设（成员页顶部「换默认模型」里设的）；读不到当没设 */
 async function projectPresetFor(projectRoot: string, agentId: string | undefined) {
   if (!agentId) return {};
   try {

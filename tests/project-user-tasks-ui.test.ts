@@ -864,7 +864,7 @@ test("无流程新科研项目空态展示三项起步配置列表并各自触�
     assert.ok(group, "新科研项目空态应显示起步配置列表");
     assert.match(group.textContent!, /添加研究流程模板/);
     assert.match(group.textContent!, /新建定时文献推送/);
-    assert.match(group.textContent!, /配置 Agent 分工/);
+    assert.match(group.textContent!, /定用哪家 Agent/);
     assert.match(group.textContent!, /未设默认模型/);
     const rows = Array.from(group.querySelectorAll("button"));
     assert.equal(rows.length, 3);
