@@ -3559,7 +3559,10 @@ fn override_notes_with(agent: &str, has: &dyn Fn(&str) -> bool) -> Vec<String> {
             &["KIMI_MODEL_NAME", "KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL", "KIMI_API_KEY", "KIMI_BASE_URL"],
             "连接",
         )),
-        "grok" => notes.extend(shell(&["GROK_MODELS_BASE_URL", "GROK_DEFAULT_MODEL"], "地址或默认模型")),
+        "grok" => notes.extend(shell(
+            &["GROK_MODELS_BASE_URL", "GROK_XAI_API_BASE_URL", "GROK_DEFAULT_MODEL"],
+            "地址或默认模型",
+        )),
         "agy" => notes.extend(shell(&["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"], "密钥或地址")),
         _ => {}
     }
@@ -3604,7 +3607,12 @@ fn official_override_notes_with(home: &Path, agent: &str, has: &dyn Fn(&str) -> 
         }
         "grok" => {
             notes.extend(shell(
-                &["XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_MODELS_BASE_URL"],
+                &[
+                    "XAI_API_KEY",
+                    "GROK_CODE_XAI_API_KEY",
+                    "GROK_MODELS_BASE_URL",
+                    "GROK_XAI_API_BASE_URL",
+                ],
                 "官方账号登录",
             ));
         }

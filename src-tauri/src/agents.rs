@@ -2246,6 +2246,21 @@ pub fn launch_plan(
                     if let Some(overlay) = grok_config_overlay(profile, model) {
                         plan.env.push(("GROK_CONFIG".into(), overlay.to_string()));
                     }
+                    // 1.0.100 实证：Grok 启动（尤其 ACP `grok agent stdio` 的 initialize）默认仍向
+                    // `https://api.x.ai/v1/api-key` 探活 `XAI_API_KEY`——连不上 x.ai 会卡死 20s+ 致建链超时，
+                    // 连得上 x.ai 会把第三方中转密钥发去 x.ai 并因 401 强弹设备登录。
+                    // 非 x.ai 网关同步将 GROK_XAI_API_BASE_URL 指向连接地址（extra_env 显式指定时让位）：
+                    // 中转对未知 /api-key 回 404 时 grok 照常继续，既防密钥外泄又防断网卡死。
+                    if !profile.extra_env.contains_key("GROK_XAI_API_BASE_URL") {
+                        if let Some(url) = profile
+                            .base_url
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|u| !u.is_empty() && !grok_is_xai_endpoint(u))
+                        {
+                            plan.env.push(("GROK_XAI_API_BASE_URL".into(), url.into()));
+                        }
+                    }
                 }
                 // agy：会话级 `--settings <0600 file>` + `--model mesa/<picked>` 零污染注入（不改用户 settings.json，不注 shell 函数）
                 if profile.agent == "agy" {

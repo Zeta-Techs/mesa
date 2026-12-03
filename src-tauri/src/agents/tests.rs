@@ -844,12 +844,31 @@ fn grok_plan_injects_xai_env() {
         .args
         .windows(2)
         .any(|pair| pair[0] == "-m" && pair[1] == "grok-code-fast-1"));
-    // 第三方网关：内置 web_search 拿网关钥匙去 xAI 鉴权必 401，关掉；xAI 官方地址保留
+    // 第三方网关：内置 web_search 拿网关钥匙去 xAI 鉴权必 401，关掉；并把 GROK_XAI_API_BASE_URL 同指到网关，
+    // 避免 1.0.100 启动探活 /v1/api-key 把中转钥匙发去 api.x.ai 或在断网环境卡死建链。xAI 官方地址保留原样。
     assert!(plan.args.iter().any(|a| a == "--disable-web-search"));
+    assert!(plan.env.contains(&(
+        "GROK_XAI_API_BASE_URL".into(),
+        "https://relay.example.com/v1".into()
+    )));
+    let mut custom_xai_base = p.clone();
+    custom_xai_base
+        .extra_env
+        .insert("GROK_XAI_API_BASE_URL".into(), "https://override.example.com/v1".into());
+    let plan_override =
+        launch_plan(&custom_xai_base, Some("xai-secret".into()), Some("grok-code-fast-1")).unwrap();
+    let xai_base_vals: Vec<&str> = plan_override
+        .env
+        .iter()
+        .filter(|(k, _)| k == "GROK_XAI_API_BASE_URL")
+        .map(|(_, v)| v.as_str())
+        .collect();
+    assert_eq!(xai_base_vals, vec!["https://override.example.com/v1"]);
     let mut official = p.clone();
     official.base_url = Some("https://api.x.ai/v1".into());
     let plan_official = launch_plan(&official, Some("xai-secret".into()), Some("grok-code-fast-1")).unwrap();
     assert!(!plan_official.args.iter().any(|a| a == "--disable-web-search"));
+    assert!(!plan_official.env.iter().any(|(k, _)| k == "GROK_XAI_API_BASE_URL"));
     // 模型列表经 GROK_CONFIG overlay 收敛进选择器（allowed_models）
     let grok_config = plan
         .env
@@ -1130,6 +1149,12 @@ fn grok_official_plan_purges_api_env() {
     assert!(plan
         .env_remove
         .contains(&"GROK_CODE_XAI_API_KEY".to_string()));
+    assert!(plan
+        .env_remove
+        .contains(&"GROK_MODELS_BASE_URL".to_string()));
+    assert!(plan
+        .env_remove
+        .contains(&"GROK_XAI_API_BASE_URL".to_string()));
 }
 
 #[test]

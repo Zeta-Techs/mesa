@@ -1049,7 +1049,12 @@ static AGENT_SPECS: &[AgentSpec] = &[
         official_account: Some(OfficialAccountSpec {
             login_cmd: &["login"],
             auth_file_paths: &[".grok/auth.json"],
-            env_purge_list: &["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"],
+            env_purge_list: &[
+                "XAI_API_KEY",
+                "GROK_CODE_XAI_API_KEY",
+                "GROK_MODELS_BASE_URL",
+                "GROK_XAI_API_BASE_URL",
+            ],
             // config.toml 顶层 api_key/env_key：1.0.70 已不读（凭证只认逐模型段），旧版写过的残留仍按冲突探测并可清理；
             // 逐模型段的泄露风险（中转段没有自己的密钥）在 agents::official_launch_conflicts 另查
             conflict_probes: &[ConflictProbe {
@@ -2144,6 +2149,8 @@ mod tests {
         assert_eq!(oa.auth_file_paths, &[".grok/auth.json"]);
         assert!(oa.env_purge_list.contains(&"XAI_API_KEY"));
         assert!(oa.env_purge_list.contains(&"GROK_CODE_XAI_API_KEY"));
+        assert!(oa.env_purge_list.contains(&"GROK_MODELS_BASE_URL"));
+        assert!(oa.env_purge_list.contains(&"GROK_XAI_API_BASE_URL"));
         assert_eq!(spec.packaging.npm_install, Some("@xai-official/grok"));
         assert_eq!(spec.packaging.self_update, Some(&["update"][..]));
     }
