@@ -1118,7 +1118,7 @@ fn tool_definitions() -> Value {
                                 "kind": {
                                     "type": "string",
                                     "enum": ["step", "review", "project", "agents", "profiles", "settings", "schedule", "mail", "split", "discuss", "consult", "report_mesa_bug"],
-                                    "description": "step=看第N步详情；review=去评审第N步；project=去项目页（text可填 goal:<id> 去验收）；agents=去Agent分工；profiles=去连接页；settings=去设置；schedule=去定时任务页；mail=给第N步留话；split=拆成多个目标；discuss=去跟AI商量课题内容；consult=多模型研讨；report_mesa_bug=仅限明确判定为 Mesa 软件自身 Bug 或异常崩溃时向开发者提交反馈（绝不用于查看审查报告或普通问答）"
+                                    "description": "step=看第N步详情；review=去评审第N步；project=去项目页（text可填 goal:<id> 去验收）；agents=去成员页；profiles=去连接页；settings=去设置；schedule=去定时任务页；mail=给第N步留话；split=拆成多个目标；discuss=去跟AI商量课题内容；consult=多模型研讨；report_mesa_bug=仅限明确判定为 Mesa 软件自身 Bug 或异常崩溃时向开发者提交反馈（绝不用于查看审查报告或普通问答）"
                                 },
                                 "step": { "type": "integer", "description": "kind 为 step/review/mail 时的步骤号" },
                                 "text": { "type": "string", "description": "附加参数（如 goal:<id>、留话内容、拆分内容、商量问题、Mesa软件Bug标题）" },
