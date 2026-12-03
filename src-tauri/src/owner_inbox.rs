@@ -1027,23 +1027,6 @@ pub async fn owner_inbox_release(
 }
 
 #[tauri::command]
-pub async fn owner_inbox_complete(
-    project_root: String,
-    step_key: String,
-    round_id: Option<String>,
-) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(expand_tilde(project_root.trim()));
-        if !root.is_dir() {
-            return Err("项目文件夹不存在".into());
-        }
-        complete_round_at(&root, &step_key, round_id.as_deref())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
 pub async fn owner_self_check_eval(
     project_root: String,
     step_key: String,

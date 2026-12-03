@@ -1072,7 +1072,6 @@ pub fn run() {
             owner_inbox::owner_inbox_add,
             owner_inbox::owner_inbox_claim,
             owner_inbox::owner_inbox_release,
-            owner_inbox::owner_inbox_complete,
             owner_inbox::owner_self_check_eval,
             owner_inbox::owner_fact_stats,
             delegation::delegation_read,
