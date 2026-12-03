@@ -54,6 +54,26 @@ pub struct ProposedWorkOrderDto {
     pub must_ask: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<String>,
+    /// 编程项目开工单（target=goal）建议的新分支名；卡片上能改，没给由卡片按标题起
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+/// 开工单带的新分支名：只在编程项目的新目标上留；有空白或 git 不认的写法就丢掉（卡片按标题另起，人能改）
+fn order_branch(target: &str, work_mode: &str, raw: Option<String>) -> Option<String> {
+    if target != "goal" || work_mode != "coding" {
+        return None;
+    }
+    let b = raw?.trim().trim_matches('`').to_string();
+    let bad = b.is_empty()
+        || b.chars().any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
+        || b.contains("..")
+        || b.contains("@{")
+        || b.contains("//")
+        || b.starts_with(['-', '/', '.'])
+        || b.ends_with(['/', '.'])
+        || b.ends_with(".lock");
+    (!bad).then_some(b)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -349,9 +369,6 @@ impl McpSession {
         if target != "step" && target != "goal" {
             return Err("target 必须是 \"step\" 或 \"goal\"".into());
         }
-        if target == "goal" && work_mode == "coding" {
-            return Err("编程项目按分支开工、不走新目标；请直接给方案并调用 suggest_actions([{\"kind\":\"project\"}]) 引导去项目页开分支".into());
-        }
         let step = args.get("step").and_then(|v| v.as_u64()).map(|n| n as u32);
         if target == "step" {
             let n = step.ok_or("target=\"step\" 时必须提供 step（从 1 开始）")?;
@@ -388,6 +405,7 @@ impl McpSession {
             assumptions: opt_str(args, "assumptions", 2000),
             must_ask: opt_str(args, "mustAsk", 2000).or_else(|| opt_str(args, "must_ask", 2000)),
             schedule: opt_str(args, "schedule", 80),
+            branch: order_branch(target, &work_mode, opt_str(args, "branch", 80)),
         };
         self.proposals.work_order = Some(order);
         self.proposals.rework_order = None;
@@ -1047,7 +1065,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "propose_work_order",
-            "description": "起草一张待用户点击确认的派活单卡片（交给第 N 步的 AI 或另起新目标）。你不能直接修改项目文件，真要动手干活时必须调用此工具；调用后只生成确认卡，尚未派出。",
+            "description": "起草一张待用户点击确认的派活单卡片（交给第 N 步的 AI 或另起新目标）。你不能直接修改项目文件，真要动手干活时必须调用此工具；调用后只生成确认卡，尚未派出。编程项目里 goal 是开工单：用户点了才从基准开一条新分支、在新工作树里开一段对话做，做完由用户看改动、决定合并或开 PR，可用 branch 建议分支名。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1062,7 +1080,8 @@ fn tool_definitions() -> Value {
                     "skills": { "type": "array", "items": { "type": "string" }, "description": "点名用到的已装技能名（可省）" },
                     "assumptions": { "type": "string", "description": "先定下的默认假设（可省）" },
                     "mustAsk": { "type": "string", "description": "遇到哪些情况必须停下来问用户（可省）" },
-                    "schedule": { "type": "string", "description": "如用户想定期执行，写周期说明如「每周五 17:00」（可省）" }
+                    "schedule": { "type": "string", "description": "如用户想定期执行，写周期说明如「每周五 17:00」（可省）" },
+                    "branch": { "type": "string", "description": "仅编程项目 goal：建议的新分支名，英文小写、用 / 和 - 分隔，如 fix/readme-install（可省）" }
                 },
                 "required": ["target", "title", "task"]
             }
@@ -1400,6 +1419,18 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn order_branch_kept_only_for_coding_goal_and_valid_names() {
+        let b = |t: &str, m: &str, raw: &str| order_branch(t, m, Some(raw.to_string()));
+        assert_eq!(b("goal", "coding", " `fix/readme-install` "), Some("fix/readme-install".into()));
+        assert_eq!(b("goal", "research", "fix/readme"), None, "非编程项目的新目标不带分支名");
+        assert_eq!(b("step", "coding", "fix/readme"), None);
+        for bad in ["fix readme", "a..b", "feat:x", "-x", "x/", "x.lock", "a//b", "a@{1}", ""] {
+            assert_eq!(b("goal", "coding", bad), None, "不合法的分支名丢掉：{bad}");
+        }
+        assert_eq!(order_branch("goal", "coding", None), None);
     }
 
     #[test]
