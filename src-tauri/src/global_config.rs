@@ -2346,14 +2346,14 @@ fn patch_codebuddy_models_official(existing: &str, settings_key: Option<&str>) -
 
 /// Qwen：撤 env 里两套协议的端点 / 密钥 / 模型（含 Mesa 专用密钥名）；`model.name` 只在等于被撤的模型名
 /// （Mesa 写的）时撤。modelProviders 名单留着。**不再改成 qwen-oauth**（2026-10-30）：0.26.3 里 Qwen OAuth
-/// 免费档 2026-04-15 停用后显示「No longer available」，切过去用不了；认证方式是 Mesa 写的协议名
-///（openai / anthropic）就撤掉，Qwen 进门让用户自己选 Coding Plan 或 API Key。
+/// 免费档 2026-04-15 停用后显示「No longer available」；0.29+ 已支持付费订阅 `qwen-subscription`（原样保留）。
+/// 认证方式是 API 协议名（openai / openai-responses / anthropic）就撤掉，Qwen 进门让用户沿用付费订阅或重选。
 fn patch_qwen_settings_official(existing: &str) -> Result<String, String> {
     let mut v = parse_jsonc_doc(Some(existing))?;
     let mesa_auth = v
         .pointer("/security/auth/selectedType")
         .and_then(|t| t.as_str())
-        .is_some_and(|t| matches!(t, "openai" | "anthropic"));
+        .is_some_and(|t| matches!(t, "openai" | "openai-responses" | "anthropic"));
     if mesa_auth {
         if let Some(auth) = v.pointer_mut("/security/auth").and_then(|a| a.as_object_mut()) {
             auth.remove("selectedType");

@@ -512,6 +512,13 @@ fn official_plans_drop_only_api_keys_per_agent() {
     assert_eq!(v["env"], json!({}));
     assert!(v["model"].get("name").is_none());
     assert!(v["modelProviders"]["openai"].is_object(), "官方切回不改用户条目的写法");
+    // 0.29+ openai-responses 同样视作 API 协议撤掉，qwen-subscription 付费订阅原样保留
+    w(".qwen/settings.json", r#"{"security":{"auth":{"selectedType":"openai-responses"}},"env":{}}"#);
+    let v: Value = serde_json::from_str(&off("qwen")[0].content).unwrap();
+    assert!(v["security"]["auth"].get("selectedType").is_none());
+    w(".qwen/settings.json", r#"{"security":{"auth":{"selectedType":"qwen-subscription"}},"env":{}}"#);
+    let v: Value = serde_json::from_str(&off("qwen")[0].content).unwrap();
+    assert_eq!(v["security"]["auth"]["selectedType"], "qwen-subscription");
 
     w(".gemini/.env", "GEMINI_API_KEY=sk\nGOOGLE_GEMINI_BASE_URL=https://r\nGEMINI_MODEL=glm-5\nOTHER=1\n");
     w(".gemini/settings.json", "{ // jsonc\n \"security\": {\"auth\": {\"selectedType\": \"gemini-api-key\"}}, \"model\": {\"name\": \"glm-5\"}, \"ui\": {\"theme\": \"x\"} }");

@@ -1505,12 +1505,29 @@ fn codebuddy_and_qwen_official_override_disk_auth() {
     assert_eq!(v["env"]["CODEBUDDY_API_KEY"], "");
     let plan = launch_plan(&official_profile("qwen"), None, None).unwrap();
     let i = plan.args.iter().position(|a| a == "--auth-type").unwrap();
-    assert_eq!(plan.args[i + 1], "qwen-oauth");
-    // 这三家的磁盘残留不再挡启动
+    assert_eq!(plan.args[i + 1], "qwen-subscription");
+    // 这几家的磁盘残留不再挡启动（Qwen 在检出付费订阅凭证时放行，未检出时提示免费档已停用）
     let dir = std::env::temp_dir().join(format!("ccode-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(dir.join(".codebuddy")).unwrap();
     std::fs::write(dir.join(".codebuddy/settings.json"), r#"{"env":{"CODEBUDDY_API_KEY":"sk"}}"#).unwrap();
     assert!(official_launch_conflicts(&dir, &official_profile("codebuddy")).is_empty());
+    let qwen_off = official_profile("qwen");
+    assert_eq!(
+        official_launch_conflicts(&dir, &qwen_off),
+        vec![QWEN_OAUTH_DISCONTINUED.to_string()]
+    );
+    std::fs::create_dir_all(dir.join(".qwen")).unwrap();
+    std::fs::write(dir.join(".qwen/.env"), "OPENAI_API_KEY=sk-old\n").unwrap();
+    std::fs::write(
+        dir.join(".qwen/subscription_credentials.json"),
+        r#"{"revision":"1","baseUrl":"https://qwen","clientId":"c","tokens":{"access_token":"tok"},"models":["qwen4-max","coder-model"]}"#,
+    )
+    .unwrap();
+    assert!(official_launch_conflicts(&dir, &qwen_off).is_empty());
+    assert_eq!(
+        qwen_subscription_models(&dir.join(".qwen")),
+        vec!["qwen4-max".to_string(), "coder-model".to_string()]
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -2098,9 +2115,11 @@ fn auth_candidates_pass_plain_paths_through() {
     let spec = crate::agent_specs::agent_spec("qwen").unwrap();
     let oa = spec.official_account.as_ref().unwrap();
     let found = auth_probe_candidates(&dir, oa);
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].0, ".qwen/oauth_creds.json");
-    assert!(found[0].1.ends_with(".qwen/oauth_creds.json"));
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].0, ".qwen/subscription_credentials.json");
+    assert!(found[0].1.ends_with(".qwen/subscription_credentials.json"));
+    assert_eq!(found[1].0, ".qwen/oauth_creds.json");
+    assert!(found[1].1.ends_with(".qwen/oauth_creds.json"));
     std::fs::remove_dir_all(&dir).ok();
 }
 

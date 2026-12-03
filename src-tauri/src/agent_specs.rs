@@ -682,12 +682,12 @@ static AGENT_SPECS: &[AgentSpec] = &[
             ..NO_PACKAGING
         },
         // qwen 0.21.1 实机核实：`qwen auth` 子命令已移除（报 "Configure authentication (removed)"），
-        // Qwen OAuth 只能交互式 TUI 内 /auth 配置（"OAuth cannot be configured with env vars alone"），
-        // login_cmd 空 = 裸拉起进 TUI 操作；凭证 path.join(getGlobalQwenDir(), "oauth_creds.json")
-        //（bundle 内 QWEN_CREDENTIAL_FILENAME 实证，gemini-cli 分叉同构）
+        // 官方认证只能交互式 TUI 内 /auth 配置；0.29.x 新增付费订阅 `qwen-subscription`，凭证落
+        // `<QwenDir>/subscription_credentials.json`（含 tokens.access_token），优先于已停用的旧免费档
+        // `oauth_creds.json`（2026-04-15 停用）。login_cmd 空 = 裸拉起进 TUI 操作。
         official_account: Some(OfficialAccountSpec {
             login_cmd: &[],
-            auth_file_paths: &[".qwen/oauth_creds.json"],
+            auth_file_paths: &[".qwen/subscription_credentials.json", ".qwen/oauth_creds.json"],
             // matrix §4 凭证优先级 CLI flags > shell env > .env > settings env：purge 覆盖
             // Mesa 两条协议注入表的全部变量；DASHSCOPE_*/BAILIAN_* bundle 里存在但
             // Mesa 不注入、是否压 OAuth 登录态未核实，保守不收
@@ -710,8 +710,8 @@ static AGENT_SPECS: &[AgentSpec] = &[
                 ],
                 note: "该文件中的密钥会覆盖官方账号登录，产生 API 计费",
             }],
-            // matrix §4：Qwen OAuth 只有免费档，2026-04-15 停用（0.26.3：Limit: No longer available）
-            detection_note: Some("Qwen OAuth 免费档 2026-04-15 已停用，官方账号登录后也用不了；请改用阿里云 Coding Plan 或 API Key 连接"),
+            // matrix §4：0.29+ 官方认证已转向付费订阅 qwen-subscription；旧免费档 qwen-oauth 已于 2026-04-15 停用
+            detection_note: Some("Qwen Code 0.29+ 官方账号已转向付费订阅（qwen-subscription，TUI 内用 /auth 登录，凭证落 ~/.qwen/subscription_credentials.json）；旧免费档 qwen-oauth 已于 2026-04-15 停用，未开通付费订阅请改用阿里云 Coding Plan 或 API Key 连接"),
             api_key_fields: &[],
             route_probe: None,
         }),
@@ -2120,7 +2120,10 @@ mod tests {
             .as_ref()
             .unwrap();
         assert!(qwen.login_cmd.is_empty());
-        assert_eq!(qwen.auth_file_paths, &[".qwen/oauth_creds.json"]);
+        assert_eq!(
+            qwen.auth_file_paths,
+            &[".qwen/subscription_credentials.json", ".qwen/oauth_creds.json"]
+        );
         assert!(qwen.env_purge_list.contains(&"OPENAI_API_KEY"));
         assert!(qwen.env_purge_list.contains(&"ANTHROPIC_API_KEY"));
         assert_eq!(qwen.conflict_probes.len(), 1);
