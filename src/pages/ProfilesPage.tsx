@@ -2794,6 +2794,7 @@ function changeOpLabel(op: string): string {
 function fileActionLabel(action: string): string {
   if (action === "create") return "新建";
   if (action === "modify") return "修改";
+  if (action === "delete") return "删除";
   return action;
 }
 
@@ -4010,12 +4011,17 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       !opts?.undoOf &&
       p.accountType === "official" &&
       officialStatus[agent]?.supported &&
-      !officialStatus[agent]?.connected &&
-      !(await confirmDialog(
-        `${labelOf(agent)} 还没登录官方账号。切过去后外部终端和客户端会要求先登录。仍要切回官方？`,
-      ))
-    )
-      return;
+      !officialStatus[agent]?.connected
+    ) {
+      const detail = officialStatus[agent]?.detail ?? "";
+      const prompt =
+        agent === "codex" && detail.includes("同时含 OPENAI_API_KEY")
+          ? `${detail}\n\n切回官方后，仍需在终端执行 codex logout 再重新登录 ChatGPT 官方账号。仍要切回官方？`
+          : agent === "codex" && detail.includes("API Key")
+            ? "Codex 当前 ~/.codex/auth.json 里是 API Key 配置（不是 ChatGPT 官方登录）。切回官方账号会先备份再移除这份 API Key 凭据（提示里可撤销），切换后外部终端和客户端会要求登录 ChatGPT 账号。仍要切回官方？"
+            : `${labelOf(agent)} 还没登录官方账号。切过去后外部终端和客户端会要求先登录。仍要切回官方？`;
+      if (!(await confirmDialog(prompt))) return;
+    }
     const acked = settings?.globalConflictAck ?? [];
     if (!acked.includes(agent)) {
       const conflict = await invoke<string | null>("set_global_conflict", { agent }).catch(() => null);
@@ -4077,9 +4083,11 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
         "success",
         actions.length ? { actions } : undefined,
       );
-      // 只报 shell 确实导出了的变量（不报每次都一样的项目级说明，那些在「写入 CLI 全局默认…」预览里看）
-      const shellHits = (applied.overrideNotes ?? []).filter((n) => n.startsWith("你的 shell"));
-      if (shellHits.length) toast(shellHits.join("；"), "warning");
+      // 只报 shell 确实导出了的变量或 Codex 混合 auth.json 提醒（不报每次都一样的项目级说明，那些在「写入 CLI 全局默认…」预览里看）
+      const immediateOverrides = (applied.overrideNotes ?? []).filter(
+        (n) => n.startsWith("你的 shell") || n.startsWith("~/.codex/auth.json"),
+      );
+      if (immediateOverrides.length) toast(immediateOverrides.join("；"), "warning");
       void invoke<ProfileValidationDto>("validate_global_profile", { profileId: p.id })
         .then((v) => {
           mirrorValidation(p, v);

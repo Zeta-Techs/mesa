@@ -2158,18 +2158,10 @@ fn disk_matches_plans_uses_json_subset_not_full_trim() {
         "{\n  \"env\": {\"A\": \"1\"},\n  \"theme\": \"dark\"\n}\n",
     )
     .unwrap();
-    let planned = PlannedWrite {
-        tag: "settings.json",
-        path: path.clone(),
-        content: "{\"env\":{\"A\":\"1\"}}".into(),
-    };
+    let planned = PlannedWrite::write("settings.json", path.clone(), "{\"env\":{\"A\":\"1\"}}".into());
     assert!(disk_matches_plans(&[planned]), "CLI 多出来的键不算漂移");
     fs::write(&path, "{\"env\":{\"A\":\"2\"}}").unwrap();
-    let planned2 = PlannedWrite {
-        tag: "settings.json",
-        path,
-        content: "{\"env\":{\"A\":\"1\"}}".into(),
-    };
+    let planned2 = PlannedWrite::write("settings.json", path, "{\"env\":{\"A\":\"1\"}}".into());
     assert!(!disk_matches_plans(&[planned2]));
     fs::remove_dir_all(&dir).ok();
 }
@@ -2204,11 +2196,7 @@ fn preview_lists_removed_claude_slots_and_redacts_token() {
     let preview = preview_plans(
         &dir,
         "claude-code",
-        &[PlannedWrite {
-            tag: "settings.json",
-            path: path.clone(),
-            content: planned,
-        }],
+        &[PlannedWrite::write("settings.json", path.clone(), planned)],
         vec![],
         vec![],
     );
@@ -2281,30 +2269,30 @@ fn apply_plans_keeps_jsonc_comments_but_rewrites_strict_json() {
     fs::write(&commented, "{\n  // 留着\n  \"x\": 1,\n}\n").unwrap();
     fs::write(&strict_agent, "{\n  // Claude 不认注释\n  \"x\": 1,\n}\n").unwrap();
     fs::write(&plain, "{\"x\": 1}").unwrap();
-    let gemini_plans = vec![PlannedWrite {
-        tag: "settings.json",
-        path: commented.clone(),
-        content: r#"{"x":2}"#.into(),
-    }];
+    let gemini_plans = vec![PlannedWrite::write(
+        "settings.json",
+        commented.clone(),
+        r#"{"x":2}"#.into(),
+    )];
     apply_plans("gemini", &home.join("bk-g"), &home, &gemini_plans).unwrap();
     let a = fs::read_to_string(&commented).unwrap();
     assert!(a.contains("// 留着") && a.contains('2'));
     assert!(disk_equals_plans(&gemini_plans));
 
     // Claude Code 等只认严格 JSON 的目标绝不保留注释
-    let claude_plans = vec![PlannedWrite {
-        tag: "settings.json",
-        path: strict_agent.clone(),
-        content: r#"{"x":2}"#.into(),
-    }];
+    let claude_plans = vec![PlannedWrite::write(
+        "settings.json",
+        strict_agent.clone(),
+        r#"{"x":2}"#.into(),
+    )];
     apply_plans("claude-code", &home.join("bk-c"), &home, &claude_plans).unwrap();
     assert_eq!(fs::read_to_string(&strict_agent).unwrap(), r#"{"x":2}"#);
 
-    let oc_plans = vec![PlannedWrite {
-        tag: "opencode.json",
-        path: plain.clone(),
-        content: r#"{"x":2}"#.into(),
-    }];
+    let oc_plans = vec![PlannedWrite::write(
+        "opencode.json",
+        plain.clone(),
+        r#"{"x":2}"#.into(),
+    )];
     apply_plans("opencode", &home.join("bk-o"), &home, &oc_plans).unwrap();
     assert_eq!(fs::read_to_string(&plain).unwrap(), r#"{"x":2}"#);
     fs::remove_dir_all(&home).ok();
@@ -2345,11 +2333,7 @@ fn qwen_and_preview_handle_jsonc_and_redact_secrets_per_field() {
     // opencode.jsonc 整份比对与按键展开同样认 .jsonc 后缀
     let oc = home.join("opencode.jsonc");
     fs::write(&oc, "{\n  // note\n  \"model\": \"m1\",\n}\n").unwrap();
-    let oc_plan = PlannedWrite {
-        tag: "opencode.jsonc",
-        path: oc.clone(),
-        content: "{\"model\":\"m1\"}\n".into(),
-    };
+    let oc_plan = PlannedWrite::write("opencode.jsonc", oc.clone(), "{\"model\":\"m1\"}\n".into());
     assert!(disk_equals_plans(&[oc_plan]));
     let flat = flatten_content(&oc, &fs::read_to_string(&oc).unwrap());
     assert_eq!(flat.get("model").map(String::as_str), Some("m1"));
@@ -2560,4 +2544,88 @@ fn codex_external_switch_detects_cross_profile_and_ccode_block_only() {
         Some("api-a")
     );
 }
+
+#[test]
+fn codex_official_removes_api_key_only_auth_json_with_backup_and_undo() {
+    let home = tmpdir("codex-off-auth-cleanup");
+    let cdir = home.join(".codex");
+    fs::create_dir_all(&cdir).unwrap();
+    let orig_cfg = "model_provider = \"custom\"\nforced_login_method = \"api\"\nmodel = \"glm-5.3\"\n\n[model_providers.custom]\nname = \"Mesa · 智谱\"\nbase_url = \"https://relay.example.com/v1\"\n";
+    let orig_auth = r#"{"OPENAI_API_KEY":"sk-relay-secret-value-123456"}"#;
+    fs::write(cdir.join("config.toml"), orig_cfg).unwrap();
+    fs::write(cdir.join("auth.json"), orig_auth).unwrap();
+
+    let mut off = profile("codex");
+    off.account_type = profiles::AccountType::Official;
+    off.base_url = None;
+    off.gateway_id = None;
+
+    let plans = plan_writes(&home, &off, None, &[]).unwrap();
+    let cfg_plan = plans.iter().find(|p| p.tag == "config.toml").expect("应改 config.toml");
+    assert!(!cfg_plan.remove);
+    assert!(!cfg_plan.content.contains("model_provider ="));
+    assert!(!cfg_plan.content.contains("forced_login_method"));
+    let auth_plan = plans.iter().find(|p| p.tag == "auth.json").expect("纯 API Key auth.json 应排入移除");
+    assert!(auth_plan.remove);
+    assert!(!disk_equals_plans(&plans), "auth.json 仍在盘上，不算已对齐官方");
+
+    // 预览展示删除动作且脱敏密钥
+    let preview = preview_plans(&home, "codex", &plans, vec![], vec![]);
+    let auth_preview = preview.files.iter().find(|f| f.tag == "auth.json").expect("预览应列出 auth.json");
+    assert_eq!(auth_preview.action, "delete");
+    let dumped = serde_json::to_string(&preview).unwrap();
+    assert!(!dumped.contains("sk-relay-secret-value-123456"), "预览绝不泄密");
+    assert!(auth_preview.changes.iter().any(|c| c.path == "OPENAI_API_KEY" && c.before.as_deref() == Some("（已脱敏）")));
+
+    // 漂移明细同样检出残留 auth.json 且脱敏
+    let drift = drift_files(&home, &off, None).unwrap();
+    assert!(drift.iter().any(|f| f.tag == "auth.json"));
+    assert!(!serde_json::to_string(&drift).unwrap().contains("sk-relay-secret-value-123456"));
+
+    // 事务写入：删除 auth.json 并改写 config.toml，随后满足 disk_equals_plans
+    let bk = home.join("backups/codex");
+    apply_plans("codex", &bk, &home, &plans).unwrap();
+    assert!(!cdir.join("auth.json").exists(), "纯 API Key auth.json 应已移除");
+    let plans_after = plan_writes(&home, &off, None, &[]).unwrap();
+    assert!(plans_after.iter().all(|p| p.tag != "auth.json"));
+    assert!(disk_equals_plans(&plans_after));
+
+    // 撤销上次写入：auth.json 与 config.toml 原样恢复
+    restore_from(&bk, &home, "codex").unwrap();
+    assert_eq!(fs::read_to_string(cdir.join("auth.json")).unwrap(), orig_auth);
+    assert_eq!(fs::read_to_string(cdir.join("config.toml")).unwrap(), orig_cfg);
+    fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn codex_official_preserves_chatgpt_and_mixed_auth_json_and_warns_overrides() {
+    let home = tmpdir("codex-off-auth-keep");
+    let cdir = home.join(".codex");
+    fs::create_dir_all(&cdir).unwrap();
+    fs::write(cdir.join("config.toml"), "model = \"gpt-6.2-sol\"\n").unwrap();
+
+    let mut off = profile("codex");
+    off.account_type = profiles::AccountType::Official;
+    off.base_url = None;
+    off.gateway_id = None;
+
+    // 1. 正常 ChatGPT OAuth 登录：绝不动 auth.json
+    let chatgpt_auth = r#"{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"access_token":"tok","id_token":"id"}}"#;
+    fs::write(cdir.join("auth.json"), chatgpt_auth).unwrap();
+    let plans = plan_writes(&home, &off, None, &[]).unwrap();
+    assert!(plans.iter().all(|p| p.tag != "auth.json"), "ChatGPT 登录不得碰 auth.json");
+    assert!(disk_equals_plans(&plans));
+
+    // 2. 混合态（含 tokens 又含非空 OPENAI_API_KEY 且 auth_mode 非 chatgpt）：
+    //    不改写不备份（守官方订阅令牌红线），但通过 official_override_notes_with 明确提醒
+    let mixed_auth = r#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-old","tokens":{"access_token":"tok"}}"#;
+    fs::write(cdir.join("auth.json"), mixed_auth).unwrap();
+    let plans = plan_writes(&home, &off, None, &[]).unwrap();
+    assert!(plans.iter().all(|p| p.tag != "auth.json"), "含 tokens 的文件不得改写或进备份");
+    let notes = official_override_notes_with(&home, "codex", &|v| v == "OPENAI_API_KEY");
+    assert!(notes.iter().any(|n| n.contains("OPENAI_API_KEY") && n.starts_with("你的 shell")));
+    assert!(notes.iter().any(|n| n.starts_with("~/.codex/auth.json") && n.contains("codex logout")));
+    fs::remove_dir_all(&home).ok();
+}
+
 

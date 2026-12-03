@@ -551,7 +551,7 @@ static AGENT_SPECS: &[AgentSpec] = &[
         official_account: Some(OfficialAccountSpec {
             login_cmd: &["login", "--device-auth"],
             auth_file_paths: &[".codex/auth.json"],
-            env_purge_list: &["CODEX_API_KEY", "OPENAI_API_KEY"],
+            env_purge_list: &["CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"],
             // 磁盘 config.toml 的 model_provider 指向自定义网关会盖过 ChatGPT 登录。
             // ConflictProbe 不解析 TOML 顶层键，无法按变量名探测；官方启动用
             // `-c model_provider="openai"` 本进程盖过（见 apply_official_inject），不改用户文件。

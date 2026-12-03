@@ -10,12 +10,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// 一次计划好的写入：tag 用于备份文件命名（kimi 两个 config.toml 靠它区分）
+/// 一次计划好的写入或删除：tag 用于备份文件命名（kimi 两个 config.toml 靠它区分）；
+/// `remove == true` 表示事务内备份后删除目标文件（例如切回 Codex 官方账号时清理纯 API Key 的 auth.json）
 #[derive(Debug)]
 struct PlannedWrite {
     tag: &'static str,
     path: PathBuf,
     content: String,
+    remove: bool,
+}
+
+impl PlannedWrite {
+    fn write(tag: &'static str, path: PathBuf, content: String) -> Self {
+        Self { tag, path, content, remove: false }
+    }
+
+    fn remove(tag: &'static str, path: PathBuf) -> Self {
+        Self { tag, path, content: String::new(), remove: true }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,9 +73,13 @@ pub(crate) fn profile_for_write(store: &ProfileStore, profile_id: &str) -> Resul
 }
 
 fn disk_matches_plans(plans: &[PlannedWrite]) -> bool {
-    plans
-        .iter()
-        .all(|p| crate::drift::planned_matches_live(&p.path, &p.content))
+    plans.iter().all(|p| {
+        if p.remove {
+            !p.path.exists()
+        } else {
+            crate::drift::planned_matches_live(&p.path, &p.content)
+        }
+    })
 }
 
 /// 托盘选中态：计划产物与磁盘是否一致（子集比对）。None = dry-run 失败，回落「上次写入」。
@@ -978,7 +994,7 @@ fn opencode_provider_plan(
         Some(k) => {
             let kp = opencode_key_path(home, &pid).ok_or("无法确定平台配置目录")?;
             let r = format!("{{file:{}}}", kp.to_string_lossy());
-            (Some(r), Some(PlannedWrite { tag: "opencode-key", path: kp, content: k.to_string() }))
+            (Some(r), Some(PlannedWrite::write("opencode-key", kp, k.to_string())))
         }
         None => (None, None),
     };
@@ -1325,9 +1341,11 @@ fn patch_codex_config_official(existing: Option<&str>) -> Result<String, String>
     doc.remove("model_provider");
     // Mesa 的全局目录留着：官方默认下还装着中转老对话的模型（续聊层按需重建或撤掉，见 codex_continuity）
     remove_toml_path_if(&mut doc, &["model_catalog_json"], |p| !crate::codex_continuity::is_global_catalog(p));
-    // openai_base_url 会把内置 openai 渠道改道到别的地址；web_search 是中转时 Mesa 关的，官方恢复默认
+    // openai_base_url 会把内置 openai 渠道改道到别的地址；web_search 是中转时 Mesa 关的，官方恢复默认；
+    // forced_login_method = "api" 会挡住 ChatGPT 账号登录（0.173 实测 account/read 返回 null），切回官方时撤掉
     doc.remove("openai_base_url");
     remove_toml_path_if(&mut doc, &["web_search"], |v| v == "disabled");
+    remove_toml_path_if(&mut doc, &["forced_login_method"], |v| v == "api");
     // 中转时 Mesa 关掉的 ChatGPT 插件与写进去的上下文窗口，官方恢复默认
     let plugins_empty = match doc.get_mut("plugins").and_then(|p| p.as_table_like_mut()) {
         Some(plugins) => {
@@ -2566,12 +2584,27 @@ fn plan_official_writes(home: &Path, profile: &Profile) -> Result<Vec<PlannedWri
     let dir = cli_dir(home, agent);
     let mut add = |tag: &'static str, path: PathBuf, f: &dyn Fn(&str) -> Result<String, String>| {
         if let Some(text) = read_existing(&path)? {
-            plans.push(PlannedWrite { tag, content: f(&text)?, path });
+            plans.push(PlannedWrite::write(tag, path, f(&text)?));
         }
         Ok::<(), String>(())
     };
     match agent {
-        "codex" => add("config.toml", dir.join("config.toml"), &|t| patch_codex_config_official(Some(t)))?,
+        "codex" => {
+            add("config.toml", dir.join("config.toml"), &|t| patch_codex_config_official(Some(t)))?;
+            // 旧版 Mesa（< v3.249）、cc-switch 或 `codex login --with-api-key` 会在 ~/.codex/auth.json
+            // 留下纯 API Key 凭据（无 ChatGPT OAuth tokens）。撤掉 model_provider 后 Codex 回落内置
+            // openai 渠道，读到这份 auth.json 会直接进入 API 账户（甚至把第三方中转密钥发向 api.openai.com）。
+            // 仅在确认文件不含任何 ChatGPT tokens 且为纯 API Key 形态时备份并移除（可「撤销上次写入」恢复）；
+            // 含 tokens 的文件绝不改动也不进备份（守「官方订阅令牌红线」）。
+            let auth_path = dir.join("auth.json");
+            if let Some(text) = read_existing(&auth_path)? {
+                if crate::official_quota::classify_codex_auth_json(&text)
+                    == Some(crate::official_quota::CodexAuthKind::ApiKeyOnly)
+                {
+                    plans.push(PlannedWrite::remove("auth.json", auth_path));
+                }
+            }
+        }
         "claude-code" => add("settings.json", dir.join("settings.json"), &patch_claude_settings_official)?,
         "codebuddy" => {
             let settings_key = codebuddy_settings_key(read_existing(&dir.join("settings.json"))?.as_deref());
@@ -2601,17 +2634,17 @@ fn plan_official_writes(home: &Path, profile: &Profile) -> Result<Vec<PlannedWri
             let path = dir.join("settings.json");
             let selected = profile.models.first().map(String::as_str);
             match read_existing(&path)? {
-                Some(text) => plans.push(PlannedWrite {
-                    tag: "settings.json",
+                Some(text) => plans.push(PlannedWrite::write(
+                    "settings.json",
                     path,
-                    content: patch_agy_settings_official(Some(&text), selected)?,
-                }),
+                    patch_agy_settings_official(Some(&text), selected)?,
+                )),
                 None if selected.and_then(agents::agy_official_settings_model).is_some() => {
-                    plans.push(PlannedWrite {
-                        tag: "settings.json",
+                    plans.push(PlannedWrite::write(
+                        "settings.json",
                         path,
-                        content: patch_agy_settings_official(None, selected)?,
-                    });
+                        patch_agy_settings_official(None, selected)?,
+                    ));
                 }
                 None => {}
             }
@@ -2625,6 +2658,9 @@ fn plan_official_writes(home: &Path, profile: &Profile) -> Result<Vec<PlannedWri
 /// 官方计划是删键，子集比对对删键永远为真，必须整份比对。
 fn disk_equals_plans(plans: &[PlannedWrite]) -> bool {
     plans.iter().all(|p| {
+        if p.remove {
+            return !p.path.exists();
+        }
         let Ok(live) = fs::read_to_string(&p.path) else {
             return false;
         };
@@ -2762,7 +2798,7 @@ fn drift_plans(profile: &Profile, plans: &[PlannedWrite]) -> Vec<PlannedWrite> {
             } else {
                 p.content.clone()
             };
-            PlannedWrite { tag: p.tag, path: p.path.clone(), content }
+            PlannedWrite { tag: p.tag, path: p.path.clone(), content, remove: p.remove }
         })
         .collect()
 }
@@ -2805,8 +2841,11 @@ fn extend_codex_plans(
 
 fn upsert_plan(plans: &mut Vec<PlannedWrite>, tag: &'static str, path: PathBuf, content: String) {
     match plans.iter_mut().find(|p| p.path == path) {
-        Some(p) => p.content = content,
-        None => plans.push(PlannedWrite { tag, path, content }),
+        Some(p) => {
+            p.content = content;
+            p.remove = false;
+        }
+        None => plans.push(PlannedWrite::write(tag, path, content)),
     }
 }
 
@@ -2881,10 +2920,10 @@ pub async fn fix_codex_client_continuity(
         let cfg_path = codex_dir(&home).join("config.toml");
         let mut plans = Vec::new();
         if out.config != text {
-            plans.push(PlannedWrite { tag: "config.toml", path: cfg_path, content: out.config });
+            plans.push(PlannedWrite::write("config.toml", cfg_path, out.config));
         }
         if let Some(catalog) = out.catalog {
-            plans.push(PlannedWrite { tag: "model-catalog.json", path: inp.catalog_path, content: catalog });
+            plans.push(PlannedWrite::write("model-catalog.json", inp.catalog_path, catalog));
         }
         if plans.is_empty() || disk_equals_plans(&plans) {
             return Ok(Vec::new());
@@ -2943,7 +2982,7 @@ fn plan_writes(
     let dir = cli_dir(home, &profile.agent);
     let mut plans = Vec::new();
     let mut push = |tag: &'static str, path: PathBuf, content: String| {
-        plans.push(PlannedWrite { tag, path, content });
+        plans.push(PlannedWrite::write(tag, path, content));
     };
     match profile.agent.as_str() {
         "claude-code" => {
@@ -3384,6 +3423,22 @@ fn preview_plans(
     let mut files = Vec::new();
     for plan in plans {
         let existing = read_existing(&plan.path).ok().flatten();
+        if plan.remove {
+            let Some(live) = existing else {
+                continue;
+            };
+            let before = flatten_content(&plan.path, &live);
+            let after = BTreeMap::new();
+            let (changes, omitted) = diff_maps(&before, &after);
+            files.push(GlobalWriteFilePreviewDto {
+                path: display_path(home, &plan.path),
+                tag: plan.tag.to_string(),
+                action: "delete".into(),
+                changes,
+                omitted,
+            });
+            continue;
+        }
         let action = if existing.is_none() {
             "create"
         } else if existing.as_deref() == Some(plan.content.as_str()) {
@@ -3493,6 +3548,53 @@ fn override_notes_with(agent: &str, has: &dyn Fn(&str) -> bool) -> Vec<String> {
     notes
 }
 
+/// 官方账号切回全局时的外部覆盖提醒：检查会顶掉官方登录的 shell / 用户环境变量，
+/// 以及 Codex 混合态 `auth.json`（含 tokens 因而 Mesa 不自动修改，提醒用户执行 `codex logout` 后重登）。
+fn official_override_notes_with(home: &Path, agent: &str, has: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    let shell = |vars: &[&str], what: &str| -> Option<String> {
+        let hit: Vec<&str> = vars.iter().copied().filter(|v| has(v)).collect();
+        (!hit.is_empty()).then(|| format!("你的 shell 导出了 {}，外部终端里会盖过这里写的{what}", hit.join("、")))
+    };
+    match agent {
+        "codex" => {
+            notes.extend(shell(
+                &["CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"],
+                "官方账号登录（导致外部 Codex 仍走 API 账户或改道端点）",
+            ));
+            if crate::official_quota::classify_codex_auth_file(&codex_dir(home))
+                == Some(crate::official_quota::CodexAuthKind::MixedApiKeyPrecedence)
+            {
+                notes.push(
+                    "~/.codex/auth.json 同时含 OPENAI_API_KEY 与 ChatGPT 登录（且 auth_mode 不是 chatgpt），Codex 会优先走 API 账户；因文件含官方令牌 Mesa 未改动，请在终端执行 codex logout 后重新登录官方账号"
+                        .into(),
+                );
+            }
+            notes.push("已信任项目里的 .codex/config.toml 可另设模型与渠道，在那些项目里以它为准".into());
+        }
+        "claude-code" => {
+            notes.extend(shell(
+                &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"],
+                "官方账号登录",
+            ));
+        }
+        "gemini" => {
+            notes.extend(shell(
+                &["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
+                "官方账号登录",
+            ));
+        }
+        "grok" => {
+            notes.extend(shell(
+                &["XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_MODELS_BASE_URL"],
+                "官方账号登录",
+            ));
+        }
+        _ => {}
+    }
+    notes
+}
+
 fn deferred_validation() -> crate::profile_validation::ProfileValidationDto {
     let skip = |msg: &str| crate::profile_validation::ValidationCheckDto {
         status: "skipped".into(),
@@ -3508,7 +3610,11 @@ fn deferred_validation() -> crate::profile_validation::ProfileValidationDto {
     }
 }
 
-fn official_apply_result(files: Vec<String>, message: &str) -> GlobalApplyResultDto {
+fn official_apply_result(
+    files: Vec<String>,
+    message: &str,
+    override_notes: Vec<String>,
+) -> GlobalApplyResultDto {
     let skip = |msg: &str| crate::profile_validation::ValidationCheckDto {
         status: "skipped".into(),
         message: msg.into(),
@@ -3516,7 +3622,7 @@ fn official_apply_result(files: Vec<String>, message: &str) -> GlobalApplyResult
     };
     GlobalApplyResultDto {
         files,
-        override_notes: Vec::new(),
+        override_notes,
         validation: crate::profile_validation::ProfileValidationDto {
             ok: true,
             checked_at: crate::sessions::now_iso(),
@@ -3964,6 +4070,13 @@ fn apply_plans(
     let actions: Vec<TxAction> = plans
         .iter()
         .map(|plan| {
+            if plan.remove {
+                return TxAction {
+                    tag: plan.tag.to_string(),
+                    path: plan.path.clone(),
+                    content: None,
+                };
+            }
             let content = jsonc_layout_kept(agent, plan).unwrap_or_else(|| plan.content.clone());
             TxAction {
                 tag: plan.tag.to_string(),
@@ -3980,7 +4093,7 @@ fn apply_plans(
 /// Claude Code / CodeBuddy / Codex 等只认严格 JSON 的文件一律不保留注释或尾逗号。
 /// 预览与写入都过这一步，确认框里看到的就是写进去的。原文本就是严格 JSON、或合并失败时返回 None，照旧整份写。
 fn jsonc_layout_kept(agent: &str, plan: &PlannedWrite) -> Option<String> {
-    if !config_file_is_jsonc(agent, plan.tag) {
+    if plan.remove || !config_file_is_jsonc(agent, plan.tag) {
         return None;
     }
     let live = fs::read_to_string(&plan.path).ok()?;
@@ -4208,17 +4321,32 @@ pub(crate) fn drift_status(store: &ProfileStore, agent: &str) -> crate::drift::G
         }
     }
     if agent == "codex" && !drifted.is_empty() {
-        if let (Ok(Some(text)), Ok(profiles)) = (read_existing(&codex_dir(&home).join("config.toml")), store.list()) {
+        let cdir = codex_dir(&home);
+        if let (Ok(Some(text)), Ok(profiles)) = (read_existing(&cdir.join("config.toml")), store.list()) {
             if let Some(matched_id) = codex_external_switch_match_from(&text, &profiles, &pid, |gid| {
                 crate::profiles::read_key_file_only(gid).ok().flatten()
             }) {
-                return crate::drift::GlobalDriftDto {
-                    status: "matches".into(),
-                    files: Vec::new(),
-                    message: None,
-                    active_profile_id: Some(matched_id),
-                    switched_externally: Some(true),
-                };
+                // 如果磁盘 auth.json 处于 API Key 模式，绝不把「删掉 model_provider」误认成「外部切回官方账号」
+                let matched_is_official = profiles
+                    .iter()
+                    .find(|p| p.id == matched_id)
+                    .is_some_and(is_official);
+                let auth_blocks_official = matches!(
+                    crate::official_quota::classify_codex_auth_file(&cdir),
+                    Some(
+                        crate::official_quota::CodexAuthKind::ApiKeyOnly
+                            | crate::official_quota::CodexAuthKind::MixedApiKeyPrecedence
+                    )
+                );
+                if !(matched_is_official && auth_blocks_official) {
+                    return crate::drift::GlobalDriftDto {
+                        status: "matches".into(),
+                        files: Vec::new(),
+                        message: None,
+                        active_profile_id: Some(matched_id),
+                        switched_externally: Some(true),
+                    };
+                }
             }
         }
     }
@@ -4250,7 +4378,14 @@ pub(crate) fn global_preview_flat(
     let (home, agent, plans, skipped, overrides) = global_preview_inputs(store, profile_id)?;
     let flat = plans
         .iter()
-        .map(|p| (display_path(&home, &p.path), flatten_content(&p.path, &p.content)))
+        .map(|p| {
+            let map = if p.remove {
+                BTreeMap::new()
+            } else {
+                flatten_content(&p.path, &p.content)
+            };
+            (display_path(&home, &p.path), map)
+        })
         .collect();
     Ok((preview_plans(&home, &agent, &plans, skipped, overrides), flat))
 }
@@ -4268,8 +4403,9 @@ fn global_preview_inputs(store: &ProfileStore, profile_id: &str) -> Result<Globa
         if profile.agent == "grok" {
             extend_grok_plans(&home, &mut plans, &store.list()?, None)?;
         }
+        let overrides = official_override_notes_with(&home, &profile.agent, &shell_has);
         keep_jsonc_layout_in_preview(&profile.agent, &mut plans);
-        return Ok((home, profile.agent, plans, Vec::new(), Vec::new()));
+        return Ok((home, profile.agent, plans, Vec::new(), overrides));
     }
     let skipped = skipped_policy_notes(&profile);
     let first = profile.models.first().cloned();
@@ -4333,7 +4469,8 @@ pub async fn apply_profile_global(
                 apply_plans(&profile.agent, &backups_root()?.join(&profile.agent), &home, &plans)?
             };
             crate::settings::record_active_global(&profile.agent, &profile.id);
-            Ok(official_apply_result(files, "已切回官方账号"))
+            let overrides = official_override_notes_with(&home, &profile.agent, &shell_has);
+            Ok(official_apply_result(files, "已切回官方账号", overrides))
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -4413,7 +4550,7 @@ pub(crate) fn register_codex_client_provider_named(
         }
         _ => patch_codex_config_register(existing.as_deref(), &profile.name, profile.base_url.as_deref(), &block_name, &key)?,
     };
-    let plans = vec![PlannedWrite { tag: "config.toml", path: cfg_path.clone(), content }];
+    let plans = vec![PlannedWrite::write("config.toml", cfg_path.clone(), content)];
     let backups_dir = backups_root()?.join("codex");
     apply_plans("codex", &backups_dir, &home, &plans)
 }
@@ -4437,11 +4574,8 @@ pub async fn gemini_use_api_key_auth(
         let _file_guard = crate::storage::config_lock("global-config")?;
         let home = agents::gemini_home(&profile).ok_or("无法确定 Gemini 的配置目录")?;
         let path = home.join(".gemini/settings.json");
-        let plans = vec![PlannedWrite {
-            tag: "settings.json",
-            content: patch_gemini_auth_only(read_existing(&path)?.as_deref())?,
-            path,
-        }];
+        let content = patch_gemini_auth_only(read_existing(&path)?.as_deref())?;
+        let plans = vec![PlannedWrite::write("settings.json", path, content)];
         apply_plans("gemini", &backups_root()?.join("gemini"), &home, &plans)
     })
     .await
@@ -4456,7 +4590,7 @@ pub async fn validate_global_profile(
 ) -> Result<crate::profile_validation::ProfileValidationDto, String> {
     let profile = profile_for_write(&store, &profile_id)?;
     if is_official(&profile) {
-        return Ok(official_apply_result(Vec::new(), "已切回官方账号").validation);
+        return Ok(official_apply_result(Vec::new(), "已切回官方账号", Vec::new()).validation);
     }
     let key = profiles::get_key_for_profile(&profile)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -4485,14 +4619,18 @@ fn drift_files(
     let mut files = Vec::new();
     for plan in &plans {
         let live = read_existing(&plan.path)?;
-        let planned_text = if !official && profile.agent == "codex" && plan.tag == "config.toml" {
-            live.as_deref()
-                .map(|t| align_codex_legacy_name(&plan.content, t))
-                .unwrap_or_else(|| plan.content.clone())
+        let mesa = if plan.remove {
+            BTreeMap::new()
         } else {
-            plan.content.clone()
+            let planned_text = if !official && profile.agent == "codex" && plan.tag == "config.toml" {
+                live.as_deref()
+                    .map(|t| align_codex_legacy_name(&plan.content, t))
+                    .unwrap_or_else(|| plan.content.clone())
+            } else {
+                plan.content.clone()
+            };
+            flatten_content(&plan.path, &planned_text)
         };
-        let mesa = flatten_content(&plan.path, &planned_text);
         let disk = live
             .as_deref()
             .map(|t| flatten_content(&plan.path, t))

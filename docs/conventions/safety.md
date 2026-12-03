@@ -194,8 +194,7 @@
   最后替换；中途失败自动回滚整批。恢复分两档：「恢复备份」选最近一个完整批次（每 tag 轮换留 5 份），恢复前先备份当前状态、
   不得移动/消耗原恢复点；「恢复初始状态」走 `backups/<agent>/original/` 永久快照（首次 apply 时落、不参与轮换——
   轮换窗口会被连续写入烧穿，见架构 v3.146），快照里不存在的文件恢复即删除。
-  **Codex 例外（v3.249 / v3.250）**：「设为全局」与注册只写 `config.toml`，禁止写 `auth.json`。密钥落
-  `experimental_bearer_token`（ChatGPT 自带 Codex 认这个字段）。禁止把 MCP 的 `http_headers` 写进 provider 块。
+  **Codex 例外（v3.249 / v3.250；2026-12-03 补齐切回官方清理）**：API 连接「设为全局」与注册只写 `config.toml`，禁止写 `auth.json`（密钥走 `auth.command` 现取或回退 `experimental_bearer_token`；禁止把 MCP 的 `http_headers` 写进 provider 块）。官方账号「设为全局」仅在 `auth.json` 确认为**纯 API Key 形态且不含任何 ChatGPT `tokens`**时按同批事务备份后移除（可撤销恢复），含 `tokens` 的文件绝不改写也不进备份（守「官方订阅令牌红线」）。
 - **Profile“保存成功”不等于“可用”**：验证固定三层——本地字段/活配置解析、CLI doctor/启动预检、最小 API 请求；密钥仅在
   Rust 层参与验证，结果统一脱敏。「设为全局」成功后必须自动执行本地与 CLI 配置复检。Codex `doctor --json` 只把
   `config`/`auth` 失败算 CLI 预检失败；中转探测、桌面 CDN、会话库等本机项不株连，连通性看 API 层。

@@ -233,13 +233,9 @@ pub(crate) fn gateways_from(profiles: &[Profile]) -> Vec<GwLite> {
     out
 }
 
-/// ChatGPT 登录着才给官方模型（API Key 模式的 auth.json 不算，matrix §1）
+/// ChatGPT 登录着才给官方模型（API Key 模式的 auth.json 不算，matrix §1；令牌内容不进内存）
 fn official_entries(codex_dir: &Path) -> Vec<Value> {
-    let logged_in = std::fs::read_to_string(codex_dir.join("auth.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .is_some_and(|v| v.get("tokens").is_some_and(|t| t.is_object()));
-    if !logged_in {
+    if !crate::official_quota::codex_chatgpt_login_present(codex_dir) {
         return Vec::new();
     }
     std::fs::read_to_string(codex_dir.join("models_cache.json"))
@@ -481,7 +477,10 @@ fn build_catalog(head: &Head, doc: &toml_edit::DocumentMut, inp: &Inputs) -> Opt
             push(entry(name, &r.model, gid), &mut out);
         }
     }
-    if official && out.len() == head_len {
+    // 官方默认下必须有官方可见模型才能接管全局目录：如果尚未登录 ChatGPT 或本机还没有 models_cache.json
+    // （head_len == 0），强行写入全隐藏的中转老模型会让 Codex 的 model/list 返回 0 个可见模型（2026-12-03 实测）。
+    // 此时不接管目录，撤掉 Mesa 的 model_catalog_json 让 Codex 用自带官方模型表
+    if official && (head_len == 0 || out.len() == head_len) {
         return None;
     }
     if out.is_empty() {
@@ -968,6 +967,21 @@ mod tests {
         assert_eq!(cat["models"][2]["visibility"].as_str(), Some("hide"));
         assert!(out.config.contains("model_catalog_json"));
         assert!(!out.config.contains("model_provider ="), "官方默认不写 model_provider");
+    }
+
+    #[test]
+    fn official_default_without_official_models_does_not_write_all_hidden_catalog() {
+        // 未登录 ChatGPT 或尚未生成 models_cache.json 时 inp.official 为空：
+        // 即使有中转老对话，也不能把 model_catalog_json 指向全隐藏的目录（否则 Codex model/list 返回 0 个可见模型）
+        let disk = "model_catalog_json = \"/cfg/ccode/catalogs/codex-global.json\"\n[model_providers.custom]\nname = \"Mesa · 智谱\"\nbase_url = \"https://relayB.example.com/v1\"\n";
+        let mut inp = inputs(vec![r("custom", "glm-5.3", 3), r("ccode-a1b2c3d4", "gpt-6-luna", 2)]);
+        inp.official.clear();
+        let out = layer(disk, &Head::Official, &inp).unwrap();
+        assert!(out.catalog.is_none(), "官方可见模型为空时不得产出全隐藏目录");
+        assert!(
+            !out.config.contains("model_catalog_json"),
+            "应撤掉 Mesa 的 model_catalog_json 让 Codex 用内置官方模型列表"
+        );
     }
 
     #[test]

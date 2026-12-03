@@ -7776,12 +7776,28 @@ fn probe_auth_file(path: &std::path::Path, api_key_fields: &[&str]) -> Option<Au
     })
 }
 
+/// Codex 的 auth.json 需额外判 `OPENAI_API_KEY` + `auth_mode` 优先级（0.173 实测：同时含 `tokens` 与非空
+/// `OPENAI_API_KEY` 且 `auth_mode != "chatgpt"` 时，Codex 仍走 API Key 账户而非 ChatGPT 登录）
+fn probe_codex_auth_file(path: &std::path::Path) -> Option<AuthProbe> {
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(match crate::official_quota::classify_codex_auth_json(&text) {
+        Some(crate::official_quota::CodexAuthKind::ChatGpt) => AuthProbe::Connected,
+        Some(crate::official_quota::CodexAuthKind::ApiKeyOnly) => AuthProbe::ApiKeyMode,
+        Some(crate::official_quota::CodexAuthKind::MixedApiKeyPrecedence) => AuthProbe::MixedApiKeyMode,
+        Some(crate::official_quota::CodexAuthKind::Other) => AuthProbe::Unrecognized,
+        None => AuthProbe::Corrupt,
+    })
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum AuthProbe {
     Connected,
     /// API Key 模式（如 codex auth.json 顶层 OPENAI_API_KEY）：可能是官方 --api-key，
     /// 也可能是第三方中转，不能显示为「已连接官方账号」
     ApiKeyMode,
+    /// Codex 混合态：同时含 ChatGPT tokens 与非空 OPENAI_API_KEY（且 auth_mode 不是 chatgpt），
+    /// Codex 会优先按 API Key 账户运行
+    MixedApiKeyMode,
     /// 存在但找不到凭证字段（结构可能随版本漂移）
     Unrecognized,
     /// 存在但解析失败（可能损坏或末行截断）
@@ -8352,13 +8368,19 @@ fn official_account_status_sync(agent_id: &str) -> OfficialAccountStatusDto {
     }
     let mut unrecognized: Option<String> = None;
     let mut api_key_mode: Option<String> = None;
+    let mut mixed_api_key_mode: Option<String> = None;
     let mut corrupt: Option<String> = None;
     let candidates = home
         .as_ref()
         .map(|h| auth_probe_candidates(h, oa))
         .unwrap_or_default();
     for (rel, path) in &candidates {
-        match probe_auth_file(path, oa.api_key_fields) {
+        let probed = if agent_id == "codex" {
+            probe_codex_auth_file(path)
+        } else {
+            probe_auth_file(path, oa.api_key_fields)
+        };
+        match probed {
             Some(AuthProbe::Connected) => {
                 return OfficialAccountStatusDto {
                     supported: true,
@@ -8384,6 +8406,11 @@ fn official_account_status_sync(agent_id: &str) -> OfficialAccountStatusDto {
             Some(AuthProbe::ApiKeyMode) => {
                 if api_key_mode.is_none() {
                     api_key_mode = Some(rel.clone());
+                }
+            }
+            Some(AuthProbe::MixedApiKeyMode) => {
+                if mixed_api_key_mode.is_none() {
+                    mixed_api_key_mode = Some(rel.clone());
                 }
             }
             Some(AuthProbe::Corrupt) => {
@@ -8485,6 +8512,8 @@ fn official_account_status_sync(agent_id: &str) -> OfficialAccountStatusDto {
         msg.to_string()
     } else if let Some(rel) = corrupt {
         format!("~/{rel} 存在但无法解析（文件可能损坏）")
+    } else if let Some(rel) = mixed_api_key_mode {
+        format!("~/{rel} 同时含 OPENAI_API_KEY 与 ChatGPT 登录（且 auth_mode 不是 chatgpt），Codex 会优先走 API 账户；请先执行 codex logout 后重新登录官方账号")
     } else if let Some(rel) = api_key_mode {
         // API Key 模式不是官方账号：官方 --api-key 与第三方中转（如 cc-switch）写出的
         // 文件形状相同，文件层面无法区分，如实说明而不显示「已连接官方账号」

@@ -1988,6 +1988,18 @@ fn auth_probe_detects_codex_chatgpt_and_apikey_shapes() {
     // 规格没声明 api_key_fields 时同样形状回落 Unrecognized（不误判已连接）
     let probe = probe_temp("auth.json", r#"{"OPENAI_API_KEY":"sk-x"}"#, &[]);
     assert_eq!(probe, Some(AuthProbe::Unrecognized));
+
+    // Codex 专用探测：同时含 tokens 与非空 OPENAI_API_KEY 且 auth_mode 非 chatgpt 时按 MixedApiKeyMode 识别，不误报已连接
+    let dir = std::env::temp_dir().join(format!("ccode-codex-probe-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("auth.json");
+    std::fs::write(&p, r#"{"OPENAI_API_KEY":"sk-x","tokens":{"access_token":"tok"}}"#).unwrap();
+    assert_eq!(probe_codex_auth_file(&p), Some(AuthProbe::MixedApiKeyMode));
+    std::fs::write(&p, r#"{"auth_mode":"chatgpt","OPENAI_API_KEY":"sk-x","tokens":{"access_token":"tok"}}"#).unwrap();
+    assert_eq!(probe_codex_auth_file(&p), Some(AuthProbe::Connected));
+    std::fs::write(&p, r#"{"OPENAI_API_KEY":"sk-x"}"#).unwrap();
+    assert_eq!(probe_codex_auth_file(&p), Some(AuthProbe::ApiKeyMode));
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
