@@ -82,6 +82,7 @@ import {
   CONNECTION_STATUS_CAPTION,
   agentConflictState,
   canProbeProfile,
+  codexContinuityHelperBlocked,
   secretLikeEnvKeys,
   duplicateNameIds,
   unsyncedModels,
@@ -5472,13 +5473,14 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                               c.plaintextBlocks > 0 ? `顺带把 ${c.plaintextBlocks} 个渠道里的明文密钥改成用时从 Mesa 取。` : ""
                             }`
                           : `Codex 配置里有 ${c.plaintextBlocks} 个 Mesa 写下的渠道还存着明文密钥。补齐后改成用时从 Mesa 取，配置文件里不再留密钥。`;
+                      const helperBlocked = codexContinuityHelperBlocked(c);
                       return (
                         <div className="mx-3 mt-2 flex items-start gap-3 rounded-md border border-hairline bg-canvas/55 p-2.5 text-xs text-l2">
                           <p className="min-w-0 flex-1">{text}</p>
                           <button
                             type="button"
-                            disabled={continuityBusy || c.helperMissing}
-                            title={c.helperMissing ? "找不到 Mesa 随包的取密钥小程序（开发版先完整构建一次）" : undefined}
+                            disabled={continuityBusy || helperBlocked}
+                            title={helperBlocked ? "找不到 Mesa 随包的取密钥小程序（开发版先完整构建一次）" : undefined}
                             onClick={() => void fixCodexContinuity()}
                             className="shrink-0 rounded-sm px-2 py-0.5 text-xs text-cta hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent"
                           >

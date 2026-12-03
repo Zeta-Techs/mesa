@@ -248,3 +248,22 @@ export function effectiveGlobalProfileId(
   const recorded = recordedId?.trim();
   return recorded || null;
 }
+
+/**
+ * Codex 续聊提示条「补齐」按钮是否被缺少随包 helper（mesa_helper）挡住：
+ * 只有补渠道定义（missingProviderThreads）或改写明文渠道块（plaintextBlocks）需要 mesa_helper；
+ * 仅补模型目录（missingModelThreads > 0）只写 codex-global.json 与 model_catalog_json，不依赖 helper，
+ * 不能因为开发态尚未编译 mesa_helper 就把按钮整颗置灰。
+ */
+export function codexContinuityHelperBlocked(c: {
+  missingProviderThreads: number;
+  missingModelThreads: number;
+  plaintextBlocks: number;
+  helperMissing: boolean;
+}): boolean {
+  return (
+    c.helperMissing &&
+    c.missingModelThreads === 0 &&
+    (c.missingProviderThreads > 0 || c.plaintextBlocks > 0)
+  );
+}
