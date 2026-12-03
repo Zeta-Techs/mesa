@@ -7,6 +7,8 @@ import { samePath } from "../path-utils";
 import { toast } from "../toast";
 import { runAssistantAction } from "../assistant-actions";
 import { dispatchWorkOrder } from "../assistant-dispatch";
+import { launchSpecialistTask, stopSpecialistTask } from "../specialist-run";
+import { specialistStatusText } from "../p5-group";
 import {
   groupStepperCircleClass,
   overlayLiveGroupOverview,
@@ -156,6 +158,27 @@ export default function ProjectGroupView({
         : null,
     [rawOverview, terminalRunInputs],
   );
+
+  // P5：登记了还没开工的单路活（助手 run_own 或别处派的）在这里认领开工；后端持锁认领，多窗口只开一份
+  const launchingRef = useRef(new Set<string>());
+  useEffect(() => {
+    const waiting = (rawOverview?.specialistTasks ?? []).filter(
+      (t) => t.status === "active" && !t.goalTaskId && !t.launchError,
+    );
+    for (const task of waiting) {
+      if (launchingRef.current.has(task.id)) continue;
+      launchingRef.current.add(task.id);
+      void launchSpecialistTask({ task, projectPath: project.path, project })
+        .then((note) => {
+          if (note) toast(`「${task.ownerName}」开工：${note}`, "success");
+        })
+        .catch((reason) => toast(`「${task.ownerName}」没开起来：${String(reason)}`, "error"))
+        .finally(() => {
+          launchingRef.current.delete(task.id);
+          setLocalTick((n) => n + 1);
+        });
+    }
+  }, [rawOverview, project]);
 
   const stepItems = useMemo(
     () => (overview ? overview.members.map((m) => ({ name: m.name })) : []),
@@ -714,8 +737,39 @@ export default function ProjectGroupView({
                         预期交付：{task.deliver}
                       </p>
                     )}
+                    <p
+                      className={`mt-1 text-micro ${task.launchError ? "text-err-text" : "text-l3"}`}
+                    >
+                      {specialistStatusText(task)}
+                    </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {task.launchError && (
+                      <button
+                        type="button"
+                        disabled={delegBusy || launchingRef.current.has(task.id)}
+                        onClick={() => {
+                          launchingRef.current.add(task.id);
+                          void launchSpecialistTask({
+                            task,
+                            projectPath: project.path,
+                            project,
+                            retry: true,
+                          })
+                            .then((note) => {
+                              if (note) toast(`「${task.ownerName}」开工：${note}`, "success");
+                            })
+                            .catch((r) => toast(`还是没开起来：${String(r)}`, "error"))
+                            .finally(() => {
+                              launchingRef.current.delete(task.id);
+                              setLocalTick((n) => n + 1);
+                            });
+                        }}
+                        className={secondaryActionClass}
+                      >
+                        重试
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={delegBusy}
@@ -733,17 +787,13 @@ export default function ProjectGroupView({
                       }}
                       className={secondaryActionClass}
                     >
-                      验收完成
+                      标为完成
                     </button>
                     <button
                       type="button"
                       disabled={delegBusy}
                       onClick={() => {
-                        void invoke("specialist_task_resolve", {
-                          projectRoot: project.path,
-                          taskId: task.id,
-                          status: "stopped",
-                        })
+                        void stopSpecialistTask(task, project.path)
                           .then(() => {
                             toast(`已停掉「${task.title}」`, "info");
                             setLocalTick((n) => n + 1);

@@ -18,6 +18,56 @@ export interface SpecialistTaskDto {
   deliver?: string | null;
   status: "active" | "done" | "stopped" | string;
   resolvedAt?: string | null;
+  /** 真正干活的那条目标（隔离副本 + 无头运行，做完进待验收） */
+  goalTaskId?: string | null;
+  launchClaimedAt?: string | null;
+  /** 没开起来的原因；有它时卡片给「重试」 */
+  launchError?: string | null;
+  /** 挂着的目标此刻的状态（后端推导，不落盘） */
+  goalStatus?: string | null;
+}
+
+/** 单路活拼成派活单（走项目助手「另起目标」同一条路）：流程外专家的做法说明放在最前 */
+export function specialistWorkOrder(
+  task: Pick<SpecialistTaskDto, "ownerName" | "title" | "instructions" | "deliver">,
+  expertInstructions?: string | null,
+): {
+  target: "goal";
+  step: null;
+  title: string;
+  task: string;
+  done: string;
+  deliver?: string;
+} {
+  const role = expertInstructions?.trim();
+  const body = role
+    ? `你是本项目请来的流程外专家「${task.ownerName}」，按下面的做法和边界做事：\n${role}\n\n这次要做：${task.instructions.trim()}`
+    : task.instructions.trim();
+  return {
+    target: "goal",
+    step: null,
+    title: `${task.ownerName}：${task.title}`.slice(0, 80),
+    task: body,
+    done: "交付物写好并自查一遍后停下，等用户验收；不要改动与这件活无关的文件。",
+    ...(task.deliver?.trim() ? { deliver: task.deliver.trim() } : {}),
+  };
+}
+
+/** 卡片上那一行进度（人话） */
+export function specialistStatusText(task: SpecialistTaskDto): string {
+  if (task.launchError) return `没开起来：${task.launchError}`;
+  if (!task.goalTaskId) return task.launchClaimedAt ? "正在开工…" : "等 Mesa 开工";
+  const map: Record<string, string> = {
+    pending: "记下了，还没开工",
+    queued: "排队中",
+    running: "在隔离副本里做",
+    pending_review: "做完了，等你在待验收里看",
+    completed: "已验收",
+    failed: "上次失败，需要处理",
+    stopped: "停了，需要处理",
+    missing: "目标找不到了（可能删了）",
+  };
+  return map[task.goalStatus ?? ""] ?? "已开工";
 }
 
 export interface GroupScheduleThreadDto {

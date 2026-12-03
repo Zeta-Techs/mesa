@@ -41,12 +41,14 @@ export async function dispatchWorkOrder(input: {
   project: ProjectDto | null;
   /** 并入前工作副本有没提交的文件时怎么问；null = 不问、不派（手机上派时，确认只在桌面） */
   confirm?: ConfirmFn | null;
+  /** 新目标用哪条连接（如流程外专家 / 助手动手槽的绑定）；不给 = 项目默认 */
+  goalLaunch?: { profileId: string; model?: string | null } | null;
 }): Promise<DispatchResult> {
   const { order, projectPath, project } = input;
   const based = await resolveBasedOn(order.basedOn);
   const opts: OrderTextOptions = { research: project?.workMode === "research", method: based?.method ?? null };
   if (order.target === "step") return dispatchToStep(order, projectPath, opts, input.confirm === undefined ? confirmDialog : input.confirm);
-  return dispatchAsGoal(order, projectPath, project, opts, based?.skills ?? []);
+  return dispatchAsGoal(order, projectPath, project, opts, based?.skills ?? [], input.goalLaunch ?? null);
 }
 
 /** 「按任务」写的是内置任务还是我的任务：取出做法与它点名的技能；都对不上就只在单子里写一句「按 X 的做法」 */
@@ -185,11 +187,20 @@ async function dispatchAsGoal(
   project: ProjectDto | null,
   opts: OrderTextOptions,
   taskSkills: readonly string[],
+  goalLaunch: { profileId: string; model?: string | null } | null,
 ): Promise<DispatchResult> {
   if (!project) throw new Error("这个目录还没添加成项目，记不了目标");
   if (project.workMode === "coding") throw new Error("编程项目按分支开工：到项目页从基准开一条分支来做");
-  const profile = projectDefaultProfile(project);
-  if (!profile) throw new Error("还没有可用连接：先到连接页配一个，或在项目的 Agent 分工里定默认");
+  const profile = goalLaunch
+    ? useAppStore.getState().profiles.find((p) => p.id === goalLaunch.profileId)
+    : projectDefaultProfile(project);
+  if (!profile) {
+    throw new Error(
+      goalLaunch
+        ? "指定的连接不在了：到成员页重新给这一格选连接"
+        : "还没有可用连接：先到连接页配一个，或在项目的 Agent 分工里定默认",
+    );
+  }
   // 单子写了依据材料就只带这些进隔离副本（省时省预算）；没写带整个项目
   const paths = order.inputs?.length
     ? taskPathsForScope("selected", order.inputs, "write_tree")
@@ -212,6 +223,7 @@ async function dispatchAsGoal(
       outputPaths: paths.outputPaths,
       permission: "write_tree",
       skills,
+      ...(goalLaunch ? { profileId: profile.id, model: goalLaunch.model ?? null } : {}),
     },
   });
   const skipped = missing.length ? `；技能库里没有 ${missing.join("、")}，这次没带` : "";

@@ -826,20 +826,20 @@ impl McpSession {
         let title = req_str(args, "title", 120)?;
         let instructions = req_str(args, "instructions", 4000)?;
         let deliver = opt_str(args, "deliver", 200);
+        // 交给已请进项目的流程外专家（expert 写专家 id）；不写 = 助手自己的活
+        let slot = match opt_str(args, "expert", 60) {
+            Some(id) => format!("expert:{}", crate::experts::sanitize_expert_id(&id)?),
+            None => "assistant#work".to_string(),
+        };
         let root = Path::new(&self.project_root);
-        let task = crate::experts::dispatch_specialist_task_at(
-            root,
-            "assistant#work",
-            title,
-            instructions,
-            deliver,
-        )?;
+        let task = crate::experts::dispatch_specialist_task_at(root, &slot, title, instructions, deliver)?;
         serde_json::to_string_pretty(&json!({
             "ok": true,
             "id": task.id,
             "ownerSlot": task.owner_slot,
+            "owner": task.owner_name,
             "title": task.title,
-            "message": "已登记一路「助手的活」（隔离副本单路，完成后需用户验收写回）"
+            "message": "已登记，还没开工：Mesa 在项目群里认领后才在隔离副本里开跑（用户开着 Mesa 时一般几秒内），做完进待验收、用户验收才写回。不要对用户说已经在做了；进度以项目群那张卡为准"
         }))
         .map_err(|e| e.to_string())
     }
@@ -1204,13 +1204,14 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "run_own",
-            "description": "当任务不属于任何步骤（如项目汇总、研究过程报告、跨步一致性核对、脚本查数据）时，由项目助手在隔离副本开一路「助手的活」（同时最多 1 路，验收后写回）。",
+            "description": "当任务不属于任何步骤（如项目汇总、研究过程报告、跨步一致性核对、脚本查数据）时，在隔离副本开一路单路活：默认是「助手的活」，写 expert 则交给已请进项目的流程外专家（只读顾问不能派）。同一位同时最多 1 路；登记后由 Mesa 开跑，做完进待验收、用户验收后才写回。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "title": { "type": "string", "description": "简短任务标题" },
                     "instructions": { "type": "string", "description": "要查或要汇总的具体说明" },
-                    "deliver": { "type": "string", "description": "预期产出文件路径（可省）" }
+                    "deliver": { "type": "string", "description": "预期产出文件路径（可省）" },
+                    "expert": { "type": "string", "description": "交给哪位流程外专家（专家 id，可省；省略 = 助手自己做）" }
                 },
                 "required": ["title", "instructions"]
             }

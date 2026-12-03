@@ -636,11 +636,26 @@ pub struct SpecialistTaskDto {
     pub instructions: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deliver: Option<String>,
-    /// active | done | stopped
+    /// active | done | stopped（列出时按挂着的目标推导：目标已验收 = done）
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<String>,
+    /// 真正干活的那条目标（隔离副本 + 无头运行，做完进待验收；沿用项目助手派活的同一条路）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_task_id: Option<String>,
+    /// 有一处界面认领了开工（防两个窗口 / 两次刷新各开一份）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_claimed_at: Option<String>,
+    /// 没开起来的原因（人话）；有它时界面给「重试」
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_error: Option<String>,
+    /// 挂着的目标此刻的状态（pending / running / pending_review / completed / failed / stopped），只读推导不落盘
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub goal_status: Option<String>,
 }
+
+/// 认领开工超过这么久还没挂上目标也没报错（开工的那个窗口中途关了），允许别处重新认领
+const LAUNCH_CLAIM_STALE_SECS: i64 = 10 * 60;
 
 pub(crate) fn list_specialist_tasks_at(root: &Path) -> Vec<SpecialistTaskDto> {
     let Ok(text) = fs::read_to_string(root.join(SPECIALIST_TASKS_REL)) else {
@@ -666,8 +681,96 @@ pub(crate) fn list_specialist_tasks_at(root: &Path) -> Vec<SpecialistTaskDto> {
             out.push(item);
         }
     }
+    for item in out.iter_mut() {
+        let Some(goal_id) = item.goal_task_id.clone().filter(|id| !id.trim().is_empty()) else {
+            continue;
+        };
+        match crate::runs::task_get_sync(goal_id) {
+            Ok(Some(task)) => {
+                if item.status == "active" && task.status == "completed" {
+                    item.status = "done".into();
+                }
+                item.goal_status = Some(task.status);
+            }
+            // 目标被删了：这一路没有活在跑，不再占名额
+            Ok(None) if item.status == "active" => {
+                item.status = "stopped".into();
+                item.goal_status = Some("missing".into());
+            }
+            _ => {}
+        }
+    }
     out.sort_by(|a, b| b.at.cmp(&a.at));
     out
+}
+
+fn launch_claim_stale(claimed_at: &str) -> bool {
+    chrono::DateTime::parse_from_rfc3339(claimed_at.trim())
+        .map(|t| chrono::Local::now().fixed_offset().signed_duration_since(t).num_seconds() > LAUNCH_CLAIM_STALE_SECS)
+        .unwrap_or(true)
+}
+
+/// 认领开工：在办、还没挂目标、（没认领过或认领已过期 / retry 时报过错）才认领成功并返回该条；否则 None
+pub(crate) fn claim_specialist_launch_at(
+    root: &Path,
+    task_id: &str,
+    retry: bool,
+) -> Result<Option<SpecialistTaskDto>, String> {
+    let lock_path = root.join(SPECIALIST_TASKS_LOCK_REL);
+    if let Some(p) = lock_path.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    let _lock = crate::storage::lock_at(&lock_path)?;
+    let Some(mut item) = list_specialist_tasks_at(root).into_iter().find(|t| t.id == task_id) else {
+        return Err(format!("找不到单路任务：{task_id}"));
+    };
+    if item.status != "active" || item.goal_task_id.is_some() {
+        return Ok(None);
+    }
+    if item.launch_error.is_some() && !retry {
+        return Ok(None);
+    }
+    if item.launch_error.is_none()
+        && item.launch_claimed_at.as_deref().is_some_and(|at| !launch_claim_stale(at))
+    {
+        return Ok(None);
+    }
+    item.launch_claimed_at = Some(crate::sessions::now_iso());
+    item.launch_error = None;
+    item.goal_status = None;
+    append_specialist_task_at(root, &item)?;
+    Ok(Some(item))
+}
+
+/// 开工结果回填：挂上目标 id，或记下没开起来的原因
+pub(crate) fn record_specialist_launch_at(
+    root: &Path,
+    task_id: &str,
+    goal_task_id: Option<String>,
+    error: Option<String>,
+) -> Result<SpecialistTaskDto, String> {
+    let lock_path = root.join(SPECIALIST_TASKS_LOCK_REL);
+    if let Some(p) = lock_path.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    let _lock = crate::storage::lock_at(&lock_path)?;
+    let Some(mut item) = list_specialist_tasks_at(root).into_iter().find(|t| t.id == task_id) else {
+        return Err(format!("找不到单路任务：{task_id}"));
+    };
+    let goal = goal_task_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if goal.is_none() {
+        let reason = error
+            .map(|e| redact_sensitive_text(e.trim()))
+            .filter(|e| !e.is_empty())
+            .unwrap_or_else(|| "没开起来（原因未知）".into());
+        item.launch_error = Some(reason.chars().take(400).collect());
+    } else {
+        item.goal_task_id = goal;
+        item.launch_error = None;
+    }
+    item.goal_status = None;
+    append_specialist_task_at(root, &item)?;
+    Ok(item)
 }
 
 fn append_specialist_task_at(root: &Path, item: &SpecialistTaskDto) -> Result<(), String> {
@@ -753,6 +856,10 @@ pub(crate) fn dispatch_specialist_task_at(
         deliver: deliver.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         status: "active".into(),
         resolved_at: None,
+        goal_task_id: None,
+        launch_claimed_at: None,
+        launch_error: None,
+        goal_status: None,
     };
     append_specialist_task_at(root, &item)?;
     Ok(item)
@@ -778,6 +885,7 @@ pub(crate) fn resolve_specialist_task_at(
         .ok_or_else(|| format!("找不到单路任务：{task_id}"))?;
     target.status = new_status.into();
     target.resolved_at = Some(crate::sessions::now_iso());
+    target.goal_status = None;
     append_specialist_task_at(root, &target)?;
     Ok(target)
 }
@@ -845,6 +953,41 @@ pub async fn specialist_task_resolve(
             return Err("项目文件夹不存在".into());
         }
         resolve_specialist_task_at(&root, &task_id, &status)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn specialist_task_claim_launch(
+    project_root: String,
+    task_id: String,
+    retry: Option<bool>,
+) -> Result<Option<SpecialistTaskDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        claim_specialist_launch_at(&root, &task_id, retry.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn specialist_task_record_launch(
+    project_root: String,
+    task_id: String,
+    goal_task_id: Option<String>,
+    error: Option<String>,
+) -> Result<SpecialistTaskDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        record_specialist_launch_at(&root, &task_id, goal_task_id, error)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -954,6 +1097,25 @@ developer_instructions = "指出混杂偏倚与盲法缺失。"
         seventh.name = "顾问 7".into();
         assert!(save_expert_at(&d.0, seventh).is_err(), "每项目最多 6 位专家");
         assert_eq!(list_experts_at(&d.0).len(), 6);
+    }
+
+    #[test]
+    fn specialist_launch_is_claimed_once_and_failure_allows_retry() {
+        let d = tmp_dir("launch");
+        let t = dispatch_specialist_task_at(&d.0, "assistant#work", "汇总".into(), "汇总各步进度".into(), None).unwrap();
+        // 第一处认领成功，第二处（另一个窗口 / 再次刷新）拿不到
+        assert!(claim_specialist_launch_at(&d.0, &t.id, false).unwrap().is_some());
+        assert!(claim_specialist_launch_at(&d.0, &t.id, false).unwrap().is_none());
+        // 没开起来：记原因；不点重试不再自动认领，点了重试可以
+        let failed = record_specialist_launch_at(&d.0, &t.id, None, Some("没有可用连接".into())).unwrap();
+        assert_eq!(failed.launch_error.as_deref(), Some("没有可用连接"));
+        assert!(claim_specialist_launch_at(&d.0, &t.id, false).unwrap().is_none());
+        assert!(claim_specialist_launch_at(&d.0, &t.id, true).unwrap().is_some());
+        // 挂上一条已不存在的目标：不再占名额（推导为 stopped），可以派下一路
+        record_specialist_launch_at(&d.0, &t.id, Some("goal-missing".into()), None).unwrap();
+        let listed = list_specialist_tasks_at(&d.0);
+        assert_eq!(listed[0].goal_task_id.as_deref(), Some("goal-missing"));
+        assert!(claim_specialist_launch_at(&d.0, &t.id, true).unwrap().is_none(), "挂过目标的不再认领");
     }
 
     #[test]

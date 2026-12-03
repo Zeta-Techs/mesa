@@ -1097,6 +1097,8 @@ pub fn run() {
             experts::specialist_tasks_list,
             experts::specialist_task_dispatch,
             experts::specialist_task_resolve,
+            experts::specialist_task_claim_launch,
+            experts::specialist_task_record_launch,
             experts::unattended_slot_compliance_hint,
             sleep_guard::sleep_guard_set_interactive,
             sleep_guard::sleep_guard_active,

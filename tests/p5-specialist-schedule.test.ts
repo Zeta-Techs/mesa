@@ -4,6 +4,8 @@ import {
   ASSISTANT_WORK_SLOT,
   isCodingPlanUrl,
   resolveScheduleAssignee,
+  specialistStatusText,
+  specialistWorkOrder,
   unattendedComplianceNotice,
 } from "../src/p5-group.ts";
 
@@ -47,4 +49,28 @@ test("P5 resolveScheduleAssignee maps lit-watch to search owner by default and r
   );
   assert.equal(explicit?.stepName, "综述初稿");
   assert.equal(explicit?.shortName, "初稿");
+});
+
+test("P5 单路活拼成另起目标的派活单：专家做法放最前，交付物带上", () => {
+  const plain = specialistWorkOrder({ ownerName: "项目助手（动手）", title: "术语核对", instructions: " 核对缩写 ", deliver: "" });
+  assert.equal(plain.target, "goal");
+  assert.equal(plain.task, "核对缩写");
+  assert.equal(plain.deliver, undefined);
+  const expert = specialistWorkOrder(
+    { ownerName: "生物统计顾问", title: "功效分析", instructions: "按现有样本量算功效", deliver: "output/power.md" },
+    "只用 R 的 pwr 包",
+  );
+  assert.ok(expert.task.startsWith("你是本项目请来的流程外专家「生物统计顾问」"));
+  assert.ok(expert.task.includes("只用 R 的 pwr 包"));
+  assert.ok(expert.task.includes("这次要做：按现有样本量算功效"));
+  assert.equal(expert.title, "生物统计顾问：功效分析");
+  assert.equal(expert.deliver, "output/power.md");
+});
+
+test("P5 单路活进度行：没开起来报原因，挂上目标后跟目标状态走", () => {
+  const base = { id: "sp-1", at: "", ownerSlot: "assistant#work", ownerName: "助手", title: "t", instructions: "i", status: "active" };
+  assert.equal(specialistStatusText(base), "等 Mesa 开工");
+  assert.equal(specialistStatusText({ ...base, launchClaimedAt: "x" }), "正在开工…");
+  assert.equal(specialistStatusText({ ...base, launchError: "没有可用连接" }), "没开起来：没有可用连接");
+  assert.equal(specialistStatusText({ ...base, goalTaskId: "g", goalStatus: "pending_review" }), "做完了，等你在待验收里看");
 });

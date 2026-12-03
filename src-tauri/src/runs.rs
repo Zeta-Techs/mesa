@@ -3268,7 +3268,7 @@ pub(crate) fn goal_text(task_id: &str) -> Option<String> {
     (!body.is_empty()).then(|| format!("# 目标：{}\n\n{}\n", task.name.trim(), body))
 }
 
-fn task_get_sync(id: String) -> Result<Option<TaskDto>, String> {
+pub(crate) fn task_get_sync(id: String) -> Result<Option<TaskDto>, String> {
     let conn = db()?;
     let task = conn
         .query_row(
