@@ -2563,7 +2563,9 @@ fn build_overview_with_scan(snap: &Snapshot, scan: Option<&crate::sessions::Scan
     // P3 / K12：初稿/图清单出现直接引原图时，提前把要申请转载许可的图放进「要你」
     let writing_member = members
         .iter()
-        .find(|m| matches!(m.step_kind.as_str(), "writing" | "final") && m.worktree_path.is_some());
+        .find(|m| matches!(m.step_kind.as_str(), "writing" | "final") && m.worktree_path.is_some())
+        .or_else(|| members.iter().find(|m| m.step_kind == "writing"))
+        .or_else(|| members.iter().find(|m| m.step_kind == "final"));
     let permit_hits = crate::reviewer::scan_original_figure_permits(
         &snap.root,
         writing_member.and_then(|m| m.worktree_path.as_deref()).map(Path::new),

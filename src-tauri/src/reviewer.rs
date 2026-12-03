@@ -368,6 +368,20 @@ pub(crate) fn append_step_rule_at(
 
 // ===== K12：初稿里出现「直接引原图」提前列出要申请转载许可的图 =====
 
+fn is_non_manuscript_report_file(path: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = stem.to_ascii_lowercase();
+    lower.starts_with("review-")
+        || lower.starts_with("response")
+        || lower.ends_with("-report")
+        || matches!(
+            lower.as_str(),
+            "section-status" | "style-sheet" | "bib-check" | "stats-check" | "rebuttal"
+        )
+}
+
 pub(crate) fn scan_original_figure_permits(root: &Path, worktree: Option<&Path>) -> Vec<FigurePermitNoticeDto> {
     let base = worktree.filter(|p| p.is_dir()).unwrap_or(root);
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -377,6 +391,7 @@ pub(crate) fn scan_original_figure_permits(root: &Path, worktree: Option<&Path>)
             for e in entries.flatten() {
                 let p = e.path();
                 if p.is_file()
+                    && !is_non_manuscript_report_file(&p)
                     && p.extension()
                         .and_then(|x| x.to_str())
                         .is_some_and(|ext| matches!(ext, "md" | "qmd" | "tex"))
@@ -808,6 +823,12 @@ mod tests {
         fs::write(
             d.0.join("manuscript/draft.md"),
             "# Results\nFig 2: 直接引原图自 Smith 2023 Fig. 1（待申请转载许可）\nFig 3: 自绘机制图\n",
+        )
+        .unwrap();
+        // 核对报告类文件不应触发误报
+        fs::write(
+            d.0.join("manuscript/review-report.md"),
+            "- 外部检索缺口：尚未核对版权许可与转载许可清单\n",
         )
         .unwrap();
         let hits = scan_original_figure_permits(&d.0, None);

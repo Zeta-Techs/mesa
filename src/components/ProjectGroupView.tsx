@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, ChevronRight, MessageSquare, PanelRightOpen, PauseCircle, PlayCircle, RotateCw } from "lucide-react";
+import { MessageSquare, PanelRightOpen, PauseCircle, PlayCircle, RotateCw } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
@@ -16,10 +16,12 @@ import {
 } from "../project-group";
 import type { ProjectDto, WorkspaceDto } from "../types";
 import { StepperCell, StepperChain, StepperEndDiamond } from "./ProjectGroup";
-import ProjectAssistantPanel, { type AssistantAsk } from "./ProjectAssistantPanel";
+import ProjectAssistantPanel, {
+  type AssistantAsk,
+  type EmbeddedOwnerTarget,
+} from "./ProjectAssistantPanel";
 import GroupThreadCard from "./GroupThreadCard";
 import GroupThreadPage from "./GroupThreadPage";
-import GroupConsultCard from "./GroupConsultCard";
 import GroupOverviewPane, { type GroupRightTab } from "./GroupOverviewPane";
 import GroupWelcomeCard from "./GroupWelcomeCard";
 import OwnerDmView from "./OwnerDmView";
@@ -75,15 +77,11 @@ export default function ProjectGroupView({
   const [localTick, setLocalTick] = useState(0);
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
   const [openOwnerStepIndex, setOpenOwnerStepIndex] = useState<number | null>(null);
-  const [archivedOpen, setArchivedOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
   const [rightTab, setRightTab] = useState<GroupRightTab>("overview");
   const [previewRelPath, setPreviewRelPath] = useState<string | null>(null);
   const [legacyNoticeHidden, setLegacyNoticeHidden] = useState(false);
   const [assistantAsk, setAssistantAsk] = useState<AssistantAsk | null>(null);
-  const [quickTargetIdx, setQuickTargetIdx] = useState<number>(0);
-  const [quickNote, setQuickNote] = useState("");
-  const [quickBusy, setQuickBusy] = useState(false);
   const [delegBusy, setDelegBusy] = useState(false);
   const [peerMailOpen, setPeerMailOpen] = useState(false);
   const threadsSectionRef = useRef<HTMLDivElement>(null);
@@ -420,11 +418,17 @@ export default function ProjectGroupView({
     onOpenThread: (tid: string) => setOpenThreadId(tid),
   };
 
-  async function handleQuickAssignOwner() {
-    const target = overview?.members[quickTargetIdx] ?? overview?.members[0];
-    const text = quickNote.trim();
-    if (!target || !text || quickBusy) return;
-    setQuickBusy(true);
+  const embeddedOwners: EmbeddedOwnerTarget[] = overview.members.map((m) => ({
+    stepIndex: m.stepIndex,
+    shortName: m.shortName,
+    avatar: m.avatar,
+    inboxPendingCount: m.inboxPendingCount,
+  }));
+
+  async function handleAssignOwnerFromComposer(stepIndex: number, text: string): Promise<boolean> {
+    const target = overview?.members.find((m) => m.stepIndex === stepIndex);
+    const trimmed = text.trim();
+    if (!target || !trimmed) return false;
     try {
       await invoke("owner_inbox_add", {
         projectRoot: project.path,
@@ -433,77 +437,42 @@ export default function ProjectGroupView({
           stepName: target.name,
           source: "you",
           kind: "instruction",
-          summary: text,
+          summary: trimmed,
         },
       });
-      setQuickNote("");
       setLocalTick((n) => n + 1);
       onRefreshProject();
       toast(`已放进「${target.shortName}」待办箱（不调 AI，随时可合轮处理）`, "success");
+      return true;
     } catch (reason) {
       toast(`写入待办失败：${String(reason)}`, "error");
-    } finally {
-      setQuickBusy(false);
+      return false;
     }
   }
 
-  function handleQuickAskOwner() {
-    const target = overview?.members[quickTargetIdx] ?? overview?.members[0];
-    if (!target) return;
-    openOwnerDm(target.stepIndex);
-  }
+  // 仅全新无进展项目才显示极简开场卡；有任意保存步或历史线程的成熟项目不再糊新手教程
+  const showWelcomeCard =
+    !overview.welcomeDismissed &&
+    !overview.isLegacyProject &&
+    overview.members.every((m) => !m.saved) &&
+    overview.activeThreads.length === 0 &&
+    overview.archivedThreads.length === 0;
+  const activeSpecialistTasks = (overview.specialistTasks ?? []).filter(
+    (t) => t.status === "active",
+  );
+  const hasStreamTop =
+    overview.pendingResumes.length > 0 ||
+    (overview.isLegacyProject && !legacyNoticeHidden) ||
+    (overview.pendingOrders?.length ?? 0) > 0 ||
+    (overview.delegationPromotions?.length ?? 0) > 0 ||
+    (overview.peerMailSummaries?.length ?? 0) > 0 ||
+    showWelcomeCard ||
+    activeSpecialistTasks.length > 0 ||
+    (overview.scheduleThreads?.length ?? 0) > 0 ||
+    overview.activeThreads.length > 0;
 
-  const streamTop = (
+  const streamTop = hasStreamTop ? (
     <div className="space-y-2.5">
-      {/* §7.8 群里快捷 @负责人：单行紧凑排布，交给他做（直写待办箱，不调 AI） / 问他一句（只读进私聊） */}
-      {overview.members.length > 0 && (
-        <section
-          aria-label="快捷交代或询问负责人"
-          className="flex items-center gap-1.5 rounded-lg border border-hairline bg-inset/45 px-2.5 py-1.5 text-xs"
-        >
-          <select
-            aria-label="选择要交代或询问的负责人"
-            value={Math.min(quickTargetIdx, Math.max(0, overview.members.length - 1))}
-            onChange={(e) => setQuickTargetIdx(Number(e.target.value))}
-            className="h-7 max-w-[104px] shrink-0 rounded-md border border-field bg-canvas px-1.5 text-micro text-l1"
-          >
-            {overview.members.map((m) => (
-              <option key={m.id} value={m.stepIndex}>
-                @{m.shortName}
-                {(m.inboxPendingCount ?? 0) > 0 ? `(${m.inboxPendingCount})` : ""}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            value={quickNote}
-            onChange={(e) => setQuickNote(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void handleQuickAssignOwner();
-              }
-            }}
-            placeholder="交代一件要他做的事，或点右侧只读聊聊…"
-            className="h-7 min-w-0 flex-1 rounded-md border border-field bg-canvas px-2 text-xs text-l1 placeholder:text-l4 focus:border-cta-bd focus:outline-none"
-          />
-          <button
-            type="button"
-            disabled={quickBusy || !quickNote.trim()}
-            onClick={() => void handleQuickAssignOwner()}
-            className={`${secondaryActionClass} !h-7 shrink-0 whitespace-nowrap !px-2.5 !text-micro disabled:opacity-50`}
-          >
-            {quickBusy ? "写入中…" : "交给他做"}
-          </button>
-          <button
-            type="button"
-            onClick={handleQuickAskOwner}
-            className={`${ghostActionClass} !h-7 shrink-0 whitespace-nowrap !px-2 !text-micro`}
-          >
-            问他一句
-          </button>
-        </section>
-      )}
 
       {/* 重启后合并确认卡（拍板第 70 条） */}
       {overview.pendingResumes.length > 0 && (
@@ -709,8 +678,8 @@ export default function ProjectGroupView({
         </section>
       )}
 
-      {/* 新项目开场卡 + 30 秒导览（§19.2 #1） */}
-      {!overview.welcomeDismissed && !overview.isLegacyProject && (
+      {/* 新项目开场卡（仅全新无进展项目） */}
+      {showWelcomeCard && (
         <GroupWelcomeCard
           overview={overview}
           onDismiss={() => void handleDismissWelcome()}
@@ -722,17 +691,14 @@ export default function ProjectGroupView({
       )}
 
       {/* P5 §17.7 & §26.4：流程外专家单路任务与助手的活（assistant#work） */}
-      {(overview.specialistTasks?.filter((t) => t.status === "active").length ?? 0) > 0 && (
+      {activeSpecialistTasks.length > 0 && (
         <div className="space-y-2" aria-label="流程外专家与助手单路任务">
           <div className="flex items-center justify-between px-0.5">
             <span className="text-micro font-medium text-l3">
-              流程外专家 / 助手的活 ·{" "}
-              {overview.specialistTasks!.filter((t) => t.status === "active").length} 路
+              流程外专家 / 助手的活 · {activeSpecialistTasks.length} 路
             </span>
           </div>
-          {overview.specialistTasks!
-            .filter((t) => t.status === "active")
-            .map((task) => (
+          {activeSpecialistTasks.map((task) => (
               <div
                 key={task.id}
                 className="ccode-well rounded-xl border border-hairline px-3.5 py-2.5 text-xs"
@@ -825,25 +791,7 @@ export default function ProjectGroupView({
         </div>
       )}
 
-      {/* P4 §17.5：群里只读研讨线程卡（每位各一句结论，点开宽屏对照，Mesa 不总结不投票） */}
-      {(overview.consultThreads?.length ?? 0) > 0 && (
-        <div className="space-y-2" aria-label="群里研讨线程列表">
-          <div className="flex items-center justify-between px-0.5">
-            <span className="text-micro font-medium text-l3">
-              群里研讨 · {overview.consultThreads!.length}
-            </span>
-          </div>
-          {overview.consultThreads!.map((c) => (
-            <GroupConsultCard
-              key={c.id}
-              consult={c}
-              onOpen={(id) => showConsult(project.path, id)}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* 在办线程卡片区 */}
+      {/* 在办线程卡片区（历史研讨与已收起线程移入右栏概况「历史记录」折叠区，不挤占聊天视野） */}
       {overview.activeThreads.length > 0 && (
         <div ref={threadsSectionRef} className="space-y-2" aria-label="在办线程列表">
           <div className="flex items-center justify-between px-0.5">
@@ -862,39 +810,8 @@ export default function ProjectGroupView({
           ))}
         </div>
       )}
-
-      {/* 已收起线程折叠区（最多保留 50 件，§6.3） */}
-      {overview.archivedThreads.length > 0 && (
-        <div className="pt-0.5">
-          <button
-            type="button"
-            aria-expanded={archivedOpen}
-            onClick={() => setArchivedOpen((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-micro text-l4 transition-colors hover:bg-hover hover:text-l2"
-          >
-            {archivedOpen ? (
-              <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
-            ) : (
-              <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" />
-            )}
-            <span>已收起 · 最近 {overview.archivedThreads.length} 件</span>
-          </button>
-          {archivedOpen && (
-            <div className="mt-1.5 space-y-2">
-              {overview.archivedThreads.map((thread) => (
-                <GroupThreadCard
-                  key={thread.id}
-                  thread={thread}
-                  onOpen={(tid) => setOpenThreadId(tid)}
-                  handlers={actionHandlers}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
     </div>
-  );
+  ) : undefined;
 
   return (
     <div
@@ -1076,17 +993,18 @@ export default function ProjectGroupView({
             ask={assistantAsk}
             where={`项目群 · ${project.name}`}
             embeddedStreamTop={streamTop}
+            embeddedOwners={embeddedOwners}
+            onAssignOwner={handleAssignOwnerFromComposer}
+            onAskOwner={(idx) => openOwnerDm(idx)}
             embeddedHeaderExtra={
               <button
                 type="button"
-                onClick={() => {
-                  const target = overview.members[quickTargetIdx];
+                onClick={() =>
                   openConsult({
                     projectRoot: project.path,
-                    question: quickNote.trim() || undefined,
-                    step: target?.name,
-                  });
-                }}
+                    step: overview.members[0]?.name,
+                  })
+                }
                 className={`${ghostActionClass} !h-6 whitespace-nowrap !px-2 !text-micro`}
                 title="请 2–4 位成员（含审稿人与顾问）在群里开一场只读研讨"
               >
@@ -1122,6 +1040,7 @@ export default function ProjectGroupView({
             onCollapse={() => setRightOpen(false)}
             onTodoAction={handleTodoAction}
             onOpenThread={(tid) => setOpenThreadId(tid)}
+            onOpenConsult={(cid) => showConsult(project.path, cid)}
             onOpenStep={openOwnerDm}
             onOpenMemberTerminal={handleOpenMemberTerminal}
           />

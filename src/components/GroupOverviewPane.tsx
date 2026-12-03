@@ -1,4 +1,5 @@
-import { FolderTree, LayoutList, PanelRightClose, X } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, ChevronRight, FolderTree, LayoutList, MessageSquare, PanelRightClose, X } from "lucide-react";
 import {
   type GroupMemberDto,
   type GroupOverviewDto,
@@ -35,6 +36,7 @@ export default function GroupOverviewPane({
   onCollapse,
   onTodoAction,
   onOpenThread,
+  onOpenConsult,
   onOpenStep,
   onOpenMemberTerminal,
 }: {
@@ -46,9 +48,11 @@ export default function GroupOverviewPane({
   onCollapse: () => void;
   onTodoAction: (todo: GroupTodoItemDto) => void;
   onOpenThread: (threadId: string) => void;
+  onOpenConsult?: (consultId: string) => void;
   onOpenStep: (stepIndex: number) => void;
   onOpenMemberTerminal?: (member: GroupMemberDto) => void;
 }) {
+  const [historyOpen, setHistoryOpen] = useState(false);
   const workingMembers = overview.members.filter(
     (m) => m.state === "working" || m.state === "open",
   );
@@ -318,6 +322,82 @@ export default function GroupOverviewPane({
                   );
                 })}
               </ul>
+            </section>
+          )}
+          {/* 5. 历史记录（已收起线程 + 群里研讨，默认折叠收成一行，不抢占中间聊天视野） */}
+          {(overview.archivedThreads.length > 0 || (overview.consultThreads?.length ?? 0) > 0) && (
+            <section aria-label="历史记录" className="border-t border-hairline pt-3">
+              <button
+                type="button"
+                aria-expanded={historyOpen}
+                onClick={() => setHistoryOpen((v) => !v)}
+                className="flex w-full items-center gap-1.5 rounded-md px-1 py-1 text-left text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+              >
+                {historyOpen ? (
+                  <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" />
+                )}
+                <span className="min-w-0 flex-1 truncate">
+                  历史记录
+                  {overview.archivedThreads.length > 0
+                    ? ` · 线程 ${overview.archivedThreads.length}`
+                    : ""}
+                  {(overview.consultThreads?.length ?? 0) > 0
+                    ? ` · 研讨 ${overview.consultThreads!.length}`
+                    : ""}
+                </span>
+              </button>
+              {historyOpen && (
+                <div className="mt-1.5 space-y-2">
+                  {(overview.consultThreads?.length ?? 0) > 0 && (
+                    <ul className="space-y-1">
+                      {overview.consultThreads!.map((c) => (
+                        <li key={c.id}>
+                          <button
+                            type="button"
+                            onClick={() => onOpenConsult?.(c.id)}
+                            className="flex w-full items-start gap-1.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                          >
+                            <MessageSquare
+                              size={12}
+                              strokeWidth={1.8}
+                              className="mt-0.5 shrink-0 text-l4"
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs text-l2" title={c.title}>
+                                {c.title}
+                              </p>
+                              <p className="truncate text-micro text-l4">
+                                研讨 · {c.answeredCount}/{c.memberCount} 位已答
+                              </p>
+                            </div>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {overview.archivedThreads.length > 0 && (
+                    <ul className="space-y-1">
+                      {overview.archivedThreads.map((t) => (
+                        <li key={t.id}>
+                          <button
+                            type="button"
+                            onClick={() => onOpenThread(t.id)}
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                          >
+                            <span className="min-w-0 flex-1 truncate text-xs text-l3" title={t.title}>
+                              {t.title}
+                            </span>
+                            <span className="shrink-0 text-micro text-l4">{t.statusLabel}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
             </section>
           )}
         </div>
