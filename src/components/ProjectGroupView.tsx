@@ -454,23 +454,23 @@ export default function ProjectGroupView({
   }
 
   const streamTop = (
-    <div className="space-y-3">
-      {/* §7.8 群里快捷 @负责人：交给他做（直写待办箱，不调 AI） / 问他一句（只读进私聊） */}
+    <div className="space-y-2.5">
+      {/* §7.8 群里快捷 @负责人：单行紧凑排布，交给他做（直写待办箱，不调 AI） / 问他一句（只读进私聊） */}
       {overview.members.length > 0 && (
         <section
           aria-label="快捷交代或询问负责人"
-          className="ccode-well flex flex-wrap items-center gap-1.5 rounded-xl px-3 py-2 text-xs"
+          className="flex items-center gap-1.5 rounded-lg border border-hairline bg-inset/45 px-2.5 py-1.5 text-xs"
         >
           <select
             aria-label="选择要交代或询问的负责人"
             value={Math.min(quickTargetIdx, Math.max(0, overview.members.length - 1))}
             onChange={(e) => setQuickTargetIdx(Number(e.target.value))}
-            className="h-7 max-w-[130px] rounded-md border border-field bg-canvas px-2 text-micro text-l1"
+            className="h-7 max-w-[104px] shrink-0 rounded-md border border-field bg-canvas px-1.5 text-micro text-l1"
           >
             {overview.members.map((m) => (
               <option key={m.id} value={m.stepIndex}>
                 @{m.shortName}
-                {(m.inboxPendingCount ?? 0) > 0 ? `（待办 ${m.inboxPendingCount}）` : ""}
+                {(m.inboxPendingCount ?? 0) > 0 ? `(${m.inboxPendingCount})` : ""}
               </option>
             ))}
           </select>
@@ -484,38 +484,23 @@ export default function ProjectGroupView({
                 void handleQuickAssignOwner();
               }
             }}
-            placeholder="交代一件要他做的事，或点「问他一句」只读聊聊…"
-            className="h-7 min-w-[160px] flex-1 rounded-md border border-field bg-canvas px-2.5 text-xs text-l1 placeholder:text-l4 focus:border-cta-bd focus:outline-none"
+            placeholder="交代一件要他做的事，或点右侧只读聊聊…"
+            className="h-7 min-w-0 flex-1 rounded-md border border-field bg-canvas px-2 text-xs text-l1 placeholder:text-l4 focus:border-cta-bd focus:outline-none"
           />
           <button
             type="button"
             disabled={quickBusy || !quickNote.trim()}
             onClick={() => void handleQuickAssignOwner()}
-            className={`${secondaryActionClass} !h-7 !px-2.5 !text-micro disabled:opacity-50`}
+            className={`${secondaryActionClass} !h-7 shrink-0 whitespace-nowrap !px-2.5 !text-micro disabled:opacity-50`}
           >
             {quickBusy ? "写入中…" : "交给他做"}
           </button>
           <button
             type="button"
             onClick={handleQuickAskOwner}
-            className={`${ghostActionClass} !h-7 !px-2 !text-micro`}
+            className={`${ghostActionClass} !h-7 shrink-0 whitespace-nowrap !px-2 !text-micro`}
           >
             问他一句
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const target = overview.members[quickTargetIdx];
-              openConsult({
-                projectRoot: project.path,
-                question: quickNote.trim() || undefined,
-                step: target?.name,
-              });
-            }}
-            className={`${ghostActionClass} !h-7 !px-2 !text-micro`}
-            title="请 2–4 位成员（含审稿人与顾问）在群里开一场只读研讨"
-          >
-            请几位研讨…
           </button>
         </section>
       )}
@@ -570,32 +555,28 @@ export default function ProjectGroupView({
       {overview.isLegacyProject && !legacyNoticeHidden && (
         <section
           aria-label="老项目开启推荐授权清单"
-          className="ccode-well rounded-xl border border-hairline px-3.5 py-3 text-xs"
+          className="ccode-well rounded-lg border border-hairline px-3 py-2.5 text-xs"
         >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <p className="font-medium text-l1">这是已有项目，目前全部改动仍由你手动确认</p>
-              <p className="mt-1 text-micro leading-4 text-l3">
-                点「按推荐开启」可让负责人自己办补检、补读、保存后下游跟进、交前自查等低风险小事；改大纲/初稿/实验仍由你拍板，随时可在成员页调整或暂停自动。
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                disabled={delegBusy}
-                onClick={() => void handleActivateLegacyDelegation()}
-                className={compactPrimaryActionClass}
-              >
-                按推荐开启
-              </button>
-              <button
-                type="button"
-                onClick={() => setLegacyNoticeHidden(true)}
-                className={ghostActionClass}
-              >
-                以后再说
-              </button>
-            </div>
+          <p className="font-medium text-l1">这是已有项目，目前全部改动仍由你手动确认</p>
+          <p className="mt-1 text-micro leading-4 text-l3">
+            点「按推荐开启」可让负责人自己办补检、补读、保存后下游跟进、交前自查等低风险小事；改大纲/初稿/实验仍由你拍板，随时可在成员页调整或暂停自动。
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="button"
+              disabled={delegBusy}
+              onClick={() => void handleActivateLegacyDelegation()}
+              className={`${compactPrimaryActionClass} !h-7 !px-2.5 !text-micro`}
+            >
+              按推荐开启
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegacyNoticeHidden(true)}
+              className={`${ghostActionClass} !h-7 !px-2 !text-micro`}
+            >
+              以后再说
+            </button>
           </div>
         </section>
       )}
@@ -916,9 +897,12 @@ export default function ProjectGroupView({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-project-group-view>
-      {/* 顶部：22px 无字步进器式花名册（拍板第 68–69 条） */}
-      <div className="ccode-well mb-2 flex shrink-0 items-center gap-3 rounded-xl px-4 py-2.5">
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-canvas"
+      data-project-group-view
+    >
+      {/* 顶部一体化紧凑花名册：22px 无字步进器（拍板第 68–69 条），直接并入主框顶部不再套两层卡片 */}
+      <div className="flex shrink-0 items-center gap-3 border-b border-hairline bg-inset/25 px-3.5 py-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center">
             <StepperChain dones={dones}>
@@ -1077,7 +1061,7 @@ export default function ProjectGroupView({
       </div>
 
       {/* 下半双栏：中间项目群对话 + 右栏方案 D 概况/文件 */}
-      <div className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-hairline bg-canvas">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <ProjectAssistantPanel
             embedded
@@ -1092,6 +1076,23 @@ export default function ProjectGroupView({
             ask={assistantAsk}
             where={`项目群 · ${project.name}`}
             embeddedStreamTop={streamTop}
+            embeddedHeaderExtra={
+              <button
+                type="button"
+                onClick={() => {
+                  const target = overview.members[quickTargetIdx];
+                  openConsult({
+                    projectRoot: project.path,
+                    question: quickNote.trim() || undefined,
+                    step: target?.name,
+                  });
+                }}
+                className={`${ghostActionClass} !h-6 whitespace-nowrap !px-2 !text-micro`}
+                title="请 2–4 位成员（含审稿人与顾问）在群里开一场只读研讨"
+              >
+                请几位研讨…
+              </button>
+            }
             onAction={(action, turn) => {
               if (action.kind === "step" && action.step) {
                 openOwnerDm(Math.max(0, action.step - 1));

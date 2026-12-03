@@ -584,13 +584,13 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
         </NoticeBar>
       )}
 
-      <div className="flex min-h-0 flex-1 items-start gap-5">
+      <div className="flex min-h-0 flex-1 flex-col items-stretch gap-5 lg:flex-row lg:items-start">
         {/* 左列：内置 + 我的团 + 不套流程 */}
         <div className="min-w-0 flex-1 space-y-6">
           {/* 1. 内置 6 团 */}
           <section aria-label="内置专家团">
             <h2 className="mb-2.5 text-micro font-medium text-l3">内置专家团</h2>
-            <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <ul className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               {builtinTeams.map((team) => {
                 const selected = team.id === selectedTeam?.id;
                 const isSub = team.builtin?.id === "submission-rebuttal";
@@ -773,11 +773,11 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           </section>
         </div>
 
-        {/* 右栏：团说明（§25.2 沿用三栏右栏与成员只读排法，P2 落地前不写默认能自己办的事） */}
+        {/* 右栏：团说明（默认 1100px 窗口即常显；窄屏自动排到卡片下方，永不隐身） */}
         {selectedTeam && (
           <aside
             aria-label={`${selectedTeam.name} 团说明`}
-            className="ccode-well sticky top-0 hidden w-[340px] shrink-0 flex-col rounded-xl border border-hairline p-4 text-xs xl:flex"
+            className="ccode-well flex w-full shrink-0 flex-col rounded-xl border border-hairline p-4 text-xs lg:sticky lg:top-0 lg:w-[280px] xl:w-[330px]"
           >
             <div className="flex items-start justify-between gap-2 border-b border-hairline pb-3">
               <div className="min-w-0">
@@ -804,7 +804,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               </button>
             </div>
 
-            <div className="mt-3 max-h-[60vh] space-y-3 overflow-auto pr-1">
+            <div className="ccode-rail-scroll mt-3 max-h-[60vh] space-y-3 overflow-auto pr-1">
               <div>
                 <h3 className="mb-1.5 text-micro font-medium text-l3">
                   团里成员（{selectedTeam.members.length} 位负责人 + 审稿人）

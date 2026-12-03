@@ -77,7 +77,7 @@ export default function GroupOverviewPane({
   return (
     <aside
       aria-label="项目群概况与文件"
-      className="flex h-full w-[320px] shrink-0 flex-col border-l border-hairline bg-canvas"
+      className="flex h-full w-[268px] shrink-0 flex-col border-l border-hairline bg-canvas xl:w-[310px]"
     >
       {/* 方案 D 同款顶条：精炼模块名 + 激活细边微抬 + 固定右缘收起钮 */}
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-hairline px-2">
@@ -161,7 +161,7 @@ export default function GroupOverviewPane({
           </div>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 space-y-4 overflow-auto px-3 py-3">
+        <div className="ccode-rail-scroll min-h-0 flex-1 space-y-4 overflow-auto px-3 py-3">
           {/* 1. 要你 */}
           <section aria-label="要你处理">
             <div className="mb-1.5 flex items-center justify-between">
@@ -178,7 +178,7 @@ export default function GroupOverviewPane({
                     key={todo.id}
                     className="ccode-well flex items-start gap-2 rounded-lg px-2.5 py-2"
                   >
-                    <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro font-medium text-l1">
+                    <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-seg-sel text-micro font-medium text-l1">
                       {todo.stepAvatar ?? "你"}
                     </span>
                     <div className="min-w-0 flex-1">
