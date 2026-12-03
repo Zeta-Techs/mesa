@@ -9,7 +9,6 @@ import {
   Play,
   Send,
   Square,
-  Users,
 } from "lucide-react";
 import { selectHiddenProfiles, useAppStore } from "../store";
 import { toast } from "../toast";
@@ -103,7 +102,7 @@ function formatClock(iso: string | null | undefined): string {
  * - 顶栏：面包屑 `项目名 / 短名 · 私聊` + 迷你成员切丸 + 12-02 统一 3 钮（无 `>_`，终端进 `⋯`）；
  * - 中区：开工前商量 + 执行卡片（决策卡 K6/K7、开工卡、交差卡、提议任务卡）+ 真实干活轮次段 + 底部输入框；
  *   - 平时默认只读提问（复用全 10 家 `chat_ask_aside` + 流式回答 + 持久化 `owner-dm/*.jsonl`）；
- *   - `@其他成员` 选「拉进来聊（只读）」或「请他们各自想（开研讨）」；
+ *   - `@其他成员` 选好回车即拉进来只读答一句（与项目群同一套规矩，附录 C.4）；研讨只从 ⋯「请几位研讨…」进；
  *   - 运行中 3 态发送：`排到下一轮`（默认）/ `插一句` / `只问不派` + `停下`；
  *   - 底栏上下文一行：`成员 · Agent 模型 · 权限档 · 工作区`，支持临时换连接与 `存为默认`；
  * - 右栏：方案 D 同构 `OwnerStationPane`（`工位` + `文件` 同栏切换）。
@@ -1081,7 +1080,7 @@ export default function OwnerDmView({
                     }}
                     className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-l2 hover:bg-hover hover:text-l1"
                   >
-                    请大家一起研讨…
+                    请几位研讨…
                   </button>
                   <button
                     type="button"
@@ -1440,7 +1439,7 @@ export default function OwnerDmView({
               className="ccode-float-surface absolute bottom-full left-3 right-3 mb-1.5 max-h-48 overflow-auto rounded-lg border border-field p-1.5 text-xs shadow-lg"
             >
               <p className="px-2 py-1 text-micro text-l4">
-                选择成员：拉进来只读聊一句，或请大家开一场研讨
+                选好回车，他只读答一句；要几份独立意见用右上 ⋯「请几位研讨…」
               </p>
               {mentionCandidates.map((cand) => (
                 <div
@@ -1458,29 +1457,6 @@ export default function OwnerDmView({
                     <span className="truncate font-medium text-l1">{cand.shortName}</span>
                     <span className="truncate text-micro text-l4">{cand.name}</span>
                   </button>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setInputText(`@${cand.shortName} `)}
-                      className="rounded px-1.5 py-0.5 text-micro text-l2 hover:bg-canvas hover:text-l1"
-                    >
-                      拉进来聊
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInputText("");
-                        setConsultInitial({
-                          projectRoot: project.path,
-                          step: member.name,
-                        });
-                      }}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 hover:bg-canvas hover:text-l1"
-                    >
-                      <Users size={11} aria-hidden="true" />
-                      请他们各自想
-                    </button>
-                  </div>
                 </div>
               ))}
             </div>
@@ -1700,7 +1676,7 @@ export default function OwnerDmView({
         />
       )}
 
-      {/* 复用现有发起研讨弹层（@成员 → 请他们各自想） */}
+      {/* 复用现有发起研讨弹层（⋯「请几位研讨…」与连续拉人提示共用） */}
       {consultInitial && (
         <ConsultStartDialog
           open={Boolean(consultInitial)}
