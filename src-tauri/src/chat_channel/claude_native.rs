@@ -250,17 +250,34 @@ fn next_request(ch: &Channel, request: Value) -> (String, Value) {
     (rid, msg)
 }
 
-/// 发控制请求并等回包（set_permission_mode 等）
-fn call_control(ch: &Channel, request: Value) -> Result<Value, String> {
-    let writer = writer_of(ch)?;
+enum ControlError {
+    Transport(String),
+    Rejected(String),
+}
+
+impl ControlError {
+    fn into_message(self) -> String {
+        match self {
+            Self::Transport(m) | Self::Rejected(m) => m,
+        }
+    }
+}
+
+/// 发控制请求并等回包（区分传输/超时失败与 Claude 明确拒答，供前向回落判断）
+fn call_control_inner(ch: &Channel, request: Value) -> Result<Value, ControlError> {
+    let writer = writer_of(ch).map_err(ControlError::Transport)?;
     let (tx, rx) = mpsc::channel();
     let (rid, msg) = next_request(ch, request);
     {
-        let mut st = ch.claude.lock().map_err(|_| "实时通道已关闭")?;
+        let mut st = ch
+            .claude
+            .lock()
+            .map_err(|_| ControlError::Transport("实时通道已关闭".into()))?;
         st.waiters.insert(rid.clone(), tx);
     }
     let got = write_line(&writer, &msg)
-        .and_then(|_| rx.recv_timeout(CONTROL_TIMEOUT).map_err(|_| "Claude 没有回应切换请求".to_string()));
+        .and_then(|_| rx.recv_timeout(CONTROL_TIMEOUT).map_err(|_| "Claude 没有回应切换请求".to_string()))
+        .map_err(ControlError::Transport);
     if let Ok(mut st) = ch.claude.lock() {
         st.waiters.remove(&rid);
     }
@@ -270,9 +287,14 @@ fn call_control(ch: &Channel, request: Value) -> Result<Value, String> {
             .pointer("/response/error")
             .and_then(Value::as_str)
             .unwrap_or("Claude 拒绝了这次请求");
-        return Err(crate::sessions::redact_sensitive_text(err));
+        return Err(ControlError::Rejected(crate::sessions::redact_sensitive_text(err)));
     }
     Ok(reply)
+}
+
+/// 发控制请求并等回包（set_permission_mode / set_model 等）
+fn call_control(ch: &Channel, request: Value) -> Result<Value, String> {
+    call_control_inner(ch, request).map_err(ControlError::into_message)
 }
 
 /// Mesa 权限档 → Claude 原生热切模式（2026-11-26 2.1.326 假网关实测：default / auto / plan 可热切；
@@ -286,11 +308,29 @@ pub(crate) fn mode_for_tier(tier: &str) -> Option<&'static str> {
     }
 }
 
+/// 兼容 2.1.335+ 交互默认权限档别名 `manual` 的前向兜底：仅在主模式被 Claude 明确拒答时重试
+pub(crate) fn fallback_mode_for_tier(tier: &str) -> Option<&'static str> {
+    match tier {
+        "ask" => Some("manual"),
+        _ => None,
+    }
+}
+
 /// 原生模式会话内热切权限（ask / auto / discuss，不重启进程）
 pub(crate) fn set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
     let mode = mode_for_tier(tier).ok_or("切到完全访问需要重新启动进程")?;
-    call_control(ch, json!({ "subtype": "set_permission_mode", "mode": mode }))?;
-    Ok(())
+    match call_control_inner(ch, json!({ "subtype": "set_permission_mode", "mode": mode })) {
+        Ok(_) => Ok(()),
+        Err(ControlError::Rejected(primary_err)) => {
+            if let Some(alt) = fallback_mode_for_tier(tier) {
+                if call_control_inner(ch, json!({ "subtype": "set_permission_mode", "mode": alt })).is_ok() {
+                    return Ok(());
+                }
+            }
+            Err(primary_err)
+        }
+        Err(ControlError::Transport(err)) => Err(err),
+    }
 }
 
 /// 构造 Claude 原生通道的 NativeConfigDto（纯函数，单测复用）
@@ -896,6 +936,11 @@ mod tests {
         assert_eq!(mode_for_tier("discuss"), Some("plan"));
         // bypassPermissions 未带 --dangerously-skip-permissions 启动会被拒，不走热切
         assert_eq!(mode_for_tier("full"), None);
+        // 2.1.335+ 仅在 default 被明确拒答时回落 manual
+        assert_eq!(fallback_mode_for_tier("ask"), Some("manual"));
+        assert_eq!(fallback_mode_for_tier("auto"), None);
+        assert_eq!(fallback_mode_for_tier("discuss"), None);
+        assert_eq!(fallback_mode_for_tier("full"), None);
     }
 
     #[test]
