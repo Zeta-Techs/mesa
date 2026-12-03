@@ -66,6 +66,7 @@ test("rounded-[Npx] 只允许 ≤4px 的微标记，且仅限 ≤14px 的图标/
   const allowed = [
     "components/ProjectGroup.tsx", // 步进器 1px 斜块 / 菱形
     "components/ContextRing.tsx", // 8px（size-2）图例色块 2px 微圆角
+    "components/ChatQuotaRing.tsx", // 10px（h-2.5）剩余刻度细竖格 1px 微圆角
   ];
   const found = hits(/rounded-\[\d+(?:\.\d+)?px\]/);
   const extra = found.filter(
@@ -76,7 +77,7 @@ test("rounded-[Npx] 只允许 ≤4px 的微标记，且仅限 ≤14px 的图标/
     [],
     `圆角超额：仅 ≤4px 的微标记可写死值，其余走 rounded-sm/md/lg：\n${extra.join("\n")}`,
   );
-  // 豁免清单本身不得腐烂：三个文件都还在用，删了元素就该把这里一起删
+  // 豁免清单本身不得腐烂：清单里的文件都还在用，删了元素就该把这里一起删
   for (const file of allowed) {
     assert.ok(
       found.some((h) => h.startsWith(file)),
