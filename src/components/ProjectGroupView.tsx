@@ -740,10 +740,10 @@ export default function ProjectGroupView({
 
       {/* P5 §17.7 & §26.4：流程外专家单路任务与助手的活（assistant#work） */}
       {activeSpecialistTasks.length > 0 && (
-        <div className="space-y-2" aria-label="流程外专家与助手单路任务">
+        <div className="space-y-2" aria-label="流程外的活">
           <div className="flex items-center justify-between px-0.5">
             <span className="text-micro font-medium text-l3">
-              流程外专家 / 助手的活 · {activeSpecialistTasks.length} 路
+              流程外的活 · {activeSpecialistTasks.length} 件
             </span>
           </div>
           {activeSpecialistTasks.map((task) => (
@@ -1075,7 +1075,7 @@ export default function ProjectGroupView({
                   })
                 }
                 className={`${ghostActionClass} !h-6 whitespace-nowrap !px-2 !text-micro`}
-                title="请 2–4 位成员（含审稿人与顾问）在群里开一场只读研讨"
+                title="请 2–4 位成员（含审稿人与专家）在群里开一场只读研讨"
               >
                 请几位研讨…
               </button>

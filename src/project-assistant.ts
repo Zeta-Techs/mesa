@@ -784,7 +784,7 @@ export interface ProposedActionDto {
   label?: string;
 }
 
-/** propose_expert：起草一位顾问 / 流程外专家，人点「请进项目」才落盘 */
+/** propose_expert：起草一位专家，人点「添加到项目」才落盘 */
 export interface ProposedExpertDto {
   id: string;
   name: string;
@@ -826,7 +826,7 @@ export interface ResolvedTurnParts {
   order: WorkOrder | null;
   actions: AssistantAction[];
   guideHeadings: string[];
-  /** 起草的专家卡（请进项目才落盘） */
+  /** 起草的专家卡（添加到项目才落盘） */
   expert: ProposedExpertDto | null;
   /** 管理类改动卡（项目记忆类已并进 rememberItems，这里只剩其余四类） */
   draftApply: ProposedDraftApplyDto | null;

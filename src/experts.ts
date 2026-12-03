@@ -41,8 +41,9 @@ export interface ExpertImportPreviewDto {
   strippedFields: string[];
 }
 
+/** 专家只分两档（设计稿附录 C 第 79 条：顾问与流程外专家合称「专家」） */
 export function expertRoleLabel(role: string): string {
-  return role === "specialist" ? "流程外专家（隔离副本）" : "只读顾问";
+  return role === "specialist" ? "能动手" : "只读";
 }
 
 export function expertCanModifyFiles(expert: Pick<ExpertDto, "role" | "permission">): boolean {

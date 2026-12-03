@@ -1413,15 +1413,15 @@ export default function ProjectAgentsView({
               })()}
             </ul>
           </div>
-          {/* P4 §17.6–17.7：顾问与流程外专家（上限 6 位 + 三种请入方式） */}
+          {/* P4 §17.6–17.7：专家（附录 C 第 79 条合称；上限 6 位 + 三种添加办法） */}
           <div className="mt-6">
             <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
               <div>
                 <p className="text-micro font-medium text-l3">
-                  顾问与流程外专家（已请 {experts.length}/{MAX_PROJECT_EXPERTS} 位）
+                  专家（已添加 {experts.length}/{MAX_PROJECT_EXPERTS} 位）
                 </p>
                 <p className="text-micro text-l4">
-                  顾问只读进群研讨与审阅；流程外专家承接不属于任何步骤的隔离副本单路活。
+                  不挂步骤：只读的给意见、进研讨与审阅；能动手的在隔离副本里做流程外的单件活，验收后才写回。
                 </p>
               </div>
               <button
@@ -1430,12 +1430,12 @@ export default function ProjectAgentsView({
                 onClick={() => setAddExpertOpen(true)}
                 className={`${secondaryActionClass} !h-7 !px-2.5 !text-micro disabled:opacity-50`}
               >
-                ＋ 请一位专家
+                ＋ 添加专家
               </button>
             </div>
             {experts.length === 0 ? (
               <p className="rounded-xl border border-dashed border-hairline px-3 py-2.5 text-micro text-l4">
-                还没有额外的顾问或流程外专家；点右上角「＋ 请一位专家」可从内置挑选、导入 .claude/agents/*.md 或自定义填写。
+                还没有添加专家；点右上角「＋ 添加专家」可从内置挑选、导入 .claude/agents/*.md 或自定义填写。
               </p>
             ) : (
               <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">

@@ -19,8 +19,8 @@ test("experts pure rules enforce 6-cap, advisor readonly boundary, and forbidden
   assert.equal(expertCanModifyFiles({ role: "advisor", permission: "work" }), false);
   assert.equal(expertCanModifyFiles({ role: "specialist", permission: "work" }), true);
 
-  assert.match(expertRoleLabel("advisor"), /只读顾问/);
-  assert.match(expertRoleLabel("specialist"), /流程外专家/);
+  assert.equal(expertRoleLabel("advisor"), "只读");
+  assert.equal(expertRoleLabel("specialist"), "能动手");
   assert.equal(expertSlotKey("biostat"), "expert:biostat");
 
   assert.ok(FORBIDDEN_EXPERT_KEYS.includes("model"));

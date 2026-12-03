@@ -9,10 +9,10 @@ import { toast } from "../toast";
 
 /**
  * 项目助手 MCP 起草、等你点了才落盘的两张卡（P4 propose_expert / P5 apply_draft）：
- * 助手只出卡，不改盘；「请进项目」走 experts_save，「应用」走各自已有的写入口。
+ * 助手只出卡，不改盘；「添加到项目」走 experts_save，「应用」走各自已有的写入口。
  */
 
-/** 起草的顾问 / 流程外专家：点「请进项目」才写 `.ccode/experts/<id>.md` */
+/** 起草的专家：点「添加到项目」才写 `.ccode/experts/<id>.md` */
 export function ExpertProposalCard({
   proposal,
   projectPath,
@@ -81,7 +81,7 @@ export function ExpertProposalCard({
           <span className="text-xs text-ok-text">已在项目里（成员页可绑定连接或移除）</span>
         ) : (
           <button type="button" className={primaryActionClass} disabled={state === "busy" || !projectPath} onClick={() => void add()}>
-            请进项目
+            添加到项目
           </button>
         )}
       </div>

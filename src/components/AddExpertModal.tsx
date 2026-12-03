@@ -113,10 +113,10 @@ export default function AddExpertModal({
   }
 
   return (
-    <Modal open={open} title="请一位专家进项目" onClose={onClose} size="lg">
+    <Modal open={open} title="添加专家" onClose={onClose} size="lg">
       <div className="space-y-3 text-xs">
         <p className="text-micro text-l3">
-          每个项目最多请 {MAX_PROJECT_EXPERTS} 位顾问与流程外专家（当前已有 {existingIds.length}/
+          每个项目最多添加 {MAX_PROJECT_EXPERTS} 位专家（当前已有 {existingIds.length}/
           {MAX_PROJECT_EXPERTS} 位）。文件存放在 <code className="font-mono">.ccode/experts/</code>
           ，不写模型与密钥，用哪家连接在成员页绑定。
         </p>
@@ -173,7 +173,7 @@ export default function AddExpertModal({
                       onClick={() => void saveDraft(item)}
                       className={`${compactPrimaryActionClass} disabled:opacity-50`}
                     >
-                      {already ? "已在项目中" : atCap ? "已达 6 位上限" : "请进项目"}
+                      {already ? "已在项目中" : atCap ? "已达 6 位上限" : "添加"}
                     </button>
                   </div>
                 </li>
@@ -240,7 +240,7 @@ export default function AddExpertModal({
                     onClick={() => void saveDraft(importPreview.draft)}
                     className={`${compactPrimaryActionClass} disabled:opacity-50`}
                   >
-                    确认请进项目
+                    确认添加
                   </button>
                 </div>
               </div>
@@ -294,7 +294,7 @@ export default function AddExpertModal({
                     setBoundary("只读提供意见，绝不修改项目文件");
                   }}
                 />
-                <span>只读顾问（只能问事/审阅/进研讨）</span>
+                <span>只读（只问事、审阅、进研讨）</span>
               </label>
               <label className="inline-flex cursor-pointer items-center gap-1.5">
                 <input
@@ -306,7 +306,7 @@ export default function AddExpertModal({
                     setBoundary("在隔离副本里单路完成交代的活，验收后才写回项目");
                   }}
                 />
-                <span>流程外专家（可动手做隔离副本单路任务）</span>
+                <span>能动手（在隔离副本里做单件活，验收后写回）</span>
               </label>
             </div>
             <input
@@ -342,7 +342,7 @@ export default function AddExpertModal({
                 disabled={busy || atCap || !name.trim() || !summary.trim() || !instructions.trim()}
                 className={`${compactPrimaryActionClass} disabled:opacity-50`}
               >
-                {atCap ? "已达 6 位上限" : "请进项目"}
+                {atCap ? "已达 6 位上限" : "添加"}
               </button>
             </div>
           </form>

@@ -34,7 +34,7 @@ export async function launchSpecialistTask(input: {
         projectRoot: projectPath,
       });
       const expert = experts.find((e) => e.id === id);
-      if (!expert) throw new Error("这位流程外专家已被移出项目");
+      if (!expert) throw new Error("这位专家已被移出项目");
       expertInstructions = expert.instructions;
     }
     const result = await dispatchWorkOrder({
