@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { MessageSquare, PanelRightOpen, PauseCircle, PlayCircle, RotateCw } from "lucide-react";
+import { MessageSquare, PanelRightOpen, PlayCircle } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
@@ -77,6 +77,8 @@ export default function ProjectGroupView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [localTick, setLocalTick] = useState(0);
+  // 群对话的顶栏工具挂到步进器右侧这一格（撤掉「项目群对话」标题条）
+  const [chatToolsHost, setChatToolsHost] = useState<HTMLDivElement | null>(null);
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
   const [openOwnerStepIndex, setOpenOwnerStepIndex] = useState<number | null>(null);
   const [rightOpen, setRightOpen] = useState(true);
@@ -914,9 +916,9 @@ export default function ProjectGroupView({
             <StepperEndDiamond done={allDone} className="ml-1.5" />
           </div>
 
-          {/* 圆下方：步骤短名 + 状态（待开始不写状态字，拍板第 69 条） */}
+          {/* 圆下方：步骤短名 · 状态 写成一行（待开始不写状态字，拍板第 69 条；2026-12-03 用户嫌上方太占地方，两行并一行） */}
           <div
-            className="mt-1 grid w-full pr-[15px]"
+            className="mt-0.5 grid w-full pr-[15px]"
             style={{
               gridTemplateColumns: `repeat(${Math.max(overview.members.length, 1)}, minmax(0, 1fr))`,
               columnGap: "6px",
@@ -929,15 +931,15 @@ export default function ProjectGroupView({
                     key={member.id}
                     type="button"
                     onClick={() => openOwnerDm(member.stepIndex)}
-                    className="flex min-w-0 flex-col items-center text-center transition-colors hover:text-l1"
-                    title={member.name}
+                    className="flex min-w-0 items-baseline justify-center gap-1 text-center transition-colors hover:text-l1"
+                    title={`${member.name}${st.statusLine ? ` · ${st.statusLine}` : ""}`}
                   >
-                  <span className="max-w-full truncate text-xs font-medium text-l1">
+                  <span className="shrink-0 text-xs font-medium text-l1">
                     {member.shortName}
                   </span>
                   {(st.statusLine || (member.inboxPendingCount ?? 0) > 0) && (
                     <span
-                      className={`max-w-full truncate text-micro ${
+                      className={`min-w-0 truncate text-micro ${
                         member.state === "review" ||
                         member.state === "confirm" ||
                         member.state === "conflict" ||
@@ -948,7 +950,7 @@ export default function ProjectGroupView({
                             : "text-l4"
                       }`}
                     >
-                      {st.statusLine || `待办 ${member.inboxPendingCount}`}
+                      · {st.statusLine || `待办 ${member.inboxPendingCount}`}
                     </span>
                   )}
                 </button>
@@ -957,38 +959,9 @@ export default function ProjectGroupView({
           </div>
         </div>
 
-        {/* 顶栏右侧：在办计数胶囊 + 暂停自动总开关 + 刷新 + 展开右栏 */}
+        {/* 顶栏右侧：在办计数 + 已暂停提示 + 群对话工具（研讨 / 搜索 / 项目知识 / ⋯，由群对话挂进来）+ 展开右栏。
+            原「项目群对话」标题条撤掉、工具并到这里；暂停自动与刷新收进 ⋯，只有已暂停时露琥珀胶囊（2026-12-03 用户） */}
         <div className="flex shrink-0 items-center gap-1.5 border-l border-hairline pl-3">
-          {overview.delegationConfigured && (
-            <button
-              type="button"
-              disabled={delegBusy}
-              aria-pressed={Boolean(overview.delegationPaused)}
-              onClick={() => void handleToggleDelegationPaused()}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-micro font-medium transition-colors ${
-                overview.delegationPaused
-                  ? "bg-warn-bg text-warn-text hover:opacity-90"
-                  : "bg-inset text-l2 hover:bg-hover hover:text-l1"
-              }`}
-              title={
-                overview.delegationPaused
-                  ? "已暂停本项目自动流转，点此恢复"
-                  : "暂停本项目所有自动派单与自动跟进"
-              }
-            >
-              {overview.delegationPaused ? (
-                <>
-                  <PlayCircle size={12} strokeWidth={1.8} aria-hidden="true" />
-                  <span>已暂停自动</span>
-                </>
-              ) : (
-                <>
-                  <PauseCircle size={12} strokeWidth={1.8} aria-hidden="true" />
-                  <span>暂停自动</span>
-                </>
-              )}
-            </button>
-          )}
           {overview.activeCount > 0 && (
             <button
               type="button"
@@ -1004,15 +977,20 @@ export default function ProjectGroupView({
               在办 {overview.activeCount} 件
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setLocalTick((n) => n + 1)}
-            aria-label="刷新项目群"
-            title="刷新项目群状态"
-            className={iconActionClass}
-          >
-            <RotateCw size={13} strokeWidth={1.8} aria-hidden="true" />
-          </button>
+          {overview.delegationConfigured && overview.delegationPaused && (
+            <button
+              type="button"
+              disabled={delegBusy}
+              aria-pressed
+              onClick={() => void handleToggleDelegationPaused()}
+              className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2.5 py-1 text-micro font-medium text-warn-text transition-colors hover:opacity-90"
+              title="已暂停本项目自动流转，点此恢复"
+            >
+              <PlayCircle size={12} strokeWidth={1.8} aria-hidden="true" />
+              <span>已暂停自动</span>
+            </button>
+          )}
+          <div ref={setChatToolsHost} className="flex items-center gap-1" />
           {!rightOpen && (
             <button
               type="button"
@@ -1046,6 +1024,23 @@ export default function ProjectGroupView({
             embeddedOwners={embeddedOwners}
             onAssignOwner={handleAssignOwnerFromComposer}
             onAskOwner={(idx) => openOwnerDm(idx)}
+            embeddedToolsHost={chatToolsHost}
+            embeddedMenuExtra={[
+              ...(overview.delegationConfigured
+                ? [
+                    {
+                      key: "pause",
+                      label: overview.delegationPaused ? "恢复自动" : "暂停自动",
+                      title: overview.delegationPaused
+                        ? "恢复本项目的自动派单与自动跟进"
+                        : "暂停本项目所有自动派单与自动跟进",
+                      disabled: delegBusy,
+                      onSelect: () => void handleToggleDelegationPaused(),
+                    },
+                  ]
+                : []),
+              { key: "refresh", label: "刷新项目群", title: "重新读取项目群状态", onSelect: () => setLocalTick((n) => n + 1) },
+            ]}
             embeddedHeaderExtra={
               <button
                 type="button"

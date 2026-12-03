@@ -1119,6 +1119,8 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     ws: WorkspaceDto;
   } | null>(null);
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
+  // 项目头那一行给页签留的槽位（标题行与页签行合一，2026-12-03 用户）
+  const [projectTabsSlot, setProjectTabsSlot] = useState<HTMLDivElement | null>(null);
   const [projectSurfaceTabs, setProjectSurfaceTabs] = useState<
     Record<string, ProjectSurfaceTab>
   >({});
@@ -2719,6 +2721,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           onRefresh={refresh}
           onError={setError}
           onChromeAction={requestIdentityChrome}
+          tabsSlotRef={setProjectTabsSlot}
         />
       )}
       {error && (
@@ -2803,6 +2806,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
         />
       ) : selectedGroup ? (
         <ProjectSurfaceTabs
+          barHost={projectTabsSlot}
           project={selectedGroup.project}
           hasSteps={selectedHasGroup}
           active={selectedSurfaceTab}

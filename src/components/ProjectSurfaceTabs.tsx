@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Bot, Clock3, Files, ListChecks, Users } from "lucide-react";
 import {
   projectAgentsLabel,
@@ -25,6 +26,7 @@ export default function ProjectSurfaceTabs({
   onChange,
   taskPanel,
   trailing,
+  barHost,
   children,
 }: {
   project: ProjectDto | null;
@@ -35,6 +37,9 @@ export default function ProjectSurfaceTabs({
   taskPanel?: ReactNode;
   /** 页签行右端（「＋ 新对话」：在这个项目里开一段对话） */
   trailing?: ReactNode;
+  /** 页签与页签行右端放进项目头那一行（2026-12-03 用户：项目群上方太占地方，标题行与页签行合一）：
+   *  传 undefined = 照旧自成一行；传 null = 项目头还没挂好槽位，先不画（槽位在同一次提交里就到，不闪一帧） */
+  barHost?: HTMLElement | null;
   children?: ReactNode;
 }) {
   // hooks 必须在提前 return 之前——project 为空时也要照常调用
@@ -77,7 +82,8 @@ export default function ProjectSurfaceTabs({
     ro.observe(btn);
     if (btn.parentElement) ro.observe(btn.parentElement);
     return () => ro.disconnect();
-  }, [project, selectedIndex, tabIds.length]);
+    // barHost：页签挂进项目头槽位后按钮才出现，要重量一次
+  }, [project, selectedIndex, tabIds.length, barHost]);
 
   if (!project) {
     return (
@@ -115,9 +121,8 @@ export default function ProjectSurfaceTabs({
     buttons.current[next]?.focus();
   }
 
-  return (
-    <section aria-label="项目视图" className="flex min-h-0 flex-1 flex-col">
-      <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2 text-xs">
+  const bar = (
+    <>
         {/* 与全站 SegTabs(boxed) 统一同一套分段托盘语法：同心圆角 + 浅色白块浮起 + 弹簧滑动滑块 */}
         <div
           data-sliding={indicator ? "true" : undefined}
@@ -166,8 +171,17 @@ export default function ProjectSurfaceTabs({
             );
           })}
         </div>
-        {trailing && <div className="ml-auto flex items-center">{trailing}</div>}
-      </div>
+        {trailing && <div className="ml-auto flex shrink-0 items-center">{trailing}</div>}
+    </>
+  );
+
+  return (
+    <section aria-label="项目视图" className="flex min-h-0 flex-1 flex-col">
+      {barHost === undefined ? (
+        <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2 text-xs">{bar}</div>
+      ) : (
+        barHost && createPortal(bar, barHost)
+      )}
       <div
         data-project-main-scroll
         data-scrolled={scrolled ? "true" : undefined}

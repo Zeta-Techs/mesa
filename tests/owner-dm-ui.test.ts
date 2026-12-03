@@ -361,3 +361,34 @@ test("ProjectSurfaceTabs hides 科研任务 and renames Agent 分工 to 成员 f
     await act(async () => root.unmount());
   });
 });
+
+test("ProjectSurfaceTabs 给了项目头槽位就把页签与右端按钮挂进去，槽位未就绪时不另画一行", async () => {
+  await withDom(async () => null, async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, ProjectSurfaceTabs } = mod;
+    const host = doc.createElement("div");
+    doc.body.appendChild(host);
+    const root = createRoot(rootEl);
+    const props = {
+      project: { path: "/repo/r", name: "综述", workMode: "research" },
+      hasSteps: true,
+      active: "group",
+      onChange: () => {},
+      trailing: createElement("button", { type: "button" }, "新对话"),
+    };
+
+    await act(async () => {
+      root.render(createElement(ProjectSurfaceTabs, { ...props, barHost: null }));
+    });
+    assert.equal(doc.querySelectorAll('[role="tab"]').length, 0, "槽位没挂好时先不画页签");
+
+    await act(async () => {
+      root.render(createElement(ProjectSurfaceTabs, { ...props, barHost: host }));
+    });
+    assert.equal(host.querySelectorAll('[role="tab"]').length, 4);
+    assert.match(host.textContent ?? "", /新对话/);
+    assert.equal(rootEl.querySelectorAll('[role="tab"]').length, 0, "页签不再在内容区上方另起一行");
+
+    await act(async () => root.unmount());
+    host.remove();
+  });
+});

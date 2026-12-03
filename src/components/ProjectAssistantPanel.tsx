@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowDown, ArrowRight, ArrowUp, AtSign, BookMarked, MessageCircleQuestion, MoreHorizontal, Search, Square, X } from "lucide-react";
 import { SettingsDrawerShell } from "./ProjectSettingsDrawer";
@@ -150,6 +151,8 @@ export default function ProjectAssistantPanel({
   hideDesk = false,
   embeddedStreamTop,
   embeddedHeaderExtra,
+  embeddedToolsHost,
+  embeddedMenuExtra = [],
   embeddedOwners,
   onAssignOwner,
   onAskOwner,
@@ -165,6 +168,11 @@ export default function ProjectAssistantPanel({
   embeddedStreamTop?: ReactNode;
   /** 嵌入模式下放在顶栏右侧工具前的附加按钮（如「请几位研讨…」） */
   embeddedHeaderExtra?: ReactNode;
+  /** 嵌入模式下顶栏工具挂到宿主给的位置、不画「项目群对话」标题条（2026-12-03 用户：项目群上方太占地方）：
+   *  undefined = 照旧画标题条；null = 宿主槽位还没挂好，先不画 */
+  embeddedToolsHost?: HTMLElement | null;
+  /** 嵌入模式下 ⋯ 菜单末尾追加的宿主动作（如项目群的「暂停自动」「刷新」） */
+  embeddedMenuExtra?: readonly { key: string; label: string; title?: string; disabled?: boolean; onSelect: () => void }[];
   /** 嵌入模式下可供底部唯一输入框 @ 切换的负责人列表 */
   embeddedOwners?: readonly EmbeddedOwnerTarget[];
   /** 在底部输入框选定某位负责人并发送时，直接写入其待办箱（不调 AI） */
@@ -1128,7 +1136,7 @@ export default function ProjectAssistantPanel({
           )}
         </button>
       )}
-      {turns.length > 0 && (
+      {(turns.length > 0 || embeddedMenuExtra.length > 0) && (
         <div className="relative" data-assistant-menu>
           <button
             type="button"
@@ -1168,18 +1176,36 @@ export default function ProjectAssistantPanel({
                   {dueForSummary && <span className="size-1.5 rounded-full bg-mesa-amber" aria-hidden="true" />}
                 </button>
               )}
-              <button
-                type="button"
-                role="menuitem"
-                disabled={busy}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-l2 hover:bg-hover hover:text-err-text disabled:opacity-50"
-                onClick={() => {
-                  setHeaderMenuOpen(false);
-                  void clear();
-                }}
-              >
-                清空记录
-              </button>
+              {embeddedMenuExtra.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="menuitem"
+                  disabled={item.disabled}
+                  title={item.title}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-l1 hover:bg-hover disabled:opacity-50"
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    item.onSelect();
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
+              {turns.length > 0 && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-l2 hover:bg-hover hover:text-err-text disabled:opacity-50"
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    void clear();
+                  }}
+                >
+                  清空记录
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1911,16 +1937,27 @@ export default function ProjectAssistantPanel({
     if (!open || !projectPath) return null;
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline px-3.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <MesaBuddy size={18} pose={headPose} prop={busy || error || cheer ? null : mood.prop} />
-            <span className="truncate text-xs font-medium text-l2">项目群对话</span>
+        {embeddedToolsHost === undefined ? (
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline px-3.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <MesaBuddy size={18} pose={headPose} prop={busy || error || cheer ? null : mood.prop} />
+              <span className="truncate text-xs font-medium text-l2">项目群对话</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {embeddedHeaderExtra}
+              {headerTools}
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {embeddedHeaderExtra}
-            {headerTools}
-          </div>
-        </div>
+        ) : (
+          embeddedToolsHost &&
+          createPortal(
+            <>
+              {embeddedHeaderExtra}
+              {headerTools}
+            </>,
+            embeddedToolsHost,
+          )
+        )}
         <div className="ccode-chat-scroll min-h-0 flex-1 overflow-auto px-3.5 pb-10 pt-2.5">
           {bodyContent}
         </div>

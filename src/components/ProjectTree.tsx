@@ -2688,6 +2688,10 @@ export default function ProjectTree({
           folderHasUnread(fkey, chatsByRoot.get(fkey) ?? []) ? "unread" : null,
         ]);
     const menuOpen = menu?.row.key === row.key;
+    // 有项目群的课题（2026-12-03 用户）：进项目统一走下面的「项目群」行，点课题名只开合，同随手聊；
+    // 选中底只亮在项目群 / 负责人行上，收着时才由节头亮（不然看不出自己在哪）
+    const groupHere = Boolean(row.project && (groupMembersByKey[pathKey(row.repoPath, IS_WINDOWS)]?.length ?? 0) > 0);
+    const headActive = selected && active && (!groupHere || !open);
     // 拖动：源节跟手；落在「原位 → 目标」之间的节各让出源那么高（节高矮不一，见 tabDragShift）
     const inSection = drag?.section === section ? drag : null;
     const isSource = inSection?.key === row.key;
@@ -2716,7 +2720,7 @@ export default function ProjectTree({
         <div
           onPointerDown={(e) => onRowPointerDown(e, section, paths, row.key)}
           className={`group relative flex h-8 items-center rounded-md transition-colors ${
-            selected && active
+            headActive
               ? "ccode-rail-active bg-rail-sel"
               : menuOpen
                 ? "bg-hover"
@@ -2735,6 +2739,10 @@ export default function ProjectTree({
                 suppressClickRef.current = false;
                 return;
               }
+              if (groupHere) {
+                toggleFolder(fkey, open);
+                return;
+              }
               onSelect(row.repoPath);
               // 进项目页的同时把它的对话展开（2026-10-24 用户）；收起只走名字后的箭头
               if (!open) toggleFolder(fkey, false);
@@ -2742,12 +2750,19 @@ export default function ProjectTree({
             data-rail-nav
             data-rail-folder={fkey}
             data-rail-open={open ? "1" : "0"}
-            title={row.project ? row.repoPath : `${row.repoPath}\n这个文件夹还没添加到 Mesa`}
-            aria-current={selected && active ? "page" : undefined}
+            title={
+              groupHere
+                ? `${row.repoPath}\n点名字展开或收起；进项目点下面的「项目群」`
+                : row.project
+                  ? row.repoPath
+                  : `${row.repoPath}\n这个文件夹还没添加到 Mesa`
+            }
+            aria-expanded={groupHere ? open : undefined}
+            aria-current={headActive ? "page" : undefined}
             // 课题名是分组标题（2026-10-25 用户对照 Claude 客户端；2026-10-27 用户：比 Claude 客户端看着糊）：13px 加粗、字色 l2，对话同字号 l2 常重，对话 13px 不缩进，靠图标与字重分层
             // 2026-10-28：课题名与分节标题同一档 l2 加粗，正看着的课题亮到 l1；里面有未读不再变亮（收着时节头行尾的蓝色光标在报）
             className={`flex h-8 min-w-0 items-center gap-1 rounded-md pr-0.5 ${
-              selected && active ? "text-l1" : "text-l2 group-hover:text-l1"
+              headActive ? "text-l1" : "text-l2 group-hover:text-l1"
             }`}
           >
             <span className="ccode-rail-text min-w-0 truncate text-left font-medium">{row.name}</span>

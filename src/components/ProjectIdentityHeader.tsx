@@ -1,4 +1,5 @@
 import {
+  Copy,
   FolderMinus,
   History,
   PenLine,
@@ -7,7 +8,8 @@ import {
   TriangleAlert,
   Workflow,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type Ref } from "react";
+import { toast } from "../toast";
 import { invoke } from "@tauri-apps/api/core";
 import ContextMenu from "./ContextMenu";
 import { confirmDialog } from "./ConfirmDialog";
@@ -39,6 +41,7 @@ export default function ProjectIdentityHeader({
   onRefresh,
   onError,
   onChromeAction,
+  tabsSlotRef,
 }: {
   project: ProjectDto | null;
   repoPath: string;
@@ -50,6 +53,8 @@ export default function ProjectIdentityHeader({
   onRefresh: () => Promise<void>;
   onError: (message: string) => void;
   onChromeAction: (action: ProjectChromeAction) => void;
+  /** 页签行挂进这一行的槽位（ProjectSurfaceTabs barHost）；传了就不再常驻路径，路径进标题悬停与 ⋯ 菜单 */
+  tabsSlotRef?: Ref<HTMLDivElement>;
 }) {
   const registered = project !== null;
   const displayName = project?.name ?? repoName;
@@ -159,8 +164,9 @@ export default function ProjectIdentityHeader({
   }
 
   return (
-    <header className="ccode-page-header sticky top-0 z-20 mb-4 py-1.5">
-      <div className="flex min-h-9 min-w-0 items-center gap-2">
+    <header className={`ccode-page-header sticky top-0 z-20 py-1.5 ${tabsSlotRef ? "mb-3" : "mb-4"}`}>
+      {/* 窄窗放不下时页签整段折到下一行（槽位最窄 = 页签本身宽），不压扁也不盖住右边按钮 */}
+      <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         {renaming ? (
           <form onSubmit={submitRename} className="flex min-w-0 items-center gap-1">
             <input
@@ -182,7 +188,10 @@ export default function ProjectIdentityHeader({
             </button>
           </form>
         ) : (
-          <h1 className="shrink-0 text-xl font-semibold tracking-tight text-l1">
+          <h1
+            className="shrink-0 text-xl font-semibold tracking-tight text-l1"
+            title={tabsSlotRef ? abbrevHome(repoPath, homeDir, IS_WINDOWS) : undefined}
+          >
             {displayName}
           </h1>
         )}
@@ -197,7 +206,7 @@ export default function ProjectIdentityHeader({
               <button
                 ref={topicBtnRef}
                 type="button"
-                className="min-w-0 max-w-[16rem] truncate text-left text-sm text-l3 hover:text-l1"
+                className={`min-w-0 truncate text-left text-sm text-l3 hover:text-l1 ${tabsSlotRef ? "max-w-[12rem]" : "max-w-[16rem]"}`}
                 onMouseEnter={topicTip.show}
                 onMouseLeave={topicTip.hide}
                 onFocus={topicTip.show}
@@ -226,10 +235,12 @@ export default function ProjectIdentityHeader({
                   setTopicDraft(topicText);
                   setEditingTopic(true);
                 }}
+                aria-label="补充课题说明"
                 className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-l4 transition-colors hover:bg-hover hover:text-l2"
               >
                 <PenLine size={12} strokeWidth={1.8} aria-hidden="true" />
-                补充课题说明
+                {/* 与页签同一行时只留铅笔，说明在悬停里（2026-12-03 用户：项目群上方太占地方） */}
+                {!tabsSlotRef && "补充课题说明"}
               </button>
               <HoverTip
                 tip={topicTip.tip}
@@ -250,10 +261,11 @@ export default function ProjectIdentityHeader({
                   setTopicDraft("");
                   setEditingTopic(true);
                 }}
+                aria-label="写一句课题主题"
                 className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-l4 transition-colors hover:bg-hover hover:text-l2"
               >
                 <Plus size={12} strokeWidth={1.8} aria-hidden="true" />
-                写一句课题主题
+                {!tabsSlotRef && "写一句课题主题"}
               </button>
               <HoverTip tip={topicTip.tip} text="课题主题会写进每次开工的 TASK.md" />
             </>
@@ -293,12 +305,16 @@ export default function ProjectIdentityHeader({
             )}
           </span>
         )}
-        <span
-          className="min-w-0 flex-1 truncate font-mono text-micro text-l4"
-          title={repoPath}
-        >
-          {abbrevHome(repoPath, homeDir, IS_WINDOWS)}
-        </span>
+        {tabsSlotRef && registered ? (
+          <div ref={tabsSlotRef} className="flex min-w-fit flex-1 items-center gap-2 text-xs" />
+        ) : (
+          <span
+            className="min-w-0 flex-1 truncate font-mono text-micro text-l4"
+            title={repoPath}
+          >
+            {abbrevHome(repoPath, homeDir, IS_WINDOWS)}
+          </span>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {!registered && (
             <button
@@ -394,6 +410,17 @@ export default function ProjectIdentityHeader({
                   },
                 ]
               : []),
+            {
+              icon: Copy,
+              label: "复制项目路径",
+              title: repoPath,
+              onSelect: () => {
+                void navigator.clipboard
+                  .writeText(repoPath)
+                  .then(() => toast("已复制项目路径"))
+                  .catch(() => toast("复制项目路径失败", "error"));
+              },
+            },
             {
               icon: FolderMinus,
               label: "从 Mesa 移除",
