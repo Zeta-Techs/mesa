@@ -196,6 +196,8 @@ export default function ProjectUserTasksView({
   const [adoptedPreviewPath, setAdoptedPreviewPath] = useState<string | null>(null);
   const taskReviewReq = useAppStore((state) => state.taskReviewReq);
   const setTaskReviewReq = useAppStore((state) => state.setTaskReviewReq);
+  const goalFocusReq = useAppStore((state) => state.goalFocusReq);
+  const setGoalFocusReq = useAppStore((state) => state.setGoalFocusReq);
   // 两类提示分开：读取失败随下一次成功读取消失；操作失败（启动/归档/恢复）留到下一次操作，
   // 否则 2.5s 轮询会把「启动目标失败」这类提示刚显示就抹掉
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -308,6 +310,21 @@ export default function ProjectUserTasksView({
       setTaskReviewReq(null);
     }
   }, [eligible, project.path, setTaskReviewReq, taskReviewReq, tasks]);
+
+  // 目标页顶上目标条 / 概况点了一个目标（design-team-project-shell.md §4.1）：展开它的详情并滚到它
+  useEffect(() => {
+    if (!goalFocusReq || !eligible) return;
+    if (goalFocusReq.projectRoot !== project.path) return;
+    if (!tasks.some((task) => task.id === goalFocusReq.taskId)) return;
+    const taskId = goalFocusReq.taskId;
+    setDetailsTaskId(taskId);
+    setGoalFocusReq(null);
+    window.requestAnimationFrame(() => {
+      document
+        .querySelector(`[data-goal-id="${CSS.escape(taskId)}"]`)
+        ?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    });
+  }, [eligible, goalFocusReq, project.path, setGoalFocusReq, tasks]);
 
   const latestRunByTask = useMemo(() => {
     const map = new Map<string, RunDto>();
@@ -1018,7 +1035,7 @@ export default function ProjectUserTasksView({
                                 ? "rounded-full bg-ok px-2 py-0.5 text-micro font-medium text-ok-text"
                                 : "rounded-full bg-inset px-2 py-0.5 text-micro text-l3";
                       return (
-                        <li key={task.id} aria-label={`目标：${name}`} className={`${projectWellClass} ${cardRingClass}`}>
+                        <li key={task.id} data-goal-id={task.id} aria-label={`目标：${name}`} className={`${projectWellClass} ${cardRingClass}`}>
                           <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
                             <div className="min-w-0 flex-[1_1_18rem]">
                               <h4

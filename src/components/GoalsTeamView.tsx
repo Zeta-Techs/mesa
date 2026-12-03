@@ -1,0 +1,258 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { ArrowLeft, List, PanelRightOpen } from "lucide-react";
+import { useAppStore } from "../store";
+import { IS_WINDOWS } from "../hotkeys";
+import { samePath } from "../path-utils";
+import { usePolling } from "../polling";
+import { runAssistantAction } from "../assistant-actions";
+import { dispatchWorkOrder } from "../assistant-dispatch";
+import { declaredTaskKindsForMode, visibleDeclaredTasks } from "../project-tasks";
+import { goalStripItems, goalsOverview, shortGoalName, type GoalNeedYou } from "../goals-team";
+import type { ProjectDto, TaskDto } from "../types";
+import ProjectAssistantPanel, { type AssistantAsk } from "./ProjectAssistantPanel";
+import GoalsOverviewPane from "./GoalsOverviewPane";
+import RunCaret from "./RunCaret";
+import { iconActionClass } from "./PageFrame";
+import { useEmbeddedAssistantSlot, useTodayProjectUsage } from "./use-project-page-hooks";
+
+/**
+ * 办公团（含记过目标的无流程科研）的「目标」页签（docs/design-team-project-shell.md §4.1，2026-12-03 用户「都按推荐定」）：
+ * 和项目群同一种页面——顶上目标条、中间项目对话（项目助手嵌在这里，不设负责人）、右栏概况。
+ * 操作靠说：说一句 → 派活单 → 你点「派出去」记成目标 → 做完对话里补回音、概况「要你」里点去验收。
+ * 原来的目标列表（新建目标的完整表单、编辑、归档、释放副本空间……）一个按钮不删，收进「全部」（children）。
+ */
+export default function GoalsTeamView({
+  project,
+  visible,
+  chromeReq = null,
+  children,
+}: {
+  project: ProjectDto;
+  /** 项目页在前台：不在时不轮询 */
+  visible: boolean;
+  /** 项目头 ⋯ 发来的请求（项目设置、编辑器、历史…）由原页面接：来了就切到「全部」让它接手（改名、改主题项目头自己接） */
+  chromeReq?: { action: string; token: number } | null;
+  /** 「全部」：原来的整页（办公 = 目标列表；无流程科研 = 原科研页） */
+  children: ReactNode;
+}) {
+  const [tasks, setTasks] = useState<TaskDto[]>([]);
+  const [view, setView] = useState<"chat" | "all">("chat");
+  const [rightOpen, setRightOpen] = useState(true);
+  const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
+  const [assistantAsk, setAssistantAsk] = useState<AssistantAsk | null>(null);
+  const [tick, setTick] = useState(0);
+  const taskReviewReq = useAppStore((s) => s.taskReviewReq);
+  const setTaskReviewReq = useAppStore((s) => s.setTaskReviewReq);
+  const setGoalFocusReq = useAppStore((s) => s.setGoalFocusReq);
+
+  useEffect(() => {
+    setView("chat");
+    setTasks([]);
+  }, [project.path]);
+
+  const load = useCallback(async () => {
+    try {
+      const list = await invoke<TaskDto[]>("task_list", { projectRoot: project.path, includeArchived: false });
+      setTasks(visibleDeclaredTasks(list, declaredTaskKindsForMode(project.workMode)));
+    } catch {
+      // 读不到就不画目标条与概况里的目标段，不弹错（「全部」页照旧会报）
+    }
+  }, [project.path, project.workMode]);
+
+  useEffect(() => {
+    void load();
+  }, [load, tick]);
+  usePolling(() => load(), visible ? 5000 : null);
+  // 待验收是后端事件：立即刷新，不等轮询
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen<{ projectRoot: string }>("goal-review-ready", (e) => {
+      if (samePath(e.payload.projectRoot, project.path, IS_WINDOWS)) void load();
+    })
+      .then((u) => (unlisten = u))
+      .catch(() => {});
+    return () => unlisten?.();
+  }, [load, project.path]);
+
+  // ⌘J、别处「问项目助手」打到这个项目：回到对话，带着的问题交给中间这一份
+  useEmbeddedAssistantSlot(project.path, (ask) => {
+    setView("chat");
+    if (ask) setAssistantAsk(ask);
+  });
+
+  // 别处要验收这个项目的目标（工作台「待你验收」等）：切到「全部」，那一页的目标列表接手打开验收
+  useEffect(() => {
+    if (taskReviewReq && taskReviewReq.projectRoot === project.path) setView("all");
+  }, [taskReviewReq, project.path]);
+
+  useEffect(() => {
+    if (chromeReq && chromeReq.action !== "rename" && chromeReq.action !== "topic") setView("all");
+  }, [chromeReq]);
+
+  const chips = useMemo(() => goalStripItems(tasks), [tasks]);
+  const overview = useMemo(() => goalsOverview(tasks), [tasks]);
+  const todayUsage = useTodayProjectUsage(project.path, `${tick}:${overview.running.length}`);
+
+  const openGoal = (taskId: string) => {
+    setView("all");
+    setGoalFocusReq({ projectRoot: project.path, taskId, token: Date.now() });
+  };
+  const reviewGoal = (taskId: string) => {
+    setView("all");
+    setTaskReviewReq({ projectRoot: project.path, taskId });
+  };
+  const onNeedYou = (item: GoalNeedYou) => (item.action === "review" ? reviewGoal(item.id) : openGoal(item.id));
+
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-canvas"
+      data-goals-team-view
+    >
+      {/* 顶上目标条：一个目标一枚，点了在「全部」里展开它；末尾「全部」= 原来的目标列表 */}
+      <div className="flex shrink-0 items-center gap-3 border-b border-hairline bg-inset/25 px-3.5 py-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" aria-label="目标">
+          {view === "all" && (
+            <button
+              type="button"
+              onClick={() => setView("chat")}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+              title="回到项目对话"
+            >
+              <ArrowLeft size={13} strokeWidth={1.8} aria-hidden="true" />
+              对话
+            </button>
+          )}
+          {chips.length === 0 ? (
+            <span className="truncate text-xs text-l4">
+              还没有目标：在下面说一句要做什么，项目助手起草派活单，你点「派出去」就记成一个目标
+            </span>
+          ) : (
+            chips.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => openGoal(chip.id)}
+                title={`${chip.name} · ${chip.statusLabel}\n点击在「全部」里展开`}
+                className={`inline-flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-full border border-hairline px-2.5 text-xs transition-colors hover:bg-hover ${
+                  chip.bucket === "done" || chip.bucket === "open" ? "text-l3" : "text-l1"
+                }`}
+              >
+                <span className="truncate">{shortGoalName(chip.name)}</span>
+                {chip.caret && <RunCaret state={chip.caret} label={chip.statusLabel} />}
+              </button>
+            ))
+          )}
+          <button
+            type="button"
+            aria-pressed={view === "all"}
+            onClick={() => setView((v) => (v === "all" ? "chat" : "all"))}
+            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
+              view === "all" ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+            }`}
+            title="全部目标：新建、编辑、归档、释放副本空间都在这里"
+          >
+            <List size={13} strokeWidth={1.8} aria-hidden="true" />
+            全部
+          </button>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5 border-l border-hairline pl-3">
+          <div ref={setToolsHost} className="flex items-center gap-1" />
+          {!rightOpen && (
+            <button
+              type="button"
+              onClick={() => setRightOpen(true)}
+              aria-label="展开右栏概况"
+              title="展开右栏概况"
+              className={iconActionClass}
+            >
+              <PanelRightOpen size={14} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* 项目对话一直挂着（切到「全部」只是藏起来）：正在答的那一轮不断 */}
+        <div className={view === "chat" ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" : "hidden"}>
+          <ProjectAssistantPanel
+            embedded
+            hideDesk
+            open
+            onClose={() => {}}
+            projectPath={project.path}
+            projectName={project.name}
+            project={project}
+            stepCount={0}
+            ask={assistantAsk}
+            where={`目标 · ${project.name}`}
+            embeddedToolsHost={view === "chat" ? toolsHost : null}
+            embeddedMenuExtra={[
+              { key: "refresh", label: "刷新目标", title: "重新读取目标", onSelect: () => setTick((n) => n + 1) },
+            ]}
+            onAction={(action, turn) => {
+              if (action.kind === "project" && action.text.startsWith("goal:")) {
+                const id = action.text.slice(5).trim();
+                if (id) {
+                  reviewGoal(id);
+                  return;
+                }
+              }
+              if (action.kind === "project" && !action.text) {
+                setView("all");
+                return;
+              }
+              void runAssistantAction(action, turn, { path: project.path, project });
+            }}
+            onDispatch={async (order) => {
+              const res = await dispatchWorkOrder({ order, projectPath: project.path, project });
+              setTick((n) => n + 1);
+              return res;
+            }}
+            onDispatched={() => setTick((n) => n + 1)}
+          />
+        </div>
+        {view === "all" && (
+          <div data-project-main-scroll className="min-h-0 min-w-0 flex-1 overflow-auto px-4 pb-6 pt-3">
+            {children}
+          </div>
+        )}
+
+        {rightOpen && (
+          <GoalsOverviewPane
+            projectRoot={project.path}
+            overview={overview}
+            todayUsage={todayUsage}
+            onCollapse={() => setRightOpen(false)}
+            onNeedYou={onNeedYou}
+            onOpenGoal={openGoal}
+            onOpenAll={() => setView("all")}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 没登记成项目的目录（只有工作区）或不是目标页时原样放行：只在真是办公团 / 记过目标的科研项目时套目标页 */
+export function GoalsTeamFrame({
+  project,
+  enabled,
+  visible,
+  chromeReq = null,
+  children,
+}: {
+  project: ProjectDto | null;
+  enabled: boolean;
+  visible: boolean;
+  chromeReq?: { action: string; token: number } | null;
+  children: ReactNode;
+}) {
+  if (!enabled || !project) return <>{children}</>;
+  return (
+    <GoalsTeamView project={project} visible={visible} chromeReq={chromeReq}>
+      {children}
+    </GoalsTeamView>
+  );
+}

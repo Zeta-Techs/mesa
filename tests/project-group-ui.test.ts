@@ -18,6 +18,8 @@ const bundle = await build({
       export { default as GroupThreadCard } from './src/components/GroupThreadCard';
       export { default as GroupThreadPage } from './src/components/GroupThreadPage';
       export { default as GroupOverviewPane } from './src/components/GroupOverviewPane';
+      export { default as GoalsOverviewPane } from './src/components/GoalsOverviewPane';
+      export { goalsOverview } from './src/goals-team';
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -513,6 +515,64 @@ test("GroupOverviewPane renders quiet empty state, queued reasons, and switches 
     });
 
     assert.equal(doc.querySelector('[data-testid="file-preview"]')?.textContent, "/repo/review/papers/included.md");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+
+test("GoalsOverviewPane：与项目群同一外壳，要你里点去验收 / 看看，做完多了给「看全部」", async () => {
+  await withDom(async () => null, async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, GoalsOverviewPane, goalsOverview } = mod;
+    const root = createRoot(rootEl);
+    const goal = (id: string, status: string, name: string, updatedAt = "2026-12-03T10:00:00Z") => ({
+      id,
+      name,
+      description: "",
+      status,
+      updatedAt,
+    });
+    const picked: string[] = [];
+    const overview = goalsOverview(
+      [
+        goal("r", "pending_review", "问卷汇总"),
+        goal("x", "failed", "周报"),
+        goal("w", "running", "整理参考文献"),
+        ...Array.from({ length: 6 }, (_, i) => goal(`d${i}`, "completed", `旧目标${i}`, `2026-12-0${i + 1}T00:00:00Z`)),
+      ],
+      5,
+    );
+
+    await act(async () => {
+      root.render(
+        createElement(GoalsOverviewPane, {
+          projectRoot: "/repo/office",
+          overview,
+          todayUsage: { sessions: 3, costUsd: 0.4, partial: false, subscription: false },
+          onCollapse: () => {},
+          onNeedYou: (item: { id: string; action: string }) => picked.push(`${item.action}:${item.id}`),
+          onOpenGoal: (id: string) => picked.push(`open:${id}`),
+          onOpenAll: () => picked.push("all"),
+        }),
+      );
+    });
+
+    const text = doc.body.textContent ?? "";
+    assert.ok(text.includes("要你 · 2"));
+    assert.ok(text.includes("在做 · 1"));
+    assert.ok(text.includes("做完 · 6"));
+    assert.ok(text.includes("今天 3 段对话 · 约 $0.40"));
+    const tab = doc.querySelector('[role="tab"]');
+    assert.ok(tab?.textContent?.includes("2"), "概况旁挂要你条数");
+
+    const buttons = Array.from(doc.querySelectorAll("button"));
+    await act(async () => {
+      buttons.find((b) => b.textContent === "去验收")?.click();
+      buttons.find((b) => b.textContent === "看看")?.click();
+      buttons.find((b) => b.textContent?.includes("看全部 6 个"))?.click();
+    });
+    assert.deepEqual(picked, ["review:r", "open:x", "all"]);
 
     await act(async () => {
       root.unmount();

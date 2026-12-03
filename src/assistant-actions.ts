@@ -157,12 +157,14 @@ export async function runAssistantAction(
   }
 }
 
-/** 快捷键 / 命令面板：若正在项目页看有流程科研项目则切到「项目群」页签；其余照旧开合项目助手抽屉 */
+/** 快捷键 / 命令面板：正在项目页看的项目中间嵌着项目助手（项目群、目标页）时切到那个页签、把对话放到前面；其余照旧开合项目助手抽屉 */
 export function toggleProjectAssistant(): void {
   const st = useAppStore.getState();
-  if (st.page === "workspaces" && st.contextLabel?.hasPipelineGroup && st.contextLabel.projectPath) {
+  const embeddedTab = st.contextLabel?.embeddedAssistantTab ?? (st.contextLabel?.hasPipelineGroup ? "group" : null);
+  if (st.page === "workspaces" && embeddedTab && st.contextLabel?.projectPath) {
     if (st.assistantReq) st.closeAssistant();
-    st.setProjectSurfaceReq("group");
+    st.setProjectSurfaceReq(embeddedTab);
+    st.setEmbeddedAskReq({ path: st.contextLabel.projectPath, nonce: Date.now() });
     return;
   }
   if (st.assistantReq) {

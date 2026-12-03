@@ -387,7 +387,7 @@ components/FileKindFilters.tsx  # 文件页类型筛选胶囊（ProjectFilesView
 components/FolderGroupedList.tsx  # 按文件夹分组的资源列表通用件（ResourceListSection、LitWatchCard 共用）：folder-groups.ts 建树、展开状态按 scope 记 localStorage、reveal 展开父链揭示指定路径；useFolderChrome = 展开状态共享 hook，ListPreviewToggle = 列表⇄预览切换钮
 components/PortsSection.tsx  # 编程项目页「端口」区（CodingProjectView 唯一挂载）：list_listening_ports 按仓库根过滤（filterPortsForRepo），按归属着点（工作区/项目/范围/其他），kill_port_process 终止——非 Mesa 起的进程先危险确认；无端口无错误整块不渲染
 components/ProjectAgentsView.tsx  # 项目页「Agents」页签（WorkspacesPage 唯一挂载）：每家一行设项目默认连接/模型、槽位专属绑定（精读 reader、问 AI discuss、项目对话 chat，槽位清单与后端 PROJECT_AGENT_BINDING_SLOTS 同源）、步骤槽与悬空坏行、定时任务各自一条连接（写 schedules.json 不进项目槽位）、一键「全部跟随默认」；名册与解析单一出处 project-agents.ts（tests/project-agents-ui.test.ts）
-components/ProjectSurfaceTabs.tsx  # 项目面页签条（WorkspacesPage）：页签集合按工作方式出（project-surface.ts projectSurfaceTabsForMode：目标/定时任务/文件/Agents）；方向键只挪焦点不切换——几个页签各自拉真实数据，按住扫过一排会连发请求，Enter/Space 才切；键盘数学在 tab-keys.ts（tests/tab-keys.test.ts）
+components/ProjectSurfaceTabs.tsx  # 项目面页签条（WorkspacesPage）：页签集合按工作方式出（project-surface.ts projectSurfaceTabsForMode：三种团同序 工作面 / 文件 / 定时任务 / 成员，第一个名同侧栏入口行；framed = 这一页自己是满高框，目标页用）；方向键只挪焦点不切换——几个页签各自拉真实数据，按住扫过一排会连发请求，Enter/Space 才切；键盘数学在 tab-keys.ts（tests/tab-keys.test.ts）
                              # Agent 产物（与终端树同一套，监听失败退回手动刷新）；刷新 = 根 + 已展开目录全部重读；
                              # 预览三宿主（侧栏/窄屏/窗口弹层）同屏只挂一份（窗口态侧栏不双挂）；未保存编辑在换文件/
                              # 关预览/关窗口前经 confirmLoseDirty 确认（dirtyRef 由 ProjectFilePreview.onDirtyChange 上报）；
@@ -445,7 +445,11 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/ProjectAssistantPanel.tsx # 项目助手抽屉（与任务面板同位置，SettingsDrawerShell 的 titleIcon / footer；P0 新增 embedded 模式直接嵌入项目群主区）：顶栏小桌 + 名字 + 项目名；空状态大图小桌按时段换样子 + 三个常用问题细线列表；
                              # 回答首句经 splitAnswerLead 加粗带琥珀竖线、动作按钮经 parseAssistantAnswer；输入框钉底，连接与清空记录在下一行小字（清空保留最近 50 条派活线索）；带问题打开按 nonce 只问一次
   components/ProjectGroupView.tsx # 项目群主视图（P0，docs/design-expert-roster.md）：顶栏复用 22px 无字步进器花名册（StepperChain / StepperCell，点击暂切对应步骤）+ 重启后待续走确认卡 + 老项目温和提示；中列嵌入 ProjectAssistantPanel + GroupWelcomeCard + GroupThreadCard 列表（含最近 50 件已收起折叠）；右栏挂 GroupOverviewPane；点击线程卡在主区切 GroupThreadPage
-  components/GroupOverviewPane.tsx # 项目群右栏（对齐方案 D 统一右侧栏语法）：顶部「概况 [要你角标] / 文件 [×]」动态标签 + 收起钮；概况按要你 / 在做 / 排着 / 在办的线程四段排；点开的文件直接在同一右栏的「文件」页签走 ProjectFilePreview
+  components/GroupOverviewPane.tsx # 项目群右栏（对齐方案 D 统一右侧栏语法）：顶部「概况 [要你角标] / 文件 [×]」动态标签 + 收起钮；概况按要你 / 在做 / 排着 / 在办的线程四段排；点开的文件直接在同一右栏的「文件」页签走 ProjectFilePreview；外壳（顶条、文件预览、收起）抽在 OverviewAside.tsx，与目标页共用
+  components/OverviewAside.tsx # 团项目页右栏外壳（方案 D 统一右侧栏语法，design-team-project-shell.md §4.3）：顶条「概况 [要你角标] / 文件 [×]」+ 收起钮 + 文件预览，概况正文由宿主给；GroupOverviewPane、GoalsOverviewPane 共用
+  components/GoalsTeamView.tsx # 目标页（办公团与记过目标的无流程科研，design-team-project-shell.md §4.1）：顶上目标条（goals-team.ts）+ 中间嵌入的项目助手（派活单 → 目标）+ 右栏 GoalsOverviewPane；原页面（ProjectUserTasksView / 无流程 ProjectGroup）作为 children 收进「全部」；点目标发 goalFocusReq、去验收发 taskReviewReq；GoalsTeamFrame 在没登记成项目或不是目标页时原样放行（tests/project-group-ui.test.ts 覆盖概况）
+  components/GoalsOverviewPane.tsx # 目标页右栏概况：要你（去验收 / 看看）/ 在做 / 没开始 / 做完（最近 5 个 +「看全部」）+ 今天花费，外壳用 OverviewAside
+  components/use-project-page-hooks.ts # 团项目页共用钩子：useTodayProjectUsage（概况今天花费，沿用 get_usage_stats）、useEmbeddedAssistantSlot（项目页在前台时登记中间嵌着项目助手的项目；store.openAssistant 打到它改发 embeddedAskReq，宿主收下切回对话并转问，不开浮层）
   components/GroupThreadCard.tsx # 群内线程卡（方案 A 无框 .ccode-well 紧凑三行卡）：标题 + 来源 + 真实花费（合轮注「含合轮」）、链路步骤胶囊（RunCaret + 柔和语义色）、最新 Mesa 核对动作行
   components/GroupThreadPage.tsx # 线程详情页（主区打开 + 右栏基础信息 / 文件）：顶部返回 + 步骤链行（全页仅在当前等你审步骤放 1 枚主 CTA「去评审」）；时间线将负责人开口气泡与 Mesa 核对动作行并排；底部围绕本线程问项目助手 + 幽灵钮「停掉这件事」
   components/GroupActionLine.tsx # 动作行（方案 A 无左竖线轻量行）：`◇ [真实时间] 主体 动词 [可点对象胶囊]`，缺时间戳不渲染、不补造
@@ -591,8 +595,9 @@ coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.r
                              # useMacFullscreenState 另给「全屏动画中」：原生预告先翻状态，onResized 查询经 resolveFullscreen 对账
   folder-groups.ts           # 项目页分级文件夹树（本层文件与子夹并列；可剥 papers/notes/data）
 project-kind.ts            # 对话文件夹与团项目归类（design-expert-roster 附录 B）：projectKind / projectKindWithoutGoals 按 work_mode 原值 + 步骤数 + 目标数现算 chat / pipeline / coding / goals，不写盘；PROJECT_ENTRY 侧栏入口行（项目群 / 编程 / 目标）；TeamChoice 与 teamChoiceOf / lockTeamFromConfig（chat 不被 normalizeWorkMode 归成科研）（ProjectTree 算好写进 store.projectKinds，WorkspacesPage / ProjectSettingsDrawer / 项目助手拦截读；tests/project-kind.test.ts）
-project-surface.ts         # 项目页页签闭集与持久化（P1a：有流程科研项目固定为 group/files/schedules/agents 且 agents 显示为「成员」，撤除旧 tasks；无流程科研/工作/编程维持 tasks/schedules/files/agents）：projectTaskLabel、projectAgentsLabel、hasProjectGroupTab、defaultProjectSurfaceTab、normalizeProjectSurfaceTab、每项目 localStorage ccode.projectSurface.<path>（store / ProjectSurfaceTabs / WorkspacesPage / TerminalPage 消费；tests/project-surface.test.ts）
+project-surface.ts         # 项目页页签闭集与持久化（P1a：有流程科研项目固定为 group/files/schedules/agents；2026-12-03 三种团同名同序，其余为 tasks/files/schedules/agents，tasks 名同侧栏入口行「编程 / 目标」，agents 一律「成员」）：projectTaskLabel、PROJECT_AGENTS_LABEL、hasProjectGroupTab、defaultProjectSurfaceTab、normalizeProjectSurfaceTab、每项目 localStorage ccode.projectSurface.<path>（store / ProjectSurfaceTabs / WorkspacesPage / TerminalPage 消费；tests/project-surface.test.ts）
 project-group.ts           # 项目群纯逻辑（P0，docs/design-expert-roster.md）：Rust project_group.rs DTO 镜像、步骤短名与防撞单字头像、把 terminalRunInputs（run-blocker.ts 同源）叠加为实时「在做 / 等你确认」并即时置顶进「要你」、合轮花费格式化、22px 步进器状态映射与开场卡全局设定解析（tests/project-group.test.ts）
+goals-team.ts              # 目标页纯逻辑（design-team-project-shell.md §4.1）：目标条排序与光标（待验收 / 出错琥珀、在跑呼吸）、概况分段（要你 / 在做 / 没开始 / 做完），只读 task_list 现有记录（tests/goals-team.test.ts）
 group-ask.ts               # 项目群「问他们」纯逻辑（2026-12-03，design-expert-roster §15 第 78 条）：MemberReply（Rust MemberReplyDto 镜像）、群里最近几轮摘录（同一次 @ 问题只写一次、派活回音不带）、给每位负责人的只读提问与兜底材料、@ 胶囊文字与多选开合（tests/group-ask.test.ts）
 group-ask-run.ts           # 项目群「问他们」执行：按各位 consult 绑定 > 项目默认解析连接，并发调 chat_ask_aside，答上来的按流程顺序经 assistant_log_append_member 记进群记录，没答上的回失败清单
 owner-dm.ts                # 负责人私聊纯逻辑（P1a，docs/design-expert-roster.md §17.4 / §20 / §23）：OwnerDm DTO 镜像、K6 已定方向总表（合并项目 settings 与步骤草稿已答）、/开工 /停下 @成员 输入解析、开工前商量与真实干活轮次时间线拼接、运行中三态发送与历史同类花费格式化（tests/owner-dm.test.ts；视图组件：OwnerDmView.tsx / OwnerDmCards.tsx / OwnerStationPane.tsx，tests/owner-dm-ui.test.ts）

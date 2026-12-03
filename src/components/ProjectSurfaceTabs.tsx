@@ -27,6 +27,7 @@ export default function ProjectSurfaceTabs({
   taskPanel,
   trailing,
   barHost,
+  framed = false,
   children,
 }: {
   project: ProjectDto | null;
@@ -37,6 +38,8 @@ export default function ProjectSurfaceTabs({
   taskPanel?: ReactNode;
   /** 页签行右端（「＋ 新对话」：在这个项目里开一段对话） */
   trailing?: ReactNode;
+  /** 这一页自己是满高的框（目标页：目标条 + 项目对话 + 概况，自己管滚动）；项目群页签总是 */
+  framed?: boolean;
   /** 页签与页签行右端放进项目头那一行（2026-12-03 用户：项目群上方太占地方，标题行与页签行合一）：
    *  传 undefined = 照旧自成一行；传 null = 项目头还没挂好槽位，先不画（槽位在同一次提交里就到，不闪一帧） */
   barHost?: HTMLElement | null;
@@ -190,7 +193,7 @@ export default function ProjectSurfaceTabs({
           setScrolled((prev) => (prev === next ? prev : next));
         }}
         className={
-          active === "group"
+          active === "group" || framed
             ? "flex min-h-0 flex-1 flex-col overflow-hidden pb-2 pt-0.5"
             : "min-h-0 flex-1 overflow-auto pt-0.5 pb-6"
         }

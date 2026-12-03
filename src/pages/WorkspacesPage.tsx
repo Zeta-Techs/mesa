@@ -146,6 +146,7 @@ import {
 } from "../project-surface";
 import { hasPipelineGroup } from "../project-group";
 import ProjectGroupView from "../components/ProjectGroupView";
+import GoalsTeamView, { GoalsTeamFrame } from "../components/GoalsTeamView";
 import ProjectSchedulesView from "../components/ProjectSchedulesView";
 import { petSpeaksInstead, readPetDnd } from "../desk-pet";
 
@@ -1831,12 +1832,6 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             : defaultProjectSurfaceTab(selectedGroup.project.workMode, selectedHasGroup);
         })()
       : DEFAULT_PROJECT_SURFACE_TAB;
-  useEffect(() => {
-    // 切进「项目群」主视图时收起浮层项目助手抽屉，避免两份项目助手并排（拍板第 67 条）
-    if (visible && selectedSurfaceTab === "group" && assistantOn) {
-      closeAssistant();
-    }
-  }, [visible, selectedSurfaceTab, assistantOn, closeAssistant]);
   const selectedWorkMode = selectedGroup?.project
     ? normalizeWorkMode(selectedGroup.project.workMode)
     : null;
@@ -1845,6 +1840,20 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   const selectedIsChatFolder = Boolean(
     selectedGroup?.project && projectKinds[pathKey(selectedGroup.project.path, IS_WINDOWS)] === "chat",
   );
+  // 办公团与记过目标的无流程科研：「目标」页签是目标条 + 项目对话 + 概况（design-team-project-shell.md §4.1），原页面收进「全部」
+  const selectedGoalsTeam = Boolean(
+    selectedGroup?.project &&
+      !selectedIsChatFolder &&
+      !selectedHasGroup &&
+      (selectedWorkMode === "office" || selectedWorkMode === "research"),
+  );
+  const goalsTeamOnTasks = selectedGoalsTeam && selectedSurfaceTab === "tasks";
+  useEffect(() => {
+    // 切进「项目群」或目标页（中间嵌着项目助手）时收起浮层项目助手抽屉，避免两份项目助手并排（拍板第 67 条）
+    if (visible && (selectedSurfaceTab === "group" || goalsTeamOnTasks) && assistantOn) {
+      closeAssistant();
+    }
+  }, [visible, selectedSurfaceTab, goalsTeamOnTasks, assistantOn, closeAssistant]);
   const [identityChrome, setIdentityChrome] = useState<{
     action: ProjectChromeAction;
     token: number;
@@ -1931,10 +1940,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             projectPath: contextProjectPath,
             step: null,
             hasPipelineGroup: selectedHasGroup,
+            embeddedAssistantTab: selectedHasGroup ? "group" : selectedGoalsTeam ? "tasks" : null,
           }
         : null,
     );
-  }, [contextProject, contextProjectPath, selectedHasGroup, setContextLabel]);
+  }, [contextProject, contextProjectPath, selectedHasGroup, selectedGoalsTeam, setContextLabel]);
   const groupKeySignature = groups.map((group) => group.key).join("\n");
   useEffect(() => {
     if (groups.length === 0) {
@@ -2808,22 +2818,25 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           hasSteps={selectedHasGroup}
           active={selectedSurfaceTab}
           onChange={selectProjectSurface}
+          framed={goalsTeamOnTasks}
           taskPanel={
             selectedGroup.project && selectedWorkMode === "office" ? (
-              <ProjectUserTasksView
-                project={selectedGroup.project}
-                chromeReq={identityChrome}
-                onChromeConsumed={consumeIdentityChrome}
-                coexistsWithNewChat={visible && selectedSurfaceTab === "tasks"}
-              />
+              <GoalsTeamView project={selectedGroup.project} visible={visible} chromeReq={identityChrome}>
+                <ProjectUserTasksView
+                  project={selectedGroup.project}
+                  chromeReq={identityChrome}
+                  onChromeConsumed={consumeIdentityChrome}
+                  coexistsWithNewChat={visible && selectedSurfaceTab === "tasks"}
+                />
+              </GoalsTeamView>
             ) : undefined
           }
           trailing={
             // 「对话」页签撤掉后（2026-10-23，对话挂在侧栏项目树下面），从项目里开聊留这一个入口；
-            // 停在「项目群」主视图时不再重复放右上角「项目助手」抽屉按钮
+            // 停在「项目群」或目标页（中间已嵌着项目助手）时不再重复放右上角「项目助手」抽屉按钮
             selectedGroup.project ? (
               <>
-                {selectedSurfaceTab !== "group" && (
+                {selectedSurfaceTab !== "group" && !goalsTeamOnTasks && (
                   <button
                     type="button"
                     aria-pressed={assistantOn}
@@ -2924,6 +2937,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             onNotice={setNotice}
           />
         ) : selectedWorkMode === "office" ? null : (
+          <GoalsTeamFrame project={selectedGroup.project} enabled={selectedGoalsTeam} visible={visible} chromeReq={identityChrome}>
           <ProjectGroup
             key={selectedGroup.key}
             project={selectedGroup.project}
@@ -3361,6 +3375,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             );
             }}
           </ProjectGroup>
+          </GoalsTeamFrame>
         )}
         </ProjectSurfaceTabs>
       ) : null}

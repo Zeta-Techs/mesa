@@ -641,6 +641,16 @@ export function runInboxAction(item: InboxItem) {
   }
 }
 
+/** 当前项目·步骤上下文镜像（WorkspacesPage 唯一写入方） */
+export interface ContextLabel {
+  project: string;
+  projectPath?: string | null;
+  step: string | null;
+  hasPipelineGroup?: boolean;
+  /** 这个项目的哪个页签中间嵌着项目助手（项目群 group、目标页 tasks）；没有为 null。⌘J 据此切过去 */
+  embeddedAssistantTab?: ProjectSurfaceTab | null;
+}
+
 interface AppState {
   profiles: Profile[];
   gateways: Gateway[];
@@ -915,8 +925,17 @@ interface AppState {
   /** 对话页卡片 chip → 工作区页选中对应项目的一次性请求（项目根路径，工作区页消费并清空） */
   /** 当前项目·步骤上下文镜像（WorkspacesPage 唯一写入方）：顶栏跨页展示「我在哪」。
    *  只读消费，不新增轮询——数据本就在工作区页手里；projectPath 供工作台按路径归属（同名项目不猜名字） */
-  contextLabel: { project: string; projectPath?: string | null; step: string | null; hasPipelineGroup?: boolean } | null;
-  setContextLabel: (v: { project: string; projectPath?: string | null; step: string | null; hasPipelineGroup?: boolean } | null) => void;
+  contextLabel: ContextLabel | null;
+  setContextLabel: (v: ContextLabel | null) => void;
+  /** 项目页中间嵌着项目助手的那个项目（项目群、目标页；design-team-project-shell.md §4.3）：项目页在前台时由那一页登记。
+   *  openAssistant 打到这个项目时不开浮层，改发 embeddedAskReq 给中间那份，免得两份并排、一句问两遍 */
+  embeddedAssistantPath: string | null;
+  setEmbeddedAssistantPath: (path: string | null) => void;
+  embeddedAskReq: { path: string; question?: string; focus?: { title: string; detail: string; runId?: string | null } | null; nonce: number } | null;
+  setEmbeddedAskReq: (req: AppState["embeddedAskReq"]) => void;
+  /** 目标条 / 概况点一个目标 → 「全部」页展开那个目标的详情（ProjectUserTasksView 消费并清空） */
+  goalFocusReq: { projectRoot: string; taskId: string; token: number } | null;
+  setGoalFocusReq: (req: { projectRoot: string; taskId: string; token: number } | null) => void;
   selectProjectReq: string | null;
   projectFocusReq: {
     projectRoot: string;
@@ -1440,6 +1459,12 @@ export const useAppStore = create<AppState>((set, get) => {
   setArtifactCheckReq: (id) => set({ artifactCheckReq: id }),
   contextLabel: null,
   setContextLabel: (v) => set({ contextLabel: v }),
+  embeddedAssistantPath: null,
+  setEmbeddedAssistantPath: (path) => set({ embeddedAssistantPath: path }),
+  embeddedAskReq: null,
+  setEmbeddedAskReq: (req) => set({ embeddedAskReq: req }),
+  goalFocusReq: null,
+  setGoalFocusReq: (req) => set({ goalFocusReq: req }),
   selectProjectReq: null,
   projectFocusReq: null,
   setProjectFocusReq: (req) => set({ projectFocusReq: req }),
@@ -1462,6 +1487,15 @@ export const useAppStore = create<AppState>((set, get) => {
     // 对话文件夹（没请专家团）不出项目助手（附录 B）：请一个团进来才有
     if (get().projectKinds[pathKey(path, IS_WINDOWS)] === "chat") {
       toast("这个文件夹只装对话，没有项目助手；请一个专家团进来才有");
+      return;
+    }
+    const st0 = get();
+    if (
+      st0.page === "workspaces" &&
+      st0.embeddedAssistantPath &&
+      pathKey(st0.embeddedAssistantPath, IS_WINDOWS) === pathKey(path, IS_WINDOWS)
+    ) {
+      set((st) => ({ embeddedAskReq: { path, question, focus: focus ?? null, nonce: (st.embeddedAskReq?.nonce ?? 0) + 1 } }));
       return;
     }
     set((st) => ({ assistantReq: { path, question, focus: focus ?? null, nonce: (st.assistantReq?.nonce ?? 0) + 1 }, dockFront: "assistant" }));
