@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowDown, ArrowRight, ArrowUp, BookMarked, MessageCircleQuestion, MoreHorizontal, Search, Square, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, AtSign, BookMarked, MessageCircleQuestion, MoreHorizontal, Search, Square, X } from "lucide-react";
 import { SettingsDrawerShell } from "./ProjectSettingsDrawer";
 import { confirmDialog } from "./ConfirmDialog";
 import { ghostActionClass, secondaryActionClass } from "./PageFrame";
@@ -85,6 +85,14 @@ export interface AssistantAsk {
   nonce: number;
 }
 
+/** 嵌入项目群时，底部唯一输入框可 @ 切换的负责人条目 */
+export interface EmbeddedOwnerTarget {
+  stepIndex: number;
+  shortName: string;
+  avatar: string;
+  inboxPendingCount?: number;
+}
+
 /** 上次打开项目助手的时间（按项目）：「现在的情况」卡据此列「上次打开以来」的变化 */
 const SEEN_KEY = (path: string) => `ccode.assistant.seen:${path}`;
 /** 上次「整理这一阵定下的事」（或点了「不用」）时最后一轮的时间（按项目记在本机） */
@@ -141,6 +149,9 @@ export default function ProjectAssistantPanel({
   hideDesk = false,
   embeddedStreamTop,
   embeddedHeaderExtra,
+  embeddedOwners,
+  onAssignOwner,
+  onAskOwner,
   onDispatched,
 }: {
   /** 停在同一个项目的项目页旁边：页头已经写着项目名，标题下不再写一遍 */
@@ -153,6 +164,12 @@ export default function ProjectAssistantPanel({
   embeddedStreamTop?: ReactNode;
   /** 嵌入模式下放在顶栏右侧工具前的附加按钮（如「请几位研讨…」） */
   embeddedHeaderExtra?: ReactNode;
+  /** 嵌入模式下可供底部唯一输入框 @ 切换的负责人列表 */
+  embeddedOwners?: readonly EmbeddedOwnerTarget[];
+  /** 在底部输入框选定某位负责人并发送时，直接写入其待办箱（不调 AI） */
+  onAssignOwner?: (stepIndex: number, text: string) => Promise<boolean>;
+  /** 在底部输入框对某位负责人点「问他一句」，直接进其只读私聊 */
+  onAskOwner?: (stepIndex: number) => void;
   /** 派出派活单 / 补料单后通知宿主刷新线程 */
   onDispatched?: () => void;
   /** 用户此刻在看哪（「项目页 · HER催化综述 ·「定时任务」页签」）：提问时附上，问「这个提示什么意思」时它知道「这个」在哪 */
@@ -176,6 +193,35 @@ export default function ProjectAssistantPanel({
   const [turns, setTurns] = useState<AssistantTurn[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  /** 嵌入项目群时底部唯一输入框选中的 @负责人（null = 发给项目助手） */
+  const [selectedOwnerIdx, setSelectedOwnerIdx] = useState<number | null>(null);
+  const [ownerPickerOpen, setOwnerPickerOpen] = useState(false);
+  const [assigningOwner, setAssigningOwner] = useState(false);
+  const selectedOwner =
+    embedded && selectedOwnerIdx !== null && embeddedOwners
+      ? embeddedOwners.find((o) => o.stepIndex === selectedOwnerIdx) ?? null
+      : null;
+
+  useEffect(() => {
+    setSelectedOwnerIdx(null);
+    setOwnerPickerOpen(false);
+  }, [projectPath]);
+
+  async function submitOwnerAssign() {
+    if (!selectedOwner || !onAssignOwner || assigningOwner) return;
+    const text = draft.trim();
+    if (!text) return;
+    setAssigningOwner(true);
+    try {
+      const ok = await onAssignOwner(selectedOwner.stepIndex, text);
+      if (ok) {
+        setDraft("");
+        if (inputRef.current) inputRef.current.style.height = "auto";
+      }
+    } finally {
+      setAssigningOwner(false);
+    }
+  }
   const [pending, setPending] = useState<string | null>(null);
   /** 在应用里打开的说明书小节 */
   const [guideHeading, setGuideHeading] = useState<string | null>(null);
@@ -691,16 +737,18 @@ export default function ProjectAssistantPanel({
       setHeaderMenuOpen(false);
       setTurnMenuKey(null);
       setQuickAsksOpen(false);
+      setOwnerPickerOpen(false);
     }
   }, [open]);
   useEffect(() => {
-    if (!headerMenuOpen && !turnMenuKey && !quickAsksOpen) return;
+    if (!headerMenuOpen && !turnMenuKey && !quickAsksOpen && !ownerPickerOpen) return;
     const onMouseDown = (event: MouseEvent) => {
       const el = event.target as HTMLElement | null;
       if (el?.closest("[data-assistant-menu]")) return;
       setHeaderMenuOpen(false);
       setTurnMenuKey(null);
       setQuickAsksOpen(false);
+      setOwnerPickerOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -708,6 +756,7 @@ export default function ProjectAssistantPanel({
       setHeaderMenuOpen(false);
       setTurnMenuKey(null);
       setQuickAsksOpen(false);
+      setOwnerPickerOpen(false);
     };
     document.addEventListener("mousedown", onMouseDown);
     document.addEventListener("keydown", onKeyDown, true);
@@ -715,7 +764,7 @@ export default function ProjectAssistantPanel({
       document.removeEventListener("mousedown", onMouseDown);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [headerMenuOpen, turnMenuKey, quickAsksOpen]);
+  }, [headerMenuOpen, turnMenuKey, quickAsksOpen, ownerPickerOpen]);
   useEffect(() => {
     if (!hasDispatches && onlyDispatches) setOnlyDispatches(false);
   }, [hasDispatches, onlyDispatches]);
@@ -1235,11 +1284,86 @@ export default function ProjectAssistantPanel({
           )}
         </div>
       )}
+      {/* 嵌入项目群：点底部 @ 展开的负责人选择浮层（与底部输入框合一，不再顶部叠第二条输入框） */}
+      {embedded && ownerPickerOpen && embeddedOwners && embeddedOwners.length > 0 && (
+        <div
+          data-assistant-menu
+          role="listbox"
+          aria-label="选择发给哪位成员"
+          className="rounded-xl border border-hairline bg-raised p-1.5 shadow-sm"
+        >
+          <p className="px-2 pb-1 pt-0.5 text-micro text-l4">发给谁</p>
+          <button
+            type="button"
+            role="option"
+            aria-selected={selectedOwner === null}
+            onClick={() => {
+              setSelectedOwnerIdx(null);
+              setOwnerPickerOpen(false);
+              inputRef.current?.focus();
+            }}
+            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+              selectedOwner === null ? "bg-seg-sel font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            <span>项目助手（默认）</span>
+            <span className="text-micro text-l4">问进度 / 统筹</span>
+          </button>
+          <div className="my-1 border-t border-hairline" />
+          {embeddedOwners.map((owner) => {
+            const active = selectedOwner?.stepIndex === owner.stepIndex;
+            return (
+              <div
+                key={owner.stepIndex}
+                className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors ${
+                  active ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+                }`}
+              >
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onClick={() => {
+                    setSelectedOwnerIdx(owner.stepIndex);
+                    setOwnerPickerOpen(false);
+                    inputRef.current?.focus();
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                >
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro font-medium text-l1">
+                    {owner.avatar}
+                  </span>
+                  <span className="truncate font-medium">@{owner.shortName}</span>
+                  {(owner.inboxPendingCount ?? 0) > 0 && (
+                    <span className="shrink-0 text-micro text-l4">待办 {owner.inboxPendingCount}</span>
+                  )}
+                </button>
+                {onAskOwner && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOwnerPickerOpen(false);
+                      onAskOwner(owner.stepIndex);
+                    }}
+                    className="shrink-0 rounded px-1.5 py-0.5 text-micro text-l3 hover:bg-canvas hover:text-l1"
+                  >
+                    去私聊
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
       <form
         className="ccode-assistant-composer flex items-end gap-2 rounded-xl border border-hairline bg-inset px-3 py-2 focus-within:border-l4"
         onSubmit={(event) => {
           event.preventDefault();
-          void send(draft, focus);
+          if (selectedOwner) {
+            void submitOwnerAssign();
+          } else {
+            void send(draft, focus);
+          }
         }}
         onDragOver={(event) => {
           const items = Array.from(event.dataTransfer.items);
@@ -1269,21 +1393,62 @@ export default function ProjectAssistantPanel({
           }
         }}
       >
-        {!empty && (
-          <button
-            type="button"
-            data-assistant-menu
-            className={`mb-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ${
-              quickAsksOpen ? "bg-hover text-l1" : "text-l4 hover:bg-hover hover:text-l1"
-            }`}
-            aria-label="推荐问题"
-            aria-expanded={quickAsksOpen}
-            title="推荐问题"
-            disabled={busy}
-            onClick={() => setQuickAsksOpen((v) => !v)}
-          >
-            <MessageCircleQuestion size={14} strokeWidth={1.8} aria-hidden="true" />
-          </button>
+        {embedded && embeddedOwners && embeddedOwners.length > 0 ? (
+          selectedOwner ? (
+            <span className="mb-0.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-cta-bd/40 bg-cta-pill px-1.5 text-micro font-medium text-cta-pill-text">
+              <button
+                type="button"
+                data-assistant-menu
+                onClick={() => setOwnerPickerOpen((v) => !v)}
+                className="hover:underline"
+                title="切换负责人或切回项目助手"
+              >
+                @{selectedOwner.shortName}
+              </button>
+              <button
+                type="button"
+                aria-label="切回问项目助手"
+                onClick={() => setSelectedOwnerIdx(null)}
+                className="inline-flex size-3.5 items-center justify-center rounded hover:bg-canvas/40"
+              >
+                <X size={10} strokeWidth={2} aria-hidden="true" />
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              data-assistant-menu
+              aria-label="选择 @ 某位负责人"
+              aria-expanded={ownerPickerOpen}
+              title="点这里 @ 某位负责人交代待办或去私聊；不选则直接问项目助手"
+              onClick={() => {
+                setQuickAsksOpen(false);
+                setOwnerPickerOpen((v) => !v);
+              }}
+              className={`mb-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ${
+                ownerPickerOpen ? "bg-hover text-l1" : "text-l4 hover:bg-hover hover:text-l1"
+              }`}
+            >
+              <AtSign size={14} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          )
+        ) : (
+          !empty && (
+            <button
+              type="button"
+              data-assistant-menu
+              className={`mb-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ${
+                quickAsksOpen ? "bg-hover text-l1" : "text-l4 hover:bg-hover hover:text-l1"
+              }`}
+              aria-label="推荐问题"
+              aria-expanded={quickAsksOpen}
+              title="推荐问题"
+              disabled={busy}
+              onClick={() => setQuickAsksOpen((v) => !v)}
+            >
+              <MessageCircleQuestion size={14} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          )
         )}
         <textarea
           ref={inputRef}
@@ -1291,8 +1456,16 @@ export default function ProjectAssistantPanel({
           rows={1}
           value={draft}
           maxLength={2000}
-          placeholder={mood.restPose === "sleep" ? "问点什么，它就醒…" : "问点什么…（可 @ 引用文件或粘贴截图）"}
-          aria-label="问项目助手"
+          placeholder={
+            selectedOwner
+              ? `交代给「${selectedOwner.shortName}」待办（回车直接写入待办箱）…`
+              : embedded && embeddedOwners && embeddedOwners.length > 0
+                ? "直接问项目助手，或点左侧 @ 交代给负责人…"
+                : mood.restPose === "sleep"
+                  ? "问点什么，它就醒…"
+                  : "问点什么…（可 @ 引用文件或粘贴截图）"
+          }
+          aria-label={selectedOwner ? `交代给 ${selectedOwner.shortName}` : "问项目助手"}
           onPaste={(event) => {
             // 剪贴板里有图就接管（存成附图），纯文字照常粘贴
             const items = Array.from(event.clipboardData?.items ?? []);
@@ -1305,19 +1478,21 @@ export default function ProjectAssistantPanel({
           onChange={(event) => {
             const val = event.target.value;
             setDraft(val);
-            updateMentionFromInput(val, event.target.selectionStart);
+            if (!selectedOwner) updateMentionFromInput(val, event.target.selectionStart);
             const el = event.target;
             el.style.height = "auto";
             el.style.height = `${el.scrollHeight}px`;
           }}
-          onClick={(event) => updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart)}
+          onClick={(event) => {
+            if (!selectedOwner) updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
+          }}
           onKeyUp={(event) => {
-            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            if (!selectedOwner && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
               updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
             }
           }}
           onKeyDown={(event) => {
-            if (mentionRange && mentionMatches.length > 0) {
+            if (!selectedOwner && mentionRange && mentionMatches.length > 0) {
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setMentionIdx((i) => (i + 1) % mentionMatches.length);
@@ -1343,21 +1518,55 @@ export default function ProjectAssistantPanel({
               setMentionRange(null);
               return;
             }
+            if (event.key === "Backspace" && !draft && selectedOwner) {
+              setSelectedOwnerIdx(null);
+              return;
+            }
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              void send(draft, focus);
+              if (selectedOwner) {
+                void submitOwnerAssign();
+              } else {
+                void send(draft, focus);
+              }
             }
           }}
         />
+        {selectedOwner && onAskOwner && (
+          <button
+            type="button"
+            onClick={() => onAskOwner(selectedOwner.stepIndex)}
+            className={`${ghostActionClass} mb-0.5 !h-6 shrink-0 whitespace-nowrap !px-2 !text-micro`}
+            title={`进入「${selectedOwner.shortName}」只读私聊`}
+          >
+            问他一句
+          </button>
+        )}
         {/* 发送钮与聊天输入框同一块 M▁ 光标（App.css .ccode-send-block）：没字是淡箭头，有字亮琥珀，问着时变成停止钮 */}
         <button
-          type={busy ? "button" : "submit"}
+          type={busy && !selectedOwner ? "button" : "submit"}
           className="ccode-send-block mb-0.5"
-          data-state={busy ? "stop" : draft.trim() || images.length ? "ready" : "empty"}
-          disabled={!busy && !draft.trim() && images.length === 0}
-          aria-label={busy ? "停止" : "发送"}
-          title={busy ? "停止这次提问（原问题放回输入框）" : "Enter 发送 · Shift+Enter 换行"}
-          onClick={busy ? stopAsk : undefined}
+          data-state={
+            busy && !selectedOwner
+              ? "stop"
+              : draft.trim() || (!selectedOwner && images.length > 0)
+                ? "ready"
+                : "empty"
+          }
+          disabled={
+            selectedOwner
+              ? assigningOwner || !draft.trim()
+              : !busy && !draft.trim() && images.length === 0
+          }
+          aria-label={selectedOwner ? "交给他做" : busy ? "停止" : "发送"}
+          title={
+            selectedOwner
+              ? `放入「${selectedOwner.shortName}」待办箱`
+              : busy
+                ? "停止这次提问（原问题放回输入框）"
+                : "Enter 发送 · Shift+Enter 换行"
+          }
+          onClick={busy && !selectedOwner ? stopAsk : undefined}
         >
           <ArrowUp size={13} strokeWidth={2.4} aria-hidden="true" className="ccode-send-arrow" />
           <Square size={8} strokeWidth={0} fill="currentColor" aria-hidden="true" className="ccode-send-stop" />
@@ -1630,8 +1839,8 @@ export default function ProjectAssistantPanel({
         </div>
       )}
       {!atEnd && turns.length > 0 && (
-        <div data-scroll-control className="pointer-events-none sticky -bottom-3 z-10 mb-0 h-0">
-          <div className="absolute inset-x-0 bottom-0 flex justify-center">
+        <div data-scroll-control className="pointer-events-none sticky bottom-2 z-10 mb-0 h-0">
+          <div className="absolute inset-x-0 bottom-0 flex justify-end pr-1">
             <button
               type="button"
               onClick={() => endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" })}
@@ -1703,7 +1912,7 @@ export default function ProjectAssistantPanel({
             {headerTools}
           </div>
         </div>
-        <div className="ccode-chat-scroll min-h-0 flex-1 overflow-auto px-3.5 pb-5 pt-2.5">
+        <div className="ccode-chat-scroll min-h-0 flex-1 overflow-auto px-3.5 pb-10 pt-2.5">
           {bodyContent}
         </div>
         <div className="shrink-0 border-t border-hairline px-3.5 py-2.5">
