@@ -518,7 +518,7 @@ pub(crate) fn evaluate_auto_gate(
     global_active_override: Option<usize>,
 ) -> Result<(), String> {
     if !cfg.configured {
-        return Err("本项目尚未开启负责人自动办清单（老项目默认全手动）".into());
+        return Err("本项目还没开启「负责人可以自己办的事」（老项目默认全手动）".into());
     }
     if cfg.paused {
         return Err("项目群已开启「暂停自动」，暂由你手动决定".into());
@@ -527,7 +527,7 @@ pub(crate) fn evaluate_auto_gate(
         return Err(format!("「{}」属于永远由你拍板的事项", order_kind_label(order_kind)));
     }
     if !cfg.auto_allowed.iter().any(|k| k == order_kind) {
-        return Err(format!("「{}」未在授权清单的「自己办」中开启", order_kind_label(order_kind)));
+        return Err(format!("「{}」不在「负责人可以自己办的事」里", order_kind_label(order_kind)));
     }
     if 1 + chain_len > MAX_CHAIN_STEPS {
         return Err(format!("牵动步骤超过单件事最多 {MAX_CHAIN_STEPS} 步上限"));
@@ -556,7 +556,7 @@ pub(crate) fn evaluate_auto_gate(
         r.draft.to_step == from_step || r.draft.chain.iter().any(|c| c == from_step)
     });
     if sender_on_active_chain {
-        return Err("当前负责人已在一条在办补料链中（委派只允许一层，防循环互叫）".into());
+        return Err("这位负责人手上还有一件在办的补料，为防来回互相派活，这张先等你定".into());
     }
 
     // 每项目同时最多 1 件自动事

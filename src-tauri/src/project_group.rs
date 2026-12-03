@@ -1927,7 +1927,7 @@ fn derive_rework_thread(
     let duration_label = format_duration_between(Some(&rework.sent_at), latest_ts.as_deref());
 
     let auth_basis = match (rework.draft.origin.as_deref(), rework.draft.auto) {
-        (Some("owner"), true) => "按授权清单自动发出".into(),
+        (Some("owner"), true) => "按你的授权自动发出".into(),
         (Some("assistant"), true) => "项目助手按授权自动发出".into(),
         (Some("owner"), false) => "负责人提单 · 你批准发出".into(),
         (Some("assistant"), false) => "项目助手提单 · 你批准发出".into(),
