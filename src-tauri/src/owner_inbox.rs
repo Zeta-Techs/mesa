@@ -671,10 +671,16 @@ pub(crate) fn on_step_merged_from_workspace(repo_path: &str, workspace_name: &st
         .map(|s| s.name.clone())
         .unwrap_or_default();
     let logs = read_acceptance_log_at(root);
+    // 步骤保存进项目记的是 pipeline_merge，goal_name 形如「<工作区名> / <分支>」（workspaces.rs），按它认
+    let merge_prefix = format!("{workspace_name} / ");
     let saved_paths = logs
         .iter()
         .rev()
-        .find(|e| e.goal_name == step_name || e.goal_name == workspace_name)
+        .find(|e| {
+            (e.kind == crate::review_contract::KIND_PIPELINE_MERGE && e.goal_name.starts_with(&merge_prefix))
+                || e.goal_name == step_name
+                || e.goal_name == workspace_name
+        })
         .map(|e| e.paths.clone())
         .unwrap_or_default();
     let _ = on_step_merged_at(root, workspace_name, &saved_paths, None);
@@ -1367,6 +1373,38 @@ mod tests {
         assert_eq!(sync_new_fulltext_at(root), 1);
         assert_eq!(sync_new_fulltext_at(root), 0);
         assert_eq!(read_inbox_at(root, "lit-notes").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn merged_hook_reads_saved_files_from_pipeline_merge_fact() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let cfg = ProjectConfigDto {
+            work_mode: "research".into(),
+            steps: vec![
+                sample_step("文献检索与筛选", "lit-search", &["lit-search"]),
+                sample_step("文献精读与笔记", "lit-notes", &["lit-notes"]),
+            ],
+            ..Default::default()
+        };
+        write_config_at(root, &cfg).unwrap();
+        // workspaces.rs 保存进项目时记的事实：goal_name =「<工作区名> / <分支>」
+        crate::projects::append_acceptance_log_at(
+            root,
+            &crate::projects::AcceptanceLogEntry {
+                goal_name: "lit-search / ws/lit-search".into(),
+                kind: crate::review_contract::KIND_PIPELINE_MERGE.into(),
+                paths: vec!["papers/included.md".into()],
+                decided_at: crate::sessions::now_iso(),
+                scene_ref: Some("ws-lit-search".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        on_step_merged_from_workspace(&root.to_string_lossy(), "lit-search");
+        let notes = read_inbox_at(root, "lit-notes").unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].summary.contains("papers/included.md"), "{}", notes[0].summary);
     }
 
     #[test]
