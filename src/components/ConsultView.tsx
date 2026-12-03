@@ -884,7 +884,7 @@ export default function ConsultView({
             <span
               key={m.id}
               className="inline-flex h-6 max-w-[16rem] items-center gap-1.5 rounded-full border border-hairline bg-inset pl-0.5 pr-2.5 text-xs text-l2"
-              title={`${m.name} · ${m.model || "默认模型"} · 经 ${agentLabel(m.agent)}${m.canReadProject ? (scratch ? " · 能看文件" : " · 能看项目") : " · 只看材料"}`}
+              title={`${m.name}${m.expert ? "（本项目专家）" : ""} · ${m.model || "默认模型"} · 经 ${agentLabel(m.agent)}${m.canReadProject ? (scratch ? " · 能看文件" : " · 能看项目") : " · 只看材料"}`}
             >
               <MemberAvatar member={m} size={18} />
               <span className="shrink-0 font-medium text-l1">{m.name}</span>

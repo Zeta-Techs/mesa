@@ -116,6 +116,10 @@ export interface ConsultMember {
   canReadProject: boolean;
   /** 能看材料里的图（外壳能看项目且模型能看图） */
   seesImages?: boolean;
+  /** 以本项目哪位专家的身份作答（专家 id）；连接与模型仍是上面这条 */
+  expert?: string | null;
+  /** 发起时这位专家的说明快照 */
+  expertBrief?: string | null;
 }
 
 export interface ConsultMaterial {
@@ -280,6 +284,27 @@ export function pickDefaultMembers(options: readonly MemberOption[], firstKey: s
     picked.push(o);
   }
   return picked;
+}
+
+/**
+ * 请一位专家进研讨时默认用哪条连接（docs/design-team-project-shell.md 三期）：成员页给他绑过的（`expert:<id>`）且还没请到就用它；
+ * 否则按默认挑法挑一条和已请的不同家、外壳能看项目的；都撞了用还没请到的第一条；一条不剩给 null
+ */
+export function pickExpertOption(
+  options: readonly MemberOption[],
+  picked: readonly Pick<MemberOption, "key" | "family">[],
+  binding?: { profile: string; model?: string | null } | null,
+): MemberOption | null {
+  const free = options.filter((o) => !picked.some((p) => p.key === o.key));
+  if (binding) {
+    const bound = free.find((o) => o.profileId === binding.profile && (!binding.model || o.model === binding.model));
+    if (bound) return bound;
+  }
+  const ranked = free
+    .map((o, i) => ({ o, i }))
+    .sort((a, b) => Number(b.o.canRead) - Number(a.o.canRead) || a.o.tier - b.o.tier || a.i - b.i)
+    .map((x) => x.o);
+  return ranked.find((o) => o.family && !picked.some((p) => p.family === o.family)) ?? ranked[0] ?? null;
 }
 
 /** 短模型名：Claude 取 Opus / Sonnet / Haiku / Fable，其余去掉厂商前缀后截短 */

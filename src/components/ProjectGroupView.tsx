@@ -1087,7 +1087,7 @@ export default function ProjectGroupView({
                   })
                 }
                 className={`${ghostActionClass} !h-6 whitespace-nowrap !px-2 !text-micro`}
-                title="请 2–4 位成员（含审稿人与专家）在群里开一场只读研讨"
+                title="请 2–4 位（可以是本项目的专家）在群里开一场只读研讨，谁都不改文件"
               >
                 请几位研讨…
               </button>

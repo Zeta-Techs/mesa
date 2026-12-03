@@ -326,7 +326,7 @@ export default function AddExpertModal({
               </label>
             </div>
             ) : (
-              <p className="text-micro text-l2">只读（只问事、审阅）</p>
+              <p className="text-micro text-l2">只读（只问事、审阅、进研讨）</p>
             )}
             <input
               required

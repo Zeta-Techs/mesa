@@ -628,6 +628,6 @@ test("编程项目也能请专家：只请只读的，内置里不列能动手�
       .click(),
   );
   assert.ok(!text().includes("能动手（在隔离副本里做单件活"), "自定义不给「能动手」");
-  assert.ok(text().includes("只读（只问事、审阅）"));
+  assert.ok(text().includes("只读（只问事、审阅、进研讨）"));
   await view.close();
 });

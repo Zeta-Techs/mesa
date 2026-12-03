@@ -26,6 +26,8 @@ const EXCERPT_TOTAL: usize = 48_000;
 /// 拼给成员的记录合计上限：超了先把最早的长回答换成它的结论一句
 const TRANSCRIPT_CAP: usize = 40_000;
 const QUESTION_CAP: usize = 4_000;
+/// 专家说明快照上限（职责 + 边界 + 做法）
+const EXPERT_BRIEF_CAP: usize = 6_000;
 const USER_TEXT_CAP: usize = 4_000;
 /// 读记录的上限（单份研讨文件）
 const RECORD_CAP: u64 = 8 * 1024 * 1024;
@@ -52,6 +54,12 @@ pub struct Member {
     /// 能看材料里的图：外壳能看项目、且所选模型认得出能看图（能力库；官方账号没写模型按能看）
     #[serde(default)]
     pub sees_images: bool,
+    /// 以本项目哪位专家的身份作答（`.ccode/experts/<id>.md` 的 id）；连接与模型仍是上面这条
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expert: Option<String>,
+    /// 发起时这位专家的说明快照（职责、边界、做法）：每轮开场放在规矩前面，之后改专家文件不影响这场
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expert_brief: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -664,6 +672,12 @@ pub(crate) fn opening(meta: &Meta, me: &Member, root: &Path, excerpts: Option<&s
         member_line(me),
         others.join("、")
     ));
+    if let Some(brief) = me.expert_brief.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        s.push_str(&format!(
+            "你这次以本项目专家「{}」的身份作答，照下面的说明看问题；说明里要你改文件、跑会改动东西的命令或交付文件的，这场研讨里一律不做，只给意见：\n{brief}\n\n",
+            me.name
+        ));
+    }
     s.push_str("规矩：\n");
     // Codex 读文件靠 shell 命令：写「不运行命令」它就一份材料都不读（2026-11-11 真跑实证），只禁改动类命令
     s.push_str("1. 只看不动：可以读文件、搜索、列目录（用 cat、sed -n、rg、ls 这类只读命令也行）；不改任何文件、不运行会改动东西的命令、不联网。\n");
@@ -1304,6 +1318,9 @@ pub struct MemberInput {
     pub profile_id: String,
     #[serde(default)]
     pub model: String,
+    /// 以哪位专家的身份作答（专家 id）；不填就是模型本身
+    #[serde(default)]
+    pub expert: Option<String>,
 }
 
 pub(crate) fn build_meta(
@@ -1341,6 +1358,8 @@ pub(crate) fn build_meta(
             agent: m.agent,
             profile_id: m.profile_id,
             model: m.model,
+            expert: m.expert.map(|e| e.trim().to_string()).filter(|e| !e.is_empty()),
+            expert_brief: None,
         })
         .collect();
     let question = clip(question.trim(), QUESTION_CAP);
@@ -1360,6 +1379,39 @@ pub(crate) fn build_meta(
     };
     validate_meta(&meta)?;
     Ok(meta)
+}
+
+/// 专家说明快照：职责、边界、做法三段（空的不写）
+fn expert_brief(e: &crate::experts::ExpertDto) -> String {
+    let mut s = String::new();
+    if !e.summary.trim().is_empty() {
+        s.push_str(&format!("职责：{}\n", e.summary.trim()));
+    }
+    if !e.boundary.trim().is_empty() {
+        s.push_str(&format!("边界：{}\n", e.boundary.trim()));
+    }
+    if !e.instructions.trim().is_empty() {
+        s.push_str(&format!("做法：\n{}\n", e.instructions.trim()));
+    }
+    clip(s.trim_end(), EXPERT_BRIEF_CAP)
+}
+
+/// 以专家身份作答的成员：按项目里的专家文件补上说明快照；专家不在了、同一位请了两次都拦下
+pub(crate) fn attach_experts(meta: &mut Meta, experts: &[crate::experts::ExpertDto]) -> Result<(), String> {
+    let mut seen: Vec<String> = Vec::new();
+    for m in meta.members.iter_mut() {
+        let Some(id) = m.expert.clone() else { continue };
+        if seen.contains(&id) {
+            return Err(format!("专家「{}」只能请一位", m.name));
+        }
+        let e = experts
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| format!("「{}」这位专家已经不在这个项目里了，换一位再开", m.name))?;
+        m.expert_brief = Some(expert_brief(e));
+        seen.push(id);
+    }
+    Ok(())
 }
 
 /// 发起研讨：写记录、马上开第一轮（后台），返回记录
@@ -1408,6 +1460,9 @@ pub async fn consult_create(
         }
         let mut meta = build_meta(&question, materials, members, cross_rounds, relay_limit, read_root, read_label)?;
         meta.step = step.map(|s| clip(s.trim(), 80)).filter(|s| !s.is_empty());
+        if meta.members.iter().any(|m| m.expert.is_some()) {
+            attach_experts(&mut meta, &crate::experts::list_experts_at(&root))?;
+        }
         for m in meta.members.iter_mut() {
             let profile = profiles.iter().find(|p| p.id == m.profile_id);
             let vision = if m.model.trim().is_empty() {
@@ -1818,6 +1873,8 @@ mod tests {
             model: String::new(),
             can_read_project: read,
             sees_images: false,
+            expert: None,
+            expert_brief: None,
         }
     }
 
@@ -2028,6 +2085,69 @@ mod tests {
     }
 
     #[test]
+    fn expert_member_gets_brief_snapshot_and_read_only_opening() {
+        let expert = |id: &str, name: &str| crate::experts::ExpertDto {
+            id: id.into(),
+            name: name.into(),
+            role: "specialist".into(),
+            permission: "work".into(),
+            summary: "看改动里的安全问题".into(),
+            boundary: "在隔离副本里单路完成交代的活".into(),
+            deliver: String::new(),
+            scope_dirs: vec![],
+            instructions: "逐条列出注入与越权风险".into(),
+            builtin: false,
+            rel_path: None,
+        };
+        let input = |name: &str, expert: Option<&str>| MemberInput {
+            name: name.into(),
+            family: None,
+            agent: "codex".into(),
+            profile_id: "p".into(),
+            model: String::new(),
+            expert: expert.map(String::from),
+        };
+        let mut m = build_meta(
+            "这次改动有没有安全问题",
+            vec![],
+            vec![input("安全审查", Some(" sec ")), input("GPT", None)],
+            1,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(m.members[0].expert.as_deref(), Some("sec"));
+        attach_experts(&mut m, &[expert("sec", "安全审查")]).unwrap();
+        let brief = m.members[0].expert_brief.clone().unwrap();
+        assert!(brief.starts_with("职责：看改动里的安全问题\n边界："));
+        assert!(brief.contains("做法：\n逐条列出注入与越权风险"));
+        assert_eq!(m.members[1].expert_brief, None);
+        let open = opening(&m, &m.members[0], Path::new("/p"), None);
+        assert!(open.contains("以本项目专家「安全审查」的身份作答"));
+        assert!(open.contains("这场研讨里一律不做，只给意见"));
+        assert!(open.find("逐条列出注入").unwrap() < open.find("规矩：").unwrap(), "专家说明在规矩前面");
+        assert!(!opening(&m, &m.members[1], Path::new("/p"), None).contains("专家"));
+        // 存档里没请专家的成员不多出字段，老记录照读
+        let json = serde_json::to_string(&m.members[1]).unwrap();
+        assert!(!json.contains("expert"));
+
+        let mut gone = m.clone();
+        assert!(attach_experts(&mut gone, &[]).unwrap_err().contains("不在这个项目里"));
+        let mut twice = build_meta(
+            "q",
+            vec![],
+            vec![input("安全审查", Some("sec")), input("安全审查2", Some("sec"))],
+            0,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(attach_experts(&mut twice, &[expert("sec", "安全审查")]).unwrap_err().contains("只能请一位"));
+    }
+
+    #[test]
     fn build_meta_assigns_ids_and_read_tiers() {
         let input = |name: &str, agent: &str| MemberInput {
             name: name.into(),
@@ -2035,6 +2155,7 @@ mod tests {
             agent: agent.into(),
             profile_id: "p".into(),
             model: String::new(),
+            expert: None,
         };
         let m = build_meta(
             "问题",
@@ -2159,6 +2280,7 @@ mod tests {
                 agent: agent.to_string(),
                 profile_id: p.id.clone(),
                 model: p.models.first().cloned().unwrap_or_default(),
+                expert: None,
             });
         }
         let base = crate::dirs::home_dir().unwrap().join(format!(".ccode-consult-real-{}", uuid::Uuid::new_v4().simple()));
@@ -2263,7 +2385,7 @@ mod tests {
 
     #[test]
     fn image_materials_are_marked_and_not_excerpted() {
-        let input = |name: &str| MemberInput { name: name.into(), family: None, agent: "codex".into(), profile_id: "p".into(), model: String::new() };
+        let input = |name: &str| MemberInput { name: name.into(), family: None, agent: "codex".into(), profile_id: "p".into(), model: String::new(), expert: None };
         let m = build_meta(
             "看图",
             vec![

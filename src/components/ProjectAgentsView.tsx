@@ -1619,7 +1619,7 @@ function expertsHint(workMode: string, specialists: boolean): string {
   }
   const usual =
     workMode === "coding" ? "常请代码审查、安全审查。" : workMode === "office" ? "常请文稿把关。" : "";
-  return `只读：在项目对话里说「请某某看看…」，项目助手请他只读给意见，他不改任何文件。${usual}`;
+  return `只读：在项目对话里说「请某某看看…」，或在「请几位研讨…」里请他一起研讨；他只给意见，不改任何文件。${usual}`;
 }
 
 function stepGroupSummary(total: number, bound: number, stale: number): string {

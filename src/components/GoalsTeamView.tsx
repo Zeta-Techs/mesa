@@ -193,7 +193,7 @@ export default function GoalsTeamView({
                 type="button"
                 onClick={() => useAppStore.getState().openConsult({ projectRoot: project.path })}
                 className={`${ghostActionClass} !h-6 whitespace-nowrap !px-2 !text-micro`}
-                title="请 2–4 家模型对这个项目开一场只读研讨，谁都不改文件"
+                title="请 2–4 位（可以是本项目的专家）对这个项目开一场只读研讨，谁都不改文件"
               >
                 请几位研讨…
               </button>

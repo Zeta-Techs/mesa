@@ -18,6 +18,7 @@ import {
   memberOptions,
   mentionedNames,
   pickDefaultMembers,
+  pickExpertOption,
   round1Messages,
   round1Revealed,
   sameFamilies,
@@ -87,6 +88,25 @@ test("默认挑法：先保证模型族不同，同族里优先能看项目的�
   assert.deepEqual(pickDefaultMembers([opt("a", "anthropic", true), opt("b", "anthropic", true)], null).map((o) => o.key), ["a"]);
   // 第一位找不到时照常按规则挑
   assert.equal(pickDefaultMembers(options, "gone")[0].key, "sonnet");
+});
+
+test("请专家进研讨默认用哪条：成员页给他绑过的优先，否则挑和已请的不同家、能看项目的；请满了给 null", () => {
+  const options = [
+    opt("sonnet", "anthropic", true),
+    opt("gem", "gemini", false),
+    opt("gpt", "openai", true),
+    opt("gem-cc", "gemini", true),
+  ];
+  const picked = [options[0]];
+  // 没绑：不同家里先挑能看项目的
+  assert.equal(pickExpertOption(options, picked, null)?.key, "gpt");
+  // 绑过且还没请到：就用它（哪怕只看材料）
+  assert.equal(pickExpertOption(options, picked, { profile: "gem", model: "gem" })?.key, "gem");
+  // 绑的那条已经请了：照默认挑
+  assert.equal(pickExpertOption(options, [options[0], options[1]], { profile: "gem", model: "gem" })?.key, "gpt");
+  // 不同家都请了：用还没请到的第一条（同家也行）
+  assert.equal(pickExpertOption(options, [options[0], options[2], options[3]], null)?.key, "gem");
+  assert.equal(pickExpertOption(options, options, null), null);
 });
 
 test("成员名按模型族，同族加短模型名", () => {

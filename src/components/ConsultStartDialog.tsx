@@ -11,6 +11,7 @@ import { IS_WINDOWS } from "../hotkeys";
 import { saveClipboardImage } from "../clipboard-image";
 import { imageExtFromMime } from "../terminal-input";
 import { DISCUSS_BINDING_SLOT, slotPrefs } from "../project-agents";
+import { expertSlotKey, type ExpertDto } from "../experts";
 import {
   DEFAULT_CROSS_ROUNDS,
   estimateCost,
@@ -25,6 +26,7 @@ import {
   memberNames,
   memberOptions,
   pickDefaultMembers,
+  pickExpertOption,
   sameFamilies,
   toProjectRel,
   usdText,
@@ -51,6 +53,8 @@ const QUICK_MATERIAL_CANDIDATES = [
 /**
  * 发起研讨（2026-11-11，docs/design-group-consult.md §4.1）：问题、材料、请谁、交叉几轮，一屏填完。
  * 请谁默认：「问 AI / 聊想法」那条连接打头，之后每位模型族不同、同族里优先外壳能看项目的；记住上次选的。
+ * 本项目请过专家时（2026-12-04 三期）：「本项目的专家」一点就请进来，每张成员卡也能换成某位专家的身份——
+ * 连接与模型还是卡上那条，按专家的说明只读作答。
  */
 export default function ConsultStartDialog({
   open,
@@ -85,6 +89,10 @@ export default function ConsultStartDialog({
   const [question, setQuestion] = useState("");
   const [materials, setMaterials] = useState<ConsultMaterial[]>([]);
   const [picked, setPicked] = useState<MemberOption[]>([]);
+  /** 成员卡（option key）→ 以哪位专家的身份作答 */
+  const [personas, setPersonas] = useState<Record<string, string>>({});
+  const [experts, setExperts] = useState<ExpertDto[]>([]);
+  const [expertBindings, setExpertBindings] = useState<ProjectDto["taskBindings"]>({});
   const [cross, setCross] = useState(DEFAULT_CROSS_ROUNDS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -146,9 +154,28 @@ export default function ConsultStartDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initial]);
 
+  // 本项目请过的专家（随手聊没有），连同成员页给他们绑的连接
+  useEffect(() => {
+    if (!open || !root || scratch) {
+      setExperts([]);
+      return;
+    }
+    let stale = false;
+    void invoke<ExpertDto[]>("experts_list", { projectRoot: root })
+      .then((list) => !stale && setExperts(list))
+      .catch(() => !stale && setExperts([]));
+    void invoke<ProjectDto[]>("list_projects")
+      .then((list) => !stale && setExpertBindings(list.find((p) => p.path === root)?.taskBindings ?? {}))
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [open, root, scratch]);
+
   useEffect(() => {
     if (!open || !root) return;
     let stale = false;
+    setPersonas({});
     const last = (() => {
       try {
         return JSON.parse(localStorage.getItem(LAST_KEY(root)) ?? "[]") as string[];
@@ -209,7 +236,24 @@ export default function ConsultStartDialog({
     };
   }, [open, fileRoot]);
 
-  const names = memberNames(picked);
+  const expertOf = (o: MemberOption) => experts.find((e) => e.id === personas[o.key]) ?? null;
+  const names = memberNames(picked).map((n, i) => expertOf(picked[i])?.name ?? n);
+  const assigned = new Set(picked.map((p) => personas[p.key]).filter(Boolean));
+  const freeExperts = experts.filter((e) => !assigned.has(e.id));
+  const dropMember = (key: string) => {
+    setPicked((ps) => ps.filter((p) => p.key !== key));
+    setPersonas((cur) => {
+      const next = { ...cur };
+      delete next[key];
+      return next;
+    });
+  };
+  const inviteExpert = (e: ExpertDto) => {
+    const o = pickExpertOption(options, picked, expertBindings?.[expertSlotKey(e.id)]);
+    if (!o || picked.length >= MAX_MEMBERS) return;
+    setPicked((ps) => [...ps, o]);
+    setPersonas((cur) => ({ ...cur, [o.key]: e.id }));
+  };
   const dupFamilies = sameFamilies(picked);
   const est = estimateCost(picked, cross, costStats);
   const estMoneyShort = est.usd != null ? ` · 约 ${usdText(est.usd)}` : "";
@@ -245,6 +289,7 @@ export default function ConsultStartDialog({
           agent: o.agentId,
           profileId: o.profileId,
           model: o.model,
+          expert: personas[o.key] ?? null,
         })),
         crossRounds: cross,
         relayLimit: null,
@@ -443,7 +488,10 @@ export default function ConsultStartDialog({
           </div>
         </Field>
 
-        <Field label="请谁" hint="建议 2–4 位不同模型">
+        <Field
+          label="请谁"
+          hint={experts.length > 0 ? "建议 2–4 位不同模型；专家用卡上那条连接、按他的说明只读作答" : "建议 2–4 位不同模型"}
+        >
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {picked.map((o, i) => (
               <div key={o.key} className="relative rounded-lg border border-cta-bd bg-canvas p-2 pr-6 ring-1 ring-inset ring-cta-bd/40">
@@ -456,11 +504,37 @@ export default function ConsultStartDialog({
                 </div>
                 {!o.canRead && <div className="mt-0.5 text-micro text-warn-text">仅看材料</div>}
                 {o.family && dupFamilies.has(o.family) && <div className="mt-0.5 text-micro text-warn-text">同家模型</div>}
+                {experts.length > 0 && (
+                  <select
+                    aria-label={`${names[i]} 以谁的身份答`}
+                    value={personas[o.key] ?? ""}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setPersonas((cur) => {
+                        const next = { ...cur };
+                        if (id) next[o.key] = id;
+                        else delete next[o.key];
+                        return next;
+                      });
+                    }}
+                    title="以本项目哪位专家的身份作答：用这条连接与模型，按专家的说明只读给意见"
+                    className="mt-1 h-5 w-full truncate rounded border border-transparent bg-transparent px-0.5 text-micro text-l3 outline-none hover:border-field focus:border-field"
+                  >
+                    <option value="">模型本身</option>
+                    {experts
+                      .filter((ex) => ex.id === personas[o.key] || !assigned.has(ex.id))
+                      .map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          专家 · {ex.name}
+                        </option>
+                      ))}
+                  </select>
+                )}
                 <button
                   type="button"
                   aria-label={`不请 ${names[i]}`}
                   title={`移除 ${names[i]}`}
-                  onClick={() => setPicked((ps) => ps.filter((p) => p.key !== o.key))}
+                  onClick={() => dropMember(o.key)}
                   className="absolute right-1 top-1 rounded-md p-0.5 text-l4 transition-colors hover:bg-hover hover:text-l1"
                 >
                   <X size={12} strokeWidth={1.8} aria-hidden="true" />
@@ -492,6 +566,27 @@ export default function ConsultStartDialog({
               </AgentModelPicker>
             )}
           </div>
+          {freeExperts.length > 0 && options.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="本项目的专家">
+              <span className="text-micro text-l4">本项目的专家：</span>
+              {freeExperts.map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  disabled={picked.length >= MAX_MEMBERS}
+                  onClick={() => inviteExpert(e)}
+                  title={
+                    picked.length >= MAX_MEMBERS
+                      ? `已请满 ${MAX_MEMBERS} 位，先去掉一位`
+                      : `请「${e.name}」一起研讨：${e.summary}（挑一条和已请的不同家的连接，只读作答）`
+                  }
+                  className="rounded-full border border-hairline bg-canvas/70 px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                >
+                  ＋ {e.name}
+                </button>
+              ))}
+            </div>
+          )}
           {options.length === 0 && <div className="mt-1.5 text-micro text-warn-text">还没有能用的连接，先到连接页加一条。</div>}
           {allSame && <div className="mt-1.5 text-micro text-warn-text">请的都是同一家模型，研讨意义不大；换一位不同家的会更有用。</div>}
         </Field>
