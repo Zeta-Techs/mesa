@@ -87,6 +87,7 @@ import {
   unsyncedModels,
   profileStatusCell,
   showCatalogSyncAction,
+  effectiveGlobalProfileId,
   suggestConnectionName,
   type ProfileStatus,
   type ProfileStatusTone,
@@ -3270,7 +3271,10 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       conflicts: officialStatus[agentId]?.conflicts,
       dismissedSignature: conflictDismissed[agentId],
       profiles: profiles.filter((p) => p.agent === agentId),
-      activeGlobalProfileId: settings?.activeGlobalProfiles?.[agentId] ?? null,
+      activeGlobalProfileId: effectiveGlobalProfileId(
+        settings?.activeGlobalProfiles?.[agentId],
+        driftByAgent[agentId],
+      ),
     });
   }
 
@@ -4024,7 +4028,10 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
         await updateSettings({ globalConflictAck: [...new Set([...acked, agent])] });
       }
     }
-    const prevId = settings?.activeGlobalProfiles?.[agent] ?? null;
+    const prevId = effectiveGlobalProfileId(
+      settings?.activeGlobalProfiles?.[agent],
+      driftByAgent[agent],
+    );
     const prev = prevId && prevId !== p.id ? (profiles.find((x) => x.id === prevId) ?? null) : null;
     setGlobalBusy(p.id);
     try {
@@ -5121,7 +5128,10 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       const probe = rowProbe[p.id];
                       if (probe && !probe.running && !probe.ok) return true;
                       if (
-                        settings?.activeGlobalProfiles?.[p.agent] === p.id &&
+                        effectiveGlobalProfileId(
+                          settings?.activeGlobalProfiles?.[p.agent],
+                          driftByAgent[p.agent],
+                        ) === p.id &&
                         driftByAgent[p.agent]?.status === "drifted"
                       )
                         return true;
@@ -5485,11 +5495,15 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                             settings?.defaultProfiles?.[profile.agent] ===
                             profile.id;
                           const isGlobal =
-                            settings?.activeGlobalProfiles?.[profile.agent] ===
-                            profile.id;
+                            effectiveGlobalProfileId(
+                              settings?.activeGlobalProfiles?.[profile.agent],
+                              driftByAgent[profile.agent],
+                            ) === profile.id;
                           // 行上不写时间（2026-10-31 用户）：上次使用只进名字悬停
                           const lastUsedTip = profile.lastUsedAt ? `上次使用 ${absTime(profile.lastUsedAt)}` : "还没用过";
                           const drifted = isGlobal && driftByAgent[profile.agent]?.status === "drifted";
+                          const switchedExternally =
+                            isGlobal && !drifted && Boolean(driftByAgent[profile.agent]?.switchedExternally);
                           const gw = profile.gatewayId ? gateways.find((g) => g.id === profile.gatewayId) : undefined;
                           const gwHealth = gw ? gatewayHealth(gw) : null;
                           // 绑定了、但网关目录里已经没有的模型：状态列点名，模型列划掉
@@ -5613,7 +5627,9 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                     title={
                                       drifted
                                         ? `Mesa 写进去之后，外部又改过这份配置（${(driftByAgent[profile.agent]?.files ?? []).join("、") || "配置文件"}）。点开看改了哪里，可按 Mesa 重写或保留外部改动`
-                                        : `外部 ${labelOf(profile.agent)}（系统终端${profile.agent === "codex" ? "、Codex 客户端" : ""}）现在用这条。要改回 Mesa 写的样子或撤销，在 ⋯ 里`
+                                        : switchedExternally
+                                          ? `在外部 ${labelOf(profile.agent)} 里切到了这条。如需按 Mesa 完整同步模型目录和辅助项，可在 ⋯ 里重新写入全局默认`
+                                          : `外部 ${labelOf(profile.agent)}（系统终端${profile.agent === "codex" ? "、Codex 客户端" : ""}）现在用这条。要改回 Mesa 写的样子或撤销，在 ⋯ 里`
                                     }
                                     className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-inset px-1.5 py-px text-micro ${
                                       drifted ? "text-warn-text hover:brightness-125" : "cursor-default text-l1"

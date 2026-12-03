@@ -2371,7 +2371,7 @@ pub fn launch_plan(
                     if let Some(url) = &profile.base_url {
                         let disk_auth = codex_disk_provider_has_auth(codex_user_config_for_launch().as_ref(), &pid);
                         plan.args
-                            .extend(codex_inline_provider_args(url, key_env, &pid, disk_auth));
+                            .extend(codex_inline_provider_args(url, key_env, &pid, &profile.name, disk_auth));
                         // 网关兼容选项：请求超时 → 渠道的 stream_idle_timeout_ms（0.164 二进制里有）
                         if let Some(secs) = profile.request_policy.compat.timeout_secs {
                             plan.args.push("-c".into());
@@ -5318,10 +5318,18 @@ fn codex_user_config_for_launch() -> Option<toml::Value> {
 /// `disk_auth`：config.toml 里这个渠道已有 `auth`（客户端续聊补的定义块，mesa_helper 现取密钥，见 codex_continuity）。
 /// Codex 不许 auth 与 env_key 并存（`provider auth cannot be combined with env_key`，0.166 实测整份配置加载失败），
 /// 这时不注 env_key，认证交给那条命令——取的是同一把密钥
-fn codex_inline_provider_args(base_url: &str, key_env: &str, provider: &str, disk_auth: bool) -> Vec<String> {
+fn codex_inline_provider_args(
+    base_url: &str,
+    key_env: &str,
+    provider: &str,
+    display_name: &str,
+    disk_auth: bool,
+) -> Vec<String> {
     let mut out = Vec::new();
+    let display = crate::codex_continuity::mesa_provider_display_name(display_name);
+    let name_lit = serde_json::to_string(&display).unwrap_or_else(|_| "\"Mesa\"".into());
     let mut kvs = vec![
-        format!(r#"model_providers.{provider}.name="Mesa""#),
+        format!("model_providers.{provider}.name={name_lit}"),
         format!(r#"model_providers.{provider}.base_url="{base_url}""#),
     ];
     if !disk_auth {
@@ -5368,7 +5376,7 @@ fn resume_extra_args(
                         _ => crate::provider_id::LEGACY,
                     };
                     let disk_auth = codex_disk_provider_has_auth(codex_user_config_for_launch().as_ref(), pid);
-                    let mut args = codex_inline_provider_args(url, key_env, pid, disk_auth);
+                    let mut args = codex_inline_provider_args(url, key_env, pid, "Mesa", disk_auth);
                     args.extend(codex_relay_compat_args());
                     args
                 }

@@ -169,6 +169,7 @@ fn codex_patch_clears_effort_and_empty_catalog() {
     let existing = "model = \"old-model\"\nmodel_catalog_json = \"/old.json\"\nmodel_reasoning_effort = \"high\"\nmodel_provider = \"ccode\"\n";
     let out = patch_codex_config(
         Some(existing),
+        "Zeta",
         Some("https://r.example.com/v1"),
         None,
         None,
@@ -181,9 +182,10 @@ fn codex_patch_clears_effort_and_empty_catalog() {
     assert!(doc.get("model_catalog_json").is_none());
     assert!(doc.get("model_reasoning_effort").is_none());
     assert_eq!(doc["model_provider"].as_str(), Some("custom"));
+    assert_eq!(doc["model_providers"]["custom"]["name"].as_str(), Some("Mesa · Zeta"));
     assert_eq!(doc["web_search"].as_str(), Some("disabled"));
     // 设过的 /review、子 agent 模型改成这次的模型，没设的不建
-    let out = patch_codex_config(Some("review_model = \"gpt-6-sol\"\n[agents]\nmax_threads = 4\n"), Some("https://r/v1"), Some("m1"), None, None, "sk").unwrap();
+    let out = patch_codex_config(Some("review_model = \"gpt-6-sol\"\n[agents]\nmax_threads = 4\n"), "Zeta", Some("https://r/v1"), Some("m1"), None, None, "sk").unwrap();
     let d: toml::Value = toml::from_str(&out).unwrap();
     assert_eq!(d["review_model"].as_str(), Some("m1"));
     assert!(d["agents"].get("default_subagent_model").is_none());
@@ -283,6 +285,7 @@ fn codex_config_patch_preserves_other_tables() {
     let existing = "[other]\nkeep = 1\n\n[model_providers.custom]\nname = \"OpenAI\"\nold = \"x\"\nrequires_openai_auth = true\nsupports_websockets = true\nenv_key = \"CODEX_API_KEY\"\nhttp_headers = { Authorization = \"Bearer sk-stale\" }\n\n[model_providers.ccode]\nname = \"Mesa\"\n\n[model_providers.ccode-abc]\nname = \"Mesa\"\n";
     let out = patch_codex_config(
         Some(existing),
+        "智谱",
         Some("https://r.example.com/v1"),
         Some("gpt-5"),
         Some(std::path::Path::new("/cfg/ccode/catalogs/codex-p1.json")),
@@ -295,7 +298,7 @@ fn codex_config_patch_preserves_other_tables() {
     assert!(doc["model_providers"].get("ccode").is_none());
     assert!(doc["model_providers"].get("ccode-abc").is_some());
     let ccode = &doc["model_providers"]["custom"];
-    assert_eq!(ccode["name"].as_str(), Some("Mesa"));
+    assert_eq!(ccode["name"].as_str(), Some("Mesa · 智谱"));
     assert!(ccode.get("supports_websockets").is_none());
     assert_eq!(ccode["base_url"].as_str(), Some("https://r.example.com/v1"));
     // 认证走 experimental_bearer_token；旧 env_key / http_headers 清掉，不写 auth.json
@@ -685,6 +688,7 @@ fn codex_register_patch_writes_definition_without_switching_default() {
     let existing = "model_provider = \"custom\"\nmodel = \"gpt-5.6-luna\"\n\n[model_providers.custom]\nbase_url = \"https://old.example.com/v1\"\n\n[model_providers.ccode-a1b2c3d4]\nrequires_openai_auth = true\nenv_key = \"CODEX_API_KEY\"\n";
     let out = patch_codex_config_register(
         Some(existing),
+        "RelayA",
         Some("https://relay.example.com/v1"),
         "ccode-a1b2c3d4",
         "sk-relay-key",
@@ -703,6 +707,7 @@ fn codex_register_patch_writes_definition_without_switching_default() {
         "既有 provider 块不动"
     );
     let blk = &doc["model_providers"]["ccode-a1b2c3d4"];
+    assert_eq!(blk["name"].as_str(), Some("Mesa · RelayA"));
     assert_eq!(
         blk["base_url"].as_str(),
         Some("https://relay.example.com/v1")
@@ -718,10 +723,11 @@ fn codex_register_patch_writes_definition_without_switching_default() {
     assert_eq!(blk["wire_api"].as_str(), Some("responses"));
     // 空文档也能建块；无 model_provider 的文档不会被补出开关行
     let out2 =
-        patch_codex_config_register(None, Some("https://r.example.com/v1"), "ccode-x", "sk-k")
+        patch_codex_config_register(None, "", Some("https://r.example.com/v1"), "ccode-x", "sk-k")
             .unwrap();
     let doc2: toml_edit::DocumentMut = out2.parse().unwrap();
     assert!(doc2.get("model_provider").is_none());
+    assert_eq!(doc2["model_providers"]["ccode-x"]["name"].as_str(), Some("Mesa"));
     assert_eq!(
         doc2["model_providers"]["ccode-x"]["base_url"].as_str(),
         Some("https://r.example.com/v1")
@@ -743,9 +749,12 @@ fn codex_other_switcher_marks_catalog_and_custom() {
         "model_provider = \"ccode-abcd\"\n[model_providers.ccode-abcd]\nbase_url = \"https://a\"\n"
     ));
     assert!(!codex_other_switcher_marks("model = \"gpt-5\"\n"));
-    // 共用渠道名：Mesa 写的、ChatGPT 登录形态的都不算别家
+    // 共用渠道名：Mesa 写的（旧版 `"Mesa"` 与新版 `"Mesa · <名>"`）、ChatGPT 登录形态的都不算别家
     assert!(!codex_other_switcher_marks(
         "model_provider = \"custom\"\n[model_providers.custom]\nname = \"Mesa\"\nbase_url = \"https://a\"\n"
+    ));
+    assert!(!codex_other_switcher_marks(
+        "model_provider = \"custom\"\n[model_providers.custom]\nname = \"Mesa · 智谱\"\nbase_url = \"https://a\"\n"
     ));
     assert!(!codex_other_switcher_marks(
         "model_provider = \"custom\"\n[model_providers.custom]\nname = \"OpenAI\"\nrequires_openai_auth = true\n"
@@ -1033,6 +1042,7 @@ fn policy_channel_table_agrees_with_patch_functions() {
                 .and_then(|c| patch_gemini_extras(&c, p)),
             "codex" => patch_codex_config(
                 None,
+                &p.name,
                 p.base_url.as_deref(),
                 p.models.first().map(String::as_str),
                 None,
@@ -2486,5 +2496,68 @@ fn official_switchback_clears_relay_default_across_agents() {
         }
         fs::remove_dir_all(&home).ok();
     }
+}
+
+#[test]
+fn codex_legacy_mesa_name_does_not_false_drift_but_foreign_does() {
+    let planned = patch_codex_config(
+        None,
+        "智谱",
+        Some("https://relay.example.com/v1"),
+        Some("glm-5.3"),
+        None,
+        None,
+        "sk-k",
+    )
+    .unwrap();
+    assert!(planned.contains("name = \"Mesa · 智谱\""));
+    let legacy_live = planned.replace("name = \"Mesa · 智谱\"", "name = \"Mesa\"");
+    let aligned = align_codex_legacy_name(&planned, &legacy_live);
+    assert!(aligned.contains("name = \"Mesa\""));
+    assert!(!aligned.contains("Mesa · 智谱"));
+    let foreign_live = planned.replace("name = \"Mesa · 智谱\"", "name = \"cc-switch\"");
+    let unchanged = align_codex_legacy_name(&planned, &foreign_live);
+    assert!(unchanged.contains("name = \"Mesa · 智谱\""), "非 Mesa 名字不能放行");
+}
+
+#[test]
+fn codex_external_switch_detects_cross_profile_and_ccode_block_only() {
+    let mut off = profile("codex");
+    off.id = "off-1".into();
+    off.name = "官方账号".into();
+    off.account_type = profiles::AccountType::Official;
+    off.base_url = None;
+    off.gateway_id = None;
+    let mut api_a = profile("codex");
+    api_a.id = "api-a".into();
+    api_a.name = "智谱".into();
+    api_a.gateway_id = Some("a1b2c3d4-0000".into());
+    api_a.base_url = Some("https://a.example.com/v1".into());
+    api_a.has_key = true;
+    let list = vec![off, api_a];
+
+    // 原本全局是 api-a，用户在 Codex 里把 model_provider 改回 openai（保留了中转残留项）→ 认出切回官方
+    let switched_to_off = "model_provider = \"openai\"\nweb_search = \"disabled\"\n[model_providers.custom]\nname = \"Mesa · 智谱\"\nbase_url = \"https://a.example.com/v1\"\n";
+    assert_eq!(
+        codex_external_switch_match_from(switched_to_off, &list, "api-a", |_| None).as_deref(),
+        Some("off-1")
+    );
+    // 原本全局是 off-1，用户在 Codex 里把 model_provider 切回 Mesa 的 custom → 认出 api-a
+    let switched_to_api = "model_provider = \"custom\"\n[model_providers.custom]\nname = \"Mesa · 智谱\"\nbase_url = \"https://a.example.com/v1\"\n";
+    assert_eq!(
+        codex_external_switch_match_from(switched_to_api, &list, "off-1", |_| None).as_deref(),
+        Some("api-a")
+    );
+    // 原本全局是 api-a，仍是 custom（比如别的键被改坏了）→ 不掩盖漂移
+    assert_eq!(
+        codex_external_switch_match_from(switched_to_api, &list, "api-a", |_| None),
+        None
+    );
+    // 原本全局是 api-a，用户在 Codex 里切到了同一网关的 ccode-<短id> 块 → 认出 api-a
+    let switched_to_ccode = "model_provider = \"ccode-a1b2c3d4\"\n[model_providers.ccode-a1b2c3d4]\nname = \"Mesa · 智谱\"\nbase_url = \"https://a.example.com/v1\"\n";
+    assert_eq!(
+        codex_external_switch_match_from(switched_to_ccode, &list, "api-a", |_| None).as_deref(),
+        Some("api-a")
+    );
 }
 

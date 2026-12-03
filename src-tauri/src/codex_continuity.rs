@@ -258,8 +258,27 @@ fn official_entries(codex_dir: &Path) -> Vec<Value> {
 
 // ===== 渠道定义块 =====
 
-fn is_mesa_block(item: &toml_edit::Item) -> bool {
-    item.get("name").and_then(|v| v.as_str()) == Some("Mesa")
+/// 写进 Codex `[model_providers.<id>].name` 的展示名：保留 `Mesa` 前缀（供识别），带上网关 / 连接名便于在 Codex 里区分
+pub(crate) fn mesa_provider_display_name(label: &str) -> String {
+    let clean: String = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() || clean == "Mesa" {
+        "Mesa".to_string()
+    } else if clean.starts_with("Mesa · ") {
+        clean
+    } else {
+        format!("Mesa · {clean}")
+    }
+}
+
+/// 是否是 Mesa 写下的 Codex 渠道显示名（兼容旧版 `"Mesa"` 与新版 `"Mesa · <名>"`）
+pub(crate) fn is_mesa_provider_name(name: &str) -> bool {
+    name == "Mesa" || name.starts_with("Mesa · ")
+}
+
+pub(crate) fn is_mesa_block(item: &toml_edit::Item) -> bool {
+    item.get("name")
+        .and_then(|v| v.as_str())
+        .is_some_and(is_mesa_provider_name)
 }
 
 fn auth_table(helper: &Path, gateway_id: &str) -> toml_edit::Table {
@@ -295,7 +314,7 @@ pub(crate) fn shared_block_command_auth(config: &str, helper: &Path, gateway_id:
 fn provider_block(gw: &GwLite, helper: &Path) -> toml_edit::Table {
     use toml_edit::value;
     let mut blk = toml_edit::Table::new();
-    blk["name"] = value("Mesa");
+    blk["name"] = value(mesa_provider_display_name(&gw.name));
     blk["base_url"] = value(gw.base_url.as_str());
     blk["wire_api"] = value("responses");
     if let Some(secs) = gw.timeout_secs {
@@ -542,13 +561,13 @@ pub(crate) fn layer(config: &str, head: &Head, inp: &Inputs) -> Result<LayerOut,
 /// 按磁盘现状判断默认是谁（「补齐」与启动刷新用；设为全局时调用方自己知道）
 pub(crate) fn disk_head(doc: &toml_edit::DocumentMut, relay_head: impl FnOnce() -> Option<Vec<Value>>) -> Head {
     let shared = crate::global_config::CODEX_GLOBAL_PROVIDER;
-    match doc.get("model_provider").and_then(|v| v.as_str()) {
+    match doc.get("model_provider").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
         None => Head::Official,
         Some(p) if p == OFFICIAL => Head::Official,
-        Some(p) if p == shared => {
+        Some(p) if p == shared || provider_id::short_id_from_provider(p).is_some() => {
             let mesa = doc
                 .get("model_providers")
-                .and_then(|t| t.get(shared))
+                .and_then(|t| t.get(p))
                 .is_some_and(is_mesa_block);
             match (mesa, relay_head()) {
                 (true, Some(entries)) => Head::Relay(entries),
@@ -556,6 +575,128 @@ pub(crate) fn disk_head(doc: &toml_edit::DocumentMut, relay_head: impl FnOnce() 
             }
         }
         Some(_) => Head::Foreign,
+    }
+}
+
+/// 在同一网关的多条 Codex API 绑定里挑出最对得上当前磁盘状态的那一条：
+/// 优先上次记录的 `preferred_id` → 含磁盘顶层 `model` 的绑定 → 首条可用绑定
+fn pick_codex_binding_for_gateway(
+    profiles: &[Profile],
+    gateway_id: &str,
+    preferred_id: Option<&str>,
+    disk_model: Option<&str>,
+) -> Option<String> {
+    let cands: Vec<&Profile> = profiles
+        .iter()
+        .filter(|p| {
+            p.agent == "codex"
+                && p.account_type != AccountType::Official
+                && !p.no_auth
+                && !p.slot_missing
+                && p.gateway_id.as_deref() == Some(gateway_id)
+        })
+        .collect();
+    if cands.is_empty() {
+        return None;
+    }
+    if let Some(pref) = preferred_id {
+        if let Some(hit) = cands.iter().find(|p| p.id == pref) {
+            return Some(hit.id.clone());
+        }
+    }
+    if let Some(m) = disk_model.filter(|s| !s.is_empty()) {
+        if let Some(hit) = cands.iter().find(|p| p.models.iter().any(|x| x == m)) {
+            return Some(hit.id.clone());
+        }
+    }
+    cands.first().map(|p| p.id.clone())
+}
+
+/// 根据磁盘 `~/.codex/config.toml` 当前的顶层 `model_provider`，认出它对应 Mesa 里的哪一条 Codex 连接。
+/// 用于识别用户在 Codex 客户端 / TUI（0.168+）内自己切回官方或切到另一条 Mesa 渠道的场景：
+/// - 顶层 `model_provider` 缺省或 `"openai"`（且无 `openai_base_url` 改道）→ 默认目录官方账号；
+/// - `"custom"` 且 `[model_providers.custom]` 是 Mesa 写的块 → 按 `auth.args` / 地址与密钥认网关；
+/// - `ccode-<短id>` 且块存在、是 Mesa 写的 → 按短 id 认网关；
+/// - 其余（cc-switch、手写第三方、`openai_base_url` 改道等）一律返回 `None`，绝不误认。
+pub(crate) fn resolve_disk_active_profile(
+    config: &str,
+    profiles: &[Profile],
+    preferred_id: Option<&str>,
+    key_of: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let doc = crate::global_config::parse_toml_doc(Some(config)).ok()?;
+    let active_provider = doc
+        .get("model_provider")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let disk_model = doc.get("model").and_then(|v| v.as_str()).map(str::trim);
+    match active_provider {
+        None | Some(OFFICIAL) => {
+            if doc
+                .get("openai_base_url")
+                .and_then(|v| v.as_str())
+                .is_some_and(|u| !u.trim().is_empty())
+            {
+                return None;
+            }
+            let officials: Vec<&Profile> = profiles
+                .iter()
+                .filter(|p| {
+                    p.agent == "codex"
+                        && p.account_type == AccountType::Official
+                        && p.official_isolated_dir().is_none()
+                })
+                .collect();
+            if let Some(pref) = preferred_id {
+                if let Some(hit) = officials.iter().find(|p| p.id == pref) {
+                    return Some(hit.id.clone());
+                }
+            }
+            officials.first().map(|p| p.id.clone())
+        }
+        Some(p) if p == crate::global_config::CODEX_GLOBAL_PROVIDER => {
+            let blk = doc.get("model_providers")?.get(p)?;
+            if !is_mesa_block(blk) {
+                return None;
+            }
+            let gws = gateways_from(profiles);
+            let gid = if let Some(args) = blk.get("auth").and_then(|a| a.get("args")).and_then(|a| a.as_array()) {
+                if args.get(0).and_then(|v| v.as_str()) == Some(TOKEN_SUBCOMMAND) {
+                    args.get(1).and_then(|v| v.as_str()).map(str::to_string)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+            .or_else(|| {
+                let url = blk.get("base_url")?.as_str()?.trim_end_matches('/');
+                let same: Vec<&GwLite> = gws.iter().filter(|g| g.base_url.trim_end_matches('/') == url).collect();
+                if same.len() == 1 {
+                    return Some(same[0].gateway_id.clone());
+                }
+                if same.len() > 1 {
+                    let bearer = blk.get("experimental_bearer_token")?.as_str()?;
+                    return same
+                        .into_iter()
+                        .find(|g| key_of(&g.gateway_id).as_deref() == Some(bearer))
+                        .map(|g| g.gateway_id.clone());
+                }
+                None
+            })?;
+            pick_codex_binding_for_gateway(profiles, &gid, preferred_id, disk_model)
+        }
+        Some(p) if provider_id::short_id_from_provider(p).is_some() => {
+            let blk = doc.get("model_providers")?.get(p)?;
+            if !is_mesa_block(blk) {
+                return None;
+            }
+            let gws = gateways_from(profiles);
+            let gw = gws.iter().find(|g| g.matches(p))?;
+            pick_codex_binding_for_gateway(profiles, &gw.gateway_id, preferred_id, disk_model)
+        }
+        Some(_) => None,
     }
 }
 
@@ -679,9 +820,15 @@ pub(crate) fn refresh_on_startup(store: &crate::profiles::ProfileStore) {
     let profiles = store.list().unwrap_or_default();
     let Ok(inp) = Inputs::gather(&codex_dir, &profiles) else { return };
     let head = disk_head(&doc, || {
-        let id = crate::settings::read_current().active_global_profiles?.get("codex").cloned()?;
+        let recorded = crate::settings::read_current()
+            .active_global_profiles
+            .and_then(|m| m.get("codex").cloned());
+        let id = resolve_disk_active_profile(&text, &profiles, recorded.as_deref(), |gid| {
+            crate::profiles::read_key_file_only(gid).ok().flatten()
+        })
+        .or(recorded)?;
         let p = crate::global_config::profile_for_write(store, &id).ok()?;
-        Some(relay_head_entries(&p))
+        (p.account_type != AccountType::Official).then(|| relay_head_entries(&p))
     });
     // 只刷目录文件：渠道定义的增减要用户点了才写
     let mut no_new_blocks = inp;
@@ -747,6 +894,7 @@ mod tests {
         let out = layer(RELAY_DISK, &Head::Relay(vec![head_entry("ds")]), &inp).unwrap();
         let doc: toml_edit::DocumentMut = out.config.parse().unwrap();
         let blk = &doc["model_providers"]["ccode-a1b2c3d4"];
+        assert_eq!(blk["name"].as_str(), Some("Mesa · relayA"));
         assert_eq!(blk["base_url"].as_str(), Some("https://relayA.example.com/v1"));
         assert_eq!(blk["auth"]["command"].as_str(), Some("/cfg/ccode/bin/mesa_helper"));
         let args: Vec<_> = blk["auth"]["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
@@ -949,5 +1097,118 @@ mod tests {
         assert!(is_global_catalog(r"C:\Users\x\AppData\Roaming\ccode\catalogs\codex-global.json"));
         assert!(!is_global_catalog("/a/ccode/catalogs/codex-p1.json"));
         assert!(!is_mesa_catalog("/x/cc-switch-model-catalog.json"));
+    }
+
+    #[test]
+    fn mesa_provider_name_format_and_recognition() {
+        assert_eq!(mesa_provider_display_name(""), "Mesa");
+        assert_eq!(mesa_provider_display_name("   "), "Mesa");
+        assert_eq!(mesa_provider_display_name("Mesa"), "Mesa");
+        assert_eq!(mesa_provider_display_name("智谱"), "Mesa · 智谱");
+        assert_eq!(mesa_provider_display_name("Mesa · 智谱"), "Mesa · 智谱");
+        assert_eq!(mesa_provider_display_name("My\n  Relay"), "Mesa · My Relay");
+        assert!(is_mesa_provider_name("Mesa"));
+        assert!(is_mesa_provider_name("Mesa · 智谱"));
+        assert!(!is_mesa_provider_name("cc-switch"));
+        assert!(!is_mesa_provider_name("MesaCustom"));
+    }
+
+    fn test_profile(id: &str, name: &str, account_type: AccountType) -> Profile {
+        Profile {
+            id: id.into(),
+            agent: "codex".into(),
+            name: name.into(),
+            account_type,
+            no_auth: false,
+            protocol: None,
+            api_backend: None,
+            base_url: None,
+            models: vec![],
+            role_models: Default::default(),
+            extra_env: Default::default(),
+            request_policy: Default::default(),
+            key_hint: None,
+            model: None,
+            last_used_at: None,
+            has_key: false,
+            gateway_id: None,
+            slot_missing: false,
+            connection_status: String::new(),
+            model_sync_status: String::new(),
+            model_sync_note: None,
+            provider_override: None,
+            official_ref: None,
+        }
+    }
+
+    #[test]
+    fn resolve_disk_active_profile_recognizes_external_codex_switches() {
+        let mut p_off = test_profile("p-off", "官方账号", AccountType::Official);
+        p_off.official_ref = Some(crate::official_accounts::OfficialAccountRef::default());
+        let mut p_iso = test_profile("p-iso", "小号", AccountType::Official);
+        p_iso.official_ref = Some(crate::official_accounts::OfficialAccountRef {
+            mode: crate::official_accounts::OfficialAccountMode::IsolatedDir,
+            local_dir_id: Some("codex-alt".into()),
+            ..Default::default()
+        });
+        let mut p_a = test_profile("p-a", "智谱", AccountType::Api);
+        p_a.gateway_id = Some("a1b2c3d4-0000".into());
+        p_a.base_url = Some("https://relayA.example.com/v1".into());
+        p_a.has_key = true;
+        p_a.models = vec!["glm-5.3".into()];
+        let mut p_b = test_profile("p-b", "Zeta", AccountType::Api);
+        p_b.gateway_id = Some("bbbbbbbb-0000".into());
+        p_b.base_url = Some("https://relayB.example.com/v1".into());
+        p_b.has_key = true;
+        p_b.models = vec!["gpt-6.2-sol".into()];
+        let list = vec![p_iso, p_off, p_a, p_b];
+
+        // 切回官方（缺省或显式 openai）：只命中默认官方号，不命中隔离官方号
+        assert_eq!(
+            resolve_disk_active_profile("model = \"gpt-6.2-sol\"\n", &list, Some("p-a"), |_| None).as_deref(),
+            Some("p-off")
+        );
+        assert_eq!(
+            resolve_disk_active_profile("model_provider = \"openai\"\nweb_search = \"disabled\"\n", &list, Some("p-a"), |_| None).as_deref(),
+            Some("p-off")
+        );
+        // 有 openai_base_url 改道不算官方
+        assert_eq!(
+            resolve_disk_active_profile("model_provider = \"openai\"\nopenai_base_url = \"https://proxy/v1\"\n", &list, Some("p-a"), |_| None),
+            None
+        );
+        // 切到 Mesa 写的 custom（auth.args 精确认网关）
+        let cfg_custom_auth = r#"model_provider = "custom"
+[model_providers.custom]
+name = "Mesa · Zeta"
+base_url = "https://relayB.example.com/v1"
+[model_providers.custom.auth]
+command = "/cfg/bin/mesa_helper"
+args = ["codex-token", "bbbbbbbb-0000"]
+"#;
+        assert_eq!(
+            resolve_disk_active_profile(cfg_custom_auth, &list, Some("p-off"), |_| None).as_deref(),
+            Some("p-b")
+        );
+        // 切到 Mesa 续聊层补进来的 ccode-<短id> 渠道
+        let cfg_ccode = r#"model_provider = "ccode-a1b2c3d4"
+[model_providers.ccode-a1b2c3d4]
+name = "Mesa · 智谱"
+base_url = "https://relayA.example.com/v1"
+"#;
+        assert_eq!(
+            resolve_disk_active_profile(cfg_ccode, &list, Some("p-b"), |_| None).as_deref(),
+            Some("p-a")
+        );
+        // disk_head 同样认出 Mesa 的 ccode-<短id> 渠道
+        let doc_ccode: toml_edit::DocumentMut = cfg_ccode.parse().unwrap();
+        assert!(matches!(disk_head(&doc_ccode, || Some(vec![head_entry("glm-5.3")])), Head::Relay(_)));
+        // cc-switch / 手写渠道绝不误认
+        let cfg_foreign = r#"model_provider = "custom"
+[model_providers.custom]
+name = "cc-switch"
+base_url = "https://relayA.example.com/v1"
+"#;
+        assert_eq!(resolve_disk_active_profile(cfg_foreign, &list, Some("p-a"), |_| None), None);
     }
 }

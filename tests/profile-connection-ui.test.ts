@@ -234,3 +234,12 @@ test("连接冲突分档：非 API 全局时的外部残留照常报 residual，
   assert.equal(agy?.kind, "residual");
   assert.equal(agy?.officialProfileId, "agy-1");
 });
+
+test("effectiveGlobalProfileId 优先采用后端认出的外部切回连接，否则回落上次记录", async () => {
+  const { effectiveGlobalProfileId } = await import("../src/profile-connection-ui.ts");
+  assert.equal(effectiveGlobalProfileId("api-1", null), "api-1");
+  assert.equal(effectiveGlobalProfileId("api-1", { activeProfileId: null }), "api-1");
+  assert.equal(effectiveGlobalProfileId("api-1", { activeProfileId: "off-1" }), "off-1");
+  assert.equal(effectiveGlobalProfileId(null, { activeProfileId: "api-2" }), "api-2");
+  assert.equal(effectiveGlobalProfileId(undefined, undefined), null);
+});

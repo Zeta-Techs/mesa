@@ -19,6 +19,12 @@ pub struct GlobalDriftDto {
     pub status: String,
     pub files: Vec<String>,
     pub message: Option<String>,
+    /// 磁盘默认渠道被用户在外部（如 Codex 客户端内）切到另一条 Mesa 已有连接时，返回实际命中的连接 id
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_profile_id: Option<String>,
+    /// 为 true 表示由外部切到该连接（未经过 Mesa 完整重刷辅助项）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switched_externally: Option<bool>,
 }
 
 impl DriftKind {
@@ -117,6 +123,8 @@ pub fn classify(
             status: DriftKind::NeverWritten.as_str().into(),
             files: Vec::new(),
             message: None,
+            active_profile_id: None,
+            switched_externally: None,
         };
     }
     if let Some(message) = plan_error {
@@ -124,6 +132,8 @@ pub fn classify(
             status: DriftKind::Error.as_str().into(),
             files: Vec::new(),
             message: Some(message),
+            active_profile_id: None,
+            switched_externally: None,
         };
     }
     if drifted_files.is_empty() {
@@ -131,12 +141,16 @@ pub fn classify(
             status: DriftKind::Matches.as_str().into(),
             files: Vec::new(),
             message: None,
+            active_profile_id: None,
+            switched_externally: None,
         }
     } else {
         GlobalDriftDto {
             status: DriftKind::Drifted.as_str().into(),
             files: drifted_files,
             message: None,
+            active_profile_id: None,
+            switched_externally: None,
         }
     }
 }

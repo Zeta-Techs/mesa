@@ -93,7 +93,7 @@ pub struct GlobalApplyResultDto {
 pub const CODEX_SET_GLOBAL_CONFLICT: &str = "\
 这会把 ChatGPT 和外部 Codex 的默认渠道切到此连接。\n\
 \n\
-当前 config.toml 里已有 cc-switch 的配置（custom 渠道或它的模型目录），或本机装着 cc-switch。Mesa 也写在 custom 这个渠道名下（两边的对话在客户端侧栏里归在一处），写入会整块换掉 cc-switch 当前写在那里的连接；不要两边同时改默认渠道。\n\
+当前 config.toml 里已有 cc-switch 的配置（custom 渠道或它的模型目录），或本机装着 cc-switch。Mesa 也写在 custom 这个渠道名下（兼顾旧版客户端与命令行会话列表），写入会整块换掉 cc-switch 当前写在那里的连接；不要两边同时改默认渠道。\n\
 \n\
 要在 Codex 客户端里续 Mesa 开的对话，用对话页的「在 Codex 客户端打开」（缺渠道定义时会当场补写），不必设为全局。\n\
 \n\
@@ -134,7 +134,7 @@ pub fn codex_other_switcher_marks(config: &str) -> bool {
     let official_shape = name == Some("OpenAI")
         && blk.get("requires_openai_auth").and_then(|v| v.as_bool()) == Some(true)
         && blk.get("base_url").is_none();
-    !(name == Some("Mesa") || official_shape)
+    !(name.is_some_and(crate::codex_continuity::is_mesa_provider_name) || official_shape)
 }
 
 pub fn cc_switch_dir_present(home: &std::path::Path) -> bool {
@@ -1173,6 +1173,7 @@ fn replace_codex_global_provider(
 
 fn patch_codex_config(
     existing: Option<&str>,
+    provider_label: &str,
     base_url: Option<&str>,
     model: Option<&str>,
     catalog: Option<&std::path::Path>,
@@ -1185,7 +1186,7 @@ fn patch_codex_config(
         t.remove(crate::provider_id::LEGACY);
     }
     let mut blk = toml_edit::Table::new();
-    blk["name"] = value("Mesa");
+    blk["name"] = value(crate::codex_continuity::mesa_provider_display_name(provider_label));
     if let Some(u) = base_url {
         blk["base_url"] = value(u);
     }
@@ -1367,6 +1368,7 @@ fn patch_codex_config_official(existing: Option<&str>) -> Result<String, String>
 /// 认证与「设为全局」同一条：experimental_bearer_token，不写 auth.json。
 fn patch_codex_config_register(
     existing: Option<&str>,
+    provider_label: &str,
     base_url: Option<&str>,
     provider_id: &str,
     key: &str,
@@ -1375,7 +1377,7 @@ fn patch_codex_config_register(
     let mut doc = parse_toml_doc(existing)?;
     let providers = sub_table(doc.as_item_mut(), "model_providers")?;
     let blk = sub_table(providers, provider_id)?;
-    blk["name"] = value("Mesa");
+    blk["name"] = value(crate::codex_continuity::mesa_provider_display_name(provider_label));
     if let Some(u) = base_url {
         blk["base_url"] = value(u);
     }
@@ -2651,12 +2653,57 @@ fn is_official(profile: &Profile) -> bool {
     profile.account_type == crate::profiles::AccountType::Official
 }
 
+/// 升级平滑：老版 Mesa 写进 `[model_providers.custom]` 的展示名是 `"Mesa"`，新版写成 `"Mesa · <名>"`；
+/// 磁盘上还是旧 `"Mesa"` 时不报「外部改过」（cc-switch / 其他非 Mesa 名字照旧报漂移）。
+fn align_codex_legacy_name(planned: &str, live: &str) -> String {
+    let Ok(live_doc) = parse_toml_doc(Some(live)) else {
+        return planned.to_string();
+    };
+    let live_legacy = live_doc
+        .get("model_providers")
+        .and_then(|p| p.get(CODEX_GLOBAL_PROVIDER))
+        .and_then(|b| b.get("name"))
+        .and_then(|v| v.as_str())
+        == Some("Mesa");
+    if !live_legacy {
+        return planned.to_string();
+    }
+    let Ok(mut doc) = parse_toml_doc(Some(planned)) else {
+        return planned.to_string();
+    };
+    if let Some(blk) = doc
+        .get_mut("model_providers")
+        .and_then(|p| p.get_mut(CODEX_GLOBAL_PROVIDER))
+        .and_then(|b| b.as_table_mut())
+    {
+        if blk
+            .get("name")
+            .and_then(|v| v.as_str())
+            .is_some_and(crate::codex_continuity::is_mesa_provider_name)
+        {
+            blk["name"] = toml_edit::value("Mesa");
+        }
+    }
+    doc.to_string()
+}
+
 /// 计划与磁盘是否一致：官方整份比、API 子集比（用户层的选择键不比，见 drift_plans）。
 fn plans_match_disk(profile: &Profile, plans: &[PlannedWrite]) -> bool {
     if is_official(profile) {
         disk_equals_plans(plans)
     } else {
-        disk_matches_plans(&drift_plans(profile, plans))
+        let adjusted: Vec<PlannedWrite> = drift_plans(profile, plans)
+            .into_iter()
+            .map(|mut p| {
+                if profile.agent == "codex" && p.tag == "config.toml" {
+                    if let Ok(Some(live)) = read_existing(&p.path) {
+                        p.content = align_codex_legacy_name(&p.content, &live);
+                    }
+                }
+                p
+            })
+            .collect();
+        disk_matches_plans(&adjusted)
     }
 }
 
@@ -2785,8 +2832,18 @@ fn codex_continuity_layer(
         return Ok(None);
     };
     let doc = parse_toml_doc(Some(&text))?;
-    let head = cc::disk_head(&doc, || active.map(cc::relay_head_entries));
     let inp = cc::Inputs::gather(&dir, profiles)?;
+    let resolved_relay = || {
+        let disk_profile = cc::resolve_disk_active_profile(
+            &text,
+            profiles,
+            active.map(|p| p.id.as_str()),
+            inp.key_of,
+        )
+        .and_then(|id| profiles.iter().find(|p| p.id == id && !is_official(p)));
+        disk_profile.or(active).map(cc::relay_head_entries)
+    };
+    let head = cc::disk_head(&doc, resolved_relay);
     let out = cc::layer(&text, &head, &inp)?;
     Ok(Some((text, out, head, inp)))
 }
@@ -2919,6 +2976,7 @@ fn plan_writes(
             let key = key.ok_or("该配置没有已保存的密钥")?;
             let content = patch_codex_config(
                 read_existing(&path)?.as_deref(),
+                &profile.name,
                 base_url,
                 model,
                 catalog.as_deref(),
@@ -3360,12 +3418,12 @@ fn preview_plans(
     }
 }
 
-/// 写入后什么时候生效。Codex 一句按 2026-10-28 隔离 CODEX_HOME 实测（客户端同款 app-server 0.164）：
-/// 新建对话每次重读 config.toml 的渠道；已开对话沿用旧渠道；模型目录与侧栏历史（只列启动时默认渠道
-/// 的对话）只在启动时定。客户端另自带模型选择与预热对话，故对客户端仍说「重启」。
+/// 写入后什么时候生效。Codex 一句按 2026-12-03 实测（桌面端 26.1123 / 内置 0.173）：
+/// 新建对话每次重读 config.toml 的渠道；模型目录只在客户端启动时读，故仍提示重启客户端；
+/// 新版桌面端侧栏走全渠道本地总目录、老对话按各自原渠道续聊，旧版客户端与命令行 resume 列表仍只列当前默认渠道。
 fn restart_note(agent: &str) -> &'static str {
     if agent == "codex" {
-        "Mesa 不用重启。外部终端新开的 Codex 会话走新配置，已开着的不变。Codex 客户端请重启：不重启时新建对话虽会换渠道，但模型列表和客户端记住的模型还是旧的。各条 API 连接共用 custom 这一个渠道名，在它们之间切换，客户端侧栏里的对话不会被藏起来；官方账号的对话单独归在 ChatGPT 自己的渠道下，中转连接上跑过的老对话要接着聊，先切回那条连接（中转留下的历史官方接口不收）。"
+        "Mesa 不用重启。外部终端新开的 Codex 会话走新配置，已开着的不变。Codex 客户端请重启以刷新模型列表。各条 API 连接共用 custom 渠道名，官方账号单独走 ChatGPT 官方渠道且不改官方登录；新版 Codex 桌面端侧栏会同时显示两边对话并按原渠道续聊（旧版客户端或命令行 resume 列表仍只显示当前默认渠道）。"
     } else {
         "Mesa 不用重启。外部终端里新开的会话读新配置，已经开着的不会自动重读，需要新开才会生效。"
     }
@@ -4086,6 +4144,36 @@ pub(crate) fn display_path(home: &Path, path: &Path) -> String {
     }
 }
 
+/// 纯判定：用户在 Codex 客户端 / TUI（0.168+）内直接切了默认渠道时，识别磁盘上生效的 Mesa 连接。
+/// 仅在确实切到另一条连接、或从共用 `custom` 切到了同一网关的 Mesa `ccode-<短id>` 块时返回 `Some(profile_id)`；
+/// 同一渠道内的其余改动（比如删了模型目录）不掩盖，仍交由漂移提醒。
+fn codex_external_switch_match_from(
+    config_text: &str,
+    profiles: &[Profile],
+    recorded_id: &str,
+    key_of: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let matched = crate::codex_continuity::resolve_disk_active_profile(
+        config_text,
+        profiles,
+        Some(recorded_id),
+        key_of,
+    )?;
+    if matched != recorded_id {
+        return Some(matched);
+    }
+    let disk_provider = parse_toml_doc(Some(config_text))
+        .ok()
+        .and_then(|doc| doc.get("model_provider").and_then(|v| v.as_str()).map(str::to_string));
+    if disk_provider
+        .as_deref()
+        .is_some_and(|p| crate::provider_id::short_id_from_provider(p).is_some())
+    {
+        return Some(matched);
+    }
+    None
+}
+
 pub(crate) fn drift_status(store: &ProfileStore, agent: &str) -> crate::drift::GlobalDriftDto {
     let settings = crate::settings::read_current();
     let Some(pid) = settings
@@ -4117,6 +4205,21 @@ pub(crate) fn drift_status(store: &ProfileStore, agent: &str) -> crate::drift::G
     for p in &plans {
         if !plans_match_disk(&profile, std::slice::from_ref(p)) {
             drifted.push(p.tag.to_string());
+        }
+    }
+    if agent == "codex" && !drifted.is_empty() {
+        if let (Ok(Some(text)), Ok(profiles)) = (read_existing(&codex_dir(&home).join("config.toml")), store.list()) {
+            if let Some(matched_id) = codex_external_switch_match_from(&text, &profiles, &pid, |gid| {
+                crate::profiles::read_key_file_only(gid).ok().flatten()
+            }) {
+                return crate::drift::GlobalDriftDto {
+                    status: "matches".into(),
+                    files: Vec::new(),
+                    message: None,
+                    active_profile_id: Some(matched_id),
+                    switched_externally: Some(true),
+                };
+            }
         }
     }
     crate::drift::classify(false, None, drifted)
@@ -4308,7 +4411,7 @@ pub(crate) fn register_codex_client_provider_named(
         Some(helper) if profile.gateway_id.is_some() => {
             crate::codex_continuity::register_block(existing.as_deref(), &block_name, &profile, &helper)?
         }
-        _ => patch_codex_config_register(existing.as_deref(), profile.base_url.as_deref(), &block_name, &key)?,
+        _ => patch_codex_config_register(existing.as_deref(), &profile.name, profile.base_url.as_deref(), &block_name, &key)?,
     };
     let plans = vec![PlannedWrite { tag: "config.toml", path: cfg_path.clone(), content }];
     let backups_dir = backups_root()?.join("codex");
@@ -4382,7 +4485,14 @@ fn drift_files(
     let mut files = Vec::new();
     for plan in &plans {
         let live = read_existing(&plan.path)?;
-        let mesa = flatten_content(&plan.path, &plan.content);
+        let planned_text = if !official && profile.agent == "codex" && plan.tag == "config.toml" {
+            live.as_deref()
+                .map(|t| align_codex_legacy_name(&plan.content, t))
+                .unwrap_or_else(|| plan.content.clone())
+        } else {
+            plan.content.clone()
+        };
+        let mesa = flatten_content(&plan.path, &planned_text);
         let disk = live
             .as_deref()
             .map(|t| flatten_content(&plan.path, t))

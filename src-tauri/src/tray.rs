@@ -144,6 +144,8 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
         let recorded = active.get(agent).cloned();
         let drift = global_config::drift_status(&store, agent);
         let drifted = drift.status == "drifted";
+        let external_match = drift.active_profile_id.clone();
+        let effective_recorded = external_match.as_deref().or(recorded.as_deref());
         let mut dry_any_ok = false;
         let mut dry_failed = false;
         let mut checks = Vec::new();
@@ -160,8 +162,15 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
                 Some(false) => dry_failed = true,
                 None => {}
             }
+            // 用户在 Codex 客户端里切到 Mesa 已知连接时，dry-run 完整计划可能因辅助项未同步而返回 false，
+            // 但 drift.active_profile_id 已准确认出当前生效的连接，这里同步勾选
+            let ext_hit = external_match.as_deref() == Some(p.id.as_str());
+            if ext_hit {
+                dry_any_ok = true;
+            }
             let checked = matched == Some(true)
-                || (matched.is_none() && recorded.as_deref() == Some(p.id.as_str()));
+                || ext_hit
+                || (matched.is_none() && effective_recorded == Some(p.id.as_str()));
             let mut label = if p.slot_missing && p.account_type != AccountType::Official {
                 format!("{}（缺槽）", p.name)
             } else if agy_api_only_launch {
@@ -169,7 +178,7 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
             } else {
                 p.name.clone()
             };
-            if drifted && recorded.as_deref() == Some(p.id.as_str()) {
+            if drifted && effective_recorded == Some(p.id.as_str()) {
                 label.push_str("（已被外部修改）");
             }
             let enabled = set_global_ok && !p.slot_missing && !agy_api_only_launch;
@@ -197,7 +206,7 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
             .map_err(|e| e.to_string())?;
             sub_items.push(Box::new(line));
         }
-        if let Some(pid) = recorded.as_deref() {
+        if let Some(pid) = effective_recorded {
             if let Some(p) = list.iter().find(|x| x.id == pid) {
                 let cost_txt = p
                     .gateway_id

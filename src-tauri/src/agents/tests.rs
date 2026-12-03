@@ -3269,10 +3269,11 @@ fn codex_launch_skips_env_key_when_disk_block_takes_token_from_command() {
     .unwrap();
     assert!(codex_disk_provider_has_auth(Some(&cfg), "ccode-a1b2c3d4"));
     assert!(!codex_disk_provider_has_auth(Some(&cfg), "ccode-ffffffff"));
-    let with = codex_inline_provider_args("https://r/v1", "CODEX_API_KEY", "ccode-a1b2c3d4", true).join(" ");
-    assert!(!with.contains("env_key") && with.contains("base_url"));
-    let without = codex_inline_provider_args("https://r/v1", "CODEX_API_KEY", "ccode-a1b2c3d4", false).join(" ");
+    let with = codex_inline_provider_args("https://r/v1", "CODEX_API_KEY", "ccode-a1b2c3d4", "智谱", true).join(" ");
+    assert!(!with.contains("env_key") && with.contains("base_url") && with.contains(r#"name="Mesa · 智谱""#));
+    let without = codex_inline_provider_args("https://r/v1", "CODEX_API_KEY", "ccode-a1b2c3d4", "My \"Relay\"", false).join(" ");
     assert!(without.contains(r#"env_key="CODEX_API_KEY""#));
+    assert!(without.contains(r#"name="Mesa · My \"Relay\"""#), "展示名含引号时应合法 TOML 转义: {without}");
 }
 
 #[test]

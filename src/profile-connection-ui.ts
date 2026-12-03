@@ -233,3 +233,18 @@ export function secretLikeEnvKeys(text: string): string[] {
   }
   return out;
 }
+
+/**
+ * 某家 Agent 当前实际在外部生效的全局连接 ID：
+ * 优先取后端从磁盘认出的 `drift.activeProfileId`（用户在 Codex 内置切换里改回官方或另一条 Mesa 渠道时），
+ * 没有时回落 Mesa 上次写入记录 `recordedId`。
+ */
+export function effectiveGlobalProfileId(
+  recordedId: string | null | undefined,
+  drift?: { activeProfileId?: string | null } | null,
+): string | null {
+  const matched = drift?.activeProfileId?.trim();
+  if (matched) return matched;
+  const recorded = recordedId?.trim();
+  return recorded || null;
+}

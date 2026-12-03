@@ -219,6 +219,10 @@ export interface GlobalDriftDto {
   status: "matches" | "drifted" | "neverWritten" | "error" | string;
   files: string[];
   message: string | null;
+  /** 用户在外部（如 Codex 客户端内）切到另一条 Mesa 已有连接时，后端认出的实际生效连接 id */
+  activeProfileId?: string | null;
+  /** 为 true 表示由外部切到该连接（尚未经 Mesa 重新同步完整辅助项） */
+  switchedExternally?: boolean | null;
 }
 
 /** Codex 客户端续聊体检（codex_client_continuity）：哪些对话在客户端里接不上、补齐能救几条 */

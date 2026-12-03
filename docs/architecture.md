@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-03 · 新版 Codex 客户端适配：保留共用 `custom` 兼容口径，补齐渠道展示名与客户端内切回识别
+
+基于本机 ChatGPT.app `26.1123.92249`（随包 `codex-cli 0.173.0-alpha.4.1`）源码与隔离 `CODEX_HOME` 双假网关实测确认：新版桌面客户端侧栏已通过 `codex.db` `local_thread_catalog`（`modelProviders: []`）同列全渠道本地会话，0.168+ 跨渠道续聊自动按会话记录的原渠道路由；但 `model_catalog_json` 仍全局覆盖含 `openai` 在内的 `model/list`，`auth.command` 仍与 `requires_openai_auth = true` 互斥，且旧版客户端与终端 `codex resume` 仍按默认渠道过滤。用户明确拍板：① **否决把 API 全局写入从共用 `custom` 拆成按网关 `ccode-<短id>`**，以兼容广大旧版客户端、终端 `codex resume` 与既有 `custom` / cc-switch 用户，并保留 `codex-global.json` 隐藏官方/老对话模型；② Mesa 写入 Codex `config.toml` 与内联 `-c` 的渠道展示名改为 `Mesa · <连接名>`（向后识别旧 `"Mesa"`，且漂移比对容忍旧盘 `"Mesa"` 不误报「外部改过」）；③ 新增 `codex_continuity::resolve_disk_active_profile` 与 `GlobalDriftDto.active_profile_id / switched_externally`，自动识别用户在 Codex 0.168+ 客户端/TUI 内切回官方或切到另一条 Mesa 渠道（连接页与托盘同步高亮生效项，不误报外部漂移、不暗写 `settings.json`，对 cc-switch/手写第三方绝不误认）；④ 同步更正 `restart_note`、冲突说明与说明书中关于侧栏隐藏与 0.166 拒续的过时表述（细则见 `docs/conventions/profiles.md` 与 `docs/agent-integration-matrix.md` §2）。
+
 ### 2026-12-02 · 项目群 P6「整件审」技术验证报告完成并已拍板维持逐步审（§15 第 75 条）
 
 按 `docs/design-expert-roster.md` §11 完成 P6 整件审技术验证并落盘 [`docs/report-p6-whole-item-review.md`](report-p6-whole-item-review.md)（只出报告、不动生产代码）。通过源码核对（`workspaces.rs`、`review-freeze.md`、`WorkspaceReviewView.tsx`）与真实双工作树 Git 实验，确认三项结构性限制：① 下游直接并入上游未保存分支时，PDF/数据/图表等非 Git 科研产物（口径 C）对下游不可见，恰恰卡住最高频的 `检索 → 精读` 补料链；② 在步骤常驻工作树上做未保存链式合并后整件退回，`reset` 会误伤用户手改，`revert -m 1` 会触发 Git 合并历史投毒；③ 串行写回主仓中途撞冲突会产生半保存态。用户已拍板采纳方案 A（2026-12-02「按推荐做」，§15 第 75 条）：现阶段维持「逐步审」为正式默认与唯一主路，不做整件审；纯文本增量链「临时影子工作树 + 集成预演合并」（方案 B）留作日后确有痛点时的独立备选，明确否决复用常驻分支（方案 C）。
