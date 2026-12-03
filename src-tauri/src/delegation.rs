@@ -383,20 +383,101 @@ pub(crate) fn set_group_subtable(doc: &mut toml_edit::DocumentMut, name: &str, t
 
 // ===== 封顶计算与授权判定（§8.3 / §26.5） =====
 
-fn today_prefix(iso: &str) -> &str {
-    iso.get(..10).unwrap_or(iso)
+/// 自动单超过这么久还没办完，不再占「同时在办」名额（人放着不管的单不能把自动委派永久锁死）
+const STALE_ORDER_HOURS: i64 = 72;
+
+fn parse_ts(iso: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    chrono::DateTime::parse_from_rfc3339(iso.trim()).ok()
 }
 
-fn active_auto_reworks(reworks: &[ReworkDto]) -> Vec<&ReworkDto> {
+/// 时间戳落在本机时区的哪一天（`now_iso` 是 UTC，直接截前 10 位会让「每天」在北京时间早 8 点翻篇）
+pub(crate) fn local_day_of(iso: &str) -> Option<chrono::NaiveDate> {
+    parse_ts(iso).map(|t| t.with_timezone(&chrono::Local).date_naive())
+}
+
+/// 是否是本机时区的「今天」：每日封顶（自动单 / 自动开轮 / 问事）统一用它
+pub(crate) fn is_local_today(iso: &str) -> bool {
+    local_day_of(iso) == Some(chrono::Local::now().date_naive())
+}
+
+/// 某步工作区在 `since` 之后有没有保存进项目（验收账本里的 pipeline_merge，goal_name 形如「<工作区名> / <分支>」）
+pub(crate) fn step_saved_since(
+    acceptances: &[crate::projects::AcceptanceLogEntry],
+    workspace_name: &str,
+    since: &str,
+) -> bool {
+    let ws = workspace_name.trim();
+    if ws.is_empty() {
+        return false;
+    }
+    let Some(since) = parse_ts(since) else {
+        return false;
+    };
+    let prefix = format!("{ws} / ");
+    acceptances.iter().any(|e| {
+        e.kind == crate::review_contract::KIND_PIPELINE_MERGE
+            && (e.goal_name.starts_with(&prefix) || e.goal_name == ws)
+            && parse_ts(&e.decided_at).is_some_and(|t| t >= since)
+    })
+}
+
+fn workspace_of_step<'a>(steps: &'a [StepDto], step_name: &str) -> Option<&'a str> {
+    steps
+        .iter()
+        .find(|s| s.name == step_name)
+        .map(|s| s.workspace_name.as_str())
+}
+
+/// 一张补料单是否还「在办」：没停、没放过期，且目标步保存之前、或链上还有步骤没开 / 开了还没保存。
+/// 只补一步（链为空）的单在目标步保存进项目后即算办完
+pub(crate) fn rework_in_progress(
+    r: &ReworkDto,
+    steps: &[StepDto],
+    acceptances: &[crate::projects::AcceptanceLogEntry],
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> bool {
+    if r.chain_state.stopped {
+        return false;
+    }
+    let Some(sent) = parse_ts(&r.sent_at) else {
+        return false;
+    };
+    if now.signed_duration_since(sent) > chrono::Duration::hours(STALE_ORDER_HOURS) {
+        return false;
+    }
+    let target_ws = if r.draft.to_workspace_name.trim().is_empty() {
+        workspace_of_step(steps, &r.draft.to_step).unwrap_or("")
+    } else {
+        r.draft.to_workspace_name.as_str()
+    };
+    if !step_saved_since(acceptances, target_ws, &r.sent_at) {
+        return true;
+    }
+    r.draft.chain.iter().any(|step| {
+        match r.chain_state.started.iter().find(|s| &s.step == step) {
+            None => true,
+            Some(start) if start.skipped => false,
+            Some(start) => !step_saved_since(
+                acceptances,
+                workspace_of_step(steps, step).unwrap_or(""),
+                &start.at,
+            ),
+        }
+    })
+}
+
+fn now_fixed() -> chrono::DateTime<chrono::FixedOffset> {
+    chrono::Local::now().fixed_offset()
+}
+
+fn active_auto_reworks_at(root: &Path, reworks: &[ReworkDto]) -> usize {
+    let steps = read_config_at(root).config.steps;
+    let acceptances = crate::projects::read_acceptance_log_at(root);
+    let now = now_fixed();
     reworks
         .iter()
-        .filter(|r| {
-            r.draft.auto
-                && !r.chain_state.stopped
-                && (r.draft.chain.is_empty()
-                    || r.chain_state.started.len() < r.draft.chain.len())
-        })
-        .collect()
+        .filter(|r| r.draft.auto && rework_in_progress(r, &steps, &acceptances, now))
+        .count()
 }
 
 pub(crate) fn count_global_active_auto_orders() -> usize {
@@ -408,7 +489,10 @@ pub(crate) fn count_global_active_auto_orders() -> usize {
     };
     projects
         .iter()
-        .map(|p| active_auto_reworks(&list_reworks_at(Path::new(&p.path))).len())
+        .map(|p| {
+            let root = Path::new(&p.path);
+            active_auto_reworks_at(root, &list_reworks_at(root))
+        })
         .sum()
 }
 
@@ -439,34 +523,33 @@ pub(crate) fn evaluate_auto_gate(
     }
 
     let reworks = list_reworks_at(root);
-    let now = now_iso();
-    let today = today_prefix(&now);
+    let steps = read_config_at(root).config.steps;
+    let acceptances = crate::projects::read_acceptance_log_at(root);
+    let now = now_fixed();
+    let in_progress: Vec<&ReworkDto> = reworks
+        .iter()
+        .filter(|r| rework_in_progress(r, &steps, &acceptances, now))
+        .collect();
 
-    // 每项目每天最多自动发 3 张单
+    // 每项目每天（本机时区）最多自动发 3 张单
     let today_auto = reworks
         .iter()
-        .filter(|r| r.draft.auto && today_prefix(&r.sent_at) == today)
+        .filter(|r| r.draft.auto && is_local_today(&r.sent_at))
         .count();
     if today_auto >= MAX_AUTO_ORDERS_PER_PROJECT_DAY {
         return Err(format!("今日自动发单已达 {MAX_AUTO_ORDERS_PER_PROJECT_DAY} 张上限"));
     }
 
-    // 只有一层（§26.3）：若发单方自己正在某条在办补料链上，禁止再自动提单
-    let active_chains: Vec<&ReworkDto> = reworks
-        .iter()
-        .filter(|r| !r.chain_state.stopped)
-        .collect();
-    let sender_on_active_chain = active_chains.iter().any(|r| {
-        (r.draft.to_step == from_step || r.draft.chain.iter().any(|c| c == from_step))
-            && r.chain_state.started.len() <= r.draft.chain.len()
-            && r.sent_at.get(..10) == Some(today)
+    // 只有一层（§26.3）：发单方自己是某张还在办的补料单的目标或链上一步时，不许再自动提单
+    let sender_on_active_chain = in_progress.iter().any(|r| {
+        r.draft.to_step == from_step || r.draft.chain.iter().any(|c| c == from_step)
     });
     if sender_on_active_chain {
         return Err("当前负责人已在一条在办补料链中（委派只允许一层，防循环互叫）".into());
     }
 
     // 每项目同时最多 1 件自动事
-    let project_active_auto = active_auto_reworks(&reworks).len();
+    let project_active_auto = in_progress.iter().filter(|r| r.draft.auto).count();
     if project_active_auto >= MAX_ACTIVE_AUTO_PER_PROJECT {
         return Err(format!("本项目已有 {project_active_auto} 件自动事在办，暂不并行加塞"));
     }
@@ -483,7 +566,7 @@ pub(crate) fn evaluate_auto_gate(
         .filter(|r| {
             r.step == to_step
                 && matches!(r.kind.as_str(), "inbox" | "rework")
-                && today_prefix(&r.at) == today
+                && is_local_today(&r.at)
         })
         .count();
     if target_today_rounds >= MAX_AUTO_INBOX_ROUNDS_PER_STEP_DAY {
@@ -586,17 +669,23 @@ pub(crate) fn record_clean_approval_at(
 
 // ===== 统一收单与分派（负责人 outbox + 项目助手 delegate 共用） =====
 
-fn resolve_target_step<'a>(steps: &'a [StepDto], target: &str) -> Option<(usize, &'a StepDto)> {
+/// AI 写的目标步骤名 → 步骤：先认全名 / 工作区名 / 短名的精确匹配；都不中时只有「名字里包含」恰好命中一步才认，
+/// 命中多步一律不猜（宁可报找不到，也不把单发错人）
+pub(crate) fn resolve_target_step<'a>(steps: &'a [StepDto], target: &str) -> Option<(usize, &'a StepDto)> {
     let needle = target.trim();
     if needle.is_empty() {
         return None;
     }
-    steps.iter().enumerate().find(|(_, s)| {
+    if let Some(hit) = steps.iter().enumerate().find(|(_, s)| {
         s.name == needle
             || s.workspace_name == needle
-            || s.name.contains(needle)
             || crate::project_group::short_step_name(&s.name) == needle
-    })
+    }) {
+        return Some(hit);
+    }
+    let mut fuzzy = steps.iter().enumerate().filter(|(_, s)| s.name.contains(needle));
+    let first = fuzzy.next()?;
+    fuzzy.next().is_none().then_some(first)
 }
 
 fn default_chain_between(
@@ -605,7 +694,11 @@ fn default_chain_between(
     sender_idx: Option<usize>,
     provides: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
-    let end = sender_idx.unwrap_or(steps.len()).min(steps.len());
+    // 没有发单步（项目助手代发）：只补目标这一步，不替人把下游全拉进自动链
+    let Some(sender_idx) = sender_idx else {
+        return Vec::new();
+    };
+    let end = sender_idx.min(steps.len());
     if target_idx + 1 >= end {
         return Vec::new();
     }
@@ -638,7 +731,7 @@ pub(crate) fn submit_delegated_order_at(
     check_order_no_secrets(&topics, &reason, &clues, &reads)?;
     let cfg_proj = read_config_at(root).config;
     let Some((target_idx, target_step)) = resolve_target_step(&cfg_proj.steps, to_query) else {
-        return Err(format!("找不到目标步骤「{to_query}」"));
+        return Err(format!("找不到目标步骤「{to_query}」（名字含糊对上多步时请写全名）"));
     };
     if let Some(s_idx) = sender_idx {
         if target_idx >= s_idx {
@@ -1450,6 +1543,85 @@ mod tests {
         let pending = read_pending_orders_at(root);
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].order_kind, "revise_draft");
+    }
+
+    fn submit_auto(root: &Path, from: &str, sender_idx: Option<usize>, to: &str) -> Result<ReworkDto, PendingOrderDto> {
+        submit_delegated_order_at(
+            root,
+            if sender_idx.is_some() { "owner" } else { "assistant" },
+            from,
+            sender_idx,
+            to,
+            vec!["补一组对照文献".into()],
+            "证据不够".into(),
+            String::new(),
+            None,
+            Vec::new(),
+            &[ws_for(root, "lit-search", &root.join("wt-search"))],
+            &HashMap::new(),
+            Some(0),
+        )
+        .unwrap()
+    }
+
+    fn save_step(root: &Path, ws: &str) {
+        crate::projects::append_acceptance_log_at(
+            root,
+            &crate::projects::AcceptanceLogEntry {
+                goal_name: format!("{ws} / ws/{ws}"),
+                kind: crate::review_contract::KIND_PIPELINE_MERGE.into(),
+                decided_at: crate::sessions::now_iso(),
+                scene_ref: Some(format!("ws-{ws}-{}", crate::sessions::now_iso())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn single_step_auto_order_frees_slot_once_target_saved_and_assistant_has_no_chain() {
+        let d = tmp_dir("slot");
+        let root = d.path();
+        write_config_at(
+            root,
+            &ProjectConfigDto { work_mode: "research".into(), steps: review_steps(), ..Default::default() },
+        )
+        .unwrap();
+        write_delegation_at(root, recommended_delegation_config()).unwrap();
+
+        // 精读（第 2 步）找检索（第 1 步）：两步紧挨，链为空
+        let first = submit_auto(root, "文献精读与笔记", Some(1), "文献检索与筛选").expect("第一张清单内自动发出");
+        assert!(first.draft.chain.is_empty());
+        // 检索还没保存：同时 1 件在办，第二张进待批
+        let blocked = submit_auto(root, "文献精读与笔记", Some(1), "文献检索与筛选").unwrap_err();
+        assert!(blocked.gate_reason.contains("在办"), "{}", blocked.gate_reason);
+        // 检索保存进项目 → 第一张办完，名额释放
+        save_step(root, "lit-search");
+        submit_auto(root, "文献精读与笔记", Some(1), "文献检索与筛选").expect("目标保存后可再自动发");
+
+        // 项目助手代发不带下游链（否则 5 步流程里发给前几步全撞 4 步上限）
+        save_step(root, "lit-search");
+        let mut cfg = read_delegation_at(root);
+        cfg.auto_allowed.clear();
+        write_delegation_at(root, cfg).unwrap();
+        let po = submit_auto(root, "项目助手", None, "文献检索与筛选").unwrap_err();
+        assert!(po.chain.is_empty(), "{:?}", po.chain);
+    }
+
+    #[test]
+    fn target_resolution_refuses_ambiguous_fuzzy_names() {
+        let steps = review_steps();
+        assert_eq!(resolve_target_step(&steps, "outline").unwrap().0, 2);
+        assert_eq!(resolve_target_step(&steps, "大纲").unwrap().0, 2);
+        // 「文献」同时出现在检索与精读的名字里：不猜
+        assert!(resolve_target_step(&steps, "文献").is_none());
+    }
+
+    #[test]
+    fn local_day_follows_local_timezone() {
+        assert!(is_local_today(&crate::sessions::now_iso()));
+        assert!(!is_local_today("2001-01-01T00:00:00Z"));
+        assert!(!is_local_today("不是时间"));
     }
 
     #[test]

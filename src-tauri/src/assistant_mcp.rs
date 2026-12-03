@@ -606,21 +606,16 @@ impl McpSession {
         }
         let root = Path::new(&self.project_root);
         let cfg = crate::projects::read_config_at(root).config;
-        let Some(step) = cfg.steps.iter().find(|s| {
-            s.name == to
-                || s.workspace_name == to
-                || s.name.contains(&to)
-                || crate::project_group::short_step_name(&s.name) == to
-        }) else {
-            return Err(format!("找不到目标步骤「{to}」"));
+        let Some((_, step)) = crate::delegation::resolve_target_step(&cfg.steps, &to) else {
+            return Err(format!("找不到目标步骤「{to}」（名字含糊对上多步时请写全名）"));
         };
         let key = crate::owner_inbox::step_key_for(step);
-        let today = crate::sessions::now_iso();
-        let today_prefix = today.get(..10).unwrap_or("");
         let today_asks = crate::owner_inbox::read_inbox_at(root, &key)
             .unwrap_or_default()
             .into_iter()
-            .filter(|i| i.source == "assistant" && i.kind == "peer_ask" && i.at.starts_with(today_prefix))
+            .filter(|i| {
+                i.source == "assistant" && i.kind == "peer_ask" && crate::delegation::is_local_today(&i.at)
+            })
             .count();
         if today_asks >= crate::project_mail::RELAY_CAP {
             return Err(format!(
