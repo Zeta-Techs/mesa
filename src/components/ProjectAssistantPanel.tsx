@@ -1958,11 +1958,13 @@ export default function ProjectAssistantPanel({
             embeddedToolsHost,
           )
         )}
+        {/* 项目群是聊天层（§22.3）：对话流与输入框收成聊天页同一条中轴（.ccode-chat-column，跟聊天字号走），
+            不随主区铺满（2026-12-03 用户：输入框太长） */}
         <div className="ccode-chat-scroll min-h-0 flex-1 overflow-auto px-3.5 pb-10 pt-2.5">
-          {bodyContent}
+          <div className="ccode-chat-column mx-auto w-full">{bodyContent}</div>
         </div>
-        <div className="shrink-0 border-t border-hairline px-3.5 py-2.5">
-          {composer}
+        <div className="shrink-0 px-3.5 pb-3 pt-1.5">
+          <div className="ccode-chat-column mx-auto w-full">{composer}</div>
         </div>
       </div>
     );
