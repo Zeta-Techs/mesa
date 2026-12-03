@@ -410,15 +410,26 @@ pub(crate) fn step_saved_since(
     if ws.is_empty() {
         return false;
     }
-    let Some(since) = parse_ts(since) else {
-        return false;
-    };
-    let prefix = format!("{ws} / ");
-    acceptances.iter().any(|e| {
-        e.kind == crate::review_contract::KIND_PIPELINE_MERGE
-            && (e.goal_name.starts_with(&prefix) || e.goal_name == ws)
-            && parse_ts(&e.decided_at).is_some_and(|t| t >= since)
-    })
+    first_save_since(acceptances, ws, since).is_some()
+}
+
+/// 某步工作区在 `since` 之后第一次保存进项目的时刻
+fn first_save_since(
+    acceptances: &[crate::projects::AcceptanceLogEntry],
+    workspace_name: &str,
+    since: &str,
+) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    let since = parse_ts(since)?;
+    let prefix = format!("{workspace_name} / ");
+    acceptances
+        .iter()
+        .filter(|e| {
+            e.kind == crate::review_contract::KIND_PIPELINE_MERGE
+                && (e.goal_name.starts_with(&prefix) || e.goal_name == workspace_name)
+        })
+        .filter_map(|e| parse_ts(&e.decided_at))
+        .filter(|t| *t >= since)
+        .min()
 }
 
 fn workspace_of_step<'a>(steps: &'a [StepDto], step_name: &str) -> Option<&'a str> {
@@ -625,8 +636,53 @@ fn append_pending_order(root: &Path, order: &PendingOrderDto) -> Result<(), Stri
 
 // ===== 连续 3 次原样批准建议放开（拍板第 64 条） =====
 
-pub(crate) fn compute_promotions(cfg: &DelegationConfigDto) -> Vec<DelegationPromotionDto> {
+/// 一次批准后的交差情况：Clean = 目标步此后保存进项目，且发单到保存之间只开过一轮（没被你退回重做）；
+/// Returned = 保存前又开了别的轮（退回过）；Pending = 还没交差
+#[derive(Debug, PartialEq)]
+enum ApprovalOutcome {
+    Clean,
+    Returned,
+    Pending,
+}
+
+fn approval_outcome(
+    rework: Option<&ReworkDto>,
+    steps: &[StepDto],
+    acceptances: &[crate::projects::AcceptanceLogEntry],
+    rounds: &[crate::step_loop::RoundStart],
+) -> ApprovalOutcome {
+    let Some(r) = rework else {
+        return ApprovalOutcome::Returned;
+    };
+    let ws = if r.draft.to_workspace_name.trim().is_empty() {
+        workspace_of_step(steps, &r.draft.to_step).unwrap_or("")
+    } else {
+        r.draft.to_workspace_name.as_str()
+    };
+    let (Some(sent), Some(saved)) = (parse_ts(&r.sent_at), first_save_since(acceptances, ws.trim(), &r.sent_at)) else {
+        return ApprovalOutcome::Pending;
+    };
+    let rounds_between = rounds
+        .iter()
+        .filter(|x| x.step == r.draft.to_step && !matches!(x.kind.as_str(), "ack" | "sync"))
+        .filter_map(|x| parse_ts(&x.at))
+        .filter(|t| *t >= sent && *t <= saved)
+        .count();
+    if rounds_between <= 1 {
+        ApprovalOutcome::Clean
+    } else {
+        ApprovalOutcome::Returned
+    }
+}
+
+/// 「连续 3 次原样批准且交差没被退回」才出放开建议卡（拍板第 64 条）：
+/// 记下的最近 3 次批准必须都已交差且都干净；驳回同类单时清零（见 delegation_resolve_pending）
+pub(crate) fn compute_promotions(root: &Path, cfg: &DelegationConfigDto) -> Vec<DelegationPromotionDto> {
     let mut out = Vec::new();
+    let reworks = list_reworks_at(root);
+    let steps = read_config_at(root).config.steps;
+    let acceptances = crate::projects::read_acceptance_log_at(root);
+    let rounds = read_rounds_at(root);
     for kind in OPT_IN_DELEGABLE {
         if cfg.auto_allowed.iter().any(|k| k == kind) {
             continue;
@@ -635,7 +691,12 @@ pub(crate) fn compute_promotions(cfg: &DelegationConfigDto) -> Vec<DelegationPro
             continue;
         }
         if let Some(ids) = cfg.clean_approvals.get(kind) {
-            if ids.len() >= CLEAN_APPROVAL_PROMOTION_THRESHOLD {
+            let all_clean = ids.iter().all(|id| {
+                let rid = id.strip_prefix("rework:").unwrap_or(id);
+                approval_outcome(reworks.iter().find(|r| r.id == rid), &steps, &acceptances, &rounds)
+                    == ApprovalOutcome::Clean
+            });
+            if ids.len() >= CLEAN_APPROVAL_PROMOTION_THRESHOLD && all_clean {
                 out.push(DelegationPromotionDto {
                     order_kind: kind.into(),
                     label: order_kind_label(kind).into(),
@@ -665,6 +726,14 @@ pub(crate) fn record_clean_approval_at(
         }
     }
     write_delegation_at(root, cfg)
+}
+
+pub(crate) fn reset_clean_approvals_at(root: &Path, order_kind: &str) -> Result<(), String> {
+    let mut cfg = read_delegation_at(root);
+    if !cfg.configured || cfg.clean_approvals.remove(order_kind).is_none() {
+        return Ok(());
+    }
+    write_delegation_at(root, cfg).map(|_| ())
 }
 
 // ===== 统一收单与分派（负责人 outbox + 项目助手 delegate 共用） =====
@@ -1313,6 +1382,9 @@ pub async fn delegation_resolve_pending(
             target.status = "dismissed".into();
             target.resolved_at = Some(now_iso());
             append_pending_order(&root, &target)?;
+            drop(_lock);
+            // 驳回打断「连续原样批准」：清掉这一类已记的批准
+            let _ = reset_clean_approvals_at(&root, &target.order_kind);
         }
         Ok(target)
     })
@@ -1628,15 +1700,43 @@ mod tests {
     fn promotion_after_three_clean_approvals_and_k4_quota_guard() {
         let d = tmp_dir("promo");
         let root = d.path();
+        write_config_at(
+            root,
+            &ProjectConfigDto { work_mode: "research".into(), steps: review_steps(), ..Default::default() },
+        )
+        .unwrap();
         write_delegation_at(root, recommended_delegation_config()).unwrap();
 
-        for i in 1..=3 {
-            record_clean_approval_at(root, "revise_outline", &format!("rework:r{i}")).unwrap();
+        let approve_outline = |root: &Path| {
+            let rw = create_rework_at(
+                root,
+                ReworkDraft {
+                    from_step: "综述初稿".into(),
+                    to_step: "综述大纲".into(),
+                    to_workspace_id: "ws-outline".into(),
+                    to_workspace_name: "outline".into(),
+                    topics: vec!["补 4.3 小节".into()],
+                    reason: "论证缺一环".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            record_clean_approval_at(root, "revise_outline", &format!("rework:{}", rw.id)).unwrap();
+        };
+        for _ in 0..3 {
+            approve_outline(root);
         }
+        // 批准了但还没交差：不出卡
+        assert!(compute_promotions(root, &read_delegation_at(root)).is_empty());
+        // 大纲交差（保存进项目、中间没被退回重开）：出卡
+        save_step(root, "outline");
         let cfg = read_delegation_at(root);
-        let promos = compute_promotions(&cfg);
+        let promos = compute_promotions(root, &cfg);
         assert_eq!(promos.len(), 1);
         assert_eq!(promos[0].order_kind, "revise_outline");
+        // 驳回同类单打断「连续」：清零
+        reset_clean_approvals_at(root, "revise_outline").unwrap();
+        assert!(compute_promotions(root, &read_delegation_at(root)).is_empty());
 
         // K4 撞额度恢复守卫：默认关 -> false；开启但无 resets_at -> false；开启且有 resets_at -> true
         assert!(!can_auto_resume_after_quota(&cfg, Some("2026-12-02T23:00:00Z")));

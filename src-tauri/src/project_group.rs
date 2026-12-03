@@ -2594,7 +2594,7 @@ fn build_overview_with_scan(snap: &Snapshot, scan: Option<&crate::sessions::Scan
         });
     }
     todos.sort_by(|a, b| a.priority.cmp(&b.priority).then_with(|| a.step_n.cmp(&b.step_n)));
-    let delegation_promotions = crate::delegation::compute_promotions(&deleg);
+    let delegation_promotions = crate::delegation::compute_promotions(&snap.root, &deleg);
     let peer_mail_summaries = build_peer_mail_summaries(&snap.root, &snap.runs);
     let consult_threads = build_group_consult_summaries(&snap.root);
     let experts = crate::experts::list_experts_at(&snap.root);
