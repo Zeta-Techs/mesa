@@ -115,6 +115,9 @@ pub struct ProposedDraftApplyDto {
     pub title: String,
     pub summary: String,
     pub content: String,
+    /// 任务书草稿 / 长期要求落到第几步（从 1 数，可省；卡片上可改）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -862,9 +865,15 @@ impl McpSession {
                 return Err("草稿内容命中疑似密钥或令牌，按合规红线已拒收".into());
             }
         }
+        let step = args
+            .get("step")
+            .and_then(|v| v.as_u64())
+            .filter(|n| (1..=64).contains(n))
+            .map(|n| n as u32);
         self.proposals.draft_apply = Some(ProposedDraftApplyDto {
             target_kind: target_kind.clone(),
             target_path,
+            step,
             title: title.clone(),
             summary,
             content,
@@ -1224,6 +1233,7 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "targetKind": { "type": "string", "enum": ["task_md", "brief_rule", "memory", "schedule", "delegation"] },
                     "targetPath": { "type": "string", "description": "项目内相对路径（可省）" },
+                    "step": { "type": "integer", "description": "task_md / brief_rule 落到第几步（从 1 数，可省，用户可在卡上改）" },
                     "title": { "type": "string", "description": "改动卡标题" },
                     "summary": { "type": "string", "description": "一句话改动摘要" },
                     "content": { "type": "string", "description": "待应用的草稿内容" }

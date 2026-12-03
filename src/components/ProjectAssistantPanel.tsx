@@ -34,6 +34,7 @@ import {
 import WorkOrderCard from "./WorkOrderCard";
 import ReworkOrderCard from "./ReworkOrderCard";
 import RememberCard from "./RememberCard";
+import { DraftApplyCard, ExpertProposalCard } from "./AssistantProposalCards";
 import AssistantDesk from "./AssistantDesk";
 import GuideSectionModal from "./GuideSectionModal";
 import { Modal } from "./Modal";
@@ -1007,6 +1008,14 @@ export default function ProjectAssistantPanel({
               }}
             />
           ))}
+          {resolved.expert && <ExpertProposalCard proposal={resolved.expert} projectPath={projectPath} />}
+          {resolved.draftApply && (
+            <DraftApplyCard
+              draft={resolved.draftApply}
+              projectPath={projectPath}
+              onAction={(action) => onAction(action, turn)}
+            />
+          )}
           {resolved.rework && (
             <ReworkOrderCard
               order={resolved.rework}

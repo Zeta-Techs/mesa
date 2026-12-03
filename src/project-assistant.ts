@@ -784,9 +784,34 @@ export interface ProposedActionDto {
   label?: string;
 }
 
+/** propose_expert：起草一位顾问 / 流程外专家，人点「请进项目」才落盘 */
+export interface ProposedExpertDto {
+  id: string;
+  name: string;
+  role: "advisor" | "specialist" | string;
+  summary: string;
+  boundary?: string;
+  deliver?: string;
+  instructions: string;
+}
+
+export type DraftApplyKind = "task_md" | "brief_rule" | "memory" | "schedule" | "delegation";
+
+/** apply_draft：管理类文件改动卡，人点了才写 */
+export interface ProposedDraftApplyDto {
+  targetKind: DraftApplyKind | string;
+  targetPath?: string | null;
+  title: string;
+  summary: string;
+  content: string;
+  step?: number | null;
+}
+
 export interface AssistantProposalsDto {
   workOrder?: ProposedWorkOrderDto | null;
   reworkOrder?: ProposedReworkOrderDto | null;
+  proposedExpert?: ProposedExpertDto | null;
+  draftApply?: ProposedDraftApplyDto | null;
   memories?: ProposedMemoryDto[];
   actions?: ProposedActionDto[];
   guideHeadings?: string[];
@@ -801,6 +826,50 @@ export interface ResolvedTurnParts {
   order: WorkOrder | null;
   actions: AssistantAction[];
   guideHeadings: string[];
+  /** 起草的专家卡（请进项目才落盘） */
+  expert: ProposedExpertDto | null;
+  /** 管理类改动卡（项目记忆类已并进 rememberItems，这里只剩其余四类） */
+  draftApply: ProposedDraftApplyDto | null;
+}
+
+const DRAFT_APPLY_KINDS = new Set<string>(["task_md", "brief_rule", "memory", "schedule", "delegation"]);
+
+function mapProposedExpert(raw: ProposedExpertDto | null | undefined): ProposedExpertDto | null {
+  if (!raw) return null;
+  const id = (raw.id ?? "").trim();
+  const name = (raw.name ?? "").trim();
+  const instructions = (raw.instructions ?? "").trim();
+  if (!id || !name || !instructions) return null;
+  return {
+    id,
+    name: name.slice(0, 60),
+    role: raw.role === "specialist" ? "specialist" : "advisor",
+    summary: (raw.summary ?? "").trim().slice(0, 240),
+    boundary: (raw.boundary ?? "").trim().slice(0, 400),
+    deliver: (raw.deliver ?? "").trim().slice(0, 400),
+    instructions: instructions.slice(0, 4000),
+  };
+}
+
+function mapProposedDraftApply(
+  raw: ProposedDraftApplyDto | null | undefined,
+  stepCount: number,
+): ProposedDraftApplyDto | null {
+  if (!raw || !DRAFT_APPLY_KINDS.has(raw.targetKind)) return null;
+  const content = (raw.content ?? "").trim();
+  if (!content) return null;
+  const step =
+    typeof raw.step === "number" && Number.isInteger(raw.step) && raw.step >= 1 && raw.step <= stepCount
+      ? raw.step
+      : null;
+  return {
+    targetKind: raw.targetKind,
+    targetPath: raw.targetPath ?? null,
+    title: (raw.title ?? "").trim().slice(0, 100) || "改动草稿",
+    summary: (raw.summary ?? "").trim().slice(0, 300),
+    content: content.slice(0, 8000),
+    step,
+  };
 }
 
 const VALID_ACTION_KINDS = new Set<AssistantActionKind>([
@@ -932,7 +1001,14 @@ export function resolveTurnParts(
   const order = mapProposedWorkOrder(p?.workOrder, stepCount) ?? withOrder.order;
   const rework = mapProposedRework(p?.reworkOrder, stepCount) ?? withRework.rework;
   const proposedMemos = mapProposedMemories(p?.memories);
-  const rememberItems = proposedMemos.length ? proposedMemos : withMemo.items;
+  const rememberItems = [...(proposedMemos.length ? proposedMemos : withMemo.items)];
+  // 改项目记忆的改动卡就是「记进项目知识」那张卡：并进去，不另起一张
+  let draftApply = mapProposedDraftApply(p?.draftApply, stepCount);
+  if (draftApply?.targetKind === "memory") {
+    const text = draftApply.content.slice(0, 300);
+    if (!rememberItems.some((it) => it.text === text)) rememberItems.push({ text, source: draftApply.title });
+    draftApply = null;
+  }
   const proposedActions = mapProposedActions(p?.actions, stepCount);
   const actions = proposedActions.length ? proposedActions : parsed.actions;
   const guideHeadings: string[] = [];
@@ -950,6 +1026,8 @@ export function resolveTurnParts(
     order,
     actions,
     guideHeadings,
+    expert: mapProposedExpert(p?.proposedExpert),
+    draftApply,
   };
 }
 

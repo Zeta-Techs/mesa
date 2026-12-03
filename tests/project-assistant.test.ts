@@ -379,3 +379,32 @@ test("第一档真 Agent 持久会话支持 Claude Code / Codex / Kimi Code，�
     assert.ok(INSPECT_AGENTS.includes(agent), `${agent} 必须同时具备只读查看能力`);
   }
 });
+
+test("MCP 起草的专家卡与改动卡进到这一轮：记忆类并进「记进项目知识」，其余单独出卡", () => {
+  const parts = resolveTurnParts(
+    {
+      answer: "起草好了，等你点。",
+      proposals: {
+        proposedExpert: { id: "biostat", name: "生物统计顾问", role: "advisor", summary: "看功效", instructions: "只读审视统计" },
+        draftApply: { targetKind: "brief_rule", title: "时态", summary: "统一过去时", content: "- 描述已有文献用一般过去时", step: 4 },
+      },
+    },
+    5,
+  );
+  assert.equal(parts.expert?.name, "生物统计顾问");
+  assert.equal(parts.draftApply?.targetKind, "brief_rule");
+  assert.equal(parts.draftApply?.step, 4);
+
+  const memo = resolveTurnParts(
+    { answer: "x", proposals: { draftApply: { targetKind: "memory", title: "偏好", summary: "", content: "图一律用英文标注" } } },
+    5,
+  );
+  assert.equal(memo.draftApply, null);
+  assert.ok(memo.rememberItems.some((it) => it.text === "图一律用英文标注"));
+
+  const bad = resolveTurnParts(
+    { answer: "x", proposals: { draftApply: { targetKind: "rm_rf", title: "t", summary: "", content: "c", step: 9 } } },
+    5,
+  );
+  assert.equal(bad.draftApply, null);
+});
