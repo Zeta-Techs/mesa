@@ -104,9 +104,9 @@ test("大数字拆币种符号，负数符号不跑进数字里", () => {
 });
 
 test("不限额度也把已用说出来", () => {
-  assert.equal(walletUnlimitedLine(4622.53, "CNY"), "不限 · 已用 ¥4,622.53");
-  assert.equal(walletUnlimitedLine(null, "CNY"), "不限");
-  assert.equal(walletUnlimitedLine(4622.53, "CNY", true), "不限 · 已用 ¥•••");
+  assert.equal(walletUnlimitedLine(4622.53, "CNY"), "不限额 · 已用 ¥4,622.53");
+  assert.equal(walletUnlimitedLine(null, "CNY"), "不限额");
+  assert.equal(walletUnlimitedLine(4622.53, "CNY", true), "不限额 · 已用 ¥•••");
 });
 
 test("不限额度开口条：同卡已用的对数比，最多停在留白处", () => {
@@ -332,20 +332,20 @@ test("钱包浮层明细：站点标签、累计已用、密钥额度与到期",
   };
   const d = walletPopoverDetail(base, now);
   assert.equal(d.host, "api.example.com");
-  assert.equal(d.spentLine, "累计已用 ¥1,082.69");
+  assert.equal(d.spentLine, "账户累计已用 ¥1,082.69");
   assert.deepEqual(d.key, { amount: "剩余 ¥150.00 / ¥200.00", usedPct: 25, tone: "ok", title: "codex-key" });
   assert.equal(d.expiry, null);
   assert.equal(d.updated, "5 分钟前更新");
   // 不限额度的密钥：写已用，不画条
   const open = walletPopoverDetail({ ...base, tokenUnlimited: true, tokenTotal: null, tokenRemaining: null }, now);
   assert.equal(open.key?.usedPct, null);
-  assert.match(open.key?.amount ?? "", /^不限 · 已用 /);
+  assert.match(open.key?.amount ?? "", /^不限额 · 已用 /);
   // 主数字本身就是密钥额度（source=token）：不再重复一行密钥额度、也没有累计已用
   const token = walletPopoverDetail({ ...base, source: "token" }, now);
   assert.equal(token.key, null);
   assert.equal(token.spentLine, null);
   // 隐藏额度：金额全打码
-  assert.equal(walletPopoverDetail(base, now, true).spentLine, "累计已用 ¥•••");
+  assert.equal(walletPopoverDetail(base, now, true).spentLine, "账户累计已用 ¥•••");
   // 3 天后到期 / 已过期
   assert.equal(walletPopoverDetail({ ...base, expiresAt: now + 2.5 * 86_400_000 }, now).expiry, "密钥 3 天后到期");
   assert.equal(walletPopoverDetail({ ...base, expiresAt: now - 1 }, now).expiry, "密钥已过期");

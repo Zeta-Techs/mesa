@@ -179,8 +179,8 @@ export function walletUnlimitedLine(
   currency: string,
   hide = false,
 ): string {
-  if (used == null || !Number.isFinite(used)) return "不限";
-  return `不限 · 已用 ${hide ? formatBalanceAmountMasked(currency) : formatBalanceAmount(used, currency)}`;
+  if (used == null || !Number.isFinite(used)) return "不限额";
+  return `不限额 · 已用 ${hide ? formatBalanceAmountMasked(currency) : formatBalanceAmount(used, currency)}`;
 }
 
 // ===== 同站账户合并（2026-09-21） =====
@@ -424,7 +424,8 @@ export function walletPopoverDetail(
   const host = endpointHost(row.origin) || null;
   const isWallet = row.source === "wallet";
   const spentLine =
-    isWallet && row.used != null && Number.isFinite(row.used) ? `累计已用 ${money(row.used)}` : null;
+    // 写「账户」：和下面「本密钥 · 已用」是两个数，不点明会读成同一个（2026-12-03 用户）
+    isWallet && row.used != null && Number.isFinite(row.used) ? `账户累计已用 ${money(row.used)}` : null;
   let key: WalletPopoverDetail["key"] = null;
   if (isWallet) {
     const q = walletTokenQuota(row);

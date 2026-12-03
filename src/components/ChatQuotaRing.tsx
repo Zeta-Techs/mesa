@@ -442,17 +442,16 @@ export default function ChatQuotaRing({
                       <span className="truncate font-medium text-l1">
                         {isPlan ? `${titleText} 用量` : titleText}
                       </span>
-                      {/* 钱包写站点域名：网关名常和 Agent 同名（如「Codex」），读不出是哪个站 */}
-                      {walletDetail?.host && (
-                        <span
-                          className="min-w-0 truncate rounded-full bg-inset px-1.5 py-px text-micro text-l3"
-                          title={view.kind === "wallet" ? view.row.origin : undefined}
-                        >
-                          {walletDetail.host}
-                        </span>
-                      )}
                     </div>
-                    {updatedText && <div className="mt-0.5 text-micro text-l4">{updatedText}</div>}
+                    {/* 第二行淡字：钱包先写站点域名（网关名常和 Agent 同名，如「Codex」，读不出是哪个站），再写更新时间 */}
+                    {(walletDetail?.host || updatedText) && (
+                      <div
+                        className="mt-0.5 truncate text-micro text-l4"
+                        title={view.kind === "wallet" ? view.row.origin : undefined}
+                      >
+                        {[walletDetail?.host, updatedText].filter(Boolean).join(" · ")}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center">
@@ -567,7 +566,7 @@ export default function ChatQuotaRing({
                   {walletDetail?.key && (
                     <div title={walletDetail.key.title ? `令牌：${walletDetail.key.title}` : undefined}>
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="truncate text-l2">密钥额度</span>
+                        <span className="truncate text-l2">本密钥</span>
                         <span
                           className={`shrink-0 text-micro tabular-nums ${
                             walletDetail.key.tone === "ok" ? "text-l3" : textToneClass(walletDetail.key.tone)
