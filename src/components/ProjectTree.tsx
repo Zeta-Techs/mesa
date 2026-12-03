@@ -54,7 +54,7 @@ import {
 } from "../work-mode";
 import { useAnimatedDismiss } from "../exit-animation";
 import { pathKey, revealFolderLabel, samePath } from "../path-utils";
-import { assignMemberAvatars, shortStepName } from "../project-group";
+import { shortStepName } from "../project-group";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import {
   applyOrder,
@@ -1054,7 +1054,6 @@ export default function ProjectTree({
         stepIndex: number;
         name: string;
         shortName: string;
-        avatar: string;
         workspaceName: string;
       }[]
     >
@@ -1081,14 +1080,12 @@ export default function ProjectTree({
                 shortName: shortStepName(s.name),
                 name: s.name,
               }));
-              const avatars = assignMemberAvatars(pairs);
               return [
                 pathKey(p.path, IS_WINDOWS),
                 steps.map((s, idx) => ({
                   stepIndex: idx,
                   name: s.name,
                   shortName: pairs[idx].shortName,
-                  avatar: avatars[idx],
                   workspaceName: s.workspaceName,
                 })),
               ] as const;
@@ -2176,7 +2173,8 @@ export default function ProjectTree({
               <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">项目群</span>
             </button>
 
-            {/* §22.2 单行负责人行：16px 头像 + 右缘渐隐短名 + 行尾 RunCaret 四态，无数字、无子行；闲置收进「另外 N 位」 */}
+            {/* §22.2 单行负责人行：步骤圈号 + 右缘渐隐短名 + 行尾 RunCaret 四态，无子行；闲置收进「另外 N 位」。
+                行首写步骤序号不写首字头像（2026-12-03 用户）：首字紧挨名字是重复，序号带出流程顺序，同原步骤组的圈号 */}
             <div role="group" aria-label={`${name} 的步骤负责人`} className="space-y-[2px]">
               {visibleOwnerEntries.map(({ owner, dot, isCurrent }) => {
                 const tipStatus =
@@ -2212,11 +2210,8 @@ export default function ProjectTree({
                           : "text-l2 hover:bg-hover hover:text-l1"
                     }`}
                   >
-                    <span
-                      aria-hidden="true"
-                      className="flex size-4 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro leading-none font-medium text-l2"
-                    >
-                      {owner.avatar}
+                    <span aria-hidden="true" className="ccode-rail-text w-4 shrink-0">
+                      {circledIndex(owner.stepIndex + 1)}
                     </span>
                     <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">
                       {owner.shortName}

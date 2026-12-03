@@ -31,6 +31,8 @@ import { AGENTS, type Profile, type ProjectConfigDto, type ProjectStepDto, type 
 import { useHumanTasks, RegisterOfferRow } from "./HumanTasksList";
 import ProjectFilePreview from "./ProjectFilePreview";
 import RunCaret from "./RunCaret";
+import type { RunCaretState } from "../run-caret";
+import { absTime, relTime } from "../rel-time";
 import {
   Checkbox,
   ghostActionClass,
@@ -40,6 +42,18 @@ import {
 } from "./PageFrame";
 
 export type OwnerRightTab = "station" | "file";
+
+/** 工位「这一步的对话」一行：标题、最近活动、行尾运行光标（同侧栏对话行） */
+export type StepChatRow = {
+  key: string;
+  title: string;
+  updatedAt: string | null;
+  dot: RunCaretState | null;
+};
+
+/** 先列几段，「显示更多」每次多列几段（同侧栏对话列表的节奏） */
+const STEP_CHATS_FIRST = 5;
+const STEP_CHATS_MORE = 10;
 
 const LIT_SOURCE_OPTIONS: { id: string; label: string; hint: string }[] = [
   { id: "search", label: "联网检索", hint: "从数据库/接口新检索并筛选" },
@@ -92,6 +106,8 @@ export default function OwnerStationPane({
   onContinueStep,
   onFreshRound,
   onOpenTerminal,
+  stepChats = [],
+  onOpenStepChat,
   onStopRunning,
   onOpenReview,
   onOpenHelp,
@@ -127,6 +143,8 @@ export default function OwnerStationPane({
   onContinueStep: () => void;
   onFreshRound: () => void;
   onOpenTerminal: () => void;
+  stepChats?: readonly StepChatRow[];
+  onOpenStepChat?: (key: string) => void;
   onStopRunning?: () => void;
   onOpenReview: () => void;
   onOpenHelp: () => void;
@@ -143,6 +161,7 @@ export default function OwnerStationPane({
   onImportRis?: () => void;
 }) {
   const [manualOpen, setManualOpen] = useState(false);
+  const [stepChatsShown, setStepChatsShown] = useState(STEP_CHATS_FIRST);
   const [litSaving, setLitSaving] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
 
@@ -515,6 +534,41 @@ export default function OwnerStationPane({
                   </li>
                 ))}
               </ul>
+            </section>
+          )}
+
+          {/* 4.5 这一步的对话：带流程的项目侧栏不按步骤列对话（§22.2），这一步以前的对话从这里点开 */}
+          {stepChats.length > 0 && onOpenStepChat && (
+            <section aria-label="这一步的对话">
+              <h3 className="mb-1.5 text-micro font-medium text-l3">这一步的对话</h3>
+              <ul className="space-y-0.5">
+                {stepChats.slice(0, stepChatsShown).map((c) => (
+                  <li key={c.key}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenStepChat(c.key)}
+                      className="flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-0.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                      title={`${c.title}${c.updatedAt ? ` · ${absTime(c.updatedAt)}` : ""}`}
+                    >
+                      <span className="ccode-rail-fade min-w-0 flex-1">{c.title}</span>
+                      {c.updatedAt && <span className="shrink-0 text-micro text-l4">{relTime(c.updatedAt)}</span>}
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+                        {c.dot && c.dot !== "idle" && <RunCaret state={c.dot} />}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {stepChats.length > stepChatsShown && (
+                <button
+                  type="button"
+                  onClick={() => setStepChatsShown((n) => n + STEP_CHATS_MORE)}
+                  title={`还有 ${stepChats.length - stepChatsShown} 段`}
+                  className="flex h-6 items-center rounded-md pl-2 pr-2 text-left text-micro text-l3 hover:bg-hover hover:text-l1"
+                >
+                  显示更多
+                </button>
+              )}
             </section>
           )}
 

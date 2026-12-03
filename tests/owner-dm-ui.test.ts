@@ -219,6 +219,7 @@ test("OwnerStationPane switches 工位/文件 in-place and exposes prerequisites
     const { createElement, act, createRoot, OwnerStationPane } = mod;
     const openedFiles: string[] = [];
     const litChanges: string[] = [];
+    const openedChats: string[] = [];
     const root = createRoot(rootEl);
 
     await act(async () => {
@@ -276,6 +277,13 @@ test("OwnerStationPane switches 工位/文件 in-place and exposes prerequisites
           onContinueStep: () => {},
           onFreshRound: () => {},
           onOpenTerminal: () => {},
+          stepChats: Array.from({ length: 7 }, (_, i) => ({
+            key: `claude-code\ns${i}`,
+            title: `检索对话 ${i + 1}`,
+            updatedAt: null,
+            dot: i === 0 ? "working" : null,
+          })),
+          onOpenStepChat: (key: string) => openedChats.push(key),
           onOpenReview: () => {},
           onOpenHelp: () => {},
           onOpenConsult: () => {},
@@ -302,6 +310,19 @@ test("OwnerStationPane switches 工位/文件 in-place and exposes prerequisites
     )!;
     await act(async () => artBtn.click());
     assert.deepEqual(openedFiles, ["papers/included.md"]);
+
+    // 这一步的对话：先列 5 段，「显示更多」再列，点一段按键打开
+    const chatSection = doc.querySelector('section[aria-label="这一步的对话"]')!;
+    assert.ok(chatSection, "工位里有「这一步的对话」");
+    assert.equal(chatSection.querySelectorAll("li").length, 5);
+    const moreBtn = Array.from(chatSection.querySelectorAll("button")).find((b) => b.textContent === "显示更多")!;
+    await act(async () => moreBtn.click());
+    assert.equal(chatSection.querySelectorAll("li").length, 7);
+    const firstChat = Array.from(chatSection.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("检索对话 1"),
+    )!;
+    await act(async () => firstChat.click());
+    assert.deepEqual(openedChats, ["claude-code\ns0"]);
 
     // 展开「我自己来」可见手动动作
     const manualBtn = Array.from(doc.querySelectorAll("button")).find((b) =>

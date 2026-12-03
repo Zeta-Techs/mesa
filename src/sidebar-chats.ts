@@ -83,6 +83,22 @@ export function projectChats(
     .sort(byRecent);
 }
 
+/** 负责人工位「这一步的对话」：本项目里挂在这一步的对话（步骤名或工作区名对得上，同侧栏负责人行的认法），按最近活动排。
+ *  带流程的项目侧栏不再按步骤列对话（design-expert-roster §22.2），这一步以前的对话从工位这里点开（2026-12-03 用户）。
+ *  worktrees 传这一步的工作区路径：工作区里的会话目录已归并回仓库，传上防漏 */
+export function stepChats(
+  sessions: readonly SessionMetaDto[],
+  root: string,
+  worktrees: readonly string[],
+  step: { name: string; workspaceName: string },
+  isWindows = false,
+): SessionMetaDto[] {
+  const ws = step.workspaceName.trim();
+  return projectChats(sessions, root, worktrees, isWindows).filter(
+    (s) => s.stepName === step.name || (ws !== "" && s.workspace === ws),
+  );
+}
+
 /** 哪些课题在侧栏列出精读对话（项目菜单「显示精读对话」，2026-11-06）：本机 localStorage，存课题的 pathKey */
 export const READER_CHATS_SHOWN_KEY = "ccode.projectShowReaderChats";
 

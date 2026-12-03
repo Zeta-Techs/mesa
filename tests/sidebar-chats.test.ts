@@ -18,6 +18,7 @@ import {
   isProjectPinned,
   toggleProjectChatPin,
   splitProjectPinned,
+  stepChats,
   nextPicked,
   nudgeAnchor,
   pinnedChats,
@@ -128,6 +129,28 @@ test("项目的对话：目录就是它或在它的工作树里，按最近活�
   assert.deepEqual(
     out.map((s) => s.sessionId),
     ["new", "wt", "old", "nodate"],
+  );
+});
+
+test("工位「这一步的对话」：本项目里步骤名或工作区名对得上的，按最近活动排；别的步骤、别的项目、归档的不列", () => {
+  const out = stepChats(
+    [
+      session({ sessionId: "by-step", stepName: "检索", updatedAt: "2026-12-01T00:00:00Z" }),
+      session({ sessionId: "by-ws", projectPath: "/wt/lit-search", workspace: "lit-search", updatedAt: "2026-12-02T00:00:00Z" }),
+      session({ sessionId: "other-step", stepName: "精读", workspace: "lit-notes" }),
+      session({ sessionId: "free", updatedAt: "2026-12-03T00:00:00Z" }),
+      session({ sessionId: "other-project", projectPath: "/elsewhere", stepName: "检索" }),
+      session({ sessionId: "arch", stepName: "检索", archived: true }),
+    ],
+    "/repo",
+    ["/wt/lit-search"],
+    { name: "检索", workspaceName: "lit-search" },
+  );
+  assert.deepEqual(out.map((s) => s.sessionId), ["by-ws", "by-step"]);
+  // 工作区名为空时不拿空串去配没有工作区的对话
+  assert.deepEqual(
+    stepChats([session({ sessionId: "free" })], "/repo", [], { name: "检索", workspaceName: "" }).map((s) => s.sessionId),
+    [],
   );
 });
 

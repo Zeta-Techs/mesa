@@ -43,10 +43,15 @@ import { confirmDialog } from "./ConfirmDialog";
 import {
   projectAgentLaunch,
   projectAgentPrefs,
+  projectResumeProfileId,
   resolveMemberTaskLaunchWithSource,
   stepSlotKey,
   type ResolvedTaskBindingLaunch,
 } from "../project-agents";
+import { chatDot, stepChats } from "../sidebar-chats";
+import { tidySessionTitle } from "../session-title";
+import { openConversation } from "../quick-chat-launch";
+import type { StepChatRow } from "./OwnerStationPane";
 import { buildWorkspaceTerminalRequest, startPipelineStep, type IntakeBridgeDecision } from "../pipeline-start";
 import type { KickoffLaunch } from "../kickoff-launch";
 import { runIdForPath } from "../run-overview";
@@ -135,6 +140,7 @@ export default function OwnerDmView({
   const setPage = useAppStore((s) => s.setPage);
   const focusTab = useAppStore((s) => s.focusTab);
   const setHelpViewReq = useAppStore((s) => s.setHelpViewReq);
+  const sessions = useAppStore((s) => s.sessions);
 
   const member = overview.members[stepIndex] ?? overview.members[0];
   const [cfg, setCfg] = useState<ProjectConfigDto | null>(null);
@@ -192,6 +198,36 @@ export default function OwnerDmView({
       )
     );
   }, [workspaces, member]);
+
+  // 工位「这一步的对话」：侧栏带流程的项目不再按步骤列对话，这一步以前的对话从这里点开
+  const stepChatList = useMemo(
+    () =>
+      step
+        ? stepChats(
+            sessions,
+            project.path,
+            workspace?.worktreePath ? [workspace.worktreePath] : [],
+            { name: step.name, workspaceName: step.workspaceName },
+            IS_WINDOWS,
+          )
+        : [],
+    [sessions, project.path, workspace?.worktreePath, step],
+  );
+  const stepChatRows: StepChatRow[] = useMemo(
+    () =>
+      stepChatList.map((s) => ({
+        key: `${s.agent}\n${s.sessionId}`,
+        title: tidySessionTitle(s).title,
+        updatedAt: s.updatedAt ?? null,
+        dot: chatDot(s, terminalRunInputs),
+      })),
+    [stepChatList, terminalRunInputs],
+  );
+  function openStepChat(key: string) {
+    const s = stepChatList.find((x) => `${x.agent}\n${x.sessionId}` === key);
+    if (!s) return;
+    openConversation(s, { preferredProfileId: projectResumeProfileId(profiles, project, s.agent) });
+  }
 
   const visibleProfiles = useMemo(
     () => profiles.filter((p) => !hiddenProfiles.includes(p.id)),
@@ -1610,6 +1646,8 @@ export default function OwnerDmView({
           }}
           onFreshRound={() => setKickoffDialogOpen(true)}
           onOpenTerminal={handleOpenTerminalDirect}
+          stepChats={stepChatRows}
+          onOpenStepChat={openStepChat}
           onStopRunning={isRunning ? handleOpenTerminalDirect : undefined}
           onOpenReview={() =>
             member.workspaceId && onOpenReviewWorkspace(member.workspaceId)
