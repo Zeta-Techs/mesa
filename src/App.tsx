@@ -1631,6 +1631,7 @@ function App() {
       lastProjectPath: read(LAST_PROJECT_KEY),
       projectPaths: store.projectPaths,
       lastPlace: parseLastPlace(read(LAST_PLACE_KEY)),
+      isWindows: IS_WINDOWS,
     });
     if (action.kind === "last-chat") store.setPage("terminal");
     else if (action.kind === "project") {

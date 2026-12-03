@@ -5,7 +5,7 @@
  * 存在 settings.startPage（后端 settings.rs KNOWN_START_PAGES 白名单，两边同步）；未知/旧页面 id 一律回落「上次待的地方」。
  */
 
-import { pathWithin } from "./path-utils.ts";
+import { pathWithin, samePath } from "./path-utils.ts";
 
 export const START_PAGE_OPTIONS = [
   { id: "last-place", label: "上次待的地方" },
@@ -94,8 +94,13 @@ export function resolveStartAction(
     lastProjectPath: string | null;
     projectPaths: readonly string[];
     lastPlace?: LastPlaceRecord | null;
+    /** 路径比较方言（Windows 大小写与分隔符不敏感），调用方显式传入 */
+    isWindows?: boolean;
   },
 ): StartAction {
+  // 记下的路径可能与项目列表里的写法不同（大小写、分隔符、末尾斜杠），按同一路径找回列表里的那条
+  const known = (path: string | null | undefined) =>
+    path ? (ctx.projectPaths.find((p) => samePath(p, path, ctx.isWindows ?? false)) ?? null) : null;
   switch (normalizeStartPage(value)) {
     case "last-place": {
       if (ctx.projectPaths.length === 0) return { kind: "workbench" };
@@ -103,17 +108,17 @@ export function resolveStartAction(
       if (place?.kind === "chat") {
         if (ctx.hasLastChat) return { kind: "last-chat" };
       } else if (place?.kind === "project") {
-        if (ctx.projectPaths.includes(place.path)) {
+        const path = known(place.path);
+        if (path) {
           return {
             kind: "project",
-            path: place.path,
+            path,
             ...(place.ownerStepIndex != null ? { ownerStepIndex: place.ownerStepIndex } : {}),
           };
         }
       }
-      if (ctx.lastProjectPath && ctx.projectPaths.includes(ctx.lastProjectPath)) {
-        return { kind: "project", path: ctx.lastProjectPath };
-      }
+      const lastProject = known(ctx.lastProjectPath);
+      if (lastProject) return { kind: "project", path: lastProject };
       if (ctx.hasLastChat) return { kind: "last-chat" };
       return { kind: "project", path: ctx.projectPaths[0] ?? null };
     }
@@ -121,8 +126,7 @@ export function resolveStartAction(
       return ctx.hasLastChat ? { kind: "last-chat" } : { kind: "workbench" };
     case "last-project": {
       if (ctx.projectPaths.length === 0) return { kind: "workbench" };
-      const known = ctx.lastProjectPath && ctx.projectPaths.includes(ctx.lastProjectPath);
-      return { kind: "project", path: known ? ctx.lastProjectPath : null };
+      return { kind: "project", path: known(ctx.lastProjectPath) };
     }
     case "new-chat":
       return { kind: "new-chat" };

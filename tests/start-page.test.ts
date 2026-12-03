@@ -57,6 +57,24 @@ test("上次待的地方（默认）：无项目回专家团；有项目按记�
     }),
     { kind: "project", path: "/p/a" },
   );
+  // 记的路径写法与项目列表不同（末尾斜杠、Windows 大小写与分隔符），按同一路径找回列表里那条
+  assert.deepEqual(
+    resolveStartAction("last-place", {
+      ...ctx,
+      lastPlace: { kind: "project", path: "/p/b/", ownerStepIndex: 1 },
+    }),
+    { kind: "project", path: "/p/b", ownerStepIndex: 1 },
+  );
+  assert.deepEqual(
+    resolveStartAction("last-place", {
+      hasLastChat: false,
+      lastProjectPath: null,
+      projectPaths: ["C:\\Work\\Proj"],
+      lastPlace: { kind: "project", path: "c:/work/proj", ownerStepIndex: 0 },
+      isWindows: true,
+    }),
+    { kind: "project", path: "C:\\Work\\Proj", ownerStepIndex: 0 },
+  );
   // 都没记且没上次对话，落第一个项目
   assert.deepEqual(
     resolveStartAction("last-place", {
