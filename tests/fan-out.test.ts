@@ -38,7 +38,7 @@ test("收尾一路与弹层那一行、到齐判定", () => {
   assert.ok(m.includes("「文献精读与笔记」刚才分 3 路同时做完了"));
   assert.ok(m.includes("lit_records.py") && m.includes("notes/index.json"));
   assert.ok(m.includes("不要重做各路已经做好的条目") && m.includes("照搬各路写好的行"));
-  assert.equal(fanOutSummary(30, 4), "30 条分 4 路同时做（4 段对话各自计费），各路做完再开一路收尾");
+  assert.equal(fanOutSummary(30, 4), "30 条分 4 路同时做，约调 5 次（4 路各一段对话，做完再开一路收尾）");
   assert.equal(fanOutSummary(5, 1), "5 条，不到分路的量，照常一路做");
   assert.equal(fanOutSummary(0, 0), "数据文件里还没有条目，分不了路");
   assert.ok(allLanesDone([3, 1, 2], 3));

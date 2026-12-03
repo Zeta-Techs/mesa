@@ -54,7 +54,7 @@ import type { StepChatRow } from "./OwnerStationPane";
 import { buildWorkspaceTerminalRequest, startPipelineStep, type IntakeBridgeDecision } from "../pipeline-start";
 import type { KickoffLaunch } from "../kickoff-launch";
 import { runIdForPath } from "../run-overview";
-import { AGENTS, type ProjectConfigDto, type ProjectConfigReadDto, type ProjectDto, type ProjectStepDto, type WorkspaceDto } from "../types";
+import { AGENTS, type FanOutPlanDto, type ProjectConfigDto, type ProjectConfigReadDto, type ProjectDto, type ProjectStepDto, type WorkspaceDto } from "../types";
 import {
   OwnerDecisionCard,
   OwnerHandbackCard,
@@ -197,6 +197,28 @@ export default function OwnerDmView({
       )
     );
   }, [workspaces, member]);
+
+  // 开工卡上「分路」先写能分几路、约调几次（附录 C.7）；没有分路设定不去算
+  const [fanOutLanes, setFanOutLanes] = useState<number | null>(null);
+  const fanOutSpec = step?.fanOut ?? null;
+  const fanOutDir = workspace?.worktreePath ?? project.path;
+  useEffect(() => {
+    if (!fanOutSpec) {
+      setFanOutLanes(null);
+      return;
+    }
+    let stale = false;
+    invoke<FanOutPlanDto>("fan_out_plan", { dir: fanOutDir, spec: fanOutSpec })
+      .then((plan) => {
+        if (!stale) setFanOutLanes(plan.lanes.length);
+      })
+      .catch(() => {
+        if (!stale) setFanOutLanes(null);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [fanOutSpec, fanOutDir]);
 
   // 工位「这一步的对话」：侧栏带流程的项目不再按步骤列对话，这一步以前的对话从这里点开
   const stepChatList = useMemo(
@@ -860,7 +882,7 @@ export default function OwnerDmView({
         entry: {
           kind: "system",
           actorName: "Mesa",
-          text: `已开待办轮（合并 ${batch.items.length} 件待办）：${batch.items.map((i) => i.summary).join("；")}`,
+          text: `已开始处理待办（合并 ${batch.items.length} 件）：${batch.items.map((i) => i.summary).join("；")}`,
         },
       }).catch(() => {});
       setLocalTick((n) => n + 1);
@@ -873,7 +895,7 @@ export default function OwnerDmView({
           roundId,
         }).catch(() => {});
       }
-      toast(`开启待办轮失败：${String(reason)}`, "error");
+      toast(`处理待办没开起来：${String(reason)}`, "error");
     } finally {
       setRunningInbox(false);
     }
@@ -1202,6 +1224,7 @@ export default function OwnerDmView({
                   effectiveSource={memberWorkResolved.source}
                   historicalAvgCostUsd={dm?.historicalAvgCostUsd}
                   historicalRoundCount={dm?.historicalRoundCount ?? 0}
+                  fanOutLanes={fanOutLanes}
                   starting={starting}
                   onStart={(opts) => void handleInlineKickoffStart(undefined, opts)}
                   onDismiss={() => setInlineKickoffOpen(false)}
@@ -1297,6 +1320,7 @@ export default function OwnerDmView({
                           effectiveSource={memberWorkResolved.source}
                           historicalAvgCostUsd={dm?.historicalAvgCostUsd}
                           historicalRoundCount={dm?.historicalRoundCount ?? 0}
+                          fanOutLanes={fanOutLanes}
                           starting={starting}
                           onStart={(opts) => void handleInlineKickoffStart(e, opts)}
                           onDismiss={() => void handleUpdateCardStatus(e.id, "dismissed")}

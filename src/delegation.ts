@@ -79,7 +79,7 @@ export const ALWAYS_ASK_KINDS = new Set(
 );
 
 export const DELEGATION_HARD_CAPS_LINE =
-  "硬封顶：单件事最多牵动 4 步 · 本项目每天最多自动发 3 单 · 同项目同时最多 1 件 · 跨项目全局最多 2 件 · 链上负责人再提单必先问你";
+  "上限：单件事最多牵动 4 步 · 本项目每天最多自动发 3 单 · 同项目同时最多 1 件 · 跨项目全局最多 2 件 · 链上负责人再提单必先问你";
 
 /** 专家团右栏展示的「默认能自己办的事」（§25.2，P2 落地后启用） */
 export const DEFAULT_TEAM_AUTO_SUMMARY: string[] = [

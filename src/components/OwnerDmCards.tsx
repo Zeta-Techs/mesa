@@ -301,12 +301,15 @@ export function OwnerKickoffCard({
   effectiveSource,
   historicalAvgCostUsd,
   historicalRoundCount,
+  fanOutLanes = null,
   starting,
   onStart,
   onDismiss,
 }: {
   entry?: OwnerDmEntryDto;
   step: ProjectStepDto;
+  /** 按数据能分几路（fan_out_plan 现算；未知为 null）：勾分路前先写调几次 */
+  fanOutLanes?: number | null;
   profiles: readonly Profile[];
   effectiveLaunch: ResolvedTaskBindingLaunch | null;
   effectiveSource: MemberLaunchSource;
@@ -398,7 +401,11 @@ export function OwnerKickoffCard({
               checked={fanOut}
               onChange={(checked) => setFanOut(checked)}
             />
-            <span>按数据分路同时跑</span>
+            <span>
+              {fanOutLanes != null && fanOutLanes >= 2
+                ? `按数据分 ${fanOutLanes} 路同时跑（约调 ${fanOutLanes + 1} 次：各路一段对话，另开一路收尾）`
+                : "按数据分路同时跑（每路一段对话、各自计费，另开一路收尾）"}
+            </span>
           </label>
         )}
         {costLine && <p className="text-l4">{costLine}</p>}

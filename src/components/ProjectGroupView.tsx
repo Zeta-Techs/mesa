@@ -602,7 +602,7 @@ export default function ProjectGroupView({
       {(overview.pendingOrders?.length ?? 0) > 0 && (
         <section
           ref={pendingOrdersSectionRef}
-          aria-label="待你批准的补料与委派单"
+          aria-label="等你批准的单"
           className="space-y-2"
         >
           <div className="flex items-center justify-between px-0.5">

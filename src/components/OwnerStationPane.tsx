@@ -338,7 +338,7 @@ export default function OwnerStationPane({
                       isRunning
                         ? "这一步正在干活或等你确认，做完这一轮再处理待办"
                         : hasUnsaved
-                          ? "这一步还有待评审的成果，请先保存或退回修改后再开待办轮"
+                          ? "这一步还有待评审的成果，请先保存或退回修改后再处理待办"
                           : inboxBatch.deferredCount > 0
                             ? `${inboxBatch.label}（其余 ${inboxBatch.deferredCount} 件异类待办留在下一轮，防混改）`
                             : inboxBatch.label

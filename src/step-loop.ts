@@ -648,7 +648,7 @@ export function roundCauseLabel(cause: RoundCause): string {
     case "catchup":
       return "补读全文";
     case "inbox":
-      return "待办轮";
+      return "处理待办";
   }
 }
 

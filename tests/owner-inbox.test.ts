@@ -131,7 +131,7 @@ test("formatOwnerFactStats 与 roundCauseLabel('inbox')", () => {
     formatOwnerFactStats({ deliveredRounds: 3, acceptedAsIs: 2, returnedCount: 1, verifyBlockedCount: 1 }),
     "交了 3 轮 · 原样保存 2 次 · 退回 1 次 · 核验拦下 1 次",
   );
-  assert.equal(roundCauseLabel("inbox"), "待办轮");
+  assert.equal(roundCauseLabel("inbox"), "处理待办");
 });
 
 test("K1 classifyToFetchItems & formatIllRequestList：必须下 / 建议下 / 可以不下 与纯文本传递清单", () => {

@@ -46,7 +46,8 @@ export function mergePrompt(step: Pick<ProjectStepDto, "name">, spec: StepFanOut
 export function fanOutSummary(total: number, lanes: number): string {
   if (total === 0) return "数据文件里还没有条目，分不了路";
   if (lanes < 2) return `${total} 条，不到分路的量，照常一路做`;
-  return `${total} 条分 ${lanes} 路同时做（${lanes} 段对话各自计费），各路做完再开一路收尾`;
+  // 扇出前先写调几次（设计稿附录 C.7：一个动作默认最多调一次 AI，多调要先看到次数）
+  return `${total} 条分 ${lanes} 路同时做，约调 ${lanes + 1} 次（${lanes} 路各一段对话，做完再开一路收尾）`;
 }
 
 /** 收尾等待：存在 localStorage，终端页定时数做完标记 */

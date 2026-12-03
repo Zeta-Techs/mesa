@@ -1697,7 +1697,7 @@ export default function TaskCardsSection({
         try {
           const chain = r.chain ?? [];
           const result = await followUpstream(step, {
-            label: `补料链（${r.toStep} 之后第 ${chain.indexOf(next.step) + 1}/${chain.length} 步）`,
+            label: `补料跟进（${r.toStep} 之后第 ${chain.indexOf(next.step) + 1}/${chain.length} 步）`,
             rework: r,
           });
           if (result === "skipped") await invoke("rework_chain_skip", { root: projectPath, reworkId: r.id, step: next.step }).catch(() => {});
