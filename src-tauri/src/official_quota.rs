@@ -723,19 +723,44 @@ fn agy_failure_message(stdout: &str, stderr: &str) -> &'static str {
     }
 }
 
-/// 解析 `agy --print /usage --output-format json` 的输出：将各桶的 remaining_fraction 转为已用百分比
+/// `agy usage` 独立子命令自 1.5.22 起提供，输出与 `--print /usage` 一致且不创建会话
+const AGY_USAGE_SUBCMD_MIN: (u32, u32, u32) = (1, 5, 22);
+
+fn agy_usage_args(version: Option<(u32, u32, u32)>) -> &'static [&'static str] {
+    if version.is_some_and(|v| v >= AGY_USAGE_SUBCMD_MIN) {
+        &["usage", "--output-format", "json"]
+    } else {
+        &["--print", "/usage", "--output-format", "json"]
+    }
+}
+
+/// `agy usage` 子命令非结构化失败（例如版本探测滞后落到旧版 CLI 报未知子命令）时回落 `--print /usage`；
+/// 已拿到地区封锁或合法 JSON 响应时不再重复拉起子进程
+fn should_fallback_agy_usage_subcmd(ok: bool, stdout: &str, stderr: &str) -> bool {
+    if ok || agy_location_blocked(stdout) || agy_location_blocked(stderr) {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(stdout.trim()).is_err()
+}
+
+/// 解析 `agy usage --output-format json`（1.5.22+）或 `agy --print /usage --output-format json` 的输出：
+/// 将各桶的 remaining_fraction 转为已用百分比
 fn parse_agy_usage(body: &serde_json::Value) -> Result<Vec<PlanQuotaWindowDto>, String> {
-    if body.get("status").and_then(|s| s.as_str()) != Some("SUCCESS") {
-        let raw = body.to_string();
-        if agy_location_blocked(&raw) {
-            return Err(agy_failure_message(&raw, "").into());
+    if let Some(status) = body.get("status").and_then(|s| s.as_str()) {
+        if status != "SUCCESS" {
+            let raw = body.to_string();
+            if agy_location_blocked(&raw) {
+                return Err(agy_failure_message(&raw, "").into());
+            }
+            return Err("Antigravity 用量返回未就绪".into());
         }
+    } else if body.is_null() {
         return Err("Antigravity 用量返回未就绪".into());
     }
     let groups = body
-        .get("command")
-        .and_then(|c| c.get("data"))
-        .and_then(|d| d.get("groups"))
+        .pointer("/command/data/groups")
+        .or_else(|| body.pointer("/data/groups"))
+        .or_else(|| body.get("groups"))
         .and_then(|g| g.as_array())
         .ok_or_else(|| "Antigravity 用量返回里没有分组数据".to_string())?;
     let mut ranked: Vec<(usize, PlanQuotaWindowDto)> = Vec::new();
@@ -775,7 +800,11 @@ fn agy_token_file_present() -> bool {
     })
 }
 
-fn run_agy_usage_cli(bin: &std::path::Path, outbound: &[(String, String)]) -> Option<(bool, String, String)> {
+fn run_agy_usage_with_args(
+    bin: &std::path::Path,
+    outbound: &[(String, String)],
+    args: &[&str],
+) -> Option<(bool, String, String)> {
     let mut cmd = crate::process::background_command(bin);
     for (k, v) in outbound {
         cmd.env(k, v);
@@ -783,7 +812,7 @@ fn run_agy_usage_cli(bin: &std::path::Path, outbound: &[(String, String)]) -> Op
     // 剥掉环境里的 Gemini API Key / 自定义地址，防止 agy 切入 Key 模式而跳过官方 Google 账号
     cmd.env_remove("GEMINI_API_KEY")
         .env_remove("GOOGLE_GEMINI_BASE_URL")
-        .args(["--print", "/usage", "--output-format", "json"])
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -805,6 +834,15 @@ fn run_agy_usage_cli(bin: &std::path::Path, outbound: &[(String, String)]) -> Op
     let stdout = String::from_utf8(out.stdout).unwrap_or_default();
     let stderr = String::from_utf8(out.stderr).unwrap_or_default();
     Some((status.success(), stdout, stderr))
+}
+
+fn run_agy_usage_cli(bin: &std::path::Path, outbound: &[(String, String)]) -> Option<(bool, String, String)> {
+    let primary = agy_usage_args(crate::agents::cli_version("agy"));
+    let first = run_agy_usage_with_args(bin, outbound, primary)?;
+    if primary.first() == Some(&"usage") && should_fallback_agy_usage_subcmd(first.0, &first.1, &first.2) {
+        return run_agy_usage_with_args(bin, outbound, &["--print", "/usage", "--output-format", "json"]);
+    }
+    Some(first)
 }
 
 async fn query_agy_row(force: bool, now: i64) -> Option<PlanQuotaDto> {
@@ -1284,5 +1322,28 @@ mod tests {
             blank_row(AGY_ROW_ID, "agy", None, AGY_CONSOLE_URL).console_url,
             "https://antigravity.google"
         );
+        // 兼容直接返回 data.groups 或顶层 groups 的形态
+        let direct = serde_json::json!({
+            "groups": [{ "buckets": [{ "id": "gemini-5h", "remaining_fraction": 0.5 }] }]
+        });
+        let w2 = parse_agy_usage(&direct).unwrap();
+        assert_eq!(w2.len(), 1);
+        assert_eq!(w2[0].window, "five_hour");
+        assert_eq!(w2[0].used_percent.round(), 50.0);
+    }
+
+    #[test]
+    fn agy_usage_cli_prefers_subcommand_from_1_5_22_and_falls_back_cleanly() {
+        assert_eq!(agy_usage_args(None), &["--print", "/usage", "--output-format", "json"]);
+        assert_eq!(
+            agy_usage_args(Some((1, 5, 21))),
+            &["--print", "/usage", "--output-format", "json"]
+        );
+        assert_eq!(agy_usage_args(Some((1, 5, 22))), &["usage", "--output-format", "json"]);
+        assert_eq!(agy_usage_args(Some((1, 5, 23))), &["usage", "--output-format", "json"]);
+        assert!(!should_fallback_agy_usage_subcmd(true, "{}", ""));
+        assert!(!should_fallback_agy_usage_subcmd(false, r#"{"status":"ERROR"}"#, ""));
+        assert!(!should_fallback_agy_usage_subcmd(false, "", "Error 1008 not currently available in your location"));
+        assert!(should_fallback_agy_usage_subcmd(false, "", "unknown command \"usage\""));
     }
 }
