@@ -1064,6 +1064,63 @@ pub(crate) fn collect_outbox_reworks_at(
     res
 }
 
+/// 后台定时收单（scheduler 每个 tick 调）：负责人写进发件箱的单不必等你打开项目群才处理，
+/// 夜里无人值守时也按授权清单与封顶照常分派。只在确有未处理发件箱时才读技能表，平时只看几处文件
+pub(crate) fn collect_outbox_all_projects() {
+    let Ok(conn) = crate::workspaces::db() else {
+        return;
+    };
+    let Ok(projects) = crate::projects::list_projects_in(&conn) else {
+        return;
+    };
+    drop(conn);
+    let Ok(workspaces) = list_workspaces_sync() else {
+        return;
+    };
+    let mut provides: Option<HashMap<String, Vec<String>>> = None;
+    for p in projects {
+        let root = Path::new(&p.path);
+        if !root.is_dir() {
+            continue;
+        }
+        let processed = read_processed_ids(root);
+        let has_new = workspaces
+            .iter()
+            .filter(|w| w.status == "active" && same_path(&w.repo_path, &p.path))
+            .any(|w| outbox_has_unprocessed(Path::new(&w.worktree_path), &processed));
+        if !has_new {
+            continue;
+        }
+        let provides = provides.get_or_insert_with(|| {
+            crate::skills::list_skills_sync()
+                .into_iter()
+                .filter(|s| !s.provides.is_empty())
+                .map(|s| (s.name, s.provides))
+                .collect()
+        });
+        let res = collect_outbox_reworks_at(root, &workspaces, provides, None);
+        if res.auto_dispatched + res.queued_for_approval + res.rejected > 0 {
+            crate::logbuf::record(
+                "info",
+                "delegation",
+                &format!(
+                    "后台收单：自动发出 {}，待你批准 {}，拒收 {}",
+                    res.auto_dispatched, res.queued_for_approval, res.rejected
+                ),
+            );
+        }
+    }
+}
+
+fn outbox_has_unprocessed(worktree: &Path, processed: &HashSet<String>) -> bool {
+    let Ok(text) = fs::read_to_string(worktree.join(OUTBOX_REWORK_REL)) else {
+        return false;
+    };
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<OutboxReworkLine>(l.trim()).ok())
+        .any(|item| !processed.contains(&item.id))
+}
+
 // ===== `mesa_helper rework` CLI 入口（§8.2） =====
 
 /// 供步骤工作区里的 Agent 经命令行写自己的发件箱 `.ccode/local/outbox-rework.jsonl`：
@@ -1198,7 +1255,7 @@ pub fn helper_rework_cli(args: &[String]) -> i32 {
             "ok": true,
             "id": line_obj.id,
             "outbox": OUTBOX_REWORK_REL,
-            "message": "补料单已写入本工作区发件箱，Mesa 汇总后将按授权清单与封顶处理。"
+            "message": "补料单已写入本工作区发件箱，Mesa 会在一分钟内按授权清单与封顶处理（自动发出或转给用户批准），结果写回 .ccode/local/outbox-rework-feedback.jsonl。"
         })
     );
     0

@@ -3930,6 +3930,8 @@ pub fn start_scheduler(app: Option<tauri::AppHandle>) {
             }
             scan_event_sources();
             flush_recorded_events();
+            // 负责人发件箱后台收单（P2）：不依赖有人打开项目群
+            crate::delegation::collect_outbox_all_projects();
             for plan in collect_due() {
                 // 并发上限：满了本轮不再接新任务（break 而非 continue——后面的也一样接不上）
                 if TICK_INFLIGHT.load(Ordering::SeqCst) >= MAX_CONCURRENT_TICK_RUNS {
