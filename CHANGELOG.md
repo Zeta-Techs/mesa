@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 新增：**接入 OpenCode 桌面版（v2.4.4+）客户端接力（按对话直达与按项目打开）**——① 在客户端规格表新增 `opencode-desktop`（`opencode://session/{session}` 与 `opencode://open-project?directory={path}`，最低版本 2.4.4，支持正式版与 Beta 版）；② 会话编号校验放行含下划线的 OpenCode `ses_...` 编号，并在会话级与项目级预检中一致给出「使用客户端全局配置、不继承 Mesa 环境变量注入」的明确提示。
 - 改进：**Antigravity CLI 1.5.22+ 官方额度查询改用直调 `agy usage --output-format json`**——对 1.5.22 及以上版本直接调用独立 `agy usage --output-format json` 子命令（不经过打印会话入口），旧版本或异常降级时自动回落 `agy --print /usage --output-format json`，并兼容多种 JSON 分组返回结构。
 - 改进：**Qwen Code 0.29+ 官方账号适配付费订阅认证（`qwen-subscription`）并同步清理 `openai-responses` 全局配置**——① 官方凭证探测优先识别 `~/.qwen/subscription_credentials.json`（仅存已停用的旧免费档 `~/.qwen/oauth_creds.json` 时明确提示）；② 官方启动参数由已停用的 `--auth-type qwen-oauth` 升级为 `--auth-type qwen-subscription`，检测到有效付费订阅凭证时自动放行并读取订阅缓存模型列表，未检出时继续拦截并引导执行 `/auth` 或改用 Coding Plan / API Key；③ 切回官方全局配置时同步清除 `openai-responses` 协议标记，同时原样保留用户已配好的 `qwen-subscription`。
 - 修复：**Grok Build 1.0.100 在第三方 API 网关下启动或原生 ACP 建链卡死超时，并防止第三方密钥向 `api.x.ai` 探活外泄**——Grok 1.0.100 在启动及 `grok agent stdio` 的 `initialize` 阶段仍默认向 `https://api.x.ai/v1/api-key` 校验 `XAI_API_KEY`，连不上 `api.x.ai` 时会卡死 20 秒以上导致对话建链超时，能连通时则会把第三方中转密钥发往 xAI 并因 401 强弹设备登录。现非 xAI 官方地址的 API 连接启动时同步注入 `GROK_XAI_API_BASE_URL` 指向当前网关（支持 `extra_env` 显式覆盖），官方账号启动同步清除残留的 `GROK_MODELS_BASE_URL` / `GROK_XAI_API_BASE_URL`。

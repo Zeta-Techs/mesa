@@ -774,7 +774,23 @@ static AGENT_SPECS: &[AgentSpec] = &[
         set_global: SetGlobalCap::Supported,
         mcp_write: McpWriteCap::Full,
         skill_dist: SkillDist::SymlinkOrCopy,
-        clients: &[],
+        // OpenCode 桌面版 2.4.4+（2026-12-03：anomalyco/opencode v2.4.4 PR #64180 新增
+        // `opencode://session/{id}` 与 `opencode://open-project?directory={path}`，
+        // packages/desktop/electron-builder.config.ts 确认 appId `ai.opencode.desktop[.beta]` /
+        // 产品名 `OpenCode [Beta]`；Windows 为 NSIS 安装包，不进 MSIX 应用包仓库）。
+        clients: &[ClientSpec {
+            id: "opencode-desktop",
+            display: "OpenCode 桌面版",
+            session_url: Some("opencode://session/{session}"),
+            project_url: Some("opencode://open-project?directory={path}"),
+            scheme: "opencode",
+            mac_bundle_ids: &["ai.opencode.desktop", "ai.opencode.desktop.beta"],
+            mac_app_names: &["OpenCode", "OpenCode Beta"],
+            win_package_names: &[],
+            download_url: Some("https://opencode.ai/download"),
+            channel: ChannelPolicy::GlobalConfig,
+            min_version: Some("2.4.4"),
+        }],
     },
     AgentSpec {
         id: "kimi",
@@ -1897,7 +1913,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(ids.len(), 3, "claude-desktop、codex-desktop、kimi-desktop（2026-11-04）");
+        assert_eq!(ids.len(), 4, "claude-desktop、codex-desktop、kimi-desktop、opencode-desktop（2026-12-03）");
     }
 
     /// 注册表完整性：全部已知 agent 都有规格，必填字段非空

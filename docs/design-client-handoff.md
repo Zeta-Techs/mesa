@@ -16,10 +16,11 @@
 |---|---|---|---|---|
 | A 对话级 | 精确打开某条会话 | codex | ChatGPT.app 内嵌 Codex：`codex://threads/<id>`（V，源码核实仍有效） | 是（`state_5.sqlite`） |
 | A 对话级 | 同上 | claude | Claude 桌面版：`claude://resume?session=<uuid>` 把 CLI 会话**导入**桌面版 Code 标签（V，源码）；另有 VS Code 扩展 `vscode://anthropic.claude-code/open?session=<id>`（V） | 是（`~/.claude/projects`） |
+| A 对话级 | 同上 | opencode | OpenCode 桌面版 ≥2.4.4：`opencode://session/<id>`（V，v2.4.4 PR #64180，会话号形如 `ses_…`） | 是（桌面版内置 CLI 服务共用 `opencode.db`） |
 | B 项目级 | 只能以目录开新会话，旧对话要在客户端里自己点 | codex | `codex://threads/new?path=<绝对路径>`（V） | 是 |
 | B 项目级 | 同上 | claude | `claude://code/new?folder=<路径>&q=<提示>`（V） | 是 |
 | B 项目级 | 同上 | kimi | Kimi Code 桌面版 ≥1.1.0：`kimi-code://open?root=<路径>&new=1`（V，`kimi app` 即用它）。`session` 参数**不存在**（V） | 是（`~/.kimi-code/sessions`） |
-| B 项目级 | 同上 | opencode | 桌面版（Electron，beta）：`opencode://open-project?directory=` / `opencode://new-session?directory=&prompt=`（V，v1.19.3 源码；**本机未装，版本待实测**） | 是（I：桌面版内置 CLI 服务共用 `opencode.db`） |
+| B 项目级 | 同上 | opencode | OpenCode 桌面版 ≥2.4.4：`opencode://open-project?directory=<路径>`（V，v2.4.4 PR #64180；`ai.opencode.desktop[.beta]` / `OpenCode [Beta]`） | 是（同上） |
 | C 需起服务 | 共享存储，但入口是本机 Web 服务，要管进程与令牌 | qwen | `qwen serve --open`，`/session/<id>?workspace=`（V，实验性，cwd 不匹配报 400） | 是 |
 | C 需起服务 | 同上 | codebuddy | `codebuddy --serve --open`（V） | 是 |
 | D 无客户端 | 没有可接力的 GUI | gemini | 无会话级客户端；Antigravity 是另一套存储，不读 Gemini CLI 会话（V） | 不适用 |
@@ -63,7 +64,7 @@ ClientSpec {
 
 | 检查 | 条件不满足时 | codex | claude 桌面版 | kimi | opencode |
 |---|---|---|---|---|---|
-| 客户端已装、scheme 已注册、版本够新 | block + 下载入口 | ✓ | ✓ | ✓（≥1.1.0） | ✓（版本待测） |
+| 客户端已装、scheme 已注册、版本够新 | block + 下载入口 | ✓ | ✓ | ✓（≥1.1.0） | ✓（≥2.4.4） |
 | 目录存在 | block | ✓ | ✓ | ✓ | ✓ |
 | 对话在客户端侧可找到 | block / warn | threads 表只读查询，缺失 warn | transcript 文件存在，缺失 block（对应桌面版 `transcript_missing`） | — | — |
 | 渠道客户端认得 | fix / note | **provider 定义块不在 config.toml → fix「写入并打开」**；残留 `http_headers` → fix「改写」；**用户自起名的渠道（装 Mesa 前的 `zetatechs` 一类）缺定义同样 fix，按原名补写**（2026-10-29，见下） | **note：桌面版用自己的账号继续，不是这条对话原来的网关**；首次需用户勾选知悉 | note：只认写盘的全局配置 | 同左 |
@@ -108,7 +109,7 @@ ClientSpec {
 |---|---|---|
 | P1 | `ClientSpec` + `client_open.rs` + `useClientOpen` 钩子与确认层；Codex 迁入（含预检浮层、就地注册）；删掉对话页「灰按钮 + 去连接页」的绕路；诊断日志事件 | 直接解决你说的两个痛点，同时是后面所有家的骨架 |
 | P2 | Claude 桌面版会话级 + 项目级 | 九家里第二个能精确定位对话的。**VS Code 扩展不做**：`vscode://anthropic.claude-code/open?session=` 落在最前面的 VS Code 窗口，按该窗口工作目录 `--resume`，窗口目录与对话项目不同就找不到，Mesa 控制不了落哪个窗口 |
-| P3 | Kimi、OpenCode 项目级（含版本门槛） | 补全 B 档。**2026-11-04 Kimi 已做、OpenCode 不做**：Kimi 按官方 dmg 1.2.1 的 Info.plist 定 bundle `com.kimi.code.desktop` / 应用名 `Kimi Code`，深链同 CLI `kimi app`，`ChannelPolicy::GlobalConfig` 给 note、`min_version` 1.1.0（Windows 是 NSIS 包读不到版本，不拦）。OpenCode 桌面版 2.x（Electron 重写，`anomalyco/opencode` dev 分支 `packages/desktop`）的主进程只处理 `opencode://console/authorized`，渲染进程收下深链后没有消费者，`open-project` / `new-session` 已不在——等官方重新给出按目录打开的入口再接 |
+| P3 | Kimi、OpenCode 桌面版接力（含版本门槛） | **2026-11-04 Kimi 已做**：Kimi 按官方 dmg 1.2.1 的 Info.plist 定 bundle `com.kimi.code.desktop` / 应用名 `Kimi Code`，深链同 CLI `kimi app`，`ChannelPolicy::GlobalConfig` 给 note、`min_version` 1.1.0（Windows 是 NSIS 包读不到版本，不拦）。**2026-12-03 OpenCode 桌面版已接入（会话级 + 项目级）**：`anomalyco/opencode` v2.4.4（PR #64180）在桌面版补齐 `opencode://session/{session}` 与 `opencode://open-project?directory={path}`；`agent_specs.rs` 登记 `opencode-desktop`（`ai.opencode.desktop[.beta]` / `OpenCode [Beta]`、`min_version` 2.4.4、`ChannelPolicy::GlobalConfig`），`client_open.rs` 放行含下划线的 `ses_...` 会话号并在会话级同样给出 `channel_global` 提醒 |
 | 暂不做 | C 档 Qwen/CodeBuddy 本机 Web 服务（要管进程、端口、令牌）；D 档三家 | 成本高于价值，等官方出稳定入口再说 |
 
 ## 8. 实施前必须实测（动用户真实数据，按 AGENTS「先干跑」纪律）
