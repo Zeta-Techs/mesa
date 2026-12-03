@@ -15,8 +15,10 @@ import {
   type GroupMemberDto,
   type GroupOverviewDto,
   type GroupTodoItemDto,
+  type TodayUsage,
+  todayProjectUsage,
 } from "../project-group";
-import type { ProjectDto, WorkspaceDto } from "../types";
+import type { ProjectDto, UsageStatsDto, WorkspaceDto } from "../types";
 import { StepperCell, StepperChain, StepperEndDiamond } from "./ProjectGroup";
 import ProjectAssistantPanel, {
   type AssistantAsk,
@@ -155,6 +157,27 @@ export default function ProjectGroupView({
   useEffect(() => {
     void loadOverview();
   }, [refreshToken, helpRefreshTick, localTick, loadOverview]);
+
+  // 概况末尾「今天 N 段对话 · 约 $X」（附录 C.7）：沿用用量页的统计，进群、群里有动作、在做的数变了时重读，另每 2 分钟一次
+  const [todayUsage, setTodayUsage] = useState<TodayUsage | null>(null);
+  const activeCount = rawOverview?.activeCount ?? 0;
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      invoke<UsageStatsDto>("get_usage_stats", { range: "today" })
+        .then((stats) => {
+          if (alive) setTodayUsage(todayProjectUsage(stats.byProject, project.path, IS_WINDOWS));
+        })
+        .catch(() => {
+          if (alive) setTodayUsage(null);
+        });
+    void load();
+    const timer = window.setInterval(() => void load(), 120_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [project.path, localTick, activeCount]);
 
   const overview = useMemo(
     () =>
@@ -1112,6 +1135,7 @@ export default function ProjectGroupView({
             onOpenConsult={(cid) => showConsult(project.path, cid)}
             onOpenStep={openOwnerDm}
             onOpenMemberTerminal={handleOpenMemberTerminal}
+            todayUsage={todayUsage}
           />
         )}
       </div>

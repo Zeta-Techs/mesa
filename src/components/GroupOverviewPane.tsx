@@ -5,6 +5,8 @@ import {
   type GroupOverviewDto,
   type GroupThreadSummaryDto,
   type GroupTodoItemDto,
+  type TodayUsage,
+  todayUsageLine,
 } from "../project-group";
 import ProjectFilePreview from "./ProjectFilePreview";
 import RunCaret from "./RunCaret";
@@ -39,8 +41,11 @@ export default function GroupOverviewPane({
   onOpenConsult,
   onOpenStep,
   onOpenMemberTerminal,
+  todayUsage = null,
 }: {
   overview: GroupOverviewDto;
+  /** 本项目今天的用量（附录 C.7）；没用过为 null */
+  todayUsage?: TodayUsage | null;
   activeTab: GroupRightTab;
   previewRelPath: string | null;
   onSelectTab: (tab: GroupRightTab) => void;
@@ -323,6 +328,15 @@ export default function GroupOverviewPane({
                 })}
               </ul>
             </section>
+          )}
+          {/* 今天花了多少：一行小字，不成段（附录 C.7） */}
+          {todayUsage && (
+            <p
+              className="px-0.5 text-micro text-l4"
+              title="与用量页同一口径：本项目今天各段对话的用量，各负责人工作区与项目助手都算在内；订阅账号不按量计费"
+            >
+              {todayUsageLine(todayUsage)}
+            </p>
           )}
           {/* 5. 历史记录（已收起线程 + 群里研讨，默认折叠收成一行，不抢占中间聊天视野） */}
           {(overview.archivedThreads.length > 0 || (overview.consultThreads?.length ?? 0) > 0) && (

@@ -476,6 +476,25 @@ test("GroupOverviewPane renders quiet empty state, queued reasons, and switches 
 
     assert.ok(doc.body.textContent?.includes("现在没有要你做的"));
     assert.ok(doc.body.textContent?.includes("排着：精读有没保存的产出"));
+    assert.ok(!doc.body.textContent?.includes("段对话"), "今天没用过不画用量行");
+
+    await act(async () => {
+      root.render(
+        createElement(GroupOverviewPane, {
+          overview,
+          activeTab: "overview",
+          previewRelPath: null,
+          onSelectTab: () => {},
+          onCloseFileTab: () => {},
+          onCollapse: () => {},
+          onTodoAction: () => {},
+          onOpenThread: () => {},
+          onOpenStep: () => {},
+          todayUsage: { sessions: 6, costUsd: 1.2, partial: false, subscription: false },
+        }),
+      );
+    });
+    assert.ok(doc.body.textContent?.includes("今天 6 段对话 · 约 $1.20"), "概况末尾写今天的用量");
 
     await act(async () => {
       root.render(

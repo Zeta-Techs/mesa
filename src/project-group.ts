@@ -7,7 +7,8 @@
  * - 开场卡路线图与未填全局设定解析（复用 `setting-choices.ts`）；
  * - 是否有项目群判断（有流程步骤的科研项目）。
  */
-import { pathWithin } from "./path-utils.ts";
+import { pathWithin, samePath } from "./path-utils.ts";
+import type { ProjectUsageDto } from "./types.ts";
 import { parseSettingLine, type SettingField } from "./setting-choices.ts";
 import { isSettingPlaceholder } from "./project-context.ts";
 import type { RunOverviewInput } from "./run-overview.ts";
@@ -423,6 +424,57 @@ export function overlayLiveGroupOverview(
 }
 
 /** 金额格式化：无记录返回空串，合轮加注「含合轮」（拍板第 74 条） */
+/** 本项目今天的用量（设计稿附录 C.7：让「问一次 × N」看得见；与用量页同一口径，负责人工作区的用量已归到项目） */
+export interface TodayUsage {
+  sessions: number;
+  /** 按量计费部分的估算；一行都没价格时为 null */
+  costUsd: number | null;
+  /** 有模型没价格、只算了一部分 */
+  partial: boolean;
+  /** 有订阅账号的用量（不按量计费） */
+  subscription: boolean;
+}
+
+export function todayProjectUsage(
+  rows: readonly Pick<ProjectUsageDto, "projectPath" | "sessions" | "costUsd" | "costPartial" | "official">[],
+  projectRoot: string,
+  isWindows = false,
+): TodayUsage | null {
+  const mine = rows.filter((r) => samePath(r.projectPath, projectRoot, isWindows));
+  if (mine.length === 0) return null;
+  let sessions = 0;
+  let cost = 0;
+  let priced = false;
+  let partial = false;
+  let subscription = false;
+  for (const r of mine) {
+    sessions += r.sessions;
+    if (r.official) {
+      subscription = true;
+    } else if (r.costUsd != null && Number.isFinite(r.costUsd)) {
+      cost += r.costUsd;
+      priced = true;
+      if (r.costPartial) partial = true;
+    } else {
+      partial = true;
+    }
+  }
+  if (sessions === 0) return null;
+  return { sessions, costUsd: priced ? cost : null, partial, subscription };
+}
+
+/** 概况末尾那一行：「今天 6 段对话 · 约 $1.20」 */
+export function todayUsageLine(u: TodayUsage): string {
+  const amount = u.costUsd == null ? null : u.costUsd < 0.1 ? u.costUsd.toFixed(3) : u.costUsd.toFixed(2);
+  const money = amount == null ? null : (u.partial ? "至少 $" : "约 $") + amount;
+  let tail: string;
+  if (money && u.subscription) tail = money + " + 订阅额度";
+  else if (money) tail = money;
+  else if (u.subscription) tail = "订阅额度";
+  else tail = "金额未知（模型没有价格）";
+  return "今天 " + u.sessions + " 段对话 · " + tail;
+}
+
 export function formatThreadCost(costUsd: number | null | undefined, mixedRound: boolean): string | null {
   if (costUsd == null || !Number.isFinite(costUsd) || costUsd <= 0) return null;
   const formatted = costUsd < 0.1 ? `$${costUsd.toFixed(3)}` : `$${costUsd.toFixed(2)}`;

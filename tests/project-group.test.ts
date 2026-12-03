@@ -9,10 +9,36 @@ import {
   hasPipelineGroup,
   overlayLiveGroupOverview,
   shortStepName,
+  todayProjectUsage,
+  todayUsageLine,
   unfilledProjectSettings,
   type GroupMemberDto,
   type GroupOverviewDto,
 } from "../src/project-group.ts";
+
+test("概况今天用量：只算本项目，订阅与按量分开写，没价格写至少或未知", () => {
+  const row = (over: Partial<{ projectPath: string; sessions: number; costUsd: number | null; costPartial: boolean; official: boolean }>) => ({
+    projectPath: "/p/review",
+    sessions: 1,
+    costUsd: 0.5,
+    costPartial: false,
+    official: false,
+    ...over,
+  });
+  assert.equal(todayProjectUsage([row({ projectPath: "/p/other" })], "/p/review"), null, "别的项目不算");
+  const priced = todayProjectUsage([row({ sessions: 4, costUsd: 1 }), row({ sessions: 2, costUsd: 0.2 })], "/p/review");
+  assert.deepEqual(priced, { sessions: 6, costUsd: 1.2, partial: false, subscription: false });
+  assert.equal(todayUsageLine(priced!), "今天 6 段对话 · 约 $1.20");
+  const mixed = todayProjectUsage([row({ costUsd: 0.05 }), row({ official: true, costUsd: null })], "/p/review");
+  assert.equal(todayUsageLine(mixed!), "今天 2 段对话 · 约 $0.050 + 订阅额度");
+  const sub = todayProjectUsage([row({ official: true, costUsd: null, sessions: 3 })], "/p/review");
+  assert.equal(todayUsageLine(sub!), "今天 3 段对话 · 订阅额度");
+  const unpriced = todayProjectUsage([row({ costUsd: null })], "/p/review");
+  assert.equal(todayUsageLine(unpriced!), "今天 1 段对话 · 金额未知（模型没有价格）");
+  const partial = todayProjectUsage([row({ costUsd: 0.4, costPartial: true })], "/p/review");
+  assert.equal(todayUsageLine(partial!), "今天 1 段对话 · 至少 $0.40");
+  assert.equal(todayProjectUsage([row({ projectPath: "C:\\P\\Review" })], "c:/p/review", true)?.sessions, 1, "Windows 路径不分大小写与斜杠");
+});
 import {
   defaultProjectSurfaceTab,
   normalizeProjectSurfaceTab,
