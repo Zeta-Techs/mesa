@@ -2297,7 +2297,7 @@ Mesa 自己的对话命名（列表里「1017|功能|…」那种标题）和这
 
 支持：Claude Code、Codex、Gemini、Qwen Code、Kimi Code、CodeBuddy、Cursor、Grok、Antigravity CLI（十家里只有 OpenCode 不支持官方账号）。
 
-**添加**：这家 Agent 还没有官方账号连接时，组头有一个 **＋ 官方账号**，点一下就加好一行「官方账号」，行首是这家的图标（Claude 的 Anthropic、Codex 的 OpenAI、Gemini、Qwen 的阿里云、Kimi、CodeBuddy 的腾讯、Grok 的 xAI）。也可以照旧在 **添加连接** 里的 **选择凭证来源** 选 **官方账号**，不用填密钥。
+**添加**：这家 Agent 还没有官方账号连接时，组头有一个 **＋ 官方账号**，点一下就加好一行「官方账号」，行首是这家的图标（Claude 的 Anthropic、Codex 的 OpenAI、Gemini、Qwen 的阿里云、Kimi、CodeBuddy 的腾讯、Grok 的 xAI）。也可以照旧在 **添加连接** 里的 **选择凭证来源** 选 **官方账号**，不用填密钥。Antigravity CLI 官方只支持登录一个账号，Mesa 也不代管它的登录（Google 会封禁把 Antigravity 登录用在其他客户端的账号），所以加好之后组头写「只能登录一个官方账号」，不出 **＋ 添加官方号**；要换号，在 Antigravity CLI 里输入 `/logout` 后重新登录。
 
 **登录**：组头点 **官方登录**，按终端提示完成（Codex 会给设备码）。组头变成「官方已登录」即成功（刚登录成功时前面亮几秒绿勾）。Claude Code 和 Cursor 在 Mac 上把登录存在系统钥匙串里，Mesa 会问一次 `claude auth status` / `cursor-agent status`，登过的不会再让你重登；它们说没登录，那就是登录确实过期了，重登一次即可。
 

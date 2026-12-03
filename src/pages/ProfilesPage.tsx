@@ -5156,7 +5156,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       onConnect={() => connectOfficial(agent.id)}
                     />
                   )}
-                  {/* 官方账号接入：还没有任何官方连接时一键加默认官方号；目录隔离的六家已有后继续提供「＋ 添加官方号」 */}
+                  {/* 官方账号接入：还没有任何官方连接时一键加默认官方号；目录隔离的六家已有后继续提供「＋ 添加官方号」，Antigravity 写明只能登录一个 */}
                   {officialStatus[agent.id]?.supported &&
                     det?.binaryPath &&
                     (!profiles.some((p) => p.agent === agent.id && p.accountType === "official") ? (
@@ -5180,6 +5180,14 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       >
                         ＋ 添加官方号
                       </button>
+                    ) : agent.id === "agy" ? (
+                      // agy 官方只有一个登录位、没有多账号功能；Mesa 不代管它的登录令牌（2026-12-01 红线），在这说明白免得以为按钮丢了
+                      <span
+                        className="shrink-0 text-xs text-l4"
+                        title="Antigravity CLI 官方只支持登录一个账号，Mesa 不代管它的登录（Google 会封禁把 Antigravity 登录用在其他客户端的账号）。要换号，请在 Antigravity CLI 里输入 /logout 后重新登录。"
+                      >
+                        只能登录一个官方账号
+                      </span>
                     ) : null)}
                   <div className="ml-auto flex items-center gap-1">
                     <button
