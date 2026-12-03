@@ -2689,35 +2689,40 @@ fn is_official(profile: &Profile) -> bool {
     profile.account_type == crate::profiles::AccountType::Official
 }
 
-/// 升级平滑：老版 Mesa 写进 `[model_providers.custom]` 的展示名是 `"Mesa"`，新版写成 `"Mesa · <名>"`；
-/// 磁盘上还是旧 `"Mesa"` 时不报「外部改过」（cc-switch / 其他非 Mesa 名字照旧报漂移）。
+/// 升级平滑：老版 Mesa 写进 `[model_providers.custom]` 及续聊 `[model_providers.ccode-<短id>]` 的展示名是 `"Mesa"`，
+/// 新版写成 `"Mesa · <名>"`；磁盘上对应块还是旧 `"Mesa"` 时不报「外部改过」（cc-switch / 其他非 Mesa 名字照旧报漂移）。
 fn align_codex_legacy_name(planned: &str, live: &str) -> String {
     let Ok(live_doc) = parse_toml_doc(Some(live)) else {
         return planned.to_string();
     };
-    let live_legacy = live_doc
-        .get("model_providers")
-        .and_then(|p| p.get(CODEX_GLOBAL_PROVIDER))
-        .and_then(|b| b.get("name"))
-        .and_then(|v| v.as_str())
-        == Some("Mesa");
-    if !live_legacy {
+    let Some(live_providers) = live_doc.get("model_providers").and_then(|p| p.as_table_like()) else {
+        return planned.to_string();
+    };
+    let legacy_keys: Vec<&str> = live_providers
+        .iter()
+        .filter_map(|(k, b)| {
+            let is_mesa_slot =
+                k == CODEX_GLOBAL_PROVIDER || crate::provider_id::short_id_from_provider(k).is_some();
+            (is_mesa_slot && b.get("name").and_then(|v| v.as_str()) == Some("Mesa")).then_some(k)
+        })
+        .collect();
+    if legacy_keys.is_empty() {
         return planned.to_string();
     }
     let Ok(mut doc) = parse_toml_doc(Some(planned)) else {
         return planned.to_string();
     };
-    if let Some(blk) = doc
-        .get_mut("model_providers")
-        .and_then(|p| p.get_mut(CODEX_GLOBAL_PROVIDER))
-        .and_then(|b| b.as_table_mut())
-    {
-        if blk
-            .get("name")
-            .and_then(|v| v.as_str())
-            .is_some_and(crate::codex_continuity::is_mesa_provider_name)
-        {
-            blk["name"] = toml_edit::value("Mesa");
+    if let Some(providers) = doc.get_mut("model_providers").and_then(|p| p.as_table_mut()) {
+        for key in legacy_keys {
+            if let Some(blk) = providers.get_mut(key).and_then(|b| b.as_table_mut()) {
+                if blk
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(crate::codex_continuity::is_mesa_provider_name)
+                {
+                    blk["name"] = toml_edit::value("Mesa");
+                }
+            }
         }
     }
     doc.to_string()
@@ -2725,20 +2730,33 @@ fn align_codex_legacy_name(planned: &str, live: &str) -> String {
 
 /// 计划与磁盘是否一致：官方整份比、API 子集比（用户层的选择键不比，见 drift_plans）。
 fn plans_match_disk(profile: &Profile, plans: &[PlannedWrite]) -> bool {
-    if is_official(profile) {
-        disk_equals_plans(plans)
-    } else {
-        let adjusted: Vec<PlannedWrite> = drift_plans(profile, plans)
-            .into_iter()
-            .map(|mut p| {
-                if profile.agent == "codex" && p.tag == "config.toml" {
-                    if let Ok(Some(live)) = read_existing(&p.path) {
-                        p.content = align_codex_legacy_name(&p.content, &live);
-                    }
+    let align_codex = |list: &[PlannedWrite]| -> Vec<PlannedWrite> {
+        list.iter()
+            .map(|p| {
+                let content = if profile.agent == "codex" && !p.remove && p.tag == "config.toml" {
+                    read_existing(&p.path)
+                        .ok()
+                        .flatten()
+                        .map(|live| align_codex_legacy_name(&p.content, &live))
+                        .unwrap_or_else(|| p.content.clone())
+                } else {
+                    p.content.clone()
+                };
+                PlannedWrite {
+                    tag: p.tag,
+                    path: p.path.clone(),
+                    content,
+                    remove: p.remove,
                 }
-                p
             })
-            .collect();
+            .collect()
+    };
+    if is_official(profile) {
+        let adjusted = align_codex(plans);
+        disk_equals_plans(&adjusted)
+    } else {
+        let drifted = drift_plans(profile, plans);
+        let adjusted = align_codex(&drifted);
         disk_matches_plans(&adjusted)
     }
 }
@@ -4622,7 +4640,7 @@ fn drift_files(
         let mesa = if plan.remove {
             BTreeMap::new()
         } else {
-            let planned_text = if !official && profile.agent == "codex" && plan.tag == "config.toml" {
+            let planned_text = if profile.agent == "codex" && plan.tag == "config.toml" {
                 live.as_deref()
                     .map(|t| align_codex_legacy_name(&plan.content, t))
                     .unwrap_or_else(|| plan.content.clone())

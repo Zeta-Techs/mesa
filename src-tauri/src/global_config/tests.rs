@@ -2502,6 +2502,39 @@ fn codex_legacy_mesa_name_does_not_false_drift_but_foreign_does() {
     let foreign_live = planned.replace("name = \"Mesa · 智谱\"", "name = \"cc-switch\"");
     let unchanged = align_codex_legacy_name(&planned, &foreign_live);
     assert!(unchanged.contains("name = \"Mesa · 智谱\""), "非 Mesa 名字不能放行");
+
+    // 续聊块 [model_providers.ccode-<短id>] 旧版 name = "Mesa" 同样对齐，且官方全局 plans_match_disk 不误报漂移
+    let with_ccode = format!(
+        "{planned}\n[model_providers.ccode-a1b2c3d4]\nname = \"Mesa · Zeta\"\nbase_url = \"https://z.example.com/v1\"\n\n[model_providers.user_custom]\nname = \"Mesa · 别家\"\nbase_url = \"https://u.example.com/v1\"\n"
+    );
+    let legacy_ccode_live = with_ccode
+        .replace("name = \"Mesa · 智谱\"", "name = \"Mesa\"")
+        .replace("name = \"Mesa · Zeta\"", "name = \"Mesa\"")
+        .replace("name = \"Mesa · 别家\"", "name = \"Mesa\"");
+    let aligned_ccode = align_codex_legacy_name(&with_ccode, &legacy_ccode_live);
+    assert!(!aligned_ccode.contains("Mesa · 智谱"));
+    assert!(!aligned_ccode.contains("Mesa · Zeta"));
+    assert!(
+        aligned_ccode.contains("name = \"Mesa · 别家\""),
+        "非 custom / ccode-<短id> 槽位不能被对齐: {aligned_ccode}"
+    );
+
+    let home = tmpdir("codex-official-legacy-ccode");
+    let cdir = home.join(".codex");
+    fs::create_dir_all(&cdir).unwrap();
+    let live_off = "[model_providers.ccode-a1b2c3d4]\nname = \"Mesa\"\nbase_url = \"https://z.example.com/v1\"\n";
+    let planned_off = "[model_providers.ccode-a1b2c3d4]\nname = \"Mesa · Zeta\"\nbase_url = \"https://z.example.com/v1\"\n";
+    let cfg_path = cdir.join("config.toml");
+    fs::write(&cfg_path, live_off).unwrap();
+    let mut off = profile("codex");
+    off.account_type = profiles::AccountType::Official;
+    off.base_url = None;
+    let plans = vec![PlannedWrite::write("config.toml", cfg_path, planned_off.into())];
+    assert!(
+        plans_match_disk(&off, &plans),
+        "官方全局下续聊块仍为旧 name = \"Mesa\" 不应误报漂移"
+    );
+    let _ = fs::remove_dir_all(&home);
 }
 
 #[test]

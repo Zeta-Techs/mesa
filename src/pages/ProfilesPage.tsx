@@ -301,6 +301,7 @@ export function ProfileModal({
   presetAgent,
   presetGatewayId,
   officialSupported,
+  effectiveGlobalId,
   onClose,
   onSaved,
   onOpenGateway,
@@ -314,6 +315,8 @@ export function ProfileModal({
   presetGatewayId?: string;
   /** 各 Agent 是否支持官方账号（来自 official_account_status） */
   officialSupported: Record<string, boolean>;
+  /** 经外部切回识别后的当前生效全局连接 id（未传时回落 settings.activeGlobalProfiles） */
+  effectiveGlobalId?: string | null;
   onClose: () => void;
   /** 保存成功回调：页面据此判断要不要提示「该 Agent 有标签在跑，需重开才生效」 */
   onSaved?: (agent: string, name: string) => void;
@@ -1067,7 +1070,13 @@ export function ProfileModal({
         : null;
   const editGwHealth = editGateway ? gatewayHealth(editGateway) : null;
   const editIsDefault = Boolean(initial && modalSettings?.defaultProfiles?.[initial.agent] === initial.id);
-  const editIsGlobal = Boolean(initial && modalSettings?.activeGlobalProfiles?.[initial.agent] === initial.id);
+  const resolvedEditGlobalId =
+    effectiveGlobalId !== undefined
+      ? effectiveGlobalId
+      : initial
+        ? modalSettings?.activeGlobalProfiles?.[initial.agent]
+        : null;
+  const editIsGlobal = Boolean(initial && resolvedEditGlobalId === initial.id);
   const extraEnvLineCount = form.extraEnvText
     .split("\n")
     .map((line) => line.trim())
@@ -3402,8 +3411,11 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       return;
     try {
       const files = await invoke<string[]>("clear_account_conflicts", { agentId });
-      // 若当前全局默认记的是 API 连接，清理会撤掉它写入的键：同步解除全局标记并刷新漂移，避免立刻跳「外部改过」
-      const activeId = settings?.activeGlobalProfiles?.[agentId];
+      // 若当前全局默认是 API 连接（含在外部切回的 Mesa API 连接），清理会撤掉它写入的键：同步解除全局标记并刷新漂移，避免立刻跳「外部改过」
+      const activeId = effectiveGlobalProfileId(
+        settings?.activeGlobalProfiles?.[agentId],
+        driftByAgent[agentId],
+      );
       const activeProfile = activeId ? profiles.find((p) => p.id === activeId) : null;
       if (activeProfile && activeProfile.accountType !== "official") {
         await invoke("forget_active_global", { agent: agentId }).catch(() => {});
@@ -6194,6 +6206,14 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
           officialSupported={Object.fromEntries(
             Object.entries(officialStatus).map(([k, v]) => [k, v.supported]),
           )}
+          effectiveGlobalId={
+            modal.initial
+              ? effectiveGlobalProfileId(
+                  settings?.activeGlobalProfiles?.[modal.initial.agent],
+                  driftByAgent[modal.initial.agent],
+                )
+              : null
+          }
           onClose={() => {
             // 从网关库进来的：回到库里刚才那个网关
             const back = modal.backToGateway;
