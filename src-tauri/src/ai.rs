@@ -594,15 +594,8 @@ pub(crate) fn parse_oneshot_output(
                 match value.get("event").and_then(Value::as_str) {
                     Some("result") => {
                         if let Some(res) = value.get("result") {
-                            if let Some(status) = res.get("status").and_then(Value::as_str) {
-                                if !status.eq_ignore_ascii_case("SUCCESS") {
-                                    let msg = res
-                                        .get("error")
-                                        .or_else(|| res.get("message"))
-                                        .and_then(Value::as_str)
-                                        .unwrap_or(status);
-                                    return Err(format!("Antigravity CLI 执行未成功: {msg}"));
-                                }
+                            if let Some(msg) = agy_result_failure(res) {
+                                return Err(format!("Antigravity CLI 执行未成功: {msg}"));
                             }
                             if let Some(resp) = res.get("response").and_then(Value::as_str) {
                                 if !resp.trim().is_empty() {
@@ -798,6 +791,15 @@ pub(crate) fn summarize_headless_error(detail: &str, expected_host: Option<&str>
             }
         };
     }
+    // Antigravity CLI 的 stream-json 结果行（finished_reason=error）：错误句在 result.error 里，取出来再看；
+    // 中转网关（new-api / one-api）把上游错误包成 {"error":{"message":…,"code":…}}，别把整段 JSON 尾巴甩给人
+    let agy_err = agy_result_error(detail);
+    if let Some(msg) = gateway_error_message(agy_err.as_deref().unwrap_or(detail)) {
+        return msg;
+    }
+    if let Some(e) = agy_err {
+        return tail_chars(e.trim(), 200);
+    }
     let mut last_err: Option<&str> = None;
     for line in detail.lines() {
         let t = line.trim();
@@ -814,6 +816,81 @@ pub(crate) fn summarize_headless_error(detail: &str, expected_host: Option<&str>
         return tail_chars(e, 200);
     }
     tail_chars(detail, 240)
+}
+
+/// Antigravity CLI 结果对象没成功时的原始错误句：status 不是 SUCCESS，或 finished_reason = "error"
+/// （2026-12-03 实录：网关 500 时没有 status，只有 error + finished_reason）
+fn agy_result_error_raw(res: &serde_json::Value) -> Option<String> {
+    let status = res.get("status").and_then(|v| v.as_str());
+    let failed = status.is_some_and(|s| !s.eq_ignore_ascii_case("SUCCESS"))
+        || res.get("finished_reason").and_then(|v| v.as_str()) == Some("error");
+    if !failed {
+        return None;
+    }
+    let msg = res
+        .get("error")
+        .or_else(|| res.get("message"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .or(status)
+        .unwrap_or("error");
+    Some(msg.to_string())
+}
+
+/// 同上，给解析器用：夹着网关 JSON 的收成一句
+fn agy_result_failure(res: &serde_json::Value) -> Option<String> {
+    let raw = agy_result_error_raw(res)?;
+    Some(gateway_error_message(&raw).unwrap_or(raw))
+}
+
+/// 整段无头输出里找 Antigravity CLI 的失败结果行，取原始错误句
+fn agy_result_error(detail: &str) -> Option<String> {
+    detail.lines().rev().find_map(|line| {
+        let v = serde_json::from_str::<serde_json::Value>(line.trim()).ok()?;
+        if v.get("event").and_then(|e| e.as_str()) != Some("result") {
+            return None;
+        }
+        agy_result_error_raw(v.get("result")?)
+    })
+}
+
+/// 报错里夹着中转网关的 `{"error":{"message":…,"code":…}}`：网关没渠道（get_channel_failed）说清是哪个模型、去哪改，
+/// 其余只取 message 一句
+fn gateway_error_message(text: &str) -> Option<String> {
+    let mut from = 0;
+    while let Some(at) = text[from..].find("{\"error\"") {
+        let start = from + at;
+        from = start + 1;
+        let Some(Ok(v)) = serde_json::Deserializer::from_str(&text[start..])
+            .into_iter::<serde_json::Value>()
+            .next()
+        else {
+            continue;
+        };
+        let Some(err) = v.get("error").filter(|e| e.is_object()) else {
+            continue;
+        };
+        let message = err.get("message").and_then(|m| m.as_str()).unwrap_or("").trim();
+        let code = err.get("code").and_then(|c| c.as_str()).unwrap_or("");
+        if code == "get_channel_failed" || message.contains("No available channel") {
+            let model = message
+                .split("for model ")
+                .nth(1)
+                .and_then(|rest| rest.split_whitespace().next())
+                .filter(|m| !m.is_empty());
+            return Some(match model {
+                Some(m) => format!(
+                    "网关没有能跑模型 {m} 的渠道（get_channel_failed）：这个模型在网关上没开通，或它的渠道暂时都不可用。请到连接页给这条连接换一个模型，或到网关后台给它配上渠道。"
+                ),
+                None => "网关没有可用渠道（get_channel_failed）：所选模型在网关上没开通，或渠道暂时都不可用。请到连接页换一个模型，或到网关后台检查渠道。".into(),
+            });
+        }
+        if !message.is_empty() {
+            return Some(tail_chars(message, 200));
+        }
+    }
+    None
 }
 
 fn tail_chars(text: &str, max: usize) -> String {
@@ -3456,15 +3533,8 @@ pub(crate) fn followup_text(agent: &str, raw: &str) -> Result<String, String> {
                 match value.get("event").and_then(|v| v.as_str()) {
                     Some("result") => {
                         if let Some(res) = value.get("result") {
-                            if let Some(status) = res.get("status").and_then(|v| v.as_str()) {
-                                if !status.eq_ignore_ascii_case("SUCCESS") {
-                                    let msg = res
-                                        .get("error")
-                                        .or_else(|| res.get("message"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or(status);
-                                    return Err(format!("Antigravity CLI 执行未成功: {msg}"));
-                                }
+                            if let Some(msg) = agy_result_failure(res) {
+                                return Err(format!("Antigravity CLI 执行未成功: {msg}"));
                             }
                             if let Some(resp) = res.get("response").and_then(|v| v.as_str()) {
                                 if !resp.trim().is_empty() {
@@ -5525,6 +5595,27 @@ mod tests {
         let other = r#"{"type":"result","is_error":true,"result":"API Error: 529 overloaded"}"#;
         assert_eq!(summarize_headless_error(other, None), "API Error: 529 overloaded");
         assert!(headless_oneshot_args("cursor", "hi").contains(&"--trust".to_string()));
+    }
+
+    #[test]
+    fn summarize_headless_error_explains_gateway_no_channel_from_agy_result() {
+        // 2026-12-03 实录：Antigravity CLI 走中转网关，网关 auto 分组没有 gemini-4-neon 的渠道；结果行没有 status
+        let inner = r#"agent executor error: generating and executing: Error 500, Message: {"error":{"message":"No available channel for model gemini-4-neon under group auto (retry) (request id: 2026120309)","type":"new_api_error","param":"","code":"get_channel_failed"}}, Status: 500 Internal Server Error, Details: []"#;
+        let line = serde_json::json!({
+            "event": "result",
+            "result": {"conversation_id": "c1", "error": inner, "duration_seconds": 0, "num_turns": 1,
+                "usage": {"input_tokens": 0, "output_tokens": 0}, "finished_reason": "error"}
+        })
+        .to_string();
+        let raw = format!("{{\"event\":\"init\",\"conversation_id\":\"c1\"}}\n{line}");
+        let msg = summarize_headless_error(&raw, None);
+        assert!(msg.contains("gemini-4-neon") && msg.contains("get_channel_failed"), "{msg}");
+        assert!(msg.contains("连接页") && !msg.contains("duration_seconds"), "{msg}");
+        let err = parse_oneshot_output("agy", &line, None, "d").unwrap_err();
+        assert!(err.contains("gemini-4-neon") && !err.contains("Details"), "{err}");
+        // 网关其他错误只取 message 一句
+        let other = r#"Error 429, Message: {"error":{"message":"quota exhausted for group auto","code":"insufficient_user_quota"}}, Status: 429"#;
+        assert_eq!(summarize_headless_error(other, None), "quota exhausted for group auto");
     }
 
     #[test]
