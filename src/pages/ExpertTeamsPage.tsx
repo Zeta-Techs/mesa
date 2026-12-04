@@ -6,11 +6,14 @@ import {
   BookmarkPlus,
   BookOpen,
   Briefcase,
+  Check,
   ChevronDown,
+  Eye,
   FileCode2,
   FlaskConical,
   GraduationCap,
   Send,
+  ShieldCheck,
   Code2,
   FolderPlus,
   MessageSquare,
@@ -43,7 +46,22 @@ const TEAM_ICON: Record<string, typeof Users> = {
   "latex-paper": FileCode2,
 };
 const MAX_TEAM_CHIPS = 5;
+
+function teamIconOf(team: ExpertTeamViewModel): typeof Users {
+  return (team.builtin && TEAM_ICON[team.builtin.id]) || Users;
+}
+
+/** 「审稿人（只读）· 说明」拆成两行：名字一行、说明一行 */
+function reviewerHead(line: string): string {
+  const i = line.indexOf("·");
+  return (i < 0 ? line : line.slice(0, i)).trim();
+}
+function reviewerRest(line: string): string {
+  const i = line.indexOf("·");
+  return i < 0 ? "" : line.slice(i + 1).trim();
+}
 import { DEFAULT_TEAM_AUTO_SUMMARY } from "../delegation";
+import { parseSettingLine } from "../setting-choices";
 import {
   settingsForTemplateApply,
   UNTESTED_TEMPLATE_BADGE,
@@ -61,7 +79,6 @@ import { Modal } from "../components/Modal";
 import { confirmDialog } from "../components/ConfirmDialog";
 import {
   compactPrimaryActionClass,
-  ghostActionClass,
   iconActionClass,
   inlineActionClass,
   NoticeBar,
@@ -431,7 +448,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               {builtinTeams.map((team) => {
                 const selected = team.id === selectedTeam?.id;
                 const isSub = team.builtin?.id === "submission-rebuttal";
-                const TeamIcon = (team.builtin && TEAM_ICON[team.builtin.id]) || Users;
+                const TeamIcon = teamIconOf(team);
                 return (
                   <li
                     key={team.id}
@@ -606,7 +623,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           {/* 3. 不套研究流程（附录 B：编程团、办公团、只要对话） */}
           <section aria-label="不套研究流程">
             <h2 className="mb-2.5 text-micro font-medium text-l3">不套研究流程</h2>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {NO_PIPELINE_CARDS.map((card) => {
                 const Icon = noPipelineIcon(card.workMode);
                 return (
@@ -615,7 +632,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                     type="button"
                     disabled={targetBusy}
                     onClick={() => void pickNoPipelineCard(card.workMode)}
-                    className="ccode-well group flex flex-col items-start rounded-xl p-3 text-left text-xs transition-colors hover:bg-hover/50"
+                    className="ccode-well group flex flex-col items-start rounded-xl p-4 text-left text-xs transition-colors hover:bg-hover/50"
                   >
                     <div className="flex w-full items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 font-semibold text-l1">
@@ -638,27 +655,56 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           </section>
         </div>
 
-        {/* 右栏：团说明（默认 1100px 窗口即常显；窄屏自动排到卡片下方，永不隐身） */}
+        {/* 右栏：团说明（默认 1100px 窗口即常显；窄屏自动排到卡片下方，永不隐身）。
+            2026-12-04 用户「右侧详情卡片的 UI 也优化一下，且卡片没对齐」：上面同左列一样有一行小标题，
+            顶边和第一张团卡齐平；头部用团卡同款图标块，成员一组列表带序号，全程设定画成选项标签 */}
         {selectedTeam && (
-          <aside
-            aria-label={`${selectedTeam.name} 团说明`}
-            className="ccode-well flex w-full shrink-0 flex-col rounded-xl border border-hairline p-4 text-xs lg:sticky lg:top-0 lg:w-[280px] xl:w-[330px]"
-          >
-            <div className="flex items-start justify-between gap-2 border-b border-hairline pb-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <Users size={14} strokeWidth={1.8} className="text-cta" aria-hidden="true" />
-                  <h2 className="truncate text-sm font-semibold text-l1">
-                    {selectedTeam.name}
-                  </h2>
+          <div className="flex w-full shrink-0 flex-col lg:sticky lg:top-0 lg:w-[280px] xl:w-[330px]">
+            <h2 className="mb-2.5 text-micro font-medium text-l3">团说明</h2>
+            <aside
+              aria-label={`${selectedTeam.name} 团说明`}
+              className="ccode-well flex flex-col rounded-xl text-xs"
+            >
+              <div className="p-4 pb-3.5">
+                <div className="flex items-start gap-3">
+                  <span className="ccode-team-tile flex size-10 shrink-0 items-center justify-center rounded-xl">
+                    {(() => {
+                      const Icon = teamIconOf(selectedTeam);
+                      return <Icon size={18} strokeWidth={1.7} aria-hidden="true" />;
+                    })()}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <h3 className="truncate text-sm font-semibold text-l1">{selectedTeam.name}</h3>
+                      {!selectedTeam.fieldTested && (
+                        <span
+                          title={UNTESTED_TEMPLATE_HINT}
+                          className="shrink-0 rounded-full bg-inset px-1.5 py-0.5 text-micro text-l3"
+                        >
+                          {UNTESTED_TEMPLATE_BADGE}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs leading-5 text-l3" title={selectedTeam.description}>
+                      {teamTagline(selectedTeam)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="收起团说明"
+                    onClick={() => {
+                      setDetailClosed(true);
+                      setSelectedId(null);
+                    }}
+                    className={`${iconActionClass} -mr-1.5 -mt-1`}
+                  >
+                    <X size={14} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
                 </div>
-                <p className="mt-1 text-micro leading-4 text-l3">
-                  {selectedTeam.description}
-                </p>
                 {/* 内置团的开项目 / 请进已有项目在团卡上，右栏只放卡上没有的「另存为我的版本」；
                     我的团没有这种卡，两个按钮留在右栏 */}
-                {selectedTeam.source === "pack" && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {selectedTeam.source === "pack" ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
                     {teamTarget ? (
                       <button
                         type="button"
@@ -687,109 +733,133 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                       </>
                     )}
                   </div>
-                )}
-                {selectedTeam.source === "builtin" && (
-                  <button
-                    type="button"
-                    onClick={() => void saveAsMyVersion(selectedTeam)}
-                    className={`${ghostActionClass} -ml-2 mt-1.5 gap-1`}
-                  >
-                    <BookmarkPlus size={12} strokeWidth={1.8} aria-hidden="true" />
-                    另存为我的版本
-                  </button>
+                ) : (
+                  <div className="mt-3">
+                    <button
+                      type="button"
+                      onClick={() => void saveAsMyVersion(selectedTeam)}
+                      className={`${rowActionClass} gap-1`}
+                    >
+                      <BookmarkPlus size={12} strokeWidth={1.8} aria-hidden="true" />
+                      另存为我的版本
+                    </button>
+                  </div>
                 )}
               </div>
-              <button
-                type="button"
-                aria-label="收起团说明"
-                onClick={() => {
-                  setDetailClosed(true);
-                  setSelectedId(null);
-                }}
-                className={iconActionClass}
-              >
-                <X size={14} strokeWidth={1.8} aria-hidden="true" />
-              </button>
-            </div>
 
-            <div className="ccode-rail-scroll mt-3 max-h-[60vh] space-y-3 overflow-auto pr-1">
-              <div>
-                <h3 className="mb-1.5 text-micro font-medium text-l3">
-                  团里成员（{selectedTeam.members.length} 位负责人 + 审稿人）
-                </h3>
-                <ul className="space-y-1">
-                  {selectedTeam.members.map((m) => {
-                    const open = openMember === m.stepIndex;
-                    return (
-                      <li
-                        key={`${selectedTeam.id}:detail:${m.stepIndex}`}
-                        className="rounded-lg border border-hairline bg-canvas"
-                      >
-                        <button
-                          type="button"
-                          aria-expanded={open}
-                          onClick={() => setOpenMember(open ? null : m.stepIndex)}
-                          className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left"
-                        >
-                          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-inset text-micro font-medium text-l1">
-                            {m.avatar}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate font-medium text-l1">{m.name}</span>
-                          {m.humanTaskTitles.length > 0 && (
-                            <span className="shrink-0 text-micro text-l4">要你动手 {m.humanTaskTitles.length}</span>
-                          )}
-                          <ChevronDown
-                            size={12}
-                            strokeWidth={1.8}
-                            aria-hidden="true"
-                            className={`shrink-0 text-l4 transition-transform ${open ? "rotate-180" : ""}`}
-                          />
-                        </button>
-                        {open && (
-                          <div className="space-y-1 border-t border-hairline px-2.5 pb-2 pt-1.5">
-                            <p className="text-micro leading-4 text-l2">{m.briefOneLine}</p>
-                            {m.skills.length > 0 && (
-                              <p className="text-micro text-l4">技能：{m.skills.join("、")}</p>
-                            )}
+              <div className="ccode-rail-scroll max-h-[60vh] space-y-4 overflow-auto border-t border-hairline p-4 pt-3.5">
+                <section>
+                  <div className="mb-2 flex items-baseline justify-between gap-2">
+                    <h4 className="text-micro font-medium text-l3">团里成员</h4>
+                    <span className="text-micro text-l4">
+                      {selectedTeam.members.length} 位负责人 + 审稿人
+                    </span>
+                  </div>
+                  <ol className="divide-y divide-hairline overflow-hidden rounded-lg border border-hairline bg-canvas">
+                    {selectedTeam.members.map((m, i) => {
+                      const open = openMember === m.stepIndex;
+                      return (
+                        <li key={`${selectedTeam.id}:detail:${m.stepIndex}`}>
+                          <button
+                            type="button"
+                            aria-expanded={open}
+                            onClick={() => setOpenMember(open ? null : m.stepIndex)}
+                            className="flex w-full items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-hover/40"
+                          >
+                            <span className="w-4 shrink-0 text-right text-micro tabular-nums text-l4">{i + 1}</span>
+                            <span className="ccode-team-tile flex size-6 shrink-0 items-center justify-center rounded-md text-micro font-semibold">
+                              {m.avatar}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate font-medium text-l1">{m.name}</span>
                             {m.humanTaskTitles.length > 0 && (
-                              <p className="text-micro text-l3">要你动手：{m.humanTaskTitles.join("；")}</p>
+                              <span
+                                className="shrink-0 rounded-md bg-inset px-1.5 py-0.5 text-micro text-l3"
+                                title="中途要你动手的事项"
+                              >
+                                要你动手 {m.humanTaskTitles.length}
+                              </span>
                             )}
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                  <li className="rounded-lg border border-dashed border-hairline bg-canvas px-2.5 py-1.5 text-micro text-l3">
-                    {selectedTeam.reviewerLine}
-                  </li>
-                </ul>
-                <p className="mt-2 text-micro leading-4 text-l4">
-                  每位负责人不做什么：{MEMBER_BOUNDARY_NEVER_LINE}
-                </p>
-              </div>
+                            <ChevronDown
+                              size={12}
+                              strokeWidth={1.8}
+                              aria-hidden="true"
+                              className={`shrink-0 text-l4 transition-transform ${open ? "rotate-180" : ""}`}
+                            />
+                          </button>
+                          {open && (
+                            <div className="space-y-1 pb-2.5 pl-[3.75rem] pr-3">
+                              <p className="text-micro leading-4 text-l2">{m.briefOneLine}</p>
+                              {m.skills.length > 0 && (
+                                <p className="text-micro text-l4">技能：{m.skills.join("、")}</p>
+                              )}
+                              {m.humanTaskTitles.length > 0 && (
+                                <p className="text-micro leading-4 text-l3">要你动手：{m.humanTaskTitles.join("；")}</p>
+                              )}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                    <li className="flex items-start gap-2 px-2.5 py-2">
+                      <span className="w-4 shrink-0" aria-hidden="true" />
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-inset text-l3">
+                        <Eye size={12} strokeWidth={1.8} aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-medium text-l2">{reviewerHead(selectedTeam.reviewerLine)}</span>
+                        <span className="mt-0.5 block text-micro leading-4 text-l4">
+                          {reviewerRest(selectedTeam.reviewerLine)}
+                        </span>
+                      </span>
+                    </li>
+                  </ol>
+                  <p className="mt-2 flex gap-1.5 rounded-lg bg-inset/60 px-2.5 py-2 text-micro leading-4 text-l3">
+                    <ShieldCheck size={12} strokeWidth={1.8} aria-hidden="true" className="mt-0.5 shrink-0 text-l4" />
+                    <span>每位负责人不做什么：{MEMBER_BOUNDARY_NEVER_LINE}</span>
+                  </p>
+                </section>
 
-              {selectedTeam.globalSettings.length > 0 && (
-                <div>
-                  <h3 className="mb-1 text-micro font-medium text-l3">贯穿全程要你定</h3>
-                  <ul className="space-y-0.5 text-micro text-l2">
-                    {selectedTeam.globalSettings.map((s) => (
-                      <li key={s}>· {s}</li>
+                {selectedTeam.globalSettings.length > 0 && (
+                  <section>
+                    <h4 className="mb-2 text-micro font-medium text-l3">贯穿全程要你定</h4>
+                    <dl className="space-y-2">
+                      {selectedTeam.globalSettings.map((line) => {
+                        const f = parseSettingLine(line);
+                        return (
+                          <div key={line}>
+                            <dt className="text-micro font-medium text-l2">{f.q}</dt>
+                            <dd className="mt-1 flex flex-wrap gap-1">
+                              {f.options ? (
+                                f.options.map((o) => (
+                                  <span key={o} className="rounded-md bg-inset px-1.5 py-0.5 text-micro text-l3">
+                                    {o}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="text-micro leading-4 text-l3">{f.hint}</span>
+                              )}
+                            </dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                  </section>
+                )}
+
+                <section>
+                  <h4 className="mb-2 text-micro font-medium text-l3">默认能自己办的事</h4>
+                  <ul className="space-y-1.5">
+                    {DEFAULT_TEAM_AUTO_SUMMARY.map((line) => (
+                      <li key={line} className="flex gap-1.5 text-micro leading-4 text-l2">
+                        <Check size={12} strokeWidth={2} aria-hidden="true" className="mt-0.5 shrink-0 text-l4" />
+                        <span>{line}</span>
+                      </li>
                     ))}
                   </ul>
-                </div>
-              )}
-
-              <div>
-                <h3 className="mb-1 text-micro font-medium text-l3">默认能自己办的事</h3>
-                <ul className="space-y-0.5 text-micro text-l2">
-                  {DEFAULT_TEAM_AUTO_SUMMARY.map((line) => (
-                    <li key={line}>· {line}</li>
-                  ))}
-                </ul>
+                </section>
               </div>
-            </div>
-
-          </aside>
+            </aside>
+          </div>
         )}
       </div>
 
