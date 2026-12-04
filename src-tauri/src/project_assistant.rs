@@ -757,6 +757,8 @@ struct AssistantSessionState {
     agent: String,
     profile_id: String,
     model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
     updated_at: String,
 }
 
@@ -765,13 +767,17 @@ fn load_matching_session(
     agent: &str,
     profile_id: &str,
     model: Option<&str>,
+    effort: Option<&str>,
 ) -> Option<String> {
     let path = project_dir(project_root).ok()?.join(SESSION_FILE);
     let raw = fs::read_to_string(path).ok()?;
     let st: AssistantSessionState = serde_json::from_str(&raw).ok()?;
+    let norm_effort = effort.map(str::trim).filter(|s| !s.is_empty());
+    let stored_effort = st.effort.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if st.agent == agent
         && st.profile_id == profile_id
         && st.model.as_deref() == model
+        && stored_effort == norm_effort
         && !st.session_id.trim().is_empty()
     {
         Some(st.session_id)
@@ -786,6 +792,7 @@ fn save_session_state(
     agent: &str,
     profile_id: &str,
     model: Option<&str>,
+    effort: Option<&str>,
 ) {
     let Ok(dir) = project_dir(project_root) else {
         return;
@@ -796,6 +803,7 @@ fn save_session_state(
         agent: agent.to_string(),
         profile_id: profile_id.to_string(),
         model: model.map(str::to_string),
+        effort: effort.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
         updated_at: now_fixed().to_rfc3339(),
     };
     if let Ok(bytes) = serde_json::to_vec(&st) {
@@ -949,14 +957,14 @@ fn build_tier2_prompt(
 pub(crate) fn resolve_project_assistant_binding(
     profiles: &[crate::profiles::Profile],
     project_root: &str,
-) -> (Option<String>, Option<String>, String) {
+) -> (Option<String>, Option<String>, Option<String>, String) {
     let root_text = crate::sessions::expand_tilde(project_root.trim());
     let project = crate::workspaces::db()
         .ok()
         .and_then(|c| crate::projects::list_projects_in(&c).ok())
         .and_then(|list| list.into_iter().find(|p| crate::paths::same_path(&p.path, &root_text)));
     let Some(project) = project else {
-        return (None, None, "设置里「AI 功能」的连接".into());
+        return (None, None, None, "设置里「AI 功能」的连接".into());
     };
     fn label_for(agent: &str) -> &str {
         match agent {
@@ -982,13 +990,28 @@ pub(crate) fn resolve_project_assistant_binding(
                 .filter(|m| !m.is_empty())
                 .map(str::to_string)
                 .or_else(|| p.models.first().cloned());
+            let effort = binding
+                .effort
+                .as_deref()
+                .map(str::trim)
+                .filter(|e| !e.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    project
+                        .default_presets
+                        .get(&p.agent)
+                        .and_then(|preset| preset.effort.as_deref())
+                        .map(str::trim)
+                        .filter(|e| !e.is_empty())
+                        .map(str::to_string)
+                });
             let line = format!(
                 "{} · {} · {}",
                 label_for(&p.agent),
                 p.name,
                 model.as_deref().unwrap_or("默认模型")
             );
-            return (Some(p.id.clone()), model, line);
+            return (Some(p.id.clone()), model, effort, line);
         }
     }
     if let Some(ref agent_id) = project.default_agent {
@@ -1005,16 +1028,23 @@ pub(crate) fn resolve_project_assistant_binding(
                 .filter(|m| !m.is_empty())
                 .map(str::to_string)
                 .or_else(|| p.models.first().cloned());
+            let effort = project
+                .default_presets
+                .get(agent_id)
+                .and_then(|preset| preset.effort.as_deref())
+                .map(str::trim)
+                .filter(|e| !e.is_empty())
+                .map(str::to_string);
             let line = format!(
                 "{} · {} · {}",
                 label_for(&p.agent),
                 p.name,
                 model.as_deref().unwrap_or("默认模型")
             );
-            return (Some(p.id.clone()), model, line);
+            return (Some(p.id.clone()), model, effort, line);
         }
     }
-    (None, None, "设置里「AI 功能」的连接".into())
+    (None, None, None, "设置里「AI 功能」的连接".into())
 }
 
 pub(crate) struct ChatSyncReq {
@@ -1022,6 +1052,7 @@ pub(crate) struct ChatSyncReq {
     pub project_root: String,
     pub profile_id: Option<String>,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub connection: Option<String>,
     pub question: String,
     pub where_label: Option<String>,
@@ -1042,6 +1073,7 @@ pub(crate) fn chat_sync(
         project_root,
         profile_id,
         model,
+        effort,
         connection,
         question,
         where_label,
@@ -1061,6 +1093,11 @@ pub(crate) fn chat_sync(
         return Err("项目文件夹不在了".into());
     }
     let model = model.filter(|m| !m.trim().is_empty());
+    let effort = effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .map(str::to_string);
     let images: Vec<String> = asked
         .iter()
         .filter(|p| crate::clipboard::is_pasted_image(std::path::Path::new(p.as_str())))
@@ -1165,11 +1202,13 @@ pub(crate) fn chat_sync(
             &p_info.agent,
             &p_info.id,
             selected_model.as_deref(),
+            effort.as_deref(),
         );
         let make_req = |resume: Option<String>| crate::ai::AssistantAgentReq {
             profiles: profiles.clone(),
             profile_id: profile_id.clone(),
             model: model.clone(),
+            effort: effort.clone(),
             project_root: root_path.clone(),
             extra_dirs: extra_dirs.clone(),
             system_prompt: system_prompt.clone(),
@@ -1210,6 +1249,7 @@ pub(crate) fn chat_sync(
                 &agent_res.agent,
                 &agent_res.profile_id,
                 agent_res.model.as_deref(),
+                effort.as_deref(),
             );
         }
         let parsed_proposals: Option<crate::assistant_mcp::AssistantProposalsDto> =
@@ -1263,7 +1303,7 @@ pub(crate) fn chat_sync(
                     &root_path,
                     &extra_dirs,
                     prompt,
-                    None,
+                    effort.as_deref(),
                     Some(&mut on_line),
                     Some(&mut cost),
                     &images,
@@ -1282,7 +1322,7 @@ pub(crate) fn chat_sync(
                     model,
                     Some("project-assistant"),
                     prompt,
-                    None,
+                    effort.as_deref(),
                     Some(&mut on_line),
                     Some(&mut cost),
                 )
@@ -1350,6 +1390,7 @@ pub async fn project_assistant_chat(
     project_root: String,
     profile_id: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
     connection: Option<String>,
     question: String,
     where_label: Option<String>,
@@ -1376,6 +1417,7 @@ pub async fn project_assistant_chat(
             project_root,
             profile_id,
             model,
+            effort,
             connection,
             question,
             where_label,
@@ -3000,15 +3042,17 @@ mod tests {
         let _ = st_full.handle_line(r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"简而言之"}}}"#);
         assert_eq!(st_full.full_text(), "完整详细正文\n\n简而言之");
 
-        // session.json 持久化、切模型失效与清空日志重置
+        // session.json 持久化、切模型或切思考档失效与清空日志重置
         let tmp = std::env::temp_dir().join(format!("mesa-sess-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
         let _g = crate::storage::redirect_config_root(&tmp);
-        save_session_state("/p/s", "s-100", "claude-code", "p1", Some("m1"));
-        assert_eq!(load_matching_session("/p/s", "claude-code", "p1", Some("m1")).as_deref(), Some("s-100"));
-        assert_eq!(load_matching_session("/p/s", "claude-code", "p1", Some("m2")), None);
+        save_session_state("/p/s", "s-100", "claude-code", "p1", Some("m1"), Some("high"));
+        assert_eq!(load_matching_session("/p/s", "claude-code", "p1", Some("m1"), Some("high")).as_deref(), Some("s-100"));
+        assert_eq!(load_matching_session("/p/s", "claude-code", "p1", Some("m1"), Some("low")), None);
+        assert_eq!(load_matching_session("/p/s", "claude-code", "p1", Some("m1"), None), None);
+        assert_eq!(load_matching_session("/p/s", "claude-code", "p1", Some("m2"), Some("high")), None);
         clear_log_sync("/p/s", false, now_fixed()).unwrap();
-        assert_eq!(load_matching_session("/p/s", "claude-code", "p1", Some("m1")), None);
+        assert_eq!(load_matching_session("/p/s", "claude-code", "p1", Some("m1"), Some("high")), None);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

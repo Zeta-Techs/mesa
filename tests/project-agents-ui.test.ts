@@ -522,7 +522,8 @@ test("专属绑定筛选面板：按 Agent→连接→模型分层选择，并�
     await view.click("更换 项目助手 的项目连接");
     const assistantDialog = view.host.querySelector('[role="dialog"][aria-label="项目助手 的项目连接"]')!;
     assert.match(assistantDialog.textContent!, /固定只读核查/);
-    assert.ok(!assistantDialog.textContent!.includes("思考强度预设"));
+    assert.match(assistantDialog.textContent!, /思考强度预设/);
+    assert.ok(!assistantDialog.textContent!.includes("帮我批准"));
 
     await view.click("更换 综述大纲 的项目连接");
     const stepDialog = view.host.querySelector('[role="dialog"][aria-label="综述大纲 的项目连接"]')!;

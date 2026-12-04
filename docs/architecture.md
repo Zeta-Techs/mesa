@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-04 · 项目群 / 团队对话 / 负责人私聊对齐聊天层 UI 与就地选模/思考强度
+
+用户询问项目群能否直接复用聊天层 UI 与对话模型选择并拍板按推荐整体对齐：① **界面统一对齐聊天层**：`ProjectAssistantPanel`（覆盖项目群、编程/目标团队对话与右侧抽屉/停靠栏）与 `OwnerDmView`（负责人私聊）同步改用 `bg-chat-canvas`、`.ccode-chat-column`、贴输入框底缘 `.ccode-chat-fade`、带悬停复制/编辑重发的 `bg-chat-bubble ccode-chat-user` 提问气泡、无外框 `ChatMarkdown` 回答与 `ChatSelectionBar` 划词浮条、`ComposerAura` + `.ccode-composer-box` 单排输入框（含渐隐、展开/收起与 WKWebView 输入法锁）以及 32px 底栏，同时完整保留 `@负责人`、`问他们 / 交给他们做`、`@文件`、截图与派活/补料/项目知识卡片；② **就地切换直写项目槽位，双向同步不打架**：新建 `chat-slot-model.ts` 与 `ChatSlotModelMenu.tsx`（与 `ChatModelMenu` 同源的 `.ccode-composer-popover` 三视图菜单 + `EffortSlider`，预载 `combo_surface` 防首帧跳动），项目群/项目助手切 Agent/连接/模型/思考强度直接通过 `set_project_agent_binding` 写入 `assistant` 槽（支持一键「跟随项目默认」清槽），与成员页保持同一份真源；负责人私聊同步替换为同款菜单并直写 `step:<步骤名>#discuss`（支持一键「跟随成员默认」清槽，不改写该成员干活主槽 `step:<步骤名>`）；③ **全链路打通思考强度**：放开 `projects.rs` 对 `assistant` 槽的 `effort` 拦截（仍拒写权限），经 `project_assistant_chat` / `ai_assistant_agent`（含 Kimi ACP `session/set_config_option` 与持久会话键比对）/ `ai_inspect_readonly` / `ai_prompt_impl_full` / `chat_ask_aside` / `mobile_workbench` 全线透传，并在 `combo::apply_to_profile` 前写入 `request_policy.reasoning_effort` 以保证不支持思考档的模型/网关安全回落；成员页 `assistant` 槽同步露出「思考强度预设」。
+
 ### 2026-12-04 · 聊天顶栏下不加渐隐
 
 同日给对话流顶部加了 20px 渐隐（字滚到顶栏下面淡出），用户看过后否决：顶栏下面直接切开即可，渐隐只保留贴输入框的底部那一段。

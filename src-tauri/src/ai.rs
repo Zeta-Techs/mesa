@@ -274,6 +274,7 @@ pub(crate) fn claude_stream_args(prompt: &str) -> Vec<String> {
 }
 
 /// 把启动计划里已有的思考档改成 `level`（只改已经设了的，没设的不加）
+#[cfg(test)]
 pub(crate) fn lower_effort(agent: &str, plan: &mut agents::LaunchPlan, level: &str) {
     match agent {
         "claude-code" => {
@@ -1239,14 +1240,14 @@ pub(crate) fn ai_prompt_impl_full(
     agents::ensure_launch_credentials(&profile, key.as_deref())?;
     let mut profile = profile;
     let selected = pick_listed_model(&profile.models, model.as_deref().or(preferred));
+    if let Some(level) = effort.map(str::trim).filter(|s| !s.is_empty()) {
+        profile.request_policy.reasoning_effort = Some(level.to_string());
+    }
     crate::combo::apply_to_profile(&mut profile, selected.as_deref());
     agents::validate_launch_compatibility(&profile, selected.as_deref())?;
     let mut plan = agents::launch_plan(&profile, key, selected.as_deref())?;
     plan.args
         .extend(agents::codex_headless_catalog_args(&profile, selected.as_deref())?);
-    if let Some(level) = effort {
-        lower_effort(&profile.agent, &mut plan, level);
-    }
     let mut cmd = crate::process::background_command(&binary_path);
     let ephemeral = oneshot_is_ephemeral(&profile.agent);
     let streaming = on_line.is_some();
@@ -1721,14 +1722,14 @@ pub(crate) fn ai_inspect_readonly(
     agents::ensure_launch_credentials(&profile, key.as_deref())?;
     let mut profile = profile;
     let selected = pick_listed_model(&profile.models, model.as_deref());
+    if let Some(level) = effort.map(str::trim).filter(|s| !s.is_empty()) {
+        profile.request_policy.reasoning_effort = Some(level.to_string());
+    }
     crate::combo::apply_to_profile(&mut profile, selected.as_deref());
     agents::validate_launch_compatibility(&profile, selected.as_deref())?;
     let mut plan = agents::launch_plan(&profile, key, selected.as_deref())?;
     plan.args
         .extend(agents::codex_headless_catalog_args(&profile, selected.as_deref())?);
-    if let Some(level) = effort {
-        lower_effort(&profile.agent, &mut plan, level);
-    }
     let ephemeral = oneshot_is_ephemeral(&profile.agent);
     let (lock_id, lock_args) = if ephemeral {
         (None, Vec::new())
@@ -1855,6 +1856,7 @@ pub(crate) struct AssistantAgentReq {
     pub profiles: Vec<Profile>,
     pub profile_id: Option<String>,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub project_root: std::path::PathBuf,
     pub extra_dirs: Vec<String>,
     pub system_prompt: String,
@@ -2383,6 +2385,7 @@ struct AcpAssistantProtocolReq<'a> {
     user_prompt: &'a str,
     resume_session_id: Option<&'a str>,
     selected_model: Option<&'a str>,
+    effort: Option<&'a str>,
     helper_path: &'a std::path::Path,
     proposals_path: &'a std::path::Path,
     images: &'a [String],
@@ -2775,6 +2778,64 @@ fn run_acp_assistant_protocol(
         }
     }
 
+    // 4b. 思考档核对：若 ACP configOptions 暴露了思考强度选项且与选定档位不一致，则就地切换
+    if let Some(want_eff) = req.effort.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(opt) = opened
+            .pointer("/result/configOptions")
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find(|o| {
+                    o.get("category").and_then(Value::as_str) == Some("thought_level")
+                        || matches!(
+                            o.get("configId").or_else(|| o.get("id")).and_then(Value::as_str),
+                            Some("thought_level" | "reasoning_effort" | "thinking")
+                        )
+                })
+            })
+        {
+            let cid = opt
+                .get("configId")
+                .or_else(|| opt.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("thought_level");
+            let cur = opt.get("currentValue").and_then(Value::as_str).unwrap_or("");
+            let offered: Vec<String> = opt
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.get("value").and_then(Value::as_str).map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(mapped) = crate::chat_channel::resolve_acp_effort_value(cid, &offered, want_eff) {
+                if !cur.eq_ignore_ascii_case(&mapped) {
+                    let eid = send_acp_req(
+                        &mut next_id,
+                        write_msg,
+                        "session/set_config_option",
+                        serde_json::json!({ "sessionId": sid, "configId": cid, "value": mapped }),
+                    )?;
+                    let _ = wait_acp_reply(
+                        rx,
+                        write_msg,
+                        is_cancelled,
+                        idle_ms,
+                        started,
+                        req.total_cap,
+                        req.idle_cap,
+                        eid,
+                        true,
+                        None,
+                        &mut stream,
+                        &mut seen_tool_calls,
+                        &mut on_update,
+                    );
+                }
+            }
+        }
+    }
+
     // 5. 拼装 prompt（首轮带系统提示词与额外工作副本目录参考；支持多模态图片块直传）
     let encoded_images = if supports_image && !req.images.is_empty() {
         acp_encode_images(req.images)
@@ -3000,6 +3061,7 @@ fn ai_assistant_acp(
         user_prompt: &req.user_prompt,
         resume_session_id: req.resume_session_id.as_deref(),
         selected_model: selected.as_deref(),
+        effort: profile.request_policy.reasoning_effort.as_deref(),
         helper_path: &req.helper_path,
         proposals_path: &req.proposals_path,
         images: &req.images,
@@ -3153,6 +3215,9 @@ pub(crate) fn ai_assistant_agent(
     agents::ensure_launch_credentials(&profile, key.as_deref())?;
     let mut profile = profile;
     let selected = pick_listed_model(&profile.models, req.model.as_deref());
+    if let Some(level) = req.effort.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        profile.request_policy.reasoning_effort = Some(level.to_string());
+    }
     crate::combo::apply_to_profile(&mut profile, selected.as_deref());
     agents::validate_launch_compatibility(&profile, selected.as_deref())?;
     let mut plan = agents::launch_plan(&profile, key, selected.as_deref())?;
@@ -6602,6 +6667,7 @@ mod assistant_acp_tests {
             user_prompt: "现在到哪了？",
             resume_session_id: None,
             selected_model: None,
+            effort: None,
             helper_path: Path::new("/bin/mesa_helper"),
             proposals_path: Path::new("/tmp/p.json"),
             images: &[],
@@ -6673,6 +6739,7 @@ mod assistant_acp_tests {
             user_prompt: "继续",
             resume_session_id: Some("expired-sid"),
             selected_model: None,
+            effort: None,
             helper_path: Path::new("/bin/mesa_helper"),
             proposals_path: Path::new("/tmp/p.json"),
             images: &[],
@@ -6749,5 +6816,109 @@ mod assistant_acp_tests {
         .expect("cancelled error");
         assert_eq!(err2, "已取消");
         assert!(server2.join().unwrap(), "取消时必须发 session/cancel");
+    }
+
+    #[test]
+    fn acp_assistant_protocol_sets_thought_level_when_effort_is_requested() {
+        let (c2s_tx, c2s_rx) = mpsc::channel::<Value>();
+        let (s2c_tx, s2c_rx) = mpsc::channel::<Option<Value>>();
+        let server = std::thread::spawn(move || {
+            let mut set_effort_val: Option<String> = None;
+            while let Ok(msg) = c2s_rx.recv() {
+                let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+                let id = msg.get("id").and_then(Value::as_i64);
+                match method {
+                    "initialize" => {
+                        s2c_tx
+                            .send(Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "protocolVersion": 1 } })))
+                            .unwrap();
+                    }
+                    "session/new" => {
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "sessionId": "kimi-eff-1",
+                                    "configOptions": [
+                                        {
+                                            "configId": "thought_level",
+                                            "category": "thought_level",
+                                            "currentValue": "medium",
+                                            "options": [
+                                                { "value": "low" },
+                                                { "value": "medium" },
+                                                { "value": "high" }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            })))
+                            .unwrap();
+                    }
+                    "session/set_mode" => {
+                        s2c_tx.send(Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} }))).unwrap();
+                    }
+                    "session/set_config_option" => {
+                        if msg.pointer("/params/configId").and_then(Value::as_str) == Some("thought_level") {
+                            set_effort_val = msg
+                                .pointer("/params/value")
+                                .and_then(Value::as_str)
+                                .map(str::to_string);
+                        }
+                        s2c_tx.send(Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} }))).unwrap();
+                    }
+                    "session/prompt" => {
+                        s2c_tx
+                            .send(Some(json!({
+                                "jsonrpc": "2.0",
+                                "method": "session/update",
+                                "params": {
+                                    "update": {
+                                        "sessionUpdate": "agent_message_chunk",
+                                        "content": { "type": "text", "text": "好的，按高思考档回答。" }
+                                    }
+                                }
+                            })))
+                            .unwrap();
+                        s2c_tx
+                            .send(Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } })))
+                            .unwrap();
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            set_effort_val
+        });
+
+        let req = AcpAssistantProtocolReq {
+            project_root: Path::new("/proj/demo"),
+            extra_dirs: &[],
+            system_prompt: "sys",
+            user_prompt: "深入分析一下",
+            resume_session_id: None,
+            selected_model: None,
+            effort: Some("high"),
+            helper_path: Path::new("/bin/mesa_helper"),
+            proposals_path: Path::new("/tmp/p.json"),
+            images: &[],
+            total_cap: Duration::from_secs(5),
+            idle_cap: Duration::from_secs(5),
+        };
+        let mut write_msg = |m: &Value| c2s_tx.send(m.clone()).map_err(|e| e.to_string());
+        let mut on_opened = |_: &str| {};
+        let out = run_acp_assistant_protocol(
+            &req,
+            &s2c_rx,
+            &mut write_msg,
+            &|| false,
+            &|| 0,
+            &mut on_opened,
+            None,
+        )
+        .expect("ACP effort ok");
+        assert_eq!(server.join().unwrap().as_deref(), Some("high"));
+        assert!(out.text.contains("高思考档"));
     }
 }

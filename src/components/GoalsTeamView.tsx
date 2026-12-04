@@ -27,6 +27,7 @@ export default function GoalsTeamView({
   project,
   visible,
   chromeReq = null,
+  onProjectChanged,
   children,
 }: {
   project: ProjectDto;
@@ -34,6 +35,7 @@ export default function GoalsTeamView({
   visible: boolean;
   /** 项目头 ⋯ 发来的请求（项目设置、编辑器、历史…）由原页面接：来了就切到「全部」让它接手（改名、改主题项目头自己接） */
   chromeReq?: { action: string; token: number } | null;
+  onProjectChanged?: (next: ProjectDto) => void;
   /** 「全部」：原来的整页（办公 = 目标列表；无流程科研 = 原科研页） */
   children: ReactNode;
 }) {
@@ -221,6 +223,7 @@ export default function GoalsTeamView({
               return res;
             }}
             onDispatched={() => setTick((n) => n + 1)}
+            onProjectChanged={onProjectChanged}
           />
         </div>
         {view === "all" && (
@@ -251,17 +254,19 @@ export function GoalsTeamFrame({
   enabled,
   visible,
   chromeReq = null,
+  onProjectChanged,
   children,
 }: {
   project: ProjectDto | null;
   enabled: boolean;
   visible: boolean;
   chromeReq?: { action: string; token: number } | null;
+  onProjectChanged?: (next: ProjectDto) => void;
   children: ReactNode;
 }) {
   if (!enabled || !project) return <>{children}</>;
   return (
-    <GoalsTeamView project={project} visible={visible} chromeReq={chromeReq}>
+    <GoalsTeamView project={project} visible={visible} chromeReq={chromeReq} onProjectChanged={onProjectChanged}>
       {children}
     </GoalsTeamView>
   );

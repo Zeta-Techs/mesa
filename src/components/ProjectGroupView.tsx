@@ -55,6 +55,7 @@ export default function ProjectGroupView({
   onOpenMembersTab,
   onRequestChrome,
   onRefreshProject,
+  onProjectChanged,
 }: {
   project: ProjectDto;
   workspaces: WorkspaceDto[];
@@ -64,6 +65,7 @@ export default function ProjectGroupView({
   onOpenMembersTab?: () => void;
   onRequestChrome?: (action: "settings" | "editor" | "history") => void;
   onRefreshProject: () => void;
+  onProjectChanged?: (next: ProjectDto) => void;
 }) {
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
   const helpRefreshTick = useAppStore((s) => s.helpRefreshTick);
@@ -417,6 +419,7 @@ export default function ProjectGroupView({
           setLocalTick((n) => n + 1);
           onRefreshProject();
         }}
+        onProjectChanged={onProjectChanged}
       />
     );
   }
@@ -1105,6 +1108,7 @@ export default function ProjectGroupView({
               return res;
             }}
             onDispatched={() => setLocalTick((n) => n + 1)}
+            onProjectChanged={onProjectChanged}
           />
         </div>
 

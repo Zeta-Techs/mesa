@@ -1649,7 +1649,7 @@ type SlotEligibleProfile = ProjectAgentProfile & {
  *  - chat（项目对话 / 沉浸阅读）：思考强度 + 4 档权限（先出方案 / 请求批准 / 帮我批准 / 完全访问）
  *  - step（科研步骤）：思考强度 + 3 档写权限（请求批准 / 帮我批准 / 完全访问）
  *  - discuss（问 AI / 聊想法）：思考强度 + 只读提示
- *  - assistant（项目助手）：只读核查提示
+ *  - assistant（项目助手）：思考强度 + 只读核查提示
  *  - none（定时任务 / 目标）：只分层筛选 Agent → 连接 → 模型 */
 type SlotPresetMode = "chat" | "step" | "discuss" | "assistant" | "none";
 
@@ -1851,7 +1851,11 @@ function SlotBindingPopover({
       ? normalizeBindingPermissionTier(binding?.permissionTier)
       : null;
   const boundEffort =
-    boundProfile && (presetMode === "chat" || presetMode === "step" || presetMode === "discuss")
+    boundProfile &&
+    (presetMode === "chat" ||
+      presetMode === "step" ||
+      presetMode === "discuss" ||
+      presetMode === "assistant")
       ? (binding?.effort?.trim() || null)
       : null;
 
@@ -1915,7 +1919,10 @@ function SlotBindingPopover({
 
   // 思考强度能力：仅在弹层打开且槽位支持预设思考档时按需查 combo_surface
   const supportsEffortPreset =
-    presetMode === "chat" || presetMode === "step" || presetMode === "discuss";
+    presetMode === "chat" ||
+    presetMode === "step" ||
+    presetMode === "discuss" ||
+    presetMode === "assistant";
   const [effortInjectable, setEffortInjectable] = useState(false);
   const [comboLevels, setComboLevels] = useState<string[]>([]);
   useEffect(() => {
@@ -2054,7 +2061,7 @@ function SlotBindingPopover({
   function handlePickModel(modelId: string) {
     if (!activeProfile) return;
     onPick(activeProfile.id, modelId, currentEffort || null, currentPerm);
-    if (presetMode === "none" || presetMode === "assistant") {
+    if (presetMode === "none") {
       setOpen(false);
     }
   }

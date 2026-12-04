@@ -1125,7 +1125,7 @@ function useModelCaps(
  * 隐形原生 range 管拖动、键盘、读屏。拖动中只改预览，松手（或键盘抬起）才提交——运行中提交 = 往终端写一次命令，
  * 不能拖一路写一路。current 为 null = 不知道当前档（运行中 CLI 没报），光标块不出现。
  */
-function EffortSlider({
+export function EffortSlider({
   choices,
   current,
   onCommit,

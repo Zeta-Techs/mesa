@@ -28,6 +28,7 @@ mod acp;
 /// 原生模式的 Claude Code（`claude -p` 双向 stream-json，只对 API 密钥 / 中转网关连接）
 mod claude_native;
 pub(crate) use acp::prepare as prepare_native;
+pub(crate) use acp::resolve_acp_effort_value;
 pub(crate) use acp::supported as acp_native_supported;
 pub(crate) use claude_native::prepare as prepare_claude_native;
 

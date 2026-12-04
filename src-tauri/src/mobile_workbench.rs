@@ -1824,7 +1824,7 @@ fn handle_request(sess: Arc<RunningServer>, mut rq: tiny_http::Request) {
                 .as_ref()
                 .and_then(|a| a.state::<crate::profiles::ProfileStore>().list().ok())
                 .unwrap_or_default();
-            let (profile_id, model, connection) =
+            let (profile_id, model, effort, connection) =
                 crate::project_assistant::resolve_project_assistant_binding(&profiles, &p.path);
             let (tx, rx) = mpsc::channel::<Vec<u8>>();
             let app_clone = sess.app.clone();
@@ -1843,6 +1843,7 @@ fn handle_request(sess: Arc<RunningServer>, mut rq: tiny_http::Request) {
                     project_root: project_path,
                     profile_id,
                     model,
+                    effort,
                     connection: Some(connection),
                     question,
                     where_label: Some("手机工作台（PWA）".into()),

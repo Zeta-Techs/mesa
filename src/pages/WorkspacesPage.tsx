@@ -2871,7 +2871,16 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           framed={teamPageOnTasks}
           taskPanel={
             selectedGroup.project && selectedWorkMode === "office" ? (
-              <GoalsTeamView project={selectedGroup.project} visible={visible} chromeReq={identityChrome}>
+              <GoalsTeamView
+                project={selectedGroup.project}
+                visible={visible}
+                chromeReq={identityChrome}
+                onProjectChanged={(next) =>
+                  setProjects((current) =>
+                    current.map((item) => (samePath(item.path, next.path) ? next : item)),
+                  )
+                }
+              >
                 <ProjectUserTasksView
                   project={selectedGroup.project}
                   chromeReq={identityChrome}
@@ -2933,6 +2942,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             onOpenMembersTab={() => selectProjectSurface("agents")}
             onRequestChrome={(action) => requestIdentityChrome(action)}
             onRefreshProject={() => void refresh()}
+            onProjectChanged={(next) =>
+              setProjects((current) =>
+                current.map((item) => (samePath(item.path, next.path) ? next : item)),
+              )
+            }
           />
         ) : selectedGroup.project && selectedSurfaceTab === "schedules" ? (
           <ProjectSchedulesView
@@ -2982,6 +2996,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             repoPath={selectedGroup.repoPath}
             visible={visible}
             chromeReq={identityChrome}
+            onProjectChanged={(next) =>
+              setProjects((current) =>
+                current.map((item) => (samePath(item.path, next.path) ? next : item)),
+              )
+            }
           >
           <CodingProjectView
             project={selectedGroup.project}
@@ -2994,7 +3013,17 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           />
           </CodingTeamFrame>
         ) : selectedWorkMode === "office" ? null : (
-          <GoalsTeamFrame project={selectedGroup.project} enabled={selectedGoalsTeam} visible={visible} chromeReq={identityChrome}>
+          <GoalsTeamFrame
+            project={selectedGroup.project}
+            enabled={selectedGoalsTeam}
+            visible={visible}
+            chromeReq={identityChrome}
+            onProjectChanged={(next) =>
+              setProjects((current) =>
+                current.map((item) => (samePath(item.path, next.path) ? next : item)),
+              )
+            }
+          >
           <ProjectGroup
             key={selectedGroup.key}
             project={selectedGroup.project}

@@ -1,18 +1,44 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowDown, ArrowRight, ArrowUp, AtSign, BookMarked, Check, MessageCircleQuestion, MoreHorizontal, Search, Square, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  AtSign,
+  BookMarked,
+  Check,
+  Copy,
+  FileSearch,
+  Maximize2,
+  MessageCircleQuestion,
+  Minimize2,
+  MoreHorizontal,
+  PencilLine,
+  Search,
+  SendHorizontal,
+  Square,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { SettingsDrawerShell } from "./ProjectSettingsDrawer";
 import { mentionLabel, toggleOwner } from "../group-ask";
 import { confirmDialog } from "./ConfirmDialog";
 import { ghostActionClass, secondaryActionClass } from "./PageFrame";
 import ChatMarkdown from "./ChatMarkdown";
+import ChatSelectionBar from "./ChatSelectionBar";
+import ChatSlotModelMenu, { type SlotModelSelection } from "./ChatSlotModelMenu";
+import ComposerAura, { disableComposerEffect } from "./ComposerAura";
 import MesaBuddy from "./MesaBuddy";
 import { MesaStatusLead } from "./MesaMark";
 import MesaThinkingDots from "./MesaThinkingDots";
 import { absTime, relTime } from "../rel-time";
 import { toast } from "../toast";
 import { useAppStore } from "../store";
+import { createImeLock } from "../ime-guard";
+import { applySlotBindingUpdate } from "../chat-slot-model";
+import { ASSISTANT_BINDING_SLOT, projectAgentLaunch } from "../project-agents";
+import { AGENTS } from "../types";
 import { resumeDispatchedGoal } from "../assistant-dispatch";
 import { openCodingLane, openLaneChanges } from "../coding-launch";
 import { quickIntent } from "../im-route";
@@ -111,16 +137,64 @@ function draftDismissed(path: string): boolean {
   }
 }
 
-/** 用户问的话：右侧小气泡 */
-function QuestionBubble({ text, at }: { text: string; at?: string }) {
+/** 用户问的话：与聊天层 ConversationView 同款右侧圆角气泡，悬停露出复制与编辑重发 */
+function QuestionBubble({
+  text,
+  at,
+  onEditResend,
+}: {
+  text: string;
+  at?: string;
+  onEditResend?: (text: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const btn =
+    "inline-flex h-6 w-6 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1";
   return (
-    <div className="flex justify-end">
-      <p
-        className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-inset px-3 py-1.5 text-sm leading-6 text-l1"
+    <div className="group/msg ccode-chat-user-row flex flex-col items-end">
+      <div
+        className="relative max-w-[70%] rounded-2xl bg-chat-bubble px-3.5 py-2 ccode-chat-user"
         title={at ? absTime(at) : undefined}
       >
-        {text}
-      </p>
+        <p className="whitespace-pre-wrap break-words text-sm leading-6 text-l1">{text}</p>
+        <div
+          data-copy-skip=""
+          className="absolute right-0 top-full mt-0.5 flex items-center gap-0.5 whitespace-nowrap opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100"
+        >
+          <button
+            type="button"
+            className={btn}
+            aria-label={copied ? "已复制" : "复制"}
+            title="复制"
+            onClick={() => {
+              void navigator.clipboard
+                ?.writeText(text)
+                .then(() => {
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1200);
+                })
+                .catch(() => {});
+            }}
+          >
+            {copied ? (
+              <Check size={12} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
+            )}
+          </button>
+          {onEditResend && (
+            <button
+              type="button"
+              className={btn}
+              aria-label="编辑后重发"
+              title="编辑后重发：把这句放回输入框，改完再发"
+              onClick={() => onEditResend(text)}
+            >
+              <PencilLine size={12} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -160,6 +234,7 @@ export default function ProjectAssistantPanel({
   onAskOwners,
   onAskOwner,
   onDispatched,
+  onProjectChanged,
 }: {
   /** 停在同一个项目的项目页旁边：页头已经写着项目名，标题下不再写一遍 */
   hideProjectName?: boolean;
@@ -186,6 +261,8 @@ export default function ProjectAssistantPanel({
   onAskOwner?: (stepIndex: number) => void;
   /** 派出派活单 / 补料单后通知宿主刷新线程 */
   onDispatched?: () => void;
+  /** 底部模型选单保存项目助手绑定后通知宿主即时同步 ProjectDto */
+  onProjectChanged?: (next: ProjectDto) => void;
   /** 用户此刻在看哪（「项目页 · HER催化综述 ·「定时任务」页签」）：提问时附上，问「这个提示什么意思」时它知道「这个」在哪 */
   where?: string;
   /** 常驻侧栏（宿主够宽时给）；null = 浮层抽屉 */
@@ -330,6 +407,31 @@ export default function ProjectAssistantPanel({
       setImageNote(`截图没贴上：${String(reason)}`);
     }
   }
+  const [localProject, setLocalProject] = useState<ProjectDto | null>(project);
+  useEffect(() => {
+    setLocalProject(project);
+  }, [project]);
+  const effectiveProject = localProject ?? project;
+
+  const profiles = useAppStore((s) => s.profiles);
+  const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
+  const [modelImageWarning, setModelImageWarning] = useState<string | null>(null);
+  const [savingSlot, setSavingSlot] = useState(false);
+  const [copiedTurnKey, setCopiedTurnKey] = useState<string | null>(null);
+  const [composerExpanded, setComposerExpanded] = useState(false);
+  const [composerFade, setComposerFade] = useState({ top: false, bottom: false, overflow: false });
+  const composerScrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatScrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const imeRef = useRef(createImeLock());
+  useEffect(
+    () => () => {
+      imeRef.current.dispose();
+      if (composerScrollIdleRef.current) clearTimeout(composerScrollIdleRef.current);
+      if (chatScrollIdleRef.current) clearTimeout(chatScrollIdleRef.current);
+    },
+    [],
+  );
+
   const [error, setError] = useState<string | null>(null);
   const [focus, setFocus] = useState<AssistantFocus | null>(null);
   /** 这次打开后刚答完的那一轮（它旁边的小桌举手蹦一下，旧的站着） */
@@ -337,10 +439,82 @@ export default function ProjectAssistantPanel({
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const askedNonce = useRef<number | null>(null);
-  const conn = assistantConnection(project);
+  // 订阅 profiles 以确保连接变更或选模后底栏即时刷新
+  const conn = useMemo(() => assistantConnection(effectiveProject), [effectiveProject, profiles]);
+  const defaultAssistantSummary = useMemo(() => {
+    if (!effectiveProject) return "设置里「AI 功能」的连接";
+    const fb = projectAgentLaunch(
+      profiles,
+      effectiveProject.defaultAgent,
+      effectiveProject.defaultProfiles,
+      effectiveProject.defaultModels,
+      effectiveProject.defaultPresets,
+    );
+    if (!fb) return "设置里「AI 功能」的连接";
+    const agLabel = AGENTS.find((a) => a.id === fb.agentId)?.label ?? fb.agentId;
+    const pName = profiles.find((p) => p.id === fb.profileId)?.name;
+    return [agLabel, pName, fb.model || "默认模型", fb.effort || null].filter(Boolean).join(" · ");
+  }, [effectiveProject, profiles]);
   // 能只读看文件与看图的是 INSPECT_AGENTS 四家；走「AI 功能」连接时前端不知道是哪家，先不拦，后端会说
   const imageCapable = conn.agentId === null || INSPECT_AGENTS.includes(conn.agentId);
-  const inspectFallback = !imageCapable ? readonlyInspectFallback(project) : null;
+  const inspectFallback = !imageCapable ? readonlyInspectFallback(effectiveProject) : null;
+
+  function syncComposerFade(el: HTMLTextAreaElement) {
+    const overflow = el.scrollHeight - el.clientHeight > 1;
+    const top = overflow && el.scrollTop > 1;
+    const bottom = overflow && el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    setComposerFade((cur) =>
+      cur.top === top && cur.bottom === bottom && cur.overflow === overflow ? cur : { top, bottom, overflow },
+    );
+  }
+
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    if (!draft) {
+      el.style.height = "";
+      setComposerExpanded(false);
+      syncComposerFade(el);
+      return;
+    }
+    const prevScroll = el.scrollTop;
+    el.style.height = "0";
+    el.style.height = `${el.scrollHeight}px`;
+    el.scrollTop = prevScroll;
+    syncComposerFade(el);
+  }, [draft, composerExpanded]);
+
+  async function saveAssistantModel(next: SlotModelSelection | null) {
+    if (!projectPath || !effectiveProject || savingSlot) return;
+    setSavingSlot(true);
+    try {
+      await invoke("set_project_agent_binding", {
+        projectRoot: projectPath,
+        slot: ASSISTANT_BINDING_SLOT,
+        profileId: next?.profileId ?? null,
+        model: next?.model || null,
+        effort: next?.effort ?? null,
+        permissionTier: null,
+      });
+      const updated = applySlotBindingUpdate(effectiveProject, ASSISTANT_BINDING_SLOT, next);
+      setLocalProject(updated);
+      onProjectChanged?.(updated);
+    } catch (reason) {
+      toast(`切换模型失败：${String(reason)}`, "error");
+    } finally {
+      setSavingSlot(false);
+    }
+  }
+
+  function editResendQuestion(text: string) {
+    setDraft(text);
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(text.length, text.length);
+    });
+  }
   /** `@` 引用项目文件补全：懒加载项目地图，切项目时清空 */
   const [mentionFiles, setMentionFiles] = useState<MapEntry[] | null>(null);
   const [mentionRange, setMentionRange] = useState<{ start: number; end: number; query: string } | null>(null);
@@ -570,7 +744,7 @@ export default function ProjectAssistantPanel({
   async function resume(taskId: string) {
     if (!projectPath) return;
     try {
-      toast(await resumeDispatchedGoal(projectPath, project, taskId), "success");
+      toast(await resumeDispatchedGoal(projectPath, effectiveProject, taskId), "success");
     } catch (reason) {
       toast(`没接上：${String(reason)}`, "error");
     }
@@ -585,7 +759,7 @@ export default function ProjectAssistantPanel({
       return;
     }
     if (action === "continue") {
-      void openCodingLane({ project, repoPath: projectPath, worktreePath: path, title: rec.title }).catch((reason) =>
+      void openCodingLane({ project: effectiveProject, repoPath: projectPath, worktreePath: path, title: rec.title }).catch((reason) =>
         toast(`没打开那段对话：${String(reason)}`, "error"),
       );
       return;
@@ -710,7 +884,7 @@ export default function ProjectAssistantPanel({
     }
     // 回音与成员发言不是和项目助手的问答：不算「上一轮」（成员发言由后端写进它的上下文）
     const qaTurns = turns.filter((t) => !t.echoOf && !t.member);
-    const planned = planAsk(q, !!withFocus, project, forced, qaTurns);
+    const planned = planAsk(q, !!withFocus, effectiveProject, forced, qaTurns);
     // 带截图的多半在问眼前这个项目里的东西：说明书和项目记录都看（2026-11-05：「这个提示什么意思」+ 截图只翻了说明书，没对上项目的实际产物）
     const plan =
       attached.length && !forced && (planned.intent === "howto" || planned.intent === "general" || planned.intent === "chat")
@@ -735,7 +909,7 @@ export default function ProjectAssistantPanel({
     try {
       const turn = await askProjectAssistant({
         projectPath,
-        project,
+        project: effectiveProject,
         question: q,
         history: qaTurns,
         focus: withFocus,
@@ -799,7 +973,6 @@ export default function ProjectAssistantPanel({
   const [memoryCount, setMemoryCount] = useState<number | null>(null);
   const [memoryTick, setMemoryTick] = useState(0);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
-  const [turnMenuKey, setTurnMenuKey] = useState<string | null>(null);
   const [quickAsksOpen, setQuickAsksOpen] = useState(false);
   const hasDispatches = turns.some((t) => !!t.dispatched || !!t.echoOf);
   const dueForSummary = !busy && summaryDue(turns, summarizedAt);
@@ -809,24 +982,21 @@ export default function ProjectAssistantPanel({
     setSearchQuery("");
     setMemoryOpen(false);
     setHeaderMenuOpen(false);
-    setTurnMenuKey(null);
     setQuickAsksOpen(false);
   }, [projectPath]);
   useEffect(() => {
     if (!open) {
       setHeaderMenuOpen(false);
-      setTurnMenuKey(null);
       setQuickAsksOpen(false);
       setOwnerPickerOpen(false);
     }
   }, [open]);
   useEffect(() => {
-    if (!headerMenuOpen && !turnMenuKey && !quickAsksOpen && !ownerPickerOpen) return;
+    if (!headerMenuOpen && !quickAsksOpen && !ownerPickerOpen) return;
     const onMouseDown = (event: MouseEvent) => {
       const el = event.target as HTMLElement | null;
       if (el?.closest("[data-assistant-menu]")) return;
       setHeaderMenuOpen(false);
-      setTurnMenuKey(null);
       setQuickAsksOpen(false);
       setOwnerPickerOpen(false);
     };
@@ -834,7 +1004,6 @@ export default function ProjectAssistantPanel({
       if (event.key !== "Escape") return;
       event.stopPropagation();
       setHeaderMenuOpen(false);
-      setTurnMenuKey(null);
       setQuickAsksOpen(false);
       setOwnerPickerOpen(false);
     };
@@ -844,7 +1013,7 @@ export default function ProjectAssistantPanel({
       document.removeEventListener("mousedown", onMouseDown);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [headerMenuOpen, turnMenuKey, quickAsksOpen, ownerPickerOpen]);
+  }, [headerMenuOpen, quickAsksOpen, ownerPickerOpen]);
   useEffect(() => {
     if (!hasDispatches && onlyDispatches) setOnlyDispatches(false);
   }, [hasDispatches, onlyDispatches]);
@@ -916,16 +1085,21 @@ export default function ProjectAssistantPanel({
 
   /** 一轮问答（或一条派活进展）的样子；换天分隔在调用处画 */
   function renderTurn(turn: AssistantTurn, i: number) {
+    const isLatestTurn = i === turns.length - 1 && !busy;
+    const actionIconBtn =
+      "inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 focus-visible:outline-2 focus-visible:outline-cta disabled:opacity-40";
     if (turn.member) {
       const m = turn.member;
+      const turnKey = `${turn.at}-${i}`;
+      const copied = copiedTurnKey === turnKey;
       // 同一次 @ 几位：问题只在第一位上面画一次
       const prevTurn = i > 0 ? turns[i - 1] : null;
       const firstOfAsk = !prevTurn?.member || prevTurn.member.askId !== m.askId;
       const avatar = embeddedOwners?.find((o) => o.stepIndex === m.stepIndex)?.avatar ?? m.shortName.slice(0, 1);
       return (
-        <article key={`${turn.at}-${i}`} className="flex flex-col gap-3" aria-label={`${m.shortName} 的回答`}>
-          {firstOfAsk && <QuestionBubble text={turn.question} at={turn.at} />}
-          <div>
+        <article key={turnKey} className="flex flex-col gap-5" aria-label={`${m.shortName} 的回答`}>
+          {firstOfAsk && <QuestionBubble text={turn.question} at={turn.at} onEditResend={editResendQuestion} />}
+          <div data-chat-message="1" className="group/msg relative">
             <div className="mb-1.5 flex items-center gap-2">
               <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro font-medium text-l1" aria-hidden="true">
                 {avatar}
@@ -939,7 +1113,7 @@ export default function ProjectAssistantPanel({
                 {m.shortName}
               </button>
               <span
-                className="text-xs text-l4"
+                className="text-micro text-l4"
                 title={`${absTime(turn.at)}${m.modelLabel ? ` · ${m.modelLabel}` : ""}${turn.costUsd != null ? ` · $${turn.costUsd.toFixed(3)}` : ""}`}
               >
                 只读{m.modelLabel ? ` · ${m.modelLabel}` : ""} · {relTime(turn.at)}
@@ -947,6 +1121,30 @@ export default function ProjectAssistantPanel({
             </div>
             <div className="text-sm text-l1">
               <ChatMarkdown text={turn.answer} cwd={projectPath} />
+            </div>
+            <div
+              data-copy-skip=""
+              className={`mt-1 -ml-1.5 flex items-center gap-0.5 transition-opacity ${
+                isLatestTurn ? "opacity-100" : "opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100"
+              }`}
+            >
+              <button
+                type="button"
+                className={actionIconBtn}
+                aria-label={copied ? "已复制" : "复制回答"}
+                title="复制回答"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(turn.answer)
+                    .then(() => {
+                      setCopiedTurnKey(turnKey);
+                      window.setTimeout(() => setCopiedTurnKey((k) => (k === turnKey ? null : k)), 1200);
+                    })
+                    .catch(() => {});
+                }}
+              >
+                {copied ? <Check size={13} strokeWidth={2} aria-hidden="true" /> : <Copy size={13} strokeWidth={1.8} aria-hidden="true" />}
+              </button>
             </div>
           </div>
         </article>
@@ -959,7 +1157,7 @@ export default function ProjectAssistantPanel({
       const latestEcho = !turns.slice(i + 1).some((t) => t.echoOf === turn.echoOf);
       const resumable = latestEcho && rec?.mode === "goal" && !!rec.taskId && (rec.echoed === "stopped" || rec.echoed === "failed");
       return (
-        <article key={`${turn.at}-${i}`} className="flex flex-col gap-1.5" aria-label="派活进展">
+        <article key={`${turn.at}-${i}`} data-chat-message="1" className="flex flex-col gap-1.5" aria-label="派活进展">
           <div className="flex items-center gap-2">
             <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
             <span className="text-xs text-l3" title={absTime(turn.at)}>
@@ -990,6 +1188,7 @@ export default function ProjectAssistantPanel({
     // 话与事实分开：它声称自己做了动作的句子换成如实说明（根源三，2026-11-06）
     const { lead, rest } = splitAnswerLead(guardClaims(resolved.text).text);
     const turnKey = `${turn.at}-${i}`;
+    const copied = copiedTurnKey === turnKey;
     const isLocal = !turn.connection || turn.connection.startsWith("本地");
     const alreadyInspected = Boolean(turn.basis?.includes("文件（只读查看）") || turn.basis?.includes("项目助手 Agent（只读"));
     const canDraftFromTurn =
@@ -1002,92 +1201,16 @@ export default function ProjectAssistantPanel({
     const canInspectTurn = !busy && !isLocal && !alreadyInspected && (imageCapable || !!inspectFallback);
     const costTitle =
       turn.costUsd != null ? ` · $${turn.costUsd < 0.1 ? turn.costUsd.toFixed(3) : turn.costUsd.toFixed(2)}` : "";
+    const metaTitle = `${absTime(turn.at)}${turn.connection ? ` · ${turn.connection}` : ""}${turn.basis ? ` · 依据：${turn.basis}` : ""}${costTitle}`;
     return (
-      <article key={turnKey} className="group/turn flex flex-col gap-3">
-        <QuestionBubble text={turn.question} at={turn.at} />
-        <div>
+      <article key={turnKey} className="flex flex-col gap-5">
+        <QuestionBubble text={turn.question} at={turn.at} onEditResend={editResendQuestion} />
+        <div data-chat-message="1" className="group/msg relative">
           <div className="mb-1.5 flex items-center gap-2">
             <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
-            <span
-              className="text-xs text-l3"
-              title={`${absTime(turn.at)}${turn.connection ? ` · ${turn.connection}` : ""}${turn.basis ? ` · 依据：${turn.basis}` : ""}${costTitle}`}
-            >
+            <span className="text-xs text-l3" title={metaTitle}>
               项目助手 · {relTime(turn.at)}
             </span>
-            {/* 悬停露出的极轻 ⋯ 菜单：复制回答 / 据此起草派活 / 进文件核对（不再铺一排「没答到点上？」） */}
-            <div className="relative ml-auto" data-assistant-menu>
-              <button
-                type="button"
-                aria-label="这条回答的更多操作"
-                aria-expanded={turnMenuKey === turnKey}
-                className={`inline-flex h-6 w-6 items-center justify-center rounded-md text-l4 transition-opacity hover:bg-hover hover:text-l1 ${
-                  turnMenuKey === turnKey
-                    ? "bg-hover text-l1 opacity-100"
-                    : "opacity-0 group-hover/turn:opacity-100 focus-visible:opacity-100"
-                }`}
-                onClick={() => setTurnMenuKey((cur) => (cur === turnKey ? null : turnKey))}
-              >
-                <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
-              </button>
-              {turnMenuKey === turnKey && (
-                <div
-                  role="menu"
-                  className="ccode-float-surface absolute right-0 top-7 z-30 min-w-44 rounded-lg border border-field p-1 shadow-md"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-l1 hover:bg-hover"
-                    onClick={() => {
-                      setTurnMenuKey(null);
-                      const raw = [lead, rest].filter(Boolean).join("\n\n") || turn.answer;
-                      void navigator.clipboard.writeText(raw).then(
-                        () => toast("已复制回答", "success"),
-                        () => toast("复制失败", "error"),
-                      );
-                    }}
-                  >
-                    复制回答
-                  </button>
-                  {canDraftFromTurn && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={busy}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-l1 hover:bg-hover disabled:opacity-50"
-                      onClick={() => {
-                        setTurnMenuKey(null);
-                        const excerpt = [lead, rest].filter(Boolean).join("\n").replace(/\s+/g, " ").trim().slice(0, 360);
-                        void send(`按这轮分析起草一张派活单（原问：${turn.question.slice(0, 80)}）：\n${excerpt}`, null, "request");
-                      }}
-                    >
-                      据此起草派活
-                    </button>
-                  )}
-                  {canInspectTurn && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={busy}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-l1 hover:bg-hover disabled:opacity-50"
-                      onClick={() => {
-                        setTurnMenuKey(null);
-                        void send(
-                          turn.question,
-                          null,
-                          "project",
-                          [],
-                          true,
-                          imageCapable ? null : inspectFallback,
-                        );
-                      }}
-                    >
-                      {imageCapable ? "进文件核对" : `借用 ${inspectFallback!.agentLabel} 查文件`}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
           </div>
           {lead && (
             <p className="mb-2 border-l-2 border-cta pl-3 text-sm font-medium leading-6 text-l1">{lead}</p>
@@ -1144,7 +1267,7 @@ export default function ProjectAssistantPanel({
               order={resolved.order}
               record={turn.dispatched ?? null}
               projectPath={projectPath}
-              workMode={project?.workMode ?? null}
+              workMode={effectiveProject?.workMode ?? null}
               steps={steps}
               onDispatch={(order) => dispatch(turn.at, order)}
               onReviewGoal={(taskId) =>
@@ -1175,7 +1298,7 @@ export default function ProjectAssistantPanel({
               ))}
             </div>
           )}
-          {/* 仅引用了说明书小节时留一行可点击的说明书链接；「依据」「花费」全部静默收进顶部时间悬停 */}
+          {/* 仅引用了说明书小节时留一行可点击的说明书链接；「依据」「花费」全部静默收进悬停 */}
           {resolved.guideHeadings.length > 0 && (
             <p className="mt-2 text-micro text-l4">
               参考说明书：
@@ -1192,6 +1315,72 @@ export default function ProjectAssistantPanel({
               ))}
             </p>
           )}
+          {/* 与聊天层 ConversationView 同款的回答底部快捷操作栏：最新一条常驻，历史回答悬停显现 */}
+          <div
+            data-copy-skip=""
+            data-chat-actions={isLatestTurn ? "pinned" : "hover"}
+            className={`mt-1.5 -ml-1.5 flex items-center gap-0.5 transition-opacity ${
+              isLatestTurn ? "opacity-100" : "opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100"
+            }`}
+          >
+            <button
+              type="button"
+              className={actionIconBtn}
+              aria-label={copied ? "已复制" : "复制回答"}
+              title="复制回答的 Markdown 原文"
+              onClick={() => {
+                const raw = [lead, rest].filter(Boolean).join("\n\n") || turn.answer;
+                void navigator.clipboard
+                  ?.writeText(raw)
+                  .then(() => {
+                    setCopiedTurnKey(turnKey);
+                    window.setTimeout(() => setCopiedTurnKey((k) => (k === turnKey ? null : k)), 1200);
+                  })
+                  .catch(() => toast("复制失败", "error"));
+              }}
+            >
+              {copied ? <Check size={13} strokeWidth={2} aria-hidden="true" /> : <Copy size={13} strokeWidth={1.8} aria-hidden="true" />}
+            </button>
+            {canDraftFromTurn && (
+              <button
+                type="button"
+                disabled={busy}
+                className={actionIconBtn}
+                aria-label="据此起草派活"
+                title="按这轮分析起草一张派活单"
+                onClick={() => {
+                  const excerpt = [lead, rest].filter(Boolean).join("\n").replace(/\s+/g, " ").trim().slice(0, 360);
+                  void send(`按这轮分析起草一张派活单（原问：${turn.question.slice(0, 80)}）：\n${excerpt}`, null, "request");
+                }}
+              >
+                <SendHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            )}
+            {canInspectTurn && (
+              <button
+                type="button"
+                disabled={busy}
+                className={actionIconBtn}
+                aria-label={imageCapable ? "进文件核对" : `借用 ${inspectFallback!.agentLabel} 查文件`}
+                title={imageCapable ? "只读查看项目文件重新核对" : `借用 ${inspectFallback!.agentLabel} 只读查文件核对`}
+                onClick={() => {
+                  void send(
+                    turn.question,
+                    null,
+                    "project",
+                    [],
+                    true,
+                    imageCapable ? null : inspectFallback,
+                  );
+                }}
+              >
+                <FileSearch size={13} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            )}
+            <span className="ml-1.5 text-micro text-l4" title={metaTitle}>
+              {relTime(turn.at)}
+            </span>
+          </div>
         </div>
       </article>
     );
@@ -1356,49 +1545,10 @@ export default function ProjectAssistantPanel({
           ))}
         </div>
       )}
-      {images.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2" aria-label="附的截图">
-          {images.map((img, i) => (
-            <span key={img.path} className="group relative">
-              <img src={img.url} alt={`截图 ${i + 1}`} className="size-12 rounded-md border border-hairline object-cover" />
-              <button
-                type="button"
-                className="absolute -right-1.5 -top-1.5 flex size-4 items-center justify-center rounded-full bg-raised text-l3 shadow-none ring-1 ring-hairline hover:text-l1"
-                aria-label={`去掉截图 ${i + 1}`}
-                onClick={() => {
-                  URL.revokeObjectURL(img.url);
-                  blobUrlsRef.current.delete(img.url);
-                  setImages((cur) => cur.filter((x) => x.path !== img.path));
-                }}
-              >
-                <X size={10} strokeWidth={2} aria-hidden="true" />
-              </button>
-            </span>
-          ))}
-          {!imageCapable && (
-            <span className="min-w-0 flex-1 text-micro text-warn-text">
-              现在的连接看不了图：到成员页换成 Claude Code / Codex / Kimi Code / Grok Build，或把图里的字打出来
-              {inspectFallback && (
-                <>
-                  {" · "}
-                  <button
-                    type="button"
-                    className="underline decoration-dotted underline-offset-2 hover:text-l1"
-                    disabled={busy}
-                    onClick={() => void send(draft, focus, "mixed", images, true, inspectFallback)}
-                  >
-                    <span className="text-micro">借用 {inspectFallback.agentLabel} 看图发送</span>
-                  </button>
-                </>
-              )}
-            </span>
-          )}
-        </div>
-      )}
-      {imageNote && <p className="text-micro text-warn-text">{imageNote}</p>}
+      {imageNote && <p className="px-1 text-micro text-warn-text">{imageNote}</p>}
       {mentionRange && (
         <div
-          className="max-h-48 overflow-auto rounded-lg border border-hairline bg-raised p-1 shadow-sm"
+          className="ccode-float-surface ccode-composer-popover max-h-48 overflow-auto p-1"
           role="listbox"
           aria-label="引用项目文件"
         >
@@ -1433,7 +1583,7 @@ export default function ProjectAssistantPanel({
           data-assistant-menu
           role="listbox"
           aria-label="选择发给哪位成员"
-          className="rounded-xl border border-hairline bg-raised p-1.5 shadow-sm"
+          className="ccode-float-surface ccode-composer-popover p-1.5"
         >
           <p className="px-2 pb-1 pt-0.5 text-micro text-l4">发给谁（可多选）</p>
           <button
@@ -1446,7 +1596,7 @@ export default function ProjectAssistantPanel({
               inputRef.current?.focus();
             }}
             className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
-              !hasOwnerTarget ? "bg-seg-sel font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+              !hasOwnerTarget ? "ccode-popover-row-active font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
             }`}
           >
             <span>项目助手（默认）</span>
@@ -1465,7 +1615,7 @@ export default function ProjectAssistantPanel({
               }}
               className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
                 selectedOwners.length === embeddedOwners.length
-                  ? "bg-seg-sel font-medium text-l1"
+                  ? "ccode-popover-row-active font-medium text-l1"
                   : "text-l2 hover:bg-hover hover:text-l1"
               }`}
             >
@@ -1479,7 +1629,7 @@ export default function ProjectAssistantPanel({
               <div
                 key={owner.stepIndex}
                 className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors ${
-                  active ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+                  active ? "ccode-popover-row-active text-l1" : "text-l2 hover:bg-hover hover:text-l1"
                 }`}
               >
                 <button
@@ -1518,248 +1668,365 @@ export default function ProjectAssistantPanel({
           })}
         </div>
       )}
-      <form
-        className="ccode-assistant-composer flex items-end gap-2 rounded-xl border border-hairline bg-inset px-3 py-2 focus-within:border-l4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          submitComposer();
-        }}
-        onDragOver={(event) => {
-          const items = Array.from(event.dataTransfer.items);
-          if (items.some((it) => it.type.startsWith("image/") || it.kind === "file" || it.type === "text/plain")) {
-            event.preventDefault();
-          }
-        }}
-        onDrop={(event) => {
-          const imgFiles = Array.from(event.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
-          if (imgFiles.length > 0) {
-            event.preventDefault();
-            for (const f of imgFiles) void addImageFile(f);
-            return;
-          }
-          const rawText = event.dataTransfer.getData("text/plain").trim();
-          if (rawText && projectPath) {
-            const normRoot = projectPath.replace(/\\/g, "/").replace(/\/+$/, "");
-            const normRaw = rawText.replace(/^file:\/\//i, "").replace(/\\/g, "/");
-            let rel = normRaw;
-            if (normRaw.toLowerCase().startsWith(`${normRoot.toLowerCase()}/`)) {
-              rel = normRaw.slice(normRoot.length + 1);
-            }
-            if (rel && !rel.startsWith("/") && !rel.includes("..")) {
-              event.preventDefault();
-              setDraft((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}\`${rel}\` `);
-            }
-          }
-        }}
+      {/* 聊天层同款输入卡 + 底部 32px 状态栏（紧密贴合，与 ChatComposer + TerminalStatusBar 同构） */}
+      <div>
+      <ComposerAura
+        enabled={composerEffectOn}
+        typingText={draft}
+        onDisable={disableComposerEffect}
       >
-        {embedded && embeddedOwners && embeddedOwners.length > 0 ? (
-          hasOwnerTarget ? (
-            <span className="mb-0.5 inline-flex h-6 max-w-[12rem] shrink-0 items-center gap-1 rounded-md border border-cta-bd/40 bg-cta-pill px-1.5 text-micro font-medium text-cta-pill-text">
-              <button
-                type="button"
-                data-assistant-menu
-                onClick={() => setOwnerPickerOpen((v) => !v)}
-                className="truncate hover:underline"
-                title="加减负责人或切回项目助手"
-              >
-                @{ownerLabel}
-              </button>
-              <button
-                type="button"
-                aria-label="切回问项目助手"
-                onClick={() => setSelectedOwnerIdxs([])}
-                className="inline-flex size-3.5 items-center justify-center rounded hover:bg-canvas/40"
-              >
-                <X size={10} strokeWidth={2} aria-hidden="true" />
-              </button>
-            </span>
-          ) : (
-            <button
-              type="button"
-              data-assistant-menu
-              aria-label="选择 @ 某位负责人"
-              aria-expanded={ownerPickerOpen}
-              title="点这里 @ 负责人：默认请他们各答一句，也能交给他们做；不选则直接问项目助手"
-              onClick={() => {
-                setQuickAsksOpen(false);
-                setOwnerPickerOpen((v) => !v);
-              }}
-              className={`mb-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ${
-                ownerPickerOpen ? "bg-hover text-l1" : "text-l4 hover:bg-hover hover:text-l1"
-              }`}
-            >
-              <AtSign size={14} strokeWidth={1.8} aria-hidden="true" />
-            </button>
-          )
-        ) : (
-          !empty && (
-            <button
-              type="button"
-              data-assistant-menu
-              className={`mb-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ${
-                quickAsksOpen ? "bg-hover text-l1" : "text-l4 hover:bg-hover hover:text-l1"
-              }`}
-              aria-label="推荐问题"
-              aria-expanded={quickAsksOpen}
-              title="推荐问题"
-              disabled={busy}
-              onClick={() => setQuickAsksOpen((v) => !v)}
-            >
-              <MessageCircleQuestion size={14} strokeWidth={1.8} aria-hidden="true" />
-            </button>
-          )
-        )}
-        <textarea
-          ref={inputRef}
-          className="max-h-40 min-h-[1.5rem] flex-1 resize-none bg-transparent py-0.5 text-sm leading-6 text-l1 outline-none placeholder:text-l4"
-          rows={1}
-          value={draft}
-          maxLength={2000}
-          placeholder={
-            hasOwnerTarget
-              ? onAskOwners
-                ? `问「${ownerLabel}」，各自只读答一句（回车发送；要他们去做点右边「交给${selectedOwners.length > 1 ? "他们" : "他"}做」）…`
-                : `交代给「${ownerLabel}」待办（回车直接写入待办箱）…`
-              : embedded && embeddedOwners && embeddedOwners.length > 0
-                ? "直接问项目助手，或点左侧 @ 交代给负责人…"
-                : mood.restPose === "sleep"
-                  ? "问点什么，它就醒…"
-                  : "问点什么…（可 @ 引用文件或粘贴截图）"
-          }
-          aria-label={hasOwnerTarget ? `问 ${ownerLabel}` : "问项目助手"}
-          onPaste={(event) => {
-            // 剪贴板里有图就接管（存成附图），纯文字照常粘贴
-            const items = Array.from(event.clipboardData?.items ?? []);
-            const idx = firstImageItem(items);
-            if (idx < 0) return;
+        <form
+          className="ccode-composer-box ccode-assistant-composer relative overflow-visible border border-composer-edge bg-composer transition-colors"
+          onSubmit={(event) => {
             event.preventDefault();
-            const file = items[idx].getAsFile();
-            if (file) void addImageFile(file);
+            submitComposer();
           }}
-          onChange={(event) => {
-            const val = event.target.value;
-            setDraft(val);
-            if (!hasOwnerTarget) updateMentionFromInput(val, event.target.selectionStart);
-            const el = event.target;
-            el.style.height = "auto";
-            el.style.height = `${el.scrollHeight}px`;
-          }}
-          onClick={(event) => {
-            if (!hasOwnerTarget) updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
-          }}
-          onKeyUp={(event) => {
-            if (!hasOwnerTarget && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-              updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
+          onDragOver={(event) => {
+            const items = Array.from(event.dataTransfer.items);
+            if (items.some((it) => it.type.startsWith("image/") || it.kind === "file" || it.type === "text/plain")) {
+              event.preventDefault();
             }
           }}
-          onKeyDown={(event) => {
-            if (!hasOwnerTarget && mentionRange && mentionMatches.length > 0) {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                setMentionIdx((i) => (i + 1) % mentionMatches.length);
-                return;
-              }
-              if (event.key === "ArrowUp") {
-                event.preventDefault();
-                setMentionIdx((i) => (i - 1 + mentionMatches.length) % mentionMatches.length);
-                return;
-              }
-              if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                pickMention(mentionMatches[Math.min(mentionIdx, mentionMatches.length - 1)].path);
-                return;
-              }
-              if (event.key === "Escape") {
-                event.preventDefault();
-                setMentionRange(null);
-                return;
-              }
-            } else if (mentionRange && event.key === "Escape") {
+          onDrop={(event) => {
+            const imgFiles = Array.from(event.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+            if (imgFiles.length > 0) {
               event.preventDefault();
-              setMentionRange(null);
+              for (const f of imgFiles) void addImageFile(f);
               return;
             }
-            if (event.key === "Backspace" && !draft && hasOwnerTarget) {
-              setSelectedOwnerIdxs([]);
-              return;
-            }
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              submitComposer();
+            const rawText = event.dataTransfer.getData("text/plain").trim();
+            if (rawText && projectPath) {
+              const normRoot = projectPath.replace(/\\/g, "/").replace(/\/+$/, "");
+              const normRaw = rawText.replace(/^file:\/\//i, "").replace(/\\/g, "/");
+              let rel = normRaw;
+              if (normRaw.toLowerCase().startsWith(`${normRoot.toLowerCase()}/`)) {
+                rel = normRaw.slice(normRoot.length + 1);
+              }
+              if (rel && !rel.startsWith("/") && !rel.includes("..")) {
+                event.preventDefault();
+                setDraft((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}\`${rel}\` `);
+              }
             }
           }}
-        />
-        {hasOwnerTarget && onAskOwners && onAssignOwner && (
-          <button
-            type="button"
-            disabled={ownerBusy || !draft.trim()}
-            onClick={() => void submitOwnerAssign()}
-            className={`${ghostActionClass} mb-0.5 !h-6 shrink-0 whitespace-nowrap !px-2 !text-micro`}
-            title={`写进「${ownerLabel}」的待办箱，下一轮干活时处理`}
-          >
-            交给{selectedOwners.length > 1 ? "他们" : "他"}做
-          </button>
-        )}
-        {/* 发送钮与聊天输入框同一块 M▁ 光标（App.css .ccode-send-block）：没字是淡箭头，有字亮琥珀，问着时变成停止钮 */}
-        <button
-          type={busy && !hasOwnerTarget ? "button" : "submit"}
-          className="ccode-send-block mb-0.5"
-          data-state={
-            busy && !hasOwnerTarget
-              ? "stop"
-              : draft.trim() || (!hasOwnerTarget && images.length > 0)
-                ? "ready"
-                : "empty"
-          }
-          disabled={
-            hasOwnerTarget
-              ? ownerBusy || !draft.trim()
-              : !busy && !draft.trim() && images.length === 0
-          }
-          aria-label={hasOwnerTarget ? (onAskOwners ? `问${ownerLabel}` : "交给他做") : busy ? "停止" : "发送"}
-          title={
-            hasOwnerTarget
-              ? onAskOwners
-                ? `请「${ownerLabel}」各自只读答一句（Enter）`
-                : `放入「${ownerLabel}」待办箱`
-              : busy
-                ? "停止这次提问（原问题放回输入框）"
-                : "Enter 发送 · Shift+Enter 换行"
-          }
-          onClick={busy && !hasOwnerTarget ? stopAsk : undefined}
         >
-          <ArrowUp size={13} strokeWidth={2.4} aria-hidden="true" className="ccode-send-arrow" />
-          <Square size={8} strokeWidth={0} fill="currentColor" aria-hidden="true" className="ccode-send-stop" />
-        </button>
-      </form>
-      {/* 输入框下方清晰标明底层运行形态（只读 Agent / 只读查文件 / 仅看记录）与实际运行的 Agent · 连接 · 模型 */}
-      <div className="flex items-center justify-between gap-2 text-micro text-l4">
+          {images.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 px-3 pt-2.5" aria-label="附的截图">
+              {images.map((img, i) => (
+                <span key={img.path} className="group relative">
+                  <img src={img.url} alt={`截图 ${i + 1}`} className="size-14 rounded-md border border-hairline object-cover" />
+                  <button
+                    type="button"
+                    className="absolute -right-1.5 -top-1.5 flex size-4 items-center justify-center rounded-full border border-field bg-raised text-l3 hover:text-l1"
+                    aria-label={`去掉截图 ${i + 1}`}
+                    onClick={() => {
+                      URL.revokeObjectURL(img.url);
+                      blobUrlsRef.current.delete(img.url);
+                      setImages((cur) => cur.filter((x) => x.path !== img.path));
+                    }}
+                  >
+                    <X size={10} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          {images.length > 0 && (!imageCapable || modelImageWarning) && (
+            <p className="relative flex items-start gap-1.5 px-3 pt-2 text-micro text-caution-text">
+              <span className="ccode-icon-line">
+                <TriangleAlert size={12} strokeWidth={1.8} aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                {!imageCapable ? (
+                  <>
+                    现在的连接看不了图：点右下角模型菜单换成 Claude Code / Codex / Kimi Code / Grok Build，或把图里的字打出来
+                    {inspectFallback && (
+                      <>
+                        {" · "}
+                        <button
+                          type="button"
+                          className="underline decoration-dotted underline-offset-2 hover:text-l1"
+                          disabled={busy}
+                          onClick={() => void send(draft, focus, "mixed", images, true, inspectFallback)}
+                        >
+                          <span className="text-micro">借用 {inspectFallback.agentLabel} 看图发送</span>
+                        </button>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  modelImageWarning
+                )}
+              </span>
+            </p>
+          )}
+          <div className="ccode-composer-row relative px-2 py-1.5">
+            <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">
+              {embedded && embeddedOwners && embeddedOwners.length > 0 ? (
+                hasOwnerTarget ? (
+                  <span className="inline-flex h-7 max-w-[12rem] shrink-0 items-center gap-1 rounded-md border border-cta-bd/40 bg-cta-pill px-2 text-micro font-medium text-cta-pill-text">
+                    <button
+                      type="button"
+                      data-assistant-menu
+                      onClick={() => setOwnerPickerOpen((v) => !v)}
+                      className="truncate hover:underline"
+                      title="加减负责人或切回项目助手"
+                    >
+                      @{ownerLabel}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="切回问项目助手"
+                      onClick={() => setSelectedOwnerIdxs([])}
+                      className="inline-flex size-3.5 items-center justify-center rounded hover:bg-canvas/40"
+                    >
+                      <X size={10} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    data-assistant-menu
+                    aria-label="选择 @ 某位负责人"
+                    aria-expanded={ownerPickerOpen}
+                    title="点这里 @ 负责人：默认请他们各答一句，也能交给他们做；不选则直接问项目助手"
+                    onClick={() => {
+                      setQuickAsksOpen(false);
+                      setOwnerPickerOpen((v) => !v);
+                    }}
+                    className={`inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+                      ownerPickerOpen ? "bg-hover text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    <AtSign size={15} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                )
+              ) : (
+                !empty && (
+                  <button
+                    type="button"
+                    data-assistant-menu
+                    className={`inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+                      quickAsksOpen ? "bg-hover text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                    }`}
+                    aria-label="推荐问题"
+                    aria-expanded={quickAsksOpen}
+                    title="推荐问题"
+                    disabled={busy}
+                    onClick={() => setQuickAsksOpen((v) => !v)}
+                  >
+                    <MessageCircleQuestion size={15} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                )
+              )}
+            </span>
+            <div data-slot="text" className="relative min-w-0">
+              <textarea
+                ref={inputRef}
+                data-fade-top={composerFade.top || undefined}
+                data-fade-bottom={composerFade.bottom || undefined}
+                className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-cta outline-none placeholder:text-l3 ${
+                  composerExpanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
+                } ${composerFade.overflow || composerExpanded ? "pr-8" : ""}`}
+                rows={1}
+                value={draft}
+                maxLength={2000}
+                placeholder={
+                  hasOwnerTarget
+                    ? onAskOwners
+                      ? `问「${ownerLabel}」，各自只读答一句（回车发送；要他们去做点右边「交给${selectedOwners.length > 1 ? "他们" : "他"}做」）…`
+                      : `交代给「${ownerLabel}」待办（回车直接写入待办箱）…`
+                    : embedded && embeddedOwners && embeddedOwners.length > 0
+                      ? "直接问项目助手，或点左侧 @ 交代给负责人…"
+                      : mood.restPose === "sleep"
+                        ? "问点什么，它就醒…"
+                        : "问点什么…（可 @ 引用文件或粘贴截图）"
+                }
+                aria-label={hasOwnerTarget ? `问 ${ownerLabel}` : "问项目助手"}
+                onCompositionStart={imeRef.current.onCompositionStart}
+                onCompositionEnd={imeRef.current.onCompositionEnd}
+                onPaste={(event) => {
+                  // 剪贴板里有图就接管（存成附图），纯文字照常粘贴
+                  const items = Array.from(event.clipboardData?.items ?? []);
+                  const idx = firstImageItem(items);
+                  if (idx < 0) return;
+                  event.preventDefault();
+                  const file = items[idx].getAsFile();
+                  if (file) void addImageFile(file);
+                }}
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setDraft(val);
+                  if (!hasOwnerTarget) updateMentionFromInput(val, event.target.selectionStart);
+                }}
+                onScroll={(event) => {
+                  const el = event.currentTarget;
+                  syncComposerFade(el);
+                  el.dataset.scrolling = "1";
+                  if (composerScrollIdleRef.current) clearTimeout(composerScrollIdleRef.current);
+                  composerScrollIdleRef.current = setTimeout(() => {
+                    delete el.dataset.scrolling;
+                  }, 900);
+                }}
+                onClick={(event) => {
+                  if (!hasOwnerTarget) updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
+                }}
+                onKeyUp={(event) => {
+                  if (!hasOwnerTarget && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+                    updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (imeRef.current.blocksKey(event)) return;
+                  if (!hasOwnerTarget && mentionRange && mentionMatches.length > 0) {
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      setMentionIdx((i) => (i + 1) % mentionMatches.length);
+                      return;
+                    }
+                    if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      setMentionIdx((i) => (i - 1 + mentionMatches.length) % mentionMatches.length);
+                      return;
+                    }
+                    if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
+                      event.preventDefault();
+                      pickMention(mentionMatches[Math.min(mentionIdx, mentionMatches.length - 1)].path);
+                      return;
+                    }
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      setMentionRange(null);
+                      return;
+                    }
+                  } else if (mentionRange && event.key === "Escape") {
+                    event.preventDefault();
+                    setMentionRange(null);
+                    return;
+                  }
+                  if (event.key === "Escape" && composerExpanded) {
+                    event.preventDefault();
+                    setComposerExpanded(false);
+                    return;
+                  }
+                  if (event.key === "Backspace" && !draft && hasOwnerTarget) {
+                    setSelectedOwnerIdxs([]);
+                    return;
+                  }
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    submitComposer();
+                  }
+                }}
+              />
+              {(composerFade.overflow || composerExpanded) && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setComposerExpanded((v) => !v);
+                    window.requestAnimationFrame(() => inputRef.current?.focus());
+                  }}
+                  title={composerExpanded ? "收回（Esc）" : "展开输入框，写长文更方便"}
+                  aria-label={composerExpanded ? "收回输入框" : "展开输入框"}
+                  aria-pressed={composerExpanded}
+                  className="absolute right-0 top-0.5 inline-flex size-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  {composerExpanded ? (
+                    <Minimize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                </button>
+              )}
+            </div>
+            <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1.5">
+              {hasOwnerTarget && onAskOwners && onAssignOwner && (
+                <button
+                  type="button"
+                  disabled={ownerBusy || !draft.trim()}
+                  onClick={() => void submitOwnerAssign()}
+                  className={`${ghostActionClass} !h-6 shrink-0 whitespace-nowrap !px-2 !text-micro`}
+                  title={`写进「${ownerLabel}」的待办箱，下一轮干活时处理`}
+                >
+                  交给{selectedOwners.length > 1 ? "他们" : "他"}做
+                </button>
+              )}
+              {/* 发送钮与聊天输入框同一块 M▁ 光标（App.css .ccode-send-block）：没字是淡箭头，有字亮琥珀，问着时变成停止钮 */}
+              <button
+                type={busy && !hasOwnerTarget ? "button" : "submit"}
+                className="ccode-send-block"
+                data-state={
+                  busy && !hasOwnerTarget
+                    ? "stop"
+                    : draft.trim() || (!hasOwnerTarget && images.length > 0)
+                      ? "ready"
+                      : "empty"
+                }
+                disabled={
+                  hasOwnerTarget
+                    ? ownerBusy || !draft.trim()
+                    : !busy && !draft.trim() && images.length === 0
+                }
+                aria-label={hasOwnerTarget ? (onAskOwners ? `问${ownerLabel}` : "交给他做") : busy ? "停止" : "发送"}
+                title={
+                  hasOwnerTarget
+                    ? onAskOwners
+                      ? `请「${ownerLabel}」各自只读答一句（Enter）`
+                      : `放入「${ownerLabel}」待办箱`
+                    : busy
+                      ? "停止这次提问（原问题放回输入框）"
+                      : "Enter 发送 · Shift+Enter 换行"
+                }
+                onClick={busy && !hasOwnerTarget ? stopAsk : undefined}
+              >
+                <ArrowUp size={13} strokeWidth={2.4} aria-hidden="true" className="ccode-send-arrow" />
+                <Square size={8} strokeWidth={0} fill="currentColor" aria-hidden="true" className="ccode-send-stop" />
+              </button>
+            </div>
+          </div>
+        </form>
+      </ComposerAura>
+      {/* 底部 32px 状态栏：与聊天层 TerminalStatusBar 像素级齐平——左运行形态，右同款对话模型与思考强度选单 */}
+      <div className="flex h-8 min-w-0 items-center justify-between gap-2 px-0.5 text-micro select-none">
         <span
-          className="inline-flex shrink-0 items-center gap-1.5 text-micro text-l4"
-          title={conn.modeHint}
+          className="inline-flex min-w-0 items-center gap-1.5 truncate text-micro text-l4"
+          title={hasOwnerTarget ? `发给 ${ownerLabel}：各自按成员页绑定只读答一句，不改文件` : conn.modeHint}
         >
           <span
-            className={`size-1.5 rounded-full ${
-              conn.agentId !== null && TIER1_ASSISTANT_AGENTS.includes(conn.agentId)
-                ? "bg-ok-text/80"
-                : imageCapable
-                  ? "bg-l3"
-                  : "bg-warn-text/80"
+            className={`size-1.5 shrink-0 rounded-full ${
+              hasOwnerTarget
+                ? "bg-cta"
+                : conn.agentId !== null && TIER1_ASSISTANT_AGENTS.includes(conn.agentId)
+                  ? "bg-ok-text/80"
+                  : imageCapable
+                    ? "bg-l3"
+                    : "bg-warn-text/80"
             }`}
             aria-hidden="true"
           />
-          {conn.modeLabel}
+          <span className="truncate">
+            {hasOwnerTarget ? `发给 @${ownerLabel} · 只读答一句` : conn.modeLabel}
+          </span>
         </span>
-        <button
-          type="button"
-          className="flex min-w-0 items-center gap-1.5 truncate text-l4 hover:text-l2"
-          title={`${conn.line}${conn.bound ? "（成员页里给项目助手绑的）" : "（跟随项目默认）"}\n${conn.modeHint}${
-            !imageCapable && inspectFallback ? `；回答右上角 ⋯ 可借用 ${inspectFallback.agentLabel} 查文件` : ""
-          }\n点击去成员页切换`}
-          onClick={() => onAction({ kind: "agents", step: null, text: "", label: "去成员页" }, { at: "", question: "", answer: "", connection: "" })}
-        >
-          <span className="truncate text-micro">{conn.shortLine}</span>
-        </button>
+        <ChatSlotModelMenu
+          slotKind="assistant"
+          binding={effectiveProject?.taskBindings?.[ASSISTANT_BINDING_SLOT]}
+          resolved={{
+            agentId: conn.agentId,
+            profileId: conn.profileId,
+            model: conn.model,
+            effort: conn.effort,
+          }}
+          defaultSummary={defaultAssistantSummary}
+          defaultProfiles={effectiveProject?.defaultProfiles}
+          disabled={busy || savingSlot}
+          hasImages={images.length > 0}
+          onImageWarning={setModelImageWarning}
+          onSave={saveAssistantModel}
+          onAddConnection={() => useAppStore.getState().setPage("profiles")}
+          ariaLabel="切换项目助手对话模型与思考强度"
+        />
+      </div>
       </div>
     </div>
   );
@@ -1767,7 +2034,7 @@ export default function ProjectAssistantPanel({
   const bodyContent = (
     <>
       {/* 顶部唯一粘滞区：合并「等你的事」与「现在的情况」，以及按需展开的历史搜索条；都为空时 empty:hidden 不占位 */}
-      <div className={`sticky top-0 z-10 ${embedded ? "mb-2" : "-mx-5 -mt-4 mb-2"} bg-canvas empty:hidden`}>
+      <div className={`sticky top-0 z-10 ${embedded ? "mb-2 bg-chat-canvas" : "-mx-5 -mt-4 mb-2 bg-canvas"} empty:hidden`}>
         {projectPath && !hideDesk && (
           <AssistantDesk
             projectPath={projectPath}
@@ -1915,7 +2182,7 @@ export default function ProjectAssistantPanel({
         </div>
         )
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-7">
           {visibleTurns.length === 0 && (trimmedSearch || onlyDispatches) ? (
             <p className="py-6 text-center text-xs text-l4">
               {trimmedSearch ? `没有匹配「${trimmedSearch}」的历史记录` : "暂无派活记录"}
@@ -2037,6 +2304,7 @@ export default function ProjectAssistantPanel({
         </div>
       )}
       <div ref={endRefCb} className="h-px" aria-hidden="true" />
+      <ChatSelectionBar />
       <GuideSectionModal heading={guideHeading} onClose={() => setGuideHeading(null)} />
       {projectPath && (
         <Modal
@@ -2069,7 +2337,7 @@ export default function ProjectAssistantPanel({
   if (embedded) {
     if (!open || !projectPath) return null;
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-chat-canvas">
         {embeddedToolsHost === undefined ? (
           <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline px-3.5">
             <div className="flex min-w-0 items-center gap-2">
@@ -2091,12 +2359,32 @@ export default function ProjectAssistantPanel({
             embeddedToolsHost,
           )
         )}
-        {/* 项目群是聊天层（§22.3）：对话流与输入框收成聊天页同一条中轴（.ccode-chat-column，跟聊天字号走），
-            不随主区铺满（2026-12-03 用户：输入框太长） */}
-        <div className="ccode-chat-scroll min-h-0 flex-1 overflow-auto px-3.5 pb-10 pt-2.5">
-          <div className="ccode-chat-column mx-auto w-full">{bodyContent}</div>
+        {/* 项目群对齐聊天层（§22.3）：同画布底色、同中轴栏宽（.ccode-chat-column）、同底部柔和渐隐（.ccode-chat-fade） */}
+        <div
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            el.dataset.scrolling = "1";
+            if (chatScrollIdleRef.current) clearTimeout(chatScrollIdleRef.current);
+            chatScrollIdleRef.current = setTimeout(() => {
+              delete el.dataset.scrolling;
+            }, 900);
+          }}
+          className="ccode-chat-scroll relative min-h-0 flex-1 overflow-auto"
+        >
+          <div className="flex min-h-full flex-col px-4">
+            <div className="ccode-chat-column mx-auto flex w-full flex-1 flex-col pb-8 pt-4">{bodyContent}</div>
+          </div>
+          {turns.length > 0 && (
+            <div
+              aria-hidden="true"
+              data-tall={!atEnd ? "1" : undefined}
+              className={`ccode-chat-fade pointer-events-none sticky bottom-0 z-10 w-full ${
+                !atEnd ? "-mt-12 h-12" : "-mt-6 h-6"
+              }`}
+            />
+          )}
         </div>
-        <div className="shrink-0 px-3.5 pb-3 pt-1.5">
+        <div className="shrink-0 bg-chat-canvas px-4 pt-1.5">
           <div className="ccode-chat-column mx-auto w-full">{composer}</div>
         </div>
       </div>

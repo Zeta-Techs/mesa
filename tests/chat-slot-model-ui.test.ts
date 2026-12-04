@@ -1,0 +1,520 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+
+const bundle = await build({
+  stdin: {
+    contents: `
+      export { createElement, act } from 'react';
+      export { createRoot } from 'react-dom/client';
+      export { useAppStore } from './src/store';
+      export { default as ChatSlotModelMenu } from './src/components/ChatSlotModelMenu';
+      export { default as ProjectAssistantPanel } from './src/components/ProjectAssistantPanel';
+      export { default as OwnerDmView } from './src/components/OwnerDmView';
+    `,
+    resolveDir: process.cwd(),
+    loader: "tsx",
+  },
+  bundle: true,
+  write: false,
+  format: "cjs",
+  platform: "node",
+  jsx: "automatic",
+  loader: { ".css": "empty", ".png": "dataurl", ".svg": "text" },
+  external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+  plugins: [
+    {
+      name: "chat-slot-model-ui-stubs",
+      setup(b) {
+        b.onResolve({ filter: /\?worker$|\?url$/ }, (args) => ({
+          path: args.path,
+          namespace: "url-stub",
+        }));
+        b.onLoad({ filter: /.*/, namespace: "url-stub" }, () => ({
+          contents: `export default "";`,
+          loader: "js",
+        }));
+        b.onResolve({ filter: /^\.\/ProjectFilePreview$/ }, () => ({
+          path: "file-preview-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /^file-preview-stub$/, namespace: "stub" }, () => ({
+          contents: `import { createElement } from 'react'; export default function ProjectFilePreview({ path }) { return createElement('div', null, path); }`,
+          loader: "js",
+        }));
+        b.onResolve({ filter: /^\.\/ConfirmDialog$/ }, () => ({
+          path: "confirm-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /^confirm-stub$/, namespace: "stub" }, () => ({
+          contents: `export async function confirmDialog() { return true; }`,
+          loader: "js",
+        }));
+        b.onResolve({ filter: /^\.\/GuideSectionModal$/ }, () => ({
+          path: "guide-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /^guide-stub$/, namespace: "stub" }, () => ({
+          contents: `export default function GuideSectionModal() { return null; }`,
+          loader: "js",
+        }));
+        b.onResolve({ filter: /^\.\/ProjectMemoryPanel$/ }, () => ({
+          path: "mem-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /^mem-stub$/, namespace: "stub" }, () => ({
+          contents: `export default function ProjectMemoryPanel() { return null; }`,
+          loader: "js",
+        }));
+        b.onResolve({ filter: /^@tauri-apps\/plugin-dialog$/ }, () => ({
+          path: "dialog-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /^dialog-stub$/, namespace: "stub" }, () => ({
+          contents: `export async function open() { return null; }`,
+          loader: "js",
+        }));
+      },
+    },
+  ],
+});
+
+function loadMod() {
+  const req = createRequire(import.meta.url);
+  const mod = { exports: {} as Record<string, any> };
+  const fn = new Function("require", "module", "exports", bundle.outputFiles[0].text);
+  fn(req, mod, mod.exports);
+  return mod.exports;
+}
+
+async function withDom(
+  invokeImpl: (cmd: string, args?: any) => Promise<any>,
+  run: (ctx: { doc: Document; rootEl: HTMLElement; mod: Record<string, any> }) => Promise<void>,
+) {
+  const dom = new JSDOM('<div id="root"></div>', {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    localStorage: dom.window.localStorage,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  Object.assign(dom.window, {
+    __TAURI_INTERNALS__: {
+      invoke: invokeImpl,
+      transformCallback: () => 1,
+    },
+  });
+  const mod = loadMod();
+  const rootEl = dom.window.document.getElementById("root")!;
+  try {
+    await run({ doc: dom.window.document, rootEl, mod });
+  } finally {
+    for (const [key, desc] of restore) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    dom.window.close();
+  }
+}
+
+test("ChatSlotModelMenu opens effort slider when injectable, switches models, and resets to default", async () => {
+  await withDom(
+    async (cmd) => {
+      if (cmd === "combo_surface") {
+        return { injectEffortAllowed: true, effortLevels: ["low", "medium", "high"] };
+      }
+      if (cmd === "model_capabilities") {
+        return [
+          { model: "claude-sonnet-4-6", contextK: 200, thinking: true, vision: true },
+          { model: "claude-opus-4-6", contextK: 200, thinking: true, vision: true },
+        ];
+      }
+      return [];
+    },
+    async ({ doc, rootEl, mod }) => {
+      const { createElement, act, createRoot, useAppStore, ChatSlotModelMenu } = mod;
+      useAppStore.setState({
+        profiles: [
+          {
+            id: "p-cc",
+            agent: "claude-code",
+            name: "主力",
+            models: ["claude-sonnet-4-6", "claude-opus-4-6"],
+          },
+          {
+            id: "p-cx",
+            agent: "codex",
+            name: "Codex 主力",
+            models: ["gpt-5.4"],
+          },
+        ],
+        agents: [
+          { id: "claude-code", binaryPath: "/usr/local/bin/claude", effort: { levels: ["low", "medium", "high"] } },
+          { id: "codex", binaryPath: "/usr/local/bin/codex", effort: { levels: ["low", "medium", "high"] } },
+        ],
+        settings: { hiddenProfiles: [] },
+      });
+
+      const saved: any[] = [];
+      const root = createRoot(rootEl);
+      await act(async () => {
+        root.render(
+          createElement(ChatSlotModelMenu, {
+            slotKind: "assistant",
+            binding: { profile: "p-cc", model: "claude-sonnet-4-6", effort: "medium" },
+            resolved: {
+              agentId: "claude-code",
+              profileId: "p-cc",
+              model: "claude-sonnet-4-6",
+              effort: "medium",
+            },
+            defaultSummary: "Claude Code · 主力 · claude-sonnet-4-6",
+            onSave: (next: any) => saved.push(next),
+          }),
+        );
+      });
+      // 等 combo_surface 预加载完成
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+
+      const trigger = doc.querySelector('[data-testid="slot-model-trigger"]') as HTMLButtonElement;
+      assert.ok(trigger);
+      assert.match(trigger.textContent ?? "", /claude-sonnet-4-6 · medium/);
+
+      await act(async () => {
+        trigger.click();
+      });
+      const dialog = doc.querySelector('[role="dialog"]')!;
+      assert.ok(dialog, "点击模型芯片必须弹出菜单");
+      assert.match(dialog.textContent ?? "", /medium/);
+      assert.match(dialog.textContent ?? "", /同步保存到项目助手配置/);
+
+      // 切到模型屏并选 claude-opus-4-6
+      const modelNavBtn = Array.from(dialog.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("claude-sonnet-4-6"),
+      )!;
+      await act(async () => {
+        modelNavBtn.click();
+      });
+      const opusBtn = Array.from(doc.querySelectorAll('[role="option"]')).find((b) =>
+        b.textContent?.includes("claude-opus-4-6"),
+      ) as HTMLButtonElement;
+      assert.ok(opusBtn);
+      await act(async () => {
+        opusBtn.click();
+      });
+      assert.deepEqual(saved.at(-1), {
+        profileId: "p-cc",
+        model: "claude-opus-4-6",
+        effort: "medium",
+      });
+
+      // 重新点开并恢复默认
+      await act(async () => {
+        trigger.click();
+      });
+      const resetBtn = Array.from(doc.querySelectorAll('[role="dialog"] button')).find(
+        (b) => b.textContent?.trim() === "恢复默认",
+      ) as HTMLButtonElement;
+      assert.ok(resetBtn);
+      await act(async () => {
+        resetBtn.click();
+      });
+      assert.equal(saved.at(-1), null);
+
+      await act(async () => root.unmount());
+    },
+  );
+});
+
+test("ProjectAssistantPanel embedded mode renders chat-layer composer and syncs assistant slot directly", async () => {
+  const calls: Array<{ cmd: string; args: any }> = [];
+  await withDom(
+    async (cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "assistant_project_brief") {
+        return {
+          hasFlow: true,
+          steps: [],
+          goals: [],
+          since: null,
+          knowledgeEmpty: false,
+          uncertainSchedules: 0,
+        };
+      }
+      if (cmd === "assistant_log_read") return [];
+      if (cmd === "project_memory_for_ai") return { included: 0, omitted: 0 };
+      if (cmd === "combo_surface") {
+        return { injectEffortAllowed: false, effortLevels: [] };
+      }
+      if (cmd === "model_capabilities") return [];
+      return null;
+    },
+    async ({ doc, rootEl, mod }) => {
+      const { createElement, act, createRoot, useAppStore, ProjectAssistantPanel } = mod;
+      useAppStore.setState({
+        profiles: [
+          {
+            id: "p-glm",
+            agent: "claude-code",
+            name: "GLM-flash",
+            models: ["glm-5.3-flash", "glm-5.3-pro"],
+          },
+        ],
+        agents: [{ id: "claude-code", binaryPath: "/usr/local/bin/claude" }],
+        settings: { hiddenProfiles: [], composerEffect: true },
+        terminalRunInputs: [],
+      });
+
+      const changed: any[] = [];
+      const project = {
+        path: "/proj/demo",
+        name: "演示课题",
+        defaultAgent: "claude-code",
+        defaultProfiles: { "claude-code": "p-glm" },
+        defaultModels: { "claude-code": "glm-5.3-flash" },
+        taskBindings: {},
+      };
+
+      const root = createRoot(rootEl);
+      await act(async () => {
+        root.render(
+          createElement(ProjectAssistantPanel, {
+            embedded: true,
+            hideDesk: true,
+            open: true,
+            onClose: () => {},
+            projectPath: "/proj/demo",
+            projectName: "演示课题",
+            project,
+            stepCount: 2,
+            ask: null,
+            onAction: () => {},
+            onDispatch: async () => ({ mode: "goal", note: "ok" }),
+            onProjectChanged: (next: any) => changed.push(next),
+          }),
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      // 聊天层视觉骨架：bg-chat-canvas、ComposerAura、.ccode-composer-box、.ccode-composer-row、slot-model-trigger
+      assert.ok(doc.querySelector(".bg-chat-canvas"), "嵌入项目群应使用聊天层画布底色");
+      assert.ok(doc.querySelector('[data-composer-aura-dock="1"]'), "应挂载聊天层 ComposerAura");
+      assert.ok(doc.querySelector(".ccode-composer-box"), "应使用聊天层同款输入卡 .ccode-composer-box");
+      assert.ok(doc.querySelector(".ccode-composer-row"), "应使用聊天层单排紧凑行 .ccode-composer-row");
+
+      const trigger = doc.querySelector('[data-testid="slot-model-trigger"]') as HTMLButtonElement;
+      assert.ok(trigger);
+      assert.match(trigger.textContent ?? "", /glm-5\.3-flash/);
+
+      // 直接在项目群底栏选 glm-5.3-pro，验证立即写回 set_project_agent_binding (slot: "assistant") 并通知宿主
+      await act(async () => {
+        trigger.click();
+      });
+      const proOption = Array.from(doc.querySelectorAll('[role="option"]')).find((el) =>
+        el.textContent?.includes("glm-5.3-pro"),
+      ) as HTMLButtonElement;
+      assert.ok(proOption, "不支持思考档时应直接打开模型列表");
+      await act(async () => {
+        proOption.click();
+      });
+
+      const bindCall = calls.find((c) => c.cmd === "set_project_agent_binding");
+      assert.ok(bindCall, "选完模型应直接同步保存项目助手槽位");
+      assert.deepEqual(bindCall.args, {
+        projectRoot: "/proj/demo",
+        slot: "assistant",
+        profileId: "p-glm",
+        model: "glm-5.3-pro",
+        effort: null,
+        permissionTier: null,
+      });
+      assert.equal(changed.length, 1);
+      assert.equal(changed[0].taskBindings.assistant.model, "glm-5.3-pro");
+      assert.match(trigger.textContent ?? "", /glm-5\.3-pro/);
+
+      await act(async () => root.unmount());
+    },
+  );
+});
+
+test("OwnerDmView renders chat-layer composer and saves discuss model + effort directly to member discuss slot", async () => {
+  const calls: Array<{ cmd: string; args: any }> = [];
+  await withDom(
+    async (cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "read_project_config") {
+        return {
+          config: {
+            topic: "催化综述",
+            settings: [],
+            steps: [
+              {
+                name: "文献检索与筛选",
+                workspaceName: "lit-search",
+                brief: "",
+                expectedArtifacts: [],
+                skills: [],
+                run: [],
+              },
+            ],
+            resources: [],
+          },
+        };
+      }
+      if (cmd === "read_task_draft") return { relPath: ".ccode/drafts/lit-search.md", text: "" };
+      if (cmd === "owner_dm_read") {
+        return {
+          entries: [],
+          runs: [],
+          historicalAvgCostUsd: null,
+          historicalRoundCount: 0,
+        };
+      }
+      if (cmd === "owner_inbox_list") return [];
+      if (cmd === "list_human_task_states") return [];
+      if (cmd === "combo_surface") {
+        return { injectEffortAllowed: true, effortLevels: ["low", "medium", "high"] };
+      }
+      if (cmd === "model_capabilities") return [];
+      return null;
+    },
+    async ({ doc, rootEl, mod }) => {
+      const { createElement, act, createRoot, useAppStore, OwnerDmView } = mod;
+      useAppStore.setState({
+        profiles: [
+          {
+            id: "p-cc",
+            agent: "claude-code",
+            name: "主力",
+            models: ["claude-sonnet-4-6", "claude-opus-4-6"],
+          },
+        ],
+        agents: [
+          { id: "claude-code", binaryPath: "/usr/local/bin/claude", effort: { levels: ["low", "medium", "high"] } },
+        ],
+        settings: { hiddenProfiles: [], composerEffect: true },
+        terminalRunInputs: [],
+        sessions: [],
+      });
+
+      const changed: any[] = [];
+      const project = {
+        path: "/proj/demo",
+        name: "演示课题",
+        defaultAgent: "claude-code",
+        defaultProfiles: { "claude-code": "p-cc" },
+        defaultModels: { "claude-code": "claude-sonnet-4-6" },
+        taskBindings: {},
+      };
+      const overview = {
+        projectRoot: "/proj/demo",
+        activeCount: 0,
+        delegationConfigured: false,
+        delegationPaused: false,
+        members: [
+          {
+            id: "step:lit-search",
+            stepIndex: 0,
+            stepN: 1,
+            name: "文献检索与筛选",
+            shortName: "检索",
+            avatar: "检",
+            workspaceName: "lit-search",
+            stepKind: "search",
+            kindGroup: "lit",
+            state: "idle",
+            stateLabel: "待开工",
+            saved: false,
+            archived: false,
+            checksPassed: 0,
+            checksBlocked: 0,
+            checksNeedsHuman: 0,
+            helpOpen: 0,
+            humanDone: 0,
+            humanTotal: 0,
+            expectedArtifacts: [],
+            hasUncommitted: false,
+            ahead: 0,
+            inboxPendingCount: 0,
+          },
+        ],
+        threads: [],
+        todos: [],
+      };
+
+      const root = createRoot(rootEl);
+      await act(async () => {
+        root.render(
+          createElement(OwnerDmView, {
+            project,
+            overview,
+            stepIndex: 0,
+            workspaces: [],
+            refreshToken: 0,
+            onBackToGroup: () => {},
+            onSwitchMember: () => {},
+            onOpenReviewWorkspace: () => {},
+            onOpenMembersTab: () => {},
+            onRefreshProject: () => {},
+            onProjectChanged: (next: any) => changed.push(next),
+          }),
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      assert.ok(doc.querySelector(".bg-chat-canvas"), "负责人私聊应使用聊天层画布底色");
+      assert.ok(doc.querySelector('[data-composer-aura-dock="1"]'), "负责人私聊应挂载 ComposerAura");
+      assert.ok(doc.querySelector(".ccode-composer-box"), "负责人私聊应使用 .ccode-composer-box");
+      assert.equal(doc.querySelector('select[aria-label="本次私聊连接"]'), null, "不再使用老式原生下拉框");
+
+      const trigger = doc.querySelector('[data-testid="slot-model-trigger"]') as HTMLButtonElement;
+      assert.ok(trigger);
+      await act(async () => {
+        trigger.click();
+      });
+      const highTick = Array.from(doc.querySelectorAll('[role="dialog"] span')).find(
+        (el) => el.textContent?.trim() === "high",
+      ) as HTMLSpanElement;
+      assert.ok(highTick, "支持思考强度时私聊模型菜单应展开思考强度滑块");
+      await act(async () => {
+        highTick.click();
+      });
+
+      const bindCall = calls.find((c) => c.cmd === "set_project_agent_binding");
+      assert.ok(bindCall);
+      assert.deepEqual(bindCall.args, {
+        projectRoot: "/proj/demo",
+        slot: "step:文献检索与筛选#discuss",
+        profileId: "p-cc",
+        model: "claude-sonnet-4-6",
+        effort: "high",
+        permissionTier: null,
+      });
+      assert.equal(changed.length, 1);
+      assert.equal(changed[0].taskBindings["step:文献检索与筛选#discuss"].effort, "high");
+
+      await act(async () => root.unmount());
+    },
+  );
+});

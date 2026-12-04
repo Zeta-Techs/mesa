@@ -28,6 +28,7 @@ export default function CodingTeamView({
   repoPath,
   visible,
   chromeReq = null,
+  onProjectChanged,
   children,
 }: {
   project: ProjectDto;
@@ -36,6 +37,7 @@ export default function CodingTeamView({
   visible: boolean;
   /** 项目头 ⋯ 发来的请求（项目设置…）由原页面接：来了就切到「全部」让它接手（改名、改主题项目头自己接） */
   chromeReq?: { action: string; token: number } | null;
+  onProjectChanged?: (next: ProjectDto) => void;
   /** 「全部」：原来的编程页 */
   children: ReactNode;
 }) {
@@ -225,6 +227,7 @@ export default function CodingTeamView({
               return res;
             }}
             onDispatched={() => setTick((n) => n + 1)}
+            onProjectChanged={onProjectChanged}
           />
         </div>
         {view === "all" && (
@@ -256,17 +259,25 @@ export function CodingTeamFrame({
   repoPath,
   visible,
   chromeReq = null,
+  onProjectChanged,
   children,
 }: {
   project: ProjectDto | null;
   repoPath: string;
   visible: boolean;
   chromeReq?: { action: string; token: number } | null;
+  onProjectChanged?: (next: ProjectDto) => void;
   children: ReactNode;
 }) {
   if (!project) return <>{children}</>;
   return (
-    <CodingTeamView project={project} repoPath={repoPath} visible={visible} chromeReq={chromeReq}>
+    <CodingTeamView
+      project={project}
+      repoPath={repoPath}
+      visible={visible}
+      chromeReq={chromeReq}
+      onProjectChanged={onProjectChanged}
+    >
       {children}
     </CodingTeamView>
   );

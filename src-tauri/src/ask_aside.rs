@@ -121,6 +121,9 @@ pub struct ChatAskAsideReq {
     /// 侧边栏独立选定的回答模型（可选；与 override_profile_id 配合使用）
     #[serde(default)]
     pub override_model: Option<String>,
+    /// 本次只读提问选定的思考强度档位（可选；支持注入的通道按 combo_surface 校验后透传）
+    #[serde(default)]
+    pub effort: Option<String>,
     pub cwd: Option<String>,
     pub question: String,
     #[serde(default)]
@@ -596,6 +599,7 @@ fn execute_aside_inner(
         .filter(|p| p.is_dir());
 
     let mut cost: Option<f64> = None;
+    let req_effort = req.effort.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     // 路径 0：用户在侧边提问栏显式选择了自己的连接 / 模型
     if let Some(ov_prof) = resolve_override_profile(&profiles, req.override_profile_id.as_deref())?.cloned() {
@@ -621,7 +625,7 @@ fn execute_aside_inner(
                         cwd,
                         &[],
                         prompt,
-                        None,
+                        req_effort,
                         on_line,
                         Some(&mut cost),
                         &[],
@@ -664,7 +668,7 @@ fn execute_aside_inner(
                     cwd,
                     &[],
                     prompt,
-                    None,
+                    req_effort,
                     on_line,
                     Some(&mut cost),
                     &[],
@@ -695,7 +699,7 @@ fn execute_aside_inner(
             ov_model,
             Some("project-assistant"),
             prompt,
-            None,
+            req_effort,
             on_line,
             Some(&mut cost),
         )?;
@@ -732,7 +736,7 @@ fn execute_aside_inner(
                             cwd,
                             &[],
                             prompt,
-                            None,
+                            req_effort,
                             on_line,
                             Some(&mut cost),
                             &[],
@@ -767,7 +771,7 @@ fn execute_aside_inner(
                     cwd,
                     &[],
                     prompt,
-                    None,
+                    req_effort,
                     on_line,
                     Some(&mut cost),
                     &[],
@@ -960,6 +964,7 @@ pub async fn run_ask_aside(
                 model: None,
                 override_profile_id: None,
                 override_model: None,
+                effort: None,
                 cwd: Some(run.isolation_path),
                 question: trimmed,
                 history: Vec::new(),

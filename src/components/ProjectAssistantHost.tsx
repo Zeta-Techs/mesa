@@ -245,6 +245,7 @@ export default function ProjectAssistantHost() {
         toast(result.note, "success");
         return result;
       }}
+      onProjectChanged={(next) => setProject(next)}
     />
   );
   // 始终经同一 Portal 挂进 #ccode-assistant-dock（常驻 ↔ 浮层抽屉切换时绝不卸载 ProjectAssistantPanel，拖动窗口大小不会丢掉发送中/流式会话）

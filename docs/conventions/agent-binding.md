@@ -18,14 +18,14 @@ L0 全局设置   settings.defaultProfiles / ai_profile_id / ai_profiles[fn]（�
 **项目默认预设（2026-11-20）**：`projects.default_presets`（Agent → `{effort?, permissionTier?}`，权限只收 `ask | auto | full`，写 `set_project_default_preset`、
 自动拉起入口现读 `get_project_default_presets`）。按 Agent 生效：哪个入口最终启动的是这家，就补上这家的预设；专属绑定里**留空**的项
 （弹层的「跟随默认」「按默认」）也按它补，绑定里设了的不动（`withProjectPreset`）。入口口径：项目对话（chat 槽 > 项目默认）带思考强度与权限；
-问 AI / 聊想法只带思考强度（固定只读）；开工弹层与自动拉起的步骤入口——思考强度：步骤槽 > 项目默认（接回旧会话的不改）；
-权限：步骤槽 > 项目默认 > 本项目上次（`pickKickoffPermission` 第四参，项目默认的完全访问照带，因为设时已二次确认）。项目助手与定时任务不吃预设。
+问 AI / 聊想法与项目助手只带思考强度（固定只读）；开工弹层与自动拉起的步骤入口——思考强度：步骤槽 > 项目默认（接回旧会话的不改）；
+权限：步骤槽 > 项目默认 > 本项目上次（`pickKickoffPermission` 第四参，项目默认的完全访问照带，因为设时已二次确认）。定时任务不吃预设。
 
 规则：上层失效回落下层；**agent 恒随 profile 所属 CLI**（不单独绑工具）；密钥只在连接，实体只存引用；显式绑定尊重停用项；绑定连接被删 → 写侧级联清理（`clear_project_default_profile` 对任意槽键通用）+ 读侧回落。
 
 ## 存储与命令
 
-- 槽位绑定：SQLite `projects.task_bindings`（`slot → {profile, model?, effort?, permissionTier?}`）。白名单 `reader` / `chat` / `discuss` / `assistant` / `assistant#work` / `reviewer` + `step:<步骤名>`、`step:<步骤名>#discuss|#lane|#schedule|#consult` 与 `expert:<id>`（`valid_agent_binding_slot` / `parse_step_binding_slot`；步骤名禁止含 `#`，前后端双拦；`reviewer` 槽只读且硬限制为 `INSPECT_AGENTS` 四家 `claude-code / codex / kimi / grok`；`assistant#work` 与 `expert:<id>` 为单路动手槽、拒绝 `discuss` 档并在绑定订阅登录或编程套餐连接时给出 §26.6 非阻断提示）；写 `set_project_agent_binding`（模型须在名单；`effort` 校验合法档名且 `assistant` 槽忽略；`permissionTier` 按槽职责校验——`chat` / `reader` 接 `discuss | ask | auto | full`、`step:<名>` / `#lane` / `assistant#work` / `expert:<id>` 接写树三档 `ask | auto | full`、`discuss` / `assistant` / `reviewer` / `#discuss` / `#consult` / `#schedule` 忽略权限预设）、读 `get_project_agent_binding`（无白名单校验）。
+- 槽位绑定：SQLite `projects.task_bindings`（`slot → {profile, model?, effort?, permissionTier?}`）。白名单 `reader` / `chat` / `discuss` / `assistant` / `assistant#work` / `reviewer` + `step:<步骤名>`、`step:<步骤名>#discuss|#lane|#schedule|#consult` 与 `expert:<id>`（`valid_agent_binding_slot` / `parse_step_binding_slot`；步骤名禁止含 `#`，前后端双拦；`reviewer` 槽只读且硬限制为 `INSPECT_AGENTS` 四家 `claude-code / codex / kimi / grok`；`assistant#work` 与 `expert:<id>` 为单路动手槽、拒绝 `discuss` 档并在绑定订阅登录或编程套餐连接时给出 §26.6 非阻断提示）；写 `set_project_agent_binding`（模型须在名单；`effort` 校验合法档名，含 `assistant` 与 `#discuss` 等只读槽；`permissionTier` 按槽职责校验——`chat` / `reader` 接 `discuss | ask | auto | full`、`step:<名>` / `#lane` / `assistant#work` / `expert:<id>` 接写树三档 `ask | auto | full`、`discuss` / `assistant` / `reviewer` / `#discuss` / `#consult` / `#schedule` 忽略权限预设）、读 `get_project_agent_binding`（无白名单校验）。
 - 目标绑定：`tasks` 表 `agent + profile_id + model`（创建时写入，没开始过的目标可经 `task_update` 改；新建目标弹层不点 Agent/连接/模型就存空＝跟随项目默认，未绑目标开工与弹层摘要共用 `goalDefaultProfile`；model 列**追加队尾**——map_task 按位置索引，插中间静默串列，有回归测试钉住）。
 - 日程绑定：`schedules.json` `profile_id + model`（`#[serde(default)]` 兼容旧档；UpdateSchedulePatch 的 model 走 `Option<Option>+空串清空`，与 profileId 同口径；行内换配置连带清 model）。
 
@@ -38,14 +38,14 @@ L0 全局设置   settings.defaultProfiles / ai_profile_id / ai_profiles[fn]（�
 | 「去终端看看」 | 只在 Agent 正在出字或等确认时出现，回到那次对话 |
 | 评审退回修改 / help-wanted 去终端回答 / 整理为笔记（仅精读工作区在跑时；否则只写项目根摘录、不拉起）/ 步骤行「让 Agent 按决定继续」「更换引用样式」（2026-10-24：预填取步骤绑定 > 商量 / 项目默认，与任务卡「继续」同口径；原先不带，接回时模型落到连接名单第一个） | **步骤绑定**（执行面；resume 优先。显式要接回的，以及「去终端回答」，仍回原会话；绑定只在没有可接回的会话时作新开预填，并带上 `step:` 槽预设的 `effort` 与 `permissionTier`） |
 | 侧栏项目行 ＋ / 项目页「新对话」（2026-10-24 起项目「对话」页撤掉，对话挂在侧栏项目下） | **chat 槽 > 项目默认**（新开空白对话一并预填 `chat` 槽预设的 `effort` 与 `permissionTier`，含自动开与输入栏起步态）。已有对话的继续仍用原会话 agent；agent 与 chat 槽相同才用该槽连接预填 |
-| 负责人私聊 / 步骤内商量（任务书讨论） | **按成员走：`step:<步骤名>#discuss > step:<步骤名> > 项目默认`**（2026-12-02 P1a 落地 §20.5，推翻 2026-10-15 口径；固定只读；若老项目曾绑 `discuss` 槽，成员页仅温和提示不弹迁移） |
+| 负责人私聊 / 步骤内商量（任务书讨论） | **按成员走：`step:<步骤名>#discuss > step:<步骤名> > 项目默认`**（2026-12-02 P1a 落地 §20.5，推翻 2026-10-15 口径；固定只读；私聊底栏可经 `ChatSlotModelMenu` 就地切换 Agent / 连接 / 模型 / 思考强度并直写 `step:<步骤名>#discuss` 槽，一键「跟随成员默认」清槽，不动干活主槽；若老项目曾绑 `discuss` 槽，成员页仅温和提示不弹迁移） |
 | MCP 登录 / 自由聊想法（onDiscuss）/ 文件·资源·文档问 AI | **discuss 槽 > 项目默认**（不吃 chat 槽；`discuss` 槽有 `effort` 预设时透传给 AskAiModal 与直接拉起，只读权限恒为 `discuss`） |
 | 编程进树/建树（CodingProjectView） | 项目默认，**不动** |
 | 快速开聊 | 全局记忆 ccode.quickChat，**不进塔** |
 | 接力/提炼接力/外部恢复 | 会话连续性优先，**不进塔** |
 | resume（继续会话：侧栏点对话、工作台「最近对话」、对话页「继续」） | 恒用会话原 agent。连接：**这段对话上次用的（还在、没停用）> 所属项目的 chat 槽（agent 相同）> 项目给这家的默认 > 终端页回落**；模型 / 思考档同取上次的。所属项目按会话目录 = 项目根认（`sessionProjectResumeProfileId`），**各入口同一口径**（2026-10-24：原先只有侧栏带项目预填，工作台 / 对话页点同一段对话会落到别的连接）。改了项目绑定不改写已有对话上次的连接。步骤 / 任务卡「继续」接回时绑定连接作 autoLaunchProfileId 预填、绑定模型一并带上（agent 匹配才采纳；2026-10-23：只带连接时模型落到连接名单第一个，接回的对话被悄悄换模型） |
 | 定时任务（雷达/自定义巡检）执行 | **日程钉的连接 > 项目默认 > 设置页 AI 专用 / 最近使用**（见下「日程未钉连接」） |
-| 工作台「项目助手」（2026-11-04，无头一问一答，不开会话） | **assistant 槽 > 项目默认 > settings.ai_profiles[project-assistant] / AI 专用**（`projectAssistantLaunch`；项目默认那家不支持无头时退回 AI 专用，绑了槽的不偷换）。开工弹层、步骤解析塔、商量类都不读 assistant 槽 |
+| 工作台「项目助手」与项目群 / 团队对话（2026-11-04，无头一问一答，不开会话；2026-12-04 补思考强度与就地选模） | **assistant 槽（含 effort）> 项目默认（含 defaultPresets[agent].effort）> settings.ai_profiles[project-assistant] / AI 专用**（`projectAssistantLaunch`；项目默认那家不支持无头时退回 AI 专用，绑了槽的不偷换；输入框底栏 `ChatSlotModelMenu` 就地切换直写 `assistant` 槽，一键「跟随项目默认」清槽，与成员页双向同步）。开工弹层、步骤解析塔、商量类都不读 assistant 槽 |
 | AI 无头功能（摘要/起名/提交/翻译/雷达解读 watch-explain…） | settings.ai_profiles[fn]，全局按功能，与项目塔无关 |
 
 派生钉死（TaskCardsSection / OwnerDmView）：`stepDiscussLaunch = resolveMemberTaskLaunch(stepName, "discuss")`（`step:<名>#discuss > step:<名> > projectLaunch`）；`stepLaunch = resolveStepLaunch(stepName, projectLaunch)`（去掉旧 `discuss` 中间层）；自由想法卡与文件问 AI 保持 `discussLaunch = discuss 槽 ?? projectLaunch`。
@@ -66,7 +66,7 @@ L0 全局设置   settings.defaultProfiles / ai_profile_id / ai_profiles[fn]（�
 - **步骤名是槽键**：编辑器+write_project_config 双端查重（重名会让绑定/坏行归堆错乱）；改名/换模板绑定可能悬空 → Agents 页步骤组坏行（⚠ 前缀）可清；摘要行「N 步 · M 已专属 · K 失效」组头常显。
 - **日程例外**：pinned profile 失效 fail-loud 不换供应商（铁律只管连接层）；model 不在名单回落名单第一 + 运行历史 summary 前缀披露（无人值守不静默换档）。
 - **日程未钉连接＝跟随项目默认（2026-10-17 审查修复）**：旧口径未钉直接跳到 L0（设置页 AI 专用配置 → 最近用过的连接），跳过项目默认，Agents 页又只写「自动」——无人值守的雷达用哪家看你最近在别处点了什么。现按塔回落：L4 未钉 → **L2 项目默认**（`scheduler::pick_project_default`，与前端 `projectAgentLaunch` 同口径：默认 Agent 的绑定连接还在就用它、否则该 Agent 第一条；模型取名册点选的、不在名单取第一）→ 项目没设默认、或默认那家不能无头写盘（能力表）才回落 L0，回落原因写进运行历史 summary 前缀。界面下拉第一项改叫「跟随项目默认」，Agents 页未钉卡片写出实际会用的连接（`scheduleFallback`）。
-- **Agents 页（2026-11-15 专属绑定分层筛选与预设）**：名册两列定稿不动（步骤不进名册——同一事实只在专属绑定区表达一次）；专属绑定、定时任务、科研步骤都是两列卡片（标题在左、状态标签在右、连接和模型及预设微胶囊 `.ccode-preset-chip` 在下）。专属绑定与科研步骤卡点开不再铺「连接×模型」单列长表，改用与聊天层同源的分层筛选面板（`SlotBindingPopover`）：顶部「跟随项目默认」一键清槽 → 两列品牌标 Agent 胶囊筛选 → 同家多连接时显连接胶囊 → 可搜模型列表（显 `model_capabilities` 能力小字） → 底部按 `combo_surface` 动态展示「思考强度预设」（琥珀 `M▁` 标尺，仅 `injectEffortAllowed` 时出现）与按槽位职责匹配的「权限预设」（`chat` / `reader` 四档 + 按默认；`step:` 写树三档 + 按默认；`discuss` / `assistant` 静默说明只读；选「完全访问」须过 `confirmPermissionChoice` 二次确认）。名册、已有目标与定时任务卡片仍走单层 `ProfileMenu`。固定用途：项目对话；科研为「问 AI / 聊想法」，编程和工作只显示「问 AI」（没有聊想法）；沉浸阅读对话只在科研项目出现。未绑时卡片里写出实际会用的项目默认。专属绑定另有「项目助手」一张卡（三种工作方式都有）。标题旁可「全部跟随项目默认」，清掉 chat/discuss/assistant/reader 与 step: 槽，不动定时任务。没有定时任务则不出现这一组。科研步骤直接铺开，不设收起。按项目自己的工作来：科研有步骤才显示「科研步骤」；科研无流程显示「新建目标」；工作项目显示「工作目标」；编程项目显示「开工」（工作树用项目默认，不按树绑），专属绑定不出现沉浸阅读对话。新建目标不单开槽，默认用名册项目默认。有科研步骤时，已有目标仍单独成组，可改这一条的连接（task_set_launch；正在跑则拒绝）。编程项目列出工作树，一律显示项目默认，不能按树改。编程和工作项目即使存过 reader 槽，打开阅读区也不吃它。
+- **Agents 页（2026-11-15 专属绑定分层筛选与预设）**：名册两列定稿不动（步骤不进名册——同一事实只在专属绑定区表达一次）；专属绑定、定时任务、科研步骤都是两列卡片（标题在左、状态标签在右、连接和模型及预设微胶囊 `.ccode-preset-chip` 在下）。专属绑定与科研步骤卡点开不再铺「连接×模型」单列长表，改用与聊天层同源的分层筛选面板（`SlotBindingPopover`）：顶部「跟随项目默认」一键清槽 → 两列品牌标 Agent 胶囊筛选 → 同家多连接时显连接胶囊 → 可搜模型列表（显 `model_capabilities` 能力小字） → 底部按 `combo_surface` 动态展示「思考强度预设」（琥珀 `M▁` 标尺，仅 `injectEffortAllowed` 时出现，含 `assistant` / `discuss` / `#discuss` 等只读槽）与按槽位职责匹配的「权限预设」（`chat` / `reader` 四档 + 按默认；`step:` 写树三档 + 按默认；`discuss` / `assistant` 静默说明只读；选「完全访问」须过 `confirmPermissionChoice` 二次确认）。名册、已有目标与定时任务卡片仍走单层 `ProfileMenu`。固定用途：项目对话；科研为「问 AI / 聊想法」，编程和工作只显示「问 AI」（没有聊想法）；沉浸阅读对话只在科研项目出现。未绑时卡片里写出实际会用的项目默认。专属绑定另有「项目助手」一张卡（三种工作方式都有）。标题旁可「全部跟随项目默认」，清掉 chat/discuss/assistant/reader 与 step: 槽，不动定时任务。没有定时任务则不出现这一组。科研步骤直接铺开，不设收起。按项目自己的工作来：科研有步骤才显示「科研步骤」；科研无流程显示「新建目标」；工作项目显示「工作目标」；编程项目显示「开工」（工作树用项目默认，不按树绑），专属绑定不出现沉浸阅读对话。新建目标不单开槽，默认用名册项目默认。有科研步骤时，已有目标仍单独成组，可改这一条的连接（task_set_launch；正在跑则拒绝）。编程项目列出工作树，一律显示项目默认，不能按树改。编程和工作项目即使存过 reader 槽，打开阅读区也不吃它。
 
 ## 测试钉住面
 

@@ -1,18 +1,31 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   ArrowLeft,
+  ArrowUp,
+  AtSign,
+  Check,
   ChevronDown,
+  Copy,
+  Maximize2,
+  Minimize2,
   MoreHorizontal,
   PanelRightOpen,
+  PencilLine,
   Play,
-  Send,
   Square,
 } from "lucide-react";
 import { selectHiddenProfiles, useAppStore } from "../store";
 import { toast } from "../toast";
 import { IS_WINDOWS } from "../hotkeys";
+import { createImeLock } from "../ime-guard";
+import { applySlotBindingUpdate } from "../chat-slot-model";
+import ChatMarkdown from "./ChatMarkdown";
+import ChatSelectionBar from "./ChatSelectionBar";
+import ChatSlotModelMenu, { type SlotModelSelection } from "./ChatSlotModelMenu";
+import ComposerAura, { disableComposerEffect } from "./ComposerAura";
+import { MesaStatusLead } from "./MesaMark";
 import type { GroupMemberDto, GroupOverviewDto } from "../project-group";
 import {
   buildDecidedSummary,
@@ -40,6 +53,7 @@ import { assertRoundable, ensureActive, launchRound, recordRound } from "../step
 import { readResearchLedger } from "../research-report-load";
 import { confirmDialog } from "./ConfirmDialog";
 import {
+  memberTaskSlotKey,
   projectAgentLaunch,
   projectAgentPrefs,
   projectResumeProfileId,
@@ -119,6 +133,7 @@ export default function OwnerDmView({
   onOpenMembersTab,
   onRequestChrome,
   onRefreshProject,
+  onProjectChanged,
 }: {
   project: ProjectDto;
   overview: GroupOverviewDto;
@@ -131,8 +146,16 @@ export default function OwnerDmView({
   onOpenMembersTab: () => void;
   onRequestChrome?: (action: "settings" | "editor" | "history") => void;
   onRefreshProject: () => void;
+  onProjectChanged?: (next: ProjectDto) => void;
 }) {
+  const [localProject, setLocalProject] = useState<ProjectDto>(project);
+  useEffect(() => {
+    setLocalProject(project);
+  }, [project]);
+  const effectiveProject = localProject;
+
   const profiles = useAppStore((s) => s.profiles);
+  const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
   const hiddenProfiles = useAppStore(selectHiddenProfiles);
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
   const setPendingTerminal = useAppStore((s) => s.setPendingTerminal);
@@ -155,15 +178,32 @@ export default function OwnerDmView({
   const [previewRelPath, setPreviewRelPath] = useState<string | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
-  // 底部输入框、流式只读问答、@成员补全、运行中发送模式、底栏临时连接
+  // 底部输入框、流式只读问答、@成员补全、运行中发送模式、聊天层模型选单
   const [inputText, setInputText] = useState("");
   const [runningMode, setRunningMode] = useState<OwnerDmRunningMode>("queue");
   const [asking, setAsking] = useState(false);
   const [streamId, setStreamId] = useState<string | null>(null);
   const [streamingText, setStreamingText] = useState("");
+  const [streamingStep, setStreamingStep] = useState<string | null>(null);
   const [streamingQuestion, setStreamingQuestion] = useState<string | null>(null);
   const [streamingActor, setStreamingActor] = useState<string>("");
-  const [tempProfileId, setTempProfileId] = useState<string>("");
+  const [savingDiscussSlot, setSavingDiscussSlot] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [composerExpanded, setComposerExpanded] = useState(false);
+  const [composerFade, setComposerFade] = useState({ top: false, bottom: false, overflow: false });
+  const [atEnd, setAtEnd] = useState(true);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const composerScrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatScrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const imeRef = useRef(createImeLock());
+  useEffect(
+    () => () => {
+      imeRef.current.dispose();
+      if (composerScrollIdleRef.current) clearTimeout(composerScrollIdleRef.current);
+      if (chatScrollIdleRef.current) clearTimeout(chatScrollIdleRef.current);
+    },
+    [],
+  );
   const [savingDraft, setSavingDraft] = useState(false);
   const [starting, setStarting] = useState(false);
   const [inlineKickoffOpen, setInlineKickoffOpen] = useState(false);
@@ -260,67 +300,87 @@ export default function OwnerDmView({
     () =>
       projectAgentLaunch(
         profiles,
-        project.defaultAgent,
-        project.defaultProfiles,
-        project.defaultModels,
-        project.defaultPresets,
+        effectiveProject.defaultAgent,
+        effectiveProject.defaultProfiles,
+        effectiveProject.defaultModels,
+        effectiveProject.defaultPresets,
       ),
-    [profiles, project],
+    [profiles, effectiveProject],
   );
 
   const memberWorkResolved = useMemo(() => {
     if (!member) return { launch: projectDefaultLaunch, source: "project" as const };
     const slot = stepSlotKey(member.name);
-    const hasMember = Boolean(project.taskBindings?.[slot]);
+    const hasMember = Boolean(effectiveProject.taskBindings?.[slot]);
     const res = resolveMemberTaskLaunchWithSource(
       profiles,
-      project.taskBindings,
+      effectiveProject.taskBindings,
       member.name,
       "lane",
       projectDefaultLaunch,
-      project.defaultPresets,
+      effectiveProject.defaultPresets,
     );
     // 主干活连接直接取 step:<name> > 项目默认
     const direct = resolveMemberTaskLaunchWithSource(
       profiles,
-      hasMember ? { [slot]: project.taskBindings![slot] } : {},
+      hasMember ? { [slot]: effectiveProject.taskBindings![slot] } : {},
       member.name,
       "discuss",
       projectDefaultLaunch,
-      project.defaultPresets,
+      effectiveProject.defaultPresets,
     );
     return {
       launch: direct.launch ?? res.launch,
       source: hasMember ? ("member" as const) : ("project" as const),
     };
-  }, [member, profiles, project, projectDefaultLaunch]);
+  }, [member, profiles, effectiveProject, projectDefaultLaunch]);
 
   const memberDiscussResolved = useMemo(() => {
     if (!member) return { launch: projectDefaultLaunch, source: "project" as const };
     return resolveMemberTaskLaunchWithSource(
       profiles,
-      project.taskBindings,
+      effectiveProject.taskBindings,
       member.name,
       "discuss",
       projectDefaultLaunch,
-      project.defaultPresets,
+      effectiveProject.defaultPresets,
     );
-  }, [member, profiles, project, projectDefaultLaunch]);
+  }, [member, profiles, effectiveProject, projectDefaultLaunch]);
 
-  // 临时连接覆盖（私聊底栏可单次切换，勾「存为默认」才落盘）
-  const activeDiscussLaunch: ResolvedTaskBindingLaunch | null = useMemo(() => {
-    if (tempProfileId) {
-      const p = profiles.find((x) => x.id === tempProfileId);
-      if (p) {
-        return {
-          agentId: p.agent,
-          profileId: p.id,
-          model: p.models[0] ?? "",
-        };
-      }
+  const activeDiscussLaunch: ResolvedTaskBindingLaunch | null = memberDiscussResolved.launch;
+  const discussSlotKey = member ? memberTaskSlotKey(member.name, "discuss") : "";
+  const defaultMemberSummary = useMemo(() => {
+    const fb = memberWorkResolved.launch;
+    if (!fb) return "跟随项目默认";
+    const ag = AGENTS.find((a) => a.id === fb.agentId)?.label ?? fb.agentId;
+    const prof = profiles.find((p) => p.id === fb.profileId)?.name;
+    return [ag, prof, fb.model || "默认模型", fb.effort || null].filter(Boolean).join(" · ");
+  }, [memberWorkResolved.launch, profiles]);
+
+  function syncComposerFade(el: HTMLTextAreaElement) {
+    const overflow = el.scrollHeight - el.clientHeight > 1;
+    const top = overflow && el.scrollTop > 1;
+    const bottom = overflow && el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    setComposerFade((cur) =>
+      cur.top === top && cur.bottom === bottom && cur.overflow === overflow ? cur : { top, bottom, overflow },
+    );
+  }
+
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    if (!inputText) {
+      el.style.height = "";
+      setComposerExpanded(false);
+      syncComposerFade(el);
+      return;
     }
-    return memberDiscussResolved.launch;
-  }, [tempProfileId, profiles, memberDiscussResolved]);
+    const prevScroll = el.scrollTop;
+    el.style.height = "0";
+    el.style.height = `${el.scrollHeight}px`;
+    el.scrollTop = prevScroll;
+    syncComposerFade(el);
+  }, [inputText, composerExpanded]);
 
   const loadAll = useCallback(async () => {
     if (!member) return;
@@ -387,7 +447,6 @@ export default function OwnerDmView({
     setRightTab("station");
     setInlineKickoffOpen(false);
     setMoreMenuOpen(false);
-    setTempProfileId("");
     void loadAll();
   }, [project.path, member?.name, loadAll]);
 
@@ -395,15 +454,18 @@ export default function OwnerDmView({
     void loadAll();
   }, [refreshToken, localTick, loadAll]);
 
-  // 订阅 chat_ask_aside 流式增量事件
+  // 订阅 chat_ask_aside 流式增量事件（含正文与只读步骤）
   useEffect(() => {
     if (!streamId) return;
     let active = true;
-    const unlistenPromise = listen<{ text?: string; chunk?: string; delta?: string }>(
+    const unlistenPromise = listen<{ text?: string; chunk?: string; delta?: string; step?: string }>(
       `aside-stream-${streamId}`,
       (ev) => {
         if (!active) return;
         const payload = ev.payload;
+        if (typeof payload?.step === "string" && payload.step) {
+          setStreamingStep(payload.step);
+        }
         if (typeof payload?.text === "string") {
           setStreamingText(payload.text);
         } else if (typeof payload?.delta === "string") {
@@ -638,17 +700,18 @@ export default function OwnerDmView({
     setAsking(true);
     setStreamId(sid);
     setStreamingText("");
+    setStreamingStep(null);
     setStreamingQuestion(question);
     setStreamingActor(isAdvisor ? `${targetMember.shortName}（被拉进来 · 只读）` : targetMember.shortName);
 
     const targetLaunch = isAdvisor
       ? resolveMemberTaskLaunchWithSource(
           profiles,
-          project.taskBindings,
+          effectiveProject.taskBindings,
           targetMember.name,
           "consult",
           projectDefaultLaunch,
-          project.defaultPresets,
+          effectiveProject.defaultPresets,
         ).launch
       : activeDiscussLaunch;
 
@@ -679,6 +742,7 @@ export default function OwnerDmView({
           model: targetLaunch?.model || null,
           overrideProfileId: targetLaunch?.profileId ?? null,
           overrideModel: targetLaunch?.model || null,
+          effort: targetLaunch?.effort ?? null,
           cwd: workspace?.worktreePath ?? project.path,
           question: finalQuestion,
           history,
@@ -720,6 +784,7 @@ export default function OwnerDmView({
       setAsking(false);
       setStreamId(null);
       setStreamingText("");
+      setStreamingStep(null);
       setStreamingQuestion(null);
     }
   }
@@ -823,8 +888,14 @@ export default function OwnerDmView({
   }
 
   async function handleCancelAsk() {
-    if (!streamId) return;
-    await invoke("chat_ask_aside_cancel", { streamId }).catch(() => {});
+    const q = streamingQuestion;
+    if (streamId) {
+      await invoke("chat_ask_aside_cancel", { streamId }).catch(() => {});
+    }
+    if (!inputText.trim() && q) {
+      setInputText(q);
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    }
   }
 
   async function handleClearDm() {
@@ -940,25 +1011,36 @@ export default function OwnerDmView({
     }
   }
 
-  async function handleSaveTempAsDefault() {
-    if (!tempProfileId) return;
-    const p = profiles.find((x) => x.id === tempProfileId);
-    if (!p) return;
+  async function saveDiscussModel(next: SlotModelSelection | null) {
+    if (!discussSlotKey || savingDiscussSlot) return;
+    setSavingDiscussSlot(true);
     try {
       await invoke("set_project_agent_binding", {
         projectRoot: project.path,
-        slot: stepSlotKey(member.name),
-        profileId: p.id,
-        model: p.models[0] ?? null,
-        effort: null,
+        slot: discussSlotKey,
+        profileId: next?.profileId ?? null,
+        model: next?.model || null,
+        effort: next?.effort ?? null,
         permissionTier: null,
       });
-      toast(`已将 ${p.name} 存为「${member.shortName}」的默认连接`, "success");
-      setTempProfileId("");
-      onRefreshProject();
+      const updated = applySlotBindingUpdate(effectiveProject, discussSlotKey, next);
+      setLocalProject(updated);
+      onProjectChanged?.(updated);
     } catch (reason) {
-      toast(`保存失败：${String(reason)}`, "error");
+      toast(`切换模型失败：${String(reason)}`, "error");
+    } finally {
+      setSavingDiscussSlot(false);
     }
+  }
+
+  function editResendText(text: string) {
+    setInputText(text);
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(text.length, text.length);
+    });
   }
 
   function handleOpenTerminalDirect() {
@@ -974,17 +1056,17 @@ export default function OwnerDmView({
     toast("这一步还没建工作区，点「开工」就会拉起终端", "info");
   }
 
-  const projectPrefs = projectAgentPrefs(project);
+  const projectPrefs = projectAgentPrefs(effectiveProject);
 
   return (
     <div
       aria-label={`${member.shortName} 负责人私聊`}
       className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-hairline bg-canvas"
     >
-      {/* 主区：顶栏 + 私聊流 + 输入框与底栏 */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      {/* 主区：顶栏 + 聊天层同款私聊流 + 聊天层输入卡与 32px 底栏 */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-canvas">
         {/* 顶栏（§22.1 / 12-02 三钮规范：单行 h-9 与右栏工位顶线齐平，无 >_，终端收进 ⋯） */}
-        <header className="flex h-9 shrink-0 items-center gap-2 border-b border-hairline px-3">
+        <header className="flex h-9 shrink-0 items-center gap-2 border-b border-hairline bg-canvas px-3">
           <button
             type="button"
             onClick={onBackToGroup}
@@ -1144,8 +1226,21 @@ export default function OwnerDmView({
           </div>
         </header>
 
-        {/* 中区私聊流 */}
-        <div className="ccode-chat-scroll min-h-0 flex-1 space-y-3 overflow-auto px-4 py-3">
+        {/* 中区私聊流：与聊天层 / 项目群同一条中轴（.ccode-chat-column）与底部柔和渐隐（.ccode-chat-fade） */}
+        <div
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            setAtEnd(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
+            el.dataset.scrolling = "1";
+            if (chatScrollIdleRef.current) clearTimeout(chatScrollIdleRef.current);
+            chatScrollIdleRef.current = setTimeout(() => {
+              delete el.dataset.scrolling;
+            }, 900);
+          }}
+          className="ccode-chat-scroll relative min-h-0 flex-1 overflow-auto"
+        >
+          <div className="flex min-h-full flex-col px-4">
+          <div className="ccode-chat-column mx-auto flex w-full flex-1 flex-col gap-4 pb-8 pt-4">
           {loading && !dm ? (
             <LoadingRows />
           ) : error ? (
@@ -1354,36 +1449,103 @@ export default function OwnerDmView({
 
                     const howTag = ownerDmHowLabel(e.how);
                     const isAdvisor = e.kind === "advisor";
+                    const qCopyKey = `q-${e.id}`;
+                    const aCopyKey = `a-${e.id}`;
+                    const actionIconBtn =
+                      "inline-flex h-6 w-6 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1";
                     return (
-                      <div key={e.id} className="space-y-1.5">
+                      <div key={e.id} className="flex flex-col gap-4">
                         {e.question && (
-                          <div className="flex justify-end">
-                            <div className="max-w-[85%] rounded-xl bg-seg-sel px-3 py-2 text-xs leading-5 text-l1">
-                              {e.question}
+                          <div className="group/msg ccode-chat-user-row flex flex-col items-end">
+                            <div className="relative max-w-[70%] rounded-2xl bg-chat-bubble px-3.5 py-2 ccode-chat-user">
+                              <p className="whitespace-pre-wrap break-words text-sm leading-6 text-l1">
+                                {e.question}
+                              </p>
+                              <div
+                                data-copy-skip=""
+                                className="absolute right-0 top-full mt-0.5 flex items-center gap-0.5 whitespace-nowrap opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100"
+                              >
+                                <button
+                                  type="button"
+                                  className={actionIconBtn}
+                                  aria-label={copiedKey === qCopyKey ? "已复制" : "复制"}
+                                  title="复制"
+                                  onClick={() => {
+                                    void navigator.clipboard
+                                      ?.writeText(e.question!)
+                                      .then(() => {
+                                        setCopiedKey(qCopyKey);
+                                        window.setTimeout(() => setCopiedKey((k) => (k === qCopyKey ? null : k)), 1200);
+                                      })
+                                      .catch(() => {});
+                                  }}
+                                >
+                                  {copiedKey === qCopyKey ? (
+                                    <Check size={12} strokeWidth={2} aria-hidden="true" />
+                                  ) : (
+                                    <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={actionIconBtn}
+                                  aria-label="编辑后重发"
+                                  title="编辑后重发：把这句放回输入框，改完再发"
+                                  onClick={() => editResendText(e.question!)}
+                                >
+                                  <PencilLine size={12} strokeWidth={1.8} aria-hidden="true" />
+                                </button>
+                              </div>
                             </div>
                           </div>
                         )}
-                        <div className="flex items-start gap-2">
-                          <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro font-medium text-l1">
-                            {e.actorAvatar ?? member.avatar}
-                          </span>
-                          <div className="min-w-0 flex-1 rounded-xl border border-hairline bg-canvas px-3 py-2 text-xs">
-                            <div className="mb-1 flex flex-wrap items-center gap-1.5 text-micro text-l4">
-                              <span className="font-medium text-l2">{e.actorName}</span>
-                              {isAdvisor && (
-                                <span className="rounded bg-inset px-1.5 py-0 text-l3">
-                                  被拉进来 · 只读
-                                </span>
+                        <div data-chat-message="1" className="group/msg relative">
+                          <div className="mb-1.5 flex flex-wrap items-center gap-2 text-micro text-l4">
+                            <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro font-medium text-l1" aria-hidden="true">
+                              {e.actorAvatar ?? member.avatar}
+                            </span>
+                            <span className="text-xs font-medium text-l2">{e.actorName}</span>
+                            {isAdvisor && (
+                              <span className="rounded bg-inset px-1.5 py-0 text-l3">
+                                被拉进来 · 只读
+                              </span>
+                            )}
+                            {howTag && (
+                              <span className="rounded bg-inset px-1.5 py-0 text-l4">
+                                {howTag}
+                              </span>
+                            )}
+                            {e.modelLabel && <span>{e.modelLabel}</span>}
+                            <span className="ml-auto">{formatClock(e.at)}</span>
+                          </div>
+                          <div className="text-sm text-l1">
+                            <ChatMarkdown text={e.text} cwd={workspace?.worktreePath ?? project.path} />
+                          </div>
+                          <div
+                            data-copy-skip=""
+                            className="mt-1 -ml-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100"
+                          >
+                            <button
+                              type="button"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+                              aria-label={copiedKey === aCopyKey ? "已复制" : "复制回答"}
+                              title="复制回答的 Markdown 原文"
+                              onClick={() => {
+                                void navigator.clipboard
+                                  ?.writeText(e.text)
+                                  .then(() => {
+                                    setCopiedKey(aCopyKey);
+                                    window.setTimeout(() => setCopiedKey((k) => (k === aCopyKey ? null : k)), 1200);
+                                  })
+                                  .catch(() => {});
+                              }}
+                            >
+                              {copiedKey === aCopyKey ? (
+                                <Check size={13} strokeWidth={2} aria-hidden="true" />
+                              ) : (
+                                <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
                               )}
-                              {howTag && (
-                                <span className="rounded bg-inset px-1.5 py-0 text-l4">
-                                  {howTag}
-                                </span>
-                              )}
-                              {e.modelLabel && <span>{e.modelLabel}</span>}
-                              <span className="ml-auto">{formatClock(e.at)}</span>
-                            </div>
-                            <p className="whitespace-pre-wrap leading-5 text-l1">{e.text}</p>
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -1411,56 +1573,66 @@ export default function OwnerDmView({
                 </div>
               )}
 
-              {/* 正在流式只读回答 */}
+              {/* 正在流式只读回答：与聊天层同一套 M▁ 状态头 + ChatMarkdown */}
               {asking && (
-                <div className="space-y-1.5">
+                <div className="flex flex-col gap-4">
                   {streamingQuestion && (
-                    <div className="flex justify-end">
-                      <div className="max-w-[85%] rounded-xl bg-seg-sel px-3 py-2 text-xs leading-5 text-l1">
-                        {streamingQuestion}
+                    <div className="ccode-chat-user-row flex flex-col items-end">
+                      <div className="max-w-[70%] rounded-2xl bg-chat-bubble px-3.5 py-2 ccode-chat-user">
+                        <p className="whitespace-pre-wrap break-words text-sm leading-6 text-l1">
+                          {streamingQuestion}
+                        </p>
                       </div>
                     </div>
                   )}
-                  <div className="flex items-start gap-2">
-                    <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro font-medium text-l1">
-                      {member.avatar}
-                    </span>
-                    <div className="min-w-0 flex-1 rounded-xl border border-cta-bd/35 bg-canvas px-3 py-2 text-xs">
-                      <div className="mb-1 flex items-center justify-between gap-2 text-micro text-l3">
-                        <span className="inline-flex items-center gap-1.5 font-medium text-l2">
-                          {streamingActor || member.shortName}
-                          <RunCaret state="working" decorative />
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCancelAsk()}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
-                        >
-                          <Square size={10} fill="currentColor" aria-hidden="true" />
-                          取消
-                        </button>
-                      </div>
-                      <p className="whitespace-pre-wrap leading-5 text-l1">
-                        {streamingText || "正在只读查看上下文并组织回答…"}
-                      </p>
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center gap-2 text-sm text-l3">
+                      <MesaStatusLead
+                        text={
+                          streamingStep ??
+                          (streamingText
+                            ? `${streamingActor || member.shortName} 正在写…`
+                            : `${streamingActor || member.shortName} 正在只读查看上下文…`)
+                        }
+                        motion={streamingText ? "write" : streamingStep ? "read" : "thinking"}
+                        sweep
+                      />
                     </div>
+                    {streamingText && (
+                      <div className="text-sm text-l1">
+                        <ChatMarkdown text={streamingText} cwd={workspace?.worktreePath ?? project.path} />
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
 
               <div ref={streamEndRef} />
+              <ChatSelectionBar />
             </>
+          )}
+          </div>
+          </div>
+          {(sections.length > 0 || asking) && (
+            <div
+              aria-hidden="true"
+              data-tall={!atEnd ? "1" : undefined}
+              className={`ccode-chat-fade pointer-events-none sticky bottom-0 z-10 w-full ${
+                !atEnd ? "-mt-12 h-12" : "-mt-6 h-6"
+              }`}
+            />
           )}
         </div>
 
-        {/* 底部输入区 + 运行中 3 态切换 + 上下文底栏（§22.3 #6–#7） */}
-        <div className="relative shrink-0 border-t border-hairline bg-canvas px-3 py-2.5">
+        {/* 底部输入区：聊天层同款输入卡 + 运行中 3 态切换 + 32px 底栏与对话模型选单（§22.3 #6–#7） */}
+        <div className="relative shrink-0 bg-chat-canvas px-4 pt-1.5">
+          <div className="ccode-chat-column relative mx-auto w-full">
           {/* @成员补全浮层 */}
           {mentionCandidates.length > 0 && (
             <div
               role="listbox"
               aria-label="选择要拉进来聊的成员"
-              className="ccode-float-surface absolute bottom-full left-3 right-3 mb-1.5 max-h-48 overflow-auto rounded-lg border border-field p-1.5 text-xs shadow-lg"
+              className="ccode-float-surface ccode-composer-popover absolute bottom-full left-0 right-0 z-30 mb-1.5 max-h-48 overflow-auto p-1.5 text-xs"
             >
               <p className="px-2 py-1 text-micro text-l4">
                 选好回车，他只读答一句；要几份独立意见用右上 ⋯「请几位研讨…」
@@ -1472,7 +1644,10 @@ export default function OwnerDmView({
                 >
                   <button
                     type="button"
-                    onClick={() => setInputText(`@${cand.shortName} `)}
+                    onClick={() => {
+                      setInputText(`@${cand.shortName} `);
+                      window.requestAnimationFrame(() => inputRef.current?.focus());
+                    }}
                     className="flex min-w-0 flex-1 items-center gap-2 text-left"
                   >
                     <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro text-l1">
@@ -1488,7 +1663,7 @@ export default function OwnerDmView({
 
           {/* 运行中三态发送条（§22.3 #7，拍板第 42 / 66 条） */}
           {isRunning && (
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
               <div
                 role="radiogroup"
                 aria-label="运行中发送方式"
@@ -1525,94 +1700,161 @@ export default function OwnerDmView({
             </div>
           )}
 
-          <div className="flex items-end gap-2">
-            <textarea
-              rows={2}
-              aria-label={`给 ${member.shortName} 发消息`}
-              value={inputText}
-              disabled={asking}
-              onChange={(e) => setInputText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-              placeholder={
-                isRunning
-                  ? runningMode === "aside"
-                    ? `只读问「${member.shortName}」一句（不打断干活）…`
-                    : runningMode === "steer"
-                      ? `立刻插一句捎给正在干活的「${member.shortName}」…`
-                      : `写下下一轮要交给「${member.shortName}」的话…`
-                  : `问「${member.shortName}」问题（默认只读，不改文件）· @成员 拉人聊 · /开工`
-              }
-              className="min-h-[44px] max-h-28 min-w-0 flex-1 resize-none rounded-lg border border-field bg-canvas px-3 py-2 text-xs leading-5 text-l1 placeholder:text-l4 focus:border-cta-bd focus:outline-none disabled:opacity-60"
-            />
-            <button
-              type="button"
-              disabled={asking || !inputText.trim()}
-              onClick={() => void handleSend()}
-              className={`${compactPrimaryActionClass} !h-9 shrink-0 gap-1 !px-3`}
-            >
-              <Send size={13} strokeWidth={1.8} aria-hidden="true" />
-              <span>
-                {isRunning
-                  ? OWNER_DM_RUNNING_MODES.find((m) => m.id === runningMode)?.label ?? "发送"
-                  : "发送"}
-              </span>
-            </button>
-          </div>
+          <ComposerAura
+            enabled={composerEffectOn}
+            typingText={inputText}
+            onDisable={disableComposerEffect}
+          >
+            <div className="ccode-composer-box relative overflow-visible border border-composer-edge bg-composer transition-colors">
+              <div className="ccode-composer-row relative px-2 py-1.5">
+                <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">
+                  {overview.members.length > 1 && (
+                    <button
+                      type="button"
+                      aria-label="拉其他负责人进来聊"
+                      title="输入 @ 拉其他负责人进来只读答一句"
+                      disabled={asking}
+                      onClick={() => {
+                        setInputText((cur) => (cur.startsWith("@") ? cur : `@${cur}`));
+                        window.requestAnimationFrame(() => inputRef.current?.focus());
+                      }}
+                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-40"
+                    >
+                      <AtSign size={15} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                  )}
+                </span>
+                <div data-slot="text" className="relative min-w-0">
+                  <textarea
+                    ref={inputRef}
+                    rows={1}
+                    aria-label={`给 ${member.shortName} 发消息`}
+                    value={inputText}
+                    disabled={asking}
+                    data-fade-top={composerFade.top || undefined}
+                    data-fade-bottom={composerFade.bottom || undefined}
+                    onCompositionStart={imeRef.current.onCompositionStart}
+                    onCompositionEnd={imeRef.current.onCompositionEnd}
+                    onChange={(e) => setInputText(e.target.value)}
+                    onScroll={(e) => {
+                      const el = e.currentTarget;
+                      syncComposerFade(el);
+                      el.dataset.scrolling = "1";
+                      if (composerScrollIdleRef.current) clearTimeout(composerScrollIdleRef.current);
+                      composerScrollIdleRef.current = setTimeout(() => {
+                        delete el.dataset.scrolling;
+                      }, 900);
+                    }}
+                    onKeyDown={(e) => {
+                      if (imeRef.current.blocksKey(e)) return;
+                      if (e.key === "Escape" && composerExpanded) {
+                        e.preventDefault();
+                        setComposerExpanded(false);
+                        return;
+                      }
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSend();
+                      }
+                    }}
+                    placeholder={
+                      isRunning
+                        ? runningMode === "aside"
+                          ? `只读问「${member.shortName}」一句（不打断干活）…`
+                          : runningMode === "steer"
+                            ? `立刻插一句捎给正在干活的「${member.shortName}」…`
+                            : `写下下一轮要交给「${member.shortName}」的话…`
+                        : `问「${member.shortName}」问题（默认只读，不改文件）· @成员 拉人聊 · /开工`
+                    }
+                    className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-cta outline-none placeholder:text-l3 disabled:opacity-60 ${
+                      composerExpanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
+                    } ${composerFade.overflow || composerExpanded ? "pr-8" : ""}`}
+                  />
+                  {(composerFade.overflow || composerExpanded) && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setComposerExpanded((v) => !v);
+                        window.requestAnimationFrame(() => inputRef.current?.focus());
+                      }}
+                      title={composerExpanded ? "收回（Esc）" : "展开输入框，写长文更方便"}
+                      aria-label={composerExpanded ? "收回输入框" : "展开输入框"}
+                      aria-pressed={composerExpanded}
+                      className="absolute right-0 top-0.5 inline-flex size-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      {composerExpanded ? (
+                        <Minimize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                      ) : (
+                        <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                </div>
+                <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="ccode-send-block"
+                    data-state={asking ? "stop" : inputText.trim() ? "ready" : "empty"}
+                    disabled={!asking && !inputText.trim()}
+                    aria-label={
+                      asking
+                        ? "停止回答"
+                        : isRunning
+                          ? OWNER_DM_RUNNING_MODES.find((m) => m.id === runningMode)?.label ?? "发送"
+                          : "发送"
+                    }
+                    title={
+                      asking
+                        ? "停止这次回答（原问题放回输入框）"
+                        : isRunning
+                          ? `${OWNER_DM_RUNNING_MODES.find((m) => m.id === runningMode)?.label ?? "发送"}（Enter 发送 · Shift+Enter 换行）`
+                          : "Enter 发送 · Shift+Enter 换行"
+                    }
+                    onClick={asking ? () => void handleCancelAsk() : () => void handleSend()}
+                  >
+                    <ArrowUp size={13} strokeWidth={2.4} aria-hidden="true" className="ccode-send-arrow" />
+                    <Square size={8} strokeWidth={0} fill="currentColor" aria-hidden="true" className="ccode-send-stop" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </ComposerAura>
 
-          {/* 上下文底栏（§22.3 #6）：成员 · Agent 模型 · 思考档 · 权限档 · 工作区 */}
-          <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-micro text-l4">
-            <span className="text-l3">{member.shortName}</span>
-            <span>·</span>
-            {visibleProfiles.length > 0 ? (
-              <select
-                aria-label="本次私聊连接"
-                value={tempProfileId}
-                onChange={(e) => setTempProfileId(e.target.value)}
-                className="h-5 max-w-[180px] rounded border border-hairline bg-canvas px-1 text-micro text-l2"
-              >
-                <option value="">
-                  {activeDiscussLaunch
-                    ? `${AGENTS.find((a) => a.id === activeDiscussLaunch.agentId)?.label ?? activeDiscussLaunch.agentId}${activeDiscussLaunch.model ? ` · ${activeDiscussLaunch.model}` : ""}`
-                    : "跟随成员 / 项目默认"}
-                </option>
-                {visibleProfiles.map((p) => {
-                  const ag = AGENTS.find((a) => a.id === p.agent)?.label ?? p.agent;
-                  return (
-                    <option key={p.id} value={p.id}>
-                      临时换用：{ag} · {p.name}
-                    </option>
-                  );
-                })}
-              </select>
-            ) : (
-              <span>未配置连接</span>
-            )}
-            {tempProfileId && (
-              <button
-                type="button"
-                onClick={() => void handleSaveTempAsDefault()}
-                className="text-cta hover:underline"
-              >
-                存为默认
-              </button>
-            )}
-            {activeDiscussLaunch?.effort && (
-              <>
-                <span>·</span>
-                <span>思考：{activeDiscussLaunch.effort}</span>
-              </>
-            )}
-            <span>·</span>
-            <span>{isRunning ? "干活中" : "默认只读"}</span>
-            <span>·</span>
-            <span className="truncate font-mono">
-              {workspace ? workspace.branch : step?.workspaceName ?? member.workspaceName}
-            </span>
+          {/* 底部 32px 状态栏（§22.3 #6）：左状态与工作区，右聊天层同款对话模型与思考强度选单 */}
+          <div className="flex h-8 min-w-0 items-center justify-between gap-2 px-0.5 text-micro select-none">
+            <div className="flex min-w-0 items-center gap-1.5 text-l4">
+              <span
+                className={`size-1.5 shrink-0 rounded-full ${isRunning ? "bg-cta" : "bg-ok-text/80"}`}
+                aria-hidden="true"
+              />
+              <span className="shrink-0 text-l3">{isRunning ? "干活中" : "默认只读"}</span>
+              <span aria-hidden="true">·</span>
+              <span className="truncate font-mono">
+                {workspace ? workspace.branch : step?.workspaceName ?? member.workspaceName}
+              </span>
+            </div>
+            <ChatSlotModelMenu
+              slotKind="owner-discuss"
+              binding={effectiveProject.taskBindings?.[discussSlotKey]}
+              resolved={
+                activeDiscussLaunch
+                  ? {
+                      agentId: activeDiscussLaunch.agentId,
+                      profileId: activeDiscussLaunch.profileId,
+                      model: activeDiscussLaunch.model,
+                      effort: activeDiscussLaunch.effort ?? null,
+                    }
+                  : null
+              }
+              defaultSummary={defaultMemberSummary}
+              defaultProfiles={effectiveProject.defaultProfiles}
+              disabled={asking || savingDiscussSlot}
+              onSave={saveDiscussModel}
+              onAddConnection={() => useAppStore.getState().setPage("profiles")}
+              ariaLabel={`切换「${member.shortName}」私聊模型与思考强度`}
+            />
+          </div>
           </div>
         </div>
       </div>
@@ -1685,8 +1927,8 @@ export default function OwnerDmView({
           projectPath={project.path}
           step={step}
           cfg={cfg}
-          taskBindings={project.taskBindings}
-          defaultPresets={project.defaultPresets}
+          taskBindings={effectiveProject.taskBindings}
+          defaultPresets={effectiveProject.defaultPresets}
           preferredAgent={projectPrefs.preferredAgent}
           preferredProfile={projectPrefs.preferredProfile}
           preferredModel={projectPrefs.preferredModel}

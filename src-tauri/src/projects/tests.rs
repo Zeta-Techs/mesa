@@ -3186,7 +3186,7 @@ fn project_agent_binding_presets_round_trip_and_validate_by_slot() {
     let decoded: ProjectAgentBinding = serde_json::from_str(&json).unwrap();
     assert_eq!(decoded, bound);
 
-    // 槽位规则：步骤槽禁设 discuss，只读槽（discuss / assistant）忽略权限预设，assistant 不收 effort
+    // 槽位规则：步骤槽禁设 discuss，只读槽（discuss / assistant）忽略权限预设；assistant 同样接受思考档
     assert!(accept_binding_permission_tier("step:综述初稿", Some("discuss")).is_err());
     assert_eq!(
         accept_binding_permission_tier("step:综述初稿", Some("auto")).unwrap(),
@@ -3194,7 +3194,10 @@ fn project_agent_binding_presets_round_trip_and_validate_by_slot() {
     );
     assert_eq!(accept_binding_permission_tier("discuss", Some("full")).unwrap(), None);
     assert_eq!(accept_binding_permission_tier("assistant", Some("auto")).unwrap(), None);
-    assert_eq!(accept_binding_effort("assistant", Some("high")).unwrap(), None);
+    assert_eq!(
+        accept_binding_effort("assistant", Some(" high ")).unwrap(),
+        Some("high".to_string())
+    );
     assert!(accept_binding_permission_tier("chat", Some("bogus")).is_err());
 }
 

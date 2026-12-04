@@ -63,6 +63,7 @@ export const ASSISTANT_CANCELLED = "ASSISTANT_CANCELLED";
 export function assistantConnection(project: ProjectDto | null): {
   profileId: string | null;
   model: string | null;
+  effort: string | null;
   line: string;
   /** 底栏紧凑展示（如「Claude Code · GLM-flash · glm-5.3-flash」或「Claude Code · glm-5.3-flash」） */
   shortLine: string;
@@ -81,6 +82,7 @@ export function assistantConnection(project: ProjectDto | null): {
     return {
       profileId: null,
       model: null,
+      effort: null,
       line: "设置里「AI 功能」的连接",
       shortLine: "设置里「AI 功能」的连接",
       bound: false,
@@ -95,7 +97,8 @@ export function assistantConnection(project: ProjectDto | null): {
   const agentLabel = AGENTS.find((a) => a.id === launch.agentId)?.label ?? launch.agentId;
   const profileName = profile?.name?.trim() || null;
   const modelName = launch.model?.trim() || null;
-  const line = [agentLabel, profileName, modelName || "默认模型"].filter(Boolean).join(" · ");
+  const effortName = launch.effort?.trim() || null;
+  const line = [agentLabel, profileName, modelName || "默认模型", effortName].filter(Boolean).join(" · ");
   // 底栏紧凑展示：Agent 永远显式标出，连接名与 Agent/模型重复时去重，避免过长又清楚知道底层跑的是谁
   const parts: string[] = [agentLabel];
   if (
@@ -107,6 +110,7 @@ export function assistantConnection(project: ProjectDto | null): {
     parts.push(profileName);
   }
   parts.push(modelName || "默认模型");
+  if (effortName) parts.push(effortName);
   const isTier1 = TIER1_ASSISTANT_AGENTS.includes(launch.agentId);
   const isReadonly = INSPECT_AGENTS.includes(launch.agentId);
   const modeLabel = isTier1 ? "只读 Agent" : isReadonly ? "只读查文件" : "仅看记录";
@@ -118,6 +122,7 @@ export function assistantConnection(project: ProjectDto | null): {
   return {
     profileId: launch.profileId,
     model: modelName,
+    effort: effortName,
     line,
     shortLine: parts.join(" · "),
     bound: launch.bound,
@@ -270,13 +275,20 @@ export async function askProjectAssistant(input: {
         ...baseConn,
         profileId: input.overrideConnection.profileId,
         model: input.overrideConnection.model,
+        effort: null,
         line: `${input.overrideConnection.line}（本次借用只读）`,
         bound: true,
       }
     : baseConn;
 
   const streamId = input.streamId ?? crypto.randomUUID();
-  const chat = async (profileId: string | null, model: string | null, connection: string, forceReadonly: boolean) => {
+  const chat = async (
+    profileId: string | null,
+    model: string | null,
+    effort: string | null,
+    connection: string,
+    forceReadonly: boolean,
+  ) => {
     const unlisten = input.onStream
       ? await listen<{ text?: string; step?: string }>(`assistant-stream-${streamId}`, (event) => input.onStream?.(event.payload))
       : null;
@@ -285,6 +297,7 @@ export async function askProjectAssistant(input: {
         projectRoot: input.projectPath,
         profileId,
         model,
+        effort,
         connection,
         question: input.question,
         whereLabel,
@@ -301,14 +314,14 @@ export async function askProjectAssistant(input: {
 
   const forceReadonly = Boolean(input.inspect || input.overrideConnection);
   try {
-    return await chat(conn.profileId, conn.model, conn.line, forceReadonly);
+    return await chat(conn.profileId, conn.model, conn.effort, conn.line, forceReadonly);
   } catch (reason) {
     if (String(reason).includes(ASSISTANT_CANCELLED)) throw reason;
     // 第二档连接不支持只读查看时退回仅依据真源上下文
     if (forceReadonly && !input.images?.length && String(reason).includes("INSPECT_UNSUPPORTED")) {
-      return chat(conn.profileId, conn.model, conn.line, false);
+      return chat(conn.profileId, conn.model, conn.effort, conn.line, false);
     }
     if (!conn.profileId || conn.bound || !String(reason).includes("不支持无头调用")) throw reason;
-    return chat(null, null, "设置里「AI 功能」的连接", forceReadonly);
+    return chat(null, null, null, "设置里「AI 功能」的连接", forceReadonly);
   }
 }

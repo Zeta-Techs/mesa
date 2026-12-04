@@ -3977,10 +3977,7 @@ pub(crate) fn valid_agent_binding_slot(slot: &str) -> bool {
 
 const BINDING_PERMISSION_TIERS: &[&str] = &["discuss", "ask", "auto", "full"];
 
-fn accept_binding_effort(slot: &str, raw: Option<&str>) -> Result<Option<String>, String> {
-    if slot == "assistant" {
-        return Ok(None);
-    }
+fn accept_binding_effort(_slot: &str, raw: Option<&str>) -> Result<Option<String>, String> {
     let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
