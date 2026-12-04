@@ -171,10 +171,8 @@ function QuotaProviderRing({
  */
 export default function RailQuotaStrip({
   collapsed,
-  onOpenStats,
 }: {
   collapsed: boolean;
-  onOpenStats: () => void;
 }) {
   const profiles = useAppStore((s) => s.profiles);
   const gateways = useAppStore((s) => s.gateways);
@@ -573,20 +571,6 @@ export default function RailQuotaStrip({
                   )}
                 </div>
               )}
-
-              <div className="mt-3 border-t border-hairline/75 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    closePopover();
-                    onOpenStats();
-                  }}
-                  className="flex h-7 w-full items-center justify-between rounded-md px-1.5 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
-                >
-                  <span>打开完整用量页</span>
-                  <span aria-hidden="true" className="text-l4">→</span>
-                </button>
-              </div>
             </div>
           </div>,
           document.body,

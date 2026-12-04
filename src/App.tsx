@@ -60,7 +60,6 @@ import {
 import TopNavCapsule from "./components/TopNavCapsule";
 import TopbarQuickActions from "./components/TopbarQuickActions";
 import RailQuotaStrip from "./components/RailQuotaStrip";
-import { railConnectedAgentsHint } from "./rail-quota";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
 import { DoctorDialogHost } from "./components/DoctorDialog";
 import { markCoachTipSeen } from "./coach-tips";
@@ -640,13 +639,11 @@ function RailLauncher({
   onOpenHelpUrl: (url: string) => void;
 }) {
   const settings = useAppStore((s) => s.settings);
-  const agents = useAppStore((s) => s.agents);
   const appUpdateVersion = useAppStore((s) => s.appUpdate?.version ?? null);
   const { installing, phase: installPhase, progress: installProgress } = useAppUpdateInstall();
 
   const resourceItems = NAV_GROUPS.find((g) => g.label === "资源")!.items;
   const activeToolItem = resourceItems.find((n) => n.id === page) ?? null;
-  const connectedHint = railConnectedAgentsHint(agents);
   const shortcutFor = (id: string): string => {
     if (settings?.hotkeyPageSwitch === false) return "";
     const def = PAGE_HOTKEY_DEFS.find((p) => p.id === id);
@@ -737,9 +734,9 @@ function RailLauncher({
             />
             <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
               <span className="text-sm font-medium text-l1">设置与工具</span>
-              {!appUpdateVersion && (activeToolItem || connectedHint) && (
+              {!appUpdateVersion && activeToolItem && (
                 <span className="truncate text-micro text-l4">
-                  {activeToolItem ? activeToolItem.label : connectedHint}
+                  {activeToolItem.label}
                 </span>
               )}
             </span>
@@ -2918,10 +2915,7 @@ function App() {
                 )}
 
                 {/* 侧栏底部各家用量圆环条：展开横排、图标态纵排，悬停/点击在右侧弹出 40 格刻度条详情 */}
-                <RailQuotaStrip
-                  collapsed={collapsed}
-                  onOpenStats={() => setPage("stats")}
-                />
+                <RailQuotaStrip collapsed={collapsed} />
 
                 {/* 左下角单入口 + 向上弹出菜单：收拢连接/技能/MCP/用量、悬浮设置大窗、实时更新进度与帮助反馈 */}
                 <RailLauncher

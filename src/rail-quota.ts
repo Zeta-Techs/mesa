@@ -246,11 +246,3 @@ export function buildRailQuotaItems(input: {
 
   return items;
 }
-
-/** 侧栏左下角「设置与工具」的静谧副标：优先显示已装/可用的 Agent 家数 */
-export function railConnectedAgentsHint(
-  agents: readonly Pick<DetectResult, "id" | "binaryPath">[],
-): string | null {
-  const count = agents.filter((a) => Boolean(a.binaryPath)).length;
-  return count > 0 ? `已就绪 ${count} 家` : null;
-}

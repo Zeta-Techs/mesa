@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildRailQuotaItems,
-  railConnectedAgentsHint,
   shouldFetchRailQuotas,
 } from "../src/rail-quota.ts";
 import type { Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
@@ -134,7 +133,7 @@ test("buildRailQuotaItems：遵守用量页隐藏/排序偏好与隐私遮罩", 
   }
 });
 
-test("shouldFetchRailQuotas 与 railConnectedAgentsHint：按本机配置与已装 CLI 按需探测", () => {
+test("shouldFetchRailQuotas：按本机配置与已装 CLI 按需探测", () => {
   const officialClaude = {
     id: "prof-1",
     agent: "claude-code",
@@ -158,14 +157,4 @@ test("shouldFetchRailQuotas 与 railConnectedAgentsHint：按本机配置与已�
     wallets: false,
   });
   assert.deepEqual(shouldFetchRailQuotas([], [walletGateway]), { plans: false, wallets: true });
-
-  assert.equal(railConnectedAgentsHint([]), null);
-  assert.equal(
-    railConnectedAgentsHint([
-      { id: "claude-code", binaryPath: "/usr/local/bin/claude" },
-      { id: "codex", binaryPath: null },
-      { id: "gemini", binaryPath: "/usr/local/bin/gemini" },
-    ]),
-    "已就绪 2 家",
-  );
 });
