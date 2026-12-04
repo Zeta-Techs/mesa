@@ -21,6 +21,8 @@ import ChatPermissionBadge, {
 import ChatProjectPicker, { type DirPick } from "./ChatProjectPicker";
 import ChatQuotaRing from "./ChatQuotaRing";
 import { AgentMark } from "./RelayPicker";
+import ComposerAura, { ComposerCornerFiligree, disableComposerEffectWithToast } from "./ComposerAura";
+import { useAppStore } from "../store";
 import type { LaunchPickState, NativePermissionMode } from "../pages/TerminalPage";
 
 export interface TerminalLaunchPanelProps {
@@ -121,6 +123,7 @@ export default function TerminalLaunchPanel({
   const imeRef = useRef(createImeLock());
   useEffect(() => () => imeRef.current.dispose(), []);
   const [toneFlash, setToneFlash] = useState(false);
+  const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
 
   const agentLabel =
     AGENTS.find((a) => a.id === launchPick.agentId)?.label ?? launchPick.agentId;
@@ -362,7 +365,17 @@ export default function TerminalLaunchPanel({
           </div>
         )}
 
-        {/* 主启动输入卡：复用聊天输入框同款外壳、单行紧凑布局（.ccode-composer-row）与权限边框语气 */}
+        {/* 主启动输入卡：复用聊天输入框同款外壳、轻雾微星特效、单行紧凑布局（.ccode-composer-row）与权限边框语气 */}
+        <ComposerAura
+          enabled={composerEffectOn}
+          tone={
+            !customRuntimeId && (effectiveTier === "discuss" || effectiveTier === "full")
+              ? effectiveTier
+              : null
+          }
+          toneFlash={toneFlash}
+          onDisable={disableComposerEffectWithToast}
+        >
         <div
           data-tone={
             !customRuntimeId && (effectiveTier === "discuss" || effectiveTier === "full")
@@ -370,10 +383,16 @@ export default function TerminalLaunchPanel({
               : undefined
           }
           data-tone-flash={toneFlash || undefined}
+          data-aura={composerEffectOn ? "on" : "off"}
           className="ccode-composer-box relative overflow-visible rounded-xl border border-composer-edge bg-composer transition-colors focus-within:border-l4"
         >
+          {composerEffectOn && (
+            <ComposerCornerFiligree
+              flash={!customRuntimeId && effectiveTier === "full" && toneFlash}
+            />
+          )}
           {customRuntimeId ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <div className="relative flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="text-sm text-l1">
                   {restored ? "自定义运行时不支持恢复，点击将重新启动" : "准备在终端中启动自定义运行时"}
@@ -394,7 +413,7 @@ export default function TerminalLaunchPanel({
               </button>
             </div>
           ) : agentProfilesCount === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+            <div className="relative flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium text-l1">{agentLabel} 还没有可用连接</div>
                 <div className="mt-0.5 text-xs text-l3">
@@ -410,7 +429,7 @@ export default function TerminalLaunchPanel({
               </button>
             </div>
           ) : (
-            <div className="ccode-composer-row px-2 py-1.5">
+            <div className="ccode-composer-row relative px-2 py-1.5">
               <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center">
                 {insertMenu}
               </span>
@@ -470,6 +489,7 @@ export default function TerminalLaunchPanel({
             </div>
           )}
         </div>
+        </ComposerAura>
 
         {/* 控制底栏：与聊天层完全同一套 权限 · 项目 | 余量 · 模型(Agent/连接/思考) */}
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-1 pt-2">

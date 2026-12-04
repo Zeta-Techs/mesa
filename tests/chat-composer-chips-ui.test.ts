@@ -96,6 +96,7 @@ async function mount() {
     pdfThumbs: [] as string[],
     pickDirs: [] as unknown[],
     verifiedAdvanced: {} as Record<string, string>,
+    settingsPatches: [] as unknown[],
   };
   dom.window.HTMLElement.prototype.scrollIntoView = function () { this.dataset.scrolled = "1"; };
   Object.assign(dom.window, {
@@ -146,6 +147,11 @@ async function mount() {
         }
         if (command === "cli_verified_advanced") {
           return host.verifiedAdvanced;
+        }
+        if (command === "update_settings") {
+          const patch = (args as { patch: Record<string, unknown> }).patch;
+          host.settingsPatches.push(patch);
+          return { ...(useAppStore.getState().settings ?? {}), ...patch };
         }
         throw new Error(`Unexpected IPC: ${command}`);
       },
@@ -1264,6 +1270,48 @@ test("完全访问细线：聊天层给定亮不亮时以它为准，切换对�
     // 人亲手切到完全访问：聊天层给 true
     await ui.render(ui.h(ui.Composer, { ...base, tone: "full", toneFlash: true }));
     assert.equal(flashing(ui), true);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("输入框山岚轻雾与微星尘特效：默认开启并包裹待发队列、呼应完全访问涌动，悬停关闭钮持久化关掉", async () => {
+  const ui = await mount();
+  try {
+    const queueNode = ui.h("div", { "data-acp-queue": "1" }, "待发队列 1");
+    await ui.render(
+      ui.h(ui.Composer, {
+        onSend: async () => null,
+        queueTray: queueNode,
+        tone: "full",
+        toneFlash: true,
+      }),
+    );
+
+    const dock = ui.el.querySelector("[data-composer-aura-dock='1']");
+    assert.ok(dock, "渲染台地光韵宿主容器");
+    assert.equal(dock.getAttribute("data-aura"), "on");
+    assert.equal(dock.getAttribute("data-has-queue"), "true");
+    assert.equal(dock.hasAttribute("data-tone-flash"), true);
+    assert.ok(dock.querySelector("[data-acp-queue='1']"), "待发队列位于光韵容器内");
+    assert.ok(dock.querySelector("[data-composer-aura-canvas='1']"), "渲染光脊与粒子画布");
+    assert.equal(
+      dock.querySelector("[data-aura-corners='1']")?.hasAttribute("data-tone-flash"),
+      true,
+      "完全访问涌动同步点亮边角等高晶纹",
+    );
+
+    const closeBtn = dock.querySelector<HTMLButtonElement>("[data-aura-close='1']");
+    assert.ok(closeBtn, "存在简约关闭钮");
+    await ui.act(async () => closeBtn.click());
+    await ui.act(async () => {
+      await Promise.resolve();
+    });
+
+    assert.deepEqual(ui.host.settingsPatches, [{ composerEffect: false }]);
+    assert.equal(dock.getAttribute("data-aura"), "off");
+    assert.equal(dock.querySelector("[data-composer-aura-canvas='1']"), null);
+    assert.equal(dock.querySelector("[data-aura-corners='1']"), null);
   } finally {
     await ui.close();
   }

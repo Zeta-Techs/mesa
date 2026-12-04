@@ -184,6 +184,8 @@ export interface AppSettings {
   chatFontFamily?: "system" | "serif" | "kai" | "mono" | "sans";
   chatAccent?: "off" | "warm" | "amber" | "teal" | "violet";
   chatScrollbar?: "auto" | "always";
+  /** 输入框特效开关（默认开）：聊天与启动输入卡上的山岚轻雾与微星尘 */
+  composerEffect?: boolean;
   /** 主题跟随系统深浅（缺省关）：开着时系统外观变化即把 theme 换成同名 twin 写回（theme-follow.ts）；
    *  原生窗口外观交还系统（setTheme(null)），自定义配色不跟随 */
   themeFollowSystem?: boolean;

@@ -328,6 +328,8 @@ pub struct AppSettingsDto {
     pub chat_accent: Option<String>,
     /// 聊天滚动条（KNOWN_CHAT_SCROLLBARS）：auto = 闲置淡出，always = 常显；缺省 auto
     pub chat_scrollbar: Option<String>,
+    /// 输入框特效开关（山岚轻雾与微星尘；默认开，可在设置 → 外观或特效悬停处关闭）
+    pub composer_effect: Option<bool>,
     /// 自定义主题三色（左栏/画布/强调）。theme 为 custom / custom-light 时由前端派生全套令牌
     pub custom_theme: Option<CustomThemeDto>,
     /// 另存的可点色卡（最多 12 套）
@@ -1078,6 +1080,7 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         )),
         chat_accent: Some(known_or(s.chat_accent, &KNOWN_CHAT_ACCENTS, "warm")),
         chat_scrollbar: Some(known_or(s.chat_scrollbar, &KNOWN_CHAT_SCROLLBARS, "auto")),
+        composer_effect: Some(s.composer_effect.unwrap_or(true)),
         theme_follow_system: Some(s.theme_follow_system.unwrap_or(DEFAULT_THEME_FOLLOW_SYSTEM)),
         custom_theme,
         custom_themes,
@@ -1299,6 +1302,9 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     }
     if patch.chat_scrollbar.is_some() {
         cur.chat_scrollbar = patch.chat_scrollbar;
+    }
+    if patch.composer_effect.is_some() {
+        cur.composer_effect = patch.composer_effect;
     }
     if patch.theme_follow_system.is_some() {
         cur.theme_follow_system = patch.theme_follow_system;
@@ -2201,6 +2207,33 @@ mod tests {
         // 未写过任何字段 → 默认开
         std::fs::remove_file(&p).unwrap();
         assert_eq!(with_defaults(read_from(&p)).status_bar, Some(true));
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn composer_effect_defaults_on_and_persists_toggle() {
+        let p = tmp();
+        assert_eq!(with_defaults(read_from(&p)).composer_effect, Some(true));
+        let mut cur = read_from(&p);
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                composer_effect: Some(false),
+                ..Default::default()
+            },
+        );
+        write_to(&p, &cur).unwrap();
+        assert_eq!(with_defaults(read_from(&p)).composer_effect, Some(false));
+        let mut cur2 = read_from(&p);
+        merge(
+            &mut cur2,
+            AppSettingsDto {
+                composer_effect: Some(true),
+                ..Default::default()
+            },
+        );
+        write_to(&p, &cur2).unwrap();
+        assert_eq!(with_defaults(read_from(&p)).composer_effect, Some(true));
         std::fs::remove_dir_all(p.parent().unwrap()).ok();
     }
 

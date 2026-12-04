@@ -33,6 +33,8 @@ components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，2500+ 行�
                              # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
                              # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
+components/ComposerAura.tsx # 输入框极简轻雾微星宿主（ChatComposer / TerminalLaunchPanel 共用）：包裹待发队列与输入盒，Canvas 画双层山岚轻雾 + 飘散微星与十字星芒、
+                             # ComposerCornerFiligree 画框内极轻玻璃折射雾纹、特效边缘悬停浮出简约关闭钮，切到「完全访问」同步掠过警示光浪；纯逻辑与绘制见 composer-aura.ts
 components/ChatRelayCard.tsx # 对话里的接力分隔卡（ConversationView）：relay_segment 读前一段记录摘要，可展开看完整记录
 components/RelayPicker.tsx  # 「换 Agent 接着做」两层菜单（ChatModelMenu / AgentModelPicker / SessionsPage）：先选家、再选这家怎么接（哪条连接的哪个模型）；AgentMark 行首标
 components/TerminalStatusBar.tsx # 终端页底栏（TerminalView）：cwd、模型与思考档、session_usage 用量与上下文、改动摘要 GitSummary、提交信息生成与推送（git_push）；配色取 xterm 主题
@@ -1892,7 +1894,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # /会话自动命名开关（auto_title_sessions 默认开，关 = ai.rs 起名/补名命令全停；
                              #   闸门读 auto_title_sessions_enabled）
                              # /底部状态栏统一开关（status_bar 默认开，终端/聊天两层同进退；关 = 都不渲染，
-                             #   切层不改终端行列数，invisible 占位机制退役；旧 status_bar_in_chat=false 读时迁移为关）；
+                             #   切层不改终端行列数，invisible 占位机制退役；旧 status_bar_in_chat=false 读时迁移为关）
+                             # /输入框特效开关（composer_effect 默认开，管聊天与启动输入卡山岚轻雾与微星尘）；
                              # terminal_color_report 默认开（Windows：ConPTY 吞掉 OSC 底色查询，浅色主题下
                              # 主动把前景/底色推给 gemini/qwen；白名单外的 agent 推了会变输入框乱码，
                              # 见 docs/conventions/terminal.md）；

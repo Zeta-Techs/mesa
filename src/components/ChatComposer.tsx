@@ -50,7 +50,9 @@ import ProjectFilePicker from "./ProjectFilePicker";
 import { quotePayload, type ChatQuote } from "../chat-navigation";
 import { applyPrompt, filterPrompts, promptLabel, promptPreview, type PromptItem } from "../prompts";
 import { usePromptStore } from "../prompt-store";
+import { useAppStore } from "../store";
 import { parseBtwInput } from "../chat-aside";
+import ComposerAura, { ComposerCornerFiligree, disableComposerEffectWithToast } from "./ComposerAura";
 import {
   clearComposerDraft,
   formatByteSize,
@@ -561,6 +563,7 @@ export default function ChatComposer({
   useEffect(() => { if (focusRequest) ref.current?.focus(); }, [focusRequest]);
   const toneFlashOwn = useToneFlash(tone);
   const toneFlash = toneFlashGiven ?? toneFlashOwn;
+  const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
   // WKWebView：确认候选的 Enter 在 compositionend 之后、isComposing 已是 false。
   // 组词开始锁上，compositionend 后再留一帧，让那次 Enter 只上屏不发送。
   const composingLockRef = useRef(false);
@@ -1338,23 +1341,36 @@ export default function ChatComposer({
       )}
       {/* 开聊后与对话流同一条中轴：栏宽跟聊天字号走（App.css .ccode-chat-column） */}
       <div className={`ccode-composer-col mx-auto w-full ${narrow ? "max-w-[45rem]" : "ccode-chat-column"}`}>
-        {queueTray}
-        {quote && <div className="mb-2 rounded-md border-l-2 border-cta-bd bg-inset px-3 py-1.5 text-xs text-l2" aria-label="引用草稿">
-          <div className="flex items-center gap-1.5">
-            <Quote size={13} aria-hidden="true" /><span>引用追问</span>
-            {onLocateQuote && <button type="button" className="min-h-7 rounded-md px-1 text-l3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta"
-              onClick={() => setQuoteUnavailable(!onLocateQuote(quote))}>定位原文</button>}
-            <button type="button" aria-label="移除引用" title="移除引用，保留输入文字" className="ml-auto flex size-7 items-center justify-center rounded-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta"
-              onClick={() => { setQuote(null); setQuoteUnavailable(false); ref.current?.focus(); }}><X size={14} /></button>
-          </div>
-          <div className="max-h-24 overflow-auto whitespace-pre-wrap break-words">{quote.text}</div>
-          {quoteUnavailable && <p role="status" className="mt-1 text-warn-text">来源暂不可定位，引用文字已保留</p>}
-        </div>}
+        <ComposerAura
+          enabled={composerEffectOn}
+          tone={tone}
+          toneFlash={toneFlash}
+          hasQueue={Boolean(queueTray)}
+          onDisable={disableComposerEffectWithToast}
+          above={
+            <>
+              {queueTray}
+              {quote && <div className="mb-2 rounded-md border-l-2 border-cta-bd bg-inset px-3 py-1.5 text-xs text-l2" aria-label="引用草稿">
+                <div className="flex items-center gap-1.5">
+                  <Quote size={13} aria-hidden="true" /><span>引用追问</span>
+                  {onLocateQuote && <button type="button" className="min-h-7 rounded-md px-1 text-l3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta"
+                    onClick={() => setQuoteUnavailable(!onLocateQuote(quote))}>定位原文</button>}
+                  <button type="button" aria-label="移除引用" title="移除引用，保留输入文字" className="ml-auto flex size-7 items-center justify-center rounded-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta"
+                    onClick={() => { setQuote(null); setQuoteUnavailable(false); ref.current?.focus(); }}><X size={14} /></button>
+                </div>
+                <div className="max-h-24 overflow-auto whitespace-pre-wrap break-words">{quote.text}</div>
+                {quoteUnavailable && <p role="status" className="mt-1 text-warn-text">来源暂不可定位，引用文字已保留</p>}
+              </div>}
+            </>
+          }
+        >
         <div
           data-tone={tone ?? undefined}
           data-tone-flash={toneFlash || undefined}
+          data-aura={composerEffectOn ? "on" : "off"}
           className="ccode-composer-box relative overflow-visible rounded-xl border border-composer-edge bg-composer transition-colors focus-within:border-l4"
         >
+          {composerEffectOn && <ComposerCornerFiligree flash={tone === "full" && toneFlash} />}
           {/* 斜杠命令面板：空态居中（narrow）时输入框偏上、改为向下弹出防被窗口顶边裁掉；正常贴底时浮在上方 */}
           {slashList.length > 0 && (
             <div
@@ -1499,7 +1515,7 @@ export default function ChatComposer({
           )}
           {/* 附件缩略卡（粘贴落盘 / 选来 / 拖进来 / 手机送来；× 移除，点图在上方看图标注；发送时按路径随消息发出） */}
           {attachments.length > 0 && (
-            <div className="flex flex-wrap gap-2 px-3 pt-3">
+            <div className="relative flex flex-wrap gap-2 px-3 pt-3">
               {attachments.map((a) => (
                 <span
                   key={a.path}
@@ -1589,7 +1605,7 @@ export default function ChatComposer({
           )}
           {imageGen?.on && imageGen.issue}
           {imageWarning && imageKind && (
-            <p className="flex items-start gap-1.5 px-4 pt-2 text-micro text-caution-text">
+            <p className="relative flex items-start gap-1.5 px-4 pt-2 text-micro text-caution-text">
               <span className="ccode-icon-line">
                 <TriangleAlert size={12} strokeWidth={1.8} aria-hidden="true" />
               </span>
@@ -1597,7 +1613,7 @@ export default function ChatComposer({
             </p>
           )}
           {notice && (
-            <div className="flex items-center gap-2 px-4 pt-2 text-micro text-l3" title={notice.title}>
+            <div className="relative flex items-center gap-2 px-4 pt-2 text-micro text-l3" title={notice.title}>
               <span className="min-w-0 flex-1">{notice.text}</span>
               {notice.actions.map((a) => (
                 <button
@@ -1616,13 +1632,13 @@ export default function ChatComposer({
           {/* 只在出错时占一行。发送中不再写「正在发送…」（2026-10-24 用户：顶在框上面把框撑高，破坏原本的样子）：
               发送中输入框与发送钮本就是灰的，说明放在发送钮悬停里 */}
           {error && (
-            <p className="truncate px-4 pt-2 text-micro text-l4" title={error}>
+            <p className="relative truncate px-4 pt-2 text-micro text-l4" title={error}>
               {error}
             </p>
           )}
           {/* 框里始终保持「+ · 正在写的话 · 发送」底对齐单排（权限、项目、模型挪到框下）；
               多行时文本在中列自然长高，+ 和发送贴底留在两侧，不在正文下方空出一整排 */}
-          <div className="ccode-composer-row px-2 py-1.5">
+          <div className="ccode-composer-row relative px-2 py-1.5">
           <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">
             <AddMenu
               skills={skills}
@@ -1915,6 +1931,7 @@ export default function ChatComposer({
             </div>
           </div>
         </div>
+        </ComposerAura>
         {!floatingFooter && footer}
       </div>
       {floatingFooter && footer && (

@@ -3027,6 +3027,18 @@ export default function SettingsPage({ visible }: { visible: boolean }) {
             onChange={(checked) => patch({ statusBar: checked })}
           />
         </Row>
+
+        <Row
+          label="输入框特效"
+          hint="山岚轻雾与微星尘；悬停特效边缘也可快捷关闭"
+          labelTitle="在输入框上沿与边角显示轻柔流动的素色轻雾与微星尘（含待发队列）；切到完全访问时同步掠过提醒光浪。开启系统「减弱动态效果」或切到后台窗口会自动暂停"
+        >
+          <Toggle
+            label="输入框特效"
+            checked={settings?.composerEffect ?? true}
+            onChange={(checked) => patch({ composerEffect: checked })}
+          />
+        </Row>
       </Section>
 
       <Section id="terminal" active={activeSection}>
