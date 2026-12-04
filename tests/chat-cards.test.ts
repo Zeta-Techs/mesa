@@ -180,7 +180,14 @@ const bundle = await build({
 });
 
 const bootDom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
-if (!("localStorage" in globalThis)) {
+const hasWorkingStorage = (() => {
+  try {
+    return typeof globalThis.localStorage?.getItem === "function";
+  } catch {
+    return false;
+  }
+})();
+if (!hasWorkingStorage) {
   Object.defineProperty(globalThis, "localStorage", { value: bootDom.window.localStorage, configurable: true });
 }
 const req = createRequire(import.meta.url);
