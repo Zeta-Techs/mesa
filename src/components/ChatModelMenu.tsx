@@ -307,6 +307,11 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       ? rt.levels[rt.effortIdx]
       : (rt.knownEffort ?? (rt.effortSeenDefault || rt.combo?.thinking ? "默认" : null));
 
+  // 芯片与菜单同一套显示名：不把 CLI 内部词露在底栏——default / auto 不分账号类型都写「CLI 默认」（空别名表只换这两个），
+  // 官方账号的别名再换成完整型号
+  const chipModel = (m: string) =>
+    !m ? m : profile?.accountType === "official" ? nameOf(m).text : officialModelLabel(agentId, m, {}).text;
+
   // ---- 芯片文字（2026-10-22）：前面是 Agent 图标（哪家 Agent，2026-11-16 由品牌色 M 换官方图标），后面写模型 · 思考档 ----
   let label: string;
   let title: string;
@@ -314,7 +319,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   if (launch) {
     // 这家一条连接都没有（快速开聊在本机没有可用连接时也会落到这里）：芯片上直接说，不等点开才看见
     const noConn = launch.pick.profiles.length === 0;
-    label = noConn ? `${agentLabel} · 还没有连接` : currentModel || agentLabel;
+    label = noConn ? `${agentLabel} · 还没有连接` : chipModel(currentModel) || agentLabel;
     chipEffort = noConn ? null : launch.pick.effort || null;
     title = `${agentLabel}${profileId ? ` · ${profileLabel}` : ""}${currentModel ? ` · ${currentModel}` : ""}\n${
       launch.pick.resumePick
@@ -322,11 +327,11 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         : "选择这次用哪个 Agent、配置、模型和思考强度（发出第一句前都能改）"
     }`;
   } else if (next) {
-    label = currentModel || "模型";
+    label = chipModel(currentModel) || "模型";
     chipEffort = next.effort || null;
     title = `${[label, chipEffort].filter(Boolean).join(" · ")}${via}\n接着聊时用的模型和思考强度（下次启动生效）`;
   } else {
-    label = rt.shownModel || "模型";
+    label = chipModel(rt.shownModel) || "模型";
     chipEffort = runtimeEffortText;
     const shown = [label, chipEffort].filter(Boolean).join(" · ");
     title = !live
