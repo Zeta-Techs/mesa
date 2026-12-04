@@ -1305,9 +1305,9 @@ test("输入框（2026-10-22）：发送钮是光标块，生成中有字时停�
     await ui.render(ui.h(ui.Composer, { ...base, tone: "full" }));
     assert.equal(ui.el.querySelector(".ccode-composer-box")?.hasAttribute("data-tone-flash"), true);
     await ui.act(async () => {
-      await new Promise((r) => setTimeout(r, 1500));
+      await new Promise((r) => setTimeout(r, 2000));
     });
-    assert.equal(ui.el.querySelector(".ccode-composer-box")?.hasAttribute("data-tone-flash"), false, "1.3s 扫光亮完即淡掉，不常驻");
+    assert.equal(ui.el.querySelector(".ccode-composer-box")?.hasAttribute("data-tone-flash"), false, "1.8s 扫光亮完即淡掉，不常驻");
     assert.equal(ui.el.querySelector(".ccode-composer-box")?.getAttribute("data-tone"), "full");
   } finally {
     await ui.close();
@@ -1451,18 +1451,21 @@ test("输入框方案 A 光学刻度尺与 1.3s 沿框完全访问扫光：包�
     await ui.act(async () => ctxBtn.click());
     assert.equal(document.querySelector('[role="dialog"][aria-label="上下文"]'), null, "再次点击收起详情卡");
 
-    // 悬停钱包圆环：上方刻度尺切到钱包余额与剩余比例，且不弹出详情卡
+    // 悬停钱包圆环：上方刻度尺切到钱包余额、剩余百分比与总额，且不弹出详情卡
     await ui.act(async () => {
       walletBtn.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
     });
     assert.equal(dock.getAttribute("data-inspecting"), "1");
     assert.equal(dock.getAttribute("data-meter-kind"), "wallet");
-    assert.match(dock.querySelector("[data-aura-hud='1']")?.textContent ?? "", /Zeta 余额 \$9\.20/);
+    assert.match(dock.querySelector("[data-aura-hud='1']")?.textContent ?? "", /Zeta 余额 \$9\.20（剩余 18%）。*总额 \$50\.00|Zeta 余额 \$9\.20（剩余 18%）.*总额 \$50\.00/);
     assert.equal(document.querySelector('[role="dialog"][aria-label="当前账号余量详情"]'), null, "悬停不弹钱包详情卡");
 
-    // 点击钱包圆环：弹出钱包详情卡
+    // 点击钱包圆环：弹出钱包详情卡，内含剩余百分比与总额
     await ui.act(async () => walletBtn.click());
-    assert.ok(document.querySelector('[role="dialog"][aria-label="当前账号余量详情"]'), "点击才展开钱包详情卡");
+    const walletDialog = document.querySelector('[role="dialog"][aria-label="当前账号余量详情"]');
+    assert.ok(walletDialog, "点击才展开钱包详情卡");
+    assert.match(walletDialog.textContent ?? "", /剩余 18%/);
+    assert.match(walletDialog.textContent ?? "", /总额 \$50\.00/);
     await ui.act(async () => walletBtn.click());
 
     // 点击「隐藏特效 ×」：关闭常驻特效并持久化，同时悬停上下文仍可呼出上方刻度尺

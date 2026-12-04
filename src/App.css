@@ -2805,14 +2805,14 @@ select:focus-visible {
   --fade-bottom: 2rem;
 }
 /* 权限写在输入框本身上（2026-10-22）：只讨论 = 虚线框（常驻）；完全访问 = 切到这一档时沿输入框圆角外圈
-   利落扫过一圈 1.3 秒警示微光即收尾（2026-12-04 借鉴方案 B 精简版），不常驻。权限字平时灰字，同一时刻同步亮起再淡回（.ccode-perm-flash）。
+   利落扫过一圈 1.8 秒警示微光即收尾（2026-12-04 借鉴方案 B 精简版），不常驻。权限字平时灰字，同一时刻同步亮起再淡回（.ccode-perm-flash）。
    其余档不加任何东西 */
 .ccode-composer-box[data-tone="discuss"] {
   border-style: dashed;
   border-color: var(--color-field);
 }
 
-/* 沿框单圈扫光角度令牌（切到「完全访问」时驱动 1.3s 顺时针扫光；inherits: true 让伪元素同步继承角度） */
+/* 沿框单圈扫光角度令牌（切到「完全访问」时驱动 1.8s 顺时针扫光；inherits: true 让伪元素同步继承角度） */
 @property --ccode-beam-angle {
   syntax: "<angle>";
   inherits: true;
@@ -2875,6 +2875,7 @@ select:focus-visible {
   pointer-events: none;
   opacity: 0;
   transform: translateY(4px);
+  text-shadow: 0 1px 6px var(--color-canvas);
   transition:
     opacity 170ms var(--ccode-motion-ease),
     transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -3079,7 +3080,7 @@ select:focus-visible {
   color: var(--color-l1);
 }
 
-/* 完全访问提醒（借鉴方案 B 沿框单圈扫光，收紧至 1.3s 利落收尾，常驻特效开/关体验一致）：
+/* 完全访问提醒（借鉴方案 B 沿框单圈扫光，1.8s 从容扫完一圈收尾，常驻特效开/关体验一致）：
    仅在输入框圆角外沿扫过一圈 1.5px 警示微光并伴极淡外晕，不把 64 根刻度染红成一排尖刺 */
 .ccode-aura-surge-ring {
   position: absolute;
@@ -3087,7 +3088,7 @@ select:focus-visible {
   border-radius: 14px;
   pointer-events: none;
   z-index: 20;
-  animation: ccode-aura-surge-beam 1.3s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+  animation: ccode-aura-surge-beam 1.8s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
 }
 .ccode-aura-surge-ring::before {
   content: "";
@@ -3128,7 +3129,7 @@ select:focus-visible {
   opacity: 0.42;
 }
 .ccode-composer-dock[data-tone="full"][data-tone-flash] [data-acp-queue="1"] {
-  animation: ccode-aura-queue-surge 1.3s ease-out forwards;
+  animation: ccode-aura-queue-surge 1.8s ease-out forwards;
 }
 
 @keyframes ccode-aura-surge-beam {
@@ -3136,11 +3137,11 @@ select:focus-visible {
     --ccode-beam-angle: -90deg;
     opacity: 0;
   }
-  12% {
+  10% {
     opacity: 1;
   }
-  74% {
-    opacity: 0.92;
+  78% {
+    opacity: 0.94;
   }
   100% {
     --ccode-beam-angle: 270deg;
@@ -3178,7 +3179,7 @@ select:focus-visible {
   }
 }
 .ccode-perm-flash {
-  animation: ccode-perm-flash 1.3s ease-out forwards;
+  animation: ccode-perm-flash 1.8s ease-out forwards;
 }
 @keyframes ccode-perm-flash {
   0% {

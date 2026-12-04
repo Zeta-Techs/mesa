@@ -33,8 +33,8 @@ components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，2500+ 行�
                              # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
                              # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
-components/ComposerAura.tsx # 输入框特效宿主（ChatComposer / TerminalLaunchPanel 共用，方案 A 精密光学刻度尺 + 精简 1.3s 沿框完全访问扫光）：包裹待发队列与输入盒，零 Canvas 每帧开销与零框内花纹，
-                             # 顶部 64 格光学刻度尺常驻微灰并配缓慢游标，悬停底部上下文 / 订阅额度 / 钱包圆环时按真实占比点亮刻度与极简读数浮行（关闭常驻特效仍可用），顶边悬停浮出「隐藏特效 ×」胶囊，切到「完全访问」沿圆角外框利落扫过一圈 1.3s 警示微光；导出 useComposerMeterPreview 与 disableComposerEffectWithToast，纯逻辑见 composer-aura.ts
+components/ComposerAura.tsx # 输入框特效宿主（ChatComposer / TerminalLaunchPanel 共用，方案 A 精密光学刻度尺 + 精简 1.8s 沿框完全访问扫光）：包裹待发队列与输入盒，零 Canvas 每帧开销与零框内花纹，
+                             # 顶部 64 格光学刻度尺常驻微灰并配缓慢游标，悬停底部上下文 / 订阅额度 / 钱包圆环时按真实占比点亮刻度与极简读数浮行（关闭常驻特效仍可用），顶边悬停浮出「隐藏特效 ×」胶囊，切到「完全访问」沿圆角外框从容扫过一圈 1.8s 警示微光；导出 useComposerMeterPreview 与 disableComposerEffectWithToast，纯逻辑见 composer-aura.ts
 components/ChatRelayCard.tsx # 对话里的接力分隔卡（ConversationView）：relay_segment 读前一段记录摘要，可展开看完整记录
 components/RelayPicker.tsx  # 「换 Agent 接着做」两层菜单（ChatModelMenu / AgentModelPicker / SessionsPage）：先选家、再选这家怎么接（哪条连接的哪个模型）；AgentMark 行首标
 components/TerminalStatusBar.tsx # 终端页底栏（TerminalView）：cwd、模型与思考档、session_usage 用量与上下文、改动摘要 GitSummary、提交信息生成与推送（git_push）；配色取 xterm 主题

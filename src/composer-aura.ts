@@ -13,7 +13,7 @@ export const VERNIER_TICK_COUNT = 64;
 export const VERNIER_MAJOR_STEP = 8;
 
 /** 切到「完全访问」沿框单圈扫光的持续时长（毫秒，与 App.css 动画完全同步） */
-export const FULL_ACCESS_SURGE_MS = 1300;
+export const FULL_ACCESS_SURGE_MS = 1800;
 
 export type ComposerMeterKind = "context" | "plan" | "wallet";
 

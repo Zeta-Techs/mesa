@@ -11,11 +11,11 @@ import {
   vernierLitCount,
 } from "../src/composer-aura.ts";
 
-test("光学刻度尺常量与主刻度分布保持首尾对称且完全访问扫光收紧为 1.3s", () => {
+test("光学刻度尺常量与主刻度分布保持首尾对称且完全访问扫光为 1.8s", () => {
   assert.equal(VERNIER_TICK_COUNT, 64);
   assert.equal(VERNIER_MAJOR_STEP, 8);
   assert.equal(VERNIER_INDICES.length, 64);
-  assert.equal(FULL_ACCESS_SURGE_MS, 1300);
+  assert.equal(FULL_ACCESS_SURGE_MS, 1800);
 
   assert.equal(isVernierMajorTick(0), true);
   assert.equal(isVernierMajorTick(8), true);

@@ -394,6 +394,13 @@ export default function ChatQuotaRing({
             : "不限"
       : "";
 
+  const walletTotalLabel =
+    view && view.kind === "wallet" && view.row.total != null && Number.isFinite(view.row.total)
+      ? hideWallet
+        ? formatBalanceAmountMasked(view.row.currency)
+        : formatBalanceAmount(view.row.total, view.row.currency)
+      : null;
+
   const walletDetail =
     view && view.kind === "wallet" ? walletPopoverDetail(view.row, now, hideWallet) : null;
   const updatedText = view ? walletUpdatedAgo(view.row.queriedAt, now) : null;
@@ -423,24 +430,49 @@ export default function ChatQuotaRing({
       };
     }
     const labelHead = view.row.source === "token" ? "额度" : "余额";
-    const subParts: string[] = [];
     if (view.row.unlimited) {
-      subParts.push(walletUnlimitedLine(view.row.used, view.row.currency, hideWallet));
+      return {
+        kind: "wallet",
+        pct: 100,
+        title: `${titleText} 额度不限`,
+        detail: walletUnlimitedLine(view.row.used, view.row.currency, hideWallet),
+        tone: view.tone,
+      };
+    }
+    const subParts: string[] = [];
+    if (walletTotalLabel) {
+      subParts.push(`总额 ${walletTotalLabel}`);
+    }
+    if (walletDetail?.key?.amount) {
+      subParts.push(`本密钥 ${walletDetail.key.amount}`);
     } else if (walletDetail?.spentLine) {
       subParts.push(walletDetail.spentLine);
-    } else if (view.remainPct != null) {
-      subParts.push(`剩余 ${Math.round(view.remainPct)}%`);
+    } else if (view.row.used != null && Number.isFinite(view.row.used)) {
+      const usedStr = hideWallet
+        ? formatBalanceAmountMasked(view.row.currency)
+        : formatBalanceAmount(view.row.used, view.row.currency);
+      subParts.push(`已用 ${usedStr}`);
     } else if (updatedText) {
       subParts.push(updatedText);
     }
     return {
       kind: "wallet",
       pct: walletPct,
-      title: `${titleText} ${labelHead} ${walletLabel}`,
+      title: `${titleText} ${labelHead} ${walletLabel}（剩余 ${walletPct}%）`,
       detail: subParts.join(" · "),
       tone: view.tone,
     };
-  }, [view, titleText, walletLabel, walletDetail?.spentLine, updatedText, hideWallet, walletPct]);
+  }, [
+    view,
+    titleText,
+    walletLabel,
+    walletTotalLabel,
+    walletDetail?.spentLine,
+    walletDetail?.key?.amount,
+    updatedText,
+    hideWallet,
+    walletPct,
+  ]);
   meterPreviewRef.current = meterPreview;
 
   // 悬停期间若后台刚刷新回新额度，同步推给输入框上方刻度尺
@@ -455,13 +487,15 @@ export default function ChatQuotaRing({
   const ariaLabel =
     view.kind === "plan"
       ? `${planProviderLabel(view.row.provider)} ${planWindowLabel(view.primary.window)}剩余 ${view.remainPct}%`
-      : `${view.row.gatewayName} 钱包余额 ${walletLabel}`;
+      : view.row.unlimited
+        ? `${view.row.gatewayName} 钱包额度 不限`
+        : `${view.row.gatewayName} 钱包余额 ${walletLabel}（剩余 ${walletPct}%）`;
 
   const resetCardCount =
     view.kind === "plan" && view.row.resetCardsSupported && view.row.resetCards.ok
       ? view.row.resetCards.fiveHour + view.row.resetCards.weekly + view.row.resetCards.general
       : 0;
-  const walletRingRatio = walletPct <= 0 ? 0 : Math.max(0.03, walletPct / 100);
+  const walletRingRatio = walletPct <= 0 ? 0 : Math.max(0.05, walletPct / 100);
 
   return (
     <>
@@ -646,14 +680,29 @@ export default function ChatQuotaRing({
                         {walletLabel}
                       </span>
                     </div>
-                    {view.ringUsedPct != null && (
-                      <QuotaTicks remainPct={100 - view.ringUsedPct} tone={view.tone} />
+                    {!view.row.unlimited && (
+                      <>
+                        <QuotaTicks remainPct={walletPct} tone={view.tone} />
+                        <div className="mt-1.5 flex items-baseline justify-between gap-2 text-micro tabular-nums">
+                          <span
+                            className={`font-medium ${view.tone === "ok" ? "text-l2" : textToneClass(view.tone)}`}
+                          >
+                            剩余 {walletPct}%
+                          </span>
+                          <span className="truncate text-l4">
+                            {walletTotalLabel
+                              ? `总额 ${walletTotalLabel}`
+                              : walletDetail?.spentLine ?? ""}
+                          </span>
+                        </div>
+                      </>
                     )}
-                    {walletDetail?.spentLine ? (
-                      <div className="mt-1 text-micro tabular-nums text-l4">{walletDetail.spentLine}</div>
+                    {walletDetail?.spentLine && walletTotalLabel ? (
+                      <div className="mt-0.5 text-micro tabular-nums text-l4">{walletDetail.spentLine}</div>
                     ) : (
+                      !walletTotalLabel &&
                       view.ringUsedPct != null && (
-                        <div className="mt-1 text-micro tabular-nums text-l4">
+                        <div className="mt-0.5 text-micro tabular-nums text-l4">
                           已用 {walletKeyAmountLine(false, view.row.used, view.row.total, view.row.currency, hideWallet) || `${view.ringUsedPct}%`}
                         </div>
                       )
