@@ -973,11 +973,10 @@ body {
   background: transparent;
 }
 
-/* 顶栏右组三枚功能胶囊（帮助 / 命令面板 ⌘K / 待处理 N）：同 .ccode-rail-search，玻璃顶栏上不用实心底，
-   用前景色薄洗层 + 0.5px 内描边，深浅十四套主题与任意透明度档都跟着底色自然融合。 */
+/* 顶栏待处理胶囊（与主画布融合的轻薄洗层 + 0.5px 内描边，深浅十四套主题自适应） */
 .ccode-titlebar-pill {
-  background: color-mix(in srgb, var(--color-l1) 4.5%, transparent);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 9%, transparent);
+  background: color-mix(in srgb, var(--color-l1) 5%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 10%, transparent);
   transition:
     background-color 140ms var(--ccode-motion-ease),
     box-shadow 140ms var(--ccode-motion-ease),
@@ -985,8 +984,8 @@ body {
 }
 .ccode-titlebar-pill:hover,
 .ccode-titlebar-pill[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--color-l1) 8.5%, transparent);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 16%, transparent);
+  background: color-mix(in srgb, var(--color-l1) 9%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 17%, transparent);
 }
 .ccode-titlebar-kbd {
   background: color-mix(in srgb, var(--color-l1) 6%, transparent);
@@ -1158,19 +1157,6 @@ body {
   top: 6px;
   bottom: 6px;
   width: 2px;
-  border-radius: 1px;
-  background: var(--color-nav-accent);
-}
-
-/* 底部图标排的选中：横排按钮左缘画竖条不成样子，改成按钮底边居中一小横 */
-.ccode-app-rail .ccode-rail-active-under::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: 2px;
-  width: 12px;
-  height: 2px;
-  margin-left: -6px;
   border-radius: 1px;
   background: var(--color-nav-accent);
 }
@@ -1592,19 +1578,6 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   }
   [data-platform="windows"] .ccode-app-shell[data-chrome="dark"] .ccode-menu-surface::before {
     content: none;
-  }
-}
-
-/* 侧栏底部那一排的抽屉（App 资源与管理段）：宽度从一个 › 滑到三个图标（200ms），图标依次淡入右移、› 淡出；
-   收回时不排队、同时退。缓动同全站 --ccode-motion-ease；减弱动态效果时直接切换 */
-.ccode-rail-drawer,
-.ccode-rail-drawer-item {
-  transition-timing-function: var(--ccode-motion-ease);
-}
-@media (prefers-reduced-motion: reduce) {
-  .ccode-rail-drawer,
-  .ccode-rail-drawer-item {
-    transition: none !important;
   }
 }
 

@@ -162,7 +162,7 @@ function ChatSwitcherPanel({
         onKeyDown={onKeyDown}
         onClick={(e) => e.stopPropagation()}
         style={pos}
-        className={`ccode-anchor-topleft ccode-float-surface absolute w-80 rounded-lg border border-field${exiting ? " ccode-exiting" : ""}`}
+        className={`ccode-anchor-topleft ccode-float-surface ccode-composer-popover absolute w-80 overflow-hidden${exiting ? " ccode-exiting" : ""}`}
       >
         <div className="max-h-[min(30rem,70vh)] overflow-y-auto">
           {chats.length > 0 && (

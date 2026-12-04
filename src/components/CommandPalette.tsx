@@ -63,8 +63,8 @@ import { RUN_CARET_LABEL } from "../run-caret";
 import { projectOfCwd } from "../start-page";
 import { isScratchCwd } from "../quick-chat";
 import { IS_WINDOWS } from "../hotkeys";
-import { isDevPreviewUpdate } from "../app-update";
-import { setDevUpdatePreview } from "../app-update-install";
+import { appUpdateRailLabel, isDevPreviewUpdate } from "../app-update";
+import { setDevUpdatePreview, useAppUpdateInstall } from "../app-update-install";
 import { toggleDevInboxPreview, useDevInboxPreview } from "./InboxPopover";
 
 /** 面板里能打开的帮助类弹窗（宿主在 App：反馈表单与 HelpDialogs） */
@@ -191,6 +191,7 @@ export default function CommandPalette({
   const setPage = useAppStore((s) => s.setPage);
   const setSettingsSectionReq = useAppStore((s) => s.setSettingsSectionReq);
   const appUpdate = useAppStore((s) => s.appUpdate);
+  const { installing: updateInstalling, phase: updatePhase, progress: updateProgress } = useAppUpdateInstall();
   const devInboxPreview = useDevInboxPreview();
   const updateSettings = useAppStore((s) => s.updateSettings);
   const settings = useAppStore((s) => s.settings);
@@ -383,8 +384,17 @@ export default function CommandPalette({
                 {
                   cmd: {
                     id: "app-update",
-                    title: `安装 Mesa v${appUpdate.version}`,
+                    title: updateInstalling
+                      ? `正在更新 Mesa v${appUpdate.version}`
+                      : `安装 Mesa v${appUpdate.version}`,
                     group: "快速操作",
+                    hint: updateInstalling
+                      ? appUpdateRailLabel(
+                          updatePhase,
+                          updateProgress?.downloaded ?? 0,
+                          updateProgress?.total ?? null,
+                        )
+                      : undefined,
                     keywords: ["update", "更新", "升级", "安装", "gengxin"],
                   },
                   icon: icon(Download),
@@ -531,7 +541,7 @@ export default function CommandPalette({
           })),
           {
             cmd: {
-              id: "help:guide",
+              id: "help:onboarding",
               title: "上手引导",
               group: "帮助",
               keywords: ["onboarding", "guide", "上手", "引导", "新手", "入门", "第一次", "shangshou"],

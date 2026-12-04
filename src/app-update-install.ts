@@ -13,7 +13,7 @@ import {
 import { useAppStore } from "./store";
 
 /**
- * 应用更新的「下载并安装」：设置 → 更新、帮助菜单的更新弹窗与侧栏底部更新按钮共用。
+ * 应用更新的「下载并安装」：设置 → 更新、帮助菜单的更新弹窗与左下角 Mesa 入口共用。
  * 成功后 relaunch 进新版本；下载失败恢复按钮可重试。重启会杀掉后台无头任务，
  * 安装前先查一遍，有活着的任务必须用户明确点头。失败原因由各入口各自写在卡片里，这里不另弹提示。
  */
@@ -84,8 +84,8 @@ function createDevPreviewUpdate(currentVersion: string): Update {
     date: new Date().toISOString(),
     body: [
       "### 新功能",
-      "- 侧栏底部最右侧新增可更新快捷按钮，点击原地打开更新窗口",
-      "- 侧栏按钮、更新弹窗与设置页实时同步下载 / 安装 / 重启进度",
+      "- 左下角 Mesa 入口与弹出菜单支持可更新提醒，点击原地打开更新窗口",
+      "- 左下角入口、弹出菜单、更新弹窗与设置大窗实时同步下载 / 安装 / 重启进度",
       "",
       "### 开发版预览说明",
       "- 当前为开发版（热更新窗口）模拟更新，点击「下载并安装」仅演示进度动画，不会真的下载、停终端或重启。",
@@ -99,7 +99,7 @@ function createDevPreviewUpdate(currentVersion: string): Update {
   return mock as unknown as Update;
 }
 
-/** 仅开发版可用：开关「发现新版本」完整预览（点亮侧栏底部更新按钮、帮助菜单绿点、收件箱与弹窗） */
+/** 仅开发版可用：开关「发现新版本」完整预览（点亮左下角 Mesa 入口、弹出菜单、顶栏与弹窗） */
 export async function setDevUpdatePreview(on: boolean): Promise<void> {
   if (!import.meta.env.DEV) return;
   if (!on) {

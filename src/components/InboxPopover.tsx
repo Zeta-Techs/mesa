@@ -89,10 +89,6 @@ export default function InboxPopover({
 
   const effectiveTotal = useQueueMode ? flatRows.length : totalCount;
   const bulkLabel = inboxBulkReadLabel(bulkItems.length, effectiveTotal);
-  const showHeader =
-    (useQueueMode ? (queueGroups?.length ?? 0) > 1 : groups.length > 1) ||
-    bulkItems.length > 0 ||
-    devPreviewActive;
 
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === "Escape" && onClose) {
@@ -166,48 +162,49 @@ export default function InboxPopover({
       role="region"
       aria-label="待处理列表"
       onKeyDown={onKeyDown}
-      className={`absolute ${align === "right" ? "right-0" : "left-0"} top-full z-40 mt-1.5 flex max-h-[min(26rem,72vh)] w-[380px] max-w-[90vw] flex-col overflow-hidden rounded-lg border border-field ccode-float-surface ccode-menu-surface focus:outline-none`}
+      className={`ccode-float-surface ccode-composer-popover absolute ${align === "right" ? "right-0" : "left-0"} top-full z-40 mt-1.5 flex max-h-[min(28rem,72vh)] w-[392px] max-w-[90vw] flex-col overflow-hidden focus:outline-none`}
     >
-      {showHeader && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline/80 bg-raised/90 px-2.5 py-1.5 backdrop-blur-md">
-          <span className="flex items-center gap-1.5 text-micro tabular-nums text-l3">
-            <span>共 {effectiveTotal} 条</span>
-            {devPreviewActive && (
-              <span className="rounded-full bg-cta-pill px-1.5 py-px text-micro text-cta-pill-text">
-                开发预览
-              </span>
-            )}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline/75 px-3 py-2">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-l1">
+          <span>待处理</span>
+          <span className="rounded-full bg-l1/[0.06] px-1.5 py-px font-mono text-micro font-medium tabular-nums text-l3">
+            {effectiveTotal}
           </span>
-          <div className="flex items-center gap-1">
-            {devPreviewActive && onExitDevPreview && (
-              <button
-                type="button"
-                onClick={onExitDevPreview}
-                className="rounded px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
-              >
-                退出预览
-              </button>
-            )}
-            {bulkItems.length > 0 && (
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
-                title="一键收起信息类通报（文献 / 可合并 / 待核验 / 手机 / 技能 / 项目助手）；冲突、待确认这类要你拍板的不受影响，被收起的条目状态一变还会回来"
-                aria-label={`${bulkLabel}（仅信息类）`}
-                onClick={() => onDismissBulk(bulkItems)}
-              >
-                <CheckCheck size={12} strokeWidth={1.8} aria-hidden="true" />
-                <span>{bulkLabel}</span>
-              </button>
-            )}
-          </div>
+          {devPreviewActive && (
+            <span className="rounded-full bg-cta-pill px-1.5 py-px text-micro font-normal text-cta-pill-text">
+              开发预览
+            </span>
+          )}
+        </span>
+        <div className="flex items-center gap-1">
+          {devPreviewActive && onExitDevPreview && (
+            <button
+              type="button"
+              onClick={onExitDevPreview}
+              className="rounded-md px-2 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              退出预览
+            </button>
+          )}
+          {bulkItems.length > 0 && (
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+              title="一键收起信息类通报（文献 / 可合并 / 待核验 / 手机 / 技能 / 项目助手）；冲突、待确认这类要你拍板的不受影响，被收起的条目状态一变还会回来"
+              aria-label={`${bulkLabel}（仅信息类）`}
+              onClick={() => onDismissBulk(bulkItems)}
+            >
+              <CheckCheck size={12} strokeWidth={1.8} aria-hidden="true" />
+              <span>{bulkLabel}</span>
+            </button>
+          )}
         </div>
-      )}
+      </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="ccode-rail-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {useQueueMode && queueGroups ? (
           flatRows.length === 0 ? (
-            <p className="px-3 py-5 text-center text-xs text-l4">现在没有待处理事项</p>
+            <p className="px-3 py-6 text-center text-xs text-l4">现在没有待处理事项</p>
           ) : (
             <ul className="p-1.5" aria-label="按项目分组的待处理事项">
               {queueGroups.map((pg, grpIdx) => {
@@ -216,10 +213,10 @@ export default function InboxPopover({
                   <li
                     key={pg.project}
                     className={
-                      grpIdx > 0 ? "mt-1.5 border-t border-hairline/60 pt-1.5" : ""
+                      grpIdx > 0 ? "mt-1.5 border-t border-hairline/70 pt-1.5" : ""
                     }
                   >
-                    <div className="flex items-center justify-between px-2 py-0.5 text-micro">
+                    <div className="flex items-center justify-between px-2.5 pb-1 pt-0.5 text-micro">
                       <span
                         className={
                           isBlockingGroup
@@ -230,7 +227,7 @@ export default function InboxPopover({
                         {pg.project}
                       </span>
                       {pg.rows.length > 1 && (
-                        <span className="tabular-nums text-l4">{pg.rows.length}</span>
+                        <span className="font-mono tabular-nums text-l4">{pg.rows.length}</span>
                       )}
                     </div>
                     <div className="space-y-0.5">
@@ -244,8 +241,8 @@ export default function InboxPopover({
                             data-queue-row={row.key}
                             data-selected={isSelected ? "true" : undefined}
                             onMouseEnter={() => setSelectedKey(row.key)}
-                            className={`group/row flex items-start gap-2 rounded-md px-2 py-1.5 transition-colors ${
-                              isSelected ? "bg-hover" : "hover:bg-hover/70"
+                            className={`group/row flex items-start gap-2.5 rounded-md px-2.5 py-2 transition-colors ${
+                              isSelected ? "ccode-popover-row-active" : "hover:bg-hover/80"
                             }`}
                           >
                             <span
@@ -288,7 +285,7 @@ export default function InboxPopover({
                                       e.stopPropagation();
                                       onAnswerApproval(row, "allow");
                                     }}
-                                    className="ccode-inbox-action-blocking inline-flex h-[22px] shrink-0 items-center justify-center rounded px-1.5 text-micro font-medium transition-colors"
+                                    className="ccode-inbox-action-blocking inline-flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-micro font-medium transition-colors"
                                   >
                                     允许一次
                                   </button>
@@ -298,7 +295,7 @@ export default function InboxPopover({
                                       e.stopPropagation();
                                       onAnswerApproval(row, "deny");
                                     }}
-                                    className="inline-flex h-[22px] shrink-0 items-center justify-center rounded border border-field bg-strip px-1.5 text-micro text-l2 transition-colors hover:bg-inset hover:text-l1"
+                                    className="inline-flex h-6 shrink-0 items-center justify-center rounded-md border border-hairline bg-l1/[0.03] px-2 text-micro text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
                                   >
                                     拒绝
                                   </button>
@@ -318,7 +315,7 @@ export default function InboxPopover({
                                           onDismiss(row.item);
                                         }
                                       }}
-                                      className="hidden size-5 items-center justify-center rounded text-l4 hover:bg-inset hover:text-l1 focus:flex group-hover/row:flex group-focus-within/row:flex"
+                                      className="hidden size-6 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1 focus:flex group-hover/row:flex group-focus-within/row:flex"
                                     >
                                       <X size={12} strokeWidth={1.8} aria-hidden="true" />
                                     </button>
@@ -330,10 +327,10 @@ export default function InboxPopover({
                                       if (onOpenQueueRow) onOpenQueueRow(row);
                                       else if (row.kind === "inbox") onRunAction(row.item);
                                     }}
-                                    className={`inline-flex h-[22px] shrink-0 items-center justify-center rounded px-1.5 text-micro transition-colors ${
+                                    className={`inline-flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-micro transition-colors ${
                                       isBlocking
                                         ? "ccode-inbox-action-blocking font-medium"
-                                        : "border border-field bg-strip text-l2 hover:bg-inset hover:text-l1"
+                                        : "border border-hairline bg-l1/[0.03] text-l2 hover:border-field hover:bg-hover hover:text-l1"
                                     }`}
                                   >
                                     {row.kind === "review" ? "去验收" : row.item.actionLabel}
@@ -351,7 +348,7 @@ export default function InboxPopover({
             </ul>
           )
         ) : (
-          <ul className="p-1">
+          <ul className="p-1.5">
             {groups.map((group, groupIndex) => {
               const groupUrgency = inboxUrgencyOf(group.items[0]?.key ?? "");
               const isBlockingGroup = groupUrgency === "blocking";
@@ -359,10 +356,10 @@ export default function InboxPopover({
                 <li
                   key={group.category}
                   className={
-                    groupIndex > 0 ? "mt-1 border-t border-hairline/60 pt-1" : ""
+                    groupIndex > 0 ? "mt-1.5 border-t border-hairline/70 pt-1.5" : ""
                   }
                 >
-                  <div className="flex items-center justify-between px-2 py-0.5 text-micro">
+                  <div className="flex items-center justify-between px-2.5 pb-1 pt-0.5 text-micro">
                     <span
                       className={
                         isBlockingGroup ? "font-medium text-l2" : "text-l3"
@@ -371,19 +368,19 @@ export default function InboxPopover({
                       {group.label}
                     </span>
                     {group.items.length > 1 && (
-                      <span className="tabular-nums text-l4">
+                      <span className="font-mono tabular-nums text-l4">
                         {group.items.length}
                       </span>
                     )}
                   </div>
-                  <div className="space-y-px">
+                  <div className="space-y-0.5">
                     {group.items.map((item) => {
                       const urgency = inboxUrgencyOf(item.key);
                       const isBlocking = urgency === "blocking";
                       return (
                         <div
                           key={item.key}
-                          className="group/row flex items-start gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-hover"
+                          className="group/row flex items-start gap-2.5 rounded-md px-2.5 py-2 transition-colors hover:bg-hover/80"
                         >
                           <span
                             aria-hidden="true"
@@ -413,7 +410,7 @@ export default function InboxPopover({
                                 e.stopPropagation();
                                 onDismiss(item);
                               }}
-                              className="hidden size-5 items-center justify-center rounded text-l4 hover:bg-inset hover:text-l1 focus:flex group-hover/row:flex group-focus-within/row:flex"
+                              className="hidden size-6 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1 focus:flex group-hover/row:flex group-focus-within/row:flex"
                             >
                               <X size={12} strokeWidth={1.8} aria-hidden="true" />
                             </button>
@@ -423,10 +420,10 @@ export default function InboxPopover({
                                 e.stopPropagation();
                                 onRunAction(item);
                               }}
-                              className={`inline-flex h-[22px] shrink-0 items-center justify-center rounded px-1.5 text-micro transition-colors ${
+                              className={`inline-flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-micro transition-colors ${
                                 isBlocking
                                   ? "ccode-inbox-action-blocking font-medium"
-                                  : "border border-field bg-strip text-l2 hover:bg-inset hover:text-l1"
+                                  : "border border-hairline bg-l1/[0.03] text-l2 hover:border-field hover:bg-hover hover:text-l1"
                               }`}
                             >
                               {item.actionLabel}
@@ -444,9 +441,30 @@ export default function InboxPopover({
       </div>
 
       {useQueueMode && flatRows.length > 0 && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-hairline/70 bg-inset/40 px-2.5 py-1 text-micro text-l4">
-          <span>
-            J/K 移动 · 回车处理{hasAnyInlineApproval ? " · A 允许 · R 拒绝" : ""} · E 收起
+        <div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-hairline/75 bg-l1/[0.02] px-3 py-1.5 text-micro text-l4">
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-hairline bg-l1/[0.04] px-1 py-px font-mono text-micro text-l3">J/K</kbd>
+            移动
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-hairline bg-l1/[0.04] px-1 py-px font-mono text-micro text-l3">↵</kbd>
+            处理
+          </span>
+          {hasAnyInlineApproval && (
+            <>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-hairline bg-l1/[0.04] px-1 py-px font-mono text-micro text-l3">A</kbd>
+                允许
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-hairline bg-l1/[0.04] px-1 py-px font-mono text-micro text-l3">R</kbd>
+                拒绝
+              </span>
+            </>
+          )}
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-hairline bg-l1/[0.04] px-1 py-px font-mono text-micro text-l3">E</kbd>
+            收起
           </span>
         </div>
       )}

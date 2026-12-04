@@ -23,6 +23,7 @@ const HINT_KEY = "ccode.navIslandHintSeen";
 
 export default function TopNavCapsule({
   page,
+  settingsOpen = false,
   onPage,
   onQuickChat,
   onRestore,
@@ -34,6 +35,8 @@ export default function TopNavCapsule({
   onExpandedChange,
 }: {
   page: string;
+  /** 悬浮设置大窗是否打开（设置改为聊天层浮层后不改 page，岛上高亮单独读它） */
+  settingsOpen?: boolean;
   onPage: (id: string) => void;
   onQuickChat: () => void;
   onRestore: () => void;
@@ -268,7 +271,7 @@ export default function TopNavCapsule({
         <span className="ccode-top-nav-separator" aria-hidden="true" />
       )}
       {bottomItems.map((item) => {
-        const active = page === item.id;
+        const active = item.id === "settings" ? settingsOpen : page === item.id;
         return (
           <button
             key={item.id}

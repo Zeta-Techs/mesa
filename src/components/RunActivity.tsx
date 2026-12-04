@@ -88,7 +88,7 @@ export function RunActivityButton({
         className={
           variant === "island"
             ? `ccode-top-nav-item shrink-0 ${summary.tone === "confirm" ? "text-warn-text" : ""}`
-            : `flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro hover:bg-hover hover:text-l1 ${
+            : `flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro transition-colors hover:bg-hover hover:text-l1 ${
                 summary.tone === "confirm" ? "text-warn-text" : "text-l3"
               }`
         }
@@ -192,7 +192,7 @@ function RunActivityPanel({
         onKeyDown={onKeyDown}
         onClick={(e) => e.stopPropagation()}
         style={pos}
-        className={`ccode-anchor-topleft ccode-float-surface absolute w-80 rounded-lg border border-field${exiting ? " ccode-exiting" : ""}`}
+        className={`ccode-anchor-topleft ccode-float-surface ccode-composer-popover absolute w-80 overflow-hidden${exiting ? " ccode-exiting" : ""}`}
       >
         <div className="flex h-10 items-center gap-1.5 px-3">
           <span className="text-xs font-medium text-l1">正在运行</span>

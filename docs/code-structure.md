@@ -284,7 +284,7 @@ types.ts                   # 共享 DTO 与小闭集总表（全前端 100+ 文�
 components/BackgroundTasksPanel.tsx  # 设置页「后台任务」卡（SettingsPage 唯一挂载）：active_background_runs 2 秒轮询列 Mesa 替你跑的无头 Agent（定时任务、起名摘要等），run_cancel 停单条——给无头任务一个人能停的出口，不用干等超时（tests/background-tasks-panel.test.ts）
   components/ChatBetaBadge.tsx # 聊天层说明（useChatBeta + ChatBetaNotes）：仅在兼容模式（测试版/简化）或本机 CLI 新于核对版本时在模型菜单右上角显示统一 Info 图标，提供版本提醒与「改用终端模式打开 / 切到终端」兜底；正常原生聊天不常驻
   components/HelpDialogs.tsx # 帮助菜单三个内容弹窗：诊断与日志（日志按级别筛/计数/复制 + 导出诊断包 → 附到反馈）、检查更新（打开即查；状态/更新说明/下载进度/安装，安装走 useAppUpdateInstall）、关于（图标/版本复制/更新状态只读 store/仓库与许可入口，许可页同弹窗切换）；快捷键速查曾短暂存在后按「不与命令面板/设置/说明书重复」删除（2026-10-12）
-  components/InboxPopover.tsx # 顶栏「待处理」胶囊（macOS / Windows）与页内条（Linux）共用的收件箱下拉列表（P1w 升级接管拍板队列）：按项目分组、行内允许/拒绝、悬停收起、键盘 J/K/↑/↓/Enter/A/R/E/Esc、统一 ccode-menu-surface 材质与粘性表头，含开发版预览开关（tests/expert-teams-ui.test.ts）
+  components/InboxPopover.tsx # 顶栏「待处理」胶囊（macOS / Windows）与页内条（Linux）共用的收件箱下拉列表（P1w 升级接管拍板队列）：按项目分组、行内允许/拒绝、悬停收起、键盘 J/K/↑/↓/Enter/A/R/E/Esc、统一 ccode-composer-popover 材质与常驻顶栏计数头，含开发版预览开关（tests/inbox-popover-ui.test.ts、tests/expert-teams-ui.test.ts）
   use-inbox-queue.ts         # 待处理浮层拍板队列 hook（P1w）：合并收件箱 + pending_review 待验收目标，浮层打开时订阅 chat_channel_snapshot / chat-channel-* 提供行内审批与模块级 5 秒撤销窗口
   components/ThirdPartyNotices.tsx # 「开源许可与致谢」内容区（帮助→关于、设置→关于共用）：致谢与数据来源（Markdown 阅读版式，许可全文收进 details，链接交系统浏览器）/ 组件许可（可搜索）两页签；清单读一次进程内缓存
   third-party-notices.ts     # 随包许可清单解析纯逻辑：依赖表拆组拆行（跳过代码块里的 ##、丢弃文件头生成说明）+ 按名字/许可搜索（tests/third-party-notices.test.ts 含真文件格式守卫）
@@ -812,7 +812,7 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
                              #   sched: = 「定时任务」类（其他巡检待评审 / 自动暂停，不进一键已读；2026-10-23）；
                              #   phone: 类别（从手机添加还没处理的）与 update: 一样由 store.ts visibleInboxItems 现算合并
   app-update.ts              # 应用自更新展示纯逻辑：收件箱字段/合并、检查失败文案、http(s) 代理、下载 → 安装 → 重启分段文案、上次检查时刻
-  app-update-install.ts      # 「下载并安装」hook（设置→更新与帮助菜单更新弹窗共用）：先查后台任务要人点头、进度累计（每 100ms 刷一次）并报所在段；失败只回 error 由入口写在卡片里；先 download 再存回放 + prepare_app_exit 收尾，最后 install + relaunch；模块级闸防双下载
+  app-update-install.ts      # 「下载并安装」hook（设置→更新、帮助菜单更新弹窗、左下角 Mesa 入口与隐藏侧栏顶栏共用）：先查后台任务要人点头、进度累计（每 100ms 刷一次）并报所在段；失败只回 error 由入口写在卡片里；先 download 再存回放 + prepare_app_exit 收尾，最后 install + relaunch；模块级闸防双下载
   diagnostics.ts             # 前端诊断：WebGL 探针/软件渲染判定、monaco 取消拒绝识别、诊断包前端采集；应用日志展示纯逻辑（UTC→本机时间、错误/警告短标、计数、复制文本）（tests/diagnostics.test.ts）
                              # （tests/app-update.test.ts）；真正 check()/安装在 store.ts
   chat-step-drag.ts          # 侧栏把对话拖进某一步的纯逻辑（2026-11-20，tests/chat-step-drag.test.ts）：能不能拖（工作区 / 精读 / 内部对话不给）、⋯ 能不能移出、

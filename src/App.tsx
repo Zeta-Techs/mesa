@@ -8,12 +8,14 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  CircleArrowUp,
   CircleHelp,
   Command,
   Compass,
   ExternalLink,
   Info,
   ListTree,
+  LoaderCircle,
   Megaphone,
   PanelLeft,
   RefreshCw,
@@ -74,9 +76,12 @@ import {
   APP_UPDATE_FOCUS_RECHECK_MS,
   APP_UPDATE_RECHECK_INTERVAL_MS,
   APP_UPDATE_RECHECK_TICK_MS,
+  appUpdateRailLabel,
+  appUpdateRailTooltip,
   shouldRecheckAppUpdate,
 } from "./app-update";
-import { isAppUpdateInstallInFlight } from "./app-update-install";
+import { isAppUpdateInstallInFlight, useAppUpdateInstall } from "./app-update-install";
+import UpdateProgressBar from "./components/UpdateProgressBar";
 import { useRouteWatch } from "./route-watch";
 import { bulkReadableItems, groupInbox, inboxHighestUrgency } from "./inbox";
 import {
@@ -189,7 +194,7 @@ function RailTooltip({
 }: {
   label: string;
   collapsed: boolean;
-  /** 展开态底部图标排：没有文字，悬停常显名字、往上弹（下面是窗口底边） */
+  /** 非收起态下仍希望悬停提示向上弹出时使用（底部贴边控件） */
   up?: boolean;
   children: React.ReactNode;
 }) {
@@ -258,7 +263,7 @@ function RelayToasts(props: {
           ...props.toasts.filter((t) => t.id !== raised),
         ];
   return (
-    <div className="pointer-events-none fixed bottom-16 right-4 z-50 flex w-80 flex-col gap-1">
+    <div className="pointer-events-none fixed bottom-16 right-4 z-50 flex w-80 flex-col gap-1.5">
       {ordered.map((t) => {
         const actionable = Boolean(
           t.collect || (t.choices && t.choices.length > 0),
@@ -267,12 +272,12 @@ function RelayToasts(props: {
         return (
           <div
             key={t.id}
-            className={`pointer-events-auto rounded-md border px-3 py-1.5 text-xs leading-5 shadow-lg ${
+            className={`ccode-float-surface ccode-composer-popover pointer-events-auto px-3.5 py-2.5 text-xs leading-5 ${
               t.kind === "err"
-                ? "border-err-text/40 bg-rail text-err-text"
+                ? "border-err-text/45 text-err-text"
                 : t.kind === "attention"
-                  ? "border-cta-bd bg-rail text-l2"
-                  : "border-hairline bg-rail text-l2"
+                  ? "border-cta-bd/60 text-l2"
+                  : "text-l2"
             }`}
             onMouseEnter={() => setRaised(t.id)}
             onMouseLeave={() => setRaised((cur) => (cur === t.id ? null : cur))}
@@ -283,12 +288,12 @@ function RelayToasts(props: {
               >
                 {t.text}
                 {open && t.detail ? (
-                  <span className="block text-micro text-l4">{t.detail}</span>
+                  <span className="mt-0.5 block text-micro leading-4 text-l4">{t.detail}</span>
                 ) : null}
               </span>
               <button
                 type="button"
-                className="shrink-0 text-l4 hover:text-l1"
+                className="flex size-5 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
                 aria-label="关闭"
                 onClick={() => props.onDismiss(t.id)}
               >
@@ -296,12 +301,12 @@ function RelayToasts(props: {
               </button>
             </div>
             {open && t.choices && t.choices.length > 0 ? (
-              <div className="mt-1 flex flex-col gap-1">
+              <div className="mt-2 flex flex-col gap-1">
                 {t.choices.map((c, i) => (
                   <button
                     key={`${c.title}-${i}`}
                     type="button"
-                    className="rounded-sm border border-cta-bd bg-cta px-2 py-0.5 text-left text-micro text-cta-text hover:brightness-110"
+                    className="rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-left text-micro font-medium text-cta-text transition-opacity hover:brightness-110"
                     onClick={() => props.onCollect({ ...t, collect: c })}
                   >
                     收进「{c.title.slice(0, 28)}」
@@ -311,7 +316,7 @@ function RelayToasts(props: {
             ) : open && t.collect ? (
               <button
                 type="button"
-                className="mt-1 rounded-sm border border-cta-bd bg-cta px-2 py-0.5 text-micro text-cta-text hover:brightness-110"
+                className="mt-2 rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text transition-opacity hover:brightness-110"
                 onClick={() => props.onCollect(t)}
               >
                 收进「{t.collect.title.slice(0, 24)}」
@@ -385,6 +390,623 @@ function openRailSearch() {
   const st = useAppStore.getState();
   if ((st.chromeHidden || st.navCollapsed) && !st.railPeekOpen) st.setRailSearchHost(true);
   st.requestRailSearch();
+}
+
+/** 菜单项键盘上下循环聚焦（帮助菜单与左下角 Mesa 弹出菜单共用） */
+function handleMenuArrowKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+  if (
+    e.key !== "ArrowDown" &&
+    e.key !== "ArrowUp" &&
+    e.key !== "Home" &&
+    e.key !== "End"
+  ) {
+    return;
+  }
+  e.preventDefault();
+  const items = Array.from(
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+  );
+  if (!items.length) return;
+  const idx = items.indexOf(document.activeElement as HTMLElement);
+  const next =
+    e.key === "Home"
+      ? items[0]
+      : e.key === "End"
+        ? items[items.length - 1]
+        : e.key === "ArrowDown"
+          ? items[(idx + 1 + items.length) % items.length]
+          : items[(idx - 1 + items.length) % items.length];
+  next.focus();
+}
+
+/** 侧栏完全隐藏（灵动岛模式）时顶栏右侧的更新胶囊 + 帮助下拉菜单；独立组件订阅下载进度，避免 100ms 刷屏重绘整棵 App */
+function TopbarHelpControl({
+  open,
+  rootRef,
+  onToggle,
+  onClose,
+  onOpenFeedback,
+  onOpenHelpDialog,
+  onOpenHelpUrl,
+}: {
+  open: boolean;
+  rootRef: React.RefObject<HTMLDivElement | null>;
+  onToggle: () => void;
+  onClose: () => void;
+  onOpenFeedback: () => void;
+  onOpenHelpDialog: (kind: HelpDialogKind) => void;
+  onOpenHelpUrl: (url: string) => void;
+}) {
+  const appUpdateVersion = useAppStore((s) => s.appUpdate?.version ?? null);
+  const { installing, phase: installPhase, progress: installProgress } = useAppUpdateInstall();
+  const updateShort = appUpdateVersion
+    ? appUpdateRailLabel(
+        installing ? installPhase : null,
+        installProgress?.downloaded ?? 0,
+        installProgress?.total ?? null,
+      )
+    : null;
+  const updateTip = appUpdateVersion
+    ? appUpdateRailTooltip(
+        appUpdateVersion,
+        installing ? installPhase : null,
+        installProgress?.downloaded ?? 0,
+        installProgress?.total ?? null,
+      )
+    : null;
+
+  return (
+    <div className="relative flex items-center gap-1" ref={rootRef}>
+      {appUpdateVersion && updateShort && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenHelpDialog("update");
+          }}
+          title={updateTip ?? `Mesa v${appUpdateVersion} 可更新`}
+          aria-label={updateTip ?? `Mesa v${appUpdateVersion} 可更新`}
+          className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro font-medium tabular-nums transition-opacity hover:opacity-90 ${
+            installing
+              ? "bg-cta-pill text-cta-pill-text"
+              : "bg-ok text-ok-text"
+          }`}
+        >
+          {installing ? (
+            <LoaderCircle
+              size={12}
+              strokeWidth={2}
+              aria-hidden="true"
+              className="animate-spin motion-reduce:animate-none"
+            />
+          ) : (
+            <CircleArrowUp size={12} strokeWidth={1.8} aria-hidden="true" />
+          )}
+          <span>{installing ? updateShort : `更新 v${appUpdateVersion}`}</span>
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onToggle}
+        title={updateTip ? `帮助（${updateTip}）` : "帮助"}
+        aria-label="帮助"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        className={`relative flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+          open ? "bg-hover text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+        }`}
+      >
+        <CircleHelp size={15} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+        {appUpdateVersion && (
+          <span
+            className={`absolute right-1 top-1 size-1.5 rounded-full ${
+              installing ? "bg-cta animate-pulse motion-reduce:animate-none" : "bg-ok-text"
+            }`}
+            aria-hidden="true"
+          />
+        )}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="帮助菜单"
+          onKeyDown={handleMenuArrowKeyDown}
+          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-40 mt-1.5 w-64 p-1.5"
+        >
+          {HELP_MENU.map((group, gIdx) => (
+            <div key={group.label}>
+              {gIdx > 0 && <div className="mx-1.5 my-1 h-px bg-hairline/75" />}
+              <div className="px-2.5 pb-0.5 pt-1 text-micro text-l4">{group.label}</div>
+              <div className="space-y-0.5">
+                {group.items.map((item) => (
+                  <button
+                    key={item.text}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      if (item.feedback) {
+                        onClose();
+                        onOpenFeedback();
+                      } else if (item.guide) {
+                        onClose();
+                        openOnboardingGuide();
+                      } else if (item.url) {
+                        onOpenHelpUrl(item.url);
+                      } else if (item.dialog) {
+                        onClose();
+                        onOpenHelpDialog(item.dialog);
+                      }
+                    }}
+                    className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-xs text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                  >
+                    <item.icon
+                      size={13}
+                      strokeWidth={1.6}
+                      className="shrink-0 text-l3"
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0 flex-1 truncate">{item.text}</span>
+                    {item.url && (
+                      <ExternalLink
+                        size={11}
+                        strokeWidth={1.6}
+                        className="shrink-0 text-l4"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {item.dialog === "update" && appUpdateVersion && updateShort && (
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px font-mono text-micro tabular-nums ${
+                          installing
+                            ? "bg-cta-pill text-cta-pill-text"
+                            : "bg-ok text-ok-text"
+                        }`}
+                      >
+                        {installing ? (
+                          <LoaderCircle
+                            size={10}
+                            strokeWidth={2.2}
+                            aria-hidden="true"
+                            className="animate-spin motion-reduce:animate-none"
+                          />
+                        ) : (
+                          <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
+                        )}
+                        {installing ? updateShort : `v${appUpdateVersion}`}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 侧栏左下角单入口 + 向上弹出菜单（图 1 风格）：收拢连接/技能/MCP/用量、悬浮设置大窗、实时更新进度与帮助反馈；
+ *  独立组件订阅下载进度，避免更新下载每 100ms 刷新时带动整棵 App 重绘 */
+function RailLauncher({
+  collapsed,
+  page,
+  appVersion,
+  open,
+  view,
+  rootRef,
+  onToggle,
+  onClose,
+  onSetView,
+  onNavigate,
+  onOpenSettings,
+  onOpenFeedback,
+  onOpenHelpDialog,
+  onOpenHelpUrl,
+}: {
+  collapsed: boolean;
+  page: string;
+  appVersion: string | null;
+  open: boolean;
+  view: "root" | "help";
+  rootRef: React.RefObject<HTMLDivElement | null>;
+  onToggle: () => void;
+  onClose: () => void;
+  onSetView: (view: "root" | "help") => void;
+  onNavigate: (id: string) => void;
+  onOpenSettings: () => void;
+  onOpenFeedback: () => void;
+  onOpenHelpDialog: (kind: HelpDialogKind) => void;
+  onOpenHelpUrl: (url: string) => void;
+}) {
+  const settings = useAppStore((s) => s.settings);
+  const appUpdateVersion = useAppStore((s) => s.appUpdate?.version ?? null);
+  const { installing, phase: installPhase, progress: installProgress } = useAppUpdateInstall();
+
+  const resourceItems = NAV_GROUPS.find((g) => g.label === "资源")!.items;
+  const activeToolItem = resourceItems.find((n) => n.id === page) ?? null;
+  const shortcutFor = (id: string): string => {
+    if (settings?.hotkeyPageSwitch === false) return "";
+    const def = PAGE_HOTKEY_DEFS.find((p) => p.id === id);
+    const combo = settings?.hotkeyPages?.[id] ?? def?.combo ?? "";
+    return combo ? comboLabel(combo) : "";
+  };
+  const settingsCombo = comboLabel("mod+,");
+  const isLight = isLightTheme(settings?.theme ?? "");
+  const updateShort = appUpdateVersion
+    ? appUpdateRailLabel(
+        installing ? installPhase : null,
+        installProgress?.downloaded ?? 0,
+        installProgress?.total ?? null,
+      )
+    : null;
+  const updateTip = appUpdateVersion
+    ? appUpdateRailTooltip(
+        appUpdateVersion,
+        installing ? installPhase : null,
+        installProgress?.downloaded ?? 0,
+        installProgress?.total ?? null,
+      )
+    : null;
+
+  return (
+    <div
+      ref={rootRef}
+      data-rail-bar
+      className={`relative shrink-0 border-t border-hairline/75 ${
+        collapsed ? "px-1.5 py-2" : "px-2 py-2"
+      }`}
+    >
+      <RailTooltip
+        label={updateTip ?? "Mesa · 工具与设置"}
+        collapsed={collapsed}
+      >
+        <button
+          type="button"
+          data-rail-launcher
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label="Mesa 工具与设置"
+          title={!collapsed && updateTip ? updateTip : undefined}
+          onClick={onToggle}
+          className={`flex items-center rounded-md text-left transition-colors ${
+            collapsed
+              ? "mx-auto size-9 justify-center"
+              : "h-9 w-full gap-2.5 px-2"
+          } ${
+            open || activeToolItem
+              ? "ccode-popover-row-active text-l1"
+              : "text-l2 hover:bg-hover hover:text-l1"
+          }`}
+        >
+          <span className="relative flex size-6 shrink-0 items-center justify-center rounded-md border border-hairline/85 bg-l1/[0.05]">
+            <MesaMark light={isLight} className="h-3 w-auto" />
+            {appUpdateVersion && (
+              <span
+                aria-hidden="true"
+                className={`absolute -right-0.5 -top-0.5 size-2 rounded-full border border-rail ${
+                  installing
+                    ? "bg-cta animate-pulse motion-reduce:animate-none"
+                    : "bg-ok-text"
+                }`}
+              />
+            )}
+          </span>
+          {!collapsed && (
+            <>
+              <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
+                <span className="text-sm font-medium text-l1">Mesa</span>
+                <span className="truncate text-micro text-l4">
+                  {activeToolItem
+                    ? activeToolItem.label
+                    : appVersion
+                      ? `v${appVersion}`
+                      : "工具与设置"}
+                </span>
+              </span>
+              {appUpdateVersion && updateShort && (
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-micro font-medium tabular-nums ${
+                    installing
+                      ? "bg-cta-pill text-cta-pill-text"
+                      : "bg-ok text-ok-text"
+                  }`}
+                >
+                  {installing ? (
+                    <LoaderCircle
+                      size={10}
+                      strokeWidth={2.2}
+                      aria-hidden="true"
+                      className="animate-spin motion-reduce:animate-none"
+                    />
+                  ) : (
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
+                  )}
+                  {updateShort}
+                </span>
+              )}
+              <ChevronUp
+                size={13}
+                strokeWidth={1.6}
+                aria-hidden="true"
+                className={`shrink-0 text-l4 transition-transform duration-150 ${
+                  open ? "rotate-180 text-l2" : ""
+                }`}
+              />
+            </>
+          )}
+        </button>
+      </RailTooltip>
+
+      {open && (
+        <div
+          role="menu"
+          aria-label={view === "help" ? "帮助菜单" : "Mesa 工具与设置"}
+          onKeyDown={handleMenuArrowKeyDown}
+          className={`ccode-float-surface ccode-composer-popover absolute z-50 p-1.5 text-sm ${
+            collapsed
+              ? "bottom-2 left-full ml-2 w-60"
+              : "bottom-full left-2 right-2 mb-2 min-w-[14.5rem]"
+          }`}
+        >
+          {view === "root" ? (
+            <>
+              <div className="flex items-center justify-between gap-2 px-2.5 pb-1.5 pt-1 text-micro text-l4">
+                <span className="truncate font-mono tabular-nums">
+                  Mesa{appVersion ? ` · v${appVersion}` : ""}
+                </span>
+              </div>
+              {appUpdateVersion && updateShort && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onClose();
+                      onOpenHelpDialog("update");
+                    }}
+                    className={`flex w-full flex-col gap-1.5 rounded-md px-2.5 py-2 text-left outline-none transition-colors ${
+                      installing
+                        ? "bg-cta-pill/70 text-l1 hover:bg-cta-pill focus-visible:bg-cta-pill"
+                        : "bg-ok text-l1 hover:brightness-105 focus-visible:brightness-105"
+                    }`}
+                  >
+                    <span className="flex w-full items-center gap-2 text-xs font-medium">
+                      {installing ? (
+                        <LoaderCircle
+                          size={14}
+                          strokeWidth={2}
+                          aria-hidden="true"
+                          className="shrink-0 animate-spin text-cta motion-reduce:animate-none"
+                        />
+                      ) : (
+                        <CircleArrowUp
+                          size={14}
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                          className="shrink-0 text-ok-text"
+                        />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">
+                        {installing
+                          ? `正在更新到 v${appUpdateVersion}`
+                          : `发现新版本 v${appUpdateVersion}`}
+                      </span>
+                      <span
+                        className={`shrink-0 font-mono text-micro tabular-nums ${
+                          installing ? "text-cta-pill-text" : "text-ok-text"
+                        }`}
+                      >
+                        {installing ? updateShort : "去更新"}
+                      </span>
+                    </span>
+                    {installing && installPhase && (
+                      <UpdateProgressBar
+                        downloaded={installProgress?.downloaded ?? 0}
+                        total={installProgress?.total ?? null}
+                        done={installPhase !== "downloading"}
+                      />
+                    )}
+                  </button>
+                  <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
+                </>
+              )}
+              <div className="space-y-0.5">
+                {resourceItems.map((n) => {
+                  const active = page === n.id;
+                  const shortcut = shortcutFor(n.id);
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onClose();
+                        onNavigate(n.id);
+                      }}
+                      className={`flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none transition-colors ${
+                        active
+                          ? "ccode-popover-row-active font-medium text-l1"
+                          : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                      }`}
+                    >
+                      <n.Icon
+                        size={15}
+                        strokeWidth={1.6}
+                        aria-hidden="true"
+                        className={`shrink-0 ${active ? "text-nav-accent" : "text-l3"}`}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{n.label}</span>
+                      {active ? (
+                        <Check
+                          size={14}
+                          strokeWidth={2.2}
+                          aria-hidden="true"
+                          className="shrink-0 text-cta-pill-text"
+                        />
+                      ) : (
+                        shortcut && (
+                          <span className="shrink-0 font-mono text-micro text-l4">
+                            {shortcut}
+                          </span>
+                        )
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onClose();
+                    onOpenSettings();
+                  }}
+                  className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                >
+                  <NAV_ICONS.settings
+                    size={15}
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                    className="shrink-0 text-l3"
+                  />
+                  <span className="min-w-0 flex-1 truncate">设置</span>
+                  <span className="shrink-0 font-mono text-micro text-l4">
+                    {settingsCombo}
+                  </span>
+                </button>
+              </div>
+              <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => onSetView("help")}
+                  className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                >
+                  <CircleHelp
+                    size={15}
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                    className="shrink-0 text-l3"
+                  />
+                  <span className="min-w-0 flex-1 truncate">帮助</span>
+                  {appUpdateVersion && (
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 shrink-0 rounded-full ${
+                        installing ? "bg-cta animate-pulse motion-reduce:animate-none" : "bg-ok-text"
+                      }`}
+                    />
+                  )}
+                  <ChevronRight
+                    size={13}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                    className="shrink-0 text-l4"
+                  />
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onClose();
+                    onOpenFeedback();
+                  }}
+                  className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                >
+                  <Megaphone
+                    size={15}
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                    className="shrink-0 text-l3"
+                  />
+                  <span className="min-w-0 flex-1 truncate">发送反馈</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => onSetView("root")}
+                className="flex h-7 w-full items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+              >
+                <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
+                <span>帮助与支持</span>
+              </button>
+              <div className="mx-1.5 my-1 h-px bg-hairline/80" />
+              <div className="space-y-0.5">
+                {HELP_MENU.map((group, gIdx) => (
+                  <div key={group.label}>
+                    {gIdx > 0 && <div className="mx-1.5 my-1 h-px bg-hairline/75" />}
+                    {group.items
+                      .filter((item) => !item.feedback)
+                      .map((item) => (
+                        <button
+                          key={item.text}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onClose();
+                            if (item.guide) {
+                              openOnboardingGuide();
+                            } else if (item.url) {
+                              onOpenHelpUrl(item.url);
+                            } else if (item.dialog) {
+                              onOpenHelpDialog(item.dialog);
+                            }
+                          }}
+                          className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                        >
+                          <item.icon
+                            size={14}
+                            strokeWidth={1.6}
+                            aria-hidden="true"
+                            className="shrink-0 text-l3"
+                          />
+                          <span className="min-w-0 flex-1 truncate">{item.text}</span>
+                          {item.dialog === "update" && appUpdateVersion && updateShort && (
+                            <span
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px font-mono text-micro tabular-nums ${
+                                installing
+                                  ? "bg-cta-pill text-cta-pill-text"
+                                  : "bg-ok text-ok-text"
+                              }`}
+                            >
+                              {installing && (
+                                <LoaderCircle
+                                  size={10}
+                                  strokeWidth={2.2}
+                                  aria-hidden="true"
+                                  className="animate-spin motion-reduce:animate-none"
+                                />
+                              )}
+                              {installing ? updateShort : `v${appUpdateVersion}`}
+                            </span>
+                          )}
+                          {item.url && (
+                            <ExternalLink
+                              size={12}
+                              strokeWidth={1.6}
+                              aria-hidden="true"
+                              className="shrink-0 text-l4"
+                            />
+                          )}
+                        </button>
+                      ))}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function App() {
@@ -756,7 +1378,7 @@ function App() {
   useEffect(() => {
     if (!titleInboxOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setTitleInboxOpen(false);
+      if (e.key === "Escape" && !e.defaultPrevented) setTitleInboxOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -787,7 +1409,6 @@ function App() {
   }, []);
   // 帮助菜单的三个内容弹窗（HelpDialogs）：诊断与日志 / 检查更新 / 关于
   const [helpDialog, setHelpDialog] = useState<HelpDialogKind | null>(null);
-  const appUpdateVersion = useAppStore((s) => s.appUpdate?.version ?? null);
   // 帮助菜单/收件箱下拉的包裹层 ref：「点外面关闭」要放行菜单与触发钮自身的按下
   const helpRootRef = useRef<HTMLDivElement | null>(null);
   const inboxRootRef = useRef<HTMLDivElement | null>(null);
@@ -1702,128 +2323,6 @@ function App() {
 
   // 方案 C 单层贯通顶栏：展开侧栏时顶栏按侧栏宽度无缝切分为「左玻璃顶 + 右画布顶」
   const expandedRail = !chromeHidden && !collapsed;
-  const renderHelpControl = (place: "topbar" | "rail") => (
-    <div className="relative flex items-center" ref={helpRootRef}>
-      <button
-        type="button"
-        onClick={() => {
-          setHelpOpen((v) => !v);
-          setTitleInboxOpen(false);
-        }}
-        title={appUpdateVersion ? `帮助（v${appUpdateVersion} 可更新）` : "帮助"}
-        aria-label="帮助"
-        aria-expanded={helpOpen}
-        aria-haspopup="menu"
-        className={`relative flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-          helpOpen ? "bg-hover text-l1" : "text-l3 hover:bg-hover hover:text-l1"
-        }`}
-      >
-        <CircleHelp
-          size={15}
-          strokeWidth={1.5}
-          className="shrink-0"
-          aria-hidden="true"
-        />
-        {appUpdateVersion && (
-          <span
-            className="absolute right-1 top-1 size-1.5 rounded-full bg-ok-text"
-            aria-hidden="true"
-          />
-        )}
-      </button>
-      {helpOpen && (
-        <div
-          role="menu"
-          aria-label="帮助菜单"
-          onKeyDown={(e) => {
-            if (
-              e.key !== "ArrowDown" &&
-              e.key !== "ArrowUp" &&
-              e.key !== "Home" &&
-              e.key !== "End"
-            )
-              return;
-            e.preventDefault();
-            const items = Array.from(
-              e.currentTarget.querySelectorAll<HTMLElement>(
-                '[role="menuitem"]',
-              ),
-            );
-            if (!items.length) return;
-            const idx = items.indexOf(
-              document.activeElement as HTMLElement,
-            );
-            const next =
-              e.key === "Home"
-                ? items[0]
-                : e.key === "End"
-                  ? items[items.length - 1]
-                  : e.key === "ArrowDown"
-                    ? items[(idx + 1 + items.length) % items.length]
-                    : items[(idx - 1 + items.length) % items.length];
-            next.focus();
-          }}
-          className={`absolute z-40 w-64 rounded-lg border border-field ccode-float-surface ccode-menu-surface p-1 ${
-            place === "rail"
-              ? "bottom-full left-0 mb-2"
-              : "right-0 top-full mt-1.5"
-          }`}
-        >
-          {HELP_MENU.map((group) => (
-            <div key={group.label}>
-              <div className="px-2.5 pb-0.5 pt-1.5 text-micro text-l3">
-                {group.label}
-              </div>
-              {group.items.map((item) => (
-                <button
-                  key={item.text}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    if (item.feedback) {
-                      setHelpOpen(false);
-                      setFeedbackOpen(true);
-                    } else if (item.guide) {
-                      setHelpOpen(false);
-                      openOnboardingGuide();
-                    } else if (item.url) {
-                      openHelpUrl(item.url);
-                    } else if (item.dialog) {
-                      setHelpOpen(false);
-                      setHelpDialog(item.dialog);
-                    }
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs text-l2 hover:bg-hover hover:text-l1"
-                >
-                  <item.icon
-                    size={13}
-                    strokeWidth={1.6}
-                    className="shrink-0 text-l3"
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0 flex-1">{item.text}</span>
-                  {item.url && (
-                    <ExternalLink
-                      size={11}
-                      strokeWidth={1.6}
-                      className="shrink-0 text-l3"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {item.dialog === "update" && appUpdateVersion && (
-                    <span className="flex shrink-0 items-center gap-1 text-micro text-l3">
-                      <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
-                      v{appUpdateVersion} 可更新
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 
   return (
     <BootGate ready={bootDataReady || bootCapReached}>
@@ -1936,12 +2435,27 @@ function App() {
                 className="ccode-titlebar-side flex h-full min-w-0 flex-1 items-center gap-1.5"
               />
               <div className="ccode-titlebar-side relative z-3 ml-auto flex shrink-0 items-center gap-1">
-                {chromeHidden && renderHelpControl("topbar")}
+                {chromeHidden && (
+                  <TopbarHelpControl
+                    open={helpOpen}
+                    rootRef={helpRootRef}
+                    onToggle={() => {
+                      setHelpOpen((v) => !v);
+                      setTitleInboxOpen(false);
+                      setRailMenuOpen(false);
+                    }}
+                    onClose={() => setHelpOpen(false)}
+                    onOpenFeedback={() => setFeedbackOpen(true)}
+                    onOpenHelpDialog={(kind) => setHelpDialog(kind)}
+                    onOpenHelpUrl={openHelpUrl}
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     setHelpOpen(false);
                     setTitleInboxOpen(false);
+                    setRailMenuOpen(false);
                     setPaletteOpen(true);
                   }}
                   title={`打开命令面板（${paletteComboLabel}）`}
@@ -1960,10 +2474,11 @@ function App() {
                       type="button"
                       onClick={() => {
                         setHelpOpen(false);
+                        setRailMenuOpen(false);
                         setTitleInboxOpen((v) => !v);
                       }}
                       aria-expanded={titleInboxOpen}
-                      className={`flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro ${
+                      className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro ${
                         inboxUrgency === "blocking"
                           ? "ccode-titlebar-inbox-pill"
                           : inboxUrgency === "decide"
@@ -2062,6 +2577,7 @@ function App() {
             {chromeHidden && (
               <TopNavCapsule
                 page={page}
+                settingsOpen={settingsOpen}
                 onPage={(p) => useAppStore.getState().goEntry(p)}
                 onQuickChat={() => void openQuickChat()}
                 onRestore={exitChromeHidden}
@@ -2333,332 +2849,31 @@ function App() {
                   </div>
                 )}
 
-                {/* 左下角单入口 + 向上弹出菜单（图 1 风格）：收拢连接/技能/MCP/用量、悬浮设置大窗与帮助反馈 */}
-                {(() => {
-                  const resourceItems = NAV_GROUPS.find((g) => g.label === "资源")!.items;
-                  const activeToolItem = resourceItems.find((n) => n.id === page) ?? null;
-                  const shortcutFor = (id: string): string => {
-                    if (settings?.hotkeyPageSwitch === false) return "";
-                    const def = PAGE_HOTKEY_DEFS.find((p) => p.id === id);
-                    const combo = settings?.hotkeyPages?.[id] ?? def?.combo ?? "";
-                    return combo ? comboLabel(combo) : "";
-                  };
-                  const settingsCombo = comboLabel("mod+,");
-                  const isLight = isLightTheme(settings?.theme ?? "");
-                  const closeMenu = () => {
+                {/* 左下角单入口 + 向上弹出菜单（图 1 风格）：收拢连接/技能/MCP/用量、悬浮设置大窗、实时更新进度与帮助反馈 */}
+                <RailLauncher
+                  collapsed={collapsed}
+                  page={page}
+                  appVersion={appVersion}
+                  open={railMenuOpen}
+                  view={railMenuView}
+                  rootRef={railMenuRootRef}
+                  onToggle={() => {
+                    setRailMenuOpen((v) => !v);
+                    setRailMenuView("root");
+                    setTitleInboxOpen(false);
+                    setHelpOpen(false);
+                  }}
+                  onClose={() => {
                     setRailMenuOpen(false);
                     setRailMenuView("root");
-                  };
-                  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-                    if (
-                      e.key !== "ArrowDown" &&
-                      e.key !== "ArrowUp" &&
-                      e.key !== "Home" &&
-                      e.key !== "End"
-                    )
-                      return;
-                    e.preventDefault();
-                    const items = Array.from(
-                      e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-                    );
-                    if (!items.length) return;
-                    const idx = items.indexOf(document.activeElement as HTMLElement);
-                    const next =
-                      e.key === "Home"
-                        ? items[0]
-                        : e.key === "End"
-                          ? items[items.length - 1]
-                          : e.key === "ArrowDown"
-                            ? items[(idx + 1 + items.length) % items.length]
-                            : items[(idx - 1 + items.length) % items.length];
-                    next.focus();
-                  };
-                  return (
-                    <div
-                      ref={railMenuRootRef}
-                      data-rail-bar
-                      className={`relative shrink-0 border-t border-hairline/75 ${
-                        collapsed ? "px-1.5 py-2" : "px-2 py-2"
-                      }`}
-                    >
-                      <RailTooltip
-                        label={
-                          appUpdateVersion
-                            ? `Mesa（v${appUpdateVersion} 可更新）· 工具与设置`
-                            : "Mesa · 工具与设置"
-                        }
-                        collapsed={collapsed}
-                      >
-                        <button
-                          type="button"
-                          data-rail-launcher
-                          aria-haspopup="menu"
-                          aria-expanded={railMenuOpen}
-                          aria-label="Mesa 工具与设置"
-                          onClick={() => {
-                            setRailMenuOpen((v) => !v);
-                            setRailMenuView("root");
-                            setTitleInboxOpen(false);
-                            setHelpOpen(false);
-                          }}
-                          className={`flex items-center rounded-md text-left transition-colors ${
-                            collapsed
-                              ? "mx-auto size-9 justify-center"
-                              : "h-9 w-full gap-2.5 px-2"
-                          } ${
-                            railMenuOpen || activeToolItem
-                              ? "ccode-popover-row-active text-l1"
-                              : "text-l2 hover:bg-hover hover:text-l1"
-                          }`}
-                        >
-                          <span className="relative flex size-6 shrink-0 items-center justify-center rounded-md border border-hairline/85 bg-l1/[0.05]">
-                            <MesaMark light={isLight} className="h-3 w-auto" />
-                            {appUpdateVersion && (
-                              <span
-                                aria-hidden="true"
-                                className="absolute -right-0.5 -top-0.5 size-2 rounded-full border border-rail bg-ok-text"
-                              />
-                            )}
-                          </span>
-                          {!collapsed && (
-                            <>
-                              <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
-                                <span className="text-sm font-medium text-l1">Mesa</span>
-                                <span className="truncate text-micro text-l4">
-                                  {activeToolItem
-                                    ? activeToolItem.label
-                                    : appUpdateVersion
-                                      ? "有更新"
-                                      : appVersion
-                                        ? `v${appVersion}`
-                                        : "工具与设置"}
-                                </span>
-                              </span>
-                              <ChevronUp
-                                size={13}
-                                strokeWidth={1.6}
-                                aria-hidden="true"
-                                className={`shrink-0 text-l4 transition-transform duration-150 ${
-                                  railMenuOpen ? "rotate-180 text-l2" : ""
-                                }`}
-                              />
-                            </>
-                          )}
-                        </button>
-                      </RailTooltip>
-
-                      {railMenuOpen && (
-                        <div
-                          role="menu"
-                          aria-label={railMenuView === "help" ? "帮助菜单" : "Mesa 工具与设置"}
-                          onKeyDown={onMenuKeyDown}
-                          className={`ccode-float-surface ccode-composer-popover absolute z-50 p-1.5 text-sm ${
-                            collapsed
-                              ? "bottom-2 left-full ml-2 w-60"
-                              : "bottom-full left-2 right-2 mb-2 min-w-[14.5rem]"
-                          }`}
-                        >
-                          {railMenuView === "root" ? (
-                            <>
-                              <div className="flex items-center justify-between gap-2 px-2.5 pb-1.5 pt-1 text-micro text-l4">
-                                <span className="truncate font-mono tabular-nums">
-                                  Mesa{appVersion ? ` · v${appVersion}` : ""}
-                                </span>
-                                {appUpdateVersion && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      closeMenu();
-                                      setHelpDialog("update");
-                                    }}
-                                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ok-bg px-2 py-0.5 text-micro font-medium text-ok-text transition-opacity hover:opacity-85"
-                                  >
-                                    <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
-                                    更新 v{appUpdateVersion}
-                                  </button>
-                                )}
-                              </div>
-                              <div className="space-y-0.5">
-                                {resourceItems.map((n) => {
-                                  const active = page === n.id;
-                                  const shortcut = shortcutFor(n.id);
-                                  return (
-                                    <button
-                                      key={n.id}
-                                      type="button"
-                                      role="menuitem"
-                                      onClick={() => {
-                                        closeMenu();
-                                        setPage(n.id);
-                                      }}
-                                      className={`flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none transition-colors ${
-                                        active
-                                          ? "ccode-popover-row-active font-medium text-l1"
-                                          : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                                      }`}
-                                    >
-                                      <n.Icon
-                                        size={15}
-                                        strokeWidth={1.6}
-                                        aria-hidden="true"
-                                        className={`shrink-0 ${active ? "text-nav-accent" : "text-l3"}`}
-                                      />
-                                      <span className="min-w-0 flex-1 truncate">{n.label}</span>
-                                      {active ? (
-                                        <Check
-                                          size={14}
-                                          strokeWidth={2.2}
-                                          aria-hidden="true"
-                                          className="shrink-0 text-cta-pill-text"
-                                        />
-                                      ) : (
-                                        shortcut && (
-                                          <span className="shrink-0 font-mono text-micro text-l4">
-                                            {shortcut}
-                                          </span>
-                                        )
-                                      )}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
-                              <div className="space-y-0.5">
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    closeMenu();
-                                    setSettingsOpen(true);
-                                  }}
-                                  className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                                >
-                                  <NAV_ICONS.settings
-                                    size={15}
-                                    strokeWidth={1.6}
-                                    aria-hidden="true"
-                                    className="shrink-0 text-l3"
-                                  />
-                                  <span className="min-w-0 flex-1 truncate">设置</span>
-                                  <span className="shrink-0 font-mono text-micro text-l4">
-                                    {settingsCombo}
-                                  </span>
-                                </button>
-                              </div>
-                              <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
-                              <div className="space-y-0.5">
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => setRailMenuView("help")}
-                                  className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                                >
-                                  <CircleHelp
-                                    size={15}
-                                    strokeWidth={1.6}
-                                    aria-hidden="true"
-                                    className="shrink-0 text-l3"
-                                  />
-                                  <span className="min-w-0 flex-1 truncate">帮助</span>
-                                  {appUpdateVersion && (
-                                    <span
-                                      aria-hidden="true"
-                                      className="size-1.5 shrink-0 rounded-full bg-ok-text"
-                                    />
-                                  )}
-                                  <ChevronRight
-                                    size={13}
-                                    strokeWidth={1.8}
-                                    aria-hidden="true"
-                                    className="shrink-0 text-l4"
-                                  />
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    closeMenu();
-                                    setFeedbackOpen(true);
-                                  }}
-                                  className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                                >
-                                  <Megaphone
-                                    size={15}
-                                    strokeWidth={1.6}
-                                    aria-hidden="true"
-                                    className="shrink-0 text-l3"
-                                  />
-                                  <span className="min-w-0 flex-1 truncate">发送反馈</span>
-                                </button>
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => setRailMenuView("root")}
-                                className="flex h-7 w-full items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                              >
-                                <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
-                                <span>帮助与支持</span>
-                              </button>
-                              <div className="mx-1.5 my-1 h-px bg-hairline/80" />
-                              <div className="space-y-0.5">
-                                {HELP_MENU.map((group, gIdx) => (
-                                  <div key={group.label}>
-                                    {gIdx > 0 && <div className="mx-1.5 my-1 h-px bg-hairline/75" />}
-                                    {group.items
-                                      .filter((item) => !item.feedback)
-                                      .map((item) => (
-                                        <button
-                                          key={item.text}
-                                          type="button"
-                                          role="menuitem"
-                                          onClick={() => {
-                                            closeMenu();
-                                            if (item.guide) {
-                                              openOnboardingGuide();
-                                            } else if (item.url) {
-                                              openHelpUrl(item.url);
-                                            } else if (item.dialog) {
-                                              setHelpDialog(item.dialog);
-                                            }
-                                          }}
-                                          className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                                        >
-                                          <item.icon
-                                            size={14}
-                                            strokeWidth={1.6}
-                                            aria-hidden="true"
-                                            className="shrink-0 text-l3"
-                                          />
-                                          <span className="min-w-0 flex-1 truncate">{item.text}</span>
-                                          {item.dialog === "update" && appUpdateVersion && (
-                                            <span className="shrink-0 rounded-full bg-ok-bg px-1.5 py-px font-mono text-micro text-ok-text">
-                                              v{appUpdateVersion}
-                                            </span>
-                                          )}
-                                          {item.url && (
-                                            <ExternalLink
-                                              size={12}
-                                              strokeWidth={1.6}
-                                              aria-hidden="true"
-                                              className="shrink-0 text-l4"
-                                            />
-                                          )}
-                                        </button>
-                                      ))}
-                                  </div>
-                                ))}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
+                  }}
+                  onSetView={setRailMenuView}
+                  onNavigate={(id) => setPage(id)}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                  onOpenFeedback={() => setFeedbackOpen(true)}
+                  onOpenHelpDialog={(kind) => setHelpDialog(kind)}
+                  onOpenHelpUrl={openHelpUrl}
+                />
                 {!collapsed && (
                   <div
                     role="separator"
@@ -2870,12 +3085,12 @@ function App() {
             窗口激活时有待确认就出现在右下角，点「去处理」直达终端标签 */}
           {confirmHint && (
             <div className="pointer-events-none fixed bottom-5 right-5 z-100 flex flex-col items-end">
-              <div className="pointer-events-auto flex items-center gap-2.5 rounded-lg border border-field bg-raised px-3.5 py-2.5 shadow-lg">
+              <div className="ccode-float-surface ccode-composer-popover pointer-events-auto flex items-center gap-2.5 px-3.5 py-2.5">
                 {/* 等确认的琥珀光标放在最前（原先是一颗闪的黄点）：夹在句子中间读成破折号 */}
                 <RunCaret state="confirm" decorative />
                 <button
                   type="button"
-                  className="min-w-0 text-left text-sm text-l1 hover:text-cta"
+                  className="min-w-0 text-left text-sm text-l1 transition-colors hover:text-cta"
                   onClick={() => {
                     setPage("terminal");
                     setFocusTabReq(confirmHint.tabId);
@@ -2890,7 +3105,7 @@ function App() {
                 <button
                   type="button"
                   aria-label="关闭提醒"
-                  className="ml-1 shrink-0 rounded px-1 text-l4 hover:bg-hover hover:text-l1"
+                  className="ml-1 flex size-5 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
                   onClick={() => setConfirmHint(null)}
                 >
                   ×

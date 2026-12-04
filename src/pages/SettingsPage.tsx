@@ -9,6 +9,7 @@ import {
   HardDrive,
   Info,
   Keyboard,
+  LoaderCircle,
   MessageSquare,
   Palette,
   SlidersHorizontal,
@@ -124,6 +125,7 @@ import {
 import { enableCodexWinSandbox } from "../components/CodexWinSandboxNotice";
 import {
   appUpdateCheckedAtLabel,
+  appUpdateRailLabel,
   appUpdateStatusHint,
   isDevPreviewUpdate,
 } from "../app-update";
@@ -4360,7 +4362,7 @@ export default function SettingsPage({
           <>
             <Row
               label="预览可更新状态"
-              hint="只在开发版：模拟发现新版本，在侧栏底部、帮助菜单、弹窗和本页完整预览更新按钮与下载流程，不会真的下载或重启"
+              hint="只在开发版：模拟发现新版本，在左下角 Mesa 入口、弹出菜单、更新弹窗和本页完整预览更新提示与下载流程，不会真的下载或重启"
             >
               <button
                 type="button"
@@ -4812,7 +4814,9 @@ export default function SettingsPage({
                 className={`${rowActionClass} mr-1 shrink-0`}
                 onClick={() => setActiveSection("update")}
               >
-                v{appUpdate.version} 可更新 · 去安装
+                {installing
+                  ? `正在更新到 v${appUpdate.version} · ${appUpdateRailLabel(installPhase, installProgress?.downloaded ?? 0, installProgress?.total ?? null)}`
+                  : `v${appUpdate.version} 可更新 · 去安装`}
               </button>
             )}
             <button
@@ -4953,9 +4957,28 @@ export default function SettingsPage({
                       />
                       <span className="min-w-0 truncate">{label}</span>
                       {id === "update" && appUpdate && (
-                        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-micro text-ok-text">
-                          <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
-                          可更新
+                        <span
+                          className={`ml-auto inline-flex shrink-0 items-center gap-1 text-micro tabular-nums ${
+                            installing ? "text-cta-pill-text" : "text-ok-text"
+                          }`}
+                        >
+                          {installing ? (
+                            <LoaderCircle
+                              size={11}
+                              strokeWidth={2}
+                              aria-hidden="true"
+                              className="animate-spin motion-reduce:animate-none"
+                            />
+                          ) : (
+                            <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
+                          )}
+                          {installing
+                            ? appUpdateRailLabel(
+                                installPhase,
+                                installProgress?.downloaded ?? 0,
+                                installProgress?.total ?? null,
+                              )
+                            : "可更新"}
                         </span>
                       )}
                     </button>
@@ -5007,7 +5030,42 @@ export default function SettingsPage({
                 <MesaMark light={isLight} className="h-2.5 w-auto" />
               </span>
               <span className="font-medium text-l3">Mesa</span>
-              {appVersion && <span className="ml-auto font-mono tabular-nums text-l4">v{appVersion}</span>}
+              {appUpdate ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveSection("update")}
+                  title={
+                    installing
+                      ? `正在更新到 v${appUpdate.version}`
+                      : `发现新版本 v${appUpdate.version}，点击前往更新`
+                  }
+                  className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-micro tabular-nums transition-opacity hover:opacity-85 ${
+                    installing
+                      ? "bg-cta-pill text-cta-pill-text"
+                      : "bg-ok text-ok-text"
+                  }`}
+                >
+                  {installing ? (
+                    <LoaderCircle
+                      size={10}
+                      strokeWidth={2.2}
+                      aria-hidden="true"
+                      className="animate-spin motion-reduce:animate-none"
+                    />
+                  ) : (
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
+                  )}
+                  {installing
+                    ? appUpdateRailLabel(
+                        installPhase,
+                        installProgress?.downloaded ?? 0,
+                        installProgress?.total ?? null,
+                      )
+                    : `v${appUpdate.version}`}
+                </button>
+              ) : (
+                appVersion && <span className="ml-auto font-mono tabular-nums text-l4">v{appVersion}</span>
+              )}
             </div>
           </div>
         </aside>

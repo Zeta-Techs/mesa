@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { filterCommands, matchedKeyword, scoreCommand, type PaletteCommand } from "../src/command-palette.ts";
 
@@ -67,4 +68,13 @@ test("matchedKeyword：标题没命中才报别名，标题命中或没查询返
   assert.equal(matchedKeyword(RICH[5], "代理"), "代理");
   assert.equal(matchedKeyword(RICH[5], "网络"), null);
   assert.equal(matchedKeyword(RICH[5], ""), null);
+});
+
+test("CommandPalette 静态命令 id 不可重复（避免 Map 覆盖导致上手引导误跳说明书）", () => {
+  const src = readFileSync(new URL("../src/components/CommandPalette.tsx", import.meta.url), "utf8");
+  const ids = [...src.matchAll(/cmd:\s*\{\s*id:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(ids.includes("help:onboarding"), "缺少上手引导命令 id");
+  assert.ok(ids.includes("help:guide"), "缺少产品说明书命令 id");
+  const dupes = ids.filter((id, i) => ids.indexOf(id) !== i);
+  assert.deepEqual(dupes, [], `CommandPalette 存在重复命令 id：${dupes.join(", ")}`);
 });

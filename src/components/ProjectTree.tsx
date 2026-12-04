@@ -3639,7 +3639,7 @@ export function TitlebarProjectChip({
   return (
     <div
       ref={anchorRef}
-      className={`flex h-6 min-w-0 shrink items-center rounded-md ${
+      className={`flex h-7 min-w-0 shrink items-center rounded-md transition-colors ${
         sw.isOpen ? "bg-hover" : ""
       }`}
     >
@@ -3656,7 +3656,7 @@ export function TitlebarProjectChip({
               : `回到「${name}」`
             : "选择项目"
         }
-        className="flex h-6 min-w-0 shrink items-center gap-1.5 rounded-l-md pl-2 pr-1 text-micro text-l2 hover:bg-hover hover:text-l1"
+        className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-l-md pl-2 pr-1 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
       >
         <Folder size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
         <span className="min-w-0 truncate">{name ?? "选择项目"}</span>
@@ -3667,7 +3667,7 @@ export function TitlebarProjectChip({
         aria-label="切换项目"
         aria-haspopup="dialog"
         aria-expanded={sw.isOpen}
-        className="flex h-6 shrink-0 items-center rounded-r-md px-1 text-l3 hover:bg-hover hover:text-l1"
+        className="flex h-7 shrink-0 items-center rounded-r-md px-1 text-l3 transition-colors hover:bg-hover hover:text-l1"
       >
         <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
       </button>
@@ -3829,7 +3829,7 @@ function ProjectSwitchPanel({
         onKeyDown={onKeyDown}
         onClick={(e) => e.stopPropagation()}
         style={pos}
-        className={`ccode-anchor-topleft ccode-float-surface absolute flex w-72 flex-col rounded-lg border border-field${exiting ? " ccode-exiting" : ""}`}
+        className={`ccode-anchor-topleft ccode-float-surface ccode-composer-popover absolute flex w-72 flex-col overflow-hidden${exiting ? " ccode-exiting" : ""}`}
       >
         <div className="flex h-10 shrink-0 items-center gap-1.5 px-3">
           <span className="text-xs font-medium text-l1">项目</span>

@@ -37,7 +37,7 @@ import {
   type AppLogEntry,
 } from "../diagnostics";
 import { feedbackEnvLine } from "../feedback";
-import { appUpdateCheckedAtLabel, isDevPreviewUpdate } from "../app-update";
+import { appUpdateCheckedAtLabel, appUpdateRailLabel, isDevPreviewUpdate } from "../app-update";
 import { setDevUpdatePreview, useAppUpdateInstall } from "../app-update-install";
 import { REPO_URL } from "../help-links";
 import { revealFolderLabel } from "../path-utils";
@@ -394,7 +394,7 @@ export function HelpUpdateDialog({ open, onClose }: { open: boolean; onClose: ()
           }
         >
           {isPreview
-            ? `当前 v${appUpdate.currentVersion}。开发版模拟预览，点击「下载并安装」仅演示进度（可随时关窗看侧栏按钮同步），不会真的下载或重启。`
+            ? `当前 v${appUpdate.currentVersion}。开发版模拟预览，点击「下载并安装」仅演示进度（可随时关窗看左下角 Mesa 入口与菜单同步进度），不会真的下载或重启。`
             : `当前 v${appUpdate.currentVersion}。安装完成后 Mesa 会自动重启，进行中的对话请先保存。`}
         </StatusBlock>
         {installing && phase && (
@@ -596,6 +596,7 @@ export function HelpAboutDialog({
   const appUpdate = useAppStore((s) => s.appUpdate);
   const status = useAppStore((s) => s.appUpdateStatus);
   const iconStyle = useAppStore((s) => s.settings?.appIconStyle);
+  const { installing, phase: installPhase, progress: installProgress } = useAppUpdateInstall();
 
   useEffect(() => {
     if (open) setView("about");
@@ -629,7 +630,12 @@ export function HelpAboutDialog({
 
   // 更新状态只读 store（启动时已查过），不在这里发请求；点一下进检查更新弹窗
   const updateState = appUpdate
-    ? { dot: "bg-ok-text", text: `v${appUpdate.version} 可更新` }
+    ? installing
+      ? {
+          dot: "bg-cta",
+          text: `正在更新到 v${appUpdate.version} · ${appUpdateRailLabel(installPhase, installProgress?.downloaded ?? 0, installProgress?.total ?? null)}`,
+        }
+      : { dot: "bg-ok-text", text: `v${appUpdate.version} 可更新` }
     : status === "none"
       ? { dot: "bg-l4", text: "已是最新版本" }
       : status === "error"
