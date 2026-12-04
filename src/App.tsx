@@ -2484,7 +2484,7 @@ function App() {
               data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
               className={`flex h-full min-w-0 flex-1 items-center gap-2 ${
                 expandedRail
-                  ? `pl-4 ${page === "workspaces" ? "bg-rail2" : "bg-canvas"} ${
+                  ? `pl-4 ${page === "workspaces" ? "bg-rail2" : page === "terminal" ? "bg-chat-canvas" : "bg-canvas"} ${
                       page === "terminal" ? "border-b border-hairline" : ""
                     }`
                   : "pl-1"

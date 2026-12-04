@@ -29,7 +29,7 @@ export default function ChatSearch({ messages, request, hasOlder, loadingOlder, 
     setSelected(hits[(position + delta + hits.length) % hits.length].key);
   }
   const button = "flex size-8 shrink-0 items-center justify-center rounded-md text-l2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta disabled:opacity-40";
-  return <div role="search" aria-label="搜索聊天" className="shrink-0 border-b border-hairline bg-canvas px-3 py-1.5">
+  return <div role="search" aria-label="搜索聊天" className="shrink-0 border-b border-hairline bg-chat-canvas px-3 py-1.5">
     <div className="flex items-center gap-1.5">
       <Search size={14} className="shrink-0 text-l3" aria-hidden="true" />
       <input ref={ref} aria-label="搜索聊天内容" placeholder="搜索消息、命令和输出" value={query}

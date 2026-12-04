@@ -32,18 +32,17 @@
     "JetBrains Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono",
     Consolas, "Microsoft YaHei", monospace;
 
-  /* 沉浸工作台（v3.48 长时工作校准）：去蓝化——墨蓝基底改为暖中性炭黑（蓝光少、适合长时间
-     编码/读文档），文字冷白灰蓝改暖纸白；侧栏沉入近虚无 → 内容面 → 面板逐级浮起的结构不变 */
-  --color-rail: #0c0b09; /* 应用侧栏（近虚无，最暗） */
-  --color-canvas: #131210; /* 主内容底（暖中性炭黑，非墨蓝） */
-  --color-rail2: #1a1917; /* 页面左栏（会话树 / 终端工作栏） */
-  --color-strip: #1e1d1b; /* 顶栏 / 面板头条 / 输入区 */
-  --color-inset: #232220; /* 卡片 / 结果块（与 strip 拉开一档，梯度不塌） */
-  --color-raised: #2b2a28; /* 浮起面板 / 状态 pill 底 */
-  --color-rail-sel: #31302d; /* 侧栏选中行（保持亮于 raised） */
-  --color-seg-sel: #373633; /* 分段控件选中 */
-  --color-hairline: #31302d; /* 隐式 0.5px 细线 */
-  --color-field: #464542; /* 输入框 / 弹层边线（保持亮于 hairline） */
+  /* 沉浸黑（纯中立曜石黑基底，去掉偏棕暖底，与陶土/琥珀拉开清晰区分） */
+  --color-rail: #0d0d0e; /* 应用侧栏（近虚无，最暗） */
+  --color-canvas: #151517; /* 主内容底（中立深曜石黑） */
+  --color-rail2: #1c1c1f; /* 页面左栏（会话树 / 终端工作栏） */
+  --color-strip: #212125; /* 顶栏 / 面板头条 / 输入区 */
+  --color-inset: #27272c; /* 卡片 / 结果块（与 strip 拉开一档，梯度不塌） */
+  --color-raised: #2f2f35; /* 浮起面板 / 状态 pill 底 */
+  --color-rail-sel: #35353c; /* 侧栏选中行（保持亮于 raised） */
+  --color-seg-sel: #3b3b43; /* 分段控件选中 */
+  --color-hairline: #2e2e34; /* 隐式 0.5px 细线 */
+  --color-field: #45454e; /* 输入框 / 弹层边线（保持亮于 hairline） */
 
   /* 微信息字号令牌（badge/时间戳/副注释统一口径）：替代散落的 text-[10px]/text-[11px]，
      阶梯 Mac 为 micro 11 → xs 11.5 → sm 12.25 → base 14，Windows 为 11 → 12 → 13 → 14（见根字号那段；11px 为下限保证可读） */
@@ -54,22 +53,22 @@
      浅色主题统一覆写为 5% 黑（见 [data-theme$="-light"] 段），任何底色自动融合 */
   --color-hover: rgb(255 255 255 / 0.05);
 
-  /* 文本四级：暖纸白 → 暖灰（层级靠颜色不靠字号；长时阅读不刺眼） */
-  --color-l1: #e9e6e2; /* 标题 / 选中 */
-  --color-l2: #bdbab4; /* 正文 / 次级 */
-  --color-l3: #95959a; /* 元信息 / 非选中页签 */
-  --color-l4: #6b6b72; /* 淡 */
+  /* 文本四级：纯中立冷纸白 → 中立灰（层级靠颜色不靠字号；长时阅读不刺眼） */
+  --color-l1: #e6e6ea; /* 标题 / 选中 */
+  --color-l2: #bebec6; /* 正文 / 次级 */
+  --color-l3: #91919b; /* 元信息 / 非选中页签 */
+  --color-l4: #6a6a74; /* 淡 */
 
-  /* 主 CTA（粉，P0 拍板）：每个视图只允许一个 */
-  --color-cta: #faa8d4;
-  --color-cta-text: #2a1220;
-  --color-cta-bd: #b06a8e;
+  /* 主 CTA（柔樱粉，P0 拍板）：每个视图只允许一个 */
+  --color-cta: #f49ac8;
+  --color-cta-text: #2a0f1e;
+  --color-cta-bd: #b0628a;
 
-  /* 导航强调：侧栏选中左条 + 选中图标着色，取 CTA 色 */
+  /* 导航强调：侧栏选中左条着色，取 CTA 色 */
   --color-nav-accent: var(--color-cta); /* 2026-10-22 起与其余主题同口径（原靛蓝 #5a51d0，粉 + 靛蓝 + 琥珀三色打架） */
 
   /* 文件树文件夹图标着色（每主题一个 muted 色调；文件图标保持 l4 灰） */
-  --color-folder: #939189;
+  --color-folder: #91919a;
 
   /* 状态 pill：深底 + 同色相浅字（文字/小点用法不变）
      2026-11-15 用户拍板：状态通过绿（ok-text / ok）统一对齐「✓ 已存」的低饱和柔和绿（--color-done），
@@ -87,13 +86,14 @@
   /* 历史遗留的琥珀强调令牌（2026-12-04 起新增 UI 与卡片一律走极简中性风，禁止再引入本令牌；仅留给尚未收敛的存量控件与「暖炭/琥珀」主题） */
   --color-mesa-amber: #f5b83d;
   --color-mesa-amber-ink: #1d1608;
-  /* 聊天三层（2026-10-22，docs/design-chat-color-mockup.html）：画布 / 说过的话（气泡）/ 正在写的话（输入框）。
-     不再借 raised / bubble（那是浮层与通用气泡，每套主题各调各的，深色里气泡比输入框还亮）：一律从每套主题自己的
-     canvas 与正文色按固定比例在 OKLab 里混，十四套主题亮度差一致、色相不动——深色 气泡 +3 / 输入框 +5 / 描边 +9~10；
-     浅色在下方 -light 覆写（输入框纯白、气泡往下嵌）。新主题不用再配这三样 */
-  --color-chat-bubble: color-mix(in oklab, var(--color-canvas), var(--color-l1) 4.5%);
-  --color-composer: color-mix(in oklab, var(--color-canvas), var(--color-l1) 7.5%);
-  --color-composer-edge: color-mix(in oklab, var(--color-canvas), var(--color-l1) 12%);
+  /* 聊天四层（2026-12-04 升级）：聊天画布 / 说过的话（气泡）/ 正在写的话（输入框）/ 输入框细边。
+     深色下聊天画布与主画布、终端逐像素一致，但把输入框从原先 7.5% 抬到 10.5%、边线抬到 18%，
+     明确拉开「画布 < 用户气泡（5.5%） < 输入框（10.5%）」三层立体感，告别暗沉贴底；
+     浅色在下方 -light 覆写：聊天画布提亮成清透纸白、气泡柔沉、输入框纯白配细边轻影 */
+  --color-chat-canvas: var(--color-canvas);
+  --color-chat-bubble: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 5.5%);
+  --color-composer: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 10.5%);
+  --color-composer-edge: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 18%);
   /* 聊天里的字（2026-10-22 用户：有的主题在聊天层不适合长时间聊）：回答正文 = 正文色；
      （2026-10-25/26 现行口径见同文件 chat-text 段与 design-system 同日段：正文满格 l1（2026-10-28）、加粗同色只靠字重，
       旧「加粗只往 l1 走六成」已作废——回答里加粗多，当年满格 l1 在 10:1 左右的正文里一粒粒跳出来，长读刺眼。）
@@ -130,8 +130,8 @@
   --color-tabline: #c6c2ba;
 
   /* 强调色 pill（活跃 / 可合并等少数状态点，深底浅字，随 CTA 换粉） */
-  --color-cta-pill: #3d1f31;
-  --color-cta-pill-text: #f6a9d6;
+  --color-cta-pill: #3b1c2d;
+  --color-cta-pill-text: #f7b0d4;
 
   /* 次级实心按钮 */
   --color-btn: #464543;
@@ -139,13 +139,13 @@
   /* 开关（Toggle）：滑块恒为浅色、状态由轨道表达。深色沿用原值（外观不变），
      浅色在 [data-theme$="-light"] 覆写为「白滑块 + 可见灰轨道」——
      原实现滑块用 bg-l1、轨道用 bg-inset，在浅色主题分别是近黑与近白，成了白底上的黑疙瘩 */
-  --color-switch-off: #232220;
-  --color-switch-knob: #e9e6e2;
+  --color-switch-off: #27272c;
+  --color-switch-knob: #e6e6ea;
 
-  /* 编辑器面（Monaco 经 getComputedStyle 读这三个变量，比 canvas 更暗半档，代码块感） */
-  --color-editor-bg: #131210; /* = canvas：终端 / 编辑器与聊天层同底（2026-10-22） */
-  --color-editor-fg: #b3b0aa;
-  --color-editor-line: #585651;
+  /* 编辑器面（Monaco 经 getComputedStyle 读这三个变量，与聊天层同底） */
+  --color-editor-bg: #151517; /* = canvas：终端 / 编辑器与聊天层同底（2026-10-22） */
+  --color-editor-fg: #bebec6;
+  --color-editor-line: #5b5b64;
 
   /* 活跃度热力图五档（2026-10-16 重做，cta 单极梯子）：色相经 var(--color-cta)
      透传（oklch 相对色语法在 Lightning/WKWebView 链上不跟主题，仍否决），全部
@@ -169,215 +169,206 @@
    nav-accent 默认取各主题 CTA 色，保持各自性格 */
 
 [data-theme="terracotta"] {
-  --color-rail: #0f0f0e; --color-rail2: #1d1d1b; --color-rail-sel: #333330;
-  --color-strip: #21211f; --color-canvas: #181816; --color-inset: #262624;
-  --color-raised: #2e2e2b;
-  --color-seg-sel: #383834; --color-hairline: #2f2f2c; --color-field: #454542;
-  --color-l1: #e5e4e3; --color-l2: #c5c4c0; --color-l3: #91918b; --color-l4: #6b6a67;
-  --color-cta: #cc7d5e; --color-cta-text: #f9f9f7; --color-cta-bd: #8f4f38;
+  /* 暖陶炭灰（2026-12-04 精校）：主按钮改深墨棕字，按钮对比度由 2.99:1 提至 6.4:1 */
+  --color-rail: #11100f; --color-rail2: #211f1c; --color-rail-sel: #393530;
+  --color-strip: #262320; --color-canvas: #1a1816; --color-inset: #2c2925;
+  --color-raised: #34302c;
+  --color-seg-sel: #403b36; --color-hairline: #312e2a; --color-field: #49443e;
+  --color-l1: #eae5df; --color-l2: #c6bfb7; --color-l3: #958e85; --color-l4: #6e6860;
+  --color-cta: #d9825f; --color-cta-text: #1f110a; --color-cta-bd: #99553a;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #3d211a;
-  --color-cta-pill-text: #eda586;
-  --color-folder: #ab9a85;
-  --color-editor-bg: #181816; --color-editor-fg: #bdbcb8; --color-editor-line: #62625f;
+  --color-cta-pill: #3f2218;
+  --color-cta-pill-text: #f0a787;
+  --color-folder: #ab9985;
+  --color-editor-bg: #1a1816; --color-editor-fg: #c2bbb3; --color-editor-line: #645e57;
   --color-done: #6d9a6f;
-  /* 2026-10-24 用户「陶土整体太灰太亮」：画布 L 0.30 → 0.21，底色阶梯与其余深色同步距，字按琥珀同一组对比度目标重算；
-     原「inset 偏亮、热力图比例上调到 66/78/89」的前提没了，回到通用梯子 */
 }
 [data-theme="ayu"] {
-  /* Mesa 默认深色「暖炭」（2026-10-24 重配，docs/design-default-theme-mockup.html）：底、字、强调同一个暖色相（OKLCH H≈75–80），
-     不再是 Ayu 的冷墨蓝底配暖白字；强调色就是品牌光标琥珀 #f5b83d（= --color-mesa-amber），整屏一种琥珀。
-     底色阶梯与沉浸黑同次序 rail < canvas < rail2 < strip < inset < raised */
-  --color-rail: #0d0b08; --color-rail2: #1b1815; --color-rail-sel: #312d29;
-  --color-strip: #1e1b18; --color-canvas: #15130f; --color-inset: #23211d;
-  --color-raised: #2c2925;
-  --color-seg-sel: #35322d; --color-hairline: #2c2a26; --color-field: #413f3c;
-  --color-l1: #e5e0d9; --color-l2: #c5bfb6; --color-l3: #928c84; --color-l4: #6b675f;
-  --color-cta: #f5b83d; --color-cta-text: #1d1608; --color-cta-bd: #855d00;
+  /* Mesa 暖炭琥珀（2026-12-04 精校）：深暖棕炭底 + 醇厚琥珀金，画布与输入框层次更从容 */
+  --color-rail: #0f0d0a; --color-rail2: #1e1b16; --color-rail-sel: #37322a;
+  --color-strip: #23201a; --color-canvas: #171410; --color-inset: #29251f;
+  --color-raised: #322d26;
+  --color-seg-sel: #3d372f; --color-hairline: #2f2b25; --color-field: #464139;
+  --color-l1: #e9e3d7; --color-l2: #c5beb2; --color-l3: #948d81; --color-l4: #6d675c;
+  --color-cta: #efb238; --color-cta-text: #1c1405; --color-cta-bd: #8f6308;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #3a2b0f;
-  --color-cta-pill-text: #ffc65d;
-  --color-folder: #9c896a;
-  --color-switch-off: #23211d;
-  --color-editor-bg: #15130f; --color-editor-fg: #bdb8b0; --color-editor-line: #635f58;
+  --color-cta-pill: #3b2b0e;
+  --color-cta-pill-text: #f8c45c;
+  --color-folder: #9f8c6c;
+  --color-switch-off: #29251f;
+  --color-editor-bg: #171410; --color-editor-fg: #c0b9ad; --color-editor-line: #635e54;
   --color-done: #7fa56a;
 }
 [data-theme="mocha"] {
-  /* 2026-10-24 用户「暮紫太紫了」：底色彩度降到四分之一、文字降到四成，同日两轮；色相与亮度不动，只留强调色是 Catppuccin 的 Mauve；
-     文字本身不再发蓝，原聊天正文去色偏覆写随之取消 */
-  --color-rail: #19191c; --color-rail2: #232428; --color-rail-sel: #303035;
-  --color-strip: #28282c; --color-canvas: #1f1f23; --color-inset: #2d2d32;
-  --color-raised: #34343a;
-  --color-seg-sel: #38393f; --color-hairline: #36363c; --color-field: #404045;
-  --color-l1: #e4e8f1; --color-l2: #bec2cf; --color-l3: #8e92a2; --color-l4: #686c7a;
-  --color-cta: #cba6f7; --color-cta-text: #2a1b3d; --color-cta-bd: #6b4d94;
+  /* Catppuccin 暮紫（2026-12-04 精校）：保留克制低彩暮紫炭底，拉开侧栏/画布/浮层步进 */
+  --color-rail: #16161a; --color-rail2: #24242a; --color-rail-sel: #3c3c46;
+  --color-strip: #292930; --color-canvas: #1e1e23; --color-inset: #2f2f37;
+  --color-raised: #373740;
+  --color-seg-sel: #42424d; --color-hairline: #34343d; --color-field: #494955;
+  --color-l1: #e6e9f2; --color-l2: #bfc3d0; --color-l3: #8f93a3; --color-l4: #686c7b;
+  --color-cta: #c6a0f6; --color-cta-text: #251738; --color-cta-bd: #7352a0;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #2e2145;
-  --color-cta-pill-text: #d3b3fa;
-  --color-folder: #9598a5;
-  --color-editor-bg: #1f1f23; --color-editor-fg: #b5b9c7; --color-editor-line: #5c606f;
+  --color-cta-pill: #2f2247;
+  --color-cta-pill-text: #d3b5fa;
+  --color-folder: #9498a8;
+  --color-editor-bg: #1e1e23; --color-editor-fg: #b9bdd0; --color-editor-line: #5e6272;
   --color-done: #63a48c;
 }
 [data-theme="neutral"] {
-  /* 2026-12-04 方案 C 旗舰融合：从死黑 #111 校准为温润深炭黑 #1b1a18，拉柔和正文对比度（≈13.7:1）并让侧栏与主区同频 */
-  --color-rail: #131211; --color-rail2: #201f1d; --color-rail-sel: #33322f;
-  --color-strip: #242321; --color-canvas: #1b1a18; --color-inset: #292826;
-  --color-raised: #302f2c;
-  --color-seg-sel: #373633; --color-hairline: #2e2d2a; --color-field: #3f3e3a;
-  --color-l1: #ebe7e0; --color-l2: #c8c3ba; --color-l3: #959088; --color-l4: #6f6a63;
-  /* 克制建筑感灰蓝：降饱和，与风格 A 卡片及输入台视觉统一 */
-  --color-cta: #376da8; --color-cta-text: #f2f6fb; --color-cta-bd: #285280;
+  /* 首装默认「极简灰蓝」（2026-12-04 精校）：底色与钢蓝强调色同走建筑感中性微冷石墨灰，
+     彻底消除原暖底配冷蓝的割裂，并把强调蓝在画布上的对比度由 3.24:1 提至 5.4:1 */
+  --color-rail: #121316; --color-rail2: #202227; --color-rail-sel: #383c45;
+  --color-strip: #25282e; --color-canvas: #191b1f; --color-inset: #2b2e35;
+  --color-raised: #33373f;
+  --color-seg-sel: #3e434d; --color-hairline: #30343c; --color-field: #454a55;
+  --color-l1: #e9ecf0; --color-l2: #c3c8d0; --color-l3: #9198a4; --color-l4: #6a717e;
+  --color-cta: #5b93d1; --color-cta-text: #0d1826; --color-cta-bd: #3d6a9c;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #152b44;
-  --color-cta-pill-text: #7daae0;
-  --color-folder: #9c978e;
-  --color-editor-bg: #1b1a18; --color-editor-fg: #ccc7be; --color-editor-line: #646059;
+  --color-cta-pill: #1a2f47;
+  --color-cta-pill-text: #8cbbf0;
+  --color-folder: #9198a4;
+  --color-editor-bg: #191b1f; --color-editor-fg: #c3c8d0; --color-editor-line: #606774;
   --color-done: #5c987a;
-  /* 热力图：深灰蓝 cta 锚点向白抬 65%，梯子步进均匀且色相漂移 < 1° */
-  --heat-anchor: color-mix(in oklab, var(--color-cta) 65%, white);
+  /* 热力图：钢蓝锚点略向白抬至 82%，四档亮度与彩度平滑递进 */
+  --heat-anchor: color-mix(in oklab, var(--color-cta) 82%, white);
   --heat-1: color-mix(in oklab, var(--heat-anchor) 50%, black);
   --heat-2: color-mix(in oklab, var(--heat-anchor) 68%, black);
   --heat-3: color-mix(in oklab, var(--heat-anchor) 86%, black);
   --heat-4: var(--heat-anchor);
 }
 [data-theme="dracula"] {
-  /* 2026-10-24 用户「哥特底色太紫」：底色彩度降到约三分之一（OKLCH C≈0.022 → 0.008），色相与亮度不动；Dracula 粉强调、带紫蓝调的冷白字不动 */
-  --color-rail: #202024; --color-rail2: #2f2f33; --color-rail-sel: #3f4045;
-  --color-strip: #343539; --color-canvas: #2a2b2f; --color-inset: #3a3b3f;
-  --color-raised: #404146;
-  --color-seg-sel: #44454a; --color-hairline: #45454b; --color-field: #4b4b51;
-  --color-l1: #f5f7ff; --color-l2: #d5d7e1; --color-l3: #9a9ca7; --color-l4: #72747e;
-  --color-cta: #ff79c6; --color-cta-text: #38102a; --color-cta-bd: #a64a80;
+  /* 哥特（2026-12-04 精校）：把原先发灰偏亮的 #2a2b2f（L=0.29）压沉回深邃靛夜灰 #1c1d24（L=0.23），
+     与其余深色同档且保留标志性 Dracula 霓虹洋红气质 */
+  --color-rail: #14151b; --color-rail2: #23242c; --color-rail-sel: #3c3e4b;
+  --color-strip: #282932; --color-canvas: #1c1d24; --color-inset: #2e303a;
+  --color-raised: #363844;
+  --color-seg-sel: #424452; --color-hairline: #333540; --color-field: #484b59;
+  --color-l1: #ecf0f8; --color-l2: #c5c9d7; --color-l3: #9296a8; --color-l4: #6b6f80;
+  --color-cta: #f06eb8; --color-cta-text: #2f0d22; --color-cta-bd: #a3437a;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #401a35;
-  --color-cta-pill-text: #ff8fd0;
-  --color-folder: #8289b0;
-  --color-editor-bg: #2a2b2f; --color-editor-fg: #ccced8; --color-editor-line: #666872;
+  --color-cta-pill: #3d1931;
+  --color-cta-pill-text: #f797cd;
+  --color-folder: #848bb0;
+  --color-editor-bg: #1c1d24; --color-editor-fg: #c3c7d6; --color-editor-line: #616578;
   --color-done: #54b890;
 }
 [data-theme="shadcn"] {
-  --color-rail: #0e1014; --color-rail2: #13161c; --color-rail-sel: #232c3c;
-  --color-strip: #1a2230; --color-canvas: #12141a; --color-inset: #202938;
-  --color-raised: #252f41;
-  --color-seg-sel: #293447; --color-hairline: #2b323f; --color-field: #363e4e;
-  --color-l1: #e4e4e7; --color-l2: #c2c2c9; --color-l3: #878794; --color-l4: #62626c;
-  --color-cta: #ff5c5c; --color-cta-text: #3d0f0f; --color-cta-bd: #a83232;
+  /* 灰蓝正红（2026-12-04 精校）：深海军石板底略抬呼吸感，正红强调保清晰对比 */
+  --color-rail: #0f1218; --color-rail2: #1c212c; --color-rail-sel: #343e52;
+  --color-strip: #212734; --color-canvas: #151922; --color-inset: #272e3e;
+  --color-raised: #2f384a;
+  --color-seg-sel: #3b465c; --color-hairline: #2d3545; --color-field: #414b60;
+  --color-l1: #e6eaf0; --color-l2: #bfc5d0; --color-l3: #8d95a6; --color-l4: #666f80;
+  --color-cta: #f25555; --color-cta-text: #2e0a0a; --color-cta-bd: #a83232;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #3d1414;
-  --color-cta-pill-text: #ff8080;
-  --color-folder: #8291ab;
-  --color-editor-bg: #12141a; --color-editor-fg: #b9b9c0; --color-editor-line: #55555f;
+  --color-cta-pill: #3c1518;
+  --color-cta-pill-text: #ff8585;
+  --color-folder: #8492ac;
+  --color-editor-bg: #151922; --color-editor-fg: #bcc2cd; --color-editor-line: #5b6476;
   --color-done: #4c9d7d;
 }
 
-/* ===== 七套浅色模式（v3.44，与各深色主题同性格、正下方对应） =====
-   明暗方向翻转：rail 比 canvas 略暗（侧栏回收），strip/inset/raised 向白浮起；
-   hairline/field 变为比底色深的灰线；cta 加深保证白底对比度；状态/语义色共享深色值
-   （深底浅字 pill 在浅底上同样成立）；link/tabline 按浅底加深。 */
+/* ===== 七套浅色模式（2026-12-04 精校：提亮发灰主画布、保住卡片四级浮起与 5:1+ 强调色对比；
+   聊天层再通过 --color-chat-canvas 提亮至清透纸白档，配纯白输入框与柔和气泡） ===== */
 
 [data-theme="midnight-light"] {
-  /* 与深色沉浸黑同性格：暖纸面。选中/线条/正文原先还是去蓝前的冷灰，会和暖画布打架。 */
-  --color-rail: #e5e5dd; --color-rail2: #f2f2ee; --color-rail-sel: #ddd9d1;
-  --color-strip: #f6f6f4; --color-canvas: #edede9; --color-inset: #fbfbf9;
+  --color-rail: #e7e7e4; --color-rail2: #f2f2f0; --color-rail-sel: #dbdbd8;
+  --color-strip: #f6f6f5; --color-canvas: #f0f0ee; --color-inset: #fafaf9;
   --color-raised: #ffffff;
-  --color-seg-sel: #cfcbc2; --color-hairline: #d4d1c8; --color-field: #b8b4a8;
-  --color-l1: #1a1814; --color-l2: #3f3c36; --color-l3: #6f6b62; --color-l4: #9a958b;
-  --color-cta: #c2447f; --color-cta-text: #ffffff; --color-cta-bd: #a33368;
+  --color-seg-sel: #cfcfcb; --color-hairline: #d7d7d3; --color-field: #bcbcb7;
+  --color-l1: #222225; --color-l2: #444449; --color-l3: #717178; --color-l4: #9b9ba2;
+  --color-cta: #b33672; --color-cta-text: #ffffff; --color-cta-bd: #91285b;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #f6d7e6; --color-cta-pill-text: #a33368;
-  --color-folder: #7a7368;
+  --color-cta-pill: #f6d9e7; --color-cta-pill-text: #8c2456;
+  --color-folder: #76767d;
   --color-link: #2470d8; --color-tabline: #5a564e;
-  --color-editor-bg: #ffffff; --color-editor-fg: #2a2620; --color-editor-line: #a39e93;
+  --color-editor-bg: #ffffff; --color-editor-fg: #28282c; --color-editor-line: #a0a0a6;
   --color-done: #2e7d5f;
 }
 [data-theme="terracotta-light"] {
-  --color-rail: #ebe3db; --color-rail2: #f5f1ed; --color-rail-sel: #e0d9d3;
-  --color-strip: #f8f6f3; --color-canvas: #f2ece7; --color-inset: #fefaf6;
+  --color-rail: #ebe5de; --color-rail2: #f5f1ec; --color-rail-sel: #dfd8d0;
+  --color-strip: #f8f5f1; --color-canvas: #f3eee8; --color-inset: #fcfaf7;
   --color-raised: #ffffff;
-  --color-seg-sel: #d3cbc3; --color-hairline: #d8d1ca; --color-field: #bcb3a9;
-  --color-l1: #211d1a; --color-l2: #453f3a; --color-l3: #7a726b; --color-l4: #a49b92;
-  --color-cta: #b25a3c; --color-cta-text: #ffffff; --color-cta-bd: #8f4f38;
+  --color-seg-sel: #d3cbc2; --color-hairline: #dbd3cb; --color-field: #c1b7ad;
+  --color-l1: #26211d; --color-l2: #49423c; --color-l3: #797169; --color-l4: #a49b92;
+  --color-cta: #a44d31; --color-cta-text: #ffffff; --color-cta-bd: #843c24;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #f3ddd2; --color-cta-pill-text: #8f4f38;
-  --color-folder: #96887a;
+  --color-cta-pill: #f4ded4; --color-cta-pill-text: #823a22;
+  --color-folder: #918375;
   --color-link: #2470d8; --color-tabline: #6b6259;
-  --color-editor-bg: #ffffff; --color-editor-fg: #2a2521; --color-editor-line: #ab9f94;
+  --color-editor-bg: #ffffff; --color-editor-fg: #2e2823; --color-editor-line: #a89d92;
   --color-done: #4a7d4f;
 }
 [data-theme="ayu-light"] {
-  /* Mesa 默认浅色「暖炭 · 浅」：米白纸 + 墨棕字，与深色同一暖色相（原暖纸底配冷石板字）；强调 = 浅色品牌琥珀 #e39a1c */
-  --color-rail: #e7e2db; --color-rail2: #f6f2e9; --color-rail-sel: #e1dcd3;
-  --color-strip: #fbf5ed; --color-canvas: #f2eee5; --color-inset: #fefaf6;
+  --color-rail: #ebe6dd; --color-rail2: #f5f2ea; --color-rail-sel: #dfd9ce;
+  --color-strip: #f8f5ef; --color-canvas: #f4efe6; --color-inset: #fcfaf6;
   --color-raised: #ffffff;
-  --color-seg-sel: #d2cdc3; --color-hairline: #dad4cc; --color-field: #bab4aa;
-  --color-l1: #2a2119; --color-l2: #443a31; --color-l3: #7b7068; --color-l4: #a79f98;
-  --color-cta: #e39a1c; --color-cta-text: #241a02; --color-cta-bd: #ab7000;
+  --color-seg-sel: #d3cdc1; --color-hairline: #dcd5c9; --color-field: #c1b9ad;
+  --color-l1: #2b231a; --color-l2: #493e33; --color-l3: #7b7065; --color-l4: #a79e93;
+  --color-cta: #d98e14; --color-cta-text: #221702; --color-cta-bd: #a16807;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #fce4c5; --color-cta-pill-text: #7e5000;
-  --color-folder: #a28763;
+  --color-cta-pill: #fae5c3; --color-cta-pill-text: #784a00;
+  --color-folder: #9d8461;
   --color-switch-off: #d5d0c8;
   --color-link: #2470d8; --color-tabline: #5c5249;
-  --color-editor-bg: #ffffff; --color-editor-fg: #392f27; --color-editor-line: #a8a097;
+  --color-editor-bg: #ffffff; --color-editor-fg: #382e25; --color-editor-line: #a79e93;
   --color-done: #4f7a3a;
 }
 [data-theme="mocha-light"] {
-  /* Catppuccin Latte：灰里带一点 Mauve，和 shadcn-light 的冷石板灰分开（原先两套底色同 hex）。
-     2026-10-24 同深色一起去紫：底色彩度约五成半、文字五成，强调色不动 */
-  --color-rail: #e2e0e6; --color-rail2: #f2f0f4; --color-rail-sel: #d7d4de;
-  --color-strip: #f6f5f8; --color-canvas: #edecf0; --color-inset: #fbfafb;
+  --color-rail: #e7e5ed; --color-rail2: #f3f1f7; --color-rail-sel: #dbd7e3;
+  --color-strip: #f7f5fa; --color-canvas: #f1eff5; --color-inset: #fbfafd;
   --color-raised: #ffffff;
-  --color-seg-sel: #c8c5d0; --color-hairline: #cfccd5; --color-field: #ada9b7;
-  --color-l1: #2c2b35; --color-l2: #3d3b47; --color-l3: #6e6d78; --color-l4: #9c9aa4;
-  --color-cta: #8839ef; --color-cta-text: #ffffff; --color-cta-bd: #6d2bd0;
+  --color-seg-sel: #cfcbd8; --color-hairline: #d7d3df; --color-field: #b9b4c5;
+  --color-l1: #2b2a35; --color-l2: #434150; --color-l3: #6f6d7b; --color-l4: #9b99a7;
+  --color-cta: #7c34dd; --color-cta-text: #ffffff; --color-cta-bd: #6224b8;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #e6d6fb; --color-cta-pill-text: #6d2bd0;
-  --color-folder: #7d7b8b;
+  --color-cta-pill: #e9dcfb; --color-cta-pill-text: #5f22b3;
+  --color-folder: #7c7a8c;
   --color-link: #1e66f5; --color-tabline: #5c5a66;
-  --color-editor-bg: #ffffff; --color-editor-fg: #2c2b35; --color-editor-line: #9c9aa4;
+  --color-editor-bg: #ffffff; --color-editor-fg: #2c2b36; --color-editor-line: #9c9aa8;
   --color-done: #3f7d6a;
 }
 [data-theme="neutral-light"] {
-  --color-rail: #e4e4e4; --color-rail2: #f1f1f1; --color-rail-sel: #dedede;
-  --color-strip: #f6f6f6; --color-canvas: #ededed; --color-inset: #fafafa;
+  /* 与深色「极简灰蓝」同走极克制微冷石板纸白，告别原先沉闷纯灰 #ededed */
+  --color-rail: #e6e9ee; --color-rail2: #f1f3f7; --color-rail-sel: #dadfe6;
+  --color-strip: #f5f6f9; --color-canvas: #eff1f5; --color-inset: #fafbfd;
   --color-raised: #ffffff;
-  --color-seg-sel: #d0d0d0; --color-hairline: #d6d6d6; --color-field: #bababa;
-  --color-l1: #161616; --color-l2: #3a3a3a; --color-l3: #6e6e6e; --color-l4: #9d9d9d;
-  --color-cta: #2e5d91; --color-cta-text: #ffffff; --color-cta-bd: #224872;
+  --color-seg-sel: #cdd3dd; --color-hairline: #d4dae3; --color-field: #b6becb;
+  --color-l1: #1e232b; --color-l2: #404753; --color-l3: #6a7281; --color-l4: #959dac;
+  --color-cta: #2e5d91; --color-cta-text: #ffffff; --color-cta-bd: #214670;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #dce7f4; --color-cta-pill-text: #224872;
-  --color-folder: #8a8a8a;
+  --color-cta-pill: #dce7f4; --color-cta-pill-text: #20456e;
+  --color-folder: #7c8492;
   --color-link: #2e5d91; --color-tabline: #555555;
-  --color-editor-bg: #ffffff; --color-editor-fg: #1e1e1e; --color-editor-line: #a0a0a0;
+  --color-editor-bg: #ffffff; --color-editor-fg: #242933; --color-editor-line: #9aa2b0;
   --color-done: #3a7d60;
 }
 [data-theme="dracula-light"] {
-  --color-rail: #e7e2ef; --color-rail2: #f3f1f7; --color-rail-sel: #e0dae9;
-  --color-strip: #f7f5fa; --color-canvas: #efecf5; --color-inset: #fbfafc;
+  --color-rail: #e9e4f1; --color-rail2: #f4f1f9; --color-rail-sel: #ddd7e7;
+  --color-strip: #f8f5fb; --color-canvas: #f2eef7; --color-inset: #fbfafe;
   --color-raised: #ffffff;
-  --color-seg-sel: #d0c9de; --color-hairline: #d5cfe0; --color-field: #b7aec6;
-  --color-l1: #241f31; --color-l2: #403a4e; --color-l3: #716a80; --color-l4: #9d97ab;
-  --color-cta: #d6336c; --color-cta-text: #ffffff; --color-cta-bd: #b02855;
+  --color-seg-sel: #d0cadd; --color-hairline: #d8d2e3; --color-field: #bcb4cb;
+  --color-l1: #252032; --color-l2: #443e53; --color-l3: #716a81; --color-l4: #9d96ac;
+  --color-cta: #c0265e; --color-cta-text: #ffffff; --color-cta-bd: #991c4a;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #f6d8e4; --color-cta-pill-text: #a02850;
+  --color-cta-pill: #f6d9e5; --color-cta-pill-text: #8f1b45;
   --color-folder: #7f7a9c;
   --color-link: #2470d8; --color-tabline: #5f5870;
-  --color-editor-bg: #ffffff; --color-editor-fg: #2c2739; --color-editor-line: #a29cb3;
+  --color-editor-bg: #ffffff; --color-editor-fg: #2c273a; --color-editor-line: #a09ab0;
   --color-done: #2f8a63;
 }
 [data-theme="shadcn-light"] {
-  /* 深色灰蓝正红的冷石板浅色：偏蓝灰，不跟 mocha-light 的 Mauve 灰抢同一套底。
-     strip 压半档、inset 抬向白，保证 canvas→strip→inset 每档亮度差 ≥4。 */
-  --color-rail: #dde3ee; --color-rail2: #eef1f6; --color-rail-sel: #d0d7e4;
-  --color-strip: #f3f5f9; --color-canvas: #e8ecf3; --color-inset: #fafbfc;
+  --color-rail: #e3e8f1; --color-rail2: #eff3f8; --color-rail-sel: #d5dce8;
+  --color-strip: #f5f7fb; --color-canvas: #edf1f7; --color-inset: #fafbfd;
   --color-raised: #ffffff;
-  --color-seg-sel: #c5cddb; --color-hairline: #cdd3de; --color-field: #aeb6c4;
-  --color-l1: #101828; --color-l2: #344054; --color-l3: #667085; --color-l4: #98a2b3;
-  --color-cta: #dc2626; --color-cta-text: #ffffff; --color-cta-bd: #a83232;
+  --color-seg-sel: #c7d0df; --color-hairline: #ced6e3; --color-field: #afb9ca;
+  --color-l1: #1b2332; --color-l2: #3a4559; --color-l3: #657084; --color-l4: #939eb1;
+  --color-cta: #c62424; --color-cta-text: #ffffff; --color-cta-bd: #991b1b;
   --color-nav-accent: var(--color-cta);
-  --color-cta-pill: #fadcdc; --color-cta-pill-text: #a83232;
-  --color-folder: #75819a;
+  --color-cta-pill: #fadcdc; --color-cta-pill-text: #941a1a;
+  --color-folder: #73809a;
   --color-link: #2470d8; --color-tabline: #475467;
-  --color-editor-bg: #ffffff; --color-editor-fg: #182230; --color-editor-line: #9aa4b2;
+  --color-editor-bg: #ffffff; --color-editor-fg: #1e2838; --color-editor-line: #98a3b4;
   --color-done: #2c7d5c;
 }
 
@@ -386,10 +377,11 @@
 [data-theme$="-light"] {
   color-scheme: light;
   --color-hover: rgb(0 0 0 / 0.05);
-  --color-mesa-amber: #e39a1c;
-  --color-chat-bubble: color-mix(in oklab, var(--color-canvas), var(--color-l1) 5%);
+  --color-mesa-amber: #d98e14;
+  --color-chat-canvas: color-mix(in oklab, var(--color-canvas) 45%, #ffffff);
+  --color-chat-bubble: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 5.5%);
   --color-composer: #ffffff;
-  --color-composer-edge: color-mix(in oklab, var(--color-canvas), var(--color-l1) 14%);
+  --color-composer-edge: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 15%);
   /* diff 增删行：GitHub 式浅底深字（七套浅色共享，截图口径） */
   --color-diff-add-bg: #d9f2e2; --color-diff-add-fg: #177245;
   --color-diff-del-bg: #fbe3e6; --color-diff-del-fg: #b02a42;
@@ -465,74 +457,74 @@
    在原 Windows 值上再加深一档）。2026-10-26 用户对照 Claude 客户端嫌整体发暗发糊：正文 l2 也向 l1 收 50%
    （对画布约 10:1 → 11–12.7:1），l3/l4 不动；标题 l1 保持主题原值；macOS/Linux 不走这里。浅色压深、深色提亮。 */
 [data-platform="windows"][data-theme="midnight-light"] {
-  --color-l2: #2c2a25;
-  --color-l3: #524e47;
-  --color-l4: #66625a;
+  --color-l2: #333337;
+  --color-l3: #525259;
+  --color-l4: #66666e;
 }
 [data-platform="windows"][data-theme="terracotta-light"] {
-  --color-l2: #332e2a;
-  --color-l3: #5c554f;
-  --color-l4: #6f6862;
+  --color-l2: #37312b;
+  --color-l3: #585049;
+  --color-l4: #6c645c;
 }
 [data-platform="windows"][data-theme="ayu-light"] {
-  --color-l2: #372e25;
-  --color-l3: #5c5249;
-  --color-l4: #685e56;
+  --color-l2: #3a3026;
+  --color-l3: #584f45;
+  --color-l4: #6b6157;
 }
 [data-platform="windows"][data-theme="mocha-light"] {
-  --color-l2: #34333e;
-  --color-l3: #565561;
-  --color-l4: #676671;
+  --color-l2: #363442;
+  --color-l3: #52515f;
+  --color-l4: #656472;
 }
 [data-platform="windows"][data-theme="neutral-light"] {
-  --color-l2: #282828;
-  --color-l3: #505050;
-  --color-l4: #656565;
+  --color-l2: #2f3641;
+  --color-l3: #4e5665;
+  --color-l4: #636b79;
 }
 [data-platform="windows"][data-theme="dracula-light"] {
-  --color-l2: #322c40;
-  --color-l3: #564f64;
-  --color-l4: #6b6478;
+  --color-l2: #352f44;
+  --color-l3: #544e64;
+  --color-l4: #686277;
 }
 [data-platform="windows"][data-theme="shadcn-light"] {
-  --color-l2: #222c3e;
-  --color-l3: #495468;
-  --color-l4: #5f687a;
+  --color-l2: #2b3547;
+  --color-l3: #4a5569;
+  --color-l4: #5f6a7d;
 }
 [data-platform="windows"][data-theme="midnight"] {
-  --color-l2: #d3d0cb;
-  --color-l3: #a3a2a3;
-  --color-l4: #808086;
+  --color-l2: #d4d4da;
+  --color-l3: #a3a3ad;
+  --color-l4: #7e7e88;
 }
 [data-platform="windows"][data-theme="terracotta"] {
-  --color-l2: #d5d4d2;
-  --color-l3: #a3a39e;
-  --color-l4: #7e7d79;
+  --color-l2: #d9d3cc;
+  --color-l3: #a8a198;
+  --color-l4: #827b73;
 }
 [data-platform="windows"][data-theme="ayu"] {
-  --color-l2: #d5d0c8;
-  --color-l3: #a49e96;
-  --color-l4: #7e7971;
+  --color-l2: #d8d1c5;
+  --color-l3: #a69f93;
+  --color-l4: #80796e;
 }
 [data-platform="windows"][data-theme="mocha"] {
-  --color-l2: #d1d5e0;
-  --color-l3: #9ea2b2;
-  --color-l4: #7b7f8e;
+  --color-l2: #d5d9e4;
+  --color-l3: #a2a6b6;
+  --color-l4: #7d8191;
 }
 [data-platform="windows"][data-theme="neutral"] {
-  --color-l2: #dad6ce;
-  --color-l3: #aba69e;
-  --color-l4: #847f78;
+  --color-l2: #d8dde4;
+  --color-l3: #a4abb8;
+  --color-l4: #7e8593;
 }
 [data-platform="windows"][data-theme="dracula"] {
-  --color-l2: #e5e7f0;
-  --color-l3: #afb1bc;
-  --color-l4: #878893;
+  --color-l2: #dadde8;
+  --color-l3: #a6aab9;
+  --color-l4: #808495;
 }
 [data-platform="windows"][data-theme="shadcn"] {
-  --color-l2: #d3d3d8;
-  --color-l3: #9c9ca7;
-  --color-l4: #757580;
+  --color-l2: #d5dbe4;
+  --color-l3: #a0a8b8;
+  --color-l4: #7a8293;
 }
 
 /* macOS 浅色主题：CoreText 字干渲染比 DirectWrite 重，不需要 Windows 那么深，
@@ -540,32 +532,32 @@
    之间 65% 的中间档：l3 ≥ 4.7:1（正文过 AA）、l4 ≥ 3.1:1（最浅辅助档过 AA 大字线）。
    数值由 tests/theme-contrast.test.ts 锁定，改动需同步。 */
 [data-platform="mac"][data-theme="midnight-light"] {
-  --color-l3: #635f56;
-  --color-l4: #7e7a71;
+  --color-l3: #606067;
+  --color-l4: #7b7b83;
 }
 [data-platform="mac"][data-theme="terracotta-light"] {
-  --color-l3: #6e6761;
-  --color-l4: #867e77;
+  --color-l3: #675f57;
+  --color-l4: #81786f;
 }
 [data-platform="mac"][data-theme="ayu-light"] {
-  --color-l3: #675c54;
-  --color-l4: #7d746c;
+  --color-l3: #675d53;
+  --color-l4: #81776d;
 }
 [data-platform="mac"][data-theme="mocha-light"] {
-  --color-l3: #62616c;
-  --color-l4: #81808b;
+  --color-l3: #605f6d;
+  --color-l4: #7d7b89;
 }
 [data-platform="mac"][data-theme="neutral-light"] {
-  --color-l3: #626262;
-  --color-l4: #7e7e7e;
+  --color-l3: #5c6473;
+  --color-l4: #798190;
 }
 [data-platform="mac"][data-theme="dracula-light"] {
-  --color-l3: #676076;
-  --color-l4: #827c8f;
+  --color-l3: #625c72;
+  --color-l4: #7f788f;
 }
 [data-platform="mac"][data-theme="shadcn-light"] {
-  --color-l3: #5b6479;
-  --color-l4: #798393;
+  --color-l3: #586377;
+  --color-l4: #768195;
 }
 
 /* Windows 灰蓝正红：同一 hex 在 macOS（P3 色彩管理）下观感柔和，WebView2 直出 sRGB 偏鲜。
@@ -2655,9 +2647,9 @@ select:focus-visible {
   background: linear-gradient(
     to bottom,
     transparent 0%,
-    color-mix(in srgb, var(--color-canvas) 55%, transparent) 40%,
-    var(--color-canvas) 80%,
-    var(--color-canvas) 100%
+    color-mix(in srgb, var(--color-chat-canvas) 55%, transparent) 40%,
+    var(--color-chat-canvas) 80%,
+    var(--color-chat-canvas) 100%
   );
 }
 /* 往上翻着（data-tall，48px）：一行字（约 30px）整个落在渐隐里慢慢淡掉，不是 24px 里只透出半截字的一条缝（2026-10-28 用户） */
@@ -2665,11 +2657,11 @@ select:focus-visible {
   background: linear-gradient(
     to bottom,
     transparent 0%,
-    color-mix(in srgb, var(--color-canvas) 30%, transparent) 25%,
-    color-mix(in srgb, var(--color-canvas) 70%, transparent) 50%,
-    color-mix(in srgb, var(--color-canvas) 92%, transparent) 72%,
-    var(--color-canvas) 88%,
-    var(--color-canvas) 100%
+    color-mix(in srgb, var(--color-chat-canvas) 30%, transparent) 25%,
+    color-mix(in srgb, var(--color-chat-canvas) 70%, transparent) 50%,
+    color-mix(in srgb, var(--color-chat-canvas) 92%, transparent) 72%,
+    var(--color-chat-canvas) 88%,
+    var(--color-chat-canvas) 100%
   );
 }
 /* Mesa 经典单排紧凑输入卡（14px 同心圆角，与弹出菜单曲率一致）：
@@ -2677,28 +2669,28 @@ select:focus-visible {
 .ccode-composer-box {
   border-radius: 14px;
   box-shadow:
-    0 5px 18px rgb(0 0 0 / 0.18),
-    inset 0 1px 0 rgb(255 255 255 / 0.055);
+    0 6px 20px rgb(0 0 0 / 0.22),
+    inset 0 1px 0 rgb(255 255 255 / 0.065);
   transition:
     border-color 180ms var(--ccode-motion-ease),
     box-shadow 200ms var(--ccode-motion-ease);
 }
 .ccode-composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--color-l1) 18%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, var(--color-l1) 22%, var(--color-composer-edge));
   box-shadow:
-    0 7px 22px rgb(0 0 0 / 0.22),
-    inset 0 1px 0 rgb(255 255 255 / 0.085);
+    0 8px 24px rgb(0 0 0 / 0.28),
+    inset 0 1px 0 rgb(255 255 255 / 0.095);
 }
 [data-theme$="-light"] .ccode-composer-box {
   box-shadow:
-    0 4px 14px rgb(20 18 14 / 0.055),
-    0 1px 2px rgb(20 18 14 / 0.035);
+    0 4px 16px rgb(20 18 14 / 0.06),
+    0 1px 3px rgb(20 18 14 / 0.04);
 }
 [data-theme$="-light"] .ccode-composer-box:focus-within {
   border-color: var(--color-field);
   box-shadow:
-    0 6px 18px rgb(20 18 14 / 0.075),
-    0 1px 2px rgb(20 18 14 / 0.045);
+    0 6px 20px rgb(20 18 14 / 0.085),
+    0 1px 3px rgb(20 18 14 / 0.05);
 }
 /* 输入台弹出菜单（权限档位 / 模型与思考强度，2026-12-04）：与内嵌输入卡同为 14px 曲率，内行统一 7px（rounded-md）
    保证严格同心圆角（告别旧版 12px 胶囊条挤进 12px 框的违和感），选中行走风格 A 柔和微抬与主题克制勾选色 */
@@ -2830,7 +2822,7 @@ select:focus-visible {
   pointer-events: none;
   opacity: 0;
   transform: translateY(4px);
-  text-shadow: 0 1px 6px var(--color-canvas);
+  text-shadow: 0 1px 6px var(--color-chat-canvas);
   transition:
     opacity 170ms var(--ccode-motion-ease),
     transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -3231,7 +3223,7 @@ select:focus-visible {
    沿用与输入框同源的 --color-composer / --color-composer-edge 底与边，顶部 1px 主题色柔和微光沿与轻景深；
    主动作统一跟随当前主题克制主色 --color-cta（默认极简灰蓝为沉稳钢蓝）。 */
 .ccode-decision-card {
-  --ccode-surface-base: var(--color-canvas);
+  --ccode-surface-base: var(--color-chat-canvas);
   background-color: var(--color-composer);
   border: 1px solid var(--color-composer-edge);
   box-shadow:
@@ -3255,7 +3247,7 @@ select:focus-visible {
 }
 /* 卡片内的命令 / Diff 预览退回 canvas 一档，与 composer 卡片底拉开清晰层次、圆角与外卡同心 */
 .ccode-decision-preview > div {
-  background-color: var(--color-canvas);
+  background-color: var(--color-chat-canvas);
   border-radius: 0.5rem;
 }
 /* 卡片内自定义输入行去掉全局焦点环，聚焦态由行底色与琥珀插入符承载 */

@@ -928,10 +928,10 @@ function ChatAsidePane({
       style={embedded ? undefined : { width: overlay ? `min(${width}px, 88%)` : `${width}px` }}
       className={
         embedded
-          ? "relative flex min-h-0 flex-1 w-full flex-col bg-canvas"
+          ? "relative flex min-h-0 flex-1 w-full flex-col bg-chat-canvas"
           : overlay
             ? "ccode-float-surface absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col border-l border-field"
-            : "relative -mt-px flex h-[calc(100%+1px)] min-h-0 shrink-0 flex-col border-l border-hairline bg-canvas"
+            : "relative -mt-px flex h-[calc(100%+1px)] min-h-0 shrink-0 flex-col border-l border-hairline bg-chat-canvas"
       }
     >
       {/* 左侧隐形拖拽宽手柄（独立模式显示；嵌入统一右栏时由外层右栏统一拖宽） */}
@@ -1141,7 +1141,7 @@ function ChatAsidePane({
       </div>
 
       {/* 底部输入盒：与左侧 ChatComposer 同款单行圆角结构（48px 单行高度、pb-2 pt-2.5 边距） */}
-      <div className="shrink-0 bg-canvas px-3 pb-2 pt-2.5">
+      <div className="shrink-0 bg-chat-canvas px-3 pb-2 pt-2.5">
         <div className="ccode-composer-box rounded-xl border border-composer-edge bg-composer transition-colors focus-within:border-l4">
           <div className="flex items-end gap-1.5 px-2 py-1.5">
             <textarea
@@ -1196,7 +1196,7 @@ function ChatAsidePane({
       </div>
 
       {/* 底部 32px 状态栏：与左侧 TerminalStatusBar（h-8）像素级齐平——左只读方式，右侧边栏独立模型选择器 */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 bg-canvas px-3 text-micro select-none">
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 bg-chat-canvas px-3 text-micro select-none">
         <span className="shrink-0 text-l4" title={leftStatusTitle}>
           {leftStatusLabel}
         </span>

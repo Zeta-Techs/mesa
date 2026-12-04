@@ -821,20 +821,20 @@ export function fireAttentionNotification(
  *  （见 terminal-palettes.ts 的 resolvePaletteId）。 */
 const XTERM_BG_FG: Record<string, { background: string; foreground: string }> =
   {
-    midnight: { background: "#131210", foreground: "#b3b0aa" },
-    terracotta: { background: "#181816", foreground: "#bdbcb8" },
-    ayu: { background: "#15130f", foreground: "#bdb8b0" },
-    mocha: { background: "#1f1f23", foreground: "#b5b9c7" },
-    neutral: { background: "#1b1a18", foreground: "#ccc7be" },
-    dracula: { background: "#2a2b2f", foreground: "#ccced8" },
-    shadcn: { background: "#12141a", foreground: "#b9b9c0" },
-    "midnight-light": { background: "#fbfbf9", foreground: "#3f3c36" },
-    "terracotta-light": { background: "#fefcfa", foreground: "#453f3a" },
-    "ayu-light": { background: "#fffdfa", foreground: "#443a31" },
-    "mocha-light": { background: "#fbfafb", foreground: "#3d3b47" },
-    "neutral-light": { background: "#fdfdfd", foreground: "#3a3a3a" },
-    "dracula-light": { background: "#fefdff", foreground: "#403a4e" },
-    "shadcn-light": { background: "#fefefe", foreground: "#344054" },
+    midnight: { background: "#151517", foreground: "#bebec6" },
+    terracotta: { background: "#1a1816", foreground: "#c2bbb3" },
+    ayu: { background: "#171410", foreground: "#c0b9ad" },
+    mocha: { background: "#1e1e23", foreground: "#b9bdd0" },
+    neutral: { background: "#191b1f", foreground: "#c3c8d0" },
+    dracula: { background: "#1c1d24", foreground: "#c3c7d6" },
+    shadcn: { background: "#151922", foreground: "#bcc2cd" },
+    "midnight-light": { background: "#fbfbfa", foreground: "#444449" },
+    "terracotta-light": { background: "#fefcfa", foreground: "#49423c" },
+    "ayu-light": { background: "#fffdfa", foreground: "#493e33" },
+    "mocha-light": { background: "#fbfafd", foreground: "#434150" },
+    "neutral-light": { background: "#fcfdfe", foreground: "#404753" },
+    "dracula-light": { background: "#fefdff", foreground: "#443e53" },
+    "shadcn-light": { background: "#fcfdfe", foreground: "#3a4559" },
   };
 
 /** 终端 16 色调色板预设已抽至 src/terminal-palettes.ts（设置页预览共享） */

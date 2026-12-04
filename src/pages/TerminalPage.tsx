@@ -4686,7 +4686,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   return (
     <div
       ref={terminalRootRef}
-      className="terminal-workbench relative flex h-full bg-canvas"
+      className="terminal-workbench relative flex h-full bg-chat-canvas"
       onKeyDownCapture={(event) => {
         if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f") return;
         const target = event.target as HTMLElement;
@@ -4699,7 +4699,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       }}
     >
       {/* 中带：终端标签区。单层顶栏启用时标题与右上三键经 portal 挂进全局顶栏，这里不再多画第二条顶栏。 */}
-      <div className="@container/chat-head relative flex min-w-0 flex-1 flex-col bg-canvas">
+      <div className="@container/chat-head relative flex min-w-0 flex-1 flex-col bg-chat-canvas">
         {(() => {
           const s = statuses[focusedId];
           const meta =

@@ -2332,7 +2332,7 @@ export default function ChatSurface({
     <div
       ref={rootRef}
       data-chat-drop="1"
-      className="relative flex h-full min-h-0 w-full bg-canvas"
+      className="relative flex h-full min-h-0 w-full bg-chat-canvas"
     >
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {searchOpen && <ChatSearch messages={messages} request={searchRequest} hasOlder={hasOlder} loadingOlder={loadingOlder}
@@ -2340,7 +2340,7 @@ export default function ChatSurface({
         onFocus={focusMessage}
         onClose={() => { setSearchOpen(false); setFocus(null); setComposerFocus((value) => value + 1); }} />}
       {dropHover && (
-        <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-lg border-2 border-dashed border-cta/60 bg-canvas/80">
+        <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-lg border-2 border-dashed border-cta/60 bg-chat-canvas/85">
           <p className="text-sm text-l2">松开，添加到消息里</p>
         </div>
       )}

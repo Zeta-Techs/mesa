@@ -621,3 +621,19 @@ test("Windows 正文 l2 向 l1 收一半：比主题原值更亮（浅色更深�
   }
   assert.deepEqual(bad, [], bad.join("\n"));
 });
+
+test("十四套主题强调色与胶囊文字对比度全过 AA（≥4.5:1），聊天四层关系清晰", () => {
+  const bad: string[] = [];
+  for (const t of THEMES) {
+    const v = { ...tokens(null), ...(t.id === "midnight" ? {} : tokens(t.id)) };
+    const btn = contrast(v["cta-text"], v.cta);
+    const pill = contrast(v["cta-pill-text"], v["cta-pill"]);
+    const pillOnCanvas = contrast(v["cta-pill-text"], v.canvas);
+    if (btn < 4.5) bad.push(`${t.id} 主按钮字对比度仅 ${btn.toFixed(2)}:1`);
+    if (pill < 4.5) bad.push(`${t.id} 强调胶囊字对比度仅 ${pill.toFixed(2)}:1`);
+    if (pillOnCanvas < 4.5) bad.push(`${t.id} 强调文字在画布上仅 ${pillOnCanvas.toFixed(2)}:1`);
+  }
+  assert.match(css, /--color-chat-canvas:\s*var\(--color-canvas\);/);
+  assert.match(css, /\[data-theme\$="-light"\][\s\S]*?--color-chat-canvas:\s*color-mix\(in oklab, var\(--color-canvas\) \d+%, #ffffff\);/);
+  assert.deepEqual(bad, [], bad.join("\n"));
+});

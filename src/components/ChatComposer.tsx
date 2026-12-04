@@ -1325,7 +1325,7 @@ export default function ChatComposer({
     <div
       ref={outerRef}
       data-has-draft={hasDraft || undefined}
-      className={`ccode-chat-composer relative shrink-0 bg-canvas px-4 pt-2 ${
+      className={`ccode-chat-composer relative shrink-0 bg-chat-canvas px-4 pt-2 ${
         footer && !floatingFooter ? "pb-2.5" : "pb-3.5"
       }`}
     >
@@ -1935,7 +1935,7 @@ export default function ChatComposer({
         {!floatingFooter && footer}
       </div>
       {floatingFooter && footer && (
-        <div className="pointer-events-none absolute inset-x-0 top-full z-30 h-8 bg-canvas px-4">
+        <div className="pointer-events-none absolute inset-x-0 top-full z-30 h-8 bg-chat-canvas px-4">
           {footer}
         </div>
       )}
