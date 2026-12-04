@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AURA_BLEED_X,
+  AURA_CORNER_RADIUS,
   AURA_HEADROOM,
   DEFAULT_DARK_CAUTION,
   DEFAULT_DARK_ERR,
@@ -12,6 +13,7 @@ import {
   DEFAULT_LIGHT_INK,
   DEFAULT_LIGHT_MIST,
   FULL_ACCESS_SURGE_MS,
+  boxTopContourOffset,
   computeAuraMetrics,
   createInitialSnow,
   createSeededRng,
@@ -33,25 +35,27 @@ test("parseCssColor parses 3/6 hex and rgb/rgba, falls back cleanly", () => {
   assert.deepEqual(parseCssColor(null, [7, 8, 9]), [7, 8, 9]);
 });
 
-test("computeAuraMetrics expands canvas over docked queue tray and caps multi-line fade depth", () => {
+test("computeAuraMetrics expands canvas over docked queue tray and keeps snow strictly above typing area", () => {
   const plain = computeAuraMetrics(640, 0, 48);
   assert.equal(plain.canvasWidth, 640 + AURA_BLEED_X * 2);
   assert.equal(plain.horizonY, AURA_HEADROOM);
-  assert.equal(plain.canvasHeight, AURA_HEADROOM + 48);
-  assert.ok(plain.fadeEndY > plain.horizonY && plain.fadeEndY < plain.canvasHeight);
+  assert.equal(plain.fadeEndY, AURA_HEADROOM + 1);
+  assert.equal(plain.canvasHeight, AURA_HEADROOM + 14);
 
   const withQueue = computeAuraMetrics(640, 132, 48);
   assert.equal(withQueue.aboveHeight, 132);
   assert.equal(withQueue.horizonY, AURA_HEADROOM + 132);
-  assert.equal(withQueue.canvasHeight, AURA_HEADROOM + 132 + 48);
+  assert.equal(withQueue.fadeEndY, AURA_HEADROOM + 132 + 1);
   assert.ok(
     targetSnowCount(640, 132) > targetSnowCount(640, 0),
     "待发队列展开时补足细雪密度，避免队列上空稀疏",
   );
 
-  // 多行长文输入框：雪粒在顶边以下 38px 内自然淡出，绝不遮挡正文
+  // 无论单行或多行，飘雪均在输入框顶边消融，绝不落进正文文字区
   const tallBox = computeAuraMetrics(640, 0, 220);
-  assert.equal(tallBox.fadeEndY - tallBox.horizonY, 38);
+  assert.equal(tallBox.fadeEndY, tallBox.horizonY + 1);
+  assert.equal(boxTopContourOffset(100, 600, AURA_CORNER_RADIUS), 0);
+  assert.equal(boxTopContourOffset(0, 600, AURA_CORNER_RADIUS), AURA_CORNER_RADIUS);
 });
 
 test("fullAccessSurgeEnvelope rises rapidly, holds briefly, and settles back to 0 at 2400ms", () => {

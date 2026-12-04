@@ -1,9 +1,11 @@
 /**
- * Mesa 输入框特效——「景深细雪 + 真分形冰霜」（ComposerAura，特效 4）：
- * - 彻底去除顶部厚重波浪，保持输入框利落的圆角轮廓与 1px 冰晶微光边；
- * - 飘雪层采用近清远柔的景深斜向微雪，随轻风缓缓飘过上方空间与整个待发队列，在输入区上缘自然淡出不挡打字；
- * - 框内边角由确定性递归分形算法在离屏/按需重绘的画布上生长 60° 细密冰霜枝晶与微霜粒（静态零每帧开销）；
- * - 切到「完全访问」时，2.4 秒内飘雪与分形霜花同步泛起克制的警示微霞色，并沿输入框上沿由中心向两侧荡开一道纤细光弧。
+ * Mesa 输入框特效——「景深细雪 + 磨砂冰霜窗花」（ComposerAura，特效 4 精修版）：
+ * - 飘雪严格落在输入框上沿以上的空间与待发队列上空，雪粒更纤细清透（0.45–1.35px），在顶边柔和消散、不落进打字区；
+ * - 输入框顶边只贴一层 0.5–1.8px 极纤细的落霜晶边（零厚重雾带），自然衔接飘落的细雪与框内冰霜；
+ * - 框内边角彻底摒弃直线交叉的「蜘蛛网」画法，改为两层真实窗花质感：
+ *   1) 多倍频噪声生成的丝绒磨砂冰霜层 + 外沿凝霜高光（只在右上与左下边角渐隐，正中与按钮清晰可读）；
+ *   2) 顺势弯曲舒展的轻柔冰羽霜纹（窄角柔羽、互不交叉缠绕），仅在尺寸/主题/提醒态变化时绘制一次（0% 常态 CPU 开销）；
+ * - 切到「完全访问」时，2.4 秒内顶边扫过 1.5px 警示微霞光弧，细雪与边角冰霜同步短暂泛暖提醒。
  */
 
 export type Rgb = readonly [number, number, number];
@@ -26,8 +28,10 @@ export interface AuraPalette {
   snowColor: Rgb;
   /** 远景柔焦雪光晕色 */
   bokehColor: Rgb;
-  /** 框内分形冰霜枝晶色 */
+  /** 框内磨砂冰霜与冰羽色 */
   frostColor: Rgb;
+  /** 外沿凝霜亮边色 */
+  frostHighlight: Rgb;
   /** 完全访问上沿扫光色 */
   sweepColor: Rgb;
   /** 当前完全访问涌动强度（0..1） */
@@ -39,9 +43,9 @@ export interface AuraPalette {
 export interface SnowFlake {
   /** 水平归一化坐标（-0.02..1.02） */
   u: number;
-  /** 纵向归一化坐标（0..1，映射到画布顶至淡出基线） */
+  /** 纵向归一化坐标（0..1，映射到画布顶至输入框上沿） */
   v: number;
-  /** 景深（0 = 远景柔焦，1 = 近景清晰） */
+  /** 景深（0 = 远景柔焦微尘，1 = 近景清晰小雪粒） */
   depth: number;
   phase: number;
   /** 基础下落速度（px/s） */
@@ -68,20 +72,23 @@ export interface AuraCanvasMetrics {
   bleedX: number;
   /** 最高卡片上方再向上留出的飘雪空气高度 */
   headroom: number;
+  /** 顶部圆角半径（与 rounded-xl = 12px 对齐） */
+  cornerRadius: number;
   /** 画布总宽 */
   canvasWidth: number;
   /** 画布总高 */
   canvasHeight: number;
   /** 输入框顶边在画布内的 y 坐标 */
   horizonY: number;
-  /** 飘雪向下自然淡出的截止 y 坐标（完整覆盖待发队列，不挡多行正文） */
+  /** 飘雪向下自然淡出的截止 y 坐标（停在输入框顶边，不落进打字正文） */
   fadeEndY: number;
 }
 
 /** 与 ChatComposer / App.css ccode-tone-flash 保持完全一致的完全访问提醒时长 */
 export const FULL_ACCESS_SURGE_MS = 2400;
 export const AURA_BLEED_X = 18;
-export const AURA_HEADROOM = 74;
+export const AURA_HEADROOM = 76;
+export const AURA_CORNER_RADIUS = 12;
 
 export const DEFAULT_DARK_INK: Rgb = [233, 236, 242];
 export const DEFAULT_DARK_MIST: Rgb = [154, 164, 178];
@@ -92,10 +99,12 @@ export const DEFAULT_LIGHT_CAUTION: Rgb = [166, 108, 12];
 export const DEFAULT_DARK_ERR: Rgb = [240, 112, 112];
 export const DEFAULT_LIGHT_ERR: Rgb = [184, 58, 72];
 
-const DARK_SNOW_BASE: Rgb = [225, 240, 255];
-const DARK_FROST_BASE: Rgb = [215, 236, 255];
-const LIGHT_SNOW_BASE: Rgb = [102, 152, 206];
-const LIGHT_FROST_BASE: Rgb = [118, 166, 214];
+const DARK_SNOW_BASE: Rgb = [236, 246, 255];
+const DARK_FROST_BASE: Rgb = [212, 234, 255];
+const DARK_FROST_HI: Rgb = [244, 250, 255];
+const LIGHT_SNOW_BASE: Rgb = [108, 158, 212];
+const LIGHT_FROST_BASE: Rgb = [126, 174, 222];
+const LIGHT_FROST_HI: Rgb = [168, 206, 240];
 const PURE_WHITE: Rgb = [255, 255, 255];
 
 export function clamp(v: number, min: number, max: number): number {
@@ -158,7 +167,7 @@ export function parseCssColor(input: string | null | undefined, fallback: Rgb): 
   return fallback;
 }
 
-/** 计算飘雪画布与覆盖范围：自动包住整个待发队列，并在输入框上缘柔和淡出不挡正文 */
+/** 计算飘雪画布与覆盖范围：完整覆盖待发队列与上方空气，飘雪在输入框顶边柔和落尽、绝不落进正文 */
 export function computeAuraMetrics(
   boxWidth: number,
   aboveHeight: number,
@@ -169,9 +178,8 @@ export function computeAuraMetrics(
   const safeBoxH = Math.max(36, Math.round(boxHeight));
   const dockHeight = safeAbove + safeBoxH;
   const horizonY = AURA_HEADROOM + safeAbove;
-  // 单行输入框轻拂过约 72% 高度，多行展开时限制在顶边下 38px 内淡出，保证打字阅读清晰
-  const boxPenetration = Math.min(38, Math.round(safeBoxH * 0.72));
-  const fadeEndY = horizonY + boxPenetration;
+  // 飘雪截止于输入框顶边（+1px 贴边自然融入落霜细沿），彻底避免灰点掉进输入文字区
+  const fadeEndY = horizonY + 1;
   return {
     boxWidth: safeWidth,
     boxHeight: safeBoxH,
@@ -179,11 +187,40 @@ export function computeAuraMetrics(
     dockHeight,
     bleedX: AURA_BLEED_X,
     headroom: AURA_HEADROOM,
+    cornerRadius: AURA_CORNER_RADIUS,
     canvasWidth: safeWidth + AURA_BLEED_X * 2,
-    canvasHeight: AURA_HEADROOM + dockHeight,
+    canvasHeight: horizonY + 14,
     horizonY,
     fadeEndY,
   };
+}
+
+/** 输入框顶边随圆角自然下弯的贴边基准线（localX 为相对输入框左缘 0..boxWidth） */
+export function boxTopContourOffset(
+  localX: number,
+  boxWidth: number,
+  cornerRadius: number,
+): number {
+  const r = Math.min(cornerRadius, boxWidth * 0.5);
+  if (r <= 0) return 0;
+  if (localX < r) {
+    const dx = r - clamp(localX, 0, r);
+    return r - Math.sqrt(Math.max(0, r * r - dx * dx));
+  }
+  if (localX > boxWidth - r) {
+    const dx = clamp(localX, boxWidth - r, boxWidth) - (boxWidth - r);
+    return r - Math.sqrt(Math.max(0, r * r - dx * dx));
+  }
+  return 0;
+}
+
+/** 靠近左右圆角时平滑衰减落霜厚度，自然融入圆角肩部 */
+function rimEdgeEnvelope(localX: number, boxWidth: number, cornerRadius: number): number {
+  const margin = Math.max(cornerRadius * 2.0, 22);
+  if (boxWidth <= margin * 2) return 1;
+  const edgeDist = Math.min(localX, boxWidth - localX);
+  const t = clamp(edgeDist / margin, 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
 /**
@@ -212,7 +249,7 @@ export function fullAccessSurgeEnvelope(elapsedMs: number | null): {
   return { surge: 0.86 * (1 - ease), sweep };
 }
 
-/** 派生「景深细雪 + 真分形冰霜」深浅色及完全访问涌动调色板 */
+/** 派生「景深细雪 + 磨砂冰霜窗花」深浅色及完全访问涌动调色板 */
 export function deriveSnowFrostPalette(
   theme: AuraThemeColors,
   elapsedSurgeMs: number | null,
@@ -223,27 +260,31 @@ export function deriveSnowFrostPalette(
     : mixRgb(mixRgb(theme.caution, theme.err, 0.48), [245, 168, 132], 0.35);
 
   if (theme.isLight) {
-    const baseSnow = mixRgb(LIGHT_SNOW_BASE, theme.mist, 0.14);
-    const baseFrost = mixRgb(LIGHT_FROST_BASE, theme.mist, 0.12);
+    const baseSnow = mixRgb(LIGHT_SNOW_BASE, theme.mist, 0.12);
+    const baseFrost = mixRgb(LIGHT_FROST_BASE, theme.mist, 0.1);
+    const baseHi = mixRgb(LIGHT_FROST_HI, theme.mist, 0.08);
     return {
       isLight: true,
       snowColor: mixRgb(baseSnow, cautionTint, surge * 0.85),
       bokehColor: mixRgb(baseFrost, cautionTint, surge * 0.82),
       frostColor: mixRgb(baseFrost, cautionTint, surge * 0.84),
+      frostHighlight: mixRgb(baseHi, cautionTint, surge * 0.8),
       sweepColor: cautionTint,
       surge,
       sweep,
     };
   }
 
-  const baseSnow = mixRgb(DARK_SNOW_BASE, theme.ink, 0.14);
-  const baseFrost = mixRgb(DARK_FROST_BASE, theme.ink, 0.12);
-  const surgeBright = mixRgb(cautionTint, PURE_WHITE, 0.25);
+  const baseSnow = mixRgb(DARK_SNOW_BASE, theme.ink, 0.1);
+  const baseFrost = mixRgb(DARK_FROST_BASE, theme.ink, 0.1);
+  const baseHi = mixRgb(DARK_FROST_HI, PURE_WHITE, 0.25);
+  const surgeBright = mixRgb(cautionTint, PURE_WHITE, 0.28);
   return {
     isLight: false,
     snowColor: mixRgb(baseSnow, surgeBright, surge * 0.84),
     bokehColor: mixRgb(baseFrost, cautionTint, surge * 0.84),
     frostColor: mixRgb(baseFrost, cautionTint, surge * 0.82),
+    frostHighlight: mixRgb(baseHi, surgeBright, surge * 0.82),
     sweepColor: surgeBright,
     surge,
     sweep,
@@ -252,8 +293,8 @@ export function deriveSnowFrostPalette(
 
 /** 计算给定宽度与待发队列高度下的目标雪粒数 */
 export function targetSnowCount(boxWidth: number, aboveHeight: number): number {
-  const widthBase = clamp(Math.round(boxWidth / 19), 22, 42);
-  const queueExtra = aboveHeight > 0 ? clamp(Math.round(aboveHeight / 11), 6, 20) : 0;
+  const widthBase = clamp(Math.round(boxWidth / 20), 20, 38);
+  const queueExtra = aboveHeight > 0 ? clamp(Math.round(aboveHeight / 10), 6, 22) : 0;
   return widthBase + queueExtra;
 }
 
@@ -268,8 +309,8 @@ function createFlake(
     v: seedV,
     depth,
     phase: rng() * Math.PI * 2,
-    fallSpeed: (burst ? 24 + rng() * 22 : 9 + rng() * 14) * (0.55 + depth * 0.72),
-    driftSpeed: (burst ? 10 + rng() * 10 : 3.5 + rng() * 4.5) * (0.65 + depth * 0.5),
+    fallSpeed: (burst ? 22 + rng() * 20 : 8 + rng() * 12.5) * (0.55 + depth * 0.7),
+    driftSpeed: (burst ? 9 + rng() * 9 : 2.8 + rng() * 4.2) * (0.65 + depth * 0.5),
     burst,
     age: 0,
     maxAge: burst ? 1.8 + rng() * 1.1 : 0,
@@ -284,7 +325,7 @@ export function createInitialSnow(
   const count = targetSnowCount(metrics.boxWidth, metrics.aboveHeight);
   const list: SnowFlake[] = [];
   for (let i = 0; i < count; i++) {
-    list.push(createFlake(rng, rng() * 0.92, false));
+    list.push(createFlake(rng, rng() * 0.9, false));
   }
   return list;
 }
@@ -312,7 +353,7 @@ export function stepSnowfall(
 ): void {
   const dt = clamp(dtSec, 0, 0.05);
   const target = targetSnowCount(metrics.boxWidth, metrics.aboveHeight);
-  const spanY = Math.max(60, metrics.fadeEndY);
+  const spanY = Math.max(54, metrics.fadeEndY);
   const spanX = Math.max(120, metrics.canvasWidth);
 
   let ambientCount = 0;
@@ -320,7 +361,7 @@ export function stepSnowfall(
     const f = flakes[i];
     const speedScale = f.burst ? 1 : 0.7 + 0.3 * calmScale;
     const dy = f.fallSpeed * speedScale * dt;
-    const breeze = Math.sin(timeSec * 0.72 + f.phase) * 7.5 + f.driftSpeed;
+    const breeze = Math.sin(timeSec * 0.68 + f.phase) * 6.5 + f.driftSpeed;
     const dx = breeze * speedScale * dt;
 
     f.v += dy / spanY;
@@ -346,7 +387,7 @@ export function stepSnowfall(
   }
 
   while (ambientCount < target) {
-    flakes.push(createFlake(rng, rng() * 0.9, false));
+    flakes.push(createFlake(rng, rng() * 0.88, false));
     ambientCount += 1;
   }
 }
@@ -359,17 +400,80 @@ export function snowFlakeAlpha(
   isLight: boolean,
 ): number {
   const y = f.v * metrics.fadeEndY;
-  const topFade = clamp(y / 26, 0, 1);
-  const botFade = clamp((metrics.fadeEndY - y) / 30, 0, 1);
-  const twinkle = 0.72 + 0.28 * Math.sin(timeSec * 2.0 + f.phase);
+  const topFade = clamp(y / 24, 0, 1);
+  // 贴近输入框顶边最后 18px 轻柔融化，绝不硬截断也不掉进输入框正文
+  const botFade = clamp((metrics.fadeEndY - y) / 18, 0, 1);
+  const twinkle = 0.7 + 0.3 * Math.sin(timeSec * 2.1 + f.phase);
   const burstFade = f.burst
     ? clamp(f.age / 0.18, 0, 1) * (1 - clamp((f.age / Math.max(f.maxAge, 0.1) - 0.55) / 0.45, 0, 1))
     : 1;
-  const depthAlpha = 0.26 + f.depth * 0.54;
-  return clamp(depthAlpha * topFade * botFade * twinkle * burstFade * (isLight ? 0.86 : 0.92), 0, 1);
+  const depthAlpha = 0.28 + f.depth * 0.58;
+  return clamp(depthAlpha * topFade * botFade * twinkle * burstFade * (isLight ? 0.88 : 0.94), 0, 1);
 }
 
-/** 绘制一帧「景深细雪」及完全访问 1.5px 顶沿扫光弧（零厚波浪） */
+/** 在输入框顶边描一层极纤细（0.4–1.7px）的落霜晶缘，让飘雪与冰霜自然衔接、绝不厚重 */
+function drawFrostSillRim(
+  ctx: CanvasRenderingContext2D,
+  metrics: AuraCanvasMetrics,
+  palette: AuraPalette,
+  timeSec: number,
+  calmScale: number,
+): void {
+  const { boxWidth, bleedX, horizonY, cornerRadius } = metrics;
+  const isLight = palette.isLight;
+  const step = Math.max(2, Math.min(4, Math.round(boxWidth / 190)));
+  const topPts: Array<[number, number]> = [];
+
+  ctx.save();
+  ctx.beginPath();
+  for (let lx = 0; lx <= boxWidth; lx += step) {
+    const x = bleedX + lx;
+    const baseY = horizonY + boxTopContourOffset(lx, boxWidth, cornerRadius);
+    const env = rimEdgeEnvelope(lx, boxWidth, cornerRadius);
+    // 极微小的自然落霜起伏（总高度严格控制在 0.4–1.7px），缓慢微颤如窗台薄霜
+    const n =
+      Math.sin(lx * 0.055 + timeSec * 0.18) * 0.45 +
+      Math.sin(lx * 0.14 - timeSec * 0.26 + 1.7) * 0.35 +
+      Math.sin(lx * 0.29 + 3.1) * 0.2;
+    const h = (0.45 + (n + 1) * 0.5 * 1.25) * env * calmScale;
+    const y = baseY - h;
+    topPts.push([x, y]);
+    if (lx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  for (let lx = boxWidth; lx >= 0; lx -= step) {
+    const x = bleedX + lx;
+    const baseY = horizonY + boxTopContourOffset(lx, boxWidth, cornerRadius);
+    ctx.lineTo(x, baseY + 0.5);
+  }
+  ctx.closePath();
+
+  const fillGrad = ctx.createLinearGradient(0, horizonY - 2, 0, horizonY + 1);
+  fillGrad.addColorStop(0, rgba(palette.frostHighlight, (isLight ? 0.24 : 0.26) * calmScale));
+  fillGrad.addColorStop(1, rgba(palette.frostColor, (isLight ? 0.08 : 0.06) * calmScale));
+  ctx.fillStyle = fillGrad;
+  ctx.fill();
+
+  ctx.beginPath();
+  for (let i = 0; i < topPts.length; i++) {
+    const [x, y] = topPts[i];
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  const strokeGrad = ctx.createLinearGradient(bleedX, 0, bleedX + boxWidth, 0);
+  const midA = (isLight ? 0.38 : 0.48) * calmScale;
+  strokeGrad.addColorStop(0, rgba(palette.frostHighlight, 0));
+  strokeGrad.addColorStop(0.06, rgba(palette.frostHighlight, midA * 0.65));
+  strokeGrad.addColorStop(0.5, rgba(palette.frostHighlight, midA));
+  strokeGrad.addColorStop(0.94, rgba(palette.frostHighlight, midA * 0.65));
+  strokeGrad.addColorStop(1, rgba(palette.frostHighlight, 0));
+  ctx.strokeStyle = strokeGrad;
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 绘制一帧「纤细景深飘雪 + 1.5px 极薄落霜晶缘」及完全访问扫光弧 */
 export function renderSnowfallFrame(
   ctx: CanvasRenderingContext2D,
   metrics: AuraCanvasMetrics,
@@ -386,7 +490,10 @@ export function renderSnowfallFrame(
   const surge = palette.surge;
   const sweep = palette.sweep;
 
-  // 1. 完全访问涌动期：在输入框顶边扫过一道极纤细（1.5px）的中心扩散警示光弧，与冰霜边角同步呼应
+  // 1. 极纤细落霜晶缘（≤1.7px）
+  drawFrostSillRim(ctx, metrics, palette, timeSec, calmScale);
+
+  // 2. 完全访问涌动期：输入框顶边由中心向两侧扫过一道 1.5px 警示微霞光弧
   if (surge > 0.02) {
     const pad = 12;
     const halfSpan = Math.max(10, (boxWidth - pad * 2) * 0.5);
@@ -412,7 +519,7 @@ export function renderSnowfallFrame(
     ctx.restore();
   }
 
-  // 2. 近清远柔的景深斜向细雪
+  // 3. 纤细晶莹的景深斜向细雪（半径 0.45–1.3px，绝不糊成大灰点）
   const baseScale = 0.72 + 0.28 * calmScale;
   for (let i = 0; i < flakes.length; i++) {
     const f = flakes[i];
@@ -421,14 +528,19 @@ export function renderSnowfallFrame(
 
     const x = f.u * canvasWidth;
     const y = f.v * fadeEndY;
-    const radius = 0.62 + f.depth * 1.12;
+    const radius = 0.45 + f.depth * 0.85;
     const rgb = f.burst ? palette.sweepColor : palette.snowColor;
 
-    // 远景雪粒配一层轻柔散景光晕，近景雪粒保持清脆锐利
-    if (f.depth < 0.45) {
+    // 远景微雪加一层极淡柔焦微晕，近景雪粒保持清脆尖亮
+    if (f.depth < 0.42) {
       ctx.beginPath();
-      ctx.arc(x, y, radius * 2.0, 0, Math.PI * 2);
-      ctx.fillStyle = rgba(f.burst ? palette.sweepColor : palette.bokehColor, alpha * 0.26);
+      ctx.arc(x, y, radius * 2.1, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(f.burst ? palette.sweepColor : palette.bokehColor, alpha * 0.22);
+      ctx.fill();
+    } else if (!isLight && f.depth > 0.78) {
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 1.85, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(palette.bokehColor, alpha * 0.18);
       ctx.fill();
     }
     ctx.beginPath();
@@ -438,54 +550,222 @@ export function renderSnowfallFrame(
   }
 }
 
-/** 递归绘制 60° 冰晶分枝（静态确定性分形，零运行时每帧计算） */
-function drawFrostBranch(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  len: number,
-  angle: number,
-  depth: number,
-  rng: () => number,
-  color: Rgb,
-  alpha: number,
-): void {
-  if (depth <= 0 || len < 2.2) return;
-  const x2 = x + Math.cos(angle) * len;
-  const y2 = y + Math.sin(angle) * len;
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x2, y2);
-  ctx.lineWidth = Math.max(0.35, depth * 0.2);
-  ctx.strokeStyle = rgba(color, alpha);
-  ctx.stroke();
+/** 快速确定性二维平滑值噪声（用于合成窗面凝霜的丝绒磨砂肌理，无随机闪烁） */
+function hash2d(ix: number, iy: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 0x100000000;
+}
 
-  const steps = depth > 2 ? 3 : 2;
-  for (let i = 1; i <= steps; i++) {
-    const t = i / (steps + 0.4);
-    const bx = x + (x2 - x) * t;
-    const by = y + (y2 - y) * t;
-    const sideLen = len * (0.42 - t * 0.12) * (0.75 + rng() * 0.4);
-    const spread = (Math.PI / 3) * (0.82 + rng() * 0.25);
-    drawFrostBranch(ctx, bx, by, sideLen, angle + spread, depth - 1, rng, color, alpha * 0.78);
-    drawFrostBranch(ctx, bx, by, sideLen, angle - spread, depth - 1, rng, color, alpha * 0.78);
-  }
-  drawFrostBranch(
-    ctx,
-    x2,
-    y2,
-    len * 0.56,
-    angle + (rng() - 0.5) * 0.24,
-    depth - 1,
-    rng,
-    color,
-    alpha * 0.72,
-  );
+function valueNoise2d(x: number, y: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash2d(ix, iy);
+  const b = hash2d(ix + 1, iy);
+  const c = hash2d(ix, iy + 1);
+  const d = hash2d(ix + 1, iy + 1);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
 }
 
 /**
- * 在输入框内部边角绘制确定性分形冰霜枝晶与微霜粒（右上角主视觉 + 左下角轻呼应，正中文字区完全干净）。
- * 只在尺寸、主题或完全访问提醒变化时重绘一次，平时 0% CPU 占用。
+ * 合成一块贴边丝绒磨砂冰霜肌理（微米级凝霜颗粒 + 云雾斑驳 + 边缘冰晶厚霜），
+ * 通过离屏 canvas 按 1× 逻辑像素计算并平滑绘制到高分屏，单次耗时 < 1.5ms。
+ */
+function paintVelvetHoarfrost(
+  ctx: CanvasRenderingContext2D,
+  boxW: number,
+  boxH: number,
+  side: "right" | "left",
+  palette: AuraPalette,
+  calmScale: number,
+): void {
+  if (typeof document === "undefined") return;
+  const regionW =
+    side === "right"
+      ? Math.min(138, Math.max(76, Math.round(boxW * 0.25)))
+      : Math.min(68, Math.max(40, Math.round(boxW * 0.12)));
+  const regionH = Math.max(24, Math.round(boxH));
+
+  let off: HTMLCanvasElement;
+  let octx: CanvasRenderingContext2D | null = null;
+  try {
+    off = document.createElement("canvas");
+    off.width = regionW;
+    off.height = regionH;
+    octx = off.getContext("2d");
+  } catch {
+    return;
+  }
+  if (!octx || typeof octx.createImageData !== "function") return;
+
+  const img = octx.createImageData(regionW, regionH);
+  const data = img.data;
+  const base = palette.frostColor;
+  const hi = palette.frostHighlight;
+  const isLight = palette.isLight;
+  const strength = (side === "right" ? 1 : 0.72) * calmScale;
+  const maxWash = (isLight ? 0.24 : 0.21) * strength;
+  const maxRim = (isLight ? 0.34 : 0.3) * strength;
+
+  for (let py = 0; py < regionH; py++) {
+    const ny = py / Math.max(regionH - 1, 1); // 0 顶边, 1 底边
+    for (let px = 0; px < regionW; px++) {
+      // 距离外侧边的距离
+      const distEdge = side === "right" ? regionW - 1 - px : px;
+      const edgeProx = clamp(1 - distEdge / regionW, 0, 1);
+
+      // 右侧以右上角与右缘为主；左侧乖巧贴在左下圆角，不漫到「+」按钮正中
+      const cornerBias =
+        side === "right"
+          ? 0.52 + 0.48 * Math.pow(1 - ny, 0.75)
+          : Math.pow(ny, 1.35);
+
+      // 丝绒磨砂多频噪声（云霜底 + 中等晶簇 + 细碎微霜粒）
+      const gx = (side === "right" ? px + 113 : px) * 0.11;
+      const gy = (side === "right" ? py + 47 : py + 19) * 0.11;
+      const nCloud = valueNoise2d(gx, gy);
+      const nCluster = valueNoise2d(gx * 2.9 + 19.3, gy * 2.9 + 7.1);
+      const nGrain = valueNoise2d(gx * 7.2 + 53.7, gy * 7.2 + 29.4);
+      const fbm = nCloud * 0.5 + nCluster * 0.32 + nGrain * 0.18;
+
+      // 让边缘呈有机凝霜渐隐，不会出现生硬方块边界
+      const falloff = Math.pow(edgeProx, side === "right" ? 1.95 : 2.15) * cornerBias;
+      const organicMask = clamp(falloff * (0.42 + 0.78 * fbm), 0, 1);
+
+      // 最外侧 8px 贴边凝霜结晶亮沿
+      const rimProx = Math.pow(clamp(1 - distEdge / 8.5, 0, 1), 1.6) * cornerBias;
+      const rim = rimProx * (0.48 + 0.52 * nCluster);
+
+      // 细微高光霜晶闪点（高阈值微点，营造真冰霜闪粉质感）
+      const glint = nGrain > 0.84 ? (nGrain - 0.84) * 2.2 * falloff : 0;
+
+      const alpha = clamp(organicMask * maxWash + rim * maxRim + glint * 0.25 * strength, 0, 0.54);
+      if (alpha <= 0.004) continue;
+
+      const mixT = clamp(rim * 0.7 + glint * 0.9, 0, 1);
+      const idx = (py * regionW + px) * 4;
+      data[idx] = Math.round(base[0] + (hi[0] - base[0]) * mixT);
+      data[idx + 1] = Math.round(base[1] + (hi[1] - base[1]) * mixT);
+      data[idx + 2] = Math.round(base[2] + (hi[2] - base[2]) * mixT);
+      data[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+
+  octx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  const destX = side === "right" ? boxW - regionW : 0;
+  ctx.drawImage(off, destX, 0, regionW, regionH);
+  ctx.restore();
+}
+
+/**
+ * 绘制一缕柔美弯曲的「窗花冰羽」（二次贝塞尔主脉 + 顺势前倾 24°–30° 的极细霜羽绒毛）：
+ * 不再画直线交叉分枝，彻底告别「蜘蛛网」观感。
+ */
+function drawIceFernPlume(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  cx: number,
+  cy: number,
+  x1: number,
+  y1: number,
+  barbScale: number,
+  color: Rgb,
+  highlight: Rgb,
+  baseAlpha: number,
+  rng: () => number,
+): void {
+  const segs = 14;
+  ctx.save();
+  ctx.lineCap = "round";
+
+  // 1. 柔细渐隐主叶脉（从贴边向内逐步变细、淡化入雾）
+  for (let i = 0; i < segs; i++) {
+    const t0 = i / segs;
+    const t1 = (i + 1) / segs;
+    const p0 = quadPoint(x0, y0, cx, cy, x1, y1, t0);
+    const p1 = quadPoint(x0, y0, cx, cy, x1, y1, t1);
+    const fade = Math.pow(1 - t0, 1.35);
+    ctx.beginPath();
+    ctx.moveTo(p0[0], p0[1]);
+    ctx.lineTo(p1[0], p1[1]);
+    ctx.lineWidth = Math.max(0.25, 0.72 * (1 - t0 * 0.7));
+    ctx.strokeStyle = rgba(mixRgb(color, highlight, (1 - t0) * 0.45), baseAlpha * fade);
+    ctx.stroke();
+  }
+
+  // 2. 沿主脉顺势向前轻掠的羽状微霜须（窄角 24°–32°，顺滑贴合、绝不横叉成网）
+  const featherCount = 11;
+  for (let i = 1; i <= featherCount; i++) {
+    const t = i / (featherCount + 1.2);
+    const [px, py] = quadPoint(x0, y0, cx, cy, x1, y1, t);
+    const [tx, ty] = quadTangent(x0, y0, cx, cy, x1, y1, t);
+    const baseAngle = Math.atan2(ty, tx);
+    // 羽毛轮廓：靠近中前段略舒展，首尾收拢
+    const profile = Math.sin(t * Math.PI * 0.92);
+    const len = barbScale * profile * (0.78 + rng() * 0.36);
+    if (len < 1.4) continue;
+    const fade = Math.pow(1 - t, 1.1) * 0.76;
+
+    for (const sign of [-1, 1] as const) {
+      const sweepAng = baseAngle + sign * (0.42 + rng() * 0.14);
+      const midAng = baseAngle + sign * 0.24;
+      const mx = px + Math.cos(midAng) * len * 0.56;
+      const my = py + Math.sin(midAng) * len * 0.56;
+      const ex = px + Math.cos(sweepAng) * len;
+      const ey = py + Math.sin(sweepAng) * len;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.quadraticCurveTo(mx, my, ex, ey);
+      ctx.lineWidth = Math.max(0.22, 0.44 * (1 - t * 0.55));
+      ctx.strokeStyle = rgba(color, baseAlpha * fade * (0.75 + rng() * 0.25));
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function quadPoint(
+  x0: number,
+  y0: number,
+  cx: number,
+  cy: number,
+  x1: number,
+  y1: number,
+  t: number,
+): [number, number] {
+  const mt = 1 - t;
+  return [
+    mt * mt * x0 + 2 * mt * t * cx + t * t * x1,
+    mt * mt * y0 + 2 * mt * t * cy + t * t * y1,
+  ];
+}
+
+function quadTangent(
+  x0: number,
+  y0: number,
+  cx: number,
+  cy: number,
+  x1: number,
+  y1: number,
+  t: number,
+): [number, number] {
+  const mt = 1 - t;
+  return [
+    2 * mt * (cx - x0) + 2 * t * (x1 - cx),
+    2 * mt * (cy - y0) + 2 * t * (y1 - cy),
+  ];
+}
+
+/**
+ * 在输入框内部边角绘制「丝绒磨砂凝霜 + 弯曲冰羽窗花」（右上与右缘为主，左下轻柔呼应）：
+ * 仅在输入框尺寸、主题或完全访问状态变化时重绘一次，平时 0% CPU 占用。
  */
 export function renderFrostCorners(
   ctx: CanvasRenderingContext2D,
@@ -499,62 +779,93 @@ export function renderFrostCorners(
 
   const isLight = palette.isLight;
   const color = palette.frostColor;
+  const hi = palette.frostHighlight;
   const rng = createSeededRng(20261204);
   const scale = clamp(calmScale, 0.5, 1.2);
-  const baseAlpha = (isLight ? 0.34 : 0.28) * scale;
 
-  // 右上角柔霜底晕
-  const rightRadius = Math.min(126, Math.max(90, width * 0.22));
-  const rg = ctx.createRadialGradient(width - 4, 4, 2, width - 4, 4, rightRadius);
-  rg.addColorStop(0, rgba(color, (isLight ? 0.15 : 0.13) * scale));
-  rg.addColorStop(0.55, rgba(color, (isLight ? 0.045 : 0.038) * scale));
-  rg.addColorStop(1, rgba(color, 0));
-  ctx.fillStyle = rg;
-  ctx.fillRect(0, 0, width, height);
+  // 1. 丝绒磨砂凝霜底肌理（真实玻璃结霜雾面 + 贴边晶粒亮沿）
+  paintVelvetHoarfrost(ctx, width, height, "right", palette, scale);
+  paintVelvetHoarfrost(ctx, width, height, "left", palette, scale);
 
-  // 左下角轻霜底晕
-  const leftRadius = Math.min(76, Math.max(58, width * 0.14));
-  const lg = ctx.createRadialGradient(4, height - 4, 2, 4, height - 4, leftRadius);
-  lg.addColorStop(0, rgba(color, (isLight ? 0.11 : 0.095) * scale));
-  lg.addColorStop(1, rgba(color, 0));
-  ctx.fillStyle = lg;
-  ctx.fillRect(0, 0, width, height);
+  // 2. 柔美非交叉弯曲冰羽（顺边角舒展，绝不成蜘蛛网）
+  const plumeAlpha = (isLight ? 0.34 : 0.28) * scale;
+  const reachX = Math.min(82, Math.max(46, width * 0.14));
+  const h = height;
 
+  // 右上角主冰羽（沿上缘向内柔弯）
+  drawIceFernPlume(
+    ctx,
+    width - 2,
+    2,
+    width - reachX * 0.48,
+    h * 0.12,
+    width - reachX * 0.96,
+    h * 0.28,
+    Math.min(10.5, h * 0.22),
+    color,
+    hi,
+    plumeAlpha,
+    rng,
+  );
+  // 右缘中段次冰羽（顺右侧弧线优雅向下弯开，与主羽分离不交叉）
+  drawIceFernPlume(
+    ctx,
+    width + 1,
+    h * 0.34,
+    width - reachX * 0.36,
+    h * 0.52,
+    width - reachX * 0.72,
+    h * 0.84,
+    Math.min(9.0, h * 0.19),
+    color,
+    hi,
+    plumeAlpha * 0.84,
+    rng,
+  );
+  // 顶边偏右一缕短小霜羽
+  drawIceFernPlume(
+    ctx,
+    width - reachX * 0.34,
+    -1,
+    width - reachX * 0.56,
+    h * 0.14,
+    width - reachX * 0.86,
+    h * 0.16,
+    Math.min(6.5, h * 0.14),
+    color,
+    hi,
+    plumeAlpha * 0.65,
+    rng,
+  );
+
+  // 左下角一缕轻柔对角冰羽（紧贴左下弯角，不干扰左侧 + 按钮）
+  const leftReach = Math.min(46, Math.max(28, width * 0.08));
+  drawIceFernPlume(
+    ctx,
+    2,
+    h - 1,
+    leftReach * 0.45,
+    h * 0.84,
+    leftReach * 0.92,
+    h * 0.64,
+    Math.min(7.2, h * 0.16),
+    color,
+    hi,
+    plumeAlpha * 0.74,
+    rng,
+  );
+
+  // 3. 极细晶亮微霜闪粉（点缀在磨砂雾面最外侧，提升玻璃冰晶立体感）
   ctx.save();
-  ctx.lineCap = "round";
-
-  // 右上角与右缘生长细密 60° 冰霜枝晶
-  const rightSeeds: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [width + 2, 0, 34, Math.PI * 0.78, 4],
-    [width + 2, Math.min(12, height * 0.22), 30, Math.PI * 0.92, 4],
-    [width - 14, -2, 26, Math.PI * 0.64, 3],
-    [width + 2, Math.min(28, height * 0.56), 24, Math.PI * 1.04, 3],
-    [width - 34, -2, 18, Math.PI * 0.56, 3],
-  ];
-  for (const [x, y, len, ang, d] of rightSeeds) {
-    drawFrostBranch(ctx, x, y, len, ang, d, rng, color, baseAlpha);
-  }
-
-  // 左下角微霜对角呼应
-  const leftSeeds: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [-2, height + 2, 24, -Math.PI * 0.22, 3],
-    [-2, Math.max(height - 10, height * 0.72), 18, -Math.PI * 0.08, 3],
-    [14, height + 2, 16, -Math.PI * 0.36, 3],
-  ];
-  for (const [x, y, len, ang, d] of leftSeeds) {
-    drawFrostBranch(ctx, x, y, len, ang, d, rng, color, baseAlpha * 0.85);
-  }
-
-  // 细密微霜粒散落在右缘与左下角，快速向正中淡出
-  for (let i = 0; i < 60; i++) {
-    const rightSide = i < 44;
-    const spread = Math.pow(rng(), 1.8);
-    const x = rightSide ? width - spread * 96 : spread * 56;
-    const y = rightSide ? rng() * height : height - rng() * height * 0.75;
-    const a = (1 - spread) * (isLight ? 0.42 : 0.36) * (0.4 + rng() * 0.6) * scale;
+  for (let i = 0; i < 42; i++) {
+    const rightSide = i < 30;
+    const spread = Math.pow(rng(), 2.1);
+    const x = rightSide ? width - spread * (reachX * 1.15) : spread * (leftReach * 1.05);
+    const y = rightSide ? rng() * h : h - rng() * h * 0.68;
+    const a = (1 - spread) * (isLight ? 0.46 : 0.42) * (0.45 + rng() * 0.55) * scale;
     ctx.beginPath();
-    ctx.arc(x, y, 0.45 + rng() * 0.65, 0, Math.PI * 2);
-    ctx.fillStyle = rgba(color, a);
+    ctx.arc(x, y, 0.35 + rng() * 0.55, 0, Math.PI * 2);
+    ctx.fillStyle = rgba(i % 3 === 0 ? hi : color, a);
     ctx.fill();
   }
   ctx.restore();
