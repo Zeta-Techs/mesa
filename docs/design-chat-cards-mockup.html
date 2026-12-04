@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="neutral">
+<html lang="zh-CN" data-theme="neutral" data-style="theme">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -58,8 +58,28 @@
   --color-diff-del-bg: color-mix(in srgb, #f07070 13%, transparent);
   --color-diff-del-fg: #f07070;
 
-  /* 图表数据色（极简中性主线 + 克制灰对比线，深浅自适应） */
-  --chart-1: var(--color-l1);
+  /* ==========================================================================
+     三套成熟卡片质感风格令牌（非刺眼亮琥珀、非生硬黑白反色）
+     默认 data-style="theme"：跟随当前 Mesa 主题克制主色（Linear / 建筑感）
+     ========================================================================== */
+  --card-accent: var(--color-cta);
+  --card-accent-ink: var(--color-cta-text);
+  --card-accent-text: var(--color-cta-pill-text);
+  --card-accent-bd-btn: var(--color-cta-bd);
+  --card-accent-soft: color-mix(in srgb, var(--card-accent) 13%, var(--color-canvas));
+  --card-accent-bd: color-mix(in srgb, var(--card-accent) 36%, var(--color-hairline));
+  --card-bg: var(--color-well);
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.035);
+  --interact-bg: var(--color-composer);
+  --interact-bd: var(--color-composer-edge);
+  --interact-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--card-accent) 26%, rgb(255 255 255 / 0.06)),
+    0 6px 20px rgb(0 0 0 / 0.16);
+  --btn-pri-bg: linear-gradient(180deg, color-mix(in oklab, var(--card-accent) 92%, white), var(--card-accent));
+  --btn-pri-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.22);
+
+  /* 图表数据色（克制低饱和，随卡片风格自适应） */
+  --chart-1: color-mix(in oklab, var(--card-accent) 82%, var(--color-l1));
   --chart-2: var(--color-l4);
   --chart-3: var(--color-ok-text);
   --chart-4: #7b8ba4;
@@ -68,6 +88,47 @@
   --radius-inner: 8px;
   --radius-btn: 7px;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 风格 B：期刊鼠尾草（Craft / 学术温润感，低饱和青绿 + 柔润层级） */
+[data-style="sage"] {
+  --card-accent: var(--color-done);
+  --card-accent-ink: #f4faf6;
+  --card-accent-text: color-mix(in oklab, var(--color-done) 88%, var(--color-l1));
+  --card-accent-bd-btn: color-mix(in srgb, var(--color-done) 70%, black);
+  --card-accent-soft: color-mix(in srgb, var(--color-done) 13%, var(--color-canvas));
+  --card-accent-bd: color-mix(in srgb, var(--color-done) 34%, var(--color-hairline));
+  --card-bg: color-mix(in oklab, var(--color-well) 85%, var(--color-raised));
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.03), 0 2px 10px rgb(0 0 0 / 0.12);
+  --interact-bg: color-mix(in oklab, var(--color-composer) 90%, var(--color-raised));
+  --interact-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-done) 28%, rgb(255 255 255 / 0.05)),
+    0 8px 24px rgb(0 0 0 / 0.18);
+  --btn-pri-bg: color-mix(in oklab, var(--color-done) 84%, var(--color-canvas));
+  --btn-pri-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(0 0 0 / 0.2);
+  --radius-card: 14px;
+  --radius-inner: 9px;
+}
+
+/* 风格 C：烟熏微光玻璃（macOS / Apple HIG 精雕感，呼应 Mesa 烟熏玻璃弹窗） */
+[data-style="glass"] {
+  --card-accent: #6c84b5;
+  --card-accent-ink: #f5f8ff;
+  --card-accent-text: #9eb4e0;
+  --card-accent-bd-btn: #506694;
+  --card-accent-soft: color-mix(in srgb, #6c84b5 15%, var(--color-canvas));
+  --card-accent-bd: color-mix(in srgb, #6c84b5 40%, var(--color-hairline));
+  --card-bg: linear-gradient(180deg, color-mix(in srgb, var(--color-raised) 56%, var(--color-canvas)), color-mix(in srgb, var(--color-well) 92%, var(--color-canvas)));
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.085), 0 4px 16px rgb(0 0 0 / 0.18);
+  --interact-bg: linear-gradient(180deg, color-mix(in srgb, var(--color-raised) 74%, var(--color-canvas)), var(--color-composer));
+  --interact-bd: color-mix(in srgb, var(--color-l1) 14%, var(--color-hairline));
+  --interact-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.13),
+    0 10px 28px rgb(0 0 0 / 0.26);
+  --btn-pri-bg: linear-gradient(180deg, #7c94c4, #5c73a3);
+  --btn-pri-shadow: inset 0 1px 0 rgb(255 255 255 / 0.26), 0 2px 6px rgb(0 0 0 / 0.25);
+  --radius-card: 14px;
+  --radius-inner: 9px;
 }
 
 [data-theme="neutral"] {
@@ -138,10 +199,38 @@
   --color-diff-add-bg: #d9f2e2; --color-diff-add-fg: #177245;
   --color-diff-del-bg: #fbe3e6; --color-diff-del-fg: #b02a42;
   --color-link: #2463c4;
-  --chart-1: var(--color-l1);
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.75), 0 1px 2px rgb(15 23 42 / 0.035);
+  --interact-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    0 4px 16px rgb(15 23 42 / 0.06),
+    0 1px 2px rgb(15 23 42 / 0.04);
+  --btn-pri-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 1px 2px rgb(15 23 42 / 0.14);
+  --chart-1: var(--card-accent);
   --chart-2: var(--color-l4);
   --chart-3: #286e53;
   --chart-4: #5c6b82;
+}
+[data-theme$="-light"][data-style="sage"] {
+  --card-accent: #2f6e55;
+  --card-accent-ink: #ffffff;
+  --card-accent-text: #245944;
+  --card-accent-bd-btn: #245743;
+  --card-accent-soft: color-mix(in srgb, #2f6e55 10%, var(--color-raised));
+  --card-accent-bd: color-mix(in srgb, #2f6e55 30%, var(--color-hairline));
+  --btn-pri-bg: linear-gradient(180deg, #377d61, #2c6850);
+}
+[data-theme$="-light"][data-style="glass"] {
+  --card-accent: #425e93;
+  --card-accent-ink: #ffffff;
+  --card-accent-text: #344d7a;
+  --card-accent-bd-btn: #324973;
+  --card-accent-soft: color-mix(in srgb, #425e93 10%, var(--color-raised));
+  --card-accent-bd: color-mix(in srgb, #425e93 32%, var(--color-hairline));
+  --card-bg: linear-gradient(180deg, #ffffff, color-mix(in srgb, var(--color-well) 85%, #ffffff));
+  --card-shadow: inset 0 1px 0 #ffffff, 0 2px 10px rgb(15 23 42 / 0.045);
+  --interact-bg: linear-gradient(180deg, #ffffff, color-mix(in srgb, var(--color-inset) 92%, var(--color-canvas)));
+  --interact-shadow: inset 0 1px 0 #ffffff, 0 8px 24px rgb(15 23 42 / 0.075);
+  --btn-pri-bg: linear-gradient(180deg, #4f6ca3, #3d578a);
 }
 [data-theme="neutral-light"] {
   --color-rail: #e4e4e4; --color-rail2: #f1f1f1; --color-rail-sel: #dedede;
@@ -394,7 +483,7 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   bottom: 6px;
   width: 2px;
   border-radius: 2px;
-  background: var(--color-l1);
+  background: var(--card-accent);
 }
 .nav-num {
   font-family: var(--font-mono);
@@ -426,8 +515,50 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   width: 10px;
   height: 3px;
   border-radius: 1.5px;
-  background: var(--color-l1);
+  background: var(--card-accent);
 }
+/* 风格对比切换卡 */
+.style-switcher {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+.style-pick {
+  text-align: left;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 0.5px solid var(--color-hairline);
+  background: var(--color-well);
+  cursor: pointer;
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+.style-pick:hover { border-color: var(--color-field); background: var(--color-inset); }
+.style-pick.on {
+  border-color: var(--card-accent-bd);
+  background: var(--card-accent-soft);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+.style-pick-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+.style-pick-name { font-size: 12.5px; font-weight: 600; color: var(--color-l1); }
+.style-pick-tag {
+  font-size: 10.5px;
+  color: var(--color-l3);
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--color-raised);
+}
+.style-pick.on .style-pick-tag {
+  color: var(--card-accent-text);
+  background: color-mix(in srgb, var(--card-accent) 16%, transparent);
+}
+.style-pick-desc { font-size: 11.5px; color: var(--color-l3); line-height: 1.45; }
 .hero h1 {
   margin: 0 0 8px;
   font-size: 24px;
@@ -487,9 +618,9 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   color: var(--color-l3);
 }
 .kind-badge.strong {
-  background: color-mix(in srgb, var(--color-l1) 10%, var(--color-canvas));
-  color: var(--color-l1);
-  border: 0.5px solid var(--color-hairline);
+  background: var(--card-accent-soft);
+  color: var(--card-accent-text);
+  border: 0.5px solid var(--card-accent-bd);
 }
 .kind-dot {
   width: 5px;
@@ -505,27 +636,24 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
    3) .mesa-widget    自由互动小工具卡（含顶栏条，可一键放大到右栏）
    ============================================================================ */
 .mesa-card {
-  background: var(--color-well);
+  background: var(--card-bg);
   border: 0.5px solid var(--color-hairline);
   border-radius: var(--radius-card);
   padding: 16px;
+  box-shadow: var(--card-shadow);
 }
 .mesa-interact {
-  background: var(--color-composer);
-  border: 1px solid var(--color-composer-edge);
+  background: var(--interact-bg);
+  border: 1px solid var(--interact-bd);
   border-radius: var(--radius-card);
   padding: 16px;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-l1) 11%, transparent);
-}
-[data-theme$="-light"] .mesa-interact {
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.9),
-    inset 0 -1px 0 rgb(0 0 0 / 0.04);
+  box-shadow: var(--interact-shadow);
 }
 .mesa-widget {
-  background: var(--color-well);
+  background: var(--card-bg);
   border: 0.5px solid var(--color-hairline);
   border-radius: var(--radius-card);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
 }
 .widget-bar {
@@ -598,11 +726,13 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 .btn:active:not(:disabled) { transform: scale(0.98); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-primary {
-  background: var(--color-l1);
-  color: var(--color-canvas);
+  background: var(--btn-pri-bg);
+  color: var(--card-accent-ink);
+  border-color: var(--card-accent-bd-btn);
+  box-shadow: var(--btn-pri-shadow);
   font-weight: 500;
 }
-.btn-primary:hover:not(:disabled) { opacity: 0.88; }
+.btn-primary:hover:not(:disabled) { filter: brightness(1.07); }
 .btn-sec {
   background: color-mix(in srgb, var(--color-canvas) 55%, transparent);
   border-color: var(--color-hairline);
@@ -689,9 +819,9 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   line-height: 1.5;
 }
 .j-q1 {
-  color: var(--color-l1);
-  background: color-mix(in srgb, var(--color-l1) 10%, transparent);
-  border: 0.5px solid color-mix(in srgb, var(--color-l1) 26%, transparent);
+  color: var(--card-accent-text);
+  background: var(--card-accent-soft);
+  border: 0.5px solid var(--card-accent-bd);
 }
 .j-q2 {
   color: var(--color-ok-text);
@@ -735,10 +865,10 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 .mesa-table tr:last-child td { border-bottom: 0; }
 .mesa-table td.strong { color: var(--color-l1); font-weight: 500; }
 .mesa-table tr.rec-row td {
-  background: color-mix(in srgb, var(--color-l1) 5.5%, transparent);
+  background: color-mix(in srgb, var(--card-accent) 7%, transparent);
 }
 .mesa-table tr.rec-row td:first-child {
-  box-shadow: inset 2px 0 0 var(--color-l1);
+  box-shadow: inset 2px 0 0 var(--card-accent);
 }
 
 /* 00 三大卡族语法对比 */
@@ -813,18 +943,17 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   margin-top: 12px;
   padding: 11px 13px;
   border-radius: var(--radius-inner);
-  background: var(--color-canvas);
-  border: 0.5px solid var(--color-hairline);
+  background: var(--card-accent-soft);
+  border: 0.5px solid var(--card-accent-bd);
   display: flex;
   align-items: flex-start;
   gap: 10px;
 }
-[data-theme$="-light"] .rec-banner { background: var(--color-inset); }
 .rec-bar {
   width: 2.5px;
   align-self: stretch;
   border-radius: 2px;
-  background: var(--color-l1);
+  background: var(--card-accent);
   flex: none;
 }
 .carousel-nav {
@@ -926,9 +1055,9 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 }
 .tl-item.done .tl-dot { background: var(--color-ok-text); border-color: var(--color-ok-text); }
 .tl-item.now .tl-dot {
-  background: var(--color-l1);
-  border-color: var(--color-l1);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-l1) 16%, transparent);
+  background: var(--card-accent);
+  border-color: var(--card-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--card-accent) 22%, transparent);
 }
 .tl-title { font-size: 13px; font-weight: 500; color: var(--color-l1); display: flex; align-items: center; gap: 8px; }
 .tl-meta { font-size: 12px; color: var(--color-l3); margin-top: 2px; }
@@ -1007,8 +1136,8 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 }
 .opt-item:hover { background: var(--color-hover); border-color: var(--color-field); }
 .opt-item.selected {
-  border-color: color-mix(in srgb, var(--color-l1) 42%, var(--color-hairline));
-  background: color-mix(in srgb, var(--color-l1) 6%, var(--color-canvas));
+  border-color: var(--card-accent-bd);
+  background: var(--card-accent-soft);
 }
 .opt-radio {
   width: 15px;
@@ -1022,14 +1151,14 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   justify-content: center;
 }
 .opt-item.selected .opt-radio {
-  border-color: var(--color-l1);
+  border-color: var(--card-accent);
 }
 .opt-item.selected .opt-radio::after {
   content: "";
   width: 7px;
   height: 7px;
   border-radius: 99px;
-  background: var(--color-l1);
+  background: var(--card-accent);
 }
 .opt-key {
   font-family: var(--font-mono);
@@ -1053,9 +1182,9 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 }
 .chip-btn:hover { background: var(--color-hover); color: var(--color-l1); }
 .chip-btn.on {
-  background: var(--color-l1);
-  border-color: var(--color-l1);
-  color: var(--color-canvas);
+  background: var(--card-accent-soft);
+  border-color: var(--card-accent-bd);
+  color: var(--card-accent-text);
   font-weight: 500;
 }
 .field-input, .field-select, .field-area {
@@ -1073,7 +1202,8 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 [data-theme$="-light"] .field-select,
 [data-theme$="-light"] .field-area { background: var(--color-inset); }
 .field-input:focus, .field-select:focus, .field-area:focus {
-  border-color: var(--color-l1);
+  border-color: var(--card-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--card-accent) 18%, transparent);
 }
 .field-area { min-height: 68px; resize: vertical; line-height: 1.6; }
 .field-label { display: block; font-size: 11.5px; color: var(--color-l3); margin-bottom: 5px; }
@@ -1095,16 +1225,18 @@ input[type="range"].mesa-range::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border-radius: 99px;
-  background: var(--color-l1);
+  background: var(--card-accent);
   border: 2px solid var(--color-canvas);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
   cursor: pointer;
 }
 input[type="range"].mesa-range::-moz-range-thumb {
   width: 14px;
   height: 14px;
   border-radius: 99px;
-  background: var(--color-l1);
+  background: var(--card-accent);
   border: 2px solid var(--color-canvas);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
   cursor: pointer;
 }
 .card-foot {
@@ -1204,7 +1336,8 @@ input[type="range"].mesa-range::-moz-range-thumb {
   transition: border-color 130ms var(--ease), transform 130ms var(--ease);
 }
 .map-pin:hover, .map-pin.active {
-  border-color: var(--color-l1);
+  border-color: var(--card-accent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--card-accent) 20%, transparent);
   transform: translate(-50%, -50%) scale(1.04);
 }
 .map-pin .pin-dot {
@@ -1214,7 +1347,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
   background: var(--color-l3);
 }
 .map-pin.active .pin-dot {
-  background: var(--color-l1);
+  background: var(--card-accent);
 }
 
 /* 12 真实聊天流实景模拟 */
@@ -1281,7 +1414,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
   display: inline-block;
   width: 2px;
   height: 14px;
-  background: var(--color-l1);
+  background: var(--card-accent);
   animation: blink 1.1s steps(2, start) infinite;
 }
 @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.15; } }
@@ -1297,8 +1430,9 @@ input[type="range"].mesa-range::-moz-range-thumb {
   width: 26px;
   height: 20px;
   border-radius: 5px;
-  background: var(--color-l1);
-  color: var(--color-canvas);
+  background: var(--btn-pri-bg);
+  color: var(--card-accent-ink);
+  box-shadow: var(--btn-pri-shadow);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1325,7 +1459,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
   .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 620px) {
-  .g2, .g3 { grid-template-columns: 1fr; }
+  .g2, .g3, .style-switcher { grid-template-columns: 1fr; }
   .topbar-in { padding: 10px 14px; }
   .swatch-btn span.sname { display: none; }
 }
@@ -1343,14 +1477,19 @@ input[type="range"].mesa-range::-moz-range-thumb {
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="232 284 708 456" height="15" overflow="visible">
           <path d="M232 740 V284 H356 L512 512 L668 284 H792 V740 H672 V474 L548 652 H476 L352 474 V740 Z" fill="currentColor"/>
-          <rect x="820" y="680" width="120" height="60" rx="6" fill="currentColor" opacity="0.55"/>
+          <rect x="820" y="680" width="120" height="60" rx="6" fill="var(--card-accent)"/>
         </svg>
       </span>
       <span>Mesa 卡片风格图鉴</span>
-      <span class="brand-sub">提案 v1</span>
+      <span class="brand-sub">3 套成熟质感对比</span>
     </div>
 
     <div class="theme-dock">
+      <div class="mode-toggle" role="group" aria-label="卡片质感风格">
+        <button type="button" class="mode-btn active" data-style-btn="theme" onclick="setCardStyle('theme')">A 主题建筑</button>
+        <button type="button" class="mode-btn" data-style-btn="sage" onclick="setCardStyle('sage')">B 期刊鼠尾草</button>
+        <button type="button" class="mode-btn" data-style-btn="glass" onclick="setCardStyle('glass')">C 烟熏玻璃</button>
+      </div>
       <div class="swatch-group" id="themeSwatches" role="group" aria-label="切换 Mesa 主题"></div>
       <div class="mode-toggle" role="group" aria-label="深浅模式">
         <button type="button" class="mode-btn active" id="btnDark" onclick="setLightMode(false)">
@@ -1400,9 +1539,23 @@ input[type="range"].mesa-range::-moz-range-thumb {
   <!-- 右侧展区 -->
   <main class="content">
     <div class="hero">
-      <div class="hero-kicker"><span class="mark-bar"></span>MESA MINIMAL CARDS · 14 套主题自动跟随</div>
-      <h1>极简、克制、一看就是 Mesa 的卡片体系</h1>
-      <p>不铺琥珀强调色，不堆厚边框与满屏 Emoji。整套卡片只靠底色层次、0.5px 极细边线与中性高对比按钮拉开秩序——在右上角随时切换 7 套色系与深浅模式，所有卡片、图表、交互控件同步变色。</p>
+      <div class="hero-kicker"><span class="mark-bar"></span>MESA CARD SYSTEM · 去掉刺眼琥珀，保留克制成熟质感</div>
+      <h1>不炸眼、不死白：3 套成熟桌面级卡片风格对比</h1>
+      <p>既不用高饱和亮琥珀抢戏，也不用生硬的纯黑白反色块。下面三套方案靠「克制低饱和主色 + 极细光学顶边 + 温和淡染选中态」做出层次，点任意一套可实时刷新整页 12 组卡片，右上角还可叠加切换 14 套深浅主题。</p>
+      <div class="style-switcher" role="group" aria-label="切换卡片质感风格">
+        <button type="button" class="style-pick on" data-style-card="theme" onclick="setCardStyle('theme')">
+          <div class="style-pick-top"><span class="style-pick-name">风格 A · 主题建筑感</span><span class="style-pick-tag">推荐</span></div>
+          <div class="style-pick-desc">主色自然跟随当前主题（默认沉稳钢蓝），选中用 13% 淡染配细边，主钮带 1px 微光沿，像 Linear 原生控件。</div>
+        </button>
+        <button type="button" class="style-pick" data-style-card="sage" onclick="setCardStyle('sage')">
+          <div class="style-pick-top"><span class="style-pick-name">风格 B · 期刊鼠尾草</span><span class="style-pick-tag">护眼学术</span></div>
+          <div class="style-pick-desc">低饱和鼠尾草青绿 + 稍润圆角与柔阴影，长时读文献、看对比表不疲劳，类似 Craft / 期刊编辑部质感。</div>
+        </button>
+        <button type="button" class="style-pick" data-style-card="glass" onclick="setCardStyle('glass')">
+          <div class="style-pick-top"><span class="style-pick-name">风格 C · 烟熏微光玻璃</span><span class="style-pick-tag">macOS 精雕</span></div>
+          <div class="style-pick-desc">呼应 Mesa 烟熏玻璃弹窗：微渐变雾面卡身 + 顶部镜面亮沿 + 低饱和雾蓝灰按钮，层次最立体现代。</div>
+        </button>
+      </div>
     </div>
 
     <!-- 00：三类卡片语法 -->
@@ -1426,7 +1579,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
             <span class="mark-bar" style="width:8px;height:3px"></span>
             <span class="card-title">交互提问卡</span>
           </div>
-          <div class="meta">与输入框同源底色 + 顶部 1px 极淡中性高光，主按钮用高对比反色配快捷键提示，点了直接回传对话。</div>
+          <div class="meta">与输入框同源底色 + 细腻光学顶边与轻景深，主按钮用克制低饱和质感主色，选中态用柔和淡染，不刺眼也不生硬。</div>
           <div class="anatomy-tag">适用：单选多选 / 参数确认 / 小测</div>
         </div>
         <div class="mesa-widget anatomy-card" style="padding:0">
@@ -1510,7 +1663,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
               <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v18M3 9h18M3 15h18"/></svg>
               <span class="card-title">三种论文配图管线对比</span>
             </div>
-            <span class="pill"><span class="dot" style="background:var(--color-l1)"></span>已标首选</span>
+            <span class="pill"><span class="dot" style="background:var(--card-accent)"></span>已标首选</span>
           </div>
           <div class="mesa-table-wrap">
             <table class="mesa-table">
@@ -1753,7 +1906,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
           </defs>
           <!-- 顶部输入 -->
           <g class="diag-node" onclick="pickDiag(0)">
-            <rect id="dn0" x="275" y="10" width="190" height="42" rx="8" fill="var(--color-canvas)" stroke="var(--color-l1)" stroke-width="1.2"/>
+            <rect id="dn0" x="275" y="10" width="190" height="42" rx="8" fill="var(--color-canvas)" stroke="var(--card-accent)" stroke-width="1.2"/>
             <text x="370" y="35" text-anchor="middle" font-size="13" font-weight="600" fill="var(--color-l1)">你的提问 · 10 家 AI 任选</text>
           </g>
           <!-- 连线 -->
@@ -1771,7 +1924,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
           </g>
           <g class="diag-node" onclick="pickDiag(2)">
             <rect id="dn2" x="206" y="118" width="156" height="62" rx="9" fill="var(--color-composer)" stroke="var(--color-composer-edge)" stroke-width="1"/>
-            <line x1="215" y1="118.6" x2="353" y2="118.6" stroke="var(--color-l1)" stroke-opacity="0.35" stroke-width="1.2"/>
+            <line x1="215" y1="118.6" x2="353" y2="118.6" stroke="var(--card-accent)" stroke-opacity="0.55" stroke-width="1.3"/>
             <text x="284" y="143" text-anchor="middle" font-size="13" font-weight="600" fill="var(--color-l1)">交互提问卡</text>
             <text x="284" y="163" text-anchor="middle" font-size="11.5" fill="var(--color-l3)">单选 · 滑块 · 确认</text>
           </g>
@@ -1799,7 +1952,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
         <h2 class="sec-title"><span class="sec-idx">07</span>交互提问卡（单选 · 多选 · 下拉 · 滑块 · 日期）</h2>
         <span class="kind-badge strong"><span class="kind-dot"></span>交互提问卡</span>
       </div>
-      <p class="sec-desc">卡片与输入框同底、主按钮走极简高对比反色，明确「AI 在等你拍板」。点选后按「确认并回给 AI」看回执。</p>
+      <p class="sec-desc">卡片与输入框同底、带温和景深和柔和淡染选中态，明确「AI 在等你拍板」。点选后按「确认并回给 AI」看回执。</p>
       <div class="mesa-interact" id="askCard">
         <div class="card-head">
           <div class="card-title-row">
@@ -1987,7 +2140,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
           <div style="display:flex;align-items:center;gap:8px">
             <svg viewBox="232 284 708 456" height="12" overflow="visible">
               <path d="M232 740 V284 H356 L512 512 L668 284 H792 V740 H672 V474 L548 652 H476 L352 474 V740 Z" fill="currentColor"/>
-              <rect x="820" y="680" width="120" height="60" rx="6" fill="currentColor" opacity="0.55"/>
+              <rect x="820" y="680" width="120" height="60" rx="6" fill="var(--card-accent)"/>
             </svg>
             <span style="font-weight:500;color:var(--color-l1)">催化综述 · 图 2 方案讨论</span>
           </div>
@@ -2074,16 +2227,21 @@ const THEME_FAMILIES = [
 ];
 let curFamily = 'neutral';
 let curLight = false;
+let curStyle = 'theme';
 
 function applyTheme() {
   const id = curLight ? (curFamily + '-light') : curFamily;
   document.documentElement.setAttribute('data-theme', id);
+  document.documentElement.setAttribute('data-style', curStyle);
   document.querySelectorAll('.swatch-btn').forEach(b => b.classList.toggle('active', b.dataset.fam === curFamily));
   document.getElementById('btnDark').classList.toggle('active', !curLight);
   document.getElementById('btnLight').classList.toggle('active', curLight);
+  document.querySelectorAll('[data-style-btn]').forEach(b => b.classList.toggle('active', b.dataset.styleBtn === curStyle));
+  document.querySelectorAll('[data-style-card]').forEach(b => b.classList.toggle('on', b.dataset.styleCard === curStyle));
 }
 function setFamily(fam) { curFamily = fam; applyTheme(); }
 function setLightMode(light) { curLight = light; applyTheme(); }
+function setCardStyle(style) { curStyle = style; applyTheme(); }
 
 (function initSwatches() {
   const host = document.getElementById('themeSwatches');
@@ -2118,7 +2276,7 @@ function flashBtn(btn, msg) {
 }
 function flashLink(el) {
   const prev = el.style.borderColor;
-  el.style.borderColor = 'var(--color-l1)';
+  el.style.borderColor = 'var(--card-accent)';
   setTimeout(() => { el.style.borderColor = prev; }, 650);
 }
 
@@ -2314,14 +2472,14 @@ pickTrans(0);
 const DIAG_INFO = [
   ['入口', '你在 Mesa 里无论选用 Claude Code、Codex 还是 Gemini 等任意模型，对话流都能走同一套卡片渲染规范。'],
   ['信息显示卡', '最克制的卡片壳子：不抢正文风头，把表格对比、文献条目、实验指标排成一眼能读懂的结构。'],
-  ['交互提问卡', '与输入框同源底色 + 极简中性高对比主按钮，单选、多选、滑块点完直接回传给 AI 继续推进。'],
+  ['交互提问卡', '与输入框同源底色 + 细腻光学顶边和柔和淡染选中态，单选、多选、滑块点完直接回传给 AI 继续推进。'],
   ['互动小工具', '复利试算、样本量估算、配比缩放等动态小页，通过 Mesa 本地安全预览嵌进对话，并自动注入 14 套主题配色。'],
   ['可保存成品', '落盘到项目里的 PDF、PPTX、HTML 报告，用紧凑成品卡挂出入口，点一下直接进右栏预览。']
 ];
 function pickDiag(idx) {
   DIAG_INFO.forEach((_, i) => {
     const r = document.getElementById('dn' + i);
-    r.setAttribute('stroke', i === idx ? 'var(--color-l1)' : (i === 2 ? 'var(--color-composer-edge)' : 'var(--color-hairline)'));
+    r.setAttribute('stroke', i === idx ? 'var(--card-accent)' : (i === 2 ? 'var(--color-composer-edge)' : 'var(--color-hairline)'));
     r.setAttribute('stroke-width', i === idx ? '1.4' : '1');
   });
   document.getElementById('diagTag').textContent = '已选：' + DIAG_INFO[idx][0];
@@ -2404,9 +2562,9 @@ renderAskControls();
 const QUIZ = [
   {
     q: '在 Mesa 卡片体系里，怎么一眼区分「交互提问卡」和「信息显示卡」？',
-    opts: ['交互卡用了大面积彩色背景和厚投影', '交互卡与输入框同底色、顶边微抬，主按钮采用极简高对比反色', '交互卡放了更多 Emoji 图标'],
+    opts: ['交互卡用了刺眼荧光黄或死白反色块', '交互卡靠细腻光学顶边、柔和淡染选中态与克制低饱和主按钮拉开层次', '交互卡放了更多 Emoji 图标'],
     ans: 1,
-    exp: '极简中性高对比风格：只靠底色层级、极细边线和黑白反色主按钮区分「只看」与「要你点」，不靠高饱和彩色抢戏。'
+    exp: '成熟桌面软件的设计感来自克制的材质、低饱和和谐色与清晰的视觉权重，既不靠刺眼高饱和色抢戏，也不用生硬黑白块。'
   },
   {
     q: '同一组数据要做 10 次两两假设检验，不校正 p 值最容易带来什么问题？',
@@ -2562,7 +2720,7 @@ function updateCalcOutput() {
           const h = Math.max(10, Math.round((b.n / maxN) * 72));
           const y = 90 - h;
           const active = b.p === calcState.power;
-          return `<rect x="${x}" y="${y}" width="54" height="${h}" rx="5" fill="${active ? 'var(--color-l1)' : 'var(--color-field)'}" opacity="${active ? 0.92 : 0.55}"/>` +
+          return `<rect x="${x}" y="${y}" width="54" height="${h}" rx="5" fill="${active ? 'var(--chart-1)' : 'var(--color-field)'}" opacity="${active ? 0.92 : 0.55}"/>` +
             `<text x="${x + 27}" y="${y - 5}" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="${active ? 'var(--color-l1)' : 'var(--color-l3)'}">${b.n}</text>` +
             `<text x="${x + 27}" y="108" text-anchor="middle" font-size="11" fill="var(--color-l3)">${b.p}%</text>`;
         }).join('')}
