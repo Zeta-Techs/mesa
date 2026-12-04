@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import type { GroupMemberDto } from "../project-group";
+import { memberRunStatus, type GroupMemberDto } from "../project-group";
 import { buildDecidedSummary } from "../owner-dm";
 import {
   formatOwnerFactStats,
@@ -28,13 +28,13 @@ import {
 import { RetrievalQueryCard } from "./OwnerDmCards";
 import type { MemberLaunchSource, ResolvedTaskBindingLaunch } from "../project-agents";
 import { AGENTS, type Profile, type ProjectConfigDto, type ProjectStepDto, type WorkspaceDto } from "../types";
-import { useHumanTasks, RegisterOfferRow } from "./HumanTasksList";
+import { useHumanTasks } from "./HumanTasksList";
+import StepFlow from "./StepFlow";
 import ProjectFilePreview from "./ProjectFilePreview";
 import RunCaret from "./RunCaret";
 import type { RunCaretState } from "../run-caret";
 import { absTime, relTime } from "../rel-time";
 import {
-  Checkbox,
   ghostActionClass,
   iconActionClass,
   inlineActionClass,
@@ -165,11 +165,13 @@ export default function OwnerStationPane({
   const [litSaving, setLitSaving] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
 
+  // 这里只拿状态算「要你」计数；清单本身（勾选、导入、拖放、挂在事项上的待获取 / 待确认等面板）由下面嵌的步骤卡人工事项负责
   const human = useHumanTasks({
     projectPath: projectRoot,
     stepName: step.name,
     containerRef: asideRef,
     onChanged: onRefresh,
+    acceptDrops: false,
   });
 
   const { items: decidedItems, unanswered } = buildDecidedSummary(
@@ -427,54 +429,33 @@ export default function OwnerStationPane({
                   </div>
                 )}
                 {(human.states ?? []).length > 0 && (
-                  <ul className="space-y-1" aria-label="人工事项清单">
-                    {(human.states ?? []).map((item) => (
-                      <li
-                        key={item.title}
-                        data-human-task={item.title}
-                        className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 ${
-                          human.dropHover === item.title
-                            ? "border-cta-bd bg-hover"
-                            : "border-hairline bg-canvas"
-                        }`}
-                      >
-                        <Checkbox
-                          checked={item.done}
-                          disabled={human.busyTitle === item.title}
-                          onChange={(checked) => void human.toggle(item, checked)}
-                          className="mt-0.5"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-xs leading-4 ${
-                              item.done ? "text-l4 line-through" : "text-l1"
-                            }`}
-                          >
-                            {item.title}
-                            {item.optional && (
-                              <span className="ml-1 text-micro text-l4">可选</span>
-                            )}
-                          </p>
-                          {item.target && !item.done && (
-                            <button
-                              type="button"
-                              onClick={() => void human.pickFile(item.title)}
-                              className="mt-1 text-micro text-cta hover:underline"
-                            >
-                              导入文件 → {item.target}
-                            </button>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {human.registerOffer && (
-                  <RegisterOfferRow
-                    destRels={human.registerOffer.destRels}
-                    onRegister={() => void human.registerOffered()}
-                    onDismiss={human.dismissRegisterOffer}
-                  />
+                  // 与原步骤卡同一份人工事项：待获取清单（逐篇官网、拖 PDF 对号入座、放大）、待确认篇目、检索 MCP 预设、
+                  // 逐条决定 / 裁决、同步到文献库等都挂在各自事项上（设计稿 §17.11「要你做的」），不在工位另写一份
+                  <div aria-label="人工事项清单">
+                    <StepFlow
+                      key={step.name}
+                      bare
+                      humanOnly
+                      projectPath={projectRoot}
+                      step={step}
+                      runStatus={memberRunStatus(member)}
+                      agentAttention={
+                        member.state === "working" ? "working" : member.state === "confirm" ? "confirm" : null
+                      }
+                      hasDraft={Boolean(draftText.trim())}
+                      draft={{ relPath: draftRelPath, exists: Boolean(draftText.trim()), text: draftText }}
+                      ws={workspace?.status === "active" ? workspace : undefined}
+                      litSource={cfg?.litSource}
+                      projectSettings={cfg?.settings ?? []}
+                      onOpenResources={onRequestChrome ? () => onRequestChrome("settings") : undefined}
+                      onStart={onOpenKickoff}
+                      onContinueStep={onContinueStep}
+                      onChanged={() => {
+                        void human.reload();
+                        onRefresh();
+                      }}
+                    />
+                  </div>
                 )}
               </div>
             )}

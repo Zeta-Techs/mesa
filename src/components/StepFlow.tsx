@@ -1220,6 +1220,7 @@ export default function StepFlow({
   onCatchUpReads,
   onPdfAdded,
   onFollowUpstream,
+  humanOnly = false,
 }: {
   projectPath: string;
   step: ProjectStepDto;
@@ -1338,6 +1339,9 @@ export default function StepFlow({
   onPdfAdded?: () => void;
   /** 触发「跟进更新」 */
   onFollowUpstream?: () => void;
+  /** 只画人工事项（负责人工位「要你」区）：商量、AI 干活、评审节点由工位自己的段落承担，
+   *  人工事项连同挂在上面的清单（待获取、待确认、逐条决定、同步文献库……）照步骤卡原样出，不另写一份 */
+  humanOnly?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const {
@@ -4083,7 +4087,7 @@ export default function StepFlow({
         } ${
           node.kind === "human" && dropHover === node.human?.title
             ? "bg-cta/10 outline outline-1 outline-cta-bd pl-1.5"
-            : isCurrent
+            : isCurrent && !humanOnly
               ? // 当前节点只在左侧立一道竖线，不给整块刷底色：
                 // 「定方向」内容高，整块 bg-hover 会变成一大片色板，把主动作「开始」压下去。
                 // 竖线走绝对定位压在**序号那一列的中线**（pl-1.5 + w-4 的一半 = 0.875rem，与主干连接线同轴），
@@ -6201,7 +6205,8 @@ export default function StepFlow({
     );
   }
 
-  const mainNodes = flow.nodes.filter((n) => n.section === "main");
+  const shownNodes = humanOnly ? flow.nodes.filter((n) => n.kind === "human") : flow.nodes;
+  const mainNodes = shownNodes.filter((n) => n.section === "main");
   // 没开工时还轮不到的收尾事项：一屏只回答「现在该做什么」，这些只留件数，点开照原样列出
   const laterCandidates =
     runStatus === "pending"
@@ -6216,7 +6221,8 @@ export default function StepFlow({
     >
       {/* 主干节点用左侧竖线串起来（连接线落在序号列中线上，由前一个节点连到下一个节点圆心并被井底色盖住，1px 极淡）：
           不画在 ol 整高上，否则末尾节点 ③ 下方有说明文字时竖线会穿过 ③ 向下悬空伸出 */}
-      <ol className="space-y-3 [&>li:not(:last-child)]:relative [&>li:not(:last-child)]:before:pointer-events-none [&>li:not(:last-child)]:before:absolute [&>li:not(:last-child)]:before:-bottom-7 [&>li:not(:last-child)]:before:left-[calc(0.875rem-0.5px)] [&>li:not(:last-child)]:before:top-4 [&>li:not(:last-child)]:before:w-px [&>li:not(:last-child)]:before:bg-hairline [&>li:not(:last-child)]:before:content-['']">
+      {mainNodes.length > 0 && (
+      <ol className={humanOnly ? "space-y-1" : "space-y-3 [&>li:not(:last-child)]:relative [&>li:not(:last-child)]:before:pointer-events-none [&>li:not(:last-child)]:before:absolute [&>li:not(:last-child)]:before:-bottom-7 [&>li:not(:last-child)]:before:left-[calc(0.875rem-0.5px)] [&>li:not(:last-child)]:before:top-4 [&>li:not(:last-child)]:before:w-px [&>li:not(:last-child)]:before:bg-hairline [&>li:not(:last-child)]:before:content-['']"}>
         {mainNodes.flatMap((node) => {
           if (!laterNodes.includes(node)) return [renderNode(node, false)];
           if (node !== laterNodes[0]) return laterOpen ? [renderNode(node, false)] : [];
@@ -6239,15 +6245,16 @@ export default function StepFlow({
           ];
         })}
       </ol>
+      )}
       {/* 可选补充：沉到下方独立分区，与主干拉开层级——它们不做也能跑完这一步，
           和「定方向 / agent 执行 / 评审」平铺在一起会让人以为样样都得做。
           保存进项目之后才用得上的收尾（继续精读、同步到文献库、导入批注）再单独放进「保存后可做」，
           不画横贯全卡的实线/虚线（去线条化），改用轻量小节签区分 */}
       {([
-        ["可选", "solid", flow.nodes.filter((n) => n.section === "optional" && !n.afterSave), optSectionOpen, setOptSectionOpen],
-        ["保存后可做", "dashed", flow.nodes.filter((n) => n.section === "optional" && n.afterSave), afterSaveSectionOpen, toggleAfterSaveSection],
+        ["可选", "solid", shownNodes.filter((n) => n.section === "optional" && !n.afterSave), optSectionOpen, setOptSectionOpen],
+        ["保存后可做", "dashed", shownNodes.filter((n) => n.section === "optional" && n.afterSave), afterSaveSectionOpen, toggleAfterSaveSection],
       ] as const).map(([title, line, nodes, isOpen, setOpen]) => nodes.length > 0 && (
-        <div key={title} data-step-section={line === "dashed" ? "after-save" : "optional"} className="mt-3">
+        <div key={title} data-step-section={line === "dashed" ? "after-save" : "optional"} className="mt-3 first:mt-0">
           <div className="flex items-center pl-1.5">
             {/* 折叠箭头占序号那一列（-ml-1 + pl-1 抵消，箭头框与进度圆圈同列），文字与步骤名同一左缘，同「AI 做完后…」折叠行 */}
             <button

@@ -265,3 +265,17 @@ test("welcome roadmap and unfilled settings parse and update cleanly", () => {
   assert.equal(updated[1], "综述深度：标准档");
   assert.equal(unfilledProjectSettings(updated).length, 1);
 });
+
+test("memberRunStatus maps member states onto the step card's four run states", async () => {
+  const { memberRunStatus } = await import("../src/project-group.ts");
+  assert.equal(memberRunStatus({ state: "idle", saved: false }), "pending");
+  assert.equal(memberRunStatus({ state: "archived", saved: false }), "pending");
+  assert.equal(memberRunStatus({ state: "idle", saved: true }), "done");
+  assert.equal(memberRunStatus({ state: "saved", saved: true }), "done");
+  assert.equal(memberRunStatus({ state: "open", saved: false }), "active");
+  assert.equal(memberRunStatus({ state: "failed", saved: false }), "active");
+  assert.equal(memberRunStatus({ state: "working", saved: true }), "active");
+  assert.equal(memberRunStatus({ state: "confirm", saved: false }), "active");
+  assert.equal(memberRunStatus({ state: "review", saved: false }), "review");
+  assert.equal(memberRunStatus({ state: "conflict", saved: true }), "review");
+});

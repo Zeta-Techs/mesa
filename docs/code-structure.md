@@ -50,9 +50,9 @@ components/ProjectGroup.tsx # 科研项目主区（WorkspacesPage 唯一挂载�
                              # 资源发现与导入（discover_resources / import_human_deliverable / Zotero 进料）、恢复工作区、不使用研究流程（set_pipeline_opt_out）、任务包草稿
 components/TaskCardsSection.tsx # 步骤卡（ProjectGroup）：一步的状态、继续 / 新开一轮 / 回头组（补料、跟进）、聊想法与方案研讨、接力（relay_prepare）、内置技能更新提示、
                              # 精读步未读篇数与上一步收尾提醒、Word 批注导入（docx_comments_import）；流程线细节交给 StepFlow
-components/StepFlow.tsx    # 步骤内协同流程线（TaskCardsSection，6700+ 行）：把一步里人和 Agent 的动作排成节点链——任务书草稿、人工事项（HumanTasksList）、待获取清单进度
+components/StepFlow.tsx    # 步骤内协同流程线（TaskCardsSection，6700+ 行；`humanOnly` 只出人工事项，嵌在负责人工位 OwnerStationPane「要你」区，待获取 / 待确认 / 逐条决定等清单不另写一份）：把一步里人和 Agent 的动作排成节点链——任务书草稿、人工事项（HumanTasksList）、待获取清单进度
                              # （to_fetch_progress）、学校图书馆下载（inst_browser_open）、Zotero / EndNote 进出、研究台账与项目知识、保存后可做；节点就绪口径在 step-node-actions.ts
-components/HumanTasksList.tsx # 人工事项清单与共享逻辑 useHumanTasks（KickoffConfirmDialog / StepFlow）：勾选状态、拖文件交付（import_human_deliverable，扩展名分类与后端
+components/HumanTasksList.tsx # 人工事项清单与共享逻辑 useHumanTasks（KickoffConfirmDialog / StepFlow；OwnerStationPane 只取状态计数，`acceptDrops: false` 免得和嵌着的流程线重复接拖放）：勾选状态、拖文件交付（import_human_deliverable，扩展名分类与后端
                              # classify_extension 同口径）、检索结果固定落点 SEARCH_IMPORTS_DIR、RegisterOfferRow 顺手登记资源
 components/KickoffConfirmDialog.tsx # 开工确认弹层（ProjectGroup，1600+ 行）：读入 / 产出 / 执行连接 / 思考档 / 技能 / 权限 / 任务书一行一项，分路计划（fan_out_plan）、
                              # 上次花费、未提交改动软门、人工事项、技能与工具预检（ResearchToolPreflight / FigureVisionNotice）、上游验收提醒（research-acceptance.ts）

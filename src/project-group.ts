@@ -308,6 +308,27 @@ export function assignMemberAvatars(steps: readonly { shortName: string; name: s
 }
 
 /**
+ * 负责人状态 → 步骤卡流程线四态（工位「要你」区嵌步骤卡人工事项用，与 ProjectGroup `focusRunStatus` 同口径）：
+ * 已保存算完成；待审、冲突走评审；有工作副本（含出错、实时在做 / 等确认）算进行中；没开工或没保存就归档算待开始。
+ */
+export function memberRunStatus(member: { state: string; saved: boolean }): "pending" | "active" | "review" | "done" {
+  switch (member.state) {
+    case "saved":
+      return "done";
+    case "review":
+    case "conflict":
+      return "review";
+    case "open":
+    case "failed":
+    case "working":
+    case "confirm":
+      return "active";
+    default:
+      return member.saved ? "done" : "pending";
+  }
+}
+
+/**
  * 把前端 `terminalRunInputs`（与 `run-blocker.ts` 同一出处）叠加到后端落盘概况上：
  * - 正在跑的成员标记 `working`；
  * - 停在确认/授权的成员标记 `confirm` 并立刻进入「要你」最顶端（拍板第 73 条）；

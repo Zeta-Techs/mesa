@@ -40,12 +40,15 @@ export function useHumanTasks({
   containerRef,
   onChanged,
   onStates,
+  acceptDrops = true,
 }: {
   projectPath: string;
   stepName: string;
   containerRef: React.RefObject<HTMLElement | null>;
   onChanged?: () => void;
   onStates?: (states: HumanTaskStateDto[]) => void;
+  /** 只读状态计数的调用方（负责人工位）关掉：同一行由嵌着的流程线接拖放，两边都接会把一个文件导两次 */
+  acceptDrops?: boolean;
 }) {
   const [states, setStates] = useState<HumanTaskStateDto[] | null>(
     () => lastStatesByProject.get(projectPath)?.filter((s) => s.step === stepName) ?? null,
@@ -108,7 +111,7 @@ export function useHumanTasks({
 
   // 窗口级文件拖放：命中本清单某行 = 提交该事项的交付物
   useEffect(() => {
-    if (!states?.some((s) => s.target)) return;
+    if (!acceptDrops || !states?.some((s) => s.target)) return;
     /** Tauri drag-drop 位置为物理像素，elementFromPoint 要 CSS 像素：两种都试 */
     function hitRow(x: number, y: number): HTMLElement | null {
       const scale = window.devicePixelRatio || 1;
@@ -140,7 +143,7 @@ export function useHumanTasks({
       void unlisten.then((f) => f());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [states, projectPath, stepName]);
+  }, [states, projectPath, stepName, acceptDrops]);
 
   async function toggle(task: HumanTaskStateDto, checked: boolean) {
     setError(null);
@@ -325,6 +328,7 @@ export function useHumanTasks({
 
   return {
     states,
+    reload,
     error,
     note,
     clearError: () => setError(null),
