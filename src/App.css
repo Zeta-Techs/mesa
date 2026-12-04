@@ -92,8 +92,8 @@
      canvas 与正文色按固定比例在 OKLab 里混，十四套主题亮度差一致、色相不动——深色 气泡 +3 / 输入框 +5 / 描边 +9~10；
      浅色在下方 -light 覆写（输入框纯白、气泡往下嵌）。新主题不用再配这三样 */
   --color-chat-bubble: color-mix(in oklab, var(--color-canvas), var(--color-l1) 4.5%);
-  --color-composer: color-mix(in oklab, var(--color-canvas), var(--color-l1) 7%);
-  --color-composer-dock: color-mix(in oklab, var(--color-canvas), var(--color-l1) 3.8%);
+  --color-composer: color-mix(in oklab, var(--color-canvas), var(--color-l1) 7.5%);
+  --color-composer-dock: color-mix(in oklab, var(--color-canvas), var(--color-rail) 42%);
   --color-composer-edge: color-mix(in oklab, var(--color-canvas), var(--color-l1) 12%);
   /* 聊天里的字（2026-10-22 用户：有的主题在聊天层不适合长时间聊）：回答正文 = 正文色；
      （2026-10-25/26 现行口径见同文件 chat-text 段与 design-system 同日段：正文满格 l1（2026-10-28）、加粗同色只靠字重，
@@ -390,7 +390,7 @@
   --color-mesa-amber: #e39a1c;
   --color-chat-bubble: color-mix(in oklab, var(--color-canvas), var(--color-l1) 5%);
   --color-composer: #ffffff;
-  --color-composer-dock: color-mix(in oklab, var(--color-canvas) 62%, white);
+  --color-composer-dock: color-mix(in oklab, var(--color-canvas) 82%, var(--color-l1) 3%);
   --color-composer-edge: color-mix(in oklab, var(--color-canvas), var(--color-l1) 14%);
   /* diff 增删行：GitHub 式浅底深字（七套浅色共享，截图口径） */
   --color-diff-add-bg: #d9f2e2; --color-diff-add-fg: #177245;
@@ -2703,36 +2703,83 @@ select:focus-visible {
     var(--color-canvas) 100%
   );
 }
-/* 2026-12-04 方案 C 双层雕塑输入台：16px 圆角 + 柔和景深 + 顶部光学 1px 高光，聚焦时亮起克制的主题主色微光边 */
+/* 2026-12-04 Mesa 嵌套托槽输入台：外层轻凹工作托槽（17px）+ 内嵌微浮输入卡（14px 同心圆角），
+   聚焦走纯中性微亮边、彻底去掉蓝色外框（用户拍板：不要点击蓝色边框，精简不臃肿） */
 .ccode-composer-box {
+  border-radius: 16px;
   box-shadow:
-    0 8px 26px rgb(0 0 0 / 0.22),
-    inset 0 1px 0 rgb(255 255 255 / 0.06);
+    0 6px 22px rgb(0 0 0 / 0.2),
+    inset 0 1px 0 rgb(255 255 255 / 0.055);
   transition:
     border-color 180ms var(--ccode-motion-ease),
     box-shadow 200ms var(--ccode-motion-ease);
 }
 .ccode-composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--color-cta-pill-text) 42%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, var(--color-l1) 18%, var(--color-composer-edge));
   box-shadow:
-    0 12px 32px rgb(0 0 0 / 0.28),
-    0 0 0 1px color-mix(in srgb, var(--color-cta) 16%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--color-cta-pill-text) 24%, rgb(255 255 255 / 0.06));
+    0 8px 26px rgb(0 0 0 / 0.24),
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
 }
 [data-theme$="-light"] .ccode-composer-box {
   box-shadow:
-    0 6px 22px rgb(20 18 14 / 0.06),
+    0 5px 18px rgb(20 18 14 / 0.06),
     0 1px 2px rgb(20 18 14 / 0.04);
 }
 [data-theme$="-light"] .ccode-composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--color-cta) 40%, var(--color-composer-edge));
+  border-color: var(--color-field);
   box-shadow:
-    0 10px 26px rgb(20 18 14 / 0.09),
-    0 0 0 1px color-mix(in srgb, var(--color-cta) 14%, transparent);
+    0 8px 22px rgb(20 18 14 / 0.08),
+    0 1px 2px rgb(20 18 14 / 0.05);
+}
+/* 带顶部工作托槽的嵌套形态：外框退作微凹托槽（3px 贴边包槽），内卡承担打字区与底部操作 */
+.ccode-composer-box[data-has-dock="1"] {
+  border-radius: 17px;
+  background: var(--color-composer-dock);
+  border-color: color-mix(in srgb, var(--color-hairline) 96%, transparent);
+  padding: 0 3px 3px 3px;
+  box-shadow: 0 6px 22px rgb(0 0 0 / 0.22);
+}
+.ccode-composer-box[data-has-dock="1"]:focus-within {
+  border-color: color-mix(in srgb, var(--color-l1) 12%, var(--color-hairline));
+  box-shadow: 0 8px 26px rgb(0 0 0 / 0.26);
+}
+[data-theme$="-light"] .ccode-composer-box[data-has-dock="1"] {
+  border-color: color-mix(in srgb, var(--color-hairline) 95%, transparent);
+  box-shadow:
+    0 5px 18px rgb(20 18 14 / 0.05),
+    0 1px 2px rgb(20 18 14 / 0.03);
+}
+[data-theme$="-light"] .ccode-composer-box[data-has-dock="1"]:focus-within {
+  border-color: color-mix(in srgb, var(--color-field) 72%, var(--color-hairline));
+  box-shadow: 0 7px 22px rgb(20 18 14 / 0.075);
+}
+.ccode-composer-inner {
+  position: relative;
+  border-radius: 14px;
+  border: 1px solid var(--color-composer-edge);
+  background: var(--color-composer);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.055);
+  transition:
+    border-color 180ms var(--ccode-motion-ease),
+    box-shadow 180ms var(--ccode-motion-ease);
+}
+.ccode-composer-box[data-has-dock="1"]:focus-within .ccode-composer-inner {
+  border-color: color-mix(in srgb, var(--color-l1) 18%, var(--color-composer-edge));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.085);
+}
+[data-theme$="-light"] .ccode-composer-inner {
+  box-shadow:
+    0 1px 2px rgb(20 18 14 / 0.04),
+    inset 0 1px 0 rgb(255 255 255 / 0.9);
+}
+[data-theme$="-light"] .ccode-composer-box[data-has-dock="1"]:focus-within .ccode-composer-inner {
+  border-color: var(--color-field);
+  box-shadow:
+    0 2px 6px rgb(20 18 14 / 0.06),
+    inset 0 1px 0 rgb(255 255 255 / 0.95);
 }
 .ccode-composer-dock-bar {
-  background: var(--color-composer-dock);
-  border-bottom: 0.5px solid color-mix(in srgb, var(--color-hairline) 85%, transparent);
+  background: transparent;
 }
 /* 输入框里那一排（ChatComposer / TerminalLaunchPanel）：始终保持「+ · 正在写的话 · 发送」左右贴底单排，
    文本折行或换行时在中列自然增高，避免切两层后单行正文下方空出一整排（2026-12-01 用户反馈） */
@@ -2785,33 +2832,36 @@ select:focus-visible {
   border-style: dashed;
   border-color: var(--color-field);
 }
+.ccode-composer-box[data-has-dock="1"][data-tone="discuss"] .ccode-composer-inner {
+  border-style: dashed;
+  border-color: var(--color-field);
+}
 
 /* Mesa 输入框极简特效——山岚轻雾与微星尘（ComposerAura，2026-12-04）：
-   纯素色中性微光（不含琥珀强调色），上沿保持轻薄通透无厚重光晕，按当前主题的 l1 / l3 与深浅底色自动贴合 */
-.ccode-composer-box[data-aura="on"] {
+   纯素色中性微光（不含琥珀强调色、聚焦也不用蓝框），上沿保持轻薄通透无厚重光晕，按当前主题自动贴合 */
+.ccode-composer-box[data-aura="on"]:not([data-has-dock="1"]) {
   border-color: color-mix(in srgb, var(--color-l1) 11%, var(--color-composer-edge));
   box-shadow:
-    0 8px 26px rgb(0 0 0 / 0.22),
-    inset 0 1px 0 rgb(255 255 255 / 0.06);
+    0 6px 22px rgb(0 0 0 / 0.2),
+    inset 0 1px 0 rgb(255 255 255 / 0.055);
 }
-.ccode-composer-box[data-aura="on"]:focus-within {
-  border-color: color-mix(in srgb, var(--color-cta-pill-text) 42%, var(--color-composer-edge));
+.ccode-composer-box[data-aura="on"]:not([data-has-dock="1"]):focus-within {
+  border-color: color-mix(in srgb, var(--color-l1) 18%, var(--color-composer-edge));
   box-shadow:
-    0 12px 32px rgb(0 0 0 / 0.28),
-    0 0 0 1px color-mix(in srgb, var(--color-cta) 16%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--color-cta-pill-text) 24%, rgb(255 255 255 / 0.06));
+    0 8px 26px rgb(0 0 0 / 0.24),
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
 }
-[data-theme$="-light"] .ccode-composer-box[data-aura="on"] {
+[data-theme$="-light"] .ccode-composer-box[data-aura="on"]:not([data-has-dock="1"]) {
   border-color: color-mix(in srgb, var(--color-l3) 18%, var(--color-composer-edge));
   box-shadow:
-    0 6px 22px rgb(20 18 14 / 0.06),
+    0 5px 18px rgb(20 18 14 / 0.06),
     inset 0 1px 0 rgb(255 255 255 / 0.9);
 }
-[data-theme$="-light"] .ccode-composer-box[data-aura="on"]:focus-within {
-  border-color: color-mix(in srgb, var(--color-cta) 40%, var(--color-composer-edge));
+[data-theme$="-light"] .ccode-composer-box[data-aura="on"]:not([data-has-dock="1"]):focus-within {
+  border-color: var(--color-field);
   box-shadow:
-    0 10px 26px rgb(20 18 14 / 0.09),
-    0 0 0 1px color-mix(in srgb, var(--color-cta) 14%, transparent);
+    0 8px 22px rgb(20 18 14 / 0.08),
+    inset 0 1px 0 rgb(255 255 255 / 0.95);
 }
 
 /* 框内边角极轻的玻璃折射雾纹与星尘（右上角主视觉 + 左下角轻呼应，正中文字区完全素净） */
@@ -3057,29 +3107,29 @@ select:focus-visible {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  /* 2026-12-04 方案 C：输入台右下主锚点，饱满圆角块 34×30px */
-  width: 2.125rem;
-  height: 1.875rem;
+  /* 2026-12-04 精简紧凑圆角光标块 30×26px（呼应 M▁，去掉臃肿感） */
+  width: 1.875rem;
+  height: 1.625rem;
   position: relative;
-  border-radius: 9px;
+  border-radius: 8px;
   transition:
     background-color 140ms var(--ccode-motion-ease),
     box-shadow 140ms var(--ccode-motion-ease),
     color 140ms var(--ccode-motion-ease),
     opacity 140ms var(--ccode-motion-ease);
 }
-/* 没字时保留一层极克制的主题淡染与微描边，作为整个界面安静的视觉落点；有字时立刻点亮实心主色 */
+/* 没字时保持极静谧的中性轻灰块（不再亮蓝底）；有字时立刻点亮风格 A 克制主题主色 */
 .ccode-send-block[data-state="empty"] {
-  background: color-mix(in srgb, var(--color-cta) 18%, transparent);
-  color: var(--color-cta-pill-text);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-cta) 28%, transparent);
-  opacity: 0.72;
+  background: color-mix(in srgb, var(--color-l1) 8%, transparent);
+  color: var(--color-l4);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 10%, transparent);
+  opacity: 0.78;
   cursor: not-allowed;
 }
 [data-theme$="-light"] .ccode-send-block[data-state="empty"] {
-  background: color-mix(in srgb, var(--color-cta) 12%, transparent);
-  color: var(--color-cta);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-cta) 24%, transparent);
+  background: color-mix(in srgb, var(--color-l1) 6%, transparent);
+  color: var(--color-l4);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 10%, transparent);
 }
 .ccode-send-block[data-state="sending"] {
   background: var(--color-cta);

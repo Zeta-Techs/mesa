@@ -71,6 +71,8 @@ type SharedProps = {
   native?: NativeModeToggle | null;
   /** 在终端启动面板中使用时隐藏聊天层兼容/测试版说明角标 */
   hideChatBeta?: boolean;
+  /** 菜单水平对齐边（嵌套输入台左下角传 left，避免向左溢出） */
+  align?: "left" | "right";
 };
 
 type RuntimeProps = {
@@ -652,8 +654,14 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
           aria-label={next ? "接着聊用的模型与思考强度" : "模型与思考强度"}
           // 字号挂在容器上：全站 button / input { font: inherit } 会吞掉按钮自己的 text-*
           // 限高（room）+ 纵向三段：顶部 Agent 行与底部思考 / 说明固定，中间名单区滚动
-          className={`absolute right-0 z-30 flex w-[21.5rem] flex-col overflow-y-auto rounded-xl border border-field ccode-float-surface p-1 text-sm shadow-lg whitespace-normal select-text ${
-            side === "below" ? "top-full mt-2 origin-top-right" : "bottom-full mb-2 origin-bottom-right"
+          className={`absolute ${props.align === "left" ? "left-0" : "right-0"} z-30 flex w-[21.5rem] flex-col overflow-y-auto rounded-xl border border-field ccode-float-surface p-1 text-sm shadow-lg whitespace-normal select-text ${
+            side === "below"
+              ? props.align === "left"
+                ? "top-full mt-2 origin-top-left"
+                : "top-full mt-2 origin-top-right"
+              : props.align === "left"
+                ? "bottom-full mb-2 origin-bottom-left"
+                : "bottom-full mb-2 origin-bottom-right"
           }`}
           style={{ maxHeight: room }}
         >

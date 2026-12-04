@@ -444,6 +444,7 @@ export default function ChatComposer({
   onLocateQuote,
   focusRequest = 0,
   topDock = null,
+  bottomLeft = null,
   bottomRight = null,
   footer,
   running,
@@ -501,9 +502,11 @@ export default function ChatComposer({
   onSeedConsumed?: () => void;
   onLocateQuote?: (quote: ChatQuote) => boolean;
   focusRequest?: number;
-  /** 方案 C 双层输入台顶部的轻上下文停靠条（项目 / git / 权限 | 上下文 / 余量） */
+  /** 嵌套托槽顶部的工作上下文条（项目 / git 分支改动 | 上下文 / 余量） */
   topDock?: ReactNode;
-  /** 方案 C 一体化输入台右下工具区（模型芯片等，紧贴发送块左侧） */
+  /** 内嵌输入卡底栏左侧紧贴「+」的工具区（模型与思考选择器等） */
+  bottomLeft?: ReactNode;
+  /** 内嵌输入卡底栏右侧紧贴发送块的工具区（权限门控等） */
   bottomRight?: ReactNode;
   /**
    * 兼容旧外挂底栏（新双层输入台由 topDock / bottomRight 直接收进框内，这里默认不传）
@@ -1379,13 +1382,14 @@ export default function ChatComposer({
           data-tone={tone ?? undefined}
           data-tone-flash={toneFlash || undefined}
           data-aura={composerEffectOn ? "on" : "off"}
-          className="ccode-composer-box relative overflow-visible rounded-2xl border border-composer-edge bg-composer transition-colors"
+          data-has-dock={topDock ? "1" : undefined}
+          className="ccode-composer-box relative overflow-visible border border-composer-edge bg-composer transition-colors"
         >
-          {composerEffectOn && <ComposerCornerFiligree flash={tone === "full" && toneFlash} />}
+          {!topDock && composerEffectOn && <ComposerCornerFiligree flash={tone === "full" && toneFlash} />}
           {topDock && (
             <div
               data-composer-dock="1"
-              className="ccode-composer-dock-bar relative flex min-h-8 items-center justify-between gap-2 rounded-t-[15.5px] px-3.5 py-1 text-micro text-l3"
+              className="ccode-composer-dock-bar relative flex h-7 items-center justify-between gap-2 px-2.5 text-micro text-l3"
             >
               {topDock}
             </div>
@@ -1509,6 +1513,9 @@ export default function ChatComposer({
               </p>
             </div>
           )}
+          {/* 内嵌输入卡：有 topDock 时包进同心圆角微浮内卡（外槽内卡层级），无 topDock 时直接铺在内侧 */}
+          <div className={topDock ? "ccode-composer-inner" : "relative"}>
+            {topDock && composerEffectOn && <ComposerCornerFiligree flash={tone === "full" && toneFlash} />}
           {/* 从手机添加：弹层收起后接收照常，这一行可展开或停止（30 分钟没新东西自动停） */}
           {phoneIsTarget && phoneReceiving && !phoneDialogOpen && (
             <div className="flex items-center gap-2 px-3 pt-2.5 text-micro text-l3">
@@ -1655,8 +1662,8 @@ export default function ChatComposer({
               {error}
             </p>
           )}
-          {/* 2026-12-04 方案 C 双层一体化输入台：上方宽敞正文输入区 + 下方整合底栏（左「+」/ 右「模型 · 发送块」） */}
-          <div data-slot="text" className="relative min-w-0 px-3.5 pb-1 pt-2.5">
+          {/* 紧凑双区：上方利落正文输入区 + 下方均衡底栏（左「+ · 模型」/ 右「权限 · 发送块」） */}
+          <div data-slot="text" className="relative min-w-0 px-3 pb-1 pt-2">
           <textarea
             ref={ref}
             value={value}
@@ -1853,8 +1860,8 @@ export default function ChatComposer({
             }
             // 插入符随风格 A 跟随当前主题克制主色（--color-cta）
             // 平时封顶九行，「展开」后至少占四成窗口高（App.css .ccode-composer-text：滚动条滚时才出、上下沿渐隐）
-            className={`ccode-composer-text block w-full resize-none bg-transparent py-0.5 text-sm leading-6 text-l1 caret-cta outline-none focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l4 disabled:cursor-not-allowed disabled:opacity-60 ${
-              expanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "min-h-[2.25rem] max-h-[13.5rem]"
+            className={`ccode-composer-text block w-full resize-none bg-transparent py-0.5 text-sm leading-5 text-l1 caret-cta outline-none focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l4 disabled:cursor-not-allowed disabled:opacity-60 ${
+              expanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "min-h-[1.625rem] max-h-[13.5rem]"
             } ${ghost ? "pr-20" : fade.overflow || expanded ? "pr-8" : ""}`}
           />
           {(fade.overflow || expanded) && (
@@ -1865,12 +1872,12 @@ export default function ChatComposer({
               title={expanded ? "收回（Esc）" : "展开输入框，写长文更方便"}
               aria-label={expanded ? "收回输入框" : "展开输入框"}
               aria-pressed={expanded}
-              className="absolute right-2.5 top-2 inline-flex size-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+              className="absolute right-2 top-1.5 inline-flex size-6 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
             >
               {expanded ? (
-                <Minimize2 size={14} strokeWidth={1.6} aria-hidden="true" />
+                <Minimize2 size={13} strokeWidth={1.6} aria-hidden="true" />
               ) : (
-                <Maximize2 size={14} strokeWidth={1.6} aria-hidden="true" />
+                <Maximize2 size={13} strokeWidth={1.6} aria-hidden="true" />
               )}
             </button>
           )}
@@ -1880,15 +1887,15 @@ export default function ChatComposer({
               onMouseDown={(e) => e.preventDefault()}
               onClick={acceptSuggestion}
               title={`灰字是它猜你下一句想说的话，按 Tab 填进输入框，改完再发`}
-              className="absolute right-3 top-2.5 flex h-6 items-center gap-1 rounded-md px-1.5 text-l4 transition-colors hover:bg-hover hover:text-l2"
+              className="absolute right-2.5 top-1.5 flex h-6 items-center gap-1 rounded-md px-1.5 text-l4 transition-colors hover:bg-hover hover:text-l2"
             >
               <kbd className="rounded border border-hairline px-1 font-sans text-micro leading-4">Tab</kbd>
               <span className="text-micro">填入</span>
             </button>
           )}
           </div>
-          <div className="relative flex items-center justify-between gap-2 px-2.5 pb-2 pt-0.5">
-            <span data-slot="add" className="flex min-w-0 shrink-0 items-center gap-1">
+          <div className="relative flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5">
+            <span data-slot="add" className="flex min-w-0 shrink items-center gap-1 leading-[18px]">
               <AddMenu
                 skills={skills}
                 mcps={mcps}
@@ -1907,9 +1914,15 @@ export default function ChatComposer({
                 }
                 onAside={onAside ? () => onAside() : null}
               />
+              {bottomLeft && (
+                <>
+                  <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-hairline/80" />
+                  <span className="flex min-w-0 items-center">{bottomLeft}</span>
+                </>
+              )}
               {imageGen?.on && imageGen.pill}
             </span>
-            <div data-slot="send" className="flex min-w-0 shrink items-center gap-1.5 leading-[18px]">
+            <div data-slot="send" className="flex min-w-0 shrink-0 items-center gap-1.5 leading-[18px]">
               {bottomRight}
               <SendBlock
                 disabled={!canSubmit}
@@ -1941,6 +1954,7 @@ export default function ChatComposer({
                 )
               )}
             </div>
+          </div>
           </div>
         </div>
         </ComposerAura>

@@ -320,7 +320,7 @@
   三处：一轮的过程、过程行详情、长回复分节；其余 `{open && …}` 折叠区照旧瞬切，新接入前先看内容是否重（重内容不套）。
   **多行文字旁的图标**挂在 `.ccode-icon-line` 壳里（高 1lh、居中），对准第一行中线；壳与第一行字号不同时在壳上补同一个
   字号类（决策卡、帮助卡写 `text-sm`）。禁止再逐处手调 `mt-px / mt-0.5 / mt-[3px]`——对话字号可调，手调值一换字号就偏。
-  **聊天输入框聚焦与双层一体化结构（2026-12-04 方案 C 升级）**：聊天输入框（`ChatComposer`）升级为 `rounded-2xl` 建筑景深卡，带 `--color-composer-dock` 微凹顶槽（`topDock`，收拢项目 / 分支改动 / 权限与上下文圆环）、宽敞正文输入区，以及整合在卡底的 `+` 与 `bottomRight`（模型菜单）+ `34×30px` 风格 A 主题主色发送块（`SendBlock`），聊天态不再外挂冗余底部 `TerminalStatusBar`（纯终端与 peek 模式照旧）；聚焦走温和主题主色细环与顶部 1px 光学高光沿。换行仍不重建 textarea（焦点、光标、输入法组词不丢），平时封顶九行，超出时滚动条同侧栏树（滚动时出现、停 0.9 秒消失），上下沿按可滚方向渐隐（`.ccode-composer-text` 的 mask），右上角「展开」至少占四成窗口高，Esc / 再点收回，清空或发送后复位。`TerminalLaunchPanel` 仍沿用 `.ccode-composer-row`。
+  **聊天输入框聚焦与嵌套托槽结构（2026-12-04 方案 C 精修）**：聊天输入框（`ChatComposer`）采用 Mesa 专属「外凹工作托槽 + 内嵌微浮输入卡」嵌套架构（外槽 `17px` 圆角、`3px` 贴边包槽配 `h-7` 轻盈顶部工作上下文/用量条，内卡 `.ccode-composer-inner` 同心 `14px` 圆角），收紧打字区与底栏高度避免臃肿；内卡底栏四角均衡分布——左下 `+` 旁接模型与思考选择器（`bottomLeft`，弹出左对齐）、右下权限门控（`bottomRight`，弹出右对齐）紧贴 `30×26px` 风格 A 发送块（空态保持中性轻灰、有字才点亮主题主色），聊天态不再外挂冗余底部 `TerminalStatusBar`（纯终端与 peek 模式照旧）。**聚焦严禁蓝色外框与蓝光晕**：点击输入框后仅做极轻的中性边框微亮，不得引用 `--color-cta`。换行仍不重建 textarea（焦点、光标、输入法组词不丢），平时封顶九行，超出时滚动条同侧栏树（滚动时出现、停 0.9 秒消失），上下沿按可滚方向渐隐（`.ccode-composer-text` 的 mask），右上角「展开」至少占四成窗口高，Esc / 再点收回，清空或发送后复位。`TerminalLaunchPanel` 仍沿用 `.ccode-composer-row`。
   **浮层退场与锚定（2026-10-12 apple-motion 批）**：关闭不再是瞬时卸载——纯 dismiss（Esc/遮罩/点外）先播 150ms 逆向
   退场再卸载（`ccode-pop-out`/`ccode-fade-out`；挂载延续由 `src/exit-animation.ts` 的 `useExitRender`（自带 open prop 的
   壳：Modal/Sheet/MenuSelect/项目设置抽屉/useDownMenu）与 `useAnimatedDismiss`（父级挂载控制：CommandPalette/ContextMenu/

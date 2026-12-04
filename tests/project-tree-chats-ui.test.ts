@@ -117,7 +117,12 @@ async function renderTree(
   store: Record<string, unknown> = {},
   /** 换掉 list_workspaces 的返回（第几次调用 → 结果）；不给 = 一直空 */
   workspaces?: (call: number) => unknown[],
-  opts: { liftCurrent?: boolean; storage?: Record<string, string>; consults?: unknown[] } = {},
+  opts: {
+    liftCurrent?: boolean;
+    storage?: Record<string, string>;
+    consults?: unknown[];
+    invokeExtra?: (command: string, args?: unknown) => unknown;
+  } = {},
 ) {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
   for (const [key, value] of Object.entries(opts.storage ?? {})) dom.window.localStorage.setItem(key, value);
@@ -213,6 +218,10 @@ async function renderTree(
         if (command === "list_workspaces") {
           wsCalls += 1;
           return workspaces ? workspaces(wsCalls) : [];
+        }
+        if (opts.invokeExtra) {
+          const hit = opts.invokeExtra(command, args);
+          if (hit !== undefined) return hit;
         }
         throw new Error(`Unexpected IPC: ${command}`);
       },
@@ -1616,6 +1625,32 @@ test("侧栏行尾微标：接力对话、分支工作树与 PDF 沉浸精读均
     assert.ok(readerMark, "行尾应有书本精读微标");
     assert.equal(readerMark.getAttribute("aria-label"), "精读论文：smith2024.pdf");
     assert.match(readerBtn.title, /精读论文：smith2024\.pdf/);
+  } finally {
+    await view.close();
+  }
+});
+
+test("侧栏项目行右侧微标：有步骤的科研项目显示「专家团」，编程项目显示当前分支", async () => {
+  const view = await renderTree(
+    { terminalRunInputs: [], terminalActiveTabId: null },
+    undefined,
+    {
+      invokeExtra: (cmd, args) => {
+        if (cmd === "read_project_config" && (args as { path?: string })?.path === PROJECT.path) {
+          return { config: { steps: [{ name: "检索", workspaceName: "step-1" }] } };
+        }
+        if (cmd === "git_status" && (args as { cwd?: string })?.cwd === "/work/code") {
+          return { isRepo: true, branch: "main" };
+        }
+        return undefined;
+      },
+    },
+  );
+  try {
+    const badges = Array.from(view.host.querySelectorAll<HTMLElement>("[data-rail-project-badge]"));
+    const labels = badges.map((el) => el.textContent?.trim());
+    assert.ok(labels.includes("专家团"), `科研流程项目应显示「专家团」微标，实际：${labels.join(", ")}`);
+    assert.ok(labels.includes("main"), `编程项目应显示当前分支微标，实际：${labels.join(", ")}`);
   } finally {
     await view.close();
   }

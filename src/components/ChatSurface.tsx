@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, GitBranch, MessageSquarePlus, X } from "lucide-react";
+import { ArrowDown, Folder, GitBranch, MessageSquarePlus, X } from "lucide-react";
 import type { GitSummary } from "./GitPanel";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -2026,7 +2026,7 @@ export default function ChatSurface({
         }
       : null;
 
-  // 方案 C 双层一体化输入台：项目 / git / 权限 + 上下文 / 余量收进输入框顶部停靠条，模型菜单紧贴发送钮留在框内右下
+  // Mesa 嵌套托槽输入台：顶槽放工作目录/分支改动 | 上下文/余量；内卡左下放「+ · 模型」，右下放「权限门控 · 发送块」
   const metaSlotted = !emptyLayout && !slidingFromEmpty && Boolean(metaSlots?.left && metaSlots?.right);
   const showProjectPicker = Boolean(cwd && launchPick?.editable && !running && messages.length === 0);
   const gitChip =
@@ -2056,7 +2056,30 @@ export default function ChatSurface({
         )}
       </button>
     ) : null;
-  const metaLeft = (
+  const permissionControl =
+    launchPick && !readOnly && (launchPickOpen || resumePickOpen || launching || running || canResume) ? (
+      <ChatPermissionBadge
+        agentLabel={launchAgentLabel}
+        agentId={launchPick.agentId}
+        context={workContext}
+        cycleHint={launchPickOpen || resumePickOpen}
+        permission={launchPick.permission}
+        mode={launchPick.permissionMode}
+        modes={launchPick.permissionModes}
+        readonlySupported={launchPick.readonlySupported}
+        note={launchPick.permissionNote}
+        remember={launchPick.rememberPermission}
+        observed={running ? launchPick.observedTier : null}
+        editable={launchPickOpen || resumePickOpen || (!running && canResume)}
+        onPermission={pickPermission}
+        live={running && onRestartPermission ? { busy: generating, onRestart: onRestartPermission } : null}
+        inline={running && inlinePermission && onInlinePermission ? { spec: inlinePermission, onSwitch: onInlinePermission } : null}
+        cycleOnly={PERMISSION_CYCLE_ONLY.has(launchPick.agentId)}
+        flash={toneFlash}
+        align={!metaSlotted && !hasStatusBar ? "right" : "left"}
+      />
+    ) : null;
+  const dockLeft = (
     <>
       {showProjectPicker && cwd ? (
         <ChatProjectPicker
@@ -2070,33 +2093,16 @@ export default function ChatSurface({
           onChooseFolder={() => onChooseCwd?.()}
           onNewProject={onNewProject}
         />
-      ) : gitChip ? (
-        gitChip
-      ) : cwd ? (
-        <span className="min-w-0 truncate px-1 text-micro text-l3" title={cwd}>
-          {cwdLabel}
-        </span>
-      ) : null}
-      {launchPick && !readOnly && (launchPickOpen || resumePickOpen || launching || running || canResume) && (
-        <ChatPermissionBadge
-          agentLabel={launchAgentLabel}
-          agentId={launchPick.agentId}
-          context={workContext}
-          cycleHint={launchPickOpen || resumePickOpen}
-          permission={launchPick.permission}
-          mode={launchPick.permissionMode}
-          modes={launchPick.permissionModes}
-          readonlySupported={launchPick.readonlySupported}
-          note={launchPick.permissionNote}
-          remember={launchPick.rememberPermission}
-          observed={running ? launchPick.observedTier : null}
-          editable={launchPickOpen || resumePickOpen || (!running && canResume)}
-          onPermission={pickPermission}
-          live={running && onRestartPermission ? { busy: generating, onRestart: onRestartPermission } : null}
-          inline={running && inlinePermission && onInlinePermission ? { spec: inlinePermission, onSwitch: onInlinePermission } : null}
-          cycleOnly={PERMISSION_CYCLE_ONLY.has(launchPick.agentId)}
-          flash={toneFlash}
-        />
+      ) : (
+        <>
+          {cwd && (
+            <span className="flex min-w-0 items-center gap-1 px-1 text-micro text-l3" title={cwd}>
+              <Folder size={11} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l4" />
+              <span className="min-w-0 max-w-[10rem] truncate">{cwdLabel}</span>
+            </span>
+          )}
+          {gitChip}
+        </>
       )}
       {statusNote ? (
         <span
@@ -2127,6 +2133,12 @@ export default function ChatSurface({
           允许修改
         </button>
       )}
+    </>
+  );
+  const metaLeft = (
+    <>
+      {dockLeft}
+      {permissionControl}
     </>
   );
   // 「模型 · 思考」菜单 + 当前账号订阅余量/网关余额静默单环 + 居中/滑动期常显上下文饼盘
@@ -2226,6 +2238,7 @@ export default function ChatSurface({
         onImageWarning={setImageWarning}
         onOpenTerminal={onOpenTerminal}
         native={native}
+        align={!metaSlotted && !hasStatusBar ? "left" : "right"}
       />
     ) : (running || canResume) && runtime && onTuiCommand ? (
       <ChatModelMenu
@@ -2253,6 +2266,7 @@ export default function ChatSurface({
         onImageWarning={setImageWarning}
         onOpenTerminal={onOpenTerminal}
         native={native}
+        align={!metaSlotted && !hasStatusBar ? "left" : "right"}
         next={
           !running && canResume && launchPick && onPickLaunch
             ? {
@@ -2882,16 +2896,17 @@ export default function ChatSurface({
         }
         // Claude 猜的下一句：只在它停在输入框、没有等你决定的事时给（生成中屏上那行是排队提示，不是建议）
         suggestion={running && !generating && !decision ? promptSuggestion : null}
-        // 方案 C 双层一体化输入台：所有上下文与模型控制收进输入台内部（不再挂框外状态栏）
+        // Mesa 嵌套托槽输入台：顶槽工作上下文/用量，内卡左下「+ · 模型」，右下「权限 · 发送块」
         topDock={
           !metaSlotted && !hasStatusBar ? (
             <>
-              <div className="flex min-w-0 items-center gap-1.5 leading-[18px]">{metaLeft}</div>
+              <div className="flex min-w-0 items-center gap-1.5 leading-[18px]">{dockLeft}</div>
               <div className="flex min-w-0 shrink-0 items-center gap-1.5 leading-[18px]">{dockRight}</div>
             </>
           ) : null
         }
-        bottomRight={!metaSlotted && !hasStatusBar ? modelControl : null}
+        bottomLeft={!metaSlotted && !hasStatusBar ? modelControl : null}
+        bottomRight={!metaSlotted && !hasStatusBar ? permissionControl : null}
         footer={
           !hasStatusBar || metaSlotted ? null : slidingFromEmpty ? (
             <div className="ccode-chat-column mx-auto flex h-full w-full min-w-0 items-center justify-between gap-2">

@@ -134,6 +134,7 @@ export default function ChatPermissionBadge({
   cycleHint = false,
   flash = false,
   remember = false,
+  align = "left",
 }: {
   agentLabel: string;
   /** 哪一家：只讨论那一档的说法按它分（Claude Code 的只讨论是计划模式，写完方案点头就开工） */
@@ -163,6 +164,8 @@ export default function ChatPermissionBadge({
   flash?: boolean;
   /** 聊天对话：选完全访问会按连接记住，确认框如实说 */
   remember?: boolean;
+  /** 菜单水平对齐边（在输入框右下角时传 right 防止向右溢出） */
+  align?: "left" | "right";
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -284,7 +287,7 @@ export default function ChatPermissionBadge({
           role="menu"
           aria-label="权限档位"
           // 字号挂在容器上：全站 button { font: inherit } 会吞掉按钮自己的 text-*
-          className={`absolute left-0 z-30 w-[16rem] rounded-xl border border-field ccode-float-surface p-1 text-sm shadow-lg whitespace-nowrap ${
+          className={`absolute ${align === "right" ? "right-0" : "left-0"} z-30 w-[16rem] rounded-xl border border-field ccode-float-surface p-1 text-sm shadow-lg whitespace-nowrap ${
             side === "below" ? "top-full mt-2" : "bottom-full mb-2"
           }`}
         >
