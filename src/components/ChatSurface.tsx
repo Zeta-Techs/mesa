@@ -2352,12 +2352,6 @@ export default function ChatSurface({
           「等你决定」（信任 / 确认菜单 / 审批）原是这里的三种横条，2026-10-17 第一期合成对话末尾的
           ChatDecisionCard，贴着输入框（docs/design-chat-layer.md §5）。 */}
 
-      {!emptyLayout && (
-        // 对话流顶部渐隐（与底部 .ccode-chat-fade 对称）：字滚到顶栏下面时淡进画布，不在顶栏细线处一刀切成半行字。
-        // 浮在滚动区外层、不进滚动内容（useReadingAnchor 拿内容根的子元素挑锚点，粘顶层会被当成锚点）；
-        // 右边让出滚动条；内容栏有 pt-8，停在最顶时只盖留白
-        <div aria-hidden="true" className="ccode-chat-fade-top pointer-events-none absolute left-0 right-2.5 top-0 z-[2] h-5" />
-      )}
       <div
         ref={scrollRef}
         onWheel={() => (scrollInputAtRef.current = performance.now())}

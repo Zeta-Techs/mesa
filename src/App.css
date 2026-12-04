@@ -2681,15 +2681,6 @@ select:focus-visible {
     var(--color-chat-canvas) 100%
   );
 }
-/* 顶部渐隐（ChatSurface 滚动区上方）：贴顶栏的一截是实底，往下 20px 收尽，字从顶栏下面淡出、不留半截 */
-.ccode-chat-fade-top {
-  background: linear-gradient(
-    to bottom,
-    var(--color-chat-canvas) 0%,
-    color-mix(in srgb, var(--color-chat-canvas) 65%, transparent) 45%,
-    transparent 100%
-  );
-}
 /* Mesa 经典单排紧凑输入卡（14px 同心圆角，与弹出菜单曲率一致）：
    轻柔景深浮起，聚焦走纯中性微亮边、彻底去掉蓝色外框 */
 .ccode-composer-box {
