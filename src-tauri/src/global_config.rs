@@ -3591,6 +3591,16 @@ fn official_override_notes_with(home: &Path, agent: &str, has: &dyn Fn(&str) -> 
                         .into(),
                 );
             }
+            // 钥匙串存储（cli_auth_credentials_store = keyring / auto）没有 auth.json 可清：API Key 登录只能 codex logout
+            let cdir = codex_dir(home);
+            if !cdir.join("auth.json").exists()
+                && crate::official_quota::classify_codex_login(&cdir) == Some(crate::official_quota::CodexAuthKind::ApiKeyOnly)
+            {
+                notes.push(
+                    "Codex 凭据在系统钥匙串里且当前是 API Key 登录，外部 Codex 仍会走 API 账户；Mesa 不改钥匙串，请在终端执行 codex logout 后重新登录官方账号"
+                        .into(),
+                );
+            }
             notes.push("已信任项目里的 .codex/config.toml 可另设模型与渠道，在那些项目里以它为准".into());
         }
         "claude-code" => {
@@ -4358,7 +4368,7 @@ pub(crate) fn drift_status(store: &ProfileStore, agent: &str) -> crate::drift::G
                     .find(|p| p.id == matched_id)
                     .is_some_and(is_official);
                 let auth_blocks_official = matches!(
-                    crate::official_quota::classify_codex_auth_file(&cdir),
+                    crate::official_quota::classify_codex_login(&cdir),
                     Some(
                         crate::official_quota::CodexAuthKind::ApiKeyOnly
                             | crate::official_quota::CodexAuthKind::MixedApiKeyPrecedence

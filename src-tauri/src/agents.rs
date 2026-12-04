@@ -514,7 +514,21 @@ fn cli_output_with_env(
     envs: &[(String, String)],
     timeout: std::time::Duration,
 ) -> Option<String> {
+    cli_output_with_env_removed(path, args, envs, &[], timeout)
+}
+
+/// 同 `cli_output_with_env`，另从子进程环境里去掉 `removes`（变量在场即生效、设空值不等于没设的 CLI 用）
+fn cli_output_with_env_removed(
+    path: &std::path::Path,
+    args: &[&str],
+    envs: &[(String, String)],
+    removes: &[&str],
+    timeout: std::time::Duration,
+) -> Option<String> {
     let mut cmd = crate::process::background_command(path);
+    for k in removes {
+        cmd.env_remove(k);
+    }
     cmd.envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     quiet_cli_probe(&mut cmd, path);
     let mut child = cmd
@@ -553,6 +567,41 @@ fn official_connected_caveat(agent_id: &str, rel: &str) -> &'static str {
         "qwen" if rel == ".qwen/oauth_creds.json" => "；注意：~/.qwen/oauth_creds.json 对应的免费档已于 2026-04-15 停用，如已开通 Qwen 付费订阅请在终端执行 /auth 登录（落 ~/.qwen/subscription_credentials.json）",
         _ => "",
     }
+}
+
+/// Codex 凭据存系统钥匙串（`cli_auth_credentials_store = keyring / auto`，macOS 上 `auto` 即钥匙串）时没有
+/// `auth.json`，只能问 `codex login status`（本地读、不联网；钥匙串项由 Codex 自己读，Mesa 不碰）。
+/// 钉 `CODEX_HOME` 让钥匙串 account 对上这份目录，去掉进程里的 `CODEX_API_KEY` / `OPENAI_API_KEY` 免得被当成登录。
+/// 结果按目录缓存 60 秒：余量、续聊目录与连接页会接连问同一份。None = 未登录或问不到
+pub(crate) fn codex_login_status_kind(codex_home: &std::path::Path) -> Option<crate::official_quota::CodexAuthKind> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Cache = Mutex<HashMap<std::path::PathBuf, (std::time::Instant, Option<crate::official_quota::CodexAuthKind>)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    if cfg!(test) {
+        return None;
+    }
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = codex_home.to_path_buf();
+    if let Some((at, kind)) = cache.lock().ok().and_then(|c| c.get(&key).copied()) {
+        if at.elapsed() < std::time::Duration::from_secs(60) {
+            return kind;
+        }
+    }
+    let path = resolve_binary("codex")?;
+    let envs = [("CODEX_HOME".to_string(), codex_home.to_string_lossy().into_owned())];
+    let kind = cli_output_with_env_removed(
+        &path,
+        &["login", "status"],
+        &envs,
+        &["CODEX_API_KEY", "OPENAI_API_KEY"],
+        std::time::Duration::from_secs(8),
+    )
+    .and_then(|t| crate::official_quota::parse_codex_login_status(&t));
+    if let Ok(mut c) = cache.lock() {
+        c.insert(key, (std::time::Instant::now(), kind));
+    }
+    kind
 }
 
 /// Claude Code 官方登录状态：macOS 上凭证在系统钥匙串、不落 ~/.claude/.credentials.json，
@@ -8496,6 +8545,31 @@ fn official_account_status_sync(agent_id: &str) -> OfficialAccountStatusDto {
             None => {}
         }
     }
+    // Codex 凭据在系统钥匙串（cli_auth_credentials_store = keyring / auto）时没有 auth.json，问 codex login status
+    let mut codex_keyring_api_key = false;
+    if agent_id == "codex" && unrecognized.is_none() && api_key_mode.is_none() && mixed_api_key_mode.is_none() && corrupt.is_none() {
+        if let Some(dir) = crate::agent_specs::agent_config_root("codex")
+            .filter(|d| !d.join("auth.json").exists() && crate::official_quota::codex_keyring_store(d))
+        {
+            match codex_login_status_kind(&dir) {
+                Some(crate::official_quota::CodexAuthKind::ChatGpt) => {
+                    return OfficialAccountStatusDto {
+                        supported: true,
+                        connected: true,
+                        detail: Some("codex login status：已登录 ChatGPT（凭据在系统钥匙串，cli_auth_credentials_store）".into()),
+                        login_command,
+                        conflicts,
+                        cleanup_supported: true,
+                        login_env,
+                        plan: None,
+                        email: None,
+                    };
+                }
+                Some(crate::official_quota::CodexAuthKind::ApiKeyOnly) => codex_keyring_api_key = true,
+                _ => {}
+            }
+        }
+    }
     // 子进程探测分支（cursor / agy / claude-code）耗时 2–5 秒：
     // 短期内已确认登录的直接命中缓存（冲突列表仍用上面刚扫的本地文件结果），避免每次开新标签白等几秒。
     if matches!(agent_id, "cursor" | "agy" | "claude-code") {
@@ -8585,6 +8659,8 @@ fn official_account_status_sync(agent_id: &str) -> OfficialAccountStatusDto {
     }
     let detail = if let Some(msg) = cli_says_logged_out {
         msg.to_string()
+    } else if codex_keyring_api_key {
+        "Codex 凭据在系统钥匙串里，当前是 API Key 登录（codex login status），不是官方账号登录；切回官方请先执行 codex logout 后重新登录".into()
     } else if let Some(rel) = corrupt {
         format!("~/{rel} 存在但无法解析（文件可能损坏）")
     } else if let Some(rel) = mixed_api_key_mode {

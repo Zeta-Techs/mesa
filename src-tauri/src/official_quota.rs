@@ -398,9 +398,51 @@ pub(crate) fn classify_codex_auth_file(codex_home: &Path) -> Option<CodexAuthKin
         .and_then(|t| classify_codex_auth_json(&t))
 }
 
-/// 这份 Codex 登录是不是 ChatGPT 登录：令牌内容由 `IgnoredAny` 跳过、不留在内存里
+/// `<codex_home>/config.toml` 顶层 `cli_auth_credentials_store` 是 `keyring` / `auto`：登录凭据进系统钥匙串、
+/// 不落 `auth.json`（2026-12-04 macOS codex 0.174 实测：钥匙串 service `Codex Auth`、account
+/// `cli|<CODEX_HOME 真实路径 sha256 前 16 位>`；`auto` 在有钥匙串的平台同样走钥匙串）。只看这个键，不碰钥匙串
+pub(crate) fn codex_keyring_store(codex_home: &Path) -> bool {
+    std::fs::read_to_string(codex_home.join("config.toml"))
+        .ok()
+        .and_then(|t| crate::mcp::strip_bom(&t).parse::<toml::Table>().ok())
+        .and_then(|t| t.get("cli_auth_credentials_store")?.as_str().map(|s| s.trim().to_ascii_lowercase()))
+        .is_some_and(|s| s == "keyring" || s == "auto")
+}
+
+/// 解析 `codex login status` 的标准输出（未登录时 stdout 为空、`Not logged in` 只进 stderr，exit 1）。
+/// 0.174 实测：ChatGPT 登录 `Logged in using ChatGPT`；API Key `API key configured - sk-…`（掩码，本函数不留原文）；
+/// 其余 `Logged in using …`（访问令牌、Bedrock、工作负载身份等）不是 ChatGPT 订阅，归 `Other`
+pub(crate) fn parse_codex_login_status(stdout: &str) -> Option<CodexAuthKind> {
+    let line = stdout.lines().map(str::trim).find(|l| !l.is_empty())?;
+    if line.starts_with("Not logged in") {
+        None
+    } else if line.starts_with("Logged in using ChatGPT") {
+        Some(CodexAuthKind::ChatGpt)
+    } else if line.starts_with("API key configured") || line.starts_with("Logged in using an API key") {
+        Some(CodexAuthKind::ApiKeyOnly)
+    } else if line.starts_with("Logged in using") {
+        Some(CodexAuthKind::Other)
+    } else {
+        None
+    }
+}
+
+/// 这份 Codex 登录的形态：先看 `auth.json`；没有这个文件且 config.toml 把凭据放进钥匙串时问 `codex login status`
+///（钥匙串项由 Codex 自己读，Mesa 不碰）。两头都查不到返回 `None`
+pub(crate) fn classify_codex_login(codex_home: &Path) -> Option<CodexAuthKind> {
+    if let Some(kind) = classify_codex_auth_file(codex_home) {
+        return Some(kind);
+    }
+    if codex_home.join("auth.json").exists() || !codex_keyring_store(codex_home) {
+        return None;
+    }
+    crate::agents::codex_login_status_kind(codex_home)
+}
+
+/// 这份 Codex 登录是不是 ChatGPT 登录：令牌内容由 `IgnoredAny` 跳过、不留在内存里；
+/// 钥匙串存储（`cli_auth_credentials_store = keyring / auto`）时以 `codex login status` 为准
 pub(crate) fn codex_chatgpt_login_present(codex_home: &Path) -> bool {
-    classify_codex_auth_file(codex_home) == Some(CodexAuthKind::ChatGpt)
+    classify_codex_login(codex_home) == Some(CodexAuthKind::ChatGpt)
 }
 
 /// Codex 窗长 → 卡上的窗口名；不在三档附近的窗不展示。窗长缺失时按老口径：主窗 5 小时、副窗本周
@@ -1237,6 +1279,39 @@ mod tests {
             dto.reset_cards.general_applicable,
             dto.error
         );
+    }
+
+    #[test]
+    fn codex_keyring_store_and_login_status_parse() {
+        let dir = std::env::temp_dir().join(format!("mesa-codex-keyring-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!codex_keyring_store(&dir), "没有 config.toml 按默认 file");
+        for (text, want) in [
+            ("cli_auth_credentials_store = \"keyring\"\n", true),
+            ("\u{feff}cli_auth_credentials_store = \"Auto\"\nmodel = \"x\"\n", true),
+            ("cli_auth_credentials_store = \"file\"\n", false),
+            ("[profiles.a]\ncli_auth_credentials_store = \"keyring\"\n", false),
+            ("not = = toml", false),
+        ] {
+            std::fs::write(dir.join("config.toml"), text).unwrap();
+            assert_eq!(codex_keyring_store(&dir), want, "{text}");
+        }
+        // 0.174 真机输出（API Key 掩码原样，解析不留原文）
+        assert_eq!(parse_codex_login_status("Logged in using ChatGPT\n"), Some(CodexAuthKind::ChatGpt));
+        assert_eq!(
+            parse_codex_login_status("API key configured - sk-mesa-***-0000\nAuthentication is checked when you send a request.\n"),
+            Some(CodexAuthKind::ApiKeyOnly)
+        );
+        assert_eq!(parse_codex_login_status("Logged in using an API key - sk-***"), Some(CodexAuthKind::ApiKeyOnly));
+        assert_eq!(parse_codex_login_status("Logged in using access token"), Some(CodexAuthKind::Other));
+        assert_eq!(parse_codex_login_status("Not logged in"), None);
+        assert_eq!(parse_codex_login_status(""), None);
+        // 钥匙串存储、没有 auth.json：测试里不起 codex，查不到即不算 ChatGPT 登录；有 auth.json 仍以文件为准
+        std::fs::write(dir.join("config.toml"), "cli_auth_credentials_store = \"keyring\"\n").unwrap();
+        assert_eq!(classify_codex_login(&dir), None);
+        std::fs::write(dir.join("auth.json"), r#"{"auth_mode":"chatgpt","tokens":{"access_token":"x"}}"#).unwrap();
+        assert_eq!(classify_codex_login(&dir), Some(CodexAuthKind::ChatGpt));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
