@@ -635,7 +635,7 @@ test("模型菜单：Agent 停了还能接着聊时，改选「接着聊用」�
   }
 });
 
-test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主按钮（最右带键帽），总有「打开终端」；原生模式右上角不放终端去处", async () => {
+test("等你决定卡片：照 CLI 原文摆选项，高亮项是风格 A 主题主按钮（最右带键帽），总有「打开终端」；原生模式右上角不放终端去处", async () => {
   const ui = await mount();
   try {
     const hits: string[] = [];
@@ -655,8 +655,8 @@ test("等你决定卡片：照 CLI 原文摆选项，高亮项是 Mesa 琥珀主
     );
     assert.match(ui.el.textContent ?? "", /Switch model\?/);
     const yes = ui.button("Yes, switch to glm-other");
-    assert.match(yes.className, /\bbg-l1\b/);
-    assert.match(yes.className, /\btext-canvas\b/);
+    assert.match(yes.className, /\bbg-cta\b/);
+    assert.match(yes.className, /\btext-cta-text\b/);
     // 主按钮在最右：底栏最后一个按钮
     const footerButtons = Array.from(ui.el.querySelectorAll("footer button"));
     assert.equal(footerButtons[footerButtons.length - 1], yes);
@@ -1670,7 +1670,7 @@ test("等你决定卡片：焦点在卡片所在的聊天区里按 Ctrl/⌘+Ente
   }
 });
 
-test("等你决定卡片：选项多或很长（Claude 审批菜单）时摆成整行列表，高亮那项序号用 Mesa 琥珀并标键帽", async () => {
+test("等你决定卡片：选项多或很长（Claude 审批菜单）时摆成整行列表，高亮那项序号用风格 A 主题主色并标键帽", async () => {
   const ui = await mount();
   try {
     const hits: number[] = [];
@@ -1688,8 +1688,8 @@ test("等你决定卡片：选项多或很长（Claude 审批菜单）时摆成�
     assert.equal(ui.el.querySelector("footer"), null, "列表时没有按钮底栏");
     const rows = Array.from(ui.el.querySelectorAll<HTMLButtonElement>('[role="listitem"]'));
     assert.deepEqual(rows.map((r) => r.textContent?.replace(/Ctrl ↵$/, "")), labels.map((l, i) => `${i + 1}${l}`));
-    assert.match(rows[0].querySelector("span")!.className, /\bbg-l1\b/);
-    assert.match(rows[0].querySelector("span")!.className, /\btext-canvas\b/);
+    assert.match(rows[0].querySelector("span")!.className, /\bbg-cta\b/);
+    assert.match(rows[0].querySelector("span")!.className, /\btext-cta-text\b/);
     await ui.act(async () => rows[2].click());
     assert.deepEqual(hits, [2]);
   } finally {

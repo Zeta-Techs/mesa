@@ -1526,7 +1526,7 @@ export default function ChatComposer({
                     <button
                       type="button"
                       className={`relative block cursor-zoom-in rounded-md border-0 bg-transparent p-0 ${
-                        viewing === a.path ? "ring-2 ring-mesa-amber/70" : ""
+                        viewing === a.path ? "ring-2 ring-cta/70" : ""
                       }`}
                       onClick={() => toggleStage(a.path)}
                       aria-label="看图与标注"
@@ -1855,9 +1855,9 @@ export default function ChatComposer({
               (viewed?.edit ? "描述修改内容" : imageGen?.on && !viewed ? "描述想要的画面，用中文说就行" : placeholder) ??
               "输入消息"
             }
-            // 插入符是 M▁ 那道琥珀（--color-mesa-amber），光标本身就是品牌。
+            // 插入符随风格 A 跟随当前主题克制主色（--color-cta）
             // 平时封顶九行，「展开」后至少占四成窗口高（App.css .ccode-composer-text：滚动条滚时才出、上下沿渐隐）
-            className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-mesa-amber outline-none focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l3 disabled:cursor-not-allowed disabled:opacity-60 ${
+            className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-cta outline-none focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l3 disabled:cursor-not-allowed disabled:opacity-60 ${
               expanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
             } ${ghost ? "pr-20" : fade.overflow || expanded ? "pr-8" : ""}`}
           />
