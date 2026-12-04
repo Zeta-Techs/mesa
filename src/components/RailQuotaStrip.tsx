@@ -83,15 +83,12 @@ function ProviderBadgeIcon({
 function QuotaProviderRing({
   item,
   active,
-  fluid,
   onEnter,
   onLeave,
   onClick,
 }: {
   item: RailQuotaItem;
   active: boolean;
-  /** 展开态且 ≤5 家时均分撑满整行，与下方「设置与工具」左右齐平 */
-  fluid: boolean;
   onEnter: (el: HTMLButtonElement) => void;
   onLeave: () => void;
   onClick: (el: HTMLButtonElement) => void;
@@ -115,9 +112,9 @@ function QuotaProviderRing({
       onMouseEnter={(e) => onEnter(e.currentTarget)}
       onMouseLeave={onLeave}
       onClick={(e) => onClick(e.currentTarget)}
-      className={`group/ring flex flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
-        fluid ? "min-w-0 flex-1" : "w-10 shrink-0"
-      } ${active ? "bg-hover" : "hover:bg-hover/80"}`}
+      className={`group/ring flex w-10 shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+        active ? "bg-hover" : "hover:bg-hover/80"
+      }`}
     >
       <span className="relative flex size-7 items-center justify-center">
         <svg
@@ -326,7 +323,6 @@ export default function RailQuotaStrip({
   if (items.length === 0) return null;
 
   const visibleItems = collapsed ? items.slice(0, 4) : items;
-  const fluidRow = !collapsed && visibleItems.length <= 5;
   const now = Date.now();
   const activeUpdatedText = activeItem ? walletUpdatedAgo(activeItem.row.queriedAt, now) : null;
   const activeWalletDetail =
@@ -353,9 +349,7 @@ export default function RailQuotaStrip({
         className={
           collapsed
             ? "flex flex-col items-center gap-1"
-            : fluidRow
-              ? "flex items-center rounded-xl bg-l1/[0.035] px-1 py-1"
-              : "ccode-no-scrollbar flex items-center gap-0.5 overflow-x-auto rounded-xl bg-l1/[0.035] px-1 py-1"
+            : "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
         }
       >
         {visibleItems.map((item) => (
@@ -363,7 +357,6 @@ export default function RailQuotaStrip({
             key={item.key}
             item={item}
             active={activePopover?.key === item.key}
-            fluid={fluidRow}
             onEnter={(el) => handleEnterItem(item.key, el)}
             onLeave={handleLeave}
             onClick={(el) => handleClickItem(item.key, el)}
