@@ -79,6 +79,10 @@
 3. **agy 的第三方模型进不去**：Mesa 给的 `customModelsConfig` 写进 `settings.json` 后 ACP 不读（日志「Setting default model override: Gemini 3.1 Pro (Low)」），
    `session/set_model` 与 `session/set_config_option` 都报 `Unknown model ID: mesa/e2e-picked`；请求仍打到 `GOOGLE_GEMINI_BASE_URL`，型号却是官方的。
    同一段对话从终端切回 ACP，型号从 Mesa 选的变成默认 Gemini。官方登录线不受影响。
+   **2026-12-04 复测 1.5.24（假网关，现象不变）**：`agy acp --help` 仍无 `--settings` / `--model`；会话只列内置 Gemini 型号，
+   `set_model mesa/e2e-picked` 仍报 `Unknown model ID`；同一份设置文件 `agy --settings … --model mesa/e2e-picked -p` 请求照常打到
+   `models/e2e-picked`。另核实：ACP 里选**内置**型号（如 `gemini-4-neon-high`）时请求会带官方型号名打到 `GOOGLE_GEMINI_BASE_URL`
+   （`models/gemini-4-neon`，另有一条 `gemini-3.1-flash-lite-preview` 辅助请求），即只认官方型号名的 Gemini 协议中转在 ACP 下能用，自定义型号名仍不能。
 4. **agy 缺「帮我批准」**：ACP 模式里没有 Mesa 现在用的 `--mode auto`；「完全访问」只能起进程时带 `--dangerously-skip-permissions`，会话里切不了。
 5. **切换时型号要核对**：上面第 3 条说明「同一份会话记录」不等于「同一套设置」，切换后要比对模型、思考档、权限档，对不上就提示，不能默默换。
 
