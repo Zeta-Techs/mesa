@@ -443,6 +443,8 @@ export default function ChatComposer({
   onSeedConsumed,
   onLocateQuote,
   focusRequest = 0,
+  topDock = null,
+  bottomRight = null,
   footer,
   running,
   onInterrupt,
@@ -499,9 +501,12 @@ export default function ChatComposer({
   onSeedConsumed?: () => void;
   onLocateQuote?: (quote: ChatQuote) => boolean;
   focusRequest?: number;
+  /** 方案 C 双层输入台顶部的轻上下文停靠条（项目 / git / 权限 | 上下文 / 余量） */
+  topDock?: ReactNode;
+  /** 方案 C 一体化输入台右下工具区（模型芯片等，紧贴发送块左侧） */
+  bottomRight?: ReactNode;
   /**
-   * 输入框下面那一行（2026-10-23 用户：照 Claude 客户端那样简洁）：权限 · 项目 | 模型 · 思考。
-   * 框里只留「+ 正在写的话 发送」；这一行由调用方给，底部状态栏在时调用方改挂进状态栏、这里不传
+   * 兼容旧外挂底栏（新双层输入台由 topDock / bottomRight 直接收进框内，这里默认不传）
    */
   footer?: ReactNode;
   /** 正在生成：发送钮本体变成「进行中」停止钮（符号），点击走 onInterrupt。
@@ -1321,7 +1326,13 @@ export default function ChatComposer({
   }
 
   return (
-    <div ref={outerRef} data-has-draft={hasDraft || undefined} className="ccode-chat-composer relative shrink-0 bg-canvas px-4 pb-2 pt-2.5">
+    <div
+      ref={outerRef}
+      data-has-draft={hasDraft || undefined}
+      className={`ccode-chat-composer relative shrink-0 bg-canvas px-4 pt-2 ${
+        footer && !floatingFooter ? "pb-2" : "pb-3.5"
+      }`}
+    >
       {viewed?.url && (
         <ChatImageStage
           key={viewed.path}
@@ -1368,9 +1379,17 @@ export default function ChatComposer({
           data-tone={tone ?? undefined}
           data-tone-flash={toneFlash || undefined}
           data-aura={composerEffectOn ? "on" : "off"}
-          className="ccode-composer-box relative overflow-visible rounded-xl border border-composer-edge bg-composer transition-colors focus-within:border-l4"
+          className="ccode-composer-box relative overflow-visible rounded-2xl border border-composer-edge bg-composer transition-colors"
         >
           {composerEffectOn && <ComposerCornerFiligree flash={tone === "full" && toneFlash} />}
+          {topDock && (
+            <div
+              data-composer-dock="1"
+              className="ccode-composer-dock-bar relative flex min-h-8 items-center justify-between gap-2 rounded-t-[15.5px] px-3.5 py-1 text-micro text-l3"
+            >
+              {topDock}
+            </div>
+          )}
           {/* 斜杠命令面板：空态居中（narrow）时输入框偏上、改为向下弹出防被窗口顶边裁掉；正常贴底时浮在上方 */}
           {slashList.length > 0 && (
             <div
@@ -1636,31 +1655,8 @@ export default function ChatComposer({
               {error}
             </p>
           )}
-          {/* 框里始终保持「+ · 正在写的话 · 发送」底对齐单排（权限、项目、模型挪到框下）；
-              多行时文本在中列自然长高，+ 和发送贴底留在两侧，不在正文下方空出一整排 */}
-          <div className="ccode-composer-row relative px-2 py-1.5">
-          <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">
-            <AddMenu
-              skills={skills}
-              mcps={mcps}
-              disabled={Boolean(disabled || busy)}
-              canMention={Boolean(cwd)}
-              onInsert={insertResourceText}
-              onPickFiles={() => void pickFiles()}
-              onMention={() => setProjectPickOpen(true)}
-              onPhone={openPhoneDrop}
-              prompts={prompts}
-              onPrompt={(p) => insertPrompt(p, false)}
-              onManagePrompts={(saveCurrent) => usePromptStore.getState().openManage(saveCurrent ? value : null)}
-              canSavePrompt={Boolean(value.trim())}
-              imageGen={
-                imageGen ? { on: imageGen.on, model: imageGen.model, toggle: () => imageGen.setOn(!imageGen.on) } : null
-              }
-              onAside={onAside ? () => onAside() : null}
-            />
-            {imageGen?.on && imageGen.pill}
-          </span>
-          <div data-slot="text" className="relative min-w-0">
+          {/* 2026-12-04 方案 C 双层一体化输入台：上方宽敞正文输入区 + 下方整合底栏（左「+」/ 右「模型 · 发送块」） */}
+          <div data-slot="text" className="relative min-w-0 px-3.5 pb-1 pt-2.5">
           <textarea
             ref={ref}
             value={value}
@@ -1857,8 +1853,8 @@ export default function ChatComposer({
             }
             // 插入符随风格 A 跟随当前主题克制主色（--color-cta）
             // 平时封顶九行，「展开」后至少占四成窗口高（App.css .ccode-composer-text：滚动条滚时才出、上下沿渐隐）
-            className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-cta outline-none focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l3 disabled:cursor-not-allowed disabled:opacity-60 ${
-              expanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
+            className={`ccode-composer-text block w-full resize-none bg-transparent py-0.5 text-sm leading-6 text-l1 caret-cta outline-none focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l4 disabled:cursor-not-allowed disabled:opacity-60 ${
+              expanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "min-h-[2.25rem] max-h-[13.5rem]"
             } ${ghost ? "pr-20" : fade.overflow || expanded ? "pr-8" : ""}`}
           />
           {(fade.overflow || expanded) && (
@@ -1869,34 +1865,52 @@ export default function ChatComposer({
               title={expanded ? "收回（Esc）" : "展开输入框，写长文更方便"}
               aria-label={expanded ? "收回输入框" : "展开输入框"}
               aria-pressed={expanded}
-              className="absolute right-0 top-0.5 inline-flex size-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+              className="absolute right-2.5 top-2 inline-flex size-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
             >
               {expanded ? (
-                <Minimize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                <Minimize2 size={14} strokeWidth={1.6} aria-hidden="true" />
               ) : (
-                <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                <Maximize2 size={14} strokeWidth={1.6} aria-hidden="true" />
               )}
             </button>
           )}
           {ghost && (
-            // 灰字是 CLI 猜的下一句：右上角说一声怎么填，点一下也行
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={acceptSuggestion}
               title={`灰字是它猜你下一句想说的话，按 Tab 填进输入框，改完再发`}
-              className="absolute right-0 top-[3.5px] flex h-6 items-center gap-1 rounded-md px-1.5 text-l4 transition-colors hover:bg-hover hover:text-l2"
+              className="absolute right-3 top-2.5 flex h-6 items-center gap-1 rounded-md px-1.5 text-l4 transition-colors hover:bg-hover hover:text-l2"
             >
-              {/* 字号写在里层（全站 button { font: inherit } 会吞掉按钮自己的 text-*） */}
               <kbd className="rounded border border-hairline px-1 font-sans text-micro leading-4">Tab</kbd>
               <span className="text-micro">填入</span>
             </button>
           )}
           </div>
-            <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1.5">
-              {/* 发送钮 / 停止钮是同一个节点：正在生成时变停止钮（琥珀描边 + 实心方块，不闪），点击 = 往终端发 Esc 暂停。
-                  这时又打了字：停止钮旁写「排队」并亮出发送钮——Enter / 点它都是排队，这一轮结束后处理。
-                  Grok 无停止钮：非 prompt 态 Esc 会退出整进程。 */}
+          <div className="relative flex items-center justify-between gap-2 px-2.5 pb-2 pt-0.5">
+            <span data-slot="add" className="flex min-w-0 shrink-0 items-center gap-1">
+              <AddMenu
+                skills={skills}
+                mcps={mcps}
+                disabled={Boolean(disabled || busy)}
+                canMention={Boolean(cwd)}
+                onInsert={insertResourceText}
+                onPickFiles={() => void pickFiles()}
+                onMention={() => setProjectPickOpen(true)}
+                onPhone={openPhoneDrop}
+                prompts={prompts}
+                onPrompt={(p) => insertPrompt(p, false)}
+                onManagePrompts={(saveCurrent) => usePromptStore.getState().openManage(saveCurrent ? value : null)}
+                canSavePrompt={Boolean(value.trim())}
+                imageGen={
+                  imageGen ? { on: imageGen.on, model: imageGen.model, toggle: () => imageGen.setOn(!imageGen.on) } : null
+                }
+                onAside={onAside ? () => onAside() : null}
+              />
+              {imageGen?.on && imageGen.pill}
+            </span>
+            <div data-slot="send" className="flex min-w-0 shrink items-center gap-1.5 leading-[18px]">
+              {bottomRight}
               <SendBlock
                 disabled={!canSubmit}
                 busy={Boolean(busy)}
@@ -1904,7 +1918,6 @@ export default function ChatComposer({
                 onClick={() => {
                   if (!showStop) return void submit();
                   onInterrupt?.();
-                  // 停止后焦点回输入框：「这一轮停下、可以接着打下一句」
                   ref.current?.focus();
                 }}
               />
@@ -1915,7 +1928,6 @@ export default function ChatComposer({
                   </span>
                 ) : (
                   <>
-                    {/* 写法按这家 CLI 的真实行为：Claude / Codex 等是「下一步交给它」，不是排到这一轮之后 */}
                     <span className="shrink-0 text-micro text-l4">{queueHint?.label ?? "排队"}</span>
                     <SendBlock
                       disabled={false}

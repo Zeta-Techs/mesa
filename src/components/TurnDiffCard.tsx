@@ -86,18 +86,24 @@ export default function TurnDiffCard({
   return (
     <div
       data-turn-diff-card="1"
-      className="ccode-well mt-3 mb-1.5 overflow-hidden rounded-xl border border-hairline shadow-[inset_0_1px_0_rgb(255_255_255/0.035)]"
+      className={`mt-2.5 mb-1.5 overflow-hidden border transition-[width,background-color,border-color] duration-150 ${
+        open
+          ? "ccode-well w-full rounded-xl border-hairline shadow-[inset_0_1px_0_rgb(255_255_255/0.035)]"
+          : "w-fit min-w-[14.5rem] max-w-full rounded-lg border-hairline/80 bg-l1/[0.032]"
+      }`}
     >
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3.5 py-2 text-left ccode-chat-meta text-l2 transition-colors hover:bg-hover/40 hover:text-l1"
+        className={`flex w-full items-center gap-2 text-left ccode-chat-meta text-l2 transition-colors hover:bg-hover/40 hover:text-l1 ${
+          open ? "px-3.5 py-2" : "px-2.5 py-1.5"
+        }`}
       >
         {open ? <ChevronDown size={13} aria-hidden="true" className="shrink-0 text-l4" /> : <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-l4" />}
-        <FileDiff size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
+        <FileDiff size={13} strokeWidth={1.5} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
         <span className="font-medium">本轮改动 · {summary.files.length} 个文件</span>
-        <span className="ml-auto flex shrink-0 items-center gap-2">
+        <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">
           {annotations.length > 0 && (
             <span className="rounded-full border border-cta/30 bg-cta/12 px-1.5 py-0.5 text-micro text-cta-pill-text">
               {annotations.length} 条批注

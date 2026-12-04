@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, MessageSquarePlus, X } from "lucide-react";
+import { ArrowDown, GitBranch, MessageSquarePlus, X } from "lucide-react";
+import type { GitSummary } from "./GitPanel";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import ConversationView, { PlanCard } from "./ConversationView";
@@ -349,6 +350,8 @@ export default function ChatSurface({
   specialScreen = null,
   metaSlots = null,
   hasStatusBar = false,
+  git = null,
+  onOpenGit,
   onEmptySlideChange,
   tabId = null,
   sessionId = null,
@@ -553,6 +556,9 @@ export default function ChatSurface({
   metaSlots?: { left: HTMLElement | null; right: HTMLElement | null } | null;
   /** 外层当前挂载了聊天底部状态栏：非空态首帧等待 metaSlots 挂好时不回退画内联 footer，避免切会话跳动 40px */
   hasStatusBar?: boolean;
+  /** 当前工作目录的 git 状态摘要：方案 C 双层输入台顶部停靠条显示分支与改动行数 */
+  git?: GitSummary | null;
+  onOpenGit?: () => void;
   /** 空态沉底滑动中（260ms）通知外层暂隐状态栏自身元素，由滑动中的底栏落地无缝交接 */
   onEmptySlideChange?: (sliding: boolean) => void;
   /** 这个标签（出图模式按它记这个对话选的出图模型、认出图工具的调用） */
@@ -2020,14 +2026,57 @@ export default function ChatSurface({
         }
       : null;
 
-  // 输入框下面那一行（2026-10-23 用户：照 Claude 客户端那样简洁）：框里只留 + 和发送，
-  // 左边「权限 · 项目」、右边「上下文 · 余量 | 模型 · 思考」挪到框外；居中空态及沉底滑动中紧贴输入框同滑，落地后挂进底部状态栏同一行
+  // 方案 C 双层一体化输入台：项目 / git / 权限 + 上下文 / 余量收进输入框顶部停靠条，模型菜单紧贴发送钮留在框内右下
   const metaSlotted = !emptyLayout && !slidingFromEmpty && Boolean(metaSlots?.left && metaSlots?.right);
   const showProjectPicker = Boolean(cwd && launchPick?.editable && !running && messages.length === 0);
+  const gitChip =
+    !showProjectPicker && git?.isRepo ? (
+      <button
+        type="button"
+        onClick={onOpenGit}
+        title={[
+          git.files.length > 0 ? `${git.files.length} 个文件有改动` : "没有未提交的改动",
+          git.ahead > 0 ? `${git.ahead} 个提交还没推送` : null,
+          git.behind > 0 ? `远程有 ${git.behind} 个新提交还没拉取` : null,
+          "点击打开改动面板：看 diff、提交、推送",
+        ]
+          .filter(Boolean)
+          .join("\n")}
+        className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+      >
+        <span className="flex min-w-0 items-center gap-1 text-l2">
+          <GitBranch size={11} strokeWidth={1.6} aria-hidden="true" className="shrink-0" />
+          <span className="min-w-0 max-w-[10rem] truncate">{git.branch || "HEAD"}</span>
+        </span>
+        {git.files.length > 0 && (
+          <span className="flex shrink-0 items-center gap-1 font-mono tabular-nums">
+            <span className="text-add">+{git.add}</span>
+            <span className="text-del">−{git.del}</span>
+          </span>
+        )}
+      </button>
+    ) : null;
   const metaLeft = (
     <>
-      {/* 权限：开聊前可选，开聊后换 = 重开接回；只读分叉另有「只读分叉」标签，不重复。
-          平时灰字，切到完全访问时与输入框上沿细线同一下亮 caution（flash） */}
+      {showProjectPicker && cwd ? (
+        <ChatProjectPicker
+          cwd={cwd}
+          homeDir={homeDir}
+          label={cwdLabel}
+          projects={projects}
+          recentRepos={recentRepos ?? []}
+          isWindows={IS_WINDOWS}
+          onPick={(pick) => onPickDir?.(pick)}
+          onChooseFolder={() => onChooseCwd?.()}
+          onNewProject={onNewProject}
+        />
+      ) : gitChip ? (
+        gitChip
+      ) : cwd ? (
+        <span className="min-w-0 truncate px-1 text-micro text-l3" title={cwd}>
+          {cwdLabel}
+        </span>
+      ) : null}
       {launchPick && !readOnly && (launchPickOpen || resumePickOpen || launching || running || canResume) && (
         <ChatPermissionBadge
           agentLabel={launchAgentLabel}
@@ -2041,7 +2090,6 @@ export default function ChatSurface({
           note={launchPick.permissionNote}
           remember={launchPick.rememberPermission}
           observed={running ? launchPick.observedTier : null}
-          // 开聊前、只看没接、或 Agent 停了还能接着聊：改的是下次启动的参数；运行中：换 = 重开接回
           editable={launchPickOpen || resumePickOpen || (!running && canResume)}
           onPermission={pickPermission}
           live={running && onRestartPermission ? { busy: generating, onRestart: onRestartPermission } : null}
@@ -2050,29 +2098,8 @@ export default function ChatSurface({
           flash={toneFlash}
         />
       )}
-      {/* 项目芯片（2026-10-17 用户：「将在 ~ 开始」应该是选项目；2026-10-22 换成与权限、模型同一族的弹层）：
-          能搜、带项目类型与项目默认；开聊后目录不能再换，沉底滑动中留静态名衔接，落地后由状态栏接管 */}
-      {showProjectPicker && cwd && (
-        <ChatProjectPicker
-          cwd={cwd}
-          homeDir={homeDir}
-          label={cwdLabel}
-          projects={projects}
-          recentRepos={recentRepos ?? []}
-          isWindows={IS_WINDOWS}
-          onPick={(pick) => onPickDir?.(pick)}
-          onChooseFolder={() => onChooseCwd?.()}
-          onNewProject={onNewProject}
-        />
-      )}
-      {!showProjectPicker && slidingFromEmpty && cwd && (
-        <span className="ml-1 min-w-0 truncate text-micro text-l4" title={cwd}>
-          {cwdLabel}
-        </span>
-      )}
       {statusNote ? (
         <span
-          // 窄栏（阅读区右栏）里让它截断，不然顶到右侧的模型芯片上叠字
           className="ml-1 min-w-0 truncate text-micro text-l4"
           title={statusNote === "等待会话文件" ? "会话文件还没出现；Agent 起来后会自动接上" : statusNote}
         >
@@ -2181,85 +2208,80 @@ export default function ChatSurface({
     ) : null;
   const quotaRing = activeQuotaProfileId ? <ChatQuotaRing profileId={activeQuotaProfileId} /> : null;
 
-  const metaRight =
+  const modelControl =
     (launchPickOpen || resumePickOpen || launching) && onPickLaunch ? (
-      <>
-        {/* 刚选的项目设了对话默认，Agent 跟着换了：说一声（几秒后自己消失） */}
-        {launchPick?.autoNote && (
-          <span className="shrink-0 animate-pulse-brief text-micro text-l4">{launchPick.autoNote}</span>
-        )}
-        {inlineContextRing}
-        {quotaRing}
-        <ChatModelMenu
-          kind="launch"
-          pick={launchPick!}
-          onAgent={onPickLaunch.agent}
-          onProfile={onPickLaunch.profile}
-          onModel={onPickLaunch.model}
-          onEffort={onPickLaunch.effort}
-          onPermission={pickPermission ?? onPickLaunch.permission}
-          combos={combos}
-          combosWhere={cwdLabel || null}
-          onCombo={onPickLaunch.combo}
-          relay={launchPick?.resumePick ? relayMenu : null}
-          imageKind={imageKind}
-          onImageWarning={setImageWarning}
-          onOpenTerminal={onOpenTerminal}
-          native={native}
-        />
-      </>
+      <ChatModelMenu
+        kind="launch"
+        pick={launchPick!}
+        onAgent={onPickLaunch.agent}
+        onProfile={onPickLaunch.profile}
+        onModel={onPickLaunch.model}
+        onEffort={onPickLaunch.effort}
+        onPermission={pickPermission ?? onPickLaunch.permission}
+        combos={combos}
+        combosWhere={cwdLabel || null}
+        onCombo={onPickLaunch.combo}
+        relay={launchPick?.resumePick ? relayMenu : null}
+        imageKind={imageKind}
+        onImageWarning={setImageWarning}
+        onOpenTerminal={onOpenTerminal}
+        native={native}
+      />
     ) : (running || canResume) && runtime && onTuiCommand ? (
-      <>
-        {inlineContextRing}
-        {quotaRing}
-        <ChatModelMenu
-          kind="runtime"
-          channel={channel}
-          live={running}
-          status={runtime.status}
-          profileModels={runtime.profileModels}
-          modelSwitch={modelSwitch ?? null}
-          effort={runtime.effort}
-          submitCsiU={runtime.submitCsiU}
-          onTuiCommand={onTuiCommand}
-          onPicker={openPicker}
-          contextUsed={contextUsed}
-          contextWindowFallback={channelUsage?.window ?? null}
-          contextSnapshot={contextSnapshot}
-          // 无论挂状态栏还是未挂状态栏，上下文饼盘都固定在余量环左侧（inlineContextRing / TerminalStatusBar），这里不再重复画
-          showRing={false}
-          onCompact={mesaCommands.find((c) => c.cmd === "/compact")?.run ?? null}
-          onRelaunch={runtime.onRelaunch}
-          onInlineSwitch={runtime.onInlineModelEffort}
-          // 换同家另一条连接接着聊：有会话可接回才给（标签动作 switchConnection，同终端「这次启动」卡）
-          onSwitchConnection={onSwitchConnection && runtime.status?.sessionId ? onSwitchConnection : null}
-          busy={generating}
-          relay={relayMenu}
-          imageKind={imageKind}
-          onImageWarning={setImageWarning}
-          onOpenTerminal={onOpenTerminal}
-          native={native}
-          // 进程退出、还能接着聊：改选「接着聊用哪个模型」，写标签的启动选择（与终端启动栏同一份）
-          next={
-            !running && canResume && launchPick && onPickLaunch
-              ? {
-                  models: launchPick.models,
-                  model: launchPick.model,
-                  onModel: onPickLaunch.model,
-                  effortLevels: launchPick.effortLevels,
-                  effort: launchPick.effort,
-                  onEffort: onPickLaunch.effort,
-                }
-              : null
-          }
-        />
-      </>
-    ) : (
-      <>
-        {inlineContextRing}
-        {quotaRing}
-      </>
-    );
+      <ChatModelMenu
+        kind="runtime"
+        channel={channel}
+        live={running}
+        status={runtime.status}
+        profileModels={runtime.profileModels}
+        modelSwitch={modelSwitch ?? null}
+        effort={runtime.effort}
+        submitCsiU={runtime.submitCsiU}
+        onTuiCommand={onTuiCommand}
+        onPicker={openPicker}
+        contextUsed={contextUsed}
+        contextWindowFallback={channelUsage?.window ?? null}
+        contextSnapshot={contextSnapshot}
+        showRing={false}
+        onCompact={mesaCommands.find((c) => c.cmd === "/compact")?.run ?? null}
+        onRelaunch={runtime.onRelaunch}
+        onInlineSwitch={runtime.onInlineModelEffort}
+        onSwitchConnection={onSwitchConnection && runtime.status?.sessionId ? onSwitchConnection : null}
+        busy={generating}
+        relay={relayMenu}
+        imageKind={imageKind}
+        onImageWarning={setImageWarning}
+        onOpenTerminal={onOpenTerminal}
+        native={native}
+        next={
+          !running && canResume && launchPick && onPickLaunch
+            ? {
+                models: launchPick.models,
+                model: launchPick.model,
+                onModel: onPickLaunch.model,
+                effortLevels: launchPick.effortLevels,
+                effort: launchPick.effort,
+                onEffort: onPickLaunch.effort,
+              }
+            : null
+        }
+      />
+    ) : null;
+  const dockRight = (
+    <>
+      {launchPick?.autoNote && (
+        <span className="shrink-0 animate-pulse-brief text-micro text-l4">{launchPick.autoNote}</span>
+      )}
+      {inlineContextRing}
+      {quotaRing}
+    </>
+  );
+  const metaRight = (
+    <>
+      {dockRight}
+      {modelControl}
+    </>
+  );
 
   return (
     <div
@@ -2860,22 +2882,25 @@ export default function ChatSurface({
         }
         // Claude 猜的下一句：只在它停在输入框、没有等你决定的事时给（生成中屏上那行是排队提示，不是建议）
         suggestion={running && !generating && !decision ? promptSuggestion : null}
-        // 权限 · 项目 | 上下文 · 余量 · 模型：状态栏挂载时非空态一律走状态栏（首帧 ref 尚未回传也不画内联 footer，避免跳 40px）；
-        // 居中空态和 260ms 沉底滑动期紧贴输入框同滑（0px 落差）
+        // 方案 C 双层一体化输入台：所有上下文与模型控制收进输入台内部（不再挂框外状态栏）
+        topDock={
+          !metaSlotted && !hasStatusBar ? (
+            <>
+              <div className="flex min-w-0 items-center gap-1.5 leading-[18px]">{metaLeft}</div>
+              <div className="flex min-w-0 shrink-0 items-center gap-1.5 leading-[18px]">{dockRight}</div>
+            </>
+          ) : null
+        }
+        bottomRight={!metaSlotted && !hasStatusBar ? modelControl : null}
         footer={
-          metaSlotted || (!emptyLayout && !slidingFromEmpty && hasStatusBar) ? null : slidingFromEmpty ? (
+          !hasStatusBar || metaSlotted ? null : slidingFromEmpty ? (
             <div className="ccode-chat-column mx-auto flex h-full w-full min-w-0 items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-0.5 leading-[18px]">{metaLeft}</div>
               <div className="flex min-w-0 shrink items-center gap-1.5 leading-[18px]">{metaRight}</div>
             </div>
-          ) : (
-            <div className="mt-2 flex h-8 min-w-0 items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-0.5 leading-[18px]">{metaLeft}</div>
-              <div className="flex min-w-0 shrink items-center gap-1.5 leading-[18px]">{metaRight}</div>
-            </div>
-          )
+          ) : null
         }
-        floatingFooter={slidingFromEmpty}
+        floatingFooter={hasStatusBar && slidingFromEmpty}
         onEmptySlideSettled={() => setSlidingFromEmpty(false)}
         running={composerShowsInterrupt({
           running,

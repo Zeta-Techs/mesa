@@ -825,7 +825,7 @@ const XTERM_BG_FG: Record<string, { background: string; foreground: string }> =
     terracotta: { background: "#181816", foreground: "#bdbcb8" },
     ayu: { background: "#15130f", foreground: "#bdb8b0" },
     mocha: { background: "#1f1f23", foreground: "#b5b9c7" },
-    neutral: { background: "#111111", foreground: "#c9c9c9" },
+    neutral: { background: "#1b1a18", foreground: "#ccc7be" },
     dracula: { background: "#2a2b2f", foreground: "#ccced8" },
     shadcn: { background: "#12141a", foreground: "#b9b9c0" },
     "midnight-light": { background: "#fbfbf9", foreground: "#3f3c36" },

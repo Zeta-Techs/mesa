@@ -66,11 +66,10 @@ test("两端单独措辞：它们不是某一档，是两种观感", () => {
 /* 基数是 CSS 变量、由壳上的系数相乘，JS 不持有 42/78/28 这些数。
    这条守住那个分工：规则本体一旦写死数字，改主题基数就要在 App.css 和 TS 两处对账。 */
 test("App.css 收紧到基数 × 系数，规则本体不再写死百分比", () => {
-  // 侧栏、顶栏、四周缝同一块玻璃：深色 2026-10-23 起、浅色 10-30 起罩色只在壳上一层，侧栏基数 0、不再分展开 / 图标态。
-  // 10-30 用户嫌玻璃看不出来：深色 48% → 28%，浅色壳 + 侧栏各 78%（侧栏合成约 95%）→ 壳一层 60%
+  // 2026-12-04 方案 C 旗舰融合：深色壳罩色 84%、浅色 86%，保留微透呼吸感且压住桌面壁纸杂色
   assert.match(css, /--ccode-rail-base:\s*0%/);
-  assert.match(css, /--ccode-shell-base:\s*28%/);
-  assert.match(css, /data-chrome="light"\]\s*\{[^}]*--ccode-rail-base:\s*0%[^}]*--ccode-shell-base:\s*60%/);
+  assert.match(css, /--ccode-shell-base:\s*84%/);
+  assert.match(css, /data-chrome="light"\]\s*\{[^}]*--ccode-rail-base:\s*0%[^}]*--ccode-shell-base:\s*86%/);
   assert.ok(!/data-nav="icons"\]\s*\{[^}]*--ccode-rail-base/.test(css), "图标态不再另设基数");
 
   const rail = /\.ccode-app-rail\s*\{[^}]*\}/.exec(css);

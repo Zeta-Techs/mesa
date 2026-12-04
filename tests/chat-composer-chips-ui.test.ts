@@ -853,15 +853,25 @@ test("输入框「+ → 引用项目文件」：弹层列最近改过的文件�
   }
 });
 
-test("输入框长文：换行保持 + · 字 · 发送左右贴底单排（不在下方空出一排）；超出高度给渐隐和「展开」，Esc 收回", async () => {
+test("输入框双层结构与长文：支持顶槽与右下内嵌区；换行不重建框；超出高度给渐隐和「展开」，Esc 收回", async () => {
   const ui = await mount();
   try {
-    await ui.render(ui.h(ui.Composer, { onSend: async () => null, cwd: "/proj" }));
-    const row = () => ui.el.querySelector(".ccode-composer-row")!;
+    await ui.render(
+      ui.h(ui.Composer, {
+        onSend: async () => null,
+        cwd: "/proj",
+        topDock: ui.h("span", { "data-testid": "dock-item" }, "Ccode · main"),
+        bottomRight: ui.h("span", { "data-testid": "model-slot" }, "gpt-5"),
+      }),
+    );
+    const card = ui.el.querySelector(".ccode-composer-box")!;
+    const dock = card.querySelector('[data-composer-dock="1"]')!;
+    assert.ok(dock, "传入 topDock 时渲染输入卡顶槽");
+    assert.match(dock.textContent ?? "", /Ccode · main/);
+    assert.ok(card.querySelector('[data-slot="send"] [data-testid="model-slot"]'), "右下模型槽与发送钮同排内嵌");
+
     const box = await typeInto(ui, "一句话");
-    assert.equal(row().hasAttribute("data-stacked"), false, "一行时 + · 字 · 发送同一排");
     await typeInto(ui, "第一行\n第二行");
-    assert.equal(row().hasAttribute("data-stacked"), false, "多行也保持左右贴底单排，不在正文下方留空行");
     assert.equal(ui.el.querySelector("textarea"), box, "不重建输入框（焦点、光标不丢）");
     assert.equal(ui.el.querySelector('button[aria-label="展开输入框"]'), null, "没超出高度不给展开");
 
@@ -881,8 +891,10 @@ test("输入框长文：换行保持 + · 字 · 发送左右贴底单排（不�
     assert.ok(ui.el.querySelector('button[aria-label="展开输入框"]'), "Esc 收回原来的高度");
     assert.equal(box.value, "第一行\n第二行\n第三行", "收回不动字");
 
+    Object.defineProperty(box, "scrollHeight", { configurable: true, get: () => 36 });
+    Object.defineProperty(box, "clientHeight", { configurable: true, get: () => 36 });
     await typeInto(ui, "");
-    assert.equal(row().hasAttribute("data-stacked"), false, "清空回到一行");
+    assert.equal(ui.el.querySelector('button[aria-label="展开输入框"]'), null, "清空后收起展开按钮");
   } finally {
     await ui.close();
   }

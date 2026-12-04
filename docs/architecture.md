@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-04 · 整窗外壳与聊天质感升级「方案 C · 旗舰融合」（单层顶栏、去脏玻璃、双层输入台与精排排版）
+
+用户对照 Claude Desktop 与 Antigravity 截图指出 Mesa 整体视觉偏粗糙，评审离线交互对照稿（`docs/design-shell-upgrade-mockup.html`）后在 A / B / C 三案中正式拍板 **方案 C · 旗舰融合**（严格对齐当日定稿的「风格 A · 主题建筑感」，继续禁用高饱和亮琥珀与生硬黑白反色）。落地五处结构升级：① **单层 42px 无缝顶栏 + 零外缝贴边**：`App.tsx` 按侧栏宽度 `railWidth` 将顶栏无缝分色（左玻璃、右画布），`TerminalPage` 经稳定槽位 `#ccode-titlebar-chat-title` / `#ccode-titlebar-chat-actions` 把对话标题与 3 枚工具图标直接挂入顶栏右半，彻底消除旧版双层顶栏与 5px 浮盒外缝；② **去脏玻璃与暖曜石炭灰底色**：`--ccode-shell-base` 从 28%/60% 提至 84%/86% 压住壁纸混浊透色，默认 `neutral` 深色从 `#111111` 精校为 `#1b1a18`（同步 `XTERM_BG_FG.neutral`）；③ **侧栏静谧降噪与完整底栏**：`新对话` 做成 `.ccode-rail-new-chat` 柔抬药丸，非激活对话行压到 `text-l2` 并新增右对齐紧致相对时间（`compactRelTime`），底栏取消「2 图标 + ›」折叠抽屉改为左「设置」+ 右快捷图标与「帮助」；④ **双层一体化输入台**：`ChatComposer` 升级为 `rounded-2xl` 建筑景深卡，微凹顶槽（`topDock`）收拢项目/分支改动/权限/上下文环，底行整合 `+`、模型菜单（`bottomRight`）与风格 A `SendBlock`，聊天态撤去冗余外部 `TerminalStatusBar`；⑤ **编辑级阅读节奏与轻量化本轮改动卡**：正文 `--chat-base` 提至 `14.5px`（Windows 守 `14px` 整数）、行高 `1.68`、行内代码去硬框，`TurnDiffCard` 折叠态收成贴合内容宽度的紧致胶囊。
+
 ### 2026-12-04 · 输入框极简特效「山岚轻雾与微星尘」（全素色无琥珀、包裹待发队列、完全访问联动）
 
 用户参考 Antigravity 下雪特效，要求给 Mesa 输入框加上契合 Mesa 风格、深浅色自适应、常驻开启（设置页与悬停边缘均可关闭）、包裹待发队列并与「完全访问」提醒相呼应的输入框特效；同时明确去掉刺眼的琥珀强调色，走一眼可辨的极简自然观感，最终拍板 **「山岚轻雾与微星尘」**。实现收口在 `src/composer-aura.ts` + `src/components/ComposerAura.tsx`（`ChatComposer` 与 `TerminalLaunchPanel` 共用）：① 画布取当前主题自身的中性前景色与雾灰（`--color-l1` / `--color-l3`，零 `--color-mesa-amber`），在输入框圆角上沿画双层徐徐流动的轻雾脊，向上飘散细碎微星点与稀疏十字星芒；② `ResizeObserver` 测量输入框相对 dock 顶部的真实距离（`offsetTop`），有待发队列（`AcpQueuedBubbles`）时粒子天空自动向上延伸覆盖整张队列卡（`z-20`、`pointer-events: none`，不挡点击也不压过 `z-40/z-50` 弹层）；③ 框内边角以轻矢量 SVG 绘出玻璃折射雾纹与微星（正中打字区保持素净）；④ 特效上沿设轻量悬停带，悬停浮出简约 `×` 关闭钮并持久化 `settings.composerEffect = false`（附一键撤销提示，可在「设置 → 外观 → 输入框特效」重开）；⑤ 切到「完全访问」时，2.4 秒内同步掠过中心向两侧荡开的克制警示微霞光浪并扬起一批警示微星（关闭常驻特效后仍以同款纯 CSS 光浪与边角轻辉呼应）。隐藏标签页、后台窗口与系统「减弱动态效果」自动停帧省电。

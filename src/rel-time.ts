@@ -41,3 +41,20 @@ export function shortWhen(iso: string | null, nowMs: number = Date.now()): strin
   const md = `${date.getMonth() + 1}月${date.getDate()}日`;
   return date.getFullYear() === new Date(nowMs).getFullYear() ? md : `${date.getFullYear()}年${md}`;
 }
+
+/** 侧栏对话行尾的紧凑相对时间（方案 C：刚刚 / 18分 / 2小时 / 昨天 / 3天 / 11/24），右对齐不挤标题 */
+export function compactRelTime(iso: string | null, nowMs: number = Date.now()): string {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const min = Math.floor((nowMs - t) / 60000);
+  if (min < 1) return "刚刚";
+  if (min < 60) return `${min}分`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h}小时`;
+  const d = Math.floor(h / 24);
+  if (d === 1) return "昨天";
+  if (d < 30) return `${d}天`;
+  const date = new Date(t);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}

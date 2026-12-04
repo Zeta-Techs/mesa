@@ -93,7 +93,8 @@
      浅色在下方 -light 覆写（输入框纯白、气泡往下嵌）。新主题不用再配这三样 */
   --color-chat-bubble: color-mix(in oklab, var(--color-canvas), var(--color-l1) 4.5%);
   --color-composer: color-mix(in oklab, var(--color-canvas), var(--color-l1) 7%);
-  --color-composer-edge: color-mix(in oklab, var(--color-canvas), var(--color-l1) 13%);
+  --color-composer-dock: color-mix(in oklab, var(--color-canvas), var(--color-l1) 3.8%);
+  --color-composer-edge: color-mix(in oklab, var(--color-canvas), var(--color-l1) 12%);
   /* 聊天里的字（2026-10-22 用户：有的主题在聊天层不适合长时间聊）：回答正文 = 正文色；
      （2026-10-25/26 现行口径见同文件 chat-text 段与 design-system 同日段：正文满格 l1（2026-10-28）、加粗同色只靠字重，
       旧「加粗只往 l1 走六成」已作废——回答里加粗多，当年满格 l1 在 10:1 左右的正文里一粒粒跳出来，长读刺眼。）
@@ -219,18 +220,19 @@
   --color-done: #63a48c;
 }
 [data-theme="neutral"] {
-  --color-rail: #0d0d0d; --color-rail2: #161616; --color-rail-sel: #262626;
-  --color-strip: #1c1c1c; --color-canvas: #111111; --color-inset: #212121;
-  --color-raised: #272727;
-  --color-seg-sel: #2b2b2b; --color-hairline: #2c2c2c; --color-field: #383838;
-  --color-l1: #e5e5e5; --color-l2: #c2c2c2; --color-l3: #989898; --color-l4: #6e6e6e;
-  /* 克制建筑感灰蓝：降饱和与品牌琥珀 M▁ 和谐共处，不再用高饱和超链接蓝打架 */
+  /* 2026-12-04 方案 C 旗舰融合：从死黑 #111 校准为温润深炭黑 #1b1a18，拉柔和正文对比度（≈13.7:1）并让侧栏与主区同频 */
+  --color-rail: #131211; --color-rail2: #201f1d; --color-rail-sel: #33322f;
+  --color-strip: #242321; --color-canvas: #1b1a18; --color-inset: #292826;
+  --color-raised: #302f2c;
+  --color-seg-sel: #373633; --color-hairline: #2e2d2a; --color-field: #3f3e3a;
+  --color-l1: #ebe7e0; --color-l2: #c8c3ba; --color-l3: #959088; --color-l4: #6f6a63;
+  /* 克制建筑感灰蓝：降饱和，与风格 A 卡片及输入台视觉统一 */
   --color-cta: #376da8; --color-cta-text: #f2f6fb; --color-cta-bd: #285280;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #152b44;
   --color-cta-pill-text: #7daae0;
-  --color-folder: #999999;
-  --color-editor-bg: #111111; --color-editor-fg: #c9c9c9; --color-editor-line: #616161;
+  --color-folder: #9c978e;
+  --color-editor-bg: #1b1a18; --color-editor-fg: #ccc7be; --color-editor-line: #646059;
   --color-done: #5c987a;
   /* 热力图：深灰蓝 cta 锚点向白抬 65%，梯子步进均匀且色相漂移 < 1° */
   --heat-anchor: color-mix(in oklab, var(--color-cta) 65%, white);
@@ -388,6 +390,7 @@
   --color-mesa-amber: #e39a1c;
   --color-chat-bubble: color-mix(in oklab, var(--color-canvas), var(--color-l1) 5%);
   --color-composer: #ffffff;
+  --color-composer-dock: color-mix(in oklab, var(--color-canvas) 62%, white);
   --color-composer-edge: color-mix(in oklab, var(--color-canvas), var(--color-l1) 14%);
   /* diff 增删行：GitHub 式浅底深字（七套浅色共享，截图口径） */
   --color-diff-add-bg: #d9f2e2; --color-diff-add-fg: #177245;
@@ -519,9 +522,9 @@
   --color-l4: #7b7f8e;
 }
 [data-platform="windows"][data-theme="neutral"] {
-  --color-l2: #d4d4d4;
-  --color-l3: #acacac;
-  --color-l4: #838383;
+  --color-l2: #dad6ce;
+  --color-l3: #aba69e;
+  --color-l4: #847f78;
 }
 [data-platform="windows"][data-theme="dracula"] {
   --color-l2: #e5e7f0;
@@ -691,9 +694,8 @@ body {
      行 22px → 总高 28px；macOS 标题栏 2.25rem×14 = 31.5px、Windows 2.25rem×16 = 36px，
      两边都装得下，岛不再越出栏外，内容也就不必让位。 */
   --ccode-island-row: 22px;
-  /* 标题栏 h-9 = 2.25rem；macOS 根字号 14px → 31.5px，Windows 16px → 36px。
-     岛靠栏内 50% 居中定位，不读这个值；首启提示挂在栏下沿才需要它。 */
-  --ccode-titlebar-h: 2.25rem;
+  /* 单层贯通顶栏高度 42px（与 macOS 红绿灯垂直中轴对齐；全屏遮罩、首启提示等按此定位） */
+  --ccode-titlebar-h: 42px;
   /* 原生表单控件配色模式：保留全局深色默认值；Windows 浅色主题单独覆盖，
      避免 WebView2 把浅色下拉/复选框画成黑色，同时不改变 macOS/Linux 的原有路径。 */
   color-scheme: dark;
@@ -743,16 +745,10 @@ body {
               选中态不只有填色：文字 text-l1、图标 text-nav-accent 都不随系数变，
               0 档下这两个信号仍在，只是没有底衬（与 hover 的强弱关系见该规则处）。 */
   --ccode-chrome-scale: 1;
-  /* 深色：侧栏、顶栏、四周缝是同一块磨砂（2026-10-23 用户截图：四周缝透出的彩色壁纸像一圈霓虹框，看对话分神）。
-     罩色只铺在壳上一层 48%，侧栏自己不再另铺（基数 0），三处同色——主画布是这块玻璃上唯一浮起的面板，
-     缝读作「玻璃露出来的一点边」而不是另一种颜色的裂缝。48% 介于改版前展开 42% 与「62% 以上看成实心」之间：
-     壁纸压掉一半，色相还透得出来。原先展开 42% / 图标态 28% 两套分开、深色壳 0%，都作废；
-     图标态因此也是 48%，收起侧栏专心聊天时四周最安静。
-     2026-10-30 用户「透明效果看不出来、侧栏没有玻璃质感」：48% 近黑罩把菜单材质压成一块平的深棕，降到 28%——
-     材质本身已去饱和，彩色壁纸透上来的只是一层带色相的明暗，不会回到 10-23 的霓虹框；看不清字的问题由侧栏字档上提解决
-     （见 .ccode-app-rail 下「玻璃上的字」那条），不靠把罩色加厚。 */
+  /* 2026-12-04 方案 C 旗舰融合：深色壳罩色由 28% 提到 84%，保留微透呼吸感但彻底压住壁纸杂色，
+     避免侧栏被彩色/暖棕壁纸染脏与主画布撕裂；用户仍可在「设置 → 外观」自由调低透明度系数。 */
   --ccode-rail-base: 0%;
-  --ccode-shell-base: 28%;
+  --ccode-shell-base: 84%;
   --ccode-lsel-base: 88%;
 
   /* 每条 color-mix 前都留一条不含 calc 的同基数声明：万一 WebKit 不接受 color-mix()
@@ -1087,9 +1083,10 @@ body {
    原先壳与侧栏各 78%，侧栏叠在壳上合成约 95%——等于一块实心纸，玻璃只剩顶栏那一条；
    用户「侧栏没有玻璃质感」。60% 下浅色菜单材质本身近白，壁纸只透出一层淡色相，深色字照样清楚。
    基数是自定义属性、沿 DOM 继承，所以一条声明同时喂给壳与缩进多层的侧栏。 */
+/* 2026-12-04 方案 C：浅色壳罩色由 60% 提到 86%，保持清透纸面呼吸感而不被彩色壁纸染脏 */
 .ccode-app-shell[data-chrome="light"] {
   --ccode-rail-base: 0%;
-  --ccode-shell-base: 60%;
+  --ccode-shell-base: 86%;
 }
 
 /* 选中行胶囊，深浅两套都乘同一个用户系数 k（--ccode-chrome-scale）。
@@ -1110,6 +1107,7 @@ body {
     var(--color-l1) calc(9% * var(--ccode-chrome-scale)),
     transparent
   );
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) calc(7% * var(--ccode-chrome-scale)), transparent);
 }
 
 /* 浅色那条套 :where()，权重与上一条相同：排在它后面才盖得住，又不会压过下文 Linux / 降低透明度 /
@@ -1121,6 +1119,7 @@ body {
     var(--color-rail-sel) calc(var(--ccode-lsel-base) * var(--ccode-chrome-scale)),
     transparent
   );
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) calc(6% * var(--ccode-chrome-scale)), transparent);
 }
 
 /* 侧栏多选（2026-10-27）：选中的几段铺一层淡强调色，和「正看着的那段」（中性提亮 + 左条）分得开；
@@ -1178,9 +1177,22 @@ body {
 
 .ccode-app-rail {
   border-color: var(--color-hairline);
-  /* 玻璃边缘：一圈 0.5px 内描边（前景色极淡一层），磨砂面才读得出「一块玻璃」而不是
-     「壁纸上的一片色」。零偏移零模糊的内描边，不违反零阴影（同 .ccode-float-surface）。 */
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 7%, transparent);
+}
+
+/* 侧栏「新对话」柔亮胶囊入口（方案 C）：在侧栏顶部形成清晰视觉起点，不抢主区正文 */
+.ccode-rail-new-chat {
+  background: color-mix(in srgb, var(--color-l1) 6.5%, transparent);
+  box-shadow: inset 0 0.5px 0 color-mix(in srgb, var(--color-l1) 9%, transparent);
+}
+.ccode-rail-new-chat:hover {
+  background: color-mix(in srgb, var(--color-l1) 10.5%, transparent);
+}
+[data-theme$="-light"] .ccode-rail-new-chat {
+  background: color-mix(in srgb, var(--color-l1) 5.5%, transparent);
+  box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.7);
+}
+[data-theme$="-light"] .ccode-rail-new-chat:hover {
+  background: color-mix(in srgb, var(--color-l1) 9%, transparent);
 }
 
 /* 侧栏内的搜索框（项目树）：玻璃上不能放实心输入框——fieldClass 的 canvas 底在侧栏上
@@ -1292,11 +1304,8 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
 /* 主区与 .ccode-page-frame 自己不滚（overflow hidden），不留滚动条槽：留了只在右边多出两条空白，
    左右不对称（2026-11-16 用户反馈右侧文件栏和项目之间间隙大）。真正滚动的区域各自留位 */
 .ccode-app-main {
-  /* 内容画布 = 圆角浮层面板（Codex/ZCode 式）：与 chrome（标题栏/侧栏，rail 底）之间留 8px 缝
-     （App.tsx 行容器 gap-2 py-2 pr-2），四角随内容卡档圆角；overflow-hidden 把九页各自的
-     全出血表面（canvas / 项目 rail2 / 会话双栏）统一裁进圆角。fixed 全屏层（阅读区/弹层/抽屉）
-     不受祖先 overflow 裁剪，照常铺满整窗。 */
-  border-radius: var(--ccode-radius-panel);
+  /* 2026-12-04 方案 C：取消四周 5px 玻璃缝与浮动圆角盒，主内容区与单层顶栏严丝合缝贴合系统窗口圆角，消除两张皮割裂感 */
+  border-radius: 0;
   overflow: hidden;
 }
 
@@ -2694,13 +2703,36 @@ select:focus-visible {
     var(--color-canvas) 100%
   );
 }
-/* 输入框浮起靠顶部 1px 内高光（同 .ccode-float-surface 的 edge highlight，零阴影）；浅色白底上白高光看不见，改底边极淡内暗线。
-   聚焦只把边框换成 l4（ChatComposer 上的 focus-within:border-l4）；2026-10-23 试过双圈柔环，用户要求恢复，勿再改 */
+/* 2026-12-04 方案 C 双层雕塑输入台：16px 圆角 + 柔和景深 + 顶部光学 1px 高光，聚焦时亮起克制的主题主色微光边 */
 .ccode-composer-box {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  box-shadow:
+    0 8px 26px rgb(0 0 0 / 0.22),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+  transition:
+    border-color 180ms var(--ccode-motion-ease),
+    box-shadow 200ms var(--ccode-motion-ease);
+}
+.ccode-composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--color-cta-pill-text) 42%, var(--color-composer-edge));
+  box-shadow:
+    0 12px 32px rgb(0 0 0 / 0.28),
+    0 0 0 1px color-mix(in srgb, var(--color-cta) 16%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--color-cta-pill-text) 24%, rgb(255 255 255 / 0.06));
 }
 [data-theme$="-light"] .ccode-composer-box {
-  box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.03);
+  box-shadow:
+    0 6px 22px rgb(20 18 14 / 0.06),
+    0 1px 2px rgb(20 18 14 / 0.04);
+}
+[data-theme$="-light"] .ccode-composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--color-cta) 40%, var(--color-composer-edge));
+  box-shadow:
+    0 10px 26px rgb(20 18 14 / 0.09),
+    0 0 0 1px color-mix(in srgb, var(--color-cta) 14%, transparent);
+}
+.ccode-composer-dock-bar {
+  background: var(--color-composer-dock);
+  border-bottom: 0.5px solid color-mix(in srgb, var(--color-hairline) 85%, transparent);
 }
 /* 输入框里那一排（ChatComposer / TerminalLaunchPanel）：始终保持「+ · 正在写的话 · 发送」左右贴底单排，
    文本折行或换行时在中列自然增高，避免切两层后单行正文下方空出一整排（2026-12-01 用户反馈） */
@@ -2758,19 +2790,28 @@ select:focus-visible {
    纯素色中性微光（不含琥珀强调色），上沿保持轻薄通透无厚重光晕，按当前主题的 l1 / l3 与深浅底色自动贴合 */
 .ccode-composer-box[data-aura="on"] {
   border-color: color-mix(in srgb, var(--color-l1) 11%, var(--color-composer-edge));
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  box-shadow:
+    0 8px 26px rgb(0 0 0 / 0.22),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
 }
 .ccode-composer-box[data-aura="on"]:focus-within {
-  border-color: color-mix(in srgb, var(--color-l1) 18%, var(--color-l4));
+  border-color: color-mix(in srgb, var(--color-cta-pill-text) 42%, var(--color-composer-edge));
+  box-shadow:
+    0 12px 32px rgb(0 0 0 / 0.28),
+    0 0 0 1px color-mix(in srgb, var(--color-cta) 16%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--color-cta-pill-text) 24%, rgb(255 255 255 / 0.06));
 }
 [data-theme$="-light"] .ccode-composer-box[data-aura="on"] {
   border-color: color-mix(in srgb, var(--color-l3) 18%, var(--color-composer-edge));
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.9),
-    inset 0 -1px 0 rgb(0 0 0 / 0.03);
+    0 6px 22px rgb(20 18 14 / 0.06),
+    inset 0 1px 0 rgb(255 255 255 / 0.9);
 }
 [data-theme$="-light"] .ccode-composer-box[data-aura="on"]:focus-within {
-  border-color: color-mix(in srgb, var(--color-l2) 22%, var(--color-l4));
+  border-color: color-mix(in srgb, var(--color-cta) 40%, var(--color-composer-edge));
+  box-shadow:
+    0 10px 26px rgb(20 18 14 / 0.09),
+    0 0 0 1px color-mix(in srgb, var(--color-cta) 14%, transparent);
 }
 
 /* 框内边角极轻的玻璃折射雾纹与星尘（右上角主视觉 + 左下角轻呼应，正中文字区完全素净） */
@@ -3016,34 +3057,42 @@ select:focus-visible {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  /* 2026-10-22 用户：整体看着有点大、光晕减弱——由 2.5×1.75rem 收到 2.125×1.5rem，与芯片（h-6）齐高 */
+  /* 2026-12-04 方案 C：输入台右下主锚点，饱满圆角块 34×30px */
   width: 2.125rem;
-  height: 1.5rem;
+  height: 1.875rem;
   position: relative;
-  border-radius: var(--ccode-radius-control);
+  border-radius: 9px;
   transition:
-    background-color 120ms var(--ccode-motion-ease),
-    box-shadow 120ms var(--ccode-motion-ease),
-    color 120ms var(--ccode-motion-ease),
-    opacity 120ms var(--ccode-motion-ease);
+    background-color 140ms var(--ccode-motion-ease),
+    box-shadow 140ms var(--ccode-motion-ease),
+    color 140ms var(--ccode-motion-ease),
+    opacity 140ms var(--ccode-motion-ease);
 }
-/* 没字时只留一个很淡的箭头，不铺灰块（2026-10-25 用户对照 Claude 客户端：空着的发送块像一个按不了的按钮杵在那） */
+/* 没字时保留一层极克制的主题淡染与微描边，作为整个界面安静的视觉落点；有字时立刻点亮实心主色 */
 .ccode-send-block[data-state="empty"] {
-  background: transparent;
-  color: var(--color-l4);
-  opacity: 0.55;
+  background: color-mix(in srgb, var(--color-cta) 18%, transparent);
+  color: var(--color-cta-pill-text);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-cta) 28%, transparent);
+  opacity: 0.72;
   cursor: not-allowed;
+}
+[data-theme$="-light"] .ccode-send-block[data-state="empty"] {
+  background: color-mix(in srgb, var(--color-cta) 12%, transparent);
+  color: var(--color-cta);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-cta) 24%, transparent);
 }
 .ccode-send-block[data-state="sending"] {
   background: var(--color-cta);
   color: var(--color-cta-text);
-  opacity: 0.55;
+  opacity: 0.58;
   cursor: progress;
 }
 .ccode-send-block[data-state="ready"] {
   background: var(--color-cta);
   color: var(--color-cta-text);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--color-cta) 24%, transparent);
+  box-shadow:
+    0 3px 12px color-mix(in srgb, var(--color-cta) 34%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.22);
 }
 .ccode-send-block[data-state="ready"]:hover {
   filter: brightness(1.06);
@@ -3977,17 +4026,25 @@ select:focus-visible {
    原先 Mac 根字号 14px 下 text-sm 只有 12.25px：用户气泡 12.25、回答 13.5、过程行 12.25、代码 10.5，
    同屏几种字号，调大字号也只有回答变大。对话回放（对话页）与聊天层同一套；项目里的窄预览（compact）不走这里 */
 :root {
+  --chat-base: 14.5px;
+}
+:root[data-platform="windows"] {
   --chat-base: 14px;
 }
 
 /* 聊天消息里的 Markdown（ConversationView AI 正文，ChatMarkdown 渲染）：
-   比笔记阅读版式更紧凑——标题只比正文略大、图片收为缩略卡（点击经预览页签放大） */
+   2026-12-04 方案 C：精排长阅读行距 1.68 + 柔和无框行内代码，告别紧凑拥挤与块状补丁 */
 .md-chat {
   color: var(--color-chat-text);
   font-size: var(--ccode-chat-fs, var(--chat-base));
   font-family: var(--ccode-chat-ff, inherit);
-  /* 2026-10-28 同屏对照 Claude 客户端（约 1.43）：1.75 行间空得多、整块字发灰，回答 / 实时预览 / 用户气泡都收到 1.5 */
-  line-height: 1.5;
+  line-height: 1.68;
+}
+.md-chat :not(pre) > code {
+  background: color-mix(in srgb, var(--color-l1) 6.5%, transparent);
+  border-color: transparent;
+  border-radius: 5px;
+  padding: 0.12em 0.42em;
 }
 /* Windows 的 .md-body 块把字号写死 14px、字体写死 Segoe（选择器更具体）：聊天这里压回聊天设置，
    否则 Windows 上「聊天字号 / 聊天字体」都选了没反应 */
@@ -3999,13 +4056,13 @@ select:focus-visible {
 .ccode-chat-user {
   font-size: var(--ccode-chat-fs, var(--chat-base));
   font-family: var(--ccode-chat-ff, inherit);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 /* 还没落盘的正文（实时预览）：与落盘后的回答同字号同行高，落盘那一下不跳 */
 .ccode-chat-body {
   font-size: var(--ccode-chat-fs, var(--chat-base));
   font-family: var(--ccode-chat-ff, inherit);
-  line-height: 1.5;
+  line-height: 1.68;
 }
 .ccode-chat-meta {
   font-size: calc(var(--ccode-chat-fs, var(--chat-base)) * 0.94);

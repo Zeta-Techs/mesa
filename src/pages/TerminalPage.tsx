@@ -577,6 +577,22 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   });
   const [rightExpanded, setRightExpanded] = useState(false);
   const terminalRootRef = useRef<HTMLDivElement>(null);
+  // 方案 C 单层贯通顶栏：对话标题与右上三键直接 portal 进 App 顶栏槽位，不再在主画布里叠第二层 h-9 栏
+  const [titlebarSlots, setTitlebarSlots] = useState<{
+    title: HTMLElement | null;
+    actions: HTMLElement | null;
+  }>({ title: null, actions: null });
+  useLayoutEffect(() => {
+    if (!visible) {
+      setTitlebarSlots((cur) => (cur.title || cur.actions ? { title: null, actions: null } : cur));
+      return;
+    }
+    const title = document.getElementById("ccode-titlebar-chat-title");
+    const actions = document.getElementById("ccode-titlebar-chat-actions");
+    setTitlebarSlots((cur) =>
+      cur.title === title && cur.actions === actions ? cur : { title, actions },
+    );
+  }, [visible]);
   // 两块宽度（run-layout.ts）：右栏宽度是偏好，实际宽度按运行页总宽现算，地方不够时只压右栏
   const [rootWidth, setRootWidth] = useState(() => window.innerWidth);
   useEffect(() => {
@@ -751,11 +767,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
   }, [openSurfaceSetting]);
   const [peekByTab, setPeekByTab] = useState<Record<string, boolean>>({});
-  // 聊天变体状态栏留给聊天层的两格（权限 · 项目 | 模型，2026-10-23）：状态栏挂上 / 卸下时报元素，ChatSurface 用 portal 挂进去。
-  // ref 回调按标签缓存成稳定函数，否则每次渲染 React 先报 null 再报元素，setState 来回翻
-  const [chatMetaSlots, setChatMetaSlots] = useState<
-    Record<string, { left: HTMLElement | null; right: HTMLElement | null }>
-  >({});
   // 聊天层右侧全高 Side Question 分栏宿主（按标签各自一个插槽并排在中带右侧，顶底与左栏齐平；
   // 切标签 / 切终端靠容器 hidden 秒切，不拆装 portal、不丢滚动位置，也不受 frozen 影响）
   const [chatAsideSlots, setChatAsideSlots] = useState<Record<string, HTMLElement | null>>({});
@@ -769,35 +780,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           return { ...cur, [tabId]: el };
         });
       chatAsideSlotRefs.current.set(tabId, fn);
-    }
-    return fn;
-  };
-  const chatMetaRefs = useRef(new Map<string, (side: "left" | "right", el: HTMLElement | null) => void>());
-  const chatMetaRefFor = (tabId: string) => {
-    let fn = chatMetaRefs.current.get(tabId);
-    if (!fn) {
-      fn = (side, el) =>
-        setChatMetaSlots((cur) => {
-          const prev = cur[tabId] ?? { left: null, right: null };
-          if (prev[side] === el) return cur;
-          return { ...cur, [tabId]: { ...prev, [side]: el } };
-        });
-      chatMetaRefs.current.set(tabId, fn);
-    }
-    return fn;
-  };
-  // 空态发送首句时输入框带着底栏一起滑落 260ms：滑动期间状态栏自身暂隐，落地那一帧无缝接管
-  const [emptySlidingByTab, setEmptySlidingByTab] = useState<Record<string, boolean>>({});
-  const emptySlideRefs = useRef(new Map<string, (sliding: boolean) => void>());
-  const emptySlideRefFor = (tabId: string) => {
-    let fn = emptySlideRefs.current.get(tabId);
-    if (!fn) {
-      fn = (sliding) =>
-        setEmptySlidingByTab((cur) => {
-          if (Boolean(cur[tabId]) === sliding) return cur;
-          return { ...cur, [tabId]: sliding };
-        });
-      emptySlideRefs.current.set(tabId, fn);
     }
     return fn;
   };
@@ -4716,359 +4698,378 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         openChatSearch(chatId ?? focusedId);
       }}
     >
-      {/* 中带：终端标签区。向上盖 1px，挡住顶栏透出的那条窗口黑缝。 */}
-      <div className="@container/chat-head relative -mt-px flex min-w-0 flex-1 flex-col bg-canvas">
-        {/* 对话头（2026-10-24 侧栏挂对话第二期）：标签条撤掉，侧栏就是对话列表——切换、新开、看谁在跑都在侧栏。
-            这里只写正看着的这段：生成中 / 等你确认、标题、终端上报的进度。不放 ×（同日用户问「× 的作用是什么」）：
-            对话没有「关」，AI 进程空闲 30 分钟自己收，要立刻停走侧栏对话 ⋯「停下 Agent」 */}
-        <div className="flex h-9 items-center gap-1 overflow-hidden px-2">
-          {(() => {
-            const s = statuses[focusedId];
-            // 写这段对话的标题（和侧栏同一个：自动起名去掉「MMDD|类型|」）；还没说话的写「新对话」，纯终端写终端名
-            const meta =
-              s?.sessionId
-                ? headSessions.find((x) => x.agent === s.agentId && x.sessionId === s.sessionId)
-                : undefined;
-            const fallback = s?.title && s.title !== "终端" ? s.title : "终端";
-            const title = meta
-              ? sidebarChatTitle(tidySessionTitle(meta).title)
-              : s && !s.shell && !s.running && !s.sessionId
-                ? "新对话"
-                : fallback;
-            const p = tabProgress[focusedId];
-            return (
-              <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 px-1.5 text-xs text-l2">
-                {/* 标题不加粗、不顶到最亮（l2）：它是「现在在哪」的提示，不是页面主角（2026-10-24 用户） */}
-                <span className="min-w-0 truncate text-l2" title={title}>
-                  {title}
-                </span>
-                {/* 标题后不画运行状态光标：侧栏这一行已经有，下面的回合进度也看得见（2026-10-25 用户） */}
-                {/* 任务进度徽章（终端 OSC 9;4 上报）：state 0 = 结束不显示，1 带百分比，2 = 错误（!），3/4 = 进行中/暂停（…） */}
-                {p && p.state !== 0 && (
-                  <span
-                    className={`shrink-0 text-micro ${p.state === 2 ? "text-err-text" : "text-l4"}`}
-                    title={p.state === 2 ? "任务报错（终端上报）" : "任务进度（终端上报）"}
-                  >
-                    {p.state === 1 && p.progress != null ? `${Math.round(p.progress)}%` : p.state === 2 ? "!" : "…"}
-                  </span>
-                )}
-                {/* 聊天层不放 ✦：输入框「＋」里有同一份「插入技能 / MCP」（2026-10-21 用户拍板） */}
-                {s?.ptyId && (surfaceModeByTab[focusedId] ?? defaultSurface) !== "chat" && (
-                  <button
-                    type="button"
-                    title="插入技能或 MCP"
-                    aria-label="插入技能或 MCP"
-                    onClick={(event) => {
-                      const r = event.currentTarget.getBoundingClientRect();
-                      tabActionsRef.current
-                        .get(focusedId)
-                        ?.toggleInsert({ left: r.left, bottom: r.bottom });
-                    }}
-                    className="flex size-5 shrink-0 items-center justify-center rounded-full text-l4 hover:bg-hover hover:text-l2"
-                  >
-                    <Sparkles size={13} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            );
-          })()}
-          {/* 右上角极简三键（Scheme D · 零红点零焦虑）：
-              全模式统一收束为「工作概览」「右栏开关」「⋯ 三段式更多菜单」 */}
-          {(() => {
-            const barSpec = topBarModeFor(focusedId);
-            const count = gitTotals?.isRepo ? gitTotals.files.length : 0;
-            const hasLines = Boolean(gitTotals && (gitTotals.add > 0 || gitTotals.del > 0));
-            const link = focusedId ? sessionByTab[focusedId] : undefined;
-            const st = focusedId ? statuses[focusedId] : undefined;
-            const linkedAgent = link?.agentId ?? st?.agentId ?? focusedTab?.initialAgentId ?? null;
-            const linkedSessionId =
-              link?.sessionId ?? st?.sessionId ?? focusedTab?.resumeSessionId ?? null;
-            const hasLinkedSession = Boolean(linkedAgent && linkedSessionId);
-            const hasExportFile = Boolean(link?.agentId && link?.sessionId && link?.file);
-            const sessionClients =
-              hasLinkedSession && linkedAgent ? clientOpen.sessionClients(linkedAgent) : [];
+      {/* 中带：终端标签区。单层顶栏启用时标题与右上三键经 portal 挂进全局顶栏，这里不再多画第二条顶栏。 */}
+      <div className="@container/chat-head relative flex min-w-0 flex-1 flex-col bg-canvas">
+        {(() => {
+          const s = statuses[focusedId];
+          const meta =
+            s?.sessionId
+              ? headSessions.find((x) => x.agent === s.agentId && x.sessionId === s.sessionId)
+              : undefined;
+          const fallback = s?.title && s.title !== "终端" ? s.title : "终端";
+          const title = meta
+            ? sidebarChatTitle(tidySessionTitle(meta).title)
+            : s && !s.shell && !s.running && !s.sessionId
+              ? "新对话"
+              : fallback;
+          const p = tabProgress[focusedId];
+          const portaledHead = Boolean(visible && titlebarSlots.title && titlebarSlots.actions);
 
-            const group2Items = [
-              ...(barSpec.menuSwitch
-                ? [
-                    {
-                      label: barSpec.menuSwitch.label,
-                      icon:
-                        barSpec.menuSwitch.targetSurface === "terminal"
-                          ? TerminalIcon
-                          : MessagesSquare,
-                      title:
-                        barSpec.menuSwitch.targetSurface === "terminal"
-                          ? barSpec.menuSwitch.switchNative
-                            ? "空闲时停下协议进程，按这段对话改用终端模式打开"
-                            : "同一进程切到终端界面，不重启"
-                          : "把这段对话改用聊天模式打开",
-                      onSelect: () => {
-                        if (headMenuButtonRef.current) {
-                          noteMouseToggleSurface(
-                            headMenuButtonRef.current.getBoundingClientRect(),
-                            toggleSurfaceCombo,
-                          );
-                        }
-                        if (barSpec.menuSwitch!.targetSurface === "terminal") {
-                          openTabInTerminalMode(focusedId);
-                        } else {
-                          openTabInChatMode(focusedId);
-                        }
-                      },
-                    },
-                  ]
-                : []),
-              ...(splitActive
-                ? [
-                    {
-                      label: "退出分屏",
-                      icon: Columns2,
-                      title: "回到单段对话视图",
-                      onSelect: toggleSplit,
-                    },
-                  ]
-                : []),
-              ...(focusedSurfaceMode !== "chat" && compactBarHidden
-                ? [
-                    {
-                      label: "显示启动配置行",
-                      icon: PanelTopOpen,
-                      title: "终端上方那一行（插入 / 修改 / 更多操作）",
-                      onSelect: toggleCompactBar,
-                    },
-                  ]
-                : []),
-              ...(hasLinkedSession
-                ? [
-                    {
-                      label: "在外部终端继续",
-                      icon: SquareArrowOutUpRight,
-                      hint: appSettings?.externalTerminalFullAccess ? "完全访问" : undefined,
-                      title: "在系统外部终端里接着这段对话继续聊",
-                      onSelect: () => openExternalTerminalForTab(focusedId),
-                    },
-                  ]
-                : []),
-              ...(sessionClients.length > 0
-                ? [
-                    {
-                      label:
-                        sessionClients.length === 1
-                          ? openButtonLabel(sessionClients[0], "session")
-                          : "在客户端打开…",
-                      icon: ExternalLink,
-                      title: "把这段对话交给已安装的桌面客户端打开",
-                      onSelect: () => openTabInGuiClient(focusedId),
-                    },
-                  ]
-                : []),
-              ...(activeCwd
-                ? [
-                    {
-                      label: revealFolderLabel(IS_MAC, IS_WINDOWS),
-                      icon: FolderOpen,
-                      title: activeCwd,
-                      onSelect: () =>
-                        void invoke("reveal_in_folder", { path: activeCwd }).catch((e) =>
-                          toast(String(e), "error"),
-                        ),
-                    },
-                  ]
-                : []),
-              ...(activeCwd && isScratchCwd(activeCwd)
-                ? [
-                    {
-                      label: "转为项目…",
-                      icon: FolderPlus,
-                      title: "把当前随手聊目录登记成 Mesa 项目，不改动任何文件",
-                      onSelect: () => convertCwdToProject(activeCwd),
-                    },
-                  ]
-                : []),
-            ];
-
-            return (
-              <>
-                <span className="ml-auto flex shrink-0 items-center gap-0.5">
-                  <button
-                    ref={overviewTriggerRef}
-                    type="button"
-                    onClick={(e) => {
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setHeadMenu(null);
-                      setOverviewAnchor((cur) =>
-                        cur ? null : { right: r.right, bottom: r.bottom },
-                      );
-                    }}
-                    aria-haspopup="menu"
-                    aria-expanded={overviewAnchor != null}
-                    title={
-                      count > 0
-                        ? `工作概览：${count} 个文件改动${hasLines ? `（+${gitTotals!.add} −${gitTotals!.del}）` : ""}`
-                        : "工作概览：快速查看改动、文件、终端、本地预览与后台任务"
-                    }
-                    aria-label="工作概览"
-                    className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                      overviewAnchor ? "bg-seg-sel text-l1" : "text-l4 hover:bg-hover hover:text-l2"
-                    }`}
-                  >
-                    <LayoutList size={15} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOverviewAnchor(null);
-                      toggleRightPane();
-                    }}
-                    aria-pressed={rightOpen}
-                    title={
-                      rightOpen
-                        ? "收起右侧工作栏"
-                        : count > 0
-                          ? `展开右侧工作栏（${count} 个文件未提交${hasLines ? ` · +${gitTotals!.add} −${gitTotals!.del}` : ""}）`
-                          : "展开右侧工作栏"
-                    }
-                    aria-label={rightOpen ? "收起右侧工作栏" : "展开右侧工作栏"}
-                    className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                      rightOpen ? "bg-seg-sel text-l1" : "text-l4 hover:bg-hover hover:text-l2"
-                    }`}
-                  >
-                    <PanelRight size={15} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                  <button
-                    ref={headMenuButtonRef}
-                    type="button"
-                    onClick={(e) => {
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setOverviewAnchor(null);
-                      setHeadMenu({ x: r.right, y: r.bottom + 4 });
-                    }}
-                    aria-haspopup="menu"
-                    aria-expanded={headMenu != null}
-                    title="更多对话操作"
-                    aria-label="更多操作"
-                    className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                      headMenu ? "bg-hover text-l1" : "text-l4 hover:bg-hover hover:text-l2"
-                    }`}
-                  >
-                    <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
+          const titleNode = (
+            <div
+              data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
+              className={`flex min-w-0 flex-1 items-center gap-1.5 ${
+                portaledHead ? "h-full" : "h-8 px-1.5"
+              }`}
+            >
+              <span
+                data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
+                className={`min-w-0 truncate ${
+                  portaledHead ? "text-sm font-medium text-l1" : "text-xs text-l2"
+                }`}
+                title={title}
+              >
+                {title}
+              </span>
+              {p && p.state !== 0 && (
+                <span
+                  className={`shrink-0 text-micro ${p.state === 2 ? "text-err-text" : "text-l4"}`}
+                  title={p.state === 2 ? "任务报错（终端上报）" : "任务进度（终端上报）"}
+                >
+                  {p.state === 1 && p.progress != null ? `${Math.round(p.progress)}%` : p.state === 2 ? "!" : "…"}
                 </span>
-                <RightPaneOverview
-                  open={overviewAnchor !== null}
-                  anchorRect={overviewAnchor}
-                  triggerRef={overviewTriggerRef}
-                  summary={rightPaneSummary}
-                  git={{
-                    cwd: gitPanelCwd,
-                    isScratch: isScratchCwd(gitPanelCwd),
-                    summary: gitTotals,
-                    agentBusy: Boolean(
-                      st?.attention === "working" ||
-                        st?.attention === "confirm" ||
-                        link?.pendingReply,
-                    ),
-                    onRefreshGit: bumpFsChangeTick,
-                    onOpenReview: (path) => {
-                      setReviewAction(null);
-                      setReviewReturn(null);
-                      setReviewPath(path);
-                      setReviewRunId(null);
+              )}
+              {s?.ptyId && (surfaceModeByTab[focusedId] ?? defaultSurface) !== "chat" && (
+                <button
+                  type="button"
+                  title="插入技能或 MCP"
+                  aria-label="插入技能或 MCP"
+                  onClick={(event) => {
+                    const r = event.currentTarget.getBoundingClientRect();
+                    tabActionsRef.current
+                      .get(focusedId)
+                      ?.toggleInsert({ left: r.left, bottom: r.bottom });
+                  }}
+                  className="flex size-5 shrink-0 items-center justify-center rounded-full text-l4 hover:bg-hover hover:text-l2"
+                >
+                  <Sparkles size={13} strokeWidth={1.6} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          );
+
+          const barSpec = topBarModeFor(focusedId);
+          const count = gitTotals?.isRepo ? gitTotals.files.length : 0;
+          const hasLines = Boolean(gitTotals && (gitTotals.add > 0 || gitTotals.del > 0));
+          const link = focusedId ? sessionByTab[focusedId] : undefined;
+          const st = focusedId ? statuses[focusedId] : undefined;
+          const linkedAgent = link?.agentId ?? st?.agentId ?? focusedTab?.initialAgentId ?? null;
+          const linkedSessionId =
+            link?.sessionId ?? st?.sessionId ?? focusedTab?.resumeSessionId ?? null;
+          const hasLinkedSession = Boolean(linkedAgent && linkedSessionId);
+          const hasExportFile = Boolean(link?.agentId && link?.sessionId && link?.file);
+          const sessionClients =
+            hasLinkedSession && linkedAgent ? clientOpen.sessionClients(linkedAgent) : [];
+
+          const group2Items = [
+            ...(barSpec.menuSwitch
+              ? [
+                  {
+                    label: barSpec.menuSwitch.label,
+                    icon:
+                      barSpec.menuSwitch.targetSurface === "terminal"
+                        ? TerminalIcon
+                        : MessagesSquare,
+                    title:
+                      barSpec.menuSwitch.targetSurface === "terminal"
+                        ? barSpec.menuSwitch.switchNative
+                          ? "空闲时停下协议进程，按这段对话改用终端模式打开"
+                          : "同一进程切到终端界面，不重启"
+                        : "把这段对话改用聊天模式打开",
+                    onSelect: () => {
+                      if (headMenuButtonRef.current) {
+                        noteMouseToggleSurface(
+                          headMenuButtonRef.current.getBoundingClientRect(),
+                          toggleSurfaceCombo,
+                        );
+                      }
+                      if (barSpec.menuSwitch!.targetSurface === "terminal") {
+                        openTabInTerminalMode(focusedId);
+                      } else {
+                        openTabInChatMode(focusedId);
+                      }
                     },
-                    onOpenPr: gitPanelOpenPr,
-                  }}
-                  work={{
-                    subagents: sessionWork.subagents,
-                    backgroundTasks: sessionWork.backgroundTasks,
-                    runs: bgRuns,
-                    ports: sortedBgPorts,
-                    onOpenTasks: openTasksPanel,
-                  }}
-                  onSelect={(mod) => {
-                    setOverviewAnchor(null);
-                    openRightModule(mod);
-                  }}
-                  onClose={() => setOverviewAnchor(null)}
-                />
-                {headMenu && (
-                  <ContextMenu
-                    x={headMenu.x}
-                    y={headMenu.y}
-                    alignRight
-                    onClose={() => setHeadMenu(null)}
-                    items={[
-                      focusedSurfaceMode === "chat"
-                        ? {
-                            label: "搜索聊天",
-                            icon: Search,
-                            hint: IS_MAC ? "⌘F" : "Ctrl+F",
-                            title: "在这段对话的消息、命令和输出里找字",
-                            onSelect: () => openChatSearch(focusedId),
-                          }
-                        : {
-                            label: "查找终端输出",
-                            icon: Search,
-                            title: "在这段对话的终端输出里找字",
-                            onSelect: () => tabActionsRef.current.get(focusedId)?.search(),
-                          },
-                      ...(hasLinkedSession && linkedAgent && linkedSessionId
-                        ? [
-                            {
-                              label: "重命名对话",
-                              icon: Pencil,
-                              title: "给这段对话起一个好认的标题",
-                              onSelect: () => {
-                                setRenameModal({
-                                  tabId: focusedId,
-                                  agent: linkedAgent,
-                                  sessionId: linkedSessionId,
-                                  value: link?.title ?? focusedTab?.initialTitle ?? "",
-                                  saving: false,
-                                });
-                              },
-                            },
-                            {
-                              label: "分叉成新对话",
-                              icon: GitFork,
-                              title: "把这段对话整段复制成新的一段接着聊，原对话不动",
-                              onSelect: () => void forkChat(focusedId),
-                            },
-                          ]
-                        : []),
-                      ...(hasExportFile
-                        ? [
-                            {
-                              label: "导出 Markdown",
-                              icon: Download,
-                              title: "将这段对话记录导出为 Markdown 文件",
-                              onSelect: () => exportSessionByTab(focusedId),
-                            },
-                          ]
-                        : []),
-                      ...(group2Items.length > 0 ? [{ separator: true as const }, ...group2Items] : []),
-                      // 关掉放最后、保持中性字色（只停下 Agent，不删记录）
-                      { separator: true },
-                      {
-                        label: "关掉这段对话",
-                        icon: ChatStopIcon,
-                        hint: comboLabel(closeChatCombo(IS_MAC)),
-                        title: "停下这段对话的 Agent、收起它；记录还在侧栏，再点开发一句就接回（在干活或等你确认的会先问你）",
-                        onSelect: () => {
-                          noteMouseCloseChat(
-                            { left: headMenu.x - 28, right: headMenu.x, top: headMenu.y - 32, bottom: headMenu.y - 4 },
-                            "below",
-                          );
-                          void requestCloseTab(focusedId);
+                  },
+                ]
+              : []),
+            ...(splitActive
+              ? [
+                  {
+                    label: "退出分屏",
+                    icon: Columns2,
+                    title: "回到单段对话视图",
+                    onSelect: toggleSplit,
+                  },
+                ]
+              : []),
+            ...(focusedSurfaceMode !== "chat" && compactBarHidden
+              ? [
+                  {
+                    label: "显示启动配置行",
+                    icon: PanelTopOpen,
+                    title: "终端上方那一行（插入 / 修改 / 更多操作）",
+                    onSelect: toggleCompactBar,
+                  },
+                ]
+              : []),
+            ...(hasLinkedSession
+              ? [
+                  {
+                    label: "在外部终端继续",
+                    icon: SquareArrowOutUpRight,
+                    hint: appSettings?.externalTerminalFullAccess ? "完全访问" : undefined,
+                    title: "在系统外部终端里接着这段对话继续聊",
+                    onSelect: () => openExternalTerminalForTab(focusedId),
+                  },
+                ]
+              : []),
+            ...(sessionClients.length > 0
+              ? [
+                  {
+                    label:
+                      sessionClients.length === 1
+                        ? openButtonLabel(sessionClients[0], "session")
+                        : "在客户端打开…",
+                    icon: ExternalLink,
+                    title: "把这段对话交给已安装的桌面客户端打开",
+                    onSelect: () => openTabInGuiClient(focusedId),
+                  },
+                ]
+              : []),
+            ...(activeCwd
+              ? [
+                  {
+                    label: revealFolderLabel(IS_MAC, IS_WINDOWS),
+                    icon: FolderOpen,
+                    title: activeCwd,
+                    onSelect: () =>
+                      void invoke("reveal_in_folder", { path: activeCwd }).catch((e) =>
+                        toast(String(e), "error"),
+                      ),
+                  },
+                ]
+              : []),
+            ...(activeCwd && isScratchCwd(activeCwd)
+              ? [
+                  {
+                    label: "转为项目…",
+                    icon: FolderPlus,
+                    title: "把当前随手聊目录登记成 Mesa 项目，不改动任何文件",
+                    onSelect: () => convertCwdToProject(activeCwd),
+                  },
+                ]
+              : []),
+          ];
+
+          const actionsNode = (
+            <span className={`${portaledHead ? "" : "ml-auto "}flex shrink-0 items-center gap-0.5`}>
+              <button
+                ref={overviewTriggerRef}
+                type="button"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setHeadMenu(null);
+                  setOverviewAnchor((cur) =>
+                    cur ? null : { right: r.right, bottom: r.bottom },
+                  );
+                }}
+                aria-haspopup="menu"
+                aria-expanded={overviewAnchor != null}
+                title={
+                  count > 0
+                    ? `工作概览：${count} 个文件改动${hasLines ? `（+${gitTotals!.add} −${gitTotals!.del}）` : ""}`
+                    : "工作概览：快速查看改动、文件、终端、本地预览与后台任务"
+                }
+                aria-label="工作概览"
+                className={`flex size-7 items-center justify-center rounded-md transition-colors ${
+                  overviewAnchor ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                }`}
+              >
+                <LayoutList size={15} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOverviewAnchor(null);
+                  toggleRightPane();
+                }}
+                aria-pressed={rightOpen}
+                title={
+                  rightOpen
+                    ? "收起右侧工作栏"
+                    : count > 0
+                      ? `展开右侧工作栏（${count} 个文件未提交${hasLines ? ` · +${gitTotals!.add} −${gitTotals!.del}` : ""}）`
+                      : "展开右侧工作栏"
+                }
+                aria-label={rightOpen ? "收起右侧工作栏" : "展开右侧工作栏"}
+                className={`flex size-7 items-center justify-center rounded-md transition-colors ${
+                  rightOpen ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                }`}
+              >
+                <PanelRight size={15} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                ref={headMenuButtonRef}
+                type="button"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setOverviewAnchor(null);
+                  setHeadMenu({ x: r.right, y: r.bottom + 4 });
+                }}
+                aria-haspopup="menu"
+                aria-expanded={headMenu != null}
+                title="更多对话操作"
+                aria-label="更多操作"
+                className={`flex size-7 items-center justify-center rounded-md transition-colors ${
+                  headMenu ? "bg-hover text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                }`}
+              >
+                <MoreHorizontal size={15} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </span>
+          );
+
+          const popoversNode = (
+            <>
+              <RightPaneOverview
+                open={overviewAnchor !== null}
+                anchorRect={overviewAnchor}
+                triggerRef={overviewTriggerRef}
+                summary={rightPaneSummary}
+                git={{
+                  cwd: gitPanelCwd,
+                  isScratch: isScratchCwd(gitPanelCwd),
+                  summary: gitTotals,
+                  agentBusy: Boolean(
+                    st?.attention === "working" ||
+                      st?.attention === "confirm" ||
+                      link?.pendingReply,
+                  ),
+                  onRefreshGit: bumpFsChangeTick,
+                  onOpenReview: (path) => {
+                    setReviewAction(null);
+                    setReviewReturn(null);
+                    setReviewPath(path);
+                    setReviewRunId(null);
+                  },
+                  onOpenPr: gitPanelOpenPr,
+                }}
+                work={{
+                  subagents: sessionWork.subagents,
+                  backgroundTasks: sessionWork.backgroundTasks,
+                  runs: bgRuns,
+                  ports: sortedBgPorts,
+                  onOpenTasks: openTasksPanel,
+                }}
+                onSelect={(mod) => {
+                  setOverviewAnchor(null);
+                  openRightModule(mod);
+                }}
+                onClose={() => setOverviewAnchor(null)}
+              />
+              {headMenu && (
+                <ContextMenu
+                  x={headMenu.x}
+                  y={headMenu.y}
+                  alignRight
+                  onClose={() => setHeadMenu(null)}
+                  items={[
+                    focusedSurfaceMode === "chat"
+                      ? {
+                          label: "搜索聊天",
+                          icon: Search,
+                          hint: IS_MAC ? "⌘F" : "Ctrl+F",
+                          title: "在这段对话的消息、命令和输出里找字",
+                          onSelect: () => openChatSearch(focusedId),
+                        }
+                      : {
+                          label: "查找终端输出",
+                          icon: Search,
+                          title: "在这段对话的终端输出里找字",
+                          onSelect: () => tabActionsRef.current.get(focusedId)?.search(),
                         },
+                    ...(hasLinkedSession && linkedAgent && linkedSessionId
+                      ? [
+                          {
+                            label: "重命名对话",
+                            icon: Pencil,
+                            title: "给这段对话起一个好认的标题",
+                            onSelect: () => {
+                              setRenameModal({
+                                tabId: focusedId,
+                                agent: linkedAgent,
+                                sessionId: linkedSessionId,
+                                value: link?.title ?? focusedTab?.initialTitle ?? "",
+                                saving: false,
+                              });
+                            },
+                          },
+                          {
+                            label: "分叉成新对话",
+                            icon: GitFork,
+                            title: "把这段对话整段复制成新的一段接着聊，原对话不动",
+                            onSelect: () => void forkChat(focusedId),
+                          },
+                        ]
+                      : []),
+                    ...(hasExportFile
+                      ? [
+                          {
+                            label: "导出 Markdown",
+                            icon: Download,
+                            title: "将这段对话记录导出为 Markdown 文件",
+                            onSelect: () => exportSessionByTab(focusedId),
+                          },
+                        ]
+                      : []),
+                    ...(group2Items.length > 0 ? [{ separator: true as const }, ...group2Items] : []),
+                    { separator: true },
+                    {
+                      label: "关掉这段对话",
+                      icon: ChatStopIcon,
+                      hint: comboLabel(closeChatCombo(IS_MAC)),
+                      title: "停下这段对话的 Agent、收起它；记录还在侧栏，再点开发一句就接回（在干活或等你确认的会先问你）",
+                      onSelect: () => {
+                        noteMouseCloseChat(
+                          { left: headMenu.x - 28, right: headMenu.x, top: headMenu.y - 32, bottom: headMenu.y - 4 },
+                          "below",
+                        );
+                        void requestCloseTab(focusedId);
                       },
-                    ]}
-                  />
-                )}
-              </>
-            );
-          })()}
-        </div>
+                    },
+                  ]}
+                />
+              )}
+            </>
+          );
+
+          return (
+            <>
+              {portaledHead ? (
+                <>
+                  {createPortal(titleNode, titlebarSlots.title!)}
+                  {createPortal(actionsNode, titlebarSlots.actions!)}
+                </>
+              ) : (
+                <div className="flex h-10 items-center gap-1 overflow-hidden border-b border-hairline px-3">
+                  {titleNode}
+                  {actionsNode}
+                </div>
+              )}
+              {popoversNode}
+            </>
+          );
+        })()}
         <div
           ref={splitAreaRef}
           className={`min-h-0 flex-1${splitActive ? " flex" : ""}`}
@@ -5351,9 +5352,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         onAsideRequestClose={closeRightPanel}
                         onAsideStateChange={(summary) => reportChatAsideState(t.id, summary)}
                         searchRequest={chatSearchByTab[t.id] ?? 0}
-                        metaSlots={chatOn && !peek ? (chatMetaSlots[t.id] ?? null) : null}
-                        hasStatusBar={chatOn && !peek && (appSettings?.statusBar ?? true)}
-                        onEmptySlideChange={emptySlideRefFor(t.id)}
+                        // 方案 C 双层一体化输入台：聊天态不再外挂 TerminalStatusBar，项目 / git / 权限 / 上下文 / 模型全收进输入台内部
+                        metaSlots={null}
+                        hasStatusBar={false}
+                        git={t.id === focusedId && !(reader && readerTabId === t.id) && gitTotals?.isRepo ? gitTotals : null}
+                        onOpenGit={() => openRightModule("git")}
                         messages={forkChatMessages(
                           sessionByTab[t.id]?.conv ?? [],
                           forkPreview[t.id],
@@ -5614,13 +5617,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                       终端层不变（与 xterm 同底拼无缝卡）。
                       data-statusbar-host：阅读区打开时随 xterm 宿主一并搬进覆盖层右栏槽位 */}
                   {(() => {
-                    // 统一「底部状态栏」开关（默认开）：关 = 终端/聊天两层都不渲染。
-                    // 两层同进退 → 切层时栏的有无不变化，终端行列数稳定，无需旧聊天页
-                    // 的 invisible 占位（statusBarInChat 已迁移为 status_bar；2026-09-19）
                     if (!(appSettings?.statusBar ?? true)) return null;
+                    const chatBar =
+                      (surfaceModeByTab[t.id] ?? defaultSurface) ===
+                        "chat" && !peekByTab[t.id];
                     return (
-                  <div data-statusbar-host={t.id} className="shrink-0">
-                  {(() => {
+                  <div data-statusbar-host={t.id} className={chatBar ? "hidden" : "shrink-0"}>
+                  {!chatBar && (() => {
                     const st = statuses[t.id] ?? null;
                     const sess = sessionByTab[t.id] ?? null;
                     const lp = sess?.launchPick ?? null;
@@ -5637,25 +5640,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                       ? agents.find((a) => a.id === effAgentId)
                       : null;
                     const focused = t.id === focusedId;
-                    // 阅读会话的状态栏搬进了阅读区右栏：读文献时用不上提交推送，git 胶囊不出
                     const gitOk = focused && !(reader && readerTabId === t.id);
-                    // 聊天原生变体：聊天层且 peek 未开（peek 里嵌的是终端画面，仍用终端同底语言）
-                    const chatBar =
-                      (surfaceModeByTab[t.id] ?? defaultSurface) ===
-                        "chat" && !peekByTab[t.id];
-                    const chatEmpty =
-                      chatBar &&
-                      (sess?.conv?.length ?? 0) === 0 &&
-                      !(forkPreview[t.id]?.length) &&
-                      !t.resumeSessionId &&
-                      !st?.ptyId &&
-                      !st?.running &&
-                      lp?.preview !== "loading";
                     return (
                       <StableTerminalStatusBar
                         frozen={!tabVisible}
-                        variant={chatBar ? "chat" : "terminal"}
-                        chatEmpty={chatEmpty || Boolean(emptySlidingByTab[t.id])}
+                        variant="terminal"
+                        chatEmpty={false}
                         fallbackAgentId={effAgentId ?? null}
                         fallbackSessionId={effSessionId}
                         status={st}
@@ -5700,7 +5690,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         contextMessages={sessionByTab[t.id]?.conv ?? null}
                         onRelaunch={(patch) => tabActionsRef.current.get(t.id)?.relaunchWith(patch)}
                         colors={statusBarColors}
-                        chatMetaRef={chatMetaRefFor(t.id)}
                       />
                     );
                   })()}

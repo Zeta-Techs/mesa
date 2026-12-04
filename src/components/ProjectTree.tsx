@@ -155,7 +155,7 @@ import { pickResumeProfile } from "../resume-profile";
 import { resumeModelChoice } from "../terminal-resume";
 import { startProjectChat } from "./AskAiModal";
 import { imeBlocksEnter } from "../ime-guard";
-import { relTime } from "../rel-time";
+import { compactRelTime, relTime } from "../rel-time";
 import RailSearchPalette from "./RailSearchPalette";
 import { consultCaret, liveConsultState, sidebarConsults, type ConsultListItem } from "../consult";
 import type { RailSearchChat, RailSearchProject } from "../rail-search";
@@ -175,8 +175,8 @@ const COLLAPSED_SECTIONS_KEY = "ccode.railCollapsedSections";
 const STEP_GROUPS_KEY = "ccode.railStepGroups";
 type RailSection = "pinned" | "other";
 /** 侧栏里的分节标签（「项目」「置顶」「其他打开的」）：小一号、灰、字距拉开；项目是标签，置顶与其他打开的是折叠按钮（2026-10-24 侧栏三层） */
-// 分节标题（置顶 / 其他打开的 / 项目）：同对话 13px、加粗、l2（2026-10-28 用户：照 Claude 客户端，标题是骨架不是注脚）
-const RAIL_SECTION_LABEL = "ccode-rail-text font-medium text-l2";
+// 分节标题（置顶 / 其他打开的 / 项目，2026-12-04 方案 C）：轻盈安静的小号分节标签，拉清和下方项目/对话的层级
+const RAIL_SECTION_LABEL = "text-micro font-medium tracking-[0.02em] text-l4";
 
 /** 对话行尾的运行状态光标的说明（run-caret.ts：干活 / 闲着 / 等你确认） */
 function dotTitle(dot: ChatDot): string | undefined {
@@ -1622,8 +1622,8 @@ export default function ProjectTree({
           onFocus={() => prefetchConversation(s)}
           aria-current={selected ? "true" : undefined}
           title={`${full}\n${relayPath ? `接力对话：${relayPath} · ` : ""}${readerLabel ? `${readerLabel} · ` : ""}${worktreeName ? `工作树：${worktreeName} · ` : ""}${depth > 0 ? "分叉出来的对话 · " : ""}${projectPinMark ? "在项目里置顶 · " : ""}${origin ? `${origin} · ` : ""}${agent} · ${relTime(s.updatedAt)}${dot ? ` · ${dotTitle(dot)}` : ""}\n点一下接着聊，双击改名`}
-          className={`flex h-8 min-w-0 items-center gap-2 rounded-md pl-2 pr-1 ${
-            "text-l1"
+          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1 ${
+            selected ? "font-medium text-l1" : "text-l2 group-hover/chat:text-l1"
           }`}
           // 分叉往里缩一格，再深的每层再缩一点（最多三层，侧栏窄）
           style={depth > 0 ? { paddingLeft: `${0.5 + (Math.min(depth, 3) - 1) * 0.875}rem` } : undefined}
@@ -1751,6 +1751,17 @@ export default function ProjectTree({
           {/* 行尾（2026-10-31 用户拍板二改）：平时只有光标一格；悬停 / 聚焦 / 菜单开着时 ⋯ 原地换掉光标。
               Mesa 里开着的那段 ⋯ 左边再出一个 ×（用户：快捷键不是人人都用，⋯ 菜单里的「关掉这段对话」也藏得深），
               没开着的没东西可关，只出 ⋯ */}
+          {/* 方案 C 右对齐紧凑相对时间（无运行光标 / 无来源标签 / 未打开菜单时展示，悬停让位给 ⋯） */}
+          {!dot && !(origin && originTag) && !isPicked && s.updatedAt && (
+            <span
+              data-chat-reltime
+              className={`shrink-0 pl-1 pr-2 text-micro tabular-nums text-l4 ${
+                menuOpen ? "hidden" : "inline group-hover/chat:hidden group-focus-within/chat:hidden"
+              }`}
+            >
+              {compactRelTime(s.updatedAt)}
+            </span>
+          )}
           {holder?.running && !holder.shell && (
             <button
               type="button"
@@ -1878,8 +1889,8 @@ export default function ProjectTree({
                 ? `${r.label}\n开着的终端`
                 : `${r.label}${rowDot ? ` · ${dotTitle(rowDot)}` : ""}`
           }
-          className={`flex h-8 min-w-0 items-center gap-2 rounded-md pl-2 pr-1 ${
-            "text-l1"
+          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1 ${
+            selected ? "font-medium text-l1" : "text-l2 group-hover/chat:text-l1"
           }`}
           style={depth > 0 ? { paddingLeft: `${0.5 + (Math.min(depth, 3) - 1) * 0.875}rem` } : undefined}
         >
