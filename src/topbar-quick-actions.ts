@@ -1,6 +1,6 @@
 /**
  * 顶栏右上角自定义快捷操作（2026-12-04）：
- * 用简洁纯图标组替换原「⌘ ⌘K」文字按钮，支持在 6 个高频入口里自由开关与排顺序，
+ * 用简洁纯图标组替换原「⌘ ⌘K」文字按钮，支持在 7 个高频入口里自由开关与排顺序，
  * 全部关掉时保持极简，且仍保留快捷键与设置页恢复入口。
  */
 import { DEFAULT_THEME_ID, isLightTheme } from "./themes.ts";
@@ -11,6 +11,7 @@ export type TopbarQuickActionId =
   | "assistant"
   | "palette"
   | "theme"
+  | "themes"
   | "prompts"
   | "chrome";
 
@@ -40,6 +41,11 @@ export const TOPBAR_QUICK_ACTIONS: readonly TopbarQuickActionDef[] = [
     id: "theme",
     label: "深浅外观",
     desc: "一键在当前主题的深色与浅色之间切换",
+  },
+  {
+    id: "themes",
+    label: "切换主题",
+    desc: "点开快速切换深浅内置主题与我的配色",
   },
   {
     id: "prompts",
