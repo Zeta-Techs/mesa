@@ -275,7 +275,7 @@ async function renderTree(
   };
 }
 
-test("正在聊的项目默认展开：量不到侧栏高度时列 5 段 + 「显示更多」（不写段数，2026-10-31），标题去掉日期类型前缀，等确认的那段行尾是琥珀光标", async () => {
+test("正在聊的项目默认展开：固定列 5 段 + 「显示更多」（不写段数，2026-10-31），标题去掉日期类型前缀，等确认的那段行尾是琥珀光标", async () => {
   const view = await renderTree();
   try {
     const group = view.chatGroup("综述流程测试");
@@ -1651,6 +1651,41 @@ test("侧栏项目行右侧微标：有步骤的科研项目显示「专家团�
     const labels = badges.map((el) => el.textContent?.trim());
     assert.ok(labels.includes("专家团"), `科研流程项目应显示「专家团」微标，实际：${labels.join(", ")}`);
     assert.ok(labels.includes("main"), `编程项目应显示当前分支微标，实际：${labels.join(", ")}`);
+  } finally {
+    await view.close();
+  }
+});
+
+test("收起项目文件夹时，已展开的随手聊保持默认 5 段不自动拉长乱跳", async () => {
+  const scratchMany: SessionMetaDto[] = Array.from({ length: 10 }, (_, i) =>
+    session({
+      sessionId: `sc-${i}`,
+      customTitle: `随手聊主题${i}`,
+      projectPath: "/Users/u/ccode/scratch",
+      updatedAt: `2026-12-04T10:${String(10 + i).padStart(2, "0")}:00Z`,
+    }),
+  );
+  const view = await renderTree(
+    {
+      sessions: [...reviewChats, ...scratchMany],
+    },
+    undefined,
+    {
+      storage: {
+        "ccode.projectTreeChats": JSON.stringify({ scratch: true }),
+      },
+    },
+  );
+  try {
+    const scratchRows = () =>
+      Array.from(view.chatGroup("随手聊")!.querySelectorAll<HTMLElement>("[data-chat-key]")).length;
+    assert.equal(scratchRows(), 5, "展开的随手聊默认固定列 5 段");
+    assert.ok(view.chatGroup("综述流程测试"), "当前项目处于展开态");
+
+    // 收起当前项目文件夹
+    await view.act(async () => view.button("收起「综述流程测试」的对话").click());
+    assert.equal(view.chatGroup("综述流程测试"), null, "项目文件夹应已收起");
+    assert.equal(scratchRows(), 5, "收起项目后随手聊仍保持 5 段，不按空位自动展开乱跳");
   } finally {
     await view.close();
   }

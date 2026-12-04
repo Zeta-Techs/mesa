@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   chatDot,
-  chatQuotas,
-  chatSlots,
+  folderChatLimit,
   expandedExtra,
   currentFolderKey,
   folderDot,
@@ -298,30 +297,20 @@ test("从列表点开对话时，刚才那个标签只看没说 / 空白新对�
   assert.equal(isThrowawayTab({ reuseKey: "project-chat:x" }, null, false), false, "别的入口开的空白标签不收");
 });
 
-test("各文件夹列几段：每个至少 5 段，侧栏有空位从上往下补满，不超过自己有的", () => {
-  // 没量到高度（0 行空位）：每个 5 段
-  assert.deepEqual(chatQuotas({ counts: [12, 3, 40], extra: [0, 0, 0], slots: 0 }), [5, 3, 5]);
-  // 放得下 20 行：先各给 5 / 3 / 5，剩 7 行从上往下补
-  assert.deepEqual(chatQuotas({ counts: [12, 3, 40], extra: [0, 0, 0], slots: 20 }), [12, 3, 5]);
-  // 放得下 30 行：第一个补满 12 之后剩下的给第三个
-  assert.deepEqual(chatQuotas({ counts: [12, 3, 40], extra: [0, 0, 0], slots: 30 }), [12, 3, 15]);
-  // 点过展开更多的那个先按 5 + extra 算，空位仍从上往下补
-  assert.deepEqual(chatQuotas({ counts: [12, 3, 40], extra: [0, 0, 20], slots: 20 }), [5, 3, 25]);
-  // 什么都没有
-  assert.deepEqual(chatQuotas({ counts: [], extra: [], slots: 10 }), []);
-});
-
-test("侧栏放得下几行：减掉节头等固定高度按行高折算，没量到时是 0", () => {
-  assert.equal(chatSlots({ available: 600, fixed: 120, rowHeight: 29 }), 16);
-  assert.equal(chatSlots({ available: 100, fixed: 120, rowHeight: 29 }), 0);
-  assert.equal(chatSlots({ available: 0, fixed: 0, rowHeight: 29 }), 0);
+test("单个文件夹列几段：固定默认最多 5 段，只随主动点「显示更多」增加，不随别的文件夹收起自动扩张", () => {
+  assert.equal(folderChatLimit(12), 5);
+  assert.equal(folderChatLimit(3), 3);
+  assert.equal(folderChatLimit(0), 0);
+  assert.equal(folderChatLimit(40, 10), 15);
+  assert.equal(folderChatLimit(12, 20), 12);
+  assert.equal(folderChatLimit(12, -5), 5);
 });
 
 test("展开更多：在眼下列着的段数上再多 10 段", () => {
-  // 空位补到列着 12 段：再多 10 段 → 5 + 17 = 22
-  assert.equal(expandedExtra(12), 17);
-  assert.equal(chatQuotas({ counts: [40], extra: [expandedExtra(12)], slots: 0 })[0], 22);
   assert.equal(expandedExtra(5), 10);
+  assert.equal(folderChatLimit(40, expandedExtra(5)), 15);
+  assert.equal(expandedExtra(15), 20);
+  assert.equal(folderChatLimit(40, expandedExtra(15)), 25);
 });
 
 test("开着、但列表里还没有的：新对话 / 纯终端 / 刚起来的 Agent 挂到所属文件夹；已有对话行的不重复，没起进程的只列正看着的", () => {

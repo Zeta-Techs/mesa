@@ -253,7 +253,7 @@ components/ImageMarkDialog.tsx  # 审阅给一张图加意见的弹层（2026-11
                              #   完成后 loadProjects+bumpProjectsVersion 通知本树与项目页重拉；
                              #   课题对话列表最上面挂研讨行（2026-11-11，consult_list + consult-event 重读，挂哪几场 consult.ts sidebarConsults、光标 consultCaret，点了 showConsult）；课题 ⋯「请几家研讨…」→ openConsult；研讨页时 currentKey 取研讨所在项目
                              #   2026-10-23 挂对话（纯逻辑 sidebar-chats.ts）：最上面「随手聊」、节头名字后的箭头开合对话（默认只展开运行页
-                             #   正看着的那个，人手开关记 ccode.projectTreeChats）、展开按侧栏空位列（至少 5 段）+ 「显示更多 / 收起」（不写段数，10-31），行尾运行状态光标（RunCaret，收着也报）；
+                             #   正看着的那个，人手开关记 ccode.projectTreeChats）、每个展开文件夹固定默认列 5 段（folderChatLimit，不按侧栏空位自动补满，2026-12-04）+ 「显示更多 / 收起」（不写段数，10-31），行尾运行状态光标（RunCaret，收着也报）；
                              #   点对话 openConversation（只看不起进程）；点课题名进项目页并展开它的对话（10-24）；行尾悬停 ＋（startProjectChat / openQuickChat）与 ⋯ 平时不占宽（随手聊的 ⋯：对话页看全部随手聊 / 归档 7 天没动的，2026-10-26）；置顶一节的对话行尾小字写所属课题（originOfChat，悬停让位给 ⋯）；收着的课题之间只隔 1px、展开的那节上下留 pt-3（10-27）；对话多选（⌘/Ctrl 点、⇧ 点、⇧↑↓，选中铺 .ccode-rail-picked，树底「已选 N 段」条 + 选中行右键同一份批量菜单：置顶 / 归档，10-27；一段段归档 / 置顶到第 2 次贴下一段出 CoachTip 提醒、第一次选上一段时条上面教怎么接着选，各一次）；来回点两段提醒 ⌃Tab（noteSwitch）、⋯ 关对话计入 ⌘W 提醒（shortcut-nudges）；
                              #   对话行尾 ⋯ 与右键：在右侧分屏打开 / 关掉这段对话（Mesa 里开着才有）/ 重命名 / 归档 / 在对话页查看；行尾只一格：悬停时 ⋯ 原地顶替运行光标、不放 ×（10-31）；删除走菜单就地二次确认（10-31）；会话列表自己保鲜（展开拉一次、看得见时每分钟）；拖动按整块（tabDragShift）；
                              #   2026-10-24 第二期（运行页标签条退场）：开着、列表里还没有的挂在文件夹最上面（openTabRows，带 ×，经 store.requestCloseTab 关），
@@ -1124,9 +1124,9 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
   sidebar-chats.ts           # 侧栏项目树挂对话纯逻辑（2026-10-23）：每个文件夹列哪几段（projectChats / scratchChats：按最近活动，
                              # 归档 / 内部 / 源文件不在的 / 没起名也没说过话的空对话不列；精读对话默认不列，项目菜单「显示精读对话」按课题打开：READER_CHATS_SHOWN_KEY / hasReaderChats，2026-11-06；模板对话（stepName 非空）默认显示，项目菜单「隐藏模板对话 / 显示模板对话」按课题收起或恢复：STEP_CHATS_HIDDEN_KEY / hasStepChats，2026-11-20）、随手聊多少天没动的（staleScratchChats，节头 ⋯ 一键归档）、对话与文件夹的运行状态（chatDot / folderDot / scratchDot：run-caret 三态，文件夹取最要紧的）、
                              # 正在看的标签归哪个文件夹（currentFolderKey，工作树归主仓）、展开默认（folderOpen）、短标题去「MMDD|类型|」、挂在课题下再去开头重复的课题名
-                             # （sidebarChatTitle）、各文件夹列几段（chatQuotas / chatSlots：至少 5 段、按侧栏空位补满；expandedExtra：
+                             # （sidebarChatTitle）、单个文件夹列几段（folderChatLimit：固定默认最多 5 段 + 手动 extra，2026-12-04 取消按空位自动补满；expandedExtra：
                              # 「显示更多」在眼下段数上多 10 段）、开着但列表里还没有的标签挂到哪（openTabRows，10-24）、
-                             # 置顶对话（CHAT_PINS_KEY / parseChatPins / toggleChatPin / pinnedChats，10-24，localStorage，与「保留」快照无关；多选一起钉 pinPicked，10-27）、项目内置顶（PROJECT_CHAT_PINS_KEY / parseProjectChatPins / isProjectPinned / toggleProjectChatPin / splitProjectPinned：stepName 非空的流程对话自动钉、人手取消记 dropped，别的人手钉记 pinned；课题最上面全列、不进 chatQuotas 限额，11-05）、分叉挂在原对话下面（forkParentKey 认 forkedFrom 与同家接力 handoffFrom*、nestForks 一家子按最近那段排、foldForks 收起不列但留正看着的，FORK_FOLDS_KEY，10-31）、多选（nextPicked：⌘ 点加减、⇧ 点从起点整段换上，10-27）、
+                             # 置顶对话（CHAT_PINS_KEY / parseChatPins / toggleChatPin / pinnedChats，10-24，localStorage，与「保留」快照无关；多选一起钉 pinPicked，10-27）、项目内置顶（PROJECT_CHAT_PINS_KEY / parseProjectChatPins / isProjectPinned / toggleProjectChatPin / splitProjectPinned：stepName 非空的流程对话自动钉、人手取消记 dropped，别的人手钉记 pinned；课题最上面全列、不进默认 5 段限额，11-05）、分叉挂在原对话下面（forkParentKey 认 forkedFrom 与同家接力 handoffFrom*、nestForks 一家子按最近那段排、foldForks 收起不列但留正看着的，FORK_FOLDS_KEY，10-31）、多选（nextPicked：⌘ 点加减、⇧ 点从起点整段换上，10-27）、
                              # 流程对话按步骤分组（groupStepChats / stepRoleLabel / circledIndex / defaultOpenStep，2026-11-10：组头「② 步骤名」，
                              #   行名按角色「商量任务书 / 执行任务书 / 第 k 路 / 收尾」，开轮开的按起因写「补料轮 / 跟进轮…」（后端 runs::round_kind_of 按 step-rounds.jsonl 认），分路后开的排在子组下面，分路收进「分 N 路 · x/N 做完」子组，同角色多段接「 · MM-DD」，人改过名的照写标题）、
                              # 侧栏键盘走（railNavIndex，10-24）、多选提醒贴哪（nudgeAnchor，10-27；何时出在 coach-tips.ts）

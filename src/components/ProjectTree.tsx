@@ -109,11 +109,9 @@ import {
   scratchChats,
   scratchDot,
   staleScratchChats,
-  SIDEBAR_CHAT_LIMIT,
   SIDEBAR_CHAT_STEP,
   sidebarChatTitle,
-  chatQuotas,
-  chatSlots,
+  folderChatLimit,
   expandedExtra,
   openTabRows,
   nestForks,
@@ -1363,11 +1361,9 @@ export default function ProjectTree({
     return m;
   }, [scratchList, chatsByRoot, pinnedKeys, terminalRunInputs, terminalActiveTabId, folders, projectPaths, readerShownSet, stepHiddenSet]);
 
-  // 「展开更多」点过的文件夹多列几段（只记这次打开 Mesa 期间；收起即删）
+  // 「显示更多」点过的文件夹多列几段（只记这次打开 Mesa 期间；点「收起」恢复默认 5 段）
   const [chatExtra, setChatExtra] = useState<Record<string, number>>({});
-  // 树的滚动区有多高：侧栏还有空位就多列几段对话（chatQuotas），窗口拉高拉矮跟着变
   const listRef = useRef<HTMLDivElement>(null);
-  const [listHeight, setListHeight] = useState(0);
   // 滚动条静止时不显示：滚动期间打标，停 0.9s 摘掉（样式见 App.css .ccode-rail-scroll）
   const scrollFadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -1467,51 +1463,6 @@ export default function ProjectTree({
       });
     }, 400);
   }
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setListHeight(el.clientHeight));
-    ro.observe(el);
-    setListHeight(el.clientHeight);
-    return () => ro.disconnect();
-  }, []);
-  const quotaOf = useMemo(() => {
-    const sections = [...grouped.pinned, ...grouped.projects, ...grouped.unregistered];
-    const open: { key: string; count: number }[] = [];
-    // 项目内置顶的全列，不进限额，只当固定高度扣掉（每段一行，块下多垫 6px）
-    let projectPinnedCount = 0;
-    if (isFolderOpen(SCRATCH_FOLDER_KEY)) {
-      open.push({ key: SCRATCH_FOLDER_KEY, count: chatRowsOf.get(SCRATCH_FOLDER_KEY)?.length ?? 0 });
-    }
-    for (const r of sections) {
-      const k = pathKey(r.repoPath, IS_WINDOWS);
-      if (isFolderOpen(k)) {
-        open.push({ key: k, count: chatRowsOf.get(k)?.length ?? 0 });
-        projectPinnedCount += projectPinnedRowsOf.get(k)?.length ?? 0;
-      }
-    }
-    // 行高按 rem 折算（Mac 根 14px、Windows 16px）。2026-10-28 用户嫌挤、照 Claude 客户端放松：对话行 h-8 + 3px 行距；
-    // 节头 h-8，收着的之间隔 3px，展开的上下各留 pt-3；展开的文件夹头下垫 3px，再留一行「显示更多」（h-6）与底边距 pb-1；
-    // 三段容器各 pt-2；置顶 / 其他打开的一节 = 节头 h-8 + 底 pb-4
-    const rem = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 14;
-    const headers = sections.length + 1;
-    // 「置顶」一节（节头 + 每段一行）也占地方，先扣掉
-    const pinnedRows = pinnedList.length > 0 ? 3 * rem + (collapsedSections.includes("pinned") ? 0 : 3 + pinnedList.length * (2 * rem + 3)) : 0;
-    const otherCount = openByFolder.get(null)?.length ?? 0;
-    const otherRows = otherCount > 0 ? 3 * rem + (collapsedSections.includes("other") ? 0 : 3 + otherCount * (2 * rem + 3)) : 0;
-    // 「项目」标签行（mt-4 + h-8）占 3rem，紧跟它的第一段省掉 pt-2
-    const fixed =
-      headers * (2 * rem + 3) + open.length * (3.25 * rem + 3) + 1.5 * rem + pinnedRows + otherRows + 2.5 * rem +
-      projectPinnedCount * (2 * rem + 3) + (projectPinnedCount > 0 ? 6 : 0);
-    const slots = chatSlots({ available: listHeight, fixed, rowHeight: 2 * rem + 3 });
-    const shown = chatQuotas({
-      counts: open.map((o) => o.count),
-      extra: open.map((o) => chatExtra[o.key] ?? 0),
-      slots,
-    });
-    return new Map(open.map((o, i) => [o.key, shown[i]]));
-  }, [grouped, chatOpenPrefs, currentKey, consultKey, chatRowsOf, projectPinnedRowsOf, listHeight, chatExtra, pinnedList.length, collapsedSections, openByFolder]);
-
   /** 一段对话（2026-10-23 照 Claude 客户端侧栏）：与所属文件夹的名字左对齐、不再缩进，只写主题（去掉「MMDD|类型|」，
    *  完整标题放悬停），状态点放行尾；右键改名 / 归档 / 去对话页 */
   /** 对话不缩进，左缘对齐课题行的图标（2026-10-25 用户对照 Claude 客户端：课题名降成小号灰字的分组标题，
@@ -2120,8 +2071,8 @@ export default function ProjectTree({
     );
   }
 
-  /** 文件夹展开后的那一串：列几段由 chatQuotas 按侧栏空位算（至少 5 段），没列完的点「展开更多」在原地多列 10 段；
-   *  点过展开更多的给「收起」回到按空位列。要看全部、搜、整理，去对话页（节头 ⋯ 里有入口） */
+  /** 文件夹展开后的那一串：默认最多列 5 段，不再按侧栏空位自动拉长（避免收起别的文件夹时列表乱跳）；
+   *  没列完的点「显示更多」在原地多列 10 段，点「收起」回到默认 5 段。要看全部、搜、整理，去对话页（节头 ⋯ 里有入口） */
   function renderChats(
     chats: ForkRow[],
     project: ProjectDto | null,
@@ -2130,7 +2081,7 @@ export default function ProjectTree({
     /** 项目内置顶的那几段（只课题有）：放最上面、全列，不算进段数 */
     pinnedRows: ForkRow[] = [],
   ) {
-    const shown = quotaOf.get(folderKey) ?? Math.min(chats.length, SIDEBAR_CHAT_LIMIT);
+    const shown = folderChatLimit(chats.length, chatExtra[folderKey] ?? 0);
     const folded = (chatExtra[folderKey] ?? 0) > 0;
     // 「显示更多 / 收起」是动作不是对话：比对话行矮、再小一号、最淡（l4），读作挂在最后一段下面的注脚
     // （2026-10-25 用户：原「展开更多」整行和对话一样高，读着像一段对话）
@@ -2405,7 +2356,7 @@ export default function ProjectTree({
                     return next;
                   })
                 }
-                title="收回到按侧栏空位列的段数"
+                title="收回到默认列 5 段"
                 data-rail-nav
                 className={linkCls}
               >

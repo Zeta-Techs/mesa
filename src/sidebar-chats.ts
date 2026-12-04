@@ -558,39 +558,23 @@ export function folderOpen(
   return prefs[key] ?? key === currentKey;
 }
 
-/** 每点一次「展开更多」多列几段 */
+/** 每点一次「显示更多」多列几段 */
 export const SIDEBAR_CHAT_STEP = 10;
 
-/** 侧栏里还放得下几行对话：可用高度减去不归对话的部分（节头、「展开更多」行），按对话行高折算 */
-export function chatSlots(input: { available: number; fixed: number; rowHeight: number }): number {
-  if (input.rowHeight <= 0 || input.available <= 0) return 0;
-  return Math.max(0, Math.floor((input.available - input.fixed) / input.rowHeight));
-}
-
 /**
- * 各个展开的文件夹列几段（2026-10-23 用户：「查看全部」改「展开更多」，按侧栏空位多展示一些）。
- * counts / extra 按显示顺序（随手聊在前）：每个至少 base 段，点过「展开更多」的再加上 extra；
- * 侧栏还有空位就从上往下补，补到放满为止；都不超过它自己有的段数。
+ * 单个展开文件夹列几段对话（2026-12-04 用户拍板：取消按侧栏空位从上往下自动补满，
+ * 避免收起一个文件夹时上面的随手聊或其他文件夹突然自动拉长、整个侧栏乱跳）：
+ * 默认最多列 base（5）段，只随用户主动点「显示更多」（extra）增加，互不影响。
  */
-export function chatQuotas(input: {
-  counts: readonly number[];
-  extra: readonly number[];
-  slots: number;
-  base?: number;
-}): number[] {
-  const base = input.base ?? SIDEBAR_CHAT_LIMIT;
-  const shown = input.counts.map((c, i) => Math.min(c, base + Math.max(0, input.extra[i] ?? 0)));
-  let spare = Math.max(0, Math.floor(input.slots) - shown.reduce((a, b) => a + b, 0));
-  for (let i = 0; i < shown.length && spare > 0; i++) {
-    const add = Math.min(spare, input.counts[i] - shown[i]);
-    shown[i] += add;
-    spare -= add;
-  }
-  return shown;
+export function folderChatLimit(
+  count: number,
+  extra = 0,
+  base = SIDEBAR_CHAT_LIMIT,
+): number {
+  return Math.min(Math.max(0, count), base + Math.max(0, extra));
 }
 
-/** 点「展开更多」后这个文件夹要记的 extra：在眼下列着的段数上再多 SIDEBAR_CHAT_STEP 段
- *  （不能只在 extra 上加：空位补出来的那些已经列着，只加 extra 会显得「点了没多几段」） */
+/** 点「显示更多」后这个文件夹要记的 extra：在眼下列着的段数上再多 SIDEBAR_CHAT_STEP 段 */
 export function expandedExtra(shownNow: number, base = SIDEBAR_CHAT_LIMIT): number {
   return Math.max(0, shownNow - base) + SIDEBAR_CHAT_STEP;
 }
