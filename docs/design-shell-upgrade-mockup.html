@@ -1,0 +1,1859 @@
+<!doctype html>
+<html lang="zh-CN" data-scheme="c" data-mode="dark" data-view="chat" data-wall="warm">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mesa 界面设计升级稿 · 现状 vs 方案 A / B / C</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #e5e5e5;
+    user-select: none;
+  }
+
+  /* ==================== 模拟 macOS 桌面壁纸背景 ==================== */
+  .desktop-stage {
+    position: relative;
+    width: 100vw; height: 100vh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 58px 20px 18px;
+    transition: background 320ms ease;
+    overflow: hidden;
+  }
+  /* 模拟用户当前截图里透出的暖棕/琥珀壁纸 */
+  html[data-wall="warm"] .desktop-stage {
+    background:
+      radial-gradient(ellipse 80% 70% at 18% 22%, #9a5b2c 0%, transparent 62%),
+      radial-gradient(ellipse 75% 80% at 82% 76%, #6f3d1c 0%, transparent 60%),
+      linear-gradient(135deg, #4b2a14 0%, #6b3e1d 45%, #3b200f 100%);
+  }
+  html[data-wall="violet"] .desktop-stage {
+    background:
+      radial-gradient(ellipse 70% 70% at 22% 28%, #5b3b8c 0%, transparent 60%),
+      radial-gradient(ellipse 80% 70% at 80% 72%, #264a7e 0%, transparent 60%),
+      linear-gradient(135deg, #1b1630 0%, #2b1f4a 50%, #141c33 100%);
+  }
+  html[data-wall="obsidian"] .desktop-stage {
+    background:
+      radial-gradient(ellipse 65% 60% at 50% 0%, #1c1d22 0%, transparent 65%),
+      #0a0a0d;
+  }
+  html[data-mode="light"][data-wall="warm"] .desktop-stage {
+    background:
+      radial-gradient(ellipse 80% 70% at 20% 25%, #e8c7a3 0%, transparent 60%),
+      radial-gradient(ellipse 70% 70% at 82% 75%, #d6b28d 0%, transparent 60%),
+      linear-gradient(135deg, #dfd0be 0%, #cdb59d 100%);
+  }
+  html[data-mode="light"][data-wall="violet"] .desktop-stage {
+    background:
+      radial-gradient(ellipse 70% 70% at 20% 25%, #cfc5f2 0%, transparent 60%),
+      radial-gradient(ellipse 70% 70% at 80% 75%, #bfd8f5 0%, transparent 60%),
+      linear-gradient(135deg, #dde0f0 0%, #cfd9eb 100%);
+  }
+  html[data-mode="light"][data-wall="obsidian"] .desktop-stage {
+    background: linear-gradient(135deg, #e5e7eb 0%, #d4d7de 100%);
+  }
+
+  /* ==================== 顶部设计稿控制条（在模拟窗口之外） ==================== */
+  .studio-bar {
+    position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+    z-index: 100;
+    display: flex; align-items: center; gap: 10px;
+    padding: 5px 8px 5px 12px;
+    border-radius: 12px;
+    background: rgba(18, 18, 22, 0.82);
+    backdrop-filter: blur(22px) saturate(160%);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    border: 0.5px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    max-width: calc(100vw - 24px);
+    overflow-x: auto;
+  }
+  .studio-brand {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 600; color: #f2efe9; white-space: nowrap;
+    padding-right: 4px;
+  }
+  .studio-dot {
+    width: 8px; height: 8px; border-radius: 2px; background: #5a90cc;
+    box-shadow: 0 0 8px rgba(90, 144, 204, 0.45);
+  }
+  .seg-group {
+    display: flex; align-items: center; gap: 2px;
+    padding: 2px; border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .seg-btn {
+    border: 0; background: transparent; color: rgba(255, 255, 255, 0.62);
+    font: 500 12px/1 inherit; padding: 6px 10px; border-radius: 6px;
+    cursor: pointer; white-space: nowrap;
+    transition: background 150ms ease, color 150ms ease;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .seg-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
+  .seg-btn.active {
+    background: rgba(255, 255, 255, 0.15); color: #fff;
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.2);
+  }
+  .seg-btn .rec-tag {
+    font-size: 10px; padding: 1px 4px; border-radius: 4px;
+    background: rgba(55, 109, 168, 0.30); color: #9fc2ea; font-weight: 600;
+  }
+  .bar-sep { width: 1px; height: 16px; background: rgba(255, 255, 255, 0.12); flex-shrink: 0; }
+  .mini-btn {
+    border: 0.5px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(255, 255, 255, 0.78);
+    font: 500 11.5px/1 inherit; padding: 6px 9px; border-radius: 7px;
+    cursor: pointer; white-space: nowrap;
+    transition: all 140ms ease;
+  }
+  .mini-btn:hover { background: rgba(255, 255, 255, 0.11); color: #fff; }
+  .mini-btn.on {
+    background: rgba(55, 109, 168, 0.24);
+    border-color: rgba(125, 170, 224, 0.42);
+    color: #b4d2f4;
+  }
+
+  /* ==================== 主题变量体系（对齐「主题建筑感」· 去亮琥珀 · 非死白） ==================== */
+  :root {
+    --accent: #376da8;
+    --accent-soft: #7daae0;
+    --accent-ink: #f2f6fb;
+    --ok: #5c987a;
+    --del: #d98a93;
+    --warn: #d4a759;
+    --link: #6ea8f0;
+    --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  /* ----- 现状（图1 忠实还原：28% 罩色 + #111 死黑 + 双层顶栏 + 5px 缝） ----- */
+  html[data-scheme="current"][data-mode="dark"] {
+    --shell-bg: rgba(13, 13, 13, 0.28);
+    --shell-blur: blur(30px) saturate(130%);
+    --rail-bg: transparent;
+    --rail-border: rgba(255, 255, 255, 0.08);
+    --canvas-bg: #111111;
+    --header-bg: transparent;
+    --bubble-bg: #1b1b1b;
+    --composer-bg: #1f1f1f;
+    --composer-dock: #1a1a1a;
+    --composer-border: rgba(255, 255, 255, 0.13);
+    --diff-bg: rgba(39, 39, 39, 0.45);
+    --diff-border: #2c2c2c;
+    --sel-bg: rgba(229, 229, 229, 0.10);
+    --hover-bg: rgba(255, 255, 255, 0.05);
+    --hairline: #2a2a2a;
+    --l1: #e5e5e5; --l2: #c2c2c2; --l3: #989898; --l4: #6e6e6e;
+    --rail-l1: #f0ece6; --rail-l2: #d6cec4; --rail-l3: #b0a69b; --rail-l4: #8c8073;
+    --code-bg: #222222;
+    --code-border: rgba(255, 255, 255, 0.07);
+    --chat-fs: 14px;
+    --chat-lh: 1.5;
+    --win-border: rgba(255, 255, 255, 0.14);
+  }
+  html[data-scheme="current"][data-mode="light"] {
+    --shell-bg: rgba(228, 228, 228, 0.58);
+    --shell-blur: blur(30px) saturate(130%);
+    --rail-bg: transparent;
+    --rail-border: rgba(0, 0, 0, 0.08);
+    --canvas-bg: #ededed;
+    --header-bg: transparent;
+    --bubble-bg: #e3e3e3;
+    --composer-bg: #ffffff;
+    --composer-dock: #f5f5f5;
+    --composer-border: rgba(0, 0, 0, 0.13);
+    --diff-bg: rgba(255, 255, 255, 0.6);
+    --diff-border: #d4d4d4;
+    --sel-bg: rgba(0, 0, 0, 0.08);
+    --hover-bg: rgba(0, 0, 0, 0.045);
+    --hairline: #d6d6d6;
+    --l1: #161616; --l2: #3a3a3a; --l3: #666666; --l4: #8a8a8a;
+    --rail-l1: #161616; --rail-l2: #3a3a3a; --rail-l3: #626262; --rail-l4: #7e7e7e;
+    --code-bg: #e2e2e2;
+    --code-border: rgba(0, 0, 0, 0.08);
+    --chat-fs: 14px;
+    --chat-lh: 1.5;
+    --win-border: rgba(0, 0, 0, 0.14);
+    --accent: #2e5d91;
+    --accent-soft: #2e5d91;
+    --accent-ink: #ffffff;
+    --ok: #286e53; --del: #b02a42; --warn: #8a6100; --link: #2468c8;
+  }
+
+  /* ----- 方案 A：温润精排风（偏 Claude · 科研长阅读） ----- */
+  html[data-scheme="a"][data-mode="dark"] {
+    --shell-bg: rgba(26, 25, 23, 0.88);
+    --shell-blur: blur(28px) saturate(118%);
+    --rail-bg: transparent;
+    --rail-blur: none;
+    --rail-border: rgba(255, 255, 255, 0.06);
+    --canvas-bg: #22211f;
+    --header-bg: rgba(34, 33, 31, 0.84);
+    --bubble-bg: #2d2c29;
+    --composer-bg: #2b2a27;
+    --composer-dock: #262522;
+    --composer-border: rgba(255, 255, 255, 0.09);
+    --diff-bg: rgba(255, 255, 255, 0.035);
+    --diff-border: rgba(255, 255, 255, 0.07);
+    --sel-bg: rgba(255, 255, 255, 0.085);
+    --hover-bg: rgba(255, 255, 255, 0.045);
+    --hairline: rgba(255, 255, 255, 0.065);
+    --l1: #ece8e1; --l2: #cac5bc; --l3: #969087; --l4: #706b63;
+    --rail-l1: #ebe7e0; --rail-l2: #c6c0b7; --rail-l3: #928c83; --rail-l4: #6e6961;
+    --code-bg: rgba(255, 255, 255, 0.06);
+    --code-border: transparent;
+    --chat-fs: 14.5px;
+    --chat-lh: 1.72;
+    --win-border: rgba(255, 255, 255, 0.11);
+  }
+  html[data-scheme="a"][data-mode="light"] {
+    --shell-bg: rgba(239, 235, 229, 0.90);
+    --shell-blur: blur(28px) saturate(118%);
+    --rail-bg: transparent;
+    --rail-blur: none;
+    --rail-border: rgba(30, 26, 20, 0.07);
+    --canvas-bg: #faf8f5;
+    --header-bg: rgba(250, 248, 245, 0.86);
+    --bubble-bg: #efebe4;
+    --composer-bg: #ffffff;
+    --composer-dock: #f6f3ee;
+    --composer-border: rgba(30, 26, 20, 0.11);
+    --diff-bg: rgba(30, 26, 20, 0.035);
+    --diff-border: rgba(30, 26, 20, 0.08);
+    --sel-bg: rgba(30, 26, 20, 0.075);
+    --hover-bg: rgba(30, 26, 20, 0.04);
+    --hairline: rgba(30, 26, 20, 0.075);
+    --l1: #1f1d19; --l2: #433e37; --l3: #6e685f; --l4: #958e83;
+    --rail-l1: #1f1d19; --rail-l2: #433e37; --rail-l3: #6e685f; --rail-l4: #8d867c;
+    --code-bg: rgba(30, 26, 20, 0.06);
+    --code-border: transparent;
+    --chat-fs: 14.5px;
+    --chat-lh: 1.72;
+    --win-border: rgba(30, 26, 20, 0.12);
+    --accent: #2e5d91; --accent-soft: #2e5d91; --accent-ink: #ffffff;
+    --ok: #266c51; --del: #b02a42; --warn: #8a6100; --link: #2468c8;
+  }
+
+  /* ----- 方案 B：深邃控制台风（偏 Antigravity · 锐利大厂） ----- */
+  html[data-scheme="b"][data-mode="dark"] {
+    --shell-bg: #0a0a0d;
+    --shell-blur: none;
+    --rail-bg: #121215;
+    --rail-blur: none;
+    --rail-border: rgba(255, 255, 255, 0.07);
+    --canvas-bg: #0a0a0d;
+    --header-bg: rgba(10, 10, 13, 0.85);
+    --bubble-bg: #18181d;
+    --composer-bg: #141418;
+    --composer-dock: #101014;
+    --composer-border: rgba(255, 255, 255, 0.11);
+    --diff-bg: rgba(255, 255, 255, 0.03);
+    --diff-border: rgba(255, 255, 255, 0.08);
+    --sel-bg: rgba(255, 255, 255, 0.09);
+    --hover-bg: rgba(255, 255, 255, 0.045);
+    --hairline: rgba(255, 255, 255, 0.07);
+    --l1: #f0f0f3; --l2: #c4c4cc; --l3: #8c8c98; --l4: #62626e;
+    --rail-l1: #ededf2; --rail-l2: #bcbcc6; --rail-l3: #848492; --rail-l4: #5e5e6a;
+    --code-bg: rgba(255, 255, 255, 0.07);
+    --code-border: rgba(255, 255, 255, 0.06);
+    --chat-fs: 14px;
+    --chat-lh: 1.66;
+    --win-border: rgba(255, 255, 255, 0.13);
+  }
+  html[data-scheme="b"][data-mode="light"] {
+    --shell-bg: #ffffff;
+    --shell-blur: none;
+    --rail-bg: #f3f4f6;
+    --rail-blur: none;
+    --rail-border: rgba(15, 23, 42, 0.08);
+    --canvas-bg: #ffffff;
+    --header-bg: rgba(255, 255, 255, 0.88);
+    --bubble-bg: #f1f2f6;
+    --composer-bg: #ffffff;
+    --composer-dock: #f6f7f9;
+    --composer-border: rgba(15, 23, 42, 0.12);
+    --diff-bg: rgba(15, 23, 42, 0.03);
+    --diff-border: rgba(15, 23, 42, 0.08);
+    --sel-bg: rgba(15, 23, 42, 0.07);
+    --hover-bg: rgba(15, 23, 42, 0.04);
+    --hairline: rgba(15, 23, 42, 0.08);
+    --l1: #111318; --l2: #373c47; --l3: #606775; --l4: #8b92a1;
+    --rail-l1: #111318; --rail-l2: #373c47; --rail-l3: #606775; --rail-l4: #878e9c;
+    --code-bg: rgba(15, 23, 42, 0.055);
+    --code-border: rgba(15, 23, 42, 0.06);
+    --chat-fs: 14px;
+    --chat-lh: 1.66;
+    --win-border: rgba(15, 23, 42, 0.12);
+    --accent: #2e5d91; --accent-soft: #2e5d91; --accent-ink: #ffffff;
+    --ok: #1f704e; --del: #b52a42; --warn: #8a6100; --link: #2164cc;
+  }
+
+  /* ----- 方案 C：Mesa 旗舰融合（建筑感克制微透 + 精排阅读 + 双层输入台） ----- */
+  html[data-scheme="c"][data-mode="dark"] {
+    --shell-bg: rgba(24, 23, 21, 0.84);
+    --shell-blur: blur(32px) saturate(125%);
+    --rail-bg: transparent;
+    --rail-blur: none;
+    --rail-border: rgba(255, 255, 255, 0.065);
+    --canvas-bg: #1c1b19;
+    --header-bg: rgba(28, 27, 25, 0.86);
+    --bubble-bg: #272623;
+    --composer-bg: #242320;
+    --composer-dock: #1f1e1b;
+    --composer-border: rgba(255, 255, 255, 0.10);
+    --diff-bg: rgba(255, 255, 255, 0.032);
+    --diff-border: rgba(255, 255, 255, 0.075);
+    --sel-bg: rgba(255, 255, 255, 0.085);
+    --hover-bg: rgba(255, 255, 255, 0.045);
+    --hairline: rgba(255, 255, 255, 0.065);
+    --l1: #ede9e2; --l2: #c9c4bb; --l3: #948f86; --l4: #6e6961;
+    --rail-l1: #ede9e2; --rail-l2: #c6c0b7; --rail-l3: #928c83; --rail-l4: #6d6860;
+    --code-bg: rgba(255, 255, 255, 0.06);
+    --code-border: transparent;
+    --chat-fs: 14.5px;
+    --chat-lh: 1.7;
+    --win-border: rgba(255, 255, 255, 0.12);
+  }
+  html[data-scheme="c"][data-mode="light"] {
+    --shell-bg: rgba(240, 236, 230, 0.86);
+    --shell-blur: blur(32px) saturate(125%);
+    --rail-bg: transparent;
+    --rail-blur: none;
+    --rail-border: rgba(30, 26, 20, 0.075);
+    --canvas-bg: #faf8f4;
+    --header-bg: rgba(250, 248, 244, 0.88);
+    --bubble-bg: #efebe3;
+    --composer-bg: #ffffff;
+    --composer-dock: #f5f2ec;
+    --composer-border: rgba(30, 26, 20, 0.11);
+    --diff-bg: rgba(30, 26, 20, 0.032);
+    --diff-border: rgba(30, 26, 20, 0.08);
+    --sel-bg: rgba(30, 26, 20, 0.075);
+    --hover-bg: rgba(30, 26, 20, 0.04);
+    --hairline: rgba(30, 26, 20, 0.075);
+    --l1: #1e1c18; --l2: #413c35; --l3: #6c665d; --l4: #928b80;
+    --rail-l1: #1e1c18; --rail-l2: #413c35; --rail-l3: #6c665d; --rail-l4: #8c857b;
+    --code-bg: rgba(30, 26, 20, 0.055);
+    --code-border: transparent;
+    --chat-fs: 14.5px;
+    --chat-lh: 1.7;
+    --win-border: rgba(30, 26, 20, 0.12);
+    --accent: #2e5d91; --accent-soft: #2e5d91; --accent-ink: #ffffff;
+    --ok: #266c51; --del: #b02a42; --warn: #8a6100; --link: #2468c8;
+  }
+
+  /* ==================== 模拟 macOS 主窗口 ==================== */
+  .mac-window {
+    position: relative;
+    width: min(1320px, calc(100vw - 36px));
+    height: min(810px, calc(100vh - 82px));
+    min-height: 560px;
+    border-radius: 14px;
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    background: var(--shell-bg);
+    backdrop-filter: var(--shell-blur);
+    -webkit-backdrop-filter: var(--shell-blur);
+    border: 0.5px solid var(--win-border);
+    box-shadow:
+      0 32px 80px rgba(0, 0, 0, 0.52),
+      0 6px 18px rgba(0, 0, 0, 0.28),
+      inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
+    transition: background 240ms var(--ease), border-color 240ms var(--ease);
+  }
+  html[data-mode="light"] .mac-window {
+    box-shadow:
+      0 26px 70px rgba(20, 15, 10, 0.22),
+      0 4px 14px rgba(20, 15, 10, 0.08),
+      inset 0 0.5px 0 rgba(255, 255, 255, 0.7);
+  }
+
+  /* ----- 仅在「现状」显示的独立窗口顶栏（造成双层顶栏的根源） ----- */
+  .legacy-titlebar {
+    display: none;
+    height: 32px; flex-shrink: 0;
+    align-items: center; justify-content: space-between;
+    padding: 0 12px 0 14px;
+  }
+  html[data-scheme="current"] .legacy-titlebar { display: flex; }
+
+  .traffic-lights {
+    display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;
+  }
+  .tl {
+    width: 12px; height: 12px; border-radius: 50%;
+    box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.22);
+  }
+  .tl.red { background: #ff5f57; }
+  .tl.yel { background: #febc2e; }
+  .tl.grn { background: #28c840; }
+
+  .legacy-bar-left { display: flex; align-items: center; gap: 14px; }
+  .legacy-bar-icons { display: flex; align-items: center; gap: 4px; color: var(--rail-l3); }
+  .legacy-bar-right { display: flex; align-items: center; gap: 6px; }
+  .legacy-pill {
+    height: 22px; padding: 0 8px; border-radius: 6px;
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; color: var(--rail-l2);
+    background: rgba(255, 255, 255, 0.06);
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  }
+  html[data-mode="light"] .legacy-pill {
+    background: rgba(0, 0, 0, 0.05);
+    box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  }
+  .legacy-kbd {
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 10px; padding: 1px 4px; border-radius: 4px;
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  /* ==================== 主工作身（侧栏 + 右侧内容） ==================== */
+  .window-body {
+    flex: 1; min-height: 0; display: flex;
+    transition: padding 220ms var(--ease), gap 220ms var(--ease);
+  }
+  /* 现状：5px 外框缝隙 + 侧栏和主画布各自圆角盒 */
+  html[data-scheme="current"] .window-body {
+    padding: 0 5px 5px 5px;
+    gap: 5px;
+  }
+
+  /* ==================== 左侧栏 ==================== */
+  .sidebar {
+    width: 244px; flex-shrink: 0;
+    display: flex; flex-direction: column; min-height: 0;
+    background: var(--rail-bg);
+    backdrop-filter: var(--rail-blur, none);
+    -webkit-backdrop-filter: var(--rail-blur, none);
+    border-right: 0.5px solid var(--rail-border);
+    transition: width 220ms var(--ease), background 220ms var(--ease), border-radius 220ms var(--ease);
+  }
+  html[data-scheme="current"] .sidebar {
+    width: 204px;
+    border-right: 0;
+    border-radius: 12px;
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  }
+  html[data-scheme="a"] .sidebar { width: 252px; }
+  html[data-scheme="b"] .sidebar { width: 248px; }
+  html[data-scheme="c"] .sidebar { width: 248px; }
+
+  /* 方案 A/B/C：侧栏顶部直接承载红绿灯 + 侧栏切换 + 搜索（单层贯通顶栏！） */
+  .rail-topbar {
+    height: 44px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px 0 16px;
+  }
+  html[data-scheme="current"] .rail-topbar { display: none; }
+  html[data-scheme="b"] .rail-topbar { height: 42px; }
+
+  .rail-top-actions { display: flex; align-items: center; gap: 2px; }
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: 7px; border: 0;
+    background: transparent; color: var(--rail-l3);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: background 140ms ease, color 140ms ease;
+  }
+  .icon-btn:hover { background: var(--hover-bg); color: var(--rail-l1); }
+
+  /* 顶部入口区 */
+  .rail-nav-primary {
+    padding: 4px 10px 8px;
+    display: flex; flex-direction: column; gap: 2px; flex-shrink: 0;
+  }
+  html[data-scheme="current"] .rail-nav-primary { padding: 10px 6px 6px; gap: 2px; }
+
+  .nav-item {
+    height: 32px; padding: 0 10px; border-radius: 8px; border: 0;
+    background: transparent; color: var(--rail-l2);
+    display: flex; align-items: center; gap: 10px;
+    font-size: 13px; font-weight: 450; text-align: left; cursor: pointer;
+    transition: background 130ms ease, color 130ms ease;
+  }
+  .nav-item:hover { background: var(--hover-bg); color: var(--rail-l1); }
+  .nav-item svg { color: var(--rail-l3); flex-shrink: 0; transition: color 130ms ease; }
+  .nav-item:hover svg { color: var(--rail-l1); }
+
+  html[data-scheme="current"] .nav-item {
+    height: 34px; color: var(--rail-l1); font-size: 13.5px;
+  }
+  html[data-scheme="current"] .nav-item svg { color: var(--rail-l1); }
+
+  /* 方案 B / C：新对话做成极克制的柔和胶囊入口（参考 Antigravity New Conversation） */
+  html[data-scheme="b"] .nav-item.nav-new-chat,
+  html[data-scheme="c"] .nav-item.nav-new-chat {
+    background: rgba(255, 255, 255, 0.065);
+    color: var(--rail-l1);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+    margin-bottom: 4px;
+    font-weight: 500;
+  }
+  html[data-mode="light"][data-scheme="b"] .nav-item.nav-new-chat,
+  html[data-mode="light"][data-scheme="c"] .nav-item.nav-new-chat {
+    background: rgba(0, 0, 0, 0.055);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.8);
+  }
+  html[data-scheme="b"] .nav-item.nav-new-chat svg,
+  html[data-scheme="c"] .nav-item.nav-new-chat svg {
+    color: var(--rail-l1);
+  }
+  html[data-scheme="b"] .nav-item.nav-new-chat:hover,
+  html[data-scheme="c"] .nav-item.nav-new-chat:hover {
+    background: rgba(255, 255, 255, 0.105);
+  }
+  .nav-shortcut {
+    margin-left: auto; font-size: 11px; color: var(--rail-l4);
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    opacity: 0; transition: opacity 140ms ease;
+  }
+  .nav-item:hover .nav-shortcut { opacity: 1; }
+  html[data-scheme="current"] .nav-shortcut { display: none; }
+
+  /* 侧栏滚动列表区 */
+  .rail-scroll {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    padding: 4px 10px 12px;
+  }
+  html[data-scheme="current"] .rail-scroll { padding: 4px 6px 10px; }
+  .rail-scroll::-webkit-scrollbar { width: 5px; }
+  .rail-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 4px; }
+
+  .rail-section { margin-top: 14px; }
+  .rail-section:first-child { margin-top: 4px; }
+  .rail-sec-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 10px 5px;
+    font-size: 11.5px; font-weight: 500; color: var(--rail-l4);
+    letter-spacing: 0.02em;
+  }
+  html[data-scheme="current"] .rail-sec-head {
+    padding: 6px 8px 4px; font-size: 12px; color: var(--rail-l2);
+  }
+  .rail-sec-head .sec-left { display: flex; align-items: center; gap: 6px; }
+
+  .chat-row {
+    position: relative;
+    height: 30px; padding: 0 10px; border-radius: 8px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; color: var(--rail-l2);
+    cursor: pointer; margin-bottom: 1px;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .chat-row:hover { background: var(--hover-bg); color: var(--rail-l1); }
+  .chat-row.active {
+    background: var(--sel-bg); color: var(--rail-l1); font-weight: 480;
+  }
+  /* 现状里选中行左侧有一小根蓝竖条 */
+  html[data-scheme="current"] .chat-row.active::before {
+    content: ""; position: absolute; left: 0; top: 6px; bottom: 6px;
+    width: 2px; border-radius: 1px; background: #376da8;
+  }
+  html[data-scheme="current"] .chat-row {
+    height: 28px; padding: 0 8px; border-radius: 6px; color: var(--rail-l1);
+  }
+  /* 方案 A/C：选中行极细腻内微光，不用生硬左竖条 */
+  html[data-scheme="a"] .chat-row.active,
+  html[data-scheme="c"] .chat-row.active {
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  }
+  html[data-mode="light"][data-scheme="a"] .chat-row.active,
+  html[data-mode="light"][data-scheme="c"] .chat-row.active {
+    box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  }
+
+  .row-title {
+    flex: 1; min-width: 0; white-space: nowrap; overflow: hidden;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+  }
+  /* 右对齐相对时间（方案 B / C 显示，像 Antigravity 一样整齐的隐形右中轴线） */
+  .row-time {
+    flex-shrink: 0; font-size: 11px; color: var(--rail-l4);
+    font-variant-numeric: tabular-nums;
+    transition: opacity 120ms ease;
+  }
+  html[data-scheme="current"] .row-time,
+  html[data-scheme="a"] .row-time { display: none; }
+
+  .row-more {
+    flex-shrink: 0; width: 20px; height: 20px; border-radius: 5px;
+    display: none; align-items: center; justify-content: center;
+    color: var(--rail-l3);
+  }
+  html[data-scheme="a"] .chat-row.active .row-more,
+  html[data-scheme="a"] .chat-row:hover .row-more { display: inline-flex; }
+
+  /* 项目分组行 */
+  .proj-group { margin-top: 4px; }
+  .proj-head {
+    height: 30px; padding: 0 10px; border-radius: 8px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 500; color: var(--rail-l2);
+    cursor: pointer; transition: background 120ms ease, color 120ms ease;
+  }
+  .proj-head:hover { background: var(--hover-bg); color: var(--rail-l1); }
+  .proj-head svg { color: var(--rail-l3); flex-shrink: 0; }
+  .proj-badge {
+    margin-left: auto; font-size: 10.5px; color: var(--rail-l4);
+    padding: 1px 6px; border-radius: 99px;
+    background: rgba(255, 255, 255, 0.05);
+  }
+  html[data-mode="light"] .proj-badge { background: rgba(0, 0, 0, 0.05); }
+  html[data-scheme="current"] .proj-badge { display: none; }
+  html[data-scheme="current"] .proj-head { padding: 0 8px; height: 28px; color: var(--rail-l2); }
+
+  /* 仅在现状展示的第三层嵌套（项目群 / 另外 5 位 / 编程），在 A/B/C 收成更干净的两层 */
+  .legacy-sub-row {
+    display: none;
+    height: 26px; padding: 0 8px 0 22px; font-size: 12px; color: var(--rail-l3);
+    align-items: center; gap: 6px;
+  }
+  html[data-scheme="current"] .legacy-sub-row { display: flex; }
+
+  .proj-children { padding-left: 12px; margin-top: 1px; }
+  html[data-scheme="current"] .proj-children { padding-left: 0; }
+
+  .show-more {
+    height: 26px; padding: 0 10px; font-size: 11.5px; color: var(--rail-l4);
+    display: flex; align-items: center; cursor: pointer;
+    transition: color 120ms ease;
+  }
+  .show-more:hover { color: var(--rail-l2); }
+
+  /* 侧栏底部 */
+  .rail-footer {
+    flex-shrink: 0;
+    border-top: 0.5px solid var(--hairline);
+    padding: 8px 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  }
+  html[data-scheme="current"] .rail-footer {
+    padding: 6px 8px; justify-content: flex-start; gap: 6px;
+    border-top-color: rgba(255, 255, 255, 0.06);
+  }
+  .footer-legacy { display: none; align-items: center; gap: 4px; color: var(--rail-l3); }
+  html[data-scheme="current"] .footer-legacy { display: flex; }
+
+  .footer-modern {
+    display: flex; align-items: center; justify-content: space-between; width: 100%;
+  }
+  html[data-scheme="current"] .footer-modern { display: none; }
+
+  .footer-settings-btn {
+    height: 30px; padding: 0 9px; border-radius: 8px; border: 0;
+    background: transparent; color: var(--rail-l2);
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12.5px; font-weight: 450; cursor: pointer;
+    transition: background 130ms ease, color 130ms ease;
+  }
+  .footer-settings-btn:hover { background: var(--hover-bg); color: var(--rail-l1); }
+  .footer-settings-btn svg { color: var(--rail-l3); }
+  .footer-quick-icons { display: flex; align-items: center; gap: 2px; }
+
+  /* ==================== 右侧主画布 ==================== */
+  .main-pane {
+    flex: 1; min-width: 0; min-height: 0;
+    display: flex; flex-direction: column;
+    background: var(--canvas-bg);
+    position: relative; overflow: hidden;
+    transition: background 240ms var(--ease), border-radius 220ms var(--ease);
+  }
+  html[data-scheme="current"] .main-pane {
+    border-radius: 12px;
+  }
+
+  /* 主区顶栏：在 A/B/C 里它与侧栏顶栏严丝合缝对齐成同一条 44px 单层顶栏！ */
+  .main-topbar {
+    height: 44px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px 0 20px;
+    background: var(--header-bg);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-bottom: 0.5px solid var(--hairline);
+    z-index: 10;
+    transition: height 200ms var(--ease), border-color 200ms var(--ease);
+  }
+  html[data-scheme="b"] .main-topbar { height: 42px; }
+  html[data-scheme="current"] .main-topbar {
+    height: 36px; padding: 0 12px 0 14px; border-bottom-color: transparent;
+    backdrop-filter: none;
+  }
+  /* 方案 A 空态或对话态，极安静的顶栏底线只在内容下方淡淡存在 */
+  html[data-view="empty"] .main-topbar { border-bottom-color: transparent; }
+
+  .chat-title-wrap {
+    display: flex; align-items: center; gap: 6px; min-width: 0;
+    cursor: pointer; padding: 4px 8px 4px 0; border-radius: 7px;
+  }
+  .chat-title {
+    font-size: 13.5px; font-weight: 500; color: var(--l1);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  html[data-scheme="current"] .chat-title { font-size: 12.5px; font-weight: 450; color: var(--l2); }
+  .chat-title-chev { color: var(--l4); flex-shrink: 0; }
+  html[data-scheme="current"] .chat-title-chev { display: none; }
+  html[data-view="empty"] .chat-title-wrap { opacity: 0; pointer-events: none; }
+
+  .main-top-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .main-top-actions .icon-btn { color: var(--l3); }
+  .main-top-actions .icon-btn:hover { color: var(--l1); }
+  .top-subtle-btn {
+    height: 26px; padding: 0 9px; border-radius: 7px; border: 0;
+    background: transparent; color: var(--l3);
+    font-size: 12px; font-weight: 450;
+    display: inline-flex; align-items: center; gap: 5px;
+    cursor: pointer; transition: all 140ms ease;
+  }
+  .top-subtle-btn:hover { background: var(--hover-bg); color: var(--l1); }
+  html[data-scheme="current"] .top-subtle-btn { display: none; }
+
+  /* ==================== 对话流区域 ==================== */
+  .chat-scroll {
+    flex: 1; min-height: 0; overflow-y: auto;
+    padding: 20px 28px 18px;
+    display: flex; flex-direction: column;
+  }
+  html[data-view="empty"] .chat-scroll { display: none; }
+  .chat-scroll::-webkit-scrollbar { width: 8px; }
+  .chat-scroll::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border: 2px solid transparent; background-clip: content-box; border-radius: 99px;
+  }
+  html[data-mode="light"] .chat-scroll::-webkit-scrollbar-thumb {
+    background: rgba(0, 0, 0, 0.16);
+    border: 2px solid transparent; background-clip: content-box;
+  }
+
+  .chat-col {
+    width: 100%; max-width: 740px; margin: 0 auto;
+    display: flex; flex-direction: column;
+  }
+
+  /* 用户气泡 */
+  .user-row {
+    display: flex; flex-direction: column; align-items: flex-end;
+    margin: 22px 0 18px;
+  }
+  .user-bubble {
+    max-width: 72%;
+    padding: 9px 15px;
+    border-radius: 18px;
+    background: var(--bubble-bg);
+    color: var(--l1);
+    font-size: var(--chat-fs); line-height: 1.55;
+    transition: background 200ms ease;
+  }
+  html[data-scheme="b"] .user-bubble {
+    border: 0.5px solid rgba(255, 255, 255, 0.07);
+  }
+  html[data-mode="light"][data-scheme="b"] .user-bubble {
+    border-color: rgba(15, 23, 42, 0.07);
+  }
+
+  /* 模拟用户发来的截图附件（极简精致缩略图） */
+  .img-bubble {
+    width: 268px; border-radius: 14px; overflow: hidden;
+    background: #141416;
+    border: 0.5px solid var(--hairline);
+    padding: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  }
+  html[data-scheme="current"] .img-bubble {
+    padding: 8px; border-radius: 12px; border: 1px solid #2b2b2b;
+    background: #1a1a1a; box-shadow: none;
+  }
+  .mini-shot {
+    width: 100%; height: 144px; border-radius: 8px; overflow: hidden;
+    background: #171717; border: 0.5px solid rgba(255,255,255,0.08);
+    display: flex;
+  }
+  .mini-shot-rail {
+    width: 44px; background: #1e1e1e; border-right: 0.5px solid rgba(255,255,255,0.06);
+    padding: 7px 5px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .mini-shot-dots { display: flex; gap: 3px; margin-bottom: 4px; }
+  .mini-shot-dots span { width: 4px; height: 4px; border-radius: 50%; background: rgba(255,255,255,0.28); }
+  .mini-shot-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,0.12); }
+  .mini-shot-main { flex: 1; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; }
+  .mini-shot-line { height: 4px; border-radius: 2px; background: rgba(255,255,255,0.16); }
+
+  /* AI 助手回答区 */
+  .asst-turn { display: flex; flex-direction: column; gap: 10px; margin-bottom: 6px; }
+
+  /* 过程折叠行：「已工作 2 分 42 秒 · 1 个文件操作 · 运行 4 条命令 ›」 */
+  .work-summary {
+    display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+    font-size: 12.5px; color: var(--l3); cursor: pointer;
+    padding: 2px 0; border: 0; background: transparent;
+    transition: color 130ms ease;
+  }
+  .work-summary:hover { color: var(--l1); }
+  .work-summary svg { transition: transform 160ms ease; opacity: 0.7; }
+  .work-summary[aria-expanded="true"] svg { transform: rotate(90deg); }
+  .work-steps {
+    display: none; margin: -2px 0 4px 2px; padding-left: 12px;
+    border-left: 1px solid var(--hairline);
+    font-size: 12px; color: var(--l3); line-height: 1.8;
+  }
+  .work-steps.open { display: block; }
+
+  .asst-text {
+    color: var(--l1);
+    font-size: var(--chat-fs); line-height: var(--chat-lh);
+    letter-spacing: 0.005em;
+  }
+  .asst-text p { margin: 0 0 11px; }
+  .asst-text p:last-child { margin-bottom: 0; }
+  .asst-text a {
+    color: var(--link); text-decoration: none;
+    border-bottom: 0.5px solid color-mix(in srgb, var(--link) 45%, transparent);
+    padding-bottom: 1px;
+  }
+  .asst-text code {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.87em;
+    padding: 1.5px 5.5px; border-radius: 5px;
+    background: var(--code-bg);
+    border: 0.5px solid var(--code-border);
+    color: var(--l1);
+  }
+
+  .inline-run {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12.5px; color: var(--l3); padding: 2px 0;
+  }
+  .inline-run strong { font-weight: 500; color: var(--l2); }
+
+  /* ----- 本轮改动卡（核心改造对比点！！） ----- */
+  /* 现状：通栏宽、重边框、重底色大横条 */
+  .diff-card {
+    margin-top: 4px;
+    border-radius: 10px;
+    overflow: hidden;
+    transition: all 200ms var(--ease);
+  }
+  html[data-scheme="current"] .diff-card {
+    width: 100%;
+    background: var(--diff-bg);
+    border: 0.5px solid var(--diff-border);
+  }
+  /* 方案 A / B / C：收紧成轻盈紧凑的按内容宽芯片条，不切断阅读流！展开时再平滑撑开 */
+  html:not([data-scheme="current"]) .diff-card {
+    width: fit-content; min-width: 240px; max-width: 100%;
+    background: var(--diff-bg);
+    border: 0.5px solid var(--diff-border);
+    border-radius: 9px;
+  }
+  html:not([data-scheme="current"]) .diff-card.open {
+    width: 100%;
+  }
+
+  .diff-head {
+    width: 100%; border: 0; background: transparent;
+    padding: 7px 11px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12.5px; color: var(--l2); cursor: pointer;
+    transition: background 130ms ease, color 130ms ease;
+  }
+  html[data-scheme="current"] .diff-head { padding: 9px 12px; }
+  .diff-head:hover { background: var(--hover-bg); color: var(--l1); }
+  .diff-head .chev { color: var(--l4); transition: transform 160ms ease; }
+  .diff-card.open .diff-head .chev { transform: rotate(90deg); }
+  .diff-stats {
+    margin-left: auto; padding-left: 14px;
+    display: inline-flex; align-items: center; gap: 7px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px; font-variant-numeric: tabular-nums;
+  }
+  .stat-add { color: var(--ok); }
+  .stat-del { color: var(--del); }
+
+  .diff-body {
+    display: none;
+    border-top: 0.5px solid var(--hairline);
+    padding: 8px 12px;
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px; line-height: 1.65;
+  }
+  .diff-card.open .diff-body { display: block; }
+  .diff-line { padding: 1px 8px; border-radius: 4px; white-space: pre; overflow-x: auto; }
+  .diff-line.add { background: rgba(88, 166, 125, 0.13); color: var(--l1); }
+  .diff-line.add::before { content: "+ "; color: var(--ok); }
+  .diff-line.del { background: rgba(224, 108, 117, 0.13); color: var(--l2); }
+  .diff-line.del::before { content: "- "; color: var(--del); }
+
+  /* Claude 式底部轻量回复操作行（悬停/末轮淡淡出现） */
+  .msg-actions {
+    display: flex; align-items: center; gap: 4px; margin-top: 4px;
+    color: var(--l4); font-size: 11.5px;
+  }
+  html[data-scheme="current"] .msg-actions { display: none; }
+  .msg-act-btn {
+    width: 24px; height: 24px; border-radius: 6px; border: 0;
+    background: transparent; color: var(--l4);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: all 120ms ease;
+  }
+  .msg-act-btn:hover { background: var(--hover-bg); color: var(--l1); }
+
+  /* ==================== 空态（新对话首屏，对照 Antigravity 图3） ==================== */
+  .empty-stage {
+    display: none;
+    flex: 1; min-height: 0;
+    flex-direction: column; align-items: center; justify-content: center;
+    padding: 0 28px 40px;
+    position: relative;
+  }
+  html[data-view="empty"] .empty-stage { display: flex; }
+
+  .empty-mark {
+    width: 44px; height: 44px; border-radius: 13px;
+    display: flex; align-items: center; justify-content: center;
+    margin-bottom: 18px;
+    background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 20%, transparent), rgba(255, 255, 255, 0.03));
+    border: 0.5px solid color-mix(in srgb, var(--accent-soft) 28%, transparent);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  html[data-mode="light"] .empty-mark {
+    background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 12%, transparent), rgba(255, 255, 255, 0.92));
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
+  }
+  .empty-heading {
+    font-size: 24px; font-weight: 550; color: var(--l1);
+    letter-spacing: -0.015em; margin: 0 0 8px;
+  }
+  .empty-sub {
+    font-size: 13.5px; color: var(--l3); margin: 0 0 28px;
+  }
+  .empty-chips {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+    margin-top: 16px; max-width: 640px;
+  }
+  .empty-chip {
+    height: 30px; padding: 0 12px; border-radius: 99px;
+    border: 0.5px solid var(--hairline);
+    background: var(--diff-bg); color: var(--l2);
+    font-size: 12.5px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+    transition: all 140ms ease;
+  }
+  .empty-chip:hover {
+    border-color: var(--composer-border); color: var(--l1);
+    background: var(--hover-bg);
+  }
+
+  /* ==================== 底部输入框区域（核心主角改造！） ==================== */
+  .composer-wrap {
+    flex-shrink: 0;
+    padding: 6px 28px 16px;
+    position: relative;
+  }
+  html[data-view="empty"] .composer-wrap {
+    padding-bottom: 34px;
+  }
+  .composer-col {
+    width: 100%; max-width: 740px; margin: 0 auto;
+    position: relative;
+  }
+
+  /* 方案 B / C 标志性的顶部细微光学微光（建筑灰蓝克制呼吸，不刺眼） */
+  .composer-glow {
+    position: absolute; inset: -1px 22px auto 22px; height: 1.5px;
+    border-radius: 99px; pointer-events: none; opacity: 0;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-soft) 68%, transparent), transparent);
+    filter: blur(1.5px);
+    transition: opacity 260ms ease;
+  }
+  html[data-scheme="b"] .composer-shell:focus-within .composer-glow,
+  html[data-scheme="c"] .composer-shell:focus-within .composer-glow {
+    opacity: 1;
+  }
+
+  /* ---- 一体化输入框外壳 ---- */
+  .composer-shell {
+    position: relative;
+    border-radius: 18px;
+    background: var(--composer-bg);
+    border: 0.5px solid var(--composer-border);
+    box-shadow:
+      0 10px 30px rgba(0, 0, 0, 0.24),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    transition: all 200ms var(--ease);
+    overflow: hidden;
+  }
+  html[data-mode="light"] .composer-shell {
+    box-shadow:
+      0 8px 26px rgba(25, 20, 12, 0.07),
+      0 1px 3px rgba(25, 20, 12, 0.04);
+  }
+  .composer-shell:focus-within {
+    border-color: color-mix(in srgb, var(--l1) 24%, transparent);
+  }
+  html[data-scheme="c"] .composer-shell:focus-within {
+    border-color: color-mix(in srgb, var(--accent-soft) 42%, var(--composer-border));
+    box-shadow:
+      0 12px 34px rgba(0, 0, 0, 0.28),
+      0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent),
+      inset 0 1px 0 color-mix(in srgb, var(--accent-soft) 24%, rgba(255, 255, 255, 0.06));
+  }
+  /* 现状：退回单行矮圆角框（rounded-xl，无阴影，底条在框外） */
+  html[data-scheme="current"] .composer-shell {
+    border-radius: 12px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+
+  /* 方案 B / C：输入框顶部的轻上下文停靠条（参考 Antigravity 双层结构） */
+  .composer-top-dock {
+    display: none;
+    height: 32px; padding: 0 14px;
+    background: var(--composer-dock);
+    border-bottom: 0.5px solid var(--hairline);
+    align-items: center; justify-content: space-between;
+    font-size: 11.5px; color: var(--l3);
+  }
+  html[data-scheme="b"] .composer-top-dock,
+  html[data-scheme="c"] .composer-top-dock {
+    display: flex;
+  }
+  .dock-group { display: flex; align-items: center; gap: 12px; }
+  .dock-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    color: var(--l3); cursor: pointer; transition: color 120ms ease;
+  }
+  .dock-pill:hover { color: var(--l1); }
+  .dock-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .dock-dot.caution { background: var(--warn); }
+
+  /* 输入正文区 */
+  .composer-input-row {
+    display: flex; align-items: flex-end; gap: 8px;
+    padding: 13px 14px 8px 16px;
+  }
+  html[data-scheme="current"] .composer-input-row {
+    padding: 6px 8px 6px 10px; align-items: center;
+  }
+  .composer-textarea {
+    flex: 1; min-width: 0; border: 0; outline: 0; resize: none;
+    background: transparent; color: var(--l1);
+    font: 400 14px/1.55 inherit;
+    min-height: 44px; max-height: 140px;
+    caret-color: var(--accent-soft);
+  }
+  .composer-textarea::placeholder { color: var(--l4); }
+  html[data-scheme="current"] .composer-textarea {
+    min-height: 30px; line-height: 1.5; padding: 5px 4px;
+  }
+  html[data-scheme="a"] .composer-textarea { min-height: 36px; }
+
+  /* 现状才显示的框内左右 + 和 发送 */
+  .legacy-inline-add, .legacy-inline-send { display: none; }
+  html[data-scheme="current"] .legacy-inline-add,
+  html[data-scheme="current"] .legacy-inline-send { display: inline-flex; }
+
+  /* 方案 A / B / C：一体化框内底部工具栏（告别散落在框外的状态字！） */
+  .composer-bottom-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 10px 10px 12px;
+    gap: 8px;
+  }
+  html[data-scheme="current"] .composer-bottom-bar { display: none; }
+
+  .cb-left, .cb-right { display: flex; align-items: center; gap: 6px; }
+  .cb-chip {
+    height: 28px; padding: 0 9px; border-radius: 8px; border: 0;
+    background: transparent; color: var(--l3);
+    font-size: 12px; font-weight: 450;
+    display: inline-flex; align-items: center; gap: 5px;
+    cursor: pointer; transition: background 130ms ease, color 130ms ease;
+  }
+  .cb-chip:hover { background: var(--hover-bg); color: var(--l1); }
+  .cb-chip.icon-only { width: 28px; padding: 0; justify-content: center; }
+
+  /* 方案 A 在框内底部保留权限/目录（因为方案 A 没有顶部 dock） */
+  .only-scheme-a { display: none; }
+  html[data-scheme="a"] .only-scheme-a { display: inline-flex; }
+
+  .model-chip {
+    height: 28px; padding: 0 10px; border-radius: 8px; border: 0;
+    background: transparent; color: var(--l2);
+    font-size: 12px; font-weight: 480;
+    display: inline-flex; align-items: center; gap: 5px;
+    cursor: pointer; transition: background 130ms ease, color 130ms ease;
+  }
+  .model-chip:hover { background: var(--hover-bg); color: var(--l1); }
+  .ctx-ring {
+    width: 14px; height: 14px; border-radius: 50%;
+    background: conic-gradient(var(--l2) 0deg 30deg, var(--hairline) 30deg 360deg);
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .ctx-ring::after {
+    content: ""; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--composer-bg);
+  }
+
+  /* 主题建筑感主发送块：空态柔和淡染，有字时平滑点亮为克制建筑灰蓝 + 顶部光学细光 */
+  .send-btn {
+    height: 30px; width: 34px; border-radius: 9px; border: 0;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--l4);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: all 160ms var(--ease);
+  }
+  html[data-mode="light"] .send-btn { background: rgba(0, 0, 0, 0.07); }
+  html[data-scheme="b"] .send-btn,
+  html[data-scheme="c"] .send-btn {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    color: var(--accent-soft);
+    box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent-soft) 32%, transparent);
+  }
+  .send-btn.ready,
+  .send-btn:hover {
+    background: var(--accent) !important;
+    color: var(--accent-ink) !important;
+    box-shadow:
+      0 3px 12px color-mix(in srgb, var(--accent) 36%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+  }
+  html[data-scheme="current"] .send-btn {
+    height: 26px; width: 30px; border-radius: 7px;
+  }
+
+  /* 仅现状显示的框外底栏（零散小灰字） */
+  .legacy-outside-bar {
+    display: none;
+    align-items: center; justify-content: space-between;
+    padding: 7px 6px 0;
+    font-size: 11.5px; color: var(--l4);
+  }
+  html[data-scheme="current"] .legacy-outside-bar { display: flex; }
+  .legacy-outside-bar .grp { display: flex; align-items: center; gap: 12px; }
+
+  /* ==================== 改动对比浮层说明卡（默认收起，点「改动说明」展开） ==================== */
+  .notes-drawer {
+    position: fixed; right: 20px; bottom: 20px; z-index: 120;
+    width: 340px; border-radius: 14px;
+    background: rgba(20, 20, 24, 0.90);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    border: 0.5px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    padding: 16px 18px;
+    color: #e6e4df;
+    transform: translateY(12px); opacity: 0; pointer-events: none;
+    transition: all 200ms var(--ease);
+  }
+  .notes-drawer.open { transform: translateY(0); opacity: 1; pointer-events: auto; }
+  .notes-title {
+    font-size: 13.5px; font-weight: 600; color: #fff; margin: 0 0 8px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .notes-list { margin: 0; padding-left: 16px; font-size: 12.5px; line-height: 1.65; color: #c7c4bc; }
+  .notes-list li { margin-bottom: 6px; }
+  .notes-list strong { color: #f6e7c8; font-weight: 550; }
+</style>
+</head>
+<body>
+
+<!-- ==================== 顶部切换控制台 ==================== -->
+<div class="studio-bar" role="toolbar" aria-label="设计方案切换">
+  <div class="studio-brand">
+    <span class="studio-dot"></span>
+    <span>Mesa 界面升级对比</span>
+  </div>
+
+  <div class="seg-group" id="schemeTabs">
+    <button class="seg-btn" data-scheme="current">现状（图1）</button>
+    <button class="seg-btn" data-scheme="a">方案 A · 温润精排</button>
+    <button class="seg-btn" data-scheme="b">方案 B · 深邃锐利</button>
+    <button class="seg-btn active" data-scheme="c">方案 C · 旗舰融合 <span class="rec-tag">推荐</span></button>
+  </div>
+
+  <div class="bar-sep"></div>
+
+  <div class="seg-group" id="viewTabs">
+    <button class="seg-btn active" data-view="chat">对话中</button>
+    <button class="seg-btn" data-view="empty">新对话空态</button>
+  </div>
+
+  <button class="mini-btn" id="modeToggle" title="切换深色/浅色主题">深色</button>
+  <button class="mini-btn" id="wallToggle" title="模拟不同桌面壁纸透色效果">壁纸：暖棕</button>
+  <button class="mini-btn" id="notesToggle">改动说明</button>
+</div>
+
+<!-- ==================== 桌面舞台与模拟 macOS 窗口 ==================== -->
+<div class="desktop-stage">
+  <div class="mac-window">
+
+    <!-- 仅「现状」出现的独立窗口顶栏（双层顶栏对比用） -->
+    <div class="legacy-titlebar">
+      <div class="legacy-bar-left">
+        <div class="traffic-lights">
+          <span class="tl red"></span><span class="tl yel"></span><span class="tl grn"></span>
+        </div>
+        <div class="legacy-bar-icons">
+          <button class="icon-btn" style="width:24px;height:24px" aria-label="侧栏">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+          </button>
+          <button class="icon-btn" style="width:24px;height:24px" aria-label="搜索">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="legacy-bar-right">
+        <span class="legacy-pill">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+          帮助
+        </span>
+        <span class="legacy-pill">命令面板 <span class="legacy-kbd">⌘K</span></span>
+      </div>
+    </div>
+
+    <!-- 窗口主体 -->
+    <div class="window-body">
+
+      <!-- ==================== 左侧栏 ==================== -->
+      <aside class="sidebar">
+        <!-- 方案 A/B/C：单层贯通顶栏（红绿灯就在侧栏顶上） -->
+        <div class="rail-topbar">
+          <div class="traffic-lights">
+            <span class="tl red"></span><span class="tl yel"></span><span class="tl grn"></span>
+          </div>
+          <div class="rail-top-actions">
+            <button class="icon-btn" title="收起侧栏">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="3"/><path d="M9 3v18"/></svg>
+            </button>
+            <button class="icon-btn" title="搜索对话与项目 (⌘K)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7.5"/><path d="m20.5 20.5-4.2-4.2"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 主导航入口 -->
+        <div class="rail-nav-primary">
+          <button class="nav-item nav-new-chat" id="btnNewChat">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span>新对话</span>
+            <span class="nav-shortcut">⌘N</span>
+          </button>
+          <button class="nav-item">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 10v6M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            <span>新项目</span>
+          </button>
+          <button class="nav-item">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>专家团</span>
+          </button>
+          <button class="nav-item">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2Z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg>
+            <span>对话管理</span>
+          </button>
+        </div>
+
+        <!-- 随手聊 + 项目列表 -->
+        <div class="rail-scroll">
+          <div class="rail-section">
+            <div class="rail-sec-head">
+              <span class="sec-left">随手聊</span>
+            </div>
+            <div class="chat-row" data-title="怎么回复这么慢">
+              <span class="row-title">怎么回复这么慢</span>
+              <span class="row-time">18分</span>
+              <span class="row-more">···</span>
+            </div>
+            <div class="chat-row active" data-title="桌面新建HTML SVG鹦鹉骑车2D动画">
+              <span class="row-title">桌面新建HTML SVG鹦鹉骑车2D动画</span>
+              <span class="row-time">刚刚</span>
+              <span class="row-more">···</span>
+            </div>
+            <div class="chat-row" data-title="桌面新建6.2sol SVG鹦鹉骑车动画">
+              <span class="row-title">桌面新建6.2sol SVG鹦鹉骑车动画</span>
+              <span class="row-time">2小时</span>
+              <span class="row-more">···</span>
+            </div>
+            <div class="chat-row" data-title="桌面新建HTML小猫钓鱼">
+              <span class="row-title">桌面新建HTML小猫钓鱼</span>
+              <span class="row-time">昨天</span>
+              <span class="row-more">···</span>
+            </div>
+            <div class="chat-row" data-title="Markdown公式表格代码块测试">
+              <span class="row-title">Markdown公式表格代码块测试</span>
+              <span class="row-time">2天</span>
+              <span class="row-more">···</span>
+            </div>
+            <div class="show-more">显示更多</div>
+          </div>
+
+          <div class="rail-section">
+            <div class="rail-sec-head">
+              <span class="sec-left">项目</span>
+            </div>
+
+            <div class="proj-group">
+              <div class="proj-head">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                <span>碳化物析氢</span>
+                <span class="proj-badge">专家团</span>
+              </div>
+              <div class="legacy-sub-row">项目群</div>
+              <div class="legacy-sub-row" style="opacity:.65">另外 5 位</div>
+            </div>
+
+            <div class="proj-group">
+              <div class="proj-head">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                <span>HER催化综述</span>
+                <span class="proj-badge">专家团</span>
+              </div>
+              <div class="legacy-sub-row">项目群</div>
+              <div class="legacy-sub-row" style="opacity:.65">另外 5 位</div>
+            </div>
+
+            <div class="proj-group">
+              <div class="proj-head">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>
+                <span>Ccode</span>
+                <span class="proj-badge">main</span>
+              </div>
+              <div class="legacy-sub-row">&lt;/&gt; 编程</div>
+              <div class="proj-children">
+                <div class="chat-row" data-title="专家团UI面板简化">
+                  <span class="row-title">专家团UI面板简化</span>
+                  <span class="row-time">3小时</span>
+                  <span class="row-more">···</span>
+                </div>
+                <div class="chat-row" data-title="Antigravity多账号登录风控核查">
+                  <span class="row-title">Antigravity多账号登录风控核查</span>
+                  <span class="row-time">1天</span>
+                  <span class="row-more">···</span>
+                </div>
+                <div class="chat-row" data-title="专家团设计按群组形式迭代">
+                  <span class="row-title">专家团设计按群组形式迭代</span>
+                  <span class="row-time">1天</span>
+                  <span class="row-more">···</span>
+                </div>
+                <div class="chat-row" data-title="等待面板渲染浪费原因分析">
+                  <span class="row-title">等待面板渲染浪费原因分析</span>
+                  <span class="row-time">2天</span>
+                  <span class="row-more">···</span>
+                </div>
+                <div class="chat-row" data-title="三源码文件作用解读对比">
+                  <span class="row-title">三源码文件作用解读对比</span>
+                  <span class="row-time">4天</span>
+                  <span class="row-more">···</span>
+                </div>
+                <div class="show-more">显示更多</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部栏 -->
+        <div class="rail-footer">
+          <!-- 现状：2 个孤立小图标 + > -->
+          <div class="footer-legacy">
+            <button class="icon-btn" title="连接"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/></svg></button>
+            <button class="icon-btn" title="用量"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg></button>
+            <button class="icon-btn" title="展开更多"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg></button>
+          </div>
+
+          <!-- 方案 A/B/C：完整均衡的底部收口 -->
+          <div class="footer-modern">
+            <button class="footer-settings-btn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>设置</span>
+            </button>
+            <div class="footer-quick-icons">
+              <button class="icon-btn" title="连接与模型">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/></svg>
+              </button>
+              <button class="icon-btn" title="技能与 MCP">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+              </button>
+              <button class="icon-btn" title="用量统计">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
+              </button>
+              <button class="icon-btn" title="帮助与更新">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4.9c0 1.8-2.7 2.5-2.7 2.5"/><path d="M12 16.5h.01"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- ==================== 右侧主画布 ==================== -->
+      <main class="main-pane">
+        <!-- 主区顶栏（在 A/B/C 里与左侧红绿灯同行对齐，单层顶栏！） -->
+        <header class="main-topbar">
+          <div class="chat-title-wrap">
+            <span class="chat-title" id="activeChatTitle">桌面新建HTML SVG鹦鹉骑车2D动画</span>
+            <svg class="chat-title-chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+          </div>
+          <div class="main-top-actions">
+            <button class="top-subtle-btn" title="命令面板 ⌘K">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></svg>
+              <span>⌘K</span>
+            </button>
+            <button class="icon-btn" title="工作概览">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/></svg>
+            </button>
+            <button class="icon-btn" title="右侧工作栏">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect width="18" height="18" x="3" y="3" rx="3"/><path d="M15 3v18"/></svg>
+            </button>
+            <button class="icon-btn" title="更多操作">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19" cy="12" r="1.2" fill="currentColor"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- ===== 视图 1：真实对话流（复刻图1内容） ===== -->
+        <div class="chat-scroll" id="chatScroll">
+          <div class="chat-col" id="chatCol">
+
+            <!-- 顶部第一轮改动 -->
+            <div class="diff-card" data-diff>
+              <button class="diff-head" type="button">
+                <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 15h6M12 12v6"/></svg>
+                <span>本轮改动 · 1 个文件</span>
+                <span class="diff-stats"><span class="stat-add">+188</span></span>
+              </button>
+              <div class="diff-body">
+                <div class="diff-line add">&lt;svg viewBox="0 0 960 540" class="parrot-ride"&gt;</div>
+                <div class="diff-line add">  &lt;g class="wheel-spin"&gt;...&lt;/g&gt;</div>
+              </div>
+            </div>
+
+            <!-- 用户追问 1 -->
+            <div class="user-row">
+              <div class="user-bubble">再加上一些动态效果</div>
+            </div>
+
+            <!-- AI 回答 1 -->
+            <div class="asst-turn">
+              <button class="work-summary" type="button" aria-expanded="false" data-work>
+                <span>已工作 2 分 42 秒 · 1 个文件操作 · 运行 4 条命令</span>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+              <div class="work-steps">
+                <div>· 读取 <code>~/Desktop/Mesa.html</code></div>
+                <div>· 更新 SVG 关键帧动画（车轮旋转、眨眼、云纹漂移）</div>
+                <div>· 运行 Chrome 无头检查并校验 <code>prefers-reduced-motion</code></div>
+              </div>
+              <div class="asst-text">
+                <p>已更新桌面的 <a href="#">Mesa.html</a>，车轮会持续转动，车身轻轻晃动，鹦鹉偶尔眨眼，云纹缓缓漂移，海面闪光，风线从路边掠过。</p>
+                <p>已通过 SVG 语法检查，并在 Chrome 验证动画会自动播放。开启系统的「减少动态效果」后，页面会显示静态插画。</p>
+              </div>
+              <div class="diff-card" data-diff>
+                <button class="diff-head" type="button">
+                  <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 15h6M12 12v6"/></svg>
+                  <span>本轮改动 · 1 个文件</span>
+                  <span class="diff-stats"><span class="stat-add">+64</span><span class="stat-del">−14</span></span>
+                </button>
+                <div class="diff-body">
+                  <div class="diff-line del">.wheel { transform: rotate(0deg); }</div>
+                  <div class="diff-line add">.wheel { animation: wheel-spin 1.4s linear infinite; }</div>
+                  <div class="diff-line add">.clouds { animation: cloud-drift 18s linear infinite; }</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 用户追问 2 -->
+            <div class="user-row">
+              <div class="user-bubble">将其作成 2D 动画的形式</div>
+            </div>
+
+            <!-- AI 回答 2 -->
+            <div class="asst-turn">
+              <button class="work-summary" type="button" aria-expanded="false" data-work>
+                <span>已工作 4 分 27 秒 · 1 个文件操作 · 运行 4 条命令</span>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+              <div class="work-steps">
+                <div>· 重构腿部关节曲线与脚踏联动循环</div>
+                <div>· 增加视差路面与前景草丛滚动层</div>
+                <div>· 添加右下角暂停 / 继续控制按钮并验证移动端排版</div>
+              </div>
+              <div class="asst-text">
+                <p>已把桌面的 <a href="#">Mesa.html</a> 改成可循环播放的 2D 动画。鹦鹉双脚交替踩踏，车轮同步转动，路面和前景草丛以不同速度向后移动，形成沿海骑行的跟拍效果。</p>
+                <p>双击文件即可离线播放，右下角按钮可暂停和继续。已在 Chrome 验证播放、暂停、移动端布局，以及系统「减少动态效果」设置。</p>
+              </div>
+              <div class="diff-card" data-diff>
+                <button class="diff-head" type="button">
+                  <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 15h6M12 12v6"/></svg>
+                  <span>本轮改动 · 1 个文件</span>
+                  <span class="diff-stats"><span class="stat-add">+204</span><span class="stat-del">−49</span></span>
+                </button>
+                <div class="diff-body">
+                  <div class="diff-line del">&lt;g id="parrot-static"&gt;...&lt;/g&gt;</div>
+                  <div class="diff-line add">&lt;g id="parrot-pedal-rig" data-fps="60"&gt;...&lt;/g&gt;</div>
+                  <div class="diff-line add">&lt;button id="toggle-play"&gt;暂停&lt;/button&gt;</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 用户发送截图 -->
+            <div class="user-row">
+              <div class="img-bubble">
+                <div class="mini-shot">
+                  <div class="mini-shot-rail">
+                    <div class="mini-shot-dots"><span></span><span></span><span></span></div>
+                    <div class="mini-shot-bar" style="width:80%"></div>
+                    <div class="mini-shot-bar" style="width:65%"></div>
+                    <div class="mini-shot-bar" style="width:90%"></div>
+                    <div class="mini-shot-bar" style="width:55%"></div>
+                  </div>
+                  <div class="mini-shot-main">
+                    <div class="mini-shot-line" style="width:42%;background:rgba(104,164,242,0.45)"></div>
+                    <div class="mini-shot-line" style="width:88%"></div>
+                    <div class="mini-shot-line" style="width:74%"></div>
+                    <div style="height:26px;border-radius:5px;background:rgba(255,255,255,0.05);border:0.5px solid rgba(255,255,255,0.08);margin-top:4px"></div>
+                    <div class="mini-shot-line" style="width:60%;margin-top:auto"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- AI 最新回复 -->
+            <div class="asst-turn">
+              <div class="asst-text">
+                <p>我先看一下这张图，确认它和桌面上的动画有什么关系。</p>
+              </div>
+              <div class="inline-run">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
+                <span>运行</span><strong>运行脚本</strong>
+              </div>
+              <div class="asst-text">
+                <p>截图里是刚才生成动画的对话。你是点击 <code>Mesa.html</code> 后没看到动画，还是想把动画直接显示在对话里？</p>
+              </div>
+              <div class="msg-actions">
+                <button class="msg-act-btn" title="复制"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                <button class="msg-act-btn" title="从此处分叉"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg></button>
+                <span style="margin-left:4px">刚刚</span>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- ===== 视图 2：空态首屏（对照 Antigravity 图3） ===== -->
+        <div class="empty-stage">
+          <div class="empty-mark">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <path d="M4.5 17.5V6.5L12 13.5L19.5 6.5V17.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--l1)"/>
+              <rect x="13" y="16.5" width="7" height="2.4" rx="1.2" fill="var(--accent-soft)"/>
+            </svg>
+          </div>
+          <h1 class="empty-heading">今天推进哪一项研究？</h1>
+          <p class="empty-sub">随手聊或选中一个课题，随时调动文献、代码与图表专家</p>
+          <div class="empty-chips">
+            <button class="empty-chip">检索 HER 催化最新文献</button>
+            <button class="empty-chip">读取实验数据并做探索分析</button>
+            <button class="empty-chip">润色论文引言与逻辑衔接</button>
+          </div>
+        </div>
+
+        <!-- ==================== 底部输入框 ==================== -->
+        <div class="composer-wrap">
+          <div class="composer-col">
+            <div class="composer-shell">
+              <div class="composer-glow"></div>
+
+              <!-- 方案 B/C 顶部轻停靠上下文条 -->
+              <div class="composer-top-dock">
+                <div class="dock-group">
+                  <span class="dock-pill">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                    随手聊
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m6 9 6 6 6-6"/></svg>
+                  </span>
+                  <span class="dock-pill">
+                    <span class="dock-dot caution"></span>
+                    完全访问
+                  </span>
+                </div>
+                <div class="dock-group">
+                  <span class="dock-pill">
+                    <span class="ctx-ring"></span>
+                    上下文 8%
+                  </span>
+                </div>
+              </div>
+
+              <!-- 正文输入行 -->
+              <div class="composer-input-row">
+                <button class="icon-btn legacy-inline-add" title="添加文件、技能或 MCP">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+
+                <textarea
+                  id="composerInput"
+                  class="composer-textarea"
+                  rows="1"
+                  placeholder="继续聊，输入 @ 引用文件，/ 呼出技能…"
+                ></textarea>
+
+                <button class="send-btn legacy-inline-send" id="legacySendBtn" title="发送">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                </button>
+              </div>
+
+              <!-- 方案 A/B/C：一体化框内底栏 -->
+              <div class="composer-bottom-bar">
+                <div class="cb-left">
+                  <button class="cb-chip icon-only" title="添加附件、引用文件或技能">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                  </button>
+                  <button class="cb-chip only-scheme-a">
+                    <span class="dock-dot caution"></span>
+                    <span>完全访问</span>
+                  </button>
+                  <button class="cb-chip only-scheme-a">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                    <span>随手聊</span>
+                  </button>
+                </div>
+
+                <div class="cb-right">
+                  <button class="cb-chip only-scheme-a" title="上下文占用 8%">
+                    <span class="ctx-ring"></span>
+                    <span>8%</span>
+                  </button>
+                  <button class="model-chip">
+                    <span>gpt-6.2-sol</span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m6 9 6 6 6-6"/></svg>
+                  </button>
+                  <button class="send-btn" id="modernSendBtn" title="Enter 发送">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 仅「现状」出现的框外散落状态字 -->
+            <div class="legacy-outside-bar">
+              <div class="grp">
+                <span>· 完全访问</span>
+                <span>随手聊</span>
+              </div>
+              <div class="grp">
+                <span>◌ 8%</span>
+                <span>gpt-6.2-sol ⌄</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 改动说明抽屉 ==================== -->
+<div class="notes-drawer" id="notesDrawer">
+  <div class="notes-title">
+    <span id="notesHeading">方案 C · Mesa 旗舰融合</span>
+    <button class="icon-btn" id="closeNotes" style="width:22px;height:22px;color:#999">✕</button>
+  </div>
+  <ul class="notes-list" id="notesList"></ul>
+</div>
+
+<script>
+  const html = document.documentElement;
+  const NOTES = {
+    current: {
+      title: "现状（还原你截图里的 5 个痛点）",
+      items: [
+        "<strong>玻璃底罩太薄（28%）</strong>：暖棕壁纸直接把侧栏、顶栏和四周 5px 缝染成土棕色，和右侧 #111 死黑画布严重撕裂。",
+        "<strong>双层顶栏</strong>：窗口最上面一条棕色顶栏（带框「帮助」「命令面板」），下面黑框里又多一层对话标题栏。",
+        "<strong>本轮改动卡太重</strong>：三条通栏大框硬生生把对话切成工单列表。",
+        "<strong>单行矮输入框</strong>：参数掉在框外面下面，没有主角分量。",
+        "<strong>侧栏三层堆叠 + 半截底栏</strong>：左下角只剩两枚无字小图标加一个 >。"
+      ]
+    },
+    a: {
+      title: "方案 A · 温润精排（偏 Claude）",
+      items: [
+        "<strong>单层统一顶栏 + 零外框缝</strong>：红绿灯直接进侧栏顶上，和右侧标题栏严格齐平（44px），去掉「帮助 / 命令面板」硬框。",
+        "<strong>同色系暖炭灰</strong>：侧栏与主画布统一暖炭色温（#1B1A18 → #22211F），换任何桌面壁纸都不会变脏。",
+        "<strong>杂志级阅读排版</strong>：14.5px / 1.72 舒展行距，本轮改动收窄成按内容宽的轻胶囊（点击可展开 diff）。",
+        "<strong>一体化圆角输入框</strong>：模型、权限、项目全部收进框内底部，零散状态条彻底消失。"
+      ]
+    },
+    b: {
+      title: "方案 B · 深邃控制台（偏 Antigravity）",
+      items: [
+        "<strong>纯中性深空黑灰</strong>：#121215 侧栏配 #0A0A0D 深邃主画布，锐利克制、零杂色干扰。",
+        "<strong>双层雕塑输入台</strong>：顶部无缝停靠项目 / 权限 / 上下文条，主体宽敞留白，右下角建筑灰蓝发送块作为全屏唯一高光锚点。",
+        "<strong>杂志式侧栏秩序</strong>：顶部「新对话」柔亮胶囊，每条会话右侧整齐对齐相对时间（刚刚 / 2小时 / 1天），底部清晰「设置」收口。"
+      ]
+    },
+    c: {
+      title: "方案 C · Mesa 旗舰融合（推荐）",
+      items: [
+        "<strong>保留微透呼吸、彻底告别脏色</strong>：侧栏 84% 浓暖炭玻璃（点顶部「壁纸」按钮切换试试），既有 macOS 质感又绝不跟主画布打架。",
+        "<strong>单层 44px 贯通顶栏</strong>：彻底消灭双层顶栏与四周 5px 缝隙，右上角极简无框图标。",
+        "<strong>精排长阅读 + 轻盈改动条</strong>：暖炭 #1C1B19 底配 14.5px / 1.7 行距，本轮改动默认轻巧不抢戏，点击即展开完整 diff。",
+        "<strong>双层建筑感输入台</strong>：聚焦时顶缘亮起一丝克制的主题灰蓝光学微光，不刺眼、不死白，配合右侧时间列侧栏与完整底栏，和已定稿的卡片风格浑然一体。"
+      ]
+    }
+  };
+
+  function renderNotes() {
+    const sc = html.dataset.scheme;
+    const data = NOTES[sc];
+    document.getElementById("notesHeading").textContent = data.title;
+    document.getElementById("notesList").innerHTML = data.items.map(i => `<li>${i}</li>`).join("");
+  }
+
+  // 切换方案
+  document.getElementById("schemeTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-scheme]");
+    if (!btn) return;
+    html.dataset.scheme = btn.dataset.scheme;
+    document.querySelectorAll("#schemeTabs .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+    renderNotes();
+  });
+
+  // 切换 对话中 / 新对话空态
+  document.getElementById("viewTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-view]");
+    if (!btn) return;
+    html.dataset.view = btn.dataset.view;
+    document.querySelectorAll("#viewTabs .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+  });
+
+  // 点击侧栏「新对话」直接切空态，点对话行切回对话态并换标题
+  document.getElementById("btnNewChat").addEventListener("click", () => {
+    html.dataset.view = "empty";
+    document.querySelectorAll("#viewTabs .seg-btn").forEach(b => b.classList.toggle("active", b.dataset.view === "empty"));
+    document.getElementById("composerInput").focus();
+  });
+
+  document.querySelectorAll(".chat-row").forEach(row => {
+    row.addEventListener("click", () => {
+      document.querySelectorAll(".chat-row").forEach(r => r.classList.remove("active"));
+      row.classList.add("active");
+      document.getElementById("activeChatTitle").textContent = row.dataset.title;
+      html.dataset.view = "chat";
+      document.querySelectorAll("#viewTabs .seg-btn").forEach(b => b.classList.toggle("active", b.dataset.view === "chat"));
+    });
+  });
+
+  // 展开/收起 本轮改动卡
+  document.querySelectorAll("[data-diff] .diff-head").forEach(btn => {
+    btn.addEventListener("click", () => btn.closest("[data-diff]").classList.toggle("open"));
+  });
+
+  // 展开/收起 工作过程
+  document.querySelectorAll("[data-work]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const next = btn.getAttribute("aria-expanded") !== "true";
+      btn.setAttribute("aria-expanded", String(next));
+      btn.nextElementSibling.classList.toggle("open", next);
+    });
+  });
+
+  // 深色/浅色切换
+  const modeBtn = document.getElementById("modeToggle");
+  modeBtn.addEventListener("click", () => {
+    const next = html.dataset.mode === "dark" ? "light" : "dark";
+    html.dataset.mode = next;
+    modeBtn.textContent = next === "dark" ? "深色" : "浅色";
+  });
+
+  // 壁纸切换（直观测试透色会不会变脏）
+  const WALLS = [
+    { id: "warm", label: "壁纸：暖棕" },
+    { id: "violet", label: "壁纸：冷紫" },
+    { id: "obsidian", label: "壁纸：纯暗" }
+  ];
+  let wallIdx = 0;
+  const wallBtn = document.getElementById("wallToggle");
+  wallBtn.addEventListener("click", () => {
+    wallIdx = (wallIdx + 1) % WALLS.length;
+    html.dataset.wall = WALLS[wallIdx].id;
+    wallBtn.textContent = WALLS[wallIdx].label;
+  });
+
+  // 改动说明抽屉
+  const notesBtn = document.getElementById("notesToggle");
+  const drawer = document.getElementById("notesDrawer");
+  notesBtn.addEventListener("click", () => {
+    const open = drawer.classList.toggle("open");
+    notesBtn.classList.toggle("on", open);
+  });
+  document.getElementById("closeNotes").addEventListener("click", () => {
+    drawer.classList.remove("open");
+    notesBtn.classList.remove("on");
+  });
+
+  // 输入框交互：有字时发送钮亮成实心琥珀，回车可试发一句
+  const input = document.getElementById("composerInput");
+  const sends = [document.getElementById("modernSendBtn"), document.getElementById("legacySendBtn")];
+  function syncSend() {
+    const has = input.value.trim().length > 0;
+    sends.forEach(b => b.classList.toggle("ready", has));
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 140) + "px";
+  }
+  input.addEventListener("input", syncSend);
+  function sendDemo() {
+    const text = input.value.trim();
+    if (!text) return;
+    if (html.dataset.view === "empty") {
+      html.dataset.view = "chat";
+      document.querySelectorAll("#viewTabs .seg-btn").forEach(b => b.classList.toggle("active", b.dataset.view === "chat"));
+    }
+    const row = document.createElement("div");
+    row.className = "user-row";
+    row.innerHTML = `<div class="user-bubble"></div>`;
+    row.firstChild.textContent = text;
+    document.getElementById("chatCol").appendChild(row);
+    input.value = "";
+    syncSend();
+    const sc = document.getElementById("chatScroll");
+    sc.scrollTop = sc.scrollHeight;
+  }
+  sends.forEach(b => b.addEventListener("click", sendDemo));
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      sendDemo();
+    }
+  });
+
+  // 点击空态推荐胶囊直接填入输入框
+  document.querySelectorAll(".empty-chip").forEach(chip => {
+    chip.addEventListener("click", () => {
+      input.value = chip.textContent.trim();
+      syncSend();
+      input.focus();
+    });
+  });
+
+  // 快捷键 1/2/3/4 切方案
+  window.addEventListener("keydown", (e) => {
+    if (document.activeElement === input) return;
+    const map = { "1": "current", "2": "a", "3": "b", "4": "c" };
+    if (map[e.key]) {
+      const btn = document.querySelector(`#schemeTabs [data-scheme="${map[e.key]}"]`);
+      if (btn) btn.click();
+    }
+  });
+
+  // 初始滚动到底部，还原图1视角
+  renderNotes();
+  requestAnimationFrame(() => {
+    const sc = document.getElementById("chatScroll");
+    sc.scrollTop = sc.scrollHeight;
+  });
+</script>
+</body>
+</html>
