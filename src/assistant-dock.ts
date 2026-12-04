@@ -3,6 +3,9 @@
  * 宿主 ProjectAssistantHost 量主区宽度、读 store，这里只算；配 tests/assistant-dock.test.ts。
  */
 import { PROJECT_AGENTS_LABEL, projectTaskLabel, type ProjectSurfaceTab } from "./project-surface.ts";
+import { pathKey, samePath } from "./path-utils.ts";
+import { projectOfCwd } from "./start-page.ts";
+import type { ProjectKind } from "./project-kind.ts";
 
 export const ASSISTANT_WIDTH_DEFAULT = 420;
 export const ASSISTANT_WIDTH_MIN = 340;
@@ -10,6 +13,8 @@ export const ASSISTANT_WIDTH_MAX = 640;
 /** 常驻时主区至少还要留这么宽，不然退回浮层抽屉（页面被挤得没法看） */
 export const DOCK_MIN_MAIN_PX = 720;
 export const ASSISTANT_WIDTH_KEY = "ccode.assistant.width";
+/** 最近一次成功打开过项目助手的团项目路径，供快捷键与顶栏快速回找 */
+export const LAST_ASSISTANT_PROJECT_KEY = "ccode.assistant.lastProject";
 
 /** 拖出来的宽度夹进 340–640；负数 = 双击恢复默认 */
 export function clampAssistantWidth(width: number): number {
@@ -64,12 +69,109 @@ export function assistantWhere(input: {
 }
 
 /**
- * 快捷键 / 命令面板「项目助手」问哪个项目（2026-11-08）：项目页上次看的那个；没看过时只有一个项目就是它；
- * 都没有返回 null（调用方带人去工作台，那里能挑问哪个项目）
+ * 快捷键 / 命令面板「项目助手」问哪个项目（2026-11-08 兼容入口；新调用优先用 resolveAssistantTarget）：
+ * 项目页上次看的那个；没看过时只有一个项目就是它；都没有返回 null。
  */
 export function assistantShortcutTarget(viewing: string | null | undefined, projectPaths: readonly string[]): string | null {
   if (viewing) return viewing;
   return projectPaths.length === 1 ? projectPaths[0] : null;
+}
+
+export interface ResolveAssistantTargetInput {
+  page: string;
+  /** 项目页此刻/上次看的项目路径 */
+  viewingPath: string | null | undefined;
+  /** 对话页当前聚焦标签的工作目录 */
+  activeTabCwd?: string | null;
+  /** 最近一次成功打开过项目助手的团项目路径 */
+  lastAssistantPath?: string | null;
+  /** 上次进过的项目路径（LAST_PROJECT_KEY） */
+  lastProjectPath?: string | null;
+  /** 全部已登记项目路径 */
+  projectPaths: readonly string[];
+  /** 各项目类型（pathKey → ProjectKind）；缺省视为未知，不按纯对话排除 */
+  projectKinds?: Readonly<Record<string, ProjectKind>>;
+  isWindows?: boolean;
+}
+
+export interface AssistantTargetResolution {
+  /** 命中的团项目路径；多个团项目且无历史记录时为 null */
+  path: string | null;
+  /** 当前所在上下文是否明确对应这个团项目（或在唯一团项目场景下无须挑选） */
+  direct: boolean;
+  /** 全部可用项目助手的团项目（已过滤纯对话文件夹，去重保序） */
+  teamProjects: string[];
+  /** 命中来源或未命中原因 */
+  reason:
+    | "active-chat"
+    | "viewing"
+    | "last-assistant"
+    | "last-project"
+    | "sole-team"
+    | "pick-team"
+    | "no-team"
+    | "no-project";
+}
+
+/**
+ * 统一解析「问项目助手」该问哪个团项目（2026-12-04 修复跳转）：
+ * 1. 先排掉纯对话文件夹（projectKinds === "chat" 没有项目助手）；
+ * 2. 对话页正在某个团项目里聊 → 直接问它；项目页正在看某个团项目 → 直接问它；
+ * 3. 只有一个团项目 → 无论此刻在哪个页面都直接问它；
+ * 4. 多个团项目但不在其中任何一个里 → 按「项目页看过 → 上次问过 → 上次进过」给出推荐，
+ *    同时把 direct 标为 false，方便顶栏按钮先弹小列表让用户选、快捷键则秒开推荐项而不误跳到专家团页。
+ */
+export function resolveAssistantTarget(input: ResolveAssistantTargetInput): AssistantTargetResolution {
+  const isWindows = input.isWindows ?? false;
+  const seen = new Set<string>();
+  const allProjects: string[] = [];
+  for (const p of input.projectPaths) {
+    const trimmed = p.trim();
+    if (!trimmed) continue;
+    const key = pathKey(trimmed, isWindows);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    allProjects.push(trimmed);
+  }
+  if (allProjects.length === 0) {
+    return { path: null, direct: false, teamProjects: [], reason: "no-project" };
+  }
+  const teamProjects = allProjects.filter(
+    (p) => input.projectKinds?.[pathKey(p, isWindows)] !== "chat",
+  );
+  if (teamProjects.length === 0) {
+    return { path: null, direct: false, teamProjects: [], reason: "no-team" };
+  }
+  const findTeam = (candidate: string | null | undefined): string | null => {
+    if (!candidate?.trim()) return null;
+    return teamProjects.find((p) => samePath(p, candidate, isWindows)) ?? null;
+  };
+
+  if (input.page === "terminal" && input.activeTabCwd?.trim()) {
+    const hit = projectOfCwd(input.activeTabCwd, teamProjects, isWindows);
+    if (hit) return { path: hit, direct: true, teamProjects, reason: "active-chat" };
+  }
+  if (input.page === "workspaces") {
+    const hit = findTeam(input.viewingPath);
+    if (hit) return { path: hit, direct: true, teamProjects, reason: "viewing" };
+  }
+  if (teamProjects.length === 1) {
+    return { path: teamProjects[0], direct: true, teamProjects, reason: "sole-team" };
+  }
+
+  const fromViewing = findTeam(input.viewingPath);
+  if (fromViewing) return { path: fromViewing, direct: false, teamProjects, reason: "viewing" };
+  const fromLastAssistant = findTeam(input.lastAssistantPath);
+  if (fromLastAssistant) return { path: fromLastAssistant, direct: false, teamProjects, reason: "last-assistant" };
+  const fromLastProject = findTeam(input.lastProjectPath);
+  if (fromLastProject) return { path: fromLastProject, direct: false, teamProjects, reason: "last-project" };
+
+  return { path: null, direct: false, teamProjects, reason: "pick-team" };
+}
+
+/** 路径取展示用项目名（末段目录名） */
+export function assistantProjectDisplayName(projectPath: string): string {
+  return projectPath.split(/[\\/]/).filter(Boolean).pop() ?? projectPath;
 }
 
 /** 问答记录按天分隔的标签（本机时区）：今天 / 昨天 / 同年「11月6日 周四」/ 跨年带年份 */

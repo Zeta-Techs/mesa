@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-04 · 顶栏右上角改为可自定义纯图标快捷操作栏，并修复「问项目助手」定位与跳转
+
+用户反馈右上角「⌘ ⌘K」命令面板按钮重复且询问是否需要保留、手机添加等功能应放哪里，同时指出「问项目助手」跳转异常；经方案确认拍板 **方案 A（自定义纯图标快捷操作栏）**：① 新增 `src/topbar-quick-actions.ts` 与 `src/components/TopbarQuickActions.tsx`，用统一 `size-7` 纯图标组取代原文字按钮（告别 macOS 双 `⌘`），紧邻 `#ccode-titlebar-chat-actions` 左侧并以自动显隐的细竖线 `.ccode-titlebar-chat-sep` 分隔；内置 **从手机添加 / 问项目助手 / 命令面板 / 深浅外观 / 常用提示词 / 隐藏或展开侧栏** 6 项（默认露出前 3 项，全关可极简），右键任意图标可就地增删改序，并在 **设置 → 外观** 与命令面板同步开放管理入口；② 修复 `assistant-dock.ts` / `assistant-actions.ts` 遗留跳转问题：旧 `toggleProjectAssistant`、`case "step"` 与 `case "split"` 仍在工作台退役后误跳至 `workbench`（专家团页）且未过滤纯对话文件夹；现统一经 `resolveAssistantTarget` 按「当前对话所属团项目 → 项目页正看团项目 → 唯一团项目 → 最近问过/进过的团项目」定位，多团项目且不在具体项目里时顶栏图标直接弹出轻选单挑选，回答内「看某一步」「拆目标」准确落回对应项目页。
+
 ### 2026-12-04 · 新对话输入台支持选择分支与工作树（方案 A · 护主仓）
 
 用户询问新对话能否像 Antigravity 一样在输入框顶槽直接选分支与工作树，并在「未建工作树的本地分支：自动挂独立工作树（方案 A）vs 原地切主文件夹（方案 B）」中正式拍板 **方案 A（护主仓）**：① 新增 `src/chat-branch-picker.ts` 与 `src/components/ChatBranchPicker.tsx`，在聊天空态（`ChatSurface` 顶槽）和终端启动卡（`TerminalLaunchPanel`）紧邻 `ChatProjectPicker` 挂载，选中 Git 仓库时自动露出；② 所有已有工作树（主仓与关联工作树）均可直接点选切入其目录，左侧项目芯片通过 `onResolvedRepo` 保持显示主项目名且不丢项目默认 Agent 绑定；③ 点选未建工作树的本地分支直接调 `coding_create_worktree(source=Local)` 建独立工作树并切换，绝不改动主文件夹检出；底部提供「在新工作树中开始」（`source=FromBase`，留空自动命名 `chat/MMdd-HHmm`）；④ 后端 `coding.rs` `overview_at` / `create_with_source` 增加 `resolve_primary_repo`（沿 `--git-common-dir` 归一化），确保身处关联工作树时再查列表或再建新树仍准确归属到主仓与 `~/ccode/worktrees/<主仓名>/`。

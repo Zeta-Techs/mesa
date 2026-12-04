@@ -10,7 +10,6 @@ import {
   ChevronUp,
   CircleArrowUp,
   CircleHelp,
-  Command,
   Compass,
   ExternalLink,
   Info,
@@ -59,6 +58,7 @@ import {
   type HelpDialogKind,
 } from "./components/HelpDialogs";
 import TopNavCapsule from "./components/TopNavCapsule";
+import TopbarQuickActions from "./components/TopbarQuickActions";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
 import { DoctorDialogHost } from "./components/DoctorDialog";
 import { markCoachTipSeen } from "./coach-tips";
@@ -1549,8 +1549,14 @@ function App() {
   const navCapsuleDelay = normalizeNavCapsuleDelay(
     settings?.navCapsuleHideDelayMs,
   );
-  // 顶栏命令面板入口的键位标签：跟随设置页自定义绑定；禁用（空串）时回落默认展示
+  // 顶栏快捷入口的键位提示：跟随设置页自定义绑定；命令面板禁用（空串）时回落默认展示
   const paletteComboLabel = comboLabel(settings?.hotkeyPalette || "mod+k");
+  const assistantComboLabel = (settings?.hotkeyAssistant ?? DEFAULT_ASSISTANT_HOTKEY)
+    ? comboLabel(settings?.hotkeyAssistant ?? DEFAULT_ASSISTANT_HOTKEY)
+    : "";
+  const hideChromeComboLabel = (settings?.hotkeyHideChrome ?? "mod+\\")
+    ? comboLabel(settings?.hotkeyHideChrome ?? "mod+\\")
+    : "";
   useEffect(() => {
     const paletteCombo = settings?.hotkeyPalette ?? "mod+k";
     const chromeCombo = settings?.hotkeyHideChrome ?? "mod+\\";
@@ -2450,21 +2456,21 @@ function App() {
                     onOpenHelpUrl={openHelpUrl}
                   />
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
+                <TopbarQuickActions
+                  paletteComboLabel={paletteComboLabel}
+                  assistantComboLabel={assistantComboLabel}
+                  hideChromeComboLabel={hideChromeComboLabel}
+                  onBeforeAction={() => {
                     setHelpOpen(false);
                     setTitleInboxOpen(false);
                     setRailMenuOpen(false);
-                    setPaletteOpen(true);
                   }}
-                  title={`打开命令面板（${paletteComboLabel}）`}
-                  aria-label="打开命令面板"
-                  className="flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
-                >
-                  <Command size={13} strokeWidth={1.5} aria-hidden="true" />
-                  <span className="hidden font-mono sm:inline">{paletteComboLabel}</span>
-                </button>
+                  onOpenPalette={() => setPaletteOpen(true)}
+                  onOpenSettingsAppearance={() => {
+                    useAppStore.getState().setSettingsSectionReq("appearance");
+                    setSettingsOpen(true);
+                  }}
+                />
                 {inboxGroups.length > 0 && (
                   <div
                     className="relative flex items-center gap-1.5"
@@ -2567,6 +2573,10 @@ function App() {
                     )}
                   </div>
                 )}
+                <span
+                  aria-hidden="true"
+                  className="ccode-titlebar-chat-sep mx-0.5 h-3.5 w-px shrink-0 bg-hairline/80"
+                />
                 <div
                   id="ccode-titlebar-chat-actions"
                   className="flex shrink-0 items-center gap-0.5 empty:hidden"

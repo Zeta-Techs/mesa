@@ -1,3 +1,4 @@
+import { LAST_ASSISTANT_PROJECT_KEY } from "./assistant-dock";
 import type { ProjectKind } from "./project-kind";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
@@ -1514,6 +1515,11 @@ export const useAppStore = create<AppState>((set, get) => {
     if (get().projectKinds[pathKey(path, IS_WINDOWS)] === "chat") {
       toast("这个文件夹只装对话，没有项目助手；请一个专家团进来才有");
       return;
+    }
+    try {
+      localStorage.setItem(LAST_ASSISTANT_PROJECT_KEY, path);
+    } catch {
+      /* 本地存储不可用只影响下次默认回找 */
     }
     const st0 = get();
     if (

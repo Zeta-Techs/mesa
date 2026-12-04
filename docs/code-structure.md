@@ -769,12 +769,12 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   project-assistant-run.ts   # 项目助手前端薄封装（2026-11-24 重构，删除原 project-snapshot.ts 与 17 路拼装）：gatherBriefInput 单次调 Rust 唯一真源 assistant_project_brief 再叠加实时终端状态（working/confirm）；
                              # assistantConnection（assistant 槽 > 项目默认 > AI 功能连接）、readonlyInspectFallback（不可只读连接时的临时借用）、planAsk（等待文案）；
                              # askProjectAssistant 直连 Rust project_assistant_chat（第一档 Claude Code / Codex / Kimi Code ACP 持久只读 Agent + MCP 工具与结构化 proposals；第二档直连 Rust 真源上下文回落）
-  assistant-actions.ts       # 项目助手回答按钮的全局执行（看第 N 步→workbenchTaskReq、去评审、确认后留话、商量、报告…），不依赖工作台状态；常驻侧栏时跳转不关面板
+  assistant-actions.ts       # 项目助手回答按钮与全局唤起执行（看第 N 步→projectFocusReq 跳项目页对应负责人/步骤、拆目标→项目任务页、去评审、确认后留话、商量、报告…）；resolveCurrentAssistantTarget / toggleProjectAssistant 按当前对话目录与团项目表定位（自动跳过纯对话文件夹，不再误跳专家团页）；常驻侧栏时跳转不关面板
   assistant-brief.ts         # 项目助手「现在的情况」卡与按状态换的常用问题（2026-11-08，纯逻辑；setReviewingStep 评审页开着哪一步）：briefLines（出错 / 等确认 / 待评审 / 核验待判断 / 目标待验收与上次打开以来的保存、完成）、quickAsks（出错→为什么、待评审→先帮你过一遍、没流程→想做什么）、reviewPrereadFocus（评审前只读看一遍的重点，评审页同用）、knowledgeDraftFocus（项目知识还是空的时提议从项目文件起草，最多五条 :::记下，人逐条点）、summaryDue / summaryFocus（聊满 10 轮提议整理定下的事，点了才调 AI）；取数在 project-assistant-run gatherBriefInput，不调 AI（tests/assistant-brief.test.ts）
   file-window-open.ts        # 独立文件查看窗口（file-viewer）的通用零 store 入口：openFileInWindow / popOutFileToWindow（自动经 file-draft-handoff 交接未保存改动），供对话页右栏、文件树右键菜单、项目文件页签、步骤评审与项目文件栏统一复用
   project-file-open.ts       # 项目页打开文件的唯一入口 showProjectFile（2026-11-11）与独立窗口入口 openProjectFileInWindow（2026-11-14，内部调 file-window-open.ts）：本步文件、步骤卡、收尾包、文献雷达、资料列表与版本入口都调它；独立文件窗口开着时 showProjectFile 直接同步过去不再弹主窗侧栏；换文件或切换版本模式有没保存的改动先问；轻模块，调用方不必拉进预览组件
   project-file-pane.ts       # 文件栏纯逻辑：宽度 360–960、dockedFilePaneWidth（主区留 520 即可按剩余宽度收窄并排停靠，保笔记本屏幕常驻不关）、dockOccupant（与项目助手轮流谁在前）、neighborFile（↑↓）、filePaneShouldClose（只在项目页换项目时收、脏不收）；versions 请求只切展示模式不改现稿（tests/project-file-pane.test.ts）
-  assistant-dock.ts          # 项目助手常驻侧栏纯逻辑（2026-11-05）：clampAssistantWidth（340–640）、canDockAssistant（主区留 720）、assistantWhere（此刻在看哪）、assistantShortcutTarget（⌘J / 命令面板问哪个项目）、assistantDayLabel / sameLocalDay（问答记录按天分隔）（tests/assistant-dock.test.ts）
+  assistant-dock.ts          # 项目助手常驻侧栏纯逻辑（2026-11-05；12-04 补 resolveAssistantTarget）：clampAssistantWidth（340–640）、canDockAssistant（主区留 720）、assistantWhere（此刻在看哪）、resolveAssistantTarget / LAST_ASSISTANT_PROJECT_KEY（按当前对话 cwd / 项目页 / 历史记录解析团项目并过滤纯对话文件夹）、assistantProjectDisplayName、assistantShortcutTarget（兼容）、assistantDayLabel / sameLocalDay（问答记录按天分隔）（tests/assistant-dock.test.ts）
   session-tail.ts            # 某一步最近那段对话里 AI 最后说的话（find_session + get_session_conversation_page 最后一页），aiReportsFailure 标出错；30 秒缓存
   assistant-dispatch.ts      # 另有 stepWorkspace / liveRunIn、DispatchResult / DispatchRecord、dispatchStatus（派出去的活现在怎样）； 派活单执行（调 invoke）：第 N 步 → AI 开着就 mail_send 留话、没开着就 buildWorkspaceTerminalRequest 接回带单自动开跑；
                              # 新目标 → task_create + prepareGoalRun + openTerminalInTurn（项目默认 Agent、隔离副本）；全走已有入口；
@@ -1276,6 +1276,8 @@ kickoff-launch.ts          # 开工启动挑选纯逻辑：pickKickoffLaunch（�
   lit-list.ts                # 无流程科研文献/笔记列表：展示名、编号、状态与过滤纯逻辑；pdfLitState + LIT_STATE_LABELS（文件页 PDF 行与资源列表同一套状态词）
   model-switch.ts            # 各 CLI 多模型注入能力表 + 启动栏提示纯逻辑（对应 agent_specs.model_switch）；
                              # runtimeModelSwitch 按连接收窄运行中切模型（Kimi 接口连接只带一个模型，/model 别名换不了）
+  topbar-quick-actions.ts    # 顶栏右上角可自定义快捷操作纯逻辑与本地同步快照（2026-12-04）：6 项（从手机添加 / 问项目助手 / 命令面板 / 深浅外观 / 常用提示词 / 隐藏侧栏），默认露出前 3 项，支持开关、排序、全关极简、一键深浅切换目标计算与跨组件 useSyncExternalStore 订阅（tests/topbar-quick-actions.test.ts）
+  components/TopbarQuickActions.tsx # 顶栏右上角纯图标快捷操作栏（App 挂，紧邻 #ccode-titlebar-chat-actions 前）：统一 size-7 纯图标钮、手机接收绿点、「问项目助手」多团项目直弹小选单、任意图标右键就地勾选与排序；与「设置 → 外观 → 顶栏快捷操作」共享快照实时同步
   components/TopNavCapsule.tsx # 隐藏侧栏时的灵动岛：休眠面＝状态（当前页标签 + RunActivityStatus 只读活动 + 只读播报，当前页格聚焦/点击只展开岛）；
                              #   展开面＝操作（恢复侧栏居首 + 对话切换器 + 导航 + 可点活动胶囊 + 可点播报）。休眠面控件指针够不着，只放展示；不挂导航角标；
                              #   运行页上休眠面写正看着的对话名（ChatSwitcher.useCurrentChatLabel）；「运行」不上岛（nav-capsule 可见判定拦掉）

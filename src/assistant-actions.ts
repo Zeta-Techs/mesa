@@ -14,7 +14,14 @@ import { liveRunIn, stepWorkspace } from "./assistant-dispatch";
 import { extractReferencedPaths, type AssistantAction } from "./project-assistant";
 import type { AssistantTurn } from "./project-assistant-run";
 import type { ProjectDto } from "./types";
-import { assistantShortcutTarget } from "./assistant-dock";
+import {
+  LAST_ASSISTANT_PROJECT_KEY,
+  resolveAssistantTarget,
+  type AssistantTargetResolution,
+} from "./assistant-dock";
+import { LAST_PROJECT_KEY } from "./start-page";
+import { pathKey } from "./path-utils";
+import { IS_WINDOWS } from "./hotkeys";
 
 export async function runAssistantAction(
   action: AssistantAction,
@@ -35,9 +42,13 @@ export async function runAssistantAction(
   };
   switch (action.kind) {
     case "step":
-      leave();
-      st.setWorkbenchTaskReq({ path, stepIndex: (action.step ?? 1) - 1, nonce: Date.now() });
-      st.setPage("workbench");
+      st.setProjectFocusReq({
+        projectRoot: path,
+        focus: "step",
+        stepIndex: Math.max(0, (action.step ?? 1) - 1),
+        token: Date.now(),
+      });
+      toProject();
       return;
     case "mail": {
       try {
@@ -70,12 +81,12 @@ export async function runAssistantAction(
       return;
     }
     case "split":
-      // 拆成几路做在工作台项目分组下：直接带需求跳工作台并展开拆分输入框（同时复制一份到剪贴板兜底）
+      // 拆成几个目标做：带去对应项目任务页，并把拆法需求先复制到剪贴板方便直接粘贴
       void navigator.clipboard?.writeText(action.text).catch(() => {});
-      leave();
       st.setSplitDraftReq({ projectRoot: path, text: action.text, token: Date.now() });
-      st.setPage("workbench");
-      toast("已带需求切到工作台，点「出方案」即可起草拆法", "info");
+      st.setProjectSurfaceReq("tasks");
+      toProject();
+      toast("已切到项目任务页，拆法需求已复制到剪贴板", "info");
       return;
     case "project":
       if (action.text.startsWith("goal:")) {
@@ -157,25 +168,65 @@ export async function runAssistantAction(
   }
 }
 
-/** 快捷键 / 命令面板：正在项目页看的项目中间嵌着项目助手（项目群、目标页）时切到那个页签、把对话放到前面；其余照旧开合项目助手抽屉 */
+function readStorageKey(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/** 按当前所在页面、对话目录与团项目清单，解析此刻「问项目助手」该落向哪个团项目 */
+export function resolveCurrentAssistantTarget(): AssistantTargetResolution {
+  const st = useAppStore.getState();
+  const activeTabCwd =
+    st.page === "terminal" && st.terminalActiveTabId
+      ? (st.terminalRunInputs.find((r) => r.tabId === st.terminalActiveTabId)?.cwd ?? null)
+      : null;
+  return resolveAssistantTarget({
+    page: st.page,
+    viewingPath: st.contextLabel?.projectPath ?? null,
+    activeTabCwd,
+    lastAssistantPath: readStorageKey(LAST_ASSISTANT_PROJECT_KEY),
+    lastProjectPath: readStorageKey(LAST_PROJECT_KEY),
+    projectPaths: st.projectPaths,
+    projectKinds: st.projectKinds,
+    isWindows: IS_WINDOWS,
+  });
+}
+
+/** 没有可用团项目时的统一温和提示（留在原地，不跳去无关页面） */
+export function toastNoAssistantProject(reason: "no-project" | "no-team"): void {
+  toast(
+    reason === "no-team"
+      ? "还没有请专家团的项目：打开项目后点「请专家团进来」，就能用项目助手"
+      : "还没有项目：先添加一个项目，项目助手才有东西可看",
+    "info",
+  );
+}
+
+/** 快捷键 / 命令面板：正在项目页看的项目中间嵌着项目助手（项目群、目标页）时切到那个页签、把对话放到前面；其余开合右侧项目助手 */
 export function toggleProjectAssistant(): void {
   const st = useAppStore.getState();
   const embeddedTab = st.contextLabel?.embeddedAssistantTab ?? (st.contextLabel?.hasPipelineGroup ? "group" : null);
-  if (st.page === "workspaces" && embeddedTab && st.contextLabel?.projectPath) {
+  const viewingPath = st.contextLabel?.projectPath ?? null;
+  const viewingIsTeam =
+    !!viewingPath && st.projectKinds[pathKey(viewingPath, IS_WINDOWS)] !== "chat";
+  if (st.page === "workspaces" && embeddedTab && viewingPath && viewingIsTeam) {
     if (st.assistantReq) st.closeAssistant();
     st.setProjectSurfaceReq(embeddedTab);
-    st.setEmbeddedAskReq({ path: st.contextLabel.projectPath, nonce: Date.now() });
+    st.setEmbeddedAskReq({ path: viewingPath, nonce: Date.now() });
     return;
   }
   if (st.assistantReq) {
     st.closeAssistant();
     return;
   }
-  const path = assistantShortcutTarget(st.contextLabel?.projectPath ?? null, st.projectPaths);
-  if (path) {
-    st.openAssistant(path);
+  const target = resolveCurrentAssistantTarget();
+  const chosen = target.path ?? target.teamProjects[0] ?? null;
+  if (chosen) {
+    st.openAssistant(chosen);
     return;
   }
-  st.setPage("workbench");
-  toast(st.projectPaths.length ? "先挑问哪个项目：点工作台标题行的「项目助手」" : "还没有项目：先添加一个项目，项目助手才有东西可看", "info");
+  toastNoAssistantProject(target.reason === "no-team" ? "no-team" : "no-project");
 }

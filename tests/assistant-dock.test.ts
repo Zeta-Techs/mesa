@@ -45,3 +45,94 @@ test("问答记录按天分隔：今天 / 昨天 / 同年月日带星期 / 跨�
   assert.equal(assistantDayLabel(new Date(2025, 11, 31, 9, 0).toISOString(), now), "2025年12月31日 周三");
   assert.equal(sameLocalDay(new Date(2026, 10, 8, 0, 1).toISOString(), new Date(2026, 10, 8, 23, 59).toISOString()), true);
 });
+
+test("resolveAssistantTarget：优先认当前对话团项目、自动跳过纯对话文件夹，不误跳空页", async () => {
+  const { resolveAssistantTarget, assistantProjectDisplayName } = await import("../src/assistant-dock.ts");
+  const kinds = {
+    "/p/her": "pipeline" as const,
+    "/p/carbide": "pipeline" as const,
+    "/p/ccode": "chat" as const,
+  };
+
+  // 对话页正在 HER 子目录里聊，即便项目页上次看的是 carbide，也优先问 HER
+  const inChat = resolveAssistantTarget({
+    page: "terminal",
+    viewingPath: "/p/carbide",
+    activeTabCwd: "/p/her/manuscript",
+    projectPaths: ["/p/carbide", "/p/her", "/p/ccode"],
+    projectKinds: kinds,
+  });
+  assert.equal(inChat.path, "/p/her");
+  assert.equal(inChat.direct, true);
+  assert.equal(inChat.reason, "active-chat");
+  assert.deepEqual(inChat.teamProjects, ["/p/carbide", "/p/her"]);
+
+  // 1 个团项目 + 多个纯对话文件夹：无论在哪一页都直接命中唯一团项目
+  const sole = resolveAssistantTarget({
+    page: "terminal",
+    viewingPath: "/p/ccode",
+    activeTabCwd: "/p/ccode",
+    projectPaths: ["/p/ccode", "/p/her"],
+    projectKinds: kinds,
+  });
+  assert.equal(sole.path, "/p/her");
+  assert.equal(sole.direct, true);
+  assert.equal(sole.reason, "sole-team");
+
+  // 多个团项目但此刻在纯对话目录里：direct=false，按历史给出推荐并保留全部团项目供挑
+  const fallback = resolveAssistantTarget({
+    page: "terminal",
+    viewingPath: "/p/ccode",
+    activeTabCwd: "/p/ccode",
+    lastAssistantPath: "/p/her",
+    lastProjectPath: "/p/carbide",
+    projectPaths: ["/p/carbide", "/p/her", "/p/ccode"],
+    projectKinds: kinds,
+  });
+  assert.equal(fallback.path, "/p/her");
+  assert.equal(fallback.direct, false);
+  assert.equal(fallback.reason, "last-assistant");
+  assert.deepEqual(fallback.teamProjects, ["/p/carbide", "/p/her"]);
+
+  // 多个团项目且没有任何历史记录：reason=pick-team，不瞎选也不返回纯对话目录
+  const pick = resolveAssistantTarget({
+    page: "sessions",
+    viewingPath: null,
+    projectPaths: ["/p/carbide", "/p/her", "/p/ccode"],
+    projectKinds: kinds,
+  });
+  assert.equal(pick.path, null);
+  assert.equal(pick.direct, false);
+  assert.equal(pick.reason, "pick-team");
+  assert.deepEqual(pick.teamProjects, ["/p/carbide", "/p/her"]);
+
+  // 只有纯对话文件夹 vs 零项目
+  const onlyChat = resolveAssistantTarget({
+    page: "terminal",
+    viewingPath: "/p/ccode",
+    projectPaths: ["/p/ccode"],
+    projectKinds: kinds,
+  });
+  assert.equal(onlyChat.reason, "no-team");
+  assert.deepEqual(onlyChat.teamProjects, []);
+
+  const empty = resolveAssistantTarget({
+    page: "terminal",
+    viewingPath: null,
+    projectPaths: [],
+  });
+  assert.equal(empty.reason, "no-project");
+
+  // Windows 路径大小写不敏感匹配
+  const win = resolveAssistantTarget({
+    page: "terminal",
+    viewingPath: null,
+    activeTabCwd: "D:\\Lab\\HER\\notes",
+    projectPaths: ["d:\\lab\\her", "d:\\lab\\chat"],
+    projectKinds: { "d:/lab/her": "pipeline", "d:/lab/chat": "chat" },
+    isWindows: true,
+  });
+  assert.equal(win.path, "d:\\lab\\her");
+  assert.equal(win.direct, true);
+  assert.equal(assistantProjectDisplayName("D:\\Lab\\HER\\"), "HER");
+});

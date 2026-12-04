@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  SlidersHorizontal,
   Smartphone,
   SquarePen,
   SquareTerminal,
@@ -525,6 +526,19 @@ export default function CommandPalette({
             icon: icon(chromeHidden ? PanelLeftOpen : PanelLeftClose),
             kbd: true,
             run: toggleChromeHidden,
+          },
+          {
+            cmd: {
+              id: "topbar:customize",
+              title: "自定义顶栏快捷操作…",
+              group: "外观",
+              keywords: ["topbar", "顶栏", "快捷", "按钮", "图标", "手机", "助手", "命令面板", "dinglan", "kuaijie"],
+            },
+            icon: icon(SlidersHorizontal),
+            run: () => {
+              setSettingsSectionReq("appearance");
+              setPage("settings");
+            },
           },
           ...themeOptions().map((o) => ({
             cmd: {

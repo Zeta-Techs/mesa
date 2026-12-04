@@ -2165,6 +2165,12 @@ button.ccode-nav-island-announce:hover {
     opacity 120ms var(--ccode-motion-ease),
     visibility 0s linear 140ms;
 }
+/* 顶栏右侧「全局快捷项 / 待处理」与「当前对话操作（工作概览 / 右侧栏 / ⋯）」之间的细竖线：
+   两侧任一为空时自动隐藏，避免悬空竖线。 */
+.ccode-titlebar-chat-sep:first-child,
+.ccode-titlebar-chat-sep:has(+ #ccode-titlebar-chat-actions:empty) {
+  display: none;
+}
 
 /* 首启提示：挂在标题栏下沿一句说明，首次真正展开过或 3.2 秒后消失。
    岛已收进栏内，提示不能再按岛底边定位（那会盖住栏里的岛），改按栏高往下让 6px。

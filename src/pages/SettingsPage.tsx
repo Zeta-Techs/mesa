@@ -1,7 +1,9 @@
 import BackgroundTasksPanel from "../components/BackgroundTasksPanel";
 import { classifierNoticeAutoSkip, setClassifierNoticeAutoSkip } from "../cli-notices";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   BookUser,
   ChartColumn,
   Download,
@@ -27,6 +29,17 @@ import FeishuSettingsCard from "../components/FeishuSettingsCard";
 import MobileWorkbenchCard from "../components/MobileWorkbenchCard";
 import MesaBuddy from "../components/MesaBuddy";
 import { MesaMark } from "../components/MesaMark";
+import { topbarQuickActionIcon } from "../components/TopbarQuickActions";
+import {
+  getTopbarQuickActionsSnapshot,
+  isDefaultTopbarQuickActions,
+  moveTopbarQuickAction,
+  resetTopbarQuickActions,
+  setTopbarQuickActions,
+  subscribeTopbarQuickActions,
+  toggleTopbarQuickAction,
+  TOPBAR_QUICK_ACTIONS,
+} from "../topbar-quick-actions";
 import { normalizeBuddyStyle, type BuddyStyle } from "../buddy-sprite";
 import RouteCheckCard from "../components/RouteCheckCard";
 import { formatNoProxyLines, normalizeNoProxyInput } from "../route-check";
@@ -2984,6 +2997,8 @@ export default function SettingsPage({
             onChange={(checked) => patch({ composerEffect: checked })}
           />
         </Row>
+
+        <TopbarQuickActionsSettingsCard light={isLightTheme(settings?.theme)} />
       </Section>
 
       <Section id="terminal" active={activeSection}>
@@ -5137,5 +5152,116 @@ export default function SettingsPage({
       </PaneSplit>
       {overlays}
     </PageFrame>
+  );
+}
+
+function TopbarQuickActionsSettingsCard({ light }: { light: boolean }) {
+  const enabledIds = useSyncExternalStore(
+    subscribeTopbarQuickActions,
+    getTopbarQuickActionsSnapshot,
+    getTopbarQuickActionsSnapshot,
+  );
+  const chromeHidden = useAppStore((s) => s.chromeHidden);
+  const orderedDefs = [
+    ...enabledIds
+      .map((id) => TOPBAR_QUICK_ACTIONS.find((a) => a.id === id))
+      .filter((a): a is (typeof TOPBAR_QUICK_ACTIONS)[number] => Boolean(a)),
+    ...TOPBAR_QUICK_ACTIONS.filter((a) => !enabledIds.includes(a.id)),
+  ];
+
+  return (
+    <Card
+      title="顶栏快捷操作"
+      hint="显示在右上角，右键任意图标也能随时勾选或调顺序；全部关闭即保持极简"
+      action={
+        !isDefaultTopbarQuickActions(enabledIds) ? (
+          <button
+            type="button"
+            className={`${ghostActionClass} shrink-0 text-xs`}
+            onClick={() => resetTopbarQuickActions()}
+          >
+            恢复默认
+          </button>
+        ) : undefined
+      }
+    >
+      <div className="divide-y divide-hairline/70">
+        {orderedDefs.map((item) => {
+          const idx = enabledIds.indexOf(item.id);
+          const selected = idx >= 0;
+          const Icon = topbarQuickActionIcon(item.id, { light, chromeHidden });
+          return (
+            <div
+              key={item.id}
+              className="flex min-h-11 items-center justify-between gap-3 py-2"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Icon
+                  size={15}
+                  strokeWidth={1.6}
+                  aria-hidden="true"
+                  className={`shrink-0 transition-colors ${
+                    selected ? "text-l2" : "text-l4"
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div
+                    className={`truncate text-xs font-medium transition-colors ${
+                      selected ? "text-l1" : "text-l3"
+                    }`}
+                  >
+                    {item.label}
+                  </div>
+                  <div className="truncate text-micro text-l4">{item.desc}</div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {selected && enabledIds.length > 1 && (
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      aria-label={`把${item.label}往前移`}
+                      title="往前移"
+                      disabled={idx === 0}
+                      onClick={() =>
+                        setTopbarQuickActions(
+                          moveTopbarQuickAction(enabledIds, item.id, -1),
+                        )
+                      }
+                      className="flex size-6 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
+                    >
+                      <ArrowUp size={12} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`把${item.label}往后移`}
+                      title="往后移"
+                      disabled={idx === enabledIds.length - 1}
+                      onClick={() =>
+                        setTopbarQuickActions(
+                          moveTopbarQuickAction(enabledIds, item.id, 1),
+                        )
+                      }
+                      className="flex size-6 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
+                    >
+                      <ArrowDown size={12} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+                <Toggle
+                  label={`在顶栏显示${item.label}`}
+                  checked={selected}
+                  onChange={() =>
+                    setTopbarQuickActions(
+                      toggleTopbarQuickAction(enabledIds, item.id),
+                    )
+                  }
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
   );
 }
