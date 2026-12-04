@@ -251,6 +251,11 @@ export async function startAppUpdateInstall(): Promise<void> {
   }
 }
 
+/** 读取当前安装错误（供一键更新胶囊在下载失败时自动弹出详情窗提示，不静默吞错） */
+export function getAppUpdateInstallError(): string | null {
+  return snapshot.error;
+}
+
 export function useAppUpdateInstall() {
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return { ...snap, install: startAppUpdateInstall };

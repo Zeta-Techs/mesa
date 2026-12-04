@@ -82,7 +82,12 @@ import {
   appUpdateRailTooltip,
   shouldRecheckAppUpdate,
 } from "./app-update";
-import { isAppUpdateInstallInFlight, useAppUpdateInstall } from "./app-update-install";
+import {
+  getAppUpdateInstallError,
+  isAppUpdateInstallInFlight,
+  startAppUpdateInstall,
+  useAppUpdateInstall,
+} from "./app-update-install";
 import UpdateProgressBar from "./components/UpdateProgressBar";
 import { useRouteWatch } from "./route-watch";
 import { bulkReadableItems, groupInbox, inboxHighestUrgency } from "./inbox";
@@ -119,7 +124,6 @@ import {
 } from "./hotkeys";
 import { NAV_ICONS } from "./navigation-icons";
 import { NAV_GROUPS } from "./navigation";
-import { MesaMark } from "./components/MesaMark";
 import { Modal } from "./components/Modal";
 import { isLightTheme } from "./themes";
 import ProjectTree, { TitlebarProjectChip } from "./components/ProjectTree";
@@ -464,10 +468,24 @@ function TopbarHelpControl({
           type="button"
           onClick={() => {
             onClose();
-            onOpenHelpDialog("update");
+            if (installing) {
+              onOpenHelpDialog("update");
+              return;
+            }
+            void startAppUpdateInstall().then(() => {
+              if (getAppUpdateInstallError()) onOpenHelpDialog("update");
+            });
           }}
-          title={updateTip ?? `Mesa v${appUpdateVersion} 可更新`}
-          aria-label={updateTip ?? `Mesa v${appUpdateVersion} 可更新`}
+          title={
+            installing
+              ? (updateTip ?? `正在更新 Mesa v${appUpdateVersion}`)
+              : `点击立即下载并安装 Mesa v${appUpdateVersion}`
+          }
+          aria-label={
+            installing
+              ? (updateTip ?? `正在更新 Mesa v${appUpdateVersion}`)
+              : `立即更新到 Mesa v${appUpdateVersion}`
+          }
           className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro font-medium tabular-nums transition-opacity hover:opacity-90 ${
             installing
               ? "bg-cta-pill text-cta-pill-text"
@@ -636,7 +654,6 @@ function RailLauncher({
     return combo ? comboLabel(combo) : "";
   };
   const settingsCombo = comboLabel("mod+,");
-  const isLight = isLightTheme(settings?.theme ?? "");
   const updateShort = appUpdateVersion
     ? appUpdateRailLabel(
         installing ? installPhase : null,
@@ -661,84 +678,125 @@ function RailLauncher({
         collapsed ? "px-1.5 py-2" : "px-2 py-2"
       }`}
     >
-      <RailTooltip
-        label={updateTip ?? "设置与工具"}
-        collapsed={collapsed}
-      >
-        <button
-          type="button"
-          data-rail-launcher
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label="设置与工具"
-          title={!collapsed && updateTip ? updateTip : undefined}
-          onClick={onToggle}
-          className={`flex items-center rounded-md text-left transition-colors ${
-            collapsed
-              ? "mx-auto size-9 justify-center"
-              : "h-9 w-full gap-2.5 px-2"
-          } ${
-            open || activeToolItem
-              ? "ccode-popover-row-active text-l1"
-              : "text-l1 hover:bg-hover"
-          }`}
+      {collapsed ? (
+        <RailTooltip
+          label={updateTip ?? "设置与工具"}
+          collapsed
         >
-          <span className="relative flex size-6 shrink-0 items-center justify-center rounded-md border border-hairline/85 bg-l1/[0.05]">
-            <MesaMark light={isLight} className="h-3 w-auto" />
+          <button
+            type="button"
+            data-rail-launcher
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-label="设置与工具"
+            onClick={onToggle}
+            className={`relative mx-auto flex size-9 items-center justify-center rounded-lg transition-colors ${
+              open || activeToolItem
+                ? "ccode-popover-row-active text-l1"
+                : "text-l2 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            <NAV_ICONS.settings
+              size={16}
+              strokeWidth={1.6}
+              aria-hidden="true"
+              className={open || activeToolItem ? "text-nav-accent" : ""}
+            />
             {appUpdateVersion && (
               <span
                 aria-hidden="true"
-                className={`absolute -right-0.5 -top-0.5 size-2 rounded-full border border-rail ${
+                className={`absolute right-1.5 top-1.5 size-2 rounded-full border border-rail ${
                   installing
                     ? "bg-cta animate-pulse motion-reduce:animate-none"
                     : "bg-ok-text"
                 }`}
               />
             )}
-          </span>
-          {!collapsed && (
-            <>
-              <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
-                <span className="text-sm font-medium text-l1">设置与工具</span>
-                {(activeToolItem || connectedHint) && (
-                  <span className="truncate text-micro text-l4">
-                    {activeToolItem ? activeToolItem.label : connectedHint}
-                  </span>
-                )}
-              </span>
-              {appUpdateVersion && updateShort && (
-                <span
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-micro font-medium tabular-nums ${
-                    installing
-                      ? "bg-cta-pill text-cta-pill-text"
-                      : "bg-ok text-ok-text"
-                  }`}
-                >
-                  {installing ? (
-                    <LoaderCircle
-                      size={10}
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                      className="animate-spin motion-reduce:animate-none"
-                    />
-                  ) : (
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
-                  )}
-                  {updateShort}
+          </button>
+        </RailTooltip>
+      ) : (
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            data-rail-launcher
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-label="设置与工具"
+            onClick={onToggle}
+            className={`flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-left transition-colors ${
+              open || activeToolItem
+                ? "ccode-popover-row-active text-l1"
+                : "text-l1 hover:bg-hover"
+            }`}
+          >
+            <NAV_ICONS.settings
+              size={15}
+              strokeWidth={1.6}
+              aria-hidden="true"
+              className={`shrink-0 ${open || activeToolItem ? "text-nav-accent" : "text-l2"}`}
+            />
+            <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
+              <span className="text-sm font-medium text-l1">设置与工具</span>
+              {!appUpdateVersion && (activeToolItem || connectedHint) && (
+                <span className="truncate text-micro text-l4">
+                  {activeToolItem ? activeToolItem.label : connectedHint}
                 </span>
               )}
-              <ChevronUp
-                size={13}
-                strokeWidth={1.6}
-                aria-hidden="true"
-                className={`shrink-0 text-l4 transition-transform duration-150 ${
-                  open ? "rotate-180 text-l2" : ""
-                }`}
-              />
-            </>
+            </span>
+            <ChevronUp
+              size={13}
+              strokeWidth={1.6}
+              aria-hidden="true"
+              className={`shrink-0 text-l4 transition-transform duration-150 ${
+                open ? "rotate-180 text-l2" : ""
+              }`}
+            />
+          </button>
+          {appUpdateVersion && updateShort && (
+            <button
+              type="button"
+              data-rail-update-pill
+              onClick={() => {
+                onClose();
+                if (installing) {
+                  onOpenHelpDialog("update");
+                  return;
+                }
+                void startAppUpdateInstall().then(() => {
+                  if (getAppUpdateInstallError()) onOpenHelpDialog("update");
+                });
+              }}
+              title={
+                installing
+                  ? `${updateTip ?? `正在更新 Mesa v${appUpdateVersion}`}（点击查看详情）`
+                  : `点击立即下载并安装 Mesa v${appUpdateVersion}`
+              }
+              aria-label={
+                installing
+                  ? (updateTip ?? `正在更新 Mesa v${appUpdateVersion}`)
+                  : `立即更新到 Mesa v${appUpdateVersion}`
+              }
+              className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-micro font-medium tabular-nums transition-all hover:brightness-110 ${
+                installing
+                  ? "bg-cta-pill text-cta-pill-text"
+                  : "bg-ok text-ok-text"
+              }`}
+            >
+              {installing ? (
+                <LoaderCircle
+                  size={10}
+                  strokeWidth={2.2}
+                  aria-hidden="true"
+                  className="animate-spin motion-reduce:animate-none"
+                />
+              ) : (
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
+              )}
+              {updateShort}
+            </button>
           )}
-        </button>
-      </RailTooltip>
+        </div>
+      )}
 
       {open && (
         <div
