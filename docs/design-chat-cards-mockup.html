@@ -1,0 +1,2745 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="neutral">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mesa 交互与显示卡片风格图鉴</title>
+<style>
+/* ============================================================================
+   Mesa 真实十四套主题令牌（与 src/App.css 同步）
+   七套深色 + 七套对应浅色；默认首装「极简灰蓝（neutral）」
+   ============================================================================ */
+:root {
+  color-scheme: dark;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "Microsoft YaHei", monospace;
+
+  /* 沉浸黑（midnight）作基础兜底 */
+  --color-rail: #0c0b09;
+  --color-canvas: #131210;
+  --color-rail2: #1a1917;
+  --color-strip: #1e1d1b;
+  --color-inset: #232220;
+  --color-raised: #2b2a28;
+  --color-rail-sel: #31302d;
+  --color-seg-sel: #373633;
+  --color-hairline: #31302d;
+  --color-field: #464542;
+  --color-hover: rgb(255 255 255 / 0.05);
+
+  --color-l1: #e9e6e2;
+  --color-l2: #bdbab4;
+  --color-l3: #95959a;
+  --color-l4: #6b6b72;
+
+  --color-cta: #faa8d4;
+  --color-cta-text: #2a1220;
+  --color-cta-bd: #b06a8e;
+  --color-cta-pill: #3a1f2e;
+  --color-cta-pill-text: #faa8d4;
+
+  --color-done: #65a383;
+  --color-ok: color-mix(in srgb, var(--color-done) 14%, var(--color-canvas));
+  --color-ok-text: var(--color-done);
+  --color-err: #381e24;
+  --color-err-text: #f07070;
+  --color-warn-text: #d4a759;
+  --color-warn: color-mix(in srgb, var(--color-warn-text) 14%, var(--color-canvas));
+  --color-link: #6ea8f0;
+
+  --color-mesa-amber: #f5b83d;
+  --color-mesa-amber-ink: #1d1608;
+
+  /* 聊天三层 & 内容井（与 App.css 同一公式） */
+  --color-chat-bubble: color-mix(in oklab, var(--color-canvas), var(--color-l1) 4.5%);
+  --color-composer: color-mix(in oklab, var(--color-canvas), var(--color-l1) 7%);
+  --color-composer-edge: color-mix(in oklab, var(--color-canvas), var(--color-l1) 13%);
+  --color-well: color-mix(in srgb, var(--color-canvas) 65%, var(--color-raised));
+
+  --color-diff-add-bg: color-mix(in srgb, #4cc38a 13%, transparent);
+  --color-diff-add-fg: #4cc38a;
+  --color-diff-del-bg: color-mix(in srgb, #f07070 13%, transparent);
+  --color-diff-del-fg: #f07070;
+
+  /* 图表数据色（克制低饱和，深浅自适应） */
+  --chart-1: var(--color-mesa-amber);
+  --chart-2: #6298d4;
+  --chart-3: var(--color-ok-text);
+  --chart-4: #b589d6;
+
+  --radius-card: 12px;
+  --radius-inner: 8px;
+  --radius-btn: 7px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-theme="neutral"] {
+  --color-rail: #0d0d0d; --color-rail2: #161616; --color-rail-sel: #262626;
+  --color-strip: #1c1c1c; --color-canvas: #111111; --color-inset: #212121;
+  --color-raised: #272727; --color-seg-sel: #2b2b2b; --color-hairline: #2c2c2c; --color-field: #383838;
+  --color-l1: #e5e5e5; --color-l2: #c2c2c2; --color-l3: #989898; --color-l4: #6e6e6e;
+  --color-cta: #376da8; --color-cta-text: #f2f6fb; --color-cta-bd: #285280;
+  --color-cta-pill: #152b44; --color-cta-pill-text: #7daae0;
+  --color-done: #5c987a;
+}
+[data-theme="ayu"] {
+  --color-rail: #0d0b08; --color-rail2: #1b1815; --color-rail-sel: #312d29;
+  --color-strip: #1e1b18; --color-canvas: #15130f; --color-inset: #23211d;
+  --color-raised: #2c2925; --color-seg-sel: #35322d; --color-hairline: #2c2a26; --color-field: #413f3c;
+  --color-l1: #e5e0d9; --color-l2: #c5bfb6; --color-l3: #928c84; --color-l4: #6b675f;
+  --color-cta: #f5b83d; --color-cta-text: #1d1608; --color-cta-bd: #855d00;
+  --color-cta-pill: #3a2b0f; --color-cta-pill-text: #ffc65d;
+  --color-done: #7fa56a;
+}
+[data-theme="terracotta"] {
+  --color-rail: #0f0f0e; --color-rail2: #1d1d1b; --color-rail-sel: #333330;
+  --color-strip: #21211f; --color-canvas: #181816; --color-inset: #262624;
+  --color-raised: #2e2e2b; --color-seg-sel: #383834; --color-hairline: #2f2f2c; --color-field: #454542;
+  --color-l1: #e5e4e3; --color-l2: #c5c4c0; --color-l3: #91918b; --color-l4: #6b6a67;
+  --color-cta: #cc7d5e; --color-cta-text: #f9f9f7; --color-cta-bd: #8f4f38;
+  --color-cta-pill: #3d211a; --color-cta-pill-text: #eda586;
+  --color-done: #6d9a6f;
+}
+[data-theme="mocha"] {
+  --color-rail: #19191c; --color-rail2: #232428; --color-rail-sel: #303035;
+  --color-strip: #28282c; --color-canvas: #1f1f23; --color-inset: #2d2d32;
+  --color-raised: #34343a; --color-seg-sel: #38393f; --color-hairline: #36363c; --color-field: #404045;
+  --color-l1: #e4e8f1; --color-l2: #bec2cf; --color-l3: #8e92a2; --color-l4: #686c7a;
+  --color-cta: #cba6f7; --color-cta-text: #2a1b3d; --color-cta-bd: #6b4d94;
+  --color-cta-pill: #2e2145; --color-cta-pill-text: #d3b3fa;
+  --color-done: #63a48c;
+}
+[data-theme="dracula"] {
+  --color-rail: #202024; --color-rail2: #2f2f33; --color-rail-sel: #3f4045;
+  --color-strip: #343539; --color-canvas: #2a2b2f; --color-inset: #3a3b3f;
+  --color-raised: #404146; --color-seg-sel: #44454a; --color-hairline: #45454b; --color-field: #4b4b51;
+  --color-l1: #f5f7ff; --color-l2: #d5d7e1; --color-l3: #9a9ca7; --color-l4: #72747e;
+  --color-cta: #ff79c6; --color-cta-text: #38102a; --color-cta-bd: #a64a80;
+  --color-cta-pill: #401a35; --color-cta-pill-text: #ff8fd0;
+  --color-done: #54b890;
+}
+[data-theme="shadcn"] {
+  --color-rail: #0e1014; --color-rail2: #13161c; --color-rail-sel: #232c3c;
+  --color-strip: #1a2230; --color-canvas: #12141a; --color-inset: #202938;
+  --color-raised: #252f41; --color-seg-sel: #293447; --color-hairline: #2b323f; --color-field: #363e4e;
+  --color-l1: #e4e4e7; --color-l2: #c2c2c9; --color-l3: #878794; --color-l4: #62626c;
+  --color-cta: #ff5c5c; --color-cta-text: #3d0f0f; --color-cta-bd: #a83232;
+  --color-cta-pill: #3d1414; --color-cta-pill-text: #ff8080;
+  --color-done: #4c9d7d;
+}
+
+/* 七套浅色 */
+[data-theme$="-light"] {
+  color-scheme: light;
+  --color-hover: rgb(0 0 0 / 0.045);
+  --color-mesa-amber: #e39a1c;
+  --color-chat-bubble: color-mix(in oklab, var(--color-canvas), var(--color-l1) 5%);
+  --color-composer: #ffffff;
+  --color-composer-edge: color-mix(in oklab, var(--color-canvas), var(--color-l1) 14%);
+  --color-ok: #e2efe9; --color-ok-text: #286e53;
+  --color-err: #fbe3e6; --color-err-text: #b02a42;
+  --color-warn: #fdf1cd; --color-warn-text: #8a6100;
+  --color-diff-add-bg: #d9f2e2; --color-diff-add-fg: #177245;
+  --color-diff-del-bg: #fbe3e6; --color-diff-del-fg: #b02a42;
+  --color-link: #2463c4;
+  --chart-1: #d4880f;
+  --chart-2: #2f69b0;
+  --chart-3: #286e53;
+  --chart-4: #7b4db5;
+}
+[data-theme="neutral-light"] {
+  --color-rail: #e4e4e4; --color-rail2: #f1f1f1; --color-rail-sel: #dedede;
+  --color-strip: #f6f6f6; --color-canvas: #ededed; --color-inset: #fafafa;
+  --color-raised: #ffffff; --color-seg-sel: #d0d0d0; --color-hairline: #d6d6d6; --color-field: #bababa;
+  --color-l1: #161616; --color-l2: #3a3a3a; --color-l3: #6e6e6e; --color-l4: #9d9d9d;
+  --color-cta: #2e5d91; --color-cta-text: #ffffff; --color-cta-bd: #224872;
+  --color-cta-pill: #dce7f4; --color-cta-pill-text: #224872;
+  --color-done: #3a7d60;
+}
+[data-theme="ayu-light"] {
+  --color-rail: #e7e2db; --color-rail2: #f6f2e9; --color-rail-sel: #e1dcd3;
+  --color-strip: #fbf5ed; --color-canvas: #f2eee5; --color-inset: #fefaf6;
+  --color-raised: #ffffff; --color-seg-sel: #d2cdc3; --color-hairline: #dad4cc; --color-field: #bab4aa;
+  --color-l1: #2a2119; --color-l2: #443a31; --color-l3: #7b7068; --color-l4: #a79f98;
+  --color-cta: #e39a1c; --color-cta-text: #241a02; --color-cta-bd: #ab7000;
+  --color-cta-pill: #fce4c5; --color-cta-pill-text: #7e5000;
+  --color-done: #4f7a3a;
+}
+[data-theme="midnight-light"] {
+  --color-rail: #e5e5dd; --color-rail2: #f2f2ee; --color-rail-sel: #ddd9d1;
+  --color-strip: #f6f6f4; --color-canvas: #edede9; --color-inset: #fbfbf9;
+  --color-raised: #ffffff; --color-seg-sel: #cfcbc2; --color-hairline: #d4d1c8; --color-field: #b8b4a8;
+  --color-l1: #1a1814; --color-l2: #3f3c36; --color-l3: #6f6b62; --color-l4: #9a958b;
+  --color-cta: #c2447f; --color-cta-text: #ffffff; --color-cta-bd: #a33368;
+  --color-cta-pill: #f6d7e6; --color-cta-pill-text: #a33368;
+  --color-done: #2e7d5f;
+}
+[data-theme="terracotta-light"] {
+  --color-rail: #ebe3db; --color-rail2: #f5f1ed; --color-rail-sel: #e0d9d3;
+  --color-strip: #f8f6f3; --color-canvas: #f2ece7; --color-inset: #fefaf6;
+  --color-raised: #ffffff; --color-seg-sel: #d3cbc3; --color-hairline: #d8d1ca; --color-field: #bcb3a9;
+  --color-l1: #211d1a; --color-l2: #453f3a; --color-l3: #7a726b; --color-l4: #a49b92;
+  --color-cta: #b25a3c; --color-cta-text: #ffffff; --color-cta-bd: #8f4f38;
+  --color-cta-pill: #f3ddd2; --color-cta-pill-text: #8f4f38;
+  --color-done: #4a7d4f;
+}
+[data-theme="mocha-light"] {
+  --color-rail: #e2e0e6; --color-rail2: #f2f0f4; --color-rail-sel: #d7d4de;
+  --color-strip: #f6f5f8; --color-canvas: #edecf0; --color-inset: #fbfafb;
+  --color-raised: #ffffff; --color-seg-sel: #c8c5d0; --color-hairline: #cfccd5; --color-field: #ada9b7;
+  --color-l1: #2c2b35; --color-l2: #3d3b47; --color-l3: #6e6d78; --color-l4: #9c9aa4;
+  --color-cta: #8839ef; --color-cta-text: #ffffff; --color-cta-bd: #6d2bd0;
+  --color-cta-pill: #e6d6fb; --color-cta-pill-text: #6d2bd0;
+  --color-done: #3f7d6a;
+}
+[data-theme="dracula-light"] {
+  --color-rail: #e7e2ef; --color-rail2: #f3f1f7; --color-rail-sel: #e0dae9;
+  --color-strip: #f7f5fa; --color-canvas: #efecf5; --color-inset: #fbfafc;
+  --color-raised: #ffffff; --color-seg-sel: #d0c9de; --color-hairline: #d5cfe0; --color-field: #b7aec6;
+  --color-l1: #241f31; --color-l2: #403a4e; --color-l3: #716a80; --color-l4: #9d97ab;
+  --color-cta: #d6336c; --color-cta-text: #ffffff; --color-cta-bd: #b02855;
+  --color-cta-pill: #f6d8e4; --color-cta-pill-text: #a02850;
+  --color-done: #2f8a63;
+}
+[data-theme="shadcn-light"] {
+  --color-rail: #dde3ee; --color-rail2: #eef1f6; --color-rail-sel: #d0d7e4;
+  --color-strip: #f3f5f9; --color-canvas: #e8ecf3; --color-inset: #fafbfc;
+  --color-raised: #ffffff; --color-seg-sel: #c5cddb; --color-hairline: #cdd3de; --color-field: #aeb6c4;
+  --color-l1: #101828; --color-l2: #344054; --color-l3: #667085; --color-l4: #98a2b3;
+  --color-cta: #dc2626; --color-cta-text: #ffffff; --color-cta-bd: #a83232;
+  --color-cta-pill: #fadcdc; --color-cta-pill-text: #a83232;
+  --color-done: #2c7d5c;
+}
+
+/* ============================================================================
+   全局基础与页面外壳
+   ============================================================================ */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--color-canvas);
+  color: var(--color-l1);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 180ms var(--ease), color 180ms var(--ease);
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+a { color: var(--color-link); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 0.5px; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--color-l3); }
+.dim { color: var(--color-l4); }
+.ico { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.ico-sm { width: 12px; height: 12px; }
+
+/* 顶栏（仿 Mesa 极简顶条，吸顶随时切主题） */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: color-mix(in srgb, var(--color-rail2) 86%, transparent);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border-bottom: 0.5px solid var(--color-hairline);
+}
+.topbar-in {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  color: var(--color-l1);
+}
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+}
+.brand-sub {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-l3);
+  background: var(--color-raised);
+  padding: 1px 7px;
+  border-radius: 99px;
+}
+.theme-dock {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.swatch-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--color-inset);
+  padding: 3px;
+  border-radius: 9px;
+  border: 0.5px solid var(--color-hairline);
+}
+.swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--color-l3);
+  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+.swatch-btn:hover { background: var(--color-hover); color: var(--color-l1); }
+.swatch-btn.active {
+  background: var(--color-seg-sel);
+  color: var(--color-l1);
+  font-weight: 500;
+}
+.swatch-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  flex: none;
+  border: 0.5px solid rgb(128 128 128 / 0.35);
+}
+.mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--color-inset);
+  padding: 3px;
+  border-radius: 9px;
+  border: 0.5px solid var(--color-hairline);
+}
+.mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--color-l3);
+  font-size: 11.5px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+.mode-btn.active {
+  background: var(--color-seg-sel);
+  color: var(--color-l1);
+  font-weight: 500;
+}
+
+/* 主体双栏布局（左安静导航 + 右对话比例展区） */
+.shell {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 24px 20px 96px;
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+.sidenav {
+  position: sticky;
+  top: 68px;
+  padding: 4px 0;
+  max-height: calc(100vh - 88px);
+  overflow-y: auto;
+}
+.nav-group { margin-bottom: 16px; }
+.nav-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-l4);
+  padding: 0 10px 5px;
+  letter-spacing: 0.02em;
+}
+.sidenav a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5.5px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--color-l3);
+  text-decoration: none;
+  position: relative;
+  transition: background-color 130ms var(--ease), color 130ms var(--ease);
+}
+.sidenav a:hover { background: var(--color-hover); color: var(--color-l1); }
+.sidenav a.active {
+  background: var(--color-rail-sel);
+  color: var(--color-l1);
+  font-weight: 500;
+}
+.sidenav a.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--color-mesa-amber);
+}
+.nav-num {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--color-l4);
+  width: 16px;
+}
+
+/* 内容主列：贴近 Mesa 聊天流真实阅读宽度 */
+.content {
+  min-width: 0;
+  max-width: 820px;
+}
+.hero {
+  padding-bottom: 24px;
+  margin-bottom: 28px;
+  border-bottom: 0.5px solid var(--color-hairline);
+}
+.hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--color-l3);
+  margin-bottom: 10px;
+}
+.amber-bar {
+  display: inline-block;
+  width: 12px;
+  height: 3.5px;
+  border-radius: 1.5px;
+  background: var(--color-mesa-amber);
+}
+.hero h1 {
+  margin: 0 0 8px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--color-l1);
+}
+.hero p {
+  margin: 0;
+  color: var(--color-l2);
+  font-size: 13.5px;
+  max-width: 660px;
+}
+
+/* 分节标题 */
+.sec {
+  scroll-margin-top: 72px;
+  margin-bottom: 42px;
+}
+.sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.sec-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-l1);
+}
+.sec-idx {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-l4);
+  font-weight: 500;
+}
+.sec-desc {
+  margin: -6px 0 14px;
+  font-size: 12.5px;
+  color: var(--color-l3);
+}
+.kind-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--color-raised);
+  color: var(--color-l3);
+}
+.kind-badge.amber {
+  background: color-mix(in srgb, var(--color-mesa-amber) 14%, var(--color-canvas));
+  color: var(--color-mesa-amber);
+}
+[data-theme$="-light"] .kind-badge.amber {
+  background: color-mix(in srgb, var(--color-mesa-amber) 16%, var(--color-raised));
+  color: #9a6200;
+}
+.kind-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: currentColor;
+}
+
+/* ============================================================================
+   Mesa 三种核心卡片壳子（设计体系核心）
+   1) .mesa-card      显示卡（只看/可复制，ccode-well 底 + 0.5px hairline）
+   2) .mesa-interact  交互卡（等你点/回传 AI，composer 底 + 顶部 1px 琥珀微光）
+   3) .mesa-widget    自由互动小工具卡（含顶栏条，可一键放大到右栏）
+   ============================================================================ */
+.mesa-card {
+  background: var(--color-well);
+  border: 0.5px solid var(--color-hairline);
+  border-radius: var(--radius-card);
+  padding: 16px;
+}
+.mesa-interact {
+  background: var(--color-composer);
+  border: 1px solid var(--color-composer-edge);
+  border-radius: var(--radius-card);
+  padding: 16px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-mesa-amber) 34%, transparent);
+}
+[data-theme$="-light"] .mesa-interact {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-mesa-amber) 48%, transparent),
+    inset 0 -1px 0 rgb(0 0 0 / 0.03);
+}
+.mesa-widget {
+  background: var(--color-well);
+  border: 0.5px solid var(--color-hairline);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+.widget-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  background: var(--color-strip);
+  border-bottom: 0.5px solid var(--color-hairline);
+  font-size: 12px;
+}
+.widget-bar-l {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-l2);
+  font-weight: 500;
+}
+.widget-body { padding: 16px; }
+
+/* 卡片内部通用头栏 / 分隔 / 嵌套井 */
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.card-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-l1);
+}
+.card-sub {
+  font-size: 11.5px;
+  color: var(--color-l3);
+}
+.inner-cell {
+  background: var(--color-canvas);
+  border: 0.5px solid var(--color-hairline);
+  border-radius: var(--radius-inner);
+  padding: 12px;
+}
+[data-theme$="-light"] .inner-cell {
+  background: var(--color-inset);
+}
+
+/* 统一按钮档位（对齐 Mesa PageFrame + ChatDecisionCard） */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-btn);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 0.5px solid transparent;
+  transition: background-color 130ms var(--ease), border-color 130ms var(--ease), opacity 130ms var(--ease), transform 120ms var(--ease);
+}
+.btn:active:not(:disabled) { transform: scale(0.98); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary {
+  background: var(--color-l1);
+  color: var(--color-canvas);
+}
+.btn-primary:hover:not(:disabled) { opacity: 0.88; }
+.btn-amber {
+  background: var(--color-mesa-amber);
+  color: var(--color-mesa-amber-ink);
+  font-weight: 600;
+}
+.btn-amber:hover:not(:disabled) { opacity: 0.9; }
+.btn-sec {
+  background: color-mix(in srgb, var(--color-canvas) 55%, transparent);
+  border-color: var(--color-hairline);
+  color: var(--color-l2);
+}
+.btn-sec:hover:not(:disabled) {
+  border-color: var(--color-field);
+  background: var(--color-hover);
+  color: var(--color-l1);
+}
+.btn-ghost {
+  background: transparent;
+  color: var(--color-l3);
+  padding: 0 8px;
+}
+.btn-ghost:hover:not(:disabled) { background: var(--color-hover); color: var(--color-l1); }
+.btn-deny {
+  background: transparent;
+  color: var(--color-l3);
+  padding: 0 8px;
+}
+.btn-deny:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-err-text) 12%, transparent);
+  color: var(--color-err-text);
+}
+.kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  opacity: 0.65;
+  margin-left: 2px;
+}
+
+/* 统一标签 / 分段切换 */
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--color-canvas);
+  border: 0.5px solid var(--color-hairline);
+  padding: 2px;
+  border-radius: 8px;
+}
+[data-theme$="-light"] .seg { background: var(--color-rail2); }
+.seg button {
+  border: 0;
+  background: transparent;
+  color: var(--color-l3);
+  font-size: 11.5px;
+  padding: 3.5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 130ms var(--ease), color 130ms var(--ease);
+}
+.seg button:hover { color: var(--color-l1); }
+.seg button.on {
+  background: var(--color-raised);
+  color: var(--color-l1);
+  font-weight: 500;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  padding: 1.5px 8px;
+  border-radius: 99px;
+  background: var(--color-raised);
+  color: var(--color-l2);
+}
+.pill .dot { width: 5.5px; height: 5.5px; border-radius: 99px; }
+.pill-ok { background: var(--color-ok); color: var(--color-ok-text); }
+.pill-warn { background: var(--color-warn); color: var(--color-warn-text); }
+.pill-err { background: var(--color-err); color: var(--color-err-text); }
+
+/* 期刊指标胶囊（严格按 design-system.md 15%淡底 + 30%细边） */
+.j-tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 5px;
+  line-height: 1.5;
+}
+.j-q1 {
+  color: var(--color-mesa-amber);
+  background: color-mix(in srgb, var(--color-mesa-amber) 14%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--color-mesa-amber) 32%, transparent);
+}
+[data-theme$="-light"] .j-q1 { color: #9a6200; }
+.j-q2 {
+  color: var(--color-ok-text);
+  background: color-mix(in srgb, var(--color-ok-text) 14%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--color-ok-text) 30%, transparent);
+}
+.j-if {
+  color: var(--color-l2);
+  background: var(--color-inset);
+  border: 0.5px solid var(--color-hairline);
+}
+
+/* 栅格辅助 */
+.g2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.g3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.g4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+
+/* 表格（去网格化，仅保留 0.5px 行间细线） */
+.mesa-table-wrap { overflow-x: auto; }
+.mesa-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.mesa-table th {
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-l3);
+  padding: 7px 10px;
+  border-bottom: 0.5px solid var(--color-hairline);
+  white-space: nowrap;
+}
+.mesa-table td {
+  padding: 9px 10px;
+  border-bottom: 0.5px solid color-mix(in srgb, var(--color-hairline) 75%, transparent);
+  color: var(--color-l2);
+  vertical-align: top;
+}
+.mesa-table tr:last-child td { border-bottom: 0; }
+.mesa-table td.strong { color: var(--color-l1); font-weight: 500; }
+.mesa-table tr.rec-row td {
+  background: color-mix(in srgb, var(--color-mesa-amber) 7%, transparent);
+}
+.mesa-table tr.rec-row td:first-child {
+  box-shadow: inset 2px 0 0 var(--color-mesa-amber);
+}
+
+/* 00 三大卡族语法对比 */
+.anatomy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.anatomy-card .meta {
+  font-size: 11.5px;
+  color: var(--color-l3);
+  line-height: 1.55;
+}
+.anatomy-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--color-l4);
+}
+
+/* 01 指标卡与折线/柱状图 */
+.kpi-card {
+  background: var(--color-well);
+  border: 0.5px solid var(--color-hairline);
+  border-radius: 10px;
+  padding: 12px 13px;
+}
+.kpi-label { font-size: 11.5px; color: var(--color-l3); }
+.kpi-val {
+  font-family: var(--font-mono);
+  font-size: 21px;
+  font-weight: 600;
+  color: var(--color-l1);
+  margin: 4px 0 3px;
+  letter-spacing: -0.02em;
+}
+.kpi-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+.delta-up { color: var(--color-ok-text); }
+.delta-warn { color: var(--color-warn-text); }
+.chart-wrap { position: relative; }
+.chart-tip {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  background: var(--color-raised);
+  border: 0.5px solid var(--color-field);
+  border-radius: 7px;
+  padding: 6px 9px;
+  font-size: 11.5px;
+  color: var(--color-l1);
+  transition: opacity 110ms var(--ease);
+  white-space: nowrap;
+  z-index: 5;
+}
+.chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 11.5px;
+  color: var(--color-l3);
+  margin-top: 8px;
+}
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-line { width: 12px; height: 2.5px; border-radius: 2px; }
+
+/* 02 推荐高亮条 & 轮播卡 */
+.rec-banner {
+  margin-top: 12px;
+  padding: 11px 13px;
+  border-radius: var(--radius-inner);
+  background: color-mix(in srgb, var(--color-mesa-amber) 8%, var(--color-canvas));
+  border: 0.5px solid color-mix(in srgb, var(--color-mesa-amber) 28%, var(--color-hairline));
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.rec-bar {
+  width: 3px;
+  align-self: stretch;
+  border-radius: 2px;
+  background: var(--color-mesa-amber);
+  flex: none;
+}
+.carousel-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 0.5px solid var(--color-hairline);
+  background: transparent;
+  color: var(--color-l2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.icon-btn:hover { background: var(--color-hover); color: var(--color-l1); border-color: var(--color-field); }
+
+/* 03 步骤清单 & 时间线 */
+.step-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.step-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-inner);
+  border: 0.5px solid transparent;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease), border-color 120ms var(--ease);
+}
+.step-row:hover { background: var(--color-hover); }
+.step-row.done { opacity: 0.65; }
+.step-row.done .step-name { text-decoration: line-through; color: var(--color-l3); }
+.step-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 0.5px solid var(--color-field);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-l3);
+  margin-top: 1px;
+  flex: none;
+  transition: background-color 130ms var(--ease), border-color 130ms var(--ease), color 130ms var(--ease);
+}
+.step-row.done .step-num {
+  background: var(--color-ok);
+  border-color: color-mix(in srgb, var(--color-ok-text) 40%, transparent);
+  color: var(--color-ok-text);
+}
+.step-name { font-size: 13px; font-weight: 500; color: var(--color-l1); }
+.step-detail { font-size: 12px; color: var(--color-l3); margin-top: 2px; }
+.progress-track {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--color-hairline);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--color-ok-text);
+  transition: width 220ms var(--ease);
+}
+
+.timeline {
+  position: relative;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.timeline::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 7px;
+  bottom: 7px;
+  width: 1px;
+  background: var(--color-hairline);
+}
+.tl-item { position: relative; }
+.tl-dot {
+  position: absolute;
+  left: -19px;
+  top: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 99px;
+  background: var(--color-canvas);
+  border: 1.5px solid var(--color-l4);
+}
+.tl-item.done .tl-dot { background: var(--color-ok-text); border-color: var(--color-ok-text); }
+.tl-item.now .tl-dot {
+  background: var(--color-mesa-amber);
+  border-color: var(--color-mesa-amber);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-mesa-amber) 22%, transparent);
+}
+.tl-title { font-size: 13px; font-weight: 500; color: var(--color-l1); display: flex; align-items: center; gap: 8px; }
+.tl-meta { font-size: 12px; color: var(--color-l3); margin-top: 2px; }
+
+/* 04 草稿对照 & 翻译卡 */
+.draft-box {
+  background: var(--color-canvas);
+  border: 0.5px solid var(--color-hairline);
+  border-radius: var(--radius-inner);
+  padding: 12px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--color-l2);
+  white-space: pre-wrap;
+  margin: 10px 0;
+}
+[data-theme$="-light"] .draft-box { background: var(--color-inset); }
+.trans-text { font-size: 15px; font-weight: 500; color: var(--color-l1); line-height: 1.6; margin: 6px 0 4px; }
+.trans-phon { font-size: 12px; color: var(--color-l3); font-family: var(--font-mono); }
+
+/* 05 文献卡、链接卡、成品交付卡 */
+.paper-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.paper-title { font-size: 13.5px; font-weight: 600; color: var(--color-l1); line-height: 1.45; }
+.paper-authors { font-size: 12px; color: var(--color-l3); }
+.paper-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.link-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-decoration: none;
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+.link-card:hover {
+  text-decoration: none;
+  border-color: var(--color-field);
+  background: color-mix(in srgb, var(--color-well) 70%, var(--color-raised));
+}
+.link-host { font-family: var(--font-mono); font-size: 11px; color: var(--color-l4); display: flex; align-items: center; justify-content: space-between; }
+.link-name { font-size: 13px; font-weight: 600; color: var(--color-l1); }
+.link-desc { font-size: 12px; color: var(--color-l3); }
+
+/* 06 交互示意图 */
+.diag-node { cursor: pointer; transition: opacity 150ms var(--ease); }
+.diag-node:hover { opacity: 0.92; }
+.diag-note {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-inner);
+  background: var(--color-canvas);
+  border: 0.5px solid var(--color-hairline);
+  font-size: 12.5px;
+  color: var(--color-l2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+[data-theme$="-light"] .diag-note { background: var(--color-inset); }
+
+/* 07 交互提问卡（单选 / 多选 / 下拉 / 滑块 / 日期 / 输入） */
+.opt-list { display: flex; flex-direction: column; gap: 6px; }
+.opt-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-inner);
+  border: 0.5px solid var(--color-hairline);
+  background: color-mix(in srgb, var(--color-canvas) 50%, transparent);
+  cursor: pointer;
+  transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
+}
+.opt-item:hover { background: var(--color-hover); border-color: var(--color-field); }
+.opt-item.selected {
+  border-color: color-mix(in srgb, var(--color-mesa-amber) 55%, var(--color-hairline));
+  background: color-mix(in srgb, var(--color-mesa-amber) 8%, var(--color-canvas));
+}
+.opt-radio {
+  width: 15px;
+  height: 15px;
+  border-radius: 99px;
+  border: 1.5px solid var(--color-field);
+  margin-top: 2px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.opt-item.selected .opt-radio {
+  border-color: var(--color-mesa-amber);
+}
+.opt-item.selected .opt-radio::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--color-mesa-amber);
+}
+.opt-key {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--color-l4);
+  margin-left: auto;
+}
+.chip-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  border: 0.5px solid var(--color-hairline);
+  background: transparent;
+  color: var(--color-l2);
+  cursor: pointer;
+  transition: background-color 120ms var(--ease), border-color 120ms var(--ease), color 120ms var(--ease);
+}
+.chip-btn:hover { background: var(--color-hover); color: var(--color-l1); }
+.chip-btn.on {
+  background: color-mix(in srgb, var(--color-mesa-amber) 14%, var(--color-canvas));
+  border-color: color-mix(in srgb, var(--color-mesa-amber) 50%, var(--color-hairline));
+  color: var(--color-l1);
+  font-weight: 500;
+}
+.field-input, .field-select, .field-area {
+  width: 100%;
+  background: var(--color-canvas);
+  border: 0.5px solid var(--color-field);
+  border-radius: var(--radius-btn);
+  padding: 7px 10px;
+  font-size: 12.5px;
+  color: var(--color-l1);
+  outline: none;
+  transition: border-color 130ms var(--ease);
+}
+[data-theme$="-light"] .field-input,
+[data-theme$="-light"] .field-select,
+[data-theme$="-light"] .field-area { background: var(--color-inset); }
+.field-input:focus, .field-select:focus, .field-area:focus {
+  border-color: var(--color-mesa-amber);
+}
+.field-area { min-height: 68px; resize: vertical; line-height: 1.6; }
+.field-label { display: block; font-size: 11.5px; color: var(--color-l3); margin-bottom: 5px; }
+
+/* 精致自定义滑块 */
+input[type="range"].mesa-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--color-hairline);
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"].mesa-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 99px;
+  background: var(--color-mesa-amber);
+  border: 2px solid var(--color-canvas);
+  cursor: pointer;
+}
+input[type="range"].mesa-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 99px;
+  background: var(--color-mesa-amber);
+  border: 2px solid var(--color-canvas);
+  cursor: pointer;
+}
+.card-foot {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.receipt {
+  margin-top: 12px;
+  padding: 8px 11px;
+  border-radius: var(--radius-inner);
+  background: var(--color-ok);
+  color: var(--color-ok-text);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* 08 小测验 */
+.quiz-opt {
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: var(--radius-inner);
+  border: 0.5px solid var(--color-hairline);
+  background: color-mix(in srgb, var(--color-canvas) 55%, transparent);
+  color: var(--color-l1);
+  font-size: 12.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
+}
+.quiz-opt:hover:not(:disabled) { border-color: var(--color-field); background: var(--color-hover); }
+.quiz-opt.ok { border-color: var(--color-ok-text); background: var(--color-ok); color: var(--color-ok-text); }
+.quiz-opt.bad { border-color: var(--color-err-text); background: var(--color-err); color: var(--color-err-text); }
+
+/* 10 配比 / 份量缩放 */
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--color-canvas);
+  border: 0.5px solid var(--color-hairline);
+  border-radius: 8px;
+  padding: 2px;
+}
+[data-theme$="-light"] .stepper { background: var(--color-inset); }
+.stepper button {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-l1);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.stepper button:hover { background: var(--color-hover); }
+.stepper span { padding: 0 8px; font-size: 12.5px; font-weight: 600; color: var(--color-l1); }
+
+/* 11 地点示意图（去花哨，用极简网格与坐标针） */
+.mesa-map {
+  position: relative;
+  height: 168px;
+  border-radius: var(--radius-inner);
+  background: var(--color-canvas);
+  border: 0.5px solid var(--color-hairline);
+  overflow: hidden;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--color-hairline) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-hairline) 55%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+.map-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 99px;
+  background: var(--color-raised);
+  border: 0.5px solid var(--color-field);
+  color: var(--color-l1);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 130ms var(--ease), transform 130ms var(--ease);
+}
+.map-pin:hover, .map-pin.active {
+  border-color: var(--color-mesa-amber);
+  transform: translate(-50%, -50%) scale(1.04);
+}
+.map-pin .pin-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--color-mesa-amber);
+}
+
+/* 12 真实聊天流实景模拟 */
+.chat-stage {
+  background: var(--color-canvas);
+  border: 0.5px solid var(--color-hairline);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.chat-stage-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: var(--color-strip);
+  border-bottom: 0.5px solid var(--color-hairline);
+  font-size: 12px;
+  color: var(--color-l2);
+}
+.chat-stage-body {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.user-bubble {
+  align-self: flex-end;
+  max-width: 78%;
+  background: var(--color-chat-bubble);
+  color: var(--color-l1);
+  padding: 8px 13px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.ai-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ai-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--color-l3);
+}
+.ai-text { margin: 0; font-size: 13px; color: var(--color-l1); line-height: 1.7; }
+.chat-composer-mock {
+  margin: 0 20px 16px;
+  background: var(--color-composer);
+  border: 1px solid var(--color-composer-edge);
+  border-radius: 12px;
+  padding: 10px 12px 8px;
+}
+.composer-input-row {
+  font-size: 12.5px;
+  color: var(--color-l4);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.caret-blink {
+  display: inline-block;
+  width: 2px;
+  height: 14px;
+  background: var(--color-mesa-amber);
+  animation: blink 1.1s steps(2, start) infinite;
+}
+@keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.15; } }
+.composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--color-l3);
+}
+.composer-chips { display: flex; align-items: center; gap: 8px; }
+.send-block {
+  width: 26px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--color-mesa-amber);
+  color: var(--color-mesa-amber-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* 响应式 */
+@media (max-width: 920px) {
+  .shell { grid-template-columns: 1fr; gap: 18px; padding-top: 16px; }
+  .sidenav {
+    position: static;
+    max-height: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-bottom: 12px;
+    border-bottom: 0.5px solid var(--color-hairline);
+  }
+  .nav-group { display: contents; }
+  .nav-label { display: none; }
+  .sidenav a { padding: 4px 9px; border: 0.5px solid var(--color-hairline); }
+  .sidenav a.active::before { display: none; }
+  .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .g2, .g3 { grid-template-columns: 1fr; }
+  .topbar-in { padding: 10px 14px; }
+  .swatch-btn span.sname { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+
+<!-- 顶栏：Mesa 标志 + 真实 14 套主题实时切换 -->
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="232 284 708 456" height="15" overflow="visible">
+          <path d="M232 740 V284 H356 L512 512 L668 284 H792 V740 H672 V474 L548 652 H476 L352 474 V740 Z" fill="currentColor"/>
+          <rect x="820" y="680" width="120" height="60" rx="6" fill="var(--color-mesa-amber)"/>
+        </svg>
+      </span>
+      <span>Mesa 卡片风格图鉴</span>
+      <span class="brand-sub">提案 v1</span>
+    </div>
+
+    <div class="theme-dock">
+      <div class="swatch-group" id="themeSwatches" role="group" aria-label="切换 Mesa 主题"></div>
+      <div class="mode-toggle" role="group" aria-label="深浅模式">
+        <button type="button" class="mode-btn active" id="btnDark" onclick="setLightMode(false)">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>深色
+        </button>
+        <button type="button" class="mode-btn" id="btnLight" onclick="setLightMode(true)">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>浅色
+        </button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <!-- 左侧目录 -->
+  <nav class="sidenav" id="sidenav">
+    <div class="nav-group">
+      <div class="nav-label">设计语言</div>
+      <a href="#s00" class="active"><span class="nav-num">00</span>三类卡片语法</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">信息显示卡 · 只看可复制</div>
+      <a href="#s01"><span class="nav-num">01</span>指标与趋势图</a>
+      <a href="#s02"><span class="nav-num">02</span>方案对比与推荐</a>
+      <a href="#s03"><span class="nav-num">03</span>步骤清单与时间线</a>
+      <a href="#s04"><span class="nav-num">04</span>多版本草稿与翻译</a>
+      <a href="#s05"><span class="nav-num">05</span>文献、链接与成品</a>
+      <a href="#s06"><span class="nav-num">06</span>可点流程示意图</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">交互提问卡 · 回传给 AI</div>
+      <a href="#s07"><span class="nav-num">07</span>提问与参数表单</a>
+      <a href="#s08"><span class="nav-num">08</span>自测问答与自查</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">自由互动小工具 · 自动换肤</div>
+      <a href="#s09"><span class="nav-num">09</span>滑块实时试算器</a>
+      <a href="#s10"><span class="nav-num">10</span>配比与份量缩放</a>
+      <a href="#s11"><span class="nav-num">11</span>分天日程与地点</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">放进软件里看效果</div>
+      <a href="#s12"><span class="nav-num">12</span>聊天流实景总装</a>
+    </div>
+  </nav>
+
+  <!-- 右侧展区 -->
+  <main class="content">
+    <div class="hero">
+      <div class="hero-kicker"><span class="amber-bar"></span>MESA DESIGN LANGUAGE · 14 套主题自动跟随</div>
+      <h1>克制、精密、一看就是 Mesa 的卡片体系</h1>
+      <p>不用暖纸厚边框，也不堆蓝白渐变与满屏 Emoji。整套卡片沿用 Mesa 现有的暗面层次、0.5px 极细边线与 M▁ 琥珀微光——你可以在右上角随时切换 7 套色系与深浅模式，所有卡片、图表、交互控件同步变色。</p>
+    </div>
+
+    <!-- 00：三类卡片语法 -->
+    <section class="sec" id="s00">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">00</span>三类卡片的视觉分工</h2>
+        <span class="kind-badge">规则总览</span>
+      </div>
+      <p class="sec-desc">用户扫一眼卡片顶部和底色，不用读文字就能分辨「只用看」「要我点」还是「可以玩的小工具」。</p>
+      <div class="g3">
+        <div class="mesa-card anatomy-card">
+          <div class="card-title-row">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/></svg>
+            <span class="card-title">信息显示卡</span>
+          </div>
+          <div class="meta">内容井柔和底色 + 0.5px 细线，无顶部亮边、无投影。安静融在 AI 回答正文里，只负责把复杂信息排清爽。</div>
+          <div class="anatomy-tag">适用：对比表 / 指标 / 文献 / 草稿</div>
+        </div>
+        <div class="mesa-interact anatomy-card">
+          <div class="card-title-row">
+            <span class="amber-bar" style="width:8px;height:3px"></span>
+            <span class="card-title">交互提问卡</span>
+          </div>
+          <div class="meta">与输入框同源底色 + 顶部 1px 琥珀微光，主按钮带快捷键提示。和现有「等你决定」卡完全同款，点了直接回传对话。</div>
+          <div class="anatomy-tag">适用：单选多选 / 参数确认 / 小测</div>
+        </div>
+        <div class="mesa-widget anatomy-card" style="padding:0">
+          <div class="widget-bar" style="padding:8px 12px">
+            <span class="widget-bar-l"><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20V10m6 10V4M6 20v-4"/></svg>互动小工具卡</span>
+            <span class="dim" style="font-size:10.5px">可放大</span>
+          </div>
+          <div style="padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+            <div class="meta">带 32px 精简顶栏，支持一键展开到右侧预览栏。自动继承 Mesa 主题配色，AI 现写的计算器也不违和。</div>
+            <div class="anatomy-tag">适用：滑块试算 / 配比缩放 / 模拟</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 01：指标与趋势图 -->
+    <section class="sec" id="s01">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">01</span>关键指标与趋势图</h2>
+        <span class="kind-badge">信息显示卡</span>
+      </div>
+      <p class="sec-desc">数字等宽对齐，鼠标移到折线或柱子上能看精确数值，可一键切换折线 / 柱状视图。</p>
+      <div class="stack">
+        <div class="g4">
+          <div class="kpi-card">
+            <div class="kpi-label">筛选后纳入文献</div>
+            <div class="kpi-val">48</div>
+            <div class="kpi-delta delta-up">较初筛精简 81%</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">验证集 F1 分数</div>
+            <div class="kpi-val">0.914</div>
+            <div class="kpi-delta delta-up">+0.042 优于基线</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">平均推理耗时</div>
+            <div class="kpi-val">182ms</div>
+            <div class="kpi-delta muted">P95 · 246ms</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">待核实引用</div>
+            <div class="kpi-val">3</div>
+            <div class="kpi-delta delta-warn">需补页码与 DOI</div>
+          </div>
+        </div>
+
+        <div class="mesa-card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">模型迭代准确率变化（6 轮实验）</div>
+              <div class="card-sub">悬停任意节点查看当轮数值 · 自动跟随主题数据色</div>
+            </div>
+            <div class="seg" role="tablist">
+              <button type="button" class="on" id="chartTabLine" onclick="renderTrend('line')">折线图</button>
+              <button type="button" id="chartTabBar" onclick="renderTrend('bar')">柱状图</button>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <svg id="trendSvg" viewBox="0 0 740 240" width="100%" style="display:block;overflow:visible"></svg>
+            <div class="chart-tip" id="trendTip"></div>
+          </div>
+          <div class="chart-legend">
+            <span class="legend-item"><span class="legend-line" style="background:var(--chart-1)"></span>改进方案（带检索增强）</span>
+            <span class="legend-item"><span class="legend-line" style="background:var(--chart-2)"></span>原基线模型</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02：方案对比与推荐 -->
+    <section class="sec" id="s02">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">02</span>方案横向对比、轮播与首选建议</h2>
+        <span class="kind-badge">信息显示卡</span>
+      </div>
+      <p class="sec-desc">对应产品/方法横评与单品推荐：去掉厚边框，用左侧 2px 琥珀标线自然标出推荐项。</p>
+      <div class="stack">
+        <div class="mesa-card">
+          <div class="card-head">
+            <div class="card-title-row">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v18M3 9h18M3 15h18"/></svg>
+              <span class="card-title">三种论文配图管线对比</span>
+            </div>
+            <span class="pill"><span class="dot" style="background:var(--color-mesa-amber)"></span>已标首选</span>
+          </div>
+          <div class="mesa-table-wrap">
+            <table class="mesa-table">
+              <thead>
+                <tr><th>方案</th><th>适合图型</th><th>文字可编辑</th><th>投稿精度</th><th>上手成本</th></tr>
+              </thead>
+              <tbody>
+                <tr class="rec-row">
+                  <td class="strong">Python + 矢量导出</td>
+                  <td>统计图、实验曲线</td>
+                  <td style="color:var(--color-ok-text)">支持（PDF/SVG）</td>
+                  <td class="mono">600 DPI / 矢量</td>
+                  <td>低（脚本复现）</td>
+                </tr>
+                <tr>
+                  <td class="strong">AI 底图 + 矢量叠字</td>
+                  <td>机理图、图形摘要</td>
+                  <td style="color:var(--color-ok-text)">支持（PPTX/SVG）</td>
+                  <td class="mono">300–600 DPI</td>
+                  <td>中</td>
+                </tr>
+                <tr>
+                  <td class="strong">纯三维渲染</td>
+                  <td>结构装置、空间透视</td>
+                  <td class="muted">需后期叠注</td>
+                  <td class="mono">无损渲染</td>
+                  <td>高</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="rec-banner">
+            <div class="rec-bar"></div>
+            <div>
+              <div style="font-size:12.5px;font-weight:600;color:var(--color-l1)">首选建议：数据图一律走脚本矢量，机理图走「无字底图 + 矢量叠字」</div>
+              <div style="font-size:12px;color:var(--color-l3);margin-top:2px">返修要改坐标字号或字体时改一行参数即可重出，避免整张重画。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 轮播卡片 -->
+        <div class="mesa-card">
+          <div class="card-head">
+            <div class="card-title-row">
+              <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="m10 9 5 3-5 3V9Z"/></svg>
+              <span class="card-title" id="carTitle"></span>
+              <span class="pill" id="carBadge"></span>
+            </div>
+            <div class="carousel-nav">
+              <span class="mono muted" style="font-size:11.5px" id="carIdx">1 / 3</span>
+              <button type="button" class="icon-btn" onclick="moveCar(-1)" aria-label="上一张">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+              </button>
+              <button type="button" class="icon-btn" onclick="moveCar(1)" aria-label="下一张">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+            </div>
+          </div>
+          <p id="carBody" style="margin:0 0 10px;font-size:12.5px;color:var(--color-l2)"></p>
+          <div class="g3" id="carSpecs"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03：步骤清单与时间线 -->
+    <section class="sec" id="s03">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">03</span>可勾选步骤卡与研究时间线</h2>
+        <span class="kind-badge">信息显示卡</span>
+      </div>
+      <p class="sec-desc">左卡把传统纯静态步骤升级成可随手打勾的进度条；右卡展示多阶段研究/工程脉络。</p>
+      <div class="g2">
+        <div class="mesa-card">
+          <div class="card-head">
+            <div class="card-title-row">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+              <span class="card-title">投稿前最终核对</span>
+            </div>
+            <span class="mono muted" style="font-size:11.5px" id="stepStat">1 / 4</span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="stepFill" style="width:25%"></div></div>
+          <ul class="step-list" id="stepList"></ul>
+        </div>
+
+        <div class="mesa-card">
+          <div class="card-head">
+            <div class="card-title-row">
+              <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              <span class="card-title">深度研究推进脉络</span>
+            </div>
+            <span class="pill pill-warn">进行到第 3 步</span>
+          </div>
+          <div class="timeline">
+            <div class="tl-item done">
+              <span class="tl-dot"></span>
+              <div class="tl-title">1. 界定问题与检索式 <span class="mono dim" style="font-size:11px">已完成</span></div>
+              <div class="tl-meta">锁定 2021–2026 年 3 个数据库核心词表。</div>
+            </div>
+            <div class="tl-item done">
+              <span class="tl-dot"></span>
+              <div class="tl-title">2. 标题摘要去重初筛 <span class="mono dim" style="font-size:11px">256 → 48 篇</span></div>
+              <div class="tl-meta">排除非对照研究与会议短摘要，留存筛选日志。</div>
+            </div>
+            <div class="tl-item now">
+              <span class="tl-dot"></span>
+              <div class="tl-title">3. 全文精读与证据交叉核对</div>
+              <div class="tl-meta">正在比对各篇实验条件与结论分歧点。</div>
+            </div>
+            <div class="tl-item">
+              <span class="tl-dot"></span>
+              <div class="tl-title">4. 综合成稿与引用闭环检查</div>
+              <div class="tl-meta">输出综述初稿、图表与核验清单。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04：多版本草稿与双语翻译对照 -->
+    <section class="sec" id="s04">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">04</span>多版本草稿与双语对照卡</h2>
+        <span class="kind-badge">信息显示卡</span>
+      </div>
+      <p class="sec-desc">回复审稿人、发邮件或润色翻译时，一键切语气、一键复制，正文留在干净内框里。</p>
+      <div class="stack">
+        <div class="mesa-card">
+          <div class="card-head">
+            <div class="card-title-row">
+              <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+              <span class="card-title">邮件草稿 · 申请延期交付</span>
+            </div>
+            <div class="seg">
+              <button type="button" class="on" id="draftTab0" onclick="pickDraft(0)">坦诚说明</button>
+              <button type="button" id="draftTab1" onclick="pickDraft(1)">提供双方案</button>
+              <button type="button" id="draftTab2" onclick="pickDraft(2)">学术返修延期</button>
+            </div>
+          </div>
+          <div style="font-size:12px;color:var(--color-l3)">主题：<span id="draftSubject" style="color:var(--color-l1);font-weight:500"></span></div>
+          <div class="draft-box" id="draftBody"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <span class="card-sub" id="draftToneNote"></span>
+            <button type="button" class="btn btn-sec" onclick="copyFromEl('draftBody', this)">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              复制正文
+            </button>
+          </div>
+        </div>
+
+        <div class="mesa-card">
+          <div class="card-head">
+            <div class="card-title-row">
+              <svg class="ico" viewBox="0 0 24 24"><path d="m5 8 6 6m-7 0 6-6 2-3M2 5h12M7 2h1m14 20-5-10-5 10m2-4h6"/></svg>
+              <span class="card-title">双语翻译与润色对照</span>
+            </div>
+            <div class="seg">
+              <button type="button" class="on" id="transTab0" onclick="pickTrans(0)">日常 · 中→日</button>
+              <button type="button" id="transTab1" onclick="pickTrans(1)">论文摘要 · 中→英</button>
+            </div>
+          </div>
+          <div class="g2">
+            <div class="inner-cell">
+              <div class="card-sub" id="transSrcLang"></div>
+              <div class="trans-text" id="transSrc"></div>
+            </div>
+            <div class="inner-cell">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <span class="card-sub" id="transDstLang"></span>
+                <button type="button" class="btn btn-ghost" style="height:22px;font-size:11px" onclick="copyFromEl('transDst', this)">复制译文</button>
+              </div>
+              <div class="trans-text" id="transDst"></div>
+              <div class="trans-phon" id="transNote"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05：文献卡、链接卡与成品卡 -->
+    <section class="sec" id="s05">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">05</span>文献卡、网页来源与成品交付卡</h2>
+        <span class="kind-badge">信息显示卡</span>
+      </div>
+      <p class="sec-desc">期刊分区沿用 Mesa 专属 15% 淡底 + 30% 细边规格；链接与导出成品保持克制紧凑。</p>
+      <div class="stack">
+        <div class="mesa-card paper-card">
+          <div class="paper-tags">
+            <span class="j-tag j-q1">中科院 1 区 · TOP</span>
+            <span class="j-tag j-if mono">IF 18.4</span>
+            <span class="pill pill-ok">已存全文</span>
+            <span class="mono muted" style="font-size:11px;margin-left:auto">Nature Energy · 2025</span>
+          </div>
+          <div class="paper-title">Active-site reconstruction in bimetallic electrocatalysts under operando conditions</div>
+          <div class="paper-authors">L. Chen, M. Alvarez, H. Sato et al. · DOI: 10.1038/s41560-025-01742-x</div>
+          <div style="font-size:12.5px;color:var(--color-l2)">核心可引用点：首次用原位表征区分表面重构与体相溶解两条路径，解释了长时稳定性衰减的真正拐点。</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">
+            <button type="button" class="btn btn-sec" onclick="copyLiteral('[@chen2025active]', this)">复制引用键 [@chen2025active]</button>
+            <button type="button" class="btn btn-ghost" onclick="flashBtn(this, '已在右侧打开 PDF')">打开全文预览</button>
+          </div>
+        </div>
+
+        <div class="g3">
+          <a class="mesa-card link-card" href="#s05" onclick="event.preventDefault();flashLink(this)">
+            <div class="link-host"><span>nature.com</span><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></svg></div>
+            <div class="link-name">Nature 投稿格式指南</div>
+            <div class="link-desc">双栏尺寸、字体字号与矢量图要求。</div>
+          </a>
+          <div class="mesa-card link-card" style="cursor:pointer" onclick="flashLink(this)">
+            <div class="link-host"><span>PPTX · 12 页</span><span class="j-tag j-q2">已生成</span></div>
+            <div class="link-name">组会进展汇报.pptx</div>
+            <div class="link-desc">文字与图表均可直接编辑，含备注稿。</div>
+          </div>
+          <div class="mesa-card link-card" style="cursor:pointer" onclick="flashLink(this)">
+            <div class="link-host"><span>PDF · 2.4 MB</span><span class="j-tag j-if">成品</span></div>
+            <div class="link-name">综述初稿_渲染版.pdf</div>
+            <div class="link-desc">已通过引用闭环与目录页码核验。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 06：可点流程示意图 -->
+    <section class="sec" id="s06">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">06</span>可点击流程示意图（随主题换肤）</h2>
+        <span class="kind-badge">信息显示卡</span>
+      </div>
+      <p class="sec-desc">用主题变量绘矢量框图，深浅主题自动适配；点击任意节点查看该环节说明。</p>
+      <div class="mesa-card">
+        <div class="card-head">
+          <div class="card-title">Mesa 卡片从 AI 到界面的四步流转</div>
+          <span class="card-sub">点任意方块查看详情</span>
+        </div>
+        <svg viewBox="0 0 740 198" width="100%" style="display:block">
+          <defs>
+            <marker id="mArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M2 1.5L8 5L2 8.5" fill="none" stroke="var(--color-field)" stroke-width="1.5"/>
+            </marker>
+          </defs>
+          <!-- 顶部输入 -->
+          <g class="diag-node" onclick="pickDiag(0)">
+            <rect id="dn0" x="275" y="10" width="190" height="42" rx="8" fill="var(--color-canvas)" stroke="var(--color-mesa-amber)" stroke-width="1.2"/>
+            <text x="370" y="35" text-anchor="middle" font-size="13" font-weight="600" fill="var(--color-l1)">你的提问 · 10 家 AI 任选</text>
+          </g>
+          <!-- 连线 -->
+          <g fill="none" stroke="var(--color-field)" stroke-width="1.1" marker-end="url(#mArr)">
+            <path d="M370 52 V82 H112 V114"/>
+            <path d="M370 82 H284 V114"/>
+            <path d="M370 82 H456 V114"/>
+            <path d="M370 82 H628 V114"/>
+          </g>
+          <!-- 四分支 -->
+          <g class="diag-node" onclick="pickDiag(1)">
+            <rect id="dn1" x="34" y="118" width="156" height="62" rx="9" fill="var(--color-canvas)" stroke="var(--color-hairline)" stroke-width="1"/>
+            <text x="112" y="143" text-anchor="middle" font-size="13" font-weight="600" fill="var(--color-l1)">信息显示卡</text>
+            <text x="112" y="163" text-anchor="middle" font-size="11.5" fill="var(--color-l3)">指标 · 对比 · 文献</text>
+          </g>
+          <g class="diag-node" onclick="pickDiag(2)">
+            <rect id="dn2" x="206" y="118" width="156" height="62" rx="9" fill="var(--color-composer)" stroke="var(--color-composer-edge)" stroke-width="1"/>
+            <line x1="215" y1="118.6" x2="353" y2="118.6" stroke="var(--color-mesa-amber)" stroke-width="1.6"/>
+            <text x="284" y="143" text-anchor="middle" font-size="13" font-weight="600" fill="var(--color-l1)">交互提问卡</text>
+            <text x="284" y="163" text-anchor="middle" font-size="11.5" fill="var(--color-l3)">单选 · 滑块 · 确认</text>
+          </g>
+          <g class="diag-node" onclick="pickDiag(3)">
+            <rect id="dn3" x="378" y="118" width="156" height="62" rx="9" fill="var(--color-canvas)" stroke="var(--color-hairline)" stroke-width="1"/>
+            <text x="456" y="143" text-anchor="middle" font-size="13" font-weight="600" fill="var(--color-l1)">互动小工具</text>
+            <text x="456" y="163" text-anchor="middle" font-size="11.5" fill="var(--color-l3)">试算 · 配比 · 模拟</text>
+          </g>
+          <g class="diag-node" onclick="pickDiag(4)">
+            <rect id="dn4" x="550" y="118" width="156" height="62" rx="9" fill="var(--color-canvas)" stroke="var(--color-hairline)" stroke-width="1"/>
+            <text x="628" y="143" text-anchor="middle" font-size="13" font-weight="600" fill="var(--color-l1)">可保存成品</text>
+            <text x="628" y="163" text-anchor="middle" font-size="11.5" fill="var(--color-l3)">PDF · PPTX · HTML</text>
+          </g>
+        </svg>
+        <div class="diag-note">
+          <span id="diagExplain">点击上方任意节点，查看这一类卡片在 Mesa 里的定位。</span>
+          <span class="mono dim" style="font-size:11px" id="diagTag">已选：入口</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 07：交互提问表单卡（顶部 1px 琥珀微光） -->
+    <section class="sec" id="s07">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">07</span>交互提问卡（单选 · 多选 · 下拉 · 滑块 · 日期）</h2>
+        <span class="kind-badge amber"><span class="kind-dot"></span>交互提问卡</span>
+      </div>
+      <p class="sec-desc">顶部极细琥珀微光代表「AI 在等你拍板」。直接点选并按「确认并回给 AI」，体验真实回执态。</p>
+      <div class="mesa-interact" id="askCard">
+        <div class="card-head">
+          <div class="card-title-row">
+            <span class="amber-bar" style="width:9px;height:3px"></span>
+            <span class="card-title">开写这篇综述前，先对齐四项偏好</span>
+          </div>
+          <span class="card-sub" id="askStatus">等你决定</span>
+        </div>
+
+        <div class="stack" style="gap:14px">
+          <!-- 单选 -->
+          <div>
+            <div class="field-label">1. 目标篇幅与深度（单选）</div>
+            <div class="opt-list" id="radioList"></div>
+          </div>
+
+          <!-- 多选芯片 -->
+          <div>
+            <div class="field-label">2. 重点纳入的章节板块（多选）</div>
+            <div class="chip-wrap" id="multiChips"></div>
+          </div>
+
+          <!-- 下拉 + 日期 + 滑块 -->
+          <div class="g3">
+            <div>
+              <label class="field-label" for="selJournal">3. 目标投稿去向</label>
+              <select id="selJournal" class="field-select">
+                <option value="Nature Energy">Nature Energy</option>
+                <option value="JACS" selected>JACS（美国化学会志）</option>
+                <option value="Advanced Materials">Advanced Materials</option>
+                <option value="内部课题汇报">内部课题汇报</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="pickDeadline">4. 期望完成日期</label>
+              <input id="pickDeadline" type="date" class="field-input" value="2026-12-18">
+            </div>
+            <div>
+              <label class="field-label" for="detailRange">5. 论证详略度：<b class="mono" style="color:var(--color-l1)" id="detailVal">70% · 详细</b></label>
+              <div style="padding-top:8px">
+                <input id="detailRange" type="range" class="mesa-range" min="20" max="100" step="10" value="70" oninput="syncDetailRange()">
+              </div>
+            </div>
+          </div>
+
+          <!-- 补充说明 -->
+          <div>
+            <label class="field-label" for="askExtra">补充要求（选填）</label>
+            <input id="askExtra" type="text" class="field-input" placeholder="例如：把 2024 年后的原位表征进展单独列一节对比表…">
+          </div>
+        </div>
+
+        <div class="card-foot" id="askFoot">
+          <button type="button" class="btn btn-ghost" onclick="resetAsk()">跳过，按默认</button>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button type="button" class="btn btn-sec" onclick="resetAsk()">重置选项</button>
+            <button type="button" class="btn btn-amber" onclick="submitAsk()">确认并回给 AI <span class="kbd">⌘↵</span></button>
+          </div>
+        </div>
+        <div class="receipt" id="askReceipt" style="display:none">
+          <span id="askReceiptText"></span>
+          <button type="button" class="btn btn-ghost" style="height:22px;color:inherit" onclick="editAsk()">修改</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 08：自测问答卡 -->
+    <section class="sec" id="s08">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">08</span>交互自测问答卡（学习 / 概念复盘）</h2>
+        <span class="kind-badge amber"><span class="kind-dot"></span>交互提问卡</span>
+      </div>
+      <p class="sec-desc">读完论文或学新概念后，AI 可直接吐出一张轻量小测卡，当场作答看解析。</p>
+      <div class="mesa-interact" id="quizCard"></div>
+    </section>
+
+    <!-- 09：滑块实时试算器（互动小工具卡） -->
+    <section class="sec" id="s09">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">09</span>滑块实时试算小工具</h2>
+        <span class="kind-badge">自由互动小工具</span>
+      </div>
+      <p class="sec-desc">带 32px 顶栏的嵌入式互动小工具，切场景可看「科研样本量估算」与「复利收益计算」两种用法。</p>
+      <div class="mesa-widget">
+        <div class="widget-bar">
+          <div class="widget-bar-l">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20V10m6 10V4M6 20v-4"/></svg>
+            <span id="calcWidgetTitle">样本量与统计功效试算器</span>
+            <span class="pill" style="font-size:10.5px">自动跟随主题</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <div class="seg">
+              <button type="button" class="on" id="calcMode0" onclick="setCalcMode(0)">科研样本量</button>
+              <button type="button" id="calcMode1" onclick="setCalcMode(1)">复利计算</button>
+            </div>
+            <button type="button" class="btn btn-ghost" style="height:24px;font-size:11px" onclick="flashBtn(this, '已展开到右栏')">右栏放大</button>
+          </div>
+        </div>
+        <div class="widget-body" id="calcBody"></div>
+      </div>
+    </section>
+
+    <!-- 10：配比与份量缩放卡 -->
+    <section class="sec" id="s10">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">10</span>配比与份量实时缩放卡</h2>
+        <span class="kind-badge">自由互动小工具</span>
+      </div>
+      <p class="sec-desc">按倍放大或缩小所有原料用量——实验室配液和日常食谱/手冲共用同一张精致卡片。</p>
+      <div class="mesa-widget">
+        <div class="widget-bar">
+          <div class="widget-bar-l">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M10 2v7.31l-5.45 9.09A2 2 0 0 0 6.26 21h11.48a2 2 0 0 0 1.71-2.6L14 9.31V2"/><path d="M8.5 2h7"/></svg>
+            <span id="scaleTitle">1× PBS 缓冲液配制</span>
+          </div>
+          <div class="seg">
+            <button type="button" class="on" id="scaleMode0" onclick="setScaleMode(0)">实验配液</button>
+            <button type="button" id="scaleMode1" onclick="setScaleMode(1)">家常食谱</button>
+          </div>
+        </div>
+        <div class="widget-body">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="muted" style="font-size:12.5px" id="scaleUnitLabel">目标总体积</span>
+              <div class="stepper">
+                <button type="button" onclick="stepScale(-1)" aria-label="减少">−</button>
+                <span class="mono" id="scaleVal">500 mL</span>
+                <button type="button" onclick="stepScale(1)" aria-label="增加">+</button>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sec" onclick="copyScaleRecipe(this)">复制当前配比</button>
+          </div>
+          <div class="g2">
+            <div class="inner-cell">
+              <div style="font-size:12px;font-weight:600;color:var(--color-l1);margin-bottom:8px">原料用量</div>
+              <table class="mesa-table" id="scaleIngTable"></table>
+            </div>
+            <div class="inner-cell">
+              <div style="font-size:12px;font-weight:600;color:var(--color-l1);margin-bottom:8px">操作步骤</div>
+              <ol id="scaleSteps" style="margin:0;padding-left:18px;font-size:12.5px;color:var(--color-l2);display:flex;flex-direction:column;gap:6px"></ol>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 11：分天日程与地点卡 -->
+    <section class="sec" id="s11">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">11</span>分天日程与地点分布卡</h2>
+        <span class="kind-badge">自由互动小工具</span>
+      </div>
+      <p class="sec-desc">学术会议参会安排或差旅行程：分天切表 + 极简坐标网格，点地图上的坐标自动高亮对应地点。</p>
+      <div class="g2">
+        <div class="mesa-card">
+          <div class="card-head">
+            <div class="card-title">学术会议两日日程</div>
+            <div class="seg" id="dayTabs"></div>
+          </div>
+          <table class="mesa-table" id="dayTable"></table>
+        </div>
+        <div class="mesa-card">
+          <div class="card-head">
+            <div class="card-title">会场周边地点</div>
+            <span class="card-sub" id="pinHint">点坐标查看</span>
+          </div>
+          <div class="mesa-map" id="mapBox"></div>
+          <div class="inner-cell" style="margin-top:10px;padding:9px 11px">
+            <div style="font-size:12.5px;font-weight:600;color:var(--color-l1)" id="pinName">主会场 · 报告厅 A</div>
+            <div style="font-size:12px;color:var(--color-l3);margin-top:2px" id="pinDesc">早 08:30 签到，二楼东侧提供海报展架与电源区。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 12：真实聊天流总装实景 -->
+    <section class="sec" id="s12">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-idx">12</span>放进 Mesa 真实聊天流里长什么样</h2>
+        <span class="kind-badge amber"><span class="kind-dot"></span>实景总装</span>
+      </div>
+      <p class="sec-desc">把「显示卡 + 交互提问卡 + Mesa 输入框」放回真实对话流，看整体克制度与层次是否自然。</p>
+      <div class="chat-stage">
+        <div class="chat-stage-top">
+          <div style="display:flex;align-items:center;gap:8px">
+            <svg viewBox="232 284 708 456" height="12" overflow="visible">
+              <path d="M232 740 V284 H356 L512 512 L668 284 H792 V740 H672 V474 L548 652 H476 L352 474 V740 Z" fill="currentColor"/>
+              <rect x="820" y="680" width="120" height="60" rx="6" fill="var(--color-mesa-amber)"/>
+            </svg>
+            <span style="font-weight:500;color:var(--color-l1)">催化综述 · 图 2 方案讨论</span>
+          </div>
+          <span class="mono muted" style="font-size:11px">Claude Code · 帮我批准</span>
+        </div>
+
+        <div class="chat-stage-body">
+          <div class="user-bubble">帮我比较一下这两组催化过电位数据，然后问我下一张图按哪个期刊尺寸出。</div>
+
+          <div class="ai-turn">
+            <div class="ai-lead">
+              <span class="amber-bar" style="width:7px;height:2.5px"></span>
+              <span>已读取 data/overpotential.csv · 用时 4.2 秒</span>
+            </div>
+            <p class="ai-text">两组催化剂在 10 mA cm⁻² 下的核心差异已经整理成下表，样品 B 在低过电位和长时稳定性两项都更占优：</p>
+
+            <!-- 内嵌显示卡 -->
+            <div class="mesa-card" style="padding:12px 14px">
+              <div class="mesa-table-wrap">
+                <table class="mesa-table">
+                  <thead><tr><th>样品</th><th>η₁₀ (mV)</th><th>Tafel 斜率</th><th>100h 衰减</th></tr></thead>
+                  <tbody>
+                    <tr><td class="strong">催化剂 A（对照）</td><td class="mono">284</td><td class="mono">68 mV/dec</td><td class="mono" style="color:var(--color-warn-text)">+19 mV</td></tr>
+                    <tr class="rec-row"><td class="strong">催化剂 B（掺杂）</td><td class="mono">231</td><td class="mono">49 mV/dec</td><td class="mono" style="color:var(--color-ok-text)">+4 mV</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 贴着输入框的交互卡 -->
+            <div class="mesa-interact" style="padding:14px" id="miniDecision">
+              <div class="card-head" style="margin-bottom:8px">
+                <div class="card-title-row">
+                  <span class="amber-bar" style="width:8px;height:3px"></span>
+                  <span class="card-title">图 2 要按哪档期刊栏宽生成？</span>
+                </div>
+                <span class="card-sub" id="miniDecState">等你选择</span>
+              </div>
+              <div class="chip-wrap" id="miniChips">
+                <button type="button" class="chip-btn on" onclick="pickMini(this, 'Nature 单栏（89 mm）')">Nature 单栏 · 89 mm</button>
+                <button type="button" class="chip-btn" onclick="pickMini(this, 'Nature 双栏（183 mm）')">Nature 双栏 · 183 mm</button>
+                <button type="button" class="chip-btn" onclick="pickMini(this, 'JACS 双栏（178 mm）')">JACS 双栏 · 178 mm</button>
+              </div>
+              <div class="card-foot" style="margin-top:10px">
+                <span class="card-sub" id="miniPickedText">将按「Nature 单栏（89 mm）」600 DPI 导出</span>
+                <button type="button" class="btn btn-amber" onclick="confirmMini()">开始出图 <span class="kbd">⌘↵</span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mesa 经典输入框模拟 -->
+        <div class="chat-composer-mock">
+          <div class="composer-input-row"><span class="caret-blink"></span><span>接着说，或补充对图 2 颜色的要求…</span></div>
+          <div class="composer-foot">
+            <div class="composer-chips">
+              <span>+</span>
+              <span style="color:var(--color-l2)">帮我批准</span>
+              <span class="dim">~/papers/her-review</span>
+            </div>
+            <div class="composer-chips">
+              <span>Sonnet · 中</span>
+              <span class="send-block">▁</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+/* ============================================================================
+   1. Mesa 14 套真实主题实时切换
+   ============================================================================ */
+const THEME_FAMILIES = [
+  { id: 'neutral',    name: '极简灰蓝', dot: '#376da8' },
+  { id: 'ayu',        name: '琥珀',     dot: '#f5b83d' },
+  { id: 'midnight',   name: '沉浸黑',   dot: '#faa8d4' },
+  { id: 'terracotta', name: '陶土',     dot: '#cc7d5e' },
+  { id: 'mocha',      name: '暮紫',     dot: '#cba6f7' },
+  { id: 'dracula',    name: '哥特',     dot: '#ff79c6' },
+  { id: 'shadcn',     name: '灰蓝正红', dot: '#ff5c5c' }
+];
+let curFamily = 'neutral';
+let curLight = false;
+
+function applyTheme() {
+  const id = curLight ? (curFamily + '-light') : curFamily;
+  document.documentElement.setAttribute('data-theme', id);
+  document.querySelectorAll('.swatch-btn').forEach(b => b.classList.toggle('active', b.dataset.fam === curFamily));
+  document.getElementById('btnDark').classList.toggle('active', !curLight);
+  document.getElementById('btnLight').classList.toggle('active', curLight);
+}
+function setFamily(fam) { curFamily = fam; applyTheme(); }
+function setLightMode(light) { curLight = light; applyTheme(); }
+
+(function initSwatches() {
+  const host = document.getElementById('themeSwatches');
+  host.innerHTML = THEME_FAMILIES.map(t =>
+    `<button type="button" class="swatch-btn${t.id === curFamily ? ' active' : ''}" data-fam="${t.id}" onclick="setFamily('${t.id}')" title="${t.name}">` +
+    `<span class="swatch-dot" style="background:${t.dot}"></span><span class="sname">${t.name}</span></button>`
+  ).join('');
+})();
+
+/* ============================================================================
+   2. 复制与轻反馈辅助
+   ============================================================================ */
+function copyTextRaw(text, btn) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+  flashBtn(btn, '已复制');
+}
+function copyFromEl(id, btn) {
+  copyTextRaw(document.getElementById(id).textContent.trim(), btn);
+}
+function copyLiteral(str, btn) {
+  copyTextRaw(str, btn);
+}
+function flashBtn(btn, msg) {
+  if (!btn) return;
+  const orig = btn.dataset.orig || btn.innerHTML;
+  btn.dataset.orig = orig;
+  btn.textContent = msg;
+  clearTimeout(btn._t);
+  btn._t = setTimeout(() => { btn.innerHTML = orig; }, 1300);
+}
+function flashLink(el) {
+  const prev = el.style.borderColor;
+  el.style.borderColor = 'var(--color-mesa-amber)';
+  setTimeout(() => { el.style.borderColor = prev; }, 650);
+}
+
+/* ============================================================================
+   3. 01 趋势折线 / 柱状图（带交互悬浮提示）
+   ============================================================================ */
+const TREND_LABELS = ['R1 基线', 'R2 清洗', 'R3 重排', 'R4 检索', 'R5 校验', 'R6 精调'];
+const TREND_A = [74.2, 79.5, 83.1, 87.4, 89.8, 91.4];
+const TREND_B = [74.2, 75.0, 76.8, 78.1, 79.4, 80.2];
+let trendMode = 'line';
+
+function renderTrend(mode) {
+  trendMode = mode;
+  document.getElementById('chartTabLine').classList.toggle('on', mode === 'line');
+  document.getElementById('chartTabBar').classList.toggle('on', mode === 'bar');
+  const svg = document.getElementById('trendSvg');
+  const padL = 44, padR = 24, padT = 18, padB = 34, W = 740, H = 240;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const minV = 65, maxV = 98;
+  const yOf = v => padT + plotH - ((v - minV) / (maxV - minV)) * plotH;
+  const xOf = i => padL + (mode === 'line'
+    ? (i / (TREND_LABELS.length - 1)) * plotW
+    : ((i + 0.5) / TREND_LABELS.length) * plotW);
+
+  let html = '';
+  [70, 80, 90, 95].forEach(v => {
+    const y = yOf(v);
+    html += `<line x1="${padL}" x2="${W - padR}" y1="${y}" y2="${y}" stroke="var(--color-hairline)" stroke-width="0.7" stroke-dasharray="${v === 90 ? '3 3' : '0'}"/>`;
+    html += `<text x="${padL - 8}" y="${y + 3.5}" text-anchor="end" font-size="11" font-family="var(--font-mono)" fill="var(--color-l4)">${v}%</text>`;
+  });
+  TREND_LABELS.forEach((lbl, i) => {
+    html += `<text x="${xOf(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--color-l3)">${lbl}</text>`;
+  });
+
+  if (mode === 'line') {
+    const ptsA = TREND_A.map((v, i) => `${xOf(i)},${yOf(v)}`).join(' ');
+    const ptsB = TREND_B.map((v, i) => `${xOf(i)},${yOf(v)}`).join(' ');
+    const areaA = `${padL},${padT + plotH} ${ptsA} ${W - padR},${padT + plotH}`;
+    html += `<polygon points="${areaA}" fill="var(--chart-1)" opacity="0.08"/>`;
+    html += `<polyline fill="none" stroke="var(--chart-2)" stroke-width="2" stroke-dasharray="4 3" points="${ptsB}"/>`;
+    html += `<polyline fill="none" stroke="var(--chart-1)" stroke-width="2.4" points="${ptsA}"/>`;
+    TREND_LABELS.forEach((lbl, i) => {
+      const x = xOf(i);
+      html += `<circle cx="${x}" cy="${yOf(TREND_B[i])}" r="3.5" fill="var(--color-canvas)" stroke="var(--chart-2)" stroke-width="1.8"/>`;
+      html += `<circle cx="${x}" cy="${yOf(TREND_A[i])}" r="4.2" fill="var(--color-canvas)" stroke="var(--chart-1)" stroke-width="2.2"/>`;
+      html += `<rect x="${x - 36}" y="${padT}" width="72" height="${plotH}" fill="transparent" style="cursor:crosshair" onmouseenter="showTrendTip(event, ${i})" onmouseleave="hideTrendTip()"/>`;
+    });
+  } else {
+    const bw = 20;
+    TREND_LABELS.forEach((lbl, i) => {
+      const cx = xOf(i);
+      const yA = yOf(TREND_A[i]), hA = padT + plotH - yA;
+      const yB = yOf(TREND_B[i]), hB = padT + plotH - yB;
+      html += `<rect x="${cx - bw - 2}" y="${yA}" width="${bw}" height="${hA}" rx="4" fill="var(--chart-1)" opacity="0.9" style="cursor:pointer" onmouseenter="showTrendTip(event, ${i})" onmouseleave="hideTrendTip()"/>`;
+      html += `<rect x="${cx + 2}" y="${yB}" width="${bw}" height="${hB}" rx="4" fill="var(--chart-2)" opacity="0.72" style="cursor:pointer" onmouseenter="showTrendTip(event, ${i})" onmouseleave="hideTrendTip()"/>`;
+    });
+  }
+  svg.innerHTML = html;
+}
+function showTrendTip(e, i) {
+  const tip = document.getElementById('trendTip');
+  const wrap = tip.parentElement.getBoundingClientRect();
+  const diff = (TREND_A[i] - TREND_B[i]).toFixed(1);
+  tip.innerHTML = `<div style="font-weight:600;margin-bottom:2px">${TREND_LABELS[i]}</div>` +
+    `<div class="mono">改进：${TREND_A[i]}%　基线：${TREND_B[i]}%</div>` +
+    `<div style="color:var(--color-ok-text);font-size:11px">领先 +${diff} 个百分点</div>`;
+  const left = Math.min(Math.max(e.clientX - wrap.left + 12, 8), wrap.width - 185);
+  tip.style.left = left + 'px';
+  tip.style.top = '12px';
+  tip.style.opacity = '1';
+}
+function hideTrendTip() { document.getElementById('trendTip').style.opacity = '0'; }
+renderTrend('line');
+
+/* ============================================================================
+   4. 02 轮播精读卡
+   ============================================================================ */
+const CAR_ITEMS = [
+  {
+    title: 'Kalita Wave 185 滤杯',
+    badge: '新手最稳',
+    body: '平底三孔结构把流速控制在柔和区间，即便注水手法不够稳定也能稳定萃出均衡圆润的风味，容错率最高。',
+    specs: [['萃取方式', '平底滴滤'], ['容错率', '高 · 稳定'], ['风味取向', '均衡圆润']]
+  },
+  {
+    title: 'Hario V60 锥形滤杯',
+    badge: '风味上限高',
+    body: '大孔径配合螺旋肋骨，流速快且可调范围广，对浅烘单品豆的花果酸质表达极清晰，适合愿意练注水的玩家。',
+    specs: [['萃取方式', '锥形滴滤'], ['容错率', '中 · 吃手法'], ['风味取向', '明亮干净']]
+  },
+  {
+    title: 'AeroPress 爱乐压',
+    badge: '出差便携',
+    body: '浸泡结合空气加压，清洗只需一推一冲，耐摔轻便；既能做干净美式也能压出接近浓缩的厚实基底。',
+    specs: [['萃取方式', '浸泡 + 加压'], ['容错率', '极高'], ['风味取向', '浓郁厚实']]
+  }
+];
+let carIdx = 0;
+function renderCar() {
+  const c = CAR_ITEMS[carIdx];
+  document.getElementById('carTitle').textContent = c.title;
+  document.getElementById('carBadge').textContent = c.badge;
+  document.getElementById('carIdx').textContent = `${carIdx + 1} / ${CAR_ITEMS.length}`;
+  document.getElementById('carBody').textContent = c.body;
+  document.getElementById('carSpecs').innerHTML = c.specs.map(([k, v]) =>
+    `<div class="inner-cell" style="padding:8px 10px"><div class="card-sub">${k}</div><div style="font-size:12.5px;font-weight:500;color:var(--color-l1);margin-top:2px">${v}</div></div>`
+  ).join('');
+}
+function moveCar(d) { carIdx = (carIdx + d + CAR_ITEMS.length) % CAR_ITEMS.length; renderCar(); }
+renderCar();
+
+/* ============================================================================
+   5. 03 可勾选步骤卡
+   ============================================================================ */
+const STEPS = [
+  { title: '检查全部图表物理尺寸与字体', detail: '单栏 89mm / 双栏 183mm，最小字号不低于 6pt。', done: true },
+  { title: '核对正文引用键与参考文献表一一闭合', detail: '确认没有悬空引用或缺少 DOI 的条目。', done: false },
+  { title: '复核统计检验 p 值与样本量表述一致', detail: '正文、图注与表格中的 n 值与显著性星号完全吻合。', done: false },
+  { title: '导出匿名审稿版 PDF 并通读分页', detail: '去掉致谢与作者单位，检查没有孤行标题。', done: false }
+];
+function renderSteps() {
+  const doneCount = STEPS.filter(s => s.done).length;
+  document.getElementById('stepStat').textContent = `${doneCount} / ${STEPS.length}`;
+  document.getElementById('stepFill').style.width = `${Math.round(doneCount / STEPS.length * 100)}%`;
+  document.getElementById('stepList').innerHTML = STEPS.map((s, i) => `
+    <li class="step-row${s.done ? ' done' : ''}" onclick="toggleStep(${i})">
+      <span class="step-num">${s.done ? '✓' : (i + 1)}</span>
+      <div>
+        <div class="step-name">${s.title}</div>
+        <div class="step-detail">${s.detail}</div>
+      </div>
+    </li>
+  `).join('');
+}
+function toggleStep(i) { STEPS[i].done = !STEPS[i].done; renderSteps(); }
+renderSteps();
+
+/* ============================================================================
+   6. 04 多版本草稿 & 双语翻译对照
+   ============================================================================ */
+const DRAFTS = [
+  {
+    subject: '关于项目交付时间的调整说明',
+    note: '语气：坦诚直接，先给阶段版本稳住预期',
+    body: `王经理您好：\n\n我们在最终测试中定位到两处边界异常，为确保上线质量，原定本周五的完整交付需要顺延至下周三。\n\n周五下午前我们会先提交一版可体验的核心预览，方便您提前核对主流程。给您带来不便非常抱歉，有任何需要优先调整的地方随时告诉我。`
+  },
+  {
+    subject: '本周五交付方案确认（A / B 供选）',
+    note: '语气：把决定权交给对方，减少来回沟通',
+    body: `王经理您好：\n\n关于本周五的交付，目前有两个方案请您拍板：\n\nA. 本周五按时交付核心功能，两项次要修复下周三补齐；\nB. 下周三一次性交付完整稳定版。\n\n您看按哪个节奏更贴合下周的演示安排？`
+  },
+  {
+    subject: 'Request for 2-Week Revision Extension (Manuscript #MS-2026-0418)',
+    note: '语气：礼貌克制，适合发给期刊编辑部',
+    body: `Dear Editor,\n\nThank you for the constructive reviewer comments on our manuscript (#MS-2026-0418). To complete the additional control experiments requested by Reviewer 2, we kindly request a two-week extension of the revision deadline.\n\nWe appreciate your understanding and will submit the revised manuscript promptly.\n\nBest regards,\nThe Authors`
+  }
+];
+function pickDraft(idx) {
+  DRAFTS.forEach((_, i) => document.getElementById('draftTab' + i).classList.toggle('on', i === idx));
+  document.getElementById('draftSubject').textContent = DRAFTS[idx].subject;
+  document.getElementById('draftBody').textContent = DRAFTS[idx].body;
+  document.getElementById('draftToneNote').textContent = DRAFTS[idx].note;
+}
+pickDraft(0);
+
+const TRANS = [
+  {
+    srcLang: '中文原文', dstLang: '自然口语 · 日语',
+    src: '谢谢你的帮助，下次请你吃饭！',
+    dst: '手伝ってくれてありがとう！今度ご飯おごるね！',
+    note: 'Tetsudatte kurete arigatō! Kondo gohan ogoru ne!'
+  },
+  {
+    srcLang: '中文初稿', dstLang: '期刊摘要风格 · 英文',
+    src: '本研究通过原位谱学手段证实，表面动态重构而非晶格氧流失主导了长时催化活性演化。',
+    dst: 'Operando spectroscopy reveals that dynamic surface reconstruction, rather than lattice oxygen loss, governs the long-term evolution of catalytic activity.',
+    note: '已替换为学术高频动词 reveals / governs，去除中式冗词'
+  }
+];
+function pickTrans(idx) {
+  TRANS.forEach((_, i) => document.getElementById('transTab' + i).classList.toggle('on', i === idx));
+  document.getElementById('transSrcLang').textContent = TRANS[idx].srcLang;
+  document.getElementById('transDstLang').textContent = TRANS[idx].dstLang;
+  document.getElementById('transSrc').textContent = TRANS[idx].src;
+  document.getElementById('transDst').textContent = TRANS[idx].dst;
+  document.getElementById('transNote').textContent = TRANS[idx].note;
+}
+pickTrans(0);
+
+/* ============================================================================
+   7. 06 交互示意图
+   ============================================================================ */
+const DIAG_INFO = [
+  ['入口', '你在 Mesa 里无论选用 Claude Code、Codex 还是 Gemini 等任意模型，对话流都能走同一套卡片渲染规范。'],
+  ['信息显示卡', '最克制的卡片壳子：不抢正文风头，把表格对比、文献条目、实验指标排成一眼能读懂的结构。'],
+  ['交互提问卡', '沿用现有「等你决定」卡的顶部 1px 琥珀微光，单选、多选、滑块点完直接回传给 AI 继续推进。'],
+  ['互动小工具', '复利试算、样本量估算、配比缩放等动态小页，通过 Mesa 本地安全预览嵌进对话，并自动注入 14 套主题配色。'],
+  ['可保存成品', '落盘到项目里的 PDF、PPTX、HTML 报告，用紧凑成品卡挂出入口，点一下直接进右栏预览。']
+];
+function pickDiag(idx) {
+  DIAG_INFO.forEach((_, i) => {
+    const r = document.getElementById('dn' + i);
+    r.setAttribute('stroke', i === idx ? 'var(--color-mesa-amber)' : (i === 2 ? 'var(--color-composer-edge)' : 'var(--color-hairline)'));
+    r.setAttribute('stroke-width', i === idx ? '1.4' : '1');
+  });
+  document.getElementById('diagTag').textContent = '已选：' + DIAG_INFO[idx][0];
+  document.getElementById('diagExplain').textContent = DIAG_INFO[idx][1];
+}
+
+/* ============================================================================
+   8. 07 交互提问表单卡
+   ============================================================================ */
+const RADIO_OPTS = [
+  { id: 'short', title: '精炼速览版（约 3,000 字）', desc: '聚焦近 3 年核心突破，适合快速摸底或组会汇报。' },
+  { id: 'std',   title: '标准综述版（约 8,000 字）', desc: '完整覆盖机制对比、争议点与研究空白，适合正文投稿。' },
+  { id: 'deep',  title: '系统综述深度版（12,000+ 字）', desc: '附筛选流程、质量评估表与可追溯证据清单。' }
+];
+const MULTI_OPTS = ['机理演进对比', '实验条件横评表', '争议结论辨析', '未来方向与空白', '图形摘要草案', '审稿高发问题'];
+let pickedRadio = 'std';
+let pickedMulti = new Set(['机理演进对比', '实验条件横评表', '未来方向与空白']);
+
+function renderAskControls() {
+  document.getElementById('radioList').innerHTML = RADIO_OPTS.map((o, i) => `
+    <div class="opt-item${pickedRadio === o.id ? ' selected' : ''}" onclick="selectRadio('${o.id}')">
+      <span class="opt-radio"></span>
+      <div>
+        <div style="font-size:12.5px;font-weight:500;color:var(--color-l1)">${o.title}</div>
+        <div style="font-size:11.5px;color:var(--color-l3)">${o.desc}</div>
+      </div>
+      <span class="opt-key">${i + 1}</span>
+    </div>
+  `).join('');
+  document.getElementById('multiChips').innerHTML = MULTI_OPTS.map(name => `
+    <button type="button" class="chip-btn${pickedMulti.has(name) ? ' on' : ''}" onclick="toggleMulti('${name}')">
+      ${pickedMulti.has(name) ? '✓ ' : ''}${name}
+    </button>
+  `).join('');
+}
+function selectRadio(id) { pickedRadio = id; renderAskControls(); }
+function toggleMulti(name) {
+  if (pickedMulti.has(name)) pickedMulti.delete(name); else pickedMulti.add(name);
+  renderAskControls();
+}
+function syncDetailRange() {
+  const v = Number(document.getElementById('detailRange').value);
+  const tag = v <= 40 ? '简洁' : (v <= 70 ? '详细' : '极详尽');
+  document.getElementById('detailVal').textContent = `${v}% · ${tag}`;
+}
+function submitAsk() {
+  const r = RADIO_OPTS.find(x => x.id === pickedRadio).title.split('（')[0];
+  const j = document.getElementById('selJournal').value;
+  const d = document.getElementById('pickDeadline').value;
+  const det = document.getElementById('detailRange').value + '%';
+  const extra = document.getElementById('askExtra').value.trim();
+  const chips = [...pickedMulti].join('、') || '按默认';
+  document.getElementById('askStatus').textContent = '已回传';
+  document.getElementById('askFoot').style.display = 'none';
+  document.getElementById('askReceipt').style.display = 'flex';
+  document.getElementById('askReceiptText').textContent =
+    `✓ 已回传给 AI：${r} · ${j} · 截止 ${d} · 详略 ${det} · 板块（${chips}）` + (extra ? ` · 补充「${extra}」` : '');
+}
+function editAsk() {
+  document.getElementById('askStatus').textContent = '等你决定';
+  document.getElementById('askFoot').style.display = 'flex';
+  document.getElementById('askReceipt').style.display = 'none';
+}
+function resetAsk() {
+  pickedRadio = 'std';
+  pickedMulti = new Set(['机理演进对比', '实验条件横评表', '未来方向与空白']);
+  document.getElementById('selJournal').value = 'JACS';
+  document.getElementById('pickDeadline').value = '2026-12-18';
+  document.getElementById('detailRange').value = '70';
+  document.getElementById('askExtra').value = '';
+  syncDetailRange();
+  renderAskControls();
+  editAsk();
+}
+renderAskControls();
+
+/* ============================================================================
+   9. 08 自测问答卡
+   ============================================================================ */
+const QUIZ = [
+  {
+    q: '在 Mesa 卡片体系里，怎么一眼区分「交互提问卡」和「信息显示卡」？',
+    opts: ['交互卡用了大面积蓝色背景和阴影', '交互卡顶部有一道极细的 Mesa 琥珀微光，并与输入框同底色', '交互卡放了更多 Emoji 图标'],
+    ans: 1,
+    exp: '延续现有「等你决定」卡的设计语法：顶部 1px 琥珀微光 + 输入框同源底色，一眼明确「要你点」，又不破坏阅读区的安静感。'
+  },
+  {
+    q: '同一组数据要做 10 次两两假设检验，不校正 p 值最容易带来什么问题？',
+    opts: ['统计功效变得过高', '假阳性率（I 类错误）显著膨胀', '样本均值发生偏移'],
+    ans: 1,
+    exp: '多重比较会抬高整体误报概率，通常需要用 Bonferroni 或 FDR（Benjamini–Hochberg）方法校正。'
+  },
+  {
+    q: '投稿期刊要求双栏矢量统计图时，哪种产出流程返修成本最低？',
+    opts: ['直接让生图模型画一张 PNG', '在聊天截图后手工拼字', '用可复现脚本直接导出物理尺寸精确的 PDF / SVG'],
+    ans: 2,
+    exp: '脚本出图在返修改字号、改色板或补新数据点时只需改几行参数重跑，文字保持可选中矢量。'
+  }
+];
+let quizIdx = 0, quizScore = 0, quizPicked = null;
+function renderQuiz() {
+  const host = document.getElementById('quizCard');
+  if (quizIdx >= QUIZ.length) {
+    host.innerHTML = `
+      <div class="card-head">
+        <div class="card-title-row"><span class="amber-bar" style="width:9px;height:3px"></span><span class="card-title">小测完成</span></div>
+        <span class="pill pill-ok mono">得分 ${quizScore} / ${QUIZ.length}</span>
+      </div>
+      <p style="margin:0 0 12px;font-size:12.5px;color:var(--color-l2)">${quizScore === QUIZ.length ? '全部答对，核心概念已经拿捏得很稳。' : '答错的题目可以在下一轮继续强化巩固。'}</p>
+      <button type="button" class="btn btn-sec" onclick="quizIdx=0;quizScore=0;quizPicked=null;renderQuiz()">再测一次</button>
+    `;
+    return;
+  }
+  const item = QUIZ[quizIdx];
+  host.innerHTML = `
+    <div class="card-head">
+      <div class="card-title-row">
+        <span class="amber-bar" style="width:9px;height:3px"></span>
+        <span class="card-title">概念速测</span>
+      </div>
+      <span class="mono muted" style="font-size:11.5px">第 ${quizIdx + 1} / ${QUIZ.length} 题</span>
+    </div>
+    <div style="font-size:13.5px;font-weight:500;color:var(--color-l1);margin-bottom:12px">${item.q}</div>
+    <div class="stack" style="gap:7px">
+      ${item.opts.map((txt, i) => {
+        let cls = 'quiz-opt';
+        let mark = '';
+        if (quizPicked !== null) {
+          if (i === item.ans) { cls += ' ok'; mark = '✓ 正确'; }
+          else if (i === quizPicked) { cls += ' bad'; mark = '× 你的选择'; }
+        }
+        return `<button type="button" class="${cls}" ${quizPicked !== null ? 'disabled' : ''} onclick="answerQuiz(${i})"><span>${txt}</span><span style="font-size:11px;flex:none">${mark}</span></button>`;
+      }).join('')}
+    </div>
+    ${quizPicked !== null ? `
+      <div class="inner-cell" style="margin-top:12px;font-size:12.5px;color:var(--color-l2)">${item.exp}</div>
+      <div class="card-foot">
+        <span class="card-sub">${quizPicked === item.ans ? '回答准确' : '记住这一条'}</span>
+        <button type="button" class="btn btn-primary" onclick="quizIdx++;quizPicked=null;renderQuiz()">${quizIdx + 1 === QUIZ.length ? '查看成绩' : '下一题'}</button>
+      </div>
+    ` : ''}
+  `;
+}
+function answerQuiz(i) {
+  if (quizPicked !== null) return;
+  quizPicked = i;
+  if (i === QUIZ[quizIdx].ans) quizScore++;
+  renderQuiz();
+}
+renderQuiz();
+
+/* ============================================================================
+   10. 09 滑块实时试算小工具（科研样本量 / 复利计算双模）
+   ============================================================================ */
+let calcMode = 0;
+let calcState = { d: 0.5, power: 80, alpha: 0.05, monthly: 5000, rate: 5.5, years: 20 };
+
+function setCalcMode(m) {
+  calcMode = m;
+  document.getElementById('calcMode0').classList.toggle('on', m === 0);
+  document.getElementById('calcMode1').classList.toggle('on', m === 1);
+  document.getElementById('calcWidgetTitle').textContent = m === 0 ? '两独立组样本量试算器' : '定投复利增长试算器';
+  renderCalcShell();
+}
+function zVal(p) {
+  const map = { 70: 0.524, 75: 0.674, 80: 0.842, 85: 1.036, 90: 1.282, 95: 1.645 };
+  return map[p] || 0.842;
+}
+function renderCalcShell() {
+  const host = document.getElementById('calcBody');
+  if (calcMode === 0) {
+    host.innerHTML = `
+      <div class="g3" style="margin-bottom:14px">
+        <div>
+          <label class="field-label">预期效应量 Cohen's d：<b class="mono" style="color:var(--color-l1)" id="lblD"></b></label>
+          <input type="range" class="mesa-range" min="0.2" max="1.2" step="0.05" value="${calcState.d}" oninput="calcState.d=+this.value;updateCalcOutput()">
+        </div>
+        <div>
+          <label class="field-label">目标检验功效：<b class="mono" style="color:var(--color-l1)" id="lblP"></b></label>
+          <input type="range" class="mesa-range" min="70" max="95" step="5" value="${calcState.power}" oninput="calcState.power=+this.value;updateCalcOutput()">
+        </div>
+        <div>
+          <label class="field-label">显著性水平 α（双侧）</label>
+          <div class="seg" style="width:100%">
+            <button type="button" style="flex:1" id="btnAlpha05" onclick="calcState.alpha=0.05;updateCalcOutput()">0.05</button>
+            <button type="button" style="flex:1" id="btnAlpha01" onclick="calcState.alpha=0.01;updateCalcOutput()">0.01</button>
+          </div>
+        </div>
+      </div>
+      <div id="calcOut"></div>
+    `;
+  } else {
+    host.innerHTML = `
+      <div class="g3" style="margin-bottom:14px">
+        <div>
+          <label class="field-label">每月投入：<b class="mono" style="color:var(--color-l1)" id="lblM"></b></label>
+          <input type="range" class="mesa-range" min="1000" max="20000" step="1000" value="${calcState.monthly}" oninput="calcState.monthly=+this.value;updateCalcOutput()">
+        </div>
+        <div>
+          <label class="field-label">年化收益率：<b class="mono" style="color:var(--color-l1)" id="lblR"></b></label>
+          <input type="range" class="mesa-range" min="1" max="12" step="0.5" value="${calcState.rate}" oninput="calcState.rate=+this.value;updateCalcOutput()">
+        </div>
+        <div>
+          <label class="field-label">投入年限：<b class="mono" style="color:var(--color-l1)" id="lblY"></b></label>
+          <input type="range" class="mesa-range" min="3" max="35" step="1" value="${calcState.years}" oninput="calcState.years=+this.value;updateCalcOutput()">
+        </div>
+      </div>
+      <div id="calcOut"></div>
+    `;
+  }
+  updateCalcOutput();
+}
+function updateCalcOutput() {
+  const out = document.getElementById('calcOut');
+  if (!out) return;
+  if (calcMode === 0) {
+    document.getElementById('lblD').textContent = calcState.d.toFixed(2);
+    document.getElementById('lblP').textContent = calcState.power + '%';
+    document.getElementById('btnAlpha05').classList.toggle('on', calcState.alpha === 0.05);
+    document.getElementById('btnAlpha01').classList.toggle('on', calcState.alpha === 0.01);
+    const za = calcState.alpha === 0.01 ? 2.576 : 1.96;
+    const zb = zVal(calcState.power);
+    const nPerGroup = Math.ceil(2 * Math.pow((za + zb) / calcState.d, 2));
+    const totalN = nPerGroup * 2;
+    const powers = [70, 75, 80, 85, 90, 95];
+    const bars = powers.map(p => ({ p, n: Math.ceil(2 * Math.pow((za + zVal(p)) / calcState.d, 2)) }));
+    const maxN = Math.max(...bars.map(b => b.n), 10);
+
+    out.innerHTML = `
+      <div class="g2" style="margin-bottom:14px">
+        <div class="inner-cell"><div class="card-sub">每组建议样本量</div><div class="kpi-val" style="margin:3px 0 0">${nPerGroup} <span style="font-size:12px;font-weight:400;color:var(--color-l3)">例 / 组</span></div></div>
+        <div class="inner-cell"><div class="card-sub">实验总样本量（两组）</div><div class="kpi-val" style="margin:3px 0 0;color:var(--color-mesa-amber)">${totalN} <span style="font-size:12px;font-weight:400;color:var(--color-l3)">例</span></div></div>
+      </div>
+      <div class="card-sub" style="margin-bottom:6px">不同功效档位下「每组所需样本量」对比（高亮当前档位）</div>
+      <svg viewBox="0 0 680 116" width="100%" style="display:block">
+        ${bars.map((b, i) => {
+          const x = 36 + i * 106;
+          const h = Math.max(10, Math.round((b.n / maxN) * 72));
+          const y = 90 - h;
+          const active = b.p === calcState.power;
+          return `<rect x="${x}" y="${y}" width="54" height="${h}" rx="5" fill="${active ? 'var(--color-mesa-amber)' : 'var(--color-field)'}" opacity="${active ? 1 : 0.65}"/>` +
+            `<text x="${x + 27}" y="${y - 5}" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="${active ? 'var(--color-l1)' : 'var(--color-l3)'}">${b.n}</text>` +
+            `<text x="${x + 27}" y="108" text-anchor="middle" font-size="11" fill="var(--color-l3)">${b.p}%</text>`;
+        }).join('')}
+      </svg>
+    `;
+  } else {
+    const m = calcState.monthly, r = calcState.rate / 100 / 12, yrs = calcState.years;
+    document.getElementById('lblM').textContent = m.toLocaleString() + ' 元';
+    document.getElementById('lblR').textContent = calcState.rate.toFixed(1) + '%';
+    document.getElementById('lblY').textContent = yrs + ' 年';
+    let v = 0, arr = [];
+    for (let i = 1; i <= yrs * 12; i++) { v = v * (1 + r) + m; if (i % 12 === 0) arr.push(v); }
+    const principal = m * yrs * 12;
+    const gain = Math.round(v) - principal;
+    const maxV = arr[arr.length - 1] || 1;
+    const bw = 640 / arr.length;
+
+    out.innerHTML = `
+      <div class="g3" style="margin-bottom:14px">
+        <div class="inner-cell"><div class="card-sub">累计本金</div><div class="kpi-val" style="font-size:17px;margin:3px 0 0">${principal.toLocaleString()} 元</div></div>
+        <div class="inner-cell"><div class="card-sub">复利收益</div><div class="kpi-val" style="font-size:17px;margin:3px 0 0;color:var(--color-ok-text)">+${gain.toLocaleString()} 元</div></div>
+        <div class="inner-cell"><div class="card-sub">期末总金额</div><div class="kpi-val" style="font-size:17px;margin:3px 0 0;color:var(--color-mesa-amber)">${Math.round(v).toLocaleString()} 元</div></div>
+      </div>
+      <svg viewBox="0 0 680 112" width="100%" style="display:block">
+        ${arr.map((val, i) => {
+          const h = Math.max(4, (val / maxV) * 88);
+          const pH = Math.max(2, ((m * 12 * (i + 1)) / maxV) * 88);
+          const x = 20 + i * bw;
+          const w = Math.max(bw - 4, 3);
+          return `<rect x="${x}" y="${96 - h}" width="${w}" height="${h}" rx="2" fill="var(--chart-3)" opacity="0.85"><title>第 ${i + 1} 年：${Math.round(val).toLocaleString()} 元</title></rect>` +
+            `<rect x="${x}" y="${96 - pH}" width="${w}" height="${pH}" rx="2" fill="var(--color-field)" opacity="0.65"/>`;
+        }).join('')}
+        <text x="20" y="110" font-size="10.5" fill="var(--color-l4)">第 1 年</text>
+        <text x="660" y="110" text-anchor="end" font-size="10.5" fill="var(--color-l4)">第 ${yrs} 年（深灰为本金，绿色为复利增长）</text>
+      </svg>
+    `;
+  }
+}
+renderCalcShell();
+
+/* ============================================================================
+   11. 10 配比与份量缩放卡
+   ============================================================================ */
+const SCALE_PRESETS = [
+  {
+    title: '1× PBS 缓冲液配制',
+    unitLabel: '目标总体积',
+    steps: [250, 500, 1000, 2000],
+    idx: 1,
+    fmt: v => v + ' mL',
+    base: 1000,
+    ings: [['NaCl', 8.0, 'g'], ['KCl', 0.2, 'g'], ['Na₂HPO₄', 1.44, 'g'], ['KH₂PO₄', 0.24, 'g']],
+    ops: ['向烧杯中加入约 80% 目标体积的超纯水。', '依次称取四种盐类并磁力搅拌至完全溶解。', '用 HCl / NaOH 调节 pH 至 7.4，定容至目标体积后灭菌。']
+  },
+  {
+    title: '番茄炒蛋 · 快手版',
+    unitLabel: '用餐人数',
+    steps: [1, 2, 3, 4, 6],
+    idx: 1,
+    fmt: v => v + ' 人份',
+    base: 2,
+    ings: [['鸡蛋', 3, '个'], ['中等番茄', 2, '个'], ['食用油', 2, '汤匙'], ['食盐', 0.5, '茶匙'], ['白糖', 1, '茶匙']],
+    ops: ['鸡蛋打散加一半盐，热锅炒至嫩滑半凝固后先盛出。', '下切块番茄中火炒出沙汁，放糖与余下食盐提鲜。', '倒回鸡蛋大火翻匀 20 秒出锅，保留汁水。']
+  }
+];
+let scaleMode = 0;
+function setScaleMode(m) {
+  scaleMode = m;
+  document.getElementById('scaleMode0').classList.toggle('on', m === 0);
+  document.getElementById('scaleMode1').classList.toggle('on', m === 1);
+  renderScale();
+}
+function stepScale(d) {
+  const p = SCALE_PRESETS[scaleMode];
+  p.idx = Math.max(0, Math.min(p.steps.length - 1, p.idx + d));
+  renderScale();
+}
+function renderScale() {
+  const p = SCALE_PRESETS[scaleMode];
+  const cur = p.steps[p.idx];
+  const factor = cur / p.base;
+  document.getElementById('scaleTitle').textContent = p.title;
+  document.getElementById('scaleUnitLabel').textContent = p.unitLabel;
+  document.getElementById('scaleVal').textContent = p.fmt(cur);
+  document.getElementById('scaleIngTable').innerHTML = p.ings.map(([name, amt, unit]) => {
+    const val = +(amt * factor).toFixed(2);
+    return `<tr><td class="strong">${name}</td><td class="mono" style="text-align:right;color:var(--color-l1)">${val} ${unit}</td></tr>`;
+  }).join('');
+  document.getElementById('scaleSteps').innerHTML = p.ops.map(s => `<li>${s}</li>`).join('');
+}
+function copyScaleRecipe(btn) {
+  const p = SCALE_PRESETS[scaleMode];
+  const cur = p.steps[p.idx];
+  const factor = cur / p.base;
+  const lines = [`${p.title}（${p.fmt(cur)}）`].concat(
+    p.ings.map(([n, a, u]) => `- ${n}: ${+(a * factor).toFixed(2)} ${u}`)
+  );
+  copyTextRaw(lines.join('\n'), btn);
+}
+renderScale();
+
+/* ============================================================================
+   12. 11 分天日程与极简坐标图
+   ============================================================================ */
+const DAYS = [
+  [['09:00', '主旨报告', '报告厅 A · 催化原位表征'], ['14:00', '分会场口头报告', '302 室 · 15 分钟演讲'], ['16:30', '海报交流', '二楼东廊 · B18 展位']],
+  [['09:30', '圆桌讨论', '开放数据与实验复现标准'], ['13:30', '青年学者专场', '305 室 · 论文点评'], ['17:00', '闭幕与返程', '提前 30 分钟搭接驳车']]
+];
+let curDay = 0;
+function renderDays() {
+  document.getElementById('dayTabs').innerHTML = DAYS.map((_, i) =>
+    `<button type="button" class="${i === curDay ? 'on' : ''}" onclick="curDay=${i};renderDays()">Day ${i + 1}</button>`
+  ).join('');
+  document.getElementById('dayTable').innerHTML = DAYS[curDay].map(([t, name, place]) =>
+    `<tr><td class="mono" style="width:58px;color:var(--color-l3)">${t}</td><td class="strong">${name}</td><td class="muted">${place}</td></tr>`
+  ).join('');
+}
+renderDays();
+
+const PINS = [
+  { name: '主会场 · 报告厅 A', desc: '早 08:30 签到，二楼东侧提供海报展架与电源区。', x: 28, y: 34 },
+  { name: '分会场 · 302 / 305 室', desc: '从主楼连廊步行 3 分钟，自带激光笔与 Type-C 转接头。', x: 68, y: 28 },
+  { name: '手冲咖啡与静音工位', desc: '西门外 200 米，插座充足，适合午休改 PPT。', x: 52, y: 74 }
+];
+let curPin = 0;
+function renderMap() {
+  document.getElementById('mapBox').innerHTML = PINS.map((p, i) => `
+    <button type="button" class="map-pin${i === curPin ? ' active' : ''}" style="left:${p.x}%;top:${p.y}%" onclick="curPin=${i};renderMap()">
+      <span class="pin-dot"></span>${p.name.split(' · ')[0]}
+    </button>
+  `).join('');
+  document.getElementById('pinName').textContent = PINS[curPin].name;
+  document.getElementById('pinDesc').textContent = PINS[curPin].desc;
+}
+renderMap();
+
+/* ============================================================================
+   13. 12 聊天流实景小交互
+   ============================================================================ */
+let miniChoice = 'Nature 单栏（89 mm）';
+function pickMini(btn, label) {
+  miniChoice = label;
+  document.querySelectorAll('#miniChips .chip-btn').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  document.getElementById('miniPickedText').textContent = `将按「${label}」600 DPI 导出`;
+  document.getElementById('miniDecState').textContent = '等你选择';
+}
+function confirmMini() {
+  document.getElementById('miniDecState').textContent = '已执行';
+  document.getElementById('miniPickedText').innerHTML = `<span style="color:var(--color-ok-text)">✓ 已开始按「${miniChoice}」生成 figures/fig2.pdf</span>`;
+}
+
+/* ============================================================================
+   14. 左侧目录滚动联动高亮
+   ============================================================================ */
+const navLinks = [...document.querySelectorAll('#sidenav a')];
+const sections = navLinks.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+if ('IntersectionObserver' in window) {
+  const io = new IntersectionObserver(entries => {
+    entries.forEach(ent => {
+      if (ent.isIntersecting) {
+        const id = '#' + ent.target.id;
+        navLinks.forEach(a => a.classList.toggle('active', a.getAttribute('href') === id));
+      }
+    });
+  }, { rootMargin: '-18% 0px -70% 0px' });
+  sections.forEach(s => io.observe(s));
+}
+</script>
+</body>
+</html>
