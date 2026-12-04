@@ -1041,6 +1041,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   project-file-pick.ts       # 「引用项目文件」弹层纯逻辑：行内日期（fileDateLabel）、所在文件夹、搜索结果去文件夹、勾选顺序（tests/project-file-pick.test.ts）
   chat-project-picker.ts     # 输入框项目弹层纯逻辑：最近 6 个 / 搜索 12 个、类型与项目默认、随手聊 / 主目录固定行（pickerRows）；UI 在 components/ChatProjectPicker.tsx，
                              # 选了项目带项目默认由 TerminalPage pickDir 做（chat 槽 > 项目默认，project-agents.ts projectChatLaunch）（tests/chat-project-picker.test.ts）
+  chat-branch-picker.ts      # 新对话「分支 / 工作树」选择器纯逻辑（方案 A 护主仓）：跳过随手聊与主目录、已有工作树排序与相对/家目录缩写路径、未建树本地分支单列、留空自动命名 `chat/MMdd-HHmm` 与校验；UI 在 components/ChatBranchPicker.tsx（ChatSurface 与 TerminalLaunchPanel 共用，调 coding_overview / coding_create_worktree）（tests/chat-branch-picker.test.ts）
   jump-formations.ts         # 聊天「回到最新」浮钮三枚光标（MesaThinkingDots）的队形表（一行 / 三角 / 倒三角 / 一摞 / 台阶 / 竖排圆点 / 折行）+ 随机挑下一个（不重复）+ 按总路程最短分配格子（换队不交叉）（tests/jump-formations.test.ts）
   launch-combos.ts           # 模型菜单「最近在这个项目用过」：按工作目录记 Agent + 连接 + 模型 + 思考档，最多 3 套，localStorage 只存 id（tests/launch-combos.test.ts）
   effort-depth.ts            # 思考档深度 0..1 与一句白话（effortDepth / effortGloss / effortValleyY）；小 M 画在 components/EffortMark.tsx（tests/effort-depth.test.ts）

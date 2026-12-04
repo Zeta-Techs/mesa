@@ -19,6 +19,7 @@ import ChatPermissionBadge, {
   type PermissionTier,
 } from "./ChatPermissionBadge";
 import ChatProjectPicker, { type DirPick } from "./ChatProjectPicker";
+import ChatBranchPicker from "./ChatBranchPicker";
 import ChatQuotaRing from "./ChatQuotaRing";
 import { AgentMark } from "./RelayPicker";
 import ComposerAura, { ComposerCornerFiligree, disableComposerEffectWithToast } from "./ComposerAura";
@@ -136,7 +137,9 @@ export default function TerminalLaunchPanel({
     !cwdChecking &&
     (Boolean(customRuntimeId) || (Boolean(launchPick.profileId) && !profileSlotMissing));
 
-  const resolvedCwd = resolveChatCwd(cwd, homeDir);
+  const [resolvedGitRepo, setResolvedGitRepo] = useState<string | null>(null);
+  const projectDisplayCwd = (canEditAgentAndDir || customRuntimeId) && resolvedGitRepo ? resolvedGitRepo : cwd;
+  const resolvedCwd = resolveChatCwd(projectDisplayCwd, homeDir);
   const workContext = useMemo(
     () => starterContextFor(resolvedCwd, projects, IS_WINDOWS),
     [resolvedCwd, projects],
@@ -144,13 +147,13 @@ export default function TerminalLaunchPanel({
   const cwdLabel = useMemo(
     () =>
       cwdChipLabel({
-        cwd,
+        cwd: projectDisplayCwd,
         home: homeDir,
         projectPaths: projects.map((p) => p.path),
         recentRepos: recentRepos.map((r) => ({ path: r.path, name: r.name ?? "" })),
         isWindows: IS_WINDOWS,
       }),
-    [cwd, homeDir, projects, recentRepos],
+    [projectDisplayCwd, homeDir, projects, recentRepos],
   );
   const combos = useMemo(
     () =>
@@ -520,17 +523,28 @@ export default function TerminalLaunchPanel({
               </span>
             )}
             {canEditAgentAndDir || customRuntimeId ? (
-              <ChatProjectPicker
-                cwd={cwd}
-                homeDir={homeDir}
-                label={cwdLabel}
-                projects={projects}
-                recentRepos={recentRepos}
-                isWindows={IS_WINDOWS}
-                onPick={onPickDir}
-                onChooseFolder={onChooseCwd}
-                onNewProject={onNewProject}
-              />
+              <>
+                <ChatProjectPicker
+                  cwd={projectDisplayCwd}
+                  homeDir={homeDir}
+                  label={cwdLabel}
+                  projects={projects}
+                  recentRepos={recentRepos}
+                  isWindows={IS_WINDOWS}
+                  onPick={onPickDir}
+                  onChooseFolder={onChooseCwd}
+                  onNewProject={onNewProject}
+                />
+                <ChatBranchPicker
+                  cwd={cwd}
+                  homeDir={homeDir}
+                  isWindows={IS_WINDOWS}
+                  onResolvedRepo={setResolvedGitRepo}
+                  onPickWorktree={(worktreePath, repoPath) =>
+                    onPickDir({ kind: "worktree", path: worktreePath, repoPath })
+                  }
+                />
+              </>
             ) : (
               <span
                 className="flex min-w-0 max-w-[14rem] items-center gap-1 truncate px-1.5 text-micro text-l4"

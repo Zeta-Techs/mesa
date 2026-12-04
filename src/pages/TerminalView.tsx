@@ -2116,7 +2116,8 @@ export const TerminalView = memo(function TerminalView({
     if (agentPickedByHandRef.current) return;
     try {
       const list = await invoke<ProjectDto[]>("list_projects");
-      const project = list.find((p) => samePath(p.path, pick.path, IS_WINDOWS));
+      const lookupPath = pick.kind === "worktree" ? pick.repoPath : pick.path;
+      const project = list.find((p) => samePath(p.path, lookupPath, IS_WINDOWS));
       const launchTo = projectChatLaunch(profiles, project ?? null);
       if (!launchTo) return;
       const changed = launchTo.agentId !== agentId || launchTo.profileId !== profileId;

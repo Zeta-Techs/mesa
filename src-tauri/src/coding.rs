@@ -518,8 +518,24 @@ fn upstream_unpushed(path: &Path) -> (bool, u32, u32) {
     (true, ahead, behind)
 }
 
+/// 传入路径若是关联工作树（或仓库子目录），沿 `--git-common-dir` 归一化回主仓根路径，
+/// 保证 `is_primary`、新建工作树目录（`~/ccode/worktrees/<主仓名>/...`）与车道归属一致。
+fn resolve_primary_repo(path: &Path) -> PathBuf {
+    let canon = PathBuf::from(crate::projects::canonical_key(path));
+    if !is_git_repo(&canon) {
+        return canon;
+    }
+    if let Some(common) = git_common_repo_path(&canon) {
+        let p = PathBuf::from(common);
+        if p.is_dir() && is_git_repo(&p) {
+            return PathBuf::from(crate::projects::canonical_key(&p));
+        }
+    }
+    canon
+}
+
 fn overview_at(repo: &Path) -> Result<CodingOverviewDto, String> {
-    let repo = PathBuf::from(crate::projects::canonical_key(repo));
+    let repo = resolve_primary_repo(repo);
     if !is_git_repo(&repo) {
         return Ok(CodingOverviewDto {
             repo_path: repo.to_string_lossy().into_owned(),
@@ -1150,7 +1166,7 @@ fn create_with_source(
     branch: &str,
     source: CreateWorktreeSource,
 ) -> Result<CodingOpDto, String> {
-    let repo = PathBuf::from(crate::projects::canonical_key(repo));
+    let repo = resolve_primary_repo(repo);
     if !is_git_repo(&repo) {
         return Ok(op_err("git_failed", "不是 git 仓库"));
     }
@@ -2340,5 +2356,55 @@ mod tests {
         .unwrap();
         assert!(out.merged, "{}", out.message);
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn overview_and_create_from_linked_worktree_resolve_primary_repo() {
+        let Some(_) = git_bin() else {
+            return;
+        };
+        let dir = tmp("from-wt");
+        let repo = dir.join("my-project");
+        let wts = dir.join("wts");
+        fs::create_dir_all(&repo).unwrap();
+        git_ok(&repo, &["init", "-q", "-b", "main"]);
+        git_ok(&repo, &["config", "user.email", "t@t.dev"]);
+        git_ok(&repo, &["config", "user.name", "t"]);
+        fs::write(repo.join("a.txt"), "hello\n").unwrap();
+        git_ok(&repo, &["add", "."]);
+        git_ok(&repo, &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]);
+
+        TEST_WT_ROOT.with(|c| *c.borrow_mut() = Some(wts.clone()));
+        let first = create_with_source(&repo, "feat/one", CreateWorktreeSource::FromBase).unwrap();
+        assert!(first.ok, "{}", first.message);
+        let wt1 = PathBuf::from(first.worktree.as_ref().unwrap().path.clone());
+
+        // 从关联工作树调用 overview_at：repo_path 归一化回主仓，is_primary 仍落在主仓
+        let ov = overview_at(&wt1).unwrap();
+        assert!(ov.is_repo);
+        let repo_canon = crate::projects::canonical_key(&repo);
+        assert!(
+            crate::paths::same_path(&ov.repo_path, &repo_canon),
+            "overview.repo_path 应归回主仓：got={} want={}",
+            ov.repo_path,
+            repo_canon
+        );
+        let primary = ov.worktrees.iter().find(|w| w.is_primary).expect("应有主仓行");
+        assert!(crate::paths::same_path(&primary.path, &repo_canon));
+        let linked = ov.worktrees.iter().find(|w| w.branch == "feat/one").expect("应有 feat/one");
+        assert!(!linked.is_primary);
+
+        // 从关联工作树再建一棵新工作树：目录应落在 wts/my-project/feat/two，而不是 wts/one/...
+        let second = create_with_source(&wt1, "feat/two", CreateWorktreeSource::FromBase).unwrap();
+        assert!(second.ok, "{}", second.message);
+        let wt2_path = second.worktree.as_ref().unwrap().path.clone();
+        let expected_parent = crate::projects::canonical_key(&wts.join("my-project"));
+        assert!(
+            crate::paths::path_within(&wt2_path, &expected_parent),
+            "新工作树应挂在主仓名目录下：got={wt2_path} expected_parent={expected_parent}"
+        );
+
+        TEST_WT_ROOT.with(|c| *c.borrow_mut() = None);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

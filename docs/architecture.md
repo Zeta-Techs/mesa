@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-04 · 新对话输入台支持选择分支与工作树（方案 A · 护主仓）
+
+用户询问新对话能否像 Antigravity 一样在输入框顶槽直接选分支与工作树，并在「未建工作树的本地分支：自动挂独立工作树（方案 A）vs 原地切主文件夹（方案 B）」中正式拍板 **方案 A（护主仓）**：① 新增 `src/chat-branch-picker.ts` 与 `src/components/ChatBranchPicker.tsx`，在聊天空态（`ChatSurface` 顶槽）和终端启动卡（`TerminalLaunchPanel`）紧邻 `ChatProjectPicker` 挂载，选中 Git 仓库时自动露出；② 所有已有工作树（主仓与关联工作树）均可直接点选切入其目录，左侧项目芯片通过 `onResolvedRepo` 保持显示主项目名且不丢项目默认 Agent 绑定；③ 点选未建工作树的本地分支直接调 `coding_create_worktree(source=Local)` 建独立工作树并切换，绝不改动主文件夹检出；底部提供「在新工作树中开始」（`source=FromBase`，留空自动命名 `chat/MMdd-HHmm`）；④ 后端 `coding.rs` `overview_at` / `create_with_source` 增加 `resolve_primary_repo`（沿 `--git-common-dir` 归一化），确保身处关联工作树时再查列表或再建新树仍准确归属到主仓与 `~/ccode/worktrees/<主仓名>/`。
+
 ### 2026-12-04 · 侧栏左下角单入口弹出菜单 + 聊天层悬浮设置大窗
 
 用户对照 Claude Desktop 左下角单按钮弹层与 Antigravity 悬浮设置大窗，在「纯左下菜单 / 全收进弹窗 / 两者融合」中拍板推荐融合方案：① **左下角收成单一底座 + 向上弹出菜单**（`App.tsx`）：撤掉底栏一排 5–6 个小图标与拖拽排序，换成 `[M▁] Mesa ⌃` 单行底座（图标态为单枚居中徽标），点开弹出 14px/7px 同心圆角菜单，清晰列出 **连接 / 技能 / MCP / 用量**（含快捷键，直达宽屏整页，避免重型表格、热力图、编辑抽屉和添加向导出现弹窗套弹窗）、**设置（⌘,）**、**帮助 ›**（原地子视图）与 **发送反馈**；② **设置改为聊天层悬浮大窗**（`store.ts` `settingsOpen` + `Modal bare` + `SettingsPage mode="modal"`）：`setPage("settings")` 与 `goEntry("settings")` 统一拦截为打开悬浮大窗，不切走当前页面，保留对话滚动与输入草稿；复用 `Modal` 的 `openStack` 让嵌套的反馈/许可/确认框按层 `Esc` 关闭，再按 `Esc` 或 `⌘,` 秒回聊天。

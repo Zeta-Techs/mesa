@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Briefcase,
+  Check,
   ChevronDown,
   Code,
   FlaskConical,
@@ -19,7 +20,9 @@ import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
 import { pickerRows, type PickerFixedRow } from "../chat-project-picker";
 import { WORK_MODE_LABEL, type WorkMode } from "../work-mode";
 
-export type DirPick = { kind: "scratch" | "home" | "project" | "folder"; path: string };
+export type DirPick =
+  | { kind: "scratch" | "home" | "project" | "folder"; path: string }
+  | { kind: "worktree"; path: string; repoPath: string };
 
 const MENU_CAP = 460;
 
@@ -136,8 +139,8 @@ export default function ChatProjectPicker({
     onPick(p);
   }
   const row = (selected: boolean) =>
-    `flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left outline-none ${
-      selected ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+    `flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left outline-none transition-colors ${
+      selected ? "ccode-popover-row-active font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
     }`;
   const fixedIcon = (f: PickerFixedRow) => (f.kind === "scratch" ? MessageCircle : House);
 
@@ -149,7 +152,7 @@ export default function ChatProjectPicker({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         title={`${cwd === "~" && homeDir ? homeDir : cwd}\n点击换项目或文件夹`}
-        className={`ml-1 flex h-6 min-w-0 max-w-[14rem] items-center gap-1 rounded-md px-1.5 text-micro hover:bg-hover hover:text-l1 ${
+        className={`flex h-6 min-w-0 max-w-[14rem] items-center gap-1 rounded-md px-1.5 text-micro transition-colors hover:bg-hover hover:text-l1 ${
           open ? "bg-hover text-l1" : "text-l3"
         }`}
       >
@@ -164,12 +167,12 @@ export default function ChatProjectPicker({
           role="dialog"
           aria-label="在哪个项目里聊"
           // 字号挂在容器上：全站 button / input { font: inherit } 会吞掉控件自己的 text-*
-          className={`absolute left-0 z-30 flex w-[20rem] flex-col rounded-xl border border-field ccode-float-surface p-1 text-sm shadow-lg whitespace-normal select-text ${
+          className={`ccode-float-surface ccode-composer-popover absolute left-0 z-30 flex w-[20.5rem] flex-col p-1.5 text-sm whitespace-normal select-text ${
             side === "below" ? "top-full mt-2" : "bottom-full mb-2"
           }`}
           style={{ maxHeight: room }}
         >
-          <label className="mx-0.5 mb-1 mt-0.5 flex h-8 shrink-0 items-center gap-2 rounded-lg bg-inset px-2 text-xs text-l3">
+          <label className="mx-0.5 mb-1.5 mt-0.5 flex h-7 shrink-0 items-center gap-2 rounded-md bg-inset px-2 text-xs text-l3">
             <Search size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
             <input
               ref={inputRef}
@@ -221,6 +224,14 @@ export default function ChatProjectPicker({
                       WORK_MODE_LABEL[r.workMode]
                     )}
                     {agent && <span>· 默认 {agent}</span>}
+                    {r.current && (
+                      <Check
+                        size={13}
+                        strokeWidth={2.2}
+                        aria-hidden="true"
+                        className="ml-0.5 shrink-0 text-cta-pill-text"
+                      />
+                    )}
                   </span>
                 </button>
               );

@@ -44,6 +44,7 @@ import type { NativeModeToggle } from "./ChatBetaBadge";
 import ChatQuotaRing from "./ChatQuotaRing";
 import ChatPermissionBadge, { confirmPermissionChoice, effectivePermissionTier } from "./ChatPermissionBadge";
 import ChatProjectPicker, { type DirPick } from "./ChatProjectPicker";
+import ChatBranchPicker from "./ChatBranchPicker";
 import { nextPermissionTier, rememberChatPermission } from "../chat-permission";
 import { readCombos, recordCombo, type LaunchCombo } from "../launch-combos";
 import type {
@@ -1886,10 +1887,16 @@ export default function ChatSurface({
       cancelled = true;
     };
   }, [projectsVersion]);
-  const chatDir = resolveChatCwd(cwd, homeDir);
+  const [resolvedGitRepo, setResolvedGitRepo] = useState<string | null>(null);
+  const showProjectPicker = Boolean(cwd && launchPick?.editable && !running && messages.length === 0);
+  useEffect(() => {
+    if (!showProjectPicker || !cwd) setResolvedGitRepo(null);
+  }, [showProjectPicker, cwd]);
+  const projectDisplayCwd = showProjectPicker && resolvedGitRepo ? resolvedGitRepo : cwd;
+  const chatDir = resolveChatCwd(projectDisplayCwd, homeDir);
   const workContext = starterContextFor(chatDir, projects, IS_WINDOWS);
-  const cwdLabel = cwd
-    ? cwdChipLabel({ cwd, home: homeDir, projectPaths, recentRepos, isWindows: IS_WINDOWS })
+  const cwdLabel = projectDisplayCwd
+    ? cwdChipLabel({ cwd: projectDisplayCwd, home: homeDir, projectPaths, recentRepos, isWindows: IS_WINDOWS })
     : "";
 
   // 权限写在输入框身上：切到完全访问时上沿细线亮一下、只讨论虚线框（其余档不加东西）
@@ -2028,7 +2035,6 @@ export default function ChatSurface({
 
   // Mesa 嵌套托槽输入台：顶槽放工作目录/分支改动 | 上下文/余量；内卡左下放「+ · 权限」，右下放「模型 · 发送块」
   const metaSlotted = !emptyLayout && !slidingFromEmpty && Boolean(metaSlots?.left && metaSlots?.right);
-  const showProjectPicker = Boolean(cwd && launchPick?.editable && !running && messages.length === 0);
   const gitChip =
     !showProjectPicker && git?.isRepo ? (
       <button
@@ -2082,17 +2088,28 @@ export default function ChatSurface({
   const dockLeft = (
     <>
       {showProjectPicker && cwd ? (
-        <ChatProjectPicker
-          cwd={cwd}
-          homeDir={homeDir}
-          label={cwdLabel}
-          projects={projects}
-          recentRepos={recentRepos ?? []}
-          isWindows={IS_WINDOWS}
-          onPick={(pick) => onPickDir?.(pick)}
-          onChooseFolder={() => onChooseCwd?.()}
-          onNewProject={onNewProject}
-        />
+        <>
+          <ChatProjectPicker
+            cwd={projectDisplayCwd ?? cwd}
+            homeDir={homeDir}
+            label={cwdLabel}
+            projects={projects}
+            recentRepos={recentRepos ?? []}
+            isWindows={IS_WINDOWS}
+            onPick={(pick) => onPickDir?.(pick)}
+            onChooseFolder={() => onChooseCwd?.()}
+            onNewProject={onNewProject}
+          />
+          <ChatBranchPicker
+            cwd={cwd}
+            homeDir={homeDir}
+            isWindows={IS_WINDOWS}
+            onResolvedRepo={setResolvedGitRepo}
+            onPickWorktree={(worktreePath, repoPath) =>
+              onPickDir?.({ kind: "worktree", path: worktreePath, repoPath })
+            }
+          />
+        </>
       ) : (
         <>
           {cwd && (
