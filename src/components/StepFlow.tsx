@@ -2305,9 +2305,10 @@ export default function StepFlow({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paywallListOpen, paywallModalOpen, paywallList.text]);
-  // 恢复展开（从持久化读回的 true）：清单内容挂载时静默校对（已有缓存时首帧直接展示，不闪「加载中…」）
+  // 恢复展开（从持久化读回的 true）：清单内容挂载时静默校对（已有缓存时首帧直接展示，不闪「加载中…」）。
+  // 工位里清单不在行内摊开，挂载时也读一次，行上「还缺 N 篇」与已存计数不用点开就有
   useEffect(() => {
-    if (paywallListOpen) {
+    if (paywallListOpen || (humanOnly && (step.humanTasks ?? []).some((h) => isPaywallTaskTitle(h.title)))) {
       void loadPaywallList();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2625,6 +2626,52 @@ export default function StepFlow({
         [item.line]: { status: "error", note: String(e) },
       }));
     }
+  }
+  function openPaywallModal() {
+    if (paywallList.text == null && !paywallList.error) void loadPaywallList();
+    setPaywallModalOpen(true);
+  }
+  /** 学校访问入口（按设置里的访问方式：校外访问链接给登录按钮，CARSI 给一句指路，校园网不加东西）。
+   *  onLeave：大窗口里点「访问方式」要先关窗口，不然设置页上还盖着它 */
+  function renderInstAccessButtons(onLeave?: () => void) {
+    return (
+      <>
+        {instAccess === "proxy" ? (
+          <button
+            type="button"
+            onClick={() => void openInstLogin()}
+            className="rounded-sm border border-field px-1.5 py-0.5 text-l2 hover:bg-hover hover:text-l1"
+            title="在浏览器里打开学校的校外访问链接，用学校账号登录一次"
+          >
+            <span className="text-xs">在浏览器里登录</span>
+          </button>
+        ) : instAccess === "carsi" ? (
+          <button
+            type="button"
+            onClick={() => {
+              setInstLoginErr(null);
+              void invoke("inst_browser_open", { url: CARSI_URL }).catch((e) => setInstLoginErr(String(e)));
+            }}
+            className="rounded-sm border border-field px-1.5 py-0.5 text-l2 hover:bg-hover hover:text-l1"
+            title="在浏览器里打开 CARSI：选你的学校登录，再点进要用的出版商；也可以在文献官网选「机构登录 → CARSI」"
+          >
+            <span className="text-xs">登录学校账号</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => {
+            onLeave?.();
+            setSettingsSectionReq("network");
+            setPage("settings");
+          }}
+          className="rounded-md px-1.5 py-0.5 text-micro text-l4 transition-colors hover:bg-hover hover:text-l2"
+          title="设置 → 网络：校园网或学校 VPN / 学校的校外访问链接 / 出版商网站上用学校账号登录"
+        >
+          访问方式
+        </button>
+      </>
+    );
   }
   async function togglePaywallList() {
     const next = !paywallListOpen;
@@ -5728,6 +5775,18 @@ export default function StepFlow({
               )}
               <div className={pendingHintShown ? "mt-1.5" : undefined}>
                 <div className="flex flex-wrap items-center gap-2">
+                  {humanOnly ? (
+                    <button
+                      type="button"
+                      onClick={() => setPendingModalOpen(true)}
+                      aria-haspopup="dialog"
+                      className="flex items-center gap-1 text-xs text-l3 hover:text-l1"
+                      title="在大窗口里打开文献清单：待确认点纳入或排除，已纳入点移出"
+                    >
+                      <Maximize2 size={11} strokeWidth={1.8} aria-hidden="true" />
+                      文献清单
+                    </button>
+                  ) : (
                   <button
                     type="button"
                     onClick={() => setPendingListOpen((open) => !open)}
@@ -5738,7 +5797,8 @@ export default function StepFlow({
                     <FoldMark open={pendingListOpen} />
                     文献清单
                   </button>
-                  {pendingListOpen && pendingMeta.count > 0 && (
+                  )}
+                  {pendingListOpen && !humanOnly && pendingMeta.count > 0 && (
                     <button
                       type="button"
                       disabled={pendingMeta.busy}
@@ -5750,7 +5810,7 @@ export default function StepFlow({
                       {pendingMeta.busy ? "纳入中…" : `纳入其余 ${pendingMeta.count} 篇待确认`}
                     </button>
                   )}
-                  {pendingListOpen && (
+                  {pendingListOpen && !humanOnly && (
                     <button
                       type="button"
                       onClick={() => setPendingModalOpen(true)}
@@ -5762,8 +5822,9 @@ export default function StepFlow({
                     </button>
                   )}
                 </div>
-                {pendingListOpen && (
-                  <div className="mt-1">
+                {/* 工位里清单只进大窗口；行内这份照样挂着但不显示，待确认篇数与清完自动勾选照旧由它报 */}
+                {(pendingListOpen || humanOnly) && (
+                  <div className={humanOnly ? "hidden" : "mt-1"}>
                     <PendingConfirmList
                       ref={pendingListRef}
                       onMeta={setPendingMeta}
@@ -5798,8 +5859,9 @@ export default function StepFlow({
             const kind = reviewItemKind(human.title)!;
             const meta = decisionMeta[human.title];
             const hasItems = Boolean(meta && !meta.missing && meta.total > 0);
-            const open = decisionFold[human.title] ?? isCurrent;
-            const listMounted = !hasItems || open;
+            // 工位里不在行下摊开：点了直接进大窗口（行内那份仍挂着报计数，见下）
+            const open = humanOnly ? false : (decisionFold[human.title] ?? isCurrent);
+            const listMounted = !hasItems || open || humanOnly;
             const handoffState = meta
               ? resolveDecisionHandoffState(meta.signature, decisionHandedSig[human.title])
               : "pending";
@@ -5815,12 +5877,19 @@ export default function StepFlow({
                     <button
                       type="button"
                       onClick={() =>
-                        setDecisionFold((prev) => ({ ...prev, [human.title]: !open }))
+                        humanOnly
+                          ? openDecisionModal(human.title, human.target!, kind, false)
+                          : setDecisionFold((prev) => ({ ...prev, [human.title]: !open }))
                       }
-                      aria-expanded={open}
+                      aria-expanded={humanOnly ? undefined : open}
+                      aria-haspopup={humanOnly ? "dialog" : undefined}
                       className="flex items-center gap-1 text-xs text-l3 transition-colors hover:text-l1"
                     >
-                      <FoldMark open={open} />
+                      {humanOnly ? (
+                        <Maximize2 size={11} strokeWidth={1.8} aria-hidden="true" />
+                      ) : (
+                        <FoldMark open={open} />
+                      )}
                       <span>
                         {kind === "verify" ? "裁决清单" : "审查条目"}
                         {meta.open > 0
@@ -5861,6 +5930,7 @@ export default function StepFlow({
                   </div>
                 )}
                 {listMounted && (
+                  <div className={humanOnly && hasItems ? "hidden" : undefined}>
                   <ReviewDecisionList
                     worktreePath={ws?.worktreePath}
                     projectRoot={projectPath}
@@ -5919,6 +5989,7 @@ export default function StepFlow({
                       if (human.target) void handoffDecisions(human.title, human.target);
                     }}
                   />
+                  </div>
                 )}
                 {decisionNote && (
                   <InlineNotice tone="err" size="micro" className="mt-1" onDismiss={() => setDecisionNote(null)}>
@@ -5979,6 +6050,21 @@ export default function StepFlow({
               {isPaywallTaskTitle(human.title) && !node.done && (
                 <div className="mt-1.5">
                   <div className="flex flex-wrap items-center gap-2">
+                  {humanOnly ? (
+                    // 工位右栏窄，清单行内摊开挤成一条（2026-12-05 用户：点开放大窗口直接看）
+                    <button
+                      type="button"
+                      onClick={openPaywallModal}
+                      aria-haspopup="dialog"
+                      className="flex items-center gap-1 text-xs text-l3 hover:text-l1"
+                      title="在大窗口里打开待获取清单：逐篇点官网、按影响因子排序、拖入已下载的 PDF"
+                    >
+                      <Maximize2 size={11} strokeWidth={1.8} aria-hidden="true" />
+                      {paywallList.text
+                        ? `待获取（还缺 ${missingToFetchCount(paywallList.text, toFetchDone, toFetchSkipped)} 篇）`
+                        : "待获取"}
+                    </button>
+                  ) : (
                   <button
                     type="button"
                     onClick={() => void togglePaywallList()}
@@ -5994,48 +6080,14 @@ export default function StepFlow({
                       <span className="text-l4">· {paywallList.from}</span>
                     )}
                   </button>
+                  )}
                   {/* 学校访问跟在清单标题右侧（2026-11-08 按设置里的访问方式：校外访问链接给登录按钮，CARSI 给一句指路，校园网不加东西） */}
-                  {paywallListOpen && (
+                  {paywallListOpen && !humanOnly && (
                     <span className="ml-auto inline-flex flex-wrap items-center gap-2">
-                      {instAccess === "proxy" ? (
-                        <button
-                          type="button"
-                          onClick={() => void openInstLogin()}
-                          className="rounded-sm border border-field px-1.5 py-0.5 text-l2 hover:bg-hover hover:text-l1"
-                          title="在浏览器里打开学校的校外访问链接，用学校账号登录一次"
-                        >
-                          <span className="text-xs">在浏览器里登录</span>
-                        </button>
-                      ) : instAccess === "carsi" ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setInstLoginErr(null);
-                            void invoke("inst_browser_open", { url: CARSI_URL }).catch((e) => setInstLoginErr(String(e)));
-                          }}
-                          className="rounded-sm border border-field px-1.5 py-0.5 text-l2 hover:bg-hover hover:text-l1"
-                          title="在浏览器里打开 CARSI：选你的学校登录，再点进要用的出版商；也可以在文献官网选「机构登录 → CARSI」"
-                        >
-                          <span className="text-xs">登录学校账号</span>
-                        </button>
-                      ) : null}
+                      {renderInstAccessButtons()}
                       <button
                         type="button"
-                        onClick={() => {
-                          setSettingsSectionReq("network");
-                          setPage("settings");
-                        }}
-                        className="rounded-md px-1.5 py-0.5 text-micro text-l4 transition-colors hover:bg-hover hover:text-l2"
-                        title="设置 → 网络：校园网或学校 VPN / 学校的校外访问链接 / 出版商网站上用学校账号登录"
-                      >
-                        访问方式
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (paywallList.text == null && !paywallList.error) void loadPaywallList();
-                          setPaywallModalOpen(true);
-                        }}
+                        onClick={openPaywallModal}
                         className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
                         title="在大窗口里展开完整待获取清单，方便搜索、排序和拖放 PDF"
                       >
@@ -6045,7 +6097,7 @@ export default function StepFlow({
                     </span>
                   )}
                   </div>
-                  {paywallListOpen && renderPaywallListBody(false)}
+                  {paywallListOpen && !humanOnly && renderPaywallListBody(false)}
                 </div>
               )}
             </div>
@@ -6065,9 +6117,20 @@ export default function StepFlow({
               <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-6">
                 <button
                   type="button"
-                  onClick={() => setEditOpen(open ? null : human.title)}
-                  aria-expanded={open}
-                  title={`在这一行下面展开 ${human.target}`}
+                  onClick={() =>
+                    humanOnly && human.target
+                      ? // 工位里直接进大窗口，不在窄栏里摊表单
+                        setHandbackModal({
+                          title: human.title,
+                          target: human.target,
+                          panel: task.panel,
+                          handback: task.handback,
+                        })
+                      : setEditOpen(open ? null : human.title)
+                  }
+                  aria-expanded={humanOnly ? undefined : open}
+                  aria-haspopup={humanOnly ? "dialog" : undefined}
+                  title={humanOnly ? `在大窗口里打开 ${human.target}` : `在这一行下面展开 ${human.target}`}
                   className={
                     !open
                       ? "shrink-0 rounded-sm border border-cta-bd bg-cta-pill px-2 py-0.5 text-xs text-cta-pill-text hover:brightness-110"
@@ -6464,13 +6527,21 @@ export default function StepFlow({
               description="可按影响因子排序、只看未下、跳过不需要全文的篇目、复制 DOI 或直接拖入已下载的 PDF 自动匹配进 papers/。"
               onClose={() => setPaywallModalOpen(false)}
               footer={
-                <button
-                  type="button"
-                  onClick={() => setPaywallModalOpen(false)}
-                  className={primaryActionClass}
-                >
-                  关闭
-                </button>
+                <>
+                  {/* 工位里不摊行内清单，学校登录跟着清单进大窗口 */}
+                  {humanOnly && (
+                    <span className="mr-auto inline-flex flex-wrap items-center gap-2">
+                      {renderInstAccessButtons(() => setPaywallModalOpen(false))}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPaywallModalOpen(false)}
+                    className={primaryActionClass}
+                  >
+                    关闭
+                  </button>
+                </>
               }
             >
               {paywallModalOpen && renderPaywallListBody(true)}
