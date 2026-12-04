@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-04 · 侧栏底部「设置与工具」与各家用量圆环自适应合并单行（方案 A · 形态 1）
+
+为消除侧栏底部两行半空叠放（约 `106px` 占去近两条对话空间），用户选定 **方案 A · 形态 1**：① 从 `RailQuotaStrip.tsx` 抽出 `useRailQuotaItems()` 给 `App.tsx` 同步判断，展开侧栏且存在 ≥1 个额度/钱包圆环时，底栏自动合为约 `56px` 的单行——最左固定 `40px` 宽「上 28px 圆形齿轮钮 + 下『设置』小字」（与右侧圆环双层基准线严格齐平，有新版本时齿轮角亮绿点并切为「有新版 / 更新中」），细竖线分隔后右侧横排各家圆环（默认宽稳排 4 个，超宽平滑横滑）；② 未配置任何额度时自动退回原整行「设置与工具 + 更新胶囊」，收起图标侧栏维持竖排叠放；③ 补齐互斥联动：打开设置菜单立刻收起圆环详情卡且悬停不抢弹，点击圆环则自动收起设置菜单，详情卡锚定到底部操作坞左缘对齐侧栏。
+
 ### 2026-12-04 · agy 第三方网关原生模式复测后仍不放开
 
 agy 1.5.24 假网关复测：`agy acp` 仍无 `--settings` / `--model`，Mesa 自定义型号（`mesa/*`）仍报 `Unknown model ID`；选内置 Gemini 型号时请求会带官方型号名打到 `GOOGLE_GEMINI_BASE_URL`。但 ACP 不读会话级设置文件，不写全局 `modelProvider` 时 `session/new` 报 `Authentication required`，须先 `authenticate` `gemini-api-key`，而 agy 会把登录方式持久写进 `~/.gemini/antigravity-cli/cache/acp-auth-state.json`（覆盖用户原有的 `oauth-personal`，影响 Zed 等其他 ACP 客户端）。用户拍板**先不放开**：agy 第三方网关继续一律走兼容模式，`nativeModeAllowed` 与 `pty.rs` 护栏不动。细则 `docs/design-chat-native-mode.md` §3 第 3 条。

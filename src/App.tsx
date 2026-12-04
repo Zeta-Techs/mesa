@@ -59,7 +59,7 @@ import {
 } from "./components/HelpDialogs";
 import TopNavCapsule from "./components/TopNavCapsule";
 import TopbarQuickActions from "./components/TopbarQuickActions";
-import RailQuotaStrip from "./components/RailQuotaStrip";
+import RailQuotaStrip, { useRailQuotaItems } from "./components/RailQuotaStrip";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
 import { DoctorDialogHost } from "./components/DoctorDialog";
 import { markCoachTipSeen } from "./coach-tips";
@@ -609,6 +609,7 @@ function TopbarHelpControl({
  *  独立组件订阅下载进度，避免更新下载每 100ms 刷新时带动整棵 App 重绘 */
 function RailLauncher({
   collapsed,
+  compact = false,
   page,
   appVersion,
   open,
@@ -624,6 +625,8 @@ function RailLauncher({
   onOpenHelpUrl,
 }: {
   collapsed: boolean;
+  /** 侧栏展开且右侧有额度圆环时并排为单行：与圆环等宽等高（上 28px 圆钮 + 下「设置」小字） */
+  compact?: boolean;
   page: string;
   appVersion: string | null;
   open: boolean;
@@ -709,6 +712,62 @@ function RailLauncher({
             )}
           </button>
         </RailTooltip>
+      ) : compact ? (
+        <button
+          type="button"
+          data-rail-launcher
+          data-rail-launcher-compact="1"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={updateTip ?? "设置与工具"}
+          title={
+            updateTip ??
+            (activeToolItem ? `设置与工具 · ${activeToolItem.label}` : "设置与工具")
+          }
+          onClick={onToggle}
+          className={`group/gear flex w-10 shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+            open || activeToolItem
+              ? "ccode-popover-row-active text-l1"
+              : "text-l2 hover:bg-hover hover:text-l1"
+          }`}
+        >
+          <span className="relative flex size-7 items-center justify-center rounded-full bg-l1/[0.06] transition-colors group-hover/gear:bg-l1/[0.1]">
+            <NAV_ICONS.settings
+              size={15}
+              strokeWidth={1.65}
+              aria-hidden="true"
+              className={
+                open || activeToolItem
+                  ? "text-l1"
+                  : "text-l2 group-hover/gear:text-l1"
+              }
+            />
+            {appUpdateVersion && (
+              <span
+                aria-hidden="true"
+                data-rail-update-dot
+                className={`absolute -right-0.5 -top-0.5 size-2 rounded-full border border-rail ${
+                  installing
+                    ? "bg-cta animate-pulse motion-reduce:animate-none"
+                    : "bg-ok-text"
+                }`}
+              />
+            )}
+          </span>
+          <span
+            className={`max-w-full truncate text-micro leading-none ${
+              appUpdateVersion
+                ? installing
+                  ? "font-medium text-cta-pill-text"
+                  : "font-medium text-ok-text"
+                : open || activeToolItem
+                  ? "font-medium text-l1"
+                  : "text-l3 group-hover/gear:text-l1"
+            }`}
+          >
+            {appUpdateVersion ? (installing ? "更新中" : "有新版") : "设置"}
+          </span>
+        </button>
       ) : (
         <div className="flex items-center gap-1">
           <button
@@ -801,7 +860,9 @@ function RailLauncher({
           className={`ccode-float-surface ccode-composer-popover absolute z-50 p-1.5 text-sm ${
             collapsed
               ? "bottom-0 left-full ml-3 w-60"
-              : "bottom-full left-0 right-0 mb-2 min-w-[14.5rem]"
+              : compact
+                ? "bottom-full left-0 mb-2 w-[14.5rem]"
+                : "bottom-full left-0 right-0 mb-2 min-w-[14.5rem]"
           }`}
         >
           {view === "root" ? (
@@ -1444,6 +1505,8 @@ function App() {
   const [railMenuOpen, setRailMenuOpen] = useState(false);
   const [railMenuView, setRailMenuView] = useState<"root" | "help">("root");
   const railMenuRootRef = useRef<HTMLDivElement | null>(null);
+  const railDockRef = useRef<HTMLDivElement | null>(null);
+  const railQuotas = useRailQuotaItems();
   const [appVersion, setAppVersion] = useState<string | null>(null);
   useEffect(() => {
     getVersion().then(setAppVersion).catch(() => {});
@@ -2894,39 +2957,87 @@ function App() {
                   </div>
                 )}
 
-                {/* 侧栏统一底部操作坞（仅顶边一道细线，避免两道横线切出夹心层）：
-                    上方轻柔托槽放各家用量圆环，下方紧跟「设置与工具」与独立更新胶囊 */}
-                <div
-                  className={`shrink-0 border-t border-hairline/75 ${
-                    collapsed ? "px-1.5 py-2" : "px-2 py-2"
-                  }`}
-                >
-                  <RailQuotaStrip collapsed={collapsed} />
-                  <RailLauncher
-                    collapsed={collapsed}
-                    page={page}
-                    appVersion={appVersion}
-                    open={railMenuOpen}
-                    view={railMenuView}
-                    rootRef={railMenuRootRef}
-                    onToggle={() => {
-                      setRailMenuOpen((v) => !v);
-                      setRailMenuView("root");
-                      setTitleInboxOpen(false);
-                      setHelpOpen(false);
-                    }}
-                    onClose={() => {
-                      setRailMenuOpen(false);
-                      setRailMenuView("root");
-                    }}
-                    onSetView={setRailMenuView}
-                    onNavigate={(id) => setPage(id)}
-                    onOpenSettings={() => setSettingsOpen(true)}
-                    onOpenFeedback={() => setFeedbackOpen(true)}
-                    onOpenHelpDialog={(kind) => setHelpDialog(kind)}
-                    onOpenHelpUrl={openHelpUrl}
-                  />
-                </div>
+                {/* 侧栏统一底部操作坞（方案 A · 形态 1，2026-12-04）：
+                    展开态有额度圆环时合并为单行（左下「⚙ 设置」+ 细竖线 + 右侧圆环横排），
+                    未配置任何额度时自动退回整行「设置与工具」；图标侧栏保持竖排叠放 */}
+                {(() => {
+                  const railDockMerged = !collapsed && railQuotas.items.length > 0;
+                  const launcherEl = (
+                    <RailLauncher
+                      collapsed={collapsed}
+                      compact={railDockMerged}
+                      page={page}
+                      appVersion={appVersion}
+                      open={railMenuOpen}
+                      view={railMenuView}
+                      rootRef={railMenuRootRef}
+                      onToggle={() => {
+                        setRailMenuOpen((v) => !v);
+                        setRailMenuView("root");
+                        setTitleInboxOpen(false);
+                        setHelpOpen(false);
+                      }}
+                      onClose={() => {
+                        setRailMenuOpen(false);
+                        setRailMenuView("root");
+                      }}
+                      onSetView={setRailMenuView}
+                      onNavigate={(id) => setPage(id)}
+                      onOpenSettings={() => setSettingsOpen(true)}
+                      onOpenFeedback={() => setFeedbackOpen(true)}
+                      onOpenHelpDialog={(kind) => setHelpDialog(kind)}
+                      onOpenHelpUrl={openHelpUrl}
+                    />
+                  );
+                  return (
+                    <div
+                      ref={railDockRef}
+                      data-rail-dock
+                      data-rail-dock-merged={railDockMerged ? "1" : undefined}
+                      className={`shrink-0 border-t border-hairline/75 ${
+                        collapsed
+                          ? "px-1.5 py-2"
+                          : railDockMerged
+                            ? "px-2 py-1.5"
+                            : "px-2 py-2"
+                      }`}
+                    >
+                      {railDockMerged ? (
+                        <div className="flex items-center gap-1.5">
+                          {launcherEl}
+                          <span
+                            aria-hidden="true"
+                            className="h-7 w-px shrink-0 bg-hairline/75"
+                          />
+                          <RailQuotaStrip
+                            collapsed={false}
+                            inline
+                            itemsOverride={railQuotas}
+                            anchorContainerRef={railDockRef}
+                            suppressPopover={railMenuOpen}
+                            onOpenPopover={() => {
+                              setRailMenuOpen(false);
+                              setRailMenuView("root");
+                            }}
+                          />
+                        </div>
+                      ) : (
+                        <>
+                          <RailQuotaStrip
+                            collapsed={collapsed}
+                            itemsOverride={railQuotas}
+                            suppressPopover={railMenuOpen}
+                            onOpenPopover={() => {
+                              setRailMenuOpen(false);
+                              setRailMenuView("root");
+                            }}
+                          />
+                          {launcherEl}
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
                 {!collapsed && (
                   <div
                     role="separator"

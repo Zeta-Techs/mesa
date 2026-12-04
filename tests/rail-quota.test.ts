@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
 import {
   buildRailQuotaItems,
   compactWalletCaption,
@@ -206,4 +209,130 @@ test("shouldFetchRailQuotas：按本机配置与已装 CLI 按需探测", () => 
     wallets: false,
   });
   assert.deepEqual(shouldFetchRailQuotas([], [walletGateway]), { plans: false, wallets: true });
+});
+
+const uiBundle = await build({
+  stdin: {
+    contents: `
+      export { createElement, act } from 'react';
+      export { createRoot } from 'react-dom/client';
+      export { default as RailQuotaStrip } from './src/components/RailQuotaStrip';
+      export { useAppStore } from './src/store';
+    `,
+    resolveDir: process.cwd(),
+    loader: "tsx",
+  },
+  bundle: true,
+  write: false,
+  format: "cjs",
+  platform: "node",
+  jsx: "automatic",
+  define: { "import.meta.env.DEV": "false" },
+  loader: { ".css": "empty", ".png": "dataurl", ".svg": "empty" },
+  external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+});
+
+function loadUiMod() {
+  const req = createRequire(import.meta.url);
+  const mod = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", uiBundle.outputFiles[0].text)(req, mod, mod.exports);
+  return mod.exports;
+}
+
+test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互斥，不抢弹、点击切换正常", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+
+  const { createElement, act, createRoot, RailQuotaStrip, useAppStore } = loadUiMod();
+  useAppStore.setState({
+    profiles: [],
+    gateways: [],
+    agents: [],
+    planQuotaRows: [makePlan()],
+    walletBalanceRows: [makeWallet()],
+  });
+
+  const doc = dom.window.document;
+  const rootEl = doc.getElementById("root")!;
+  const root = createRoot(rootEl);
+  let onOpenCalls = 0;
+
+  try {
+    // 1) suppressPopover=true（设置菜单开着）：悬停圆环不弹出详情卡
+    await act(async () => {
+      root.render(
+        createElement(RailQuotaStrip, {
+          collapsed: false,
+          inline: true,
+          suppressPopover: true,
+          onOpenPopover: () => {
+            onOpenCalls += 1;
+          },
+        }),
+      );
+    });
+    const strip = doc.querySelector<HTMLElement>("[data-rail-quota-strip]");
+    assert.ok(strip);
+    assert.equal(strip.getAttribute("data-rail-quota-inline"), "1");
+    const ring = doc.querySelector<HTMLButtonElement>('[data-rail-quota-item="plan:official:claude"]')!;
+    assert.ok(ring);
+    await act(async () => {
+      ring.dispatchEvent(new dom.window.MouseEvent("mouseover", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 150));
+    });
+    assert.equal(doc.querySelector('[role="dialog"][aria-label="Claude用量详情"]'), null, "设置菜单开着时悬停圆环不应抢弹详情卡");
+
+    // 2) 设置菜单开着时直接点圆环：触发 onOpenPopover（关闭互斥菜单）并当场展开详情卡
+    await act(async () => {
+      ring.click();
+    });
+    assert.equal(onOpenCalls, 1);
+    await act(async () => {
+      root.render(
+        createElement(RailQuotaStrip, {
+          collapsed: false,
+          inline: true,
+          suppressPopover: false,
+          onOpenPopover: () => {
+            onOpenCalls += 1;
+          },
+        }),
+      );
+    });
+    assert.ok(doc.querySelector('[role="dialog"][aria-label="Claude用量详情"]'), "点击圆环应直接弹出详情卡");
+
+    // 3) 设置菜单再次打开（suppressPopover 变 true）：已打开的详情卡立即收起
+    await act(async () => {
+      root.render(
+        createElement(RailQuotaStrip, {
+          collapsed: false,
+          inline: true,
+          suppressPopover: true,
+        }),
+      );
+    });
+    assert.equal(doc.querySelector('[role="dialog"][aria-label="Claude用量详情"]'), null, "外部互斥打开时应立即收起圆环详情卡");
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    for (const [key, desc] of restore) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    dom.window.close();
+  }
 });

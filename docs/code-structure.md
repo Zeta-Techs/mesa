@@ -1065,7 +1065,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   rail-quota.ts              # 侧栏底部「各家用量圆环条」纯逻辑（2026-12-04）：buildRailQuotaItems 汇总各家订阅套餐与合并后的钱包网关并遵守用量页隐藏/排序偏好与隐私遮罩，compactWalletCaption 紧凑金额格式，shouldFetchRailQuotas 按本机配置与已装 CLI 按需拉取（tests/rail-quota.test.ts）
   wallet-budget.ts           # 预付钱包「自设参考满额」纯逻辑与本地同步快照（2026-12-04 方案 A）：walletBudgetKey 按站点+账户归属，parseWalletBudgetInput 清洗输入，resolveWalletMeter 统一侧栏/聊天底栏/详情卡口径（默认纯余额+三色状态不造假百分比，设了参考满额后按 余额÷满额 算比例与 20%/5% 告警，单把限额密钥始终走真实上限）（tests/wallet-budget.test.ts）
   components/WalletBudgetInlineEditor.tsx # 钱包详情卡内联「设参考满额」编辑行（RailQuotaStrip 与 ChatQuotaRing 共用，改完立即全站同步，清空即回纯余额模式）
-  components/RailQuotaStrip.tsx # 侧栏底部各家用量圆环条（App 挂在「设置与工具」上方）：展开横排、图标态纵排展示 32px 品牌进度环 + 剩余百分比，悬停或点击在侧栏右侧弹出 40 格刻度条详情卡（复用 ChatQuotaRing 刷新与 QuotaTicks）；无额度数据时不占位
+  components/RailQuotaStrip.tsx # 侧栏底部各家用量圆环条（提供 useRailQuotaItems 供 App 判断自适应单行合并）：展开侧栏且有额度时以 inline 模式与左下 40px「⚙ 设置」细竖线并排成单行（无额度自动退回整行「设置与工具」），图标态纵排展示 28px 品牌进度环 + 剩余读数；悬停或点击在底部操作坞正上方（图标态在右侧）弹出 40 格刻度条详情卡并与设置菜单互斥不叠挡（复用 ChatQuotaRing 刷新与 QuotaTicks）；无额度时不占位
   chat-quota.ts              # 聊天底栏余量微环纯逻辑（resolveChatQuotaView / profileQuotaKind，tests/chat-quota.test.ts）
   context-breakdown.ts       # 上下文浮层纯逻辑：逐轮用量支持表（contextUsageSupported，7 家常显 0% 起）、纯前端秒算分类（estimateLocalBreakdown）、单次校准跨轮投射（projectCalibratedBreakdown）、后端分类策略（localBackendBreakdown / headlessBreakdownSupported / breakdownSupported）、标签状态 → 读取参数（breakdownRequest）、imageWeightNote（Codex 会话图片 8MB 变慢 / 13MB 可能卡住，借 ClawChat 实测）
                              # 分类中文名、行与横条（contextView：四大类各一色、小类同灰、顺序固定；配色 SERIES 经 dataviz 校验器验过，改色先重验）；

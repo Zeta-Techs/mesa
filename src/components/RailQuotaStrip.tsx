@@ -170,18 +170,11 @@ function QuotaProviderRing({
   );
 }
 
-/**
- * 侧栏底部各家用量圆环条（2026-12-04）：
- * - 展开侧栏时在「设置与工具」上方横排展示各家品牌进度环 + 剩余百分比；
- * - 收成图标侧栏时纵排叠放（同参考图左列形态）；
- * - 悬停或点击任一圆环，在侧栏右侧弹出 40 格刻度条详情卡（复用 ChatQuotaRing 同套数据与刻度样式）。
- * - 未配置任何带额度/余额的连接时不占空间（返回 null）。
- */
-export default function RailQuotaStrip({
-  collapsed,
-}: {
-  collapsed: boolean;
-}) {
+/** 侧栏用量圆环数据快照（供 App 侧栏底部判断是否合并单行及 RailQuotaStrip 共用，避免首帧闪烁与重复计算） */
+export function useRailQuotaItems(enabled = true): {
+  items: RailQuotaItem[];
+  hideWallet: boolean;
+} {
   const profiles = useAppStore((s) => s.profiles);
   const gateways = useAppStore((s) => s.gateways);
   const agents = useAppStore((s) => s.agents);
@@ -189,14 +182,15 @@ export default function RailQuotaStrip({
   const walletRows = useAppStore((s) => s.walletBalanceRows);
 
   const expected = useMemo(
-    () => shouldFetchRailQuotas(profiles, gateways, agents),
-    [profiles, gateways, agents],
+    () => (enabled ? shouldFetchRailQuotas(profiles, gateways, agents) : { plans: false, wallets: false }),
+    [enabled, profiles, gateways, agents],
   );
 
   useEffect(() => {
+    if (!enabled) return;
     if (expected.plans) ensurePlanQuotaFresh();
     if (expected.wallets) ensureWalletBalanceFresh();
-  }, [expected.plans, expected.wallets]);
+  }, [enabled, expected.plans, expected.wallets]);
 
   const hideWallet =
     typeof localStorage !== "undefined" &&
@@ -210,16 +204,51 @@ export default function RailQuotaStrip({
 
   const items = useMemo(
     () =>
-      buildRailQuotaItems({
-        planRows,
-        walletRows,
-        planPrefs: loadQuotaDisplayPrefs("ccode.stats.planPrefs"),
-        walletPrefs: loadQuotaDisplayPrefs("ccode.stats.walletPrefs"),
-        walletBudgets,
-        hideWallet,
-      }),
-    [planRows, walletRows, walletBudgets, hideWallet],
+      enabled
+        ? buildRailQuotaItems({
+            planRows,
+            walletRows,
+            planPrefs: loadQuotaDisplayPrefs("ccode.stats.planPrefs"),
+            walletPrefs: loadQuotaDisplayPrefs("ccode.stats.walletPrefs"),
+            walletBudgets,
+            hideWallet,
+          })
+        : [],
+    [enabled, planRows, walletRows, walletBudgets, hideWallet],
   );
+
+  return { items, hideWallet };
+}
+
+/**
+ * 侧栏底部各家用量圆环条（2026-12-04）：
+ * - 展开侧栏且有额度时与左下角「⚙ 设置」合并成单行（inline 模式），右排各家品牌进度环 + 剩余读数；
+ * - 收成图标侧栏时纵排叠放（同参考图左列形态）；
+ * - 悬停或点击任一圆环，在底部操作坞正上方（图标态在右侧）弹出 40 格刻度条详情卡（复用 ChatQuotaRing 同套数据与刻度样式）。
+ * - 未配置任何带额度/余额的连接时不占空间（返回 null）。
+ */
+export default function RailQuotaStrip({
+  collapsed,
+  inline = false,
+  itemsOverride,
+  anchorContainerRef,
+  suppressPopover = false,
+  onOpenPopover,
+}: {
+  collapsed: boolean;
+  /** 展开侧栏单行合并模式：位于左下「⚙ 设置」右侧，不留额外底距并吃满剩余宽度横滑 */
+  inline?: boolean;
+  /** 由外层 useRailQuotaItems 传入，避免与父组件重复订阅计算 */
+  itemsOverride?: { items: RailQuotaItem[]; hideWallet: boolean };
+  /** 详情卡锚定容器（合并单行时传整个底部操作坞，使浮层左缘与侧栏对齐） */
+  anchorContainerRef?: React.RefObject<HTMLDivElement | null>;
+  /** 外部互斥（如「设置与工具」菜单已打开时）：立即收起且悬停不抢弹 */
+  suppressPopover?: boolean;
+  /** 点击圆环主动展开详情卡时通知外部收起互斥菜单 */
+  onOpenPopover?: () => void;
+}) {
+  const internal = useRailQuotaItems(!itemsOverride);
+  const { items, hideWallet } = itemsOverride ?? internal;
 
   const [activePopover, setActivePopover] = useState<{
     key: string;
@@ -253,26 +282,31 @@ export default function RailQuotaStrip({
 
   useEffect(() => () => clearTimers(), [clearTimers]);
 
+  useEffect(() => {
+    if (suppressPopover) closePopover();
+  }, [suppressPopover, closePopover]);
+
   const anchorFor = (el: HTMLElement): { x: number; y: number; placement: "above" | "right" } => {
     const rect = el.getBoundingClientRect();
-    const stripRect = stripRef.current?.getBoundingClientRect();
-    if (!collapsed && stripRect) {
-      // 展开侧栏（圆环横排）：卡片稳稳停在圆环条正上方，左缘与侧栏内边距对齐；
+    const anchorRect = (anchorContainerRef?.current ?? stripRef.current)?.getBoundingClientRect();
+    if (!collapsed && anchorRect) {
+      // 展开侧栏（圆环横排）：卡片稳稳停在底部操作坞正上方，左缘与侧栏内边距对齐；
       // 鼠标从任一圆环直往上挪即可进入卡片，绝不跨过旁边其他圆环
       const maxLeft = Math.max(8, window.innerWidth - 280);
       return {
-        x: Math.min(maxLeft, Math.max(8, stripRect.left)),
-        y: stripRect.top,
+        x: Math.min(maxLeft, Math.max(8, anchorRect.left + (anchorContainerRef?.current ? 8 : 0))),
+        y: anchorRect.top,
         placement: "above",
       };
     }
     // 图标侧栏（圆环竖排）：保持在侧栏右侧弹出，往右挪直进卡片
-    const x = (stripRect ? stripRect.right : rect.right) + 6;
+    const x = (anchorRect ? anchorRect.right : rect.right) + 6;
     const y = Math.min(window.innerHeight - 12, Math.max(240, rect.bottom + 8));
     return { x, y, placement: "right" };
   };
 
   const handleEnterItem = (key: string, el: HTMLButtonElement) => {
+    if (suppressPopover) return;
     clearTimers();
     if (activePopover) {
       const pos = anchorFor(el);
@@ -303,6 +337,7 @@ export default function RailQuotaStrip({
       setActivePopover(null);
       return;
     }
+    onOpenPopover?.();
     const pos = anchorFor(el);
     setActivePopover({ key, ...pos, pinned: true });
   };
@@ -375,13 +410,22 @@ export default function RailQuotaStrip({
     <div
       ref={stripRef}
       data-rail-quota-strip
-      className={collapsed ? "flex flex-col items-center pb-1" : "pb-1"}
+      data-rail-quota-inline={inline ? "1" : undefined}
+      className={
+        collapsed
+          ? "flex flex-col items-center pb-1"
+          : inline
+            ? "min-w-0 flex-1"
+            : "pb-1"
+      }
     >
       <div
         className={
           collapsed
             ? "flex flex-col items-center gap-1"
-            : "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
+            : inline
+              ? "ccode-no-scrollbar flex items-center gap-[3px] overflow-x-auto"
+              : "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
         }
       >
         {visibleItems.map((item) => (
