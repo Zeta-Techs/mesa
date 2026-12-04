@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-04 · 侧栏左下角单入口弹出菜单 + 聊天层悬浮设置大窗
+
+用户对照 Claude Desktop 左下角单按钮弹层与 Antigravity 悬浮设置大窗，在「纯左下菜单 / 全收进弹窗 / 两者融合」中拍板推荐融合方案：① **左下角收成单一底座 + 向上弹出菜单**（`App.tsx`）：撤掉底栏一排 5–6 个小图标与拖拽排序，换成 `[M▁] Mesa ⌃` 单行底座（图标态为单枚居中徽标），点开弹出 14px/7px 同心圆角菜单，清晰列出 **连接 / 技能 / MCP / 用量**（含快捷键，直达宽屏整页，避免重型表格、热力图、编辑抽屉和添加向导出现弹窗套弹窗）、**设置（⌘,）**、**帮助 ›**（原地子视图）与 **发送反馈**；② **设置改为聊天层悬浮大窗**（`store.ts` `settingsOpen` + `Modal bare` + `SettingsPage mode="modal"`）：`setPage("settings")` 与 `goEntry("settings")` 统一拦截为打开悬浮大窗，不切走当前页面，保留对话滚动与输入草稿；复用 `Modal` 的 `openStack` 让嵌套的反馈/许可/确认框按层 `Esc` 关闭，再按 `Esc` 或 `⌘,` 秒回聊天。
+
 ### 2026-12-04 · 整窗外壳与聊天质感升级「方案 C · 旗舰融合」（单层顶栏、去脏玻璃、双层输入台与精排排版）
 
 用户对照 Claude Desktop 与 Antigravity 截图指出 Mesa 整体视觉偏粗糙，评审离线交互对照稿（`docs/design-shell-upgrade-mockup.html`）后在 A / B / C 三案中正式拍板 **方案 C · 旗舰融合**（严格对齐当日定稿的「风格 A · 主题建筑感」，继续禁用高饱和亮琥珀与生硬黑白反色）。落地五处结构升级：① **单层 42px 无缝顶栏 + 零外缝贴边**：`App.tsx` 按侧栏宽度 `railWidth` 将顶栏无缝分色（左玻璃、右画布），`TerminalPage` 经稳定槽位 `#ccode-titlebar-chat-title` / `#ccode-titlebar-chat-actions` 把对话标题与 3 枚工具图标直接挂入顶栏右半，彻底消除旧版双层顶栏与 5px 浮盒外缝；② **去脏玻璃与暖曜石炭灰底色**：`--ccode-shell-base` 从 28%/60% 提至 84%/86% 压住壁纸混浊透色，默认 `neutral` 深色从 `#111111` 精校为 `#1b1a18`（同步 `XTERM_BG_FG.neutral`）；③ **侧栏静谧降噪与完整底栏**：`新对话` 做成 `.ccode-rail-new-chat` 柔抬药丸，非激活对话行压到 `text-l2` 并新增右对齐紧致相对时间（`compactRelTime`），底栏取消「2 图标 + ›」折叠抽屉改为左「设置」+ 右快捷图标与「帮助」；④ **双层一体化输入台**：`ChatComposer` 升级为 `rounded-2xl` 建筑景深卡，微凹顶槽（`topDock`）收拢项目/分支改动/权限/上下文环，底行整合 `+`、模型菜单（`bottomRight`）与风格 A `SendBlock`，聊天态撤去冗余外部 `TerminalStatusBar`；⑤ **编辑级阅读节奏与轻量化本轮改动卡**：正文 `--chat-base` 提至 `14.5px`（Windows 守 `14px` 整数）、行高 `1.68`、行内代码去硬框，`TurnDiffCard` 折叠态收成贴合内容宽度的紧致胶囊。

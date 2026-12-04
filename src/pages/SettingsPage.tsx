@@ -9,6 +9,7 @@ import {
   HardDrive,
   Info,
   Keyboard,
+  MessageSquare,
   Palette,
   SlidersHorizontal,
   Sparkles,
@@ -24,6 +25,7 @@ import { PROFILES_PANE_REQ_KEY } from "../profiles-pane";
 import FeishuSettingsCard from "../components/FeishuSettingsCard";
 import MobileWorkbenchCard from "../components/MobileWorkbenchCard";
 import MesaBuddy from "../components/MesaBuddy";
+import { MesaMark } from "../components/MesaMark";
 import { normalizeBuddyStyle, type BuddyStyle } from "../buddy-sprite";
 import RouteCheckCard from "../components/RouteCheckCard";
 import { formatNoProxyLines, normalizeNoProxyInput } from "../route-check";
@@ -653,6 +655,9 @@ function NoticesOverlay({ text, onClose }: { text: string; onClose: () => void }
   );
 }
 
+/** modal 模式下右栏顶部已画出分区大标题与副说明，Section 内不再重复画 h2 */
+const HideSectionHeaderContext = React.createContext(false);
+
 /** 导航选中的分区始终展开；分区标题不是折叠操作。标题与说明取自 SETTING_NAV，两处不会写岔 */
 function Section({
   id,
@@ -663,13 +668,16 @@ function Section({
   active: string;
   children: React.ReactNode;
 }) {
+  const hideHeader = React.useContext(HideSectionHeaderContext);
   if (id !== active) return null;
   const nav = SETTING_NAV.find((n) => n.id === id);
   return (
     <section>
-      <header className="mb-4 px-0.5">
-        <h2 className="text-base font-semibold text-l1">{nav?.label}</h2>
-      </header>
+      {!hideHeader && (
+        <header className="mb-4 px-0.5">
+          <h2 className="text-base font-semibold text-l1">{nav?.label}</h2>
+        </header>
+      )}
       <div>{groupRows(children)}</div>
     </section>
   );
@@ -1645,7 +1653,18 @@ function CustomRuntimeBlock({
   );
 }
 
-export default function SettingsPage({ visible }: { visible: boolean }) {
+export default function SettingsPage({
+  visible,
+  mode = "page",
+  onClose,
+  onOpenFeedback,
+}: {
+  visible: boolean;
+  /** modal：作为浮在聊天层上的左右分栏设置大窗渲染；page：独立整页（测试与回退兼容） */
+  mode?: "page" | "modal";
+  onClose?: () => void;
+  onOpenFeedback?: () => void;
+}) {
   const settings = useAppStore((s) => s.settings);
   const loadSettings = useAppStore((s) => s.loadSettings);
   const updateSettings = useAppStore((s) => s.updateSettings);
@@ -1937,18 +1956,20 @@ export default function SettingsPage({ visible }: { visible: boolean }) {
   }, [visible, activeSection]);
 
   useEffect(() => {
-    // 更新分区的「已是最新」也要写本机版本
-    if (!visible || (activeSection !== "about" && activeSection !== "update") || appVersion !== null) return;
+    // 更新分区的「已是最新」与弹窗左下角版本标都要写本机版本
+    if (!visible || (mode !== "modal" && activeSection !== "about" && activeSection !== "update") || appVersion !== null) return;
     getVersion()
       .then(setAppVersion)
-      .catch(() => toast("应用版本读取失败", "warning"));
-    if (buildInfo === null) {
+      .catch(() => {
+        if (mode !== "modal") toast("应用版本读取失败", "warning");
+      });
+    if (buildInfo === null && (activeSection === "about" || activeSection === "update")) {
       invoke<{ os: string; arch: string; channel: string }>("build_info")
         .then(setBuildInfo)
         .catch(() => setBuildInfo(null));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, activeSection]);
+  }, [visible, mode, activeSection]);
 
   /** 打开「开源许可」浮层：清单文本懒加载一次，失败提示不弹层 */
   async function openNotices() {
@@ -2533,7 +2554,7 @@ export default function SettingsPage({ visible }: { visible: boolean }) {
   // 结果横幅统一口径：well 底 + ✓/✗ 语义色文字，不铺整块 bg-ok/bg-err。
   // 放进内容列并吸顶：原先挂在页头下方，分区一长、点了底部的按钮，结果出在视野外
   const banners = (error || notice) && (
-    <div className="sticky top-14 z-10 mb-3 flex flex-col gap-2">
+    <div className={`sticky ${mode === "modal" ? "top-0" : "top-14"} z-10 mb-3 flex flex-col gap-2`}>
       {error && (
         <div role="alert" className="flex items-start gap-2 rounded-md ccode-well px-3 py-2.5 text-xs leading-5 text-l2 shadow-sm">
           <span className="shrink-0 text-err-text">✗</span>
@@ -2576,96 +2597,12 @@ export default function SettingsPage({ visible }: { visible: boolean }) {
     </div>
   );
 
-  // 2026-10-29 借鉴 Claude 设置页：左边分区栏（可拖宽、吸顶）+ 右边内容不套卡、行间细线；页头与宽度维持原样（PageFrame wide）
-  return (
-    <PageFrame width="wide">
-      <PageHeader title="设置" meta="外观、终端、AI 与应用管理" />
-      <PaneSplit>
-        <PaneNav inline storageKey="ccode.settings.navWidth" label="调整设置分区栏宽度" defaultWidth={200} minWidth={168} maxWidth={320}>
-          <nav aria-label="设置分区" className="rounded-xl bg-rail2/65 p-1.5 pb-3">
-            <PaneSearch
-              value={sectionQuery}
-              onChange={setSectionQuery}
-              placeholder="找设置…"
-              label="搜索设置"
-              className="mb-1 @max-[48rem]/pane:max-w-80"
-            />
-            {/* 内容区窄于 48rem 时分区栏收到内容上方，分组与按钮改横排折行（同改版前的窄宽口径） */}
-            <div className="flex flex-wrap gap-x-6 @min-[48rem]/pane:flex-col">
-              {([
-                { id: "basic", label: "常用" },
-                { id: "management", label: "管理" },
-              ] as const).map((group) => {
-                // 搜索只筛显示的档，不隐藏分组标题：标题消失会让剩下的项看起来
-                // 不知属于哪一类，而分组本身没有搜索语义
-                const items = SETTING_NAV.filter(
-                  (nav) => nav.group === group.id && matchedSections.includes(nav.id),
-                );
-                if (items.length === 0) return null;
-                return (
-                <div key={group.id} className="min-w-0">
-                  <p id={`settings-group-${group.id}`} className="px-2.5 pb-1.5 pt-3 text-micro font-medium text-l4 @min-[48rem]/pane:pt-3.5">
-                    {group.label}
-                  </p>
-                  <ul aria-labelledby={`settings-group-${group.id}`} className="flex flex-wrap gap-0.5 @min-[48rem]/pane:flex-col">
-                    {items.map(({ id, label, icon: Icon }) => (
-                      <li key={id} className="min-w-0">
-                        <button
-                          id={`settings-nav-${id}`}
-                          type="button"
-                          aria-current={activeSection === id ? "page" : undefined}
-                          aria-controls="settings-content"
-                          onClick={() => setActiveSection(id)}
-                          className={`relative flex h-8.5 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors @min-[48rem]/pane:w-full ${
-                            activeSection === id
-                              ? "bg-rail-sel font-medium text-l1"
-                              : "text-l2 hover:bg-hover hover:text-l1"
-                          }`}
-                        >
-                          {activeSection === id && (
-                            <span
-                              aria-hidden="true"
-                              className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-nav-accent"
-                            />
-                          )}
-                          {/* 图标随选中态变色（同侧栏）：扫一眼就能认出分区，不用逐字读 */}
-                          <Icon
-                            aria-hidden="true"
-                            strokeWidth={1.8}
-                            className={`h-4 w-4 shrink-0 ${activeSection === id ? "text-nav-accent" : "text-l3"}`}
-                          />
-                          <span className="min-w-0 truncate">{label}</span>
-                          {id === "update" && appUpdate && (
-                            <span className="inline-flex shrink-0 items-center gap-1 text-micro text-ok-text">
-                              <span aria-hidden="true" className="size-2 rounded-full bg-ok-text" />
-                              可更新
-                            </span>
-                          )}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                );
-              })}
-            </div>
-            {sectionQuery.trim() && matchedSections.length === 0 && (
-              // 空结果要说一句：没这句，用户只看到左栏空了，会以为设置页坏了
-              <span role="status" className="block px-2.5 pt-3 text-xs text-l4">
-                没有匹配的设置
-              </span>
-            )}
-          </nav>
-        </PaneNav>
-        <div className="min-w-0 flex-1">
-          <div
-            ref={contentRef}
-            id="settings-content"
-            role="region"
-            aria-labelledby={`settings-nav-${activeSection}`}
-            className="@container/settings min-w-0 scroll-mt-16"
-          >
-            {banners}
+  const activeNav = SETTING_NAV.find((n) => n.id === activeSection) ?? SETTING_NAV[0];
+  const isLight = isLightTheme(settings?.theme ?? "");
+
+  const sectionsBody = (
+    <HideSectionHeaderContext.Provider value={mode === "modal"}>
+      {banners}
 
       <Section id="appearance" active={activeSection}>
         {/* 主题卡（2026-10-17 细化）：内置十四套七列深浅成对 →「我的配色」同一网格（另存色卡 +
@@ -2739,7 +2676,10 @@ export default function SettingsPage({ visible }: { visible: boolean }) {
                           onBlur={() => commitRename(card)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") e.currentTarget.blur();
-                            if (e.key === "Escape") setRenamingId(null);
+                            if (e.key === "Escape") {
+                              e.stopPropagation();
+                              setRenamingId(null);
+                            }
                           }}
                         />
                       ) : undefined
@@ -2817,7 +2757,10 @@ export default function SettingsPage({ visible }: { visible: boolean }) {
                       onChange={(e) => setCardNameDraft(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") confirmSaveCard();
-                        if (e.key === "Escape") setSavingCard(false);
+                        if (e.key === "Escape") {
+                          e.stopPropagation();
+                          setSavingCard(false);
+                        }
                       }}
                     />
                     <button type="button" className={rowActionClass} onClick={confirmSaveCard}>
@@ -4933,9 +4876,11 @@ export default function SettingsPage({ visible }: { visible: boolean }) {
           </p>
         </div>
       </Section>
-          </div>
-        </div>
-      </PaneSplit>
+    </HideSectionHeaderContext.Provider>
+  );
+
+  const overlays = (
+    <>
       {noticesOpen && noticesText !== null && (
         <NoticesOverlay
           text={noticesText}
@@ -4943,6 +4888,196 @@ export default function SettingsPage({ visible }: { visible: boolean }) {
         />
       )}
       <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+    </>
+  );
+
+  const renderSectionNavItems = (compact: boolean) => (
+    <>
+      <div className={compact ? "flex flex-wrap gap-x-5 sm:flex-col" : "flex flex-wrap gap-x-6 @min-[48rem]/pane:flex-col"}>
+        {([
+          { id: "basic", label: "常用" },
+          { id: "management", label: "管理" },
+        ] as const).map((group) => {
+          const items = SETTING_NAV.filter(
+            (nav) => nav.group === group.id && matchedSections.includes(nav.id),
+          );
+          if (items.length === 0) return null;
+          return (
+            <div key={group.id} className="min-w-0">
+              <p
+                id={`settings-group-${group.id}`}
+                className={
+                  compact
+                    ? "px-2.5 pb-1 pt-3 text-micro font-medium tracking-[0.02em] text-l4"
+                    : "px-2.5 pb-1.5 pt-3 text-micro font-medium text-l4 @min-[48rem]/pane:pt-3.5"
+                }
+              >
+                {group.label}
+              </p>
+              <ul
+                aria-labelledby={`settings-group-${group.id}`}
+                className={compact ? "flex flex-wrap gap-0.5 sm:flex-col" : "flex flex-wrap gap-0.5 @min-[48rem]/pane:flex-col"}
+              >
+                {items.map(({ id, label, icon: Icon }) => (
+                  <li key={id} className="min-w-0">
+                    <button
+                      id={`settings-nav-${id}`}
+                      type="button"
+                      aria-current={activeSection === id ? "page" : undefined}
+                      aria-controls="settings-content"
+                      onClick={() => setActiveSection(id)}
+                      className={
+                        compact
+                          ? `relative flex h-8 min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors sm:w-full ${
+                              activeSection === id
+                                ? "ccode-popover-row-active font-medium text-l1"
+                                : "text-l2 hover:bg-hover hover:text-l1"
+                            }`
+                          : `relative flex h-8.5 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors @min-[48rem]/pane:w-full ${
+                              activeSection === id
+                                ? "bg-rail-sel font-medium text-l1"
+                                : "text-l2 hover:bg-hover hover:text-l1"
+                            }`
+                      }
+                    >
+                      {!compact && activeSection === id && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-nav-accent"
+                        />
+                      )}
+                      <Icon
+                        aria-hidden="true"
+                        strokeWidth={1.6}
+                        className={`h-4 w-4 shrink-0 ${activeSection === id ? "text-nav-accent" : "text-l3"}`}
+                      />
+                      <span className="min-w-0 truncate">{label}</span>
+                      {id === "update" && appUpdate && (
+                        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-micro text-ok-text">
+                          <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
+                          可更新
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+      {sectionQuery.trim() && matchedSections.length === 0 && (
+        <span role="status" className="block px-2.5 pt-3 text-xs text-l4">
+          没有匹配的设置
+        </span>
+      )}
+    </>
+  );
+
+  // 2026-12-04 聊天层悬浮设置大窗：左搜索+分区+底部反馈与版本，右粘性标题说明+×关闭+独立画布滚动区
+  if (mode === "modal") {
+    return (
+      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas sm:flex-row">
+        <aside className="flex w-full shrink-0 flex-col border-b border-hairline bg-rail2/85 sm:w-[220px] sm:border-b-0 sm:border-r">
+          <div className="shrink-0 px-3 pb-1.5 pt-3">
+            <PaneSearch
+              value={sectionQuery}
+              onChange={setSectionQuery}
+              placeholder="找设置…"
+              label="搜索设置"
+            />
+          </div>
+          <nav
+            aria-label="设置分区"
+            className="ccode-rail-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+          >
+            {renderSectionNavItems(true)}
+          </nav>
+          <div className="hidden shrink-0 flex-col gap-1 border-t border-hairline/75 px-2.5 py-2.5 sm:flex">
+            <button
+              type="button"
+              onClick={() => (onOpenFeedback ? onOpenFeedback() : setFeedbackOpen(true))}
+              className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+            >
+              <MessageSquare size={14} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l3" />
+              <span className="truncate">发送反馈</span>
+            </button>
+            <div className="flex items-center gap-2 px-2 pt-1 text-micro text-l4">
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-sm border border-hairline/80 bg-l1/[0.04]">
+                <MesaMark light={isLight} className="h-2.5 w-auto" />
+              </span>
+              <span className="font-medium text-l3">Mesa</span>
+              {appVersion && <span className="ml-auto font-mono tabular-nums text-l4">v{appVersion}</span>}
+            </div>
+          </div>
+        </aside>
+        <div data-surface="canvas" className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
+          <header className="flex shrink-0 items-start justify-between gap-4 border-b border-hairline/75 px-6 py-4">
+            <div className="min-w-0">
+              <h2 className="truncate text-lg font-semibold tracking-[-0.01em] text-l1">
+                {activeNav?.label ?? "设置"}
+              </h2>
+              {activeNav?.description && (
+                <p className="mt-0.5 text-xs text-l3">{activeNav.description}</p>
+              )}
+            </div>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="关闭设置"
+                title="关闭设置（Esc）"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <X size={16} strokeWidth={1.6} aria-hidden="true" />
+              </button>
+            )}
+          </header>
+          <div
+            ref={contentRef}
+            id="settings-content"
+            role="region"
+            aria-labelledby={`settings-nav-${activeSection}`}
+            className="@container/settings ccode-rail-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-5"
+          >
+            {sectionsBody}
+          </div>
+        </div>
+        {overlays}
+      </div>
+    );
+  }
+
+  // 独立整页形态（单测与回退兼容）
+  return (
+    <PageFrame width="wide">
+      <PageHeader title="设置" meta="外观、终端、AI 与应用管理" />
+      <PaneSplit>
+        <PaneNav inline storageKey="ccode.settings.navWidth" label="调整设置分区栏宽度" defaultWidth={200} minWidth={168} maxWidth={320}>
+          <nav aria-label="设置分区" className="rounded-xl bg-rail2/65 p-1.5 pb-3">
+            <PaneSearch
+              value={sectionQuery}
+              onChange={setSectionQuery}
+              placeholder="找设置…"
+              label="搜索设置"
+              className="mb-1 @max-[48rem]/pane:max-w-80"
+            />
+            {renderSectionNavItems(false)}
+          </nav>
+        </PaneNav>
+        <div className="min-w-0 flex-1">
+          <div
+            ref={contentRef}
+            id="settings-content"
+            role="region"
+            aria-labelledby={`settings-nav-${activeSection}`}
+            className="@container/settings min-w-0 scroll-mt-16"
+          >
+            {sectionsBody}
+          </div>
+        </div>
+      </PaneSplit>
+      {overlays}
     </PageFrame>
   );
 }

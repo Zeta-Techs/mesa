@@ -702,6 +702,9 @@ interface AppState {
   /** 当前页面（nav id），放 store 里让任意页面可跳转 */
   page: string;
   setPage: (p: string) => void;
+  /** 全局设置悬浮大窗开关（浮在当前对话/项目上方，Esc 关闭秒回原处，不打断当前页面） */
+  settingsOpen: boolean;
+  setSettingsOpen: (open: boolean) => void;
   /** 按侧栏入口的意思去一页（快捷键、命令面板、灵动岛共用）：「对话管理」进对话页时光标落进搜索框，其余同 setPage */
   goEntry: (p: string) => void;
   /** 侧栏收缩状态（localStorage 持久化，标题栏侧栏钮切换） */
@@ -1169,13 +1172,20 @@ export const useAppStore = create<AppState>((set, get) => {
     }
   },
   page: "workbench",
-  setPage: (p) => set({ page: p }),
+  settingsOpen: false,
+  setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setPage: (p) =>
+    p === "settings"
+      ? set({ settingsOpen: true })
+      : set({ page: p, settingsOpen: false }),
   goEntry: (p) =>
-    set((s) =>
-      p === "sessions"
-        ? { page: p, sessionsSearchFocusReq: s.sessionsSearchFocusReq + 1 }
-        : { page: p },
-    ),
+    p === "settings"
+      ? set({ settingsOpen: true })
+      : set((s) =>
+          p === "sessions"
+            ? { page: p, settingsOpen: false, sessionsSearchFocusReq: s.sessionsSearchFocusReq + 1 }
+            : { page: p, settingsOpen: false },
+        ),
   navCollapsed: localStorage.getItem("ccode.navCollapsed") === "1",
   setNavCollapsed: (collapsed) => {
     localStorage.setItem("ccode.navCollapsed", collapsed ? "1" : "0");

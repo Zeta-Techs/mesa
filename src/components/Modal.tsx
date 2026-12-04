@@ -31,6 +31,7 @@ export function Modal({
   contentClassName = "",
   overflow = "auto",
   layer = "base",
+  bare = false,
   initialFocusRef,
 }: {
   open: boolean;
@@ -50,6 +51,8 @@ export function Modal({
   /** 层级：base＝z-40（普通页面上）；overlay＝z-60（压过评审覆盖层这类 z-50 全屏层）。
    *  全局确认框是 z-70，始终在最上，不经这里。 */
   layer?: "base" | "overlay";
+  /** 裸壳模式：保留遮罩、焦点陷阱、openStack 与 Esc 叠层关闭，不套默认内边距与单栏页头（供设置大窗这类左右分栏浮层自排） */
+  bare?: boolean;
   initialFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const titleId = useId();
@@ -122,35 +125,46 @@ export function Modal({
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={description ? descriptionId : undefined}
+        aria-label={bare && typeof title === "string" ? title : undefined}
+        aria-labelledby={bare ? undefined : titleId}
+        aria-describedby={!bare && description ? descriptionId : undefined}
         tabIndex={-1}
-        className={`ccode-modal-panel ccode-float-surface flex max-h-[calc(100vh-24px)] w-full ${sizes[size]} flex-col rounded-lg border border-field p-5 sm:p-6 ${
-          overflow === "hidden" ? "overflow-hidden overscroll-none" : "overflow-y-auto"
-        }${exiting ? " ccode-exiting" : ""} ${panelClassName}`}
+        className={
+          bare
+            ? `ccode-modal-panel ccode-float-surface flex flex-col overflow-hidden overscroll-none${exiting ? " ccode-exiting" : ""} ${panelClassName}`
+            : `ccode-modal-panel ccode-float-surface flex max-h-[calc(100vh-24px)] w-full ${sizes[size]} flex-col rounded-lg border border-field p-5 sm:p-6 ${
+                overflow === "hidden" ? "overflow-hidden overscroll-none" : "overflow-y-auto"
+              }${exiting ? " ccode-exiting" : ""} ${panelClassName}`
+        }
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
-          <h2 id={titleId} className="min-w-0 truncate text-base font-semibold tracking-[-0.01em] text-l1">{title}</h2>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {headerActions}
-            <CloseButton onClose={onClose} />
-          </div>
-        </div>
-        {description && (
-          <p id={descriptionId} className="mt-1 text-xs leading-5 text-l3">
-            {description}
-          </p>
+        {bare ? (
+          children
+        ) : (
+          <>
+            <div className="flex items-start justify-between gap-3">
+              <h2 id={titleId} className="min-w-0 truncate text-base font-semibold tracking-[-0.01em] text-l1">{title}</h2>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {headerActions}
+                <CloseButton onClose={onClose} />
+              </div>
+            </div>
+            {description && (
+              <p id={descriptionId} className="mt-1 text-xs leading-5 text-l3">
+                {description}
+              </p>
+            )}
+            {/* 不撑满（非 flex-1）的内容区禁收缩：面板 flex-col 到 max-h 时 min-h-0 会让内容区被压扁、
+                自身又不滚动，内容溢出压到页脚按钮上；撑满的调用方自带滚动容器，照旧可收缩 */}
+            <div
+              className={`mt-4 min-h-0 ${/\bflex-1\b/.test(contentClassName) ? "" : "shrink-0"} ${contentClassName}`}
+            >
+              {children}
+            </div>
+            {/* 页脚：按钮右对齐、主按钮放最右（调用方按「次 → 主」顺序传）；不画分隔线，靠留白分区 */}
+            {footer && <div className="mt-5 flex shrink-0 flex-wrap items-center justify-end gap-2">{footer}</div>}
+          </>
         )}
-        {/* 不撑满（非 flex-1）的内容区禁收缩：面板 flex-col 到 max-h 时 min-h-0 会让内容区被压扁、
-            自身又不滚动，内容溢出压到页脚按钮上；撑满的调用方自带滚动容器，照旧可收缩 */}
-        <div
-          className={`mt-4 min-h-0 ${/\bflex-1\b/.test(contentClassName) ? "" : "shrink-0"} ${contentClassName}`}
-        >
-          {children}
-        </div>
-        {/* 页脚：按钮右对齐、主按钮放最右（调用方按「次 → 主」顺序传）；不画分隔线，靠留白分区 */}
-        {footer && <div className="mt-5 flex shrink-0 flex-wrap items-center justify-end gap-2">{footer}</div>}
       </div>
     </div>
   );

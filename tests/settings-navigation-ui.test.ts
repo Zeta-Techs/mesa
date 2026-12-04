@@ -40,7 +40,17 @@ const bundle = await build({
 
 const sections = ["外观", "终端", "通用", "快捷键", "AI 与 Agent", "研究档案", "网络", "用量", "更新", "诊断", "数据与存储", "关于"];
 
-async function renderSettings(options: { request?: string; update?: boolean; visible?: boolean; storageError?: boolean } = {}) {
+async function renderSettings(
+  options: {
+    request?: string;
+    update?: boolean;
+    visible?: boolean;
+    storageError?: boolean;
+    mode?: "page" | "modal";
+    onClose?: () => void;
+    onOpenFeedback?: () => void;
+  } = {},
+) {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
   const restore: Array<[string, PropertyDescriptor | undefined]> = [];
   for (const [key, value] of Object.entries({
@@ -119,7 +129,17 @@ async function renderSettings(options: { request?: string; update?: boolean; vis
   const { createElement: h, act, createRoot, Settings } = compiled.exports;
   const host = dom.window.document.getElementById("root")!;
   const root = createRoot(host);
-  const render = async (visible = options.visible ?? true) => act(async () => root.render(h(Settings, { visible })));
+  const render = async (visible = options.visible ?? true) =>
+    act(async () =>
+      root.render(
+        h(Settings, {
+          visible,
+          mode: options.mode,
+          onClose: options.onClose,
+          onOpenFeedback: options.onOpenFeedback,
+        }),
+      ),
+    );
   await render();
   const nav = () => host.querySelector('nav[aria-label="设置分区"]')!;
   const content = () => host.querySelector<HTMLElement>("#settings-content")!;
@@ -327,4 +347,40 @@ test("侧栏与内容行按实际容器宽度响应，不靠整窗宽度挤压�
   assert.match(css, /grid-template-columns: minmax\(12rem,20rem\) minmax\(0,1fr\)/);
   assert.match(css, /container-type: inline-size/);
   assert.match(css, /position: sticky/);
+});
+
+test("悬浮设置大窗模式（mode=modal）：左搜索分区+底部反馈与版本，右粘性分区头与关闭钮且不重复画标题", async () => {
+  let closed = 0;
+  let feedbackOpened = 0;
+  const view = await renderSettings({
+    mode: "modal",
+    onClose: () => {
+      closed++;
+    },
+    onOpenFeedback: () => {
+      feedbackOpened++;
+    },
+  });
+  try {
+    const header = view.host.querySelector("header")!;
+    assert.ok(header, "modal 模式右栏顶部应有分区头");
+    assert.match(header.textContent ?? "", /外观/);
+    assert.match(header.textContent ?? "", /主题、透明度与应用图标/);
+    // Section 内不再重复画第二份 h2
+    assert.equal(view.content().querySelectorAll("section > header > h2").length, 0);
+
+    await view.select("网络");
+    assert.match(view.host.querySelector("header")?.textContent ?? "", /网络/);
+    assert.match(view.host.querySelector("header")?.textContent ?? "", /出网代理/);
+
+    // 底部版本标与「发送反馈」入口
+    assert.match(view.host.textContent ?? "", /v1\.0\.0/);
+    await view.click("发送反馈");
+    assert.equal(feedbackOpened, 1);
+
+    await view.click("关闭设置");
+    assert.equal(closed, 1);
+  } finally {
+    await view.close();
+  }
 });
