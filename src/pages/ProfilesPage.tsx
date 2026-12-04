@@ -82,6 +82,7 @@ import {
   CONNECTION_STATUS_CAPTION,
   agentConflictState,
   canProbeProfile,
+  codexContinuityHelperBlocked,
   secretLikeEnvKeys,
   duplicateNameIds,
   unsyncedModels,
@@ -300,6 +301,7 @@ export function ProfileModal({
   presetAgent,
   presetGatewayId,
   officialSupported,
+  effectiveGlobalId,
   onClose,
   onSaved,
   onOpenGateway,
@@ -313,6 +315,8 @@ export function ProfileModal({
   presetGatewayId?: string;
   /** 各 Agent 是否支持官方账号（来自 official_account_status） */
   officialSupported: Record<string, boolean>;
+  /** 经外部切回识别后的当前生效全局连接 id（未传时回落 settings.activeGlobalProfiles） */
+  effectiveGlobalId?: string | null;
   onClose: () => void;
   /** 保存成功回调：页面据此判断要不要提示「该 Agent 有标签在跑，需重开才生效」 */
   onSaved?: (agent: string, name: string) => void;
@@ -1066,7 +1070,13 @@ export function ProfileModal({
         : null;
   const editGwHealth = editGateway ? gatewayHealth(editGateway) : null;
   const editIsDefault = Boolean(initial && modalSettings?.defaultProfiles?.[initial.agent] === initial.id);
-  const editIsGlobal = Boolean(initial && modalSettings?.activeGlobalProfiles?.[initial.agent] === initial.id);
+  const resolvedEditGlobalId =
+    effectiveGlobalId !== undefined
+      ? effectiveGlobalId
+      : initial
+        ? modalSettings?.activeGlobalProfiles?.[initial.agent]
+        : null;
+  const editIsGlobal = Boolean(initial && resolvedEditGlobalId === initial.id);
   const extraEnvLineCount = form.extraEnvText
     .split("\n")
     .map((line) => line.trim())
@@ -2794,6 +2804,7 @@ function changeOpLabel(op: string): string {
 function fileActionLabel(action: string): string {
   if (action === "create") return "新建";
   if (action === "modify") return "修改";
+  if (action === "delete") return "删除";
   return action;
 }
 
@@ -3400,8 +3411,11 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       return;
     try {
       const files = await invoke<string[]>("clear_account_conflicts", { agentId });
-      // 若当前全局默认记的是 API 连接，清理会撤掉它写入的键：同步解除全局标记并刷新漂移，避免立刻跳「外部改过」
-      const activeId = settings?.activeGlobalProfiles?.[agentId];
+      // 若当前全局默认是 API 连接（含在外部切回的 Mesa API 连接），清理会撤掉它写入的键：同步解除全局标记并刷新漂移，避免立刻跳「外部改过」
+      const activeId = effectiveGlobalProfileId(
+        settings?.activeGlobalProfiles?.[agentId],
+        driftByAgent[agentId],
+      );
       const activeProfile = activeId ? profiles.find((p) => p.id === activeId) : null;
       if (activeProfile && activeProfile.accountType !== "official") {
         await invoke("forget_active_global", { agent: agentId }).catch(() => {});
@@ -4010,12 +4024,17 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       !opts?.undoOf &&
       p.accountType === "official" &&
       officialStatus[agent]?.supported &&
-      !officialStatus[agent]?.connected &&
-      !(await confirmDialog(
-        `${labelOf(agent)} 还没登录官方账号。切过去后外部终端和客户端会要求先登录。仍要切回官方？`,
-      ))
-    )
-      return;
+      !officialStatus[agent]?.connected
+    ) {
+      const detail = officialStatus[agent]?.detail ?? "";
+      const prompt =
+        agent === "codex" && detail.includes("同时含 OPENAI_API_KEY")
+          ? `${detail}\n\n切回官方后，仍需在终端执行 codex logout 再重新登录 ChatGPT 官方账号。仍要切回官方？`
+          : agent === "codex" && detail.includes("API Key")
+            ? "Codex 当前 ~/.codex/auth.json 里是 API Key 配置（不是 ChatGPT 官方登录）。切回官方账号会先备份再移除这份 API Key 凭据（提示里可撤销），切换后外部终端和客户端会要求登录 ChatGPT 账号。仍要切回官方？"
+            : `${labelOf(agent)} 还没登录官方账号。切过去后外部终端和客户端会要求先登录。仍要切回官方？`;
+      if (!(await confirmDialog(prompt))) return;
+    }
     const acked = settings?.globalConflictAck ?? [];
     if (!acked.includes(agent)) {
       const conflict = await invoke<string | null>("set_global_conflict", { agent }).catch(() => null);
@@ -4077,9 +4096,11 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
         "success",
         actions.length ? { actions } : undefined,
       );
-      // 只报 shell 确实导出了的变量（不报每次都一样的项目级说明，那些在「写入 CLI 全局默认…」预览里看）
-      const shellHits = (applied.overrideNotes ?? []).filter((n) => n.startsWith("你的 shell"));
-      if (shellHits.length) toast(shellHits.join("；"), "warning");
+      // 只报 shell 确实导出了的变量或 Codex 混合 auth.json 提醒（不报每次都一样的项目级说明，那些在「写入 CLI 全局默认…」预览里看）
+      const immediateOverrides = (applied.overrideNotes ?? []).filter(
+        (n) => n.startsWith("你的 shell") || n.startsWith("~/.codex/auth.json"),
+      );
+      if (immediateOverrides.length) toast(immediateOverrides.join("；"), "warning");
       void invoke<ProfileValidationDto>("validate_global_profile", { profileId: p.id })
         .then((v) => {
           mirrorValidation(p, v);
@@ -5472,13 +5493,14 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                               c.plaintextBlocks > 0 ? `顺带把 ${c.plaintextBlocks} 个渠道里的明文密钥改成用时从 Mesa 取。` : ""
                             }`
                           : `Codex 配置里有 ${c.plaintextBlocks} 个 Mesa 写下的渠道还存着明文密钥。补齐后改成用时从 Mesa 取，配置文件里不再留密钥。`;
+                      const helperBlocked = codexContinuityHelperBlocked(c);
                       return (
                         <div className="mx-3 mt-2 flex items-start gap-3 rounded-md border border-hairline bg-canvas/55 p-2.5 text-xs text-l2">
                           <p className="min-w-0 flex-1">{text}</p>
                           <button
                             type="button"
-                            disabled={continuityBusy || c.helperMissing}
-                            title={c.helperMissing ? "找不到 Mesa 随包的取密钥小程序（开发版先完整构建一次）" : undefined}
+                            disabled={continuityBusy || helperBlocked}
+                            title={helperBlocked ? "找不到 Mesa 随包的取密钥小程序（开发版先完整构建一次）" : undefined}
                             onClick={() => void fixCodexContinuity()}
                             className="shrink-0 rounded-md border border-field px-2 py-0.5 text-xs text-l1 transition-colors hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent"
                           >
@@ -6194,6 +6216,14 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
           officialSupported={Object.fromEntries(
             Object.entries(officialStatus).map(([k, v]) => [k, v.supported]),
           )}
+          effectiveGlobalId={
+            modal.initial
+              ? effectiveGlobalProfileId(
+                  settings?.activeGlobalProfiles?.[modal.initial.agent],
+                  driftByAgent[modal.initial.agent],
+                )
+              : null
+          }
           onClose={() => {
             // 从网关库进来的：回到库里刚才那个网关
             const back = modal.backToGateway;

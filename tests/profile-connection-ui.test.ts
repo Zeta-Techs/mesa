@@ -243,3 +243,46 @@ test("effectiveGlobalProfileId 优先采用后端认出的外部切回连接，�
   assert.equal(effectiveGlobalProfileId(null, { activeProfileId: "api-2" }), "api-2");
   assert.equal(effectiveGlobalProfileId(undefined, undefined), null);
 });
+
+test("codexContinuityHelperBlocked：仅补模型目录时不因缺 mesa_helper 置灰按钮", async () => {
+  const { codexContinuityHelperBlocked } = await import("../src/profile-connection-ui.ts");
+  // 只有模型不在目录（不写渠道块、不依赖 mesa_helper）：允许直接点「补齐」
+  assert.equal(
+    codexContinuityHelperBlocked({
+      missingProviderThreads: 0,
+      missingModelThreads: 36,
+      plaintextBlocks: 0,
+      helperMissing: true,
+    }),
+    false,
+  );
+  // 仅需补渠道定义或替换明文块且缺 helper：禁用按钮并给提示
+  assert.equal(
+    codexContinuityHelperBlocked({
+      missingProviderThreads: 2,
+      missingModelThreads: 0,
+      plaintextBlocks: 0,
+      helperMissing: true,
+    }),
+    true,
+  );
+  assert.equal(
+    codexContinuityHelperBlocked({
+      missingProviderThreads: 0,
+      missingModelThreads: 0,
+      plaintextBlocks: 1,
+      helperMissing: true,
+    }),
+    true,
+  );
+  // helper 在位：永不拦截
+  assert.equal(
+    codexContinuityHelperBlocked({
+      missingProviderThreads: 2,
+      missingModelThreads: 0,
+      plaintextBlocks: 1,
+      helperMissing: false,
+    }),
+    false,
+  );
+});

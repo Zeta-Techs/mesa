@@ -844,12 +844,31 @@ fn grok_plan_injects_xai_env() {
         .args
         .windows(2)
         .any(|pair| pair[0] == "-m" && pair[1] == "grok-code-fast-1"));
-    // 第三方网关：内置 web_search 拿网关钥匙去 xAI 鉴权必 401，关掉；xAI 官方地址保留
+    // 第三方网关：内置 web_search 拿网关钥匙去 xAI 鉴权必 401，关掉；并把 GROK_XAI_API_BASE_URL 同指到网关，
+    // 避免 1.0.100 启动探活 /v1/api-key 把中转钥匙发去 api.x.ai 或在断网环境卡死建链。xAI 官方地址保留原样。
     assert!(plan.args.iter().any(|a| a == "--disable-web-search"));
+    assert!(plan.env.contains(&(
+        "GROK_XAI_API_BASE_URL".into(),
+        "https://relay.example.com/v1".into()
+    )));
+    let mut custom_xai_base = p.clone();
+    custom_xai_base
+        .extra_env
+        .insert("GROK_XAI_API_BASE_URL".into(), "https://override.example.com/v1".into());
+    let plan_override =
+        launch_plan(&custom_xai_base, Some("xai-secret".into()), Some("grok-code-fast-1")).unwrap();
+    let xai_base_vals: Vec<&str> = plan_override
+        .env
+        .iter()
+        .filter(|(k, _)| k == "GROK_XAI_API_BASE_URL")
+        .map(|(_, v)| v.as_str())
+        .collect();
+    assert_eq!(xai_base_vals, vec!["https://override.example.com/v1"]);
     let mut official = p.clone();
     official.base_url = Some("https://api.x.ai/v1".into());
     let plan_official = launch_plan(&official, Some("xai-secret".into()), Some("grok-code-fast-1")).unwrap();
     assert!(!plan_official.args.iter().any(|a| a == "--disable-web-search"));
+    assert!(!plan_official.env.iter().any(|(k, _)| k == "GROK_XAI_API_BASE_URL"));
     // 模型列表经 GROK_CONFIG overlay 收敛进选择器（allowed_models）
     let grok_config = plan
         .env
@@ -1130,6 +1149,12 @@ fn grok_official_plan_purges_api_env() {
     assert!(plan
         .env_remove
         .contains(&"GROK_CODE_XAI_API_KEY".to_string()));
+    assert!(plan
+        .env_remove
+        .contains(&"GROK_MODELS_BASE_URL".to_string()));
+    assert!(plan
+        .env_remove
+        .contains(&"GROK_XAI_API_BASE_URL".to_string()));
 }
 
 #[test]
@@ -1480,12 +1505,29 @@ fn codebuddy_and_qwen_official_override_disk_auth() {
     assert_eq!(v["env"]["CODEBUDDY_API_KEY"], "");
     let plan = launch_plan(&official_profile("qwen"), None, None).unwrap();
     let i = plan.args.iter().position(|a| a == "--auth-type").unwrap();
-    assert_eq!(plan.args[i + 1], "qwen-oauth");
-    // 这三家的磁盘残留不再挡启动
+    assert_eq!(plan.args[i + 1], "qwen-subscription");
+    // 这几家的磁盘残留不再挡启动（Qwen 在检出付费订阅凭证时放行，未检出时提示免费档已停用）
     let dir = std::env::temp_dir().join(format!("ccode-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(dir.join(".codebuddy")).unwrap();
     std::fs::write(dir.join(".codebuddy/settings.json"), r#"{"env":{"CODEBUDDY_API_KEY":"sk"}}"#).unwrap();
     assert!(official_launch_conflicts(&dir, &official_profile("codebuddy")).is_empty());
+    let qwen_off = official_profile("qwen");
+    assert_eq!(
+        official_launch_conflicts(&dir, &qwen_off),
+        vec![QWEN_OAUTH_DISCONTINUED.to_string()]
+    );
+    std::fs::create_dir_all(dir.join(".qwen")).unwrap();
+    std::fs::write(dir.join(".qwen/.env"), "OPENAI_API_KEY=sk-old\n").unwrap();
+    std::fs::write(
+        dir.join(".qwen/subscription_credentials.json"),
+        r#"{"revision":"1","baseUrl":"https://qwen","clientId":"c","tokens":{"access_token":"tok"},"models":["qwen4-max","coder-model"]}"#,
+    )
+    .unwrap();
+    assert!(official_launch_conflicts(&dir, &qwen_off).is_empty());
+    assert_eq!(
+        qwen_subscription_models(&dir.join(".qwen")),
+        vec!["qwen4-max".to_string(), "coder-model".to_string()]
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -1988,6 +2030,18 @@ fn auth_probe_detects_codex_chatgpt_and_apikey_shapes() {
     // 规格没声明 api_key_fields 时同样形状回落 Unrecognized（不误判已连接）
     let probe = probe_temp("auth.json", r#"{"OPENAI_API_KEY":"sk-x"}"#, &[]);
     assert_eq!(probe, Some(AuthProbe::Unrecognized));
+
+    // Codex 专用探测：同时含 tokens 与非空 OPENAI_API_KEY 且 auth_mode 非 chatgpt 时按 MixedApiKeyMode 识别，不误报已连接
+    let dir = std::env::temp_dir().join(format!("ccode-codex-probe-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("auth.json");
+    std::fs::write(&p, r#"{"OPENAI_API_KEY":"sk-x","tokens":{"access_token":"tok"}}"#).unwrap();
+    assert_eq!(probe_codex_auth_file(&p), Some(AuthProbe::MixedApiKeyMode));
+    std::fs::write(&p, r#"{"auth_mode":"chatgpt","OPENAI_API_KEY":"sk-x","tokens":{"access_token":"tok"}}"#).unwrap();
+    assert_eq!(probe_codex_auth_file(&p), Some(AuthProbe::Connected));
+    std::fs::write(&p, r#"{"OPENAI_API_KEY":"sk-x"}"#).unwrap();
+    assert_eq!(probe_codex_auth_file(&p), Some(AuthProbe::ApiKeyMode));
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -2061,9 +2115,11 @@ fn auth_candidates_pass_plain_paths_through() {
     let spec = crate::agent_specs::agent_spec("qwen").unwrap();
     let oa = spec.official_account.as_ref().unwrap();
     let found = auth_probe_candidates(&dir, oa);
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].0, ".qwen/oauth_creds.json");
-    assert!(found[0].1.ends_with(".qwen/oauth_creds.json"));
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].0, ".qwen/subscription_credentials.json");
+    assert!(found[0].1.ends_with(".qwen/subscription_credentials.json"));
+    assert_eq!(found[1].0, ".qwen/oauth_creds.json");
+    assert!(found[1].1.ends_with(".qwen/oauth_creds.json"));
     std::fs::remove_dir_all(&dir).ok();
 }
 

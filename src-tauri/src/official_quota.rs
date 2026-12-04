@@ -251,17 +251,156 @@ async fn query_claude_row(
 
 // ===== Codex =====
 
-/// 这份 Codex 登录是不是 ChatGPT 登录：只看 `auth.json` 有没有 `tokens` 段，令牌内容由 `IgnoredAny` 跳过、不留在内存里
-pub(crate) fn codex_chatgpt_login_present(codex_home: &Path) -> bool {
+/// `~/.codex/auth.json` 的认证形态（不保留任何令牌或密钥原文，只按结构分类）。
+/// 判据以真机 `codex 0.173` 隔离 `CODEX_HOME` 实测为准。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodexAuthKind {
+    /// ChatGPT OAuth 登录生效（有非空 `tokens` 对象，且未被 `OPENAI_API_KEY` / `auth_mode="apikey"` 盖成 API 账户）
+    ChatGpt,
+    /// 纯 API Key 模式（无 `tokens` 对象，存在非空 `OPENAI_API_KEY` 或 `auth_mode == "apikey"`）
+    ApiKeyOnly,
+    /// 混合态（同时含 `tokens` 对象与非空 `OPENAI_API_KEY` 且 `auth_mode != "chatgpt"`，或 `auth_mode == "apikey"`）：
+    /// 实测 Codex 会优先走 API 账户；含官方 OAuth 令牌，Mesa 不代为改写也不进备份
+    MixedApiKeyPrecedence,
+    /// 其它合法 JSON（如空对象或仅 `OPENAI_API_KEY: null`，不含有效登录）
+    Other,
+}
+
+fn de_has_non_empty_str<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("string or null")
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<bool, E> {
+            Ok(!v.trim().is_empty())
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_some<D2: serde::Deserializer<'de>>(self, d: D2) -> Result<bool, D2::Error> {
+            d.deserialize_any(self)
+        }
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<bool, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(false)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(false)
+        }
+    }
+    d.deserialize_any(V)
+}
+
+fn de_has_non_empty_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("object or null")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+            let mut has_any = false;
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {
+                has_any = true;
+            }
+            Ok(has_any)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_some<D2: serde::Deserializer<'de>>(self, d: D2) -> Result<bool, D2::Error> {
+            d.deserialize_any(self)
+        }
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<bool, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(false)
+        }
+    }
+    d.deserialize_any(V)
+}
+
+/// 分类 `~/.codex/auth.json` 文本；非法 JSON 返回 `None`。全程不把密钥或 OAuth 令牌值留进内存。
+pub(crate) fn classify_codex_auth_json(text: &str) -> Option<CodexAuthKind> {
     #[derive(serde::Deserialize)]
     struct AuthShape {
         #[serde(default)]
-        tokens: Option<serde::de::IgnoredAny>,
+        auth_mode: Option<String>,
+        #[serde(default, rename = "OPENAI_API_KEY", deserialize_with = "de_has_non_empty_str")]
+        has_api_key: bool,
+        #[serde(default, rename = "tokens", deserialize_with = "de_has_non_empty_map")]
+        has_tokens: bool,
     }
+    let shape: AuthShape = serde_json::from_str(crate::mcp::strip_bom(text)).ok()?;
+    let mode = shape
+        .auth_mode
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase());
+    let kind = if shape.has_tokens {
+        if mode.as_deref() == Some("apikey") || (shape.has_api_key && mode.as_deref() != Some("chatgpt")) {
+            CodexAuthKind::MixedApiKeyPrecedence
+        } else {
+            CodexAuthKind::ChatGpt
+        }
+    } else if shape.has_api_key || mode.as_deref() == Some("apikey") {
+        CodexAuthKind::ApiKeyOnly
+    } else {
+        CodexAuthKind::Other
+    };
+    Some(kind)
+}
+
+/// 读取 `<codex_home>/auth.json` 的认证形态；文件不存在或解析失败返回 `None`
+pub(crate) fn classify_codex_auth_file(codex_home: &Path) -> Option<CodexAuthKind> {
     std::fs::read_to_string(codex_home.join("auth.json"))
         .ok()
-        .and_then(|t| serde_json::from_str::<AuthShape>(&t).ok())
-        .is_some_and(|a| a.tokens.is_some())
+        .and_then(|t| classify_codex_auth_json(&t))
+}
+
+/// 这份 Codex 登录是不是 ChatGPT 登录：令牌内容由 `IgnoredAny` 跳过、不留在内存里
+pub(crate) fn codex_chatgpt_login_present(codex_home: &Path) -> bool {
+    classify_codex_auth_file(codex_home) == Some(CodexAuthKind::ChatGpt)
 }
 
 /// Codex 窗长 → 卡上的窗口名；不在三档附近的窗不展示。窗长缺失时按老口径：主窗 5 小时、副窗本周
@@ -584,19 +723,44 @@ fn agy_failure_message(stdout: &str, stderr: &str) -> &'static str {
     }
 }
 
-/// 解析 `agy --print /usage --output-format json` 的输出：将各桶的 remaining_fraction 转为已用百分比
+/// `agy usage` 独立子命令自 1.5.22 起提供，输出与 `--print /usage` 一致且不创建会话
+const AGY_USAGE_SUBCMD_MIN: (u32, u32, u32) = (1, 5, 22);
+
+fn agy_usage_args(version: Option<(u32, u32, u32)>) -> &'static [&'static str] {
+    if version.is_some_and(|v| v >= AGY_USAGE_SUBCMD_MIN) {
+        &["usage", "--output-format", "json"]
+    } else {
+        &["--print", "/usage", "--output-format", "json"]
+    }
+}
+
+/// `agy usage` 子命令非结构化失败（例如版本探测滞后落到旧版 CLI 报未知子命令）时回落 `--print /usage`；
+/// 已拿到地区封锁或合法 JSON 响应时不再重复拉起子进程
+fn should_fallback_agy_usage_subcmd(ok: bool, stdout: &str, stderr: &str) -> bool {
+    if ok || agy_location_blocked(stdout) || agy_location_blocked(stderr) {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(stdout.trim()).is_err()
+}
+
+/// 解析 `agy usage --output-format json`（1.5.22+）或 `agy --print /usage --output-format json` 的输出：
+/// 将各桶的 remaining_fraction 转为已用百分比
 fn parse_agy_usage(body: &serde_json::Value) -> Result<Vec<PlanQuotaWindowDto>, String> {
-    if body.get("status").and_then(|s| s.as_str()) != Some("SUCCESS") {
-        let raw = body.to_string();
-        if agy_location_blocked(&raw) {
-            return Err(agy_failure_message(&raw, "").into());
+    if let Some(status) = body.get("status").and_then(|s| s.as_str()) {
+        if status != "SUCCESS" {
+            let raw = body.to_string();
+            if agy_location_blocked(&raw) {
+                return Err(agy_failure_message(&raw, "").into());
+            }
+            return Err("Antigravity 用量返回未就绪".into());
         }
+    } else if body.is_null() {
         return Err("Antigravity 用量返回未就绪".into());
     }
     let groups = body
-        .get("command")
-        .and_then(|c| c.get("data"))
-        .and_then(|d| d.get("groups"))
+        .pointer("/command/data/groups")
+        .or_else(|| body.pointer("/data/groups"))
+        .or_else(|| body.get("groups"))
         .and_then(|g| g.as_array())
         .ok_or_else(|| "Antigravity 用量返回里没有分组数据".to_string())?;
     let mut ranked: Vec<(usize, PlanQuotaWindowDto)> = Vec::new();
@@ -636,7 +800,11 @@ fn agy_token_file_present() -> bool {
     })
 }
 
-fn run_agy_usage_cli(bin: &std::path::Path, outbound: &[(String, String)]) -> Option<(bool, String, String)> {
+fn run_agy_usage_with_args(
+    bin: &std::path::Path,
+    outbound: &[(String, String)],
+    args: &[&str],
+) -> Option<(bool, String, String)> {
     let mut cmd = crate::process::background_command(bin);
     for (k, v) in outbound {
         cmd.env(k, v);
@@ -644,7 +812,7 @@ fn run_agy_usage_cli(bin: &std::path::Path, outbound: &[(String, String)]) -> Op
     // 剥掉环境里的 Gemini API Key / 自定义地址，防止 agy 切入 Key 模式而跳过官方 Google 账号
     cmd.env_remove("GEMINI_API_KEY")
         .env_remove("GOOGLE_GEMINI_BASE_URL")
-        .args(["--print", "/usage", "--output-format", "json"])
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -666,6 +834,15 @@ fn run_agy_usage_cli(bin: &std::path::Path, outbound: &[(String, String)]) -> Op
     let stdout = String::from_utf8(out.stdout).unwrap_or_default();
     let stderr = String::from_utf8(out.stderr).unwrap_or_default();
     Some((status.success(), stdout, stderr))
+}
+
+fn run_agy_usage_cli(bin: &std::path::Path, outbound: &[(String, String)]) -> Option<(bool, String, String)> {
+    let primary = agy_usage_args(crate::agents::cli_version("agy"));
+    let first = run_agy_usage_with_args(bin, outbound, primary)?;
+    if primary.first() == Some(&"usage") && should_fallback_agy_usage_subcmd(first.0, &first.1, &first.2) {
+        return run_agy_usage_with_args(bin, outbound, &["--print", "/usage", "--output-format", "json"]);
+    }
+    Some(first)
 }
 
 async fn query_agy_row(force: bool, now: i64) -> Option<PlanQuotaDto> {
@@ -1072,6 +1249,30 @@ mod tests {
         // API Key 模式没有 tokens 段：不算 ChatGPT 登录
         std::fs::write(dir.join("auth.json"), r#"{"OPENAI_API_KEY":"sk-x","tokens":null}"#).unwrap();
         assert!(!codex_chatgpt_login_present(&dir));
+        assert_eq!(classify_codex_auth_file(&dir), Some(CodexAuthKind::ApiKeyOnly));
+        // 混合态（无 auth_mode 或 auth_mode=apikey 且有非空 OPENAI_API_KEY）：Codex 0.173 实测仍走 API 账户
+        assert_eq!(
+            classify_codex_auth_json(r#"{"OPENAI_API_KEY":"sk-x","tokens":{"access_token":"x"}}"#),
+            Some(CodexAuthKind::MixedApiKeyPrecedence)
+        );
+        assert_eq!(
+            classify_codex_auth_json(r#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-x","tokens":{"access_token":"x"}}"#),
+            Some(CodexAuthKind::MixedApiKeyPrecedence)
+        );
+        assert_eq!(
+            classify_codex_auth_json(r#"{"auth_mode":"chatgpt","OPENAI_API_KEY":"sk-x","tokens":{"access_token":"x"}}"#),
+            Some(CodexAuthKind::ChatGpt)
+        );
+        // UTF-8 BOM 与空态容错
+        assert_eq!(
+            classify_codex_auth_json("\u{feff}{\"OPENAI_API_KEY\":\"sk-x\"}"),
+            Some(CodexAuthKind::ApiKeyOnly)
+        );
+        assert_eq!(
+            classify_codex_auth_json(r#"{"OPENAI_API_KEY":null}"#),
+            Some(CodexAuthKind::Other)
+        );
+        assert_eq!(classify_codex_auth_json("{broken"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1121,5 +1322,28 @@ mod tests {
             blank_row(AGY_ROW_ID, "agy", None, AGY_CONSOLE_URL).console_url,
             "https://antigravity.google"
         );
+        // 兼容直接返回 data.groups 或顶层 groups 的形态
+        let direct = serde_json::json!({
+            "groups": [{ "buckets": [{ "id": "gemini-5h", "remaining_fraction": 0.5 }] }]
+        });
+        let w2 = parse_agy_usage(&direct).unwrap();
+        assert_eq!(w2.len(), 1);
+        assert_eq!(w2[0].window, "five_hour");
+        assert_eq!(w2[0].used_percent.round(), 50.0);
+    }
+
+    #[test]
+    fn agy_usage_cli_prefers_subcommand_from_1_5_22_and_falls_back_cleanly() {
+        assert_eq!(agy_usage_args(None), &["--print", "/usage", "--output-format", "json"]);
+        assert_eq!(
+            agy_usage_args(Some((1, 5, 21))),
+            &["--print", "/usage", "--output-format", "json"]
+        );
+        assert_eq!(agy_usage_args(Some((1, 5, 22))), &["usage", "--output-format", "json"]);
+        assert_eq!(agy_usage_args(Some((1, 5, 23))), &["usage", "--output-format", "json"]);
+        assert!(!should_fallback_agy_usage_subcmd(true, "{}", ""));
+        assert!(!should_fallback_agy_usage_subcmd(false, r#"{"status":"ERROR"}"#, ""));
+        assert!(!should_fallback_agy_usage_subcmd(false, "", "Error 1008 not currently available in your location"));
+        assert!(should_fallback_agy_usage_subcmd(false, "", "unknown command \"usage\""));
     }
 }

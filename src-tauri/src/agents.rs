@@ -544,11 +544,13 @@ fn cli_output_with_env(
 }
 
 /// 已登录但不一定能用的已知情形，接在「已检测到登录凭证」后面（凭证文件看不出来，只能提前说）
-fn official_connected_caveat(agent_id: &str) -> &'static str {
+fn official_connected_caveat(agent_id: &str, rel: &str) -> &'static str {
     match agent_id {
         // 2026-10-28 本机实测：个人 Google 账号登录后 Gemini CLI 报 IneligibleTierError（UNSUPPORTED_CLIENT），
         // Google 已不让个人版 Code Assist 用这个客户端，改推 Antigravity；Workspace / 付费 Code Assist 账号不在此列
         "gemini" => "；注意：个人 Google 账号已不能用 Gemini CLI（Google 改推 Antigravity），只有 Workspace / 企业版 Code Assist 账号还能用，个人用户可在 Mesa 里直接选 Antigravity CLI 或改用 API 连接",
+        // 0.29+ 仅检测到旧免费档 oauth_creds.json（subscription_credentials.json 排在前面未命中）时明确提示已停用
+        "qwen" if rel == ".qwen/oauth_creds.json" => "；注意：~/.qwen/oauth_creds.json 对应的免费档已于 2026-04-15 停用，如已开通 Qwen 付费订阅请在终端执行 /auth 登录（落 ~/.qwen/subscription_credentials.json）",
         _ => "",
     }
 }
@@ -2246,6 +2248,21 @@ pub fn launch_plan(
                     if let Some(overlay) = grok_config_overlay(profile, model) {
                         plan.env.push(("GROK_CONFIG".into(), overlay.to_string()));
                     }
+                    // 1.0.100 实证：Grok 启动（尤其 ACP `grok agent stdio` 的 initialize）默认仍向
+                    // `https://api.x.ai/v1/api-key` 探活 `XAI_API_KEY`——连不上 x.ai 会卡死 20s+ 致建链超时，
+                    // 连得上 x.ai 会把第三方中转密钥发去 x.ai 并因 401 强弹设备登录。
+                    // 非 x.ai 网关同步将 GROK_XAI_API_BASE_URL 指向连接地址（extra_env 显式指定时让位）：
+                    // 中转对未知 /api-key 回 404 时 grok 照常继续，既防密钥外泄又防断网卡死。
+                    if !profile.extra_env.contains_key("GROK_XAI_API_BASE_URL") {
+                        if let Some(url) = profile
+                            .base_url
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|u| !u.is_empty() && !grok_is_xai_endpoint(u))
+                        {
+                            plan.env.push(("GROK_XAI_API_BASE_URL".into(), url.into()));
+                        }
+                    }
                 }
                 // agy：会话级 `--settings <0600 file>` + `--model mesa/<picked>` 零污染注入（不改用户 settings.json，不注 shell 函数）
                 if profile.agent == "agy" {
@@ -3666,7 +3683,16 @@ pub(crate) fn official_models_for(agent: &str) -> Vec<String> {
                     cached
                 };
             }
-            "qwen" => return vec!["coder-model".to_string()],
+            "qwen" => {
+                let cached = crate::agent_specs::agent_config_root("qwen")
+                    .map(|root| qwen_subscription_models(&root))
+                    .unwrap_or_default();
+                return if cached.is_empty() {
+                    vec!["coder-model".to_string()]
+                } else {
+                    cached
+                };
+            }
             _ => return Vec::new(),
         }
         let Some(home) = crate::dirs::home_dir() else {
@@ -3885,10 +3911,11 @@ fn apply_official_inject(
                 }
             }
             // Qwen：认证方式缺省读 settings 的 selectedType（设过 API 就走 API）。命令行参数优先级最高，
-            // 显式指定账号登录，磁盘 .env / settings 里的密钥都不再起作用（2026-10-28 实测）
+            // 显式指定账号登录，磁盘 .env / settings 里的密钥都不再起作用（2026-10-28 实测）。
+            // 0.29+ 官方认证已转向付费订阅 qwen-subscription（旧免费档 qwen-oauth 已于 2026-04-15 停用）。
             if profile.agent == "qwen" {
                 plan.args.push("--auth-type".into());
-                plan.args.push("qwen-oauth".into());
+                plan.args.push("qwen-subscription".into());
             }
         }
         LaunchSpec::Special(special) => match special {
@@ -5642,8 +5669,17 @@ fn official_launch_conflicts(home: &std::path::Path, profile: &Profile) -> Vec<S
     match profile.agent.as_str() {
         // 启动时进程级盖过（--settings 空串 / --auth-type），磁盘残留不再挡官方账号
         "claude-code" | "codebuddy" => Vec::new(),
-        // Qwen OAuth 只有免费档，2026-04-15 停用后 0.26.3 显示「No longer available」：起来也用不了，直接说清楚
-        "qwen" => vec![QWEN_OAUTH_DISCONTINUED.into()],
+        // Qwen 0.29+ 已支持付费订阅 qwen-subscription（~/.qwen/subscription_credentials.json）；
+        // 已检出订阅凭证时放行（启动参数 --auth-type qwen-subscription 在进程级盖过磁盘 API 密钥），
+        // 未检出时说明免费档 qwen-oauth 已停用并引导登录付费订阅或改用 Coding Plan / API Key
+        "qwen" => {
+            let qwen_dir = qwen_config_dir(home, profile);
+            if qwen_subscription_present(&qwen_dir) {
+                Vec::new()
+            } else {
+                vec![QWEN_OAUTH_DISCONTINUED.into()]
+            }
+        }
         // Gemini 的认证方式只认 settings 的 selectedType，进程级盖不过（见 gemini_auth_blocker 注释）
         "gemini" => match gemini_selected_auth_type(profile) {
             // 进程里写空 GEMINI_MODEL 压不住 .env（0.65 实测），中转模型名只能拦
@@ -5705,9 +5741,48 @@ pub(crate) fn agy_official_settings_conflicts(home: &std::path::Path) -> Vec<Str
     out
 }
 
-/// Qwen 官方账号（Qwen OAuth）已停用的说明：启动拦截与连接页同一句
+/// Qwen 配置文件目录：连接上的 QWEN_HOME > `<home>/.qwen`（显式传入 home 便于单测隔离，不随宿主漂移）
+fn qwen_config_dir(home: &std::path::Path, profile: &Profile) -> PathBuf {
+    profile
+        .extra_env
+        .get("QWEN_HOME")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".qwen"))
+}
+
+/// 探测 Qwen Code 0.29+ 付费订阅凭证（`subscription_credentials.json` 含 `tokens.access_token` 等凭证字段）
+fn qwen_subscription_present(qwen_dir: &std::path::Path) -> bool {
+    probe_auth_file(&qwen_dir.join("subscription_credentials.json"), &[])
+        == Some(AuthProbe::Connected)
+}
+
+/// 读取 Qwen Code 0.29+ 付费订阅凭证里缓存的可用模型列表（`models: [...]`，只读，不读令牌值）
+fn qwen_subscription_models(qwen_dir: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(qwen_dir.join("subscription_credentials.json")) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    let Some(arr) = v.get("models").and_then(|m| m.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr {
+        if let Some(id) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            if !out.iter().any(|x| x == id) {
+                out.push(id.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Qwen 官方账号未检出付费订阅凭证时的说明：启动拦截与连接页同一句
 pub(crate) const QWEN_OAUTH_DISCONTINUED: &str =
-    "Qwen OAuth 免费档已于 2026-04-15 停用，官方账号登录后也用不了。请在连接页添加阿里云 Coding Plan 或 API Key 连接";
+    "Qwen OAuth 免费档已于 2026-04-15 停用；如已开通 Qwen 付费订阅，请在终端运行 qwen 执行 /auth 登录（凭证落 ~/.qwen/subscription_credentials.json），否则请在连接页添加阿里云 Coding Plan 或 API Key 连接";
 
 /// Grok 指向非 x.ai 地址、又没有自己 api_key / env_key 的 `[model.<id>]` 段：凭证按优先级落到登录令牌，
 /// 官方账号登录过时会把 xAI 令牌发去中转（凭证只有「逐模型 > 登录令牌 > XAI_API_KEY」三档，1.0.70）
@@ -7776,12 +7851,28 @@ fn probe_auth_file(path: &std::path::Path, api_key_fields: &[&str]) -> Option<Au
     })
 }
 
+/// Codex 的 auth.json 需额外判 `OPENAI_API_KEY` + `auth_mode` 优先级（0.173 实测：同时含 `tokens` 与非空
+/// `OPENAI_API_KEY` 且 `auth_mode != "chatgpt"` 时，Codex 仍走 API Key 账户而非 ChatGPT 登录）
+fn probe_codex_auth_file(path: &std::path::Path) -> Option<AuthProbe> {
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(match crate::official_quota::classify_codex_auth_json(&text) {
+        Some(crate::official_quota::CodexAuthKind::ChatGpt) => AuthProbe::Connected,
+        Some(crate::official_quota::CodexAuthKind::ApiKeyOnly) => AuthProbe::ApiKeyMode,
+        Some(crate::official_quota::CodexAuthKind::MixedApiKeyPrecedence) => AuthProbe::MixedApiKeyMode,
+        Some(crate::official_quota::CodexAuthKind::Other) => AuthProbe::Unrecognized,
+        None => AuthProbe::Corrupt,
+    })
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum AuthProbe {
     Connected,
     /// API Key 模式（如 codex auth.json 顶层 OPENAI_API_KEY）：可能是官方 --api-key，
     /// 也可能是第三方中转，不能显示为「已连接官方账号」
     ApiKeyMode,
+    /// Codex 混合态：同时含 ChatGPT tokens 与非空 OPENAI_API_KEY（且 auth_mode 不是 chatgpt），
+    /// Codex 会优先按 API Key 账户运行
+    MixedApiKeyMode,
     /// 存在但找不到凭证字段（结构可能随版本漂移）
     Unrecognized,
     /// 存在但解析失败（可能损坏或末行截断）
@@ -8352,18 +8443,24 @@ fn official_account_status_sync(agent_id: &str) -> OfficialAccountStatusDto {
     }
     let mut unrecognized: Option<String> = None;
     let mut api_key_mode: Option<String> = None;
+    let mut mixed_api_key_mode: Option<String> = None;
     let mut corrupt: Option<String> = None;
     let candidates = home
         .as_ref()
         .map(|h| auth_probe_candidates(h, oa))
         .unwrap_or_default();
     for (rel, path) in &candidates {
-        match probe_auth_file(path, oa.api_key_fields) {
+        let probed = if agent_id == "codex" {
+            probe_codex_auth_file(path)
+        } else {
+            probe_auth_file(path, oa.api_key_fields)
+        };
+        match probed {
             Some(AuthProbe::Connected) => {
                 return OfficialAccountStatusDto {
                     supported: true,
                     connected: true,
-                    detail: Some(format!("已检测到登录凭证（~/{rel}）{}", official_connected_caveat(agent_id))),
+                    detail: Some(format!("已检测到登录凭证（~/{rel}）{}", official_connected_caveat(agent_id, rel))),
                     login_command,
                     conflicts,
                     cleanup_supported: oa.conflict_probes.iter().all(|probe| {
@@ -8384,6 +8481,11 @@ fn official_account_status_sync(agent_id: &str) -> OfficialAccountStatusDto {
             Some(AuthProbe::ApiKeyMode) => {
                 if api_key_mode.is_none() {
                     api_key_mode = Some(rel.clone());
+                }
+            }
+            Some(AuthProbe::MixedApiKeyMode) => {
+                if mixed_api_key_mode.is_none() {
+                    mixed_api_key_mode = Some(rel.clone());
                 }
             }
             Some(AuthProbe::Corrupt) => {
@@ -8485,6 +8587,8 @@ fn official_account_status_sync(agent_id: &str) -> OfficialAccountStatusDto {
         msg.to_string()
     } else if let Some(rel) = corrupt {
         format!("~/{rel} 存在但无法解析（文件可能损坏）")
+    } else if let Some(rel) = mixed_api_key_mode {
+        format!("~/{rel} 同时含 OPENAI_API_KEY 与 ChatGPT 登录（且 auth_mode 不是 chatgpt），Codex 会优先走 API 账户；请先执行 codex logout 后重新登录官方账号")
     } else if let Some(rel) = api_key_mode {
         // API Key 模式不是官方账号：官方 --api-key 与第三方中转（如 cc-switch）写出的
         // 文件形状相同，文件层面无法区分，如实说明而不显示「已连接官方账号」

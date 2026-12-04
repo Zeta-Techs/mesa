@@ -551,7 +551,7 @@ static AGENT_SPECS: &[AgentSpec] = &[
         official_account: Some(OfficialAccountSpec {
             login_cmd: &["login", "--device-auth"],
             auth_file_paths: &[".codex/auth.json"],
-            env_purge_list: &["CODEX_API_KEY", "OPENAI_API_KEY"],
+            env_purge_list: &["CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"],
             // 磁盘 config.toml 的 model_provider 指向自定义网关会盖过 ChatGPT 登录。
             // ConflictProbe 不解析 TOML 顶层键，无法按变量名探测；官方启动用
             // `-c model_provider="openai"` 本进程盖过（见 apply_official_inject），不改用户文件。
@@ -682,12 +682,12 @@ static AGENT_SPECS: &[AgentSpec] = &[
             ..NO_PACKAGING
         },
         // qwen 0.21.1 实机核实：`qwen auth` 子命令已移除（报 "Configure authentication (removed)"），
-        // Qwen OAuth 只能交互式 TUI 内 /auth 配置（"OAuth cannot be configured with env vars alone"），
-        // login_cmd 空 = 裸拉起进 TUI 操作；凭证 path.join(getGlobalQwenDir(), "oauth_creds.json")
-        //（bundle 内 QWEN_CREDENTIAL_FILENAME 实证，gemini-cli 分叉同构）
+        // 官方认证只能交互式 TUI 内 /auth 配置；0.29.x 新增付费订阅 `qwen-subscription`，凭证落
+        // `<QwenDir>/subscription_credentials.json`（含 tokens.access_token），优先于已停用的旧免费档
+        // `oauth_creds.json`（2026-04-15 停用）。login_cmd 空 = 裸拉起进 TUI 操作。
         official_account: Some(OfficialAccountSpec {
             login_cmd: &[],
-            auth_file_paths: &[".qwen/oauth_creds.json"],
+            auth_file_paths: &[".qwen/subscription_credentials.json", ".qwen/oauth_creds.json"],
             // matrix §4 凭证优先级 CLI flags > shell env > .env > settings env：purge 覆盖
             // Mesa 两条协议注入表的全部变量；DASHSCOPE_*/BAILIAN_* bundle 里存在但
             // Mesa 不注入、是否压 OAuth 登录态未核实，保守不收
@@ -710,8 +710,8 @@ static AGENT_SPECS: &[AgentSpec] = &[
                 ],
                 note: "该文件中的密钥会覆盖官方账号登录，产生 API 计费",
             }],
-            // matrix §4：Qwen OAuth 只有免费档，2026-04-15 停用（0.26.3：Limit: No longer available）
-            detection_note: Some("Qwen OAuth 免费档 2026-04-15 已停用，官方账号登录后也用不了；请改用阿里云 Coding Plan 或 API Key 连接"),
+            // matrix §4：0.29+ 官方认证已转向付费订阅 qwen-subscription；旧免费档 qwen-oauth 已于 2026-04-15 停用
+            detection_note: Some("Qwen Code 0.29+ 官方账号已转向付费订阅（qwen-subscription，TUI 内用 /auth 登录，凭证落 ~/.qwen/subscription_credentials.json）；旧免费档 qwen-oauth 已于 2026-04-15 停用，未开通付费订阅请改用阿里云 Coding Plan 或 API Key 连接"),
             api_key_fields: &[],
             route_probe: None,
         }),
@@ -774,7 +774,23 @@ static AGENT_SPECS: &[AgentSpec] = &[
         set_global: SetGlobalCap::Supported,
         mcp_write: McpWriteCap::Full,
         skill_dist: SkillDist::SymlinkOrCopy,
-        clients: &[],
+        // OpenCode 桌面版 2.4.4+（2026-12-03：anomalyco/opencode v2.4.4 PR #64180 新增
+        // `opencode://session/{id}` 与 `opencode://open-project?directory={path}`，
+        // packages/desktop/electron-builder.config.ts 确认 appId `ai.opencode.desktop[.beta]` /
+        // 产品名 `OpenCode [Beta]`；Windows 为 NSIS 安装包，不进 MSIX 应用包仓库）。
+        clients: &[ClientSpec {
+            id: "opencode-desktop",
+            display: "OpenCode 桌面版",
+            session_url: Some("opencode://session/{session}"),
+            project_url: Some("opencode://open-project?directory={path}"),
+            scheme: "opencode",
+            mac_bundle_ids: &["ai.opencode.desktop", "ai.opencode.desktop.beta"],
+            mac_app_names: &["OpenCode", "OpenCode Beta"],
+            win_package_names: &[],
+            download_url: Some("https://opencode.ai/download"),
+            channel: ChannelPolicy::GlobalConfig,
+            min_version: Some("2.4.4"),
+        }],
     },
     AgentSpec {
         id: "kimi",
@@ -1049,7 +1065,12 @@ static AGENT_SPECS: &[AgentSpec] = &[
         official_account: Some(OfficialAccountSpec {
             login_cmd: &["login"],
             auth_file_paths: &[".grok/auth.json"],
-            env_purge_list: &["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"],
+            env_purge_list: &[
+                "XAI_API_KEY",
+                "GROK_CODE_XAI_API_KEY",
+                "GROK_MODELS_BASE_URL",
+                "GROK_XAI_API_BASE_URL",
+            ],
             // config.toml 顶层 api_key/env_key：1.0.70 已不读（凭证只认逐模型段），旧版写过的残留仍按冲突探测并可清理；
             // 逐模型段的泄露风险（中转段没有自己的密钥）在 agents::official_launch_conflicts 另查
             conflict_probes: &[ConflictProbe {
@@ -1892,7 +1913,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(ids.len(), 3, "claude-desktop、codex-desktop、kimi-desktop（2026-11-04）");
+        assert_eq!(ids.len(), 4, "claude-desktop、codex-desktop、kimi-desktop、opencode-desktop（2026-12-03）");
     }
 
     /// 注册表完整性：全部已知 agent 都有规格，必填字段非空
@@ -2115,7 +2136,10 @@ mod tests {
             .as_ref()
             .unwrap();
         assert!(qwen.login_cmd.is_empty());
-        assert_eq!(qwen.auth_file_paths, &[".qwen/oauth_creds.json"]);
+        assert_eq!(
+            qwen.auth_file_paths,
+            &[".qwen/subscription_credentials.json", ".qwen/oauth_creds.json"]
+        );
         assert!(qwen.env_purge_list.contains(&"OPENAI_API_KEY"));
         assert!(qwen.env_purge_list.contains(&"ANTHROPIC_API_KEY"));
         assert_eq!(qwen.conflict_probes.len(), 1);
@@ -2144,6 +2168,8 @@ mod tests {
         assert_eq!(oa.auth_file_paths, &[".grok/auth.json"]);
         assert!(oa.env_purge_list.contains(&"XAI_API_KEY"));
         assert!(oa.env_purge_list.contains(&"GROK_CODE_XAI_API_KEY"));
+        assert!(oa.env_purge_list.contains(&"GROK_MODELS_BASE_URL"));
+        assert!(oa.env_purge_list.contains(&"GROK_XAI_API_BASE_URL"));
         assert_eq!(spec.packaging.npm_install, Some("@xai-official/grok"));
         assert_eq!(spec.packaging.self_update, Some(&["update"][..]));
     }

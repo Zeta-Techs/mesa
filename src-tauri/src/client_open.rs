@@ -166,9 +166,12 @@ pub(crate) fn percent_encode(s: &str) -> String {
     out
 }
 
-/// 会话 id 会拼进 URL，只放行 uuid 形态（字母数字与连字符），其余一律拒绝
+/// 会话 id 会拼进 URL，只放行字母数字、连字符与下划线（UUID 与 OpenCode `ses_...`），其余一律拒绝
 pub(crate) fn valid_session_id(id: &str) -> bool {
-    (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    (8..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// 写进 config.toml 当 TOML 键的 provider 名：只能是 Mesa 派生的 `ccode` / `ccode-<…>`
@@ -447,8 +450,20 @@ pub(crate) fn build_plan(
                     env,
                     &mut checks,
                 ),
-                // 只有项目级的客户端，上面已因没有会话深链拦下
-                ChannelPolicy::GlobalConfig => {}
+                // 只认写盘全局配置的家：只有项目级的（如 Kimi）上面已因无会话深链拦下；
+                // 支持会话深链的（如 OpenCode 桌面版）同样只读全局配置，不会继承 Mesa 启动注入的环境变量
+                ChannelPolicy::GlobalConfig => {
+                    if spec.session_url.is_some() && valid_session_id(session_id) {
+                        checks.push(check(
+                            "channel_global",
+                            "note",
+                            format!(
+                                "{}用它自己的登录，或写在配置文件里的连接；Mesa 启动时选的连接带不过去。要用接口连接，先在连接页对它点「设为全局」。",
+                                spec.display
+                            ),
+                        ));
+                    }
+                }
             }
         }
     }
@@ -1299,6 +1314,7 @@ mod tests {
     #[test]
     fn session_id_and_block_name_are_validated_before_use() {
         assert!(valid_session_id(SID));
+        assert!(valid_session_id("ses_3b1c2d4e5f6a7b8c"));
         assert!(!valid_session_id("short"));
         assert!(!valid_session_id("abc/../../etc-passwd-xxxxxxxxxxxx"));
         assert!(!valid_session_id("019abc00 1234&x=1"));
@@ -1358,6 +1374,39 @@ mod tests {
         let plan = build_plan("kimi", kimi, &session("kimi", SID), &env_ok());
         assert_eq!(plan.verdict, "blocked");
         assert!(plan.checks.iter().any(|c| c.id == "no_session_open"));
+    }
+
+    #[test]
+    fn opencode_desktop_opens_session_and_project_with_version_gate_and_channel_note() {
+        let oc = find_client("opencode-desktop").unwrap().1;
+        let mut env = env_ok();
+        env.probe.version = Some("2.4.4".into());
+        // 按会话直达（OpenCode ses_... 含下划线）：给 channel_global 说明
+        let sid = "ses_3b1c2d4e5f6a7b8c";
+        let plan = build_plan("opencode", oc, &session("opencode", sid), &env);
+        assert_eq!(plan.verdict, "ready");
+        assert_eq!(plan.level, "session");
+        assert_eq!(plan.url, "opencode://session/ses_3b1c2d4e5f6a7b8c");
+        assert!(plan.checks.iter().any(|c| c.id == "channel_global" && c.status == "note"));
+        // 按目录打开项目
+        let proj = OpenTarget::Project { path: "/p/我的 项目".into() };
+        let plan = build_plan("opencode", oc, &proj, &env);
+        assert_eq!(plan.verdict, "ready");
+        assert_eq!(plan.level, "project");
+        assert_eq!(plan.url, "opencode://open-project?directory=%2Fp%2F%E6%88%91%E7%9A%84%20%E9%A1%B9%E7%9B%AE");
+        assert!(plan.checks.iter().any(|c| c.id == "channel_global" && c.status == "note"));
+        // 版本门槛：低于 2.4.4 拦下，Windows NSIS 读不到版本不拦
+        env.probe.version = Some("2.4.3".into());
+        let old = build_plan("opencode", oc, &session("opencode", sid), &env);
+        assert_eq!(old.verdict, "blocked");
+        assert!(old.checks.iter().any(|c| c.id == "client_too_old"));
+        env.probe.version = None;
+        assert_eq!(build_plan("opencode", oc, &session("opencode", sid), &env).verdict, "ready");
+        // 非法会话号直接拦下且不附 channel_global
+        let bad = build_plan("opencode", oc, &session("opencode", "ses_bad/../x"), &env);
+        assert_eq!(bad.verdict, "blocked");
+        assert!(bad.url.is_empty());
+        assert!(!bad.checks.iter().any(|c| c.id == "channel_global"));
     }
 
     #[test]
