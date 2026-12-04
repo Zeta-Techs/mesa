@@ -1029,7 +1029,7 @@ function PlanCard({
           ) : annotateMode && planSections.length > 0 ? (
             <div data-plan-annotate-list="1" className="space-y-2.5">
               {planSections.map((sec) => (
-                <div key={sec.id} className="rounded-md border border-hairline/80 bg-raised/40 px-2.5 py-2">
+                <div key={sec.id} className="ccode-well rounded-lg border border-hairline px-2.5 py-2">
                   <div className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate text-xs font-medium text-l1">{sec.heading}</span>
                     <button
@@ -1068,7 +1068,7 @@ function PlanCard({
                         }}
                         aria-label={`批注方案：${sec.heading}`}
                         placeholder="写下对这一节的修改意见…"
-                        className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
+                        className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 caret-cta outline-none placeholder:text-l4"
                       />
                       <button
                         type="submit"
@@ -1092,7 +1092,7 @@ function PlanCard({
               {annotations.length > 0 && (
                 <div
                   data-plan-annotations="1"
-                  className="rounded-md border border-field bg-raised/50 px-2.5 py-2 text-xs"
+                  className="ccode-well rounded-lg border border-cta/30 px-2.5 py-2 text-xs"
                 >
                   <div className="mb-1 flex items-center gap-2">
                     <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>

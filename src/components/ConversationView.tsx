@@ -202,12 +202,12 @@ export function OutputView({ command, text, full = false, searchHit = false }: {
 export function PlanCard({ entries }: { entries: PlanEntry[] }) {
   const done = entries.filter((e) => e.status === "completed").length;
   return (
-    <div className="my-2 rounded-md border border-hairline px-3 py-2 ccode-chat-meta">
-      <div className="mb-1 flex items-center gap-1.5 text-micro text-l4">
-        <ListTodo size={12} strokeWidth={1.8} aria-hidden="true" />
-        计划 · {done}/{entries.length} 已完成
+    <div className="ccode-well my-2 overflow-hidden rounded-xl border border-hairline shadow-[inset_0_1px_0_rgb(255_255_255/0.035)] ccode-chat-meta">
+      <div className="flex items-center gap-1.5 border-b border-hairline/70 px-3.5 py-2 text-micro font-medium text-l3">
+        <ListTodo size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
+        <span>计划 · {done}/{entries.length} 已完成</span>
       </div>
-      <ul className="space-y-0.5">
+      <ul className="space-y-1 px-3.5 py-2.5">
         {entries.map((e, i) => {
           const Icon = e.status === "completed" ? CircleCheck : e.status === "in_progress" ? CircleDot : Circle;
           return (
@@ -217,12 +217,22 @@ export function PlanCard({ entries }: { entries: PlanEntry[] }) {
                   size={13}
                   strokeWidth={1.8}
                   aria-hidden="true"
-                  className={e.status === "in_progress" ? "text-l1" : "text-l4"}
+                  className={
+                    e.status === "in_progress"
+                      ? "text-cta-pill-text"
+                      : e.status === "completed"
+                        ? "text-ok-text/80"
+                        : "text-l4"
+                  }
                 />
               </span>
               <span
                 className={
-                  e.status === "completed" ? "text-l4 line-through" : e.status === "in_progress" ? "text-l1" : "text-l2"
+                  e.status === "completed"
+                    ? "text-l4 line-through"
+                    : e.status === "in_progress"
+                      ? "font-medium text-l1"
+                      : "text-l2"
                 }
               >
                 {e.text}
@@ -1274,11 +1284,11 @@ function CommandRecordRow({
       ref={innerRef}
       data-command-card="1"
       data-search-hit={hit ? "1" : undefined}
-      className={`mb-3 rounded-lg border border-hairline bg-raised/40 px-3 py-1.5 ${
+      className={`ccode-well mb-3 overflow-hidden rounded-xl border border-hairline shadow-[inset_0_1px_0_rgb(255_255_255/0.035)] ${
         hit ? "ring-1 ring-cta-bd" : ""
       }`}
     >
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 px-3.5 py-1.5">
         <button
           type="button"
           aria-expanded={expanded}
@@ -1286,7 +1296,7 @@ function CommandRecordRow({
           className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left text-xs text-l2 hover:text-l1"
         >
           <FoldMark open={expanded} />
-          <Terminal size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+          <Terminal size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
           <code className="min-w-0 truncate font-mono text-xs text-l2">
             {commandText || "命令输出"}
           </code>
@@ -1310,14 +1320,14 @@ function CommandRecordRow({
           className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
         >
           {copied ? (
-            <Check size={12} strokeWidth={2} aria-hidden="true" />
+            <Check size={12} strokeWidth={2} aria-hidden="true" className="text-ok-text" />
           ) : (
             <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
           )}
         </button>
       </div>
       {expanded && (
-        <pre className="mt-1.5 max-h-72 overflow-auto border-t border-hairline/70 pt-1.5 font-mono text-micro leading-[19px] tabular-nums text-l3 whitespace-pre">
+        <pre className="max-h-72 overflow-auto border-t border-hairline/70 bg-canvas px-3.5 py-2 font-mono text-micro leading-[19px] tabular-nums text-l3 whitespace-pre">
           {bodyText}
         </pre>
       )}

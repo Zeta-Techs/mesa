@@ -3109,14 +3109,14 @@ function NativePlanReadyCard({
   return (
     <div
       data-acp-plan-bar="1"
-      className="relative mb-3 overflow-hidden rounded-xl border border-field bg-composer shadow-xs"
+      className="relative mb-3 overflow-hidden rounded-xl border border-composer-edge bg-composer shadow-[0_8px_24px_-12px_rgb(0_0_0/0.42)]"
     >
       <div
         aria-hidden="true"
-        className="h-px bg-gradient-to-r from-warn-text/45 via-warn-text/15 to-transparent"
+        className="h-px bg-gradient-to-r from-cta/45 via-cta/15 to-transparent"
       />
       <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
-        <span className="h-0.5 w-2.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+        <span className="h-0.5 w-2.5 shrink-0 rounded-full bg-cta" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <div className="text-xs font-medium text-l1">
             {agentLabel} 写好了方案，等你决定要不要开工
@@ -3136,14 +3136,14 @@ function NativePlanReadyCard({
             }}
             className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-micro transition-colors disabled:opacity-45 ${
               annotateOpen
-                ? "border-l3 bg-hover text-l1"
-                : "border-hairline bg-canvas/70 text-l2 hover:bg-hover hover:text-l1"
+                ? "border-cta/40 bg-cta/12 text-cta-pill-text"
+                : "border-hairline bg-canvas/70 text-l2 hover:border-field hover:bg-hover hover:text-l1"
             }`}
           >
             <MessageSquarePlus size={12} aria-hidden="true" />
             <span>{annotateOpen ? "收起批注" : "逐段批注"}</span>
             {annotations.length > 0 && (
-              <span className="ml-0.5 rounded-full bg-l1/15 px-1 font-mono text-micro text-l1">
+              <span className="ml-0.5 rounded-full border border-cta/30 bg-cta/12 px-1.5 font-mono text-micro text-cta-pill-text">
                 {annotations.length}
               </span>
             )}
@@ -3155,7 +3155,7 @@ function NativePlanReadyCard({
         <div className="border-t border-hairline/70 bg-canvas/60 px-3.5 py-2.5">
           <div data-plan-annotate-list="1" className="max-h-64 space-y-2 overflow-y-auto ccode-chat-scroll">
             {sections.map((sec) => (
-              <div key={sec.id} className="rounded-lg border border-hairline/80 bg-raised/35 px-2.5 py-2">
+              <div key={sec.id} className="ccode-well rounded-lg border border-hairline px-2.5 py-2">
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-xs font-medium text-l1">{sec.heading}</span>
                   <button
@@ -3194,12 +3194,12 @@ function NativePlanReadyCard({
                       }}
                       aria-label={`批注方案：${sec.heading}`}
                       placeholder="写下对这一节的修改意见…"
-                      className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
+                      className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 caret-cta outline-none placeholder:text-l4"
                     />
                     <button
                       type="submit"
                       disabled={!secDraft.trim()}
-                      className="rounded bg-l1 px-2 py-0.5 text-micro font-medium text-canvas disabled:opacity-40"
+                      className="rounded-md border border-cta-bd bg-cta px-2 py-0.5 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105 disabled:opacity-40"
                     >
                       添加
                     </button>
@@ -3219,14 +3219,14 @@ function NativePlanReadyCard({
           {annotations.length > 0 && (
             <div
               data-plan-annotations="1"
-              className="mt-2 rounded-md border border-field bg-raised/50 px-2.5 py-2 text-xs"
+              className="mt-2 rounded-lg border border-cta/30 bg-composer px-2.5 py-2 text-xs"
             >
               <div className="mb-1 flex items-center gap-2">
                 <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>
                 <button
                   type="button"
                   onClick={submitAnnotations}
-                  className="ml-auto rounded-md bg-l1 px-2.5 py-1 text-micro font-medium text-canvas hover:opacity-90"
+                  className="ml-auto rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105"
                 >
                   按批注改方案
                 </button>
@@ -3279,8 +3279,8 @@ function NativePlanReadyCard({
             onClick={() => void handleStart("ask")}
             className={
               canAuto
-                ? "rounded-md border border-field bg-canvas px-2.5 py-1 text-xs text-l2 hover:bg-hover hover:text-l1 disabled:opacity-45"
-                : "ccode-decision-primary rounded-md bg-l1 px-2.5 py-1 text-xs font-medium text-canvas disabled:opacity-45"
+                ? "rounded-md border border-hairline bg-canvas/55 px-2.5 py-1 text-xs text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1 disabled:opacity-45"
+                : "ccode-decision-primary rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-xs font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:brightness-105 disabled:opacity-45"
             }
           >
             按方案开工（请求批准）
@@ -3291,7 +3291,7 @@ function NativePlanReadyCard({
             type="button"
             disabled={Boolean(startingTier)}
             onClick={() => void handleStart("auto")}
-            className="ccode-decision-primary rounded-md bg-l1 px-2.5 py-1 text-xs font-medium text-canvas disabled:opacity-45"
+            className="ccode-decision-primary rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-xs font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:brightness-105 disabled:opacity-45"
           >
             按方案开工（帮我批准）
           </button>

@@ -86,20 +86,20 @@ export default function TurnDiffCard({
   return (
     <div
       data-turn-diff-card="1"
-      className="mt-3 mb-1.5 overflow-hidden rounded-lg border border-hairline bg-raised/35"
+      className="ccode-well mt-3 mb-1.5 overflow-hidden rounded-xl border border-hairline shadow-[inset_0_1px_0_rgb(255_255_255/0.035)]"
     >
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left ccode-chat-meta text-l2 transition-colors hover:bg-hover/40 hover:text-l1"
+        className="flex w-full items-center gap-2 px-3.5 py-2 text-left ccode-chat-meta text-l2 transition-colors hover:bg-hover/40 hover:text-l1"
       >
         {open ? <ChevronDown size={13} aria-hidden="true" className="shrink-0 text-l4" /> : <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-l4" />}
-        <FileDiff size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+        <FileDiff size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
         <span className="font-medium">本轮改动 · {summary.files.length} 个文件</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {annotations.length > 0 && (
-            <span className="rounded-full bg-l1/12 px-1.5 py-0.5 text-micro text-l2">
+            <span className="rounded-full border border-cta/30 bg-cta/12 px-1.5 py-0.5 text-micro text-cta-pill-text">
               {annotations.length} 条批注
             </span>
           )}
@@ -189,7 +189,7 @@ export default function TurnDiffCard({
                 {fileOpen && file.diff && (
                   <div
                     data-turn-diff-hunk={file.name}
-                    className="mt-1.5 max-h-64 overflow-auto rounded-md border border-hairline bg-inset/60 py-1 font-mono text-micro leading-[18px]"
+                    className="mt-1.5 max-h-64 overflow-auto rounded-lg border border-hairline bg-canvas py-1 font-mono text-micro leading-[18px]"
                   >
                     {file.diff.map((line, idx) => {
                       const isSelecting = activeLine?.fileKey === file.key && activeLine.lineIdx === idx;
@@ -235,7 +235,7 @@ export default function TurnDiffCard({
                                 e.preventDefault();
                                 addAnnotation(file);
                               }}
-                              className="flex items-center gap-1.5 border-y border-hairline bg-raised px-2 py-1 font-sans"
+                              className="flex items-center gap-1.5 border-y border-hairline bg-composer px-2 py-1 font-sans"
                             >
                               <input
                                 autoFocus
@@ -250,12 +250,12 @@ export default function TurnDiffCard({
                                 }}
                                 aria-label="输入行内批注"
                                 placeholder="写下对这一行的修改意见…"
-                                className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
+                                className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 caret-cta outline-none placeholder:text-l4"
                               />
                               <button
                                 type="submit"
                                 disabled={!draftComment.trim()}
-                                className="inline-flex h-6 items-center gap-1 rounded bg-l1 px-2 text-micro font-medium text-canvas disabled:opacity-40"
+                                className="inline-flex h-6 items-center gap-1 rounded-md border border-cta-bd bg-cta px-2 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105 disabled:opacity-40"
                               >
                                 <CornerDownLeft size={11} aria-hidden="true" />
                                 添加批注
@@ -283,14 +283,14 @@ export default function TurnDiffCard({
             <div className="px-3 py-2">
               <div
                 data-turn-diff-annotations="1"
-                className="rounded-md border border-field bg-raised/50 px-2.5 py-2 text-xs"
+                className="rounded-lg border border-cta/30 bg-canvas px-3 py-2 text-xs"
               >
                 <div className="mb-1.5 flex items-center gap-2">
                   <span className="font-medium text-l1">待回传批注（{annotations.length}）</span>
                   <button
                     type="button"
                     onClick={sendAnnotationsToComposer}
-                    className="ml-auto rounded-md bg-l1 px-2.5 py-1 text-micro font-medium text-canvas hover:opacity-90"
+                    className="ml-auto rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105"
                   >
                     带入输入框
                   </button>

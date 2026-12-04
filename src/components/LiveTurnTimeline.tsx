@@ -8,7 +8,7 @@ import type { ChatMessageDto } from "../types";
 
 function StatusIcon({ status }: { status: ChannelLiveTool["status"] }) {
   if (status === "running") {
-    return <Loader2 size={12} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-amber-500" />;
+    return <Loader2 size={12} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-cta-pill-text" />;
   }
   if (status === "completed") {
     return <Check size={12} strokeWidth={2} aria-hidden="true" className="shrink-0 text-l4" />;
@@ -51,7 +51,11 @@ function LiveToolRow({
       data-live-tool-status={tool.status}
       className={nested ? "pl-4" : ""}
     >
-      <div className="flex min-w-0 items-center gap-1.5 py-0.5 text-xs">
+      <div
+        className={`flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 text-xs transition-colors ${
+          hasDetail ? "hover:bg-hover/45" : ""
+        }`}
+      >
         <StatusIcon status={tool.status} />
         <button
           type="button"
@@ -61,14 +65,20 @@ function LiveToolRow({
             hasDetail ? "cursor-pointer hover:text-l1" : "cursor-default"
           }`}
         >
-          <span className="shrink-0 text-l3">{act.verb}</span>
-          <span className="min-w-0 truncate text-l2">{act.target}</span>
+          <span className={`shrink-0 ${tool.status === "running" ? "text-cta-pill-text" : "text-l3"}`}>{act.verb}</span>
+          <span className={`min-w-0 truncate ${tool.status === "running" ? "font-medium text-l1" : "text-l2"}`}>
+            {act.target}
+          </span>
           {act.dir && <span className="min-w-0 truncate text-micro text-l4">{act.dir}</span>}
           {hasDiff && (
-            <span className="shrink-0 rounded bg-inset px-1 text-micro text-l3">差异</span>
+            <span className="shrink-0 rounded-md border border-hairline bg-canvas px-1.5 py-px text-micro text-l3">
+              差异
+            </span>
           )}
           {hasOutput && !hasDiff && tool.status === "running" && (
-            <span className="shrink-0 text-micro text-l4">实时输出</span>
+            <span className="shrink-0 rounded-full border border-cta/25 bg-cta/10 px-1.5 py-px text-micro text-cta-pill-text">
+              实时输出
+            </span>
           )}
           {statusText && (
             <span
@@ -90,7 +100,7 @@ function LiveToolRow({
       {open && hasDetail && (
         <div
           data-live-tool-detail={tool.callId}
-          className="mb-1.5 ml-4 mt-1 rounded-md border border-hairline bg-inset/60 px-2.5 py-1.5 font-mono text-micro leading-[18px]"
+          className="mb-1.5 ml-5 mt-1 rounded-lg border border-hairline bg-canvas px-2.5 py-2 font-mono text-micro leading-[18px]"
         >
           {tool.diff && (
             <div className="mb-1.5">
@@ -180,22 +190,34 @@ export default function LiveTurnTimeline({
   return (
     <div
       data-live-turn-timeline="1"
-      className="my-2 rounded-lg border border-hairline bg-raised/40 px-3 py-2"
+      className="ccode-well relative my-2 overflow-hidden rounded-xl border border-hairline shadow-[inset_0_1px_0_rgb(255_255_255/0.035)]"
     >
+      {model.runningCount > 0 && (
+        <div
+          aria-hidden="true"
+          className="h-px bg-gradient-to-r from-cta/45 via-cta/15 to-transparent"
+        />
+      )}
       <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
-        className="flex w-full items-center gap-1.5 text-left text-micro text-l3 hover:text-l1"
+        className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-micro font-medium text-l3 transition-colors hover:bg-hover/40 hover:text-l1"
       >
-        {collapsed ? <ChevronRight size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
-        <span>
-          实时步骤 · {model.totalCount} 项
-          {model.runningCount > 0 ? `（${model.runningCount} 进行中）` : ""}
-          {model.failedCount > 0 ? ` · ${model.failedCount} 失败` : ""}
-        </span>
+        {collapsed ? <ChevronRight size={12} aria-hidden="true" className="shrink-0 text-l4" /> : <ChevronDown size={12} aria-hidden="true" className="shrink-0 text-l4" />}
+        <span>实时步骤 · {model.totalCount} 项</span>
+        {model.runningCount > 0 && (
+          <span className="rounded-full border border-cta/30 bg-cta/12 px-1.5 py-px font-mono text-micro tabular-nums text-cta-pill-text">
+            {model.runningCount} 进行中
+          </span>
+        )}
+        {model.failedCount > 0 && (
+          <span className="rounded-full border border-err-text/25 bg-err/40 px-1.5 py-px font-mono text-micro tabular-nums text-err-text">
+            {model.failedCount} 失败
+          </span>
+        )}
       </button>
       {!collapsed && (
-        <div className="mt-1 space-y-0.5">
+        <div className="space-y-0.5 border-t border-hairline/70 px-2.5 py-1.5">
           {model.items.map((node) => (
             <LiveToolRow key={node.tool.callId} node={node} cwd={cwd} />
           ))}

@@ -78,7 +78,7 @@ export default function ChatRelayCard({
         )}
       </div>
       {open && (
-        <div className="mt-1.5 max-h-[28rem] overflow-auto rounded-lg border border-hairline px-3 py-2">
+        <div className="ccode-well mt-1.5 max-h-[28rem] overflow-auto rounded-xl border border-hairline px-3.5 py-2.5 shadow-[inset_0_1px_0_rgb(255_255_255/0.035)]">
           {loading && <p>读取中…</p>}
           {seg === "missing" && <p>前面那段的记录找不到了</p>}
           {seg && seg !== "missing" && (
