@@ -373,7 +373,9 @@ fn e2e_dump_launch_plans() {
         if let Ok(effort) = std::env::var("E2E_EFFORT") {
             p.request_policy.reasoning_effort = Some(effort);
         }
-        let plan = launch_plan(&p, Some("sk-e2e-test".into()), Some("e2e-picked"));
+        // 同 pty.rs 走 launch_plan_with_prompt：交互启动才加的环境（如 Qwen 关更新提示）也要进金丝雀
+        //（2026-12-04：原先用 launch_plan，抓屏核对的不是 Mesa 真实的交互启动）
+        let plan = launch_plan_with_prompt(&p, Some("sk-e2e-test".into()), Some("e2e-picked"), None);
         all.insert(
             agent.into(),
             match plan {
