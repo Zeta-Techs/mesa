@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { MessageSquare, PanelRightOpen, PlayCircle } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
-import { samePath } from "../path-utils";
+import { pathKey, samePath } from "../path-utils";
 import { toast } from "../toast";
 import { runAssistantAction } from "../assistant-actions";
 import { dispatchWorkOrder } from "../assistant-dispatch";
@@ -34,10 +34,51 @@ import {
   compactPrimaryActionClass,
   ghostActionClass,
   iconActionClass,
-  LoadingRows,
   NoticeBar,
   secondaryActionClass,
 } from "./PageFrame";
+
+/** 按项目路径缓存项目群概览，并在短窗内合并重复请求，彻底消除跨项目群切换时的跳变与双发卡顿 */
+const groupOverviewCache = new Map<string, GroupOverviewDto>();
+const groupOverviewFetchedAt = new Map<string, number>();
+const groupOverviewInflight = new Map<string, Promise<GroupOverviewDto>>();
+const OVERVIEW_CACHE_CAP = 24;
+const OVERVIEW_DEDUPE_MS = 350;
+
+function storeCachedOverview(key: string, data: GroupOverviewDto) {
+  groupOverviewCache.set(key, data);
+  groupOverviewFetchedAt.set(key, Date.now());
+  if (groupOverviewCache.size > OVERVIEW_CACHE_CAP) {
+    const oldest = groupOverviewCache.keys().next().value;
+    if (oldest !== undefined) {
+      groupOverviewCache.delete(oldest);
+      groupOverviewFetchedAt.delete(oldest);
+    }
+  }
+}
+
+function fetchGroupOverview(projectPath: string, force: boolean): Promise<GroupOverviewDto> {
+  const key = pathKey(projectPath, IS_WINDOWS);
+  const existing = groupOverviewInflight.get(key);
+  if (existing) return existing;
+  const cached = groupOverviewCache.get(key);
+  const fetchedAt = groupOverviewFetchedAt.get(key) ?? 0;
+  if (!force && cached && Date.now() - fetchedAt < OVERVIEW_DEDUPE_MS) {
+    return Promise.resolve(cached);
+  }
+  const req = invoke<GroupOverviewDto>("project_group_overview", {
+    projectRoot: projectPath,
+  })
+    .then((data) => {
+      storeCachedOverview(key, data);
+      return data;
+    })
+    .finally(() => {
+      if (groupOverviewInflight.get(key) === req) groupOverviewInflight.delete(key);
+    });
+  groupOverviewInflight.set(key, req);
+  return req;
+}
 
 /**
  * 项目群主视图（P0，docs/design-expert-roster.md §22.1 + 拍板第 67–70 条）：
@@ -79,8 +120,11 @@ export default function ProjectGroupView({
   const setActiveOwnerDm = useAppStore((s) => s.setActiveOwnerDm);
   const profiles = useAppStore((s) => s.profiles);
 
-  const [rawOverview, setRawOverview] = useState<GroupOverviewDto | null>(null);
-  const [loading, setLoading] = useState(true);
+  const projectKey = pathKey(project.path, IS_WINDOWS);
+  const [rawOverview, setRawOverview] = useState<GroupOverviewDto | null>(
+    () => groupOverviewCache.get(projectKey) ?? null,
+  );
+  const [loading, setLoading] = useState(() => !groupOverviewCache.has(projectKey));
   const [error, setError] = useState<string | null>(null);
   const [localTick, setLocalTick] = useState(0);
   // 群对话的顶栏工具挂到步进器右侧这一格（撤掉「项目群对话」标题条）
@@ -138,50 +182,73 @@ export default function ProjectGroupView({
     };
   }, [openOwnerStepIndex, project.path, setActiveOwnerDm]);
 
-  const loadOverview = useCallback(async () => {
-    try {
-      const data = await invoke<GroupOverviewDto>("project_group_overview", {
-        projectRoot: project.path,
-      });
-      setRawOverview(data);
+  const lastForceSigRef = useRef(`${helpRefreshTick}:${localTick}`);
+  const lastPathRef = useRef(project.path);
+
+  useEffect(() => {
+    const pathChanged = !samePath(lastPathRef.current, project.path, IS_WINDOWS);
+    if (pathChanged) {
+      lastPathRef.current = project.path;
+      setOpenThreadId(null);
+      setOpenOwnerStepIndex(null);
+      setPreviewRelPath(null);
+      setRightTab("overview");
+      setLegacyNoticeHidden(false);
       setError(null);
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setLoading(false);
+      const cached = groupOverviewCache.get(projectKey) ?? null;
+      setRawOverview(cached);
+      setLoading(!cached);
     }
-  }, [project.path]);
+    const forceSig = `${helpRefreshTick}:${localTick}`;
+    const force = forceSig !== lastForceSigRef.current;
+    lastForceSigRef.current = forceSig;
 
-  useEffect(() => {
-    setOpenThreadId(null);
-    setOpenOwnerStepIndex(null);
-    setPreviewRelPath(null);
-    setRightTab("overview");
-    setLegacyNoticeHidden(false);
-    setLoading(true);
-    void loadOverview();
-  }, [project.path, loadOverview]);
+    let stale = false;
+    void fetchGroupOverview(project.path, force)
+      .then((data) => {
+        if (stale) return;
+        setRawOverview((prev) =>
+          prev &&
+          samePath(prev.projectRoot, data.projectRoot, IS_WINDOWS) &&
+          JSON.stringify(prev) === JSON.stringify(data)
+            ? prev
+            : data,
+        );
+        setError(null);
+      })
+      .catch((reason) => {
+        if (!stale) setError(String(reason));
+      })
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [project.path, projectKey, refreshToken, helpRefreshTick, localTick]);
 
-  useEffect(() => {
-    void loadOverview();
-  }, [refreshToken, helpRefreshTick, localTick, loadOverview]);
+  // 绝不把上一个项目的概览画在当前项目上：路径对不上时立即回落当前项目的缓存（或首次冷骨架）
+  const activeRawOverview =
+    rawOverview && samePath(rawOverview.projectRoot, project.path, IS_WINDOWS)
+      ? rawOverview
+      : (groupOverviewCache.get(projectKey) ?? null);
 
   // 概况末尾「今天 N 段对话 · 约 $X」（附录 C.7）：沿用用量页的统计，进群、群里有动作、在做的数变了时重读，另每 2 分钟一次
-  const activeCount = rawOverview?.activeCount ?? 0;
+  const activeCount = activeRawOverview?.activeCount ?? 0;
   const todayUsage = useTodayProjectUsage(project.path, `${localTick}:${activeCount}`);
 
   const overview = useMemo(
     () =>
-      rawOverview
-        ? overlayLiveGroupOverview(rawOverview, terminalRunInputs, IS_WINDOWS)
+      activeRawOverview
+        ? overlayLiveGroupOverview(activeRawOverview, terminalRunInputs, IS_WINDOWS)
         : null,
-    [rawOverview, terminalRunInputs],
+    [activeRawOverview, terminalRunInputs],
   );
 
   // P5：登记了还没开工的单路活（助手 run_own 或别处派的）在这里认领开工；后端持锁认领，多窗口只开一份
   const launchingRef = useRef(new Set<string>());
   useEffect(() => {
-    const waiting = (rawOverview?.specialistTasks ?? []).filter(
+    const waiting = (activeRawOverview?.specialistTasks ?? []).filter(
       (t) => t.status === "active" && !t.goalTaskId && !t.launchError,
     );
     for (const task of waiting) {
@@ -197,7 +264,7 @@ export default function ProjectGroupView({
           setLocalTick((n) => n + 1);
         });
     }
-  }, [rawOverview, project]);
+  }, [activeRawOverview, project]);
 
   const stepItems = useMemo(
     () => (overview ? overview.members.map((m) => ({ name: m.name })) : []),
@@ -374,9 +441,40 @@ export default function ProjectGroupView({
   }
 
   if (loading && !overview) {
+    // 首次冷加载保持与正式三栏同几何（顶栏步进器位 + 中列聊天画布 + 右栏概况位），数据到达时原位填实不跳框
     return (
-      <div className="p-4">
-        <LoadingRows />
+      <div
+        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-canvas"
+        data-project-group-view
+        aria-busy="true"
+      >
+        <div className="flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-hairline bg-inset/25 px-3.5 py-2">
+          <div className="flex min-w-0 flex-1 items-center gap-6">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="flex flex-1 flex-col items-center gap-1.5">
+                <span className="size-[22px] animate-pulse rounded-full bg-hover" />
+                <span className="h-2.5 w-12 animate-pulse rounded bg-hover" />
+              </div>
+            ))}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 border-l border-hairline pl-3">
+            <span className="h-6 w-20 animate-pulse rounded-md bg-hover" />
+          </div>
+        </div>
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-chat-canvas" />
+          {rightOpen && (
+            <div className="flex h-full w-[268px] shrink-0 flex-col border-l border-hairline bg-canvas xl:w-[310px]">
+              <div className="flex h-9 shrink-0 items-center border-b border-hairline px-2">
+                <span className="h-6 w-16 animate-pulse rounded-md bg-hover" />
+              </div>
+              <div className="space-y-2.5 p-3">
+                <div className="h-12 w-full animate-pulse rounded-lg bg-hover/70" />
+                <div className="h-12 w-full animate-pulse rounded-lg bg-hover/50" />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     );
   }

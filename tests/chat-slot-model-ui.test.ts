@@ -12,6 +12,7 @@ const bundle = await build({
       export { useAppStore } from './src/store';
       export { default as ChatSlotModelMenu } from './src/components/ChatSlotModelMenu';
       export { default as ProjectAssistantPanel } from './src/components/ProjectAssistantPanel';
+      export { default as ProjectGroupView } from './src/components/ProjectGroupView';
       export { default as OwnerDmView } from './src/components/OwnerDmView';
     `,
     resolveDir: process.cwd(),
@@ -73,7 +74,7 @@ const bundle = await build({
           namespace: "stub",
         }));
         b.onLoad({ filter: /^dialog-stub$/, namespace: "stub" }, () => ({
-          contents: `export async function open() { return null; }`,
+          contents: `export async function open() { return null; } export async function save() { return null; }`,
           loader: "js",
         }));
       },
@@ -105,6 +106,7 @@ async function withDom(
     localStorage: dom.window.localStorage,
     HTMLElement: dom.window.HTMLElement,
     Node: dom.window.Node,
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
     cancelAnimationFrame: (id: number) => clearTimeout(id),
@@ -513,6 +515,296 @@ test("OwnerDmView renders chat-layer composer and saves discuss model + effort d
       });
       assert.equal(changed.length, 1);
       assert.equal(changed[0].taskBindings["step:文献检索与筛选#discuss"].effort, "high");
+
+      await act(async () => root.unmount());
+    },
+  );
+});
+
+test("ProjectGroupView deduplicates overview fetches and switches between groups without stale bleed", async () => {
+  let overviewCalls: string[] = [];
+  let pendingResolveB: ((val: any) => void) | null = null;
+  const makeOverview = (rootPath: string, stepLabel: string) => ({
+    projectRoot: rootPath,
+    projectName: stepLabel,
+    hasPipeline: true,
+    members: [
+      {
+        id: `step:${stepLabel}`,
+        stepIndex: 0,
+        stepN: 1,
+        name: stepLabel,
+        shortName: stepLabel,
+        avatar: stepLabel.slice(0, 1),
+        workspaceName: stepLabel,
+        workspaceId: null,
+        worktreePath: null,
+        stepKind: "other",
+        kindGroup: "other",
+        state: "idle",
+        stateLabel: "待开始",
+        saved: false,
+        archived: false,
+        mergedAt: null,
+        staleUpstream: null,
+        checksPassed: 0,
+        checksBlocked: 0,
+        checksNeedsHuman: 0,
+        helpOpen: 0,
+        humanDone: 0,
+        humanTotal: 0,
+        connectionLabel: null,
+        expectedArtifacts: [],
+        failure: null,
+        hasUncommitted: false,
+        ahead: 0,
+      },
+    ],
+    activeThreads: [],
+    archivedThreads: [],
+    todos: [],
+    pendingResumes: [],
+    welcomeDismissed: true,
+    isLegacyProject: false,
+    todoCount: 0,
+    activeCount: 0,
+  });
+
+  await withDom(
+    (cmd, args) => {
+      if (cmd === "project_group_overview") {
+        const rootPath = String(args?.projectRoot ?? "");
+        overviewCalls.push(rootPath);
+        if (rootPath === "/proj/alpha") {
+          return Promise.resolve(makeOverview("/proj/alpha", "检索甲"));
+        }
+        return new Promise((resolve) => {
+          pendingResolveB = resolve;
+        });
+      }
+      if (cmd === "assistant_log_read") return [];
+      if (cmd === "project_memory_for_ai") return { included: 0, omitted: 0, text: "" };
+      if (cmd === "get_usage_stats") return { byProject: [] };
+      if (cmd === "combo_surface") return { injectEffortAllowed: false, effortLevels: [] };
+      return null;
+    },
+    async ({ doc, mod }) => {
+      const { createElement, act, createRoot, useAppStore, ProjectGroupView } = mod;
+      useAppStore.setState({
+        profiles: [
+          {
+            id: "p-cc",
+            name: "主力",
+            agent: "claude-code",
+            models: ["claude-sonnet-4-6"],
+            hasKey: true,
+          },
+        ],
+        agents: [
+          { id: "claude-code", label: "Claude Code", installed: true, effort: { levels: ["low", "medium", "high"] } },
+        ],
+        settings: { composerEffect: false },
+      });
+      const projA = {
+        id: "pa",
+        name: "项目甲",
+        path: "/proj/alpha",
+        workMode: "research",
+        defaultAgent: "claude-code",
+        defaultProfiles: { "claude-code": "p-cc" },
+        defaultModels: { "claude-code": "claude-sonnet-4-6" },
+        defaultPresets: {},
+        taskBindings: {},
+      };
+      const projB = { ...projA, id: "pb", name: "项目乙", path: "/proj/beta" };
+
+      const host = doc.createElement("div");
+      doc.body.appendChild(host);
+      const root = createRoot(host);
+
+      await act(async () => {
+        root.render(
+          createElement(ProjectGroupView, {
+            project: projA,
+            workspaces: [],
+            refreshToken: 0,
+            onOpenReviewWorkspace: () => {},
+            onRefreshProject: () => {},
+          }),
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      assert.equal(
+        overviewCalls.filter((p) => p === "/proj/alpha").length,
+        1,
+        "首次挂载项目群只应拉取一次 project_group_overview（不再双发）",
+      );
+      assert.ok(host.textContent?.includes("检索甲"), "应渲染项目甲的步进器成员");
+
+      // 切到未缓存的项目乙，在 project_group_overview 尚未返回前不应残留项目甲的步进器成员
+      await act(async () => {
+        root.render(
+          createElement(ProjectGroupView, {
+            project: projB,
+            workspaces: [],
+            refreshToken: 0,
+            onOpenReviewWorkspace: () => {},
+            onRefreshProject: () => {},
+          }),
+        );
+      });
+      assert.ok(!host.textContent?.includes("检索甲"), "切到项目乙时绝不能把项目甲的步进器串画到项目乙");
+      assert.ok(host.querySelector('[data-project-group-view][aria-busy="true"]'), "冷加载应保持同几何三栏骨架");
+
+      // 项目乙概览返回后渲染项目乙
+      await act(async () => {
+        pendingResolveB?.(makeOverview("/proj/beta", "实验乙"));
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      assert.ok(host.textContent?.includes("实验乙"), "项目乙概览到达后应渲染实验乙");
+
+      // 再切回项目甲：命中内存缓存，首帧立即渲染「检索甲」，零骨架闪跳
+      await act(async () => {
+        root.render(
+          createElement(ProjectGroupView, {
+            project: projA,
+            workspaces: [],
+            refreshToken: 0,
+            onOpenReviewWorkspace: () => {},
+            onRefreshProject: () => {},
+          }),
+        );
+      });
+      assert.ok(host.textContent?.includes("检索甲"), "切回已缓存的项目甲应首帧直接渲染，不闪骨架");
+      assert.equal(host.querySelector('[aria-busy="true"]'), null, "切回已缓存项目不应退回加载骨架");
+
+      await act(async () => root.unmount());
+    },
+  );
+});
+
+test("ProjectAssistantPanel windows long history, skips redundant brief when hideDesk with turns, and caches per project", async () => {
+  const briefCalls: string[] = [];
+  const manyTurns = Array.from({ length: 40 }, (_, i) => ({
+    at: `2026-12-04T10:${String(i).padStart(2, "0")}:00.000Z`,
+    question: `历史提问-${String(i + 1).padStart(2, "0")}`,
+    answer: `历史回答-${String(i + 1).padStart(2, "0")}`,
+    connection: "Claude Code · 主力",
+  }));
+  let resolveSecondProject: ((list: any[]) => void) | null = null;
+
+  await withDom(
+    (cmd, args) => {
+      if (cmd === "assistant_project_brief") {
+        briefCalls.push(String(args?.projectRoot ?? ""));
+        return { hasFlow: true, steps: [], goals: [], since: null, knowledgeEmpty: false, uncertainSchedules: [] };
+      }
+      if (cmd === "assistant_log_read") {
+        if (args?.projectRoot === "/proj/long-history") return Promise.resolve(manyTurns);
+        return new Promise((resolve) => {
+          resolveSecondProject = resolve;
+        });
+      }
+      if (cmd === "project_memory_for_ai") return { included: 0, omitted: 0, text: "" };
+      if (cmd === "combo_surface") return { injectEffortAllowed: false, effortLevels: [] };
+      return null;
+    },
+    async ({ doc, mod }) => {
+      const { createElement, act, createRoot, useAppStore, ProjectAssistantPanel } = mod;
+      useAppStore.setState({
+        profiles: [
+          {
+            id: "p-cc",
+            name: "主力",
+            agent: "claude-code",
+            models: ["claude-sonnet-4-6"],
+            hasKey: true,
+          },
+        ],
+        agents: [
+          { id: "claude-code", label: "Claude Code", installed: true, effort: { levels: ["low", "medium", "high"] } },
+        ],
+        settings: { composerEffect: false },
+      });
+      const proj1 = {
+        id: "p1",
+        name: "长历史项目",
+        path: "/proj/long-history",
+        workMode: "research",
+        defaultAgent: "claude-code",
+        defaultProfiles: { "claude-code": "p-cc" },
+        defaultModels: { "claude-code": "claude-sonnet-4-6" },
+        defaultPresets: {},
+        taskBindings: {},
+      };
+      const proj2 = { ...proj1, id: "p2", name: "新切换项目", path: "/proj/cold-next" };
+
+      const host = doc.createElement("div");
+      doc.body.appendChild(host);
+      const root = createRoot(host);
+
+      await act(async () => {
+        root.render(
+          createElement(ProjectAssistantPanel, {
+            embedded: true,
+            hideDesk: true,
+            open: true,
+            onClose: () => {},
+            projectPath: proj1.path,
+            projectName: proj1.name,
+            project: proj1,
+            stepCount: 3,
+            ask: null,
+            onAction: () => {},
+            onDispatch: async () => ({ mode: "mail", note: "ok" }),
+          }),
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      assert.equal(briefCalls.length, 0, "hideDesk 且已有历史记录时不应抢跑重型 assistant_project_brief");
+      assert.ok(host.textContent?.includes("历史提问-40"), "首屏应渲染最新轮次");
+      assert.ok(!host.textContent?.includes("历史回答-01"), "超过 30 轮时早期轮次默认折叠");
+      const expandBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("显示更早 10 轮对话"),
+      ) as HTMLButtonElement;
+      assert.ok(expandBtn, "应展示「显示更早 10 轮对话」按钮");
+      await act(async () => {
+        expandBtn.click();
+      });
+      assert.ok(host.textContent?.includes("历史回答-01"), "点击展开后应显示更早对话");
+
+      // 切到未加载完成的第二个项目：既不串显项目 1 的历史，也不在读回前误闪空态推荐问题
+      await act(async () => {
+        root.render(
+          createElement(ProjectAssistantPanel, {
+            embedded: true,
+            hideDesk: true,
+            open: true,
+            onClose: () => {},
+            projectPath: proj2.path,
+            projectName: proj2.name,
+            project: proj2,
+            stepCount: 3,
+            ask: null,
+            onAction: () => {},
+            onDispatch: async () => ({ mode: "mail", note: "ok" }),
+          }),
+        );
+      });
+      assert.ok(!host.textContent?.includes("历史回答-40"), "切到新项目时不得残留上一个项目的聊天记录");
+      assert.ok(!host.textContent?.includes("可以直接问项目里的进展"), "冷加载未完成前不得先闪空态推荐问题");
+
+      await act(async () => {
+        resolveSecondProject?.([]);
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      assert.ok(host.textContent?.includes("可以直接问项目里的进展"), "确认新项目真为 0 轮后再展示空态推荐问题");
 
       await act(async () => root.unmount());
     },

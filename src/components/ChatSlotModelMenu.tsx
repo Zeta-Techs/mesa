@@ -19,6 +19,8 @@ import { EffortSlider } from "./ChatModelMenu";
 import { AgentMark } from "./RelayPicker";
 
 const MENU_CAP = 460;
+/** 按「连接 + 模型」缓存 combo_surface（stale-while-revalidate），切项目群首帧即知是否支持思考档、不跳变 */
+const comboSurfaceCache = new Map<string, ComboSurfaceDto>();
 
 export interface SlotModelSelection {
   profileId: string;
@@ -106,13 +108,23 @@ export default function ChatSlotModelMenu({
   const activeEffort = resolved?.effort?.trim() || "";
   const isBound = Boolean(boundProfileId && activeProfile && activeProfile.id === boundProfileId);
 
-  // 当前组合是否允许注入思考强度（combo_surface 真源；随连接/模型变化预先查好，点开菜单首帧零闪烁）
-  const [effortInjectable, setEffortInjectable] = useState(false);
-  const [comboEffortLevels, setComboEffortLevels] = useState<string[]>([]);
+  // 当前组合是否允许注入思考强度（combo_surface 真源；随连接/模型变化预先查好并缓存，切项目群与点开菜单首帧零闪烁）
+  const surfaceCacheKey = activeProfile?.id ? `${activeProfile.id}\0${activeModel}` : "";
+  const [surfaceState, setSurfaceState] = useState<{
+    key: string;
+    injectable: boolean;
+    levels: string[];
+  }>(() => {
+    const cached = surfaceCacheKey ? comboSurfaceCache.get(surfaceCacheKey) : undefined;
+    return {
+      key: surfaceCacheKey,
+      injectable: cached?.injectEffortAllowed === true,
+      levels: Array.isArray(cached?.effortLevels) ? cached!.effortLevels : [],
+    };
+  });
   useEffect(() => {
-    if (!activeProfile?.id) {
-      setEffortInjectable(false);
-      setComboEffortLevels([]);
+    if (!activeProfile?.id || !surfaceCacheKey) {
+      setSurfaceState({ key: "", injectable: false, levels: [] });
       return;
     }
     let cancelled = false;
@@ -122,18 +134,38 @@ export default function ChatSlotModelMenu({
     })
       .then((c) => {
         if (cancelled) return;
-        setEffortInjectable(c.injectEffortAllowed === true);
-        setComboEffortLevels(Array.isArray(c.effortLevels) ? c.effortLevels : []);
+        comboSurfaceCache.set(surfaceCacheKey, c);
+        const injectable = c.injectEffortAllowed === true;
+        const levels = Array.isArray(c.effortLevels) ? c.effortLevels : [];
+        setSurfaceState((prev) =>
+          prev.key === surfaceCacheKey &&
+          prev.injectable === injectable &&
+          prev.levels.length === levels.length &&
+          prev.levels.every((lv, idx) => lv === levels[idx])
+            ? prev
+            : { key: surfaceCacheKey, injectable, levels },
+        );
       })
       .catch(() => {
         if (cancelled) return;
-        setEffortInjectable(false);
-        setComboEffortLevels([]);
+        setSurfaceState({ key: surfaceCacheKey, injectable: false, levels: [] });
       });
     return () => {
       cancelled = true;
     };
-  }, [activeProfile?.id, activeModel]);
+  }, [activeProfile?.id, activeModel, surfaceCacheKey]);
+
+  const cachedSurface = surfaceCacheKey ? comboSurfaceCache.get(surfaceCacheKey) : undefined;
+  const effortInjectable =
+    surfaceState.key === surfaceCacheKey
+      ? surfaceState.injectable
+      : cachedSurface?.injectEffortAllowed === true;
+  const comboEffortLevels =
+    surfaceState.key === surfaceCacheKey
+      ? surfaceState.levels
+      : Array.isArray(cachedSurface?.effortLevels)
+        ? cachedSurface!.effortLevels
+        : [];
 
   const effortLevels = useMemo(() => {
     if (comboEffortLevels.length > 0) return comboEffortLevels;

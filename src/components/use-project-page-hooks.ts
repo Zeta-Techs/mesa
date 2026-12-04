@@ -8,22 +8,41 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
-import { samePath } from "../path-utils";
+import { pathKey, samePath } from "../path-utils";
 import { todayProjectUsage, type TodayUsage } from "../project-group";
 import type { UsageStatsDto } from "../types";
 import type { AssistantAsk } from "./ProjectAssistantPanel";
 
+/** 按项目路径缓存今日花费，跨项目群切换时首帧对齐目标项目（不带上一个项目的花费、也不等异步返回才突兀顶出） */
+const todayUsageCache = new Map<string, TodayUsage | null>();
+
 export function useTodayProjectUsage(projectPath: string, refreshKey: unknown): TodayUsage | null {
-  const [usage, setUsage] = useState<TodayUsage | null>(null);
+  const key = pathKey(projectPath, IS_WINDOWS);
+  const [state, setState] = useState<{ key: string; value: TodayUsage | null }>(() => ({
+    key,
+    value: todayUsageCache.get(key) ?? null,
+  }));
   useEffect(() => {
     let alive = true;
     const load = () =>
       invoke<UsageStatsDto>("get_usage_stats", { range: "today" })
         .then((stats) => {
-          if (alive) setUsage(todayProjectUsage(stats.byProject, projectPath, IS_WINDOWS));
+          if (!alive) return;
+          const next = todayProjectUsage(stats.byProject, projectPath, IS_WINDOWS);
+          todayUsageCache.set(key, next);
+          setState((prev) =>
+            prev.key === key &&
+            prev.value?.sessions === next?.sessions &&
+            prev.value?.costUsd === next?.costUsd &&
+            prev.value?.subscription === next?.subscription
+              ? prev
+              : { key, value: next },
+          );
         })
         .catch(() => {
-          if (alive) setUsage(null);
+          if (!alive) return;
+          todayUsageCache.set(key, null);
+          setState((prev) => (prev.key === key && prev.value === null ? prev : { key, value: null }));
         });
     void load();
     const timer = window.setInterval(() => void load(), 120_000);
@@ -31,8 +50,8 @@ export function useTodayProjectUsage(projectPath: string, refreshKey: unknown): 
       alive = false;
       window.clearInterval(timer);
     };
-  }, [projectPath, refreshKey]);
-  return usage;
+  }, [key, projectPath, refreshKey]);
+  return state.key === key ? state.value : (todayUsageCache.get(key) ?? null);
 }
 
 export function useEmbeddedAssistantSlot(

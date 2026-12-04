@@ -1066,6 +1066,36 @@ fn health_ready_then_dirty_then_conflicting() {
     assert_eq!(h.conflict, Some(true), "同一文件同一行应探出冲突");
     assert_eq!(h.conflict_files, vec!["feature.txt".to_string()]);
     assert!(!h.ready_to_merge);
+    // 轻量健康检查（项目群/项目助手概览用）在分叉冲突态下也与全量检查保持一致
+    let lh_conflict = light_health_at(&w.worktree_path, &w.base_branch).unwrap();
+    assert!(!lh_conflict.uncommitted);
+    assert_eq!(lh_conflict.ahead, 2);
+    assert_eq!(lh_conflict.conflict, Some(true));
+}
+
+#[test]
+fn light_health_reports_clean_dirty_and_fast_forward_without_merge_tree() {
+    let Some(fx) = Fixture::new() else { return };
+    sh(&fx.repo, &["add", ".env", ".envrc"]);
+    sh(&fx.repo, &["-c", "commit.gpgsign=false", "commit", "-m", "env"]);
+    let w = create_impl(&fx.conn, &fx.ws_root, fx.repo.to_str().unwrap(), "light-health").unwrap();
+    let wt = PathBuf::from(&w.worktree_path);
+
+    let clean = light_health_at(&w.worktree_path, &w.base_branch).unwrap();
+    assert!(!clean.uncommitted);
+    assert_eq!(clean.ahead, 0);
+    assert_eq!(clean.conflict, Some(false));
+
+    fs::write(wt.join("draft.txt"), "v1\n").unwrap();
+    let dirty = light_health_at(&w.worktree_path, &w.base_branch).unwrap();
+    assert!(dirty.uncommitted);
+    assert_eq!(dirty.ahead, 0);
+
+    commit_all_in_worktree(&wt, "新增草稿");
+    let ahead = light_health_at(&w.worktree_path, &w.base_branch).unwrap();
+    assert!(!ahead.uncommitted);
+    assert_eq!(ahead.ahead, 1);
+    assert_eq!(ahead.conflict, Some(false));
 }
 
 #[test]

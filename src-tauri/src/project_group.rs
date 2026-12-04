@@ -24,7 +24,10 @@ use crate::research_record::{count_checks, read_checks_at, CheckCounts, CheckIte
 use crate::runs::{run_list_sync, RunDto};
 use crate::sessions::{expand_tilde, now_iso, redact_sensitive_text};
 use crate::step_loop::{list_reworks_at, read_rounds_at, stop_chain_at, ReworkDto, RoundStart};
-use crate::workspaces::{db, health_impl, list_human_task_states_at, list_workspaces_sync, WorkspaceDto};
+use crate::workspaces::{
+    db, light_health_map, list_human_task_states_at, list_workspaces_sync, LightWsHealth,
+    WorkspaceDto,
+};
 
 const GROUP_STATE_FILE: &str = "group.json";
 const GROUP_LOCK_FILE: &str = "group.lock";
@@ -1116,8 +1119,11 @@ fn load_snapshot(project_root: &str, process_started_override: Option<String>) -
     })
 }
 
-fn build_members(snap: &Snapshot, scan: Option<&crate::sessions::ScanResult>) -> Vec<GroupMemberDto> {
-    let conn = db().ok();
+fn build_members(
+    snap: &Snapshot,
+    health_map: &HashMap<String, LightWsHealth>,
+    scan: Option<&crate::sessions::ScanResult>,
+) -> Vec<GroupMemberDto> {
     let pairs: Vec<(String, String)> = snap
         .cfg
         .steps
@@ -1157,11 +1163,11 @@ fn build_members(snap: &Snapshot, scan: Option<&crate::sessions::ScanResult>) ->
             let connection_label = resolve_connection_label(&step.name, snap.project.as_ref(), &snap.profiles);
 
             if let Some(ws) = active {
-                let health = conn.as_ref().and_then(|c| health_impl(c, &ws.id).ok());
+                let health = health_map.get(&ws.id);
                 let failure = latest_unresolved_failure(&snap.runs, &ws.worktree_path, ws.merged_at.as_deref());
-                let conflict = health.as_ref().and_then(|h| h.conflict).unwrap_or(false);
-                let ahead = health.as_ref().map(|h| h.ahead).unwrap_or(0);
-                let uncommitted = health.as_ref().map(|h| h.uncommitted).unwrap_or(false);
+                let conflict = health.and_then(|h| h.conflict).unwrap_or(false);
+                let ahead = health.map(|h| h.ahead).unwrap_or(0);
+                let uncommitted = health.map(|h| h.uncommitted).unwrap_or(false);
                 let is_saved = ws.merged_at.is_some() && ahead == 0 && !conflict;
                 let checks = if is_saved {
                     CheckCounts::default()
@@ -2444,8 +2450,18 @@ fn build_overview_from_snapshot(snap: &Snapshot) -> GroupOverviewDto {
     build_overview_with_scan(snap, None)
 }
 
+#[cfg(test)]
 fn build_overview_with_scan(snap: &Snapshot, scan: Option<&crate::sessions::ScanResult>) -> GroupOverviewDto {
-    let members = build_members(snap, scan);
+    let health_map = light_health_map(&snap.workspaces);
+    build_overview_with_health_and_scan(snap, &health_map, scan)
+}
+
+fn build_overview_with_health_and_scan(
+    snap: &Snapshot,
+    health_map: &HashMap<String, LightWsHealth>,
+    scan: Option<&crate::sessions::ScanResult>,
+) -> GroupOverviewDto {
+    let members = build_members(snap, health_map, scan);
     let closed_map: HashMap<&str, &ClosedThreadRecord> = snap
         .ui_state
         .closed_threads
@@ -2652,14 +2668,22 @@ fn build_overview_with_scan(snap: &Snapshot, scan: Option<&crate::sessions::Scan
 
 pub(crate) fn overview_sync(project_root: &str) -> Result<GroupOverviewDto, String> {
     let snap = load_snapshot(project_root, None)?;
-    let has_review_run = snap.runs.iter().any(|r| !r.internal && r.session_id.is_some())
-        && snap.workspaces.iter().any(|w| w.status != "archived");
-    let scan = if has_review_run {
+    // 所有活跃步骤工作区并行做轻量健康检查，且仅当真有步骤 ahead > 0 并挂着会话时才扫描全机会话（省掉绝大多数进群时的全盘扫描）
+    let health_map = light_health_map(&snap.workspaces);
+    let needs_handback_scan = snap.workspaces.iter().any(|w| {
+        w.status != "archived"
+            && health_map.get(&w.id).is_some_and(|h| h.ahead > 0)
+            && snap
+                .runs
+                .iter()
+                .any(|r| !r.internal && r.session_id.is_some() && path_within(&r.isolation_path, &w.worktree_path))
+    });
+    let scan = if needs_handback_scan {
         Some(crate::sessions::scan_sessions())
     } else {
         None
     };
-    Ok(build_overview_with_scan(&snap, scan.as_ref()))
+    Ok(build_overview_with_health_and_scan(&snap, &health_map, scan.as_ref()))
 }
 
 pub(crate) fn thread_detail_sync(
@@ -2667,8 +2691,9 @@ pub(crate) fn thread_detail_sync(
     thread_id: &str,
 ) -> Result<GroupThreadDetailDto, String> {
     let snap = load_snapshot(project_root, None)?;
+    let health_map = light_health_map(&snap.workspaces);
     let scan = crate::sessions::scan_sessions();
-    let members = build_members(&snap, Some(&scan));
+    let members = build_members(&snap, &health_map, Some(&scan));
     let closed_map: HashMap<&str, &ClosedThreadRecord> = snap
         .ui_state
         .closed_threads
@@ -3134,8 +3159,6 @@ pub(crate) fn owner_dm_read_sync(
     let wt_paths: Vec<String> = workspaces.iter().map(|w| w.worktree_path.clone()).collect();
     let all_runs = run_list_sync(Some(root_str.clone())).unwrap_or_default();
     let rounds = read_rounds_at(&root);
-    let scan = crate::sessions::scan_sessions();
-
     let mut step_runs: Vec<&RunDto> = all_runs
         .iter()
         .filter(|r| {
@@ -3146,6 +3169,11 @@ pub(crate) fn owner_dm_read_sync(
         })
         .collect();
     step_runs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    let scan = if step_runs.iter().any(|r| r.session_id.is_some()) {
+        Some(crate::sessions::scan_sessions())
+    } else {
+        None
+    };
 
     let mut seen_sessions: HashSet<String> = HashSet::new();
     let mut segments: Vec<OwnerDmRunSegmentDto> = Vec::with_capacity(step_runs.len());
@@ -3169,11 +3197,13 @@ pub(crate) fn owner_dm_read_sync(
             })
             .unwrap_or("干活");
         let round_label = format!("第 {} 轮 · {kind_label}", idx + 1);
-        let session_file = run.session_id.as_deref().and_then(|sid| {
-            scan.sessions
-                .iter()
-                .find(|s| s.agent == run.agent && s.session_id == sid)
-                .map(|s| s.file_path.clone())
+        let session_file = scan.as_ref().and_then(|sc| {
+            run.session_id.as_deref().and_then(|sid| {
+                sc.sessions
+                    .iter()
+                    .find(|s| s.agent == run.agent && s.session_id == sid)
+                    .map(|s| s.file_path.clone())
+            })
         });
         let cost_usd = run.session_id.as_deref().and_then(|sid| {
             crate::usage::sessions_cost_usd_cached(&[(run.agent.clone(), sid.to_string())])
@@ -3182,7 +3212,9 @@ pub(crate) fn owner_dm_read_sync(
             cost_sum += c;
             cost_count += 1;
         }
-        let last_reply = crate::peek::last_reply_snippet(run, &scan, OWNER_REPLY_SNIPPET_CHARS)
+        let last_reply = scan
+            .as_ref()
+            .and_then(|sc| crate::peek::last_reply_snippet(run, sc, OWNER_REPLY_SNIPPET_CHARS))
             .map(|(s, _)| redact_sensitive_text(&s));
 
         segments.push(OwnerDmRunSegmentDto {

@@ -1484,6 +1484,83 @@ fn conflict_files_from_merge_tree(stdout: &str) -> Vec<String> {
     out
 }
 
+/// 项目群 / 项目助手概览所需的轻量工作区健康态：只查工作区自身的未提交改动、领先提交数与冲突，
+/// 跳过主仓 6 条冗余 git 探测，且仅在双向分叉（ahead > 0 && behind > 0）时才跑 merge-tree。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LightWsHealth {
+    pub uncommitted: bool,
+    pub ahead: u32,
+    pub conflict: Option<bool>,
+}
+
+pub(crate) fn light_health_at(worktree_path: &str, base_branch: &str) -> Option<LightWsHealth> {
+    let wt = PathBuf::from(worktree_path);
+    if !wt.is_dir() {
+        return None;
+    }
+    let base = base_ref(&wt, base_branch);
+    let (uncommitted_res, counts_res) = std::thread::scope(|s| {
+        let u = s.spawn(|| run_git_porcelain(&wt, &["status", "--porcelain"], Duration::from_secs(15)));
+        let c = s.spawn(|| {
+            run_git(
+                &wt,
+                &["rev-list", "--left-right", "--count", &format!("{base}...HEAD")],
+                Duration::from_secs(15),
+            )
+        });
+        (
+            u.join().ok().and_then(Result::ok),
+            c.join().ok().and_then(Result::ok),
+        )
+    });
+    let uncommitted = porcelain_has_changes(uncommitted_res.as_deref()?);
+    let counts = counts_res?;
+    let mut parts = counts.split_whitespace();
+    let behind: u32 = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    let ahead: u32 = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    let conflict = if ahead > 0 && behind > 0 {
+        conflict_probe(&wt, &base, "HEAD").0
+    } else {
+        Some(false)
+    };
+    Some(LightWsHealth {
+        uncommitted,
+        ahead,
+        conflict,
+    })
+}
+
+/// 并行检查一批活跃工作区的轻量健康态，结果按 `workspace.id` 索引。
+pub(crate) fn light_health_map(
+    workspaces: &[WorkspaceDto],
+) -> std::collections::HashMap<String, LightWsHealth> {
+    let targets: Vec<&WorkspaceDto> = workspaces
+        .iter()
+        .filter(|w| w.status != "archived")
+        .collect();
+    if targets.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let mut out = std::collections::HashMap::with_capacity(targets.len());
+    std::thread::scope(|s| {
+        let handles: Vec<_> = targets
+            .iter()
+            .map(|ws| {
+                let id = ws.id.clone();
+                let wt = ws.worktree_path.as_str();
+                let base = ws.base_branch.as_str();
+                (id, s.spawn(move || light_health_at(wt, base)))
+            })
+            .collect();
+        for (id, h) in handles {
+            if let Ok(Some(health)) = h.join() {
+                out.insert(id, health);
+            }
+        }
+    });
+    out
+}
+
 pub(crate) fn health_impl(conn: &Connection, id: &str) -> Result<WsHealthDto, String> {
     let w = get_workspace(conn, id)?;
     let wt = PathBuf::from(&w.worktree_path);

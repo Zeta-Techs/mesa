@@ -18,7 +18,7 @@ import {
   compactFieldClass,
   inlineActionClass,
 } from "./PageFrame";
-import { abbrevHome } from "../path-utils";
+import { abbrevHome, pathKey, samePath } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
 import { normalizeWorkMode, WORK_MODE_LABEL, headerShowsTopic } from "../work-mode";
 import type { ProjectConfigDto, ProjectConfigReadDto, ProjectDto } from "../types";
@@ -29,6 +29,16 @@ export type ProjectChromeAction =
   | "history"
   | "rename"
   | "topic";
+
+/** 按项目路径缓存最近一次 project.toml 读结果，切回已看过的项目时首帧直接渲染正确主题，不带着上一个项目的主题抖动页头宽度 */
+const projectConfigCache = new Map<string, ProjectConfigReadDto>();
+function cacheProjectConfig(key: string, read: ProjectConfigReadDto) {
+  projectConfigCache.set(key, read);
+  if (projectConfigCache.size > 32) {
+    const first = projectConfigCache.keys().next().value;
+    if (first !== undefined) projectConfigCache.delete(first);
+  }
+}
 
 export default function ProjectIdentityHeader({
   project,
@@ -59,8 +69,10 @@ export default function ProjectIdentityHeader({
   const registered = project !== null;
   const displayName = project?.name ?? repoName;
   const workMode = normalizeWorkMode(project?.workMode);
-  const [cfg, setCfg] = useState<ProjectConfigDto | null>(null);
-  const [cfgWarnings, setCfgWarnings] = useState<string[]>([]);
+  const [cfgState, setCfgState] = useState<{ path: string | null; read: ProjectConfigReadDto | null }>({
+    path: null,
+    read: null,
+  });
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [editingTopic, setEditingTopic] = useState(false);
@@ -70,26 +82,35 @@ export default function ProjectIdentityHeader({
   const topicBtnRef = useRef<HTMLButtonElement>(null);
   const topicTip = useHoverTip(topicBtnRef);
 
+  const projectPath = project?.path ?? null;
+  const projectCacheKey = projectPath ? pathKey(projectPath, IS_WINDOWS) : "";
+  const activeRead = projectPath
+    ? cfgState.path && samePath(cfgState.path, projectPath, IS_WINDOWS)
+      ? cfgState.read
+      : (projectConfigCache.get(projectCacheKey) ?? null)
+    : null;
+  const cfg: ProjectConfigDto | null = activeRead?.config ?? null;
+  const cfgWarnings: string[] = activeRead?.warnings ?? [];
+
   useEffect(() => {
-    if (!project) {
-      setCfg(null);
-      setCfgWarnings([]);
+    if (!projectPath) {
+      setCfgState({ path: null, read: null });
       return;
     }
     let stale = false;
-    invoke<ProjectConfigReadDto>("read_project_config", { path: project.path })
+    invoke<ProjectConfigReadDto>("read_project_config", { path: projectPath })
       .then((read) => {
         if (stale) return;
-        setCfg(read.config);
-        setCfgWarnings(read.warnings);
+        cacheProjectConfig(pathKey(projectPath, IS_WINDOWS), read);
+        setCfgState({ path: projectPath, read });
       })
       .catch(() => {
-        if (!stale) setCfg(null);
+        if (!stale) setCfgState({ path: projectPath, read: null });
       });
     return () => {
       stale = true;
     };
-  }, [project, refreshToken]);
+  }, [projectPath, refreshToken]);
 
   useEffect(() => {
     if (chromeReq?.action === "rename") {
@@ -136,11 +157,17 @@ export default function ProjectIdentityHeader({
     if (!project || !cfg) return;
     const topic = topicDraft.trim();
     try {
+      const nextCfg = { ...cfg, topic: topic || null };
       await invoke("write_project_config", {
         path: project.path,
-        config: { ...cfg, topic: topic || null },
+        config: nextCfg,
       });
-      setCfg({ ...cfg, topic: topic || null });
+      const nextRead: ProjectConfigReadDto = {
+        config: nextCfg,
+        warnings: cfgWarnings,
+      };
+      cacheProjectConfig(pathKey(project.path, IS_WINDOWS), nextRead);
+      setCfgState({ path: project.path, read: nextRead });
       setEditingTopic(false);
     } catch (reason) {
       onError(String(reason));

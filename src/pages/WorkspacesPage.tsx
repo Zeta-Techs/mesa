@@ -1835,24 +1835,37 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inboxLive, selectedRepoPath, workspaces]);
   const assistantOn = !!selectedProjectPath && !!assistantPath && samePath(assistantPath, selectedProjectPath);
-  const [selectedStepCount, setSelectedStepCount] = useState(0);
+  const projectKinds = useAppStore((s) => s.projectKinds);
+  const projectSurfaceReq = useAppStore((s) => s.projectSurfaceReq);
+  const setProjectSurfaceReq = useAppStore((s) => s.setProjectSurfaceReq);
+  const selectedProjectKey = selectedProjectPath ? pathKey(selectedProjectPath, IS_WINDOWS) : "";
+  // 按项目路径缓存步骤数，切回已看过的项目群或从侧栏刚进来（projectKinds 已判为 "group"）首帧即知是否有项目群，
+  // 避免先按 0 步渲染成「目标」页再异步跳变成「项目群」（2026-12-05 用户反馈）
+  const [stepCountByPath, setStepCountByPath] = useState<Record<string, number>>({});
   useEffect(() => {
-    if (!selectedProjectPath || !selectedGroup?.project) {
-      setSelectedStepCount(0);
-      return;
-    }
+    if (!selectedProjectPath || !selectedGroup?.project) return;
+    const key = pathKey(selectedProjectPath, IS_WINDOWS);
     let cancelled = false;
     invoke<ProjectConfigReadDto>("read_project_config", { path: selectedProjectPath })
       .then((read) => {
-        if (!cancelled) setSelectedStepCount(read.config.steps?.length ?? 0);
+        if (cancelled) return;
+        const count = read.config.steps?.length ?? 0;
+        setStepCountByPath((prev) => (prev[key] === count ? prev : { ...prev, [key]: count }));
       })
       .catch(() => {
-        if (!cancelled) setSelectedStepCount(0);
+        if (cancelled) return;
+        setStepCountByPath((prev) => (prev[key] === 0 ? prev : { ...prev, [key]: 0 }));
       });
     return () => {
       cancelled = true;
     };
   }, [selectedProjectPath, selectedGroup?.project, refreshToken]);
+  const selectedStepCount =
+    selectedProjectKey && selectedProjectKey in stepCountByPath
+      ? stepCountByPath[selectedProjectKey]
+      : selectedProjectKey && projectKinds[selectedProjectKey] === "pipeline"
+        ? 1
+        : 0;
   const selectedHasGroup = hasPipelineGroup(
     selectedGroup?.project?.workMode,
     selectedStepCount,
@@ -1864,7 +1877,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             selectedGroup.project.workMode,
             selectedHasGroup,
           );
+          // 侧栏点「项目群」等一次性跳转请求在渲染期立即生效，不等 layoutEffect，杜绝先闪一帧旧页签再跳变
+          const requested =
+            projectSurfaceReq && tabs.includes(projectSurfaceReq) ? projectSurfaceReq : null;
           const stored =
+            requested ??
             projectSurfaceTabs[selectedProjectPath] ??
             readProjectSurfaceTab(
               selectedProjectPath,
@@ -1881,7 +1898,6 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     ? normalizeWorkMode(selectedGroup.project.workMode)
     : null;
   // 对话文件夹（没请专家团）没有项目页（附录 B）：被选中时只给一张兜底卡
-  const projectKinds = useAppStore((s) => s.projectKinds);
   const selectedIsChatFolder = Boolean(
     selectedGroup?.project && projectKinds[pathKey(selectedGroup.project.path, IS_WINDOWS)] === "chat",
   );
@@ -1935,8 +1951,6 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   function consumeIdentityChrome() {
     setIdentityChrome(null);
   }
-  const projectSurfaceReq = useAppStore((s) => s.projectSurfaceReq);
-  const setProjectSurfaceReq = useAppStore((s) => s.setProjectSurfaceReq);
   const filePreviewReq = useAppStore((s) => s.filePreviewReq);
   const setFilePreviewReq = useAppStore((s) => s.setFilePreviewReq);
   // 一次性跳转请求用 layout effect 在绘制前消费（2026-11-05 用户：从别的页切到定时任务会一闪别的画面）：

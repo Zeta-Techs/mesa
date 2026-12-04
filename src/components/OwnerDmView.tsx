@@ -19,6 +19,7 @@ import {
 import { selectHiddenProfiles, useAppStore } from "../store";
 import { toast } from "../toast";
 import { IS_WINDOWS } from "../hotkeys";
+import { samePath } from "../path-utils";
 import { createImeLock } from "../ime-guard";
 import { applySlotBindingUpdate } from "../chat-slot-model";
 import ChatMarkdown from "./ChatMarkdown";
@@ -152,7 +153,9 @@ export default function OwnerDmView({
   useEffect(() => {
     setLocalProject(project);
   }, [project]);
-  const effectiveProject = localProject;
+  const effectiveProject = samePath(localProject.path, project.path, IS_WINDOWS)
+    ? localProject
+    : project;
 
   const profiles = useAppStore((s) => s.profiles);
   const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);

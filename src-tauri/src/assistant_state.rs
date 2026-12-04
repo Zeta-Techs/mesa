@@ -19,7 +19,7 @@ use crate::projects::{read_config_at, ProjectDto, StepDto};
 use crate::research_record::{read_checks_at, CheckItem};
 use crate::runs::{run_list_sync, task_list_sync, RunDto, TaskDto};
 use crate::sessions::{expand_tilde, redact_sensitive_text};
-use crate::workspaces::{db, health_impl, list_human_task_states_at, list_workspaces_sync, WorkspaceDto};
+use crate::workspaces::{db, light_health_map, list_human_task_states_at, list_workspaces_sync, WorkspaceDto};
 
 const BUILTIN_TASK_NAMES: &[&str] = &[
     "组会汇报",
@@ -499,7 +499,7 @@ fn build_step_overview(
     runs: &[RunDto],
     human_states: &[crate::workspaces::HumanTaskStateDto],
 ) -> Vec<OverviewStepDto> {
-    let conn = db().ok();
+    let health_map = light_health_map(mine_ws);
     steps
         .iter()
         .enumerate()
@@ -523,11 +523,11 @@ fn build_step_overview(
             let human_done = h_items.iter().filter(|h| h.done).count();
 
             if let Some(ws) = active {
-                let health = conn.as_ref().and_then(|c| health_impl(c, &ws.id).ok());
+                let health = health_map.get(&ws.id);
                 let failure = latest_unresolved_step_failure(runs, &ws.worktree_path, ws.merged_at.as_deref());
-                let conflict = health.as_ref().and_then(|h| h.conflict).unwrap_or(false);
-                let ahead = health.as_ref().map(|h| h.ahead).unwrap_or(0);
-                let uncommitted = health.as_ref().map(|h| h.uncommitted).unwrap_or(false);
+                let conflict = health.and_then(|h| h.conflict).unwrap_or(false);
+                let ahead = health.map(|h| h.ahead).unwrap_or(0);
+                let uncommitted = health.map(|h| h.uncommitted).unwrap_or(false);
                 let is_saved = ws.merged_at.is_some() && ahead == 0 && !conflict;
                 let checks = if is_saved {
                     Vec::new()

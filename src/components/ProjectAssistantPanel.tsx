@@ -95,13 +95,28 @@ import {
 } from "../project-assistant-run";
 import type { MapEntry } from "../project-map";
 import type { KnowledgeForAiDto, ProjectDto, RunDto, TaskDto } from "../types";
-import { samePath } from "../path-utils";
+import { pathKey, samePath } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
 import { saveClipboardImage } from "../clipboard-image";
 import { firstImageItem, imageExtFromMime } from "../terminal-input";
 
 /** 项目助手一次最多附几张截图（与后端 project_assistant.rs MAX_IMAGES 同） */
 const MAX_ASSISTANT_IMAGES = 4;
+/** 长历史默认首屏渲染最近 N 轮（其余按需展开），防止 150–200 轮 Markdown 一次性同步渲染卡住主线程 */
+const INITIAL_VISIBLE_TURNS = 30;
+/** 按项目路径缓存问答记录与项目知识数：跨项目群来回切换时首帧零空白、零旧项目串画面 */
+const assistantTurnsCache = new Map<string, AssistantTurn[]>();
+const assistantMemoryCountCache = new Map<string, number | null>();
+function cacheAssistantTurns(key: string, list: AssistantTurn[]) {
+  assistantTurnsCache.set(key, list);
+  if (assistantTurnsCache.size > 24) {
+    const oldest = assistantTurnsCache.keys().next().value;
+    if (oldest !== undefined) {
+      assistantTurnsCache.delete(oldest);
+      assistantMemoryCountCache.delete(oldest);
+    }
+  }
+}
 interface AssistantImage {
   path: string;
   /** 缩略图：粘贴时的本地对象地址 */
@@ -281,7 +296,45 @@ export default function ProjectAssistantPanel({
   /** 派活单「派出去」：页面按去处开工，返回给人看的一句（「已留话给第 2 步的 AI」） */
   onDispatch: (order: WorkOrder) => Promise<DispatchResult>;
 }) {
-  const [turns, setTurns] = useState<AssistantTurn[]>([]);
+  const projectCacheKey = projectPath ? pathKey(projectPath, IS_WINDOWS) : "";
+  const [turnsState, setTurnsState] = useState<{
+    path: string | null;
+    list: AssistantTurn[];
+    loaded: boolean;
+  }>(() => {
+    if (projectPath && assistantTurnsCache.has(projectCacheKey)) {
+      return { path: projectPath, list: assistantTurnsCache.get(projectCacheKey)!, loaded: true };
+    }
+    return { path: projectPath, list: [], loaded: false };
+  });
+  const turnsMatchesPath = Boolean(
+    projectPath && turnsState.path && samePath(turnsState.path, projectPath, IS_WINDOWS),
+  );
+  const turns: AssistantTurn[] = turnsMatchesPath
+    ? turnsState.list
+    : projectCacheKey && assistantTurnsCache.has(projectCacheKey)
+      ? assistantTurnsCache.get(projectCacheKey)!
+      : [];
+  const turnsLoaded = turnsMatchesPath
+    ? turnsState.loaded
+    : Boolean(projectCacheKey && assistantTurnsCache.has(projectCacheKey));
+  const setTurns = useCallback(
+    (next: AssistantTurn[] | ((prev: AssistantTurn[]) => AssistantTurn[])) => {
+      setTurnsState((prev) => {
+        const base =
+          projectPath && prev.path && samePath(prev.path, projectPath, IS_WINDOWS)
+            ? prev.list
+            : projectCacheKey && assistantTurnsCache.has(projectCacheKey)
+              ? assistantTurnsCache.get(projectCacheKey)!
+              : [];
+        const list = typeof next === "function" ? next(base) : next;
+        if (projectCacheKey) cacheAssistantTurns(projectCacheKey, list);
+        return { path: projectPath, list, loaded: true };
+      });
+    },
+    [projectPath, projectCacheKey],
+  );
+  const [turnWindow, setTurnWindow] = useState(INITIAL_VISIBLE_TURNS);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   /** 嵌入项目群时底部唯一输入框 @ 的负责人（可多选，按流程顺序；空 = 发给项目助手） */
@@ -299,6 +352,7 @@ export default function ProjectAssistantPanel({
   useEffect(() => {
     setSelectedOwnerIdxs([]);
     setOwnerPickerOpen(false);
+    setTurnWindow(INITIAL_VISIBLE_TURNS);
   }, [projectPath]);
 
   function clearComposer() {
@@ -411,7 +465,11 @@ export default function ProjectAssistantPanel({
   useEffect(() => {
     setLocalProject(project);
   }, [project]);
-  const effectiveProject = localProject ?? project;
+  // 切项目首帧不沿用上一个项目的 localProject，避免右下角模型芯片先闪旧项目模型再跳成新项目
+  const effectiveProject =
+    localProject && project && samePath(localProject.path, project.path, IS_WINDOWS)
+      ? localProject
+      : project;
 
   const profiles = useAppStore((s) => s.profiles);
   const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
@@ -437,6 +495,7 @@ export default function ProjectAssistantPanel({
   /** 这次打开后刚答完的那一轮（它旁边的小桌举手蹦一下，旧的站着） */
   const [freshAt, setFreshAt] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const scrollBoxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const askedNonce = useRef<number | null>(null);
   // 订阅 profiles 以确保连接变更或选模后底栏即时刷新
@@ -634,9 +693,13 @@ export default function ProjectAssistantPanel({
     };
   }, [echoTick, open, projectPath]);
 
+  const [quickAsksOpen, setQuickAsksOpen] = useState(false);
+  // 嵌入项目群且隐藏顶部动态条时，有历史记录且没展开「推荐问题」就不抢着跑重型 assistant_project_brief
+  const needsBrief = !hideDesk || (turnsLoaded && turns.length === 0) || quickAsksOpen;
+
   // 常驻侧栏开着期间定期刷新「现在的情况」：在左侧保存/跟进步骤或人工请求变动后，右侧卡片自动跟上，不必开关面板重拉
   useEffect(() => {
-    if (!open || !projectPath) return;
+    if (!open || !projectPath || !needsBrief) return;
     let stale = false;
     const refresh = () => {
       const since = briefSinceRef.current;
@@ -652,7 +715,7 @@ export default function ProjectAssistantPanel({
       stale = true;
       window.clearInterval(timer);
     };
-  }, [open, projectPath, helpTick]);
+  }, [open, projectPath, helpTick, needsBrief]);
 
   function markSeenNow(targetPath: string | null) {
     if (!targetPath) return;
@@ -686,23 +749,47 @@ export default function ProjectAssistantPanel({
         /* 存不了就只列现状 */
       }
     }, 4000);
-    gatherBriefInput(projectPath, since)
-      .then((input) => {
-        if (!stale) setBrief({ lines: briefLines({ ...input, knowledgeEmpty: input.knowledgeEmpty && !draftDismissed(projectPath) }), asks: quickAsks(input), since });
-      })
-      .catch(() => {});
+    const key = pathKey(projectPath, IS_WINDOWS);
     invoke<AssistantTurn[]>("assistant_log_read", { projectRoot: projectPath })
       .then((list) => {
-        if (!stale) setTurns(list);
+        if (stale) return;
+        cacheAssistantTurns(key, list);
+        setTurnsState((prev) =>
+          prev.path &&
+          samePath(prev.path, projectPath, IS_WINDOWS) &&
+          prev.loaded &&
+          prev.list.length === list.length &&
+          prev.list[prev.list.length - 1]?.at === list[list.length - 1]?.at &&
+          prev.list[prev.list.length - 1]?.answer === list[list.length - 1]?.answer
+            ? prev
+            : { path: projectPath, list, loaded: true },
+        );
       })
       .catch(() => {
-        if (!stale) setTurns([]);
+        if (stale) return;
+        cacheAssistantTurns(key, []);
+        setTurnsState({ path: projectPath, list: [], loaded: true });
       });
     return () => {
       stale = true;
       window.clearTimeout(seenTimer);
     };
   }, [open, projectPath]);
+
+  // 仅当真正需要「现在的情况」或推荐问题（非 hideDesk、空态或展开推荐问题）时才拉 assistant_project_brief
+  useEffect(() => {
+    if (!open || !projectPath || !needsBrief) return;
+    let stale = false;
+    const since = briefSinceRef.current;
+    gatherBriefInput(projectPath, since)
+      .then((input) => {
+        if (!stale) setBrief({ lines: briefLines({ ...input, knowledgeEmpty: input.knowledgeEmpty && !draftDismissed(projectPath) }), asks: quickAsks(input), since });
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [open, projectPath, needsBrief]);
 
   // 往上翻过以后底部给「回到最新」：看末尾那个锚点还在不在视野里。
   // 锚点挂上才开始看（回调 ref）：外壳打开时晚一帧才渲染内容，按 open 去找锚点会扑空，
@@ -721,11 +808,27 @@ export default function ProjectAssistantPanel({
     return () => io.disconnect();
   }, [endEl]);
 
-  useEffect(() => {
-    // 没问过时停在顶部，避免把嵌入模式顶部的快捷交代栏和引导卡滚出视野
-    if (turns.length === 0 && !busy && !error) return;
+  // 切换项目或首次加载完该项目的历史记录时，在浏览器绘制前直接定位到底部（杜绝先闪顶部再跳底部的视觉跳变）
+  const snappedPathRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!open || !projectPath || !turnsLoaded) return;
+    if (turns.length === 0 && !busy && !error) {
+      snappedPathRef.current = projectPath;
+      return;
+    }
+    const needInitialSnap =
+      !snappedPathRef.current || !samePath(snappedPathRef.current, projectPath, IS_WINDOWS);
+    if (needInitialSnap) {
+      snappedPathRef.current = projectPath;
+      if (scrollBoxRef.current) {
+        scrollBoxRef.current.scrollTop = scrollBoxRef.current.scrollHeight;
+      } else {
+        endRef.current?.scrollIntoView({ block: "end" });
+      }
+      return;
+    }
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [turns.length, busy, error]);
+  }, [open, projectPath, turnsLoaded, turns.length, busy, error]);
 
   // 流式出字 / 换步骤时只有本来就在底部才跟着滚；往上翻看旧记录时不抢滚动条
   useEffect(() => {
@@ -970,10 +1073,18 @@ export default function ProjectAssistantPanel({
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
-  const [memoryCount, setMemoryCount] = useState<number | null>(null);
+  const [memoryCountState, setMemoryCountState] = useState<{ path: string | null; count: number | null }>({
+    path: null,
+    count: null,
+  });
+  const memoryCount =
+    projectPath && memoryCountState.path && samePath(memoryCountState.path, projectPath, IS_WINDOWS)
+      ? memoryCountState.count
+      : projectCacheKey
+        ? (assistantMemoryCountCache.get(projectCacheKey) ?? null)
+        : null;
   const [memoryTick, setMemoryTick] = useState(0);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
-  const [quickAsksOpen, setQuickAsksOpen] = useState(false);
   const hasDispatches = turns.some((t) => !!t.dispatched || !!t.echoOf);
   const dueForSummary = !busy && summaryDue(turns, summarizedAt);
   useEffect(() => {
@@ -1026,12 +1137,22 @@ export default function ProjectAssistantPanel({
   useEffect(() => {
     if (!open || !projectPath) return;
     let stale = false;
+    const key = pathKey(projectPath, IS_WINDOWS);
     invoke<KnowledgeForAiDto>("project_memory_for_ai", { path: projectPath })
       .then((res) => {
-        if (!stale) setMemoryCount((res?.included ?? 0) + (res?.omitted ?? 0));
+        if (stale) return;
+        const count = (res?.included ?? 0) + (res?.omitted ?? 0);
+        assistantMemoryCountCache.set(key, count);
+        setMemoryCountState((prev) =>
+          prev.path && samePath(prev.path, projectPath, IS_WINDOWS) && prev.count === count
+            ? prev
+            : { path: projectPath, count },
+        );
       })
       .catch(() => {
-        if (!stale) setMemoryCount(null);
+        if (stale) return;
+        assistantMemoryCountCache.set(key, null);
+        setMemoryCountState({ path: projectPath, count: null });
       });
     return () => {
       stale = true;
@@ -1045,6 +1166,9 @@ export default function ProjectAssistantPanel({
   const trimmedSearch = searchQuery.trim();
   const queryMatched = trimmedSearch ? new Set(filterTurnsByQuery(byDispatch.map((x) => x.turn), trimmedSearch)) : null;
   const visibleTurns = queryMatched ? byDispatch.filter(({ turn }) => queryMatched.has(turn)) : byDispatch;
+  const windowApplied = !trimmedSearch && !onlyDispatches && visibleTurns.length > turnWindow;
+  const hiddenEarlierCount = windowApplied ? visibleTurns.length - turnWindow : 0;
+  const renderedTurns = windowApplied ? visibleTurns.slice(hiddenEarlierCount) : visibleTurns;
 
   async function clear() {
     if (!projectPath) return;
@@ -1071,7 +1195,8 @@ export default function ProjectAssistantPanel({
     }
   }
 
-  const empty = turns.length === 0 && !busy && !error;
+  // 冷加载尚未读回历史前不先闪出空态推荐问题，等读回真为 0 轮再画，杜绝空态→列表跳变
+  const empty = turnsLoaded && turns.length === 0 && !busy && !error;
   // 小桌只在顶栏出现一个（2026-11-04 用户：「聊天信息有个小人，顶部还有小人」）：问着托腮想、没问成皱眉、
   // 刚答完举手蹦两秒半，其余按时段；还没问过时正文里有大图，顶栏就不再放
   const [cheer, setCheer] = useState(false);
@@ -2183,12 +2308,23 @@ export default function ProjectAssistantPanel({
         )
       ) : (
         <div className="flex flex-col gap-7">
+          {hiddenEarlierCount > 0 && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setTurnWindow((n) => n + 40)}
+                className="rounded-full border border-hairline bg-raised px-3 py-1 text-micro text-l3 transition-colors hover:border-field hover:text-l1"
+              >
+                显示更早 {hiddenEarlierCount} 轮对话
+              </button>
+            </div>
+          )}
           {visibleTurns.length === 0 && (trimmedSearch || onlyDispatches) ? (
             <p className="py-6 text-center text-xs text-l4">
               {trimmedSearch ? `没有匹配「${trimmedSearch}」的历史记录` : "暂无派活记录"}
             </p>
           ) : (
-            visibleTurns.map(({ turn, i }, vi, visible) => {
+            renderedTurns.map(({ turn, i }, vi, visible) => {
               // 换天时先画一道分隔（本机时区）；同一天的不画
               const prev = vi > 0 ? visible[vi - 1].turn : null;
               const divider =
@@ -2361,6 +2497,7 @@ export default function ProjectAssistantPanel({
         )}
         {/* 项目群对齐聊天层（§22.3）：同画布底色、同中轴栏宽（.ccode-chat-column）、同底部柔和渐隐（.ccode-chat-fade） */}
         <div
+          ref={scrollBoxRef}
           onScroll={(event) => {
             const el = event.currentTarget;
             el.dataset.scrolling = "1";
