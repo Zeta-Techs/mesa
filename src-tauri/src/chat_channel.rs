@@ -9158,7 +9158,7 @@ mod e2e {
                 send(b"\x1b[B");
                 std::thread::sleep(Duration::from_millis(300));
                 send(b"\r");
-            } else if text.contains("Trust this folder") || text.contains("Do you trust") || text.contains("Trust folder only") {
+            } else if text.contains("Trust this folder") || text.contains("Trust this project") || text.contains("Do you trust") || text.contains("Trust folder only") {
                 send(b"\r");
             } else {
                 break;

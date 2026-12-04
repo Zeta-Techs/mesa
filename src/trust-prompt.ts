@@ -10,7 +10,7 @@
  * 「不信任」取 No / Exit / Don't 开头那项。认不出就返回 null，交回原来的出口（8 秒没有会话文件就拉起终端）。
  * 已认的形态（2026-10-17 按 Mesa 应答口径 PTY 实录）：
  * - Claude Code：「❯ No, exit / Yes, I trust this folder」（默认高亮在 No）；旧版「❯ 1. Yes, proceed / 2. No, exit」
- * - Kimi：「Trust this folder? … ❯ Trust and continue / Exit」
+ * - Kimi：「Trust this folder? … ❯ Trust and continue / Exit」；2.9.0 起问句改成「Trust this project?」（2026-12-04 macOS 抓屏）
  * - CodeBuddy：方框里「Do you trust the files in this folder? … > 1. Trust folder only (work) / 2. Trust parent folder /
  *   3. Trust folder and all subdirectories / 4. No, exit (escape)」
  * - Gemini：「● 1. Trust folder (demo) / 2. Trust parent folder / 3. Don't trust (esc)」
@@ -29,7 +29,7 @@ export interface TrustPrompt {
 }
 
 const TRIGGER =
-  /trust this folder|trust the files in this folder|do you trust|quick safety check/i;
+  /trust this (?:folder|project)|trust the files in this folder|do you trust|quick safety check/i;
 // 方框边线（CodeBuddy 把整个菜单画在 │ … │ 里）
 const BOX_EDGE = /^[\s│┃]+|[\s│┃]+$/g;
 // 选中标记：Claude / Kimi 用 ❯，Codex 用 ›，CodeBuddy 用 >，Gemini 用 ●

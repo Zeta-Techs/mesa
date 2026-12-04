@@ -64,6 +64,23 @@ test("Kimi / CodeBuddy / Gemini 的信任菜单也认：信任只选范围最窄
   assert.deepEqual(kimi.options, ["Trust and continue", "Exit"], "「Trust is remembered…」说明行不算选项");
   assert.deepEqual(trustAnswerKeys(kimi, true), ["\r"]);
   assert.deepEqual(trustAnswerKeys(kimi, false), ["\x1b[B", "\r"]);
+  // Kimi 2.9.0 问句改成「Trust this project?」（2026-12-04 macOS 金丝雀抓屏原样）
+  const kimi29 = parseTrustPrompt([
+    " ──────────────────────────",
+    "  Trust this project?",
+    "  ↑↓ navigate · Enter select · Esc exit",
+    "  /private/var/folders/47/T/cc-kimi/work",
+    "  No project integrations or instructions to activate.",
+    "  Trust is remembered for this project, including future project config changes.",
+    "  Tool approvals follow your permission settings.",
+    "   ❯ Trust and continue",
+    "     Exit",
+    " ──────────────────────────",
+  ]);
+  assert.ok(kimi29);
+  assert.equal(kimi29.path, "/private/var/folders/47/T/cc-kimi/work");
+  assert.deepEqual(kimi29.options, ["Trust and continue", "Exit"]);
+  assert.deepEqual(trustAnswerKeys(kimi29, true), ["\r"]);
 
   const codebuddy = parseTrustPrompt([
     "╭────────────────────────────────────╮",

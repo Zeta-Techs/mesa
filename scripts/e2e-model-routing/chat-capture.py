@@ -261,7 +261,7 @@ for _ in range(4):
     try:
         if any("Yes, I accept" in r for r in rows):
             pty_write(b"\x1b[B"); pump(0.3); pty_write(b"\x1b[13u" if kitty[0] else b"\r"); pump(2.5)
-        elif any(re.search(r"trust this folder|trust folder only|do you trust", r, re.I) for r in rows):
+        elif any(re.search(r"trust this (?:folder|project)|trust folder only|do you trust", r, re.I) for r in rows):
             pty_write(b"\x1b[13u" if kitty[0] else b"\r"); pump(2.5)
         elif any("Try the new fullscreen renderer" in r for r in rows):
             # Claude 2.1.30x 拿拷来的配置起时会推「全屏渲染」：默认选 Not now（用户本机是普通渲染）；CAP_FULLSCREEN=1 选 Yes
