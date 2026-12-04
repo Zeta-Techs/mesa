@@ -11,9 +11,11 @@ export interface MetricsCardSpec {
   type: "metrics";
   title?: string;
   subtitle?: string;
+  footnote?: string;
   items: Array<{
     label: string;
     value: string;
+    unit?: string;
     delta?: string;
     tone?: CardTone;
   }>;
@@ -215,7 +217,49 @@ function asNum(v: unknown): number | undefined {
 }
 
 function asTone(v: unknown): CardTone | undefined {
-  return v === "ok" || v === "warn" || v === "err" || v === "neutral" ? v : undefined;
+  if (v === "ok" || v === "up" || v === "positive" || v === "good") return "ok";
+  if (v === "warn" || v === "warning" || v === "caution") return "warn";
+  if (v === "err" || v === "down" || v === "negative" || v === "bad" || v === "error") return "err";
+  if (v === "neutral" || v === "flat") return "neutral";
+  return undefined;
+}
+
+function normalizeFormKind(v: unknown): FormCardField["kind"] | null {
+  if (typeof v !== "string") return null;
+  switch (v.trim().toLowerCase()) {
+    case "radio":
+    case "single":
+    case "single_choice":
+    case "choice":
+      return "radio";
+    case "multi":
+    case "multiple":
+    case "multi_choice":
+    case "checkbox":
+    case "checkboxes":
+    case "tags":
+      return "multi";
+    case "select":
+    case "dropdown":
+      return "select";
+    case "range":
+    case "slider":
+      return "range";
+    case "text":
+    case "textarea":
+    case "input":
+    case "short_text":
+    case "long_text":
+      return "text";
+    default:
+      return null;
+  }
+}
+
+function optionText(o: unknown, max: number): string | undefined {
+  if (typeof o === "string") return asStr(o, max);
+  if (isRecord(o)) return asStr(o.label ?? o.value, max);
+  return undefined;
 }
 
 /** 仅允许标准 http(s) 外链，拒绝 javascript: / data: / file: 等协议 */
@@ -244,16 +288,21 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
   if (!isRecord(parsed) || typeof parsed.type !== "string") return null;
 
   const title = asStr(parsed.title, 160);
-  const subtitle = asStr(parsed.subtitle, 280);
+  const subtitle = asStr(parsed.subtitle ?? parsed.description ?? parsed.desc, 280);
 
   switch (parsed.type) {
     case "metrics": {
-      if (!Array.isArray(parsed.items)) return null;
-      const items = parsed.items
+      const rawItems = Array.isArray(parsed.items)
+        ? parsed.items
+        : Array.isArray(parsed.metrics)
+          ? parsed.metrics
+          : null;
+      if (!rawItems) return null;
+      const items = rawItems
         .slice(0, 8)
         .map((row) => {
           if (!isRecord(row)) return null;
-          const label = asStr(row.label, 80);
+          const label = asStr(row.label ?? row.name ?? row.title, 80);
           const value =
             typeof row.value === "number" && Number.isFinite(row.value)
               ? String(row.value)
@@ -262,18 +311,25 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
           return {
             label,
             value,
-            delta: asStr(row.delta, 80),
-            tone: asTone(row.tone),
+            unit: asStr(row.unit, 16),
+            delta: asStr(row.delta ?? row.change ?? row.note, 80),
+            tone: asTone(row.tone ?? row.trend),
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
       if (items.length === 0) return null;
-      return { type: "metrics", title, subtitle, items };
+      const footnote = asStr(parsed.footnote ?? parsed.footer, 260);
+      return { type: "metrics", title, subtitle, footnote, items };
     }
 
     case "compare": {
-      if (!Array.isArray(parsed.columns) || !Array.isArray(parsed.rows)) return null;
-      const columns = parsed.columns
+      const rawCols = Array.isArray(parsed.columns)
+        ? parsed.columns
+        : Array.isArray(parsed.headers)
+          ? parsed.headers
+          : null;
+      if (!rawCols || !Array.isArray(parsed.rows)) return null;
+      const columns = rawCols
         .slice(0, 8)
         .map((c) => asStr(c, 60))
         .filter((x): x is string => Boolean(x));
@@ -281,28 +337,41 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
       const rows = parsed.rows
         .slice(0, MAX_ITEMS)
         .map((row) => {
-          if (!isRecord(row) || !Array.isArray(row.cells)) return null;
-          const cells = row.cells.slice(0, columns.length).map((c) => {
+          const rawCells = Array.isArray(row)
+            ? row
+            : isRecord(row) && Array.isArray(row.cells)
+              ? row.cells
+              : null;
+          if (!rawCells) return null;
+          const cells = rawCells.slice(0, columns.length).map((c) => {
             if (typeof c === "number" && Number.isFinite(c)) return String(c);
             return typeof c === "string" ? c.trim().slice(0, 200) : "";
           });
           if (cells.length === 0 || cells.every((c) => !c)) return null;
           while (cells.length < columns.length) cells.push("");
-          return { cells, recommended: row.recommended === true };
+          return { cells, recommended: isRecord(row) && row.recommended === true };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
       if (rows.length === 0) return null;
       let recommendation: CompareCardSpec["recommendation"];
-      if (isRecord(parsed.recommendation)) {
+      if (typeof parsed.recommendation === "string") {
+        const rt = asStr(parsed.recommendation, 200);
+        if (rt) recommendation = { title: rt };
+      } else if (isRecord(parsed.recommendation)) {
         const rt = asStr(parsed.recommendation.title, 200);
-        if (rt) recommendation = { title: rt, body: asStr(parsed.recommendation.body, 400) };
+        if (rt) recommendation = { title: rt, body: asStr(parsed.recommendation.body ?? parsed.recommendation.desc, 400) };
       }
       return { type: "compare", title, subtitle, columns, rows, recommendation };
     }
 
     case "steps": {
-      if (!Array.isArray(parsed.items)) return null;
-      const items = parsed.items
+      const rawItems = Array.isArray(parsed.items)
+        ? parsed.items
+        : Array.isArray(parsed.steps)
+          ? parsed.steps
+          : null;
+      if (!rawItems) return null;
+      const items = rawItems
         .slice(0, MAX_ITEMS)
         .map((row) => {
           if (typeof row === "string") {
@@ -310,9 +379,13 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
             return t ? { title: t } : null;
           }
           if (!isRecord(row)) return null;
-          const t = asStr(row.title, 180);
+          const t = asStr(row.title ?? row.label ?? row.text, 180);
           if (!t) return null;
-          return { title: t, detail: asStr(row.detail, 320), done: row.done === true };
+          return {
+            title: t,
+            detail: asStr(row.detail ?? row.desc ?? row.description, 320),
+            done: row.done === true || row.completed === true || row.status === "done",
+          };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
       if (items.length === 0) return null;
@@ -320,21 +393,31 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
     }
 
     case "timeline": {
-      if (!Array.isArray(parsed.items)) return null;
-      const items = parsed.items
+      const rawItems = Array.isArray(parsed.items)
+        ? parsed.items
+        : Array.isArray(parsed.events)
+          ? parsed.events
+          : Array.isArray(parsed.milestones)
+            ? parsed.milestones
+            : null;
+      if (!rawItems) return null;
+      const items = rawItems
         .slice(0, MAX_ITEMS)
         .map((row) => {
           if (!isRecord(row)) return null;
-          const t = asStr(row.title, 160);
+          const t = asStr(row.title ?? row.label, 160);
           if (!t) return null;
+          const rawStatus = typeof row.status === "string" ? row.status.toLowerCase() : "";
           const status: "done" | "now" | "todo" =
-            row.status === "done" || row.status === "now" || row.status === "todo"
-              ? row.status
-              : "todo";
+            rawStatus === "done" || rawStatus === "completed"
+              ? "done"
+              : rawStatus === "now" || rawStatus === "current" || rawStatus === "in_progress" || rawStatus === "active"
+                ? "now"
+                : "todo";
           return {
             title: t,
-            meta: asStr(row.meta, 80),
-            detail: asStr(row.detail, 320),
+            meta: asStr(row.meta ?? row.time ?? row.date, 80),
+            detail: asStr(row.detail ?? row.desc ?? row.description, 320),
             status,
           };
         })
@@ -344,18 +427,30 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
     }
 
     case "chart": {
-      if (!Array.isArray(parsed.labels) || !Array.isArray(parsed.series)) return null;
-      const labels = parsed.labels
+      const rawLabels = Array.isArray(parsed.labels)
+        ? parsed.labels
+        : Array.isArray(parsed.categories)
+          ? parsed.categories
+          : null;
+      const rawSeries = Array.isArray(parsed.series)
+        ? parsed.series
+        : Array.isArray(parsed.datasets)
+          ? parsed.datasets
+          : null;
+      if (!rawLabels || !rawSeries) return null;
+      const labels = rawLabels
         .slice(0, 16)
         .map((l) => asStr(String(l), 40))
         .filter((x): x is string => Boolean(x));
       if (labels.length < 2) return null;
-      const series = parsed.series
+      const series = rawSeries
         .slice(0, 3)
         .map((s) => {
-          if (!isRecord(s) || !Array.isArray(s.values)) return null;
-          const name = asStr(s.name, 60);
-          const values = s.values.slice(0, labels.length).map(asNum);
+          if (!isRecord(s)) return null;
+          const rawVals = Array.isArray(s.values) ? s.values : Array.isArray(s.data) ? s.data : null;
+          if (!rawVals) return null;
+          const name = asStr(s.name ?? s.label, 60);
+          const values = rawVals.slice(0, labels.length).map(asNum);
           if (!name || values.length !== labels.length || values.some((v) => v === undefined)) {
             return null;
           }
@@ -376,13 +471,20 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
     }
 
     case "drafts": {
-      if (!Array.isArray(parsed.items)) return null;
-      const items = parsed.items
+      const rawItems = Array.isArray(parsed.items)
+        ? parsed.items
+        : Array.isArray(parsed.drafts)
+          ? parsed.drafts
+          : Array.isArray(parsed.versions)
+            ? parsed.versions
+            : null;
+      if (!rawItems) return null;
+      const items = rawItems
         .slice(0, 6)
         .map((row) => {
           if (!isRecord(row)) return null;
-          const label = asStr(row.label, 60);
-          const body = asBodyStr(row.body, 6000);
+          const label = asStr(row.label ?? row.title ?? row.name, 60);
+          const body = asBodyStr(row.body ?? row.content ?? row.text, 6000);
           if (!label || !body) return null;
           return {
             label,
@@ -397,25 +499,33 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
     }
 
     case "links": {
-      if (!Array.isArray(parsed.items)) return null;
-      const items = parsed.items
+      const rawItems = Array.isArray(parsed.items)
+        ? parsed.items
+        : Array.isArray(parsed.links)
+          ? parsed.links
+          : Array.isArray(parsed.sources)
+            ? parsed.sources
+            : null;
+      if (!rawItems) return null;
+      const items = rawItems
         .slice(0, 12)
         .map((row) => {
           if (!isRecord(row)) return null;
           const t = asStr(row.title, 220);
           if (!t) return null;
+          const rawBadgeTone = row.badgeTone ?? row.badge_tone;
           const badgeTone: "accent" | "ok" | "neutral" | undefined =
-            row.badgeTone === "accent" || row.badgeTone === "ok" || row.badgeTone === "neutral"
-              ? row.badgeTone
+            rawBadgeTone === "accent" || rawBadgeTone === "ok" || rawBadgeTone === "neutral"
+              ? rawBadgeTone
               : undefined;
           return {
             title: t,
-            host: asStr(row.host, 120),
-            desc: asStr(row.desc, 360),
+            host: asStr(row.host ?? row.source, 120),
+            desc: asStr(row.desc ?? row.description ?? row.summary, 360),
             url: safeCardUrl(row.url),
             badge: asStr(row.badge, 40),
             badgeTone,
-            citeKey: asStr(row.citeKey, 80),
+            citeKey: asStr(row.citeKey ?? row.cite_key, 80),
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -424,17 +534,22 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
     }
 
     case "quiz": {
-      if (!Array.isArray(parsed.items)) return null;
-      const items = parsed.items
+      const rawItems = Array.isArray(parsed.items)
+        ? parsed.items
+        : Array.isArray(parsed.questions)
+          ? parsed.questions
+          : null;
+      if (!rawItems) return null;
+      const items = rawItems
         .slice(0, 10)
         .map((row) => {
           if (!isRecord(row) || !Array.isArray(row.options)) return null;
-          const question = asStr(row.question, 300);
+          const question = asStr(row.question ?? row.prompt, 300);
           const options = row.options
             .slice(0, 6)
-            .map((o) => asStr(o, 200))
+            .map((o) => optionText(o, 200))
             .filter((x): x is string => Boolean(x));
-          const answer = asNum(row.answer);
+          const answer = asNum(row.answer ?? row.correct ?? row.correctIndex ?? row.correct_index);
           if (
             !question ||
             options.length < 2 ||
@@ -449,7 +564,7 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
             question,
             options,
             answer,
-            explanation: asStr(row.explanation, 400),
+            explanation: asStr(row.explanation ?? row.reason, 400),
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -458,18 +573,26 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
     }
 
     case "form": {
-      if (!title || !Array.isArray(parsed.fields)) return null;
+      const rawFields = Array.isArray(parsed.fields)
+        ? parsed.fields
+        : Array.isArray(parsed.questions)
+          ? parsed.questions
+          : null;
+      if (!title || !rawFields) return null;
       const fields: FormCardField[] = [];
       const usedIds = new Set<string>();
-      for (const [idx, raw] of parsed.fields.slice(0, 8).entries()) {
-        if (!isRecord(raw) || typeof raw.kind !== "string") continue;
-        const label = asStr(raw.label, 140);
+      for (const [idx, raw] of rawFields.slice(0, 8).entries()) {
+        if (!isRecord(raw)) continue;
+        const kind = normalizeFormKind(raw.kind ?? raw.type);
+        if (!kind) continue;
+        const label = asStr(raw.label ?? raw.question ?? raw.title, 140);
         if (!label) continue;
         const baseId = asStr(raw.id, 40) ?? `f${idx + 1}`;
         const id = usedIds.has(baseId) ? `${baseId}_${idx + 1}` : baseId;
         usedIds.add(id);
+        const rawDefault = raw.defaultValue ?? raw.default_value ?? raw.default;
 
-        if (raw.kind === "radio" && Array.isArray(raw.options)) {
+        if (kind === "radio" && Array.isArray(raw.options)) {
           const options = raw.options
             .slice(0, 8)
             .map((o) => {
@@ -481,11 +604,11 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
               const lbl = asStr(o.label, 120);
               const val = asStr(o.value, 120) ?? lbl;
               if (!lbl || !val) return null;
-              return { value: val, label: lbl, desc: asStr(o.desc, 220) };
+              return { value: val, label: lbl, desc: asStr(o.desc ?? o.description, 220) };
             })
             .filter((x): x is NonNullable<typeof x> => x !== null);
           if (options.length < 2) continue;
-          const def = asStr(raw.defaultValue, 120);
+          const def = asStr(rawDefault, 120);
           fields.push({
             kind: "radio",
             id,
@@ -493,25 +616,25 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
             options,
             defaultValue: options.some((o) => o.value === def) ? def : options[0].value,
           });
-        } else if (raw.kind === "multi" && Array.isArray(raw.options)) {
+        } else if (kind === "multi" && Array.isArray(raw.options)) {
           const options = raw.options
             .slice(0, 12)
-            .map((o) => asStr(o, 80))
+            .map((o) => optionText(o, 80))
             .filter((x): x is string => Boolean(x));
           if (options.length < 2) continue;
-          const def = Array.isArray(raw.defaultValue)
-            ? raw.defaultValue
+          const def = Array.isArray(rawDefault)
+            ? rawDefault
                 .map((x) => asStr(x, 80))
                 .filter((x): x is string => Boolean(x && options.includes(x)))
             : [];
           fields.push({ kind: "multi", id, label, options, defaultValue: def });
-        } else if (raw.kind === "select" && Array.isArray(raw.options)) {
+        } else if (kind === "select" && Array.isArray(raw.options)) {
           const options = raw.options
             .slice(0, 16)
-            .map((o) => asStr(o, 100))
+            .map((o) => optionText(o, 100))
             .filter((x): x is string => Boolean(x));
           if (options.length < 2) continue;
-          const def = asStr(raw.defaultValue, 100);
+          const def = asStr(rawDefault, 100);
           fields.push({
             kind: "select",
             id,
@@ -519,13 +642,13 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
             options,
             defaultValue: def && options.includes(def) ? def : options[0],
           });
-        } else if (raw.kind === "range") {
+        } else if (kind === "range") {
           const min = asNum(raw.min);
           const max = asNum(raw.max);
           if (min === undefined || max === undefined || max <= min) continue;
           const step = asNum(raw.step);
           const safeStep = step && step > 0 ? step : 1;
-          const def = asNum(raw.defaultValue);
+          const def = asNum(rawDefault);
           const clamped =
             def !== undefined ? Math.min(max, Math.max(min, def)) : Math.round((min + max) / 2);
           fields.push({
@@ -538,13 +661,13 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
             unit: asStr(raw.unit, 16),
             defaultValue: clamped,
           });
-        } else if (raw.kind === "text") {
+        } else if (kind === "text") {
           fields.push({
             kind: "text",
             id,
             label,
             placeholder: asStr(raw.placeholder, 160),
-            defaultValue: asStr(raw.defaultValue, 400),
+            defaultValue: asStr(rawDefault, 400),
           });
         }
       }
@@ -553,14 +676,19 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
         type: "form",
         title,
         subtitle,
-        submitLabel: asStr(parsed.submitLabel, 40),
+        submitLabel: asStr(parsed.submitLabel ?? parsed.submit_label, 40),
         fields,
       };
     }
 
     case "scale": {
       const base = asNum(parsed.base);
-      if (!title || base === undefined || base <= 0 || !Array.isArray(parsed.steps) || !Array.isArray(parsed.items)) {
+      const rawItems = Array.isArray(parsed.items)
+        ? parsed.items
+        : Array.isArray(parsed.ingredients)
+          ? parsed.ingredients
+          : null;
+      if (!title || base === undefined || base <= 0 || !Array.isArray(parsed.steps) || !rawItems) {
         return null;
       }
       const steps = parsed.steps
@@ -568,11 +696,11 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
         .map(asNum)
         .filter((x): x is number => x !== undefined && x > 0);
       if (steps.length === 0) return null;
-      const items = parsed.items
+      const items = rawItems
         .slice(0, MAX_ITEMS)
         .map((row) => {
           if (!isRecord(row)) return null;
-          const name = asStr(row.name, 80);
+          const name = asStr(row.name ?? row.label, 80);
           const amount = asNum(row.amount);
           const unit = asStr(row.unit, 24) ?? "";
           if (!name || amount === undefined || amount < 0) return null;
@@ -586,7 +714,7 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
             .map((s) => asStr(s, 260))
             .filter((x): x is string => Boolean(x))
         : undefined;
-      const rawIdx = asNum(parsed.defaultStepIndex);
+      const rawIdx = asNum(parsed.defaultStepIndex ?? parsed.default_step_index);
       const defaultStepIndex =
         rawIdx !== undefined && Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < steps.length
           ? rawIdx
@@ -595,11 +723,11 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
         type: "scale",
         title,
         subtitle,
-        unitLabel: asStr(parsed.unitLabel, 40),
+        unitLabel: asStr(parsed.unitLabel ?? parsed.unit_label, 40),
         base,
         steps,
         defaultStepIndex,
-        unitSuffix: asStr(parsed.unitSuffix, 20),
+        unitSuffix: asStr(parsed.unitSuffix ?? parsed.unit_suffix, 20),
         items,
         instructions: instructions && instructions.length > 0 ? instructions : undefined,
       };

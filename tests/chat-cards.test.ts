@@ -394,3 +394,96 @@ test(
     });
   }),
 );
+
+test(
+  "parseMesaCardSpec 与 ChatMarkdown 兼容自然字段别名（metrics[]/unit/trend/footnote、questions[]/single_choice/multi_choice/submit_label）",
+  withDom(async ({ doc, host }) => {
+    const md = [
+      "```mesa-card",
+      JSON.stringify({
+        type: "metrics",
+        title: "本周科研流水线概览",
+        subtitle: "2026-11-28 ~ 2026-12-04",
+        metrics: [
+          { label: "累计成稿字数", value: "12,480", unit: "字", delta: "+8.2%", trend: "up" },
+          { label: "投稿级图表", value: "9", unit: "张", delta: "-1", trend: "down" },
+        ],
+        footnote: "数据来源：manuscript 统计脚本",
+      }),
+      "```",
+      "```mesa-card",
+      JSON.stringify({
+        type: "form",
+        title: "润色偏好调研",
+        description: "回答以下几个问题，我会按你的偏好调整下一轮润色策略。",
+        submit_label: "提交反馈",
+        questions: [
+          {
+            id: "q1",
+            type: "single_choice",
+            label: "这一轮润色最优先改什么？",
+            options: ["学术语气", "句子流畅度"],
+          },
+          {
+            id: "q2",
+            type: "multi_choice",
+            label: "哪些章节需要重点处理？",
+            options: ["Introduction", "Methods", "Results"],
+          },
+          {
+            id: "q3",
+            type: "text",
+            label: "还有其他补充要求吗？",
+            placeholder: "选填…",
+          },
+        ],
+      }),
+      "```",
+    ].join("\n");
+
+    const replies: string[] = [];
+    const root = ui.createRoot(host);
+    await ui.act(async () => {
+      root.render(
+        ui.createElement(
+          ui.ChatCardReplyContext.Provider,
+          {
+            value: async (text: string) => {
+              replies.push(text);
+              return null;
+            },
+          },
+          ui.createElement(ui.ChatMarkdown, { text: md }),
+        ),
+      );
+    });
+
+    const metricsCard = doc.querySelector('[data-mesa-card="metrics"]')!;
+    assert.ok(metricsCard, "使用 metrics[] 别名的指标卡应渲染");
+    assert.match(metricsCard.textContent ?? "", /12,480字/);
+    assert.match(metricsCard.textContent ?? "", /数据来源：manuscript 统计脚本/);
+
+    const formCard = doc.querySelector('[data-mesa-card="form"]') as HTMLFormElement;
+    assert.ok(formCard, "使用 questions[] + single_choice/multi_choice 的表单卡应渲染");
+    assert.match(formCard.textContent ?? "", /回答以下几个问题/);
+    const submitBtn = formCard.querySelector('button[type="submit"]') as HTMLButtonElement;
+    assert.equal(submitBtn.textContent, "提交反馈");
+
+    const optFluency = [...formCard.querySelectorAll("button")].find((b) => b.textContent?.includes("句子流畅度"))!;
+    const optMethods = [...formCard.querySelectorAll("button")].find((b) => b.textContent?.includes("Methods"))!;
+    await ui.act(async () => {
+      optFluency.click();
+      optMethods.click();
+    });
+    await ui.act(async () => {
+      submitBtn.click();
+    });
+    assert.equal(replies.length, 1);
+    assert.match(replies[0], /这一轮润色最优先改什么？：句子流畅度/);
+    assert.match(replies[0], /哪些章节需要重点处理？：Methods/);
+
+    await ui.act(async () => {
+      root.unmount();
+    });
+  }),
+);

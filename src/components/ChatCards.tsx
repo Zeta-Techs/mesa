@@ -90,8 +90,9 @@ function MetricsCard({ spec }: { spec: MetricsCardSpec }) {
             <div className="truncate text-micro text-l3" title={item.label}>
               {item.label}
             </div>
-            <div className="mt-1 font-mono text-lg font-semibold tracking-tight tabular-nums text-l1">
-              {item.value}
+            <div className="mt-1 flex items-baseline gap-0.5 font-mono text-lg font-semibold tracking-tight tabular-nums text-l1">
+              <span>{item.value}</span>
+              {item.unit && <span className="font-sans text-xs font-normal text-l3">{item.unit}</span>}
             </div>
             {item.delta && (
               <div className={`mt-0.5 truncate text-micro ${toneTextClass(item.tone)}`} title={item.delta}>
@@ -101,6 +102,7 @@ function MetricsCard({ spec }: { spec: MetricsCardSpec }) {
           </div>
         ))}
       </div>
+      {spec.footnote && <footer className="mt-2.5 text-micro text-l4">{spec.footnote}</footer>}
     </section>
   );
 }
