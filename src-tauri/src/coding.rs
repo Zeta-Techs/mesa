@@ -1283,8 +1283,18 @@ fn create_at(repo: &Path, branch: &str) -> Result<CodingWorktreeDto, String> {
         .ok_or_else(|| "工作树已创建，但列表里还看不到".into())
 }
 
+fn check_not_managed_workspace(worktree_path: &str, managed_paths: &[String]) -> Result<(), String> {
+    if managed_paths
+        .iter()
+        .any(|p| crate::paths::same_path(p, worktree_path))
+    {
+        return Err("这是科研流程步骤的工作区，请到项目页对应步骤的菜单里归档或删除".into());
+    }
+    Ok(())
+}
+
 fn remove_at(repo: &Path, worktree_path: &str, delete_branch: bool) -> Result<(), String> {
-    let repo = PathBuf::from(crate::projects::canonical_key(repo));
+    let repo = resolve_primary_repo(repo);
     let wt = expand(worktree_path);
     let wt_key = crate::paths::path_key(&wt.to_string_lossy());
     if crate::paths::same_path(&wt.to_string_lossy(), &repo.to_string_lossy()) {
@@ -1314,22 +1324,22 @@ fn remove_at(repo: &Path, worktree_path: &str, delete_branch: bool) -> Result<()
 }
 
 fn force_remove_at(repo: &Path, worktree_path: &str, delete_branch: bool) -> Result<(), String> {
-    let repo = PathBuf::from(crate::projects::canonical_key(repo));
+    let repo = resolve_primary_repo(repo);
     let wt = expand(worktree_path);
     if crate::paths::same_path(&wt.to_string_lossy(), &repo.to_string_lossy()) {
         return Err("主仓不能删除工作树".into());
     }
     let path_s = wt.to_string_lossy().into_owned();
     let ov = overview_at(&repo)?;
-    let branch = ov
+    let row = ov
         .worktrees
         .iter()
-        .find(|w| crate::paths::same_path(&w.path, &path_s))
-        .map(|w| w.branch.clone())
-        .unwrap_or_default();
+        .find(|w| crate::paths::same_path(&w.path, &path_s));
+    let branch = row.map(|w| w.branch.clone()).unwrap_or_default();
+    let is_base = row.map(|w| w.is_base).unwrap_or(false);
     git_long(&repo, &["worktree", "remove", "--force", &path_s])
         .map_err(|e| format!("删除工作树失败: {e}"))?;
-    if delete_branch && !branch.is_empty() {
+    if delete_branch && !branch.is_empty() && !is_base {
         git(&repo, &["branch", "-d", &branch]).map_err(|e| {
             format!("工作树已删除，但分支未删：还有未合入基准的提交。可在分支台强制删除。({e})")
         })?;
@@ -1860,6 +1870,12 @@ pub async fn coding_remove_worktree(
         return Err("工作树中仍有活跃运行，请先停止后再删除".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let wt_expanded = expand(&worktree_path).to_string_lossy().into_owned();
+        let managed: Vec<String> = crate::workspaces::worktree_rows()
+            .into_iter()
+            .map(|w| w.worktree_path)
+            .collect();
+        check_not_managed_workspace(&wt_expanded, &managed)?;
         let repo = expand(&repo_path);
         if force {
             force_remove_at(&repo, &worktree_path, delete_branch)
@@ -2406,5 +2422,17 @@ mod tests {
 
         TEST_WT_ROOT.with(|c| *c.borrow_mut() = None);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guard_blocks_removing_managed_step_workspace() {
+        let managed = vec!["/Users/me/ccode/workspaces/proj/step-1".to_string()];
+        let err = check_not_managed_workspace("/Users/me/ccode/workspaces/proj/step-1/", &managed)
+            .unwrap_err();
+        assert!(err.contains("科研流程步骤的工作区"), "unexpected err: {err}");
+        assert!(
+            check_not_managed_workspace("/Users/me/ccode/worktrees/proj/ccode/draft", &managed)
+                .is_ok()
+        );
     }
 }

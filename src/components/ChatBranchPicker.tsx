@@ -9,6 +9,7 @@ import {
   LoaderCircle,
   RefreshCw,
   Search,
+  Trash2,
 } from "lucide-react";
 import type { CodingOpDto, CodingOverviewDto } from "../types";
 import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
@@ -19,6 +20,7 @@ import {
   shouldLoadBranchPicker,
   suggestNewChatBranch,
   validateNewChatBranch,
+  type BranchPickerWorktreeRow,
 } from "../chat-branch-picker";
 
 const MENU_CAP = 460;
@@ -26,7 +28,7 @@ const MENU_CAP = 460;
 /**
  * 新对话输入框顶槽的「分支 / 工作树」选择器（2026-12-04 方案 A）：
  * - 紧挨目录/项目芯片，仅在当前目录属于 Git 仓库时显示；
- * - 已有工作树（含主目录与全部关联工作树）可直接点选切入对应目录；
+ * - 已有工作树（含主目录与全部关联工作树）可直接点选切入对应目录，非主目录的关联工作树支持就地确认删除；
  * - 尚未建工作树的本地分支点选后自动为其建独立工作树并切入，不改动主目录当前分支；
  * - 底部「在新工作树中开始」从基准拉出新分支与独立目录，留空也可一键自动命名创建。
  */
@@ -52,6 +54,10 @@ export default function ChatBranchPicker({
   const [newOpen, setNewOpen] = useState(false);
   const [newBranchInput, setNewBranchInput] = useState("");
   const [createError, setCreateError] = useState<{ text: string; attachBranch?: string } | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<BranchPickerWorktreeRow | null>(null);
+  const [removeDeleteBranch, setRemoveDeleteBranch] = useState(false);
+  const [removingPath, setRemovingPath] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -125,20 +131,27 @@ export default function ChatBranchPicker({
       setNewOpen(false);
       setNewBranchInput("");
       setCreateError(null);
+      setRemoveTarget(null);
+      setRemoveDeleteBranch(false);
+      setRemoveError(null);
       return;
     }
     const onDown = (e: MouseEvent) => {
-      if (creatingKey) return;
+      if (creatingKey || removingPath) return;
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (creatingKey) return;
+      if (creatingKey || removingPath) return;
       e.preventDefault();
       e.stopPropagation();
-      if (newOpen) {
+      if (removeTarget) {
+        setRemoveTarget(null);
+        setRemoveDeleteBranch(false);
+        setRemoveError(null);
+      } else if (newOpen) {
         setNewOpen(false);
         setCreateError(null);
       } else {
@@ -151,7 +164,7 @@ export default function ChatBranchPicker({
       window.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [open, newOpen, creatingKey]);
+  }, [open, newOpen, creatingKey, removeTarget, removingPath]);
 
   const model = useMemo(
     () => (overview?.isRepo ? buildBranchPickerModel(overview, cwd, homeDir, isWindows, query) : null),
@@ -181,7 +194,16 @@ export default function ChatBranchPicker({
     const s = pickPopoverSide(anchor, bounds, Math.min(menuRef.current.scrollHeight, MENU_CAP));
     setSide(s);
     setRoom(popoverRoom(anchor, bounds, s, MENU_CAP));
-  }, [open, query, newOpen, createError, model?.worktrees.length, model?.unattachedBranches.length]);
+  }, [
+    open,
+    query,
+    newOpen,
+    createError,
+    removeTarget,
+    removeError,
+    model?.worktrees.length,
+    model?.unattachedBranches.length,
+  ]);
 
   const suggestedBranch = useMemo(
     () =>
@@ -245,6 +267,53 @@ export default function ChatBranchPicker({
     }
     const target = newBranchInput.trim() || suggestedBranch;
     void createAndSwitch(target, { kind: "fromBase" });
+  }
+
+  async function handleConfirmRemoveWorktree() {
+    if (!overview?.isRepo || !removeTarget || removingPath || creatingKey) return;
+    const target = removeTarget;
+    const repoPath = overview.repoPath;
+    const deleteBranch = !target.isBase && !target.detached && removeDeleteBranch;
+    setRemovingPath(target.path);
+    setRemoveError(null);
+    let failed: unknown = null;
+    try {
+      await invoke("coding_remove_worktree", {
+        repoPath,
+        worktreePath: target.path,
+        deleteBranch,
+        force: target.dirty,
+      });
+    } catch (err) {
+      failed = err;
+    }
+    try {
+      // 无论删分支是否报错，工作树目录可能已移除，始终按主仓路径刷新列表
+      const refreshed = await refreshOverview(repoPath, true);
+      const stillExists = Boolean(
+        refreshed?.worktrees.some((w) => samePath(w.path, target.path, isWindows)),
+      );
+      if (!stillExists && target.current) {
+        onPickWorktree(repoPath, repoPath);
+      }
+      if (!failed) {
+        setRemoveTarget(null);
+        setRemoveDeleteBranch(false);
+        toast(
+          deleteBranch
+            ? `已删除工作树及分支「${target.branch}」`
+            : `已删除工作树「${target.branch}」`,
+        );
+      } else {
+        if (!stillExists) {
+          setRemoveTarget(null);
+          setRemoveDeleteBranch(false);
+        }
+        setRemoveError(String(failed));
+      }
+    } finally {
+      setRemovingPath(null);
+    }
   }
 
   if (!eligible || !model) return null;
@@ -340,69 +409,102 @@ export default function ChatBranchPicker({
           <div className="ccode-rail-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {model.worktrees.length > 0 && (
               <div className="space-y-0.5">
-                {model.worktrees.map((wt) => (
-                  <button
-                    key={wt.path}
-                    type="button"
-                    data-worktree-row={wt.path}
-                    data-selected={wt.current || undefined}
-                    disabled={Boolean(creatingKey)}
-                    onClick={() => {
-                      setOpen(false);
-                      if (!wt.current) onPickWorktree(wt.path, model.repoPath);
-                    }}
-                    title={wt.path}
-                    className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors disabled:opacity-60 ${
-                      wt.current
-                        ? "ccode-popover-row-active text-l1"
-                        : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                    }`}
-                  >
-                    {wt.isPrimary ? (
-                      <GitBranch
-                        size={14}
-                        strokeWidth={1.6}
-                        aria-hidden="true"
-                        className={`mt-0.5 shrink-0 ${wt.current ? "text-l1" : "text-l3"}`}
-                      />
-                    ) : (
-                      <GitFork
-                        size={14}
-                        strokeWidth={1.6}
-                        aria-hidden="true"
-                        className={`mt-0.5 shrink-0 ${wt.current ? "text-cta-pill-text" : "text-l3"}`}
-                      />
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5">
-                        <span className={`truncate text-xs ${wt.current ? "font-medium text-l1" : "text-l1"}`}>
-                          {wt.branch}
-                        </span>
-                        {wt.isPrimary && model.worktrees.length > 1 && (
-                          <span className="shrink-0 text-micro text-l4">主目录</span>
+                {model.worktrees.map((wt) => {
+                  const armed = removeTarget?.path === wt.path;
+                  const busy = Boolean(creatingKey || removingPath);
+                  return (
+                    <div
+                      key={wt.path}
+                      className={`group/wt flex items-center gap-0.5 rounded-md transition-colors ${
+                        wt.current
+                          ? "ccode-popover-row-active text-l1"
+                          : armed
+                            ? "bg-hover text-l1"
+                            : "text-l2 hover:bg-hover hover:text-l1"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        data-worktree-row={wt.path}
+                        data-selected={wt.current || undefined}
+                        disabled={busy}
+                        onClick={() => {
+                          setOpen(false);
+                          if (!wt.current) onPickWorktree(wt.path, model.repoPath);
+                        }}
+                        title={wt.path}
+                        className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none disabled:opacity-60"
+                      >
+                        {wt.isPrimary ? (
+                          <GitBranch
+                            size={14}
+                            strokeWidth={1.6}
+                            aria-hidden="true"
+                            className={`mt-0.5 shrink-0 ${wt.current ? "text-l1" : "text-l3"}`}
+                          />
+                        ) : (
+                          <GitFork
+                            size={14}
+                            strokeWidth={1.6}
+                            aria-hidden="true"
+                            className={`mt-0.5 shrink-0 ${wt.current ? "text-cta-pill-text" : "text-l3"}`}
+                          />
                         )}
-                        {wt.dirty && (
-                          <span className="shrink-0 text-micro text-warn-text">
-                            {wt.dirtyCount > 0 ? `${wt.dirtyCount} 处未提交` : "有未提交"}
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-1.5">
+                            <span className={`truncate text-xs ${wt.current ? "font-medium text-l1" : "text-l1"}`}>
+                              {wt.branch}
+                            </span>
+                            {wt.isPrimary && model.worktrees.length > 1 && (
+                              <span className="shrink-0 text-micro text-l4">主目录</span>
+                            )}
+                            {wt.dirty && (
+                              <span className="shrink-0 text-micro text-warn-text">
+                                {wt.dirtyCount > 0 ? `${wt.dirtyCount} 处未提交` : "有未提交"}
+                              </span>
+                            )}
                           </span>
-                        )}
-                      </span>
-                      {!wt.isPrimary && (
-                        <span className="mt-0.5 block truncate font-mono text-micro text-l4">
-                          工作树 · {wt.pathLabel}
+                          {!wt.isPrimary && (
+                            <span className="mt-0.5 block truncate font-mono text-micro text-l4">
+                              工作树 · {wt.pathLabel}
+                            </span>
+                          )}
                         </span>
+                        {wt.current && (
+                          <Check
+                            size={14}
+                            strokeWidth={2.2}
+                            aria-hidden="true"
+                            className="mt-0.5 shrink-0 text-cta-pill-text"
+                          />
+                        )}
+                      </button>
+                      {!wt.isPrimary && (
+                        <button
+                          type="button"
+                          data-remove-worktree={wt.path}
+                          aria-label={`删除工作树 ${wt.branch}`}
+                          title={`删除工作树「${wt.branch}」`}
+                          disabled={busy}
+                          onClick={() => {
+                            setNewOpen(false);
+                            setCreateError(null);
+                            setRemoveError(null);
+                            setRemoveDeleteBranch(false);
+                            setRemoveTarget((cur) => (cur?.path === wt.path ? null : wt));
+                          }}
+                          className={`mr-1 flex size-6 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${
+                            armed
+                              ? "bg-err-text/15 text-err-text"
+                              : "text-l4 opacity-60 hover:bg-err-text/12 hover:text-err-text group-hover/wt:opacity-100 focus-visible:opacity-100"
+                          }`}
+                        >
+                          <Trash2 size={12} strokeWidth={1.7} aria-hidden="true" />
+                        </button>
                       )}
-                    </span>
-                    {wt.current && (
-                      <Check
-                        size={14}
-                        strokeWidth={2.2}
-                        aria-hidden="true"
-                        className="mt-0.5 shrink-0 text-cta-pill-text"
-                      />
-                    )}
-                  </button>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -474,15 +576,89 @@ export default function ChatBranchPicker({
             </div>
           )}
 
+          {removeError && (
+            <div className="mt-1.5 shrink-0 rounded-md border border-err-text/30 bg-err/60 px-2.5 py-1.5 text-micro text-err-text">
+              <p className="leading-4">{removeError}</p>
+            </div>
+          )}
+
+          {removeTarget && (
+            <div
+              data-remove-worktree-confirm={removeTarget.path}
+              className="mt-1.5 shrink-0 space-y-2 rounded-md border border-err-text/25 bg-inset/80 p-2"
+            >
+              <div className="space-y-0.5">
+                <p className="text-xs font-medium text-l1">
+                  删除工作树「{removeTarget.branch}」？
+                </p>
+                <p className={`text-micro leading-4 ${removeTarget.dirty ? "text-warn-text" : "text-l4"}`}>
+                  {removeTarget.dirty
+                    ? `有${removeTarget.dirtyCount > 0 ? ` ${removeTarget.dirtyCount} 处` : ""}未提交改动，强制删除后无法恢复。`
+                    : "只移除独立工作树目录，主文件夹不受影响。"}
+                </p>
+              </div>
+              {!removeTarget.isBase && !removeTarget.detached && (
+                <label className="flex cursor-pointer items-center gap-1.5 text-micro text-l2">
+                  <input
+                    type="checkbox"
+                    checked={removeDeleteBranch}
+                    disabled={Boolean(removingPath)}
+                    onChange={(e) => setRemoveDeleteBranch(e.target.checked)}
+                    className="size-3.5 rounded accent-cta"
+                  />
+                  <span className="truncate">同时删除本地分支（未合入提交不会误删）</span>
+                </label>
+              )}
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  disabled={Boolean(removingPath)}
+                  onClick={() => {
+                    setRemoveTarget(null);
+                    setRemoveDeleteBranch(false);
+                    setRemoveError(null);
+                  }}
+                  className="inline-flex h-6 items-center rounded-md px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  data-confirm-remove-worktree
+                  disabled={Boolean(removingPath)}
+                  onClick={() => void handleConfirmRemoveWorktree()}
+                  className="inline-flex h-6 items-center gap-1 rounded-md bg-err-text px-2.5 text-micro font-medium text-canvas transition-opacity hover:brightness-110 disabled:opacity-60"
+                >
+                  {removingPath && (
+                    <LoaderCircle
+                      size={11}
+                      strokeWidth={2}
+                      aria-hidden="true"
+                      className="animate-spin motion-reduce:animate-none"
+                    />
+                  )}
+                  {removingPath
+                    ? "删除中…"
+                    : removeTarget.dirty
+                      ? "强制删除"
+                      : "确认删除"}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* 底部动作：在新工作树中开始（从基准拉新分支，不动主文件夹） */}
           <div className="mx-1.5 my-1.5 h-px shrink-0 bg-hairline/80" />
           {!newOpen ? (
             <button
               type="button"
               data-new-worktree-trigger
-              disabled={Boolean(creatingKey)}
+              disabled={Boolean(creatingKey || removingPath)}
               onClick={() => {
                 setCreateError(null);
+                setRemoveTarget(null);
+                setRemoveDeleteBranch(false);
+                setRemoveError(null);
                 setNewOpen(true);
               }}
               className="flex w-full shrink-0 items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover disabled:opacity-60"

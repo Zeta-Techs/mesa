@@ -371,3 +371,143 @@ test("ChatBranchPicker UI：切换已有工作树、本地分支建工作树、�
     dom.window.close();
   }
 });
+
+test("ChatBranchPicker UI：主目录不给删除按钮，关联工作树支持就地确认删除并在删除当前工作树后自动切回主目录", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+
+  const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+  const ov = sampleOverview();
+  Object.assign(dom.window, {
+    __TAURI_INTERNALS__: {
+      invoke: async (cmd: string, args: Record<string, unknown>) => {
+        calls.push({ cmd, args });
+        if (cmd === "coding_overview") return { ...ov, worktrees: [...ov.worktrees] };
+        if (cmd === "coding_remove_worktree") {
+          const wtPath = String(args.worktreePath ?? "");
+          ov.worktrees = ov.worktrees.filter((w) => w.path !== wtPath);
+          return null;
+        }
+        return null;
+      },
+      transformCallback: () => 1,
+    },
+  });
+
+  const { createElement, act, createRoot, ChatBranchPicker } = loadUiMod();
+  const doc = dom.window.document;
+  const rootEl = doc.getElementById("root")!;
+  const root = createRoot(rootEl);
+  const picked: Array<{ wt: string; repo: string }> = [];
+
+  try {
+    // 当前就在关联工作树 fix/login 里
+    await act(async () => {
+      root.render(
+        createElement(ChatBranchPicker, {
+          cwd: "/Users/me/ccode/worktrees/Ccode/fix/login",
+          homeDir: "/Users/me",
+          isWindows: false,
+          onPickWorktree: (wt: string, repo: string) => picked.push({ wt, repo }),
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    const trigger = doc.querySelector<HTMLButtonElement>("[data-branch-picker-trigger]")!;
+    await act(async () => {
+      trigger.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    // 主目录绝对没有删除按钮
+    assert.equal(
+      doc.querySelector('[data-remove-worktree="/Users/me/Documents/Ccode"]'),
+      null,
+      "主目录不能有删除工作树按钮",
+    );
+
+    // 1) 删除干净的当前关联工作树 fix/login（默认不删分支）→ 成功后自动切回主目录
+    const rmClean = doc.querySelector<HTMLButtonElement>(
+      '[data-remove-worktree="/Users/me/ccode/worktrees/Ccode/fix/login"]',
+    );
+    assert.ok(rmClean, "关联工作树应显示删除按钮");
+    await act(async () => {
+      rmClean.click();
+    });
+    const confirmClean = doc.querySelector<HTMLButtonElement>("[data-confirm-remove-worktree]");
+    assert.ok(confirmClean);
+    assert.match(confirmClean.textContent ?? "", /确认删除/);
+    await act(async () => {
+      confirmClean.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const cleanCall = calls.find(
+      (c) =>
+        c.cmd === "coding_remove_worktree" &&
+        c.args.worktreePath === "/Users/me/ccode/worktrees/Ccode/fix/login",
+    );
+    assert.ok(cleanCall, "应调用 coding_remove_worktree");
+    assert.equal(cleanCall.args.deleteBranch, false);
+    assert.equal(cleanCall.args.force, false);
+    assert.deepEqual(picked[0], {
+      wt: "/Users/me/Documents/Ccode",
+      repo: "/Users/me/Documents/Ccode",
+    });
+
+    // 2) 删除有未提交改动的关联工作树 feat/a 并勾选同时删除本地分支 → force: true, deleteBranch: true
+    const rmDirty = doc.querySelector<HTMLButtonElement>(
+      '[data-remove-worktree="/Users/me/Documents/Ccode/.claude/worktrees/feat-a"]',
+    );
+    assert.ok(rmDirty);
+    await act(async () => {
+      rmDirty.click();
+    });
+    const checkbox = doc.querySelector<HTMLInputElement>(
+      '[data-remove-worktree-confirm] input[type="checkbox"]',
+    );
+    assert.ok(checkbox);
+    await act(async () => {
+      checkbox.click();
+    });
+    const confirmDirty = doc.querySelector<HTMLButtonElement>("[data-confirm-remove-worktree]");
+    assert.ok(confirmDirty);
+    assert.match(confirmDirty.textContent ?? "", /强制删除/);
+    await act(async () => {
+      confirmDirty.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const dirtyCall = calls.find(
+      (c) =>
+        c.cmd === "coding_remove_worktree" &&
+        c.args.worktreePath === "/Users/me/Documents/Ccode/.claude/worktrees/feat-a",
+    );
+    assert.ok(dirtyCall);
+    assert.equal(dirtyCall.args.deleteBranch, true);
+    assert.equal(dirtyCall.args.force, true);
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    for (const [key, desc] of restore) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    dom.window.close();
+  }
+});
