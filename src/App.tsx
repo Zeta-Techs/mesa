@@ -2467,7 +2467,7 @@ function App() {
               className={`flex h-full min-w-0 flex-1 items-center gap-2 ${
                 expandedRail
                   ? `pl-4 ${page === "workspaces" ? "bg-rail2" : page === "terminal" ? "bg-chat-canvas" : "bg-canvas"} ${
-                      page === "terminal" ? "border-b border-hairline" : ""
+                      page === "terminal" ? "border-b border-hairline/40" : ""
                     }`
                   : "pl-1"
               } ${IS_WINDOWS ? "pr-0" : "pr-3"}`}

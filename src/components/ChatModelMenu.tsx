@@ -640,7 +640,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         disabled={!launch && !live && !next}
         onClick={() => setOpen((v) => !v)}
         title={!props.hideChatBeta && beta.newer ? `${title}\n你装的 CLI 比 Mesa 核对过的新，点开看右上角「${beta.badge}」` : title}
-        className={`flex h-6 min-w-0 max-w-[20rem] items-center gap-1.5 rounded-md px-2 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-l3 ${
+        className={`flex h-6 min-w-0 max-w-[20rem] items-center gap-1.5 rounded-md px-2 text-micro text-l2 hover:bg-hover hover:text-l1 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-l2 ${
           open ? "bg-hover text-l1" : ""
         }`}
       >

@@ -821,20 +821,20 @@ export function fireAttentionNotification(
  *  （见 terminal-palettes.ts 的 resolvePaletteId）。 */
 const XTERM_BG_FG: Record<string, { background: string; foreground: string }> =
   {
-    midnight: { background: "#151517", foreground: "#bebec6" },
-    terracotta: { background: "#1a1816", foreground: "#c2bbb3" },
-    ayu: { background: "#171410", foreground: "#c0b9ad" },
-    mocha: { background: "#1e1e23", foreground: "#b9bdd0" },
-    neutral: { background: "#191b1f", foreground: "#c3c8d0" },
-    dracula: { background: "#1c1d24", foreground: "#c3c7d6" },
-    shadcn: { background: "#151922", foreground: "#bcc2cd" },
-    "midnight-light": { background: "#fbfbfa", foreground: "#444449" },
+    midnight: { background: "#0e0f12", foreground: "#b8bbc4" },
+    terracotta: { background: "#191918", foreground: "#c4c2bd" },
+    ayu: { background: "#141413", foreground: "#bebcb6" },
+    mocha: { background: "#18181d", foreground: "#bcc0cf" },
+    neutral: { background: "#16171a", foreground: "#c2c5cd" },
+    dracula: { background: "#14151c", foreground: "#bec2d2" },
+    shadcn: { background: "#111319", foreground: "#b8becb" },
+    "midnight-light": { background: "#fbfbfb", foreground: "#434347" },
     "terracotta-light": { background: "#fefcfa", foreground: "#49423c" },
-    "ayu-light": { background: "#fffdfa", foreground: "#493e33" },
+    "ayu-light": { background: "#fffdfa", foreground: "#483f35" },
     "mocha-light": { background: "#fbfafd", foreground: "#434150" },
-    "neutral-light": { background: "#fcfdfe", foreground: "#404753" },
-    "dracula-light": { background: "#fefdff", foreground: "#443e53" },
-    "shadcn-light": { background: "#fcfdfe", foreground: "#3a4559" },
+    "neutral-light": { background: "#fcfdfe", foreground: "#404651" },
+    "dracula-light": { background: "#fefdff", foreground: "#443e52" },
+    "shadcn-light": { background: "#fcfdfe", foreground: "#3a4457" },
   };
 
 /** 终端 16 色调色板预设已抽至 src/terminal-palettes.ts（设置页预览共享） */
