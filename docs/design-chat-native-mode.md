@@ -83,6 +83,9 @@
    `set_model mesa/e2e-picked` 仍报 `Unknown model ID`；同一份设置文件 `agy --settings … --model mesa/e2e-picked -p` 请求照常打到
    `models/e2e-picked`。另核实：ACP 里选**内置**型号（如 `gemini-4-neon-high`）时请求会带官方型号名打到 `GOOGLE_GEMINI_BASE_URL`
    （`models/gemini-4-neon`，另有一条 `gemini-3.1-flash-lite-preview` 辅助请求），即只认官方型号名的 Gemini 协议中转在 ACP 下能用，自定义型号名仍不能。
+   但 ACP 不读会话级设置文件：不写全局 `modelProvider: "gemini"` 时 `session/new` 报 `Authentication required`，须先 `authenticate`
+   `{"methodId":"gemini-api-key"}`（不改 `settings.json`），而 agy 会把它持久写进 `cache/acp-auth-state.json`（`{"methodId":"gemini-api-key"}`），
+   之后不带密钥的 ACP 会话（Zed 等、官方登录线）也要重新登录。用户拍板先不放开（见 architecture §10 同日条）。
 4. **agy 缺「帮我批准」**：ACP 模式里没有 Mesa 现在用的 `--mode auto`；「完全访问」只能起进程时带 `--dangerously-skip-permissions`，会话里切不了。
 5. **切换时型号要核对**：上面第 3 条说明「同一份会话记录」不等于「同一套设置」，切换后要比对模型、思考档、权限档，对不上就提示，不能默默换。
 

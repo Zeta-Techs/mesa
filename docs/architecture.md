@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-04 · agy 第三方网关原生模式复测后仍不放开
+
+agy 1.5.24 假网关复测：`agy acp` 仍无 `--settings` / `--model`，Mesa 自定义型号（`mesa/*`）仍报 `Unknown model ID`；选内置 Gemini 型号时请求会带官方型号名打到 `GOOGLE_GEMINI_BASE_URL`。但 ACP 不读会话级设置文件，不写全局 `modelProvider` 时 `session/new` 报 `Authentication required`，须先 `authenticate` `gemini-api-key`，而 agy 会把登录方式持久写进 `~/.gemini/antigravity-cli/cache/acp-auth-state.json`（覆盖用户原有的 `oauth-personal`，影响 Zed 等其他 ACP 客户端）。用户拍板**先不放开**：agy 第三方网关继续一律走兼容模式，`nativeModeAllowed` 与 `pty.rs` 护栏不动。细则 `docs/design-chat-native-mode.md` §3 第 3 条。
+
 ### 2026-12-04 · 取消新会话输入框下方整排起手胶囊，保持空态界面干净
 
 用户反馈新会话输入框下方的起手标签（「梳理课题进度」「把新文献做成笔记」「检查引用是否齐全」「请几家研讨」等）日常几乎不点，并拍板「整排全部去掉」。在 `src/components/ChatEmptyStart.tsx` 中撤除全部起手提示词、随手聊「接着做」与空态「请几家研讨」胶囊（研讨在侧栏项目 `⋯` 菜单与对话管理栏头照常可用，切换项目直接使用框下项目按钮），普通新会话下组件返回 `null`（外层居中留白容器不动，保持视觉居中与切出空态动效），仅在重启后的恢复占位标签保留「这段对话还没接回 · 接着聊 · 看离开时的画面」一行链接；同步清理 `src/chat-empty-start.ts` 中不再使用的 `STARTER_PROMPTS` 与 `recentProjectStarters`。
