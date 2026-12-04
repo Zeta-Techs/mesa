@@ -624,3 +624,27 @@ test("菜单上方只有要点、标题滚出屏：要点不当问句，进说�
     "· Recent usage across all projects NOT GATHERED (just-this-project scope) — not used · Config scans found nothing",
   );
 });
+
+test("Claude /auto-mode-setup 确认页实录：无序号菜单，上方要点不当问句", () => {
+  // 2026-12-04 用户截图的终端底部（标题「Review proposed auto-mode setup」早已滚出屏）
+  const menu = parseTuiMenu([
+    "the local path only",
+    "  · Repo visibility & branch protection via gh was not queryable (no remote to derive owner/repo from) — defaulted to assuming private per shipped default, left",
+    "Default/protected branches as unknown",
+    "  · Sibling repo docs NOT GATHERED (user picked just-this-project scope) — not used",
+    "  · Recent usage across all projects NOT GATHERED (just-this-project scope) — not used",
+    "  · No CLAUDE.md or project docs found — Organization, Secrets management, CI/CD deploy targets, Network posture, Host containment, Trusted internal domains left at shipped",
+    "defaults",
+    "  · Existing auto-mode settings: no classifier-bypassing or destructive entries found in permissions.allow, so no remove_from_permissions_allow proposed",
+    "  · Shell history shows mostly other AI CLI tools and generic dev commands; nothing rose to a clear project-specific allow/soft_deny carve-out given the empty repo context",
+    "",
+    "❯ Looks good — save it",
+    "  Discard and exit",
+    "",
+    "Enter to confirm · Esc to cancel",
+  ], undefined, "claude-code");
+  assert.ok(menu);
+  assert.equal(menu.question, null);
+  assert.deepEqual(menu.options, ["Looks good — save it", "Discard and exit"]);
+  assert.equal(menu.selected, 0);
+});
