@@ -725,7 +725,7 @@ function RailLauncher({
             (activeToolItem ? `设置与工具 · ${activeToolItem.label}` : "设置与工具")
           }
           onClick={onToggle}
-          className={`group/gear flex w-10 shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+          className={`group/gear flex w-9 shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
             open || activeToolItem
               ? "ccode-popover-row-active text-l1"
               : "text-l2 hover:bg-hover hover:text-l1"
@@ -2998,7 +2998,7 @@ function App() {
                         collapsed
                           ? "px-1.5 py-2"
                           : railDockMerged
-                            ? "px-2 py-1.5"
+                            ? "px-2.5 py-1.5"
                             : "px-2 py-2"
                       }`}
                     >

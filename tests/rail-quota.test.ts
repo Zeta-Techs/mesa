@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom";
 import {
   buildRailQuotaItems,
   compactWalletCaption,
+  railQuotaScrollMask,
   shouldFetchRailQuotas,
 } from "../src/rail-quota.ts";
 import type { Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
@@ -209,6 +210,14 @@ test("shouldFetchRailQuotas：按本机配置与已装 CLI 按需探测", () => 
     wallets: false,
   });
   assert.deepEqual(shouldFetchRailQuotas([], [walletGateway]), { plans: false, wallets: true });
+});
+
+test("railQuotaScrollMask：不溢出无遮罩，溢出按剩余滚动方向生成柔和渐隐", () => {
+  assert.equal(railQuotaScrollMask(false, false, "x"), undefined);
+  assert.match(railQuotaScrollMask(false, true, "x") ?? "", /to right, black, black calc\(100% - 16px\), transparent/);
+  assert.match(railQuotaScrollMask(true, false, "x") ?? "", /to right, transparent, black 16px, black/);
+  assert.match(railQuotaScrollMask(true, true, "x") ?? "", /to right, transparent, black 16px, black calc\(100% - 16px\), transparent/);
+  assert.match(railQuotaScrollMask(false, true, "y") ?? "", /to bottom/);
 });
 
 const uiBundle = await build({

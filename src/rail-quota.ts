@@ -258,3 +258,25 @@ export function buildRailQuotaItems(input: {
 
   return items;
 }
+
+/**
+ * 侧栏底部圆环条滚动溢出时的柔和边缘渐隐遮罩：
+ * - 不溢出（0–4 个常见情况）返回 undefined，保持左右边缘利落；
+ * - 溢出（5 个以上或侧栏拉窄）按左右剩余方向渐隐 16px，暗示可继续横滑/纵滑。
+ */
+export function railQuotaScrollMask(
+  canScrollStart: boolean,
+  canScrollEnd: boolean,
+  axis: "x" | "y" = "x",
+): string | undefined {
+  if (!canScrollStart && !canScrollEnd) return undefined;
+  const dir = axis === "x" ? "to right" : "to bottom";
+  const fade = "16px";
+  if (canScrollStart && canScrollEnd) {
+    return `linear-gradient(${dir}, transparent, black ${fade}, black calc(100% - ${fade}), transparent)`;
+  }
+  if (canScrollEnd) {
+    return `linear-gradient(${dir}, black, black calc(100% - ${fade}), transparent)`;
+  }
+  return `linear-gradient(${dir}, transparent, black ${fade}, black)`;
+}

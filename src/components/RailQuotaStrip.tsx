@@ -30,6 +30,7 @@ import {
 import { vendorForPlanProvider, vendorForUrl } from "../vendor-icon";
 import {
   buildRailQuotaItems,
+  railQuotaScrollMask,
   shouldFetchRailQuotas,
   type RailQuotaItem,
 } from "../rail-quota";
@@ -88,12 +89,15 @@ function ProviderBadgeIcon({
 function QuotaProviderRing({
   item,
   active,
+  compact = false,
   onEnter,
   onLeave,
   onClick,
 }: {
   item: RailQuotaItem;
   active: boolean;
+  /** 单行合并态使用 36px 精致宽度（28px 圆环不变），让 1–4 个圆环左右留白匀称、多于 4 个更易浏览 */
+  compact?: boolean;
   onEnter: (el: HTMLButtonElement) => void;
   onLeave: () => void;
   onClick: (el: HTMLButtonElement) => void;
@@ -117,7 +121,7 @@ function QuotaProviderRing({
       onMouseEnter={(e) => onEnter(e.currentTarget)}
       onMouseLeave={onLeave}
       onClick={(e) => onClick(e.currentTarget)}
-      className={`group/ring flex w-10 shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+      className={`group/ring flex ${compact ? "w-9" : "w-10"} shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
         active ? "bg-hover" : "hover:bg-hover/80"
       }`}
     >
@@ -261,8 +265,39 @@ export default function RailQuotaStrip({
 
   const panelRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const [scrollEdge, setScrollEdge] = useState<{ start: boolean; end: boolean }>({
+    start: false,
+    end: false,
+  });
+
+  const syncScrollEdge = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const next = collapsed
+      ? {
+          start: el.scrollTop > 2,
+          end: el.scrollTop + el.clientHeight < el.scrollHeight - 2,
+        }
+      : {
+          start: el.scrollLeft > 2,
+          end: el.scrollLeft + el.clientWidth < el.scrollWidth - 2,
+        };
+    setScrollEdge((cur) =>
+      cur.start === next.start && cur.end === next.end ? cur : next,
+    );
+  }, [collapsed]);
+
+  useEffect(() => {
+    syncScrollEdge();
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => syncScrollEdge());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncScrollEdge, items.length, inline, collapsed]);
 
   const clearTimers = useCallback(() => {
     if (openTimerRef.current !== null) {
@@ -380,7 +415,12 @@ export default function RailQuotaStrip({
 
   if (items.length === 0) return null;
 
-  const visibleItems = collapsed ? items.slice(0, 4) : items;
+  const visibleItems = items;
+  const scrollMask = railQuotaScrollMask(
+    scrollEdge.start,
+    scrollEdge.end,
+    collapsed ? "y" : "x",
+  );
   const now = Date.now();
   const activeUpdatedText = activeItem ? walletUpdatedAgo(activeItem.row.queriedAt, now) : null;
   const activeWalletDetail =
@@ -420,11 +460,27 @@ export default function RailQuotaStrip({
       }
     >
       <div
+        ref={scrollRef}
+        onScroll={syncScrollEdge}
+        onWheel={(e) => {
+          if (collapsed) return;
+          const el = scrollRef.current;
+          if (!el || el.scrollWidth <= el.clientWidth + 1) return;
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            el.scrollLeft += e.deltaY;
+            e.preventDefault();
+          }
+        }}
+        style={
+          scrollMask
+            ? { maskImage: scrollMask, WebkitMaskImage: scrollMask }
+            : undefined
+        }
         className={
           collapsed
-            ? "flex flex-col items-center gap-1"
+            ? "ccode-no-scrollbar flex max-h-[12.5rem] flex-col items-center gap-1 overflow-y-auto"
             : inline
-              ? "ccode-no-scrollbar flex items-center gap-[3px] overflow-x-auto"
+              ? "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
               : "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
         }
       >
@@ -432,6 +488,7 @@ export default function RailQuotaStrip({
           <QuotaProviderRing
             key={item.key}
             item={item}
+            compact={inline}
             active={activePopover?.key === item.key}
             onEnter={(el) => handleEnterItem(item.key, el)}
             onLeave={handleLeave}
