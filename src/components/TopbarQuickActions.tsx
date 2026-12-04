@@ -138,7 +138,7 @@ function ThemeMiniCard({
     >
       <span
         aria-hidden="true"
-        className={`relative flex h-9 w-full overflow-hidden rounded-[7px] transition-all duration-150 ${
+        className={`relative flex h-9 w-full overflow-hidden rounded-md transition-all duration-150 ${
           selected
             ? "ring-[1.5px] ring-l1 ring-offset-2 ring-offset-[var(--color-composer)]"
             : "ring-1 ring-hairline/90 group-hover/tile:-translate-y-px group-hover/tile:ring-field"
@@ -187,7 +187,7 @@ function ThemeMiniCard({
         </span>
       </span>
       <span
-        className={`w-full truncate text-center text-[11px] leading-3.5 transition-colors ${
+        className={`w-full truncate text-center text-micro leading-3.5 transition-colors ${
           selected ? "font-medium text-l1" : "text-l3 group-hover/tile:text-l1"
         }`}
       >
