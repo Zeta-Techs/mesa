@@ -1440,6 +1440,10 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   background: var(--color-raised);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
+/* 铺满一行的主选择（新建项目「请谁来做」）：格子高一档，与弹框输入框同高 */
+.ccode-seg-boxed.is-fill .ccode-seg-boxed-item {
+  height: 2rem;
+}
 .ccode-seg-boxed.is-sm {
   padding: 2px;
   border-radius: 8px;

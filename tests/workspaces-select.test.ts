@@ -485,3 +485,94 @@ test("常规刷新跳过其他老项目已保存的工作区，切到该项目�
     await ui.close();
   }
 });
+
+// 2026-12-04 用户「弹框里就选团」：新建项目弹框顶上一排「请谁来做」，选研究流程团再挑哪一套，建好直接套上；
+// 专家团页「用这个团开项目」也开这一个弹框（请求带 teamId 预选）
+test("新建项目弹框：顶上选请谁来做，研究流程团建好直接套上所选那一套并落到项目群；只要对话不套流程", async () => {
+  const ui = await harness();
+  const calls: Array<{ cmd: string; args: any }> = [];
+  let projList: any[] = [];
+  Object.assign(ui.dom.window, {
+    __TAURI_INTERNALS__: {
+      invoke: async (cmd: string, args: any) => {
+        calls.push({ cmd, args });
+        if (cmd === "list_workspaces") return [];
+        if (cmd === "list_projects") return projList;
+        if (cmd === "home_dir") return "/Users/t";
+        if (cmd === "default_project_parent") return "/Users/t/Documents";
+        if (cmd === "cloud_sync_provider") return null;
+        if (cmd === "list_task_packs") return [];
+        if (cmd === "fs_create_dir") return `${args.root}/${args.name}`;
+        if (cmd === "register_project") {
+          const p = { id: "n1", name: args.name, path: args.path, workMode: "chat", lastOpened: "2026-12-04T00:00:00Z" };
+          projList = [p];
+          return p;
+        }
+        if (cmd === "read_project_config") return { config: { steps: [], resources: [], settings: [] }, warnings: [] };
+        if (cmd === "discover_resources") return [];
+        return [];
+      },
+    },
+  });
+  const doc = ui.dom.window.document;
+  const text = () => doc.body.textContent ?? "";
+  const flush = () => ui.act(async () => new Promise((r) => setTimeout(r, 20)));
+  const typeName = async (value: string) => {
+    const input = doc.querySelector('input[aria-label="项目名"]') as HTMLInputElement;
+    await ui.act(async () => {
+      Object.getOwnPropertyDescriptor(ui.dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new ui.dom.window.Event("input", { bubbles: true }));
+    });
+  };
+  const button = (label: string) =>
+    Array.from(doc.querySelectorAll("button")).find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
+  try {
+    ui.useAppStore.setState({ page: "workspaces", selectProjectReq: null });
+    await ui.act(async () => {
+      ui.root.render(ui.createElement(ui.WorkspacesPage, { visible: true }));
+    });
+
+    // 专家团页「用这个团开项目」带着那一套过来
+    await ui.act(async () => {
+      ui.useAppStore.getState().setNewProjectOpenReq({ token: 1, workMode: "research", teamId: "builtin:research-paper" });
+    });
+    await flush();
+    const tabs = Array.from(doc.querySelectorAll('[aria-label="请谁来做"] [role="tab"]')).map((t) => t.textContent);
+    assert.deepEqual(tabs, ["只要对话", "研究流程团", "编程团", "办公团"]);
+    assert.equal(doc.querySelector('[aria-label="请谁来做"] [aria-selected="true"]')?.textContent, "研究流程团");
+    assert.ok(text().includes("流程"), "研究流程团多一行挑哪一套");
+    assert.match(text(), /\d+ 位负责人：.+ → .+；项目页是项目群。/);
+    assert.ok(!text().includes("之后到专家团页请一个团进来"), "不再让人建完再去专家团页");
+    await typeName("电催化论文");
+    await ui.act(async () => button("创建").click());
+    await flush();
+    const cmds = calls.map((c) => c.cmd);
+    assert.ok(cmds.includes("fs_create_dir"));
+    assert.ok(cmds.includes("register_project"));
+    const applied = calls.find((c) => c.cmd === "apply_pipeline_template");
+    assert.ok(applied, "建好直接套上所选那一套");
+    assert.equal(applied!.args.projectRoot, "/Users/t/Documents/电催化论文");
+    assert.equal(
+      ui.dom.window.localStorage.getItem("ccode.projectSurface./Users/t/Documents/电催化论文"),
+      "group",
+      "落到项目群页签",
+    );
+
+    // 默认是只要对话：不套流程
+    calls.length = 0;
+    await ui.act(async () => {
+      ui.useAppStore.getState().setNewProjectOpenReq({ token: 2 });
+    });
+    await flush();
+    assert.equal(doc.querySelector('[aria-label="请谁来做"] [aria-selected="true"]')?.textContent, "只要对话");
+    assert.ok(text().includes("只装对话的文件夹，没有项目页"));
+    assert.ok(!doc.querySelector('[aria-label="哪一套研究流程"]'));
+    await typeName("随便聊聊");
+    await ui.act(async () => button("创建").click());
+    await flush();
+    assert.ok(calls.some((c) => c.cmd === "register_project"));
+    assert.ok(!calls.some((c) => c.cmd === "apply_pipeline_template"));
+  } finally {
+    await ui.close();
+  }
+});

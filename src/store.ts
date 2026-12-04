@@ -651,6 +651,19 @@ export interface ContextLabel {
   embeddedAssistantTab?: ProjectSurfaceTab | null;
 }
 
+
+/** 「新建项目…」请求：预选请谁来做（专家团页「用这个团开项目」带上是哪一套研究流程） */
+export interface NewProjectOpenReq {
+  token: number;
+  returnTabId?: string;
+  workMode?: "research" | "coding" | "office" | "chat";
+  skipTemplate?: boolean;
+  /** 研究流程团是哪一套（ExpertTeamViewModel.id：builtin:<模板> / pack:<id>） */
+  teamId?: string;
+  submissionMode?: "initial" | "revision";
+  submissionRound?: number;
+}
+
 interface AppState {
   profiles: Profile[];
   gateways: Gateway[];
@@ -674,13 +687,8 @@ interface AppState {
   setAddProjectOpenReq: (token: number | null) => void;
   /** 「新建项目…」的一次性请求（token）：项目页消费后打开新建弹窗（起名 + 位置 + 工作方式，
    *  建文件夹后走同一套注册），不弹系统选目录窗——那是「添加已有文件夹」 */
-  newProjectOpenReq: {
-    token: number;
-    returnTabId?: string;
-    workMode?: "research" | "coding" | "office" | "chat";
-    skipTemplate?: boolean;
-  } | null;
-  setNewProjectOpenReq: (req: { token: number; returnTabId?: string } | null) => void;
+  newProjectOpenReq: NewProjectOpenReq | null;
+  setNewProjectOpenReq: (req: NewProjectOpenReq | null) => void;
   /** 「新建项目…」从聊天 / 终端标签发起时，建好后回到那个标签并把目录换成新项目（一次性） */
   tabCwdReq: { tabId: string; cwd: string } | null;
   setTabCwdReq: (req: { tabId: string; cwd: string } | null) => void;

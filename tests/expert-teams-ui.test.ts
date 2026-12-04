@@ -173,7 +173,7 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
         /科研论文/,
       );
 
-      // 点「用这个团开项目」打开弹窗并确认建项目调用链
+      // 点「用这个团开项目」：打开同一个新建项目弹框（项目页挂着），预选研究流程团与这一套（2026-12-04 两个弹框合一）
       const activeDetail = doc.querySelector('aside[aria-label*="团说明"]')!;
       const openBtn = Array.from(activeDetail.querySelectorAll("button")).find((b) =>
         b.textContent?.includes("用这个团开项目"),
@@ -183,33 +183,10 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
         openBtn!.click();
       });
       await flush(act);
-
-      const nameInput = doc.querySelector<HTMLInputElement>('input[aria-label="项目名"]');
-      assert.ok(nameInput, "新建弹窗应有项目名输入框");
-      await act(async () => {
-        const setter = Object.getOwnPropertyDescriptor(
-          (doc.defaultView as any).HTMLInputElement.prototype,
-          "value",
-        )?.set;
-        setter?.call(nameInput, "电催化实验论文");
-        nameInput!.dispatchEvent(new (doc.defaultView as any).Event("input", { bubbles: true }));
-      });
-      await flush(act);
-
-      const confirmBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("创建并进入项目群"),
-      );
-      assert.ok(confirmBtn, "新建弹窗应有「创建并进入项目群」按钮");
-      await act(async () => {
-        confirmBtn!.click();
-      });
-      await flush(act);
-
-      const cmdNames = calls.map((c) => c.cmd);
-      assert.ok(cmdNames.includes("fs_create_dir"), "应调用 fs_create_dir");
-      assert.ok(cmdNames.includes("register_project"), "应调用 register_project");
-      assert.ok(cmdNames.includes("write_project_config"), "应调用 write_project_config");
-      assert.ok(cmdNames.includes("apply_pipeline_template"), "应调用 apply_pipeline_template");
+      const req = mod.useAppStore.getState().newProjectOpenReq;
+      assert.equal(req?.workMode, "research");
+      assert.equal(req?.teamId, "builtin:research-paper");
+      assert.equal(req?.submissionMode, "initial");
 
       await act(async () => {
         root.unmount();

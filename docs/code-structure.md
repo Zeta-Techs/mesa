@@ -10,7 +10,7 @@ docs/                        # 架构方案 + 九 CLI 适配参考（规格）
   conventions/               # 主题化约定细则（改动对应领域前必读，见「关键约定」索引）
 src/                         # 前端 React + TS + Tailwind v4（vite 插件接入）
   pages/                     # 侧栏八页 + 运行页：专家团（内部 id workbench，P1w 取代旧工作台） 项目⛁（workspaces，v3.92 起 UI 页名「项目」） 运行⌨（terminal） 对话◔ 连接⇄（profiles） 技能✦ MCP⌗ 用量◫（stats） 设置⛭
-pages/ExpertTeamsPage.tsx    # 专家团页（P1w §25，取代旧 WorkbenchPage，挂载在 page==="workbench"）：顶部首次使用引导（0 项目时显）＋左列内置 6 团 / 我的团（复用 MyPacksSection）/ 不套流程三卡 ＋ 右栏团说明（成员职责、技能、要你动手、不做什么边界、审稿人只读、贯穿全程设定；P2 前不写自动委派）＋「用这个团开项目」「请进已有项目」弹窗（tests/expert-teams-ui.test.ts）
+pages/ExpertTeamsPage.tsx    # 专家团页（P1w §25，取代旧 WorkbenchPage，挂载在 page==="workbench"）：顶部首次使用引导（0 项目时显）＋左列内置 6 团 / 我的团（复用 MyPacksSection）/ 不套流程三卡 ＋ 右栏团说明（成员职责、技能、要你动手、不做什么边界、审稿人只读、贯穿全程设定；P2 前不写自动委派）＋「用这个团开项目」（openNewProject 带 teamId，开项目页同一个新建弹窗）「请进已有项目」弹窗（tests/expert-teams-ui.test.ts）
 pages/McpPage.tsx          # MCP 页（matrix §10 调研落地）：五列网格清单（名称｜类型｜配置｜分发｜行内操作＋启用开关，列模板 MCP_GRID 表头与数据行共用）＋添加/编辑弹层（stdio 命令/参数与 remote url/headers 两形态、env/headers 键值对编辑、${VAR} 密钥引用不落明文）＋内置预设（MCP_PRESETS，含 Blender 本机探测 applyBlenderMcpProbe 与 setup 步引导不代装）＋行首健康状态点（未检测不渲染；清单沉淀的上次结果带「上次检测」前缀与实时结果区分）＋收编候选（discover_mcp_servers，相对路径命令收编时后端先落绝对路径）。分发只写用户级（项目级有审批闸）；展示纯逻辑全在 mcp-display.ts。唯一挂载 App.tsx page==="mcp"（懒加载）
 pages/ProfilesPage.tsx     # 连接页：按 agent 分组的连接清单（五列：名称｜端点｜模型｜状态｜操作；组折叠记 localStorage ccode.profiles.collapsed，空组默认折叠；状态列/标记胶囊/诊断在组件内）＋添加/编辑连接整页面板 ProfileModal（PagePanel，2026-11-01 由弹层改来；导出供 UI 测试挂载）＋官方账号登录/登出引导（登出走 CLI 自己的 logout、Mesa 不删 auth 文件）＋三层验证 ValidationDialog、启动计划预览 PreviewDialog、「设为全局默认」GlobalWritePreviewDialog（脱敏预览）→ GlobalApplyDialog＋漂移检查 check_global_drift 组头胶囊＋CLI 安装与更新（check_agent_updates、winget 安装帮助、interactiveTui 自更新经 update-routing 开终端）＋导入导出 v2；网关库 GatewayLibrary（同为整页面板，与 ProfileModal 层层返回）与出图模型 ImageGenPanel 唯一挂载在本页（页尾）。行状态纯逻辑在 profile-connection-ui.ts。唯一挂载 App.tsx page==="profiles"（懒加载）
 pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 十一档顺序即导航顺序（基础：外观/终端/通用/快捷键；管理：AI 与 Agent/网络/用量/更新/诊断/数据与存储/关于；id 与 settings-search.ts SettingSectionId 一一对应，搜索命中经 CommandPalette / settingsSectionReq 一次性请求深链定位分区）。版式原子 Section/SubHeading/Card/CardRow/RowGroup（相邻 Row 自动并成分组卡，design-system 设置页规格）；自带终端预览 TerminalPreview、快捷键录制 HotkeyCapture（录制互斥）、外部终端/shell 下拉按平台、一键卸载 UninstallRow（两次确认、第二次输原名）、自定义运行时 CustomRuntimeBlock、AI 功能按功能配置行（键对应 ai.rs FN_*）、应用图标三选一；调色板/聊天排版/罩色等与 settings.rs KNOWN_* 白名单逐表镜像——加选项两头同步，否则静默回落。唯一挂载 App.tsx page==="settings"（懒加载）；「更新」分区是应用更新安装入口（更新提示本体走收件箱 update:）
@@ -26,7 +26,7 @@ pages/SkillsPage.tsx       # 技能页（App page==="skills"）：技能库列�
                              # 内置技能更新（check / preview / apply_builtin_skill_update）、AI 优化另存（optimize_skills_draft）、给项目步骤挂技能（update_step_skills）
 pages/StatsPage.tsx        # 用量页（App page==="stats"）：get_usage_stats / usage_trend / top_sessions 六个分布页签（DistList 一份渲染）、订阅余量（plan_quota_overview，
                              # 重置卡 plan_use_reset_card）、网关余额（gateway_balance_overview）、活跃度热力图；rebuild_usage_index 重建索引
-pages/WorkspacesPage.tsx   # 项目页（App page==="workspaces"）：项目列表与当前项目主区、添加 / 新建项目（register_project、默认位置、云同步盘提示 cloud_sync_provider）、
+pages/WorkspacesPage.tsx   # 项目页（App page==="workspaces"）：项目列表与当前项目主区、添加 / 新建项目（顶上 ProjectTeamPicker 选请谁来做，研究流程团注册后 team-apply 套上；register_project、默认位置、云同步盘提示 cloud_sync_provider）、
                              # 工作方式切换 set_work_mode、按工作方式挂 ProjectGroup（科研）/ CodingProjectView（编程）/ 办公视图、模板选择 TemplatePickModal、
                              # 定时任务页签 ProjectSchedulesView；selectWorkspacesForRefresh / workspaceState 是导出给测试的纯逻辑
 components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，2500+ 行）：会话记录渲染（ConversationView）、输入框（ChatComposer）、等待 / 确认 / 额度满等状态行、
@@ -240,6 +240,7 @@ components/ImageMarkDialog.tsx  # 审阅给一张图加意见的弹层（2026-11
   components/shortcut-nudges.tsx # 用鼠标做了本有快捷键的事时提醒快捷键：关对话到第 2 段 → ⌘W / Ctrl+Shift+W（侧栏 × / ⋯ 与对话头 ⋯ 共用一份计数，确认框开着不出）；对话头 >_ 聊天 ↔ 终端点到第 3 下 → 切换快捷键（tests/shortcut-nudges-ui.test.ts）
   components/RailSearchPalette.tsx # 「搜索对话和项目」弹层（2026-10-24 照 Claude 客户端）：Modal + body portal 管焦点，combobox/listbox 管结果选择；打开由宿主回调，状态与关键词筛选在 rail-search.ts
   order-schedule.ts          # 派活单「定时」一栏 → 定时任务周期（parseOrderCadence：每周X / 每天 / 工作日 / 每 N 小时 + 时刻，认不出回落每周一 9:00 标 guessed）+ cadenceLabel（tests/order-schedule.test.ts）
+  team-apply.ts              # 研究流程团请进项目单一出处（2026-12-04 从专家团页抽出）：applyTeamToProject（对话文件夹先改科研、已有流程先确认替换、导入团脚本先给人看）/ readTeamTarget / listResearchTeams（内置 + 我的团，新建弹窗「流程」下拉用）（tests/workspaces-select.test.ts）
   project-add.ts             # 「新项目」两条路单一出处（2026-10-27，2026-11-14 移除示例课题）：openNewProject / openAddExistingFolder 与 projectAddMenuItems，侧栏顶部按钮菜单、⇧⌘N、命令面板共用
   rail-search.ts             # 搜索弹层纯逻辑（打开请求走 store 的 railSearchReq，不在这里）：空查询=最近对话 50 段；有查询=命中项目在前、命中对话在后（标题命中先于只命中文件夹名），多词全中；可按真实光标状态筛运行中 / 等确认 / 未读
                              #   （2026-10-23 照 Claude 客户端侧栏，不再按工作方式分组；置顶 / 课题 / 未添加三段，段内可拖动排序）
@@ -612,6 +613,7 @@ reviewer.ts                # 只读审稿人、长期要求沉淀与 K12 转载�
 components/ReviewerGroupPanel.tsx  # 评审页只读审稿人意见组与 K12 原图转载许可提前提醒面板（tests/reviewer-ui.test.ts）
 components/RememberRuleCard.tsx    # §7.7 / #63「记住你的口径」长期要求沉淀卡，支持同步写入自定义任务包或引导 SavePackModal 另存（tests/reviewer-ui.test.ts）
 experts.ts                 # 项目顾问与流程外专家纯逻辑（P4 §17.6–17.7 / 附录 A）：DTO 镜像、6 位上限、只读边界与禁止键剥除文案（tests/experts.test.ts）
+components/ProjectTeamPicker.tsx   # 新建项目弹窗顶上「请谁来做」（2026-12-04）：SegTabs boxed fill 四格（只要对话 / 研究流程团 / 编程团 / 办公团）+ 研究流程团的「流程」MenuSelect + 一句说明 teamChoiceHint（tests/workspaces-select.test.ts）
 components/AddExpertModal.tsx      # 成员页签「＋ 添加专家」三入口弹框：内置挑选 / 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示剥除字段）/ 自定义填写；allowSpecialist=false（没有科研步骤的项目）只请只读的，能动手的按只读落盘（tests/experts-ui.test.ts、tests/project-agents-ui.test.ts）
 components/GroupConsultCard.tsx    # 项目群只读研讨线程卡（§17.5）：展示参与人数、回答进度、每位一句结论与同模型族提示，不总结不投票（tests/experts-ui.test.ts）
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 import {
   ArrowRight,
   BookmarkPlus,
@@ -14,6 +13,7 @@ import {
 import { useAppStore } from "../store";
 import { toast } from "../toast";
 import { openNewProject } from "../project-add";
+import { applyTeamToProject, readTeamTarget, type TeamTargetDto } from "../team-apply";
 import { teamChoiceOf } from "../project-kind";
 import { samePath } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
@@ -31,11 +31,7 @@ import {
   type SubmissionMode,
 } from "../pipeline-presets";
 import { basedOnFor, builtinKey, builtinUpdate, currentBuiltinSteps, rebased } from "../pack-builtin";
-import { addPackToProject } from "../pack-add";
-import { importedScriptsNote } from "../task-packs";
 import type {
-  DiscoveredResourceDto,
-  ProjectConfigReadDto,
   ProjectDto,
   ProjectStepDto,
   TaskPackDto,
@@ -45,297 +41,19 @@ import { Modal } from "../components/Modal";
 import { confirmDialog } from "../components/ConfirmDialog";
 import {
   compactPrimaryActionClass,
-  fieldClass,
   ghostActionClass,
   iconActionClass,
   inlineActionClass,
   NoticeBar,
   PageFrame,
   PageHeader,
-  primaryActionClass,
-  quietActionClass,
   secondaryActionClass,
 } from "../components/PageFrame";
-
-const LAST_PARENT_KEY = "ccode.newProjectParent";
-
-function abbrevHome(path: string, home: string): string {
-  if (!home) return path;
-  const norm = (s: string) => s.replace(/\\/g, "/").replace(/\/+$/, "");
-  const p = norm(path);
-  const h = norm(home);
-  if (p === h) return "~";
-  if (p.startsWith(`${h}/`)) return `~${p.slice(h.length)}`;
-  return path;
-}
-
-/**
- * 「用这个团开项目」一键弹框（§25.3 #1–#2）：
- * 只问项目名 + 文件夹位置（工作方式按团定为科研、不问课题），开好直接进该项目的项目群。
- */
-function UseTeamNewProjectModal({
-  team,
-  submissionMode,
-  submissionRound,
-  onClose,
-  onDone,
-}: {
-  team: ExpertTeamViewModel;
-  submissionMode: SubmissionMode;
-  submissionRound: number;
-  onClose: () => void;
-  onDone: (projectPath: string) => void;
-}) {
-  const [name, setName] = useState("");
-  const [parent, setParent] = useState(() => {
-    try {
-      return localStorage.getItem(LAST_PARENT_KEY) ?? "";
-    } catch {
-      return "";
-    }
-  });
-  const [existingDir, setExistingDir] = useState<string | null>(null);
-  const [homeDir, setHomeDir] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    invoke<string>("home_dir").then(setHomeDir).catch(() => {});
-    invoke<string>("default_project_parent", { remembered: parent || null })
-      .then((dir) => setParent((cur) => cur || dir))
-      .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    if (!existingDir && !parent.trim()) {
-      setError("请先选一个存放项目的文件夹位置");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      let projectPath = existingDir;
-      if (!projectPath) {
-        projectPath = await invoke<string>("fs_create_dir", {
-          root: parent.trim(),
-          name: trimmed,
-        });
-        try {
-          localStorage.setItem(LAST_PARENT_KEY, parent.trim());
-        } catch {
-          /* 存不下不影响本次 */
-        }
-      }
-      await invoke<ProjectDto>("register_project", {
-        path: projectPath,
-        name: trimmed,
-      });
-      // 自动登记已有资料并写工作方式 + 关闭 opt-out
-      const read = await invoke<ProjectConfigReadDto>("read_project_config", {
-        path: projectPath,
-      });
-      const found = await invoke<DiscoveredResourceDto[]>("discover_resources", {
-        path: projectPath,
-      }).catch(() => [] as DiscoveredResourceDto[]);
-      const fresh = found.filter((d) => !d.exists);
-      await invoke("write_project_config", {
-        path: projectPath,
-        config: {
-          ...read.config,
-          workMode: "research",
-          pipelineOptOut: false,
-          resources: [
-            ...read.config.resources,
-            ...fresh.map((d) => ({
-              name: d.path.split(/[\\/]/).pop() ?? d.path,
-              path: d.path,
-              type: d.type,
-              readonly: false,
-              note: "",
-            })),
-          ],
-        },
-      });
-
-      if (team.source === "pack" && team.pack) {
-        const scriptsNote = importedScriptsNote(team.pack);
-        if (scriptsNote && !(await confirmDialog(scriptsNote, { confirmText: "看过了，继续" }))) {
-          setBusy(false);
-          return;
-        }
-        await addPackToProject({
-          projectPath,
-          pack: team.pack,
-          values: Object.fromEntries(team.pack.params.map((p) => [p.key, p.value])),
-          withTrigger: false,
-          scriptsReviewed: Boolean(scriptsNote),
-        });
-      } else {
-        await invoke("apply_pipeline_template", {
-          projectRoot: projectPath,
-          steps: team.steps,
-          projectSettings: team.projectSettings,
-          strategy: "replace",
-          topic: null,
-          submissionMode:
-            team.builtin?.id === "submission-rebuttal" ? submissionMode : null,
-          submissionRound:
-            team.builtin?.id === "submission-rebuttal" ? submissionRound : null,
-        });
-      }
-
-      const st = useAppStore.getState();
-      st.bumpProjectsVersion();
-      void st.loadProjects();
-      toast(`已用「${team.name}」建好项目「${trimmed}」`, "success");
-      onDone(projectPath);
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal open title={`用「${team.name}」开项目`} onClose={onClose} size="md">
-      <form onSubmit={submit} className="space-y-3">
-        <p className="text-xs text-l3">
-          会建一个科研项目并直接配好 {team.members.length} 位步骤负责人，开好进项目群后就能直接聊课题。
-        </p>
-        <input
-          className={fieldClass}
-          required
-          autoFocus
-          aria-label="项目名"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="项目名，比如：肠道菌群综述"
-        />
-        <div className="flex items-center gap-2 text-xs text-l3">
-          <span className="shrink-0">{existingDir ? "位置" : "建在"}</span>
-          <span
-            className="min-w-0 flex-1 truncate font-mono text-l2"
-            title={existingDir ?? parent}
-          >
-            {existingDir
-              ? abbrevHome(existingDir, homeDir)
-              : parent
-                ? `${abbrevHome(parent, homeDir)}/${name.trim() || "项目名"}`
-                : "请选择文件夹"}
-          </span>
-          <button
-            type="button"
-            onClick={() =>
-              void open({ directory: true, multiple: false }).then((dir) => {
-                if (typeof dir === "string" && dir.trim()) {
-                  setExistingDir(null);
-                  setParent(dir);
-                }
-              })
-            }
-            className="shrink-0 rounded-md px-2 py-1 text-xs text-l2 hover:bg-hover hover:text-l1"
-          >
-            更改位置…
-          </button>
-        </div>
-        {error && <NoticeBar tone="err">{error}</NoticeBar>}
-        <div className="flex items-center justify-end gap-2 pt-2">
-          <button
-            type="button"
-            className={`${quietActionClass} mr-auto`}
-            onClick={() =>
-              void open({ directory: true, multiple: false }).then((dir) => {
-                if (typeof dir === "string" && dir.trim()) {
-                  setExistingDir(dir);
-                  if (!name.trim()) {
-                    const base = dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
-                    if (base) setName(base);
-                  }
-                }
-              })
-            }
-          >
-            选已有文件夹…
-          </button>
-          <button type="button" onClick={onClose} className={secondaryActionClass}>
-            取消
-          </button>
-          <button type="submit" disabled={busy || !name.trim()} className={primaryActionClass}>
-            {busy ? "创建中…" : "创建并进入项目群"}
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
 
 /**
  * 「请进已有项目」选择弹框（§25.3 #3）：
  * 无流程的科研项目直接套上；已有流程的先确认替换（保留课题主题与资料登记）。
  */
-type TeamTargetDto = ProjectDto & { stepCount: number };
-
-/**
- * 把一个研究流程团请进已有项目（卡片「请进已有项目」与从侧栏「请专家团进来…」共用）：
- * 对话文件夹先改成科研再套流程；已有流程先确认替换。返回 false 表示用户取消。
- */
-async function applyTeamToProject(
-  team: ExpertTeamViewModel,
-  p: TeamTargetDto,
-  submissionMode: SubmissionMode,
-  submissionRound: number,
-): Promise<boolean> {
-  if (
-    p.stepCount > 0 &&
-    !(await confirmDialog(
-      `「${p.name}」已有 ${p.stepCount} 步研究流程。换成「${team.name}」会替换步骤表，但课题主题、资料登记与已有工作区文件都原样保留。继续？`,
-      { danger: true, confirmText: "替换流程" },
-    ))
-  ) {
-    return false;
-  }
-  const scriptsNote = team.source === "pack" && team.pack ? importedScriptsNote(team.pack) : null;
-  if (scriptsNote && !(await confirmDialog(scriptsNote, { confirmText: "看过了，继续" }))) {
-    return false;
-  }
-  if (teamChoiceOf(p.workMode) === "chat") {
-    await invoke("set_work_mode", { projectRoot: p.path, mode: "research" });
-  }
-  if (team.source === "pack" && team.pack) {
-    await addPackToProject({
-      projectPath: p.path,
-      pack: team.pack,
-      values: Object.fromEntries(team.pack.params.map((x) => [x.key, x.value])),
-      withTrigger: false,
-      scriptsReviewed: Boolean(scriptsNote),
-    });
-  } else {
-    await invoke("apply_pipeline_template", {
-      projectRoot: p.path,
-      steps: team.steps,
-      projectSettings: team.projectSettings,
-      strategy: "replace",
-      topic: null,
-      submissionMode: team.builtin?.id === "submission-rebuttal" ? submissionMode : null,
-      submissionRound: team.builtin?.id === "submission-rebuttal" ? submissionRound : null,
-    });
-  }
-  useAppStore.getState().bumpProjectsVersion();
-  toast(`已把「${team.name}」请进「${p.name}」`, "success");
-  return true;
-}
-
-async function readTeamTarget(p: ProjectDto): Promise<TeamTargetDto> {
-  const read = await invoke<ProjectConfigReadDto>("read_project_config", { path: p.path }).catch(
-    () => null,
-  );
-  return { ...p, stepCount: read?.config.steps.length ?? 0 };
-}
-
 function ApplyTeamToExistingModal({
   team,
   submissionMode,
@@ -455,7 +173,6 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
   const [detailClosed, setDetailClosed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [newProjectTeam, setNewProjectTeam] = useState<ExpertTeamViewModel | null>(null);
   const [existingProjectTeam, setExistingProjectTeam] = useState<ExpertTeamViewModel | null>(null);
 
   const builtinTeams = useMemo(
@@ -555,6 +272,11 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     } catch (reason) {
       setError(String(reason));
     }
+  }
+
+  /** 「用这个团开项目」：打开同一个新建项目弹框，预选研究流程团与这一套（2026-12-04 两个弹框合一） */
+  function openTeamNewProject(team: ExpertTeamViewModel) {
+    openNewProject({ workMode: "research", teamId: team.id, submissionMode, submissionRound });
   }
 
   function enterProjectGroup(projectPath: string) {
@@ -793,7 +515,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                         <>
                           <button
                             type="button"
-                            onClick={() => setNewProjectTeam(team)}
+                            onClick={() => openTeamNewProject(team)}
                             className={compactPrimaryActionClass}
                           >
                             用这个团开项目
@@ -831,7 +553,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                 const vm = buildPackTeam(pack);
                 setDetailClosed(false);
                 setSelectedId(vm.id);
-                setNewProjectTeam(vm);
+                openTeamNewProject(vm);
               }}
               onError={setError}
               onNotice={setNotice}
@@ -976,7 +698,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                 <>
                   <button
                     type="button"
-                    onClick={() => setNewProjectTeam(selectedTeam)}
+                    onClick={() => openTeamNewProject(selectedTeam)}
                     className={compactPrimaryActionClass}
                   >
                     用这个团开项目
@@ -1004,19 +726,6 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           </aside>
         )}
       </div>
-
-      {newProjectTeam && (
-        <UseTeamNewProjectModal
-          team={newProjectTeam}
-          submissionMode={submissionMode}
-          submissionRound={submissionRound}
-          onClose={() => setNewProjectTeam(null)}
-          onDone={(path) => {
-            setNewProjectTeam(null);
-            enterProjectGroup(path);
-          }}
-        />
-      )}
 
       {existingProjectTeam && (
         <ApplyTeamToExistingModal

@@ -10,6 +10,7 @@ import {
   ClipboardCheck,
   Copy,
   Eraser,
+  FolderOpen,
   GitPullRequest,
   Link,
   LocateFixed,
@@ -123,10 +124,7 @@ import { CodingTeamFrame } from "../components/CodingTeamView";
 import CodingProjectView, {
   prefetchCodingOverview,
 } from "../components/CodingProjectView";
-import {
-  WORK_MODE_HINT,
-  normalizeWorkMode,
-} from "../work-mode";
+import { normalizeWorkMode } from "../work-mode";
 import {
   TEAM_CHOICE_LABEL,
   lockTeamFromConfig,
@@ -146,6 +144,9 @@ import {
   type ProjectSurfaceTab,
 } from "../project-surface";
 import { hasPipelineGroup } from "../project-group";
+import ProjectTeamPicker from "../components/ProjectTeamPicker";
+import { applyTeamToProject, listResearchTeams } from "../team-apply";
+import type { ExpertTeamViewModel } from "../expert-teams";
 import ProjectGroupView from "../components/ProjectGroupView";
 import GoalsTeamView, { GoalsTeamFrame } from "../components/GoalsTeamView";
 import ProjectSchedulesView from "../components/ProjectSchedulesView";
@@ -185,26 +186,33 @@ function fireHelpNotification(sourceCount: number) {
   });
 }
 
-/** 添加项目：选目录后填名称并选工作方式（科研 / 编程 / 工作）。
- *  path 为 null = 「新建项目」：不弹系统选目录窗，填名字 + 位置（默认「文档」），提交时先建文件夹再走同一套注册 */
+/** 添加项目：顶上选请谁来做（只要对话 / 研究流程团 / 编程团 / 办公团，2026-12-04 用户「弹框里就选团」），下面名字与位置。
+ *  path 为 null = 「新建项目」：不弹系统选目录窗，填名字 + 位置（默认「文档」），提交时先建文件夹再走同一套注册；
+ *  选了研究流程团就在注册后直接套上那一套（专家团页「用这个团开项目」也开这一个弹框，预选好） */
 function AddProjectModal({
   path: pickedPath,
   existingMode,
   initialMode,
   initialSkipTemplate = false,
+  initialTeamId = null,
+  submission = { mode: "initial", round: 1 },
   onClose,
   onPickExisting,
   onRegistered,
 }: {
   path: string | null;
-  /** 新建弹窗底部「添加已有文件夹…」选好了目录：宿主换成添加那一份（2026-11-16 两条路并进一个弹窗） */
-  onPickExisting?: (path: string) => void;
+  /** 新建弹窗底部「添加已有文件夹…」选好了目录：宿主换成添加那一份（2026-11-16 两条路并进一个弹窗），带上已选的团 */
+  onPickExisting?: (path: string, keep: { mode: TeamChoice; teamId: string | null }) => void;
   /** 已注册项目的专家团（work_mode 原值）；有值则照旧不改 */
   existingMode: TeamChoice | null;
   /** 从专家团页「编程团 / 办公团 / 只要对话」小卡进来时预选的团 */
   initialMode?: TeamChoice | null;
   /** 从「不套流程」进来时直接跳过套研究流程 */
   initialSkipTemplate?: boolean;
+  /** 预选的研究流程团（专家团页「用这个团开项目」） */
+  initialTeamId?: string | null;
+  /** 投稿与返修那一套的初投 / 返修与轮次（专家团页上选的） */
+  submission?: { mode: "initial" | "revision"; round: number };
   onClose: () => void;
   onRegistered: (
     project: ProjectDto,
@@ -212,6 +220,8 @@ function AddProjectModal({
     mode: TeamChoice,
     skipTemplate: boolean,
     pickTemplateNow?: boolean,
+    /** 已套上的研究流程团名 */
+    appliedTeam?: string,
   ) => void;
 }) {
   const depCheck = useAppStore((s) => s.depCheck);
@@ -249,6 +259,22 @@ function AddProjectModal({
   const [mode, setMode] = useState<TeamChoice>(existingMode ?? initialMode ?? "chat");
   const [modeLocked, setModeLocked] = useState(existingMode != null);
   void initialSkipTemplate;
+  const [teams, setTeams] = useState<ExpertTeamViewModel[]>([]);
+  const [teamId, setTeamId] = useState<string | null>(initialTeamId);
+  useEffect(() => {
+    let stale = false;
+    void listResearchTeams(submission.mode, submission.round).then((list) => {
+      if (stale) return;
+      setTeams(list);
+      setTeamId((cur) => (cur && list.some((t) => t.id === cur) ? cur : (list[0]?.id ?? null)));
+    });
+    return () => {
+      stale = true;
+    };
+    // 只在打开时读一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const team = teams.find((t) => t.id === teamId) ?? null;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -399,12 +425,24 @@ function AddProjectModal({
         );
         return;
       }
+      let appliedTeam: string | undefined;
+      if (chosen === "research" && !skipTemplate && team) {
+        const ok = await applyTeamToProject(
+          team,
+          { ...project, workMode: "research", stepCount: 0 },
+          submission.mode,
+          submission.round,
+          { quiet: true },
+        );
+        if (ok) appliedTeam = team.name;
+      }
       onRegistered(
         project,
         { added: autoAdded, total: totalResources },
         chosen,
         skipTemplate,
         false,
+        appliedTeam,
       );
     } catch (reason) {
       setError(String(reason));
@@ -417,8 +455,15 @@ function AddProjectModal({
     <Modal open title={creating ? "新建项目" : "添加项目"} onClose={onClose} size="md">
       <form onSubmit={submit}>
         <h2 className="sr-only">{creating ? "新建项目" : "添加项目"}</h2>
-        {/* 2026-11-16 用户要简洁：名字为主，不另写「项目名」小标题与「也是文件夹名」——下面那行路径随输入变，本身就说明了；
-            工作方式三张卡收成一排分段按钮，只写选中那个的一句说明 */}
+        {/* 2026-12-04 用户给参考稿「简约风格」：顶上一排铺满的分段控件选请谁来做、一句说明，下面名字与位置，不写大段说明。
+            文件夹已定了团（档案卡里有）就只写一句照旧 */}
+        {modeLocked ? (
+          <p className="mb-4 text-xs text-l3">这个文件夹已是「{TEAM_CHOICE_LABEL[mode]}」，加进来照旧。</p>
+        ) : (
+          <div className="mb-4">
+            <ProjectTeamPicker mode={mode} onMode={setMode} teams={teams} teamId={teamId} onTeam={setTeamId} />
+          </div>
+        )}
         <input
           className={fieldClass}
           required
@@ -431,7 +476,7 @@ function AddProjectModal({
         />
         {creating ? (
           <>
-          <div className={`${syncProvider && !createdPath ? "mb-1" : "mb-4"} mt-1.5 flex items-center gap-2 text-xs text-l3`}>
+          <div className={`${syncProvider && !createdPath ? "mb-1" : ""} mt-1.5 flex items-center gap-2 text-xs text-l3`}>
             <span className="shrink-0">建在</span>
             {/* 截断只截父目录，末段（项目名）恒可见；没填名字时末段是浅灰「项目名」占位，不用「…」（像被截断） */}
             <span
@@ -466,38 +511,31 @@ function AddProjectModal({
             )}
           </div>
           {!createdPath && cloudSyncHint(syncProvider) && (
-            <p className="mb-4 text-micro text-warn-text">{cloudSyncHint(syncProvider)}</p>
+            <p className="text-micro text-warn-text">{cloudSyncHint(syncProvider)}</p>
           )}
           </>
         ) : (
           <p
-            className="mb-4 mt-1.5 truncate font-mono text-xs text-l3"
+            className="mt-1.5 truncate font-mono text-xs text-l3"
             title={path}
           >
             {path}
           </p>
         )}
-        {/* 不再问工作方式（附录 B）：只写一句这次加进来是什么 */}
-        <p className="text-xs text-l3">
-          {modeLocked
-            ? `这个文件夹已是「${TEAM_CHOICE_LABEL[mode]}」，加进来照旧。`
-            : mode === "chat"
-              ? "加进来是一个装对话的文件夹，和普通客户端的项目一样。要研究流程、编程或办公的项目页，之后到专家团页请一个团进来。"
-              : `会请「${TEAM_CHOICE_LABEL[mode]}」进来：${WORK_MODE_HINT[mode === "office" ? "office" : mode === "coding" ? "coding" : "research"]}`}
-        </p>
         {error && <NoticeBar tone="err" className="mt-3">{error}</NoticeBar>}
         <div className="mt-5 flex items-center justify-end gap-2">
           {creating && !createdPath && onPickExisting && (
             <button
               type="button"
-              className={`${quietActionClass} mr-auto`}
+              className={`${quietActionClass} -ml-3 mr-auto gap-1.5`}
               title="文献、数据或稿子已经在一个文件夹里：选它登记成项目，Mesa 自动认出里面的文献和数据"
               onClick={() =>
                 void open({ directory: true, multiple: false }).then((dir) => {
-                  if (typeof dir === "string" && dir.trim()) onPickExisting(dir);
+                  if (typeof dir === "string" && dir.trim()) onPickExisting(dir, { mode, teamId });
                 })
               }
             >
+              <FolderOpen size={14} strokeWidth={1.8} aria-hidden="true" />
               添加已有文件夹…
             </button>
           )}
@@ -1443,6 +1481,9 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   const [newProjectPreset, setNewProjectPreset] = useState<{
     workMode?: TeamChoice;
     skipTemplate?: boolean;
+    teamId?: string | null;
+    submissionMode?: "initial" | "revision";
+    submissionRound?: number;
   } | null>(null);
   // 「新建项目…」的一次性请求：打开新建弹窗（不弹系统选目录窗）
   const newProjectOpenReq = useAppStore((s) => s.newProjectOpenReq);
@@ -1455,6 +1496,9 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
         ? {
             workMode: newProjectOpenReq.workMode,
             skipTemplate: newProjectOpenReq.skipTemplate,
+            teamId: newProjectOpenReq.teamId ?? null,
+            submissionMode: newProjectOpenReq.submissionMode,
+            submissionRound: newProjectOpenReq.submissionRound,
           }
         : null,
     );
@@ -3455,13 +3499,18 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
       {(addProjectPath || creatingProject) && createPortal(
         <AddProjectModal
           // 新建弹窗里选了已有文件夹：换 key 重挂成添加那一份（名字从文件夹名预填、读它的档案卡）
-          key={addProjectPath ?? `new:${newProjectPreset?.workMode ?? "research"}:${newProjectPreset?.skipTemplate ? "1" : "0"}`}
+          key={addProjectPath ?? `new:${newProjectPreset?.workMode ?? "chat"}:${newProjectPreset?.teamId ?? ""}:${newProjectPreset?.skipTemplate ? "1" : "0"}`}
           path={addProjectPath}
           initialMode={newProjectPreset?.workMode ?? null}
           initialSkipTemplate={Boolean(newProjectPreset?.skipTemplate)}
-          onPickExisting={(dir) => {
+          initialTeamId={newProjectPreset?.teamId ?? null}
+          submission={{
+            mode: newProjectPreset?.submissionMode ?? "initial",
+            round: newProjectPreset?.submissionRound ?? 1,
+          }}
+          onPickExisting={(dir, keep) => {
             setCreatingProject(false);
-            setNewProjectPreset(null);
+            setNewProjectPreset((cur) => ({ ...cur, workMode: keep.mode, teamId: keep.teamId }));
             setAddProjectPath(dir);
           }}
           onClose={() => {
@@ -3478,12 +3527,14 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                 )
               : null
           }
-          onRegistered={(project, scan, mode, skipTemplate, pickTemplateNow) => {
+          onRegistered={(project, scan, mode, skipTemplate, pickTemplateNow, appliedTeam) => {
             setAddProjectPath(null);
             setCreatingProject(false);
+            setNewProjectPreset(null);
             const returnTabId = newProjectReturnRef.current;
             newProjectReturnRef.current = null;
-            if (returnTabId) {
+            // 从聊天标签新建且只要对话：回到那个标签接着聊；请了团就去它的项目页
+            if (returnTabId && mode === "chat") {
               // 回到发起的标签，目录换成新项目；流程模板之后在项目页挑（科研项目无步骤时项目页有选模板入口）
               const s = useAppStore.getState();
               s.setProjectPaths([
@@ -3493,12 +3544,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
               s.bumpProjectsVersion();
               s.setTabCwdReq({ tabId: returnTabId, cwd: project.path });
               s.setPage("terminal");
-              toast(
-                mode === "chat"
-                  ? `已新建「${project.name}」，在这里接着聊；要研究流程、编程或办公的项目页，到专家团页请一个团进来`
-                  : `已新建「${project.name}」，在这里接着聊`,
-                "success",
-              );
+              toast(`已新建「${project.name}」，在这里接着聊`, "success");
               return;
             }
             if (mode === "chat") {
@@ -3539,14 +3585,25 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                   : "";
             // 新建科研项目不报「已添加」：下面目标空态就在问「这次想完成什么」、给了套流程入口，再说一遍是重复（2026-11-16 用户）；
             // 添加已有文件夹扫到文献 / 数据时才报扫描结果
-            const notice = skipTemplate
-              ? `已更新「${project.name}」${tail}`
-              : mode === "research"
-                ? tail
-                  ? `已添加为科研项目${tail}`
-                  : null
-                : `已添加，请进了「${TEAM_CHOICE_LABEL[mode]}」${tail}`;
+            const notice = appliedTeam
+              ? `已请「${appliedTeam}」进「${project.name}」${tail}`
+              : skipTemplate
+                ? `已更新「${project.name}」${tail}`
+                : mode === "research"
+                  ? tail
+                    ? `已添加为科研项目${tail}`
+                    : null
+                  : `已添加，请进了「${TEAM_CHOICE_LABEL[mode]}」${tail}`;
             setNotice(notice);
+            if (appliedTeam) {
+              // 套上了流程：落到项目群页签（同 TemplatePickModal 套用后）
+              try {
+                localStorage.setItem(projectSurfaceStorageKey(project.path), "group");
+              } catch {
+                /* 存储不可用只影响本次 */
+              }
+              setProjectSurfaceTabs((cur) => ({ ...cur, [project.path]: "group" }));
+            }
             if (pickTemplateNow) {
               setTemplatePick({ path: project.path, name: project.name });
             }

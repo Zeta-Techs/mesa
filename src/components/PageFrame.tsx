@@ -407,6 +407,7 @@ export function SegTabs<T extends string>({
   variant = "pill",
   size = "md",
   wrap = false,
+  fill = false,
 }: {
   items: readonly { id: T; label: ReactNode }[];
   value: T;
@@ -418,6 +419,8 @@ export function SegTabs<T extends string>({
   size?: "md" | "sm";
   /** 窄卡片里选项较多时允许换行折行，避免右侧标签被卡片裁掉 */
   wrap?: boolean;
+  /** boxed 铺满整行、各格等分（弹框顶上的主选择，如新建项目「请谁来做」） */
+  fill?: boolean;
 }) {
   const selectedIndex = items.findIndex((item) => item.id === value);
   const boxed = variant === "boxed";
@@ -461,7 +464,7 @@ export function SegTabs<T extends string>({
       data-sliding={boxed && indicator ? "true" : undefined}
       className={`${
         boxed
-          ? `ccode-seg-boxed inline-flex items-center ${size === "sm" ? "is-sm" : ""} ${wrap ? "max-w-full flex-wrap" : ""}`
+          ? `ccode-seg-boxed ${fill ? "is-fill flex w-full" : "inline-flex"} items-center ${size === "sm" ? "is-sm" : ""} ${wrap ? "max-w-full flex-wrap" : ""}`
           : `flex items-center gap-1 ${wrap ? "flex-wrap" : ""}`
       } ${className}`}
       role="tablist"
@@ -508,7 +511,7 @@ export function SegTabs<T extends string>({
           onClick={() => onChange(item.id)}
           className={
             boxed
-              ? `ccode-seg-boxed-item flex items-center whitespace-nowrap text-xs transition-colors ${wrap ? "max-w-full" : ""}`
+              ? `ccode-seg-boxed-item flex items-center whitespace-nowrap text-xs transition-colors ${wrap ? "max-w-full" : ""} ${fill ? "min-w-0 flex-1 justify-center gap-1.5" : ""}`
               : `flex h-7 items-center rounded-full px-3 text-xs transition-colors ${
                   value === item.id ? "bg-seg-sel text-l1" : "text-l3 hover:text-l1"
                 }`
