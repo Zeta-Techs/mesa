@@ -22,6 +22,7 @@ const bundle = await build({
       export {default as ChatSearch} from './src/components/ChatSearch';
       export {default as Picker} from './src/components/ChatProjectPicker';
       export {useAppStore} from './src/store';
+      export {subscribeToasts} from './src/toast';
       export {loadImageUrl, cachedImageUrl} from './src/image-cache';`,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -188,6 +189,7 @@ async function mount() {
     Picker,
     ChatSearch,
     useAppStore,
+    subscribeToasts,
     loadImageUrl,
     cachedImageUrl,
   } = compiled.exports;
@@ -203,7 +205,7 @@ async function mount() {
   };
   const click = (text: string) => act(async () => button(text).click());
   return {
-    h, act, el, host, render, button, click, Badge, Menu, Decision, Conversation, Composer, ContextRing, ChatQuotaRing, useComposerMeterPreview, Picker, ChatSearch, useAppStore, loadImageUrl, cachedImageUrl,
+    h, act, el, host, render, button, click, Badge, Menu, Decision, Conversation, Composer, ContextRing, ChatQuotaRing, useComposerMeterPreview, Picker, ChatSearch, useAppStore, subscribeToasts, loadImageUrl, cachedImageUrl,
     close: async () => {
       await act(async () => root.unmount());
       dom.window.close();
@@ -1461,25 +1463,25 @@ test("输入框方案 A 打字随行光学刻度尺与 1.8s 沿框完全访问�
     await ui.act(async () => ctxBtn.click());
     assert.equal(document.querySelector('[role="dialog"][aria-label="上下文"]'), null, "再次点击收起详情卡");
 
-    // 悬停钱包圆环：上方刻度尺切到钱包余额、剩余百分比与总额，且不弹出详情卡
+    // 悬停钱包圆环：上方刻度尺切到预付钱包纯余额与三色状态（未设参考满额时不造假百分比），且不弹出详情卡
     await ui.act(async () => {
       walletBtn.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
     });
     assert.equal(dock.getAttribute("data-inspecting"), "1");
     assert.equal(dock.getAttribute("data-meter-kind"), "wallet");
-    assert.match(dock.querySelector("[data-aura-hud='1']")?.textContent ?? "", /Zeta 余额 \$9\.20（剩余 18%）。*总额 \$50\.00|Zeta 余额 \$9\.20（剩余 18%）.*总额 \$50\.00/);
+    assert.match(dock.querySelector("[data-aura-hud='1']")?.textContent ?? "", /Zeta 余额 \$9\.20.*余额偏低.*点击可设参考满额/);
     assert.equal(document.querySelector('[role="dialog"][aria-label="当前账号余量详情"]'), null, "悬停不弹钱包详情卡");
 
-    // 点击钱包圆环：弹出钱包详情卡，内含剩余百分比与总额；切「隐藏金额」后底栏仍显示剩余百分比而非光环
+    // 点击钱包圆环：弹出钱包详情卡（纯余额模式提示可设参考满额）；切「隐藏金额」后底栏改显状态词而非假百分比
     await ui.act(async () => walletBtn.click());
     const walletDialog = document.querySelector('[role="dialog"][aria-label="当前账号余量详情"]');
     assert.ok(walletDialog, "点击才展开钱包详情卡");
-    assert.match(walletDialog.textContent ?? "", /剩余 18%/);
-    assert.match(walletDialog.textContent ?? "", /总额 \$50\.00/);
+    assert.match(walletDialog.textContent ?? "", /\$9\.20/);
+    assert.match(walletDialog.textContent ?? "", /设参考满额/);
     const eyeBtn = walletDialog.querySelector<HTMLButtonElement>('button[aria-label*="隐藏金额"]');
     assert.ok(eyeBtn, "钱包详情卡有切换隐藏金额按钮");
     await ui.act(async () => eyeBtn.click());
-    assert.match(walletBtn.textContent ?? "", /余额.*18%/, "隐藏具体金额后底栏改显剩余百分比，不留无字空环");
+    assert.match(walletBtn.textContent ?? "", /余额.*偏低/, "纯余额模式隐藏具体金额后底栏改显状态词，不画假百分比");
     const eyeRestoreBtn = walletDialog.querySelector<HTMLButtonElement>('button[aria-label*="显示余额数字"]');
     assert.ok(eyeRestoreBtn);
     await ui.act(async () => eyeRestoreBtn.click());
@@ -1492,7 +1494,9 @@ test("输入框方案 A 打字随行光学刻度尺与 1.8s 沿框完全访问�
     });
     assert.equal(dock.getAttribute("data-typing"), "1", "移开圆环后自动恢复打字随行刻度");
 
-    // 打字态下点击「隐藏特效 ×」：关闭打字随行刻度并持久化，同时悬停上下文仍可呼出上方刻度尺
+    // 打字态下点击「隐藏特效 ×」：关闭打字随行刻度并持久化，不弹多余提示与撤销弹窗；悬停上下文仍可呼出上方刻度尺
+    const emittedToasts: string[] = [];
+    const offToast = ui.subscribeToasts((n: { message: string }) => emittedToasts.push(n.message));
     const closeBtn = dock.querySelector<HTMLButtonElement>("[data-aura-close='1']");
     assert.ok(closeBtn, "打字态顶边存在「隐藏特效 ×」简约关闭钮");
     assert.match(closeBtn.textContent ?? "", /隐藏特效/);
@@ -1500,8 +1504,10 @@ test("输入框方案 A 打字随行光学刻度尺与 1.8s 沿框完全访问�
     await ui.act(async () => {
       await Promise.resolve();
     });
+    offToast();
 
     assert.deepEqual(ui.host.settingsPatches, [{ composerEffect: false }]);
+    assert.deepEqual(emittedToasts, [], "关闭输入框特效当场可见，不应再弹右下角通知或撤销弹窗");
     assert.equal(dock.getAttribute("data-aura"), "off");
     assert.equal(dock.hasAttribute("data-typing"), false, "关闭特效后打字不再显示随行刻度");
     assert.equal(dock.querySelector("[data-aura-close='1']"), null);

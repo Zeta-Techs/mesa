@@ -1361,7 +1361,6 @@ export default function ProjectAgentsView({
                           id: exp.id,
                         })
                           .then(() => {
-                            toast(`已将「${exp.name}」移出本项目`, "info");
                             void loadExperts();
                           })
                           .catch((r) => toast(`移除失败：${String(r)}`, "error"));

@@ -194,6 +194,7 @@ const uiBundle = await build({
       export { createElement, act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as ChatBranchPicker } from './src/components/ChatBranchPicker';
+      export { subscribeToasts } from './src/toast';
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -270,11 +271,13 @@ test("ChatBranchPicker UI：切换已有工作树、本地分支建工作树、�
     },
   });
 
-  const { createElement, act, createRoot, ChatBranchPicker } = loadUiMod();
+  const { createElement, act, createRoot, ChatBranchPicker, subscribeToasts } = loadUiMod();
   const doc = dom.window.document;
   const rootEl = doc.getElementById("root")!;
   const root = createRoot(rootEl);
   const picked: Array<{ wt: string; repo: string }> = [];
+  const emittedToasts: string[] = [];
+  const offToast = subscribeToasts((n: { message: string }) => emittedToasts.push(n.message));
   const resolvedRepos: Array<string | null> = [];
 
   try {
@@ -359,11 +362,13 @@ test("ChatBranchPicker UI：切换已有工作树、本地分支建工作树、�
     );
     assert.ok(fromBaseCreate, "留空应自动起 chat/ 分支名走 fromBase 建树");
     assert.deepEqual(fromBaseCreate.args.source, { kind: "fromBase" });
+    assert.deepEqual(emittedToasts, [], "创建并切换工作树芯片当场变化，不弹多余右下角提示");
 
     await act(async () => {
       root.unmount();
     });
   } finally {
+    offToast();
     for (const [key, desc] of restore) {
       if (desc) Object.defineProperty(globalThis, key, desc);
       else delete (globalThis as Record<string, unknown>)[key];
@@ -408,11 +413,13 @@ test("ChatBranchPicker UI：主目录不给删除按钮，关联工作树支持�
     },
   });
 
-  const { createElement, act, createRoot, ChatBranchPicker } = loadUiMod();
+  const { createElement, act, createRoot, ChatBranchPicker, subscribeToasts } = loadUiMod();
   const doc = dom.window.document;
   const rootEl = doc.getElementById("root")!;
   const root = createRoot(rootEl);
   const picked: Array<{ wt: string; repo: string }> = [];
+  const emittedToasts: string[] = [];
+  const offToast = subscribeToasts((n: { message: string }) => emittedToasts.push(n.message));
 
   try {
     // 当前就在关联工作树 fix/login 里
@@ -499,11 +506,13 @@ test("ChatBranchPicker UI：主目录不给删除按钮，关联工作树支持�
     assert.ok(dirtyCall);
     assert.equal(dirtyCall.args.deleteBranch, true);
     assert.equal(dirtyCall.args.force, true);
+    assert.deepEqual(emittedToasts, [], "删除工作树成功直接从列表消失，不弹多余右下角提示");
 
     await act(async () => {
       root.unmount();
     });
   } finally {
+    offToast();
     for (const [key, desc] of restore) {
       if (desc) Object.defineProperty(globalThis, key, desc);
       else delete (globalThis as Record<string, unknown>)[key];

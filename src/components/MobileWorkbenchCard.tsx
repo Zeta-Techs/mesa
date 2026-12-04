@@ -69,7 +69,6 @@ export default function MobileWorkbenchCard() {
     try {
       const next = await invoke<MobileWorkbenchStatusDto>("mobile_workbench_status");
       applyStatus(next);
-      if (!silent) toast("已刷新状态", "info");
     } catch (err) {
       if (!silent) toast(String(err), "error");
     }

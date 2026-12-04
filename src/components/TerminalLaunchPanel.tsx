@@ -22,7 +22,7 @@ import ChatProjectPicker, { type DirPick } from "./ChatProjectPicker";
 import ChatBranchPicker from "./ChatBranchPicker";
 import ChatQuotaRing from "./ChatQuotaRing";
 import { AgentMark } from "./RelayPicker";
-import ComposerAura, { disableComposerEffectWithToast, useComposerMeterPreview } from "./ComposerAura";
+import ComposerAura, { disableComposerEffect, useComposerMeterPreview } from "./ComposerAura";
 import { FULL_ACCESS_SURGE_MS } from "../composer-aura";
 import { useAppStore } from "../store";
 import type { LaunchPickState, NativePermissionMode } from "../pages/TerminalPage";
@@ -400,7 +400,7 @@ export default function TerminalLaunchPanel({
           toneFlash={toneFlash}
           typingText={promptText}
           meterPreview={composerMeterPreview}
-          onDisable={disableComposerEffectWithToast}
+          onDisable={disableComposerEffect}
         >
         <div
           data-tone={

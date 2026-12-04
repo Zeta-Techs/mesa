@@ -19,7 +19,6 @@ import { useAppStore } from "../store";
 import { usePhoneDropStore } from "../phone-drop-store";
 import { usePromptStore } from "../prompt-store";
 import { isLightTheme } from "../themes";
-import { toast } from "../toast";
 import {
   resolveCurrentAssistantTarget,
   toastNoAssistantProject,
@@ -212,7 +211,6 @@ export default function TopbarQuickActions({
           themeFollowSystem: false,
           ...(next.customFallback ? { customThemeCardId: "" } : {}),
         });
-        toast(next.toLight ? "已切到浅色外观" : "已切到深色外观", "info");
         return;
       }
       case "prompts":

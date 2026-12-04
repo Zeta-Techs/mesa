@@ -1373,7 +1373,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       });
       void useAppStore.getState().loadSessions(true);
       setRenameModal(null);
-      toast(nextTitle ? "已重命名对话" : "已恢复默认标题", "success");
     } catch (e) {
       toast(`重命名失败：${String(e)}`, "error");
       setRenameModal((cur) => (cur ? { ...cur, saving: false } : null));

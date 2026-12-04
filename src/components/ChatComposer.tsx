@@ -52,7 +52,7 @@ import { applyPrompt, filterPrompts, promptLabel, promptPreview, type PromptItem
 import { usePromptStore } from "../prompt-store";
 import { useAppStore } from "../store";
 import { parseBtwInput } from "../chat-aside";
-import ComposerAura, { disableComposerEffectWithToast } from "./ComposerAura";
+import ComposerAura, { disableComposerEffect } from "./ComposerAura";
 import { FULL_ACCESS_SURGE_MS, type ComposerMeterPreview } from "../composer-aura";
 import {
   clearComposerDraft,
@@ -1355,7 +1355,7 @@ export default function ChatComposer({
           hasQueue={Boolean(queueTray)}
           typingText={value}
           meterPreview={meterPreview}
-          onDisable={disableComposerEffectWithToast}
+          onDisable={disableComposerEffect}
           above={
             <>
               {queueTray}

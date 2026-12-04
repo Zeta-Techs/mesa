@@ -82,7 +82,6 @@ export default function DelegationSettings({
       });
       setCfg(saved);
       onChanged?.();
-      toast(saved.paused ? "已暂停本项目自动流转" : "已恢复按授权清单自动处理", "info");
     } catch (reason) {
       toast(`切换暂停自动失败：${String(reason)}`, "error");
     } finally {

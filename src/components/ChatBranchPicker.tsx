@@ -14,7 +14,6 @@ import {
 import type { CodingOpDto, CodingOverviewDto } from "../types";
 import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
 import { pathWithin, samePath } from "../path-utils";
-import { toast } from "../toast";
 import {
   buildBranchPickerModel,
   shouldLoadBranchPicker,
@@ -247,11 +246,6 @@ export default function ChatBranchPicker({
       setNewOpen(false);
       setNewBranchInput("");
       onPickWorktree(wtPath, overview.repoPath);
-      toast(
-        source.kind === "local"
-          ? `已为「${branch}」创建工作树并切换，主文件夹保持不动`
-          : `已从 ${overview.baseBranch} 创建新工作树「${branch}」`,
-      );
     } catch (err) {
       setCreateError({ text: `创建工作树失败：${String(err)}` });
     } finally {
@@ -299,11 +293,6 @@ export default function ChatBranchPicker({
       if (!failed) {
         setRemoveTarget(null);
         setRemoveDeleteBranch(false);
-        toast(
-          deleteBranch
-            ? `已删除工作树及分支「${target.branch}」`
-            : `已删除工作树「${target.branch}」`,
-        );
       } else {
         if (!stillExists) {
           setRemoveTarget(null);

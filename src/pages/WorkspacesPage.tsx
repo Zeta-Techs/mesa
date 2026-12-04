@@ -3544,7 +3544,6 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
               s.bumpProjectsVersion();
               s.setTabCwdReq({ tabId: returnTabId, cwd: project.path });
               s.setPage("terminal");
-              toast(`已新建「${project.name}」，在这里接着聊`, "success");
               return;
             }
             if (mode === "chat") {

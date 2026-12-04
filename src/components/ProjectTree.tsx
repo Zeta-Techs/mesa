@@ -695,7 +695,6 @@ export default function ProjectTree({
           .sessions.map((x) => (x.agent === s.agent && x.sessionId === s.sessionId ? { ...x, stepName } : x)),
       });
       void useAppStore.getState().loadSessions(true);
-      toast(stepName ? `已放进「${stepName}」` : `已移出「${s.stepName}」`);
     } catch (reason) {
       toast(`${stepName ? "放进步骤" : "移出步骤"}失败：${String(reason)}`, "error");
     }

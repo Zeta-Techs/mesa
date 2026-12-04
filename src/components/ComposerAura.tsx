@@ -10,31 +10,16 @@ import {
   type ComposerMeterPreview,
 } from "../composer-aura";
 import { useAppStore } from "../store";
-import { toast } from "../toast";
 
 /** 悬停离开时的短防抖（毫秒）：鼠标在「上下文」与「用量/钱包」圆环间横移时丝滑衔接、不闪烁 */
 const METER_CLEAR_DELAY_MS = 120;
 
-/** 快捷关闭打字随行刻度特效（持久化至设置，并提供一键撤销提示） */
-export function disableComposerEffectWithToast(): void {
+/** 快捷关闭打字随行刻度特效（持久化至设置，当场生效不弹多余提示与撤销） */
+export function disableComposerEffect(): void {
   void useAppStore
     .getState()
     .updateSettings({ composerEffect: false })
     .catch(() => {});
-  toast("已关闭打字刻度特效（悬停用量仍可预览），可在「设置 → 外观」重新开启", "info", {
-    key: "composer-effect-toggle",
-    actions: [
-      {
-        label: "撤销",
-        onClick: () => {
-          void useAppStore
-            .getState()
-            .updateSettings({ composerEffect: true })
-            .catch(() => {});
-        },
-      },
-    ],
-  });
 }
 
 /**

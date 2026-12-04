@@ -155,7 +155,7 @@ import PromptManager from "./components/PromptManager";
 import { usePhoneDropEvents, usePhoneDropStore } from "./phone-drop-store";
 import { phonePendingCount } from "./phone-drop";
 import { toast } from "./toast";
-import { formatUiZoom, normalizeUiZoom, stepUiZoom, uiZoomKeyDirection, UI_ZOOM_DEFAULT } from "./ui-zoom";
+import { normalizeUiZoom, stepUiZoom, uiZoomKeyDirection, UI_ZOOM_DEFAULT } from "./ui-zoom";
 import { isCancellationRejection } from "./diagnostics";
 import { browserIdleScheduler, preloadInIdle } from "./idle-preload";
 import { FEEDBACK_PREFILL_EVENT, type FeedbackPrefill } from "./feedback";
@@ -1578,28 +1578,10 @@ function App() {
   const setUiZoomStep = useCallback((dir: 1 | -1) => {
     const cur = uiZoomRef.current ?? UI_ZOOM_DEFAULT;
     const next = stepUiZoom(cur, dir);
-    if (next === cur) {
-      toast(`界面大小已经是${dir > 0 ? "最大" : "最小"}（${formatUiZoom(next)}）`, "info", { key: "ui-zoom" });
-      return;
-    }
+    if (next === cur) return;
     uiZoomRef.current = next;
     const st = useAppStore.getState();
     st.updateSettings({ uiZoom: next }).catch((err) => toast(`界面大小没改成：${String(err)}`, "warning"));
-    toast(`界面大小 ${formatUiZoom(next)}`, "info", {
-      key: "ui-zoom",
-      actions:
-        next === UI_ZOOM_DEFAULT
-          ? undefined
-          : [
-              {
-                label: "恢复 100%",
-                onClick: () => {
-                  uiZoomRef.current = UI_ZOOM_DEFAULT;
-                  void useAppStore.getState().updateSettings({ uiZoom: UI_ZOOM_DEFAULT });
-                },
-              },
-            ],
-    });
   }, []);
   const navCapsuleDelay = normalizeNavCapsuleDelay(
     settings?.navCapsuleHideDelayMs,
