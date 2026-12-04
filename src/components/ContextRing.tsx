@@ -511,7 +511,7 @@ export default function ContextRing({
               ref={panelRef}
               role="dialog"
               aria-label="上下文"
-              className="ccode-float-surface w-[20.5rem] overflow-hidden rounded-xl border border-field text-left text-sm shadow-lg"
+              className="ccode-float-surface ccode-composer-popover w-[20.5rem] overflow-hidden text-left text-sm"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-3.5 pt-3.5 pb-3">

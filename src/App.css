@@ -35,14 +35,14 @@
   /* 沉浸黑（2026-12-04 旗舰校准：AGY 极深纯墨黑风，零浑浊暖褐、极致通透对比） */
   --color-rail: #070709; /* 应用侧栏（最暗） */
   --color-canvas: #0e0f12; /* 主内容底（AGY 极深纯墨黑） */
-  --color-rail2: #14151a; /* 页面左栏（会话树 / 终端工作栏） */
-  --color-strip: #1a1b21; /* 顶栏 / 面板头条 / 输入区 */
-  --color-inset: #21232a; /* 卡片 / 结果块（与 strip 拉开一档，梯度不塌） */
-  --color-raised: #292b33; /* 浮起面板 / 状态 pill 底 */
-  --color-rail-sel: #31333d; /* 侧栏选中行（保持亮于 raised） */
-  --color-seg-sel: #383b46; /* 分段控件选中 */
-  --color-hairline: #25272f; /* 隐式 0.5px 细线 */
-  --color-field: #3d404b; /* 输入框 / 弹层边线（保持亮于 hairline） */
+  --color-rail2: #121317; /* 页面左栏（会话树 / 终端工作栏） */
+  --color-strip: #16171b; /* 顶栏 / 面板头条 / 输入区 */
+  --color-inset: #1b1c21; /* 卡片 / 结果块（与 strip 拉开一档，梯度不塌） */
+  --color-raised: #202126; /* 浮起面板 / 状态 pill 底（克制曜石黑，告别发灰蓝紫块） */
+  --color-rail-sel: #27282e; /* 侧栏选中行（保持亮于 raised） */
+  --color-seg-sel: #2e3037; /* 分段控件选中 */
+  --color-hairline: #24252c; /* 隐式 0.5px 细线 */
+  --color-field: #32343d; /* 输入框 / 弹层边线（保持亮于 hairline） */
 
   /* 微信息字号令牌（badge/时间戳/副注释统一口径）：替代散落的 text-[10px]/text-[11px]，
      阶梯 Mac 为 micro 11 → xs 11.5 → sm 12.25 → base 14，Windows 为 11 → 12 → 13 → 14（见根字号那段；11px 为下限保证可读） */
@@ -138,7 +138,7 @@
   /* 开关（Toggle）：滑块恒为浅色、状态由轨道表达。深色沿用原值（外观不变），
      浅色在 [data-theme$="-light"] 覆写为「白滑块 + 可见灰轨道」——
      原实现滑块用 bg-l1、轨道用 bg-inset，在浅色主题分别是近黑与近白，成了白底上的黑疙瘩 */
-  --color-switch-off: #21232a;
+  --color-switch-off: #1b1c21;
   --color-switch-knob: #e0e2e8;
 
   /* 编辑器面（Monaco 经 getComputedStyle 读这三个变量，与聊天层同底） */
@@ -169,11 +169,11 @@
 
 [data-theme="terracotta"] {
   /* 陶土（2026-12-04 旗舰校准 · Claude 桌面版原味纯炭灰）：画布归零泥棕、取极净 #191918，
-     输入框自动浮至 #333231、柔边 #3c3b3a，侧栏纯暗 #0e0e0d 拉开两层质感；主按钮深墨棕字 6.4:1 */
-  --color-rail: #0e0e0d; --color-rail2: #20201f; --color-rail-sel: #3c3b39;
-  --color-strip: #262624; --color-canvas: #191918; --color-inset: #2d2c2a;
-  --color-raised: #353432;
-  --color-seg-sel: #43423f; --color-hairline: #2e2d2b; --color-field: #474643;
+     输入框自动浮至 #333231、柔边 #3c3b3a，浮层卡与内容卡同走克制纯炭梯阶；主按钮深墨棕字 6.4:1 */
+  --color-rail: #0e0e0d; --color-rail2: #1d1d1c; --color-rail-sel: #343330;
+  --color-strip: #222120; --color-canvas: #191918; --color-inset: #272624;
+  --color-raised: #2c2b29;
+  --color-seg-sel: #3b3a37; --color-hairline: #302f2d; --color-field: #3e3d3a;
   --color-l1: #eceae6; --color-l2: #c7c5c0; --color-l3: #95938e; --color-l4: #6d6b67;
   --color-cta: #d9825f; --color-cta-text: #1f110a; --color-cta-bd: #99553a;
   --color-nav-accent: var(--color-cta);
@@ -185,26 +185,26 @@
 }
 [data-theme="ayu"] {
   /* 琥珀（2026-12-04 旗舰校准 · 曜石黑金）：彻底去掉发闷暗棕底，改纯净哑光黑曜石 #141413 衬醇厚琥珀金 */
-  --color-rail: #0a0a09; --color-rail2: #1b1b1a; --color-rail-sel: #383734;
-  --color-strip: #21211f; --color-canvas: #141413; --color-inset: #282725;
-  --color-raised: #31302d;
-  --color-seg-sel: #3f3e3a; --color-hairline: #2b2a27; --color-field: #43423e;
+  --color-rail: #0a0a09; --color-rail2: #181817; --color-rail-sel: #2f2e2b;
+  --color-strip: #1d1d1b; --color-canvas: #141413; --color-inset: #22211f;
+  --color-raised: #272624;
+  --color-seg-sel: #363532; --color-hairline: #2b2a27; --color-field: #393834;
   --color-l1: #e6e4df; --color-l2: #c2c0ba; --color-l3: #918f89; --color-l4: #6a6862;
   --color-cta: #efb238; --color-cta-text: #1c1405; --color-cta-bd: #8f6308;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #3b2b0e;
   --color-cta-pill-text: #f8c45c;
   --color-folder: #9c8f78;
-  --color-switch-off: #282725;
+  --color-switch-off: #22211f;
   --color-editor-bg: #141413; --color-editor-fg: #bebcb6; --color-editor-line: #5f5d58;
   --color-done: #7fa56a;
 }
 [data-theme="mocha"] {
   /* 暮紫（2026-12-04 旗舰校准 · 午夜纯深炭）：去灰去闷，保留极轻冷暮空气感与 Catppuccin Mauve */
-  --color-rail: #0e0e12; --color-rail2: #1f1f26; --color-rail-sel: #3b3b47;
-  --color-strip: #25252d; --color-canvas: #18181d; --color-inset: #2c2c35;
-  --color-raised: #34343f;
-  --color-seg-sel: #42424f; --color-hairline: #2e2e38; --color-field: #464654;
+  --color-rail: #0e0e12; --color-rail2: #1c1c22; --color-rail-sel: #33333d;
+  --color-strip: #212127; --color-canvas: #18181d; --color-inset: #26262d;
+  --color-raised: #2b2b33;
+  --color-seg-sel: #3b3b46; --color-hairline: #2f2f38; --color-field: #3d3d48;
   --color-l1: #e8eaf2; --color-l2: #c1c4d1; --color-l3: #9094a4; --color-l4: #696d7c;
   --color-cta: #c6a0f6; --color-cta-text: #251738; --color-cta-bd: #7352a0;
   --color-nav-accent: var(--color-cta);
@@ -217,10 +217,10 @@
 [data-theme="neutral"] {
   /* 首装默认「极简灰蓝」（2026-12-04 旗舰校准 · Linear / Claude 纯石墨黑）：
      纯净中性微冷石墨画布 #16171a，深邃侧栏 #0c0d10，钢蓝强调色对比度 5.6:1 */
-  --color-rail: #0c0d10; --color-rail2: #1d1f23; --color-rail-sel: #393d46;
-  --color-strip: #23252a; --color-canvas: #16171a; --color-inset: #292c32;
-  --color-raised: #32353d;
-  --color-seg-sel: #40444e; --color-hairline: #2c2f36; --color-field: #444852;
+  --color-rail: #0c0d10; --color-rail2: #1a1b1f; --color-rail-sel: #31333a;
+  --color-strip: #1f2024; --color-canvas: #16171a; --color-inset: #24252a;
+  --color-raised: #292a30;
+  --color-seg-sel: #383a42; --color-hairline: #2d2e35; --color-field: #3b3d46;
   --color-l1: #e8eaee; --color-l2: #c2c5cd; --color-l3: #90949f; --color-l4: #696d78;
   --color-cta: #5b93d1; --color-cta-text: #0d1826; --color-cta-bd: #3d6a9c;
   --color-nav-accent: var(--color-cta);
@@ -238,10 +238,10 @@
 }
 [data-theme="dracula"] {
   /* 哥特（2026-12-04 旗舰校准 · 深渊夜靛黑）：彻底去灰，压沉到极净深靛黑 #14151c 衬 Dracula 霓虹洋红 */
-  --color-rail: #0b0c12; --color-rail2: #1b1c25; --color-rail-sel: #383b4b;
-  --color-strip: #21232d; --color-canvas: #14151c; --color-inset: #282a36;
-  --color-raised: #313341;
-  --color-seg-sel: #3f4254; --color-hairline: #2c2e3b; --color-field: #444759;
+  --color-rail: #0b0c12; --color-rail2: #181921; --color-rail-sel: #2f3140;
+  --color-strip: #1d1e27; --color-canvas: #14151c; --color-inset: #22232e;
+  --color-raised: #272935;
+  --color-seg-sel: #37394a; --color-hairline: #2b2d3a; --color-field: #3a3c4c;
   --color-l1: #e8ebf5; --color-l2: #c1c5d4; --color-l3: #8e92a5; --color-l4: #676b7d;
   --color-cta: #f06eb8; --color-cta-text: #2f0d22; --color-cta-bd: #a3437a;
   --color-nav-accent: var(--color-cta);
@@ -253,10 +253,10 @@
 }
 [data-theme="shadcn"] {
   /* 灰蓝正红（2026-12-04 旗舰校准 · Vercel 极深冷石板）：深邃石板黑 #111319 衬锐利朱红 */
-  --color-rail: #090b0f; --color-rail2: #181b23; --color-rail-sel: #353c4e;
-  --color-strip: #1e222c; --color-canvas: #111319; --color-inset: #252a37;
-  --color-raised: #2e3444;
-  --color-seg-sel: #3c4458; --color-hairline: #292f3d; --color-field: #40485c;
+  --color-rail: #090b0f; --color-rail2: #15171e; --color-rail-sel: #2c313f;
+  --color-strip: #1a1c24; --color-canvas: #111319; --color-inset: #1f222b;
+  --color-raised: #242833;
+  --color-seg-sel: #343949; --color-hairline: #282c38; --color-field: #373d4c;
   --color-l1: #e3e7ee; --color-l2: #bcc2ce; --color-l3: #8a92a3; --color-l4: #636b7c;
   --color-cta: #f25555; --color-cta-text: #2e0a0a; --color-cta-bd: #a83232;
   --color-nav-accent: var(--color-cta);
@@ -2690,19 +2690,20 @@ select:focus-visible {
     0 6px 20px rgb(20 18 14 / 0.08),
     0 1px 3px rgb(20 18 14 / 0.045);
 }
-/* 输入台弹出菜单（权限档位 / 模型与思考强度，2026-12-04）：与内嵌输入卡同为 14px 曲率，内行统一 7px（rounded-md）
-   保证严格同心圆角（告别旧版 12px 胶囊条挤进 12px 框的违和感），选中行走风格 A 柔和微抬与主题克制勾选色 */
+/* 浮层卡片与弹出菜单（用量详情卡 / 模型与思考强度 / 权限 / 顶栏浮层，2026-12-04 同步校准）：
+   底色跟随精校后的深邃 raised × canvas（88:12），边框改为相对浮层底色轻提 8% 的柔边并配深影，
+   彻底去掉叠在 composer-edge 上发白的亮灰硬圈；浅色纯白纸面配细腻淡边 */
 .ccode-composer-popover {
   border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--color-l1) 11%, var(--color-composer-edge));
-  background-color: color-mix(in oklab, var(--color-raised) 94%, var(--color-canvas));
+  border: 1px solid color-mix(in oklab, var(--color-raised), var(--color-l1) 8%);
+  background-color: color-mix(in oklab, var(--color-raised) 88%, var(--color-canvas));
   box-shadow:
-    0 16px 40px -8px rgb(0 0 0 / 0.48),
-    0 3px 10px -2px rgb(0 0 0 / 0.28),
-    inset 0 1px 0 rgb(255 255 255 / 0.08);
+    0 18px 44px -10px rgb(0 0 0 / 0.62),
+    0 4px 12px -2px rgb(0 0 0 / 0.36),
+    inset 0 1px 0 rgb(255 255 255 / 0.055);
 }
 [data-theme$="-light"] .ccode-composer-popover {
-  border-color: color-mix(in srgb, var(--color-field) 72%, var(--color-hairline));
+  border-color: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 13%);
   background-color: #ffffff;
   box-shadow:
     0 14px 36px -8px rgb(20 18 14 / 0.14),
@@ -2727,15 +2728,15 @@ select:focus-visible {
   height: min(760px, calc(100vh - 52px));
   max-height: calc(100vh - 40px);
   border-radius: var(--ccode-radius-dialog);
-  border: 1px solid color-mix(in srgb, var(--color-l1) 12%, var(--color-composer-edge));
+  border: 1px solid color-mix(in oklab, var(--color-raised), var(--color-l1) 9%);
   background: var(--color-canvas);
   box-shadow:
-    0 24px 64px -12px rgb(0 0 0 / 0.58),
-    0 6px 20px -4px rgb(0 0 0 / 0.34),
-    inset 0 1px 0 rgb(255 255 255 / 0.08);
+    0 24px 64px -12px rgb(0 0 0 / 0.62),
+    0 6px 20px -4px rgb(0 0 0 / 0.38),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
 }
 [data-theme$="-light"] .ccode-settings-modal {
-  border-color: color-mix(in srgb, var(--color-field) 76%, var(--color-hairline));
+  border-color: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 14%);
   background: var(--color-canvas);
   box-shadow:
     0 24px 60px -12px rgb(20 18 14 / 0.18),
@@ -3327,11 +3328,11 @@ select:focus-visible {
 .ccode-modal-panel {
   border-radius: var(--ccode-radius-dialog);
   background-color: color-mix(in srgb, var(--color-raised) 84%, transparent);
-  border-color: rgb(255 255 255 / 0.14);
+  border-color: rgb(255 255 255 / 0.1);
   -webkit-backdrop-filter: blur(32px) saturate(165%);
   backdrop-filter: blur(32px) saturate(165%);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    inset 0 1px 0 rgb(255 255 255 / 0.1),
     0 0 0 0.5px rgb(0 0 0 / 0.55),
     0 24px 60px -12px rgb(0 0 0 / 0.62),
     0 6px 18px -4px rgb(0 0 0 / 0.36);

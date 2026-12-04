@@ -621,7 +621,7 @@ export default function ChatQuotaRing({
               role="dialog"
               aria-label="当前账号余量详情"
               onClick={(e) => e.stopPropagation()}
-              className="ccode-float-surface w-[17.5rem] rounded-xl border border-field p-3 text-left text-xs shadow-lg"
+              className="ccode-float-surface ccode-composer-popover w-[17.5rem] p-3.5 text-left text-xs"
             >
               {/* 浮层顶栏（参考图式）：品牌图标 +「X 用量」、下一行更新时间；右侧套餐档位 + 刷新 */}
               <div className="flex items-start justify-between gap-2">
