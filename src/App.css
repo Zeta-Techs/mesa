@@ -1414,7 +1414,7 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   background: var(--color-raised);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
-/* 专家团卡的图标块（2026-12-04）：强调色淡淡铺一层，跟着主题走，不用图片 */
+/* 专家团卡的图标块（2026-12-04）：强调色淡淡铺一层，跟着主题走，不用图片；选中卡实心强调色一眼锚定 */
 .ccode-team-tile {
   background: linear-gradient(
     145deg,
@@ -1423,6 +1423,25 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   );
   border: 1px solid color-mix(in oklab, var(--color-cta) 22%, var(--color-hairline));
   color: color-mix(in oklab, var(--color-cta) 60%, var(--color-l1));
+}
+.ccode-team-tile[data-selected="true"] {
+  background: var(--color-cta);
+  border-color: var(--color-cta-bd);
+  color: var(--color-cta-text);
+}
+/* 专家团页方向 A：双列紧凑自适应网格（左栏宽够约 480px 自动两列，窄屏平滑回落单列）与选中态柔亮描边 */
+.ccode-team-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 0.75rem;
+}
+.ccode-team-card-sel {
+  border-color: var(--color-cta-bd);
+  box-shadow: 0 0 0 1px var(--color-cta-bd);
+  background: color-mix(in oklab, var(--color-cta) 5%, var(--color-raised));
+}
+[data-theme$="-light"] .ccode-team-card-sel {
+  background: color-mix(in oklab, var(--color-cta) 4.5%, var(--color-raised));
 }
 
 /* 铺满一行的主选择（新建项目「请谁来做」）：格子高一档，与弹框输入框同高 */

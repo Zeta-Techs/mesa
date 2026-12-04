@@ -18,7 +18,6 @@ import {
   FolderPlus,
   MessageSquare,
   Users,
-  X,
 } from "lucide-react";
 import { useAppStore } from "../store";
 import { toast } from "../toast";
@@ -79,11 +78,10 @@ import { Modal } from "../components/Modal";
 import { confirmDialog } from "../components/ConfirmDialog";
 import {
   compactPrimaryActionClass,
-  iconActionClass,
-  inlineActionClass,
   NoticeBar,
   PageFrame,
   PageHeader,
+  primaryActionClass,
   rowActionClass,
   secondaryActionClass,
 } from "../components/PageFrame";
@@ -192,14 +190,15 @@ function ApplyTeamToExistingModal({
 }
 
 /**
- * 专家团页（P1w，docs/design-expert-roster.md §25，取代旧工作台页）：
+ * 专家团页（P1w，docs/design-expert-roster.md §25，取代旧工作台页；2026-12-04 方向 A 改版）：
  * - 顶部：PageHeader + 无项目时的首次使用引导条；
- * - 主体左列：内置 6 团 + 我的团（复用 MyPacksSection）+ 不套研究流程三张小卡（编程团、办公团、只要对话）；
- * - 主体右栏：点卡展开团说明（每位负责人做什么、用哪些技能、要你动手、不做什么边界、审稿人一行、贯穿全程设定与底部操作）。
+ * - 主体左列：双列紧凑内置 6 团（无重复按钮、以轻箭头接力链呈现）+ 我的团（复用 MyPacksSection）+ 不套研究流程三张小卡；
+ * - 主体右栏：常驻「团档案」，按视口自然延展不提前截断，含三项概览、投稿/返修开关、带一句职责的成员接力线、只读审稿人、
+ *   纯文字点分隔的全程设定、可展开的成员边界与默认可办事项，以及底部固定主操作栏（用这个团开项目 / 请进已有项目）。
  */
 export default function ExpertTeamsPage({ visible = true }: { visible?: boolean }) {
   const projectPaths = useAppStore((s) => s.projectPaths);
-  // 从侧栏对话文件夹点「请专家团进来…」过来：卡片操作直接请进这个文件夹
+  // 从侧栏对话文件夹点「请专家团进来…」过来：右栏底栏操作直接请进这个文件夹
   const teamTarget = useAppStore((s) => s.teamTargetProject);
   const setTeamTarget = useAppStore((s) => s.setTeamTargetProject);
   const [targetBusy, setTargetBusy] = useState(false);
@@ -208,12 +207,14 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
   const [packs, setPacks] = useState<TaskPackDto[]>([]);
   const [currents, setCurrents] = useState<Record<string, ProjectStepDto[]>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detailClosed, setDetailClosed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [existingProjectTeam, setExistingProjectTeam] = useState<ExpertTeamViewModel | null>(null);
   /** 右栏展开看细节的那位负责人（换团就收起） */
   const [openMember, setOpenMember] = useState<number | null>(null);
+  /** 右栏底部两项通用治理说明默认折叠为一行，避免挤占成员与全程设定版面 */
+  const [boundaryOpen, setBoundaryOpen] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(false);
 
   const builtinTeams = useMemo(
     () => buildBuiltinTeams(submissionMode, submissionRound),
@@ -225,13 +226,12 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     [builtinTeams, packTeams],
   );
   const selectedTeam = useMemo(() => {
-    if (detailClosed) return null;
     if (selectedId) {
       const hit = allTeams.find((t) => t.id === selectedId);
       if (hit) return hit;
     }
     return allTeams[0] ?? null;
-  }, [allTeams, selectedId, detailClosed]);
+  }, [allTeams, selectedId]);
 
   const loadPacks = useCallback(async () => {
     const list = await invoke<TaskPackDto[]>("list_task_packs").catch(() => [] as TaskPackDto[]);
@@ -298,7 +298,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       return;
     }
     try {
-      await invoke<TaskPackDto>("save_task_pack", {
+      const saved = await invoke<TaskPackDto>("save_task_pack", {
         id: same?.id ?? null,
         name,
         description: team.builtin.description,
@@ -308,6 +308,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
         projectSettings: settingsForTemplateApply(team.builtin),
       });
       await reloadPacks();
+      if (saved?.id) setSelectedId(`pack:${saved.id}`);
       setNotice(`已另存为我的团「${name}」，后续改流程后可再同名保存覆盖。`);
     } catch (reason) {
       setError(String(reason));
@@ -315,7 +316,6 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
   }
 
   function selectTeam(id: string) {
-    setDetailClosed(false);
     setSelectedId(id);
     setOpenMember(null);
   }
@@ -423,7 +423,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
 
       {teamTarget && (
         <NoticeBar className="mb-4" onDismiss={() => setTeamTarget(null)}>
-          正在给「{teamTarget.name}」请团：点团卡上的「请进「{teamTarget.name}」」，或选下方编程团、办公团。不请就关掉这条，项目照旧。
+          正在给「{teamTarget.name}」请团：点左边的团查看成员，在右栏底部点「请进「{teamTarget.name}」」，或选下方编程团、办公团。不请就关掉这条，项目照旧。
         </NoticeBar>
       )}
 
@@ -439,167 +439,102 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       )}
 
       <div className="flex min-h-0 flex-1 flex-col items-stretch gap-5 lg:flex-row lg:items-start">
-        {/* 左列：内置 + 我的团 + 不套流程 */}
+        {/* 左列：双列紧凑内置团 + 我的团 + 不套流程 */}
         <div className="min-w-0 flex-1 space-y-6">
           {/* 1. 内置 6 团 */}
           <section aria-label="内置专家团">
-            <h2 className="mb-2.5 text-micro font-medium text-l3">内置专家团</h2>
-            <ul className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+            <div className="mb-2.5 flex items-baseline justify-between gap-2">
+              <h2 className="text-micro font-medium text-l3">内置专家团</h2>
+              <span className="text-micro text-l4">{builtinTeams.length} 套研究流程 · 点选查看成员档案</span>
+            </div>
+            <ul className="ccode-team-grid">
               {builtinTeams.map((team) => {
                 const selected = team.id === selectedTeam?.id;
                 const isSub = team.builtin?.id === "submission-rebuttal";
                 const TeamIcon = teamIconOf(team);
+                const shownMembers = team.members.slice(0, MAX_TEAM_CHIPS);
+                const extraCount = team.members.length - shownMembers.length;
                 return (
-                  <li
-                    key={team.id}
-                    data-team-card={team.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={selected}
-                    onClick={() => selectTeam(team.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        selectTeam(team.id);
-                      }
-                    }}
-                    className={`ccode-well flex cursor-pointer flex-col rounded-xl p-4 text-xs transition-colors ${
-                      selected ? "ring-1 ring-cta-bd" : "hover:bg-hover/40"
-                    }`}
-                  >
-                    {/* 2026-12-04 用户参考稿：图标块 + 名字 + 一行说明，标签，最下统计行带按钮 */}
-                    <div className="flex items-start gap-3">
-                      <span className="ccode-team-tile flex size-10 shrink-0 items-center justify-center rounded-xl">
-                        <TeamIcon size={18} strokeWidth={1.7} aria-hidden="true" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <h3 className="truncate text-sm font-semibold text-l1">{team.name}</h3>
-                          {!team.fieldTested && (
-                            <span
-                              title={UNTESTED_TEMPLATE_HINT}
-                              className="shrink-0 rounded-full bg-inset px-1.5 py-0.5 text-micro text-l3"
-                            >
-                              {UNTESTED_TEMPLATE_BADGE}
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1 truncate text-xs text-l3" title={team.deliverableSummary}>
-                          {teamTagline(team)}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div
-                      className="mt-3 flex flex-wrap items-center gap-1.5"
-                      title={team.members.map((m) => m.name).join(" → ")}
+                  <li key={team.id} className="min-w-0">
+                    <button
+                      type="button"
+                      data-team-card={team.id}
+                      aria-pressed={selected}
+                      onClick={() => selectTeam(team.id)}
+                      className={`ccode-well flex h-full w-full cursor-pointer flex-col rounded-xl border border-hairline p-3.5 text-left text-xs transition-all ${
+                        selected ? "ccode-team-card-sel" : "hover:bg-hover/40"
+                      }`}
                     >
-                      {team.members.slice(0, MAX_TEAM_CHIPS).map((m) => (
+                      <div className="flex items-start gap-2.5">
                         <span
-                          key={`${team.id}:${m.stepIndex}`}
-                          className="rounded-md bg-inset px-2 py-0.5 text-micro text-l2"
+                          data-selected={selected ? "true" : undefined}
+                          className="ccode-team-tile flex size-9 shrink-0 items-center justify-center rounded-xl transition-colors"
                         >
-                          {m.shortName}
+                          <TeamIcon size={17} strokeWidth={1.7} aria-hidden="true" />
                         </span>
-                      ))}
-                      {team.members.length > MAX_TEAM_CHIPS && (
-                        <span className="text-micro text-l4">+{team.members.length - MAX_TEAM_CHIPS}</span>
-                      )}
-                    </div>
-
-                    {/* 投稿与返修分支切换 */}
-                    {isSub && (
-                      <div
-                        className="mt-2 flex flex-wrap items-center gap-2"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center gap-0.5 rounded-md bg-inset p-0.5">
-                          {(["initial", "revision"] as const).map((m) => (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => setSubmissionMode(m)}
-                              className={`h-6 rounded px-2 text-micro ${
-                                submissionMode === m
-                                  ? "bg-seg-sel font-medium text-l1"
-                                  : "text-l3 hover:text-l1"
-                              }`}
-                            >
-                              {m === "initial" ? "首投" : "返修"}
-                            </button>
-                          ))}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <h3 className="truncate text-sm font-semibold text-l1">{team.name}</h3>
+                            {!team.fieldTested && (
+                              <span
+                                title={UNTESTED_TEMPLATE_HINT}
+                                className="shrink-0 text-micro text-l4"
+                              >
+                                {UNTESTED_TEMPLATE_BADGE}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-l3" title={team.deliverableSummary}>
+                            {teamTagline(team)}
+                          </p>
                         </div>
-                        {submissionMode === "revision" && (
-                          <label className="inline-flex items-center gap-1 text-micro text-l3">
-                            <span>第</span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={9}
-                              value={submissionRound}
-                              onChange={(e) =>
-                                setSubmissionRound(Math.max(1, Number(e.target.value) || 1))
-                              }
-                              className="h-6 w-12 rounded border border-field bg-canvas px-1.5 text-center text-micro text-l1"
-                            />
-                            <span>轮</span>
-                          </label>
-                        )}
                       </div>
-                    )}
 
-                    <div
-                      className="mt-auto flex items-center gap-2 pt-3.5"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <span
-                        className="inline-flex min-w-0 items-center gap-1 text-micro text-l4"
-                        title={team.reviewerLine}
+                      {/* 轻箭头接力链：替代满屏同款灰底小标签，直观传达团队分工顺序 */}
+                      <div
+                        className="mt-3 flex flex-wrap items-center border-t border-hairline/70 pt-2.5 text-micro leading-5 text-l2"
+                        title={team.members.map((m) => m.name).join(" → ")}
                       >
-                        <Users size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-                        <span className="truncate">
-                          {team.members.length} 位负责人 + 审稿人
-                          {team.humanTaskTotal > 0 ? ` · 要你动手 ${team.humanTaskTotal} 件` : ""}
-                        </span>
-                      </span>
-                      <div className="ml-auto flex shrink-0 items-center gap-1">
-                        {teamTarget ? (
-                          <button
-                            type="button"
-                            disabled={targetBusy}
-                            onClick={() => void applyToTarget(team)}
-                            className={selected ? compactPrimaryActionClass : rowActionClass}
-                          >
-                            请进「{teamTarget.name}」
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setExistingProjectTeam(team)}
-                              className={inlineActionClass}
-                            >
-                              请进已有项目
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openTeamNewProject(team)}
-                              // 一页六个实心主按钮太吵：只有选中的那张实心，其余描边
-                              className={selected ? compactPrimaryActionClass : rowActionClass}
-                            >
-                              用这个团开项目
-                            </button>
-                          </>
+                        {shownMembers.map((m, idx) => (
+                          <span key={`${team.id}:${m.stepIndex}`} className="inline-flex items-center">
+                            <span>{m.shortName}</span>
+                            {idx < shownMembers.length - 1 && (
+                              <span className="mx-1 text-l4/75" aria-hidden="true">→</span>
+                            )}
+                          </span>
+                        ))}
+                        {extraCount > 0 && (
+                          <span className="ml-1.5 text-l4">… 共 {team.members.length} 步</span>
                         )}
                       </div>
-                    </div>
+
+                      <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-micro text-l4">
+                        <span
+                          className="inline-flex min-w-0 items-center gap-1"
+                          title={team.reviewerLine}
+                        >
+                          <Users size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                          <span className="truncate">
+                            {team.members.length} 位负责人 + 审稿人
+                            {team.humanTaskTotal > 0 ? ` · 要你动手 ${team.humanTaskTotal} 件` : ""}
+                          </span>
+                        </span>
+                        {isSub ? (
+                          <span className="shrink-0 text-micro text-l3">
+                            {submissionMode === "initial" ? "首投" : `返修第${submissionRound}轮`}
+                          </span>
+                        ) : selected ? (
+                          <Check size={13} strokeWidth={2.2} className="shrink-0 text-cta-bd" aria-hidden="true" />
+                        ) : null}
+                      </div>
+                    </button>
                   </li>
                 );
               })}
             </ul>
           </section>
 
-          {/* 2. 我的团（复用 MyPacksSection） */}
+          {/* 2. 我的团（复用 MyPacksSection，点卡片即可切到右栏预览团档案） */}
           <section aria-label="我的团">
             <MyPacksSection
               title="我的团"
@@ -609,9 +544,10 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               currents={currents}
               reload={reloadPacks}
               applying={false}
+              selectedPackId={selectedTeam?.pack?.id ?? null}
+              onSelectPack={(pack) => selectTeam(`pack:${pack.id}`)}
               onApplyPack={(pack) => {
                 const vm = buildPackTeam(pack);
-                setDetailClosed(false);
                 setSelectedId(vm.id);
                 openTeamNewProject(vm);
               }}
@@ -622,7 +558,10 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
 
           {/* 3. 不套研究流程（附录 B：编程团、办公团、只要对话） */}
           <section aria-label="不套研究流程">
-            <h2 className="mb-2.5 text-micro font-medium text-l3">不套研究流程</h2>
+            <div className="mb-2.5 flex items-baseline justify-between gap-2">
+              <h2 className="text-micro font-medium text-l3">不套研究流程</h2>
+              <span className="text-micro text-l4">轻协作或自由对话</span>
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {NO_PIPELINE_CARDS.map((card) => {
                 const Icon = noPipelineIcon(card.workMode);
@@ -632,7 +571,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                     type="button"
                     disabled={targetBusy}
                     onClick={() => void pickNoPipelineCard(card.workMode)}
-                    className="ccode-well group flex flex-col items-start rounded-xl p-4 text-left text-xs transition-colors hover:bg-hover/50"
+                    className="ccode-well group flex flex-col items-start rounded-xl border border-hairline p-3.5 text-left text-xs transition-colors hover:bg-hover/50"
                   >
                     <div className="flex w-full items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 font-semibold text-l1">
@@ -655,31 +594,38 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           </section>
         </div>
 
-        {/* 右栏：团说明（默认 1100px 窗口即常显；窄屏自动排到卡片下方，永不隐身）。
-            2026-12-04 用户「右侧详情卡片的 UI 也优化一下，且卡片没对齐」：上面同左列一样有一行小标题，
-            顶边和第一张团卡齐平；头部用团卡同款图标块，成员一组列表带序号，全程设定画成选项标签 */}
+        {/* 右栏：常驻团档案（取消 60vh 硬截断，随视口自然铺满，主操作统一固定在底部） */}
         {selectedTeam && (
-          <div className="flex w-full shrink-0 flex-col lg:sticky lg:top-0 lg:w-[280px] xl:w-[330px]">
-            <h2 className="mb-2.5 text-micro font-medium text-l3">团说明</h2>
+          <div className="flex w-full shrink-0 flex-col lg:sticky lg:top-14 lg:w-[340px] xl:w-[390px]">
+            <div className="mb-2.5 flex items-baseline justify-between gap-2">
+              <h2 className="text-micro font-medium text-l3">团档案</h2>
+              <span className="text-micro text-l4">
+                {selectedTeam.source === "pack"
+                  ? "自定义版本"
+                  : selectedTeam.fieldTested
+                    ? "已跑通实测"
+                    : "尚未全流程实测"}
+              </span>
+            </div>
             <aside
-              aria-label={`${selectedTeam.name} 团说明`}
-              className="ccode-well flex flex-col rounded-xl text-xs"
+              aria-label={`${selectedTeam.name} 团档案`}
+              className="ccode-well flex flex-col overflow-hidden rounded-xl border border-hairline text-xs lg:max-h-[calc(100vh-8.25rem)]"
             >
-              <div className="p-4 pb-3.5">
-                <div className="flex items-start gap-3">
-                  <span className="ccode-team-tile flex size-10 shrink-0 items-center justify-center rounded-xl">
-                    {(() => {
-                      const Icon = teamIconOf(selectedTeam);
-                      return <Icon size={18} strokeWidth={1.7} aria-hidden="true" />;
-                    })()}
-                  </span>
+              {/* 档案头部：简洁不重复左卡，放另存为、三栏概览与投稿/返修开关 */}
+              <div className="shrink-0 border-b border-hairline p-4 pb-3.5">
+                <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-2">
-                      <h3 className="truncate text-sm font-semibold text-l1">{selectedTeam.name}</h3>
-                      {!selectedTeam.fieldTested && (
+                      <h3 className="truncate text-base font-semibold text-l1">{selectedTeam.name}</h3>
+                      {selectedTeam.source === "builtin" && selectedTeam.fieldTested && (
+                        <span className="shrink-0 rounded-full bg-ok/15 px-2 py-0.5 text-micro font-medium text-ok-text">
+                          已实测
+                        </span>
+                      )}
+                      {selectedTeam.source === "builtin" && !selectedTeam.fieldTested && (
                         <span
                           title={UNTESTED_TEMPLATE_HINT}
-                          className="shrink-0 rounded-full bg-inset px-1.5 py-0.5 text-micro text-l3"
+                          className="shrink-0 text-micro text-l4"
                         >
                           {UNTESTED_TEMPLATE_BADGE}
                         </span>
@@ -689,155 +635,235 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                       {teamTagline(selectedTeam)}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    aria-label="收起团说明"
-                    onClick={() => {
-                      setDetailClosed(true);
-                      setSelectedId(null);
-                    }}
-                    className={`${iconActionClass} -mr-1.5 -mt-1`}
-                  >
-                    <X size={14} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                </div>
-                {/* 内置团的开项目 / 请进已有项目在团卡上，右栏只放卡上没有的「另存为我的版本」；
-                    我的团没有这种卡，两个按钮留在右栏 */}
-                {selectedTeam.source === "pack" ? (
-                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                    {teamTarget ? (
-                      <button
-                        type="button"
-                        disabled={targetBusy}
-                        onClick={() => void applyToTarget(selectedTeam)}
-                        className={compactPrimaryActionClass}
-                      >
-                        请进「{teamTarget.name}」
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openTeamNewProject(selectedTeam)}
-                          className={compactPrimaryActionClass}
-                        >
-                          用这个团开项目
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setExistingProjectTeam(selectedTeam)}
-                          className={inlineActionClass}
-                        >
-                          请进已有项目
-                        </button>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  <div className="mt-3">
+                  {selectedTeam.source === "builtin" && (
                     <button
                       type="button"
                       onClick={() => void saveAsMyVersion(selectedTeam)}
-                      className={`${rowActionClass} gap-1`}
+                      title="另存为我的版本，后续可自由调整步骤"
+                      className={`${rowActionClass} shrink-0 gap-1 whitespace-nowrap`}
                     >
                       <BookmarkPlus size={12} strokeWidth={1.8} aria-hidden="true" />
                       另存为我的版本
                     </button>
+                  )}
+                </div>
+
+                {/* 三栏概览数字 */}
+                <div className="mt-3 grid grid-cols-3 divide-x divide-hairline rounded-lg border border-hairline bg-canvas/65 py-2 text-center">
+                  <div className="px-1">
+                    <div className="text-sm font-semibold tabular-nums text-l1">
+                      {selectedTeam.members.length} 位
+                    </div>
+                    <div className="text-micro text-l4">步骤负责人</div>
+                  </div>
+                  <div className="px-1">
+                    <div className="text-sm font-semibold tabular-nums text-l1">1 位</div>
+                    <div className="text-micro text-l4">只读审稿人</div>
+                  </div>
+                  <div className="px-1">
+                    <div className="text-sm font-semibold tabular-nums text-l1">
+                      {selectedTeam.humanTaskTotal} 件
+                    </div>
+                    <div className="text-micro text-l4">要你动手</div>
+                  </div>
+                </div>
+
+                {/* 投稿与返修专属阶段切换：只在此处出现，不和左卡只读步骤混淆 */}
+                {selectedTeam.builtin?.id === "submission-rebuttal" && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-canvas/65 px-3 py-2">
+                    <span className="text-micro font-medium text-l2">当前阶段</span>
+                    <div className="flex items-center gap-2">
+                      <div className="inline-flex items-center gap-0.5 rounded-md bg-inset p-0.5">
+                        {(["initial", "revision"] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            aria-pressed={submissionMode === m}
+                            onClick={() => {
+                              setSubmissionMode(m);
+                              setOpenMember(null);
+                            }}
+                            className={`h-6 rounded px-2.5 text-micro transition-colors ${
+                              submissionMode === m
+                                ? "bg-seg-sel font-medium text-l1"
+                                : "text-l3 hover:text-l1"
+                            }`}
+                          >
+                            {m === "initial" ? "首投" : "返修"}
+                          </button>
+                        ))}
+                      </div>
+                      {submissionMode === "revision" && (
+                        <div className="inline-flex items-center gap-1 text-micro text-l3">
+                          <span>第</span>
+                          <button
+                            type="button"
+                            aria-label="减少轮次"
+                            onClick={() => setSubmissionRound((r) => Math.max(1, r - 1))}
+                            className="flex size-6 items-center justify-center rounded border border-field bg-strip text-l1 transition-colors hover:bg-inset"
+                          >
+                            −
+                          </button>
+                          <span className="w-4 text-center font-medium tabular-nums text-l1">
+                            {submissionRound}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="增加轮次"
+                            onClick={() => setSubmissionRound((r) => Math.min(9, r + 1))}
+                            className="flex size-6 items-center justify-center rounded border border-field bg-strip text-l1 transition-colors hover:bg-inset"
+                          >
+                            +
+                          </button>
+                          <span>轮</span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
 
-              <div className="ccode-rail-scroll max-h-[60vh] space-y-4 overflow-auto border-t border-hairline p-4 pt-3.5">
+              {/* 档案主体：成员接力分工线 + 只读审稿人 + 贯穿全程要你定 + 可折叠治理说明 */}
+              <div className="ccode-rail-scroll min-h-0 flex-1 space-y-5 overflow-auto p-4">
                 <section>
-                  <div className="mb-2 flex items-baseline justify-between gap-2">
-                    <h4 className="text-micro font-medium text-l3">团里成员</h4>
-                    <span className="text-micro text-l4">
-                      {selectedTeam.members.length} 位负责人 + 审稿人
-                    </span>
+                  <div className="mb-2.5 flex items-baseline justify-between gap-2">
+                    <h4 className="text-micro font-medium text-l3">成员与接力分工</h4>
+                    <span className="text-micro text-l4">点任意成员看交付与待办</span>
                   </div>
-                  <ol className="divide-y divide-hairline overflow-hidden rounded-lg border border-hairline bg-canvas">
+                  <ol className="relative space-y-1">
                     {selectedTeam.members.map((m, i) => {
                       const open = openMember === m.stepIndex;
+                      const isLast = i === selectedTeam.members.length - 1;
                       return (
-                        <li key={`${selectedTeam.id}:detail:${m.stepIndex}`}>
+                        <li key={`${selectedTeam.id}:detail:${m.stepIndex}`} className="relative">
+                          {!isLast && (
+                            <span
+                              className="pointer-events-none absolute bottom-[-6px] left-[19px] top-[30px] w-px bg-hairline"
+                              aria-hidden="true"
+                            />
+                          )}
                           <button
                             type="button"
                             aria-expanded={open}
                             onClick={() => setOpenMember(open ? null : m.stepIndex)}
-                            className="flex w-full items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-hover/40"
+                            className={`flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors ${
+                              open ? "bg-inset/70" : "hover:bg-hover/40"
+                            }`}
                           >
-                            <span className="w-4 shrink-0 text-right text-micro tabular-nums text-l4">{i + 1}</span>
-                            <span className="ccode-team-tile flex size-6 shrink-0 items-center justify-center rounded-md text-micro font-semibold">
-                              {m.avatar}
+                            <span
+                              className={`mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border text-micro font-semibold tabular-nums transition-colors ${
+                                open
+                                  ? "border-cta-bd bg-cta text-cta-text"
+                                  : "border-hairline bg-canvas text-l1"
+                              }`}
+                            >
+                              {i + 1}
                             </span>
-                            <span className="min-w-0 flex-1 truncate font-medium text-l1">{m.name}</span>
-                            {m.humanTaskTitles.length > 0 && (
-                              <span
-                                className="shrink-0 rounded-md bg-inset px-1.5 py-0.5 text-micro text-l3"
-                                title="中途要你动手的事项"
-                              >
-                                要你动手 {m.humanTaskTitles.length}
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center justify-between gap-2">
+                                <span className="truncate font-semibold text-l1">{m.name}</span>
+                                <span className="flex shrink-0 items-center gap-1.5">
+                                  {m.humanTaskTitles.length > 0 && (
+                                    <span
+                                      className="text-micro text-l3"
+                                      title="中途要你动手的事项"
+                                    >
+                                      要你动手 {m.humanTaskTitles.length}
+                                    </span>
+                                  )}
+                                  <ChevronDown
+                                    size={12}
+                                    strokeWidth={1.8}
+                                    aria-hidden="true"
+                                    className={`text-l4 transition-transform ${open ? "rotate-180" : ""}`}
+                                  />
+                                </span>
                               </span>
-                            )}
-                            <ChevronDown
-                              size={12}
-                              strokeWidth={1.8}
-                              aria-hidden="true"
-                              className={`shrink-0 text-l4 transition-transform ${open ? "rotate-180" : ""}`}
-                            />
+                              <span className="mt-0.5 block text-micro leading-4 text-l3">
+                                {m.roleSummary}
+                              </span>
+                            </span>
                           </button>
                           {open && (
-                            <div className="space-y-1 pb-2.5 pl-[3.75rem] pr-3">
-                              <p className="text-micro leading-4 text-l2">{m.briefOneLine}</p>
-                              {m.skills.length > 0 && (
-                                <p className="text-micro text-l4">技能：{m.skills.join("、")}</p>
+                            <div className="mb-2 ml-8 mr-1 mt-1 space-y-2 rounded-lg border border-hairline bg-canvas/75 p-2.5 text-micro">
+                              {m.expectedArtifacts.length > 0 && (
+                                <div>
+                                  <p className="mb-1 font-medium text-l2">
+                                    预期交出（共 {m.expectedArtifacts.length} 份）
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-1 text-l3">
+                                    {m.expectedArtifacts.slice(0, 3).map((a) => (
+                                      <code
+                                        key={a}
+                                        className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro text-l2"
+                                      >
+                                        {a}
+                                      </code>
+                                    ))}
+                                    {m.expectedArtifacts.length > 3 && <span>等</span>}
+                                  </div>
+                                </div>
                               )}
-                              {m.humanTaskTitles.length > 0 && (
-                                <p className="text-micro leading-4 text-l3">要你动手：{m.humanTaskTitles.join("；")}</p>
+                              {m.skills.length > 0 && (
+                                <p className="text-l4">技能：{m.skills.join("、")}</p>
+                              )}
+                              {m.humanTaskTitles.length > 0 ? (
+                                <div className="border-t border-hairline pt-2">
+                                  <p className="mb-1 font-medium text-l2">中途要你动手</p>
+                                  <ul className="space-y-0.5 text-l3">
+                                    {m.humanTaskTitles.map((title, ti) => (
+                                      <li key={title} className="flex items-start gap-1.5 leading-4">
+                                        <span className="tabular-nums text-l4">{ti + 1}.</span>
+                                        <span>{title}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              ) : (
+                                <p className="border-t border-hairline pt-2 text-l4">
+                                  本步无需额外人工操作，完成后审阅交出物即可。
+                                </p>
                               )}
                             </div>
                           )}
                         </li>
                       );
                     })}
-                    <li className="flex items-start gap-2 px-2.5 py-2">
-                      <span className="w-4 shrink-0" aria-hidden="true" />
-                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-inset text-l3">
-                        <Eye size={12} strokeWidth={1.8} aria-hidden="true" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-medium text-l2">{reviewerHead(selectedTeam.reviewerLine)}</span>
-                        <span className="mt-0.5 block text-micro leading-4 text-l4">
-                          {reviewerRest(selectedTeam.reviewerLine)}
-                        </span>
-                      </span>
-                    </li>
                   </ol>
-                  <p className="mt-2 flex gap-1.5 rounded-lg bg-inset/60 px-2.5 py-2 text-micro leading-4 text-l3">
-                    <ShieldCheck size={12} strokeWidth={1.8} aria-hidden="true" className="mt-0.5 shrink-0 text-l4" />
-                    <span>每位负责人不做什么：{MEMBER_BOUNDARY_NEVER_LINE}</span>
-                  </p>
+
+                  {/* 独立只读审稿人：虚线框区隔，不混成第 N+1 步 */}
+                  <div className="mt-2.5 flex items-start gap-2.5 rounded-lg border border-dashed border-hairline bg-inset/40 px-2.5 py-2">
+                    <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-hairline bg-canvas text-l3">
+                      <Eye size={12} strokeWidth={1.8} aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold text-l1">
+                        {reviewerHead(selectedTeam.reviewerLine)}
+                      </span>
+                      <span className="mt-0.5 block text-micro leading-4 text-l3">
+                        {reviewerRest(selectedTeam.reviewerLine)}
+                      </span>
+                    </span>
+                  </div>
                 </section>
 
                 {selectedTeam.globalSettings.length > 0 && (
-                  <section>
-                    <h4 className="mb-2 text-micro font-medium text-l3">贯穿全程要你定</h4>
-                    <dl className="space-y-2">
+                  <section className="border-t border-hairline pt-4">
+                    <div className="mb-2.5 flex items-baseline justify-between gap-2">
+                      <h4 className="text-micro font-medium text-l3">贯穿全程要你定</h4>
+                      <span className="text-micro text-l4">建项目后可随时改</span>
+                    </div>
+                    <dl className="space-y-2 text-micro">
                       {selectedTeam.globalSettings.map((line) => {
                         const f = parseSettingLine(line);
                         return (
-                          <div key={line}>
-                            <dt className="text-micro font-medium text-l2">{f.q}</dt>
-                            <dd className="mt-1 flex flex-wrap gap-1">
-                              {f.options ? (
-                                f.options.map((o) => (
-                                  <span key={o} className="rounded-md bg-inset px-1.5 py-0.5 text-micro text-l3">
-                                    {o}
-                                  </span>
-                                ))
-                              ) : (
-                                <span className="text-micro leading-4 text-l3">{f.hint}</span>
-                              )}
+                          <div
+                            key={line}
+                            className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3"
+                          >
+                            <dt className="shrink-0 font-medium text-l1 sm:w-24">{f.q}</dt>
+                            <dd className="min-w-0 flex-1 leading-4 text-l3">
+                              {f.options ? f.options.join(" · ") : f.hint}
                             </dd>
                           </div>
                         );
@@ -846,17 +872,96 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                   </section>
                 )}
 
-                <section>
-                  <h4 className="mb-2 text-micro font-medium text-l3">默认能自己办的事</h4>
-                  <ul className="space-y-1.5">
-                    {DEFAULT_TEAM_AUTO_SUMMARY.map((line) => (
-                      <li key={line} className="flex gap-1.5 text-micro leading-4 text-l2">
-                        <Check size={12} strokeWidth={2} aria-hidden="true" className="mt-0.5 shrink-0 text-l4" />
-                        <span>{line}</span>
-                      </li>
-                    ))}
-                  </ul>
+                {/* 成员共同边界 & 默认能自己办的事：折叠为两行清爽入口，点开读全文 */}
+                <section className="space-y-1.5 border-t border-hairline pt-3">
+                  <div>
+                    <button
+                      type="button"
+                      aria-expanded={boundaryOpen}
+                      onClick={() => setBoundaryOpen((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-left text-micro text-l3 transition-colors hover:text-l1"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-1.5">
+                        <ShieldCheck size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
+                        <span className="truncate">每位负责人不做什么：只改本步产物，重大决定必先问你</span>
+                      </span>
+                      <ChevronDown
+                        size={12}
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                        className={`shrink-0 text-l4 transition-transform ${boundaryOpen ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                    {boundaryOpen && (
+                      <p className="mt-1 rounded-lg bg-inset/60 px-2.5 py-2 text-micro leading-4 text-l3">
+                        {MEMBER_BOUNDARY_NEVER_LINE}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      aria-expanded={autoOpen}
+                      onClick={() => setAutoOpen((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-left text-micro text-l3 transition-colors hover:text-l1"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-1.5">
+                        <Check size={13} strokeWidth={2} aria-hidden="true" className="shrink-0 text-l4" />
+                        <span className="truncate">
+                          默认能自己办的事（{DEFAULT_TEAM_AUTO_SUMMARY.length} 项）：补检、跟进与交前自查等
+                        </span>
+                      </span>
+                      <ChevronDown
+                        size={12}
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                        className={`shrink-0 text-l4 transition-transform ${autoOpen ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                    {autoOpen && (
+                      <ul className="mt-1 space-y-1.5 rounded-lg bg-inset/60 px-2.5 py-2">
+                        {DEFAULT_TEAM_AUTO_SUMMARY.map((line) => (
+                          <li key={line} className="flex gap-1.5 text-micro leading-4 text-l2">
+                            <Check size={12} strokeWidth={2} aria-hidden="true" className="mt-0.5 shrink-0 text-l4" />
+                            <span>{line}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 </section>
+              </div>
+
+              {/* 底部固定操作栏：内置团与我的团统一收口在此 */}
+              <div className="shrink-0 border-t border-hairline bg-strip/70 px-4 py-3">
+                {teamTarget ? (
+                  <button
+                    type="button"
+                    disabled={targetBusy}
+                    onClick={() => void applyToTarget(selectedTeam)}
+                    className={`${primaryActionClass} w-full`}
+                  >
+                    请进「{teamTarget.name}」
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openTeamNewProject(selectedTeam)}
+                      className={`${primaryActionClass} flex-1`}
+                    >
+                      用这个团开项目
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExistingProjectTeam(selectedTeam)}
+                      className={`${secondaryActionClass} shrink-0`}
+                    >
+                      请进已有项目
+                    </button>
+                  </div>
+                )}
               </div>
             </aside>
           </div>

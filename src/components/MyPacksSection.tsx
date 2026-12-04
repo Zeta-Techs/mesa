@@ -29,6 +29,8 @@ export default function MyPacksSection({
   reload,
   applying,
   onApplyPack,
+  onSelectPack,
+  selectedPackId = null,
   onError,
   onNotice,
   title = "我的任务",
@@ -45,6 +47,9 @@ export default function MyPacksSection({
   reload: () => Promise<void>;
   applying: boolean;
   onApplyPack: (pack: TaskPackDto) => void;
+  /** 专家团页点我的团卡片切右栏团档案预览（模板库不传则保持纯展示） */
+  onSelectPack?: (pack: TaskPackDto) => void;
+  selectedPackId?: string | null;
   onError: (msg: string) => void;
   onNotice: (msg: string) => void;
 }) {
@@ -187,8 +192,15 @@ export default function MyPacksSection({
       <ul className="space-y-2">
         {packs.map((p) => {
           const update = p.basedOn ? builtinUpdate(p, currents[builtinKey(p.basedOn)]) : null;
+          const selected = Boolean(onSelectPack && selectedPackId === p.id);
           return (
-            <li key={p.id} className="rounded-xl ccode-well px-3.5 py-3">
+            <li
+              key={p.id}
+              onClick={onSelectPack ? () => onSelectPack(p) : undefined}
+              className={`rounded-xl border border-hairline ccode-well px-3.5 py-3 transition-colors ${
+                onSelectPack ? "cursor-pointer" : ""
+              } ${selected ? "ccode-team-card-sel" : onSelectPack ? "hover:bg-hover/40" : ""}`}
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 truncate text-sm font-semibold text-l1">{p.name}</span>
                 <span className="shrink-0 rounded-full bg-inset px-2 py-0.5 text-micro font-medium text-l3">
@@ -203,7 +215,8 @@ export default function MyPacksSection({
                   <button
                     type="button"
                     className="shrink-0 rounded-full bg-inset px-2 py-0.5 text-micro font-medium text-warn-text transition-colors hover:bg-hover"
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       setPicked(new Set());
                       setUpdateOpen((cur) => (cur === p.id ? null : p.id));
                     }}
@@ -211,7 +224,7 @@ export default function MyPacksSection({
                     内置有更新
                   </button>
                 )}
-                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                <div className="ml-auto flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                   <span className="inline-flex items-center rounded-md bg-inset/65 p-0.5">
                     <button type="button" className="rounded px-2 py-0.5 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1" onClick={() => void exportPack(p)}>
                       导出

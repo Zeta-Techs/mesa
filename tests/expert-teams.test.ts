@@ -27,6 +27,8 @@ test("buildBuiltinTeams：覆盖全部内置流程模板，头像不撞字且携
     );
     for (const m of team.members) {
       assert.equal(m.neverLine, MEMBER_BOUNDARY_NEVER_LINE);
+      assert.ok(m.roleSummary.length > 0, `${team.name} / ${m.name} 应有一句职责概括`);
+      assert.ok(!m.roleSummary.startsWith("输入："), `${team.name} / ${m.name} 职责概括不应暴露原始任务书输入前缀`);
       assert.ok(m.briefOneLine.length > 0);
       assert.ok(!m.briefOneLine.includes("{skill:"), "简报摘要应展开 {skill:...} 占位");
     }

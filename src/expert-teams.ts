@@ -18,6 +18,8 @@ export interface TeamMemberSummary {
   name: string;
   shortName: string;
   avatar: string;
+  /** 右栏接力分工行默认露出的一句简明职责（内置团按真实步骤提炼，自定义团回落简报首行） */
+  roleSummary: string;
   /** 从步骤简报提炼的一句职责说明 */
   briefOneLine: string;
   skills: string[];
@@ -108,23 +110,81 @@ function buildDeliverableSummary(
     : `最终交付：${finals.join("、")}`;
 }
 
-function buildMembersFromSteps(steps: readonly ProjectStepDto[]): TeamMemberSummary[] {
+/** 内置流程每一步在右栏成员接力行上展示的一句客观职责（均由真实步骤产物与任务书概括，不写人设） */
+const BUILTIN_MEMBER_ROLE: Record<string, string> = {
+  "review:文献检索与筛选": "制定检索与纳排标准，产出筛选报告与待下载清单",
+  "review:文献精读与笔记": "逐篇提炼结构化笔记，维护引文库与综述切入角度",
+  "review:综述大纲": "梳理研究空白与章节骨架，统一术语与写作规范",
+  "review:综述初稿": "按大纲逐节成稿并配图，渲染可审阅 PDF 与 Word",
+  "review:润色与定稿": "先审后改并核对引用与格式，导出定稿与文献域文档",
+
+  "research-paper:文献检索与筛选": "检索并筛选相关实证文献，输出纳入清单与引文文件",
+  "research-paper:精读与研究空白": "整理精读笔记与现有研究缺口，收敛核心研究问题",
+  "research-paper:实验设计": "拟定可验证假设、主指标、停止规则与统计设计自查",
+  "research-paper:实验执行": "按实验矩阵运行并留存实现核对与结果摘要",
+  "research-paper:结果分析": "整理结果表、统计核查与可引用结论条目",
+  "research-paper:论文大纲": "围绕已认可结论搭建 IMRaD 各节论证骨架",
+  "research-paper:论文初稿": "逐节撰写正文与图表，产出可审阅初稿",
+  "research-paper:润色与投稿准备": "两轮审查并核验引用、统计与投稿就绪清单",
+
+  "data-processing:数据登记与检查": "盘点原始数据集与字段类型，标出待确认业务含义",
+  "data-processing:清洗与整理": "先立规则再执行清洗，只读原数据并输出清洗报告",
+  "data-processing:探索性分析": "做分布、相关与异常探索，留存可复现脚本与图表",
+  "data-processing:分析报告": "完成统计口径校验，产出结论与行动建议报告",
+
+  "thesis:文献检索与筛选": "系统检索并筛选课题文献，整理待查与导入清单",
+  "thesis:文献精读与笔记": "整理核心文献精读笔记与统一引文库",
+  "thesis:开题报告与综述": "起草开题报告与文献综述章，供导师评阅",
+  "thesis:研究方法": "写清方法章节、技术路线与方法学统计自查",
+  "thesis:实验执行": "按实验方案运行并汇总原始结果与核对记录",
+  "thesis:结果分析与章节": "完成结果统计核查并撰写结果分析章节",
+  "thesis:论文初稿": "按学校格式规范整合全文初稿与图表",
+  "thesis:格式与定稿": "两轮审查与引用核对，补齐学位声明导出终稿",
+
+  "submission-rebuttal:期刊格式适配": "按目标期刊须知调整正文篇幅、图表与引用格式",
+  "submission-rebuttal:投稿材料": "起草投稿信、亮点摘要与投稿前自查清单",
+
+  "latex-paper:搭建骨架": "套用期刊或学校官方模板，搭好主文件与分章结构",
+  "latex-paper:章节写作": "把已有成稿按章迁移进 LaTeX 并对接引文库",
+  "latex-paper:编译与排错": "跑通编译链并逐项排除宏包、字体与排版报错",
+  "latex-paper:定稿导出": "核验引用与版面，补齐作者声明导出最终 PDF",
+};
+
+function memberRoleSummary(templateId: string | undefined, stepName: string, briefOneLine: string): string {
+  if (templateId) {
+    const exact = BUILTIN_MEMBER_ROLE[`${templateId}:${stepName}`];
+    if (exact) return exact;
+    if (templateId === "submission-rebuttal" && stepName.startsWith("审稿意见回复")) {
+      return "逐条回复本轮审稿意见，产出修改对照表、修订稿与再投稿清单";
+    }
+  }
+  return briefOneLine;
+}
+
+function buildMembersFromSteps(
+  steps: readonly ProjectStepDto[],
+  templateId?: string,
+): TeamMemberSummary[] {
   const pairs = steps.map((s) => ({
     shortName: shortStepName(s.name),
     name: s.name,
   }));
   const avatars = assignMemberAvatars(pairs);
-  return steps.map((step, idx) => ({
-    stepIndex: idx,
-    name: step.name,
-    shortName: pairs[idx].shortName,
-    avatar: avatars[idx],
-    briefOneLine: cleanBriefOneLine(step.brief),
-    skills: [...(step.skills ?? [])],
-    humanTaskTitles: (step.humanTasks ?? []).map((h) => h.title.trim()).filter(Boolean),
-    expectedArtifacts: [...(step.expectedArtifacts ?? [])],
-    neverLine: MEMBER_BOUNDARY_NEVER_LINE,
-  }));
+  return steps.map((step, idx) => {
+    const briefOneLine = cleanBriefOneLine(step.brief);
+    return {
+      stepIndex: idx,
+      name: step.name,
+      shortName: pairs[idx].shortName,
+      avatar: avatars[idx],
+      roleSummary: memberRoleSummary(templateId, step.name, briefOneLine),
+      briefOneLine,
+      skills: [...(step.skills ?? [])],
+      humanTaskTitles: (step.humanTasks ?? []).map((h) => h.title.trim()).filter(Boolean),
+      expectedArtifacts: [...(step.expectedArtifacts ?? [])],
+      neverLine: MEMBER_BOUNDARY_NEVER_LINE,
+    };
+  });
 }
 
 export function buildBuiltinTeams(
@@ -137,7 +197,7 @@ export function buildBuiltinTeams(
       tpl.id === "submission-rebuttal"
         ? pipelineStepsForTemplate(tpl, submissionMode, safeRound)
         : tpl.steps;
-    const members = buildMembersFromSteps(steps);
+    const members = buildMembersFromSteps(steps, tpl.id);
     const humanTaskTotal = steps.reduce(
       (sum, s) => sum + (s.humanTasks?.length ?? 0),
       0,

@@ -152,47 +152,48 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       assert.match(bodyText, /办公团/);
       assert.match(bodyText, /只要对话/);
 
-      // 右栏详情含成员边界「不做什么」、只读审稿人与 P2「默认能自己办的事」
-      const detail = doc.querySelector('aside[aria-label*="团说明"]');
-      assert.ok(detail, "应展示右栏专家团详情");
+      // 右栏「团档案」含三栏统计、成员接力线（带职责概括）、只读审稿人、边界说明与底部主操作栏
+      const detail = doc.querySelector('aside[aria-label*="团档案"]');
+      assert.ok(detail, "应展示右栏专家团档案");
       const detailText = detail!.textContent ?? "";
       assert.match(detailText, /英文综述/);
       assert.match(detailText, /不做什么：/);
       assert.match(detailText, /审稿人（只读）/);
       assert.match(detailText, /默认能自己办的事/);
-      // 2026-12-04 用户：团卡照参考稿改成图标块 + 一行说明 + 负责人标签 + 统计行，卡上保留两个按钮；
-      // 右栏成员一行一位、点开看细节，「不做什么」只写一次，内置团右栏只留「另存为我的版本」
+      assert.match(detailText, /用这个团开项目/);
+      assert.match(detailText, /请进已有项目/);
+      assert.match(detailText, /另存为我的版本/);
+      assert.equal(detail!.querySelector('button[aria-label*="收起"]'), null, "右栏常驻不放收起关闭钮");
+      // 2026-12-04 方向 A：左栏双列紧凑团卡去掉重复按钮，用轻箭头接力链展示分工；主操作统一收口在右栏底部
       const cards = Array.from(doc.querySelectorAll("[data-team-card]"));
       assert.ok(cards.length >= 6);
-      assert.ok(cards.every((c) => (c.textContent ?? "").includes("用这个团开项目")), "每张团卡都有开项目按钮");
-      assert.ok(cards.every((c) => (c.textContent ?? "").includes("请进已有项目")));
+      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("用这个团开项目")), "左栏团卡不重复堆叠开项目按钮");
+      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("请进已有项目")), "左栏团卡不重复堆叠请进按钮");
       assert.match(cards[0].textContent ?? "", /从检索到定稿，交一篇英文综述/);
-      assert.match(cards[0].textContent ?? "", /检索精读大纲初稿定稿/);
+      assert.match(cards[0].textContent ?? "", /检索→精读→大纲→初稿→定稿/);
       assert.match(cards[0].textContent ?? "", /5 位负责人 \+ 审稿人 · 要你动手 \d+ 件/);
-      assert.ok(!detailText.includes("用这个团开项目"), "内置团的开项目按钮不在右栏重复");
       assert.equal(detailText.split("不做什么").length - 1, 1, "「不做什么」只写一次");
+      assert.match(detailText, /制定检索与纳排标准/, "成员接力行默认露出简明职责");
       assert.ok(!detailText.includes("技能：lit-search"), "成员细节默认收着");
-      const firstMember = detail!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+      const firstMember = detail!.querySelector<HTMLButtonElement>('ol button[aria-expanded="false"]');
       await act(async () => firstMember!.click());
-      assert.match(doc.querySelector('aside[aria-label*="团说明"]')!.textContent ?? "", /技能：lit-search/);
+      assert.match(doc.querySelector('aside[aria-label*="团档案"]')!.textContent ?? "", /技能：lit-search/);
 
-      // 点击「科研论文」卡片，右栏详情应切换
+      // 点击「科研论文」卡片，右栏档案应切换
       const researchCard = doc.querySelector<HTMLElement>('[data-team-card="builtin:research-paper"]');
       assert.ok(researchCard, "应有科研论文专家团卡片");
       await act(async () => {
         researchCard!.click();
       });
       await flush(act);
-      assert.match(
-        doc.querySelector('aside[aria-label*="团说明"]')?.getAttribute("aria-label") ?? "",
-        /科研论文/,
-      );
+      const researchDetail = doc.querySelector('aside[aria-label*="团档案"]');
+      assert.match(researchDetail?.getAttribute("aria-label") ?? "", /科研论文/);
 
-      // 点团卡上的「用这个团开项目」：打开同一个新建项目弹框（项目页挂着），预选研究流程团与这一套（2026-12-04 两个弹框合一）
-      const openBtn = Array.from(researchCard!.querySelectorAll("button")).find((b) =>
+      // 在右栏底部点「用这个团开项目」：打开同一个新建项目弹框，预选研究流程团与当前选中这一套
+      const openBtn = Array.from(researchDetail!.querySelectorAll("button")).find((b) =>
         b.textContent?.includes("用这个团开项目"),
       );
-      assert.ok(openBtn, "团卡上应有「用这个团开项目」按钮");
+      assert.ok(openBtn, "右栏底栏应有「用这个团开项目」按钮");
       await act(async () => {
         openBtn!.click();
       });
@@ -201,6 +202,30 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       assert.equal(req?.workMode, "research");
       assert.equal(req?.teamId, "builtin:research-paper");
       assert.equal(req?.submissionMode, "initial");
+
+      // 选中「投稿与返修」，在右栏头部切换首投 / 返修及轮次
+      const subCard = doc.querySelector<HTMLElement>('[data-team-card="builtin:submission-rebuttal"]');
+      assert.ok(subCard, "应有投稿与返修卡片");
+      await act(async () => {
+        subCard!.click();
+      });
+      await flush(act);
+      const subDetail = doc.querySelector('aside[aria-label*="团档案"]')!;
+      const revBtn = Array.from(subDetail.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "返修",
+      );
+      assert.ok(revBtn, "投稿与返修右栏头部应提供首投/返修切换");
+      await act(async () => {
+        revBtn!.click();
+      });
+      await flush(act);
+      const incBtn = doc.querySelector<HTMLButtonElement>('aside[aria-label*="团档案"] button[aria-label="增加轮次"]');
+      assert.ok(incBtn, "切到返修后应露出轮次步进按钮");
+      await act(async () => {
+        incBtn!.click();
+      });
+      await flush(act);
+      assert.match(doc.querySelector('aside[aria-label*="团档案"]')!.textContent ?? "", /审稿意见回复（第2轮）/);
 
       await act(async () => {
         root.unmount();
