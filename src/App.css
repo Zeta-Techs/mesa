@@ -2804,97 +2804,72 @@ select:focus-visible {
 .ccode-composer-text[data-fade-bottom] {
   --fade-bottom: 2rem;
 }
-/* 权限写在输入框本身上（2026-10-22）：只讨论 = 虚线框（常驻）；完全访问 = 切到这一档时与「山岚轻雾与微星尘」呼应，
-   掠过 2.4 秒的克制警示微霞光浪与边角轻辉后平静淡回，不常驻。权限字平时灰字，同一时刻同步亮起再淡回（.ccode-perm-flash）。
+/* 权限写在输入框本身上（2026-10-22）：只讨论 = 虚线框（常驻）；完全访问 = 切到这一档时与「景深细雪 + 分形冰霜」呼应，
+   掠过 2.4 秒的克制警示微霞光弧与冰霜微暖后平静淡回，不常驻。权限字平时灰字，同一时刻同步亮起再淡回（.ccode-perm-flash）。
    其余档不加任何东西 */
 .ccode-composer-box[data-tone="discuss"] {
   border-style: dashed;
   border-color: var(--color-field);
 }
 
-/* Mesa 输入框极简特效——山岚轻雾与微星尘（ComposerAura，2026-12-04）：
-   纯素色中性微光（不含琥珀强调色、聚焦也不用蓝框），上沿保持轻薄通透无厚重光晕，按当前主题自动贴合 */
+/* Mesa 输入框特效——景深细雪 + 真分形冰霜（ComposerAura，2026-12-04 用户选定方案 4）：
+   零厚重顶波，保持利落圆角与 1px 冰晶微光边；保留轻抬升投影与中性聚焦边，深浅主题各自清透 */
 .ccode-composer-box[data-aura="on"] {
-  border-color: color-mix(in srgb, var(--color-l1) 11%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, #9ec5f0 26%, var(--color-composer-edge));
   box-shadow:
     0 5px 18px rgb(0 0 0 / 0.18),
-    inset 0 1px 0 rgb(255 255 255 / 0.055);
+    inset 0 1px 0 color-mix(in srgb, #dceeff 18%, transparent);
 }
 .ccode-composer-box[data-aura="on"]:focus-within {
-  border-color: color-mix(in srgb, var(--color-l1) 18%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, #b8d8f8 34%, var(--color-composer-edge));
   box-shadow:
     0 7px 22px rgb(0 0 0 / 0.22),
-    inset 0 1px 0 rgb(255 255 255 / 0.085);
+    inset 0 1px 0 color-mix(in srgb, #dceeff 24%, transparent);
 }
 [data-theme$="-light"] .ccode-composer-box[data-aura="on"] {
-  border-color: color-mix(in srgb, var(--color-l3) 18%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, #7eaed9 34%, var(--color-composer-edge));
   box-shadow:
     0 4px 14px rgb(20 18 14 / 0.055),
-    inset 0 1px 0 rgb(255 255 255 / 0.9);
+    inset 0 1px 0 rgb(255 255 255 / 0.92);
 }
 [data-theme$="-light"] .ccode-composer-box[data-aura="on"]:focus-within {
-  border-color: var(--color-field);
+  border-color: color-mix(in srgb, #6a9fd0 42%, var(--color-field));
   box-shadow:
     0 6px 18px rgb(20 18 14 / 0.075),
-    inset 0 1px 0 rgb(255 255 255 / 0.95);
+    inset 0 1px 0 rgb(255 255 255 / 0.96);
 }
 
-/* 框内边角极轻的玻璃折射雾纹与星尘（右上角主视觉 + 左下角轻呼应，正中文字区完全素净） */
+/* 框内边角分形冰霜画布容器（右上主视觉 + 左下轻呼应，正中文字区完全素净） */
 .ccode-aura-corners {
-  --ccode-aura-ink: color-mix(in srgb, var(--color-l1) 70%, #ffffff);
-  --ccode-aura-wash: color-mix(in srgb, var(--color-l1) 6.5%, transparent);
-  --ccode-aura-wash-soft: color-mix(in srgb, var(--color-l3) 3.5%, transparent);
-  color: var(--ccode-aura-ink);
-  background:
-    radial-gradient(195px 92px at 99% 10%, var(--ccode-aura-wash) 0%, var(--ccode-aura-wash-soft) 46%, transparent 76%),
-    radial-gradient(112px 62px at 2% 94%, color-mix(in srgb, var(--color-l1) 4.5%, transparent) 0%, transparent 70%);
-  opacity: 0.84;
+  opacity: 0.95;
   transition: opacity 260ms var(--ccode-motion-ease);
 }
-.ccode-aura-corners .ccode-aura-filigree-right {
-  opacity: 0.66;
-}
-.ccode-aura-corners .ccode-aura-filigree-left {
-  opacity: 0.56;
-}
-[data-theme$="-light"] .ccode-aura-corners {
-  --ccode-aura-ink: color-mix(in srgb, var(--color-l3) 82%, var(--color-l2));
-  --ccode-aura-wash: color-mix(in srgb, var(--color-l3) 10%, transparent);
-  --ccode-aura-wash-soft: color-mix(in srgb, var(--color-l3) 4%, transparent);
-  opacity: 0.84;
-}
-[data-theme$="-light"] .ccode-aura-corners .ccode-aura-filigree-right {
-  opacity: 0.56;
-}
-[data-theme$="-light"] .ccode-aura-corners .ccode-aura-filigree-left {
-  opacity: 0.48;
-}
 .ccode-composer-box[data-tone="discuss"] .ccode-aura-corners {
-  opacity: 0.62;
+  opacity: 0.65;
 }
 
-/* 待发队列融入轻雾星尘场：底缘承接下方雾脊的淡柔反光，右上角同步轻磨砂反光，微星从前方自然飘过 */
+/* 待发队列融入飘雪冰霜场：1px 冰晶边 + 底缘与右上微霜反光，景深细雪从前方自然飘过 */
 .ccode-composer-dock[data-aura="on"] [data-acp-queue="1"] {
-  border-color: color-mix(in srgb, var(--color-l1) 14%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, #9ec5f0 22%, var(--color-composer-edge));
   background-image:
-    radial-gradient(78% 36px at 50% 100%, color-mix(in srgb, var(--color-l1) 8%, transparent), transparent 74%),
-    radial-gradient(180px 68px at 98% 8%, color-mix(in srgb, var(--color-l1) 5%, transparent), transparent 72%);
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--color-l1) 14%, transparent);
+    radial-gradient(76% 32px at 50% 100%, color-mix(in srgb, #c8e2ff 7%, transparent), transparent 74%),
+    radial-gradient(160px 60px at 98% 8%, color-mix(in srgb, #c8e2ff 5.5%, transparent), transparent 72%);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, #c8e2ff 16%, transparent);
   transition:
     border-color 260ms var(--ccode-motion-ease),
     box-shadow 260ms var(--ccode-motion-ease);
 }
 [data-theme$="-light"] .ccode-composer-dock[data-aura="on"] [data-acp-queue="1"] {
-  border-color: color-mix(in srgb, var(--color-l3) 24%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, #7eaed9 30%, var(--color-composer-edge));
   background-image:
-    radial-gradient(78% 34px at 50% 100%, color-mix(in srgb, var(--color-l3) 9%, transparent), transparent 74%),
-    radial-gradient(180px 68px at 98% 8%, color-mix(in srgb, var(--color-l3) 5%, transparent), transparent 72%);
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--color-l3) 18%, transparent);
+    radial-gradient(76% 30px at 50% 100%, color-mix(in srgb, #7eaed9 8%, transparent), transparent 74%),
+    radial-gradient(160px 60px at 98% 8%, color-mix(in srgb, #7eaed9 5.5%, transparent), transparent 72%);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, #7eaed9 20%, transparent);
 }
 
 /* 鼠标移到特效边缘浮出的简约关闭钮 */
 .ccode-aura-close {
-  background: color-mix(in srgb, var(--color-composer) 84%, transparent);
+  background: color-mix(in srgb, var(--color-composer) 86%, transparent);
   border: 0.5px solid var(--color-composer-edge);
   color: var(--color-l3);
   backdrop-filter: blur(8px);
@@ -2906,7 +2881,7 @@ select:focus-visible {
   color: var(--color-l1);
 }
 [data-theme$="-light"] .ccode-aura-close {
-  background: rgb(255 255 255 / 0.88);
+  background: rgb(255 255 255 / 0.9);
   border-color: var(--color-composer-edge);
   color: var(--color-l3);
 }
@@ -2916,12 +2891,10 @@ select:focus-visible {
   color: var(--color-l1);
 }
 
-/* 完全访问提醒（与山岚轻雾呼应，2.4s，极简克制）：
-   - 特效开着时：画布雾脊与微星掠过一缕克制的警示微霞色，同步点亮框内边角折光、边框与队列底缘；
-   - 特效关着时：仍沿用同款极简轻雾光浪语汇——由中心向两侧荡开的微光雾线 + 极淡边角微晕，与权限字同频淡回 */
+/* 完全访问提醒（与飘雪冰霜呼应，2.4s，极简克制）：
+   - 特效开着时：画布扫过 1.5px 中心扩散警示光弧、细雪与分形霜花同步微暖为警示霞色，边框与队列底缘同频亮起再退回；
+   - 特效关着时：仍沿用同款极简中心扩散细光弧 + 边角轻辉，与权限字同频淡回 */
 .ccode-aura-corners[data-tone-flash] {
-  --ccode-aura-ink: color-mix(in srgb, var(--color-err-text) 45%, var(--color-caution-text));
-  --ccode-aura-wash: color-mix(in srgb, var(--color-err-text) 14%, color-mix(in srgb, var(--color-caution-text) 10%, transparent));
   animation: ccode-aura-corner-surge 2.4s ease-out forwards;
 }
 .ccode-composer-box[data-aura="on"][data-tone="full"][data-tone-flash] {
@@ -2934,10 +2907,10 @@ select:focus-visible {
 .ccode-composer-box:not([data-aura="on"])[data-tone="full"][data-tone-flash]::before {
   content: "";
   position: absolute;
-  top: -1.5px;
+  top: -1px;
   left: 12px;
   right: 12px;
-  height: 2.5px;
+  height: 2px;
   border-radius: 999px;
   background: linear-gradient(
     90deg,
@@ -2947,7 +2920,7 @@ select:focus-visible {
     var(--color-caution-text) 82%,
     transparent
   );
-  box-shadow: 0 -2px 10px color-mix(in srgb, var(--color-err-text) 28%, var(--color-caution-text));
+  box-shadow: 0 -1px 8px color-mix(in srgb, var(--color-err-text) 28%, var(--color-caution-text));
   transform-origin: center center;
   opacity: 0;
   pointer-events: none;
@@ -2959,8 +2932,8 @@ select:focus-visible {
   inset: 0;
   border-radius: inherit;
   background:
-    radial-gradient(190px 84px at 98% 10%, color-mix(in srgb, var(--color-err-text) 13%, color-mix(in srgb, var(--color-caution-text) 10%, transparent)), transparent 72%),
-    radial-gradient(110px 60px at 4% 94%, color-mix(in srgb, var(--color-caution-text) 9%, transparent), transparent 70%);
+    radial-gradient(180px 80px at 98% 10%, color-mix(in srgb, var(--color-err-text) 12%, color-mix(in srgb, var(--color-caution-text) 9%, transparent)), transparent 72%),
+    radial-gradient(100px 56px at 4% 94%, color-mix(in srgb, var(--color-caution-text) 8%, transparent), transparent 70%);
   opacity: 0;
   pointer-events: none;
   animation: ccode-tone-corner-flash 2.4s ease-out forwards;
@@ -2998,42 +2971,42 @@ select:focus-visible {
 }
 @keyframes ccode-aura-corner-surge {
   0% {
-    opacity: 0.88;
+    opacity: 0.95;
   }
   14%,
   46% {
     opacity: 1;
   }
   100% {
-    opacity: 0.88;
+    opacity: 0.95;
   }
 }
 @keyframes ccode-aura-box-surge {
   0% {
-    border-color: color-mix(in srgb, var(--color-l1) 16%, var(--color-composer-edge));
+    border-color: color-mix(in srgb, #9ec5f0 26%, var(--color-composer-edge));
   }
   14%,
   46% {
-    border-color: color-mix(in srgb, var(--color-err-text) 36%, var(--color-caution-text));
+    border-color: color-mix(in srgb, var(--color-err-text) 40%, var(--color-caution-text));
     box-shadow:
-      inset 0 1px 0 color-mix(in srgb, var(--color-err-text) 28%, var(--color-caution-text)),
-      0 -3px 16px -4px color-mix(in srgb, var(--color-err-text) 28%, var(--color-caution-text));
+      0 5px 18px rgb(0 0 0 / 0.18),
+      inset 0 1px 0 color-mix(in srgb, var(--color-err-text) 32%, var(--color-caution-text));
   }
   100% {
-    border-color: color-mix(in srgb, var(--color-l1) 16%, var(--color-composer-edge));
+    border-color: color-mix(in srgb, #9ec5f0 26%, var(--color-composer-edge));
   }
 }
 @keyframes ccode-aura-queue-surge {
   0% {
-    border-color: color-mix(in srgb, var(--color-l1) 14%, var(--color-composer-edge));
+    border-color: color-mix(in srgb, #9ec5f0 22%, var(--color-composer-edge));
   }
   14%,
   46% {
-    border-color: color-mix(in srgb, var(--color-err-text) 32%, var(--color-caution-text));
+    border-color: color-mix(in srgb, var(--color-err-text) 36%, var(--color-caution-text));
     box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--color-err-text) 34%, var(--color-caution-text));
   }
   100% {
-    border-color: color-mix(in srgb, var(--color-l1) 14%, var(--color-composer-edge));
+    border-color: color-mix(in srgb, #9ec5f0 22%, var(--color-composer-edge));
   }
 }
 @media (prefers-reduced-motion: reduce) {

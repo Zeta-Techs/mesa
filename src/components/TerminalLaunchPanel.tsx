@@ -368,7 +368,7 @@ export default function TerminalLaunchPanel({
           </div>
         )}
 
-        {/* 主启动输入卡：复用聊天输入框同款外壳、轻雾微星特效、单行紧凑布局（.ccode-composer-row）与权限边框语气 */}
+        {/* 主启动输入卡：复用聊天输入框同款外壳、细雪冰霜特效、单行紧凑布局（.ccode-composer-row）与权限边框语气 */}
         <ComposerAura
           enabled={composerEffectOn}
           tone={
