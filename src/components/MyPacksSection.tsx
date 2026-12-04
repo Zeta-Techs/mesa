@@ -31,7 +31,14 @@ export default function MyPacksSection({
   onApplyPack,
   onError,
   onNotice,
+  title = "我的任务",
+  emptyText = "还没有。内置模板点「另存为我的版本」，或在项目设置里「另存为我的任务」「跟 AI 写我的任务」。",
+  className = "mt-4",
 }: {
+  /** 栏名：模板库里叫「我的任务」，专家团页叫「我的团」（同一份任务包） */
+  title?: string;
+  emptyText?: string;
+  className?: string;
   packs: TaskPackDto[];
   /** 现在的内置步骤（经后端归一），按 builtinKey */
   currents: Record<string, ProjectStepDto[]>;
@@ -165,16 +172,16 @@ export default function MyPacksSection({
   }
 
   return (
-    <div className="mt-4 text-xs">
+    <div className={`${className} text-xs`}>
       <div className="mb-1.5 flex items-center gap-2">
-        <p className="text-micro font-medium text-l3">我的任务（{packs.length}）</p>
+        <p className="text-micro font-medium text-l3">{title}（{packs.length}）</p>
         <button type="button" className={`${inlineActionClass} ml-auto`} onClick={() => void pickImport()} title="选别人导出的 zip，先看清内容再装">
           导入…
         </button>
       </div>
       {packs.length === 0 && (
         <p className="rounded-xl ccode-well px-3.5 py-2.5 text-xs text-l4">
-          还没有。内置模板点「另存为我的版本」，或在项目设置里「另存为我的任务」「跟 AI 写我的任务」。
+          {emptyText}
         </p>
       )}
       <ul className="space-y-2">

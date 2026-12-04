@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookmarkPlus,
   Briefcase,
+  ChevronDown,
   Code2,
   FolderPlus,
   MessageSquare,
@@ -20,6 +21,7 @@ import { IS_WINDOWS } from "../hotkeys";
 import {
   buildBuiltinTeams,
   buildPackTeam,
+  MEMBER_BOUNDARY_NEVER_LINE,
   NO_PIPELINE_CARDS,
   type ExpertTeamViewModel,
 } from "../expert-teams";
@@ -174,6 +176,8 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [existingProjectTeam, setExistingProjectTeam] = useState<ExpertTeamViewModel | null>(null);
+  /** 右栏展开看细节的那位负责人（换团就收起） */
+  const [openMember, setOpenMember] = useState<number | null>(null);
 
   const builtinTeams = useMemo(
     () => buildBuiltinTeams(submissionMode, submissionRound),
@@ -272,6 +276,12 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     } catch (reason) {
       setError(String(reason));
     }
+  }
+
+  function selectTeam(id: string) {
+    setDetailClosed(false);
+    setSelectedId(id);
+    setOpenMember(null);
   }
 
   /** 「用这个团开项目」：打开同一个新建项目弹框，预选研究流程团与这一套（2026-12-04 两个弹框合一） */
@@ -377,7 +387,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
 
       {teamTarget && (
         <NoticeBar className="mb-4" onDismiss={() => setTeamTarget(null)}>
-          正在给「{teamTarget.name}」请团：点卡片上的「请进「{teamTarget.name}」」，或选下方编程团、办公团。不请就关掉这条，项目照旧。
+          正在给「{teamTarget.name}」请团：点一张卡，在右栏点「请进「{teamTarget.name}」」，或选下方编程团、办公团。不请就关掉这条，项目照旧。
         </NoticeBar>
       )}
 
@@ -406,9 +416,15 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                   <li
                     key={team.id}
                     data-team-card={team.id}
-                    onClick={() => {
-                      setDetailClosed(false);
-                      setSelectedId(team.id);
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selected}
+                    onClick={() => selectTeam(team.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        selectTeam(team.id);
+                      }
                     }}
                     className={`ccode-well flex cursor-pointer flex-col rounded-xl p-3.5 text-xs transition-colors ${
                       selected ? "ring-1 ring-cta-bd" : "hover:bg-hover/40"
@@ -424,15 +440,10 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                           {UNTESTED_TEMPLATE_BADGE}
                         </span>
                       )}
-                      {team.humanTaskTotal > 0 && (
-                        <span className="ml-auto text-micro text-l4">
-                          中途要你动手 {team.humanTaskTotal} 件
-                        </span>
-                      )}
                     </div>
 
-                    <p className="mt-1.5 line-clamp-2 leading-5 text-l2">
-                      {team.deliverableSummary}
+                    <p className="mt-1.5 line-clamp-2 leading-5 text-l2" title={team.deliverableSummary}>
+                      {team.members.map((m) => m.shortName).join(" → ")}
                     </p>
 
                     {/* 投稿与返修分支切换 */}
@@ -476,60 +487,10 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                       </div>
                     )}
 
-                    {/* 成员头像一排 + 审稿人 */}
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                      {team.members.map((m) => (
-                        <span
-                          key={`${team.id}:${m.stepIndex}`}
-                          title={m.name}
-                          className="inline-flex items-center gap-1 rounded-full border border-hairline bg-canvas px-2 py-0.5 text-micro text-l2"
-                        >
-                          <span className="flex size-4 items-center justify-center rounded-full bg-inset text-micro font-medium text-l1">
-                            {m.avatar}
-                          </span>
-                          <span>{m.shortName}</span>
-                        </span>
-                      ))}
-                      <span
-                        title={team.reviewerLine}
-                        className="inline-flex items-center gap-1 rounded-full border border-dashed border-hairline px-2 py-0.5 text-micro text-l3"
-                      >
-                        审稿人
-                      </span>
-                    </div>
-
-                    <div
-                      className="mt-3 flex flex-wrap items-center gap-2 border-t border-hairline pt-2.5"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {teamTarget ? (
-                        <button
-                          type="button"
-                          disabled={targetBusy}
-                          onClick={() => void applyToTarget(team)}
-                          className={compactPrimaryActionClass}
-                        >
-                          请进「{teamTarget.name}」
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => openTeamNewProject(team)}
-                            className={compactPrimaryActionClass}
-                          >
-                            用这个团开项目
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setExistingProjectTeam(team)}
-                            className={inlineActionClass}
-                          >
-                            请进已有项目
-                          </button>
-                        </>
-                      )}
-                    </div>
+                    <p className="mt-auto pt-2 text-micro text-l4">
+                      {team.members.length} 位负责人 · 审稿人
+                      {team.humanTaskTotal > 0 ? ` · 中途要你动手 ${team.humanTaskTotal} 件` : ""}
+                    </p>
                   </li>
                 );
               })}
@@ -538,13 +499,10 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
 
           {/* 2. 我的团（复用 MyPacksSection） */}
           <section aria-label="我的团">
-            <h2 className="mb-1 text-micro font-medium text-l3">我的团</h2>
-            {packs.length === 0 ? (
-              <p className="ccode-well rounded-xl px-3.5 py-2.5 text-xs text-l4">
-                在任一张卡上点「另存为我的版本」，改过的会出现在这里。
-              </p>
-            ) : null}
             <MyPacksSection
+              title="我的团"
+              emptyText="还没有。选一套团，在右栏点「另存为我的版本」；别人导出的团点右边「导入…」。"
+              className=""
               packs={packs}
               currents={currents}
               reload={reloadPacks}
@@ -610,6 +568,45 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                 <p className="mt-1 text-micro leading-4 text-l3">
                   {selectedTeam.description}
                 </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  {teamTarget ? (
+                    <button
+                      type="button"
+                      disabled={targetBusy}
+                      onClick={() => void applyToTarget(selectedTeam)}
+                      className={compactPrimaryActionClass}
+                    >
+                      请进「{teamTarget.name}」
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openTeamNewProject(selectedTeam)}
+                        className={compactPrimaryActionClass}
+                      >
+                        用这个团开项目
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExistingProjectTeam(selectedTeam)}
+                        className={inlineActionClass}
+                      >
+                        请进已有项目
+                      </button>
+                    </>
+                  )}
+                  {selectedTeam.source === "builtin" && (
+                    <button
+                      type="button"
+                      onClick={() => void saveAsMyVersion(selectedTeam)}
+                      className={`${ghostActionClass} gap-1`}
+                    >
+                      <BookmarkPlus size={12} strokeWidth={1.8} aria-hidden="true" />
+                      另存为我的版本
+                    </button>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
@@ -629,38 +626,55 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                 <h3 className="mb-1.5 text-micro font-medium text-l3">
                   团里成员（{selectedTeam.members.length} 位负责人 + 审稿人）
                 </h3>
-                <ul className="space-y-2">
-                  {selectedTeam.members.map((m) => (
-                    <li
-                      key={`${selectedTeam.id}:detail:${m.stepIndex}`}
-                      className="rounded-lg border border-hairline bg-canvas px-2.5 py-2"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-inset text-micro font-medium text-l1">
-                          {m.avatar}
-                        </span>
-                        <span className="font-medium text-l1">{m.name}</span>
-                      </div>
-                      <p className="mt-1 text-micro leading-4 text-l2">{m.briefOneLine}</p>
-                      {m.skills.length > 0 && (
-                        <p className="mt-1 text-micro text-l4">
-                          技能：{m.skills.join("、")}
-                        </p>
-                      )}
-                      {m.humanTaskTitles.length > 0 && (
-                        <p className="mt-1 text-micro text-l3">
-                          要你动手：{m.humanTaskTitles.join("；")}
-                        </p>
-                      )}
-                      <p className="mt-1 text-micro text-l4">
-                        不做什么：{m.neverLine}
-                      </p>
-                    </li>
-                  ))}
-                  <li className="rounded-lg border border-dashed border-hairline bg-canvas px-2.5 py-2 text-micro text-l3">
+                <ul className="space-y-1">
+                  {selectedTeam.members.map((m) => {
+                    const open = openMember === m.stepIndex;
+                    return (
+                      <li
+                        key={`${selectedTeam.id}:detail:${m.stepIndex}`}
+                        className="rounded-lg border border-hairline bg-canvas"
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          onClick={() => setOpenMember(open ? null : m.stepIndex)}
+                          className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left"
+                        >
+                          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-inset text-micro font-medium text-l1">
+                            {m.avatar}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate font-medium text-l1">{m.name}</span>
+                          {m.humanTaskTitles.length > 0 && (
+                            <span className="shrink-0 text-micro text-l4">要你动手 {m.humanTaskTitles.length}</span>
+                          )}
+                          <ChevronDown
+                            size={12}
+                            strokeWidth={1.8}
+                            aria-hidden="true"
+                            className={`shrink-0 text-l4 transition-transform ${open ? "rotate-180" : ""}`}
+                          />
+                        </button>
+                        {open && (
+                          <div className="space-y-1 border-t border-hairline px-2.5 pb-2 pt-1.5">
+                            <p className="text-micro leading-4 text-l2">{m.briefOneLine}</p>
+                            {m.skills.length > 0 && (
+                              <p className="text-micro text-l4">技能：{m.skills.join("、")}</p>
+                            )}
+                            {m.humanTaskTitles.length > 0 && (
+                              <p className="text-micro text-l3">要你动手：{m.humanTaskTitles.join("；")}</p>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                  <li className="rounded-lg border border-dashed border-hairline bg-canvas px-2.5 py-1.5 text-micro text-l3">
                     {selectedTeam.reviewerLine}
                   </li>
                 </ul>
+                <p className="mt-2 text-micro leading-4 text-l4">
+                  每位负责人不做什么：{MEMBER_BOUNDARY_NEVER_LINE}
+                </p>
               </div>
 
               {selectedTeam.globalSettings.length > 0 && (
@@ -684,45 +698,6 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               </div>
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
-              {teamTarget ? (
-                <button
-                  type="button"
-                  disabled={targetBusy}
-                  onClick={() => void applyToTarget(selectedTeam)}
-                  className={compactPrimaryActionClass}
-                >
-                  请进「{teamTarget.name}」
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => openTeamNewProject(selectedTeam)}
-                    className={compactPrimaryActionClass}
-                  >
-                    用这个团开项目
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setExistingProjectTeam(selectedTeam)}
-                    className={secondaryActionClass}
-                  >
-                    请进已有项目
-                  </button>
-                </>
-              )}
-              {selectedTeam.source === "builtin" && (
-                <button
-                  type="button"
-                  onClick={() => void saveAsMyVersion(selectedTeam)}
-                  className={`${ghostActionClass} gap-1`}
-                >
-                  <BookmarkPlus size={12} strokeWidth={1.8} aria-hidden="true" />
-                  另存为我的版本
-                </button>
-              )}
-            </div>
           </aside>
         )}
       </div>

@@ -160,6 +160,18 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       assert.match(detailText, /不做什么：/);
       assert.match(detailText, /审稿人（只读）/);
       assert.match(detailText, /默认能自己办的事/);
+      // 2026-12-04 用户「专家团的 UI 面板看着有些复杂」：卡片只留名字、一行流程、人数，操作都在右栏；
+      // 右栏成员一行一位、点开看细节，「不做什么」只写一次
+      const cards = Array.from(doc.querySelectorAll("[data-team-card]"));
+      assert.ok(cards.length >= 6);
+      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("用这个团开项目")), "卡片上不再各带操作按钮");
+      assert.match(cards[0].textContent ?? "", /检索 → 精读 → 大纲 → 初稿 → 定稿/);
+      assert.match(cards[0].textContent ?? "", /5 位负责人 · 审稿人 · 中途要你动手 \d+ 件/);
+      assert.equal(detailText.split("不做什么").length - 1, 1, "「不做什么」只写一次");
+      assert.ok(!detailText.includes("技能：lit-search"), "成员细节默认收着");
+      const firstMember = detail!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+      await act(async () => firstMember!.click());
+      assert.match(doc.querySelector('aside[aria-label*="团说明"]')!.textContent ?? "", /技能：lit-search/);
 
       // 点击「科研论文」卡片，右栏详情应切换
       const researchCard = doc.querySelector<HTMLElement>('[data-team-card="builtin:research-paper"]');
