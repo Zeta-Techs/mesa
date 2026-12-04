@@ -1066,8 +1066,6 @@ export default function ProjectTree({
   /** 编程项目路径键 → 当前 git 分支名（用于在侧栏项目行右侧展示轻胶囊，如 main） */
   const [branchByKey, setBranchByKey] = useState<Record<string, string>>({});
   const probedBranchesRef = useRef<Set<string>>(new Set());
-  /** 侧栏各项目「另外 N 位」闲置负责人展开态 */
-  const [idleOwnersOpen, setIdleOwnersOpen] = useState<Record<string, boolean>>({});
   const activeOwnerDm = useAppStore((s) => s.activeOwnerDm);
   useEffect(() => {
     let cancelled = false;
@@ -1742,11 +1740,12 @@ export default function ProjectTree({
           {/* 行尾（2026-10-31 用户拍板二改）：平时只有光标一格；悬停 / 聚焦 / 菜单开着时 ⋯ 原地换掉光标。
               Mesa 里开着的那段 ⋯ 左边再出一个 ×（用户：快捷键不是人人都用，⋯ 菜单里的「关掉这段对话」也藏得深），
               没开着的没东西可关，只出 ⋯ */}
-          {/* 方案 C 右对齐紧凑相对时间（无运行光标 / 无来源标签 / 未打开菜单时展示，悬停让位给 ⋯） */}
+          {/* 方案 C 右对齐紧凑相对时间（无运行光标 / 无来源标签 / 未打开菜单时展示，悬停让位给 ⋯）；
+              左边留 10px：长标题右缘淡出的那截不贴着时间，不读成「标题 + 时间」连在一起 */}
           {!dot && !(origin && originTag) && !isPicked && s.updatedAt && (
             <span
               data-chat-reltime
-              className={`shrink-0 pl-1 pr-2 text-micro tabular-nums text-l4 ${
+              className={`shrink-0 pl-2.5 pr-2 text-micro tabular-nums text-l4 ${
                 menuOpen ? "hidden" : "inline group-hover/chat:hidden group-focus-within/chat:hidden"
               }`}
             >
@@ -2176,11 +2175,8 @@ export default function ProjectTree({
     const entryActive = Boolean(
       entry && active && selectedRoot && project && samePath(selectedRoot, project.path, IS_WINDOWS),
     );
-    const idleOwnersCount = ownerEntries.filter((e) => !e.visibleByDefault).length;
-    const ownersExpanded = Boolean(idleOwnersOpen[folderKey]);
-    const visibleOwnerEntries = ownersExpanded
-      ? ownerEntries
-      : ownerEntries.filter((e) => e.visibleByDefault);
+    // 侧栏只列在做 / 要你 / 没看完的负责人；闲着的不列、也不留「另外 N 位」入口（2026-12-04 用户），去项目群步进器里找
+    const visibleOwnerEntries = ownerEntries.filter((e) => e.visibleByDefault);
 
     return (
       <div role="group" aria-label={`${name} 的对话`} className="space-y-[3px] pb-1 pt-[3px]">
@@ -2230,7 +2226,7 @@ export default function ProjectTree({
               <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">项目群</span>
             </button>
 
-            {/* §22.2 单行负责人行：步骤圈号 + 右缘渐隐短名 + 行尾 RunCaret 四态，无子行；闲置收进「另外 N 位」。
+            {/* §22.2 单行负责人行：步骤圈号 + 右缘渐隐短名 + 行尾 RunCaret 四态，无子行；闲置的不列。
                 行首写步骤序号不写首字头像（2026-12-03 用户）：首字紧挨名字是重复，序号带出流程顺序，同原步骤组的圈号 */}
             <div role="group" aria-label={`${name} 的步骤负责人`} className="space-y-[2px]">
               {visibleOwnerEntries.map(({ owner, dot, isCurrent }) => {
@@ -2279,25 +2275,6 @@ export default function ProjectTree({
                   </button>
                 );
               })}
-              {idleOwnersCount > 0 && (
-                <button
-                  type="button"
-                  data-rail-nav
-                  data-rail-owners-toggle={project.path}
-                  aria-expanded={ownersExpanded}
-                  onClick={() =>
-                    setIdleOwnersOpen((prev) => ({
-                      ...prev,
-                      [folderKey]: !ownersExpanded,
-                    }))
-                  }
-                  className={linkCls}
-                >
-                  <span className="text-micro">
-                    {ownersExpanded ? "收起闲置成员" : `另外 ${idleOwnersCount} 位`}
-                  </span>
-                </button>
-              )}
             </div>
           </>
         )}
