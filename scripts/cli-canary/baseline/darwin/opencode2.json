@@ -17,6 +17,10 @@
   "全局配置：外部 CLI 带的是 Mesa 写的温度": true,
   "全局配置：外部 CLI 带的是 Mesa 写的自定义请求头": true,
   "全局配置：外部 CLI 用的是 Mesa 写的模型": true,
+  "原生：审批在聊天里答、这一轮走完": true,
+  "原生：终端画出这一轮": true,
+  "原生：经通道停下这一轮": true,
+  "原生：经通道发出": true,
   "抓屏跑完": true,
   "旁路拿到会话文件": true,
   "旁路端到端通过": true,
@@ -65,6 +69,7 @@
     "name",
     "skill",
     "skill_content",
+    "string",
     "system-update",
     "tool"
    ],
@@ -77,8 +82,6 @@
    "tools": [
     "edit",
     "execute",
-    "generate_image",
-    "generate_video",
     "glob",
     "grep",
     "question",
@@ -101,5 +104,5 @@
   "previewReadable": false
  },
  "transcript": null,
- "version": "2.4.1"
+ "version": "2.4.4"
 }
