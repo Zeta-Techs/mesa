@@ -187,7 +187,8 @@ const LAYOUTS: Record<string, Layout> = {
     scrolledAway: /^(?:↓\s*)?(?:New activity(?:\s+·\s+)?)?(?:↓(?:\s+(?:Back to bottom|Bottom))?(?:\s+·\s+esc)?)?$/,
   },
   qwen: {
-    boxTop: (rows) => lastBox(rows, (i) => (i > 0 && /^>\s/.test(rows[i]) && promptTopRule(rows[i - 1]) ? i - 1 : -1)),
+    // 0.29.4 起输入框整体右移两格（「  ────」「  >   Type your message…」，底边横线里嵌权限档文字，2026-12-04 macOS 金丝雀抓屏）
+    boxTop: (rows) => lastBox(rows, (i) => (i > 0 && /^ {0,2}>\s/.test(rows[i]) && promptTopRule(rows[i - 1]) ? i - 1 : -1)),
     echo: /^\s{1,3}>\s+\S/,
     lead: /^\s*◆\s/,
     // 「  ? Shell echo …」「  - Shell …」「  ✓ ReadFile …」：顶两格 + 状态符号 + 工具名（正文列表缩进更深）
