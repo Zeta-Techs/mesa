@@ -671,9 +671,7 @@ function RailLauncher({
     <div
       ref={rootRef}
       data-rail-bar
-      className={`relative shrink-0 border-t border-hairline/75 ${
-        collapsed ? "px-1.5 py-2" : "px-2 py-2"
-      }`}
+      className="relative shrink-0"
     >
       {collapsed ? (
         <RailTooltip
@@ -802,8 +800,8 @@ function RailLauncher({
           onKeyDown={handleMenuArrowKeyDown}
           className={`ccode-float-surface ccode-composer-popover absolute z-50 p-1.5 text-sm ${
             collapsed
-              ? "bottom-2 left-full ml-2 w-60"
-              : "bottom-full left-2 right-2 mb-2 min-w-[14.5rem]"
+              ? "bottom-0 left-full ml-3 w-60"
+              : "bottom-full left-0 right-0 mb-2 min-w-[14.5rem]"
           }`}
         >
           {view === "root" ? (
@@ -2914,34 +2912,39 @@ function App() {
                   </div>
                 )}
 
-                {/* 侧栏底部各家用量圆环条：展开横排、图标态纵排，悬停/点击在右侧弹出 40 格刻度条详情 */}
-                <RailQuotaStrip collapsed={collapsed} />
-
-                {/* 左下角单入口 + 向上弹出菜单：收拢连接/技能/MCP/用量、悬浮设置大窗、实时更新进度与帮助反馈 */}
-                <RailLauncher
-                  collapsed={collapsed}
-                  page={page}
-                  appVersion={appVersion}
-                  open={railMenuOpen}
-                  view={railMenuView}
-                  rootRef={railMenuRootRef}
-                  onToggle={() => {
-                    setRailMenuOpen((v) => !v);
-                    setRailMenuView("root");
-                    setTitleInboxOpen(false);
-                    setHelpOpen(false);
-                  }}
-                  onClose={() => {
-                    setRailMenuOpen(false);
-                    setRailMenuView("root");
-                  }}
-                  onSetView={setRailMenuView}
-                  onNavigate={(id) => setPage(id)}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  onOpenFeedback={() => setFeedbackOpen(true)}
-                  onOpenHelpDialog={(kind) => setHelpDialog(kind)}
-                  onOpenHelpUrl={openHelpUrl}
-                />
+                {/* 侧栏统一底部操作坞（仅顶边一道细线，避免两道横线切出夹心层）：
+                    上方轻柔托槽放各家用量圆环，下方紧跟「设置与工具」与独立更新胶囊 */}
+                <div
+                  className={`shrink-0 border-t border-hairline/75 ${
+                    collapsed ? "px-1.5 py-2" : "px-2 py-2"
+                  }`}
+                >
+                  <RailQuotaStrip collapsed={collapsed} />
+                  <RailLauncher
+                    collapsed={collapsed}
+                    page={page}
+                    appVersion={appVersion}
+                    open={railMenuOpen}
+                    view={railMenuView}
+                    rootRef={railMenuRootRef}
+                    onToggle={() => {
+                      setRailMenuOpen((v) => !v);
+                      setRailMenuView("root");
+                      setTitleInboxOpen(false);
+                      setHelpOpen(false);
+                    }}
+                    onClose={() => {
+                      setRailMenuOpen(false);
+                      setRailMenuView("root");
+                    }}
+                    onSetView={setRailMenuView}
+                    onNavigate={(id) => setPage(id)}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                    onOpenFeedback={() => setFeedbackOpen(true)}
+                    onOpenHelpDialog={(kind) => setHelpDialog(kind)}
+                    onOpenHelpUrl={openHelpUrl}
+                  />
+                </div>
                 {!collapsed && (
                   <div
                     role="separator"

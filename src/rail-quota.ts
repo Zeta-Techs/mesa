@@ -106,6 +106,17 @@ export function shouldFetchRailQuotas(
   return { plans, wallets };
 }
 
+/** 侧栏圆环下方的紧凑金额：绝不出现「¥4,9...」截断（>=1000 用 k 缩写，>=10 取整，小额留 1 位小数） */
+export function compactWalletCaption(amount: number, currency: string): string {
+  const sym = currency === "CNY" ? "¥" : currency === "USD" ? "$" : "";
+  const abs = Math.abs(amount);
+  const sign = amount < 0 ? "-" : "";
+  if (abs >= 10_000) return `${sign}${sym}${Math.round(abs / 1000)}k`;
+  if (abs >= 1_000) return `${sign}${sym}${(abs / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  if (abs >= 10) return `${sign}${sym}${Math.round(abs)}`;
+  return `${sign}${sym}${abs.toFixed(1).replace(/\.0$/, "")}`;
+}
+
 /** 汇总所有可展示的各家订阅圆环 + 网关钱包圆环（遵循用量页隐藏与排序偏好，自动合并同账户钱包、去重） */
 export function buildRailQuotaItems(input: {
   planRows: readonly PlanQuotaDto[];
@@ -201,11 +212,14 @@ export function buildRailQuotaItems(input: {
           : "ok";
     const ringUsedPct =
       row.source !== "wallet" && !row.unlimited && usedPct != null ? Math.round(usedPct) : null;
+    // 预付账户钱包的 total 是「历史累计充值 + 余额」而非固定上限：
+    // 若直接拿 remaining/total 画环，累计花过几万还剩 ¥4,900 会只亮 8% 的细条造成误解；
+    // 账户钱包改为仅按当前剩余余额的舒适水位画环（CNY ¥250 / USD $50 即满绿），限额密钥才按真实占比画环。
     const walletPct = walletRingRemainPct({
       kind: "wallet",
       row,
       usedPct,
-      remainPct: remainPctRaw,
+      remainPct: row.source === "wallet" ? null : remainPctRaw,
       ringUsedPct,
       tone,
     });
@@ -224,12 +238,14 @@ export function buildRailQuotaItems(input: {
         : null;
     const disambiguate = (originCounts.get(g.origin) ?? 0) > 1;
     const title = walletAccountTitle(g, disambiguate);
-    // 圆环下短标签：限额密钥或隐藏金额时写「64%」与订阅对齐；无上限写「不限」；预付账户钱包写剩余余额
+    // 圆环下短标签：限额密钥或隐藏金额写「64%」；无上限写「不限」；预付账户钱包写紧凑余额（如 ¥4.9k / $32），绝不省略号截断
     const caption = row.unlimited
       ? "不限"
       : hideWallet || ringUsedPct != null
         ? `${walletPct}%`
-        : walletLabel;
+        : row.remaining != null
+          ? compactWalletCaption(row.remaining, row.currency)
+          : walletLabel;
     items.push({
       kind: "wallet",
       key: `wallet:${g.key}:${g.account ?? ""}`,

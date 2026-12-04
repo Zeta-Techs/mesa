@@ -33,8 +33,8 @@ import {
   type RailQuotaItem,
 } from "../rail-quota";
 
-const RING_SIZE = 32;
-const RING_R = 13.5;
+const RING_SIZE = 28;
+const RING_R = 11.75;
 const RING_CIRC = 2 * Math.PI * RING_R;
 
 function ringStrokeClass(tone: ChatQuotaTone): string {
@@ -79,21 +79,25 @@ function ProviderBadgeIcon({
   return <Wallet size={size} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l2" />;
 }
 
-/** 单个品牌圆环（参考图风格）：绿/黄/红细进度环 + 中央品牌图标 + 底部剩余百分比 */
+/** 单个品牌圆环（参考图风格）：28px 轻巧进度环 + 中央品牌图标 + 底部紧凑读数 */
 function QuotaProviderRing({
   item,
   active,
+  fluid,
   onEnter,
   onLeave,
   onClick,
 }: {
   item: RailQuotaItem;
   active: boolean;
+  /** 展开态且 ≤5 家时均分撑满整行，与下方「设置与工具」左右齐平 */
+  fluid: boolean;
   onEnter: (el: HTMLButtonElement) => void;
   onLeave: () => void;
   onClick: (el: HTMLButtonElement) => void;
 }) {
   const pct = Math.min(100, Math.max(0, item.remainPct));
+  const full = pct >= 100;
   const ratio = pct <= 0 ? 0 : Math.max(0.04, pct / 100);
   const dashOffset = RING_CIRC * (1 - ratio);
   const label =
@@ -111,11 +115,11 @@ function QuotaProviderRing({
       onMouseEnter={(e) => onEnter(e.currentTarget)}
       onMouseLeave={onLeave}
       onClick={(e) => onClick(e.currentTarget)}
-      className={`group/ring flex w-10 shrink-0 flex-col items-center gap-0.5 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
-        active ? "bg-hover" : "hover:bg-hover/80"
-      }`}
+      className={`group/ring flex flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+        fluid ? "min-w-0 flex-1" : "w-10 shrink-0"
+      } ${active ? "bg-hover" : "hover:bg-hover/80"}`}
     >
-      <span className="relative flex size-8 items-center justify-center">
+      <span className="relative flex size-7 items-center justify-center">
         <svg
           width={RING_SIZE}
           height={RING_SIZE}
@@ -129,30 +133,32 @@ function QuotaProviderRing({
             r={RING_R}
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.4"
+            strokeWidth="2.1"
             className="text-l1/14"
           />
-          <circle
-            cx={RING_SIZE / 2}
-            cy={RING_SIZE / 2}
-            r={RING_R}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeDasharray={RING_CIRC}
-            strokeDashoffset={dashOffset}
-            className={`transition-[stroke-dashoffset] duration-300 ${ringStrokeClass(item.tone)}`}
-          />
+          {pct > 0 && (
+            <circle
+              cx={RING_SIZE / 2}
+              cy={RING_SIZE / 2}
+              r={RING_R}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap={full ? undefined : "round"}
+              strokeDasharray={full ? undefined : RING_CIRC}
+              strokeDashoffset={full ? undefined : dashOffset}
+              className={`transition-[stroke-dashoffset] duration-300 ${ringStrokeClass(item.tone)}`}
+            />
+          )}
         </svg>
         <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <ProviderBadgeIcon item={item} size={14} />
+          <ProviderBadgeIcon item={item} size={13} />
         </span>
       </span>
       <span
-        className={`max-w-full truncate text-micro font-medium leading-tight tabular-nums ${
+        className={`max-w-full truncate text-micro leading-none tabular-nums ${
           item.tone === "ok"
-            ? "text-l2 group-hover/ring:text-l1"
+            ? "text-l3 group-hover/ring:text-l1"
             : textToneClass(item.tone)
         }`}
       >
@@ -320,6 +326,7 @@ export default function RailQuotaStrip({
   if (items.length === 0) return null;
 
   const visibleItems = collapsed ? items.slice(0, 4) : items;
+  const fluidRow = !collapsed && visibleItems.length <= 5;
   const now = Date.now();
   const activeUpdatedText = activeItem ? walletUpdatedAgo(activeItem.row.queriedAt, now) : null;
   const activeWalletDetail =
@@ -340,17 +347,15 @@ export default function RailQuotaStrip({
     <div
       ref={stripRef}
       data-rail-quota-strip
-      className={`shrink-0 border-t border-hairline/75 ${
-        collapsed
-          ? "flex flex-col items-center gap-1 px-1 py-1.5"
-          : "px-2 py-1.5"
-      }`}
+      className={collapsed ? "flex flex-col items-center pb-1" : "pb-1"}
     >
       <div
         className={
           collapsed
             ? "flex flex-col items-center gap-1"
-            : "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
+            : fluidRow
+              ? "flex items-center rounded-xl bg-l1/[0.035] px-1 py-1"
+              : "ccode-no-scrollbar flex items-center gap-0.5 overflow-x-auto rounded-xl bg-l1/[0.035] px-1 py-1"
         }
       >
         {visibleItems.map((item) => (
@@ -358,6 +363,7 @@ export default function RailQuotaStrip({
             key={item.key}
             item={item}
             active={activePopover?.key === item.key}
+            fluid={fluidRow}
             onEnter={(el) => handleEnterItem(item.key, el)}
             onLeave={handleLeave}
             onClick={(el) => handleClickItem(item.key, el)}

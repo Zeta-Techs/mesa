@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildRailQuotaItems,
+  compactWalletCaption,
   shouldFetchRailQuotas,
 } from "../src/rail-quota.ts";
 import type { Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
@@ -102,9 +103,37 @@ test("buildRailQuotaItems：按最紧窗口算剩余百分比与告警档，窗�
 
   assert.equal(items[2].kind, "wallet");
   if (items[2].kind === "wallet") {
+    // 预付账户钱包余额 $32 相对舒适水位 $50 为 64%，紧凑标签写 $32 不省略号截断
     assert.equal(items[2].remainPct, 64);
-    assert.equal(items[2].caption, "$32.00");
+    assert.equal(items[2].caption, "$32");
     assert.equal(items[2].tone, "ok");
+  }
+});
+
+test("compactWalletCaption 与高余额预付钱包环：大额缩写不截断、高余额不因历史累计花费显空环", () => {
+  assert.equal(compactWalletCaption(4920.5, "CNY"), "¥4.9k");
+  assert.equal(compactWalletCaption(12800, "CNY"), "¥13k");
+  assert.equal(compactWalletCaption(32, "USD"), "$32");
+  assert.equal(compactWalletCaption(8.5, "USD"), "$8.5");
+
+  const items = buildRailQuotaItems({
+    planRows: [],
+    walletRows: [
+      makeWallet({
+        gatewayId: "gw-rich",
+        currency: "CNY",
+        remaining: 4920,
+        used: 55080,
+        total: 60000,
+      }),
+    ],
+  });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].kind, "wallet");
+  if (items[0].kind === "wallet") {
+    assert.equal(items[0].remainPct, 100);
+    assert.equal(items[0].caption, "¥4.9k");
+    assert.equal(items[0].tone, "ok");
   }
 });
 
