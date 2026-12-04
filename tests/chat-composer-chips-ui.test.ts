@@ -1460,12 +1460,20 @@ test("输入框方案 A 光学刻度尺与 1.3s 沿框完全访问扫光：包�
     assert.match(dock.querySelector("[data-aura-hud='1']")?.textContent ?? "", /Zeta 余额 \$9\.20（剩余 18%）。*总额 \$50\.00|Zeta 余额 \$9\.20（剩余 18%）.*总额 \$50\.00/);
     assert.equal(document.querySelector('[role="dialog"][aria-label="当前账号余量详情"]'), null, "悬停不弹钱包详情卡");
 
-    // 点击钱包圆环：弹出钱包详情卡，内含剩余百分比与总额
+    // 点击钱包圆环：弹出钱包详情卡，内含剩余百分比与总额；切「隐藏金额」后底栏仍显示剩余百分比而非光环
     await ui.act(async () => walletBtn.click());
     const walletDialog = document.querySelector('[role="dialog"][aria-label="当前账号余量详情"]');
     assert.ok(walletDialog, "点击才展开钱包详情卡");
     assert.match(walletDialog.textContent ?? "", /剩余 18%/);
     assert.match(walletDialog.textContent ?? "", /总额 \$50\.00/);
+    const eyeBtn = walletDialog.querySelector<HTMLButtonElement>('button[aria-label*="隐藏金额"]');
+    assert.ok(eyeBtn, "钱包详情卡有切换隐藏金额按钮");
+    await ui.act(async () => eyeBtn.click());
+    assert.match(walletBtn.textContent ?? "", /余额.*18%/, "隐藏具体金额后底栏改显剩余百分比，不留无字空环");
+    const eyeRestoreBtn = walletDialog.querySelector<HTMLButtonElement>('button[aria-label*="显示余额数字"]');
+    assert.ok(eyeRestoreBtn);
+    await ui.act(async () => eyeRestoreBtn.click());
+    assert.match(walletBtn.textContent ?? "", /\$9\.20/, "切回显示金额后恢复余额数字");
     await ui.act(async () => walletBtn.click());
 
     // 点击「隐藏特效 ×」：关闭常驻特效并持久化，同时悬停上下文仍可呼出上方刻度尺

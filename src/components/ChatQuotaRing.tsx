@@ -61,7 +61,7 @@ function writeWalletIconOnly(on: boolean) {
     // 存不住就只在本次生效
   }
   // 多个聊天标签各有一颗芯片，一起切
-  window.dispatchEvent(new CustomEvent(WALLET_ICON_ONLY_EVENT, { detail: on }));
+  window.dispatchEvent(new window.CustomEvent(WALLET_ICON_ONLY_EVENT, { detail: on }));
 }
 
 let planInflight: Promise<PlanQuotaDto[]> | null = null;
@@ -522,16 +522,22 @@ export default function ChatQuotaRing({
         ) : (
           <MicroRing ratio={walletRingRatio} />
         )}
-        {/* 用量数字前写最紧窗口（5h / 7d），与左边不带标签的上下文圆环区分；标签比数字淡一档 */}
+        {/* 用量数字前写最紧窗口（5h / 7d），与左边不带标签的上下文圆环区分；钱包隐藏金额时写淡色「余额」前缀 + 剩余百分比 */}
         {view.kind === "plan" && shortWindowTag(view.primary.window) && (
           <span className="text-micro font-normal tabular-nums opacity-60">{shortWindowTag(view.primary.window)}</span>
         )}
-        {/* 钱包可切成只留圆环（余额低时圆环照样变黄 / 红，金额在点开的浮层里看） */}
-        {(view.kind === "plan" || !walletIconOnly) && (
-          <span className="text-micro font-normal tabular-nums">
-            {view.kind === "plan" ? `${view.remainPct}%` : walletLabel}
-          </span>
+        {view.kind === "wallet" && walletIconOnly && !view.row.unlimited && (
+          <span className="text-micro font-normal opacity-60">余额</span>
         )}
+        <span className="text-micro font-normal tabular-nums">
+          {view.kind === "plan"
+            ? `${view.remainPct}%`
+            : walletIconOnly
+              ? view.row.unlimited
+                ? "不限"
+                : `${walletPct}%`
+              : walletLabel}
+        </span>
       </button>
 
       {/* 详情浮层（接入输入框刻度尺时点击展开；独立展示时保持悬停直出） */}
@@ -597,8 +603,8 @@ export default function ChatQuotaRing({
                         setWalletIconOnly(next);
                         writeWalletIconOnly(next);
                       }}
-                      title={walletIconOnly ? "底栏显示金额" : "底栏不显示金额"}
-                      aria-label={walletIconOnly ? "底栏显示金额" : "底栏不显示金额"}
+                      title={walletIconOnly ? "底栏显示余额数字" : "底栏隐藏金额（改显剩余百分比）"}
+                      aria-label={walletIconOnly ? "底栏显示余额数字" : "底栏隐藏金额（改显剩余百分比）"}
                       aria-pressed={walletIconOnly}
                       className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
                     >
