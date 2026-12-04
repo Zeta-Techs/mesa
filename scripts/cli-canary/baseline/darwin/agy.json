@@ -7,7 +7,6 @@
   "kind": "program-status",
   "statuses": [
    "-",
-   "running",
    "awaiting_approval",
    "completed"
   ]
@@ -53,7 +52,21 @@
    "path": "/agy/v1beta/models/e2e-picked:streamGenerateContent",
    "systemHeadings": [],
    "tools": [
-    ""
+    "ask_question",
+    "define_subagent",
+    "edit_file",
+    "invoke_subagent",
+    "manage_subagents",
+    "manage_task",
+    "read_file",
+    "run_command",
+    "run_workflow",
+    "schedule",
+    "search_web",
+    "send_message",
+    "swarm",
+    "update_steps",
+    "write_file"
    ]
   },
   "other": [
@@ -110,5 +123,5 @@
    ]
   }
  },
- "version": "1.5.17"
+ "version": "1.5.24"
 }
