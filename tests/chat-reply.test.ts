@@ -7,6 +7,7 @@ import {
   fileRefPath,
   findFileRefs,
   isProseCodeSpan,
+  isTightCodeSpan,
   mentionedAudioFiles,
   mentionedImageFiles,
   mentionedVideoFiles,
@@ -222,6 +223,13 @@ test("反引号里的中文说法按正文排，带代码符号的仍是代码",
   for (const t of ["随手聊", "完全访问", "接着做 Ccode", "解释一个概念"]) assert.equal(isProseCodeSpan(t), true, t);
   for (const t of ["glm-5.3-flash", "+", "↑", "notes/笔记.md", "f(中文)", "key=值", "npm test"]) {
     assert.equal(isProseCodeSpan(t), false, t);
+  }
+});
+
+test("短标识符行内代码整体换行，带空格或太长的照常折行", () => {
+  for (const t of ["chat-quota", "5h", "main"]) assert.equal(isTightCodeSpan(t), true, t);
+  for (const t of ["", "npm run typecheck", "src/components/very/long/path/SomeFile.tsx"]) {
+    assert.equal(isTightCodeSpan(t), false, t);
   }
 });
 

@@ -25,6 +25,11 @@ test("文档 HTML：移除事件、活动内容、样式及伪造工作台覆盖
   assert.ok(host.querySelector("img")?.getAttribute("src")?.startsWith("data:image/png"));
 });
 
+test("行内代码的整体换行类经净化保留", () => {
+  const host = parse('<p><code class="md-code-nowrap fixed">chat-quota</code></p>');
+  assert.equal(host.querySelector("code")?.className, "md-code-nowrap");
+});
+
 test("文档链接：拦截混淆脚本协议和图片占位中的危险协议", () => {
   for (const url of ["javascript:alert(1)", "java&#x09;script:alert(1)", "vbscript:msgbox(1)", "data:text/html,evil"]) {
     const host = parse(`<a href="${url}">链接</a><span data-md-src="${url}">图片</span>`);

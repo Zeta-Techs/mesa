@@ -1,5 +1,5 @@
 import { Marked } from "marked";
-import { isProseCodeSpan } from "./chat-reply";
+import { isProseCodeSpan, isTightCodeSpan } from "./chat-reply";
 import { sanitizeDocumentHtml } from "./document-html";
 import { chatMathExtensions } from "./md-math";
 import { rewriteMdImageHtml } from "./reader";
@@ -23,7 +23,10 @@ chatMarked.use({
       return escapeHtml(text);
     },
     codespan({ text }) {
-      return isProseCodeSpan(text) ? `<span class="md-code-prose">${escapeHtml(text)}</span>` : false;
+      if (isProseCodeSpan(text)) return `<span class="md-code-prose">${escapeHtml(text)}</span>`;
+      // 短的标识符（`chat-quota`、`main`、`5h`）整体换行：浏览器会在连字符后断开，底块被拆成两截
+      if (isTightCodeSpan(text)) return `<code class="md-code-nowrap">${escapeHtml(text)}</code>`;
+      return false;
     },
   },
   extensions: chatMathExtensions,

@@ -2681,6 +2681,15 @@ select:focus-visible {
     var(--color-chat-canvas) 100%
   );
 }
+/* 顶部渐隐（ChatSurface 滚动区上方）：贴顶栏的一截是实底，往下 20px 收尽，字从顶栏下面淡出、不留半截 */
+.ccode-chat-fade-top {
+  background: linear-gradient(
+    to bottom,
+    var(--color-chat-canvas) 0%,
+    color-mix(in srgb, var(--color-chat-canvas) 65%, transparent) 45%,
+    transparent 100%
+  );
+}
 /* Mesa 经典单排紧凑输入卡（14px 同心圆角，与弹出菜单曲率一致）：
    轻柔景深浮起，聚焦走纯中性微亮边、彻底去掉蓝色外框 */
 .ccode-composer-box {
@@ -4337,6 +4346,14 @@ select:focus-visible {
 }
 .ccode-app-shell[data-chat-accent="off"] .md-chat :not(pre) > code {
   font-weight: 500;
+}
+/* 短标识符整体换行（chat-markdown-html.ts isTightCodeSpan）；较长的行内代码折行时每一截各自带圆角底，不拆成半截块 */
+.md-chat code.md-code-nowrap {
+  white-space: nowrap;
+}
+.md-chat :not(pre) > code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 /* 引用只留左线：不要整块 inset 底，警告/摘录才不会占半屏。 */
 .md-chat blockquote {

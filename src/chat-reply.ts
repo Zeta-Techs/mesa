@@ -244,6 +244,12 @@ export function fileRefPath(token: string): string | null {
   return t;
 }
 
+/** 不含空白、不超过 32 个字符的行内代码（`chat-quota`、`5h`）整体换行：浏览器会在连字符后断开，底块拆成两截；
+ *  更长的路径、命令照常折行，免得撑出栏宽 */
+export function isTightCodeSpan(text: string): boolean {
+  return text.length > 0 && text.length <= 32 && !/\s/.test(text);
+}
+
 /**
  * 反引号里其实是中文说法、不是代码（模型爱把界面按钮名、术语也包进反引号：`随手聊`、`接着做 Ccode`）：
  * 聊天里按正文排，不上行内代码的强调色。含汉字 / 假名 / 谚文、且没有路径、点号、等号、括号这类代码符号才算；
