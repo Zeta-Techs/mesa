@@ -349,27 +349,30 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   }
   const pendingMark = !relayPicked && !launch && !next && rt.modelState !== "confirmed";
 
-  // 行的样子与左下权限菜单同一套（2026-10-18 用户：切换卡片审美再好一点）：选中只靠行尾的勾和字色，
-  // 不再整行铺底色；悬停 / 键盘焦点才铺 bg-hover。模型名不用等宽字体——它是名字，不是代码
+  // 与权限菜单共享风格 A 建筑感同心曲率（外 14px / 内行 7px rounded-md）：选中走柔和微抬与主题克制勾选色
   const item = (selected: boolean) =>
-    `flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-hover focus-visible:bg-hover ${
-      selected ? "text-l1" : "text-l2 hover:text-l1"
+    `flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left outline-none transition-colors ${
+      selected
+        ? "ccode-popover-row-active font-medium text-l1"
+        : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
     }`;
   const twoLine = (selected: boolean) =>
-    `flex w-full min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-hover focus-visible:bg-hover ${
-      selected ? "text-l1" : "text-l2 hover:text-l1"
+    `flex w-full min-w-0 items-start gap-2.5 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors ${
+      selected
+        ? "ccode-popover-row-active text-l1"
+        : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
     }`;
   const mark = (selected: boolean) => (
     <Check
       size={14}
-      strokeWidth={2}
+      strokeWidth={2.2}
       aria-hidden="true"
-      className={`shrink-0 ${selected ? "text-l2" : "invisible"}`}
+      className={`shrink-0 ${selected ? "text-cta-pill-text" : "invisible"}`}
     />
   );
-  const section = "px-2 pb-1 pt-1.5 text-xs text-l3";
-  const note = "px-2 pb-1.5 pt-0.5 text-xs leading-[18px] text-l4";
-  const divider = <div className="mx-1 my-1 h-px shrink-0 bg-hairline" />;
+  const section = "px-2.5 pb-1 pt-2 text-micro font-medium tracking-[0.02em] text-l4";
+  const note = "px-2.5 pb-1.5 pt-0.5 text-micro leading-4 text-l4";
+  const divider = <div className="mx-1.5 my-1.5 h-px shrink-0 bg-hairline/80" />;
   // 中段滚动区：至少留出两三行，再矮就让整块溢出也比名单缩成一条缝强
   const scrollBody = "relative min-h-[4.5rem] flex-1 overflow-y-auto overscroll-contain";
 
@@ -400,29 +403,32 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   // 名单不再自己限高：整个中段是一个滚动区（原先名单、配置各自 max-h 套娃滚动，叠起来照样溢出窗口）
   const modelSection = (() => {
     const list = (
-      <ul>
+      <ul className="space-y-0.5">
         {models.length === 0 && <li className={note}>用配置默认的模型</li>}
         {models.map((m) => {
           // 出图 / 视频 / 向量等模型选成对话模型，CLI 每一轮都会被网关拒（2026-10-23 gpt-image 实例）：置灰并说原因
           const blocked = nonChatReason(m);
+          const isCurrent = m === currentModel;
           return (
           <li key={m}>
             <button
               type="button"
-              data-selected={m === currentModel}
+              data-selected={isCurrent}
               disabled={Boolean(blocked) || (relaunchWaiting && rt.modelWaitsForTurn)}
-              className={`${twoLine(m === currentModel)} disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent`}
+              className={`${twoLine(isCurrent)} disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent`}
               title={blocked ? `${m}\n${blocked}` : nameOf(m).tip}
               onClick={() => pickModel(m)}
             >
               <span className="min-w-0 flex-1">
-                <span className="block truncate leading-[18px]">{nameOf(m).text}</span>
+                <span className={`block truncate leading-[18px] ${isCurrent ? "font-medium text-l1" : ""}`}>
+                  {nameOf(m).text}
+                </span>
                 {/* 能力灰字（200K · 思考 · 看图）放在名字下面一行，名字长也不挤；显示成型号的官方别名，别名写在灰字最前 */}
                 {blocked ? (
-                  <span className="block truncate text-xs leading-[18px] text-l4">{blocked.split("，")[0]}，不能对话</span>
+                  <span className="mt-0.5 block truncate text-micro leading-4 text-l4">{blocked.split("，")[0]}，不能对话</span>
                 ) : (
                   (caps.labels[m] || nameOf(m).text !== m) && (
-                    <span className="block truncate text-xs leading-[18px] text-l4">
+                    <span className="mt-0.5 block truncate text-micro leading-4 text-l4">
                       {[nameOf(m).text !== m ? m : "", caps.labels[m] ?? ""].filter(Boolean).join(" · ")}
                     </span>
                   )
@@ -430,14 +436,14 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
               </span>
               {/* 输入框里有图、这个模型确知看不了：当场标出来（不知道的不标） */}
               {hasImages && caps.vision[m] === false && (
-                <span className="mt-0.5 shrink-0 text-xs text-caution-text">看不了图</span>
+                <span className="mt-0.5 shrink-0 text-micro text-caution-text">看不了图</span>
               )}
               <span className="ccode-icon-line leading-[18px]">
                 <Check
                   size={14}
-                  strokeWidth={2}
+                  strokeWidth={2.2}
                   aria-hidden="true"
-                  className={m === currentModel ? "text-l2" : "invisible"}
+                  className={isCurrent ? "text-cta-pill-text" : "invisible"}
                 />
               </span>
             </button>
@@ -547,7 +553,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
             ? "换模型、Agent 或连接"
             : "换模型"
       }`}
-      className="flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 text-xs text-l3 outline-none hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+      className="mt-1 flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-hairline/75 bg-l1/[0.03] px-2.5 text-xs text-l2 outline-none transition-colors hover:border-hairline hover:bg-l1/[0.06] hover:text-l1 focus-visible:bg-hover"
     >
       {agentId && <AgentMark agentId={agentId} />}
       <span className={`min-w-0 truncate leading-[18px] ${pendingMark ? "italic" : ""}`}>{whoText}</span>
@@ -555,7 +561,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       {hasImages && currentModel && caps.vision[currentModel] === false && (
         <span className="shrink-0 text-caution-text">看不了图</span>
       )}
-      <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+      <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
     </button>
   );
   const footerNote = footer && (
@@ -582,22 +588,25 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       />
     );
 
-  // 换一家 Agent 接着做（接力）：模型那一屏里一行，点进「relay」屏（2026-11-10 用户：放在模型这一屏，不藏在换配置里）
+  // 换一家 Agent 接着做（接力）：分隔线与按钮分开，避免圆角按钮自身带 border-t 折出弧线
   const relayRow = props.relay?.state.available ? (
-    <button
-      type="button"
-      onClick={() => setView("relay")}
-      title="下一句交给另一家 Agent，对话留在这里"
-      className="mt-1 flex h-8 w-full shrink-0 items-center gap-1.5 rounded-lg border-t border-hairline px-2 text-left text-l2 outline-none hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-    >
-      <Replace size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
-      <span className="min-w-0 flex-1 truncate">
-        {relayPicked
-          ? `接力给 ${AGENTS.find((a) => a.id === relayPicked.agentId)?.label ?? relayPicked.agentId}`
-          : "换 Agent"}
-      </span>
-      <ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
-    </button>
+    <>
+      <div className="mx-1.5 my-1.5 h-px shrink-0 bg-hairline/80" />
+      <button
+        type="button"
+        onClick={() => setView("relay")}
+        title="下一句交给另一家 Agent，对话留在这里"
+        className="flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2.5 text-left text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+      >
+        <Replace size={13} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l4" />
+        <span className="min-w-0 flex-1 truncate">
+          {relayPicked
+            ? `接力给 ${AGENTS.find((a) => a.id === relayPicked.agentId)?.label ?? relayPicked.agentId}`
+            : "换 Agent"}
+        </span>
+        <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
+      </button>
+    </>
   ) : null;
 
   // 上下文用量圆环（docs/design-chat-layer.md §4.4）：上一轮输入占模型窗口的比例，>80% 变 warn；窗口不知道就不画
@@ -654,7 +663,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
           aria-label={next ? "接着聊用的模型与思考强度" : "模型与思考强度"}
           // 字号挂在容器上：全站 button / input { font: inherit } 会吞掉按钮自己的 text-*
           // 限高（room）+ 纵向三段：顶部 Agent 行与底部思考 / 说明固定，中间名单区滚动
-          className={`absolute ${props.align === "left" ? "left-0" : "right-0"} z-30 flex w-[21.5rem] flex-col overflow-y-auto rounded-xl border border-field ccode-float-surface p-1 text-sm shadow-lg whitespace-normal select-text ${
+          className={`absolute ${props.align === "left" ? "left-0" : "right-0"} z-30 flex w-[21.5rem] flex-col overflow-y-auto ccode-float-surface ccode-composer-popover p-1.5 text-sm whitespace-normal select-text ${
             side === "below"
               ? props.align === "left"
                 ? "top-full mt-2 origin-top-left"
@@ -702,12 +711,12 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
               <button
                 type="button"
                 onClick={() => setView("model")}
-                className="flex h-8 w-full shrink-0 items-center gap-1 rounded-lg px-2 text-left text-xs text-l3 outline-none hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
               >
-                <ChevronLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
                 <span className="text-xs">模型</span>
               </button>
-              <div className="mx-1 my-1 h-px shrink-0 bg-hairline" />
+              <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
               <div ref={bodyRef} className={scrollBody}>
                 <RelayPicker relay={props.relay} currentAgent={agentId} onPicked={() => setOpen(false)} />
               </div>
@@ -717,17 +726,22 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
               <button
                 type="button"
                 onClick={() => setView("model")}
-                className="flex h-8 w-full shrink-0 items-center gap-1 rounded-lg px-2 text-left text-xs text-l3 outline-none hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
               >
-                <ChevronLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
                 <span className="text-xs">模型</span>
               </button>
-              <div className="mx-1 my-1 h-px shrink-0 bg-hairline" />
+              <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
               <h4 className={`${section} shrink-0`}>{agentLabel} 的配置</h4>
-              <div ref={bodyRef} className={scrollBody}>
+              <div ref={bodyRef} className={`${scrollBody} space-y-0.5`}>
                 {profile && (
                   <div className={item(true)} data-selected aria-disabled="true">
                     <span className="min-w-0 flex-1 truncate">{profile.name}</span>
+                    {profile.models[0] && (
+                      <span className="max-w-[9rem] shrink-0 truncate font-mono text-micro text-l4">
+                        {profile.models[0]}
+                      </span>
+                    )}
                     {mark(true)}
                   </div>
                 )}
@@ -754,7 +768,11 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                     }
                   >
                     <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                    {p.models[0] && <span className="min-w-0 shrink truncate text-xs text-l4">{p.models[0]}</span>}
+                    {p.models[0] && (
+                      <span className="max-w-[9rem] shrink-0 truncate font-mono text-micro text-l4">
+                        {p.models[0]}
+                      </span>
+                    )}
                     {mark(false)}
                   </button>
                 ))}
@@ -768,17 +786,17 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
               <button
                 type="button"
                 onClick={() => setView("main")}
-                className="group flex h-8 w-full shrink-0 items-center gap-1.5 rounded-lg px-2 text-left outline-none hover:bg-hover focus-visible:bg-hover"
+                className="group flex h-7 w-full shrink-0 items-center gap-1.5 rounded-md px-2 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover"
               >
                 <ChevronLeft
-                  size={14}
+                  size={13}
                   strokeWidth={1.8}
                   aria-hidden="true"
                   className="shrink-0 text-l3 transition-colors group-hover:text-l1"
                 />
                 <span className="text-xs font-medium text-l1">{beta.heading}</span>
               </button>
-              <div className="mx-1 my-1 h-px shrink-0 bg-hairline" />
+              <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
               <div ref={bodyRef} className={scrollBody}>
                 <ChatBetaNotes
                   agentId={agentId || null}
@@ -835,12 +853,12 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                   <button
                     type="button"
                     onClick={() => setView("main")}
-                    className="flex h-8 w-full shrink-0 items-center gap-1 rounded-lg px-2 text-left text-xs text-l3 outline-none hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                    className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
                   >
-                    <ChevronLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
                     <span className="text-xs">思考强度</span>
                   </button>
-                  {divider}
+                  <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
                 </>
               )}
               {launch && shownCombos.length > 0 && (
@@ -879,42 +897,40 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
               {launch ? (
                 <button
                   type="button"
-                  className="flex h-8 w-full shrink-0 items-center gap-1.5 rounded-lg px-2 text-left text-l1 outline-none hover:bg-hover focus-visible:bg-hover"
+                  className="group my-0.5 flex h-9 w-full shrink-0 items-center gap-2 rounded-md border border-hairline/80 bg-l1/[0.03] px-2.5 text-left text-l1 outline-none transition-colors hover:border-hairline hover:bg-l1/[0.06] focus-visible:bg-hover"
                   onClick={() => setView("who")}
-                  title={launch.pick.resumePick ? "换配置" : "换 Agent 或配置"}
                 >
                   <AgentMark agentId={agentId} />
                   <span className="truncate font-medium">{agentLabel}</span>
-                  {profileId && <span className="min-w-0 truncate text-l3">{profileLabel}</span>}
-                  <span className="ml-auto flex shrink-0 items-center gap-0.5 text-xs text-l4">
+                  {profileId && <span className="min-w-0 truncate text-xs text-l3">{profileLabel}</span>}
+                  <span className="ml-auto flex shrink-0 items-center gap-0.5 text-micro text-l4 transition-colors group-hover:text-l2">
                     {launch.pick.resumePick ? "换配置" : "换"}
-                    <ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                 </button>
               ) : connAlternatives.length > 0 ? (
                 <button
                   type="button"
-                  className="flex h-8 w-full shrink-0 items-center gap-1.5 rounded-lg px-2 text-left text-l1 outline-none hover:bg-hover focus-visible:bg-hover"
+                  className="group my-0.5 flex h-9 w-full shrink-0 items-center gap-2 rounded-md border border-hairline/80 bg-l1/[0.03] px-2.5 text-left text-l1 outline-none transition-colors hover:border-hairline hover:bg-l1/[0.06] focus-visible:bg-hover"
                   onClick={() => setView("conn")}
-                  title="换这家的另一条连接接着这段对话"
                 >
-                  {next && <span className="shrink-0 text-xs text-l4">接着聊用</span>}
+                  {next && <span className="shrink-0 text-micro text-l4">接着聊用</span>}
                   <AgentMark agentId={agentId} />
                   <span className="truncate font-medium">{agentLabel}</span>
-                  {profileLabel && <span className="min-w-0 truncate text-l3">{profileLabel}</span>}
-                  <span className="ml-auto flex shrink-0 items-center gap-0.5 text-xs text-l4">
+                  {profileLabel && <span className="min-w-0 truncate text-xs text-l3">{profileLabel}</span>}
+                  <span className="ml-auto flex shrink-0 items-center gap-0.5 text-micro text-l4 transition-colors group-hover:text-l2">
                     换配置
-                    <ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                 </button>
               ) : (
-                <div className="flex h-8 shrink-0 items-center gap-1.5 px-2 text-l1">
-                  {next && <span className="shrink-0 text-xs text-l4">接着聊用</span>}
+                <div className="my-0.5 flex h-9 shrink-0 items-center gap-2 rounded-md border border-hairline/70 bg-l1/[0.025] px-2.5 text-l1">
+                  {next && <span className="shrink-0 text-micro text-l4">接着聊用</span>}
+                  <AgentMark agentId={agentId} />
                   <span className="truncate font-medium">{agentLabel}</span>
-                  {profileLabel && <span className="min-w-0 truncate text-l3">{profileLabel}</span>}
+                  {profileLabel && <span className="min-w-0 truncate text-xs text-l3">{profileLabel}</span>}
                 </div>
               )}
-              {divider}
               <h4 className={`${section} shrink-0`}>模型</h4>
               <div ref={bodyRef} className={scrollBody}>
                 {modelSection}
@@ -968,12 +984,12 @@ function WhoView({
       <button
         type="button"
         onClick={onBack}
-        className="flex h-8 w-full shrink-0 items-center gap-1 rounded-lg px-2 text-left text-xs text-l3 outline-none hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+        className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
       >
-        <ChevronLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+        <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
         <span className="text-xs">模型</span>
       </button>
-      <div className="mx-1 my-1 h-px shrink-0 bg-hairline" />
+      <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
       {/* Agent 与配置同在一个滚动区里：原先两段各自 max-h 再叠起来，九家 Agent 一摆就顶出窗口（2026-10-20 用户） */}
       <div ref={bodyRef} className={bodyClass}>
         {/* 接着聊一段已有的对话：Agent 跟着对话走，只列配置 */}
@@ -990,7 +1006,7 @@ function WhoView({
                     key={a.id}
                     type="button"
                     data-selected={selected}
-                    className={`${item(selected)} ${selected ? "bg-seg-sel hover:bg-seg-sel font-medium" : ""}`}
+                    className={item(selected)}
                     title={installed ? undefined : `${a.label}（本机还没装）`}
                     onClick={() => onAgent(a.id)}
                   >
@@ -1003,12 +1019,12 @@ function WhoView({
                 );
               })}
             </div>
-            <div className="mx-1 my-1.5 h-px bg-hairline" />
+            <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
           </>
         )}
         <h4 className={section}>配置</h4>
         {pick.resumePick && !relay && <p className={note}>要换 Agent 请新开一段对话。</p>}
-        <ul>
+        <ul className="space-y-0.5">
           {pick.profiles.length === 0 && (
             <li className={note}>这个 Agent 还没有配置，去「连接」页添加</li>
           )}
@@ -1022,7 +1038,7 @@ function WhoView({
                 : (prof?.models[0] || null);
             return (
               <li key={p.value}>
-                {header && <div className="px-2 pb-0.5 pt-1.5 text-micro text-l4">{header}</div>}
+                {header && <div className="px-2.5 pb-0.5 pt-1.5 text-micro text-l4">{header}</div>}
                 <button
                   type="button"
                   disabled={p.disabled}
@@ -1031,7 +1047,9 @@ function WhoView({
                   onClick={() => onProfile(p.value)}
                 >
                   <span className="min-w-0 flex-1 truncate">{p.label}</span>
-                  {subHint && <span className="max-w-[8rem] shrink-0 truncate text-xs text-l4">{subHint}</span>}
+                  {subHint && (
+                    <span className="max-w-[9rem] shrink-0 truncate font-mono text-micro text-l4">{subHint}</span>
+                  )}
                   {mark(p.value === pick.profileId)}
                 </button>
               </li>

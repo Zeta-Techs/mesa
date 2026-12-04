@@ -854,7 +854,7 @@ test("输入框「+ → 引用项目文件」：弹层列最近改过的文件�
   }
 });
 
-test("输入框嵌套托槽与长文：支持顶槽/左下模型/右下权限；换行不重建框；超出高度给渐隐和「展开」，Esc 收回", async () => {
+test("输入框嵌套托槽与长文：支持顶槽/左下权限/右下模型（无竖线分隔）；换行不重建框；超出高度给渐隐和「展开」，Esc 收回", async () => {
   const ui = await mount();
   try {
     await ui.render(
@@ -862,8 +862,8 @@ test("输入框嵌套托槽与长文：支持顶槽/左下模型/右下权限；
         onSend: async () => null,
         cwd: "/proj",
         topDock: ui.h("span", { "data-testid": "dock-item" }, "Ccode · main"),
-        bottomLeft: ui.h("span", { "data-testid": "model-slot" }, "gpt-5"),
-        bottomRight: ui.h("span", { "data-testid": "perm-slot" }, "完全访问"),
+        bottomLeft: ui.h("span", { "data-testid": "perm-slot" }, "完全访问"),
+        bottomRight: ui.h("span", { "data-testid": "model-slot" }, "gpt-5"),
       }),
     );
     const card = ui.el.querySelector(".ccode-composer-box")!;
@@ -872,8 +872,9 @@ test("输入框嵌套托槽与长文：支持顶槽/左下模型/右下权限；
     const dock = card.querySelector('[data-composer-dock="1"]')!;
     assert.ok(dock, "传入 topDock 时渲染输入卡顶槽");
     assert.match(dock.textContent ?? "", /Ccode · main/);
-    assert.ok(card.querySelector('[data-slot="add"] [data-testid="model-slot"]'), "左下模型槽紧贴 + 按钮");
-    assert.ok(card.querySelector('[data-slot="send"] [data-testid="perm-slot"]'), "右下权限槽紧贴发送钮");
+    assert.ok(card.querySelector('[data-slot="add"] [data-testid="perm-slot"]'), "左下权限槽紧贴 + 按钮");
+    assert.equal(card.querySelector('[data-slot="add"] .w-px'), null, "+ 右侧不画竖线分隔");
+    assert.ok(card.querySelector('[data-slot="send"] [data-testid="model-slot"]'), "右下模型槽紧贴发送钮");
 
     // 聚焦无蓝色边框回归检查（App.css 中所有 .ccode-composer-box:focus-within 块不得引用 --color-cta）
     const appCss = readFileSync(new URL("../src/App.css", import.meta.url), "utf8");

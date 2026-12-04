@@ -2026,7 +2026,7 @@ export default function ChatSurface({
         }
       : null;
 
-  // Mesa 嵌套托槽输入台：顶槽放工作目录/分支改动 | 上下文/余量；内卡左下放「+ · 模型」，右下放「权限门控 · 发送块」
+  // Mesa 嵌套托槽输入台：顶槽放工作目录/分支改动 | 上下文/余量；内卡左下放「+ · 权限」，右下放「模型 · 发送块」
   const metaSlotted = !emptyLayout && !slidingFromEmpty && Boolean(metaSlots?.left && metaSlots?.right);
   const showProjectPicker = Boolean(cwd && launchPick?.editable && !running && messages.length === 0);
   const gitChip =
@@ -2076,7 +2076,7 @@ export default function ChatSurface({
         inline={running && inlinePermission && onInlinePermission ? { spec: inlinePermission, onSwitch: onInlinePermission } : null}
         cycleOnly={PERMISSION_CYCLE_ONLY.has(launchPick.agentId)}
         flash={toneFlash}
-        align={!metaSlotted && !hasStatusBar ? "right" : "left"}
+        align="left"
       />
     ) : null;
   const dockLeft = (
@@ -2238,7 +2238,7 @@ export default function ChatSurface({
         onImageWarning={setImageWarning}
         onOpenTerminal={onOpenTerminal}
         native={native}
-        align={!metaSlotted && !hasStatusBar ? "left" : "right"}
+        align="right"
       />
     ) : (running || canResume) && runtime && onTuiCommand ? (
       <ChatModelMenu
@@ -2266,7 +2266,7 @@ export default function ChatSurface({
         onImageWarning={setImageWarning}
         onOpenTerminal={onOpenTerminal}
         native={native}
-        align={!metaSlotted && !hasStatusBar ? "left" : "right"}
+        align="right"
         next={
           !running && canResume && launchPick && onPickLaunch
             ? {
@@ -2896,7 +2896,7 @@ export default function ChatSurface({
         }
         // Claude 猜的下一句：只在它停在输入框、没有等你决定的事时给（生成中屏上那行是排队提示，不是建议）
         suggestion={running && !generating && !decision ? promptSuggestion : null}
-        // Mesa 嵌套托槽输入台：顶槽工作上下文/用量，内卡左下「+ · 模型」，右下「权限 · 发送块」
+        // Mesa 嵌套托槽输入台：顶槽工作上下文/用量，内卡左下「+ · 权限」，右下「模型 · 发送块」
         topDock={
           !metaSlotted && !hasStatusBar ? (
             <>
@@ -2905,8 +2905,8 @@ export default function ChatSurface({
             </>
           ) : null
         }
-        bottomLeft={!metaSlotted && !hasStatusBar ? modelControl : null}
-        bottomRight={!metaSlotted && !hasStatusBar ? permissionControl : null}
+        bottomLeft={!metaSlotted && !hasStatusBar ? permissionControl : null}
+        bottomRight={!metaSlotted && !hasStatusBar ? modelControl : null}
         footer={
           !hasStatusBar || metaSlotted ? null : slidingFromEmpty ? (
             <div className="ccode-chat-column mx-auto flex h-full w-full min-w-0 items-center justify-between gap-2">

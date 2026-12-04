@@ -15,16 +15,18 @@ export interface RelayMenuProps {
 }
 
 const NO_HIDDEN: string[] = [];
-// 行的样子同模型菜单（ChatModelMenu）：选中只靠行尾的勾和字色，悬停 / 键盘焦点才铺底
+// 与模型/权限菜单共享风格 A 建筑感同心曲率（7px rounded-md）：选中走柔和微抬与主题克制勾选色
 const item = (selected: boolean) =>
-  `flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-hover focus-visible:bg-hover ${
-    selected ? "text-l1" : "text-l2 hover:text-l1"
+  `flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left outline-none transition-colors ${
+    selected
+      ? "ccode-popover-row-active font-medium text-l1"
+      : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
   }`;
 const mark = (selected: boolean) => (
-  <Check size={14} strokeWidth={2} aria-hidden="true" className={`shrink-0 ${selected ? "text-l2" : "invisible"}`} />
+  <Check size={14} strokeWidth={2.2} aria-hidden="true" className={`shrink-0 ${selected ? "text-cta-pill-text" : "invisible"}`} />
 );
-const section = "px-2 pb-1 pt-1.5 text-xs text-l3";
-const note = "px-2 pb-1.5 pt-0.5 text-xs leading-[18px] text-l4";
+const section = "px-2.5 pb-1 pt-2 text-micro font-medium tracking-[0.02em] text-l4";
+const note = "px-2.5 pb-1.5 pt-0.5 text-micro leading-4 text-l4";
 
 /**
  * 「换一家接着做（接力）」那组（docs/design-chat-relay.md §3.1 / §4.2）。两层（2026-11-10 用户：一次全摊开太长）：
@@ -100,12 +102,12 @@ export default function RelayPicker({
             setOpen(null);
             setMode(null);
           }}
-          className="flex h-8 w-full shrink-0 items-center gap-1 rounded-lg px-2 text-left text-xs text-l3 outline-none hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+          className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
         >
-          <ChevronLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+          <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
           <span className="text-xs">换 Agent</span>
         </button>
-        <div className="flex items-center gap-1.5 px-2 pb-1 pt-0.5 font-medium text-l1">
+        <div className="my-1 flex items-center gap-2 rounded-md border border-hairline/75 bg-l1/[0.03] px-2.5 py-1.5 font-medium text-l1">
           <AgentMark agentId={row.agentId} />
           {row.label}
         </div>
@@ -113,7 +115,7 @@ export default function RelayPicker({
         {modes.length > 0 && (
           <>
             <h4 className={section}>怎么接</h4>
-            <ul>
+            <ul className="space-y-0.5">
               {modes.map((m) => (
                 <li key={m.mode}>
                   <button
@@ -129,18 +131,18 @@ export default function RelayPicker({
                 </li>
               ))}
             </ul>
-            <div className="mx-1 my-1 h-px bg-hairline" />
+            <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
           </>
         )}
         <h4 className={section}>模型</h4>
-        <ul>
+        <ul className="space-y-0.5">
           {row.profiles.map((p) => {
             const models = connectionModels(p.models, readModelHistory(row.agentId, p.id));
             const list = models.length > 0 ? models : [""];
             return (
               <li key={p.id}>
-                <div className="px-2 pb-0.5 pt-1.5 text-micro text-l4">{p.name}</div>
-                <ul>
+                <div className="px-2.5 pb-0.5 pt-1.5 text-micro text-l4">{p.name}</div>
+                <ul className="space-y-0.5">
                   {list.map((m) => {
                     const selected =
                       picked?.agentId === row.agentId &&
@@ -178,7 +180,7 @@ export default function RelayPicker({
       <h4 className={section}>换 Agent</h4>
       {relay.state.blocked && <p className={note}>{relay.state.blocked}</p>}
       {rows.length === 0 && <p className={note}>没有别的可用 Agent</p>}
-      <ul>
+      <ul className="space-y-0.5">
         {rows.map((r) => {
           const selected = picked?.agentId === r.agentId;
           return (
@@ -195,10 +197,10 @@ export default function RelayPicker({
                 <AgentMark agentId={r.agentId} />
                 <span className="min-w-0 flex-1 truncate">{r.label}</span>
                 {r.used && (
-                  <span className="shrink-0 text-micro text-l4">用过</span>
+                  <span className="shrink-0 rounded-full bg-l1/[0.06] px-1.5 py-px text-micro text-l4">用过</span>
                 )}
                 {selected && mark(true)}
-                <ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
+                <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
               </button>
             </li>
           );

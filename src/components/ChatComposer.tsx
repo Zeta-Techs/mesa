@@ -504,9 +504,9 @@ export default function ChatComposer({
   focusRequest?: number;
   /** 嵌套托槽顶部的工作上下文条（项目 / git 分支改动 | 上下文 / 余量） */
   topDock?: ReactNode;
-  /** 内嵌输入卡底栏左侧紧贴「+」的工具区（模型与思考选择器等） */
+  /** 内嵌输入卡底栏左侧紧贴「+」的工具区（权限门控等） */
   bottomLeft?: ReactNode;
-  /** 内嵌输入卡底栏右侧紧贴发送块的工具区（权限门控等） */
+  /** 内嵌输入卡底栏右侧紧贴发送块的工具区（模型与思考选择器等） */
   bottomRight?: ReactNode;
   /**
    * 兼容旧外挂底栏（新双层输入台由 topDock / bottomRight 直接收进框内，这里默认不传）
@@ -1662,7 +1662,7 @@ export default function ChatComposer({
               {error}
             </p>
           )}
-          {/* 紧凑双区：上方利落正文输入区 + 下方均衡底栏（左「+ · 模型」/ 右「权限 · 发送块」） */}
+          {/* 紧凑双区：上方利落正文输入区 + 下方均衡底栏（左「+ · 权限」/ 右「模型 · 发送块」） */}
           <div data-slot="text" className="relative min-w-0 px-3 pb-1 pt-2">
           <textarea
             ref={ref}
@@ -1914,12 +1914,7 @@ export default function ChatComposer({
                 }
                 onAside={onAside ? () => onAside() : null}
               />
-              {bottomLeft && (
-                <>
-                  <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-hairline/80" />
-                  <span className="flex min-w-0 items-center">{bottomLeft}</span>
-                </>
-              )}
+              {bottomLeft && <span className="flex min-w-0 items-center">{bottomLeft}</span>}
               {imageGen?.on && imageGen.pill}
             </span>
             <div data-slot="send" className="flex min-w-0 shrink-0 items-center gap-1.5 leading-[18px]">

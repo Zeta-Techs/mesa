@@ -2781,6 +2781,37 @@ select:focus-visible {
 .ccode-composer-dock-bar {
   background: transparent;
 }
+/* 输入台弹出菜单（权限档位 / 模型与思考强度，2026-12-04）：与内嵌输入卡同为 14px 曲率，内行统一 7px（rounded-md）
+   保证严格同心圆角（告别旧版 12px 胶囊条挤进 12px 框的违和感），选中行走风格 A 柔和微抬与主题克制勾选色 */
+.ccode-composer-popover {
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--color-l1) 11%, var(--color-composer-edge));
+  background-color: color-mix(in oklab, var(--color-raised) 94%, var(--color-canvas));
+  box-shadow:
+    0 16px 40px -8px rgb(0 0 0 / 0.48),
+    0 3px 10px -2px rgb(0 0 0 / 0.28),
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+[data-theme$="-light"] .ccode-composer-popover {
+  border-color: color-mix(in srgb, var(--color-field) 72%, var(--color-hairline));
+  background-color: #ffffff;
+  box-shadow:
+    0 14px 36px -8px rgb(20 18 14 / 0.14),
+    0 2px 8px -2px rgb(20 18 14 / 0.06),
+    inset 0 1px 0 rgb(255 255 255 / 0.95);
+}
+.ccode-popover-row-active {
+  background-color: color-mix(in srgb, var(--color-l1) 7.5%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 10%, transparent);
+}
+[data-theme$="-light"] .ccode-popover-row-active {
+  background-color: color-mix(in srgb, var(--color-l1) 5.5%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 8%, transparent);
+}
+.ccode-popover-row-caution {
+  background-color: color-mix(in srgb, var(--color-caution-text) 10%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-caution-text) 24%, transparent);
+}
 /* 输入框里那一排（ChatComposer / TerminalLaunchPanel）：始终保持「+ · 正在写的话 · 发送」左右贴底单排，
    文本折行或换行时在中列自然增高，避免切两层后单行正文下方空出一整排（2026-12-01 用户反馈） */
 .ccode-composer-row {

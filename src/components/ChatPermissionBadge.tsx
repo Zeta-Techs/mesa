@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { confirmDialog } from "./ConfirmDialog";
 import { useMenuKeyNav } from "../menu-key-nav";
 import { clipBounds, pickPopoverSide } from "../popover-side";
@@ -246,7 +247,7 @@ export default function ChatPermissionBadge({
 
   // 灰字（2026-10-23 用户：照 Claude 客户端，Bypass 也是灰的）。完全访问只在切到的那一下亮 caution，
   // 和输入框上沿细线同步淡掉（App.css .ccode-perm-flash）
-  const chip = `ml-1 flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-micro text-l3 ${
+  const chip = `flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-micro text-l3 transition-colors ${
     loud && flash ? "ccode-perm-flash" : ""
   }`;
 
@@ -287,7 +288,7 @@ export default function ChatPermissionBadge({
           role="menu"
           aria-label="权限档位"
           // 字号挂在容器上：全站 button { font: inherit } 会吞掉按钮自己的 text-*
-          className={`absolute ${align === "right" ? "right-0" : "left-0"} z-30 w-[16rem] rounded-xl border border-field ccode-float-surface p-1 text-sm shadow-lg whitespace-nowrap ${
+          className={`absolute ${align === "right" ? "right-0" : "left-0"} z-30 w-[17.5rem] space-y-0.5 ccode-float-surface ccode-composer-popover p-1.5 text-sm whitespace-nowrap ${
             side === "below" ? "top-full mt-2" : "bottom-full mb-2"
           }`}
         >
@@ -309,15 +310,41 @@ export default function ChatPermissionBadge({
                 disabled={!ok}
                 onClick={() => void choose(t.id)}
                 title={rowTitle}
-                className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left outline-none disabled:cursor-not-allowed disabled:opacity-40 ${
-                  selected ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                className={`flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                  selected
+                    ? danger
+                      ? "ccode-popover-row-caution text-l1"
+                      : "ccode-popover-row-active text-l1"
+                    : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
                 }`}
               >
-                <PermissionGlyph tier={t.id} className={danger ? "text-caution-text" : selected ? "text-l2" : "text-l3"} />
-                <span className="shrink-0">{t.label}</span>
-                <span className={`ml-auto truncate text-micro ${selected ? "text-l3" : "text-l4"}`}>
-                  {PERMISSION_SHORT_DESC[t.id]}
+                <span
+                  className={`flex size-6 shrink-0 items-center justify-center rounded-md ${
+                    danger
+                      ? selected
+                        ? "bg-caution-text/15 text-caution-text"
+                        : "bg-l1/[0.045] text-caution-text"
+                      : selected
+                        ? "bg-l1/[0.07] text-l1"
+                        : "bg-l1/[0.04] text-l3"
+                  }`}
+                >
+                  <PermissionGlyph tier={t.id} />
                 </span>
+                <span className="min-w-0 flex-1">
+                  <span className={`block leading-[18px] ${selected ? "font-medium text-l1" : ""}`}>{t.label}</span>
+                  <span className={`block truncate text-micro leading-4 ${selected ? "text-l3" : "text-l4"}`}>
+                    {PERMISSION_SHORT_DESC[t.id]}
+                  </span>
+                </span>
+                <Check
+                  size={14}
+                  strokeWidth={2.2}
+                  aria-hidden="true"
+                  className={`shrink-0 ${
+                    selected ? (danger ? "text-caution-text" : "text-cta-pill-text") : "invisible"
+                  }`}
+                />
               </button>
             );
           })}
