@@ -471,7 +471,7 @@ function AddProjectModal({
           value={name}
           onChange={(e) => setName(e.target.value)}
           disabled={creating && createdPath !== null}
-          placeholder={creating ? "项目名，比如：HER 催化综述" : "项目名"}
+          placeholder="项目名"
           autoFocus
         />
         {creating ? (
