@@ -4860,7 +4860,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                           <span className="inline-flex items-center gap-1">
                             <span
                               role="button"
-                              className="inline-flex size-[18px] items-center justify-center rounded-full bg-inset text-l3 transition-colors hover:bg-seg-sel hover:text-l1"
+                              className="inline-flex size-[18px] items-center justify-center rounded-full bg-cta-pill/55 text-cta-pill-text transition-colors hover:bg-cta-pill"
                               title={navState.title}
                               aria-label={navState.title}
                               onPointerDown={(e) => e.stopPropagation()}
@@ -5285,7 +5285,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                 ? `有新版本 ${headerState.latest ?? ""}；交互式更新（${headerState.tuiPrefill}），将在终端中打开，需方向键选择`
                                 : `有新版本 ${headerState.latest ?? ""}，点击更新`
                             }
-                            className="flex h-7 items-center rounded-md border border-hairline px-2 text-xs text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
+                            className="flex h-7 items-center rounded-md border border-cta-pill-text/25 bg-cta-pill/55 px-2 text-xs font-medium text-cta-pill-text transition-colors hover:border-cta-pill-text/45 hover:bg-cta-pill"
                           >
                             新版
                           </button>
