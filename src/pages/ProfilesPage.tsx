@@ -5580,9 +5580,9 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                               // 拖着走的那行：实底浮起，免得透出底下让位的行
                               rowDrag.dragging
                                 ? "bg-raised shadow-md"
-                                : // 全局使用中的那条：轻微中性抬底，核心标记交给名字旁的「● 全局」胶囊，不再整行铺色+画彩条
+                                : // 全局使用中的那条：极轻 4% 淡强调底 + 70% 柔化左缘细条，清晰辨识当前生效又不喧宾夺主
                                   isGlobal
-                                  ? "bg-hover/70 hover:bg-hover"
+                                  ? "bg-[color-mix(in_oklab,var(--color-cta)_4.5%,transparent)] shadow-[inset_2px_0_0_color-mix(in_oklab,var(--color-cta)_70%,transparent)] hover:bg-[color-mix(in_oklab,var(--color-cta)_7%,transparent)]"
                                   : "hover:bg-hover/60"
                             } ${rowDrag.cls}`}
                           >
@@ -5639,8 +5639,10 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                           ? `在外部 ${labelOf(profile.agent)} 里切到了这条。如需按 Mesa 完整同步模型目录和辅助项，可在 ⋯ 里重新写入全局默认`
                                           : `外部 ${labelOf(profile.agent)}（系统终端${profile.agent === "codex" ? "、Codex 客户端" : ""}）现在用这条。要改回 Mesa 写的样子或撤销，在 ⋯ 里`
                                     }
-                                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-inset px-1.5 py-px text-micro ${
-                                      drifted ? "text-warn-text hover:brightness-125" : "cursor-default text-l1"
+                                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-px text-micro ${
+                                      drifted
+                                        ? "bg-warn text-warn-text hover:brightness-110"
+                                        : "cursor-default bg-cta-pill/60 font-medium text-cta-pill-text"
                                     }`}
                                   >
                                     <span className={`size-1.5 shrink-0 rounded-full ${drifted ? "bg-warn-text" : "bg-cta"}`} aria-hidden="true" />
