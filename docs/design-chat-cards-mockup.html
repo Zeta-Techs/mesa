@@ -47,9 +47,6 @@
   --color-warn: color-mix(in srgb, var(--color-warn-text) 14%, var(--color-canvas));
   --color-link: #6ea8f0;
 
-  --color-mesa-amber: #f5b83d;
-  --color-mesa-amber-ink: #1d1608;
-
   /* 聊天三层 & 内容井（与 App.css 同一公式） */
   --color-chat-bubble: color-mix(in oklab, var(--color-canvas), var(--color-l1) 4.5%);
   --color-composer: color-mix(in oklab, var(--color-canvas), var(--color-l1) 7%);
@@ -61,11 +58,11 @@
   --color-diff-del-bg: color-mix(in srgb, #f07070 13%, transparent);
   --color-diff-del-fg: #f07070;
 
-  /* 图表数据色（克制低饱和，深浅自适应） */
-  --chart-1: var(--color-mesa-amber);
-  --chart-2: #6298d4;
+  /* 图表数据色（极简中性主线 + 克制灰对比线，深浅自适应） */
+  --chart-1: var(--color-l1);
+  --chart-2: var(--color-l4);
   --chart-3: var(--color-ok-text);
-  --chart-4: #b589d6;
+  --chart-4: #7b8ba4;
 
   --radius-card: 12px;
   --radius-inner: 8px;
@@ -132,7 +129,6 @@
 [data-theme$="-light"] {
   color-scheme: light;
   --color-hover: rgb(0 0 0 / 0.045);
-  --color-mesa-amber: #e39a1c;
   --color-chat-bubble: color-mix(in oklab, var(--color-canvas), var(--color-l1) 5%);
   --color-composer: #ffffff;
   --color-composer-edge: color-mix(in oklab, var(--color-canvas), var(--color-l1) 14%);
@@ -142,10 +138,10 @@
   --color-diff-add-bg: #d9f2e2; --color-diff-add-fg: #177245;
   --color-diff-del-bg: #fbe3e6; --color-diff-del-fg: #b02a42;
   --color-link: #2463c4;
-  --chart-1: #d4880f;
-  --chart-2: #2f69b0;
+  --chart-1: var(--color-l1);
+  --chart-2: var(--color-l4);
   --chart-3: #286e53;
-  --chart-4: #7b4db5;
+  --chart-4: #5c6b82;
 }
 [data-theme="neutral-light"] {
   --color-rail: #e4e4e4; --color-rail2: #f1f1f1; --color-rail-sel: #dedede;
@@ -398,7 +394,7 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   bottom: 6px;
   width: 2px;
   border-radius: 2px;
-  background: var(--color-mesa-amber);
+  background: var(--color-l1);
 }
 .nav-num {
   font-family: var(--font-mono);
@@ -425,12 +421,12 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   color: var(--color-l3);
   margin-bottom: 10px;
 }
-.amber-bar {
+.mark-bar {
   display: inline-block;
-  width: 12px;
-  height: 3.5px;
+  width: 10px;
+  height: 3px;
   border-radius: 1.5px;
-  background: var(--color-mesa-amber);
+  background: var(--color-l1);
 }
 .hero h1 {
   margin: 0 0 8px;
@@ -490,13 +486,10 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   background: var(--color-raised);
   color: var(--color-l3);
 }
-.kind-badge.amber {
-  background: color-mix(in srgb, var(--color-mesa-amber) 14%, var(--color-canvas));
-  color: var(--color-mesa-amber);
-}
-[data-theme$="-light"] .kind-badge.amber {
-  background: color-mix(in srgb, var(--color-mesa-amber) 16%, var(--color-raised));
-  color: #9a6200;
+.kind-badge.strong {
+  background: color-mix(in srgb, var(--color-l1) 10%, var(--color-canvas));
+  color: var(--color-l1);
+  border: 0.5px solid var(--color-hairline);
 }
 .kind-dot {
   width: 5px;
@@ -508,7 +501,7 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 /* ============================================================================
    Mesa 三种核心卡片壳子（设计体系核心）
    1) .mesa-card      显示卡（只看/可复制，ccode-well 底 + 0.5px hairline）
-   2) .mesa-interact  交互卡（等你点/回传 AI，composer 底 + 顶部 1px 琥珀微光）
+   2) .mesa-interact  交互卡（等你点/回传 AI，composer 底 + 顶部 1px 极淡中性高光）
    3) .mesa-widget    自由互动小工具卡（含顶栏条，可一键放大到右栏）
    ============================================================================ */
 .mesa-card {
@@ -522,12 +515,12 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   border: 1px solid var(--color-composer-edge);
   border-radius: var(--radius-card);
   padding: 16px;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-mesa-amber) 34%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-l1) 11%, transparent);
 }
 [data-theme$="-light"] .mesa-interact {
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-mesa-amber) 48%, transparent),
-    inset 0 -1px 0 rgb(0 0 0 / 0.03);
+    inset 0 1px 0 rgb(255 255 255 / 0.9),
+    inset 0 -1px 0 rgb(0 0 0 / 0.04);
 }
 .mesa-widget {
   background: var(--color-well);
@@ -607,14 +600,9 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 .btn-primary {
   background: var(--color-l1);
   color: var(--color-canvas);
+  font-weight: 500;
 }
 .btn-primary:hover:not(:disabled) { opacity: 0.88; }
-.btn-amber {
-  background: var(--color-mesa-amber);
-  color: var(--color-mesa-amber-ink);
-  font-weight: 600;
-}
-.btn-amber:hover:not(:disabled) { opacity: 0.9; }
 .btn-sec {
   background: color-mix(in srgb, var(--color-canvas) 55%, transparent);
   border-color: var(--color-hairline);
@@ -701,11 +689,10 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   line-height: 1.5;
 }
 .j-q1 {
-  color: var(--color-mesa-amber);
-  background: color-mix(in srgb, var(--color-mesa-amber) 14%, transparent);
-  border: 0.5px solid color-mix(in srgb, var(--color-mesa-amber) 32%, transparent);
+  color: var(--color-l1);
+  background: color-mix(in srgb, var(--color-l1) 10%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--color-l1) 26%, transparent);
 }
-[data-theme$="-light"] .j-q1 { color: #9a6200; }
 .j-q2 {
   color: var(--color-ok-text);
   background: color-mix(in srgb, var(--color-ok-text) 14%, transparent);
@@ -748,10 +735,10 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 .mesa-table tr:last-child td { border-bottom: 0; }
 .mesa-table td.strong { color: var(--color-l1); font-weight: 500; }
 .mesa-table tr.rec-row td {
-  background: color-mix(in srgb, var(--color-mesa-amber) 7%, transparent);
+  background: color-mix(in srgb, var(--color-l1) 5.5%, transparent);
 }
 .mesa-table tr.rec-row td:first-child {
-  box-shadow: inset 2px 0 0 var(--color-mesa-amber);
+  box-shadow: inset 2px 0 0 var(--color-l1);
 }
 
 /* 00 三大卡族语法对比 */
@@ -826,17 +813,18 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   margin-top: 12px;
   padding: 11px 13px;
   border-radius: var(--radius-inner);
-  background: color-mix(in srgb, var(--color-mesa-amber) 8%, var(--color-canvas));
-  border: 0.5px solid color-mix(in srgb, var(--color-mesa-amber) 28%, var(--color-hairline));
+  background: var(--color-canvas);
+  border: 0.5px solid var(--color-hairline);
   display: flex;
   align-items: flex-start;
   gap: 10px;
 }
+[data-theme$="-light"] .rec-banner { background: var(--color-inset); }
 .rec-bar {
-  width: 3px;
+  width: 2.5px;
   align-self: stretch;
   border-radius: 2px;
-  background: var(--color-mesa-amber);
+  background: var(--color-l1);
   flex: none;
 }
 .carousel-nav {
@@ -938,9 +926,9 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 }
 .tl-item.done .tl-dot { background: var(--color-ok-text); border-color: var(--color-ok-text); }
 .tl-item.now .tl-dot {
-  background: var(--color-mesa-amber);
-  border-color: var(--color-mesa-amber);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-mesa-amber) 22%, transparent);
+  background: var(--color-l1);
+  border-color: var(--color-l1);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-l1) 16%, transparent);
 }
 .tl-title { font-size: 13px; font-weight: 500; color: var(--color-l1); display: flex; align-items: center; gap: 8px; }
 .tl-meta { font-size: 12px; color: var(--color-l3); margin-top: 2px; }
@@ -1019,8 +1007,8 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 }
 .opt-item:hover { background: var(--color-hover); border-color: var(--color-field); }
 .opt-item.selected {
-  border-color: color-mix(in srgb, var(--color-mesa-amber) 55%, var(--color-hairline));
-  background: color-mix(in srgb, var(--color-mesa-amber) 8%, var(--color-canvas));
+  border-color: color-mix(in srgb, var(--color-l1) 42%, var(--color-hairline));
+  background: color-mix(in srgb, var(--color-l1) 6%, var(--color-canvas));
 }
 .opt-radio {
   width: 15px;
@@ -1034,14 +1022,14 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
   justify-content: center;
 }
 .opt-item.selected .opt-radio {
-  border-color: var(--color-mesa-amber);
+  border-color: var(--color-l1);
 }
 .opt-item.selected .opt-radio::after {
   content: "";
   width: 7px;
   height: 7px;
   border-radius: 99px;
-  background: var(--color-mesa-amber);
+  background: var(--color-l1);
 }
 .opt-key {
   font-family: var(--font-mono);
@@ -1065,9 +1053,9 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 }
 .chip-btn:hover { background: var(--color-hover); color: var(--color-l1); }
 .chip-btn.on {
-  background: color-mix(in srgb, var(--color-mesa-amber) 14%, var(--color-canvas));
-  border-color: color-mix(in srgb, var(--color-mesa-amber) 50%, var(--color-hairline));
-  color: var(--color-l1);
+  background: var(--color-l1);
+  border-color: var(--color-l1);
+  color: var(--color-canvas);
   font-weight: 500;
 }
 .field-input, .field-select, .field-area {
@@ -1085,7 +1073,7 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoratio
 [data-theme$="-light"] .field-select,
 [data-theme$="-light"] .field-area { background: var(--color-inset); }
 .field-input:focus, .field-select:focus, .field-area:focus {
-  border-color: var(--color-mesa-amber);
+  border-color: var(--color-l1);
 }
 .field-area { min-height: 68px; resize: vertical; line-height: 1.6; }
 .field-label { display: block; font-size: 11.5px; color: var(--color-l3); margin-bottom: 5px; }
@@ -1107,7 +1095,7 @@ input[type="range"].mesa-range::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border-radius: 99px;
-  background: var(--color-mesa-amber);
+  background: var(--color-l1);
   border: 2px solid var(--color-canvas);
   cursor: pointer;
 }
@@ -1115,7 +1103,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
   width: 14px;
   height: 14px;
   border-radius: 99px;
-  background: var(--color-mesa-amber);
+  background: var(--color-l1);
   border: 2px solid var(--color-canvas);
   cursor: pointer;
 }
@@ -1216,14 +1204,17 @@ input[type="range"].mesa-range::-moz-range-thumb {
   transition: border-color 130ms var(--ease), transform 130ms var(--ease);
 }
 .map-pin:hover, .map-pin.active {
-  border-color: var(--color-mesa-amber);
+  border-color: var(--color-l1);
   transform: translate(-50%, -50%) scale(1.04);
 }
 .map-pin .pin-dot {
   width: 6px;
   height: 6px;
   border-radius: 99px;
-  background: var(--color-mesa-amber);
+  background: var(--color-l3);
+}
+.map-pin.active .pin-dot {
+  background: var(--color-l1);
 }
 
 /* 12 真实聊天流实景模拟 */
@@ -1290,7 +1281,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
   display: inline-block;
   width: 2px;
   height: 14px;
-  background: var(--color-mesa-amber);
+  background: var(--color-l1);
   animation: blink 1.1s steps(2, start) infinite;
 }
 @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.15; } }
@@ -1306,8 +1297,8 @@ input[type="range"].mesa-range::-moz-range-thumb {
   width: 26px;
   height: 20px;
   border-radius: 5px;
-  background: var(--color-mesa-amber);
-  color: var(--color-mesa-amber-ink);
+  background: var(--color-l1);
+  color: var(--color-canvas);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1352,7 +1343,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="232 284 708 456" height="15" overflow="visible">
           <path d="M232 740 V284 H356 L512 512 L668 284 H792 V740 H672 V474 L548 652 H476 L352 474 V740 Z" fill="currentColor"/>
-          <rect x="820" y="680" width="120" height="60" rx="6" fill="var(--color-mesa-amber)"/>
+          <rect x="820" y="680" width="120" height="60" rx="6" fill="currentColor" opacity="0.55"/>
         </svg>
       </span>
       <span>Mesa 卡片风格图鉴</span>
@@ -1409,9 +1400,9 @@ input[type="range"].mesa-range::-moz-range-thumb {
   <!-- 右侧展区 -->
   <main class="content">
     <div class="hero">
-      <div class="hero-kicker"><span class="amber-bar"></span>MESA DESIGN LANGUAGE · 14 套主题自动跟随</div>
-      <h1>克制、精密、一看就是 Mesa 的卡片体系</h1>
-      <p>不用暖纸厚边框，也不堆蓝白渐变与满屏 Emoji。整套卡片沿用 Mesa 现有的暗面层次、0.5px 极细边线与 M▁ 琥珀微光——你可以在右上角随时切换 7 套色系与深浅模式，所有卡片、图表、交互控件同步变色。</p>
+      <div class="hero-kicker"><span class="mark-bar"></span>MESA MINIMAL CARDS · 14 套主题自动跟随</div>
+      <h1>极简、克制、一看就是 Mesa 的卡片体系</h1>
+      <p>不铺琥珀强调色，不堆厚边框与满屏 Emoji。整套卡片只靠底色层次、0.5px 极细边线与中性高对比按钮拉开秩序——在右上角随时切换 7 套色系与深浅模式，所有卡片、图表、交互控件同步变色。</p>
     </div>
 
     <!-- 00：三类卡片语法 -->
@@ -1432,10 +1423,10 @@ input[type="range"].mesa-range::-moz-range-thumb {
         </div>
         <div class="mesa-interact anatomy-card">
           <div class="card-title-row">
-            <span class="amber-bar" style="width:8px;height:3px"></span>
+            <span class="mark-bar" style="width:8px;height:3px"></span>
             <span class="card-title">交互提问卡</span>
           </div>
-          <div class="meta">与输入框同源底色 + 顶部 1px 琥珀微光，主按钮带快捷键提示。和现有「等你决定」卡完全同款，点了直接回传对话。</div>
+          <div class="meta">与输入框同源底色 + 顶部 1px 极淡中性高光，主按钮用高对比反色配快捷键提示，点了直接回传对话。</div>
           <div class="anatomy-tag">适用：单选多选 / 参数确认 / 小测</div>
         </div>
         <div class="mesa-widget anatomy-card" style="padding:0">
@@ -1511,7 +1502,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
         <h2 class="sec-title"><span class="sec-idx">02</span>方案横向对比、轮播与首选建议</h2>
         <span class="kind-badge">信息显示卡</span>
       </div>
-      <p class="sec-desc">对应产品/方法横评与单品推荐：去掉厚边框，用左侧 2px 琥珀标线自然标出推荐项。</p>
+      <p class="sec-desc">对应产品/方法横评与单品推荐：去掉厚边框，用左侧 2px 高对比细标线自然标出推荐项。</p>
       <div class="stack">
         <div class="mesa-card">
           <div class="card-head">
@@ -1519,7 +1510,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
               <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v18M3 9h18M3 15h18"/></svg>
               <span class="card-title">三种论文配图管线对比</span>
             </div>
-            <span class="pill"><span class="dot" style="background:var(--color-mesa-amber)"></span>已标首选</span>
+            <span class="pill"><span class="dot" style="background:var(--color-l1)"></span>已标首选</span>
           </div>
           <div class="mesa-table-wrap">
             <table class="mesa-table">
@@ -1762,7 +1753,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
           </defs>
           <!-- 顶部输入 -->
           <g class="diag-node" onclick="pickDiag(0)">
-            <rect id="dn0" x="275" y="10" width="190" height="42" rx="8" fill="var(--color-canvas)" stroke="var(--color-mesa-amber)" stroke-width="1.2"/>
+            <rect id="dn0" x="275" y="10" width="190" height="42" rx="8" fill="var(--color-canvas)" stroke="var(--color-l1)" stroke-width="1.2"/>
             <text x="370" y="35" text-anchor="middle" font-size="13" font-weight="600" fill="var(--color-l1)">你的提问 · 10 家 AI 任选</text>
           </g>
           <!-- 连线 -->
@@ -1780,7 +1771,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
           </g>
           <g class="diag-node" onclick="pickDiag(2)">
             <rect id="dn2" x="206" y="118" width="156" height="62" rx="9" fill="var(--color-composer)" stroke="var(--color-composer-edge)" stroke-width="1"/>
-            <line x1="215" y1="118.6" x2="353" y2="118.6" stroke="var(--color-mesa-amber)" stroke-width="1.6"/>
+            <line x1="215" y1="118.6" x2="353" y2="118.6" stroke="var(--color-l1)" stroke-opacity="0.35" stroke-width="1.2"/>
             <text x="284" y="143" text-anchor="middle" font-size="13" font-weight="600" fill="var(--color-l1)">交互提问卡</text>
             <text x="284" y="163" text-anchor="middle" font-size="11.5" fill="var(--color-l3)">单选 · 滑块 · 确认</text>
           </g>
@@ -1802,17 +1793,17 @@ input[type="range"].mesa-range::-moz-range-thumb {
       </div>
     </section>
 
-    <!-- 07：交互提问表单卡（顶部 1px 琥珀微光） -->
+    <!-- 07：交互提问表单卡（极简中性高对比） -->
     <section class="sec" id="s07">
       <div class="sec-head">
         <h2 class="sec-title"><span class="sec-idx">07</span>交互提问卡（单选 · 多选 · 下拉 · 滑块 · 日期）</h2>
-        <span class="kind-badge amber"><span class="kind-dot"></span>交互提问卡</span>
+        <span class="kind-badge strong"><span class="kind-dot"></span>交互提问卡</span>
       </div>
-      <p class="sec-desc">顶部极细琥珀微光代表「AI 在等你拍板」。直接点选并按「确认并回给 AI」，体验真实回执态。</p>
+      <p class="sec-desc">卡片与输入框同底、主按钮走极简高对比反色，明确「AI 在等你拍板」。点选后按「确认并回给 AI」看回执。</p>
       <div class="mesa-interact" id="askCard">
         <div class="card-head">
           <div class="card-title-row">
-            <span class="amber-bar" style="width:9px;height:3px"></span>
+            <span class="mark-bar" style="width:9px;height:3px"></span>
             <span class="card-title">开写这篇综述前，先对齐四项偏好</span>
           </div>
           <span class="card-sub" id="askStatus">等你决定</span>
@@ -1865,7 +1856,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
           <button type="button" class="btn btn-ghost" onclick="resetAsk()">跳过，按默认</button>
           <div style="display:flex;gap:8px;align-items:center">
             <button type="button" class="btn btn-sec" onclick="resetAsk()">重置选项</button>
-            <button type="button" class="btn btn-amber" onclick="submitAsk()">确认并回给 AI <span class="kbd">⌘↵</span></button>
+            <button type="button" class="btn btn-primary" onclick="submitAsk()">确认并回给 AI <span class="kbd">⌘↵</span></button>
           </div>
         </div>
         <div class="receipt" id="askReceipt" style="display:none">
@@ -1879,7 +1870,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
     <section class="sec" id="s08">
       <div class="sec-head">
         <h2 class="sec-title"><span class="sec-idx">08</span>交互自测问答卡（学习 / 概念复盘）</h2>
-        <span class="kind-badge amber"><span class="kind-dot"></span>交互提问卡</span>
+        <span class="kind-badge strong"><span class="kind-dot"></span>交互提问卡</span>
       </div>
       <p class="sec-desc">读完论文或学新概念后，AI 可直接吐出一张轻量小测卡，当场作答看解析。</p>
       <div class="mesa-interact" id="quizCard"></div>
@@ -1988,7 +1979,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
     <section class="sec" id="s12">
       <div class="sec-head">
         <h2 class="sec-title"><span class="sec-idx">12</span>放进 Mesa 真实聊天流里长什么样</h2>
-        <span class="kind-badge amber"><span class="kind-dot"></span>实景总装</span>
+        <span class="kind-badge strong"><span class="kind-dot"></span>实景总装</span>
       </div>
       <p class="sec-desc">把「显示卡 + 交互提问卡 + Mesa 输入框」放回真实对话流，看整体克制度与层次是否自然。</p>
       <div class="chat-stage">
@@ -1996,7 +1987,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
           <div style="display:flex;align-items:center;gap:8px">
             <svg viewBox="232 284 708 456" height="12" overflow="visible">
               <path d="M232 740 V284 H356 L512 512 L668 284 H792 V740 H672 V474 L548 652 H476 L352 474 V740 Z" fill="currentColor"/>
-              <rect x="820" y="680" width="120" height="60" rx="6" fill="var(--color-mesa-amber)"/>
+              <rect x="820" y="680" width="120" height="60" rx="6" fill="currentColor" opacity="0.55"/>
             </svg>
             <span style="font-weight:500;color:var(--color-l1)">催化综述 · 图 2 方案讨论</span>
           </div>
@@ -2008,7 +1999,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
 
           <div class="ai-turn">
             <div class="ai-lead">
-              <span class="amber-bar" style="width:7px;height:2.5px"></span>
+              <span class="mark-bar" style="width:7px;height:2.5px"></span>
               <span>已读取 data/overpotential.csv · 用时 4.2 秒</span>
             </div>
             <p class="ai-text">两组催化剂在 10 mA cm⁻² 下的核心差异已经整理成下表，样品 B 在低过电位和长时稳定性两项都更占优：</p>
@@ -2030,7 +2021,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
             <div class="mesa-interact" style="padding:14px" id="miniDecision">
               <div class="card-head" style="margin-bottom:8px">
                 <div class="card-title-row">
-                  <span class="amber-bar" style="width:8px;height:3px"></span>
+                  <span class="mark-bar" style="width:8px;height:3px"></span>
                   <span class="card-title">图 2 要按哪档期刊栏宽生成？</span>
                 </div>
                 <span class="card-sub" id="miniDecState">等你选择</span>
@@ -2042,7 +2033,7 @@ input[type="range"].mesa-range::-moz-range-thumb {
               </div>
               <div class="card-foot" style="margin-top:10px">
                 <span class="card-sub" id="miniPickedText">将按「Nature 单栏（89 mm）」600 DPI 导出</span>
-                <button type="button" class="btn btn-amber" onclick="confirmMini()">开始出图 <span class="kbd">⌘↵</span></button>
+                <button type="button" class="btn btn-primary" onclick="confirmMini()">开始出图 <span class="kbd">⌘↵</span></button>
               </div>
             </div>
           </div>
@@ -2127,7 +2118,7 @@ function flashBtn(btn, msg) {
 }
 function flashLink(el) {
   const prev = el.style.borderColor;
-  el.style.borderColor = 'var(--color-mesa-amber)';
+  el.style.borderColor = 'var(--color-l1)';
   setTimeout(() => { el.style.borderColor = prev; }, 650);
 }
 
@@ -2323,14 +2314,14 @@ pickTrans(0);
 const DIAG_INFO = [
   ['入口', '你在 Mesa 里无论选用 Claude Code、Codex 还是 Gemini 等任意模型，对话流都能走同一套卡片渲染规范。'],
   ['信息显示卡', '最克制的卡片壳子：不抢正文风头，把表格对比、文献条目、实验指标排成一眼能读懂的结构。'],
-  ['交互提问卡', '沿用现有「等你决定」卡的顶部 1px 琥珀微光，单选、多选、滑块点完直接回传给 AI 继续推进。'],
+  ['交互提问卡', '与输入框同源底色 + 极简中性高对比主按钮，单选、多选、滑块点完直接回传给 AI 继续推进。'],
   ['互动小工具', '复利试算、样本量估算、配比缩放等动态小页，通过 Mesa 本地安全预览嵌进对话，并自动注入 14 套主题配色。'],
   ['可保存成品', '落盘到项目里的 PDF、PPTX、HTML 报告，用紧凑成品卡挂出入口，点一下直接进右栏预览。']
 ];
 function pickDiag(idx) {
   DIAG_INFO.forEach((_, i) => {
     const r = document.getElementById('dn' + i);
-    r.setAttribute('stroke', i === idx ? 'var(--color-mesa-amber)' : (i === 2 ? 'var(--color-composer-edge)' : 'var(--color-hairline)'));
+    r.setAttribute('stroke', i === idx ? 'var(--color-l1)' : (i === 2 ? 'var(--color-composer-edge)' : 'var(--color-hairline)'));
     r.setAttribute('stroke-width', i === idx ? '1.4' : '1');
   });
   document.getElementById('diagTag').textContent = '已选：' + DIAG_INFO[idx][0];
@@ -2413,9 +2404,9 @@ renderAskControls();
 const QUIZ = [
   {
     q: '在 Mesa 卡片体系里，怎么一眼区分「交互提问卡」和「信息显示卡」？',
-    opts: ['交互卡用了大面积蓝色背景和阴影', '交互卡顶部有一道极细的 Mesa 琥珀微光，并与输入框同底色', '交互卡放了更多 Emoji 图标'],
+    opts: ['交互卡用了大面积彩色背景和厚投影', '交互卡与输入框同底色、顶边微抬，主按钮采用极简高对比反色', '交互卡放了更多 Emoji 图标'],
     ans: 1,
-    exp: '延续现有「等你决定」卡的设计语法：顶部 1px 琥珀微光 + 输入框同源底色，一眼明确「要你点」，又不破坏阅读区的安静感。'
+    exp: '极简中性高对比风格：只靠底色层级、极细边线和黑白反色主按钮区分「只看」与「要你点」，不靠高饱和彩色抢戏。'
   },
   {
     q: '同一组数据要做 10 次两两假设检验，不校正 p 值最容易带来什么问题？',
@@ -2436,7 +2427,7 @@ function renderQuiz() {
   if (quizIdx >= QUIZ.length) {
     host.innerHTML = `
       <div class="card-head">
-        <div class="card-title-row"><span class="amber-bar" style="width:9px;height:3px"></span><span class="card-title">小测完成</span></div>
+        <div class="card-title-row"><span class="mark-bar" style="width:9px;height:3px"></span><span class="card-title">小测完成</span></div>
         <span class="pill pill-ok mono">得分 ${quizScore} / ${QUIZ.length}</span>
       </div>
       <p style="margin:0 0 12px;font-size:12.5px;color:var(--color-l2)">${quizScore === QUIZ.length ? '全部答对，核心概念已经拿捏得很稳。' : '答错的题目可以在下一轮继续强化巩固。'}</p>
@@ -2448,7 +2439,7 @@ function renderQuiz() {
   host.innerHTML = `
     <div class="card-head">
       <div class="card-title-row">
-        <span class="amber-bar" style="width:9px;height:3px"></span>
+        <span class="mark-bar" style="width:9px;height:3px"></span>
         <span class="card-title">概念速测</span>
       </div>
       <span class="mono muted" style="font-size:11.5px">第 ${quizIdx + 1} / ${QUIZ.length} 题</span>
@@ -2562,7 +2553,7 @@ function updateCalcOutput() {
     out.innerHTML = `
       <div class="g2" style="margin-bottom:14px">
         <div class="inner-cell"><div class="card-sub">每组建议样本量</div><div class="kpi-val" style="margin:3px 0 0">${nPerGroup} <span style="font-size:12px;font-weight:400;color:var(--color-l3)">例 / 组</span></div></div>
-        <div class="inner-cell"><div class="card-sub">实验总样本量（两组）</div><div class="kpi-val" style="margin:3px 0 0;color:var(--color-mesa-amber)">${totalN} <span style="font-size:12px;font-weight:400;color:var(--color-l3)">例</span></div></div>
+        <div class="inner-cell"><div class="card-sub">实验总样本量（两组）</div><div class="kpi-val" style="margin:3px 0 0">${totalN} <span style="font-size:12px;font-weight:400;color:var(--color-l3)">例</span></div></div>
       </div>
       <div class="card-sub" style="margin-bottom:6px">不同功效档位下「每组所需样本量」对比（高亮当前档位）</div>
       <svg viewBox="0 0 680 116" width="100%" style="display:block">
@@ -2571,7 +2562,7 @@ function updateCalcOutput() {
           const h = Math.max(10, Math.round((b.n / maxN) * 72));
           const y = 90 - h;
           const active = b.p === calcState.power;
-          return `<rect x="${x}" y="${y}" width="54" height="${h}" rx="5" fill="${active ? 'var(--color-mesa-amber)' : 'var(--color-field)'}" opacity="${active ? 1 : 0.65}"/>` +
+          return `<rect x="${x}" y="${y}" width="54" height="${h}" rx="5" fill="${active ? 'var(--color-l1)' : 'var(--color-field)'}" opacity="${active ? 0.92 : 0.55}"/>` +
             `<text x="${x + 27}" y="${y - 5}" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="${active ? 'var(--color-l1)' : 'var(--color-l3)'}">${b.n}</text>` +
             `<text x="${x + 27}" y="108" text-anchor="middle" font-size="11" fill="var(--color-l3)">${b.p}%</text>`;
         }).join('')}
@@ -2593,7 +2584,7 @@ function updateCalcOutput() {
       <div class="g3" style="margin-bottom:14px">
         <div class="inner-cell"><div class="card-sub">累计本金</div><div class="kpi-val" style="font-size:17px;margin:3px 0 0">${principal.toLocaleString()} 元</div></div>
         <div class="inner-cell"><div class="card-sub">复利收益</div><div class="kpi-val" style="font-size:17px;margin:3px 0 0;color:var(--color-ok-text)">+${gain.toLocaleString()} 元</div></div>
-        <div class="inner-cell"><div class="card-sub">期末总金额</div><div class="kpi-val" style="font-size:17px;margin:3px 0 0;color:var(--color-mesa-amber)">${Math.round(v).toLocaleString()} 元</div></div>
+        <div class="inner-cell"><div class="card-sub">期末总金额</div><div class="kpi-val" style="font-size:17px;margin:3px 0 0">${Math.round(v).toLocaleString()} 元</div></div>
       </div>
       <svg viewBox="0 0 680 112" width="100%" style="display:block">
         ${arr.map((val, i) => {
