@@ -48,8 +48,8 @@ p, h3 { margin: 0; }
   height: 20px;
   padding: 0 6px;
   border-radius: 10px;
-  background: var(--color-mesa-amber);
-  color: var(--color-mesa-amber-ink);
+  background: var(--color-cta);
+  color: var(--color-cta-text);
   font-size: 12px;
   font-weight: 600;
   line-height: 20px;
@@ -136,21 +136,20 @@ p, h3 { margin: 0; }
 .pet-card-head { display: flex; align-items: center; gap: 7px; padding: 12px 10px 6px 14px; }
 .pet-card-title { font-weight: 600; color: var(--color-l1); }
 .pet-grow { flex: 1; }
-/* 品牌记号：一道琥珀横光标（同项目助手「轮到你」） */
-.pet-mark { width: 10px; height: 4px; border-radius: 1.5px; background: var(--color-mesa-amber); flex: none; }
+/* 状态记号：跟随主题克制主色的短横标 */
+.pet-mark { width: 10px; height: 4px; border-radius: 1.5px; background: var(--color-cta); flex: none; }
 .pet-count {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
   border-radius: 9px;
-  background: color-mix(in srgb, var(--color-mesa-amber) 18%, transparent);
-  color: var(--color-mesa-amber);
+  background: color-mix(in srgb, var(--color-cta) 14%, transparent);
+  color: var(--color-cta-pill-text);
   font-size: 11px;
   font-weight: 600;
   line-height: 18px;
   text-align: center;
 }
-[data-theme$="-light"] .pet-count { color: color-mix(in srgb, var(--color-mesa-amber) 70%, #000); }
 
 .pet-icon-btn {
   flex: none;
@@ -196,13 +195,13 @@ p, h3 { margin: 0; }
   transition: background 0.12s;
 }
 .pet-item:hover { background: var(--color-hover); }
-.pet-item:focus-visible { outline: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-mesa-amber) 60%, transparent); }
+.pet-item:focus-visible { outline: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-cta) 55%, transparent); }
 .pet-row-go { margin-top: 4px; color: var(--color-l4); transition: color 0.12s, transform 0.12s; }
 .pet-item:hover .pet-row-go { color: var(--color-l2); transform: translateX(1px); }
 .pet-item-done { opacity: 0.7; }
 .pet-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-top: 7px; }
 .pet-bubble-head .pet-dot { margin-top: 0; }
-.pet-tone-turn { background: var(--color-mesa-amber); }
+.pet-tone-turn { background: var(--color-cta); }
 .pet-tone-err { background: var(--color-err-text); }
 .pet-tone-ok { background: var(--color-ok-text); }
 .pet-item-main { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
@@ -234,16 +233,15 @@ p, h3 { margin: 0; }
 .pet-chip:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--color-l4); }
 .pet-chip:disabled { opacity: 0.5; }
 .pet-chip-primary {
-  background: color-mix(in srgb, var(--color-mesa-amber) 16%, transparent);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-mesa-amber) 55%, transparent);
+  background: color-mix(in srgb, var(--color-cta) 14%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-cta) 45%, transparent);
 }
-.pet-chip-primary:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--color-mesa-amber); }
+.pet-chip-primary:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--color-cta); }
 .pet-chip-ghost { background: none; color: var(--color-l3); }
 .pet-chip-ghost:hover:not(:disabled) { color: var(--color-l1); }
-.pet-chip-hint { font-size: 10.5px; color: var(--color-mesa-amber); }
+.pet-chip-hint { font-size: 10.5px; color: var(--color-cta-pill-text); }
 [data-theme$="-light"] .pet-chip-ghost { background: none; color: var(--color-l3); }
 .pet-chip-ghost:hover:not(:disabled) { color: var(--color-l1); }
-.pet-chip-hint { color: color-mix(in srgb, var(--color-mesa-amber) 70%, #000); }
 
 .pet-reply { width: 100%; margin-top: 6px; cursor: default; }
 .pet-reply-input {
@@ -260,7 +258,7 @@ p, h3 { margin: 0; }
 }
 .pet-reply-input::placeholder, .pet-ask-input::placeholder { color: var(--color-l4); }
 .pet-reply-input:focus, .pet-ask-input:focus { outline: none; }
-.pet-reply-input:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-mesa-amber) 60%, transparent); }
+.pet-reply-input:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-cta) 55%, transparent); }
 
 /* 去看看：安静的文字链，悬停才亮 */
 .pet-go {
@@ -297,7 +295,7 @@ p, h3 { margin: 0; }
   box-shadow: inset 0 0 0 0.5px var(--color-hairline);
   transition: box-shadow 0.15s;
 }
-.pet-ask:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-mesa-amber) 60%, transparent); }
+.pet-ask:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-cta) 55%, transparent); }
 .pet-project {
   position: relative;
   flex: none;
@@ -336,8 +334,8 @@ p, h3 { margin: 0; }
   justify-content: center;
   border: 0;
   border-radius: 8px;
-  background: var(--color-mesa-amber);
-  color: var(--color-mesa-amber-ink);
+  background: var(--color-cta);
+  color: var(--color-cta-text);
   transition: opacity 0.15s, background 0.15s;
 }
 .pet-send:disabled { background: var(--color-hover); color: var(--color-l4); }

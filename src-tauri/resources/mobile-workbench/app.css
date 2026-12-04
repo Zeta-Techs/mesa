@@ -28,8 +28,8 @@
   --color-ok-text: var(--color-done);
   --color-err: #381e24;
   --color-err-text: #f07070;
-  --color-warn: #37300f;
-  --color-warn-text: #f0c010;
+  --color-warn-text: #d4a759;
+  --color-warn: color-mix(in srgb, var(--color-warn-text) 14%, var(--color-canvas));
   --color-link: #60a0f0;
   --color-mesa-amber: #f5b83d;
 
@@ -909,7 +909,7 @@ html, body {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--color-mesa-amber);
+  background: var(--color-cta);
   animation: pulse 1.2s ease-in-out infinite;
   flex-shrink: 0;
 }

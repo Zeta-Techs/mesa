@@ -11,7 +11,7 @@ import type { AssistantAction } from "../project-assistant";
 
 const BRIEF_TONE: Record<BriefLine["tone"], string> = {
   err: "bg-err-text",
-  warn: "bg-mesa-amber",
+  warn: "bg-cta",
   ok: "bg-ok-text",
 };
 /** 上次打开离现在不到这么久就不写「上次打开是…」（刚刚 / 几分钟前不带信息） */
@@ -92,7 +92,7 @@ export default function AssistantDesk({
 
   const hasErr = briefLines.some((l) => l.tone === "err");
   const hasWarn = hasDesk || briefLines.some((l) => l.tone === "warn");
-  const dotClass = hasErr ? "bg-err-text" : hasWarn ? "bg-mesa-amber" : "bg-ok-text";
+  const dotClass = hasErr ? "bg-err-text" : hasWarn ? "bg-cta" : "bg-ok-text";
   const summaryText = hasDesk
     ? hasBrief
       ? `${deskSummary(items)} · 另有 ${briefLines.length} 条动态`

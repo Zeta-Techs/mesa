@@ -4820,7 +4820,7 @@ export default function StepFlow({
         )}
         {node.kind === "agent" && nudge && (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 pl-6" role="note">
-            <span aria-hidden="true" className="h-[3px] w-2.5 shrink-0 rounded-sm bg-mesa-amber" />
+            <span aria-hidden="true" className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" />
             <span className="min-w-0 text-xs text-l1">{nudge.text}</span>
             {nudge.action}
           </div>

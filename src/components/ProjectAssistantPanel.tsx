@@ -961,7 +961,7 @@ export default function ProjectAssistantPanel({
       return (
         <article key={`${turn.at}-${i}`} className="flex flex-col gap-1.5" aria-label="派活进展">
           <div className="flex items-center gap-2">
-            <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-mesa-amber" aria-hidden="true" />
+            <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
             <span className="text-xs text-l3" title={absTime(turn.at)}>
               项目助手 · 派活进展 · {relTime(turn.at)}
             </span>
@@ -1007,7 +1007,7 @@ export default function ProjectAssistantPanel({
         <QuestionBubble text={turn.question} at={turn.at} />
         <div>
           <div className="mb-1.5 flex items-center gap-2">
-            <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-mesa-amber" aria-hidden="true" />
+            <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
             <span
               className="text-xs text-l3"
               title={`${absTime(turn.at)}${turn.connection ? ` · ${turn.connection}` : ""}${turn.basis ? ` · 依据：${turn.basis}` : ""}${costTitle}`}
@@ -1090,7 +1090,7 @@ export default function ProjectAssistantPanel({
             </div>
           </div>
           {lead && (
-            <p className="mb-2 border-l-2 border-mesa-amber pl-3 text-sm font-medium leading-6 text-l1">{lead}</p>
+            <p className="mb-2 border-l-2 border-cta pl-3 text-sm font-medium leading-6 text-l1">{lead}</p>
           )}
           {rest && (
             <div className="text-sm text-l1">
@@ -1258,7 +1258,7 @@ export default function ProjectAssistantPanel({
           >
             <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
             {dueForSummary && (
-              <span className="pointer-events-none absolute right-1 top-1 size-1.5 rounded-full bg-mesa-amber" aria-hidden="true" />
+              <span className="pointer-events-none absolute right-1 top-1 size-1.5 rounded-full bg-cta" aria-hidden="true" />
             )}
           </button>
           {headerMenuOpen && (
@@ -1281,7 +1281,7 @@ export default function ProjectAssistantPanel({
                   }}
                 >
                   <span>整理定下的事</span>
-                  {dueForSummary && <span className="size-1.5 rounded-full bg-mesa-amber" aria-hidden="true" />}
+                  {dueForSummary && <span className="size-1.5 rounded-full bg-cta" aria-hidden="true" />}
                 </button>
               )}
               {embeddedMenuExtra.map((item) => (
@@ -1867,7 +1867,7 @@ export default function ProjectAssistantPanel({
                     onClick={() => void send(a.q, a.focus ?? focus)}
                   >
                     <span
-                      className="ml-1 h-[3px] w-2.5 shrink-0 rounded-sm bg-l4 transition-colors group-hover:bg-mesa-amber group-focus-visible:bg-mesa-amber"
+                      className="ml-1 h-[3px] w-2.5 shrink-0 rounded-sm bg-l4 transition-colors group-hover:bg-cta group-focus-visible:bg-cta"
                       aria-hidden="true"
                     />
                     <span className="min-w-0 flex-1">
@@ -1900,7 +1900,7 @@ export default function ProjectAssistantPanel({
                   onClick={() => void send(a.q, a.focus ?? focus)}
                 >
                   <span
-                    className="ml-1 h-[3px] w-2.5 shrink-0 rounded-sm bg-l4 transition-colors group-hover:bg-mesa-amber group-focus-visible:bg-mesa-amber"
+                    className="ml-1 h-[3px] w-2.5 shrink-0 rounded-sm bg-l4 transition-colors group-hover:bg-cta group-focus-visible:bg-cta"
                     aria-hidden="true"
                   />
                   <span className="min-w-0 flex-1">

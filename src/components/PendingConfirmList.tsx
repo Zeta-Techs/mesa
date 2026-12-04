@@ -961,7 +961,7 @@ export default forwardRef<PendingConfirmHandle, {
           <p className="mt-0.5 flex flex-wrap items-center gap-1 text-micro text-l4">
             {newKeys.has(key) && (
               <span
-                className="rounded-sm border border-mesa-amber/40 bg-mesa-amber/15 px-1 text-l1"
+                className="rounded-sm border border-cta/35 bg-cta/12 px-1 text-cta-pill-text"
                 title="这一轮新加进清单的（项目里上一次保存的清单还没有它）"
               >
                 本轮新增

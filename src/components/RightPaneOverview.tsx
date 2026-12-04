@@ -60,7 +60,7 @@ export interface RightPaneOverviewWorkContext {
 
 function OverviewStatusIcon({ status }: { status: SessionWorkStatus }) {
   if (status === "running") {
-    return <Loader2 size={13} strokeWidth={2} className="shrink-0 animate-spin text-mesa-amber" aria-hidden="true" />;
+    return <Loader2 size={13} strokeWidth={2} className="shrink-0 animate-spin text-cta-pill-text" aria-hidden="true" />;
   }
   if (status === "failed") {
     return <XCircle size={13} strokeWidth={1.8} className="shrink-0 text-err-text" aria-hidden="true" />;
@@ -403,8 +403,8 @@ export default function RightPaneOverview({
         <MessagesSquare size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
         <span className="shrink-0 whitespace-nowrap">侧边对话</span>
         {summary.asideBusy ? (
-          <span className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-micro text-mesa-amber">
-            <span className="size-1.5 animate-pulse rounded-full bg-mesa-amber" aria-hidden="true" />
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-micro text-cta-pill-text">
+            <span className="size-1.5 animate-pulse rounded-full bg-cta" aria-hidden="true" />
             思考中
           </span>
         ) : summary.asideCount > 0 ? (
@@ -775,7 +775,7 @@ export default function RightPaneOverview({
                         strokeWidth={1.8}
                         className={`shrink-0 ${
                           row.running
-                            ? "text-mesa-amber"
+                            ? "text-cta-pill-text"
                             : row.failed
                               ? "text-err-text"
                               : "text-l4"
@@ -785,7 +785,7 @@ export default function RightPaneOverview({
                     ) : (
                       <span
                         className={`ml-0.5 size-1.5 shrink-0 rounded-full ${
-                          row.kind === "run" ? "animate-pulse bg-mesa-amber" : "bg-ok-text"
+                          row.kind === "run" ? "animate-pulse bg-cta" : "bg-ok-text"
                         }`}
                         aria-hidden="true"
                       />

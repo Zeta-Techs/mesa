@@ -75,7 +75,7 @@ export default function CheckpointRewindDialog({
     >
       <div className="w-full max-w-lg overflow-hidden rounded-xl border border-hairline bg-composer shadow-xl">
         <div className="flex items-start gap-2.5 border-b border-hairline px-4 py-3">
-          <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-mesa-amber/15 text-mesa-amber">
+          <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-cta/30 bg-cta/12 text-cta-pill-text">
             <RotateCcw size={14} strokeWidth={2} aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
@@ -166,7 +166,7 @@ export default function CheckpointRewindDialog({
               checked={restoreToComposer}
               disabled={restoring}
               onChange={(e) => onToggleRestoreToComposer(e.target.checked)}
-              className="size-3.5 rounded border-field accent-mesa-amber"
+              className="size-3.5 rounded border-field accent-cta"
             />
             <span>同时把这句放回输入框，方便修改后重发</span>
           </label>
@@ -185,7 +185,7 @@ export default function CheckpointRewindDialog({
             type="button"
             disabled={!canConfirm}
             onClick={onConfirm}
-            className="rounded-md bg-mesa-amber px-3 py-1.5 text-xs font-medium text-mesa-amber-ink hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-md border border-cta-bd bg-cta px-3 py-1.5 text-xs font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {confirmLabel}
           </button>

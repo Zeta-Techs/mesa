@@ -2269,7 +2269,7 @@ export default function ChatSurface({
         onFocus={focusMessage}
         onClose={() => { setSearchOpen(false); setFocus(null); setComposerFocus((value) => value + 1); }} />}
       {dropHover && (
-        <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-lg border-2 border-dashed border-mesa-amber/60 bg-canvas/80">
+        <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-lg border-2 border-dashed border-cta/60 bg-canvas/80">
           <p className="text-sm text-l2">松开，添加到消息里</p>
         </div>
       )}

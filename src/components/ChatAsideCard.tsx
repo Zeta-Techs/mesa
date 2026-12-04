@@ -942,7 +942,7 @@ function ChatAsidePane({
           aria-label="拖动调整侧边提问栏宽度"
           onPointerDown={startResize}
           className={`absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize transition-colors ${
-            dragging ? "bg-mesa-amber/40" : "hover:bg-field/60"
+            dragging ? "bg-cta/40" : "hover:bg-field/60"
           }`}
         />
       )}
@@ -981,13 +981,13 @@ function ChatAsidePane({
                     size={12}
                     strokeWidth={1.8}
                     aria-hidden="true"
-                    className={`shrink-0 ${active ? "text-mesa-amber" : "text-l4"}`}
+                    className={`shrink-0 ${active ? "text-cta-pill-text" : "text-l4"}`}
                   />
                   <span className="min-w-0 truncate">{t.title}</span>
                   {thinking && (
                     <span
                       aria-label="思考中"
-                      className="size-1.5 shrink-0 animate-pulse rounded-full bg-mesa-amber"
+                      className="size-1.5 shrink-0 animate-pulse rounded-full bg-cta"
                     />
                   )}
                 </button>
@@ -1171,7 +1171,7 @@ function ChatAsidePane({
                   ? "随口问一句，不打断主对话"
                   : "接着追问，仍不进主对话"
               }
-              className="ccode-composer-text block max-h-[8.25rem] min-w-0 flex-1 resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-mesa-amber outline-none placeholder:text-l3 disabled:opacity-50"
+              className="ccode-composer-text block max-h-[8.25rem] min-w-0 flex-1 resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-cta outline-none placeholder:text-l3 disabled:opacity-50"
             />
             <div className="flex h-[34px] shrink-0 items-center">
               <button

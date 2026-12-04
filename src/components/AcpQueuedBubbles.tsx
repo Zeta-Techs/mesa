@@ -110,7 +110,7 @@ function InlineQueuedEditor({
             submitEdit();
           }
         }}
-        className="block max-h-[180px] w-full resize-none bg-transparent text-sm leading-5 text-l1 caret-mesa-amber outline-none focus:outline-none focus-visible:outline-none placeholder:text-l3"
+        className="block max-h-[180px] w-full resize-none bg-transparent text-sm leading-5 text-l1 caret-cta outline-none focus:outline-none focus-visible:outline-none placeholder:text-l3"
         placeholder="修改要发送的内容"
       />
       {attachments.length > 0 && (
@@ -304,7 +304,7 @@ export default function AcpQueuedBubbles({
                     <QueuedRowPreview text={item.text} />
                     <div className="flex shrink-0 items-center gap-0.5">
                       {isSendingNow ? (
-                        <span className="mr-1 text-micro text-mesa-amber">发送中…</span>
+                        <span className="mr-1 text-micro text-cta-pill-text">发送中…</span>
                       ) : (
                         <>
                           {turnOpen && canSteer && !anySendingNow && actions.steer && (

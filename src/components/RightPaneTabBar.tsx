@@ -298,7 +298,7 @@ export default function RightPaneTabBar({
                     )}
                     {id === "aside" && summary.asideBusy && !isActive && (
                       <span
-                        className="size-1.5 shrink-0 animate-pulse rounded-full bg-mesa-amber"
+                        className="size-1.5 shrink-0 animate-pulse rounded-full bg-cta"
                         aria-label="思考中"
                       />
                     )}

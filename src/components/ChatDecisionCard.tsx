@@ -115,7 +115,7 @@ export interface PlanDecision {
 const PRIMARY_KEY = IS_MAC ? "⌘↵" : "Ctrl ↵";
 
 const DECISION_PRIMARY_CLS =
-  "ccode-decision-primary inline-flex h-7 items-center justify-center rounded-md bg-l1 px-3 text-xs font-medium text-canvas disabled:cursor-not-allowed disabled:opacity-50";
+  "ccode-decision-primary inline-flex h-7 items-center justify-center rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50";
 const DECISION_SECONDARY_CLS =
   "inline-flex h-7 items-center justify-center rounded-md border border-hairline bg-canvas/55 px-2.5 text-xs text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1 disabled:cursor-not-allowed disabled:opacity-50";
 const DECISION_QUIET_CLS =
@@ -426,7 +426,7 @@ function CardShell({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
-  const dashColor = tone === "error" ? "bg-err-text" : "bg-warn-text";
+  const dashColor = tone === "error" ? "bg-err-text" : "bg-cta";
   return (
     <section
       ref={ref}
@@ -725,7 +725,7 @@ function ScreenCard({
             }}
             placeholder="要输入到终端的内容（如浏览器里给的代码）"
             spellCheck={false}
-            className="h-7 min-w-0 flex-1 rounded-md border border-hairline bg-canvas px-2.5 font-mono text-xs text-l1 caret-mesa-amber outline-none transition-colors focus:border-mesa-amber/70"
+            className="h-7 min-w-0 flex-1 rounded-md border border-hairline bg-canvas px-2.5 font-mono text-xs text-l1 caret-cta outline-none transition-colors focus:border-cta/70"
           />
           <button type="submit" disabled={!text.trim()} className={`${DECISION_PRIMARY_CLS} shrink-0`}>
             <span className="text-xs">发给终端</span>
@@ -858,14 +858,14 @@ function OptionRow({
   );
 }
 
-/** 通用菜单的序号；on = CLI 当前高亮 / 推荐那项（⌘↵ 选它，高对比中性标出） */
+/** 通用菜单的序号；on = CLI 当前高亮 / 推荐那项（⌘↵ 选它，跟随当前主题克制主色） */
 function NumberMark({ index, on }: { index: number; on: boolean }) {
   return (
     <span
       aria-hidden="true"
       className={`flex size-5 shrink-0 items-center justify-center rounded-md border text-micro tabular-nums transition-colors ${
         on
-          ? "border-l1 bg-l1 font-semibold text-canvas"
+          ? "border-cta-bd bg-cta font-semibold text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)]"
           : "border-hairline bg-canvas/60 text-l3 group-hover:border-field group-hover:text-l1"
       }`}
     >
@@ -874,7 +874,7 @@ function NumberMark({ index, on }: { index: number; on: boolean }) {
   );
 }
 
-/** 单选：空心圈（点一下就选，终端光标停在哪不画——那不是推荐）；多选：方框，勾上用高对比中性色 */
+/** 单选：空心圈（点一下就选，终端光标停在哪不画——那不是推荐）；多选：方框，勾上跟随主题主色 */
 function ChoiceMark({ multi, checked }: { multi: boolean; checked: boolean }) {
   if (multi) {
     return (
@@ -882,7 +882,7 @@ function ChoiceMark({ multi, checked }: { multi: boolean; checked: boolean }) {
         aria-hidden="true"
         className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors ${
           checked
-            ? "border-l1 bg-l1 text-canvas"
+            ? "border-cta-bd bg-cta text-cta-text"
             : "border-field bg-canvas/50 group-hover:border-l2"
         }`}
       >
@@ -1073,7 +1073,7 @@ function PlanCard({
                       <button
                         type="submit"
                         disabled={!secDraft.trim()}
-                        className="rounded bg-l1 px-2 py-0.5 text-micro font-medium text-canvas disabled:opacity-40"
+                        className="rounded border border-cta-bd bg-cta px-2 py-0.5 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] disabled:opacity-40"
                       >
                         添加
                       </button>
@@ -1099,7 +1099,7 @@ function PlanCard({
                     <button
                       type="button"
                       onClick={submitAnnotations}
-                      className="ml-auto rounded-md bg-l1 px-2.5 py-1 text-micro font-medium text-canvas hover:opacity-90"
+                      className="ml-auto rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105"
                     >
                       按批注改方案
                     </button>
@@ -1171,7 +1171,7 @@ function PlanCard({
             }}
             aria-label="接着改方案：写下要改哪里"
             placeholder="接着改方案：写下要改哪里，先不开工"
-            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-mesa-amber outline-none placeholder:text-l4"
+            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-cta outline-none placeholder:text-l4"
           />
           <button
             type="submit"
@@ -1180,7 +1180,7 @@ function PlanCard({
             aria-label="把意见交回去，它照着改方案"
             className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
               hasDraft
-                ? "bg-l1 text-canvas hover:opacity-90"
+                ? "border border-cta-bd bg-cta text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105"
                 : "text-l4 opacity-40"
             }`}
           >
@@ -1435,7 +1435,7 @@ function AskQuestionBody({
                       ? "都不合适？输入自定义内容（掩码隐藏）"
                       : "都不合适？写你自己的答案"
             }
-            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-mesa-amber outline-none placeholder:text-l4 disabled:opacity-60"
+            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-cta outline-none placeholder:text-l4 disabled:opacity-60"
           />
           <button
             type="submit"
@@ -1444,7 +1444,7 @@ function AskQuestionBody({
             aria-label={multi ? "写进去并勾上" : "就答这个"}
             className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
               !pending && hasDraft
-                ? "bg-l1 text-canvas hover:opacity-90"
+                ? "border border-cta-bd bg-cta text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105"
                 : "text-l4 opacity-40"
             }`}
           >

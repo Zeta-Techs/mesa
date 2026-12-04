@@ -728,7 +728,7 @@ export default function ConversationView({
         {(row.added ?? 0) > 0 && <span className="shrink-0 tabular-nums text-add">+{row.added}</span>}
         {(row.removed ?? 0) > 0 && <span className="shrink-0 tabular-nums text-del">−{row.removed}</span>}
         {row.problem && <span className={`shrink-0 ${row.failed ? "text-err-text" : "text-warn-text"}`}>{row.problem}</span>}
-        {live && awaiting && <span className="shrink-0 font-medium text-mesa-amber">等你决定</span>}
+        {live && awaiting && <span className="shrink-0 font-medium text-cta-pill-text">等你决定</span>}
       </>
     );
     const line = (

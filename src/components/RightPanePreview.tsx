@@ -186,7 +186,7 @@ export default function RightPanePreview({
                   target?.kind === "url"
                     ? "bg-ok-text"
                     : target?.kind === "html"
-                      ? "bg-mesa-amber"
+                      ? "bg-cta"
                       : "bg-l4"
                 }`}
                 aria-hidden="true"
@@ -261,7 +261,7 @@ export default function RightPanePreview({
                       title={f.rel}
                       className="flex h-7.5 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
                     >
-                      <FileCode2 size={12.5} strokeWidth={1.8} className="shrink-0 text-mesa-amber" aria-hidden="true" />
+                      <FileCode2 size={12.5} strokeWidth={1.8} className="shrink-0 text-cta-pill-text" aria-hidden="true" />
                       <span className="min-w-0 flex-1 truncate">{f.name}</span>
                       <span className="shrink-0 text-micro text-l4">沙箱</span>
                     </button>
@@ -410,7 +410,7 @@ export default function RightPanePreview({
                   }}
                   className="inline-flex h-7 items-center gap-1.5 rounded-md border border-hairline bg-inset px-2.5 text-xs text-l2 transition-colors hover:border-field hover:bg-raised hover:text-l1"
                 >
-                  <FileCode2 size={12} strokeWidth={1.8} className="text-mesa-amber" aria-hidden="true" />
+                  <FileCode2 size={12} strokeWidth={1.8} className="text-cta-pill-text" aria-hidden="true" />
                   <span className="max-w-[12rem] truncate">{f.name}</span>
                 </button>
               ))}

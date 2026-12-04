@@ -338,7 +338,7 @@ export default function GroupThreadPage({
                 return (
                   <article key={item.id} className="space-y-1">
                     <div className="flex items-center gap-2 text-xs text-l3">
-                      <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-mesa-amber" aria-hidden="true" />
+                      <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
                       <span>{item.actorName}</span>
                       {item.at && (
                         <span className="font-mono text-micro tabular-nums text-l4" title={absTime(item.at)}>

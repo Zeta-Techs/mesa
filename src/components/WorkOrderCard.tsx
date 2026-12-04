@@ -225,7 +225,7 @@ export default function WorkOrderCard({
   return (
     <section className="mt-3 rounded-xl border border-hairline p-3" aria-label="派活单">
       <div className="mb-2 flex items-center gap-2 text-xs text-l3">
-        <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-mesa-amber" aria-hidden="true" />
+        <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
         <span className="font-medium text-l2">派活单</span>
         <span>· 交给{to}</span>
       </div>

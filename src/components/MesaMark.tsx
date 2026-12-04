@@ -148,7 +148,7 @@ export function MesaStatusLead({
         {hasStructured && parts ? (
           <span key={displayKey} className="ccode-status-ticker">
             {parts.verb && (
-              <span className={parts.awaiting ? "shrink-0 font-medium text-mesa-amber" : "ccode-status-verb shrink-0"}>
+              <span className={parts.awaiting ? "shrink-0 font-medium text-cta-pill-text" : "ccode-status-verb shrink-0"}>
                 {parts.verb}
               </span>
             )}
