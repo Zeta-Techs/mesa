@@ -8,6 +8,8 @@ import {
   isVernierMajorTick,
   meterDisplayPercent,
   meterToneColorVar,
+  typingVernierPercent,
+  typingVisualUnits,
   vernierLitCount,
 } from "../src/composer-aura.ts";
 
@@ -56,4 +58,24 @@ test("meterToneColorVar 全部映射到主题语义 CSS 令牌，不含硬编码
   for (const tone of ["normal", "ok", "warn", "danger"] as const) {
     assert.doesNotMatch(meterToneColorVar(tone), /amber|#f5b83d|#e39a1c/i);
   }
+});
+
+test("typingVernierPercent：空态归零零噪点，打字随视觉长度平滑增长并在多行柔和趋近 100%", () => {
+  assert.equal(typingVisualUnits(""), 0);
+  assert.equal(typingVisualUnits("   \n  "), 0);
+  assert.equal(typingVernierPercent(""), 0);
+  assert.equal(typingVernierPercent("   "), 0);
+
+  const oneChar = typingVernierPercent("你");
+  const tenChars = typingVernierPercent("帮我把这段代码重构一下");
+  const fullLine = typingVernierPercent("一二三四五六七八九十".repeat(3) + "一二三四五六");
+  const multiLine = typingVernierPercent("一二三四五六七八九十".repeat(12));
+  const veryLong = typingVernierPercent("一二三四五六七八九十".repeat(40));
+
+  assert.ok(oneChar > 0 && vernierLitCount(oneChar) >= 1, "打第一个字即有刻度响应");
+  assert.ok(tenChars > oneChar, "字数变多刻度增长");
+  assert.equal(Math.round(fullLine), 84, "36 个汉字贴合首行达 84%");
+  assert.ok(multiLine > fullLine && multiLine < 100, "多行文本继续柔和推进");
+  assert.ok(veryLong <= 100 && veryLong > 99, "极长文本钳位在 100% 内");
+  assert.ok(typingVisualUnits("hello") < typingVisualUnits("你好吗呀哦"), "英文半角视觉宽度轻于等长中文");
 });

@@ -1353,6 +1353,7 @@ export default function ChatComposer({
           tone={tone}
           toneFlash={toneFlash}
           hasQueue={Boolean(queueTray)}
+          typingText={value}
           meterPreview={meterPreview}
           onDisable={disableComposerEffectWithToast}
           above={

@@ -1332,7 +1332,7 @@ test("完全访问细线：聊天层给定亮不亮时以它为准，切换对�
   }
 });
 
-test("输入框方案 A 光学刻度尺与 1.3s 沿框完全访问扫光：包裹待发队列、悬停上下文/钱包圆环点亮刻度、点击才弹详情、关闭常驻后悬停读数仍可用", async () => {
+test("输入框方案 A 打字随行光学刻度尺与 1.8s 沿框完全访问扫光：空态素净、打字随文字生长、悬停上下文/钱包圆环点亮刻度、点击才弹详情、关闭特效后悬停读数仍可用", async () => {
   const ui = await mount();
   try {
     ui.useAppStore.setState({
@@ -1422,10 +1422,20 @@ test("输入框方案 A 光学刻度尺与 1.3s 沿框完全访问扫光：包�
     assert.equal(dock.getAttribute("data-has-queue"), "true");
     assert.equal(dock.hasAttribute("data-tone-flash"), true);
     assert.ok(dock.querySelector("[data-acp-queue='1']"), "待发队列位于宿主容器内");
-    assert.ok(dock.querySelector("[data-vernier-cursor='1']"), "常驻态渲染缓慢巡航的光学游标");
+    assert.equal(dock.hasAttribute("data-typing"), false, "空输入框平时无特效显示");
     assert.equal(dock.querySelectorAll("[data-aura-ruler='1'] .ccode-vernier-tick").length, 64, "渲染 64 格精密光学刻度");
     assert.ok(dock.querySelector("[data-aura-surge-ring='1']"), "完全访问切档渲染精简沿框扫光");
-    assert.equal(dock.querySelector("[data-aura-ruler='1']")?.getAttribute("data-lit-count"), "0", "完全访问扫光时不把 64 格刻度全点亮");
+    assert.equal(dock.querySelector("[data-aura-ruler='1']")?.getAttribute("data-lit-count"), "0", "空态与完全访问扫光时不点亮刻度");
+
+    // 切回常态并在输入框打字：刻度随文字长度增长，清空后归零
+    await ui.render(ui.h(Harness, { tone: null, toneFlash: false }));
+    await typeInto(ui, "你好");
+    assert.equal(dock.getAttribute("data-typing"), "1", "开始打字后亮起随行刻度");
+    const litShort = Number(dock.querySelector("[data-aura-ruler='1']")?.getAttribute("data-lit-count"));
+    assert.ok(litShort > 0, "短句点亮对应格数");
+    await typeInto(ui, "帮我把这段实验分析结果做成对比表并检查显著性");
+    const litLong = Number(dock.querySelector("[data-aura-ruler='1']")?.getAttribute("data-lit-count"));
+    assert.ok(litLong > litShort, "文字越长点亮的刻度越多");
 
     // 钱包底栏使用同款圆环（含 2 个 circle 的 MicroRing SVG）而非 Wallet 图标，并带余额文本
     const walletBtn = ui.el.querySelector<HTMLButtonElement>('button[aria-label*="钱包余额"]');
@@ -1433,7 +1443,7 @@ test("输入框方案 A 光学刻度尺与 1.3s 沿框完全访问扫光：包�
     assert.match(walletBtn.textContent ?? "", /\$9\.20/);
     assert.equal(walletBtn.querySelectorAll("svg circle").length, 2, "钱包底栏改用 MicroRing 圆环展示");
 
-    // 悬停上下文圆环：输入框上方刻度尺按 64% 点亮 41 格、显示读数，且不弹出详情浮层
+    // 悬停上下文圆环：优先生效，输入框上方刻度尺按 64% 点亮 41 格、显示读数，且不弹出详情浮层
     const ctxBtn = ui.el.querySelector<HTMLButtonElement>('button[aria-label*="上下文已用 64%"]');
     assert.ok(ctxBtn, "渲染上下文圆环按钮");
     await ui.act(async () => {
@@ -1475,10 +1485,16 @@ test("输入框方案 A 光学刻度尺与 1.3s 沿框完全访问扫光：包�
     await ui.act(async () => eyeRestoreBtn.click());
     assert.match(walletBtn.textContent ?? "", /\$9\.20/, "切回显示金额后恢复余额数字");
     await ui.act(async () => walletBtn.click());
+    // 鼠标移开钱包圆环：回到打字随行刻度态
+    await ui.act(async () => {
+      walletBtn.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 150));
+    });
+    assert.equal(dock.getAttribute("data-typing"), "1", "移开圆环后自动恢复打字随行刻度");
 
-    // 点击「隐藏特效 ×」：关闭常驻特效并持久化，同时悬停上下文仍可呼出上方刻度尺
+    // 打字态下点击「隐藏特效 ×」：关闭打字随行刻度并持久化，同时悬停上下文仍可呼出上方刻度尺
     const closeBtn = dock.querySelector<HTMLButtonElement>("[data-aura-close='1']");
-    assert.ok(closeBtn, "存在「隐藏特效 ×」简约关闭钮");
+    assert.ok(closeBtn, "打字态顶边存在「隐藏特效 ×」简约关闭钮");
     assert.match(closeBtn.textContent ?? "", /隐藏特效/);
     await ui.act(async () => closeBtn.click());
     await ui.act(async () => {
@@ -1487,13 +1503,13 @@ test("输入框方案 A 光学刻度尺与 1.3s 沿框完全访问扫光：包�
 
     assert.deepEqual(ui.host.settingsPatches, [{ composerEffect: false }]);
     assert.equal(dock.getAttribute("data-aura"), "off");
-    assert.equal(dock.querySelector("[data-vernier-cursor='1']"), null, "关闭常驻特效后停止游标动画");
+    assert.equal(dock.hasAttribute("data-typing"), false, "关闭特效后打字不再显示随行刻度");
     assert.equal(dock.querySelector("[data-aura-close='1']"), null);
 
     await ui.act(async () => {
       ctxBtn.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
     });
-    assert.equal(dock.getAttribute("data-inspecting"), "1", "关掉常驻特效后，悬停用量仍能呼出上方刻度尺");
+    assert.equal(dock.getAttribute("data-inspecting"), "1", "关掉打字特效后，悬停用量仍能呼出上方刻度尺");
     assert.equal(dock.querySelector("[data-aura-ruler='1']")?.getAttribute("data-lit-count"), "41");
   } finally {
     await ui.close();

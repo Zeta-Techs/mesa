@@ -5,6 +5,7 @@ import {
   VERNIER_INDICES,
   isVernierMajorTick,
   meterToneColorVar,
+  typingVernierPercent,
   vernierLitCount,
   type ComposerMeterPreview,
 } from "../composer-aura";
@@ -14,13 +15,13 @@ import { toast } from "../toast";
 /** 悬停离开时的短防抖（毫秒）：鼠标在「上下文」与「用量/钱包」圆环间横移时丝滑衔接、不闪烁 */
 const METER_CLEAR_DELAY_MS = 120;
 
-/** 快捷关闭常驻输入框特效（持久化至设置，并提供一键撤销提示） */
+/** 快捷关闭打字随行刻度特效（持久化至设置，并提供一键撤销提示） */
 export function disableComposerEffectWithToast(): void {
   void useAppStore
     .getState()
     .updateSettings({ composerEffect: false })
     .catch(() => {});
-  toast("已关闭常驻特效（悬停用量仍可预览），可在「设置 → 外观」重新开启", "info", {
+  toast("已关闭打字刻度特效（悬停用量仍可预览），可在「设置 → 外观」重新开启", "info", {
     key: "composer-effect-toggle",
     actions: [
       {
@@ -79,17 +80,18 @@ export function useComposerMeterPreview() {
 }
 
 /**
- * Mesa 输入框特效宿主容器——「精密光学刻度尺（方案 A）」+「精简 1.8s 沿框完全访问扫光」：
- * - 包裹「停靠待发队列 / 引用区 + 输入框本体」，刻度尺贴合整组顶边，待发队列自然落在特效内且绝不与读数撞车；
- * - 常驻开着时：上沿微灰刻度 + 缓慢巡航的细光学游标；鼠标停到顶边浮出「隐藏特效 ×」胶囊一键关闭；
- * - 悬停底部上下文 / 订阅额度 / 钱包余额圆环：64 格光学刻度按真实占比点亮，并浮出一行精简读数（关掉常驻特效照样可用）；
- * - 切到「完全访问」：沿输入框圆角外圈扫过一圈 1.8 秒警示微光即淡出，干净利落。
+ * Mesa 输入框特效宿主容器——「打字随行光学刻度尺（方案 A）」+「用量悬停仪表」+「1.8s 沿框完全访问扫光」：
+ * - 平时（输入框为空且未悬停圆环）：完全素净，零静态刻度点、零游标、零视觉噪音；
+ * - 输入文字时：仅在当前文字长度内从左向右生长精密光学刻度，删字回缩、发出清空即隐退；
+ * - 悬停底部上下文 / 订阅额度 / 钱包余额圆环：展开完整 64 格光学刻度按真实占比点亮 + 浮出一行精简读数（关闭打字特效照样可用）；
+ * - 切到「完全访问」：沿输入框圆角外圈从容扫过一圈 1.8 秒警示微光即收尾。
  */
 export default function ComposerAura({
   enabled,
   tone = null,
   toneFlash = false,
   hasQueue = false,
+  typingText = "",
   meterPreview = null,
   onDisable,
   above,
@@ -99,6 +101,8 @@ export default function ComposerAura({
   tone?: "full" | "discuss" | null;
   toneFlash?: boolean;
   hasQueue?: boolean;
+  /** 输入框当前文本：开着特效时，刻度随文字视觉长度动态生长，空时完全隐形 */
+  typingText?: string;
   meterPreview?: ComposerMeterPreview | null;
   onDisable?: () => void;
   above?: ReactNode;
@@ -121,12 +125,21 @@ export default function ComposerAura({
 
   const inspecting = meterPreview !== null;
   const isFullFlash = tone === "full" && toneFlash;
+  const typingLitCount = enabled ? vernierLitCount(typingVernierPercent(typingText)) : 0;
+  const isTyping = !inspecting && !isFullFlash && typingLitCount > 0;
+  const litCount = inspecting ? vernierLitCount(meterPreview.pct) : isTyping ? typingLitCount : 0;
   const hudPreview = meterPreview ?? lastPreview;
-  const litCount = inspecting ? vernierLitCount(meterPreview.pct) : 0;
 
-  const meterStyle: CSSProperties | undefined = hudPreview
-    ? ({ "--ccode-meter-color": meterToneColorVar(hudPreview.tone) } as CSSProperties)
-    : undefined;
+  // 打字刻度退回空态时重置悬停关闭钮状态，避免下次刚打第一个字时关闭钮闪出
+  useEffect(() => {
+    if (!isTyping) setHoverAura(false);
+  }, [isTyping]);
+
+  const meterStyle: CSSProperties | undefined = inspecting
+    ? ({ "--ccode-meter-color": meterToneColorVar(meterPreview.tone) } as CSSProperties)
+    : hudPreview
+      ? ({ "--ccode-meter-color": meterToneColorVar(hudPreview.tone) } as CSSProperties)
+      : undefined;
 
   function enterAura() {
     if (leaveTimerRef.current) {
@@ -148,6 +161,7 @@ export default function ComposerAura({
     <div
       data-composer-aura-dock="1"
       data-aura={enabled ? "on" : "off"}
+      data-typing={isTyping ? "1" : undefined}
       data-inspecting={inspecting ? "1" : undefined}
       data-meter-kind={meterPreview?.kind}
       data-has-queue={hasQueue || undefined}
@@ -156,7 +170,7 @@ export default function ComposerAura({
       className="ccode-composer-dock relative"
       style={meterStyle}
     >
-      {/* 悬停上下文 / 订阅额度 / 钱包时，在刻度尺正上方淡出的一行极简读数（无厚底框） */}
+      {/* 悬停上下文 / 订阅额度 / 钱包时，在刻度尺正上方淡出的一行极简读数（打字时不显示多余文字） */}
       <div
         aria-hidden={!inspecting}
         data-aura-hud="1"
@@ -174,34 +188,31 @@ export default function ComposerAura({
         </span>
       </div>
 
-      {/* 方案 A · 64 格精密光学刻度尺：贴合整组顶部外沿，零运行时 JS 循环开销 */}
+      {/* 方案 A · 64 格光学刻度尺：平时完全隐形；打字时只长出文字对应段；悬停圆环时展开全条读数 */}
       <div
         aria-hidden="true"
         data-aura-ruler="1"
         data-lit-count={litCount}
         className="ccode-vernier-rail"
       >
-        {enabled && (
-          <div data-vernier-cursor="1" className="ccode-vernier-cursor" />
-        )}
         {VERNIER_INDICES.map((idx) => (
           <span
             key={idx}
             data-major={isVernierMajorTick(idx) ? "1" : undefined}
-            data-lit={inspecting && idx < litCount ? "1" : undefined}
-            data-tip={inspecting && litCount > 0 && idx === litCount - 1 ? "1" : undefined}
+            data-lit={(inspecting || isTyping) && idx < litCount ? "1" : undefined}
+            data-tip={(inspecting || isTyping) && litCount > 0 && idx === litCount - 1 ? "1" : undefined}
             className="ccode-vernier-tick"
           />
         ))}
       </div>
 
-      {/* 鼠标停在特效上沿时浮出简约「隐藏特效 ×」胶囊（悬停额度时不与读数撞车） */}
-      {enabled && onDisable && (
+      {/* 仅在打字刻度亮起时，鼠标停在顶边可点简约「隐藏特效 ×」胶囊一键关闭 */}
+      {enabled && onDisable && isTyping && (
         <div
           data-aura-hover-strip="1"
           onMouseEnter={enterAura}
           onMouseLeave={leaveAura}
-          className={`ccode-aura-hide-zone ${inspecting ? "pointer-events-none opacity-0" : ""}`}
+          className="ccode-aura-hide-zone"
         >
           <button
             type="button"
@@ -213,8 +224,8 @@ export default function ComposerAura({
             onFocus={enterAura}
             onBlur={leaveAura}
             aria-label="关闭输入框特效"
-            title="关闭常驻特效（悬停用量仍可预览，可在「设置 → 外观」重新开启）"
-            className={`ccode-aura-close ${hoverAura && !inspecting ? "is-visible" : ""}`}
+            title="关闭打字刻度特效（悬停用量仍可预览，可在「设置 → 外观」重新开启）"
+            className={`ccode-aura-close ${hoverAura ? "is-visible" : ""}`}
           >
             <span>隐藏特效</span>
             <X size={11} strokeWidth={2.1} aria-hidden="true" />

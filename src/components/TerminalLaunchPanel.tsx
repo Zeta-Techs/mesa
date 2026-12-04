@@ -394,6 +394,7 @@ export default function TerminalLaunchPanel({
               : null
           }
           toneFlash={toneFlash}
+          typingText={promptText}
           meterPreview={composerMeterPreview}
           onDisable={disableComposerEffectWithToast}
         >
