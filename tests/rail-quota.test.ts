@@ -103,14 +103,15 @@ test("buildRailQuotaItems：按最紧窗口算剩余百分比与告警档，窗�
 
   assert.equal(items[2].kind, "wallet");
   if (items[2].kind === "wallet") {
-    // 预付账户钱包余额 $32 相对舒适水位 $50 为 64%，紧凑标签写 $32 不省略号截断
-    assert.equal(items[2].remainPct, 64);
+    // 默认预付账户钱包（未设参考满额）：画整圈三色状态环，下方写紧凑余额 $32，不编造假百分比
+    assert.equal(items[2].remainPct, 100);
     assert.equal(items[2].caption, "$32");
     assert.equal(items[2].tone, "ok");
+    assert.equal(items[2].meter.mode, "balance");
   }
 });
 
-test("compactWalletCaption 与高余额预付钱包环：大额缩写不截断、高余额不因历史累计花费显空环", () => {
+test("compactWalletCaption 与预付钱包参考满额：默认整圈纯余额，自设满额后切回真实百分比", () => {
   assert.equal(compactWalletCaption(4920.5, "CNY"), "¥4.9k");
   assert.equal(compactWalletCaption(12800, "CNY"), "¥13k");
   assert.equal(compactWalletCaption(32, "USD"), "$32");
@@ -135,18 +136,23 @@ test("compactWalletCaption 与高余额预付钱包环：大额缩写不截断�
         total: 10000,
       }),
     ],
+    walletBudgets: {
+      "https://mid.example.com|alice": 2000,
+    },
   });
   assert.equal(items.length, 2);
   assert.equal(items[0].kind, "wallet");
   if (items[0].kind === "wallet") {
+    assert.equal(items[0].meter.mode, "balance");
     assert.equal(items[0].remainPct, 100);
     assert.equal(items[0].caption, "¥4.9k");
     assert.equal(items[0].tone, "ok");
   }
   assert.equal(items[1].kind, "wallet");
   if (items[1].kind === "wallet") {
+    assert.equal(items[1].meter.mode, "budget");
     assert.equal(items[1].remainPct, 50);
-    assert.equal(items[1].caption, "¥1k");
+    assert.equal(items[1].caption, "50%");
     assert.equal(items[1].tone, "ok");
   }
 });
@@ -172,7 +178,7 @@ test("buildRailQuotaItems：遵守用量页隐藏/排序偏好与隐私遮罩", 
   assert.equal(w.kind, "wallet");
   if (w.kind === "wallet") {
     assert.match(w.walletLabel, /•••/);
-    assert.match(w.caption, /%$/);
+    assert.equal(w.caption, "充裕");
   }
 });
 

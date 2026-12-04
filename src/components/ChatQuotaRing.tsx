@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Eye, EyeOff, RefreshCw } from "lucide-react";
@@ -10,9 +10,15 @@ import {
   quotaFilledTicks,
   resolveChatQuotaView,
   shortWindowTag,
-  walletRingRemainPct,
   type ChatQuotaTone,
 } from "../chat-quota";
+import {
+  getWalletBudgetsSnapshot,
+  resolveWalletMeter,
+  subscribeWalletBudgets,
+  walletBudgetKey,
+} from "../wallet-budget";
+import WalletBudgetInlineEditor from "./WalletBudgetInlineEditor";
 import type { ComposerMeterPreview } from "../composer-aura";
 import {
   planCapsuleLabel,
@@ -211,6 +217,11 @@ export default function ChatQuotaRing({
   const gateways = useAppStore((s) => s.gateways);
   const planRows = useAppStore((s) => s.planQuotaRows);
   const walletRows = useAppStore((s) => s.walletBalanceRows);
+  const walletBudgets = useSyncExternalStore(
+    subscribeWalletBudgets,
+    getWalletBudgetsSnapshot,
+    getWalletBudgetsSnapshot,
+  );
 
   const profile = useMemo(
     () => (profileId ? profiles.find((p) => p.id === profileId) ?? null : null),
@@ -426,7 +437,24 @@ export default function ChatQuotaRing({
   const walletDetail =
     view && view.kind === "wallet" ? walletPopoverDetail(view.row, now, hideWallet) : null;
   const updatedText = view ? walletUpdatedAgo(view.row.queriedAt, now) : null;
-  const walletPct = view && view.kind === "wallet" ? walletRingRemainPct(view) : 0;
+  const walletBKey = view && view.kind === "wallet" ? walletBudgetKey(view.row) : "";
+  const walletMeter = useMemo(
+    () =>
+      view && view.kind === "wallet"
+        ? resolveWalletMeter({
+            row: view.row,
+            budget: walletBudgets[walletBKey] ?? null,
+            ringUsedPct: view.ringUsedPct,
+            usedPct: view.usedPct,
+          })
+        : null,
+    [view, walletBudgets, walletBKey],
+  );
+  const effectiveTone: ChatQuotaTone = !view
+    ? "ok"
+    : view.kind === "plan"
+      ? view.tone
+      : (walletMeter?.tone ?? view.tone);
 
   const meterPreview = useMemo<ComposerMeterPreview | null>(() => {
     if (!view) return null;
@@ -452,18 +480,23 @@ export default function ChatQuotaRing({
       };
     }
     const labelHead = view.row.source === "token" ? "额度" : "余额";
-    if (view.row.unlimited) {
+    const meter = walletMeter!;
+    if (meter.mode === "unlimited") {
       return {
         kind: "wallet",
         pct: 100,
         title: `${titleText} 额度不限`,
         detail: walletUnlimitedLine(view.row.used, view.row.currency, hideWallet),
-        tone: view.tone,
+        tone: meter.tone,
       };
     }
     const subParts: string[] = [];
-    if (walletTotalLabel) {
+    if (meter.mode === "budget") {
+      subParts.push(`参考满额 ${formatBalanceAmount(meter.budget, view.row.currency)}`);
+    } else if (meter.mode === "ratio" && walletTotalLabel) {
       subParts.push(`总额 ${walletTotalLabel}`);
+    } else if (meter.mode === "balance") {
+      subParts.push(`余额${meter.statusWord}`);
     }
     if (walletDetail?.key?.amount) {
       subParts.push(`本密钥 ${walletDetail.key.amount}`);
@@ -477,12 +510,18 @@ export default function ChatQuotaRing({
     } else if (updatedText) {
       subParts.push(updatedText);
     }
+    if (meter.mode === "balance" && view.row.source === "wallet") {
+      subParts.push("点击可设参考满额");
+    }
     return {
       kind: "wallet",
-      pct: walletPct,
-      title: `${titleText} ${labelHead} ${walletLabel}（剩余 ${walletPct}%）`,
+      pct: meter.remainPct ?? 100,
+      title:
+        meter.remainPct != null
+          ? `${titleText} ${labelHead} ${walletLabel}（剩余 ${meter.remainPct}%）`
+          : `${titleText} ${labelHead} ${walletLabel}`,
       detail: subParts.join(" · "),
-      tone: view.tone,
+      tone: meter.tone,
     };
   }, [
     view,
@@ -493,7 +532,7 @@ export default function ChatQuotaRing({
     walletDetail?.key?.amount,
     updatedText,
     hideWallet,
-    walletPct,
+    walletMeter,
   ]);
   meterPreviewRef.current = meterPreview;
 
@@ -509,22 +548,25 @@ export default function ChatQuotaRing({
   const ariaLabel =
     view.kind === "plan"
       ? `${planProviderLabel(view.row.provider)} ${planWindowLabel(view.primary.window)}剩余 ${view.remainPct}%`
-      : view.row.unlimited
+      : walletMeter?.mode === "unlimited"
         ? `${view.row.gatewayName} 钱包额度 不限`
-        : `${view.row.gatewayName} 钱包余额 ${walletLabel}（剩余 ${walletPct}%）`;
+        : walletMeter?.remainPct != null
+          ? `${view.row.gatewayName} 钱包余额 ${walletLabel}（剩余 ${walletMeter.remainPct}%）`
+          : `${view.row.gatewayName} 钱包余额 ${walletLabel}`;
 
   const resetCardCount =
     view.kind === "plan" && view.row.resetCardsSupported && view.row.resetCards.ok
       ? view.row.resetCards.fiveHour + view.row.resetCards.weekly + view.row.resetCards.general
       : 0;
-  const walletRingRatio = walletPct <= 0 ? 0 : Math.max(0.05, walletPct / 100);
+  const walletRingPct = walletMeter?.remainPct ?? 100;
+  const walletRingRatio = walletRingPct <= 0 ? 0 : Math.max(0.05, walletRingPct / 100);
 
   return (
     <>
       <button
         ref={btnRef}
         type="button"
-        className={`-ml-1 inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-cta ${textToneClass(view.tone)}`}
+        className={`-ml-1 inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-cta ${textToneClass(effectiveTone)}`}
         aria-label={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={Boolean(panel)}
@@ -544,7 +586,7 @@ export default function ChatQuotaRing({
         ) : (
           <MicroRing ratio={walletRingRatio} />
         )}
-        {/* 用量数字前写最紧窗口（5h / 7d），与左边不带标签的上下文圆环区分；钱包隐藏金额时写淡色「余额」前缀 + 剩余百分比 */}
+        {/* 用量数字前写最紧窗口（5h / 7d），与左边不带标签的上下文圆环区分；钱包隐藏金额时写淡色「余额」前缀 */}
         {view.kind === "plan" && shortWindowTag(view.primary.window) && (
           <span className="text-micro font-normal tabular-nums opacity-60">{shortWindowTag(view.primary.window)}</span>
         )}
@@ -555,9 +597,11 @@ export default function ChatQuotaRing({
           {view.kind === "plan"
             ? `${view.remainPct}%`
             : walletIconOnly
-              ? view.row.unlimited
+              ? walletMeter?.mode === "unlimited"
                 ? "不限"
-                : `${walletPct}%`
+                : walletMeter?.mode === "balance"
+                  ? walletMeter.statusWord
+                  : `${walletRingPct}%`
               : walletLabel}
         </span>
       </button>
@@ -625,8 +669,20 @@ export default function ChatQuotaRing({
                         setWalletIconOnly(next);
                         writeWalletIconOnly(next);
                       }}
-                      title={walletIconOnly ? "底栏显示余额数字" : "底栏隐藏金额（改显剩余百分比）"}
-                      aria-label={walletIconOnly ? "底栏显示余额数字" : "底栏隐藏金额（改显剩余百分比）"}
+                      title={
+                        walletIconOnly
+                          ? "底栏显示余额数字"
+                          : walletMeter?.mode === "balance"
+                            ? "底栏隐藏金额（改显充裕状态）"
+                            : "底栏隐藏金额（改显剩余百分比）"
+                      }
+                      aria-label={
+                        walletIconOnly
+                          ? "底栏显示余额数字"
+                          : walletMeter?.mode === "balance"
+                            ? "底栏隐藏金额（改显充裕状态）"
+                            : "底栏隐藏金额（改显剩余百分比）"
+                      }
                       aria-pressed={walletIconOnly}
                       className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
                     >
@@ -695,45 +751,75 @@ export default function ChatQuotaRing({
                   )}
                 </div>
               ) : (
-                <div className="mt-3 space-y-3">
+                <div
+                  className="mt-3 space-y-3"
+                  onFocus={() => {
+                    pinnedRef.current = true;
+                  }}
+                >
                   {/* 主行：余额（或这把密钥的额度）；余额低才着色，平时不上色 */}
                   <div>
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="truncate text-l2">{walletAmountCaption(view.row.source)}</span>
                       <span
                         className={`shrink-0 text-base font-semibold tabular-nums ${
-                          view.tone === "ok" ? "text-l1" : textToneClass(view.tone)
+                          effectiveTone === "ok" ? "text-l1" : textToneClass(effectiveTone)
                         }`}
                       >
                         {walletLabel}
                       </span>
                     </div>
-                    {!view.row.unlimited && (
+                    {(walletMeter?.mode === "budget" || walletMeter?.mode === "ratio") && (
                       <>
-                        <QuotaTicks remainPct={walletPct} tone={view.tone} />
+                        <QuotaTicks remainPct={walletMeter.remainPct} tone={effectiveTone} />
                         <div className="mt-1.5 flex items-baseline justify-between gap-2 text-micro tabular-nums">
                           <span
-                            className={`font-medium ${view.tone === "ok" ? "text-l2" : textToneClass(view.tone)}`}
+                            className={`font-medium ${effectiveTone === "ok" ? "text-l2" : textToneClass(effectiveTone)}`}
                           >
-                            剩余 {walletPct}%
+                            剩余 {walletMeter.remainPct}%
                           </span>
-                          <span className="truncate text-l4">
-                            {walletTotalLabel
-                              ? `总额 ${walletTotalLabel}`
-                              : walletDetail?.spentLine ?? ""}
-                          </span>
+                          {walletMeter.mode === "ratio" && (
+                            <span className="truncate text-l4">
+                              {walletTotalLabel
+                                ? `总额 ${walletTotalLabel}`
+                                : walletDetail?.spentLine ?? ""}
+                            </span>
+                          )}
                         </div>
                       </>
                     )}
-                    {walletDetail?.spentLine && walletTotalLabel ? (
+                    {walletMeter?.mode === "balance" && (
+                      <div className="mt-1 flex items-baseline justify-between gap-2 text-micro">
+                        <span
+                          className={`font-medium ${
+                            effectiveTone === "ok" ? "text-ok-text" : textToneClass(effectiveTone)
+                          }`}
+                        >
+                          余额{walletMeter.statusWord}
+                        </span>
+                        {walletDetail?.spentLine && (
+                          <span className="truncate tabular-nums text-l4">
+                            {walletDetail.spentLine}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {walletMeter?.mode === "budget" && walletDetail?.spentLine && (
                       <div className="mt-0.5 text-micro tabular-nums text-l4">{walletDetail.spentLine}</div>
-                    ) : (
+                    )}
+                    {walletMeter?.mode === "ratio" &&
                       !walletTotalLabel &&
                       view.ringUsedPct != null && (
                         <div className="mt-0.5 text-micro tabular-nums text-l4">
                           已用 {walletKeyAmountLine(false, view.row.used, view.row.total, view.row.currency, hideWallet) || `${view.ringUsedPct}%`}
                         </div>
-                      )
+                      )}
+                    {view.row.source === "wallet" && !view.row.unlimited && (
+                      <WalletBudgetInlineEditor
+                        budgetKey={walletBKey}
+                        currency={view.row.currency}
+                        budget={walletMeter?.budget ?? null}
+                      />
                     )}
                   </div>
                   {/* 账户钱包下再列这把推理密钥自己的额度（同一钱包可挂多把密钥，限额的会先用完） */}

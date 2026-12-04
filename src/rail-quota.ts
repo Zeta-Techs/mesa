@@ -15,7 +15,6 @@ import {
   profileQuotaKind,
   quotaRemainPercent,
   shortWindowTag,
-  walletRingRemainPct,
   type ChatQuotaTone,
   type ChatQuotaWindowItem,
 } from "./chat-quota.ts";
@@ -38,6 +37,11 @@ import {
 } from "./gateway-balance.ts";
 import { hasOfficialQuotaCard } from "./official-accounts.ts";
 import { vendorForPlanProvider } from "./vendor-icon.ts";
+import {
+  resolveWalletMeter,
+  walletBudgetKey,
+  type WalletMeterState,
+} from "./wallet-budget.ts";
 
 const WINDOW_DISPLAY_RANK: Record<string, number> = {
   five_hour: 0,
@@ -64,13 +68,16 @@ export type RailQuotaItem =
   | {
       kind: "wallet";
       key: string;
+      budgetKey: string;
       title: string;
+      /** 圆环绘制比例：有真实上限或自设参考满额时为剩余百分比，纯余额模式为 100（整圈状态环） */
       remainPct: number;
       caption: string;
       walletLabel: string;
       walletTotalLabel: string | null;
       ringUsedPct: number | null;
       tone: ChatQuotaTone;
+      meter: WalletMeterState;
       row: GatewayBalanceDto;
     };
 
@@ -123,6 +130,7 @@ export function buildRailQuotaItems(input: {
   walletRows: readonly GatewayBalanceDto[];
   planPrefs?: QuotaDisplayPrefs;
   walletPrefs?: QuotaDisplayPrefs;
+  walletBudgets?: Readonly<Record<string, number>>;
   hideWallet?: boolean;
 }): RailQuotaItem[] {
   const validPlans = input.planRows.filter((r) => r.ok && r.windows.length > 0);
@@ -193,35 +201,15 @@ export function buildRailQuotaItems(input: {
   const hideWallet = Boolean(input.hideWallet);
   for (const g of orderedGroups) {
     const row = g.head;
+    const bKey = walletBudgetKey(row);
     const usedPct = walletUsedPercent(row.used, row.total);
-    const remainPctRaw = usedPct == null ? null : Math.min(100, Math.max(0, 100 - usedPct));
-    const lowBalance =
-      row.remaining != null &&
-      Number.isFinite(row.remaining) &&
-      (row.currency === "USD" ? row.remaining < 10 : row.remaining < 50);
-    const criticalBalance =
-      row.remaining != null &&
-      Number.isFinite(row.remaining) &&
-      (row.currency === "USD" ? row.remaining < 2 : row.remaining < 10);
-    const tone: ChatQuotaTone = row.unlimited
-      ? "ok"
-      : criticalBalance || (usedPct != null && usedPct >= 95 && row.remaining == null)
-        ? "danger"
-        : lowBalance || (usedPct != null && usedPct >= 90 && row.remaining == null)
-          ? "warn"
-          : "ok";
     const ringUsedPct =
       row.source !== "wallet" && !row.unlimited && usedPct != null ? Math.round(usedPct) : null;
-    // 预付账户钱包的 total 是「历史累计充值 + 余额」而非固定上限：
-    // 若直接拿 remaining/total 画环，累计花过几万还剩 ¥4,900 会只亮 8% 的细条造成误解；
-    // 账户钱包改为仅按当前剩余余额的舒适水位画环（CNY ¥2000 / USD $50 即满绿），限额密钥才按真实占比画环。
-    const walletPct = walletRingRemainPct({
-      kind: "wallet",
+    const meter = resolveWalletMeter({
       row,
-      usedPct,
-      remainPct: row.source === "wallet" ? null : remainPctRaw,
+      budget: input.walletBudgets?.[bKey] ?? null,
       ringUsedPct,
-      tone,
+      usedPct,
     });
     const walletLabel = hideWallet
       ? formatBalanceAmountMasked(row.currency)
@@ -238,24 +226,32 @@ export function buildRailQuotaItems(input: {
         : null;
     const disambiguate = (originCounts.get(g.origin) ?? 0) > 1;
     const title = walletAccountTitle(g, disambiguate);
-    // 圆环下短标签：限额密钥或隐藏金额写「64%」；无上限写「不限」；预付账户钱包写紧凑余额（如 ¥4.9k / $32），绝不省略号截断
-    const caption = row.unlimited
-      ? "不限"
-      : hideWallet || ringUsedPct != null
-        ? `${walletPct}%`
-        : row.remaining != null
-          ? compactWalletCaption(row.remaining, row.currency)
-          : walletLabel;
+    // 圆环下短标签：
+    // - 不限额 →「不限」；
+    // - 单把限额密钥或用户自设了参考满额 →「N%」（与旁边订阅套餐口径一致）；
+    // - 默认预付账户钱包 → 紧凑余额（如 ¥4.9k / $32），隐藏金额时写三色状态词（充裕 / 偏低 / 告急）
+    const caption =
+      meter.mode === "unlimited"
+        ? "不限"
+        : meter.mode === "ratio" || meter.mode === "budget"
+          ? `${meter.remainPct}%`
+          : hideWallet
+            ? meter.statusWord
+            : row.remaining != null
+              ? compactWalletCaption(row.remaining, row.currency)
+              : walletLabel;
     items.push({
       kind: "wallet",
       key: `wallet:${g.key}:${g.account ?? ""}`,
+      budgetKey: bKey,
       title,
-      remainPct: walletPct,
+      remainPct: meter.remainPct ?? 100,
       caption,
       walletLabel,
       walletTotalLabel,
       ringUsedPct,
-      tone,
+      tone: meter.tone,
+      meter,
       row,
     });
   }

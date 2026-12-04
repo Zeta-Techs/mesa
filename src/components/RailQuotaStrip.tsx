@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { RefreshCw, Wallet } from "lucide-react";
 import { useAppStore } from "../store";
 import AgentIcon from "./AgentIcon";
 import VendorIcon from "./VendorIcon";
+import WalletBudgetInlineEditor from "./WalletBudgetInlineEditor";
 import {
   ensurePlanQuotaFresh,
   ensureWalletBalanceFresh,
@@ -32,6 +33,10 @@ import {
   shouldFetchRailQuotas,
   type RailQuotaItem,
 } from "../rail-quota";
+import {
+  getWalletBudgetsSnapshot,
+  subscribeWalletBudgets,
+} from "../wallet-budget";
 
 const RING_SIZE = 28;
 const RING_R = 11.75;
@@ -197,6 +202,12 @@ export default function RailQuotaStrip({
     typeof localStorage !== "undefined" &&
     localStorage.getItem("ccode.stats.hideQuota") === "1";
 
+  const walletBudgets = useSyncExternalStore(
+    subscribeWalletBudgets,
+    getWalletBudgetsSnapshot,
+    getWalletBudgetsSnapshot,
+  );
+
   const items = useMemo(
     () =>
       buildRailQuotaItems({
@@ -204,9 +215,10 @@ export default function RailQuotaStrip({
         walletRows,
         planPrefs: loadQuotaDisplayPrefs("ccode.stats.planPrefs"),
         walletPrefs: loadQuotaDisplayPrefs("ccode.stats.walletPrefs"),
+        walletBudgets,
         hideWallet,
       }),
-    [planRows, walletRows, hideWallet],
+    [planRows, walletRows, walletBudgets, hideWallet],
   );
 
   const [activePopover, setActivePopover] = useState<{
@@ -478,7 +490,12 @@ export default function RailQuotaStrip({
                   )}
                 </div>
               ) : (
-                <div className="mt-3 space-y-3">
+                <div
+                  className="mt-3 space-y-3"
+                  onFocus={() =>
+                    setActivePopover((cur) => (cur && !cur.pinned ? { ...cur, pinned: true } : cur))
+                  }
+                >
                   <div>
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="truncate text-l2">
@@ -494,9 +511,12 @@ export default function RailQuotaStrip({
                         {activeItem.walletLabel}
                       </span>
                     </div>
-                    {!activeItem.row.unlimited && (
+                    {(activeItem.meter.mode === "budget" || activeItem.meter.mode === "ratio") && (
                       <>
-                        <QuotaTicks remainPct={activeItem.remainPct} tone={activeItem.tone} />
+                        <QuotaTicks
+                          remainPct={activeItem.meter.remainPct}
+                          tone={activeItem.tone}
+                        />
                         <div className="mt-1.5 flex items-baseline justify-between gap-2 text-micro tabular-nums">
                           <span
                             className={`font-medium ${
@@ -505,21 +525,42 @@ export default function RailQuotaStrip({
                                 : textToneClass(activeItem.tone)
                             }`}
                           >
-                            剩余 {activeItem.remainPct}%
+                            剩余 {activeItem.meter.remainPct}%
                           </span>
-                          <span className="truncate text-l4">
-                            {activeItem.walletTotalLabel
-                              ? `总额 ${activeItem.walletTotalLabel}`
-                              : (activeWalletDetail?.spentLine ?? "")}
-                          </span>
+                          {activeItem.meter.mode === "ratio" && (
+                            <span className="truncate text-l4">
+                              {activeItem.walletTotalLabel
+                                ? `总额 ${activeItem.walletTotalLabel}`
+                                : (activeWalletDetail?.spentLine ?? "")}
+                            </span>
+                          )}
                         </div>
                       </>
                     )}
-                    {activeWalletDetail?.spentLine && activeItem.walletTotalLabel ? (
+                    {activeItem.meter.mode === "balance" && (
+                      <div className="mt-1 flex items-baseline justify-between gap-2 text-micro">
+                        <span
+                          className={`font-medium ${
+                            activeItem.tone === "ok"
+                              ? "text-ok-text"
+                              : textToneClass(activeItem.tone)
+                          }`}
+                        >
+                          余额{activeItem.meter.statusWord}
+                        </span>
+                        {activeWalletDetail?.spentLine && (
+                          <span className="truncate tabular-nums text-l4">
+                            {activeWalletDetail.spentLine}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {activeItem.meter.mode === "budget" && activeWalletDetail?.spentLine && (
                       <div className="mt-0.5 text-micro tabular-nums text-l4">
                         {activeWalletDetail.spentLine}
                       </div>
-                    ) : (
+                    )}
+                    {activeItem.meter.mode === "ratio" &&
                       !activeItem.walletTotalLabel &&
                       activeItem.ringUsedPct != null && (
                         <div className="mt-0.5 text-micro tabular-nums text-l4">
@@ -532,7 +573,13 @@ export default function RailQuotaStrip({
                             hideWallet,
                           ) || `${activeItem.ringUsedPct}%`}
                         </div>
-                      )
+                      )}
+                    {activeItem.row.source === "wallet" && !activeItem.row.unlimited && (
+                      <WalletBudgetInlineEditor
+                        budgetKey={activeItem.budgetKey}
+                        currency={activeItem.row.currency}
+                        budget={activeItem.meter.budget}
+                      />
                     )}
                   </div>
                   {activeWalletDetail?.key && (
