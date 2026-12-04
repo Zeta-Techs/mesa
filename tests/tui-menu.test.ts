@@ -593,3 +593,34 @@ test("Grok 1.0.89 审批菜单：无数字前缀的第 4 项单选不丢失，�
   // 对话正文里孤立的一行 (○) 不当菜单
   assert.equal(parseTuiMenu(["     这里说明一下：", "     (○) 孤立选项示例", "     结束。"]), null);
 });
+
+test("菜单上方只有要点、标题滚出屏：要点不当问句，进说明", () => {
+  // Claude /auto-mode-setup 确认页（2026-12-04 用户截图）：草稿很长，「Review proposed auto-mode setup」早滚出可视区
+  const menu = parseTuiMenu([
+    "   · Secrets management: None configured",
+    "",
+    "  Notes",
+    "   · Recent usage across all projects NOT GATHERED (just-this-project scope) — not used",
+    "   · Config scans found nothing — Trusted cloud buckets left at shipped defaults",
+    "",
+    " ❯ 1. Looks good — save it",
+    "   2. Discard and exit",
+  ]);
+  assert.ok(menu);
+  assert.equal(menu.question, "Notes");
+  assert.deepEqual(menu.options, ["Looks good — save it", "Discard and exit"]);
+
+  const bulletsOnly = parseTuiMenu([
+    "   · Recent usage across all projects NOT GATHERED (just-this-project scope) — not used",
+    "   · Config scans found nothing",
+    "",
+    " ❯ 1. Looks good — save it",
+    "   2. Discard and exit",
+  ]);
+  assert.ok(bulletsOnly);
+  assert.equal(bulletsOnly.question, null);
+  assert.equal(
+    bulletsOnly.detail,
+    "· Recent usage across all projects NOT GATHERED (just-this-project scope) — not used · Config scans found nothing",
+  );
+});

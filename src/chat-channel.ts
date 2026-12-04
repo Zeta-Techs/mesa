@@ -516,6 +516,12 @@ export function approvalPreview(a: ChannelApproval | null): DecisionPreview | nu
   return null;
 }
 
+/** 旁路给的提示够短、只有一行（「Auto mode setup is ready for review」）才能当卡片标题；否则 null */
+export function shortNotice(text: string): string | null {
+  const t = text.trim();
+  return t && !t.includes("\n") && [...t].length <= 100 ? t : null;
+}
+
 /**
  * 命令去掉外层 shell 包装再给人看：Codex 把模型的命令再包一层登录 shell，审批里是
  * `/bin/zsh -lc "/bin/zsh -lc 'printf …'"`（2026-10-20 用户截图）。只剥「整条就是 sh -c 加一个引号串」的；

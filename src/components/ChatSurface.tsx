@@ -124,6 +124,7 @@ import {
   approvalChoices,
   approvalChoiceTitle,
   approvalPreview,
+  shortNotice,
   approvalReceipt,
   approvalTitle,
   menuOutgrowsChannel,
@@ -1188,6 +1189,12 @@ export default function ChatSurface({
   // 旁路给了这次审批的结构化内容（命令原文 / 要改的差异）：卡片上画出来；能从聊天层答的直接给按钮
   const channelApproval = channel?.approval ?? null;
   const preview = approvalPreview(channelApproval);
+  // 屏上菜单读不出问句（上方只有要点、标题已滚出屏）时，旁路给的一句话提示（如「Auto mode setup is ready for review」）当卡片标题，
+  // 不再另画成预览框（2026-12-04 用户截图）
+  const menuNotice =
+    menuPrompt && !menuPrompt.question && channel?.turn?.status === "awaiting_approval" && preview?.kind === "text"
+      ? shortNotice(preview.text)
+      : null;
   // CLI 比 Mesa 核对过的新（cli-verified.ts）：卡上的选项是读屏认出来的，画面变了可能按不准，提醒一句
   const cliNewer = useCliNewer(agentId);
   // 风险提示（approval-risk.ts）：删文件 / 强推 / 项目外路径 / 看不见的字符…；有风险时不给「本会话都允许」
@@ -1623,10 +1630,10 @@ export default function ChatSurface({
         : menuPrompt
           ? {
               key: `menu:${menuPrompt.question ?? ""}:${menuPrompt.options.join("|")}`,
-              title: menuPrompt.question ?? "终端里在等你选一项",
+              title: menuPrompt.question ?? menuNotice ?? "终端里在等你选一项",
               detail: menuPrompt.detail,
               // 审批菜单：旁路给了要做的事（命令 / 差异）就画在卡上，选项仍照终端原文
-              preview: channel?.turn?.status === "awaiting_approval" ? preview : null,
+              preview: channel?.turn?.status === "awaiting_approval" && !menuNotice ? preview : null,
               // 风险照样写（approval-risk.ts）；选项是终端原文，不像通道卡那样去掉「以后都允许」
               risk: channel?.turn?.status === "awaiting_approval" ? channelRisk.notes : null,
               hint: cliNewer

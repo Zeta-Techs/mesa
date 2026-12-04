@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   approvalChoices,
   approvalPreview,
+  shortNotice,
   approvalTitle,
   canSendViaChannel,
   interruptRoute,
@@ -761,4 +762,11 @@ test("Codex 无头按需挂 TUI：权限 / 模型 / 思考档走协议原地热�
   assert.equal(nativeCanInlineModel(ocSnap, "e2e-picked"), true);
   assert.equal(nativeCanInlineModel(ocSnap, "other-provider-model"), false);
   assert.equal(nativeCanInlineEffort(ocSnap, "high"), false);
+});
+
+test("旁路提示够短、单行才当卡片标题", () => {
+  assert.equal(shortNotice("  Auto mode setup is ready for review "), "Auto mode setup is ready for review");
+  assert.equal(shortNotice("第一行\n第二行"), null);
+  assert.equal(shortNotice("   "), null);
+  assert.equal(shortNotice("x".repeat(101)), null);
 });

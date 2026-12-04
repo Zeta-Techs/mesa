@@ -56,6 +56,8 @@ const PLAIN = /^\s{1,8}(?:\d+[.)]\s*)?([^\s─━═│┃╭╮╰╯▔▁⎿]
 
 // 用户输入的回显：不是题目说明
 const ECHO = /^[❯›>]\s/;
+// 列表要点行（「· …」「- …」「• …」）：只能当说明，不能当标题
+const LIST_ITEM = /^[·•‣◦▪*–-]\s/;
 // 常见的发问开头（审批 / 切换确认 / 选择器标题）
 const ASK = /^(?:Do you want|Would you like|Allow|Switch|Select|Choose|Are you sure|Apply|Proceed|Confirm)/i;
 
@@ -412,10 +414,12 @@ function menuAround(
   };
   let q = lastIndex((t) => ASK.test(t));
   if (q < 0) q = lastIndex((t) => /[?？]$/.test(t));
-  if (q < 0) q = 0;
+  // 都没有时取第一行，但要点行不当标题：Claude /auto-mode-setup 的确认页上方是一长串「· …」草稿要点，标题早滚出屏，
+  // 原先第一条要点成了卡片标题（2026-12-04 用户截图）；全是要点就不给问句，调用方用通用标题、要点进说明
+  if (q < 0) q = context.findIndex((t) => !LIST_ITEM.test(t));
   // 问句行首的装饰符号（Kimi「▶ Run this command?」）去掉
-  const question = context[q]?.replace(/^[▶◆✦•●?]\s+/, "") ?? null;
-  const rest = [...context.slice(0, q), ...context.slice(q + 1)];
+  const question = q < 0 ? null : (context[q]?.replace(/^[▶◆✦•●?]\s+/, "") ?? null);
+  const rest = q < 0 ? context : [...context.slice(0, q), ...context.slice(q + 1)];
   const detail = rest.length ? rest.join(" ") : null;
   return { question, detail, options, selected };
 }
