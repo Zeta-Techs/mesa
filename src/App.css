@@ -2892,7 +2892,7 @@ select:focus-visible {
   box-shadow: 0 0 8px color-mix(in srgb, var(--ccode-meter-color, var(--color-cta)) 62%, transparent);
 }
 
-/* 方案 A · 64 格精密光学刻度尺轨 */
+/* 方案 A · 64 格精密光学刻度尺轨（平时隐藏静态刻度只留游标微光，悬停底部圆环时平滑升起） */
 .ccode-vernier-rail {
   position: absolute;
   left: 12px;
@@ -2905,20 +2905,17 @@ select:focus-visible {
   align-items: flex-end;
   justify-content: space-between;
   gap: 2px;
-  opacity: 0.42;
+  opacity: 1;
   transition: opacity 200ms var(--ccode-motion-ease);
-}
-[data-theme$="-light"] .ccode-vernier-rail {
-  opacity: 0.5;
 }
 .ccode-composer-dock[data-aura="off"]:not([data-inspecting="1"]) .ccode-vernier-rail {
   opacity: 0;
 }
 .ccode-composer-dock[data-tone="discuss"]:not([data-inspecting="1"]) .ccode-vernier-rail {
-  opacity: 0.28;
+  opacity: 0.6;
 }
 .ccode-composer-dock[data-tone-flash]:not([data-inspecting="1"]) .ccode-vernier-rail {
-  opacity: 0.22;
+  opacity: 0;
 }
 .ccode-composer-dock[data-inspecting="1"] .ccode-vernier-rail {
   opacity: 1;
@@ -2927,22 +2924,18 @@ select:focus-visible {
 .ccode-vernier-tick {
   flex: 1;
   max-width: 2px;
-  height: 2px;
+  height: 0;
   border-radius: 1px;
   background: var(--color-l4);
-  opacity: 0.3;
+  opacity: 0;
   transition:
     height 240ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 180ms var(--ccode-motion-ease),
     opacity 180ms var(--ccode-motion-ease),
     box-shadow 200ms var(--ccode-motion-ease);
 }
-.ccode-vernier-tick[data-major="1"] {
-  height: 3px;
-  opacity: 0.44;
-}
 
-/* 常驻光学游标：极细微光丝在刻度轨底部缓慢巡航，悬停读数或完全访问扫光时隐退 */
+/* 常驻光学游标：平时仅留一道极细微光丝沿输入框顶边缓慢巡航，悬停读数或完全访问扫光时隐退 */
 .ccode-vernier-cursor {
   position: absolute;
   bottom: -1px;
@@ -2956,7 +2949,7 @@ select:focus-visible {
     color-mix(in srgb, var(--color-cta) 78%, var(--color-l1)),
     transparent
   );
-  box-shadow: 0 0 8px color-mix(in srgb, var(--color-cta) 42%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-cta) 38%, transparent);
   animation: ccode-vernier-glide 7.5s ease-in-out infinite alternate;
   transition: opacity 180ms var(--ccode-motion-ease);
 }
@@ -2964,22 +2957,22 @@ select:focus-visible {
   background: linear-gradient(
     90deg,
     transparent,
-    color-mix(in srgb, var(--color-cta) 88%, var(--color-l2)),
+    color-mix(in srgb, var(--color-cta) 82%, var(--color-l2)),
     transparent
   );
-  box-shadow: 0 0 6px color-mix(in srgb, var(--color-cta) 30%, transparent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-cta) 24%, transparent);
 }
 @keyframes ccode-vernier-glide {
   0% {
     left: 4%;
-    opacity: 0.52;
+    opacity: 0.3;
   }
   50% {
-    opacity: 0.94;
+    opacity: 0.62;
   }
   100% {
     left: calc(96% - 64px);
-    opacity: 0.52;
+    opacity: 0.3;
   }
 }
 .ccode-composer-dock[data-inspecting="1"] .ccode-vernier-cursor,
