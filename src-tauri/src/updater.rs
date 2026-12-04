@@ -817,6 +817,91 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
     (success, tail)
 }
 
+/// 要排队的包管理器：按程序名认（npm 常给的是同目录绝对路径，Windows 上带 .cmd / .exe）。
+/// 各家自更新、官方脚本、pip 装到哪份 Python 不一定，不排队
+fn package_lane(program: &str) -> Option<&'static str> {
+    // 两种分隔符都切：Windows 路径在测试机（macOS）上 Path 不认反斜杠
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_lowercase();
+    let stem = name.trim_end_matches(".cmd").trim_end_matches(".exe");
+    match stem {
+        "npm" => Some("npm"),
+        "brew" => Some("brew"),
+        "winget" => Some("winget"),
+        "uv" => Some("uv"),
+        _ => None,
+    }
+}
+
+/// 一条队：发号 next、正在跑的号 serving、正在跑的是谁（提示用）
+#[derive(Default)]
+struct Lane {
+    next: u64,
+    serving: u64,
+    holder: Option<String>,
+}
+
+static LANES: OnceLock<(Mutex<HashMap<&'static str, Lane>>, std::sync::Condvar)> = OnceLock::new();
+
+fn lanes() -> &'static (Mutex<HashMap<&'static str, Lane>>, std::sync::Condvar) {
+    LANES.get_or_init(|| (Mutex::new(HashMap::new()), std::sync::Condvar::new()))
+}
+
+/// 排到号才返回；轮到之前先说一声在等谁，之后每分钟报一次还剩几个（免得更新面板两分钟没输出被当成卡住）
+struct LaneTurn(&'static str);
+
+impl Drop for LaneTurn {
+    fn drop(&mut self) {
+        let (lock, cv) = lanes();
+        let mut map = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(lane) = map.get_mut(self.0) {
+            lane.serving += 1;
+            lane.holder = None;
+        }
+        cv.notify_all();
+    }
+}
+
+fn lane_who(key: &str) -> String {
+    agent_spec(key)
+        .map(|a| a.display_name.to_string())
+        .unwrap_or_else(|| "另一项安装".to_string())
+}
+
+fn lane_acquire(lane: &'static str, key: &str, say: impl Fn(String)) -> LaneTurn {
+    let (lock, cv) = lanes();
+    let mut map = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let ticket = {
+        let l = map.entry(lane).or_default();
+        l.next += 1;
+        l.next - 1
+    };
+    let mut told = false;
+    loop {
+        let l = map.entry(lane).or_default();
+        if l.serving == ticket {
+            l.holder = Some(key.to_string());
+            return LaneTurn(lane);
+        }
+        let ahead = ticket - l.serving;
+        let msg = match (&l.holder, told) {
+            (Some(h), false) => format!("{} 正在用 {lane} 安装 / 更新，排队等它装完（前面 {ahead} 个）…\n", lane_who(h)),
+            (None, false) => format!("前面还有 {ahead} 个 {lane} 安装 / 更新，排队中…\n"),
+            (_, true) => format!("仍在排队，前面还有 {ahead} 个…\n"),
+        };
+        drop(map);
+        say(msg);
+        told = true;
+        map = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let start = std::time::Instant::now();
+        while map.get(lane).is_some_and(|l| l.serving != ticket) && start.elapsed() < LANE_NOTICE_EVERY {
+            let left = LANE_NOTICE_EVERY.saturating_sub(start.elapsed());
+            map = cv.wait_timeout(map, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+}
+
+const LANE_NOTICE_EVERY: Duration = Duration::from_secs(60);
+
 /// Tauri 事件封装：输出块经 `agent-update-output-<agent_id>` 实时推给前端，
 /// writer 以 agent_id 为 key 入 UPDATER_WRITERS 供 updater_write 交互
 /// （dep_check 的安装也复用本函数，key 形如 "dep-git"）
@@ -828,6 +913,13 @@ pub(crate) fn run_streaming(
 ) -> (bool, String) {
     let event = format!("agent-update-output-{agent_id}");
     let app = app.clone();
+    // 同一个包管理器的安装 / 更新按点的先后一个个跑（配置页可以一口气点好几家）：
+    // npm 全局目录没有锁、几家同时装偶发 ENOTEMPTY / EBUSY，brew 同时跑会直接报另一个进程在跑
+    let _lane = package_lane(program).map(|lane| {
+        lane_acquire(lane, agent_id, |msg| {
+            let _ = app.emit(&event, msg);
+        })
+    });
     // PTY 子进程（尤其是 Windows 下的 npm.cmd）可能在建立网络连接前暂时没有任何
     // stdout。先发一条明确的启动状态，避免前端只能显示「运行中，等待输出…」而被误认为
     // Mesa 没有执行命令。
@@ -1655,6 +1747,48 @@ pub async fn check_agent_updates(force: Option<bool>) -> Vec<AgentUpdateInfoDto>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_lane_by_program_name() {
+        assert_eq!(package_lane("/Users/u/.local/bin/npm"), Some("npm"));
+        assert_eq!(package_lane(r"C:\Program Files\nodejs\npm.cmd"), Some("npm"));
+        assert_eq!(package_lane("brew"), Some("brew"));
+        assert_eq!(package_lane("winget"), Some("winget"));
+        assert_eq!(package_lane("uv"), Some("uv"));
+        // 自更新、脚本、pip 不排队
+        assert_eq!(package_lane("/Users/u/.local/bin/cursor-agent"), None);
+        assert_eq!(package_lane("/bin/sh"), None);
+        assert_eq!(package_lane("pip3"), None);
+    }
+
+    #[test]
+    fn lane_runs_one_at_a_time_in_click_order() {
+        // 测试专用的队名，不和真实 npm / brew 队互相等
+        const LANE: &str = "test-lane-order";
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let first = lane_acquire(LANE, "codex", |_| {});
+        let mut handles = Vec::new();
+        for (i, key) in ["gemini", "qwen"].into_iter().enumerate() {
+            let (order, said) = (order.clone(), said.clone());
+            handles.push(std::thread::spawn(move || {
+                let _turn = lane_acquire(LANE, key, |m| said.lock().unwrap().push(m));
+                order.lock().unwrap().push(key);
+            }));
+            // 等这一个拿到号再起下一个，号的先后就是点的先后
+            while lanes().0.lock().unwrap().get(LANE).map(|l| l.next).unwrap_or(0) < i as u64 + 2 {
+                std::thread::yield_now();
+            }
+        }
+        assert!(order.lock().unwrap().is_empty(), "前一个没装完，后面的不能开始");
+        drop(first);
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(*order.lock().unwrap(), vec!["gemini", "qwen"]);
+        let said = said.lock().unwrap();
+        assert!(said.iter().any(|m| m.contains("Codex") && m.contains("排队")), "{said:?}");
+    }
 
     #[test]
     fn brew_meta_refresh_throttles_on_meta_age_and_attempts() {
