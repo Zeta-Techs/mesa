@@ -68,6 +68,37 @@ export function quotaRemainPercent(usedPercent: number): number {
   return Math.min(100, Math.max(0, Math.round(100 - usedPercent)));
 }
 
+/**
+ * 聊天底栏钱包微环与输入框上方刻度尺的剩余百分比（0–100，2026-12-04 用户拍板：钱包与上下文/订阅统一用圆环）：
+ * 1. 限额密钥：取真剩余比例（100 - ringUsedPct）；
+ * 2. 不限额：满环 100%；
+ * 3. 账户钱包有总量时：与用量页余额条保持同一剩余比例口径（有余量至少亮 1%）；
+ * 4. 仅返回绝对余额、无总量时：按币种舒适基准换算为 0–100 视觉水位（USD=$50、CNY=¥250），余额为正至少亮 3%。
+ */
+export function walletRingRemainPct(
+  view: Extract<ChatQuotaView, { kind: "wallet" }>,
+): number {
+  if (view.ringUsedPct != null) {
+    return Math.min(100, Math.max(0, 100 - view.ringUsedPct));
+  }
+  if (view.row.unlimited) return 100;
+  if (view.remainPct != null && Number.isFinite(view.remainPct)) {
+    if (view.remainPct <= 0) return 0;
+    return Math.min(100, Math.max(1, Math.round(view.remainPct)));
+  }
+  if (view.row.remaining != null && Number.isFinite(view.row.remaining)) {
+    if (view.row.remaining <= 0) return 0;
+    const refCap =
+      view.row.currency === "CNY"
+        ? 250
+        : view.row.currency === "TOKENS"
+          ? 1_000_000
+          : 50;
+    return Math.min(100, Math.max(3, Math.round((view.row.remaining / refCap) * 100)));
+  }
+  return 100;
+}
+
 const WINDOW_DISPLAY_RANK: Record<string, number> = {
   five_hour: 0,
   weekly: 1,

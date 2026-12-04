@@ -33,8 +33,8 @@ components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，2500+ 行�
                              # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
                              # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
-components/ComposerAura.tsx # 输入框特效宿主（ChatComposer / TerminalLaunchPanel 共用，景深细雪 + 真分形冰霜）：包裹待发队列与输入盒，零厚重顶波，Canvas 画近清远柔的景深斜向微雪、
-                             # ComposerCornerFiligree 用静态确定性 60° 递归分形画框内冰霜枝晶与微霜粒（0% 运行时开销）、特效上沿悬停浮出简约关闭钮，切到「完全访问」同步扫过 1.5px 警示光弧；纯逻辑与绘制见 composer-aura.ts
+components/ComposerAura.tsx # 输入框特效宿主（ChatComposer / TerminalLaunchPanel 共用，方案 A 精密光学刻度尺 + 精简 1.3s 沿框完全访问扫光）：包裹待发队列与输入盒，零 Canvas 每帧开销与零框内花纹，
+                             # 顶部 64 格光学刻度尺常驻微灰并配缓慢游标，悬停底部上下文 / 订阅额度 / 钱包圆环时按真实占比点亮刻度与极简读数浮行（关闭常驻特效仍可用），顶边悬停浮出「隐藏特效 ×」胶囊，切到「完全访问」沿圆角外框利落扫过一圈 1.3s 警示微光；导出 useComposerMeterPreview 与 disableComposerEffectWithToast，纯逻辑见 composer-aura.ts
 components/ChatRelayCard.tsx # 对话里的接力分隔卡（ConversationView）：relay_segment 读前一段记录摘要，可展开看完整记录
 components/RelayPicker.tsx  # 「换 Agent 接着做」两层菜单（ChatModelMenu / AgentModelPicker / SessionsPage）：先选家、再选这家怎么接（哪条连接的哪个模型）；AgentMark 行首标
 components/TerminalStatusBar.tsx # 终端页底栏（TerminalView）：cwd、模型与思考档、session_usage 用量与上下文、改动摘要 GitSummary、提交信息生成与推送（git_push）；配色取 xterm 主题
@@ -1060,8 +1060,8 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   client-open.ts             # 客户端接力前端纯逻辑：目标 DTO、needsDialog（全部通过才免弹层）、检查项排序、主按钮文案、按钮/弹层标题措辞（项目级写「打开项目」）；预检与深链全在后端 client_open.rs
   switch-strategy.ts         # 运行中换模型 / 思考档走命令还是重开接回：SWITCH_PERSISTS 记哪几家的切换命令会写回自己的全局配置（实测表），
                              # 会写回且启动时注得进的改走 relaunchWith（runtime-model-effort.ts 消费；tests/switch-strategy.test.ts）
-  components/ContextRing.tsx # 上下文用量饼盘：模型芯片左边（状态栏在时由状态栏聊天变体画，与右侧订阅余量环统一 14px 画布 / 12.6px 光学外径，用外细框 + 实心扇形填充与空心余量环区隔；7 家有逐轮用量的 CLI 常显 0% 起，Grok/CodeBuddy/Cursor 不占位；模型窗口未知时以 token 读数触发）与终端底栏右区共用；悬停直出精简详情浮层（取消重复提示框与 30 万 token 长对话慢速提示），全 7 家零等待秒出纯本地估算分类色条、缓存复用/本步新增拆解与压缩次数，Antigravity 同步秒读本地子智能体库，Claude/Qwen 在继续/运行会话空闲后静默校准一次 `/context` 并由 projectCalibratedBreakdown 跨轮实时投射（历史预览不起进程、无手动校准按钮）
-  components/ChatQuotaRing.tsx # 聊天底栏「订阅余量 / 网关余额」静默单环（紧挨上下文圆环右侧、模型芯片左侧，不画竖线）：14px MicroRing + 窗口标签（5h / 7d）+ 最紧窗口**剩余**百分比（2026-12-03 起写剩余；钱包写余额、只有限额密钥画剩余环）；悬停直出 .ccode-float-surface 浮层（顶栏「X 用量」+ 更新时间、右侧套餐档位与刷新；每窗「N 限额 …… 剩余积分」+ 40 格剩余刻度条 QuotaTicks（正常语义绿、警示黄、危急红）+「剩余 N% …… planResetClock 短重置时刻」，倒计时放悬停；点击可固定）；复用 store.planQuotaRows / walletBalanceRows 与本地快照秒出
+  components/ContextRing.tsx # 上下文用量圆环：模型芯片左边（状态栏在时由聊天底栏展示，14px MicroRing；7 家有逐轮用量的 CLI 常显 0% 起，Grok/CodeBuddy/Cursor 不占位；模型窗口未知时以 token 读数触发）与终端底栏右区共用；接入输入框 onMeterPreview 时改为「悬停在输入框上方光学刻度尺实时点亮读数、点击才展开完整详情浮层」（终端底栏等未接输入框处保留悬停直出浮层），全 7 家零等待秒出纯本地估算分类色条、缓存复用/本步新增拆解与压缩次数，Antigravity 同步秒读本地子智能体库，Claude/Qwen 在继续/运行会话空闲后静默校准一次 `/context` 并由 projectCalibratedBreakdown 跨轮实时投射（历史预览不起进程、无手动校准按钮）
+  components/ChatQuotaRing.tsx # 聊天底栏「订阅余量 / 网关余额」静默单环（紧挨上下文圆环右侧、模型芯片左侧，不画竖线）：14px MicroRing + 窗口标签（5h / 7d）+ 最紧窗口**剩余**百分比（2026-12-03 起写剩余；2026-12-04 起预付钱包与限额密钥统一走 MicroRing + 余额，比例由 chat-quota.ts walletRingRemainPct 计算）；接入输入框 onMeterPreview 时改为「悬停在输入框上方光学刻度尺实时点亮读数、点击才展开 .ccode-float-surface 详情卡」（顶栏「X 用量」+ 更新时间、右侧套餐档位与刷新；每窗「N 限额 …… 剩余积分」+ 40 格剩余刻度条 QuotaTicks +「剩余 N% …… planResetClock 短重置时刻」）；复用 store.planQuotaRows / walletBalanceRows 与本地快照秒出
   chat-quota.ts              # 聊天底栏余量微环纯逻辑（resolveChatQuotaView / profileQuotaKind，tests/chat-quota.test.ts）
   context-breakdown.ts       # 上下文浮层纯逻辑：逐轮用量支持表（contextUsageSupported，7 家常显 0% 起）、纯前端秒算分类（estimateLocalBreakdown）、单次校准跨轮投射（projectCalibratedBreakdown）、后端分类策略（localBackendBreakdown / headlessBreakdownSupported / breakdownSupported）、标签状态 → 读取参数（breakdownRequest）、imageWeightNote（Codex 会话图片 8MB 变慢 / 13MB 可能卡住，借 ClawChat 实测）
                              # 分类中文名、行与横条（contextView：四大类各一色、小类同灰、顺序固定；配色 SERIES 经 dataviz 校验器验过，改色先重验）；
@@ -1900,7 +1900,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   闸门读 auto_title_sessions_enabled）
                              # /底部状态栏统一开关（status_bar 默认开，终端/聊天两层同进退；关 = 都不渲染，
                              #   切层不改终端行列数，invisible 占位机制退役；旧 status_bar_in_chat=false 读时迁移为关）
-                             # /输入框特效开关（composer_effect 默认开，管聊天与启动输入卡景深细雪与分形冰霜）；
+                             # /输入框特效开关（composer_effect 默认开，管聊天与启动输入卡精密光学刻度尺常驻游标）；
                              # terminal_color_report 默认开（Windows：ConPTY 吞掉 OSC 底色查询，浅色主题下
                              # 主动把前景/底色推给 gemini/qwen；白名单外的 agent 推了会变输入框乱码，
                              # 见 docs/conventions/terminal.md）；

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { profileQuotaKind, quotaFilledTicks, QUOTA_TICKS, resolveChatQuotaView } from "../src/chat-quota.ts";
+import {
+  profileQuotaKind,
+  quotaFilledTicks,
+  QUOTA_TICKS,
+  resolveChatQuotaView,
+  walletRingRemainPct,
+} from "../src/chat-quota.ts";
 import type { Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
 
 function makeProfile(overrides: Partial<Profile>): Profile {
@@ -229,4 +235,56 @@ test("剩余刻度条：向下取整、有剩余至少亮一格、满格才全�
   assert.equal(quotaFilledTicks(-5), 0);
   assert.equal(quotaFilledTicks(150), 40);
   assert.equal(quotaFilledTicks(Number.NaN), 0);
+});
+
+test("walletRingRemainPct：限额密钥、不限额、账户钱包有/无总量均输出有效 0–100 剩余圆环比例", () => {
+  const gwProfile = makeProfile({ id: "p-w", agent: "codex", accountType: "gateway", gatewayId: "gw-wallet", hasKey: true });
+
+  const limited = resolveChatQuotaView(
+    gwProfile,
+    [],
+    [makeWalletRow({ source: "token", unlimited: false, remaining: 30, used: 70, total: 100 })],
+  );
+  assert.ok(limited && limited.kind === "wallet");
+  assert.equal(walletRingRemainPct(limited), 30);
+
+  const unlimited = resolveChatQuotaView(
+    gwProfile,
+    [],
+    [makeWalletRow({ source: "token", unlimited: true, remaining: null, used: 100, total: null })],
+  );
+  assert.ok(unlimited && unlimited.kind === "wallet");
+  assert.equal(walletRingRemainPct(unlimited), 100);
+
+  const walletWithTotal = resolveChatQuotaView(
+    gwProfile,
+    [],
+    [makeWalletRow({ source: "wallet", currency: "USD", remaining: 9.2, used: 40.8, total: 50 })],
+  );
+  assert.ok(walletWithTotal && walletWithTotal.kind === "wallet");
+  assert.equal(walletRingRemainPct(walletWithTotal), 18);
+
+  const walletNoTotal = resolveChatQuotaView(
+    gwProfile,
+    [],
+    [makeWalletRow({ source: "wallet", currency: "USD", remaining: 25, used: null, total: null })],
+  );
+  assert.ok(walletNoTotal && walletNoTotal.kind === "wallet");
+  assert.equal(walletRingRemainPct(walletNoTotal), 50);
+
+  const walletTinyPositive = resolveChatQuotaView(
+    gwProfile,
+    [],
+    [makeWalletRow({ source: "wallet", currency: "USD", remaining: 0.2, used: 999.8, total: 1000 })],
+  );
+  assert.ok(walletTinyPositive && walletTinyPositive.kind === "wallet");
+  assert.equal(walletRingRemainPct(walletTinyPositive), 1, "正余额至少亮 1%");
+
+  const walletEmpty = resolveChatQuotaView(
+    gwProfile,
+    [],
+    [makeWalletRow({ source: "wallet", currency: "USD", remaining: 0, used: 50, total: 50 })],
+  );
+  assert.ok(walletEmpty && walletEmpty.kind === "wallet");
+  assert.equal(walletRingRemainPct(walletEmpty), 0);
 });

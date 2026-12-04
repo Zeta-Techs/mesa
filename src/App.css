@@ -2804,86 +2804,274 @@ select:focus-visible {
 .ccode-composer-text[data-fade-bottom] {
   --fade-bottom: 2rem;
 }
-/* 权限写在输入框本身上（2026-10-22）：只讨论 = 虚线框（常驻）；完全访问 = 切到这一档时与「景深细雪 + 分形冰霜」呼应，
-   掠过 2.4 秒的克制警示微霞光弧与冰霜微暖后平静淡回，不常驻。权限字平时灰字，同一时刻同步亮起再淡回（.ccode-perm-flash）。
+/* 权限写在输入框本身上（2026-10-22）：只讨论 = 虚线框（常驻）；完全访问 = 切到这一档时沿输入框圆角外圈
+   利落扫过一圈 1.3 秒警示微光即收尾（2026-12-04 借鉴方案 B 精简版），不常驻。权限字平时灰字，同一时刻同步亮起再淡回（.ccode-perm-flash）。
    其余档不加任何东西 */
 .ccode-composer-box[data-tone="discuss"] {
   border-style: dashed;
   border-color: var(--color-field);
 }
 
-/* Mesa 输入框特效——景深细雪 + 真分形冰霜（ComposerAura，2026-12-04 用户选定方案 4）：
-   零厚重顶波，保持利落圆角与 1px 冰晶微光边；保留轻抬升投影与中性聚焦边，深浅主题各自清透 */
+/* 沿框单圈扫光角度令牌（切到「完全访问」时驱动 1.3s 顺时针扫光；inherits: true 让伪元素同步继承角度） */
+@property --ccode-beam-angle {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: -90deg;
+}
+
+/* Mesa 输入框特效——方案 A · 精密光学刻度尺（ComposerAura，2026-12-04 用户拍板）：
+   零厚重顶波、零框内花纹干扰打字区；输入框保留 14px 利落圆角与极淡中性微亮顶沿（聚焦不带主题蓝框），全套深浅主题自动适配 */
 .ccode-composer-box[data-aura="on"] {
-  border-color: color-mix(in srgb, #9ec5f0 26%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, var(--color-l1) 14%, var(--color-composer-edge));
   box-shadow:
     0 5px 18px rgb(0 0 0 / 0.18),
-    inset 0 1px 0 color-mix(in srgb, #dceeff 18%, transparent);
+    inset 0 1px 0 color-mix(in srgb, var(--color-l1) 10%, transparent);
 }
 .ccode-composer-box[data-aura="on"]:focus-within {
-  border-color: color-mix(in srgb, #b8d8f8 34%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, var(--color-l1) 20%, var(--color-composer-edge));
   box-shadow:
     0 7px 22px rgb(0 0 0 / 0.22),
-    inset 0 1px 0 color-mix(in srgb, #dceeff 24%, transparent);
+    inset 0 1px 0 color-mix(in srgb, var(--color-l1) 14%, transparent);
 }
 [data-theme$="-light"] .ccode-composer-box[data-aura="on"] {
-  border-color: color-mix(in srgb, #7eaed9 34%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, var(--color-field) 85%, var(--color-composer-edge));
   box-shadow:
     0 4px 14px rgb(20 18 14 / 0.055),
     inset 0 1px 0 rgb(255 255 255 / 0.92);
 }
 [data-theme$="-light"] .ccode-composer-box[data-aura="on"]:focus-within {
-  border-color: color-mix(in srgb, #6a9fd0 42%, var(--color-field));
+  border-color: var(--color-field);
   box-shadow:
     0 6px 18px rgb(20 18 14 / 0.075),
     inset 0 1px 0 rgb(255 255 255 / 0.96);
 }
 
-/* 框内边角分形冰霜画布容器（右上主视觉 + 左下轻呼应，正中文字区完全素净） */
-.ccode-aura-corners {
-  opacity: 0.95;
-  transition: opacity 260ms var(--ccode-motion-ease);
-}
-.ccode-composer-box[data-tone="discuss"] .ccode-aura-corners {
-  opacity: 0.65;
-}
-
-/* 待发队列融入飘雪冰霜场：1px 冰晶边 + 底缘与右上微霜反光，景深细雪从前方自然飘过 */
+/* 待发队列融入光学刻度尺宿主区：同系极淡中性边线与顶沿高光，与输入框成为一整套精密仪器 */
 .ccode-composer-dock[data-aura="on"] [data-acp-queue="1"] {
-  border-color: color-mix(in srgb, #9ec5f0 22%, var(--color-composer-edge));
-  background-image:
-    radial-gradient(76% 32px at 50% 100%, color-mix(in srgb, #c8e2ff 7%, transparent), transparent 74%),
-    radial-gradient(160px 60px at 98% 8%, color-mix(in srgb, #c8e2ff 5.5%, transparent), transparent 72%);
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, #c8e2ff 16%, transparent);
+  border-color: color-mix(in srgb, var(--color-l1) 12%, var(--color-composer-edge));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-l1) 8%, transparent);
   transition:
-    border-color 260ms var(--ccode-motion-ease),
-    box-shadow 260ms var(--ccode-motion-ease);
+    border-color 220ms var(--ccode-motion-ease),
+    box-shadow 220ms var(--ccode-motion-ease);
 }
 [data-theme$="-light"] .ccode-composer-dock[data-aura="on"] [data-acp-queue="1"] {
-  border-color: color-mix(in srgb, #7eaed9 30%, var(--color-composer-edge));
-  background-image:
-    radial-gradient(76% 30px at 50% 100%, color-mix(in srgb, #7eaed9 8%, transparent), transparent 74%),
-    radial-gradient(160px 60px at 98% 8%, color-mix(in srgb, #7eaed9 5.5%, transparent), transparent 72%);
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, #7eaed9 20%, transparent);
+  border-color: color-mix(in srgb, var(--color-field) 80%, var(--color-composer-edge));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9);
 }
 
-/* 鼠标移到特效边缘浮出的简约关闭钮 */
+/* 上方极简读数浮行：悬停底部上下文 / 订阅额度 / 钱包余额时丝滑淡出，无厚重卡片底框 */
+.ccode-vernier-hud {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 14px);
+  z-index: 20;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  line-height: 16px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 170ms var(--ccode-motion-ease),
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  font-variant-numeric: tabular-nums;
+}
+.ccode-composer-dock[data-inspecting="1"] .ccode-vernier-hud {
+  opacity: 1;
+  transform: translateY(0);
+}
+.ccode-vernier-hud-main {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.ccode-vernier-hud-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--ccode-meter-color, var(--color-cta));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--ccode-meter-color, var(--color-cta)) 62%, transparent);
+}
+
+/* 方案 A · 64 格精密光学刻度尺轨 */
+.ccode-vernier-rail {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 2px);
+  height: 9px;
+  z-index: 20;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 2px;
+  opacity: 0.42;
+  transition: opacity 200ms var(--ccode-motion-ease);
+}
+[data-theme$="-light"] .ccode-vernier-rail {
+  opacity: 0.5;
+}
+.ccode-composer-dock[data-aura="off"]:not([data-inspecting="1"]) .ccode-vernier-rail {
+  opacity: 0;
+}
+.ccode-composer-dock[data-tone="discuss"]:not([data-inspecting="1"]) .ccode-vernier-rail {
+  opacity: 0.28;
+}
+.ccode-composer-dock[data-tone-flash]:not([data-inspecting="1"]) .ccode-vernier-rail {
+  opacity: 0.22;
+}
+.ccode-composer-dock[data-inspecting="1"] .ccode-vernier-rail {
+  opacity: 1;
+}
+
+.ccode-vernier-tick {
+  flex: 1;
+  max-width: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-l4);
+  opacity: 0.3;
+  transition:
+    height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms var(--ccode-motion-ease),
+    opacity 180ms var(--ccode-motion-ease),
+    box-shadow 200ms var(--ccode-motion-ease);
+}
+.ccode-vernier-tick[data-major="1"] {
+  height: 3px;
+  opacity: 0.44;
+}
+
+/* 常驻光学游标：极细微光丝在刻度轨底部缓慢巡航，悬停读数或完全访问扫光时隐退 */
+.ccode-vernier-cursor {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 64px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--color-cta) 78%, var(--color-l1)),
+    transparent
+  );
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-cta) 42%, transparent);
+  animation: ccode-vernier-glide 7.5s ease-in-out infinite alternate;
+  transition: opacity 180ms var(--ccode-motion-ease);
+}
+[data-theme$="-light"] .ccode-vernier-cursor {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--color-cta) 88%, var(--color-l2)),
+    transparent
+  );
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-cta) 30%, transparent);
+}
+@keyframes ccode-vernier-glide {
+  0% {
+    left: 4%;
+    opacity: 0.52;
+  }
+  50% {
+    opacity: 0.94;
+  }
+  100% {
+    left: calc(96% - 64px);
+    opacity: 0.52;
+  }
+}
+.ccode-composer-dock[data-inspecting="1"] .ccode-vernier-cursor,
+.ccode-composer-dock[data-tone-flash] .ccode-vernier-cursor {
+  opacity: 0;
+}
+
+/* 悬停用量 / 上下文 / 钱包时：刻度展开并按真实占比点亮，末端落一根高精度亮尖 */
+.ccode-composer-dock[data-inspecting="1"] .ccode-vernier-tick {
+  height: 4px;
+  opacity: 0.24;
+}
+.ccode-composer-dock[data-inspecting="1"] .ccode-vernier-tick[data-major="1"] {
+  height: 6.5px;
+  opacity: 0.4;
+}
+.ccode-composer-dock[data-inspecting="1"] .ccode-vernier-tick[data-lit="1"] {
+  background: var(--ccode-meter-color, var(--color-cta));
+  opacity: 0.92;
+}
+.ccode-composer-dock[data-inspecting="1"] .ccode-vernier-tick[data-major="1"][data-lit="1"] {
+  height: 7.5px;
+  opacity: 1;
+}
+.ccode-composer-dock[data-inspecting="1"] .ccode-vernier-tick[data-tip="1"] {
+  height: 9px;
+  background: var(--color-l1);
+  opacity: 1;
+  box-shadow: 0 0 8px var(--ccode-meter-color, var(--color-cta));
+}
+
+/* 鼠标移到特效上沿浮出的简约「隐藏特效 ×」胶囊（借鉴 Antigravity Hide snow ×） */
+.ccode-aura-hide-zone {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 100%;
+  height: 30px;
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
 .ccode-aura-close {
-  background: color-mix(in srgb, var(--color-composer) 86%, transparent);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--color-composer) 88%, transparent);
   border: 0.5px solid var(--color-composer-edge);
   color: var(--color-l3);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(3px) scale(0.97);
+  transition:
+    opacity 150ms var(--ccode-motion-ease),
+    transform 150ms var(--ccode-motion-ease),
+    background-color 150ms var(--ccode-motion-ease),
+    border-color 150ms var(--ccode-motion-ease),
+    color 150ms var(--ccode-motion-ease);
+}
+.ccode-aura-close.is-visible,
+.ccode-aura-close:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
 }
 .ccode-aura-close:hover {
-  background: color-mix(in srgb, var(--color-raised) 92%, transparent);
+  background: color-mix(in srgb, var(--color-raised) 94%, transparent);
   border-color: var(--color-field);
   color: var(--color-l1);
 }
 [data-theme$="-light"] .ccode-aura-close {
-  background: rgb(255 255 255 / 0.9);
+  background: rgb(255 255 255 / 0.92);
   border-color: var(--color-composer-edge);
   color: var(--color-l3);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 0.08);
 }
 [data-theme$="-light"] .ccode-aura-close:hover {
   background: #ffffff;
@@ -2891,149 +3079,113 @@ select:focus-visible {
   color: var(--color-l1);
 }
 
-/* 完全访问提醒（与飘雪冰霜呼应，2.4s，极简克制）：
-   - 特效开着时：画布扫过 1.5px 中心扩散警示光弧、细雪与分形霜花同步微暖为警示霞色，边框与队列底缘同频亮起再退回；
-   - 特效关着时：仍沿用同款极简中心扩散细光弧 + 边角轻辉，与权限字同频淡回 */
-.ccode-aura-corners[data-tone-flash] {
-  animation: ccode-aura-corner-surge 2.4s ease-out forwards;
-}
-.ccode-composer-box[data-aura="on"][data-tone="full"][data-tone-flash] {
-  animation: ccode-aura-box-surge 2.4s ease-out forwards;
-}
-.ccode-composer-dock[data-aura="on"][data-tone="full"][data-tone-flash] [data-acp-queue="1"] {
-  animation: ccode-aura-queue-surge 2.4s ease-out forwards;
-}
-
-.ccode-composer-box:not([data-aura="on"])[data-tone="full"][data-tone-flash]::before {
-  content: "";
+/* 完全访问提醒（借鉴方案 B 沿框单圈扫光，收紧至 1.3s 利落收尾，常驻特效开/关体验一致）：
+   仅在输入框圆角外沿扫过一圈 1.5px 警示微光并伴极淡外晕，不把 64 根刻度染红成一排尖刺 */
+.ccode-aura-surge-ring {
   position: absolute;
-  top: -1px;
-  left: 12px;
-  right: 12px;
-  height: 2px;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    var(--color-caution-text) 18%,
-    color-mix(in srgb, var(--color-err-text) 46%, var(--color-caution-text)) 50%,
-    var(--color-caution-text) 82%,
-    transparent
-  );
-  box-shadow: 0 -1px 8px color-mix(in srgb, var(--color-err-text) 28%, var(--color-caution-text));
-  transform-origin: center center;
-  opacity: 0;
+  inset: -1px;
+  border-radius: 14px;
   pointer-events: none;
-  animation: ccode-tone-flash 2.4s ease-out forwards;
+  z-index: 20;
+  animation: ccode-aura-surge-beam 1.3s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
 }
-.ccode-composer-box:not([data-aura="on"])[data-tone="full"][data-tone-flash]::after {
+.ccode-aura-surge-ring::before {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background:
-    radial-gradient(180px 80px at 98% 10%, color-mix(in srgb, var(--color-err-text) 12%, color-mix(in srgb, var(--color-caution-text) 9%, transparent)), transparent 72%),
-    radial-gradient(100px 56px at 4% 94%, color-mix(in srgb, var(--color-caution-text) 8%, transparent), transparent 70%);
-  opacity: 0;
-  pointer-events: none;
-  animation: ccode-tone-corner-flash 2.4s ease-out forwards;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--ccode-beam-angle),
+    transparent 0deg,
+    transparent 232deg,
+    color-mix(in srgb, var(--color-caution-text) 45%, transparent) 294deg,
+    color-mix(in srgb, var(--color-err-text) 56%, var(--color-caution-text)) 344deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+.ccode-aura-surge-ring::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 16px;
+  background: conic-gradient(
+    from var(--ccode-beam-angle),
+    transparent 0deg,
+    transparent 256deg,
+    color-mix(in srgb, var(--color-caution-text) 28%, transparent) 320deg,
+    color-mix(in srgb, var(--color-err-text) 34%, transparent) 348deg,
+    transparent 360deg
+  );
+  filter: blur(6px);
+  opacity: 0.6;
+}
+[data-theme$="-light"] .ccode-aura-surge-ring::after {
+  opacity: 0.42;
+}
+.ccode-composer-dock[data-tone="full"][data-tone-flash] [data-acp-queue="1"] {
+  animation: ccode-aura-queue-surge 1.3s ease-out forwards;
 }
 
-@keyframes ccode-tone-flash {
+@keyframes ccode-aura-surge-beam {
   0% {
-    opacity: 0;
-    transform: scaleX(0.18);
-  }
-  14% {
-    opacity: 0.92;
-    transform: scaleX(1);
-  }
-  58% {
-    opacity: 0.78;
-    transform: scaleX(1);
-  }
-  100% {
-    opacity: 0;
-    transform: scaleX(0.96);
-  }
-}
-@keyframes ccode-tone-corner-flash {
-  0% {
+    --ccode-beam-angle: -90deg;
     opacity: 0;
   }
-  16%,
-  55% {
-    opacity: 0.86;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-@keyframes ccode-aura-corner-surge {
-  0% {
-    opacity: 0.95;
-  }
-  14%,
-  46% {
+  12% {
     opacity: 1;
   }
-  100% {
-    opacity: 0.95;
-  }
-}
-@keyframes ccode-aura-box-surge {
-  0% {
-    border-color: color-mix(in srgb, #9ec5f0 26%, var(--color-composer-edge));
-  }
-  14%,
-  46% {
-    border-color: color-mix(in srgb, var(--color-err-text) 40%, var(--color-caution-text));
-    box-shadow:
-      0 5px 18px rgb(0 0 0 / 0.18),
-      inset 0 1px 0 color-mix(in srgb, var(--color-err-text) 32%, var(--color-caution-text));
+  74% {
+    opacity: 0.92;
   }
   100% {
-    border-color: color-mix(in srgb, #9ec5f0 26%, var(--color-composer-edge));
+    --ccode-beam-angle: 270deg;
+    opacity: 0;
   }
 }
 @keyframes ccode-aura-queue-surge {
   0% {
-    border-color: color-mix(in srgb, #9ec5f0 22%, var(--color-composer-edge));
+    border-color: color-mix(in srgb, var(--color-l1) 12%, var(--color-composer-edge));
   }
-  14%,
-  46% {
-    border-color: color-mix(in srgb, var(--color-err-text) 36%, var(--color-caution-text));
-    box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--color-err-text) 34%, var(--color-caution-text));
+  18%,
+  55% {
+    border-color: color-mix(in srgb, var(--color-err-text) 34%, var(--color-caution-text));
   }
   100% {
-    border-color: color-mix(in srgb, #9ec5f0 22%, var(--color-composer-edge));
+    border-color: color-mix(in srgb, var(--color-l1) 12%, var(--color-composer-edge));
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ccode-composer-box:not([data-aura="on"])[data-tone="full"][data-tone-flash]::before {
+  .ccode-vernier-cursor {
     animation: none;
-    opacity: 0.85;
-    transform: none;
+    left: calc(50% - 32px);
+    opacity: 0.55;
   }
-  .ccode-composer-box:not([data-aura="on"])[data-tone="full"][data-tone-flash]::after {
+  .ccode-aura-surge-ring {
     animation: none;
-    opacity: 0.65;
+    border: 1.5px solid color-mix(in srgb, var(--color-err-text) 42%, var(--color-caution-text));
   }
-  .ccode-aura-corners[data-tone-flash],
-  .ccode-composer-box[data-aura="on"][data-tone="full"][data-tone-flash],
-  .ccode-composer-dock[data-aura="on"][data-tone="full"][data-tone-flash] [data-acp-queue="1"] {
+  .ccode-aura-surge-ring::before,
+  .ccode-aura-surge-ring::after {
+    display: none;
+  }
+  .ccode-composer-dock[data-tone="full"][data-tone-flash] [data-acp-queue="1"] {
     animation: none;
   }
 }
 .ccode-perm-flash {
-  animation: ccode-perm-flash 2.4s ease-out forwards;
+  animation: ccode-perm-flash 1.3s ease-out forwards;
 }
 @keyframes ccode-perm-flash {
   0% {
     color: var(--color-l3);
   }
-  12%,
-  65% {
+  14%,
+  64% {
     color: var(--color-caution-text);
   }
   100% {

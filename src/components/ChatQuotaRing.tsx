@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { Eye, EyeOff, RefreshCw, Wallet } from "lucide-react";
+import { Eye, EyeOff, RefreshCw } from "lucide-react";
 import { useAppStore } from "../store";
 import type { GatewayBalanceDto, PlanQuotaDto } from "../types";
 import {
@@ -10,8 +10,10 @@ import {
   quotaFilledTicks,
   resolveChatQuotaView,
   shortWindowTag,
+  walletRingRemainPct,
   type ChatQuotaTone,
 } from "../chat-quota";
+import type { ComposerMeterPreview } from "../composer-aura";
 import {
   planCapsuleLabel,
   planLevelLabel,
@@ -28,6 +30,7 @@ import {
   walletAmountCaption,
   walletKeyAmountLine,
   walletPopoverDetail,
+  walletUnlimitedLine,
   walletUpdatedAgo,
 } from "../gateway-balance";
 import AgentIcon from "./AgentIcon";
@@ -165,16 +168,22 @@ function QuotaTicks({ remainPct, tone }: { remainPct: number; tone: ChatQuotaTon
 }
 
 /**
- * 聊天底栏「订阅用量 / 网关余额」静默单环（与上下文圆环同形同色）：
- * - 套餐写剩余（2026-12-03 用户拍板，取代 11-25 的已用口径）：圆环与数字都是最紧窗口的剩余比例；平时灰，警示 / 危急才着色；
- * - 账户钱包写余额、不画比例环（total 是累计充值，不是上限），用同尺寸钱包图标；只有限额密钥才画剩余环；
- * - 悬停直出 .ccode-float-surface 浮层：标题「X 用量」+ 更新时间，每窗「N 限额」+ 剩余刻度条 +「剩余 N% …… 重置时刻」；
- * - 当前连接无套餐/钱包余量时自动隐藏，绝不占空位。
+ * 聊天底栏「订阅用量 / 网关余额」静默单环（与上下文圆环同形同色，2026-12-04 钱包也统一走细圆环）：
+ * - 套餐写剩余：圆环与数字都是最紧窗口的剩余比例；平时灰，警示 / 危急才着色；
+ * - 网关钱包与限额密钥统一画圆环 + 余额（2026-12-04 用户拍板）；
+ * - 接入输入框刻度尺（传 onMeterPreview）时：悬停在输入框上方亮起实时光学刻度与读数，点一下再展开完整详情卡；
+ * - 未接入输入框刻度尺时保留原悬停直出浮层；当前连接无套餐/钱包余量时自动隐藏，绝不占空位。
  */
 export default function ChatQuotaRing({
   profileId,
+  onMeterPreview,
+  onMeterClear,
 }: {
   profileId: string | null | undefined;
+  /** 悬停时向输入框上方的光学刻度尺汇报实时读数；传了它就改为「悬停显刻度、点击开详情卡」 */
+  onMeterPreview?: (preview: ComposerMeterPreview) => void;
+  /** 移开或点开详情卡时清掉输入框上方读数（immediate=true 立刻收起，false 短防抖平滑衔接相邻圆环） */
+  onMeterClear?: (immediate?: boolean) => void;
 }) {
   const profiles = useAppStore((s) => s.profiles);
   const gateways = useAppStore((s) => s.gateways);
@@ -220,8 +229,16 @@ export default function ChatQuotaRing({
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const [panel, setPanel] = useState<{ x: number; y: number } | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const hoveredRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [walletIconOnly, setWalletIconOnly] = useState(readWalletIconOnly);
+  const meterMode = Boolean(onMeterPreview);
+  const meterPreviewRef = useRef<ComposerMeterPreview | null>(null);
+  const onMeterPreviewRef = useRef(onMeterPreview);
+  onMeterPreviewRef.current = onMeterPreview;
+  const onMeterClearRef = useRef(onMeterClear);
+  onMeterClearRef.current = onMeterClear;
   useEffect(() => {
     const sync = (e: Event) => setWalletIconOnly(Boolean((e as CustomEvent<boolean>).detail));
     window.addEventListener(WALLET_ICON_ONLY_EVENT, sync);
@@ -261,6 +278,14 @@ export default function ChatQuotaRing({
   }, [clearHoverTimers]);
 
   const handleTriggerEnter = useCallback(() => {
+    hoveredRef.current = true;
+    setHovered(true);
+    if (meterMode) {
+      if (!panel && meterPreviewRef.current) {
+        onMeterPreviewRef.current?.(meterPreviewRef.current);
+      }
+      return;
+    }
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
@@ -271,9 +296,15 @@ export default function ChatQuotaRing({
       openTimerRef.current = null;
       openPanel(false);
     }, 100);
-  }, [panel, openPanel]);
+  }, [meterMode, panel, openPanel]);
 
   const handleLeave = useCallback(() => {
+    hoveredRef.current = false;
+    setHovered(false);
+    if (meterMode) {
+      onMeterClearRef.current?.(false);
+      return;
+    }
     if (openTimerRef.current !== null) {
       window.clearTimeout(openTimerRef.current);
       openTimerRef.current = null;
@@ -284,16 +315,23 @@ export default function ChatQuotaRing({
       closeTimerRef.current = null;
       closePanel();
     }, 180);
-  }, [closePanel]);
+  }, [meterMode, closePanel]);
 
   const handlePanelEnter = useCallback(() => {
+    if (meterMode) return;
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
-  }, []);
+  }, [meterMode]);
 
-  useEffect(() => () => clearHoverTimers(), [clearHoverTimers]);
+  useEffect(
+    () => () => {
+      clearHoverTimers();
+      if (hoveredRef.current) onMeterClearRef.current?.(true);
+    },
+    [clearHoverTimers],
+  );
 
   useEffect(() => {
     if (!panel) return;
@@ -326,44 +364,104 @@ export default function ChatQuotaRing({
     }
   }, [view, refreshing]);
 
-  if (!view) return null;
-
   const now = Date.now();
   const hideWallet =
     typeof localStorage !== "undefined" && localStorage.getItem("ccode.stats.hideQuota") === "1";
 
-  const isPlan = view.kind === "plan";
-  const sameProviderCount = isPlan
-    ? planRows.filter((r) => r.provider === view.row.provider).length
-    : 1;
+  const sameProviderCount =
+    view && view.kind === "plan"
+      ? planRows.filter((r) => r.provider === view.row.provider).length
+      : 1;
   const hasProviderIcon =
-    isPlan && (view.row.provider === "agy" || Boolean(vendorForPlanProvider(view.row.provider)));
-  const titleText = isPlan
-    ? planCapsuleLabel(view.row, sameProviderCount, hasProviderIcon)
-    : view.row.gatewayName;
-  const levelText = isPlan ? planLevelLabel(view.row.planLevel) : null;
+    view &&
+    view.kind === "plan" &&
+    (view.row.provider === "agy" || Boolean(vendorForPlanProvider(view.row.provider)));
+  const titleText = !view
+    ? ""
+    : view.kind === "plan"
+      ? planCapsuleLabel(view.row, sameProviderCount, Boolean(hasProviderIcon))
+      : view.row.gatewayName;
+  const levelText = view && view.kind === "plan" ? planLevelLabel(view.row.planLevel) : null;
 
-  const walletLabel = !isPlan
-    ? hideWallet
-      ? formatBalanceAmountMasked(view.row.currency)
-      : view.row.remaining != null
-        ? formatBalanceAmount(view.row.remaining, view.row.currency)
-        : view.row.total != null
-          ? formatBalanceAmount(view.row.total, view.row.currency)
-          : "不限"
-    : "";
+  const walletLabel =
+    view && view.kind === "wallet"
+      ? hideWallet
+        ? formatBalanceAmountMasked(view.row.currency)
+        : view.row.remaining != null
+          ? formatBalanceAmount(view.row.remaining, view.row.currency)
+          : view.row.total != null
+            ? formatBalanceAmount(view.row.total, view.row.currency)
+            : "不限"
+      : "";
 
-  const walletDetail = !isPlan ? walletPopoverDetail(view.row, now, hideWallet) : null;
-  const updatedText = walletUpdatedAgo(view.row.queriedAt, now);
+  const walletDetail =
+    view && view.kind === "wallet" ? walletPopoverDetail(view.row, now, hideWallet) : null;
+  const updatedText = view ? walletUpdatedAgo(view.row.queriedAt, now) : null;
+  const walletPct = view && view.kind === "wallet" ? walletRingRemainPct(view) : 0;
 
-  const ariaLabel = isPlan
-    ? `${planProviderLabel(view.row.provider)} ${planWindowLabel(view.primary.window)}剩余 ${view.remainPct}%`
-    : `${view.row.gatewayName} 钱包余额 ${walletLabel}`;
+  const meterPreview = useMemo<ComposerMeterPreview | null>(() => {
+    if (!view) return null;
+    if (view.kind === "plan") {
+      const tag = shortWindowTag(view.primary.window);
+      const winName = tag ? `${tag} 额度` : planWindowLabel(view.primary.window);
+      const parts: string[] = [];
+      const secondary = view.windows.find((w) => w.window !== view.primary.window);
+      if (secondary) {
+        const secLabel = secondary.shortTag ?? planWindowLabel(secondary.window);
+        parts.push(`${secLabel} 剩 ${secondary.remainPct}%`);
+      }
+      const remPair = planRemainingQuotaPair(view.primary.used, view.primary.total);
+      if (remPair) parts.push(`剩 ${remPair}`);
+      const resetAt = planResetClock(view.primary.resetsAt, now);
+      if (resetAt) parts.push(resetAt);
+      return {
+        kind: "plan",
+        pct: view.remainPct,
+        title: `${winName}剩余 ${view.remainPct}%`,
+        detail: parts.join(" · ") || titleText,
+        tone: view.tone,
+      };
+    }
+    const labelHead = view.row.source === "token" ? "额度" : "余额";
+    const subParts: string[] = [];
+    if (view.row.unlimited) {
+      subParts.push(walletUnlimitedLine(view.row.used, view.row.currency, hideWallet));
+    } else if (walletDetail?.spentLine) {
+      subParts.push(walletDetail.spentLine);
+    } else if (view.remainPct != null) {
+      subParts.push(`剩余 ${Math.round(view.remainPct)}%`);
+    } else if (updatedText) {
+      subParts.push(updatedText);
+    }
+    return {
+      kind: "wallet",
+      pct: walletPct,
+      title: `${titleText} ${labelHead} ${walletLabel}`,
+      detail: subParts.join(" · "),
+      tone: view.tone,
+    };
+  }, [view, titleText, walletLabel, walletDetail?.spentLine, updatedText, hideWallet, walletPct]);
+  meterPreviewRef.current = meterPreview;
+
+  // 悬停期间若后台刚刷新回新额度，同步推给输入框上方刻度尺
+  useEffect(() => {
+    if (!meterMode || !hovered || panel || !meterPreview) return;
+    onMeterPreviewRef.current?.(meterPreview);
+  }, [meterMode, hovered, panel, meterPreview]);
+
+  if (!view) return null;
+
+  const isPlan = view.kind === "plan";
+  const ariaLabel =
+    view.kind === "plan"
+      ? `${planProviderLabel(view.row.provider)} ${planWindowLabel(view.primary.window)}剩余 ${view.remainPct}%`
+      : `${view.row.gatewayName} 钱包余额 ${walletLabel}`;
 
   const resetCardCount =
-    isPlan && view.row.resetCardsSupported && view.row.resetCards.ok
+    view.kind === "plan" && view.row.resetCardsSupported && view.row.resetCards.ok
       ? view.row.resetCards.fiveHour + view.row.resetCards.weekly + view.row.resetCards.general
       : 0;
+  const walletRingRatio = walletPct <= 0 ? 0 : Math.max(0.03, walletPct / 100);
 
   return (
     <>
@@ -375,43 +473,42 @@ export default function ChatQuotaRing({
         aria-haspopup="dialog"
         aria-expanded={Boolean(panel)}
         onClick={() => {
-          if (panel && pinnedRef.current) {
+          if (panel && (pinnedRef.current || meterMode)) {
             closePanel();
             return;
           }
+          if (meterMode) onMeterClearRef.current?.(true);
           openPanel(true);
         }}
         onMouseEnter={handleTriggerEnter}
         onMouseLeave={handleLeave}
       >
-        {isPlan ? (
+        {view.kind === "plan" ? (
           <MicroRing ratio={view.remainPct / 100} />
-        ) : view.ringUsedPct != null ? (
-          <MicroRing ratio={(100 - view.ringUsedPct) / 100} />
         ) : (
-          <Wallet aria-hidden="true" strokeWidth={2.2} className="size-3.5 shrink-0" />
+          <MicroRing ratio={walletRingRatio} />
         )}
         {/* 用量数字前写最紧窗口（5h / 7d），与左边不带标签的上下文圆环区分；标签比数字淡一档 */}
-        {isPlan && shortWindowTag(view.primary.window) && (
+        {view.kind === "plan" && shortWindowTag(view.primary.window) && (
           <span className="text-micro font-normal tabular-nums opacity-60">{shortWindowTag(view.primary.window)}</span>
         )}
-        {/* 钱包可切成只留图标（余额低时图标照样变黄 / 红，金额在浮层里看） */}
-        {(isPlan || !walletIconOnly) && (
+        {/* 钱包可切成只留圆环（余额低时圆环照样变黄 / 红，金额在点开的浮层里看） */}
+        {(view.kind === "plan" || !walletIconOnly) && (
           <span className="text-micro font-normal tabular-nums">
-            {isPlan ? `${view.remainPct}%` : walletLabel}
+            {view.kind === "plan" ? `${view.remainPct}%` : walletLabel}
           </span>
         )}
       </button>
 
-      {/* 悬停直出详情浮层（点击可固定展开；外层 pb-1.5 形成隐形悬停桥） */}
+      {/* 详情浮层（接入输入框刻度尺时点击展开；独立展示时保持悬停直出） */}
       {panel &&
         typeof document !== "undefined" &&
         createPortal(
           <div
             className="fixed z-70 pb-1.5"
             style={{ left: panel.x, top: panel.y, transform: "translate(-100%, -100%)" }}
-            onMouseEnter={handlePanelEnter}
-            onMouseLeave={handleLeave}
+            onMouseEnter={meterMode ? undefined : handlePanelEnter}
+            onMouseLeave={meterMode ? undefined : handleLeave}
           >
             <div
               ref={panelRef}

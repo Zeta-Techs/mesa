@@ -22,7 +22,8 @@ import ChatProjectPicker, { type DirPick } from "./ChatProjectPicker";
 import ChatBranchPicker from "./ChatBranchPicker";
 import ChatQuotaRing from "./ChatQuotaRing";
 import { AgentMark } from "./RelayPicker";
-import ComposerAura, { ComposerCornerFiligree, disableComposerEffectWithToast } from "./ComposerAura";
+import ComposerAura, { disableComposerEffectWithToast, useComposerMeterPreview } from "./ComposerAura";
+import { FULL_ACCESS_SURGE_MS } from "../composer-aura";
 import { useAppStore } from "../store";
 import type { LaunchPickState, NativePermissionMode } from "../pages/TerminalPage";
 
@@ -124,7 +125,19 @@ export default function TerminalLaunchPanel({
   const imeRef = useRef(createImeLock());
   useEffect(() => () => imeRef.current.dispose(), []);
   const [toneFlash, setToneFlash] = useState(false);
+  const toneFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (toneFlashTimerRef.current !== null) clearTimeout(toneFlashTimerRef.current);
+    },
+    [],
+  );
   const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
+  const {
+    preview: composerMeterPreview,
+    showPreview: showComposerMeter,
+    clearPreview: clearComposerMeter,
+  } = useComposerMeterPreview();
 
   const agentLabel =
     AGENTS.find((a) => a.id === launchPick.agentId)?.label ?? launchPick.agentId;
@@ -200,8 +213,12 @@ export default function TerminalLaunchPanel({
       );
     }
     if ((chosen ?? mode) === "full") {
+      if (toneFlashTimerRef.current !== null) clearTimeout(toneFlashTimerRef.current);
       setToneFlash(true);
-      setTimeout(() => setToneFlash(false), 600);
+      toneFlashTimerRef.current = setTimeout(() => {
+        toneFlashTimerRef.current = null;
+        setToneFlash(false);
+      }, FULL_ACCESS_SURGE_MS);
     }
   }
 
@@ -368,7 +385,7 @@ export default function TerminalLaunchPanel({
           </div>
         )}
 
-        {/* 主启动输入卡：复用聊天输入框同款外壳、细雪冰霜特效、单行紧凑布局（.ccode-composer-row）与权限边框语气 */}
+        {/* 主启动输入卡：复用聊天输入框同款外壳、光学刻度尺特效、单行紧凑布局（.ccode-composer-row）与权限边框语气 */}
         <ComposerAura
           enabled={composerEffectOn}
           tone={
@@ -377,6 +394,7 @@ export default function TerminalLaunchPanel({
               : null
           }
           toneFlash={toneFlash}
+          meterPreview={composerMeterPreview}
           onDisable={disableComposerEffectWithToast}
         >
         <div
@@ -389,11 +407,6 @@ export default function TerminalLaunchPanel({
           data-aura={composerEffectOn ? "on" : "off"}
           className="ccode-composer-box relative overflow-visible rounded-xl border border-composer-edge bg-composer transition-colors focus-within:border-l4"
         >
-          {composerEffectOn && (
-            <ComposerCornerFiligree
-              flash={!customRuntimeId && effectiveTier === "full" && toneFlash}
-            />
-          )}
           {customRuntimeId ? (
             <div className="relative flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div className="min-w-0 flex-1">
@@ -562,7 +575,13 @@ export default function TerminalLaunchPanel({
                   {launchPick.autoNote}
                 </span>
               )}
-              {launchPick.profileId && <ChatQuotaRing profileId={launchPick.profileId} />}
+              {launchPick.profileId && (
+                <ChatQuotaRing
+                  profileId={launchPick.profileId}
+                  onMeterPreview={showComposerMeter}
+                  onMeterClear={clearComposerMeter}
+                />
+              )}
               <ChatModelMenu
                 kind="launch"
                 hideChatBeta

@@ -52,7 +52,8 @@ import { applyPrompt, filterPrompts, promptLabel, promptPreview, type PromptItem
 import { usePromptStore } from "../prompt-store";
 import { useAppStore } from "../store";
 import { parseBtwInput } from "../chat-aside";
-import ComposerAura, { ComposerCornerFiligree, disableComposerEffectWithToast } from "./ComposerAura";
+import ComposerAura, { disableComposerEffectWithToast } from "./ComposerAura";
+import { FULL_ACCESS_SURGE_MS, type ComposerMeterPreview } from "../composer-aura";
 import {
   clearComposerDraft,
   formatByteSize,
@@ -118,8 +119,8 @@ function FileKindBlock({ path }: { path: string }) {
   );
 }
 
-/** 切到完全访问时细线亮多久（与 App.css ccode-tone-flash 动画时长一致） */
-const TONE_FLASH_MS = 2400;
+/** 切到完全访问时沿框扫光亮多久（与 App.css ccode-aura-surge-beam / ccode-perm-flash 动画时长一致） */
+const TONE_FLASH_MS = FULL_ACCESS_SURGE_MS;
 
 /**
  * 完全访问的提醒只在「切到」这一档时亮一下（用户：常驻显得输入框花哨）；挂载时已是完全访问不亮。
@@ -453,6 +454,7 @@ export default function ChatComposer({
   recallHistory = [],
   tone = null,
   toneFlash: toneFlashGiven,
+  meterPreview = null,
   onCyclePermission,
   imageWarning = null,
   onImagesChange,
@@ -521,6 +523,8 @@ export default function ChatComposer({
   tone?: "full" | "discuss" | null;
   /** 聊天层给定的「细线现在亮不亮」（只认人亲手换档，useFlashOnSeq）；不给时按 tone 变化自己认 */
   toneFlash?: boolean;
+  /** 悬停底部上下文 / 订阅额度 / 钱包余额圆环时，在输入框上方光学刻度尺点亮的实时读数 */
+  meterPreview?: ComposerMeterPreview | null;
   /** ⇧Tab 轮换权限档（只在开聊前给；开聊后换档要重开，不走快捷键） */
   onCyclePermission?: () => void;
   /** 输入框里有图、而当前模型看不了图时的一句提示（模型能力库判定，调用方给） */
@@ -1349,6 +1353,7 @@ export default function ChatComposer({
           tone={tone}
           toneFlash={toneFlash}
           hasQueue={Boolean(queueTray)}
+          meterPreview={meterPreview}
           onDisable={disableComposerEffectWithToast}
           above={
             <>
@@ -1373,7 +1378,6 @@ export default function ChatComposer({
           data-aura={composerEffectOn ? "on" : "off"}
           className="ccode-composer-box relative overflow-visible border border-composer-edge bg-composer transition-colors"
         >
-          {composerEffectOn && <ComposerCornerFiligree flash={tone === "full" && toneFlash} />}
           {/* 斜杠命令面板：空态居中（narrow）时输入框偏上、改为向下弹出防被窗口顶边裁掉；正常贴底时浮在上方 */}
           {slashList.length > 0 && (
             <div

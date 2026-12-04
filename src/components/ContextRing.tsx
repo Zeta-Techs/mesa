@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Bot, Minimize2 } from "lucide-react";
 import type { ContextSnapshot } from "../composer-assist";
+import type { ComposerMeterPreview } from "../composer-aura";
 import {
   contextView,
   fmtRatio,
@@ -168,6 +169,8 @@ export default function ContextRing({
   imageBytes = null,
   snapshot = null,
   tokenLabel = null,
+  onMeterPreview,
+  onMeterClear,
 }: {
   /** null = 模型窗口大小未知（改用 tokenLabel 文本触发，点开同样看本地分类/缓存复用/子智能体明细） */
   ratio: number | null;
@@ -201,6 +204,10 @@ export default function ContextRing({
   snapshot?: ContextSnapshot | null;
   /** 窗口未知时的按钮文案（如 "1.3 万 token"） */
   tokenLabel?: string | null;
+  /** 悬停时向输入框上方的光学刻度尺汇报实时读数；传了它就改为「悬停显刻度、点击开详情卡」 */
+  onMeterPreview?: (preview: ComposerMeterPreview) => void;
+  /** 移开或点开详情卡时清掉输入框上方读数 */
+  onMeterClear?: (immediate?: boolean) => void;
 }) {
   const hasWindow = Boolean(win && win > 0 && ratio !== null);
   const safeRatio = Math.min(1, Math.max(0, ratio ?? 0));
@@ -217,7 +224,14 @@ export default function ContextRing({
   const closeTimerRef = useRef<number | null>(null);
   // 浮层右缘对齐图标右缘、底边在按钮上方 6px（通过外层 pb-1.5 形成隐形悬停桥，鼠标移入面板不断开）
   const [panel, setPanel] = useState<{ x: number; y: number } | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const hoveredRef = useRef(false);
   const [, setCacheRev] = useState(0);
+  const meterMode = Boolean(onMeterPreview);
+  const onMeterPreviewRef = useRef(onMeterPreview);
+  onMeterPreviewRef.current = onMeterPreview;
+  const onMeterClearRef = useRef(onMeterClear);
+  onMeterClearRef.current = onMeterClear;
   const anchor = (el: HTMLElement) => {
     const rect = el.getBoundingClientRect();
     return { x: rect.right + 4, y: rect.top };
@@ -276,6 +290,12 @@ export default function ContextRing({
   }
 
   function handleTriggerEnter() {
+    hoveredRef.current = true;
+    setHovered(true);
+    if (meterMode) {
+      if (!panel) onMeterPreviewRef.current?.(meterPreviewRef.current);
+      return;
+    }
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
@@ -289,6 +309,12 @@ export default function ContextRing({
   }
 
   function handleLeave() {
+    hoveredRef.current = false;
+    setHovered(false);
+    if (meterMode) {
+      onMeterClearRef.current?.(false);
+      return;
+    }
     if (openTimerRef.current !== null) {
       window.clearTimeout(openTimerRef.current);
       openTimerRef.current = null;
@@ -302,6 +328,7 @@ export default function ContextRing({
   }
 
   function handlePanelEnter() {
+    if (meterMode) return;
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
@@ -309,14 +336,21 @@ export default function ContextRing({
   }
 
   function togglePanel() {
-    if (panel && pinnedRef.current) {
+    if (panel && (pinnedRef.current || meterMode)) {
       closePanel();
       return;
     }
+    if (meterMode) onMeterClearRef.current?.(true);
     openPanel(true);
   }
 
-  useEffect(() => () => clearHoverTimers(), []);
+  useEffect(
+    () => () => {
+      clearHoverTimers();
+      if (hoveredRef.current) onMeterClearRef.current?.(true);
+    },
+    [],
+  );
 
   // Antigravity 浮层开着且用量变了：同步刷新本地只读库
   useEffect(() => {
@@ -383,6 +417,41 @@ export default function ContextRing({
   const subagents = breakdownData?.subagents ?? [];
   const hasFooter = Boolean(onCompact);
 
+  const meterPreview = useMemo<ComposerMeterPreview>(() => {
+    const tone: ComposerMeterPreview["tone"] =
+      heavy?.level === "stuck" || (hasWindow && safeRatio >= 0.92)
+        ? "danger"
+        : warn
+          ? "warn"
+          : "normal";
+    if (hasWindow && win && pct !== null) {
+      const extras: string[] = [`${contextFmtTokens(used)} / ${contextFmtTokens(win)}`];
+      if (heavy) extras.push("含大图");
+      else if (compactions > 0) extras.push(`已压缩 ${compactions} 次`);
+      return {
+        kind: "context",
+        pct,
+        title: `上下文已用 ${pct}%`,
+        detail: extras.join(" · "),
+        tone,
+      };
+    }
+    return {
+      kind: "context",
+      pct: null,
+      title: `当前上下文 ${contextFmtTokens(used)} tokens`,
+      detail: compactions > 0 ? `已压缩 ${compactions} 次` : "窗口上限未知",
+      tone,
+    };
+  }, [hasWindow, win, pct, used, heavy, compactions, safeRatio, warn]);
+  const meterPreviewRef = useRef(meterPreview);
+  meterPreviewRef.current = meterPreview;
+
+  useEffect(() => {
+    if (!meterMode || !hovered || panel) return;
+    onMeterPreviewRef.current?.(meterPreview);
+  }, [meterMode, hovered, panel, meterPreview]);
+
   const renderRow = (row: (typeof view.rows)[number], muted = false) => (
     <div key={row.label} className="flex items-center gap-2 tabular-nums leading-[20px]">
       <span
@@ -435,8 +504,8 @@ export default function ContextRing({
           <div
             className="fixed z-70 pb-1.5"
             style={{ left: panel.x, top: panel.y, transform: "translate(-100%, -100%)" }}
-            onMouseEnter={handlePanelEnter}
-            onMouseLeave={handleLeave}
+            onMouseEnter={meterMode ? undefined : handlePanelEnter}
+            onMouseLeave={meterMode ? undefined : handleLeave}
           >
             <div
               ref={panelRef}

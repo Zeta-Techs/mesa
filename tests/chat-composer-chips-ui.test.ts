@@ -16,6 +16,9 @@ const bundle = await build({
       export {default as Decision} from './src/components/ChatDecisionCard';
       export {default as Conversation} from './src/components/ConversationView';
       export {default as Composer} from './src/components/ChatComposer';
+      export {default as ContextRing} from './src/components/ContextRing';
+      export {default as ChatQuotaRing} from './src/components/ChatQuotaRing';
+      export {useComposerMeterPreview} from './src/components/ComposerAura';
       export {default as ChatSearch} from './src/components/ChatSearch';
       export {default as Picker} from './src/components/ChatProjectPicker';
       export {useAppStore} from './src/store';
@@ -154,6 +157,12 @@ async function mount() {
           host.settingsPatches.push(patch);
           return { ...(useAppStore.getState().settings ?? {}), ...patch };
         }
+        if (command === "plan_quota_overview") {
+          return useAppStore.getState().planQuotaRows;
+        }
+        if (command === "gateway_balance_overview") {
+          return useAppStore.getState().walletBalanceRows;
+        }
         throw new Error(`Unexpected IPC: ${command}`);
       },
     },
@@ -164,7 +173,24 @@ async function mount() {
     compiled,
     compiled.exports,
   );
-  const { createElement: h, act, createRoot, Badge, Menu, Decision, Conversation, Composer, Picker, ChatSearch, useAppStore, loadImageUrl, cachedImageUrl } = compiled.exports;
+  const {
+    createElement: h,
+    act,
+    createRoot,
+    Badge,
+    Menu,
+    Decision,
+    Conversation,
+    Composer,
+    ContextRing,
+    ChatQuotaRing,
+    useComposerMeterPreview,
+    Picker,
+    ChatSearch,
+    useAppStore,
+    loadImageUrl,
+    cachedImageUrl,
+  } = compiled.exports;
   const el = dom.window.document.getElementById("root")!;
   const root = createRoot(el);
   const render = (node: unknown) => act(async () => root.render(node));
@@ -177,7 +203,7 @@ async function mount() {
   };
   const click = (text: string) => act(async () => button(text).click());
   return {
-    h, act, el, host, render, button, click, Badge, Menu, Decision, Conversation, Composer, Picker, ChatSearch, useAppStore, loadImageUrl, cachedImageUrl,
+    h, act, el, host, render, button, click, Badge, Menu, Decision, Conversation, Composer, ContextRing, ChatQuotaRing, useComposerMeterPreview, Picker, ChatSearch, useAppStore, loadImageUrl, cachedImageUrl,
     close: async () => {
       await act(async () => root.unmount());
       dom.window.close();
@@ -1279,9 +1305,9 @@ test("输入框（2026-10-22）：发送钮是光标块，生成中有字时停�
     await ui.render(ui.h(ui.Composer, { ...base, tone: "full" }));
     assert.equal(ui.el.querySelector(".ccode-composer-box")?.hasAttribute("data-tone-flash"), true);
     await ui.act(async () => {
-      await new Promise((r) => setTimeout(r, 2600));
+      await new Promise((r) => setTimeout(r, 1500));
     });
-    assert.equal(ui.el.querySelector(".ccode-composer-box")?.hasAttribute("data-tone-flash"), false, "亮完淡掉，不常驻");
+    assert.equal(ui.el.querySelector(".ccode-composer-box")?.hasAttribute("data-tone-flash"), false, "1.3s 扫光亮完即淡掉，不常驻");
     assert.equal(ui.el.querySelector(".ccode-composer-box")?.getAttribute("data-tone"), "full");
   } finally {
     await ui.close();
@@ -1306,34 +1332,143 @@ test("完全访问细线：聊天层给定亮不亮时以它为准，切换对�
   }
 });
 
-test("输入框景深细雪与分形冰霜特效：默认开启并包裹待发队列、呼应完全访问涌动，悬停关闭钮持久化关掉", async () => {
+test("输入框方案 A 光学刻度尺与 1.3s 沿框完全访问扫光：包裹待发队列、悬停上下文/钱包圆环点亮刻度、点击才弹详情、关闭常驻后悬停读数仍可用", async () => {
   const ui = await mount();
   try {
-    const queueNode = ui.h("div", { "data-acp-queue": "1" }, "待发队列 1");
-    await ui.render(
-      ui.h(ui.Composer, {
+    ui.useAppStore.setState({
+      profiles: [
+        {
+          id: "p-wallet",
+          name: "Zeta",
+          agent: "codex",
+          accountType: "gateway",
+          gatewayId: "gw-zeta",
+          hasKey: true,
+          noAuth: false,
+          models: [],
+          defaultModel: null,
+          env: {},
+        },
+      ],
+      gateways: [
+        {
+          id: "gw-zeta",
+          name: "Zeta",
+          slots: { openai: "https://ent.zetatechs.com/v1" },
+        },
+      ],
+      walletBalanceRows: [
+        {
+          gatewayId: "gw-zeta",
+          gatewayName: "Zeta",
+          origin: "https://ent.zetatechs.com",
+          account: "u1",
+          kind: "newapi",
+          ok: true,
+          error: null,
+          source: "wallet",
+          unlimited: false,
+          currency: "USD",
+          remaining: 9.2,
+          used: 40.8,
+          total: 50,
+          expiresAt: null,
+          hasWalletToken: true,
+          tokenRemaining: null,
+          tokenUsed: null,
+          tokenTotal: null,
+          tokenUnlimited: true,
+          tokenName: null,
+          queriedAt: Date.now(),
+          fromCache: false,
+        },
+      ],
+    });
+
+    function Harness({ tone = "full", toneFlash = true }: { tone?: "full" | "discuss" | null; toneFlash?: boolean }) {
+      const { preview, showPreview, clearPreview } = ui.useComposerMeterPreview();
+      return ui.h(ui.Composer, {
         onSend: async () => null,
-        queueTray: queueNode,
-        tone: "full",
-        toneFlash: true,
-      }),
-    );
+        queueTray: ui.h("div", { "data-acp-queue": "1" }, "待发队列 1"),
+        tone,
+        toneFlash,
+        meterPreview: preview,
+        footer: ui.h(
+          "div",
+          null,
+          ui.h(ui.ContextRing, {
+            showPercent: true,
+            ratio: 0.64,
+            used: 128000,
+            window: 200000,
+            agentId: "claude-code",
+            onMeterPreview: showPreview,
+            onMeterClear: clearPreview,
+          }),
+          ui.h(ui.ChatQuotaRing, {
+            profileId: "p-wallet",
+            onMeterPreview: showPreview,
+            onMeterClear: clearPreview,
+          }),
+        ),
+      });
+    }
+
+    await ui.render(ui.h(Harness, { tone: "full", toneFlash: true }));
 
     const dock = ui.el.querySelector("[data-composer-aura-dock='1']");
-    assert.ok(dock, "渲染台地光韵宿主容器");
+    assert.ok(dock, "渲染光学刻度尺宿主容器");
     assert.equal(dock.getAttribute("data-aura"), "on");
     assert.equal(dock.getAttribute("data-has-queue"), "true");
     assert.equal(dock.hasAttribute("data-tone-flash"), true);
-    assert.ok(dock.querySelector("[data-acp-queue='1']"), "待发队列位于光韵容器内");
-    assert.ok(dock.querySelector("[data-composer-aura-canvas='1']"), "渲染光脊与粒子画布");
-    assert.equal(
-      dock.querySelector("[data-aura-corners='1']")?.hasAttribute("data-tone-flash"),
-      true,
-      "完全访问涌动同步点亮边角等高晶纹",
-    );
+    assert.ok(dock.querySelector("[data-acp-queue='1']"), "待发队列位于宿主容器内");
+    assert.ok(dock.querySelector("[data-vernier-cursor='1']"), "常驻态渲染缓慢巡航的光学游标");
+    assert.equal(dock.querySelectorAll("[data-aura-ruler='1'] .ccode-vernier-tick").length, 64, "渲染 64 格精密光学刻度");
+    assert.ok(dock.querySelector("[data-aura-surge-ring='1']"), "完全访问切档渲染精简沿框扫光");
+    assert.equal(dock.querySelector("[data-aura-ruler='1']")?.getAttribute("data-lit-count"), "0", "完全访问扫光时不把 64 格刻度全点亮");
 
+    // 钱包底栏使用同款圆环（含 2 个 circle 的 MicroRing SVG）而非 Wallet 图标，并带余额文本
+    const walletBtn = ui.el.querySelector<HTMLButtonElement>('button[aria-label*="钱包余额"]');
+    assert.ok(walletBtn, "渲染钱包余额圆环按钮");
+    assert.match(walletBtn.textContent ?? "", /\$9\.20/);
+    assert.equal(walletBtn.querySelectorAll("svg circle").length, 2, "钱包底栏改用 MicroRing 圆环展示");
+
+    // 悬停上下文圆环：输入框上方刻度尺按 64% 点亮 41 格、显示读数，且不弹出详情浮层
+    const ctxBtn = ui.el.querySelector<HTMLButtonElement>('button[aria-label*="上下文已用 64%"]');
+    assert.ok(ctxBtn, "渲染上下文圆环按钮");
+    await ui.act(async () => {
+      ctxBtn.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
+    });
+    assert.equal(dock.getAttribute("data-inspecting"), "1");
+    assert.equal(dock.querySelector("[data-aura-ruler='1']")?.getAttribute("data-lit-count"), "41");
+    assert.match(dock.querySelector("[data-aura-hud='1']")?.textContent ?? "", /上下文已用 64%.*128K \/ 200K/);
+    assert.equal(document.querySelector('[role="dialog"][aria-label="上下文"]'), null, "悬停不弹上下文详情卡");
+
+    // 点击上下文圆环：弹出详情浮层，同时收起上方悬停读数避免重叠
+    await ui.act(async () => ctxBtn.click());
+    assert.ok(document.querySelector('[role="dialog"][aria-label="上下文"]'), "点击才展开上下文详情卡");
+    assert.equal(dock.hasAttribute("data-inspecting"), false, "点开详情卡时自动收起上方读数");
+    await ui.act(async () => ctxBtn.click());
+    assert.equal(document.querySelector('[role="dialog"][aria-label="上下文"]'), null, "再次点击收起详情卡");
+
+    // 悬停钱包圆环：上方刻度尺切到钱包余额与剩余比例，且不弹出详情卡
+    await ui.act(async () => {
+      walletBtn.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
+    });
+    assert.equal(dock.getAttribute("data-inspecting"), "1");
+    assert.equal(dock.getAttribute("data-meter-kind"), "wallet");
+    assert.match(dock.querySelector("[data-aura-hud='1']")?.textContent ?? "", /Zeta 余额 \$9\.20/);
+    assert.equal(document.querySelector('[role="dialog"][aria-label="当前账号余量详情"]'), null, "悬停不弹钱包详情卡");
+
+    // 点击钱包圆环：弹出钱包详情卡
+    await ui.act(async () => walletBtn.click());
+    assert.ok(document.querySelector('[role="dialog"][aria-label="当前账号余量详情"]'), "点击才展开钱包详情卡");
+    await ui.act(async () => walletBtn.click());
+
+    // 点击「隐藏特效 ×」：关闭常驻特效并持久化，同时悬停上下文仍可呼出上方刻度尺
     const closeBtn = dock.querySelector<HTMLButtonElement>("[data-aura-close='1']");
-    assert.ok(closeBtn, "存在简约关闭钮");
+    assert.ok(closeBtn, "存在「隐藏特效 ×」简约关闭钮");
+    assert.match(closeBtn.textContent ?? "", /隐藏特效/);
     await ui.act(async () => closeBtn.click());
     await ui.act(async () => {
       await Promise.resolve();
@@ -1341,8 +1476,14 @@ test("输入框景深细雪与分形冰霜特效：默认开启并包裹待发�
 
     assert.deepEqual(ui.host.settingsPatches, [{ composerEffect: false }]);
     assert.equal(dock.getAttribute("data-aura"), "off");
-    assert.equal(dock.querySelector("[data-composer-aura-canvas='1']"), null);
-    assert.equal(dock.querySelector("[data-aura-corners='1']"), null);
+    assert.equal(dock.querySelector("[data-vernier-cursor='1']"), null, "关闭常驻特效后停止游标动画");
+    assert.equal(dock.querySelector("[data-aura-close='1']"), null);
+
+    await ui.act(async () => {
+      ctxBtn.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
+    });
+    assert.equal(dock.getAttribute("data-inspecting"), "1", "关掉常驻特效后，悬停用量仍能呼出上方刻度尺");
+    assert.equal(dock.querySelector("[data-aura-ruler='1']")?.getAttribute("data-lit-count"), "41");
   } finally {
     await ui.close();
   }

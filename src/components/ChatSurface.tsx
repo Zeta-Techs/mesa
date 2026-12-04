@@ -42,6 +42,7 @@ import { LiveScreenPreview, StreamingMarkdown } from "./ChatLivePreview";
 import ChatModelMenu from "./ChatModelMenu";
 import type { NativeModeToggle } from "./ChatBetaBadge";
 import ChatQuotaRing from "./ChatQuotaRing";
+import { useComposerMeterPreview } from "./ComposerAura";
 import ChatPermissionBadge, { confirmPermissionChoice, effectivePermissionTier } from "./ChatPermissionBadge";
 import ChatProjectPicker, { type DirPick } from "./ChatProjectPicker";
 import ChatBranchPicker from "./ChatBranchPicker";
@@ -1921,6 +1922,11 @@ export default function ChatSurface({
   // 只认人换档：切换对话、刚打开时档位读进来都不亮（2026-10-25 用户：每切一段对话都亮很难看）
   const [fullPickSeq, setFullPickSeq] = useState(0);
   const toneFlash = useFlashOnSeq(fullPickSeq);
+  const {
+    preview: composerMeterPreview,
+    showPreview: showComposerMeter,
+    clearPreview: clearComposerMeter,
+  } = useComposerMeterPreview();
   const pickPermission = onPickLaunch
     ? (
         permission: "discuss" | "write_tree",
@@ -2231,9 +2237,17 @@ export default function ChatSurface({
         busy={generating}
         onCompact={mesaCommands.find((c) => c.cmd === "/compact")?.run ?? null}
         snapshot={contextSnapshot}
+        onMeterPreview={showComposerMeter}
+        onMeterClear={clearComposerMeter}
       />
     ) : null;
-  const quotaRing = activeQuotaProfileId ? <ChatQuotaRing profileId={activeQuotaProfileId} /> : null;
+  const quotaRing = activeQuotaProfileId ? (
+    <ChatQuotaRing
+      profileId={activeQuotaProfileId}
+      onMeterPreview={showComposerMeter}
+      onMeterClear={clearComposerMeter}
+    />
+  ) : null;
 
   const modelControl =
     (launchPickOpen || resumePickOpen || launching) && onPickLaunch ? (
@@ -2938,6 +2952,7 @@ export default function ChatSurface({
         recallHistory={recallHistory}
         tone={composerTone}
         toneFlash={toneFlash}
+        meterPreview={composerMeterPreview}
         onCyclePermission={
           (launchPickOpen || resumePickOpen) && launchPick && !readOnly ? () => void cyclePermission() : undefined
         }
