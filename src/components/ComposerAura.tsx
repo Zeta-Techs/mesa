@@ -464,8 +464,8 @@ export default function ComposerAura({
             data-aura-hover-strip="1"
             onMouseEnter={enterAura}
             onMouseLeave={leaveAura}
-            className="absolute inset-x-3 z-30 h-[20px]"
-            style={{ top: -16 }}
+            className="absolute inset-x-3 z-30 h-[18px]"
+            style={{ top: -14 }}
           >
             <button
               type="button"

@@ -303,11 +303,11 @@ export function sampleMistRidgeHeight(
   const dir = layer === "primary" ? 1 : -0.64;
   const t = timeSec * dir;
 
-  // 三重柔缓雾波：长波如山岚缓流，细波如雾缘轻颤
-  const w1 = Math.sin(localX * 0.016 + t * 0.58);
-  const w2 = Math.sin(localX * 0.039 - t * 0.88 + 1.3);
-  const w3 = Math.sin(localX * 0.088 + t * 1.24 + 2.6);
-  const mist = w1 * 0.54 + w2 * 0.32 + w3 * 0.14;
+  // 三重细密柔缓雾波：长波如山岚缓流，细波如轻纱雾缘微颤（纤薄通透，不厚重）
+  const w1 = Math.sin(localX * 0.024 + t * 0.54);
+  const w2 = Math.sin(localX * 0.058 - t * 0.84 + 1.3);
+  const w3 = Math.sin(localX * 0.128 + t * 1.18 + 2.6);
+  const mist = w1 * 0.5 + w2 * 0.34 + w3 * 0.16;
   const norm = (mist + 1) * 0.5;
 
   // 完全访问时由中心向两侧荡开的提醒轻浪
@@ -315,11 +315,11 @@ export function sampleMistRidgeHeight(
   if (surge > 0.001) {
     const distFromCenter = Math.abs(u - 0.5) * 2;
     const waveFront = Math.exp(-Math.pow((distFromCenter - sweep * 1.12) * 4.0, 2));
-    sweepBoost = surge * (0.36 + waveFront * 0.64);
+    sweepBoost = surge * (0.42 + waveFront * 0.72);
   }
 
-  const baseMin = layer === "primary" ? 1.6 : 2.6;
-  const baseAmp = layer === "primary" ? 4.2 : 5.4;
+  const baseMin = layer === "primary" ? 0.55 : 0.75;
+  const baseAmp = layer === "primary" ? 2.15 : 2.55;
   const height = (baseMin + norm * baseAmp) * calmScale * (1 + sweepBoost);
   return height * env;
 }
@@ -468,43 +468,38 @@ export function renderMesaAuraFrame(
   const sweep = palette.sweep;
   const step = Math.max(3, Math.min(6, Math.round(boxWidth / 140)));
 
-  // 1. 贴边柔和山岚薄雾漫射层（向外徐徐化开）
-  const haloHeight = (isLight ? 16 : 22) + surge * 9;
-  const haloGrad = ctx.createLinearGradient(0, horizonY - haloHeight, 0, horizonY + 2);
-  haloGrad.addColorStop(0, rgba(palette.mistGlow, 0));
-  haloGrad.addColorStop(
-    0.55,
-    rgba(palette.mistGlow, (isLight ? 0.06 : 0.09) * calmScale + surge * 0.1),
-  );
-  haloGrad.addColorStop(
-    1,
-    rgba(palette.crestMid, (isLight ? 0.16 : 0.18) * calmScale + surge * 0.16),
-  );
+  // 1. 仅在完全访问涌动期补一层克制的贴边漫射柔光，常态保持完全清透无厚晕
+  if (surge > 0.02) {
+    const haloHeight = 8 + surge * 6;
+    const haloGrad = ctx.createLinearGradient(0, horizonY - haloHeight, 0, horizonY + 1);
+    haloGrad.addColorStop(0, rgba(palette.mistGlow, 0));
+    haloGrad.addColorStop(1, rgba(palette.crestMid, (isLight ? 0.14 : 0.18) * surge));
 
-  ctx.save();
-  ctx.beginPath();
-  for (let lx = 0; lx <= boxWidth; lx += step) {
-    const x = bleedX + lx;
-    const baseY = horizonY + boxTopContourOffset(lx, boxWidth, cornerRadius);
-    const env = horizonEdgeEnvelope(lx, boxWidth, cornerRadius);
-    const y = baseY - haloHeight * (0.45 + 0.55 * env);
-    if (lx === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+    ctx.save();
+    ctx.beginPath();
+    for (let lx = 0; lx <= boxWidth; lx += step) {
+      const x = bleedX + lx;
+      const baseY = horizonY + boxTopContourOffset(lx, boxWidth, cornerRadius);
+      const env = horizonEdgeEnvelope(lx, boxWidth, cornerRadius);
+      const y = baseY - haloHeight * (0.35 + 0.65 * env);
+      if (lx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    for (let lx = boxWidth; lx >= 0; lx -= step) {
+      const x = bleedX + lx;
+      const baseY = horizonY + boxTopContourOffset(lx, boxWidth, cornerRadius);
+      ctx.lineTo(x, baseY);
+    }
+    ctx.closePath();
+    ctx.fillStyle = haloGrad;
+    ctx.fill();
+    ctx.restore();
   }
-  for (let lx = boxWidth; lx >= 0; lx -= step) {
-    const x = bleedX + lx;
-    const baseY = horizonY + boxTopContourOffset(lx, boxWidth, cornerRadius);
-    ctx.lineTo(x, baseY);
-  }
-  ctx.closePath();
-  ctx.fillStyle = haloGrad;
-  ctx.fill();
-  ctx.restore();
 
-  // 2. 远层轻纱雾带（反相慢流，营造山岚纵深）
+  // 2. 远层薄纱雾缘（极轻反相慢流，只留空气纵深不显厚）
   drawMistBand(ctx, metrics, palette, timeSec, "veil", calmScale, step);
 
-  // 3. 近层清透雾脊（柔和半透明填充 + 纤细月白/雾灰轮廓线）
+  // 3. 近层纤细雾脊（轻透微填 + 细腻月白/雾灰轮廓线）
   drawMistBand(ctx, metrics, palette, timeSec, "primary", calmScale, step);
 
   // 4. 完全访问涌动期：沿雾脊掠过的一道克制警示光弧
@@ -607,32 +602,32 @@ function drawMistBand(
   }
   ctx.closePath();
 
-  const peakH = (isPrimary ? 7.5 : 10) + surge * 4.5;
+  const peakH = (isPrimary ? 3.2 : 4.2) + surge * 3.0;
   const fillGrad = ctx.createLinearGradient(0, horizonY - peakH, 0, horizonY + 1);
   if (isPrimary) {
     fillGrad.addColorStop(
       0,
-      rgba(palette.crestCore, (isLight ? 0.26 : 0.4) * calmScale + surge * 0.22),
+      rgba(palette.crestCore, (isLight ? 0.18 : 0.24) * calmScale + surge * 0.2),
     );
     fillGrad.addColorStop(
-      0.55,
-      rgba(palette.crestMid, (isLight ? 0.16 : 0.22) * calmScale + surge * 0.14),
+      0.6,
+      rgba(palette.crestMid, (isLight ? 0.1 : 0.12) * calmScale + surge * 0.14),
     );
     fillGrad.addColorStop(
       1,
-      rgba(palette.mistGlow, (isLight ? 0.06 : 0.08) * calmScale + surge * 0.08),
+      rgba(palette.mistGlow, (isLight ? 0.03 : 0.04) * calmScale + surge * 0.06),
     );
   } else {
     fillGrad.addColorStop(
       0,
-      rgba(palette.mistGlow, (isLight ? 0.13 : 0.17) * calmScale + surge * 0.12),
+      rgba(palette.mistGlow, (isLight ? 0.06 : 0.08) * calmScale + surge * 0.1),
     );
-    fillGrad.addColorStop(1, rgba(palette.mistGlow, 0.015));
+    fillGrad.addColorStop(1, rgba(palette.mistGlow, 0.008));
   }
   ctx.fillStyle = fillGrad;
   ctx.fill();
 
-  // 雾缘柔细亮线（两端融入圆角淡出）
+  // 纤细雾缘亮线（两端融入圆角淡出，保持空气轻盈感）
   ctx.beginPath();
   for (let i = 0; i < topPoints.length; i++) {
     const [x, y] = topPoints[i];
@@ -641,15 +636,15 @@ function drawMistBand(
   }
   const strokeGrad = ctx.createLinearGradient(bleedX, 0, bleedX + boxWidth, 0);
   const midA = isPrimary
-    ? (isLight ? 0.44 : 0.72) * calmScale + surge * 0.16
-    : (isLight ? 0.18 : 0.26) * calmScale + surge * 0.12;
+    ? (isLight ? 0.36 : 0.56) * calmScale + surge * 0.22
+    : (isLight ? 0.12 : 0.17) * calmScale + surge * 0.12;
   strokeGrad.addColorStop(0, rgba(palette.crestCore, 0));
-  strokeGrad.addColorStop(0.06, rgba(palette.crestCore, midA * 0.7));
+  strokeGrad.addColorStop(0.06, rgba(palette.crestCore, midA * 0.68));
   strokeGrad.addColorStop(0.5, rgba(palette.crestCore, midA));
-  strokeGrad.addColorStop(0.94, rgba(palette.crestCore, midA * 0.7));
+  strokeGrad.addColorStop(0.94, rgba(palette.crestCore, midA * 0.68));
   strokeGrad.addColorStop(1, rgba(palette.crestCore, 0));
   ctx.strokeStyle = strokeGrad;
-  ctx.lineWidth = isPrimary ? (isLight ? 0.95 : 1.05) : 0.7;
+  ctx.lineWidth = isPrimary ? (isLight ? 0.85 : 0.9) : 0.55;
   ctx.stroke();
   ctx.restore();
 }

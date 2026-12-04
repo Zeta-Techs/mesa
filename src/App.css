@@ -2755,37 +2755,34 @@ select:focus-visible {
 }
 
 /* Mesa 输入框极简特效——山岚轻雾与微星尘（ComposerAura，2026-12-04）：
-   纯素色中性微光（不含琥珀强调色），按当前主题的 l1 / l3 与深浅底色自动贴合 */
+   纯素色中性微光（不含琥珀强调色），上沿保持轻薄通透无厚重光晕，按当前主题的 l1 / l3 与深浅底色自动贴合 */
 .ccode-composer-box[data-aura="on"] {
-  border-color: color-mix(in srgb, var(--color-l1) 16%, var(--color-composer-edge));
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.08),
-    0 -2px 14px -6px color-mix(in srgb, var(--color-l1) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-l1) 11%, var(--color-composer-edge));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
 }
 .ccode-composer-box[data-aura="on"]:focus-within {
-  border-color: color-mix(in srgb, var(--color-l1) 24%, var(--color-l4));
+  border-color: color-mix(in srgb, var(--color-l1) 18%, var(--color-l4));
 }
 [data-theme$="-light"] .ccode-composer-box[data-aura="on"] {
-  border-color: color-mix(in srgb, var(--color-l3) 26%, var(--color-composer-edge));
+  border-color: color-mix(in srgb, var(--color-l3) 18%, var(--color-composer-edge));
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.92),
-    inset 0 -1px 0 rgb(0 0 0 / 0.03),
-    0 -2px 14px -6px color-mix(in srgb, var(--color-l3) 18%, transparent);
+    inset 0 1px 0 rgb(255 255 255 / 0.9),
+    inset 0 -1px 0 rgb(0 0 0 / 0.03);
 }
 [data-theme$="-light"] .ccode-composer-box[data-aura="on"]:focus-within {
-  border-color: color-mix(in srgb, var(--color-l2) 26%, var(--color-l4));
+  border-color: color-mix(in srgb, var(--color-l2) 22%, var(--color-l4));
 }
 
 /* 框内边角极轻的玻璃折射雾纹与星尘（右上角主视觉 + 左下角轻呼应，正中文字区完全素净） */
 .ccode-aura-corners {
-  --ccode-aura-ink: color-mix(in srgb, var(--color-l1) 72%, #ffffff);
-  --ccode-aura-wash: color-mix(in srgb, var(--color-l1) 9%, transparent);
-  --ccode-aura-wash-soft: color-mix(in srgb, var(--color-l3) 5%, transparent);
+  --ccode-aura-ink: color-mix(in srgb, var(--color-l1) 70%, #ffffff);
+  --ccode-aura-wash: color-mix(in srgb, var(--color-l1) 6.5%, transparent);
+  --ccode-aura-wash-soft: color-mix(in srgb, var(--color-l3) 3.5%, transparent);
   color: var(--ccode-aura-ink);
   background:
-    radial-gradient(210px 104px at 99% 10%, var(--ccode-aura-wash) 0%, var(--ccode-aura-wash-soft) 48%, transparent 78%),
-    radial-gradient(124px 68px at 2% 94%, color-mix(in srgb, var(--color-l1) 6%, transparent) 0%, transparent 72%);
-  opacity: 0.88;
+    radial-gradient(195px 92px at 99% 10%, var(--ccode-aura-wash) 0%, var(--ccode-aura-wash-soft) 46%, transparent 76%),
+    radial-gradient(112px 62px at 2% 94%, color-mix(in srgb, var(--color-l1) 4.5%, transparent) 0%, transparent 70%);
+  opacity: 0.84;
   transition: opacity 260ms var(--ccode-motion-ease);
 }
 .ccode-aura-corners .ccode-aura-filigree-right {
