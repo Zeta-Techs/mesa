@@ -846,7 +846,8 @@ fn lanes() -> &'static (Mutex<HashMap<&'static str, Lane>>, std::sync::Condvar) 
     LANES.get_or_init(|| (Mutex::new(HashMap::new()), std::sync::Condvar::new()))
 }
 
-/// 排到号才返回；轮到之前先说一声在等谁，之后每分钟报一次还剩几个（免得更新面板两分钟没输出被当成卡住）
+/// 排到号才返回。排队提示写在同一行里（行首 \r，前端按终端语义原地改写）：前面每少一个、或正在装的换了一家就改一次，
+/// 没变化时每分钟重写一遍（免得更新面板两分钟没输出被当成卡住）；轮到时补一个换行，后面的安装输出另起一行
 struct LaneTurn(&'static str);
 
 impl Drop for LaneTurn {
@@ -867,6 +868,14 @@ fn lane_who(key: &str) -> String {
         .unwrap_or_else(|| "另一项安装".to_string())
 }
 
+/// 排队那一行的字：在等谁、前面还有几个
+fn lane_line(lane: &str, holder: Option<&str>, ahead: u64) -> String {
+    match holder {
+        Some(h) => format!("\r{} 正在用 {lane} 安装 / 更新，排队中：前面还有 {ahead} 个…", lane_who(h)),
+        None => format!("\r排队等前面的 {lane} 安装 / 更新：前面还有 {ahead} 个…"),
+    }
+}
+
 fn lane_acquire(lane: &'static str, key: &str, say: impl Fn(String)) -> LaneTurn {
     let (lock, cv) = lanes();
     let mut map = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -875,28 +884,30 @@ fn lane_acquire(lane: &'static str, key: &str, say: impl Fn(String)) -> LaneTurn
         l.next += 1;
         l.next - 1
     };
-    let mut told = false;
+    let mut shown: Option<String> = None;
+    let mut shown_at = std::time::Instant::now();
     loop {
         let l = map.entry(lane).or_default();
         if l.serving == ticket {
             l.holder = Some(key.to_string());
+            drop(map);
+            if shown.is_some() {
+                say("\n".to_string());
+            }
             return LaneTurn(lane);
         }
-        let ahead = ticket - l.serving;
-        let msg = match (&l.holder, told) {
-            (Some(h), false) => format!("{} 正在用 {lane} 安装 / 更新，排队等它装完（前面 {ahead} 个）…\n", lane_who(h)),
-            (None, false) => format!("前面还有 {ahead} 个 {lane} 安装 / 更新，排队中…\n"),
-            (_, true) => format!("仍在排队，前面还有 {ahead} 个…\n"),
-        };
-        drop(map);
-        say(msg);
-        told = true;
-        map = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let start = std::time::Instant::now();
-        while map.get(lane).is_some_and(|l| l.serving != ticket) && start.elapsed() < LANE_NOTICE_EVERY {
-            let left = LANE_NOTICE_EVERY.saturating_sub(start.elapsed());
-            map = cv.wait_timeout(map, left).unwrap_or_else(|e| e.into_inner()).0;
+        let line = lane_line(lane, l.holder.as_deref(), ticket - l.serving);
+        if shown.as_deref() != Some(line.as_str()) || shown_at.elapsed() >= LANE_NOTICE_EVERY {
+            drop(map);
+            say(line.clone());
+            shown = Some(line);
+            shown_at = std::time::Instant::now();
+            map = lock.lock().unwrap_or_else(|e| e.into_inner());
+            continue;
         }
+        // 有人装完会 notify_all；最多等到该重写提示的时候
+        let left = LANE_NOTICE_EVERY.saturating_sub(shown_at.elapsed());
+        map = cv.wait_timeout(map, left).unwrap_or_else(|e| e.into_inner()).0;
     }
 }
 
@@ -1788,6 +1799,60 @@ mod tests {
         assert_eq!(*order.lock().unwrap(), vec!["gemini", "qwen"]);
         let said = said.lock().unwrap();
         assert!(said.iter().any(|m| m.contains("Codex") && m.contains("排队")), "{said:?}");
+    }
+
+    #[test]
+    fn lane_notice_counts_down_as_queue_moves() {
+        // 2026-12-04 用户：排队时一直显示「前面 4 个」——提示原先只在开始排队和每分钟写一次
+        const LANE: &str = "test-lane-countdown";
+        // 已发出 3 个号（Codex 在装，Gemini、Qwen 在等），直接摆好队的状态，按号依次放行
+        let step = |serving: u64, holder: &str| {
+            let (lock, cv) = lanes();
+            let mut map = lock.lock().unwrap();
+            let l = map.entry(LANE).or_default();
+            l.next = l.next.max(4);
+            l.serving = serving;
+            l.holder = Some(holder.to_string());
+            cv.notify_all();
+        };
+        {
+            let (lock, _) = lanes();
+            lock.lock().unwrap().insert(LANE, Lane { next: 3, serving: 0, holder: Some("codex".into()) });
+        }
+        let said = Arc::new(Mutex::new(Vec::<String>::new()));
+        let s2 = said.clone();
+        let waiter = std::thread::spawn(move || {
+            let _t = lane_acquire(LANE, "grok", |m| s2.lock().unwrap().push(m));
+        });
+        let wait_said = |n: usize| {
+            for _ in 0..2000 {
+                if said.lock().unwrap().len() >= n {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            panic!("没等到第 {n} 条提示：{:?}", said.lock().unwrap());
+        };
+        wait_said(1);
+        step(1, "gemini");
+        wait_said(2);
+        step(2, "qwen");
+        wait_said(3);
+        // Qwen 装完，轮到这一个（模拟 LaneTurn 释放）
+        {
+            let (lock, cv) = lanes();
+            let mut map = lock.lock().unwrap();
+            let l = map.get_mut(LANE).unwrap();
+            l.serving = 3;
+            l.holder = None;
+            cv.notify_all();
+        }
+        waiter.join().unwrap();
+        let said = said.lock().unwrap();
+        let counts: Vec<&str> = said.iter().filter_map(|m| m.split("前面还有 ").nth(1)).collect();
+        assert_eq!(counts, vec!["3 个…", "2 个…", "1 个…"], "{said:?}");
+        assert!(said.iter().all(|m| m == "\n" || m.starts_with('\r')), "排队提示原地改写：{said:?}");
+        assert_eq!(said.last().map(String::as_str), Some("\n"), "轮到时换行，安装输出另起一行");
     }
 
     #[test]
