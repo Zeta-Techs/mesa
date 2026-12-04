@@ -214,7 +214,7 @@ export function buildRailQuotaItems(input: {
       row.source !== "wallet" && !row.unlimited && usedPct != null ? Math.round(usedPct) : null;
     // 预付账户钱包的 total 是「历史累计充值 + 余额」而非固定上限：
     // 若直接拿 remaining/total 画环，累计花过几万还剩 ¥4,900 会只亮 8% 的细条造成误解；
-    // 账户钱包改为仅按当前剩余余额的舒适水位画环（CNY ¥250 / USD $50 即满绿），限额密钥才按真实占比画环。
+    // 账户钱包改为仅按当前剩余余额的舒适水位画环（CNY ¥2000 / USD $50 即满绿），限额密钥才按真实占比画环。
     const walletPct = walletRingRemainPct({
       kind: "wallet",
       row,

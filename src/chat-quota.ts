@@ -73,7 +73,7 @@ export function quotaRemainPercent(usedPercent: number): number {
  * 1. 限额密钥：取真剩余比例（100 - ringUsedPct）；
  * 2. 不限额：满环 100%；
  * 3. 账户钱包有总量时：与用量页余额条保持同一剩余比例口径（有余量至少亮 1%）；
- * 4. 仅返回绝对余额、无总量时：按币种舒适基准换算为 0–100 视觉水位（USD=$50、CNY=¥250），余额为正至少亮 3%。
+ * 4. 仅返回绝对余额、无总量时：按币种舒适基准换算为 0–100 视觉水位（USD=$50、CNY=¥2000），余额为正至少亮 3%。
  */
 export function walletRingRemainPct(
   view: Extract<ChatQuotaView, { kind: "wallet" }>,
@@ -90,7 +90,7 @@ export function walletRingRemainPct(
     if (view.row.remaining <= 0) return 0;
     const refCap =
       view.row.currency === "CNY"
-        ? 250
+        ? 2000
         : view.row.currency === "TOKENS"
           ? 1_000_000
           : 50;

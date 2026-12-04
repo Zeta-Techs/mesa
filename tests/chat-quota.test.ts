@@ -272,6 +272,14 @@ test("walletRingRemainPct：限额密钥、不限额、账户钱包有/无总量
   assert.ok(walletNoTotal && walletNoTotal.kind === "wallet");
   assert.equal(walletRingRemainPct(walletNoTotal), 50);
 
+  const walletCnyHalf = resolveChatQuotaView(
+    gwProfile,
+    [],
+    [makeWalletRow({ source: "wallet", currency: "CNY", remaining: 1000, used: null, total: null })],
+  );
+  assert.ok(walletCnyHalf && walletCnyHalf.kind === "wallet");
+  assert.equal(walletRingRemainPct(walletCnyHalf), 50);
+
   const walletTinyPositive = resolveChatQuotaView(
     gwProfile,
     [],

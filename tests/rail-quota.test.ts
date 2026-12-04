@@ -126,14 +126,28 @@ test("compactWalletCaption 与高余额预付钱包环：大额缩写不截断�
         used: 55080,
         total: 60000,
       }),
+      makeWallet({
+        gatewayId: "gw-mid",
+        origin: "https://mid.example.com",
+        currency: "CNY",
+        remaining: 1000,
+        used: 9000,
+        total: 10000,
+      }),
     ],
   });
-  assert.equal(items.length, 1);
+  assert.equal(items.length, 2);
   assert.equal(items[0].kind, "wallet");
   if (items[0].kind === "wallet") {
     assert.equal(items[0].remainPct, 100);
     assert.equal(items[0].caption, "¥4.9k");
     assert.equal(items[0].tone, "ok");
+  }
+  assert.equal(items[1].kind, "wallet");
+  if (items[1].kind === "wallet") {
+    assert.equal(items[1].remainPct, 50);
+    assert.equal(items[1].caption, "¥1k");
+    assert.equal(items[1].tone, "ok");
   }
 });
 
