@@ -160,13 +160,16 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       assert.match(detailText, /不做什么：/);
       assert.match(detailText, /审稿人（只读）/);
       assert.match(detailText, /默认能自己办的事/);
-      // 2026-12-04 用户「专家团的 UI 面板看着有些复杂」：卡片只留名字、一行流程、人数，操作都在右栏；
-      // 右栏成员一行一位、点开看细节，「不做什么」只写一次
+      // 2026-12-04 用户：团卡照参考稿改成图标块 + 一行说明 + 负责人标签 + 统计行，卡上保留两个按钮；
+      // 右栏成员一行一位、点开看细节，「不做什么」只写一次，内置团右栏只留「另存为我的版本」
       const cards = Array.from(doc.querySelectorAll("[data-team-card]"));
       assert.ok(cards.length >= 6);
-      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("用这个团开项目")), "卡片上不再各带操作按钮");
-      assert.match(cards[0].textContent ?? "", /检索 → 精读 → 大纲 → 初稿 → 定稿/);
-      assert.match(cards[0].textContent ?? "", /5 位负责人 · 审稿人 · 中途要你动手 \d+ 件/);
+      assert.ok(cards.every((c) => (c.textContent ?? "").includes("用这个团开项目")), "每张团卡都有开项目按钮");
+      assert.ok(cards.every((c) => (c.textContent ?? "").includes("请进已有项目")));
+      assert.match(cards[0].textContent ?? "", /从检索到定稿，交一篇英文综述/);
+      assert.match(cards[0].textContent ?? "", /检索精读大纲初稿定稿/);
+      assert.match(cards[0].textContent ?? "", /5 位负责人 \+ 审稿人 · 要你动手 \d+ 件/);
+      assert.ok(!detailText.includes("用这个团开项目"), "内置团的开项目按钮不在右栏重复");
       assert.equal(detailText.split("不做什么").length - 1, 1, "「不做什么」只写一次");
       assert.ok(!detailText.includes("技能：lit-search"), "成员细节默认收着");
       const firstMember = detail!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
@@ -185,12 +188,11 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
         /科研论文/,
       );
 
-      // 点「用这个团开项目」：打开同一个新建项目弹框（项目页挂着），预选研究流程团与这一套（2026-12-04 两个弹框合一）
-      const activeDetail = doc.querySelector('aside[aria-label*="团说明"]')!;
-      const openBtn = Array.from(activeDetail.querySelectorAll("button")).find((b) =>
+      // 点团卡上的「用这个团开项目」：打开同一个新建项目弹框（项目页挂着），预选研究流程团与这一套（2026-12-04 两个弹框合一）
+      const openBtn = Array.from(researchCard!.querySelectorAll("button")).find((b) =>
         b.textContent?.includes("用这个团开项目"),
       );
-      assert.ok(openBtn, "详情栏应有「用这个团开项目」按钮");
+      assert.ok(openBtn, "团卡上应有「用这个团开项目」按钮");
       await act(async () => {
         openBtn!.click();
       });

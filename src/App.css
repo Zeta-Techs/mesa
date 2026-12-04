@@ -1440,6 +1440,17 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   background: var(--color-raised);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
+/* 专家团卡的图标块（2026-12-04）：强调色淡淡铺一层，跟着主题走，不用图片 */
+.ccode-team-tile {
+  background: linear-gradient(
+    145deg,
+    color-mix(in oklab, var(--color-cta) 20%, var(--color-inset)),
+    var(--color-inset)
+  );
+  border: 1px solid color-mix(in oklab, var(--color-cta) 22%, var(--color-hairline));
+  color: color-mix(in oklab, var(--color-cta) 60%, var(--color-l1));
+}
+
 /* 铺满一行的主选择（新建项目「请谁来做」）：格子高一档，与弹框输入框同高 */
 .ccode-seg-boxed.is-fill .ccode-seg-boxed-item {
   height: 2rem;

@@ -183,6 +183,26 @@ export function buildPackTeam(pack: TaskPackDto): ExpertTeamViewModel {
   };
 }
 
+/**
+ * 团卡上的一行说明（2026-12-04 团卡改成图标块 + 一行说明 + 标签 + 统计行）：
+ * 内置几套的描述本身就是流程链，卡上标签已经列了负责人，再写一遍就重复，所以另写一句「拿它做什么」。
+ */
+const BUILTIN_TEAM_TAGLINE: Record<string, string> = {
+  review: "从检索到定稿，交一篇英文综述",
+  "research-paper": "实证论文：文献、实验、分析到 IMRaD 投稿稿",
+  "data-processing": "从原始数据到结论与建议报告",
+  thesis: "毕业论文全程：开题、方法、实验到定稿",
+  "submission-rebuttal": "首投材料，或按轮次回复审稿意见",
+  "latex-paper": "把已有稿件排成能编译的 LaTeX",
+};
+
+export function teamTagline(team: Pick<ExpertTeamViewModel, "builtin" | "description">): string {
+  const line = team.builtin ? BUILTIN_TEAM_TAGLINE[team.builtin.id] : undefined;
+  if (line) return line;
+  const first = team.description.split(/[。\n]/)[0]?.trim() ?? "";
+  return first || "你保存或导入的自定义专家团";
+}
+
 /** 推荐新建项目时的默认文件夹名：去首尾空白与非法路径字符 */
 export function sanitizeProjectDirName(name: string): string {
   return name.trim().replace(/[<>:"/\\|?*]+/g, "-").replace(/\s+/g, " ");
