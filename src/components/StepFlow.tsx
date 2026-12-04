@@ -3274,7 +3274,7 @@ export default function StepFlow({
     // 完成态用实心圆（done 色圆点，渲染在下方 icon span 分支）——绿 ✓ 在一列圆点里
     // 是异类字形，且 ok-text 亮绿在暗色主题下发飘（用户实测「不好看」）
     if (node.done) return { text: "", cls: "is-done" };
-    if (node.key === flow.currentKey) return { text: num, cls: "text-cta" };
+    if (node.key === flow.currentKey) return { text: num, cls: "text-cta-pill-text" };
     return { text: num, cls: "text-l4" };
   }
 
@@ -3706,7 +3706,7 @@ export default function StepFlow({
                         onClick={() => setPaywallOnlyMissing((v) => !v)}
                         className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
                           paywallOnlyMissing
-                            ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
+                            ? "border-field bg-seg-sel font-medium text-l1"
                             : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
                         }`}
                       >
@@ -3726,7 +3726,7 @@ export default function StepFlow({
                           onClick={() => setPaywallTierFilter((cur) => (cur === tier ? "all" : tier))}
                           className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
                             active
-                              ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
+                              ? "border-field bg-seg-sel font-medium text-l1"
                               : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
                           }`}
                         >
@@ -3777,7 +3777,7 @@ export default function StepFlow({
                           title={paywallPriority.label}
                           className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
                             paywallOnlyPriority
-                              ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
+                              ? "border-field bg-seg-sel font-medium text-l1"
                               : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
                           }`}
                         >
@@ -4594,7 +4594,7 @@ export default function StepFlow({
                   onClick={() => setSyncAttach(option.id)}
                   className={`rounded-full px-2 py-0.5 text-xs ${
                     syncAttach === option.id
-                      ? "border border-cta-bd bg-cta-pill text-cta-pill-text"
+                      ? "border border-field bg-seg-sel font-medium text-l1"
                       : "bg-inset text-l3 hover:bg-hover hover:text-l1"
                   }`}
                 >
@@ -4728,7 +4728,7 @@ export default function StepFlow({
                     }
                     className={`rounded-full px-2 py-0.5 text-xs disabled:opacity-50 ${
                       on
-                        ? "border border-cta-bd bg-cta-pill text-cta-pill-text"
+                        ? "border border-field bg-seg-sel font-medium text-l1"
                         : "bg-inset text-l3 hover:bg-hover hover:text-l1"
                     }`}
                   >
@@ -4789,7 +4789,7 @@ export default function StepFlow({
                     title={o.hint}
                     className={`rounded-full px-2 py-0.5 text-xs disabled:opacity-50 ${
                       on
-                        ? "border border-cta-bd bg-cta-pill text-cta-pill-text"
+                        ? "border border-field bg-seg-sel font-medium text-l1"
                         : "bg-inset text-l3 hover:bg-hover hover:text-l1"
                     }`}
                   >
@@ -4820,7 +4820,7 @@ export default function StepFlow({
         )}
         {node.kind === "agent" && nudge && (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 pl-6" role="note">
-            <span aria-hidden="true" className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" />
+            <span aria-hidden="true" className="h-[3px] w-2.5 shrink-0 rounded-sm bg-l3" />
             <span className="min-w-0 text-xs text-l1">{nudge.text}</span>
             {nudge.action}
           </div>
@@ -4941,7 +4941,7 @@ export default function StepFlow({
                                 }
                                 className={`rounded-full px-2 py-0.5 text-xs disabled:opacity-50 ${
                                   on
-                                    ? "border border-cta-bd bg-cta-pill text-cta-pill-text"
+                                    ? "border border-field bg-seg-sel font-medium text-l1"
                                     : "bg-inset text-l3 hover:bg-hover hover:text-l1"
                                 }`}
                               >
@@ -4962,7 +4962,7 @@ export default function StepFlow({
                                 })
                               }
                               title="你自己写的答案，点击可改"
-                              className="rounded-full border border-cta-bd bg-cta-pill px-2 py-0.5 text-xs text-cta-pill-text hover:brightness-110"
+                              className="rounded-full border border-field bg-seg-sel px-2 py-0.5 text-xs font-medium text-l1 hover:brightness-105"
                             >
                               {pickedRecord && pickedRecord.status !== "legacy"
                                 ? `${DECISION_STATUS_ASK[pickedRecord.status]}：${pickedRecord.note || "（无说明）"}`

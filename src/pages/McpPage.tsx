@@ -1773,7 +1773,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                           {!done && s.href && (
                             <button
                               type="button"
-                              className="ml-1.5 text-cta hover:underline"
+                              className="ml-1.5 text-link hover:underline"
                               onClick={() => void openUrl(s.href!)}
                             >
                               打开

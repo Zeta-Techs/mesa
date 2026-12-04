@@ -3553,7 +3553,7 @@ function LiveWorkspaceReviewView({
                         );
                         setNotesOpen(true);
                       }}
-                      className="shrink-0 text-cta hover:underline"
+                      className="shrink-0 text-link hover:underline"
                     >
                       针对此项退回
                     </button>

@@ -1606,14 +1606,14 @@ export default function GatewayLibrary({
                           onClick={() => applyProviderPreset(p)}
                           className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors ${
                             active
-                              ? "border-cta bg-cta-pill font-medium text-cta-pill-text"
+                              ? "border-field bg-seg-sel font-medium text-l1"
                               : "border-hairline bg-canvas text-l2 hover:border-field hover:text-l1"
                           }`}
                         >
                           <VendorIcon
                             vendor={vendor}
                             name={shortLabel}
-                            className={active ? "size-3.5 text-cta-pill-text" : "size-3.5"}
+                            className="size-3.5"
                           />
                           <span>{shortLabel}</span>
                           {active && <Check className="size-3 shrink-0" aria-hidden="true" />}
@@ -1803,7 +1803,7 @@ export default function GatewayLibrary({
                             }
                             className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors ${
                               on
-                                ? "border-cta bg-cta-pill font-medium text-cta-pill-text"
+                                ? "border-field bg-seg-sel font-medium text-l1"
                                 : "border-hairline bg-canvas text-l2 hover:border-field hover:text-l1"
                             }`}
                           >
@@ -1915,7 +1915,7 @@ export default function GatewayLibrary({
                 <FoldMark open={showModels} />
                 <span className="flex-1 text-sm font-medium text-l1">模型目录与逐模型参数</span>
                 {models.some(modelHasPolicy) && (
-                  <span className="rounded-full bg-cta-pill px-2 py-px text-micro text-cta-pill-text">
+                  <span className="rounded-full bg-inset px-2 py-px text-micro text-l2">
                     {models.filter(modelHasPolicy).length} 个已设参数
                   </span>
                 )}
@@ -2019,7 +2019,7 @@ export default function GatewayLibrary({
                               <span className="ml-2 font-sans text-micro text-warn-text">历史失效</span>
                             )}
                             {modelHasPolicy(m) && (
-                              <span className="ml-2 rounded-full bg-cta-pill px-1.5 py-px font-sans text-micro text-cta-pill-text">已设参数</span>
+                              <span className="ml-2 rounded-full bg-inset px-1.5 py-px font-sans text-micro text-l2">已设参数</span>
                             )}
                           </span>
                           <span className={`font-sans text-micro text-l3 ${m.status === "stale" ? "" : "group-focus-within:hidden group-hover:hidden"}`}>

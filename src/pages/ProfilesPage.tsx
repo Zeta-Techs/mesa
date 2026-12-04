@@ -1251,7 +1251,7 @@ export function ProfileModal({
                 }}
                 className={`flex flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors ${
                   form.accountType === "api" && bindMode === "existing"
-                    ? "border-cta bg-[color-mix(in_oklab,var(--color-cta)_10%,var(--color-inset))] text-l1"
+                    ? "border-field bg-seg-sel/75 text-l1"
                     : "border-hairline bg-inset/70 text-l2 hover:border-field hover:bg-hover hover:text-l1"
                 }`}
               >
@@ -1260,7 +1260,7 @@ export function ProfileModal({
                   <span
                     className={`rounded-full px-1.5 py-px text-micro tabular-nums ${
                       form.accountType === "api" && bindMode === "existing" && gateways.length > 0
-                        ? "bg-cta-pill text-cta-pill-text"
+                        ? "bg-inset text-l2"
                         : "bg-canvas/70 text-l3"
                     }`}
                   >
@@ -1281,7 +1281,7 @@ export function ProfileModal({
                 }}
                 className={`flex flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors ${
                   form.accountType === "api" && bindMode === "new"
-                    ? "border-cta bg-[color-mix(in_oklab,var(--color-cta)_10%,var(--color-inset))] text-l1"
+                    ? "border-field bg-seg-sel/75 text-l1"
                     : "border-hairline bg-inset/70 text-l2 hover:border-field hover:bg-hover hover:text-l1"
                 }`}
               >
@@ -1299,7 +1299,7 @@ export function ProfileModal({
                   }}
                   className={`flex flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors ${
                     form.accountType === "official"
-                      ? "border-cta bg-[color-mix(in_oklab,var(--color-cta)_10%,var(--color-inset))] text-l1"
+                      ? "border-field bg-seg-sel/75 text-l1"
                       : "border-hairline bg-inset/70 text-l2 hover:border-field hover:bg-hover hover:text-l1"
                   }`}
                 >
@@ -1489,9 +1489,9 @@ export function ProfileModal({
                           </span>
                         </span>
                         {selected && !gwListOpen ? (
-                          <span className="shrink-0 text-micro text-cta">更换网关</span>
+                          <span className="shrink-0 text-micro text-l2">更换网关</span>
                         ) : selected ? (
-                          <Check aria-hidden="true" className="size-4 shrink-0 text-cta" />
+                          <Check aria-hidden="true" className="size-4 shrink-0 text-l1" />
                         ) : null}
                       </button>
                     </li>
@@ -2020,7 +2020,7 @@ export function ProfileModal({
                             }`}
                           >
                             <span className="truncate">{m}</span>
-                            {added && <Check aria-hidden="true" className="size-3.5 shrink-0 text-cta" />}
+                            {added && <Check aria-hidden="true" className="size-3.5 shrink-0 text-l1" />}
                           </button>
                         );
                       })
@@ -4821,7 +4821,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       count={
                         navState.kind === "running" ? (
                           <span
-                            className="inline-flex items-center gap-1 text-cta"
+                            className="inline-flex items-center gap-1 text-l2"
                             title={navState.title}
                           >
                             <RefreshCw size={11} strokeWidth={2} className="animate-spin" aria-hidden="true" />
@@ -4860,7 +4860,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                           <span className="inline-flex items-center gap-1">
                             <span
                               role="button"
-                              className="inline-flex size-[18px] items-center justify-center rounded-full bg-cta-pill text-cta-pill-text hover:brightness-110"
+                              className="inline-flex size-[18px] items-center justify-center rounded-full bg-inset text-l3 transition-colors hover:bg-seg-sel hover:text-l1"
                               title={navState.title}
                               aria-label={navState.title}
                               onPointerDown={(e) => e.stopPropagation()}
@@ -5008,7 +5008,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
           <NoticeBar tone="warn" className="my-3">
             <span className="block font-medium text-l1">连接加载失败，已保留上次成功的数据</span>
             <span className="mt-0.5 block break-words text-l3">{connectionLoadError}</span>
-            <button type="button" className="mt-1.5 text-cta hover:underline" onClick={() => void retryConnections().catch(() => {})}>重新读取连接</button>
+            <button type="button" className="mt-1.5 text-link hover:underline" onClick={() => void retryConnections().catch(() => {})}>重新读取连接</button>
           </NoticeBar>
         )}
 
@@ -5244,7 +5244,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       }
                       if (headerState.kind === "running") {
                         return (
-                          <span className="inline-flex h-8 items-center gap-1.5 px-2 text-xs text-cta" role="status">
+                          <span className="inline-flex h-8 items-center gap-1.5 px-2 text-xs text-l2" role="status">
                             <RefreshCw size={12} strokeWidth={2} className="animate-spin" aria-hidden="true" />
                             <span>{headerState.label}</span>
                           </span>
@@ -5270,7 +5270,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                             onClick={() =>
                               void navigator.clipboard.writeText(headerState.command)
                             }
-                            className="flex size-6 shrink-0 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-cta"
+                            className="flex size-6 shrink-0 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
                           >
                             ⧉
                           </button>
@@ -5285,7 +5285,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                 ? `有新版本 ${headerState.latest ?? ""}；交互式更新（${headerState.tuiPrefill}），将在终端中打开，需方向键选择`
                                 : `有新版本 ${headerState.latest ?? ""}，点击更新`
                             }
-                            className="flex h-8 items-center rounded-sm px-2 text-xs text-cta hover:bg-hover hover:brightness-125"
+                            className="flex h-7 items-center rounded-md border border-hairline px-2 text-xs text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
                           >
                             新版
                           </button>
@@ -5326,7 +5326,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                               <RefreshCw
                                 size={13}
                                 strokeWidth={2}
-                                className="shrink-0 animate-spin text-cta"
+                                className="shrink-0 animate-spin text-l3"
                                 aria-hidden="true"
                               />
                               <span className="font-medium">
@@ -5480,7 +5480,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                             disabled={continuityBusy || c.helperMissing}
                             title={c.helperMissing ? "找不到 Mesa 随包的取密钥小程序（开发版先完整构建一次）" : undefined}
                             onClick={() => void fixCodexContinuity()}
-                            className="shrink-0 rounded-sm px-2 py-0.5 text-xs text-cta hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent"
+                            className="shrink-0 rounded-md border border-field px-2 py-0.5 text-xs text-l1 transition-colors hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent"
                           >
                             {continuityBusy ? "补齐中…" : "补齐"}
                           </button>
@@ -5580,9 +5580,9 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                               // 拖着走的那行：实底浮起，免得透出底下让位的行
                               rowDrag.dragging
                                 ? "bg-raised shadow-md"
-                                : // 全局使用中的那条：整行淡强调底 + 左缘强调短条（同侧栏选中口径），照 cc-switch「使用中」
+                                : // 全局使用中的那条：轻微中性抬底，核心标记交给名字旁的「● 全局」胶囊，不再整行铺色+画彩条
                                   isGlobal
-                                  ? "bg-[color-mix(in_oklab,var(--color-cta)_8%,transparent)] shadow-[inset_2px_0_0_var(--color-cta)]"
+                                  ? "bg-hover/70 hover:bg-hover"
                                   : "hover:bg-hover/60"
                             } ${rowDrag.cls}`}
                           >
@@ -5842,7 +5842,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                     setGwLib(true);
                                   }}
                                   title={`所属网关「${gw.name}」${gwHealth.label}，点此打开网关修复`}
-                                  className={`${rowActionClass} text-warn-text`}
+                                  className={rowActionClass}
                                 >
                                   去网关修
                                 </button>
@@ -5850,7 +5850,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                               {imageGenPick && profile.gatewayId && !imageGenDone && (
                                 <button
                                   type="button"
-                                  className={`${rowActionClass} text-warn-text`}
+                                  className={rowActionClass}
                                   title={`把 ${imageGenPick} 设为出图模型（左栏「出图模型」），Agent 画图时用它；这条连接本身不动，用不上了可在 ⋯ 里删除`}
                                   onClick={() => void convertToImageGen(profile.gatewayId!, imageGenPick)}
                                 >
@@ -5860,7 +5860,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                               {showCatalogSyncAction(profile) && (
                                   <button
                                     type="button"
-                                    className={`${rowActionClass} text-warn-text`}
+                                    className={rowActionClass}
                                     disabled={syncingCatalogId === profile.id}
                                     title="目录超过 7 天未刷新。绑定模型不在目录时请点编辑勾选，刷新清不掉。"
                                     onClick={() => void refreshGatewayCatalog(profile)}

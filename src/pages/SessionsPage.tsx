@@ -2168,7 +2168,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                                 className="flex w-full items-center gap-1.5 rounded-sm px-2 py-1 text-left text-xs hover:bg-hover"
                               >
                                 <span
-                                  className={`w-3 shrink-0 text-cta ${on ? "" : "opacity-0"}`}
+                                  className={`w-3 shrink-0 text-l1 ${on ? "" : "opacity-0"}`}
                                 >
                                   ✓
                                 </span>
@@ -2568,7 +2568,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                         }}
                         title="已保留（点击取消）"
                         aria-label="已保留（点击取消）"
-                        className="flex shrink-0 items-center rounded-sm px-0.5 text-cta hover:text-l1"
+                        className="flex shrink-0 items-center rounded-sm px-0.5 text-l2 hover:text-l1"
                       >
                         <Bookmark size={12} strokeWidth={1.9} aria-hidden="true" />
                       </button>

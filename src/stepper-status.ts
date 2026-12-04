@@ -69,8 +69,8 @@ export function stepperStatusText(
       return null;
     case "active":
       if (opts.attention === "confirm") return { text: "等你确认", tone: "text-warn-text" };
-      if (opts.attention === "done") return { text: "等你查看", tone: "text-cta" };
-      return { text: "进行中", tone: "text-cta" };
+      if (opts.attention === "done") return { text: "等你查看", tone: "text-cta-pill-text" };
+      return { text: "进行中", tone: "text-cta-pill-text" };
     case "review":
       // 待评审但上游又保存了这一版没用上的内容（2026-11-11 HER 大纲补料回来）：先跟进再评审，写「待跟进」
       return opts.staleUpstream

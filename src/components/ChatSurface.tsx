@@ -3174,12 +3174,7 @@ function NativePlanReadyCard({
       data-acp-plan-bar="1"
       className="relative mb-3 overflow-hidden rounded-xl border border-composer-edge bg-composer shadow-[0_8px_24px_-12px_rgb(0_0_0/0.42)]"
     >
-      <div
-        aria-hidden="true"
-        className="h-px bg-gradient-to-r from-cta/45 via-cta/15 to-transparent"
-      />
       <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
-        <span className="h-0.5 w-2.5 shrink-0 rounded-full bg-cta" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <div className="text-xs font-medium text-l1">
             {agentLabel} 写好了方案，等你决定要不要开工
@@ -3199,14 +3194,14 @@ function NativePlanReadyCard({
             }}
             className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-micro transition-colors disabled:opacity-45 ${
               annotateOpen
-                ? "border-cta/40 bg-cta/12 text-cta-pill-text"
+                ? "border-field bg-seg-sel text-l1"
                 : "border-hairline bg-canvas/70 text-l2 hover:border-field hover:bg-hover hover:text-l1"
             }`}
           >
             <MessageSquarePlus size={12} aria-hidden="true" />
             <span>{annotateOpen ? "收起批注" : "逐段批注"}</span>
             {annotations.length > 0 && (
-              <span className="ml-0.5 rounded-full border border-cta/30 bg-cta/12 px-1.5 font-mono text-micro text-cta-pill-text">
+              <span className="ml-0.5 rounded-full border border-hairline bg-inset px-1.5 font-mono text-micro text-l2">
                 {annotations.length}
               </span>
             )}
@@ -3282,7 +3277,7 @@ function NativePlanReadyCard({
           {annotations.length > 0 && (
             <div
               data-plan-annotations="1"
-              className="mt-2 rounded-lg border border-cta/30 bg-composer px-2.5 py-2 text-xs"
+              className="mt-2 rounded-lg border border-hairline bg-composer px-2.5 py-2 text-xs"
             >
               <div className="mb-1 flex items-center gap-2">
                 <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>

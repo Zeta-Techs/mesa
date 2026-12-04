@@ -2339,7 +2339,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                                 {selected && (
                                   <span
                                     aria-hidden="true"
-                                    className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-cta"
+                                    className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-l2"
                                   />
                                 )}
                                 {(() => {
@@ -2348,7 +2348,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                                     <Icon
                                       size={15}
                                       strokeWidth={1.7}
-                                      className={selected ? "text-nav-accent" : "text-l3"}
+                                      className={selected ? "text-l1" : "text-l3"}
                                       aria-hidden="true"
                                     />
                                   );
@@ -2410,7 +2410,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                                           void openOptimizeReview(skill);
                                         }}
                                         title="终端里的 Agent 改过这个技能：看改前改后，保留或撤回"
-                                        className="shrink-0 rounded-full bg-cta-pill px-2 py-0.5 text-micro font-medium text-cta-pill-text hover:brightness-105"
+                                        className="shrink-0 rounded-full border border-field bg-inset px-2 py-0.5 text-micro font-medium text-l1 transition-colors hover:bg-hover"
                                       >
                                         看优化改动
                                       </button>
@@ -2802,7 +2802,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                       }
                       className={`flex h-8.5 items-center gap-2 rounded-lg border px-2.5 text-xs transition-colors disabled:opacity-50 ${
                         enabled
-                          ? "border-cta-bd bg-inset/80 font-medium text-l1"
+                          ? "border-field bg-seg-sel/70 font-medium text-l1"
                           : notInstalled
                             ? "border-hairline bg-canvas/50 text-l4 hover:bg-inset/60 hover:text-l3"
                             : "border-hairline bg-canvas/70 text-l3 hover:bg-inset/60 hover:text-l1"

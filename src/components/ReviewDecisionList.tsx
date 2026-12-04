@@ -523,7 +523,7 @@ export default function ReviewDecisionList({
                     ? `定位到 ${resolved.rel}（第 ${jump.line} 行）`
                     : `打开 ${resolved.rel}`
                 }
-                className="rounded-sm bg-inset px-1 font-mono text-micro text-cta underline decoration-dotted underline-offset-2 hover:opacity-80"
+                className="rounded-sm bg-inset px-1 font-mono text-micro text-link underline decoration-dotted underline-offset-2 hover:opacity-80"
               >
                 {jump.label}
               </button>
@@ -696,7 +696,7 @@ export default function ReviewDecisionList({
                     onClick={() => setSeverityFilter("all")}
                     className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
                       severityFilter === "all"
-                        ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
+                        ? "border-field bg-seg-sel font-medium text-l1"
                         : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
                     }`}
                   >
@@ -712,7 +712,7 @@ export default function ReviewDecisionList({
                       onClick={() => setSeverityFilter(active ? "all" : sev)}
                       className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
                         active
-                          ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
+                          ? "border-field bg-seg-sel font-medium text-l1"
                           : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
                       }`}
                     >
@@ -729,7 +729,7 @@ export default function ReviewDecisionList({
                   onClick={() => setSourceFilter("all")}
                   className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
                     sourceFilter === "all"
-                      ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
+                      ? "border-field bg-seg-sel font-medium text-l1"
                       : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
                   }`}
                 >
@@ -744,7 +744,7 @@ export default function ReviewDecisionList({
                       onClick={() => setSourceFilter(active ? "all" : tag)}
                       className={`rounded-full border px-2 py-0.5 font-mono text-micro transition-colors ${
                         active
-                          ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
+                          ? "border-field bg-seg-sel font-medium text-l1"
                           : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
                       }`}
                     >
@@ -778,7 +778,7 @@ export default function ReviewDecisionList({
                     ? `把其余 ${counts.open} 条未决定条目全部标记为接受`
                     : `只把当前筛选结果里的 ${filteredOpen.length} 条未决定条目标记为接受`
                 }
-                className="ml-auto shrink-0 rounded-sm border border-field bg-strip px-2 py-0.5 text-micro text-l2 transition-colors hover:border-cta-bd hover:bg-cta-pill hover:text-cta-pill-text disabled:opacity-50"
+                className="ml-auto shrink-0 rounded-sm border border-field bg-strip px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
               >
                 {acceptingBatch
                   ? "接受中…"
@@ -1018,7 +1018,7 @@ export default function ReviewDecisionList({
                         aria-expanded={isEditing}
                         className={`rounded-sm border px-2 py-0.5 text-micro transition-colors disabled:opacity-50 ${
                           isEditing || (isRevising && item.verdict === "修改")
-                            ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
+                            ? "border-field bg-seg-sel font-medium text-l1"
                             : "border-field bg-strip text-l2 hover:bg-hover hover:text-l1"
                         }`}
                       >

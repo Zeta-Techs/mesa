@@ -3235,7 +3235,7 @@ select:focus-visible {
   background-color: var(--color-composer);
   border: 1px solid var(--color-composer-edge);
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-cta) 28%, rgb(255 255 255 / 0.06)),
+    inset 0 1px 0 rgb(255 255 255 / 0.07),
     0 4px 16px rgb(0 0 0 / 0.14);
   animation: ccode-pop 150ms var(--ccode-motion-ease);
 }
@@ -3245,7 +3245,7 @@ select:focus-visible {
 }
 [data-theme$="-light"] .ccode-decision-card {
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-cta) 26%, rgb(255 255 255 / 0.9)),
+    inset 0 1px 0 rgb(255 255 255 / 0.9),
     0 3px 12px rgb(15 23 42 / 0.05);
 }
 [data-theme$="-light"] .ccode-decision-card[data-tone="error"] {

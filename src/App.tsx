@@ -695,7 +695,7 @@ function RailLauncher({
               size={16}
               strokeWidth={1.6}
               aria-hidden="true"
-              className={open || activeToolItem ? "text-nav-accent" : ""}
+              className={open || activeToolItem ? "text-l1" : ""}
             />
             {appUpdateVersion && (
               <span
@@ -728,7 +728,7 @@ function RailLauncher({
               size={15}
               strokeWidth={1.6}
               aria-hidden="true"
-              className={`shrink-0 ${open || activeToolItem ? "text-nav-accent" : "text-l2"}`}
+              className={`shrink-0 ${open || activeToolItem ? "text-l1" : "text-l2"}`}
             />
             <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
               <span className="text-sm font-medium text-l1">设置与工具</span>
@@ -889,7 +889,7 @@ function RailLauncher({
                         size={15}
                         strokeWidth={1.6}
                         aria-hidden="true"
-                        className={`shrink-0 ${active ? "text-nav-accent" : "text-l3"}`}
+                        className={`shrink-0 ${active ? "text-l1" : "text-l3"}`}
                       />
                       <span className="min-w-0 flex-1 truncate">{n.label}</span>
                       {active ? (
@@ -897,7 +897,7 @@ function RailLauncher({
                           size={14}
                           strokeWidth={2.2}
                           aria-hidden="true"
-                          className="shrink-0 text-cta-pill-text"
+                          className="shrink-0 text-l2"
                         />
                       ) : (
                         shortcut && (
@@ -2765,7 +2765,7 @@ function App() {
                       <NAV_ICONS.workbench
                         size={15}
                         strokeWidth={1.5}
-                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} ${page === "workbench" ? "text-nav-accent" : "text-l2"}`}
+                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} ${page === "workbench" ? "text-l1" : "text-l2"}`}
                         aria-hidden="true"
                       />
                       {!collapsed && <span className="truncate">专家团</span>}
@@ -2789,7 +2789,7 @@ function App() {
                       <NAV_ICONS.sessions
                         size={15}
                         strokeWidth={1.5}
-                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} ${page === "sessions" ? "text-nav-accent" : "text-l2"}`}
+                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} ${page === "sessions" ? "text-l1" : "text-l2"}`}
                         aria-hidden="true"
                       />
                       {!collapsed && <span className="truncate">对话管理</span>}
@@ -2819,7 +2819,7 @@ function App() {
                           size={15}
                           strokeWidth={1.5}
                           aria-hidden="true"
-                          className={page === "workspaces" ? "text-nav-accent" : "text-l3"}
+                          className={page === "workspaces" ? "text-l1" : "text-l3"}
                         />
                       </button>
                     </RailTooltip>
@@ -3161,7 +3161,7 @@ function App() {
                 <RunCaret state="confirm" decorative />
                 <button
                   type="button"
-                  className="min-w-0 text-left text-sm text-l1 transition-colors hover:text-cta"
+                  className="min-w-0 text-left text-sm text-l1 transition-colors hover:underline"
                   onClick={() => {
                     setPage("terminal");
                     setFocusTabReq(confirmHint.tabId);

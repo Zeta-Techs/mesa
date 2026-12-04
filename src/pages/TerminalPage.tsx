@@ -5288,7 +5288,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             <button
                               type="button"
                               onClick={() => switchSurface("chat")}
-                              className="h-6 rounded-md bg-cta px-2 text-xs font-medium text-cta-ink hover:opacity-90"
+                              className="h-6 rounded-md bg-cta px-2 text-xs font-medium text-cta-text hover:opacity-90"
                             >
                               回聊天
                             </button>
@@ -5717,7 +5717,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               className="group relative w-1.5 shrink-0 cursor-col-resize"
             >
               {/* 平时透明极细（w-0.5），悬停才显色（waveterm 手法）；外层 w-1.5 只是抓取热区，拖拽逻辑不变 */}
-              <span className="absolute inset-y-0 left-0.5 w-0.5 bg-transparent transition-colors group-hover:bg-cta" />
+              <span className="absolute inset-y-0 left-0.5 w-0.5 bg-transparent transition-colors group-hover:bg-field" />
             </div>
           )}
         </div>
@@ -5755,7 +5755,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           className="group relative w-1.5 shrink-0 cursor-col-resize"
         >
           {/* 平时透明极细（w-0.5），悬停才显色（waveterm 手法）；外层 w-1.5 只是抓取热区，拖拽逻辑不变 */}
-          <span className="absolute inset-y-0 left-0.5 w-0.5 bg-transparent transition-colors group-hover:bg-cta" />
+          <span className="absolute inset-y-0 left-0.5 w-0.5 bg-transparent transition-colors group-hover:bg-field" />
         </div>
       )}
       <div
@@ -6116,7 +6116,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                       onPointerDown={startFilesTreeResize}
                       className="group absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize"
                     >
-                      <span className="absolute inset-y-0 left-[3px] w-0.5 bg-transparent transition-colors group-hover:bg-cta" />
+                      <span className="absolute inset-y-0 left-[3px] w-0.5 bg-transparent transition-colors group-hover:bg-field" />
                     </div>
                   )}
                   <FileTree

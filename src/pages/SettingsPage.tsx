@@ -1018,7 +1018,7 @@ function HotkeyCapture({
         onClick={() => setCapturing(id)}
         className={`inline-flex h-7 min-w-14 shrink-0 items-center justify-center rounded-md border px-2 font-mono ${
           listening
-            ? "border-cta-bd bg-inset text-cta"
+            ? "border-cta-bd bg-inset text-cta-pill-text"
             : conflict || clashWith
               ? "border-err-text/50 text-err-text"
               : value === ""
@@ -4968,7 +4968,7 @@ export default function SettingsPage({
                       <Icon
                         aria-hidden="true"
                         strokeWidth={1.6}
-                        className={`h-4 w-4 shrink-0 ${activeSection === id ? "text-nav-accent" : "text-l3"}`}
+                        className={`h-4 w-4 shrink-0 ${activeSection === id ? "text-l1" : "text-l3"}`}
                       />
                       <span className="min-w-0 truncate">{label}</span>
                       {id === "update" && appUpdate && (

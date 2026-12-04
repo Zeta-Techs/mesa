@@ -41,7 +41,7 @@ export const ChatCardReplyContext = createContext<((text: string) => Promise<str
 const DISPLAY_SHELL =
   "ccode-well my-3 rounded-xl border border-hairline p-4 shadow-[inset_0_1px_0_rgb(255_255_255/0.035)]";
 const INTERACT_SHELL =
-  "my-3 rounded-xl border border-composer-edge bg-composer p-4 shadow-[inset_0_1px_0_color-mix(in_srgb,var(--color-cta)_26%,rgb(255_255_255/0.06)),0_4px_16px_rgb(0_0_0/0.12)]";
+  "my-3 rounded-xl border border-composer-edge bg-composer p-4 shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_4px_16px_rgb(0_0_0/0.12)]";
 const PRIMARY_BTN =
   "inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] transition-all hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45";
 const SEC_BTN =
@@ -147,7 +147,7 @@ function CompareCard({ spec }: { spec: CompareCardSpec }) {
             {spec.rows.map((row, ri) => (
               <tr
                 key={ri}
-                className={row.recommended ? "bg-cta/8" : undefined}
+                className={row.recommended ? "bg-hover/80" : undefined}
               >
                 {row.cells.map((cell, ci) => (
                   <td
@@ -167,8 +167,8 @@ function CompareCard({ spec }: { spec: CompareCardSpec }) {
         </table>
       </div>
       {spec.recommendation && (
-        <div className="mt-3 flex items-stretch gap-2.5 rounded-lg border border-cta/30 bg-cta/10 px-3 py-2.5">
-          <span className="w-0.5 shrink-0 rounded-full bg-cta" aria-hidden="true" />
+        <div className="mt-3 flex items-stretch gap-2.5 rounded-lg border border-hairline bg-canvas/55 px-3 py-2.5">
+          <span className="w-0.5 shrink-0 rounded-full bg-l3" aria-hidden="true" />
           <div className="min-w-0">
             <div className="text-xs font-semibold text-l1">{spec.recommendation.title}</div>
             {spec.recommendation.body && (
@@ -641,7 +641,6 @@ function QuizCard({ spec }: { spec: QuizCardSpec }) {
       <section className={INTERACT_SHELL} data-mesa-card="quiz" aria-label={spec.title ?? "小测验"}>
         <header className="mb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
             <span className="text-sm font-semibold text-l1">{spec.title ?? "自测完成"}</span>
           </div>
           <span className="rounded-full bg-ok px-2 py-0.5 font-mono text-micro font-medium tabular-nums text-ok-text">
@@ -671,7 +670,6 @@ function QuizCard({ spec }: { spec: QuizCardSpec }) {
     <section className={INTERACT_SHELL} data-mesa-card="quiz" aria-label={spec.title ?? "小测验"}>
       <header className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
           <HelpCircle size={13} strokeWidth={1.8} className="text-l3" aria-hidden="true" />
           <span className="text-sm font-semibold text-l1">{spec.title ?? "概念速测"}</span>
         </div>
@@ -782,10 +780,9 @@ function FormCard({ spec }: { spec: FormCardSpec }) {
       <header className="mb-3 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
             <span className="text-sm font-semibold text-l1">{spec.title}</span>
           </div>
-          {spec.subtitle && <div className="mt-0.5 pl-4 text-xs text-l3">{spec.subtitle}</div>}
+          {spec.subtitle && <div className="mt-0.5 text-xs text-l3">{spec.subtitle}</div>}
         </div>
         <span className="shrink-0 text-micro text-l3">{submitted ? "已回传" : "等你选择"}</span>
       </header>
@@ -808,7 +805,7 @@ function FormCard({ spec }: { spec: FormCardSpec }) {
                         onClick={() => setValues((prev) => ({ ...prev, [field.id]: opt.value }))}
                         className={`flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors ${
                           selected
-                            ? "border-cta/40 bg-cta/12"
+                            ? "border-field bg-hover"
                             : "border-hairline bg-canvas/50 hover:border-field hover:bg-hover"
                         }`}
                       >
@@ -856,7 +853,7 @@ function FormCard({ spec }: { spec: FormCardSpec }) {
                         }
                         className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors ${
                           on
-                            ? "border-cta/40 bg-cta/12 font-medium text-cta-pill-text"
+                            ? "border-field bg-seg-sel font-medium text-l1"
                             : "border-hairline bg-transparent text-l2 hover:bg-hover hover:text-l1"
                         }`}
                       >

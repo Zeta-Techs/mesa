@@ -336,7 +336,7 @@ export function MenuSelect({
                     {item.icon}
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
                     {selected && (
-                      <Check size={13} strokeWidth={2.2} className="shrink-0 text-cta" aria-hidden="true" />
+                      <Check size={13} strokeWidth={2.2} className="shrink-0 text-l1" aria-hidden="true" />
                     )}
                   </button>
                 </li>
@@ -1053,7 +1053,7 @@ export function PaneNav({
         }`}
       >
         {/* 平时透明，悬停 / 拖动 / 键盘聚焦才显色（同运行页右栏把手） */}
-        <span className="absolute inset-y-0 left-[3px] w-0.5 bg-transparent transition-colors group-hover:bg-cta group-focus-visible:bg-cta group-active:bg-cta" />
+        <span className="absolute inset-y-0 left-[3px] w-0.5 bg-transparent transition-colors group-hover:bg-field group-focus-visible:bg-l3 group-active:bg-l3" />
       </div>
     </div>
   );
