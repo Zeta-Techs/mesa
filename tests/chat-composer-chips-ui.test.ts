@@ -854,27 +854,32 @@ test("输入框「+ → 引用项目文件」：弹层列最近改过的文件�
   }
 });
 
-test("输入框嵌套托槽与长文：支持顶槽/左下权限/右下模型（无竖线分隔）；换行不重建框；超出高度给渐隐和「展开」，Esc 收回", async () => {
+test("输入框单排紧凑结构与长文：框内仅留「+ · 正文 · 发送」无嵌套托槽，控件稳贴框下；聚焦无蓝框；换行不重建框；超出高度给渐隐和「展开」，Esc 收回", async () => {
   const ui = await mount();
   try {
     await ui.render(
       ui.h(ui.Composer, {
         onSend: async () => null,
         cwd: "/proj",
-        topDock: ui.h("span", { "data-testid": "dock-item" }, "Ccode · main"),
-        bottomLeft: ui.h("span", { "data-testid": "perm-slot" }, "完全访问"),
-        bottomRight: ui.h("span", { "data-testid": "model-slot" }, "gpt-5"),
+        footer: ui.h(
+          "div",
+          { "data-composer-footer": "1" },
+          ui.h("span", { "data-testid": "perm-slot" }, "完全访问"),
+          ui.h("span", { "data-testid": "project-slot" }, "Ccode · main"),
+          ui.h("span", { "data-testid": "model-slot" }, "gpt-5"),
+        ),
       }),
     );
     const card = ui.el.querySelector(".ccode-composer-box")!;
-    assert.equal(card.getAttribute("data-has-dock"), "1", "传入 topDock 时启用外槽内卡嵌套形态");
-    assert.ok(card.querySelector(".ccode-composer-inner"), "渲染内嵌输入卡容器");
-    const dock = card.querySelector('[data-composer-dock="1"]')!;
-    assert.ok(dock, "传入 topDock 时渲染输入卡顶槽");
-    assert.match(dock.textContent ?? "", /Ccode · main/);
-    assert.ok(card.querySelector('[data-slot="add"] [data-testid="perm-slot"]'), "左下权限槽紧贴 + 按钮");
-    assert.equal(card.querySelector('[data-slot="add"] .w-px'), null, "+ 右侧不画竖线分隔");
-    assert.ok(card.querySelector('[data-slot="send"] [data-testid="model-slot"]'), "右下模型槽紧贴发送钮");
+    assert.equal(card.getAttribute("data-has-dock"), null, "回归单层紧凑输入框，不再套外槽");
+    assert.equal(card.querySelector(".ccode-composer-inner"), null, "不再渲染内嵌双层卡");
+    assert.ok(card.querySelector(".ccode-composer-row"), "框内保持「+ · 正文 · 发送」单排结构");
+    assert.ok(card.querySelector('[data-slot="add"]'), "左侧保留 + 入口");
+    assert.ok(card.querySelector('[data-slot="send"]'), "右侧保留发送块");
+    const footer = ui.el.querySelector('[data-composer-footer="1"]')!;
+    assert.ok(footer, "控件行紧贴在输入框正下方渲染");
+    assert.equal(card.contains(footer), false, "控件行位于输入框外下方而非框内");
+    assert.match(footer.textContent ?? "", /完全访问.*Ccode · main.*gpt-5/);
 
     // 聚焦无蓝色边框回归检查（App.css 中所有 .ccode-composer-box:focus-within 块不得引用 --color-cta）
     const appCss = readFileSync(new URL("../src/App.css", import.meta.url), "utf8");

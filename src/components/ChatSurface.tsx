@@ -351,6 +351,7 @@ export default function ChatSurface({
   specialScreen = null,
   metaSlots = null,
   hasStatusBar = false,
+  showStatusMeta = true,
   git = null,
   onOpenGit,
   onEmptySlideChange,
@@ -557,7 +558,9 @@ export default function ChatSurface({
   metaSlots?: { left: HTMLElement | null; right: HTMLElement | null } | null;
   /** 外层当前挂载了聊天底部状态栏：非空态首帧等待 metaSlots 挂好时不回退画内联 footer，避免切会话跳动 40px */
   hasStatusBar?: boolean;
-  /** 当前工作目录的 git 状态摘要：方案 C 双层输入台顶部停靠条显示分支与改动行数 */
+  /** 是否在框下控件行展示分支改动与上下文/额度指示（随「设置 → 外观 → 底部状态栏」联动；权限、项目、新对话分支与模型始终保留） */
+  showStatusMeta?: boolean;
+  /** 当前工作目录的 git 状态摘要：对话中在框下左侧显示分支与改动行数 */
   git?: GitSummary | null;
   onOpenGit?: () => void;
   /** 空态沉底滑动中（260ms）通知外层暂隐状态栏自身元素，由滑动中的底栏落地无缝交接 */
@@ -2033,10 +2036,10 @@ export default function ChatSurface({
         }
       : null;
 
-  // Mesa 嵌套托槽输入台：顶槽放工作目录/分支改动 | 上下文/余量；内卡左下放「+ · 权限」，右下放「模型 · 发送块」
+  // Mesa 经典框下控件行（统一贴在输入框正下方）：左「权限 · 项目 · 分支/改动」，右「上下文 · 额度 · 模型」
   const metaSlotted = !emptyLayout && !slidingFromEmpty && Boolean(metaSlots?.left && metaSlots?.right);
   const gitChip =
-    !showProjectPicker && git?.isRepo ? (
+    showStatusMeta && !showProjectPicker && git?.isRepo ? (
       <button
         type="button"
         onClick={onOpenGit}
@@ -2085,8 +2088,9 @@ export default function ChatSurface({
         align="left"
       />
     ) : null;
-  const dockLeft = (
+  const metaLeft = (
     <>
+      {permissionControl}
       {showProjectPicker && cwd ? (
         <>
           <ChatProjectPicker
@@ -2150,12 +2154,6 @@ export default function ChatSurface({
           允许修改
         </button>
       )}
-    </>
-  );
-  const metaLeft = (
-    <>
-      {dockLeft}
-      {permissionControl}
     </>
   );
   // 「模型 · 思考」菜单 + 当前账号订阅余量/网关余额静默单环 + 居中/滑动期常显上下文饼盘
@@ -2298,18 +2296,13 @@ export default function ChatSurface({
         }
       />
     ) : null;
-  const dockRight = (
+  const metaRight = (
     <>
       {launchPick?.autoNote && (
         <span className="shrink-0 animate-pulse-brief text-micro text-l4">{launchPick.autoNote}</span>
       )}
-      {inlineContextRing}
-      {quotaRing}
-    </>
-  );
-  const metaRight = (
-    <>
-      {dockRight}
+      {showStatusMeta ? inlineContextRing : null}
+      {showStatusMeta ? quotaRing : null}
       {modelControl}
     </>
   );
@@ -2913,24 +2906,22 @@ export default function ChatSurface({
         }
         // Claude 猜的下一句：只在它停在输入框、没有等你决定的事时给（生成中屏上那行是排队提示，不是建议）
         suggestion={running && !generating && !decision ? promptSuggestion : null}
-        // Mesa 嵌套托槽输入台：顶槽工作上下文/用量，内卡左下「+ · 权限」，右下「模型 · 发送块」
-        topDock={
-          !metaSlotted && !hasStatusBar ? (
-            <>
-              <div className="flex min-w-0 items-center gap-1.5 leading-[18px]">{dockLeft}</div>
-              <div className="flex min-w-0 shrink-0 items-center gap-1.5 leading-[18px]">{dockRight}</div>
-            </>
-          ) : null
-        }
-        bottomLeft={!metaSlotted && !hasStatusBar ? permissionControl : null}
-        bottomRight={!metaSlotted && !hasStatusBar ? modelControl : null}
+        // Mesa 经典单排输入框 + 框下统一控件行：左「权限 · 项目 · 分支/改动」，右「上下文 · 额度 · 模型」
         footer={
-          !hasStatusBar || metaSlotted ? null : slidingFromEmpty ? (
-            <div className="ccode-chat-column mx-auto flex h-full w-full min-w-0 items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-0.5 leading-[18px]">{metaLeft}</div>
-              <div className="flex min-w-0 shrink items-center gap-1.5 leading-[18px]">{metaRight}</div>
+          metaSlotted ? null : slidingFromEmpty && hasStatusBar ? (
+            <div className="ccode-chat-column mx-auto flex h-full w-full min-w-0 items-center justify-between gap-3 px-0.5">
+              <div className="flex min-w-0 items-center gap-2 leading-[18px]">{metaLeft}</div>
+              <div className="flex min-w-0 shrink-0 items-center gap-2 leading-[18px]">{metaRight}</div>
             </div>
-          ) : null
+          ) : (
+            <div
+              data-composer-footer="1"
+              className="mt-1.5 flex h-7 min-w-0 items-center justify-between gap-3 px-0.5"
+            >
+              <div className="flex min-w-0 items-center gap-2 leading-[18px]">{metaLeft}</div>
+              <div className="flex min-w-0 shrink-0 items-center gap-2 leading-[18px]">{metaRight}</div>
+            </div>
+          )
         }
         floatingFooter={hasStatusBar && slidingFromEmpty}
         onEmptySlideSettled={() => setSlidingFromEmpty(false)}

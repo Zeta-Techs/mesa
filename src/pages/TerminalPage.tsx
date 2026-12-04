@@ -5352,9 +5352,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         onAsideRequestClose={closeRightPanel}
                         onAsideStateChange={(summary) => reportChatAsideState(t.id, summary)}
                         searchRequest={chatSearchByTab[t.id] ?? 0}
-                        // 方案 C 双层一体化输入台：聊天态不再外挂 TerminalStatusBar，项目 / git / 权限 / 上下文 / 模型全收进输入台内部
+                        // Mesa 经典单排输入框 + 框下统一控件行：聊天态不外挂底部状态栏，避免开聊后底栏下掉；
+                        // 「设置 → 外观 → 底部状态栏」开关控制是否显示分支改动与上下文/额度指示，权限/项目/模型始终留在框下
                         metaSlots={null}
                         hasStatusBar={false}
+                        showStatusMeta={appSettings?.statusBar ?? true}
                         git={t.id === focusedId && !(reader && readerTabId === t.id) && gitTotals?.isRepo ? gitTotals : null}
                         onOpenGit={() => openRightModule("git")}
                         messages={forkChatMessages(
