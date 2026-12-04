@@ -225,6 +225,7 @@ export default function RailQuotaStrip({
     key: string;
     x: number;
     y: number;
+    placement: "above" | "right";
     pinned: boolean;
   } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -252,13 +253,23 @@ export default function RailQuotaStrip({
 
   useEffect(() => () => clearTimers(), [clearTimers]);
 
-  const anchorFor = (el: HTMLElement) => {
+  const anchorFor = (el: HTMLElement): { x: number; y: number; placement: "above" | "right" } => {
     const rect = el.getBoundingClientRect();
-    const railRect = stripRef.current?.getBoundingClientRect();
-    const x = (railRect ? railRect.right : rect.right) + 8;
-    // 以触发项底部对齐向上展开，保证浮层稳稳落在视口内
+    const stripRect = stripRef.current?.getBoundingClientRect();
+    if (!collapsed && stripRect) {
+      // 展开侧栏（圆环横排）：卡片稳稳停在圆环条正上方，左缘与侧栏内边距对齐；
+      // 鼠标从任一圆环直往上挪即可进入卡片，绝不跨过旁边其他圆环
+      const maxLeft = Math.max(8, window.innerWidth - 280);
+      return {
+        x: Math.min(maxLeft, Math.max(8, stripRect.left)),
+        y: stripRect.top,
+        placement: "above",
+      };
+    }
+    // 图标侧栏（圆环竖排）：保持在侧栏右侧弹出，往右挪直进卡片
+    const x = (stripRect ? stripRect.right : rect.right) + 6;
     const y = Math.min(window.innerHeight - 12, Math.max(240, rect.bottom + 8));
-    return { x, y };
+    return { x, y, placement: "right" };
   };
 
   const handleEnterItem = (key: string, el: HTMLButtonElement) => {
@@ -266,7 +277,7 @@ export default function RailQuotaStrip({
     if (activePopover) {
       const pos = anchorFor(el);
       setActivePopover((cur) =>
-        cur ? { key, x: pos.x, y: pos.y, pinned: cur.pinned } : { key, ...pos, pinned: false },
+        cur ? { key, ...pos, pinned: cur.pinned } : { key, ...pos, pinned: false },
       );
       return;
     }
@@ -341,6 +352,15 @@ export default function RailQuotaStrip({
     activeItem && activeItem.kind === "wallet"
       ? walletPopoverDetail(activeItem.row, now, hideWallet)
       : null;
+  const activeShowHost =
+    Boolean(activeWalletDetail?.host) &&
+    !activeItem?.title.toLowerCase().includes(activeWalletDetail!.host!.toLowerCase());
+  const activeSubtitleText = [
+    activeShowHost ? activeWalletDetail?.host : null,
+    activeUpdatedText,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const activeResetCardCount =
     activeItem &&
     activeItem.kind === "plan" &&
@@ -381,7 +401,7 @@ export default function RailQuotaStrip({
         typeof document !== "undefined" &&
         createPortal(
           <div
-            className="fixed z-70 pl-1"
+            className={`fixed z-70 ${activePopover.placement === "above" ? "pb-2" : "pl-1.5"}`}
             style={{
               left: activePopover.x,
               top: activePopover.y,
@@ -395,7 +415,7 @@ export default function RailQuotaStrip({
               role="dialog"
               aria-label={`${activeItem.title}用量详情`}
               onClick={(e) => e.stopPropagation()}
-              className="ccode-float-surface ccode-composer-popover w-[17.5rem] p-3.5 text-left text-xs"
+              className="ccode-float-surface ccode-composer-popover w-[17rem] p-3.5 text-left text-xs"
             >
               {/* 顶栏：参考图式品牌图标 +「X 用量」+ 更新时间 + 右侧套餐档位与刷新钮 */}
               <div className="flex items-start justify-between gap-2">
@@ -409,14 +429,12 @@ export default function RailQuotaStrip({
                         ? `${activeItem.title} 用量`
                         : activeItem.title}
                     </div>
-                    {(activeWalletDetail?.host || activeUpdatedText) && (
+                    {activeSubtitleText && (
                       <div
                         className="mt-0.5 truncate text-micro text-l4"
                         title={activeItem.kind === "wallet" ? activeItem.row.origin : undefined}
                       >
-                        {[activeWalletDetail?.host, activeUpdatedText]
-                          .filter(Boolean)
-                          .join(" · ")}
+                        {activeSubtitleText}
                       </div>
                     )}
                   </div>
@@ -519,7 +537,7 @@ export default function RailQuotaStrip({
                         />
                         <div className="mt-1.5 flex items-baseline justify-between gap-2 text-micro tabular-nums">
                           <span
-                            className={`font-medium ${
+                            className={`shrink-0 font-medium ${
                               activeItem.tone === "ok"
                                 ? "text-l2"
                                 : textToneClass(activeItem.tone)
@@ -527,20 +545,20 @@ export default function RailQuotaStrip({
                           >
                             剩余 {activeItem.meter.remainPct}%
                           </span>
-                          {activeItem.meter.mode === "ratio" && (
-                            <span className="truncate text-l4">
-                              {activeItem.walletTotalLabel
+                          <span className="truncate text-l4">
+                            {activeItem.meter.mode === "ratio"
+                              ? activeItem.walletTotalLabel
                                 ? `总额 ${activeItem.walletTotalLabel}`
-                                : (activeWalletDetail?.spentLine ?? "")}
-                            </span>
-                          )}
+                                : (activeWalletDetail?.spentLine ?? "")
+                              : (activeWalletDetail?.spentLine ?? "")}
+                          </span>
                         </div>
                       </>
                     )}
                     {activeItem.meter.mode === "balance" && (
                       <div className="mt-1 flex items-baseline justify-between gap-2 text-micro">
                         <span
-                          className={`font-medium ${
+                          className={`shrink-0 font-medium ${
                             activeItem.tone === "ok"
                               ? "text-ok-text"
                               : textToneClass(activeItem.tone)
@@ -553,11 +571,6 @@ export default function RailQuotaStrip({
                             {activeWalletDetail.spentLine}
                           </span>
                         )}
-                      </div>
-                    )}
-                    {activeItem.meter.mode === "budget" && activeWalletDetail?.spentLine && (
-                      <div className="mt-0.5 text-micro tabular-nums text-l4">
-                        {activeWalletDetail.spentLine}
                       </div>
                     )}
                     {activeItem.meter.mode === "ratio" &&

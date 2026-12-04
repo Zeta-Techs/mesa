@@ -646,15 +646,23 @@ export default function ChatQuotaRing({
                         {isPlan ? `${titleText} 用量` : titleText}
                       </span>
                     </div>
-                    {/* 第二行淡字：钱包先写站点域名（网关名常和 Agent 同名，如「Codex」，读不出是哪个站），再写更新时间 */}
-                    {(walletDetail?.host || updatedText) && (
-                      <div
-                        className="mt-0.5 truncate text-micro text-l4"
-                        title={view.kind === "wallet" ? view.row.origin : undefined}
-                      >
-                        {[walletDetail?.host, updatedText].filter(Boolean).join(" · ")}
-                      </div>
-                    )}
+                    {/* 第二行淡字：网关标题未含域名时先写域名，再写更新时间，避免标题与副标重复域名 */}
+                    {(() => {
+                      const showHost =
+                        Boolean(walletDetail?.host) &&
+                        !titleText.toLowerCase().includes(walletDetail!.host!.toLowerCase());
+                      const sub = [showHost ? walletDetail?.host : null, updatedText]
+                        .filter(Boolean)
+                        .join(" · ");
+                      return sub ? (
+                        <div
+                          className="mt-0.5 truncate text-micro text-l4"
+                          title={view.kind === "wallet" ? view.row.origin : undefined}
+                        >
+                          {sub}
+                        </div>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center">
@@ -774,24 +782,24 @@ export default function ChatQuotaRing({
                         <QuotaTicks remainPct={walletMeter.remainPct} tone={effectiveTone} />
                         <div className="mt-1.5 flex items-baseline justify-between gap-2 text-micro tabular-nums">
                           <span
-                            className={`font-medium ${effectiveTone === "ok" ? "text-l2" : textToneClass(effectiveTone)}`}
+                            className={`shrink-0 font-medium ${effectiveTone === "ok" ? "text-l2" : textToneClass(effectiveTone)}`}
                           >
                             剩余 {walletMeter.remainPct}%
                           </span>
-                          {walletMeter.mode === "ratio" && (
-                            <span className="truncate text-l4">
-                              {walletTotalLabel
+                          <span className="truncate text-l4">
+                            {walletMeter.mode === "ratio"
+                              ? walletTotalLabel
                                 ? `总额 ${walletTotalLabel}`
-                                : walletDetail?.spentLine ?? ""}
-                            </span>
-                          )}
+                                : (walletDetail?.spentLine ?? "")
+                              : (walletDetail?.spentLine ?? "")}
+                          </span>
                         </div>
                       </>
                     )}
                     {walletMeter?.mode === "balance" && (
                       <div className="mt-1 flex items-baseline justify-between gap-2 text-micro">
                         <span
-                          className={`font-medium ${
+                          className={`shrink-0 font-medium ${
                             effectiveTone === "ok" ? "text-ok-text" : textToneClass(effectiveTone)
                           }`}
                         >
@@ -803,9 +811,6 @@ export default function ChatQuotaRing({
                           </span>
                         )}
                       </div>
-                    )}
-                    {walletMeter?.mode === "budget" && walletDetail?.spentLine && (
-                      <div className="mt-0.5 text-micro tabular-nums text-l4">{walletDetail.spentLine}</div>
                     )}
                     {walletMeter?.mode === "ratio" &&
                       !walletTotalLabel &&
