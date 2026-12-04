@@ -1281,7 +1281,7 @@ kickoff-launch.ts          # 开工启动挑选纯逻辑：pickKickoffLaunch（�
   model-switch.ts            # 各 CLI 多模型注入能力表 + 启动栏提示纯逻辑（对应 agent_specs.model_switch）；
                              # runtimeModelSwitch 按连接收窄运行中切模型（Kimi 接口连接只带一个模型，/model 别名换不了）
   topbar-quick-actions.ts    # 顶栏右上角可自定义快捷操作纯逻辑与本地同步快照（2026-12-04）：7 项（从手机添加 / 问项目助手 / 命令面板 / 深浅外观 / 切换主题 / 常用提示词 / 隐藏侧栏），默认露出前 3 项，支持开关、排序、全关极简、一键深浅切换目标计算与跨组件 useSyncExternalStore 订阅（tests/topbar-quick-actions.test.ts）
-  components/TopbarQuickActions.tsx # 顶栏右上角纯图标快捷操作栏（App 挂，紧邻 #ccode-titlebar-chat-actions 前）：统一 size-7 纯图标钮、手机接收绿点、「问项目助手」多团项目直弹小选单、「切换主题」双列色卡浮层（内置 14 套 + 跟随系统 + 我的配色，点击连续试色不弹通知）、任意图标右键就地勾选与排序；与「设置 → 外观 → 顶栏快捷操作」共享快照实时同步
+  components/TopbarQuickActions.tsx # 顶栏右上角纯图标快捷操作栏（App 挂，紧邻 #ccode-titlebar-chat-actions 前）：统一 size-7 纯图标钮、手机接收绿点、「问项目助手」多团项目直弹小选单、「切换主题」七列迷你窗口色卡浮层（内置 7 深 7 浅成对对齐 + 跟随系统 + 我的配色，卡下置名无截断无遮挡 tooltip，点击连续试色不弹通知）、任意图标右键就地勾选与排序；与「设置 → 外观 → 顶栏快捷操作」共享快照实时同步
   components/TopNavCapsule.tsx # 隐藏侧栏时的灵动岛：休眠面＝状态（当前页标签 + RunActivityStatus 只读活动 + 只读播报，当前页格聚焦/点击只展开岛）；
                              #   展开面＝操作（恢复侧栏居首 + 对话切换器 + 导航 + 可点活动胶囊 + 可点播报）。休眠面控件指针够不着，只放展示；不挂导航角标；
                              #   运行页上休眠面写正看着的对话名（ChatSwitcher.useCurrentChatLabel）；「运行」不上岛（nav-capsule 可见判定拦掉）

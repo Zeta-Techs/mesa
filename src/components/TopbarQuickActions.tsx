@@ -12,6 +12,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  SlidersHorizontal,
   Smartphone,
   Sun,
   type LucideIcon,
@@ -97,6 +98,102 @@ function systemPrefersDark(): boolean {
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+}
+
+/** 顶栏主题浮层的迷你窗口色卡：展示左栏、主画布、骨架线与强调胶囊，名字置于卡下避免 4 字截断 */
+function ThemeMiniCard({
+  label,
+  ariaLabel,
+  title,
+  rail,
+  canvas,
+  accent,
+  ink,
+  selected,
+  dataAttr,
+  onClick,
+}: {
+  label: string;
+  ariaLabel: string;
+  title?: string;
+  rail?: string;
+  canvas?: string;
+  accent?: string;
+  ink?: string;
+  selected: boolean;
+  dataAttr: Record<string, string | undefined>;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      {...dataAttr}
+      data-selected={selected || undefined}
+      aria-label={ariaLabel}
+      aria-pressed={selected}
+      title={title}
+      onClick={onClick}
+      className="group/tile flex min-w-0 flex-col items-center gap-1.5 rounded-lg p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-cta"
+    >
+      <span
+        aria-hidden="true"
+        className={`relative flex h-9 w-full overflow-hidden rounded-[7px] transition-all duration-150 ${
+          selected
+            ? "ring-[1.5px] ring-l1 ring-offset-2 ring-offset-[var(--color-composer)]"
+            : "ring-1 ring-hairline/90 group-hover/tile:-translate-y-px group-hover/tile:ring-field"
+        }`}
+        style={{ background: canvas ?? "var(--color-inset)" }}
+      >
+        <span
+          className="flex w-3 shrink-0 flex-col gap-1 border-r border-black/10 px-0.5 py-1.5"
+          style={{ background: rail ?? "var(--color-rail)" }}
+        >
+          <span
+            className="h-[2px] w-full rounded-full opacity-30"
+            style={{ background: ink ?? "var(--color-l2)" }}
+          />
+          <span
+            className="h-[2px] w-2/3 rounded-full opacity-20"
+            style={{ background: ink ?? "var(--color-l2)" }}
+          />
+        </span>
+        <span className="relative flex min-w-0 flex-1 flex-col justify-between p-1.5">
+          <span className="flex flex-col gap-1">
+            <span
+              className="h-[2px] w-3/4 rounded-full opacity-25"
+              style={{ background: ink ?? "var(--color-l2)" }}
+            />
+            <span
+              className="h-[2px] w-1/2 rounded-full opacity-15"
+              style={{ background: ink ?? "var(--color-l2)" }}
+            />
+          </span>
+          <span
+            className="h-1.5 w-3 self-end rounded-full"
+            style={{ background: accent ?? "var(--color-cta)" }}
+          />
+          {selected && (
+            <span
+              className="absolute right-1 top-1 flex size-3.5 items-center justify-center rounded-full shadow-xs"
+              style={{
+                background: ink ?? "var(--color-l1)",
+                color: canvas ?? "var(--color-canvas)",
+              }}
+            >
+              <Check size={9} strokeWidth={3} />
+            </span>
+          )}
+        </span>
+      </span>
+      <span
+        className={`w-full truncate text-center text-[11px] leading-3.5 transition-colors ${
+          selected ? "font-medium text-l1" : "text-l3 group-hover/tile:text-l1"
+        }`}
+      >
+        {label}
+      </span>
+    </button>
   );
 }
 
@@ -200,6 +297,9 @@ export default function TopbarQuickActions({
   const activeCustomCardId = isCustomThemeId(theme)
     ? resolveCustomThemeCardId(customCards, customThemeCardId)
     : null;
+  const activeThemeDisplayName = isCustomThemeId(theme)
+    ? (customCards.find((c) => c.id === activeCustomCardId)?.name ?? "自定义配色")
+    : (THEMES.find((t) => t.id === effectiveTheme)?.name ?? effectiveTheme);
 
   function closePopovers() {
     setAssistantPicker(null);
@@ -461,10 +561,17 @@ export default function TopbarQuickActions({
         <div
           role="dialog"
           aria-label="切换主题"
-          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-1.5 w-[19.5rem] max-w-[92vw] p-1.5 text-sm"
+          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-1.5 flex max-h-[min(78vh,32rem)] w-[29.5rem] max-w-[calc(100vw-24px)] flex-col overflow-hidden text-sm"
         >
-          <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5">
-            <span className="text-micro font-medium text-l3">切换主题</span>
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline/70 px-3.5 py-2.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Palette size={13} strokeWidth={1.7} aria-hidden="true" className="shrink-0 text-l3" />
+              <span className="text-xs font-medium text-l1">主题</span>
+              <span aria-hidden="true" className="text-micro text-l4">
+                ·
+              </span>
+              <span className="truncate text-micro text-l3">{activeThemeDisplayName}</span>
+            </div>
             <button
               type="button"
               data-theme-follow-toggle
@@ -478,147 +585,114 @@ export default function TopbarQuickActions({
                     : {}),
                 });
               }}
-              className={`inline-flex h-5 items-center gap-1 rounded-full border px-2 text-micro transition-colors ${
+              className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2.5 text-micro transition-colors ${
                 themeFollowSystem
-                  ? "border-field bg-seg-sel text-l1"
-                  : "border-hairline text-l4 hover:bg-hover hover:text-l2"
+                  ? "border-field bg-seg-sel font-medium text-l1"
+                  : "border-hairline/80 text-l3 hover:border-field hover:bg-hover hover:text-l1"
               }`}
             >
-              {themeFollowSystem && <Check size={10} strokeWidth={2.4} aria-hidden="true" />}
+              {themeFollowSystem && <Check size={10} strokeWidth={2.5} aria-hidden="true" />}
               <span>跟随系统</span>
             </button>
           </div>
 
-          {(
-            [
-              ["深色", THEMES.filter((t) => !("light" in t && t.light))],
-              ["浅色", THEMES.filter((t) => "light" in t && t.light)],
-            ] as const
-          ).map(([groupLabel, items], groupIdx) => (
-            <div key={groupLabel} className={groupIdx > 0 ? "mt-1.5" : undefined}>
-              <div className="px-2 pb-1 text-micro text-l4">{groupLabel}</div>
-              <div className="grid grid-cols-2 gap-0.5">
-                {items.map((t) => {
-                  const selected = !isCustomThemeId(theme) && effectiveTheme === t.id;
-                  const sw = themeSwatches?.[t.id];
-                  const isLightItem = "light" in t && t.light;
-                  const shortName = t.name.replace(/ · 浅$/, "");
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      data-theme-option={t.id}
-                      data-selected={selected || undefined}
-                      aria-label={`切换到${t.name}`}
-                      title={t.name}
-                      onClick={() => {
-                        const oppositePolarity =
-                          themeFollowSystem && isLightItem === systemPrefersDark();
-                        void updateSettings({
-                          theme: t.id,
-                          customThemeCardId: "",
-                          ...(oppositePolarity ? { themeFollowSystem: false } : {}),
-                        });
-                      }}
-                      className={`flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs transition-colors ${
-                        selected
-                          ? "ccode-popover-row-active font-medium text-l1"
-                          : "text-l2 hover:bg-hover hover:text-l1"
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="relative flex h-3.5 w-5 shrink-0 overflow-hidden rounded-[3px] border border-hairline"
-                        style={sw ? { background: sw.canvas } : undefined}
-                      >
-                        {sw && (
-                          <>
-                            <span className="h-full w-1.5 shrink-0" style={{ background: sw.rail }} />
-                            <span
-                              className="absolute bottom-0.5 right-0.5 size-1.5 rounded-full"
-                              style={{ background: sw.accent }}
-                            />
-                          </>
-                        )}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">{shortName}</span>
-                      {selected && (
-                        <Check size={12} strokeWidth={2.2} aria-hidden="true" className="shrink-0 text-l1" />
-                      )}
-                    </button>
-                  );
-                })}
+          <div className="ccode-rail-scroll min-h-0 flex-1 space-y-3.5 overflow-y-auto px-3.5 py-3">
+            {(
+              [
+                ["深色", Moon, THEMES.filter((t) => !("light" in t && t.light))],
+                ["浅色", Sun, THEMES.filter((t) => "light" in t && t.light)],
+              ] as const
+            ).map(([groupLabel, GroupIcon, items]) => (
+              <div key={groupLabel}>
+                <div className="mb-2 flex items-center gap-1.5 text-micro font-medium text-l4">
+                  <GroupIcon size={11} strokeWidth={1.8} aria-hidden="true" />
+                  <span>{groupLabel}</span>
+                </div>
+                <div className="grid grid-cols-7 gap-2">
+                  {items.map((t) => {
+                    const selected = !isCustomThemeId(theme) && effectiveTheme === t.id;
+                    const sw = themeSwatches?.[t.id];
+                    const isLightItem = "light" in t && t.light;
+                    const shortName = t.name.replace(/ · 浅$/, "");
+                    return (
+                      <ThemeMiniCard
+                        key={t.id}
+                        label={shortName}
+                        ariaLabel={`切换到${t.name}`}
+                        rail={sw?.rail}
+                        canvas={sw?.canvas}
+                        accent={sw?.accent}
+                        ink={sw?.ink}
+                        selected={selected}
+                        dataAttr={{ "data-theme-option": t.id }}
+                        onClick={() => {
+                          const oppositePolarity =
+                            themeFollowSystem && isLightItem === systemPrefersDark();
+                          void updateSettings({
+                            theme: t.id,
+                            customThemeCardId: "",
+                            ...(oppositePolarity ? { themeFollowSystem: false } : {}),
+                          });
+                        }}
+                      />
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
 
-          {customCards.length > 0 && (
-            <div className="mt-1.5">
-              <div className="px-2 pb-1 text-micro text-l4">我的配色</div>
-              <div className="grid grid-cols-2 gap-0.5">
-                {customCards.map((card) => {
-                  const selected = activeCustomCardId === card.id;
-                  const derived = deriveThemeTokens(card);
-                  const seeds = { rail: card.rail, canvas: card.canvas, accent: card.accent };
-                  return (
-                    <button
-                      key={card.id}
-                      type="button"
-                      data-custom-theme-option={card.id}
-                      data-selected={selected || undefined}
-                      aria-label={`切换到${card.name}`}
-                      title={card.name}
-                      onClick={() => {
-                        void updateSettings({
-                          theme: customThemeIdFromSeeds(seeds),
-                          customTheme: seeds,
-                          customThemeCardId: card.id,
-                          themeFollowSystem: false,
-                        });
-                      }}
-                      className={`flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs transition-colors ${
-                        selected
-                          ? "ccode-popover-row-active font-medium text-l1"
-                          : "text-l2 hover:bg-hover hover:text-l1"
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="relative flex h-3.5 w-5 shrink-0 overflow-hidden rounded-[3px] border border-hairline"
-                        style={{ background: derived.tokens.canvas }}
-                      >
-                        <span
-                          className="h-full w-1.5 shrink-0"
-                          style={{ background: derived.tokens.rail }}
-                        />
-                        <span
-                          className="absolute bottom-0.5 right-0.5 size-1.5 rounded-full"
-                          style={{ background: derived.tokens.cta }}
-                        />
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">{card.name}</span>
-                      {selected && (
-                        <Check size={12} strokeWidth={2.2} aria-hidden="true" className="shrink-0 text-l1" />
-                      )}
-                    </button>
-                  );
-                })}
+            {customCards.length > 0 && (
+              <div>
+                <div className="mb-2 flex items-center gap-1.5 text-micro font-medium text-l4">
+                  <span>我的配色</span>
+                </div>
+                <div className="grid grid-cols-7 gap-2">
+                  {customCards.map((card) => {
+                    const selected = activeCustomCardId === card.id;
+                    const derived = deriveThemeTokens(card);
+                    const seeds = { rail: card.rail, canvas: card.canvas, accent: card.accent };
+                    return (
+                      <ThemeMiniCard
+                        key={card.id}
+                        label={card.name}
+                        ariaLabel={`切换到${card.name}`}
+                        title={card.name.length > 5 ? card.name : undefined}
+                        rail={derived.tokens.rail}
+                        canvas={derived.tokens.canvas}
+                        accent={derived.tokens.cta}
+                        ink={derived.tokens.l1}
+                        selected={selected}
+                        dataAttr={{ "data-custom-theme-option": card.id }}
+                        onClick={() => {
+                          void updateSettings({
+                            theme: customThemeIdFromSeeds(seeds),
+                            customTheme: seeds,
+                            customThemeCardId: card.id,
+                            themeFollowSystem: false,
+                          });
+                        }}
+                      />
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
-          <div className="mx-1 my-1.5 h-px bg-hairline/80" />
-          <button
-            type="button"
-            onClick={() => {
-              setThemePickerOpen(false);
-              onOpenSettingsAppearance();
-            }}
-            className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
-          >
-            <Settings size={13} strokeWidth={1.6} aria-hidden="true" />
-            <span>在设置 → 外观自定义配色</span>
-          </button>
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-hairline/70 px-3.5 py-2">
+            <span className="text-micro text-l4">点击色卡实时预览</span>
+            <button
+              type="button"
+              onClick={() => {
+                setThemePickerOpen(false);
+                onOpenSettingsAppearance();
+              }}
+              className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+            >
+              <SlidersHorizontal size={11} strokeWidth={1.8} aria-hidden="true" />
+              <span>自定义配色</span>
+            </button>
+          </div>
         </div>
       )}
 
