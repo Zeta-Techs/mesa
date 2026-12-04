@@ -48,6 +48,9 @@ export const MODEL_SWITCH: Record<string, ModelSwitchInfo> = {
   },
 };
 
+// Claude Code 的模型简写（--model opus）
+const MODEL_ALIASES = new Set(["opus", "sonnet", "haiku", "fable", "opusplan", "default", "best"]);
+
 /**
  * 手填模型名的软校验：只在明显不像模型 id 时提示，**不拦截**——
  * 中转厂商的模型名千奇百怪，拦下来的误伤远大于收益。
@@ -56,6 +59,8 @@ export const MODEL_SWITCH: Record<string, ModelSwitchInfo> = {
 export function looksLikeModelId(value: string): boolean {
   const v = value.trim();
   if (!v) return false;
+  // 简写没有连字符和数字，也是正经模型名（2026-12-04 用户截图：opus 被提示不像模型名）
+  if (MODEL_ALIASES.has(v.toLowerCase())) return true;
   return /[-./:]/.test(v) || /\d/.test(v);
 }
 

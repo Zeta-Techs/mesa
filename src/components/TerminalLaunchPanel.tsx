@@ -280,15 +280,19 @@ export default function TerminalLaunchPanel({
         ? { text: notice, cls: "text-l3" }
         : null;
 
+  // 底下终端有字（进程退出后留着的画面、重启后回放的上次画面）时面板要自带底，不然字从面板里透出来叠在一起
+  // （2026-12-04 用户截图：恢复态面板浮在回放的确认页上）；空画布时保持无框居中
+  const overCanvas = exited || restored;
+
   return (
     <div
       className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-6 ${
-        exited ? "py-6" : "pb-[10vh] pt-6"
+        overCanvas ? "py-6" : "pb-[10vh] pt-6"
       }`}
     >
       <div
         className={`pointer-events-auto flex w-full max-w-[42rem] flex-col ${
-          exited
+          overCanvas
             ? "ccode-float-surface rounded-2xl border border-field p-4 shadow-lg"
             : ""
         }`}

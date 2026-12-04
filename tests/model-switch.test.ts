@@ -30,6 +30,7 @@ test("模型名软校验放得松（中转模型名千奇百怪，宁可漏报�
   ])
     assert.ok(looksLikeModelId(ok), ok);
   // 只有纯字母且无分隔符才判为「不像」
+  for (const alias of ["opus", "sonnet", "haiku", "Opus"]) assert.ok(looksLikeModelId(alias), alias);
   assert.ok(!looksLikeModelId("随便写的"));
   assert.ok(!looksLikeModelId("模型"));
   assert.ok(!looksLikeModelId(""));
