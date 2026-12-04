@@ -10,6 +10,7 @@ import { memoWithLatestFunctions } from "../stable-props";
 import ChatSearch from "./ChatSearch";
 import { locateChatQuote, messageIdentity } from "../chat-navigation";
 import { ChatImageCaptionContext, ChatImageEditContext, ChatStepStartContext } from "./ChatMarkdown";
+import { ChatCardReplyContext } from "./ChatCards";
 import { useChatImageGen } from "./ChatImageGen";
 import { useChatAside } from "./ChatAsideCard";
 import type { AsidePaneSummary } from "../chat-aside";
@@ -694,6 +695,8 @@ export default function ChatSurface({
     if (searchRequest) { followRef.current = false; setSearchOpen(true); }
   }, [searchRequest]);
   const editImage = useCallback((absPath: string) => setSeedInsert({ text: "", paths: [], edit: absPath }), []);
+  const sendFromComposerRef = useRef<(text: string) => Promise<string | null>>(async () => null);
+  const sendFromCard = useCallback((text: string) => sendFromComposerRef.current(text), []);
   const stepStart = useMemo(
     () =>
       discussKey || (discussProjectRoot && discussStepName)
@@ -1740,6 +1743,7 @@ export default function ChatSurface({
     scrollBottom();
     return onSend(text);
   }
+  sendFromComposerRef.current = sendFromComposer;
 
   const stopViaChannel = interruptRoute({
     agentId,
@@ -2388,6 +2392,7 @@ export default function ChatSurface({
             <ChatImageEditContext.Provider value={editImage}>
             <ChatImageCaptionContext.Provider value={imageGen.captions}>
             <ChatStepStartContext.Provider value={stepStart}>
+            <ChatCardReplyContext.Provider value={sendFromCard}>
             <StableConversationView
               messages={shownMessages}
               stickToBottom={stickToBottom}
@@ -2447,6 +2452,7 @@ export default function ChatSurface({
                     : null,
               }}
             />
+            </ChatCardReplyContext.Provider>
             </ChatStepStartContext.Provider>
             </ChatImageCaptionContext.Provider>
             </ChatImageEditContext.Provider>

@@ -206,8 +206,9 @@ components/SessionImportModal.tsx  # 会话导入向导弹层（SessionsPage 唯
                              #   展开为动作行（点行看差异 / 命令输出 / 思考），异常可直达输出；引用追问保留来源，搜索展开过程并钉住虚拟窗口；working 由聊天层传（进行中不收起）；
                              #   AI 回复不截断、用户长消息 UserText 量行收起；字号走聊天阶梯类（design-system「聊天正文排版」）
   components/ChatMarkdown.tsx # AI 回复 Markdown（共用 chat-markdown-html 的独立 Marked 实例、原始 HTML 转义）：长回复分节小标题按级别排、ChatCodeBlock（用户气泡里的
-                             #   围栏代码同一套）、上屏后 useChatDecorations 跑表格壳 / 代码高亮 / 公式 / 引用胶囊 / 文件链接，音频播放条、视频卡（ChatVideoCard：同 MediaPreview 经 grant_media_url 放行后 asset 流式播放，读不到不出卡）、图片卡
+                             #   围栏代码同一套）、上屏后 useChatDecorations 跑表格壳 / 代码高亮 / 公式 / 引用胶囊 / 文件链接，支持 ```mesa-card 结构化卡片（ChatCards.tsx）与 ```mermaid 懒加载流程图（MermaidDiagrams.tsx），音频播放条、视频卡（ChatVideoCard：同 MediaPreview 经 grant_media_url 放行后 asset 流式播放，读不到不出卡）、图片卡
                              #   （图片卡点击：聊天层经 ChatImageEditContext 进输入框标注台接着改；只读视图有工作目录走右栏预览，随手聊弹 ChatImageViewer）
+  components/ChatCards.tsx   # 聊天层风格 A（主题建筑感）结构化交互与显示卡片（ChatMarkdown 消费、ChatSurface 提供 ChatCardReplyContext）：10 类卡片（metrics / compare / steps / timeline / chart / drafts / links / quiz / form / scale），全部跟随当前主题 --color-cta 与 14 套深浅主题自适应；外链仅放行 http(s) 经 openUrl 打开，form 提交直发当前对话、只读回放降级一键复制；纯解析逻辑在 chat-cards.ts
   components/ChatLivePreview.tsx # 聊天流式预览渲染：StreamingMarkdown（结构化旁路 Codex / Qwen / OpenCode 原始 Markdown 分块冻结 + 末尾未闭合语法补全 + 行内 MesaCaret）与 LiveScreenPreview（读屏来源按 xterm 单元格还原标题 / 粗体 / 斜体 / 行内代码 / 代码块 / 等宽表格，按 useRevealedText 字符数精准裁切；tests/chat-live-preview-ui.test.ts）
   components/MergeConflictView.tsx # 保存撞车的对比合并：Monaco diff 左磁盘只读、右我的可改，保存右边以磁盘版本为基线，再撞车刷新左边
 components/HistoryOverlay.tsx  # 「保存历史」全宽只读覆盖层（ProjectGroup）：project_history 的 first-parent 主线 git log 翻成白话时间线（翻译层 history-view.ts），merge commit 的「保存进项目」按工作区名换步骤名；工作区分支过程提交不单列、成果经「✓ 保存进项目」体现；Esc 关，缺 Git 就地 GitInstallOffer 装好重读
@@ -887,6 +888,7 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
   chat-aside.ts              # 聊天页「侧边提问 / 问它一句（不打断）」纯逻辑（tests/chat-aside.test.ts）：parseBtwInput（主框 `/btw` 与 `/btw 问题` 识别）、
                              #   多线程管理（createAsideThread / asideThreadTitleFromQuestion / removeAsideThread / summarizeAsidePane / clampAsidePaneWidth）、
                              #   侧边独立模型选择（buildAsideModelGroups / resolveAsideModelOverride）、canAskAside、asideMethodHint、asideModeBadge 与兜底记录拼接 buildFallbackTranscript
+  chat-cards.ts              # 聊天层 ```mesa-card 围栏切分、10 类卡片 JSON 严格校验（fail-closed 回退原 Markdown；safeCardUrl 仅放行 http/https）与交互表单回传文案拼装 formatCardFormReply（tests/chat-cards.test.ts）
   chat-reply.ts              # 聊天长回复按小标题分段（带级别；识别代码围栏；有 ## 时冒号行不当标题）、正文里像文件路径的段（fileRefPath /
                              # findFileRefs，真假由 existing_files 核实）与本机音频（mentionedAudioFiles → ChatMarkdown 播放条）、本机视频（mentionedVideoFiles → 视频卡）、本机图片（mentionedImageFiles → 正文下图片卡，兼容含空格绝对路径；extractToolResultImagePaths → MCP 工具结果直显截图卡，读不到不出卡）、
                              # 确认按钮是否给出（tests/chat-reply.test.ts）

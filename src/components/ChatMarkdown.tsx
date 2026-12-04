@@ -1,6 +1,6 @@
 import { mentionedAudioFiles, mentionedImageFiles, mentionedVideoFiles, splitReplySections, type ReplySection } from "../chat-reply";
 import { sanitizeDocumentHtml } from "../document-html";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronRight, Film, ImageOff, PenLine, Volume2 } from "lucide-react";
@@ -23,6 +23,11 @@ import { formatBytes } from "../image-view";
 import { useFileVersion } from "../file-watch";
 import { pathKey, previewRoot } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
+import { splitMesaCardBlocks } from "../chat-cards";
+import { hasMermaidFence } from "../mermaid-blocks";
+import MesaChatCard from "./ChatCards";
+
+const MermaidDiagrams = lazy(() => import("./MermaidDiagrams"));
 
 /**
  * 聊天层里「标注 / 改图」的回调（ChatSurface 提供，把图放进输入框并展开看图标注台）。
@@ -384,7 +389,32 @@ function MarkdownBody({
   text: string;
   cwd?: string | null;
 }) {
+  const segments = useMemo(() => splitMesaCardBlocks(text), [text]);
+  if (segments.length === 1 && segments[0].kind === "markdown") {
+    return <MarkdownFragment text={segments[0].text} cwd={cwd} />;
+  }
+  return (
+    <div className="space-y-1.5">
+      {segments.map((seg, idx) =>
+        seg.kind === "card" ? (
+          <MesaChatCard key={`card-${idx}-${seg.spec.type}`} spec={seg.spec} />
+        ) : (
+          <MarkdownFragment key={`md-${idx}`} text={seg.text} cwd={cwd} />
+        ),
+      )}
+    </div>
+  );
+}
+
+function MarkdownFragment({
+  text,
+  cwd,
+}: {
+  text: string;
+  cwd?: string | null;
+}) {
   const html = useMemo(() => renderChatMarkdownHtml(text), [text]);
+  const hasMermaid = useMemo(() => hasMermaidFence(text), [text]);
   const bodyRef = useRef<HTMLDivElement>(null);
   // React 19 按对象引用比 dangerouslySetInnerHTML：每次重画都给新对象，就每次重设 innerHTML，表格壳、高亮、公式、
   // 文件链接全被冲掉再重做一遍，高度跟着变（2026-10-26 实测：切到一段对话后整屏段落被重写两次，上面的字跟着挪）
@@ -510,6 +540,11 @@ function MarkdownBody({
         className="md-body md-chat"
         dangerouslySetInnerHTML={inner}
       />
+      {hasMermaid && (
+        <Suspense fallback={null}>
+          <MermaidDiagrams hostRef={bodyRef} html={html} />
+        </Suspense>
+      )}
       <HoverTip tip={citeTip} text={citeTip?.text ?? ""} warn={citeTip?.warn} up />
       {viewingImg && (
         <ChatImageViewer
