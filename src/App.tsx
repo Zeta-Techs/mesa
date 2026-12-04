@@ -2483,7 +2483,8 @@ function App() {
               style={expandedRail ? { width: railWidth } : undefined}
               className={`ccode-titlebar-side relative flex h-full shrink-0 items-center gap-1 ${
                 expandedRail
-                  ? `justify-end border-r border-hairline pr-2.5 ${railDragging ? "" : "transition-[width] duration-150"}`
+                  ? // 窗口态左边由红绿灯占着，按钮靠侧栏右缘；全屏时系统收起红绿灯，按钮改靠左，免得左上角空一块
+                    `${IS_MAC && !macFullscreen ? "justify-end" : "justify-start"} border-r border-hairline pr-2.5 ${railDragging ? "" : "transition-[width] duration-150"}`
                   : "min-w-0 pr-2"
               } ${macOverlayPadClass(IS_MAC, macFullscreen, "pl-3")}`}
             >

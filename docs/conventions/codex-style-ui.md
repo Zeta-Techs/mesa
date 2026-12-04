@@ -92,7 +92,7 @@ Mesa
 
 ### 3.1 窗口与顶栏
 
-- **单层 42px 一体化顶栏（2026-12-04 方案 C 升级）**：`--ccode-titlebar-h` 为 `42px`。侧栏展开时，顶栏按侧栏宽度 `railWidth` 左右无缝分色：左半属侧栏玻璃区（带 `border-r border-hairline`，放红绿灯让位 + 侧栏切换 + 搜索放大镜），右半铺主画布色（`bg-canvas`，项目页为 `bg-rail2`；运行页带 `border-b border-hairline`），消除旧版「窗口顶栏 + 对话内顶栏」双层堆叠。
+- **单层 42px 一体化顶栏（2026-12-04 方案 C 升级）**：`--ccode-titlebar-h` 为 `42px`。侧栏展开时，顶栏按侧栏宽度 `railWidth` 左右无缝分色：左半属侧栏玻璃区（带 `border-r border-hairline`，放红绿灯让位 + 侧栏切换 + 搜索放大镜；Mac 窗口态两钮靠侧栏右缘，全屏时系统收起红绿灯、两钮改靠左，左上角不留空），右半铺主画布色（`bg-canvas`，项目页为 `bg-rail2`；运行页带 `border-b border-hairline`），消除旧版「窗口顶栏 + 对话内顶栏」双层堆叠。
 - 运行页当前对话标题与右上 3 枚工具图标（工作概览 / 右侧工作栏 / ⋯）经稳定槽位 `#ccode-titlebar-chat-title`、`#ccode-titlebar-chat-actions` 直接挂进顶栏右半，与左侧侧栏区水平齐平。
 - Windows（2026-10-19 起）与 macOS 同构：Rust setup 里 `set_decorations(false)` 去掉原生标题栏，标题栏 `data-tauri-drag-region` 自绘拖拽，最小化/最大化/关闭（`WindowControls`）紧贴命令面板/待处理右侧、标题栏右内边距为 0；覆盖层 ReaderOverlay 盖住标题栏，自己的顶栏必须再挂一份窗口按钮。新增能盖住标题栏的全屏不透明层同理。Linux 仍用原生标题栏。
 - 顶栏不放假输入框，不重复放一个搜索框。
