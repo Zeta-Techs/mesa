@@ -106,7 +106,7 @@ function writeCache(key: string, rows: unknown[]) {
   }
 }
 
-async function fetchPlanQuota(force: boolean): Promise<PlanQuotaDto[]> {
+export async function fetchPlanQuota(force: boolean): Promise<PlanQuotaDto[]> {
   if (!force && planInflight) return planInflight;
   const req = invoke<PlanQuotaDto[]>("plan_quota_overview", { force })
     .then((rows) => {
@@ -122,7 +122,7 @@ async function fetchPlanQuota(force: boolean): Promise<PlanQuotaDto[]> {
   return req;
 }
 
-async function fetchWalletBalance(force: boolean): Promise<GatewayBalanceDto[]> {
+export async function fetchWalletBalance(force: boolean): Promise<GatewayBalanceDto[]> {
   if (!force && walletInflight) return walletInflight;
   const req = invoke<GatewayBalanceDto[]>("gateway_balance_overview", { force })
     .then((rows) => {
@@ -136,6 +136,28 @@ async function fetchWalletBalance(force: boolean): Promise<GatewayBalanceDto[]> 
     });
   walletInflight = req;
   return req;
+}
+
+/** 先从本地缓存秒出，再按 2 分钟 TTL 后台静默拉取最新订阅额度（多处挂载共用去重） */
+export function ensurePlanQuotaFresh(): void {
+  if (useAppStore.getState().planQuotaRows.length === 0) {
+    const cached = readCachedPlans();
+    if (cached.length > 0) useAppStore.getState().setPlanQuotaRows(cached);
+  }
+  if (Date.now() - planFetchedAt > FRESH_TTL_MS) {
+    void fetchPlanQuota(false).catch(() => {});
+  }
+}
+
+/** 先从本地缓存秒出，再按 2 分钟 TTL 后台静默拉取最新网关余额（多处挂载共用去重） */
+export function ensureWalletBalanceFresh(): void {
+  if (useAppStore.getState().walletBalanceRows.length === 0) {
+    const cached = readCachedWallets();
+    if (cached.length > 0) useAppStore.getState().setWalletBalanceRows(cached);
+  }
+  if (Date.now() - walletFetchedAt > FRESH_TTL_MS) {
+    void fetchWalletBalance(false).catch(() => {});
+  }
 }
 
 function textToneClass(tone: ChatQuotaTone): string {
@@ -153,7 +175,7 @@ function barToneClass(tone: ChatQuotaTone): string {
 }
 
 /** 剩余量刻度条（2026-12-03 用户给参考图）：一排细竖格，按剩余比例从左点亮，暗格是已用掉的 */
-function QuotaTicks({ remainPct, tone }: { remainPct: number; tone: ChatQuotaTone }) {
+export function QuotaTicks({ remainPct, tone }: { remainPct: number; tone: ChatQuotaTone }) {
   const lit = quotaFilledTicks(remainPct);
   return (
     <div aria-hidden="true" className="mt-1.5 flex h-2.5 gap-0.5">

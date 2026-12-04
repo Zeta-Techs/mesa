@@ -1163,20 +1163,12 @@ body {
   border-color: var(--color-hairline);
 }
 
-/* 侧栏「新对话」柔亮胶囊入口（方案 C）：在侧栏顶部形成清晰视觉起点，不抢主区正文 */
-.ccode-rail-new-chat {
-  background: color-mix(in srgb, var(--color-l1) 6.5%, transparent);
-  box-shadow: inset 0 0.5px 0 color-mix(in srgb, var(--color-l1) 9%, transparent);
+/* 隐藏横向轻量滚动条（侧栏底栏各家用量环横向溢出时使用） */
+.ccode-no-scrollbar {
+  scrollbar-width: none;
 }
-.ccode-rail-new-chat:hover {
-  background: color-mix(in srgb, var(--color-l1) 10.5%, transparent);
-}
-[data-theme$="-light"] .ccode-rail-new-chat {
-  background: color-mix(in srgb, var(--color-l1) 5.5%, transparent);
-  box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.7);
-}
-[data-theme$="-light"] .ccode-rail-new-chat:hover {
-  background: color-mix(in srgb, var(--color-l1) 9%, transparent);
+.ccode-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* 侧栏内的搜索框（项目树）：玻璃上不能放实心输入框——fieldClass 的 canvas 底在侧栏上

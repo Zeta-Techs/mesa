@@ -59,6 +59,8 @@ import {
 } from "./components/HelpDialogs";
 import TopNavCapsule from "./components/TopNavCapsule";
 import TopbarQuickActions from "./components/TopbarQuickActions";
+import RailQuotaStrip from "./components/RailQuotaStrip";
+import { railConnectedAgentsHint } from "./rail-quota";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
 import { DoctorDialogHost } from "./components/DoctorDialog";
 import { markCoachTipSeen } from "./coach-tips";
@@ -620,11 +622,13 @@ function RailLauncher({
   onOpenHelpUrl: (url: string) => void;
 }) {
   const settings = useAppStore((s) => s.settings);
+  const agents = useAppStore((s) => s.agents);
   const appUpdateVersion = useAppStore((s) => s.appUpdate?.version ?? null);
   const { installing, phase: installPhase, progress: installProgress } = useAppUpdateInstall();
 
   const resourceItems = NAV_GROUPS.find((g) => g.label === "资源")!.items;
   const activeToolItem = resourceItems.find((n) => n.id === page) ?? null;
+  const connectedHint = railConnectedAgentsHint(agents);
   const shortcutFor = (id: string): string => {
     if (settings?.hotkeyPageSwitch === false) return "";
     const def = PAGE_HOTKEY_DEFS.find((p) => p.id === id);
@@ -658,7 +662,7 @@ function RailLauncher({
       }`}
     >
       <RailTooltip
-        label={updateTip ?? "Mesa · 工具与设置"}
+        label={updateTip ?? "设置与工具"}
         collapsed={collapsed}
       >
         <button
@@ -666,7 +670,7 @@ function RailLauncher({
           data-rail-launcher
           aria-haspopup="menu"
           aria-expanded={open}
-          aria-label="Mesa 工具与设置"
+          aria-label="设置与工具"
           title={!collapsed && updateTip ? updateTip : undefined}
           onClick={onToggle}
           className={`flex items-center rounded-md text-left transition-colors ${
@@ -676,7 +680,7 @@ function RailLauncher({
           } ${
             open || activeToolItem
               ? "ccode-popover-row-active text-l1"
-              : "text-l2 hover:bg-hover hover:text-l1"
+              : "text-l1 hover:bg-hover"
           }`}
         >
           <span className="relative flex size-6 shrink-0 items-center justify-center rounded-md border border-hairline/85 bg-l1/[0.05]">
@@ -695,14 +699,12 @@ function RailLauncher({
           {!collapsed && (
             <>
               <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
-                <span className="text-sm font-medium text-l1">Mesa</span>
-                <span className="truncate text-micro text-l4">
-                  {activeToolItem
-                    ? activeToolItem.label
-                    : appVersion
-                      ? `v${appVersion}`
-                      : "工具与设置"}
-                </span>
+                <span className="text-sm font-medium text-l1">设置与工具</span>
+                {(activeToolItem || connectedHint) && (
+                  <span className="truncate text-micro text-l4">
+                    {activeToolItem ? activeToolItem.label : connectedHint}
+                  </span>
+                )}
               </span>
               {appUpdateVersion && updateShort && (
                 <span
@@ -2645,7 +2647,7 @@ function App() {
                   railDragging ? "" : "transition-[width] duration-150"
                 } ${collapsed ? "w-14" : ""}`}
               >
-                {/* 方案 C 主导航：顶部「新对话」柔亮胶囊作视觉起点，其余三项轻盈留白 */}
+                {/* 主导航：四项统一清晰亮度，新对话平时无常显底框，悬停时再浮起 */}
                 <div className={`shrink-0 ${collapsed ? "px-1.5 pt-2" : "px-2.5 pb-1.5 pt-1.5"}`}>
                   <RailTooltip label="新对话" collapsed={collapsed}>
                     <button
@@ -2653,16 +2655,14 @@ function App() {
                       onClick={() => void openQuickChat()}
                       aria-label="新对话"
                       title={`新对话：直接开一段空白对话，默认在随手聊里，可在输入框内换项目${keyHint("new-chat")}`}
-                      className={`group/new relative mb-1.5 flex h-8 w-full items-center rounded-lg text-sm font-medium text-l1 transition-colors ${
-                        collapsed
-                          ? "justify-center hover:bg-hover"
-                          : "ccode-rail-new-chat px-2.5"
+                      className={`group/new relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors hover:bg-hover ${
+                        collapsed ? "justify-center" : "px-2.5"
                       }`}
                     >
                       <NAV_ICONS.quickChat
                         size={15}
                         strokeWidth={1.6}
-                        className={collapsed ? "" : "mr-2.5 shrink-0"}
+                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} text-l2`}
                         aria-hidden="true"
                       />
                       {!collapsed && (
@@ -2681,14 +2681,14 @@ function App() {
                       onClick={() => openNewProject()}
                       aria-label="新项目"
                       title={`新项目：新建一个项目文件夹，或把已有文件夹登记成项目${keyHint("new-project")}`}
-                      className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l2 transition-colors hover:bg-hover hover:text-l1 ${
+                      className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors hover:bg-hover ${
                         collapsed ? "justify-center" : "px-2.5"
                       }`}
                     >
                       <NAV_ICONS.newProject
                         size={15}
                         strokeWidth={1.5}
-                        className={collapsed ? "" : "mr-2.5 shrink-0 text-l3"}
+                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} text-l2`}
                         aria-hidden="true"
                       />
                       {!collapsed && <span className="truncate">新项目</span>}
@@ -2701,18 +2701,18 @@ function App() {
                       aria-current={page === "workbench" ? "page" : undefined}
                       aria-label="专家团"
                       title={`专家团${keyHint("workbench")}`}
-                      className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm transition-colors ${
+                      className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors ${
                         collapsed ? "justify-center" : "px-2.5"
                       } ${
                         page === "workbench"
-                          ? "ccode-rail-active bg-rail-sel font-medium text-l1"
-                          : "text-l2 hover:bg-hover hover:text-l1"
+                          ? "ccode-rail-active bg-rail-sel font-medium"
+                          : "hover:bg-hover"
                       }`}
                     >
                       <NAV_ICONS.workbench
                         size={15}
                         strokeWidth={1.5}
-                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} ${page === "workbench" ? "text-nav-accent" : "text-l3"}`}
+                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} ${page === "workbench" ? "text-nav-accent" : "text-l2"}`}
                         aria-hidden="true"
                       />
                       {!collapsed && <span className="truncate">专家团</span>}
@@ -2725,18 +2725,18 @@ function App() {
                       aria-current={page === "sessions" ? "page" : undefined}
                       aria-label="对话管理"
                       title={`对话管理：在所有项目的对话里搜索、筛选，也在那里归档、导出、批量整理${keyHint("sessions")}`}
-                      className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm transition-colors ${
+                      className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors ${
                         collapsed ? "justify-center" : "px-2.5"
                       } ${
                         page === "sessions"
-                          ? "ccode-rail-active bg-rail-sel font-medium text-l1"
-                          : "text-l2 hover:bg-hover hover:text-l1"
+                          ? "ccode-rail-active bg-rail-sel font-medium"
+                          : "hover:bg-hover"
                       }`}
                     >
                       <NAV_ICONS.sessions
                         size={15}
                         strokeWidth={1.5}
-                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} ${page === "sessions" ? "text-nav-accent" : "text-l3"}`}
+                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} ${page === "sessions" ? "text-nav-accent" : "text-l2"}`}
                         aria-hidden="true"
                       />
                       {!collapsed && <span className="truncate">对话管理</span>}
@@ -2859,7 +2859,13 @@ function App() {
                   </div>
                 )}
 
-                {/* 左下角单入口 + 向上弹出菜单（图 1 风格）：收拢连接/技能/MCP/用量、悬浮设置大窗、实时更新进度与帮助反馈 */}
+                {/* 侧栏底部各家用量圆环条：展开横排、图标态纵排，悬停/点击在右侧弹出 40 格刻度条详情 */}
+                <RailQuotaStrip
+                  collapsed={collapsed}
+                  onOpenStats={() => setPage("stats")}
+                />
+
+                {/* 左下角单入口 + 向上弹出菜单：收拢连接/技能/MCP/用量、悬浮设置大窗、实时更新进度与帮助反馈 */}
                 <RailLauncher
                   collapsed={collapsed}
                   page={page}

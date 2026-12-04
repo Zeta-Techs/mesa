@@ -1663,8 +1663,8 @@ export default function ProjectTree({
           onFocus={() => prefetchConversation(s)}
           aria-current={selected ? "true" : undefined}
           title={`${full}\n${relayPath ? `接力对话：${relayPath} · ` : ""}${readerLabel ? `${readerLabel} · ` : ""}${worktreeName ? `工作树：${worktreeName} · ` : ""}${depth > 0 ? "分叉出来的对话 · " : ""}${projectPinMark ? "在项目里置顶 · " : ""}${origin ? `${origin} · ` : ""}${agent} · ${relTime(s.updatedAt)}${dot ? ` · ${dotTitle(dot)}` : ""}\n点一下接着聊，双击改名`}
-          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1 ${
-            selected ? "font-medium text-l1" : "text-l2 group-hover/chat:text-l1"
+          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1 text-l1 ${
+            selected ? "font-medium" : ""
           }`}
           // 分叉往里缩一格，再深的每层再缩一点（最多三层，侧栏窄）
           style={depth > 0 ? { paddingLeft: `${0.5 + (Math.min(depth, 3) - 1) * 0.875}rem` } : undefined}
@@ -1930,8 +1930,8 @@ export default function ProjectTree({
                 ? `${r.label}\n开着的终端`
                 : `${r.label}${rowDot ? ` · ${dotTitle(rowDot)}` : ""}`
           }
-          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1 ${
-            selected ? "font-medium text-l1" : "text-l2 group-hover/chat:text-l1"
+          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1 text-l1 ${
+            selected ? "font-medium" : ""
           }`}
           style={depth > 0 ? { paddingLeft: `${0.5 + (Math.min(depth, 3) - 1) * 0.875}rem` } : undefined}
         >
@@ -2427,8 +2427,8 @@ export default function ProjectTree({
     onToggle: () => void,
     kind: "project" | "coding" | "scratch" | "unregistered",
   ) {
-    const Icon =
-      kind === "scratch" ? MessageCircle : kind === "coding" ? Code2 : open ? FolderOpen : Folder;
+    // 所有项目（含编程项目）统一使用文件夹图标，避免与下方「</> 编程」入口行叠出两个 </>
+    const Icon = kind === "scratch" ? MessageCircle : open ? FolderOpen : Folder;
     return (
       <button
         type="button"

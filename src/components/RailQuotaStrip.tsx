@@ -1,0 +1,596 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { RefreshCw, Wallet } from "lucide-react";
+import { useAppStore } from "../store";
+import AgentIcon from "./AgentIcon";
+import VendorIcon from "./VendorIcon";
+import {
+  ensurePlanQuotaFresh,
+  ensureWalletBalanceFresh,
+  fetchPlanQuota,
+  fetchWalletBalance,
+  QuotaTicks,
+} from "./ChatQuotaRing";
+import type { ChatQuotaTone } from "../chat-quota";
+import {
+  loadQuotaDisplayPrefs,
+  planProviderLabel,
+  planRemainingQuotaPair,
+  planResetClock,
+  planResetRemain,
+  planWindowLimitLabel,
+} from "../plan-quota";
+import {
+  walletAmountCaption,
+  walletKeyAmountLine,
+  walletPopoverDetail,
+  walletUpdatedAgo,
+} from "../gateway-balance";
+import { vendorForPlanProvider, vendorForUrl } from "../vendor-icon";
+import {
+  buildRailQuotaItems,
+  shouldFetchRailQuotas,
+  type RailQuotaItem,
+} from "../rail-quota";
+
+const RING_SIZE = 32;
+const RING_R = 13.5;
+const RING_CIRC = 2 * Math.PI * RING_R;
+
+function ringStrokeClass(tone: ChatQuotaTone): string {
+  if (tone === "danger") return "text-err-text";
+  if (tone === "warn") return "text-caution-text";
+  return "text-ok-text";
+}
+
+function textToneClass(tone: ChatQuotaTone): string {
+  if (tone === "danger") return "text-err-text";
+  if (tone === "warn") return "text-caution-text";
+  return "text-l2";
+}
+
+function ProviderBadgeIcon({
+  item,
+  size = 14,
+}: {
+  item: RailQuotaItem;
+  size?: number;
+}) {
+  if (item.kind === "plan") {
+    if (item.provider === "agy") {
+      return <AgentIcon agent="agy" label="Antigravity" size={size} />;
+    }
+    const vendor = vendorForPlanProvider(item.provider);
+    if (vendor) {
+      return (
+        <VendorIcon
+          vendor={vendor}
+          name={planProviderLabel(item.provider)}
+          className="h-3.5 w-3.5 shrink-0"
+        />
+      );
+    }
+    return <AgentIcon agent={item.provider} label={item.title} size={size} />;
+  }
+  const vendor = vendorForUrl(item.row.origin);
+  if (vendor) {
+    return <VendorIcon vendor={vendor} name={item.title} className="h-3.5 w-3.5 shrink-0" />;
+  }
+  return <Wallet size={size} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l2" />;
+}
+
+/** 单个品牌圆环（参考图风格）：绿/黄/红细进度环 + 中央品牌图标 + 底部剩余百分比 */
+function QuotaProviderRing({
+  item,
+  active,
+  onEnter,
+  onLeave,
+  onClick,
+}: {
+  item: RailQuotaItem;
+  active: boolean;
+  onEnter: (el: HTMLButtonElement) => void;
+  onLeave: () => void;
+  onClick: (el: HTMLButtonElement) => void;
+}) {
+  const pct = Math.min(100, Math.max(0, item.remainPct));
+  const ratio = pct <= 0 ? 0 : Math.max(0.04, pct / 100);
+  const dashOffset = RING_CIRC * (1 - ratio);
+  const label =
+    item.kind === "plan"
+      ? `${item.title} 用量剩余 ${item.remainPct}%`
+      : `${item.title} 余额 ${item.walletLabel}`;
+
+  return (
+    <button
+      type="button"
+      data-rail-quota-item={item.key}
+      aria-label={label}
+      aria-haspopup="dialog"
+      aria-expanded={active}
+      onMouseEnter={(e) => onEnter(e.currentTarget)}
+      onMouseLeave={onLeave}
+      onClick={(e) => onClick(e.currentTarget)}
+      className={`group/ring flex w-10 shrink-0 flex-col items-center gap-0.5 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+        active ? "bg-hover" : "hover:bg-hover/80"
+      }`}
+    >
+      <span className="relative flex size-8 items-center justify-center">
+        <svg
+          width={RING_SIZE}
+          height={RING_SIZE}
+          viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
+          aria-hidden="true"
+          className="-rotate-90"
+        >
+          <circle
+            cx={RING_SIZE / 2}
+            cy={RING_SIZE / 2}
+            r={RING_R}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            className="text-l1/14"
+          />
+          <circle
+            cx={RING_SIZE / 2}
+            cy={RING_SIZE / 2}
+            r={RING_R}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeDasharray={RING_CIRC}
+            strokeDashoffset={dashOffset}
+            className={`transition-[stroke-dashoffset] duration-300 ${ringStrokeClass(item.tone)}`}
+          />
+        </svg>
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <ProviderBadgeIcon item={item} size={14} />
+        </span>
+      </span>
+      <span
+        className={`max-w-full truncate text-micro font-medium leading-tight tabular-nums ${
+          item.tone === "ok"
+            ? "text-l2 group-hover/ring:text-l1"
+            : textToneClass(item.tone)
+        }`}
+      >
+        {item.caption}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * 侧栏底部各家用量圆环条（2026-12-04）：
+ * - 展开侧栏时在「设置与工具」上方横排展示各家品牌进度环 + 剩余百分比；
+ * - 收成图标侧栏时纵排叠放（同参考图左列形态）；
+ * - 悬停或点击任一圆环，在侧栏右侧弹出 40 格刻度条详情卡（复用 ChatQuotaRing 同套数据与刻度样式）。
+ * - 未配置任何带额度/余额的连接时不占空间（返回 null）。
+ */
+export default function RailQuotaStrip({
+  collapsed,
+  onOpenStats,
+}: {
+  collapsed: boolean;
+  onOpenStats: () => void;
+}) {
+  const profiles = useAppStore((s) => s.profiles);
+  const gateways = useAppStore((s) => s.gateways);
+  const agents = useAppStore((s) => s.agents);
+  const planRows = useAppStore((s) => s.planQuotaRows);
+  const walletRows = useAppStore((s) => s.walletBalanceRows);
+
+  const expected = useMemo(
+    () => shouldFetchRailQuotas(profiles, gateways, agents),
+    [profiles, gateways, agents],
+  );
+
+  useEffect(() => {
+    if (expected.plans) ensurePlanQuotaFresh();
+    if (expected.wallets) ensureWalletBalanceFresh();
+  }, [expected.plans, expected.wallets]);
+
+  const hideWallet =
+    typeof localStorage !== "undefined" &&
+    localStorage.getItem("ccode.stats.hideQuota") === "1";
+
+  const items = useMemo(
+    () =>
+      buildRailQuotaItems({
+        planRows,
+        walletRows,
+        planPrefs: loadQuotaDisplayPrefs("ccode.stats.planPrefs"),
+        walletPrefs: loadQuotaDisplayPrefs("ccode.stats.walletPrefs"),
+        hideWallet,
+      }),
+    [planRows, walletRows, hideWallet],
+  );
+
+  const [activePopover, setActivePopover] = useState<{
+    key: string;
+    x: number;
+    y: number;
+    pinned: boolean;
+  } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const panelRef = useRef<HTMLDivElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const openTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const closePopover = useCallback(() => {
+    clearTimers();
+    setActivePopover(null);
+  }, [clearTimers]);
+
+  useEffect(() => () => clearTimers(), [clearTimers]);
+
+  const anchorFor = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const railRect = stripRef.current?.getBoundingClientRect();
+    const x = (railRect ? railRect.right : rect.right) + 8;
+    // 以触发项底部对齐向上展开，保证浮层稳稳落在视口内
+    const y = Math.min(window.innerHeight - 12, Math.max(240, rect.bottom + 8));
+    return { x, y };
+  };
+
+  const handleEnterItem = (key: string, el: HTMLButtonElement) => {
+    clearTimers();
+    if (activePopover) {
+      const pos = anchorFor(el);
+      setActivePopover((cur) =>
+        cur ? { key, x: pos.x, y: pos.y, pinned: cur.pinned } : { key, ...pos, pinned: false },
+      );
+      return;
+    }
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      const pos = anchorFor(el);
+      setActivePopover({ key, ...pos, pinned: false });
+    }, 110);
+  };
+
+  const handleLeave = () => {
+    if (activePopover?.pinned) return;
+    clearTimers();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setActivePopover(null);
+    }, 160);
+  };
+
+  const handleClickItem = (key: string, el: HTMLButtonElement) => {
+    clearTimers();
+    if (activePopover && activePopover.key === key && activePopover.pinned) {
+      setActivePopover(null);
+      return;
+    }
+    const pos = anchorFor(el);
+    setActivePopover({ key, ...pos, pinned: true });
+  };
+
+  useEffect(() => {
+    if (!activePopover) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (panelRef.current?.contains(t) || stripRef.current?.contains(t)) return;
+      closePopover();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closePopover();
+    };
+    document.addEventListener("mousedown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [activePopover, closePopover]);
+
+  const activeItem = useMemo(
+    () => (activePopover ? items.find((it) => it.key === activePopover.key) ?? null : null),
+    [activePopover, items],
+  );
+
+  const handleRefresh = useCallback(async () => {
+    if (!activeItem || refreshing) return;
+    setRefreshing(true);
+    try {
+      if (activeItem.kind === "plan") await fetchPlanQuota(true);
+      else await fetchWalletBalance(true);
+    } catch {
+      /* 保留当前展示数据 */
+    } finally {
+      setRefreshing(false);
+    }
+  }, [activeItem, refreshing]);
+
+  if (items.length === 0) return null;
+
+  const visibleItems = collapsed ? items.slice(0, 4) : items;
+  const now = Date.now();
+  const activeUpdatedText = activeItem ? walletUpdatedAgo(activeItem.row.queriedAt, now) : null;
+  const activeWalletDetail =
+    activeItem && activeItem.kind === "wallet"
+      ? walletPopoverDetail(activeItem.row, now, hideWallet)
+      : null;
+  const activeResetCardCount =
+    activeItem &&
+    activeItem.kind === "plan" &&
+    activeItem.row.resetCardsSupported &&
+    activeItem.row.resetCards.ok
+      ? activeItem.row.resetCards.fiveHour +
+        activeItem.row.resetCards.weekly +
+        activeItem.row.resetCards.general
+      : 0;
+
+  return (
+    <div
+      ref={stripRef}
+      data-rail-quota-strip
+      className={`shrink-0 border-t border-hairline/75 ${
+        collapsed
+          ? "flex flex-col items-center gap-1 px-1 py-1.5"
+          : "px-2 py-1.5"
+      }`}
+    >
+      <div
+        className={
+          collapsed
+            ? "flex flex-col items-center gap-1"
+            : "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
+        }
+      >
+        {visibleItems.map((item) => (
+          <QuotaProviderRing
+            key={item.key}
+            item={item}
+            active={activePopover?.key === item.key}
+            onEnter={(el) => handleEnterItem(item.key, el)}
+            onLeave={handleLeave}
+            onClick={(el) => handleClickItem(item.key, el)}
+          />
+        ))}
+      </div>
+
+      {activePopover &&
+        activeItem &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed z-70 pl-1"
+            style={{
+              left: activePopover.x,
+              top: activePopover.y,
+              transform: "translateY(-100%)",
+            }}
+            onMouseEnter={clearTimers}
+            onMouseLeave={handleLeave}
+          >
+            <div
+              ref={panelRef}
+              role="dialog"
+              aria-label={`${activeItem.title}用量详情`}
+              onClick={(e) => e.stopPropagation()}
+              className="ccode-float-surface ccode-composer-popover w-[17.5rem] p-3.5 text-left text-xs"
+            >
+              {/* 顶栏：参考图式品牌图标 +「X 用量」+ 更新时间 + 右侧套餐档位与刷新钮 */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-start gap-2">
+                  <span className="mt-0.5 shrink-0">
+                    <ProviderBadgeIcon item={activeItem} size={15} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium text-l1">
+                      {activeItem.kind === "plan"
+                        ? `${activeItem.title} 用量`
+                        : activeItem.title}
+                    </div>
+                    {(activeWalletDetail?.host || activeUpdatedText) && (
+                      <div
+                        className="mt-0.5 truncate text-micro text-l4"
+                        title={activeItem.kind === "wallet" ? activeItem.row.origin : undefined}
+                      >
+                        {[activeWalletDetail?.host, activeUpdatedText]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {activeItem.kind === "plan" && activeItem.level && (
+                    <span className="text-micro font-medium text-l3">
+                      {activeItem.level}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={refreshing}
+                    onClick={() => void handleRefresh()}
+                    title="立即刷新余量"
+                    aria-label="立即刷新余量"
+                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      aria-hidden="true"
+                      className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* 刻度条主体：各限额窗「标题 + 40 格语义刻度条 + 剩余 N% / 重置时刻」 */}
+              {activeItem.kind === "plan" ? (
+                <div className="mt-3 space-y-3">
+                  {activeItem.windows.map((w) => {
+                    const resetAt = planResetClock(w.resetsAt, now);
+                    const remain = planResetRemain(w.resetsAt, now);
+                    const remPair = planRemainingQuotaPair(w.used, w.total);
+                    return (
+                      <div key={w.window}>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="truncate text-l2">
+                            {planWindowLimitLabel(w.window)}
+                          </span>
+                          {remPair && (
+                            <span className="shrink-0 text-micro tabular-nums text-l4">
+                              剩余 {remPair}
+                            </span>
+                          )}
+                        </div>
+                        <QuotaTicks remainPct={w.remainPct} tone={w.tone} />
+                        <div className="mt-1.5 flex items-baseline justify-between gap-2 tabular-nums">
+                          <span
+                            className={`font-medium ${
+                              w.tone === "ok" ? "text-l1" : textToneClass(w.tone)
+                            }`}
+                          >
+                            剩余 {w.remainPct}%
+                          </span>
+                          {resetAt && (
+                            <span
+                              className="shrink-0 text-micro text-l4"
+                              title={remain && remain !== resetAt ? remain : undefined}
+                            >
+                              {resetAt}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {activeResetCardCount > 0 && activeItem.remainPct <= 20 && (
+                    <div className="rounded-md bg-inset px-2 py-1 text-micro text-l3">
+                      还有 {activeResetCardCount} 张重置卡可用，可在用量页使用
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="truncate text-l2">
+                        {walletAmountCaption(activeItem.row.source)}
+                      </span>
+                      <span
+                        className={`shrink-0 text-base font-semibold tabular-nums ${
+                          activeItem.tone === "ok"
+                            ? "text-l1"
+                            : textToneClass(activeItem.tone)
+                        }`}
+                      >
+                        {activeItem.walletLabel}
+                      </span>
+                    </div>
+                    {!activeItem.row.unlimited && (
+                      <>
+                        <QuotaTicks remainPct={activeItem.remainPct} tone={activeItem.tone} />
+                        <div className="mt-1.5 flex items-baseline justify-between gap-2 text-micro tabular-nums">
+                          <span
+                            className={`font-medium ${
+                              activeItem.tone === "ok"
+                                ? "text-l2"
+                                : textToneClass(activeItem.tone)
+                            }`}
+                          >
+                            剩余 {activeItem.remainPct}%
+                          </span>
+                          <span className="truncate text-l4">
+                            {activeItem.walletTotalLabel
+                              ? `总额 ${activeItem.walletTotalLabel}`
+                              : (activeWalletDetail?.spentLine ?? "")}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                    {activeWalletDetail?.spentLine && activeItem.walletTotalLabel ? (
+                      <div className="mt-0.5 text-micro tabular-nums text-l4">
+                        {activeWalletDetail.spentLine}
+                      </div>
+                    ) : (
+                      !activeItem.walletTotalLabel &&
+                      activeItem.ringUsedPct != null && (
+                        <div className="mt-0.5 text-micro tabular-nums text-l4">
+                          已用{" "}
+                          {walletKeyAmountLine(
+                            false,
+                            activeItem.row.used,
+                            activeItem.row.total,
+                            activeItem.row.currency,
+                            hideWallet,
+                          ) || `${activeItem.ringUsedPct}%`}
+                        </div>
+                      )
+                    )}
+                  </div>
+                  {activeWalletDetail?.key && (
+                    <div
+                      title={
+                        activeWalletDetail.key.title
+                          ? `令牌：${activeWalletDetail.key.title}`
+                          : undefined
+                      }
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="truncate text-l2">本密钥</span>
+                        <span
+                          className={`shrink-0 text-micro tabular-nums ${
+                            activeWalletDetail.key.tone === "ok"
+                              ? "text-l3"
+                              : textToneClass(activeWalletDetail.key.tone)
+                          }`}
+                        >
+                          {activeWalletDetail.key.amount}
+                        </span>
+                      </div>
+                      {activeWalletDetail.key.usedPct != null && (
+                        <QuotaTicks
+                          remainPct={100 - activeWalletDetail.key.usedPct}
+                          tone={activeWalletDetail.key.tone}
+                        />
+                      )}
+                    </div>
+                  )}
+                  {activeWalletDetail?.expiry && (
+                    <div className="rounded-md bg-inset px-2 py-1 text-micro text-caution-text">
+                      {activeWalletDetail.expiry}，到站点续期
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="mt-3 border-t border-hairline/75 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    closePopover();
+                    onOpenStats();
+                  }}
+                  className="flex h-7 w-full items-center justify-between rounded-md px-1.5 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  <span>打开完整用量页</span>
+                  <span aria-hidden="true" className="text-l4">→</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}

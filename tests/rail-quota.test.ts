@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildRailQuotaItems,
+  railConnectedAgentsHint,
+  shouldFetchRailQuotas,
+} from "../src/rail-quota.ts";
+import type { Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
+
+function makePlan(overrides: Partial<PlanQuotaDto> = {}): PlanQuotaDto {
+  return {
+    gatewayId: "official:claude",
+    gatewayName: "Claude",
+    provider: "claude",
+    planLevel: "Pro",
+    ok: true,
+    error: null,
+    windows: [
+      { window: "weekly", usedPercent: 12, resetsAt: 1_800_000_000_000, used: null, total: null },
+      { window: "five_hour", usedPercent: 3, resetsAt: 1_799_000_000_000, used: null, total: null },
+    ],
+    resetCardsSupported: false,
+    resetCards: { ok: false, fiveHour: 0, weekly: 0, general: 0 },
+    queriedAt: 1_798_000_000_000,
+    fromCache: false,
+    consoleUrl: "",
+    ...overrides,
+  };
+}
+
+function makeWallet(overrides: Partial<GatewayBalanceDto> = {}): GatewayBalanceDto {
+  return {
+    gatewayId: "gw-1",
+    gatewayName: "我的中转站",
+    origin: "https://relay.example.com",
+    account: "alice",
+    kind: "newapi",
+    ok: true,
+    error: null,
+    source: "wallet",
+    unlimited: false,
+    currency: "USD",
+    remaining: 32,
+    used: 18,
+    total: 50,
+    expiresAt: null,
+    hasWalletToken: true,
+    tokenRemaining: null,
+    tokenUsed: null,
+    tokenTotal: null,
+    tokenUnlimited: false,
+    tokenName: null,
+    queriedAt: 1_798_000_000_000,
+    fromCache: false,
+    ...overrides,
+  };
+}
+
+test("buildRailQuotaItems：按最紧窗口算剩余百分比与告警档，窗口按自然序排列，跳过失败行并去重同网关", () => {
+  const items = buildRailQuotaItems({
+    planRows: [
+      makePlan({
+        gatewayId: "official:agy",
+        gatewayName: "Antigravity",
+        provider: "agy",
+        planLevel: "Google AI Pro",
+        windows: [
+          { window: "weekly", usedPercent: 8, resetsAt: null, used: null, total: null },
+          { window: "five_hour", usedPercent: 1, resetsAt: null, used: null, total: null },
+        ],
+      }),
+      makePlan({
+        gatewayId: "official:claude",
+        provider: "claude",
+        windows: [{ window: "five_hour", usedPercent: 92, resetsAt: null, used: null, total: null }],
+      }),
+      makePlan({ gatewayId: "broken", ok: false }),
+    ],
+    walletRows: [
+      // 与套餐同 gatewayId 时自动去重，不画双环
+      makeWallet({ gatewayId: "official:claude" }),
+      makeWallet({ gatewayId: "gw-a", gatewayName: "中转 A", origin: "https://a.example.com", account: "u1" }),
+      // 同站同账户另一条网关合并进同一环
+      makeWallet({ gatewayId: "gw-a2", gatewayName: "中转 A2", origin: "https://a.example.com", account: "u1" }),
+    ],
+  });
+
+  assert.equal(items.length, 3);
+  assert.equal(items[0].kind, "plan");
+  if (items[0].kind === "plan") {
+    assert.equal(items[0].remainPct, 92);
+    assert.equal(items[0].caption, "92%");
+    assert.equal(items[0].tone, "ok");
+    assert.equal(items[0].level, "Pro");
+    assert.deepEqual(items[0].windows.map((w) => w.window), ["five_hour", "weekly"]);
+  }
+
+  assert.equal(items[1].kind, "plan");
+  if (items[1].kind === "plan") {
+    assert.equal(items[1].remainPct, 8);
+    assert.equal(items[1].tone, "danger");
+  }
+
+  assert.equal(items[2].kind, "wallet");
+  if (items[2].kind === "wallet") {
+    assert.equal(items[2].remainPct, 64);
+    assert.equal(items[2].caption, "$32.00");
+    assert.equal(items[2].tone, "ok");
+  }
+});
+
+test("buildRailQuotaItems：遵守用量页隐藏/排序偏好与隐私遮罩", () => {
+  const items = buildRailQuotaItems({
+    planRows: [
+      makePlan({ gatewayId: "p1", provider: "claude" }),
+      makePlan({ gatewayId: "p2", provider: "codex" }),
+      makePlan({ gatewayId: "p3", provider: "kimi" }),
+    ],
+    walletRows: [makeWallet({ gatewayId: "w1", remaining: 12, total: null, used: null })],
+    planPrefs: { hiddenIds: ["p2"], orderIds: ["p3", "p1"] },
+    walletPrefs: { hiddenIds: [], orderIds: [] },
+    hideWallet: true,
+  });
+
+  assert.deepEqual(
+    items.map((it) => it.key),
+    ["plan:p3", "plan:p1", "wallet:https://relay.example.com:alice"],
+  );
+  const w = items[2];
+  assert.equal(w.kind, "wallet");
+  if (w.kind === "wallet") {
+    assert.match(w.walletLabel, /•••/);
+    assert.match(w.caption, /%$/);
+  }
+});
+
+test("shouldFetchRailQuotas 与 railConnectedAgentsHint：按本机配置与已装 CLI 按需探测", () => {
+  const officialClaude = {
+    id: "prof-1",
+    agent: "claude-code",
+    accountType: "official",
+  } as unknown as Profile;
+  const plainProfile = {
+    id: "prof-2",
+    agent: "gemini",
+    accountType: "api",
+  } as unknown as Profile;
+  const walletGateway = {
+    id: "gw-1",
+    name: "Relay",
+    slots: { openai: "https://api.zetatechs.com/v1" },
+  } as unknown as Gateway;
+
+  assert.deepEqual(shouldFetchRailQuotas([plainProfile], []), { plans: false, wallets: false });
+  assert.deepEqual(shouldFetchRailQuotas([officialClaude], []), { plans: true, wallets: false });
+  assert.deepEqual(shouldFetchRailQuotas([], [], [{ id: "agy", binaryPath: "/usr/local/bin/agy" }]), {
+    plans: true,
+    wallets: false,
+  });
+  assert.deepEqual(shouldFetchRailQuotas([], [walletGateway]), { plans: false, wallets: true });
+
+  assert.equal(railConnectedAgentsHint([]), null);
+  assert.equal(
+    railConnectedAgentsHint([
+      { id: "claude-code", binaryPath: "/usr/local/bin/claude" },
+      { id: "codex", binaryPath: null },
+      { id: "gemini", binaryPath: "/usr/local/bin/gemini" },
+    ]),
+    "已就绪 2 家",
+  );
+});
