@@ -643,9 +643,14 @@ export function OwnerHandbackCard({
   );
 }
 
+function shortDbTabLabel(database: string): string {
+  if (/web of science/i.test(database)) return "WoS";
+  return database;
+}
+
 /**
  * K5 订阅库检索式清单卡（§23 K5）：
- * 针对 Web of Science / Embase / Scopus 提供一键复制检索式，用户在学校网络粘贴并导出 RIS 后拖进项目导入，
+ * 针对 Web of Science / Embase / Scopus 提供单卡分栏切换与一键复制检索式，用户在学校网络粘贴并导出 RIS 后导入，
  * 绝不代爬订阅库。
  */
 export function RetrievalQueryCard({
@@ -656,6 +661,12 @@ export function RetrievalQueryCard({
   onImportRis?: () => void;
 }) {
   const [copiedDb, setCopiedDb] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  if (queries.length === 0) return null;
+
+  const safeIndex = activeIndex < queries.length ? activeIndex : 0;
+  const active = queries[safeIndex];
+  const copied = copiedDb === active.database;
 
   async function copyQuery(item: SubscriptionQueryItem) {
     try {
@@ -669,59 +680,73 @@ export function RetrievalQueryCard({
 
   return (
     <section aria-label="订阅库检索式清单" className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-micro font-medium text-l3">订阅库检索式（复制去学校网查）</h3>
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <h3 className="text-micro font-medium text-l3">订阅库检索式</h3>
         {onImportRis && (
           <button
             type="button"
             onClick={onImportRis}
-            className="text-micro text-cta hover:underline"
+            className="text-micro font-medium text-l2 transition-colors hover:text-l1 hover:underline"
           >
             导入 RIS
           </button>
         )}
       </div>
-      <ul className="space-y-1.5">
-        {queries.map((q) => {
-          const copied = copiedDb === q.database;
-          return (
-            <li
-              key={q.database}
-              className="rounded-lg border border-hairline bg-canvas px-2.5 py-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-l1">
-                  {q.database}
-                  <span className="ml-1.5 text-micro font-normal text-l4">
-                    {q.source === "project" ? "本步已写" : "起手模板"}
-                  </span>
-                </span>
+      <div className="space-y-2 rounded-xl border border-hairline/80 bg-inset/25 p-2.5">
+        {queries.length > 1 && (
+          <div
+            role="tablist"
+            aria-label="选择订阅数据库"
+            className="ccode-seg-boxed is-sm is-fill flex w-full items-center"
+          >
+            {queries.map((q, idx) => {
+              const selected = idx === safeIndex;
+              return (
                 <button
+                  key={q.database}
                   type="button"
-                  onClick={() => void copyQuery(q)}
-                  className={`${inlineActionClass} !h-6 !px-2 !text-micro`}
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveIndex(idx)}
+                  title={q.database}
+                  className="ccode-seg-boxed-item min-w-0 flex-1 justify-center truncate text-micro"
                 >
-                  {copied ? (
-                    <>
-                      <Check size={11} strokeWidth={2} className="mr-1 text-ok-text" aria-hidden="true" />
-                      已复制
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={11} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
-                      复制
-                    </>
-                  )}
+                  {shortDbTabLabel(q.database)}
                 </button>
-              </div>
-              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-inset/60 px-2 py-1 font-mono text-micro text-l2">
-                {q.query}
-              </pre>
-              <p className="mt-1 text-micro text-l4">{q.exportHint}</p>
-            </li>
-          );
-        })}
-      </ul>
+              );
+            })}
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-xs font-medium text-l1">{active.database}</span>
+            <span className="shrink-0 rounded bg-inset px-1.5 py-px text-micro text-l4">
+              {active.source === "project" ? "本步已写" : "起手模板"}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void copyQuery(active)}
+            className={`${inlineActionClass} !h-6 shrink-0 !px-2 !text-micro`}
+          >
+            {copied ? (
+              <>
+                <Check size={11} strokeWidth={2} className="mr-1 text-ok-text" aria-hidden="true" />
+                已复制
+              </>
+            ) : (
+              <>
+                <Copy size={11} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
+                复制
+              </>
+            )}
+          </button>
+        </div>
+        <pre className="select-all overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-hairline/60 bg-canvas/80 px-2.5 py-2 font-mono text-micro leading-5 text-l1">
+          {active.query}
+        </pre>
+        <p className="text-micro leading-4 text-l4">{active.exportHint}</p>
+      </div>
     </section>
   );
 }

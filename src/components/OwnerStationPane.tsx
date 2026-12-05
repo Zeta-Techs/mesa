@@ -1,12 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Briefcase,
-  Check,
   ChevronDown,
+  ChevronRight,
   FileText,
   FolderOpen,
   FolderTree,
-  MoreHorizontal,
   PanelRightClose,
   Play,
   Settings,
@@ -15,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { readableBrief } from "../acceptance-text";
 import { memberRunStatus, type GroupMemberDto } from "../project-group";
 import { buildDecidedSummary } from "../owner-dm";
 import {
@@ -54,6 +54,22 @@ export type StepChatRow = {
 /** 先列几段，「显示更多」每次多列几段（同侧栏对话列表的节奏） */
 const STEP_CHATS_FIRST = 5;
 const STEP_CHATS_MORE = 10;
+/** 交付物超过 5 份时默认先露前 5 份，点击展开全部，避免长清单把面板撑爆 */
+const ARTIFACTS_FIRST = 5;
+
+function splitRelPath(rel: string): { dir: string; name: string } {
+  const idx = Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\"));
+  if (idx < 0) return { dir: "", name: rel };
+  return { dir: rel.slice(0, idx + 1), name: rel.slice(idx + 1) };
+}
+
+function statusDotClass(state: GroupMemberDto["state"]): string {
+  if (state === "conflict" || state === "failed") return "bg-err-text";
+  if (state === "review" || state === "confirm") return "bg-warn-text";
+  if (state === "saved" || state === "archived") return "bg-ok-text";
+  if (state === "open" || state === "working") return "bg-cta";
+  return "bg-l4";
+}
 
 const LIT_SOURCE_OPTIONS: { id: string; label: string; hint: string }[] = [
   { id: "search", label: "联网检索", hint: "从数据库/接口新检索并筛选" },
@@ -161,9 +177,18 @@ export default function OwnerStationPane({
   onImportRis?: () => void;
 }) {
   const [manualOpen, setManualOpen] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [artifactsExpanded, setArtifactsExpanded] = useState(false);
   const [stepChatsShown, setStepChatsShown] = useState(STEP_CHATS_FIRST);
   const [litSaving, setLitSaving] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    setManualOpen(false);
+    setBriefOpen(false);
+    setArtifactsExpanded(false);
+    setStepChatsShown(STEP_CHATS_FIRST);
+  }, [step.name]);
 
   // 这里只拿状态算「要你」计数；清单本身（勾选、导入、拖放、挂在事项上的待获取 / 待确认等面板）由下面嵌的步骤卡人工事项负责
   const human = useHumanTasks({
@@ -295,39 +320,256 @@ export default function OwnerStationPane({
           </div>
         </div>
       ) : (
-        <div className="ccode-rail-scroll min-h-0 flex-1 space-y-4 overflow-auto px-3 py-3 text-xs">
-          {/* 1. 前置条件（R1：确定文献来源等前置前提放最前） */}
-          {step.asksLitSource && (
-            <section aria-label="确定文献来源">
-              <h3 className="mb-1.5 text-micro font-medium text-l3">前置 · 文献来源</h3>
-              <div className="grid grid-cols-3 gap-1 rounded-lg bg-inset p-0.5">
-                {LIT_SOURCE_OPTIONS.map((opt) => {
-                  const selected = litSource === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={litSaving}
-                      title={opt.hint}
-                      onClick={() => void pickLitSource(opt.id)}
-                      className={`h-6 rounded-md px-1.5 text-micro transition-colors ${
-                        selected
-                          ? "bg-seg-sel font-medium text-l1"
-                          : "text-l3 hover:text-l1"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+        <div className="ccode-rail-scroll min-h-0 flex-1 space-y-3.5 overflow-auto px-3 py-3 text-xs">
+          {/* 1. 顶部工位控制台：R1 前置文献来源 + 本步实时状态 + 唯一主动作 + 高频快捷操作与「我自己来」抽屉 */}
+          <section
+            aria-label="工位状态与快捷操作"
+            className="rounded-xl border border-hairline/80 bg-inset/30 p-2.5 space-y-2.5"
+          >
+            {step.asksLitSource && (
+              <div aria-label="确定文献来源" className="space-y-1.5">
+                <span className="block px-0.5 text-micro font-medium text-l3">文献来源</span>
+                <div className="ccode-seg-boxed is-sm is-fill flex w-full items-center">
+                  {LIT_SOURCE_OPTIONS.map((opt) => {
+                    const selected = litSource === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={litSaving}
+                        aria-pressed={selected}
+                        title={opt.hint}
+                        onClick={() => void pickLitSource(opt.id)}
+                        className="ccode-seg-boxed-item min-w-0 flex-1 justify-center truncate text-micro"
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </section>
-          )}
+            )}
 
-          {/* 1.5 待办箱（P1b §7.2–7.3：有待办才占位，支持一键同类合轮处理） */}
+            {/* 状态与主动作行 */}
+            <div
+              className={`flex items-center justify-between gap-2 ${
+                step.asksLitSource ? "border-t border-hairline/50 pt-2" : ""
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                {isRunning ? (
+                  <RunCaret state={member.state === "confirm" ? "confirm" : "working"} />
+                ) : (
+                  <span
+                    className={`size-1.5 shrink-0 rounded-full ${statusDotClass(member.state)}`}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="shrink-0 text-xs font-medium text-l1">
+                  {member.state === "confirm"
+                    ? "等你确认"
+                    : member.state === "working"
+                      ? "正在干活"
+                      : member.stateLabel}
+                </span>
+                {workspace && (
+                  <span
+                    className="min-w-0 truncate font-mono text-micro text-l4"
+                    title={workspace.branch}
+                  >
+                    · {workspace.branch}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {isRunning ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onOpenTerminal}
+                      className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
+                    >
+                      看终端
+                    </button>
+                    {onStopRunning && (
+                      <button
+                        type="button"
+                        onClick={onStopRunning}
+                        className={`${ghostActionClass} !h-6 !px-1.5 !text-micro`}
+                      >
+                        停下
+                      </button>
+                    )}
+                  </>
+                ) : hasUnsaved && member.workspaceId ? (
+                  <button
+                    type="button"
+                    onClick={onOpenReview}
+                    className={`${secondaryActionClass} !h-6 !px-2.5 !text-micro`}
+                  >
+                    {member.state === "conflict" ? "去处理" : "去评审"}
+                  </button>
+                ) : !workspace ? (
+                  <button
+                    type="button"
+                    onClick={onOpenKickoff}
+                    className={`${secondaryActionClass} !h-6 !px-2.5 !text-micro`}
+                  >
+                    <Play size={10} strokeWidth={2.2} className="mr-1" aria-hidden="true" />
+                    开工
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onContinueStep}
+                    className={`${secondaryActionClass} !h-6 !px-2.5 !text-micro`}
+                  >
+                    继续
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {member.staleUpstream && (
+              <p className="rounded-lg border border-warn-text/20 bg-warn-bg/50 px-2 py-1 text-micro leading-4 text-warn-text">
+                上游「{member.staleUpstream}」有新保存，建议跟进更新
+              </p>
+            )}
+
+            {/* 高频快捷操作条（窄栏 268px 下保证 3 键舒展不截断）+ 就地展开「我自己来」操作面板 */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onOpenTerminal}
+                title="打开这一步的终端"
+                className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-hairline/70 bg-canvas/70 px-2 text-micro text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
+              >
+                <SquareTerminal size={12} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+                <span className="truncate">终端</span>
+              </button>
+              {workspace ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void invoke("reveal_in_file_manager", { path: workspace.worktreePath }).catch(
+                      () => {},
+                    )
+                  }
+                  title="在系统文件管理器中打开工作区"
+                  className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-hairline/70 bg-canvas/70 px-2 text-micro text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
+                >
+                  <FolderOpen size={12} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">目录</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenConsult}
+                  title="请几家 AI 只读研讨这一步"
+                  className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-hairline/70 bg-canvas/70 px-2 text-micro text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
+                >
+                  <Users size={12} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">研讨</span>
+                </button>
+              )}
+              <button
+                type="button"
+                aria-expanded={manualOpen}
+                onClick={() => setManualOpen((v) => !v)}
+                title="展开更多手动操作（我自己来）"
+                className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg border px-2 text-micro transition-colors ${
+                  manualOpen
+                    ? "border-field bg-raised font-medium text-l1"
+                    : "border-hairline/70 bg-canvas/70 text-l3 hover:border-field hover:bg-hover hover:text-l1"
+                }`}
+              >
+                <span>我自己来</span>
+                <ChevronDown
+                  size={11}
+                  strokeWidth={1.8}
+                  className={`transition-transform ${manualOpen ? "rotate-180" : ""}`}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+
+            {manualOpen && (
+              <div
+                aria-label="手动操作"
+                className="grid grid-cols-2 gap-1.5 border-t border-hairline/50 pt-2"
+              >
+                {!workspace ? (
+                  <button type="button" onClick={onOpenKickoff} className={`${inlineActionClass} w-full justify-center`}>
+                    <Play size={11} strokeWidth={1.8} className="mr-1 shrink-0" aria-hidden="true" />
+                    <span className="truncate">弹层开工</span>
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" onClick={onContinueStep} className={`${inlineActionClass} w-full justify-center`}>
+                      <span className="truncate">继续这一步</span>
+                    </button>
+                    <button type="button" onClick={onFreshRound} className={`${inlineActionClass} w-full justify-center`}>
+                      <span className="truncate">新开一轮</span>
+                    </button>
+                  </>
+                )}
+                <button type="button" onClick={onOpenTerminal} className={`${inlineActionClass} w-full justify-center`}>
+                  <SquareTerminal size={11} strokeWidth={1.8} className="mr-1 shrink-0" aria-hidden="true" />
+                  <span className="truncate">打开终端</span>
+                </button>
+                <button type="button" onClick={onOpenConsult} className={`${inlineActionClass} w-full justify-center`}>
+                  <Users size={11} strokeWidth={1.8} className="mr-1 shrink-0" aria-hidden="true" />
+                  <span className="truncate">请大家研讨</span>
+                </button>
+                {workspace && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void invoke("reveal_in_file_manager", { path: workspace.worktreePath }).catch(
+                        () => {},
+                      )
+                    }
+                    className={`${inlineActionClass} w-full justify-center`}
+                  >
+                    <FolderOpen size={11} strokeWidth={1.8} className="mr-1 shrink-0" aria-hidden="true" />
+                    <span className="truncate">打开文件夹</span>
+                  </button>
+                )}
+                {onRequestChrome && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onRequestChrome("editor")}
+                      className={`${inlineActionClass} w-full justify-center`}
+                    >
+                      <span className="truncate">编辑流程</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRequestChrome("settings")}
+                      className={`${inlineActionClass} w-full justify-center`}
+                    >
+                      <Settings size={11} strokeWidth={1.8} className="mr-1 shrink-0" aria-hidden="true" />
+                      <span className="truncate">项目设置</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={onClearDm}
+                  className={`${ghostActionClass} col-span-2 w-full justify-center`}
+                >
+                  清空私聊问答
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* 2. 待办箱（P1b §7.2–7.3：有待办才占位，支持一键同类合轮处理） */}
           {pendingInbox.length > 0 && (
-            <section aria-label="负责人待办箱">
-              <div className="mb-1.5 flex items-center justify-between gap-2">
+            <section aria-label="负责人待办箱" className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 px-0.5">
                 <h3 className="text-micro font-medium text-l3">
                   待办箱 · {pendingInbox.length} 件
                 </h3>
@@ -354,16 +596,16 @@ export default function OwnerStationPane({
                   </button>
                 )}
               </div>
-              <ul className="space-y-1.5">
+              <ul className="divide-y divide-hairline/50 overflow-hidden rounded-xl border border-hairline/80 bg-inset/20">
                 {pendingInbox.slice(0, 6).map((item) => (
                   <li
                     key={item.id}
                     data-inbox-item={item.id}
-                    className="ccode-well rounded-lg px-2.5 py-2 text-micro"
+                    className="px-2.5 py-2 text-micro"
                   >
                     <div className="flex items-center justify-between gap-1.5 text-l4">
                       <span>{inboxSourceLabel(item.source)}</span>
-                      <span className="rounded bg-inset px-1 py-px text-l3">
+                      <span className="rounded bg-inset px-1.5 py-px text-l3">
                         {inboxKindLabel(item.kind)}
                       </span>
                     </div>
@@ -371,13 +613,13 @@ export default function OwnerStationPane({
                   </li>
                 ))}
                 {pendingInbox.length > 6 && (
-                  <li className="text-micro text-l4">
+                  <li className="px-2.5 py-1.5 text-micro text-l4">
                     另有 {pendingInbox.length - 6} 件待办排队中
                   </li>
                 )}
               </ul>
               {inboxBatch && inboxBatch.deferredCount > 0 && (
-                <p className="mt-1 text-micro text-l4">
+                <p className="px-0.5 text-micro text-l4">
                   {inboxBatch.experimentSingleOnly
                     ? "实验步每次只处理 1 件，不自动合轮。"
                     : `本轮先合并同类 ${inboxBatch.items.length} 件，其余 ${inboxBatch.deferredCount} 件留作下一轮。`}
@@ -386,237 +628,294 @@ export default function OwnerStationPane({
             </section>
           )}
 
-          {/* 2. 要你 */}
-          <section aria-label="工位待你处理">
-            <h3 className="mb-1.5 text-micro font-medium text-l3">
-              要你{todoCount > 0 ? ` · ${todoCount}` : ""}
-            </h3>
-            {todoCount === 0 && (human.states ?? []).length === 0 ? (
-              <p className="text-xs text-l4">这一步目前没有要你拍板或补交的事项</p>
-            ) : (
-              <div className="space-y-1.5">
-                {(member.state === "review" || member.state === "conflict") && member.workspaceId && (
-                  <div className="ccode-well flex items-center justify-between gap-2 rounded-lg px-2.5 py-2">
-                    <span className="text-xs font-medium text-l1">
-                      {member.state === "conflict" ? "合并前有冲突待解决" : "成果已交回，等你审"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onOpenReview}
-                      className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
+          {/* 3. 要你（仅保留待答问题、未定前置与人工事项；评审/冲突主动作已在顶部控制台直达，遵守 R3 不重复） */}
+          {(member.helpOpen > 0 || unanswered.length > 0 || (human.states ?? []).length > 0 || todoCount === 0) && (
+            <section aria-label="工位待你处理" className="space-y-1.5">
+              <h3 className="px-0.5 text-micro font-medium text-l3">
+                要你{todoCount > 0 ? ` · ${todoCount}` : ""}
+              </h3>
+              {todoCount === 0 && (human.states ?? []).length === 0 ? (
+                <p className="px-0.5 text-xs text-l4">这一步目前没有要你拍板或补交的事项</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {member.helpOpen > 0 && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-warn-text/25 bg-warn-bg/35 px-2.5 py-2">
+                      <span className="text-xs font-medium text-l1">
+                        有 {member.helpOpen} 个问题等你答复
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onOpenHelp}
+                        className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
+                      >
+                        去回答
+                      </button>
+                    </div>
+                  )}
+                  {unanswered.length > 0 && (
+                    <div className="rounded-xl border border-hairline/80 bg-inset/25 px-2.5 py-2 text-micro text-l2">
+                      还有 <strong className="font-medium text-l1">{unanswered.length}</strong> 项前置决定未拍板，可在左侧决策卡一键选定。
+                    </div>
+                  )}
+                  {(human.states ?? []).length > 0 && (
+                    // 与原步骤卡同一份人工事项：待获取清单、待确认篇目、检索 MCP 预设等挂在各自事项上，收进统一卡片框内
+                    <div
+                      aria-label="人工事项清单"
+                      className="rounded-xl border border-hairline/75 bg-inset/20 px-2.5 py-2"
                     >
-                      {member.state === "conflict" ? "去处理" : "去评审"}
-                    </button>
-                  </div>
-                )}
-                {member.helpOpen > 0 && (
-                  <div className="ccode-well flex items-center justify-between gap-2 rounded-lg px-2.5 py-2">
-                    <span className="text-xs text-l1">
-                      有 {member.helpOpen} 个问题等你答复
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onOpenHelp}
-                      className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
-                    >
-                      去回答
-                    </button>
-                  </div>
-                )}
-                {unanswered.length > 0 && (
-                  <div className="ccode-well rounded-lg px-2.5 py-2 text-micro text-l2">
-                    还有 <strong className="font-medium text-l1">{unanswered.length}</strong> 项前置决定未拍板，可在左侧决策卡一键选定。
-                  </div>
-                )}
-                {(human.states ?? []).length > 0 && (
-                  // 与原步骤卡同一份人工事项：待获取清单（逐篇官网、拖 PDF 对号入座、放大）、待确认篇目、检索 MCP 预设、
-                  // 逐条决定 / 裁决、同步到文献库等都挂在各自事项上（设计稿 §17.11「要你做的」），不在工位另写一份
-                  <div aria-label="人工事项清单">
-                    <StepFlow
-                      key={step.name}
-                      bare
-                      humanOnly
-                      projectPath={projectRoot}
-                      step={step}
-                      runStatus={memberRunStatus(member)}
-                      agentAttention={
-                        member.state === "working" ? "working" : member.state === "confirm" ? "confirm" : null
-                      }
-                      hasDraft={Boolean(draftText.trim())}
-                      draft={{ relPath: draftRelPath, exists: Boolean(draftText.trim()), text: draftText }}
-                      ws={workspace?.status === "active" ? workspace : undefined}
-                      litSource={cfg?.litSource}
-                      projectSettings={cfg?.settings ?? []}
-                      onOpenResources={onRequestChrome ? () => onRequestChrome("settings") : undefined}
-                      onStart={onOpenKickoff}
-                      onContinueStep={onContinueStep}
-                      onChanged={() => {
-                        void human.reload();
-                        onRefresh();
-                      }}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* 3. 在做 */}
-          {isRunning && (
-            <section aria-label="正在执行">
-              <h3 className="mb-1.5 text-micro font-medium text-l3">在做</h3>
-              <div className="ccode-well flex items-center justify-between gap-2 rounded-lg px-2.5 py-2">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <RunCaret state={member.state === "confirm" ? "confirm" : "working"} />
-                  <span className="truncate text-xs font-medium text-l1">
-                    {member.state === "confirm" ? "等你确认终端操作" : "正在干活"}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={onOpenTerminal}
-                    className={`${inlineActionClass} !h-6 !px-2 !text-micro`}
-                  >
-                    看终端
-                  </button>
-                  {onStopRunning && (
-                    <button
-                      type="button"
-                      onClick={onStopRunning}
-                      className={`${ghostActionClass} !h-6 !px-1.5 !text-micro`}
-                    >
-                      停下
-                    </button>
+                      <StepFlow
+                        key={step.name}
+                        bare
+                        humanOnly
+                        projectPath={projectRoot}
+                        step={step}
+                        runStatus={memberRunStatus(member)}
+                        agentAttention={
+                          member.state === "working" ? "working" : member.state === "confirm" ? "confirm" : null
+                        }
+                        hasDraft={Boolean(draftText.trim())}
+                        draft={{ relPath: draftRelPath, exists: Boolean(draftText.trim()), text: draftText }}
+                        ws={workspace?.status === "active" ? workspace : undefined}
+                        litSource={cfg?.litSource}
+                        projectSettings={cfg?.settings ?? []}
+                        onOpenResources={onRequestChrome ? () => onRequestChrome("settings") : undefined}
+                        onStart={onOpenKickoff}
+                        onContinueStep={onContinueStep}
+                        onChanged={() => {
+                          void human.reload();
+                          onRefresh();
+                        }}
+                      />
+                    </div>
                   )}
                 </div>
-              </div>
-            </section>
-          )}
-
-          {/* 4. 交了什么（点文件原地切本栏「文件」页签） */}
-          {step.expectedArtifacts.length > 0 && (
-            <section aria-label="交付物">
-              <h3 className="mb-1.5 text-micro font-medium text-l3">
-                交了什么 · {step.expectedArtifacts.length}
-              </h3>
-              <ul className="space-y-1">
-                {step.expectedArtifacts.map((rel) => (
-                  <li key={rel}>
-                    <button
-                      type="button"
-                      onClick={() => onOpenFile(rel)}
-                      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-                      title={`在右栏预览 ${rel}`}
-                    >
-                      <FileText size={12} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate font-mono text-micro">{rel}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {/* 4.5 这一步的对话：带流程的项目侧栏不按步骤列对话（§22.2），这一步以前的对话从这里点开 */}
-          {stepChats.length > 0 && onOpenStepChat && (
-            <section aria-label="这一步的对话">
-              <h3 className="mb-1.5 text-micro font-medium text-l3">这一步的对话</h3>
-              <ul className="space-y-0.5">
-                {stepChats.slice(0, stepChatsShown).map((c) => (
-                  <li key={c.key}>
-                    <button
-                      type="button"
-                      onClick={() => onOpenStepChat(c.key)}
-                      className="flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-0.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-                      title={`${c.title}${c.updatedAt ? ` · ${absTime(c.updatedAt)}` : ""}`}
-                    >
-                      <span className="ccode-rail-fade min-w-0 flex-1">{c.title}</span>
-                      {c.updatedAt && <span className="shrink-0 text-micro text-l4">{relTime(c.updatedAt)}</span>}
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center">
-                        {c.dot && c.dot !== "idle" && <RunCaret state={c.dot} />}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {stepChats.length > stepChatsShown && (
-                <button
-                  type="button"
-                  onClick={() => setStepChatsShown((n) => n + STEP_CHATS_MORE)}
-                  title={`还有 ${stepChats.length - stepChatsShown} 段`}
-                  className="flex h-6 items-center rounded-md pl-2 pr-2 text-left text-micro text-l3 hover:bg-hover hover:text-l1"
-                >
-                  显示更多
-                </button>
               )}
             </section>
           )}
 
-          {/* 5. 任务书与长期要求（含 K6 已定方向总表） */}
-          <section aria-label="任务书与已定方向">
-            <div className="mb-1.5 flex items-center justify-between">
-              <h3 className="text-micro font-medium text-l3">任务书与要求</h3>
-              <button
-                type="button"
-                onClick={() => onOpenFile(draftText.trim() ? draftRelPath : "TASK.md")}
-                className="text-micro text-l3 hover:text-l1 hover:underline"
-              >
-                预览草稿
-              </button>
-            </div>
-            {step.brief.trim() && (
-              <div className="rounded-lg bg-inset/50 px-2.5 py-2">
-                <p className="line-clamp-4 text-micro leading-5 text-l2">
-                  {step.brief.trim()}
-                </p>
-              </div>
-            )}
-            {decidedItems.length > 0 && (
-              <ul className="mt-2 space-y-1">
-                {decidedItems.slice(0, 6).map((item) => (
-                  <li
-                    key={item.key}
-                    className="flex items-start gap-1.5 text-micro text-l3"
+          {/* 4. 交了什么（点文件原地切本栏「文件」页签；路径前缀弱化、文件名提亮，超过 5 份可折叠） */}
+          {step.expectedArtifacts.length > 0 && (
+            <section aria-label="交付物" className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h3 className="text-micro font-medium text-l3">
+                  交了什么 · {step.expectedArtifacts.length}
+                </h3>
+                {step.expectedArtifacts.length > ARTIFACTS_FIRST && (
+                  <button
+                    type="button"
+                    onClick={() => setArtifactsExpanded((v) => !v)}
+                    className="text-micro text-l4 transition-colors hover:text-l1"
                   >
-                    <Check size={11} strokeWidth={2} className="mt-0.5 shrink-0 text-ok-text" aria-hidden="true" />
-                    <span className="min-w-0 flex-1">
-                      <span className="text-l4">{item.label}：</span>
-                      <span className="text-l2">{item.value}</span>
-                    </span>
+                    {artifactsExpanded ? "收起" : `展开全部`}
+                  </button>
+                )}
+              </div>
+              <ul className="divide-y divide-hairline/40 overflow-hidden rounded-xl border border-hairline/75 bg-inset/20">
+                {(artifactsExpanded
+                  ? step.expectedArtifacts
+                  : step.expectedArtifacts.slice(0, ARTIFACTS_FIRST)
+                ).map((rel) => {
+                  const { dir, name } = splitRelPath(rel);
+                  return (
+                    <li key={rel}>
+                      <button
+                        type="button"
+                        onClick={() => onOpenFile(rel)}
+                        className="group/file flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-hover"
+                        title={`在右栏预览 ${rel}`}
+                      >
+                        <FileText
+                          size={12}
+                          strokeWidth={1.8}
+                          className="shrink-0 text-l4 transition-colors group-hover/file:text-l2"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-mono text-micro">
+                          {dir && <span className="text-l4">{dir}</span>}
+                          <span className="font-medium text-l2 group-hover/file:text-l1">{name}</span>
+                        </span>
+                        <ChevronRight
+                          size={12}
+                          strokeWidth={1.8}
+                          className="shrink-0 text-l4 opacity-0 transition-opacity group-hover/file:opacity-100"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </li>
+                  );
+                })}
+                {!artifactsExpanded && step.expectedArtifacts.length > ARTIFACTS_FIRST && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => setArtifactsExpanded(true)}
+                      className="flex w-full items-center justify-center gap-1 px-2.5 py-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      <span>其余 {step.expectedArtifacts.length - ARTIFACTS_FIRST} 份文件</span>
+                      <ChevronDown size={11} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
                   </li>
-                ))}
+                )}
               </ul>
-            )}
-          </section>
+            </section>
+          )}
 
-          {/* 5.5 K5 订阅库检索式清单（检索步专用） */}
+          {/* 5. 这一步的对话（去掉无运行时右侧 24px 空白占位，标题更完整） */}
+          {stepChats.length > 0 && onOpenStepChat && (
+            <section aria-label="这一步的对话" className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h3 className="text-micro font-medium text-l3">
+                  这一步的对话 · {stepChats.length}
+                </h3>
+              </div>
+              <div className="overflow-hidden rounded-xl border border-hairline/75 bg-inset/20">
+                <ul className="divide-y divide-hairline/40">
+                  {stepChats.slice(0, stepChatsShown).map((c) => {
+                    const activeDot = c.dot && c.dot !== "idle" ? c.dot : null;
+                    return (
+                      <li key={c.key}>
+                        <button
+                          type="button"
+                          onClick={() => onOpenStepChat(c.key)}
+                          className="flex h-8 w-full items-center gap-2 px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                          title={`${c.title}${c.updatedAt ? ` · ${absTime(c.updatedAt)}` : ""}`}
+                        >
+                          <span className="ccode-rail-fade min-w-0 flex-1">{c.title}</span>
+                          {c.updatedAt && (
+                            <span className="shrink-0 text-micro tabular-nums text-l4">
+                              {relTime(c.updatedAt)}
+                            </span>
+                          )}
+                          {activeDot && (
+                            <span className="flex shrink-0 items-center justify-center">
+                              <RunCaret state={activeDot} />
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {stepChats.length > stepChatsShown && (
+                  <button
+                    type="button"
+                    onClick={() => setStepChatsShown((n) => n + STEP_CHATS_MORE)}
+                    title={`还有 ${stepChats.length - stepChatsShown} 段`}
+                    className="flex h-7 w-full items-center justify-center border-t border-hairline/40 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                  >
+                    显示更多
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* 6. K5 订阅库检索式清单（单卡分栏切换 WoS / Embase / Scopus，节省 ~240px 高度） */}
           {subscriptionQueries && subscriptionQueries.length > 0 && (
             <RetrievalQueryCard queries={subscriptionQueries} onImportRis={onImportRis} />
           )}
 
-          {/* 6. 工作区与成员绑定 */}
-          <section aria-label="工作区与连接绑定" className="border-t border-hairline pt-3">
-            <div className="space-y-1.5 text-micro text-l3">
-              {factLine && (
-                <p aria-label="工位事实计数" className="rounded-md bg-inset/60 px-2 py-1 text-l2">
-                  {factLine}
+          {/* 7. 任务书与要求（默认折叠成摘要行 + 右上直达「预览草稿」，展开看清洗后的简报与全部已定方向） */}
+          {(step.brief.trim() || decidedItems.length > 0) && (
+            <section
+              aria-label="任务书与已定方向"
+              className="overflow-hidden rounded-xl border border-hairline/75 bg-inset/20"
+            >
+              <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+                <button
+                  type="button"
+                  aria-expanded={briefOpen}
+                  onClick={() => setBriefOpen((v) => !v)}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-micro font-medium text-l2 transition-colors hover:text-l1"
+                >
+                  <ChevronRight
+                    size={12}
+                    strokeWidth={1.8}
+                    className={`shrink-0 text-l4 transition-transform ${briefOpen ? "rotate-90" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">任务书与要求</span>
+                  {decidedItems.length > 0 && (
+                    <span className="shrink-0 rounded bg-inset px-1.5 py-px font-normal text-l4">
+                      已定 {decidedItems.length} 项
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenFile(draftText.trim() ? draftRelPath : "TASK.md")}
+                  className="shrink-0 text-micro text-l3 transition-colors hover:text-l1 hover:underline"
+                >
+                  预览草稿
+                </button>
+              </div>
+              {!briefOpen && decidedItems.length > 0 && (
+                <p className="truncate px-2.5 pb-2 pl-6 text-micro text-l4">
+                  {decidedItems
+                    .slice(0, 3)
+                    .map((it) => it.value)
+                    .join(" · ")}
+                  {decidedItems.length > 3 ? ` · +${decidedItems.length - 3}` : ""}
                 </p>
               )}
+              {briefOpen && (
+                <div className="space-y-2 border-t border-hairline/50 px-2.5 py-2.5">
+                  {step.brief.trim() && (
+                    <div className="rounded-lg bg-canvas/70 px-2.5 py-2">
+                      <p className="text-micro leading-5 text-l2">
+                        {readableBrief(step.brief.trim())}
+                      </p>
+                    </div>
+                  )}
+                  {decidedItems.length > 0 && (
+                    <dl className="space-y-1 text-micro">
+                      {decidedItems.map((item) => (
+                        <div key={item.key} className="flex items-baseline justify-between gap-3">
+                          <dt className="shrink-0 text-l4">{item.label}</dt>
+                          <dd className="min-w-0 truncate text-right text-l2" title={item.value}>
+                            {item.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 8. 底部运行信息卡：连接绑定（直达成员页）+ 工作区 + 安静的事实计数 */}
+          <section
+            aria-label="工作区与连接绑定"
+            className="rounded-xl border border-hairline/70 bg-inset/20 px-2.5 py-2 text-micro"
+          >
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span>当前连接</span>
+                <span className="shrink-0 text-l4">干活连接</span>
                 <button
                   type="button"
                   onClick={onOpenMembersTab}
-                  className="truncate font-medium text-l2 hover:text-l1 hover:underline"
-                  title="去成员页调整这一步和子任务的连接绑定"
+                  className="group/conn flex min-w-0 items-center gap-1 text-right font-medium text-l2 transition-colors hover:text-l1"
+                  title={`去成员页调整绑定（来源：${
+                    effectiveSource === "task"
+                      ? "本成员子任务覆写"
+                      : effectiveSource === "member"
+                        ? "本成员专属"
+                        : "跟随项目默认"
+                  }）`}
                 >
-                  {launchText(effectiveLaunch, profiles)}
+                  <span className="truncate">{launchText(effectiveLaunch, profiles)}</span>
+                  <ChevronRight
+                    size={11}
+                    strokeWidth={1.8}
+                    className="shrink-0 text-l4 group-hover/conn:text-l1"
+                    aria-hidden="true"
+                  />
                 </button>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span>来源</span>
-                <span className="text-l4">
+                <span className="shrink-0 text-l4">绑定来源</span>
+                <span className="truncate text-l3">
                   {effectiveSource === "task"
                     ? "本成员子任务覆写"
                     : effectiveSource === "member"
@@ -625,100 +924,19 @@ export default function OwnerStationPane({
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span>工作区</span>
-                <span className="truncate font-mono text-l4">
+                <span className="shrink-0 text-l4">工作区</span>
+                <span className="truncate font-mono text-l3">
                   {workspace ? workspace.branch : `未开工（${step.workspaceName}）`}
                 </span>
               </div>
-              {member.staleUpstream && (
-                <p className="rounded bg-warn-bg/60 px-2 py-1 text-warn-text">
-                  上游「{member.staleUpstream}」有新保存，建议跟进更新
-                </p>
-              )}
             </div>
-          </section>
-
-          {/* 7. ⋯ 我自己来（保留全部既有手动动作，绝不丢功能） */}
-          <section aria-label="手动操作" className="border-t border-hairline pt-2.5">
-            <button
-              type="button"
-              aria-expanded={manualOpen}
-              onClick={() => setManualOpen((v) => !v)}
-              className="flex w-full items-center justify-between rounded-md px-1.5 py-1 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <MoreHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
-                <span>我自己来</span>
-              </span>
-              <ChevronDown
-                size={12}
-                strokeWidth={1.8}
-                className={`transition-transform ${manualOpen ? "rotate-180" : ""}`}
-                aria-hidden="true"
-              />
-            </button>
-            {manualOpen && (
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {!workspace ? (
-                  <button type="button" onClick={onOpenKickoff} className={inlineActionClass}>
-                    <Play size={12} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
-                    弹层开工
-                  </button>
-                ) : (
-                  <>
-                    <button type="button" onClick={onContinueStep} className={inlineActionClass}>
-                      继续这一步
-                    </button>
-                    <button type="button" onClick={onFreshRound} className={inlineActionClass}>
-                      新开一轮
-                    </button>
-                  </>
-                )}
-                <button type="button" onClick={onOpenTerminal} className={inlineActionClass}>
-                  <SquareTerminal size={12} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
-                  打开终端
-                </button>
-                <button type="button" onClick={onOpenConsult} className={inlineActionClass}>
-                  <Users size={12} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
-                  请大家研讨
-                </button>
-                {workspace && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void invoke("reveal_in_file_manager", { path: workspace.worktreePath }).catch(
-                        () => {},
-                      )
-                    }
-                    className={inlineActionClass}
-                  >
-                    <FolderOpen size={12} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
-                    打开文件夹
-                  </button>
-                )}
-                {onRequestChrome && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onRequestChrome("editor")}
-                      className={inlineActionClass}
-                    >
-                      编辑流程
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRequestChrome("settings")}
-                      className={inlineActionClass}
-                    >
-                      <Settings size={12} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
-                      项目设置
-                    </button>
-                  </>
-                )}
-                <button type="button" onClick={onClearDm} className={ghostActionClass}>
-                  清空私聊问答
-                </button>
-              </div>
+            {factLine && (
+              <p
+                aria-label="工位事实计数"
+                className="mt-2 border-t border-hairline/50 pt-1.5 text-micro tabular-nums text-l4"
+              >
+                {factLine}
+              </p>
             )}
           </section>
         </div>

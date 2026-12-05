@@ -187,6 +187,12 @@ test("OwnerStationPane：展示待办箱合轮钮、工位事实计数一行与 
               source: "project",
               exportHint: "导出 RIS 后拖进本步导入",
             },
+            {
+              database: "Scopus",
+              query: 'TITLE-ABS-KEY("HER" AND "electrocatalysis")',
+              source: "template",
+              exportHint: "在学校网络打开 Scopus 粘贴检索并导出 RIS",
+            },
           ],
           onSelectTab: () => {},
           onCloseFileTab: () => {},
@@ -224,11 +230,19 @@ test("OwnerStationPane：展示待办箱合轮钮、工位事实计数一行与 
     assert.ok(factEl);
     assert.match(factEl!.textContent ?? "", /交了 3 轮 · 原样保存 2 次 · 退回 1 次 · 核验拦下 1 次/);
 
-    // K5 订阅库检索式清单
+    // K5 订阅库检索式清单（单卡分栏切换：默认展示第一家，点标签切换另一家，不堆叠多张大卡）
     const qSec = doc.querySelector('section[aria-label="订阅库检索式清单"]');
     assert.ok(qSec);
     assert.match(qSec!.textContent ?? "", /Web of Science/);
     assert.match(qSec!.textContent ?? "", /TS=\("HER" AND "electrocatalysis"\)/);
+    const scopusTab = Array.from(qSec!.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Scopus"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(scopusTab, "多家订阅库应以分栏标签切换展示");
+    await act(async () => {
+      scopusTab!.click();
+    });
+    assert.match(qSec!.textContent ?? "", /TITLE-ABS-KEY\("HER" AND "electrocatalysis"\)/);
 
     await act(async () => {
       root.unmount();

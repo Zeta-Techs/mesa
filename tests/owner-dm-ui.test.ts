@@ -254,13 +254,20 @@ test("OwnerStationPane switches 工位/文件 in-place and exposes prerequisites
           step: {
             name: "文献检索与筛选",
             workspaceName: "lit-search",
-            brief: "检索核心文献",
-            expectedArtifacts: ["papers/included.md"],
+            brief: "全程按 {skill:lit-search} 技能执行检索核心文献",
+            expectedArtifacts: [
+              "papers/screening.md",
+              "papers/included.md",
+              "papers/included.json",
+              "papers/to-fetch.md",
+              "papers/to-fetch.ris",
+              "papers/endnote-import.ris",
+            ],
             skills: ["lit-search"],
             run: [],
             asksLitSource: true,
           },
-          cfg: { settings: [], litSource: "search", steps: [], resources: [] },
+          cfg: { settings: ["目标期刊：EER"], litSource: "search", steps: [], resources: [] },
           workspace: undefined,
           draftRelPath: ".ccode/drafts/lit-search.md",
           draftText: "",
@@ -304,12 +311,32 @@ test("OwnerStationPane switches 工位/文件 in-place and exposes prerequisites
     await act(async () => zoteroBtn.click());
     assert.deepEqual(litChanges, ["zotero"]);
 
-    // 点交付物原地切文件预览
-    const artBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+    // 交付物超过 5 份默认先显示前 5 份，可展开全部，且点交付物原地切文件预览
+    const artSec = doc.querySelector('section[aria-label="交付物"]')!;
+    assert.ok(artSec);
+    assert.ok(!artSec.textContent?.includes("endnote-import.ris"), "超过 5 份交付物时默认折叠超出部分");
+    const expandArtBtn = Array.from(artSec.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("展开全部"),
+    )!;
+    assert.ok(expandArtBtn);
+    await act(async () => expandArtBtn.click());
+    assert.ok(artSec.textContent?.includes("endnote-import.ris"), "展开全部后应展示所有交付物");
+    const artBtn = Array.from(artSec.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("papers/included.md"),
     )!;
     await act(async () => artBtn.click());
     assert.deepEqual(openedFiles, ["papers/included.md"]);
+
+    // 任务书与要求默认折叠成摘要行，展开后清洗 {skill:...} 占位符
+    const briefSec = doc.querySelector('section[aria-label="任务书与已定方向"]')!;
+    assert.ok(briefSec);
+    assert.ok(!briefSec.textContent?.includes("lit-search"), "默认折叠时不平铺整段任务书正文");
+    const toggleBriefBtn = Array.from(briefSec.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("任务书与要求"),
+    )!;
+    await act(async () => toggleBriefBtn.click());
+    assert.match(briefSec.textContent ?? "", /「lit-search」技能/, "展开后应把 {skill:...} 渲染为可读技能名");
+    assert.ok(!(briefSec.textContent ?? "").includes("{skill:"), "不应露出原始模板占位符");
 
     // 这一步的对话：先列 5 段，「显示更多」再列，点一段按键打开
     const chatSection = doc.querySelector('section[aria-label="这一步的对话"]')!;
