@@ -33,6 +33,7 @@ export default function GroupOverviewPane({
   onOpenThread,
   onOpenConsult,
   onOpenStep,
+  onOpenMembersTab,
   onOpenMemberTerminal,
   onContinueResume,
   onDismissResumes,
@@ -58,6 +59,7 @@ export default function GroupOverviewPane({
   onOpenThread: (threadId: string) => void;
   onOpenConsult?: (consultId: string) => void;
   onOpenStep: (stepIndex: number) => void;
+  onOpenMembersTab?: () => void;
   onOpenMemberTerminal?: (member: GroupMemberDto) => void;
   onContinueResume?: () => void;
   onDismissResumes?: () => void;
@@ -84,6 +86,13 @@ export default function GroupOverviewPane({
   const pendingOrders = overview.pendingOrders ?? [];
   const totalTodoCount =
     overview.todoCount + pendingOrders.length + overview.pendingResumes.length;
+  const isFreshTeam =
+    overview.members.length > 0 &&
+    overview.members.every((m) => m.state === "idle" && !m.saved) &&
+    overview.activeThreads.length === 0 &&
+    overview.archivedThreads.length === 0 &&
+    activeSpecialistTasks.length === 0 &&
+    pendingInboxMembers.length === 0;
 
   // 从在办线程里整理「排着」的步骤（带排队原因）
   const queuedItems: {
@@ -238,6 +247,58 @@ export default function GroupOverviewPane({
           </ul>
         ) : null}
       </section>
+
+      {/* 新建未开工项目：右栏展示紧凑「成员与模型」花名册，点成员直达开工、点右上角去调模型 */}
+      {isFreshTeam && (
+        <section aria-label="成员与模型" className="space-y-2 border-t border-hairline pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-micro font-medium text-l3">
+              成员与模型 · {overview.members.length}
+            </h3>
+            {onOpenMembersTab && (
+              <button
+                type="button"
+                onClick={onOpenMembersTab}
+                className="text-micro text-l3 transition-colors hover:text-l1 hover:underline"
+              >
+                调模型
+              </button>
+            )}
+          </div>
+          <ul className="space-y-1">
+            {overview.members.map((m) => (
+              <li key={m.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpenStep(m.stepIndex)}
+                  title={`进入第 ${m.stepN} 步「${m.name}」开工或私聊`}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                >
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset/60 text-micro font-medium text-l2">
+                    {m.stepN}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium text-l1">{m.name}</p>
+                    <p
+                      className={`truncate text-micro ${
+                        m.connectionLabel ? "text-l3" : "text-l4"
+                      }`}
+                    >
+                      {m.connectionLabel ?? "未指定模型"}
+                    </p>
+                  </div>
+                  <ChevronRight
+                    size={12}
+                    strokeWidth={1.8}
+                    className="shrink-0 text-l4"
+                    aria-hidden="true"
+                  />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* 2. 在做（含流程负责人 + 流程外专家/助手单路活） */}
       {(workingMembers.length > 0 || activeSpecialistTasks.length > 0) && (

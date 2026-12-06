@@ -202,6 +202,29 @@ test("上游待跟进按真实上游名提示：第 1 步和运行中步骤不�
   );
 });
 
+test("新建流程且全部步骤尚未开工时，常用问题聚焦起步、导入资料与定方向，不再问「到哪了 / 哪出错」", () => {
+  const freshAsks = quickAsks({
+    ...base,
+    steps: [
+      { n: 1, name: "文献检索与筛选", state: "idle", needsHuman: 0 },
+      { n: 2, name: "文献精读与笔记", state: "idle", needsHuman: 0 },
+    ],
+  });
+  assert.equal(freshAsks.length, 3);
+  assert.match(freshAsks[0].q, /第 1 步该怎么开工/);
+  assert.match(freshAsks[1].q, /已有文献或资料/);
+  assert.ok(!freshAsks.some((a) => a.q === "现在到哪了？" || a.q === "哪里出问题了？"));
+
+  const activeAsks = quickAsks({
+    ...base,
+    steps: [
+      { n: 1, name: "文献检索与筛选", state: "open", needsHuman: 0 },
+      { n: 2, name: "文献精读与笔记", state: "idle", needsHuman: 0 },
+    ],
+  });
+  assert.equal(activeAsks[0].q, "现在到哪了？");
+});
+
 test("全部流程步骤都已保存时，常用问题切换到投后与衍生场景；待验收目标带 id 时直达验收", () => {
   const asks = quickAsks({
     ...base,

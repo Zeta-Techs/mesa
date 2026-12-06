@@ -245,6 +245,13 @@ const FLOW_DEFAULTS: QuickAsk[] = [
   { q: "我下一步该做什么？", hint: "接下来该点哪里" },
 ];
 
+/** 有流程但全部步骤尚未开工时的默认问题：刚建好项目时聚焦起步、导入资料与定方向 */
+const FRESH_FLOW_DEFAULTS: QuickAsk[] = [
+  { q: "帮我梳理第 1 步该怎么开工", hint: "结合课题方向，讲清第 1 步要准备什么、怎么开跑" },
+  { q: "电脑里已有文献或资料，怎么带进项目？", hint: "导入已有 PDF、BibTeX、EndNote / Zotero 或笔记的方法" },
+  { q: "帮我定一下这个课题的全局设定和写法偏好", hint: "讨论去向、范围、读者与写作规矩，确认后可记进项目知识" },
+];
+
 /** 全部流程步骤都已保存进项目后的默认问题：面向投稿收尾、返修与衍生汇报 */
 const POST_FLOW_DEFAULTS: QuickAsk[] = [
   { q: "投稿前还差哪些收尾或待核对的事？", hint: "核对人工事项、后续建议、完结文件与引用状态" },
@@ -282,13 +289,20 @@ export function quickAsks(input: BriefInput, limit = 3): QuickAsk[] {
     });
   }
   const allStepsSaved = input.hasFlow && input.steps.length > 0 && input.steps.every((s) => s.state === "saved");
+  const allStepsIdle =
+    input.hasFlow &&
+    input.steps.length > 0 &&
+    input.steps.every((s) => s.state === "idle") &&
+    input.goals.length === 0;
   const defaults = allStepsSaved
     ? POST_FLOW_DEFAULTS
-    : input.hasFlow
-      ? FLOW_DEFAULTS
-      : input.goals.length > 0
-        ? GOAL_DEFAULTS
-        : FRESH_DEFAULTS;
+    : allStepsIdle
+      ? FRESH_FLOW_DEFAULTS
+      : input.hasFlow
+        ? FLOW_DEFAULTS
+        : input.goals.length > 0
+          ? GOAL_DEFAULTS
+          : FRESH_DEFAULTS;
   for (const d of defaults) {
     if (out.length >= limit) break;
     if (!out.some((o) => o.q === d.q)) out.push(d);

@@ -18,8 +18,10 @@ const bundle = await build({
       export { default as GroupThreadCard } from './src/components/GroupThreadCard';
       export { default as GroupThreadPage } from './src/components/GroupThreadPage';
       export { default as GroupOverviewPane } from './src/components/GroupOverviewPane';
+      export { default as GroupWelcomeCard } from './src/components/GroupWelcomeCard';
       export { default as GoalsOverviewPane } from './src/components/GoalsOverviewPane';
       export { goalsOverview } from './src/goals-team';
+      export { useAppStore } from './src/store';
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -29,6 +31,7 @@ const bundle = await build({
   format: "cjs",
   platform: "node",
   jsx: "automatic",
+  define: { "import.meta.env": "{}" },
   loader: { ".css": "empty", ".png": "dataurl", ".svg": "empty" },
   external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
   plugins: [
@@ -49,6 +52,14 @@ const bundle = await build({
         }));
         b.onLoad({ filter: /^confirm-stub$/, namespace: "stub" }, () => ({
           contents: `export async function confirmDialog() { return true; }`,
+          loader: "js",
+        }));
+        b.onResolve({ filter: /^\.\/AgentIcon$/ }, () => ({
+          path: "agent-icon-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /^agent-icon-stub$/, namespace: "stub" }, () => ({
+          contents: `import { createElement } from 'react'; export default function AgentIcon({ agent, label }) { return createElement('span', { 'data-agent-icon': agent }, label.slice(0, 1)); }`,
           loader: "js",
         }));
       },
@@ -570,9 +581,299 @@ test("GoalsOverviewPane：与项目群同一外壳，要你里点去验收 / 看
     await act(async () => {
       buttons.find((b) => b.textContent === "去验收")?.click();
       buttons.find((b) => b.textContent === "看看")?.click();
-      buttons.find((b) => b.textContent?.includes("看全部 6 个"))?.click();
+      buttons.find((b) => b.textContent?.trim() === "看全部")?.click();
     });
     assert.deepEqual(picked, ["review:r", "open:x", "all"]);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+
+test("GroupWelcomeCard：三步开工向导支持展示并切换默认模型、展开全部设定与一键去第 1 步开工", async () => {
+  const calls: Array<{ cmd: string; args: any }> = [];
+  await withDom(
+    async (cmd, args) => {
+      calls.push({ cmd, args });
+      return null;
+    },
+    async ({ doc, rootEl, mod }) => {
+      const { createElement, act, createRoot, GroupWelcomeCard, useAppStore } = mod;
+      useAppStore.setState({
+        profiles: [
+          { id: "p-glm", agent: "claude-code", name: "GLM", models: ["glm-5.3", "glm-5.2"] },
+          { id: "p-codex", agent: "codex", name: "OpenAI", models: ["gpt-5.4"] },
+        ],
+        settings: { hiddenProfiles: [] },
+      });
+
+      const root = createRoot(rootEl);
+      let membersTabClicks = 0;
+      let startFirstClicks = 0;
+      let refreshCount = 0;
+      const projectUpdates: any[] = [];
+
+      const overview = {
+        projectRoot: "/repo/boride",
+        projectName: "硼化物综述析氢",
+        hasPipeline: true,
+        isLegacyProject: false,
+        welcomeDismissed: false,
+        settings: [
+          "去向：（投期刊 / 毕业论文一章 / 课程作业）",
+          "综述角度：（领域全景 / 聚焦某个子问题）",
+          "读者与文风：（偏同行专家 / 跨领域与入门读者）",
+          "目标篇幅：（按期刊要求 / 约 4000 词）",
+          "综述深度：（标准档 / 严格检索档）",
+        ],
+        members: [
+          {
+            id: "m1",
+            stepIndex: 0,
+            stepN: 1,
+            name: "文献检索与筛选",
+            shortName: "检索",
+            avatar: "检",
+            workspaceName: "lit-search",
+            stepKind: "lit",
+            kindGroup: "lit",
+            state: "idle",
+            stateLabel: "待开始",
+            saved: false,
+            archived: false,
+            checksPassed: 0,
+            checksBlocked: 0,
+            checksNeedsHuman: 0,
+            helpOpen: 0,
+            humanDone: 0,
+            humanTotal: 0,
+            connectionLabel: "Claude Code · glm-5.3",
+            expectedArtifacts: [],
+            hasUncommitted: false,
+            ahead: 0,
+          },
+        ],
+        activeThreads: [],
+        archivedThreads: [],
+        todos: [],
+        pendingResumes: [],
+        activeCount: 0,
+        todoCount: 0,
+      };
+
+      const project = {
+        path: "/repo/boride",
+        name: "硼化物综述析氢",
+        workMode: "research",
+        defaultAgent: "claude-code",
+        defaultProfiles: { "claude-code": "p-glm" },
+        defaultModels: { "claude-code": "glm-5.3" },
+        taskBindings: {},
+      };
+
+      await act(async () => {
+        root.render(
+          createElement(GroupWelcomeCard, {
+            overview,
+            project,
+            onProjectChanged: (next: any) => projectUpdates.push(next),
+            onOpenMembersTab: () => {
+              membersTabClicks += 1;
+            },
+            onStartFirstStep: () => {
+              startFirstClicks += 1;
+            },
+            onDismiss: () => {},
+            onSettingsUpdated: () => {
+              refreshCount += 1;
+            },
+          }),
+        );
+      });
+
+      const text = doc.body.textContent ?? "";
+      assert.ok(text.includes("确认成员用的模型"));
+      assert.ok(text.includes("Claude Code"));
+      assert.ok(text.includes("GLM / glm-5.3"));
+      assert.ok(text.includes("全部成员跟随项目默认"));
+      assert.ok(text.includes("已定 0/5"));
+      assert.ok(text.includes("展开其余 1 项"));
+      assert.ok(!text.includes("综述深度"), "默认收起第 5 项设定");
+      assert.ok(text.includes("开始第 1 步 · 检索"));
+
+      // 展开全部设定
+      await act(async () => {
+        Array.from(doc.querySelectorAll("button"))
+          .find((b) => b.textContent?.includes("展开其余 1 项"))
+          ?.click();
+      });
+      assert.ok(doc.body.textContent?.includes("综述深度"));
+
+      // 打开「换模型」并切到同家另一模型
+      await act(async () => {
+        Array.from(doc.querySelectorAll("button"))
+          .find((b) => b.textContent?.includes("换模型"))
+          ?.click();
+      });
+      await act(async () => {
+        Array.from(doc.querySelectorAll('[role="option"]'))
+          .find((b) => b.textContent?.includes("glm-5.2"))
+          ?.click();
+      });
+      assert.ok(
+        calls.some(
+          (c) =>
+            c.cmd === "set_project_default_profile" &&
+            c.args?.agent === "claude-code" &&
+            c.args?.profileId === "p-glm" &&
+            c.args?.model === "glm-5.2",
+        ),
+      );
+      assert.equal(projectUpdates.at(-1)?.defaultModels?.["claude-code"], "glm-5.2");
+
+      // 快捷切换默认 Agent 到 Codex
+      await act(async () => {
+        Array.from(doc.querySelectorAll("button"))
+          .find((b) => b.textContent?.includes("Codex"))
+          ?.click();
+      });
+      assert.ok(
+        calls.some(
+          (c) => c.cmd === "set_project_default_agent" && c.args?.agent === "codex",
+        ),
+      );
+      assert.equal(projectUpdates.at(-1)?.defaultAgent, "codex");
+      assert.equal(refreshCount, 2);
+
+      // 点击「逐位配模型」和「开始第 1 步 · 检索」
+      await act(async () => {
+        Array.from(doc.querySelectorAll("button"))
+          .find((b) => b.textContent?.includes("逐位配模型"))
+          ?.click();
+        Array.from(doc.querySelectorAll("button"))
+          .find((b) => b.textContent?.includes("开始第 1 步 · 检索"))
+          ?.click();
+      });
+      assert.equal(membersTabClicks, 1);
+      assert.equal(startFirstClicks, 1);
+
+      await act(async () => {
+        root.unmount();
+      });
+    },
+  );
+});
+
+test("GroupOverviewPane：全新未开工项目在右栏展示成员与模型清单，可直达成员开工或跳成员页调模型", async () => {
+  await withDom(async () => null, async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, GroupOverviewPane } = mod;
+    const root = createRoot(rootEl);
+    const openedSteps: number[] = [];
+    let openedMembers = 0;
+
+    const freshOverview = {
+      projectRoot: "/repo/boride",
+      projectName: "硼化物综述析氢",
+      hasPipeline: true,
+      isLegacyProject: false,
+      welcomeDismissed: false,
+      settings: [],
+      members: [
+        {
+          id: "m1",
+          stepIndex: 0,
+          stepN: 1,
+          name: "文献检索与筛选",
+          shortName: "检索",
+          avatar: "检",
+          workspaceName: "lit-search",
+          stepKind: "lit",
+          kindGroup: "lit",
+          state: "idle",
+          stateLabel: "待开始",
+          saved: false,
+          archived: false,
+          checksPassed: 0,
+          checksBlocked: 0,
+          checksNeedsHuman: 0,
+          helpOpen: 0,
+          humanDone: 0,
+          humanTotal: 0,
+          connectionLabel: "Claude Code · glm-5.3",
+          expectedArtifacts: [],
+          hasUncommitted: false,
+          ahead: 0,
+        },
+        {
+          id: "m2",
+          stepIndex: 1,
+          stepN: 2,
+          name: "文献精读与笔记",
+          shortName: "精读",
+          avatar: "精",
+          workspaceName: "lit-notes",
+          stepKind: "lit",
+          kindGroup: "lit",
+          state: "idle",
+          stateLabel: "待开始",
+          saved: false,
+          archived: false,
+          checksPassed: 0,
+          checksBlocked: 0,
+          checksNeedsHuman: 0,
+          helpOpen: 0,
+          humanDone: 0,
+          humanTotal: 0,
+          connectionLabel: null,
+          expectedArtifacts: [],
+          hasUncommitted: false,
+          ahead: 0,
+        },
+      ],
+      activeThreads: [],
+      archivedThreads: [],
+      todos: [],
+      pendingResumes: [],
+      activeCount: 0,
+      todoCount: 0,
+    };
+
+    await act(async () => {
+      root.render(
+        createElement(GroupOverviewPane, {
+          overview: freshOverview,
+          activeTab: "overview",
+          previewRelPath: null,
+          onSelectTab: () => {},
+          onCloseFileTab: () => {},
+          onCollapse: () => {},
+          onTodoAction: () => {},
+          onOpenThread: () => {},
+          onOpenStep: (idx: number) => openedSteps.push(idx),
+          onOpenMembersTab: () => {
+            openedMembers += 1;
+          },
+        }),
+      );
+    });
+
+    const text = doc.body.textContent ?? "";
+    assert.ok(text.includes("成员与模型 · 2"));
+    assert.ok(text.includes("文献检索与筛选"));
+    assert.ok(text.includes("Claude Code · glm-5.3"));
+    assert.ok(text.includes("未指定模型"));
+
+    await act(async () => {
+      Array.from(doc.querySelectorAll("button"))
+        .find((b) => b.textContent === "调模型")
+        ?.click();
+      Array.from(doc.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("文献精读与笔记"))
+        ?.click();
+    });
+    assert.equal(openedMembers, 1);
+    assert.deepEqual(openedSteps, [1]);
 
     await act(async () => {
       root.unmount();

@@ -55,7 +55,14 @@ import {
   type GroupOverviewDto,
   type GroupTodoItemDto,
 } from "../project-group";
-import type { ProjectConfigDto, ProjectConfigReadDto, ProjectDto, WorkspaceDto } from "../types";
+import { projectAgentLaunch, resolveStepLaunch } from "../project-agents";
+import {
+  AGENTS,
+  type ProjectConfigDto,
+  type ProjectConfigReadDto,
+  type ProjectDto,
+  type WorkspaceDto,
+} from "../types";
 import { useEmbeddedAssistantSlot, useTodayProjectUsage } from "./use-project-page-hooks";
 import { StepperCell, StepperChain, StepperEndDiamond } from "./ProjectGroup";
 import ProjectAssistantPanel, {
@@ -235,7 +242,17 @@ export default function ProjectGroupView({
     };
   }, [openOwnerStepIndex, project.path, setActiveOwnerDm]);
 
-  const lastForceSigRef = useRef(`${helpRefreshTick}:${localTick}`);
+  const bindingSig = useMemo(
+    () =>
+      JSON.stringify([
+        project.defaultAgent ?? "",
+        project.defaultProfiles ?? null,
+        project.defaultModels ?? null,
+        project.taskBindings ?? null,
+      ]),
+    [project.defaultAgent, project.defaultModels, project.defaultProfiles, project.taskBindings],
+  );
+  const lastForceSigRef = useRef(`${helpRefreshTick}:${localTick}:${bindingSig}`);
   const lastPathRef = useRef(project.path);
 
   useEffect(() => {
@@ -252,7 +269,7 @@ export default function ProjectGroupView({
       setRawOverview(cached);
       setLoading(!cached);
     }
-    const forceSig = `${helpRefreshTick}:${localTick}`;
+    const forceSig = `${helpRefreshTick}:${localTick}:${bindingSig}`;
     const force = forceSig !== lastForceSigRef.current;
     lastForceSigRef.current = forceSig;
 
@@ -278,7 +295,7 @@ export default function ProjectGroupView({
     return () => {
       stale = true;
     };
-  }, [project.path, projectKey, refreshToken, helpRefreshTick, localTick]);
+  }, [project.path, projectKey, refreshToken, helpRefreshTick, localTick, bindingSig]);
 
   // 绝不把上一个项目的概览画在当前项目上：路径对不上时立即回落当前项目的缓存（或首次冷骨架）
   const activeRawOverview =
@@ -290,13 +307,51 @@ export default function ProjectGroupView({
   const activeCount = activeRawOverview?.activeCount ?? 0;
   const todayUsage = useTodayProjectUsage(project.path, `${localTick}:${activeCount}`);
 
-  const overview = useMemo(
-    () =>
-      activeRawOverview
-        ? overlayLiveGroupOverview(activeRawOverview, terminalRunInputs, IS_WINDOWS)
-        : null,
-    [activeRawOverview, terminalRunInputs],
-  );
+  const overview = useMemo(() => {
+    if (!activeRawOverview) return null;
+    const live = overlayLiveGroupOverview(activeRawOverview, terminalRunInputs, IS_WINDOWS);
+    if (profiles.length === 0) return live;
+    const defaultLaunch = projectAgentLaunch(
+      profiles,
+      project.defaultAgent,
+      project.defaultProfiles,
+      project.defaultModels,
+      project.defaultPresets,
+    );
+    const labelById = new Map<string, string>(AGENTS.map((a) => [a.id, a.label]));
+    const profileById = new Map(profiles.map((p) => [p.id, p]));
+    let changed = false;
+    const members = live.members.map((m) => {
+      const launch = resolveStepLaunch(
+        profiles,
+        project.taskBindings,
+        m.name,
+        defaultLaunch,
+        project.defaultPresets,
+      );
+      const resolvedLabel = launch
+        ? (() => {
+            const agentLabel = labelById.get(launch.agentId) ?? launch.agentId;
+            const prof = profileById.get(launch.profileId);
+            const modelPart = launch.model || prof?.name || "";
+            return modelPart ? `${agentLabel} · ${modelPart}` : agentLabel;
+          })()
+        : null;
+      if (resolvedLabel === (m.connectionLabel ?? null)) return m;
+      changed = true;
+      return { ...m, connectionLabel: resolvedLabel };
+    });
+    return changed ? { ...live, members } : live;
+  }, [
+    activeRawOverview,
+    profiles,
+    project.defaultAgent,
+    project.defaultModels,
+    project.defaultPresets,
+    project.defaultProfiles,
+    project.taskBindings,
+    terminalRunInputs,
+  ]);
 
   // P5：登记了还没开工的单路活（助手 run_own 或别处派的）在这里认领开工；后端持锁认领，多窗口只开一份
   const launchingRef = useRef(new Set<string>());
@@ -1243,6 +1298,14 @@ export default function ProjectGroupView({
       {showWelcomeCard && (
         <GroupWelcomeCard
           overview={overview}
+          project={project}
+          onProjectChanged={onProjectChanged}
+          onOpenMembersTab={onOpenMembersTab}
+          onStartFirstStep={
+            overview.members[0]
+              ? () => openOwnerDm(overview.members[0].stepIndex)
+              : undefined
+          }
           onDismiss={() => void handleDismissWelcome()}
           onSettingsUpdated={() => {
             setLocalTick((n) => n + 1);
@@ -1521,6 +1584,7 @@ export default function ProjectGroupView({
             onOpenThread={(tid) => setOpenThreadId(tid)}
             onOpenConsult={(cid) => showConsult(project.path, cid)}
             onOpenStep={openOwnerDm}
+            onOpenMembersTab={onOpenMembersTab}
             onOpenMemberTerminal={handleOpenMemberTerminal}
             onContinueResume={() => {
               const first = overview.pendingResumes[0];
