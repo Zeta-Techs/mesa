@@ -2,15 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   INITIAL_POKE_TRACKER,
+  PET_HOME_SNAP_PX,
   PET_POKE_COMBO_WINDOW_MS,
   PET_SUPER_FOCUS_MS,
   clampPetOffsetX,
   composerPetLabel,
   composerPetLine,
   composerPetStyleFor,
+  habitatPropLabel,
+  habitatPropLine,
+  nextHabitatProp,
   nextPokeState,
   petHabitatProp,
   resolveComposerPetPose,
+  snapPetOffsetX,
   toggleComposerPetStyle,
 } from "../src/composer-pet.ts";
 
@@ -86,4 +91,15 @@ test("气泡文案区分专注光环彩蛋、睡醒与常规轮播", () => {
   assert.match(composerPetLine(0, { style: "bot", superFocus: true, effortHigh: false }), /专注光环.*小桌机/);
   assert.match(composerPetLine(0, { style: "cat", superFocus: false, effortHigh: false, idleWoke: true }), /醒了/);
   assert.match(composerPetLine(0, { style: "cat", superFocus: false, effortHigh: true }), /高思考档位/);
+});
+
+test("点击桌角摆件按顺序轮换且右角磁吸归零", () => {
+  assert.equal(nextHabitatProp("coffee"), "sprout");
+  assert.equal(nextHabitatProp("sprout"), "lamp");
+  assert.equal(nextHabitatProp("lamp"), "star");
+  assert.equal(nextHabitatProp("star"), "coffee");
+  assert.equal(habitatPropLabel("coffee"), "手冲咖啡");
+  assert.match(habitatPropLine("lamp"), /台灯/);
+  assert.equal(snapPetOffsetX(-PET_HOME_SNAP_PX), 0);
+  assert.equal(snapPetOffsetX(-PET_HOME_SNAP_PX - 1), -PET_HOME_SNAP_PX - 1);
 });

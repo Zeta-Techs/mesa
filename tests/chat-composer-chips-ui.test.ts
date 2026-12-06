@@ -2998,7 +2998,19 @@ test("输入框方案 A 精工微光与栖息互动宠物：点戳冒泡、连�
       });
     }
     assert.equal(ui.el.querySelector("[data-composer-pet='1']")?.getAttribute("data-super-focus"), "1", "连点 3 次触发极光共振彩蛋");
-    assert.match(ui.el.querySelector("[data-composer-pet='1']")?.textContent ?? "", /连点触发专注光环/);
+    assert.match(ui.el.querySelector("[data-composer-pet='1']")?.textContent ?? "", /专注光环/);
+
+    // 点击桌角像素摆件可即时切换下一件并冒泡
+    const propBtn = ui.el.querySelector<HTMLButtonElement>("[data-pet-prop]")!;
+    const beforeProp = propBtn.getAttribute("data-pet-prop");
+    await ui.act(async () => propBtn.click());
+    assert.notEqual(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), beforeProp);
+
+    // 按 Esc 立即收起宠物对话气泡
+    await ui.act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    assert.equal(ui.el.querySelector(".ccode-pet-bubble"), null);
 
     // 右下菜单展开时宠物淡退让位
     await ui.render(

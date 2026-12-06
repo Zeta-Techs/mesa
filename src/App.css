@@ -2681,30 +2681,106 @@ select:focus-visible {
     var(--color-chat-canvas) 100%
   );
 }
-/* Mesa 经典单排紧凑输入卡（2026-12-06 去雾定稿）：
-   100% 实心哑光表面（彻底去掉毛玻璃透雾与外圈散光）+ 锐利 1px 中性细边 + 顶沿 1px 极轻内高光，
-   聚焦清晰提亮边线、绝不发雾发糊；只读讨论保持虚线边 */
+/* Mesa 经典单排紧凑输入卡（2026-12-06 定稿：实心哑光 + 参考图同款两段 1px 极细锐利高光）：
+   100% 实心不透明表面（彻底零透雾、零外圈散光）+ 锐利中性细边 + 顶边偏左 1px Mesa 暖琥珀微光
+   + 底边偏右 1px 当前思考档位色微光（正对右下模型·档位芯片）；聚焦清晰提亮，只读讨论保持虚线边 */
 .ccode-composer-box {
+  --ccode-catch-effort: rgb(186 196 212 / 0.45);
   border-radius: 14px;
   background-color: var(--color-composer);
   box-shadow:
     0 4px 16px rgb(0 0 0 / 0.30),
-    inset 0 1px 0 rgb(255 255 255 / 0.06);
+    inset 0 1px 0 rgb(255 255 255 / 0.055);
   transition:
     border-color 160ms var(--ccode-motion-ease),
     box-shadow 180ms var(--ccode-motion-ease);
+}
+.ccode-composer-box[data-effort-tone="low"] {
+  --ccode-catch-effort: rgb(45 212 191 / 0.72);
+}
+.ccode-composer-box[data-effort-tone="medium"] {
+  --ccode-catch-effort: rgb(96 165 250 / 0.76);
+}
+.ccode-composer-box[data-effort-tone="high"] {
+  --ccode-catch-effort: rgb(167 139 250 / 0.80);
+}
+.ccode-composer-box[data-effort-tone="extra"] {
+  --ccode-catch-effort: rgb(232 121 249 / 0.84);
+}
+.ccode-composer-box::before,
+.ccode-composer-box::after {
+  content: "";
+  position: absolute;
+  height: 1px;
+  border-radius: 999px;
+  pointer-events: none;
+  transition: opacity 180ms var(--ccode-motion-ease);
+}
+/* 上沿偏左：1px 锐利暖琥珀高光（不带任何模糊阴影，零发雾） */
+.ccode-composer-box::before {
+  top: -1px;
+  left: 18px;
+  width: 40%;
+  max-width: 240px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(245 184 61 / 0.56) 28%,
+    rgb(253 215 128 / 0.80) 50%,
+    rgb(245 184 61 / 0.36) 76%,
+    transparent 100%
+  );
+  opacity: 0.76;
+}
+/* 下沿偏右：1px 锐利当前思考档位色高光（与右下模型·思考芯片上下呼应） */
+.ccode-composer-box::after {
+  bottom: -1px;
+  right: 18px;
+  width: 34%;
+  max-width: 210px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--ccode-catch-effort) 52%,
+    transparent 100%
+  );
+  opacity: 0.68;
+}
+.ccode-composer-box[data-tone="discuss"]::before,
+.ccode-composer-box[data-tone="discuss"]::after {
+  display: none;
 }
 .ccode-composer-box:focus-within {
   border-color: color-mix(in oklab, var(--color-composer-edge), var(--color-l1) 24%);
   box-shadow:
     0 6px 20px rgb(0 0 0 / 0.38),
-    inset 0 1px 0 rgb(255 255 255 / 0.09);
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+.ccode-composer-box:focus-within::before,
+.ccode-composer-box:focus-within::after {
+  opacity: 1;
 }
 [data-theme$="-light"] .ccode-composer-box {
+  --ccode-catch-effort: rgb(100 116 139 / 0.36);
   background-color: var(--color-composer);
   box-shadow:
     0 4px 14px rgb(20 18 14 / 0.06),
     0 1px 2px rgb(20 18 14 / 0.04);
+}
+[data-theme$="-light"] .ccode-composer-box[data-effort-tone="low"] { --ccode-catch-effort: rgb(15 118 110 / 0.58); }
+[data-theme$="-light"] .ccode-composer-box[data-effort-tone="medium"] { --ccode-catch-effort: rgb(37 99 235 / 0.62); }
+[data-theme$="-light"] .ccode-composer-box[data-effort-tone="high"] { --ccode-catch-effort: rgb(109 40 217 / 0.64); }
+[data-theme$="-light"] .ccode-composer-box[data-effort-tone="extra"] { --ccode-catch-effort: rgb(162 28 175 / 0.68); }
+[data-theme$="-light"] .ccode-composer-box::before {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(217 140 15 / 0.52) 32%,
+    rgb(217 119 6 / 0.72) 52%,
+    rgb(217 140 15 / 0.28) 78%,
+    transparent 100%
+  );
+  opacity: 0.72;
 }
 [data-theme$="-light"] .ccode-composer-box:focus-within {
   border-color: color-mix(in oklab, var(--color-composer-edge), var(--color-l1) 26%);
@@ -6315,25 +6391,91 @@ select:focus-visible {
   0% { opacity: 1; transform: translate(-50%, 0) scale(0.7); }
   100% { opacity: 0; transform: translate(-50%, -18px) scale(1.35); }
 }
+.ccode-pet-prop-btn {
+  display: inline-flex;
+  align-items: flex-end;
+  padding: 0;
+  margin-bottom: -1px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.92;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+.ccode-pet-prop-btn:hover {
+  transform: translateY(-1.5px);
+  opacity: 1;
+}
 .ccode-pet-bubble {
   position: absolute;
-  right: -2px;
-  bottom: calc(100% + 10px);
+  right: 4px;
+  bottom: calc(100% + 12px);
   width: max-content;
-  max-width: 240px;
-  padding: 7px 10px;
+  min-width: 176px;
+  max-width: 248px;
+  padding: 8px 10px 7px;
   border-radius: 10px;
-  border: 1px solid color-mix(in oklab, var(--color-raised), var(--color-l1) 10%);
-  background-color: color-mix(in oklab, var(--color-raised) 94%, var(--color-canvas));
-  box-shadow: 0 12px 28px rgb(0 0 0 / 0.42);
-  font-size: 11.5px;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in oklab, var(--color-raised), var(--color-l1) 13%);
+  background-color: var(--color-raised);
+  box-shadow: 0 10px 26px -6px rgb(0 0 0 / 0.50);
+  transform-origin: bottom right;
+  animation: ccode-pet-bubble-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* 对话气泡底部尖角，精准对准宠物头顶（停靠右角时右侧多了 14px 摆件 + 5px 间距） */
+.ccode-pet-bubble::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  bottom: -4.5px;
+  width: 8px;
+  height: 8px;
+  background-color: var(--color-raised);
+  border-right: 1px solid color-mix(in oklab, var(--color-raised), var(--color-l1) 13%);
+  border-bottom: 1px solid color-mix(in oklab, var(--color-raised), var(--color-l1) 13%);
+  transform: rotate(45deg);
+}
+.ccode-pet-bubble[data-home="1"]::after {
+  right: 28px;
+}
+@keyframes ccode-pet-bubble-in {
+  0% { opacity: 0; transform: translateY(4px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 [data-theme$="-light"] .ccode-pet-bubble {
   background-color: #ffffff;
-  border-color: var(--color-hairline);
-  box-shadow: 0 10px 24px rgb(20 18 14 / 0.12);
+  border-color: color-mix(in oklab, var(--color-hairline) 90%, var(--color-l1) 10%);
+  box-shadow: 0 10px 24px -6px rgb(20 18 14 / 0.14);
+}
+[data-theme$="-light"] .ccode-pet-bubble::after {
+  background-color: #ffffff;
+  border-right-color: color-mix(in oklab, var(--color-hairline) 90%, var(--color-l1) 10%);
+  border-bottom-color: color-mix(in oklab, var(--color-hairline) 90%, var(--color-l1) 10%);
+}
+.ccode-pet-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 21px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-l2);
+  font-size: var(--text-micro);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ccode-pet-action:hover {
+  background-color: var(--color-hover);
+  color: var(--color-l1);
+}
+.ccode-pet-action.is-quiet {
+  color: var(--color-l4);
+}
+.ccode-pet-action.is-quiet:hover {
+  color: var(--color-l2);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -6342,6 +6484,7 @@ select:focus-visible {
   .ccode-stardust-star,
   .ccode-quartz-glint,
   .ccode-pet-actor.is-hopping,
+  .ccode-pet-bubble,
   .ccode-pet-sparkle,
   .ccode-pet-zzz,
   .ccode-pet-burst {
