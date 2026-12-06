@@ -496,10 +496,14 @@ test("热力图五档色阶（cta 单极梯子）全主题可辨：方向单调 
   );
 
   const lightSrc = /\[data-theme\$="-light"\] \{(.*?)\n\}/s.exec(css)?.[1] ?? "";
-  const lightWhite = [1, 2].map((n) =>
+  const lightWhite = [1, 2, 3, 4].map((n) =>
     pct(new RegExp(`--heat-${n}: color-mix\\(in oklab, var\\(--color-cta\\) (\\d+)%, white\\)`), lightSrc, `浅色 --heat-${n}`));
-  const lightBlack = [3, 4].map((n) =>
-    pct(new RegExp(`--heat-${n}: color-mix\\(in oklab, var\\(--color-cta\\) (\\d+)%, black\\)`), lightSrc, `浅色 --heat-${n}`));
+
+  const ayuLightHeatSrc = /\[data-theme="ayu-light"\] \{\n\s*--heat-anchor:(.*?)\n\}/s.exec(css)?.[0] ?? "";
+  const ayuAnchorP = pct(/--heat-anchor: color-mix\(in oklab, var\(--color-cta\) (\d+)%, black\)/, ayuLightHeatSrc, "ayu-light --heat-anchor");
+  const ayuLightP = [1, 2, 3].map((n) =>
+    pct(new RegExp(`--heat-${n}: color-mix\\(in oklab, var\\(--heat-anchor\\) (\\d+)%, white\\)`), ayuLightHeatSrc, `ayu-light --heat-${n}`));
+  assert.match(ayuLightHeatSrc, /--heat-4:\s*var\(--heat-anchor\)/, "ayu-light 顶档 = 压锚色");
 
   const neutSrc = /\[data-theme="neutral"\] \{(.*?)\n\}/s.exec(css)?.[1] ?? "";
   const anchorP = pct(/--heat-anchor: color-mix\(in oklab, var\(--color-cta\) (\d+)%, white\)/, neutSrc, "--heat-anchor");
@@ -528,14 +532,14 @@ test("热力图五档色阶（cta 单极梯子）全主题可辨：方向单调 
               const anchor = mixOklab(t.cta, "#ffffff", anchorP);
               return [...neutP.map((p) => mixOklab(anchor, "#000000", p)), anchor];
             })()
-          : isLight
-            ? [
-                mixOklab(t.cta, "#ffffff", lightWhite[0]),
-                mixOklab(t.cta, "#ffffff", lightWhite[1]),
-                mixOklab(t.cta, "#000000", lightBlack[0]),
-                mixOklab(t.cta, "#000000", lightBlack[1]),
-              ]
-            : [...darkP.map((p) => mixOklab(t.cta, "#000000", p)), t.cta];
+          : id === "ayu-light"
+            ? (() => {
+                const anchor = mixOklab(t.cta, "#000000", ayuAnchorP);
+                return [...ayuLightP.map((p) => mixOklab(anchor, "#ffffff", p)), anchor];
+              })()
+            : isLight
+              ? lightWhite.map((p) => mixOklab(t.cta, "#ffffff", p))
+              : [...darkP.map((p) => mixOklab(t.cta, "#000000", p)), t.cta];
     const L = ladder.map(lightnessOf);
     const C = ladder.map(chromaOf);
     const H = ladder.map(hueOf);

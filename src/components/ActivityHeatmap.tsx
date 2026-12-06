@@ -18,6 +18,7 @@ import type {
 import { AGENTS } from "../types";
 import { compact, fmtCost, sessionDisplayTitle } from "../stats-insight";
 import { agentBrand } from "../agent-colors";
+import AgentIcon from "./AgentIcon";
 import { useAppStore } from "../store";
 import {
   activityDatePhrase,
@@ -661,11 +662,7 @@ export default function ActivityHeatmap({
                   className="ccode-seg-boxed-item flex items-center gap-1.5 text-xs"
                 >
                   {chip.id && (
-                    <span
-                      className="size-2 shrink-0 rounded-full"
-                      style={{ background: agentBrand(chip.id) }}
-                      aria-hidden="true"
-                    />
+                    <AgentIcon agent={chip.id} label={chip.label} size={13} />
                   )}
                   <span className="min-w-0 truncate">{chip.label}</span>
                 </button>
@@ -902,11 +899,15 @@ export default function ActivityHeatmap({
                       const max = Math.max(...all.map((r) => r.tokens), 1);
                       return all.map((r) => (
                         <div key={r.agent} className="flex items-center gap-2 text-xs text-l2">
-                          <span
-                            className="size-2 shrink-0 rounded-full"
-                            style={{ background: agentBrand(r.agent) }}
-                            aria-hidden="true"
-                          />
+                          {r.agent === "其他" ? (
+                            <span
+                              className="size-2 shrink-0 rounded-full"
+                              style={{ background: agentBrand(r.agent) }}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <AgentIcon agent={r.agent} label={agentLabel(r.agent)} size={13} />
+                          )}
                           <span className="min-w-[76px] shrink-0">
                             {r.agent === "其他" ? "其他" : agentLabel(r.agent)}
                             {selectedAgent === r.agent ? " ·" : ""}
@@ -949,11 +950,7 @@ export default function ActivityHeatmap({
                             title="打开结构化会话视图"
                             className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left hover:bg-hover"
                           >
-                            <span
-                              className="size-2 shrink-0 rounded-full"
-                              style={{ background: agentBrand(s.agent) }}
-                              aria-hidden="true"
-                            />
+                            <AgentIcon agent={s.agent} label={agentLabel(s.agent)} size={13} />
                             <span className="min-w-0 flex-1 truncate text-xs text-l2">
                               {title}
                               {s.internal && (

@@ -46,7 +46,7 @@ const RING_CIRC = 2 * Math.PI * RING_R;
 function ringStrokeClass(tone: ChatQuotaTone): string {
   if (tone === "danger") return "text-err-text";
   if (tone === "warn") return "text-caution-text";
-  return "text-ok-text";
+  return "text-ok-meter";
 }
 
 function textToneClass(tone: ChatQuotaTone): string {

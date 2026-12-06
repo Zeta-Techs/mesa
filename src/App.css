@@ -75,6 +75,8 @@
      深色下底色按 14% 混入当前画布，随各主题自己的 done 与 canvas 自动柔和成套，不再用高饱和亮薄荷绿 #4cc38a */
   --color-ok: color-mix(in srgb, var(--color-done) 14%, var(--color-canvas));
   --color-ok-text: var(--color-done);
+  /* 图形化进度环与 40 格额度刻度条的正常绿：深色同 ok-text，浅色单独提亮为清透翡翠绿，避免像文本绿那样发暗发闷 */
+  --color-ok-meter: var(--color-ok-text);
   --color-err: #381e24;
   --color-err-text: #f07070;
   /* 2026-12-01 用户拍板（方向 A）：警告黄对齐通过绿的低饱和口径，从高饱和荧光黄 #f0c010 收为暖沙琥珀 #d4a759，
@@ -391,6 +393,7 @@
      这里按同一手法翻转：底色取浅，文字/圆点取同色相深值——
      `*-text` 同时供 pill 文字与 size-2 状态圆点使用，故必须保证在浅底上可读。 */
   --color-ok: #e2efe9; --color-ok-text: #286e53;
+  --color-ok-meter: #30a46c;
   --color-err: #fbe3e6; --color-err-text: #b02a42;
   --color-warn: #fdf1cd; --color-warn-text: #8a6100;
 
@@ -403,14 +406,20 @@
   --color-switch-off: #ccd1da;
   --color-switch-knob: #ffffff;
 
-  /* 热力图浅色四档（2026-10-16 重做）：方向倒转（越深越浓），oklab 向白/黑双极
-     混合——旧 srgb 直混画布把三档浅色挤成同亮度粉彩、顶档再猛跳深阶。梯子：
-     淡彩 36%白 → 浓彩 68%白 → 近本体 86% → 深阶 58%黑；顶档压深保住任意 cta
-     （含黄色系——纯 cta 黄对近白卡底只有 1.96:1）的非文本 3:1 */
-  --heat-1: color-mix(in oklab, var(--color-cta) 36%, white);
-  --heat-2: color-mix(in oklab, var(--color-cta) 68%, white);
-  --heat-3: color-mix(in oklab, var(--color-cta) 86%, black);
-  --heat-4: color-mix(in oklab, var(--color-cta) 58%, black);
+  /* 热力图浅色四档（2026-12-06 调轻）：浅色主题的 --color-cta 本身已具备 5.4–6.8:1 的清晰深浅，
+     此前给 3/4 档再混 14%/42% 纯黑会把蓝/紫/红浅色顶档压成近黑墨块；改为纯白→90% cta 四档单极梯子，
+     层次清透不发黑且全档彩度单调递增。仅明黄系 ayu-light 在下方单独压锚以守住 3:1 非文本底线 */
+  --heat-1: color-mix(in oklab, var(--color-cta) 22%, white);
+  --heat-2: color-mix(in oklab, var(--color-cta) 44%, white);
+  --heat-3: color-mix(in oklab, var(--color-cta) 68%, white);
+  --heat-4: color-mix(in oklab, var(--color-cta) 90%, white);
+}
+[data-theme="ayu-light"] {
+  --heat-anchor: color-mix(in oklab, var(--color-cta) 80%, black);
+  --heat-1: color-mix(in oklab, var(--heat-anchor) 24%, white);
+  --heat-2: color-mix(in oklab, var(--heat-anchor) 48%, white);
+  --heat-3: color-mix(in oklab, var(--heat-anchor) 74%, white);
+  --heat-4: var(--heat-anchor);
 }
 
 /* 文件类型线条图标（FileTypeGlyph）：识别色由 --file-glyph 传入、色相固定；

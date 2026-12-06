@@ -177,7 +177,7 @@ function textToneClass(tone: ChatQuotaTone): string {
 function barToneClass(tone: ChatQuotaTone): string {
   if (tone === "danger") return "bg-err-text";
   if (tone === "warn") return "bg-caution-text";
-  return "bg-ok-text";
+  return "bg-ok-meter";
 }
 
 /** 剩余量刻度条（2026-12-03 用户给参考图）：一排细竖格，按剩余比例从左点亮，暗格是已用掉的 */
