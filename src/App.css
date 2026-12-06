@@ -2681,11 +2681,10 @@ select:focus-visible {
     var(--color-chat-canvas) 100%
   );
 }
-/* Mesa 经典单排紧凑输入卡（2026-12-06 定稿：实心哑光 + 参考图同款两段 1px 极细锐利高光）：
-   100% 实心不透明表面（彻底零透雾、零外圈散光）+ 锐利中性细边 + 顶边偏左 1px Mesa 暖琥珀微光
-   + 底边偏右 1px 当前思考档位色微光（正对右下模型·档位芯片）；聚焦清晰提亮，只读讨论保持虚线边 */
+/* Mesa 经典单排紧凑输入卡（2026-12-06 定稿：纯干净实心哑光框）：
+   100% 实心不透明表面 + 锐利 1px 中性细边 + 顶沿 1px 极轻内高光，
+   平时完全素净，聚焦清晰提亮边线；只读讨论保持虚线边 */
 .ccode-composer-box {
-  --ccode-catch-effort: rgb(186 196 212 / 0.45);
   border-radius: 14px;
   background-color: var(--color-composer);
   box-shadow:
@@ -2695,92 +2694,17 @@ select:focus-visible {
     border-color 160ms var(--ccode-motion-ease),
     box-shadow 180ms var(--ccode-motion-ease);
 }
-.ccode-composer-box[data-effort-tone="low"] {
-  --ccode-catch-effort: rgb(45 212 191 / 0.72);
-}
-.ccode-composer-box[data-effort-tone="medium"] {
-  --ccode-catch-effort: rgb(96 165 250 / 0.76);
-}
-.ccode-composer-box[data-effort-tone="high"] {
-  --ccode-catch-effort: rgb(167 139 250 / 0.80);
-}
-.ccode-composer-box[data-effort-tone="extra"] {
-  --ccode-catch-effort: rgb(232 121 249 / 0.84);
-}
-.ccode-composer-box::before,
-.ccode-composer-box::after {
-  content: "";
-  position: absolute;
-  height: 1px;
-  border-radius: 999px;
-  pointer-events: none;
-  transition: opacity 180ms var(--ccode-motion-ease);
-}
-/* 上沿偏左：1px 锐利暖琥珀高光（不带任何模糊阴影，零发雾） */
-.ccode-composer-box::before {
-  top: -1px;
-  left: 18px;
-  width: 40%;
-  max-width: 240px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgb(245 184 61 / 0.56) 28%,
-    rgb(253 215 128 / 0.80) 50%,
-    rgb(245 184 61 / 0.36) 76%,
-    transparent 100%
-  );
-  opacity: 0.76;
-}
-/* 下沿偏右：1px 锐利当前思考档位色高光（与右下模型·思考芯片上下呼应） */
-.ccode-composer-box::after {
-  bottom: -1px;
-  right: 18px;
-  width: 34%;
-  max-width: 210px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--ccode-catch-effort) 52%,
-    transparent 100%
-  );
-  opacity: 0.68;
-}
-.ccode-composer-box[data-tone="discuss"]::before,
-.ccode-composer-box[data-tone="discuss"]::after {
-  display: none;
-}
 .ccode-composer-box:focus-within {
   border-color: color-mix(in oklab, var(--color-composer-edge), var(--color-l1) 24%);
   box-shadow:
     0 6px 20px rgb(0 0 0 / 0.38),
-    inset 0 1px 0 rgb(255 255 255 / 0.08);
-}
-.ccode-composer-box:focus-within::before,
-.ccode-composer-box:focus-within::after {
-  opacity: 1;
+    inset 0 1px 0 rgb(255 255 255 / 0.085);
 }
 [data-theme$="-light"] .ccode-composer-box {
-  --ccode-catch-effort: rgb(100 116 139 / 0.36);
   background-color: var(--color-composer);
   box-shadow:
     0 4px 14px rgb(20 18 14 / 0.06),
     0 1px 2px rgb(20 18 14 / 0.04);
-}
-[data-theme$="-light"] .ccode-composer-box[data-effort-tone="low"] { --ccode-catch-effort: rgb(15 118 110 / 0.58); }
-[data-theme$="-light"] .ccode-composer-box[data-effort-tone="medium"] { --ccode-catch-effort: rgb(37 99 235 / 0.62); }
-[data-theme$="-light"] .ccode-composer-box[data-effort-tone="high"] { --ccode-catch-effort: rgb(109 40 217 / 0.64); }
-[data-theme$="-light"] .ccode-composer-box[data-effort-tone="extra"] { --ccode-catch-effort: rgb(162 28 175 / 0.68); }
-[data-theme$="-light"] .ccode-composer-box::before {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgb(217 140 15 / 0.52) 32%,
-    rgb(217 119 6 / 0.72) 52%,
-    rgb(217 140 15 / 0.28) 78%,
-    transparent 100%
-  );
-  opacity: 0.72;
 }
 [data-theme$="-light"] .ccode-composer-box:focus-within {
   border-color: color-mix(in oklab, var(--color-composer-edge), var(--color-l1) 26%);
