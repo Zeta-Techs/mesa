@@ -29,6 +29,8 @@ import {
 } from "../context-breakdown";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import ChatEmptyStart from "./ChatEmptyStart";
+import NewChatOverviewCard from "./NewChatOverviewCard";
+import { effortDepth, effortTone } from "../effort-depth";
 import MesaThinkingDots from "./MesaThinkingDots";
 import { firstCompleteTurnIndex } from "../conversation-tools";
 import { useAutoLoadOlder, wasPrepended } from "../auto-load-older";
@@ -998,6 +1000,9 @@ export default function ChatSurface({
   const projectPaths = useAppStore((s) => s.projectPaths);
   const recentRepos = useAppStore((s) => s.recentRepos);
   const theme = useAppStore((s) => s.settings?.theme);
+  const newChatHorizonOn = useAppStore((s) => s.settings?.newChatHorizon ?? true);
+  const newChatOverviewOn = useAppStore((s) => s.settings?.newChatOverview ?? true);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const generating =
     loading || (running && attention === "working");
   // 这一轮已经过去多久：生成开始时起表，每秒走一下，停了清零
@@ -2275,6 +2280,7 @@ export default function ChatSurface({
         onOpenTerminal={onOpenTerminal}
         native={native}
         align="right"
+        onOpenChange={setModelMenuOpen}
       />
     ) : (running || canResume) && runtime && onTuiCommand ? (
       <ChatModelMenu
@@ -2303,6 +2309,7 @@ export default function ChatSurface({
         onOpenTerminal={onOpenTerminal}
         native={native}
         align="right"
+        onOpenChange={setModelMenuOpen}
         next={
           !running && canResume && launchPick && onPickLaunch
             ? {
@@ -2328,13 +2335,28 @@ export default function ChatSurface({
     </>
   );
 
+  const showOverviewCard = emptyLayout && newChatOverviewOn && !launchPick?.resumeSessionId;
+  const activeEffortValue =
+    (launchPickOpen || resumePickOpen || launching) && launchPick
+      ? launchPick.effort
+      : (runtime?.status?.effortOverride ?? runtime?.status?.effortSeen ?? launchPick?.effort ?? "");
+  const activeEffortLevels =
+    (launchPickOpen || resumePickOpen || launching) && launchPick
+      ? launchPick.effortLevels
+      : (runtime?.effort?.levels ?? launchPick?.effortLevels ?? []);
+  const activeEffortTone = effortTone(effortDepth(activeEffortValue, activeEffortLevels), activeEffortValue);
+
   return (
     <div
       ref={rootRef}
       data-chat-drop="1"
       className="relative flex h-full min-h-0 w-full bg-chat-canvas"
     >
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {/* 新对话极简地平光晕（2026-12-06 用户拍板）：只在空态柔和托起底部微光，开聊后自动卸载零开销 */}
+      {emptyLayout && newChatHorizonOn && (
+        <div aria-hidden="true" data-new-chat-horizon="1" className="ccode-new-chat-horizon" />
+      )}
       {searchOpen && <ChatSearch messages={messages} request={searchRequest} hasOlder={hasOlder} loadingOlder={loadingOlder}
         onLoadOlder={onLoadOlder ? () => { followRef.current = false; void loadOlder(); } : undefined}
         onFocus={focusMessage}
@@ -2399,8 +2421,10 @@ export default function ChatSurface({
         // 浏览器自带的滚动锚定关掉，由 useReadingAnchor 一家做（两家叠着会补两遍）
         className={
           emptyLayout
-            ? "min-h-0 flex-[0.75_1_0]"
-            : "ccode-chat-scroll relative min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
+            ? showOverviewCard
+              ? "ccode-chat-scroll relative z-10 min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
+              : "relative z-10 min-h-0 flex-[0.75_1_0]"
+            : "ccode-chat-scroll relative z-10 min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
         }
       >
         {/* 栏宽跟聊天字号走（App.css .ccode-chat-column，回答一行约 52 字），与输入框、底部状态栏同一条中轴：
@@ -2408,17 +2432,33 @@ export default function ChatSurface({
         <div className="flex min-h-full flex-col px-4">
         <div className="ccode-chat-column mx-auto flex w-full flex-1 flex-col pb-6 pt-8">
           {emptyLayout && (
-            // 空态问候：Mesa 光标标志 + 时段问候，贴在输入框正上方（2026-10-17 用户选定）。
-            // 只是问候：不重复「问一个问题…」，不写 Agent 身份（v3.214 否决的是居中引导语）。
-            // 标志用去掉底板的字标（2026-10-18 用户：方块图标像摆了个 App 图标）：M 随主题字色、
-            // 光标琥珀，坐在问候的基线上读作「M▁ 夜深了」，出现时光标闪三下
-            <div ref={greetRef} className="mx-auto mt-auto flex w-full max-w-[45rem] items-baseline gap-3 px-1 pb-4 text-xl font-medium tracking-tight text-l1">
-              <MesaMark
-                light={isLightTheme(theme)}
-                blink
-                className="h-[0.85em] w-auto shrink-0"
-              />
-              <span>{chatGreeting(new Date().getHours())}</span>
+            // 空态问候 + 可折叠科研概览卡（2026-12-06 用户拍板）
+            <div ref={greetRef} className="mx-auto mt-auto flex w-full max-w-[45rem] flex-col gap-3.5 pb-4">
+              <div className="flex items-center justify-between gap-3 px-1">
+                <div className="flex items-baseline gap-3 text-xl font-medium tracking-tight text-l1">
+                  <MesaMark
+                    light={isLightTheme(theme)}
+                    blink
+                    className="h-[0.85em] w-auto shrink-0"
+                  />
+                  <span>{chatGreeting(new Date().getHours())}</span>
+                </div>
+                {!launchPick?.resumeSessionId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void useAppStore
+                        .getState()
+                        .updateSettings({ newChatOverview: !newChatOverviewOn })
+                        .catch(() => {});
+                    }}
+                    className="rounded-md border border-hairline/75 bg-l1/[0.03] px-2 py-0.5 text-micro text-l3 transition-colors hover:border-hairline hover:bg-hover hover:text-l1"
+                  >
+                    {newChatOverviewOn ? "收起概览" : "显示概览"}
+                  </button>
+                )}
+              </div>
+              {showOverviewCard && <NewChatOverviewCard />}
             </div>
           )}
           {state === "idle" && messages.length === 0 ? (
@@ -2981,10 +3021,17 @@ export default function ChatSurface({
         }
         imageGen={readOnly ? null : imageGen.composer}
         onAside={aside.openCard}
+        showPet
+        petAwaiting={attention === "confirm" || channel?.turn?.status === "awaiting_approval"}
+        petYielding={modelMenuOpen}
+        effortTone={activeEffortTone}
       />
       {emptyLayout && (
         // 输入框后面同一层级渲染，切出空态时输入框不重挂载（已输入的字、焦点都在）
-        <div ref={startRef} className="min-h-0 flex-1 overflow-auto">
+        <div
+          ref={startRef}
+          className={`relative z-10 min-h-0 overflow-auto ${showOverviewCard ? "flex-[0.28_1_0]" : "flex-1"}`}
+        >
           <div className="mx-auto w-full max-w-[45rem] px-4">
             <ChatEmptyStart
               cwd={cwd}

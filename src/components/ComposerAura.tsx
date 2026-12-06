@@ -9,6 +9,7 @@ import {
   vernierLitCount,
   type ComposerMeterPreview,
 } from "../composer-aura";
+import type { EffortTone } from "../effort-depth";
 import { useAppStore } from "../store";
 
 /** 悬停离开时的短防抖（毫秒）：鼠标在「上下文」与「用量/钱包」圆环间横移时丝滑衔接、不闪烁 */
@@ -78,6 +79,9 @@ export default function ComposerAura({
   hasQueue = false,
   typingText = "",
   meterPreview = null,
+  effortTone = null,
+  hasPet = false,
+  pet,
   onDisable,
   above,
   children,
@@ -89,6 +93,12 @@ export default function ComposerAura({
   /** 输入框当前文本：开着特效时，刻度随文字视觉长度动态生长，空时完全隐形 */
   typingText?: string;
   meterPreview?: ComposerMeterPreview | null;
+  /** 思考档位色调：驱动方案 A 精工微光输入框右沿的克制呼应光色 */
+  effortTone?: EffortTone | null;
+  /** 顶边右侧是否停靠了栖息宠物（刻度尺与读数行自动在左侧收口避让） */
+  hasPet?: boolean;
+  /** 输入框右上沿边栖息宠物节点 */
+  pet?: ReactNode;
   onDisable?: () => void;
   above?: ReactNode;
   children: ReactNode;
@@ -150,6 +160,8 @@ export default function ComposerAura({
       data-inspecting={inspecting ? "1" : undefined}
       data-meter-kind={meterPreview?.kind}
       data-has-queue={hasQueue || undefined}
+      data-has-pet={hasPet ? "1" : undefined}
+      data-effort-tone={effortTone ?? undefined}
       data-tone={tone ?? undefined}
       data-tone-flash={isFullFlash || undefined}
       className="ccode-composer-dock relative"
@@ -223,8 +235,9 @@ export default function ComposerAura({
         {above}
       </div>
 
-      {/* 输入框本体包装 + 切到「完全访问」时的 1.8s 沿框单圈扫光（保持 z-auto，斜杠与 + 菜单稳居最上） */}
+      {/* 输入框本体包装 + 栖息宠物 + 切到「完全访问」时的 1.8s 沿框单圈扫光（保持 z-auto，斜杠与 + 菜单稳居最上） */}
       <div className="relative">
+        {pet}
         {children}
         {isFullFlash && (
           <div

@@ -1,0 +1,362 @@
+import { useEffect, useRef, useState } from "react";
+import MesaBuddy from "./MesaBuddy";
+import {
+  INITIAL_POKE_TRACKER,
+  PET_DRAG_THRESHOLD_PX,
+  PET_IDLE_SLEEP_MS,
+  PET_SUPER_FOCUS_MS,
+  clampPetOffsetX,
+  composerPetLabel,
+  composerPetLine,
+  composerPetStyleFor,
+  nextPokeState,
+  petHabitatProp,
+  resolveComposerPetPose,
+  toggleComposerPetStyle,
+  type ComposerPetStyle,
+  type HabitatProp,
+  type PokeTracker,
+} from "../composer-pet";
+import { useAppStore } from "../store";
+
+/** 桌角像素微道具（10×10，跟随当前本地时段变化：晨咖啡 / 午绿植 / 晚暖灯 / 夜星月） */
+function HabitatPropSvg({ prop }: { prop: HabitatProp }) {
+  if (prop === "coffee") {
+    return (
+      <svg className="ccode-pixel-art block shrink-0" width="14" height="16" viewBox="0 0 8 9" aria-hidden="true">
+        <rect x="2" y="0" width="1" height="2" fill="var(--color-l3)" opacity="0.55" />
+        <rect x="4" y="1" width="1" height="2" fill="var(--color-l3)" opacity="0.45" />
+        <rect x="1" y="4" width="5" height="4" fill="#c7956d" />
+        <rect x="2" y="4" width="3" height="1" fill="#6b4423" />
+        <rect x="6" y="5" width="1" height="2" fill="#a67550" />
+        <rect x="1" y="8" width="5" height="1" fill="#8b5e3c" />
+      </svg>
+    );
+  }
+  if (prop === "lamp") {
+    return (
+      <svg className="ccode-pixel-art block shrink-0" width="14" height="18" viewBox="0 0 8 10" aria-hidden="true">
+        <rect x="2" y="1" width="4" height="3" fill="var(--color-mesa-amber)" />
+        <rect x="3" y="2" width="2" height="2" fill="var(--ccode-buddy-amber-hi)" />
+        <rect x="3" y="4" width="2" height="1" fill="var(--color-mesa-amber)" opacity="0.55" />
+        <rect x="3" y="5" width="2" height="3" fill="var(--color-l4)" />
+        <rect x="2" y="8" width="4" height="1" fill="var(--color-l3)" />
+        <rect x="1" y="9" width="6" height="1" fill="var(--color-l4)" />
+      </svg>
+    );
+  }
+  if (prop === "star") {
+    return (
+      <svg className="ccode-pixel-art block shrink-0" width="14" height="16" viewBox="0 0 8 9" aria-hidden="true">
+        <rect x="4" y="1" width="2" height="1" fill="var(--ccode-buddy-amber-hi)" />
+        <rect x="3" y="2" width="2" height="3" fill="var(--color-mesa-amber)" />
+        <rect x="4" y="5" width="2" height="1" fill="var(--ccode-buddy-amber-hi)" />
+        <rect x="1" y="4" width="1" height="1" fill="#9cc4ff" opacity="0.85" />
+        <rect x="6" y="3" width="1" height="1" fill="#c084fc" opacity="0.85" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="ccode-pixel-art block shrink-0" width="14" height="18" viewBox="0 0 8 10" aria-hidden="true">
+      <rect x="3" y="1" width="1" height="2" fill="#6ee7b7" />
+      <rect x="4" y="2" width="2" height="1" fill="#34d399" />
+      <rect x="2" y="3" width="2" height="1" fill="#34d399" />
+      <rect x="3" y="3" width="1" height="3" fill="#10b981" />
+      <rect x="2" y="6" width="4" height="1" fill="#b45309" />
+      <rect x="2" y="7" width="4" height="2" fill="#92400e" />
+      <rect x="3" y="9" width="2" height="1" fill="#78350f" />
+    </svg>
+  );
+}
+
+/**
+ * 输入框右上沿边栖息互动宠物（2026-12-06）：
+ * - 复刻像素黑猫与像素小桌机，坐落在输入框顶边右侧；
+ * - 单击阻尼回弹 + 气泡互动；1.8s 内连点 3 下解锁 10s 星光专注光环彩蛋；
+ * - 双击快速在黑猫 / 小桌机之间换装并同步设置；
+ * - 按住可沿输入框顶边左右散步（自动切 walkLeft / walkRight 步态）；
+ * - 45s 闲置自动蜷起打盹，打字或轻点即醒；
+ * - 悬停用量圆环看刻度读数、或上方有待发队列 / 引用条时自动淡退让位，绝不遮挡正文与读数。
+ */
+export default function ComposerPet({
+  typing = false,
+  running = false,
+  awaiting = false,
+  effortHigh = false,
+  yielding = false,
+  onDisable,
+}: {
+  typing?: boolean;
+  running?: boolean;
+  awaiting?: boolean;
+  effortHigh?: boolean;
+  yielding?: boolean;
+  onDisable?: () => void;
+}) {
+  const storeBuddyStyle = useAppStore((s) => s.settings?.buddyStyle);
+  const style: ComposerPetStyle = composerPetStyleFor(storeBuddyStyle);
+
+  const perchRef = useRef<HTMLDivElement>(null);
+  const [offsetX, setOffsetX] = useState(0);
+  const [draggingDir, setDraggingDir] = useState<"left" | "right" | null>(null);
+  const [pokeSeq, setPokeSeq] = useState(0);
+  const [pokeActive, setPokeActive] = useState(false);
+  const [waking, setWaking] = useState(false);
+  const [idleSleeping, setIdleSleeping] = useState(false);
+  const [superFocus, setSuperFocus] = useState(false);
+  const [bubble, setBubble] = useState<string | null>(null);
+
+  const trackerRef = useRef<PokeTracker>(INITIAL_POKE_TRACKER);
+  const lineIdxRef = useRef(0);
+  const pokeTimerRef = useRef<number | null>(null);
+  const wakeTimerRef = useRef<number | null>(null);
+  const bubbleTimerRef = useRef<number | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
+  const idleTimerRef = useRef<number | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startOffset: number;
+    lastClientX: number;
+    maxShift: number;
+    moved: boolean;
+  } | null>(null);
+
+  // 45s 无打字 / 无运行 / 无互动自动蜷起打盹
+  useEffect(() => {
+    if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+    if (typing || running || awaiting || draggingDir || pokeActive) {
+      if (idleSleeping) {
+        setIdleSleeping(false);
+        setWaking(true);
+        if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
+        wakeTimerRef.current = window.setTimeout(() => setWaking(false), 900);
+      }
+      return;
+    }
+    idleTimerRef.current = window.setTimeout(() => setIdleSleeping(true), PET_IDLE_SLEEP_MS);
+    return () => {
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+    };
+  }, [typing, running, awaiting, draggingDir, pokeActive, idleSleeping]);
+
+  useEffect(
+    () => () => {
+      if (pokeTimerRef.current) window.clearTimeout(pokeTimerRef.current);
+      if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
+      if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
+      if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+    },
+    [],
+  );
+
+  function showTip(text: string) {
+    setBubble(text);
+    if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
+    bubbleTimerRef.current = window.setTimeout(() => setBubble(null), 3600);
+  }
+
+  function switchStyle(next?: ComposerPetStyle) {
+    const target = next ?? toggleComposerPetStyle(style);
+    void useAppStore
+      .getState()
+      .updateSettings({ buddyStyle: target })
+      .catch(() => {});
+    showTip(`已换装为「${composerPetLabel(target)}」`);
+  }
+
+  function triggerPoke() {
+    const now = Date.now();
+    const wokeFromSleep = idleSleeping;
+    if (idleSleeping) setIdleSleeping(false);
+    const { tracker, triggeredSuperFocus } = nextPokeState(trackerRef.current, now);
+    trackerRef.current = tracker;
+    setPokeSeq((n) => n + 1);
+    setPokeActive(true);
+    if (pokeTimerRef.current) window.clearTimeout(pokeTimerRef.current);
+    pokeTimerRef.current = window.setTimeout(() => setPokeActive(false), 950);
+
+    if (triggeredSuperFocus) {
+      setSuperFocus(true);
+      if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = window.setTimeout(() => setSuperFocus(false), PET_SUPER_FOCUS_MS);
+    }
+
+    showTip(
+      composerPetLine(lineIdxRef.current++, {
+        style,
+        superFocus: triggeredSuperFocus,
+        effortHigh,
+        idleWoke: wokeFromSleep,
+      }),
+    );
+  }
+
+  const pose = resolveComposerPetPose({
+    draggingDir,
+    pokeActive,
+    waking,
+    awaiting,
+    running,
+    typing,
+    idleSleeping,
+  });
+
+  const prop = petHabitatProp(new Date().getHours());
+  const showSparkle = superFocus || effortHigh;
+
+  return (
+    <div
+      ref={perchRef}
+      data-composer-pet="1"
+      data-pet-style={style}
+      data-pet-pose={pose}
+      data-yielding={yielding ? "1" : undefined}
+      data-super-focus={superFocus ? "1" : undefined}
+      className="ccode-composer-pet"
+      style={{ transform: `translate3d(${offsetX}px, 0, 0)` }}
+    >
+      {/* 迷你气泡（悬停/点击时展示，含快捷换装与关闭） */}
+      {bubble && !yielding && (
+        <div role="status" className="ccode-pet-bubble">
+          <p className="m-0 leading-[1.45] text-l1">{bubble}</p>
+          <div className="mt-1 flex items-center gap-2 text-micro text-l3">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                switchStyle();
+              }}
+              className="cursor-pointer border-0 bg-transparent p-0 text-micro text-mesa-amber hover:underline"
+            >
+              换{style === "cat" ? "小桌机" : "黑猫"}
+            </button>
+            {offsetX !== 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOffsetX(0);
+                  }}
+                  className="cursor-pointer border-0 bg-transparent p-0 text-micro text-l3 hover:text-l1"
+                >
+                  回右角
+                </button>
+              </>
+            )}
+            {onDisable && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setBubble(null);
+                    onDisable();
+                  }}
+                  className="cursor-pointer border-0 bg-transparent p-0 text-micro text-l4 hover:text-l2"
+                >
+                  隐藏
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 可点戳 + 可沿框拖拽散步的宠物本体 */}
+      <div
+        role="button"
+        tabIndex={yielding ? -1 : 0}
+        aria-label={`输入框栖息宠物：${composerPetLabel(style)}，单击互动，双击换装，按住可沿框散步`}
+        title={`${composerPetLabel(style)} · 单击互动 · 连点 3 下彩蛋 · 双击换装 · 拖动散步`}
+        className={`ccode-pet-actor ${pokeActive ? "is-hopping" : ""} ${draggingDir ? "is-dragging" : ""}`}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            triggerPoke();
+          }
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          switchStyle();
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0 || yielding) return;
+          const parentWidth = perchRef.current?.parentElement?.clientWidth ?? 520;
+          dragRef.current = {
+            pointerId: e.pointerId,
+            startClientX: e.clientX,
+            startOffset: offsetX,
+            lastClientX: e.clientX,
+            maxShift: Math.max(0, parentWidth - 110),
+            moved: false,
+          };
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const d = dragRef.current;
+          if (!d || d.pointerId !== e.pointerId) return;
+          const totalDelta = e.clientX - d.startClientX;
+          if (!d.moved && Math.abs(totalDelta) >= PET_DRAG_THRESHOLD_PX) {
+            d.moved = true;
+            setBubble(null);
+          }
+          if (!d.moved) return;
+          const stepDelta = e.clientX - d.lastClientX;
+          if (Math.abs(stepDelta) >= 1) {
+            setDraggingDir(stepDelta < 0 ? "left" : "right");
+            d.lastClientX = e.clientX;
+          }
+          setOffsetX(clampPetOffsetX(d.startOffset + totalDelta, d.maxShift));
+        }}
+        onPointerUp={(e) => {
+          const d = dragRef.current;
+          if (!d || d.pointerId !== e.pointerId) return;
+          const wasDrag = d.moved;
+          dragRef.current = null;
+          setDraggingDir(null);
+          e.currentTarget.releasePointerCapture?.(e.pointerId);
+          if (!wasDrag) triggerPoke();
+        }}
+        onPointerCancel={() => {
+          dragRef.current = null;
+          setDraggingDir(null);
+        }}
+      >
+        {showSparkle && (
+          <span aria-hidden="true" className="ccode-pet-sparkle">
+            ✦
+          </span>
+        )}
+        {pose === "sleep" && (
+          <span aria-hidden="true" className="ccode-pet-zzz">
+            zZ
+          </span>
+        )}
+        {pokeSeq > 0 && pokeActive && (
+          <span key={pokeSeq} aria-hidden="true" className="ccode-pet-burst">
+            ✦
+          </span>
+        )}
+        <MesaBuddy
+          size={style === "cat" ? 38 : 32}
+          pose={pose}
+          buddyStyle={style}
+          motion="lively"
+          pokeable={false}
+        />
+      </div>
+
+      {/* 时段微道具（回右角停靠时露面，让拖动散步更清爽） */}
+      {offsetX === 0 && (
+        <span className="pointer-events-none mb-[1px] opacity-90" aria-hidden="true">
+          <HabitatPropSvg prop={prop} />
+        </span>
+      )}
+    </div>
+  );
+}

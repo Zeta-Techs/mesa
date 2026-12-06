@@ -2681,33 +2681,92 @@ select:focus-visible {
     var(--color-chat-canvas) 100%
   );
 }
-/* Mesa 经典单排紧凑输入卡（14px 同心圆角，与弹出菜单曲率一致）：
-   轻柔景深浮起，聚焦走纯中性微亮边、彻底去掉蓝色外框 */
+/* Mesa 经典单排紧凑输入卡（方案 A · 精工微光升级，2026-12-06）：
+   14px 同心圆角 + 半透明磨砂景深 + 1px 极细双色光学微光柔边（左琥珀 → 右思考档色），
+   聚焦轻提亮度、彻底去掉蓝色外框；只读讨论保持虚线边 */
 .ccode-composer-box {
+  --ccode-effort-edge: color-mix(in srgb, var(--color-cta) 46%, transparent);
   border-radius: 14px;
+  background-color: color-mix(in oklab, var(--color-composer) 90%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   box-shadow:
-    0 4px 20px rgb(0 0 0 / 0.26),
-    inset 0 1px 0 rgb(255 255 255 / 0.04);
+    0 8px 28px rgb(0 0 0 / 0.30),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
   transition:
     border-color 180ms var(--ccode-motion-ease),
     box-shadow 200ms var(--ccode-motion-ease);
 }
+.ccode-composer-box[data-effort-tone="low"] {
+  --ccode-effort-edge: rgb(45 212 191 / 0.42);
+}
+.ccode-composer-box[data-effort-tone="medium"] {
+  --ccode-effort-edge: rgb(96 165 250 / 0.46);
+}
+.ccode-composer-box[data-effort-tone="high"] {
+  --ccode-effort-edge: rgb(167 139 250 / 0.50);
+}
+.ccode-composer-box[data-effort-tone="extra"] {
+  --ccode-effort-edge: rgb(192 132 252 / 0.56);
+}
+.ccode-composer-box::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    112deg,
+    color-mix(in srgb, var(--color-mesa-amber) 40%, transparent) 0%,
+    rgb(255 255 255 / 0.11) 28%,
+    rgb(255 255 255 / 0.06) 64%,
+    var(--ccode-effort-edge) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.78;
+  transition: opacity 200ms var(--ccode-motion-ease);
+}
+.ccode-composer-box[data-tone="discuss"]::before {
+  display: none;
+}
 .ccode-composer-box:focus-within {
   border-color: color-mix(in oklab, var(--color-composer), var(--color-l1) 13%);
   box-shadow:
-    0 6px 24px rgb(0 0 0 / 0.34),
-    inset 0 1px 0 rgb(255 255 255 / 0.06);
+    0 12px 34px rgb(0 0 0 / 0.38),
+    inset 0 1px 0 rgb(255 255 255 / 0.07);
+}
+.ccode-composer-box:focus-within::before {
+  opacity: 1;
 }
 [data-theme$="-light"] .ccode-composer-box {
+  background-color: color-mix(in oklab, var(--color-composer) 93%, transparent);
   box-shadow:
-    0 3px 14px rgb(20 18 14 / 0.05),
-    0 1px 2px rgb(20 18 14 / 0.035);
+    0 6px 20px rgb(20 18 14 / 0.06),
+    0 1px 3px rgb(20 18 14 / 0.04);
+}
+[data-theme$="-light"] .ccode-composer-box::before {
+  background: linear-gradient(
+    112deg,
+    rgb(217 140 15 / 0.36) 0%,
+    rgb(15 23 42 / 0.10) 30%,
+    rgb(15 23 42 / 0.08) 66%,
+    var(--ccode-effort-edge) 100%
+  );
+  opacity: 0.72;
 }
 [data-theme$="-light"] .ccode-composer-box:focus-within {
   border-color: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 19%);
   box-shadow:
-    0 6px 20px rgb(20 18 14 / 0.08),
-    0 1px 3px rgb(20 18 14 / 0.045);
+    0 10px 26px rgb(20 18 14 / 0.09),
+    0 1px 4px rgb(20 18 14 / 0.05);
+}
+[data-theme$="-light"] .ccode-composer-box:focus-within::before {
+  opacity: 1;
 }
 /* 浮层卡片与弹出菜单（用量详情卡 / 模型与思考强度 / 权限 / 顶栏浮层，2026-12-04 同步校准）：
    底色跟随精校后的深邃 raised × canvas（88:12），边框改为相对浮层底色轻提 8% 的柔边并配深影，
@@ -2849,6 +2908,13 @@ select:focus-visible {
 .ccode-composer-dock[data-inspecting="1"] .ccode-vernier-hud {
   opacity: 1;
   transform: translateY(0);
+}
+/* 顶边右侧停靠栖息宠物时，光学刻度尺与读数行自动在右侧留出避让空间 */
+.ccode-composer-dock[data-has-pet="1"] .ccode-vernier-hud {
+  right: 84px;
+}
+.ccode-composer-dock[data-has-pet="1"] .ccode-vernier-rail {
+  right: 82px;
 }
 .ccode-vernier-hud-main {
   display: inline-flex;
@@ -5868,6 +5934,367 @@ select:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .ccode-mono-root,
   .ccode-mono-root * {
+    animation: none !important;
+  }
+}
+
+/* =====================================================================
+   2026-12-06 新对话界面升级：极简地平光晕 + 科研概览卡 + 方案 B 星尘滑块 + 输入框互动宠物
+   ===================================================================== */
+
+/* 1. 新对话极简地平光晕（纯光学大气光，零喧宾夺主图形，深浅主题分别校准） */
+.ccode-new-chat-horizon {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.ccode-new-chat-horizon::before {
+  content: "";
+  position: absolute;
+  inset: -12% -10% -18% -10%;
+  background:
+    radial-gradient(62% 46% at 50% 96%, color-mix(in srgb, var(--color-cta) 24%, transparent) 0%, transparent 72%),
+    radial-gradient(42% 34% at 26% 92%, color-mix(in srgb, var(--color-mesa-amber) 11%, transparent) 0%, transparent 66%),
+    radial-gradient(44% 36% at 74% 90%, rgb(139 92 246 / 0.13) 0%, transparent 68%);
+  filter: blur(18px);
+  opacity: 0.92;
+  animation: ccode-horizon-breathe 12s ease-in-out infinite alternate;
+}
+[data-theme$="-light"] .ccode-new-chat-horizon::before {
+  background:
+    radial-gradient(62% 46% at 50% 96%, color-mix(in srgb, var(--color-cta) 16%, transparent) 0%, transparent 72%),
+    radial-gradient(42% 34% at 26% 92%, color-mix(in srgb, var(--color-mesa-amber) 10%, transparent) 0%, transparent 66%),
+    radial-gradient(44% 36% at 74% 90%, rgb(124 58 237 / 0.08) 0%, transparent 68%);
+  opacity: 0.85;
+}
+@keyframes ccode-horizon-breathe {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(0, -1.5%, 0) scale(1.03); }
+}
+
+/* 2. 新对话居中科研概览与热力图卡片 */
+.ccode-overview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in oklab, var(--color-hairline) 88%, var(--color-l1) 12%);
+  background-color: color-mix(in oklab, var(--color-inset) 76%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow:
+    0 12px 34px rgb(0 0 0 / 0.24),
+    inset 0 1px 0 rgb(255 255 255 / 0.045);
+}
+[data-theme$="-light"] .ccode-overview-card {
+  background-color: color-mix(in oklab, var(--color-raised) 84%, transparent);
+  box-shadow:
+    0 10px 28px rgb(20 18 14 / 0.06),
+    inset 0 1px 0 rgb(255 255 255 / 0.9);
+}
+.ccode-ov-tile {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--color-hairline);
+  background-color: color-mix(in srgb, var(--color-l1) 2.5%, transparent);
+}
+.ccode-ov-heatmap {
+  display: grid;
+  grid-template-columns: repeat(26, minmax(0, 1fr));
+  gap: 3px;
+  width: 100%;
+}
+.ccode-ov-cell {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 2.5px;
+  background-color: var(--heat-0);
+  transition: transform 110ms var(--ccode-motion-ease), outline-color 110ms var(--ccode-motion-ease);
+}
+.ccode-ov-cell[data-level="1"] { background-color: var(--heat-1); }
+.ccode-ov-cell[data-level="2"] { background-color: var(--heat-2); }
+.ccode-ov-cell[data-level="3"] { background-color: var(--heat-3); }
+.ccode-ov-cell[data-level="4"] { background-color: var(--heat-4); }
+.ccode-ov-cell:not(.is-pad):hover {
+  transform: scale(1.22);
+  outline: 1.5px solid var(--color-l1);
+  position: relative;
+  z-index: 2;
+}
+.ccode-ov-cell.is-pad {
+  visibility: hidden;
+}
+
+/* 3. 方案 A 轻勾边模型入口芯片 + 方案 B 随档位变色星尘思考滑块 */
+.ccode-model-trigger-chip {
+  border: 1px solid color-mix(in oklab, var(--color-hairline) 85%, transparent);
+  background-color: color-mix(in srgb, var(--color-l1) 3.5%, transparent);
+  transition: background-color 140ms var(--ccode-motion-ease), border-color 140ms var(--ccode-motion-ease), color 140ms var(--ccode-motion-ease);
+}
+.ccode-model-trigger-chip:hover,
+.ccode-model-trigger-chip.is-open {
+  border-color: var(--color-field);
+}
+.ccode-effort-tone-text[data-effort-tone="default"] { color: var(--color-l2); }
+.ccode-effort-tone-text[data-effort-tone="low"] { color: #5eead4; }
+.ccode-effort-tone-text[data-effort-tone="medium"] { color: #7db4ff; }
+.ccode-effort-tone-text[data-effort-tone="high"] { color: #a78bfa; }
+.ccode-effort-tone-text[data-effort-tone="extra"] { color: #e879f9; }
+[data-theme$="-light"] .ccode-effort-tone-text[data-effort-tone="low"] { color: #0f766e; }
+[data-theme$="-light"] .ccode-effort-tone-text[data-effort-tone="medium"] { color: #2563eb; }
+[data-theme$="-light"] .ccode-effort-tone-text[data-effort-tone="high"] { color: #6d28d9; }
+[data-theme$="-light"] .ccode-effort-tone-text[data-effort-tone="extra"] { color: #a21caf; }
+
+.ccode-effort-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--color-hairline);
+  background-color: color-mix(in srgb, var(--color-l1) 3%, transparent);
+}
+.ccode-stardust-slider {
+  position: relative;
+  height: 26px;
+  border-radius: 999px;
+  background: rgb(8 9 14 / 0.72);
+  border: 1px solid rgb(255 255 255 / 0.10);
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.45);
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+[data-theme$="-light"] .ccode-stardust-slider {
+  background: rgb(15 23 42 / 0.08);
+  border-color: rgb(15 23 42 / 0.12);
+  box-shadow: inset 0 1px 4px rgb(15 23 42 / 0.10);
+}
+.ccode-stardust-slider:has(input:focus-visible) {
+  outline: 1.5px solid var(--color-cta);
+  outline-offset: 2px;
+}
+.ccode-stardust-clip {
+  position: absolute;
+  inset: 2px;
+  border-radius: 999px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ccode-stardust-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: linear-gradient(90deg, #334155 0%, #64748b 65%, #94a3b8 100%);
+  box-shadow: 0 0 10px rgb(148 163 184 / 0.25);
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), background 220ms ease, box-shadow 220ms ease;
+}
+.ccode-stardust-slider[data-effort-tone="low"] .ccode-stardust-fill {
+  background: linear-gradient(90deg, #115e59 0%, #0d9488 55%, #2dd4bf 100%);
+  box-shadow: 0 0 14px rgb(45 212 191 / 0.38);
+}
+.ccode-stardust-slider[data-effort-tone="medium"] .ccode-stardust-fill {
+  background: linear-gradient(90deg, #1e3a8a 0%, #2563eb 56%, #60a5fa 100%);
+  box-shadow: 0 0 16px rgb(96 165 250 / 0.44);
+}
+.ccode-stardust-slider[data-effort-tone="high"] .ccode-stardust-fill {
+  background: linear-gradient(90deg, #312e81 0%, #6366f1 55%, #a78bfa 100%);
+  box-shadow: 0 0 18px rgb(129 140 248 / 0.50);
+}
+.ccode-stardust-slider[data-effort-tone="extra"] .ccode-stardust-fill {
+  background: linear-gradient(90deg, #4c1d95 0%, #7c3aed 40%, #a855f7 76%, #e879f9 100%);
+  box-shadow: 0 0 22px rgb(192 132 252 / 0.60);
+}
+.ccode-stardust-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 20%, rgb(255 255 255 / 0.24) 50%, transparent 78%);
+  animation: ccode-stardust-sheen 4.4s ease-in-out infinite;
+}
+@keyframes ccode-stardust-sheen {
+  0%, 46% { transform: translateX(-110%); }
+  88%, 100% { transform: translateX(120%); }
+}
+.ccode-stardust-star {
+  position: absolute;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 0 5px rgb(255 255 255 / 0.9);
+  animation: ccode-stardust-twinkle 2.4s ease-in-out infinite;
+}
+@keyframes ccode-stardust-twinkle {
+  0%, 100% { opacity: 0.22; transform: scale(0.75); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+.ccode-stardust-ticks {
+  position: absolute;
+  inset: 0 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.ccode-stardust-tick {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.24);
+}
+[data-theme$="-light"] .ccode-stardust-tick {
+  background: rgb(15 23 42 / 0.22);
+}
+.ccode-stardust-thumb {
+  position: absolute;
+  top: 50%;
+  width: 19px;
+  height: 19px;
+  border-radius: 999px;
+  background: #ffffff;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 2px 7px rgb(0 0 0 / 0.42), 0 0 11px rgb(255 255 255 / 0.65);
+  transition: left 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms ease;
+  pointer-events: none;
+}
+.ccode-stardust-slider.is-dragging .ccode-stardust-fill,
+.ccode-stardust-slider.is-dragging .ccode-stardust-thumb {
+  transition: none;
+}
+.ccode-stardust-slider:hover .ccode-stardust-thumb,
+.ccode-stardust-slider.is-dragging .ccode-stardust-thumb {
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+/* 4. 输入框右上沿边栖息互动宠物（阻尼回弹 / 拖拽散步 / 专注光环彩蛋 / 礼貌避让） */
+.ccode-composer-pet {
+  position: absolute;
+  right: 16px;
+  bottom: calc(100% - 2px);
+  z-index: 20;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 4px;
+  user-select: none;
+  transition: opacity 180ms var(--ccode-motion-ease);
+}
+.ccode-composer-pet[data-yielding="1"] {
+  opacity: 0.2;
+  pointer-events: none;
+}
+.ccode-pet-actor {
+  position: relative;
+  display: inline-flex;
+  align-items: flex-end;
+  cursor: grab;
+  touch-action: none;
+  transform-origin: bottom center;
+  filter: drop-shadow(0 3px 8px rgb(0 0 0 / 0.34));
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ccode-pet-actor:hover {
+  transform: translateY(-1.5px);
+}
+.ccode-pet-actor.is-dragging {
+  cursor: grabbing;
+}
+.ccode-pet-actor.is-hopping {
+  animation: ccode-pet-spring-hop 540ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-theme$="-light"] .ccode-pet-actor {
+  filter: drop-shadow(0 3px 7px rgb(15 23 42 / 0.16));
+}
+@keyframes ccode-pet-spring-hop {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  18% { transform: translateY(2px) scale(1.08, 0.90); }
+  48% { transform: translateY(-10px) scale(0.94, 1.08); }
+  76% { transform: translateY(1px) scale(1.03, 0.97); }
+}
+.ccode-pet-sparkle {
+  position: absolute;
+  top: -8px;
+  right: -5px;
+  font-size: 10px;
+  line-height: 1;
+  color: #c084fc;
+  text-shadow: 0 0 8px rgb(192 132 252 / 0.9);
+  pointer-events: none;
+  animation: ccode-pet-star-pulse 1.7s ease-in-out infinite;
+}
+.ccode-composer-pet[data-super-focus="1"] .ccode-pet-sparkle {
+  color: var(--color-mesa-amber);
+  text-shadow: 0 0 10px rgb(245 184 61 / 0.95);
+  font-size: 12px;
+}
+@keyframes ccode-pet-star-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.85) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.2) rotate(18deg); }
+}
+.ccode-pet-zzz {
+  position: absolute;
+  top: -11px;
+  right: -4px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--color-l3);
+  pointer-events: none;
+  animation: ccode-pet-zzz-float 2.8s ease-in-out infinite;
+}
+@keyframes ccode-pet-zzz-float {
+  0%, 100% { opacity: 0.25; transform: translate(0, 2px); }
+  50% { opacity: 0.85; transform: translate(2px, -3px); }
+}
+.ccode-pet-burst {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  font-size: 11px;
+  color: var(--color-mesa-amber);
+  pointer-events: none;
+  animation: ccode-pet-burst-rise 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes ccode-pet-burst-rise {
+  0% { opacity: 1; transform: translate(-50%, 0) scale(0.7); }
+  100% { opacity: 0; transform: translate(-50%, -18px) scale(1.35); }
+}
+.ccode-pet-bubble {
+  position: absolute;
+  right: -2px;
+  bottom: calc(100% + 10px);
+  width: max-content;
+  max-width: 240px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--color-raised), var(--color-l1) 10%);
+  background-color: color-mix(in oklab, var(--color-raised) 94%, var(--color-canvas));
+  box-shadow: 0 12px 28px rgb(0 0 0 / 0.42);
+  font-size: 11.5px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+[data-theme$="-light"] .ccode-pet-bubble {
+  background-color: #ffffff;
+  border-color: var(--color-hairline);
+  box-shadow: 0 10px 24px rgb(20 18 14 / 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ccode-new-chat-horizon::before,
+  .ccode-stardust-sheen,
+  .ccode-stardust-star,
+  .ccode-pet-actor.is-hopping,
+  .ccode-pet-sparkle,
+  .ccode-pet-zzz,
+  .ccode-pet-burst {
     animation: none !important;
   }
 }

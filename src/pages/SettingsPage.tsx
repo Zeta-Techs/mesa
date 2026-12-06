@@ -2998,6 +2998,39 @@ export default function SettingsPage({
           />
         </Row>
 
+        <Row
+          label="新对话地平光晕"
+          hint="新对话底部柔和托起一抹微光，深浅主题自动适配"
+        >
+          <Toggle
+            label="新对话地平光晕"
+            checked={settings?.newChatHorizon ?? true}
+            onChange={(checked) => patch({ newChatHorizon: checked })}
+          />
+        </Row>
+
+        <Row
+          label="新对话科研概览卡"
+          hint="新对话页展示活跃度热力图、用量与配额摘要，也可在卡片右上角随时收起"
+        >
+          <Toggle
+            label="新对话科研概览卡"
+            checked={settings?.newChatOverview ?? true}
+            onChange={(checked) => patch({ newChatOverview: checked })}
+          />
+        </Row>
+
+        <Row
+          label="输入框栖息宠物"
+          hint="坐在输入框右上沿边陪伴写作，支持点戳互动、拖着散步与双击切换黑猫/小桌机"
+        >
+          <Toggle
+            label="输入框栖息宠物"
+            checked={settings?.composerPet ?? true}
+            onChange={(checked) => patch({ composerPet: checked })}
+          />
+        </Row>
+
         <TopbarQuickActionsSettingsCard light={isLightTheme(settings?.theme)} />
       </Section>
 
@@ -3391,6 +3424,7 @@ export default function SettingsPage({
             {(
               [
                 { id: "cat" as BuddyStyle, name: "桌角黑猫", note: "极简像素" },
+                { id: "bot" as BuddyStyle, name: "像素小桌机", note: "多色像素" },
                 { id: "monolith" as BuddyStyle, name: "Monolith", note: "精工终端" },
               ] as const
             ).map((opt) => {

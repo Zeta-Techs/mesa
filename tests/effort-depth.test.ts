@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { effortDepth, effortValleyY } from "../src/effort-depth.ts";
+import { effortDepth, effortTone, effortValleyY } from "../src/effort-depth.ts";
 
 test("深度按档位在名单里的位置算，最后一档为 1；默认 / 认不出为 null", () => {
   const levels = ["low", "medium", "high", "max"];
@@ -16,4 +16,16 @@ test("深度按档位在名单里的位置算，最后一档为 1；默认 / 认
 test("M 的谷底随深度往下", () => {
   assert.ok(effortValleyY(0) < effortValleyY(0.5) && effortValleyY(0.5) < effortValleyY(1));
   assert.equal(effortValleyY(2), effortValleyY(1));
+});
+
+test("方案 B 思考档位色调按深度与档名分 5 级：default → low → medium → high → extra", () => {
+  const four = ["low", "medium", "high", "max"];
+  assert.equal(effortTone(null, ""), "default");
+  assert.equal(effortTone(effortDepth("low", four), "low"), "low");
+  assert.equal(effortTone(effortDepth("medium", four), "medium"), "medium");
+  assert.equal(effortTone(effortDepth("high", four), "high"), "high");
+  assert.equal(effortTone(effortDepth("max", four), "max"), "extra");
+  assert.equal(effortTone(effortDepth("xhigh", ["low", "medium", "high", "xhigh"]), "xhigh"), "extra");
+  assert.equal(effortTone(effortDepth("high", ["low", "medium", "high"]), "high"), "extra");
+  assert.equal(effortTone(effortDepth("low", ["low", "high"]), "low"), "low");
 });

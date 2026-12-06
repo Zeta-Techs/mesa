@@ -33,7 +33,9 @@ components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，2500+ 行�
                              # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
                              # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
-components/ComposerAura.tsx # 输入框特效宿主（ChatComposer / TerminalLaunchPanel 共用，方案 A 打字随行光学刻度尺 + 1.8s 沿框完全访问扫光）：包裹待发队列与输入盒，零 Canvas 每帧开销与零框内花纹，
+components/ComposerAura.tsx # 输入框特效宿主（ChatComposer / TerminalLaunchPanel 共用，方案 A 打字随行光学刻度尺 + 1.8s 沿框完全访问扫光 + 输入框宠物挂载与避让）：包裹待发队列与输入盒，宠物开启时右侧自动留白避让刻度与读数
+components/ComposerPet.tsx  # 输入框右上沿边栖息互动宠物（2026-12-06）：像素黑猫 / 像素小桌机，单击阻尼回弹冒泡、1.8s 连点 3 下解锁专注光环彩蛋、双击换装、拖拽沿框散步、45s 闲置打盹、按昼夜时段切微道具，看刻度读数或展开右下菜单时自动淡退让位；纯逻辑在 composer-pet.ts（tests/composer-pet.test.ts）
+components/NewChatOverviewCard.tsx # 新对话居中科研概览卡（2026-12-06）：概览（6 格 KPI + 26 周紧凑热力图 + 趣味文献换算）/ 模型（前 5 排行）/ 配额（订阅窗口 + 网关余额）三标签，全量直连现有后端用量与配额接口，支持右上收起与跳转明细；纯逻辑在 new-chat-overview.ts（tests/new-chat-overview.test.ts）
                              # 空态完全素净；输入文字时仅在文字视觉长度内自左向右生长精密光学刻度（typingVernierPercent），悬停底部上下文 / 订阅额度 / 钱包圆环时展开完整 64 格刻度与极简读数浮行（关闭打字特效仍可用），打字态顶边悬停浮出「隐藏特效 ×」胶囊，切到「完全访问」沿圆角外框从容扫过一圈 1.8s 警示微光；导出 useComposerMeterPreview 与 disableComposerEffectWithToast，纯逻辑见 composer-aura.ts
 components/ChatRelayCard.tsx # 对话里的接力分隔卡（ConversationView）：relay_segment 读前一段记录摘要，可展开看完整记录
 components/RelayPicker.tsx  # 「换 Agent 接着做」两层菜单（ChatModelMenu / AgentModelPicker / SessionsPage）：先选家、再选这家怎么接（哪条连接的哪个模型）；AgentMark 行首标
@@ -480,7 +482,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/ReworkOrderCard.tsx # 项目助手起草的补料单卡片（2026-11-06 流程贯通 §4）：退回到 / 因为 / 要补 / 为什么 / 线索 / 规模，「看一看，退回去补…」打开步骤卡同一个 ReworkDialog（initial 预填），
                              #   发走 step-round.ts sendReworkRound，发过记 dispatched（mode=resume）并每 10 秒看进度；退回大纲 / 初稿叫修改单
   components/WorkOrderCard.tsx # 项目助手起草的派活单卡片：交给谁 / 标题 / 要做 / 怎样算做完，v2 可省栏（依据材料、交付物、假设、要停下来问的、按任务、技能）有才显示，可「改一改」（依据材料一行一个，存回走 parseOrderPaths），「派出去」交页面执行；派过显示结果、不再派
-  components/MesaBuddy.tsx   # 项目助手与桌宠的双纯矢量形象（2026-11-20 替换旧贴纸 xiaozhuo.webp）：cat（默认，13×10 极简双色像素黑猫）与 monolith（无底座 OLED 精工仪，干活态仅底槽单轨扫描），
+  components/MesaBuddy.tsx   # 项目助手与桌宠的三纯矢量形象（2026-11-20；2026-12-06 新增像素小桌机）：cat（默认，13×10 极简双色像素黑猫）、bot（11×11 多色像素小桌机）与 monolith（无底座 OLED 精工仪，干活态仅底槽单轨扫描），
                              # 随 settings.buddyStyle（或外部显式 prop）切换；motion 三档 lively / calm / still，支持点击互动与减弱动态效果；项目助手面板与独立桌宠窗共用
   pet/PetApp.tsx             # 桌宠小窗（pet/index.html 入口 pet/main.tsx + pet/pet.css，desk_pet.rs 建窗）：小桌 + 琥珀角标 + 冒一句 + 「要你看一眼」小卡片 + 右键系统菜单；
                              # 清单收主窗口的 desk-pet:feed，点的事发 desk-pet:act 回主窗口办，「去看看」走 desk_pet_open；平时窗口只有小桌大，展开时往屏幕里侧长、小桌不动；
@@ -784,7 +786,9 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   desk-pet.ts                # 桌宠报信纯逻辑：等你的事 / 现在的情况 → 桌宠条目（键、能点什么、去看看去哪）、新来的比对、冒哪一句、反应与样子先后；
                              # 第二期：petSpeaksInstead（桌宠开着时等确认 / 人工请求不另弹系统通知，勿扰键主窗口与小窗共用）、defaultAskProject、deskOnlyNotes（tests/desk-pet.test.ts）
   desk-pet-host.ts           # 桌宠的主窗口一侧（ProjectAssistantHost 挂）：每 20 秒跨项目（最多 8 个）拼清单发给小窗，按「等你的事」原路办小窗点的事，收 desk-pet:open 跳过去；问小桌（desk-pet:ask）交给那个项目的项目助手，边想边回 ask-progress，答完 ask-done
-  buddy-sprite.ts            # 项目助手与桌宠形象纯数据：BuddyStyle（cat / monolith，默认 cat）、13×10 桌角黑猫 9 态逐帧矩阵（左走由右走镜像生成）与帧时序/安静档停帧规则（tests/buddy-sprite.test.ts）
+  buddy-sprite.ts            # 项目助手与桌宠形象纯数据：BuddyStyle（cat / bot / monolith，默认 cat）、13×10 桌角黑猫与 11×11 像素小桌机 9 态逐帧矩阵（左走由右走镜像生成）与帧时序/安静档停帧规则（tests/buddy-sprite.test.ts）
+  composer-pet.ts            # 输入框栖息宠物纯交互状态：黑猫/小桌机切换、昼夜微道具、1.8s 三连点专注光环彩蛋、水平拖拽钳位与姿势优先级仲裁（tests/composer-pet.test.ts）
+  new-chat-overview.ts       # 新对话居中科研概览卡纯逻辑：时间窗截断、6 格 KPI 与非 internal 模型排行汇总、26 周紧凑热力图与学术/名著用量换算（tests/new-chat-overview.test.ts）
   buddy-time.ts              # 小桌跟着时间换样子：buddyDayPart（早上 6–11 / 白天 / 傍晚 18–22 / 夜深 22–6）、buddyMood（大图姿势、头像姿势、桌上道具、开场白）（tests/buddy-time.test.ts）
   project-blockers.ts        # 工作台卡点一行：出错的步骤 / 失败目标 / Mesa 近一天出错 / 等你拍板，按这个顺序（tests/project-blockers.test.ts）
   run-failure.ts             # 运行出错白话：runFailureReason（退出码白话 + 关闭原因）、latestRunFailure（某目录最近一次运行出错才算；「应用上次异常退出」不算这一步的）（tests/run-failure.test.ts）

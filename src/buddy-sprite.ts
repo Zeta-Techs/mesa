@@ -5,11 +5,13 @@
  * - monolith：无底座精工仪（OLED 黑屏 + 琥珀光标眼神，干活态仅底槽单轨扫描不晃眼）。
  */
 
-export type BuddyStyle = "cat" | "monolith";
+export type BuddyStyle = "cat" | "bot" | "monolith";
 export const DEFAULT_BUDDY_STYLE: BuddyStyle = "cat";
 
 export function normalizeBuddyStyle(value?: string | null): BuddyStyle {
-  return value === "monolith" ? "monolith" : DEFAULT_BUDDY_STYLE;
+  if (value === "monolith") return "monolith";
+  if (value === "bot") return "bot";
+  return DEFAULT_BUDDY_STYLE;
 }
 
 /** wait / walkRight / walkLeft 是桌宠用的：有事等你回、被拖着往右 / 往左走 */
@@ -19,6 +21,8 @@ export type BuddyProp = "coffee" | "lamp" | null;
 
 export const CAT_COLS = 13;
 export const CAT_ROWS = 10;
+export const BOT_COLS = 11;
+export const BOT_ROWS = 11;
 
 export interface BuddyRow {
   /** 每帧停多久（毫秒），长度即帧数 */
@@ -294,6 +298,267 @@ export const CAT_FRAMES: Record<BuddyPose, readonly (readonly string[])[]> = {
   ],
   walkRight: WALK_RIGHT_FRAMES,
   walkLeft: WALK_RIGHT_FRAMES.map(mirrorGrid),
+};
+
+const BOT_WALK_RIGHT_FRAMES: readonly (readonly string[])[] = [
+  [
+    ".....D.....",
+    "....DDD....",
+    ".....S.....",
+    "..OOOOOOOOO",
+    "..O..K..K.O",
+    "..O.......O",
+    "..OOOOOOOOO",
+    "...PPPPPPP.",
+    "...PP.W.PP.",
+    "...PPPPPPP.",
+    "..PP.....P.",
+  ],
+  [
+    ".....H.....",
+    "....DDD....",
+    ".....S.....",
+    "..OOOOOOOOO",
+    "..O..K..K.O",
+    "..O.......O",
+    "..OOOOOOOOO",
+    "...PPPPPPP.",
+    "...PP.A.PP.",
+    "...PPPPPPP.",
+    "....P..PP..",
+  ],
+];
+
+/**
+ * 11×11 像素小桌机逐帧矩阵（O=暖陶橘头壳, P=暮紫机身, D=头顶蓝晶, H=高光金晶,
+ * S=天线杆, K=黑曜眼, B=闭眼暗褐, W=胸口白灯, A=胸口琥珀灯, E=出错红眼, .=透明）。
+ * 与 CAT_FRAMES 帧数逐姿势一一对齐，保证 buddyRow 时序完全复用。
+ */
+export const BOT_FRAMES: Record<BuddyPose, readonly (readonly string[])[]> = {
+  idle: [
+    [
+      ".....D.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.K...K.O.",
+      ".O.......O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.W.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+    [
+      ".....H.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.K...K.O.",
+      ".O.......O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.A.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+    [
+      ".....D.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.B...B.O.",
+      ".O.......O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.W.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+    [
+      ".....D.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.K...K.O.",
+      ".O.......O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.A.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+  ],
+  wave: [
+    [
+      ".....H.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.K...K.O.",
+      ".O..WWW..O.",
+      ".OOOOOOOOO.",
+      "P.PPPPPPP..",
+      "..PP.A.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+    [
+      ".....D.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.K...K.O.",
+      ".O.......O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "P.PP.W.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+  ],
+  think: [
+    [
+      ".....H.....",
+      "....HHH....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O..K.K..O.",
+      ".O..A....O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..P.A.A.P..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+    [
+      ".....D.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O..K.K..O.",
+      ".O....A..O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.A.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+  ],
+  wait: [
+    [
+      ".....H...H.",
+      "....HHH....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.K...K.O.",
+      ".O...W...O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.A.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+    [
+      ".....H.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.K...K.O.",
+      ".O.......O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.W.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+  ],
+  happy: [
+    [
+      "...H...H...",
+      "....DDD....",
+      ".OOOOOOOOO.",
+      ".O.K...K.O.",
+      ".O..WWW..O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.A.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+      "...........",
+    ],
+    [
+      ".....H.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.K...K.O.",
+      ".O..WWW..O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.A.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+  ],
+  oops: [
+    [
+      ".....E.....",
+      "....EEE....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.E...E.O.",
+      ".O.......O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.E.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+    [
+      "...........",
+      "....EEE....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.E...E.O.",
+      ".O.......O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.B.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+  ],
+  sleep: [
+    [
+      "...........",
+      "...........",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.B...B.O.",
+      ".O.......O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.B.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+    [
+      ".........H.",
+      "...........",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".O.B...B.O.",
+      ".O.......O.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP..",
+      "..PP.B.PP..",
+      "..PPPPPPP..",
+      "..P.....P..",
+    ],
+  ],
+  walkRight: BOT_WALK_RIGHT_FRAMES,
+  walkLeft: BOT_WALK_RIGHT_FRAMES.map(mirrorGrid),
 };
 
 const ROWS: Record<BuddyPose, BuddyRow> = {

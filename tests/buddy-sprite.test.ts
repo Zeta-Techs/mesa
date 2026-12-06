@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  BOT_COLS,
+  BOT_FRAMES,
+  BOT_ROWS,
   CAT_COLS,
   CAT_FRAMES,
   CAT_ROWS,
@@ -13,13 +16,15 @@ import {
 
 const POSES: BuddyPose[] = ["idle", "wave", "think", "happy", "oops", "sleep", "wait", "walkRight", "walkLeft"];
 const VALID_PIXELS = new Set([".", "M", "A", "H", "B", "E"]);
+const VALID_BOT_PIXELS = new Set([".", "O", "P", "D", "H", "S", "K", "B", "W", "A", "E"]);
 
-test("助手形象默认值是桌角黑猫，未知值回落到默认", () => {
+test("助手形象默认值是桌角黑猫，支持像素小桌机与精工仪，未知值回落到默认", () => {
   assert.equal(DEFAULT_BUDDY_STYLE, "cat");
   assert.equal(normalizeBuddyStyle(undefined), "cat");
   assert.equal(normalizeBuddyStyle(null), "cat");
   assert.equal(normalizeBuddyStyle("unknown"), "cat");
   assert.equal(normalizeBuddyStyle("cat"), "cat");
+  assert.equal(normalizeBuddyStyle("bot"), "bot");
   assert.equal(normalizeBuddyStyle("monolith"), "monolith");
 });
 
@@ -63,8 +68,33 @@ test("安静档停帧在有效范围内，间隔落在 35–50 秒", () => {
     const r = buddyRow(p, null);
     assert.ok(r.calmHold >= 0 && r.calmHold < r.durations.length, p);
     assert.equal(r.durations.length, CAT_FRAMES[p].length, `${p} 时长数与黑猫帧数对齐`);
+    assert.equal(r.durations.length, BOT_FRAMES[p].length, `${p} 时长数与小桌机帧数对齐`);
   }
   assert.equal(calmPause(0), 35_000);
   assert.equal(calmPause(1), 50_000);
   assert.equal(calmPause(7), 50_000);
+});
+
+test("像素小桌机每个姿势都是 11×11 纯像素矩阵，仅使用调色板字符，左走是右走镜像", () => {
+  for (const pose of POSES) {
+    const frames = BOT_FRAMES[pose];
+    assert.ok(frames.length >= 1, `${pose} 至少有一帧`);
+    for (const [fi, grid] of frames.entries()) {
+      assert.equal(grid.length, BOT_ROWS, `${pose}[${fi}] 行数`);
+      let lit = 0;
+      for (const [ri, row] of grid.entries()) {
+        assert.equal(row.length, BOT_COLS, `${pose}[${fi}] 第 ${ri} 行列数`);
+        for (const ch of row) {
+          assert.ok(VALID_BOT_PIXELS.has(ch), `${pose}[${fi}] 含非法像素字符 ${ch}`);
+          if (ch !== ".") lit += 1;
+        }
+      }
+      assert.ok(lit > 0, `${pose}[${fi}] 不能为空白帧`);
+    }
+  }
+  assert.equal(BOT_FRAMES.walkLeft.length, BOT_FRAMES.walkRight.length);
+  for (let i = 0; i < BOT_FRAMES.walkRight.length; i += 1) {
+    const mirrored = BOT_FRAMES.walkRight[i].map((row) => [...row].reverse().join(""));
+    assert.deepEqual(BOT_FRAMES.walkLeft[i], mirrored);
+  }
 });

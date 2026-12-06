@@ -131,8 +131,8 @@ export interface AppSettings {
   deskPetSize?: "small" | "normal" | "large";
   /** 小桌怎么动：calm（默认，换状态时动一下就停住，Mesa 在前台时不动）| lively（一直动） */
   deskPetMotion?: "calm" | "lively";
-  /** 项目助手与桌宠形象：cat（默认：桌角黑猫）| monolith（无底座精工仪） */
-  buddyStyle?: "cat" | "monolith";
+  /** 项目助手与桌宠形象：cat（桌角黑猫）| bot（像素小桌机）| monolith（无底座精工仪） */
+  buddyStyle?: "cat" | "bot" | "monolith";
   /** 出图模型（网关 id + 模型 id，同进退；传空串 = 两个一起清空），见 image_gen.rs */
   imageGenGatewayId?: string | null;
   imageGenModel?: string | null;
@@ -187,6 +187,12 @@ export interface AppSettings {
   chatScrollbar?: "auto" | "always";
   /** 输入框特效开关（默认开）：打字时随文字长度生长的顶沿光学刻度 */
   composerEffect?: boolean;
+  /** 新对话极简地平光晕背景（默认开） */
+  newChatHorizon?: boolean;
+  /** 输入框右上沿边栖息互动宠物（默认开） */
+  composerPet?: boolean;
+  /** 新对话居中科研概览卡默认展开（默认开） */
+  newChatOverview?: boolean;
   /** 主题跟随系统深浅（缺省关）：开着时系统外观变化即把 theme 换成同名 twin 写回（theme-follow.ts）；
    *  原生窗口外观交还系统（setTheme(null)），自定义配色不跟随 */
   themeFollowSystem?: boolean;

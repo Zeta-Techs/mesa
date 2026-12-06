@@ -27,3 +27,24 @@ export function effortValleyY(depth: number): number {
   const d = Math.min(1, Math.max(0, depth));
   return Math.round((2.5 + d * 9.5) * 10) / 10;
 }
+
+/** 方案 B 随思考档位变色星尘滑块与输入框右沿微光的 5 档语义色调 */
+export type EffortTone = "default" | "low" | "medium" | "high" | "extra";
+
+/**
+ * 把思考深度（0..1 | null）与原始档名映射为稳定色阶：
+ * default（中性银灰）→ low（青绿）→ medium（星蓝）→ high（靛紫）→ extra（星尘紫粉）。
+ */
+export function effortTone(depth: number | null, value?: string | null): EffortTone {
+  if (depth === null) return "default";
+  const v = (value ?? "").trim().toLowerCase();
+  if (v === "off" || v === "none" || v === "disabled" || v === "minimal" || v === "low") {
+    return "low";
+  }
+  if (v === "medium") return "medium";
+  if (v === "max" || v === "xhigh" || v === "extra" || v === "extra_high") return "extra";
+  if (depth <= 0.35) return "low";
+  if (depth <= 0.68) return "medium";
+  if (depth < 0.95) return "high";
+  return "extra";
+}

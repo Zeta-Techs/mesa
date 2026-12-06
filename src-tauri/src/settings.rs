@@ -284,7 +284,7 @@ pub struct AppSettingsDto {
     pub desk_pet_size: Option<String>,
     /// 小桌怎么动（2026-11-09 用户「一直在动，有没有安静一点的」）：calm（默认：换状态时动一下就停住，Mesa 在前台时不动）| lively（一直动、跟着鼠标侧身）
     pub desk_pet_motion: Option<String>,
-    /// 项目助手与桌宠形象（2026-11-20 用户拍板）：cat（默认：桌角黑猫 13×10 像素）| monolith（无底座精工仪）
+    /// 项目助手与桌宠形象（2026-11-20；2026-12-06 新增像素小桌机）：cat（桌角黑猫）| bot（像素小桌机）| monolith（无底座精工仪）
     pub buddy_style: Option<String>,
     /// 小窗上次放的位置（左上角，逻辑像素）。不走 update_settings patch，只由 set_desk_pet_position 写
     pub desk_pet_x: Option<f64>,
@@ -328,8 +328,14 @@ pub struct AppSettingsDto {
     pub chat_accent: Option<String>,
     /// 聊天滚动条（KNOWN_CHAT_SCROLLBARS）：auto = 闲置淡出，always = 常显；缺省 auto
     pub chat_scrollbar: Option<String>,
-    /// 输入框特效开关（山岚轻雾与微星尘；默认开，可在设置 → 外观或特效悬停处关闭）
+    /// 输入框特效开关（打字随行光学刻度尺；默认开，可在设置 → 外观或特效悬停处关闭）
     pub composer_effect: Option<bool>,
+    /// 新对话极简地平光晕背景（默认开，可在设置 → 外观关闭）
+    pub new_chat_horizon: Option<bool>,
+    /// 输入框右上沿边栖息互动宠物（默认开，可在设置 → 外观关闭）
+    pub composer_pet: Option<bool>,
+    /// 新对话居中科研概览与热力图卡（默认展开，可在卡片右上角或设置 → 外观切换）
+    pub new_chat_overview: Option<bool>,
     /// 自定义主题三色（左栏/画布/强调）。theme 为 custom / custom-light 时由前端派生全套令牌
     pub custom_theme: Option<CustomThemeDto>,
     /// 另存的可点色卡（最多 12 套）
@@ -1044,7 +1050,7 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         ),
         buddy_style: Some(
             s.buddy_style
-                .filter(|v| v == "cat" || v == "monolith")
+                .filter(|v| v == "cat" || v == "bot" || v == "monolith")
                 .unwrap_or_else(|| "cat".into()),
         ),
         desk_pet_x: s.desk_pet_x.filter(|v| v.is_finite()),
@@ -1081,6 +1087,9 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         chat_accent: Some(known_or(s.chat_accent, &KNOWN_CHAT_ACCENTS, "warm")),
         chat_scrollbar: Some(known_or(s.chat_scrollbar, &KNOWN_CHAT_SCROLLBARS, "auto")),
         composer_effect: Some(s.composer_effect.unwrap_or(true)),
+        new_chat_horizon: Some(s.new_chat_horizon.unwrap_or(true)),
+        composer_pet: Some(s.composer_pet.unwrap_or(true)),
+        new_chat_overview: Some(s.new_chat_overview.unwrap_or(true)),
         theme_follow_system: Some(s.theme_follow_system.unwrap_or(DEFAULT_THEME_FOLLOW_SYSTEM)),
         custom_theme,
         custom_themes,
@@ -1305,6 +1314,15 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     }
     if patch.composer_effect.is_some() {
         cur.composer_effect = patch.composer_effect;
+    }
+    if patch.new_chat_horizon.is_some() {
+        cur.new_chat_horizon = patch.new_chat_horizon;
+    }
+    if patch.composer_pet.is_some() {
+        cur.composer_pet = patch.composer_pet;
+    }
+    if patch.new_chat_overview.is_some() {
+        cur.new_chat_overview = patch.new_chat_overview;
     }
     if patch.theme_follow_system.is_some() {
         cur.theme_follow_system = patch.theme_follow_system;
@@ -2234,6 +2252,35 @@ mod tests {
         );
         write_to(&p, &cur2).unwrap();
         assert_eq!(with_defaults(read_from(&p)).composer_effect, Some(true));
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn new_chat_appearance_and_bot_buddy_defaults_and_persist() {
+        let p = tmp();
+        let def = with_defaults(read_from(&p));
+        assert_eq!(def.new_chat_horizon, Some(true));
+        assert_eq!(def.composer_pet, Some(true));
+        assert_eq!(def.new_chat_overview, Some(true));
+        assert_eq!(def.buddy_style.as_deref(), Some("cat"));
+
+        let mut cur = read_from(&p);
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                new_chat_horizon: Some(false),
+                composer_pet: Some(false),
+                new_chat_overview: Some(false),
+                buddy_style: Some("bot".into()),
+                ..Default::default()
+            },
+        );
+        write_to(&p, &cur).unwrap();
+        let saved = with_defaults(read_from(&p));
+        assert_eq!(saved.new_chat_horizon, Some(false));
+        assert_eq!(saved.composer_pet, Some(false));
+        assert_eq!(saved.new_chat_overview, Some(false));
+        assert_eq!(saved.buddy_style.as_deref(), Some("bot"));
         std::fs::remove_dir_all(p.parent().unwrap()).ok();
     }
 

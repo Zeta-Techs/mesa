@@ -231,12 +231,8 @@ async function slideEffort(ui: { el: HTMLElement; act: (fn: () => Promise<void>)
   });
 }
 
-/** 模型菜单主屏只有思考强度（2026-11-05）：大字下面那一行「M · 连接 · 模型 ›」是弹层里第一个按钮，点进模型屏 */
-async function openModels(ui: { el: HTMLElement; act: (fn: () => Promise<void>) => Promise<void> }) {
-  // 右上角的测试版提示符号（data-beta-hint）也是按钮，跳过它
-  const line = ui.el.querySelector<HTMLButtonElement>('[role="dialog"] button:not([data-beta-hint])');
-  assert.ok(line, "主屏有「连接 · 模型」那一行");
-  await ui.act(async () => line.click());
+/** 模型菜单已合并主屏（2026-12-06）：模型列表与星尘思考滑块同屏展开，仅等异步能力查询落定 */
+async function waitMenuTick(ui: { act: (fn: () => Promise<void>) => Promise<void> }) {
   await ui.act(async () => new Promise((r) => setTimeout(r, 0)));
 }
 
@@ -334,7 +330,7 @@ const status = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-test("模型菜单开聊前：点开只有思考滑块，连接 · 模型那一行进模型屏，Agent · 配置再进一层", async () => {
+test("模型菜单开聊前：合并主屏同屏展示模型列表与方案 B 星尘思考滑块，点 Agent · 配置进二级切换", async () => {
   const ui = await mount();
   try {
     const calls: string[] = [];
@@ -365,36 +361,33 @@ test("模型菜单开聊前：点开只有思考滑块，连接 · 模型那一�
         onPermission: () => calls.push("permission"),
       }),
     );
-    // 芯片：Agent 图标说明哪家 Agent（不再写名字），后面是模型（2026-10-22；2026-11-16 品牌色 M 换官方图标）
+    // 芯片：Agent 图标说明哪家 Agent（不再写名字），后面是模型
     assert.ok(ui.el.querySelector('[data-agent-mark][role="img"][aria-label="Claude Code"]'), "Agent 图标带 Agent 名供读屏");
     await ui.click("glm-5.3");
-    await ui.act(async () => new Promise((r) => setTimeout(r, 0)));
-    // 主屏：当前档大字 + 连接 · 模型一行 + 滑块，不列模型、不列最近搭配
+    await waitMenuTick(ui);
+    // 合并主屏：顶部 Agent·配置 + 模型列表能力灰字 + 底部方案 B 随档变色星尘滑块同屏可见
     assert.ok(!ui.el.ownerDocument.activeElement?.hasAttribute("data-beta-hint"), "打开时焦点不落到右上角测试版符号上");
     assert.match(ui.el.textContent ?? "", /默认思考强度/);
-    assert.match(ui.el.textContent ?? "", /GLM-flash · glm-5\.3/);
-    assert.doesNotMatch(ui.el.textContent ?? "", /200K · 思考/);
+    assert.match(ui.el.textContent ?? "", /200K · 思考/);
+    assert.match(ui.el.textContent ?? "", /128K · 思考 · 看图/);
+    const sliderWrap = ui.el.querySelector(".ccode-stardust-slider");
+    assert.equal(sliderWrap?.getAttribute("data-effort-tone"), "default");
     const range = ui.el.querySelector<HTMLInputElement>('input[type="range"][aria-label="思考强度"]');
     assert.equal(range?.getAttribute("aria-valuetext"), "默认");
     assert.equal(range?.max, "3", "默认 + low / medium / high 四个刻度");
     // 拖到 high（第 3 格）松手才提交
     await slideEffort(ui, 3);
     assert.deepEqual(calls.at(-1), "effort:high");
-    // 模型屏：能力灰字、左上回思考强度
-    await openModels(ui);
-    assert.match(ui.el.textContent ?? "", /200K · 思考/);
-    assert.match(ui.el.textContent ?? "", /128K · 思考 · 看图/);
-    assert.equal(ui.el.querySelector('input[type="range"]'), null, "模型屏不放滑块");
-    // 再进一层换配置，选完回到模型屏
+    // 进二级换配置，选完回到合并主屏
     await ui.click("GLM-flash");
     assert.match(ui.el.textContent ?? "", /配置/);
     await ui.click("官方");
     assert.deepEqual(calls.at(-1), "profile:p2");
-    assert.match(ui.el.textContent ?? "", /200K · 思考/, "回到模型屏");
-    // 选了模型回到思考强度那一屏
+    assert.match(ui.el.textContent ?? "", /200K · 思考/, "回到合并主屏");
+    // 开聊前直接同屏选模型，仍停在主屏方便顺手调思考档
     await ui.click("glm-5.2");
     assert.deepEqual(calls.at(-1), "model:glm-5.2");
-    assert.ok(ui.el.querySelector('input[type="range"]'), "选完模型回主屏");
+    assert.ok(ui.el.querySelector('input[type="range"]'), "选完模型仍保留底部思考滑块");
   } finally {
     await ui.close();
   }
@@ -433,7 +426,6 @@ test("模型菜单接回旧对话（还没发第一句）：那一行不写「�
     await ui.click("glm-5.3");
     assert.doesNotMatch(ui.el.textContent ?? "", /接回用/);
     assert.doesNotMatch(ui.el.textContent ?? "", /发第一句时/);
-    await openModels(ui);
     await ui.click("换配置");
     assert.match(ui.el.textContent ?? "", /要换 Agent 请新开一段对话/);
     assert.doesNotMatch(ui.el.textContent ?? "", /Codex/, "不列别家 Agent");
@@ -525,7 +517,6 @@ test("模型菜单运行中：切模型写命令、显示「待确认」，读�
     await ui.click("glm-5.3 · high");
     // 没接「重开接回」时只能写命令：Claude 会把思考档存成默认，底部如实写
     assert.match(ui.el.textContent ?? "", /会把它存成以后的默认/);
-    await openModels(ui);
     await ui.click("glm-5.2");
     assert.deepEqual(sent, ["/model glm-5.2"]);
     assert.match(ui.el.textContent ?? "", /glm-5\.2 · high待确认/);
@@ -562,7 +553,6 @@ test("模型菜单运行中：会写回 CLI 全局配置的切换改走重开接
     await ui.render(ui.h(ui.Menu, props));
     await ui.click("glm-5.3 · high");
     assert.doesNotMatch(ui.el.textContent ?? "", /不改它的全局配置/);
-    await openModels(ui);
     await ui.click("glm-5.2");
     assert.deepEqual(relaunched, [{ model: "glm-5.2" }]);
     assert.deepEqual(sent, [], "不写 /model：Claude 会把它存成全局默认");
@@ -573,7 +563,6 @@ test("模型菜单运行中：会写回 CLI 全局配置的切换改走重开接
     // 生成中：重开会打断这一轮，先不让换
     await ui.render(ui.h(ui.Menu, { ...props, status: status({ attention: "working" }) }));
     assert.match(ui.el.textContent ?? "", /正在生成，等这一轮结束再换/);
-    await openModels(ui);
     assert.equal(ui.button("glm-5.2").disabled, true);
   } finally {
     await ui.close();
@@ -607,7 +596,6 @@ test("模型菜单运行中：Agent · 配置那一行能点，列同家其他�
     };
     await ui.render(ui.h(ui.Menu, props));
     await ui.click("glm-5.3 · high");
-    await openModels(ui);
     await ui.click("换配置");
     const text = ui.el.textContent ?? "";
     assert.match(text, /Kimi/);
@@ -619,7 +607,6 @@ test("模型菜单运行中：Agent · 配置那一行能点，列同家其他�
     // 生成中：换连接会打断这一轮
     await ui.render(ui.h(ui.Menu, { ...props, busy: true }));
     await ui.click("glm-5.3 · high");
-    await openModels(ui);
     await ui.click("换配置");
     assert.equal(ui.button("Kimi").disabled, true);
     assert.match(ui.el.textContent ?? "", /正在回复，等这一轮结束再换/);
@@ -1573,12 +1560,9 @@ test("模型菜单开聊前：最近在这个项目用过的搭配一点四样�
     await ui.render(ui.h(ui.Menu, props));
     await ui.act(async () => new Promise((r) => setTimeout(r, 0)));
     await ui.click("glm-flash");
-    await ui.act(async () => new Promise((r) => setTimeout(r, 0)));
-    assert.doesNotMatch(ui.el.textContent ?? "", /最近在 Ccode 用过/, "主屏不列最近搭配");
-    assert.match(ui.el.textContent ?? "", /看不了图/, "主屏那一行就标出当前模型看不了图");
-    await openModels(ui);
+    await waitMenuTick(ui);
     const text = ui.el.textContent ?? "";
-    assert.match(text, /最近在 Ccode 用过/);
+    assert.match(text, /最近在 Ccode 用过/, "合并主屏直接列出最近搭配与模型");
     // 「最近用过」只剩 Codex 一行：和当前一样的那套不列（各行前是 Agent 图标，读屏名就是 Agent 名）
     const comboRows = Array.from(ui.el.querySelectorAll('[role="dialog"] [data-agent-mark][role="img"]')).map((m) => m.getAttribute("aria-label"));
     assert.deepEqual(comboRows, ["Codex", "Claude Code"], "搭配一行 + 菜单顶行的 Agent");
@@ -2578,14 +2562,12 @@ test("原生模式的纯协议运行时（Kimi）：换模型停下按会话接�
     };
     await ui.render(ui.h(ui.Menu, props));
     await ui.click("glm-5.3");
-    await openModels(ui);
     await ui.click("glm-5.2");
     assert.deepEqual(relaunched, [{ model: "glm-5.2" }]);
     assert.deepEqual(sent, [], "没有终端界面可打命令");
     // 终端模式的 Kimi 照旧打命令
     await ui.render(ui.h(ui.Menu, { ...props, status: status({ agentId: "kimi", model: "glm-5.3", launchModel: "glm-5.3" }) }));
     await ui.click("glm-5.3");
-    await openModels(ui);
     await ui.click("glm-5.2");
     assert.equal(sent.length, 1);
   } finally {
@@ -2640,7 +2622,6 @@ test("原生模式原地热切模型与思考档：通道支持时走 onInlineSw
     };
     await ui.render(ui.h(ui.Menu, props));
     await ui.click("qwen3-coder-plus");
-    await openModels(ui);
     // 在原生可选列表内：原地热切，不重开
     await ui.click("qwen3-max");
     assert.deepEqual(inlineCalls, [{ model: "qwen3-max" }]);
@@ -2648,7 +2629,6 @@ test("原生模式原地热切模型与思考档：通道支持时走 onInlineSw
 
     // 不在原生可选列表内的自定义网关模型：平滑回退到重开接回
     await ui.click("qwen3-coder-plus");
-    await openModels(ui);
     await ui.click("custom-gw-model");
     assert.deepEqual(relaunched, [{ model: "custom-gw-model" }]);
   } finally {
@@ -2905,6 +2885,65 @@ test("其余卡片（2026-11-29）：长说明先收起可展开；启动失败�
     assert.equal((ui.el.querySelectorAll('[role="listitem"]')[1] as HTMLButtonElement).disabled, true);
     assert.equal(ui.el.querySelector('input[aria-label="接着改方案：写下要改哪里"]'), null, "开工后不再给改方案");
     assert.deepEqual(hits.slice(-1), ["go-auto"]);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("输入框方案 A 精工微光与栖息互动宠物：点戳冒泡、连点 3 次专注光环彩蛋、悬停/展开菜单自动避让", async () => {
+  const ui = await mount();
+  try {
+    await ui.act(async () =>
+      ui.useAppStore.setState({
+        settings: {
+          ...(ui.useAppStore.getState().settings ?? {}),
+          composerPet: true,
+          buddyStyle: "cat",
+        },
+      }),
+    );
+
+    await ui.render(
+      ui.h(ui.Composer, {
+        onSend: async () => null,
+        showPet: true,
+        effortTone: "extra",
+        petYielding: false,
+      }),
+    );
+
+    const dock = ui.el.querySelector("[data-composer-aura-dock='1']");
+    assert.equal(dock?.getAttribute("data-has-pet"), "1");
+    assert.equal(dock?.getAttribute("data-effort-tone"), "extra");
+    const box = ui.el.querySelector(".ccode-composer-box");
+    assert.equal(box?.getAttribute("data-effort-tone"), "extra");
+
+    const pet = ui.el.querySelector("[data-composer-pet='1']")!;
+    assert.ok(pet, "挂载输入框栖息宠物");
+    assert.equal(pet.getAttribute("data-pet-style"), "cat");
+    assert.equal(pet.hasAttribute("data-yielding"), false);
+
+    // 连续点戳 3 次触发专注光环彩蛋
+    const actor = pet.querySelector<HTMLElement>('[role="button"]')!;
+    for (let i = 0; i < 3; i++) {
+      await ui.act(async () => {
+        actor.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100 }));
+        actor.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 100 }));
+      });
+    }
+    assert.equal(pet.getAttribute("data-super-focus"), "1", "连点 3 次触发星光专注光环");
+    assert.match(pet.textContent ?? "", /连点触发专注光环/);
+
+    // 右下菜单展开时宠物淡退让位
+    await ui.render(
+      ui.h(ui.Composer, {
+        onSend: async () => null,
+        showPet: true,
+        effortTone: "extra",
+        petYielding: true,
+      }),
+    );
+    assert.equal(ui.el.querySelector("[data-composer-pet='1']")?.getAttribute("data-yielding"), "1");
   } finally {
     await ui.close();
   }

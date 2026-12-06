@@ -53,7 +53,9 @@ import { usePromptStore } from "../prompt-store";
 import { useAppStore } from "../store";
 import { parseBtwInput } from "../chat-aside";
 import ComposerAura, { disableComposerEffect } from "./ComposerAura";
+import ComposerPet from "./ComposerPet";
 import { FULL_ACCESS_SURGE_MS, type ComposerMeterPreview } from "../composer-aura";
+import type { EffortTone } from "../effort-depth";
 import {
   clearComposerDraft,
   formatByteSize,
@@ -475,6 +477,10 @@ export default function ChatComposer({
   onEditLatestQueued = null,
   onImmediateSend = null,
   onTriggerQueuedSendNow = null,
+  showPet = false,
+  petAwaiting = false,
+  petYielding = false,
+  effortTone = null,
 }: {
   disabled?: boolean;
   busy?: boolean;
@@ -555,6 +561,14 @@ export default function ChatComposer({
   floatingFooter?: boolean;
   /** 空态沉底过渡结束后回调，通知调用方把底栏交接给底部状态栏 */
   onEmptySlideSettled?: () => void;
+  /** 是否在输入框右上沿边展示可互动栖息宠物（主聊天层开启，并在设置 → 外观受 composerPet 总开关控制） */
+  showPet?: boolean;
+  /** 宠物是否处于「等你拍板」提醒态 */
+  petAwaiting?: boolean;
+  /** 右下菜单展开等情况下让宠物临时淡退让位 */
+  petYielding?: boolean;
+  /** 当前思考档位色调（驱动方案 A 精工微光输入框右沿色与宠物高思考微星点） */
+  effortTone?: EffortTone | null;
 }) {
   const [value, setValue] = useState("");
   const [quote, setQuote] = useState<ChatQuote | null>(null);
@@ -565,6 +579,8 @@ export default function ChatComposer({
   const toneFlashOwn = useToneFlash(tone);
   const toneFlash = toneFlashGiven ?? toneFlashOwn;
   const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
+  const composerPetOn = useAppStore((s) => s.settings?.composerPet ?? true);
+  const petVisible = Boolean(showPet && composerPetOn);
   // WKWebView：确认候选的 Enter 在 compositionend 之后、isComposing 已是 false。
   // 组词开始锁上，compositionend 后再留一帧，让那次 Enter 只上屏不发送。
   const composingLockRef = useRef(false);
@@ -1325,9 +1341,9 @@ export default function ChatComposer({
     <div
       ref={outerRef}
       data-has-draft={hasDraft || undefined}
-      className={`ccode-chat-composer relative shrink-0 bg-chat-canvas px-4 pt-2 ${
-        footer && !floatingFooter ? "pb-2.5" : "pb-3.5"
-      }`}
+      className={`ccode-chat-composer relative z-20 shrink-0 px-4 pt-2 ${
+        narrow ? "bg-transparent" : "bg-chat-canvas"
+      } ${footer && !floatingFooter ? "pb-2.5" : "pb-3.5"}`}
     >
       {viewed?.url && (
         <ChatImageStage
@@ -1355,6 +1371,25 @@ export default function ChatComposer({
           hasQueue={Boolean(queueTray)}
           typingText={value}
           meterPreview={meterPreview}
+          effortTone={effortTone}
+          hasPet={petVisible}
+          pet={
+            petVisible ? (
+              <ComposerPet
+                typing={Boolean(value.trim())}
+                running={Boolean(running)}
+                awaiting={Boolean(petAwaiting)}
+                effortHigh={effortTone === "high" || effortTone === "extra"}
+                yielding={Boolean(meterPreview || queueTray || quote || petYielding)}
+                onDisable={() => {
+                  void useAppStore
+                    .getState()
+                    .updateSettings({ composerPet: false })
+                    .catch(() => {});
+                }}
+              />
+            ) : null
+          }
           onDisable={disableComposerEffect}
           above={
             <>
@@ -1377,6 +1412,7 @@ export default function ChatComposer({
           data-tone={tone ?? undefined}
           data-tone-flash={toneFlash || undefined}
           data-aura={composerEffectOn ? "on" : "off"}
+          data-effort-tone={effortTone ?? undefined}
           className="ccode-composer-box relative overflow-visible border border-composer-edge bg-composer transition-colors"
         >
           {/* 斜杠命令面板：空态居中（narrow）时输入框偏上、改为向下弹出防被窗口顶边裁掉；正常贴底时浮在上方 */}

@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-06 · 新对话界面升级：极简地平光晕 + 科研概览卡 + 方案 A 微光单排框 + 方案 B 星尘滑块 + 互动栖息宠物
+
+经多轮 HTML 原型比选后用户拍板落地：① 新对话空态背景选用纯光学**极简地平光晕**（`newChatHorizon`，深浅主题分别校准，开聊即卸载；否决程序化绘制的国风具象图案），问候行下方新增可折叠**科研概览卡**（`NewChatOverviewCard.tsx` + `new-chat-overview.ts`，含概览/模型/配额三标签、26 周紧凑热力图与学术/名著用量换算，直连 `get_usage_stats` / `usage_activity` / `plan_quota_overview` / `gateway_balance_overview`）；② 输入框保留既有单排紧凑布局、顶沿 64 格光学刻度尺与框下左右控件行，升级为**方案 A 精工微光**（1px 遮罩双色边左琥珀→右思考档色 + 磨砂内芯）；③ `ChatModelMenu.tsx` 取消「点开只看滑块再进模型屏」的两层跳转，合并为一屏展示 Agent/配置入口、滚动模型列表与底部固定**方案 B 随档位变色星尘滑块**（`effortTone` 五档：中性 → 青绿 → 星蓝 → 靛紫 → 星尘紫粉）；④ `buddy-sprite.ts` 新增 11×11 **像素小桌机**（`bot`），新建 `ComposerPet.tsx` / `composer-pet.ts` 挂于输入框右上沿边，借鉴阻尼回弹与伴生微道具灵感实现单击回弹、1.8s 连点三下专注光环彩蛋、双击换装、拖拽沿框散步、45s 闲置打盹，并在刻度尺右侧自动留白及 HUD/菜单态礼貌淡退；`settings.rs` 扩展 `buddy_style` 含 `bot` 并新增 `new_chat_horizon` / `composer_pet` / `new_chat_overview`（均默认开）。
+
 ### 2026-12-06 · 编程与日常工作不做假「团」，专家团专指有分工成员的流程团（方向 A）
 
 用户指出编程与日常工作目前并无真实角色成员，硬叫「编程团 / 办公团」反而稀释了专家团心智，拍板先走方向 A（等以后真做带岗位的基础团再加）：① `ExpertTeamsPage.tsx` 撤掉底部「不套研究流程（编程团 / 办公团 / 只要对话）」三张小卡，专家团页只留真有分工成员的内置团与「我的团」；② `project-kind.ts`、`ProjectTeamPicker.tsx`、`ProjectSettingsDrawer.tsx`、`expert-teams.ts` 统一改称「项目类型」四项：**只要对话 / 专家团 / 代码项目 / 日常工作**，侧栏 `ProjectTree.tsx` 对 `goals` 项目改标 **工作**；底层 `work_mode`（`chat | research | coding | office`）与代码分支页/目标页全部能力原样保留、零迁移破坏。

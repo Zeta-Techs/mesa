@@ -1,5 +1,8 @@
 import { useEffect, useId, useState } from "react";
 import {
+  BOT_COLS,
+  BOT_FRAMES,
+  BOT_ROWS,
   CAT_COLS,
   CAT_FRAMES,
   CAT_ROWS,
@@ -20,6 +23,19 @@ const CAT_PALETTE: Record<string, string> = {
   A: "var(--color-mesa-amber)",
   H: "var(--ccode-buddy-amber-hi)",
   B: "var(--ccode-buddy-amber-dim)",
+  E: "var(--color-err-text)",
+};
+
+const BOT_PALETTE: Record<string, string> = {
+  O: "#e48358",
+  P: "#8d82d6",
+  D: "#8dbdff",
+  H: "var(--ccode-buddy-amber-hi)",
+  S: "#949db0",
+  K: "#181a22",
+  B: "#764c38",
+  W: "#f4f6fb",
+  A: "var(--color-mesa-amber)",
   E: "var(--color-err-text)",
 };
 
@@ -109,6 +125,8 @@ export default function MesaBuddy({
   const visual =
     style === "monolith" ? (
       <MonolithSvg size={size} pose={effectivePose} motion={motion} />
+    ) : style === "bot" ? (
+      <PixelBotSvg size={size} pose={effectivePose} frame={frame} />
     ) : (
       <PixelCatSvg size={size} pose={effectivePose} frame={frame} />
     );
@@ -116,7 +134,13 @@ export default function MesaBuddy({
   return (
     <span
       role="img"
-      aria-label={style === "monolith" ? "项目助手 Monolith" : "项目助手桌角黑猫"}
+      aria-label={
+        style === "monolith"
+          ? "项目助手 Monolith"
+          : style === "bot"
+            ? "项目助手像素小桌机"
+            : "项目助手桌角黑猫"
+      }
       onClick={pokeable ? () => setPoke((n) => n + 1) : undefined}
       style={{ width: size, height: size }}
       className={`inline-flex shrink-0 select-none items-center justify-center ${
@@ -152,6 +176,43 @@ function PixelCatSvg({
   return (
     <svg
       viewBox={`0 0 ${CAT_COLS} ${CAT_ROWS}`}
+      width={size}
+      height={height}
+      fill="none"
+      className="ccode-pixel-art block"
+      aria-hidden="true"
+    >
+      {rects.map((r) => (
+        <rect key={`${r.x}-${r.y}`} x={r.x} y={r.y} width={1} height={1} fill={r.fill} />
+      ))}
+    </svg>
+  );
+}
+
+function PixelBotSvg({
+  size,
+  pose,
+  frame,
+}: {
+  size: number;
+  pose: BuddyPose;
+  frame: number;
+}) {
+  const frames = BOT_FRAMES[pose] ?? BOT_FRAMES.idle;
+  const grid = frames[frame % frames.length];
+  const height = Math.round((size * BOT_ROWS) / BOT_COLS);
+  const rects: { x: number; y: number; fill: string }[] = [];
+  for (let y = 0; y < grid.length; y++) {
+    const row = grid[y];
+    for (let x = 0; x < row.length; x++) {
+      const ch = row[x];
+      const fill = BOT_PALETTE[ch];
+      if (fill) rects.push({ x, y, fill });
+    }
+  }
+  return (
+    <svg
+      viewBox={`0 0 ${BOT_COLS} ${BOT_ROWS}`}
       width={size}
       height={height}
       fill="none"

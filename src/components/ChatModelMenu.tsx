@@ -15,7 +15,7 @@ import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
 import ContextRing from "./ContextRing";
 import type { ContextSnapshot } from "../composer-assist";
 import EffortMark from "./EffortMark";
-import { effortDepth } from "../effort-depth";
+import { effortDepth, effortTone } from "../effort-depth";
 import type { LaunchCombo } from "../launch-combos";
 import { breakdownRequest } from "../context-breakdown";
 import { ChatBetaNotes, useChatBeta, type NativeModeToggle } from "./ChatBetaBadge";
@@ -73,6 +73,8 @@ type SharedProps = {
   hideChatBeta?: boolean;
   /** 菜单水平对齐边（嵌套输入台左下角传 left，避免向左溢出） */
   align?: "left" | "right";
+  /** 菜单展开/收起时通知调用方（用于让输入框右上沿边宠物自动淡退让位） */
+  onOpenChange?: (open: boolean) => void;
 };
 
 type RuntimeProps = {
@@ -106,8 +108,8 @@ type RuntimeProps = {
   busy?: boolean;
 } & SharedProps;
 
-/** 菜单最高多少（px）：大屏上也不一路拉长，名单多了在中间那段里滚 */
-const MENU_CAP = 460;
+/** 菜单最高多少（px）：合并模型列表与星尘思考滑块后保留充裕名单滚区 */
+const MENU_CAP = 520;
 
 /**
  * 聊天输入框右下的「模型 · 思考」菜单（docs/design-chat-layer.md §4.3）：开聊前、运行中、停了可接着聊三种情形
@@ -139,8 +141,15 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     };
   }, [imgAgent, imgSession, imgTick]);
   const [open, setOpen] = useState(false);
-  // 主屏只有思考强度（2026-11-05 用户：点开先只看思考档）；模型、Agent / 连接逐层点进去
-  const [view, setView] = useState<"main" | "model" | "who" | "beta" | "relay" | "conn">("main");
+  // 2026-12-06 合并主屏：模型名单与方案 B 星尘思考滑块同屏呈现，换 Agent / 连接 / 接力走二级子屏
+  const [view, setView] = useState<"main" | "who" | "beta" | "relay" | "conn">("main");
+  const onOpenChange = props.onOpenChange;
+  useEffect(() => {
+    onOpenChange?.(open);
+    return () => {
+      if (open) onOpenChange?.(false);
+    };
+  }, [open, onOpenChange]);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   useMenuKeyNav(menuRef, open, view);
@@ -342,6 +351,12 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
           ? `${shown}\n已发送切换；这家 CLI 不回显当前模型，以终端里显示的为准`
           : `${agentLabel} · ${shown}${via}\n换模型或思考强度`;
   }
+  const chipEffortLevels = effortChoices
+    ? effortChoices.map((c) => c.value).filter(Boolean)
+    : [];
+  const chipEffortTone = chipEffort
+    ? effortTone(effortDepth(chipEffort === "默认" ? "" : chipEffort, chipEffortLevels), chipEffort)
+    : "default";
   // 选了换 Agent（接力）：芯片当场换成接手那家和它的模型（2026-11-11 用户：别等发第一句才变），思考档回默认不写
   const relayPicked = props.relay?.state.pick ?? null;
   const chipAgent = relayPicked ? relayPicked.agentId : agentId;
@@ -385,13 +400,8 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     if (launch) launch.onModel(m);
     else if (next) next.onModel(m);
     else rt.pickModel(m);
-    // 开聊前 / 接着聊：选完回思考档那一屏（换了模型，档位可能跟着变）；运行中切换会写终端或重开，直接收起
+    // 运行中切换会写终端或重开，直接收起；开聊前 / 接着聊留在同屏方便顺手调下方思考滑块
     if (runtime && !next) setOpen(false);
-    else afterModelPick();
-  }
-  function afterModelPick() {
-    if (effortSection) setView("main");
-    else setOpen(false);
   }
   function pickEffort(v: string) {
     if (launch) launch.onEffort(v);
@@ -542,33 +552,6 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
             }
           : null;
 
-  // 主屏大字下面那一行：「M · 连接 · 模型 ›」，点进模型屏（换模型、Agent、连接都从这里进）
-  const noConn = Boolean(launch && launch.pick.profiles.length === 0);
-  const whoText = noConn
-    ? "还没有连接"
-    : [profileLabel || null, currentModel ? nameOf(currentModel).text : "默认模型"].filter(Boolean).join(" · ");
-  const whoLine = (
-    <button
-      type="button"
-      onClick={() => setView("model")}
-      title={`${agentLabel}${profileLabel ? ` · ${profileLabel}` : ""}${currentModel ? ` · ${currentModel}` : ""}\n${
-        launch?.pick.resumePick
-          ? "发第一句时用这里的连接、模型和思考强度接回这段对话（默认是它上次用的）"
-          : launch
-            ? "换模型、Agent 或连接"
-            : "换模型"
-      }`}
-      className="mt-1 flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-hairline/75 bg-l1/[0.03] px-2.5 text-xs text-l2 outline-none transition-colors hover:border-hairline hover:bg-l1/[0.06] hover:text-l1 focus-visible:bg-hover"
-    >
-      {agentId && <AgentMark agentId={agentId} />}
-      <span className={`min-w-0 truncate leading-[18px] ${pendingMark ? "italic" : ""}`}>{whoText}</span>
-      {pendingMark && rt.modelState === "pending" && <span className="shrink-0 text-l4">待确认</span>}
-      {hasImages && currentModel && caps.vision[currentModel] === false && (
-        <span className="shrink-0 text-caution-text">看不了图</span>
-      )}
-      <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
-    </button>
-  );
   const footerNote = footer && (
     <p
       className="mx-1 mt-1 flex shrink-0 gap-1.5 border-t border-hairline px-1 pb-0.5 pt-1.5 text-micro leading-4 text-l4"
@@ -581,14 +564,14 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     </p>
   );
   // 右上角说明图标：仅在兼容模式（测试版 / 简化）或本机 CLI 新于核对版本时显示，统一用中性 Info 图标；正常原生聊天与终端模式不显示
-  const betaHint = (top: string) =>
+  const betaHint = (inline = false) =>
     !props.hideChatBeta &&
     beta.badge && (
       <BetaHint
         summary={beta.summary}
         warn={beta.warn}
         newer={beta.newer}
-        top={top}
+        inline={inline}
         onOpen={() => setView("beta")}
       />
     );
@@ -645,17 +628,24 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         disabled={!launch && !live && !next}
         onClick={() => setOpen((v) => !v)}
         title={!props.hideChatBeta && beta.newer ? `${title}\n你装的 CLI 比 Mesa 核对过的新，点开看右上角「${beta.badge}」` : title}
-        className={`flex h-6 min-w-0 max-w-[20rem] items-center gap-1.5 rounded-md px-2 text-micro text-l2 hover:bg-hover hover:text-l1 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-l2 ${
-          open ? "bg-hover text-l1" : ""
+        className={`ccode-model-trigger-chip flex h-6 min-w-0 max-w-[20rem] items-center gap-1.5 rounded-md px-2 text-micro text-l2 hover:bg-hover hover:text-l1 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-l2 ${
+          open ? "is-open bg-hover text-l1" : ""
         }`}
       >
         {/* Agent 图标（2026-10-22 圆点→品牌色 M，2026-11-16 用户拍板换官方图标）：图标就说明用的是哪家，
-            不再写 Agent 名，悬停与读屏报名字；思考档写在后面的文字里 */}
+            不再写 Agent 名，悬停与读屏报名字；思考档写在后面的文字里并随方案 B 着色 */}
         {chipAgent && <AgentMark agentId={chipAgent} />}
         {/* 模型与档名同一段文字：间距与「Agent · 模型」一致，太长时一起截断 */}
         <span className={`truncate leading-[18px] ${pendingMark ? "italic" : ""}`}>
           {label}
-          {chipEffort ? ` · ${chipEffort}` : ""}
+          {chipEffort ? (
+            <>
+              {" · "}
+              <span className="ccode-effort-tone-text" data-effort-tone={chipEffortTone}>
+                {chipEffort}
+              </span>
+            </>
+          ) : null}
         </span>
         {pendingMark && rt.modelState === "pending" && <span className="shrink-0 text-l4">待确认</span>}
         {/* CLI 比 Mesa 核对过的新：芯片上不再挂点（2026-11-20 用户），提醒只在菜单里那一行与悬停 */}
@@ -685,7 +675,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
               agents={agents}
               profiles={profiles}
               relay={props.relay?.state.available ? props.relay : null}
-              onBack={() => setView("model")}
+              onBack={() => setView("main")}
               onAgent={(id) => {
                 launch.onAgent(id);
                 // 换 Agent：思考档换家后不一定还认，回到「默认」；新那家做不到只讨论 /
@@ -702,7 +692,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
               }}
               onProfile={(id) => {
                 launch.onProfile(id);
-                setView("model");
+                setView("main");
               }}
               bodyRef={bodyRef}
               bodyClass={scrollBody}
@@ -715,7 +705,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
             <>
               <button
                 type="button"
-                onClick={() => setView("model")}
+                onClick={() => setView("main")}
                 className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
               >
                 <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -730,7 +720,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
             <>
               <button
                 type="button"
-                onClick={() => setView("model")}
+                onClick={() => setView("main")}
                 className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
               >
                 <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -827,45 +817,9 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                 />
               </div>
             </>
-          ) : view === "main" && effortSection ? (
-            <>
-              {/* 主屏（2026-11-05 用户）：只有思考强度——大字当前档，下面一行「M · 连接 · 模型 ›」点进模型屏 */}
-              {effortChoices ? (
-                <EffortSlider
-                  choices={effortChoices}
-                  current={currentEffort}
-                  onCommit={pickEffort}
-                  disabled={relaunchWaiting && rt.effortWaitsForTurn}
-                  subtitle={whoLine}
-                />
-              ) : (
-                <>
-                  <EffortHero text={rt.knownEffort ?? runtimeEffortText ?? "思考强度"} depth={null} subtitle={whoLine} />
-                  {effortSection}
-                </>
-              )}
-              {footerNote}
-              {/* 放在最后：打开菜单时焦点落第一个按钮，不能落到它身上（否则一打开就冒提示）；绝对定位，仍画在右上角 */}
-              {betaHint("top-1.5")}
-            </>
           ) : (
             <>
-              {/* 没有思考档可调的组合直接打开这一屏：说明图标单占顶上一小行（右上角是「换配置」，不叠上去） */}
-              {!effortSection && !props.hideChatBeta && beta.badge && <div className="relative h-6 shrink-0">{betaHint("top-0")}</div>}
-              {/* 模型屏：有思考档时左上返回主屏 */}
-              {effortSection && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setView("main")}
-                    className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                  >
-                    <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
-                    <span className="text-xs">思考强度</span>
-                  </button>
-                  <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
-                </>
-              )}
+              {/* 合并主屏（2026-12-06 用户拍板）：顶部 Agent·配置切换、中间模型列表、底部方案 B 随档变色星尘思考滑块同屏呈现 */}
               {launch && shownCombos.length > 0 && (
                 // 最近在这个项目用过的搭配（2026-10-22）：九家 × 多条连接，常换的其实是整套；点一下四样一起换
                 <div className="shrink-0">
@@ -936,7 +890,10 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                   {profileLabel && <span className="min-w-0 truncate text-xs text-l3">{profileLabel}</span>}
                 </div>
               )}
-              <h4 className={`${section} shrink-0`}>模型</h4>
+              <div className="flex shrink-0 items-center justify-between pr-0.5">
+                <h4 className={section}>模型</h4>
+                {betaHint(true)}
+              </div>
               <div ref={bodyRef} className={scrollBody}>
                 {modelSection}
                 {!launch && !next && rt.modelState === "unverifiable" && (
@@ -944,6 +901,11 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                 )}
                 {!launch && rt.combo?.mixedModelsNote && <p className={note}>{rt.combo.mixedModelsNote}</p>}
               </div>
+              {effortSection && (
+                <div className="mt-1.5 shrink-0">
+                  {effortSection}
+                </div>
+              )}
               {relayRow}
               {footerNote}
             </>
@@ -1118,12 +1080,22 @@ function useModelCaps(
   return caps;
 }
 
+const STARDUST_PARTICLES: readonly { left: number; top: number; size: number; dur: number; delay: number }[] = [
+  { left: 10, top: 36, size: 2, dur: 2.1, delay: 0.1 },
+  { left: 19, top: 66, size: 1.5, dur: 2.6, delay: 0.5 },
+  { left: 29, top: 30, size: 2, dur: 2.3, delay: 0.2 },
+  { left: 39, top: 60, size: 1.6, dur: 2.8, delay: 0.8 },
+  { left: 50, top: 32, size: 2.2, dur: 2.0, delay: 0.4 },
+  { left: 61, top: 64, size: 1.7, dur: 2.7, delay: 1.0 },
+  { left: 71, top: 28, size: 2, dur: 2.2, delay: 0.3 },
+  { left: 81, top: 58, size: 1.6, dur: 2.9, delay: 0.7 },
+  { left: 89, top: 36, size: 2, dur: 2.1, delay: 0.2 },
+];
+
 /**
- * 思考强度滑块（2026-10-17 用户：档位切换做成滑块；2026-10-22 第二版设计稿：融进 Mesa 图标）。滑块就是图标里的「M▁」——
- * 琥珀光标块沿一条基线滑，档位刻度是基线上的短竖线（像尺子）；右上的小 M 中间那道 V 随档位加深（EffortMark），
- * 档名照 CLI 原名（滑块下那句白话 2026-10-30 删了，保持画面干净）。分段按钮在档多的家放不下（Grok 连「默认」8 档）。
- * 隐形原生 range 管拖动、键盘、读屏。拖动中只改预览，松手（或键盘抬起）才提交——运行中提交 = 往终端写一次命令，
- * 不能拖一路写一路。current 为 null = 不知道当前档（运行中 CLI 没报），光标块不出现。
+ * 思考强度滑块（2026-12-06 方案 B 随档位变色星尘光轨）：
+ * 胶囊凹槽轨道随思考强度自动变色（默认银灰 → 低青绿 → 中星蓝 → 高靛紫 → 极高星尘紫粉），
+ * 内含流动光带与按档位递增的微星尘闪烁，保留原生隐形 range 管拖动 / 键盘 / 读屏与松手提交口径。
  */
 export function EffortSlider({
   choices,
@@ -1136,7 +1108,6 @@ export function EffortSlider({
   current: string | null;
   onCommit: (value: string) => void;
   disabled?: boolean;
-  /** 大字档名下面那一行（菜单里是「M · 连接 · 模型 ›」） */
   subtitle?: ReactNode;
 }) {
   const knownIdx = current === null ? -1 : choices.findIndex((c) => c.value === current);
@@ -1145,9 +1116,15 @@ export function EffortSlider({
   const idx = draft ?? knownIdx;
   const last = choices.length - 1;
   const pct = (i: number) => (last > 0 ? (i / last) * 100 : 0);
+  const activeVal = idx >= 0 ? choices[idx].value : "";
   const label = idx >= 0 ? choices[idx].label : "默认思考强度";
+  const displayText = idx >= 0 && activeVal === "" ? "默认思考强度" : label;
   const levels = choices.map((c) => c.value).filter(Boolean);
-  const depth = idx >= 0 ? effortDepth(choices[idx].value, levels) : null;
+  const depth = idx >= 0 ? effortDepth(activeVal, levels) : null;
+  const tone = effortTone(depth, activeVal);
+  const starCount =
+    tone === "extra" ? 9 : tone === "high" ? 7 : tone === "medium" ? 5 : tone === "low" ? 3 : 2;
+
   function commit(rangeEl?: HTMLInputElement) {
     const picked = draft ?? (knownIdx < 0 && rangeEl ? Number(rangeEl.value) : null);
     if (picked === null || picked === knownIdx || !choices[picked]) {
@@ -1161,136 +1138,126 @@ export function EffortSlider({
   // 档不多（≤6，含「默认」）时每个刻度下都写档名，一眼看出在哪一格、点名字也能选；Grok 那种八档只写两端
   const labelAll = choices.length <= 6;
   const dragging = draft !== null;
-  // 拖动时光标块跟手；点刻度 / 点档名 / 键盘跳格时滑过去（120ms，动效口径 200ms 内）
-  const glide = dragging ? "" : "transition-[left,width] duration-[120ms] ease-[var(--ccode-motion-ease)]";
-  return (
-    <div className="group/effort px-2 pb-2 pt-2">
-      <EffortHero
-        text={idx >= 0 && choices[idx].value === "" ? "默认思考强度" : label}
-        depth={depth}
-        subtitle={subtitle}
-        muted={idx < 0}
-      />
-      <div className={`mt-1.5 ${disabled ? "opacity-50" : ""}`}>
-      {/* 左右各缩进半个光标块，两端不贴边；原生 range 向两边各伸出半块，它的停靠点才与画出来的刻度对齐 */}
-      <div className="relative mx-2.5 h-5">
-        <span className="absolute bottom-1 left-0 h-0.5 w-full rounded-full bg-field" />
-        {idx >= 0 && (
-          <span
-            className={`absolute bottom-1 left-0 h-0.5 rounded-full bg-l3 ${glide}`}
-            style={{ width: `${pct(idx)}%` }}
-          />
-        )}
-        {/* 刻度：基线上的短竖线（光标块盖住的那一格不画） */}
-        {choices.map((c, i) =>
-          i === idx ? null : (
-            <span
-              key={c.value || "default"}
-              aria-hidden="true"
-              className={`absolute bottom-1 h-1.5 w-px -translate-x-1/2 ${i < idx ? "bg-l3" : "bg-l4"}`}
-              style={{ left: `${pct(i)}%` }}
-            />
-          ),
-        )}
-        {idx >= 0 && (
-          <span
-            aria-hidden="true"
-            // 光标块：M▁ 里那一道（琥珀 + 余辉，App.css .ccode-effort-knob），坐在基线上
-            className={`ccode-effort-knob pointer-events-none absolute bottom-1 h-2 w-4 -translate-x-1/2 rounded-xs ${glide} ${
-              disabled ? "" : "group-hover/effort:scale-110"
-            } group-has-[input:focus-visible]/effort:outline group-has-[input:focus-visible]/effort:outline-1 group-has-[input:focus-visible]/effort:outline-offset-2 group-has-[input:focus-visible]/effort:outline-l3`}
-            style={{ left: `${pct(idx)}%` }}
-          />
-        )}
-        <input
-          type="range"
-          min={0}
-          max={last}
-          step={1}
-          value={Math.max(0, idx)}
-          aria-label="思考强度"
-          aria-valuetext={label}
-          disabled={disabled}
-          onPointerDown={(e) => {
-            if (disabled || e.button !== 0 || knownIdx >= 0) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            const pad = 10;
-            const span = Math.max(1, rect.width - pad * 2);
-            const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left - pad) / span));
-            setDraft(Math.round(ratio * last));
-          }}
-          onChange={(e) => setDraft(Number(e.target.value))}
-          onPointerUp={(e) => commit(e.currentTarget)}
-          onKeyUp={(e) => {
-            if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") {
-              commit(e.currentTarget);
-            }
-          }}
-          className="absolute inset-y-0 -right-2.5 -left-2.5 m-0 h-full cursor-pointer appearance-none bg-transparent opacity-0 disabled:cursor-default [&::-moz-range-thumb]:size-4 [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none"
-        />
-      </div>
-      {labelAll ? (
-        <div className="relative mx-2.5 mt-1 h-4 text-micro">
-          {choices.map((c, i) => (
-            // 读屏走上面的 range；这里是给鼠标的快捷点选。外层 px-2 + mx-2.5 给两端居中的档名留了位置
-            <span
-              key={c.value || "default"}
-              aria-hidden="true"
-              onClick={() => (disabled || i === knownIdx ? undefined : onCommit(c.value))}
-              className={`absolute top-0 -translate-x-1/2 cursor-pointer whitespace-nowrap leading-4 ${
-                i === idx ? "font-medium text-l1" : "text-l4 hover:text-l2"
-              }`}
-              style={{ left: `${pct(i)}%` }}
-            >
-              {c.label}
-            </span>
-          ))}
-        </div>
-      ) : (
-        <div className="mt-1 flex justify-between text-micro leading-4 text-l4">
-          <span>{choices[0]?.label}</span>
-          <span>{choices[last]?.label}</span>
-        </div>
-      )}
-      </div>
-    </div>
-  );
-}
+  const ratio = idx >= 0 ? pct(idx) : 0;
+  const thumbLeft = idx <= 0 ? "13px" : idx >= last ? "calc(100% - 13px)" : `${ratio}%`;
+  const fillWidth = idx <= 0 ? "26px" : idx >= last ? "100%" : `calc(${ratio}% + 10px)`;
 
-/** 思考菜单主屏的抬头：当前档大字居中（前面小 M，V 深 = 档位），下面一行交给调用方（「M · 连接 · 模型 ›」） */
-function EffortHero({
-  text,
-  depth,
-  subtitle,
-  muted = false,
-}: {
-  text: string;
-  depth: number | null;
-  subtitle?: ReactNode;
-  muted?: boolean;
-}) {
   return (
-    <div className="flex min-w-0 flex-col items-center gap-0.5 px-2 pt-1">
-      <span
-        className={`flex items-center gap-1.5 text-base font-medium leading-6 ${muted ? "text-l4" : "text-l1"}`}
-        title="思考强度"
-      >
-        <EffortMark depth={depth} className="h-3.5 w-auto" />
-        {text}
-      </span>
+    <div className="ccode-effort-panel group/effort" data-effort-tone={tone}>
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-xs font-medium text-l2">
+          <EffortMark depth={depth} className="h-3 w-auto" />
+          <span>思考强度</span>
+        </span>
+        <span
+          className={`ccode-effort-tone-text truncate text-xs font-semibold ${idx < 0 ? "text-l4" : ""}`}
+          data-effort-tone={tone}
+          title="当前思考强度"
+        >
+          {displayText}
+        </span>
+      </div>
       {subtitle}
+      <div className={disabled ? "opacity-50" : ""}>
+        <div
+          className={`ccode-stardust-slider ${dragging ? "is-dragging" : ""}`}
+          data-effort-tone={tone}
+          data-effort-known={idx >= 0 ? "1" : "0"}
+        >
+          <div className="ccode-stardust-clip" aria-hidden="true">
+            {idx >= 0 && (
+              <div className="ccode-stardust-fill" style={{ width: fillWidth }}>
+                <span className="ccode-stardust-sheen" />
+                {STARDUST_PARTICLES.slice(0, starCount).map((p, i) => (
+                  <span
+                    key={i}
+                    className="ccode-stardust-star"
+                    style={{
+                      left: `${p.left}%`,
+                      top: `${p.top}%`,
+                      width: `${p.size}px`,
+                      height: `${p.size}px`,
+                      animationDuration: `${p.dur}s`,
+                      animationDelay: `${p.delay}s`,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="ccode-stardust-ticks" aria-hidden="true">
+            {choices.map((c) => (
+              <span key={c.value || "default"} className="ccode-stardust-tick" />
+            ))}
+          </div>
+          {idx >= 0 && (
+            <span
+              aria-hidden="true"
+              className="ccode-stardust-thumb"
+              style={{ left: thumbLeft }}
+            />
+          )}
+          <input
+            type="range"
+            min={0}
+            max={last}
+            step={1}
+            value={Math.max(0, idx)}
+            aria-label="思考强度"
+            aria-valuetext={label}
+            disabled={disabled}
+            onPointerDown={(e) => {
+              if (disabled || e.button !== 0 || knownIdx >= 0) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const pad = 12;
+              const span = Math.max(1, rect.width - pad * 2);
+              const r = Math.min(1, Math.max(0, (e.clientX - rect.left - pad) / span));
+              setDraft(Math.round(r * last));
+            }}
+            onChange={(e) => setDraft(Number(e.target.value))}
+            onPointerUp={(e) => commit(e.currentTarget)}
+            onKeyUp={(e) => {
+              if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") {
+                commit(e.currentTarget);
+              }
+            }}
+            className="absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none bg-transparent opacity-0 disabled:cursor-default [&::-moz-range-thumb]:size-5 [&::-webkit-slider-thumb]:size-5 [&::-webkit-slider-thumb]:appearance-none"
+          />
+        </div>
+        {labelAll ? (
+          <div className="relative mx-3 mt-1.5 h-4 text-micro">
+            {choices.map((c, i) => (
+              <span
+                key={c.value || "default"}
+                aria-hidden="true"
+                onClick={() => (disabled || i === knownIdx ? undefined : onCommit(c.value))}
+                className={`absolute top-0 -translate-x-1/2 cursor-pointer whitespace-nowrap leading-4 transition-colors ${
+                  i === idx ? "font-medium text-l1" : "text-l4 hover:text-l2"
+                }`}
+                style={{ left: `${pct(i)}%` }}
+              >
+                {c.label}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div className="mt-1.5 flex justify-between px-1 text-micro leading-4 text-l4">
+            <span>{choices[0]?.label}</span>
+            <span>{choices[last]?.label}</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
 /** 模型菜单右上角的说明图标（统一用中性 Info 图标，仅在兼容模式或本机 CLI 新于核对版本时显示）；悬停显示一句话说明，点进去看详情与回退终端入口。
  *  不随获得焦点弹出：打开菜单时焦点可能落到它身上，一打开就冒提示（2026-11-16 用户截图）；读屏读 aria-label */
-function BetaHint({ summary, warn, newer, top, onOpen }: {
+function BetaHint({ summary, warn, newer, inline = false, onOpen }: {
   summary: string;
   warn: string | null;
   newer: boolean;
-  /** 主屏贴菜单右上角；模型屏放在自己那一小行里 */
-  top: string;
+  inline?: boolean;
   onOpen: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
@@ -1305,7 +1272,7 @@ function BetaHint({ summary, warn, newer, top, onOpen }: {
         onClick={onOpen}
         onMouseEnter={show}
         onMouseLeave={hide}
-        className={`absolute right-1.5 ${top} z-10 inline-flex size-6 items-center justify-center rounded-md text-l4 outline-none hover:bg-hover hover:text-l2 focus-visible:bg-hover`}
+        className={`${inline ? "relative" : "absolute right-1.5 top-1.5 z-10"} inline-flex size-6 items-center justify-center rounded-md text-l4 outline-none hover:bg-hover hover:text-l2 focus-visible:bg-hover`}
       >
         <Info size={13} strokeWidth={1.8} aria-hidden="true" />
         {newer && <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-caution-text" />}
