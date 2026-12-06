@@ -252,6 +252,12 @@
   --color-folder: #848bb0;
   --color-editor-bg: #14151c; --color-editor-fg: #bec2d2; --color-editor-line: #5d6174;
   --color-done: #54b890;
+  /* 热力图：高饱和霓虹洋红（C=0.18）向无彩中性灰收彩至约 0.105，保留哥特色相而不刺眼 */
+  --heat-anchor: color-mix(in oklab, var(--color-cta) 58%, #9a9a9a);
+  --heat-1: color-mix(in oklab, var(--heat-anchor) 50%, black);
+  --heat-2: color-mix(in oklab, var(--heat-anchor) 68%, black);
+  --heat-3: color-mix(in oklab, var(--heat-anchor) 86%, black);
+  --heat-4: var(--heat-anchor);
 }
 [data-theme="shadcn"] {
   /* 灰蓝正红（2026-12-04 旗舰校准 · Vercel 极深冷石板）：深邃石板黑 #111319 衬锐利朱红 */
@@ -267,6 +273,12 @@
   --color-folder: #8492ac;
   --color-editor-bg: #111319; --color-editor-fg: #b8becb; --color-editor-line: #586073;
   --color-done: #4c9d7d;
+  /* 热力图：高饱和朱红（C=0.19）向无彩中性灰收彩至约 0.112，避免大面积铺格像报错警报 */
+  --heat-anchor: color-mix(in oklab, var(--color-cta) 58%, #9a9a9a);
+  --heat-1: color-mix(in oklab, var(--heat-anchor) 50%, black);
+  --heat-2: color-mix(in oklab, var(--heat-anchor) 68%, black);
+  --heat-3: color-mix(in oklab, var(--heat-anchor) 86%, black);
+  --heat-4: var(--heat-anchor);
 }
 
 /* ===== 七套浅色模式（2026-12-04 旗舰校准：干净画廊纸面 + 聊天层自动提亮至 #f9fafc–#fbfaf7 纯净纸白） ===== */

@@ -511,6 +511,17 @@ test("热力图五档色阶（cta 单极梯子）全主题可辨：方向单调 
     pct(new RegExp(`--heat-${n}: color-mix\\(in oklab, var\\(--heat-anchor\\) (\\d+)%, black\\)`), neutSrc, `neutral --heat-${n}`));
   assert.match(neutSrc, /--heat-4:\s*var\(--heat-anchor\)/, "neutral 顶档 = 白抬锚点");
 
+  const mutedDarkAnchors = new Map<string, { p: number; gray: string; steps: number[] }>();
+  for (const id of ["dracula", "shadcn"]) {
+    const src = new RegExp(`\\[data-theme="${id}"\\] \\{(.*?)\\n\\}`, "s").exec(css)?.[1] ?? "";
+    const m = /--heat-anchor:\s*color-mix\(in oklab,\s*var\(--color-cta\)\s*(\d+)%,\s*(#[0-9a-fA-F]{6})\)/.exec(src);
+    assert.ok(m, `${id} 缺少无彩灰收彩 --heat-anchor`);
+    const steps = [1, 2, 3].map((n) =>
+      pct(new RegExp(`--heat-${n}: color-mix\\(in oklab, var\\(--heat-anchor\\) (\\d+)%, black\\)`), src, `${id} --heat-${n}`));
+    assert.match(src, /--heat-4:\s*var\(--heat-anchor\)/, `${id} 顶档 = 收彩锚点`);
+    mutedDarkAnchors.set(id, { p: Number(m[1]), gray: m[2], steps });
+  }
+
   const chromaOf = (hex: string) => {
     const [, a, b] = rgb2lab(hex2rgb(hex));
     return Math.hypot(a, b);
@@ -525,6 +536,7 @@ test("热力图五档色阶（cta 单极梯子）全主题可辨：方向单调 
   function check(name: string, id: string | null, t: Record<string, string>, isLight: boolean) {
     const bg = wellColor(t, "canvas");
     // 自定义主题的四档由 custom-theme.ts heatRamp 按 OKLCH 直接算（--color-heat-N），不走 CSS 梯子
+    const muted = id ? mutedDarkAnchors.get(id) : undefined;
     const ladder = t["heat-1"]
       ? [1, 2, 3, 4].map((n) => t[`heat-${n}`])
       : id === "neutral"
@@ -532,6 +544,11 @@ test("热力图五档色阶（cta 单极梯子）全主题可辨：方向单调 
               const anchor = mixOklab(t.cta, "#ffffff", anchorP);
               return [...neutP.map((p) => mixOklab(anchor, "#000000", p)), anchor];
             })()
+          : muted
+            ? (() => {
+                const anchor = mixOklab(t.cta, muted.gray, muted.p);
+                return [...muted.steps.map((p) => mixOklab(anchor, "#000000", p)), anchor];
+              })()
           : id === "ayu-light"
             ? (() => {
                 const anchor = mixOklab(t.cta, "#000000", ayuAnchorP);
