@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeftRight, CornerUpRight, EyeOff, Sparkles } from "lucide-react";
+import { Coffee, CornerUpRight, EyeOff, LampDesk, MoonStar, Sprout } from "lucide-react";
 import MesaBuddy from "./MesaBuddy";
+import MesaBuddyIcon from "./MesaBuddyIcon";
 import type { EffortTone } from "../effort-depth";
 import {
   INITIAL_POKE_TRACKER,
@@ -82,6 +83,14 @@ function HabitatPropSvg({ prop }: { prop: HabitatProp }) {
       <rect x="3" y="9" width="2" height="1" fill="#78350f" />
     </svg>
   );
+}
+
+/** 气泡「换摆件」按钮同笔触线稿图标（预告点一下会切到的下一件摆件） */
+function HabitatPropLineIcon({ prop }: { prop: HabitatProp }) {
+  if (prop === "coffee") return <Coffee size={11.5} strokeWidth={1.8} aria-hidden="true" />;
+  if (prop === "sprout") return <Sprout size={11.5} strokeWidth={1.8} aria-hidden="true" />;
+  if (prop === "lamp") return <LampDesk size={11.5} strokeWidth={1.8} aria-hidden="true" />;
+  return <MoonStar size={11.5} strokeWidth={1.8} aria-hidden="true" />;
 }
 
 /**
@@ -280,6 +289,8 @@ export default function ComposerPet({
   });
 
   const prop = manualProp ?? petHabitatProp(new Date().getHours());
+  const nextProp = nextHabitatProp(prop);
+  const nextStyle = toggleComposerPetStyle(style);
   // 平时保持纯像素干净克制，不常驻发光星标；仅 3 连点触发彩蛋时亮起
   const showSparkle = superFocus;
   const crystalColor = effortTone ? BOT_CRYSTAL_BY_TONE[effortTone] : BOT_CRYSTAL_BY_TONE.default;
@@ -321,7 +332,7 @@ export default function ComposerPet({
               }}
               className="ccode-pet-action"
             >
-              <ArrowLeftRight size={11} strokeWidth={1.8} aria-hidden="true" />
+              <MesaBuddyIcon buddyStyle={nextStyle} size={12} strokeWidth={1.8} aria-hidden="true" />
               <span>换{style === "cat" ? "小桌机" : "黑猫"}</span>
             </button>
             {offsetX === 0 && (
@@ -331,9 +342,10 @@ export default function ComposerPet({
                   e.stopPropagation();
                   cycleProp();
                 }}
+                title={`切换到${habitatPropLabel(nextProp)}`}
                 className="ccode-pet-action"
               >
-                <Sparkles size={11} strokeWidth={1.8} aria-hidden="true" />
+                <HabitatPropLineIcon prop={nextProp} />
                 <span>换摆件</span>
               </button>
             )}
