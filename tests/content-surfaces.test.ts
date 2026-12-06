@@ -137,3 +137,91 @@ test("共享页面框架真实渲染：项目与普通画布标记及控件保�
   assert.match(fieldClass, /bg-canvas/);
   assert.doesNotMatch(primaryActionClass + fieldClass, /ccode-well/);
 });
+
+test("PageHeader 单层 42px 顶栏融合：激活时直挂顶栏槽位不留空带，停用时回落页内页头", async () => {
+  const { JSDOM } = await import("jsdom");
+  const bundle = await build({
+    stdin: {
+      contents: `export {createElement, act} from 'react';
+        export {createRoot} from 'react-dom/client';
+        export {PageFrame, PageHeader, TitlebarPageContext} from './src/components/PageFrame';`,
+      resolveDir: fileURLToPath(new URL("../", import.meta.url)), loader: "tsx",
+    },
+    bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic",
+    external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "lucide-react"],
+  });
+  const compiled = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(
+    createRequire(import.meta.url), compiled, compiled.exports,
+  );
+  const { createElement: h, act, createRoot, PageFrame, PageHeader, TitlebarPageContext } = compiled.exports;
+
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div id="ccode-titlebar-chat-title"></div><div id="ccode-titlebar-page-actions"></div><div id="root"></div></body></html>',
+  );
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevAct = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  try {
+    const mount = dom.window.document.getElementById("root")!;
+    const titleSlot = dom.window.document.getElementById("ccode-titlebar-chat-title")!;
+    const actionsSlot = dom.window.document.getElementById("ccode-titlebar-page-actions")!;
+    const root = createRoot(mount);
+
+    await act(async () => {
+      root.render(
+        h(
+          TitlebarPageContext.Provider,
+          { value: true },
+          h(
+            PageFrame,
+            { width: "wide" },
+            h(PageHeader, {
+              title: "专家团",
+              meta: "每个团是一套研究流程",
+              actions: h("button", { type: "button" }, "新建"),
+            }),
+          ),
+        ),
+      );
+    });
+    assert.match(titleSlot.textContent ?? "", /专家团/);
+    assert.match(titleSlot.textContent ?? "", /每个团是一套研究流程/);
+    assert.match(actionsSlot.textContent ?? "", /新建/);
+    assert.equal(mount.querySelector(".ccode-page-header"), null, "已融进顶栏后，页内不再叠第二层页头");
+
+    await act(async () => {
+      root.render(
+        h(
+          TitlebarPageContext.Provider,
+          { value: false },
+          h(
+            PageFrame,
+            { width: "wide" },
+            h(PageHeader, {
+              title: "专家团",
+              meta: "每个团是一套研究流程",
+              actions: h("button", { type: "button" }, "新建"),
+            }),
+          ),
+        ),
+      );
+    });
+    assert.equal(titleSlot.textContent, "", "停用（如隐藏侧栏显灵动岛）时立即撤出顶栏槽位");
+    assert.equal(actionsSlot.textContent, "");
+    assert.ok(mount.querySelector(".ccode-page-header"), "停用时自动回落页内页头");
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else Object.assign(globalThis, { window: prevWindow });
+    if (prevDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else Object.assign(globalThis, { document: prevDocument });
+    if (prevAct === undefined) delete (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+    else Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: prevAct });
+    dom.window.close();
+  }
+});

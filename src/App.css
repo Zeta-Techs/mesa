@@ -2172,11 +2172,25 @@ button.ccode-nav-island-announce:hover {
     opacity 120ms var(--ccode-motion-ease),
     visibility 0s linear 140ms;
 }
-/* 顶栏右侧「全局快捷项 / 待处理」与「当前对话操作（工作概览 / 右侧栏 / ⋯）」之间的细竖线：
-   两侧任一为空时自动隐藏，避免悬空竖线。 */
+/* 顶栏右侧管理页主操作与全局快捷项、以及全局快捷项与当前对话操作之间的细竖线：
+   两侧任一为空时自动隐藏，避免悬空竖线；挂进 42px 顶栏的管理页控件统一收齐为 28px（h-7）。 */
+#ccode-titlebar-page-actions:empty + .ccode-titlebar-page-sep,
+.ccode-titlebar-page-sep:last-child,
+#ccode-titlebar-page-actions:empty + .ccode-titlebar-page-sep + .ccode-titlebar-chat-sep,
 .ccode-titlebar-chat-sep:first-child,
 .ccode-titlebar-chat-sep:has(+ #ccode-titlebar-chat-actions:empty) {
   display: none;
+}
+#ccode-titlebar-page-actions :where(.ccode-action-primary, .ccode-action-secondary, .ccode-action-quiet) {
+  height: 1.75rem;
+  padding-inline: 0.625rem;
+}
+#ccode-titlebar-page-actions :where(button.h-8.w-8) {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+#ccode-titlebar-page-actions input {
+  height: 1.75rem;
 }
 
 /* 首启提示：挂在标题栏下沿一句说明，首次真正展开过或 3.2 秒后消失。

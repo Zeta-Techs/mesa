@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -34,7 +35,7 @@ import ConsultListSection from "../components/ConsultListSection";
 import type { ConsultEvent, ConsultListItem } from "../consult";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import { toast } from "../toast";
-import { IS_WINDOWS } from "../hotkeys";
+import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { useClientOpen } from "../components/ClientOpenDialog";
 import {
   ExternalTerminalDialog,
@@ -115,6 +116,7 @@ import {
   paneOutlineButtonClass,
   rowActionClass,
   InlineNotice,
+  useTitlebarPageSlots,
 } from "../components/PageFrame";
 import type {
   ChatMessageDto,
@@ -1850,8 +1852,90 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
             ? (sessionProjectLabel(filter.path, projectNames, IS_WINDOWS) ?? basename(filter.path))
             : null;
 
+  const titlebarSlots = useTitlebarPageSlots();
+  const portaledHead = Boolean(visible && titlebarSlots.title && titlebarSlots.actions);
+  const titlebarDragAttr = IS_MAC || IS_WINDOWS ? true : undefined;
+
   return (
     <div className="relative flex h-full bg-canvas">
+      {portaledHead &&
+        titlebarSlots.title &&
+        createPortal(
+          <div
+            data-tauri-drag-region={titlebarDragAttr}
+            className="flex h-full min-w-0 flex-1 items-center gap-2.5"
+          >
+            <div
+              data-tauri-drag-region={titlebarDragAttr}
+              className="flex min-w-0 items-baseline gap-2.5"
+            >
+              <h1
+                data-tauri-drag-region={titlebarDragAttr}
+                className="shrink-0 text-sm font-semibold tracking-[-0.01em] text-l1"
+              >
+                对话管理
+              </h1>
+              <span
+                data-tauri-drag-region={titlebarDragAttr}
+                className="truncate text-micro text-l4"
+              >
+                当前 {sessionList.length}
+                {q ? ` · 搜索命中 ${searched.length}` : ""} · 总计 {sessions.length}
+              </span>
+            </div>
+          </div>,
+          titlebarSlots.title,
+        )}
+      {portaledHead &&
+        titlebarSlots.actions &&
+        createPortal(
+          selecting ? (
+            <button
+              type="button"
+              onClick={exitSelectMode}
+              className={paneHeadButtonClass}
+            >
+              完成批量管理
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  openConsult({
+                    projectRoot:
+                      projectScopePath(filter) ??
+                      selected?.projectPath ??
+                      selectedConsult?.projectRoot ??
+                      null,
+                  })
+                }
+                className={paneHeadButtonClass}
+                title="同一个问题请几家 AI 一起看：先各答各的，再互相补充或反驳；只看不改"
+              >
+                <Users size={14} strokeWidth={1.8} aria-hidden="true" />
+                研讨
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className={paneHeadButtonClass}
+                title="从另一台机器导入会话包"
+              >
+                <Download size={14} strokeWidth={1.8} aria-hidden="true" />
+                导入
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelecting(true)}
+                className={paneHeadButtonClass}
+              >
+                批量管理
+              </button>
+            </>
+          ),
+          titlebarSlots.actions,
+        )}
       {/* 会话列表栏（rail2 底；2026-10-29 起可拖宽、宽度记住，借鉴 Claude 设置页左栏）：
           标题/计数 + 次按钮 + 搜索 + 快筛 + 范围 + 会话行 */}
       <PaneNav
@@ -1862,7 +1946,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
         maxWidth={560}
         className={`ccode-sessions-rail ${mobileRailOpen ? "ccode-mobile-rail-open" : ""}`}
       >
-        <div className="shrink-0 px-3 pb-2.5 pt-1">
+        <div className={`shrink-0 px-3 pb-2.5 ${portaledHead ? "pt-2.5" : "pt-1"}`}>
           <button
             type="button"
             className="mb-2 ml-auto flex h-7 items-center rounded-md px-2 text-xs text-l3 hover:bg-hover hover:text-l1 md:hidden"
@@ -1944,7 +2028,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                 )}
               </div>
             </div>
-          ) : (
+          ) : !portaledHead ? (
             // 栏头：与其余管理页 PageHeader 同高同字（h-12、text-lg 粗体 = 工作台「项目」那一档，2026-10-29 用户「页头好像不一样大」）+ 计数，右边中性小按钮
             <div className="flex h-12 items-center justify-between gap-2">
               <div className="flex min-w-0 items-baseline gap-2.5">
@@ -1987,11 +2071,11 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                 </button>
               </div>
             </div>
-          )}
+          ) : null}
           {/* 搜索框：细边 + 放大镜（2026-10-29 借鉴 Claude 设置页，原 inset 底无描边） */}
           <PaneSearch
             inputRef={searchInputRef}
-            className="mt-2"
+            className={portaledHead && !selecting ? "" : "mt-2"}
             placeholder="搜索标题、标签，或对话里说过的话"
             label="搜索对话"
             title={SEARCH_SYNTAX_HINT}

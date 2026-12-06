@@ -1,7 +1,8 @@
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, CircleCheck, CircleX, Info, Search, TriangleAlert, X, createLucideIcon } from "lucide-react";
+import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { splitNoticeText } from "../notice-text";
 import { HoverTip, useHoverTip } from "./HoverTip";
 import { nextTabIndex, tabNavDelta, tabStopIndex } from "../tab-keys";
@@ -32,6 +33,33 @@ export const ChatStopIcon = createLucideIcon("chat-stop", [
   ["rect", { x: "8.5", y: "8.5", width: "7", height: "7", rx: "1", fill: "currentColor", stroke: "none", key: "core" }],
 ]);
 
+/** 单层 42px 顶栏融合开关：由 App.tsx 只对当前可见且未隐藏侧栏（无灵动岛居中）的管理页开启，
+ *  避免后台挂载的隐藏页抢占顶栏槽位，同时让 JSDOM 单测与隐藏侧栏态自动回落页内 PageHeader。 */
+export const TitlebarPageContext = createContext(false);
+
+/** 解析 42px 单层顶栏的标题与页级操作槽位；未启用或无壳层槽位时返回 null 自动回落页内渲染。 */
+export function useTitlebarPageSlots(activeOverride?: boolean): {
+  title: HTMLElement | null;
+  actions: HTMLElement | null;
+} {
+  const ctxActive = useContext(TitlebarPageContext);
+  const active = activeOverride ?? ctxActive;
+  const [slots, setSlots] = useState<{
+    title: HTMLElement | null;
+    actions: HTMLElement | null;
+  }>({ title: null, actions: null });
+  useLayoutEffect(() => {
+    if (!active || typeof document === "undefined") {
+      setSlots((cur) => (cur.title || cur.actions ? { title: null, actions: null } : cur));
+      return;
+    }
+    const title = document.getElementById("ccode-titlebar-chat-title");
+    const actions = document.getElementById("ccode-titlebar-page-actions");
+    setSlots((cur) => (cur.title === title && cur.actions === actions ? cur : { title, actions }));
+  }, [active]);
+  return slots;
+}
+
 export function PageFrame({
   children,
   className = "",
@@ -47,10 +75,11 @@ export function PageFrame({
   /** 占满父级高度。页头留在外面，滚动交给内部区域。 */
   fill?: boolean;
 }) {
+  const inTitlebar = useContext(TitlebarPageContext);
   return (
     <div
       data-surface={surface}
-      className={`ccode-page-frame px-6 pt-1 ${
+      className={`ccode-page-frame px-6 ${inTitlebar ? "pt-3" : "pt-1"} ${
         fill ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "min-h-full pb-6"
       } ${surface === "workspace" ? "bg-rail2" : "bg-canvas"}`}
     >
@@ -101,7 +130,45 @@ export function PageHeader({
   leading?: ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
+  const titlebarSlots = useTitlebarPageSlots();
+  const portaled = Boolean(titlebarSlots.title && (!actions || titlebarSlots.actions));
   useStuckEdge(ref);
+  if (portaled && titlebarSlots.title) {
+    const dragAttr = IS_MAC || IS_WINDOWS ? true : undefined;
+    return (
+      <>
+        {createPortal(
+          <div
+            data-tauri-drag-region={dragAttr}
+            className="flex h-full min-w-0 flex-1 items-center gap-2.5"
+          >
+            {leading}
+            <div
+              data-tauri-drag-region={dragAttr}
+              className="flex min-w-0 items-baseline gap-2.5"
+            >
+              <h1
+                data-tauri-drag-region={dragAttr}
+                className="shrink-0 text-sm font-semibold tracking-[-0.01em] text-l1"
+              >
+                {title}
+              </h1>
+              {meta && (
+                <span
+                  data-tauri-drag-region={dragAttr}
+                  className="truncate text-micro text-l4"
+                >
+                  {meta}
+                </span>
+              )}
+            </div>
+          </div>,
+          titlebarSlots.title,
+        )}
+        {actions && titlebarSlots.actions ? createPortal(actions, titlebarSlots.actions) : null}
+      </>
+    );
+  }
   return (
     <header
       ref={ref}

@@ -64,7 +64,7 @@ import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./component
 import { DoctorDialogHost } from "./components/DoctorDialog";
 import { markCoachTipSeen } from "./coach-tips";
 import { HoverTip, useHoverTip } from "./components/HoverTip";
-import { LoadingRows } from "./components/PageFrame";
+import { LoadingRows, TitlebarPageContext } from "./components/PageFrame";
 import InboxPopover, {
   dismissDevInboxPreviewItems,
   isDevInboxPreviewItem,
@@ -2481,7 +2481,16 @@ function App() {
                 : undefined
             }
             className={`ccode-titlebar flex h-[42px] shrink-0 items-center ${
-              !expandedRail && page === "terminal" ? "border-b border-hairline" : ""
+              !expandedRail &&
+              (page === "terminal" ||
+                page === "workbench" ||
+                page === "sessions" ||
+                page === "profiles" ||
+                page === "skills" ||
+                page === "mcp" ||
+                page === "stats")
+                ? "border-b border-hairline"
+                : ""
             }`}
           >
             <div
@@ -2536,8 +2545,23 @@ function App() {
               data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
               className={`flex h-full min-w-0 flex-1 items-center gap-2 ${
                 expandedRail
-                  ? `pl-4 ${page === "workspaces" ? "bg-rail2" : page === "terminal" ? "bg-chat-canvas" : "bg-canvas"} ${
-                      page === "terminal" ? "border-b border-hairline/40" : ""
+                  ? `${page === "terminal" ? "pl-4" : page === "sessions" ? "pl-3.5" : "pl-6"} ${
+                      page === "workspaces"
+                        ? "bg-rail2"
+                        : page === "terminal"
+                          ? "bg-chat-canvas"
+                          : "bg-canvas"
+                    } ${
+                      page === "sessions"
+                        ? "border-b border-hairline"
+                        : page === "terminal" ||
+                            page === "workbench" ||
+                            page === "profiles" ||
+                            page === "skills" ||
+                            page === "mcp" ||
+                            page === "stats"
+                          ? "border-b border-hairline/40"
+                          : ""
                     }`
                   : "pl-1"
               } ${IS_WINDOWS ? "pr-0" : "pr-3"}`}
@@ -2548,6 +2572,14 @@ function App() {
                 className="ccode-titlebar-side flex h-full min-w-0 flex-1 items-center gap-1.5"
               />
               <div className="ccode-titlebar-side relative z-3 ml-auto flex shrink-0 items-center gap-1">
+                <div
+                  id="ccode-titlebar-page-actions"
+                  className="flex shrink-0 items-center gap-1 empty:hidden"
+                />
+                <span
+                  aria-hidden="true"
+                  className="ccode-titlebar-page-sep mx-0.5 h-3.5 w-px shrink-0 bg-hairline/80"
+                />
                 {chromeHidden && (
                   <TopbarHelpControl
                     open={helpOpen}
@@ -3080,9 +3112,11 @@ function App() {
                 }
               >
                 {visited.has("workbench") && (
-                  <Suspense fallback={<PageLoading />}>
-                    <ExpertTeamsPage visible={page === "workbench"} />
-                  </Suspense>
+                  <TitlebarPageContext.Provider value={page === "workbench" && !chromeHidden}>
+                    <Suspense fallback={<PageLoading />}>
+                      <ExpertTeamsPage visible={page === "workbench"} />
+                    </Suspense>
+                  </TitlebarPageContext.Provider>
                 )}
               </div>
               <WorkbenchApprovalPanel
@@ -3118,9 +3152,11 @@ function App() {
                 }
               >
                 {visited.has("profiles") && (
-                  <Suspense fallback={<PageLoading />}>
-                    <ProfilesPage visible={page === "profiles"} />
-                  </Suspense>
+                  <TitlebarPageContext.Provider value={page === "profiles" && !chromeHidden}>
+                    <Suspense fallback={<PageLoading />}>
+                      <ProfilesPage visible={page === "profiles"} />
+                    </Suspense>
+                  </TitlebarPageContext.Provider>
                 )}
               </div>
               <div className={page === "terminal" ? `h-full${pageQuiet}` : "hidden"}>
@@ -3132,9 +3168,11 @@ function App() {
               </div>
               <div className={page === "sessions" ? "h-full" : "hidden"}>
                 {visited.has("sessions") && (
-                  <Suspense fallback={<PageLoading />}>
-                    <SessionsPage visible={page === "sessions"} />
-                  </Suspense>
+                  <TitlebarPageContext.Provider value={page === "sessions" && !chromeHidden}>
+                    <Suspense fallback={<PageLoading />}>
+                      <SessionsPage visible={page === "sessions"} />
+                    </Suspense>
+                  </TitlebarPageContext.Provider>
                 )}
               </div>
               {/* 研讨页：不在导航里，侧栏课题下的研讨行 / 「去看看」/ 工作台经 showConsult 打开（2026-11-11） */}
@@ -3147,27 +3185,33 @@ function App() {
               </div>
               <div className={page === "skills" ? "h-full" : "hidden"}>
                 {visited.has("skills") && (
-                  <Suspense fallback={<PageLoading />}>
-                    <SkillsPage visible={page === "skills"} />
-                  </Suspense>
+                  <TitlebarPageContext.Provider value={page === "skills" && !chromeHidden}>
+                    <Suspense fallback={<PageLoading />}>
+                      <SkillsPage visible={page === "skills"} />
+                    </Suspense>
+                  </TitlebarPageContext.Provider>
                 )}
               </div>
               <div
                 className={page === "mcp" ? "h-full overflow-auto" : "hidden"}
               >
                 {visited.has("mcp") && (
-                  <Suspense fallback={<PageLoading />}>
-                    <McpPage visible={page === "mcp"} />
-                  </Suspense>
+                  <TitlebarPageContext.Provider value={page === "mcp" && !chromeHidden}>
+                    <Suspense fallback={<PageLoading />}>
+                      <McpPage visible={page === "mcp"} />
+                    </Suspense>
+                  </TitlebarPageContext.Provider>
                 )}
               </div>
               <div
                 className={page === "stats" ? "h-full overflow-auto" : "hidden"}
               >
                 {visited.has("stats") && (
-                  <Suspense fallback={<PageLoading />}>
-                    <StatsPage visible={page === "stats"} />
-                  </Suspense>
+                  <TitlebarPageContext.Provider value={page === "stats" && !chromeHidden}>
+                    <Suspense fallback={<PageLoading />}>
+                      <StatsPage visible={page === "stats"} />
+                    </Suspense>
+                  </TitlebarPageContext.Provider>
                 )}
               </div>
             </main>
