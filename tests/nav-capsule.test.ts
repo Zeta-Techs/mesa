@@ -197,3 +197,11 @@ test("当前页标签是一枚带字的胶囊，不是一枚方图标", () => {
   // 带字后 7px 横内距贴在字上会显挤，需要比导航项宽一点
   assert.match(current[0], /padding:\s*0 9px/);
 });
+
+test("侧栏左下角设置菜单包含连接、技能、MCP 与用量（不漏掉用量页）", () => {
+  const navSrc = readFileSync(new URL("../src/navigation.ts", import.meta.url), "utf8");
+  const appSrc = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(navSrc, /export const RAIL_TOOL_ITEMS[\s\S]*NAV_BOTTOM\.filter\(/);
+  assert.match(navSrc, /\{\s*id:\s*"stats",\s*label:\s*"用量"/);
+  assert.match(appSrc, /const resourceItems = RAIL_TOOL_ITEMS;/);
+});

@@ -122,7 +122,7 @@ import {
   IS_WINDOWS,
 } from "./hotkeys";
 import { NAV_ICONS } from "./navigation-icons";
-import { NAV_GROUPS } from "./navigation";
+import { RAIL_TOOL_ITEMS } from "./navigation";
 import { Modal } from "./components/Modal";
 import { isLightTheme } from "./themes";
 import ProjectTree, { TitlebarProjectChip } from "./components/ProjectTree";
@@ -645,7 +645,7 @@ function RailLauncher({
   const appUpdateVersion = useAppStore((s) => s.appUpdate?.version ?? null);
   const { installing, phase: installPhase, progress: installProgress } = useAppUpdateInstall();
 
-  const resourceItems = NAV_GROUPS.find((g) => g.label === "资源")!.items;
+  const resourceItems = RAIL_TOOL_ITEMS;
   const activeToolItem = resourceItems.find((n) => n.id === page) ?? null;
   const shortcutFor = (id: string): string => {
     if (settings?.hotkeyPageSwitch === false) return "";

@@ -40,3 +40,9 @@ export const NAV_BOTTOM = [
   { id: "stats", label: "用量", Icon: NAV_ICONS.stats },
   { id: "settings", label: "设置", Icon: NAV_ICONS.settings },
 ] as const satisfies readonly NavItem[];
+
+/** 侧栏左下角「设置 / 设置与工具」弹出菜单顶部的工具页：资源三页（连接/技能/MCP）+ 用量（设置本身排在分隔线下方，走悬浮大窗） */
+export const RAIL_TOOL_ITEMS: readonly NavItem[] = [
+  ...NAV_GROUPS.find((g) => g.label === "资源")!.items,
+  ...NAV_BOTTOM.filter((item) => item.id !== "settings"),
+];
