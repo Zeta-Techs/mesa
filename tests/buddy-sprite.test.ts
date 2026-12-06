@@ -16,7 +16,7 @@ import {
 
 const POSES: BuddyPose[] = ["idle", "wave", "think", "happy", "oops", "sleep", "wait", "walkRight", "walkLeft"];
 const VALID_PIXELS = new Set([".", "M", "A", "H", "B", "E"]);
-const VALID_BOT_PIXELS = new Set([".", "O", "P", "D", "H", "S", "K", "B", "W", "A", "E"]);
+const VALID_BOT_PIXELS = new Set([".", "O", "P", "D", "H", "S", "F", "K", "B", "W", "A", "E"]);
 
 test("助手形象默认值是桌角黑猫，支持像素小桌机与精工仪，未知值回落到默认", () => {
   assert.equal(DEFAULT_BUDDY_STYLE, "cat");
