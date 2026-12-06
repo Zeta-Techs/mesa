@@ -187,9 +187,9 @@ function fireHelpNotification(sourceCount: number) {
   });
 }
 
-/** 添加项目：顶上选请谁来做（只要对话 / 研究流程团 / 编程团 / 办公团，2026-12-04 用户「弹框里就选团」），下面名字与位置。
+/** 添加项目：默认建普通项目工作区（输入名字与位置即可），下方折叠可选「同时请入专家团」（2026-12-06 用户拍板）；
  *  path 为 null = 「新建项目」：不弹系统选目录窗，填名字 + 位置（默认「文档」），提交时先建文件夹再走同一套注册；
- *  选了研究流程团就在注册后直接套上那一套（专家团页「用这个团开项目」也开这一个弹框，预选好） */
+ *  选了专家团就在注册后直接套上那一套（专家团页「用这个团开项目」也开这一个弹框，自动展开并预选好） */
 function AddProjectModal({
   path: pickedPath,
   existingMode,
@@ -456,15 +456,6 @@ function AddProjectModal({
     <Modal open title={creating ? "新建项目" : "添加项目"} onClose={onClose} size="md">
       <form onSubmit={submit}>
         <h2 className="sr-only">{creating ? "新建项目" : "添加项目"}</h2>
-        {/* 2026-12-04 用户给参考稿「简约风格」：顶上一排铺满的分段控件选请谁来做、一句说明，下面名字与位置，不写大段说明。
-            文件夹已定了团（档案卡里有）就只写一句照旧 */}
-        {modeLocked ? (
-          <p className="mb-4 text-xs text-l3">这个文件夹已是「{TEAM_CHOICE_LABEL[mode]}」，加进来照旧。</p>
-        ) : (
-          <div className="mb-4">
-            <ProjectTeamPicker mode={mode} onMode={setMode} teams={teams} teamId={teamId} onTeam={setTeamId} />
-          </div>
-        )}
         <input
           className={fieldClass}
           required
@@ -523,6 +514,14 @@ function AddProjectModal({
             {path}
           </p>
         )}
+        {/* 2026-12-06 拍板：新建默认普通项目工作区，下方轻折叠「同时请入专家团」；已有档案卡定过类型则照旧提示 */}
+        <div className="mt-3.5">
+          {modeLocked ? (
+            <p className="text-xs text-l3">这个文件夹已是「{TEAM_CHOICE_LABEL[mode]}」，加进来照旧。</p>
+          ) : (
+            <ProjectTeamPicker mode={mode} onMode={setMode} teams={teams} teamId={teamId} onTeam={setTeamId} />
+          )}
+        </div>
         {error && <NoticeBar tone="err" className="mt-3">{error}</NoticeBar>}
         <div className="mt-5 flex items-center justify-end gap-2">
           {creating && !createdPath && onPickExisting && (
@@ -3644,7 +3643,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                   ? tail
                     ? `已添加为科研项目${tail}`
                     : null
-                  : `已添加，请进了「${TEAM_CHOICE_LABEL[mode]}」${tail}`;
+                  : `已添加为「${TEAM_CHOICE_LABEL[mode]}」${tail}`;
             setNotice(notice);
             if (appliedTeam) {
               // 套上了流程：落到项目群页签（同 TemplatePickModal 套用后）

@@ -177,16 +177,20 @@ test("统一项目设置抽屉：四段式结构、就地重命名与改简介�
     await act(async () => buttonByText("打开文件夹").click());
     assert.deepEqual(revealed, ["/Users/me/mesa"]);
 
-    // 4. 切换项目类型：还没步骤的项目选专家团先去专家团页挑团，不改档案卡
+    // 4. 切换项目类型：老代码项目只保留自身+普通项目+专家团，不主动推日常工作；没步骤选专家团先去挑团
+    const typeTabsBefore = [...host.querySelectorAll('[aria-label="基本信息"] [role="tab"]')].map((t) => t.textContent?.trim());
+    assert.deepEqual(typeTabsBefore, ["普通项目", "专家团", "代码项目"]);
     await act(async () => buttonByText("专家团").click());
     assert.ok(!ipcCalls.some((c) => c.cmd === "set_work_mode"), "没步骤时不直接写 research");
     assert.deepEqual(teamTargets, [{ path: "/Users/me/mesa", name: "Mesa Desktop" }]);
     assert.deepEqual(pages, ["workbench"]);
     assert.equal(closed, 1, "去专家团页时收起抽屉");
-    // 代码项目 -> 日常工作直接写 work_mode
-    await act(async () => buttonByText("日常工作").click());
-    assert.ok(ipcCalls.some((c) => c.cmd === "set_work_mode" && c.args.mode === "office"));
-    assert.match(host.textContent!, /项目简介/);
+    // 代码项目 -> 普通项目经确认后写 chat，切换后不再露出代码项目
+    await act(async () => buttonByText("普通项目").click());
+    await act(async () => buttonByText("改成普通项目").click());
+    assert.ok(ipcCalls.some((c) => c.cmd === "set_work_mode" && c.args.mode === "chat"));
+    const typeTabsAfter = [...host.querySelectorAll('[aria-label="基本信息"] [role="tab"]')].map((t) => t.textContent?.trim());
+    assert.deepEqual(typeTabsAfter, ["普通项目", "专家团"]);
     assert.ok(bumped >= 3);
 
     // 5. 新对话附带项目背景：单开关 + 预览全文

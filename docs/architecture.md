@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-06 · 新建项目默认普通项目工作区、按需折叠请专家团（暂不再主动露出代码项目与日常工作）
+
+用户走查专家团时指出 Mesa 当前尚未重点打磨编程与日常工作两种模式，新建项目时不应强制用户在 4 种模式间做选择，拍板按推荐收敛：① `WorkspacesPage.tsx` 的新建/添加项目弹窗去掉顶部四格项目类型栏，改为直接输入项目名与位置创建**普通项目**（`project-kind.ts` 的 `TEAM_CHOICE_LABEL.chat` 由「只要对话」改称「普通项目」），路径下方只留轻折叠入口 `ProjectTeamPicker`（「同时请入专家团」，默认收起；点开或从专家团页「用这个团开项目」进入时自动展开选流程并支持点「先不用」退回）；② `ProjectSettingsDrawer.tsx` 的「项目类型」默认只呈现「普通项目 / 专家团」两项，仅当当前项目本身已是老的 `coding` / `office` 项目时在末尾动态保留其自身选项（可照常打开并随时切回普通项目或请专家团），底层 `work_mode` 与编程/目标页代码暂不动以便后续重启。
+
 ### 2026-12-06 · 新对话界面升级：极简地平光晕 + 科研概览卡 + 方案 A 微光单排框 + 方案 B 星尘滑块 + 互动栖息宠物
 
 经多轮 HTML 原型与真机截图复审后用户拍板落地：① 新对话空态背景选用纯光学**极简地平光晕**（`newChatHorizon`，深浅主题分别校准，开聊即卸载；否决程序化绘制的国风具象图案），问候行与可折叠**科研概览卡**（`NewChatOverviewCard.tsx` + `new-chat-overview.ts`，`max-w-[40rem]`，含概览/模型/配额三标签、严守 Mesa 单色阶 `var(--color-heat-N, var(--heat-N))` 的 26 周紧凑热力图与学术/名著用量换算，直连 `get_usage_stats` / `usage_activity` / `plan_quota_overview` / `gateway_balance_overview`，并支持点击有记录方块经 `usage_day_detail` 行内展开带官方图标 `AgentMark` 的当日对话列表，点选活会话直接走 `openConversation` 进聊天页、本地文件缺失时才回落对话管理页）在上方滚区居中舒展并留足底距，输入框稳稳落底，避免展开当日对话与宠物相撞（收起概览时恢复经典居中）；② 输入框保留既有单排紧凑布局、顶沿 64 格光学刻度尺与框下左右控件行，保持 100% 实心哑光 `var(--color-composer)` 与干净锐利 1px 中性细边（不加毛玻璃透雾、不加彩色边框或额外高光线，聚焦清晰提亮）；③ `ChatModelMenu.tsx` 合并为一屏展示无外框轻底 Agent/配置行、滚动模型列表与去内框线分隔的底部**方案 B 随档位变色星簇滑块**（`effortTone` 五档：中性 → 青绿 → 星蓝 → 靛紫 → 星尘紫粉，SVG 有机十字星簇随档递增；不支持手动选档的自动模型或不可切换态改展同高 `AutoEffortCrystal` **折射石英自动晶柱**；底部「换 Agent」图标替换为清晰 `ArrowLeftRight` 并附行内「下一句接力」轻提示；上下文详情浮层暂维持既有圆环形态不做试管）；④ `buddy-sprite.ts` 新增 11×11 **像素小桌机**（`bot`），新建 `ComposerPet.tsx` / `composer-pet.ts` 挂于输入框右上沿边（用户拍板暂只保留**单只**纯像素宠物不叠叠乐、禁用发糊背光雾与 `drop-shadow` 发光滤镜及常驻星标，`MesaBuddy` 新增 `tight` 模式抵消底部空行让脚严丝合缝坐在框沿，`crystalColor` / `auroraPhase` 实现小桌机晶体随思考档位变色及 1.8s 连点三下彩蛋；气泡升级为带定位尖角与图标胶囊操作行的实心迷你气泡，支持悬停暂停自动收起、点空白/Esc 立刻关闭、点击桌角微摆件轮换道具及拖回右角 16px 磁吸归零）；`settings.rs` 扩展 `buddy_style` 含 `bot` 并新增 `new_chat_horizon` / `composer_pet` / `new_chat_overview`（均默认开）。

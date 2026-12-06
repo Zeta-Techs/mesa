@@ -93,7 +93,7 @@ test("buildPackTeam：任务包转换为专家团视图，统计要你定事项�
 test("NO_PIPELINE_CARDS 与 sanitizeProjectDirName", () => {
   assert.deepEqual(
     NO_PIPELINE_CARDS.map((c) => c.title),
-    ["编程团", "办公团", "只要对话"],
+    ["代码项目", "日常工作", "普通项目"],
   );
   assert.equal(sanitizeProjectDirName("  综述: 2026/HER?  "), "综述- 2026-HER-");
 });

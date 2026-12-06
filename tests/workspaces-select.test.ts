@@ -486,9 +486,9 @@ test("常规刷新跳过其他老项目已保存的工作区，切到该项目�
   }
 });
 
-// 2026-12-04 用户「弹框里就选团」：新建项目弹框顶上一排「请谁来做」，选研究流程团再挑哪一套，建好直接套上；
-// 专家团页「用这个团开项目」也开这一个弹框（请求带 teamId 预选）
-test("新建项目弹框：顶上选请谁来做，研究流程团建好直接套上所选那一套并落到项目群；只要对话不套流程", async () => {
+// 2026-12-06 用户拍板：新建项目默认建普通项目工作区，下方折叠可选「同时请入专家团」，不再主动露出代码项目/日常工作；
+// 专家团页「用这个团开项目」也开这一个弹框（请求带 teamId，自动展开并预选）
+test("新建项目弹框：默认普通项目轻折叠专家团，从专家团页进来自动展开并直接套上所选流程", async () => {
   const ui = await harness();
   const calls: Array<{ cmd: string; args: any }> = [];
   let projList: any[] = [];
@@ -532,17 +532,16 @@ test("新建项目弹框：顶上选请谁来做，研究流程团建好直接�
       ui.root.render(ui.createElement(ui.WorkspacesPage, { visible: true }));
     });
 
-    // 专家团页「用这个团开项目」带着那一套过来
+    // 专家团页「用这个团开项目」带着那一套过来：自动展开并预选，不露出代码项目/日常工作
     await ui.act(async () => {
       ui.useAppStore.getState().setNewProjectOpenReq({ token: 1, workMode: "research", teamId: "builtin:research-paper" });
     });
     await flush();
-    const tabs = Array.from(doc.querySelectorAll('[aria-label="项目类型"] [role="tab"]')).map((t) => t.textContent);
-    assert.deepEqual(tabs, ["只要对话", "专家团", "代码项目", "日常工作"]);
-    assert.equal(doc.querySelector('[aria-label="项目类型"] [aria-selected="true"]')?.textContent, "专家团");
-    assert.ok(text().includes("流程"), "专家团多一行挑哪一套");
-    assert.match(text(), /\d+ 位专家：.+ → .+；项目页是项目群。/);
-    assert.ok(!text().includes("之后到专家团页请一个团进来"), "不再让人建完再去专家团页");
+    assert.ok(doc.querySelector('[aria-label="专家团选择"]'), "带团进来默认展开专家团选择");
+    assert.ok(!text().includes("代码项目"), "新建弹窗不再主动露出代码项目");
+    assert.ok(!text().includes("日常工作"), "新建弹窗不再主动露出日常工作");
+    assert.ok(text().includes("流程"), "专家团展开后可见选流程");
+    assert.match(text(), /\d+ 位专家：.+ → .+；建好后进入项目群。/);
     await typeName("电催化论文");
     await ui.act(async () => button("创建").click());
     await flush();
@@ -558,15 +557,25 @@ test("新建项目弹框：顶上选请谁来做，研究流程团建好直接�
       "落到项目群页签",
     );
 
-    // 默认是只要对话：不套流程
+    // 默认新建是普通项目工作区：专家团收起为一行轻入口，可展开再点「先不用」收回
     calls.length = 0;
     await ui.act(async () => {
       ui.useAppStore.getState().setNewProjectOpenReq({ token: 2 });
     });
     await flush();
-    assert.equal(doc.querySelector('[aria-label="项目类型"] [aria-selected="true"]')?.textContent, "只要对话");
-    assert.ok(text().includes("只装对话的文件夹，没有项目页"));
+    assert.ok(!doc.querySelector('[aria-label="专家团选择"]'), "默认收起专家团选择");
     assert.ok(!doc.querySelector('[aria-label="哪一套研究流程"]'));
+    assert.ok(text().includes("同时请入专家团"), "保留轻量折叠入口");
+    assert.ok(!text().includes("代码项目") && !text().includes("日常工作"));
+
+    const expandBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("同时请入专家团"),
+    ) as HTMLButtonElement;
+    await ui.act(async () => expandBtn.click());
+    assert.ok(doc.querySelector('[aria-label="专家团选择"]'), "点击后展开选专家团");
+    await ui.act(async () => button("先不用").click());
+    assert.ok(!doc.querySelector('[aria-label="专家团选择"]'), "点先不用退回普通项目");
+
     await typeName("随便聊聊");
     await ui.act(async () => button("创建").click());
     await flush();

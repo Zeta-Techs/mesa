@@ -81,8 +81,8 @@ export const NO_PIPELINE_CARDS: readonly NoPipelineCardDef[] = [
   {
     id: "chat",
     workMode: "chat",
-    title: "只要对话",
-    hint: "只装对话的文件夹，没有项目页；以后想请专家团随时可请",
+    title: "普通项目",
+    hint: "普通项目工作区，只放文件夹与对话；有需要随时可以请专家团",
   },
 ];
 

@@ -22,10 +22,18 @@ import { pathKey } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
 import type { AcceptanceLogEntryDto, ProjectConfigReadDto } from "../types";
 
-/** 「专家团」一行（附录 B，取代原「工作方式」）：只要对话 / 研究流程团 / 编程团 / 办公团 */
-const TEAM_ITEMS: readonly { id: TeamChoice; label: string }[] = (
-  ["chat", "research", "coding", "office"] as const
-).map((id) => ({ id, label: TEAM_CHOICE_LABEL[id] }));
+/**
+ * 「项目类型」一行（2026-12-06 用户拍板）：
+ * 默认只露出「普通项目 / 专家团」两项，不再主动推编程与日常工作模式；
+ * 已是代码项目或日常工作的老项目保留自身选项在末尾，方便识别与随时切回普通项目。
+ */
+function teamItemsFor(current: TeamChoice): readonly { id: TeamChoice; label: string }[] {
+  const order: TeamChoice[] =
+    current === "coding" || current === "office"
+      ? ["chat", "research", current]
+      : ["chat", "research"];
+  return order.map((id) => ({ id, label: TEAM_CHOICE_LABEL[id] }));
+}
 
 /** 侧栏现算的归类 → 这一行亮哪一格；记过目标的老科研项目按办公团显示 */
 function teamOfKind(kind: ProjectKind | undefined, rawMode: string | null | undefined): TeamChoice {
@@ -401,8 +409,8 @@ function SettingsBasicSection({
       if (
         next === "chat" &&
         !(await confirmDialog(
-          "改成「只要对话」后这个项目不再有项目页，侧栏只列对话；步骤、目标和文件都原样保留，以后随时可切回。继续？",
-          { confirmText: "改成只要对话" },
+          "改成「普通项目」后这个项目不再有项目页，侧栏只列对话；步骤、目标和文件都原样保留，以后随时可再请专家团。继续？",
+          { confirmText: "改成普通项目" },
         ))
       ) {
         return;
@@ -560,7 +568,7 @@ function SettingsBasicSection({
           <span className="w-20 shrink-0 text-xs text-l3">项目类型</span>
           <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
             <SegTabs<TeamChoice>
-              items={TEAM_ITEMS}
+              items={teamItemsFor(team)}
               value={team}
               onChange={(next) => void changeTeam(next)}
               variant="boxed"
