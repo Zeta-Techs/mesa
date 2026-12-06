@@ -353,7 +353,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
   }
 
   return (
-    <PageFrame width="wide">
+    <PageFrame width="wide" fill>
       <PageHeader
         title="专家团"
         meta="每个团是一套研究流程，每一步一位负责人；用进项目，就是这个项目群的成员"
@@ -363,7 +363,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       {projectPaths.length === 0 && (
         <div
           aria-label="首次使用引导"
-          className="ccode-well mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cta-bd/30 px-4 py-3 text-xs"
+          className="ccode-well mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-cta-bd/30 px-4 py-3 text-xs"
         >
           <p className="text-l1">
             先有一个项目——一个放资料和成果的文件夹。挑下方一套专家团直接建项目，或者建一个空项目。
@@ -380,25 +380,25 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       )}
 
       {teamTarget && (
-        <NoticeBar className="mb-4" onDismiss={() => setTeamTarget(null)}>
+        <NoticeBar className="mb-4 shrink-0" onDismiss={() => setTeamTarget(null)}>
           正在给「{teamTarget.name}」请专家团：点左边的团查看成员，在右栏底部点「请进「{teamTarget.name}」」。不请就关掉这条，项目照旧。
         </NoticeBar>
       )}
 
       {error && (
-        <NoticeBar tone="err" className="mb-4" onDismiss={() => setError(null)}>
+        <NoticeBar tone="err" className="mb-4 shrink-0" onDismiss={() => setError(null)}>
           {error}
         </NoticeBar>
       )}
       {notice && (
-        <NoticeBar className="mb-4" onDismiss={() => setNotice(null)}>
+        <NoticeBar className="mb-4 shrink-0" onDismiss={() => setNotice(null)}>
           {notice}
         </NoticeBar>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col items-stretch gap-5 lg:flex-row lg:items-start">
-        {/* 左列：双列紧凑内置团 + 我的团 + 不套流程 */}
-        <div className="min-w-0 flex-1 space-y-6">
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-5 lg:flex-row lg:overflow-hidden lg:pb-0">
+        {/* 左列：独立滚动的双列内置团（3×2）+ 我的团；留 2px 内边距防选中外环被滚动盒裁边 */}
+        <div className="ccode-team-list-col min-w-0 flex-1 space-y-6 px-0.5 pt-0.5 lg:min-h-0 lg:overflow-y-auto lg:pb-6 lg:pr-1">
           {/* 1. 内置 6 团 */}
           <section aria-label="内置专家团">
             <div className="mb-2.5 flex items-baseline justify-between gap-2">
@@ -515,22 +515,18 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           </section>
         </div>
 
-        {/* 右栏：常驻团档案（取消 60vh 硬截断，随视口自然铺满，主操作统一固定在底部） */}
+        {/* 右栏：常驻团档案，宽屏自然填满页头以下视口高度、内部独立滚动，主操作始终稳贴底边 */}
         {selectedTeam && (
-          <div className="flex w-full shrink-0 flex-col lg:sticky lg:top-14 lg:w-[340px] xl:w-[390px]">
-            <div className="mb-2.5 flex items-baseline justify-between gap-2">
+          <div className="flex w-full shrink-0 flex-col pt-0.5 lg:h-full lg:min-h-0 lg:w-[350px] lg:pb-5 xl:w-[396px]">
+            <div className="mb-2.5 flex shrink-0 items-baseline justify-between gap-2">
               <h2 className="text-micro font-medium text-l3">团档案</h2>
               <span className="text-micro text-l4">
-                {selectedTeam.source === "pack"
-                  ? "自定义版本"
-                  : selectedTeam.fieldTested
-                    ? "已跑通实测"
-                    : "尚未全流程实测"}
+                {selectedTeam.source === "pack" ? "自定义版本" : "内置研究团"}
               </span>
             </div>
             <aside
               aria-label={`${selectedTeam.name} 团档案`}
-              className="ccode-well flex flex-col overflow-hidden rounded-xl border border-hairline text-xs lg:max-h-[calc(100vh-8.25rem)]"
+              className="ccode-well flex flex-col overflow-hidden rounded-xl border border-hairline text-xs lg:min-h-0 lg:flex-1"
             >
               {/* 档案头部：简洁不重复左卡，放另存为、三栏概览与投稿/返修开关 */}
               <div className="shrink-0 border-b border-hairline p-4 pb-3.5">
@@ -782,8 +778,8 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                             key={line}
                             className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3"
                           >
-                            <dt className="shrink-0 font-medium text-l1 sm:w-24">{f.q}</dt>
-                            <dd className="min-w-0 flex-1 leading-4 text-l3">
+                            <dt className="shrink-0 font-medium text-l1 sm:w-28">{f.q}</dt>
+                            <dd className="min-w-0 flex-1 leading-5 text-l3">
                               {f.options ? f.options.join(" · ") : f.hint}
                             </dd>
                           </div>

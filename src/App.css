@@ -1429,11 +1429,19 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   border-color: var(--color-cta-bd);
   color: var(--color-cta-text);
 }
-/* 专家团页方向 A：双列紧凑自适应网格（左栏宽够约 480px 自动两列，窄屏平滑回落单列）与选中态柔亮描边 */
+/* 专家团页左栏容器与双列团卡：宽屏封顶两列（3×2），避免 3 列挤压截断团名、接力链与底部计数；容器不足 500px 平滑回落单列 */
+.ccode-team-list-col {
+  container-type: inline-size;
+}
 .ccode-team-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
+}
+@container (max-width: 500px) {
+  .ccode-team-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .ccode-team-card-sel {
   border-color: var(--color-cta-bd);

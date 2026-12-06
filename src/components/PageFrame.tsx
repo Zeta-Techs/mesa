@@ -105,7 +105,7 @@ export function PageHeader({
   return (
     <header
       ref={ref}
-      className="ccode-page-header sticky top-0 z-20 mb-4 flex h-12 items-center justify-between gap-4"
+      className="ccode-page-header sticky top-0 z-20 mb-4 flex h-12 shrink-0 items-center justify-between gap-4"
     >
       <div className="flex min-w-0 items-center gap-2.5">
         {leading}

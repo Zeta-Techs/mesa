@@ -3076,7 +3076,7 @@ function App() {
                   由项目页消费选分组，与收件箱/对话页跳转同一条链） */}
               <div
                 className={
-                  page === "workbench" ? "h-full overflow-auto" : "hidden"
+                  page === "workbench" ? "flex h-full flex-col overflow-hidden" : "hidden"
                 }
               >
                 {visited.has("workbench") && (
