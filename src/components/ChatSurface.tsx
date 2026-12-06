@@ -2432,8 +2432,17 @@ export default function ChatSurface({
         <div className="flex min-h-full flex-col px-4">
         <div className="ccode-chat-column mx-auto flex w-full flex-1 flex-col pb-6 pt-8">
           {emptyLayout && (
-            // 空态问候 + 可折叠科研概览卡（2026-12-06 用户拍板）
-            <div ref={greetRef} className="mx-auto mt-auto flex w-full max-w-[45rem] flex-col gap-3.5 pb-4">
+            // 空态问候 + 可折叠科研概览卡（2026-12-06 用户拍板）：
+            // 有概览卡时居中舒展在上方主区并留足底距，输入框稳稳落底、宠物绝不与概览卡相撞；
+            // 收起概览卡时保持经典垂直居中空态
+            <div
+              ref={greetRef}
+              className={`mx-auto flex w-full flex-col gap-3 ${
+                showOverviewCard
+                  ? "my-auto max-w-[40rem] pb-12 pt-2"
+                  : "mt-auto max-w-[45rem] pb-5"
+              }`}
+            >
               <div className="flex items-center justify-between gap-3 px-1">
                 <div className="flex items-baseline gap-3 text-xl font-medium tracking-tight text-l1">
                   <MesaMark
@@ -3027,10 +3036,11 @@ export default function ChatSurface({
         effortTone={activeEffortTone}
       />
       {emptyLayout && (
-        // 输入框后面同一层级渲染，切出空态时输入框不重挂载（已输入的字、焦点都在）
+        // 输入框后面同一层级渲染，切出空态时输入框不重挂载（已输入的字、焦点都在）；
+        // 概览卡展开时输入框稳稳贴近底部留出上方大气呼吸距，收起概览卡时恢复经典居中
         <div
           ref={startRef}
-          className={`relative z-10 min-h-0 overflow-auto ${showOverviewCard ? "flex-[0.28_1_0]" : "flex-1"}`}
+          className={`relative z-10 min-h-0 overflow-auto ${showOverviewCard ? "shrink-0 pb-2" : "flex-1"}`}
         >
           <div className="mx-auto w-full max-w-[45rem] px-4">
             <ChatEmptyStart

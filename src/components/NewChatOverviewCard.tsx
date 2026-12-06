@@ -231,7 +231,7 @@ export default function NewChatOverviewCard() {
     <section
       data-new-chat-overview="1"
       aria-label="科研用量概览"
-      className="ccode-overview-card mx-auto w-full max-w-[45rem]"
+      className="ccode-overview-card mx-auto w-full max-w-[40rem]"
     >
       {/* 卡头：左三标签，右时间窗 + 完整用量入口 */}
       <div className="flex flex-wrap items-center justify-between gap-2">

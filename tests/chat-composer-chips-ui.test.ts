@@ -2956,7 +2956,7 @@ test("输入框方案 A 精工微光与栖息互动宠物：点戳冒泡、连�
     assert.equal(ui.el.querySelectorAll("[data-composer-pet='1']").length, 1, "只挂载一只栖息宠物");
     assert.equal(pet.getAttribute("data-pet-style"), "cat");
     assert.equal(pet.getAttribute("data-effort-tone"), "extra");
-    assert.ok(pet.querySelector(".ccode-pet-halo"), "单宠背后带柔和光学背晕");
+    assert.equal(pet.querySelector(".ccode-pet-halo"), null, "单宠保持纯像素锐利，不叠加发糊背光雾");
     assert.equal(pet.hasAttribute("data-yielding"), false);
 
     // 切到小桌机时，头顶晶体颜色跟随思考档位联动变色

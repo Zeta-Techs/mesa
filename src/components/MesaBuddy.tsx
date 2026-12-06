@@ -55,6 +55,7 @@ export default function MesaBuddy({
   buddyStyle,
   crystalColor = null,
   auroraPhase = null,
+  tight = false,
 }: {
   size?: number;
   pose?: BuddyPose;
@@ -69,6 +70,8 @@ export default function MesaBuddy({
   crystalColor?: string | null;
   /** 连点触发极光共振彩蛋时的逐帧相位（仅作用于猫身/机身，保留眼神清晰） */
   auroraPhase?: number | null;
+  /** 贴底紧致模式（输入框沿边宠物用：去掉外层正方形上下留白，让像素脚严丝合缝坐在框边上） */
+  tight?: boolean;
 }) {
   const storeStyle = useAppStore((s) => s.settings?.buddyStyle);
   const style = normalizeBuddyStyle(buddyStyle ?? storeStyle);
@@ -154,10 +157,10 @@ export default function MesaBuddy({
             : "项目助手桌角黑猫"
       }
       onClick={pokeable ? () => setPoke((n) => n + 1) : undefined}
-      style={{ width: size, height: size }}
-      className={`inline-flex shrink-0 select-none items-center justify-center ${
-        pokeable ? "cursor-pointer" : ""
-      } ${className}`}
+      style={tight ? { width: size } : { width: size, height: size }}
+      className={`inline-flex shrink-0 select-none ${
+        tight ? "items-end justify-center" : "items-center justify-center"
+      } ${pokeable ? "cursor-pointer" : ""} ${className}`}
     >
       {visual}
     </span>

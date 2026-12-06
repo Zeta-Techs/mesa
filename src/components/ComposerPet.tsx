@@ -230,7 +230,8 @@ export default function ComposerPet({
   });
 
   const prop = petHabitatProp(new Date().getHours());
-  const showSparkle = superFocus || effortHigh;
+  // 平时保持纯像素干净克制，不常驻发光星标；仅 3 连点触发彩蛋时亮起
+  const showSparkle = superFocus;
   const crystalColor = effortTone ? BOT_CRYSTAL_BY_TONE[effortTone] : BOT_CRYSTAL_BY_TONE.default;
 
   return (
@@ -356,7 +357,6 @@ export default function ComposerPet({
           setDraggingDir(null);
         }}
       >
-        <span aria-hidden="true" className="ccode-pet-halo" />
         {showSparkle && (
           <span aria-hidden="true" className="ccode-pet-sparkle">
             ✦
@@ -373,11 +373,12 @@ export default function ComposerPet({
           </span>
         )}
         <MesaBuddy
-          size={style === "cat" ? 38 : 32}
+          size={style === "cat" ? 36 : 30}
           pose={pose}
           buddyStyle={style}
           crystalColor={crystalColor}
           auroraPhase={auroraPhase}
+          tight
           motion="lively"
           pokeable={false}
         />
