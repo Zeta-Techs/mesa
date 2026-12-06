@@ -2213,6 +2213,17 @@ button.ccode-nav-island-announce:hover {
 #ccode-titlebar-page-actions input {
   height: 1.75rem;
 }
+/* 项目页融进 42px 顶栏时的页签分段器（项目群 / 文件 / 定时任务 / 成员）紧凑对齐 30px，与左右 28px 图标齐平不挤顶底 */
+#ccode-titlebar-chat-title .ccode-seg-boxed {
+  padding: 2px;
+  border-radius: 8px;
+}
+#ccode-titlebar-chat-title .ccode-seg-boxed-item {
+  height: 1.5rem;
+  padding-inline: 0.55rem;
+  border-radius: 6px;
+  font-size: var(--text-xs);
+}
 
 /* 首启提示：挂在标题栏下沿一句说明，首次真正展开过或 3.2 秒后消失。
    岛已收进栏内，提示不能再按岛底边定位（那会盖住栏里的岛），改按栏高往下让 6px。

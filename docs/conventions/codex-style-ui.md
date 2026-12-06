@@ -93,7 +93,7 @@ Mesa
 ### 3.1 窗口与顶栏
 
 - **单层 42px 一体化顶栏（2026-12-04 方案 C 升级，2026-12-06 推广至全站管理页）**：`--ccode-titlebar-h` 为 `42px`。侧栏展开时，顶栏按侧栏宽度 `railWidth` 左右无缝分色：左半属侧栏玻璃区（带 `border-r border-hairline`，放红绿灯让位 + 侧栏切换 + 搜索放大镜；Mac 窗口态两钮靠侧栏右缘，全屏时系统收起红绿灯、两钮改靠左，左上角不留空），右半铺主画布色（`bg-canvas`，项目页为 `bg-rail2`，运行页为 `bg-chat-canvas`），消除旧版「42px 空白窗口顶栏 + 页内第二层页头」双层堆叠。
-- 运行页当前对话标题与右上 3 枚工具图标经 `#ccode-titlebar-chat-title`、`#ccode-titlebar-chat-actions` 挂进顶栏；**专家团、对话管理、连接、技能、MCP、用量** 六张管理页亦通过 `TitlebarPageContext` 经 `#ccode-titlebar-chat-title` 与 `#ccode-titlebar-page-actions`（置于全局快捷图标左侧并自动以细竖线分隔、统一 28px 齐高）直接融进同一条 42px 顶栏，侧栏完全隐藏显灵动岛时自动回落页内页头不冲突。
+- 运行页当前对话标题与右上 3 枚工具图标经 `#ccode-titlebar-chat-title`、`#ccode-titlebar-chat-actions` 挂进顶栏；**项目页（项目群 / 编程 / 目标 / 文件 / 定时任务 / 成员，展开侧栏时）**以及 **专家团、对话管理、连接、技能、MCP、用量** 全部通过 `TitlebarPageContext` 经 `#ccode-titlebar-chat-title` 与 `#ccode-titlebar-page-actions`（置于全局快捷图标左侧并自动以细竖线分隔、统一 28px/30px 齐高）直接融进同一条 42px 顶栏，侧栏收成图标（显项目芯片）或完全隐藏（显灵动岛）时自动回落页内页头不冲突。
 - Windows（2026-10-19 起）与 macOS 同构：Rust setup 里 `set_decorations(false)` 去掉原生标题栏，标题栏 `data-tauri-drag-region` 自绘拖拽，最小化/最大化/关闭（`WindowControls`）紧贴命令面板/待处理右侧、标题栏右内边距为 0；覆盖层 ReaderOverlay 盖住标题栏，自己的顶栏必须再挂一份窗口按钮。新增能盖住标题栏的全屏不透明层同理。Linux 仍用原生标题栏。
 - 顶栏不放假输入框，不重复放一个搜索框。
 - 侧栏完全隐藏时，顶栏左侧显示当前项目和运行状态芯片，右侧在快捷图标左侧保留 **帮助** 问号图标（有新版本或安装中时相邻露出更新胶囊并实时同步进度）；侧栏展开或收成图标时，帮助与更新统一收进左下角 **Mesa** 单入口与弹出菜单，顶栏右端展示可自定义的 `size-7` 纯图标快捷操作组（`TopbarQuickActions`，默认露出从手机添加 / 问项目助手 / 命令面板，支持在 6 项内自由开关、排序或全关）与有待办时才露出的 `待处理 N`，两者与运行页对话操作（`#ccode-titlebar-chat-actions`）之间以细竖线 `.ccode-titlebar-chat-sep` 自动分隔（任一侧为空时隐藏）；顶栏全部控件统一 `h-7`（28px）水平齐平。

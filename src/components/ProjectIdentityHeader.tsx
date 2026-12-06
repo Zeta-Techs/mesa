@@ -9,6 +9,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type Ref } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "../toast";
 import { invoke } from "@tauri-apps/api/core";
 import ContextMenu from "./ContextMenu";
@@ -17,9 +18,10 @@ import { HoverTip, useHoverTip } from "./HoverTip";
 import {
   compactFieldClass,
   inlineActionClass,
+  useTitlebarPageSlots,
 } from "./PageFrame";
 import { abbrevHome, pathKey, samePath } from "../path-utils";
-import { IS_WINDOWS } from "../hotkeys";
+import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { normalizeWorkMode, WORK_MODE_LABEL, headerShowsTopic } from "../work-mode";
 import type { ProjectConfigDto, ProjectConfigReadDto, ProjectDto } from "../types";
 
@@ -190,274 +192,333 @@ export default function ProjectIdentityHeader({
     }
   }
 
-  return (
-    <header className={`ccode-page-header sticky top-0 z-20 py-1.5 ${tabsSlotRef ? "mb-3" : "mb-4"}`}>
-      {/* 窄窗放不下时页签整段折到下一行（槽位最窄 = 页签本身宽），不压扁也不盖住右边按钮 */}
-      <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        {renaming ? (
-          <form onSubmit={submitRename} className="flex min-w-0 items-center gap-1">
-            <input
-              className={compactFieldClass}
-              value={nameDraft}
-              onChange={(event) => setNameDraft(event.target.value)}
-              autoFocus
-              required
-            />
-            <button type="submit" className={inlineActionClass}>
-              确定
-            </button>
-            <button
-              type="button"
-              className={inlineActionClass}
-              onClick={() => setRenaming(false)}
-            >
-              取消
-            </button>
-          </form>
-        ) : (
-          <h1
-            className="shrink-0 text-xl font-semibold tracking-tight text-l1"
-            title={tabsSlotRef ? abbrevHome(repoPath, homeDir, IS_WINDOWS) : undefined}
-          >
-            {displayName}
-          </h1>
-        )}
-        {registered && (
-          <span className="shrink-0 rounded-full bg-strip px-2 py-0.5 text-micro text-l2">
-            {WORK_MODE_LABEL[workMode]}
-          </span>
-        )}
-        {showTopic &&
-          (topicText && !topicDuplicatesTitle ? (
-            <>
-              <button
-                ref={topicBtnRef}
-                type="button"
-                className={`min-w-0 truncate text-left text-sm text-l3 hover:text-l1 ${tabsSlotRef ? "max-w-[12rem]" : "max-w-[16rem]"}`}
-                onMouseEnter={topicTip.show}
-                onMouseLeave={topicTip.hide}
-                onFocus={topicTip.show}
-                onBlur={topicTip.hide}
-                onClick={() => {
-                  topicTip.hide();
-                  setTopicDraft(topicText);
-                  setEditingTopic(true);
-                }}
-              >
-                {topicText}
-              </button>
-              <HoverTip tip={topicTip.tip} text={`${topicText}\n点击编辑课题主题`} />
-            </>
-          ) : topicDuplicatesTitle ? (
-            <>
-              <button
-                ref={topicBtnRef}
-                type="button"
-                onMouseEnter={topicTip.show}
-                onMouseLeave={topicTip.hide}
-                onFocus={topicTip.show}
-                onBlur={topicTip.hide}
-                onClick={() => {
-                  topicTip.hide();
-                  setTopicDraft(topicText);
-                  setEditingTopic(true);
-                }}
-                aria-label="补充课题说明"
-                className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-l4 transition-colors hover:bg-hover hover:text-l2"
-              >
-                <PenLine size={12} strokeWidth={1.8} aria-hidden="true" />
-                {/* 与页签同一行时只留铅笔，说明在悬停里（2026-12-03 用户：项目群上方太占地方） */}
-                {!tabsSlotRef && "补充课题说明"}
-              </button>
-              <HoverTip
-                tip={topicTip.tip}
-                text={`当前课题主题与项目名相同（${topicText}）\n点击补充一句更具体的说明，会写进每次开工的 TASK.md`}
-              />
-            </>
-          ) : (
-            <>
-              <button
-                ref={topicBtnRef}
-                type="button"
-                onMouseEnter={topicTip.show}
-                onMouseLeave={topicTip.hide}
-                onFocus={topicTip.show}
-                onBlur={topicTip.hide}
-                onClick={() => {
-                  topicTip.hide();
-                  setTopicDraft("");
-                  setEditingTopic(true);
-                }}
-                aria-label="写一句课题主题"
-                className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-l4 transition-colors hover:bg-hover hover:text-l2"
-              >
-                <Plus size={12} strokeWidth={1.8} aria-hidden="true" />
-                {!tabsSlotRef && "写一句课题主题"}
-              </button>
-              <HoverTip tip={topicTip.tip} text="课题主题会写进每次开工的 TASK.md" />
-            </>
-          ))}
-        {!registered && (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-inset px-1.5 py-0.5 text-xs text-l3">
-            <span className="size-2 rounded-full bg-l4" />
-            未添加
-          </span>
-        )}
-        {cfgWarnings.length > 0 && (
-          <span className="relative shrink-0">
-            <button
-              type="button"
-              aria-expanded={warnOpen}
-              title="查看全部校验提示"
-              className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs tabular-nums text-warn-text hover:bg-hover"
-              onClick={() => setWarnOpen((open) => !open)}
-            >
-              <TriangleAlert size={12} strokeWidth={1.8} aria-hidden="true" />
-              <span>{cfgWarnings.length}</span>
-            </button>
-            {warnOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setWarnOpen(false)}
-                />
-                <ul className="absolute left-0 z-50 mt-1 w-72 space-y-1.5 rounded-md border border-hairline p-2 ccode-float-surface">
-                  {cfgWarnings.map((warning, index) => (
-                    <li key={index} className="break-words text-xs text-l2">
-                      {warning}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </span>
-        )}
-        {tabsSlotRef && registered ? (
-          <div ref={tabsSlotRef} className="flex min-w-fit flex-1 items-center gap-2 text-xs" />
-        ) : (
-          <span
-            className="min-w-0 flex-1 truncate font-mono text-micro text-l4"
-            title={repoPath}
-          >
-            {abbrevHome(repoPath, homeDir, IS_WINDOWS)}
-          </span>
-        )}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {!registered && (
-            <button
-              type="button"
-              className={inlineActionClass}
-              title="添加到 Mesa"
-              onClick={() => onRegisterProject(repoPath)}
-            >
-              添加到 Mesa
-            </button>
-          )}
-          {showMenu && (
-            <>
-              <button
-                type="button"
-                onClick={() => onChromeAction("settings")}
-                title="项目设置"
-                aria-label={`项目设置：${displayName}`}
-                className="flex h-7 w-7 items-center justify-center rounded-sm text-l3 hover:bg-hover hover:text-l1"
-              >
-                <Settings2 size={14} strokeWidth={1.8} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  setMenu({ x: rect.right, y: rect.bottom + 4 });
-                }}
-                title="更多项目操作"
-                aria-label={`项目操作：${displayName}`}
-                className="flex h-7 w-7 items-center justify-center rounded-sm text-sm text-l3 hover:bg-hover hover:text-l1"
-              >
-                ⋯
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-      {editingTopic && cfg && (
-        <form onSubmit={submitTopic} className="mt-1 flex items-center gap-1">
+  const titlebarSlots = useTitlebarPageSlots();
+  const portaled = Boolean(titlebarSlots.title && titlebarSlots.actions);
+  const dragAttr = IS_MAC || IS_WINDOWS ? true : undefined;
+
+  const identityLeft = (
+    <>
+      {renaming ? (
+        <form onSubmit={submitRename} className="flex min-w-0 items-center gap-1">
           <input
-            className={`${compactFieldClass} min-w-0 flex-1`}
-            value={topicDraft}
-            onChange={(event) => setTopicDraft(event.target.value)}
-            placeholder="课题主题：开始步骤时写进任务书；留空清除"
+            className={compactFieldClass}
+            value={nameDraft}
+            onChange={(event) => setNameDraft(event.target.value)}
             autoFocus
+            required
           />
           <button type="submit" className={inlineActionClass}>
-            保存
+            确定
           </button>
           <button
             type="button"
             className={inlineActionClass}
-            onClick={() => setEditingTopic(false)}
+            onClick={() => setRenaming(false)}
           >
             取消
           </button>
         </form>
+      ) : (
+        <h1
+          data-tauri-drag-region={portaled ? dragAttr : undefined}
+          className={
+            portaled
+              ? "max-w-[14rem] shrink-0 truncate text-sm font-semibold tracking-[-0.01em] text-l1"
+              : "shrink-0 text-xl font-semibold tracking-tight text-l1"
+          }
+          title={tabsSlotRef ? abbrevHome(repoPath, homeDir, IS_WINDOWS) : undefined}
+        >
+          {displayName}
+        </h1>
       )}
-      {menu && project && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
-          alignRight
-          onClose={() => setMenu(null)}
-          items={[
-            ...(workMode === "research" && !liteResearch
-              ? [
-                  {
-                    icon: Workflow,
-                    label: "编辑研究流程",
-                    disabled: !cfg,
-                    title: cfg
-                      ? "编辑步骤名称、简报、预期产物和脚本"
-                      : "project.toml 尚未加载完成",
-                    onSelect: () => onChromeAction("editor"),
-                  },
-                ]
-              : []),
-            {
-              icon: Settings2,
-              label: "项目设置…",
-              title: "规则、验收记录和项目低频项",
-              onSelect: () => onChromeAction("settings"),
-            },
-            ...(workMode === "research" && !liteResearch
-              ? [
-                  {
-                    icon: History,
-                    label: "历史",
-                    title: "项目的白话保存时间线（只读）",
-                    onSelect: () => onChromeAction("history"),
-                  },
-                ]
-              : []),
-            {
-              icon: Copy,
-              label: "复制项目路径",
-              title: repoPath,
-              onSelect: () => {
-                void navigator.clipboard
-                  .writeText(repoPath)
-                  .then(() => toast("已复制项目路径"))
-                  .catch(() => toast("复制项目路径失败", "error"));
-              },
-            },
-            {
-              icon: FolderMinus,
-              label: "从 Mesa 移除",
-              title:
-                "只把项目从 Mesa 列表里摘掉，不动磁盘文件；清除痕迹与删除目录在左侧项目栏右键菜单里",
-              onSelect: () => void removeRegistration(),
-            },
-          ]}
+      {registered && (
+        <span
+          data-tauri-drag-region={portaled ? dragAttr : undefined}
+          className="shrink-0 rounded-full bg-strip px-2 py-0.5 text-micro text-l2"
+        >
+          {WORK_MODE_LABEL[workMode]}
+        </span>
+      )}
+      {showTopic &&
+        (topicText && !topicDuplicatesTitle ? (
+          <>
+            <button
+              ref={topicBtnRef}
+              type="button"
+              className={`min-w-0 truncate text-left text-l3 hover:text-l1 ${
+                portaled
+                  ? "hidden max-w-[10rem] text-xs xl:inline-block"
+                  : tabsSlotRef
+                    ? "max-w-[12rem] text-sm"
+                    : "max-w-[16rem] text-sm"
+              }`}
+              onMouseEnter={topicTip.show}
+              onMouseLeave={topicTip.hide}
+              onFocus={topicTip.show}
+              onBlur={topicTip.hide}
+              onClick={() => {
+                topicTip.hide();
+                setTopicDraft(topicText);
+                setEditingTopic(true);
+              }}
+            >
+              {topicText}
+            </button>
+            <HoverTip tip={topicTip.tip} text={`${topicText}\n点击编辑课题主题`} />
+          </>
+        ) : topicDuplicatesTitle ? (
+          <>
+            <button
+              ref={topicBtnRef}
+              type="button"
+              onMouseEnter={topicTip.show}
+              onMouseLeave={topicTip.hide}
+              onFocus={topicTip.show}
+              onBlur={topicTip.hide}
+              onClick={() => {
+                topicTip.hide();
+                setTopicDraft(topicText);
+                setEditingTopic(true);
+              }}
+              aria-label="补充课题说明"
+              className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-l4 transition-colors hover:bg-hover hover:text-l2"
+            >
+              <PenLine size={12} strokeWidth={1.8} aria-hidden="true" />
+              {/* 与页签同一行时只留铅笔，说明在悬停里（2026-12-03 用户：项目群上方太占地方） */}
+              {!tabsSlotRef && "补充课题说明"}
+            </button>
+            <HoverTip
+              tip={topicTip.tip}
+              text={`当前课题主题与项目名相同（${topicText}）\n点击补充一句更具体的说明，会写进每次开工的 TASK.md`}
+            />
+          </>
+        ) : (
+          <>
+            <button
+              ref={topicBtnRef}
+              type="button"
+              onMouseEnter={topicTip.show}
+              onMouseLeave={topicTip.hide}
+              onFocus={topicTip.show}
+              onBlur={topicTip.hide}
+              onClick={() => {
+                topicTip.hide();
+                setTopicDraft("");
+                setEditingTopic(true);
+              }}
+              aria-label="写一句课题主题"
+              className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-l4 transition-colors hover:bg-hover hover:text-l2"
+            >
+              <Plus size={12} strokeWidth={1.8} aria-hidden="true" />
+              {!tabsSlotRef && "写一句课题主题"}
+            </button>
+            <HoverTip tip={topicTip.tip} text="课题主题会写进每次开工的 TASK.md" />
+          </>
+        ))}
+      {!registered && (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-inset px-1.5 py-0.5 text-xs text-l3">
+          <span className="size-2 rounded-full bg-l4" />
+          未添加
+        </span>
+      )}
+      {cfgWarnings.length > 0 && (
+        <span className="relative shrink-0">
+          <button
+            type="button"
+            aria-expanded={warnOpen}
+            title="查看全部校验提示"
+            className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs tabular-nums text-warn-text hover:bg-hover"
+            onClick={() => setWarnOpen((open) => !open)}
+          >
+            <TriangleAlert size={12} strokeWidth={1.8} aria-hidden="true" />
+            <span>{cfgWarnings.length}</span>
+          </button>
+          {warnOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-40"
+                onClick={() => setWarnOpen(false)}
+              />
+              <ul className="absolute left-0 z-50 mt-1 w-72 space-y-1.5 rounded-md border border-hairline p-2 ccode-float-surface">
+                {cfgWarnings.map((warning, index) => (
+                  <li key={index} className="break-words text-xs text-l2">
+                    {warning}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </span>
+      )}
+      {tabsSlotRef && registered ? (
+        <div
+          ref={tabsSlotRef}
+          data-tauri-drag-region={portaled ? dragAttr : undefined}
+          className={`flex min-w-0 flex-1 items-center gap-2 text-xs ${portaled ? "h-full" : "min-w-fit"}`}
         />
+      ) : (
+        <span
+          data-tauri-drag-region={portaled ? dragAttr : undefined}
+          className="min-w-0 flex-1 truncate font-mono text-micro text-l4"
+          title={repoPath}
+        >
+          {abbrevHome(repoPath, homeDir, IS_WINDOWS)}
+        </span>
       )}
+    </>
+  );
+
+  const actionsNode = (
+    <>
+      {!registered && (
+        <button
+          type="button"
+          className={inlineActionClass}
+          title="添加到 Mesa"
+          onClick={() => onRegisterProject(repoPath)}
+        >
+          添加到 Mesa
+        </button>
+      )}
+      {showMenu && (
+        <>
+          <button
+            type="button"
+            onClick={() => onChromeAction("settings")}
+            title="项目设置"
+            aria-label={`项目设置：${displayName}`}
+            className="flex h-7 w-7 items-center justify-center rounded-sm text-l3 hover:bg-hover hover:text-l1"
+          >
+            <Settings2 size={14} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setMenu({ x: rect.right, y: rect.bottom + 4 });
+            }}
+            title="更多项目操作"
+            aria-label={`项目操作：${displayName}`}
+            className="flex h-7 w-7 items-center justify-center rounded-sm text-sm text-l3 hover:bg-hover hover:text-l1"
+          >
+            ⋯
+          </button>
+        </>
+      )}
+    </>
+  );
+
+  const topicForm = editingTopic && cfg && (
+    <form
+      onSubmit={submitTopic}
+      className={`${portaled ? "mb-2.5" : "mt-1"} flex shrink-0 items-center gap-1`}
+    >
+      <input
+        className={`${compactFieldClass} min-w-0 flex-1`}
+        value={topicDraft}
+        onChange={(event) => setTopicDraft(event.target.value)}
+        placeholder="课题主题：开始步骤时写进任务书；留空清除"
+        autoFocus
+      />
+      <button type="submit" className={inlineActionClass}>
+        保存
+      </button>
+      <button
+        type="button"
+        className={inlineActionClass}
+        onClick={() => setEditingTopic(false)}
+      >
+        取消
+      </button>
+    </form>
+  );
+
+  const contextMenu = menu && project && (
+    <ContextMenu
+      x={menu.x}
+      y={menu.y}
+      alignRight
+      onClose={() => setMenu(null)}
+      items={[
+        ...(workMode === "research" && !liteResearch
+          ? [
+              {
+                icon: Workflow,
+                label: "编辑研究流程",
+                disabled: !cfg,
+                title: cfg
+                  ? "编辑步骤名称、简报、预期产物和脚本"
+                  : "project.toml 尚未加载完成",
+                onSelect: () => onChromeAction("editor"),
+              },
+            ]
+          : []),
+        {
+          icon: Settings2,
+          label: "项目设置…",
+          title: "规则、验收记录和项目低频项",
+          onSelect: () => onChromeAction("settings"),
+        },
+        ...(workMode === "research" && !liteResearch
+          ? [
+              {
+                icon: History,
+                label: "历史",
+                title: "项目的白话保存时间线（只读）",
+                onSelect: () => onChromeAction("history"),
+              },
+            ]
+          : []),
+        {
+          icon: Copy,
+          label: "复制项目路径",
+          title: repoPath,
+          onSelect: () => {
+            void navigator.clipboard
+              .writeText(repoPath)
+              .then(() => toast("已复制项目路径"))
+              .catch(() => toast("复制项目路径失败", "error"));
+          },
+        },
+        {
+          icon: FolderMinus,
+          label: "从 Mesa 移除",
+          title:
+            "只把项目从 Mesa 列表里摘掉，不动磁盘文件；清除痕迹与删除目录在左侧项目栏右键菜单里",
+          onSelect: () => void removeRegistration(),
+        },
+      ]}
+    />
+  );
+
+  if (portaled && titlebarSlots.title && titlebarSlots.actions) {
+    return (
+      <>
+        {createPortal(
+          <div
+            data-tauri-drag-region={dragAttr}
+            className="flex h-full min-w-0 flex-1 items-center gap-2"
+          >
+            {identityLeft}
+          </div>,
+          titlebarSlots.title,
+        )}
+        {createPortal(actionsNode, titlebarSlots.actions)}
+        {topicForm}
+        {contextMenu}
+      </>
+    );
+  }
+
+  return (
+    <header className={`ccode-page-header sticky top-0 z-20 py-1.5 ${tabsSlotRef ? "mb-3" : "mb-4"}`}>
+      {/* 窄窗放不下时页签整段折到下一行（槽位最窄 = 页签本身宽），不压扁也不盖住右边按钮 */}
+      <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        {identityLeft}
+        <div className="ml-auto flex shrink-0 items-center gap-1">{actionsNode}</div>
+      </div>
+      {topicForm}
+      {contextMenu}
     </header>
   );
 }

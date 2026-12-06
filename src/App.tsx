@@ -2483,6 +2483,7 @@ function App() {
             className={`ccode-titlebar flex h-[42px] shrink-0 items-center ${
               !expandedRail &&
               (page === "terminal" ||
+                page === "workspaces" ||
                 page === "workbench" ||
                 page === "sessions" ||
                 page === "profiles" ||
@@ -2555,6 +2556,7 @@ function App() {
                       page === "sessions"
                         ? "border-b border-hairline"
                         : page === "terminal" ||
+                            page === "workspaces" ||
                             page === "workbench" ||
                             page === "profiles" ||
                             page === "skills" ||
@@ -3141,9 +3143,11 @@ function App() {
               />
               <div className={page === "workspaces" ? "h-full" : "hidden"}>
                 {visited.has("workspaces") && (
-                  <Suspense fallback={<PageLoading />}>
-                    <WorkspacesPage visible={page === "workspaces"} />
-                  </Suspense>
+                  <TitlebarPageContext.Provider value={page === "workspaces" && expandedRail}>
+                    <Suspense fallback={<PageLoading />}>
+                      <WorkspacesPage visible={page === "workspaces"} />
+                    </Suspense>
+                  </TitlebarPageContext.Provider>
                 )}
               </div>
               <div
