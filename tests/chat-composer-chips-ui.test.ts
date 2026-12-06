@@ -2948,8 +2948,7 @@ test("输入框方案 A 精工微光与栖息互动宠物：点戳冒泡、连�
     assert.equal(dock?.getAttribute("data-effort-tone"), "extra");
     const box = ui.el.querySelector(".ccode-composer-box");
     assert.equal(box?.getAttribute("data-effort-tone"), "extra");
-    assert.ok(box?.querySelector(".ccode-prism-beam-top"), "挂载输入框上沿棱镜焦点光带");
-    assert.ok(box?.querySelector(".ccode-prism-beam-bottom"), "挂载输入框下沿棱镜回映光带");
+    assert.equal(box?.querySelector(".ccode-prism-beam-top"), null, "方案 A 精工微光改走干净 1px 整圈双色柔边，不叠加彩虹光带");
 
     const pet = ui.el.querySelector("[data-composer-pet='1']")!;
     assert.ok(pet, "挂载输入框栖息单宠");
@@ -3027,6 +3026,8 @@ test("新对话概览卡热力图：点击有记录方块展开当日对话并�
     assert.match(drawer.textContent ?? "", /固态电解质界面综述/);
     assert.match(drawer.textContent ?? "", /误差棒图表检查/);
     assert.doesNotMatch(drawer.textContent ?? "", /内部标题/, "过滤 internal 后台记录");
+    assert.ok(drawer.querySelector('[data-agent-mark="claude"]'), "当日对话行左侧显示 Claude 官方小图标");
+    assert.ok(drawer.querySelector('[data-agent-mark="codex"]'), "当日对话行左侧显示 Codex 官方小图标");
 
     // 点击当日某一条对话：写入 openSessionReq 并跳到对话页
     await ui.click("固态电解质界面综述");

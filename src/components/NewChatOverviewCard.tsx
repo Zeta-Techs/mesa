@@ -10,8 +10,8 @@ import type {
 } from "../types";
 import { AGENTS } from "../types";
 import { compact, sessionDisplayTitle } from "../stats-insight";
-import { agentBrand } from "../agent-colors";
 import { activityDatePhrase } from "../usage-activity";
+import { AgentMark } from "./RelayPicker";
 import {
   planProviderLabel,
   planRemainingPercent,
@@ -476,15 +476,10 @@ export default function NewChatOverviewCard() {
                             title={`${agentName} · 点击打开这段对话`}
                             className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-hover"
                           >
-                            <span
-                              className="size-2 shrink-0 rounded-full"
-                              style={{ backgroundColor: agentBrand(s.agent) }}
-                              aria-hidden="true"
-                            />
+                            <AgentMark agentId={s.agent} decorative className="shrink-0" />
                             <span className="min-w-0 flex-1 truncate text-xs text-l2 hover:text-l1">
                               {title}
                             </span>
-                            <span className="shrink-0 text-micro text-l4">{agentName}</span>
                             <span className="shrink-0 font-mono text-micro tabular-nums text-l4">
                               {compact(s.tokens)}
                             </span>

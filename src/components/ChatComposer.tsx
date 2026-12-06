@@ -53,7 +53,6 @@ import { usePromptStore } from "../prompt-store";
 import { useAppStore } from "../store";
 import { parseBtwInput } from "../chat-aside";
 import ComposerAura, { disableComposerEffect } from "./ComposerAura";
-import { typingVernierPercent } from "../composer-aura";
 import ComposerPet from "./ComposerPet";
 import { FULL_ACCESS_SURGE_MS, type ComposerMeterPreview } from "../composer-aura";
 import type { EffortTone } from "../effort-depth";
@@ -878,7 +877,6 @@ export default function ChatComposer({
   // 输入框照常能写；再点一次同一张或 Esc 收起
   const [viewing, setViewing] = useState<string | null>(null);
   const outerRef = useRef<HTMLDivElement>(null);
-  const composerBoxRef = useRef<HTMLDivElement>(null);
   const [stageRoom, setStageRoom] = useState(0);
   // 发过的最大意见框编号（撤销掉的也算，免得和消息里已写的圈码重号）；发送后归零
   const markCounterRef = useRef(0);
@@ -1339,18 +1337,6 @@ export default function ChatComposer({
     }
   }
 
-  // 输入文字时，棱镜光带焦点顺着打字刻度进度轻缓滑动（直接改 CSS 变量，零重渲染）
-  useEffect(() => {
-    const box = composerBoxRef.current;
-    if (!box || tone === "discuss") return;
-    if (!value.trim()) {
-      box.style.removeProperty("--ccode-beam-x");
-      return;
-    }
-    const pct = Math.max(12, Math.min(88, Math.round(typingVernierPercent(value))));
-    box.style.setProperty("--ccode-beam-x", `${pct}%`);
-  }, [value, tone]);
-
   return (
     <div
       ref={outerRef}
@@ -1424,26 +1410,12 @@ export default function ChatComposer({
           }
         >
         <div
-          ref={composerBoxRef}
           data-tone={tone ?? undefined}
           data-tone-flash={toneFlash || undefined}
           data-aura={composerEffectOn ? "on" : "off"}
           data-effort-tone={effortTone ?? undefined}
-          onMouseMove={(e) => {
-            if (tone === "discuss") return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            if (rect.width <= 0) return;
-            const ratio = Math.max(0.08, Math.min(0.92, (e.clientX - rect.left) / rect.width));
-            e.currentTarget.style.setProperty("--ccode-beam-x", `${(ratio * 100).toFixed(1)}%`);
-          }}
           className="ccode-composer-box relative overflow-visible border border-composer-edge bg-composer transition-colors"
         >
-          {tone !== "discuss" && (
-            <>
-              <span aria-hidden="true" className="ccode-prism-beam-top" />
-              <span aria-hidden="true" className="ccode-prism-beam-bottom" />
-            </>
-          )}
           {/* 斜杠命令面板：空态居中（narrow）时输入框偏上、改为向下弹出防被窗口顶边裁掉；正常贴底时浮在上方 */}
           {slashList.length > 0 && (
             <div

@@ -2681,91 +2681,116 @@ select:focus-visible {
     var(--color-chat-canvas) 100%
   );
 }
-/* Mesa 经典单排紧凑输入卡（方案 A · 精工微光，2026-12-06）：
-   14px 同心圆角 + 磨砂内芯 + 干净中性细边 + 上下沿一缕极克制的微暖焦点细光（随指针与打字轻缓呼应），
-   聚焦轻提亮度、彻底去掉蓝色外框与花哨彩虹边框；只读讨论保持虚线边 */
+/* Mesa 经典单排紧凑输入卡（方案 A · 精工微光，2026-12-06 定稿）：
+   14px 同心圆角 + 半透明磨砂内芯 + 1px 整圈极细双色光学微光边（左琥珀 → 中间清透玻璃 → 右思考档色），
+   聚焦轻提亮度与微晕、彻底去掉蓝色外框；只读讨论保持虚线边 */
 .ccode-composer-box {
-  --ccode-beam-x: 34%;
+  --ccode-effort-edge: rgb(148 163 184 / 0.36);
+  --ccode-effort-edge-focus: rgb(148 163 184 / 0.56);
+  --ccode-effort-glow: rgb(148 163 184 / 0.08);
   border-radius: 14px;
-  background-color: color-mix(in oklab, var(--color-composer) 92%, transparent);
+  border-color: transparent;
+  background-color: color-mix(in oklab, var(--color-composer) 90%, transparent);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   box-shadow:
-    0 8px 26px rgb(0 0 0 / 0.28),
-    inset 0 1px 0 rgb(255 255 255 / 0.045);
+    0 12px 32px rgb(0 0 0 / 0.32),
+    0 0 22px var(--ccode-effort-glow),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
   transition:
     border-color 180ms var(--ccode-motion-ease),
     box-shadow 200ms var(--ccode-motion-ease);
 }
-.ccode-prism-beam-top,
-.ccode-prism-beam-bottom {
+.ccode-composer-box[data-effort-tone="low"] {
+  --ccode-effort-edge: rgb(45 212 191 / 0.42);
+  --ccode-effort-edge-focus: rgb(45 212 191 / 0.64);
+  --ccode-effort-glow: rgb(45 212 191 / 0.08);
+}
+.ccode-composer-box[data-effort-tone="medium"] {
+  --ccode-effort-edge: rgb(96 165 250 / 0.44);
+  --ccode-effort-edge-focus: rgb(96 165 250 / 0.66);
+  --ccode-effort-glow: rgb(96 165 250 / 0.09);
+}
+.ccode-composer-box[data-effort-tone="high"] {
+  --ccode-effort-edge: rgb(167 139 250 / 0.46);
+  --ccode-effort-edge-focus: rgb(167 139 250 / 0.68);
+  --ccode-effort-glow: rgb(167 139 250 / 0.10);
+}
+.ccode-composer-box[data-effort-tone="extra"] {
+  --ccode-effort-edge: rgb(192 132 252 / 0.50);
+  --ccode-effort-edge-focus: rgb(192 132 252 / 0.72);
+  --ccode-effort-glow: rgb(192 132 252 / 0.11);
+}
+.ccode-composer-box::before {
+  content: "";
   position: absolute;
-  left: 16px;
-  right: 16px;
-  height: 1px;
-  border-radius: 999px;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
   pointer-events: none;
-  transition: opacity 220ms var(--ccode-motion-ease);
-}
-.ccode-prism-beam-top {
-  top: -1px;
-  background: radial-gradient(
-    180px 4px at var(--ccode-beam-x) 50%,
-    color-mix(in srgb, var(--color-mesa-amber) 62%, rgb(255 255 255 / 0.35)) 0%,
-    color-mix(in srgb, var(--color-mesa-amber) 24%, transparent) 52%,
-    transparent 100%
+  background: linear-gradient(
+    112deg,
+    rgb(245 184 61 / 0.42) 0%,
+    rgb(255 255 255 / 0.12) 28%,
+    rgb(255 255 255 / 0.08) 64%,
+    var(--ccode-effort-edge) 100%
   );
-  opacity: 0.65;
-}
-.ccode-prism-beam-bottom {
-  bottom: -1px;
-  background: radial-gradient(
-    150px 4px at calc(100% - var(--ccode-beam-x)) 50%,
-    color-mix(in srgb, var(--color-mesa-amber) 44%, transparent) 0%,
-    transparent 100%
-  );
-  opacity: 0.42;
-}
-.ccode-composer-box:focus-within .ccode-prism-beam-top,
-.ccode-composer-box:hover .ccode-prism-beam-top {
-  opacity: 0.92;
-}
-.ccode-composer-box:focus-within .ccode-prism-beam-bottom,
-.ccode-composer-box:hover .ccode-prism-beam-bottom {
-  opacity: 0.62;
-}
-[data-theme$="-light"] .ccode-prism-beam-top {
-  background: radial-gradient(
-    180px 4px at var(--ccode-beam-x) 50%,
-    rgb(217 140 15 / 0.56) 0%,
-    rgb(217 140 15 / 0.16) 54%,
-    transparent 100%
-  );
-  opacity: 0.6;
-}
-[data-theme$="-light"] .ccode-prism-beam-bottom {
-  opacity: 0.32;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  transition: opacity 200ms var(--ccode-motion-ease);
 }
 .ccode-composer-box:focus-within {
-  border-color: color-mix(in oklab, var(--color-composer), var(--color-l1) 14%);
   box-shadow:
-    0 12px 32px rgb(0 0 0 / 0.34),
-    inset 0 1px 0 rgb(255 255 255 / 0.06);
+    0 16px 40px rgb(0 0 0 / 0.40),
+    0 0 28px var(--ccode-effort-glow),
+    inset 0 1px 0 rgb(255 255 255 / 0.07);
+}
+.ccode-composer-box:focus-within::before {
+  background: linear-gradient(
+    112deg,
+    rgb(245 184 61 / 0.62) 0%,
+    rgb(255 255 255 / 0.18) 32%,
+    rgb(255 255 255 / 0.12) 64%,
+    var(--ccode-effort-edge-focus) 100%
+  );
+}
+.ccode-composer-box[data-tone="discuss"] {
+  border-color: var(--color-composer-edge);
+}
+.ccode-composer-box[data-tone="discuss"]::before {
+  display: none;
 }
 [data-theme$="-light"] .ccode-composer-box {
   background-color: color-mix(in oklab, var(--color-composer) 94%, transparent);
   box-shadow:
-    0 6px 20px rgb(20 18 14 / 0.06),
+    0 8px 24px rgb(20 18 14 / 0.07),
     0 1px 3px rgb(20 18 14 / 0.04);
 }
+[data-theme$="-light"] .ccode-composer-box::before {
+  background: linear-gradient(
+    112deg,
+    rgb(217 140 15 / 0.42) 0%,
+    rgb(15 23 42 / 0.12) 30%,
+    rgb(15 23 42 / 0.10) 68%,
+    var(--ccode-effort-edge) 100%
+  );
+}
 [data-theme$="-light"] .ccode-composer-box:focus-within {
-  border-color: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 19%);
   box-shadow:
-    0 10px 26px rgb(20 18 14 / 0.09),
+    0 12px 30px rgb(20 18 14 / 0.10),
     0 1px 4px rgb(20 18 14 / 0.05);
 }
 [data-theme$="-light"] .ccode-composer-box:focus-within::before {
-  opacity: 1;
+  background: linear-gradient(
+    112deg,
+    rgb(217 140 15 / 0.60) 0%,
+    rgb(15 23 42 / 0.18) 32%,
+    rgb(15 23 42 / 0.14) 66%,
+    var(--ccode-effort-edge-focus) 100%
+  );
 }
 /* 浮层卡片与弹出菜单（用量详情卡 / 模型与思考强度 / 权限 / 顶栏浮层，2026-12-04 同步校准）：
    底色跟随精校后的深邃 raised × canvas（88:12），边框改为相对浮层底色轻提 8% 的柔边并配深影，
