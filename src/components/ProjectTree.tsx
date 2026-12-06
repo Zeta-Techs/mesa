@@ -2284,7 +2284,7 @@ export default function ProjectTree({
               onSelect(project.path);
             }}
             title={`打开「${name}」的${entry.label}`}
-            className={`group/erow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-1 text-left text-xs transition-colors ${
+            className={`group/erow flex h-8 w-full items-center gap-1.5 rounded-lg pl-2 pr-1 text-left text-xs transition-colors ${
               entryActive ? "bg-rail-sel font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
             }`}
           >

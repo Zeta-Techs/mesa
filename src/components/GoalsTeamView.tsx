@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowLeft, List, PanelRightOpen, RefreshCw, Users } from "lucide-react";
+import { ArrowLeft, List, PanelRightOpen, RefreshCw, Target, Users } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
-import { samePath } from "../path-utils";
+import { pathKey, samePath } from "../path-utils";
 import { usePolling } from "../polling";
 import { runAssistantAction } from "../assistant-actions";
 import { dispatchWorkOrder } from "../assistant-dispatch";
@@ -23,6 +23,9 @@ import { useEmbeddedAssistantSlot, useTodayProjectUsage } from "./use-project-pa
  * 操作靠说：说一句 → 派活单 → 你点「派出去」记成目标 → 做完对话里补回音、概况「要你」里点去验收。
  * 原来的目标列表（新建目标的完整表单、编辑、归档、释放副本空间……）一个按钮不删，收进「全部」（children）。
  */
+/** 跨办公团项目切换时的轻量内存缓存，首帧即画目标清单，不再闪一下空态 */
+const goalsTasksCache = new Map<string, TaskDto[]>();
+
 export default function GoalsTeamView({
   project,
   visible,
@@ -39,7 +42,9 @@ export default function GoalsTeamView({
   /** 「全部」：原来的整页（办公 = 目标列表；无流程科研 = 原科研页） */
   children: ReactNode;
 }) {
-  const [tasks, setTasks] = useState<TaskDto[]>([]);
+  const projectKey = pathKey(project.path, IS_WINDOWS);
+  const [tasks, setTasks] = useState<TaskDto[]>(() => goalsTasksCache.get(projectKey) ?? []);
+  const [tasksKey, setTasksKey] = useState<string>(() => (goalsTasksCache.has(projectKey) ? projectKey : ""));
   const [view, setView] = useState<"chat" | "all">("chat");
   const [rightOpen, setRightOpen] = useState(true);
   const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
@@ -51,17 +56,23 @@ export default function GoalsTeamView({
 
   useEffect(() => {
     setView("chat");
-    setTasks([]);
-  }, [project.path]);
+    const cached = goalsTasksCache.get(projectKey);
+    setTasks(cached ?? []);
+    setTasksKey(cached ? projectKey : "");
+  }, [projectKey]);
 
   const load = useCallback(async () => {
     try {
       const list = await invoke<TaskDto[]>("task_list", { projectRoot: project.path, includeArchived: false });
-      setTasks(visibleDeclaredTasks(list, declaredTaskKindsForMode(project.workMode)));
+      const next = visibleDeclaredTasks(list, declaredTaskKindsForMode(project.workMode));
+      goalsTasksCache.set(projectKey, next);
+      setTasks((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      setTasksKey(projectKey);
     } catch {
       // 读不到就不画目标条与概况里的目标段，不弹错（「全部」页照旧会报）
     }
-  }, [project.path, project.workMode]);
+  }, [project.path, project.workMode, projectKey]);
+  const activeTasks = tasksKey === projectKey ? tasks : (goalsTasksCache.get(projectKey) ?? []);
 
   useEffect(() => {
     void load();
@@ -93,8 +104,8 @@ export default function GoalsTeamView({
     if (chromeReq && chromeReq.action !== "rename" && chromeReq.action !== "topic") setView("all");
   }, [chromeReq]);
 
-  const chips = useMemo(() => goalStripItems(tasks), [tasks]);
-  const overview = useMemo(() => goalsOverview(tasks), [tasks]);
+  const chips = useMemo(() => goalStripItems(activeTasks), [activeTasks]);
+  const overview = useMemo(() => goalsOverview(activeTasks), [activeTasks]);
   const todayUsage = useTodayProjectUsage(project.path, `${tick}:${overview.running.length}`);
 
   const openGoal = (taskId: string) => {
@@ -112,14 +123,14 @@ export default function GoalsTeamView({
       className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-canvas"
       data-goals-team-view
     >
-      {/* 顶上目标条：一个目标一枚，点了在「全部」里展开它；末尾「全部」= 原来的目标列表 */}
+      {/* 顶上目标条：一个目标一枚，按状态做轻区分；「全部」固定在右侧工具区旁不混进滚动芯片 */}
       <div className="flex shrink-0 items-center gap-3 border-b border-hairline bg-inset/25 px-3.5 py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" aria-label="目标">
+        <div className="ccode-rail-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" aria-label="目标">
           {view === "all" && (
             <button
               type="button"
               onClick={() => setView("chat")}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
               title="回到项目对话"
             >
               <ArrowLeft size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -128,38 +139,55 @@ export default function GoalsTeamView({
           )}
           {chips.length === 0 ? (
             <span className="truncate text-xs text-l4">
-              还没有目标：在下面说一句要做什么，项目助手起草派活单，你点「派出去」就记成一个目标
+              还没有目标 · 在下面说一句要做什么，点「派出去」即可开始
             </span>
           ) : (
-            chips.map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => openGoal(chip.id)}
-                title={`${chip.name} · ${chip.statusLabel}\n点击在「全部」里展开`}
-                className={`inline-flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-full border border-hairline px-2.5 text-xs transition-colors hover:bg-hover ${
-                  chip.bucket === "done" || chip.bucket === "open" ? "text-l3" : "text-l1"
-                }`}
-              >
-                <span className="truncate">{shortGoalName(chip.name)}</span>
-                {chip.caret && <RunCaret state={chip.caret} label={chip.statusLabel} />}
-              </button>
-            ))
+            chips.map((chip) => {
+              const needsYou = chip.bucket === "review" || chip.bucket === "stuck";
+              const isRunning = chip.bucket === "running";
+              const muted = chip.bucket === "done" || chip.bucket === "open";
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => openGoal(chip.id)}
+                  title={`${chip.name} · ${chip.statusLabel}\n点击在「全部」里展开`}
+                  className={`inline-flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors ${
+                    needsYou
+                      ? "border-warn-text/30 bg-warn-bg/20 font-medium text-l1 hover:bg-warn-bg/35"
+                      : isRunning
+                        ? "border-cta-bd/40 bg-cta-soft font-medium text-l1 hover:brightness-105"
+                        : "border-hairline/80 bg-canvas/50 text-l3 hover:border-field hover:bg-hover hover:text-l1"
+                  }`}
+                >
+                  <Target
+                    size={11}
+                    strokeWidth={1.8}
+                    className={muted ? "shrink-0 text-l4" : "shrink-0 text-l2"}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{shortGoalName(chip.name)}</span>
+                  {chip.caret && <RunCaret state={chip.caret} label={chip.statusLabel} />}
+                </button>
+              );
+            })
           )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5 border-l border-hairline pl-3">
           <button
             type="button"
             aria-pressed={view === "all"}
             onClick={() => setView((v) => (v === "all" ? "chat" : "all"))}
-            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
-              view === "all" ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+            className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs transition-colors ${
+              view === "all"
+                ? "border border-cta-bd/40 bg-cta-soft font-medium text-l1"
+                : "text-l2 hover:bg-hover hover:text-l1"
             }`}
             title="全部目标：新建、编辑、归档、释放副本空间都在这里"
           >
-            <List size={13} strokeWidth={1.8} aria-hidden="true" />
-            全部
+            <List size={13} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+            <span>全部</span>
           </button>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5 border-l border-hairline pl-3">
           <div ref={setToolsHost} className="flex items-center gap-1" />
           {!rightOpen && (
             <button

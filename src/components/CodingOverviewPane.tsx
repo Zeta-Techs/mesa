@@ -32,7 +32,7 @@ export default function CodingOverviewPane({
       <button
         type="button"
         onClick={() => onOpenLane(it)}
-        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
+        className="flex w-full items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-hover"
         title={`${it.name} · ${it.branch}\n${it.statusLabel}\n点击进这条分支的对话`}
       >
         <span className="min-w-0 flex-1">
@@ -54,16 +54,17 @@ export default function CodingOverviewPane({
       onSelectTab={() => {}}
       onCollapse={onCollapse}
     >
-      <section aria-label="要你处理">
-        <h3 className="mb-1.5 text-micro font-medium text-l3">
-          要你{overview.needYou.length > 0 ? ` · ${overview.needYou.length}` : ""}
-        </h3>
-        {overview.needYou.length === 0 ? (
-          <p className="text-xs text-l4">现在没有要你做的</p>
-        ) : (
+      {overview.needYou.length > 0 && (
+        <section aria-label="要你处理" className="space-y-1.5">
+          <h3 className="px-0.5 text-micro font-medium text-l3">
+            要你 · {overview.needYou.length}
+          </h3>
           <ul className="space-y-1.5">
             {overview.needYou.map((item) => (
-              <li key={item.key} className="ccode-well flex items-start gap-2 rounded-lg px-2.5 py-2">
+              <li
+                key={item.key}
+                className="flex items-start gap-2 rounded-xl border border-warn-text/25 bg-warn-bg/20 px-2.5 py-2"
+              >
                 <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-seg-sel text-micro font-medium text-l1">
                   你
                 </span>
@@ -85,31 +86,35 @@ export default function CodingOverviewPane({
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
 
       {overview.running.length > 0 && (
-        <section aria-label="正在做的分支">
-          <h3 className="mb-1.5 text-micro font-medium text-l3">在做 · {overview.running.length}</h3>
-          <ul className="space-y-1">{overview.running.map((it) => row(it))}</ul>
+        <section aria-label="正在做的分支" className="space-y-1.5">
+          <h3 className="px-0.5 text-micro font-medium text-l3">在做 · {overview.running.length}</h3>
+          <ul className="divide-y divide-hairline/40 overflow-hidden rounded-xl border border-hairline/75 bg-inset/20">
+            {overview.running.map((it) => row(it))}
+          </ul>
         </section>
       )}
 
       {overview.idle.length > 0 && (
-        <section aria-label="闲着的分支">
-          <h3 className="mb-1.5 text-micro font-medium text-l3">闲着 · {overview.idle.length}</h3>
-          <ul className="space-y-1">{overview.idle.map((it) => row(it, true))}</ul>
+        <section aria-label="闲着的分支" className="space-y-1.5">
+          <h3 className="px-0.5 text-micro font-medium text-l3">闲着 · {overview.idle.length}</h3>
+          <ul className="divide-y divide-hairline/40 overflow-hidden rounded-xl border border-hairline/75 bg-inset/20">
+            {overview.idle.map((it) => row(it, true))}
+          </ul>
         </section>
       )}
 
       {empty && (
-        <p className="text-xs text-l4">
-          还没有分支在做。在中间说一句要改什么，项目助手起草开工单，你点「开分支开工」就从 {baseBranch || "基准"} 开一条分支来做。
-        </p>
+        <div className="rounded-xl border border-hairline/70 bg-inset/20 px-3 py-2.5 text-xs leading-5 text-l3">
+          还没有分支在做。在中间说一句要改什么，确认开工单即可从 <span className="font-mono text-l2">{baseBranch || "基准"}</span> 开出独立分支。
+        </div>
       )}
 
-      <div className="space-y-1 px-0.5">
-        <button type="button" onClick={onOpenAll} className="text-micro text-l3 hover:text-l1 hover:underline">
+      <div className="space-y-1 border-t border-hairline/60 px-0.5 pt-2.5">
+        <button type="button" onClick={onOpenAll} className="text-micro text-l3 transition-colors hover:text-l1 hover:underline">
           看全部分支与工作树
         </button>
         {todayUsage && (

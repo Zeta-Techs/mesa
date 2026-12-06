@@ -30,7 +30,7 @@ export default function GoalsOverviewPane({
       <button
         type="button"
         onClick={() => onOpenGoal(c.id)}
-        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
+        className="flex w-full items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-hover"
         title={`${c.name} · ${c.statusLabel}`}
       >
         <span className={`min-w-0 flex-1 truncate text-xs ${muted ? "text-l3" : "font-medium text-l1"}`}>{c.name}</span>
@@ -53,16 +53,17 @@ export default function GoalsOverviewPane({
       onSelectTab={() => {}}
       onCollapse={onCollapse}
     >
-      <section aria-label="要你处理">
-        <h3 className="mb-1.5 text-micro font-medium text-l3">
-          要你{overview.needYou.length > 0 ? ` · ${overview.needYou.length}` : ""}
-        </h3>
-        {overview.needYou.length === 0 ? (
-          <p className="text-xs text-l4">现在没有要你做的</p>
-        ) : (
+      {overview.needYou.length > 0 && (
+        <section aria-label="要你处理" className="space-y-1.5">
+          <h3 className="px-0.5 text-micro font-medium text-l3">
+            要你 · {overview.needYou.length}
+          </h3>
           <ul className="space-y-1.5">
             {overview.needYou.map((item) => (
-              <li key={item.id} className="ccode-well flex items-start gap-2 rounded-lg px-2.5 py-2">
+              <li
+                key={item.id}
+                className="flex items-start gap-2 rounded-xl border border-warn-text/25 bg-warn-bg/20 px-2.5 py-2"
+              >
                 <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-seg-sel text-micro font-medium text-l1">
                   你
                 </span>
@@ -84,49 +85,66 @@ export default function GoalsOverviewPane({
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
 
       {overview.running.length > 0 && (
-        <section aria-label="正在做的目标">
-          <h3 className="mb-1.5 text-micro font-medium text-l3">在做 · {overview.running.length}</h3>
-          <ul className="space-y-1">{overview.running.map((c) => row(c))}</ul>
+        <section aria-label="正在做的目标" className="space-y-1.5">
+          <h3 className="px-0.5 text-micro font-medium text-l3">在做 · {overview.running.length}</h3>
+          <ul className="divide-y divide-hairline/40 overflow-hidden rounded-xl border border-hairline/75 bg-inset/20">
+            {overview.running.map((c) => row(c))}
+          </ul>
         </section>
       )}
 
       {overview.notStarted.length > 0 && (
-        <section aria-label="还没开始的目标">
-          <h3 className="mb-1.5 text-micro font-medium text-l3">没开始 · {overview.notStarted.length}</h3>
-          <ul className="space-y-1">{overview.notStarted.map((c) => row(c, true))}</ul>
+        <section aria-label="还没开始的目标" className="space-y-1.5">
+          <h3 className="px-0.5 text-micro font-medium text-l3">没开始 · {overview.notStarted.length}</h3>
+          <ul className="divide-y divide-hairline/40 overflow-hidden rounded-xl border border-hairline/75 bg-inset/20">
+            {overview.notStarted.map((c) => row(c, true))}
+          </ul>
         </section>
       )}
 
       {overview.doneTotal > 0 && (
-        <section aria-label="做完的目标">
-          <h3 className="mb-1.5 text-micro font-medium text-l3">做完 · {overview.doneTotal}</h3>
-          <ul className="space-y-1">{overview.done.map((c) => row(c, true))}</ul>
-          {overview.doneTotal > overview.done.length && (
-            <button
-              type="button"
-              onClick={onOpenAll}
-              className="mt-1 px-2 text-micro text-l3 hover:text-l1 hover:underline"
-            >
-              看全部 {overview.doneTotal} 个
-            </button>
-          )}
+        <section aria-label="做完的目标" className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <h3 className="text-micro font-medium text-l3">做完 · {overview.doneTotal}</h3>
+            {overview.doneTotal > overview.done.length && (
+              <button
+                type="button"
+                onClick={onOpenAll}
+                className="text-micro text-l4 transition-colors hover:text-l1 hover:underline"
+              >
+                看全部
+              </button>
+            )}
+          </div>
+          <ul className="divide-y divide-hairline/40 overflow-hidden rounded-xl border border-hairline/75 bg-inset/20">
+            {overview.done.map((c) => row(c, true))}
+          </ul>
         </section>
       )}
 
-      {empty && <p className="text-xs text-l4">还没有目标。在中间说一句要做什么，项目助手起草派活单，你点「派出去」就记成一个目标。</p>}
-
-      {todayUsage && (
-        <p
-          className="px-0.5 text-micro text-l4"
-          title="与用量页同一口径：本项目今天各段对话的用量，目标的运行与项目助手都算在内；订阅账号不按量计费"
-        >
-          {todayUsageLine(todayUsage)}
-        </p>
+      {empty && (
+        <div className="rounded-xl border border-hairline/70 bg-inset/20 px-3 py-2.5 text-xs leading-5 text-l3">
+          还没有目标。在中间说一句要做什么，项目助手起草派活单，点「派出去」就会记成目标开始推进。
+        </div>
       )}
+
+      <div className="space-y-1 border-t border-hairline/60 px-0.5 pt-2.5">
+        <button type="button" onClick={onOpenAll} className="text-micro text-l3 transition-colors hover:text-l1 hover:underline">
+          管理全部目标
+        </button>
+        {todayUsage && (
+          <p
+            className="text-micro text-l4"
+            title="与用量页同一口径：本项目今天各段对话的用量，目标的运行与项目助手都算在内；订阅账号不按量计费"
+          >
+            {todayUsageLine(todayUsage)}
+          </p>
+        )}
+      </div>
     </OverviewAside>
   );
 }

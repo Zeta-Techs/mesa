@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, List, PanelRightOpen, RefreshCw, Users } from "lucide-react";
+import { ArrowLeft, GitBranch, List, PanelRightOpen, RefreshCw, Users } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
-import { pathWithin, samePath } from "../path-utils";
+import { pathKey, pathWithin, samePath } from "../path-utils";
 import { usePolling } from "../polling";
 import { runAssistantAction } from "../assistant-actions";
 import { dispatchWorkOrder } from "../assistant-dispatch";
@@ -23,6 +23,9 @@ import { useEmbeddedAssistantSlot, useTodayProjectUsage } from "./use-project-pa
  * 操作靠说：说一句 → 开工单 → 你点「开分支开工」从基准开分支、在新工作树里开对话 → 做完对话里补回音，单子上看改动、合并或开 PR。
  * 原来的编程页（建树、拉取推送、合并、开 PR、删分支、端口……）一个按钮不删，收进「全部」（children）。
  */
+/** 跨编程项目切换时的轻量内存缓存，切过去首帧直接画目标仓库分支，不再闪一下「正在读仓库…」 */
+const codingOverviewCache = new Map<string, CodingOverviewDto>();
+
 export default function CodingTeamView({
   project,
   repoPath,
@@ -41,7 +44,11 @@ export default function CodingTeamView({
   /** 「全部」：原来的编程页 */
   children: ReactNode;
 }) {
-  const [ov, setOv] = useState<CodingOverviewDto | null>(null);
+  const repoKey = pathKey(repoPath, IS_WINDOWS);
+  const [ov, setOv] = useState<CodingOverviewDto | null>(
+    () => codingOverviewCache.get(repoKey) ?? null,
+  );
+  const [ovKey, setOvKey] = useState<string>(() => (codingOverviewCache.has(repoKey) ? repoKey : ""));
   const [view, setView] = useState<"chat" | "all">("chat");
   const [rightOpen, setRightOpen] = useState(true);
   const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
@@ -52,16 +59,22 @@ export default function CodingTeamView({
 
   useEffect(() => {
     setView("chat");
-    setOv(null);
-  }, [repoPath]);
+    const cached = codingOverviewCache.get(repoKey) ?? null;
+    setOv(cached);
+    setOvKey(cached ? repoKey : "");
+  }, [repoKey]);
 
   const load = useCallback(async () => {
     try {
-      setOv(await readCodingOverview(repoPath));
+      const next = await readCodingOverview(repoPath);
+      codingOverviewCache.set(repoKey, next);
+      setOv((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      setOvKey(repoKey);
     } catch {
       // 读不到就不画车道条与概况里的分支（「全部」页照旧会报）
     }
-  }, [repoPath]);
+  }, [repoPath, repoKey]);
+  const activeOv = ovKey === repoKey ? ov : (codingOverviewCache.get(repoKey) ?? null);
   useEffect(() => {
     void load();
   }, [load, tick]);
@@ -83,8 +96,8 @@ export default function CodingTeamView({
   }, [chromeReq]);
 
   const items = useMemo(() => {
-    if (!ov) return [] as CodingLaneItem[];
-    const names = new Map((ov.lanes ?? []).map((l) => [l.worktreePath, l.name]));
+    if (!activeOv) return [] as CodingLaneItem[];
+    const names = new Map((activeOv.lanes ?? []).map((l) => [l.worktreePath, l.name]));
     const nameOf = (path: string) => {
       for (const [p, n] of names) if (samePath(p, path, IS_WINDOWS)) return n;
       return null;
@@ -93,9 +106,12 @@ export default function CodingTeamView({
       const r = runs.find((x) => x.running && !x.shell && pathWithin(x.cwd, path, IS_WINDOWS));
       return r ? { attention: r.attention } : null;
     };
-    return codingLaneItems(ov.worktrees, ov.baseBranch, nameOf, liveOf);
-  }, [ov, runs]);
-  const overview = useMemo(() => codingOverview(items, { merging: !!ov?.merging, base: ov?.baseBranch ?? "" }), [items, ov]);
+    return codingLaneItems(activeOv.worktrees, activeOv.baseBranch, nameOf, liveOf);
+  }, [activeOv, runs]);
+  const overview = useMemo(
+    () => codingOverview(items, { merging: !!activeOv?.merging, base: activeOv?.baseBranch ?? "" }),
+    [items, activeOv],
+  );
   const todayUsage = useTodayProjectUsage(project.path, `${tick}:${overview.running.length}`);
 
   const openLane = (it: CodingLaneItem) => {
@@ -121,14 +137,14 @@ export default function CodingTeamView({
       className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-canvas"
       data-coding-team-view
     >
-      {/* 顶上车道条：一条分支一枚，点了进它的对话；末尾「全部」= 原来的编程页 */}
+      {/* 顶上车道条：一条分支一枚，按状态做轻区分；「全部」固定在右侧工具区旁不混进滚动芯片 */}
       <div className="flex shrink-0 items-center gap-3 border-b border-hairline bg-inset/25 px-3.5 py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" aria-label="分支">
+        <div className="ccode-rail-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" aria-label="分支">
           {view === "all" && (
             <button
               type="button"
               onClick={() => setView("chat")}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
               title="回到项目对话"
             >
               <ArrowLeft size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -137,9 +153,9 @@ export default function CodingTeamView({
           )}
           {items.length === 0 ? (
             <span className="truncate text-xs text-l4">
-              {ov
-                ? `还没有分支在做：在下面说一句要改什么，项目助手起草开工单，你点「开分支开工」就从 ${ov.baseBranch || "基准"} 开一条`
-                : "正在读仓库…"}
+              {activeOv
+                ? `基准 ${activeOv.baseBranch || "main"} · 在下面说要改什么，确认开工单即可开分支`
+                : "正在读取仓库…"}
             </span>
           ) : (
             items.map((it) => (
@@ -148,29 +164,45 @@ export default function CodingTeamView({
                 type="button"
                 onClick={() => openLane(it)}
                 title={`${it.name} · ${it.branch}\n${it.statusLabel}\n点击进这条分支的对话`}
-                className={`inline-flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-full border border-hairline px-2.5 text-xs transition-colors hover:bg-hover ${
-                  it.bucket === "idle" ? "text-l3" : "text-l1"
+                className={`inline-flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors ${
+                  it.bucket === "need"
+                    ? "border-warn-text/30 bg-warn-bg/20 font-medium text-l1 hover:bg-warn-bg/35"
+                    : it.bucket === "running"
+                      ? "border-cta-bd/40 bg-cta-soft font-medium text-l1 hover:brightness-105"
+                      : "border-hairline/80 bg-canvas/50 text-l3 hover:border-field hover:bg-hover hover:text-l1"
                 }`}
               >
+                <GitBranch
+                  size={11}
+                  strokeWidth={1.8}
+                  className={it.bucket === "idle" ? "shrink-0 text-l4" : "shrink-0 text-l2"}
+                  aria-hidden="true"
+                />
                 <span className="truncate">{shortGoalName(it.name)}</span>
-                {it.caret && <RunCaret state={it.caret} label={it.statusLabel} />}
+                {it.caret ? (
+                  <RunCaret state={it.caret} label={it.statusLabel} />
+                ) : it.bucket === "need" ? (
+                  <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+                ) : null}
               </button>
             ))
           )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5 border-l border-hairline pl-3">
           <button
             type="button"
             aria-pressed={view === "all"}
             onClick={() => setView((v) => (v === "all" ? "chat" : "all"))}
-            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
-              view === "all" ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+            className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs transition-colors ${
+              view === "all"
+                ? "border border-cta-bd/40 bg-cta-soft font-medium text-l1"
+                : "text-l2 hover:bg-hover hover:text-l1"
             }`}
             title="全部分支与工作树：开工作树、拉取推送、合并、开 PR、删分支都在这里"
           >
-            <List size={13} strokeWidth={1.8} aria-hidden="true" />
-            全部
+            <List size={13} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+            <span>全部</span>
           </button>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5 border-l border-hairline pl-3">
           <div ref={setToolsHost} className="flex items-center gap-1" />
           {!rightOpen && (
             <button
@@ -246,7 +278,7 @@ export default function CodingTeamView({
         {rightOpen && (
           <CodingOverviewPane
             projectRoot={project.path}
-            baseBranch={ov?.baseBranch ?? ""}
+            baseBranch={activeOv?.baseBranch ?? ""}
             overview={overview}
             todayUsage={todayUsage}
             onCollapse={() => setRightOpen(false)}
