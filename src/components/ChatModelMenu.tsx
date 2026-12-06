@@ -2,7 +2,7 @@ import type { ChatChannelSnapshot } from "../chat-channel";
 import { officialModelLabel, type OfficialAliasTable } from "../official-model-names";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Replace, Check, ChevronDown, ChevronLeft, ChevronRight, History, Info } from "lucide-react";
+import { Replace, Check, ChevronDown, ChevronLeft, ChevronRight, History, Info, Lock } from "lucide-react";
 import { AGENTS } from "../types";
 import type { DetectResult, ModelCapabilityDto, Profile } from "../types";
 import { useAppStore } from "../store";
@@ -521,9 +521,19 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     }
     if (!launch && !next && rt.combo?.thinking) {
       return (
-        <p className={note}>
-          当前 {rt.knownEffort ?? "默认"}。{agentLabel} 中途不能换思考强度；新开一段对话时在这里选。
-        </p>
+        <AutoEffortCrystal
+          label={rt.knownEffort ?? "默认"}
+          note={`当前 ${rt.knownEffort ?? "默认"}。${agentLabel} 中途不能换思考强度；新开一段对话时在这里选。`}
+        />
+      );
+    }
+    // 开聊前 / 接着聊遇到不支持手动选档的自动模型：展示折射石英晶柱，避免切换模型时菜单突然塌陷
+    if ((launch || next) && (!launch || launch.pick.profiles.length > 0)) {
+      return (
+        <AutoEffortCrystal
+          label="自动"
+          note="当前模型自动分配思考深度，无需手动调档"
+        />
       );
     }
     return null;
@@ -1080,22 +1090,71 @@ function useModelCaps(
   return caps;
 }
 
-const STARDUST_PARTICLES: readonly { left: number; top: number; size: number; dur: number; delay: number }[] = [
-  { left: 10, top: 36, size: 2, dur: 2.1, delay: 0.1 },
-  { left: 19, top: 66, size: 1.5, dur: 2.6, delay: 0.5 },
-  { left: 29, top: 30, size: 2, dur: 2.3, delay: 0.2 },
-  { left: 39, top: 60, size: 1.6, dur: 2.8, delay: 0.8 },
-  { left: 50, top: 32, size: 2.2, dur: 2.0, delay: 0.4 },
-  { left: 61, top: 64, size: 1.7, dur: 2.7, delay: 1.0 },
-  { left: 71, top: 28, size: 2, dur: 2.2, delay: 0.3 },
-  { left: 81, top: 58, size: 1.6, dur: 2.9, delay: 0.7 },
-  { left: 89, top: 36, size: 2, dur: 2.1, delay: 0.2 },
+/** 有机十字星簇坐标（x, y, 是否十字星）：随思考档位递增星簇密度与层次 */
+const STARDUST_CLUSTERS: readonly [number, number, boolean][] = [
+  [24, 7, true],
+  [30, 14, false],
+  [36, 9, false],
+  [64, 15, true],
+  [70, 8, false],
+  [76, 13, false],
+  [58, 11, false],
+  [106, 7, true],
+  [112, 14, true],
+  [118, 9, false],
+  [100, 16, false],
+  [124, 14, false],
+  [150, 9, true],
+  [156, 15, false],
+  [163, 7, true],
+  [168, 13, false],
+  [144, 16, false],
+  [176, 10, false],
+  [158, 11, false],
+  [198, 8, true],
+  [205, 15, true],
+  [212, 9, false],
+  [220, 14, true],
+  [228, 8, false],
+  [236, 15, true],
+  [244, 10, false],
+  [252, 14, false],
+  [192, 14, false],
 ];
 
 /**
- * 思考强度滑块（2026-12-06 方案 B 随档位变色星尘光轨）：
+ * 不可手调思考强度的模型态：折射石英自动晶柱（同高度承接布局，配磨砂小锁与简明说明）。
+ */
+function AutoEffortCrystal({ label, note }: { label: string; note: string }) {
+  return (
+    <div className="ccode-effort-panel" data-effort-auto="1">
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-xs font-medium text-l2">
+          <EffortMark depth={null} className="h-3 w-auto" />
+          <span>思考强度</span>
+        </span>
+        <span className="truncate text-xs font-semibold text-l3">{label}</span>
+      </div>
+      <div
+        className="ccode-quartz-bar"
+        role="img"
+        aria-label={`思考强度：${label}（自动分配，不可手动调节）`}
+      >
+        <span className="ccode-quartz-facets" aria-hidden="true" />
+        <span className="ccode-quartz-glint" aria-hidden="true" />
+        <span className="ccode-quartz-lock" aria-hidden="true">
+          <Lock size={10} strokeWidth={2.2} />
+        </span>
+      </div>
+      <p className="m-0 text-micro leading-4 text-l4">{note}</p>
+    </div>
+  );
+}
+
+/**
+ * 思考强度滑块（2026-12-06 方案 B 随档位变色星簇光轨）：
  * 胶囊凹槽轨道随思考强度自动变色（默认银灰 → 低青绿 → 中星蓝 → 高靛紫 → 极高星尘紫粉），
- * 内含流动光带与按档位递增的微星尘闪烁，保留原生隐形 range 管拖动 / 键盘 / 读屏与松手提交口径。
+ * 内含流动光带与按档位递增的有机十字星簇闪烁，保留原生隐形 range 管拖动 / 键盘 / 读屏与松手提交口径。
  */
 export function EffortSlider({
   choices,
@@ -1123,7 +1182,7 @@ export function EffortSlider({
   const depth = idx >= 0 ? effortDepth(activeVal, levels) : null;
   const tone = effortTone(depth, activeVal);
   const starCount =
-    tone === "extra" ? 9 : tone === "high" ? 7 : tone === "medium" ? 5 : tone === "low" ? 3 : 2;
+    tone === "extra" ? 28 : tone === "high" ? 20 : tone === "medium" ? 13 : tone === "low" ? 8 : 4;
 
   function commit(rangeEl?: HTMLInputElement) {
     const picked = draft ?? (knownIdx < 0 && rangeEl ? Number(rangeEl.value) : null);
@@ -1168,20 +1227,40 @@ export function EffortSlider({
             {idx >= 0 && (
               <div className="ccode-stardust-fill" style={{ width: fillWidth }}>
                 <span className="ccode-stardust-sheen" />
-                {STARDUST_PARTICLES.slice(0, starCount).map((p, i) => (
-                  <span
-                    key={i}
-                    className="ccode-stardust-star"
-                    style={{
-                      left: `${p.left}%`,
-                      top: `${p.top}%`,
-                      width: `${p.size}px`,
-                      height: `${p.size}px`,
-                      animationDuration: `${p.dur}s`,
-                      animationDelay: `${p.delay}s`,
-                    }}
-                  />
-                ))}
+                <svg
+                  className="ccode-stardust-constellation"
+                  viewBox="0 0 280 22"
+                  preserveAspectRatio="none"
+                >
+                  {STARDUST_CLUSTERS.slice(0, starCount).map(([x, y, isCross], i) => {
+                    const dur = `${(2.0 + (i % 5) * 0.42).toFixed(2)}s`;
+                    const delay = `${((i % 7) * 0.3).toFixed(2)}s`;
+                    return isCross ? (
+                      <g
+                        key={i}
+                        className="ccode-stardust-star"
+                        style={{ animationDuration: dur, animationDelay: delay }}
+                      >
+                        <rect x={x - 2} y={y} width={5} height={1} fill="#ffffff" fillOpacity={0.94} />
+                        <rect x={x} y={y - 2} width={1} height={5} fill="#ffffff" fillOpacity={0.94} />
+                        <rect x={x} y={y} width={1} height={1} fill="#ffffff" />
+                      </g>
+                    ) : (
+                      <rect
+                        key={i}
+                        className="ccode-stardust-star"
+                        style={{ animationDuration: dur, animationDelay: delay }}
+                        x={x}
+                        y={y}
+                        width={1.6}
+                        height={1.6}
+                        rx={0.5}
+                        fill="#ffffff"
+                        fillOpacity={0.8}
+                      />
+                    );
+                  })}
+                </svg>
               </div>
             )}
           </div>

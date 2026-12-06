@@ -16,6 +16,7 @@ const bundle = await build({
       export {default as Decision} from './src/components/ChatDecisionCard';
       export {default as Conversation} from './src/components/ConversationView';
       export {default as Composer} from './src/components/ChatComposer';
+      export {default as OverviewCard} from './src/components/NewChatOverviewCard';
       export {default as ContextRing} from './src/components/ContextRing';
       export {default as ChatQuotaRing} from './src/components/ChatQuotaRing';
       export {useComposerMeterPreview} from './src/components/ComposerAura';
@@ -164,6 +165,35 @@ async function mount() {
         if (command === "gateway_balance_overview") {
           return useAppStore.getState().walletBalanceRows;
         }
+        if (command === "get_usage_stats") {
+          return {
+            cards: { sessions: 12, input: 100_000, output: 50_000, cacheRead: 200_000, cacheWrite: 10_000, officialTokens: 0, internalTokens: 0 },
+            byModel: [{ model: "claude-opus-4-6", input: 100_000, output: 50_000, internal: false }],
+          };
+        }
+        if (command === "usage_activity") {
+          return {
+            today: "2026-12-06",
+            firstDay: "2026-12-04",
+            days: [
+              { day: "2026-12-05", sessions: 2, input: 30_000, output: 12_000, cacheRead: 40_000, cacheWrite: 2_000, officialTokens: 0, internalTokens: 0, costUsd: 0.4, costPartial: false },
+              { day: "2026-12-06", sessions: 1, input: 10_000, output: 4_000, cacheRead: 12_000, cacheWrite: 1_000, officialTokens: 0, internalTokens: 0, costUsd: 0.1, costPartial: false },
+            ],
+          };
+        }
+        if (command === "usage_day_detail") {
+          const day = (args as { day: string }).day;
+          return {
+            day,
+            totals: { sessions: 2, input: 30_000, output: 12_000, cacheRead: 40_000, cacheWrite: 2_000, officialTokens: 0, internalTokens: 0, costUsd: 0.4, costPartial: false },
+            byAgent: [{ agent: "claude", tokens: 84_000, sessions: 2 }],
+            sessions: [
+              { agent: "claude", sessionId: "s-day-1", title: "固态电解质界面综述", tokens: 56_000, official: false, internal: false },
+              { agent: "codex", sessionId: "s-day-2", title: "误差棒图表检查", tokens: 28_000, official: false, internal: false },
+              { agent: "claude", sessionId: "s-internal", title: "内部标题", tokens: 2_000, official: false, internal: true },
+            ],
+          };
+        }
         throw new Error(`Unexpected IPC: ${command}`);
       },
     },
@@ -183,6 +213,7 @@ async function mount() {
     Decision,
     Conversation,
     Composer,
+    OverviewCard,
     ContextRing,
     ChatQuotaRing,
     useComposerMeterPreview,
@@ -205,7 +236,7 @@ async function mount() {
   };
   const click = (text: string) => act(async () => button(text).click());
   return {
-    h, act, el, host, render, button, click, Badge, Menu, Decision, Conversation, Composer, ContextRing, ChatQuotaRing, useComposerMeterPreview, Picker, ChatSearch, useAppStore, subscribeToasts, loadImageUrl, cachedImageUrl,
+    h, act, el, host, render, button, click, Badge, Menu, Decision, Conversation, Composer, OverviewCard, ContextRing, ChatQuotaRing, useComposerMeterPreview, Picker, ChatSearch, useAppStore, subscribeToasts, loadImageUrl, cachedImageUrl,
     close: async () => {
       await act(async () => root.unmount());
       dom.window.close();
@@ -2917,22 +2948,49 @@ test("输入框方案 A 精工微光与栖息互动宠物：点戳冒泡、连�
     assert.equal(dock?.getAttribute("data-effort-tone"), "extra");
     const box = ui.el.querySelector(".ccode-composer-box");
     assert.equal(box?.getAttribute("data-effort-tone"), "extra");
+    assert.ok(box?.querySelector(".ccode-prism-beam-top"), "挂载输入框上沿棱镜焦点光带");
+    assert.ok(box?.querySelector(".ccode-prism-beam-bottom"), "挂载输入框下沿棱镜回映光带");
 
     const pet = ui.el.querySelector("[data-composer-pet='1']")!;
-    assert.ok(pet, "挂载输入框栖息宠物");
+    assert.ok(pet, "挂载输入框栖息单宠");
+    assert.equal(ui.el.querySelectorAll("[data-composer-pet='1']").length, 1, "只挂载一只栖息宠物");
     assert.equal(pet.getAttribute("data-pet-style"), "cat");
+    assert.equal(pet.getAttribute("data-effort-tone"), "extra");
+    assert.ok(pet.querySelector(".ccode-pet-halo"), "单宠背后带柔和光学背晕");
     assert.equal(pet.hasAttribute("data-yielding"), false);
 
-    // 连续点戳 3 次触发专注光环彩蛋
-    const actor = pet.querySelector<HTMLElement>('[role="button"]')!;
+    // 切到小桌机时，头顶晶体颜色跟随思考档位联动变色
+    await ui.act(async () =>
+      ui.useAppStore.setState({
+        settings: {
+          ...(ui.useAppStore.getState().settings ?? {}),
+          composerPet: true,
+          buddyStyle: "bot",
+        },
+      }),
+    );
+    const botSvg = ui.el.querySelector("[data-composer-pet='1'] svg.ccode-pixel-art");
+    assert.ok(botSvg?.innerHTML.includes("#e879f9"), "极高档位下小桌机头顶晶体同步亮成星云紫红");
+
+    // 切回黑猫并连续点戳 3 次触发极光共振彩蛋
+    await ui.act(async () =>
+      ui.useAppStore.setState({
+        settings: {
+          ...(ui.useAppStore.getState().settings ?? {}),
+          composerPet: true,
+          buddyStyle: "cat",
+        },
+      }),
+    );
+    const actor = ui.el.querySelector<HTMLElement>('[data-composer-pet="1"] [role="button"]')!;
     for (let i = 0; i < 3; i++) {
       await ui.act(async () => {
         actor.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100 }));
         actor.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 100 }));
       });
     }
-    assert.equal(pet.getAttribute("data-super-focus"), "1", "连点 3 次触发星光专注光环");
-    assert.match(pet.textContent ?? "", /连点触发专注光环/);
+    assert.equal(ui.el.querySelector("[data-composer-pet='1']")?.getAttribute("data-super-focus"), "1", "连点 3 次触发极光共振彩蛋");
+    assert.match(ui.el.querySelector("[data-composer-pet='1']")?.textContent ?? "", /连点触发专注光环/);
 
     // 右下菜单展开时宠物淡退让位
     await ui.render(
@@ -2944,6 +3002,85 @@ test("输入框方案 A 精工微光与栖息互动宠物：点戳冒泡、连�
       }),
     );
     assert.equal(ui.el.querySelector("[data-composer-pet='1']")?.getAttribute("data-yielding"), "1");
+  } finally {
+    await ui.close();
+  }
+});
+
+test("新对话概览卡热力图：点击有记录方块展开当日对话并支持直接跳转", async () => {
+  const ui = await mount();
+  try {
+    await ui.render(ui.h(ui.OverviewCard, {}));
+    await waitMenuTick(ui);
+
+    const activeCell = ui.el.querySelector<HTMLButtonElement>('button.ccode-ov-cell[data-day="2026-12-05"]');
+    assert.ok(activeCell, "有记录的日期方块应为可点按钮");
+    const emptyCell = ui.el.querySelector('span.ccode-ov-cell[data-day="2026-12-04"]');
+    assert.ok(emptyCell, "无记录的日期方块保持安静不可点");
+
+    await ui.act(async () => activeCell.click());
+    await waitMenuTick(ui);
+
+    const drawer = ui.el.querySelector('[data-ov-day-drawer="1"]');
+    assert.ok(drawer, "点击有记录方块后行内展开当日对话抽屉");
+    assert.equal(activeCell.getAttribute("data-selected"), "1");
+    assert.match(drawer.textContent ?? "", /固态电解质界面综述/);
+    assert.match(drawer.textContent ?? "", /误差棒图表检查/);
+    assert.doesNotMatch(drawer.textContent ?? "", /内部标题/, "过滤 internal 后台记录");
+
+    // 点击当日某一条对话：写入 openSessionReq 并跳到对话页
+    await ui.click("固态电解质界面综述");
+    assert.deepEqual(ui.useAppStore.getState().openSessionReq, { agent: "claude", sessionId: "s-day-1" });
+    assert.equal(ui.useAppStore.getState().page, "sessions");
+
+    // 点「在对话页看这天 →」写入 sessionScopeReq
+    await ui.click("在对话页看这天 →");
+    assert.deepEqual(ui.useAppStore.getState().sessionScopeReq, { kind: "day", value: "2026-12-05", label: "12月5日" });
+
+    // 再点一次同一天方块收起抽屉
+    await ui.act(async () => activeCell.click());
+    assert.equal(ui.el.querySelector('[data-ov-day-drawer="1"]'), null);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("不可手动调思考强度的模型展示折射石英自动晶柱，可调档模型展示星簇星轨", async () => {
+  const ui = await mount();
+  try {
+    await ui.render(
+      ui.h(ui.Menu, {
+        kind: "launch",
+        pick: {
+          editable: true,
+          resumeSessionId: null,
+          agentId: "claude",
+          profileId: "p1",
+          model: "claude-haiku-4-5",
+          profiles: [{ value: "p1", label: "默认" }],
+          models: ["claude-haiku-4-5"],
+          effort: "",
+          effortLevels: [],
+          permission: "write_tree",
+          permissionMode: null,
+          permissionModes: [],
+          readonlySupported: true,
+          permissionNote: null,
+          observedTier: null,
+          autoNote: null,
+          rememberPermission: false,
+        },
+        onAgent: () => {},
+        onProfile: () => {},
+        onModel: () => {},
+        onEffort: () => {},
+        onPermission: () => {},
+      }),
+    );
+    await ui.click("claude-haiku-4-5");
+    await waitMenuTick(ui);
+    assert.ok(ui.el.querySelector('[data-effort-auto="1"] .ccode-quartz-bar'), "无手动档位模型展示折射石英自动晶柱");
+    assert.match(ui.el.textContent ?? "", /自动分配思考深度/);
   } finally {
     await ui.close();
   }

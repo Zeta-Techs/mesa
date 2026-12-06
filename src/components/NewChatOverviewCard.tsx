@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, X } from "lucide-react";
 import type {
   GatewayBalanceDto,
   PlanQuotaDto,
   UsageActivityDto,
+  UsageDayDetailDto,
   UsageStatsDto,
 } from "../types";
-import { compact } from "../stats-insight";
+import { AGENTS } from "../types";
+import { compact, sessionDisplayTitle } from "../stats-insight";
+import { agentBrand } from "../agent-colors";
+import { activityDatePhrase } from "../usage-activity";
 import {
   planProviderLabel,
   planRemainingPercent,
@@ -45,6 +49,9 @@ const RANGE_OPTIONS: readonly { id: OverviewRange; label: string }[] = [
  */
 export default function NewChatOverviewCard() {
   const setPage = useAppStore((s) => s.setPage);
+  const setOpenSessionReq = useAppStore((s) => s.setOpenSessionReq);
+  const setSessionScopeReq = useAppStore((s) => s.setSessionScopeReq);
+  const sessions = useAppStore((s) => s.sessions);
   const [tab, setTab] = useState<OverviewTab>("overview");
   const [range, setRange] = useState<OverviewRange>("all");
   const [stats, setStats] = useState<UsageStatsDto | null>(null);
@@ -55,6 +62,13 @@ export default function NewChatOverviewCard() {
   const [loadingQuota, setLoadingQuota] = useState(false);
   const [hoveredCell, setHoveredCell] = useState<CompactHeatCell | null>(null);
   const [funIdx, setFunIdx] = useState(0);
+  // 点击热力图方块查看当日对话（Mesa 独有下钻）：前端按日缓存，点过一次即秒开
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [dayDetail, setDayDetail] = useState<UsageDayDetailDto | null>(null);
+  const [dayLoading, setDayLoading] = useState(false);
+  const [dayFailed, setDayFailed] = useState(false);
+  const dayCacheRef = useRef<Map<string, UsageDayDetailDto>>(new Map());
+  const dayReqSeqRef = useRef(0);
 
   // 拉取当前时间窗的用量汇总
   useEffect(() => {
@@ -111,6 +125,66 @@ export default function NewChatOverviewCard() {
   const summary = useMemo(() => summarizeOverview(stats, activity, range), [stats, activity, range]);
   const heatmap = useMemo(() => buildCompactHeatmap(activity, range, 26), [activity, range]);
   const bookEq = useMemo(() => tokenBookEquivalent(summary.totalTokens, funIdx), [summary.totalTokens, funIdx]);
+
+  // 切标签或时间窗时自动收起已展开的当日对话抽屉
+  useEffect(() => {
+    setSelectedDay(null);
+    setDayDetail(null);
+    setDayLoading(false);
+    setDayFailed(false);
+  }, [tab, range]);
+
+  async function pickHeatmapDay(cell: CompactHeatCell) {
+    if (cell.sessions < 1) return;
+    if (selectedDay === cell.day) {
+      setSelectedDay(null);
+      setDayDetail(null);
+      setDayLoading(false);
+      setDayFailed(false);
+      return;
+    }
+    const day = cell.day;
+    setSelectedDay(day);
+    setDayFailed(false);
+    const cached = dayCacheRef.current.get(day);
+    if (cached) {
+      setDayDetail(cached);
+      setDayLoading(false);
+      return;
+    }
+    setDayDetail(null);
+    setDayLoading(true);
+    const seq = ++dayReqSeqRef.current;
+    try {
+      const detail = await invoke<UsageDayDetailDto>("usage_day_detail", { day });
+      dayCacheRef.current.set(day, detail);
+      if (dayReqSeqRef.current === seq) {
+        setDayDetail(detail);
+        setDayLoading(false);
+      }
+    } catch {
+      if (dayReqSeqRef.current === seq) {
+        setDayLoading(false);
+        setDayFailed(true);
+      }
+    }
+  }
+
+  function openDaySession(agent: string, sessionId: string) {
+    setOpenSessionReq({ agent, sessionId });
+    setPage("sessions");
+  }
+
+  function openDayInSessionsPage(day: string) {
+    const label = `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`;
+    setSessionScopeReq({ kind: "day", value: day, label });
+    setPage("sessions");
+  }
+
+  const daySessions = useMemo(
+    () => (dayDetail?.sessions ?? []).filter((s) => !s.internal),
+    [dayDetail],
+  );
 
   const quotaCards = useMemo(() => {
     const out: { key: string; title: string; right: string; pct: number | null; sub: string }[] = [];
@@ -260,21 +334,39 @@ export default function NewChatOverviewCard() {
             <div className="flex flex-col gap-1.5">
               <div
                 className="ccode-ov-heatmap"
-                role="img"
-                aria-label="近 26 周科研活跃度热力图"
+                role="group"
+                aria-label="近 26 周科研活跃度热力图，点击有记录的方块可查看当日对话"
                 onMouseLeave={() => setHoveredCell(null)}
               >
                 {heatmap.columns.map((col, ci) => (
                   <div key={ci} className="flex flex-col gap-[3px]">
                     {col.map((cell, ri) =>
                       cell ? (
-                        <span
-                          key={cell.day}
-                          data-level={cell.level}
-                          onMouseEnter={() => setHoveredCell(cell)}
-                          className="ccode-ov-cell"
-                          title={`${cell.day} · ${cell.tokens > 0 ? `${compact(cell.tokens)} tokens · ${cell.sessions} 次对话` : "无记录"}`}
-                        />
+                        cell.sessions > 0 ? (
+                          <button
+                            key={cell.day}
+                            type="button"
+                            data-day={cell.day}
+                            data-level={cell.level}
+                            data-selected={selectedDay === cell.day ? "1" : undefined}
+                            aria-pressed={selectedDay === cell.day}
+                            aria-label={`${cell.day}，${compact(cell.tokens)} tokens，${cell.sessions} 次对话，点击查看当日对话`}
+                            onMouseEnter={() => setHoveredCell(cell)}
+                            onFocus={() => setHoveredCell(cell)}
+                            onClick={() => void pickHeatmapDay(cell)}
+                            className="ccode-ov-cell is-clickable"
+                            title={`${cell.day} · ${compact(cell.tokens)} tokens · ${cell.sessions} 次对话（点击查看）`}
+                          />
+                        ) : (
+                          <span
+                            key={cell.day}
+                            data-day={cell.day}
+                            data-level={cell.level}
+                            onMouseEnter={() => setHoveredCell(cell)}
+                            className="ccode-ov-cell"
+                            title={`${cell.day} · 无记录`}
+                          />
+                        )
                       ) : (
                         <span key={`pad-${ci}-${ri}`} className="ccode-ov-cell is-pad" aria-hidden="true" />
                       ),
@@ -286,8 +378,8 @@ export default function NewChatOverviewCard() {
                 {hoveredCell ? (
                   <span className="tabular-nums text-l2">
                     {hoveredCell.day} ·{" "}
-                    {hoveredCell.tokens > 0
-                      ? `${compact(hoveredCell.tokens)} tokens · ${hoveredCell.sessions} 次对话`
+                    {hoveredCell.sessions > 0
+                      ? `${compact(hoveredCell.tokens)} tokens · ${hoveredCell.sessions} 次对话 · 点击查看`
                       : "无本地用量记录"}
                   </span>
                 ) : bookEq ? (
@@ -302,8 +394,107 @@ export default function NewChatOverviewCard() {
                 ) : (
                   <span>仅统计本机已保存的本地会话</span>
                 )}
-                <span className="shrink-0">近 26 周 · 仅限本地</span>
+                <span className="shrink-0">近 26 周 · 点方块看当日对话</span>
               </div>
+
+              {/* Mesa 独有：点击热力图方块展开当日对话抽屉，点任一条直接跳去该对话 */}
+              {selectedDay && (
+                <div
+                  data-ov-day-drawer="1"
+                  role="region"
+                  aria-label={`${activityDatePhrase(selectedDay, heatmap.today)} 对话列表`}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setSelectedDay(null);
+                    }
+                  }}
+                  className="ccode-ov-day-drawer mt-0.5 flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      <span className="text-xs font-medium text-l1">
+                        {activityDatePhrase(selectedDay, heatmap.today)}
+                      </span>
+                      {dayDetail && (
+                        <span className="truncate font-mono text-micro tabular-nums text-l4">
+                          {daySessions.length} 个对话 ·{" "}
+                          {compact(
+                            dayDetail.totals.input +
+                              dayDetail.totals.output +
+                              dayDetail.totals.cacheRead +
+                              dayDetail.totals.cacheWrite,
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openDayInSessionsPage(selectedDay)}
+                        className="cursor-pointer rounded-sm px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                      >
+                        在对话页看这天 →
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="收起当日对话"
+                        onClick={() => setSelectedDay(null)}
+                        className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
+                      >
+                        <X size={12} strokeWidth={1.9} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {dayLoading ? (
+                    <div className="flex flex-col gap-1.5 py-1" role="status" aria-label="正在加载当日对话">
+                      <div className="h-5 w-3/4 animate-pulse rounded-sm bg-l1/[0.06]" />
+                      <div className="h-5 w-1/2 animate-pulse rounded-sm bg-l1/[0.05]" />
+                    </div>
+                  ) : dayFailed ? (
+                    <p className="py-1 text-micro text-warn-text">当日对话加载失败，请稍后重试。</p>
+                  ) : daySessions.length === 0 ? (
+                    <p className="py-1 text-micro text-l4">这天没有可查看的本地对话记录。</p>
+                  ) : (
+                    <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto pr-0.5">
+                      {daySessions.slice(0, 8).map((s) => {
+                        const scanned = sessions.find(
+                          (x) => x.agent === s.agent && x.sessionId === s.sessionId,
+                        );
+                        const title = sessionDisplayTitle({
+                          customTitle: s.title,
+                          scannedTitle: scanned?.customTitle ?? scanned?.title,
+                          sessionId: s.sessionId,
+                        });
+                        const agentName = AGENTS.find((a) => a.id === s.agent)?.label ?? s.agent;
+                        return (
+                          <button
+                            key={`${s.agent}-${s.sessionId}`}
+                            type="button"
+                            onClick={() => openDaySession(s.agent, s.sessionId)}
+                            title={`${agentName} · 点击打开这段对话`}
+                            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-hover"
+                          >
+                            <span
+                              className="size-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: agentBrand(s.agent) }}
+                              aria-hidden="true"
+                            />
+                            <span className="min-w-0 flex-1 truncate text-xs text-l2 hover:text-l1">
+                              {title}
+                            </span>
+                            <span className="shrink-0 text-micro text-l4">{agentName}</span>
+                            <span className="shrink-0 font-mono text-micro tabular-nums text-l4">
+                              {compact(s.tokens)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

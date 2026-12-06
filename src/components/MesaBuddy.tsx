@@ -53,6 +53,8 @@ export default function MesaBuddy({
   motion = "lively",
   pokeable: allowPoke = true,
   buddyStyle,
+  crystalColor = null,
+  auroraPhase = null,
 }: {
   size?: number;
   pose?: BuddyPose;
@@ -63,6 +65,10 @@ export default function MesaBuddy({
   pokeable?: boolean;
   /** 显式指定形象（设置页双卡预览、独立桌宠窗口传值）；不传时跟随主窗口 store 设置 */
   buddyStyle?: BuddyStyle;
+  /** 像素小桌机头顶晶体自定义色（输入框随思考档位联动；不传用默认冰蓝） */
+  crystalColor?: string | null;
+  /** 连点触发极光共振彩蛋时的逐帧相位（仅作用于猫身/机身，保留眼神清晰） */
+  auroraPhase?: number | null;
 }) {
   const storeStyle = useAppStore((s) => s.settings?.buddyStyle);
   const style = normalizeBuddyStyle(buddyStyle ?? storeStyle);
@@ -126,9 +132,15 @@ export default function MesaBuddy({
     style === "monolith" ? (
       <MonolithSvg size={size} pose={effectivePose} motion={motion} />
     ) : style === "bot" ? (
-      <PixelBotSvg size={size} pose={effectivePose} frame={frame} />
+      <PixelBotSvg
+        size={size}
+        pose={effectivePose}
+        frame={frame}
+        crystalColor={crystalColor}
+        auroraPhase={auroraPhase}
+      />
     ) : (
-      <PixelCatSvg size={size} pose={effectivePose} frame={frame} />
+      <PixelCatSvg size={size} pose={effectivePose} frame={frame} auroraPhase={auroraPhase} />
     );
 
   return (
@@ -152,14 +164,21 @@ export default function MesaBuddy({
   );
 }
 
+function auroraPixelColor(x: number, y: number, phase: number): string {
+  const hue = (((x * 26 + y * 14 - phase * 18) % 360) + 360) % 360;
+  return `hsl(${hue}, 90%, 64%)`;
+}
+
 function PixelCatSvg({
   size,
   pose,
   frame,
+  auroraPhase = null,
 }: {
   size: number;
   pose: BuddyPose;
   frame: number;
+  auroraPhase?: number | null;
 }) {
   const frames = CAT_FRAMES[pose] ?? CAT_FRAMES.idle;
   const grid = frames[frame % frames.length];
@@ -169,8 +188,11 @@ function PixelCatSvg({
     const row = grid[y];
     for (let x = 0; x < row.length; x++) {
       const ch = row[x];
-      const fill = CAT_PALETTE[ch];
-      if (fill) rects.push({ x, y, fill });
+      const base = CAT_PALETTE[ch];
+      if (!base) continue;
+      // 极光彩蛋仅扫过猫身像素，琥珀眼（A/B）始终保持锐利不糊
+      const fill = ch === "M" && typeof auroraPhase === "number" ? auroraPixelColor(x, y, auroraPhase) : base;
+      rects.push({ x, y, fill });
     }
   }
   return (
@@ -193,10 +215,14 @@ function PixelBotSvg({
   size,
   pose,
   frame,
+  crystalColor = null,
+  auroraPhase = null,
 }: {
   size: number;
   pose: BuddyPose;
   frame: number;
+  crystalColor?: string | null;
+  auroraPhase?: number | null;
 }) {
   const frames = BOT_FRAMES[pose] ?? BOT_FRAMES.idle;
   const grid = frames[frame % frames.length];
@@ -206,8 +232,15 @@ function PixelBotSvg({
     const row = grid[y];
     for (let x = 0; x < row.length; x++) {
       const ch = row[x];
-      const fill = BOT_PALETTE[ch];
-      if (fill) rects.push({ x, y, fill });
+      const base = BOT_PALETTE[ch];
+      if (!base) continue;
+      let fill = base;
+      if (ch === "D" && crystalColor) {
+        fill = crystalColor;
+      } else if ((ch === "O" || ch === "P") && typeof auroraPhase === "number") {
+        fill = auroraPixelColor(ch === "P" ? x + 3 : x, y, auroraPhase);
+      }
+      rects.push({ x, y, fill });
     }
   }
   return (

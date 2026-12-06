@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import MesaBuddy from "./MesaBuddy";
+import type { EffortTone } from "../effort-depth";
 import {
   INITIAL_POKE_TRACKER,
   PET_DRAG_THRESHOLD_PX,
@@ -18,6 +19,15 @@ import {
   type PokeTracker,
 } from "../composer-pet";
 import { useAppStore } from "../store";
+
+/** 小桌机头顶晶体随思考档位同步变色，和滑块与棱镜边保持同一套光学语义 */
+const BOT_CRYSTAL_BY_TONE: Record<EffortTone, string> = {
+  default: "#8dbdff",
+  low: "#2dd4bf",
+  medium: "#60a5fa",
+  high: "#a78bfa",
+  extra: "#e879f9",
+};
 
 /** 桌角像素微道具（10×10，跟随当前本地时段变化：晨咖啡 / 午绿植 / 晚暖灯 / 夜星月） */
 function HabitatPropSvg({ prop }: { prop: HabitatProp }) {
@@ -83,6 +93,7 @@ export default function ComposerPet({
   running = false,
   awaiting = false,
   effortHigh = false,
+  effortTone = null,
   yielding = false,
   onDisable,
 }: {
@@ -90,6 +101,7 @@ export default function ComposerPet({
   running?: boolean;
   awaiting?: boolean;
   effortHigh?: boolean;
+  effortTone?: EffortTone | null;
   yielding?: boolean;
   onDisable?: () => void;
 }) {
@@ -104,6 +116,7 @@ export default function ComposerPet({
   const [waking, setWaking] = useState(false);
   const [idleSleeping, setIdleSleeping] = useState(false);
   const [superFocus, setSuperFocus] = useState(false);
+  const [auroraPhase, setAuroraPhase] = useState<number | null>(null);
   const [bubble, setBubble] = useState<string | null>(null);
 
   const trackerRef = useRef<PokeTracker>(INITIAL_POKE_TRACKER);
@@ -139,6 +152,19 @@ export default function ComposerPet({
       if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
     };
   }, [typing, running, awaiting, draggingDir, pokeActive, idleSleeping]);
+
+  // 连点 3 次开启 10s 极光共振时才开逐帧波纹，平时零定时器零开销
+  useEffect(() => {
+    if (!superFocus) {
+      setAuroraPhase(null);
+      return;
+    }
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    setAuroraPhase(0);
+    if (reduced) return;
+    const id = window.setInterval(() => setAuroraPhase((p) => (p ?? 0) + 1), 120);
+    return () => window.clearInterval(id);
+  }, [superFocus]);
 
   useEffect(
     () => () => {
@@ -205,6 +231,7 @@ export default function ComposerPet({
 
   const prop = petHabitatProp(new Date().getHours());
   const showSparkle = superFocus || effortHigh;
+  const crystalColor = effortTone ? BOT_CRYSTAL_BY_TONE[effortTone] : BOT_CRYSTAL_BY_TONE.default;
 
   return (
     <div
@@ -212,6 +239,7 @@ export default function ComposerPet({
       data-composer-pet="1"
       data-pet-style={style}
       data-pet-pose={pose}
+      data-effort-tone={effortTone ?? undefined}
       data-yielding={yielding ? "1" : undefined}
       data-super-focus={superFocus ? "1" : undefined}
       className="ccode-composer-pet"
@@ -272,7 +300,8 @@ export default function ComposerPet({
         role="button"
         tabIndex={yielding ? -1 : 0}
         aria-label={`输入框栖息宠物：${composerPetLabel(style)}，单击互动，双击换装，按住可沿框散步`}
-        title={`${composerPetLabel(style)} · 单击互动 · 连点 3 下彩蛋 · 双击换装 · 拖动散步`}
+        title={`${composerPetLabel(style)} · 单击互动 · 连点 3 下极光共振 · 双击换装 · 拖动散步`}
+        data-pet-style={style}
         className={`ccode-pet-actor ${pokeActive ? "is-hopping" : ""} ${draggingDir ? "is-dragging" : ""}`}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -327,6 +356,7 @@ export default function ComposerPet({
           setDraggingDir(null);
         }}
       >
+        <span aria-hidden="true" className="ccode-pet-halo" />
         {showSparkle && (
           <span aria-hidden="true" className="ccode-pet-sparkle">
             ✦
@@ -346,6 +376,8 @@ export default function ComposerPet({
           size={style === "cat" ? 38 : 32}
           pose={pose}
           buddyStyle={style}
+          crystalColor={crystalColor}
+          auroraPhase={auroraPhase}
           motion="lively"
           pokeable={false}
         />
