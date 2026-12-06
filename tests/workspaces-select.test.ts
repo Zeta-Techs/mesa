@@ -537,11 +537,11 @@ test("新建项目弹框：顶上选请谁来做，研究流程团建好直接�
       ui.useAppStore.getState().setNewProjectOpenReq({ token: 1, workMode: "research", teamId: "builtin:research-paper" });
     });
     await flush();
-    const tabs = Array.from(doc.querySelectorAll('[aria-label="请谁来做"] [role="tab"]')).map((t) => t.textContent);
-    assert.deepEqual(tabs, ["只要对话", "研究流程团", "编程团", "办公团"]);
-    assert.equal(doc.querySelector('[aria-label="请谁来做"] [aria-selected="true"]')?.textContent, "研究流程团");
-    assert.ok(text().includes("流程"), "研究流程团多一行挑哪一套");
-    assert.match(text(), /\d+ 位负责人：.+ → .+；项目页是项目群。/);
+    const tabs = Array.from(doc.querySelectorAll('[aria-label="项目类型"] [role="tab"]')).map((t) => t.textContent);
+    assert.deepEqual(tabs, ["只要对话", "专家团", "代码项目", "日常工作"]);
+    assert.equal(doc.querySelector('[aria-label="项目类型"] [aria-selected="true"]')?.textContent, "专家团");
+    assert.ok(text().includes("流程"), "专家团多一行挑哪一套");
+    assert.match(text(), /\d+ 位专家：.+ → .+；项目页是项目群。/);
     assert.ok(!text().includes("之后到专家团页请一个团进来"), "不再让人建完再去专家团页");
     await typeName("电催化论文");
     await ui.act(async () => button("创建").click());
@@ -564,7 +564,7 @@ test("新建项目弹框：顶上选请谁来做，研究流程团建好直接�
       ui.useAppStore.getState().setNewProjectOpenReq({ token: 2 });
     });
     await flush();
-    assert.equal(doc.querySelector('[aria-label="请谁来做"] [aria-selected="true"]')?.textContent, "只要对话");
+    assert.equal(doc.querySelector('[aria-label="项目类型"] [aria-selected="true"]')?.textContent, "只要对话");
     assert.ok(text().includes("只装对话的文件夹，没有项目页"));
     assert.ok(!doc.querySelector('[aria-label="哪一套研究流程"]'));
     await typeName("随便聊聊");

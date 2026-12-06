@@ -177,14 +177,14 @@ test("统一项目设置抽屉：四段式结构、就地重命名与改简介�
     await act(async () => buttonByText("打开文件夹").click());
     assert.deepEqual(revealed, ["/Users/me/mesa"]);
 
-    // 4. 换专家团（附录 B，取代「工作方式」）：还没步骤的项目选研究流程团先去专家团页挑团，不改档案卡
-    await act(async () => buttonByText("研究流程团").click());
+    // 4. 切换项目类型：还没步骤的项目选专家团先去专家团页挑团，不改档案卡
+    await act(async () => buttonByText("专家团").click());
     assert.ok(!ipcCalls.some((c) => c.cmd === "set_work_mode"), "没步骤时不直接写 research");
     assert.deepEqual(teamTargets, [{ path: "/Users/me/mesa", name: "Mesa Desktop" }]);
     assert.deepEqual(pages, ["workbench"]);
     assert.equal(closed, 1, "去专家团页时收起抽屉");
-    // 编程团 -> 办公团直接写 work_mode
-    await act(async () => buttonByText("办公团").click());
+    // 代码项目 -> 日常工作直接写 work_mode
+    await act(async () => buttonByText("日常工作").click());
     assert.ok(ipcCalls.some((c) => c.cmd === "set_work_mode" && c.args.mode === "office"));
     assert.match(host.textContent!, /项目简介/);
     assert.ok(bumped >= 3);

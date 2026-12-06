@@ -62,27 +62,27 @@ export interface NoPipelineCardDef {
 }
 
 /**
- * 「不套研究流程」三张小卡（附录 B）：编程团、办公团是简单的团，请进来才有项目页；
- * 「只要对话」建的是对话文件夹，没有项目页，同普通客户端。
+ * 非专家团的项目类型说明（2026-12-06 用户拍板：编程与日常工作不再套假「团」概念，
+ * 专家团专指真有分工成员的流程团；新建项目与项目设置共用以下说明）。
  */
 export const NO_PIPELINE_CARDS: readonly NoPipelineCardDef[] = [
   {
     id: "coding",
     workMode: "coding",
-    title: "编程团",
+    title: "代码项目",
     hint: "按 Git 分支与工作树做代码开发，评审后合并回主分支",
   },
   {
     id: "office",
     workMode: "office",
-    title: "办公团",
+    title: "日常工作",
     hint: "按目标清单推进文档、材料整理与日常汇报",
   },
   {
     id: "chat",
     workMode: "chat",
     title: "只要对话",
-    hint: "只装对话的文件夹，没有项目页；以后想请团再请",
+    hint: "只装对话的文件夹，没有项目页；以后想请专家团随时可请",
   },
 ];
 

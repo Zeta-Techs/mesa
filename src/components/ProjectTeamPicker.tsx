@@ -11,21 +11,21 @@ const ICON: Record<TeamChoice, typeof Users> = {
 };
 const ORDER: readonly TeamChoice[] = ["chat", "research", "coding", "office"];
 
-/** 选中那一项的一句说明：研究流程团写几位负责人、按什么顺序，其余同专家团页小卡 */
+/** 选中那一项的一句说明：专家团写几位负责人、按什么顺序，其余直白说明项目形态 */
 export function teamChoiceHint(mode: TeamChoice, team: ExpertTeamViewModel | null): string {
   if (mode === "research") {
-    if (!team) return "按步骤有负责人，项目页是项目群。";
+    if (!team) return "按步骤配齐专家成员，项目页是项目群。";
     const chain = team.members.map((m) => m.shortName).join(" → ");
-    return `${team.members.length} 位负责人：${chain}；项目页是项目群。`;
+    return `${team.members.length} 位专家：${chain}；项目页是项目群。`;
   }
   const card = NO_PIPELINE_CARDS.find((c) => c.workMode === mode);
-  const tail = mode === "chat" ? "。" : "；项目页中间是项目对话。";
+  const tail = mode === "chat" ? "。" : "；项目页含进度条与项目助手。";
   return `${card?.hint ?? ""}${tail}`;
 }
 
 /**
- * 新建项目弹框顶上的「请谁来做」（2026-12-04 用户「弹框里就选团」，参考稿：一排铺满的分段控件 + 一句说明）：
- * 只要对话 / 研究流程团 / 编程团 / 办公团；选研究流程团再出一行挑哪一套（内置几套 + 我的团）。
+ * 新建项目弹框顶上的「项目类型」（只要对话 / 专家团 / 代码项目 / 日常工作；
+ * 选专家团再出一行挑哪一套内置团或我的团）。
  */
 export default function ProjectTeamPicker({
   mode,
@@ -42,7 +42,7 @@ export default function ProjectTeamPicker({
 }) {
   const team = teams.find((t) => t.id === teamId) ?? null;
   return (
-    <div aria-label="请谁来做">
+    <div aria-label="项目类型">
       <SegTabs
         variant="boxed"
         fill

@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-06 · 编程与日常工作不做假「团」，专家团专指有分工成员的流程团（方向 A）
+
+用户指出编程与日常工作目前并无真实角色成员，硬叫「编程团 / 办公团」反而稀释了专家团心智，拍板先走方向 A（等以后真做带岗位的基础团再加）：① `ExpertTeamsPage.tsx` 撤掉底部「不套研究流程（编程团 / 办公团 / 只要对话）」三张小卡，专家团页只留真有分工成员的内置团与「我的团」；② `project-kind.ts`、`ProjectTeamPicker.tsx`、`ProjectSettingsDrawer.tsx`、`expert-teams.ts` 统一改称「项目类型」四项：**只要对话 / 专家团 / 代码项目 / 日常工作**，侧栏 `ProjectTree.tsx` 对 `goals` 项目改标 **工作**；底层 `work_mode`（`chat | research | coding | office`）与代码分支页/目标页全部能力原样保留、零迁移破坏。
+
 ### 2026-12-06 · 侧栏专家团常驻全部专家 + 最近对话，及项目群/私聊/工位视觉精修（推翻 2026-12-04 侧栏隐藏闲置负责人）
 
 用户审阅 4 张专家团实机截图后，就侧栏与进度条取舍正式拍板并紧接着拍板将步骤对话直接归入对应专家名下折叠展示：① **侧栏专家团常驻全部专家 + 专家名下可折叠子对话**（推翻 2026-12-04 仅列活跃负责人的口径）：`ProjectTree.tsx` 对 `hasGroupRow` 项目在「项目群」下方常驻渲染全部步骤负责人行（点名字进私聊商讨任务书与工位，行尾附 `RunCaret` / 已保存轻勾 / 进行中轻点），各步骤关联的历史对话、活跃标签与步骤研讨直接归属到对应专家名下，默认收起并在专家行旁提供同分叉风格的可折叠圆钮（收起显计数，展开缩进直列并记住展开偏好，正看着的子对话自动展开）；不属于任何专家的零散对话才单列在下方「其他对话」，`OwnerStationPane.tsx` 同步移除重复的「这一步的对话」节；② **顶栏工具条与 `⋯` 弹出菜单统一升级同心圆角浮层**：`ProjectGroupView` / `CodingTeamView` / `GoalsTeamView` 顶栏「研讨」按钮齐高至 `28px` 并补 `Users` 图标，`ProjectAssistantPanel` 与 `OwnerDmView` 的 `⋯` 菜单及窄屏成员切换浮层统一改用 `.ccode-composer-popover`、逐项配 Lucide 图标并在危险项「清空记录」前加分隔线；③ **项目群顶栏进度条轻量化与窄栏完结文件适配**：`ProjectGroup.tsx` `StepperChain` 改用 3px 细圆点虚线链（10px 等距）与 18px 无矩形遮罩圆圈及 6px 末端菱形；`CloseoutPack.tsx` 新增 `compact` 窄栏模式（双行头 + 单列列表）；④ **负责人私聊与工位去重及归档根回落修复**：`OwnerDmView.tsx` 宽屏合并为单排编号专家切换条并去重双份「继续」主按钮，已拍板且有轮次记录的步骤收起顶部重复的方向总表与任务书卡（可在工位展开调整），`owner-dm.ts` 新增 `cleanRunReplyBody` / `formatRunPreviewSnippet` / `dedupeRunCardDisplay` 清洗截断符号、合并同会话重复摘要与累计费用并补直达「打开对话」；`OwnerStationPane.tsx` 与 `OwnerDmView.tsx` 严格区分 `status === "active"` 活跃工作树与已归档工作区，按需双根探测交付物并记录实际来源根（根治已保存步骤误显 `0/N` 与点不开真文件），同时自动隐藏空「要你」区。

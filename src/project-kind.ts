@@ -50,14 +50,14 @@ export const PROJECT_ENTRY: Record<Exclude<ProjectKind, "chat">, { label: string
   goals: { label: "目标", surface: "tasks" },
 };
 
-/** 项目设置里「专家团」一行的选项（work_mode 原值） */
+/** 新建项目与项目设置里的「项目类型」选项（work_mode 原值；2026-12-06 编程/工作不再套假「团」概念） */
 export type TeamChoice = "chat" | "research" | "coding" | "office";
 
 export const TEAM_CHOICE_LABEL: Record<TeamChoice, string> = {
   chat: "只要对话",
-  research: "研究流程团",
-  coding: "编程团",
-  office: "办公团",
+  research: "专家团",
+  coding: "代码项目",
+  office: "日常工作",
 };
 
 export function teamChoiceOf(raw: string | null | undefined): TeamChoice {

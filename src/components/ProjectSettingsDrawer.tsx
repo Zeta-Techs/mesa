@@ -401,7 +401,7 @@ function SettingsBasicSection({
       if (
         next === "chat" &&
         !(await confirmDialog(
-          "改成「只要对话」后这个项目不再有项目页，侧栏只列对话；步骤、目标和文件都原样保留，以后再请团回来就能看到。继续？",
+          "改成「只要对话」后这个项目不再有项目页，侧栏只列对话；步骤、目标和文件都原样保留，以后随时可切回。继续？",
           { confirmText: "改成只要对话" },
         ))
       ) {
@@ -412,7 +412,7 @@ function SettingsBasicSection({
       useAppStore.getState().bumpProjectsVersion();
       onSaved?.();
     } catch (reason) {
-      onError?.(`换专家团失败：${String(reason)}`);
+      onError?.(`切换项目类型失败：${String(reason)}`);
     } finally {
       setModeBusy(false);
     }
@@ -557,7 +557,7 @@ function SettingsBasicSection({
         </div>
 
         <div className="flex items-center gap-2 pt-0.5">
-          <span className="w-20 shrink-0 text-xs text-l3">专家团</span>
+          <span className="w-20 shrink-0 text-xs text-l3">项目类型</span>
           <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
             <SegTabs<TeamChoice>
               items={TEAM_ITEMS}

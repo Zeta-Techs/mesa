@@ -3095,9 +3095,9 @@ export default function ProjectTree({
             dot,
             () => toggleFolder(fkey, open),
             kind === "pipeline"
-              ? { label: "专家团", title: "研究流程专家团", hidden: menuOpen }
+              ? { label: "专家团", title: "已启用专家团", hidden: menuOpen }
               : kind === "goals"
-                ? { label: "办公团", title: "办公专家团", hidden: menuOpen }
+                ? { label: "工作", title: "日常工作项目", hidden: menuOpen }
                 : kind === "coding" && branchByKey[fkey]
                   ? { label: branchByKey[fkey], mono: true, title: `当前分支 ${branchByKey[fkey]}`, hidden: menuOpen }
                   : null,

@@ -144,13 +144,13 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       // 首次使用引导仅在 0 项目时出现
       assert.ok(doc.querySelector('[aria-label="首次使用引导"]'), "0 项目时应展示首次引导");
 
-      // 展示内置专家团与「不套研究流程」三张小卡（编程团、办公团、只要对话）
+      // 展示内置专家团（编程与日常工作不再套假「团」概念，不放在专家团页底下）
       const bodyText = rootEl.textContent ?? "";
       assert.match(bodyText, /英文综述/);
       assert.match(bodyText, /科研论文/);
-      assert.match(bodyText, /编程团/);
-      assert.match(bodyText, /办公团/);
-      assert.match(bodyText, /只要对话/);
+      assert.ok(!bodyText.includes("编程团"), "专家团页不再展示假「编程团」卡");
+      assert.ok(!bodyText.includes("办公团"), "专家团页不再展示假「办公团」卡");
+      assert.equal(doc.querySelector('section[aria-label="不套研究流程"]'), null);
 
       // 右栏「团档案」含三栏统计、成员接力线（带职责概括）、只读审稿人、边界说明与底部主操作栏
       const detail = doc.querySelector('aside[aria-label*="团档案"]');

@@ -1,26 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  ArrowRight,
   BarChart3,
   BookmarkPlus,
   BookOpen,
-  Briefcase,
   Check,
   ChevronDown,
   Eye,
   FileCode2,
   FlaskConical,
+  FolderPlus,
   GraduationCap,
   Send,
   ShieldCheck,
-  Code2,
-  FolderPlus,
-  MessageSquare,
   Users,
 } from "lucide-react";
 import { useAppStore } from "../store";
-import { toast } from "../toast";
 import { openNewProject } from "../project-add";
 import { applyTeamToProject, readTeamTarget, type TeamTargetDto } from "../team-apply";
 import { teamChoiceOf } from "../project-kind";
@@ -30,7 +25,6 @@ import {
   buildBuiltinTeams,
   buildPackTeam,
   MEMBER_BOUNDARY_NEVER_LINE,
-  NO_PIPELINE_CARDS,
   teamTagline,
   type ExpertTeamViewModel,
 } from "../expert-teams";
@@ -326,18 +320,8 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
   }
 
   function enterProjectGroup(projectPath: string) {
-    enterProjectSurface(projectPath, "group");
-  }
-
-  const noPipelineIcon = (mode: "chat" | "coding" | "office") => {
-    if (mode === "coding") return Code2;
-    if (mode === "office") return Briefcase;
-    return MessageSquare;
-  };
-
-  function enterProjectSurface(projectPath: string, surface: "group" | "tasks") {
     const st = useAppStore.getState();
-    st.setProjectSurfaceReq(surface);
+    st.setProjectSurfaceReq("group");
     st.setOwnerDmReq(null);
     st.setSelectProjectReq(projectPath);
     st.setPage("workspaces");
@@ -361,32 +345,6 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
         setTeamTarget(null);
         enterProjectGroup(hit.path);
       }
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setTargetBusy(false);
-    }
-  }
-
-  /** 「不套研究流程」小卡：有目标文件夹时就地改成编程团 / 办公团，否则新建 */
-  async function pickNoPipelineCard(mode: "chat" | "coding" | "office") {
-    if (!teamTarget) {
-      openNewProject({ workMode: mode, skipTemplate: true });
-      return;
-    }
-    if (mode === "chat") {
-      setTeamTarget(null);
-      return;
-    }
-    setTargetBusy(true);
-    setError(null);
-    try {
-      await invoke("set_work_mode", { projectRoot: teamTarget.path, mode });
-      useAppStore.getState().bumpProjectsVersion();
-      toast(`已把「${mode === "coding" ? "编程团" : "办公团"}」请进「${teamTarget.name}」`, "success");
-      const path = teamTarget.path;
-      setTeamTarget(null);
-      enterProjectSurface(path, "tasks");
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -423,7 +381,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
 
       {teamTarget && (
         <NoticeBar className="mb-4" onDismiss={() => setTeamTarget(null)}>
-          正在给「{teamTarget.name}」请团：点左边的团查看成员，在右栏底部点「请进「{teamTarget.name}」」，或选下方编程团、办公团。不请就关掉这条，项目照旧。
+          正在给「{teamTarget.name}」请专家团：点左边的团查看成员，在右栏底部点「请进「{teamTarget.name}」」。不请就关掉这条，项目照旧。
         </NoticeBar>
       )}
 
@@ -554,43 +512,6 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               onError={setError}
               onNotice={setNotice}
             />
-          </section>
-
-          {/* 3. 不套研究流程（附录 B：编程团、办公团、只要对话） */}
-          <section aria-label="不套研究流程">
-            <div className="mb-2.5 flex items-baseline justify-between gap-2">
-              <h2 className="text-micro font-medium text-l3">不套研究流程</h2>
-              <span className="text-micro text-l4">轻协作或自由对话</span>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {NO_PIPELINE_CARDS.map((card) => {
-                const Icon = noPipelineIcon(card.workMode);
-                return (
-                  <button
-                    key={card.id}
-                    type="button"
-                    disabled={targetBusy}
-                    onClick={() => void pickNoPipelineCard(card.workMode)}
-                    className="ccode-well group flex flex-col items-start rounded-xl border border-hairline p-3.5 text-left text-xs transition-colors hover:bg-hover/50"
-                  >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-2 font-semibold text-l1">
-                        <span className="ccode-team-tile flex size-7 shrink-0 items-center justify-center rounded-lg">
-                          <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
-                        </span>
-                        {card.title}
-                      </span>
-                      <ArrowRight
-                        size={13}
-                        className="text-l4 transition-transform group-hover:translate-x-0.5 group-hover:text-l1"
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <p className="mt-1.5 text-micro leading-4 text-l3">{card.hint}</p>
-                  </button>
-                );
-              })}
-            </div>
           </section>
         </div>
 
