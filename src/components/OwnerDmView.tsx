@@ -12,6 +12,7 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  MessageSquare,
   PanelRightOpen,
   PencilLine,
   Play,
@@ -33,7 +34,10 @@ import {
   buildDecidedSummary,
   buildDmTimelineSections,
   buildOwnerAsideFallbackTranscript,
+  cleanRunReplyBody,
   consecutiveAdvisorTurns,
+  dedupeRunCardDisplay,
+  formatRunPreviewSnippet,
   OWNER_DM_RUNNING_MODES,
   ownerDmHowLabel,
   parseOwnerAsideReply,
@@ -72,7 +76,7 @@ import {
   stepSlotKey,
   type ResolvedTaskBindingLaunch,
 } from "../project-agents";
-import { chatDot, stepChats } from "../sidebar-chats";
+import { chatDot, sidebarChatTitle, stepChats } from "../sidebar-chats";
 import { tidySessionTitle } from "../session-title";
 import { openConversation } from "../quick-chat-launch";
 import type { StepChatRow } from "./OwnerStationPane";
@@ -164,6 +168,11 @@ function formatClock(iso: string | null | undefined): string {
  *   - 底栏上下文一行：`成员 · Agent 模型 · 权限档 · 工作区`，支持临时换连接与 `存为默认`；
  * - 右栏：方案 D 同构 `OwnerStationPane`（`工位` + `文件` 同栏切换）。
  */
+const CIRCLED_STEPS = "①②③④⑤⑥⑦⑧⑨⑩";
+function circledStep(n: number): string {
+  return n >= 1 && n <= CIRCLED_STEPS.length ? CIRCLED_STEPS[n - 1] : `${n}.`;
+}
+
 export default function OwnerDmView({
   project,
   overview,
@@ -221,7 +230,9 @@ export default function OwnerDmView({
   const [rightOpen, setRightOpen] = useState(true);
   const [rightTab, setRightTab] = useState<OwnerRightTab>("station");
   const [previewRelPath, setPreviewRelPath] = useState<string | null>(null);
+  const [previewRootOverride, setPreviewRootOverride] = useState<string | null>(null);
   const [previewVirtual, setPreviewVirtual] = useState<{ title: string; text: string } | null>(null);
+  const [showDecidedCard, setShowDecidedCard] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [memberMenuOpen, setMemberMenuOpen] = useState(false);
   const skillProvides = useSkillProvides();
@@ -296,11 +307,14 @@ export default function OwnerDmView({
       )
     );
   }, [workspaces, member]);
+  // 已收起归档的工作区目录已从磁盘删除，读文件/查检索式/只读问答必须回落项目主目录
+  const activeWorktreePath = workspace?.status === "active" ? workspace.worktreePath : null;
+  const effectiveWorkRoot = activeWorktreePath ?? project.path;
 
   // 开工卡上「分路」先写能分几路、约调几次（附录 C.7）；没有分路设定不去算
   const [fanOutLanes, setFanOutLanes] = useState<number | null>(null);
   const fanOutSpec = step?.fanOut ?? null;
-  const fanOutDir = workspace?.worktreePath ?? project.path;
+  const fanOutDir = effectiveWorkRoot;
   useEffect(() => {
     if (!fanOutSpec) {
       setFanOutLanes(null);
@@ -335,18 +349,31 @@ export default function OwnerDmView({
   );
   const stepChatRows: StepChatRow[] = useMemo(
     () =>
-      stepChatList.map((s) => ({
-        key: `${s.agent}\n${s.sessionId}`,
-        title: tidySessionTitle(s).title,
-        updatedAt: s.updatedAt ?? null,
-        dot: chatDot(s, terminalRunInputs),
-      })),
-    [stepChatList, terminalRunInputs],
+      stepChatList.map((s) => {
+        const fullTitle = tidySessionTitle(s).title;
+        return {
+          key: `${s.agent}\n${s.sessionId}`,
+          title: sidebarChatTitle(fullTitle, project.name),
+          fullTitle,
+          updatedAt: s.updatedAt ?? null,
+          dot: chatDot(s, terminalRunInputs),
+        };
+      }),
+    [stepChatList, terminalRunInputs, project.name],
   );
   function openStepChat(key: string) {
     const s = stepChatList.find((x) => `${x.agent}\n${x.sessionId}` === key);
     if (!s) return;
     openConversation(s, { preferredProfileId: projectResumeProfileId(profiles, project, s.agent) });
+  }
+  function findSessionForRun(agent: string, sessionId?: string | null) {
+    if (!sessionId) return null;
+    return (
+      stepChatList.find((s) => s.sessionId === sessionId && s.agent === agent) ??
+      sessions.find((s) => s.sessionId === sessionId && s.agent === agent) ??
+      sessions.find((s) => s.sessionId === sessionId) ??
+      null
+    );
   }
 
   const visibleProfiles = useMemo(
@@ -466,10 +493,14 @@ export default function OwnerDmView({
       setInboxItems(inboxList);
       // K5：检索步加载订阅库检索式（优先 papers/queries.md，次选 screening.md，未写则给起手模板）
       if (member.stepKind === "search") {
-        const searchRoot = workspace?.worktreePath ?? project.path;
+        const searchRoot = effectiveWorkRoot;
         const qFile =
           (await readResearchLedger(searchRoot, "papers/queries.md").catch(() => null)) ??
-          (await readResearchLedger(searchRoot, "papers/screening.md").catch(() => null));
+          (await readResearchLedger(searchRoot, "papers/screening.md").catch(() => null)) ??
+          (searchRoot !== project.path
+            ? ((await readResearchLedger(project.path, "papers/queries.md").catch(() => null)) ??
+              (await readResearchLedger(project.path, "papers/screening.md").catch(() => null)))
+            : null);
         setSubscriptionQueries(
           parseSubscriptionQueries(qFile?.text, cfgRead.config.topic ?? project.name),
         );
@@ -477,13 +508,13 @@ export default function OwnerDmView({
         setSubscriptionQueries([]);
       }
       // §7.5：交差待审且存在核验拦下时只读窥探自查状态（dryRun: true 绝不扣次数；点「交回自查改」才正式记次）
-      if (member.state === "review" && member.checksBlocked > 0 && workspace?.worktreePath) {
-        const latestRunId = dmSnap.runs[dmSnap.runs.length - 1]?.runId ?? `rev:${workspace.id}`;
+      if (member.state === "review" && member.checksBlocked > 0 && activeWorktreePath) {
+        const latestRunId = dmSnap.runs[dmSnap.runs.length - 1]?.runId ?? `rev:${workspace!.id}`;
         const evalRes = await invoke<OwnerSelfCheckEvalDto>("owner_self_check_eval", {
           projectRoot: project.path,
           stepKey,
           stepName: member.name,
-          worktreePath: workspace.worktreePath,
+          worktreePath: activeWorktreePath,
           roundId: latestRunId,
           exitKind: "normal",
           dryRun: true,
@@ -498,12 +529,14 @@ export default function OwnerDmView({
     } finally {
       setLoading(false);
     }
-  }, [project.path, project.name, member, workspace?.id, workspace?.worktreePath]);
+  }, [project.path, project.name, member, workspace?.id, activeWorktreePath, effectiveWorkRoot]);
 
   useEffect(() => {
     setLoading(true);
     setPreviewRelPath(null);
+    setPreviewRootOverride(null);
     setPreviewVirtual(null);
+    setShowDecidedCard(false);
     setRightTab("station");
     setInlineKickoffOpen(false);
     setMoreMenuOpen(false);
@@ -565,9 +598,17 @@ export default function OwnerDmView({
   }, [member.liveTabId, terminalRunInputs, workspace]);
   const draftText = draft?.text ?? "";
   const draftRelPath = draft?.relPath ?? `.ccode/drafts/${member.workspaceName}.md`;
+  const decidedSummary = useMemo(
+    () => buildDecidedSummary(cfg, step, draftText),
+    [cfg, step, draftText],
+  );
   const sections = useMemo(
     () => buildDmTimelineSections(dm?.entries ?? [], dm?.runs ?? []),
     [dm],
+  );
+  const runCardDedupe = useMemo(
+    () => dedupeRunCardDisplay(dm?.runs ?? []),
+    [dm?.runs],
   );
   const advisorStreak = useMemo(
     () => consecutiveAdvisorTurns(dm?.entries ?? []),
@@ -596,11 +637,12 @@ export default function OwnerDmView({
     shortName: member.shortName,
   };
 
-  function openFileInRight(relPath: string) {
+  function openFileInRight(relPath: string, preferredRoot?: string | null) {
     // 开工前尚无工作区也尚无草稿文件时，按简报与已定方向实时拼装 TASK.md 预览，避免去读不存在的项目根 TASK.md
-    if (relPath === "TASK.md" && !workspace && !draftText.trim() && step && cfg) {
+    if (relPath === "TASK.md" && !activeWorktreePath && !draftText.trim() && step && cfg) {
       const title = `TASK.md（${step.name}）`;
       setPreviewRelPath(null);
+      setPreviewRootOverride(null);
       setPreviewVirtual({ title, text: "正在按步骤简报与已定方向拼装任务书…" });
       setRightTab("file");
       setRightOpen(true);
@@ -615,6 +657,7 @@ export default function OwnerDmView({
     }
     setPreviewVirtual(null);
     setPreviewRelPath(relPath);
+    setPreviewRootOverride(preferredRoot ?? null);
     setRightTab("file");
     setRightOpen(true);
   }
@@ -1201,7 +1244,7 @@ export default function OwnerDmView({
           overrideProfileId: targetLaunch?.profileId ?? null,
           overrideModel: targetLaunch?.model || null,
           effort: targetLaunch?.effort ?? null,
-          cwd: workspace?.worktreePath ?? project.path,
+          cwd: effectiveWorkRoot,
           question: finalQuestion,
           history,
           fallbackTranscript,
@@ -1772,7 +1815,12 @@ export default function OwnerDmView({
 
           <span className="shrink-0 text-micro text-l4" aria-hidden="true">/</span>
 
-          <div className="relative flex min-w-0 shrink items-center gap-1.5">
+          {/* 窄屏折叠为下拉菜单，宽屏（xl+）直接由下方横向切换条承接，避免「检索 · 私聊」与选中胶囊 `[检索]` 并排重复两遍 */}
+          <div
+            className={`relative flex min-w-0 shrink items-center gap-1.5 ${
+              overview.members.length > 1 ? "xl:hidden" : ""
+            }`}
+          >
             {overview.members.length > 1 ? (
               <>
                 <button
@@ -1780,18 +1828,18 @@ export default function OwnerDmView({
                   aria-label="切换步骤负责人"
                   aria-expanded={memberMenuOpen}
                   onClick={() => setMemberMenuOpen((v) => !v)}
-                  className="inline-flex min-w-0 items-center gap-1.5 rounded-md py-0.5 pr-1 text-left transition-colors hover:bg-hover xl:pointer-events-none xl:pr-0 xl:hover:bg-transparent"
+                  className="inline-flex min-w-0 items-center gap-1.5 rounded-md py-0.5 pr-1 text-left transition-colors hover:bg-hover"
                 >
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-seg-sel text-micro font-medium text-l1">
-                    {member.avatar}
+                  <span className="shrink-0 text-xs text-l4" aria-hidden="true">
+                    {circledStep(member.stepIndex + 1)}
                   </span>
                   <h2 className="truncate text-xs font-semibold text-l1">
-                    {member.shortName} · 私聊
+                    {member.shortName}
                   </h2>
                   <ChevronDown
                     size={12}
                     strokeWidth={1.8}
-                    className="shrink-0 text-l4 xl:hidden"
+                    className="shrink-0 text-l4"
                     aria-hidden="true"
                   />
                 </button>
@@ -1799,7 +1847,7 @@ export default function OwnerDmView({
                   <div
                     role="menu"
                     aria-label="选择步骤负责人"
-                    className="ccode-float-surface absolute left-0 top-8 z-30 w-52 rounded-lg border border-field p-1 text-xs shadow-lg xl:hidden"
+                    className="ccode-float-surface absolute left-0 top-8 z-30 w-52 rounded-lg border border-field p-1 text-xs shadow-lg"
                   >
                     {overview.members.map((m) => {
                       const current = m.stepIndex === member.stepIndex;
@@ -1818,8 +1866,8 @@ export default function OwnerDmView({
                               : "text-l2 hover:bg-hover hover:text-l1"
                           }`}
                         >
-                          <span className="flex size-4 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro text-l2">
-                            {m.avatar}
+                          <span className="shrink-0 text-xs text-l4" aria-hidden="true">
+                            {circledStep(m.stepIndex + 1)}
                           </span>
                           <span className="min-w-0 flex-1 truncate">{m.shortName}</span>
                           {m.stateLabel && (
@@ -1834,11 +1882,11 @@ export default function OwnerDmView({
               </>
             ) : (
               <>
-                <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-seg-sel text-micro font-medium text-l1">
-                  {member.avatar}
+                <span className="shrink-0 text-xs text-l4" aria-hidden="true">
+                  {circledStep(member.stepIndex + 1)}
                 </span>
                 <h2 className="truncate text-xs font-semibold text-l1">
-                  {member.shortName} · 私聊
+                  {member.shortName}
                 </h2>
               </>
             )}
@@ -1847,30 +1895,46 @@ export default function OwnerDmView({
             )}
           </div>
 
-          {/* 迷你成员切丸（宽屏才展开，1100px 窗口左侧栏已列全部成员，不和右侧主按钮抢一行） */}
-          <div
-            className="ccode-rail-scroll hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto xl:flex"
-            aria-label="切换步骤负责人"
-          >
-            {overview.members.map((m) => {
-              const current = m.stepIndex === member.stepIndex;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => onSwitchMember(m.stepIndex)}
-                  title={`${m.stepN}. ${m.name}${m.stateLabel ? `（${m.stateLabel}）` : ""}`}
-                  className={`inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-full px-2 text-micro transition-colors ${
-                    current
-                      ? "bg-seg-sel font-medium text-l1"
-                      : "text-l4 hover:bg-hover hover:text-l1"
-                  }`}
-                >
-                  {m.shortName}
-                </button>
-              );
-            })}
-          </div>
+          {/* 宽屏单排专家切换条：直接接在「项目群 /」后，选中项带主题建筑感细边淡染，不再把当前成员名字重复写两遍 */}
+          {overview.members.length > 1 && (
+            <div
+              className="ccode-rail-scroll hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto xl:flex"
+              aria-label="切换步骤负责人"
+            >
+              {overview.members.map((m) => {
+                const current = m.stepIndex === member.stepIndex;
+                const mRunning = m.state === "working" || m.state === "confirm";
+                const mNeedsYou = m.state === "review" || m.state === "conflict" || m.helpOpen > 0;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-current={current ? "page" : undefined}
+                    onClick={() => onSwitchMember(m.stepIndex)}
+                    title={`${m.stepN}. ${m.name}${m.stateLabel ? `（${m.stateLabel}）` : ""}`}
+                    className={`inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-xs transition-colors ${
+                      current
+                        ? "border-cta-bd/45 bg-cta-soft font-medium text-l1"
+                        : "border-transparent text-l3 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`text-micro ${current ? "text-l2" : "text-l4"}`}
+                    >
+                      {circledStep(m.stepIndex + 1)}
+                    </span>
+                    <span>{m.shortName}</span>
+                    {mRunning ? (
+                      <RunCaret state={m.state === "confirm" ? "confirm" : "working"} />
+                    ) : mNeedsYou ? (
+                      <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* 右侧 12-02 统一 3 钮：主动作 + ⋯ + 右栏工位 */}
           <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -2031,7 +2095,7 @@ export default function OwnerDmView({
                 !workspace &&
                 member.stepIndex > 0 &&
                 overview.members[member.stepIndex - 1]?.saved &&
-                buildDecidedSummary(cfg, step, draftText).unanswered.length > 0 && (
+                decidedSummary.unanswered.length > 0 && (
                   <div
                     aria-label="开工前主动提问提示"
                     className="ccode-well flex items-start gap-2.5 rounded-xl border border-cta-bd/30 px-3.5 py-2.5 text-xs"
@@ -2043,31 +2107,38 @@ export default function OwnerDmView({
                       <span className="font-medium text-l1">{member.shortName}</span>：上一步「
                       {overview.members[member.stepIndex - 1].shortName}」已经保存了。开工前请先帮我定一下下面还没拍板的{" "}
                       <strong className="font-medium text-l1">
-                        {buildDecidedSummary(cfg, step, draftText).unanswered.length}
+                        {decidedSummary.unanswered.length}
                       </strong>{" "}
                       件事，每项我都附了建议，选好就能直接开工。
                     </div>
                   </div>
                 )}
 
-              {step && (
-                <OwnerDecisionCard
-                  cfg={cfg}
-                  step={step}
-                  draftText={draftText}
-                  saving={savingDraft}
-                  onWriteDraft={writeDraftText}
-                />
-              )}
+              {/* 已全定好且已开工/保存的步骤，已定方向与任务书已在右栏工位常驻，不再在聊天顶部重复占位；
+                  只在仍有未拍板项、尚未开工、用户主动点开调整、或右栏收起时露在中间 */}
+              {step &&
+                (decidedSummary.unanswered.length > 0 ||
+                  showDecidedCard ||
+                  (!workspace && (dm?.runs.length ?? 0) === 0)) && (
+                  <OwnerDecisionCard
+                    cfg={cfg}
+                    step={step}
+                    draftText={draftText}
+                    saving={savingDraft}
+                    onWriteDraft={writeDraftText}
+                  />
+                )}
 
-              {step && (
-                <OwnerTaskBookCard
-                  step={step}
-                  draftRelPath={draftRelPath}
-                  hasDraft={Boolean(draftText.trim())}
-                  onPreviewFile={openFileInRight}
-                />
-              )}
+              {step &&
+                (!rightOpen ||
+                  (!workspace && (dm?.runs.length ?? 0) === 0 && (dm?.entries.length ?? 0) === 0)) && (
+                  <OwnerTaskBookCard
+                    step={step}
+                    draftRelPath={draftRelPath}
+                    hasDraft={Boolean(draftText.trim())}
+                    onPreviewFile={openFileInRight}
+                  />
+                )}
 
               {inlineKickoffOpen && step && (
                 <OwnerKickoffCard
@@ -2110,6 +2181,18 @@ export default function OwnerDmView({
                     if (item.kind === "run") {
                       const run = item.run;
                       const expanded = Boolean(expandedRuns[run.runId]);
+                      const dedup = runCardDedupe.get(run.runId);
+                      const matchedSession = findSessionForRun(run.agent, run.sessionId);
+                      const showCost =
+                        !dedup?.hideDuplicateCost && run.costUsd != null && run.costUsd > 0;
+                      const previewText =
+                        run.lastReplySnippet && !dedup?.hideDuplicateSnippet
+                          ? formatRunPreviewSnippet(run.lastReplySnippet)
+                          : "";
+                      const expandedMarkdown =
+                        run.lastReplySnippet && !dedup?.hideDuplicateSnippet
+                          ? cleanRunReplyBody(run.lastReplySnippet)
+                          : "";
                       return (
                         <div
                           key={run.runId}
@@ -2119,15 +2202,37 @@ export default function OwnerDmView({
                             <div className="flex items-center gap-1.5">
                               <span className="font-medium text-l1">{run.roundLabel}</span>
                               <span className="text-micro text-l4">{run.agentLabel}</span>
-                              {run.costUsd != null && run.costUsd > 0 && (
-                                <span className="text-micro tabular-nums text-l4">
-                                  ${run.costUsd.toFixed(2)}
+                              {showCost && (
+                                <span
+                                  className="text-micro tabular-nums text-l4"
+                                  title={run.resumedSession ? "本会话累计费用" : undefined}
+                                >
+                                  ${run.costUsd!.toFixed(2)}
                                 </span>
                               )}
                             </div>
                             <div className="flex items-center gap-2 text-micro text-l4">
                               <span>{formatClock(run.createdAt)}</span>
-                              {run.lastReplySnippet && (
+                              {matchedSession && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openConversation(matchedSession, {
+                                      preferredProfileId: projectResumeProfileId(
+                                        profiles,
+                                        project,
+                                        matchedSession.agent,
+                                      ),
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-l3 transition-colors hover:bg-hover hover:text-l1"
+                                  title="打开这一轮的完整对话"
+                                >
+                                  <MessageSquare size={11} strokeWidth={1.8} aria-hidden="true" />
+                                  <span>打开对话</span>
+                                </button>
+                              )}
+                              {previewText && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2148,15 +2253,21 @@ export default function OwnerDmView({
                               )}
                             </div>
                           </div>
-                          {run.lastReplySnippet && (
-                            <p
-                              className={`mt-1.5 whitespace-pre-wrap leading-5 text-l2 ${
-                                expanded ? "" : "line-clamp-3"
-                              }`}
-                            >
-                              {run.lastReplySnippet}
+                          {dedup?.hideDuplicateSnippet ? (
+                            <p className="mt-1.5 text-micro leading-5 text-l4">
+                              沿用同一会话，本轮结尾与累计费用已汇总到「{dedup.continuedInRoundLabel}」。
                             </p>
-                          )}
+                          ) : previewText ? (
+                            expanded ? (
+                              <div className="mt-2 border-t border-hairline/50 pt-2 text-xs text-l2">
+                                <ChatMarkdown text={expandedMarkdown} cwd={effectiveWorkRoot} />
+                              </div>
+                            ) : (
+                              <p className="mt-1.5 line-clamp-3 whitespace-pre-line leading-5 text-l2">
+                                {previewText}
+                              </p>
+                            )
+                          ) : null}
                         </div>
                       );
                     }
@@ -2277,7 +2388,7 @@ export default function OwnerDmView({
                             <span className="ml-auto">{formatClock(e.at)}</span>
                           </div>
                           <div className="text-sm text-l1">
-                            <ChatMarkdown text={e.text} cwd={workspace?.worktreePath ?? project.path} />
+                            <ChatMarkdown text={e.text} cwd={effectiveWorkRoot} />
                           </div>
                           <div
                             data-copy-skip=""
@@ -2358,7 +2469,7 @@ export default function OwnerDmView({
                     </div>
                     {streamingText && (
                       <div className="text-sm text-l1">
-                        <ChatMarkdown text={streamingText} cwd={workspace?.worktreePath ?? project.path} />
+                        <ChatMarkdown text={streamingText} cwd={effectiveWorkRoot} />
                       </div>
                     )}
                   </div>
@@ -2412,7 +2523,7 @@ export default function OwnerDmView({
                       {member.helpOpen > 0 && (
                         <button
                           type="button"
-                          onClick={() => setHelpViewReq(workspace?.worktreePath ?? project.path)}
+                          onClick={() => setHelpViewReq(effectiveWorkRoot)}
                           className={`${compactPrimaryActionClass} !h-6 !px-2 !text-micro`}
                         >
                           去回答（{member.helpOpen}）
@@ -2718,15 +2829,18 @@ export default function OwnerDmView({
           effectiveSource={memberWorkResolved.source}
           activeTab={rightTab}
           previewRelPath={previewRelPath}
+          previewRoot={previewRootOverride}
           previewVirtual={previewVirtual}
           onSelectTab={setRightTab}
           onCloseFileTab={() => {
             setPreviewRelPath(null);
+            setPreviewRootOverride(null);
             setPreviewVirtual(null);
             setRightTab("station");
           }}
           onCollapse={() => setRightOpen(false)}
           onOpenFile={openFileInRight}
+          onEditDecisions={() => setShowDecidedCard((v) => !v)}
           onOpenKickoff={() => setKickoffDialogOpen(true)}
           onContinueStep={() => {
             if (workspace) void continueOrFreshRound(false);
@@ -2743,7 +2857,7 @@ export default function OwnerDmView({
           onOpenReview={() =>
             member.workspaceId && onOpenReviewWorkspace(member.workspaceId)
           }
-          onOpenHelp={() => setHelpViewReq(workspace?.worktreePath ?? project.path)}
+          onOpenHelp={() => setHelpViewReq(effectiveWorkRoot)}
           onOpenConsult={() =>
             setConsultInitial({ projectRoot: project.path, step: member.name })
           }

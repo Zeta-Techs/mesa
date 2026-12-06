@@ -109,6 +109,8 @@ import {
   scratchChats,
   scratchDot,
   staleScratchChats,
+  SIDEBAR_CHAT_LIMIT,
+  SIDEBAR_GROUP_CHAT_LIMIT,
   SIDEBAR_CHAT_STEP,
   sidebarChatTitle,
   folderChatLimit,
@@ -219,7 +221,7 @@ export default function ProjectTree({
 }) {
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [repos, setRepos] = useState<
-    Pick<WorkspaceDto, "repoPath" | "repoName" | "worktreePath">[]
+    Pick<WorkspaceDto, "repoPath" | "repoName" | "worktreePath" | "baseBranch" | "name" | "status" | "mergedAt">[]
   >([]);
   // 「搜索对话和项目」弹层（RailSearchPalette，2026-10-24 照 Claude 客户端），树本身不再就地筛。
   // 入口 2026-10-27 挪到标题栏放大镜 / 快捷键，经 store 的 railSearchReq 打开（树里不再占一行）。
@@ -1129,7 +1131,9 @@ export default function ProjectTree({
       .catch(() => {
         /* 下一次版本变化重试 */
       });
-    invoke<Pick<WorkspaceDto, "repoPath" | "repoName" | "worktreePath" | "baseBranch">[]>(
+    invoke<
+      Pick<WorkspaceDto, "repoPath" | "repoName" | "worktreePath" | "baseBranch" | "name" | "status" | "mergedAt">[]
+    >(
       "list_workspaces",
     )
       .then((list) => {
@@ -1313,30 +1317,41 @@ export default function ProjectTree({
     const m = new Map<string, SessionMetaDto[]>();
     for (const r of rows) {
       const k = pathKey(r.repoPath, IS_WINDOWS);
+      const isGroup = Boolean(groupMembersByKey[k]?.length);
       m.set(
         k,
-        projectChats(unpinnedSessions, r.repoPath, worktreesOf.get(k) ?? [], IS_WINDOWS, openChatKeys, readerShownSet.has(k), !stepHiddenSet.has(k)),
+        projectChats(
+          unpinnedSessions,
+          r.repoPath,
+          worktreesOf.get(k) ?? [],
+          IS_WINDOWS,
+          openChatKeys,
+          readerShownSet.has(k),
+          isGroup || !stepHiddenSet.has(k),
+        ),
       );
     }
     return m;
-  }, [rows, unpinnedSessions, worktreesOf, openChatKeys, readerShownSet, stepHiddenSet]);
+  }, [rows, unpinnedSessions, worktreesOf, openChatKeys, readerShownSet, stepHiddenSet, groupMembersByKey]);
   const scratchList = useMemo(
     () => scratchChats(unpinnedSessions, projectPaths, IS_WINDOWS, openChatKeys),
     [unpinnedSessions, projectPaths, openChatKeys],
   );
   // 每个文件夹实际列出的行：分叉挂在原对话下面，收起的不列（列几段、「显示更多」都按这份算）
   // 课题里项目内置顶的那几段单拿出来（projectPinnedRowsOf）放最上面、全列；chatRowsOf 只剩其余的，段数限额只管它们
+  // 专家团项目（hasGroupRow）常驻展示全部专家行，不再把步骤对话抽成模板分组，改为统一按时间列在「最近对话」下
   const { chatRowsOf, projectPinnedRowsOf } = useMemo(() => {
     const m = new Map<string, ForkRow[]>();
     const pm = new Map<string, ForkRow[]>();
     m.set(SCRATCH_FOLDER_KEY, foldForks(nestForks(scratchList), forkFoldSet, selectedChatKey));
     for (const [k, list] of chatsByRoot) {
-      const { pinned, rest } = splitProjectPinned(list, projectPins);
+      const isGroup = Boolean(groupMembersByKey[k]?.length);
+      const { pinned, rest } = splitProjectPinned(list, projectPins, !isGroup);
       m.set(k, foldForks(nestForks(rest), forkFoldSet, selectedChatKey));
       if (pinned.length > 0) pm.set(k, foldForks(nestForks(pinned), forkFoldSet, selectedChatKey));
     }
     return { chatRowsOf: m, projectPinnedRowsOf: pm };
-  }, [scratchList, chatsByRoot, forkFoldSet, selectedChatKey, projectPins]);
+  }, [scratchList, chatsByRoot, forkFoldSet, selectedChatKey, projectPins, groupMembersByKey]);
   // 运行页开着、但列表里还没有的（新对话、纯终端、刚起来还没认出会话的…）：挂在所属文件夹最上面，
   // 不在任何项目里的放「其他打开的」（标签条撤掉后开着的东西都在这里能找到，2026-10-24 第二期）
   const openByFolder = useMemo(() => {
@@ -1350,14 +1365,14 @@ export default function ProjectTree({
       focusedTabId: terminalActiveTabId,
       folderOf: (cwd) => currentFolderKey(cwd, folders, projectPaths, IS_WINDOWS),
       showReader: (k) => k != null && readerShownSet.has(k),
-      showSteps: (k) => k == null || !stepHiddenSet.has(k),
+      showSteps: (k) => k == null || Boolean(groupMembersByKey[k]?.length) || !stepHiddenSet.has(k),
     })) {
       const list = m.get(r.folderKey) ?? [];
       list.push(r);
       m.set(r.folderKey, list);
     }
     return m;
-  }, [scratchList, chatsByRoot, pinnedKeys, terminalRunInputs, terminalActiveTabId, folders, projectPaths, readerShownSet, stepHiddenSet]);
+  }, [scratchList, chatsByRoot, pinnedKeys, terminalRunInputs, terminalActiveTabId, folders, projectPaths, readerShownSet, stepHiddenSet, groupMembersByKey]);
 
   // 「显示更多」点过的文件夹多列几段（只记这次打开 Mesa 期间；点「收起」恢复默认 5 段）
   const [chatExtra, setChatExtra] = useState<Record<string, number>>({});
@@ -2080,7 +2095,12 @@ export default function ProjectTree({
     /** 项目内置顶的那几段（只课题有）：放最上面、全列，不算进段数 */
     pinnedRows: ForkRow[] = [],
   ) {
-    const shown = folderChatLimit(chats.length, chatExtra[folderKey] ?? 0);
+    const groupMembers = project
+      ? (groupMembersByKey[pathKey(project.path, IS_WINDOWS)] ?? null)
+      : null;
+    const hasGroupRow = Boolean(project && groupMembers && groupMembers.length > 0);
+    const chatBase = hasGroupRow ? SIDEBAR_GROUP_CHAT_LIMIT : SIDEBAR_CHAT_LIMIT;
+    const shown = folderChatLimit(chats.length, chatExtra[folderKey] ?? 0, chatBase);
     const folded = (chatExtra[folderKey] ?? 0) > 0;
     // 「显示更多 / 收起」是动作不是对话：比对话行矮、再小一号、最淡（l4），读作挂在最后一段下面的注脚
     // （2026-10-25 用户：原「展开更多」整行和对话一样高，读着像一段对话）
@@ -2098,9 +2118,9 @@ export default function ProjectTree({
         forkOpenOf.set(r.forkParentKey, [...(forkOpenOf.get(r.forkParentKey) ?? []), r]);
       }
     }
-    // 从步骤开的、会话还没认出来的标签挂进那一步的组（只课题有步骤），不放最上面
+    // 从步骤开的、会话还没认出来的标签挂进那一步的组（只课题有步骤且非专家团项目），专家团项目统一放进最近对话
     const stepTabs = project ? openedAll.filter((r) => r.step && !(r.forkParentKey && listedHere.has(r.forkParentKey))) : [];
-    const opened = openedAll.filter((r) => !(r.forkParentKey && listedHere.has(r.forkParentKey)) && !stepTabs.includes(r));
+    const opened = openedAll.filter((r) => !(r.forkParentKey && listedHere.has(r.forkParentKey)) && (hasGroupRow || !stepTabs.includes(r)));
     const remaining = chats.length - visible.length;
     const more = remaining > 0;
     // 研讨（进行中的、最近几天的，更早的在对话管理）排在步骤组下面、普通对话上面（2026-11-11 用户：原先挂在最上面，
@@ -2114,14 +2134,10 @@ export default function ProjectTree({
           consultOpen && samePath(consultOpen.projectRoot, consultHome, IS_WINDOWS) ? consultOpen.id : null,
         )
       : [];
-    // 从某一步发起的研讨挂进那一步的组（2026-11-20 用户），其余照旧单列
+    // 从某一步发起的研讨挂进那一步的组（2026-11-20 用户），专家团项目全部归入最近对话区
     const stepConsults = consultRows.filter((c) => c.step?.trim());
-    const looseConsults = consultRows.filter((c) => !c.step?.trim());
+    const looseConsults = hasGroupRow ? consultRows : consultRows.filter((c) => !c.step?.trim());
     const dragHere = Boolean(chatDrag && projectPath && samePath(chatDrag.projectPath, projectPath, IS_WINDOWS));
-    const groupMembers = project
-      ? (groupMembersByKey[pathKey(project.path, IS_WINDOWS)] ?? null)
-      : null;
-    const hasGroupRow = Boolean(project && groupMembers && groupMembers.length > 0);
     const activeOwnerStepForProject =
       hasGroupRow &&
       active &&
@@ -2140,14 +2156,16 @@ export default function ProjectTree({
         samePath(selectedRoot, project.path, IS_WINDOWS) &&
         activeOwnerStepForProject === null,
     );
-    // P1a §22.2：有流程步骤的科研项目在「项目群」下渲染单行负责人行（取代多级模板对话步骤组）；
-    // 只保留人工手动置顶的对话（manual）与项目外对话
-    const manualPinnedOnly = hasGroupRow
-      ? pinnedRows.filter((r) => !r.s.stepName?.trim())
-      : pinnedRows;
+    // 专家团项目（2026-12-06 用户拍板）：常驻展示「项目群」+ 全部步骤专家（不随点进点出闪现跳动），
+    // 下方统一列最近对话（默认 3 段 + 显示更多）；人手置顶的对话留在最近对话顶部
+    const manualPinnedOnly = pinnedRows;
+    const allFolderRows = [...pinnedRows, ...chats];
+    const projectRepos = project
+      ? repos.filter((w) => samePath(w.repoPath, project.path, IS_WINDOWS))
+      : [];
     const ownerEntries = hasGroupRow && groupMembers && project
       ? groupMembers.map((owner) => {
-          const matchedRows = pinnedRows.filter(
+          const matchedRows = allFolderRows.filter(
             (r) => r.s.stepName === owner.name || r.s.workspace === owner.workspaceName,
           );
           const matchedTabs = stepTabs.filter((t) => t.step?.name === owner.name);
@@ -2162,9 +2180,13 @@ export default function ProjectTree({
             }),
             ...matchedConsults.map((c) => consultCaret(c, Date.now())),
           ]);
+          const matchedWs =
+            projectRepos.find((w) => w.name === owner.workspaceName && w.status === "active") ??
+            projectRepos.find((w) => w.name === owner.workspaceName);
+          const saved = Boolean(matchedWs?.mergedAt);
+          const started = Boolean(matchedWs && matchedWs.status === "active" && !saved);
           const isCurrent = activeOwnerStepForProject === owner.stepIndex;
-          const visibleByDefault = dot !== null || isCurrent;
-          return { owner, dot, isCurrent, visibleByDefault };
+          return { owner, dot, saved, started, isCurrent };
         })
       : [];
     // 编程团 / 办公团（含记过目标的老科研项目）第一行是入口行，进项目页走这一行（附录 B）
@@ -2176,8 +2198,8 @@ export default function ProjectTree({
     const entryActive = Boolean(
       entry && active && selectedRoot && project && samePath(selectedRoot, project.path, IS_WINDOWS),
     );
-    // 侧栏只列在做 / 要你 / 没看完的负责人；闲着的不列、也不留「另外 N 位」入口（2026-12-04 用户），去项目群步进器里找
-    const visibleOwnerEntries = ownerEntries.filter((e) => e.visibleByDefault);
+    const hasRecentChats =
+      opened.length > 0 || manualPinnedOnly.length > 0 || looseConsults.length > 0 || visible.length > 0;
 
     return (
       <div role="group" aria-label={`${name} 的对话`} className="space-y-[3px] pb-1 pt-[3px]">
@@ -2192,7 +2214,7 @@ export default function ProjectTree({
             }}
             title={`打开「${name}」的${entry.label}`}
             className={`group/erow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-1 text-left text-xs transition-colors ${
-              entryActive ? "bg-hover font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+              entryActive ? "bg-rail-sel font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
             }`}
           >
             {entryKind === "coding" ? (
@@ -2219,7 +2241,7 @@ export default function ProjectTree({
               title={`打开「${name}」的项目群（查看步骤负责人与在办线程）`}
               className={`group/grow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-1 text-left text-xs transition-colors ${
                 groupRowActive
-                  ? "bg-hover font-medium text-l1"
+                  ? "bg-rail-sel font-medium text-l1"
                   : "text-l2 hover:bg-hover hover:text-l1"
               }`}
             >
@@ -2227,10 +2249,9 @@ export default function ProjectTree({
               <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">项目群</span>
             </button>
 
-            {/* §22.2 单行负责人行：步骤圈号 + 右缘渐隐短名 + 行尾 RunCaret 四态，无子行；闲置的不列。
-                行首写步骤序号不写首字头像（2026-12-03 用户）：首字紧挨名字是重复，序号带出流程顺序，同原步骤组的圈号 */}
-            <div role="group" aria-label={`${name} 的步骤负责人`} className="space-y-[2px]">
-              {visibleOwnerEntries.map(({ owner, dot, isCurrent }) => {
+            {/* 常驻全部专家行（2026-12-06 拍板）：步骤圈号 + 短名 + 实时状态点/已保存轻勾，不随点进点出跳动 */}
+            <div role="group" aria-label={`${name} 的步骤负责人`} className="space-y-[1px]">
+              {ownerEntries.map(({ owner, dot, saved, started, isCurrent }) => {
                 const tipStatus =
                   dot === "confirm"
                     ? "等你确认"
@@ -2238,13 +2259,18 @@ export default function ProjectTree({
                       ? "正在干活"
                       : dot === "unread"
                         ? "有新回复未看"
-                        : "点击打开私聊与工位";
+                        : saved
+                          ? "已保存 · 点击打开私聊与工位"
+                          : started
+                            ? "进行中 · 点击打开私聊与工位"
+                            : "待开始 · 点击打开私聊与工位";
                 return (
                   <button
                     key={`owner:${owner.stepIndex}`}
                     type="button"
                     data-rail-nav
                     data-rail-owner-row={`${project.path}#${owner.stepIndex}`}
+                    aria-current={isCurrent ? "page" : undefined}
                     onClick={() => {
                       const st = useAppStore.getState();
                       st.setProjectSurfaceReq("group");
@@ -2258,29 +2284,45 @@ export default function ProjectTree({
                     title={`${owner.name} · ${tipStatus}`}
                     className={`group/orow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-0.5 text-left text-xs transition-colors ${
                       isCurrent
-                        ? "bg-hover font-medium text-l1"
+                        ? "bg-rail-sel font-medium text-l1"
                         : dot === "unread"
                           ? "font-medium text-l1 hover:bg-hover"
                           : "text-l2 hover:bg-hover hover:text-l1"
                     }`}
                   >
-                    <span aria-hidden="true" className="ccode-rail-text w-4 shrink-0">
+                    <span
+                      aria-hidden="true"
+                      className={`ccode-rail-text w-4 shrink-0 ${isCurrent ? "text-l2" : "text-l4"}`}
+                    >
                       {circledIndex(owner.stepIndex + 1)}
                     </span>
                     <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">
                       {owner.shortName}
                     </span>
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center">
-                      {dot && <RunCaret state={dot} />}
+                      {dot ? (
+                        <RunCaret state={dot} />
+                      ) : saved ? (
+                        <Check size={11} strokeWidth={2.2} className="text-ok-text/75" aria-hidden="true" />
+                      ) : started ? (
+                        <span className="size-1.5 rounded-full bg-l3/70" aria-hidden="true" />
+                      ) : null}
                     </span>
                   </button>
                 );
               })}
             </div>
+
+            {hasRecentChats && (
+              <div className="flex items-center gap-1.5 px-2 pb-0.5 pt-1.5" aria-hidden="true">
+                <span className="text-micro text-l4">最近对话</span>
+                <span className="h-px flex-1 bg-hairline/60" />
+              </div>
+            )}
           </>
         )}
         {opened.map((r) => renderOpenRow(r))}
-        {/* 无流程或非科研项目保留既有步骤分组；有流程科研项目只留人手置顶对话 */}
+        {/* 无流程或非科研项目保留既有步骤分组；专家团项目只留人手置顶对话（步骤对话已归入下方最近对话） */}
         {(!hasGroupRow
           ? pinnedRows.length > 0 || stepTabs.length > 0 || stepConsults.length > 0 || dragHere
           : manualPinnedOnly.length > 0) && (
@@ -2312,7 +2354,7 @@ export default function ProjectTree({
               <button
                 type="button"
                 onClick={() =>
-                  setChatExtra((prev) => ({ ...prev, [folderKey]: expandedExtra(shown) }))
+                  setChatExtra((prev) => ({ ...prev, [folderKey]: expandedExtra(shown, chatBase) }))
                 }
                 title={`还有 ${remaining} 段，在这里多列 ${Math.min(SIDEBAR_CHAT_STEP, remaining)} 段`}
                 aria-description={`还有 ${remaining} 段`}
@@ -2753,7 +2795,7 @@ export default function ProjectTree({
       sessions: unpinnedSessions,
       pinnedKeys,
       showReader: readerShownSet.has(fkey),
-      showSteps: !stepHiddenSet.has(fkey),
+      showSteps: Boolean(groupMembersByKey[fkey]?.length) || !stepHiddenSet.has(fkey),
       unread: unreadSet,
       focusedTabId: terminalActiveTabId,
       highlightChatKey,

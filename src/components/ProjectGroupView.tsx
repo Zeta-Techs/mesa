@@ -918,7 +918,7 @@ export default function ProjectGroupView({
           <div className="flex min-w-0 flex-1 items-center gap-6">
             {[0, 1, 2, 3].map((i) => (
               <div key={i} className="flex flex-1 flex-col items-center gap-1.5">
-                <span className="size-[22px] animate-pulse rounded-full bg-hover" />
+                <span className="size-[18px] animate-pulse rounded-full bg-hover" />
                 <span className="h-2.5 w-12 animate-pulse rounded bg-hover" />
               </div>
             ))}
@@ -1257,6 +1257,7 @@ export default function ProjectGroupView({
     groupCfg && hasSavedStep ? (
       <div className="border-t border-hairline pt-2.5">
         <CloseoutPack
+          compact
           projectRoot={project.path}
           worktrees={workspaces
             .filter((w) => w.status === "active")
@@ -1271,9 +1272,9 @@ export default function ProjectGroupView({
                 disabled={archivingSaved}
                 onClick={() => void handleArchiveSavedWorkspaces(savedActiveStepWorkspaces)}
                 title="收起已保存步骤的临时工作副本以释放磁盘空间；项目成稿、文献、笔记与记录完整保留，需要返工随时可恢复"
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-hairline px-2 text-micro text-l3 transition-colors hover:border-field hover:bg-hover hover:text-l1 disabled:opacity-50"
+                className="inline-flex h-7 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-hairline/80 bg-canvas/70 px-2.5 text-micro text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1 disabled:opacity-50"
               >
-                <Archive size={11} strokeWidth={1.8} aria-hidden="true" />
+                <Archive size={11} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
                 <span>
                   {archivingSaved
                     ? "收起中…"
@@ -1339,7 +1340,7 @@ export default function ProjectGroupView({
 
           {/* 圆下方：步骤短名 · 状态 写成一行（待开始不写状态字，拍板第 69 条；2026-12-03 用户嫌上方太占地方，两行并一行） */}
           <div
-            className="mt-0.5 grid w-full pr-[15px]"
+            className="mt-0.5 grid w-full pr-3"
             style={{
               gridTemplateColumns: `repeat(${Math.max(overview.members.length, 1)}, minmax(0, 1fr))`,
               columnGap: "6px",

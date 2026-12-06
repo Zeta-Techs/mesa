@@ -367,3 +367,131 @@ export function parseOwnerAsideReply(raw: string): ParsedOwnerAsideReply {
     proposedTask,
   };
 }
+
+// ===== 轮次记录展示清洗与同会话去重（2026-12-06）=====
+
+/**
+ * 清洗后端截断后的结尾回答正文，供展开态 ChatMarkdown 渲染：
+ * - 去掉生硬的 `(前面省略) ...` 前缀与末尾孤立的 `...` 行；
+ * - 修复截断造成的首行孤立反引号 / 孤立粗体符，避免整段 Markdown 错位。
+ */
+export function cleanRunReplyBody(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const omitRe = /^\(前面省略\)\s*(?:\.\.\.|…)\s*/;
+  const wasTrimmed = omitRe.test(trimmed);
+  let text = trimmed.replace(omitRe, "");
+  text = text.replace(/\n+(?:\.\.\.|…)\s*$/, "").trim();
+  if (!text) return "";
+
+  if (wasTrimmed) {
+    const nl = text.indexOf("\n");
+    let firstLine = nl >= 0 ? text.slice(0, nl) : text;
+    const rest = nl >= 0 ? text.slice(nl) : "";
+    // 截断落在行内代码中间（首行反引号个数为奇数）：把前半截孤立片段收口
+    const tickMatches = firstLine.match(/`/g);
+    if (tickMatches && tickMatches.length % 2 === 1) {
+      const firstTick = firstLine.indexOf("`");
+      const afterTick = firstLine.slice(firstTick + 1).trimStart();
+      // 若前半截是半个英文字/参数（如 `y quotes --coverage`），直接从闭合反引号后可读正文接起
+      const beforeTick = firstLine.slice(0, firstTick).trim();
+      if (afterTick.length >= 10 && /^[a-z0-9_./\-\s]+$/i.test(beforeTick) && beforeTick.length <= 40) {
+        firstLine = afterTick;
+      } else {
+        firstLine = firstLine.slice(0, firstTick) + firstLine.slice(firstTick + 1);
+      }
+    }
+    // 截断落在粗体中间（首行 ** 个数为奇数）：剥掉首行第一个孤立 **
+    const boldMatches = firstLine.match(/\*\*/g);
+    if (boldMatches && boldMatches.length % 2 === 1) {
+      firstLine = firstLine.replace(/\*\*/, "");
+    }
+    firstLine = firstLine.replace(/^[：:，,、;；)\]]+\s*/, "").trimStart();
+    if (firstLine && !/^(?:#{1,6}\s|[-*]\s|\d+\.\s|…)/.test(firstLine)) {
+      firstLine = `…${firstLine}`;
+    }
+    text = `${firstLine}${rest}`.trim();
+  }
+  return text;
+}
+
+/**
+ * 折叠态轮次摘要：把 Markdown 标记洗成干净可读的纯文本，不露出 `**` / `###` / 反引号。
+ */
+export function formatRunPreviewSnippet(raw: string): string {
+  const body = cleanRunReplyBody(raw);
+  if (!body) return "";
+  return body
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/^\s*#{1,6}\s+/, "")
+        .replace(/^\s*>\s?/, "")
+        .replace(/^\s*[-*]\s+/, "· ")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/__([^_]+)__/g, "$1")
+        .replace(/\*\*/g, "")
+        .replace(/`/g, "")
+        .trim(),
+    )
+    .filter((line) => line !== "" && line !== "..." && line !== "…")
+    .join("\n");
+}
+
+export interface RunCardDedupeMeta {
+  continuedInRoundLabel?: string;
+  hideDuplicateCost?: boolean;
+  hideDuplicateSnippet?: boolean;
+}
+
+/**
+ * 连续多轮复用同一会话时（后端按会话返回累计费用与最新结尾），早先轮次不再重复贴同一段摘要与同一笔累计费用，
+ * 而是标注「沿用同一会话，汇总在下一轮」，避免视觉重复和误以为花了两份钱。
+ */
+export function dedupeRunCardDisplay(
+  runs: readonly OwnerDmRunSegmentDto[],
+): Map<string, RunCardDedupeMeta> {
+  const out = new Map<string, RunCardDedupeMeta>();
+  if (runs.length < 2) return out;
+  for (let i = 0; i < runs.length - 1; i++) {
+    const cur = runs[i];
+    // 找同会话的最后一轮；没有 sessionId 时只在紧邻下一轮明确 resumedSession 且摘要完全相同时合并
+    let latest: OwnerDmRunSegmentDto | null = null;
+    if (cur.sessionId) {
+      for (let j = runs.length - 1; j > i; j--) {
+        if (runs[j].sessionId === cur.sessionId) {
+          latest = runs[j];
+          break;
+        }
+      }
+    } else {
+      const next = runs[i + 1];
+      if (
+        next.resumedSession &&
+        cur.lastReplySnippet &&
+        next.lastReplySnippet === cur.lastReplySnippet
+      ) {
+        latest = next;
+      }
+    }
+    if (!latest) continue;
+    const sameSnippet = Boolean(
+      cur.lastReplySnippet &&
+        latest.lastReplySnippet &&
+        cur.lastReplySnippet.trim() === latest.lastReplySnippet.trim(),
+    );
+    const sameCost =
+      cur.costUsd != null &&
+      latest.costUsd != null &&
+      Math.abs(cur.costUsd - latest.costUsd) < 0.0001;
+    if (sameSnippet || sameCost) {
+      out.set(cur.runId, {
+        continuedInRoundLabel: latest.roundLabel,
+        hideDuplicateSnippet: sameSnippet,
+        hideDuplicateCost: sameCost,
+      });
+    }
+  }
+  return out;
+}

@@ -15,6 +15,9 @@ import { roundCauseLabel, type RoundCause } from "./step-loop.ts";
 /** 每个文件夹下最多列几段，更早的走「全部 N 条」进对话页 */
 export const SIDEBAR_CHAT_LIMIT = 5;
 
+/** 专家团项目（已常驻「项目群」+ 全部专家行）下面默认列几段最近对话，点「显示更多」展开 */
+export const SIDEBAR_GROUP_CHAT_LIMIT = 3;
+
 /** 随手聊在展开偏好里的键（项目用 pathKey） */
 export const SCRATCH_FOLDER_KEY = "scratch";
 
@@ -263,11 +266,18 @@ export function toggleProjectChatPin(pins: ProjectChatPins, s: SessionMetaDto): 
 export function splitProjectPinned(
   chats: readonly SessionMetaDto[],
   pins: ProjectChatPins,
+  autoPinSteps = true,
 ): { pinned: SessionMetaDto[]; rest: SessionMetaDto[] } {
   const steps: SessionMetaDto[] = [];
   const manual: SessionMetaDto[] = [];
   const rest: SessionMetaDto[] = [];
+  const manualSet = new Set(pins.pinned);
   for (const s of chats) {
+    if (!autoPinSteps) {
+      if (manualSet.has(`${s.agent}\n${s.sessionId}`)) manual.push(s);
+      else rest.push(s);
+      continue;
+    }
     if (!isProjectPinned(s, pins)) rest.push(s);
     else (s.stepName ? steps : manual).push(s);
   }

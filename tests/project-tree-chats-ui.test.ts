@@ -1691,3 +1691,87 @@ test("收起项目文件夹时，已展开的随手聊保持默认 5 段不自�
     await view.close();
   }
 });
+
+test("专家团项目侧栏常驻显示全部专家并在下方展示最近对话（含步骤对话）", async () => {
+  const stepChats = [
+    session({
+      sessionId: "st-1",
+      stepName: "文献检索与筛选",
+      workspace: "lit-search",
+      customTitle: "1120|优化|检索筛选执行复盘",
+      updatedAt: "2026-12-05T10:00:00Z",
+    }),
+    session({
+      sessionId: "st-2",
+      stepName: "文献精读与笔记",
+      workspace: "lit-notes",
+      customTitle: "1121|研究|补读24篇全文",
+      updatedAt: "2026-12-05T11:00:00Z",
+    }),
+    session({
+      sessionId: "st-3",
+      stepName: "综述大纲",
+      workspace: "outline",
+      customTitle: "1122|优化|大纲结构复盘",
+      updatedAt: "2026-12-05T12:00:00Z",
+    }),
+    session({
+      sessionId: "st-4",
+      stepName: "综述初稿",
+      workspace: "draft",
+      customTitle: "1123|优化|初稿逐节写作",
+      updatedAt: "2026-12-05T13:00:00Z",
+    }),
+  ];
+  const view = await renderTree(
+    {
+      terminalRunInputs: [],
+      terminalActiveTabId: null,
+      sessions: stepChats,
+    },
+    () => [
+      {
+        repoPath: PROJECT.path,
+        repoName: PROJECT.name,
+        worktreePath: "/wt/lit-search",
+        baseBranch: "main",
+        name: "lit-search",
+        status: "archived",
+        mergedAt: "2026-12-04T00:00:00Z",
+      },
+    ],
+    {
+      storage: {
+        "ccode.projectTreeChats": JSON.stringify({ [PROJECT.path]: true }),
+      },
+      invokeExtra: (cmd, args) => {
+        if (cmd === "read_project_config" && (args as { path?: string })?.path === PROJECT.path) {
+          return {
+            config: {
+              steps: [
+                { name: "文献检索与筛选", workspaceName: "lit-search" },
+                { name: "文献精读与笔记", workspaceName: "lit-notes" },
+                { name: "综述大纲", workspaceName: "outline" },
+              ],
+            },
+          };
+        }
+        return undefined;
+      },
+    },
+  );
+  try {
+    const group = view.chatGroup("综述流程测试")!;
+    assert.ok(group, "展开的专家团项目应可见");
+    const ownerRows = Array.from(group.querySelectorAll<HTMLElement>("[data-rail-owner-row]"));
+    assert.equal(ownerRows.length, 3, "闲置时也应常驻列出全部 3 位步骤专家，不再忽隐忽现");
+    assert.match(ownerRows[0].title, /已保存/, "已保存步骤专家行应标出已保存状态");
+
+    const chatRows = Array.from(group.querySelectorAll<HTMLElement>("[data-chat-key]"));
+    assert.equal(chatRows.length, 3, "专家团项目下方默认显示最近 3 段对话（含步骤对话）");
+    assert.match(chatRows[0].textContent ?? "", /初稿逐节写作/, "按最近时间倒序并清洗前缀");
+    assert.match(group.textContent ?? "", /显示更多/, "超过 3 段应出现「显示更多」");
+  } finally {
+    await view.close();
+  }
+});

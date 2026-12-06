@@ -4,8 +4,11 @@ import {
   buildDecidedSummary,
   buildDmTimelineSections,
   buildOwnerAsideFallbackTranscript,
+  cleanRunReplyBody,
   consecutiveAdvisorTurns,
+  dedupeRunCardDisplay,
   formatHistoricalCost,
+  formatRunPreviewSnippet,
   ownerDmHowLabel,
   parseOwnerAsideReply,
   parseOwnerComposerInput,
@@ -223,4 +226,54 @@ test("parseOwnerAsideReply extracts PROPOSE_TASK and KICKOFF_READY markers and s
   const r3 = parseOwnerAsideReply(malformed);
   assert.equal(r3.proposedTask, null);
   assert.match(r3.cleanText, /不应崩溃/);
+});
+
+test("cleanRunReplyBody and formatRunPreviewSnippet sanitize truncated markdown snippets", () => {
+  const raw1 =
+    "(前面省略) ...y quotes --coverage` **58 / 58 通过**（0 拦下、0 待判、0 漏覆盖）。\n\n### 余下人工收尾事项（供您在流程线操作）\n...";
+  const body1 = cleanRunReplyBody(raw1);
+  assert.ok(!body1.includes("(前面省略)"), "应去掉生硬的前面省略前缀");
+  assert.match(body1, /\*\*58 \/ 58 通过\*\*/);
+  assert.ok(!body1.endsWith("..."), "应去掉末尾孤立省略号行");
+
+  const preview1 = formatRunPreviewSnippet(raw1);
+  assert.ok(!preview1.includes("**"), "折叠摘要不应露出原始粗体符号");
+  assert.ok(!preview1.includes("###"), "折叠摘要不应露出原始标题符号");
+  assert.ok(!preview1.includes("`"), "折叠摘要不应露出原始反引号");
+  assert.match(preview1, /58 \/ 58 通过/);
+  assert.match(preview1, /余下人工收尾事项/);
+
+  const raw2 = "(前面省略) ...的统计规则**: 建议在 `SKILL.md` 与 Mesa 脚本中拆开。";
+  const preview2 = formatRunPreviewSnippet(raw2);
+  assert.ok(!preview2.includes("**"));
+  assert.ok(!preview2.includes("`"));
+  assert.match(preview2, /的统计规则.*建议在 SKILL\.md 与 Mesa 脚本中拆开/);
+});
+
+test("dedupeRunCardDisplay collapses duplicate snippet & cumulative cost on continued sessions", () => {
+  const mkRun = (id: string, label: string, over: Partial<OwnerDmRunSegmentDto>): OwnerDmRunSegmentDto => ({
+    runId: id,
+    agent: "codex",
+    agentLabel: "Codex",
+    createdAt: "2026-12-06T10:00:00Z",
+    status: "done",
+    roundLabel: label,
+    sessionId: "sess-1",
+    costUsd: 3.21,
+    lastReplySnippet: "同一段最终结尾回答。",
+    resumedSession: false,
+    ...over,
+  });
+  const map = dedupeRunCardDisplay([
+    mkRun("r1", "第 1 轮 · 干活", {}),
+    mkRun("r2", "第 2 轮 · 干活", { resumedSession: true }),
+    mkRun("r3", "第 3 轮 · 补料", { sessionId: "sess-2", costUsd: 0.73, lastReplySnippet: "新会话结尾。" }),
+  ]);
+  assert.deepEqual(map.get("r1"), {
+    continuedInRoundLabel: "第 2 轮 · 干活",
+    hideDuplicateSnippet: true,
+    hideDuplicateCost: true,
+  });
+  assert.equal(map.get("r2"), undefined, "最新一轮保留完整结尾与累计费用");
+  assert.equal(map.get("r3"), undefined, "不同会话不合并");
 });

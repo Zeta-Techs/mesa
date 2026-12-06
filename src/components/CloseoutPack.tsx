@@ -56,6 +56,7 @@ export default function CloseoutPack({
   worktrees,
   entries,
   defaultOpen = false,
+  compact = false,
   headerActions,
   headerNotice,
   onDismissHeaderNotice,
@@ -66,6 +67,8 @@ export default function CloseoutPack({
   worktrees: readonly string[];
   entries: readonly string[];
   defaultOpen?: boolean;
+  /** 嵌在窄右栏（如项目群「概况」）时采用紧凑双行头 + 单列列表，避免把标题挤成竖排字 */
+  compact?: boolean;
   headerActions?: React.ReactNode;
   headerNotice?: { tone: "ok" | "warn" | "err"; text: string } | null;
   onDismissHeaderNotice?: () => void;
@@ -211,23 +214,29 @@ export default function CloseoutPack({
   return (
     <div
       data-ws-row={workspaceId}
-      className={`ccode-well mt-3 rounded-lg px-4 py-3 ${flash ? "ring-2 ring-cta" : ""}`}
+      className={`${
+        compact
+          ? "rounded-xl border border-hairline/75 bg-inset/20 px-3 py-2.5"
+          : "ccode-well mt-3 rounded-lg px-4 py-3"
+      } ${flash ? "ring-2 ring-cta" : ""}`}
     >
-      <div className="flex items-center gap-2">
+      <div className={compact ? "space-y-2" : "flex flex-wrap items-center gap-2"}>
         <button
           type="button"
           aria-expanded={packOpen}
           onClick={() => setManualOpen(!packOpen)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs text-l2 hover:text-l1"
+          className="flex min-w-0 w-full flex-1 items-center gap-1.5 text-left text-xs text-l2 hover:text-l1"
         >
           <FoldMark open={packOpen} />
-          <span className="font-medium text-l1">完结文件</span>
-          <span className="text-micro tabular-nums text-l4">
+          <span className="shrink-0 whitespace-nowrap font-medium text-l1">完结文件</span>
+          <span
+            className={`${compact ? "ml-auto" : ""} shrink-0 whitespace-nowrap text-micro tabular-nums text-l4`}
+          >
             {finals.length > 0 ? `${finals.length} 份最终稿 · 共 ${fileCount} 份` : `${fileCount} 份`}
           </span>
         </button>
         {headerActions && (
-          <div className="flex shrink-0 items-center gap-1">
+          <div className={compact ? "flex flex-wrap items-center gap-1.5" : "flex shrink-0 items-center gap-1"}>
             {headerActions}
           </div>
         )}
@@ -263,7 +272,13 @@ export default function CloseoutPack({
           {finals.length > 0 && (
             <section>
               <h3 className="mb-1.5 text-micro font-medium text-l4">最终稿</h3>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <div
+                className={
+                  compact
+                    ? "grid grid-cols-1 gap-1.5"
+                    : "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
+                }
+              >
                 {finals.map((file) => {
                   const fieldDoc = isCloseoutFieldDoc(file.rel);
                   return (
@@ -332,12 +347,12 @@ export default function CloseoutPack({
               </div>
               {activeTab && activeTab !== "notes" && activeTab !== "figures" && byId.get(activeTab) && (
                 <div className="mt-2.5 rounded-md border border-hairline/60 bg-canvas/35 p-2">
-                  <FileSection files={byId.get(activeTab)!.files} onOpen={openFile} />
+                  <FileSection files={byId.get(activeTab)!.files} onOpen={openFile} compact={compact} />
                 </div>
               )}
               {activeTab === "figures" && figures.length > 0 && (
                 <div className="mt-2.5 rounded-md border border-hairline/60 bg-canvas/35 p-2">
-                  <FileSection files={figures} onOpen={openFile} />
+                  <FileSection files={figures} onOpen={openFile} compact={compact} />
                 </div>
               )}
               {activeTab === "notes" && noteRows.length > 0 && (
@@ -391,12 +406,20 @@ export default function CloseoutPack({
 function FileSection({
   files,
   onOpen,
+  compact = false,
 }: {
   files: readonly CloseoutFile[];
   onOpen: (file: CloseoutFile) => void;
+  compact?: boolean;
 }) {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-x-3 gap-y-0.5">
+    <div
+      className={
+        compact
+          ? "grid grid-cols-1 gap-y-0.5"
+          : "grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-x-3 gap-y-0.5"
+      }
+    >
       {files.map((file) => {
         const hint = closeoutHint(file.rel);
         return (

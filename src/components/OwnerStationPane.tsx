@@ -50,6 +50,8 @@ export type OwnerRightTab = "station" | "file";
 export type StepChatRow = {
   key: string;
   title: string;
+  /** 清洗前的完整标题（悬停提示用） */
+  fullTitle?: string;
   updatedAt: string | null;
   dot: RunCaretState | null;
 };
@@ -118,11 +120,13 @@ export default function OwnerStationPane({
   effectiveSource,
   activeTab,
   previewRelPath,
+  previewRoot,
   previewVirtual,
   onSelectTab,
   onCloseFileTab,
   onCollapse,
   onOpenFile,
+  onEditDecisions,
   onOpenKickoff,
   onContinueStep,
   onFreshRound,
@@ -162,12 +166,16 @@ export default function OwnerStationPane({
   effectiveSource: MemberLaunchSource;
   activeTab: OwnerRightTab;
   previewRelPath: string | null;
+  /** 预览文件所在根（区分工作区 vs 已保存的主项目目录），缺省回落活跃工作区或项目根 */
+  previewRoot?: string | null;
   /** 开工前且尚无草稿文件时，在「文件」页签展示由 buildTaskMdPreview 实时拼装的任务书 */
   previewVirtual?: { title: string; text: string } | null;
   onSelectTab: (tab: OwnerRightTab) => void;
   onCloseFileTab: () => void;
   onCollapse: () => void;
-  onOpenFile: (relPath: string) => void;
+  onOpenFile: (relPath: string, preferredRoot?: string | null) => void;
+  /** 在中间聊天顶部切换展开/收起「已定方向总表」以便修改步骤决定 */
+  onEditDecisions?: () => void;
   onOpenKickoff: () => void;
   onContinueStep: () => void;
   onFreshRound: () => void;
@@ -203,6 +211,7 @@ export default function OwnerStationPane({
   const [briefOpen, setBriefOpen] = useState(false);
   const [artifactsExpanded, setArtifactsExpanded] = useState(false);
   const [artifactPresent, setArtifactPresent] = useState<Record<string, boolean>>({});
+  const [artifactRoots, setArtifactRoots] = useState<Record<string, string>>({});
   const [stepChatsShown, setStepChatsShown] = useState(STEP_CHATS_FIRST);
   const [litSaving, setLitSaving] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
@@ -214,28 +223,56 @@ export default function OwnerStationPane({
     setStepChatsShown(STEP_CHATS_FIRST);
   }, [step.name]);
 
-  const previewBaseRoot = workspace?.worktreePath ?? projectRoot;
+  // 已归档工作区的 worktreePath 已从磁盘移除，只有 active 工作区才探测工作树；
+  // 同时兼顾已保存进项目主目录的交付物，避免已保存步骤把交付物全判成 0/N 且点不开真文件
+  const activeWorktreeRoot = workspace?.status === "active" ? workspace.worktreePath : null;
+  const preferWorktreeFirst = Boolean(
+    activeWorktreeRoot &&
+      (member.state === "review" ||
+        member.state === "conflict" ||
+        member.state === "working" ||
+        member.state === "confirm"),
+  );
   const expectedArtifactsKey = step.expectedArtifacts.join("\n");
   useEffect(() => {
     if (step.expectedArtifacts.length === 0) {
       setArtifactPresent({});
+      setArtifactRoots({});
       return;
     }
+    const rootsToProbe = activeWorktreeRoot
+      ? preferWorktreeFirst
+        ? [activeWorktreeRoot, projectRoot]
+        : [projectRoot, activeWorktreeRoot]
+      : [projectRoot];
     let stale = false;
-    void loadArtifactRows(step.expectedArtifacts, previewBaseRoot)
-      .then((rows) => {
-        if (stale) return;
-        const map: Record<string, boolean> = {};
-        for (const r of rows) map[r.entry] = r.files.length > 0;
-        setArtifactPresent(map);
-      })
-      .catch(() => {
-        if (!stale) setArtifactPresent({});
-      });
+    void Promise.all(
+      rootsToProbe.map((root) =>
+        loadArtifactRows(step.expectedArtifacts, root)
+          .then((rows) => ({ root, rows }))
+          .catch(() => ({ root, rows: [] as Awaited<ReturnType<typeof loadArtifactRows>> })),
+      ),
+    ).then((batches) => {
+      if (stale) return;
+      const present: Record<string, boolean> = {};
+      const roots: Record<string, string> = {};
+      for (const { root, rows } of batches) {
+        for (const r of rows) {
+          if (r.files.length > 0 && !present[r.entry]) {
+            present[r.entry] = true;
+            roots[r.entry] = root;
+          }
+        }
+      }
+      setArtifactPresent(present);
+      setArtifactRoots(roots);
+    });
     return () => {
       stale = true;
     };
-  }, [expectedArtifactsKey, previewBaseRoot, member.ahead, member.saved]);
+  }, [expectedArtifactsKey, activeWorktreeRoot, projectRoot, preferWorktreeFirst, member.ahead, member.saved]);
+
+  const effectivePreviewRoot = previewRoot ?? activeWorktreeRoot ?? projectRoot;
 
   // 这里只拿状态算「要你」计数；清单本身（勾选、导入、拖放、挂在事项上的待获取 / 待确认等面板）由下面嵌的步骤卡人工事项负责
   const human = useHumanTasks({
@@ -367,9 +404,9 @@ export default function OwnerStationPane({
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {previewRelPath ? (
               <ProjectFilePreview
-                key={`${previewBaseRoot}:${previewRelPath}`}
-                path={absUnderRoot(previewBaseRoot, previewRelPath)}
-                root={previewBaseRoot}
+                key={`${effectivePreviewRoot}:${previewRelPath}`}
+                path={absUnderRoot(effectivePreviewRoot, previewRelPath)}
+                root={effectivePreviewRoot}
                 hideFileName
               />
             ) : (
@@ -443,49 +480,15 @@ export default function OwnerStationPane({
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
-                {isRunning ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={onOpenTerminal}
-                      className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
-                    >
-                      看终端
-                    </button>
-                    {onStopRunning && (
-                      <button
-                        type="button"
-                        onClick={onStopRunning}
-                        className={`${ghostActionClass} !h-6 !px-1.5 !text-micro`}
-                      >
-                        停下
-                      </button>
-                    )}
-                  </>
-                ) : hasUnsaved && member.workspaceId ? (
+                {/* 主动作（继续/开工/去评审）已在左侧顶栏唯一呈现，这里不再重复摆一颗同名按钮；
+                    只在正在干活时保留「停下」快捷停止 */}
+                {isRunning && onStopRunning && (
                   <button
                     type="button"
-                    onClick={onOpenReview}
-                    className={`${secondaryActionClass} !h-6 !px-2.5 !text-micro`}
+                    onClick={onStopRunning}
+                    className={`${ghostActionClass} !h-6 !px-1.5 !text-micro text-err-text hover:text-err-text`}
                   >
-                    {member.state === "conflict" ? "去处理" : "去评审"}
-                  </button>
-                ) : !workspace ? (
-                  <button
-                    type="button"
-                    onClick={onOpenKickoff}
-                    className={`${secondaryActionClass} !h-6 !px-2.5 !text-micro`}
-                  >
-                    <Play size={10} strokeWidth={2.2} className="mr-1" aria-hidden="true" />
-                    开工
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onContinueStep}
-                    className={`${secondaryActionClass} !h-6 !px-2.5 !text-micro`}
-                  >
-                    继续
+                    停下
                   </button>
                 )}
               </div>
@@ -524,11 +527,15 @@ export default function OwnerStationPane({
                 <button
                   type="button"
                   onClick={() =>
-                    void invoke("reveal_in_file_manager", { path: workspace.worktreePath }).catch(
-                      () => {},
-                    )
+                    void invoke("reveal_in_file_manager", {
+                      path: activeWorktreeRoot ?? projectRoot,
+                    }).catch(() => {})
                   }
-                  title="在系统文件管理器中打开工作区"
+                  title={
+                    activeWorktreeRoot
+                      ? "在系统文件管理器中打开工作区"
+                      : "工作副本已收起，在系统文件管理器中打开项目文件夹"
+                  }
                   className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-hairline/70 bg-canvas/70 px-2 text-micro text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
                 >
                   <FolderOpen size={12} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
@@ -586,6 +593,11 @@ export default function OwnerStationPane({
                     </button>
                   </>
                 )}
+                {hasUnsaved && member.workspaceId && (
+                  <button type="button" onClick={onOpenReview} className={`${inlineActionClass} w-full justify-center`}>
+                    <span className="truncate">{member.state === "conflict" ? "去处理冲突" : "去评审成果"}</span>
+                  </button>
+                )}
                 <button type="button" onClick={onOpenTerminal} className={`${inlineActionClass} w-full justify-center`}>
                   <SquareTerminal size={11} strokeWidth={1.8} className="mr-1 shrink-0" aria-hidden="true" />
                   <span className="truncate">打开终端</span>
@@ -598,9 +610,9 @@ export default function OwnerStationPane({
                   <button
                     type="button"
                     onClick={() =>
-                      void invoke("reveal_in_file_manager", { path: workspace.worktreePath }).catch(
-                        () => {},
-                      )
+                      void invoke("reveal_in_file_manager", {
+                        path: activeWorktreeRoot ?? projectRoot,
+                      }).catch(() => {})
                     }
                     className={`${inlineActionClass} w-full justify-center`}
                   >
@@ -739,71 +751,67 @@ export default function OwnerStationPane({
             </section>
           )}
 
-          {/* 3. 要你（仅保留待答问题、未定前置与人工事项；评审/冲突主动作已在顶部控制台直达，遵守 R3 不重复） */}
-          {(member.helpOpen > 0 || unanswered.length > 0 || (human.states ?? []).length > 0 || todoCount === 0) && (
+          {/* 3. 要你（有待答问题、未定前置或人工事项时才占位；无事时自动收起把空间留给交付物与对话） */}
+          {(member.helpOpen > 0 || unanswered.length > 0 || (human.states ?? []).length > 0) && (
             <section aria-label="工位待你处理" className="space-y-1.5">
               <h3 className="px-0.5 text-micro font-medium text-l3">
                 要你{todoCount > 0 ? ` · ${todoCount}` : ""}
               </h3>
-              {todoCount === 0 && (human.states ?? []).length === 0 ? (
-                <p className="px-0.5 text-xs text-l4">这一步目前没有要你拍板或补交的事项</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {member.helpOpen > 0 && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-warn-text/25 bg-warn-bg/35 px-2.5 py-2">
-                      <span className="text-xs font-medium text-l1">
-                        有 {member.helpOpen} 个问题等你答复
-                      </span>
-                      <button
-                        type="button"
-                        onClick={onOpenHelp}
-                        className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
-                      >
-                        去回答
-                      </button>
-                    </div>
-                  )}
-                  {unanswered.length > 0 && (
-                    <div className="rounded-xl border border-hairline/80 bg-inset/25 px-2.5 py-2 text-micro text-l2">
-                      还有 <strong className="font-medium text-l1">{unanswered.length}</strong> 项前置决定未拍板，可在左侧决策卡一键选定。
-                    </div>
-                  )}
-                  {(human.states ?? []).length > 0 && (
-                    // 与原步骤卡同一份人工事项：待获取清单、待确认篇目、检索 MCP 预设等挂在各自事项上，收进统一卡片框内
-                    <div
-                      aria-label="人工事项清单"
-                      className="rounded-xl border border-hairline/75 bg-inset/20 px-2.5 py-2"
+              <div className="space-y-1.5">
+                {member.helpOpen > 0 && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-warn-text/25 bg-warn-bg/35 px-2.5 py-2">
+                    <span className="text-xs font-medium text-l1">
+                      有 {member.helpOpen} 个问题等你答复
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenHelp}
+                      className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
                     >
-                      <StepFlow
-                        key={step.name}
-                        bare
-                        humanOnly
-                        projectPath={projectRoot}
-                        step={step}
-                        runStatus={memberRunStatus(member)}
-                        agentAttention={
-                          member.state === "working" ? "working" : member.state === "confirm" ? "confirm" : null
-                        }
-                        hasDraft={Boolean(draftText.trim())}
-                        draft={{ relPath: draftRelPath, exists: Boolean(draftText.trim()), text: draftText }}
-                        ws={workspace?.status === "active" ? workspace : undefined}
-                        litSource={cfg?.litSource}
-                        projectSettings={cfg?.settings ?? []}
-                        onOpenResources={onRequestChrome ? () => onRequestChrome("settings") : undefined}
-                        onStart={onOpenKickoff}
-                        onContinueStep={onContinueStep}
-                        onReworkPrefill={onReworkPrefill}
-                        onFollowUpstream={onFollowUpstream}
-                        onGoNextStep={onGoNextStep}
-                        onChanged={() => {
-                          void human.reload();
-                          onRefresh();
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
+                      去回答
+                    </button>
+                  </div>
+                )}
+                {unanswered.length > 0 && (
+                  <div className="rounded-xl border border-hairline/80 bg-inset/25 px-2.5 py-2 text-micro text-l2">
+                    还有 <strong className="font-medium text-l1">{unanswered.length}</strong> 项前置决定未拍板，可在左侧决策卡一键选定。
+                  </div>
+                )}
+                {(human.states ?? []).length > 0 && (
+                  // 与原步骤卡同一份人工事项：待获取清单、待确认篇目、检索 MCP 预设等挂在各自事项上，收进统一卡片框内
+                  <div
+                    aria-label="人工事项清单"
+                    className="rounded-xl border border-hairline/75 bg-inset/20 px-2.5 py-2"
+                  >
+                    <StepFlow
+                      key={step.name}
+                      bare
+                      humanOnly
+                      projectPath={projectRoot}
+                      step={step}
+                      runStatus={memberRunStatus(member)}
+                      agentAttention={
+                        member.state === "working" ? "working" : member.state === "confirm" ? "confirm" : null
+                      }
+                      hasDraft={Boolean(draftText.trim())}
+                      draft={{ relPath: draftRelPath, exists: Boolean(draftText.trim()), text: draftText }}
+                      ws={workspace?.status === "active" ? workspace : undefined}
+                      litSource={cfg?.litSource}
+                      projectSettings={cfg?.settings ?? []}
+                      onOpenResources={onRequestChrome ? () => onRequestChrome("settings") : undefined}
+                      onStart={onOpenKickoff}
+                      onContinueStep={onContinueStep}
+                      onReworkPrefill={onReworkPrefill}
+                      onFollowUpstream={onFollowUpstream}
+                      onGoNextStep={onGoNextStep}
+                      onChanged={() => {
+                        void human.reload();
+                        onRefresh();
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
             </section>
           )}
 
@@ -833,13 +841,15 @@ export default function OwnerStationPane({
                   ? step.expectedArtifacts
                   : step.expectedArtifacts.slice(0, ARTIFACTS_FIRST)
                 ).map((rel) => {
+                  const normRel = rel.replace(/[\\/]+$/, "");
                   const { dir, name } = splitRelPath(rel);
-                  const exists = Boolean(artifactPresent[rel.replace(/[\\/]+$/, "")]);
+                  const exists = Boolean(artifactPresent[normRel]);
+                  const resolvedRoot = artifactRoots[normRel] ?? null;
                   return (
                     <li key={rel}>
                       <button
                         type="button"
-                        onClick={() => onOpenFile(rel)}
+                        onClick={() => onOpenFile(rel, resolvedRoot)}
                         className="group/file flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-hover"
                         title={exists ? `已产出 · 在右栏预览 ${rel}` : `尚未产出 · ${rel}`}
                       >
@@ -916,7 +926,7 @@ export default function OwnerStationPane({
                           type="button"
                           onClick={() => onOpenStepChat(c.key)}
                           className="flex h-8 w-full items-center gap-2 px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-                          title={`${c.title}${c.updatedAt ? ` · ${absTime(c.updatedAt)}` : ""}`}
+                          title={`${c.fullTitle ?? c.title}${c.updatedAt ? ` · ${absTime(c.updatedAt)}` : ""}`}
                         >
                           <span className="ccode-rail-fade min-w-0 flex-1">{c.title}</span>
                           {c.updatedAt && (
@@ -981,7 +991,9 @@ export default function OwnerStationPane({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenFile(draftText.trim() ? draftRelPath : "TASK.md")}
+                  onClick={() =>
+                    onOpenFile(draftText.trim() ? draftRelPath : "TASK.md", projectRoot)
+                  }
                   className="shrink-0 text-micro text-l3 transition-colors hover:text-l1 hover:underline"
                 >
                   预览草稿
@@ -1006,16 +1018,27 @@ export default function OwnerStationPane({
                     </div>
                   )}
                   {decidedItems.length > 0 && (
-                    <dl className="space-y-1 text-micro">
-                      {decidedItems.map((item) => (
-                        <div key={item.key} className="flex items-baseline justify-between gap-3">
-                          <dt className="shrink-0 text-l4">{item.label}</dt>
-                          <dd className="min-w-0 truncate text-right text-l2" title={item.value}>
-                            {item.value}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
+                    <div className="space-y-1.5">
+                      <dl className="space-y-1 text-micro">
+                        {decidedItems.map((item) => (
+                          <div key={item.key} className="flex items-baseline justify-between gap-3">
+                            <dt className="shrink-0 text-l4">{item.label}</dt>
+                            <dd className="min-w-0 truncate text-right text-l2" title={item.value}>
+                              {item.value}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                      {onEditDecisions && (step.decisions?.length ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={onEditDecisions}
+                          className="text-micro text-l3 transition-colors hover:text-l1 hover:underline"
+                        >
+                          调整本步方向决定
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               )}

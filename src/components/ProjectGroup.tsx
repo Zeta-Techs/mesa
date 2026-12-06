@@ -122,23 +122,20 @@ const dangerBtn =
  *  而 home 是普通形式，不剥就永远缩不掉、界面直接把 `\\?\` 显示给用户。
  *  Windows 文件系统大小写不敏感，前缀判定同样要折叠大小写。 */
 
-/** 步进器带级整条虚线链：真实 6×6px 方块按 12px 等距（6px 块 + 6px 间隙）铺满整个带宽。
- *  块位以圆心为锚分段计算（圆是列中心，列等宽，段长相等）——每个圆两侧的断口、
- *  每个步骤之间的块数与间隙严格一致（按全局相位铺排时圆会随机截断方块，用户反馈不规则）。
- *  段内余数（<12px）均摊到方块之间；圆旁的首尾断口固定，不随窗口宽度漂移。
- *  完成列区间内的块亮灰白（l2）、其余暗（hairline），300ms 颜色过渡 */
-const STEPPER_BLOCK_PX = 6;
-const STEPPER_GAP_PX = 6;
-const STEPPER_PITCH_PX = STEPPER_BLOCK_PX + STEPPER_GAP_PX;
-// 这里不能用 Tailwind 的 gap-1.5：项目根字号是 14px，它实际等于 5.25px，
-// 会让按 6px 计算的虚线链与每列圆心逐列产生累计偏差。
-const NODE_HALF = 17; // 圆遮罩半宽：22px 视觉圆（半径 11）+ 6px 语义空档——与块间间隙精确相等
+/** 步进器带级整条细圆点虚线链（2026-12-06 轻量化改版）：3px 细圆点按 10px 等距（3px 点 + 7px 间隙）铺满带宽。
+ *  点位以圆心为锚分段计算（圆是列中心，列等宽，段长相等）——每个圆两侧的断口与点间距严格对称，不随窗口宽度漂移。
+ *  完成列区间内的点用克制亮灰（l3），其余用细线色（hairline），300ms 过渡 */
+const STEPPER_COL_GAP_PX = 6;
+const STEPPER_DOT_PX = 3;
+const STEPPER_DOT_GAP_PX = 7;
+const STEPPER_PITCH_PX = STEPPER_DOT_PX + STEPPER_DOT_GAP_PX;
+const NODE_HALF = 15; // 18px 视觉圆（半径 9）+ 6px 两侧呼吸空档
 export function StepperEndDiamond({ done, className = "" }: { done: boolean; className?: string }) {
   return (
     <span
       aria-hidden="true"
-      className={`block size-[9px] shrink-0 rotate-45 rounded-[1px] transition-colors duration-300 ${
-        done ? "bg-l2" : "bg-hairline"
+      className={`block size-[6px] shrink-0 rotate-45 rounded-[1px] transition-colors duration-300 ${
+        done ? "bg-l3" : "bg-hairline"
       } ${className}`}
     />
   );
@@ -166,29 +163,28 @@ export function StepperChain({
   const blocks: { left: number; done: boolean }[] = [];
   if (width > 0 && nSteps > 0) {
     // 与下方 grid 完全相同的列几何：列间隙 6px，列 i 圆心 = i*(列宽+6) + 列宽/2
-    const colW = (width - STEPPER_GAP_PX * (nSteps - 1)) / nSteps;
+    const colW = (width - STEPPER_COL_GAP_PX * (nSteps - 1)) / nSteps;
     const center = (i: number) =>
-      i * (colW + STEPPER_GAP_PX) + colW / 2;
+      i * (colW + STEPPER_COL_GAP_PX) + colW / 2;
     for (let seg = 0; seg <= nSteps; seg++) {
       const start = seg === 0 ? 0 : center(seg - 1) + NODE_HALF;
       const end = seg === nSteps ? width : center(seg) - NODE_HALF;
       const len = end - start;
-      if (len < STEPPER_BLOCK_PX) continue;
+      if (len < STEPPER_DOT_PX) continue;
       const m = Math.max(
         1,
-        Math.floor((len + STEPPER_GAP_PX) / STEPPER_PITCH_PX),
+        Math.floor((len + STEPPER_DOT_GAP_PX) / STEPPER_PITCH_PX),
       );
-      // 两端方块分别贴住圆遮罩边界；剩余像素只均摊到段内间隙，
-      // 避免窗口变宽时余数累积到圆旁，造成右侧断口越来越远。
-      const extra = len - (STEPPER_PITCH_PX * m - STEPPER_GAP_PX);
+      // 两端圆点分别贴住圆空档边界；剩余像素均摊到段内间隙，避免右侧断口漂移
+      const extra = len - (STEPPER_PITCH_PX * m - STEPPER_DOT_GAP_PX);
       const pitch =
         m > 1 ? STEPPER_PITCH_PX + extra / (m - 1) : STEPPER_PITCH_PX;
       for (let b = 0; b < m; b++) {
         const left = start + b * pitch;
-        const xCenter = left + STEPPER_BLOCK_PX / 2;
+        const xCenter = left + STEPPER_DOT_PX / 2;
         const col = Math.min(
           nSteps - 1,
-          Math.max(0, Math.floor(xCenter / (colW + STEPPER_GAP_PX))),
+          Math.max(0, Math.floor(xCenter / (colW + STEPPER_COL_GAP_PX))),
         );
         blocks.push({ left, done: dones[col] });
       }
@@ -200,8 +196,8 @@ export function StepperChain({
         {blocks.map((b, i) => (
           <span
             key={i}
-            className={`absolute top-1/2 block size-[6px] -translate-y-1/2 rounded-[1px] transition-colors duration-300 ${
-              b.done ? "bg-l2" : "bg-hairline"
+            className={`absolute top-1/2 block size-[3px] -translate-y-1/2 rounded-full transition-colors duration-300 ${
+              b.done ? "bg-l3/75" : "bg-hairline"
             }`}
             style={{ left: b.left }}
           />
@@ -245,7 +241,7 @@ export function StepperCell({
   return (
     <li className="flex min-w-0 items-center justify-center">
       <span
-        className="ccode-well shrink-0 px-[3px]"
+        className="shrink-0 px-0.5"
         onMouseEnter={showTip}
         onMouseLeave={hideTip}
         onFocus={showTip}
@@ -256,16 +252,16 @@ export function StepperCell({
           type="button"
           disabled={circleDisabled}
           aria-label={circleLabel}
-          className="group/circle flex h-[28px] w-[28px] shrink-0 cursor-pointer items-center justify-center rounded-full disabled:cursor-not-allowed"
+          className="group/circle flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full disabled:cursor-not-allowed"
           onClick={() => {
             // 点击即关 tooltip：聚焦后不留残留悬浮
             hideTip();
             onCircleClick();
           }}
         >
-          {/* 视觉圆 22px，按钮保持 28px 热区 */}
+          {/* 视觉圆 18px，按钮保持 28px 热区；虚线链已在 NODE_HALF 处断开，不再用不透明矩形块盖底 */}
           <span
-            className={`block h-[22px] w-[22px] rounded-full transition-[filter,color,background-color,border-color] duration-300 group-hover/circle:brightness-110 ${circleClass} ${
+            className={`block h-[18px] w-[18px] rounded-full transition-[transform,filter,color,background-color,border-color] duration-200 group-hover/circle:scale-105 group-hover/circle:brightness-110 ${circleClass} ${
               active || pulsing ? "animate-pulse-brief" : ""
             } ${active ? "ring-2 ring-cta/50" : ""} ${selected ? "ring-2 ring-l1/70" : ""}`}
           />
@@ -2152,7 +2148,7 @@ export default function ProjectGroup({
             <div
               className="min-w-full"
               style={{
-                minWidth: `calc(${cfg.steps.length} * 9rem + ${cfg.steps.length - 1} * ${STEPPER_GAP_PX}px + 20px)`,
+                minWidth: `calc(${cfg.steps.length} * 9rem + ${cfg.steps.length - 1} * ${STEPPER_COL_GAP_PX}px + 20px)`,
               }}
             >
               {/* 名称带：居中截断（悬浮全称）；⋯ 步骤菜单 hover/聚焦才现。

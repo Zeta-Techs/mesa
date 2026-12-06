@@ -527,3 +527,128 @@ test("OwnerStationPane renders previewVirtual TASK.md when file tab is active wi
     await act(async () => root.unmount());
   });
 });
+
+test("OwnerStationPane probes projectRoot for archived saved steps and hides empty 要你 section", async () => {
+  const probedPaths: string[] = [];
+  const openedFiles: Array<{ rel: string; root?: string | null }> = [];
+  await withDom(
+    async (cmd, args) => {
+      if (cmd === "list_human_task_states") return [];
+      if (cmd === "list_dir") {
+        const path = String((args as { path?: string })?.path ?? "");
+        probedPaths.push(path);
+        if (path === "/proj") {
+          return [{ name: "outline.md", path: "/proj/outline.md", isDir: false }];
+        }
+        if (path === "/proj/manuscript") {
+          return [
+            { name: "sections.json", path: "/proj/manuscript/sections.json", isDir: false },
+          ];
+        }
+        throw new Error("not a dir");
+      }
+      return null;
+    },
+    async ({ doc, rootEl, mod }) => {
+      const { createElement: h, act, createRoot, OwnerStationPane } = mod;
+      const root = createRoot(rootEl);
+      await act(async () => {
+        root.render(
+          h(OwnerStationPane, {
+            projectRoot: "/proj",
+            member: {
+              id: "step:outline",
+              stepIndex: 2,
+              stepN: 3,
+              name: "综述大纲",
+              shortName: "大纲",
+              avatar: "大",
+              workspaceName: "outline",
+              stepKind: "outline",
+              kindGroup: "write",
+              state: "saved",
+              stateLabel: "已保存",
+              saved: true,
+              archived: true,
+              checksPassed: 0,
+              checksBlocked: 0,
+              checksNeedsHuman: 0,
+              helpOpen: 0,
+              humanDone: 0,
+              humanTotal: 0,
+              expectedArtifacts: ["outline.md", "manuscript/sections.json"],
+              hasUncommitted: false,
+              ahead: 0,
+              workspaceId: "ws-archived",
+            },
+            step: {
+              name: "综述大纲",
+              workspaceName: "outline",
+              brief: "输出结构化大纲",
+              expectedArtifacts: ["outline.md", "manuscript/sections.json"],
+              skills: ["review-framework"],
+              run: [],
+            },
+            cfg: { settings: [], litSource: "search", steps: [], resources: [] },
+            workspace: {
+              id: "ws-archived",
+              name: "outline",
+              repoPath: "/proj",
+              repoName: "proj",
+              worktreePath: "/deleted/archived/outline",
+              branch: "ccode/outline",
+              baseBranch: "main",
+              status: "archived",
+              createdAt: "2026-12-01T00:00:00Z",
+              mergedAt: "2026-12-02T00:00:00Z",
+            },
+            draftRelPath: ".ccode/drafts/outline.md",
+            draftText: "",
+            profiles: [],
+            effectiveLaunch: null,
+            effectiveSource: "project",
+            activeTab: "station",
+            previewRelPath: null,
+            onSelectTab: () => {},
+            onCloseFileTab: () => {},
+            onCollapse: () => {},
+            onOpenFile: (rel: string, preferredRoot?: string | null) =>
+              openedFiles.push({ rel, root: preferredRoot }),
+            onOpenKickoff: () => {},
+            onContinueStep: () => {},
+            onFreshRound: () => {},
+            onOpenTerminal: () => {},
+            onOpenReview: () => {},
+            onOpenHelp: () => {},
+            onOpenConsult: () => {},
+            onOpenMembersTab: () => {},
+            onLitSourceChange: async () => {},
+            onClearDm: () => {},
+            onRefresh: () => {},
+          }),
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+
+      assert.ok(probedPaths.includes("/proj"), "已归档工作区应回落探测项目主目录");
+      assert.ok(!probedPaths.includes("/deleted/archived/outline"), "不应探测已删除的归档工作树");
+      assert.match(rootEl.textContent ?? "", /交了什么 · 2\/2/);
+      assert.equal(
+        doc.querySelector('section[aria-label="工位待你处理"]'),
+        null,
+        "无待办且无人工事项时隐藏空「要你」区",
+      );
+
+      const outlineBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("outline.md"),
+      )!;
+      assert.ok(outlineBtn, "应列出 outline.md 交付物按钮");
+      await act(async () => outlineBtn.click());
+      assert.deepEqual(openedFiles[0], { rel: "outline.md", root: "/proj" });
+
+      await act(async () => root.unmount());
+    },
+  );
+});
