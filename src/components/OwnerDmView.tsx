@@ -50,10 +50,18 @@ import {
   type OwnerSelfCheckEvalDto,
   type SubscriptionQueryItem,
 } from "../owner-inbox";
-import { bringLatest } from "../step-latest";
-import { assertRoundable, ensureActive, launchRound, recordRound } from "../step-round";
+import { bringLatest, stepBusy } from "../step-latest";
+import {
+  assertRoundable,
+  ensureActive,
+  hasUnsavedRound,
+  launchRound,
+  recordRound,
+  sendReworkRound,
+} from "../step-round";
 import { readResearchLedger } from "../research-report-load";
 import { confirmDialog } from "./ConfirmDialog";
+import { ReworkDialog, type ReworkFields } from "./StepLoop";
 import {
   memberTaskSlotKey,
   projectAgentLaunch,
@@ -83,10 +91,22 @@ import {
   isTaskMdStub,
 } from "../step-decisions";
 import { DEFAULT_KICKOFF_PROMPT } from "../pipeline-presets";
-import { withLatestNote } from "../step-loop";
+import {
+  commentsPrompt,
+  followupConfirmText,
+  followupFiles,
+  followupPrompt,
+  followupScale,
+  notesDroppedIds,
+  notesFollowupIds,
+  reworkTargets,
+  withLatestNote,
+  type FollowupScopeDto,
+} from "../step-loop";
+import { chainDefaultOff, ROUND_CLAUSE, stepKind } from "../step-kind";
 import { unsavedUpstreamSteps } from "../kickoff-inputs";
 import { researchToolsFromSettings, withResearchTools } from "../research-tools";
-import { useSkillProvides } from "../skill-slots";
+import { stepFillsAnySlot, useSkillProvides } from "../skill-slots";
 import { upsertLitSourceSection, upsertPendingSettingsSection } from "../task-md-sections";
 import type { KickoffLaunch } from "../kickoff-launch";
 import { runIdForPath } from "../run-overview";
@@ -243,6 +263,16 @@ export default function OwnerDmView({
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
   const [inboxItems, setInboxItems] = useState<OwnerInboxItemDto[]>([]);
   const [runningInbox, setRunningInbox] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
+  const [reworkOpen, setReworkOpen] = useState(false);
+  const [reworkInitial, setReworkInitial] = useState<{
+    target: string;
+    topics: string;
+    reads?: string;
+    reason: string;
+  } | null>(null);
+  const [reworkBusy, setReworkBusy] = useState(false);
+  const [reworkError, setReworkError] = useState<string | null>(null);
   const [selfCheck, setSelfCheck] = useState<OwnerSelfCheckEvalDto | null>(null);
   const [subscriptionQueries, setSubscriptionQueries] = useState<SubscriptionQueryItem[]>([]);
   const streamEndRef = useRef<HTMLDivElement>(null);
@@ -1192,7 +1222,7 @@ export default function OwnerDmView({
           setInputText("");
           setLocalTick((n) => n + 1);
           onRefreshProject();
-          toast("已记进本步待办箱，本轮结束后可一键合轮处理", "success");
+          toast("已记进本步待办箱，本轮结束后可一键合并处理", "success");
           return;
         } catch (reason) {
           toast(`写入待办箱失败：${String(reason)}`, "error");
@@ -1363,6 +1393,205 @@ export default function OwnerDmView({
       onRefreshProject();
     } catch (reason) {
       toast(`交回自查改失败：${String(reason)}`, "error");
+    }
+  }
+
+  /** 原生融合「退回 / 补文献…」：打开 ReworkDialog 并按同套 sendReworkRound 发回上游 */
+  function openReworkModal(initial?: { target: string; topics: string; reads?: string; reason: string }) {
+    if (!cfg || !step) return;
+    const targets = reworkTargets(cfg.steps, member.stepIndex);
+    if (targets.length === 0) {
+      toast("当前步骤没有可退回的上一步。", "info");
+      return;
+    }
+    setReworkInitial(initial ?? null);
+    setReworkError(null);
+    setReworkOpen(true);
+  }
+
+  async function handleSendRework(fields: ReworkFields) {
+    if (!cfg || !step) return;
+    const target = cfg.steps.find((s) => s.name === fields.target);
+    if (!target?.workspaceName) return;
+    setReworkBusy(true);
+    setReworkError(null);
+    try {
+      const rework = await sendReworkRound({
+        projectPath: project.path,
+        fromStep: step.name,
+        target,
+        topics: fields.topics,
+        reason: fields.reason,
+        clues: fields.clues,
+        scale: fields.scale,
+        chain: fields.chain,
+        reads: fields.reads,
+        fromWorktreePath: workspace?.status === "active" ? workspace.worktreePath : null,
+        provides: skillProvides,
+        launch: null,
+        confirm: confirmDialog,
+      });
+      if (!rework) return;
+      setReworkOpen(false);
+      onRefreshProject();
+      setLocalTick((n) => n + 1);
+    } catch (reason) {
+      setReworkError(String(reason instanceof Error ? reason.message : reason));
+    } finally {
+      setReworkBusy(false);
+    }
+  }
+
+  /** 原生融合「跟进更新」：只读算增量 → 人确认规模 → 并入项目最新 → 在本步开一轮只做增量 */
+  async function handleFollowUpstream() {
+    if (!cfg || !step || !workspace || followBusy) return;
+    const upstream =
+      member.staleUpstream ?? cfg.steps[member.stepIndex - 1]?.name ?? "上一步";
+    setFollowBusy(true);
+    try {
+      let notesIds: string[] | null = null;
+      let droppedIds: string[] = [];
+      if (stepFillsAnySlot(step.skills, ["lit-notes"], skillProvides)) {
+        const inc = await readResearchLedger(project.path, "papers/included.json").catch(() => null);
+        const idx =
+          (workspace.status === "active"
+            ? await readResearchLedger(workspace.worktreePath, "notes/index.json").catch(() => null)
+            : null) ?? (await readResearchLedger(project.path, "notes/index.json").catch(() => null));
+        notesIds =
+          inc && !inc.truncated
+            ? notesFollowupIds(inc.text, idx && !idx.truncated ? idx.text : null)
+            : null;
+        if (notesIds) {
+          const bib =
+            (workspace.status === "active"
+              ? await readResearchLedger(workspace.worktreePath, "references.bib").catch(() => null)
+              : null) ?? (await readResearchLedger(project.path, "references.bib").catch(() => null));
+          droppedIds = notesDroppedIds(
+            inc!.text,
+            idx && !idx.truncated ? idx.text : null,
+            bib && !bib.truncated ? bib.text : null,
+          );
+          if (notesIds.length === 0 && droppedIds.length === 0) notesIds = null;
+        }
+      }
+      let ws = workspace;
+      let files: string[] = [];
+      if (!notesIds) {
+        if (
+          workspace.status !== "active" &&
+          !(await confirmDialog(
+            `「${step.name}」的工作副本已收起：要先恢复它，才能算出上游有多少新内容要跟进。恢复并检查？`,
+            { confirmText: "恢复并检查" },
+          ))
+        ) {
+          return;
+        }
+        ws = await ensureActive(workspace, step.name);
+        const scope = await invoke<FollowupScopeDto>("step_followup_scope", { workspaceId: ws.id });
+        files = followupFiles(scope.files);
+      }
+      const unsaved = ws.status === "active" && (await hasUnsavedRound(ws));
+      if (ws.status === "active") {
+        await assertRoundable(ws, step.name, { allowUnsaved: true });
+      }
+      const scale = followupScale({
+        upstream,
+        notesIds,
+        droppedIds,
+        files,
+        reads: [],
+        sections: [],
+        catchUpCount: 0,
+      });
+      if (!scale) {
+        await recordRound(project.path, ws, step.name, "ack");
+        onRefreshProject();
+        setLocalTick((n) => n + 1);
+        toast("项目里没有这一步还没用上的新内容，不用跟进；提醒已消掉。", "info");
+        return;
+      }
+      if (
+        !(await confirmDialog(
+          followupConfirmText({ notesIds, droppedIds, files, unsaved, reads: [], catchUpKeys: [] }),
+          { confirmText: unsaved ? "接着做，一起评审" : "开始跟进" },
+        ))
+      ) {
+        return;
+      }
+      if (ws.status !== "active") {
+        ws = await ensureActive(ws, step.name);
+        await assertRoundable(ws, step.name);
+      }
+      if ((await bringLatest(ws, step.name, confirmDialog, "跟进")) === null) return;
+      await launchRound(
+        ws,
+        step.name,
+        followupPrompt({
+          upstream,
+          notesIds,
+          droppedIds,
+          files,
+          reads: [],
+          sections: [],
+          catchUp: [],
+          clause: ROUND_CLAUSE[stepKind(step, skillProvides)],
+        }),
+        memberWorkResolved.launch,
+        ownerReturn,
+      );
+      await recordRound(project.path, ws, step.name, "followup");
+      onRefreshProject();
+      setLocalTick((n) => n + 1);
+    } catch (reason) {
+      toast(String(reason instanceof Error ? reason.message : reason), "error");
+    } finally {
+      setFollowBusy(false);
+    }
+  }
+
+  /** 原生融合「导入 Word 批注…」：抽批注 → 提交进工作副本 → 启动修改轮 */
+  async function handleImportWordComments() {
+    if (!step || !workspace) return;
+    try {
+      const picked = await openFileDialog({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "Word", extensions: ["docx"] }],
+      });
+      const docxPath = typeof picked === "string" ? picked : null;
+      if (!docxPath) return;
+      const ws = await ensureActive(workspace, step.name);
+      if (member.saved || workspace.status === "archived") {
+        await assertRoundable(ws, step.name);
+      } else if (stepBusy(ws)) {
+        throw new Error(`「${step.name}」负责人正在干活或等你确认，请等本轮停下后再导入批注。`);
+      }
+      if ((await bringLatest(ws, step.name, confirmDialog, "处理意见")) === null) return;
+      const got = await invoke<{ relPath: string; count: number }>("docx_comments_import", {
+        worktree: ws.worktreePath,
+        docxPath,
+      });
+      const name = docxPath.split(/[\\/]/).pop() ?? "批注稿.docx";
+      await invoke("git_commit", {
+        cwd: ws.worktreePath,
+        message: `导入 Word 批注：${name}`,
+        push: false,
+        paths: [got.relPath],
+      });
+      const d = new Date();
+      await launchRound(
+        ws,
+        step.name,
+        commentsPrompt(got.relPath, got.count, `${d.getMonth() + 1}-${d.getDate()}`),
+        memberWorkResolved.launch,
+        ownerReturn,
+      );
+      await recordRound(project.path, ws, step.name, "comments");
+      onRefreshProject();
+      setLocalTick((n) => n + 1);
+      toast(`已抽出 ${got.count} 条批注写进 ${got.relPath}，并启动修改轮。`, "info");
+    } catch (reason) {
+      toast(String(reason instanceof Error ? reason.message : reason), "error");
     }
   }
 
@@ -2338,6 +2567,71 @@ export default function OwnerDmView({
           onImportRis={
             member.stepKind === "search" ? () => void importRisFiles() : undefined
           }
+          onRework={
+            cfg && reworkTargets(cfg.steps, member.stepIndex).length > 0
+              ? () => openReworkModal()
+              : undefined
+          }
+          onReworkPrefill={(initial) => openReworkModal(initial)}
+          onFollowUpstream={
+            workspace && member.stepIndex > 0 ? () => void handleFollowUpstream() : undefined
+          }
+          followBusy={followBusy}
+          onImportComments={
+            workspace && ["outline", "draft", "polish", "rebuttal"].includes(member.stepKind)
+              ? () => void handleImportWordComments()
+              : undefined
+          }
+          onGoNextStep={
+            member.stepIndex + 1 < overview.members.length
+              ? () => onSwitchMember(member.stepIndex + 1)
+              : undefined
+          }
+        />
+      )}
+
+      {/* 退回上游补文献 / 修改弹层（原生复用 ReworkDialog） */}
+      {reworkOpen && step && cfg && (
+        <ReworkDialog
+          fromStep={step.name}
+          targets={reworkTargets(cfg.steps, member.stepIndex).map((st) => st.name)}
+          searchTarget={
+            reworkTargets(cfg.steps, member.stepIndex).find((st) =>
+              stepFillsAnySlot(st.skills, ["lit-search"], skillProvides),
+            )?.name
+          }
+          notesTarget={
+            reworkTargets(cfg.steps, member.stepIndex).find((st) =>
+              stepFillsAnySlot(st.skills, ["lit-notes"], skillProvides),
+            )?.name
+          }
+          fromInProgress={!member.saved}
+          fromPending={!workspace}
+          initial={
+            reworkInitial ? { ...reworkInitial, clues: "", scale: null } : undefined
+          }
+          chainOff={cfg.steps
+            .filter((st) => chainDefaultOff(stepKind(st, skillProvides)))
+            .map((st) => st.name)}
+          chainOptions={Object.fromEntries(
+            reworkTargets(cfg.steps, member.stepIndex).map((st) => {
+              const from = cfg.steps.indexOf(st);
+              return [
+                st.name,
+                cfg.steps
+                  .filter((_x, idx) => {
+                    if (idx <= from) return false;
+                    const m = overview.members[idx];
+                    return Boolean(m?.saved || (idx === member.stepIndex && workspace));
+                  })
+                  .map((x) => x.name),
+              ];
+            }),
+          )}
+          busy={reworkBusy}
+          error={reworkError}
+          onCancel={() => setReworkOpen(false)}
+          onSend={(fields) => void handleSendRework(fields)}
         />
       )}
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { MessageSquare, PanelRightOpen, PlayCircle } from "lucide-react";
+import { Archive, MessageSquare, PanelRightOpen, PlayCircle } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
 import { pathKey, samePath } from "../path-utils";
@@ -8,7 +8,7 @@ import { toast } from "../toast";
 import { runAssistantAction } from "../assistant-actions";
 import { dispatchWorkOrder } from "../assistant-dispatch";
 import { launchSpecialistTask, stopSpecialistTask } from "../specialist-run";
-import { specialistStatusText } from "../p5-group";
+import { closeoutScanEntries } from "../closeout-pack";
 import {
   groupStepperCircleClass,
   overlayLiveGroupOverview,
@@ -16,14 +16,14 @@ import {
   type GroupOverviewDto,
   type GroupTodoItemDto,
 } from "../project-group";
-import type { ProjectDto, WorkspaceDto } from "../types";
+import type { ProjectConfigDto, ProjectConfigReadDto, ProjectDto, WorkspaceDto } from "../types";
 import { useEmbeddedAssistantSlot, useTodayProjectUsage } from "./use-project-page-hooks";
 import { StepperCell, StepperChain, StepperEndDiamond } from "./ProjectGroup";
 import ProjectAssistantPanel, {
   type AssistantAsk,
   type EmbeddedOwnerTarget,
 } from "./ProjectAssistantPanel";
-import GroupThreadCard from "./GroupThreadCard";
+import CloseoutPack from "./CloseoutPack";
 import GroupThreadPage from "./GroupThreadPage";
 import GroupOverviewPane, { type GroupRightTab } from "./GroupOverviewPane";
 import GroupWelcomeCard from "./GroupWelcomeCard";
@@ -138,8 +138,9 @@ export default function ProjectGroupView({
   const [assistantAsk, setAssistantAsk] = useState<AssistantAsk | null>(null);
   const [delegBusy, setDelegBusy] = useState(false);
   const [peerMailOpen, setPeerMailOpen] = useState(false);
-  const threadsSectionRef = useRef<HTMLDivElement>(null);
-  const pendingOrdersSectionRef = useRef<HTMLElement>(null);
+  const [groupCfg, setGroupCfg] = useState<ProjectConfigDto | null>(null);
+  const [archivingSaved, setArchivingSaved] = useState(false);
+  const [archiveNotice, setArchiveNotice] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
 
   const openOwnerDm = useCallback(
     (stepIndex: number) => {
@@ -266,15 +267,73 @@ export default function ProjectGroupView({
     }
   }, [activeRawOverview, project]);
 
+  // 已有至少 1 步保存时按需读取项目档案卡，驱动右栏「完结文件与收尾」与一键收起已保存步骤工作副本
+  const hasSavedStep = Boolean(activeRawOverview?.members.some((m) => m.saved));
+  useEffect(() => {
+    if (!hasSavedStep) {
+      setGroupCfg(null);
+      return;
+    }
+    let stale = false;
+    invoke<ProjectConfigReadDto>("read_project_config", { path: project.path })
+      .then((read) => {
+        if (!stale) setGroupCfg(read.config);
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [hasSavedStep, project.path, refreshToken, localTick]);
+
   const stepItems = useMemo(
     () => (overview ? overview.members.map((m) => ({ name: m.name })) : []),
     [overview],
   );
 
-  function openFileInRightPane(relPath: string) {
-    setPreviewRelPath(relPath);
-    setRightTab("file");
-    setRightOpen(true);
+  const savedActiveStepWorkspaces = useMemo(() => {
+    if (!groupCfg) return [];
+    return groupCfg.steps.flatMap((st) => {
+      if (!st.workspaceName) return [];
+      const ws = workspaces.find(
+        (w) => w.name === st.workspaceName && w.status === "active" && Boolean(w.mergedAt),
+      );
+      return ws ? [{ ws, label: st.name }] : [];
+    });
+  }, [groupCfg, workspaces]);
+
+  async function handleArchiveSavedWorkspaces(items: { ws: WorkspaceDto; label: string }[]) {
+    if (archivingSaved || items.length === 0) return;
+    setArchivingSaved(true);
+    setArchiveNotice(null);
+    let ok = 0;
+    const failed: string[] = [];
+    try {
+      for (const item of items) {
+        try {
+          await invoke("archive_workspace", { id: item.ws.id, force: false });
+          ok += 1;
+        } catch (reason) {
+          failed.push(`${item.label}：${String(reason)}`);
+        }
+      }
+      if (ok > 0) {
+        onRefreshProject();
+        setLocalTick((n) => n + 1);
+      }
+      if (failed.length === 0) {
+        setArchiveNotice({
+          tone: "ok",
+          text: `已收起 ${ok} 个已保存步骤的临时副本，成稿与记录完整保留，需要返工随时可恢复。`,
+        });
+      } else {
+        setArchiveNotice({
+          tone: ok > 0 ? "warn" : "err",
+          text: `${ok > 0 ? `已收起 ${ok} 个；` : ""}有 ${failed.length} 个未收起（${failed.join("；")}）`,
+        });
+      }
+    } finally {
+      setArchivingSaved(false);
+    }
   }
 
   function handleOpenReviewById(workspaceId: string) {
@@ -312,7 +371,8 @@ export default function ProjectGroupView({
       return;
     }
     if (todo.kind === "approval") {
-      pendingOrdersSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      setRightTab("overview");
+      setRightOpen(true);
       return;
     }
     if (todo.kind === "resume" && todo.threadId) {
@@ -331,19 +391,6 @@ export default function ProjectGroupView({
       return;
     }
     openOwnerDm(member.stepIndex);
-  }
-
-  async function handleDismissThread(threadId: string) {
-    try {
-      await invoke("project_group_close", {
-        projectRoot: project.path,
-        threadId,
-        stopChain: false,
-      });
-      setLocalTick((n) => n + 1);
-    } catch (reason) {
-      toast(`收起线程失败：${String(reason)}`, "error");
-    }
   }
 
   async function handleDismissWelcome() {
@@ -552,13 +599,6 @@ export default function ProjectGroupView({
   const dones = stepperStates.map((s) => s.done);
   const allDone = dones.length > 0 && dones.every(Boolean);
 
-  const actionHandlers = {
-    onOpenFile: openFileInRightPane,
-    onOpenStep: (stepN: number) => openOwnerDm(Math.max(0, stepN - 1)),
-    onOpenReview: handleOpenReviewById,
-    onOpenThread: (tid: string) => setOpenThreadId(tid),
-  };
-
   const embeddedOwners: EmbeddedOwnerTarget[] = overview.members.map((m) => ({
     stepIndex: m.stepIndex,
     shortName: m.shortName,
@@ -601,9 +641,24 @@ export default function ProjectGroupView({
           summary: trimmed,
         },
       });
+      // 在群聊流里留一条轻量可回溯的接单回执，点成员名即可直达其私聊立即处理
+      await invoke("assistant_log_append_member", {
+        projectRoot: project.path,
+        question: `@${target.shortName} ${trimmed}`,
+        answer: `已收入「${target.shortName}」待办箱，将在下一次开工或处理待办时执行。点击上方成员名可进入私聊立即处理。`,
+        member: {
+          stepIndex: target.stepIndex,
+          name: target.name,
+          shortName: target.shortName,
+          modelLabel: "待办箱",
+          how: "inbox_assign",
+          askId: `inbox-${Date.now().toString(36)}-${target.stepIndex}`,
+        },
+        costUsd: null,
+      }).catch(() => {});
+      useAppStore.getState().bumpAssistantEchoTick();
       setLocalTick((n) => n + 1);
       onRefreshProject();
-      toast(`已放进「${target.shortName}」待办箱（不调 AI，随时可合轮处理）`, "success");
       return true;
     } catch (reason) {
       toast(`写入待办失败：${String(reason)}`, "error");
@@ -621,66 +676,23 @@ export default function ProjectGroupView({
   const activeSpecialistTasks = (overview.specialistTasks ?? []).filter(
     (t) => t.status === "active",
   );
+  const totalPendingInbox = overview.members.reduce(
+    (sum, m) => sum + (m.inboxPendingCount ?? 0),
+    0,
+  );
+  const inProgressBadgeCount =
+    overview.activeThreads.length + activeSpecialistTasks.length + totalPendingInbox;
+
+  // 中间聊天区保持纯粹：所有在办状态、待批单、流程外的活与定时动态统一收归右侧「概况」仪表板；
+  // 聊天顶部只保留新项目开场卡、老项目一次提示、3 次放开授权建议与负责人间问事一行摘要
   const hasStreamTop =
-    overview.pendingResumes.length > 0 ||
     (overview.isLegacyProject && !legacyNoticeHidden) ||
-    (overview.pendingOrders?.length ?? 0) > 0 ||
     (overview.delegationPromotions?.length ?? 0) > 0 ||
     (overview.peerMailSummaries?.length ?? 0) > 0 ||
-    showWelcomeCard ||
-    activeSpecialistTasks.length > 0 ||
-    (overview.scheduleThreads?.length ?? 0) > 0 ||
-    overview.activeThreads.length > 0;
+    showWelcomeCard;
 
   const streamTop = hasStreamTop ? (
     <div className="space-y-2.5">
-
-      {/* 重启后合并确认卡（拍板第 70 条） */}
-      {overview.pendingResumes.length > 0 && (
-        <section
-          aria-label="重启后待续走确认"
-          className="ccode-well rounded-xl border border-warn-text/30 px-3.5 py-3"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-l1">
-                上次离开前有 {overview.pendingResumes.length} 件待接着走，现在继续吗？
-              </p>
-              <ul className="mt-1 space-y-0.5 text-micro text-l3">
-                {overview.pendingResumes.map((r) => (
-                  <li key={r.key} className="truncate">
-                    · {r.summary}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                className={secondaryActionClass}
-                onClick={() => {
-                  const first = overview.pendingResumes[0];
-                  if (first.nextStepN) {
-                    openOwnerDm(first.nextStepN - 1);
-                  } else {
-                    setOpenThreadId(first.threadId);
-                  }
-                }}
-              >
-                继续
-              </button>
-              <button
-                type="button"
-                className={ghostActionClass}
-                onClick={() => void handleDismissResumes()}
-              >
-                先不
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
       {/* 老项目一次性激活推荐授权清单卡（§18.2，P2） */}
       {overview.isLegacyProject && !legacyNoticeHidden && (
         <section
@@ -708,55 +720,6 @@ export default function ProjectGroupView({
               以后再说
             </button>
           </div>
-        </section>
-      )}
-
-      {/* 清单外或撞封顶的待批委派/补料单（§8.2 / §26.3，P2） */}
-      {(overview.pendingOrders?.length ?? 0) > 0 && (
-        <section
-          ref={pendingOrdersSectionRef}
-          aria-label="等你批准的单"
-          className="space-y-2"
-        >
-          <div className="flex items-center justify-between px-0.5">
-            <span className="text-micro font-medium text-warn-text">
-              等你的批准 · {overview.pendingOrders!.length} 张
-            </span>
-          </div>
-          {overview.pendingOrders!.map((po) => (
-            <div
-              key={po.id}
-              className="ccode-well rounded-xl border border-warn-text/30 px-3.5 py-3 text-xs"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium text-l1">
-                    {po.fromStep} → {po.toStep}：{po.topics.join("；")}
-                  </p>
-                  <p className="mt-1 text-micro text-l2">原因：{po.reason}</p>
-                  <p className="mt-0.5 text-micro text-l4">未自动发原因：{po.gateReason}</p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={delegBusy}
-                    onClick={() => void handleResolvePendingOrder(po.id, true)}
-                    className={compactPrimaryActionClass}
-                  >
-                    发出去
-                  </button>
-                  <button
-                    type="button"
-                    disabled={delegBusy}
-                    onClick={() => void handleResolvePendingOrder(po.id, false)}
-                    className={ghostActionClass}
-                  >
-                    不用了
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
         </section>
       )}
 
@@ -796,7 +759,7 @@ export default function ProjectGroupView({
         </section>
       )}
 
-      {/* §8.1 负责人间问事折叠行（只露摘要，不把私聊倾倒进群里） */}
+      {/* §8.1 负责人间问事折叠行（达 4 条上限时提供「接着送」放行按钮） */}
       {(overview.peerMailSummaries?.length ?? 0) > 0 && (
         <section aria-label="负责人间问事摘要" className="text-micro text-l3">
           <button
@@ -828,8 +791,26 @@ export default function ProjectGroupView({
                     ：{m.preview}
                   </span>
                   {m.held && (
-                    <span className="shrink-0 rounded bg-warn-bg px-1.5 py-0.5 text-warn-text">
-                      已达 4 条上限
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className="rounded bg-warn-bg px-1.5 py-0.5 text-warn-text">
+                        已达 4 条上限
+                      </span>
+                      {m.fromRun && m.toRun && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void invoke("mail_release", { a: m.fromRun, b: m.toRun })
+                              .then(() => {
+                                toast("已放行，这对负责人可继续互相沟通", "success");
+                                setLocalTick((n) => n + 1);
+                              })
+                              .catch((r) => toast(`放行失败：${String(r)}`, "error"));
+                          }}
+                          className={`${secondaryActionClass} !h-5 !px-1.5 !text-micro`}
+                        >
+                          接着送
+                        </button>
+                      )}
                     </span>
                   )}
                 </li>
@@ -850,175 +831,41 @@ export default function ProjectGroupView({
           }}
         />
       )}
-
-      {/* P5 §17.7 & §26.4：流程外专家单路任务与助手的活（assistant#work） */}
-      {activeSpecialistTasks.length > 0 && (
-        <div className="space-y-2" aria-label="流程外的活">
-          <div className="flex items-center justify-between px-0.5">
-            <span className="text-micro font-medium text-l3">
-              流程外的活 · {activeSpecialistTasks.length} 件
-            </span>
-          </div>
-          {activeSpecialistTasks.map((task) => (
-              <div
-                key={task.id}
-                className="ccode-well rounded-xl border border-hairline px-3.5 py-2.5 text-xs"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="font-medium text-l1">
-                      {task.ownerName} · {task.title}
-                    </p>
-                    <p className="mt-0.5 text-micro text-l2">{task.instructions}</p>
-                    {task.deliver && (
-                      <p className="mt-0.5 font-mono text-micro text-l4">
-                        预期交付：{task.deliver}
-                      </p>
-                    )}
-                    <p
-                      className={`mt-1 text-micro ${task.launchError ? "text-err-text" : "text-l3"}`}
-                    >
-                      {specialistStatusText(task)}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {task.goalTaskId && !task.launchError && (
-                      <button
-                        type="button"
-                        disabled={delegBusy}
-                        onClick={() =>
-                          useAppStore.getState().setTaskReviewReq({
-                            projectRoot: project.path,
-                            taskId: task.goalTaskId!,
-                          })
-                        }
-                        className={
-                          task.goalStatus === "pending_review"
-                            ? compactPrimaryActionClass
-                            : secondaryActionClass
-                        }
-                      >
-                        去验收
-                      </button>
-                    )}
-                    {task.launchError && (
-                      <button
-                        type="button"
-                        disabled={delegBusy || launchingRef.current.has(task.id)}
-                        onClick={() => {
-                          launchingRef.current.add(task.id);
-                          void launchSpecialistTask({
-                            task,
-                            projectPath: project.path,
-                            project,
-                            retry: true,
-                          })
-                            .then((note) => {
-                              if (note) toast(`「${task.ownerName}」开工：${note}`, "success");
-                            })
-                            .catch((r) => toast(`还是没开起来：${String(r)}`, "error"))
-                            .finally(() => {
-                              launchingRef.current.delete(task.id);
-                              setLocalTick((n) => n + 1);
-                            });
-                        }}
-                        className={secondaryActionClass}
-                      >
-                        重试
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={delegBusy}
-                      onClick={() => {
-                        void invoke("specialist_task_resolve", {
-                          projectRoot: project.path,
-                          taskId: task.id,
-                          status: "done",
-                        })
-                          .then(() => {
-                            toast(`已完结「${task.title}」`, "success");
-                            setLocalTick((n) => n + 1);
-                          })
-                          .catch((r) => toast(`操作失败：${String(r)}`, "error"));
-                      }}
-                      className={secondaryActionClass}
-                    >
-                      标为完成
-                    </button>
-                    <button
-                      type="button"
-                      disabled={delegBusy}
-                      onClick={() => {
-                        void stopSpecialistTask(task, project.path)
-                          .then(() => {
-                            toast(`已停掉「${task.title}」`, "info");
-                            setLocalTick((n) => n + 1);
-                          })
-                          .catch((r) => toast(`操作失败：${String(r)}`, "error"));
-                      }}
-                      className={ghostActionClass}
-                    >
-                      停掉
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-        </div>
-      )}
-
-      {/* P5 §17.8：挂到成员的定时职责最近动态（如文献雷达命中） */}
-      {(overview.scheduleThreads?.length ?? 0) > 0 && (
-        <div className="space-y-1.5" aria-label="成员定时职责动态">
-          <div className="flex items-center justify-between px-0.5">
-            <span className="text-micro font-medium text-l3">
-              定时职责动态 · {overview.scheduleThreads!.length}
-            </span>
-          </div>
-          {overview.scheduleThreads!.map((st) => (
-            <div
-              key={`${st.scheduleId}:${st.lastRunAt}`}
-              className="ccode-well flex items-start gap-2 rounded-xl border border-hairline px-3 py-2 text-xs"
-            >
-              <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-inset text-micro font-medium text-l1">
-                {st.assigneeAvatar}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="font-medium text-l1">
-                  {st.assigneeName} · {st.scheduleName}
-                  {typeof st.newEntries === "number" && st.newEntries > 0
-                    ? `（命中 ${st.newEntries} 篇）`
-                    : ""}
-                </p>
-                <p className="mt-0.5 truncate text-micro text-l3">{st.summary}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* 在办线程卡片区（历史研讨与已收起线程移入右栏概况「历史记录」折叠区，不挤占聊天视野） */}
-      {overview.activeThreads.length > 0 && (
-        <div ref={threadsSectionRef} className="space-y-2" aria-label="在办线程列表">
-          <div className="flex items-center justify-between px-0.5">
-            <span className="text-micro font-medium text-l3">
-              在办线程 · {overview.activeThreads.length}
-            </span>
-          </div>
-          {overview.activeThreads.map((thread) => (
-            <GroupThreadCard
-              key={thread.id}
-              thread={thread}
-              onOpen={(tid) => setOpenThreadId(tid)}
-              onDismiss={(tid) => void handleDismissThread(tid)}
-              handlers={actionHandlers}
-            />
-          ))}
-        </div>
-      )}
     </div>
   ) : undefined;
+
+  const closeoutSection =
+    groupCfg && hasSavedStep ? (
+      <div className="border-t border-hairline pt-2.5">
+        <CloseoutPack
+          projectRoot={project.path}
+          worktrees={workspaces
+            .filter((w) => w.status === "active")
+            .map((w) => w.worktreePath)}
+          entries={closeoutScanEntries(groupCfg.steps)}
+          headerNotice={archiveNotice}
+          onDismissHeaderNotice={() => setArchiveNotice(null)}
+          headerActions={
+            savedActiveStepWorkspaces.length > 0 ? (
+              <button
+                type="button"
+                disabled={archivingSaved}
+                onClick={() => void handleArchiveSavedWorkspaces(savedActiveStepWorkspaces)}
+                title="收起已保存步骤的临时工作副本以释放磁盘空间；项目成稿、文献、笔记与记录完整保留，需要返工随时可恢复"
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-hairline px-2 text-micro text-l3 transition-colors hover:border-field hover:bg-hover hover:text-l1 disabled:opacity-50"
+              >
+                <Archive size={11} strokeWidth={1.8} aria-hidden="true" />
+                <span>
+                  {archivingSaved
+                    ? "收起中…"
+                    : `收起临时副本（${savedActiveStepWorkspaces.length}）`}
+                </span>
+              </button>
+            ) : undefined
+          }
+        />
+      </div>
+    ) : null;
 
   return (
     <div
@@ -1117,19 +964,17 @@ export default function ProjectGroupView({
         {/* 顶栏右侧：在办计数 + 已暂停提示 + 群对话工具（研讨 / 搜索 / 项目知识 / ⋯，由群对话挂进来）+ 展开右栏。
             原「项目群对话」标题条撤掉、工具并到这里；暂停自动与刷新收进 ⋯，只有已暂停时露琥珀胶囊（2026-12-03 用户） */}
         <div className="flex shrink-0 items-center gap-1.5 border-l border-hairline pl-3">
-          {overview.activeCount > 0 && (
+          {inProgressBadgeCount > 0 && (
             <button
               type="button"
-              onClick={() =>
-                threadsSectionRef.current?.scrollIntoView?.({
-                  behavior: "smooth",
-                  block: "start",
-                })
-              }
+              onClick={() => {
+                setRightTab("overview");
+                setRightOpen(true);
+              }}
               className="rounded-full bg-inset px-2.5 py-1 text-micro font-medium tabular-nums text-l2 transition-colors hover:bg-hover hover:text-l1"
-              title="查看正在办理的线程"
+              title="在右栏概况查看所有在办线程、流程外的活与待办项"
             >
-              在办 {overview.activeCount} 件
+              在办 {inProgressBadgeCount} 件
             </button>
           )}
           {overview.delegationConfigured && overview.delegationPaused && (
@@ -1245,6 +1090,62 @@ export default function ProjectGroupView({
             onOpenConsult={(cid) => showConsult(project.path, cid)}
             onOpenStep={openOwnerDm}
             onOpenMemberTerminal={handleOpenMemberTerminal}
+            onContinueResume={() => {
+              const first = overview.pendingResumes[0];
+              if (!first) return;
+              if (first.nextStepN) openOwnerDm(first.nextStepN - 1);
+              else setOpenThreadId(first.threadId);
+            }}
+            onDismissResumes={() => void handleDismissResumes()}
+            onResolvePendingOrder={(orderId, approve) =>
+              void handleResolvePendingOrder(orderId, approve)
+            }
+            onReviewSpecialistTask={(goalTaskId) =>
+              useAppStore.getState().setTaskReviewReq({
+                projectRoot: project.path,
+                taskId: goalTaskId,
+              })
+            }
+            onRetrySpecialistTask={(task) => {
+              launchingRef.current.add(task.id);
+              void launchSpecialistTask({
+                task,
+                projectPath: project.path,
+                project,
+                retry: true,
+              })
+                .then((note) => {
+                  if (note) toast(`「${task.ownerName}」开工：${note}`, "success");
+                })
+                .catch((r) => toast(`还是没开起来：${String(r)}`, "error"))
+                .finally(() => {
+                  launchingRef.current.delete(task.id);
+                  setLocalTick((n) => n + 1);
+                });
+            }}
+            onCompleteSpecialistTask={(task) => {
+              void invoke("specialist_task_resolve", {
+                projectRoot: project.path,
+                taskId: task.id,
+                status: "done",
+              })
+                .then(() => {
+                  toast(`已完结「${task.title}」`, "success");
+                  setLocalTick((n) => n + 1);
+                })
+                .catch((r) => toast(`操作失败：${String(r)}`, "error"));
+            }}
+            onStopSpecialistTask={(task) => {
+              void stopSpecialistTask(task, project.path)
+                .then(() => {
+                  toast(`已停掉「${task.title}」`, "info");
+                  setLocalTick((n) => n + 1);
+                })
+                .catch((r) => toast(`操作失败：${String(r)}`, "error"));
+            }}
+            launchingSpecialistIds={launchingRef.current}
+            delegBusy={delegBusy}
+            closeoutSection={closeoutSection}
             todayUsage={todayUsage}
           />
         )}

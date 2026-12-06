@@ -45,6 +45,8 @@ export interface HandbackSummaryDto {
 
 export interface PeerMailSummaryDto {
   pairKey: string;
+  fromRun?: string;
+  toRun?: string;
   fromLabel: string;
   toLabel: string;
   count: number;

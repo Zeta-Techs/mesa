@@ -97,7 +97,9 @@ export default function WorkOrderCard({
   const stepName = shown.target === "step" && shown.step ? steps?.[shown.step - 1]?.name : undefined;
   const to =
     shown.target === "step"
-      ? `第 ${shown.step} 步${stepName ? `「${stepName}」` : ""}的 AI`
+      ? stepName
+        ? `「${stepName}」负责人`
+        : `第 ${shown.step} 步负责人`
       : codingBranch
         ? "新分支（从基准开工作树，在那里开一段对话做）"
         : "新目标（隔离副本里做，做完验收）";

@@ -20,6 +20,7 @@ import { projectDefaultProfile } from "./split-draft";
 import { openTerminalInTurn } from "./terminal-queue";
 import { workOrderBranchMessage, workOrderGoalText, workOrderMessage, type OrderTextOptions, type WorkOrder } from "./project-assistant";
 import { builtinTaskMethod, findBuiltinTask } from "./builtin-tasks";
+import { shortStepName } from "./project-group";
 import { goalTextFromPack } from "./task-packs";
 import { bringLatest, incomingFor, stepBusy, type ConfirmFn } from "./step-latest";
 import { withLatestNote } from "./step-loop";
@@ -152,13 +153,38 @@ export function liveRunIn(worktreePath: string): string | null {
 
 async function dispatchToStep(order: WorkOrder, projectPath: string, opts: OrderTextOptions, confirm: ConfirmFn | null): Promise<DispatchResult> {
   const n = order.step ?? 0;
+  const read = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectPath });
+  const targetStep = read.config.steps[n - 1];
+  if (!targetStep) throw new Error(`这个项目没有第 ${n} 步了`);
+  const workspaces = await invoke<WorkspaceDto[]>("list_workspaces");
+  const hasAnyWs = workspaces.some(
+    (w) => w.name === targetStep.workspaceName && samePath(w.repoPath, projectPath, IS_WINDOWS),
+  );
+  const ownerLabel = shortStepName(targetStep.name);
+  // 这一步还没开工时不再硬报错：自动收入对应负责人的待办箱，首次开工或处理待办时一并带上
+  if (!hasAnyWs) {
+    await invoke("owner_inbox_add", {
+      projectRoot: projectPath,
+      input: {
+        stepKey: targetStep.workspaceName || targetStep.name,
+        stepName: targetStep.name,
+        source: "you",
+        kind: "instruction",
+        summary: [order.title, order.task].filter(Boolean).join("：").slice(0, 300),
+      },
+    });
+    return {
+      note: `「${ownerLabel}」负责人还没开工，已放进他的待办箱，首次开工时会自动一并带上`,
+      mode: "mail",
+    };
+  }
   const { step, ws } = await stepWorkspace(projectPath, n, { confirmRestore: confirm });
   const sent = await sendToWorkspace(projectPath, ws, step.name, workOrderMessage(order, opts), { latest: true, confirm });
   const health = await invoke<{ ahead: number }>("workspace_health", { id: ws.id }).catch(() => null);
   const baseAhead = health?.ahead ?? 0;
   return sent.mode === "mail"
-    ? { note: `已留话给第 ${n} 步的 AI，它空闲时送到`, mode: "mail", mailId: sent.mailId, worktreePath: ws.worktreePath, baseAhead }
-    : { note: `已让第 ${n} 步的 AI 接着做，做完照常去评审`, mode: "resume", worktreePath: ws.worktreePath, baseAhead };
+    ? { note: `已留话给「${ownerLabel}」负责人，它空闲时送到`, mode: "mail", mailId: sent.mailId, worktreePath: ws.worktreePath, baseAhead }
+    : { note: `已让「${ownerLabel}」负责人接着做，做完照常去评审`, mode: "resume", worktreePath: ws.worktreePath, baseAhead };
 }
 
 /**

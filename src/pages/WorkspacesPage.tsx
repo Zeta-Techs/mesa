@@ -148,6 +148,7 @@ import ProjectTeamPicker from "../components/ProjectTeamPicker";
 import { applyTeamToProject, listResearchTeams } from "../team-apply";
 import type { ExpertTeamViewModel } from "../expert-teams";
 import ProjectGroupView from "../components/ProjectGroupView";
+import ResearchOverlaysHost from "../components/ResearchOverlaysHost";
 import GoalsTeamView, { GoalsTeamFrame } from "../components/GoalsTeamView";
 import ProjectSchedulesView from "../components/ProjectSchedulesView";
 import { petSpeaksInstead, readPetDnd } from "../desk-pet";
@@ -3535,47 +3536,16 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
         selectedWorkMode === "research" &&
         selectedSurfaceTab !== "tasks" &&
         researchOverlayOnOtherTab && (
-          <ProjectGroup
+          <ResearchOverlaysHost
             key={`overlay:${selectedGroup.key}`}
-            surfaceHidden
-            onOverlayIdle={() => setResearchOverlayOnOtherTab(false)}
             project={selectedGroup.project}
-            repoPath={selectedGroup.repoPath}
-            repoName={selectedGroup.repoName}
             workspaces={selectedGroup.list}
-            health={health}
-            drift={drift}
-            refreshToken={refreshToken}
-            pageVisible={visible}
-            freshGitGuide={false}
-            onDismissGitGuide={() => {}}
-            onRefresh={refresh}
-            onOpenTerminal={(ws, initialPrompt, opts) =>
-              void openInTerminal(ws, initialPrompt, opts)
-            }
-            onError={setError}
             chromeReq={identityChrome}
-            onOpenAgents={() => selectProjectSurface("agents")}
-            onOpenSchedules={
-              selectedGroup.project
-                ? () => {
-                    selectProjectSurface("schedules");
-                    setProjectFocusReq({
-                      projectRoot: selectedGroup.project!.path,
-                      focus: "lit",
-                      token: Date.now(),
-                    });
-                  }
-                : undefined
-            }
             onChromeConsumed={consumeIdentityChrome}
-            onPickTemplate={() => {
-              const p = selectedGroup.project!;
-              setTemplatePick({ path: p.path, name: p.name });
-            }}
-          >
-            {() => null}
-          </ProjectGroup>
+            onOverlayIdle={() => setResearchOverlayOnOtherTab(false)}
+            onRefresh={refresh}
+            onError={setError}
+          />
         )}
       {/* 挂到 body：从别的页就地弹出，不切到项目页（见 project-add.ts） */}
       {(addProjectPath || creatingProject) && createPortal(

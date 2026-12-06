@@ -111,6 +111,10 @@ pub struct GroupConsultSummaryDto {
 #[serde(rename_all = "camelCase")]
 pub struct PeerMailSummaryDto {
     pub pair_key: String,
+    #[serde(default)]
+    pub from_run: String,
+    #[serde(default)]
+    pub to_run: String,
     pub from_label: String,
     pub to_label: String,
     pub count: usize,
@@ -943,6 +947,8 @@ fn build_peer_mail_summaries(root: &Path, runs: &[RunDto]) -> Vec<PeerMailSummar
             let held = list.iter().any(|m| m.held);
             Some(PeerMailSummaryDto {
                 pair_key,
+                from_run: latest.from_run.clone(),
+                to_run: latest.to_run.clone(),
                 from_label: latest.from_label.clone(),
                 to_label: latest.to_label.clone(),
                 count: list.len(),

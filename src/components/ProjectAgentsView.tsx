@@ -589,15 +589,13 @@ export default function ProjectAgentsView({
     (workMode === "office" ||
       (workMode === "research" &&
         (goals.length > 0 || (pipelineSteps !== null && pipelineSteps.length === 0))));
+  // 与 clearAllBindings 清掉的槽位集合严格一致，避免按钮亮着点下去却无事发生
   const hasExclusiveBinding = Object.keys(taskBindings).some(
     (slot) =>
       slot === CHAT_BINDING_SLOT ||
       slot === DISCUSS_BINDING_SLOT ||
       slot === ASSISTANT_BINDING_SLOT ||
-      slot === ASSISTANT_WORK_SLOT ||
-      slot === REVIEWER_BINDING_SLOT ||
       slot === READER_BINDING_SLOT ||
-      slot.startsWith("expert:") ||
       slot.startsWith("step:"),
   );
   const inherited = useMemo(() => {
@@ -1561,7 +1559,7 @@ export default function ProjectAgentsView({
                 className="ml-1 text-l3 underline-offset-2 hover:text-l1 hover:underline"
                 onClick={onOpenGoals}
               >
-                去任务页
+                {showStepGroup ? "去项目群" : "去目标页"}
               </button>
             )}
           </p>

@@ -32,6 +32,8 @@ import { useHumanTasks } from "./HumanTasksList";
 import StepFlow from "./StepFlow";
 import ChatMarkdown from "./ChatMarkdown";
 import ProjectFilePreview from "./ProjectFilePreview";
+import { loadArtifactRows } from "./ArtifactChecklist";
+import { FileVersionsButton } from "./FileVersions";
 import RunCaret from "./RunCaret";
 import type { RunCaretState } from "../run-caret";
 import { absTime, relTime } from "../rel-time";
@@ -141,6 +143,12 @@ export default function OwnerStationPane({
   runningInbox = false,
   subscriptionQueries,
   onImportRis,
+  onRework,
+  onReworkPrefill,
+  onFollowUpstream,
+  followBusy = false,
+  onImportComments,
+  onGoNextStep,
 }: {
   projectRoot: string;
   member: GroupMemberDto;
@@ -180,10 +188,21 @@ export default function OwnerStationPane({
   runningInbox?: boolean;
   subscriptionQueries?: readonly SubscriptionQueryItem[];
   onImportRis?: () => void;
+  /** 退回上游补文献 / 修改（ReworkDialog） */
+  onRework?: () => void;
+  onReworkPrefill?: (initial: { target: string; topics: string; reads?: string; reason: string }) => void;
+  /** 上游有新保存时跟进更新 */
+  onFollowUpstream?: () => void;
+  followBusy?: boolean;
+  /** 写作类步骤导入 Word 批注 */
+  onImportComments?: () => void;
+  /** 跳转到下一步负责人私聊 */
+  onGoNextStep?: () => void;
 }) {
   const [manualOpen, setManualOpen] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
   const [artifactsExpanded, setArtifactsExpanded] = useState(false);
+  const [artifactPresent, setArtifactPresent] = useState<Record<string, boolean>>({});
   const [stepChatsShown, setStepChatsShown] = useState(STEP_CHATS_FIRST);
   const [litSaving, setLitSaving] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
@@ -194,6 +213,29 @@ export default function OwnerStationPane({
     setArtifactsExpanded(false);
     setStepChatsShown(STEP_CHATS_FIRST);
   }, [step.name]);
+
+  const previewBaseRoot = workspace?.worktreePath ?? projectRoot;
+  const expectedArtifactsKey = step.expectedArtifacts.join("\n");
+  useEffect(() => {
+    if (step.expectedArtifacts.length === 0) {
+      setArtifactPresent({});
+      return;
+    }
+    let stale = false;
+    void loadArtifactRows(step.expectedArtifacts, previewBaseRoot)
+      .then((rows) => {
+        if (stale) return;
+        const map: Record<string, boolean> = {};
+        for (const r of rows) map[r.entry] = r.files.length > 0;
+        setArtifactPresent(map);
+      })
+      .catch(() => {
+        if (!stale) setArtifactPresent({});
+      });
+    return () => {
+      stale = true;
+    };
+  }, [expectedArtifactsKey, previewBaseRoot, member.ahead, member.saved]);
 
   // 这里只拿状态算「要你」计数；清单本身（勾选、导入、拖放、挂在事项上的待获取 / 待确认等面板）由下面嵌的步骤卡人工事项负责
   const human = useHumanTasks({
@@ -224,7 +266,6 @@ export default function OwnerStationPane({
     mandatoryPendingHumans.length +
     pendingInbox.length;
 
-  const previewBaseRoot = workspace?.worktreePath ?? projectRoot;
   const litSource = cfg?.litSource || "search";
 
   async function pickLitSource(next: string) {
@@ -451,9 +492,21 @@ export default function OwnerStationPane({
             </div>
 
             {member.staleUpstream && (
-              <p className="rounded-lg border border-warn-text/20 bg-warn-bg/50 px-2 py-1 text-micro leading-4 text-warn-text">
-                上游「{member.staleUpstream}」有新保存，建议跟进更新
-              </p>
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-warn-text/20 bg-warn-bg/50 px-2 py-1.5 text-micro leading-4 text-warn-text">
+                <span className="min-w-0 flex-1">
+                  上游「{member.staleUpstream}」有新保存
+                </span>
+                {onFollowUpstream && (
+                  <button
+                    type="button"
+                    disabled={followBusy || isRunning}
+                    onClick={onFollowUpstream}
+                    className={`${secondaryActionClass} !h-5 shrink-0 !px-2 !text-micro`}
+                  >
+                    {followBusy ? "检查中…" : "跟进更新"}
+                  </button>
+                )}
+              </div>
             )}
 
             {/* 高频快捷操作条（窄栏 268px 下保证 3 键舒展不截断）+ 就地展开「我自己来」操作面板 */}
@@ -555,6 +608,45 @@ export default function OwnerStationPane({
                     <span className="truncate">打开文件夹</span>
                   </button>
                 )}
+                {onRework && (
+                  <button
+                    type="button"
+                    onClick={onRework}
+                    title="让上一步补充文献或按当前发现修改上游内容"
+                    className={`${inlineActionClass} w-full justify-center`}
+                  >
+                    <span className="truncate">退回 / 补文献…</span>
+                  </button>
+                )}
+                {onFollowUpstream && workspace && (
+                  <button
+                    type="button"
+                    disabled={followBusy || isRunning}
+                    onClick={onFollowUpstream}
+                    title="并入上游最新保存的内容，只做增量更新"
+                    className={`${inlineActionClass} w-full justify-center`}
+                  >
+                    <span className="truncate">{followBusy ? "检查更新…" : "跟进更新"}</span>
+                  </button>
+                )}
+                {onImportComments && workspace && (
+                  <button
+                    type="button"
+                    disabled={isRunning}
+                    onClick={onImportComments}
+                    title="从导师或合作者带批注的 Word 稿导入意见并逐条修改"
+                    className={`${inlineActionClass} w-full justify-center`}
+                  >
+                    <span className="truncate">导入 Word 批注…</span>
+                  </button>
+                )}
+                {workspace && (
+                  <FileVersionsButton
+                    root={projectRoot}
+                    workspaceId={workspace.id}
+                    className={`${inlineActionClass} w-full justify-center`}
+                  />
+                )}
                 {onRequestChrome && (
                   <>
                     <button
@@ -610,7 +702,7 @@ export default function OwnerStationPane({
                   >
                     <Play size={11} strokeWidth={2} className="mr-1" aria-hidden="true" />
                     {runningInbox
-                      ? "正在开轮…"
+                      ? "正在启动…"
                       : `处理待办（${inboxBatch.items.length} 件）`}
                   </button>
                 )}
@@ -700,6 +792,9 @@ export default function OwnerStationPane({
                         onOpenResources={onRequestChrome ? () => onRequestChrome("settings") : undefined}
                         onStart={onOpenKickoff}
                         onContinueStep={onContinueStep}
+                        onReworkPrefill={onReworkPrefill}
+                        onFollowUpstream={onFollowUpstream}
+                        onGoNextStep={onGoNextStep}
                         onChanged={() => {
                           void human.reload();
                           onRefresh();
@@ -712,12 +807,16 @@ export default function OwnerStationPane({
             </section>
           )}
 
-          {/* 4. 交了什么（点文件原地切本栏「文件」页签；路径前缀弱化、文件名提亮，超过 5 份可折叠） */}
-          {step.expectedArtifacts.length > 0 && (
+          {/* 4. 交了什么（带文件是否已产出状态点；点文件原地切本栏「文件」页签；超过 5 份可折叠） */}
+          {step.expectedArtifacts.length > 0 && (() => {
+            const producedCount = step.expectedArtifacts.filter(
+              (rel) => artifactPresent[rel.replace(/[\\/]+$/, "")],
+            ).length;
+            return (
             <section aria-label="交付物" className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 px-0.5">
                 <h3 className="text-micro font-medium text-l3">
-                  交了什么 · {step.expectedArtifacts.length}
+                  交了什么 · {producedCount}/{step.expectedArtifacts.length}
                 </h3>
                 {step.expectedArtifacts.length > ARTIFACTS_FIRST && (
                   <button
@@ -735,23 +834,42 @@ export default function OwnerStationPane({
                   : step.expectedArtifacts.slice(0, ARTIFACTS_FIRST)
                 ).map((rel) => {
                   const { dir, name } = splitRelPath(rel);
+                  const exists = Boolean(artifactPresent[rel.replace(/[\\/]+$/, "")]);
                   return (
                     <li key={rel}>
                       <button
                         type="button"
                         onClick={() => onOpenFile(rel)}
                         className="group/file flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-hover"
-                        title={`在右栏预览 ${rel}`}
+                        title={exists ? `已产出 · 在右栏预览 ${rel}` : `尚未产出 · ${rel}`}
                       >
+                        <span
+                          className={`size-1.5 shrink-0 rounded-full ${
+                            exists ? "bg-ok-text" : "bg-l4/40"
+                          }`}
+                          aria-hidden="true"
+                        />
                         <FileText
                           size={12}
                           strokeWidth={1.8}
-                          className="shrink-0 text-l4 transition-colors group-hover/file:text-l2"
+                          className={`shrink-0 transition-colors ${
+                            exists
+                              ? "text-l3 group-hover/file:text-l1"
+                              : "text-l4/60 group-hover/file:text-l3"
+                          }`}
                           aria-hidden="true"
                         />
                         <span className="min-w-0 flex-1 truncate font-mono text-micro">
                           {dir && <span className="text-l4">{dir}</span>}
-                          <span className="font-medium text-l2 group-hover/file:text-l1">{name}</span>
+                          <span
+                            className={`font-medium ${
+                              exists
+                                ? "text-l2 group-hover/file:text-l1"
+                                : "text-l4 group-hover/file:text-l2"
+                            }`}
+                          >
+                            {name}
+                          </span>
                         </span>
                         <ChevronRight
                           size={12}
@@ -777,7 +895,8 @@ export default function OwnerStationPane({
                 )}
               </ul>
             </section>
-          )}
+            );
+          })()}
 
           {/* 5. 这一步的对话（去掉无运行时右侧 24px 空白占位，标题更完整） */}
           {stepChats.length > 0 && onOpenStepChat && (
@@ -917,7 +1036,7 @@ export default function OwnerStationPane({
                   className="group/conn flex min-w-0 items-center gap-1 text-right font-medium text-l2 transition-colors hover:text-l1"
                   title={`去成员页调整绑定（来源：${
                     effectiveSource === "task"
-                      ? "本成员子任务覆写"
+                      ? "单独指定"
                       : effectiveSource === "member"
                         ? "本成员专属"
                         : "跟随项目默认"
@@ -936,7 +1055,7 @@ export default function OwnerStationPane({
                 <span className="shrink-0 text-l4">绑定来源</span>
                 <span className="truncate text-l3">
                   {effectiveSource === "task"
-                    ? "本成员子任务覆写"
+                    ? "单独指定"
                     : effectiveSource === "member"
                       ? "本成员专属"
                       : "跟随项目默认"}

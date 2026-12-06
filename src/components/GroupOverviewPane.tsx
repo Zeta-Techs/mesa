@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, MessageSquare } from "lucide-react";
 import {
   type GroupMemberDto,
@@ -8,8 +8,9 @@ import {
   type TodayUsage,
   todayUsageLine,
 } from "../project-group";
+import { specialistStatusText, type SpecialistTaskDto } from "../p5-group";
 import RunCaret from "./RunCaret";
-import { secondaryActionClass } from "./PageFrame";
+import { compactPrimaryActionClass, ghostActionClass, secondaryActionClass } from "./PageFrame";
 import OverviewAside, { type OverviewRightTab } from "./OverviewAside";
 
 export type GroupRightTab = OverviewRightTab;
@@ -33,6 +34,16 @@ export default function GroupOverviewPane({
   onOpenConsult,
   onOpenStep,
   onOpenMemberTerminal,
+  onContinueResume,
+  onDismissResumes,
+  onResolvePendingOrder,
+  onReviewSpecialistTask,
+  onRetrySpecialistTask,
+  onCompleteSpecialistTask,
+  onStopSpecialistTask,
+  launchingSpecialistIds,
+  delegBusy = false,
+  closeoutSection,
   todayUsage = null,
 }: {
   overview: GroupOverviewDto;
@@ -48,11 +59,31 @@ export default function GroupOverviewPane({
   onOpenConsult?: (consultId: string) => void;
   onOpenStep: (stepIndex: number) => void;
   onOpenMemberTerminal?: (member: GroupMemberDto) => void;
+  onContinueResume?: () => void;
+  onDismissResumes?: () => void;
+  onResolvePendingOrder?: (orderId: string, approve: boolean) => void;
+  onReviewSpecialistTask?: (goalTaskId: string) => void;
+  onRetrySpecialistTask?: (task: SpecialistTaskDto) => void;
+  onCompleteSpecialistTask?: (task: SpecialistTaskDto) => void;
+  onStopSpecialistTask?: (task: SpecialistTaskDto) => void;
+  launchingSpecialistIds?: ReadonlySet<string>;
+  delegBusy?: boolean;
+  /** 已有保存步时的完结文件与收尾折叠区 */
+  closeoutSection?: ReactNode;
 }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const workingMembers = overview.members.filter(
     (m) => m.state === "working" || m.state === "open",
   );
+  const activeSpecialistTasks = (overview.specialistTasks ?? []).filter(
+    (t) => t.status === "active",
+  );
+  const pendingInboxMembers = overview.members.filter(
+    (m) => (m.inboxPendingCount ?? 0) > 0,
+  );
+  const pendingOrders = overview.pendingOrders ?? [];
+  const totalTodoCount =
+    overview.todoCount + pendingOrders.length + overview.pendingResumes.length;
 
   // 从在办线程里整理「排着」的步骤（带排队原因）
   const queuedItems: {
@@ -79,23 +110,96 @@ export default function GroupOverviewPane({
     <OverviewAside
       ariaLabel="项目群概况与文件"
       projectRoot={overview.projectRoot}
-      todoCount={overview.todoCount}
+      todoCount={totalTodoCount}
       activeTab={activeTab}
       previewRelPath={previewRelPath}
       onSelectTab={onSelectTab}
       onCloseFileTab={onCloseFileTab}
       onCollapse={onCollapse}
     >
-      {/* 1. 要你 */}
-      <section aria-label="要你处理">
-        <div className="mb-1.5 flex items-center justify-between">
+      {/* 1. 要你（含实时待确认/评审、重启后待续走、清单外待批委派单） */}
+      <section aria-label="要你处理" className="space-y-2">
+        <div className="flex items-center justify-between">
           <h3 className="text-micro font-medium text-l3">
-            要你{overview.todoCount > 0 ? ` · ${overview.todoCount}` : ""}
+            要你{totalTodoCount > 0 ? ` · ${totalTodoCount}` : ""}
           </h3>
         </div>
-        {overview.todos.length === 0 ? (
+        {overview.pendingResumes.length > 0 && (
+          <div
+            aria-label="重启后待续走确认"
+            className="ccode-well rounded-lg border border-warn-text/30 px-2.5 py-2"
+          >
+            <p className="text-xs font-medium text-l1">
+              上次离开前有 {overview.pendingResumes.length} 件待接着走
+            </p>
+            <ul className="mt-1 space-y-0.5 text-micro text-l3">
+              {overview.pendingResumes.slice(0, 3).map((r) => (
+                <li key={r.key} className="truncate">
+                  · {r.summary}
+                </li>
+              ))}
+            </ul>
+            <div className="mt-1.5 flex items-center gap-1.5">
+              {onContinueResume && (
+                <button
+                  type="button"
+                  onClick={onContinueResume}
+                  className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
+                >
+                  继续
+                </button>
+              )}
+              {onDismissResumes && (
+                <button
+                  type="button"
+                  onClick={onDismissResumes}
+                  className={`${ghostActionClass} !h-6 !px-1.5 !text-micro`}
+                >
+                  先不
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {pendingOrders.length > 0 && (
+          <ul aria-label="等你批准的单" className="space-y-1.5">
+            {pendingOrders.map((po) => (
+              <li
+                key={po.id}
+                className="ccode-well rounded-lg border border-warn-text/30 px-2.5 py-2 text-xs"
+              >
+                <p className="font-medium leading-4 text-l1">
+                  {po.fromStep} → {po.toStep}：{po.topics.join("；")}
+                </p>
+                <p className="mt-0.5 line-clamp-2 text-micro text-l2">原因：{po.reason}</p>
+                <p className="mt-0.5 text-micro text-l4">{po.gateReason}</p>
+                {onResolvePendingOrder && (
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={delegBusy}
+                      onClick={() => onResolvePendingOrder(po.id, true)}
+                      className={`${compactPrimaryActionClass} !h-6 !px-2 !text-micro`}
+                    >
+                      发出去
+                    </button>
+                    <button
+                      type="button"
+                      disabled={delegBusy}
+                      onClick={() => onResolvePendingOrder(po.id, false)}
+                      className={`${ghostActionClass} !h-6 !px-1.5 !text-micro`}
+                    >
+                      不用了
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {overview.todos.length === 0 && pendingOrders.length === 0 && overview.pendingResumes.length === 0 ? (
           <p className="text-xs text-l4">现在没有要你做的</p>
-        ) : (
+        ) : overview.todos.length > 0 ? (
           <ul className="space-y-1.5">
             {overview.todos.map((todo) => (
               <li
@@ -132,51 +236,145 @@ export default function GroupOverviewPane({
               </li>
             ))}
           </ul>
-        )}
+        ) : null}
       </section>
 
-      {/* 2. 在做 */}
-      {workingMembers.length > 0 && (
-        <section aria-label="正在做的负责人">
-          <h3 className="mb-1.5 text-micro font-medium text-l3">
-            在做 · {workingMembers.length}
+      {/* 2. 在做（含流程负责人 + 流程外专家/助手单路活） */}
+      {(workingMembers.length > 0 || activeSpecialistTasks.length > 0) && (
+        <section aria-label="正在做的负责人" className="space-y-1.5">
+          <h3 className="text-micro font-medium text-l3">
+            在做 · {workingMembers.length + activeSpecialistTasks.length}
           </h3>
-          <ul className="space-y-1">
-            {workingMembers.map((m) => (
-              <li key={m.id}>
-                <button
-                  type="button"
-                  onClick={() =>
-                    m.liveTabId && onOpenMemberTerminal
-                      ? onOpenMemberTerminal(m)
-                      : onOpenStep(m.stepIndex)
-                  }
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
+          {workingMembers.length > 0 && (
+            <ul className="space-y-1">
+              {workingMembers.map((m) => (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      m.liveTabId && onOpenMemberTerminal
+                        ? onOpenMemberTerminal(m)
+                        : onOpenStep(m.stepIndex)
+                    }
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                  >
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro font-medium text-l1">
+                      {m.avatar}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-l1">{m.shortName}</p>
+                      <p className="truncate text-micro text-l4">
+                        {m.connectionLabel ?? m.stateLabel}
+                      </p>
+                    </div>
+                    <RunCaret state="working" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {activeSpecialistTasks.length > 0 && (
+            <ul aria-label="流程外的活" className="space-y-1.5">
+              {activeSpecialistTasks.map((task) => (
+                <li
+                  key={task.id}
+                  className="ccode-well rounded-lg border border-hairline px-2.5 py-2 text-xs"
                 >
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro font-medium text-l1">
-                    {m.avatar}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-medium text-l1">{m.shortName}</p>
-                    <p className="truncate text-micro text-l4">
-                      {m.connectionLabel ?? m.stateLabel}
+                  <p className="font-medium leading-4 text-l1">
+                    {task.ownerName} · {task.title}
+                  </p>
+                  <p className="mt-0.5 line-clamp-2 text-micro leading-4 text-l2">
+                    {task.instructions}
+                  </p>
+                  {task.deliver && (
+                    <p className="mt-0.5 truncate font-mono text-micro text-l4" title={task.deliver}>
+                      预期交付：{task.deliver}
                     </p>
+                  )}
+                  <p
+                    className={`mt-1 text-micro ${task.launchError ? "text-err-text" : "text-l3"}`}
+                  >
+                    {specialistStatusText(task)}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                    {task.goalTaskId && !task.launchError && onReviewSpecialistTask && (
+                      <button
+                        type="button"
+                        disabled={delegBusy}
+                        onClick={() => onReviewSpecialistTask(task.goalTaskId!)}
+                        className={
+                          task.goalStatus === "pending_review"
+                            ? `${compactPrimaryActionClass} !h-6 !px-2 !text-micro`
+                            : `${secondaryActionClass} !h-6 !px-2 !text-micro`
+                        }
+                      >
+                        去验收
+                      </button>
+                    )}
+                    {task.launchError && onRetrySpecialistTask && (
+                      <button
+                        type="button"
+                        disabled={delegBusy || Boolean(launchingSpecialistIds?.has(task.id))}
+                        onClick={() => onRetrySpecialistTask(task)}
+                        className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
+                      >
+                        重试
+                      </button>
+                    )}
+                    {onCompleteSpecialistTask && (
+                      <button
+                        type="button"
+                        disabled={delegBusy}
+                        onClick={() => onCompleteSpecialistTask(task)}
+                        className={`${secondaryActionClass} !h-6 !px-2 !text-micro`}
+                      >
+                        标为完成
+                      </button>
+                    )}
+                    {onStopSpecialistTask && (
+                      <button
+                        type="button"
+                        disabled={delegBusy}
+                        onClick={() => onStopSpecialistTask(task)}
+                        className={`${ghostActionClass} !h-6 !px-1.5 !text-micro`}
+                      >
+                        停掉
+                      </button>
+                    )}
                   </div>
-                  <RunCaret state="working" />
-                </button>
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 
-      {/* 3. 排着 */}
-      {queuedItems.length > 0 && (
+      {/* 3. 排着与待办（线程里排着接力的步骤 + 负责人待办箱积压，点一下直达私聊处理） */}
+      {(queuedItems.length > 0 || pendingInboxMembers.length > 0) && (
         <section aria-label="排着待接力的步骤">
           <h3 className="mb-1.5 text-micro font-medium text-l3">
-            排着 · {queuedItems.length}
+            排着与待办 · {queuedItems.length + pendingInboxMembers.reduce((sum, m) => sum + (m.inboxPendingCount ?? 0), 0)}
           </h3>
           <ul className="space-y-1">
+            {pendingInboxMembers.map((m) => (
+              <li key={`inbox:${m.id}`}>
+                <button
+                  type="button"
+                  onClick={() => onOpenStep(m.stepIndex)}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                >
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro font-medium text-l2">
+                    {m.avatar}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium text-l1">{m.shortName} · 待办箱</p>
+                    <p className="truncate text-micro text-l4">
+                      {m.inboxPendingCount} 件待办，点此进私聊处理
+                    </p>
+                  </div>
+                </button>
+              </li>
+            ))}
             {queuedItems.map((q) => (
               <li key={q.key}>
                 <button
@@ -244,6 +442,39 @@ export default function GroupOverviewPane({
           </ul>
         </section>
       )}
+
+      {/* 5. 定时职责动态（如文献雷达命中） */}
+      {(overview.scheduleThreads?.length ?? 0) > 0 && (
+        <section aria-label="成员定时职责动态" className="space-y-1.5">
+          <h3 className="text-micro font-medium text-l3">
+            定时职责动态 · {overview.scheduleThreads!.length}
+          </h3>
+          <ul className="space-y-1.5">
+            {overview.scheduleThreads!.map((st) => (
+              <li
+                key={`${st.scheduleId}:${st.lastRunAt}`}
+                className="ccode-well flex items-start gap-2 rounded-lg px-2.5 py-2 text-xs"
+              >
+                <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-inset text-micro font-medium text-l1">
+                  {st.assigneeAvatar}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-l1">
+                    {st.assigneeName} · {st.scheduleName}
+                    {typeof st.newEntries === "number" && st.newEntries > 0
+                      ? `（命中 ${st.newEntries} 篇）`
+                      : ""}
+                  </p>
+                  <p className="mt-0.5 line-clamp-2 text-micro text-l3">{st.summary}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* 6. 完结文件与临时副本收尾（有已保存步时出现） */}
+      {closeoutSection}
       {/* 今天花了多少：一行小字，不成段（附录 C.7） */}
       {todayUsage && (
         <p

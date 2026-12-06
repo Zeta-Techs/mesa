@@ -598,16 +598,66 @@ export default function ProjectAssistantPanel({
     };
   }, [mentionRange, projectPath, mentionFiles]);
   const mentionMatches = mentionRange ? filterMentionFiles(mentionFiles ?? [], mentionRange.query, 8) : [];
+  type OwnerMentionItem =
+    | { kind: "all_owners" }
+    | { kind: "owner"; owner: EmbeddedOwnerTarget };
+  type UnifiedMentionItem = OwnerMentionItem | { kind: "file"; path: string };
+  const mentionOwnerItems: OwnerMentionItem[] = useMemo(() => {
+    if (!mentionRange || !embedded || !embeddedOwners || embeddedOwners.length === 0) return [];
+    const q = mentionRange.query.trim().toLowerCase();
+    const out: OwnerMentionItem[] = [];
+    if (
+      embeddedOwners.length > 1 &&
+      (!q || "所有负责人".includes(q) || "全部".includes(q) || "大家".includes(q) || "all".includes(q))
+    ) {
+      out.push({ kind: "all_owners" });
+    }
+    for (const o of embeddedOwners) {
+      if (!q || o.shortName.toLowerCase().includes(q)) {
+        out.push({ kind: "owner", owner: o });
+      }
+    }
+    return out;
+  }, [mentionRange, embedded, embeddedOwners]);
+  const unifiedMentionItems: UnifiedMentionItem[] = useMemo(
+    () => [
+      ...mentionOwnerItems,
+      ...mentionMatches.map((entry) => ({ kind: "file" as const, path: entry.path })),
+    ],
+    [mentionOwnerItems, mentionMatches],
+  );
   function updateMentionFromInput(value: string, caret: number | null) {
     const hit = caret != null ? extractAtMentionQuery(value, caret) : null;
     setMentionRange(hit);
     setMentionIdx(0);
   }
-  function pickMention(path: string) {
+  function pickMentionItem(item: UnifiedMentionItem) {
     if (!mentionRange) return;
-    const token = `\`${path}\` `;
-    const next = `${draft.slice(0, mentionRange.start)}${token}${draft.slice(mentionRange.end)}`;
-    const nextCaret = mentionRange.start + token.length;
+    if (item.kind === "file") {
+      const token = `\`${item.path}\` `;
+      const next = `${draft.slice(0, mentionRange.start)}${token}${draft.slice(mentionRange.end)}`;
+      const nextCaret = mentionRange.start + token.length;
+      setDraft(next);
+      setMentionRange(null);
+      setMentionIdx(0);
+      window.requestAnimationFrame(() => {
+        const el = inputRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+        el.style.height = "auto";
+        el.style.height = `${el.scrollHeight}px`;
+      });
+      return;
+    }
+    if (item.kind === "all_owners" && embeddedOwners) {
+      setSelectedOwnerIdxs(embeddedOwners.map((o) => o.stepIndex));
+    } else if (item.kind === "owner") {
+      setSelectedOwnerIdxs((cur) =>
+        cur.includes(item.owner.stepIndex) ? cur : [...cur, item.owner.stepIndex],
+      );
+    }
+    const next = `${draft.slice(0, mentionRange.start)}${draft.slice(mentionRange.end)}`.replace(/^\s+/, "");
     setDraft(next);
     setMentionRange(null);
     setMentionIdx(0);
@@ -615,7 +665,7 @@ export default function ProjectAssistantPanel({
       const el = inputRef.current;
       if (!el) return;
       el.focus();
-      el.setSelectionRange(nextCaret, nextCaret);
+      el.setSelectionRange(mentionRange.start, mentionRange.start);
       el.style.height = "auto";
       el.style.height = `${el.scrollHeight}px`;
     });
@@ -1241,7 +1291,10 @@ export default function ProjectAssistantPanel({
                 className="text-micro text-l4"
                 title={`${absTime(turn.at)}${m.modelLabel ? ` · ${m.modelLabel}` : ""}${turn.costUsd != null ? ` · $${turn.costUsd.toFixed(3)}` : ""}`}
               >
-                只读{m.modelLabel ? ` · ${m.modelLabel}` : ""} · {relTime(turn.at)}
+                {m.how === "inbox_assign"
+                  ? "已放进待办箱"
+                  : `只读${m.modelLabel ? ` · ${m.modelLabel}` : ""}`}{" "}
+                · {relTime(turn.at)}
               </span>
             </div>
             <div className="text-sm text-l1">
@@ -1673,33 +1726,87 @@ export default function ProjectAssistantPanel({
       {imageNote && <p className="px-1 text-micro text-warn-text">{imageNote}</p>}
       {mentionRange && (
         <div
-          className="ccode-float-surface ccode-composer-popover max-h-48 overflow-auto p-1"
+          className="ccode-float-surface ccode-composer-popover max-h-56 overflow-auto p-1"
           role="listbox"
-          aria-label="引用项目文件"
+          aria-label={embedded && embeddedOwners?.length ? "点名负责人或引用项目文件" : "引用项目文件"}
         >
+          {mentionOwnerItems.length > 0 && (
+            <div className="mb-1">
+              <p className="px-2 pb-0.5 pt-0.5 text-micro text-l4">步骤负责人</p>
+              {mentionOwnerItems.map((item, idx) => (
+                <button
+                  key={item.kind === "all_owners" ? "all" : `owner-${item.owner.stepIndex}`}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === mentionIdx}
+                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs ${
+                    idx === mentionIdx ? "bg-hover text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+                  }`}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    pickMentionItem(item);
+                  }}
+                >
+                  {item.kind === "all_owners" ? (
+                    <>
+                      <span className="font-medium">@所有负责人</span>
+                      <span className="text-micro text-l4">
+                        各答一句 · {embeddedOwners?.length ?? 0} 位
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="flex size-4 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro text-l1">
+                          {item.owner.avatar}
+                        </span>
+                        <span className="truncate font-medium">@{item.owner.shortName}</span>
+                      </span>
+                      {(item.owner.inboxPendingCount ?? 0) > 0 && (
+                        <span className="shrink-0 text-micro text-l4">
+                          待办 {item.owner.inboxPendingCount}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+          {mentionOwnerItems.length > 0 && (mentionFiles === null || mentionMatches.length > 0) && (
+            <div className="my-1 border-t border-hairline" />
+          )}
           {mentionFiles === null ? (
             <p className="px-2 py-1 text-xs text-l4">正在读取项目文件列表…</p>
-          ) : mentionMatches.length === 0 ? (
-            <p className="px-2 py-1 text-xs text-l4">没有匹配的项目文件</p>
-          ) : (
-            mentionMatches.map((entry, idx) => (
-              <button
-                key={entry.path}
-                type="button"
-                role="option"
-                aria-selected={idx === mentionIdx}
-                className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left font-mono text-xs ${
-                  idx === mentionIdx ? "bg-hover text-l1" : "text-l2 hover:bg-hover hover:text-l1"
-                }`}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  pickMention(entry.path);
-                }}
-              >
-                <span className="min-w-0 flex-1 truncate">{entry.path}</span>
-              </button>
-            ))
-          )}
+          ) : mentionMatches.length === 0 && mentionOwnerItems.length === 0 ? (
+            <p className="px-2 py-1 text-xs text-l4">没有匹配的负责人或项目文件</p>
+          ) : mentionMatches.length > 0 ? (
+            <>
+              {embedded && embeddedOwners && embeddedOwners.length > 0 && (
+                <p className="px-2 pb-0.5 pt-0.5 text-micro text-l4">项目文件</p>
+              )}
+              {mentionMatches.map((entry, fileIdx) => {
+                const idx = mentionOwnerItems.length + fileIdx;
+                return (
+                  <button
+                    key={entry.path}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === mentionIdx}
+                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left font-mono text-xs ${
+                      idx === mentionIdx ? "bg-hover text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+                    }`}
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      pickMentionItem({ kind: "file", path: entry.path });
+                    }}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{entry.path}</span>
+                  </button>
+                );
+              })}
+            </>
+          ) : null}
         </div>
       )}
       {/* 嵌入项目群：点底部 @ 展开的负责人选择浮层（与底部输入框合一，不再顶部叠第二条输入框） */}
@@ -1961,7 +2068,7 @@ export default function ProjectAssistantPanel({
                       ? `问「${ownerLabel}」，各自只读答一句（回车发送；要他们去做点右边「交给${selectedOwners.length > 1 ? "他们" : "他"}做」）…`
                       : `交代给「${ownerLabel}」待办（回车直接写入待办箱）…`
                     : embedded && embeddedOwners && embeddedOwners.length > 0
-                      ? "直接问项目助手，或点左侧 @ 交代给负责人…"
+                      ? "直接问项目助手，输入 @ 可点名负责人或引用文件…"
                       : mood.restPose === "sleep"
                         ? "问点什么，它就醒…"
                         : "问点什么…（可 @ 引用文件或粘贴截图）"
@@ -1981,7 +2088,7 @@ export default function ProjectAssistantPanel({
                 onChange={(event) => {
                   const val = event.target.value;
                   setDraft(val);
-                  if (!hasOwnerTarget) updateMentionFromInput(val, event.target.selectionStart);
+                  updateMentionFromInput(val, event.target.selectionStart);
                 }}
                 onScroll={(event) => {
                   const el = event.currentTarget;
@@ -1993,29 +2100,31 @@ export default function ProjectAssistantPanel({
                   }, 900);
                 }}
                 onClick={(event) => {
-                  if (!hasOwnerTarget) updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
+                  updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
                 }}
                 onKeyUp={(event) => {
-                  if (!hasOwnerTarget && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+                  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                     updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
                   }
                 }}
                 onKeyDown={(event) => {
                   if (imeRef.current.blocksKey(event)) return;
-                  if (!hasOwnerTarget && mentionRange && mentionMatches.length > 0) {
+                  if (mentionRange && unifiedMentionItems.length > 0) {
                     if (event.key === "ArrowDown") {
                       event.preventDefault();
-                      setMentionIdx((i) => (i + 1) % mentionMatches.length);
+                      setMentionIdx((i) => (i + 1) % unifiedMentionItems.length);
                       return;
                     }
                     if (event.key === "ArrowUp") {
                       event.preventDefault();
-                      setMentionIdx((i) => (i - 1 + mentionMatches.length) % mentionMatches.length);
+                      setMentionIdx((i) => (i - 1 + unifiedMentionItems.length) % unifiedMentionItems.length);
                       return;
                     }
                     if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
                       event.preventDefault();
-                      pickMention(mentionMatches[Math.min(mentionIdx, mentionMatches.length - 1)].path);
+                      pickMentionItem(
+                        unifiedMentionItems[Math.min(mentionIdx, unifiedMentionItems.length - 1)],
+                      );
                       return;
                     }
                     if (event.key === "Escape") {

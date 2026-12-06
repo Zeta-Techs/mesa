@@ -48,6 +48,7 @@ components/CodingProjectView.tsx # 编程项目页（WorkspacesPage / TerminalPa
                              # 建删工作树与车道（coding_create_worktree / coding_upsert_lane）、开 PR（coding_open_pr）、合进基准与删分支、自定义 Runtime 开工；口径 conventions/coding-git.md
 components/ProjectGroup.tsx # 科研项目主区（WorkspacesPage 唯一挂载，3000+ 行）：步进器与研究流程（PipelineEditor / TemplatePicker）、步骤卡区 TaskCardsSection、开工确认 KickoffConfirmDialog、
                              # 资源发现与导入（discover_resources / import_human_deliverable / Zotero 进料）、恢复工作区、不使用研究流程（set_pipeline_opt_out）、任务包草稿
+components/ResearchOverlaysHost.tsx # 科研项目在项目群/文件/定时任务/成员页签下挂载项目设置抽屉、流程编辑器与历史记录的轻量宿主（替代旧 `<ProjectGroup surfaceHidden>`，零步骤与 Git 后台轮询）
 components/TaskCardsSection.tsx # 步骤卡（ProjectGroup）：一步的状态、继续 / 新开一轮 / 回头组（补料、跟进）、聊想法与方案研讨、接力（relay_prepare）、内置技能更新提示、
                              # 精读步未读篇数与上一步收尾提醒、Word 批注导入（docx_comments_import）；流程线细节交给 StepFlow
 components/StepFlow.tsx    # 步骤内协同流程线（TaskCardsSection，6700+ 行；`humanOnly` 只出人工事项，嵌在负责人工位 OwnerStationPane「要你」区，待获取 / 待确认 / 逐条决定等清单不另写一份，且点开直接进大窗口、行内那份隐藏挂着只报计数）：把一步里人和 Agent 的动作排成节点链——任务书草稿、人工事项（HumanTasksList）、待获取清单进度

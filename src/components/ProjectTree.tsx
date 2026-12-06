@@ -2612,7 +2612,8 @@ export default function ProjectTree({
             },
           ]
         : []),
-      ...(hasStepChats(
+      ...(!(groupMembersByKey[pathKey(row.repoPath, IS_WINDOWS)]?.length) &&
+      hasStepChats(
         sessions,
         row.repoPath,
         worktreesOf.get(pathKey(row.repoPath, IS_WINDOWS)) ?? [],
@@ -2623,7 +2624,7 @@ export default function ProjectTree({
             {
               label: stepHiddenSet.has(pathKey(row.repoPath, IS_WINDOWS)) ? "显示模板对话" : "隐藏模板对话",
               icon: ListOrdered,
-              title: "模板对话是流程各步骤里开的对话，默认按步骤分组显示在这里；嫌占地方可按课题收起，随时从项目页的步骤卡接着做",
+              title: "模板对话是流程各步骤里开的对话，默认按步骤分组显示在这里；嫌占地方可按课题收起",
               onSelect: () => toggleStepHiddenFor(row.repoPath),
             },
           ]
