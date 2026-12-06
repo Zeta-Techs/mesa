@@ -942,8 +942,11 @@ export default function ChatSurface({
     return () => window.clearTimeout(t);
   }, [slidingFromEmpty, onEmptySlideChange]);
 
+  const newChatHorizonOn = useAppStore((s) => s.settings?.newChatHorizon ?? true);
+  const newChatOverviewOn = useAppStore((s) => s.settings?.newChatOverview ?? true);
   // 开聊那一帧问候语和起手提示是被整块卸掉的：空态时记下它们的位置和一份克隆，切出空态时把克隆
   // 垫在原位上淡出 150ms，让位而不是闪没（2026-10-29 用户）。克隆是纯展示，不挂事件、不吃点击
+  // 仅在空态 / 概览开关变化时快照一次，避免每次悬停/打字/点热力图都深拷贝整张概览卡 DOM 导致顿挫
   const greetRef = useRef<HTMLDivElement>(null);
   const startRef = useRef<HTMLDivElement>(null);
   const emptyGhostRef = useRef<{ el: HTMLElement; top: number; left: number; width: number; height: number }[]>([]);
@@ -981,7 +984,7 @@ export default function ChatSurface({
     }
     if (!emptyLayout) emptyGhostRef.current = [];
     wasEmptyLayoutRef.current = emptyLayout;
-  });
+  }, [emptyLayout, emptyStart, newChatOverviewOn]);
   async function loadOlder(settle?: () => Promise<void>) {
     if (!onLoadOlder) return;
     // 人往上翻到顶附近才算不跟底了；还贴着底（刚打开、最新一页不满三屏就自动接更早的）时接上来仍贴底——
@@ -1000,8 +1003,7 @@ export default function ChatSurface({
   const projectPaths = useAppStore((s) => s.projectPaths);
   const recentRepos = useAppStore((s) => s.recentRepos);
   const theme = useAppStore((s) => s.settings?.theme);
-  const newChatHorizonOn = useAppStore((s) => s.settings?.newChatHorizon ?? true);
-  const newChatOverviewOn = useAppStore((s) => s.settings?.newChatOverview ?? true);
+  // 新对话视觉开关（已提至上方供 emptyGhostRef 依赖使用）
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const generating =
     loading || (running && attention === "working");
@@ -2433,13 +2435,13 @@ export default function ChatSurface({
         <div className="ccode-chat-column mx-auto flex w-full flex-1 flex-col pb-6 pt-8">
           {emptyLayout && (
             // 空态问候 + 可折叠科研概览卡（2026-12-06 用户拍板）：
-            // 有概览卡时居中舒展在上方主区并留足底距，输入框稳稳落底、宠物绝不与概览卡相撞；
-            // 收起概览卡时保持经典垂直居中空态
+            // 有概览卡时采用固定顶锚点（不用 my-auto），点击热力图展开当日对话时整张卡纹丝不动不抖动，
+            // 仅由下方抽屉自然向下延展；收起概览卡时保持经典垂直居中空态
             <div
               ref={greetRef}
               className={`mx-auto flex w-full flex-col gap-3 ${
                 showOverviewCard
-                  ? "my-auto max-w-[40rem] pb-12 pt-2"
+                  ? "max-w-[40rem] pb-8 pt-6"
                   : "mt-auto max-w-[45rem] pb-5"
               }`}
             >

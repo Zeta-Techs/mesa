@@ -3089,6 +3089,14 @@ test("新对话概览卡热力图：点击有记录方块展开当日对话，�
     // 再点一次同一天方块收起抽屉
     await ui.act(async () => activeCell.click());
     assert.equal(ui.el.querySelector('[data-ov-day-drawer="1"]'), null);
+
+    // 模拟再点「新会话」重新挂载概览卡：命中模块缓存，首帧无需等异步 IPC 就已有完整热力图
+    await ui.render(ui.h("div", null));
+    await ui.render(ui.h(ui.OverviewCard, {}));
+    assert.ok(
+      ui.el.querySelector('button.ccode-ov-cell[data-day="2026-12-05"]'),
+      "二次打开新会话首帧即直接渲染完整热力图，不先塌陷再撑开",
+    );
   } finally {
     await ui.close();
   }

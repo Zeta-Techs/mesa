@@ -42,6 +42,14 @@ const RANGE_OPTIONS: readonly { id: OverviewRange; label: string }[] = [
   { id: "week", label: "7天" },
 ];
 
+// 模块级内存缓存（SWR）：每次点击「新会话」首帧直接用缓存画出完整指标与 26 周热力图，
+// 零塌陷、零等待跳高，后台静默刷新最新数据；当日对话明细跨新会话同样复用秒开。
+const overviewStatsCache = new Map<OverviewRange, UsageStatsDto>();
+let overviewActivityCache: UsageActivityDto | null = null;
+let overviewQuotasCache: PlanQuotaDto[] | null = null;
+let overviewWalletsCache: GatewayBalanceDto[] | null = null;
+const overviewDayDetailCache = new Map<string, UsageDayDetailDto>();
+
 /**
  * 新对话页居中科研概览卡（2026-12-06）：
  * - 三标签：概览（6 格核心指标 + 26 周紧凑热力图 + 趣味文献换算）/ 模型（用量排行）/ 配额（订阅窗口 + 网关余额）；
@@ -55,28 +63,34 @@ export default function NewChatOverviewCard() {
   const sessions = useAppStore((s) => s.sessions);
   const [tab, setTab] = useState<OverviewTab>("overview");
   const [range, setRange] = useState<OverviewRange>("all");
-  const [stats, setStats] = useState<UsageStatsDto | null>(null);
-  const [activity, setActivity] = useState<UsageActivityDto | null>(null);
-  const [quotas, setQuotas] = useState<PlanQuotaDto[] | null>(null);
-  const [wallets, setWallets] = useState<GatewayBalanceDto[] | null>(null);
-  const [loadingStats, setLoadingStats] = useState(true);
+  const [stats, setStats] = useState<UsageStatsDto | null>(() => overviewStatsCache.get("all") ?? null);
+  const [activity, setActivity] = useState<UsageActivityDto | null>(() => overviewActivityCache);
+  const [quotas, setQuotas] = useState<PlanQuotaDto[] | null>(() => overviewQuotasCache);
+  const [wallets, setWallets] = useState<GatewayBalanceDto[] | null>(() => overviewWalletsCache);
+  const [loadingStats, setLoadingStats] = useState(() => !overviewStatsCache.has("all"));
   const [loadingQuota, setLoadingQuota] = useState(false);
   const [hoveredCell, setHoveredCell] = useState<CompactHeatCell | null>(null);
   const [funIdx, setFunIdx] = useState(0);
-  // 点击热力图方块查看当日对话（Mesa 独有下钻）：前端按日缓存，点过一次即秒开
+  // 点击热力图方块查看当日对话（Mesa 独有下钻）：跨会话复用模块缓存，点过一次即秒开
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [dayDetail, setDayDetail] = useState<UsageDayDetailDto | null>(null);
   const [dayLoading, setDayLoading] = useState(false);
   const [dayFailed, setDayFailed] = useState(false);
-  const dayCacheRef = useRef<Map<string, UsageDayDetailDto>>(new Map());
   const dayReqSeqRef = useRef(0);
 
-  // 拉取当前时间窗的用量汇总
+  // 拉取当前时间窗的用量汇总（命中缓存时先直接展示、后台静默更新，不闪回「—」）
   useEffect(() => {
     let stale = false;
-    setLoadingStats(true);
+    const cached = overviewStatsCache.get(range) ?? null;
+    if (cached) {
+      setStats(cached);
+      setLoadingStats(false);
+    } else {
+      setLoadingStats(true);
+    }
     invoke<UsageStatsDto>("get_usage_stats", { range })
       .then((res) => {
+        overviewStatsCache.set(range, res);
         if (!stale) setStats(res);
       })
       .catch(() => {})
@@ -88,11 +102,12 @@ export default function NewChatOverviewCard() {
     };
   }, [range]);
 
-  // 热力图全历史拉一次，前端随 range 切窗口
+  // 热力图全历史拉一次，命中缓存首帧零闪烁，后台静默同步最新天数
   useEffect(() => {
     let stale = false;
     invoke<UsageActivityDto>("usage_activity")
       .then((res) => {
+        overviewActivityCache = res;
         if (!stale) setActivity(res);
       })
       .catch(() => {});
@@ -112,8 +127,12 @@ export default function NewChatOverviewCard() {
     ])
       .then(([qRes, wRes]) => {
         if (stale) return;
-        setQuotas(qRes.status === "fulfilled" ? qRes.value : []);
-        setWallets(wRes.status === "fulfilled" ? wRes.value : []);
+        const nextQuotas = qRes.status === "fulfilled" ? qRes.value : [];
+        const nextWallets = wRes.status === "fulfilled" ? wRes.value : [];
+        overviewQuotasCache = nextQuotas;
+        overviewWalletsCache = nextWallets;
+        setQuotas(nextQuotas);
+        setWallets(nextWallets);
       })
       .finally(() => {
         if (!stale) setLoadingQuota(false);
@@ -147,18 +166,18 @@ export default function NewChatOverviewCard() {
     const day = cell.day;
     setSelectedDay(day);
     setDayFailed(false);
-    const cached = dayCacheRef.current.get(day);
+    const cached = overviewDayDetailCache.get(day);
     if (cached) {
       setDayDetail(cached);
       setDayLoading(false);
       return;
     }
-    setDayDetail(null);
+    // 切换不同日期时保留上一份高度占位（不先清空塌陷再弹开），只在首次冷展开时显骨架
     setDayLoading(true);
     const seq = ++dayReqSeqRef.current;
     try {
       const detail = await invoke<UsageDayDetailDto>("usage_day_detail", { day });
-      dayCacheRef.current.set(day, detail);
+      overviewDayDetailCache.set(day, detail);
       if (dayReqSeqRef.current === seq) {
         setDayDetail(detail);
         setDayLoading(false);
@@ -342,7 +361,7 @@ export default function NewChatOverviewCard() {
             </div>
           </div>
 
-          {heatmap && (
+          {heatmap ? (
             <div className="flex flex-col gap-1.5">
               <div
                 className="ccode-ov-heatmap"
@@ -428,7 +447,7 @@ export default function NewChatOverviewCard() {
                       <span className="text-xs font-medium text-l1">
                         {activityDatePhrase(selectedDay, heatmap.today)}
                       </span>
-                      {dayDetail && (
+                      {dayDetail && dayDetail.day === selectedDay && (
                         <span className="truncate font-mono text-micro tabular-nums text-l4">
                           {daySessions.length} 个对话 ·{" "}
                           {compact(
@@ -459,17 +478,22 @@ export default function NewChatOverviewCard() {
                     </div>
                   </div>
 
-                  {dayLoading ? (
+                  {dayLoading && !dayDetail ? (
                     <div className="flex flex-col gap-1.5 py-1" role="status" aria-label="正在加载当日对话">
                       <div className="h-5 w-3/4 animate-pulse rounded-sm bg-l1/[0.06]" />
-                      <div className="h-5 w-1/2 animate-pulse rounded-sm bg-l1/[0.05]" />
+                      <div className="h-5 w-2/3 animate-pulse rounded-sm bg-l1/[0.05]" />
+                      <div className="h-5 w-1/2 animate-pulse rounded-sm bg-l1/[0.04]" />
                     </div>
-                  ) : dayFailed ? (
+                  ) : dayFailed && !dayDetail ? (
                     <p className="py-1 text-micro text-warn-text">当日对话加载失败，请稍后重试。</p>
                   ) : daySessions.length === 0 ? (
                     <p className="py-1 text-micro text-l4">这天没有可查看的本地对话记录。</p>
                   ) : (
-                    <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto pr-0.5">
+                    <div
+                      className={`flex max-h-36 flex-col gap-0.5 overflow-y-auto pr-0.5 transition-opacity duration-150 ${
+                        dayLoading ? "opacity-55" : "opacity-100"
+                      }`}
+                    >
                       {daySessions.slice(0, 8).map((s) => {
                         const scanned = sessions.find(
                           (x) => x.agent === s.agent && x.sessionId === s.sessionId,
@@ -502,6 +526,12 @@ export default function NewChatOverviewCard() {
                   )}
                 </div>
               )}
+            </div>
+          ) : (
+            // 首次冷启动尚未命中缓存时预留热力图槽位高度，避免数据到达时整张卡突然撑高跳动
+            <div className="flex flex-col gap-1.5" aria-hidden="true">
+              <div className="h-[152px] w-full rounded-md bg-l1/[0.03]" />
+              <div className="h-4 w-48 rounded-sm bg-l1/[0.03]" />
             </div>
           )}
         </div>

@@ -5917,7 +5917,7 @@ select:focus-visible {
   100% { transform: translate3d(0, -1.5%, 0) scale(1.03); }
 }
 
-/* 2. 新对话居中科研概览与热力图卡片 */
+/* 2. 新对话居中科研概览与热力图卡片（实底免叠重毛玻璃滤镜，切新会话首帧流畅不掉帧） */
 .ccode-overview-card {
   display: flex;
   flex-direction: column;
@@ -5925,17 +5925,15 @@ select:focus-visible {
   padding: 12px 14px;
   border-radius: 14px;
   border: 1px solid color-mix(in oklab, var(--color-hairline) 88%, var(--color-l1) 12%);
-  background-color: color-mix(in oklab, var(--color-inset) 76%, transparent);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background-color: color-mix(in oklab, var(--color-inset) 96%, var(--color-canvas));
   box-shadow:
-    0 12px 34px rgb(0 0 0 / 0.24),
+    0 10px 28px rgb(0 0 0 / 0.22),
     inset 0 1px 0 rgb(255 255 255 / 0.045);
 }
 [data-theme$="-light"] .ccode-overview-card {
-  background-color: color-mix(in oklab, var(--color-raised) 84%, transparent);
+  background-color: var(--color-raised);
   box-shadow:
-    0 10px 28px rgb(20 18 14 / 0.06),
+    0 8px 24px rgb(20 18 14 / 0.06),
     inset 0 1px 0 rgb(255 255 255 / 0.9);
 }
 .ccode-ov-tile {
