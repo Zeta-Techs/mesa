@@ -256,6 +256,21 @@ pub(crate) fn agy_meta_sources_sig(agy_root: &Path) -> AgyMetaSourcesSig {
 /// 只读加载 `conversation_summaries.db`（含 `conversations_fts` 摘要行）、
 /// `cache/conversation_metadata.json`、`cache/last_conversations.json` 与 `history.jsonl` 元信息映射
 pub(crate) fn agy_load_meta_map(agy_root: &Path) -> HashMap<String, AgySummaryEntry> {
+    agy_load_meta_map_scoped(agy_root, false)
+}
+
+/// 按目标数据根作用域加载 Antigravity 元信息：
+/// - `desktop_mode = false`：CLI 侧只保留 `antigravity-cli`（过滤桌面客户端、内部任务与子智能体）
+/// - `desktop_mode = true`：桌面客户端只读用量统计，只保留 `antigravity`（仍过滤内部任务与子智能体）
+pub(crate) fn agy_load_meta_map_scoped(
+    agy_root: &Path,
+    desktop_mode: bool,
+) -> HashMap<String, AgySummaryEntry> {
+    let expected_app = if desktop_mode {
+        "antigravity"
+    } else {
+        "antigravity-cli"
+    };
     let mut map: HashMap<String, AgySummaryEntry> = HashMap::new();
     let db_path = agy_root.join("conversation_summaries.db");
     if let Some(conn) = open_opencode_db(&db_path) {
@@ -266,14 +281,14 @@ pub(crate) fn agy_load_meta_map(agy_root: &Path) -> HashMap<String, AgySummaryEn
             };
             let cid = cid.trim().to_string();
             let app_dir = row.as_str("app_data_dir");
-            let desktop = app_dir
+            let wrong_app = app_dir
                 .as_deref()
-                .is_some_and(|d| !d.trim().is_empty() && d.trim() != "antigravity-cli");
+                .is_some_and(|d| !d.trim().is_empty() && d.trim() != expected_app);
             let has_parent = row
                 .as_str("parent_conversation_id")
                 .is_some_and(|p| !p.trim().is_empty());
             let nested = row.as_i64("nesting_depth").is_some_and(|n| n > 0);
-            if desktop || has_parent || nested {
+            if wrong_app || has_parent || nested {
                 map.insert(
                     cid,
                     AgySummaryEntry {
@@ -375,11 +390,11 @@ pub(crate) fn agy_load_meta_map(agy_root: &Path) -> HashMap<String, AgySummaryEn
                         .and_then(|s| s.get("Internal"))
                         .and_then(|b| b.as_bool())
                         .unwrap_or(false);
-                let non_cli = summary
+                let wrong_app = summary
                     .and_then(|s| get_str(s, "AppDataDir"))
-                    .is_some_and(|d| !d.trim().is_empty() && d.trim() != "antigravity-cli");
+                    .is_some_and(|d| !d.trim().is_empty() && d.trim() != expected_app);
                 let entry = map.entry(cid.to_string()).or_default();
-                if is_internal || non_cli {
+                if is_internal || wrong_app {
                     entry.excluded = true;
                     continue;
                 }
@@ -967,6 +982,154 @@ pub(crate) fn agy_scan_roots(
     *agy_cache = agy_next;
     agy_meta_sig.retain(|k, _| active_root_keys.contains(k));
     agy_meta_map.retain(|k, _| active_root_keys.contains(k));
+    out
+}
+
+/// Antigravity 桌面客户端（`~/.gemini/antigravity/`）仅用于用量统计的只读会话条目：
+/// 不进入 `scan_sessions()`（CLI 接不住桌面客户端会话，避免混进侧栏与对话管理），
+/// 但与 CLI 一样并入 `agent = "agy"` 的 Token、活跃度热力图与单日明细统计。
+#[derive(Debug, Clone)]
+pub(crate) struct AgyDesktopUsageSession {
+    pub session_id: String,
+    pub file_path: PathBuf,
+    pub project_path: String,
+    pub workspace: Option<String>,
+    /// 基于文件 (mtime, 大小) + 归属目录的增量标记，文件未变时 O(1) 跳过重解析
+    pub marker: String,
+}
+
+/// Antigravity 桌面客户端数据根：`~/.gemini/antigravity`（测试态不碰真实用户主目录）
+pub(crate) fn agy_desktop_root() -> Option<PathBuf> {
+    #[cfg(not(test))]
+    {
+        crate::dirs::home_dir().map(|h| h.join(".gemini").join("antigravity"))
+    }
+    #[cfg(test)]
+    {
+        None
+    }
+}
+
+fn agy_desktop_meta_cached(desktop_root: &Path) -> HashMap<String, AgySummaryEntry> {
+    type CacheState = (PathBuf, AgyMetaSourcesSig, HashMap<String, AgySummaryEntry>);
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CacheState>>> =
+        std::sync::OnceLock::new();
+    let sig = agy_meta_sources_sig(desktop_root);
+    let mut guard = CACHE
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some((ref cached_root, ref cached_sig, ref map)) = *guard {
+        if cached_root == desktop_root && *cached_sig == sig {
+            return map.clone();
+        }
+    }
+    let map = agy_load_meta_map_scoped(desktop_root, true);
+    *guard = Some((desktop_root.to_path_buf(), sig, map.clone()));
+    map
+}
+
+pub(crate) fn agy_desktop_usage_sessions_at(
+    desktop_root: &Path,
+    worktrees: &[crate::workspaces::WorktreeRow],
+    meta_map: &HashMap<String, AgySummaryEntry>,
+) -> Vec<AgyDesktopUsageSession> {
+    if !desktop_root.is_dir() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (cid, file_path) in agy_collect_transcripts(&desktop_root.join("brain")) {
+        let summary = meta_map.get(&cid);
+        if summary.is_some_and(|s| s.excluded) {
+            continue;
+        }
+        let Some(sig) = file_sig(&file_path) else {
+            continue;
+        };
+        let raw_cwd = summary.and_then(|s| s.cwd.clone()).unwrap_or_default();
+        let (project_path, workspace) = if raw_cwd.is_empty() {
+            (String::new(), None)
+        } else if let Some((repo, ws)) = resolve_worktree_project(&raw_cwd, worktrees) {
+            (repo, Some(ws))
+        } else {
+            (raw_cwd, None)
+        };
+        let marker = format!(
+            "{}:{}|{}|{}",
+            sig.mtime_ns,
+            sig.len,
+            project_path,
+            workspace.as_deref().unwrap_or("")
+        );
+        out.push(AgyDesktopUsageSession {
+            session_id: cid,
+            file_path,
+            project_path,
+            workspace,
+            marker,
+        });
+    }
+    out
+}
+
+pub(crate) fn agy_desktop_usage_sessions() -> Vec<AgyDesktopUsageSession> {
+    let Some(root) = agy_desktop_root().filter(|p| p.is_dir()) else {
+        return Vec::new();
+    };
+    let meta_map = agy_desktop_meta_cached(&root);
+    let worktrees = crate::workspaces::worktree_rows();
+    agy_desktop_usage_sessions_at(&root, &worktrees, &meta_map)
+}
+
+/// 从桌面客户端目录补查单条对话标题（先查摘要库，再回落首条 USER_INPUT），出站前统一脱敏
+pub(crate) fn agy_desktop_title_for_at(
+    desktop_root: &Path,
+    meta_map: &HashMap<String, AgySummaryEntry>,
+    session_id: &str,
+) -> Option<String> {
+    let summary = meta_map.get(session_id);
+    if summary.is_some_and(|s| s.excluded) {
+        return None;
+    }
+    if let Some(title) = summary.and_then(|s| s.title.as_deref()) {
+        let trimmed = title.trim();
+        if !trimmed.is_empty() {
+            return Some(redact_sensitive_text(trimmed));
+        }
+    }
+    let transcript = agy_transcript_in_root(desktop_root, session_id)?;
+    let (head, _) = read_head_tail(&transcript, 64 * 1024)?;
+    for line in &head {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if get_str(&v, "type") == Some("USER_INPUT") {
+            if let Some(t) = get_str(&v, "content")
+                .and_then(agy_extract_user_text)
+                .and_then(|t| usable_title(&t))
+            {
+                return Some(redact_sensitive_text(&t));
+            }
+        }
+    }
+    None
+}
+
+/// 批量查一组桌面客户端会话标题（仅当单日明细里有缺自定义标题的 agy 行时懒调用）
+pub(crate) fn agy_desktop_titles_for(session_ids: &[String]) -> HashMap<String, String> {
+    let Some(root) = agy_desktop_root().filter(|p| p.is_dir()) else {
+        return HashMap::new();
+    };
+    if session_ids.is_empty() {
+        return HashMap::new();
+    }
+    let meta_map = agy_desktop_meta_cached(&root);
+    let mut out = HashMap::new();
+    for sid in session_ids {
+        if let Some(title) = agy_desktop_title_for_at(&root, &meta_map, sid) {
+            out.insert(sid.clone(), title);
+        }
+    }
     out
 }
 
@@ -2535,5 +2698,94 @@ mod tests {
             Some("2026-11-23T03:05:30Z"),
             "必须只认 summary.UpdatedAt，不取缓存刷新时间 last_modified_time"
         );
+    }
+
+    #[test]
+    fn agy_desktop_usage_scans_only_top_level_desktop_sessions_and_resolves_titles() {
+        let dir = TempDir::new();
+        let desktop_root = dir.path().join(".gemini/antigravity");
+        fs::create_dir_all(&desktop_root).unwrap();
+
+        let db_path = desktop_root.join("conversation_summaries.db");
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries(
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                preview TEXT,
+                last_modified_time TEXT,
+                workspace_uris TEXT,
+                parent_conversation_id TEXT,
+                nesting_depth INTEGER,
+                app_data_dir TEXT
+            );
+            INSERT INTO conversation_summaries VALUES
+                ('desk-main-1', 'Mesa新对话UI设计', '', '2026-12-06 09:00:00+00:00', '[\"file:///tmp/repo/wt/lit-notes\"]', '', 0, 'antigravity'),
+                ('desk-untitled-2', '', '', '2026-12-06 08:00:00+00:00', '[\"file:///tmp/other\"]', '', 0, 'antigravity'),
+                ('desk-sub-1', '子任务', '', '2026-12-06 09:05:00+00:00', '[\"file:///tmp/repo\"]', 'desk-main-1', 1, 'antigravity'),
+                ('cli-row-1', 'CLI行', '', '2026-12-06 07:00:00+00:00', '[\"file:///tmp/cli\"]', '', 0, 'antigravity-cli');",
+        )
+        .unwrap();
+        drop(conn);
+
+        for (cid, line) in [
+            (
+                "desk-main-1",
+                r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T09:00:00Z","model":"gemini-4-neon-xhigh","input_tokens":100,"cache_read_tokens":500,"output_tokens":40}"#,
+            ),
+            (
+                "desk-untitled-2",
+                r#"{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-06T08:00:00Z","content":"<USER_REQUEST>\n帮我看下 sk-1234567890abcdefghijklmnop 的配置\n</USER_REQUEST>"}"#,
+            ),
+            (
+                "desk-sub-1",
+                r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T09:05:00Z","input_tokens":20,"output_tokens":5}"#,
+            ),
+            (
+                "cli-row-1",
+                r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T07:00:00Z","input_tokens":10,"output_tokens":2}"#,
+            ),
+        ] {
+            let logs = desktop_root
+                .join("brain")
+                .join(cid)
+                .join(".system_generated/logs");
+            fs::create_dir_all(&logs).unwrap();
+            fs::write(logs.join("transcript_full.jsonl"), format!("{line}\n")).unwrap();
+        }
+
+        // CLI 模式照旧过滤全部桌面行，确保桌面客户端对话绝不混进侧栏/对话管理
+        let cli_meta = agy_load_meta_map(&desktop_root);
+        assert!(cli_meta.get("desk-main-1").is_some_and(|e| e.excluded));
+
+        // 桌面用量模式只收顶层桌面会话（跳过子智能体与 CLI 行），且 worktree 路径归并回主仓 + 工作区名
+        let desk_meta = agy_load_meta_map_scoped(&desktop_root, true);
+        let worktrees = vec![crate::workspaces::WorktreeRow {
+            id: "wt-1".into(),
+            name: "lit-notes".into(),
+            repo_path: "/tmp/repo".into(),
+            worktree_path: "/tmp/repo/wt/lit-notes".into(),
+            branch: "mesa/lit-notes".into(),
+            base_branch: "main".into(),
+        }];
+        let sessions = agy_desktop_usage_sessions_at(&desktop_root, &worktrees, &desk_meta);
+        let ids: Vec<&str> = sessions.iter().map(|s| s.session_id.as_str()).collect();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert!(ids.contains(&"desk-main-1"));
+        assert!(ids.contains(&"desk-untitled-2"));
+
+        let main = sessions.iter().find(|s| s.session_id == "desk-main-1").unwrap();
+        assert_eq!(main.project_path, "/tmp/repo");
+        assert_eq!(main.workspace.as_deref(), Some("lit-notes"));
+
+        assert_eq!(
+            agy_desktop_title_for_at(&desktop_root, &desk_meta, "desk-main-1").as_deref(),
+            Some("Mesa新对话UI设计")
+        );
+        let fallback_title =
+            agy_desktop_title_for_at(&desktop_root, &desk_meta, "desk-untitled-2").unwrap();
+        assert!(fallback_title.contains("帮我看下"), "{fallback_title}");
+        assert!(!fallback_title.contains("sk-1234567890"), "标题出站前必须脱敏: {fallback_title}");
+        assert!(agy_desktop_title_for_at(&desktop_root, &desk_meta, "desk-sub-1").is_none());
     }
 }

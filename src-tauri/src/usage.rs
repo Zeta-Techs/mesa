@@ -1733,6 +1733,70 @@ fn parse_seen_key(key: &str) -> Option<(String, String)> {
     Some((agent.to_string(), sid.to_string()))
 }
 
+/// 将 Antigravity 桌面客户端（`~/.gemini/antigravity/`）会话增量并入 `usage_daily`（`agent="agy"`, `official=1`）：
+/// - 跳过已由 CLI 扫描收进的 `session_id`，防重复记账
+/// - 以 `seen:agy:<cid>:desktop` 与文件 `(mtime, size, project, workspace)` 标记做增量跳过
+/// - 官方订阅客户端统一记 `official = true`（算进 Token / 活跃度 / 模型与项目分布，不虚增 API 花费）
+fn index_agy_desktop_sessions(
+    conn: &Connection,
+    seen: &mut HashSet<String>,
+    cli_agy_cids: &HashSet<String>,
+    desktop_sessions: &[crate::sessions::AgyDesktopUsageSession],
+) -> Result<usize, String> {
+    let mut indexed = 0usize;
+    for d in desktop_sessions {
+        if cli_agy_cids.contains(&d.session_id) {
+            continue;
+        }
+        let key = format!("seen:agy:{}:desktop", d.session_id);
+        seen.insert(key.clone());
+        let marker = format!("{}|desktop", d.marker);
+        if meta_get(conn, &key).as_deref() == Some(marker.as_str()) {
+            continue;
+        }
+        let mut events = extract_file_events("agy", &d.file_path, Some(&d.session_id));
+        for event in &mut events {
+            event.source = SOURCE_CLI.into();
+            event.internal = false;
+            event.official = true;
+        }
+        conn.execute(
+            "DELETE FROM usage_daily WHERE agent='agy' AND session_id=?1",
+            params![d.session_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let contrib = SessionContrib {
+            agent: "agy".into(),
+            session_id: d.session_id.clone(),
+            project_path: d.project_path.clone(),
+            workspace: d.workspace.clone().unwrap_or_default(),
+            events,
+        };
+        for row in aggregate(&[contrib]) {
+            conn.execute(
+                "INSERT INTO usage_daily(day, agent, model, project_path, session_id,
+                                        input, output, cache_read, cache_write, cache_write_1h, source, internal, workspace, official)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 ON CONFLICT(day, agent, model, project_path, session_id) DO UPDATE SET
+                   input=input+excluded.input, output=output+excluded.output,
+                   cache_read=cache_read+excluded.cache_read, cache_write=cache_write+excluded.cache_write,
+                   cache_write_1h=cache_write_1h+excluded.cache_write_1h,
+                   source=excluded.source, internal=excluded.internal, workspace=excluded.workspace,
+                   official=excluded.official",
+                params![
+                    row.day, row.agent, row.model, row.project_path, row.session_id,
+                    row.input as i64, row.output as i64, row.cache_read as i64, row.cache_write as i64,
+                    row.cache_write_1h as i64, row.source, i64::from(row.internal), row.workspace, i64::from(row.official),
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        meta_set(conn, &key, &marker);
+        indexed += 1;
+    }
+    Ok(indexed)
+}
+
 fn rebuild_impl() -> Result<UsageBuildResult, String> {
     let conn = usage_db()?;
     prune_stale_provenance(&conn);
@@ -1744,7 +1808,11 @@ fn rebuild_impl() -> Result<UsageBuildResult, String> {
     let scan = crate::sessions::scan_sessions();
     let mut indexed = 0usize;
     let mut seen: HashSet<String> = HashSet::new();
+    let mut cli_agy_cids: HashSet<String> = HashSet::new();
     for s in scan.sessions.iter().chain(&scan.hidden_members) {
+        if s.agent == "agy" {
+            cli_agy_cids.insert(s.session_id.clone());
+        }
         let key = seen_key(s);
         seen.insert(key.clone());
         // 快照补出的会话（alive=false）file_path 指向快照，内容稳定；
@@ -1840,6 +1908,14 @@ fn rebuild_impl() -> Result<UsageBuildResult, String> {
         meta_set(&conn, &key, &marker);
         indexed += 1;
     }
+    // Antigravity 桌面客户端（~/.gemini/antigravity/）：仅只读并入用量统计（归入 agent="agy" 且标官方订阅不计额外 API 花费），
+    // 不进入 scan_sessions() 以免混进侧栏/对话管理列表。
+    indexed += index_agy_desktop_sessions(
+        &conn,
+        &mut seen,
+        &cli_agy_cids,
+        &crate::sessions::agy_desktop_usage_sessions(),
+    )?;
     // 已消失的会话：只撤「已索引」标记，**用量行留作历史账**（2026-10-17 用户拍板）。
     // 会话文件会被 CLI 自己清掉（Claude Code 默认只留 30 天）或被 Mesa 的内部对话保留期清理
     // 删掉；原先这里连行一起删，用量页的 Claude Code 历史永远只剩最近 30 天。
@@ -3634,10 +3710,34 @@ fn usage_day_detail_from(
     }
     main_rows.sort_by(|a, b| b.0.cmp(&a.0));
     internal_rows.sort_by(|a, b| b.0.cmp(&a.0));
-    let mut sessions: Vec<UsageDaySessionDto> = main_rows
+    // 先取 custom_title；若当日含缺标题的 agy 行，再懒查桌面客户端摘要库/首句标题（避免热力图抽屉只露出短 ID）
+    let mut top_rows: Vec<((u64, String, String), SessionAgg, Option<String>)> = main_rows
         .into_iter()
         .chain(internal_rows)
-        .map(|((tokens, agent, sid), agg)| {
+        .take(LIST_CAP)
+        .map(|(k, agg)| {
+            let custom = session_custom_title(conn, &k.1, &k.2);
+            (k, agg, custom)
+        })
+        .collect();
+    let missing_agy_ids: Vec<String> = top_rows
+        .iter()
+        .filter(|((_, agent, _), _, title)| agent == "agy" && title.is_none())
+        .map(|((_, _, sid), _, _)| sid.clone())
+        .collect();
+    if !missing_agy_ids.is_empty() {
+        let desktop_titles = crate::sessions::agy_desktop_titles_for(&missing_agy_ids);
+        for ((_, agent, sid), _, title) in &mut top_rows {
+            if agent == "agy" && title.is_none() {
+                if let Some(found) = desktop_titles.get(sid) {
+                    *title = Some(found.clone());
+                }
+            }
+        }
+    }
+    let sessions: Vec<UsageDaySessionDto> = top_rows
+        .into_iter()
+        .map(|((tokens, agent, sid), agg, title)| {
             let (cost_usd, cost_partial) = if agg.internal || agg.official {
                 (None, false)
             } else {
@@ -3648,7 +3748,7 @@ fn usage_day_detail_from(
                 bucket.cost(table)
             };
             UsageDaySessionDto {
-                title: session_custom_title(conn, &agent, &sid),
+                title,
                 agent,
                 session_id: sid,
                 project_path: agg.project,
@@ -3660,7 +3760,6 @@ fn usage_day_detail_from(
             }
         })
         .collect();
-    sessions.truncate(LIST_CAP);
 
     let (cost_usd, cost_partial) = billed_day.cost(table);
     Ok(UsageDayDetailDto {
@@ -4099,6 +4198,96 @@ mod agy_usage_tests {
         assert_eq!(byom[0].model, "");
         fill_agy_launch_model(&mut byom, Some(&"mesa/e2e-picked".to_string()));
         assert_eq!(byom[0].model, "e2e-picked");
+    }
+
+    #[test]
+    fn agy_desktop_usage_indexes_incrementally_as_official_and_skips_cli_overlap() {
+        let dir = std::env::temp_dir().join(format!(
+            "mesa-agy-desk-usage-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let transcript = dir.join("transcript_full.jsonl");
+        std::fs::write(
+            &transcript,
+            concat!(
+                r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T06:14:37Z","model":"gemini-4-neon-xhigh","input_tokens":24536,"cache_read_tokens":10000,"output_tokens":1403}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_usage_schema(&conn).unwrap();
+
+        let desk = vec![
+            crate::sessions::AgyDesktopUsageSession {
+                session_id: "desk-1".into(),
+                file_path: transcript.clone(),
+                project_path: "/tmp/proj".into(),
+                workspace: Some("ws-a".into()),
+                marker: "100:120|/tmp/proj|ws-a".into(),
+            },
+            crate::sessions::AgyDesktopUsageSession {
+                session_id: "cli-dup".into(),
+                file_path: transcript.clone(),
+                project_path: "/tmp/proj".into(),
+                workspace: None,
+                marker: "100:120|/tmp/proj|".into(),
+            },
+        ];
+        let cli_cids: HashSet<String> = ["cli-dup".to_string()].into_iter().collect();
+        let mut seen = HashSet::new();
+
+        // 首次入库：仅处理 desk-1（跳过 cli-dup），并标记 official=1（官方订阅不计额外花费）
+        let n1 = index_agy_desktop_sessions(&conn, &mut seen, &cli_cids, &desk).unwrap();
+        assert_eq!(n1, 1);
+        assert!(seen.contains("seen:agy:desk-1:desktop"));
+        assert_eq!(
+            parse_seen_key("seen:agy:desk-1:desktop"),
+            Some(("agy".into(), "desk-1".into()))
+        );
+
+        let row: (String, String, i64, i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT day, model, input, output, cache_read, official, internal FROM usage_daily WHERE agent='agy' AND session_id='desk-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("2026-12-06".into(), "gemini-4-neon-xhigh".into(), 24536, 1403, 10000, 1, 0));
+
+        // 标记未变：O(1) 跳过不重解析
+        let n2 = index_agy_desktop_sessions(&conn, &mut seen, &cli_cids, &desk).unwrap();
+        assert_eq!(n2, 0);
+
+        // 追加新回合且标记变化：先删旧行再重入，不翻倍
+        std::fs::write(
+            &transcript,
+            concat!(
+                r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T06:14:37Z","model":"gemini-4-neon-xhigh","input_tokens":24536,"cache_read_tokens":10000,"output_tokens":1403}"#,
+                "\n",
+                r#"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T06:16:00Z","model":"gemini-4-neon-xhigh","input_tokens":1000,"cache_read_tokens":2000,"output_tokens":200}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let mut desk_updated = desk.clone();
+        desk_updated[0].marker = "200:260|/tmp/proj|ws-a".into();
+        let n3 = index_agy_desktop_sessions(&conn, &mut seen, &cli_cids, &desk_updated).unwrap();
+        assert_eq!(n3, 1);
+
+        let (inp, outp, cr): (i64, i64, i64) = conn
+            .query_row(
+                "SELECT input, output, cache_read FROM usage_daily WHERE agent='agy' AND session_id='desk-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((inp, outp, cr), (25536, 1603, 12000));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
