@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Lock, PauseCircle, PlayCircle, ShieldCheck } from "lucide-react";
+import { ChevronDown, Lock, PauseCircle, PlayCircle, ShieldCheck } from "lucide-react";
 import {
   DELEGATION_HARD_CAPS_LINE,
   DELEGATION_ITEMS,
@@ -18,13 +18,17 @@ import { compactPrimaryActionClass, secondaryActionClass } from "./PageFrame";
  */
 export default function DelegationSettings({
   projectRoot,
+  collapsible = false,
   onChanged,
 }: {
   projectRoot: string;
+  /** 是否默认收成一行状态条，点「展开调整」后再展开完整清单 */
+  collapsible?: boolean;
   onChanged?: () => void;
 }) {
   const [cfg, setCfg] = useState<DelegationConfigDto | null>(null);
   const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(!collapsible);
 
   const load = useCallback(async () => {
     try {
@@ -94,34 +98,42 @@ export default function DelegationSettings({
   const defaultAuto = DELEGATION_ITEMS.filter((i) => i.tier === "default_auto");
   const optIn = DELEGATION_ITEMS.filter((i) => i.tier === "opt_in");
   const alwaysAsk = DELEGATION_ITEMS.filter((i) => i.tier === "always_ask");
+  const showBody = !collapsible || expanded;
 
   return (
     <section
       aria-label="负责人授权清单"
-      className="mt-8 rounded-xl border border-hairline p-4 text-xs"
+      className="mt-6 rounded-xl border border-hairline px-4 py-3 text-xs"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-hairline pb-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <ShieldCheck size={14} strokeWidth={1.8} className="text-cta" aria-hidden="true" />
-            <h3 className="text-sm font-semibold text-l1">负责人授权清单</h3>
-            {!cfg.configured && (
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 ${
+          showBody ? "border-b border-hairline pb-3" : ""
+        }`}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <ShieldCheck size={14} strokeWidth={1.8} className="shrink-0 text-cta" aria-hidden="true" />
+            <h3 className="text-sm font-medium text-l1">负责人授权清单</h3>
+            {!cfg.configured ? (
               <span className="rounded-full bg-inset px-2 py-0.5 text-micro text-l3">
                 未开启 · 当前全部手动
               </span>
-            )}
-            {cfg.configured && cfg.paused && (
+            ) : cfg.paused ? (
               <span className="rounded-full bg-warn-bg px-2 py-0.5 text-micro font-medium text-warn-text">
                 已暂停自动
               </span>
+            ) : (
+              <span className="rounded-full bg-inset px-2 py-0.5 text-micro text-l3">
+                已开启 · {cfg.autoAllowed.length} 项自动
+              </span>
             )}
           </div>
-          <p className="mt-1 text-micro text-l3">
-            由 Mesa 按步骤类型机械判定，不靠 AI 自报；任何改动进项目仍必须由你评审并点击「保存进项目」。
+          <p className="mt-0.5 text-micro text-l3">
+            由 Mesa 按步骤类型自动处理低风险小事；任何改动进项目仍必须由你评审并点击「保存进项目」。
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {!cfg.configured ? (
             <button
               type="button"
@@ -151,9 +163,28 @@ export default function DelegationSettings({
               )}
             </button>
           )}
+          {collapsible && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={expanded ? "收起负责人授权清单" : "展开负责人授权清单"}
+              onClick={() => setExpanded((v) => !v)}
+              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              <span>{expanded ? "收起" : "展开调整"}</span>
+              <ChevronDown
+                size={12}
+                strokeWidth={1.8}
+                className={`transition-transform ${expanded ? "rotate-180" : ""}`}
+                aria-hidden="true"
+              />
+            </button>
+          )}
         </div>
       </div>
 
+      {showBody && (
+        <>
       <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
         <div>
           <p className="mb-1.5 text-micro font-medium text-l3">
@@ -245,6 +276,8 @@ export default function DelegationSettings({
       <p className="mt-3 border-t border-hairline pt-2.5 text-micro text-l4">
         {DELEGATION_HARD_CAPS_LINE}
       </p>
+        </>
+      )}
     </section>
   );
 }

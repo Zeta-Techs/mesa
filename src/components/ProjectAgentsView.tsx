@@ -569,6 +569,8 @@ export default function ProjectAgentsView({
     return rows;
   }, [pipelineSteps, taskBindings]);
   const [expandedMembers, setExpandedMembers] = useState<Record<string, boolean>>({});
+  const [showSubTaskOverrides, setShowSubTaskOverrides] = useState(false);
+  const [moreEntriesOpen, setMoreEntriesOpen] = useState(false);
   const boundStepCount = stepRows.filter(
     (r) =>
       !r.stale &&
@@ -696,6 +698,28 @@ export default function ProjectAgentsView({
     [roster.rows],
   );
 
+  // 底部「更多入口模型」折叠栏计数：有单独指定或连接已删失效时一目了然，失效项默认自动展开
+  const workBinding = taskBindings[ASSISTANT_WORK_SLOT];
+  const moreCustomCount =
+    (showStepGroup && Boolean(workBinding) ? 1 : 0) +
+    (chatBinding ? 1 : 0) +
+    (discussBinding ? 1 : 0) +
+    (workMode === "research" && !chatOnly && readerBinding ? 1 : 0) +
+    schedules.filter((item) => Boolean(item.profileId)).length;
+  const moreStaleCount = schedules.filter(
+    (item) => Boolean(item.profileId) && !profiles.some((p) => p.id === item.profileId),
+  ).length;
+  const isMoreEntriesOpen = moreEntriesOpen || moreStaleCount > 0;
+  const moreEntriesSummary = [
+    showStepGroup ? "项目助手动手" : null,
+    "项目对话",
+    workMode === "research" ? "问 AI / 聊想法" : "问 AI",
+    workMode === "research" && !chatOnly ? "沉浸阅读对话" : null,
+    schedules.length > 0 ? `定时任务（${schedules.length}）` : null,
+  ]
+    .filter((item): item is string => Boolean(item))
+    .join("、");
+
   return (
     <section aria-label="本项目用哪家 Agent">
       <div className="mb-3 flex items-center justify-between gap-3">
@@ -748,18 +772,10 @@ export default function ProjectAgentsView({
                     <h3 className="text-base font-semibold text-l1">
                       {defaultRow.label}
                     </h3>
-                    <button
-                      type="button"
-                      disabled={saving}
-                      aria-pressed={true}
-                      aria-label={`取消 ${defaultRow.label} 的项目默认`}
-                      title="取消本项目默认，不改 Mesa 启动栏或 CLI 全局配置"
-                      onClick={() => void saveAgent("")}
-                      className="ccode-bound-pill inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 text-micro font-medium transition-opacity hover:opacity-85 disabled:opacity-50"
-                    >
+                    <span className="ccode-bound-pill inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 text-micro font-medium">
                       <Star size={11} fill="currentColor" aria-hidden="true" />
                       项目默认
-                    </button>
+                    </span>
                     {defaultSelectedProfile ? (
                       <>
                         <span className="min-w-0 truncate font-mono text-xs text-l2">
@@ -784,7 +800,7 @@ export default function ProjectAgentsView({
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {defaultRow.profiles.length > 0 && (
+                {defaultRow.profiles.length > 0 ? (
                   <DefaultModelMenu
                     key={defaultRow.agentId}
                     row={defaultRow}
@@ -794,8 +810,19 @@ export default function ProjectAgentsView({
                       void saveProfile(defaultRow.agentId, profileId, modelId)
                     }
                     onPreset={(effort, tier) => void savePreset(defaultRow.agentId, effort, tier)}
+                    onClearDefault={() => void saveAgent("")}
                     onAdd={() => setPage("profiles")}
                   />
+                ) : (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    aria-label={`取消 ${defaultRow.label} 的项目默认`}
+                    className={ghostActionClass}
+                    onClick={() => void saveAgent("")}
+                  >
+                    取消默认
+                  </button>
                 )}
                 <button
                   type="button"
@@ -901,12 +928,12 @@ export default function ProjectAgentsView({
 
       {!chatOnly && (
         <div className="mt-8">
-          <div className="mb-4">
+          <div className="mb-3">
             <SectionHeading
               title="项目助手"
               hint={
                 showStepGroup
-                  ? "项目页中间那段对话里答你、起草派活单的就是它；「动手」管不属于任何步骤的活。留空跟随项目默认。"
+                  ? "项目群中间对话里答你、帮你梳理和派活的就是它；留空跟随项目默认。"
                   : `项目页中间那段对话里答你、起草${workMode === "coding" ? "开工单" : "派活单"}的就是它。留空跟随项目默认。`
               }
             />
@@ -925,47 +952,12 @@ export default function ProjectAgentsView({
               agents={agents}
               defaultProfiles={defaultProfiles}
               presetMode="assistant"
-              note="推荐 Claude Code / Codex：持久只读 Agent，可自主查状态、读文件；其余按项目摘要作答"
+              note="推荐 Claude Code / Codex：能直接查项目文件和进度；其余按项目摘要作答"
               disabled={saving}
               onPick={(pid, mid) => void saveSlotBinding(ASSISTANT_BINDING_SLOT, pid, mid)}
               onClear={() => void saveSlotBinding(ASSISTANT_BINDING_SLOT, "", "")}
               onAdd={() => setPage("profiles")}
             />
-            {showStepGroup &&
-              (() => {
-                const workBinding = taskBindings[ASSISTANT_WORK_SLOT];
-                const workEffProfile =
-                  (workBinding?.profile
-                    ? profiles.find((p) => p.id === workBinding.profile)
-                    : null) ??
-                  (inherited.profileId
-                    ? profiles.find((p) => p.id === inherited.profileId)
-                    : null);
-                const workComplianceNote = unattendedComplianceNotice(workEffProfile);
-                return (
-                  <SlotCard
-                    label="项目助手 · 动手"
-                    tag={workBinding ? "已指定" : "跟随默认"}
-                    marked={Boolean(workBinding)}
-                    binding={workBinding}
-                    unboundAgentId={inherited.agentId}
-                    unboundProfileId={inherited.profileId}
-                    unboundLine={inherited.line}
-                    unboundDetail={inherited.detail}
-                    note={workComplianceNote ?? "用于不属于任何步骤的「助手的活」（隔离副本单路，同时最多 1 路）"}
-                    eligibleProfiles={stepSlotProfiles}
-                    agents={agents}
-                    defaultProfiles={defaultProfiles}
-                    presetMode="step"
-                    disabled={saving || stepSlotProfiles.length === 0}
-                    onPick={(pid, mid, eff, perm) =>
-                      void saveSlotBinding(ASSISTANT_WORK_SLOT, pid, mid, eff ?? null, perm ?? null)
-                    }
-                    onClear={() => void saveSlotBinding(ASSISTANT_WORK_SLOT, "", "")}
-                    onAdd={() => setPage("profiles")}
-                  />
-                );
-              })()}
           </ul>
         </div>
       )}
@@ -1004,15 +996,24 @@ export default function ProjectAgentsView({
       )}
       {showStepGroup && (
         <div className="mt-8">
-          <div className="mb-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <SectionHeading
               title="科研步骤成员"
               hint={`${stepGroupSummary(
                 (pipelineSteps ?? []).length,
                 boundStepCount,
                 staleStepCount,
-              )} · 按成员管连接，可展开给商量 / 分路 / 定时 / 研讨单独覆写`}
+              )} · 留空跟随项目默认`}
             />
+            <button
+              type="button"
+              aria-pressed={showSubTaskOverrides}
+              onClick={() => setShowSubTaskOverrides((v) => !v)}
+              className="shrink-0 text-micro text-l4 transition-colors hover:text-l1 hover:underline"
+              title="需要给某一步的私聊商量、分路执行、定时或研讨单独换模型时点此展开"
+            >
+              {showSubTaskOverrides ? "收起子任务细配" : "按子任务细配"}
+            </button>
           </div>
           <ul className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-2">
               {stepRows.map((row) => {
@@ -1046,7 +1047,13 @@ export default function ProjectAgentsView({
                 const legacyDiscussLabel = legacyDiscussProfile
                   ? `${AGENTS.find((a) => a.id === legacyDiscussProfile.agent)?.label ?? legacyDiscussProfile.agent} · ${legacyDiscussProfile.name}`
                   : null;
-                const caps = effAgentId ? memberCapabilityTags(effAgentId, scheduleCaps[effAgentId]) : [];
+                // 仅在所选连接不支持后台自动跑时才轻提示一句，平时不再每张卡重复贴 3 枚灰标签
+                const headlessWarning =
+                  effAgentId && headlessWriteBlocked(scheduleCaps[effAgentId]?.headlessWrite)
+                    ? "所选暂不支持后台自动跑，开工时会在终端打开"
+                    : undefined;
+                const showSubToggle =
+                  !row.stale && (showSubTaskOverrides || subBindings.length > 0 || isExpanded);
                 return (
                   <li key={row.slot} className="min-w-0 space-y-1.5">
                     <ul className="list-none">
@@ -1060,6 +1067,7 @@ export default function ProjectAgentsView({
                         unboundProfileId={row.stale ? null : inherited.profileId}
                         unboundLine={row.stale ? "绑定已失效，可清除" : inherited.line}
                         unboundDetail={row.stale ? "" : inherited.detail}
+                        note={headlessWarning}
                         eligibleProfiles={stepSlotProfiles}
                         agents={agents}
                         defaultProfiles={defaultProfiles}
@@ -1070,19 +1078,9 @@ export default function ProjectAgentsView({
                         onAdd={() => setPage("profiles")}
                       />
                     </ul>
-                    {!row.stale && (
+                    {showSubToggle && (
                       <div className="px-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-l4">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {caps.map((cap) => (
-                              <span
-                                key={cap}
-                                className="rounded bg-inset px-1.5 py-0.5 text-micro text-l3"
-                              >
-                                {cap}
-                              </span>
-                            ))}
-                          </div>
+                        <div className="flex items-center justify-end text-micro text-l4">
                           <button
                             type="button"
                             aria-expanded={isExpanded}
@@ -1173,46 +1171,6 @@ export default function ProjectAgentsView({
                 );
               })}
             </ul>
-          {/* P3 §9：审稿人（群里唯一不挂步骤的只读成员，仅限进程级只读四家 INSPECT_AGENTS） */}
-          <div className="mt-4">
-            <p className="mb-2 px-0.5 text-micro font-medium text-l3">
-              审稿人（只读，不挂步骤 · 仅限支持进程级只读的四家）
-            </p>
-            <ul className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-2">
-              {(() => {
-                const revBinding = taskBindings[REVIEWER_BINDING_SLOT];
-                const revProfiles = stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent));
-                const revInheritedOk = Boolean(inherited.agentId && isReviewerInspectAgent(inherited.agentId));
-                return (
-                  <SlotCard
-                    label="审稿人（只读）"
-                    tag={revBinding ? "已指定" : revInheritedOk ? "跟随默认" : "需绑定四家之一"}
-                    marked={Boolean(revBinding)}
-                    binding={revBinding}
-                    unboundAgentId={revInheritedOk ? inherited.agentId : null}
-                    unboundProfileId={revInheritedOk ? inherited.profileId : null}
-                    unboundLine={
-                      revInheritedOk
-                        ? inherited.line
-                        : "项目默认不支持只读看文件，未绑定时本轮不出场"
-                    }
-                    unboundDetail={revInheritedOk ? inherited.detail : "支持 Claude Code / Codex / Kimi / Grok"}
-                    eligibleProfiles={revProfiles}
-                    agents={agents}
-                    defaultProfiles={defaultProfiles}
-                    presetMode="discuss"
-                    disabled={saving || revProfiles.length === 0}
-                    onPick={(pid, mid, eff) =>
-                      void saveSlotBinding(REVIEWER_BINDING_SLOT, pid, mid, eff ?? null, null)
-                    }
-                    onClear={() => void saveSlotBinding(REVIEWER_BINDING_SLOT, "", "")}
-                    onAdd={() => setPage("profiles")}
-                  />
-                );
-              })()}
-            </ul>
-          </div>
-          <DelegationSettings projectRoot={project.path} />
         </div>
       )}
       {showGoals && (
@@ -1274,14 +1232,21 @@ export default function ProjectAgentsView({
           )}
         </div>
       )}
-      {/* P4 §17.6–17.7：专家（附录 C 第 79 条合称；上限 6 位 + 三种添加办法）。三期起三种团都有这一段：
-          编程、办公只请只读的（能动手的活走开工单 / 派活单），docs/design-team-project-shell.md §3 ⑥ */}
+      {/* 审稿人与额外专家（合并原拆开的「审稿人」与「专家」两块，减少视觉割裂） */}
       {!chatOnly && (
         <div className="mt-8">
-          <div className="mb-4 flex items-start justify-between gap-3">
+          <div className="mb-3 flex items-start justify-between gap-3">
             <SectionHeading
-              title={`专家（已添加 ${experts.length}/${MAX_PROJECT_EXPERTS} 位）`}
-              hint={expertsHint(workMode, showStepGroup)}
+              title={
+                showStepGroup
+                  ? "审稿人与额外专家"
+                  : `专家（已添加 ${experts.length}/${MAX_PROJECT_EXPERTS} 位）`
+              }
+              hint={
+                showStepGroup
+                  ? `不挂步骤的协作角色：审稿人专门查稿提意见，也可按需加最多 ${MAX_PROJECT_EXPERTS} 位额外专家（已加 ${experts.length} 位）。`
+                  : expertsHint(workMode, showStepGroup)
+              }
             />
             <button
               type="button"
@@ -1292,12 +1257,54 @@ export default function ProjectAgentsView({
               ＋ 添加专家
             </button>
           </div>
+          {showStepGroup && (
+            <ul className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-2">
+              {(() => {
+                const revBinding = taskBindings[REVIEWER_BINDING_SLOT];
+                const revProfiles = stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent));
+                const revInheritedOk = Boolean(inherited.agentId && isReviewerInspectAgent(inherited.agentId));
+                return (
+                  <SlotCard
+                    label="审稿人（只读）"
+                    tag={revBinding ? "已指定" : revInheritedOk ? "" : "需选四家之一"}
+                    marked={Boolean(revBinding)}
+                    binding={revBinding}
+                    unboundAgentId={revInheritedOk ? inherited.agentId : null}
+                    unboundProfileId={revInheritedOk ? inherited.profileId : null}
+                    unboundLine={
+                      revInheritedOk
+                        ? inherited.line
+                        : "项目默认不支持直接查稿，未指定时审稿不出场"
+                    }
+                    unboundDetail={revInheritedOk ? inherited.detail : "支持 Claude Code / Codex / Kimi / Grok"}
+                    note="专门查初稿和定稿提意见、不改文件（支持 Claude Code / Codex / Kimi / Grok）"
+                    eligibleProfiles={revProfiles}
+                    agents={agents}
+                    defaultProfiles={defaultProfiles}
+                    presetMode="discuss"
+                    disabled={saving || revProfiles.length === 0}
+                    onPick={(pid, mid, eff) =>
+                      void saveSlotBinding(REVIEWER_BINDING_SLOT, pid, mid, eff ?? null, null)
+                    }
+                    onClear={() => void saveSlotBinding(REVIEWER_BINDING_SLOT, "", "")}
+                    onAdd={() => setPage("profiles")}
+                  />
+                );
+              })()}
+            </ul>
+          )}
           {experts.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-hairline px-3 py-2.5 text-micro text-l4">
-              还没有添加专家；点右上角「＋ 添加专家」可从内置挑选、导入 .claude/agents/*.md 或自定义填写。
-            </p>
+            showStepGroup ? (
+              <p className="mt-2 px-1 text-micro text-l4">
+                如需在步骤之外请额外顾问或专员，点右上角「＋ 添加专家」。
+              </p>
+            ) : (
+              <p className="rounded-xl border border-dashed border-hairline px-3 py-2.5 text-micro text-l4">
+                还没有添加专家；点右上角「＋ 添加专家」可从内置挑选、导入 .claude/agents/*.md 或自定义填写。
+              </p>
+            )
           ) : (
-            <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            <ul className={`grid grid-cols-1 gap-2 md:grid-cols-2 ${showStepGroup ? "mt-2.5" : ""}`}>
               {experts.map((exp) => {
                 const slot = expertSlotKey(exp.id);
                 const expBinding = taskBindings[slot];
@@ -1327,7 +1334,7 @@ export default function ProjectAgentsView({
                         <ul className="list-none">
                           <SlotCard
                             label={`${exp.name} · 动手连接`}
-                            tag={expBinding ? "已指定" : "跟随默认"}
+                            tag={expBinding ? "已指定" : ""}
                             marked={Boolean(expBinding)}
                             binding={expBinding}
                             unboundAgentId={inherited.agentId}
@@ -1383,121 +1390,199 @@ export default function ProjectAgentsView({
           />
         </div>
       )}
-      <div className="mt-8">
-        <div className="mb-4">
-          <SectionHeading title="其他用途" hint="留空跟随项目默认；可一并预设思考强度与权限。" />
-        </div>
-        <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2">
-          <SlotCard
-            label="项目对话"
-            tag={chatBinding ? "已指定" : ""}
-            marked={Boolean(chatBinding)}
-            binding={chatBinding}
-            unboundAgentId={inherited.agentId}
-            unboundProfileId={inherited.profileId}
-            unboundLine={inherited.line}
-            unboundDetail={inherited.detail}
-            eligibleProfiles={chatSlotProfiles}
-            agents={agents}
-            defaultProfiles={defaultProfiles}
-            presetMode="chat"
-            disabled={saving}
-            onPick={(pid, mid, eff, perm) => void saveSlotBinding(CHAT_BINDING_SLOT, pid, mid, eff, perm)}
-            onClear={() => void saveSlotBinding(CHAT_BINDING_SLOT, "", "")}
-            onAdd={() => setPage("profiles")}
-          />
-          <SlotCard
-            label={workMode === "research" ? "问 AI / 聊想法" : "问 AI"}
-            tag={discussBinding ? "已指定" : ""}
-            marked={Boolean(discussBinding)}
-            binding={discussBinding}
-            unboundAgentId={inherited.agentId}
-            unboundProfileId={inherited.profileId}
-            unboundLine={inherited.line}
-            unboundDetail={inherited.detail}
-            eligibleProfiles={discussSlotProfiles}
-            agents={agents}
-            defaultProfiles={defaultProfiles}
-            presetMode="discuss"
-            disabled={saving}
-            onPick={(pid, mid, eff) => void saveSlotBinding(DISCUSS_BINDING_SLOT, pid, mid, eff, null)}
-            onClear={() => void saveSlotBinding(DISCUSS_BINDING_SLOT, "", "")}
-            onAdd={() => setPage("profiles")}
-          />
-          {workMode === "research" && !chatOnly && (
-            <SlotCard
-              label="沉浸阅读对话"
-              tag={readerBinding ? "已指定" : ""}
-              marked={Boolean(readerBinding)}
-              binding={readerBinding}
-              unboundAgentId={inherited.agentId}
-              unboundProfileId={inherited.profileId}
-              unboundLine={inherited.line}
-              unboundDetail={inherited.detail}
-              eligibleProfiles={readerSlotProfiles}
-              agents={agents}
-              defaultProfiles={defaultProfiles}
-              presetMode="chat"
-              disabled={saving}
-              onPick={(pid, mid, eff, perm) => void saveSlotBinding(READER_BINDING_SLOT, pid, mid, eff, perm)}
-              onClear={() => void saveSlotBinding(READER_BINDING_SLOT, "", "")}
-              onAdd={() => setPage("profiles")}
-            />
-          )}
-        </ul>
-      </div>
-      {schedules.length > 0 && (
-        <div className="mt-8">
-          <div className="mb-4">
-            <SectionHeading
-              title="定时任务"
-              hint="每条任务可以单独指定连接；不指定就跟随项目默认。和定时任务页改的是同一份。"
-            />
+
+      {/* 底部折叠栏 1：自动协作规则（默认收成一行状态条，按需展开调整） */}
+      {showStepGroup && <DelegationSettings projectRoot={project.path} collapsible />}
+
+      {/* 底部折叠栏 2：更多入口模型（低频入口统一收纳，已有失效项自动展开不隐藏） */}
+      <section
+        aria-label="更多入口模型"
+        className="mt-4 rounded-xl border border-hairline px-4 py-3 text-xs"
+      >
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 ${
+            isMoreEntriesOpen ? "border-b border-hairline pb-3" : ""
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="text-sm font-medium text-l1">更多入口模型</h3>
+              {moreStaleCount > 0 ? (
+                <span className="rounded-full bg-warn-bg px-2 py-0.5 text-micro font-medium text-warn-text">
+                  {moreStaleCount} 项失效
+                </span>
+              ) : moreCustomCount > 0 ? (
+                <span className="rounded-full bg-inset px-2 py-0.5 text-micro text-l3">
+                  已单独指定 {moreCustomCount} 项
+                </span>
+              ) : (
+                <span className="text-micro text-l4">默认全部跟随项目默认</span>
+              )}
+            </div>
+            <p className="mt-0.5 truncate text-micro text-l3">{moreEntriesSummary}</p>
           </div>
-          <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2">
-            {schedules.map((item) => {
-              // W2b 读侧坏行：钉住的连接已删——执行侧 fail-loud（留失败 Run），界面
-              // 如实标失效给重绑入口，不再显示拍平清单第一条当「已指定」
-              const schedStale =
-                Boolean(item.profileId) &&
-                !profiles.some((p) => p.id === item.profileId);
-              return (
+          <button
+            type="button"
+            aria-expanded={isMoreEntriesOpen}
+            aria-label={isMoreEntriesOpen ? "收起更多入口模型" : "展开更多入口模型"}
+            onClick={() => setMoreEntriesOpen((v) => !v)}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+          >
+            <span>{isMoreEntriesOpen ? "收起" : "展开调整"}</span>
+            <ChevronDown
+              size={12}
+              strokeWidth={1.8}
+              className={`transition-transform ${isMoreEntriesOpen ? "rotate-180" : ""}`}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+
+        {isMoreEntriesOpen && (
+          <div className="mt-3 space-y-4">
+            <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2">
+              {showStepGroup &&
+                (() => {
+                  const workEffProfile =
+                    (workBinding?.profile
+                      ? profiles.find((p) => p.id === workBinding.profile)
+                      : null) ??
+                    (inherited.profileId
+                      ? profiles.find((p) => p.id === inherited.profileId)
+                      : null);
+                  const workComplianceNote = unattendedComplianceNotice(workEffProfile);
+                  return (
+                    <SlotCard
+                      label="项目助手 · 动手"
+                      tag={workBinding ? "已指定" : ""}
+                      marked={Boolean(workBinding)}
+                      binding={workBinding}
+                      unboundAgentId={inherited.agentId}
+                      unboundProfileId={inherited.profileId}
+                      unboundLine={inherited.line}
+                      unboundDetail={inherited.detail}
+                      note={workComplianceNote ?? "处理不属于任何步骤的零星小活，留空跟随项目默认"}
+                      eligibleProfiles={stepSlotProfiles}
+                      agents={agents}
+                      defaultProfiles={defaultProfiles}
+                      presetMode="step"
+                      disabled={saving || stepSlotProfiles.length === 0}
+                      onPick={(pid, mid, eff, perm) =>
+                        void saveSlotBinding(ASSISTANT_WORK_SLOT, pid, mid, eff ?? null, perm ?? null)
+                      }
+                      onClear={() => void saveSlotBinding(ASSISTANT_WORK_SLOT, "", "")}
+                      onAdd={() => setPage("profiles")}
+                    />
+                  );
+                })()}
               <SlotCard
-                key={item.id}
-                label={item.name}
-                tag={!item.enabled
-                  // 与定时任务页同口径（ScheduleSection）：连续失败被系统停下才叫「已自动暂停」，人手关的叫「已停用」
-                  ? item.pausedReason ? "已自动暂停" : "已停用"
-                  : schedStale
-                    ? "已失效"
-                    : item.profileId
-                      ? "已指定"
-                      : scheduleFallback.tag}
-                marked={Boolean(item.profileId) && item.enabled && !schedStale}
-                stale={schedStale}
-                binding={
-                  item.profileId && !schedStale
-                    ? { profile: item.profileId, model: item.model }
-                    : undefined
-                }
-                unboundAgentId={schedStale ? null : scheduleFallback.agentId}
-                unboundProfileId={schedStale ? null : inherited.profileId}
-                unboundLine={schedStale ? "连接已删除，下次运行会失败；可换绑或改回跟随项目默认" : scheduleFallback.line}
-                unboundDetail={schedStale ? "" : scheduleFallback.detail}
-                defaultOptionLabel={scheduleFallback.option}
-                eligibleProfiles={scheduleProfiles}
+                label="项目对话"
+                tag={chatBinding ? "已指定" : ""}
+                marked={Boolean(chatBinding)}
+                binding={chatBinding}
+                unboundAgentId={inherited.agentId}
+                unboundProfileId={inherited.profileId}
+                unboundLine={inherited.line}
+                unboundDetail={inherited.detail}
+                eligibleProfiles={chatSlotProfiles}
                 agents={agents}
                 defaultProfiles={defaultProfiles}
-                presetMode="none"
-                disabled={saving || scheduleProfiles.length === 0}
-                onPick={(pid, mid) => void saveScheduleLaunch(item, pid, mid)}
-                onClear={() => void saveScheduleLaunch(item, "", "")}
+                presetMode="chat"
+                disabled={saving}
+                onPick={(pid, mid, eff, perm) => void saveSlotBinding(CHAT_BINDING_SLOT, pid, mid, eff, perm)}
+                onClear={() => void saveSlotBinding(CHAT_BINDING_SLOT, "", "")}
                 onAdd={() => setPage("profiles")}
               />
-            ) })}
-          </ul>
-        </div>
-      )}
+              <SlotCard
+                label={workMode === "research" ? "问 AI / 聊想法" : "问 AI"}
+                tag={discussBinding ? "已指定" : ""}
+                marked={Boolean(discussBinding)}
+                binding={discussBinding}
+                unboundAgentId={inherited.agentId}
+                unboundProfileId={inherited.profileId}
+                unboundLine={inherited.line}
+                unboundDetail={inherited.detail}
+                eligibleProfiles={discussSlotProfiles}
+                agents={agents}
+                defaultProfiles={defaultProfiles}
+                presetMode="discuss"
+                disabled={saving}
+                onPick={(pid, mid, eff) => void saveSlotBinding(DISCUSS_BINDING_SLOT, pid, mid, eff, null)}
+                onClear={() => void saveSlotBinding(DISCUSS_BINDING_SLOT, "", "")}
+                onAdd={() => setPage("profiles")}
+              />
+              {workMode === "research" && !chatOnly && (
+                <SlotCard
+                  label="沉浸阅读对话"
+                  tag={readerBinding ? "已指定" : ""}
+                  marked={Boolean(readerBinding)}
+                  binding={readerBinding}
+                  unboundAgentId={inherited.agentId}
+                  unboundProfileId={inherited.profileId}
+                  unboundLine={inherited.line}
+                  unboundDetail={inherited.detail}
+                  eligibleProfiles={readerSlotProfiles}
+                  agents={agents}
+                  defaultProfiles={defaultProfiles}
+                  presetMode="chat"
+                  disabled={saving}
+                  onPick={(pid, mid, eff, perm) => void saveSlotBinding(READER_BINDING_SLOT, pid, mid, eff, perm)}
+                  onClear={() => void saveSlotBinding(READER_BINDING_SLOT, "", "")}
+                  onAdd={() => setPage("profiles")}
+                />
+              )}
+            </ul>
+
+            {schedules.length > 0 && (
+              <div className="border-t border-hairline pt-3">
+                <p className="mb-2 text-micro font-medium text-l3">
+                  定时任务（不指定就跟随项目默认，和定时任务页改的是同一份）
+                </p>
+                <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2">
+                  {schedules.map((item) => {
+                    const schedStale =
+                      Boolean(item.profileId) &&
+                      !profiles.some((p) => p.id === item.profileId);
+                    return (
+                      <SlotCard
+                        key={item.id}
+                        label={item.name}
+                        tag={!item.enabled
+                          ? item.pausedReason ? "已自动暂停" : "已停用"
+                          : schedStale
+                            ? "已失效"
+                            : item.profileId
+                              ? "已指定"
+                              : scheduleFallback.tag}
+                        marked={Boolean(item.profileId) && item.enabled && !schedStale}
+                        stale={schedStale}
+                        binding={
+                          item.profileId && !schedStale
+                            ? { profile: item.profileId, model: item.model }
+                            : undefined
+                        }
+                        unboundAgentId={schedStale ? null : scheduleFallback.agentId}
+                        unboundProfileId={schedStale ? null : inherited.profileId}
+                        unboundLine={schedStale ? "连接已删除，下次运行会失败；可换绑或改回跟随项目默认" : scheduleFallback.line}
+                        unboundDetail={schedStale ? "" : scheduleFallback.detail}
+                        defaultOptionLabel={scheduleFallback.option}
+                        eligibleProfiles={scheduleProfiles}
+                        agents={agents}
+                        defaultProfiles={defaultProfiles}
+                        presetMode="none"
+                        disabled={saving || scheduleProfiles.length === 0}
+                        onPick={(pid, mid) => void saveScheduleLaunch(item, pid, mid)}
+                        onClear={() => void saveScheduleLaunch(item, "", "")}
+                        onAdd={() => setPage("profiles")}
+                      />
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
       {workMode !== "research" &&
         Object.keys(taskBindings).some(
           (slot) => slot === READER_BINDING_SLOT || slot.startsWith("step:"),
@@ -1589,25 +1674,6 @@ export default function ProjectAgentsView({
       )}
     </section>
   );
-}
-
-const NATIVE_READONLY_INSPECT_AGENTS = new Set(["claude-code", "codex", "kimi", "grok"]);
-
-function memberCapabilityTags(
-  agentId: string,
-  cap: AgentCapabilitiesDto | undefined,
-): string[] {
-  const tags: string[] = [];
-  if (!headlessWriteBlocked(cap?.headlessWrite)) {
-    tags.push("可后台跑");
-  }
-  if (NATIVE_READONLY_INSPECT_AGENTS.has(agentId)) {
-    tags.push("可只读查项目");
-  } else {
-    tags.push("按记录回答");
-  }
-  tags.push("可问一句");
-  return tags;
 }
 
 function expertsHint(workMode: string, specialists: boolean): string {
@@ -2585,6 +2651,7 @@ function DefaultModelMenu({
   disabled,
   onPick,
   onPreset,
+  onClearDefault,
   onAdd,
 }: {
   row: ProjectAgentRow;
@@ -2592,6 +2659,7 @@ function DefaultModelMenu({
   disabled: boolean;
   onPick: (profileId: string, modelId: string) => void;
   onPreset: (effort: string | null, permissionTier: BindingPermissionTier | null) => void;
+  onClearDefault: () => void;
   onAdd: () => void;
 }) {
   const agents = useAppStore((state) => state.agents ?? EMPTY_AGENTS);
@@ -2749,16 +2817,31 @@ function DefaultModelMenu({
           </p>
 
           <div className="mx-1 my-1 h-px shrink-0 bg-hairline" />
-          <button
-            type="button"
-            className="flex h-7 w-full shrink-0 items-center rounded-lg px-2.5 text-left text-xs text-l4 hover:bg-hover hover:text-l1"
-            onClick={() => {
-              setOpen(false);
-              onAdd();
-            }}
-          >
-            去连接页添加
-          </button>
+          <div className="flex shrink-0 items-center justify-between gap-2">
+            <button
+              type="button"
+              className="flex h-7 items-center rounded-lg px-2.5 text-left text-xs text-l4 hover:bg-hover hover:text-l1"
+              onClick={() => {
+                setOpen(false);
+                onAdd();
+              }}
+            >
+              去连接页添加
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={`取消 ${row.label} 的项目默认`}
+              title="取消本项目默认，之后开对话或开工时再选"
+              className="flex h-7 items-center rounded-lg px-2.5 text-right text-xs text-l4 hover:bg-hover hover:text-l1 disabled:opacity-50"
+              onClick={() => {
+                setOpen(false);
+                onClearDefault();
+              }}
+            >
+              取消默认
+            </button>
+          </div>
         </div>
       )}
     </div>

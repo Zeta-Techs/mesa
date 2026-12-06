@@ -159,7 +159,8 @@ test("本项目默认聚光灯卡置顶展示当前连接与模型，其余家�
     assert.match(spotlight.textContent!, /Codex-GPT-6 \/ gpt-6-astra/);
     assert.match(spotlight.textContent!, /切换默认到：/);
     assert.equal(view.button("更换 Codex 的项目连接").textContent?.trim(), "换默认模型");
-    assert.equal(view.button("取消 Codex 的项目默认").getAttribute("aria-pressed"), "true");
+    assert.match(spotlight.textContent!, /项目默认/);
+    assert.equal(view.host.querySelector('[aria-label="取消 Codex 的项目默认"]'), null, "「项目默认」标为纯展示徽章，防误点取消");
     // 其余 ≤5 家收在底部单行精简胶囊：胶囊内只写 Agent 名（不再塞模型串造成杂乱），连接与模型放在悬停说明
     assert.equal(view.button("将 Qwen Code 设为项目默认").textContent?.trim(), "Qwen Code");
     assert.match(view.button("将 Qwen Code 设为项目默认").getAttribute("title") ?? "", /CLI \/ CLI 默认/);
@@ -217,12 +218,12 @@ test("默认 Agent 的设置和取消仅调用项目接口，不改变各家的�
     assert.deepEqual(view.calls, [{
       command: "set_project_default_agent", args: { projectRoot: "/project", agent: "gemini" },
     }]);
-    assert.equal(view.host.querySelectorAll('[aria-pressed="true"]').length, 1);
-    assert.equal(view.button("取消 Gemini CLI 的项目默认").textContent, "项目默认");
+    assert.match(view.host.querySelector('[aria-label="项目 Agent 名册"]')!.textContent!, /Gemini CLI.*项目默认/);
     assert.deepEqual(view.changes.at(-1)!.defaultProfiles, { codex: "codex-a", gemini: "gemini-a" });
+    await view.click("更换 Gemini CLI 的项目连接");
     await view.click("取消 Gemini CLI 的项目默认");
-    assert.equal(view.host.querySelectorAll('[aria-pressed="true"]').length, 0);
-    assert.deepEqual(view.calls.at(-1), {
+    assert.equal(view.host.querySelector('[aria-label="项目 Agent 名册"] .ccode-bound-pill'), null);
+    assert.deepEqual(writes(view.calls).at(-1), {
       command: "set_project_default_agent", args: { projectRoot: "/project", agent: null },
     });
     assert.equal(view.changes.at(-1)!.defaultAgent, null);
@@ -367,7 +368,7 @@ test("保存中的默认操作和已打开菜单都禁用，失败不冒充成�
       }
       assert.equal(failed.changes.length, 0);
       assert.match(failed.errors[0], /失败.*只读项目/);
-      assert.equal(failed.button("取消 Codex 的项目默认").getAttribute("aria-pressed"), "true");
+      assert.match(failed.host.querySelector('[aria-label="项目 Agent 名册"]')!.textContent!, /Codex.*项目默认/);
       assert.match(failed.host.querySelector('[aria-label="项目 Agent 名册"]')!.textContent!, /Codex-GPT-6/);
     } finally {
       await failed.close();
@@ -452,7 +453,8 @@ test("专属绑定筛选面板：按 Agent→连接→模型分层选择，并�
     pipelineSteps: [{ name: "综述大纲", skills: ["review-framework"] }],
   });
   try {
-    // 1. 打开「项目对话」专属绑定筛选面板
+    // 1. 展开底部「更多入口模型」并打开「项目对话」专属绑定筛选面板
+    await view.click("展开更多入口模型");
     await view.click("更换 项目对话 的项目连接");
     const dialog = view.host.querySelector('[role="dialog"][aria-label="项目对话 的项目连接"]')!;
     assert.ok(dialog, "应打开专属绑定分层筛选面板");
@@ -577,30 +579,60 @@ test("项目默认面板可设思考强度与权限预设，名册上出预设�
   }
 });
 
-// 三期（docs/design-team-project-shell.md §3 ⑥）：三种团的成员页同一个顺序——项目默认 → 项目助手 → 工作单元 → 专家 → 其他用途
+// 成员页清爽四块结构：项目默认 → 项目助手 → 工作单元 → 审稿与专家，低频入口收进底部「更多入口模型」折叠栏
 const sectionOrder = (host: HTMLElement) =>
   Array.from(host.querySelectorAll("h2")).map((h) => (h.textContent ?? "").replace(/（.*$/, ""));
 
-test("成员页三种团同一顺序：项目默认 → 项目助手 → 工作单元 → 专家 → 其他用途；一键跟随默认在页头", async () => {
+test("成员页主次分明：默认模型 → 项目助手 → 工作单元 → 审稿与专家；低频入口与步骤噪音按需收纳", async () => {
   const coding = await renderView();
-  assert.deepEqual(sectionOrder(coding.host), ["本项目用哪家 Agent", "项目助手", "开工", "专家", "其他用途"]);
+  assert.deepEqual(sectionOrder(coding.host), ["本项目用哪家 Agent", "项目助手", "开工", "专家"]);
   coding.button("全部跟随项目默认");
+  assert.ok(coding.button("展开更多入口模型"), "项目对话与问 AI 默认收进底部折叠栏");
   await coding.close();
 
   const office = await renderView({ project: { workMode: "office" } });
-  assert.deepEqual(sectionOrder(office.host), ["本项目用哪家 Agent", "项目助手", "工作目标", "专家", "其他用途"]);
+  assert.deepEqual(sectionOrder(office.host), ["本项目用哪家 Agent", "项目助手", "工作目标", "专家"]);
   await office.close();
 
   const research = await renderView({
     project: { workMode: "research" },
     pipelineSteps: [{ name: "文献检索" }],
   });
-  assert.deepEqual(sectionOrder(research.host), ["本项目用哪家 Agent", "项目助手", "科研步骤成员", "专家", "其他用途"]);
+  assert.deepEqual(sectionOrder(research.host), ["本项目用哪家 Agent", "项目助手", "科研步骤成员", "审稿人与额外专家"]);
   const text = research.host.textContent ?? "";
-  assert.ok(text.includes("项目助手 · 动手"), "有步骤的科研项目：动手跟项目助手放一段");
-  assert.ok(text.indexOf("项目助手 · 动手") < text.indexOf("科研步骤成员"));
-  assert.ok(text.includes("审稿人（只读）"), "审稿人留在科研步骤成员里");
+  assert.ok(text.includes("审稿人（只读）"), "审稿人归入「审稿人与额外专家」");
+  assert.ok(!text.includes("进程级只读"), "审稿人说明改为大白话，不露内部词");
+  assert.ok(!text.includes("可后台跑") && !text.includes("可问一句"), "默认去掉步骤卡底下重复刷屏的灰标签");
+  assert.ok(!text.includes("按任务单独指定"), "无子任务覆写时不给每张步骤卡外露子菜单");
+  assert.ok(!text.includes("项目助手 · 动手"), "项目助手动手默认收进底部「更多入口模型」");
+
+  // 点「按子任务细配」按需展开步骤子任务覆写入口
+  await research.click("按子任务细配");
+  assert.ok(research.host.textContent!.includes("按任务单独指定"));
+
+  // 展开底部「更多入口模型」可见项目助手动手、项目对话、问 AI / 聊想法、沉浸阅读对话
+  await research.click("展开更多入口模型");
+  const expandedText = research.host.textContent ?? "";
+  assert.ok(expandedText.includes("项目助手 · 动手"));
+  assert.ok(expandedText.includes("项目对话"));
+  assert.ok(expandedText.includes("问 AI / 聊想法"));
+  assert.ok(expandedText.includes("沉浸阅读对话"));
   await research.close();
+
+  // 已有子任务覆写与更多入口绑定时，折叠态清晰标出数量、步骤子任务入口自动露出不隐藏
+  const customized = await renderView({
+    project: {
+      workMode: "research",
+      taskBindings: {
+        "step:文献检索#discuss": { profile: "gemini-a", model: "deepseek-v4-flash-0731" },
+        "assistant#work": { profile: "codex-b", model: "gpt-6-astra-review" },
+      },
+    },
+    pipelineSteps: [{ name: "文献检索" }],
+  });
+  assert.ok(customized.host.textContent!.includes("子任务覆写（1）"), "已有子任务覆写的步骤直接露入口");
+  assert.ok(customized.host.textContent!.includes("已单独指定 1 项"), "更多入口有自定义绑定时在折叠条标出数量");
+  await customized.close();
 });
 
 test("编程项目也能请专家：只请只读的，内置里不列能动手的，自定义没有「能动手」，已有的能动手专家不给动手连接", async () => {
