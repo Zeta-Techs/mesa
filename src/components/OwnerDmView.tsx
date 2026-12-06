@@ -20,7 +20,7 @@ import {
 import { selectHiddenProfiles, useAppStore, type TerminalOwnerReturn } from "../store";
 import { toast } from "../toast";
 import { IS_WINDOWS } from "../hotkeys";
-import { samePath } from "../path-utils";
+import { pathWithin, samePath } from "../path-utils";
 import { createImeLock } from "../ime-guard";
 import { applySlotBindingUpdate } from "../chat-slot-model";
 import ChatMarkdown from "./ChatMarkdown";
@@ -36,6 +36,7 @@ import {
   consecutiveAdvisorTurns,
   OWNER_DM_RUNNING_MODES,
   ownerDmHowLabel,
+  parseOwnerAsideReply,
   parseOwnerComposerInput,
   type OwnerDmEntryDto,
   type OwnerDmEntryInput,
@@ -273,6 +274,7 @@ export default function OwnerDmView({
   } | null>(null);
   const [reworkBusy, setReworkBusy] = useState(false);
   const [reworkError, setReworkError] = useState<string | null>(null);
+  const [stoppingRun, setStoppingRun] = useState(false);
   const [selfCheck, setSelfCheck] = useState<OwnerSelfCheckEvalDto | null>(null);
   const [subscriptionQueries, setSubscriptionQueries] = useState<SubscriptionQueryItem[]>([]);
   const streamEndRef = useRef<HTMLDivElement>(null);
@@ -549,6 +551,18 @@ export default function OwnerDmView({
   }
 
   const isRunning = member.state === "working" || member.state === "confirm";
+  const liveRunInput = useMemo(() => {
+    if (member.liveTabId) {
+      const hit = terminalRunInputs.find((r) => r.tabId === member.liveTabId);
+      if (hit) return hit;
+    }
+    if (!workspace) return null;
+    return (
+      terminalRunInputs.find(
+        (r) => r.running && !r.shell && pathWithin(r.cwd, workspace.worktreePath, IS_WINDOWS),
+      ) ?? null
+    );
+  }, [member.liveTabId, terminalRunInputs, workspace]);
   const draftText = draft?.text ?? "";
   const draftRelPath = draft?.relPath ?? `.ccode/drafts/${member.workspaceName}.md`;
   const sections = useMemo(
@@ -725,11 +739,68 @@ export default function OwnerDmView({
   async function openStepTerminal(
     ws: WorkspaceDto,
     initialPrompt?: string,
-    opts?: Parameters<typeof buildWorkspaceTerminalRequest>[2],
+    opts?: Parameters<typeof buildWorkspaceTerminalRequest>[2] & { stayInDm?: boolean },
   ) {
-    const req = await buildWorkspaceTerminalRequest(ws, initialPrompt, opts);
-    setPendingTerminal({ ...req, ownerReturn });
-    setPage("terminal");
+    const { stayInDm, ...buildOpts } = opts ?? {};
+    const req = await buildWorkspaceTerminalRequest(ws, initialPrompt, buildOpts);
+    const stay = Boolean(stayInDm && buildOpts.autoStart);
+    setPendingTerminal({ ...req, ownerReturn, ...(stay ? { background: true } : {}) });
+    if (stay) {
+      toast(
+        `已启动「${member.shortName}」，可留在私聊看进度，随时点「全屏看终端」切过去`,
+        "info",
+      );
+    } else {
+      setPage("terminal");
+    }
+  }
+
+  /** 真正停下当前运行中的负责人（经 pty_id_for_run + pty_kill 终止进程并收尾 Run，绝不只切页面） */
+  async function handleStopRunning() {
+    if (stoppingRun) return;
+    const ok = await confirmDialog(
+      `停下「${member.shortName}」当前正在干的这一轮？\n\n已经写下的文件会保留，之后可以继续或重新安排。`,
+      { danger: true, confirmText: "停下" },
+    );
+    if (!ok) return;
+    setStoppingRun(true);
+    try {
+      const targetRunId =
+        liveRunInput?.runId ??
+        (workspace ? runIdForPath(terminalRunInputs, workspace.worktreePath, IS_WINDOWS) : null);
+      if (targetRunId) {
+        const live = await invoke<{ ptyId: string; nativeRuntime: boolean } | null>(
+          "pty_id_for_run",
+          { runId: targetRunId },
+        );
+        if (live?.ptyId) {
+          await invoke("pty_kill", { ptyId: live.ptyId });
+          await invoke("owner_dm_append", {
+            projectRoot: project.path,
+            stepName: member.name,
+            entry: {
+              kind: "system",
+              actorName: "你",
+              text: `已停下「${member.shortName}」当前这一轮，已写文件保留。`,
+            },
+          }).catch(() => {});
+          setLocalTick((n) => n + 1);
+          onRefreshProject();
+          toast(`已停下「${member.shortName}」当前这一轮`, "info");
+          return;
+        }
+      }
+      // 找不到本窗口句柄时兜底切过去让人直接处理
+      if (member.liveTabId) {
+        focusTab(member.liveTabId);
+        setPage("terminal");
+      }
+      toast("这一轮不在本窗口可控进程里，已切到终端供你直接处理", "info");
+    } catch (reason) {
+      toast(`停下失败：${String(reason)}`, "error");
+    } finally {
+      setStoppingRun(false);
+    }
   }
 
   /** 在已有工作区上继续（接回同家会话）或新开一轮，绝不再走 create_workspace 撞分支冲突 */
@@ -783,6 +854,7 @@ export default function OwnerDmView({
           autoStart: true,
           resumeSession: true,
           stepLaunch: effectiveLaunch,
+          stayInDm: true,
         });
       } else {
         const basePrompt =
@@ -791,6 +863,7 @@ export default function OwnerDmView({
           autoStart: Boolean(effectiveLaunch?.profileId),
           resumeSession: false,
           stepLaunch: effectiveLaunch ?? undefined,
+          stayInDm: Boolean(effectiveLaunch?.profileId),
         });
         if (fresh) {
           void recordRound(project.path, ws, member.name, "fresh");
@@ -871,7 +944,7 @@ export default function OwnerDmView({
         onError: (msg) => toast(msg, "error"),
         onOpenLanes: makeOpenLanesHandler(step.name),
         onOpenTerminal: async (ws, initialPrompt, opts) => {
-          await openStepTerminal(ws, initialPrompt, opts);
+          await openStepTerminal(ws, initialPrompt, { ...opts, stayInDm: true });
         },
       });
       setKickoffDialogOpen(false);
@@ -989,7 +1062,7 @@ export default function OwnerDmView({
           const mergedPrompt = inboxPromptAddendum
             ? `${initialPrompt ?? DEFAULT_KICKOFF_PROMPT}\n\n---\n${inboxPromptAddendum}`
             : initialPrompt;
-          await openStepTerminal(ws, mergedPrompt, openOpts);
+          await openStepTerminal(ws, mergedPrompt, { ...openOpts, stayInDm: true });
           if (inboxIds.length > 0) {
             await recordRound(project.path, ws, member.name, "inbox", undefined, inboxIds);
             await invoke("owner_dm_append", {
@@ -1142,6 +1215,10 @@ export default function OwnerDmView({
         ? `${respAgent} · ${answer.responderModel}`
         : respAgent;
 
+      const parsedReply = isAdvisor
+        ? { cleanText: answer.text, kickoffReady: null, proposedTask: null }
+        : parseOwnerAsideReply(answer.text);
+
       const entryInput: OwnerDmEntryInput = {
         kind: isAdvisor ? "advisor" : "qa",
         actorName: targetMember.shortName,
@@ -1149,13 +1226,45 @@ export default function OwnerDmView({
         modelLabel,
         how: answer.how,
         question,
-        text: answer.text,
+        text: parsedReply.cleanText,
       };
       await invoke<OwnerDmEntryDto>("owner_dm_append", {
         projectRoot: project.path,
         stepName: member.name,
         entry: entryInput,
       });
+      // 若只读回答附带了结构化开工/提议任务标记，顺手落成一张真正可一键确认的执行卡
+      if (parsedReply.kickoffReady && !workspace) {
+        await invoke<OwnerDmEntryDto>("owner_dm_append", {
+          projectRoot: project.path,
+          stepName: member.name,
+          entry: {
+            kind: "kickoff_ready",
+            actorName: targetMember.shortName,
+            actorAvatar: targetMember.avatar,
+            text: parsedReply.kickoffReady.summary,
+            cardStatus: "pending",
+          },
+        }).catch(() => {});
+      }
+      if (parsedReply.proposedTask) {
+        await invoke<OwnerDmEntryDto>("owner_dm_append", {
+          projectRoot: project.path,
+          stepName: member.name,
+          entry: {
+            kind: "propose_task",
+            actorName: targetMember.shortName,
+            actorAvatar: targetMember.avatar,
+            text: parsedReply.proposedTask.task,
+            cardStatus: "pending",
+            payload: {
+              title: parsedReply.proposedTask.title,
+              task: parsedReply.proposedTask.task,
+              doneCriteria: parsedReply.proposedTask.doneCriteria,
+            },
+          },
+        }).catch(() => {});
+      }
       setLocalTick((n) => n + 1);
       window.setTimeout(() => {
         streamEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -1187,11 +1296,7 @@ export default function OwnerDmView({
     }
     if (parsed.kind === "stop") {
       setInputText("");
-      if (member.liveTabId) {
-        focusTab(member.liveTabId);
-        setPage("terminal");
-      }
-      toast("已切换到运行终端，可直接按停下或 Ctrl+C", "info");
+      await handleStopRunning();
       return;
     }
 
@@ -1330,7 +1435,9 @@ export default function OwnerDmView({
             ? `开轮前已并入项目最新（${got.slice(0, 4).join("、")}${got.length > 4 ? ` 等 ${got.length} 份文件` : ""}）。`
             : undefined,
       });
-      await launchRound(ws, member.name, prompt, memberWorkResolved.launch, ownerReturn);
+      await launchRound(ws, member.name, prompt, memberWorkResolved.launch, ownerReturn, {
+        background: true,
+      });
       await recordRound(project.path, ws, member.name, "inbox", undefined, ids);
       await invoke("owner_dm_append", {
         projectRoot: project.path,
@@ -1379,7 +1486,9 @@ export default function OwnerDmView({
         toast(committed.summary, "info");
         return;
       }
-      await launchRound(ws, member.name, committed.retryPrompt, memberWorkResolved.launch, ownerReturn);
+      await launchRound(ws, member.name, committed.retryPrompt, memberWorkResolved.launch, ownerReturn, {
+        background: true,
+      });
       await invoke("owner_dm_append", {
         projectRoot: project.path,
         stepName: member.name,
@@ -2256,6 +2365,92 @@ export default function OwnerDmView({
                 </div>
               )}
 
+              {/* 运行中实时状态卡：留在私聊原地看进度、点信任/回答/全屏看终端或真正停下 */}
+              {isRunning && (
+                <section
+                  aria-label="当前运行状态"
+                  className={`ccode-well rounded-xl border px-3.5 py-3 text-xs ${
+                    member.state === "confirm" || liveRunInput?.blocker
+                      ? "border-warn-text/35"
+                      : "border-cta-bd/30"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <MesaStatusLead
+                        text={
+                          member.state === "confirm" || liveRunInput?.blocker
+                            ? `${member.shortName} 正在等你确认`
+                            : `${member.shortName} 正在后台干活…`
+                        }
+                        motion={member.state === "confirm" ? "read" : "write"}
+                        sweep={member.state !== "confirm"}
+                      />
+                      {liveRunInput?.agentId && (
+                        <span className="shrink-0 rounded bg-inset px-1.5 py-px text-micro text-l4">
+                          {AGENTS.find((a) => a.id === liveRunInput.agentId)?.label ?? liveRunInput.agentId}
+                          {liveRunInput.model ? ` · ${liveRunInput.model}` : ""}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {liveRunInput?.blocker?.kind === "trust" && liveRunInput.tabId && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            useAppStore.getState().setTrustAnswerReq({
+                              tabId: liveRunInput.tabId,
+                              accept: true,
+                              token: Date.now(),
+                            })
+                          }
+                          className={`${compactPrimaryActionClass} !h-6 !px-2 !text-micro`}
+                        >
+                          信任并继续
+                        </button>
+                      )}
+                      {member.helpOpen > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setHelpViewReq(workspace?.worktreePath ?? project.path)}
+                          className={`${compactPrimaryActionClass} !h-6 !px-2 !text-micro`}
+                        >
+                          去回答（{member.helpOpen}）
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleOpenTerminalDirect}
+                        className={
+                          member.state === "confirm" && liveRunInput?.blocker?.kind !== "trust"
+                            ? `${compactPrimaryActionClass} !h-6 !px-2 !text-micro`
+                            : `${secondaryActionClass} !h-6 !px-2 !text-micro`
+                        }
+                      >
+                        {member.state === "confirm" ? "去终端确认" : "全屏看终端"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={stoppingRun}
+                        onClick={() => void handleStopRunning()}
+                        className={`${ghostActionClass} !h-6 !px-2 !text-micro text-err-text hover:text-err-text`}
+                      >
+                        {stoppingRun ? "正在停下…" : "停下"}
+                      </button>
+                    </div>
+                  </div>
+                  {liveRunInput?.blocker?.text ? (
+                    <p className="mt-1.5 leading-5 text-warn-text">
+                      {liveRunInput.blocker.text}
+                    </p>
+                  ) : (
+                    <p className="mt-1.5 text-micro leading-5 text-l3">
+                      你可以留在私聊里继续发消息（下方默认「排到下一轮」，也可切「插一句」或「只问不派」）；这一轮做完后会在这里出现交差卡。
+                    </p>
+                  )}
+                </section>
+              )}
+
               <div ref={streamEndRef} />
               <ChatSelectionBar />
             </>
@@ -2544,7 +2739,7 @@ export default function OwnerDmView({
           onOpenTerminal={handleOpenTerminalDirect}
           stepChats={stepChatRows}
           onOpenStepChat={openStepChat}
-          onStopRunning={isRunning ? handleOpenTerminalDirect : undefined}
+          onStopRunning={isRunning ? () => void handleStopRunning() : undefined}
           onOpenReview={() =>
             member.workspaceId && onOpenReviewWorkspace(member.workspaceId)
           }

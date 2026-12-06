@@ -449,6 +449,8 @@ export interface PendingTerminal {
   resumeLazy?: boolean;
   /** 从某位步骤负责人私聊/评审切入终端时附带：终端页顶栏显示「← {shortName}」一键原路返回 */
   ownerReturn?: TerminalOwnerReturn;
+  /** 后台静默拉起标签（负责人私聊原地开工/自动接力用）：消费时不切离当前页面，留在私聊里原地看运行态 */
+  background?: boolean;
 }
 
 /** 工作区页 / 改动面板 → 终端全宽审阅视图的一次性交接。 */

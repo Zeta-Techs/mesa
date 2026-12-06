@@ -2013,6 +2013,11 @@ fn replace_template_normalizes_names_and_workspace_conflicts() {
     assert_eq!(res.renamed[0].to, "work-2");
     let cfg = read_config_at(&root).config;
     assert_eq!(cfg.steps[0].name, "第一步");
+    let deleg = crate::delegation::read_delegation_at(&root);
+    assert!(deleg.configured, "新套入研究流程的项目应自动初始化推荐授权清单");
+    assert!(!deleg.paused);
+    assert!(deleg.auto_allowed.iter().any(|k| k == "downstream_followup"));
+    assert!(!deleg.auto_allowed.iter().any(|k| k == "revise_draft"));
     assert_eq!(cfg.steps[0].workspace_name, "work");
     assert_eq!(cfg.steps[1].workspace_name, "work-2");
     std::fs::remove_dir_all(&dir).ok();

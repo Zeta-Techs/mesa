@@ -10,6 +10,45 @@ import { dispatchWorkOrder } from "../assistant-dispatch";
 import { launchSpecialistTask, stopSpecialistTask } from "../specialist-run";
 import { closeoutScanEntries } from "../closeout-pack";
 import {
+  bumpStepAutoRoundsToday,
+  canAutoRunInProject,
+  canAutoSelfCheckRetry,
+  filterAutoEligibleInboxItems,
+  readStepAutoRoundsToday,
+  type DelegationConfigDto,
+} from "../group-auto-relay";
+import {
+  buildInboxRoundPrompt,
+  selectBatchableInboxItems,
+  type OwnerInboxItemDto,
+  type OwnerSelfCheckEvalDto,
+} from "../owner-inbox";
+import type { OwnerDmSnapshotDto } from "../owner-dm";
+import {
+  assertRoundable,
+  boundStepLaunch,
+  ensureActive,
+  hasUnsavedRound,
+  launchRound,
+  pickStepWorkspace,
+  recordRound,
+  SESSION_STARTED_AT,
+} from "../step-round";
+import { bringLatest, stepBusy } from "../step-latest";
+import {
+  chainNext,
+  followupFiles,
+  followupPrompt,
+  followupScale,
+  notesDroppedIds,
+  notesFollowupIds,
+  type FollowupScopeDto,
+  type ReworkDto,
+} from "../step-loop";
+import { ROUND_CLAUSE, stepKind } from "../step-kind";
+import { readResearchLedger } from "../research-report-load";
+import { stepFillsAnySlot, useSkillProvides } from "../skill-slots";
+import {
   groupStepperCircleClass,
   overlayLiveGroupOverview,
   type GroupMemberDto,
@@ -37,6 +76,15 @@ import {
   NoticeBar,
   secondaryActionClass,
 } from "./PageFrame";
+
+/** 跨项目并发自动接力计数（镜像 Rust 硬封顶：单项目 ≤ 1，跨项目 ≤ 2） */
+const autoRelayInFlightByProject = new Map<string, number>();
+
+function globalAutoRelayInFlight(): number {
+  let total = 0;
+  for (const n of autoRelayInFlightByProject.values()) total += n;
+  return total;
+}
 
 /** 按项目路径缓存项目群概览，并在短窗内合并重复请求，彻底消除跨项目群切换时的跳变与双发卡顿 */
 const groupOverviewCache = new Map<string, GroupOverviewDto>();
@@ -141,6 +189,10 @@ export default function ProjectGroupView({
   const [groupCfg, setGroupCfg] = useState<ProjectConfigDto | null>(null);
   const [archivingSaved, setArchivingSaved] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
+  const skillProvides = useSkillProvides();
+  const autoRelayBusyRef = useRef(false);
+  const attemptedSelfCheckRef = useRef(new Set<string>());
+  const sessionStartMs = useMemo(() => Date.parse(SESSION_STARTED_AT), []);
 
   const openOwnerDm = useCallback(
     (stepIndex: number) => {
@@ -284,6 +336,373 @@ export default function ProjectGroupView({
       stale = true;
     };
   }, [hasSavedStep, project.path, refreshToken, localTick]);
+
+  // 批次 3 自动接力协调器（严格受授权清单 + 单项目 ≤ 1 / 跨项目 ≤ 2 / 每日 ≤ 4 硬封顶 + 绝不静默跑重启前旧事）：
+  // 1) 承接补料链（rework_chain_claim）：链上上游在本会话保存后自动后台跟进下一步；
+  // 2) 授权清单低风险自动待办（upstream_saved / new_fulltext / 允许类别的 rework）与交前自查自动返改（self_check）。
+  const relayBusySig = terminalRunInputs
+    .map((r) => `${r.cwd}:${r.attention === "working" || r.attention === "confirm" ? 1 : 0}`)
+    .join("|");
+  useEffect(() => {
+    if (!overview || !overview.hasPipeline || autoRelayBusyRef.current) return;
+    const anyMemberBusy = overview.members.some(
+      (m) => m.state === "working" || m.state === "confirm",
+    );
+    let cancelled = false;
+    void (async () => {
+      autoRelayBusyRef.current = true;
+      const enterFlight = () =>
+        autoRelayInFlightByProject.set(
+          projectKey,
+          (autoRelayInFlightByProject.get(projectKey) ?? 0) + 1,
+        );
+      const leaveFlight = () => {
+        const cur = (autoRelayInFlightByProject.get(projectKey) ?? 1) - 1;
+        if (cur <= 0) autoRelayInFlightByProject.delete(projectKey);
+        else autoRelayInFlightByProject.set(projectKey, cur);
+      };
+      try {
+        // 1. 先收一次负责人外发箱（把刚写出的补料单按授权清单归入待办箱或待批区）
+        if (overview.delegationConfigured && !overview.delegationPaused) {
+          await invoke("delegation_collect_outbox", { projectRoot: project.path }).catch(() => null);
+        }
+        if (cancelled) return;
+
+        // 2. 补料链自动往下接力（从原未挂载的 TaskCardsSection 迁入项目群主宿主）
+        const reworksRaw = await invoke<ReworkDto[] | null>("rework_list", {
+          root: project.path,
+        }).catch(() => null);
+        const reworks = Array.isArray(reworksRaw) ? reworksRaw : [];
+        if (cancelled) return;
+        if (reworks.length > 0 && !anyMemberBusy) {
+          const cfgRead = await invoke<ProjectConfigReadDto>("read_project_config", {
+            path: project.path,
+          }).catch(() => null);
+          const steps = cfgRead?.config.steps ?? [];
+          const stepSavedAt = (name: string): string | null => {
+            const st = steps.find((x) => x.name === name);
+            return (st && pickStepWorkspace(workspaces, project.path, st)?.mergedAt) || null;
+          };
+          for (const r of reworks) {
+            const next = chainNext(r, stepSavedAt);
+            if (!next || Date.parse(next.savedAt) <= sessionStartMs) continue;
+            const targetStep = steps.find((x) => x.name === next.step);
+            if (!targetStep) continue;
+            const targetWs = pickStepWorkspace(workspaces, project.path, targetStep);
+            if (!targetWs || stepBusy(targetWs)) continue;
+            const claimed = await invoke<boolean>("rework_chain_claim", {
+              root: project.path,
+              reworkId: r.id,
+              step: next.step,
+            }).catch(() => false);
+            if (!claimed || cancelled) continue;
+
+            enterFlight();
+            try {
+              const ws = await ensureActive(targetWs, targetStep.name);
+              await assertRoundable(ws, targetStep.name, {
+                allowUnsaved: r.fromStep === targetStep.name,
+              });
+              let notesIds: string[] | null = null;
+              let droppedIds: string[] = [];
+              if (stepFillsAnySlot(targetStep.skills, ["lit-notes"], skillProvides)) {
+                const inc = await readResearchLedger(project.path, "papers/included.json").catch(() => null);
+                const idx =
+                  (await readResearchLedger(ws.worktreePath, "notes/index.json").catch(() => null)) ??
+                  (await readResearchLedger(project.path, "notes/index.json").catch(() => null));
+                notesIds =
+                  inc && !inc.truncated
+                    ? notesFollowupIds(inc.text, idx && !idx.truncated ? idx.text : null)
+                    : null;
+                if (notesIds) {
+                  const bib =
+                    (await readResearchLedger(ws.worktreePath, "references.bib").catch(() => null)) ??
+                    (await readResearchLedger(project.path, "references.bib").catch(() => null));
+                  droppedIds = notesDroppedIds(
+                    inc!.text,
+                    idx && !idx.truncated ? idx.text : null,
+                    bib && !bib.truncated ? bib.text : null,
+                  );
+                  if (notesIds.length === 0 && droppedIds.length === 0 && (r.reads?.length ?? 0) === 0) {
+                    notesIds = null;
+                  }
+                }
+              }
+              const files = notesIds
+                ? []
+                : followupFiles(
+                    (
+                      await invoke<FollowupScopeDto>("step_followup_scope", { workspaceId: ws.id }).catch(
+                        () => ({ files: [] }),
+                      )
+                    ).files,
+                  );
+              const upstream = r.toStep;
+              const scale = followupScale({
+                upstream,
+                notesIds,
+                droppedIds,
+                files,
+                reads: r.reads ?? [],
+                sections: [],
+                catchUpCount: 0,
+              });
+              if (!scale) {
+                await recordRound(project.path, ws, targetStep.name, "ack");
+                await invoke("rework_chain_skip", {
+                  root: project.path,
+                  reworkId: r.id,
+                  step: next.step,
+                }).catch(() => {});
+                continue;
+              }
+              // 自动并入不弹窗：工作副本有未提交脏文件时主动让出给人处理
+              const got = await bringLatest(ws, targetStep.name, async () => false, "自动跟进").catch(
+                () => null,
+              );
+              if (got === null) continue;
+              const launch = await boundStepLaunch(project.path, targetStep.name);
+              const memberIdx = overview.members.findIndex((m) => m.name === targetStep.name);
+              const memberMeta = memberIdx >= 0 ? overview.members[memberIdx] : undefined;
+              await launchRound(
+                ws,
+                targetStep.name,
+                followupPrompt({
+                  upstream,
+                  notesIds,
+                  droppedIds,
+                  files,
+                  reads: r.reads ?? [],
+                  sections: [],
+                  catchUp: [],
+                  clause: ROUND_CLAUSE[stepKind(targetStep, skillProvides)],
+                }),
+                launch,
+                memberMeta
+                  ? {
+                      projectRoot: project.path,
+                      stepIndex: memberMeta.stepIndex,
+                      shortName: memberMeta.shortName,
+                    }
+                  : undefined,
+                { background: true },
+              );
+              await recordRound(project.path, ws, targetStep.name, "followup", r.id);
+              await invoke("owner_dm_append", {
+                projectRoot: project.path,
+                stepName: targetStep.name,
+                entry: {
+                  kind: "system",
+                  actorName: "Mesa",
+                  text: `补料链自动接力：上游「${upstream}」已保存，已在后台启动本步增量跟进（${scale}）。`,
+                },
+              }).catch(() => {});
+              toast(`补料链自动跟进「${memberMeta?.shortName ?? targetStep.name}」已在后台启动`, "info");
+              setLocalTick((n) => n + 1);
+              onRefreshProject();
+              return;
+            } catch {
+              /* 单次自动接力条件不足时静默跳过，留给人手动点跟进 */
+            } finally {
+              leaveFlight();
+            }
+          }
+        }
+
+        // 3. 授权清单驱动的低风险自动待办 + 交前自查自动返改
+        if (!overview.delegationConfigured || overview.delegationPaused || anyMemberBusy) return;
+        const delegation = await invoke<DelegationConfigDto>("delegation_read", {
+          projectRoot: project.path,
+        }).catch(() => null);
+        if (cancelled || !delegation || !delegation.configured || delegation.paused) return;
+
+        const projectInFlight = autoRelayInFlightByProject.get(projectKey) ?? 0;
+        const globalInFlight = globalAutoRelayInFlight();
+
+        // 3a. 交前自查自动返改（仅本会话新交差且存在拦下项的步骤，Rust 侧硬限最多 2 次）
+        if (delegation.autoAllowed.includes("self_check")) {
+          for (const m of overview.members) {
+            if (m.state !== "review" || m.checksBlocked <= 0 || !m.workspaceId) continue;
+            const ws = workspaces.find((w) => w.id === m.workspaceId && w.status === "active");
+            if (!ws || stepBusy(ws)) continue;
+            const stepKey = m.workspaceName || m.name;
+            const dailyCount = readStepAutoRoundsToday(projectKey, stepKey);
+            const snap = await invoke<OwnerDmSnapshotDto>("owner_dm_read", {
+              projectRoot: project.path,
+              stepName: m.name,
+            }).catch(() => null);
+            if (cancelled || !snap) continue;
+            const latestRun = snap.runs[snap.runs.length - 1];
+            const latestRunId = latestRun?.runId ?? null;
+            const latestRunAt = latestRun?.closedAt ?? latestRun?.createdAt ?? null;
+            if (
+              !canAutoSelfCheckRetry({
+                delegation,
+                member: m,
+                projectInFlight,
+                globalInFlight,
+                stepDailyCount: dailyCount,
+                latestRunId,
+                latestRunAt,
+                attemptedRoundIds: attemptedSelfCheckRef.current,
+                sessionStartedAtMs: sessionStartMs,
+              })
+            ) {
+              continue;
+            }
+            attemptedSelfCheckRef.current.add(latestRunId!);
+            enterFlight();
+            try {
+              const committed = await invoke<OwnerSelfCheckEvalDto>("owner_self_check_eval", {
+                projectRoot: project.path,
+                stepKey,
+                stepName: m.name,
+                worktreePath: ws.worktreePath,
+                roundId: latestRunId!,
+                exitKind: "normal",
+                dryRun: false,
+              });
+              if (committed.action === "retry" && committed.retryPrompt) {
+                const launch = await boundStepLaunch(project.path, m.name);
+                await launchRound(
+                  ws,
+                  m.name,
+                  committed.retryPrompt,
+                  launch,
+                  { projectRoot: project.path, stepIndex: m.stepIndex, shortName: m.shortName },
+                  { background: true },
+                );
+                bumpStepAutoRoundsToday(projectKey, stepKey);
+                await invoke("owner_dm_append", {
+                  projectRoot: project.path,
+                  stepName: m.name,
+                  entry: {
+                    kind: "system",
+                    actorName: "Mesa",
+                    text: `按授权清单自动自查返改：${committed.summary}`,
+                  },
+                }).catch(() => {});
+                toast(`「${m.shortName}」交前自查发现问题，已按授权清单自动返改`, "info");
+                setLocalTick((n) => n + 1);
+                onRefreshProject();
+                return;
+              }
+            } catch {
+              /* 不符合条件时不打扰用户 */
+            } finally {
+              leaveFlight();
+            }
+          }
+        }
+
+        // 3b. 低风险待办箱自动接力（仅本会话新入箱且命中授权清单的 upstream_saved / new_fulltext / rework）
+        for (const m of overview.members) {
+          if ((m.inboxPendingCount ?? 0) <= 0) continue;
+          if (m.state === "review" || m.state === "conflict" || m.state === "working" || m.state === "confirm") {
+            continue;
+          }
+          const ws =
+            workspaces.find((w) => w.id === m.workspaceId) ??
+            workspaces.find((w) => w.name === m.workspaceName && w.status !== "archived");
+          if (!ws || stepBusy(ws)) continue;
+          const stepKey = m.workspaceName || m.name;
+          const dailyCount = readStepAutoRoundsToday(projectKey, stepKey);
+          if (
+            !canAutoRunInProject({
+              delegation,
+              projectInFlight,
+              globalInFlight,
+              stepDailyCount: dailyCount,
+            })
+          ) {
+            continue;
+          }
+          const inboxRaw = await invoke<OwnerInboxItemDto[] | null>("owner_inbox_list", {
+            projectRoot: project.path,
+            stepKey,
+          }).catch(() => null);
+          const inboxList = Array.isArray(inboxRaw) ? inboxRaw : [];
+          if (cancelled) continue;
+          const eligible = filterAutoEligibleInboxItems(
+            inboxList,
+            m.stepKind,
+            delegation,
+            sessionStartMs,
+          );
+          const batch = selectBatchableInboxItems(eligible, m.stepKind);
+          if (!batch || batch.items.length === 0) continue;
+
+          enterFlight();
+          const roundId = `auto-inbox-${Date.now().toString(36)}`;
+          const ids = batch.items.map((it) => it.id);
+          let claimed = false;
+          try {
+            const activeWs = await ensureActive(ws, m.name);
+            if (await hasUnsavedRound(activeWs)) continue;
+            await assertRoundable(activeWs, m.name);
+            const got = await bringLatest(activeWs, m.name, async () => false, "自动待办").catch(
+              () => null,
+            );
+            if (got === null) continue;
+            await invoke("owner_inbox_claim", {
+              projectRoot: project.path,
+              stepKey,
+              itemIds: ids,
+              roundId,
+            });
+            claimed = true;
+            const launch = await boundStepLaunch(project.path, m.name);
+            const prompt = buildInboxRoundPrompt(m.name, batch.items, {
+              mode: "fresh",
+              mergedLatestNote:
+                got.length > 0
+                  ? `启动前已并入项目最新（${got.slice(0, 4).join("、")}${got.length > 4 ? ` 等 ${got.length} 份文件` : ""}）。`
+                  : undefined,
+            });
+            await launchRound(
+              activeWs,
+              m.name,
+              prompt,
+              launch,
+              { projectRoot: project.path, stepIndex: m.stepIndex, shortName: m.shortName },
+              { background: true },
+            );
+            await recordRound(project.path, activeWs, m.name, "inbox", undefined, ids);
+            bumpStepAutoRoundsToday(projectKey, stepKey);
+            await invoke("owner_dm_append", {
+              projectRoot: project.path,
+              stepName: m.name,
+              entry: {
+                kind: "system",
+                actorName: "Mesa",
+                text: `按授权清单自动处理待办（${batch.items.length} 件）：${batch.items.map((i) => i.summary).join("；")}`,
+              },
+            }).catch(() => {});
+            toast(`已按授权清单自动安排「${m.shortName}」处理 ${batch.items.length} 件低风险待办`, "info");
+            setLocalTick((n) => n + 1);
+            onRefreshProject();
+            return;
+          } catch {
+            if (claimed) {
+              await invoke("owner_inbox_release", {
+                projectRoot: project.path,
+                stepKey,
+                roundId,
+              }).catch(() => {});
+            }
+          } finally {
+            leaveFlight();
+          }
+        }
+      } finally {
+        autoRelayBusyRef.current = false;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overview, workspaces, project.path, projectKey, relayBusySig, sessionStartMs]);
 
   const stepItems = useMemo(
     () => (overview ? overview.members.map((m) => ({ name: m.name })) : []),

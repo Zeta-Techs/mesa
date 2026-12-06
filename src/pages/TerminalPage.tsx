@@ -3070,7 +3070,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const consumedPendingRef = useRef<unknown>(null);
   useEffect(() => {
     if (
-      !visible ||
+      (!visible && !pendingTerminal?.background) ||
       !pendingTerminal ||
       consumedPendingRef.current === pendingTerminal
     ) {
@@ -3079,8 +3079,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     consumedPendingRef.current = pendingTerminal;
     {
       setPendingTerminal(null);
-      // 显式打开另一任务的终端时，不让上一次任务审阅继续盖住新标签。
-      setReviewPath(null);
+      // 显式打开另一任务的终端时，不让上一次任务审阅继续盖住新标签；后台静默启动不打断当前审阅
+      if (!pendingTerminal.background) setReviewPath(null);
       const pt = pendingTerminal;
       const prevActiveId = activeId;
       // 会话恢复：显式带了原配置（runId 恢复）时优先原配置；否则依次

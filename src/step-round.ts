@@ -97,9 +97,11 @@ export async function launchRound(
   prompt: string,
   launch: Launch | null,
   ownerReturn?: TerminalOwnerReturn,
+  opts?: { background?: boolean },
 ): Promise<void> {
   const req = await buildWorkspaceTerminalRequest(ws, prompt, { autoStart: true, stepLaunch: launch });
   const { setPendingTerminal, setPage } = useAppStore.getState();
+  const background = Boolean(opts?.background);
   setPendingTerminal(
     launch
       ? {
@@ -113,6 +115,7 @@ export async function launchRound(
           initialPrompt: prompt,
           autoStart: true,
           ...(ownerReturn ? { ownerReturn } : {}),
+          ...(background ? { background: true } : {}),
         }
       : {
           ...req,
@@ -121,9 +124,10 @@ export async function launchRound(
           focusSession: undefined,
           initialPrompt: prompt,
           ...(ownerReturn ? { ownerReturn } : {}),
+          ...(background ? { background: true } : {}),
         },
   );
-  setPage("terminal");
+  if (!background) setPage("terminal");
 }
 
 /** 记一轮（补料 / 跟进 / 新开一轮 / 待办轮 / 跟进确认无事）；真开了新一轮时清掉这一步手动打的勾，回到按落点检测 */

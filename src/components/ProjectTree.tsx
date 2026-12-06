@@ -1123,7 +1123,7 @@ export default function ProjectTree({
           setGroupMembersByKey(members);
           setKindByKey(kinds);
           useAppStore.getState().setProjectKinds(kinds);
-          useAppStore.getState().setProjectOwners(members);
+          useAppStore.getState().setProjectOwners?.(members);
         });
       })
       .catch(() => {

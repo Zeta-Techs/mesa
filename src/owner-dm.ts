@@ -313,5 +313,57 @@ export function buildOwnerAsideFallbackTranscript(params: {
   if (qaLines.length > 0) {
     parts.push(`私聊最近记录：\n${qaLines.join("\n\n")}`);
   }
+  parts.push(
+    [
+      "只读边界与可执行卡片约定：",
+      "- 你现在处于只读商量态，不能直接改文件；回答务必简洁务实。",
+      "- 仅当用户明确表示准备开工或让你动手修改/执行某项具体任务时，才可在回答末尾另起一行附带一条结构化标记（正文不要提及标记本身）：",
+      '  · 尚未开工且前提齐备准备启动本步：[[KICKOFF_READY:{"summary":"一句话说明开工后要做的事"}]]',
+      '  · 明确需要执行一项具体任务：[[PROPOSE_TASK:{"title":"简短标题","task":"具体做法","doneCriteria":"验收标准"}]]',
+    ].join("\n"),
+  );
   return parts.join("\n\n");
+}
+
+export interface ParsedOwnerAsideReply {
+  cleanText: string;
+  kickoffReady: { summary: string } | null;
+  proposedTask: { title: string; task: string; doneCriteria: string } | null;
+}
+
+/** 从只读私聊回答里提取可选的结构化开工/提议任务标记，并从展示正文里干净剥离 */
+export function parseOwnerAsideReply(raw: string): ParsedOwnerAsideReply {
+  let clean = raw;
+  let kickoffReady: { summary: string } | null = null;
+  let proposedTask: { title: string; task: string; doneCriteria: string } | null = null;
+
+  clean = clean.replace(/\[\[KICKOFF_READY:(\{[\s\S]*?\})\]\]/g, (_match, jsonStr: string) => {
+    try {
+      const obj = JSON.parse(jsonStr) as Record<string, unknown>;
+      const summary = typeof obj.summary === "string" ? obj.summary.trim() : "";
+      if (summary) kickoffReady = { summary };
+      return "";
+    } catch {
+      return _match;
+    }
+  });
+
+  clean = clean.replace(/\[\[PROPOSE_TASK:(\{[\s\S]*?\})\]\]/g, (_match, jsonStr: string) => {
+    try {
+      const obj = JSON.parse(jsonStr) as Record<string, unknown>;
+      const title = typeof obj.title === "string" ? obj.title.trim() : "";
+      const task = typeof obj.task === "string" ? obj.task.trim() : "";
+      const doneCriteria = typeof obj.doneCriteria === "string" ? obj.doneCriteria.trim() : "";
+      if (title && task) proposedTask = { title, task, doneCriteria };
+      return "";
+    } catch {
+      return _match;
+    }
+  });
+
+  return {
+    cleanText: clean.trim() || raw.trim(),
+    kickoffReady,
+    proposedTask,
+  };
 }

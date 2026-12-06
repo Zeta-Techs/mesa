@@ -5208,6 +5208,19 @@ pub(crate) fn apply_pipeline_template_at(
     if cfg != original_cfg {
         write_config_at(root, &cfg)?;
     }
+    // 先释放 project.toml 进程与文件锁再调 write_delegation_at（其内部也会获取同一把锁，避免重入死锁）
+    drop(_guard);
+    // 新套入研究流程的项目自动按推荐初始化 [group.delegation]（仅当原本无步骤且尚未配置时写入；
+    // 已有流程的老项目绝不擅改，保留项目群一次性确认卡）
+    if original_cfg.steps.is_empty()
+        && !cfg.steps.is_empty()
+        && !crate::delegation::read_delegation_at(root).configured
+    {
+        let _ = crate::delegation::write_delegation_at(
+            root,
+            crate::delegation::recommended_delegation_config(),
+        );
+    }
     Ok(result)
 }
 

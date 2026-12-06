@@ -190,6 +190,7 @@ async function renderTree(
       },
       // 侧栏现算的项目归类（附录 B）与对话文件夹 ⋯ 的请团 / 项目设置
       setProjectKinds: () => {},
+      setProjectOwners: () => {},
       setTeamTargetProject: () => {},
       setProjectSettingsReq: () => {},
       setProjectSurfaceReq: () => {},

@@ -7,6 +7,7 @@ import {
   consecutiveAdvisorTurns,
   formatHistoricalCost,
   ownerDmHowLabel,
+  parseOwnerAsideReply,
   parseOwnerComposerInput,
   type OwnerDmEntryDto,
   type OwnerDmRunSegmentDto,
@@ -197,4 +198,29 @@ test("buildOwnerAsideFallbackTranscript includes step brief, draft and recent Q&
   assert.match(text, /执行系统文献检索/);
   assert.match(text, /时间范围：近5年/);
   assert.match(text, /PubMed \+ Web of Science/);
+});
+
+test("parseOwnerAsideReply extracts PROPOSE_TASK and KICKOFF_READY markers and strips raw tags", () => {
+  const withProposal =
+    '我建议先补充近三年的随机对照试验。\n\n[[PROPOSE_TASK:{"title":"补检近三年 RCT","task":"在 PubMed 检索 2024-2026 RCT","doneCriteria":"更新 screening.md 并去重"}]]';
+  const r1 = parseOwnerAsideReply(withProposal);
+  assert.equal(r1.cleanText, "我建议先补充近三年的随机对照试验。");
+  assert.deepEqual(r1.proposedTask, {
+    title: "补检近三年 RCT",
+    task: "在 PubMed 检索 2024-2026 RCT",
+    doneCriteria: "更新 screening.md 并去重",
+  });
+  assert.equal(r1.kickoffReady, null);
+
+  const withKickoff =
+    '前置条件已经齐了，可以开始。\n[[KICKOFF_READY:{"summary":"按已定检索范围启动文献检索"}]]';
+  const r2 = parseOwnerAsideReply(withKickoff);
+  assert.equal(r2.cleanText, "前置条件已经齐了，可以开始。");
+  assert.deepEqual(r2.kickoffReady, { summary: "按已定检索范围启动文献检索" });
+  assert.equal(r2.proposedTask, null);
+
+  const malformed = "这里有坏格式 [[PROPOSE_TASK:{not json}]] 不应崩溃";
+  const r3 = parseOwnerAsideReply(malformed);
+  assert.equal(r3.proposedTask, null);
+  assert.match(r3.cleanText, /不应崩溃/);
 });

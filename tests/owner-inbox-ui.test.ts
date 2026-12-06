@@ -30,6 +30,14 @@ const bundle = await build({
     {
       name: "p1b-ui-stubs",
       setup(b) {
+        b.onResolve({ filter: /\?(worker|url)$/ }, () => ({
+          path: "asset-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /^asset-stub$/, namespace: "stub" }, () => ({
+          contents: `export default "";`,
+          loader: "js",
+        }));
         b.onResolve({ filter: /^\.\/ProjectFilePreview$/ }, () => ({
           path: "file-preview-stub",
           namespace: "stub",

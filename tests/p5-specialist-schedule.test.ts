@@ -72,5 +72,5 @@ test("P5 单路活进度行：没开起来报原因，挂上目标后跟目标�
   assert.equal(specialistStatusText(base), "等 Mesa 开工");
   assert.equal(specialistStatusText({ ...base, launchClaimedAt: "x" }), "正在开工…");
   assert.equal(specialistStatusText({ ...base, launchError: "没有可用连接" }), "没开起来：没有可用连接");
-  assert.equal(specialistStatusText({ ...base, goalTaskId: "g", goalStatus: "pending_review" }), "做完了，等你在待验收里看");
+  assert.equal(specialistStatusText({ ...base, goalTaskId: "g", goalStatus: "pending_review" }), "做完了，点「去验收」看成果");
 });

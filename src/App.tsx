@@ -1594,9 +1594,15 @@ function App() {
   const [visited, setVisited] = useState<ReadonlySet<string>>(
     () => new Set([page]),
   );
+  const pendingTerminalBg = useAppStore((s) => Boolean(s.pendingTerminal?.background));
   useEffect(() => {
     setVisited((v) => (v.has(page) ? v : new Set(v).add(page)));
   }, [page]);
+  // 负责人私聊原地开工 / 自动接力带 background=true 时，先静默挂起终端页消费请求，不切离当前页面
+  useEffect(() => {
+    if (!pendingTerminalBg) return;
+    setVisited((v) => (v.has("terminal") ? v : new Set(v).add("terminal")));
+  }, [pendingTerminalBg]);
   // 对话页与研讨页是聊天层同一格：两者互切不放切页入场（淡入 + 上浮 3px），否则侧栏点对话 / 研讨画面动一下，
   // 对话之间切却不动。随页面切换时一并定下、停在该页期间不变——中途摘掉 animation:none 会补播一次
   const [pageEnter, setPageEnter] = useState({ page, quiet: false });
