@@ -2378,7 +2378,16 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     const focusReq = useAppStore.getState().projectFocusReq;
     let tab: ProjectSurfaceTab | null = null;
     if (reviewReq && g.project && samePath(reviewReq.projectRoot, g.repoPath)) {
-      tab = "tasks";
+      // 有流程的科研项目没有「任务」页签，由项目群同级挂载的 reviewModalOnly 原地弹验收窗
+      const gKey = pathKey(g.project.path, IS_WINDOWS);
+      const gStepCount =
+        gKey in stepCountByPath
+          ? stepCountByPath[gKey]
+          : projectKinds[gKey] === "pipeline"
+            ? 1
+            : 0;
+      const hasGroup = hasPipelineGroup(g.project.workMode, gStepCount);
+      tab = hasGroup ? "group" : "tasks";
     } else if (
       focusReq &&
       g.project &&
@@ -3479,6 +3488,36 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
         )}
         </ProjectSurfaceTabs>
       ) : null}
+      {selectedGroup?.project && selectedHasGroup && (
+        <ProjectUserTasksView
+          key={`review-modal:${selectedGroup.key}`}
+          project={selectedGroup.project}
+          reviewModalOnly
+          onTaskAdopted={(adoptedTaskId) => {
+            const root = selectedGroup.project!.path;
+            void invoke<{ specialistTasks?: { id: string; status: string; goalTaskId?: string | null }[] }>(
+              "group_overview",
+              { projectRoot: root },
+            )
+              .then(async (ov) => {
+                const matched = (ov.specialistTasks ?? []).filter(
+                  (t) => t.status === "active" && t.goalTaskId === adoptedTaskId,
+                );
+                for (const t of matched) {
+                  await invoke("specialist_task_resolve", {
+                    projectRoot: root,
+                    taskId: t.id,
+                    status: "done",
+                  }).catch(() => {});
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                void refresh();
+              });
+          }}
+        />
+      )}
       {selectedGroup?.project &&
         selectedWorkMode !== "research" &&
         selectedSurfaceTab !== "tasks" && (

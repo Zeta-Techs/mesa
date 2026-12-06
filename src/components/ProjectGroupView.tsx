@@ -882,6 +882,25 @@ export default function ProjectGroupView({
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {task.goalTaskId && !task.launchError && (
+                      <button
+                        type="button"
+                        disabled={delegBusy}
+                        onClick={() =>
+                          useAppStore.getState().setTaskReviewReq({
+                            projectRoot: project.path,
+                            taskId: task.goalTaskId!,
+                          })
+                        }
+                        className={
+                          task.goalStatus === "pending_review"
+                            ? compactPrimaryActionClass
+                            : secondaryActionClass
+                        }
+                      >
+                        去验收
+                      </button>
+                    )}
                     {task.launchError && (
                       <button
                         type="button"

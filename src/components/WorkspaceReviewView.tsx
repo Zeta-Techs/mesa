@@ -49,6 +49,7 @@ import {
   type OwnerInboxItemDto,
 } from "../owner-inbox";
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
+import { shortStepName } from "../project-group";
 import { stepSlotKey, taskBindingLaunch } from "../project-agents";
 import ProjectFilePreview from "./ProjectFilePreview";
 import { openFileInWindow } from "../file-window-open";
@@ -1233,6 +1234,7 @@ function LiveWorkspaceReviewView({
   }
   const [nextStep, setNextStep] = useState<{
     step: ProjectStepDto;
+    stepIndex: number;
     cfg: ProjectConfigDto;
     projectPath: string;
   } | null>(null);
@@ -1970,9 +1972,12 @@ function LiveWorkspaceReviewView({
           }
         }
         if (!stale) {
+          const nextIndex = next
+            ? steps.findIndex((s) => s.workspaceName === next.workspaceName && s.name === next.name)
+            : -1;
           setNextStep(
-            next
-              ? { step: next, cfg: read.config, projectPath: current.repoPath }
+            next && nextIndex >= 0
+              ? { step: next, stepIndex: nextIndex, cfg: read.config, projectPath: current.repoPath }
               : null,
           );
           setSavedFollowup(followup);
@@ -1989,6 +1994,20 @@ function LiveWorkspaceReviewView({
     };
   }, [mergeDone, diff, skillProvides]);
 
+  /** 跳回项目群并直接打开下一步负责人的私聊，免去回到项目群再找人的多一步 */
+  function openNextStepOwnerDm(target: { projectPath: string; stepIndex: number }) {
+    const st = useAppStore.getState();
+    st.setProjectSurfaceReq("group");
+    st.setOwnerDmReq({
+      projectRoot: target.projectPath,
+      stepIndex: target.stepIndex,
+      nonce: Date.now(),
+    });
+    setSelectProjectReq(target.projectPath);
+    setPage("workspaces");
+    setNextStep(null);
+  }
+
   /** 把手写备注附进下一步任务书草稿（.ccode/drafts/<步骤>.md，不存在则新建）。
    *  写入失败时留在当前页并报错，不悄悄丢稿。 */
   async function saveDistillNote(andGoNext: boolean) {
@@ -1996,9 +2015,7 @@ function LiveWorkspaceReviewView({
     const content = distillText.trim();
     if (!content) {
       if (andGoNext) {
-        setSelectProjectReq(nextStep.projectPath);
-        setPage("workspaces");
-        setNextStep(null);
+        openNextStepOwnerDm(nextStep);
       }
       return;
     }
@@ -2014,9 +2031,7 @@ function LiveWorkspaceReviewView({
       setDistillOpen(false);
       setDistillText("");
       if (andGoNext) {
-        setSelectProjectReq(nextStep.projectPath);
-        setPage("workspaces");
-        setNextStep(null);
+        openNextStepOwnerDm(nextStep);
       } else {
         setDistillMsg(`已附进「${nextStep.step.name}」的任务书`);
       }
@@ -2040,18 +2055,15 @@ function LiveWorkspaceReviewView({
     setPage("workspaces");
   }
 
-  /** 「去下一步」（v3.97 改向）：合并成功后**不直接开步**，而是把用户带到项目页——
-   *  聚焦自动落在第一个未完成步骤（即刚解锁的下一步），先看流程线/任务书/人工事项，
-   *  准备好了自己点「开始」。若备注框里有未保存内容，先可靠保存再跳转。 */
+  /** 「去下一步」：合并成功后把用户直接带到下一步负责人的私聊，先看任务书/决定/人工事项，
+   *  准备好了再点「开工」。若备注框里有未保存内容，先可靠保存再跳转。 */
   async function goNextStep() {
     if (!nextStep || distillBusy) return;
     if (distillText.trim()) {
       await saveDistillNote(true);
       return;
     }
-    setSelectProjectReq(nextStep.projectPath);
-    setPage("workspaces");
-    setNextStep(null);
+    openNextStepOwnerDm(nextStep);
   }
 
   function submitDistill(e: React.FormEvent) {
@@ -2125,15 +2137,25 @@ function LiveWorkspaceReviewView({
       }
       const fresh = rewrite ? undefined : reviewerChoices.find((o) => reviewerOptionKey(o) === returnByKey);
       const prompt = writingReturnPrompt({ notes: stored, hits: writingHits, rewrite });
-      setPendingTerminal(
-        await buildWorkspaceTerminalRequest(
-          wsRow,
-          withLatestNote(fresh ? `${FRESH_RETURN_LEAD}\n${prompt}` : prompt, incoming),
-          fresh
-            ? { autoStart: true, resumeSession: false, launch: { agentId: fresh.agentId, profileId: fresh.profileId, model: fresh.model } }
-            : { autoStart: true, resumeSession: !rewrite, stepLaunch: stepL ?? undefined },
-        ),
+      const returnReq = await buildWorkspaceTerminalRequest(
+        wsRow,
+        withLatestNote(fresh ? `${FRESH_RETURN_LEAD}\n${prompt}` : prompt, incoming),
+        fresh
+          ? { autoStart: true, resumeSession: false, launch: { agentId: fresh.agentId, profileId: fresh.profileId, model: fresh.model } }
+          : { autoStart: true, resumeSession: !rewrite, stepLaunch: stepL ?? undefined },
       );
+      setPendingTerminal({
+        ...returnReq,
+        ...(researchContext
+          ? {
+              ownerReturn: {
+                projectRoot: researchContext.root,
+                stepIndex: Math.max(0, researchContext.stepNo - 1),
+                shortName: shortStepName(researchContext.step.name),
+              },
+            }
+          : {}),
+      });
       setPage("terminal");
       // 意见已经写进 .ccode/review-notes.md 交出去了：本机草稿清掉，下次进来显示成「上次退回的意见」
       setReviewNotes("");
@@ -2177,6 +2199,15 @@ function LiveWorkspaceReviewView({
         profileId: crossReviewer.profileId,
         model: crossReviewer.model,
         autoLaunchProfileId: undefined,
+        ...(researchContext
+          ? {
+              ownerReturn: {
+                projectRoot: researchContext.root,
+                stepIndex: Math.max(0, researchContext.stepNo - 1),
+                shortName: shortStepName(researchContext.step.name),
+              },
+            }
+          : {}),
       });
       setPage("terminal");
       onClose();
@@ -3289,7 +3320,7 @@ function LiveWorkspaceReviewView({
           <button
             type="button"
             onClick={onClose}
-            title="返回对话 / 步骤页"
+            title="返回上一页"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-l3 hover:bg-hover hover:text-l1"
           >
             <ArrowLeft aria-hidden="true" className="h-4 w-4" />
@@ -3315,7 +3346,9 @@ function LiveWorkspaceReviewView({
             </span>
             <span className="text-l4">/</span>
             <span className="truncate text-sm text-l2">
-              {diff?.workspaceName ?? "加载中"}
+              {researchContext?.step && diff?.workspaceName
+                ? `${shortStepName(researchContext.step.name)} · ${diff.workspaceName}`
+                : (diff?.workspaceName ?? "加载中")}
             </span>
             {diff && !conflictMode && !hasUncommitted && (
               <span className="hidden shrink-0 items-center gap-1.5 text-micro text-l4 xl:inline-flex">
@@ -3425,7 +3458,7 @@ function LiveWorkspaceReviewView({
                     className="absolute top-full right-0 z-50 mt-2 w-80"
                     actions={[{ label: "知道了", onClick: finishCoach }]}
                   >
-                    在正文里划一段，或在核验清单里点「加进意见」，意见都收在右边一栏；点「退回修改」交给原来的 AI 接着改。满意就点「保存进项目」。
+                    在正文里划一段，或在核验清单里点「加进意见」，意见都收在右边一栏；点「退回修改」交给对应负责人接着改。满意就点「保存进项目」。
                   </CoachTip>
                 )}
               </span>

@@ -92,6 +92,8 @@ import {
   goalsNeedAttention,
 } from "../project-status";
 import { absTime, relTime } from "../rel-time";
+import { IS_WINDOWS } from "../hotkeys";
+import { samePath } from "../path-utils";
 import { usePolling } from "../polling";
 
 function agentLabel(id: string): string {
@@ -141,6 +143,8 @@ function goalSettingLines(
 export default function ProjectUserTasksView({
   project,
   embed = false,
+  reviewModalOnly = false,
+  onTaskAdopted,
   chromeReq,
   onChromeConsumed,
   onUrgentGoals,
@@ -155,6 +159,10 @@ export default function ProjectUserTasksView({
   project: ProjectDto;
   /** 嵌进无流程科研左栏：不重复项目名、不另开对话栏。 */
   embed?: boolean;
+  /** 只挂载目标/流程外专家任务的验收弹层（有流程科研项目没有「任务」页签，按需响应 taskReviewReq，平时零轮询） */
+  reviewModalOnly?: boolean;
+  /** 验收采纳保存后通知宿主（如自动完结对应的流程外专家任务） */
+  onTaskAdopted?: (taskId: string) => void;
   chromeReq?: { action: string; token: number } | null;
   onChromeConsumed?: () => void;
   onUrgentGoals?: (urgent: boolean) => void;
@@ -208,14 +216,22 @@ export default function ProjectUserTasksView({
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [purgingId, setPurgingId] = useState<string | null>(null);
   const [configReady, setConfigReady] = useState(
-    embed || project.workMode !== "research",
+    embed || reviewModalOnly || project.workMode !== "research",
   );
   const [freeResearch, setFreeResearch] = useState(embed);
 
-  const eligible =
-    project.workMode === "office" ||
-    embed ||
-    (project.workMode === "research" && freeResearch);
+  const reviewModalActive = Boolean(
+    reviewModalOnly &&
+      (reviewTask ||
+        adoptedPreviewPath ||
+        (taskReviewReq && samePath(taskReviewReq.projectRoot, project.path, IS_WINDOWS))),
+  );
+
+  const eligible = reviewModalOnly
+    ? reviewModalActive
+    : project.workMode === "office" ||
+      embed ||
+      (project.workMode === "research" && freeResearch);
 
   const load = useCallback(async () => {
     if (!eligible) return;
@@ -229,8 +245,8 @@ export default function ProjectUserTasksView({
         invoke<RunDto[]>("run_list", { projectRoot: project.path }),
         invoke<RunEventDto[]>("task_goal_events", { projectRoot: project.path }),
       ]);
-      setTasks(visibleDeclaredTasks(nextTasks, kinds));
-      setArchivedTasks(archivedDeclaredTasks(nextTasks, kinds));
+      setTasks(reviewModalOnly ? nextTasks : visibleDeclaredTasks(nextTasks, kinds));
+      setArchivedTasks(reviewModalOnly ? [] : archivedDeclaredTasks(nextTasks, kinds));
       setRuns(nextRuns);
       setEvents(nextEvents);
       setLoadError(null);
@@ -239,7 +255,7 @@ export default function ProjectUserTasksView({
     } finally {
       setLoaded(true);
     }
-  }, [eligible, project.path, project.workMode]);
+  }, [eligible, project.path, project.workMode, reviewModalOnly]);
 
   useEffect(() => {
     setError(null);
@@ -256,9 +272,9 @@ export default function ProjectUserTasksView({
   }, [chromeReq, embed, onChromeConsumed]);
 
   useEffect(() => {
-    if (project.workMode !== "research") {
+    if (reviewModalOnly || embed || project.workMode !== "research") {
       setConfigReady(true);
-      setFreeResearch(false);
+      setFreeResearch(embed);
       return;
     }
     let stale = false;
@@ -279,22 +295,22 @@ export default function ProjectUserTasksView({
     return () => {
       stale = true;
     };
-  }, [project.path, project.workMode]);
+  }, [project.path, project.workMode, embed, reviewModalOnly]);
 
   useEffect(() => {
     setLoaded(false);
     setArchiveOpen(false);
     setDetailsTaskId(null);
-    void load();
+    if (eligible) void load();
   }, [eligible, load]);
-  usePolling(() => load(), eligible ? 2500 : null);
+  usePolling(() => load(), eligible && (!reviewModalOnly || Boolean(reviewTask)) ? 2500 : null);
 
   // 待验收提升是后端事件（goal-review-ready）：立即刷新，不等 2.5s 轮询
   useEffect(() => {
     if (!eligible) return;
     let unlisten: (() => void) | undefined;
     listen<{ projectRoot: string }>("goal-review-ready", (e) => {
-      if (e.payload.projectRoot === project.path) void load();
+      if (samePath(e.payload.projectRoot, project.path, IS_WINDOWS)) void load();
     })
       .then((u) => (unlisten = u))
       .catch(() => {});
@@ -303,13 +319,34 @@ export default function ProjectUserTasksView({
 
   useEffect(() => {
     if (!taskReviewReq || !eligible) return;
-    if (taskReviewReq.projectRoot !== project.path) return;
-    const match = tasks.find((task) => task.id === taskReviewReq.taskId);
+    if (!samePath(taskReviewReq.projectRoot, project.path, IS_WINDOWS)) return;
+    const match =
+      tasks.find((task) => task.id === taskReviewReq.taskId) ??
+      archivedTasks.find((task) => task.id === taskReviewReq.taskId);
     if (match) {
       setReviewTask(match);
       setTaskReviewReq(null);
+    } else if (loaded) {
+      setTaskReviewReq(null);
+      toast("这条目标记录已不存在或尚未产出可验收文件", "info");
     }
-  }, [eligible, project.path, setTaskReviewReq, taskReviewReq, tasks]);
+  }, [archivedTasks, eligible, loaded, project.path, setTaskReviewReq, taskReviewReq, tasks]);
+
+  useEffect(() => {
+    if (!reviewModalOnly) return;
+    if (error) {
+      toast(error, "error");
+      setError(null);
+    }
+  }, [error, reviewModalOnly]);
+
+  useEffect(() => {
+    if (!reviewModalOnly) return;
+    if (loadError) {
+      toast(loadError, "error");
+      setLoadError(null);
+    }
+  }, [loadError, reviewModalOnly]);
 
   // 目标页顶上目标条 / 概况点了一个目标（design-team-project-shell.md §4.1）：展开它的详情并滚到它
   useEffect(() => {
@@ -680,6 +717,52 @@ export default function ProjectUserTasksView({
       </span>
     );
   }
+
+  const reviewModalNode = (
+    <>
+      {adoptedPreviewPath && (
+        <OfficePreviewModal
+          path={joinRunPath(project.path, adoptedPreviewPath)}
+          root={project.path}
+          onClose={() => setAdoptedPreviewPath(null)}
+        />
+      )}
+      {reviewTask && (
+        <ReviewOutputsModal
+          workMode={project.workMode}
+          task={tasks.find((task) => task.id === reviewTask.id) ?? reviewTask}
+          run={runs.find((run) => run.id === (tasks.find((task) => task.id === reviewTask.id)?.pendingApplyRunId ?? reviewTask.pendingApplyRunId)) ?? latestRunByTask.get(reviewTask.id) ?? null}
+          runCount={
+            runs.filter((item) => item.taskId === reviewTask.id && !item.internal).length
+          }
+          previousFeedback={parseReviewNote(
+            events.filter(
+              (event) =>
+                event.eventType === "task.review_notes" &&
+                runs.some(
+                  (item) => item.id === event.runId && item.taskId === reviewTask.id,
+                ),
+            ).slice(-1)[0]?.payload,
+          )}
+          onClose={() => setReviewTask(null)}
+          onAdopted={() => {
+            const adoptedId = reviewTask.id;
+            setReviewTask(null);
+            onTaskAdopted?.(adoptedId);
+            if (!reviewModalOnly) void load();
+          }}
+          onContinue={async (feedback) => {
+            const current = tasks.find((item) => item.id === reviewTask.id) ?? reviewTask;
+            setReviewTask(null);
+            await startTask(current, { reuseIsolation: true, feedback });
+          }}
+          onError={setError}
+        />
+      )}
+    </>
+  );
+
+  if (reviewModalOnly) return reviewModalNode;
 
   return (
     <>
@@ -1338,43 +1421,7 @@ export default function ProjectUserTasksView({
         />
       )}
       {storageTaskId && <GoalStorageModal taskId={storageTaskId} onClose={() => setStorageTaskId(null)} onChanged={() => void load()} />}
-      {adoptedPreviewPath && (
-        <OfficePreviewModal
-          path={joinRunPath(project.path, adoptedPreviewPath)}
-          root={project.path}
-          onClose={() => setAdoptedPreviewPath(null)}
-        />
-      )}
-      {reviewTask && (
-        <ReviewOutputsModal
-          workMode={project.workMode}
-          task={tasks.find((task) => task.id === reviewTask.id) ?? reviewTask}
-          run={runs.find((run) => run.id === (tasks.find((task) => task.id === reviewTask.id)?.pendingApplyRunId ?? reviewTask.pendingApplyRunId)) ?? latestRunByTask.get(reviewTask.id) ?? null}
-          runCount={
-            runs.filter((item) => item.taskId === reviewTask.id && !item.internal).length
-          }
-          previousFeedback={parseReviewNote(
-            events.filter(
-              (event) =>
-                event.eventType === "task.review_notes" &&
-                runs.some(
-                  (item) => item.id === event.runId && item.taskId === reviewTask.id,
-                ),
-            ).slice(-1)[0]?.payload,
-          )}
-          onClose={() => setReviewTask(null)}
-          onAdopted={() => {
-            setReviewTask(null);
-            void load();
-          }}
-          onContinue={async (feedback) => {
-            const current = tasks.find((item) => item.id === reviewTask.id) ?? reviewTask;
-            setReviewTask(null);
-            await startTask(current, { reuseIsolation: true, feedback });
-          }}
-          onError={setError}
-        />
-      )}
+      {reviewModalNode}
     </>
   );
 }

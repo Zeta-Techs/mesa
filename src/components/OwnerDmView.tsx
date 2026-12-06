@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
   ArrowUp,
@@ -16,7 +17,7 @@ import {
   Play,
   Square,
 } from "lucide-react";
-import { selectHiddenProfiles, useAppStore } from "../store";
+import { selectHiddenProfiles, useAppStore, type TerminalOwnerReturn } from "../store";
 import { toast } from "../toast";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
@@ -66,7 +67,27 @@ import { chatDot, stepChats } from "../sidebar-chats";
 import { tidySessionTitle } from "../session-title";
 import { openConversation } from "../quick-chat-launch";
 import type { StepChatRow } from "./OwnerStationPane";
-import { buildWorkspaceTerminalRequest, startPipelineStep, type IntakeBridgeDecision } from "../pipeline-start";
+import {
+  buildTaskMdPreview,
+  buildWorkspaceTerminalRequest,
+  startPipelineStep,
+  type IntakeBridgeDecision,
+} from "../pipeline-start";
+import { FANOUT_STORAGE_PREFIX } from "../fan-out";
+import { openTerminalInTurn } from "../terminal-queue";
+import { continueRoute } from "../workspace-resume";
+import {
+  CONTINUE_RESUME_PROMPT,
+  CONTINUE_STEP_PROMPT,
+  decisionGate,
+  isTaskMdStub,
+} from "../step-decisions";
+import { DEFAULT_KICKOFF_PROMPT } from "../pipeline-presets";
+import { withLatestNote } from "../step-loop";
+import { unsavedUpstreamSteps } from "../kickoff-inputs";
+import { researchToolsFromSettings, withResearchTools } from "../research-tools";
+import { useSkillProvides } from "../skill-slots";
+import { upsertLitSourceSection, upsertPendingSettingsSection } from "../task-md-sections";
 import type { KickoffLaunch } from "../kickoff-launch";
 import { runIdForPath } from "../run-overview";
 import { AGENTS, type FanOutPlanDto, type ProjectConfigDto, type ProjectConfigReadDto, type ProjectDto, type ProjectStepDto, type WorkspaceDto } from "../types";
@@ -179,7 +200,10 @@ export default function OwnerDmView({
   const [rightOpen, setRightOpen] = useState(true);
   const [rightTab, setRightTab] = useState<OwnerRightTab>("station");
   const [previewRelPath, setPreviewRelPath] = useState<string | null>(null);
+  const [previewVirtual, setPreviewVirtual] = useState<{ title: string; text: string } | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [memberMenuOpen, setMemberMenuOpen] = useState(false);
+  const skillProvides = useSkillProvides();
 
   // 底部输入框、流式只读问答、@成员补全、运行中发送模式、聊天层模型选单
   const [inputText, setInputText] = useState("");
@@ -447,9 +471,11 @@ export default function OwnerDmView({
   useEffect(() => {
     setLoading(true);
     setPreviewRelPath(null);
+    setPreviewVirtual(null);
     setRightTab("station");
     setInlineKickoffOpen(false);
     setMoreMenuOpen(false);
+    setMemberMenuOpen(false);
     void loadAll();
   }, [project.path, member?.name, loadAll]);
 
@@ -520,7 +546,30 @@ export default function OwnerDmView({
     );
   }, [mentionQuery, overview.members, member.stepIndex]);
 
+  const ownerReturn: TerminalOwnerReturn = {
+    projectRoot: project.path,
+    stepIndex: member.stepIndex,
+    shortName: member.shortName,
+  };
+
   function openFileInRight(relPath: string) {
+    // 开工前尚无工作区也尚无草稿文件时，按简报与已定方向实时拼装 TASK.md 预览，避免去读不存在的项目根 TASK.md
+    if (relPath === "TASK.md" && !workspace && !draftText.trim() && step && cfg) {
+      const title = `TASK.md（${step.name}）`;
+      setPreviewRelPath(null);
+      setPreviewVirtual({ title, text: "正在按步骤简报与已定方向拼装任务书…" });
+      setRightTab("file");
+      setRightOpen(true);
+      void buildTaskMdPreview(project.path, step, cfg)
+        .then((assembled) => {
+          setPreviewVirtual({ title, text: assembled });
+        })
+        .catch((reason) => {
+          setPreviewVirtual({ title, text: `拼装任务书预览失败：${String(reason)}` });
+        });
+      return;
+    }
+    setPreviewVirtual(null);
     setPreviewRelPath(relPath);
     setRightTab("file");
     setRightOpen(true);
@@ -551,14 +600,95 @@ export default function OwnerDmView({
 
   async function saveLitSource(nextSource: string) {
     if (!cfg) return;
+    const target = ["search", "zotero", "endnote", "folder"].includes(nextSource)
+      ? nextSource
+      : "search";
+    if (target === (cfg.litSource?.trim() || "search")) return;
     try {
-      const nextCfg: ProjectConfigDto = { ...cfg, litSource: nextSource };
+      const tools = researchToolsFromSettings(cfg.settings);
+      const nextSteps = cfg.steps.map((s) =>
+        withResearchTools(s, tools, cfg.artifactDir, target, skillProvides),
+      );
+      const nextCfg: ProjectConfigDto = { ...cfg, litSource: target, steps: nextSteps };
       await invoke("write_project_config", { path: project.path, config: nextCfg });
       setCfg(nextCfg);
-      toast("已更新文献来源", "success");
+      // 同步已编辑的各步任务书草稿中的「文献来源」段（与旧 ProjectGroup 同口径，单步失败不阻断）
+      for (const s of nextSteps) {
+        try {
+          const cur = await invoke<{ relPath: string; text: string | null; revision?: string | null }>(
+            "read_task_draft",
+            { projectRoot: project.path, stepName: s.name },
+          );
+          const raw = cur?.text?.trim() ?? "";
+          if (!raw || isTaskMdStub(raw)) continue;
+          const nextText = upsertPendingSettingsSection(
+            upsertLitSourceSection(cur?.text ?? "", target, s.workspaceName),
+            nextCfg.settings ?? [],
+          );
+          if (nextText !== cur?.text) {
+            await invoke("write_task_draft", {
+              projectRoot: project.path,
+              stepName: s.name,
+              content: nextText,
+              expectedRevision: cur?.revision ?? null,
+            });
+          }
+        } catch {
+          /* 单步读写失败不阻断其余步骤 */
+        }
+      }
+      toast("已更新文献来源并同步任务书草稿", "success");
+      setLocalTick((n) => n + 1);
       onRefreshProject();
     } catch (reason) {
       toast(`保存文献来源失败：${String(reason)}`, "error");
+    }
+  }
+
+  async function importRisFiles() {
+    try {
+      const selected = await openFileDialog({
+        multiple: true,
+        directory: false,
+        title: "选择导出的检索结果文件（RIS / BibTeX / CSV / TXT）",
+        filters: [
+          {
+            name: "检索结果（RIS / BibTeX / CSV / TXT）",
+            extensions: ["ris", "bib", "csv", "txt", "enw", "nbib"],
+          },
+        ],
+      });
+      const paths = Array.isArray(selected)
+        ? selected
+        : typeof selected === "string"
+          ? [selected]
+          : [];
+      if (paths.length === 0) return;
+      let ok = 0;
+      for (const p of paths) {
+        try {
+          await invoke("import_human_deliverable", {
+            projectRoot: project.path,
+            step: null,
+            title: null,
+            sourcePath: p,
+            targetOverride: "papers/imports/",
+          });
+          ok += 1;
+        } catch (reason) {
+          toast(`导入失败：${String(reason)}`, "error");
+        }
+      }
+      if (ok > 0) {
+        toast(
+          `已导入 ${ok} 个题录文件到 papers/imports/，负责人开工或继续时会自动解析去重`,
+          "success",
+        );
+        setLocalTick((n) => n + 1);
+        onRefreshProject();
+      }
+    } catch (reason) {
+      toast(`打开文件选择框失败：${String(reason)}`, "error");
     }
   }
 
@@ -567,8 +697,121 @@ export default function OwnerDmView({
     initialPrompt?: string,
     opts?: Parameters<typeof buildWorkspaceTerminalRequest>[2],
   ) {
-    setPendingTerminal(await buildWorkspaceTerminalRequest(ws, initialPrompt, opts));
+    const req = await buildWorkspaceTerminalRequest(ws, initialPrompt, opts);
+    setPendingTerminal({ ...req, ownerReturn });
     setPage("terminal");
+  }
+
+  /** 在已有工作区上继续（接回同家会话）或新开一轮，绝不再走 create_workspace 撞分支冲突 */
+  async function continueOrFreshRound(
+    fresh: boolean,
+    overrideLaunch?: KickoffLaunch | null,
+  ) {
+    if (!step) return;
+    if (!workspace) {
+      setKickoffDialogOpen(true);
+      return;
+    }
+    setStarting(true);
+    try {
+      const ws = await ensureActive(workspace, member.name);
+      await assertRoundable(ws, member.name, { allowUnsaved: true });
+      const incoming = await bringLatest(
+        ws,
+        member.name,
+        confirmDialog,
+        fresh ? "新开一轮" : "接着做",
+      );
+      if (incoming === null) return;
+      await useAppStore.getState().loadSessions().catch(() => {});
+      const effectiveLaunch =
+        overrideLaunch ??
+        (memberWorkResolved.launch
+          ? {
+              agentId: memberWorkResolved.launch.agentId,
+              profileId: memberWorkResolved.launch.profileId,
+              model: memberWorkResolved.launch.model,
+              effort: memberWorkResolved.launch.effort,
+              permissionMode:
+                memberWorkResolved.launch.permissionTier &&
+                memberWorkResolved.launch.permissionTier !== "discuss"
+                  ? memberWorkResolved.launch.permissionTier
+                  : undefined,
+            }
+          : null);
+      const route = effectiveLaunch
+        ? continueRoute(
+            useAppStore.getState().sessions,
+            ws.name,
+            ws.repoPath,
+            effectiveLaunch.agentId,
+            fresh,
+          )
+        : { kind: "fresh" as const };
+      if (route.kind === "resume" && effectiveLaunch) {
+        await openStepTerminal(ws, withLatestNote(CONTINUE_RESUME_PROMPT, incoming), {
+          autoStart: true,
+          resumeSession: true,
+          stepLaunch: effectiveLaunch,
+        });
+      } else {
+        const basePrompt =
+          route.kind === "first" ? DEFAULT_KICKOFF_PROMPT : CONTINUE_STEP_PROMPT;
+        await openStepTerminal(ws, withLatestNote(basePrompt, incoming), {
+          autoStart: Boolean(effectiveLaunch?.profileId),
+          resumeSession: false,
+          stepLaunch: effectiveLaunch ?? undefined,
+        });
+        if (fresh) {
+          void recordRound(project.path, ws, member.name, "fresh");
+        }
+      }
+      setInlineKickoffOpen(false);
+      onRefreshProject();
+      setLocalTick((n) => n + 1);
+    } catch (reason) {
+      toast(`${fresh ? "新开一轮" : "继续"}失败：${String(reason)}`, "error");
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  function makeOpenLanesHandler(stepName: string) {
+    return async (
+      lanes: Parameters<NonNullable<Parameters<typeof startPipelineStep>[0]["onOpenLanes"]>>[0],
+      pending: Parameters<NonNullable<Parameters<typeof startPipelineStep>[0]["onOpenLanes"]>>[1],
+    ) => {
+      onRefreshProject();
+      const taggedPending = {
+        ...pending,
+        merge:
+          pending.merge && typeof pending.merge === "object"
+            ? { ...(pending.merge as Record<string, unknown>), ownerReturn }
+            : pending.merge,
+        laneRequests: pending.laneRequests?.map((r) =>
+          r && typeof r === "object" ? { ...(r as Record<string, unknown>), ownerReturn } : r,
+        ),
+      };
+      try {
+        localStorage.setItem(
+          `${FANOUT_STORAGE_PREFIX}${pending.worktreePath}`,
+          JSON.stringify(taggedPending),
+        );
+      } catch {
+        /* 存不下就不自动开收尾，人在各路做完后自己开 */
+      }
+      setPage("terminal");
+      let opened = 0;
+      for (const req of lanes) {
+        if (await openTerminalInTurn({ ...req, ownerReturn })) opened += 1;
+      }
+      toast(
+        opened === lanes.length
+          ? `「${stepName}」分成 ${lanes.length} 路同时做，各路做完 Mesa 会再开一路收尾。`
+          : `「${stepName}」分 ${lanes.length} 路，只开起来 ${opened} 路；没开的那几路可回到负责人私聊重开。`,
+        opened === lanes.length ? "info" : "warning",
+      );
+    };
   }
 
   async function handleKickoffConfirm(
@@ -579,6 +822,11 @@ export default function OwnerDmView({
     fanOut?: boolean,
   ) {
     if (!step || !cfg) return;
+    if (workspace) {
+      setKickoffDialogOpen(false);
+      await continueOrFreshRound(false, launch);
+      return;
+    }
     setStarting(true);
     try {
       await startPipelineStep({
@@ -591,6 +839,7 @@ export default function OwnerDmView({
         intakeBridge: intake,
         fanOut,
         onError: (msg) => toast(msg, "error"),
+        onOpenLanes: makeOpenLanesHandler(step.name),
         onOpenTerminal: async (ws, initialPrompt, opts) => {
           await openStepTerminal(ws, initialPrompt, opts);
         },
@@ -610,24 +859,50 @@ export default function OwnerDmView({
     entry: OwnerDmEntryDto | undefined,
     opts: { overrideProfileId?: string; saveAsDefault?: boolean; fanOut?: boolean },
   ) {
-    if (opts.overrideProfileId && opts.saveAsDefault) {
+    if (!step || !cfg) return;
+    let chosenLaunch: KickoffLaunch | null = null;
+    if (opts.overrideProfileId) {
       const p = profiles.find((x) => x.id === opts.overrideProfileId);
       if (p) {
-        try {
-          await invoke("set_project_agent_binding", {
-            projectRoot: project.path,
-            slot: stepSlotKey(member.name),
-            profileId: p.id,
-            model: p.models[0] ?? null,
-            effort: null,
-            permissionTier: null,
-          });
-          onRefreshProject();
-        } catch (reason) {
-          toast(`保存默认连接失败：${String(reason)}`, "error");
+        const sameAsBound = memberWorkResolved.launch?.profileId === p.id;
+        chosenLaunch = {
+          agentId: p.agent,
+          profileId: p.id,
+          model: sameAsBound
+            ? memberWorkResolved.launch!.model
+            : (p.models[0] ?? ""),
+          effort: sameAsBound ? memberWorkResolved.launch?.effort : null,
+        };
+        if (opts.saveAsDefault) {
+          try {
+            await invoke("set_project_agent_binding", {
+              projectRoot: project.path,
+              slot: stepSlotKey(member.name),
+              profileId: p.id,
+              model: chosenLaunch.model || null,
+              effort: chosenLaunch.effort ?? null,
+              permissionTier: null,
+            });
+            onRefreshProject();
+          } catch (reason) {
+            toast(`保存默认连接失败：${String(reason)}`, "error");
+          }
         }
       }
+    } else if (memberWorkResolved.launch) {
+      chosenLaunch = {
+        agentId: memberWorkResolved.launch.agentId,
+        profileId: memberWorkResolved.launch.profileId,
+        model: memberWorkResolved.launch.model,
+        effort: memberWorkResolved.launch.effort,
+        permissionMode:
+          memberWorkResolved.launch.permissionTier &&
+          memberWorkResolved.launch.permissionTier !== "discuss"
+            ? memberWorkResolved.launch.permissionTier
+            : undefined,
+      };
     }
+
     if (entry) {
       void invoke("owner_dm_update_card", {
         projectRoot: project.path,
@@ -636,7 +911,84 @@ export default function OwnerDmView({
         cardStatus: "accepted",
       }).catch(() => {});
     }
-    setKickoffDialogOpen(true);
+
+    // 已有工作区时直接继续，绝不二次弹框也不撞分支冲突
+    if (workspace) {
+      await continueOrFreshRound(false, chosenLaunch);
+      return;
+    }
+
+    // 有未授权决策软硬门或未配任何可用连接时，退回完整开工确认弹层让人把关
+    const gate = decisionGate(step, draftText);
+    if (!chosenLaunch || gate.blocked || gate.needsAck) {
+      setKickoffDialogOpen(true);
+      return;
+    }
+
+    // 首次开工时若待办箱里已有积压项，一并认领并附在首条开场指令里，兑现「待办会一并带上」
+    const batch = selectBatchableInboxItems(inboxItems, member.stepKind);
+    const stepKey = member.workspaceName || member.name;
+    const roundId = `kickoff-inbox-${Date.now().toString(36)}`;
+    const inboxIds = batch && batch.items.length > 0 ? batch.items.map((i) => i.id) : [];
+    let claimed = false;
+
+    setStarting(true);
+    try {
+      if (inboxIds.length > 0) {
+        await invoke("owner_inbox_claim", {
+          projectRoot: project.path,
+          stepKey,
+          itemIds: inboxIds,
+          roundId,
+        });
+        claimed = true;
+      }
+      const inboxPromptAddendum =
+        batch && batch.items.length > 0
+          ? buildInboxRoundPrompt(member.name, batch.items, { mode: "fresh" })
+          : "";
+      await startPipelineStep({
+        projectPath: project.path,
+        step,
+        cfg,
+        launch: chosenLaunch,
+        fanOut: Boolean(opts.fanOut),
+        onError: (msg) => toast(msg, "error"),
+        onOpenLanes: makeOpenLanesHandler(step.name),
+        onOpenTerminal: async (ws, initialPrompt, openOpts) => {
+          const mergedPrompt = inboxPromptAddendum
+            ? `${initialPrompt ?? DEFAULT_KICKOFF_PROMPT}\n\n---\n${inboxPromptAddendum}`
+            : initialPrompt;
+          await openStepTerminal(ws, mergedPrompt, openOpts);
+          if (inboxIds.length > 0) {
+            await recordRound(project.path, ws, member.name, "inbox", undefined, inboxIds);
+            await invoke("owner_dm_append", {
+              projectRoot: project.path,
+              stepName: member.name,
+              entry: {
+                kind: "system",
+                actorName: "Mesa",
+                text: `首次开工已一并带上 ${batch!.items.length} 件待办：${batch!.items.map((i) => i.summary).join("；")}`,
+              },
+            }).catch(() => {});
+          }
+        },
+      });
+      setInlineKickoffOpen(false);
+      onRefreshProject();
+      setLocalTick((n) => n + 1);
+    } catch (reason) {
+      if (claimed) {
+        await invoke("owner_inbox_release", {
+          projectRoot: project.path,
+          stepKey,
+          roundId,
+        }).catch(() => {});
+      }
+      toast(`开工失败：${String(reason)}`, "error");
+    } finally {
+      setStarting(false);
+    }
   }
 
   async function handleUpdateCardStatus(
@@ -948,7 +1300,7 @@ export default function OwnerDmView({
             ? `开轮前已并入项目最新（${got.slice(0, 4).join("、")}${got.length > 4 ? ` 等 ${got.length} 份文件` : ""}）。`
             : undefined,
       });
-      await launchRound(ws, member.name, prompt, memberWorkResolved.launch);
+      await launchRound(ws, member.name, prompt, memberWorkResolved.launch, ownerReturn);
       await recordRound(project.path, ws, member.name, "inbox", undefined, ids);
       await invoke("owner_dm_append", {
         projectRoot: project.path,
@@ -997,7 +1349,7 @@ export default function OwnerDmView({
         toast(committed.summary, "info");
         return;
       }
-      await launchRound(ws, member.name, committed.retryPrompt, memberWorkResolved.launch);
+      await launchRound(ws, member.name, committed.retryPrompt, memberWorkResolved.launch, ownerReturn);
       await invoke("owner_dm_append", {
         projectRoot: project.path,
         stepName: member.name,
@@ -1082,13 +1434,76 @@ export default function OwnerDmView({
 
           <span className="shrink-0 text-micro text-l4" aria-hidden="true">/</span>
 
-          <div className="flex min-w-0 shrink items-center gap-1.5">
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-seg-sel text-micro font-medium text-l1">
-              {member.avatar}
-            </span>
-            <h2 className="truncate text-xs font-semibold text-l1">
-              {member.shortName} · 私聊
-            </h2>
+          <div className="relative flex min-w-0 shrink items-center gap-1.5">
+            {overview.members.length > 1 ? (
+              <>
+                <button
+                  type="button"
+                  aria-label="切换步骤负责人"
+                  aria-expanded={memberMenuOpen}
+                  onClick={() => setMemberMenuOpen((v) => !v)}
+                  className="inline-flex min-w-0 items-center gap-1.5 rounded-md py-0.5 pr-1 text-left transition-colors hover:bg-hover xl:pointer-events-none xl:pr-0 xl:hover:bg-transparent"
+                >
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-seg-sel text-micro font-medium text-l1">
+                    {member.avatar}
+                  </span>
+                  <h2 className="truncate text-xs font-semibold text-l1">
+                    {member.shortName} · 私聊
+                  </h2>
+                  <ChevronDown
+                    size={12}
+                    strokeWidth={1.8}
+                    className="shrink-0 text-l4 xl:hidden"
+                    aria-hidden="true"
+                  />
+                </button>
+                {memberMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="选择步骤负责人"
+                    className="ccode-float-surface absolute left-0 top-8 z-30 w-52 rounded-lg border border-field p-1 text-xs shadow-lg xl:hidden"
+                  >
+                    {overview.members.map((m) => {
+                      const current = m.stepIndex === member.stepIndex;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMemberMenuOpen(false);
+                            onSwitchMember(m.stepIndex);
+                          }}
+                          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                            current
+                              ? "bg-seg-sel font-medium text-l1"
+                              : "text-l2 hover:bg-hover hover:text-l1"
+                          }`}
+                        >
+                          <span className="flex size-4 shrink-0 items-center justify-center rounded-full border border-hairline bg-inset text-micro text-l2">
+                            {m.avatar}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">{m.shortName}</span>
+                          {m.stateLabel && (
+                            <span className="shrink-0 text-micro text-l4">{m.stateLabel}</span>
+                          )}
+                          {current && <Check size={11} strokeWidth={2} className="shrink-0 text-l2" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-seg-sel text-micro font-medium text-l1">
+                  {member.avatar}
+                </span>
+                <h2 className="truncate text-xs font-semibold text-l1">
+                  {member.shortName} · 私聊
+                </h2>
+              </>
+            )}
             {isRunning && (
               <RunCaret state={member.state === "confirm" ? "confirm" : "working"} />
             )}
@@ -1141,11 +1556,13 @@ export default function OwnerDmView({
               <button
                 type="button"
                 disabled={starting || !step}
-                onClick={() => setKickoffDialogOpen(true)}
+                onClick={() =>
+                  workspace ? void continueOrFreshRound(false) : setKickoffDialogOpen(true)
+                }
                 className={compactPrimaryActionClass}
               >
                 <Play size={12} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
-                {workspace ? "继续 / 开工" : "开工"}
+                {workspace ? "继续" : "开工"}
               </button>
             )}
 
@@ -1877,19 +2294,24 @@ export default function OwnerDmView({
           effectiveSource={memberWorkResolved.source}
           activeTab={rightTab}
           previewRelPath={previewRelPath}
+          previewVirtual={previewVirtual}
           onSelectTab={setRightTab}
           onCloseFileTab={() => {
             setPreviewRelPath(null);
+            setPreviewVirtual(null);
             setRightTab("station");
           }}
           onCollapse={() => setRightOpen(false)}
           onOpenFile={openFileInRight}
           onOpenKickoff={() => setKickoffDialogOpen(true)}
           onContinueStep={() => {
-            if (workspace) void openStepTerminal(workspace);
+            if (workspace) void continueOrFreshRound(false);
             else setKickoffDialogOpen(true);
           }}
-          onFreshRound={() => setKickoffDialogOpen(true)}
+          onFreshRound={() => {
+            if (workspace) void continueOrFreshRound(true);
+            else setKickoffDialogOpen(true);
+          }}
           onOpenTerminal={handleOpenTerminalDirect}
           stepChats={stepChatRows}
           onOpenStepChat={openStepChat}
@@ -1914,12 +2336,7 @@ export default function OwnerDmView({
           runningInbox={runningInbox}
           subscriptionQueries={subscriptionQueries}
           onImportRis={
-            member.stepKind === "search"
-              ? () => {
-                  toast("把导出的 RIS / 题录文件直接拖进本页，或点右侧「项目文件」添加即可", "info");
-                  onRequestChrome?.("settings");
-                }
-              : undefined
+            member.stepKind === "search" ? () => void importRisFiles() : undefined
           }
         />
       )}
@@ -1942,6 +2359,31 @@ export default function OwnerDmView({
             void handleKickoffConfirm(taskMd, launch, ack, intake, fanOut)
           }
           onCfgChange={(nextCfg) => setCfg(nextCfg)}
+          unsavedUpstream={unsavedUpstreamSteps(cfg.steps, member.stepIndex, (idx) => {
+            const m = overview.members[idx];
+            if (!m) return null;
+            const ws =
+              workspaces.find((w) => w.id === m.workspaceId) ??
+              workspaces.find((w) => w.name === m.workspaceName && w.status !== "archived");
+            const key =
+              m.state === "conflict"
+                ? "blocked"
+                : m.state === "review"
+                  ? "review"
+                  : m.state === "working" || m.state === "confirm" || m.state === "open"
+                    ? "active"
+                    : m.state;
+            return { key, worktreePath: ws?.worktreePath ?? null };
+          })}
+          onOpenUpstreamReview={(upstream) => {
+            setKickoffDialogOpen(false);
+            useAppStore.getState().setWorkspaceReviewRequest({
+              worktreePath: upstream.worktreePath,
+              runId: runIdForPath(terminalRunInputs, upstream.worktreePath, IS_WINDOWS),
+              action: upstream.status === "blocked" ? "resolve-conflict" : undefined,
+              requestId: crypto.randomUUID(),
+            });
+          }}
         />
       )}
 

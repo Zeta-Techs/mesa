@@ -30,6 +30,7 @@ import type { MemberLaunchSource, ResolvedTaskBindingLaunch } from "../project-a
 import { AGENTS, type Profile, type ProjectConfigDto, type ProjectStepDto, type WorkspaceDto } from "../types";
 import { useHumanTasks } from "./HumanTasksList";
 import StepFlow from "./StepFlow";
+import ChatMarkdown from "./ChatMarkdown";
 import ProjectFilePreview from "./ProjectFilePreview";
 import RunCaret from "./RunCaret";
 import type { RunCaretState } from "../run-caret";
@@ -72,9 +73,10 @@ function statusDotClass(state: GroupMemberDto["state"]): string {
 }
 
 const LIT_SOURCE_OPTIONS: { id: string; label: string; hint: string }[] = [
-  { id: "search", label: "联网检索", hint: "从数据库/接口新检索并筛选" },
-  { id: "zotero", label: "Zotero 库", hint: "读取本地 Zotero 已有文库" },
-  { id: "folder", label: "本地文件夹", hint: "直接读你放进来的 PDF / 题录" },
+  { id: "search", label: "联网", hint: "联网检索：从数据库/接口新检索并筛选" },
+  { id: "zotero", label: "Zotero", hint: "读取本地 Zotero 已有文库" },
+  { id: "endnote", label: "EndNote", hint: "读取本地 EndNote 文献库" },
+  { id: "folder", label: "本地", hint: "直接读你放进来的 PDF / 题录" },
 ];
 
 function absUnderRoot(root: string, relOrAbs: string): string {
@@ -114,6 +116,7 @@ export default function OwnerStationPane({
   effectiveSource,
   activeTab,
   previewRelPath,
+  previewVirtual,
   onSelectTab,
   onCloseFileTab,
   onCollapse,
@@ -151,6 +154,8 @@ export default function OwnerStationPane({
   effectiveSource: MemberLaunchSource;
   activeTab: OwnerRightTab;
   previewRelPath: string | null;
+  /** 开工前且尚无草稿文件时，在「文件」页签展示由 buildTaskMdPreview 实时拼装的任务书 */
+  previewVirtual?: { title: string; text: string } | null;
   onSelectTab: (tab: OwnerRightTab) => void;
   onCloseFileTab: () => void;
   onCollapse: () => void;
@@ -261,7 +266,7 @@ export default function OwnerStationPane({
             )}
           </button>
 
-          {previewRelPath && (
+          {(previewRelPath || previewVirtual) && (
             <div
               className={`group/ftab inline-flex h-7 max-w-[140px] items-center rounded-md text-xs transition-colors ${
                 activeTab === "file"
@@ -275,7 +280,7 @@ export default function OwnerStationPane({
                 aria-selected={activeTab === "file"}
                 onClick={() => onSelectTab("file")}
                 className="inline-flex h-full min-w-0 items-center gap-1.5 pl-2 pr-1"
-                title={previewRelPath}
+                title={previewRelPath ?? previewVirtual?.title}
               >
                 <FolderTree size={13} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
                 <span className="truncate">文件</span>
@@ -303,20 +308,34 @@ export default function OwnerStationPane({
         </button>
       </div>
 
-      {activeTab === "file" && previewRelPath ? (
+      {activeTab === "file" && (previewRelPath || previewVirtual) ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex items-center gap-2 border-b border-hairline bg-inset/50 px-3 py-1.5">
-            <span className="min-w-0 flex-1 truncate font-mono text-micro text-l2" title={previewRelPath}>
-              {previewRelPath}
+            <span
+              className="min-w-0 flex-1 truncate font-mono text-micro text-l2"
+              title={previewRelPath ?? previewVirtual?.title}
+            >
+              {previewRelPath ?? previewVirtual?.title}
             </span>
+            {!previewRelPath && previewVirtual && (
+              <span className="shrink-0 rounded bg-inset px-1.5 py-px text-micro text-l4">
+                实时拼装
+              </span>
+            )}
           </div>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <ProjectFilePreview
-              key={`${previewBaseRoot}:${previewRelPath}`}
-              path={absUnderRoot(previewBaseRoot, previewRelPath)}
-              root={previewBaseRoot}
-              hideFileName
-            />
+            {previewRelPath ? (
+              <ProjectFilePreview
+                key={`${previewBaseRoot}:${previewRelPath}`}
+                path={absUnderRoot(previewBaseRoot, previewRelPath)}
+                root={previewBaseRoot}
+                hideFileName
+              />
+            ) : (
+              <div className="ccode-rail-scroll min-h-0 flex-1 overflow-auto px-3 py-3 text-xs">
+                <ChatMarkdown text={previewVirtual?.text ?? ""} />
+              </div>
+            )}
           </div>
         </div>
       ) : (

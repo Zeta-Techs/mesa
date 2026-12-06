@@ -4,7 +4,7 @@
  * 项目助手的补料单、补料链自动往下跟进都走这里，不各写一套。调 invoke，无单测（纯逻辑在 step-loop.ts）。
  */
 import { invoke } from "@tauri-apps/api/core";
-import { useAppStore } from "./store";
+import { useAppStore, type TerminalOwnerReturn } from "./store";
 import { IS_WINDOWS } from "./hotkeys";
 import { samePath } from "./path-utils";
 import { buildWorkspaceTerminalRequest } from "./pipeline-start";
@@ -91,7 +91,13 @@ export async function boundStepLaunch(projectPath: string, stepName: string): Pr
 
 /** 在工作副本里另开一段对话（不 resume），开场就是 prompt。同一步只有一个终端标签：闲着的旧标签就地换成新一轮。
  *  整包透传 buildWorkspaceTerminalRequest 算出的 permission / permissionMode / effort / railStep，不手工挑字段漏传。 */
-export async function launchRound(ws: WorkspaceDto, title: string, prompt: string, launch: Launch | null): Promise<void> {
+export async function launchRound(
+  ws: WorkspaceDto,
+  title: string,
+  prompt: string,
+  launch: Launch | null,
+  ownerReturn?: TerminalOwnerReturn,
+): Promise<void> {
   const req = await buildWorkspaceTerminalRequest(ws, prompt, { autoStart: true, stepLaunch: launch });
   const { setPendingTerminal, setPage } = useAppStore.getState();
   setPendingTerminal(
@@ -106,8 +112,16 @@ export async function launchRound(ws: WorkspaceDto, title: string, prompt: strin
           focusSession: undefined,
           initialPrompt: prompt,
           autoStart: true,
+          ...(ownerReturn ? { ownerReturn } : {}),
         }
-      : { ...req, title: req.title || title, resume: undefined, focusSession: undefined, initialPrompt: prompt },
+      : {
+          ...req,
+          title: req.title || title,
+          resume: undefined,
+          focusSession: undefined,
+          initialPrompt: prompt,
+          ...(ownerReturn ? { ownerReturn } : {}),
+        },
   );
   setPage("terminal");
 }

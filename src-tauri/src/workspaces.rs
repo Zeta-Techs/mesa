@@ -786,14 +786,14 @@ fn ensure_branch_free(
         });
     match owner {
         Some(w) if w.status != "archived" => Err(format!(
-            "工作区 {name} 已存在且未合并：在工作台继续它跑完，或不需要这一轮就删除工作区后再开"
+            "工作区 {name} 已存在且未合并：在项目群里继续它跑完，或不需要这一轮就删除工作区后再开"
         )),
         Some(w) if w.merged_at.is_some() => {
             // 恢复过的轮次保留 merged_at，恢复后又提交、没保存就归档的，分支上有主仓没有的提交：
             // 只有分支尖已进基准分支才让位，否则删分支会丢那一轮的活
             if !git_is_ancestor(repo, branch, &w.base_branch)? {
                 return Err(format!(
-                    "上一轮工作区 {name} 已归档，但那一轮有没保存进项目的提交：先在工作台恢复它、保存或删除后再开新一轮"
+                    "上一轮工作区 {name} 已归档，但那一轮有没保存进项目的提交：先在项目群里恢复它、保存或删除后再开新一轮"
                 ));
             }
             run_git(repo, &["branch", "-D", branch], Duration::from_secs(30))?;

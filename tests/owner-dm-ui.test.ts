@@ -38,6 +38,14 @@ const bundle = await build({
     {
       name: "owner-dm-ui-stubs",
       setup(b) {
+        b.onResolve({ filter: /\?(worker|url)$/ }, () => ({
+          path: "asset-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /^asset-stub$/, namespace: "stub" }, () => ({
+          contents: `export default "";`,
+          loader: "js",
+        }));
         b.onResolve({ filter: /^\.\/ProjectFilePreview$/ }, () => ({
           path: "file-preview-stub",
           namespace: "stub",
@@ -304,12 +312,17 @@ test("OwnerStationPane switches 工位/文件 in-place and exposes prerequisites
       );
     });
 
-    // R1 前置文献来源在最前面
+    // R1 前置文献来源在最前面，支持联网 / Zotero / EndNote / 本地 4 路切换
     const zoteroBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Zotero"),
     )!;
+    const endnoteBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("EndNote"),
+    )!;
+    assert.ok(endnoteBtn, "文献来源应提供 EndNote 选项");
     await act(async () => zoteroBtn.click());
-    assert.deepEqual(litChanges, ["zotero"]);
+    await act(async () => endnoteBtn.click());
+    assert.deepEqual(litChanges, ["zotero", "endnote"]);
 
     // 交付物超过 5 份默认先显示前 5 份，可展开全部，且点交付物原地切文件预览
     const artSec = doc.querySelector('section[aria-label="交付物"]')!;
@@ -430,5 +443,87 @@ test("ProjectSurfaceTabs 给了项目头槽位就把页签与右端按钮挂进�
 
     await act(async () => root.unmount());
     host.remove();
+  });
+});
+
+test("OwnerStationPane renders previewVirtual TASK.md when file tab is active without physical file", async () => {
+  await withDom(async (cmd) => (cmd === "list_human_task_states" ? [] : null), async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, OwnerStationPane } = mod;
+    const root = createRoot(rootEl);
+
+    await act(async () => {
+      root.render(
+        createElement(OwnerStationPane, {
+          projectRoot: "/repo/demo",
+          member: {
+            id: "step:lit-search",
+            stepIndex: 0,
+            stepN: 1,
+            name: "文献检索与筛选",
+            shortName: "检索",
+            avatar: "检",
+            workspaceName: "lit-search",
+            stepKind: "search",
+            kindGroup: "lit",
+            state: "idle",
+            stateLabel: "未开工",
+            saved: false,
+            archived: false,
+            checksPassed: 0,
+            checksBlocked: 0,
+            checksNeedsHuman: 0,
+            helpOpen: 0,
+            humanDone: 0,
+            humanTotal: 0,
+            expectedArtifacts: [],
+            hasUncommitted: false,
+            ahead: 0,
+            workspaceId: null,
+          },
+          step: {
+            name: "文献检索与筛选",
+            workspaceName: "lit-search",
+            brief: "检索核心文献",
+            expectedArtifacts: [],
+            skills: ["lit-search"],
+            run: [],
+          },
+          cfg: { settings: [], litSource: "search", steps: [], resources: [] },
+          workspace: undefined,
+          draftRelPath: ".ccode/drafts/lit-search.md",
+          draftText: "",
+          profiles: [],
+          effectiveLaunch: null,
+          effectiveSource: "project",
+          activeTab: "file",
+          previewRelPath: null,
+          previewVirtual: {
+            title: "TASK.md（文献检索与筛选）",
+            text: "# 任务书预览\n\n这是实时拼装的任务书正文。",
+          },
+          onSelectTab: () => {},
+          onCloseFileTab: () => {},
+          onCollapse: () => {},
+          onOpenFile: () => {},
+          onOpenKickoff: () => {},
+          onContinueStep: () => {},
+          onFreshRound: () => {},
+          onOpenTerminal: () => {},
+          onOpenReview: () => {},
+          onOpenHelp: () => {},
+          onOpenConsult: () => {},
+          onOpenMembersTab: () => {},
+          onLitSourceChange: async () => {},
+          onClearDm: () => {},
+          onRefresh: () => {},
+        }),
+      );
+    });
+
+    assert.match(rootEl.textContent ?? "", /实时拼装/);
+    assert.match(rootEl.textContent ?? "", /这是实时拼装的任务书正文/);
+    assert.equal(doc.querySelector('[data-testid="station-file-preview"]'), null);
+
+    await act(async () => root.unmount());
   });
 });

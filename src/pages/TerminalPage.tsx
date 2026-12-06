@@ -16,7 +16,12 @@ import { saveClipboardImage } from "../clipboard-image";
 import { createImeLock } from "../ime-guard";
 import { imageExtFromMime } from "../terminal-input";
 import "@xterm/xterm/css/xterm.css";
-import { sessionRuntimeKey, useAppStore, type PendingTerminal } from "../store";
+import {
+  sessionRuntimeKey,
+  useAppStore,
+  type PendingTerminal,
+  type TerminalOwnerReturn,
+} from "../store";
 import type { ProjectSurfaceTab } from "../project-surface";
 import {
   DEFAULT_TOGGLE_SURFACE_HOTKEY,
@@ -31,7 +36,7 @@ import { forkChatMessages, forkPreviewCovered, sessionModeTier } from "../chat-h
 import { nativeModeAllowed, nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
 import { AGENTS, type OfficialAccountStatusDto } from "../types";
 import { channelContextUsage, channelTurnOpen, interruptRoute, nativeRuntimeKind, nativeSwitchWarning, type ChannelReplyDecision } from "../chat-channel";
-import { normSep, parentDir, pathWithin as pathWithinDialect, previewRoot, revealFolderLabel, samePath, stripVerbatim } from "../path-utils";
+import { normSep, parentDir, pathKey, pathWithin as pathWithinDialect, previewRoot, revealFolderLabel, samePath, stripVerbatim } from "../path-utils";
 import { cwdIsCodingWorktree } from "../coding-git";
 import { loadCodingOverview } from "../components/CodingProjectView";
 import { normalizeWorkMode } from "../work-mode";
@@ -136,6 +141,7 @@ import { runtimeModelSwitch } from "../model-switch";
 import {
   Activity,
   AppWindow,
+  ArrowLeft,
   BookOpen,
   ChevronDown,
   ChevronUp,
@@ -308,6 +314,8 @@ interface Tab {
   restored?: boolean;
   /** 上次退出 Mesa 时这一轮做到一半（QUIT_CUT_OFF_STORAGE_KEY）：输入框上挂一行，接回或人收起后清掉 */
   cutOff?: boolean;
+  /** 从某位步骤负责人私聊/评审进入时附带的原路返回目标（不进重启持久化白名单） */
+  ownerReturn?: TerminalOwnerReturn;
   /** 复用键（pendingTerminal.reuseKey 透传）：同 key 的重复开聊请求切换到本标签。
       仅内存标记，不进重启持久化白名单（恢复出的占位标签不参与复用——会话已断，新开更诚实） */
   reuseKey?: string;
@@ -789,6 +797,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [gitTotals, setGitTotals] = useState<GitSummary | null>(null);
   // 中带「可合并」状态 pill（P1b 参考图 2）：当前项目可合并工作区名列表，空 = 不显示
   const [mergeReadyWs, setMergeReadyWs] = useState<string[]>([]);
+  // 当前标签对应的项目根与工作区名：与侧栏已读的 projectOwners 拼出「← 某负责人 / ← 项目群」原路返回胶囊，零额外 IPC
+  const [activeOwnerContext, setActiveOwnerContext] = useState<{
+    projectRoot: string;
+    workspaceName: string | null;
+  } | null>(null);
+  const projectOwners = useAppStore((s) => s.projectOwners);
   // pill 刷新信号：工作区归档事件（合并保留工作区的场景走 reviewPath 关闭触发刷新）
   const [wsPillTick, setWsPillTick] = useState(0);
   const [preview, setPreview] = useState<{
@@ -2689,6 +2703,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       preview?: boolean;
       resumeToTerminal?: boolean;
       nativeMode?: boolean;
+      ownerReturn?: TerminalOwnerReturn;
     }): string => {
       const t: Tab = {
         id: crypto.randomUUID(),
@@ -2719,6 +2734,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         taskId: init?.taskId,
         preview: init?.preview,
         resumeToTerminal: init?.resumeToTerminal,
+        ownerReturn: init?.ownerReturn,
         ...(init?.shellOnly || init?.customRuntimeId
           ? {}
           : {
@@ -3122,6 +3138,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           const key = pt.reuseKey;
           setTabs((prev) => prev.map((t) => (t.id === existing.id && !t.reuseKey ? { ...t, reuseKey: key } : t)));
         }
+        if (pt.ownerReturn) {
+          const ret = pt.ownerReturn;
+          setTabs((prev) => prev.map((t) => (t.id === existing.id ? { ...t, ownerReturn: ret } : t)));
+        }
         const prompt = pt.initialPrompt?.trim();
         if (prompt) {
           pendingChatInjectRef.current = { tabId: existing.id, prompt };
@@ -3272,6 +3292,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         preview: isLazyHistory || undefined,
         resumeToTerminal: resumeToTerminal || undefined,
         nativeMode: plannedNative,
+        ownerReturn: pt.ownerReturn,
       });
       // 从列表点开一段对话：刚才看着的那个标签若只是看了没说 / 还没说过话的空白新对话、输入框没字，切走后收掉
       // （等新标签切到前台再关，见 dropBlankAfterOpenRef）。
@@ -4616,9 +4637,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           (w) => w.status === "active",
         );
         let root: string | null = null;
+        let matchedWsName: string | null = null;
         for (const w of active) {
           if (pathWithin(activeCwd, w.worktreePath)) {
             root = w.repoPath;
+            matchedWsName = w.name;
             break;
           }
         }
@@ -4640,6 +4663,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               break;
             }
           }
+        }
+        if (!cancelled) {
+          setActiveOwnerContext(
+            root ? { projectRoot: root, workspaceName: matchedWsName } : null,
+          );
         }
         const rootPath = root;
         const candidates = rootPath
@@ -4665,7 +4693,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         ).filter((n): n is string => n != null);
         if (!cancelled) setMergeReadyWs(names);
       } catch {
-        if (!cancelled) setMergeReadyWs([]);
+        if (!cancelled) {
+          setMergeReadyWs([]);
+          setActiveOwnerContext(null);
+        }
       }
     })();
     return () => {
@@ -4714,6 +4745,44 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           const p = tabProgress[focusedId];
           const portaledHead = Boolean(visible && titlebarSlots.title && titlebarSlots.actions);
 
+          // 专家团原路返回胶囊：优先用切入标签时记下的 ownerReturn，否则按工作区目录反查侧栏已读的 projectOwners
+          const backOwnerTarget: {
+            projectRoot: string;
+            stepIndex: number | null;
+            label: string;
+            title: string;
+          } | null = (() => {
+            if (focusedTab?.ownerReturn) {
+              const r = focusedTab.ownerReturn;
+              return {
+                projectRoot: r.projectRoot,
+                stepIndex: r.stepIndex,
+                label: `${r.shortName}负责人`,
+                title: `回到「${r.shortName}」负责人私聊`,
+              };
+            }
+            if (!activeOwnerContext) return null;
+            const owners = projectOwners[pathKey(activeOwnerContext.projectRoot, IS_WINDOWS)];
+            if (!owners || owners.length === 0) return null;
+            if (activeOwnerContext.workspaceName) {
+              const hit = owners.find((o) => o.workspaceName === activeOwnerContext.workspaceName);
+              if (hit) {
+                return {
+                  projectRoot: activeOwnerContext.projectRoot,
+                  stepIndex: hit.stepIndex,
+                  label: `${hit.shortName}负责人`,
+                  title: `回到「${hit.name}」负责人私聊`,
+                };
+              }
+            }
+            return {
+              projectRoot: activeOwnerContext.projectRoot,
+              stepIndex: null,
+              label: "项目群",
+              title: "回到项目群",
+            };
+          })();
+
           const titleNode = (
             <div
               data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
@@ -4721,6 +4790,31 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 portaledHead ? "h-full" : "h-8 px-1.5"
               }`}
             >
+              {backOwnerTarget && (
+                <button
+                  type="button"
+                  title={backOwnerTarget.title}
+                  onClick={() => {
+                    const st = useAppStore.getState();
+                    st.setProjectSurfaceReq("group");
+                    st.setOwnerDmReq(
+                      backOwnerTarget.stepIndex !== null
+                        ? {
+                            projectRoot: backOwnerTarget.projectRoot,
+                            stepIndex: backOwnerTarget.stepIndex,
+                            nonce: Date.now(),
+                          }
+                        : null,
+                    );
+                    st.setSelectProjectReq(backOwnerTarget.projectRoot);
+                    st.setPage("workspaces");
+                  }}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-hairline bg-inset/70 px-2 text-micro font-medium text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
+                >
+                  <ArrowLeft size={11} strokeWidth={1.9} aria-hidden="true" />
+                  <span className="max-w-[96px] truncate">{backOwnerTarget.label}</span>
+                </button>
+              )}
               <span
                 data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
                 className={`min-w-0 truncate ${

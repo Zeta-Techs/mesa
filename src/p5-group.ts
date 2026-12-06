@@ -61,7 +61,7 @@ export function specialistStatusText(task: SpecialistTaskDto): string {
     pending: "记下了，还没开工",
     queued: "排队中",
     running: "在隔离副本里做",
-    pending_review: "做完了，等你在待验收里看",
+    pending_review: "做完了，点「去验收」看成果",
     completed: "已验收",
     failed: "上次失败，需要处理",
     stopped: "停了，需要处理",

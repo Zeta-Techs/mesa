@@ -339,6 +339,21 @@ function ensureThemeFollowListener() {
     .addEventListener("change", () => void syncThemeWithSystem().catch(() => {}));
 }
 
+/** 从某位步骤负责人私聊/评审进入终端时记下的原路返回目标（不进重启持久化白名单） */
+export interface TerminalOwnerReturn {
+  projectRoot: string;
+  stepIndex: number;
+  shortName: string;
+}
+
+/** 侧栏读项目档案卡时汇总的流程负责人索引（键 = pathKey）：供终端页顶栏原路返回负责人私聊/项目群 */
+export interface ProjectOwnerEntry {
+  stepIndex: number;
+  name: string;
+  shortName: string;
+  workspaceName: string;
+}
+
 /** 工作区页 → 终端页的交接：新开一个标签，预填 cwd + 注入 env（如端口段） */
 export interface PendingTerminal {
   cwd: string;
@@ -432,6 +447,8 @@ export interface PendingTerminal {
   /** 与 resume 配合（2026-10-23 侧栏挂对话）：只打开这段对话、先把记录摆出来，不起进程；发第一句才接回。
       列表里点对话（侧栏项目树、工作台、对话页「继续」）都走这条 */
   resumeLazy?: boolean;
+  /** 从某位步骤负责人私聊/评审切入终端时附带：终端页顶栏显示「← {shortName}」一键原路返回 */
+  ownerReturn?: TerminalOwnerReturn;
 }
 
 /** 工作区页 / 改动面板 → 终端全宽审阅视图的一次性交接。 */
@@ -978,6 +995,9 @@ interface AppState {
   /** 各项目归哪一种（对话文件夹 / 研究流程团 / 编程团 / 办公团，project-kind.ts）：键 = pathKey；侧栏读档案卡时现算写入 */
   projectKinds: Record<string, ProjectKind>;
   setProjectKinds: (kinds: Record<string, ProjectKind>) => void;
+  /** 各研究流程项目的步骤负责人列表：键 = pathKey；侧栏读档案卡时顺带写入，供终端页顶栏一键回到负责人私聊 */
+  projectOwners: Record<string, ProjectOwnerEntry[]>;
+  setProjectOwners: (owners: Record<string, ProjectOwnerEntry[]>) => void;
   /** 「请专家团进来…」：专家团页按这个项目给团卡出「请进「X」」（附录 B） */
   teamTargetProject: { path: string; name: string } | null;
   setTeamTargetProject: (target: { path: string; name: string } | null) => void;
@@ -1505,6 +1525,8 @@ export const useAppStore = create<AppState>((set, get) => {
   setSleepGuardActive: (active) => set({ sleepGuardActive: active }),
   projectKinds: {},
   setProjectKinds: (kinds) => set({ projectKinds: kinds }),
+  projectOwners: {},
+  setProjectOwners: (owners) => set({ projectOwners: owners }),
   teamTargetProject: null,
   setTeamTargetProject: (target) => set({ teamTargetProject: target }),
   projectSettingsReq: null,
