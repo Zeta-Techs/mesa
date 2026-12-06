@@ -1767,13 +1767,14 @@ test("专家团项目侧栏常驻显示全部专家，步骤对话归属到对�
     assert.equal(ownerRows.length, 3, "闲置时也应常驻列出全部 3 位步骤专家，不再忽隐忽现");
     assert.match(ownerRows[0].title, /已保存/, "已保存步骤专家行应标出已保存状态");
 
-    // 专家名下的步骤对话默认折叠，只在专家行旁亮出可折叠计数钮；不和下方零散对话重复
+    // 专家名下的步骤对话默认折叠，只在专家名旁亮出极简折叠小箭头（无胶囊/无数字）；不和下方零散对话重复
     const searchToggle = group.querySelector<HTMLButtonElement>(
       `[data-owner-chat-toggle="${PROJECT.path}#0"]`,
     )!;
-    assert.ok(searchToggle, "有对话的专家应展示可折叠圆钮");
+    assert.ok(searchToggle, "有对话的专家应展示简约折叠小箭头");
     assert.equal(searchToggle.getAttribute("aria-expanded"), "false");
-    assert.equal(searchToggle.textContent?.trim(), "2", "折叠态显示该专家名下对话数");
+    assert.equal(searchToggle.textContent?.trim(), "", "极简折叠箭头不带胶囊与数字");
+    assert.match(searchToggle.getAttribute("aria-label") ?? "", /2 段对话/);
     assert.equal(
       group.querySelector(`[data-owner-chat-toggle="${PROJECT.path}#2"]`),
       null,

@@ -2365,12 +2365,24 @@ export default function ProjectTree({
                   const ownerRemaining = matchedRows.length - ownerVisibleChats.length;
                   const ownerMore = ownerRemaining > 0;
 
+                  const openOwnerDm = () => {
+                    const st = useAppStore.getState();
+                    st.setProjectSurfaceReq("group");
+                    st.setOwnerDmReq({
+                      projectRoot: project.path,
+                      stepIndex: owner.stepIndex,
+                      nonce: Date.now(),
+                    });
+                    onSelect(project.path);
+                  };
+
                   return (
                     <div key={`owner:${owner.stepIndex}`}>
                       <div
                         data-rail-owner-row={`${project.path}#${owner.stepIndex}`}
                         title={`${owner.name} · ${tipStatus}`}
-                        className={`group/orow flex h-8 w-full items-center gap-1 rounded-lg pr-0.5 transition-colors ${
+                        onClick={openOwnerDm}
+                        className={`group/orow flex h-8 w-full cursor-pointer items-center gap-0.5 rounded-lg pl-2 pr-0.5 transition-colors ${
                           isCurrent
                             ? "bg-rail-sel font-medium text-l1"
                             : dot === "unread"
@@ -2382,18 +2394,12 @@ export default function ProjectTree({
                           type="button"
                           data-rail-nav
                           aria-current={isCurrent ? "page" : undefined}
-                          onClick={() => {
-                            const st = useAppStore.getState();
-                            st.setProjectSurfaceReq("group");
-                            st.setOwnerDmReq({
-                              projectRoot: project.path,
-                              stepIndex: owner.stepIndex,
-                              nonce: Date.now(),
-                            });
-                            onSelect(project.path);
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openOwnerDm();
                           }}
                           title={`${owner.name} · ${tipStatus}`}
-                          className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 text-left text-xs"
+                          className="flex h-full min-w-0 shrink items-center gap-1.5 text-left text-xs"
                         >
                           <span
                             aria-hidden="true"
@@ -2401,7 +2407,7 @@ export default function ProjectTree({
                           >
                             {circledIndex(owner.stepIndex + 1)}
                           </span>
-                          <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">
+                          <span className="ccode-rail-text truncate">
                             {owner.shortName}
                           </span>
                         </button>
@@ -2424,31 +2430,21 @@ export default function ProjectTree({
                               e.stopPropagation();
                               toggleOwnerChatsOpen(openKey);
                             }}
-                            className={`inline-flex shrink-0 items-center justify-center rounded-full transition-colors ${
-                              isExpanded
-                                ? "size-5 bg-hover text-l2 hover:text-l1"
-                                : "h-5 gap-0.5 bg-inset/75 px-1.5 text-micro tabular-nums text-l3 hover:bg-hover hover:text-l1"
-                            }`}
+                            className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
                           >
                             {isExpanded ? (
-                              <ChevronDown size={12} strokeWidth={2} aria-hidden="true" />
+                              <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
                             ) : (
-                              <>
-                                <ChevronRight size={11} strokeWidth={2} aria-hidden="true" />
-                                <span>{childCount}</span>
-                              </>
+                              <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
                             )}
                           </button>
                         )}
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center">
-                          {dot ? (
+                        <span className="min-w-0 flex-1" aria-hidden="true" />
+                        {dot && (
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center">
                             <RunCaret state={dot} />
-                          ) : saved ? (
-                            <Check size={11} strokeWidth={2.2} className="text-ok-text/75" aria-hidden="true" />
-                          ) : started ? (
-                            <span className="size-1.5 rounded-full bg-l3/70" aria-hidden="true" />
-                          ) : null}
-                        </span>
+                          </span>
+                        )}
                       </div>
 
                       {isExpanded && (
