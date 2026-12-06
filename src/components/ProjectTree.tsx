@@ -473,6 +473,26 @@ export default function ProjectTree({
       return next;
     });
   }
+  // 专家团侧栏各专家下展开了子对话的键（默认收起，点专家旁的圆钮展开，本机持久记住）
+  const [ownerChatsOpen, setOwnerChatsOpen] = useState<string[]>(() => {
+    try {
+      return parseChatPins(localStorage.getItem("ccode.sidebarOwnerChatsOpen"));
+    } catch {
+      return [];
+    }
+  });
+  const ownerChatsOpenSet = useMemo(() => new Set(ownerChatsOpen), [ownerChatsOpen]);
+  function toggleOwnerChatsOpen(key: string) {
+    setOwnerChatsOpen((prev) => {
+      const next = toggleChatPin(prev, key);
+      try {
+        localStorage.setItem("ccode.sidebarOwnerChatsOpen", JSON.stringify(next));
+      } catch {
+        /* 存不下只影响下次启动 */
+      }
+      return next;
+    });
+  }
   // 收起了分叉的对话（FORK_FOLDS_KEY）：默认展开，人手收起的记本机
   const [forkFolds, setForkFolds] = useState<string[]>(() => {
     try {
@@ -2100,31 +2120,12 @@ export default function ProjectTree({
       : null;
     const hasGroupRow = Boolean(project && groupMembers && groupMembers.length > 0);
     const chatBase = hasGroupRow ? SIDEBAR_GROUP_CHAT_LIMIT : SIDEBAR_CHAT_LIMIT;
-    const shown = folderChatLimit(chats.length, chatExtra[folderKey] ?? 0, chatBase);
-    const folded = (chatExtra[folderKey] ?? 0) > 0;
     // 「显示更多 / 收起」是动作不是对话：比对话行矮、再小一号、最淡（l4），读作挂在最后一段下面的注脚
     // （2026-10-25 用户：原「展开更多」整行和对话一样高，读着像一段对话）
     const linkCls = "flex h-6 items-center rounded-md pl-2 pr-2 text-left text-l3 hover:bg-hover hover:text-l1";
 
-    // 正看着的那段排得比较靠后（从对话页点开的旧对话）：也摆出来，不然侧栏里找不到「现在在哪」
-    const selIdx = selectedChatKey ? chats.findIndex((r) => chatKey(r.s) === selectedChatKey) : -1;
-    const visible = selIdx >= shown ? [...chats.slice(0, shown), chats[selIdx]] : chats.slice(0, shown);
     const openedAll = openByFolder.get(folderKey) ?? [];
-    // 分叉标签还没认出新会话（Claude 等发第一句才落盘）：挂在原对话下面，原对话不在这一串里才照常放最上面
-    const listedHere = new Set([...pinnedRows, ...visible].map((r) => chatKey(r.s)));
-    const forkOpenOf = new Map<string, OpenTabRow[]>();
-    for (const r of openedAll) {
-      if (r.forkParentKey && listedHere.has(r.forkParentKey)) {
-        forkOpenOf.set(r.forkParentKey, [...(forkOpenOf.get(r.forkParentKey) ?? []), r]);
-      }
-    }
-    // 从步骤开的、会话还没认出来的标签挂进那一步的组（只课题有步骤且非专家团项目），专家团项目统一放进最近对话
-    const stepTabs = project ? openedAll.filter((r) => r.step && !(r.forkParentKey && listedHere.has(r.forkParentKey))) : [];
-    const opened = openedAll.filter((r) => !(r.forkParentKey && listedHere.has(r.forkParentKey)) && (hasGroupRow || !stepTabs.includes(r)));
-    const remaining = chats.length - visible.length;
-    const more = remaining > 0;
-    // 研讨（进行中的、最近几天的，更早的在对话管理）排在步骤组下面、普通对话上面（2026-11-11 用户：原先挂在最上面，
-    // 研讨一出一没就把步骤组整排顶着挪；并进对话按时间排试过，又改回单列一段）
+    // 研讨（进行中的、最近几天的，更早的在对话管理）排在步骤组下面、普通对话上面（2026-11-11 用户）
     const projectPath = project?.path;
     const consultHome = folderKey === SCRATCH_FOLDER_KEY ? scratchRoot : projectPath;
     const consultRows = consultHome
@@ -2134,9 +2135,7 @@ export default function ProjectTree({
           consultOpen && samePath(consultOpen.projectRoot, consultHome, IS_WINDOWS) ? consultOpen.id : null,
         )
       : [];
-    // 从某一步发起的研讨挂进那一步的组（2026-11-20 用户），专家团项目全部归入最近对话区
     const stepConsults = consultRows.filter((c) => c.step?.trim());
-    const looseConsults = hasGroupRow ? consultRows : consultRows.filter((c) => !c.step?.trim());
     const dragHere = Boolean(chatDrag && projectPath && samePath(chatDrag.projectPath, projectPath, IS_WINDOWS));
     const activeOwnerStepForProject =
       hasGroupRow &&
@@ -2156,20 +2155,30 @@ export default function ProjectTree({
         samePath(selectedRoot, project.path, IS_WINDOWS) &&
         activeOwnerStepForProject === null,
     );
-    // 专家团项目（2026-12-06 用户拍板）：常驻展示「项目群」+ 全部步骤专家（不随点进点出闪现跳动），
-    // 下方统一列最近对话（默认 3 段 + 显示更多）；人手置顶的对话留在最近对话顶部
-    const manualPinnedOnly = pinnedRows;
+
+    // 专家团项目（2026-12-06 用户拍板）：常驻展示「项目群」+ 全部步骤专家；
+    // 各步骤的对话归属在对应专家名下，采用可折叠圆钮展开查看（平时收起不占屏），
+    // 不属于任何专家的零散项目对话才在最下方「其他对话」里单独列出，工位右栏不再重复列一份。
     const allFolderRows = [...pinnedRows, ...chats];
     const projectRepos = project
       ? repos.filter((w) => samePath(w.repoPath, project.path, IS_WINDOWS))
       : [];
+    const ownedChatKeys = new Set<string>();
+    const ownedTabIds = new Set<string>();
+    const ownedConsultIds = new Set<string>();
+    const rawStepTabs = project ? openedAll.filter((r) => Boolean(r.step)) : [];
     const ownerEntries = hasGroupRow && groupMembers && project
       ? groupMembers.map((owner) => {
           const matchedRows = allFolderRows.filter(
-            (r) => r.s.stepName === owner.name || r.s.workspace === owner.workspaceName,
+            (r) =>
+              r.s.stepName === owner.name ||
+              (owner.workspaceName !== "" && r.s.workspace === owner.workspaceName),
           );
-          const matchedTabs = stepTabs.filter((t) => t.step?.name === owner.name);
+          const matchedTabs = rawStepTabs.filter((t) => t.step?.name === owner.name);
           const matchedConsults = stepConsults.filter((c) => c.step === owner.name);
+          for (const r of matchedRows) ownedChatKeys.add(chatKey(r.s));
+          for (const t of matchedTabs) ownedTabIds.add(t.tabId);
+          for (const c of matchedConsults) ownedConsultIds.add(c.id);
           const dot = strongestCaret([
             ...matchedRows.map((r) =>
               withUnread(chatDot(r.s, terminalRunInputs), unreadSet.has(chatKey(r.s))),
@@ -2186,9 +2195,71 @@ export default function ProjectTree({
           const saved = Boolean(matchedWs?.mergedAt);
           const started = Boolean(matchedWs && matchedWs.status === "active" && !saved);
           const isCurrent = activeOwnerStepForProject === owner.stepIndex;
-          return { owner, dot, saved, started, isCurrent };
+          const childCount = matchedRows.length + matchedTabs.length + matchedConsults.length;
+          const openKey = `${folderKey}\n${owner.workspaceName || owner.name}`;
+          const hasSelectedChild = Boolean(
+            (selectedChatKey && matchedRows.some((r) => chatKey(r.s) === selectedChatKey)) ||
+              matchedTabs.some((t) => t.tabId === terminalActiveTabId) ||
+              (consultOpen && matchedConsults.some((c) => c.id === consultOpen.id)),
+          );
+          const isExpanded =
+            childCount > 0 && (ownerChatsOpenSet.has(openKey) || hasSelectedChild);
+          return {
+            owner,
+            matchedRows,
+            matchedTabs,
+            matchedConsults,
+            childCount,
+            openKey,
+            isExpanded,
+            dot,
+            saved,
+            started,
+            isCurrent,
+          };
         })
       : [];
+
+    const effectiveChats = hasGroupRow
+      ? chats.filter((r) => !ownedChatKeys.has(chatKey(r.s)))
+      : chats;
+    const manualPinnedOnly = hasGroupRow
+      ? pinnedRows.filter((r) => !ownedChatKeys.has(chatKey(r.s)))
+      : pinnedRows;
+    const shown = folderChatLimit(effectiveChats.length, chatExtra[folderKey] ?? 0, chatBase);
+    const folded = (chatExtra[folderKey] ?? 0) > 0;
+    // 正看着的那段排得比较靠后（从对话页点开的旧对话）：也摆出来，不然侧栏里找不到「现在在哪」
+    const selIdx = selectedChatKey ? effectiveChats.findIndex((r) => chatKey(r.s) === selectedChatKey) : -1;
+    const visible =
+      selIdx >= shown ? [...effectiveChats.slice(0, shown), effectiveChats[selIdx]] : effectiveChats.slice(0, shown);
+    // 分叉标签还没认出新会话（Claude 等发第一句才落盘）：挂在原对话下面，原对话不在这一串里才照常放最上面
+    const listedHere = new Set(
+      [
+        ...pinnedRows,
+        ...visible,
+        ...(hasGroupRow ? ownerEntries.flatMap((e) => e.matchedRows) : []),
+      ].map((r) => chatKey(r.s)),
+    );
+    const forkOpenOf = new Map<string, OpenTabRow[]>();
+    for (const r of openedAll) {
+      if (r.forkParentKey && listedHere.has(r.forkParentKey)) {
+        forkOpenOf.set(r.forkParentKey, [...(forkOpenOf.get(r.forkParentKey) ?? []), r]);
+      }
+    }
+    const stepTabs = project
+      ? openedAll.filter((r) => r.step && !(r.forkParentKey && listedHere.has(r.forkParentKey)))
+      : [];
+    const opened = openedAll.filter(
+      (r) =>
+        !(r.forkParentKey && listedHere.has(r.forkParentKey)) &&
+        (hasGroupRow ? !ownedTabIds.has(r.tabId) : !stepTabs.includes(r)),
+    );
+    const looseConsults = hasGroupRow
+      ? consultRows.filter((c) => !ownedConsultIds.has(c.id))
+      : consultRows.filter((c) => !c.step?.trim());
+    const remaining = effectiveChats.length - visible.length;
+    const more = remaining > 0;
+
     // 编程团 / 办公团（含记过目标的老科研项目）第一行是入口行，进项目页走这一行（附录 B）
     const entryKind = project ? kindByKey[pathKey(project.path, IS_WINDOWS)] : undefined;
     const entry =
@@ -2198,7 +2269,7 @@ export default function ProjectTree({
     const entryActive = Boolean(
       entry && active && selectedRoot && project && samePath(selectedRoot, project.path, IS_WINDOWS),
     );
-    const hasRecentChats =
+    const hasLooseChats =
       opened.length > 0 || manualPinnedOnly.length > 0 || looseConsults.length > 0 || visible.length > 0;
 
     return (
@@ -2239,7 +2310,7 @@ export default function ProjectTree({
                 onSelect(project.path);
               }}
               title={`打开「${name}」的项目群（查看步骤负责人与在办线程）`}
-              className={`group/grow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-1 text-left text-xs transition-colors ${
+              className={`group/grow flex h-8 w-full items-center gap-1.5 rounded-lg pl-2 pr-1 text-left text-xs transition-colors ${
                 groupRowActive
                   ? "bg-rail-sel font-medium text-l1"
                   : "text-l2 hover:bg-hover hover:text-l1"
@@ -2249,84 +2320,212 @@ export default function ProjectTree({
               <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">项目群</span>
             </button>
 
-            {/* 常驻全部专家行（2026-12-06 拍板）：步骤圈号 + 短名 + 实时状态点/已保存轻勾，不随点进点出跳动 */}
+            {/* 常驻全部专家行 + 图 2 同款可折叠子对话：点名字进私聊商讨任务书与工位，点右侧圆钮展开该专家历史对话 */}
             <div role="group" aria-label={`${name} 的步骤负责人`} className="space-y-[1px]">
-              {ownerEntries.map(({ owner, dot, saved, started, isCurrent }) => {
-                const tipStatus =
-                  dot === "confirm"
-                    ? "等你确认"
-                    : dot === "working"
-                      ? "正在干活"
-                      : dot === "unread"
-                        ? "有新回复未看"
-                        : saved
-                          ? "已保存 · 点击打开私聊与工位"
-                          : started
-                            ? "进行中 · 点击打开私聊与工位"
-                            : "待开始 · 点击打开私聊与工位";
-                return (
-                  <button
-                    key={`owner:${owner.stepIndex}`}
-                    type="button"
-                    data-rail-nav
-                    data-rail-owner-row={`${project.path}#${owner.stepIndex}`}
-                    aria-current={isCurrent ? "page" : undefined}
-                    onClick={() => {
-                      const st = useAppStore.getState();
-                      st.setProjectSurfaceReq("group");
-                      st.setOwnerDmReq({
-                        projectRoot: project.path,
-                        stepIndex: owner.stepIndex,
-                        nonce: Date.now(),
-                      });
-                      onSelect(project.path);
-                    }}
-                    title={`${owner.name} · ${tipStatus}`}
-                    className={`group/orow flex h-7 w-full items-center gap-1.5 rounded-md pl-2 pr-0.5 text-left text-xs transition-colors ${
-                      isCurrent
-                        ? "bg-rail-sel font-medium text-l1"
+              {ownerEntries.map(
+                ({
+                  owner,
+                  matchedRows,
+                  matchedTabs,
+                  matchedConsults,
+                  childCount,
+                  openKey,
+                  isExpanded,
+                  dot,
+                  saved,
+                  started,
+                  isCurrent,
+                }) => {
+                  const tipStatus =
+                    dot === "confirm"
+                      ? "等你确认"
+                      : dot === "working"
+                        ? "正在干活"
                         : dot === "unread"
-                          ? "font-medium text-l1 hover:bg-hover"
-                          : "text-l2 hover:bg-hover hover:text-l1"
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`ccode-rail-text w-4 shrink-0 ${isCurrent ? "text-l2" : "text-l4"}`}
-                    >
-                      {circledIndex(owner.stepIndex + 1)}
-                    </span>
-                    <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">
-                      {owner.shortName}
-                    </span>
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center">
-                      {dot ? (
-                        <RunCaret state={dot} />
-                      ) : saved ? (
-                        <Check size={11} strokeWidth={2.2} className="text-ok-text/75" aria-hidden="true" />
-                      ) : started ? (
-                        <span className="size-1.5 rounded-full bg-l3/70" aria-hidden="true" />
-                      ) : null}
-                    </span>
-                  </button>
-                );
-              })}
+                          ? "有新回复未看"
+                          : saved
+                            ? "已保存 · 点击打开私聊与工位"
+                            : started
+                              ? "进行中 · 点击打开私聊与工位"
+                              : "待开始 · 点击打开私聊与工位";
+                  const ownerExtraKey = `${folderKey}\nowner:${owner.workspaceName || owner.name}`;
+                  const ownerShown = folderChatLimit(
+                    matchedRows.length,
+                    chatExtra[ownerExtraKey] ?? 0,
+                    SIDEBAR_CHAT_LIMIT,
+                  );
+                  const ownerFolded = (chatExtra[ownerExtraKey] ?? 0) > 0;
+                  const ownerSelIdx = selectedChatKey
+                    ? matchedRows.findIndex((r) => chatKey(r.s) === selectedChatKey)
+                    : -1;
+                  const ownerVisibleChats =
+                    ownerSelIdx >= ownerShown
+                      ? [...matchedRows.slice(0, ownerShown), matchedRows[ownerSelIdx]]
+                      : matchedRows.slice(0, ownerShown);
+                  const ownerRemaining = matchedRows.length - ownerVisibleChats.length;
+                  const ownerMore = ownerRemaining > 0;
+
+                  return (
+                    <div key={`owner:${owner.stepIndex}`}>
+                      <div
+                        data-rail-owner-row={`${project.path}#${owner.stepIndex}`}
+                        title={`${owner.name} · ${tipStatus}`}
+                        className={`group/orow flex h-8 w-full items-center gap-1 rounded-lg pr-0.5 transition-colors ${
+                          isCurrent
+                            ? "bg-rail-sel font-medium text-l1"
+                            : dot === "unread"
+                              ? "font-medium text-l1 hover:bg-hover"
+                              : "text-l2 hover:bg-hover hover:text-l1"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          data-rail-nav
+                          aria-current={isCurrent ? "page" : undefined}
+                          onClick={() => {
+                            const st = useAppStore.getState();
+                            st.setProjectSurfaceReq("group");
+                            st.setOwnerDmReq({
+                              projectRoot: project.path,
+                              stepIndex: owner.stepIndex,
+                              nonce: Date.now(),
+                            });
+                            onSelect(project.path);
+                          }}
+                          title={`${owner.name} · ${tipStatus}`}
+                          className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 text-left text-xs"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`ccode-rail-text w-4 shrink-0 ${isCurrent ? "text-l2" : "text-l4"}`}
+                          >
+                            {circledIndex(owner.stepIndex + 1)}
+                          </span>
+                          <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">
+                            {owner.shortName}
+                          </span>
+                        </button>
+                        {childCount > 0 && (
+                          <button
+                            type="button"
+                            data-owner-chat-toggle={`${project.path}#${owner.stepIndex}`}
+                            aria-expanded={isExpanded}
+                            aria-label={
+                              isExpanded
+                                ? `收起「${owner.shortName}」的 ${childCount} 段对话`
+                                : `展开「${owner.shortName}」的 ${childCount} 段对话`
+                            }
+                            title={
+                              isExpanded
+                                ? `收起「${owner.shortName}」名下的对话`
+                                : `展开「${owner.shortName}」名下的 ${childCount} 段对话`
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleOwnerChatsOpen(openKey);
+                            }}
+                            className={`inline-flex shrink-0 items-center justify-center rounded-full transition-colors ${
+                              isExpanded
+                                ? "size-5 bg-hover text-l2 hover:text-l1"
+                                : "h-5 gap-0.5 bg-inset/75 px-1.5 text-micro tabular-nums text-l3 hover:bg-hover hover:text-l1"
+                            }`}
+                          >
+                            {isExpanded ? (
+                              <ChevronDown size={12} strokeWidth={2} aria-hidden="true" />
+                            ) : (
+                              <>
+                                <ChevronRight size={11} strokeWidth={2} aria-hidden="true" />
+                                <span>{childCount}</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+                          {dot ? (
+                            <RunCaret state={dot} />
+                          ) : saved ? (
+                            <Check size={11} strokeWidth={2.2} className="text-ok-text/75" aria-hidden="true" />
+                          ) : started ? (
+                            <span className="size-1.5 rounded-full bg-l3/70" aria-hidden="true" />
+                          ) : null}
+                        </span>
+                      </div>
+
+                      {isExpanded && (
+                        <div
+                          role="group"
+                          aria-label={`${owner.shortName} 的对话`}
+                          data-owner-chat-list={`${project.path}#${owner.stepIndex}`}
+                          className="space-y-[1px] pb-1 pl-5 pt-0.5"
+                        >
+                          {matchedTabs.map((t) => renderOpenRow(t))}
+                          {matchedConsults.map((c) => renderConsultRow(c, name))}
+                          {ownerVisibleChats.map((r) => (
+                            <Fragment key={chatKey(r.s)}>
+                              {renderChat(r.s, project, name, undefined, true, r)}
+                              {(forkOpenOf.get(chatKey(r.s)) ?? []).map((o) =>
+                                renderOpenRow(o, r.depth + 1, name),
+                              )}
+                            </Fragment>
+                          ))}
+                          {(ownerMore || ownerFolded) && (
+                            <div className="flex items-center">
+                              {ownerMore && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setChatExtra((prev) => ({
+                                      ...prev,
+                                      [ownerExtraKey]: expandedExtra(ownerShown, SIDEBAR_CHAT_LIMIT),
+                                    }))
+                                  }
+                                  title={`还有 ${ownerRemaining} 段`}
+                                  data-rail-nav
+                                  className={linkCls}
+                                >
+                                  <span className="text-micro">显示更多</span>
+                                </button>
+                              )}
+                              {ownerFolded && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setChatExtra((prev) => {
+                                      const next = { ...prev };
+                                      delete next[ownerExtraKey];
+                                      return next;
+                                    })
+                                  }
+                                  data-rail-nav
+                                  className={linkCls}
+                                >
+                                  <span className="text-micro">收起</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              )}
             </div>
 
-            {hasRecentChats && (
+            {hasLooseChats && (
               <div className="flex items-center gap-1.5 px-2 pb-0.5 pt-1.5" aria-hidden="true">
-                <span className="text-micro text-l4">最近对话</span>
+                <span className="text-micro text-l4">其他对话</span>
                 <span className="h-px flex-1 bg-hairline/60" />
               </div>
             )}
           </>
         )}
         {opened.map((r) => renderOpenRow(r))}
-        {/* 无流程或非科研项目保留既有步骤分组；专家团项目只留人手置顶对话（步骤对话已归入下方最近对话） */}
+        {/* 无流程或非科研项目保留既有步骤分组；专家团项目只留不属于任何专家的人手置顶对话 */}
         {(!hasGroupRow
           ? pinnedRows.length > 0 || stepTabs.length > 0 || stepConsults.length > 0 || dragHere
           : manualPinnedOnly.length > 0) && (
-          <div role="group" aria-label={`${name} 里置顶的对话`} className={`space-y-[3px] ${chats.length > 0 || looseConsults.length > 0 ? "pb-1.5" : ""}`}>
+          <div role="group" aria-label={`${name} 里置顶的对话`} className={`space-y-[3px] ${effectiveChats.length > 0 || looseConsults.length > 0 ? "pb-1.5" : ""}`}>
             {hasGroupRow
               ? manualPinnedOnly.map((r) => (
                   <Fragment key={chatKey(r.s)}>
@@ -2338,7 +2537,7 @@ export default function ProjectTree({
           </div>
         )}
         {looseConsults.map((c) => renderConsultRow(c, name))}
-        {chats.length === 0 ? (
+        {effectiveChats.length === 0 ? (
           !hasGroupRow && opened.length === 0 && pinnedRows.length === 0 && stepTabs.length === 0 && consultRows.length === 0 && <p className="py-1 pl-2 pr-2 text-xs text-l4">还没有对话</p>
         ) : (
           visible.map((r) => (

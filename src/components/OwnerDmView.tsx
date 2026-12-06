@@ -16,7 +16,11 @@ import {
   PanelRightOpen,
   PencilLine,
   Play,
+  SlidersHorizontal,
   Square,
+  SquareTerminal,
+  Trash2,
+  Users,
 } from "lucide-react";
 import { selectHiddenProfiles, useAppStore, type TerminalOwnerReturn } from "../store";
 import { toast } from "../toast";
@@ -76,10 +80,8 @@ import {
   stepSlotKey,
   type ResolvedTaskBindingLaunch,
 } from "../project-agents";
-import { chatDot, sidebarChatTitle, stepChats } from "../sidebar-chats";
-import { tidySessionTitle } from "../session-title";
+import { stepChats } from "../sidebar-chats";
 import { openConversation } from "../quick-chat-launch";
-import type { StepChatRow } from "./OwnerStationPane";
 import {
   buildTaskMdPreview,
   buildWorkspaceTerminalRequest,
@@ -333,7 +335,7 @@ export default function OwnerDmView({
     };
   }, [fanOutSpec, fanOutDir]);
 
-  // 工位「这一步的对话」：侧栏带流程的项目不再按步骤列对话，这一步以前的对话从这里点开
+  // 这一步关联的 CLI 对话：供时间线轮次卡片直达「打开对话」（侧栏专家行下已可直接折叠查看全部步骤对话）
   const stepChatList = useMemo(
     () =>
       step
@@ -347,25 +349,6 @@ export default function OwnerDmView({
         : [],
     [sessions, project.path, workspace?.worktreePath, step],
   );
-  const stepChatRows: StepChatRow[] = useMemo(
-    () =>
-      stepChatList.map((s) => {
-        const fullTitle = tidySessionTitle(s).title;
-        return {
-          key: `${s.agent}\n${s.sessionId}`,
-          title: sidebarChatTitle(fullTitle, project.name),
-          fullTitle,
-          updatedAt: s.updatedAt ?? null,
-          dot: chatDot(s, terminalRunInputs),
-        };
-      }),
-    [stepChatList, terminalRunInputs, project.name],
-  );
-  function openStepChat(key: string) {
-    const s = stepChatList.find((x) => `${x.agent}\n${x.sessionId}` === key);
-    if (!s) return;
-    openConversation(s, { preferredProfileId: projectResumeProfileId(profiles, project, s.agent) });
-  }
   function findSessionForRun(agent: string, sessionId?: string | null) {
     if (!sessionId) return null;
     return (
@@ -1847,7 +1830,7 @@ export default function OwnerDmView({
                   <div
                     role="menu"
                     aria-label="选择步骤负责人"
-                    className="ccode-float-surface absolute left-0 top-8 z-30 w-52 rounded-lg border border-field p-1 text-xs shadow-lg"
+                    className="ccode-composer-popover absolute left-0 top-8 z-30 w-52 p-1.5 text-xs"
                   >
                     {overview.members.map((m) => {
                       const current = m.stepIndex === member.stepIndex;
@@ -1860,9 +1843,9 @@ export default function OwnerDmView({
                             setMemberMenuOpen(false);
                             onSwitchMember(m.stepIndex);
                           }}
-                          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                          className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
                             current
-                              ? "bg-seg-sel font-medium text-l1"
+                              ? "ccode-popover-row-active font-medium text-l1"
                               : "text-l2 hover:bg-hover hover:text-l1"
                           }`}
                         >
@@ -1981,7 +1964,7 @@ export default function OwnerDmView({
               {moreMenuOpen && (
                 <div
                   role="menu"
-                  className="ccode-float-surface absolute right-0 top-8 z-30 w-44 rounded-lg border border-field p-1 text-xs shadow-lg"
+                  className="ccode-composer-popover absolute right-0 top-8 z-30 min-w-44 p-1.5 text-xs"
                 >
                   <button
                     type="button"
@@ -1990,9 +1973,10 @@ export default function OwnerDmView({
                       setMoreMenuOpen(false);
                       handleOpenTerminalDirect();
                     }}
-                    className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-l2 hover:bg-hover hover:text-l1"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-l2 transition-colors hover:bg-hover hover:text-l1"
                   >
-                    打开终端
+                    <SquareTerminal size={13} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                    <span>打开终端</span>
                   </button>
                   <button
                     type="button"
@@ -2004,9 +1988,10 @@ export default function OwnerDmView({
                         step: member.name,
                       });
                     }}
-                    className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-l2 hover:bg-hover hover:text-l1"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-l2 transition-colors hover:bg-hover hover:text-l1"
                   >
-                    请几位研讨…
+                    <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                    <span>请几位研讨…</span>
                   </button>
                   <button
                     type="button"
@@ -2015,10 +2000,12 @@ export default function OwnerDmView({
                       setMoreMenuOpen(false);
                       onOpenMembersTab();
                     }}
-                    className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-l2 hover:bg-hover hover:text-l1"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-l2 transition-colors hover:bg-hover hover:text-l1"
                   >
-                    调整成员连接绑定
+                    <SlidersHorizontal size={13} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                    <span>调整成员连接绑定</span>
                   </button>
+                  <div className="my-1 h-px bg-hairline/70" role="separator" />
                   <button
                     type="button"
                     role="menuitem"
@@ -2026,9 +2013,10 @@ export default function OwnerDmView({
                       setMoreMenuOpen(false);
                       void handleClearDm();
                     }}
-                    className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-l3 hover:bg-hover hover:text-l1"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-l3 transition-colors hover:bg-err/25 hover:text-err-text"
                   >
-                    清空私聊问答记录
+                    <Trash2 size={13} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+                    <span>清空私聊问答记录</span>
                   </button>
                 </div>
               )}
@@ -2851,8 +2839,6 @@ export default function OwnerDmView({
             else setKickoffDialogOpen(true);
           }}
           onOpenTerminal={handleOpenTerminalDirect}
-          stepChats={stepChatRows}
-          onOpenStepChat={openStepChat}
           onStopRunning={isRunning ? () => void handleStopRunning() : undefined}
           onOpenReview={() =>
             member.workspaceId && onOpenReviewWorkspace(member.workspaceId)

@@ -35,8 +35,6 @@ import ProjectFilePreview from "./ProjectFilePreview";
 import { loadArtifactRows } from "./ArtifactChecklist";
 import { FileVersionsButton } from "./FileVersions";
 import RunCaret from "./RunCaret";
-import type { RunCaretState } from "../run-caret";
-import { absTime, relTime } from "../rel-time";
 import {
   ghostActionClass,
   iconActionClass,
@@ -46,19 +44,6 @@ import {
 
 export type OwnerRightTab = "station" | "file";
 
-/** 工位「这一步的对话」一行：标题、最近活动、行尾运行光标（同侧栏对话行） */
-export type StepChatRow = {
-  key: string;
-  title: string;
-  /** 清洗前的完整标题（悬停提示用） */
-  fullTitle?: string;
-  updatedAt: string | null;
-  dot: RunCaretState | null;
-};
-
-/** 先列几段，「显示更多」每次多列几段（同侧栏对话列表的节奏） */
-const STEP_CHATS_FIRST = 5;
-const STEP_CHATS_MORE = 10;
 /** 交付物超过 5 份时默认先露前 5 份，点击展开全部，避免长清单把面板撑爆 */
 const ARTIFACTS_FIRST = 5;
 
@@ -131,8 +116,6 @@ export default function OwnerStationPane({
   onContinueStep,
   onFreshRound,
   onOpenTerminal,
-  stepChats = [],
-  onOpenStepChat,
   onStopRunning,
   onOpenReview,
   onOpenHelp,
@@ -180,8 +163,6 @@ export default function OwnerStationPane({
   onContinueStep: () => void;
   onFreshRound: () => void;
   onOpenTerminal: () => void;
-  stepChats?: readonly StepChatRow[];
-  onOpenStepChat?: (key: string) => void;
   onStopRunning?: () => void;
   onOpenReview: () => void;
   onOpenHelp: () => void;
@@ -212,7 +193,6 @@ export default function OwnerStationPane({
   const [artifactsExpanded, setArtifactsExpanded] = useState(false);
   const [artifactPresent, setArtifactPresent] = useState<Record<string, boolean>>({});
   const [artifactRoots, setArtifactRoots] = useState<Record<string, string>>({});
-  const [stepChatsShown, setStepChatsShown] = useState(STEP_CHATS_FIRST);
   const [litSaving, setLitSaving] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
 
@@ -220,7 +200,6 @@ export default function OwnerStationPane({
     setManualOpen(false);
     setBriefOpen(false);
     setArtifactsExpanded(false);
-    setStepChatsShown(STEP_CHATS_FIRST);
   }, [step.name]);
 
   // 已归档工作区的 worktreePath 已从磁盘移除，只有 active 工作区才探测工作树；
@@ -908,57 +887,7 @@ export default function OwnerStationPane({
             );
           })()}
 
-          {/* 5. 这一步的对话（去掉无运行时右侧 24px 空白占位，标题更完整） */}
-          {stepChats.length > 0 && onOpenStepChat && (
-            <section aria-label="这一步的对话" className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 px-0.5">
-                <h3 className="text-micro font-medium text-l3">
-                  这一步的对话 · {stepChats.length}
-                </h3>
-              </div>
-              <div className="overflow-hidden rounded-xl border border-hairline/75 bg-inset/20">
-                <ul className="divide-y divide-hairline/40">
-                  {stepChats.slice(0, stepChatsShown).map((c) => {
-                    const activeDot = c.dot && c.dot !== "idle" ? c.dot : null;
-                    return (
-                      <li key={c.key}>
-                        <button
-                          type="button"
-                          onClick={() => onOpenStepChat(c.key)}
-                          className="flex h-8 w-full items-center gap-2 px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-                          title={`${c.fullTitle ?? c.title}${c.updatedAt ? ` · ${absTime(c.updatedAt)}` : ""}`}
-                        >
-                          <span className="ccode-rail-fade min-w-0 flex-1">{c.title}</span>
-                          {c.updatedAt && (
-                            <span className="shrink-0 text-micro tabular-nums text-l4">
-                              {relTime(c.updatedAt)}
-                            </span>
-                          )}
-                          {activeDot && (
-                            <span className="flex shrink-0 items-center justify-center">
-                              <RunCaret state={activeDot} />
-                            </span>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {stepChats.length > stepChatsShown && (
-                  <button
-                    type="button"
-                    onClick={() => setStepChatsShown((n) => n + STEP_CHATS_MORE)}
-                    title={`还有 ${stepChats.length - stepChatsShown} 段`}
-                    className="flex h-7 w-full items-center justify-center border-t border-hairline/40 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
-                  >
-                    显示更多
-                  </button>
-                )}
-              </div>
-            </section>
-          )}
-
-          {/* 6. K5 订阅库检索式清单（单卡分栏切换 WoS / Embase / Scopus，节省 ~240px 高度） */}
+          {/* 5. K5 订阅库检索式清单（单卡分栏切换 WoS / Embase / Scopus，节省 ~240px 高度；本步历史对话已归入侧栏对应专家下可折叠展示） */}
           {subscriptionQueries && subscriptionQueries.length > 0 && (
             <RetrievalQueryCard queries={subscriptionQueries} onImportRis={onImportRis} />
           )}

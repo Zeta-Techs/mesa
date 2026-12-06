@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Archive, MessageSquare, PanelRightOpen, PlayCircle } from "lucide-react";
+import { Archive, MessageSquare, PanelRightOpen, PauseCircle, PlayCircle, RefreshCw, Users } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
 import { pathKey, samePath } from "../path-utils";
@@ -1452,6 +1452,11 @@ export default function ProjectGroupView({
                     {
                       key: "pause",
                       label: overview.delegationPaused ? "恢复自动" : "暂停自动",
+                      icon: overview.delegationPaused ? (
+                        <PlayCircle size={13} strokeWidth={1.8} />
+                      ) : (
+                        <PauseCircle size={13} strokeWidth={1.8} />
+                      ),
                       title: overview.delegationPaused
                         ? "恢复本项目的自动派单与自动跟进"
                         : "暂停本项目所有自动派单与自动跟进",
@@ -1460,7 +1465,13 @@ export default function ProjectGroupView({
                     },
                   ]
                 : []),
-              { key: "refresh", label: "刷新项目群", title: "重新读取项目群状态", onSelect: () => setLocalTick((n) => n + 1) },
+              {
+                key: "refresh",
+                label: "刷新项目群",
+                icon: <RefreshCw size={13} strokeWidth={1.8} />,
+                title: "重新读取项目群状态",
+                onSelect: () => setLocalTick((n) => n + 1),
+              },
             ]}
             embeddedHeaderExtra={
               <button
@@ -1471,10 +1482,11 @@ export default function ProjectGroupView({
                     step: overview.members[0]?.name,
                   })
                 }
-                className={`${ghostActionClass} !h-6 whitespace-nowrap !px-2 !text-micro`}
+                className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
                 title="请 2–4 位（可以是本项目的专家）在群里开一场只读研讨，谁都不改文件"
               >
-                请几位研讨…
+                <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                <span>研讨</span>
               </button>
             }
             onAction={(action, turn) => {

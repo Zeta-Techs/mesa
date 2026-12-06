@@ -17,7 +17,9 @@ import {
   PencilLine,
   Search,
   SendHorizontal,
+  Sparkles,
   Square,
+  Trash2,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -265,7 +267,14 @@ export default function ProjectAssistantPanel({
    *  undefined = 照旧画标题条；null = 宿主槽位还没挂好，先不画 */
   embeddedToolsHost?: HTMLElement | null;
   /** 嵌入模式下 ⋯ 菜单末尾追加的宿主动作（如项目群的「暂停自动」「刷新」） */
-  embeddedMenuExtra?: readonly { key: string; label: string; title?: string; disabled?: boolean; onSelect: () => void }[];
+  embeddedMenuExtra?: readonly {
+    key: string;
+    label: string;
+    icon?: ReactNode;
+    title?: string;
+    disabled?: boolean;
+    onSelect: () => void;
+  }[];
   /** 嵌入模式下可供底部唯一输入框 @ 切换的负责人列表 */
   embeddedOwners?: readonly EmbeddedOwnerTarget[];
   /** 在底部输入框选定某位负责人并发送时，直接写入其待办箱（不调 AI） */
@@ -1573,7 +1582,7 @@ export default function ProjectAssistantPanel({
       {turns.length > 0 && (
         <button
           type="button"
-          className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+          className={`inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
             searchOpen || trimmedSearch || onlyDispatches
               ? "bg-hover text-l1"
               : "text-l3 hover:bg-hover hover:text-l1"
@@ -1598,7 +1607,7 @@ export default function ProjectAssistantPanel({
       {projectPath && (
         <button
           type="button"
-          className="relative inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+          className="relative inline-flex h-7 w-7 items-center justify-center rounded-lg text-l3 transition-colors hover:bg-hover hover:text-l1"
           aria-label={memoryCount ? `项目知识（${memoryCount} 条）` : "项目知识"}
           title={memoryCount ? `项目知识（${memoryCount} 条）— 查看或修改这个项目的长期规矩` : "项目知识 — 查看或新增这个项目的长期规矩"}
           onClick={() => setMemoryOpen(true)}
@@ -1615,7 +1624,7 @@ export default function ProjectAssistantPanel({
         <div className="relative" data-assistant-menu>
           <button
             type="button"
-            className={`relative inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+            className={`relative inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
               headerMenuOpen ? "bg-hover text-l1" : "text-l3 hover:bg-hover hover:text-l1"
             }`}
             aria-label="更多操作"
@@ -1631,14 +1640,14 @@ export default function ProjectAssistantPanel({
           {headerMenuOpen && (
             <div
               role="menu"
-              className="ccode-float-surface absolute right-0 top-8 z-30 min-w-44 rounded-lg border border-field p-1 shadow-md"
+              className="ccode-composer-popover absolute right-0 top-8 z-30 min-w-44 p-1.5"
             >
               {turns.length >= 2 && (
                 <button
                   type="button"
                   role="menuitem"
                   disabled={busy}
-                  className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-l1 hover:bg-hover disabled:opacity-50"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
                   title="把最近这阵聊定下的长期规矩整理出来，你逐条确认才记进项目知识"
                   onClick={() => {
                     setHeaderMenuOpen(false);
@@ -1647,8 +1656,9 @@ export default function ProjectAssistantPanel({
                     void send(SUMMARY_QUESTION, f, "project");
                   }}
                 >
-                  <span>整理定下的事</span>
-                  {dueForSummary && <span className="size-1.5 rounded-full bg-cta" aria-hidden="true" />}
+                  <Sparkles size={13} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">整理定下的事</span>
+                  {dueForSummary && <span className="size-1.5 shrink-0 rounded-full bg-cta" aria-hidden="true" />}
                 </button>
               )}
               {embeddedMenuExtra.map((item) => (
@@ -1658,28 +1668,39 @@ export default function ProjectAssistantPanel({
                   role="menuitem"
                   disabled={item.disabled}
                   title={item.title}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-l1 hover:bg-hover disabled:opacity-50"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
                   onClick={() => {
                     setHeaderMenuOpen(false);
                     item.onSelect();
                   }}
                 >
-                  {item.label}
+                  {item.icon && (
+                    <span className="shrink-0 text-l3" aria-hidden="true">
+                      {item.icon}
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1">{item.label}</span>
                 </button>
               ))}
               {turns.length > 0 && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={busy}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-l2 hover:bg-hover hover:text-err-text disabled:opacity-50"
-                  onClick={() => {
-                    setHeaderMenuOpen(false);
-                    void clear();
-                  }}
-                >
-                  清空记录
-                </button>
+                <>
+                  {(turns.length >= 2 || embeddedMenuExtra.length > 0) && (
+                    <div className="my-1 h-px bg-hairline/70" role="separator" />
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-l3 transition-colors hover:bg-err/25 hover:text-err-text disabled:opacity-50"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      void clear();
+                    }}
+                  >
+                    <Trash2 size={13} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+                    <span>清空记录</span>
+                  </button>
+                </>
               )}
             </div>
           )}

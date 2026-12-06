@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, List, PanelRightOpen } from "lucide-react";
+import { ArrowLeft, List, PanelRightOpen, RefreshCw, Users } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
 import { pathWithin, samePath } from "../path-utils";
@@ -14,7 +14,7 @@ import type { CodingOverviewDto, ProjectDto } from "../types";
 import ProjectAssistantPanel, { type AssistantAsk } from "./ProjectAssistantPanel";
 import CodingOverviewPane from "./CodingOverviewPane";
 import RunCaret from "./RunCaret";
-import { ghostActionClass, iconActionClass } from "./PageFrame";
+import { iconActionClass } from "./PageFrame";
 import { useEmbeddedAssistantSlot, useTodayProjectUsage } from "./use-project-page-hooks";
 
 /**
@@ -205,14 +205,21 @@ export default function CodingTeamView({
               <button
                 type="button"
                 onClick={() => useAppStore.getState().openConsult({ projectRoot: project.path })}
-                className={`${ghostActionClass} !h-6 whitespace-nowrap !px-2 !text-micro`}
+                className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
                 title="请 2–4 位（可以是本项目的专家）对这个项目开一场只读研讨，谁都不改文件"
               >
-                请几位研讨…
+                <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                <span>研讨</span>
               </button>
             }
             embeddedMenuExtra={[
-              { key: "refresh", label: "刷新分支", title: "重新读取分支与工作树", onSelect: () => setTick((n) => n + 1) },
+              {
+                key: "refresh",
+                label: "刷新分支",
+                icon: <RefreshCw size={13} strokeWidth={1.8} />,
+                title: "重新读取分支与工作树",
+                onSelect: () => setTick((n) => n + 1),
+              },
             ]}
             onAction={(action, turn) => {
               if (action.kind === "project" && !action.text) {

@@ -1692,7 +1692,7 @@ test("收起项目文件夹时，已展开的随手聊保持默认 5 段不自�
   }
 });
 
-test("专家团项目侧栏常驻显示全部专家并在下方展示最近对话（含步骤对话）", async () => {
+test("专家团项目侧栏常驻显示全部专家，步骤对话归属到对应专家下可折叠展开，零散对话单列不重复", async () => {
   const stepChats = [
     session({
       sessionId: "st-1",
@@ -1702,24 +1702,24 @@ test("专家团项目侧栏常驻显示全部专家并在下方展示最近对�
       updatedAt: "2026-12-05T10:00:00Z",
     }),
     session({
-      sessionId: "st-2",
-      stepName: "文献精读与笔记",
-      workspace: "lit-notes",
-      customTitle: "1121|研究|补读24篇全文",
+      sessionId: "st-1b",
+      stepName: "文献检索与筛选",
+      workspace: "lit-search",
+      customTitle: "1121|研究|检索清单补料",
       updatedAt: "2026-12-05T11:00:00Z",
     }),
     session({
-      sessionId: "st-3",
-      stepName: "综述大纲",
-      workspace: "outline",
-      customTitle: "1122|优化|大纲结构复盘",
+      sessionId: "st-2",
+      stepName: "文献精读与笔记",
+      workspace: "lit-notes",
+      customTitle: "1122|研究|补读24篇全文",
       updatedAt: "2026-12-05T12:00:00Z",
     }),
     session({
-      sessionId: "st-4",
-      stepName: "综述初稿",
-      workspace: "draft",
-      customTitle: "1123|优化|初稿逐节写作",
+      sessionId: "loose-1",
+      stepName: null,
+      workspace: null,
+      customTitle: "1123|探索|课题整体思路随手问",
       updatedAt: "2026-12-05T13:00:00Z",
     }),
   ];
@@ -1767,10 +1767,42 @@ test("专家团项目侧栏常驻显示全部专家并在下方展示最近对�
     assert.equal(ownerRows.length, 3, "闲置时也应常驻列出全部 3 位步骤专家，不再忽隐忽现");
     assert.match(ownerRows[0].title, /已保存/, "已保存步骤专家行应标出已保存状态");
 
-    const chatRows = Array.from(group.querySelectorAll<HTMLElement>("[data-chat-key]"));
-    assert.equal(chatRows.length, 3, "专家团项目下方默认显示最近 3 段对话（含步骤对话）");
-    assert.match(chatRows[0].textContent ?? "", /初稿逐节写作/, "按最近时间倒序并清洗前缀");
-    assert.match(group.textContent ?? "", /显示更多/, "超过 3 段应出现「显示更多」");
+    // 专家名下的步骤对话默认折叠，只在专家行旁亮出可折叠计数钮；不和下方零散对话重复
+    const searchToggle = group.querySelector<HTMLButtonElement>(
+      `[data-owner-chat-toggle="${PROJECT.path}#0"]`,
+    )!;
+    assert.ok(searchToggle, "有对话的专家应展示可折叠圆钮");
+    assert.equal(searchToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(searchToggle.textContent?.trim(), "2", "折叠态显示该专家名下对话数");
+    assert.equal(
+      group.querySelector(`[data-owner-chat-toggle="${PROJECT.path}#2"]`),
+      null,
+      "没有历史对话的专家不显示多余折叠钮",
+    );
+
+    const looseRowsBefore = Array.from(group.querySelectorAll<HTMLElement>("[data-chat-key]"));
+    assert.equal(looseRowsBefore.length, 1, "默认折叠时只露出不属于任何专家的 1 段零散对话");
+    assert.match(looseRowsBefore[0].textContent ?? "", /课题整体思路随手问/);
+
+    // 点击「检索」旁的圆钮展开名下 2 段对话
+    await view.act(async () => searchToggle.click());
+    assert.equal(searchToggle.getAttribute("aria-expanded"), "true");
+    const searchList = group.querySelector<HTMLElement>(
+      `[data-owner-chat-list="${PROJECT.path}#0"]`,
+    )!;
+    assert.ok(searchList, "展开后在「检索」正下方渲染其专属对话组");
+    const searchChats = Array.from(searchList.querySelectorAll<HTMLElement>("[data-chat-key]"));
+    assert.equal(searchChats.length, 2, "应列出「检索」名下的全部 2 段对话");
+    assert.match(searchChats[0].textContent ?? "", /检索清单补料/, "按最近时间倒序并清洗前缀");
+    assert.match(searchChats[1].textContent ?? "", /检索筛选执行复盘/);
+
+    // 再点一次收起
+    await view.act(async () => searchToggle.click());
+    assert.equal(
+      group.querySelector(`[data-owner-chat-list="${PROJECT.path}#0"]`),
+      null,
+      "再点圆钮应收起该专家名下对话",
+    );
   } finally {
     await view.close();
   }
