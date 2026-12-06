@@ -2,7 +2,7 @@ import type { ChatChannelSnapshot } from "../chat-channel";
 import { officialModelLabel, type OfficialAliasTable } from "../official-model-names";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Replace, Check, ChevronDown, ChevronLeft, ChevronRight, History, Info, Lock } from "lucide-react";
+import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, History, Info, Lock } from "lucide-react";
 import { AGENTS } from "../types";
 import type { DetectResult, ModelCapabilityDto, Profile } from "../types";
 import { useAppStore } from "../store";
@@ -586,22 +586,27 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       />
     );
 
-  // 换一家 Agent 接着做（接力）：分隔线与按钮分开，避免圆角按钮自身带 border-t 折出弧线
+  // 换一家 Agent 接着做（接力）：用清晰双箭头替代杂乱旧图标，右侧直接给轻提示不再冒遮挡底部的原生气泡
   const relayRow = props.relay?.state.available ? (
     <>
-      <div className="mx-1.5 my-1.5 h-px shrink-0 bg-hairline/80" />
+      <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/75" />
       <button
         type="button"
         onClick={() => setView("relay")}
-        title="下一句交给另一家 Agent，对话留在这里"
-        className="flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2.5 text-left text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+        className="group flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2.5 text-left text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
       >
-        <Replace size={13} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l4" />
+        <ArrowLeftRight
+          size={13}
+          strokeWidth={1.75}
+          aria-hidden="true"
+          className="shrink-0 text-l3 transition-colors group-hover:text-l1"
+        />
         <span className="min-w-0 flex-1 truncate">
           {relayPicked
             ? `接力给 ${AGENTS.find((a) => a.id === relayPicked.agentId)?.label ?? relayPicked.agentId}`
             : "换 Agent"}
         </span>
+        {!relayPicked && <span className="shrink-0 text-micro text-l4">下一句接力</span>}
         <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
       </button>
     </>
@@ -866,7 +871,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
               {launch ? (
                 <button
                   type="button"
-                  className="group my-0.5 flex h-9 w-full shrink-0 items-center gap-2 rounded-md border border-hairline/80 bg-l1/[0.03] px-2.5 text-left text-l1 outline-none transition-colors hover:border-hairline hover:bg-l1/[0.06] focus-visible:bg-hover"
+                  className="group my-0.5 flex h-8 w-full shrink-0 items-center gap-2 rounded-md bg-l1/[0.04] px-2.5 text-left text-l1 outline-none transition-colors hover:bg-l1/[0.075] focus-visible:bg-hover"
                   onClick={() => setView("who")}
                 >
                   <AgentMark agentId={agentId} />
@@ -880,7 +885,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
               ) : connAlternatives.length > 0 ? (
                 <button
                   type="button"
-                  className="group my-0.5 flex h-9 w-full shrink-0 items-center gap-2 rounded-md border border-hairline/80 bg-l1/[0.03] px-2.5 text-left text-l1 outline-none transition-colors hover:border-hairline hover:bg-l1/[0.06] focus-visible:bg-hover"
+                  className="group my-0.5 flex h-8 w-full shrink-0 items-center gap-2 rounded-md bg-l1/[0.04] px-2.5 text-left text-l1 outline-none transition-colors hover:bg-l1/[0.075] focus-visible:bg-hover"
                   onClick={() => setView("conn")}
                 >
                   {next && <span className="shrink-0 text-micro text-l4">接着聊用</span>}
@@ -893,7 +898,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                   </span>
                 </button>
               ) : (
-                <div className="my-0.5 flex h-9 shrink-0 items-center gap-2 rounded-md border border-hairline/70 bg-l1/[0.025] px-2.5 text-l1">
+                <div className="my-0.5 flex h-8 shrink-0 items-center gap-2 rounded-md bg-l1/[0.03] px-2.5 text-l1">
                   {next && <span className="shrink-0 text-micro text-l4">接着聊用</span>}
                   <AgentMark agentId={agentId} />
                   <span className="truncate font-medium">{agentLabel}</span>

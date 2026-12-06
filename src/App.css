@@ -2681,116 +2681,36 @@ select:focus-visible {
     var(--color-chat-canvas) 100%
   );
 }
-/* Mesa 经典单排紧凑输入卡（方案 A · 精工微光，2026-12-06 定稿）：
-   14px 同心圆角 + 半透明磨砂内芯 + 1px 整圈极细双色光学微光边（左琥珀 → 中间清透玻璃 → 右思考档色），
-   聚焦轻提亮度与微晕、彻底去掉蓝色外框；只读讨论保持虚线边 */
+/* Mesa 经典单排紧凑输入卡（2026-12-06 去雾定稿）：
+   100% 实心哑光表面（彻底去掉毛玻璃透雾与外圈散光）+ 锐利 1px 中性细边 + 顶沿 1px 极轻内高光，
+   聚焦清晰提亮边线、绝不发雾发糊；只读讨论保持虚线边 */
 .ccode-composer-box {
-  --ccode-effort-edge: rgb(148 163 184 / 0.36);
-  --ccode-effort-edge-focus: rgb(148 163 184 / 0.56);
-  --ccode-effort-glow: rgb(148 163 184 / 0.08);
   border-radius: 14px;
-  border-color: transparent;
-  background-color: color-mix(in oklab, var(--color-composer) 90%, transparent);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background-color: var(--color-composer);
   box-shadow:
-    0 12px 32px rgb(0 0 0 / 0.32),
-    0 0 22px var(--ccode-effort-glow),
-    inset 0 1px 0 rgb(255 255 255 / 0.05);
+    0 4px 16px rgb(0 0 0 / 0.30),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
   transition:
-    border-color 180ms var(--ccode-motion-ease),
-    box-shadow 200ms var(--ccode-motion-ease);
-}
-.ccode-composer-box[data-effort-tone="low"] {
-  --ccode-effort-edge: rgb(45 212 191 / 0.42);
-  --ccode-effort-edge-focus: rgb(45 212 191 / 0.64);
-  --ccode-effort-glow: rgb(45 212 191 / 0.08);
-}
-.ccode-composer-box[data-effort-tone="medium"] {
-  --ccode-effort-edge: rgb(96 165 250 / 0.44);
-  --ccode-effort-edge-focus: rgb(96 165 250 / 0.66);
-  --ccode-effort-glow: rgb(96 165 250 / 0.09);
-}
-.ccode-composer-box[data-effort-tone="high"] {
-  --ccode-effort-edge: rgb(167 139 250 / 0.46);
-  --ccode-effort-edge-focus: rgb(167 139 250 / 0.68);
-  --ccode-effort-glow: rgb(167 139 250 / 0.10);
-}
-.ccode-composer-box[data-effort-tone="extra"] {
-  --ccode-effort-edge: rgb(192 132 252 / 0.50);
-  --ccode-effort-edge-focus: rgb(192 132 252 / 0.72);
-  --ccode-effort-glow: rgb(192 132 252 / 0.11);
-}
-.ccode-composer-box::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  padding: 1px;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(
-    112deg,
-    rgb(245 184 61 / 0.42) 0%,
-    rgb(255 255 255 / 0.12) 28%,
-    rgb(255 255 255 / 0.08) 64%,
-    var(--ccode-effort-edge) 100%
-  );
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  transition: opacity 200ms var(--ccode-motion-ease);
+    border-color 160ms var(--ccode-motion-ease),
+    box-shadow 180ms var(--ccode-motion-ease);
 }
 .ccode-composer-box:focus-within {
+  border-color: color-mix(in oklab, var(--color-composer-edge), var(--color-l1) 24%);
   box-shadow:
-    0 16px 40px rgb(0 0 0 / 0.40),
-    0 0 28px var(--ccode-effort-glow),
-    inset 0 1px 0 rgb(255 255 255 / 0.07);
-}
-.ccode-composer-box:focus-within::before {
-  background: linear-gradient(
-    112deg,
-    rgb(245 184 61 / 0.62) 0%,
-    rgb(255 255 255 / 0.18) 32%,
-    rgb(255 255 255 / 0.12) 64%,
-    var(--ccode-effort-edge-focus) 100%
-  );
-}
-.ccode-composer-box[data-tone="discuss"] {
-  border-color: var(--color-composer-edge);
-}
-.ccode-composer-box[data-tone="discuss"]::before {
-  display: none;
+    0 6px 20px rgb(0 0 0 / 0.38),
+    inset 0 1px 0 rgb(255 255 255 / 0.09);
 }
 [data-theme$="-light"] .ccode-composer-box {
-  background-color: color-mix(in oklab, var(--color-composer) 94%, transparent);
+  background-color: var(--color-composer);
   box-shadow:
-    0 8px 24px rgb(20 18 14 / 0.07),
-    0 1px 3px rgb(20 18 14 / 0.04);
-}
-[data-theme$="-light"] .ccode-composer-box::before {
-  background: linear-gradient(
-    112deg,
-    rgb(217 140 15 / 0.42) 0%,
-    rgb(15 23 42 / 0.12) 30%,
-    rgb(15 23 42 / 0.10) 68%,
-    var(--ccode-effort-edge) 100%
-  );
+    0 4px 14px rgb(20 18 14 / 0.06),
+    0 1px 2px rgb(20 18 14 / 0.04);
 }
 [data-theme$="-light"] .ccode-composer-box:focus-within {
+  border-color: color-mix(in oklab, var(--color-composer-edge), var(--color-l1) 26%);
   box-shadow:
-    0 12px 30px rgb(20 18 14 / 0.10),
-    0 1px 4px rgb(20 18 14 / 0.05);
-}
-[data-theme$="-light"] .ccode-composer-box:focus-within::before {
-  background: linear-gradient(
-    112deg,
-    rgb(217 140 15 / 0.60) 0%,
-    rgb(15 23 42 / 0.18) 32%,
-    rgb(15 23 42 / 0.14) 66%,
-    var(--ccode-effort-edge-focus) 100%
-  );
+    0 6px 18px rgb(20 18 14 / 0.09),
+    0 1px 3px rgb(20 18 14 / 0.05);
 }
 /* 浮层卡片与弹出菜单（用量详情卡 / 模型与思考强度 / 权限 / 顶栏浮层，2026-12-04 同步校准）：
    底色跟随精校后的深邃 raised × canvas（88:12），边框改为相对浮层底色轻提 8% 的柔边并配深影，
@@ -6101,10 +6021,8 @@ select:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 9px 10px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--color-hairline);
-  background-color: color-mix(in srgb, var(--color-l1) 3%, transparent);
+  padding: 10px 8px 6px;
+  border-top: 1px solid color-mix(in srgb, var(--color-hairline) 75%, transparent);
 }
 .ccode-stardust-slider {
   position: relative;

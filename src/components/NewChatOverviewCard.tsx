@@ -11,6 +11,7 @@ import type {
 import { AGENTS } from "../types";
 import { compact, sessionDisplayTitle } from "../stats-insight";
 import { activityDatePhrase } from "../usage-activity";
+import { openConversation } from "../quick-chat-launch";
 import { AgentMark } from "./RelayPicker";
 import {
   planProviderLabel,
@@ -170,7 +171,18 @@ export default function NewChatOverviewCard() {
     }
   }
 
-  function openDaySession(agent: string, sessionId: string) {
+  async function openDaySession(agent: string, sessionId: string) {
+    let list = useAppStore.getState().sessions;
+    let hit = list.find((x) => x.agent === agent && x.sessionId === sessionId);
+    if (!hit && list.length === 0) {
+      list = await useAppStore.getState().loadSessions().catch(() => []);
+      hit = list.find((x) => x.agent === agent && x.sessionId === sessionId);
+    }
+    if (hit) {
+      openConversation(hit);
+      return;
+    }
+    // 找不到本地会话元数据时，退回对话管理页查留存记录
     setOpenSessionReq({ agent, sessionId });
     setPage("sessions");
   }
@@ -472,8 +484,8 @@ export default function NewChatOverviewCard() {
                           <button
                             key={`${s.agent}-${s.sessionId}`}
                             type="button"
-                            onClick={() => openDaySession(s.agent, s.sessionId)}
-                            title={`${agentName} · 点击打开这段对话`}
+                            onClick={() => void openDaySession(s.agent, s.sessionId)}
+                            title={`${agentName} · 点击进入聊天`}
                             className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-hover"
                           >
                             <AgentMark agentId={s.agent} decorative className="shrink-0" />

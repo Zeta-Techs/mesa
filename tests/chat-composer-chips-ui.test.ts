@@ -194,6 +194,15 @@ async function mount() {
             ],
           };
         }
+        if (command === "list_sessions") {
+          return useAppStore.getState().sessions;
+        }
+        if (command === "run_by_session" || command === "session_resume_config" || command === "read_conversation") {
+          return null;
+        }
+        if (command === "list_projects") {
+          return [];
+        }
         throw new Error(`Unexpected IPC: ${command}`);
       },
     },
@@ -3006,9 +3015,29 @@ test("输入框方案 A 精工微光与栖息互动宠物：点戳冒泡、连�
   }
 });
 
-test("新对话概览卡热力图：点击有记录方块展开当日对话并支持直接跳转", async () => {
+test("新对话概览卡热力图：点击有记录方块展开当日对话，存在本地会话时直接进聊天页", async () => {
   const ui = await mount();
   try {
+    await ui.act(async () =>
+      ui.useAppStore.setState({
+        sessions: [
+          {
+            agent: "claude",
+            sessionId: "s-day-1",
+            projectPath: "/proj/battery",
+            title: "固态电解质界面综述",
+            createdAt: "2026-12-05T08:00:00Z",
+            updatedAt: "2026-12-05T09:00:00Z",
+            filePath: "/tmp/s-day-1.jsonl",
+            tokenUsage: null,
+            cliVersion: null,
+            pinned: false,
+            alive: true,
+          },
+        ],
+      }),
+    );
+
     await ui.render(ui.h(ui.OverviewCard, {}));
     await waitMenuTick(ui);
 
@@ -3029,9 +3058,16 @@ test("新对话概览卡热力图：点击有记录方块展开当日对话并�
     assert.ok(drawer.querySelector('[data-agent-mark="claude"]'), "当日对话行左侧显示 Claude 官方小图标");
     assert.ok(drawer.querySelector('[data-agent-mark="codex"]'), "当日对话行左侧显示 Codex 官方小图标");
 
-    // 点击当日某一条对话：写入 openSessionReq 并跳到对话页
+    // 点击仍在本机的活对话：直接走 openConversation 进聊天页（terminal），不进对话管理页
     await ui.click("固态电解质界面综述");
-    assert.deepEqual(ui.useAppStore.getState().openSessionReq, { agent: "claude", sessionId: "s-day-1" });
+    await ui.act(async () => new Promise((r) => setTimeout(r, 30)));
+    assert.equal(ui.useAppStore.getState().page, "terminal");
+    assert.equal(ui.useAppStore.getState().pendingTerminal?.resume?.sessionId, "s-day-1");
+
+    // 点击已不在本机会话列表里的记录：优雅回落到对话管理页
+    await ui.click("误差棒图表检查");
+    await waitMenuTick(ui);
+    assert.deepEqual(ui.useAppStore.getState().openSessionReq, { agent: "codex", sessionId: "s-day-2" });
     assert.equal(ui.useAppStore.getState().page, "sessions");
 
     // 点「在对话页看这天 →」写入 sessionScopeReq
