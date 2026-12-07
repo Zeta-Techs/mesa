@@ -2329,7 +2329,7 @@ Mesa 自己的对话命名（列表里「1017|功能|…」那种标题）和这
 
 支持：Claude Code、Codex、Gemini、Qwen Code、Kimi Code、CodeBuddy、Cursor、Grok、Antigravity CLI（十家里只有 OpenCode 不支持官方账号）。
 
-**添加**：这家 Agent 还没有官方账号连接时，组头有一个 **＋ 官方账号**，点一下就加好一行「官方账号」，行首是这家的图标（Claude 的 Anthropic、Codex 的 OpenAI、Gemini、Qwen 的阿里云、Kimi、CodeBuddy 的腾讯、Grok 的 xAI）。也可以直接在 **添加连接 → 选择凭证来源 → 官方账号** 里统一添加：弹窗会直接显示本机当前登录状态，支持目录隔离的六家可原地选择 **本机默认官方号** 或 **独立隔离官方号** 并填写备注名；如果还没登录，保存后会自动弹出登录引导卡片。Antigravity CLI 官方只支持登录一个账号，Mesa 也不代管它的登录（Google 会封禁把 Antigravity 登录用在其他客户端的账号），所以加好之后组头写「只能登录一个官方账号」，不出 **＋ 添加官方号**；如需多路配置可添加多条 Gemini API Key 或中转连接，要换官方号请在 Antigravity CLI 里输入 `/logout` 后重新登录。
+**添加**：这家 Agent 还没有官方账号连接时，组头有一个 **＋ 官方账号**，点一下就加好一行「官方账号」，行首是这家的图标（Claude 的 Anthropic、Codex 的 OpenAI、Gemini、Qwen 的阿里云、Kimi、CodeBuddy 的腾讯、Grok 的 xAI）。也可以直接在 **添加连接 → 选择凭证来源 → 官方账号** 里统一添加：弹窗会直接显示本机当前登录状态，支持目录隔离的六家可原地选择 **本机默认官方号** 或 **独立隔离官方号** 并填写备注名，默认勾选 **共享主目录的技能与配置（只隔离登录状态）**（换号时直接共用已装技能与常规设置，仅把登录状态分开存放，删除账号也不会影响主目录原文件）；如果还没登录，保存后会自动弹出登录引导卡片。Antigravity CLI 官方只支持登录一个账号，Mesa 也不代管它的登录（Google 会封禁把 Antigravity 登录用在其他客户端的账号），所以加好之后组头写「只能登录一个官方账号」，不出 **＋ 添加官方号**；如需多路配置可添加多条 Gemini API Key 或中转连接，要换官方号请在 Antigravity CLI 里输入 `/logout` 后重新登录。
 
 **登录**：组头点 **官方登录**（或未登录账号行点登录），会弹出卡片式登录引导（底层仍由本机官方 CLI 完成认证，Mesa 不读取或保存令牌）。Codex 可选 **浏览器一键登录** 或 **设备码登录**，Claude Code 可选 **Claude 订阅账号** 或 **企业 SSO 登录**；引导卡会自动给出 **打开浏览器登录** 按钮与一次性设备码一键复制，远程或代理环境也能直接粘贴回调地址提交，随时可点左下角 **改用终端登录** 兜底（Gemini、Qwen Code、CodeBuddy 无独立登录命令，会直接引导到内嵌终端完成 `/auth`）。登录完成后组头会自动刷新成「官方已登录」（旁侧显示最近检查时间与刷新按钮，刚登录成功时前面亮几秒绿勾）。Claude Code 和 Cursor 在 Mac 上把登录存在系统钥匙串里，Mesa 会问一次 `claude auth status` / `cursor-agent status`；Codex 在 `~/.codex/config.toml` 里设了 `cli_auth_credentials_store = "keyring"`（或 `"auto"`）时同样存进钥匙串，Mesa 会问 `codex login status`。登过的不会再让你重登；它们说没登录，那就是登录确实过期了，重登一次即可。
 

@@ -88,6 +88,8 @@ export interface OfficialAccountRef {
   mode: OfficialAccountMode;
   localDirId?: string | null;
   accountHint?: string | null;
+  /** 隔离目录模式是否共享主目录的非凭证配置（技能、提示词、设置等），只隔离登录态 */
+  shareHome?: boolean;
 }
 
 export interface OfficialBindingStatusDto {
@@ -102,6 +104,7 @@ export interface OfficialBindingStatusDto {
   loginCommand: string | null;
   loginEnv: Record<string, string>;
   isolatedDir: string | null;
+  shareHome?: boolean;
 }
 
 export interface CreateOfficialAccountResult {

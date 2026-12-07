@@ -45,6 +45,9 @@ pub struct OfficialAccountRef {
     /// 非敏感展示副标题（如邮箱、组织名），仅作界面区分
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_hint: Option<String>,
+    /// 隔离目录模式是否共享主目录的非凭证配置（技能、提示词、配置等），只单独保存登录状态
+    #[serde(default)]
+    pub share_home: bool,
 }
 
 /// 连接页展示的单条官方绑定状态 DTO
@@ -65,6 +68,8 @@ pub struct OfficialBindingStatusDto {
     pub login_env: BTreeMap<String, String>,
     /// 仅本机参考，非敏感
     pub isolated_dir: Option<String>,
+    /// 是否启用了「只隔登录、共享配置」模式
+    pub share_home: bool,
 }
 
 /// 创建附加官方账号的返回结果
@@ -134,6 +139,149 @@ pub fn ensure_isolated_dir(agent: &str, local_dir_id: &str) -> Result<PathBuf, S
     Ok(dir)
 }
 
+/// 「只隔登录、共享配置」模式允许从主目录链入隔离目录的非凭证条目白名单。
+/// 红线：严禁把任何登录凭据文件（auth.json / .credentials.json / oauth_creds.json / credentials / .claude.json / google_accounts.json）放进白名单。
+pub fn shared_entries_for_agent(agent: &str) -> &'static [&'static str] {
+    match agent {
+        "codex" => &["skills", "prompts", "instructions.md", "AGENTS.md", "config.toml"],
+        "claude-code" => &["skills", "commands", "agents", "CLAUDE.md", "settings.json"],
+        "grok" => &["skills", "config.toml"],
+        "kimi" => &["skills", "config.toml"],
+        "gemini" => &["skills", "GEMINI.md", "settings.json"],
+        "codebuddy" => &["skills", "settings.json"],
+        _ => &[],
+    }
+}
+
+fn primary_config_dir(agent: &str, home: &Path) -> Option<PathBuf> {
+    match agent {
+        "claude-code" => Some(home.join(".claude")),
+        "codex" => Some(home.join(".codex")),
+        "grok" => Some(home.join(".grok")),
+        "kimi" => Some(home.join(".kimi-code")),
+        "gemini" => Some(home.join(".gemini")),
+        "codebuddy" => Some(home.join(".codebuddy")),
+        _ => None,
+    }
+}
+
+fn isolated_config_target(agent: &str, isolated_root: &Path) -> PathBuf {
+    if agent == "gemini" {
+        isolated_root.join(".gemini")
+    } else {
+        isolated_root.to_path_buf()
+    }
+}
+
+/// 将主目录里已存在的白名单非凭证条目安全链入隔离目录（幂等：目标已存在不覆盖，源不存在跳过）。
+/// 返回本次新建的共享条目数。
+pub fn link_shared_home_entries(agent: &str, primary_dir: &Path, isolated_root: &Path) -> usize {
+    let entries = shared_entries_for_agent(agent);
+    if entries.is_empty() || !primary_dir.exists() {
+        return 0;
+    }
+    let target_dir = isolated_config_target(agent, isolated_root);
+    if std::fs::create_dir_all(&target_dir).is_err() {
+        return 0;
+    }
+    let mut linked = 0;
+    for name in entries {
+        let src = primary_dir.join(name);
+        if !src.exists() {
+            continue;
+        }
+        let dst = target_dir.join(name);
+        if dst.symlink_metadata().is_ok() {
+            continue;
+        }
+        if link_or_copy_entry(&src, &dst) {
+            linked += 1;
+        }
+    }
+    linked
+}
+
+#[cfg(unix)]
+fn link_or_copy_entry(src: &Path, dst: &Path) -> bool {
+    std::os::unix::fs::symlink(src, dst).is_ok()
+}
+
+#[cfg(windows)]
+fn link_or_copy_entry(src: &Path, dst: &Path) -> bool {
+    if src.is_dir() {
+        if std::os::windows::fs::symlink_dir(src, dst).is_ok() {
+            return true;
+        }
+        copy_dir_shallow(src, dst).is_ok()
+    } else {
+        if std::os::windows::fs::symlink_file(src, dst).is_ok() {
+            return true;
+        }
+        std::fs::copy(src, dst).is_ok()
+    }
+}
+
+#[cfg(windows)]
+fn copy_dir_shallow(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_shallow(&from, &to)?;
+        } else if ty.is_file() {
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+    Ok(())
+}
+
+/// 启动共享配置型隔离账号前幂等补齐新装的技能/配置链接（不改原文件、不碰登录态）
+pub fn sync_shared_home_for_profile(profile: &crate::profiles::Profile) {
+    let Some(r) = profile.official_ref.as_ref() else {
+        return;
+    };
+    if r.mode != OfficialAccountMode::IsolatedDir || !r.share_home {
+        return;
+    }
+    let Some(iso_dir) = profile.official_isolated_dir() else {
+        return;
+    };
+    let Some(home) = crate::dirs::home_dir() else {
+        return;
+    };
+    let Some(primary) = primary_config_dir(&profile.agent, &home) else {
+        return;
+    };
+    let _ = link_shared_home_entries(&profile.agent, &primary, &iso_dir);
+}
+
+/// 安全移除隔离目录：先显式解绑直接子级与 `.gemini/` 下的符号链接，再删目录，绝不跟着链接删主目录文件
+fn remove_isolated_dir_at(dir: &Path) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    for sub in [dir.to_path_buf(), dir.join(".gemini")] {
+        let Ok(entries) = std::fs::read_dir(&sub) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                if std::fs::remove_file(&path).is_err() {
+                    let _ = std::fs::remove_dir(&path);
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).map_err(|e| format!("清理隔离账号目录失败: {e}"))
+}
+
 /// 删除附加隔离账号的本地目录（绝不碰默认目录）。Claude 的登录在 macOS 上存在钥匙串里、不在目录里：
 /// 先用 Claude Code 自己的 `auth logout`（带这个 CLAUDE_CONFIG_DIR）退出，由 CLI 清掉它的登录存储，Mesa 不直接动钥匙串
 pub fn remove_isolated_dir(agent: &str, local_dir_id: &str) -> Result<(), String> {
@@ -141,10 +289,7 @@ pub fn remove_isolated_dir(agent: &str, local_dir_id: &str) -> Result<(), String
     if agent == "claude-code" && dir.exists() {
         crate::official_cli::claude_logout(&dir);
     }
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(|e| format!("清理隔离账号目录失败: {e}"))?;
-    }
-    Ok(())
+    remove_isolated_dir_at(&dir)
 }
 
 /// 枚举某 Agent 所有已登记的附加隔离目录 `(binding_id, path)`
@@ -545,6 +690,7 @@ fn default_login_command(agent: &str) -> Option<String> {
 pub async fn official_create_account(
     agent: String,
     name: String,
+    share_home: Option<bool>,
 ) -> Result<CreateOfficialAccountResult, String> {
     if !is_isolated_dir_agent(&agent) {
         return Err(format!("{agent} 请使用对应的官方账号接入方式"));
@@ -553,13 +699,22 @@ pub async fn official_create_account(
     if clean_name.is_empty() {
         return Err("请填写账号备注名（如「个人 Max」「团队号」）".into());
     }
+    let share = share_home.unwrap_or(false);
     let dir_id = format!("acc-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
     let dir = ensure_isolated_dir(&agent, &dir_id)?;
+    if share {
+        if let Some(home) = crate::dirs::home_dir() {
+            if let Some(primary) = primary_config_dir(&agent, &home) {
+                let _ = link_shared_home_entries(&agent, &primary, &dir);
+            }
+        }
+    }
     let official_ref = OfficialAccountRef {
         mode: OfficialAccountMode::IsolatedDir,
         local_dir_id: Some(dir_id),
         legacy_snapshot_id: None,
         account_hint: None,
+        share_home: share,
     };
     let store = crate::profiles::ProfileStore::new()?;
     let profile = store.create_official_with_ref(&agent, &clean_name, official_ref)?;
@@ -645,9 +800,11 @@ pub fn official_bindings_status_sync(agent_id: &str) -> Vec<OfficialBindingStatu
                     login_command: default_status.login_command.clone(),
                     login_env: default_status.login_env.clone(),
                     isolated_dir: None,
+                    share_home: false,
                 });
             }
             OfficialAccountMode::IsolatedDir => {
+                let share_home = b.official_ref.as_ref().is_some_and(|r| r.share_home);
                 let dir_id = b
                     .official_ref
                     .as_ref()
@@ -665,9 +822,15 @@ pub fn official_bindings_status_sync(agent_id: &str) -> Vec<OfficialBindingStatu
                     mode,
                     connected,
                     detail: Some(if connected {
-                        "已登录独立隔离账号".into()
+                        if share_home {
+                            "已登录独立账号（共享主目录技能与配置，登录单独保存）".into()
+                        } else {
+                            "已登录独立隔离账号".into()
+                        }
+                    } else if share_home {
+                        "尚未登录（共享主目录技能与配置，点击登录后完成认证）".into()
                     } else {
-                        "尚未登录：点击登录后在终端完成认证".into()
+                        "尚未登录：点击登录后完成认证".into()
                     }),
                     email: email.or_else(|| {
                         b.official_ref.as_ref().and_then(|r| r.account_hint.clone())
@@ -676,6 +839,7 @@ pub fn official_bindings_status_sync(agent_id: &str) -> Vec<OfficialBindingStatu
                     login_command: default_login_command(agent_id),
                     login_env,
                     isolated_dir: dir.map(|d| d.to_string_lossy().to_string()),
+                    share_home,
                 });
             }
         }
@@ -866,5 +1030,69 @@ mod tests {
         assert_eq!(before, bindings.iter().map(|b| (b.id.clone(), b.name.clone())).collect::<Vec<_>>());
         let out = serde_json::to_string(&bindings).unwrap();
         assert!(!out.contains("snapshotId") && !out.contains("managedSnapshot"));
+    }
+
+    #[test]
+    fn shared_entries_never_include_credentials() {
+        let forbidden = [
+            "auth.json",
+            ".credentials.json",
+            "oauth_creds.json",
+            "credentials",
+            ".claude.json",
+            "google_accounts.json",
+            "antigravity-oauth-token",
+        ];
+        for agent in ["claude-code", "codex", "grok", "kimi", "gemini", "codebuddy", "agy"] {
+            let list = shared_entries_for_agent(agent);
+            for bad in forbidden {
+                assert!(
+                    !list.contains(&bad),
+                    "{agent} 共享白名单绝不能包含凭据项 {bad}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shared_home_links_non_credentials_and_removal_preserves_primary() {
+        let root = std::env::temp_dir().join(format!(
+            "mesa-share-home-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let primary = root.join("primary_codex");
+        let isolated = root.join("isolated_codex");
+        std::fs::create_dir_all(primary.join("skills").join("demo")).unwrap();
+        std::fs::create_dir_all(&isolated).unwrap();
+        std::fs::write(primary.join("skills").join("demo").join("SKILL.md"), "skill-body").unwrap();
+        std::fs::write(primary.join("config.toml"), "model = \"gpt-5\"\n").unwrap();
+        std::fs::write(primary.join("auth.json"), r#"{"tokens":{"access_token":"secret"}}"#).unwrap();
+
+        let count = link_shared_home_entries("codex", &primary, &isolated);
+        assert_eq!(count, 2, "只链入存在的 skills 和 config.toml");
+        assert!(isolated.join("skills").join("demo").join("SKILL.md").exists());
+        assert!(isolated.join("config.toml").exists());
+        assert!(
+            !isolated.join("auth.json").exists(),
+            "凭据文件 auth.json 绝不链入隔离目录"
+        );
+        // 幂等：再同步不重复创建
+        assert_eq!(link_shared_home_entries("codex", &primary, &isolated), 0);
+
+        // 在隔离目录写入独立凭据后删除隔离目录：主目录原文件必须完好无损
+        std::fs::write(isolated.join("auth.json"), r#"{"tokens":{"access_token":"alt"}}"#).unwrap();
+        remove_isolated_dir_at(&isolated).unwrap();
+        assert!(!isolated.exists());
+        assert_eq!(
+            std::fs::read_to_string(primary.join("skills").join("demo").join("SKILL.md")).unwrap(),
+            "skill-body"
+        );
+        assert_eq!(
+            std::fs::read_to_string(primary.join("config.toml")).unwrap(),
+            "model = \"gpt-5\"\n"
+        );
+        assert!(primary.join("auth.json").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

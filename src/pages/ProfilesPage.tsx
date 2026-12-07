@@ -390,6 +390,7 @@ export function ProfileModal({
   const loadModalAll = useAppStore((s) => s.loadAll);
   const [officialCreateMode, setOfficialCreateMode] = useState<"default" | "isolated">("default");
   const [officialIsolatedName, setOfficialIsolatedName] = useState("");
+  const [officialShareHome, setOfficialShareHome] = useState(true);
   const [combo, setCombo] = useState<ComboSurfaceDto | null>(null);
   // 已绑模型名单按住拖排序（2026-11-18 用户：添加完的模型顺序应能手动拖动）
   const modelDrag = useDragSort();
@@ -1083,6 +1084,7 @@ export function ProfileModal({
           const res = await invoke<CreateOfficialAccountResult>("official_create_account", {
             agent: input.agent,
             name: cleanName,
+            shareHome: officialShareHome,
           });
           await loadModalAll();
           await applyCreatedDefault(input.agent, res.profile.id);
@@ -1464,14 +1466,22 @@ export function ProfileModal({
                         </button>
                       </div>
                       {useIsolated && (
-                        <div className="mt-2">
-                          <label className="mb-1 block text-micro text-l2">账号备注名</label>
-                          <input
-                            type="text"
-                            value={officialIsolatedName}
-                            onChange={(e) => setOfficialIsolatedName(e.target.value)}
-                            placeholder="例如：课题组 Plus / 个人 Max"
-                            className="h-8 w-full rounded-md border border-field bg-canvas px-2.5 text-xs text-l1 outline-none focus:border-cta"
+                        <div className="mt-2 space-y-2">
+                          <div>
+                            <label className="mb-1 block text-micro text-l2">账号备注名</label>
+                            <input
+                              type="text"
+                              value={officialIsolatedName}
+                              onChange={(e) => setOfficialIsolatedName(e.target.value)}
+                              placeholder="例如：课题组 Plus / 个人 Max"
+                              className="h-8 w-full rounded-md border border-field bg-canvas px-2.5 text-xs text-l1 outline-none focus:border-cta"
+                            />
+                          </div>
+                          <Checkbox
+                            className="text-micro text-l2"
+                            checked={officialShareHome}
+                            onChange={setOfficialShareHome}
+                            label="共享主目录的技能与配置（只单独保存登录状态）"
                           />
                         </div>
                       )}
@@ -3498,6 +3508,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
   /** 「＋ 添加官方号」弹层（目录隔离的六家） */
   const [addOfficialModal, setAddOfficialModal] = useState<string | null>(null);
   const [addOfficialName, setAddOfficialName] = useState("");
+  const [addOfficialShareHome, setAddOfficialShareHome] = useState(true);
   const [addOfficialBusy, setAddOfficialBusy] = useState(false);
   /** 卡片式官方登录弹层目标 */
   const [loginTarget, setLoginTarget] = useState<OfficialLoginTarget | null>(null);
@@ -3640,6 +3651,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       const res = await invoke<CreateOfficialAccountResult>("official_create_account", {
         agent: agentId,
         name: clean,
+        shareHome: addOfficialShareHome,
       });
       await loadAll();
       await refreshOfficial(agentId);
@@ -5511,6 +5523,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                         type="button"
                         onClick={() => {
                           setAddOfficialName("");
+                          setAddOfficialShareHome(true);
                           setAddOfficialModal(agent.id);
                         }}
                         title={`添加另一个 ${agent.label} 官方账号（独立隔离目录，支持多会话同时并发与满额换号接力）`}
@@ -6010,7 +6023,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                     }`}
                                     title={
                                       profile.accountType === "official"
-                                        ? `${officialEmail ? `账号：${officialEmail}\n` : ""}${officialPlan ? `套餐：${officialPlan}\n` : ""}官方账号登录（CLI 自身认证，不注入端点/密钥）`
+                                        ? `${officialEmail ? `账号：${officialEmail}\n` : ""}${officialPlan ? `套餐：${officialPlan}\n` : ""}${profile.officialRef?.shareHome ? "共享主目录的技能与配置，仅单独保存这个账号的登录状态\n" : ""}官方账号登录（CLI 自身认证，不注入端点/密钥）`
                                         : `${gw ? `来源网关：${gw.name}\n` : ""}${profile.baseUrl ? displayHost(profile.baseUrl) : "使用 CLI 默认端点"}`
                                     }
                                   >
@@ -6018,9 +6031,13 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                       ? officialMode === "isolatedDir"
                                         ? officialConnected
                                           ? officialPlan
-                                            ? `独立官方 · ${officialPlan}`
-                                            : "独立官方 · 已登录"
-                                          : "独立官方 · 未登录"
+                                            ? `${profile.officialRef?.shareHome ? "共享配置" : "独立官方"} · ${officialPlan}`
+                                            : profile.officialRef?.shareHome
+                                              ? "共享配置 · 已登录"
+                                              : "独立官方 · 已登录"
+                                          : profile.officialRef?.shareHome
+                                            ? "共享配置 · 未登录"
+                                            : "独立官方 · 未登录"
                                         : officialPlan
                                           ? `官方 · ${officialPlan}`
                                           : "CLI 官方认证"
@@ -7006,6 +7023,17 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   }
                   className="h-8 w-full rounded-md border border-field bg-inset px-2.5 text-sm text-l1 outline-none focus:border-cta"
                 />
+              </div>
+              <div className="rounded-md border border-hairline bg-inset/60 px-3 py-2">
+                <Checkbox
+                  className="text-xs text-l1"
+                  checked={addOfficialShareHome}
+                  onChange={setAddOfficialShareHome}
+                  label="共享主目录的技能与配置（只隔离登录状态）"
+                />
+                <p className="mt-1 pl-5 text-micro leading-relaxed text-l3">
+                  开启后会把主目录里的技能、提示词与常规配置链入新账号，登录凭据仍完全分开；以后删除这个账号只解绑链接，绝不动主目录原文件。
+                </p>
               </div>
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button

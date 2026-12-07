@@ -3992,6 +3992,9 @@ fn apply_official_inject(
     }
     // 隔离目录多官方账号（6 家原生环境变量隔离）：直接按进程隔离认证与配置根
     if let Some(iso_dir) = profile.official_isolated_dir() {
+        if !cfg!(test) {
+            crate::official_accounts::sync_shared_home_for_profile(profile);
+        }
         let dir_str = iso_dir.to_string_lossy().into_owned();
         match profile.agent.as_str() {
             "claude-code" => plan.env.push(("CLAUDE_CONFIG_DIR".into(), dir_str)),
