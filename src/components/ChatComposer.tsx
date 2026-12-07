@@ -950,15 +950,11 @@ export default function ChatComposer({
     readComposerStash(draftKey ?? null),
   );
 
-  // 语音口述输入：macOS 优先直调系统原生听写（Apple 神经网络识别 + 自动标点，实时直接进输入框）；
-  // Windows / 回退路径走内置 SpeechRecognition，同样直接显示在输入框里（识别中文字柔淡，停止立即恢复正文色），不再顶出悬浮横条遮挡桌宠。
+  // 语音输入：同步在点击手势内启动识别，结果直接实时写进输入框（识别中文字柔淡，停止立即恢复正常正文色），不顶出悬浮条遮挡桌宠。
   const [dictating, setDictating] = useState(false);
-  const [nativeDictating, setNativeDictating] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const dictationBaseRef = useRef("");
   const dictationLiveRef = useRef("");
-  const nativeDictationArmedRef = useRef(false);
-  const voiceDimmed = dictating || nativeDictating;
 
   function finalizeWebSpeechDictation() {
     const base = dictationBaseRef.current;
@@ -989,21 +985,22 @@ export default function ChatComposer({
     } else {
       setDictating(false);
     }
-    if (nativeDictating || nativeDictationArmedRef.current) {
-      nativeDictationArmedRef.current = false;
-      setNativeDictating(false);
-    }
   }
 
   useEffect(() => () => stopDictation(true), []);
 
-  function startWebSpeechDictation() {
+  function startDictation() {
+    if (disabled) return;
+    if (dictating) {
+      stopDictation();
+      return;
+    }
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setError(null);
       openSystemPermissionGuide("microphone", {
         detail: voiceErrorMessage("unsupported", IS_MAC),
-        onRetry: () => void startDictation(),
+        onRetry: () => startDictation(),
       });
       return;
     }
@@ -1031,7 +1028,7 @@ export default function ChatComposer({
               ev.error === "service-not-allowed" && IS_MAC ? "speech" : "microphone",
               {
                 detail: msg,
-                onRetry: () => void startDictation(),
+                onRetry: () => startDictation(),
               },
             );
           } else {
@@ -1057,39 +1054,9 @@ export default function ChatComposer({
       setError(null);
       openSystemPermissionGuide("microphone", {
         detail: voiceErrorMessage("unsupported", IS_MAC),
-        onRetry: () => void startDictation(),
+        onRetry: () => startDictation(),
       });
     }
-  }
-
-  async function startDictation() {
-    if (disabled) return;
-    if (dictating) {
-      stopDictation();
-      return;
-    }
-    if (nativeDictating || nativeDictationArmedRef.current) {
-      // 再次点击麦克风结束系统听写并立刻恢复正常字色
-      nativeDictationArmedRef.current = false;
-      setNativeDictating(false);
-      const el = ref.current;
-      if (el) {
-        el.blur();
-        requestAnimationFrame(() => el.focus());
-      }
-      return;
-    }
-    setError(null);
-    ref.current?.focus();
-    if (IS_MAC) {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      const started = await invoke<boolean>("trigger_system_dictation").catch(() => false);
-      if (started) {
-        nativeDictationArmedRef.current = true;
-        return;
-      }
-    }
-    startWebSpeechDictation();
   }
 
   // 按对话持久化草稿：初次挂载 / 切到另一段对话时还原草稿，tab:* 锁定 sessionId 时无感迁移
@@ -1695,7 +1662,7 @@ export default function ChatComposer({
   async function submit(override?: string, raw = false, immediate = false) {
     const text = (override ?? value).trim();
     if ((!text && attachments.length === 0 && !quote) || disabled || busy || submittingRef.current) return;
-    if (dictating || nativeDictating) stopDictation(true);
+    if (dictating) stopDictation(true);
     setError(null);
     // 侧边提问直发：主框里敲 `/btw` 或 `/btw 问题` 直接交给侧边浮卡，不写进主对话、不打断主 Agent
     if (onAside && !raw && attachments.length === 0 && !quote) {
@@ -2366,24 +2333,10 @@ export default function ChatComposer({
               }, 900);
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
-            onBlur={() => {
-              nativeDictationArmedRef.current = false;
-              setNativeDictating(false);
-            }}
-            onCompositionStart={() => {
-              lockIme();
-              if (nativeDictationArmedRef.current) setNativeDictating(true);
-            }}
+            onCompositionStart={lockIme}
             onCompositionUpdate={bumpPetKeyBeat}
-            onCompositionEnd={() => {
-              unlockImeAfterFrame();
-              if (nativeDictating) setNativeDictating(false);
-            }}
+            onCompositionEnd={unlockImeAfterFrame}
             onKeyDown={(e) => {
-              if (nativeDictationArmedRef.current && !e.nativeEvent.isComposing) {
-                nativeDictationArmedRef.current = false;
-                setNativeDictating(false);
-              }
               if (e.key === "Escape" && dictating) {
                 e.preventDefault();
                 stopDictation();
@@ -2546,7 +2499,7 @@ export default function ChatComposer({
             }
             // 平时封顶九行，「展开」后至少占四成窗口高（App.css .ccode-composer-text：滚动条滚时才出、上下沿渐隐）；语音识别进行中文字柔淡，停止后立即恢复正常正文色
             className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 caret-l1 outline-none transition-colors focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l3 disabled:cursor-not-allowed disabled:opacity-60 ${
-              voiceDimmed ? "text-l3" : "text-l1"
+              dictating ? "text-l3" : "text-l1"
             } ${
               expanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
             } ${ghost ? "pr-20" : fade.overflow || expanded ? "pr-8" : ""}`}
@@ -2587,22 +2540,28 @@ export default function ChatComposer({
                 type="button"
                 data-testid="composer-voice-btn"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void startDictation()}
+                onClick={startDictation}
                 title={
-                  voiceDimmed
+                  dictating
                     ? "停止语音听写（恢复正常字体颜色）"
-                    : `语音输入（直接显示在输入框里，${IS_MAC ? "调用 macOS 系统听写 / 连按两下 Fn" : "支持 Win + H 系统听写"}）`
+                    : `语音输入（直接显示在输入框里；也可用 ${IS_MAC ? "连按两下 Fn" : "Win + H"} 系统听写）`
                 }
-                aria-label={voiceDimmed ? "停止语音听写" : "语音输入"}
-                aria-pressed={voiceDimmed}
-                className={`inline-flex size-7 items-center justify-center rounded-md transition-colors ${
-                  voiceDimmed
+                aria-label={dictating ? "停止语音听写" : "语音输入"}
+                aria-pressed={dictating}
+                className={`relative inline-flex size-7 items-center justify-center rounded-md transition-colors ${
+                  dictating
                     ? "bg-hover text-l1"
                     : "text-l4 hover:bg-hover hover:text-l1"
                 }`}
               >
-                {voiceDimmed ? (
-                  <MicOff size={13.5} strokeWidth={1.9} aria-hidden="true" />
+                {dictating ? (
+                  <>
+                    <MicOff size={13.5} strokeWidth={1.9} aria-hidden="true" />
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-1 top-1 size-1.5 animate-pulse rounded-full bg-err-text"
+                    />
+                  </>
                 ) : (
                   <Mic size={13.5} strokeWidth={1.8} aria-hidden="true" />
                 )}

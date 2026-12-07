@@ -1711,7 +1711,7 @@ src-tauri/src/
                              #   落盘复用 clipboard::paste_dir（paste-cap-*）与 7 天清理、PNG 魔数校验，测试态严禁触碰系统截屏 UI
   session_secrets.rs         # 防泄露「临时口令输入卡」后端（2026-12-07）：按目录/全局内存保存脚本临时口令 + 0600 临时 env 文件（撤销与退出覆零删除、启动清残留）；
                              #   严格拒绝系统/加载器/Agent 认证保留键；注入 pty.rs / ai.rs 子进程环境并汇入 profiles::stored_secrets 自动脱敏
-  system_permissions.rs      # 系统隐私/通知权限探测与设置页深链跳转（2026-12-07）：check_system_permissions / request_system_permission / open_system_permission_settings / trigger_system_dictation（macOS 直调 AppKit startDictation: 系统原生听写）；
+  system_permissions.rs      # 系统隐私/通知权限探测与设置页深链跳转（2026-12-07）：check_system_permissions / request_system_permission / open_system_permission_settings；
                              #   macOS 只读查 AVFoundation / Speech / CGPreflightScreenCaptureAccess / AXIsProcessTrusted，拉起前校验 Info.plist 防 TCC SIGABRT，缺失或已拒直跳对应系统设置页；配套 src-tauri/Info.plist 权限声明
   sessions.rs                # 会话浏览（2026-11-10 起 SessionMetaDto 拍平带 SessionStepMeta：stepIndex 按档案卡步骤顺序 apply_step_index、；session_image_bytes（Codex 会话里内嵌图片累计字节，按文件大小与修改时间缓存）
                              #   stepRole / laneNo / laneDone 由 runs::apply_step_runs 照 Run 复用键认；titleByUser = title_source=user）：十 agent 会话扫描/解析（Codex .zst、OpenCode SQLite/JSON、Antigravity CLI transcript_full.jsonl + 只读 conversation_summaries.db）、session_meta、pin 快照、

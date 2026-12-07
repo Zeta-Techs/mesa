@@ -57,6 +57,14 @@ test("assembleSpeechTranscript 消除 WKWebView 累计覆写与首尾重叠重�
     ]),
     "帮我检查一下登录接口",
   );
+  // 末尾标点被 WKWebView 改写后再重发整句
+  assert.equal(
+    assembleSpeechTranscript([
+      { isFinal: true, length: 1, 0: { transcript: "帮我检查一下。" } },
+      { isFinal: false, length: 1, 0: { transcript: "帮我检查一下登录接口" } },
+    ]),
+    "帮我检查一下登录接口",
+  );
   // 局部重叠
   assert.equal(
     assembleSpeechTranscript([

@@ -463,54 +463,6 @@ pub async fn open_system_permission_settings(kind: String) -> Result<bool, Strin
         .map_err(|e| format!("打开系统设置失败：{e}"))?
 }
 
-/// 在当前聚焦输入框直接触发系统原生听写（macOS 走 AppKit `startDictation:`，即「编辑 → 开始听写」同源引擎：
-/// 支持 Apple 神经网络语音模型、自动标点，实时淡色字直接进输入框、停止自动恢复正文色）。
-/// 非 macOS 或未命中响应链时返回 false，前端平滑回退到内置语音识别。
-#[tauri::command]
-pub async fn trigger_system_dictation(app: tauri::AppHandle) -> Result<bool, String> {
-    #[cfg(target_os = "macos")]
-    {
-        if cfg!(test) {
-            return Ok(false);
-        }
-        tauri::async_runtime::spawn_blocking(move || {
-            let (tx, rx) = std::sync::mpsc::channel::<bool>();
-            let send_res = app.run_on_main_thread(move || {
-                use objc2::runtime::{AnyObject, Bool};
-                let handled = unsafe {
-                    let ns_app: *mut AnyObject =
-                        objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
-                    if ns_app.is_null() {
-                        false
-                    } else {
-                        let ok: Bool = objc2::msg_send![
-                            ns_app,
-                            sendAction: objc2::sel!(startDictation:),
-                            to: std::ptr::null::<AnyObject>(),
-                            from: std::ptr::null::<AnyObject>()
-                        ];
-                        ok.as_bool()
-                    }
-                };
-                let _ = tx.send(handled);
-            });
-            if send_res.is_err() {
-                return Ok(false);
-            }
-            Ok(rx
-                .recv_timeout(std::time::Duration::from_secs(2))
-                .unwrap_or(false))
-        })
-        .await
-        .map_err(|e| format!("拉起 macOS 系统听写失败：{e}"))?
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        Ok(false)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

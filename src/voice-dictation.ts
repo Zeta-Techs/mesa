@@ -94,8 +94,11 @@ function appendDedupedVoiceChunk(acc: string, rawPiece: string): string {
   const piece = rawPiece.trim();
   if (!piece) return acc;
   if (!acc) return piece;
-  // WKWebView 常把整句重发一遍并补长：新片段以已有文本开头时直接采用更长版本
-  if (piece.startsWith(acc)) return piece;
+  // WKWebView 常把整句重发一遍并补长（或微调末尾标点）：新片段以已有文本开头时直接采用更长版本
+  const accCore = acc.replace(/[，。！？、,.!?]+$/, "");
+  if (piece.startsWith(acc) || (accCore.length >= 2 && piece.startsWith(accCore))) {
+    return piece;
+  }
   // 完全重复尾段直接略过
   if (acc.endsWith(piece)) return acc;
   // 检测局部重叠（从最长可能重叠缩到 2 字符）
