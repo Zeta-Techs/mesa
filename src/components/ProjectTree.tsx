@@ -5,6 +5,7 @@ import {
   Replace,
   Check,
   ChevronDown,
+  Clock,
   Code2,
   ChevronRight,
   Columns2,
@@ -90,9 +91,13 @@ import { noteMouseCloseChat } from "./shortcut-nudges";
 import { toast } from "../toast";
 import { AGENTS, type ProjectDto, type RunDto, type SessionMetaDto, type TaskDto, type WorkspaceDto } from "../types";
 import {
+  AUTO_SETTLE_DAYS_KEY,
   CHAT_PINS_KEY,
+  PROJECT_STALE_DAYS,
   chatDot,
   currentFolderKey,
+  nextAutoSettleDays,
+  parseAutoSettleDays,
   parseChatPins,
   nextPicked,
   nudgeAnchor,
@@ -108,7 +113,10 @@ import {
   SCRATCH_STALE_DAYS,
   scratchChats,
   scratchDot,
+  staleAutoSettleChats,
+  staleProjectChats,
   staleScratchChats,
+  type AutoSettleDays,
   SIDEBAR_CHAT_LIMIT,
   SIDEBAR_GROUP_CHAT_LIMIT,
   SIDEBAR_CHAT_STEP,
@@ -2875,6 +2883,37 @@ export default function ProjectTree({
           row.project &&
           setRenameTarget({ path: row.repoPath, name: row.project!.name }),
       },
+      ...(() => {
+        const wtRoots = worktreesOf.get(pathKey(row.repoPath, IS_WINDOWS)) ?? [];
+        const stale = staleProjectChats(
+          unpinnedSessions,
+          row.repoPath,
+          wtRoots,
+          protectedSessionKeys,
+          Date.now(),
+          PROJECT_STALE_DAYS,
+          IS_WINDOWS,
+        );
+        return [
+          {
+            label:
+              stale.length > 0
+                ? `收尾 ${PROJECT_STALE_DAYS} 天没动的对话（${stale.length} 段）`
+                : `收尾 ${PROJECT_STALE_DAYS} 天没动的对话`,
+            icon: Archive,
+            disabled: stale.length === 0,
+            title:
+              stale.length > 0
+                ? "将久未活跃的旧对话归档收起；置顶、开着、运行中、未读对话受保护不动，在对话页「已归档」可随时找回"
+                : `没有超过 ${PROJECT_STALE_DAYS} 天没动的旧对话`,
+            onSelect: () =>
+              void archiveStaleProject(
+                row.project?.name || row.repoPath.split(/[\\/]/).pop() || row.repoPath,
+                stale,
+              ),
+          },
+        ];
+      })(),
       {
         label: revealFolderLabel(IS_MAC, IS_WINDOWS),
         icon: FolderOpen,
@@ -3177,12 +3216,65 @@ export default function ProjectTree({
     );
   }
 
-  /** 随手聊节头 ⋯：去对话页看全部 / 一键归档多少天没动的（2026-10-26 用户：随手聊被试手的对话占满） */
-  function scratchMenuItems(): ContextMenuItem[] {
-    const openKeys = new Set(
-      terminalRunInputs.filter((r) => r.sessionId).map((r) => `${r.agentId}\n${r.sessionId}`),
+  /** 受活跃保护的对话键集合：已打开标签、未读提醒、正在运行/待确认、置顶对话均不被一键/自动收尾误伤 */
+  const protectedSessionKeys = useMemo(() => {
+    const keys = new Set<string>(unreadSet);
+    for (const r of terminalRunInputs) {
+      if (r.sessionId) keys.add(`${r.agentId}\n${r.sessionId}`);
+    }
+    return keys;
+  }, [terminalRunInputs, unreadSet]);
+
+  /** 自动收尾旧对话天数偏好（默认 0 关闭；开启后仅静默归档久未活跃且未受保护的对话） */
+  const [autoSettleDays, setAutoSettleDays] = useState<AutoSettleDays>(() => {
+    try {
+      return parseAutoSettleDays(localStorage.getItem(AUTO_SETTLE_DAYS_KEY));
+    } catch {
+      return 0;
+    }
+  });
+  const autoSettleRunningRef = useRef(false);
+  const autoSettleLastSigRef = useRef("");
+  useEffect(() => {
+    if (autoSettleDays <= 0 || unpinnedSessions.length === 0 || autoSettleRunningRef.current) return;
+    const candidates = staleAutoSettleChats(unpinnedSessions, protectedSessionKeys, Date.now(), autoSettleDays);
+    if (candidates.length === 0) return;
+    const sig = `${autoSettleDays}:${candidates.map((s) => `${s.agent}/${s.sessionId}`).join(",")}`;
+    if (sig === autoSettleLastSigRef.current) return;
+    autoSettleLastSigRef.current = sig;
+    autoSettleRunningRef.current = true;
+    void archiveChats(candidates, "久未活跃的旧对话（可在对话管理 → 已归档找回）").finally(() => {
+      autoSettleRunningRef.current = false;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSettleDays, unpinnedSessions, protectedSessionKeys]);
+
+  function cycleAutoSettleDays() {
+    const next = nextAutoSettleDays(autoSettleDays);
+    setAutoSettleDays(next);
+    autoSettleLastSigRef.current = "";
+    try {
+      localStorage.setItem(AUTO_SETTLE_DAYS_KEY, String(next));
+    } catch {
+      /* 忽略存储失败 */
+    }
+    toast(
+      next === 0
+        ? "已关闭自动收尾旧对话"
+        : `已开启自动收尾：超过 ${next} 天没动的旧对话自动归档（置顶/运行中/未读受保护）`,
     );
-    const stale = staleScratchChats(unpinnedSessions, projectPaths, openKeys, Date.now(), SCRATCH_STALE_DAYS, IS_WINDOWS);
+  }
+
+  /** 随手聊节头 ⋯：去对话页看全部 / 一键归档多少天没动的 / 自动收尾开关 */
+  function scratchMenuItems(): ContextMenuItem[] {
+    const stale = staleScratchChats(
+      unpinnedSessions,
+      projectPaths,
+      protectedSessionKeys,
+      Date.now(),
+      SCRATCH_STALE_DAYS,
+      IS_WINDOWS,
+    );
     return [
       {
         label: "在对话页看全部随手聊",
@@ -3200,11 +3292,28 @@ export default function ProjectTree({
         disabled: stale.length === 0,
         title:
           stale.length > 0
-            ? "连侧栏没列的空对话一起；置顶的、开着的、外面还在跑的不动。归档后在对话页「更多 → 已归档」里找回"
+            ? "连侧栏没列的空对话一起；置顶的、开着的、未读的、外面还在跑的不动。归档后在对话页「更多 → 已归档」里找回"
             : `没有 ${SCRATCH_STALE_DAYS} 天没动的随手聊`,
         onSelect: () => void archiveStale(stale),
       },
+      {
+        label: autoSettleDays === 0 ? "自动收尾旧对话：关" : `自动收尾旧对话：${autoSettleDays} 天`,
+        icon: Clock,
+        title: "点击切换（关 / 7 天 / 14 天 / 30 天）：自动归档全侧栏久未活跃的旧对话，置顶、已打开、运行中与未读对话始终受保护",
+        onSelect: cycleAutoSettleDays,
+      },
     ];
+  }
+
+  async function archiveStaleProject(projectLabel: string, stale: SessionMetaDto[]) {
+    if (
+      !(await confirmDialog(
+        `收尾「${projectLabel}」里 ${stale.length} 段超过 ${PROJECT_STALE_DAYS} 天没动的对话？\n\n` +
+          `记录不删，在对话页「已归档」里随时能找回；置顶、开着、运行中与未读对话不受影响。`,
+      ))
+    )
+      return;
+    await archiveChats(stale, `「${projectLabel}」旧对话`);
   }
 
   async function archiveStale(stale: SessionMetaDto[]) {

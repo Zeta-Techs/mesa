@@ -63,6 +63,7 @@ import {
   type ExternalTerminalTarget,
 } from "../components/ExternalTerminalDialog";
 import { openButtonLabel } from "../client-open";
+import { formatTabCloseWarning, tabCloseBlockers } from "../nav-history";
 import { usePolling } from "../polling";
 import { filterPortsForRepo } from "../project-status";
 import {
@@ -4207,25 +4208,39 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
   }, [activeId, splitActive, splitTabId, statuses, visible]);
 
-  /** 关闭标签守卫：只有 Agent 在干活 / 等你确认（或还不知道）的标签弹确认；回完话在等下一句的、shell / 已退出 / 未启动的直接关
-      （closeAsksFirst）。存活判定以后端 pty_has_running_process 为准；命令不存在或报错时守卫静默跳过，不阻塞关闭。 */
+  /** 关闭标签守卫：覆盖原生协议回合中、待审批、ACP 排队、运行中子 Agent / 后台命令、思考中侧边对话与 PTY 进程。 */
   async function requestCloseTab(id: string) {
     const s = statusesRef.current[id];
+    const link = sessionByTab[id];
+    const work = link
+      ? extractSessionWorkItems(link.conv ?? [], link.channel?.liveTools ?? null, {
+          agentBusy: Boolean(s?.attention === "working" || s?.attention === "confirm" || link.pendingReply),
+          sessionAlive: Boolean(s?.running || s?.ptyId),
+        })
+      : { subagents: [], backgroundTasks: [] };
+    let ptyAlive = false;
     if (s?.running && s.ptyId && closeAsksFirst(s.attention)) {
       try {
-        const alive = await invoke<boolean>("pty_has_running_process", {
+        ptyAlive = await invoke<boolean>("pty_has_running_process", {
           ptyId: s.ptyId,
         });
-        if (
-          alive &&
-          !(await confirmDialog("关掉这段对话？\n\nAgent 还在干活，关掉会停下它；记录还在侧栏，点开就能接着聊。", {
-            danger: true,
-          }))
-        )
-          return;
       } catch {
-        /* 后端命令未就绪：静默跳过守卫 */
+        /* 后端命令未就绪：静默跳过 PTY 探测 */
       }
+    }
+    const reasons = tabCloseBlockers({
+      attention: s?.attention ?? null,
+      pendingReply: Boolean(link?.pendingReply),
+      channelTurnStatus: link?.channel?.turn?.status ?? null,
+      queuedCount: link?.acpQueue?.items.length ?? 0,
+      runningSubagents: work.subagents.filter((item) => item.status === "running").length,
+      runningBgTasks: work.backgroundTasks.filter((item) => item.status === "running").length,
+      asideBusy: Boolean(chatAsideStateByTab[id]?.busy),
+      ptyAlive,
+    });
+    if (reasons.length > 0) {
+      const ok = await confirmDialog(formatTabCloseWarning(reasons), { danger: true });
+      if (!ok) return;
     }
     void invoke("drop_terminal_replay", { tabId: id }).catch(() => {});
     doCloseTab(id);

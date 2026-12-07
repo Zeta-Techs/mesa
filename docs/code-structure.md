@@ -901,6 +901,7 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              #   imageGenBlocks、calledSince（这一轮调过出图工具没有）、captionsByPath（图 → 模型，键 pathKey）、
                              #   producerOf（这张图是哪次调用出的）、inflightCalls / finishedDurations / waitedText（出图进度）；对比时那一行点名几个模型（「A、B 各出一版对比」）
                              #   schematicSourceOf：figures/<图名>/<图名>.png 认作示意图，接着改时 attachmentLines 加「图纸：」「可编辑文件：」两行
+  nav-history.ts             # 全局前进/后退导航历史栈（createNavHistory / pushNavHistory / stepNavHistory / navHistoryShortcutDirection，支持 ⌘[/⌘] 或 Alt+←/→ 与鼠标侧键）+ 标签关闭在途活动防误关守卫（tabCloseBlockers / formatTabCloseWarning，覆盖原生回合、待审批、ACP 排队、子 Agent/后台命令、侧边对话思考与 PTY）（tests/nav-history.test.ts）
   overview-actions.ts        # 工作概览快捷动作纯逻辑（tests/overview-actions.test.ts）：pickPreferredEditor（记住上次外部编辑器）、validateBranchName / filterGitBranches（分支过滤与合法性校验）、validateRunScriptDraft（项目脚本表单校验）
   chat-aside.ts              # 聊天页「侧边提问 / 问它一句（不打断）」纯逻辑（tests/chat-aside.test.ts）：parseBtwInput（主框 `/btw` 与 `/btw 问题` 识别）、
                              #   多线程管理（createAsideThread / asideThreadTitleFromQuestion / removeAsideThread / summarizeAsidePane / clampAsidePaneWidth）、
@@ -1143,7 +1144,7 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
                              # 数序号、接折行网址、认要输入文字）、waitKeyBytes 卡上按键的字节；Claude Code 首次启动配色 / 安全须知两屏认法
                              # （claudeFirstRunStep、claudeThemeTarget：Mac 选 Auto，Windows 按主题明暗）；一启动就退出的最后几行与原因（exitTail /
                              # launchFailureHint）；Gemini 存密钥屏 / Cursor 登录屏（specialScreenOf）、Gemini 认证方式被拦（launchBlockOf，GEMINI_AUTH_MARK 与 agents.rs 同字）。卡片画在 ChatDecisionCard ScreenCard，扫屏与替人按键在 TerminalPage（tests/terminal-wait.test.ts，样本 tests/fixtures/terminal-wait/）
-  sidebar-chats.ts           # 侧栏项目树挂对话纯逻辑（2026-10-23）：每个文件夹列哪几段（projectChats / scratchChats：按最近活动，
+  sidebar-chats.ts           # 侧栏项目树挂对话纯逻辑（2026-10-23；2026-12-07 补齐项目 14 天旧对话收尾 staleProjectChats 与可选自动收尾 staleAutoSettleChats 活跃保护）：每个文件夹列哪几段（projectChats / scratchChats：按最近活动，
                              # 归档 / 内部 / 源文件不在的 / 没起名也没说过话的空对话不列；精读对话默认不列，项目菜单「显示精读对话」按课题打开：READER_CHATS_SHOWN_KEY / hasReaderChats，2026-11-06；模板对话（stepName 非空）默认显示，项目菜单「隐藏模板对话 / 显示模板对话」按课题收起或恢复：STEP_CHATS_HIDDEN_KEY / hasStepChats，2026-11-20）、随手聊多少天没动的（staleScratchChats，节头 ⋯ 一键归档）、对话与文件夹的运行状态（chatDot / folderDot / scratchDot：run-caret 三态，文件夹取最要紧的）、
                              # 正在看的标签归哪个文件夹（currentFolderKey，工作树归主仓）、展开默认（folderOpen）、短标题去「MMDD|类型|」、挂在课题下再去开头重复的课题名
                              # （sidebarChatTitle）、单个文件夹列几段（folderChatLimit：固定默认最多 5 段 + 手动 extra，2026-12-04 取消按空位自动补满；expandedExtra：

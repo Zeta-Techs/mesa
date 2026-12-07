@@ -410,8 +410,26 @@ export const FORK_FOLDS_KEY = "ccode.sidebarForkFolds";
 /** 随手聊「归档 N 天没动的」默认天数 */
 export const SCRATCH_STALE_DAYS = 7;
 
+/** 项目文件夹「收尾 N 天没动的对话」默认天数 */
+export const PROJECT_STALE_DAYS = 14;
+
+/** 自动收尾旧对话天数偏好（0 = 关闭，默认关闭不擅自隐藏对话） */
+export const AUTO_SETTLE_DAYS_KEY = "ccode.sidebar.autoSettleDays";
+export const AUTO_SETTLE_DAY_OPTIONS = [0, 7, 14, 30] as const;
+export type AutoSettleDays = (typeof AUTO_SETTLE_DAY_OPTIONS)[number];
+
+export function parseAutoSettleDays(raw: string | null | undefined): AutoSettleDays {
+  const n = Number(raw);
+  return (AUTO_SETTLE_DAY_OPTIONS as readonly number[]).includes(n) ? (n as AutoSettleDays) : 0;
+}
+
+export function nextAutoSettleDays(cur: AutoSettleDays): AutoSettleDays {
+  const idx = AUTO_SETTLE_DAY_OPTIONS.indexOf(cur);
+  return AUTO_SETTLE_DAY_OPTIONS[(idx + 1) % AUTO_SETTLE_DAY_OPTIONS.length]!;
+}
+
 /** 随手聊里多少天没动的对话（节头 ⋯ 一键归档用，2026-10-26）：连侧栏不列的空对话一起算；
- *  外面还在跑的、Mesa 里开着的、不知道什么时候动过的都不算。调用方先剔掉置顶的 */
+ *  外面还在跑的、Mesa 里开着的、未读或受保护的、不知道什么时候动过的都不算。调用方先剔掉置顶的 */
 export function staleScratchChats(
   sessions: readonly SessionMetaDto[],
   projectPaths: readonly string[],
@@ -425,6 +443,43 @@ export function staleScratchChats(
   return sessions.filter((s) => {
     if (!listable(s) || s.live || openKeys.has(`${s.agent}\n${s.sessionId}`)) return false;
     if (!isScratchCwd(s.projectPath, isWindows) || projects.has(pathKey(s.projectPath, isWindows))) return false;
+    const at = s.updatedAt ? Date.parse(s.updatedAt) : NaN;
+    return Number.isFinite(at) && at < cutoff;
+  });
+}
+
+/** 某个项目（含工作树）里超过 N 天未动的旧对话（受活跃保护：置顶、已打开标签、运行中、未读、外部写入一律跳过） */
+export function staleProjectChats(
+  sessions: readonly SessionMetaDto[],
+  projectRoot: string,
+  worktreeRoots: readonly string[],
+  protectedKeys: ReadonlySet<string>,
+  nowMs: number,
+  days = PROJECT_STALE_DAYS,
+  isWindows = false,
+): SessionMetaDto[] {
+  const roots = [projectRoot, ...worktreeRoots].filter(Boolean);
+  if (roots.length === 0) return [];
+  const cutoff = nowMs - days * 86_400_000;
+  return sessions.filter((s) => {
+    if (!listable(s) || s.live || protectedKeys.has(`${s.agent}\n${s.sessionId}`)) return false;
+    if (!roots.some((r) => pathWithin(s.projectPath, r, isWindows))) return false;
+    const at = s.updatedAt ? Date.parse(s.updatedAt) : NaN;
+    return Number.isFinite(at) && at < cutoff;
+  });
+}
+
+/** 侧栏自动收尾候选：开启自动收尾天数（>0）时，挑出全侧栏久未活跃且未受保护的旧对话 */
+export function staleAutoSettleChats(
+  sessions: readonly SessionMetaDto[],
+  protectedKeys: ReadonlySet<string>,
+  nowMs: number,
+  days: number,
+): SessionMetaDto[] {
+  if (!Number.isFinite(days) || days <= 0) return [];
+  const cutoff = nowMs - days * 86_400_000;
+  return sessions.filter((s) => {
+    if (!listable(s) || s.live || protectedKeys.has(`${s.agent}\n${s.sessionId}`)) return false;
     const at = s.updatedAt ? Date.parse(s.updatedAt) : NaN;
     return Number.isFinite(at) && at < cutoff;
   });

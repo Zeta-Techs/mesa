@@ -768,3 +768,41 @@ test("从步骤开的标签会话认出来前就挂在那一步下面（2026-11-
   assert.equal(defaultOpenStep(groups, () => false, (t) => t.tabId === "d"), "综述初稿");
   assert.equal(openTabStep(null, "discuss:/repo:x"), null);
 });
+
+test("项目旧对话收尾与自动收尾遵守活跃保护（置顶/打开/未读/外部运行不收）", async () => {
+  const { staleProjectChats, staleAutoSettleChats, parseAutoSettleDays, nextAutoSettleDays } = await import(
+    "../src/sidebar-chats.ts"
+  );
+  const now = Date.parse("2026-12-07T12:00:00Z");
+  const old = "2026-11-10T12:00:00Z";
+  const fresh = "2026-12-06T12:00:00Z";
+  const all = [
+    session({ sessionId: "old-safe", projectPath: "/repo/a", updatedAt: old }),
+    session({ sessionId: "old-wt", projectPath: "/repo/a-wt/s1", updatedAt: old }),
+    session({ sessionId: "old-protected", projectPath: "/repo/a", updatedAt: old }),
+    session({ sessionId: "old-live", projectPath: "/repo/a", updatedAt: old, live: true }),
+    session({ sessionId: "fresh-1", projectPath: "/repo/a", updatedAt: fresh }),
+    session({ sessionId: "other-proj", projectPath: "/repo/b", updatedAt: old }),
+  ];
+  const protectedKeys = new Set(["claude-code\nold-protected"]);
+  const projStale = staleProjectChats(all, "/repo/a", ["/repo/a-wt/s1"], protectedKeys, now, 14, false);
+  assert.deepEqual(
+    projStale.map((s) => s.sessionId),
+    ["old-safe", "old-wt"],
+  );
+
+  assert.deepEqual(staleAutoSettleChats(all, protectedKeys, now, 0), []);
+  const auto = staleAutoSettleChats(all, protectedKeys, now, 14);
+  assert.deepEqual(
+    auto.map((s) => s.sessionId),
+    ["old-safe", "old-wt", "other-proj"],
+  );
+
+  assert.equal(parseAutoSettleDays(null), 0);
+  assert.equal(parseAutoSettleDays("14"), 14);
+  assert.equal(parseAutoSettleDays("99"), 0);
+  assert.equal(nextAutoSettleDays(0), 7);
+  assert.equal(nextAutoSettleDays(7), 14);
+  assert.equal(nextAutoSettleDays(14), 30);
+  assert.equal(nextAutoSettleDays(30), 0);
+});

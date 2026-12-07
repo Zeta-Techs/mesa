@@ -43,6 +43,15 @@ import { useInboxDecisionQueue } from "./use-inbox-queue";
 import WorkbenchApprovalPanel from "./components/WorkbenchApprovalPanel";
 import { parseRecoverableTerminalState, TERMINAL_TABS_STORAGE_KEY } from "./terminal-tab-persistence";
 import { nextUnread, sameKeys } from "./chat-unread";
+import {
+  canGoBack,
+  canGoForward,
+  createNavHistory,
+  navHistoryShortcutDirection,
+  pushNavHistory,
+  stepNavHistory,
+  type NavLocation,
+} from "./nav-history";
 import { clampRailWidth, parseRailWidth, RAIL_DEFAULT_REM, RAIL_WIDTH_KEY } from "./rail-width";
 import AskAiModal from "./components/AskAiModal";
 import FeedbackModal from "./components/FeedbackModal";
@@ -1710,6 +1719,72 @@ function App() {
   const hideChromeComboLabel = (settings?.hotkeyHideChrome ?? "mod+\\")
     ? comboLabel(settings?.hotkeyHideChrome ?? "mod+\\")
     : "";
+  // 全局前进 / 后退导航历史（按页面 + 当前对话标签 + 项目路径去重记账；支持 ⌘[ / ⌘] 或 Alt+← / Alt+→ 与鼠标侧键）
+  const [navHistory, setNavHistory] = useState(() =>
+    createNavHistory({
+      page,
+      tabId: terminalActiveTabId,
+      projectPath: contextLabel?.projectPath ?? null,
+    }),
+  );
+  const replayingNavRef = useRef(false);
+  useEffect(() => {
+    if (replayingNavRef.current) {
+      replayingNavRef.current = false;
+      return;
+    }
+    setNavHistory((prev) =>
+      pushNavHistory(prev, {
+        page,
+        tabId: page === "terminal" ? terminalActiveTabId : null,
+        projectPath: page === "workspaces" ? (contextLabel?.projectPath ?? null) : null,
+      }),
+    );
+  }, [page, terminalActiveTabId, contextLabel?.projectPath]);
+
+  const applyNavLocation = useCallback(
+    (loc: NavLocation) => {
+      replayingNavRef.current = true;
+      const st = useAppStore.getState();
+      if (loc.page === "terminal" && loc.tabId) {
+        st.focusTab(loc.tabId);
+      } else if (loc.page === "workspaces" && loc.projectPath) {
+        st.setSelectProjectReq(loc.projectPath);
+      }
+      setPage(loc.page);
+    },
+    [setPage],
+  );
+
+  const stepNav = useCallback(
+    (delta: -1 | 1) => {
+      setNavHistory((prev) => {
+        const res = stepNavHistory(prev, delta);
+        if (!res) return prev;
+        queueMicrotask(() => applyNavLocation(res.target));
+        return res.state;
+      });
+    },
+    [applyNavLocation],
+  );
+  const stepNavRef = useRef(stepNav);
+  stepNavRef.current = stepNav;
+
+  // 鼠标侧键（后退 / 前进）全局支持
+  useEffect(() => {
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        stepNavRef.current(-1);
+      } else if (e.button === 4) {
+        e.preventDefault();
+        stepNavRef.current(1);
+      }
+    };
+    window.addEventListener("mouseup", onMouseUp);
+    return () => window.removeEventListener("mouseup", onMouseUp);
+  }, []);
+
   useEffect(() => {
     const paletteCombo = settings?.hotkeyPalette ?? "mod+k";
     const chromeCombo = settings?.hotkeyHideChrome ?? "mod+\\";
@@ -1783,6 +1858,16 @@ function App() {
         target?.tagName === "INPUT" ||
         target?.tagName === "TEXTAREA" ||
         target?.tagName === "SELECT";
+      // 全局前进 / 后退：macOS ⌘[ / ⌘] 在非终端下全局可用；Windows Alt+← / Alt+→ 避开输入态光标移动
+      const navDir =
+        allowed && !e.defaultPrevented && (IS_MAC || !isEditable)
+          ? navHistoryShortcutDirection(e, IS_MAC)
+          : null;
+      if (navDir) {
+        e.preventDefault();
+        stepNavRef.current(navDir);
+        return;
+      }
       if (isEditable) return;
       if (eventMatchesCombo(e, paletteCombo)) {
         e.preventDefault();
@@ -2594,6 +2679,26 @@ function App() {
                     className="flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
                   >
                     <NAV_ICONS.search size={15} strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canGoBack(navHistory)}
+                    onClick={() => stepNav(-1)}
+                    title={`后退（${IS_MAC ? "⌘[" : "Alt+←"}）`}
+                    aria-label="后退"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:pointer-events-none disabled:opacity-30"
+                  >
+                    <ChevronLeft size={15} strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canGoForward(navHistory)}
+                    onClick={() => stepNav(1)}
+                    title={`前进（${IS_MAC ? "⌘]" : "Alt+→"}）`}
+                    aria-label="前进"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:pointer-events-none disabled:opacity-30"
+                  >
+                    <ChevronRight size={15} strokeWidth={1.5} aria-hidden="true" />
                   </button>
                 </>
               )}
