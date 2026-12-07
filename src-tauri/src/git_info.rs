@@ -1013,6 +1013,7 @@ pub async fn git_create_branch(cwd: String, name: String) -> Result<String, Stri
 pub struct GitBranchDiffDto {
     pub base_branch: String,
     pub merge_base: String,
+    pub available_bases: Vec<String>,
     pub files: Vec<GitFileDto>,
     pub total_add: u64,
     pub total_del: u64,
@@ -1025,7 +1026,16 @@ pub struct GitRecentCommitDto {
     pub short_hash: String,
     pub subject: String,
     pub relative_time: String,
+    /// 提交时间戳（秒），供前端按统一中文口吻展示相对时间
+    pub timestamp: i64,
     pub author: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitListDto {
+    pub total_count: usize,
+    pub commits: Vec<GitRecentCommitDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1091,26 +1101,33 @@ fn parse_name_status_files(
     (files, total_add, total_del)
 }
 
-fn resolve_branch_compare_base(cwd: &str) -> Result<(String, String), String> {
-    let current = run_git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    let detected = crate::workspaces::detect_base_branch(std::path::Path::new(cwd));
-    // 当前就在主分支上时优先对比 origin/<主分支>（可看到尚未推送的整段本地提交）
-    let base_ref = if !current.is_empty() && current == detected {
-        let upstream = format!("origin/{detected}");
-        if run_git(cwd, &["rev-parse", "--verify", "--quiet", &upstream])
+fn resolve_branch_compare_base(
+    cwd: &str,
+    requested_base: Option<&str>,
+) -> Result<(String, String), String> {
+    let base_ref = if let Some(req) = requested_base.map(str::trim).filter(|s| !s.is_empty()) {
+        validate_git_branch_name(req)?
+    } else {
+        let current = run_git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
             .ok()
-            .is_some_and(|o| o.status.success())
-        {
-            upstream
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let detected = crate::workspaces::detect_base_branch(std::path::Path::new(cwd));
+        // 当前就在主分支上时优先对比 origin/<主分支>（可看到尚未推送的整段本地提交）
+        if !current.is_empty() && current == detected {
+            let upstream = format!("origin/{detected}");
+            if run_git(cwd, &["rev-parse", "--verify", "--quiet", &upstream])
+                .ok()
+                .is_some_and(|o| o.status.success())
+            {
+                upstream
+            } else {
+                detected
+            }
         } else {
             detected
         }
-    } else {
-        detected
     };
     let mb = run_git(cwd, &["merge-base", &base_ref, "HEAD"])?;
     if !mb.status.success() {
@@ -1120,16 +1137,45 @@ fn resolve_branch_compare_base(cwd: &str) -> Result<(String, String), String> {
     Ok((base_ref, merge_base))
 }
 
-fn git_branch_diff_summary_sync(cwd: &str) -> Result<GitBranchDiffDto, String> {
+fn list_compare_base_candidates(cwd: &str, active_base: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push_uniq = |name: String| {
+        if !name.is_empty() && !out.iter().any(|x| x == &name) {
+            out.push(name);
+        }
+    };
+    push_uniq(active_base.to_string());
+    let detected = crate::workspaces::detect_base_branch(std::path::Path::new(cwd));
+    let upstream = format!("origin/{detected}");
+    if run_git(cwd, &["rev-parse", "--verify", "--quiet", &upstream])
+        .ok()
+        .is_some_and(|o| o.status.success())
+    {
+        push_uniq(upstream);
+    }
+    push_uniq(detected);
+    if let Ok(branches) = git_list_branches_sync(cwd) {
+        for b in branches {
+            push_uniq(b.name);
+        }
+    }
+    out
+}
+
+fn git_branch_diff_summary_sync(
+    cwd: &str,
+    requested_base: Option<&str>,
+) -> Result<GitBranchDiffDto, String> {
     let cwd = expand_tilde(cwd);
     if !probe_is_work_tree(&cwd)? {
         return Err("当前目录不是 Git 仓库".into());
     }
-    let (base_branch, merge_base) = resolve_branch_compare_base(&cwd)?;
-    let (numstat, ns) = std::thread::scope(|s| {
+    let (base_branch, merge_base) = resolve_branch_compare_base(&cwd, requested_base)?;
+    let (numstat, ns, bases) = std::thread::scope(|s| {
         let numstat = s.spawn(|| run_git(&cwd, &["diff", "--numstat", "-z", &merge_base]));
         let ns = s.spawn(|| run_git(&cwd, &["diff", "--name-status", &merge_base]));
-        (numstat.join(), ns.join())
+        let bases = s.spawn(|| list_compare_base_candidates(&cwd, &base_branch));
+        (numstat.join(), ns.join(), bases.join())
     });
     let numstat = numstat
         .ok()
@@ -1143,38 +1189,55 @@ fn git_branch_diff_summary_sync(cwd: &str) -> Result<GitBranchDiffDto, String> {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
+    let available_bases = bases.ok().unwrap_or_else(|| vec![base_branch.clone()]);
     let (files, total_add, total_del) = parse_name_status_files(&ns_out, &numstat);
     Ok(GitBranchDiffDto {
         base_branch,
         merge_base,
+        available_bases,
         files,
         total_add,
         total_del,
     })
 }
 
-fn git_recent_commits_sync(cwd: &str, limit: usize) -> Result<Vec<GitRecentCommitDto>, String> {
+fn git_recent_commits_sync(cwd: &str, limit: usize) -> Result<GitCommitListDto, String> {
     let cwd = expand_tilde(cwd);
     if !probe_is_work_tree(&cwd)? {
         return Err("当前目录不是 Git 仓库".into());
     }
-    let cap = limit.clamp(1, 30).to_string();
-    let out = run_git(
-        &cwd,
-        &[
-            "log",
-            "-n",
-            &cap,
-            "--format=%H%x1f%h%x1f%s%x1f%ar%x1f%an",
-        ],
-    )?;
+    let cap = limit.clamp(1, 100).to_string();
+    let (log_out, count_out) = std::thread::scope(|s| {
+        let log = s.spawn(|| {
+            run_git(
+                &cwd,
+                &[
+                    "log",
+                    "-n",
+                    &cap,
+                    "--format=%H%x1f%h%x1f%s%x1f%ar%x1f%ct%x1f%an",
+                ],
+            )
+        });
+        let count = s.spawn(|| run_git(&cwd, &["rev-list", "--count", "HEAD"]));
+        (log.join(), count.join())
+    });
+    let Ok(Ok(out)) = log_out else {
+        return Ok(GitCommitListDto {
+            total_count: 0,
+            commits: Vec::new(),
+        });
+    };
     if !out.status.success() {
-        return Ok(Vec::new());
+        return Ok(GitCommitListDto {
+            total_count: 0,
+            commits: Vec::new(),
+        });
     }
     let mut commits = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let parts: Vec<&str> = line.split('\x1f').collect();
-        if parts.len() < 5 {
+        if parts.len() < 6 {
             continue;
         }
         commits.push(GitRecentCommitDto {
@@ -1182,10 +1245,20 @@ fn git_recent_commits_sync(cwd: &str, limit: usize) -> Result<Vec<GitRecentCommi
             short_hash: parts[1].to_string(),
             subject: parts[2].to_string(),
             relative_time: parts[3].to_string(),
-            author: parts[4].to_string(),
+            timestamp: parts[4].trim().parse::<i64>().unwrap_or(0),
+            author: parts[5].to_string(),
         });
     }
-    Ok(commits)
+    let total_count = count_out
+        .ok()
+        .and_then(|r| r.ok())
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
+        .unwrap_or(commits.len());
+    Ok(GitCommitListDto {
+        total_count,
+        commits,
+    })
 }
 
 fn git_commit_files_sync(cwd: &str, commit: &str) -> Result<GitCommitFilesDto, String> {
@@ -1237,7 +1310,7 @@ fn git_scoped_file_diff_sync(
         "branch" => {
             let mb = match merge_base.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(raw) => validate_commit_hash(raw)?,
-                None => resolve_branch_compare_base(&cwd)?.1,
+                None => resolve_branch_compare_base(&cwd, None)?.1,
             };
             run_git(&cwd, &["diff", &mb, "--", path])?
         }
@@ -1261,18 +1334,23 @@ fn git_scoped_file_diff_sync(
 }
 
 #[tauri::command]
-pub async fn git_branch_diff_summary(cwd: String) -> Result<GitBranchDiffDto, String> {
-    tauri::async_runtime::spawn_blocking(move || git_branch_diff_summary_sync(&cwd))
-        .await
-        .map_err(|e| format!("读取分支整体改动失败: {e}"))?
+pub async fn git_branch_diff_summary(
+    cwd: String,
+    base_branch: Option<String>,
+) -> Result<GitBranchDiffDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_branch_diff_summary_sync(&cwd, base_branch.as_deref())
+    })
+    .await
+    .map_err(|e| format!("读取分支整体改动失败: {e}"))?
 }
 
 #[tauri::command]
 pub async fn git_recent_commits(
     cwd: String,
     limit: Option<usize>,
-) -> Result<Vec<GitRecentCommitDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || git_recent_commits_sync(&cwd, limit.unwrap_or(15)))
+) -> Result<GitCommitListDto, String> {
+    tauri::async_runtime::spawn_blocking(move || git_recent_commits_sync(&cwd, limit.unwrap_or(50)))
         .await
         .map_err(|e| format!("读取最近提交失败: {e}"))?
 }
@@ -3711,10 +3789,17 @@ mod tests {
         fs::write(dir.join("added.txt"), "brand new\n").unwrap();
         git_commit_sync(cwd, "feat: add branch change", false, None).unwrap();
 
-        let branch = git_branch_diff_summary_sync(cwd).unwrap();
+        let branch = git_branch_diff_summary_sync(cwd, None).unwrap();
         assert_eq!(branch.base_branch, "main");
+        assert!(branch.available_bases.contains(&"main".to_string()));
+        assert!(branch.available_bases.contains(&"feat/diff-views".to_string()));
         assert_eq!(branch.files.len(), 2);
         assert_eq!(branch.total_add, 2);
+
+        // 自定义基准分支对比：对比自身应为空差异
+        let self_diff = git_branch_diff_summary_sync(cwd, Some("feat/diff-views")).unwrap();
+        assert_eq!(self_diff.base_branch, "feat/diff-views");
+        assert!(self_diff.files.is_empty());
 
         let bdiff = git_scoped_file_diff_sync(
             cwd,
@@ -3726,16 +3811,23 @@ mod tests {
         .unwrap();
         assert!(bdiff.text.contains("+line2"));
 
-        let commits = git_recent_commits_sync(cwd, 10).unwrap();
-        assert_eq!(commits.len(), 2);
-        assert_eq!(commits[0].subject, "feat: add branch change");
+        let commit_list = git_recent_commits_sync(cwd, 10).unwrap();
+        assert_eq!(commit_list.total_count, 2);
+        assert_eq!(commit_list.commits.len(), 2);
+        assert_eq!(commit_list.commits[0].subject, "feat: add branch change");
+        assert!(commit_list.commits[0].timestamp > 0);
 
-        let cfiles = git_commit_files_sync(cwd, &commits[0].hash).unwrap();
+        let cfiles = git_commit_files_sync(cwd, &commit_list.commits[0].hash).unwrap();
         assert_eq!(cfiles.files.len(), 2);
 
-        let cdiff =
-            git_scoped_file_diff_sync(cwd, "commit", "added.txt", Some(&commits[0].hash), None)
-                .unwrap();
+        let cdiff = git_scoped_file_diff_sync(
+            cwd,
+            "commit",
+            "added.txt",
+            Some(&commit_list.commits[0].hash),
+            None,
+        )
+        .unwrap();
         assert!(cdiff.text.contains("+brand new"));
 
         fs::remove_dir_all(&dir).ok();

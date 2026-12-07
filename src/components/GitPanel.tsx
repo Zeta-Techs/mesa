@@ -5,6 +5,9 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ClipboardCheck,
   FileText,
   FolderGit2,
@@ -59,6 +62,14 @@ import {
   type DiffReviewComment,
   type SessionTouchedFile,
 } from "../right-pane";
+import {
+  BULK_EXPAND_CAP,
+  formatCommitAgeZh,
+  isLargeDiff,
+  pickBulkExpandPaths,
+  pruneExpandedPaths,
+  toggleExpandedPath,
+} from "../git-diff-views";
 
 /** 提货单里 Mesa 可直接预览的文件后缀（除压缩包/未知二进制外均可就地看） */
 const PREVIEWABLE_ARTIFACT_EXTS = new Set([
@@ -99,6 +110,7 @@ type DiffViewScope = "working" | "branch" | "commit";
 interface GitBranchDiffDto {
   baseBranch: string;
   mergeBase: string;
+  availableBases: string[];
   files: GitFileDto[];
   totalAdd: number;
   totalDel: number;
@@ -109,7 +121,13 @@ interface GitRecentCommitDto {
   shortHash: string;
   subject: string;
   relativeTime: string;
+  timestamp: number;
   author: string;
+}
+
+interface GitCommitListDto {
+  totalCount: number;
+  commits: GitRecentCommitDto[];
 }
 
 interface GitCommitFilesDto {
@@ -117,6 +135,15 @@ interface GitCommitFilesDto {
   files: GitFileDto[];
   totalAdd: number;
   totalDel: number;
+}
+
+interface FileDiffEntry {
+  detail: GitFileDiffDto | null;
+  hunks: GitHunkDto[] | null;
+  hunksStaged: boolean;
+  loading: boolean;
+  error: string | null;
+  sig: string;
 }
 
 /** 逐 hunk 验收 v1：未提交改动的单块补丁（含完整文件头，后端可直接 git apply） */
@@ -440,10 +467,16 @@ function GitPanel({
   const setPage = useAppStore((s) => s.setPage);
   const diffFocusReq = useAppStore((s) => s.diffFocusReq);
   const setDiffFocusReq = useAppStore((s) => s.setDiffFocusReq);
-  const [diffPath, setDiffPath] = useState<string | null>(null);
-  const diffPathRef = useRef<string | null>(null);
-  diffPathRef.current = diffPath;
-  const diffFileSigRef = useRef<string>("");
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
+  const expandedPathsRef = useRef<Set<string>>(expandedPaths);
+  expandedPathsRef.current = expandedPaths;
+  const [activeDiffPath, setActiveDiffPath] = useState<string | null>(null);
+  const [diffCache, setDiffCache] = useState<Record<string, FileDiffEntry>>({});
+  const diffCacheRef = useRef<Record<string, FileDiffEntry>>(diffCache);
+  diffCacheRef.current = diffCache;
+  const diffEpochRef = useRef(0);
+  const diffReqSeqRef = useRef<Record<string, number>>({});
+  const fileCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [imageRev, setImageRev] = useState(0);
   // 面板够宽才分左右两栏（右栏宽度可拖，量自己）
   const rootRef = useRef<HTMLDivElement>(null);
@@ -457,7 +490,7 @@ function GitPanel({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // 看 diff 时右边那列文件名可收起，让 diff 占满整栏（2026-10-23 用户）；记住上次的选择
+  // 看 diff 时右边那列文件名与提交记录可收起，让 diff 占满整栏（2026-10-23 用户）；记住上次的选择
   const [listCollapsed, setListCollapsed] = useState(
     () => typeof localStorage !== "undefined" && localStorage.getItem(LIST_COLLAPSED_KEY) === "1",
   );
@@ -469,14 +502,7 @@ function GitPanel({
       return !v;
     });
   }
-  const [diffDetail, setDiffDetail] = useState<GitFileDiffDto | null>(null);
-  const [diffLoading, setDiffLoading] = useState(false);
-  const [diffError, setDiffError] = useState<string | null>(null);
-  // 逐 hunk 验收 v1：展开内容优先拉 hunk（可按块操作）；null = 走只读文本 diff
-  const [hunks, setHunks] = useState<GitHunkDto[] | null>(null);
-  const [hunksStaged, setHunksStaged] = useState(false);
   const [hunkBusy, setHunkBusy] = useState(false);
-  const diffRequestRef = useRef(0);
   const refreshReqRef = useRef(0);
   const commitImeRef = useRef(createImeLock());
   // 成功 toast（主题 CTA 绿，右下角浮出 2.5s 自动淡出）；失败仍走 output 红字详情
@@ -495,12 +521,21 @@ function GitPanel({
   const [draftCommentText, setDraftCommentText] = useState("");
   const commentSeqRef = useRef(1);
   const [initRepoBusy, setInitRepoBusy] = useState(false);
-  // 多视图差异切换（未提交 / 本分支全部 / 最近提交）
+  // 多视图差异切换（未提交 / 本分支全部对比自定义基准 / 提交记录）
   const [diffScope, setDiffScope] = useState<DiffViewScope>("working");
+  const returnScopeRef = useRef<"working" | "branch">("working");
+  const [customBase, setCustomBase] = useState<string | null>(null);
+  const [baseMenuOpen, setBaseMenuOpen] = useState(false);
+  const baseMenuRef = useRef<HTMLDivElement>(null);
   const [branchDiff, setBranchDiff] = useState<GitBranchDiffDto | null>(null);
   const [branchDiffLoading, setBranchDiffLoading] = useState(false);
   const [branchDiffError, setBranchDiffError] = useState<string | null>(null);
   const [recentCommits, setRecentCommits] = useState<GitRecentCommitDto[]>([]);
+  const [commitTotalCount, setCommitTotalCount] = useState(0);
+  const [commitsLoading, setCommitsLoading] = useState(false);
+  const [commitsDrawerOpen, setCommitsDrawerOpen] = useState(false);
+  const commitsAutoOpenedRef = useRef(false);
+  const commitsLoadedForRef = useRef<string | null>(null);
   const [selectedCommit, setSelectedCommit] = useState<string | null>(null);
   const [commitFiles, setCommitFiles] = useState<GitCommitFilesDto | null>(null);
   const [commitDiffLoading, setCommitDiffLoading] = useState(false);
@@ -511,6 +546,36 @@ function GitPanel({
   branchDiffRef.current = branchDiff;
   const selectedCommitRef = useRef(selectedCommit);
   selectedCommitRef.current = selectedCommit;
+
+  // 宽栏首次展开时默认把右下角「提交记录」打开，方便直接扫览并切回「所有更改」
+  useEffect(() => {
+    if (wide && !commitsAutoOpenedRef.current) {
+      commitsAutoOpenedRef.current = true;
+      setCommitsDrawerOpen(true);
+    }
+  }, [wide]);
+
+  // 点击外部或 Esc 收起基准分支下拉菜单
+  useEffect(() => {
+    if (!baseMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (baseMenuRef.current && !baseMenuRef.current.contains(e.target as Node)) {
+        setBaseMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setBaseMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [baseMenuOpen]);
 
   useEffect(() => {
     setSearchOpen(false);
@@ -662,22 +727,26 @@ function GitPanel({
           inWorkspace: d !== null,
           files: nextFiles,
         });
-        // 已展开的 diff / 图片对比随磁盘或轮询变化静默刷新，不停在旧快照
-        const curDiffPath = diffPathRef.current;
-        if (curDiffPath) {
-          const hit = nextFiles.find((file) => file.path === curDiffPath);
-          const nextSig = fileChangeSig(hit);
-          if (hit && (opts?.forceDiff || nextSig !== diffFileSigRef.current)) {
-            diffFileSigRef.current = nextSig;
-            if (isImagePath(hit.path)) {
-              setImageRev((n) => n + 1);
-            } else {
-              void loadExpandedDiffRef.current(hit, {
-                silent: true,
-                wsOverride: d !== null,
-              });
+        // 所有已展开的未提交文件 diff / 图片对比随磁盘或轮询变化静默刷新，不停在旧快照
+        if (diffScopeRef.current === "working") {
+          let refreshedImage = false;
+          for (const openPath of expandedPathsRef.current) {
+            const hit = nextFiles.find((file) => file.path === openPath);
+            if (!hit) continue;
+            const nextSig = fileChangeSig(hit);
+            const prevSig = diffCacheRef.current[openPath]?.sig ?? "";
+            if (opts?.forceDiff || nextSig !== prevSig) {
+              if (isImagePath(hit.path)) {
+                refreshedImage = true;
+              } else {
+                void loadExpandedDiffRef.current(hit, {
+                  silent: true,
+                  wsOverride: d !== null,
+                });
+              }
             }
           }
+          if (refreshedImage) setImageRev((n) => n + 1);
         }
         return { files: nextFiles, inWs: d !== null };
       } finally {
@@ -694,15 +763,21 @@ function GitPanel({
   // 仅 cwd 变化时清空旧仓库状态与展开 diff，切页（visible 变化）保留勾选与展开状态
   useEffect(() => {
     refreshReqRef.current += 1;
-    diffRequestRef.current += 1;
+    diffEpochRef.current += 1;
+    diffReqSeqRef.current = {};
+    fileCardRefs.current = {};
+    commitsLoadedForRef.current = null;
     setDiffScope("working");
+    returnScopeRef.current = "working";
+    setCustomBase(null);
+    setBaseMenuOpen(false);
     setBranchDiff(null);
     setBranchDiffError(null);
     setRecentCommits([]);
+    setCommitTotalCount(0);
     setSelectedCommit(null);
     setCommitFiles(null);
     setCommitDiffError(null);
-    diffFileSigRef.current = "";
     setStatus(null);
     setWsDiff(null);
     setArtifacts([]);
@@ -710,12 +785,9 @@ function GitPanel({
     setOutput(null);
     setMessage("");
     setSelectedPaths(new Set());
-    setDiffPath(null);
-    setDiffDetail(null);
-    setHunks(null);
-    setHunksStaged(false);
-    setDiffError(null);
-    setDiffLoading(false);
+    setExpandedPaths(new Set());
+    setActiveDiffPath(null);
+    setDiffCache({});
     void refresh();
   }, [cwd, refresh]);
 
@@ -849,20 +921,34 @@ function GitPanel({
     }
   }
 
-  // 多视图差异按需拉取（切到「本分支全部」或「最近提交」时加载，避免轮询期产生多余 git 开销）
-  const loadBranchDiff = useCallback(async () => {
-    setBranchDiffLoading(true);
-    setBranchDiffError(null);
-    try {
-      const dto = await invoke<GitBranchDiffDto>("git_branch_diff_summary", { cwd });
-      setBranchDiff(dto);
-    } catch (e) {
-      setBranchDiff(null);
-      setBranchDiffError(String(e));
-    } finally {
-      setBranchDiffLoading(false);
-    }
-  }, [cwd]);
+  const clearExpandedDiffs = useCallback(() => {
+    diffEpochRef.current += 1;
+    diffReqSeqRef.current = {};
+    setExpandedPaths(new Set());
+    setActiveDiffPath(null);
+    setDiffCache({});
+  }, []);
+
+  // 多视图差异按需拉取（切到「本分支全部」或切换对比基准时加载）
+  const loadBranchDiff = useCallback(
+    async (baseOverride?: string | null) => {
+      setBranchDiffLoading(true);
+      setBranchDiffError(null);
+      try {
+        const dto = await invoke<GitBranchDiffDto>("git_branch_diff_summary", {
+          cwd,
+          baseBranch: baseOverride === undefined ? customBase : baseOverride,
+        });
+        setBranchDiff(dto);
+      } catch (e) {
+        setBranchDiff(null);
+        setBranchDiffError(String(e));
+      } finally {
+        setBranchDiffLoading(false);
+      }
+    },
+    [cwd, customBase],
+  );
 
   const loadCommitFiles = useCallback(
     async (hash: string) => {
@@ -882,47 +968,85 @@ function GitPanel({
     [cwd],
   );
 
-  const loadRecentCommits = useCallback(async () => {
-    setCommitDiffLoading(true);
-    setCommitDiffError(null);
-    try {
-      const list = await invoke<GitRecentCommitDto[]>("git_recent_commits", { cwd, limit: 15 });
-      setRecentCommits(list);
-      const target =
-        (selectedCommitRef.current && list.some((c) => c.hash === selectedCommitRef.current)
-          ? selectedCommitRef.current
-          : list[0]?.hash) ?? null;
-      if (target) {
-        await loadCommitFiles(target);
-      } else {
-        setSelectedCommit(null);
-        setCommitFiles(null);
+  const loadRecentCommits = useCallback(
+    async (opts?: { selectFirst?: boolean }) => {
+      setCommitsLoading(true);
+      try {
+        const dto = await invoke<GitCommitListDto>("git_recent_commits", { cwd, limit: 50 });
+        commitsLoadedForRef.current = cwd;
+        setRecentCommits(dto.commits);
+        setCommitTotalCount(dto.totalCount);
+        if (opts?.selectFirst) {
+          const target =
+            (selectedCommitRef.current && dto.commits.some((c) => c.hash === selectedCommitRef.current)
+              ? selectedCommitRef.current
+              : dto.commits[0]?.hash) ?? null;
+          if (target) {
+            await loadCommitFiles(target);
+          } else {
+            setSelectedCommit(null);
+            setCommitFiles(null);
+          }
+        }
+      } catch (e) {
+        setRecentCommits([]);
+        setCommitTotalCount(0);
+        if (opts?.selectFirst) {
+          setCommitFiles(null);
+          setCommitDiffError(String(e));
+        }
+      } finally {
+        setCommitsLoading(false);
       }
-    } catch (e) {
-      setRecentCommits([]);
-      setCommitFiles(null);
-      setCommitDiffError(String(e));
-    } finally {
-      setCommitDiffLoading(false);
-    }
-  }, [cwd, loadCommitFiles]);
+    },
+    [cwd, loadCommitFiles],
+  );
+
+  // 确认是 Git 仓库后静默加载一次最近 50 条提交与总数，支撑右下角「提交记录」抽屉
+  useEffect(() => {
+    if (!visible || !status?.isRepo) return;
+    if (commitsLoadedForRef.current === cwd) return;
+    void loadRecentCommits();
+  }, [visible, status?.isRepo, cwd, loadRecentCommits]);
 
   function switchDiffScope(next: DiffViewScope) {
     if (next === diffScope) return;
-    diffRequestRef.current += 1;
-    diffFileSigRef.current = "";
+    clearExpandedDiffs();
+    setBaseMenuOpen(false);
     setDiffScope(next);
-    setDiffPath(null);
-    setDiffDetail(null);
-    setHunks(null);
-    setHunksStaged(false);
-    setDiffError(null);
-    setDiffLoading(false);
+    if (next === "working" || next === "branch") {
+      returnScopeRef.current = next;
+    }
     if (next === "branch") {
       void loadBranchDiff();
     } else if (next === "commit") {
-      void loadRecentCommits();
+      void loadRecentCommits({ selectFirst: true });
     }
+  }
+
+  function selectCommitFromDrawer(hash: string) {
+    clearExpandedDiffs();
+    setBaseMenuOpen(false);
+    if (diffScope === "working" || diffScope === "branch") {
+      returnScopeRef.current = diffScope;
+    }
+    setDiffScope("commit");
+    void loadCommitFiles(hash);
+  }
+
+  function returnToAllChanges() {
+    const target = inWs ? "working" : returnScopeRef.current;
+    clearExpandedDiffs();
+    setDiffScope(target);
+    if (target === "branch") void loadBranchDiff();
+  }
+
+  function pickCompareBase(base: string) {
+    setBaseMenuOpen(false);
+    if (base === branchDiff?.baseBranch) return;
+    clearExpandedDiffs();
+    setCustomBase(base);
+    void loadBranchDiff(base);
   }
 
   const hasChanges = (status?.files.length ?? 0) > 0;
@@ -935,6 +1059,23 @@ function GitPanel({
       : diffScope === "commit"
         ? (commitFiles?.files ?? [])
         : workingFiles;
+  const viewTotalAdd =
+    diffScope === "branch"
+      ? (branchDiff?.totalAdd ?? 0)
+      : diffScope === "commit"
+        ? (commitFiles?.totalAdd ?? 0)
+        : inWs
+          ? (wsDiff?.totalAdd ?? 0)
+          : (status?.totalAdd ?? 0);
+  const viewTotalDel =
+    diffScope === "branch"
+      ? (branchDiff?.totalDel ?? 0)
+      : diffScope === "commit"
+        ? (commitFiles?.totalDel ?? 0)
+        : inWs
+          ? (wsDiff?.totalDel ?? 0)
+          : (status?.totalDel ?? 0);
+  const largeDiff = isLargeDiff(files.length, viewTotalAdd, viewTotalDel);
   const selectedFiles = inWs
     ? (status?.files ?? [])
     : (status?.files ?? []).filter((file) => selectedPaths.has(file.path));
@@ -943,15 +1084,15 @@ function GitPanel({
     !isHistoryScope && !inWs && workingFiles.length > 0 && selectedPaths.size === workingFiles.length;
 
   useEffect(() => {
-    if (!diffPath || files.some((file) => file.path === diffPath)) return;
-    diffRequestRef.current += 1;
-    setDiffPath(null);
-    setDiffDetail(null);
-    setHunks(null);
-    setHunksStaged(false);
-    setDiffError(null);
-    setDiffLoading(false);
-  }, [diffPath, files]);
+    const livePaths = files.map((f) => f.path);
+    setExpandedPaths((cur) => {
+      const next = pruneExpandedPaths(cur, livePaths);
+      return next.size === cur.size ? cur : next;
+    });
+    if (activeDiffPath && !livePaths.includes(activeDiffPath)) {
+      setActiveDiffPath(null);
+    }
+  }, [files, activeDiffPath]);
 
   function togglePath(path: string, checked: boolean) {
     setSelectedPaths((current) => {
@@ -972,27 +1113,49 @@ function GitPanel({
     setPreviewReq({ path: abs, name: cleanRel.split("/").pop() ?? cleanRel, root: cwd });
   }
 
-  /** 展开内容加载：未提交文件优先拉 hunk（按块丢弃/暂存）；hunk 不可用或为空时回落只读文本 diff */
+  /** 按文件加载 diff 到 diffCache：支持多文件并发加载与轮询静默刷新 */
   async function loadExpandedDiff(
     file: GitFileDto,
     opts?: { silent?: boolean; wsOverride?: boolean },
   ) {
-    const request = ++diffRequestRef.current;
+    const epoch = diffEpochRef.current;
+    const seq = (diffReqSeqRef.current[file.path] ?? 0) + 1;
+    diffReqSeqRef.current[file.path] = seq;
     const isWs = opts?.wsOverride ?? inWs;
-    diffFileSigRef.current = fileChangeSig(file);
-    setDiffPath(file.path);
-    if (!opts?.silent) {
-      setDiffDetail(null);
-      setHunks(null);
-      setHunksStaged(false);
-      setDiffError(null);
-    }
-    // 图片文件不走文本 diff，展开区改渲染双栏对比（ImagePairView 自行取数）
+    const sig = fileChangeSig(file);
+
+    const isFresh = () =>
+      epoch === diffEpochRef.current && diffReqSeqRef.current[file.path] === seq;
+
     if (isImagePath(file.path)) {
-      setDiffLoading(false);
+      setDiffCache((cur) => ({
+        ...cur,
+        [file.path]: {
+          detail: null,
+          hunks: null,
+          hunksStaged: false,
+          loading: false,
+          error: null,
+          sig,
+        },
+      }));
       return;
     }
-    if (!opts?.silent) setDiffLoading(true);
+
+    if (!opts?.silent) {
+      setDiffCache((cur) => ({
+        ...cur,
+        [file.path]: {
+          detail: cur[file.path]?.detail ?? null,
+          hunks: cur[file.path]?.hunks ?? null,
+          hunksStaged: cur[file.path]?.hunksStaged ?? false,
+          loading: true,
+          error: null,
+          sig,
+        },
+      }));
+    }
+
     try {
       const scopeNow = diffScopeRef.current;
       if (scopeNow === "branch" || scopeNow === "commit") {
@@ -1003,34 +1166,74 @@ function GitPanel({
           commit: scopeNow === "commit" ? selectedCommitRef.current : null,
           mergeBase: scopeNow === "branch" ? (branchDiffRef.current?.mergeBase ?? null) : null,
         });
-        if (request === diffRequestRef.current) {
-          setHunks(null);
-          setDiffDetail(detail);
-          setDiffError(null);
-        }
+        if (!isFresh()) return;
+        setDiffCache((cur) => ({
+          ...cur,
+          [file.path]: {
+            detail,
+            hunks: null,
+            hunksStaged: false,
+            loading: false,
+            error: null,
+            sig,
+          },
+        }));
         return;
       }
-      // 只读场景（会话页）不拉 hunk；其余让后端白名单裁决——
-      // 工作区视图里只含已提交改动的文件会被拒绝，自然回落只读累计 diff
+
       if (!readOnly) {
         try {
           const dto = await invoke<GitFileHunksDto>("git_file_hunks", {
             cwd,
             path: file.path,
           });
-          if (request !== diffRequestRef.current) return;
-          setHunksStaged(dto.staged);
+          if (!isFresh()) return;
           if (dto.hunks.length > 0) {
-            setHunks(dto.hunks);
-            setDiffDetail(null);
-            setDiffError(null);
+            setDiffCache((cur) => ({
+              ...cur,
+              [file.path]: {
+                detail: null,
+                hunks: dto.hunks,
+                hunksStaged: dto.staged,
+                loading: false,
+                error: null,
+                sig,
+              },
+            }));
             return;
           }
-          // hunks 为空（如改动已全部暂存）→ 走只读文本展示
+          const stagedFlag = dto.staged;
+          const detail = isWs
+            ? {
+                text: await invoke<string>("workspace_file_diff", {
+                  worktreePath: cwd,
+                  path: file.path,
+                }),
+                binary: file.additions === null && file.deletions === null,
+                truncated: false,
+              }
+            : await invoke<GitFileDiffDto>("git_file_diff", {
+                cwd,
+                path: file.path,
+              });
+          if (!isFresh()) return;
+          setDiffCache((cur) => ({
+            ...cur,
+            [file.path]: {
+              detail,
+              hunks: null,
+              hunksStaged: stagedFlag,
+              loading: false,
+              error: null,
+              sig,
+            },
+          }));
+          return;
         } catch {
           // 二进制/过大/非 UTF-8/不在未提交清单 → 回落只读文本
         }
       }
+
       const detail = isWs
         ? {
             text: await invoke<string>("workspace_file_diff", {
@@ -1044,23 +1247,39 @@ function GitPanel({
             cwd,
             path: file.path,
           });
-      if (request === diffRequestRef.current) {
-        setHunks(null);
-        setDiffDetail(detail);
-        setDiffError(null);
-      }
+      if (!isFresh()) return;
+      setDiffCache((cur) => ({
+        ...cur,
+        [file.path]: {
+          detail,
+          hunks: null,
+          hunksStaged: false,
+          loading: false,
+          error: null,
+          sig,
+        },
+      }));
     } catch (e) {
-      if (request === diffRequestRef.current) setDiffError(String(e));
-    } finally {
-      if (request === diffRequestRef.current) setDiffLoading(false);
+      if (!isFresh()) return;
+      setDiffCache((cur) => ({
+        ...cur,
+        [file.path]: {
+          detail: null,
+          hunks: null,
+          hunksStaged: false,
+          loading: false,
+          error: String(e),
+          sig,
+        },
+      }));
     }
   }
   loadExpandedDiffRef.current = loadExpandedDiff;
 
   /** 按块操作：暂存（git apply --cached）/ 丢弃（git apply -R 工作树）。
-   *  成功后一律重新拉取 hunks 与 status，不保留旧 hunk 索引。 */
-  async function applyHunk(hunk: GitHunkDto, mode: "stage" | "discard") {
-    if (!diffPath || hunkBusy) return;
+   *  成功后一律重新拉取该文件的 hunks 与 status，不保留旧 hunk 索引。 */
+  async function applyHunk(path: string, hunk: GitHunkDto, mode: "stage" | "discard") {
+    if (hunkBusy) return;
     if (
       mode === "discard" &&
       !(await confirmDialog("丢弃这块改动？不可恢复（除非已提交）", {
@@ -1068,9 +1287,7 @@ function GitPanel({
       }))
     )
       return;
-    const path = diffPath;
     setHunkBusy(true);
-    setDiffError(null);
     try {
       const s = await invoke<GitStatusDto>("apply_hunk", {
         cwd,
@@ -1085,11 +1302,21 @@ function GitPanel({
           : "已丢弃这块改动",
       );
     } catch (e) {
-      setDiffError(String(e));
+      setDiffCache((cur) => ({
+        ...cur,
+        [path]: {
+          detail: cur[path]?.detail ?? null,
+          hunks: cur[path]?.hunks ?? null,
+          hunksStaged: cur[path]?.hunksStaged ?? false,
+          loading: false,
+          error: String(e),
+          sig: cur[path]?.sig ?? "",
+        },
+      }));
     } finally {
       setHunkBusy(false);
       const latest = await refresh();
-      if (diffPathRef.current === path && latest) {
+      if (expandedPathsRef.current.has(path) && latest) {
         const hit = latest.files.find((f) => f.path === path);
         if (hit) {
           await loadExpandedDiff(hit, { silent: true, wsOverride: latest.inWs });
@@ -1102,17 +1329,26 @@ function GitPanel({
   async function unstageFile(path: string) {
     if (hunkBusy || readOnly) return;
     setHunkBusy(true);
-    setDiffError(null);
     try {
       const s = await invoke<GitStatusDto>("git_unstage_file", { cwd, path });
       setStatus(s);
       showToast("已取消暂存，修改保留在工作区");
     } catch (e) {
-      setDiffError(String(e));
+      setDiffCache((cur) => ({
+        ...cur,
+        [path]: {
+          detail: cur[path]?.detail ?? null,
+          hunks: cur[path]?.hunks ?? null,
+          hunksStaged: cur[path]?.hunksStaged ?? false,
+          loading: false,
+          error: String(e),
+          sig: cur[path]?.sig ?? "",
+        },
+      }));
     } finally {
       setHunkBusy(false);
       const latest = await refresh();
-      if (diffPathRef.current === path && latest) {
+      if (expandedPathsRef.current.has(path) && latest) {
         const hit = latest.files.find((f) => f.path === path);
         if (hit) {
           await loadExpandedDiff(hit, { silent: true, wsOverride: latest.inWs });
@@ -1132,7 +1368,6 @@ function GitPanel({
       return;
     }
     setHunkBusy(true);
-    setDiffError(null);
     try {
       const s = await invoke<GitStatusDto>("git_discard_file", {
         cwd,
@@ -1145,7 +1380,7 @@ function GitPanel({
     } finally {
       setHunkBusy(false);
       const latest = await refresh();
-      if (diffPathRef.current === file.path && latest) {
+      if (expandedPathsRef.current.has(file.path) && latest) {
         const hit = latest.files.find((f) => f.path === file.path);
         if (hit) {
           await loadExpandedDiff(hit, { silent: true, wsOverride: latest.inWs });
@@ -1161,8 +1396,6 @@ function GitPanel({
       return;
     }
     if (!samePath(diffFocusReq.cwd, cwd, IS_WINDOWS)) return;
-    // status 还没加载完：等它（deps 里有 status?.files，就绪后自动重跑）。
-    // 抢先判「不在改动里」会把目标 diff 误回落成纯文本预览（2026-10-11 复核）。
     if (!status) return;
     const mark = `${diffFocusReq.cwd}:${diffFocusReq.path}`;
     if (focusSeen.current === mark) return;
@@ -1174,47 +1407,88 @@ function GitPanel({
     setDiffFocusReq(null);
     focusSeen.current = null;
     if (!file) {
-      // 确实不在本次改动里：回落成文件预览——点了总得有反应，不能静默吞掉
       openFileInPane(targetPath);
       return;
     }
+    setDiffScope("working");
+    setActiveDiffPath(file.path);
+    setExpandedPaths((cur) => new Set([...cur, file.path]));
     void loadExpandedDiff(file);
+    requestAnimationFrame(() => {
+      fileCardRefs.current[file.path]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
   }, [cwd, diffFocusReq, setDiffFocusReq, status]);
 
-  async function toggleDiff(file: GitFileDto) {
-    if (diffPath === file.path) {
-      diffRequestRef.current += 1;
-      diffFileSigRef.current = "";
-      setDiffPath(null);
-      setDiffDetail(null);
-      setHunks(null);
-      setHunksStaged(false);
-      setDiffError(null);
-      return;
+  function toggleDiff(file: GitFileDto) {
+    const opening = !expandedPathsRef.current.has(file.path);
+    setExpandedPaths((cur) => toggleExpandedPath(cur, file.path));
+    if (opening) {
+      setActiveDiffPath(file.path);
+      const cached = diffCacheRef.current[file.path];
+      if (!cached || (!cached.loading && cached.sig !== fileChangeSig(file))) {
+        void loadExpandedDiff(file);
+      }
+    } else if (activeDiffPath === file.path) {
+      setActiveDiffPath(null);
     }
-    await loadExpandedDiff(file);
   }
 
-  // 宽栏（≥ SPLIT_MIN_WIDTH）：选中文件后左栏 diff 主区 + 右栏紧凑文件列；
-  // 窄栏（终端页右栏这类）：diff 就在那一行下面展开，往下滑接着看（2026-10-23 用户：窄了两栏都看不下）
-  const diffFile = diffPath
-    ? (files.find((f) => f.path === diffPath) ?? null)
-    : null;
-  const split = Boolean(diffFile) && wide;
+  /** 右侧文件目录点击：确保文件展开并平滑滚动到左侧连续差异流对应位置 */
+  function jumpToFileInStream(file: GitFileDto) {
+    setActiveDiffPath(file.path);
+    if (!expandedPathsRef.current.has(file.path)) {
+      setExpandedPaths((cur) => new Set([...cur, file.path]));
+      const cached = diffCacheRef.current[file.path];
+      if (!cached || (!cached.loading && cached.sig !== fileChangeSig(file))) {
+        void loadExpandedDiff(file);
+      }
+    }
+    requestAnimationFrame(() => {
+      fileCardRefs.current[file.path]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  function expandVisibleBatch(visibleFiles: readonly GitFileDto[]) {
+    const targets = pickBulkExpandPaths(
+      visibleFiles.map((f) => f.path),
+      BULK_EXPAND_CAP,
+    );
+    const targetSet = new Set(targets);
+    setExpandedPaths((cur) => new Set([...cur, ...targets]));
+    for (const f of visibleFiles) {
+      if (!targetSet.has(f.path)) continue;
+      const cached = diffCacheRef.current[f.path];
+      if (!cached || (!cached.loading && cached.sig !== fileChangeSig(f))) {
+        void loadExpandedDiff(f);
+      }
+    }
+  }
+
+  function collapseAllDiffs() {
+    setExpandedPaths(new Set());
+    setActiveDiffPath(null);
+  }
 
   /** 文件在当前 status 里是否有未提交改动（工作区模式下仅未提交文件支持整文件丢弃） */
   const uncommittedSet = new Set((status?.files ?? []).map((file) => file.path));
 
-  /** 全宽模式文件行：去格子化圆角行（h-8）+ 勾选 + 类型图标 + 路径 + 增删数 + hover 快捷操作 */
+  /** 连续多文件差异流中的单文件行（支持同时展开多个文件从上往下通读） */
   function renderFullRow(f: GitFileDto) {
-    const expanded = diffPath === f.path;
+    const expanded = expandedPaths.has(f.path);
+    const active = activeDiffPath === f.path;
     const canOpen = f.status !== "D";
     const canDiscard = !isHistoryScope && !readOnly && uncommittedSet.has(f.path);
     return (
-      <div key={`${f.status}:${f.path}`} className="mb-0.5 last:mb-0">
+      <div
+        key={`${f.status}:${f.path}`}
+        ref={(el) => {
+          fileCardRefs.current[f.path] = el;
+        }}
+        className="mb-1 last:mb-0"
+      >
         <div
           className={`group flex h-8 items-center gap-1 rounded-md px-1.5 text-xs transition-colors ${
-            expanded ? "bg-inset/75" : "hover:bg-hover"
+            active ? "bg-seg-sel/85" : expanded ? "bg-inset/75" : "hover:bg-hover"
           }`}
         >
           {!isHistoryScope && !inWs && !readOnly && (
@@ -1226,8 +1500,8 @@ function GitPanel({
           )}
           <button
             type="button"
-            onClick={() => void toggleDiff(f)}
-            title={`${expanded ? "收起" : "查看"} ${f.path} 的 diff`}
+            onClick={() => toggleDiff(f)}
+            title={`${expanded ? "收起" : "展开"} ${f.path} 的差异`}
             className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left"
           >
             <FoldMark open={expanded} />
@@ -1259,6 +1533,19 @@ function GitPanel({
                 <FileText size={13} strokeWidth={1.8} aria-hidden="true" />
               </button>
             )}
+            {canOpen && wide && (
+              <button
+                type="button"
+                onClick={() =>
+                  void invoke("reveal_in_folder", { path: joinRepoPath(cwd, f.path) }).catch((e) => setError(String(e)))
+                }
+                title={revealFolderLabel(IS_MAC, IS_WINDOWS)}
+                aria-label={revealFolderLabel(IS_MAC, IS_WINDOWS)}
+                className="flex size-6 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            )}
             {canDiscard && (
               <button
                 type="button"
@@ -1273,14 +1560,15 @@ function GitPanel({
             )}
           </span>
         </div>
-        {expanded && !wide && <div className="mt-1 mb-2 pl-1 pr-0.5">{renderDiffContent(f, true)}</div>}
+        {expanded && <div className="mt-1 mb-2 pl-1 pr-0.5">{renderDiffContent(f)}</div>}
       </div>
     );
   }
 
-  /** 分栏模式右栏紧凑行：状态色文件名（全路径进 title），选中行圆角高亮 */
+  /** 分栏模式右栏紧凑文件目录行：点一下自动展开并滚到左侧对应差异卡 */
   function renderCompactRow(f: GitFileDto) {
-    const active = diffPath === f.path;
+    const active = activeDiffPath === f.path;
+    const expanded = expandedPaths.has(f.path);
     return (
       <div key={`${f.status}:${f.path}`} className="mb-0.5 flex items-center gap-1 last:mb-0">
         {!isHistoryScope && !inWs && !readOnly && (
@@ -1292,10 +1580,14 @@ function GitPanel({
         )}
         <button
           type="button"
-          onClick={() => void toggleDiff(f)}
+          onClick={() => jumpToFileInStream(f)}
           title={f.path}
           className={`flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left transition-colors ${
-            active ? "bg-seg-sel text-l1" : "hover:bg-hover"
+            active
+              ? "bg-seg-sel text-l1"
+              : expanded
+                ? "bg-inset/50 text-l1 hover:bg-hover"
+                : "hover:bg-hover"
           }`}
         >
           <span title={statusBadgeTitle(f.status)} className="contents">
@@ -1306,81 +1598,116 @@ function GitPanel({
           >
             {f.path.split(/[\\/]/).pop()}
           </span>
+          {(f.additions !== null || f.deletions !== null) && (
+            <span className="shrink-0 font-mono text-micro tabular-nums">
+              {f.additions !== null && f.additions > 0 && (
+                <span className="text-add">+{f.additions}</span>
+              )}
+              {f.deletions !== null && f.deletions > 0 && (
+                <span className="ml-0.5 text-del">-{f.deletions}</span>
+              )}
+            </span>
+          )}
         </button>
       </div>
     );
   }
 
-  /** 左栏 diff 主区：精致代码卡片 + 文件头 + 逐 hunk / 只读文本 / 图片对比 */
-  function renderDiffContent(f: GitFileDto, inline = false) {
+  /** 竖排可折叠「提交记录」抽屉（含顶部「所有更改」返回入口 + 作者与中文相对时间） */
+  function renderCommitsDrawer(compact = false) {
+    if (!status?.isRepo) return null;
+    const allActive = diffScope !== "commit";
+    return (
+      <div
+        className={`flex shrink-0 flex-col border-t border-hairline bg-strip/40 ${
+          commitsDrawerOpen ? (compact ? "max-h-56" : "max-h-[46%]") : ""
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            const next = !commitsDrawerOpen;
+            setCommitsDrawerOpen(next);
+            if (next && recentCommits.length === 0 && !commitsLoading) {
+              void loadRecentCommits();
+            }
+          }}
+          aria-expanded={commitsDrawerOpen}
+          className="flex h-7 w-full shrink-0 items-center gap-1.5 px-2.5 text-left text-micro font-medium text-l3 transition-colors hover:bg-hover hover:text-l1"
+        >
+          <FoldMark open={commitsDrawerOpen} />
+          <span>提交记录</span>
+          {commitTotalCount > 0 && (
+            <span className="ml-auto font-mono tabular-nums text-l4">{commitTotalCount}</span>
+          )}
+        </button>
+        {commitsDrawerOpen && (
+          <div className="ccode-chat-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-1.5">
+            <button
+              type="button"
+              onClick={returnToAllChanges}
+              className={`flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs transition-colors ${
+                allActive
+                  ? "bg-seg-sel font-medium text-l1"
+                  : "text-l2 hover:bg-hover hover:text-l1"
+              }`}
+            >
+              <span className="min-w-0 flex-1 truncate">所有更改</span>
+              {allActive && <Check size={12} strokeWidth={2} className="shrink-0 text-l3" aria-hidden="true" />}
+            </button>
+            {commitsLoading && recentCommits.length === 0 ? (
+              <p className="px-2 py-2 text-micro text-l4">读取提交记录中…</p>
+            ) : recentCommits.length === 0 ? (
+              <p className="px-2 py-2 text-micro text-l4">暂无提交记录</p>
+            ) : (
+              recentCommits.map((c) => {
+                const active = diffScope === "commit" && selectedCommit === c.hash;
+                const age = formatCommitAgeZh(c.timestamp, c.relativeTime);
+                return (
+                  <button
+                    key={c.hash}
+                    type="button"
+                    title={`${c.shortHash} · ${c.subject}\n${c.author} · ${age}`}
+                    onClick={() => selectCommitFromDrawer(c.hash)}
+                    className={`flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors ${
+                      active ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    <span className="truncate text-xs leading-snug">{c.subject}</span>
+                    <span className="truncate font-mono text-micro text-l4">
+                      {c.shortHash} · {c.author} · {age}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /** 单文件 diff 展开体：逐 hunk / 只读文本 / 图片对比 */
+  function renderDiffContent(f: GitFileDto) {
+    const entry = diffCache[f.path];
+    const diffDetail = entry?.detail ?? null;
+    const diffLoading = entry?.loading ?? (!isImagePath(f.path) && !entry);
+    const diffError = entry?.error ?? null;
+    const hunks = entry?.hunks ?? null;
+    const hunksStaged = entry?.hunksStaged ?? false;
     const diffLines = diffDetail ? diffDetail.text.split("\n") : null;
     const canOpen = f.status !== "D";
     return (
       <div className="overflow-hidden rounded-lg border border-hairline bg-canvas">
-        {/* 行内展开时路径就在上面那一行，文件头只在有「二进制 / 已截断」要说时出现 */}
-        {(!inline || diffDetail?.binary || diffDetail?.truncated) && (
-        <div className="flex h-8 items-center gap-1.5 border-b border-hairline bg-strip px-2.5 text-micro text-l4">
-          <span className="min-w-0 flex-1 truncate font-mono text-l2" title={f.path}>
-            {inline ? "" : f.path}
-          </span>
-          {diffDetail?.binary && (
-            <span className="rounded-md bg-inset px-1.5 py-0.5 text-l3">二进制</span>
-          )}
-          {diffDetail?.truncated && (
-            <span className="rounded-md bg-warn/20 px-1.5 py-0.5 text-warn-text">已截断</span>
-          )}
-          {!inline && canOpen && (
-            <button
-              type="button"
-              onClick={() => openFileInPane(f.path)}
-              title="在文件面板打开查看 / 编辑"
-              aria-label="打开文件"
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
-            >
-              <FileText aria-hidden="true" size={13} strokeWidth={1.8} />
-            </button>
-          )}
-          {!inline && canOpen && (
-            <button
-              type="button"
-              onClick={() =>
-                void invoke("reveal_in_folder", { path: joinRepoPath(cwd, f.path) }).catch((e) => setError(String(e)))
-              }
-              title={revealFolderLabel(IS_MAC, IS_WINDOWS)}
-              aria-label={revealFolderLabel(IS_MAC, IS_WINDOWS)}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
-            >
-              <FolderOpen aria-hidden="true" size={13} strokeWidth={1.8} />
-            </button>
-          )}
-          {!inline && (
-          <button
-            type="button"
-            onClick={toggleList}
-            title={listCollapsed ? "展开右边的文件列表" : "收起右边的文件列表，diff 占满整栏"}
-            aria-label={listCollapsed ? "展开文件列表" : "收起文件列表"}
-            aria-pressed={listCollapsed}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
-          >
-            {listCollapsed ? (
-              <PanelRightOpen aria-hidden="true" size={13} strokeWidth={1.8} />
-            ) : (
-              <PanelRightClose aria-hidden="true" size={13} strokeWidth={1.8} />
+        {(diffDetail?.binary || diffDetail?.truncated) && (
+          <div className="flex h-7 items-center gap-1.5 border-b border-hairline bg-strip px-2.5 text-micro text-l4">
+            {diffDetail?.binary && (
+              <span className="rounded-md bg-inset px-1.5 py-0.5 text-l3">二进制</span>
             )}
-          </button>
-          )}
-          {!inline && (
-          <button
-            type="button"
-            onClick={() => void toggleDiff(f)}
-            title="收起 diff，回到全宽文件列表"
-            aria-label="收起 diff"
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
-          >
-            <X aria-hidden="true" size={13} strokeWidth={1.8} />
-          </button>
-          )}
-        </div>
+            {diffDetail?.truncated && (
+              <span className="rounded-md bg-warn/20 px-1.5 py-0.5 text-warn-text">已截断</span>
+            )}
+          </div>
         )}
         {isImagePath(f.path) ? (
           <ImagePairView cwd={cwd} path={f.path} revision={imageRev} />
@@ -1431,7 +1758,7 @@ function GitPanel({
                         <button
                           type="button"
                           disabled={hunkBusy}
-                          onClick={() => void applyHunk(h, "discard")}
+                          onClick={() => void applyHunk(f.path, h, "discard")}
                           title="丢弃这块改动，恢复到暂存区状态（不可恢复，除非已提交）"
                           className="shrink-0 rounded-md px-2 py-0.5 text-micro text-warn-text transition-colors hover:bg-hover disabled:opacity-50"
                         >
@@ -1441,7 +1768,7 @@ function GitPanel({
                           <button
                             type="button"
                             disabled={hunkBusy}
-                            onClick={() => void applyHunk(h, "stage")}
+                            onClick={() => void applyHunk(f.path, h, "stage")}
                             title="把这块改动放进暂存区；勾选此文件点「提交」时只提交已暂存的块"
                             className="shrink-0 rounded-md px-2 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
                           >
@@ -1647,19 +1974,37 @@ function GitPanel({
             <Search size={13} strokeWidth={1.8} aria-hidden="true" />
           </button>
         )}
+        {status?.isRepo && wide && (
+          <button
+            type="button"
+            onClick={toggleList}
+            title={listCollapsed ? "展开右侧文件目录与提交记录" : "收起右侧目录，差异占满整栏"}
+            aria-label={listCollapsed ? "展开右侧目录" : "收起右侧目录"}
+            aria-pressed={!listCollapsed}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+          >
+            {listCollapsed ? (
+              <PanelRightOpen size={13} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <PanelRightClose size={13} strokeWidth={1.8} aria-hidden="true" />
+            )}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {
             void refresh({ forceDiff: true, showSpinner: true });
+            void loadRecentCommits();
             if (diffScope === "branch") void loadBranchDiff();
-            else if (diffScope === "commit") void loadRecentCommits();
+            else if (diffScope === "commit" && selectedCommit) void loadCommitFiles(selectedCommit);
           }}
           disabled={refreshing}
-          title="刷新改动状态与当前 diff"
+          title="刷新改动状态、提交记录与已展开 diff"
           aria-label="刷新改动"
           className={`${
             status?.isRepo &&
-            (files.length > 0 ||
+            (wide ||
+              files.length > 0 ||
               (inWs && (wsDiff!.totalAdd > 0 || wsDiff!.totalDel > 0 || Boolean(onOpenReview))) ||
               (!inWs && (status.totalAdd > 0 || status.totalDel > 0)))
               ? ""
@@ -1678,14 +2023,10 @@ function GitPanel({
         <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-hairline bg-strip/50 px-2.5 py-1 text-micro">
           {(
             inWs
-              ? ([
-                  { id: "working", label: "工作区改动" },
-                  { id: "commit", label: "最近提交" },
-                ] as const)
+              ? ([{ id: "working", label: "工作区改动" }] as const)
               : ([
                   { id: "working", label: "未提交" },
                   { id: "branch", label: "本分支全部" },
-                  { id: "commit", label: "最近提交" },
                 ] as const)
           ).map((tab) => {
             const active = diffScope === tab.id;
@@ -1706,52 +2047,115 @@ function GitPanel({
             );
           })}
           {diffScope === "branch" && branchDiff && (
-            <span className="ml-auto flex items-center gap-1.5 font-mono text-l4">
-              <span className="truncate">对比 {branchDiff.baseBranch}</span>
-              {(branchDiff.totalAdd > 0 || branchDiff.totalDel > 0) && (
-                <span className="tabular-nums">
-                  <span className="text-add">+{branchDiff.totalAdd}</span>{" "}
-                  <span className="text-del">-{branchDiff.totalDel}</span>
+            <div ref={baseMenuRef} className="relative">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={baseMenuOpen}
+                onClick={() => setBaseMenuOpen((v) => !v)}
+                title="切换对比基准分支"
+                className="inline-flex h-5 items-center gap-1 rounded-md border border-field bg-canvas px-1.5 font-mono text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <span className="max-w-[7.5rem] truncate">{branchDiff.baseBranch}</span>
+                <span className="text-l4">→ 工作树</span>
+                <ChevronDown
+                  size={11}
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                  className={`shrink-0 text-l4 transition-transform ${baseMenuOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+              {baseMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="选择对比基准分支"
+                  className="ccode-float-surface ccode-menu-surface absolute left-0 top-full z-30 mt-1 max-h-56 w-52 overflow-y-auto rounded-xl border border-field p-1 text-xs"
+                >
+                  <div className="px-2 py-1 text-micro text-l4">对比基准分支</div>
+                  {(branchDiff.availableBases ?? [branchDiff.baseBranch]).map((base) => {
+                    const active = base === branchDiff.baseBranch;
+                    return (
+                      <button
+                        key={base}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => pickCompareBase(base)}
+                        className={`flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left font-mono text-micro transition-colors ${
+                          active ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{base}</span>
+                        {active && <Check size={12} strokeWidth={2} className="shrink-0 text-l3" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+          {diffScope === "commit" && selectedCommit && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-seg-sel px-2 py-0.5 text-l1">
+              <GitCommitHorizontal size={11} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+              <span className="font-mono">{selectedCommit.slice(0, 7)}</span>
+              <button
+                type="button"
+                onClick={returnToAllChanges}
+                className="ml-1 text-l3 underline-offset-2 hover:text-l1 hover:underline"
+              >
+                返回所有更改
+              </button>
+            </span>
+          )}
+          {largeDiff && (
+            <span
+              className="rounded-md bg-inset px-1.5 py-0.5 text-l3"
+              title={`共 ${files.length} 个文件（+${viewTotalAdd} -${viewTotalDel}），改动较大已默认保持收起以防卡顿`}
+            >
+              大型差异
+            </span>
+          )}
+          <div className="ml-auto flex items-center gap-1.5">
+            {(diffScope === "branch" || diffScope === "commit") &&
+              (viewTotalAdd > 0 || viewTotalDel > 0) && (
+                <span className="font-mono tabular-nums text-l4">
+                  <span className="text-add">+{viewTotalAdd}</span>{" "}
+                  <span className="text-del">-{viewTotalDel}</span>
                 </span>
               )}
-            </span>
-          )}
-          {diffScope === "commit" && commitFiles && (
-            <span className="ml-auto font-mono tabular-nums text-l4">
-              <span className="text-add">+{commitFiles.totalAdd}</span>{" "}
-              <span className="text-del">-{commitFiles.totalDel}</span>
-            </span>
-          )}
-        </div>
-      )}
-      {status?.isRepo && diffScope === "commit" && recentCommits.length > 0 && (
-        <div className="ccode-chat-scroll flex shrink-0 items-center gap-1 overflow-x-auto border-b border-hairline bg-canvas/60 px-2.5 py-1.5">
-          {recentCommits.map((c) => {
-            const active = selectedCommit === c.hash;
-            return (
-              <button
-                key={c.hash}
-                type="button"
-                title={`${c.shortHash} · ${c.subject}\n${c.author} · ${c.relativeTime}`}
-                onClick={() => {
-                  diffRequestRef.current += 1;
-                  setDiffPath(null);
-                  setDiffDetail(null);
-                  setDiffError(null);
-                  void loadCommitFiles(c.hash);
-                }}
-                className={`inline-flex h-6 max-w-[13rem] shrink-0 items-center gap-1.5 rounded-md border px-2 text-micro transition-colors ${
-                  active
-                    ? "border-l3 bg-seg-sel text-l1"
-                    : "border-hairline bg-strip/70 text-l3 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                <GitCommitHorizontal size={11} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />
-                <span className="shrink-0 font-mono text-l4">{c.shortHash}</span>
-                <span className="min-w-0 truncate">{c.subject}</span>
-              </button>
-            );
-          })}
+            {files.length > 0 && (
+              expandedPaths.size > 0 ? (
+                <button
+                  type="button"
+                  onClick={collapseAllDiffs}
+                  title="收起全部已展开的文件差异"
+                  className="inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-l3 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  <ChevronsDownUp size={11.5} strokeWidth={1.8} aria-hidden="true" />
+                  <span>全部收起</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const q = searchQuery.trim().toLowerCase();
+                    const list = q
+                      ? files.filter((f) => f.path.toLowerCase().includes(q))
+                      : files;
+                    expandVisibleBatch(list);
+                  }}
+                  title={
+                    files.length > BULK_EXPAND_CAP
+                      ? `展开前 ${BULK_EXPAND_CAP} 个文件差异连续查看（防止一次性渲染过多卡顿）`
+                      : "展开全部文件差异连续查看"
+                  }
+                  className="inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-l3 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  <ChevronsUpDown size={11.5} strokeWidth={1.8} aria-hidden="true" />
+                  <span>{files.length > BULK_EXPAND_CAP ? `展开前 ${BULK_EXPAND_CAP}` : "展开全部"}</span>
+                </button>
+              )
+            )}
+          </div>
         </div>
       )}
       {status?.isRepo && searchOpen && (
@@ -1887,91 +2291,113 @@ function GitPanel({
               </div>
             )}
           </div>
-        ) : diffScope === "branch" && branchDiffLoading ? (
-          <div className="p-3"><LoadingRows compact /></div>
-        ) : diffScope === "branch" && branchDiffError ? (
-          <div className="p-3 text-xs text-err-text">{branchDiffError}</div>
-        ) : diffScope === "commit" && commitDiffLoading ? (
-          <div className="p-3"><LoadingRows compact /></div>
-        ) : diffScope === "commit" && commitDiffError ? (
-          <div className="p-3 text-xs text-err-text">{commitDiffError}</div>
-        ) : files.length === 0 ? (
-          <div className="p-3">
-            <EmptyState
-              title={
-                diffScope === "branch"
-                  ? "本分支相对基准暂无改动"
-                  : diffScope === "commit"
-                    ? recentCommits.length === 0
-                      ? "暂无提交记录"
-                      : "这次提交没有文件差异"
-                    : "没有未提交的改动"
-              }
-              detail={
-                diffScope === "branch"
-                  ? branchDiff
-                    ? `当前与 ${branchDiff.baseBranch} 一致。`
-                    : "切回「未提交」查看工作区状态。"
-                  : diffScope === "commit"
-                    ? "在上方切换其他提交查看对应改动。"
-                    : inWs
-                      ? "可以继续下一步。"
-                      : "工作区很干净。"
-              }
-            />
-          </div>
-        ) : (
-          // 白话分组：组名给中文，状态字母保留为文件名前的小号 mono 徽标（悬浮 title 双语义）
-          <div className="flex h-full">
-            {split && diffFile && (
-              <div className="min-w-0 flex-1 overflow-auto p-2.5">
-                {renderDiffContent(diffFile)}
-              </div>
-            )}
-            {!(split && listCollapsed) && (() => {
-              const q = searchQuery.trim().toLowerCase();
-              const visibleFiles = q
-                ? files.filter((f) => f.path.toLowerCase().includes(q))
-                : files;
-              return (
-                <div
-                  className={
-                    split
-                      ? "w-48 shrink-0 overflow-auto border-l border-hairline p-1.5"
-                      : "min-w-0 flex-1 overflow-auto p-2"
+        ) : (() => {
+          const q = searchQuery.trim().toLowerCase();
+          const visibleFiles = q
+            ? files.filter((f) => f.path.toLowerCase().includes(q))
+            : files;
+          const mainBody =
+            diffScope === "branch" && branchDiffLoading ? (
+              <div className="p-3"><LoadingRows compact /></div>
+            ) : diffScope === "branch" && branchDiffError ? (
+              <div className="p-3 text-xs text-err-text">{branchDiffError}</div>
+            ) : diffScope === "commit" && commitDiffLoading ? (
+              <div className="p-3"><LoadingRows compact /></div>
+            ) : diffScope === "commit" && commitDiffError ? (
+              <div className="p-3 text-xs text-err-text">{commitDiffError}</div>
+            ) : files.length === 0 ? (
+              <div className="p-3">
+                <EmptyState
+                  title={
+                    diffScope === "branch"
+                      ? "本分支相对基准暂无改动"
+                      : diffScope === "commit"
+                        ? recentCommits.length === 0
+                          ? "暂无提交记录"
+                          : "这次提交没有文件差异"
+                        : "没有未提交的改动"
                   }
-                >
-                  {visibleFiles.length === 0 ? (
-                    <div className="px-2 py-6 text-center text-xs text-l4">
-                      没有匹配「{searchQuery.trim()}」的改动文件
-                    </div>
-                  ) : (
-                    groupFilesByStatus(visibleFiles).map((group) => (
-                      <div key={group.key} className="mt-2.5 first:mt-0">
-                        <div
-                          className={`mb-1 flex items-center gap-1.5 px-1.5 text-micro ${
-                            group.key === "unmerged" ? "text-warn-text" : "text-l4"
-                          }`}
-                        >
-                          {group.key === "unmerged" && (
-                            <TriangleAlert size={11} strokeWidth={2} aria-hidden="true" />
-                          )}
-                          <span className="font-medium">{group.label}</span>
-                          <span className="rounded-full bg-inset px-1.5 py-px tabular-nums text-l3">
-                            {group.files.length}
-                          </span>
-                        </div>
-                        {group.files.map((f) =>
-                          split ? renderCompactRow(f) : renderFullRow(f),
-                        )}
-                      </div>
-                    ))
-                  )}
+                  detail={
+                    diffScope === "branch"
+                      ? branchDiff
+                        ? `当前与 ${branchDiff.baseBranch} 一致，可点击上方基准下拉切换对比分支。`
+                        : "切回「未提交」查看工作区状态。"
+                      : diffScope === "commit"
+                        ? "在「提交记录」列表里切换其他提交或返回「所有更改」。"
+                        : inWs
+                          ? "可以继续下一步，或在下方「提交记录」回看历史改动。"
+                          : "工作区很干净，可切换「本分支全部」或在「提交记录」里回看历史改动。"
+                  }
+                />
+              </div>
+            ) : visibleFiles.length === 0 ? (
+              <div className="px-2 py-6 text-center text-xs text-l4">
+                没有匹配「{searchQuery.trim()}」的改动文件
+              </div>
+            ) : (
+              groupFilesByStatus(visibleFiles).map((group) => (
+                <div key={group.key} className="mt-2.5 first:mt-0">
+                  <div
+                    className={`mb-1 flex items-center gap-1.5 px-1.5 text-micro ${
+                      group.key === "unmerged" ? "text-warn-text" : "text-l4"
+                    }`}
+                  >
+                    {group.key === "unmerged" && (
+                      <TriangleAlert size={11} strokeWidth={2} aria-hidden="true" />
+                    )}
+                    <span className="font-medium">{group.label}</span>
+                    <span className="rounded-full bg-inset px-1.5 py-px tabular-nums text-l3">
+                      {group.files.length}
+                    </span>
+                  </div>
+                  {group.files.map((f) => renderFullRow(f))}
                 </div>
-              );
-            })()}
-          </div>
-        )}
+              ))
+            );
+
+          if (wide) {
+            return (
+              <div className="flex h-full">
+                {/* 左主区：支持同时展开多个文件连续滚动通读 */}
+                <div className="ccode-chat-scroll min-w-0 flex-1 overflow-y-auto p-2.5">
+                  {mainBody}
+                </div>
+                {/* 右侧目录栏：上半区改动文件快速跳转目录 + 下半区可折叠竖排「提交记录（含所有更改）」 */}
+                {!listCollapsed && (
+                  <div className="flex w-56 shrink-0 flex-col overflow-hidden border-l border-hairline">
+                    <div className="ccode-chat-scroll min-h-0 flex-1 overflow-y-auto p-1.5">
+                      {visibleFiles.length === 0 ? (
+                        <p className="px-2 py-3 text-micro text-l4">
+                          {files.length === 0 ? "当前视图无改动文件" : "无匹配文件"}
+                        </p>
+                      ) : (
+                        groupFilesByStatus(visibleFiles).map((group) => (
+                          <div key={group.key} className="mt-2 first:mt-0">
+                            <div className="mb-0.5 flex items-center gap-1 px-1.5 text-micro text-l4">
+                              <span className="font-medium">{group.label}</span>
+                              <span className="tabular-nums">{group.files.length}</span>
+                            </div>
+                            {group.files.map((f) => renderCompactRow(f))}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                    {renderCommitsDrawer(false)}
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          return (
+            <div className="flex h-full flex-col overflow-hidden">
+              <div className="ccode-chat-scroll min-h-0 flex-1 overflow-y-auto p-2">
+                {mainBody}
+              </div>
+              {renderCommitsDrawer(true)}
+            </div>
+          );
+        })()}
       </div>
 
       {/* 行级 Diff 评审批注汇总条：有批注时悬浮在提交区上方，一键带回主对话让 AI 按条修改 */}
