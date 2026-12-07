@@ -4538,6 +4538,24 @@ fn agy_external_detection_catches_db_only_session_and_gemini_dir_resume() {
         agy_resume_args_with_gemini_dir("conv-9", None),
         vec!["--conversation".to_string(), "conv-9".to_string()]
     );
+    // 桌面客户端会话续聊自动补 `--app_data_dir=antigravity`
+    assert_eq!(
+        agy_resume_args_with_dirs("desk-1", None, Some("antigravity")),
+        vec![
+            "--app_data_dir=antigravity".to_string(),
+            "--conversation".to_string(),
+            "desk-1".to_string(),
+        ]
+    );
+    assert_eq!(
+        agy_resume_args_with_dirs("desk-2", Some(iso_dir), Some("antigravity")),
+        vec![
+            "--gemini_dir=/Users/demo/.cc-switch/agy/p1".to_string(),
+            "--app_data_dir=antigravity".to_string(),
+            "--conversation".to_string(),
+            "desk-2".to_string(),
+        ]
+    );
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

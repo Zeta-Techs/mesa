@@ -5577,13 +5577,17 @@ pub fn binary_for(agent_id: &str) -> Option<&'static str> {
     agent_spec(agent_id).map(|s| s.binary)
 }
 
-pub(crate) fn agy_resume_args_with_gemini_dir(
+pub(crate) fn agy_resume_args_with_dirs(
     session_id: &str,
     gemini_dir: Option<&std::path::Path>,
+    app_data_dir: Option<&str>,
 ) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(dir) = gemini_dir {
         out.push(format!("--gemini_dir={}", dir.display()));
+    }
+    if let Some(app_dir) = app_data_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push(format!("--app_data_dir={app_dir}"));
     }
     if let Some(spec) = agent_spec("agy") {
         out.extend(
@@ -5596,23 +5600,35 @@ pub(crate) fn agy_resume_args_with_gemini_dir(
     out
 }
 
+#[cfg(test)]
+pub(crate) fn agy_resume_args_with_gemini_dir(
+    session_id: &str,
+    gemini_dir: Option<&std::path::Path>,
+) -> Vec<String> {
+    agy_resume_args_with_dirs(session_id, gemini_dir, None)
+}
+
 /// 各 CLI 的按 ID 恢复会话参数（§6.12 A），参数格式来自 AgentSpec.resume。
 /// 返回 (prepend, args)：codex 的 resume 是子命令需放最前，其余是位置无关的 flag。
 pub(crate) fn resume_args(agent_id: &str, session_id: &str) -> (bool, Vec<String>) {
     if agent_id == "agy" {
-        let gemini_dir: Option<std::path::PathBuf> = {
+        let dirs = {
             #[cfg(not(test))]
             {
-                crate::sessions::agy_session_gemini_dir(session_id)
+                crate::sessions::agy_session_launch_dirs(session_id)
             }
             #[cfg(test)]
             {
-                None
+                crate::sessions::AgyLaunchDirs::default()
             }
         };
         return (
             false,
-            agy_resume_args_with_gemini_dir(session_id, gemini_dir.as_deref()),
+            agy_resume_args_with_dirs(
+                session_id,
+                dirs.gemini_dir.as_deref(),
+                dirs.app_data_dir.as_deref(),
+            ),
         );
     }
     match agent_spec(agent_id) {

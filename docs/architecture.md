@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-07 · Antigravity 桌面客户端会话纳入 Mesa 列表与双通道续聊
+
+用户反馈在 Antigravity 桌面客户端里的对话未出现在 Mesa 对话列表（此前因担心 CLI 接不住桌面端会话而只并入用量统计）。经本机 `agy 1.5.25` 隔离副本实测确认：桌面端（`~/.gemini/antigravity/`）与 CLI（`~/.gemini/antigravity-cli/`）共用同一套 `.db` / `brain/` / `conversation_summaries.db` 结构，传 `--app_data_dir=antigravity` 后无论是命令行续聊（`agy --app_data_dir=antigravity --conversation <id>`）还是原生聊天模式（`agy acp --app_data_dir antigravity` + `session/load`）均能完整加载上下文、正常续聊且保留原标题与 `app_data_dir`；同时确认客户端活跃对话通过 `presence/<id>.lock` 文件锁防冲突。遂取消桌面端排除：① `agy_data_roots_with` 自动收录同级 `~/.gemini/antigravity`（存在时）并按根区分 `desktop_mode` 过滤，统一纳入 `scan_sessions()`、全文检索、上下文明细与删除白名单；② `agy_session_launch_dirs` 与 `resume_args("agy", ...)` 为桌面端会话自动前置 `--app_data_dir=antigravity`，`acp_cli_args("agy", ...)` 同步透传，CLI/ACP 双通道自动路由；③ `claim_session_for` 排除桌面端会话、`pick_claim_successor` 强制同侧接续，防 Mesa 新建 CLI 对话误绑桌面客户端并发新开的对话；④ `usage.rs` 对来自桌面端目录的 `agy` 会话默认按官方订阅（`official = true`）记账，避免虚增 API 花费。
+
 ### 2026-12-07 · 对照 T3 Code 补齐八项工作台能力与 Antigravity 合规收口
 
 用户要求对照 T3 Code 完整设计补齐 Mesa 缺项，并专项核对供应商登录方式与多 Antigravity (`agy`) 账号可行性。经拆查确认：① **Antigravity (`agy`) 严守合规底线**：T3 Code 靠注入未公开内部变量（`AGY_ACP_FORCE_FILE_STORAGE` / `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` / 伪造 `SSH_CONNECTION`）绕开系统钥匙串强行拆文件令牌，既易随上游升级失效又触碰 Mesa 2026-12-01 合规红线，用户拍板保留 **「1 个官方 Google 账号 + 任意多条 Gemini API Key / 中转」**，不引入未公开环境变量变通法；② **八项能力逐一落地并按单主题提交**：(1) `official_login.rs` + `OfficialLoginModal.tsx` 统一「添加连接 → 官方账号」与弹窗卡片式官方登录引导（仍驱动未修改官方 CLI，不读存令牌）；(2) `RuntimeOverrides` 补齐单条连接自定义程序路径/配置目录/额外启动参数（导出自动剥离本机路径与疑似密钥）；(3) `official_accounts.rs` 为六家官方目录隔离账号新增 `share_home` 白名单共享配置模式（严禁链接任何凭据文件，删除先解链再删目录）；(4) `gateway_balance.rs` 放开任意 New API 兼容中转站与自定义 HTTP JSON 余额查询，并新增每日 API 估算花费上限与防超额扣费自动拦截；(5) `screen_capture.rs` + `screen-capture.ts` 打通输入框/命令面板/托盘跨窗口「随手抓一屏」；(6) `visual-reply.ts` + `ChatVisualCard.tsx` 复用 `mesa-html://` 沙盒在对话内嵌可交互 HTML/SVG 卡片并增强 `CompareCard` / `ChartCard` 交互；(7) `session_secrets.rs` + `SecretInputModal.tsx` + `mesa-card` `type: "secret"` 落地明文不进对话的临时口令注入与自动脱敏；(8) `guest_share.rs` + `GuestSharePanel.tsx` 复用手机工作台回环加密通道落地单项目只读围观链接与待审批注队列。

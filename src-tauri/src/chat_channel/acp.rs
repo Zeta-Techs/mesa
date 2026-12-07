@@ -281,6 +281,7 @@ pub(crate) fn acp_cli_args(agent: &str, binary: &Path, args: &[String]) -> Vec<S
                 out.push("--sandbox".into());
             }
             push_pair(&mut out, "--gemini_dir", flag_value(args, &["--gemini_dir", "--gemini-dir"]));
+            push_pair(&mut out, "--app_data_dir", flag_value(args, &["--app_data_dir", "--app-data-dir"]));
             for (i, a) in args.iter().enumerate() {
                 if a == "--add-dir" {
                     if let Some(v) = args.get(i + 1) {
@@ -1260,7 +1261,8 @@ fn find_transcript_in(agent: &str, sid: &str, roots: &crate::sessions::SessionRo
             None
         }
         "agy" => {
-            for (root, _) in crate::sessions::agy_data_roots(&roots.agy) {
+            for root_info in crate::sessions::agy_data_roots(&roots.agy) {
+                let root = root_info.root;
                 let logs = root.join("brain").join(sid).join(".system_generated").join("logs");
                 for name in ["transcript_full.jsonl", "transcript.jsonl"] {
                     let p = logs.join(name);
@@ -2527,6 +2529,10 @@ mod tests {
         assert_eq!(
             acp_cli_args("agy", bin, &a(&["--settings", "/s.json", "--dangerously-skip-permissions", "--gemini_dir=/g"])),
             a(&["stdio-bridge", "--", "/usr/local/bin/cli", "acp", "--dangerously-skip-permissions", "--gemini_dir", "/g"]),
+        );
+        assert_eq!(
+            acp_cli_args("agy", bin, &a(&["--app_data_dir=antigravity", "--conversation", "desk-1"])),
+            a(&["stdio-bridge", "--", "/usr/local/bin/cli", "acp", "--app_data_dir", "antigravity"]),
         );
         assert_eq!(
             acp_cli_args("gemini", bin, &a(&["-m", "g3", "--approval-mode", "plan"])),

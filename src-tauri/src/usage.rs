@@ -1825,6 +1825,8 @@ fn rebuild_impl() -> Result<UsageBuildResult, String> {
                 .or_else(|| s.created_at.clone())
                 .unwrap_or_default()
         };
+        let is_agy_desktop =
+            s.agent == "agy" && crate::sessions::is_agy_desktop_session_file(&s.file_path);
         let marker = if s.agent == "kimi" && !base_marker.is_empty() {
             match kimi_models.get(&s.session_id) {
                 Some(m) if !m.is_empty() => format!("{base_marker}|{m}"),
@@ -1836,12 +1838,13 @@ fn rebuild_impl() -> Result<UsageBuildResult, String> {
             } else {
                 ""
             };
+            let desktop_tag = if is_agy_desktop { "|desktop" } else { "" };
             let prof_tag = meta_flags
                 .get(&(s.agent.clone(), s.session_id.clone()))
                 .and_then(|(_, p)| p.as_deref())
                 .unwrap_or("");
             let model_tag = agy_models.get(&s.session_id).map(String::as_str).unwrap_or("");
-            format!("{base_marker}{db_tag}|{prof_tag}|{model_tag}")
+            format!("{base_marker}{db_tag}{desktop_tag}|{prof_tag}|{model_tag}")
         } else {
             base_marker
         };
@@ -1852,7 +1855,8 @@ fn rebuild_impl() -> Result<UsageBuildResult, String> {
             .get(&(s.agent.clone(), s.session_id.clone()))
             .cloned()
             .unwrap_or((false, None));
-        let meta_official = meta_profile.is_some_and(|p| official_profiles.contains(&p));
+        let meta_official =
+            meta_profile.is_some_and(|p| official_profiles.contains(&p)) || is_agy_desktop;
         let (source, internal, official) = session_provenance(
             &conn,
             &s.agent,
@@ -1908,8 +1912,8 @@ fn rebuild_impl() -> Result<UsageBuildResult, String> {
         meta_set(&conn, &key, &marker);
         indexed += 1;
     }
-    // Antigravity 桌面客户端（~/.gemini/antigravity/）：仅只读并入用量统计（归入 agent="agy" 且标官方订阅不计额外 API 花费），
-    // 不进入 scan_sessions() 以免混进侧栏/对话管理列表。
+    // Antigravity 桌面客户端（~/.gemini/antigravity/）：常规扫描已直接纳入并标官方订阅，
+    // 这里保留增量兜底以覆盖可能未被主循环命中的历史记录（已覆盖的 session_id 自动跳过）。
     indexed += index_agy_desktop_sessions(
         &conn,
         &mut seen,

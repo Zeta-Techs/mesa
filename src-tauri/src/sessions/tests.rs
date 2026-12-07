@@ -3476,6 +3476,31 @@ fn claim_successor_follows_clear_only_when_unambiguous() {
     reg3.assignments.insert("tab1".into(), ("gemini".into(), "s1".into()));
     reg3.used_sessions.insert(("gemini".into(), "s2".into()));
     assert!(pick_claim_successor(&mut reg3, "tab1", all()).is_none());
+
+    // Antigravity CLI 会话与桌面客户端会话隔离：CLI 标签绝不跨跳到同目录新冒出的桌面客户端会话
+    let mut agy_reg = SessionClaimRegistry::default();
+    agy_reg.contexts.insert(
+        "tab-agy".into(),
+        SessionClaimContext {
+            agent: "agy".into(),
+            project_path: "/p".into(),
+            since_iso: "2026-12-07T10:00:00Z".into(),
+            excluded: HashSet::new(),
+        },
+    );
+    agy_reg
+        .assignments
+        .insert("tab-agy".into(), ("agy".into(), "cli-1".into()));
+    let mut agy_cli = claim_test_session("agy", "cli-1", "/p", "2026-12-07T10:00:05Z");
+    agy_cli.file_path =
+        "/u/.gemini/antigravity-cli/brain/cli-1/.system_generated/logs/transcript_full.jsonl".into();
+    let mut agy_desk = claim_test_session("agy", "desk-new", "/p", "2026-12-07T10:05:00Z");
+    agy_desk.file_path =
+        "/u/.gemini/antigravity/brain/desk-new/.system_generated/logs/transcript_full.jsonl".into();
+    assert!(
+        pick_claim_successor(&mut agy_reg, "tab-agy", vec![agy_cli, agy_desk]).is_none(),
+        "CLI 会话不得跨跳到 Antigravity 桌面客户端新会话"
+    );
 }
 
 #[test]

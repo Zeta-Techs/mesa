@@ -1161,11 +1161,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
           });
           void openSession(hit, null);
         } else {
-          setError(
-            openSessionReq.agent === "agy"
-              ? "未找到该对话：可能来自 Antigravity 客户端（仅统计用量，不在 Mesa 对话列表），或已被 CLI 清理"
-              : "未找到该对话，可能尚未写入完成或已被 CLI 清理",
-          );
+          setError("未找到该对话，可能尚未写入完成或已被清理");
         }
       })
       .catch((e) => {

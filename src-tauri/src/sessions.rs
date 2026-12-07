@@ -1565,8 +1565,8 @@ pub fn scan_sessions() -> ScanResult {
         let (reps, members) = merge_codex_chains(grok_metas);
         out.extend(reps);
         chain_members.extend(members);
-        // Antigravity CLI：扫描默认根、$ANTIGRAVITY_APP_DATA_DIR 与 ~/.cc-switch/agy/*/antigravity-cli，
-        // 合并 brain/<id>/.system_generated/logs/transcript*.jsonl 与未导出 brain/ 的仅落库对话
+        // Antigravity（CLI + 同级桌面客户端）：扫描默认根、~/.gemini/antigravity、$ANTIGRAVITY_APP_DATA_DIR
+        // 与 ~/.cc-switch/agy/*/antigravity-cli，合并 brain/.../transcript*.jsonl 与未导出 brain/ 的仅落库对话
         out.extend(agy_scan_roots(&roots.agy, agy, agy_meta_sig, agy_meta_map));
     }
     // pin 即保留：源文件已消失的会话从快照补齐（§6.5）
@@ -3433,6 +3433,8 @@ pub async fn claim_session_for(claim_id: String) -> Option<SessionMetaDto> {
         .into_iter()
         .filter(|session| {
             session.agent == context.agent
+                // Mesa 新建 agy 会话固定落 CLI 目录，绝不误认领用户同时在 Antigravity 桌面客户端新开的会话
+                && !(session.agent == "agy" && is_agy_desktop_session_file(&session.file_path))
                 && crate::paths::same_path(&session.project_path, &context.project_path)
                 && !already_assigned.contains(&(session.agent.clone(), session.session_id.clone()))
         })
@@ -3522,16 +3524,20 @@ fn pick_claim_successor(
     if rivals {
         return None;
     }
-    let current_time = sessions
+    let current_session = sessions
         .iter()
-        .find(|s| s.agent == current.0 && s.session_id == current.1)
-        .map(|s| claim_time(s).to_string())?;
+        .find(|s| s.agent == current.0 && s.session_id == current.1)?;
+    let current_time = claim_time(current_session).to_string();
+    let current_agy_desktop =
+        current.0 == "agy" && is_agy_desktop_session_file(&current_session.file_path);
     let mut taken = registry.used_sessions.clone();
     taken.extend(registry.assignments.values().cloned());
     let next = sessions
         .into_iter()
         .filter(|s| {
             s.agent == context.agent
+                && (s.agent != "agy"
+                    || is_agy_desktop_session_file(&s.file_path) == current_agy_desktop)
                 && crate::paths::same_path(&s.project_path, &context.project_path)
                 && !context.excluded.contains(&s.session_id)
                 && !taken.contains(&(s.agent.clone(), s.session_id.clone()))
@@ -5360,10 +5366,11 @@ pub(crate) fn session_data_dirs_at(roots: &SessionRoots) -> Vec<(PathBuf, bool)>
         // cursor 不进目录级白名单：~/.cursor 与 IDE 共享，projects 下也有非会话 jsonl，
         // 目录粒度太粗——由 deletable_session_file 里的 cursor_deletable 精确判定
     ];
-    // agy: 所有候选数据根（默认 ~/.gemini/antigravity-cli、$ANTIGRAVITY_APP_DATA_DIR、~/.cc-switch/agy/*/antigravity-cli）
+    // agy: 所有候选数据根（默认 ~/.gemini/antigravity-cli、同级桌面客户端 ~/.gemini/antigravity、
+    // $ANTIGRAVITY_APP_DATA_DIR、~/.cc-switch/agy/*/antigravity-cli）
     // 的 brain 子目录（同根 settings.json 与 conversation_summaries.db 不许碰）
-    for (agy_root, _) in agy_data_roots(&roots.agy) {
-        dirs.push((agy_root.join("brain"), false));
+    for root_info in agy_data_roots(&roots.agy) {
+        dirs.push((root_info.root.join("brain"), false));
     }
     // 多官方账号隔离目录：仅放行会话子目录，同根的凭证与配置绝不进删除白名单
     for (_, iso_root) in crate::official_accounts::all_isolated_roots("claude-code") {

@@ -1,17 +1,18 @@
 use super::*;
 use std::collections::VecDeque;
 
-// ===== Antigravity CLI（~/.gemini/antigravity-cli/ 与 --gemini_dir 隔离根，1.5.8 实测 2026-11） =====
+// ===== Antigravity CLI 与桌面客户端（~/.gemini/antigravity-cli/、~/.gemini/antigravity/ 与 --gemini_dir 隔离根） =====
 //
 // 会话文件：优先读 `brain/<conversation_id>/.system_generated/logs/transcript_full.jsonl`（缺省退回 `transcript.jsonl`）；
 //           纯文字外部/内嵌对话尚未导出 `brain/<id>` 时，只要 `conversations/<id>.db` 存在，即以
 //           `<agy_root>/conversation_summaries.db#<id>` 虚拟路径只读解析 `conversations_fts` 索引里的完整问答正文，
 //           且一旦运行中导出了 `brain/<id>/.../transcript*.jsonl` 自动无缝升级读完整日志。
-// 元信息库：`conversation_summaries.db`（只读打开，严禁写入；与 Antigravity 桌面版共用，只保留 `app_data_dir='antigravity-cli'`
-//           且排除子智能体 `nesting_depth>0` / `parent_conversation_id` 非空的行），辅以 `cache/conversation_metadata.json`
+// 元信息库：`conversation_summaries.db`（只读打开，严禁写入；按当前根区分 `app_data_dir='antigravity-cli'` / `'antigravity'`，
+//           排除子智能体 `nesting_depth>0` / `parent_conversation_id` 非空的行），辅以 `cache/conversation_metadata.json`
 //           （排除 `is_internal`）、`cache/last_conversations.json` 与 `history.jsonl` 补齐工作目录。
-// 多数据根：除默认 `~/.gemini/antigravity-cli` 外，一并扫描 `$ANTIGRAVITY_APP_DATA_DIR` 与 `~/.cc-switch/agy/*/antigravity-cli`；
-//           落在隔离根的会话续聊时自动补 `--gemini_dir=<dir>`。
+// 多数据根：除默认 `~/.gemini/antigravity-cli` 外，一并扫描同级 Antigravity 桌面客户端目录 `~/.gemini/antigravity`、
+//           `$ANTIGRAVITY_APP_DATA_DIR` 与 `~/.cc-switch/agy/*/antigravity-cli`；
+//           续聊桌面端会话时自动补 `--app_data_dir=antigravity`，隔离根会话自动补 `--gemini_dir=<dir>`。
 // 不解析 implicit/*.pb 与 SQLite 内 protobuf 字段。
 
 pub(crate) type AgyMetaSourcesSig = [Option<FileSig>; 5];
@@ -40,11 +41,32 @@ pub(crate) fn valid_agy_cid(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// 枚举所有候选 Antigravity CLI 数据根 `(agy_root, custom_gemini_dir)`：
-/// 1) 主目录 `~/.gemini/antigravity-cli`（无需 `--gemini_dir`）
-/// 2) 进程环境 `ANTIGRAVITY_APP_DATA_DIR`（非测试态）
-/// 3) `~/.cc-switch/agy/<provider>/antigravity-cli`（续聊需 `--gemini_dir=<~/.cc-switch/agy/<provider>>`）
-pub(crate) fn agy_data_roots(primary_agy_root: &Path) -> Vec<(PathBuf, Option<PathBuf>)> {
+/// 单个候选 Antigravity 会话数据根及其续聊路由参数
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgyDataRoot {
+    /// 会话数据目录（如 `~/.gemini/antigravity-cli`、`~/.gemini/antigravity` 或 `~/.cc-switch/agy/<p>/antigravity-cli`）
+    pub root: PathBuf,
+    /// 非默认 `.gemini` 根时，续聊需前置 `--gemini_dir=<dir>`
+    pub gemini_dir: Option<PathBuf>,
+    /// 非默认 `antigravity-cli`（如桌面客户端 `antigravity`）时，续聊需前置 `--app_data_dir=<name>`
+    pub app_data_dir: Option<String>,
+    /// 是否为 Antigravity 桌面客户端数据根（决定 `app_data_dir` 过滤、认领隔离与官方订阅用量口径）
+    pub desktop: bool,
+}
+
+/// 续聊单个 Antigravity 会话所需的额外目录参数
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct AgyLaunchDirs {
+    pub gemini_dir: Option<PathBuf>,
+    pub app_data_dir: Option<String>,
+}
+
+/// 枚举所有候选 Antigravity 数据根：
+/// 1) 主目录 `~/.gemini/antigravity-cli`（默认，无需额外参数）
+/// 2) 同级 Antigravity 桌面客户端 `~/.gemini/antigravity`（存在时纳入，续聊补 `--app_data_dir=antigravity`）
+/// 3) 进程环境 `ANTIGRAVITY_APP_DATA_DIR`（非测试态）
+/// 4) `~/.cc-switch/agy/<provider>/antigravity-cli`（续聊补 `--gemini_dir=<~/.cc-switch/agy/<provider>>`）
+pub(crate) fn agy_data_roots(primary_agy_root: &Path) -> Vec<AgyDataRoot> {
     let home = primary_agy_root
         .parent()
         .filter(|g| g.file_name().and_then(|n| n.to_str()) == Some(".gemini"))
@@ -79,30 +101,67 @@ pub(crate) fn agy_data_roots_with(
     primary_agy_root: &Path,
     home: Option<&Path>,
     env_app_data_dir: Option<&Path>,
-) -> Vec<(PathBuf, Option<PathBuf>)> {
-    let mut out: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+) -> Vec<AgyDataRoot> {
+    let mut out: Vec<AgyDataRoot> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut push_root = |root: PathBuf, gemini_dir: Option<PathBuf>| {
-        let key = crate::paths::path_key(&root.to_string_lossy());
+    let mut push_root = |entry: AgyDataRoot| {
+        let key = crate::paths::path_key(&entry.root.to_string_lossy());
         if seen.insert(key) {
-            out.push((root, gemini_dir));
+            out.push(entry);
         }
     };
 
-    push_root(primary_agy_root.to_path_buf(), None);
+    push_root(AgyDataRoot {
+        root: primary_agy_root.to_path_buf(),
+        gemini_dir: None,
+        app_data_dir: None,
+        desktop: false,
+    });
+
+    // 同级桌面客户端目录 `~/.gemini/antigravity`（存在才加入，与测试临时目录自然隔离）
+    let default_gemini_dir = primary_agy_root.parent();
+    if primary_agy_root.file_name().and_then(|n| n.to_str()) == Some("antigravity-cli") {
+        if let Some(gemini_parent) = default_gemini_dir {
+            let desktop = gemini_parent.join("antigravity");
+            if desktop.is_dir() {
+                push_root(AgyDataRoot {
+                    root: desktop,
+                    gemini_dir: None,
+                    app_data_dir: Some("antigravity".to_string()),
+                    desktop: true,
+                });
+            }
+        }
+    }
 
     if let Some(env_root) = env_app_data_dir {
-        let gemini_dir = if crate::paths::same_path(
+        let folder = env_root.file_name().and_then(|n| n.to_str());
+        let desktop = folder == Some("antigravity");
+        let app_data_dir = desktop.then(|| "antigravity".to_string());
+        let same_as_primary = crate::paths::same_path(
             &env_root.to_string_lossy(),
             &primary_agy_root.to_string_lossy(),
-        ) {
+        );
+        let gemini_dir = if same_as_primary {
             None
-        } else if env_root.file_name().and_then(|n| n.to_str()) == Some("antigravity-cli") {
-            env_root.parent().map(Path::to_path_buf)
+        } else if matches!(folder, Some("antigravity-cli" | "antigravity")) {
+            env_root
+                .parent()
+                .filter(|p| {
+                    default_gemini_dir.is_none_or(|dg| {
+                        !crate::paths::same_path(&p.to_string_lossy(), &dg.to_string_lossy())
+                    })
+                })
+                .map(Path::to_path_buf)
         } else {
             None
         };
-        push_root(env_root.to_path_buf(), gemini_dir);
+        push_root(AgyDataRoot {
+            root: env_root.to_path_buf(),
+            gemini_dir,
+            app_data_dir,
+            desktop,
+        });
     }
 
     if let Some(h) = home {
@@ -117,7 +176,12 @@ pub(crate) fn agy_data_roots_with(
             for dir in dirs {
                 let sub = dir.join("antigravity-cli");
                 if sub.is_dir() {
-                    push_root(sub, Some(dir));
+                    push_root(AgyDataRoot {
+                        root: sub,
+                        gemini_dir: Some(dir),
+                        app_data_dir: None,
+                        desktop: false,
+                    });
                 }
             }
         }
@@ -898,7 +962,7 @@ pub(super) fn agy_db_session_meta(
     })
 }
 
-/// 扫描全部候选 agy 数据根（默认根 + `$ANTIGRAVITY_APP_DATA_DIR` + `~/.cc-switch/agy/*/antigravity-cli`），
+/// 扫描全部候选 agy 数据根（默认 CLI 根 + 同级桌面客户端根 `~/.gemini/antigravity` + `$ANTIGRAVITY_APP_DATA_DIR` + `~/.cc-switch/agy/*/antigravity-cli`），
 /// 合并 `brain/` 导出日志与 `conversations/*.db` 仅落库对话；同 `session_id` 多根出现时，有完整日志的覆盖仅落库行
 pub(crate) fn agy_scan_roots(
     primary_agy_root: &Path,
@@ -914,13 +978,17 @@ pub(crate) fn agy_scan_roots(
     let mut out: Vec<SessionMetaDto> = Vec::new();
     let mut seen_idx: HashMap<String, usize> = HashMap::new();
 
-    for (agy_root, _gemini_dir) in roots {
+    for root_info in roots {
+        let agy_root = root_info.root;
         let root_key = cache_key(&agy_root);
         active_root_keys.insert(root_key.clone());
         let cur_sig = agy_meta_sources_sig(&agy_root);
         let sources_changed = agy_meta_sig.get(&root_key) != Some(&cur_sig);
         if sources_changed || !agy_meta_map.contains_key(&root_key) {
-            agy_meta_map.insert(root_key.clone(), agy_load_meta_map(&agy_root));
+            agy_meta_map.insert(
+                root_key.clone(),
+                agy_load_meta_map_scoped(&agy_root, root_info.desktop),
+            );
             agy_meta_sig.insert(root_key.clone(), cur_sig);
         }
         let Some(meta_map) = agy_meta_map.get(&root_key) else {
@@ -985,9 +1053,9 @@ pub(crate) fn agy_scan_roots(
     out
 }
 
-/// Antigravity 桌面客户端（`~/.gemini/antigravity/`）仅用于用量统计的只读会话条目：
-/// 不进入 `scan_sessions()`（CLI 接不住桌面客户端会话，避免混进侧栏与对话管理），
-/// 但与 CLI 一样并入 `agent = "agy"` 的 Token、活跃度热力图与单日明细统计。
+/// Antigravity 桌面客户端（`~/.gemini/antigravity/`）只读用量兜底条目：
+/// 常规扫描（`agy_scan_roots`）现已直接纳入桌面端会话并按官方订阅记账；
+/// 本路径保留作为历史兜底与标题补查，主循环已覆盖的 `session_id` 会被自动跳过。
 #[derive(Debug, Clone)]
 pub(crate) struct AgyDesktopUsageSession {
     pub session_id: String,
@@ -1692,21 +1760,61 @@ fn agy_root_from_session_file(file_path: &str) -> Option<PathBuf> {
     brain_dir.parent().map(Path::to_path_buf)
 }
 
-/// 若会话落在非默认 `--gemini_dir`（如 `~/.cc-switch/agy/<provider>/antigravity-cli`），返回续聊所需的 `<gemini_dir>`
-pub(crate) fn agy_gemini_dir_for_session_file(
+/// 判断会话路径是否属于 Antigravity 桌面客户端目录（`.../antigravity/...`）
+pub(crate) fn is_agy_desktop_session_file(file_path: &str) -> bool {
+    agy_root_from_session_file(file_path)
+        .and_then(|r| r.file_name().and_then(|n| n.to_str()).map(|s| s == "antigravity"))
+        .unwrap_or(false)
+}
+
+/// 根据会话文件反推续聊所需的 `--gemini_dir` 与 `--app_data_dir`：
+/// - 默认 `~/.gemini/antigravity-cli`：均不传
+/// - 同级桌面客户端 `~/.gemini/antigravity`：传 `--app_data_dir=antigravity`
+/// - 自定义隔离根（如 `~/.cc-switch/agy/<p>/antigravity-cli`）：传 `--gemini_dir=<父目录>`
+pub(crate) fn agy_launch_dirs_for_session_file(
     file_path: &str,
     default_agy_root: &Path,
-) -> Option<PathBuf> {
-    let agy_root = agy_root_from_session_file(file_path)?;
+) -> AgyLaunchDirs {
+    let Some(agy_root) = agy_root_from_session_file(file_path) else {
+        return AgyLaunchDirs::default();
+    };
     if crate::paths::same_path(
         &agy_root.to_string_lossy(),
         &default_agy_root.to_string_lossy(),
     ) {
-        return None;
+        return AgyLaunchDirs::default();
     }
-    (agy_root.file_name().and_then(|n| n.to_str()) == Some("antigravity-cli"))
-        .then(|| agy_root.parent().map(Path::to_path_buf))
-        .flatten()
+    let default_gemini_dir = default_agy_root.parent();
+    match agy_root.file_name().and_then(|n| n.to_str()) {
+        Some("antigravity-cli") => AgyLaunchDirs {
+            gemini_dir: agy_root.parent().map(Path::to_path_buf),
+            app_data_dir: None,
+        },
+        Some("antigravity") => {
+            let gemini_dir = agy_root
+                .parent()
+                .filter(|p| {
+                    default_gemini_dir.is_none_or(|dg| {
+                        !crate::paths::same_path(&p.to_string_lossy(), &dg.to_string_lossy())
+                    })
+                })
+                .map(Path::to_path_buf);
+            AgyLaunchDirs {
+                gemini_dir,
+                app_data_dir: Some("antigravity".to_string()),
+            }
+        }
+        _ => AgyLaunchDirs::default(),
+    }
+}
+
+/// 若会话落在非默认 `--gemini_dir`（如 `~/.cc-switch/agy/<provider>/antigravity-cli`），返回续聊所需的 `<gemini_dir>`
+#[cfg(test)]
+pub(crate) fn agy_gemini_dir_for_session_file(
+    file_path: &str,
+    default_agy_root: &Path,
+) -> Option<PathBuf> {
+    agy_launch_dirs_for_session_file(file_path, default_agy_root).gemini_dir
 }
 
 /// 快速估算一段文本的 token 数（CJK 约 1.5 字/tok，ASCII 约 4 字节/tok），仅用于把已回报的真实总上下文按相对比例拆进各分类
@@ -2029,8 +2137,8 @@ pub(crate) fn agy_context_breakdown_local(
     }
     // 2) 回落遍历所有已知 Antigravity 数据根
     let roots = SessionRoots::current().ok_or("找不到本机 Antigravity 会话目录")?;
-    for (agy_root, _) in agy_data_roots(&roots.agy) {
-        if let Some(dto) = agy_context_breakdown_in_root(&agy_root, session_id, model) {
+    for root_info in agy_data_roots(&roots.agy) {
+        if let Some(dto) = agy_context_breakdown_in_root(&root_info.root, session_id, model) {
             return Ok(dto);
         }
     }
@@ -2038,33 +2146,39 @@ pub(crate) fn agy_context_breakdown_local(
 }
 
 #[cfg_attr(test, allow(dead_code))]
-pub(crate) fn agy_session_gemini_dir(session_id: &str) -> Option<PathBuf> {
+pub(crate) fn agy_session_launch_dirs(session_id: &str) -> AgyLaunchDirs {
     if !valid_agy_cid(session_id) {
-        return None;
+        return AgyLaunchDirs::default();
     }
-    let roots = SessionRoots::current()?;
+    let Some(roots) = SessionRoots::current() else {
+        return AgyLaunchDirs::default();
+    };
     let scan = cached_scan();
     if let Some(hit) = scan
         .sessions
         .iter()
         .find(|s| s.agent == "agy" && s.session_id == session_id)
     {
-        return agy_gemini_dir_for_session_file(&hit.file_path, &roots.agy);
+        return agy_launch_dirs_for_session_file(&hit.file_path, &roots.agy);
     }
-    for (root, gemini_dir) in agy_data_roots(&roots.agy) {
-        let Some(dir) = gemini_dir else {
+    for root_info in agy_data_roots(&roots.agy) {
+        if root_info.gemini_dir.is_none() && root_info.app_data_dir.is_none() {
             continue;
-        };
-        if agy_resolve_live_transcript(&root, session_id).is_some()
-            || root
+        }
+        if agy_resolve_live_transcript(&root_info.root, session_id).is_some()
+            || root_info
+                .root
                 .join("conversations")
                 .join(format!("{session_id}.db"))
                 .is_file()
         {
-            return Some(dir);
+            return AgyLaunchDirs {
+                gemini_dir: root_info.gemini_dir,
+                app_data_dir: root_info.app_data_dir,
+            };
         }
     }
-    None
+    AgyLaunchDirs::default()
 }
 
 fn remove_path_mode(target: &Path, permanent: bool) -> Result<(), String> {
@@ -2787,5 +2901,124 @@ mod tests {
         assert!(fallback_title.contains("帮我看下"), "{fallback_title}");
         assert!(!fallback_title.contains("sk-1234567890"), "标题出站前必须脱敏: {fallback_title}");
         assert!(agy_desktop_title_for_at(&desktop_root, &desk_meta, "desk-sub-1").is_none());
+    }
+
+    #[test]
+    fn agy_scan_roots_includes_sibling_desktop_sessions_and_routes_app_data_dir() {
+        let tmp = TempDir::new();
+        let cli_root = tmp.path().join(".gemini/antigravity-cli");
+        let desktop_root = tmp.path().join(".gemini/antigravity");
+        fs::create_dir_all(cli_root.join("brain/cli-1/.system_generated/logs")).unwrap();
+        fs::create_dir_all(desktop_root.join("brain/desk-log-1/.system_generated/logs")).unwrap();
+        fs::create_dir_all(desktop_root.join("conversations")).unwrap();
+
+        fs::write(
+            cli_root.join("brain/cli-1/.system_generated/logs/transcript_full.jsonl"),
+            "{\"step_index\":0,\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"created_at\":\"2026-12-07T01:00:00Z\",\"content\":\"<USER_REQUEST>CLI 原生对话</USER_REQUEST>\"}\n",
+        )
+        .unwrap();
+        fs::write(
+            desktop_root.join("brain/desk-log-1/.system_generated/logs/transcript_full.jsonl"),
+            "{\"step_index\":0,\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"created_at\":\"2026-12-07T02:00:00Z\",\"content\":\"<USER_REQUEST>桌面端对话</USER_REQUEST>\"}\n",
+        )
+        .unwrap();
+        fs::write(desktop_root.join("conversations/desk-db-2.db"), b"sqlite-stub").unwrap();
+
+        let desk_db = desktop_root.join("conversation_summaries.db");
+        {
+            let conn = Connection::open(&desk_db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    title TEXT,
+                    preview TEXT,
+                    last_modified_time TEXT,
+                    workspace_uris TEXT,
+                    parent_conversation_id TEXT,
+                    nesting_depth INTEGER,
+                    app_data_dir TEXT
+                );
+                CREATE VIRTUAL TABLE conversations_fts USING fts5(
+                    conversation_id UNINDEXED,
+                    chunk_index UNINDEXED,
+                    chunk_first_step UNINDEXED,
+                    chunk_last_step UNINDEXED,
+                    step_count UNINDEXED,
+                    last_step_created_at UNINDEXED,
+                    archived UNINDEXED,
+                    workspace,
+                    title,
+                    user_step_byte_offsets UNINDEXED,
+                    agent_step_byte_offsets UNINDEXED,
+                    user_body,
+                    agent_body
+                );
+                INSERT INTO conversation_summaries VALUES
+                    ('desk-log-1', '桌面设计讨论', '', '2026-12-07 02:05:00+00:00', '[\"file:///tmp/repo-a\"]', '', 0, 'antigravity'),
+                    ('desk-db-2', '桌面纯文字', '', '2026-12-07 02:10:00+00:00', '[\"file:///tmp/repo-b\"]', '', 0, 'antigravity'),
+                    ('desk-sub-3', '子任务', '', '2026-12-07 02:11:00+00:00', '[\"file:///tmp/repo-a\"]', 'desk-log-1', 1, 'antigravity'),
+                    ('cli-stray-4', '错串行', '', '2026-12-07 02:12:00+00:00', '[\"file:///tmp/repo-c\"]', '', 0, 'antigravity-cli');
+                INSERT INTO conversations_fts VALUES
+                    ('desk-db-2', -1, 0, 0, 2, 1796609400000000000, 0, 'repo-b', '桌面纯文字', '', '', '', '');",
+            )
+            .unwrap();
+        }
+        fs::create_dir_all(desktop_root.join("brain/desk-sub-3/.system_generated/logs")).unwrap();
+        fs::write(
+            desktop_root.join("brain/desk-sub-3/.system_generated/logs/transcript_full.jsonl"),
+            "{\"step_index\":0,\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"content\":\"子任务\"}\n",
+        )
+        .unwrap();
+
+        let mut cache = HashMap::new();
+        let mut sigs = HashMap::new();
+        let mut maps = HashMap::new();
+        let found = agy_scan_roots(&cli_root, &mut cache, &mut sigs, &mut maps);
+        let ids: Vec<&str> = found.iter().map(|m| m.session_id.as_str()).collect();
+        assert_eq!(ids.len(), 3, "{ids:?}");
+        assert!(ids.contains(&"cli-1"));
+        assert!(ids.contains(&"desk-log-1"));
+        assert!(ids.contains(&"desk-db-2"));
+
+        let cli_meta = found.iter().find(|m| m.session_id == "cli-1").unwrap();
+        assert!(!is_agy_desktop_session_file(&cli_meta.file_path));
+        assert_eq!(
+            agy_launch_dirs_for_session_file(&cli_meta.file_path, &cli_root),
+            AgyLaunchDirs::default()
+        );
+
+        let desk_log = found.iter().find(|m| m.session_id == "desk-log-1").unwrap();
+        assert!(is_agy_desktop_session_file(&desk_log.file_path));
+        assert_eq!(desk_log.cwd.as_deref(), Some("/tmp/repo-a"));
+        assert_eq!(desk_log.title.as_deref(), Some("桌面设计讨论"));
+        assert_eq!(
+            agy_launch_dirs_for_session_file(&desk_log.file_path, &cli_root),
+            AgyLaunchDirs {
+                gemini_dir: None,
+                app_data_dir: Some("antigravity".into()),
+            }
+        );
+
+        let desk_fts = found.iter().find(|m| m.session_id == "desk-db-2").unwrap();
+        assert!(is_agy_desktop_session_file(&desk_fts.file_path));
+        assert_eq!(
+            agy_launch_dirs_for_session_file(&desk_fts.file_path, &cli_root),
+            AgyLaunchDirs {
+                gemini_dir: None,
+                app_data_dir: Some("antigravity".into()),
+            }
+        );
+
+        // 自定义非默认父目录下的桌面根同时返回 gemini_dir 与 app_data_dir
+        let custom_path = tmp
+            .path()
+            .join("custom-root/antigravity/brain/desk-x/.system_generated/logs/transcript_full.jsonl");
+        assert_eq!(
+            agy_launch_dirs_for_session_file(&custom_path.to_string_lossy(), &cli_root),
+            AgyLaunchDirs {
+                gemini_dir: Some(tmp.path().join("custom-root")),
+                app_data_dir: Some("antigravity".into()),
+            }
+        );
     }
 }

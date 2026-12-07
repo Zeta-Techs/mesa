@@ -123,12 +123,12 @@ magpie 早期把 `modelProvider: "gemini"` 和自定义模型直接写进 `~/.ge
 
 ### 6.1 数据源与过滤口径
 
-- 多数据根扫描：除默认 `~/.gemini/antigravity-cli` 外，一并扫描 `$ANTIGRAVITY_APP_DATA_DIR`（设置时）以及外部配置工具（如 `cc-switch` 的 `~/.cc-switch/agy/*/antigravity-cli`）通过 `--gemini_dir` 隔离的数据根；跨根同 `conversation_id` 以已导出完整 `transcript*.jsonl` 的记录优先去重。
+- 多数据根扫描：除默认 `~/.gemini/antigravity-cli` 外，一并扫描同级 Antigravity 桌面客户端目录 `~/.gemini/antigravity`、`$ANTIGRAVITY_APP_DATA_DIR`（设置时）以及外部配置工具（如 `cc-switch` 的 `~/.cc-switch/agy/*/antigravity-cli`）通过 `--gemini_dir` 隔离的数据根；跨根同 `conversation_id` 以已导出完整 `transcript*.jsonl` 的记录优先去重。
 - 会话文件两层来源：
   1. 已导出日志：遍历 `<agy_root>/brain/<id>/.system_generated/logs/`，**优先读 `transcript_full.jsonl`**（未截断正文，且 `tool_calls[].args` 为原生 JSON 对象），不存在时退回读 `transcript.jsonl`；
   2. 仅落库会话：纯文字外部终端对话在首次触发工具/附件前 `agy` 不写 `brain/<id>`，只落盘 `conversations/<id>.db` 与 `conversation_summaries.db` 的 `conversations_fts` 表。对此类会话生成 `<agy_root>/conversation_summaries.db#<id>` 虚拟路径，只读按字节偏移切片还原 `conversations_fts`（`user_body` / `agent_body` + `user_step_byte_offsets` / `agent_step_byte_offsets` BLOB）多轮问答消息；一旦运行中导出 `brain/<id>/.../transcript*.jsonl`，旧 `#<id>` 路径无缝实时升级读完整日志。
 - 元数据与工作目录：`rusqlite` 以 `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX` 打开 `<agy_root>/conversation_summaries.db`，结合 `conversation_summaries`、`conversations_fts`（`chunk_index = -1` 摘要行与首分片寒暄跳过标题兜底）、`cache/conversation_metadata.json`、`cache/last_conversations.json` 与 `history.jsonl`：
-  - **只保留 `app_data_dir = 'antigravity-cli'`** 的行，排除 Antigravity 桌面版/IDE 会话；
+  - **按所属数据根分别过滤 `app_data_dir`**（CLI 根保留 `antigravity-cli`，桌面端根保留 `antigravity`），防止跨根空壳行互串；
   - **排除子智能体与内部会话**（`COALESCE(nesting_depth, 0) > 0`、`COALESCE(parent_conversation_id, '') != ''`，或 `conversation_metadata.json` 标记 `is_internal` / `summary.Internal`），避免后台子任务刷屏顶层对话列表；
   - 工作目录优先级：`conversation_summaries.workspace_uris` → `conversation_metadata.json` 的 `WorkspaceURIs` → `last_conversations.json`（`{"<cwd>": "<conversation_id>"}`）→ `history.jsonl`（`{"workspace": "<cwd>", "conversationId": "<id>"}`，防同目录新会话覆盖 `last_conversations.json`）；仍无则工作目录记空（不猜测，无工作目录时不暴露恢复按钮）。
 - 不读：`implicit/*.pb`、`conversations/*.pb`、`conversations/<id>.db` 内部加密/二进制载荷、`logs/chunks/`。
@@ -161,7 +161,7 @@ magpie 早期把 `modelProvider: "gemini"` 和自定义模型直接写进 `~/.ge
 
 ## 8. 恢复、分叉、迁移、接力
 
-- 恢复：`agy --conversation <id>`（在原工作目录下拉起；若原会话来自 `~/.cc-switch/agy/<provider>/antigravity-cli` 等外部 `--gemini_dir` 数据根，自动前置 `--gemini_dir=<目录>` 定位原会话库）。
+- 恢复：`agy --conversation <id>`（在原工作目录下拉起；来自桌面端 `~/.gemini/antigravity/` 的会话自动前置 `--app_data_dir=antigravity`——CLI 与 `agy acp` 原生模式均支持；来自 `~/.cc-switch/agy/<provider>/antigravity-cli` 等外部 `--gemini_dir` 数据根自动前置 `--gemini_dir=<目录>`）。
 - 分叉、会话迁移（`session_transfer.rs`）、客户端深链接力（`client_open.rs`）：均不做，能力表如实说明原因（无 CLI 分叉参数、不写第三方 SQLite、无公开对话深链）。
 - 聊天内换一家接力（`relay_brief.rs`、`handoff.rs`）：支持作为交出方（从 transcript 生成交接简报）与接手方（带简报开新对话）。
 
@@ -254,4 +254,4 @@ magpie 早期把 `modelProvider: "gemini"` 和自定义模型直接写进 `~/.ge
 - 不做会话迁移、客户端深链接力、CLI 级原生分叉。
 - 不用 `--gemini_dir` 换整个配置根（避免 Mesa 内外对话历史割裂）。
 - 不用未公开文档的企业网关变量 `AGY_LLM_GATEWAY_*`。
-- 不混入 Antigravity 桌面版对话（严格按 `app_data_dir = 'antigravity-cli'` 过滤）。
+- 桌面端会话与 CLI 认领隔离（Mesa 新建 `agy` 对话仍固定落 `antigravity-cli`，不误绑桌面客户端同步新开的对话）。
