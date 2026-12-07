@@ -28,3 +28,34 @@ test("experts pure rules enforce 6-cap, advisor readonly boundary, and forbidden
   assert.equal(formatStrippedNotice([]), null);
   assert.match(formatStrippedNotice(["model", "tools"]) ?? "", /model、tools/);
 });
+
+test("加一位时的标识：不合规从名字取、中文取不出按时间生成，撞了加序号，绝不覆盖已有的", async () => {
+  const { slugExpertId, uniqueExpertId } = await import("../src/experts.ts");
+  assert.equal(slugExpertId("Clinical Stat"), "clinical-stat");
+  assert.equal(slugExpertId("临床统计"), "");
+  assert.equal(slugExpertId("reviewer"), "", "保留名不用");
+  assert.equal(uniqueExpertId("biostat", "生物统计", []), "biostat");
+  assert.equal(uniqueExpertId("biostat", "生物统计", ["biostat"]), "biostat-2");
+  assert.equal(uniqueExpertId("biostat", "生物统计", ["biostat", "biostat-2"]), "biostat-3");
+  assert.equal(uniqueExpertId("", "Code Review", []), "code-review");
+  assert.equal(uniqueExpertId("", "临床统计", [], 36 ** 3), "expert-1000");
+});
+
+test("AI 起草专家：提示词按项目类型与能否动手写，回复只认 JSON、缺名字或职责算没起草成", async () => {
+  const { buildExpertDraftPrompt, readExpertDraftReply } = await import("../src/experts.ts");
+  const coding = buildExpertDraftPrompt({ request: "帮我看 SQL 注入", workMode: "coding", allowSpecialist: false });
+  assert.match(coding, /编程项目/);
+  assert.match(coding, /帮我看 SQL 注入/);
+  assert.match(coding, /role 只能是 advisor/);
+  assert.doesNotMatch(coding, /specialist/);
+  assert.match(buildExpertDraftPrompt({ request: "x", workMode: "research", allowSpecialist: true }), /specialist/);
+
+  const raw = '好的：\n```json\n{"id":"sql-guard","name":"SQL 安全顾问","role":"specialist","summary":"查注入","boundary":"","deliver":"漏洞清单","instructions":"逐条看查询拼接"}\n```';
+  const ro = readExpertDraftReply(raw, false);
+  assert.equal(ro?.name, "SQL 安全顾问");
+  assert.equal(ro?.role, "advisor", "只读项目里起草成能动手的也按只读");
+  assert.equal(readExpertDraftReply(raw, true)?.role, "specialist");
+  assert.equal(readExpertDraftReply("没法起草", true), null);
+  assert.equal(readExpertDraftReply('{"name":"","summary":"x"}', true), null);
+  assert.equal(readExpertDraftReply("{坏的 json}", true), null);
+});

@@ -85,6 +85,8 @@ async function renderView(options: {
         if (command === "coding_overview") return { worktrees: [] };
         if (command === "experts_list") return options.experts ?? [];
         if (command === "experts_builtin_catalog") return options.catalog ?? [];
+        if (command === "experts_save") return (args as { draft: unknown }).draft;
+        if (command === "experts_delete") return null;
         if (command === "delegation_read") return null;
         // B1 流程步骤组：挂载读一次步骤清单（组件 catch 降级，这里正常回）
         if (command === "read_project_config") {
@@ -687,7 +689,7 @@ test("成员页主次分明：去掉冗余入口卡片，仅在有定时任务�
   }
 });
 
-test("编程项目也能请专家：只请只读的，内置里不列能动手的，自定义没有「能动手」，已有的能动手专家不给动手连接", async () => {
+test("编程项目也能请专家：只请只读的，内置按编程给，起草没有「能动手」，已有的能动手专家按只读给作答连接；编辑保留原角色，移除先确认", async () => {
   const view = await renderView({
     experts: [
       { id: "sec", name: "安全审查", role: "specialist", permission: "work", summary: "看漏洞", boundary: "", deliver: "", scopeDirs: [], instructions: "x" },
@@ -698,21 +700,39 @@ test("编程项目也能请专家：只请只读的，内置里不列能动手�
     ],
   });
   const text = () => view.host.ownerDocument.body.textContent ?? "";
+  const buttons = () => Array.from(view.host.ownerDocument.querySelectorAll("button"));
   assert.ok(text().includes("专家（已添加 1/"));
   assert.ok(text().includes("常请代码审查、安全审查"));
   assert.ok(text().includes("这个项目里按只读请他给意见"));
   assert.ok(!text().includes("安全审查 · 动手连接"), "编程项目里能动手的专家不给动手连接");
+  assert.ok(text().includes("安全审查 · 作答连接"), "按只读请的专家可以指定研讨与问一句用哪家");
+  assert.ok(text().includes("自动挑一条别家的"));
+  assert.ok(!text().includes(".ccode/experts/"), "卡片不写内部路径");
+
+  // 移除先确认：确认框没点之前不删
+  await view.act(async () => buttons().find((b) => b.textContent?.trim() === "移除")!.click());
+  assert.ok(!view.calls.some((c) => c.command === "experts_delete"), "没确认不删");
 
   await view.click("＋ 添加专家");
-  assert.ok(text().includes("这个项目的专家都是只读的"));
+  assert.ok(text().includes("这个项目的专家都只读"));
   assert.ok(text().includes("代码审查"));
   assert.ok(!text().includes("修复专员"), "内置里能动手的不列");
-  await view.act(async () =>
-    Array.from(view.host.ownerDocument.querySelectorAll("button"))
-      .find((b) => b.textContent?.includes("自定义填写"))!
-      .click(),
-  );
-  assert.ok(!text().includes("能动手（在隔离副本里做单件活"), "自定义不给「能动手」");
-  assert.ok(text().includes("只读（只问事、审阅、进研讨）"));
+  const catalogCall = view.calls.find((c) => c.command === "experts_builtin_catalog");
+  assert.deepEqual(catalogCall?.args, { workMode: "coding" }, "内置按编程项目给");
+  await view.act(async () => buttons().find((b) => b.textContent?.includes("起草一位"))!.click());
+  assert.ok(!text().includes("能动手：在隔离副本里做单件活"), "起草不给「能动手」");
+  assert.ok(text().includes("AI 起草"));
+  await view.act(async () => buttons().find((b) => b.textContent?.trim() === "取消")!.click());
+
+  // 编辑：只读项目里改能动手的那位，存回时角色不变、覆盖原文件
+  await view.act(async () => buttons().find((b) => b.textContent?.trim() === "编辑")!.click());
+  await view.act(async () => new Promise((r) => setTimeout(r, 20)));
+  assert.ok(text().includes("编辑「安全审查」"));
+  await view.act(async () => buttons().find((b) => b.textContent?.trim() === "保存")!.click());
+  await view.act(async () => new Promise((r) => setTimeout(r, 20)));
+  const save = view.calls.find((c) => c.command === "experts_save")?.args as { draft: { id: string; role: string }; replace: boolean };
+  assert.equal(save.replace, true);
+  assert.equal(save.draft.id, "sec");
+  assert.equal(save.draft.role, "specialist");
   await view.close();
 });

@@ -122,6 +122,7 @@ export default function ProjectAgentsView({
   const [scheduleCaps, setScheduleCaps] = useState<Record<string, AgentCapabilitiesDto>>({});
   const [experts, setExperts] = useState<ExpertDto[]>([]);
   const [addExpertOpen, setAddExpertOpen] = useState(false);
+  const [editingExpert, setEditingExpert] = useState<ExpertDto | null>(null);
 
   const loadExperts = useCallback(async () => {
     try {
@@ -373,6 +374,28 @@ export default function ProjectAgentsView({
     } finally {
       setSaving(false);
     }
+  }
+
+  /** 移出项目：先确认（说明一起删、找不回来）；后端顺带清掉他那一格的连接绑定，这里同步本地 */
+  async function removeExpert(exp: ExpertDto) {
+    const ok = await confirmDialog(
+      `移除专家「${exp.name}」？\n\n他的说明会一起删掉，找不回来；内置的专家以后可以再添加。`,
+      { danger: true, confirmText: "移除" },
+    );
+    if (!ok) return;
+    try {
+      await invoke("experts_delete", { projectRoot: project.path, id: exp.id });
+      const slot = expertSlotKey(exp.id);
+      if (taskBindings[slot]) {
+        const next = { ...taskBindings };
+        delete next[slot];
+        setTaskBindings(next);
+        onProjectChanged({ ...project, taskBindings: next });
+      }
+    } catch (reason) {
+      toast(`移除失败：${String(reason)}`, "error");
+    }
+    void loadExperts();
   }
 
   const scheduleProfiles = useMemo(() => {
@@ -648,6 +671,9 @@ export default function ProjectAgentsView({
       [
         ...stepRows.map((r) => taskBindings[r.slot]?.profile),
         ...goals.map((goal) => goal.profileId),
+        ...Object.entries(taskBindings)
+          .filter(([slot]) => slot.startsWith("expert:"))
+          .map(([, b]) => b?.profile),
       ].filter((id): id is string => Boolean(id)),
     );
     return profiles.filter((p) => !hiddenProfiles.includes(p.id) || boundIds.has(p.id));
@@ -1219,14 +1245,17 @@ export default function ProjectAgentsView({
               }
               hint={
                 showStepGroup
-                  ? `不挂步骤的协作角色：审稿人专门查稿提意见，也可按需加最多 ${MAX_PROJECT_EXPERTS} 位额外专家（已加 ${experts.length} 位）。`
-                  : expertsHint(workMode, showStepGroup)
+                  ? `不挂步骤的协作角色：审稿人专门查稿提意见，也可按需加最多 ${MAX_PROJECT_EXPERTS} 位额外专家（已加 ${experts.length} 位）；能动手的在项目群里对助手说「交给某某做…」派活。`
+                  : expertsHint(workMode)
               }
             />
             <button
               type="button"
               disabled={!canAddMoreExperts(experts.length)}
-              onClick={() => setAddExpertOpen(true)}
+              onClick={() => {
+                setEditingExpert(null);
+                setAddExpertOpen(true);
+              }}
               className={`${secondaryActionClass} !h-7 shrink-0 !px-2.5 !text-micro disabled:opacity-50`}
             >
               ＋ 添加专家
@@ -1275,7 +1304,7 @@ export default function ProjectAgentsView({
               </p>
             ) : (
               <p className="rounded-xl border border-dashed border-hairline px-3 py-2.5 text-micro text-l4">
-                还没有添加专家；点右上角「＋ 添加专家」可从内置挑选、导入 .claude/agents/*.md 或自定义填写。
+                还没有添加专家；点右上角「＋ 添加专家」可从内置挑选、说一句让 AI 起草，或导入现成的角色文件。
               </p>
             )
           ) : (
@@ -1296,6 +1325,7 @@ export default function ProjectAgentsView({
                       </span>
                     </div>
                     <p className="mt-1 text-micro text-l2">{exp.summary}</p>
+                    {exp.deliver && <p className="mt-0.5 text-micro text-l4">交付：{exp.deliver}</p>}
                     {exp.boundary && (
                       <p className="mt-0.5 text-micro text-l4">边界：{exp.boundary}</p>
                     )}
@@ -1303,6 +1333,30 @@ export default function ProjectAgentsView({
                       <p className="mt-1 text-micro text-l4">
                         能动手的专家只在有科研步骤的项目群里接活；这个项目里按只读请他给意见。
                       </p>
+                    )}
+                    {(exp.role !== "specialist" || !showStepGroup) && (
+                      <div className="mt-2">
+                        <ul className="list-none">
+                          {/* 只读专家（含编程、办公里按只读请的）：研讨与「请某某看看」用哪家；不指定就自动挑一条别家的 */}
+                          <SlotCard
+                            label={`${exp.name} · 作答连接`}
+                            tag={expBinding ? "已指定" : ""}
+                            marked={Boolean(expBinding)}
+                            binding={expBinding}
+                            unboundLine="自动挑一条别家的"
+                            unboundDetail="研讨、问一句时和已请的错开"
+                            defaultOptionLabel="自动"
+                            eligibleProfiles={stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent))}
+                            agents={agents}
+                            defaultProfiles={defaultProfiles}
+                            presetMode="discuss"
+                            disabled={saving || !stepSlotProfiles.some((p) => isReviewerInspectAgent(p.agent))}
+                            onPick={(pid, mid, eff) => void saveSlotBinding(slot, pid, mid, eff ?? null, null)}
+                            onClear={() => void saveSlotBinding(slot, "", "")}
+                            onAdd={() => setPage("profiles")}
+                          />
+                        </ul>
+                      </div>
                     )}
                     {exp.role === "specialist" && showStepGroup && (
                       <div className="mt-2">
@@ -1331,20 +1385,20 @@ export default function ProjectAgentsView({
                       </div>
                     )}
                   </div>
-                  <div className="mt-2 flex items-center justify-between border-t border-hairline pt-1.5 text-micro text-l4">
-                    <span className="truncate font-mono">{exp.relPath ?? exp.id}</span>
+                  <div className="mt-2 flex items-center justify-end gap-3 border-t border-hairline pt-1.5 text-micro">
                     <button
                       type="button"
                       onClick={() => {
-                        void invoke("experts_delete", {
-                          projectRoot: project.path,
-                          id: exp.id,
-                        })
-                          .then(() => {
-                            void loadExperts();
-                          })
-                          .catch((r) => toast(`移除失败：${String(r)}`, "error"));
+                        setEditingExpert(exp);
+                        setAddExpertOpen(true);
                       }}
+                      className="text-l3 hover:text-l1"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void removeExpert(exp)}
                       className="text-l3 hover:text-err-text"
                     >
                       移除
@@ -1358,9 +1412,15 @@ export default function ProjectAgentsView({
           <AddExpertModal
             open={addExpertOpen}
             projectRoot={project.path}
-            existingIds={experts.map((e) => e.id)}
+            existing={experts}
+            workMode={workMode}
             allowSpecialist={showStepGroup}
-            onClose={() => setAddExpertOpen(false)}
+            editing={editingExpert}
+            draftProfileId={inherited.profileId}
+            onClose={() => {
+              setAddExpertOpen(false);
+              setEditingExpert(null);
+            }}
             onSaved={() => void loadExperts()}
           />
         </div>
@@ -1555,10 +1615,7 @@ export default function ProjectAgentsView({
   );
 }
 
-function expertsHint(workMode: string, specialists: boolean): string {
-  if (specialists) {
-    return "不挂步骤：只读的给意见、进研讨与审阅；能动手的在隔离副本里做流程外的单件活，验收后才写回。";
-  }
+function expertsHint(workMode: string): string {
   const usual =
     workMode === "coding" ? "常请代码审查、安全审查。" : workMode === "office" ? "常请文稿把关。" : "";
   return `只读：在项目对话里说「请某某看看…」，或在「请几位研讨…」里请他一起研讨；他只给意见，不改任何文件。${usual}`;

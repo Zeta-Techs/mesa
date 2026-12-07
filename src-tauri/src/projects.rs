@@ -4100,6 +4100,32 @@ pub async fn set_project_agent_binding(
     .map_err(|e| format!("保存专属绑定失败: {e}"))?
 }
 
+/// 去掉某一格的专属绑定（专家移出项目时清他那一格 `expert:<id>`）；项目没登记或本来没绑都算成功
+pub(crate) fn clear_agent_binding_slot(project_root: &Path, slot: &str) -> Result<(), String> {
+    let key = canonical_key(project_root);
+    let conn = db()?;
+    let Ok(raw) = conn.query_row(
+        "SELECT task_bindings FROM projects WHERE path=?1",
+        params![key],
+        |r| r.get::<_, String>(0),
+    ) else {
+        return Ok(());
+    };
+    let mut map: BTreeMap<String, ProjectAgentBinding> =
+        serde_json::from_str(&raw).unwrap_or_default();
+    if map.remove(slot).is_none() {
+        return Ok(());
+    }
+    let encoded =
+        serde_json::to_string(&map).map_err(|e| format!("清除专属绑定失败: {e}"))?;
+    conn.execute(
+        "UPDATE projects SET task_bindings=?2 WHERE path=?1",
+        params![key, encoded],
+    )
+    .map_err(|e| format!("清除专属绑定失败: {e}"))?;
+    Ok(())
+}
+
 /// 读项目某槽位的专属绑定（前端拉起前现读，不动注册表）；未绑定/未注册返回 None
 #[tauri::command]
 pub async fn get_project_agent_binding(

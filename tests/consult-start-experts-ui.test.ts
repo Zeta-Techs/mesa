@@ -128,6 +128,7 @@ test("编程项目请过只读专家：研讨弹框点「＋ 代码审查」请�
     );
     await flush();
     assert.ok(text().includes("本项目的专家："), text());
+    assert.ok(buttons().some((b) => b.textContent === "＋ 添加专家…"), "那一行末尾能就地添加");
     assert.ok(text().includes("专家用卡上那条连接、按他的说明只读作答"));
     const invite = buttons().find((b) => b.textContent === "＋ 代码审查");
     assert.ok(invite, "列出本项目的专家");
@@ -258,6 +259,94 @@ test("从科研步骤发起研讨：自动挂载存在的候选材料，可一�
     assert.equal(down!.expert, null);
     assert.match(down!.roleBrief ?? "", /文献精读与笔记/);
     assert.deepEqual(created[0].materials, [{ path: ".ccode/drafts/lit-search.md", range: "" }]);
+  } finally {
+    await act(async () => root.unmount());
+    for (const [key, desc] of restore) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});
+
+test("名册空着也能在研讨里就地添加一位只读专家，加完直接请进这场研讨", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    localStorage: dom.window.localStorage,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    Event: dom.window.Event,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  const saved: any[] = [];
+  const catalogArgs: any[] = [];
+  const stat = { id: "stat-advisor", name: "统计顾问", role: "advisor", permission: "discuss", summary: "核对统计", boundary: "只读", deliver: "", scopeDirs: [], instructions: "x" };
+  const lit = { ...stat, id: "lit-specialist", name: "文献调研专家", role: "specialist", permission: "work" };
+  Object.assign(dom.window, {
+    __store: { profiles, settings: { hiddenProfiles: [] } },
+    __TAURI_INTERNALS__: {
+      transformCallback: () => 1,
+      invoke: async (cmd: string, args: any) => {
+        if (cmd === "consult_cost_stats") return [];
+        if (cmd === "consult_existing_files") return [];
+        if (cmd === "list_projects") return [{ path: "/repo/paper", name: "paper", workMode: "research", taskBindings: {} }];
+        if (cmd === "experts_list") return [];
+        if (cmd === "experts_builtin_catalog") {
+          catalogArgs.push(args);
+          return [stat, lit];
+        }
+        if (cmd === "experts_save") {
+          saved.push(args);
+          return args.draft;
+        }
+        throw new Error(`Unexpected IPC: ${cmd}`);
+      },
+    },
+  });
+  const mod = loadMod();
+  const { createElement, act, createRoot, ConsultStartDialog } = mod;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const doc = dom.window.document;
+  const text = () => doc.body.textContent ?? "";
+  const buttons = () => Array.from(doc.querySelectorAll("button")) as HTMLButtonElement[];
+  const flush = () => act(async () => new Promise((r) => setTimeout(r, 15)));
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ConsultStartDialog, {
+          open: true,
+          onClose: () => {},
+          projects: [{ path: "/repo/paper", name: "paper" }],
+          initial: { projectRoot: "/repo/paper" },
+          onCreated: () => {},
+        }),
+      ),
+    );
+    await flush();
+    assert.ok(text().includes("本项目还没有专家："), text());
+    await act(async () => buttons().find((b) => b.textContent === "＋ 添加专家…")!.click());
+    await flush();
+    assert.deepEqual(catalogArgs[0], { workMode: "research" });
+    assert.ok(text().includes("这个项目的专家都只读"), "研讨里只加只读的");
+    assert.ok(!text().includes("文献调研专家"), "能动手的不列");
+    await act(async () => buttons().find((b) => b.textContent?.trim() === "添加")!.click());
+    await flush();
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].replace, false);
+    assert.equal(saved[0].draft.id, "stat-advisor");
+    assert.ok(doc.querySelector('button[aria-label="不请 统计顾问"]'), "加完直接请进来");
+    const select = doc.querySelector('select[aria-label="统计顾问 以谁的身份答"]') as HTMLSelectElement;
+    assert.equal(select.value, "stat-advisor");
   } finally {
     await act(async () => root.unmount());
     for (const [key, desc] of restore) {

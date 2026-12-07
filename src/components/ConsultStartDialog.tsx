@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Plus, X } from "lucide-react";
 import { Modal } from "./Modal";
 import AgentModelPicker from "./AgentModelPicker";
+import AddExpertModal from "./AddExpertModal";
 import { compactFieldClass, fieldClass, primaryActionClass, quietActionClass } from "./PageFrame";
 import { MemberAvatar } from "./ConsultView";
 import type { SearchResultDto } from "./FileTree";
@@ -11,7 +12,7 @@ import { IS_WINDOWS } from "../hotkeys";
 import { saveClipboardImage } from "../clipboard-image";
 import { imageExtFromMime } from "../terminal-input";
 import { DISCUSS_BINDING_SLOT, slotPrefs } from "../project-agents";
-import { expertSlotKey, type ExpertDto } from "../experts";
+import { expertSlotKey, MAX_PROJECT_EXPERTS, type ExpertDto } from "../experts";
 import {
   buildStepConsultRoles,
   DEFAULT_CROSS_ROUNDS,
@@ -56,7 +57,7 @@ const QUICK_MATERIAL_CANDIDATES = [
  * 发起研讨（2026-11-11，docs/design-group-consult.md §4.1）：问题、材料、请谁、交叉几轮，一屏填完。
  * 请谁默认：「问 AI / 聊想法」那条连接打头，之后每位模型族不同、同族里优先外壳能看项目的；记住上次选的。
  * 本项目请过专家时（2026-12-04 三期）：「本项目的专家」一点就请进来，每张成员卡也能换成某位专家的身份——
- * 连接与模型还是卡上那条，按专家的说明只读作答。
+ * 连接与模型还是卡上那条，按专家的说明只读作答。那一行末尾「＋ 添加专家…」就地加一位只读专家（名册空着也有），加完直接请进来。
  */
 export default function ConsultStartDialog({
   open,
@@ -98,6 +99,8 @@ export default function ConsultStartDialog({
   const [experts, setExperts] = useState<ExpertDto[]>([]);
   const [stepRoles, setStepRoles] = useState<StepConsultRole[]>([]);
   const [expertBindings, setExpertBindings] = useState<ProjectDto["taskBindings"]>({});
+  const [rootWorkMode, setRootWorkMode] = useState("research");
+  const [addExpertOpen, setAddExpertOpen] = useState(false);
   const [cross, setCross] = useState(DEFAULT_CROSS_ROUNDS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -170,7 +173,12 @@ export default function ConsultStartDialog({
       .then((list) => !stale && setExperts(list))
       .catch(() => !stale && setExperts([]));
     void invoke<ProjectDto[]>("list_projects")
-      .then((list) => !stale && setExpertBindings(list.find((p) => p.path === root)?.taskBindings ?? {}))
+      .then((list) => {
+        if (stale) return;
+        const project = list.find((p) => p.path === root);
+        setExpertBindings(project?.taskBindings ?? {});
+        setRootWorkMode(project?.workMode ?? "research");
+      })
       .catch(() => {});
     return () => {
       stale = true;
@@ -367,6 +375,7 @@ export default function ConsultStartDialog({
     `${familyName(o.family) ?? o.profileName} · ${o.model || "默认模型"} · ${o.profileName}（${agentLabel(o.agentId)}${o.canRead ? "" : "，只看材料"}）`;
 
   return (
+    <>
     <Modal
       // 评审覆盖层（z-50）上也能打开：压在最上层
       layer="overlay"
@@ -656,9 +665,9 @@ export default function ConsultStartDialog({
               ))}
             </div>
           )}
-          {freeExperts.length > 0 && options.length > 0 && (
+          {!scratch && !!root && options.length > 0 && (freeExperts.length > 0 || experts.length < MAX_PROJECT_EXPERTS) && (
             <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="本项目的专家">
-              <span className="text-micro text-l4">本项目的专家：</span>
+              <span className="text-micro text-l4">{experts.length > 0 ? "本项目的专家：" : "本项目还没有专家："}</span>
               {freeExperts.map((e) => (
                 <button
                   key={e.id}
@@ -675,6 +684,16 @@ export default function ConsultStartDialog({
                   ＋ {e.name}
                 </button>
               ))}
+              {experts.length < MAX_PROJECT_EXPERTS && (
+                <button
+                  type="button"
+                  onClick={() => setAddExpertOpen(true)}
+                  title="给这个项目加一位只读专家，加完直接请进这场研讨"
+                  className="rounded-full border border-dashed border-field px-2 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  ＋ 添加专家…
+                </button>
+              )}
             </div>
           )}
           {options.length === 0 && <div className="mt-1.5 text-micro text-warn-text">还没有能用的连接，先到连接页加一条。</div>}
@@ -700,6 +719,24 @@ export default function ConsultStartDialog({
         {error && <div className="text-xs text-err-text">{error}</div>}
       </div>
     </Modal>
+    {/* 与研讨弹层并列（Modal 不走 portal，嵌在面板里会被面板裁切）；同为 overlay 层，后挂的压在上面 */}
+    {!scratch && !!root && (
+        <AddExpertModal
+          open={addExpertOpen}
+          layer="overlay"
+          projectRoot={root}
+          existing={experts}
+          workMode={rootWorkMode}
+          // 研讨里只用得上只读的：能动手的到成员页加
+          allowSpecialist={false}
+          onClose={() => setAddExpertOpen(false)}
+          onSaved={(e) => {
+            setExperts((cur) => [...cur.filter((x) => x.id !== e.id), e]);
+            inviteExpert(e);
+          }}
+        />
+      )}
+    </>
   );
 }
 

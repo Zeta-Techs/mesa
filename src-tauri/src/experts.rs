@@ -107,6 +107,11 @@ pub(crate) fn expert_can_modify_files(expert: &ExpertDto) -> bool {
     expert.role == "specialist" && expert.permission == "work"
 }
 
+/// 专家的绑定槽（成员页那一格）：只读的是研讨与问一句用哪家，能动手的是干活用哪家
+pub(crate) fn expert_slot_key(id: &str) -> String {
+    format!("expert:{}", id.trim())
+}
+
 fn check_no_secrets(draft: &ExpertDto) -> Result<(), String> {
     let fields = [
         draft.name.as_str(),
@@ -127,6 +132,74 @@ fn is_forbidden_key(k: &str) -> bool {
 }
 
 // ===== 内置顾问与流程外专家目录（§17.7 / 附录 A） =====
+
+/// 按项目类型给内置专家（design-team-project-shell.md 三期：编程常请代码审查、安全审查，办公常请文稿把关）；
+/// 科研（含没套流程的）给统计 / 作图 / 方法学 / 领域四位只读与四位能动手的
+pub(crate) fn builtin_catalog_for(work_mode: &str) -> Vec<ExpertDto> {
+    match work_mode.trim() {
+        "coding" => coding_catalog(),
+        "office" => office_catalog(),
+        _ => builtin_catalog(),
+    }
+}
+
+fn readonly_builtin(id: &str, name: &str, summary: &str, boundary: &str, deliver: &str, instructions: &str) -> ExpertDto {
+    ExpertDto {
+        id: id.into(),
+        name: name.into(),
+        role: "advisor".into(),
+        permission: "discuss".into(),
+        summary: summary.into(),
+        boundary: boundary.into(),
+        deliver: deliver.into(),
+        scope_dirs: Vec::new(),
+        instructions: instructions.into(),
+        builtin: true,
+        rel_path: None,
+    }
+}
+
+fn coding_catalog() -> Vec<ExpertDto> {
+    vec![
+        readonly_builtin(
+            "code-review-advisor",
+            "代码审查顾问",
+            "看改动有没有逻辑错误、回归与漏掉的边界情况",
+            "只读看代码与改动，不改任何文件",
+            "按严重度列出问题，每条写清文件、行号与改法",
+            "你是本项目的只读代码审查顾问。重点看：改动是否做到了说明里的意图、有没有逻辑错误与回归、边界与异常路径是否处理、命名与结构是否让后来的人看得懂、测试是否覆盖了改动。只提问题与改法，不改任何文件，每条写清文件路径与行号。",
+        ),
+        readonly_builtin(
+            "security-advisor",
+            "安全审查顾问",
+            "查注入、越权、密钥外泄与有已知漏洞的依赖",
+            "只读审查，不改文件、不运行可疑代码",
+            "按风险高低列出漏洞、触发条件与修法",
+            "你是本项目的只读安全审查顾问。重点查：输入是否校验与转义（注入、路径穿越）、权限与身份检查是否缺失、密钥与个人数据是否写进代码或日志、依赖是否有已知漏洞、报错是否泄露内部细节。只指出问题与修法，不改任何文件，不执行可疑代码，每条写清文件路径与行号。",
+        ),
+    ]
+}
+
+fn office_catalog() -> Vec<ExpertDto> {
+    vec![
+        readonly_builtin(
+            "doc-advisor",
+            "文稿把关顾问",
+            "看文稿的结构、措辞、前后一致与错别字",
+            "只读给修改意见，不改任何文件",
+            "逐段列出问题与改法",
+            "你是本项目的只读文稿把关顾问。重点看：结论是否放在前面、段落结构是否清楚、前后说法与数字是否一致、措辞是否得体准确、有没有错别字与格式问题。只给修改建议，写清在哪个文件哪一段，不改任何文件。",
+        ),
+        readonly_builtin(
+            "data-check-advisor",
+            "数据核对顾问",
+            "核对文稿与表格里的数字、口径和计算",
+            "只读核对，不改数据与文件",
+            "列出对不上的数字、出处与可能原因",
+            "你是本项目的只读数据核对顾问。重点核对：文稿里的数字与表格、原始数据是否一致，汇总与百分比算得对不对，口径与时间范围是否前后统一，单位是否标清。只指出问题与出处，不改任何文件。",
+        ),
+    ]
+}
 
 pub(crate) fn builtin_catalog() -> Vec<ExpertDto> {
     vec![
@@ -497,7 +570,8 @@ pub(crate) fn list_experts_at(root: &Path) -> Vec<ExpertDto> {
     out
 }
 
-pub(crate) fn save_expert_at(root: &Path, mut draft: ExpertDto) -> Result<ExpertDto, String> {
+/// `replace` = 编辑已有的那位；添加时（false）撞上已有标识直接拒收，绝不悄悄覆盖人家的说明
+pub(crate) fn save_expert_at(root: &Path, mut draft: ExpertDto, replace: bool) -> Result<ExpertDto, String> {
     draft.id = sanitize_expert_id(&draft.id)?;
     draft.name = draft.name.trim().to_string();
     if draft.name.is_empty() {
@@ -512,7 +586,11 @@ pub(crate) fn save_expert_at(root: &Path, mut draft: ExpertDto) -> Result<Expert
     check_no_secrets(&draft)?;
 
     let existing = list_experts_at(root);
-    let is_update = existing.iter().any(|e| e.id == draft.id);
+    let same = existing.iter().find(|e| e.id == draft.id);
+    if let (Some(e), false) = (same, replace) {
+        return Err(format!("「{}」已经用了这个标识，换一个再添加", e.name));
+    }
+    let is_update = same.is_some();
     if !is_update && existing.len() >= MAX_PROJECT_EXPERTS {
         return Err(format!(
             "每个项目最多请 {MAX_PROJECT_EXPERTS} 位顾问与流程外专家（当前已有 {} 位），请先移除一位再添加",
@@ -542,8 +620,8 @@ pub(crate) fn delete_expert_at(root: &Path, id: &str) -> Result<(), String> {
 // ===== Tauri 命令 =====
 
 #[tauri::command]
-pub async fn experts_builtin_catalog() -> Result<Vec<ExpertDto>, String> {
-    Ok(builtin_catalog())
+pub async fn experts_builtin_catalog(work_mode: Option<String>) -> Result<Vec<ExpertDto>, String> {
+    Ok(builtin_catalog_for(work_mode.as_deref().unwrap_or("research")))
 }
 
 #[tauri::command]
@@ -560,13 +638,17 @@ pub async fn experts_list(project_root: String) -> Result<Vec<ExpertDto>, String
 }
 
 #[tauri::command]
-pub async fn experts_save(project_root: String, draft: ExpertDto) -> Result<ExpertDto, String> {
+pub async fn experts_save(
+    project_root: String,
+    draft: ExpertDto,
+    replace: Option<bool>,
+) -> Result<ExpertDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = PathBuf::from(expand_tilde(project_root.trim()));
         if !root.is_dir() {
             return Err("项目文件夹不存在".into());
         }
-        save_expert_at(&root, draft)
+        save_expert_at(&root, draft, replace.unwrap_or(false))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -579,7 +661,9 @@ pub async fn experts_delete(project_root: String, id: String) -> Result<(), Stri
         if !root.is_dir() {
             return Err("项目文件夹不存在".into());
         }
-        delete_expert_at(&root, &id)
+        delete_expert_at(&root, &id)?;
+        // 他那一格的连接绑定一并清掉，免得留在项目登记里没人用
+        crate::projects::clear_agent_binding_slot(&root, &expert_slot_key(&sanitize_expert_id(&id)?))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1076,12 +1160,12 @@ developer_instructions = "指出混杂偏倚与盲法缺失。"
         // 含密钥拒收
         let mut bad = builtin_catalog()[0].clone();
         bad.instructions = "使用 sk-ant-api03-abcdef1234567890secretkey9999".into();
-        assert!(save_expert_at(&d.0, bad).is_err());
+        assert!(save_expert_at(&d.0, bad, false).is_err());
 
         // 顾问强锁 discuss（即便调用方伪填 permission="work"）
         let mut adv = builtin_catalog()[0].clone();
         adv.permission = "work".into();
-        let saved = save_expert_at(&d.0, adv).unwrap();
+        let saved = save_expert_at(&d.0, adv, false).unwrap();
         assert_eq!(saved.permission, "discuss");
         assert!(!expert_can_modify_files(&saved));
 
@@ -1090,13 +1174,61 @@ developer_instructions = "指出混杂偏倚与盲法缺失。"
             let mut e = builtin_catalog()[0].clone();
             e.id = format!("adv-{i}");
             e.name = format!("顾问 {i}");
-            save_expert_at(&d.0, e).unwrap();
+            save_expert_at(&d.0, e, false).unwrap();
         }
         let mut seventh = builtin_catalog()[0].clone();
         seventh.id = "adv-7".into();
         seventh.name = "顾问 7".into();
-        assert!(save_expert_at(&d.0, seventh).is_err(), "每项目最多 6 位专家");
+        assert!(save_expert_at(&d.0, seventh, false).is_err(), "每项目最多 6 位专家");
         assert_eq!(list_experts_at(&d.0).len(), 6);
+    }
+
+    #[test]
+    fn save_refuses_silent_overwrite_unless_editing() {
+        let d = tmp_dir("dup");
+        let mut mine = builtin_catalog()[0].clone();
+        mine.instructions = "我改过的统计口径".into();
+        save_expert_at(&d.0, mine.clone(), false).unwrap();
+
+        // 导入 / 自定义撞上同一个标识：拒收，原文件不动
+        let mut other = builtin_catalog()[0].clone();
+        other.name = "导入的统计专家".into();
+        let err = save_expert_at(&d.0, other.clone(), false).unwrap_err();
+        assert!(err.contains("统计顾问"), "{err}");
+        assert_eq!(list_experts_at(&d.0)[0].instructions, "我改过的统计口径");
+
+        // 编辑（replace）才改写；满 6 位时编辑已有的也不受名额限制
+        for i in 2..=6 {
+            let mut e = builtin_catalog()[0].clone();
+            e.id = format!("adv-{i}");
+            save_expert_at(&d.0, e, false).unwrap();
+        }
+        other.instructions = "编辑后的说明".into();
+        save_expert_at(&d.0, other, true).unwrap();
+        let listed = list_experts_at(&d.0);
+        assert_eq!(listed.len(), 6);
+        assert!(listed.iter().any(|e| e.name == "导入的统计专家" && e.instructions == "编辑后的说明"));
+    }
+
+    #[test]
+    fn builtin_catalog_follows_work_mode() {
+        let coding = builtin_catalog_for("coding");
+        assert!(coding.iter().any(|e| e.name == "代码审查顾问"));
+        assert!(coding.iter().any(|e| e.name == "安全审查顾问"));
+        let office = builtin_catalog_for("office");
+        assert!(office.iter().any(|e| e.name == "文稿把关顾问"));
+        for e in coding.iter().chain(office.iter()) {
+            assert_eq!(e.role, "advisor", "编程、办公的内置都只读：{}", e.name);
+            assert!(sanitize_expert_id(&e.id).is_ok());
+        }
+        let research = builtin_catalog_for("research");
+        assert!(research.iter().any(|e| e.name == "统计顾问"));
+        assert_eq!(builtin_catalog_for("").len(), research.len(), "没写类型按科研给");
+        let mut ids: Vec<String> = coding.iter().chain(office.iter()).chain(research.iter()).map(|e| e.id.clone()).collect();
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "各类型内置标识不重复");
     }
 
     #[test]
@@ -1146,8 +1278,8 @@ developer_instructions = "指出混杂偏倚与盲法缺失。"
         // 2) 只读顾问不能派发动手任务；流程外专家支持单路（上限 1 路）
         let adv = builtin_catalog().into_iter().find(|e| e.role == "advisor").unwrap();
         let spec = builtin_catalog().into_iter().find(|e| e.role == "specialist").unwrap();
-        save_expert_at(&d.0, adv.clone()).unwrap();
-        save_expert_at(&d.0, spec.clone()).unwrap();
+        save_expert_at(&d.0, adv.clone(), false).unwrap();
+        save_expert_at(&d.0, spec.clone(), false).unwrap();
 
         assert!(
             dispatch_specialist_task_at(&d.0, &format!("expert:{}", adv.id), "改文件".into(), "尝试".into(), None).is_err(),

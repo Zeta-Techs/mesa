@@ -1394,8 +1394,8 @@ pub(crate) fn build_meta(
     Ok(meta)
 }
 
-/// 专家说明快照：职责、边界、做法三段（空的不写）
-fn expert_brief(e: &crate::experts::ExpertDto) -> String {
+/// 专家说明快照：职责、边界、做法三段（空的不写）；助手「请某某看看」也用这一份
+pub(crate) fn expert_brief(e: &crate::experts::ExpertDto) -> String {
     let mut s = String::new();
     if !e.summary.trim().is_empty() {
         s.push_str(&format!("职责：{}\n", e.summary.trim()));

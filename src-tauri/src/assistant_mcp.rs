@@ -764,7 +764,8 @@ impl McpSession {
         .map_err(|e| e.to_string())
     }
 
-    /// P4（§26.4 / §26.10）：请顾问或审稿人给只读第二意见，默认优先选与当前助手不同厂商的只读连接
+    /// P4（§26.4 / §26.10）：请顾问或审稿人给只读第二意见。成员页给他指定过能看项目的连接就用那条，
+    /// 没指定再自动挑与当前助手不同厂商的只读连接；点名的专家不在项目里直接报错，不拿审稿人口吻顶替
     fn handle_consult(&self, args: &Value) -> Result<String, String> {
         let question = req_str(args, "question", 1200)?;
         if crate::sessions::redact_sensitive_text(&question) != question {
@@ -773,6 +774,7 @@ impl McpSession {
         let advisor_name = opt_str(args, "advisor", 80).unwrap_or_else(|| "审稿人".into());
         let dry_run = args.get("dryRun").and_then(|v| v.as_bool()).unwrap_or(false);
         let root = Path::new(&self.project_root);
+        let expert = find_consult_expert(&crate::experts::list_experts_at(root), &advisor_name)?;
         let project = crate::workspaces::db()
             .ok()
             .and_then(|c| crate::projects::list_projects_in(&c).ok())
@@ -793,26 +795,32 @@ impl McpSession {
                     .or(p.default_agent.as_deref())
             })
             .unwrap_or("");
-        let (picked, cross_vendor) = pick_cross_vendor_inspect_profile(&profiles, primary_agent);
+        let slot = expert
+            .as_ref()
+            .map(|e| crate::experts::expert_slot_key(&e.id))
+            .unwrap_or_else(|| "reviewer".into());
+        let bound = project.as_ref().and_then(|p| p.task_bindings.get(&slot));
+        let pick = pick_consult_profile(&profiles, primary_agent, bound);
 
         if dry_run {
             return serde_json::to_string_pretty(&json!({
                 "ok": true,
                 "advisor": advisor_name,
-                "crossVendor": cross_vendor,
-                "pickedAgent": picked.map(|p| p.agent.as_str()),
-                "pickedProfile": picked.map(|p| p.name.as_str()),
+                "crossVendor": pick.cross_vendor,
+                "bound": pick.bound,
+                "pickedAgent": pick.profile.map(|p| p.agent.as_str()),
+                "pickedProfile": pick.profile.map(|p| p.name.as_str()),
             }))
             .map_err(|e| e.to_string());
         }
 
-        let Some(profile) = picked else {
+        let Some(profile) = pick.profile else {
             return Err("尚未配置支持只读看项目的连接（Claude Code / Codex / Kimi / Grok），无法发起只读会诊".into());
         };
-        let expert_inst = crate::experts::list_experts_at(root)
-            .into_iter()
-            .find(|e| e.name == advisor_name || e.id == advisor_name)
-            .map(|e| e.instructions)
+        // 与研讨里「以专家身份答」同一份说明（职责、边界、做法），两处口径一致
+        let expert_inst = expert
+            .as_ref()
+            .map(crate::consult::expert_brief)
             .unwrap_or_else(|| "你是本项目的只读审稿人与第二意见顾问，不修改任何文件，逐条给出客观审视意见。".into());
         let prompt = format!(
             "{expert_inst}\n\n严格只读，绝不修改任何文件。\n问题：{question}"
@@ -821,7 +829,7 @@ impl McpSession {
         let raw = crate::ai::ai_inspect_readonly(
             profiles.clone(),
             Some(profile.id.clone()),
-            profile.models.first().cloned(),
+            pick.model.clone(),
             root,
             &[],
             prompt,
@@ -835,7 +843,7 @@ impl McpSession {
             "ok": true,
             "advisor": advisor_name,
             "agent": profile.agent,
-            "crossVendor": cross_vendor,
+            "crossVendor": pick.cross_vendor,
             "costUsd": cost_usd,
             "reply": reply.chars().take(1500).collect::<String>()
         }))
@@ -904,6 +912,66 @@ impl McpSession {
             "message": "已生成管理类文件改动提议卡，尚未落盘，等待用户点击「应用」后写入"
         }))
         .map_err(|e| e.to_string())
+    }
+}
+
+/// 助手「请某某看看」点名的专家：审稿人不查名册；其余按名字或标识找，找不到就报出现有的几位
+pub(crate) fn find_consult_expert(
+    experts: &[crate::experts::ExpertDto],
+    advisor: &str,
+) -> Result<Option<crate::experts::ExpertDto>, String> {
+    let name = advisor.trim();
+    if matches!(name, "审稿人" | "reviewer") {
+        return Ok(None);
+    }
+    if let Some(e) = experts.iter().find(|e| e.name == name || e.id == name) {
+        return Ok(Some(e.clone()));
+    }
+    if experts.is_empty() {
+        return Err(format!("项目里还没有专家，没有「{name}」；可以先请审稿人看，或请用户在成员页添加专家"));
+    }
+    let names: Vec<&str> = experts.iter().map(|e| e.name.as_str()).collect();
+    Err(format!("项目里没有「{name}」，现有的专家：{}", names.join("、")))
+}
+
+pub(crate) struct ConsultPick<'a> {
+    pub profile: Option<&'a crate::profiles::Profile>,
+    pub model: Option<String>,
+    pub cross_vendor: bool,
+    /// 用的是成员页给他指定的那条
+    pub bound: bool,
+}
+
+/// 只读第二意见用哪条连接：成员页指定的、还在且能看项目的优先；否则跨厂商自动挑
+pub(crate) fn pick_consult_profile<'a>(
+    profiles: &'a [crate::profiles::Profile],
+    primary_agent: &str,
+    bound: Option<&crate::projects::ProjectAgentBinding>,
+) -> ConsultPick<'a> {
+    if let Some(b) = bound {
+        if let Some(p) = profiles
+            .iter()
+            .find(|p| p.id == b.profile && crate::consult::INSPECT_AGENTS.contains(&p.agent.as_str()))
+        {
+            let model = b
+                .model
+                .clone()
+                .filter(|m| p.models.iter().any(|x| x == m))
+                .or_else(|| p.models.first().cloned());
+            return ConsultPick {
+                profile: Some(p),
+                model,
+                cross_vendor: !primary_agent.is_empty() && p.agent != primary_agent,
+                bound: true,
+            };
+        }
+    }
+    let (picked, cross_vendor) = pick_cross_vendor_inspect_profile(profiles, primary_agent);
+    ConsultPick {
+        profile: picked,
+        model: picked.and_then(|p| p.models.first().cloned()),
+        cross_vendor,
+        bound: false,
     }
 }
 
@@ -1613,6 +1681,41 @@ mod tests {
         let (picked2, cross2) = pick_cross_vendor_inspect_profile(&only_claude, "claude-code");
         assert!(!cross2, "无其他只读厂商时回落同家只读连接（绝不挑 qwen）");
         assert_eq!(picked2.unwrap().agent, "claude-code");
+
+        // 成员页给专家指定过能看项目的连接：优先用它（模型按指定的）；指定的不能看项目就回到自动挑
+        let mut kimi = make_p("p4", "kimi");
+        kimi.models = vec!["k1".into(), "k2".into()];
+        let list2 = vec![make_p("p1", "claude-code"), make_p("p2", "codex"), make_p("p3", "qwen"), kimi];
+        let bound = crate::projects::ProjectAgentBinding { profile: "p4".into(), model: Some("k2".into()), ..Default::default() };
+        let pick = pick_consult_profile(&list2, "claude-code", Some(&bound));
+        assert!(pick.bound);
+        assert_eq!(pick.profile.unwrap().agent, "kimi");
+        assert_eq!(pick.model.as_deref(), Some("k2"));
+        let not_inspect = crate::projects::ProjectAgentBinding { profile: "p3".into(), ..Default::default() };
+        let pick2 = pick_consult_profile(&list2, "claude-code", Some(&not_inspect));
+        assert!(!pick2.bound, "指定的那家看不了项目就不用它");
+        assert_eq!(pick2.profile.unwrap().agent, "codex");
+
+        // 点名专家：审稿人不查名册；名册里没有就报现有几位，不拿审稿人口吻顶替
+        let expert = |id: &str, name: &str| crate::experts::ExpertDto {
+            id: id.into(),
+            name: name.into(),
+            role: "advisor".into(),
+            permission: "discuss".into(),
+            summary: String::new(),
+            boundary: String::new(),
+            deliver: String::new(),
+            scope_dirs: vec![],
+            instructions: "x".into(),
+            builtin: false,
+            rel_path: None,
+        };
+        let roster = vec![expert("stat-advisor", "统计顾问")];
+        assert!(find_consult_expert(&roster, "审稿人").unwrap().is_none());
+        assert_eq!(find_consult_expert(&roster, "stat-advisor").unwrap().unwrap().name, "统计顾问");
+        let err = find_consult_expert(&roster, "作图顾问").unwrap_err();
+        assert!(err.contains("统计顾问"), "{err}");
+        assert!(find_consult_expert(&[], "作图顾问").unwrap_err().contains("还没有专家"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
