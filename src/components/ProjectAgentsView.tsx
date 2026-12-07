@@ -954,7 +954,9 @@ export default function ProjectAgentsView({
               presetMode="assistant"
               note="推荐 Claude Code / Codex：能直接查项目文件和进度；其余按项目摘要作答"
               disabled={saving}
-              onPick={(pid, mid) => void saveSlotBinding(ASSISTANT_BINDING_SLOT, pid, mid)}
+              onPick={(pid, mid, eff) =>
+                void saveSlotBinding(ASSISTANT_BINDING_SLOT, pid, mid, eff, null)
+              }
               onClear={() => void saveSlotBinding(ASSISTANT_BINDING_SLOT, "", "")}
               onAdd={() => setPage("profiles")}
             />

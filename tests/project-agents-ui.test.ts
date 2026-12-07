@@ -526,6 +526,24 @@ test("专属绑定筛选面板：按 Agent→连接→模型分层选择，并�
     assert.match(assistantDialog.textContent!, /固定只读核查/);
     assert.match(assistantDialog.textContent!, /思考强度预设/);
     assert.ok(!assistantDialog.textContent!.includes("帮我批准"));
+    const assistantHighBtn = Array.from(assistantDialog.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "high",
+    )!;
+    await view.act(async () => assistantHighBtn.click());
+    assert.deepEqual(
+      view.calls.filter((c) => c.command === "set_project_agent_binding").at(-1)?.args,
+      {
+        projectRoot: "/project",
+        slot: "assistant",
+        profileId: "codex-a",
+        model: "gpt-6-astra",
+        effort: "high",
+        permissionTier: null,
+      },
+      "项目助手卡切换思考强度必须把 effort 透传保存，不能静默丢掉",
+    );
+    const assistantTrigger = view.button("更换 项目助手 的项目连接");
+    assert.match(assistantTrigger.textContent!, /high/);
 
     await view.click("更换 综述大纲 的项目连接");
     const stepDialog = view.host.querySelector('[role="dialog"][aria-label="综述大纲 的项目连接"]')!;
