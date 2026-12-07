@@ -1904,6 +1904,62 @@ fn cache_savings_priced_only_skips_official() {
     // gpt-5 输入 1.25 / MTok，省 90% → 1.125；未计价与官方不计入
     let saved = stats.cards.cache_savings_usd.unwrap();
     assert!((saved - 1.125).abs() < 1e-9, "{saved}");
+    // 含官方订阅口径同时计入官方行的缓存读节省（2 × 1.125 = 2.25）
+    let saved_all = stats.cards.cache_savings_all_usd.unwrap();
+    assert!((saved_all - 2.25).abs() < 1e-9, "{saved_all}");
+}
+
+#[test]
+fn usage_quarter_cutoff_and_agent_project_filtering() {
+    let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+    assert_eq!(cutoff_day_from("quarter", today).as_deref(), Some("2026-09-09"));
+    assert_eq!(cutoff_day_from("90d", today).as_deref(), Some("2026-09-09"));
+
+    let table = load_pricing(None);
+    let rows = vec![
+        (
+            "2026-12-06".to_string(),
+            "claude-code".to_string(),
+            "claude-sonnet-4".to_string(),
+            "/proj/a".to_string(),
+            "s1".to_string(),
+            1000,
+            500,
+            4000,
+            200,
+            "cli".to_string(),
+            false,
+            String::new(),
+            false,
+            0,
+        ),
+        (
+            "2026-12-07".to_string(),
+            "codex".to_string(),
+            "gpt-5".to_string(),
+            "/proj/b".to_string(),
+            "s2".to_string(),
+            2000,
+            800,
+            1000,
+            0,
+            "cli".to_string(),
+            false,
+            String::new(),
+            true,
+            0,
+        ),
+    ];
+    let filtered = build_stats_filtered(rows, &table, 7.2, Some("codex"), None);
+    assert_eq!(filtered.available_agents.len(), 2);
+    assert_eq!(filtered.available_projects.len(), 2);
+    assert_eq!(filtered.by_agent.len(), 1);
+    assert_eq!(filtered.by_agent[0].agent, "codex");
+    assert_eq!(filtered.by_agent[0].sessions, 1);
+    assert_eq!(filtered.daily.len(), 1);
+    assert_eq!(filtered.daily[0].cache_read, 1000);
+    assert_eq!(filtered.daily_by_agent.len(), 1);
+    assert_eq!(filtered.daily_by_agent[0].total_tokens, 3800);
 }
 
 #[test]

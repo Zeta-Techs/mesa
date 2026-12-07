@@ -1382,6 +1382,8 @@ export interface UsageCardsDto {
   costPartial: boolean;
   /** 计费范围内已计价模型的缓存读相对全价输入省下的钱；无定价缓存为 null */
   cacheSavingsUsd: number | null;
+  /** 含官方订阅在内的全部非内部用量按官方价推算的缓存节省金额；无定价缓存为 null */
+  cacheSavingsAllUsd?: number | null;
   /** 官方账号（订阅制）用量的 token 量：单列展示，不计入费用 */
   officialTokens: number;
   /** 内部活动（无头 AI / 定时巡检）的 token 量：单列展示，不计入费用 */
@@ -1491,6 +1493,9 @@ export interface UsageActivityAgentsDto {
 export interface AgentUsageDto {
   agent: string;
   tokens: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  sessions?: number;
   costUsd: number | null;
   costPartial: boolean;
   /** 统计范围内该 Agent 用过的不同模型数 */
@@ -1545,13 +1550,27 @@ export interface UsageDayDto {
   day: string;
   input: number;
   output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  sessions?: number;
   costUsd: number | null;
   costPartial: boolean;
+}
+
+export interface UsageDailyAgentPointDto {
+  day: string;
+  agent: string;
+  tokens: number;
+  totalTokens: number;
+  costUsd: number;
 }
 
 export interface UsageStatsDto {
   cards: UsageCardsDto;
   daily: UsageDayDto[];
+  dailyByAgent?: UsageDailyAgentPointDto[];
+  availableAgents?: string[];
+  availableProjects?: string[];
   byAgent: AgentUsageDto[];
   byProject: ProjectUsageDto[];
   byModel: ModelUsageDto[];

@@ -82,6 +82,11 @@ import {
   toTsv,
   visibleDistRows,
 } from "../usage-dist";
+import {
+  effectiveCacheSavings,
+  projectFilterLabel,
+  tokenCompositionSegments,
+} from "../usage-analytics";
 import AgentIcon from "../components/AgentIcon";
 import VendorIcon from "../components/VendorIcon";
 import { vendorForGateway, vendorForPlanProvider, type VendorId } from "../vendor-icon";
@@ -95,6 +100,7 @@ import {
   PageFrame,
   PageHeader,
   PageToolbar,
+  compactFieldClass,
   paneOutlineButtonClass,
   compactPrimaryActionClass,
   ghostActionClass,
@@ -106,7 +112,7 @@ import {
 import type { WeekOverWeek } from "../stats-insight";
 import { pollEvery } from "../polling";
 
-type Range = "today" | "week" | "month" | "all";
+type Range = "today" | "week" | "month" | "quarter" | "all";
 type DistView = "sessions" | "agent" | "project" | "gateway" | "task" | "model";
 type ChartMetric = "cost" | "tokens";
 
@@ -168,6 +174,7 @@ const RANGES: { id: Range; label: string }[] = [
   { id: "today", label: "今日" },
   { id: "week", label: "近 7 天" },
   { id: "month", label: "近 30 天" },
+  { id: "quarter", label: "近 90 天" },
   { id: "all", label: "全部" },
 ];
 
@@ -332,33 +339,28 @@ function PlanWindowBlock({
     .join(" · ");
   const fill = remainPct;
   const caption = planWindowCaption(win.window);
-  const spentHatchStyle: React.CSSProperties = {
-    backgroundImage:
-      "repeating-linear-gradient(-45deg, transparent 0 4px, color-mix(in srgb, var(--color-l4) 16%, transparent) 4px 7px)",
-  };
 
   if (!primary) {
-    // 次级窗口：一行说完「哪个窗口 / 还剩多少（带时间进度竖线）/ 何时重置」。
+    // 次级窗口：保持 Mesa 极简细条，仅在轨道上叠加一根极轻的时间刻度线
     return (
       <div className="flex items-center gap-2.5" title={pace?.title}>
         <span className="w-24 max-w-24 shrink-0 truncate text-xs text-l3">{caption}</span>
-        <div
-          className="relative h-2 min-w-0 flex-1 overflow-hidden rounded bg-l4/15"
-          style={spentHatchStyle}
-        >
-          <div
-            className={`h-full rounded ${fill > 0 ? bar : ""}`}
-            style={{ width: `${fill}%` }}
-          />
-          {pace && (
+        <span className="min-w-0 flex-1">
+          <span className="relative block h-1.5 rounded bg-l4/20">
             <span
-              aria-hidden="true"
-              title={pace.title}
-              style={{ left: `${pace.expectedRemainPct}%` }}
-              className="pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2 bg-l1/85 shadow-[0_0_0_1px_var(--color-canvas)]"
+              className={`block h-full rounded ${fill > 0 ? bar : ""}`}
+              style={{ width: `${fill}%` }}
             />
-          )}
-        </div>
+            {pace && (
+              <span
+                aria-hidden="true"
+                title={pace.title}
+                style={{ left: `${pace.expectedRemainPct}%` }}
+                className="pointer-events-none absolute -top-0.5 bottom-[-2px] w-[1.5px] -translate-x-1/2 rounded-full bg-l2/80"
+              />
+            )}
+          </span>
+        </span>
         <span className={`min-w-8 shrink-0 whitespace-nowrap text-xs tabular-nums ${text}`}>
           {shownPct}%
         </span>
@@ -374,26 +376,9 @@ function PlanWindowBlock({
     );
   }
 
-  const pacePillCls =
-    pace?.state === "fast"
-      ? "bg-warn text-warn-text"
-      : pace?.state === "comfortable"
-        ? "bg-ok text-ok-text"
-        : "bg-inset text-l3";
-
   return (
     <div>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium tracking-wider text-l3">{caption}</span>
-        {pace && (
-          <span
-            className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-micro font-medium ${pacePillCls}`}
-            title={pace.title}
-          >
-            {pace.label}
-          </span>
-        )}
-      </div>
+      <div className="text-xs font-medium tracking-wider text-l3">{caption}</div>
       <div className="mt-0.5 flex flex-col gap-2">
         <div className="flex items-baseline gap-2">
           <span className={`text-2xl font-semibold tracking-tight tabular-nums ${text}`}>
@@ -402,33 +387,29 @@ function PlanWindowBlock({
           </span>
           {abs && <span className="text-xs tabular-nums text-l3">{abs}</span>}
         </div>
-        <div
-          className="relative h-5 overflow-hidden rounded-md bg-l4/15"
-          style={spentHatchStyle}
-          title={remainTitle}
-        >
+        <div className="relative h-2 rounded bg-l4/20" title={remainTitle}>
           <div
-            className={`h-full rounded-md transition-[width] duration-300 ${fill > 0 ? bar : ""}`}
+            className={`h-full rounded ${fill > 0 ? bar : ""}`}
             style={{ width: `${fill}%` }}
           />
           {pace && (
             <span
               aria-hidden="true"
               style={{ left: `${pace.expectedRemainPct}%` }}
-              className="pointer-events-none absolute inset-y-0.5 w-[2px] -translate-x-1/2 rounded-full bg-l1/90 shadow-[0_0_0_1px_var(--color-canvas)]"
+              className="pointer-events-none absolute -top-0.5 bottom-[-2px] w-[1.5px] -translate-x-1/2 rounded-full bg-l1/80"
             />
           )}
-          {remain && (
-            <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded bg-canvas/85 px-1.5 py-px font-mono text-micro tabular-nums text-l2 backdrop-blur-[2px]">
-              ↻ {remain.replace(/^还有\s*/, "")}
-            </span>
+        </div>
+        {/* 倒计时保持在条下方安静展示；仅在消耗快于时间进度时附一句轻提醒，正常/充裕不抢戏 */}
+        <div
+          className={`flex flex-wrap items-center gap-x-2 text-micro ${remain ? "text-l3" : "text-l4"}`}
+          title={remainTitle}
+        >
+          <span>{remain ?? "暂无重置时间"}</span>
+          {pace?.state === "fast" && (
+            <span className="text-warn-text">· {pace.label}</span>
           )}
         </div>
-        {!remain && (
-          <div className="text-micro text-l4" title={remainTitle}>
-            暂无重置时间
-          </div>
-        )}
       </div>
     </div>
   );
@@ -1970,6 +1951,8 @@ export default function StatsPage({ visible }: { visible: boolean }) {
   const sessions = useAppStore((s) => s.sessions);
   const loadSessions = useAppStore((s) => s.loadSessions);
   const [range, setRange] = useState<Range>("week");
+  const [filterAgent, setFilterAgent] = useState<string>("");
+  const [filterProject, setFilterProject] = useState<string>("");
   const [view, setView] = useState<DistView>(() =>
     sessionStorage.getItem("ccode.statsGateway") ? "gateway" : "sessions",
   );
@@ -2198,12 +2181,16 @@ export default function StatsPage({ visible }: { visible: boolean }) {
   // 并发守卫：快速切换范围时旧响应不得覆盖新范围
   const loadSeq = useRef(0);
 
-  async function load(r: Range) {
+  async function load(r: Range, agent = filterAgent, project = filterProject) {
     const seq = ++loadSeq.current;
     setLoading(true);
     try {
       const [res, gw, tr, top] = await Promise.all([
-        invoke<UsageStatsDto>("get_usage_stats", { range: r }),
+        invoke<UsageStatsDto>("get_usage_stats", {
+          range: r,
+          agent: agent || null,
+          project: project || null,
+        }),
         invoke<GatewayUsageRow[]>("usage_by_gateway", { range: r })
           .then((value) => ({ value, failed: false }))
           .catch(() => ({ value: [] as GatewayUsageRow[], failed: true })),
@@ -2277,14 +2264,14 @@ export default function StatsPage({ visible }: { visible: boolean }) {
 
   useEffect(() => {
     if (visible) {
-      void load(range);
+      void load(range, filterAgent, filterProject);
       setSessionsLoadError(null);
       void loadSessions().catch((reason) => {
         setSessionsLoadError(`会话明细加载失败：${String(reason)}`);
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, range]);
+  }, [visible, range, filterAgent, filterProject]);
 
   /** 重建用量索引后再拉取统计；顺带强制重查两张余额卡——页级「刷新」不该只刷费用 */
   async function onRebuild() {
@@ -2445,7 +2432,13 @@ export default function StatsPage({ visible }: { visible: boolean }) {
       return stats.byAgent.map((a) => ({
         key: `${a.agent}-${a.official}`,
         name: agentLabel(a.agent),
-        meta: `${a.modelCount} 个模型${a.official ? " · 订阅" : ""}`,
+        meta: [
+          a.sessions && a.sessions > 0 ? `${a.sessions} 次对话` : null,
+          `${a.modelCount} 个模型`,
+          a.official ? "订阅" : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
         leading: <AgentIcon agent={a.agent} label={agentLabel(a.agent)} size={14} />,
         dot: agentBrand(a.agent),
         share: shareOf(a.tokens, totalAgentTokens),
@@ -2587,6 +2580,48 @@ export default function StatsPage({ visible }: { visible: boolean }) {
       />
       <PageToolbar>
         <SegTabs variant="boxed" items={RANGES} value={range} onChange={setRange} />
+        {((stats?.availableAgents?.length ?? 0) > 1 || filterAgent) && (
+          <select
+            value={filterAgent}
+            onChange={(e) => setFilterAgent(e.target.value)}
+            aria-label="按 Agent 筛选用量"
+            className={`${compactFieldClass} h-7 max-w-[9.5rem] py-0 text-xs`}
+          >
+            <option value="">全部 Agent</option>
+            {(stats?.availableAgents ?? []).map((ag) => (
+              <option key={ag} value={ag}>
+                {agentLabel(ag)}
+              </option>
+            ))}
+          </select>
+        )}
+        {((stats?.availableProjects?.length ?? 0) > 1 || filterProject) && (
+          <select
+            value={filterProject}
+            onChange={(e) => setFilterProject(e.target.value)}
+            aria-label="按项目筛选用量"
+            className={`${compactFieldClass} h-7 max-w-[11rem] py-0 text-xs`}
+          >
+            <option value="">全部项目</option>
+            {(stats?.availableProjects ?? []).map((p) => (
+              <option key={p} value={p}>
+                {projectFilterLabel(p)}
+              </option>
+            ))}
+          </select>
+        )}
+        {(filterAgent || filterProject) && (
+          <button
+            type="button"
+            onClick={() => {
+              setFilterAgent("");
+              setFilterProject("");
+            }}
+            className={ghostActionClass}
+          >
+            清除筛选
+          </button>
+        )}
         <div className="ml-auto flex flex-wrap items-center gap-3">
           {/* 切换范围时保留旧数据，仅局部提示加载，骨架只用于首载 */}
           {loading && stats !== null && (
@@ -2753,6 +2788,21 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                     title={`Mesa 内部 AI：${stats.cards.internalTokens.toLocaleString("en-US")} tokens（不计入费用）`}
                   />
                 )}
+                {(() => {
+                  const saved = effectiveCacheSavings(stats.cards);
+                  if (!saved) return null;
+                  return (
+                    <StatCell
+                      label="缓存节省"
+                      value={fmtCost(saved.usd, currency, rate, false)}
+                      title={
+                        saved.includesOfficial
+                          ? "按各家官方标价推算：提示词缓存命中相比全价输入累计省下的等效费用（含官方订阅会话）"
+                          : "提示词缓存命中相比全价输入累计省下的估算费用"
+                      }
+                    />
+                  );
+                })()}
               </dl>
             </section>
             <section className="ccode-well ccode-card flex flex-col p-4" aria-label="tokens">
@@ -2816,6 +2866,54 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                         title={`缓存写：${stats.cards.cacheWrite.toLocaleString("en-US")} tokens`}
                       />
                     </dl>
+                    {(() => {
+                      const comp = tokenCompositionSegments({
+                        input: stats.cards.input,
+                        cacheRead: stats.cards.cacheRead,
+                        cacheWrite: stats.cards.cacheWrite,
+                        output: stats.cards.output,
+                      });
+                      if (comp.total <= 0) return null;
+                      const colorOf: Record<string, string> = {
+                        input: "bg-cta",
+                        cacheRead: "bg-ok-text/75",
+                        cacheWrite: "bg-l3/50",
+                        output: "bg-l1/65",
+                      };
+                      return (
+                        <div className="mt-3 space-y-1.5">
+                          <div
+                            className="flex h-1.5 w-full overflow-hidden rounded-full bg-l4/15"
+                            aria-label="按类型统计的 Token 构成"
+                          >
+                            {comp.segments.map((seg) =>
+                              seg.tokens > 0 ? (
+                                <span
+                                  key={seg.kind}
+                                  style={{ width: `${seg.widthPct}%` }}
+                                  className={`${colorOf[seg.kind]} transition-[width]`}
+                                  title={`${seg.label}：${seg.tokens.toLocaleString("en-US")} tokens（${seg.pct.toFixed(1)}%）`}
+                                />
+                              ) : null,
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-l4">
+                            {comp.segments.map((seg) =>
+                              seg.tokens > 0 ? (
+                                <span key={seg.kind} className="inline-flex items-center gap-1 tabular-nums">
+                                  <span
+                                    aria-hidden="true"
+                                    className={`size-1.5 rounded-full ${colorOf[seg.kind]}`}
+                                  />
+                                  <span>{seg.label}</span>
+                                  <span>{seg.pct >= 1 ? `${Math.round(seg.pct)}%` : "<1%"}</span>
+                                </span>
+                              ) : null,
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </>
                 );
               })()}

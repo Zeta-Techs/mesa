@@ -2318,9 +2318,10 @@ fn each_day(from: NaiveDate, to: NaiveDate) -> Vec<String> {
 
 fn cutoff_day_from(range: &str, today: NaiveDate) -> Option<String> {
     let days_back = match range {
-        "today" => 0,
+        "today" | "24h" => 0,
         "week" => 6,
         "month" => 29,
+        "quarter" | "90d" => 89,
         _ => return None, // "all" 不过滤
     };
     today
@@ -2394,7 +2395,45 @@ type StoredUsageRow = (
     i64,    // cache_write_1h：cache_write 里的 1 小时缓存部分
 );
 
+#[cfg(test)]
 fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64) -> UsageStatsDto {
+    build_stats_filtered(rows, table, rate_usd_cny, None, None)
+}
+
+fn build_stats_filtered(
+    rows: Vec<StoredUsageRow>,
+    table: &PriceChain,
+    rate_usd_cny: f64,
+    agent_filter: Option<&str>,
+    project_filter: Option<&str>,
+) -> UsageStatsDto {
+    // 筛选前先统计本时间范围内出现过的全部 Agent 与项目，确保下拉框在筛选后仍可随时切换
+    let mut avail_agent_totals: HashMap<String, u64> = HashMap::new();
+    let mut avail_proj_totals: HashMap<String, u64> = HashMap::new();
+    for (_, agent, _, project, _, i, o, cr, cw, _, internal, _, _, _) in &rows {
+        let vol = (*i + *o + *cr + *cw).max(0) as u64;
+        if !agent.is_empty() {
+            *avail_agent_totals.entry(agent.clone()).or_default() += vol;
+        }
+        if !*internal && !project.is_empty() {
+            *avail_proj_totals.entry(project.clone()).or_default() += vol;
+        }
+    }
+    let mut available_agents: Vec<(String, u64)> = avail_agent_totals.into_iter().collect();
+    available_agents.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let available_agents: Vec<String> = available_agents.into_iter().map(|(k, _)| k).collect();
+
+    let mut available_projects: Vec<(String, u64)> = avail_proj_totals.into_iter().collect();
+    available_projects.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let available_projects: Vec<String> = available_projects
+        .into_iter()
+        .take(LIST_CAP)
+        .map(|(k, _)| k)
+        .collect();
+
+    let agent_filter = agent_filter.map(str::trim).filter(|s| !s.is_empty());
+    let project_filter = project_filter.map(str::trim).filter(|s| !s.is_empty());
+
     let mut cards = Bucket::default();
     // 计费范围：官方账号（订阅制）与内部活动不按量计费，总额/趋势/榜单同一口径；
     // 它们的 token 量单列展示（official_tokens/internal_tokens），不进费用
@@ -2403,6 +2442,8 @@ fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64)
     let mut internal_tokens = 0u64;
     let mut cache_savings = 0.0;
     let mut cache_savings_any = false;
+    let mut cache_savings_all = 0.0;
+    let mut cache_savings_all_any = false;
     // (agent, official)：官方账号用量与 API 用量分桶，费用栏分别显示「订阅」与估算金额
     let mut by_agent: HashMap<(String, bool), Bucket> = HashMap::new();
     let mut by_project: HashMap<(String, String, bool, bool), Bucket> = HashMap::new();
@@ -2414,9 +2455,22 @@ fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64)
     let mut by_day: std::collections::BTreeMap<String, Bucket> = Default::default();
     // 每天的可计费桶：token 趋势展示全部用量，费用与总额共用同一计费范围
     let mut by_day_billed: std::collections::BTreeMap<String, Bucket> = Default::default();
+    // 按 (天, agent) 聚合的非内部桶，供前端绘制各家分色多折线趋势图
+    let mut by_day_agent: std::collections::BTreeMap<(String, String), (Bucket, Bucket)> =
+        Default::default();
     for (_day, agent, model, project, sid, i, o, cr, cw, source, internal, workspace, official, cw1h) in
         rows
     {
+        if let Some(af) = agent_filter {
+            if agent != af {
+                continue;
+            }
+        }
+        if let Some(pf) = project_filter {
+            if !crate::paths::same_path(&project, pf) && project != pf {
+                continue;
+            }
+        }
         let acc = TokenAcc {
             input: i as u64,
             output: o as u64,
@@ -2427,13 +2481,19 @@ fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64)
         cards.add(&model, &sid, acc);
         if internal {
             internal_tokens += acc.input + acc.output;
-        } else if official {
-            official_tokens += acc.input + acc.output;
         } else {
-            billed.add(&model, &sid, acc);
             if let Some(saved) = cache_savings_usd(&model, acc.cache_read, table) {
-                cache_savings += saved;
-                cache_savings_any = true;
+                cache_savings_all += saved;
+                cache_savings_all_any = true;
+                if !official {
+                    cache_savings += saved;
+                    cache_savings_any = true;
+                }
+            }
+            if official {
+                official_tokens += acc.input + acc.output;
+            } else {
+                billed.add(&model, &sid, acc);
             }
         }
         if !_day.is_empty() {
@@ -2441,6 +2501,15 @@ fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64)
                 .entry(_day.clone())
                 .or_default()
                 .add(&model, &sid, acc);
+            if !internal {
+                let pair = by_day_agent
+                    .entry((_day.clone(), agent.clone()))
+                    .or_default();
+                pair.0.add(&model, &sid, acc);
+                if !official {
+                    pair.1.add(&model, &sid, acc);
+                }
+            }
             if !official && !internal {
                 by_day_billed
                     .entry(_day)
@@ -2474,6 +2543,9 @@ fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64)
             let (cost_usd, cost_partial) = b.cost(table);
             UsageAgentRowDto {
                 tokens: total(&b),
+                cache_read: b.tokens.cache_read,
+                cache_write: b.tokens.cache_write,
+                sessions: b.sessions.len() as u64,
                 cost_usd,
                 cost_partial,
                 agent,
@@ -2555,6 +2627,9 @@ fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64)
                 day,
                 input: b.tokens.input,
                 output: b.tokens.output,
+                cache_read: b.tokens.cache_read,
+                cache_write: b.tokens.cache_write,
+                sessions: b.sessions.len() as u64,
                 // 与 usage_trend 同口径：当天无可计费行记 0；有可计费行但全未计价保持 None（~）
                 cost_usd: if day_billed.by_model.is_empty() {
                     Some(0.0)
@@ -2565,9 +2640,28 @@ fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64)
             }
         })
         .collect();
+    let daily_by_agent: Vec<UsageDailyAgentPointDto> = by_day_agent
+        .into_iter()
+        .map(|((day, agent), (all_b, billed_b))| {
+            let (cost_usd, _) = billed_b.cost(table);
+            UsageDailyAgentPointDto {
+                day,
+                agent,
+                tokens: all_b.tokens.input + all_b.tokens.output,
+                total_tokens: all_b.tokens.input
+                    + all_b.tokens.output
+                    + all_b.tokens.cache_read
+                    + all_b.tokens.cache_write,
+                cost_usd: cost_usd.unwrap_or(0.0),
+            }
+        })
+        .collect();
     let (cards_cost, cards_partial) = billed.cost(table);
     UsageStatsDto {
         daily,
+        daily_by_agent,
+        available_agents,
+        available_projects,
         cards: UsageCardsDto {
             input: cards.tokens.input,
             output: cards.tokens.output,
@@ -2578,6 +2672,11 @@ fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64)
             cost_partial: cards_partial,
             cache_savings_usd: if cache_savings_any {
                 Some(cache_savings)
+            } else {
+                None
+            },
+            cache_savings_all_usd: if cache_savings_all_any {
+                Some(cache_savings_all)
             } else {
                 None
             },
@@ -2592,7 +2691,11 @@ fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64)
     }
 }
 
-fn query_stats(range: &str) -> Result<UsageStatsDto, String> {
+fn query_stats(
+    range: &str,
+    agent: Option<&str>,
+    project: Option<&str>,
+) -> Result<UsageStatsDto, String> {
     let conn = usage_db()?;
     let (sql, cutoff) = match cutoff_day(range) {
         Some(c) => (
@@ -2642,10 +2745,12 @@ fn query_stats(range: &str) -> Result<UsageStatsDto, String> {
     };
     let pricing_path = crate::dirs::config_dir().map(|d| d.join("ccode").join("pricing.json"));
     let table = load_pricing(pricing_path.as_deref());
-    Ok(build_stats(
+    Ok(build_stats_filtered(
         rows,
         &table,
         load_rate(pricing_path.as_deref()),
+        agent,
+        project,
     ))
 }
 
@@ -2665,8 +2770,23 @@ pub struct UsageDayRowDto {
     pub day: String,
     pub input: u64,
     pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub sessions: u64,
     pub cost_usd: Option<f64>,
     pub cost_partial: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageDailyAgentPointDto {
+    pub day: String,
+    pub agent: String,
+    /// 输入 + 输出
+    pub tokens: u64,
+    /// 四类合计（输入 + 输出 + 缓存读 + 缓存写）
+    pub total_tokens: u64,
+    pub cost_usd: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2683,6 +2803,8 @@ pub struct UsageCardsDto {
     pub cost_partial: bool,
     /// 计费范围内已计价模型的缓存读相对全价输入省下的钱；无定价缓存为 None
     pub cache_savings_usd: Option<f64>,
+    /// 含官方订阅在内的全部非内部用量按官方价推算的缓存节省金额；无定价缓存为 None
+    pub cache_savings_all_usd: Option<f64>,
     /// 官方账号（订阅制）用量的 token 量（输入+输出）：单列展示，不计入费用
     pub official_tokens: u64,
     /// 内部活动（无头 AI / 定时巡检）的 token 量（输入+输出）：单列展示，不计入费用
@@ -2694,6 +2816,9 @@ pub struct UsageCardsDto {
 pub struct UsageAgentRowDto {
     pub agent: String,
     pub tokens: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub sessions: u64,
     pub cost_usd: Option<f64>,
     pub cost_partial: bool,
     /// 该 agent 在统计范围内使用过的不同模型数
@@ -2753,6 +2878,12 @@ pub struct UsageStatsDto {
     pub cards: UsageCardsDto,
     /// 按天的 token 与费用（升序）：统计页趋势线用；区间总数看不出周比周的变化
     pub daily: Vec<UsageDayRowDto>,
+    /// 按（天，Agent）拆分的非内部趋势点，供各家分色多折线图使用
+    pub daily_by_agent: Vec<UsageDailyAgentPointDto>,
+    /// 筛选前本时间范围内出现过的全部 Agent 列表（总量降序）
+    pub available_agents: Vec<String>,
+    /// 筛选前本时间范围内出现过的全部项目路径列表（总量降序）
+    pub available_projects: Vec<String>,
     pub by_agent: Vec<UsageAgentRowDto>,
     pub by_project: Vec<UsageProjectRowDto>,
     pub by_model: Vec<UsageModelRowDto>,
@@ -2862,7 +2993,11 @@ pub async fn session_usage(agent: String, session_id: String) -> Result<SessionU
 }
 
 #[tauri::command]
-pub async fn get_usage_stats(range: String) -> Result<UsageStatsDto, String> {
+pub async fn get_usage_stats(
+    range: String,
+    agent: Option<String>,
+    project: Option<String>,
+) -> Result<UsageStatsDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // 首次使用自动建索引，页面无需手动触发
         let first_run = usage_db()
@@ -2871,7 +3006,7 @@ pub async fn get_usage_stats(range: String) -> Result<UsageStatsDto, String> {
         if first_run {
             rebuild_locked()?;
         }
-        query_stats(&range)
+        query_stats(&range, agent.as_deref(), project.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
