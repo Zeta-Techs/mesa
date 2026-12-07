@@ -270,7 +270,7 @@ export default function ReviewerGroupPanel({
                       <div className="min-w-0 flex-1">
                         {f.priority && (
                           <span
-                            className={`mr-1.5 inline-block rounded px-1 py-0.5 font-mono text-[10px] font-medium ${
+                            className={`mr-1.5 inline-block rounded px-1 py-0.5 font-mono text-micro font-medium ${
                               f.priority === "P0"
                                 ? "bg-err-text/15 text-err-text"
                                 : f.priority === "P1"

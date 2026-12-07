@@ -1169,7 +1169,7 @@ export default function ConsultView({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
-                        className={`rounded px-1 py-0.5 font-mono text-[10px] font-medium ${
+                        className={`rounded px-1 py-0.5 font-mono text-micro font-medium ${
                           it.level === "P0"
                             ? "bg-err-text/15 text-err-text"
                             : it.level === "P1"
