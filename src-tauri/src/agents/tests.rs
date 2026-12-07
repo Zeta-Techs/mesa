@@ -4685,3 +4685,22 @@ fn runtime_overrides_apply_home_dir_and_extra_args_and_fail_loud_on_missing_bina
     assert!(exp.home_dir.is_none());
     assert_eq!(exp.extra_args, vec!["--verbose", "--sandbox", "read-only"]);
 }
+
+#[test]
+fn codebuddy_official_injects_effort_flag_only_for_official_account() {
+    let mut official = profile("codebuddy", None);
+    official.account_type = crate::profiles::AccountType::Official;
+    official.models = vec!["glm-5.3".into()];
+    official.request_policy.reasoning_effort = Some("xhigh".into());
+
+    let plan = launch_plan(&official, None, Some("glm-5.3")).unwrap();
+    let eff_idx = plan.args.iter().position(|a| a == "--effort").expect("官方账号应传 --effort");
+    assert_eq!(plan.args.get(eff_idx + 1).map(String::as_str), Some("xhigh"));
+
+    let mut api = profile("codebuddy", Some("https://relay.example.com"));
+    api.models = vec!["glm-5.3".into()];
+    api.request_policy.reasoning_effort = Some("xhigh".into());
+    crate::combo::apply_to_profile(&mut api, Some("glm-5.3"));
+    let api_plan = launch_plan(&api, Some("sk-test".into()), Some("glm-5.3")).unwrap();
+    assert!(!api_plan.args.iter().any(|a| a == "--effort"), "第三方中转不注入 --effort");
+}

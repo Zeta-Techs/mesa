@@ -75,6 +75,9 @@ export const SWITCH_PERSISTS: Record<string, { model?: boolean; effort?: boolean
   // Antigravity CLI 1.5.8 沙箱实测：/model 与 /effort 会把选择写进 ~/.gemini/antigravity-cli/settings.json，
   // 且自定义模型（mesa/<id>）的 /effort 不可调，Mesa 内部统一走重开接回（不改全局配置、内置与自定义模型都可换档）
   agy: { model: true, effort: true },
+  // CodeBuddy 2.189.0 源码实测：TUI /effort 会调 settingsManager.set("reasoningEffort", ..., USER) 写全局配置，
+  // 而启动参数 --effort 仅对本会话生效（ACP 原生模式优先原地热切，不支持时回落重开接回）
+  codebuddy: { effort: true },
 };
 
 export function switchPersists(agentId: string, kind: "model" | "effort", version?: string | null): boolean {

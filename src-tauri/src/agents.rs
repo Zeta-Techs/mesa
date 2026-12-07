@@ -4017,7 +4017,8 @@ fn apply_official_inject(
             if let (Some(name), Some(m)) = (env.model, model) {
                 plan.env.push((name.into(), m.into()));
             }
-            // CodeBuddy 同 Claude：settings.json env 盖过进程 env，--settings 覆盖层写空串（2026-10-28 实测）
+            // CodeBuddy 同 Claude：settings.json env 盖过进程 env，--settings 覆盖层写空串（2026-10-28 实测）；
+            // 官方账号支持 --effort 会话级指定思考档（不写全局 settings.json，2.189.0 实测）
             if profile.agent == "codebuddy" {
                 let overlay = official_settings_blanks(
                     CODEBUDDY_OFFICIAL_BLANK,
@@ -4027,6 +4028,21 @@ fn apply_official_inject(
                 );
                 plan.args.push("--settings".into());
                 plan.args.push(overlay);
+                if let Some(eff) = profile
+                    .request_policy
+                    .reasoning_effort
+                    .as_deref()
+                    .and_then(crate::agent_specs::launch_reasoning_effort)
+                    .filter(|e| {
+                        matches!(
+                            e.as_str(),
+                            "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+                        )
+                    })
+                {
+                    plan.args.push("--effort".into());
+                    plan.args.push(eff);
+                }
             }
             // Grok：config.toml 的 [models].default / session_summary / prompt_suggestion 常是中转留下的
             // （本机实例：default = glm-5.3-flash，session_summary 指向一个借官方名字 grok-4.5、实际转去中转的 [model.*] 段）。

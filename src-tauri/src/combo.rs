@@ -521,7 +521,24 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
     );
     // 官方账号未显式指定模型（走 CLI 自带默认模型）时，一等/主流家的官方默认模型均支持思考档；
     // 反过来 agy 官方账号选了非支持族模型（如 claude-sonnet-4-6）或 Claude/Qwen 选了无分档模型时必须关掉开关。
-    if is_official && model.is_empty() {
+    if profile.agent == "codebuddy"
+        && is_official
+        && (model.is_empty()
+            || model_registry::model_thinking_declared_for(model, profile.gateway_id.as_deref())
+                != Some(false))
+    {
+        // CodeBuddy 2.189.0 源码与 --help 实测：官方账号走自家模型目录，--effort 与 --acp 均支持会话级调节，
+        // CLI 自动钳制到当前模型的 supportedEfforts；第三方中转端点仍按 channel_effort=unsupported 门控。
+        surface.channel_effort = "inject";
+        surface.thinking = true;
+        surface.inject_effort_allowed = surface.probe_effort != "failed";
+        if surface.effort_levels.is_empty() {
+            surface.effort_levels = ["low", "medium", "high", "xhigh", "max"]
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+        }
+    } else if is_official && model.is_empty() {
         if matches!(
             profile.agent.as_str(),
             "claude-code" | "codex" | "agy" | "kimi" | "qwen" | "grok"
@@ -1170,5 +1187,32 @@ mod tests {
         let sok = surface_for_profile(&claude_ok, Some("claude-opus-4-6"));
         assert!(sok.inject_effort_allowed);
         assert_eq!(sok.effort_unavailable_reason, None);
+    }
+
+    #[test]
+    fn codebuddy_official_allows_effort_while_api_stays_blocked() {
+        use crate::profiles::AccountType;
+        let mut official = profile_with("codebuddy", &["glm-5.3"], Some("high"));
+        official.account_type = AccountType::Official;
+        official.base_url = None;
+
+        let s_off = surface_for_profile(&official, Some("glm-5.3"));
+        assert!(s_off.inject_effort_allowed);
+        assert_eq!(s_off.channel_effort, "inject");
+        assert_eq!(s_off.effort_levels, vec!["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(s_off.effort_unavailable_reason, None);
+
+        let mut official_kept = official.clone();
+        apply_to_profile(&mut official_kept, Some("glm-5.3"));
+        assert_eq!(official_kept.request_policy.reasoning_effort.as_deref(), Some("high"));
+
+        // 第三方中转连接仍按 unsupported 门控并剥离 effort
+        let mut api = profile_with("codebuddy", &["glm-5.3"], Some("high"));
+        api.account_type = AccountType::Api;
+        let s_api = surface_for_profile(&api, Some("glm-5.3"));
+        assert!(!s_api.inject_effort_allowed);
+        assert_eq!(s_api.effort_unavailable_reason, Some("cli_unsupported"));
+        apply_to_profile(&mut api, Some("glm-5.3"));
+        assert_eq!(api.request_policy.reasoning_effort, None);
     }
 }
