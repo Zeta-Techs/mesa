@@ -83,9 +83,11 @@ import {
   visibleDistRows,
 } from "../usage-dist";
 import {
+  buildMultiAgentTrend,
   effectiveCacheSavings,
   projectFilterLabel,
   tokenCompositionSegments,
+  type MultiAgentTrendModel,
 } from "../usage-analytics";
 import AgentIcon from "../components/AgentIcon";
 import VendorIcon from "../components/VendorIcon";
@@ -113,8 +115,14 @@ import type { WeekOverWeek } from "../stats-insight";
 import { pollEvery } from "../polling";
 
 type Range = "today" | "week" | "month" | "quarter" | "all";
-type DistView = "sessions" | "agent" | "project" | "gateway" | "task" | "model";
+type DistView = "sessions" | "agent" | "project" | "gateway" | "task" | "model" | "day";
 type ChartMetric = "cost" | "tokens";
+type ChartMode = "total" | "byAgent";
+
+const CHART_MODES: { id: ChartMode; label: string }[] = [
+  { id: "total", label: "合计" },
+  { id: "byAgent", label: "按 Agent" },
+];
 
 const DIST: { id: DistView; label: string }[] = [
   { id: "sessions", label: "最贵" },
@@ -124,6 +132,7 @@ const DIST: { id: DistView; label: string }[] = [
   { id: "task", label: "任务" },
   // 原「按模型」是页底单独一块折叠表，和上面五个分布同一类东西却换了一种长相——并成第六个页签
   { id: "model", label: "模型" },
+  { id: "day", label: "按天" },
 ];
 
 /** 分布区统一行：六个页签都映射成这一形状，渲染只有一份（DistList） */
@@ -582,6 +591,214 @@ function UsageChart({ pts, aria }: { pts: ChartPt[]; aria: string }) {
             {l.label}
           </span>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** 分 Agent 多折线趋势图（与 UsageChart 同高极简视觉，支持点击图例开关单家折线） */
+function MultiAgentChart({
+  model,
+  metric,
+  currency,
+  rate,
+  aria,
+}: {
+  model: MultiAgentTrendModel;
+  metric: ChartMetric;
+  currency: "$" | "¥";
+  rate: number;
+  aria: string;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const [hidden, setHidden] = useState<Record<string, boolean>>({});
+  const visibleSeries = useMemo(
+    () => model.series.filter((s) => !hidden[s.agent]),
+    [model.series, hidden],
+  );
+  const peak = useMemo(() => {
+    let m = 0.01;
+    for (const s of visibleSeries) {
+      for (const v of s.values) {
+        if (v > m) m = v;
+      }
+    }
+    return m;
+  }, [visibleSeries]);
+
+  const W = 720;
+  const H = 96;
+  const PAD = 6;
+  const last = Math.max(1, model.days.length - 1);
+  const stepX = W / last;
+  const labels = axisLabels(model.days);
+
+  function onMove(e: React.MouseEvent<HTMLDivElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    setHover(Math.round(frac * last));
+  }
+
+  function fmtVal(v: number): string {
+    return metric === "cost" ? fmtCost(v, currency, rate, false) : compact(v);
+  }
+
+  const hoverDay = hover !== null ? model.days[hover] : null;
+  const hoverRows =
+    hover !== null
+      ? visibleSeries
+          .map((s) => ({ agent: s.agent, value: s.values[hover] ?? 0 }))
+          .filter((r) => r.value > 0)
+          .sort((a, b) => b.value - a.value)
+      : [];
+  const hoverTotal = hoverRows.reduce((sum, r) => sum + r.value, 0);
+  const hx = hover !== null ? ((hover * stepX) / W) * 100 : 0;
+
+  return (
+    <div>
+      <div
+        className="relative"
+        onMouseMove={onMove}
+        onMouseLeave={() => setHover(null)}
+      >
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="none"
+          className="block h-24 w-full"
+          role="img"
+          aria-label={aria}
+        >
+          <line
+            x1={0}
+            x2={W}
+            y1={PAD}
+            y2={PAD}
+            className="stroke-l4/60"
+            strokeWidth={1}
+            strokeDasharray="3 4"
+            vectorEffect="non-scaling-stroke"
+          />
+          {visibleSeries.map((s) => {
+            const d = s.values
+              .map((v, i) => {
+                const x = i * stepX;
+                const y = H - PAD - (v / peak) * (H - PAD * 2);
+                return `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
+              })
+              .join(" ");
+            return (
+              <path
+                key={s.agent}
+                d={d}
+                stroke={agentBrand(s.agent)}
+                strokeWidth={1.5}
+                fill="none"
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          })}
+        </svg>
+        {hover !== null && hoverDay && (
+          <>
+            <div
+              className="pointer-events-none absolute bottom-0 top-0 w-px bg-l3/40"
+              style={{ left: `${hx}%` }}
+            />
+            {visibleSeries.map((s) => {
+              const v = s.values[hover] ?? 0;
+              if (v <= 0) return null;
+              const yPct = ((H - PAD - (v / peak) * (H - PAD * 2)) / H) * 100;
+              return (
+                <div
+                  key={s.agent}
+                  className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-strip"
+                  style={{ left: `${hx}%`, top: `${yPct}%`, backgroundColor: agentBrand(s.agent) }}
+                />
+              );
+            })}
+            <div
+              className="pointer-events-none absolute top-0 z-10 min-w-[9.5rem] rounded-lg border border-field px-2.5 py-1.5 text-micro text-l2 ccode-float-surface"
+              style={{
+                left: `${Math.min(82, Math.max(18, hx))}%`,
+                transform: "translateX(-50%)",
+              }}
+            >
+              <div className="mb-1 flex items-center justify-between gap-3 font-medium text-l1 tabular-nums">
+                <span>{hoverDay}</span>
+                <span>{fmtVal(hoverTotal)}</span>
+              </div>
+              {hoverRows.length === 0 ? (
+                <span className="text-l4">当日无记录</span>
+              ) : (
+                <div className="space-y-0.5">
+                  {hoverRows.map((r) => (
+                    <div key={r.agent} className="flex items-center justify-between gap-3 tabular-nums">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className="size-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: agentBrand(r.agent) }}
+                        />
+                        <span>{agentLabel(r.agent)}</span>
+                      </span>
+                      <span className="text-l1">{fmtVal(r.value)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+      <div className="relative mt-1 h-4 text-micro text-l3">
+        {labels.map((l) => (
+          <span
+            key={l.index}
+            className="absolute whitespace-nowrap"
+            style={{
+              left: `${(l.index / last) * 100}%`,
+              transform:
+                l.index === 0
+                  ? "none"
+                  : l.index === last
+                    ? "translateX(-100%)"
+                    : "translateX(-50%)",
+            }}
+          >
+            {l.label}
+          </span>
+        ))}
+      </div>
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+        {model.series.map((s) => {
+          const isHidden = Boolean(hidden[s.agent]);
+          return (
+            <button
+              key={s.agent}
+              type="button"
+              aria-pressed={!isHidden}
+              onClick={() =>
+                setHidden((prev) => {
+                  const next = { ...prev, [s.agent]: !prev[s.agent] };
+                  // 至少保留一条折线可见
+                  const anyLeft = model.series.some((x) => !next[x.agent]);
+                  return anyLeft ? next : prev;
+                })
+              }
+              title={isHidden ? `显示 ${agentLabel(s.agent)}` : `隐藏 ${agentLabel(s.agent)}`}
+              className={`inline-flex h-6 items-center gap-1.5 rounded-md border border-hairline px-2 text-micro tabular-nums transition-colors ${
+                isHidden ? "opacity-40 hover:opacity-75" : "bg-inset/60 text-l2 hover:bg-hover hover:text-l1"
+              }`}
+            >
+              <span
+                className="size-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: agentBrand(s.agent) }}
+              />
+              <AgentIcon agent={s.agent} label={agentLabel(s.agent)} size={12} />
+              <span>{agentLabel(s.agent)}</span>
+              <span className="text-l4">{fmtVal(s.total)}</span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -1985,6 +2202,9 @@ export default function StatsPage({ visible }: { visible: boolean }) {
   const [showInternal, setShowInternal] = useState(
     () => localStorage.getItem("ccode.stats.showInternal") === "1",
   );
+  const [chartMode, setChartMode] = useState<ChartMode>(() =>
+    localStorage.getItem("ccode.stats.chartMode") === "byAgent" ? "byAgent" : "total",
+  );
   /** 活跃度区块的独立刷新信号：页级「刷新」重建索引后一并重拉（与 range 无关，不进 load） */
   const [activityRefresh, setActivityRefresh] = useState(0);
 
@@ -2380,6 +2600,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
     if (item.id === "project") return projectRows.length > 0;
     if (item.id === "gateway") return gatewayRows.length > 0;
     if (item.id === "model") return modelRows.length > 0;
+    if (item.id === "day") return (stats?.daily?.length ?? 0) > 0;
     return workspaceRows.length > 0;
   });
   const dist: DistView = distItems.some((item) => item.id === view)
@@ -2509,6 +2730,24 @@ export default function StatsPage({ visible }: { visible: boolean }) {
         ...costCell(w.official, w.cost, w.costPartial),
       }));
     }
+    if (dist === "day") {
+      const days = [...(stats.daily ?? [])].reverse();
+      const total = days.reduce((n, d) => n + d.input + d.output, 0);
+      return days.map((d) => {
+        const dayTokens = d.input + d.output;
+        const metaParts = [`输入 ${compact(d.input)}`, `输出 ${compact(d.output)}`];
+        if ((d.cacheRead ?? 0) > 0) metaParts.push(`缓存读 ${compact(d.cacheRead ?? 0)}`);
+        return {
+          key: `day-${d.day}`,
+          name: <span className="font-mono tabular-nums">{d.day}</span>,
+          nameTitle: d.day,
+          meta: metaParts.join(" · "),
+          share: shareOf(dayTokens, total),
+          tokens: dayTokens,
+          ...costCell(false, d.costUsd, d.costPartial),
+        };
+      });
+    }
     const total = modelRows.reduce((n, m) => n + m.input + m.output, 0);
     return modelRows.map((m) => {
       const vendor = vendorForModelName(m.model);
@@ -2563,6 +2802,12 @@ export default function StatsPage({ visible }: { visible: boolean }) {
   const metric: ChartMetric =
     chartMetric === "cost" && canCost ? "cost" : canTokens ? "tokens" : "cost";
   const chartPts = metric === "cost" ? costPts : tokenPts;
+  const multiAgentTrend = useMemo(() => {
+    const days = (metric === "cost" ? costPts : tokenPts).map((p) => p.day);
+    return buildMultiAgentTrend(days, stats?.dailyByAgent ?? [], metric);
+  }, [metric, costPts, tokenPts, stats?.dailyByAgent]);
+  const canByAgentChart = !filterAgent && multiAgentTrend.series.length > 1;
+  const effectiveChartMode: ChartMode = canByAgentChart && chartMode === "byAgent" ? "byAgent" : "total";
 
   function toggleCurrency() {
     const next = currency === "$" ? "¥" : "$";
@@ -2926,11 +3171,13 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                     <h2 className="text-base font-medium text-l1">
                       {metric === "cost" ? "每天花费" : "每天 tokens"}
                     </h2>
-                    <p className="mt-0.5 text-sm text-l3">{rangeLabel}，按天合计</p>
+                    <p className="mt-0.5 text-sm text-l3">
+                      {rangeLabel}，{effectiveChartMode === "byAgent" ? "按各家 Agent 分列" : "按天合计"}
+                    </p>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
                   {/* 右上写峰值（与图里那根虚线对应） */}
-                  {(() => {
+                  {effectiveChartMode === "total" && (() => {
                     const top = chartPts.reduce((a, b) => (b.value > a.value ? b : a), chartPts[0]);
                     return top.value > 0 ? (
                       <span className="text-xs tabular-nums text-l3" title={`${top.day} 最高`}>
@@ -2938,6 +3185,18 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                       </span>
                     ) : null;
                   })()}
+                  {canByAgentChart && (
+                    <SegTabs
+                      variant="boxed"
+                      size="sm"
+                      items={CHART_MODES}
+                      value={effectiveChartMode}
+                      onChange={(id) => {
+                        setChartMode(id);
+                        localStorage.setItem("ccode.stats.chartMode", id);
+                      }}
+                    />
+                  )}
                   {canCost && canTokens && (
                     <SegTabs
                       variant="boxed"
@@ -2952,14 +3211,28 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                   )}
                   </div>
                 </div>
-                <UsageChart
-                  pts={chartPts}
-                  aria={
-                    metric === "cost"
-                      ? `${rangeLabel}花费折线`
-                      : `${rangeLabel}用量折线`
-                  }
-                />
+                {effectiveChartMode === "byAgent" ? (
+                  <MultiAgentChart
+                    model={multiAgentTrend}
+                    metric={metric}
+                    currency={currency}
+                    rate={rate}
+                    aria={
+                      metric === "cost"
+                        ? `${rangeLabel}各家 Agent 每天花费对比`
+                        : `${rangeLabel}各家 Agent 每天用量对比`
+                    }
+                  />
+                ) : (
+                  <UsageChart
+                    pts={chartPts}
+                    aria={
+                      metric === "cost"
+                        ? `${rangeLabel}花费折线`
+                        : `${rangeLabel}用量折线`
+                    }
+                  />
+                )}
               </section>
             )}
         </>

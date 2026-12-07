@@ -15,6 +15,14 @@ import { ChatCardReplyContext } from "./ChatCards";
 import { useChatImageGen } from "./ChatImageGen";
 import { useChatAside } from "./ChatAsideCard";
 import type { AsidePaneSummary, AsidePromotePayload } from "../chat-aside";
+import {
+  extractLastUserPrompt,
+  formatLocalClock,
+  formatResumeCountdown,
+  parseResetTimestampFromError,
+  planResetAtForAgent,
+  previewPromptSnippet,
+} from "../quota-resume";
 import { splitImageGenDirective } from "../chat-image-gen";
 import { goStartDiscussedStep } from "../discuss-step-start";
 import { relayChipText, type RelayTarget } from "../chat-relay";
@@ -689,6 +697,56 @@ export default function ChatSurface({
   const draftTextRef = useRef("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [composerFocus, setComposerFocus] = useState(0);
+  // 撞限额/限流后由用户亲手点击的一次性「重置后自动续发」预约（不自动开启，发新消息或点取消立即清除）
+  const planQuotaRows = useAppStore((s) => s.planQuotaRows);
+  const [quotaResume, setQuotaResume] = useState<{ targetAtMs: number; prompt: string } | null>(null);
+  const [quotaResumeNow, setQuotaResumeNow] = useState(() => Date.now());
+  const quotaHitActive = Boolean(
+    quotaLimitHint ||
+      connIssue?.kind === "quota" ||
+      connIssue?.kind === "rate_limit",
+  );
+  const lastUserPromptForResume = useMemo(
+    () => (quotaHitActive || quotaResume ? extractLastUserPrompt(messages) : null),
+    [quotaHitActive, quotaResume, messages],
+  );
+  const detectedResetAtMs = useMemo(() => {
+    if (!quotaHitActive) return null;
+    const now = Date.now();
+    return (
+      planResetAtForAgent(planQuotaRows, agentId, now) ??
+      parseResetTimestampFromError(connIssue?.message, now)
+    );
+  }, [quotaHitActive, planQuotaRows, agentId, connIssue?.message]);
+
+  useEffect(() => {
+    if (!quotaResume) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setQuotaResumeNow(now);
+      if (now >= quotaResume.targetAtMs) {
+        window.clearInterval(timer);
+        const prompt = quotaResume.prompt;
+        setQuotaResume(null);
+        onDismissConnIssue?.();
+        onDismissQuotaLimitHint?.();
+        void onSend(prompt);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quotaResume]);
+
+  // 切换到另一段会话时清除旧预约，防止发到别的对话里
+  useEffect(() => {
+    setQuotaResume(null);
+  }, [sessionId, sessionFile]);
+
+  function scheduleQuotaResumeAt(targetAtMs: number) {
+    if (!lastUserPromptForResume) return;
+    setQuotaResumeNow(Date.now());
+    setQuotaResume({ targetAtMs, prompt: lastUserPromptForResume });
+  }
   const [focus, setFocus] = useState<{ identity: string; fromEnd: number; query: string; seq: number } | null>(null);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
@@ -1708,6 +1766,7 @@ export default function ChatSurface({
   }, [decisionKey]);
 
   async function sendFromComposer(text: string): Promise<string | null> {
+    if (quotaResume) setQuotaResume(null);
     // 方案确认开着时（终端菜单或原生模式 ExitPlanMode），输入框里写的是对方案的意见：
     // 走方案卡的改方案出口，不让回车误触发「开工」或把意见当普通消息绕过审批
     if (decision?.plan?.onRevise) {
@@ -2709,6 +2768,80 @@ export default function ChatSurface({
               )}
             </div>
           )}
+          {/* 普通对话撞限额/限流后的手动一次性预约续发条：绝不暗中自动开启，须人亲手点击 */}
+          {quotaResume ? (
+            <div
+              role="status"
+              className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-inset px-2.5 py-1.5 text-xs text-l2"
+            >
+              <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-cta" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate tabular-nums">
+                已预约{" "}
+                <span className="font-medium text-l1">
+                  {formatResumeCountdown(quotaResume.targetAtMs, quotaResumeNow)}
+                </span>
+                （{formatLocalClock(quotaResume.targetAtMs)}）续发上一句：
+                <span className="text-l3">「{previewPromptSnippet(quotaResume.prompt)}」</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const p = quotaResume.prompt;
+                  setQuotaResume(null);
+                  onDismissConnIssue?.();
+                  onDismissQuotaLimitHint?.();
+                  void onSend(p);
+                }}
+                className="rounded-md border border-field px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+              >
+                立即续发
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuotaResume(null)}
+                className="rounded-md px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+              >
+                取消预约
+              </button>
+            </div>
+          ) : quotaHitActive && lastUserPromptForResume && !generating && !readOnly ? (
+            <div
+              role="status"
+              className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5 text-xs text-l3"
+            >
+              <span className="min-w-0 flex-1 truncate">
+                {detectedResetAtMs
+                  ? `预计 ${formatLocalClock(detectedResetAtMs)} 额度重置（${formatResumeCountdown(detectedResetAtMs, Date.now())}），可预约到点自动续发上一句`
+                  : "撞限额或限流了？可手动预约到点自动续发上一句（仅续发一次）"}
+              </span>
+              {detectedResetAtMs ? (
+                <button
+                  type="button"
+                  onClick={() => scheduleQuotaResumeAt(detectedResetAtMs)}
+                  className="rounded-md border border-field bg-canvas px-2 py-0.5 text-micro font-medium text-l1 transition-colors hover:bg-hover"
+                >
+                  预约 {formatLocalClock(detectedResetAtMs)} 续发
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => scheduleQuotaResumeAt(Date.now() + 15 * 60_000)}
+                    className="rounded-md border border-field bg-canvas px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+                  >
+                    15 分钟后续发
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scheduleQuotaResumeAt(Date.now() + 60 * 60_000)}
+                    className="rounded-md border border-field bg-canvas px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+                  >
+                    1 小时后续发
+                  </button>
+                </>
+              )}
+            </div>
+          ) : null}
           {helpHere && !decision && (
             <p role="status" className="mb-2 flex items-center gap-2 text-xs text-l2">
               {/* 不说「AI 写了」：项目根是几段对话共用的，问题未必是眼前这段写的（2026-11-03 用户截图：出图对话下挂着 21 个旧问题） */}

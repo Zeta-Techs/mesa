@@ -901,6 +901,7 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              #   imageGenBlocks、calledSince（这一轮调过出图工具没有）、captionsByPath（图 → 模型，键 pathKey）、
                              #   producerOf（这张图是哪次调用出的）、inflightCalls / finishedDurations / waitedText（出图进度）；对比时那一行点名几个模型（「A、B 各出一版对比」）
                              #   schematicSourceOf：figures/<图名>/<图名>.png 认作示意图，接着改时 attachmentLines 加「图纸：」「可编辑文件：」两行
+  quota-resume.ts            # 普通对话撞限额/限流后手动一次性预约「重置后自动续发」纯逻辑（tests/quota-resume.test.ts）：planResetAtForAgent / parseResetTimestampFromError / extractLastUserPrompt / formatResumeCountdown
   nav-history.ts             # 全局前进/后退导航历史栈（createNavHistory / pushNavHistory / stepNavHistory / navHistoryShortcutDirection，支持 ⌘[/⌘] 或 Alt+←/→ 与鼠标侧键）+ 标签关闭在途活动防误关守卫（tabCloseBlockers / formatTabCloseWarning，覆盖原生回合、待审批、ACP 排队、子 Agent/后台命令、侧边对话思考与 PTY）（tests/nav-history.test.ts）
   overview-actions.ts        # 工作概览快捷动作纯逻辑（tests/overview-actions.test.ts）：pickPreferredEditor（记住上次外部编辑器）、validateBranchName / filterGitBranches（分支过滤与合法性校验）、validateRunScriptDraft（项目脚本表单校验）
   chat-aside.ts              # 聊天页「侧边提问 / 问它一句（不打断）」纯逻辑（tests/chat-aside.test.ts）：parseBtwInput（主框 `/btw` 与 `/btw 问题` 识别）、
