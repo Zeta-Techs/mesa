@@ -36,6 +36,8 @@ const TAURI_STUB = `
   export const platform = () => "macos";
   export async function revealItemInDir() {}
   export async function check() { return null; }
+  export async function isPermissionGranted() { return true; }
+  export async function requestPermission() { return "granted"; }
 `;
 
 const bundled = await build({

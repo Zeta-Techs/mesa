@@ -487,8 +487,8 @@ test("输入区收字（2026-10-23）：框里只有 + 与发送，下面那一�
     const box = ui.el.querySelector(".ccode-composer-box")!;
     assert.deepEqual(
       Array.from(box.querySelectorAll("button")).map((b) => b.getAttribute("aria-label")),
-      ["添加", "发送"],
-      "框里只留 + 和发送",
+      ["添加", "语音输入", "发送"],
+      "框里只留 +、语音输入与发送",
     );
     const meta = ui.el.querySelector('[data-testid="meta"]')!;
     assert.ok(meta && !box.contains(meta), "那一行画在框外");

@@ -25,6 +25,19 @@ const bundle = await build({
   platform: "node",
   jsx: "automatic",
   external: ["react", "react-dom/client", "react/jsx-runtime"],
+  loader: { ".css": "empty", ".png": "dataurl", ".svg": "empty" },
+  plugins: [
+    {
+      name: "svg-raw-stub",
+      setup(b) {
+        b.onResolve({ filter: /\.svg\?raw$/ }, (args) => ({ path: args.path, namespace: "svg-raw" }));
+        b.onLoad({ filter: /.*/, namespace: "svg-raw" }, () => ({
+          contents: `export default "<svg></svg>";`,
+          loader: "js",
+        }));
+      },
+    },
+  ],
 });
 
 function loadExports() {
@@ -36,6 +49,7 @@ function loadExports() {
 
 function setupDom(invokeHandler?: (cmd: string, args: Record<string, unknown>) => Promise<unknown>) {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {};
   const restore: Array<[string, PropertyDescriptor | undefined]> = [];
   for (const [key, value] of Object.entries({
     window: dom.window,
@@ -44,6 +58,8 @@ function setupDom(invokeHandler?: (cmd: string, args: Record<string, unknown>) =
     HTMLElement: dom.window.HTMLElement,
     Node: dom.window.Node,
     localStorage: dom.window.localStorage,
+    requestAnimationFrame: (fn: FrameRequestCallback) => setTimeout(() => fn(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
@@ -379,7 +395,7 @@ test("GitPanel：Diff 行级批注可汇总发回主对话，非 Git 目录展�
     });
     const doc = env.dom.window.document;
     const expandBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
-      b.getAttribute("title")?.includes("src/a.ts 的 diff"),
+      b.getAttribute("title")?.includes("src/a.ts 的差异"),
     ) as HTMLButtonElement;
     assert.ok(expandBtn);
     await act(async () => {

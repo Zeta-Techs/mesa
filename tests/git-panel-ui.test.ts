@@ -44,6 +44,7 @@ interface HarnessOpts {
 
 async function mountGitPanel(opts: HarnessOpts = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {};
   const restore: Array<[string, PropertyDescriptor | undefined]> = [];
   for (const [key, value] of Object.entries({
     window: dom.window,
@@ -51,6 +52,8 @@ async function mountGitPanel(opts: HarnessOpts = {}) {
     navigator: dom.window.navigator,
     HTMLElement: dom.window.HTMLElement,
     localStorage: dom.window.localStorage,
+    requestAnimationFrame: (fn: FrameRequestCallback) => setTimeout(() => fn(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
@@ -223,7 +226,7 @@ test("切页（visible 变 false 再回 true）保留已勾选文件与展开的
     await view.act(async () => selectAll.click());
 
     const fileBtn = Array.from(view.host.querySelectorAll("button")).find((b) =>
-      b.getAttribute("title")?.includes("src/a.ts 的 diff"),
+      b.getAttribute("title")?.includes("src/a.ts 的差异"),
     )!;
     await view.act(async () => fileBtn.click());
     await view.settle();
@@ -269,7 +272,7 @@ test("部分暂存文件提供取消暂存入口，工作区模式隐藏暂存�
   const view = await mountGitPanel({ staged: true });
   try {
     const fileBtn = Array.from(view.host.querySelectorAll("button")).find((b) =>
-      b.getAttribute("title")?.includes("src/a.ts 的 diff"),
+      b.getAttribute("title")?.includes("src/a.ts 的差异"),
     )!;
     await view.act(async () => fileBtn.click());
     await view.settle();
@@ -298,7 +301,7 @@ test("部分暂存文件提供取消暂存入口，工作区模式隐藏暂存�
     assert.deepEqual(reviewCalls, [REPO]);
 
     const fileBtn = Array.from(wsView.host.querySelectorAll("button")).find((b) =>
-      b.getAttribute("title")?.includes("src/a.ts 的 diff"),
+      b.getAttribute("title")?.includes("src/a.ts 的差异"),
     )!;
     await wsView.act(async () => fileBtn.click());
     await wsView.settle();
