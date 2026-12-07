@@ -1239,6 +1239,8 @@ pub fn run() {
             route_check::route_exit_type,
             settings::app_storage_usage,
             settings::clear_storage_entry,
+            settings::scan_orphan_worktrees,
+            settings::prune_orphan_worktrees,
             uninstall::uninstall_mesa,
             mcp::mcp_distribution_status,
             settings::update_settings,

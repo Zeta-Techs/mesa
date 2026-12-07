@@ -217,7 +217,12 @@ import {
 } from "../chat-style";
 import { toast } from "../toast";
 import { compact as compactTokens } from "../stats-insight";
-import { storageClearConfirmText, storageSegments, summarizeStorage } from "../settings-storage";
+import {
+  reclaimableCacheEntries,
+  storageClearConfirmText,
+  storageSegments,
+  summarizeStorage,
+} from "../settings-storage";
 import InternalSessionsCard from "../components/InternalSessionsCard";
 import { collapseCarriageReturns } from "../stream-text";
 
@@ -1874,12 +1879,23 @@ export default function SettingsPage({
   // 应用数据占用：选中「数据与存储」时读一次（递归求目录大小，不适合常驻轮询）
   const [storage, setStorage] = useState<StorageEntryDto[] | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [orphanWorktrees, setOrphanWorktrees] = useState<
+    { path: string; label: string; bytes: number; approx: boolean; reason: string }[] | null
+  >(null);
+  const [pruningOrphans, setPruningOrphans] = useState(false);
   // 真实用户家目录：工作副本可换到别的盘后，不能再从条目路径反推（会把组头错折成 ~/ccode）
   const [homeDir, setHomeDir] = useState("");
   async function loadStorage() {
     try {
       void invoke<string>("home_dir").then(setHomeDir).catch(() => {});
-      setStorage(await invoke<StorageEntryDto[]>("app_storage_usage"));
+      const [entries, orphans] = await Promise.all([
+        invoke<StorageEntryDto[]>("app_storage_usage"),
+        invoke<{ path: string; label: string; bytes: number; approx: boolean; reason: string }[]>(
+          "scan_orphan_worktrees",
+        ).catch(() => []),
+      ]);
+      setStorage(entries);
+      setOrphanWorktrees(orphans);
     } catch {
       setStorage(null);
       setStorageError("存储占用统计失败，请稍后重试。");
@@ -1954,6 +1970,57 @@ export default function SettingsPage({
       toast(`清理失败：${message}`, "error");
     } finally {
       setClearingStorage(null);
+    }
+  }
+
+  /** 一键清理零风险缓存项（tmp 截图预览缓存 / checkpoints 回退点 / aside-threads 侧边对话，不含 pin 快照） */
+  async function clearSafeCaches(entries: StorageEntryDto[], totalBytes: number) {
+    if (entries.length === 0 || clearingStorage !== null) return;
+    const names = entries.map((e) => `${e.label}（${formatBytes(e.bytes)}）`).join("、");
+    const ok = await confirmDialog(
+      `一键清理可安全释放的缓存（共 ${formatBytes(totalBytes)}）？\n\n将移入回收站：${names}。\n\n不会改动你的项目文件、主对话历史、pin 快照或配置备份。`,
+      { danger: true, confirmText: "移到回收站", focusCancel: true },
+    );
+    if (!ok) return;
+    setClearingStorage("__bulk__");
+    setError(null);
+    try {
+      for (const e of entries) {
+        await invoke("clear_storage_entry", { id: e.id });
+      }
+      setNotice(`已清理 ${entries.length} 项缓存（约 ${formatBytes(totalBytes)}），可从回收站找回`);
+      await loadStorage();
+    } catch (e) {
+      const message = String(e);
+      setError(message);
+      toast(`批量清理失败：${message}`, "error");
+    } finally {
+      setClearingStorage(null);
+    }
+  }
+
+  async function pruneOrphans(targets: { path: string; label: string; bytes: number }[]) {
+    if (targets.length === 0 || pruningOrphans) return;
+    const total = targets.reduce((s, x) => s + x.bytes, 0);
+    const ok = await confirmDialog(
+      `将 ${targets.length} 个已失效的孤儿工作树（约 ${formatBytes(total)}）移到系统回收站？\n\n这些目录指向的原仓库或工作树元数据已不存在，移入回收站后仍可手动找回。`,
+      { danger: true, confirmText: "移到回收站", focusCancel: true },
+    );
+    if (!ok) return;
+    setPruningOrphans(true);
+    setError(null);
+    try {
+      const count = await invoke<number>("prune_orphan_worktrees", {
+        paths: targets.map((t) => t.path),
+      });
+      setNotice(`已移走 ${count} 个失效工作树`);
+      await loadStorage();
+    } catch (e) {
+      const message = String(e);
+      setError(message);
+      toast(`清理失效工作树失败：${message}`, "error");
+    } finally {
+      setPruningOrphans(false);
     }
   }
 
@@ -4783,17 +4850,37 @@ export default function SettingsPage({
                           {formatBytes(summary.total)}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        className={`${ghostActionClass} shrink-0`}
-                        onClick={() => {
-                          setStorage(null);
-                          setStorageError(null);
-                          void loadStorage();
-                        }}
-                      >
-                        重新统计
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {(() => {
+                          const bulk = storage ? reclaimableCacheEntries(storage) : { entries: [], totalBytes: 0 };
+                          if (bulk.entries.length === 0) return null;
+                          return (
+                            <button
+                              type="button"
+                              disabled={clearingStorage !== null}
+                              onClick={() => void clearSafeCaches(bulk.entries, bulk.totalBytes)}
+                              className={`${ghostActionClass} shrink-0`}
+                              title="仅清理截图预览缓存、回退检查点与侧边对话缓存，不动项目与 pin 快照"
+                            >
+                              {clearingStorage === "__bulk__"
+                                ? "清理中…"
+                                : `一键清缓存（${formatBytes(bulk.totalBytes)}）`}
+                            </button>
+                          );
+                        })()}
+                        <button
+                          type="button"
+                          className={`${ghostActionClass} shrink-0`}
+                          onClick={() => {
+                            setStorage(null);
+                            setOrphanWorktrees(null);
+                            setStorageError(null);
+                            void loadStorage();
+                          }}
+                        >
+                          重新统计
+                        </button>
+                      </div>
                     </div>
                     {segments.length > 0 && (
                       <>
@@ -4871,6 +4958,66 @@ export default function SettingsPage({
                       </div>
                     ))}
                   </>
+                )}
+              </div>
+              <SubHeading title="空间维护" />
+              <div className="ccode-well mt-2 rounded-xl border border-hairline px-4 py-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-l1">遗留失效工作树</p>
+                    <p className="mt-0.5 text-xs text-l4">
+                      仅识别原仓库已删除或元数据失效的孤儿隔离目录，正在使用的工作树不会被列出。
+                    </p>
+                  </div>
+                  {orphanWorktrees && orphanWorktrees.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={pruningOrphans}
+                      onClick={() => void pruneOrphans(orphanWorktrees)}
+                      className={`${ghostActionClass} shrink-0`}
+                    >
+                      {pruningOrphans
+                        ? "清理中…"
+                        : `全部清理（${formatBytes(orphanWorktrees.reduce((s, x) => s + x.bytes, 0))}）`}
+                    </button>
+                  )}
+                </div>
+                {orphanWorktrees === null ? (
+                  <p className="mt-2 text-xs text-l4">扫描中…</p>
+                ) : orphanWorktrees.length === 0 ? (
+                  <p className="mt-2 text-xs text-l3">当前没有发现失效工作树。</p>
+                ) : (
+                  <ul className="mt-2.5 divide-y divide-hairline border-t border-hairline">
+                    {orphanWorktrees.map((item) => (
+                      <li key={item.path} className="group flex items-center gap-2 py-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-mono text-xs text-l1" title={item.path}>
+                            {item.label}
+                          </p>
+                          <p className="truncate text-micro text-l4">{item.reason}</p>
+                        </div>
+                        <span className="w-16 shrink-0 text-right font-mono text-xs text-l3">
+                          {item.approx ? "≥ " : ""}
+                          {formatBytes(item.bytes)}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={pruningOrphans}
+                          onClick={() => void pruneOrphans([item])}
+                          className={`${ghostActionClass} ${hoverRevealClass} shrink-0`}
+                        >
+                          清理
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void openStorageEntry(item.path)}
+                          className={`${ghostActionClass} ${hoverRevealClass} shrink-0`}
+                        >
+                          定位
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             </>

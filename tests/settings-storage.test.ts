@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { storageClearConfirmText, storageSegments, summarizeStorage } from "../src/settings-storage.ts";
+import {
+  reclaimableCacheEntries,
+  storageClearConfirmText,
+  storageSegments,
+  summarizeStorage,
+} from "../src/settings-storage.ts";
 import type { StorageEntryDto } from "../src/types.ts";
 
 const cfg = "/Users/u/Library/Application Support/ccode";
@@ -84,4 +89,20 @@ test("快照清理确认要说清会丢什么、怎么找回", () => {
   assert.match(text, /15 MB/);
   assert.match(text, /从对话列表里消失/);
   assert.match(text, /回收站/);
+  assert.match(storageClearConfirmText("checkpoints", "对话回退检查点", "8 MB"), /回退/);
+  assert.match(storageClearConfirmText("tmp", "临时截图与预览缓存", "3 MB"), /抓屏/);
+});
+
+test("reclaimableCacheEntries 仅纳入安全缓存项，排除 pin 快照", () => {
+  const res = reclaimableCacheEntries([
+    entry({ path: `${cfg}/snapshots`, id: "snapshots", bytes: 5000, clearable: true }),
+    entry({ path: `${cfg}/tmp`, id: "tmp", bytes: 1200, clearable: true }),
+    entry({ path: `${cfg}/checkpoints`, id: "checkpoints", bytes: 3400, clearable: true }),
+    entry({ path: `${cfg}/aside-threads`, id: "aside-threads", bytes: 0, clearable: true }),
+  ]);
+  assert.deepEqual(
+    res.entries.map((e) => e.id),
+    ["tmp", "checkpoints"],
+  );
+  assert.equal(res.totalBytes, 4600);
 });

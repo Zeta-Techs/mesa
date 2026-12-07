@@ -131,7 +131,22 @@ export function storageSegments(entries: StorageEntryDto[], max = 5): StorageSeg
   return out;
 }
 
-/** 清理确认文案：说清移走的是什么、丢了什么、怎么找回。目前后端白名单只有快照 */
+/** 一键安全缓存清理包含的条目（刻意排除 snapshots：pin 快照可能是原文件已删会话的唯一副本） */
+export const SAFE_BULK_CACHE_IDS = new Set(["tmp", "checkpoints", "aside-threads"]);
+
+/** 汇总可一键安全释放的缓存条目与总字节 */
+export function reclaimableCacheEntries(entries: readonly StorageEntryDto[]): {
+  entries: StorageEntryDto[];
+  totalBytes: number;
+} {
+  const picked = entries.filter(
+    (e) => e.clearable && e.exists && e.bytes > 0 && SAFE_BULK_CACHE_IDS.has(e.id),
+  );
+  const totalBytes = picked.reduce((sum, e) => sum + e.bytes, 0);
+  return { entries: picked, totalBytes };
+}
+
+/** 清理确认文案：说清移走的是什么、丢了什么、怎么找回 */
 export function storageClearConfirmText(id: string, label: string, size: string): string {
   const tail = "\n\n整个目录移进系统回收站，后悔了可以从回收站拖回原处。";
   switch (id) {
@@ -140,6 +155,24 @@ export function storageClearConfirmText(id: string, label: string, size: string)
         `清理「${label}」（${size}）？\n\n` +
         "这是你 pin 会话时复制的备份。原 CLI 里还在的会话照常能看；原文件已被 CLI 删掉、只靠快照撑着的那些会从对话列表里消失。" +
         "快照只在 pin 那一刻复制，清掉后这些会话就没有备份了，还想留的取消 pin 再 pin 一次。" +
+        tail
+      );
+    case "tmp":
+      return (
+        `清理「${label}」（${size}）？\n\n` +
+        "这里存放剪贴板粘贴图、随手抓屏图片与预览临时缓存，清理后不影响已有项目文件与对话文字记录。" +
+        tail
+      );
+    case "checkpoints":
+      return (
+        `清理「${label}」（${size}）？\n\n` +
+        "这是每轮提问前自动拍下的文件回退点。清理后只是无法再用历史气泡上的「回退到此步」，当前项目文件和聊天记录完全不受影响。" +
+        tail
+      );
+    case "aside-threads":
+      return (
+        `清理「${label}」（${size}）？\n\n` +
+        "这是各会话右侧「侧边对话」的本地保存记录，清理后主对话历史与项目文件不受影响。" +
         tail
       );
     default:

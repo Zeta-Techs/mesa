@@ -3031,10 +3031,14 @@ pub struct StorageEntryDto {
 }
 
 /// 可清理条目白名单（clear_storage_entry 只认这里的相对名，防前端传任意路径）。
-/// 2026-10-17 落地清理时逐项核过，只有快照能清：
-/// - backups 里有「恢复初始状态」要用的首次写入前原样（永久保留）与「撤销上次写入」批次
-/// - catalogs 被 Codex「设为全局默认」写进了 ~/.codex/config.toml，删了 Mesa 外直跑的 codex 读不到模型目录
-const CLEARABLE_STORAGE: [&str; 1] = ["snapshots"];
+/// 2026-10-17 逐项核对，2026-12-07 补齐安全维护缓存项：
+/// - snapshots：pin 会话备份（清前明确提示）
+/// - tmp：剪贴板/随手抓屏图片与预览临时缓存（可安全释放）
+/// - checkpoints：对话回退检查点（清后不影响真实项目文件与会话记录）
+/// - aside-threads：侧边对话持久化记录（清后不影响主对话）
+/// - backups 里有「恢复初始状态」要用的首次写入前原样（永久保留），绝不放进白名单
+/// - catalogs 被 Codex「设为全局默认」写进了 ~/.codex/config.toml，绝不放进白名单
+const CLEARABLE_STORAGE: [&str; 4] = ["snapshots", "tmp", "checkpoints", "aside-threads"];
 
 /// 递归求目录大小；单个条目读失败按 0 计（宁可少算也不报错——这只是个信息展示）。
 /// 有界：最多下钻 2000 个条目，异常巨大的目录返回已累计值，不卡住设置页。
@@ -3073,11 +3077,14 @@ pub async fn app_storage_usage() -> Result<Vec<StorageEntryDto>, String> {
             .ok_or("无法确定平台配置目录")?
             .join("ccode");
         // (展示名, 相对名, 可清理)
-        let items: [(&str, &str, bool); 7] = [
+        let items: [(&str, &str, bool); 10] = [
             ("会话索引与用量（app.db）", "app.db", false),
             ("配置（profiles.json）", "profiles.json", false),
             ("技能库", "skills", false),
             ("会话快照（pin 保留的）", "snapshots", true),
+            ("临时截图与预览缓存", "tmp", true),
+            ("对话回退检查点", "checkpoints", true),
+            ("侧边对话缓存", "aside-threads", true),
             ("配置改写备份", "backups", false),
             ("Codex 模型目录", "catalogs", false),
             ("定时冻结证据与恢复备份", "watch-reviews", false),
@@ -3164,4 +3171,176 @@ pub async fn clear_storage_entry(id: String) -> Result<(), String> {
     })
     .await
     .map_err(|e| format!("清理应用数据失败: {e}"))?
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OrphanWorktreeDto {
+    pub path: String,
+    pub label: String,
+    pub bytes: u64,
+    pub approx: bool,
+    pub reason: String,
+}
+
+/// 严格判定一个目录是否为「已失效的孤儿 git worktree」：
+/// 仅当目录下存在 `.git` 普通文件、内容含 `gitdir: <目标>` 且目标 `.git/worktrees/<name>` 已不存在时才返回 Some(原因)，
+/// 绝不误判仍在使用的工作树、普通项目或非 Git 目录。
+fn orphan_worktree_reason(dir: &std::path::Path) -> Option<String> {
+    let dot_git = dir.join(".git");
+    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let content = std::fs::read_to_string(&dot_git).ok()?;
+    let first = content.lines().next()?.trim();
+    let target_raw = first.strip_prefix("gitdir:")?.trim();
+    if target_raw.is_empty() {
+        return None;
+    }
+    let target = if std::path::Path::new(target_raw).is_absolute() {
+        std::path::PathBuf::from(target_raw)
+    } else {
+        dir.join(target_raw)
+    };
+    if target.exists() {
+        return None;
+    }
+    Some("原仓库或工作树元数据已不存在".to_string())
+}
+
+fn scan_orphan_worktrees_in(roots: &[std::path::PathBuf]) -> Vec<OrphanWorktreeDto> {
+    let mut found = Vec::new();
+    for home_root in roots {
+        for sub in ["worktrees", "watch-worktrees"] {
+            let base = home_root.join(sub);
+            let Ok(repos) = std::fs::read_dir(&base) else {
+                continue;
+            };
+            for repo_entry in repos.flatten() {
+                let repo_dir = repo_entry.path();
+                if !repo_dir.is_dir() {
+                    continue;
+                }
+                let Ok(wts) = std::fs::read_dir(&repo_dir) else {
+                    continue;
+                };
+                for wt_entry in wts.flatten() {
+                    let wt_dir = wt_entry.path();
+                    if !wt_dir.is_dir() {
+                        continue;
+                    }
+                    let Some(reason) = orphan_worktree_reason(&wt_dir) else {
+                        continue;
+                    };
+                    let mut budget = 10_000u32;
+                    let bytes = dir_size(&wt_dir, &mut budget);
+                    let repo_name = repo_dir
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("");
+                    let wt_name = wt_dir
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("");
+                    let label = if repo_name.is_empty() {
+                        wt_name.to_string()
+                    } else {
+                        format!("{repo_name}/{wt_name}")
+                    };
+                    found.push(OrphanWorktreeDto {
+                        path: wt_dir.to_string_lossy().to_string(),
+                        label,
+                        bytes,
+                        approx: budget == 0,
+                        reason,
+                    });
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.label.cmp(&b.label)));
+    found
+}
+
+/// 扫描 Mesa 隔离目录下的失效孤儿工作树（只读）
+#[tauri::command]
+pub async fn scan_orphan_worktrees() -> Result<Vec<OrphanWorktreeDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = crate::ccode_home::all_roots();
+        Ok(scan_orphan_worktrees_in(&roots))
+    })
+    .await
+    .map_err(|e| format!("扫描失效工作树失败: {e}"))?
+}
+
+/// 将用户确认的失效孤儿工作树移入系统回收站（再次校验归属目录与孤儿条件）
+#[tauri::command]
+pub async fn prune_orphan_worktrees(paths: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = crate::ccode_home::all_roots();
+        let allowed_bases: Vec<std::path::PathBuf> = roots
+            .iter()
+            .flat_map(|r| [r.join("worktrees"), r.join("watch-worktrees")])
+            .collect();
+        let mut removed = 0usize;
+        for raw in paths {
+            let p = std::path::PathBuf::from(raw.trim());
+            if !p.is_dir() {
+                continue;
+            }
+            let in_allowed = allowed_bases
+                .iter()
+                .any(|base| crate::paths::path_within_path(&p, base));
+            if !in_allowed {
+                return Err(format!("拒绝清理隔离目录之外的路径：{}", p.display()));
+            }
+            if orphan_worktree_reason(&p).is_none() {
+                continue;
+            }
+            crate::projects::trash_delete_retry(&p, "失效工作树")?;
+            removed += 1;
+        }
+        Ok(removed)
+    })
+    .await
+    .map_err(|e| format!("清理失效工作树失败: {e}"))?
+}
+
+#[cfg(test)]
+mod maintenance_tests {
+    use super::*;
+
+    #[test]
+    fn orphan_worktree_scanner_only_flags_dangling_gitdir() {
+        let root = std::env::temp_dir().join(format!("ccode-orphan-wt-{}", uuid::Uuid::new_v4()));
+        let alive_meta = root.join("real-repo/.git/worktrees/wt-alive");
+        std::fs::create_dir_all(&alive_meta).unwrap();
+
+        let wt_alive = root.join("ccode/worktrees/demo/wt-alive");
+        std::fs::create_dir_all(&wt_alive).unwrap();
+        std::fs::write(
+            wt_alive.join(".git"),
+            format!("gitdir: {}\n", alive_meta.display()),
+        )
+        .unwrap();
+
+        let wt_dead = root.join("ccode/worktrees/demo/wt-dead");
+        std::fs::create_dir_all(&wt_dead).unwrap();
+        std::fs::write(wt_dead.join("note.txt"), "hello world").unwrap();
+        std::fs::write(
+            wt_dead.join(".git"),
+            format!("gitdir: {}\n", root.join("deleted-repo/.git/worktrees/wt-dead").display()),
+        )
+        .unwrap();
+
+        let regular = root.join("ccode/worktrees/demo/not-git");
+        std::fs::create_dir_all(&regular).unwrap();
+
+        let hits = scan_orphan_worktrees_in(&[root.join("ccode")]);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].label, "demo/wt-dead");
+        assert!(hits[0].bytes > 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
