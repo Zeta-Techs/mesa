@@ -35,6 +35,7 @@ import { detectSystemPermissionKind } from "../system-permissions";
 import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import {
   InlineNotice,
+  MenuSelect,
   fieldClass,
   ghostActionClass,
   primaryActionClass,
@@ -619,18 +620,13 @@ export function ExternalTerminalDialog({
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-medium text-l1">启动模型</label>
               {modelOptions.length > 1 ? (
-                <select
-                  className={`${fieldClass} font-mono text-xs`}
+                <MenuSelect
+                  aria-label="启动模型"
                   value={selectedModel}
                   disabled={busy}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                >
-                  {modelOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSelectedModel}
+                  options={modelOptions.map((m) => ({ value: m, label: m }))}
+                />
               ) : (
                 <div className="rounded-md border border-hairline bg-inset px-2.5 py-1.5 font-mono text-xs text-l2">
                   {modelOptions[0]}

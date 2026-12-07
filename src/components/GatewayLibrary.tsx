@@ -8,7 +8,7 @@ import { vendorForGateway, vendorForSlots } from "../vendor-icon";
 import VendorIcon from "./VendorIcon";
 import AgentIcon from "./AgentIcon";
 import { mergeGatewayCatalog } from "../gateway-catalog";
-import { Checkbox, compactFieldClass, fieldClass, FoldMark, ghostActionClass, MenuSelect, primaryActionClass, quietActionClass, RowAction, rowActionClass, secondaryActionClass, NoticeBar, InlineNotice } from "./PageFrame";
+import { Checkbox, compactFieldClass, EmptyState, fieldClass, FoldMark, ghostActionClass, MenuSelect, primaryActionClass, quietActionClass, RowAction, rowActionClass, secondaryActionClass, NoticeBar, InlineNotice } from "./PageFrame";
 import { Activity, Check, ChevronRight, RefreshCw, Trash2, Zap } from "lucide-react";
 import PagePanel, { PAGE_PANEL_SLIDE_MS } from "./PagePanel";
 import GatewayAutoConfig from "./GatewayAutoConfig";
@@ -52,6 +52,7 @@ import type {
   FetchGatewayCatalogDto,
   FetchModelsResultDto,
   Gateway,
+  GatewayBalanceDto,
   GatewayInput,
   GatewayModel,
   GatewayProbeDto,
@@ -390,6 +391,11 @@ export default function GatewayLibrary({
   const [showSlots, setShowSlots] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showWallet, setShowWallet] = useState(false);
+  const [walletTesting, setWalletTesting] = useState(false);
+  const [walletTestResult, setWalletTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    setWalletTestResult(null);
+  }, [editing]);
   const [showBind, setShowBind] = useState(false);
   const [showModels, setShowModels] = useState(false);
   const [policyFilter, setPolicyFilter] = useState("");
@@ -2497,6 +2503,66 @@ export default function GatewayLibrary({
                             />
                           </label>
                         )}
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={walletTesting || editing === "new" || dirty}
+                            title={
+                              editing === "new" || dirty
+                                ? "请先点右上角保存网关，再测试余额查询"
+                                : "立即按已保存配置向该站点查询一次余额"
+                            }
+                            onClick={async () => {
+                              if (editing === "new" || walletTesting) return;
+                              setWalletTesting(true);
+                              setWalletTestResult(null);
+                              try {
+                                const rows = await invoke<GatewayBalanceDto[]>("gateway_balance_overview", {
+                                  force: true,
+                                });
+                                const hit = rows.find((r) => r.gatewayId === editing.id);
+                                if (!hit) {
+                                  setWalletTestResult({
+                                    ok: false,
+                                    text: "未返回该网关的余额记录，请确认已保存且密钥/地址有效",
+                                  });
+                                } else if (!hit.ok) {
+                                  setWalletTestResult({
+                                    ok: false,
+                                    text: hit.error || "余额接口返回异常",
+                                  });
+                                } else if (hit.unlimited) {
+                                  setWalletTestResult({
+                                    ok: true,
+                                    text: "查询成功：当前密钥不限额度",
+                                  });
+                                } else {
+                                  const sym = hit.currency === "CNY" ? "¥" : hit.currency === "USD" ? "$" : "";
+                                  const rem = hit.remaining != null ? `${sym}${hit.remaining.toFixed(2)}` : "已连通";
+                                  setWalletTestResult({
+                                    ok: true,
+                                    text: `查询成功：当前可用余额 ${rem}${hit.account ? `（${hit.account}）` : ""}`,
+                                  });
+                                }
+                              } catch (e) {
+                                setWalletTestResult({ ok: false, text: `查询失败：${String(e)}` });
+                              } finally {
+                                setWalletTesting(false);
+                              }
+                            }}
+                            className={rowActionClass}
+                          >
+                            {walletTesting ? "查询中…" : "测试查余额"}
+                          </button>
+                          {(editing === "new" || dirty) && (
+                            <span className="text-micro text-l4">改完先点右上角保存，再测试查余额</span>
+                          )}
+                        </div>
+                        {walletTestResult && (
+                          <InlineNotice tone={walletTestResult.ok ? "ok" : "err"}>
+                            {walletTestResult.text}
+                          </InlineNotice>
+                        )}
                       </>
                     )}
                   </div>
@@ -2507,7 +2573,15 @@ export default function GatewayLibrary({
         ) : (
           <div className="@container">
             {gateways.length === 0 ? (
-              <p className="py-10 text-center text-sm text-l3">还没有网关。点右上角「＋ 新建网关」，或在添加连接时新建。</p>
+              <EmptyState
+                title="还没有网关"
+                detail="新建一个 API 网关后，可同时绑给多个 Agent 共用同一把密钥与模型池。"
+                action={
+                  <button type="button" onClick={() => openEdit("new")} className={primaryActionClass}>
+                    新建网关
+                  </button>
+                }
+              />
             ) : (() => {
               const rows = gatewayPickerRows(gateways);
               const gridCols =

@@ -8,6 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   Activity,
+  Copy,
   CopyPlus,
   Database,
   Eye,
@@ -20,6 +21,7 @@ import {
   GripVertical,
   Image as ImageIcon,
   Import,
+  Info,
   LayoutList,
   LogIn,
   MoreHorizontal,
@@ -154,6 +156,8 @@ import { installNotes } from "../agent-install-notes";
 const IS_WINDOWS_UA = /Windows/i.test(navigator.userAgent);
 import {
   Collapse,
+  EmptyState,
+  hoverRevealClass,
   NoticeBar,
   PageFrame,
   PageHeader,
@@ -1798,7 +1802,7 @@ export function ProfileModal({
                   ? "真实请求验证地址与密钥，并拉取模型目录；服务商推荐模型会自动选中"
                   : "先填地址"
               }
-              className={`${primaryActionClass} shrink-0 whitespace-nowrap`}
+              className={`${secondaryActionClass} shrink-0 whitespace-nowrap`}
             >
               {fetching ? "验证中…" : "验证并拉取模型"}
             </button>
@@ -2874,57 +2878,56 @@ function ValidationDialog({
       dismissOnBackdrop={!running}
       footer={
         !running ? (
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-7 items-center justify-center rounded-md border border-field bg-strip px-3 text-xs text-l2 transition-colors hover:bg-inset hover:text-l1"
-          >
+          <button type="button" onClick={onClose} className={secondaryActionClass}>
             关闭
           </button>
         ) : undefined
       }
     >
-        <div className="divide-y divide-hairline">
-          {rows.map(([label, item], index) => (
-            <div
-              key={label}
-              className="grid grid-cols-[24px_112px_1fr] gap-2 px-4 py-3 text-xs"
-            >
-              <span className={item ? validationTone(item.status) : "text-l4"}>
-                {item?.status === "passed"
-                  ? "✓"
-                  : item?.status === "failed"
-                    ? "✗"
-                    : "—"}
-              </span>
-              <span className="font-medium text-l2">{label}</span>
-              <div className="min-w-0 text-l3">
-                <p className="break-words">
-                  {item?.message ??
-                    (running && index === 0 ? "正在检查…" : "等待检查")}
-                </p>
-                {item?.latencyMs != null && (
-                  <span className="mt-1 block font-mono text-l4">
-                    {item.latencyMs}ms
-                  </span>
-                )}
-              </div>
+      <div className="divide-y divide-hairline rounded-lg ccode-well">
+        {rows.map(([label, item], index) => (
+          <div
+            key={label}
+            className="grid grid-cols-[20px_112px_1fr] items-start gap-2 px-3 py-2.5 text-xs"
+          >
+            <span className={`mt-0.5 flex items-center ${item ? validationTone(item.status) : "text-l4"}`}>
+              {item?.status === "passed" ? (
+                <CircleCheck size={14} strokeWidth={1.9} aria-hidden="true" />
+              ) : item?.status === "failed" ? (
+                <CircleX size={14} strokeWidth={1.9} aria-hidden="true" />
+              ) : running && index === 0 ? (
+                <RefreshCw size={13} strokeWidth={1.9} className="animate-spin" aria-hidden="true" />
+              ) : (
+                "—"
+              )}
+            </span>
+            <span className="font-medium text-l2">{label}</span>
+            <div className="min-w-0 text-l3">
+              <p className="break-words">
+                {item?.message ??
+                  (running && index === 0 ? "正在检查…" : "等待检查")}
+              </p>
+              {item?.latencyMs != null && (
+                <span className="mt-1 block font-mono text-l4">
+                  {item.latencyMs}ms
+                </span>
+              )}
             </div>
-          ))}
-        </div>
-        <footer className="border-t border-hairline px-4 py-3 text-xs">
-          {running ? (
-            <span className="text-l3">
-              正在执行 CLI 与最小模型列表请求，最长约 35 秒…
-            </span>
-          ) : result ? (
-            <span className={result.ok ? "text-ok-text" : "text-err-text"}>
-              {result.ok
-                ? "✓ 三层验证完成"
-                : "✗ 存在未通过项目，请按上方信息修复后重试"}
-            </span>
-          ) : null}
-        </footer>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 text-xs">
+        {running ? (
+          <span className="inline-flex items-center gap-1.5 text-l3">
+            <RefreshCw size={12} strokeWidth={1.9} className="animate-spin" aria-hidden="true" />
+            正在执行 CLI 与最小模型列表请求，最长约 35 秒…
+          </span>
+        ) : result ? (
+          <InlineNotice tone={result.ok ? "ok" : "err"}>
+            {result.ok ? "三层验证全部通过" : "存在未通过项，请按上方提示修复后重试"}
+          </InlineNotice>
+        ) : null}
+      </div>
     </Modal>
   );
 }
@@ -2948,24 +2951,20 @@ function PreviewDialog({
       onClose={onClose}
       size="lg"
       footer={
-        <button
-          type="button"
-          onClick={onClose}
-          className="inline-flex h-7 items-center justify-center rounded-md border border-field bg-strip px-3 text-xs text-l2 transition-colors hover:bg-inset hover:text-l1"
-        >
+        <button type="button" onClick={onClose} className={secondaryActionClass}>
           关闭
         </button>
       }
     >
-        <div className="max-h-[60vh] space-y-4 overflow-y-auto px-4 py-3 text-xs">
+        <div className="max-h-[60vh] space-y-4 overflow-y-auto text-xs">
           <div>
-            <p className="mb-1 font-medium text-l2">二进制</p>
+            <p className="mb-1 font-medium text-l2">程序路径</p>
             <p className="break-all font-mono text-l3">
               {result.binary ?? "未找到"}
             </p>
           </div>
           <div>
-            <p className="mb-1 font-medium text-l2">参数</p>
+            <p className="mb-1 font-medium text-l2">启动参数</p>
             {result.args.length ? (
               <ul className="space-y-0.5">
                 {result.args.map((arg, index) => (
@@ -2984,7 +2983,7 @@ function PreviewDialog({
               <ul className="space-y-1">
                 {result.env.map((item, index) => (
                   <li key={index} className="flex flex-wrap items-baseline gap-2">
-                    <span className="rounded border border-hairline px-1.5 py-0.5 font-mono text-micro text-l2">
+                    <span className="rounded-md border border-hairline px-1.5 py-0.5 font-mono text-micro text-l2">
                       {item.name}
                     </span>
                     <span className="text-l4">{item.source}</span>
@@ -3009,13 +3008,13 @@ function PreviewDialog({
           )}
           {result.overlays.length > 0 && (
             <div>
-              <p className="mb-1 font-medium text-l2">配置 overlay</p>
+              <p className="mb-1 font-medium text-l2">临时生效配置</p>
               {result.overlays.map((overlay, index) => (
                 <div key={index} className="mb-2">
-                  <span className="rounded border border-hairline px-1.5 py-0.5 font-mono text-micro text-l2">
+                  <span className="rounded-md border border-hairline px-1.5 py-0.5 font-mono text-micro text-l2">
                     {overlay.name}
                   </span>
-                  <pre className="mt-1 overflow-x-auto rounded border border-hairline p-2 font-mono text-micro text-l3">
+                  <pre className="mt-1 overflow-x-auto rounded-md border border-hairline p-2 font-mono text-micro text-l3">
                     {overlay.content}
                   </pre>
                   {overlay.note && (
@@ -3026,13 +3025,13 @@ function PreviewDialog({
             </div>
           )}
           <div>
-            <p className="mb-1 font-medium text-l2">清理继承变量</p>
+            <p className="mb-1 font-medium text-l2">启动时屏蔽的环境变量</p>
             {result.envRemove.length ? (
               <div className="flex flex-wrap gap-1.5">
                 {result.envRemove.map((name) => (
                   <span
                     key={name}
-                    className="rounded border border-hairline px-1.5 py-0.5 font-mono text-micro text-l2"
+                    className="rounded-md border border-hairline px-1.5 py-0.5 font-mono text-micro text-l2"
                   >
                     {name}
                   </span>
@@ -3043,15 +3042,15 @@ function PreviewDialog({
             )}
           </div>
           <div>
-            <p className="mb-1 font-medium text-l2">初始指令注入</p>
+            <p className="mb-1 font-medium text-l2">开场指令注入</p>
             <p className="text-l3">
               {result.promptSupported ? "支持" : "不支持，需手动发送"}
             </p>
           </div>
         </div>
-        <footer className="border-t border-hairline px-4 py-3 text-xs text-l4">
-          密钥值永不显示；同名变量后者覆盖前者（附加环境变量优先级最高）
-        </footer>
+        <p className="mt-3 border-t border-hairline pt-2.5 text-micro text-l4">
+          密钥值永不显示；同名变量后者覆盖前者（附加环境变量优先级最高）。
+        </p>
     </Modal>
   );
 }
@@ -3126,15 +3125,20 @@ function GlobalDriftDialog({
             type="button"
             disabled={busy || !detail}
             onClick={onRewrite}
-            className="inline-flex h-7 items-center justify-center rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text transition-[filter] hover:brightness-110 disabled:opacity-50"
+            className={primaryActionClass}
           >
             按 Mesa 重写
           </button>
         </>
       }
     >
-      <div className="space-y-3 px-4 py-3 text-xs leading-5">
-        {!detail && !error && <p className="text-l3">◌ 正在对照磁盘…</p>}
+      <div className="space-y-3 text-xs leading-5">
+        {!detail && !error && (
+          <p className="inline-flex items-center gap-1.5 text-l3">
+            <RefreshCw size={12} strokeWidth={1.9} className="animate-spin" aria-hidden="true" />
+            正在对照磁盘…
+          </p>
+        )}
         {error && <InlineNotice tone="err">{error}</InlineNotice>}
         {detail && detail.files.length === 0 && (
           <p className="text-l3">现在和 Mesa 写的一致了，可能刚被改回来。</p>
@@ -3199,11 +3203,7 @@ function GlobalWritePreviewDialog({
       size="lg"
       footer={
         <>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="inline-flex h-7 items-center justify-center rounded-md border border-field bg-strip px-3 text-xs text-l2 transition-colors hover:bg-inset hover:text-l1"
-          >
+          <button type="button" onClick={onCancel} className={secondaryActionClass}>
             取消
           </button>
           <button
@@ -3211,15 +3211,20 @@ function GlobalWritePreviewDialog({
             autoFocus={!conflict}
             disabled={loading || !preview || !!error}
             onClick={onConfirm}
-            className="inline-flex h-7 items-center justify-center rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text transition-[filter] hover:brightness-110 disabled:opacity-50"
+            className={primaryActionClass}
           >
             {conflict ? "仍要写入" : "写入全局默认"}
           </button>
         </>
       }
     >
-      <div className="space-y-3 px-4 py-3 text-xs leading-5">
-        {loading && <p className="text-l3">◌ 正在对照磁盘生成脱敏预览…</p>}
+      <div className="space-y-3 text-xs leading-5">
+        {loading && (
+          <p className="inline-flex items-center gap-1.5 text-l3">
+            <RefreshCw size={12} strokeWidth={1.9} className="animate-spin" aria-hidden="true" />
+            正在对照磁盘生成脱敏预览…
+          </p>
+        )}
         {error && <InlineNotice tone="err">{error}</InlineNotice>}
         {conflict && (
           <InlineNotice tone="warn">{conflict}</InlineNotice>
@@ -3316,33 +3321,25 @@ function GlobalApplyDialog({
         !running ? (
           <>
             {applied && !applied.validation.ok && (
-              <button
-                type="button"
-                onClick={onShowValidation}
-                className="inline-flex h-7 items-center justify-center rounded-md border border-field bg-strip px-3 text-xs text-l2 transition-colors hover:bg-inset hover:text-l1"
-              >
+              <button type="button" onClick={onShowValidation} className={secondaryActionClass}>
                 查看验证详情
               </button>
             )}
-            <button
-              type="button"
-              autoFocus
-              onClick={onClose}
-              className="inline-flex h-7 items-center justify-center rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text transition-[filter] hover:brightness-110"
-            >
+            <button type="button" autoFocus onClick={onClose} className={primaryActionClass}>
               知道了
             </button>
           </>
         ) : undefined
       }
     >
-        <div className="px-4 py-3 text-xs leading-5">
+        <div className="text-xs leading-5">
           {running ? (
-            <p className="text-l3">
-              ◌ 正在写入全局配置并做 CLI 复检（含网络检查，可能要几秒到十几秒）…
+            <p className="inline-flex items-center gap-1.5 text-l3">
+              <RefreshCw size={12} strokeWidth={1.9} className="animate-spin" aria-hidden="true" />
+              正在写入全局配置并做 CLI 复检（含网络检查，可能要几秒到十几秒）…
             </p>
           ) : error ? (
-            <p className="break-words text-err-text">{error}</p>
+            <InlineNotice tone="err">{error}</InlineNotice>
           ) : applied ? (
             <div className="space-y-2">
               <div>
@@ -4984,16 +4981,8 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
     // 2026-10-29 借鉴 Claude 设置页（连接页重做）：左边 Agent 栏（官方图标 + 连接数，可拖宽、可拖动排序、吸顶），右边只看选中的那家
     // （或「全部」九家连排、「出图模型」）；Agent 节不套卡，节标题粗体 + 细线，连接行名称在上、端点 · 模型灰字在下。
     // 页头与宽度维持原样（PageFrame wide）；搜索收成页头里的放大镜，点开才是输入框
-    <div className="min-h-full bg-canvas">
+    <>
       <PageFrame width="wide">
-        {/* 注入模式的核心规则：配置只在**启动那一刻**注入子进程，改了对已在跑的标签无效。
-            这条以前只写在用户手册里，用户改完配置回终端发现没变化，界面上没有任何解释
-            （「有时候配置了无法切换模型」的第二个来源）。保存后有标签在跑才提示，平时不啰嗦。 */}
-        {savedNote && (
-          <NoticeBar tone="warn" onDismiss={() => setSavedNote(null)}>
-            {savedNote}
-          </NoticeBar>
-        )}
         <PageHeader
           title="连接"
           meta={`每个 Agent 绑哪个网关、用哪些模型 · ${profiles.length} 个连接`}
@@ -5026,7 +5015,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   }}
                   title="搜索连接 / 端点 / 模型"
                   aria-label="搜索连接"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-l3 hover:bg-hover hover:text-l1"
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-l3 hover:bg-hover hover:text-l1"
                 >
                   <Search size={15} strokeWidth={1.8} aria-hidden="true" />
                 </button>
@@ -5059,21 +5048,24 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                     presetAgent: activePane !== "all" && activePane !== "image" ? activePane : undefined,
                   })
                 }
-                className={primaryActionClass}
+                className={`${primaryActionClass} gap-1`}
               >
-                ＋ 添加连接
+                <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
+                <span>添加连接</span>
               </button>
               <button
                 type="button"
+                aria-haspopup="menu"
+                aria-expanded={Boolean(topMenu)}
                 onClick={(event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
-                  setTopMenu({ x: rect.right - 176, y: rect.bottom + 4 });
+                  setTopMenu({ x: rect.right, y: rect.bottom + 4 });
                 }}
                 title="更多连接操作"
                 aria-label="更多连接操作"
-                className="flex h-8 w-8 items-center justify-center rounded-sm text-sm text-l2 hover:bg-hover hover:text-l1"
+                className="flex h-8 w-8 items-center justify-center rounded-md text-l2 hover:bg-hover hover:text-l1"
               >
-                ⋯
+                <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
               </button>
             </>
           }
@@ -5300,6 +5292,12 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
             ]}
           />
         </div>
+        {/* 注入模式的核心规则：保存后有标签在跑才提示，与错误/通知统一落右栏顶部 */}
+        {savedNote && (
+          <NoticeBar tone="warn" className="mb-3" onDismiss={() => setSavedNote(null)}>
+            {savedNote}
+          </NoticeBar>
+        )}
         {error && <NoticeBar tone="err" className="mt-4" onDismiss={() => setError(null)}>{error}</NoticeBar>}
         {/* npm 渠道不可用（无 Node.js）时的一键安装出口：渠道由依赖体检判定，
             渠道不允许（无 brew/winget）时保持纯文案不画按钮 */}
@@ -5338,9 +5336,33 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
 
         {/* agent 分组：左栏选一家只画这一家；选「全部」九家连排（可折叠、可拖组头排序）。列标题行已去掉（2026-10-25 用户拍板） */}
         {activePane !== "image" && paneAgents.length === 0 && (
-          <p className="py-10 text-center text-sm text-l3">
-            {q ? `没有匹配「${search.trim()}」的连接` : "还没有连接"}
-          </p>
+          <EmptyState
+            title={q ? `没有匹配「${search.trim()}」的连接` : "还没有连接"}
+            detail={q ? "换个关键词试试，或清除搜索查看全部 Agent。" : "先添加一条官方账号或 API 网关连接，即可开始对话。"}
+            action={
+              q ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setSearchOpen(false);
+                  }}
+                  className={secondaryActionClass}
+                >
+                  清除搜索
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setModal({ initial: null })}
+                  className={`${primaryActionClass} gap-1`}
+                >
+                  <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
+                  添加连接
+                </button>
+              )
+            }
+          />
         )}
         <div data-agent-group-list>
           {paneAgents.map((agent) => {
@@ -5500,7 +5522,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                             disabled={busy}
                             onClick={() => void refreshOfficial(agent.id)}
                             title={ago ? `${ago}，点击重新检测官方账号状态` : "重新检测官方账号状态"}
-                            className="inline-flex h-5 items-center gap-1 rounded px-1 text-micro text-l4 transition-colors hover:bg-hover hover:text-l2 disabled:opacity-50"
+                            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-micro text-l4 transition-colors hover:bg-hover hover:text-l2 disabled:opacity-50"
                           >
                             <RefreshCw size={10} className={busy ? "animate-spin" : ""} aria-hidden="true" />
                             {ago && <span>{ago}</span>}
@@ -5517,9 +5539,10 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                         type="button"
                         onClick={() => void addOfficialProfile(agent.id)}
                         title={`添加一条「官方账号」连接：在 Mesa 里用 ${agent.label} 自己的登录启动，也能一键把外部 ${agent.label} 切回官方`}
-                        className={ghostActionClass}
+                        className={`${ghostActionClass} gap-1`}
                       >
-                        ＋ 官方账号
+                        <Plus size={12} strokeWidth={2} aria-hidden="true" />
+                        <span>官方账号</span>
                       </button>
                     ) : supportsMultiOfficial(agent.id) ? (
                       <button
@@ -5530,9 +5553,10 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                           setAddOfficialModal(agent.id);
                         }}
                         title={`添加另一个 ${agent.label} 官方账号（独立隔离目录，支持多会话同时并发与满额换号接力）`}
-                        className={ghostActionClass}
+                        className={`${ghostActionClass} gap-1`}
                       >
-                        ＋ 添加官方号
+                        <Plus size={12} strokeWidth={2} aria-hidden="true" />
+                        <span>添加官方号</span>
                       </button>
                     ) : agent.id === "agy" ? (
                       // agy 官方只有一个登录位、没有多账号功能；Mesa 不代管它的登录令牌（2026-12-01 红线），在这说明白免得以为按钮丢了
@@ -5546,19 +5570,21 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   <div className="ml-auto flex items-center gap-1">
                     <button
                       type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={groupMenu?.agentId === agent.id}
                       onClick={(event) => {
                         const rect = event.currentTarget.getBoundingClientRect();
                         setGroupMenu({
-                          x: rect.right - 176,
+                          x: rect.right,
                           y: rect.bottom + 4,
                           agentId: agent.id,
                         });
                       }}
-                      aria-label={`${agent.label} 全局备份`}
-                      title="恢复全局配置备份"
-                      className="flex h-8 w-8 items-center justify-center rounded-sm text-sm text-l2 hover:bg-hover hover:text-l1"
+                      aria-label={`${agent.label} 更多操作`}
+                      title="更多操作（登录、配置文件、备份与排序）"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-l2 hover:bg-hover hover:text-l1"
                     >
-                      ⋯
+                      <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
                     </button>
                     {(() => {
                       const info = updateInfo[agent.id];
@@ -5624,9 +5650,10 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                             onClick={() =>
                               void navigator.clipboard.writeText(headerState.command)
                             }
-                            className="flex size-6 shrink-0 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
+                            aria-label="复制渠道切换命令"
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
                           >
-                            ⧉
+                            <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
                           </button>
                         );
                       }
@@ -5793,17 +5820,18 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                     open={!r.ok}
                                     className="border-t border-hairline px-3 py-1.5"
                                   >
-                                    <summary className="cursor-pointer select-none text-l3 hover:text-l2">
-                                      输出
+                                    <summary className="cursor-pointer list-none select-none text-l3 hover:text-l2">
+                                      查看输出详情
                                     </summary>
-                                    <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-sm bg-canvas p-2 font-mono text-l2">
+                                    <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-canvas p-2 font-mono text-l2">
                                       {r.output}
                                     </pre>
                                   </details>
                                 )}
                                 {hint && (
-                                  <p className="border-t border-hairline px-3 py-1.5 text-xs text-l3">
-                                    ⓘ 建议：{hint}
+                                  <p className="flex items-start gap-1.5 border-t border-hairline px-3 py-1.5 text-xs text-l3">
+                                    <Info size={13} strokeWidth={1.8} aria-hidden="true" className="mt-0.5 shrink-0 text-l4" />
+                                    <span>建议：{hint}</span>
                                   </p>
                                 )}
                               </>
@@ -5844,8 +5872,17 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                     })()}
 
                     {list.length === 0 ? (
-                      // 只说状态不说教：页头已有「＋ 添加连接」主按钮，入口不必每组复述一遍
-                      <p className="border-b border-hairline px-1 py-4 text-sm text-l3">还没有连接</p>
+                      <div className="flex items-center justify-between border-b border-hairline px-1 py-3.5 text-xs text-l3">
+                        <span>还没有连接</span>
+                        <button
+                          type="button"
+                          onClick={() => setModal({ initial: null, presetAgent: agent.id })}
+                          className={`${ghostActionClass} gap-1`}
+                        >
+                          <Plus size={12} strokeWidth={2} aria-hidden="true" />
+                          <span>为 {agent.label} 添加</span>
+                        </button>
+                      </div>
                     ) : (
                       // 行间极细分割线（hairline）替代卡片间距：整列垂直严格对齐，视觉节奏与官方账号行一致
                       // 列表宽于 60rem 时「端点 · 模型」挪成名字右边的一列（宽屏不再左右两头空一大截），窄了折回名字下面
@@ -6248,7 +6285,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                       去登录
                                     </button>
                                   )}
-                                {/* 次要图标动作（测试 / 外部终端 / 设为全局）悬停展开且平时不占宽度 */}
+                                {/* 次要图标动作（测试 / 外部终端 / 设为全局）：opacity 淡显不占位跳动 */}
                                 {(() => {
                                   if (imageOnly || rowProbe[profile.id]?.running) return null;
                                   const hasShownStatus =
@@ -6265,7 +6302,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                       onClick={() => void probeRow(profile)}
                                       title="测试：用这条官方账号发一句话试试（走 CLI 自己的登录，会用一点官方额度）"
                                       aria-label={`测试官方账号：${labelOf(profile.agent)}`}
-                                      className="hidden h-7 w-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 group-focus-within:flex md:group-hover:flex"
+                                      className={`inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 hover:bg-hover hover:text-l1 ${hoverRevealClass}`}
                                     >
                                       <Activity size={14} strokeWidth={1.8} aria-hidden="true" />
                                     </button>
@@ -6281,7 +6318,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                         : "测试：用它的启动模型发一次请求，结果写在这里"
                                     }
                                     aria-label={`测试连接：${profile.name}`}
-                                    className="hidden h-7 w-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 group-focus-within:flex md:group-hover:flex"
+                                    className={`inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 hover:bg-hover hover:text-l1 ${hoverRevealClass}`}
                                   >
                                     <Activity size={14} strokeWidth={1.8} aria-hidden="true" />
                                   </button>
@@ -6296,7 +6333,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                     : "外部终端：选择工作文件夹与权限，在外部终端新开会话"
                                 }
                                 aria-label={`外部终端打开：${profile.name}`}
-                                className="hidden h-7 w-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 group-focus-within:flex md:group-hover:flex"
+                                className={`inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 hover:bg-hover hover:text-l1 ${hoverRevealClass}`}
                               >
                                 <SquareArrowOutUpRight size={14} strokeWidth={1.8} aria-hidden="true" />
                               </button>
@@ -6311,8 +6348,8 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                       : `设为全局：把外部 ${labelOf(profile.agent)} 切到这条连接（直接写，提示里可撤销）`
                                   }
                                   aria-label={`设为全局：${profile.name}`}
-                                  className={`h-7 w-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50 ${
-                                    globalBusy === profile.id ? "flex" : "hidden group-focus-within:flex md:group-hover:flex"
+                                  className={`inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50 ${
+                                    globalBusy === profile.id ? "opacity-100" : hoverRevealClass
                                   }`}
                                 >
                                   {globalBusy === profile.id ? (
@@ -6331,7 +6368,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                   disabled
                                   title={AGY_API_GLOBAL_REASON}
                                   aria-label={`不可设为全局：${profile.name}`}
-                                  className="hidden h-7 w-7 cursor-not-allowed items-center justify-center rounded-md text-l4 opacity-50 group-focus-within:flex md:group-hover:flex"
+                                  className={`inline-flex h-7 w-7 cursor-not-allowed items-center justify-center rounded-md text-l4 opacity-40 ${hoverRevealClass}`}
                                 >
                                   <Globe size={14} strokeWidth={1.8} aria-hidden="true" />
                                 </button>
@@ -6360,7 +6397,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                   const rect =
                                     event.currentTarget.getBoundingClientRect();
                                   setRowMenu({
-                                    x: rect.right - 176,
+                                    x: rect.right,
                                     y: rect.bottom + 4,
                                     profile,
                                   });
@@ -6614,6 +6651,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
         <ContextMenu
           x={topMenu.x}
           y={topMenu.y}
+          alignRight
           onClose={() => setTopMenu(null)}
           items={[
             { label: "导入连接", icon: Import, onSelect: () => void onImport() },
@@ -6642,6 +6680,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
         <ContextMenu
           x={rowMenu.x}
           y={rowMenu.y}
+          alignRight
           onClose={() => setRowMenu(null)}
           items={[
             // 组内排序：拖动的键盘 / 不方便拖时的替代
@@ -6803,6 +6842,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
         <ContextMenu
           x={groupMenu.x}
           y={groupMenu.y}
+          alignRight
           onClose={() => setGroupMenu(null)}
           items={[
             // 拖动排序的键盘 / 不方便拖时的替代
@@ -6962,104 +7002,93 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
           }}
         />
       )}
-      {addOfficialModal && (
-        <div
-          className="fixed inset-0 z-70 flex items-center justify-center bg-black/45 p-6 ccode-fade"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`添加 ${labelOf(addOfficialModal)} 官方账号`}
-          onClick={() => {
-            if (!addOfficialBusy) setAddOfficialModal(null);
-          }}
-        >
-          <div
-            className="w-full max-w-md rounded-lg border border-hairline ccode-float-surface p-5 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-medium text-l1">
-                添加 {labelOf(addOfficialModal)} 官方账号
-              </h3>
+      <Modal
+        open={Boolean(addOfficialModal)}
+        onClose={() => {
+          if (!addOfficialBusy) setAddOfficialModal(null);
+        }}
+        dismissOnBackdrop={!addOfficialBusy}
+        size="md"
+        title={addOfficialModal ? `添加 ${labelOf(addOfficialModal)} 官方账号` : "添加官方账号"}
+        description={
+          addOfficialModal
+            ? `Mesa 会为这个账号分配独立配置目录，不改动原本的默认登录；添加后可多会话并发使用${
+                hasOfficialQuotaCard(addOfficialModal)
+                  ? "，也可在用量页并排查看各号余量、满额时一键换号接力。"
+                  : "，触发限额时也可一键换号接力。"
+              }`
+            : undefined
+        }
+        footer={
+          addOfficialModal ? (
+            <>
               <button
                 type="button"
                 disabled={addOfficialBusy}
                 onClick={() => setAddOfficialModal(null)}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-l3 hover:bg-hover hover:text-l1"
-                aria-label="关闭"
+                className={secondaryActionClass}
               >
-                <X size={15} />
+                取消
               </button>
-            </div>
-            <div className="mt-3 space-y-3 text-xs text-l2">
-              <p className="leading-relaxed text-l3">
-                Mesa 会为这个账号分配独立的隔离配置目录（
-                <code>{isolatedEnvVarOf(addOfficialModal)}</code>
-                ），不改动你原本的默认登录；添加后可在不同会话同时并发使用
-                {hasOfficialQuotaCard(addOfficialModal)
-                  ? "，也可在用量页并排查看各号余量、满额时一键换号接力。"
-                  : "，触发限额时也可一键换号接力。"}
-              </p>
-              <div>
-                <label className="mb-1 block text-xs text-l2">账号备注名</label>
-                <input
-                  type="text"
-                  autoFocus
-                  value={addOfficialName}
-                  onChange={(e) => setAddOfficialName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !addOfficialBusy) {
-                      void submitCreateIsolatedOfficial(addOfficialModal);
-                    }
-                  }}
-                  placeholder={
-                    addOfficialModal === "claude-code"
-                      ? "例如：团队 Max / 个人 Pro"
-                      : addOfficialModal === "codex"
-                        ? "例如：工作 Plus / 备用 Pro"
-                        : addOfficialModal === "grok"
-                          ? "例如：SuperGrok 主号 / 备用号"
-                          : addOfficialModal === "kimi"
-                            ? "例如：个人 Allegretto / 备用号"
-                            : addOfficialModal === "gemini"
-                              ? "例如：个人 Google / 工作号"
-                              : "例如：中国站 / 国际站"
+              <button
+                type="button"
+                disabled={addOfficialBusy || !addOfficialName.trim()}
+                onClick={() => void submitCreateIsolatedOfficial(addOfficialModal)}
+                className={primaryActionClass}
+              >
+                {addOfficialBusy ? "创建中…" : "创建并开始登录"}
+              </button>
+            </>
+          ) : undefined
+        }
+      >
+        {addOfficialModal && (
+          <div className="space-y-3 text-xs text-l2">
+            <div>
+              <label className="mb-1 block text-xs text-l3">账号备注名</label>
+              <input
+                type="text"
+                autoFocus
+                value={addOfficialName}
+                onChange={(e) => setAddOfficialName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !addOfficialBusy && addOfficialName.trim()) {
+                    void submitCreateIsolatedOfficial(addOfficialModal);
                   }
-                  className="h-8 w-full rounded-md border border-field bg-inset px-2.5 text-sm text-l1 outline-none focus:border-cta"
-                />
-              </div>
-              <div className="rounded-md border border-hairline bg-inset/60 px-3 py-2">
-                <Checkbox
-                  className="text-xs text-l1"
-                  checked={addOfficialShareHome}
-                  onChange={setAddOfficialShareHome}
-                  label="共享主目录的技能与配置（只隔离登录状态）"
-                />
-                <p className="mt-1 pl-5 text-micro leading-relaxed text-l3">
-                  开启后会把主目录里的技能、提示词与常规配置链入新账号，登录凭据仍完全分开；以后删除这个账号只解绑链接，绝不动主目录原文件。
-                </p>
-              </div>
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  disabled={addOfficialBusy}
-                  onClick={() => setAddOfficialModal(null)}
-                  className="h-8 rounded-md border border-field px-3 text-xs text-l2 hover:bg-hover hover:text-l1"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  disabled={addOfficialBusy || !addOfficialName.trim()}
-                  onClick={() => void submitCreateIsolatedOfficial(addOfficialModal)}
-                  className="h-8 rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
-                >
-                  {addOfficialBusy ? "创建中…" : "创建并开始登录"}
-                </button>
-              </div>
+                }}
+                placeholder={
+                  addOfficialModal === "claude-code"
+                    ? "例如：团队 Max / 个人 Pro"
+                    : addOfficialModal === "codex"
+                      ? "例如：工作 Plus / 备用 Pro"
+                      : addOfficialModal === "grok"
+                        ? "例如：SuperGrok 主号 / 备用号"
+                        : addOfficialModal === "kimi"
+                          ? "例如：个人 Allegretto / 备用号"
+                          : addOfficialModal === "gemini"
+                            ? "例如：个人 Google / 工作号"
+                            : "例如：中国站 / 国际站"
+                }
+                className={fieldClass}
+              />
             </div>
+            <div className="rounded-lg ccode-well px-3 py-2.5">
+              <Checkbox
+                className="text-xs text-l1"
+                checked={addOfficialShareHome}
+                onChange={setAddOfficialShareHome}
+                label="共享主目录的技能与配置（只隔离登录状态）"
+              />
+              <p className="mt-1 pl-5 text-micro leading-relaxed text-l3">
+                开启后会把主目录里的技能、提示词与常规配置链入新账号，登录凭据仍完全分开；以后删除这个账号只解绑链接，绝不动主目录原文件。
+              </p>
+            </div>
+            <p className="text-micro text-l4" title={`环境变量：${isolatedEnvVarOf(addOfficialModal)}`}>
+              独立目录由 Mesa 自动隔离管理，不影响你在系统终端里的原默认账号。
+            </p>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
       <OfficialLoginModal
         target={loginTarget}
         onClose={() => setLoginTarget(null)}
@@ -7089,6 +7118,6 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
           }
         }}
       />
-    </div>
+    </>
   );
 }
