@@ -195,6 +195,7 @@ mod official_quota;
 mod official_cli;
 mod official_login;
 mod screen_capture;
+mod session_secrets;
 mod task_review;
 mod tray;
 mod ui_zoom;
@@ -229,6 +230,7 @@ fn shutdown_for_exit(app: &tauri::AppHandle) {
     feishu::shutdown();
     mobile_workbench::shutdown();
     official_login::shutdown();
+    session_secrets::shutdown();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while process::capture_count() > 0 && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -303,6 +305,7 @@ pub fn run() {
             chat_channel::prune_on_startup();
             mcp_browser::prune_old_captures();
             office_view::prune_old_doc_visuals();
+            session_secrets::prune_stale_files();
             hooks::migrate_launch_injected();
             // Windows 普通 shell 标签的目录记录文件：上次崩溃 / 强杀没删成的清掉
             pty::purge_cwd_track_files();
@@ -784,6 +787,10 @@ pub fn run() {
             pty::terminal_link_target,
             clipboard::save_clipboard_image,
             screen_capture::capture_screen_context,
+            session_secrets::session_secret_set,
+            session_secrets::session_secret_list,
+            session_secrets::session_secret_remove,
+            session_secrets::session_secret_clear_scope,
             clipboard::read_clipboard_files,
             terminal_replay::save_terminal_replay,
             terminal_replay::load_terminal_replay,

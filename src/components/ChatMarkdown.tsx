@@ -417,7 +417,7 @@ function MarkdownBody({
     <div className="space-y-1.5">
       {segments.map((seg, idx) =>
         seg.kind === "card" ? (
-          <MesaChatCard key={`card-${idx}-${seg.spec.type}`} spec={seg.spec} />
+          <MesaChatCard key={`card-${idx}-${seg.spec.type}`} spec={seg.spec} cwd={cwd} />
         ) : seg.kind === "visual" ? (
           <ChatVisualCard key={`visual-${idx}-${seg.spec.kind}`} spec={seg.spec} />
         ) : (

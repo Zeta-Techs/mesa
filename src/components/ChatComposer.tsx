@@ -5,6 +5,7 @@ import {
   ArrowUp,
   AtSign,
   BookmarkPlus,
+  KeyRound,
   Maximize2,
   Minimize2,
   MessagesSquare,
@@ -42,6 +43,7 @@ import ImageModelMark from "./ImageModelMark";
 import { usePhoneDropStore } from "../phone-drop-store";
 import type { PhoneItem } from "../phone-drop";
 import { formatCaptureContextLine, useScreenCaptureStore } from "../screen-capture";
+import SecretInputModal from "./SecretInputModal";
 import ChatImageStage, { MarkupLayer } from "./ChatImageStage";
 import { appendMarkRef, exportMarkup, nextMarkNumber, type Markup } from "../image-markup";
 import { attachmentLines, composerImageKind, isInspectionImage, schematicSourceOf } from "../chat-image";
@@ -228,6 +230,7 @@ function AddMenu({
   onPickFiles,
   onScreenCapture,
   capturingScreen = false,
+  onInjectSecret,
   onMention,
   onPhone,
   prompts,
@@ -247,6 +250,8 @@ function AddMenu({
   /** 「随手抓屏」：收起窗口框选屏幕/应用窗口，截图与窗口来源一起附进输入框 */
   onScreenCapture: () => void;
   capturingScreen?: boolean;
+  /** 「注入临时口令」：防泄露口令输入弹层，明文不进对话记录 */
+  onInjectSecret: () => void;
   onMention: () => void;
   /** 「从手机添加」：扫码传照片 / 文件 / 一句话，收到的直接附到这个输入框 */
   onPhone: () => void;
@@ -318,6 +323,20 @@ function AddMenu({
                 <Scan size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
                 {capturingScreen ? "正在抓屏…" : "随手抓屏"}
                 <span className="ml-auto text-micro text-l4">框选区域或点选窗口</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                className={row}
+                onClick={() => {
+                  setOpen(false);
+                  onInjectSecret();
+                }}
+              >
+                <KeyRound size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                注入临时口令
+                <span className="ml-auto text-micro text-l4">不进对话记录，防泄露</span>
               </button>
             </li>
             <li>
@@ -755,6 +774,9 @@ export default function ChatComposer({
     // 有已配对的手机：直接开始接收，不弹窗；没有：弹窗扫码配对
     usePhoneDropStore.getState().openForComposer({ composerId, cwd: cwd ?? null });
   }
+
+  // ---- 防泄露「临时口令输入弹层」 ----
+  const [secretModalOpen, setSecretModalOpen] = useState(false);
 
   // ---- 跨窗口「随手抓一屏」：直接点击或从系统托盘 / 命令面板送来 ----
   const capturingScreen = useScreenCaptureStore((s) => s.capturing);
@@ -1762,6 +1784,7 @@ export default function ChatComposer({
               onPickFiles={() => void pickFiles()}
               onScreenCapture={() => void handleScreenCapture()}
               capturingScreen={capturingScreen}
+              onInjectSecret={() => setSecretModalOpen(true)}
               onMention={() => setProjectPickOpen(true)}
               onPhone={openPhoneDrop}
               prompts={prompts}
@@ -2057,6 +2080,12 @@ export default function ChatComposer({
           onAdd={addProjectFiles}
         />
       )}
+      <SecretInputModal
+        open={secretModalOpen}
+        scope={cwd ?? null}
+        onClose={() => setSecretModalOpen(false)}
+        onInjectedNotice={(notice) => insertResourceText(notice)}
+      />
     </div>
   );
 }

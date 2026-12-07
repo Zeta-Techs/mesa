@@ -1759,6 +1759,9 @@ pub(crate) fn ai_inspect_readonly(
     for (k, v) in crate::mcp::spawn_env_secrets() {
         cmd.env(k, v);
     }
+    for (k, v) in crate::session_secrets::env_pairs_for_cwd(&project_root.to_string_lossy()) {
+        cmd.env(k, v);
+    }
     cmd.current_dir(project_root);
     let host = endpoint_host(profile.base_url.as_deref());
     let root_text = project_root.to_string_lossy().into_owned();
@@ -2967,6 +2970,9 @@ fn ai_assistant_acp(
     for (k, v) in crate::mcp::spawn_env_secrets() {
         cmd.env(k, v);
     }
+    for (k, v) in crate::session_secrets::env_pairs_for_cwd(&req.project_root.to_string_lossy()) {
+        cmd.env(k, v);
+    }
     cmd.current_dir(&req.project_root);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -3281,6 +3287,9 @@ pub(crate) fn ai_assistant_agent(
     for (k, v) in crate::mcp::spawn_env_secrets() {
         cmd.env(k, v);
     }
+    for (k, v) in crate::session_secrets::env_pairs_for_cwd(&req.project_root.to_string_lossy()) {
+        cmd.env(k, v);
+    }
     cmd.current_dir(&req.project_root);
 
     let host = endpoint_host(profile.base_url.as_deref());
@@ -3508,6 +3517,9 @@ pub(crate) fn build_headless_command_granted(
         cmd.env_remove(k);
     }
     for (k, v) in crate::mcp::spawn_env_secrets() {
+        cmd.env(k, v);
+    }
+    for (k, v) in crate::session_secrets::env_pairs_for_cwd(&cwd.to_string_lossy()) {
         cmd.env(k, v);
     }
     if profile.agent == "gemini" {

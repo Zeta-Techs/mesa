@@ -5,6 +5,8 @@
  * fail-closed 回退为普通 Markdown 代码块，绝不吞掉正文、绝不执行原始 HTML。
  */
 
+import { validateSecretVarName } from "./session-secrets.ts";
+
 export type CardTone = "ok" | "warn" | "err" | "neutral";
 
 export interface MetricsCardSpec {
@@ -177,6 +179,15 @@ export interface ScaleCardSpec {
   instructions?: string[];
 }
 
+export interface SecretCardSpec {
+  type: "secret";
+  varName: string;
+  title?: string;
+  subtitle?: string;
+  hint?: string;
+  submitLabel?: string;
+}
+
 export type MesaCardSpec =
   | MetricsCardSpec
   | CompareCardSpec
@@ -187,7 +198,8 @@ export type MesaCardSpec =
   | LinksCardSpec
   | QuizCardSpec
   | FormCardSpec
-  | ScaleCardSpec;
+  | ScaleCardSpec
+  | SecretCardSpec;
 
 export type ChatMarkdownSegment =
   | { kind: "markdown"; text: string }
@@ -730,6 +742,19 @@ export function parseMesaCardSpec(rawJson: string): MesaCardSpec | null {
         unitSuffix: asStr(parsed.unitSuffix ?? parsed.unit_suffix, 20),
         items,
         instructions: instructions && instructions.length > 0 ? instructions : undefined,
+      };
+    }
+
+    case "secret": {
+      const rawName = asStr(parsed.varName ?? parsed.var_name ?? parsed.env ?? parsed.key, 64);
+      if (!rawName || validateSecretVarName(rawName) !== null) return null;
+      return {
+        type: "secret",
+        varName: rawName.toUpperCase(),
+        title,
+        subtitle,
+        hint: asStr(parsed.hint ?? parsed.placeholder, 240),
+        submitLabel: asStr(parsed.submitLabel ?? parsed.submit_label, 40),
       };
     }
 

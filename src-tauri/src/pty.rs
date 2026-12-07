@@ -1582,6 +1582,9 @@ fn pty_spawn_sync(
         for (k, v) in &mcp_env {
             cmd.env(k, v);
         }
+        for (k, v) in crate::session_secrets::env_pairs_for_cwd(&cwd) {
+            cmd.env(k, v);
+        }
         if let Some(extra) = &extra_env {
             for (k, v) in extra {
                 cmd.env(k, v);

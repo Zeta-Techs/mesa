@@ -2071,6 +2071,7 @@ pub(crate) fn stored_secrets() -> Vec<String> {
     }
     let mut out = last.clone();
     out.extend(crate::mcp::stored_mcp_secrets());
+    out.extend(crate::session_secrets::stored_values());
     out
 }
 

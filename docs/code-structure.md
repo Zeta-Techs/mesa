@@ -318,6 +318,8 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
                              #   没有目标输入框时收到东西自动弹窗（onArrive 交 App 发系统通知）
   screen-capture.ts          # 跨窗口「随手抓一屏」前端状态与来源标注（2026-12-07）：formatCaptureContextLine（拼前台应用名与窗口标题），
                              #   useScreenCaptureStore 衔接 ChatComposer「＋ → 随手抓屏」、命令面板与系统托盘事件（tests/screen-capture.test.ts）
+  session-secrets.ts         # 防泄露「临时口令输入卡」变量名校验与无明文通知拼装（2026-12-07）：validateSecretVarName（拒系统/Agent 保留键）与 formatSecretInjectedNotice（tests/session-secrets.test.ts）
+  components/SecretInputModal.tsx # 聊天输入框「＋ → 注入临时口令」弹层：掩码录入临时脚本口令、查看脱敏尾号列表与一键撤销，明文不经对话历史
   components/ProjectFilePicker.tsx # 聊天输入框「＋ → 引用项目文件」弹层：list_recent_files 最近改过的在前、search_files 搜整个项目（只留文件）、
                              #   每次打开是列表（可换网格）、滚到看得见才画缩略图（file-thumb.ts）、点行多选、双击直接添加；添加 = ChatComposer addPathAttachments（同「文件或图片」）
   prompts.ts                 # 常用提示词纯逻辑（2026-10-30）：promptLabel（没名称拿正文首行）/ promptPreview / filterPrompts（名称前缀优先，/ 面板用）/
@@ -1688,6 +1690,8 @@ src-tauri/src/
   screen_capture.rs          # 跨窗口「随手抓一屏」进输入框（2026-12-07）：capture_screen_context 异步命令与托盘 trigger_from_tray；
                              #   macOS 走 screencapture -i/-x + osascript 只读探测前台窗口，Windows 走 PowerShell System.Drawing；
                              #   落盘复用 clipboard::paste_dir（paste-cap-*）与 7 天清理、PNG 魔数校验，测试态严禁触碰系统截屏 UI
+  session_secrets.rs         # 防泄露「临时口令输入卡」后端（2026-12-07）：按目录/全局内存保存脚本临时口令 + 0600 临时 env 文件（撤销与退出覆零删除、启动清残留）；
+                             #   严格拒绝系统/加载器/Agent 认证保留键；注入 pty.rs / ai.rs 子进程环境并汇入 profiles::stored_secrets 自动脱敏
   sessions.rs                # 会话浏览（2026-11-10 起 SessionMetaDto 拍平带 SessionStepMeta：stepIndex 按档案卡步骤顺序 apply_step_index、；session_image_bytes（Codex 会话里内嵌图片累计字节，按文件大小与修改时间缓存）
                              #   stepRole / laneNo / laneDone 由 runs::apply_step_runs 照 Run 复用键认；titleByUser = title_source=user）：十 agent 会话扫描/解析（Codex .zst、OpenCode SQLite/JSON、Antigravity CLI transcript_full.jsonl + 只读 conversation_summaries.db）、session_meta、pin 快照、
                              # 各家会话根目录唯一入口 SessionRoots（配置根经 agent_specs::agent_config_root_with 认搬迁变量，

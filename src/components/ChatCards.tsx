@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ArrowDown,
@@ -8,17 +9,22 @@ import {
   Check,
   Clock,
   Copy,
+  Eye,
+  EyeOff,
   ExternalLink,
   GitCompareArrows,
   HelpCircle,
+  KeyRound,
   ListChecks,
   Mail,
   Minus,
   Plus,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
 import { chartToCsv, compareToMarkdownTable, sortAndFilterCompareRows } from "../visual-reply";
+import { formatSecretInjectedNotice, type SessionSecretSetResultDto } from "../session-secrets";
 import {
   formatCardFormReply,
   type CardTone,
@@ -31,6 +37,7 @@ import {
   type MetricsCardSpec,
   type QuizCardSpec,
   type ScaleCardSpec,
+  type SecretCardSpec,
   type StepsCardSpec,
   type TimelineCardSpec,
 } from "../chat-cards";
@@ -1179,8 +1186,135 @@ function ScaleCard({ spec }: { spec: ScaleCardSpec }) {
   );
 }
 
+/** 11 · 防泄露临时口令输入卡（明文直进 Rust 内存与 0600 文件，绝不回传给模型或进入对话记录） */
+function SecretCard({ spec, cwd }: { spec: SecretCardSpec; cwd?: string | null }) {
+  const sendReply = useContext(ChatCardReplyContext);
+  const { copiedKey, copy } = useCopyFlash();
+  const [value, setValue] = useState("");
+  const [showPlain, setShowPlain] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [injected, setInjected] = useState<{ maskedTail: string; notice: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!value.trim()) {
+      setError("请输入要注入的口令或密钥");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await invoke<SessionSecretSetResultDto>("session_secret_set", {
+        scope: cwd ?? null,
+        varName: spec.varName,
+        value,
+      });
+      const notice = formatSecretInjectedNotice(res.summary.varName, res.envFilePath);
+      setValue("");
+      setShowPlain(false);
+      setInjected({ maskedTail: res.summary.maskedTail, notice });
+      if (sendReply) {
+        const sendErr = await sendReply(notice);
+        if (sendErr) setError(`口令已安全注入，但未自动通知对话：${sendErr}`);
+      }
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onRevoke() {
+    setError(null);
+    try {
+      await invoke("session_secret_remove", { scope: cwd ?? null, varName: spec.varName });
+      setInjected(null);
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }
+
+  return (
+    <form
+      className={INTERACT_SHELL}
+      data-mesa-card="secret"
+      onSubmit={(e) => void onSubmit(e)}
+      aria-label={spec.title ?? `注入临时口令 ${spec.varName}`}
+    >
+      <header className="mb-2.5 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-l1">
+            <KeyRound size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+            <span className="truncate">{spec.title ?? `安全注入 $${spec.varName}`}</span>
+          </div>
+          {spec.subtitle && <div className="mt-0.5 text-xs text-l3">{spec.subtitle}</div>}
+        </div>
+        <span className="shrink-0 rounded bg-canvas px-1.5 py-0.5 font-mono text-micro text-l3">
+          ${spec.varName}
+        </span>
+      </header>
+
+      <p className="mb-2.5 text-micro leading-5 text-l3">
+        {spec.hint ?? "明文仅留在本机内存和 0600 临时文件中供脚本读取，不会写入对话记录或发给模型，退出 Mesa 自动销毁。"}
+      </p>
+
+      {injected ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ok-text/30 bg-ok/40 px-3 py-2 text-xs">
+          <span className="flex items-center gap-1.5 text-ok-text">
+            <ShieldCheck size={13} strokeWidth={2} aria-hidden="true" />
+            已安全注入 ${spec.varName}（{injected.maskedTail}）
+          </span>
+          <div className="flex items-center gap-1.5">
+            {!sendReply && (
+              <button
+                type="button"
+                className={SEC_BTN}
+                onClick={() => copy(injected.notice, "secret-notice")}
+              >
+                <Copy size={11} strokeWidth={1.8} aria-hidden="true" />
+                {copiedKey === "secret-notice" ? "已复制提示" : "复制无明文提示"}
+              </button>
+            )}
+            <button type="button" className={GHOST_BTN} onClick={() => void onRevoke()}>
+              撤销口令
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <input
+              type={showPlain ? "text" : "password"}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              placeholder={`输入 ${spec.varName}（不进对话历史）`}
+              autoComplete="new-password"
+              spellCheck={false}
+              className="h-8 w-full rounded-md border border-field bg-canvas pl-2.5 pr-8 font-mono text-xs text-l1 outline-none placeholder:font-sans placeholder:text-l4 focus:border-cta"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPlain((v) => !v)}
+              aria-label={showPlain ? "隐藏明文" : "临时查看明文"}
+              className="absolute right-1.5 top-1 inline-flex size-6 items-center justify-center rounded text-l3 hover:bg-hover hover:text-l1"
+            >
+              {showPlain ? <EyeOff size={12} strokeWidth={1.8} /> : <Eye size={12} strokeWidth={1.8} />}
+            </button>
+          </div>
+          <button type="submit" disabled={busy || !value.trim()} className={PRIMARY_BTN}>
+            {busy ? "正在注入…" : spec.submitLabel ?? (sendReply ? "安全注入并通知 AI" : "安全注入")}
+          </button>
+        </div>
+      )}
+
+      {error && <div className="mt-2 text-micro text-err-text">{error}</div>}
+    </form>
+  );
+}
+
 /** 统一卡片分发入口 */
-export default function MesaChatCard({ spec }: { spec: MesaCardSpec }) {
+export default function MesaChatCard({ spec, cwd }: { spec: MesaCardSpec; cwd?: string | null }) {
   switch (spec.type) {
     case "metrics":
       return <MetricsCard spec={spec} />;
@@ -1202,5 +1336,7 @@ export default function MesaChatCard({ spec }: { spec: MesaCardSpec }) {
       return <FormCard spec={spec} />;
     case "scale":
       return <ScaleCard spec={spec} />;
+    case "secret":
+      return <SecretCard spec={spec} cwd={cwd} />;
   }
 }
