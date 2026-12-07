@@ -2468,6 +2468,9 @@ export function ProfileModal({
               {combo?.effortReadonly && (
                 <p className="mb-1 text-micro text-l3">思考档已保存在网关，当前 CLI 没有注入通道，启动时不会写进去。</p>
               )}
+              {combo && combo.channelEffort === "persist" && form.requestPolicy.reasoningEffort && (
+                <p className="mb-1 text-micro text-l3">思考档已保存在网关，仅「设为全局默认」写入后生效，启动注入不携带。</p>
+              )}
               {combo && combo.channelTemperature !== "inject" && form.requestPolicy.temperature != null && (
                 <p className="mb-1 text-micro text-l3">{combo.channelTemperature === "persist" ? "温度已保存在网关，仅「设为全局默认」写入后生效，启动注入不携带。" : "温度已保存在网关，当前 CLI 没有通道，启动时不会注入。"}</p>
               )}

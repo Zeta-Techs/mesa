@@ -30,7 +30,7 @@ pub struct ComboSurfaceDto {
     /// 启动注入是否写入 effort（通道 supported 且体检未失败且用户存了值时由 launch 再判）
     pub inject_effort_allowed: bool,
     /// `inject_effort_allowed == false` 时的精确原因码（前端按它展示直白说明，不再笼统写「自动分配」）：
-    /// `not_thinking` / `probe_failed` / `toggle_only` / `protocol_unsupported` / `grok_undeclared` / `model_no_levels` / `cli_unsupported`
+    /// `not_thinking` / `probe_failed` / `toggle_only` / `protocol_unsupported` / `grok_undeclared` / `model_no_levels` / `persist_only` / `cli_unsupported`
     pub effort_unavailable_reason: Option<&'static str>,
     pub inject_temperature_allowed: bool,
     pub inject_top_p_allowed: bool,
@@ -241,6 +241,8 @@ pub fn surface_for_agents(
         Some("protocol_unsupported")
     } else if grok_blocks {
         Some("grok_undeclared")
+    } else if channel_effort == "persist" {
+        Some("persist_only")
     } else if !channel_ok(channel_effort) {
         Some("cli_unsupported")
     } else {
@@ -622,6 +624,8 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
             || cli_model_cap.as_ref().is_some_and(Vec::is_empty)
         {
             Some("model_no_levels")
+        } else if surface.channel_effort == "persist" {
+            Some("persist_only")
         } else if !channel_ok(surface.channel_effort) {
             Some("cli_unsupported")
         } else {
@@ -844,11 +848,15 @@ mod tests {
 
     #[test]
     fn apply_to_profile_drops_stored_effort_when_channel_missing() {
-        // gemini 的 effort 通道为 unknown（当前无入口）：不管模型是否思考都剥——
-        // 通道判据与模型声明判据是两条独立的 or 分支
-        let mut p = profile_with("gemini", &["claude-opus-4"], Some("high"));
+        // codebuddy API 的 effort 通道为 unsupported（当前无入口）：不管模型是否思考都剥——
+        // 通道判据与模型声明判据是两条独立的 or 分支；gemini 为 persist，保留供「设为全局」写入
+        let mut p = profile_with("codebuddy", &["claude-opus-4"], Some("high"));
         apply_to_profile(&mut p, None);
         assert_eq!(p.request_policy.reasoning_effort, None);
+
+        let mut g = profile_with("gemini", &["gemini-3.8-flash"], Some("low"));
+        apply_to_profile(&mut g, None);
+        assert_eq!(g.request_policy.reasoning_effort.as_deref(), Some("low"));
     }
 
     #[test]
@@ -901,18 +909,20 @@ mod tests {
     }
 
     #[test]
-    fn gemini_has_no_effort_channel() {
+    fn gemini_effort_is_persist_only() {
         let dto = surface_for(
             "gemini",
-            "gemini-2.5-pro",
+            "gemini-3.8-flash",
             None,
             Some(Slot::Gemini),
             true,
-            &["gemini-2.5-pro".into()],
+            &["gemini-3.8-flash".into()],
             false,
         );
-        assert!(dto.effort_readonly);
+        assert_eq!(dto.channel_effort, "persist");
+        assert!(!dto.effort_readonly);
         assert!(!dto.inject_effort_allowed);
+        assert_eq!(dto.effort_unavailable_reason, Some("persist_only"));
     }
 
     #[test]

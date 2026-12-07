@@ -459,6 +459,11 @@ export function describeUnavailableEffort(
         label: "未登记档位",
         note: "Grok 需在本地 config.toml 声明该模型的档位后才能调档",
       };
+    case "persist_only":
+      return {
+        label: "仅全局生效",
+        note: `${agentLabel} 暂不支持单次对话临时调档，需改全局配置（连接页设好后点「设为全局」）`,
+      };
     case "cli_unsupported":
       return {
         label: "暂不支持",

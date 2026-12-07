@@ -138,6 +138,7 @@ export type EffortUnavailableReason =
   | "protocol_unsupported"
   | "grok_undeclared"
   | "model_no_levels"
+  | "persist_only"
   | "cli_unsupported";
 
 export interface ComboSurfaceDto {

@@ -272,6 +272,8 @@ describe("chat-model-picker 不可调思考档原因文案", () => {
       "实测该网关会丢弃 effort 参数",
     );
     assert.match(describeUnavailableEffort("cli_unsupported", "CodeBuddy").note, /暂不支持手动调思考档/);
+    assert.equal(describeUnavailableEffort("persist_only", "Gemini").label, "仅全局生效");
+    assert.match(describeUnavailableEffort("persist_only", "Gemini").note, /设为全局/);
     assert.equal(describeUnavailableEffort("model_no_levels", "Antigravity").label, "无分档");
   });
 });

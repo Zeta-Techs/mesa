@@ -401,6 +401,23 @@ fn gemini_extras_write_model_name_and_own_overrides_only() {
     bare.models = vec!["glm-5".into()];
     let v: Value = serde_json::from_str(&patch_gemini_extras("{}", &bare).unwrap()).unwrap();
     assert!(v.get("modelConfigs").is_none());
+
+    // 思考档：Gemini 3+ 写 thinkingLevel，Gemini 2.5 写 thinkingBudget（0.72.1 假网关实测）
+    let mut g_eff = profile("gemini");
+    g_eff.models = vec!["gemini-3.8-flash".into(), "gemini-2.5-pro".into()];
+    g_eff.request_policy.reasoning_effort = Some("low".into());
+    let ve: Value = serde_json::from_str(&patch_gemini_extras("{}", &g_eff).unwrap()).unwrap();
+    let arr_e = ve["modelConfigs"]["customOverrides"].as_array().unwrap();
+    let flash_cfg = arr_e.iter().find(|o| o["match"]["model"] == "gemini-3.8-flash").unwrap();
+    assert_eq!(
+        flash_cfg["modelConfig"]["generateContentConfig"]["thinkingConfig"]["thinkingLevel"],
+        "LOW"
+    );
+    let pro25_cfg = arr_e.iter().find(|o| o["match"]["model"] == "gemini-2.5-pro").unwrap();
+    assert_eq!(
+        pro25_cfg["modelConfig"]["generateContentConfig"]["thinkingConfig"]["thinkingBudget"],
+        2048
+    );
 }
 
 #[test]
@@ -993,7 +1010,7 @@ fn policy_channel_table_agrees_with_patch_functions() {
             "temperature" => json!(PROBE_TEMP),
             "top_p" => json!(PROBE_TOP_P),
             "max_output_tokens" => json!(PROBE_MAX),
-            "reasoning_effort" => json!("probeEffort7"),
+            "reasoning_effort" => json!("medium"),
             "custom_headers" => json!("PROBE_HEADER_ENV_7"),
             other => panic!("表里出现了测试不认识的字段 {other}，请同步本测试"),
         }
@@ -1105,7 +1122,11 @@ fn policy_channel_table_agrees_with_patch_functions() {
             let status = field_status(agent, field);
             let (p, probe) = only(agent, field);
             let text = written(&p);
-            let present = text.contains(&probe);
+            let present = if field == "reasoning_effort" {
+                text.to_ascii_lowercase().contains(&probe.to_ascii_lowercase())
+            } else {
+                text.contains(&probe)
+            };
             match status {
                 "persist" => {
                     persist_cells.push(format!("{agent}.{field}"));
@@ -1135,8 +1156,8 @@ fn policy_channel_table_agrees_with_patch_functions() {
         failures.join("\n")
     );
 
-    // 表里 persist 的格子：gemini 三项采样（customOverrides）。qwen 采样 + 思考档 2026-11-01 起启动也能注
-    //（系统设置覆盖层），表里是 inject，「设为全局」照写 samplingParams。
+    // 表里 persist 的格子：gemini 三项采样 + 思考档（customOverrides，0.72.1 假网关实测）。qwen 采样 + 思考档
+    // 2026-11-01 起启动也能注（系统设置覆盖层），表里是 inject，「设为全局」照写 samplingParams。
     // 这条防的是「表被悄悄扩了 persist 而没人实现」——真出现了，上面 failures 会先响，这里再说明该去看哪。
     assert_eq!(
         persist_cells,
@@ -1144,6 +1165,7 @@ fn policy_channel_table_agrees_with_patch_functions() {
             "gemini.temperature",
             "gemini.top_p",
             "gemini.max_output_tokens",
+            "gemini.reasoning_effort",
         ]
         .map(String::from)
         .to_vec(),

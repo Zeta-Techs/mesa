@@ -1271,6 +1271,7 @@ pub(crate) fn effort_options(agent: &str) -> Vec<&'static str> {
         "grok" => GROK_REASONING_EFFORTS.to_vec(),
         "agy" => vec!["low", "medium", "high", "xhigh", "max"],
         "cursor" => vec!["none", "low", "medium", "high", "xhigh", "max"],
+        "gemini" => vec!["low", "medium", "high"],
         // kimi 合法值随模型 catalog 漂移（low/medium/high/xhigh/max/on/off），env 通道无闭集
         // 校验且官方明确原样透传——自由输入反而更准，不给下拉
         _ => vec![],
@@ -1389,15 +1390,18 @@ pub(crate) fn request_policy_support(agent: &str) -> RequestPolicySupportDto {
         // `--effort high` 在线上不出现任何思考 / 档位字段——对网关连接等于没有通道，标 unsupported，
         // 别让开聊前摆出点了没用的档（官方账号走 CodeBuddy 自家模型，不经求交器）
         "codebuddy" => row("unsupported", "unsupported", "inject", "unsupported", "inject"),
-        // gemini：启动注入无 temperature/topP/maxOutputTokens 通道；0.66 起 settings 的
-        // modelConfigs.customOverrides（match.model → generateContentConfig）可按模型落盘（bundle
-        // ModelConfigService 实证，2026-10-30）→ persist，由「设为全局」写（global_config::patch_gemini_extras）
+        // gemini：启动注入无 temperature/topP/maxOutputTokens/reasoning_effort 通道
+        //（0.72.1 假网关实测：GEMINI_CLI_SYSTEM_SETTINGS_PATH 与 SYSTEM_DEFAULTS_PATH 均强制校验
+        //  父目录属主为 root uid=0，非 root 桌面端无法用系统覆盖层注入）；
+        // 0.66+ settings 的 modelConfigs.customOverrides（match.model → generateContentConfig，
+        // 0.72.1 假网关实测 thinkingConfig.thinkingLevel / thinkingBudget 均实线生效）→ persist，
+        // 统一由「设为全局」写入（global_config::patch_gemini_extras）；
         // custom_headers：GEMINI_CLI_CUSTOM_HEADERS（逗号分隔「名: 值」，2026-11-04 假网关实测 0.66）
         "gemini" => row(
             "persist",
             "persist",
             "persist",
-            "unknown",
+            "persist",
             "inject",
         ),
         // codex：temperature/top_p 仅存在于 wire schema（ModelPreferences），config 无键；
@@ -2367,9 +2371,9 @@ mod tests {
             .into_iter()
             .find(|c| c.agent == "gemini")
             .unwrap();
-        // 启动注入够不到，设为全局写 modelConfigs.customOverrides（2026-10-30）
+        // 启动注入够不到，设为全局写 modelConfigs.customOverrides（2026-10-30；思考档 2026-12-07 实测）
         assert_eq!(gemini_dto.request_policy.temperature, "persist");
-        assert_eq!(gemini_dto.request_policy.reasoning_effort, "unknown");
+        assert_eq!(gemini_dto.request_policy.reasoning_effort, "persist");
         assert_eq!(gemini_dto.request_policy.custom_headers, "inject");
         assert_eq!(gemini_dto.request_policy.max_output_tokens, "persist");
         assert_eq!(gemini_dto.request_policy.top_p, "persist");

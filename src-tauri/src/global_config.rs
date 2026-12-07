@@ -789,12 +789,43 @@ pub(crate) fn patch_gemini_settings(
     to_pretty(&v)
 }
 
-/// Gemini 全局写入补两处（2026-10-30）：
+/// Gemini `modelConfigs.customOverrides` 的 `thinkingConfig` 映射（0.72.1 假网关实测）：
+/// - `gemini-2.5*`：写 `thinkingBudget`（low=2048 / medium=8192 / high=24576 / none|off=0）
+/// - `gemini-3*` / `gemini-4*` 及其他现代模型：写 `thinkingLevel`（MINIMAL / LOW / MEDIUM / HIGH）
+fn gemini_thinking_config(model: &str, raw_effort: &str) -> Option<Value> {
+    let eff = crate::agent_specs::launch_reasoning_effort(raw_effort)?;
+    let bare = model
+        .trim()
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .to_ascii_lowercase();
+    if bare.starts_with("gemini-2.5") {
+        let budget = match eff.as_str() {
+            "none" | "off" => 0,
+            "minimal" | "low" => 2048,
+            "medium" => 8192,
+            "high" | "xhigh" | "max" => 24576,
+            _ => return None,
+        };
+        return Some(json!({ "thinkingBudget": budget }));
+    }
+    let level = match eff.as_str() {
+        "minimal" => "MINIMAL",
+        "low" => "LOW",
+        "medium" => "MEDIUM",
+        "high" | "xhigh" | "max" => "HIGH",
+        _ => return None,
+    };
+    Some(json!({ "thinkingLevel": level }))
+}
+
+/// Gemini 全局写入补两处（2026-10-30；2026-12-07 补齐 thinkingConfig）：
 /// - `model.name` 也写首个模型：`~/.gemini/.env` 只在当前目录往上没找到别的 `.env`、且目录被信任时才读，
 ///   settings.json 不受这两条影响（shell 的 GEMINI_MODEL 仍压过它，预览另行提醒）；
-/// - 逐模型温度 / top_p / 输出上限写进 `modelConfigs.customOverrides`（`match.model` = 模型 id，
-///   0.66 bundle ModelConfigService：overrides → customOverrides → runtime 依次合并 generateContentConfig）。
-///   Mesa 只管 match 恰为本连接模型的条目：先撤再写，别的条目不动。思考档不写：中转的 thinkingConfig 形状未实证。
+/// - 逐模型温度 / top_p / 输出上限 / 思考档写进 `modelConfigs.customOverrides`（`match.model` = 模型 id，
+///   0.72.1 假网关实测 overrides → customOverrides → runtime 合并 generateContentConfig 并实线发送 thinkingConfig）。
+///   Mesa 只管 match 恰为本连接模型的条目：先撤再写，别的条目不动。
 fn patch_gemini_extras(content: &str, profile: &Profile) -> Result<String, String> {
     let mut v = parse_json_doc(Some(content))?;
     if let Some(m) = profile.models.first() {
@@ -811,6 +842,7 @@ fn patch_gemini_extras(content: &str, profile: &Profile) -> Result<String, Strin
             tmp.request_policy.temperature = gm.temperature;
             tmp.request_policy.top_p = gm.top_p;
             tmp.request_policy.max_output_tokens = gm.max_output_tokens;
+            tmp.request_policy.reasoning_effort = gm.reasoning_effort.clone();
         }
         crate::combo::apply_to_profile(&mut tmp, Some(m));
         let policy = &tmp.request_policy;
@@ -823,6 +855,13 @@ fn patch_gemini_extras(content: &str, profile: &Profile) -> Result<String, Strin
         }
         if let Some(t) = policy.max_output_tokens {
             gcc.insert("maxOutputTokens".into(), json!(t));
+        }
+        if let Some(tc) = policy
+            .reasoning_effort
+            .as_deref()
+            .and_then(|eff| gemini_thinking_config(m, eff))
+        {
+            gcc.insert("thinkingConfig".into(), tc);
         }
         if !gcc.is_empty() {
             fresh.push(json!({
