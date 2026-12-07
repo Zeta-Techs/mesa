@@ -45,6 +45,7 @@ async function renderView(options: {
   project?: Partial<ProjectDto>;
   tasks?: ProjectAgentTaskRef[];
   pipelineSteps?: { name: string; skills?: string[] }[];
+  schedules?: Array<Record<string, unknown>>;
   combo?: { injectEffortAllowed?: boolean; effortLevels?: string[] };
   experts?: Array<Record<string, unknown>>;
   catalog?: Array<Record<string, unknown>>;
@@ -79,7 +80,7 @@ async function renderView(options: {
       invoke: async (command: string, args: unknown) => {
         calls.push({ command, args });
         if (command === "task_list") return options.tasks ?? [];
-        if (command === "list_schedules") return [];
+        if (command === "list_schedules") return options.schedules ?? [];
         if (command === "agent_capabilities") return [];
         if (command === "coding_overview") return { worktrees: [] };
         if (command === "experts_list") return options.experts ?? [];
@@ -453,14 +454,17 @@ test("专属绑定筛选面板：按 Agent→连接→模型分层选择，并�
     pipelineSteps: [{ name: "综述大纲", skills: ["review-framework"] }],
   });
   try {
-    // 1. 展开底部「更多入口模型」并打开「项目对话」专属绑定筛选面板
-    await view.click("展开更多入口模型");
-    await view.click("更换 项目对话 的项目连接");
-    const dialog = view.host.querySelector('[role="dialog"][aria-label="项目对话 的项目连接"]')!;
+    // 1. 打开科研步骤「综述大纲」专属绑定筛选面板（3 档写权限 + 思考强度）
+    await view.click("更换 综述大纲 的项目连接");
+    const dialog = view.host.querySelector('[role="dialog"][aria-label="综述大纲 的项目连接"]')!;
     assert.ok(dialog, "应打开专属绑定分层筛选面板");
     assert.match(dialog.textContent!, /筛选 Agent/);
     assert.match(dialog.textContent!, /思考强度预设/);
     assert.match(dialog.textContent!, /权限预设/);
+    assert.match(dialog.textContent!, /请求批准/);
+    assert.match(dialog.textContent!, /帮我批准/);
+    assert.match(dialog.textContent!, /完全访问/);
+    assert.ok(!dialog.textContent!.includes("先出方案"), "科研步骤不提供先出方案档");
 
     // 2. 同家（Codex）有两条连接时显示切换胶囊，点选「科研 · 精读」立即绑定
     const connBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find(
@@ -483,7 +487,7 @@ test("专属绑定筛选面板：按 Agent→连接→模型分层选择，并�
     const saveCalls = view.calls.filter((c) => c.command === "set_project_agent_binding");
     assert.deepEqual(saveCalls.at(-1)?.args, {
       projectRoot: "/project",
-      slot: "chat",
+      slot: "step:综述大纲",
       profileId: "codex-b",
       model: "gpt-6-astra-review",
       effort: "high",
@@ -491,10 +495,10 @@ test("专属绑定筛选面板：按 Agent→连接→模型分层选择，并�
     });
 
     // 卡片触发器第二行展示微标胶囊（权限 + 思考强度）
-    const chatTrigger = view.button("更换 项目对话 的项目连接");
-    assert.match(chatTrigger.textContent!, /Codex · 科研 · 精读/);
-    assert.match(chatTrigger.textContent!, /gpt-6-astra-review/);
-    const presetChips = Array.from(chatTrigger.querySelectorAll(".ccode-preset-chip")).map((el) =>
+    const stepTrigger = view.button("更换 综述大纲 的项目连接");
+    assert.match(stepTrigger.textContent!, /Codex · 科研 · 精读/);
+    assert.match(stepTrigger.textContent!, /gpt-6-astra-review/);
+    const presetChips = Array.from(stepTrigger.querySelectorAll(".ccode-preset-chip")).map((el) =>
       el.textContent?.trim(),
     );
     assert.deepEqual(presetChips, ["帮我批准", "high"]);
@@ -504,23 +508,17 @@ test("专属绑定筛选面板：按 Agent→连接→模型分层选择，并�
       (b) => b.textContent?.includes("跟随项目默认"),
     )!;
     await view.act(async () => clearBtn.click());
-    assert.equal(view.host.querySelector('[role="dialog"][aria-label="项目对话 的项目连接"]'), null);
+    assert.equal(view.host.querySelector('[role="dialog"][aria-label="综述大纲 的项目连接"]'), null);
     assert.deepEqual(view.calls.at(-1)?.args, {
       projectRoot: "/project",
-      slot: "chat",
+      slot: "step:综述大纲",
       profileId: null,
       model: null,
       effort: null,
       permissionTier: null,
     });
 
-    // 5. 「问 AI / 聊想法」与「项目助手」只显示只读提示，不画写权限按钮；「科研步骤」显示 3 档写权限（不含先出方案）
-    await view.click("更换 问 AI / 聊想法 的项目连接");
-    const discussDialog = view.host.querySelector('[role="dialog"][aria-label="问 AI / 聊想法 的项目连接"]')!;
-    assert.match(discussDialog.textContent!, /思考强度预设/);
-    assert.match(discussDialog.textContent!, /固定只读讨论/);
-    assert.ok(!discussDialog.textContent!.includes("帮我批准"));
-
+    // 5. 「项目助手」固定只读核查、不画写权限按钮，且切换思考强度可透传保存
     await view.click("更换 项目助手 的项目连接");
     const assistantDialog = view.host.querySelector('[role="dialog"][aria-label="项目助手 的项目连接"]')!;
     assert.match(assistantDialog.textContent!, /固定只读核查/);
@@ -544,13 +542,6 @@ test("专属绑定筛选面板：按 Agent→连接→模型分层选择，并�
     );
     const assistantTrigger = view.button("更换 项目助手 的项目连接");
     assert.match(assistantTrigger.textContent!, /high/);
-
-    await view.click("更换 综述大纲 的项目连接");
-    const stepDialog = view.host.querySelector('[role="dialog"][aria-label="综述大纲 的项目连接"]')!;
-    assert.match(stepDialog.textContent!, /请求批准/);
-    assert.match(stepDialog.textContent!, /帮我批准/);
-    assert.match(stepDialog.textContent!, /完全访问/);
-    assert.ok(!stepDialog.textContent!.includes("先出方案"), "科研步骤不提供先出方案档");
   } finally {
     await view.close();
   }
@@ -597,60 +588,103 @@ test("项目默认面板可设思考强度与权限预设，名册上出预设�
   }
 });
 
-// 成员页清爽四块结构：项目默认 → 项目助手 → 工作单元 → 审稿与专家，低频入口收进底部「更多入口模型」折叠栏
+// 成员页清爽结构：项目默认 → 项目助手 → 工作单元 → 审稿与专家；去除可在各自聊天框现切的 4 个冗余入口，仅在存在定时任务时展示底部定时任务栏
 const sectionOrder = (host: HTMLElement) =>
   Array.from(host.querySelectorAll("h2")).map((h) => (h.textContent ?? "").replace(/（.*$/, ""));
 
-test("成员页主次分明：默认模型 → 项目助手 → 工作单元 → 审稿与专家；低频入口与步骤噪音按需收纳", async () => {
+test("成员页主次分明：去掉冗余入口卡片，仅在有定时任务时独立显示定时任务栏", async () => {
   const coding = await renderView();
-  assert.deepEqual(sectionOrder(coding.host), ["本项目用哪家 Agent", "项目助手", "开工", "专家"]);
-  coding.button("全部跟随项目默认");
-  assert.ok(coding.button("展开更多入口模型"), "项目对话与问 AI 默认收进底部折叠栏");
-  await coding.close();
+  try {
+    assert.deepEqual(sectionOrder(coding.host), ["本项目用哪家 Agent", "项目助手", "开工", "专家"]);
+    coding.button("全部跟随项目默认");
+    assert.equal(coding.host.querySelector('[aria-label="更多入口模型"]'), null, "不再展示多余的「更多入口模型」区");
+    assert.equal(coding.host.querySelector('[aria-label="定时任务模型"]'), null, "无定时任务时不渲染定时任务栏");
+  } finally {
+    await coding.close();
+  }
 
   const office = await renderView({ project: { workMode: "office" } });
-  assert.deepEqual(sectionOrder(office.host), ["本项目用哪家 Agent", "项目助手", "工作目标", "专家"]);
-  await office.close();
+  try {
+    assert.deepEqual(sectionOrder(office.host), ["本项目用哪家 Agent", "项目助手", "工作目标", "专家"]);
+  } finally {
+    await office.close();
+  }
 
   const research = await renderView({
     project: { workMode: "research" },
     pipelineSteps: [{ name: "文献检索" }],
   });
-  assert.deepEqual(sectionOrder(research.host), ["本项目用哪家 Agent", "项目助手", "科研步骤成员", "审稿人与额外专家"]);
-  const text = research.host.textContent ?? "";
-  assert.ok(text.includes("审稿人（只读）"), "审稿人归入「审稿人与额外专家」");
-  assert.ok(!text.includes("进程级只读"), "审稿人说明改为大白话，不露内部词");
-  assert.ok(!text.includes("可后台跑") && !text.includes("可问一句"), "默认去掉步骤卡底下重复刷屏的灰标签");
-  assert.ok(!text.includes("按任务单独指定"), "无子任务覆写时不给每张步骤卡外露子菜单");
-  assert.ok(!text.includes("项目助手 · 动手"), "项目助手动手默认收进底部「更多入口模型」");
+  try {
+    assert.deepEqual(sectionOrder(research.host), ["本项目用哪家 Agent", "项目助手", "科研步骤成员", "审稿人与额外专家"]);
+    const text = research.host.textContent ?? "";
+    assert.ok(text.includes("审稿人（只读）"), "审稿人归入「审稿人与额外专家」");
+    assert.ok(!text.includes("进程级只读"), "审稿人说明改为大白话，不露内部词");
+    assert.ok(!text.includes("可后台跑") && !text.includes("可问一句"), "默认去掉步骤卡底下重复刷屏的灰标签");
+    assert.ok(!text.includes("按任务单独指定"), "无子任务覆写时不给每张步骤卡外露子菜单");
+    for (const removed of ["更多入口模型", "项目助手 · 动手", "项目对话", "问 AI / 聊想法", "沉浸阅读对话"]) {
+      assert.ok(!text.includes(removed), `不应再显示冗余卡片：${removed}`);
+    }
+    assert.equal(research.host.querySelector('[aria-label="定时任务模型"]'), null, "无定时任务时隐藏定时任务栏");
 
-  // 点「按子任务细配」按需展开步骤子任务覆写入口
-  await research.click("按子任务细配");
-  assert.ok(research.host.textContent!.includes("按任务单独指定"));
+    // 点「按子任务细配」按需展开步骤子任务覆写入口
+    await research.click("按子任务细配");
+    assert.ok(research.host.textContent!.includes("按任务单独指定"));
+  } finally {
+    await research.close();
+  }
 
-  // 展开底部「更多入口模型」可见项目助手动手、项目对话、问 AI / 聊想法、沉浸阅读对话
-  await research.click("展开更多入口模型");
-  const expandedText = research.host.textContent ?? "";
-  assert.ok(expandedText.includes("项目助手 · 动手"));
-  assert.ok(expandedText.includes("项目对话"));
-  assert.ok(expandedText.includes("问 AI / 聊想法"));
-  assert.ok(expandedText.includes("沉浸阅读对话"));
-  await research.close();
-
-  // 已有子任务覆写与更多入口绑定时，折叠态清晰标出数量、步骤子任务入口自动露出不隐藏
-  const customized = await renderView({
+  // 有定时任务时底部独立展示「定时任务」折叠栏，有失效连接自动展开
+  const withSchedules = await renderView({
     project: {
       workMode: "research",
       taskBindings: {
         "step:文献检索#discuss": { profile: "gemini-a", model: "deepseek-v4-flash-0731" },
-        "assistant#work": { profile: "codex-b", model: "gpt-6-astra-review" },
       },
     },
     pipelineSteps: [{ name: "文献检索" }],
+    schedules: [
+      {
+        id: "sch-1",
+        name: "每日文献雷达",
+        projectRoot: "/project",
+        enabled: true,
+        profileId: "codex-b",
+        model: "gpt-6-astra-review",
+      },
+    ],
   });
-  assert.ok(customized.host.textContent!.includes("子任务覆写（1）"), "已有子任务覆写的步骤直接露入口");
-  assert.ok(customized.host.textContent!.includes("已单独指定 1 项"), "更多入口有自定义绑定时在折叠条标出数量");
-  await customized.close();
+  try {
+    assert.ok(withSchedules.host.textContent!.includes("子任务覆写（1）"), "已有子任务覆写的步骤直接露入口");
+    const schedSection = withSchedules.host.querySelector('[aria-label="定时任务模型"]')!;
+    assert.ok(schedSection, "存在定时任务时展示底部「定时任务」栏");
+    assert.match(schedSection.textContent!, /已单独指定 1 条/);
+    await withSchedules.click("展开定时任务模型");
+    assert.match(schedSection.textContent!, /每日文献雷达/);
+  } finally {
+    await withSchedules.close();
+  }
+
+  const staleSchedule = await renderView({
+    project: { workMode: "research" },
+    pipelineSteps: [{ name: "文献检索" }],
+    schedules: [
+      {
+        id: "sch-2",
+        name: "每周文献巡检",
+        projectRoot: "/project",
+        enabled: true,
+        profileId: "deleted-profile",
+      },
+    ],
+  });
+  try {
+    const staleSection = staleSchedule.host.querySelector('[aria-label="定时任务模型"]')!;
+    assert.ok(staleSection, "定时任务失效时展示底部「定时任务」栏");
+    assert.match(staleSection.textContent!, /1 条失效/);
+    assert.match(staleSection.textContent!, /每周文献巡检/, "定时任务连接失效时自动展开不隐藏");
+  } finally {
+    await staleSchedule.close();
+  }
 });
 
 test("编程项目也能请专家：只请只读的，内置里不列能动手的，自定义没有「能动手」，已有的能动手专家不给动手连接", async () => {

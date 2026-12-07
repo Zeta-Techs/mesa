@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CAPTURE_MIN_PX,
+  READER_LAST_KEY,
   READER_PDF_MIN_PX,
   READER_SIDE_MIN_PX,
   READER_SPLITTER_PX,
+  buildReaderContextBrief,
   bytesToBase64,
   buildReaderTranslatePrompt,
   captureRectToCanvasPixels,
@@ -42,10 +44,14 @@ import {
   pdfPinchScale,
   pdfWheelShouldZoom,
   pdfWheelZoomFactor,
+  loadReaderGlobalLastLaunch,
+  loadReaderLastLaunch,
   normCaptureRect,
   paragraphBounds,
+  prependReaderContext,
   readerColumnWidths,
   readerDarkKey,
+  readerLastProjectKey,
   readerPanelSlideMargin,
   readerProgressKey,
   readerReuseKey,
@@ -53,6 +59,7 @@ import {
   relMdLinkPath,
   resolveMdPath,
   rewriteMdImageHtml,
+  saveReaderLastLaunch,
   stripMdHrefSuffix,
   translationSavedToast,
   upsertTlEntry,
@@ -901,4 +908,80 @@ test("Markdown 本地链接兼容 ~/ 外部路径与 :行号 后缀（不误判�
   assert.equal(mdHrefLine("src/App.tsx#L18-L22"), 18);
   assert.equal(resolveMdPath("/repo/_", "src/App.tsx:42"), "/repo/src/App.tsx");
   assert.equal(resolveMdPath("/repo/_", "~/.claude/plans/foo.md:12"), "~/.claude/plans/foo.md");
+});
+
+test("沉浸阅读懒启动：记住上次所选阅读模型（按项目优先 + 全局兜底，连接被删/隐藏自动失效）", () => {
+  const store = new Map<string, string>();
+  const orig = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    writable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    },
+  });
+  try {
+    const profiles = [
+      { id: "p-claude", agent: "claude-code", models: ["glm-5.3", "glm-5.3-flash"] },
+      { id: "p-codex", agent: "codex", models: ["gpt-6-astra"] },
+    ];
+    saveReaderLastLaunch(
+      "/proj/a/",
+      { agentId: "claude-code", profileId: "p-claude", model: "glm-5.3-flash", effort: "low" },
+      false,
+    );
+    assert.ok(store.has(readerLastProjectKey("/proj/a", false)));
+    assert.ok(store.has(READER_LAST_KEY));
+
+    assert.deepEqual(loadReaderLastLaunch("/proj/a", profiles, [], false), {
+      agentId: "claude-code",
+      profileId: "p-claude",
+      model: "glm-5.3-flash",
+      effort: "low",
+    });
+    // 另一个项目无本项记录，可命中全局兜底
+    assert.equal(loadReaderLastLaunch("/proj/b", profiles, [], false), null);
+    assert.deepEqual(loadReaderGlobalLastLaunch(profiles, []), {
+      agentId: "claude-code",
+      profileId: "p-claude",
+      model: "glm-5.3-flash",
+      effort: "low",
+    });
+    // 连接被隐藏或删除时自动失效回落
+    assert.equal(loadReaderLastLaunch("/proj/a", profiles, ["p-claude"], false), null);
+    assert.equal(loadReaderLastLaunch("/proj/a", [profiles[1]], [], false), null);
+    // 记住的模型不在连接目录里时自动回落该连接首个模型
+    assert.deepEqual(
+      loadReaderLastLaunch(
+        "/proj/a",
+        [{ id: "p-claude", agent: "claude-code", models: ["glm-5.4"] }],
+        [],
+        false,
+      ),
+      {
+        agentId: "claude-code",
+        profileId: "p-claude",
+        model: "glm-5.4",
+        effort: "low",
+      },
+    );
+  } finally {
+    if (orig) Object.defineProperty(globalThis, "localStorage", orig);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("buildReaderContextBrief / prependReaderContext：首句自动附带阅读上下文且不重复拼接", () => {
+  const brief = buildReaderContextBrief("/proj/papers/a.pdf", "/proj/notes/a.md");
+  assert.match(brief, /^【阅读上下文】/);
+  assert.ok(brief.includes("/proj/papers/a.pdf"));
+  assert.ok(brief.includes("/proj/notes/a.md"));
+
+  const first = prependReaderContext("帮我总结这篇的核心结论", brief);
+  assert.equal(first, `${brief}\n\n帮我总结这篇的核心结论`);
+  // 幂等：已含阅读上下文时不重复叠两遍
+  assert.equal(prependReaderContext(first, brief), first);
+  assert.equal(prependReaderContext("普通提问", null), "普通提问");
 });

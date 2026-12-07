@@ -455,12 +455,13 @@ export default function ProjectAgentsView({
         slot === CHAT_BINDING_SLOT ||
         slot === DISCUSS_BINDING_SLOT ||
         slot === ASSISTANT_BINDING_SLOT ||
+        slot === ASSISTANT_WORK_SLOT ||
         slot === READER_BINDING_SLOT ||
         slot.startsWith("step:"),
     );
     if (slots.length === 0) return;
     const ok = await confirmDialog(
-      "项目助手、其他用途和科研步骤上单独指定的连接都会清掉，之后都跟随项目默认。审稿人、动手、专家与定时任务不变。",
+      "项目助手和科研步骤上单独指定的连接都会清掉，之后都跟随项目默认。审稿人、专家与定时任务不变。",
       { confirmText: "全部跟随默认" },
     );
     if (!ok) return;
@@ -487,26 +488,12 @@ export default function ProjectAgentsView({
     }
   }
 
-  const readerBinding = taskBindings[READER_BINDING_SLOT];
-  const chatBinding = taskBindings[CHAT_BINDING_SLOT];
   const discussBinding = taskBindings[DISCUSS_BINDING_SLOT];
   const assistantBinding = taskBindings[ASSISTANT_BINDING_SLOT];
 
-  const readerSlotProfiles = useMemo(
-    () => profiles.filter((p) => !hiddenProfiles.includes(p.id) || p.id === readerBinding?.profile),
-    [profiles, hiddenProfiles, readerBinding?.profile],
-  );
-  const chatSlotProfiles = useMemo(
-    () => profiles.filter((p) => !hiddenProfiles.includes(p.id) || p.id === chatBinding?.profile),
-    [profiles, hiddenProfiles, chatBinding?.profile],
-  );
   const assistantSlotProfiles = useMemo(
     () => profiles.filter((p) => !hiddenProfiles.includes(p.id) || p.id === assistantBinding?.profile),
     [profiles, hiddenProfiles, assistantBinding?.profile],
-  );
-  const discussSlotProfiles = useMemo(
-    () => profiles.filter((p) => !hiddenProfiles.includes(p.id) || p.id === discussBinding?.profile),
-    [profiles, hiddenProfiles, discussBinding?.profile],
   );
 
   // 流程步骤清单（步骤组数据源）：步骤在 project.toml，ProjectDto 不带——挂载读一次，
@@ -570,7 +557,7 @@ export default function ProjectAgentsView({
   }, [pipelineSteps, taskBindings]);
   const [expandedMembers, setExpandedMembers] = useState<Record<string, boolean>>({});
   const [showSubTaskOverrides, setShowSubTaskOverrides] = useState(false);
-  const [moreEntriesOpen, setMoreEntriesOpen] = useState(false);
+  const [schedulesOpen, setSchedulesOpen] = useState(false);
   const boundStepCount = stepRows.filter(
     (r) =>
       !r.stale &&
@@ -597,6 +584,7 @@ export default function ProjectAgentsView({
       slot === CHAT_BINDING_SLOT ||
       slot === DISCUSS_BINDING_SLOT ||
       slot === ASSISTANT_BINDING_SLOT ||
+      slot === ASSISTANT_WORK_SLOT ||
       slot === READER_BINDING_SLOT ||
       slot.startsWith("step:"),
   );
@@ -698,27 +686,12 @@ export default function ProjectAgentsView({
     [roster.rows],
   );
 
-  // 底部「更多入口模型」折叠栏计数：有单独指定或连接已删失效时一目了然，失效项默认自动展开
-  const workBinding = taskBindings[ASSISTANT_WORK_SLOT];
-  const moreCustomCount =
-    (showStepGroup && Boolean(workBinding) ? 1 : 0) +
-    (chatBinding ? 1 : 0) +
-    (discussBinding ? 1 : 0) +
-    (workMode === "research" && !chatOnly && readerBinding ? 1 : 0) +
-    schedules.filter((item) => Boolean(item.profileId)).length;
-  const moreStaleCount = schedules.filter(
+  // 底部「定时任务」折叠栏计数：仅项目有定时任务时才展示，有失效连接时自动展开
+  const scheduleCustomCount = schedules.filter((item) => Boolean(item.profileId)).length;
+  const scheduleStaleCount = schedules.filter(
     (item) => Boolean(item.profileId) && !profiles.some((p) => p.id === item.profileId),
   ).length;
-  const isMoreEntriesOpen = moreEntriesOpen || moreStaleCount > 0;
-  const moreEntriesSummary = [
-    showStepGroup ? "项目助手动手" : null,
-    "项目对话",
-    workMode === "research" ? "问 AI / 聊想法" : "问 AI",
-    workMode === "research" && !chatOnly ? "沉浸阅读对话" : null,
-    schedules.length > 0 ? `定时任务（${schedules.length}）` : null,
-  ]
-    .filter((item): item is string => Boolean(item))
-    .join("、");
+  const isSchedulesOpen = schedulesOpen || scheduleStaleCount > 0;
 
   return (
     <section aria-label="本项目用哪家 Agent">
@@ -729,7 +702,7 @@ export default function ProjectAgentsView({
           className={`${ghostActionClass} shrink-0`}
           disabled={saving || !hasExclusiveBinding}
           onClick={() => void clearAllBindings()}
-          title="项目助手、其他用途和科研步骤上单独指定的连接都清掉，改回跟随项目默认"
+          title="项目助手和科研步骤上单独指定的连接都清掉，改回跟随项目默认"
         >
           全部跟随项目默认
         </button>
@@ -1396,195 +1369,99 @@ export default function ProjectAgentsView({
       {/* 底部折叠栏 1：自动协作规则（默认收成一行状态条，按需展开调整） */}
       {showStepGroup && <DelegationSettings projectRoot={project.path} collapsible />}
 
-      {/* 底部折叠栏 2：更多入口模型（低频入口统一收纳，已有失效项自动展开不隐藏） */}
-      <section
-        aria-label="更多入口模型"
-        className="mt-4 rounded-xl border border-hairline px-4 py-3 text-xs"
-      >
-        <div
-          className={`flex flex-wrap items-center justify-between gap-2 ${
-            isMoreEntriesOpen ? "border-b border-hairline pb-3" : ""
-          }`}
+      {/* 底部折叠栏 2：定时任务模型（后台无人值守需提前指定；仅项目存在定时任务时才显示，失效自动展开） */}
+      {schedules.length > 0 && (
+        <section
+          aria-label="定时任务模型"
+          className="mt-4 rounded-xl border border-hairline px-4 py-3 text-xs"
         >
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <h3 className="text-sm font-medium text-l1">更多入口模型</h3>
-              {moreStaleCount > 0 ? (
-                <span className="rounded-full bg-warn-bg px-2 py-0.5 text-micro font-medium text-warn-text">
-                  {moreStaleCount} 项失效
-                </span>
-              ) : moreCustomCount > 0 ? (
-                <span className="rounded-full bg-inset px-2 py-0.5 text-micro text-l3">
-                  已单独指定 {moreCustomCount} 项
-                </span>
-              ) : (
-                <span className="text-micro text-l4">默认全部跟随项目默认</span>
-              )}
-            </div>
-            <p className="mt-0.5 truncate text-micro text-l3">{moreEntriesSummary}</p>
-          </div>
-          <button
-            type="button"
-            aria-expanded={isMoreEntriesOpen}
-            aria-label={isMoreEntriesOpen ? "收起更多入口模型" : "展开更多入口模型"}
-            onClick={() => setMoreEntriesOpen((v) => !v)}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 ${
+              isSchedulesOpen ? "border-b border-hairline pb-3" : ""
+            }`}
           >
-            <span>{isMoreEntriesOpen ? "收起" : "展开调整"}</span>
-            <ChevronDown
-              size={12}
-              strokeWidth={1.8}
-              className={`transition-transform ${isMoreEntriesOpen ? "rotate-180" : ""}`}
-              aria-hidden="true"
-            />
-          </button>
-        </div>
-
-        {isMoreEntriesOpen && (
-          <div className="mt-3 space-y-4">
-            <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2">
-              {showStepGroup &&
-                (() => {
-                  const workEffProfile =
-                    (workBinding?.profile
-                      ? profiles.find((p) => p.id === workBinding.profile)
-                      : null) ??
-                    (inherited.profileId
-                      ? profiles.find((p) => p.id === inherited.profileId)
-                      : null);
-                  const workComplianceNote = unattendedComplianceNotice(workEffProfile);
-                  return (
-                    <SlotCard
-                      label="项目助手 · 动手"
-                      tag={workBinding ? "已指定" : ""}
-                      marked={Boolean(workBinding)}
-                      binding={workBinding}
-                      unboundAgentId={inherited.agentId}
-                      unboundProfileId={inherited.profileId}
-                      unboundLine={inherited.line}
-                      unboundDetail={inherited.detail}
-                      note={workComplianceNote ?? "处理不属于任何步骤的零星小活，留空跟随项目默认"}
-                      eligibleProfiles={stepSlotProfiles}
-                      agents={agents}
-                      defaultProfiles={defaultProfiles}
-                      presetMode="step"
-                      disabled={saving || stepSlotProfiles.length === 0}
-                      onPick={(pid, mid, eff, perm) =>
-                        void saveSlotBinding(ASSISTANT_WORK_SLOT, pid, mid, eff ?? null, perm ?? null)
-                      }
-                      onClear={() => void saveSlotBinding(ASSISTANT_WORK_SLOT, "", "")}
-                      onAdd={() => setPage("profiles")}
-                    />
-                  );
-                })()}
-              <SlotCard
-                label="项目对话"
-                tag={chatBinding ? "已指定" : ""}
-                marked={Boolean(chatBinding)}
-                binding={chatBinding}
-                unboundAgentId={inherited.agentId}
-                unboundProfileId={inherited.profileId}
-                unboundLine={inherited.line}
-                unboundDetail={inherited.detail}
-                eligibleProfiles={chatSlotProfiles}
-                agents={agents}
-                defaultProfiles={defaultProfiles}
-                presetMode="chat"
-                disabled={saving}
-                onPick={(pid, mid, eff, perm) => void saveSlotBinding(CHAT_BINDING_SLOT, pid, mid, eff, perm)}
-                onClear={() => void saveSlotBinding(CHAT_BINDING_SLOT, "", "")}
-                onAdd={() => setPage("profiles")}
-              />
-              <SlotCard
-                label={workMode === "research" ? "问 AI / 聊想法" : "问 AI"}
-                tag={discussBinding ? "已指定" : ""}
-                marked={Boolean(discussBinding)}
-                binding={discussBinding}
-                unboundAgentId={inherited.agentId}
-                unboundProfileId={inherited.profileId}
-                unboundLine={inherited.line}
-                unboundDetail={inherited.detail}
-                eligibleProfiles={discussSlotProfiles}
-                agents={agents}
-                defaultProfiles={defaultProfiles}
-                presetMode="discuss"
-                disabled={saving}
-                onPick={(pid, mid, eff) => void saveSlotBinding(DISCUSS_BINDING_SLOT, pid, mid, eff, null)}
-                onClear={() => void saveSlotBinding(DISCUSS_BINDING_SLOT, "", "")}
-                onAdd={() => setPage("profiles")}
-              />
-              {workMode === "research" && !chatOnly && (
-                <SlotCard
-                  label="沉浸阅读对话"
-                  tag={readerBinding ? "已指定" : ""}
-                  marked={Boolean(readerBinding)}
-                  binding={readerBinding}
-                  unboundAgentId={inherited.agentId}
-                  unboundProfileId={inherited.profileId}
-                  unboundLine={inherited.line}
-                  unboundDetail={inherited.detail}
-                  eligibleProfiles={readerSlotProfiles}
-                  agents={agents}
-                  defaultProfiles={defaultProfiles}
-                  presetMode="chat"
-                  disabled={saving}
-                  onPick={(pid, mid, eff, perm) => void saveSlotBinding(READER_BINDING_SLOT, pid, mid, eff, perm)}
-                  onClear={() => void saveSlotBinding(READER_BINDING_SLOT, "", "")}
-                  onAdd={() => setPage("profiles")}
-                />
-              )}
-            </ul>
-
-            {schedules.length > 0 && (
-              <div className="border-t border-hairline pt-3">
-                <p className="mb-2 text-micro font-medium text-l3">
-                  定时任务（不指定就跟随项目默认，和定时任务页改的是同一份）
-                </p>
-                <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2">
-                  {schedules.map((item) => {
-                    const schedStale =
-                      Boolean(item.profileId) &&
-                      !profiles.some((p) => p.id === item.profileId);
-                    return (
-                      <SlotCard
-                        key={item.id}
-                        label={item.name}
-                        tag={!item.enabled
-                          ? item.pausedReason ? "已自动暂停" : "已停用"
-                          : schedStale
-                            ? "已失效"
-                            : item.profileId
-                              ? "已指定"
-                              : scheduleFallback.tag}
-                        marked={Boolean(item.profileId) && item.enabled && !schedStale}
-                        stale={schedStale}
-                        binding={
-                          item.profileId && !schedStale
-                            ? { profile: item.profileId, model: item.model }
-                            : undefined
-                        }
-                        unboundAgentId={schedStale ? null : scheduleFallback.agentId}
-                        unboundProfileId={schedStale ? null : inherited.profileId}
-                        unboundLine={schedStale ? "连接已删除，下次运行会失败；可换绑或改回跟随项目默认" : scheduleFallback.line}
-                        unboundDetail={schedStale ? "" : scheduleFallback.detail}
-                        defaultOptionLabel={scheduleFallback.option}
-                        eligibleProfiles={scheduleProfiles}
-                        agents={agents}
-                        defaultProfiles={defaultProfiles}
-                        presetMode="none"
-                        disabled={saving || scheduleProfiles.length === 0}
-                        onPick={(pid, mid) => void saveScheduleLaunch(item, pid, mid)}
-                        onClear={() => void saveScheduleLaunch(item, "", "")}
-                        onAdd={() => setPage("profiles")}
-                      />
-                    );
-                  })}
-                </ul>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h3 className="text-sm font-medium text-l1">定时任务</h3>
+                {scheduleStaleCount > 0 ? (
+                  <span className="rounded-full bg-warn-bg px-2 py-0.5 text-micro font-medium text-warn-text">
+                    {scheduleStaleCount} 条失效
+                  </span>
+                ) : scheduleCustomCount > 0 ? (
+                  <span className="rounded-full bg-inset px-2 py-0.5 text-micro text-l3">
+                    已单独指定 {scheduleCustomCount} 条
+                  </span>
+                ) : (
+                  <span className="text-micro text-l4">
+                    共 {schedules.length} 条 · 跟随项目默认
+                  </span>
+                )}
               </div>
-            )}
+              <p className="mt-0.5 truncate text-micro text-l3">
+                后台定时执行时没有输入框可切，不指定就跟随项目默认（和定时任务页改的是同一份）
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-expanded={isSchedulesOpen}
+              aria-label={isSchedulesOpen ? "收起定时任务模型" : "展开定时任务模型"}
+              onClick={() => setSchedulesOpen((v) => !v)}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              <span>{isSchedulesOpen ? "收起" : "展开调整"}</span>
+              <ChevronDown
+                size={12}
+                strokeWidth={1.8}
+                className={`transition-transform ${isSchedulesOpen ? "rotate-180" : ""}`}
+                aria-hidden="true"
+              />
+            </button>
           </div>
-        )}
-      </section>
+
+          {isSchedulesOpen && (
+            <ul className="mt-3 grid grid-cols-1 items-start gap-2 md:grid-cols-2">
+              {schedules.map((item) => {
+                const schedStale =
+                  Boolean(item.profileId) &&
+                  !profiles.some((p) => p.id === item.profileId);
+                return (
+                  <SlotCard
+                    key={item.id}
+                    label={item.name}
+                    tag={!item.enabled
+                      ? item.pausedReason ? "已自动暂停" : "已停用"
+                      : schedStale
+                        ? "已失效"
+                        : item.profileId
+                          ? "已指定"
+                          : scheduleFallback.tag}
+                    marked={Boolean(item.profileId) && item.enabled && !schedStale}
+                    stale={schedStale}
+                    binding={
+                      item.profileId && !schedStale
+                        ? { profile: item.profileId, model: item.model }
+                        : undefined
+                    }
+                    unboundAgentId={schedStale ? null : scheduleFallback.agentId}
+                    unboundProfileId={schedStale ? null : inherited.profileId}
+                    unboundLine={schedStale ? "连接已删除，下次运行会失败；可换绑或改回跟随项目默认" : scheduleFallback.line}
+                    unboundDetail={schedStale ? "" : scheduleFallback.detail}
+                    defaultOptionLabel={scheduleFallback.option}
+                    eligibleProfiles={scheduleProfiles}
+                    agents={agents}
+                    defaultProfiles={defaultProfiles}
+                    presetMode="none"
+                    disabled={saving || scheduleProfiles.length === 0}
+                    onPick={(pid, mid) => void saveScheduleLaunch(item, pid, mid)}
+                    onClear={() => void saveScheduleLaunch(item, "", "")}
+                    onAdd={() => setPage("profiles")}
+                  />
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
       {workMode !== "research" &&
         Object.keys(taskBindings).some(
           (slot) => slot === READER_BINDING_SLOT || slot.startsWith("step:"),
@@ -1629,7 +1506,7 @@ export default function ProjectAgentsView({
         </div>
       )}
       <p className="mt-4 px-1 text-micro text-l4">
-        AI 功能（翻译/摘要/雷达解读…）在设置页配置
+        新对话与沉浸阅读默认跟随项目默认，可在各自输入框右下角随时切模型 · AI 功能（翻译/摘要/雷达解读…）在设置页配置
       </p>
       {project.workMode !== "coding" &&
         roster.rows.length > 0 &&

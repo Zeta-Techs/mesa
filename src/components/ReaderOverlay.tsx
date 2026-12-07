@@ -29,6 +29,7 @@ import {
   SPOT_PCT_DEFAULT_R,
   SPOT_SPLIT_L_KEY,
   SPOT_SPLIT_R_KEY,
+  buildReaderContextBrief,
   buildReaderTranslatePrompt,
   bytesToBase64,
   clampReaderPct,
@@ -147,6 +148,7 @@ export default function ReaderOverlay({
   spotCheck,
   onSpotSend,
   onSpotAllClear,
+  onNotePathChange,
 }: {
   pdfPath: string;
   projectRoot: string;
@@ -191,6 +193,8 @@ export default function ReaderOverlay({
   onSpotSend?: (prompt: string) => Promise<string | null>;
   /** 都没问题：勾上抽查这一项；返回 null 成功 */
   onSpotAllClear?: () => Promise<string | null>;
+  /** 配套笔记路径就绪/切换时上报给 TerminalPage，供聊天懒启动首句自动拼入阅读上下文 */
+  onNotePathChange?: (notePath: string | null) => void;
 }) {
   const spot = useSpotCheck(spotCheck);
   const spotMode = Boolean(spotCheck);
@@ -386,6 +390,10 @@ export default function ReaderOverlay({
     };
   }, [projectRoot, pdfPath, notePath, spotMode, spot.itemError]);
 
+  useEffect(() => {
+    onNotePathChange?.(note?.path ?? null);
+  }, [note?.path, onNotePathChange]);
+
   /** 笔记栏编辑态脏标记（FilePreviewEditor onDirtyChange 上报）：保存译段/插入图片成功后
       的 toast 口径要用——dirty 时 watcher 停订，界面不会回显刚写入的内容 */
   const [noteDirty, setNoteDirty] = useState(false);
@@ -478,12 +486,23 @@ export default function ReaderOverlay({
     return () => clearTimeout(t);
   }, [expectAgent]);
   /** 会话联动出现前的黑屏遮面（会话文件落盘 ≈ TUI 已开屏；8s 兜底防个别 CLI 联动不到）；
-      重启触发器 = 会话标签 id：关掉旧标签 reopen 后旧 startedAt 会原样带回来，
-      以 startedAt 为触发器不会重新挂遮面（裸黑 xterm 露出来），标签 id 是每次新派必变的 */
-  const [sessionVeil, setSessionVeil] = useState(true);
+      新 PDF 懒启动阶段（running=false）不挂遮面，只有真正启动后且尚未联动到会话时才盖住 xterm 黑底 */
+  const [sessionVeil, setSessionVeil] = useState(false);
+  const veiledTabRef = useRef<string | null>(null);
   useEffect(() => {
-    setSessionVeil(true);
+    setSessionVeil(false);
+    veiledTabRef.current = null;
   }, [agentTabId]);
+  useEffect(() => {
+    if (!agentStatus?.running || agentSession) {
+      setSessionVeil(false);
+      return;
+    }
+    if (agentTabId && veiledTabRef.current !== agentTabId) {
+      veiledTabRef.current = agentTabId;
+      setSessionVeil(true);
+    }
+  }, [agentTabId, agentStatus?.running, agentSession]);
   useEffect(() => {
     if (!sessionVeil) return;
     if (agentSession) {
@@ -904,6 +923,9 @@ export default function ReaderOverlay({
     briefedRef.current = null;
   }, [agentTabId]);
   useEffect(() => {
+    // 聊天模式懒启动改为在用户发出第一条消息时拼入上下文，不空烧一轮开场简报；
+    // 仅在终端模式已拉起会话时保留自动发送简报的兜底。
+    if (agentSurface !== "terminal") return;
     if (!note || !agentStatus?.running || sessionVeil) return;
     if (briefedRef.current === note.path) return;
     // 接回的旧会话第一次就带过简报，同一篇、同一份笔记再进来不重发（2026-11-06 用户：有会话记忆了）
@@ -914,14 +936,11 @@ export default function ReaderOverlay({
     const target = note.path;
     briefedRef.current = target;
     void Promise.resolve(
-      onInject(
-        `【阅读上下文】我在沉浸阅读区读 PDF：${pdfPath}；配套笔记：${target}。之后我说「这篇」「笔记」都指它们；要改笔记就直接编辑这个文件，但来源行、「标注」「译段」「我的想法」三节是我自己的，不改也不往里加。引用 PDF 原文时写成 p.页码「原句」，原句照 PDF 原文一字不改地抄（不翻译、不改写），我这边会核对这句是不是真在那一页。`,
-        true,
-      ),
+      onInject(buildReaderContextBrief(pdfPath, target), true),
     ).then((err) => {
       if (err && briefedRef.current === target) briefedRef.current = null;
     });
-  }, [note, agentStatus?.running, sessionVeil, pdfPath, onInject, agentResumed]);
+  }, [agentSurface, note, agentStatus?.running, sessionVeil, pdfPath, onInject, agentResumed]);
 
   // ===== 圈选截图去向（批次 B2）：裁好的 PNG 由 PdfContinuousView 交来 =====
 
@@ -1164,8 +1183,17 @@ export default function ReaderOverlay({
   const [draftAskedFor, setDraftAskedFor] = useState<string | null>(null);
   async function askDraft() {
     if (!note) return;
-    if (!agentStatus?.running || sessionVeil) {
-      showToast("右栏的对话还没准备好，稍等片刻再点", false);
+    if (needsProfile) {
+      showToast("还没有可用的 API 配置", false);
+      return;
+    }
+    if (agentSurface === "chat") {
+      if (!hasAgentTab) {
+        showToast("右栏的对话还没准备好，稍等片刻再点", false);
+        return;
+      }
+    } else if (!agentStatus?.running || sessionVeil) {
+      showToast("右栏的对话还没准备好，先在右栏启动或切回聊天模式再点", false);
       return;
     }
     // 右栏收着时顺手带滑入展开：起草过程要看得见
@@ -1209,7 +1237,11 @@ export default function ReaderOverlay({
     ? "运行中"
     : agentStatus?.startedAt
       ? "未在运行"
-      : "启动中…";
+      : agentResumed
+        ? "启动中…"
+        : hasAgentTab
+          ? "发消息时启动"
+          : "准备中…";
 
   /** 译文卡正在摆出来的那条（面板经 onDisplay 报上来）：PDF 上常驻标出它的原文段，
       悬浮卡据此避开那段——卡压在原文上就没法对照（2026-10-23 用户点名） */

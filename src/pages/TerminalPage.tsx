@@ -92,7 +92,16 @@ import WorkspaceReviewView from "../components/WorkspaceReviewView";
 import ReaderOverlay from "../components/ReaderOverlay";
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
 import type { SpotCheckSession } from "../spot-check";
-import { formatPdfExcerptPrompt, readerReuseKey, readerSessionFor } from "../reader";
+import {
+  buildReaderContextBrief,
+  formatPdfExcerptPrompt,
+  loadReaderGlobalLastLaunch,
+  loadReaderLastLaunch,
+  prependReaderContext,
+  readerReuseKey,
+  readerSessionFor,
+  saveReaderLastLaunch,
+} from "../reader";
 import {
   projectAgentLaunch,
   READER_BINDING_SLOT,
@@ -2584,12 +2593,52 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
   }
 
-  async function sendChatToActive(text: string): Promise<string | null> {
-    const action = tabActionsRef.current.get(focusedId);
+  /** 向指定标签的聊天层发一条消息：沉浸阅读懒启动首句自动拼入 PDF/笔记上下文，并记住用户当前选用的阅读模型 */
+  async function sendChatToTab(tabId: string, text: string): Promise<string | null> {
+    const action = tabActionsRef.current.get(tabId);
     if (!action) return "这段对话还没准备好，稍等再试";
+    let payload = text;
+    const tab = tabs.find((x) => x.id === tabId);
+    let markedBriefTab: string | null = null;
+    if (tab?.reuseKey?.startsWith("reader:")) {
+      const lp = sessionByTab[tabId]?.launchPick;
+      const st = statuses[tabId];
+      const saveProfileId = lp?.profileId || st?.profileId || tab.initialProfileId || "";
+      const saveAgentId = lp?.agentId || st?.agentId || tab.initialAgentId || "";
+      const saveModel = lp?.model || st?.model || tab.initialModel || null;
+      const saveEffort = (lp?.effort || tab.effort || null) as string | null;
+      if (saveProfileId && saveAgentId) {
+        const readerRoot = reader?.projectRoot ?? tab.initialCwd ?? "";
+        if (readerRoot) {
+          saveReaderLastLaunch(
+            readerRoot,
+            { agentId: saveAgentId, profileId: saveProfileId, model: saveModel, effort: saveEffort },
+            IS_WINDOWS,
+          );
+        }
+      }
+      if (
+        !st?.running &&
+        readerResumedKey !== tab.reuseKey &&
+        !readerBriefedTabsRef.current.has(tabId)
+      ) {
+        const brief =
+          reader?.pdfPath && readerNotePathRef.current
+            ? buildReaderContextBrief(reader.pdfPath, readerNotePathRef.current)
+            : null;
+        if (brief) {
+          payload = prependReaderContext(text, brief);
+          readerBriefedTabsRef.current.add(tabId);
+          markedBriefTab = tabId;
+        }
+      }
+    }
     setChatBusy(true);
     try {
-      const result = await action.sendMessage(text);
+      const result = await action.sendMessage(payload);
+      if (result.error && markedBriefTab) {
+        readerBriefedTabsRef.current.delete(markedBriefTab);
+      }
       if (result.needsTerminal) switchSurface("terminal");
       return result.error;
     } finally {
@@ -3477,9 +3526,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [readerResumedKey, setReaderResumedKey] = useState<string | null>(null);
   /** 自动起会话的一次性标记：用户手动关掉阅读会话标签后不连环重建（栏内给「重新启动」入口） */
   const readerTriedRef = useRef<string | null>(null);
+  const readerNotePathRef = useRef<string | null>(null);
+  const readerBriefedTabsRef = useRef<Set<string>>(new Set());
   const [readerAgentTick, setReaderAgentTick] = useState(0);
   useEffect(() => {
-    if (!reader) readerTriedRef.current = null;
+    if (!reader) {
+      readerTriedRef.current = null;
+      readerNotePathRef.current = null;
+    }
   }, [reader]);
 
   /** 阅读会话的启动配置：项目 Agents「专属绑定 · 沉浸阅读对话」优先（现读注册表；
@@ -3508,6 +3562,20 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     } catch {
       /* 读不到工作方式时仍尝试槽位，避免科研项目开不了阅读区 */
     }
+    const hidden = st.settings?.hiddenProfiles ?? [];
+    // 1. 本项目上次在阅读聊天框里手选过的模型优先（懒启动换模型后下次开新 PDF 自动沿用）
+    const rememberedProject = loadReaderLastLaunch(projectRoot, st.profiles, hidden, IS_WINDOWS);
+    if (rememberedProject) {
+      return withProjectPreset(
+        {
+          agentId: rememberedProject.agentId,
+          profileId: rememberedProject.profileId,
+          model: rememberedProject.model ?? "",
+          ...(rememberedProject.effort ? { effort: rememberedProject.effort } : {}),
+        },
+        project?.defaultPresets,
+      )!;
+    }
     if (research) {
       try {
         const binding = await invoke<
@@ -3519,7 +3587,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         /* 读不到按未绑定回落自动链，不让阅读区因注册表读取失败开不了会话 */
       }
     }
-    // 槽位「跟随默认」时优先走项目默认 Agent / 连接 / 模型 / 思考强度与权限预设
+    // 2. 跟随项目默认 Agent / 连接 / 模型 / 思考强度与权限预设
     const projectDefault = projectAgentLaunch(
       st.profiles,
       project?.defaultAgent,
@@ -3528,6 +3596,16 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       project?.defaultPresets,
     );
     if (projectDefault) return projectDefault;
+    // 3. 项目没设默认时，沿用全局上次在沉浸阅读选过的模型
+    const rememberedGlobal = loadReaderGlobalLastLaunch(st.profiles, hidden);
+    if (rememberedGlobal) {
+      return {
+        agentId: rememberedGlobal.agentId,
+        profileId: rememberedGlobal.profileId,
+        model: rememberedGlobal.model ?? null,
+        effort: rememberedGlobal.effort ?? null,
+      };
+    }
     let agentId = "claude-code";
     try {
       const saved = JSON.parse(
@@ -3550,7 +3628,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         ? remembered.id
         : undefined;
     // 兜底挑首个时跳过停用项（同启动栏口径）；全被停用时仍从停用项里取，好过留空
-    const hidden = st.settings?.hiddenProfiles ?? [];
     const visibleProfiles = st.profiles.filter(
       (p) => p.agent === agentId && !hidden.includes(p.id),
     );
@@ -3640,8 +3717,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
     if (!launch.profileId) return false;
     setReaderResumedKey(null);
-    // 阅读会话默认按「请求批准」起（专属绑定里预设了权限档则按预设走）：改笔记以外的文件先问；
-    // Claude Code 另由 pty_spawn 预放行 notes/（reuseKey reader: 识别）。没有这一档的 CLI 按本机设置
+    // 新 PDF 阅读会话采用懒启动（autoStart: false）：进阅读区不空跑后台进程，
+    // 方便发第一句前直接在右下角换模型和思考档位；发第一句或点「让 AI 起草 / 问 AI」时立即启动并附带阅读上下文
     setPendingTerminal({
       cwd: r.projectRoot,
       extraEnv: {},
@@ -3651,7 +3728,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       ...(launch.model ? { model: launch.model } : {}),
       ...(presetEffort ? { effort: presetEffort } : {}),
       ...readerPermFor(launch.agentId, presetTier),
-      autoStart: true,
+      autoStart: false,
       reuseKey,
     });
     return true;
@@ -3688,22 +3765,25 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readerKey, tabs]);
 
-  /** 阅读区注入（选段「↵ 直接发送」/ 输入框回车）：走与右栏选段同一条 injectToTab 链路，目标换成阅读会话标签 */
+  /** 阅读区注入（选段「↵ 直接发送」/「让 AI 起草」/ 放进输入框）：聊天层未启动时直接走懒启动发送 */
   const injectToReader = useCallback(
     (data: string, send?: boolean): Promise<string | null> => {
       if (!readerTabId) return Promise.resolve("阅读会话还没建好，稍等片刻再试");
-      // 聊天层时「放进输入框、不发送」要进聊天输入框（终端输入行被聊天层盖着，看不见）；
-      // 直接发送两层都走 PTY，出错能报回来（简报失败要重试）
-      if (!send && (surfaceModeRef.current[readerTabId] ?? defaultSurfaceRef.current) === "chat") {
+      const isChat = (surfaceModeRef.current[readerTabId] ?? defaultSurfaceRef.current) === "chat";
+      if (!send && isChat) {
         setChatInsertByTab((prev) => ({
           ...prev,
           [readerTabId]: { text: data, send: false, token: Date.now() },
         }));
         return Promise.resolve(null);
       }
+      if (send && isChat && !statuses[readerTabId]?.running) {
+        return sendChatToTab(readerTabId, data);
+      }
       return injectToTab(readerTabId, data, send);
     },
-    [injectToTab, readerTabId],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [injectToTab, readerTabId, statuses, tabs, sessionByTab, reader, readerResumedKey],
   );
 
   /** 阅读区右栏切聊天层 / 终端画面：只动阅读会话标签（不走 switchSurface——它按焦点标签改、
@@ -5476,7 +5556,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         busy={chatBusy}
                         skills={sessionByTab[t.id]?.skills ?? []}
                         mcps={sessionByTab[t.id]?.mcps ?? []}
-                        onSend={sendChatToActive}
+                        onSend={(text) => sendChatToTab(t.id, text)}
                         onAllowWrite={() => void allowWritableFork()}
                         onOpenTerminal={() => {
                           if (inReader) {
@@ -6693,6 +6773,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           onRestartAgent={restartReaderAgent}
           onGoProfiles={() => setPage("profiles")}
           onClose={closeReader}
+          onNotePathChange={(p) => {
+            readerNotePathRef.current = p;
+          }}
           termSlot={bindReaderTermSlot}
           statusBarSlot={bindReaderStatusSlot}
           agentSurface={readerSurface}

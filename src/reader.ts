@@ -1301,3 +1301,113 @@ export function saveFigRegion(pdfPath: string, figKey: string, region: FigRegion
     /* 存不下只是下次再自动框 */
   }
 }
+
+// ===== 沉浸阅读懒启动：记住阅读栏选用的模型，首次发送自动拼入阅读上下文 =====
+
+export const READER_LAST_KEY = "ccode.readerLast";
+
+export interface ReaderLastLaunch {
+  agentId: string;
+  profileId: string;
+  model?: string | null;
+  effort?: string | null;
+}
+
+export function readerLastProjectKey(projectRoot: string, isWindows = false): string {
+  return `${READER_LAST_KEY}:${pathKey(projectRoot, isWindows)}`;
+}
+
+function resolveSavedReaderLaunch(
+  raw: string | null,
+  profiles: readonly { id: string; agent: string; models?: readonly string[] }[],
+  hiddenProfileIds: readonly string[],
+): ReaderLastLaunch | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<ReaderLastLaunch>;
+    const profileId = parsed.profileId?.trim() ?? "";
+    if (!profileId || hiddenProfileIds.includes(profileId)) return null;
+    const prof = profiles.find((p) => p.id === profileId);
+    if (!prof) return null;
+    const rawModel = parsed.model?.trim() || "";
+    const models = prof.models ?? [];
+    const model = rawModel && (models.length === 0 || models.includes(rawModel))
+      ? rawModel
+      : (models[0] ?? null);
+    const effort = parsed.effort?.trim() || null;
+    return {
+      agentId: prof.agent,
+      profileId: prof.id,
+      model,
+      effort,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 读取本项目中上次在沉浸阅读栏选用的模型；失效或被停用时返回 null 回落项目默认 */
+export function loadReaderLastLaunch(
+  projectRoot: string,
+  profiles: readonly { id: string; agent: string; models?: readonly string[] }[],
+  hiddenProfileIds: readonly string[] = [],
+  isWindows = false,
+): ReaderLastLaunch | null {
+  try {
+    return resolveSavedReaderLaunch(
+      localStorage.getItem(readerLastProjectKey(projectRoot, isWindows)),
+      profiles,
+      hiddenProfileIds,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** 读取全局最近一次在沉浸阅读栏选用的模型（项目没设项目默认时兜底） */
+export function loadReaderGlobalLastLaunch(
+  profiles: readonly { id: string; agent: string; models?: readonly string[] }[],
+  hiddenProfileIds: readonly string[] = [],
+): ReaderLastLaunch | null {
+  try {
+    return resolveSavedReaderLaunch(
+      localStorage.getItem(READER_LAST_KEY),
+      profiles,
+      hiddenProfileIds,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** 记住用户在沉浸阅读聊天框选用的模型，下次打开新 PDF 默认沿用 */
+export function saveReaderLastLaunch(
+  projectRoot: string,
+  launch: ReaderLastLaunch,
+  isWindows = false,
+): void {
+  const payload = JSON.stringify({
+    agentId: launch.agentId,
+    profileId: launch.profileId,
+    model: launch.model?.trim() || null,
+    effort: launch.effort?.trim() || null,
+  });
+  try {
+    localStorage.setItem(readerLastProjectKey(projectRoot, isWindows), payload);
+    localStorage.setItem(READER_LAST_KEY, payload);
+  } catch {
+    /* localStorage 不可用时静默忽略 */
+  }
+}
+
+/** 沉浸阅读上下文说明（单一出处）：告知 AI 当前 PDF 与配套笔记路径及原文引用规则 */
+export function buildReaderContextBrief(pdfPath: string, notePath: string): string {
+  return `【阅读上下文】我在沉浸阅读区读 PDF：${pdfPath}；配套笔记：${notePath}。之后我说「这篇」「笔记」都指它们；要改笔记就直接编辑这个文件，但来源行、「标注」「译段」「我的想法」三节是我自己的，不改也不往里加。引用 PDF 原文时写成 p.页码「原句」，原句照 PDF 原文一字不改地抄（不翻译、不改写），我这边会核对这句是不是真在那一页。`;
+}
+
+/** 懒启动首次发送时把阅读上下文附在用户首句前，省去单独空转一轮「收到」 */
+export function prependReaderContext(message: string, brief: string | null | undefined): string {
+  const cleanBrief = brief?.trim() ?? "";
+  if (!cleanBrief || message.includes("【阅读上下文】")) return message;
+  return `${cleanBrief}\n\n${message}`;
+}
