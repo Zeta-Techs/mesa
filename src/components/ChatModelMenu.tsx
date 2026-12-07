@@ -1896,9 +1896,10 @@ export function EffortSlider({
   }
   const labelAll = choices.length <= 6;
   const dragging = draft !== null;
-  const ratio = idx >= 0 ? pct(idx) : 0;
-  const thumbLeft = idx <= 0 ? "13px" : idx >= last ? "calc(100% - 13px)" : `${ratio}%`;
-  const fillWidth = idx <= 0 ? "26px" : idx >= last ? "100%" : `calc(${ratio}% + 10px)`;
+  const frac = idx >= 0 && last > 0 ? idx / last : 0;
+  // 拇指中心严格对齐 .ccode-stardust-ticks（左右各缩 13px）；起点（idx=0）收起填充条避免圆点右侧露出半月灰边
+  const thumbLeft = idx <= 0 ? "13px" : idx >= last ? "calc(100% - 13px)" : `calc(13px + (100% - 26px) * ${frac})`;
+  const fillWidth = idx <= 0 ? "19px" : idx >= last ? "100%" : `calc(20px + (100% - 22px) * ${frac})`;
 
   return (
     <div className="ccode-effort-panel group/effort" data-effort-tone={tone}>
@@ -1924,7 +1925,10 @@ export function EffortSlider({
         >
           <div className="ccode-stardust-clip" aria-hidden="true">
             {idx >= 0 && (
-              <div className="ccode-stardust-fill" style={{ width: fillWidth }}>
+              <div
+                className="ccode-stardust-fill"
+                style={{ width: fillWidth, opacity: idx <= 0 ? 0 : 1 }}
+              >
                 <span className="ccode-stardust-sheen" />
                 <svg
                   className="ccode-stardust-constellation"

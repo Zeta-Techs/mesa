@@ -6251,7 +6251,11 @@ select:focus-visible {
   overflow: hidden;
   background: linear-gradient(90deg, #334155 0%, #64748b 65%, #94a3b8 100%);
   box-shadow: 0 0 10px rgb(148 163 184 / 0.25);
-  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), background 220ms ease, box-shadow 220ms ease;
+  transition:
+    width 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms ease,
+    background 220ms ease,
+    box-shadow 220ms ease;
 }
 .ccode-stardust-slider[data-effort-tone="low"] .ccode-stardust-fill {
   background: linear-gradient(90deg, #115e59 0%, #0d9488 55%, #2dd4bf 100%);
