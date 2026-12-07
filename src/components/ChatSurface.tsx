@@ -2436,11 +2436,6 @@ export default function ChatSurface({
           items={outlineItems}
           activeIndex={focusIndex}
           onJump={(idx) => focusMessage(idx, "")}
-          onJumpBottom={() => {
-            followRef.current = true;
-            setFocus(null);
-            scrollBottom();
-          }}
         />
       )}
       {dropHover && (

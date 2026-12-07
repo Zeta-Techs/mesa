@@ -2,7 +2,7 @@
  * 长对话问答快速跳转目录纯逻辑（tests/chat-outline.test.ts）：
  * - 对话轮次少于 CHAT_OUTLINE_MIN_TURNS 时不露面，保持短对话安静；
  * - 自动过滤压缩续聊、系统注入与中断占位等非人工提问文本；
- * - 抽取每轮用户真实提问文本（经 userSaid 剥掉 Mesa 内部前缀），支持按轮号或关键词即时筛选定位与刻度抽样。
+ * - 抽取每轮用户真实提问文本（经 userSaid 剥掉 Mesa 内部前缀）并做右缘刻度抽样。
  */
 import type { ChatMessageDto } from "./types.ts";
 import { userSaid } from "./chat-relay.ts";
@@ -80,22 +80,6 @@ export function extractChatOutline(messages: readonly ChatMessageDto[]): ChatOut
     });
   }
   return items;
-}
-
-/** 支持按轮号（如 3 或 #3）或关键字筛选目录项 */
-export function filterChatOutline(items: readonly ChatOutlineItem[], query: string): ChatOutlineItem[] {
-  const q = query.trim();
-  if (!q) return [...items];
-  const turnMatch = /^#?(\d+)$/.exec(q);
-  if (turnMatch) {
-    const n = Number(turnMatch[1]);
-    const exact = items.filter((it) => it.turn === n);
-    if (exact.length > 0) return exact;
-  }
-  const lower = q.toLowerCase();
-  return items.filter(
-    (it) => it.fullText.toLowerCase().includes(lower) || String(it.turn) === q,
-  );
 }
 
 export interface OutlineTick {

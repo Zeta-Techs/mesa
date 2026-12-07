@@ -4,13 +4,12 @@ import {
   CHAT_OUTLINE_MAX_TICKS,
   CHAT_OUTLINE_MIN_TURNS,
   extractChatOutline,
-  filterChatOutline,
   isSystemInjectedTurn,
   sampleOutlineTicks,
 } from "../src/chat-outline.ts";
 import type { ChatMessageDto } from "../src/types.ts";
 
-describe("extractChatOutline & filterChatOutline & sampleOutlineTicks", () => {
+describe("extractChatOutline & sampleOutlineTicks", () => {
   const mk = (role: "user" | "assistant", text: string): ChatMessageDto => ({
     role,
     timestamp: null,
@@ -47,25 +46,6 @@ describe("extractChatOutline & filterChatOutline & sampleOutlineTicks", () => {
     assert.equal(CHAT_OUTLINE_MIN_TURNS, 4);
     assert.equal(isSystemInjectedTurn("This session is being continued from a previous conversation."), true);
     assert.equal(isSystemInjectedTurn("正常提问一句"), false);
-  });
-
-  it("filters by turn number or keyword substring", () => {
-    const items = extractChatOutline([
-      mk("user", "排查登录超时"),
-      mk("assistant", "已排查"),
-      mk("user", "优化数据库索引"),
-      mk("assistant", "已优化"),
-      mk("user", "补充登录单测"),
-    ]);
-    assert.equal(filterChatOutline(items, "").length, 3);
-    assert.deepEqual(
-      filterChatOutline(items, "#2").map((x) => x.turn),
-      [2],
-    );
-    assert.deepEqual(
-      filterChatOutline(items, "登录").map((x) => x.turn),
-      [1, 3],
-    );
   });
 
   it("samples long turn lists into at most CHAT_OUTLINE_MAX_TICKS ticks while preserving active range", () => {
