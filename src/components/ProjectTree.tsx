@@ -501,6 +501,29 @@ export default function ProjectTree({
       return next;
     });
   }
+  // 专家团侧栏「项目群」下手动收起了步骤专家列表的课题键（默认展开，点项目群旁小箭头收起，本机持久记住）
+  const [groupOwnersCollapsed, setGroupOwnersCollapsed] = useState<string[]>(() => {
+    try {
+      return parseChatPins(localStorage.getItem("ccode.sidebarGroupOwnersCollapsed"));
+    } catch {
+      return [];
+    }
+  });
+  const groupOwnersCollapsedSet = useMemo(
+    () => new Set(groupOwnersCollapsed),
+    [groupOwnersCollapsed],
+  );
+  function toggleGroupOwnersCollapsed(key: string) {
+    setGroupOwnersCollapsed((prev) => {
+      const next = toggleChatPin(prev, key);
+      try {
+        localStorage.setItem("ccode.sidebarGroupOwnersCollapsed", JSON.stringify(next));
+      } catch {
+        /* 存不下只影响下次启动 */
+      }
+      return next;
+    });
+  }
   // 收起了分叉的对话（FORK_FOLDS_KEY）：默认展开，人手收起的记本机
   const [forkFolds, setForkFolds] = useState<string[]>(() => {
     try {
@@ -2280,6 +2303,17 @@ export default function ProjectTree({
     const hasLooseChats =
       opened.length > 0 || manualPinnedOnly.length > 0 || looseConsults.length > 0 || visible.length > 0;
 
+    const groupOwnersExpanded = !groupOwnersCollapsedSet.has(folderKey);
+    const groupOwnersDot = strongestCaret(ownerEntries.map((e) => e.dot));
+    const openProjectGroup = () => {
+      if (!project) return;
+      const st = useAppStore.getState();
+      st.setOwnerDmReq(null);
+      st.setActiveOwnerDm(null);
+      st.setProjectSurfaceReq("group");
+      onSelect(project.path);
+    };
+
     return (
       <div role="group" aria-label={`${name} 的对话`} className="space-y-[3px] pb-1 pt-[3px]">
         {entry && project && (
@@ -2306,30 +2340,72 @@ export default function ProjectTree({
         )}
         {hasGroupRow && project && (
           <>
-            <button
-              type="button"
-              data-rail-nav
+            <div
               data-rail-group-row={project.path}
-              onClick={() => {
-                const st = useAppStore.getState();
-                st.setOwnerDmReq(null);
-                st.setActiveOwnerDm(null);
-                st.setProjectSurfaceReq("group");
-                onSelect(project.path);
-              }}
               title={`打开「${name}」的项目群（查看步骤负责人与在办线程）`}
-              className={`group/grow flex h-8 w-full items-center gap-1.5 rounded-lg pl-2 pr-1 text-left text-xs transition-colors ${
+              onClick={openProjectGroup}
+              className={`group/grow flex h-8 w-full cursor-pointer items-center gap-0.5 rounded-lg pl-2 pr-0.5 transition-colors ${
                 groupRowActive
                   ? "bg-rail-sel font-medium text-l1"
                   : "text-l2 hover:bg-hover hover:text-l1"
               }`}
             >
-              <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/grow:text-l1" aria-hidden="true" />
-              <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">项目群</span>
-            </button>
+              <button
+                type="button"
+                data-rail-nav
+                aria-current={groupRowActive ? "page" : undefined}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openProjectGroup();
+                }}
+                title={`打开「${name}」的项目群（查看步骤负责人与在办线程）`}
+                className="flex h-full min-w-0 shrink items-center gap-1.5 text-left text-xs"
+              >
+                <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/grow:text-l1" aria-hidden="true" />
+                <span className="ccode-rail-text truncate">项目群</span>
+              </button>
+              {ownerEntries.length > 0 && (
+                <button
+                  type="button"
+                  data-group-owners-toggle={project.path}
+                  aria-expanded={groupOwnersExpanded}
+                  aria-label={
+                    groupOwnersExpanded
+                      ? `收起「${name}」的 ${ownerEntries.length} 位步骤负责人`
+                      : `展开「${name}」的 ${ownerEntries.length} 位步骤负责人`
+                  }
+                  title={
+                    groupOwnersExpanded
+                      ? `收起 ${ownerEntries.length} 位步骤负责人`
+                      : `展开 ${ownerEntries.length} 位步骤负责人`
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleGroupOwnersCollapsed(folderKey);
+                  }}
+                  className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  {groupOwnersExpanded ? (
+                    <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                </button>
+              )}
+              <span className="min-w-0 flex-1" aria-hidden="true" />
+              {!groupOwnersExpanded && groupOwnersDot && (
+                <span
+                  className="flex h-6 w-6 shrink-0 items-center justify-center"
+                  title={dotTitle(groupOwnersDot)}
+                >
+                  <RunCaret state={groupOwnersDot} />
+                </span>
+              )}
+            </div>
 
-            {/* 常驻全部专家行 + 图 2 同款可折叠子对话：点名字进私聊商讨任务书与工位，点右侧圆钮展开该专家历史对话 */}
-            <div role="group" aria-label={`${name} 的步骤负责人`} className="space-y-[1px]">
+            {/* 专家行可随「项目群」旁小箭头整体收起/展开；单行专家点名字进私聊，点旁侧小箭头展开该专家历史对话 */}
+            {groupOwnersExpanded && (
+              <div role="group" aria-label={`${name} 的步骤负责人`} className="space-y-[1px]">
               {ownerEntries.map(
                 ({
                   owner,
@@ -2514,7 +2590,8 @@ export default function ProjectTree({
                   );
                 },
               )}
-            </div>
+              </div>
+            )}
 
             {hasLooseChats && (
               <div className="flex items-center gap-1.5 px-2 pb-0.5 pt-1.5" aria-hidden="true">

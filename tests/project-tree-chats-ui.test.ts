@@ -1804,6 +1804,41 @@ test("专家团项目侧栏常驻显示全部专家，步骤对话归属到对�
       null,
       "再点圆钮应收起该专家名下对话",
     );
+
+    // 「项目群」文字旁自带同款极简小箭头：默认展开全部专家，点击可整组收起并记住本机状态，且不把专家对话冲进「其他对话」
+    const groupToggle = group.querySelector<HTMLButtonElement>(
+      `[data-group-owners-toggle="${PROJECT.path}"]`,
+    )!;
+    assert.ok(groupToggle, "项目群行文字旁应有收起/展开步骤负责人的极简小箭头");
+    assert.equal(groupToggle.getAttribute("aria-expanded"), "true");
+    assert.equal(groupToggle.textContent?.trim(), "", "小箭头不带胶囊与数字");
+
+    await view.act(async () => groupToggle.click());
+    assert.equal(groupToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      group.querySelectorAll("[data-rail-owner-row]").length,
+      0,
+      "收起后全部步骤专家行应隐藏",
+    );
+    assert.equal(
+      group.querySelectorAll("[data-chat-key]").length,
+      1,
+      "收起专家列表后仍只显示原来的零散其他对话，不重复倒灌专家对话",
+    );
+    assert.deepEqual(
+      JSON.parse(localStorage.getItem("ccode.sidebarGroupOwnersCollapsed") ?? "[]"),
+      [PROJECT.path],
+      "收起状态应持久记在本机",
+    );
+
+    // 再点小箭头恢复展开全部步骤专家
+    await view.act(async () => groupToggle.click());
+    assert.equal(groupToggle.getAttribute("aria-expanded"), "true");
+    assert.equal(
+      group.querySelectorAll("[data-rail-owner-row]").length,
+      3,
+      "再次点击应恢复展开全部 3 位步骤专家",
+    );
   } finally {
     await view.close();
   }
