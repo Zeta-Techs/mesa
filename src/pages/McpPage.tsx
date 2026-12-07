@@ -14,9 +14,11 @@ import {
   GitBranch,
   Globe,
   LoaderCircle,
+  MoreHorizontal,
   PackagePlus,
   Pencil,
   PlugZap,
+  Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -64,6 +66,7 @@ import {
 import {
   EmptyState,
   FoldMark,
+  InlineNotice,
   LoadingRows,
   PageFrame,
   PageHeader,
@@ -120,7 +123,25 @@ function HealthDot({
   const ref = useRef<HTMLButtonElement>(null);
   const { tip, show, hide } = useHoverTip(ref);
   const text = mcpHealthText(health, at, oauth);
-  if (!health || !text) return null;
+  if (!health || !text) {
+    return (
+      <button
+        ref={ref}
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          onCheck();
+        }}
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        aria-label="尚未检测，点击测试连通性"
+        className="flex h-7 w-5 shrink-0 items-center justify-center rounded-md hover:bg-hover"
+      >
+        <span className="size-2 rounded-full border border-l4/60" aria-hidden="true" />
+        <HoverTip tip={tip} text="尚未检测，点击测试连通性" />
+      </button>
+    );
+  }
   const checking = health === "checking";
   const needsLogin = !checking && mcpHealthNeedsLogin(health);
   const ok = !checking && (health.ok || (needsLogin && oauth === "all"));
@@ -145,7 +166,7 @@ function HealthDot({
               ? "需 OAuth 登录"
               : "未连通"
       }
-      className="flex h-7 w-4 shrink-0 items-center justify-center"
+      className="flex h-7 w-5 shrink-0 items-center justify-center rounded-md hover:bg-hover"
     >
       <span
         className={`size-2 rounded-full ${
@@ -437,6 +458,8 @@ export default function McpPage({ visible }: { visible: boolean }) {
   // 页头「添加 MCP」下拉：自己填写 / 内置预设（mcp-presets.ts，加预设 = 加一条）/ 收编现有配置 / 粘贴导入。
   // 原先预设与收编、粘贴分在「预设 ▾」和 ⋯ 两处，同一件事三个入口（2026-10-23 审查合并）
   const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ x: number; y: number; server: McpServerDto } | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
   const [discoverOpen, setDiscoverOpen] = useState(false);
   const [discovered, setDiscovered] = useState<DiscoveredMcp[]>([]);
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -494,8 +517,17 @@ export default function McpPage({ visible }: { visible: boolean }) {
 
   function toast(text: string) {
     setNotice(text);
-    setTimeout(() => setNotice(null), 4000);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice(null);
+      noticeTimerRef.current = null;
+    }, 4000);
   }
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
 
   async function refreshSetupProbe(kind: McpSetupProbeKind) {
     const markChecking = (setup: ResolvedMcpSetup) =>
@@ -1179,7 +1211,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
       );
       if (candidates.length === 0) {
         setError(
-          `「${s.name}」的相对路径未能解析（已试条目的工作目录与来源 Agent 的配置/插件目录），请点 ✎ 编辑手工改为绝对路径`,
+          `「${s.name}」的相对路径未能解析（已试条目的工作目录与来源 Agent 的配置/插件目录），请点行内「编辑」手工改为绝对路径`,
         );
         return;
       }
@@ -1251,6 +1283,8 @@ export default function McpPage({ visible }: { visible: boolean }) {
     );
   });
 
+  const anyModalOpen = Boolean(modal || deleteTarget || fixTarget || discoverOpen || pasteOpen);
+
   return (
     <PageFrame width="wide">
       <PageHeader
@@ -1268,12 +1302,13 @@ export default function McpPage({ visible }: { visible: boolean }) {
                 setAddMenu({ x: rect.right, y: rect.bottom + 4 });
               }}
             >
-              ＋ 添加 MCP
+              <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
+              <span>添加 MCP</span>
               <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
             </button>
             <button
               type="button"
-              title="对清单里所有已启用的 MCP 逐条检测连通性（分波并发，每波最多 4 个）"
+              title="对清单里所有已启用的 MCP 逐条检测连通性"
               className={`${secondaryActionClass} inline-flex items-center gap-1`}
               disabled={checkingAll || servers.length === 0}
               onClick={() => void checkAllHealth()}
@@ -1309,31 +1344,54 @@ export default function McpPage({ visible }: { visible: boolean }) {
               },
             ]}
           />
-          <PaneSearch
-            value={searchQuery}
-            onChange={setSearchQuery}
-            placeholder="搜索 MCP 名称或命令…"
-            label="搜索 MCP"
-            className="ml-auto w-60 max-w-full"
-          />
+          <div className="ml-auto flex items-center gap-2">
+            {(searchQuery.trim() || statusFilter !== "all") && (
+              <span className="shrink-0 text-micro tabular-nums text-l4">
+                {filteredServers.length} / {servers.length}
+              </span>
+            )}
+            <PaneSearch
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder="搜索 MCP 名称或命令…"
+              label="搜索 MCP"
+              className="w-60 max-w-full"
+            />
+          </div>
         </PageToolbar>
       )}
-      {error && <NoticeBar tone="err" className="mb-3" onDismiss={() => setError(null)}>{error}</NoticeBar>}
+      {error && !anyModalOpen && <NoticeBar tone="err" className="mb-3" onDismiss={() => setError(null)}>{error}</NoticeBar>}
       {notice && <NoticeBar className="mb-3" onDismiss={() => setNotice(null)}>{notice}</NoticeBar>}
       {loading ? (
         <LoadingRows />
       ) : servers.length === 0 ? (
         <EmptyState
           title="还没有 MCP"
-          detail="这里会显示可供 Agent 使用的工具服务；点右上「添加 MCP」创建。"
+          detail="可以从内置预设一键添加常用工具（浏览器、文献库、数据库等），也可以导入已有配置或手动填写。"
           action={
-            <button
-              type="button"
-              className={primaryActionClass}
-              onClick={() => setModal({ id: null, form: { ...EMPTY_FORM } })}
-            >
-              添加 MCP
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className={`${primaryActionClass} inline-flex items-center gap-1`}
+                aria-haspopup="menu"
+                aria-expanded={!!addMenu}
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setAddMenu({ x: rect.right, y: rect.bottom + 4 });
+                }}
+              >
+                <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
+                <span>添加 MCP</span>
+                <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={secondaryActionClass}
+                onClick={() => void onDiscover()}
+              >
+                导入已有配置
+              </button>
+            </div>
           }
         />
       ) : filteredServers.length === 0 ? (
@@ -1390,8 +1448,8 @@ export default function McpPage({ visible }: { visible: boolean }) {
                 }`}
               >
                 <div
-                  className={`grid grid-cols-[14px_16px_minmax(0,1fr)_auto_auto_auto] items-center gap-x-2.5 px-3.5 py-2.5 @min-[60rem]/rows:grid-cols-[14px_16px_minmax(0,19rem)_minmax(0,1fr)_auto_auto_auto] @min-[60rem]/rows:gap-x-3 ${
-                    open ? "bg-strip/45" : "hover:bg-hover/60"
+                  className={`grid grid-cols-[14px_20px_minmax(0,1fr)_auto_auto_auto] items-center gap-x-2.5 px-3.5 py-2.5 @min-[60rem]/rows:grid-cols-[14px_20px_minmax(0,19rem)_minmax(0,1fr)_auto_auto_auto] @min-[60rem]/rows:gap-x-3 ${
+                    open ? "bg-strip/35" : "hover:bg-hover/60"
                   }`}
                 >
                   <button
@@ -1473,7 +1531,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                   >
                     <RowAction
                       icon={<PlugZap size={14} strokeWidth={1.8} aria-hidden="true" />}
-                      tip="测试连通性（stdio 拉起握手 / remote 探活）"
+                      tip="测试连通性（stdio 本地启动 / HTTP 远端探活）"
                       label={`测试 ${s.name} 连通性`}
                       onClick={() => void checkHealth(s)}
                     />
@@ -1481,13 +1539,19 @@ export default function McpPage({ visible }: { visible: boolean }) {
                       icon={<Pencil size={14} strokeWidth={1.8} aria-hidden="true" />}
                       tip="编辑"
                       label={`编辑 ${s.name}`}
-                      onClick={() => setModal({ id: s.id, form: formFrom(s) })}
+                      onClick={() => {
+                        setError(null);
+                        setModal({ id: s.id, form: formFrom(s) });
+                      }}
                     />
                     <RowAction
-                      icon={<Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />}
-                      tip="删除（收编条目默认仅从清单移除，不动 Agent 配置）"
-                      label={`删除 ${s.name}`}
-                      onClick={() => void onDelete(s)}
+                      icon={<MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />}
+                      tip="更多操作"
+                      label={`${s.name} 更多操作`}
+                      onClick={(event) => {
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        setRowMenu({ x: rect.right, y: rect.bottom + 4, server: s });
+                      }}
                     />
                   </span>
                   <span
@@ -1535,20 +1599,20 @@ export default function McpPage({ visible }: { visible: boolean }) {
                   </span>
                 </div>
                 {open && (
-                  <div className="flex flex-col gap-3 border-t border-hairline bg-strip/35 px-4 py-3.5">
-                    {/* 内嵌卡 ①：启动命令 / 端点与环境密钥。上下排而非左右两栏（2026-11-16 用户：HTTP 只有一行地址时左栏显空），内容多高占多高 */}
-                    <div className="flex flex-col rounded-lg border border-hairline bg-canvas/75 p-3">
+                  <div className="space-y-3.5 border-t border-hairline px-4 py-3.5">
+                    {/* 区块 ①：启动命令 / 端点与环境密钥 */}
+                    <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-l2">
+                        <h3 className="text-xs font-semibold text-l2">
                           {s.kind === "stdio" ? "启动命令与环境" : "服务端点与请求头"}
-                        </span>
+                        </h3>
                         {isAdoptedMcp(s.origin) && (
-                          <span className="rounded-sm bg-inset px-1.5 py-0.5 text-micro text-l4">
-                            收编自 {mcpOriginLabel(s.origin, AGENTS)}
+                          <span className="rounded-md bg-inset px-1.5 py-0.5 text-micro text-l4">
+                            来自 {mcpOriginLabel(s.origin, AGENTS)}
                           </span>
                         )}
                       </div>
-                      <div className="mt-2 break-all rounded-md border border-hairline bg-inset/75 px-2.5 py-2 font-mono text-xs leading-5 text-l1">
+                      <div className="mt-2 break-all rounded-lg bg-inset/75 px-3 py-2 font-mono text-xs leading-5 text-l1">
                         {s.kind === "stdio"
                           ? `${s.command} ${s.args.join(" ")}`.trim()
                           : s.url}
@@ -1570,7 +1634,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                       )}
                       {cmdPathStatus[s.id] === "missing" && (
                         <p className="mt-2 rounded-md bg-err/50 px-2.5 py-1.5 text-xs text-err-text">
-                          命令路径在磁盘上不存在（应用卸载或升级后路径失效），请点右上角「编辑」修正
+                          命令路径在磁盘上不存在（应用卸载或升级后路径失效），请点行内「编辑」修正
                         </p>
                       )}
                       {s.env.length > 0 && (
@@ -1580,7 +1644,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                             {s.env.map((p) => (
                               <span
                                 key={p.key}
-                                className="max-w-full truncate rounded-sm border border-hairline bg-inset px-1.5 py-0.5 font-mono text-micro text-l2"
+                                className="max-w-full truncate rounded-md bg-inset px-2 py-0.5 font-mono text-micro text-l2"
                                 title={`${p.key}=${p.value}`}
                               >
                                 {p.key}={p.value}
@@ -1596,7 +1660,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                             {s.headers.map((p) => (
                               <span
                                 key={p.key}
-                                className="max-w-full truncate rounded-sm border border-hairline bg-inset px-1.5 py-0.5 font-mono text-micro text-l2"
+                                className="max-w-full truncate rounded-md bg-inset px-2 py-0.5 font-mono text-micro text-l2"
                                 title={`${p.key}=${p.value}`}
                               >
                                 {p.key}={p.value}
@@ -1628,11 +1692,11 @@ export default function McpPage({ visible }: { visible: boolean }) {
                       )}
                     </div>
 
-                    {/* 内嵌卡 ②：分发到各 Agent 矩阵（融合五态落盘状态与 OAuth 登录） */}
-                    <div className="flex flex-col rounded-lg border border-hairline bg-canvas/75 p-3">
+                    {/* 区块 ②：分发到各 Agent（融合五态落盘状态与 OAuth 登录） */}
+                    <div className="border-t border-hairline pt-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-l2">分发到各 Agent</span>
+                          <h3 className="text-xs font-semibold text-l2">分发到各 Agent</h3>
                           <span className="text-micro tabular-nums text-l4">
                             已启用 {onCount} / {AGENTS.length}
                           </span>
@@ -1642,7 +1706,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                             <span className="text-warn-text">需逐家账号登录，登完新开对话生效</span>
                             <button
                               type="button"
-                              className="rounded-sm border border-hairline bg-inset px-1.5 py-0.5 text-micro text-l3 hover:text-l1 disabled:opacity-50"
+                              className="rounded-md border border-hairline bg-inset px-2 py-0.5 text-micro text-l3 hover:text-l1 disabled:opacity-50"
                               disabled={oauthRows === "checking"}
                               onClick={() => void checkOauth(s)}
                             >
@@ -1667,13 +1731,19 @@ export default function McpPage({ visible }: { visible: boolean }) {
                             s.kind === "remote" && needsLogin && s.enabled && on
                               ? oauthByAgent.get(agent.id)
                               : undefined;
+                          const badgeTone =
+                            state === "missing"
+                              ? "bg-err text-err-text"
+                              : state === "modified"
+                                ? "bg-warn text-warn-text"
+                                : "bg-inset text-l3";
                           return (
                             <div
                               key={agent.id}
-                              className={`flex min-h-9 items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition-colors ${
+                              className={`flex min-h-9 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition-colors ${
                                 on
-                                  ? "border-hairline bg-inset/55"
-                                  : "border-transparent bg-inset/20"
+                                  ? "bg-inset/65"
+                                  : "bg-inset/25"
                               }`}
                               title={
                                 notInstalled
@@ -1707,14 +1777,10 @@ export default function McpPage({ visible }: { visible: boolean }) {
                                     title={badge?.tip ?? "已写入该 Agent 的用户级配置"}
                                   />
                                 )}
-                                {badge && state !== "modified" && (
+                                {badge && (
                                   <button
                                     type="button"
-                                    className="min-w-0 truncate rounded-sm px-1 py-px text-micro hover:brightness-110 disabled:opacity-50"
-                                    style={{
-                                      color: badge.color,
-                                      background: badge.background,
-                                    }}
+                                    className={`min-w-0 truncate rounded-md px-1.5 py-0.5 text-micro hover:brightness-110 disabled:opacity-50 ${badgeTone}`}
                                     title={`${badge.tip}\n点击按 Mesa 清单重新写入 ${agent.label}`}
                                     disabled={!!applying[key]}
                                     onClick={() => void toggleApp(s, agent.id, true, true)}
@@ -1754,7 +1820,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                                 )}
                                 {caps[agent.id] && !caps[agent.id].mcpWrite.supported ? (
                                   <span
-                                    className="rounded-sm bg-inset px-1.5 py-0.5 text-micro text-l4"
+                                    className="rounded-md bg-inset px-1.5 py-0.5 text-micro text-l4"
                                     title={
                                       caps[agent.id].mcpWrite.reason ??
                                       "该 CLI 的 MCP 配置只读，暂不支持分发"
@@ -1764,7 +1830,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                                   </span>
                                 ) : (
                                   <Toggle
-                                    label={agent.label}
+                                    label={`${s.name} · ${agent.label}`}
                                     checked={on}
                                     onChange={(v) =>
                                       !applying[key] && void toggleApp(s, agent.id, v)
@@ -1840,28 +1906,24 @@ export default function McpPage({ visible }: { visible: boolean }) {
                 />
               </label>
               <div
-                className="flex shrink-0 gap-0.5 rounded-md border border-field p-0.5"
-                title="stdio：本机拉起一个进程；remote：连一个网址"
+                className="shrink-0"
+                title="stdio：在本机启动一个程序；HTTP：连接远程服务网址"
               >
-                {(["stdio", "remote"] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    className={`h-7 rounded-sm px-3 text-xs transition-colors ${
-                      modal.form.kind === k
-                        ? "bg-seg-sel font-medium text-l1"
-                        : "text-l3 hover:text-l1"
-                    }`}
-                    onClick={() =>
-                      setModal({
-                        ...modal,
-                        form: { ...modal.form, kind: k },
-                      })
-                    }
-                  >
-                    {k}
-                  </button>
-                ))}
+                <SegTabs<"stdio" | "remote">
+                  variant="boxed"
+                  size="sm"
+                  value={modal.form.kind}
+                  onChange={(k) =>
+                    setModal({
+                      ...modal,
+                      form: { ...modal.form, kind: k },
+                    })
+                  }
+                  items={[
+                    { id: "stdio", label: "stdio" },
+                    { id: "remote", label: "HTTP" },
+                  ]}
+                />
               </div>
             </div>
             {modal.form.kind === "stdio" ? (
@@ -1884,14 +1946,14 @@ export default function McpPage({ visible }: { visible: boolean }) {
                   <label className="w-36 shrink-0">
                     <span
                       className="mb-1 block text-xs text-l3"
-                      title="体检等待该 server 启动的上限：默认 8 秒，慢启动可填 8–30 秒"
+                      title="检测连通性时等待服务启动的最长时间：默认 8 秒，启动较慢的可填 8–30 秒"
                     >
                       启动超时（秒）
                     </span>
                     <input
                       className={`${fieldClass} font-mono`}
                       placeholder="默认 8"
-                      title="慢启动的 server 才需要填（8–30 生效）；收编 Codex/Grok 配置时会自动带入其 startup_timeout_sec"
+                      title="启动较慢的服务才需要填（8–30 秒生效）"
                       value={modal.form.timeoutText}
                       onChange={(e) =>
                         setModal({
@@ -1994,7 +2056,13 @@ export default function McpPage({ visible }: { visible: boolean }) {
               )
             }
             description={modal.setup ? modal.setup.intro : undefined}
-            onClose={() => setModal(null)}
+            onClose={() => {
+              if (!saving) {
+                setError(null);
+                setModal(null);
+              }
+            }}
+            dismissOnBackdrop={!saving}
             size={modal.setup ? "lg" : "md"}
             overflow="hidden"
             contentClassName="flex-1 overflow-y-auto pr-1 -mr-1"
@@ -2102,6 +2170,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                     <div className={pendingCount > 0 ? "border-b border-hairline" : undefined}>
                       <button
                         type="button"
+                        aria-expanded={Boolean(modal.showDoneSteps)}
                         className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition-colors hover:bg-hover"
                         onClick={() =>
                           setModal((m) =>
@@ -2280,6 +2349,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                 <div className="ccode-well overflow-hidden rounded-xl border border-hairline">
                   <button
                     type="button"
+                    aria-expanded={showFormFields}
                     className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-hover"
                     onClick={() =>
                       setModal((m) =>
@@ -2336,65 +2406,109 @@ export default function McpPage({ visible }: { visible: boolean }) {
                   />
                 </>
               )}
+              {error && (
+                <InlineNotice tone="err" onDismiss={() => setError(null)}>
+                  {error}
+                </InlineNotice>
+              )}
             </div>
           </Modal>
         );
       })()}
-      {/* 收编条目删除双选弹层：主选「仅从清单移除」不动 Agent 侧原有配置（收编条目本是
-          从 Agent 配置读进来的，默认动作绝不能反向删用户原有配置）；影响面列表说明
-          「连同删除」会碰哪些 agent（apps 全为 false 时不列） */}
+      {/* 导入条目删除双选弹层：主选「仅从清单移除」不动 Agent 侧原有配置 */}
       {deleteTarget && (
-        <Modal open title={`删除 MCP「${deleteTarget.name}」？`} onClose={() => setDeleteTarget(null)} size="md">
-            <p className="text-xs leading-5 text-l4">
-              该条目来自{mcpOriginLabel(deleteTarget.origin, AGENTS)}
-              ，原本就在 Agent 的配置里。
-            </p>
-            {mcpDeleteImpact(deleteTarget.apps, AGENTS).length > 0 && (
-              <p className="mt-1 text-xs leading-5 text-l4">
-                选「连同 Agent 配置一起删除」将从以下 Agent 的配置中删除：
-                {mcpDeleteImpact(deleteTarget.apps, AGENTS).join("、")}。
-              </p>
-            )}
-            <div className="mt-4 flex justify-end gap-2">
+        <Modal
+          open
+          title={`删除 MCP「${deleteTarget.name}」？`}
+          onClose={() => {
+            setError(null);
+            setDeleteTarget(null);
+          }}
+          size="md"
+          footer={
+            <>
               <button
-                className={ghostActionClass}
-                onClick={() => setDeleteTarget(null)}
+                type="button"
+                className={quietActionClass}
+                onClick={() => {
+                  setError(null);
+                  setDeleteTarget(null);
+                }}
               >
                 取消
               </button>
               <button
                 type="button"
-                // 危险钮：与 ConfirmDialog 同一个 dangerActionClass
                 className={dangerActionClass}
                 onClick={() => void doDelete(deleteTarget, false, false)}
               >
                 连同 Agent 配置一起删除
               </button>
               <button
+                type="button"
                 className={primaryActionClass}
                 autoFocus
                 onClick={() => void doDelete(deleteTarget, true, true)}
               >
                 仅从清单移除
               </button>
-            </div>
-            <p className="mt-1.5 text-right text-micro text-l4">
-              仅从清单移除（推荐）：保留各 Agent 配置中的该条目
+            </>
+          }
+        >
+            <p className="text-xs leading-5 text-l3">
+              该条目来自 {mcpOriginLabel(deleteTarget.origin, AGENTS)}，原本就在 Agent 的配置里。
             </p>
+            {mcpDeleteImpact(deleteTarget.apps, AGENTS).length > 0 && (
+              <p className="mt-1.5 text-xs leading-5 text-l3">
+                选「连同 Agent 配置一起删除」将从以下 Agent 的配置中删除：
+                {mcpDeleteImpact(deleteTarget.apps, AGENTS).join("、")}。
+              </p>
+            )}
+            <p className="mt-2 text-micro text-l4">
+              推荐「仅从清单移除」：保留各 Agent 原本的这份配置。
+            </p>
+            {error && (
+              <InlineNotice tone="err" className="mt-3" onDismiss={() => setError(null)}>
+                {error}
+              </InlineNotice>
+            )}
         </Modal>
       )}
-      {/* 「修复为绝对路径」多候选弹层：同一相对路径在多个基准目录下都命中时交给用户选
-          （唯一命中走确认弹层不进这里；确认后走现有保存链路，origin/apps/last_check 保留） */}
+      {/* 「修复为绝对路径」多候选弹层 */}
       {fixTarget && (
-        <Modal open title={`修复「${fixTarget.server.name}」为绝对路径`} onClose={() => setFixTarget(null)} size="md">
-            <p className="mb-3 text-xs leading-5 text-l4">
+        <Modal
+          open
+          title={`修复「${fixTarget.server.name}」为绝对路径`}
+          onClose={() => {
+            if (!fixing) {
+              setError(null);
+              setFixTarget(null);
+            }
+          }}
+          dismissOnBackdrop={!fixing}
+          size="md"
+          footer={
+            <button
+              type="button"
+              className={secondaryActionClass}
+              disabled={fixing}
+              onClick={() => {
+                setError(null);
+                setFixTarget(null);
+              }}
+            >
+              取消
+            </button>
+          }
+        >
+            <p className="mb-3 text-xs leading-5 text-l3">
               该相对路径在多个目录下都找到了同名文件，请选择要使用的那个：
             </p>
-            <ul className="max-h-72 space-y-1 overflow-auto">
+            <ul className="max-h-72 space-y-1.5 overflow-auto">
               {fixTarget.candidates.map((c) => (
                 <li
                   key={c.command}
-                  className="rounded-sm ccode-well px-2 py-1.5"
+                  className="rounded-lg ccode-well px-3 py-2"
                 >
                   <div className="break-all font-mono text-xs text-l2">
                     {c.command}
@@ -2404,9 +2518,10 @@ export default function McpPage({ visible }: { visible: boolean }) {
                       工作目录：{c.cwd}
                     </div>
                   )}
-                  <div className="mt-1 flex justify-end">
+                  <div className="mt-1.5 flex justify-end">
                     <button
-                      className={ghostActionClass}
+                      type="button"
+                      className={secondaryActionClass}
                       disabled={fixing}
                       onClick={() => void applyCommandFix(fixTarget.server, c)}
                     >
@@ -2416,14 +2531,11 @@ export default function McpPage({ visible }: { visible: boolean }) {
                 </li>
               ))}
             </ul>
-            <div className="mt-3 flex justify-end">
-              <button
-                className={ghostActionClass}
-                onClick={() => setFixTarget(null)}
-              >
-                取消
-              </button>
-            </div>
+            {error && (
+              <InlineNotice tone="err" className="mt-3" onDismiss={() => setError(null)}>
+                {error}
+              </InlineNotice>
+            )}
         </Modal>
       )}
       {addMenu && (
@@ -2436,7 +2548,10 @@ export default function McpPage({ visible }: { visible: boolean }) {
             {
               icon: SquarePen,
               label: "自己填写…",
-              onSelect: () => setModal({ id: null, form: { ...EMPTY_FORM } }),
+              onSelect: () => {
+                setError(null);
+                setModal({ id: null, form: { ...EMPTY_FORM } });
+              },
             },
             { header: "预设" },
             ...MCP_PRESETS.map((p) => ({
@@ -2448,49 +2563,100 @@ export default function McpPage({ visible }: { visible: boolean }) {
             { header: "从别处导入" },
             {
               icon: PackagePlus,
-              label: "收编现有配置",
-              title: "各 CLI 里已有、但不在 Mesa 清单中的 MCP",
+              label: "导入已有配置",
+              title: "各 Agent 里已有、但不在 Mesa 清单中的 MCP",
               onSelect: () => void onDiscover(),
             },
             {
               icon: ClipboardPaste,
               label: "粘贴导入",
-              onSelect: () => setPasteOpen(true),
+              onSelect: () => {
+                setError(null);
+                setPasteOpen(true);
+              },
             },
           ]}
         />
       )}
-      {/* 收编现有配置：八家用户级配置里不在清单的 server */}
+      {rowMenu && (
+        <ContextMenu
+          x={rowMenu.x}
+          y={rowMenu.y}
+          alignRight
+          onClose={() => setRowMenu(null)}
+          items={[
+            {
+              icon: PlugZap,
+              label: "测试连通性",
+              onSelect: () => void checkHealth(rowMenu.server),
+            },
+            {
+              icon: Pencil,
+              label: "编辑配置",
+              onSelect: () => {
+                setError(null);
+                setModal({ id: rowMenu.server.id, form: formFrom(rowMenu.server) });
+              },
+            },
+            { separator: true },
+            {
+              icon: Trash2,
+              label: "删除",
+              danger: true,
+              onSelect: () => {
+                setError(null);
+                void onDelete(rowMenu.server);
+              },
+            },
+          ]}
+        />
+      )}
+      {/* 导入已有配置：各 Agent 里不在 Mesa 清单中的 MCP */}
       {discoverOpen && (
-        <Modal open title="收编现有配置" onClose={() => setDiscoverOpen(false)} size="md">
-            <p className="mb-3 text-xs leading-5 text-l4">
-              这些 MCP 在 CLI 里已有、但不在 Mesa 清单中。收编后统一管理。
+        <Modal
+          open
+          title="导入已有配置"
+          onClose={() => {
+            setError(null);
+            setDiscoverOpen(false);
+          }}
+          size="md"
+          footer={
+            <button
+              type="button"
+              className={secondaryActionClass}
+              onClick={() => {
+                setError(null);
+                setDiscoverOpen(false);
+              }}
+            >
+              关闭
+            </button>
+          }
+        >
+            <p className="mb-3 text-xs leading-5 text-l3">
+              这些 MCP 在各 Agent 配置里已有、但还没加进 Mesa 清单，导入后可统一管理。
             </p>
             {discovered.length === 0 ? (
               <p className="py-4 text-center text-sm text-l4">
-                没有可收编的 MCP
+                没有可导入的 MCP 配置
               </p>
             ) : (
-              <ul className="max-h-72 space-y-1 overflow-auto">
+              <ul className="max-h-72 space-y-1.5 overflow-auto">
                 {discovered.map((d) => (
                   <li
                     key={`${d.agent}:${d.name}`}
-                    className="flex items-center gap-2 rounded-sm ccode-well px-2 py-1.5"
+                    className="flex items-center gap-2 rounded-lg ccode-well px-2.5 py-2"
                   >
-                    <span className="shrink-0 rounded-sm bg-strip px-1.5 py-0.5 text-micro text-l4">
+                    <span className="shrink-0 rounded-md bg-inset px-1.5 py-0.5 text-micro text-l3">
                       {AGENTS.find((a) => a.id === d.agent)?.label ?? d.agent}
                     </span>
-                    {/* 来源配置里的相对路径命令：收编时后端会尝试解析落绝对路径，先预警 */}
                     {d.relativeCommand &&
                       (() => {
                         const badge = mcpCmdPathBadge("relative");
                         return badge ? (
                           <span
-                            className="shrink-0 rounded-sm px-1 py-px text-micro"
-                            style={{
-                              color: badge.color,
-                              background: badge.background,
-                            }}
+                            className="shrink-0 rounded-md bg-warn px-1.5 py-0.5 text-micro text-warn-text"
                             title={badge.tip}
                           >
                             {badge.label}
@@ -2504,30 +2670,75 @@ export default function McpPage({ visible }: { visible: boolean }) {
                       </span>
                     </span>
                     <button
+                      type="button"
                       className={ghostActionClass}
                       onClick={() => void onAdopt(d)}
                     >
-                      收编
+                      导入
                     </button>
                   </li>
                 ))}
               </ul>
             )}
-            <div className="mt-3 flex justify-end">
-              <button
-                className={ghostActionClass}
-                onClick={() => setDiscoverOpen(false)}
-              >
-                关闭
-              </button>
-            </div>
+            {error && (
+              <InlineNotice tone="err" className="mt-3" onDismiss={() => setError(null)}>
+                {error}
+              </InlineNotice>
+            )}
         </Modal>
       )}
 
       {/* 粘贴导入：README/市场页的标准 mcpServers JSON 片段 */}
       {pasteOpen && (
-        <Modal open title="粘贴导入" onClose={() => setPasteOpen(false)} size="md">
-            <p className="mb-3 text-xs leading-5 text-l4">
+        <Modal
+          open
+          title="粘贴导入"
+          onClose={() => {
+            if (!saving) {
+              setError(null);
+              setPasteOpen(false);
+              setPastePreview(null);
+            }
+          }}
+          dismissOnBackdrop={!saving}
+          size="md"
+          footer={
+            <>
+              <button
+                type="button"
+                className={quietActionClass}
+                disabled={saving}
+                onClick={() => {
+                  setError(null);
+                  setPasteOpen(false);
+                  setPastePreview(null);
+                }}
+              >
+                取消
+              </button>
+              {pastePreview ? (
+                <button
+                  type="button"
+                  className={primaryActionClass}
+                  disabled={saving || pastePreview.servers.length === 0}
+                  onClick={() => void onPasteConfirm()}
+                >
+                  {saving ? "导入中…" : "确认导入"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={primaryActionClass}
+                  disabled={saving || !pasteText.trim()}
+                  onClick={() => void onPasteParse()}
+                >
+                  {saving ? "解析中…" : "解析"}
+                </button>
+              )}
+            </>
+          }
+        >
+            <p className="mb-3 text-xs leading-5 text-l3">
               粘贴 MCP 文档里的标准 JSON 片段（形如{" "}
               <span className="font-mono">{'{"mcpServers": {"名称": {...}}}'}</span>
               ），解析后逐条入库；与清单同名自动跳过。
@@ -2542,7 +2753,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
               }}
             />
             {pastePreview && (
-              <div className="mt-2 rounded-sm ccode-well p-2">
+              <div className="mt-2.5 rounded-lg ccode-well p-2.5">
                 <p className="mb-1 text-xs text-l3">
                   将导入 {pastePreview.servers.length} 个（stdio
                   命令会被各 Agent 直接执行，请确认来源可信）：
@@ -2572,34 +2783,11 @@ export default function McpPage({ visible }: { visible: boolean }) {
                 )}
               </div>
             )}
-            <div className="mt-3 flex justify-end gap-2">
-              <button
-                className={ghostActionClass}
-                onClick={() => {
-                  setPasteOpen(false);
-                  setPastePreview(null);
-                }}
-              >
-                取消
-              </button>
-              {pastePreview ? (
-                <button
-                  className={primaryActionClass}
-                  disabled={saving || pastePreview.servers.length === 0}
-                  onClick={() => void onPasteConfirm()}
-                >
-                  {saving ? "导入中…" : "确认导入"}
-                </button>
-              ) : (
-                <button
-                  className={primaryActionClass}
-                  disabled={saving || !pasteText.trim()}
-                  onClick={() => void onPasteParse()}
-                >
-                  {saving ? "解析中…" : "解析"}
-                </button>
-              )}
-            </div>
+            {error && (
+              <InlineNotice tone="err" className="mt-3" onDismiss={() => setError(null)}>
+                {error}
+              </InlineNotice>
+            )}
         </Modal>
       )}
     </PageFrame>

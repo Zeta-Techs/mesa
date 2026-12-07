@@ -119,7 +119,7 @@ export function mcpCmdPathBadge(state: string | undefined): McpDistBadge | null 
       return mkBadge(
         "#e05d5d",
         "命令路径不存在",
-        "命令指向的路径在磁盘上不存在（应用已卸载或版本升级后路径失效），拉起会启动失败；请点 ✎ 编辑修正",
+        "命令指向的路径在磁盘上不存在（应用已卸载或版本升级后路径失效），拉起会启动失败；请点编辑修正",
       );
     default:
       return null;
@@ -203,7 +203,7 @@ export function mcpHealthText(
       : `连通正常${health.detail ? ` · ${health.detail}` : ""} · ${health.latencyMs}ms`
     : mcpHealthNeedsLogin(health)
       ? oauth === "all"
-        ? "服务在线，用到它的 Agent 都已登录。Mesa 检测时不带各 Agent 的登录凭证，所以这里仍显示要登录，不影响使用"
+        ? "服务在线，用到它的 Agent 都已登录，可直接正常使用"
         : "服务在线，要用账号登录（OAuth），每个 Agent 各登一次。展开这一行看哪家还没登录，点「登录」"
       : (health.error ?? "检测失败");
   return `${prefix}${body}\n点击重新检测`;
