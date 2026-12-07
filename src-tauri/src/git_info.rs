@@ -1008,6 +1008,297 @@ pub async fn git_create_branch(cwd: String, name: String) -> Result<String, Stri
         .map_err(|e| format!("新建分支失败: {e}"))?
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchDiffDto {
+    pub base_branch: String,
+    pub merge_base: String,
+    pub files: Vec<GitFileDto>,
+    pub total_add: u64,
+    pub total_del: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitRecentCommitDto {
+    pub hash: String,
+    pub short_hash: String,
+    pub subject: String,
+    pub relative_time: String,
+    pub author: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitFilesDto {
+    pub commit: String,
+    pub files: Vec<GitFileDto>,
+    pub total_add: u64,
+    pub total_del: u64,
+}
+
+fn validate_commit_hash(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 4
+        || trimmed.len() > 40
+        || !trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("无效的提交哈希".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn parse_name_status_files(
+    ns_stdout: &str,
+    numstat: &HashMap<String, (u64, u64)>,
+) -> (Vec<GitFileDto>, u64, u64) {
+    let mut files = Vec::new();
+    let mut total_add = 0u64;
+    let mut total_del = 0u64;
+    for line in ns_stdout.lines() {
+        let mut parts = line.split('\t');
+        let Some(code) = parts.next() else {
+            continue;
+        };
+        let status = code.chars().next().unwrap_or('M').to_string();
+        let path = if status == "R" || status == "C" {
+            let _old = parts.next();
+            match parts.next() {
+                Some(new) if !new.is_empty() => new.to_string(),
+                _ => continue,
+            }
+        } else {
+            match parts.next() {
+                Some(p) if !p.is_empty() => p.to_string(),
+                _ => continue,
+            }
+        };
+        let (additions, deletions) = match numstat.get(&path) {
+            Some(&(a, d)) => {
+                total_add += a;
+                total_del += d;
+                (Some(a), Some(d))
+            }
+            None => (None, None),
+        };
+        files.push(GitFileDto {
+            path,
+            status,
+            additions,
+            deletions,
+        });
+    }
+    (files, total_add, total_del)
+}
+
+fn resolve_branch_compare_base(cwd: &str) -> Result<(String, String), String> {
+    let current = run_git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let detected = crate::workspaces::detect_base_branch(std::path::Path::new(cwd));
+    // 当前就在主分支上时优先对比 origin/<主分支>（可看到尚未推送的整段本地提交）
+    let base_ref = if !current.is_empty() && current == detected {
+        let upstream = format!("origin/{detected}");
+        if run_git(cwd, &["rev-parse", "--verify", "--quiet", &upstream])
+            .ok()
+            .is_some_and(|o| o.status.success())
+        {
+            upstream
+        } else {
+            detected
+        }
+    } else {
+        detected
+    };
+    let mb = run_git(cwd, &["merge-base", &base_ref, "HEAD"])?;
+    if !mb.status.success() {
+        return Err(format!("无法计算与基准分支 {base_ref} 的共同起点"));
+    }
+    let merge_base = String::from_utf8_lossy(&mb.stdout).trim().to_string();
+    Ok((base_ref, merge_base))
+}
+
+fn git_branch_diff_summary_sync(cwd: &str) -> Result<GitBranchDiffDto, String> {
+    let cwd = expand_tilde(cwd);
+    if !probe_is_work_tree(&cwd)? {
+        return Err("当前目录不是 Git 仓库".into());
+    }
+    let (base_branch, merge_base) = resolve_branch_compare_base(&cwd)?;
+    let (numstat, ns) = std::thread::scope(|s| {
+        let numstat = s.spawn(|| run_git(&cwd, &["diff", "--numstat", "-z", &merge_base]));
+        let ns = s.spawn(|| run_git(&cwd, &["diff", "--name-status", &merge_base]));
+        (numstat.join(), ns.join())
+    });
+    let numstat = numstat
+        .ok()
+        .and_then(|r| r.ok())
+        .filter(|o| o.status.success())
+        .map(|o| parse_numstat(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
+    let ns_out = ns
+        .ok()
+        .and_then(|r| r.ok())
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    let (files, total_add, total_del) = parse_name_status_files(&ns_out, &numstat);
+    Ok(GitBranchDiffDto {
+        base_branch,
+        merge_base,
+        files,
+        total_add,
+        total_del,
+    })
+}
+
+fn git_recent_commits_sync(cwd: &str, limit: usize) -> Result<Vec<GitRecentCommitDto>, String> {
+    let cwd = expand_tilde(cwd);
+    if !probe_is_work_tree(&cwd)? {
+        return Err("当前目录不是 Git 仓库".into());
+    }
+    let cap = limit.clamp(1, 30).to_string();
+    let out = run_git(
+        &cwd,
+        &[
+            "log",
+            "-n",
+            &cap,
+            "--format=%H%x1f%h%x1f%s%x1f%ar%x1f%an",
+        ],
+    )?;
+    if !out.status.success() {
+        return Ok(Vec::new());
+    }
+    let mut commits = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let parts: Vec<&str> = line.split('\x1f').collect();
+        if parts.len() < 5 {
+            continue;
+        }
+        commits.push(GitRecentCommitDto {
+            hash: parts[0].to_string(),
+            short_hash: parts[1].to_string(),
+            subject: parts[2].to_string(),
+            relative_time: parts[3].to_string(),
+            author: parts[4].to_string(),
+        });
+    }
+    Ok(commits)
+}
+
+fn git_commit_files_sync(cwd: &str, commit: &str) -> Result<GitCommitFilesDto, String> {
+    let cwd = expand_tilde(cwd);
+    let sha = validate_commit_hash(commit)?;
+    if !probe_is_work_tree(&cwd)? {
+        return Err("当前目录不是 Git 仓库".into());
+    }
+    let (numstat, ns) = std::thread::scope(|s| {
+        let numstat =
+            s.spawn(|| run_git(&cwd, &["show", "--root", "--numstat", "-z", "--format=", &sha]));
+        let ns =
+            s.spawn(|| run_git(&cwd, &["show", "--root", "--name-status", "--format=", &sha]));
+        (numstat.join(), ns.join())
+    });
+    let numstat = numstat
+        .ok()
+        .and_then(|r| r.ok())
+        .filter(|o| o.status.success())
+        .map(|o| parse_numstat(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
+    let ns_out = ns
+        .ok()
+        .and_then(|r| r.ok())
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    let (files, total_add, total_del) = parse_name_status_files(&ns_out, &numstat);
+    Ok(GitCommitFilesDto {
+        commit: sha,
+        files,
+        total_add,
+        total_del,
+    })
+}
+
+fn git_scoped_file_diff_sync(
+    cwd: &str,
+    scope: &str,
+    path: &str,
+    commit: Option<&str>,
+    merge_base: Option<&str>,
+) -> Result<GitFileDiffDto, String> {
+    let cwd = expand_tilde(cwd);
+    if !probe_is_work_tree(&cwd)? {
+        return Err("当前目录不是 Git 仓库".into());
+    }
+    let out = match scope {
+        "branch" => {
+            let mb = match merge_base.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(raw) => validate_commit_hash(raw)?,
+                None => resolve_branch_compare_base(&cwd)?.1,
+            };
+            run_git(&cwd, &["diff", &mb, "--", path])?
+        }
+        "commit" => {
+            let sha = validate_commit_hash(commit.unwrap_or(""))?;
+            run_git(&cwd, &["show", "--root", "--format=", &sha, "--", path])?
+        }
+        _ => return Err(format!("不支持的差异视图：{scope}")),
+    };
+    if !out.status.success() {
+        return Err(output_tail(&out));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout).to_string();
+    let binary = raw.contains("Binary files ") && raw.contains(" differ");
+    let (text, truncated) = truncate_utf8(raw, FILE_DIFF_CAP);
+    Ok(GitFileDiffDto {
+        text,
+        binary,
+        truncated,
+    })
+}
+
+#[tauri::command]
+pub async fn git_branch_diff_summary(cwd: String) -> Result<GitBranchDiffDto, String> {
+    tauri::async_runtime::spawn_blocking(move || git_branch_diff_summary_sync(&cwd))
+        .await
+        .map_err(|e| format!("读取分支整体改动失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_recent_commits(
+    cwd: String,
+    limit: Option<usize>,
+) -> Result<Vec<GitRecentCommitDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || git_recent_commits_sync(&cwd, limit.unwrap_or(15)))
+        .await
+        .map_err(|e| format!("读取最近提交失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_commit_files(cwd: String, commit: String) -> Result<GitCommitFilesDto, String> {
+    tauri::async_runtime::spawn_blocking(move || git_commit_files_sync(&cwd, &commit))
+        .await
+        .map_err(|e| format!("读取提交文件失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_scoped_file_diff(
+    cwd: String,
+    scope: String,
+    path: String,
+    commit: Option<String>,
+    merge_base: Option<String>,
+) -> Result<GitFileDiffDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_scoped_file_diff_sync(&cwd, &scope, &path, commit.as_deref(), merge_base.as_deref())
+    })
+    .await
+    .map_err(|e| format!("读取差异内容失败: {e}"))?
+}
+
 #[tauri::command]
 pub async fn git_abort_merge(cwd: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -3397,6 +3688,55 @@ mod tests {
         let after_switch = git_list_branches_sync(cwd).unwrap();
         assert_eq!(after_switch[0].name, "main");
         assert!(after_switch[0].current);
+
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn git_multi_view_branch_and_commit_diffs() {
+        assert!(validate_commit_hash("not-hex!").is_err());
+        assert!(validate_commit_hash("abc").is_err());
+
+        let dir = std::env::temp_dir().join(format!("ccode-git-views-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-b", "main"]);
+        git(&dir, &["config", "user.name", "Test"]);
+        git(&dir, &["config", "user.email", "t@example.com"]);
+        let cwd = dir.to_str().unwrap();
+        fs::write(dir.join("base.txt"), "line1\n").unwrap();
+        git_commit_sync(cwd, "initial commit", false, None).unwrap();
+
+        git_create_branch_sync(cwd, "feat/diff-views").unwrap();
+        fs::write(dir.join("base.txt"), "line1\nline2\n").unwrap();
+        fs::write(dir.join("added.txt"), "brand new\n").unwrap();
+        git_commit_sync(cwd, "feat: add branch change", false, None).unwrap();
+
+        let branch = git_branch_diff_summary_sync(cwd).unwrap();
+        assert_eq!(branch.base_branch, "main");
+        assert_eq!(branch.files.len(), 2);
+        assert_eq!(branch.total_add, 2);
+
+        let bdiff = git_scoped_file_diff_sync(
+            cwd,
+            "branch",
+            "base.txt",
+            None,
+            Some(&branch.merge_base),
+        )
+        .unwrap();
+        assert!(bdiff.text.contains("+line2"));
+
+        let commits = git_recent_commits_sync(cwd, 10).unwrap();
+        assert_eq!(commits.len(), 2);
+        assert_eq!(commits[0].subject, "feat: add branch change");
+
+        let cfiles = git_commit_files_sync(cwd, &commits[0].hash).unwrap();
+        assert_eq!(cfiles.files.len(), 2);
+
+        let cdiff =
+            git_scoped_file_diff_sync(cwd, "commit", "added.txt", Some(&commits[0].hash), None)
+                .unwrap();
+        assert!(cdiff.text.contains("+brand new"));
 
         fs::remove_dir_all(&dir).ok();
     }

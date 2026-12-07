@@ -3174,7 +3174,15 @@ mod tests {
             (
                 "git_info.rs",
                 include_str!("git_info.rs"),
-                &["git_list_branches", "git_switch_branch", "git_create_branch"],
+                &[
+                    "git_list_branches",
+                    "git_switch_branch",
+                    "git_create_branch",
+                    "git_branch_diff_summary",
+                    "git_recent_commits",
+                    "git_commit_files",
+                    "git_scoped_file_diff",
+                ],
             ),
             (
                 "fs_tree.rs",

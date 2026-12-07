@@ -10,6 +10,7 @@ import {
   FolderGit2,
   FolderOpen,
   GitBranch,
+  GitCommitHorizontal,
   MessageSquarePlus,
   PanelRightClose,
   PanelRightOpen,
@@ -91,6 +92,31 @@ interface GitFileDiffDto {
   text: string;
   binary: boolean;
   truncated: boolean;
+}
+
+type DiffViewScope = "working" | "branch" | "commit";
+
+interface GitBranchDiffDto {
+  baseBranch: string;
+  mergeBase: string;
+  files: GitFileDto[];
+  totalAdd: number;
+  totalDel: number;
+}
+
+interface GitRecentCommitDto {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  relativeTime: string;
+  author: string;
+}
+
+interface GitCommitFilesDto {
+  commit: string;
+  files: GitFileDto[];
+  totalAdd: number;
+  totalDel: number;
 }
 
 /** 逐 hunk 验收 v1：未提交改动的单块补丁（含完整文件头，后端可直接 git apply） */
@@ -469,6 +495,22 @@ function GitPanel({
   const [draftCommentText, setDraftCommentText] = useState("");
   const commentSeqRef = useRef(1);
   const [initRepoBusy, setInitRepoBusy] = useState(false);
+  // 多视图差异切换（未提交 / 本分支全部 / 最近提交）
+  const [diffScope, setDiffScope] = useState<DiffViewScope>("working");
+  const [branchDiff, setBranchDiff] = useState<GitBranchDiffDto | null>(null);
+  const [branchDiffLoading, setBranchDiffLoading] = useState(false);
+  const [branchDiffError, setBranchDiffError] = useState<string | null>(null);
+  const [recentCommits, setRecentCommits] = useState<GitRecentCommitDto[]>([]);
+  const [selectedCommit, setSelectedCommit] = useState<string | null>(null);
+  const [commitFiles, setCommitFiles] = useState<GitCommitFilesDto | null>(null);
+  const [commitDiffLoading, setCommitDiffLoading] = useState(false);
+  const [commitDiffError, setCommitDiffError] = useState<string | null>(null);
+  const diffScopeRef = useRef<DiffViewScope>(diffScope);
+  diffScopeRef.current = diffScope;
+  const branchDiffRef = useRef(branchDiff);
+  branchDiffRef.current = branchDiff;
+  const selectedCommitRef = useRef(selectedCommit);
+  selectedCommitRef.current = selectedCommit;
 
   useEffect(() => {
     setSearchOpen(false);
@@ -653,6 +695,13 @@ function GitPanel({
   useEffect(() => {
     refreshReqRef.current += 1;
     diffRequestRef.current += 1;
+    setDiffScope("working");
+    setBranchDiff(null);
+    setBranchDiffError(null);
+    setRecentCommits([]);
+    setSelectedCommit(null);
+    setCommitFiles(null);
+    setCommitDiffError(null);
     diffFileSigRef.current = "";
     setStatus(null);
     setWsDiff(null);
@@ -800,14 +849,98 @@ function GitPanel({
     }
   }
 
+  // 多视图差异按需拉取（切到「本分支全部」或「最近提交」时加载，避免轮询期产生多余 git 开销）
+  const loadBranchDiff = useCallback(async () => {
+    setBranchDiffLoading(true);
+    setBranchDiffError(null);
+    try {
+      const dto = await invoke<GitBranchDiffDto>("git_branch_diff_summary", { cwd });
+      setBranchDiff(dto);
+    } catch (e) {
+      setBranchDiff(null);
+      setBranchDiffError(String(e));
+    } finally {
+      setBranchDiffLoading(false);
+    }
+  }, [cwd]);
+
+  const loadCommitFiles = useCallback(
+    async (hash: string) => {
+      setSelectedCommit(hash);
+      setCommitDiffLoading(true);
+      setCommitDiffError(null);
+      try {
+        const dto = await invoke<GitCommitFilesDto>("git_commit_files", { cwd, commit: hash });
+        setCommitFiles(dto);
+      } catch (e) {
+        setCommitFiles(null);
+        setCommitDiffError(String(e));
+      } finally {
+        setCommitDiffLoading(false);
+      }
+    },
+    [cwd],
+  );
+
+  const loadRecentCommits = useCallback(async () => {
+    setCommitDiffLoading(true);
+    setCommitDiffError(null);
+    try {
+      const list = await invoke<GitRecentCommitDto[]>("git_recent_commits", { cwd, limit: 15 });
+      setRecentCommits(list);
+      const target =
+        (selectedCommitRef.current && list.some((c) => c.hash === selectedCommitRef.current)
+          ? selectedCommitRef.current
+          : list[0]?.hash) ?? null;
+      if (target) {
+        await loadCommitFiles(target);
+      } else {
+        setSelectedCommit(null);
+        setCommitFiles(null);
+      }
+    } catch (e) {
+      setRecentCommits([]);
+      setCommitFiles(null);
+      setCommitDiffError(String(e));
+    } finally {
+      setCommitDiffLoading(false);
+    }
+  }, [cwd, loadCommitFiles]);
+
+  function switchDiffScope(next: DiffViewScope) {
+    if (next === diffScope) return;
+    diffRequestRef.current += 1;
+    diffFileSigRef.current = "";
+    setDiffScope(next);
+    setDiffPath(null);
+    setDiffDetail(null);
+    setHunks(null);
+    setHunksStaged(false);
+    setDiffError(null);
+    setDiffLoading(false);
+    if (next === "branch") {
+      void loadBranchDiff();
+    } else if (next === "commit") {
+      void loadRecentCommits();
+    }
+  }
+
   const hasChanges = (status?.files.length ?? 0) > 0;
   const inWs = wsDiff?.inWorkspace === true;
-  const files = inWs ? wsDiff!.files : (status?.files ?? []);
+  const isHistoryScope = diffScope !== "working";
+  const workingFiles = inWs ? wsDiff!.files : (status?.files ?? []);
+  const files =
+    diffScope === "branch"
+      ? (branchDiff?.files ?? [])
+      : diffScope === "commit"
+        ? (commitFiles?.files ?? [])
+        : workingFiles;
   const selectedFiles = inWs
     ? (status?.files ?? [])
     : (status?.files ?? []).filter((file) => selectedPaths.has(file.path));
-  const canCommit = selectedFiles.length > 0 && running === null && !aiBusy;
-  const allSelected = !inWs && files.length > 0 && selectedPaths.size === files.length;
+  const canCommit = !isHistoryScope && selectedFiles.length > 0 && running === null && !aiBusy;
+  const allSelected =
+    !isHistoryScope && !inWs && workingFiles.length > 0 && selectedPaths.size === workingFiles.length;
 
   useEffect(() => {
     if (!diffPath || files.some((file) => file.path === diffPath)) return;
@@ -861,6 +994,22 @@ function GitPanel({
     }
     if (!opts?.silent) setDiffLoading(true);
     try {
+      const scopeNow = diffScopeRef.current;
+      if (scopeNow === "branch" || scopeNow === "commit") {
+        const detail = await invoke<GitFileDiffDto>("git_scoped_file_diff", {
+          cwd,
+          scope: scopeNow,
+          path: file.path,
+          commit: scopeNow === "commit" ? selectedCommitRef.current : null,
+          mergeBase: scopeNow === "branch" ? (branchDiffRef.current?.mergeBase ?? null) : null,
+        });
+        if (request === diffRequestRef.current) {
+          setHunks(null);
+          setDiffDetail(detail);
+          setDiffError(null);
+        }
+        return;
+      }
       // 只读场景（会话页）不拉 hunk；其余让后端白名单裁决——
       // 工作区视图里只含已提交改动的文件会被拒绝，自然回落只读累计 diff
       if (!readOnly) {
@@ -1060,7 +1209,7 @@ function GitPanel({
   function renderFullRow(f: GitFileDto) {
     const expanded = diffPath === f.path;
     const canOpen = f.status !== "D";
-    const canDiscard = !readOnly && uncommittedSet.has(f.path);
+    const canDiscard = !isHistoryScope && !readOnly && uncommittedSet.has(f.path);
     return (
       <div key={`${f.status}:${f.path}`} className="mb-0.5 last:mb-0">
         <div
@@ -1068,7 +1217,7 @@ function GitPanel({
             expanded ? "bg-inset/75" : "hover:bg-hover"
           }`}
         >
-          {!inWs && !readOnly && (
+          {!isHistoryScope && !inWs && !readOnly && (
             <Checkbox
               checked={selectedPaths.has(f.path)}
               onChange={(checked) => togglePath(f.path, checked)}
@@ -1134,7 +1283,7 @@ function GitPanel({
     const active = diffPath === f.path;
     return (
       <div key={`${f.status}:${f.path}`} className="mb-0.5 flex items-center gap-1 last:mb-0">
-        {!inWs && !readOnly && (
+        {!isHistoryScope && !inWs && !readOnly && (
           <Checkbox
             checked={selectedPaths.has(f.path)}
             onChange={(checked) => togglePath(f.path, checked)}
@@ -1500,7 +1649,11 @@ function GitPanel({
         )}
         <button
           type="button"
-          onClick={() => void refresh({ forceDiff: true, showSpinner: true })}
+          onClick={() => {
+            void refresh({ forceDiff: true, showSpinner: true });
+            if (diffScope === "branch") void loadBranchDiff();
+            else if (diffScope === "commit") void loadRecentCommits();
+          }}
           disabled={refreshing}
           title="刷新改动状态与当前 diff"
           aria-label="刷新改动"
@@ -1521,6 +1674,86 @@ function GitPanel({
           />
         </button>
       </div>
+      {status?.isRepo && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-hairline bg-strip/50 px-2.5 py-1 text-micro">
+          {(
+            inWs
+              ? ([
+                  { id: "working", label: "工作区改动" },
+                  { id: "commit", label: "最近提交" },
+                ] as const)
+              : ([
+                  { id: "working", label: "未提交" },
+                  { id: "branch", label: "本分支全部" },
+                  { id: "commit", label: "最近提交" },
+                ] as const)
+          ).map((tab) => {
+            const active = diffScope === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => switchDiffScope(tab.id)}
+                className={`rounded-md px-2 py-0.5 transition-colors ${
+                  active
+                    ? "bg-seg-sel font-medium text-l1"
+                    : "text-l3 hover:bg-hover hover:text-l1"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+          {diffScope === "branch" && branchDiff && (
+            <span className="ml-auto flex items-center gap-1.5 font-mono text-l4">
+              <span className="truncate">对比 {branchDiff.baseBranch}</span>
+              {(branchDiff.totalAdd > 0 || branchDiff.totalDel > 0) && (
+                <span className="tabular-nums">
+                  <span className="text-add">+{branchDiff.totalAdd}</span>{" "}
+                  <span className="text-del">-{branchDiff.totalDel}</span>
+                </span>
+              )}
+            </span>
+          )}
+          {diffScope === "commit" && commitFiles && (
+            <span className="ml-auto font-mono tabular-nums text-l4">
+              <span className="text-add">+{commitFiles.totalAdd}</span>{" "}
+              <span className="text-del">-{commitFiles.totalDel}</span>
+            </span>
+          )}
+        </div>
+      )}
+      {status?.isRepo && diffScope === "commit" && recentCommits.length > 0 && (
+        <div className="ccode-chat-scroll flex shrink-0 items-center gap-1 overflow-x-auto border-b border-hairline bg-canvas/60 px-2.5 py-1.5">
+          {recentCommits.map((c) => {
+            const active = selectedCommit === c.hash;
+            return (
+              <button
+                key={c.hash}
+                type="button"
+                title={`${c.shortHash} · ${c.subject}\n${c.author} · ${c.relativeTime}`}
+                onClick={() => {
+                  diffRequestRef.current += 1;
+                  setDiffPath(null);
+                  setDiffDetail(null);
+                  setDiffError(null);
+                  void loadCommitFiles(c.hash);
+                }}
+                className={`inline-flex h-6 max-w-[13rem] shrink-0 items-center gap-1.5 rounded-md border px-2 text-micro transition-colors ${
+                  active
+                    ? "border-l3 bg-seg-sel text-l1"
+                    : "border-hairline bg-strip/70 text-l3 hover:bg-hover hover:text-l1"
+                }`}
+              >
+                <GitCommitHorizontal size={11} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />
+                <span className="shrink-0 font-mono text-l4">{c.shortHash}</span>
+                <span className="min-w-0 truncate">{c.subject}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       {status?.isRepo && searchOpen && (
         <div className="shrink-0 border-b border-hairline bg-strip/50 px-2.5 py-1.5">
           <div className="relative flex items-center">
@@ -1654,11 +1887,37 @@ function GitPanel({
               </div>
             )}
           </div>
+        ) : diffScope === "branch" && branchDiffLoading ? (
+          <div className="p-3"><LoadingRows compact /></div>
+        ) : diffScope === "branch" && branchDiffError ? (
+          <div className="p-3 text-xs text-err-text">{branchDiffError}</div>
+        ) : diffScope === "commit" && commitDiffLoading ? (
+          <div className="p-3"><LoadingRows compact /></div>
+        ) : diffScope === "commit" && commitDiffError ? (
+          <div className="p-3 text-xs text-err-text">{commitDiffError}</div>
         ) : files.length === 0 ? (
           <div className="p-3">
             <EmptyState
-              title="没有未提交的改动"
-              detail={inWs ? "可以继续下一步。" : "工作区很干净。"}
+              title={
+                diffScope === "branch"
+                  ? "本分支相对基准暂无改动"
+                  : diffScope === "commit"
+                    ? recentCommits.length === 0
+                      ? "暂无提交记录"
+                      : "这次提交没有文件差异"
+                    : "没有未提交的改动"
+              }
+              detail={
+                diffScope === "branch"
+                  ? branchDiff
+                    ? `当前与 ${branchDiff.baseBranch} 一致。`
+                    : "切回「未提交」查看工作区状态。"
+                  : diffScope === "commit"
+                    ? "在上方切换其他提交查看对应改动。"
+                    : inWs
+                      ? "可以继续下一步。"
+                      : "工作区很干净。"
+              }
             />
           </div>
         ) : (
@@ -1818,8 +2077,8 @@ function GitPanel({
         </div>
       )}
 
-      {/* 提交区：干净且无待推送提交/无报错时收起，不留一整块灰色禁用死栏 */}
-      {status?.isRepo && !readOnly && (hasChanges || status.ahead > 0 || output !== null) && (
+      {/* 提交区：干净且无待推送提交/无报错时收起；回看分支/历史提交视图时隐藏 */}
+      {status?.isRepo && !isHistoryScope && !readOnly && (hasChanges || status.ahead > 0 || output !== null) && (
         <div className="shrink-0 border-t border-hairline bg-strip/60 p-2.5">
           {hasChanges && (
             <div className="mb-2 flex items-center justify-between text-xs text-l3">
