@@ -75,11 +75,90 @@ export function effectiveCacheSavings(cards: {
   return null;
 }
 
-export function projectFilterLabel(projectPath: string): string {
+import { samePath } from "./path-utils.ts";
+import { isScratchCwd } from "./quick-chat.ts";
+
+/** 用量筛选里将全部随手聊临时目录聚合成唯一入口（与 usage.rs 同口径） */
+export const SCRATCH_PROJECT_FILTER = "__scratch__";
+
+export function isUsageScratchPath(projectPath: string, isWindows = false): boolean {
+  if (!projectPath) return false;
+  if (projectPath === SCRATCH_PROJECT_FILTER) return true;
+  if (isScratchCwd(projectPath, isWindows)) return true;
+  const base = projectPath.trim().replace(/[\\/]+$/, "").split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  return base === "scratch" || /^scratch-\d{4}-\d{2}-\d{2}(?:-[a-z0-9]+)?$/i.test(base);
+}
+
+export function projectFilterLabel(
+  projectPath: string,
+  registeredProjects?: readonly { path: string; name: string }[],
+  isWindows = false,
+): string {
+  if (projectPath === SCRATCH_PROJECT_FILTER) return "随手聊";
   const trimmed = projectPath.trim().replace(/[\\/]+$/, "");
   if (!trimmed) return "未归属目录";
+  if (registeredProjects?.length) {
+    const hit = registeredProjects.find((p) => samePath(p.path, trimmed, isWindows));
+    if (hit?.name?.trim()) return hit.name.trim();
+  }
   const parts = trimmed.split(/[\\/]/);
   return parts[parts.length - 1] || trimmed;
+}
+
+export interface UsageProjectFilterOption {
+  value: string;
+  label: string;
+  subtitle?: string;
+}
+
+export interface GroupedUsageProjectFilters {
+  registered: UsageProjectFilterOption[];
+  hasScratch: boolean;
+  other: UsageProjectFilterOption[];
+}
+
+/**
+ * 将用量页可用项目按用户认知自动分三组：
+ * 1) 我的项目（命中侧栏登记过的项目，展示干净项目名）
+ * 2) 随手聊（合并全部 scratch / scratch-YYYY-MM-DD-* 为唯一一条）
+ * 3) 其他目录（临时目录/干跑目录等未登记路径，默认折叠在最底）
+ */
+export function groupUsageProjectFilters(
+  availableProjects: readonly string[],
+  registeredProjects: readonly { path: string; name: string }[],
+  isWindows = false,
+): GroupedUsageProjectFilters {
+  const registered: UsageProjectFilterOption[] = [];
+  const other: UsageProjectFilterOption[] = [];
+  let hasScratch = false;
+  const seenRegistered = new Set<string>();
+
+  for (const raw of availableProjects) {
+    const p = raw.trim();
+    if (!p) continue;
+    if (isUsageScratchPath(p, isWindows)) {
+      hasScratch = true;
+      continue;
+    }
+    const matched = registeredProjects.find((rp) => samePath(rp.path, p, isWindows));
+    if (matched) {
+      if (seenRegistered.has(matched.path)) continue;
+      seenRegistered.add(matched.path);
+      registered.push({
+        value: p,
+        label: matched.name.trim() || projectFilterLabel(p, undefined, isWindows),
+        subtitle: p,
+      });
+    } else {
+      other.push({
+        value: p,
+        label: projectFilterLabel(p, undefined, isWindows),
+        subtitle: p,
+      });
+    }
+  }
+
+  return { registered, hasScratch, other };
 }
 
 export interface AgentSeriesLine {

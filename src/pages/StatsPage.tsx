@@ -85,11 +85,11 @@ import {
 import {
   buildMultiAgentTrend,
   effectiveCacheSavings,
-  projectFilterLabel,
   tokenCompositionSegments,
   type MultiAgentTrendModel,
 } from "../usage-analytics";
 import AgentIcon from "../components/AgentIcon";
+import UsageFilterBar from "../components/UsageFilterBar";
 import VendorIcon from "../components/VendorIcon";
 import { vendorForGateway, vendorForPlanProvider, type VendorId } from "../vendor-icon";
 import { mergePartialPlanRows, useQuotaSwipe } from "../quota-swipe";
@@ -102,7 +102,6 @@ import {
   PageFrame,
   PageHeader,
   PageToolbar,
-  compactFieldClass,
   paneOutlineButtonClass,
   compactPrimaryActionClass,
   ghostActionClass,
@@ -2170,6 +2169,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
   const [range, setRange] = useState<Range>("week");
   const [filterAgent, setFilterAgent] = useState<string>("");
   const [filterProject, setFilterProject] = useState<string>("");
+  const [registeredProjects, setRegisteredProjects] = useState<{ path: string; name: string }[]>([]);
   const [view, setView] = useState<DistView>(() =>
     sessionStorage.getItem("ccode.statsGateway") ? "gateway" : "sessions",
   );
@@ -2485,6 +2485,11 @@ export default function StatsPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (visible) {
       void load(range, filterAgent, filterProject);
+    void invoke<{ path: string; name: string }[]>("list_projects")
+      .then((list) => {
+        if (Array.isArray(list)) setRegisteredProjects(list);
+      })
+      .catch(() => {});
       setSessionsLoadError(null);
       void loadSessions().catch((reason) => {
         setSessionsLoadError(`会话明细加载失败：${String(reason)}`);
@@ -2815,6 +2820,14 @@ export default function StatsPage({ visible }: { visible: boolean }) {
     localStorage.setItem("ccode.statsCurrency", next);
   }
 
+  const agentSessionsMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of stats?.byAgent ?? []) {
+      map.set(row.agent, (map.get(row.agent) ?? 0) + (row.sessions ?? 0));
+    }
+    return map;
+  }, [stats?.byAgent]);
+
   // 2026-10-29：页头与宽度维持原样（PageFrame wide）；工具条用分段控件 / 开关 / 细边按钮；
   // 下面一律卡片（参考 Claude 客户端用量页）：余量 / 余额两张可收起的卡并排，概览两张卡（花费、tokens）并排，再是趋势、活跃度、分布三张卡
   return (
@@ -2825,36 +2838,16 @@ export default function StatsPage({ visible }: { visible: boolean }) {
       />
       <PageToolbar>
         <SegTabs variant="boxed" items={RANGES} value={range} onChange={setRange} />
-        {((stats?.availableAgents?.length ?? 0) > 1 || filterAgent) && (
-          <select
-            value={filterAgent}
-            onChange={(e) => setFilterAgent(e.target.value)}
-            aria-label="按 Agent 筛选用量"
-            className={`${compactFieldClass} h-7 max-w-[9.5rem] py-0 text-xs`}
-          >
-            <option value="">全部 Agent</option>
-            {(stats?.availableAgents ?? []).map((ag) => (
-              <option key={ag} value={ag}>
-                {agentLabel(ag)}
-              </option>
-            ))}
-          </select>
-        )}
-        {((stats?.availableProjects?.length ?? 0) > 1 || filterProject) && (
-          <select
-            value={filterProject}
-            onChange={(e) => setFilterProject(e.target.value)}
-            aria-label="按项目筛选用量"
-            className={`${compactFieldClass} h-7 max-w-[11rem] py-0 text-xs`}
-          >
-            <option value="">全部项目</option>
-            {(stats?.availableProjects ?? []).map((p) => (
-              <option key={p} value={p}>
-                {projectFilterLabel(p)}
-              </option>
-            ))}
-          </select>
-        )}
+        <UsageFilterBar
+          availableAgents={stats?.availableAgents ?? []}
+          availableProjects={stats?.availableProjects ?? []}
+          registeredProjects={registeredProjects}
+          agentSessions={filterAgent ? undefined : agentSessionsMap}
+          filterAgent={filterAgent}
+          filterProject={filterProject}
+          onChangeAgent={setFilterAgent}
+          onChangeProject={setFilterProject}
+        />
         {(filterAgent || filterProject) && (
           <button
             type="button"

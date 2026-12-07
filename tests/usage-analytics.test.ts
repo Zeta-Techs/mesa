@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import {
   buildMultiAgentTrend,
   effectiveCacheSavings,
+  groupUsageProjectFilters,
+  isUsageScratchPath,
   projectFilterLabel,
+  SCRATCH_PROJECT_FILTER,
   tokenCompositionSegments,
 } from "../src/usage-analytics.ts";
 
@@ -53,5 +56,30 @@ describe("usage-analytics helpers", () => {
     assert.deepEqual(model.series[0].values, [0, 2000, 0]);
     assert.equal(model.maxVal, 2000);
     assert.equal(projectFilterLabel("/Users/alice/Documents/Ccode/"), "Ccode");
+    assert.equal(projectFilterLabel(SCRATCH_PROJECT_FILTER), "随手聊");
+  });
+
+  it("groups available projects into registered projects, merged scratch, and collapsed other dirs", () => {
+    const grouped = groupUsageProjectFilters(
+      [
+        "/Users/alice/Documents/Ccode",
+        "/Users/alice/ccode/scratch",
+        "/tmp/scratch-2026-12-03-9fa870",
+        "/tmp/mesa-p1b-dryrun-MgFODv",
+        SCRATCH_PROJECT_FILTER,
+      ],
+      [{ path: "/Users/alice/Documents/Ccode", name: "Mesa 工作台" }],
+    );
+    assert.deepEqual(
+      grouped.registered.map((x) => ({ value: x.value, label: x.label })),
+      [{ value: "/Users/alice/Documents/Ccode", label: "Mesa 工作台" }],
+    );
+    assert.equal(grouped.hasScratch, true);
+    assert.deepEqual(
+      grouped.other.map((x) => x.label),
+      ["mesa-p1b-dryrun-MgFODv"],
+    );
+    assert.equal(isUsageScratchPath("/tmp/scratch-2026-12-06-ae724e"), true);
+    assert.equal(isUsageScratchPath("/Users/alice/work/scratchpad"), false);
   });
 });

@@ -2400,6 +2400,37 @@ fn build_stats(rows: Vec<StoredUsageRow>, table: &PriceChain, rate_usd_cny: f64)
     build_stats_filtered(rows, table, rate_usd_cny, None, None)
 }
 
+/// 用量筛选里将全部随手聊临时目录（`ccode/scratch`、`scratch-YYYY-MM-DD-*`）聚合成唯一入口
+const SCRATCH_PROJECT_FILTER: &str = "__scratch__";
+
+fn is_usage_scratch_project(path: &str) -> bool {
+    if crate::custom_runtime::is_scratch_cwd(path) {
+        return true;
+    }
+    let trimmed = path.trim().trim_end_matches(['/', '\\']);
+    let base = trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if base == "scratch" {
+        return true;
+    }
+    if let Some(rest) = base.strip_prefix("scratch-") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 10
+            && bytes[0..4].iter().all(|b| b.is_ascii_digit())
+            && bytes[4] == b'-'
+            && bytes[5..7].iter().all(|b| b.is_ascii_digit())
+            && bytes[7] == b'-'
+            && bytes[8..10].iter().all(|b| b.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn build_stats_filtered(
     rows: Vec<StoredUsageRow>,
     table: &PriceChain,
@@ -2407,7 +2438,8 @@ fn build_stats_filtered(
     agent_filter: Option<&str>,
     project_filter: Option<&str>,
 ) -> UsageStatsDto {
-    // 筛选前先统计本时间范围内出现过的全部 Agent 与项目，确保下拉框在筛选后仍可随时切换
+    // 筛选前先统计本时间范围内出现过的全部 Agent 与项目，确保下拉框在筛选后仍可随时切换；
+    // 全部随手聊临时目录先折叠为唯一入口 SCRATCH_PROJECT_FILTER，避免刷屏挤掉正式项目
     let mut avail_agent_totals: HashMap<String, u64> = HashMap::new();
     let mut avail_proj_totals: HashMap<String, u64> = HashMap::new();
     for (_, agent, _, project, _, i, o, cr, cw, _, internal, _, _, _) in &rows {
@@ -2416,7 +2448,12 @@ fn build_stats_filtered(
             *avail_agent_totals.entry(agent.clone()).or_default() += vol;
         }
         if !*internal && !project.is_empty() {
-            *avail_proj_totals.entry(project.clone()).or_default() += vol;
+            let key = if is_usage_scratch_project(project) {
+                SCRATCH_PROJECT_FILTER.to_string()
+            } else {
+                project.clone()
+            };
+            *avail_proj_totals.entry(key).or_default() += vol;
         }
     }
     let mut available_agents: Vec<(String, u64)> = avail_agent_totals.into_iter().collect();
@@ -2427,7 +2464,7 @@ fn build_stats_filtered(
     available_projects.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let available_projects: Vec<String> = available_projects
         .into_iter()
-        .take(LIST_CAP)
+        .take(LIST_CAP.max(60))
         .map(|(k, _)| k)
         .collect();
 
@@ -2467,7 +2504,12 @@ fn build_stats_filtered(
             }
         }
         if let Some(pf) = project_filter {
-            if !crate::paths::same_path(&project, pf) && project != pf {
+            let matched = if pf == SCRATCH_PROJECT_FILTER {
+                is_usage_scratch_project(&project)
+            } else {
+                crate::paths::same_path(&project, pf) || project == pf
+            };
+            if !matched {
                 continue;
             }
         }
@@ -4459,6 +4501,70 @@ mod agy_usage_tests {
         assert_eq!((inp, outp, cr), (25536, 1603, 12000));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scratch_projects_collapse_into_single_filter_entry() {
+        let rows: Vec<StoredUsageRow> = vec![
+            (
+                "2026-12-06".into(),
+                "claude-code".into(),
+                "claude-sonnet-4".into(),
+                "/Users/u/ccode/scratch".into(),
+                "s1".into(),
+                100,
+                50,
+                0,
+                0,
+                "claude".into(),
+                false,
+                String::new(),
+                false,
+                0,
+            ),
+            (
+                "2026-12-06".into(),
+                "agy".into(),
+                "gemini-2.5-pro".into(),
+                "/tmp/scratch-2026-12-03-9fa870".into(),
+                "s2".into(),
+                200,
+                100,
+                0,
+                0,
+                "agy".into(),
+                false,
+                String::new(),
+                true,
+                0,
+            ),
+            (
+                "2026-12-06".into(),
+                "codex".into(),
+                "gpt-5".into(),
+                "/Users/u/work/my-paper".into(),
+                "s3".into(),
+                400,
+                200,
+                0,
+                0,
+                "codex".into(),
+                false,
+                String::new(),
+                false,
+                0,
+            ),
+        ];
+        let table = PriceChain::default();
+        let all = build_stats_filtered(rows.clone(), &table, 7.2, None, None);
+        assert!(all.available_projects.contains(&SCRATCH_PROJECT_FILTER.to_string()));
+        assert!(!all.available_projects.iter().any(|p| p.contains("scratch-2026")));
+        assert_eq!(all.available_projects.len(), 2);
+
+        let only_scratch =
+            build_stats_filtered(rows, &table, 7.2, None, Some(SCRATCH_PROJECT_FILTER));
+        assert_eq!(only_scratch.cards.sessions, 2);
+        assert_eq!(only_scratch.cards.input + only_scratch.cards.output, 450);
     }
 }
 
