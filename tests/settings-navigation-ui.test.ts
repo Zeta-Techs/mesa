@@ -38,7 +38,22 @@ const bundle = await build({
   } }],
 });
 
-const sections = ["外观", "终端", "通用", "快捷键", "AI 与 Agent", "研究档案", "网络", "用量", "更新", "诊断", "数据与存储", "关于"];
+const sections = [
+  "外观",
+  "聊天",
+  "宠物与助手",
+  "终端",
+  "通用",
+  "快捷键",
+  "AI 与 Agent",
+  "手机与协作",
+  "研究档案",
+  "用量与预算",
+  "网络",
+  "诊断",
+  "数据与存储",
+  "更新与关于",
+];
 
 async function renderSettings(
   options: {
@@ -167,11 +182,11 @@ async function renderSettings(
   };
 }
 
-test("设置导航：常用和管理十二项始终可见，无高级总折叠或描边胶囊", async () => {
+test("设置导航：三组十四项始终可见，无高级总折叠或描边胶囊", async () => {
   const view = await renderSettings();
   try {
     assert.deepEqual(Array.from(view.nav().querySelectorAll("button")).map((b) => b.textContent), sections);
-    assert.deepEqual(Array.from(view.nav().querySelectorAll("p")).map((p) => p.textContent), ["常用", "管理"]);
+    assert.deepEqual(Array.from(view.nav().querySelectorAll("p")).map((p) => p.textContent), ["常用", "AI 与协作", "系统"]);
     assert.ok(!view.nav().textContent!.includes("高级设置"));
     assert.equal(view.nav().querySelector("[aria-expanded]"), null);
     for (const button of view.nav().querySelectorAll("button")) {
@@ -189,7 +204,7 @@ test("设置导航：常用和管理十二项始终可见，无高级总折叠�
   } finally { await view.close(); }
 });
 
-test("十二个分区可直接切换，只显示选中内容，并按需读取诊断与存储", async () => {
+test("十四个分区可直接切换，只显示选中内容，并按需读取诊断与存储", async () => {
   const view = await renderSettings();
   try {
     for (const label of sections) {
@@ -212,15 +227,22 @@ test("十二个分区可直接切换，只显示选中内容，并按需读取�
   } finally { await view.close(); }
 });
 
-test("外部跳转优先于更新自动打开，更新提示和安装入口保留", async () => {
-  for (const request of [undefined, "diag", "network"]) {
+test("外部跳转优先于更新自动打开，旧 update 深链自动落到更新与关于", async () => {
+  for (const request of [undefined, "diag", "network", "update", "pet"]) {
     const view = await renderSettings({ request, update: true });
     try {
-      const expected = request === "diag" ? "诊断" : request === "network" ? "网络" : "更新";
+      const expected =
+        request === "diag"
+          ? "诊断"
+          : request === "network"
+            ? "网络"
+            : request === "pet"
+              ? "宠物与助手"
+              : "更新与关于";
       assert.ok(view.nav().querySelector('[aria-current="page"]')!.textContent!.startsWith(expected));
-      assert.match(view.nav().textContent!, /更新可更新/);
+      assert.match(view.nav().textContent!, /更新与关于可更新/);
       assert.equal(view.data.store.settingsSectionReq, null);
-      await view.select("更新");
+      await view.select("更新与关于");
       assert.match(view.content().textContent!, /测试更新说明/);
       view.button("下载并安装", view.content());
       assert.equal(view.patches.length, 0);
@@ -264,10 +286,10 @@ test("设置保存与错误反馈保持原逻辑；网络输入仍按 Enter 提�
     assert.equal(view.patches.length, 1);
 
     assert.match(view.content().textContent!, /学校图书馆/);
-    // 2026-11-08：学校图书馆改成选访问方式；默认校园网，不出校外访问链接框，也没有「登录学校账号 / 登录好了」
-    const access = view.content().querySelector<HTMLSelectElement>('select[aria-label="怎么访问学校订阅的全文"]')!;
+    // 学校图书馆使用自绘 MenuSelect 选访问方式；默认校园网，不出校外访问链接框
+    const access = view.content().querySelector<HTMLButtonElement>('button[aria-label="怎么访问学校订阅的全文"]')!;
     assert.ok(access);
-    assert.equal(access.value, "campus");
+    assert.match(access.textContent ?? "", /校园网或学校 VPN/);
     assert.equal(view.content().querySelector('input[aria-label="校外访问链接"]'), null);
     for (const label of ["登录学校账号", "登录好了", "内嵌窗登录", "我已登录，保存会话"]) {
       assert.equal(
@@ -277,10 +299,11 @@ test("设置保存与错误反馈保持原逻辑；网络输入仍按 Enter 提�
       );
     }
     view.data.saveError = false;
-    await view.act(async () => {
-      Object.getOwnPropertyDescriptor(view.dom.window.HTMLSelectElement.prototype, "value")!.set!.call(access, "proxy");
-      access.dispatchEvent(new view.dom.window.Event("change", { bubbles: true }));
-    });
+    await view.act(async () => access.click());
+    const proxyOpt = Array.from(view.dom.window.document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      .find((b) => b.textContent?.trim() === "学校的校外访问链接");
+    assert.ok(proxyOpt, "学校图书馆下拉里应有「学校的校外访问链接」选项");
+    await view.act(async () => proxyOpt.click());
     assert.deepEqual(view.patches.at(-1), { institutionalAccess: "proxy" });
 
     // 不走代理的地址：多行文本框，失焦自动规整为标准英文逗号串并整理成每行一条
@@ -298,11 +321,26 @@ test("设置保存与错误反馈保持原逻辑；网络输入仍按 Enter 提�
     });
     assert.deepEqual(view.patches.at(-1), { outboundNoProxy: "localhost,127.0.0.1,example.com" });
     assert.equal(noProxy.value, "localhost\n127.0.0.1\nexample.com");
+
+    // 用量与预算：清空汇率失焦时自动回填原值，绝不静默保存为 0
+    await view.select("用量与预算");
+    const rateInput = view.content().querySelector<HTMLInputElement>('input[aria-label="汇率（USD→CNY）"]')!;
+    assert.ok(rateInput);
+    const patchCountBefore = view.patches.length;
+    await view.act(async () => {
+      Object.getOwnPropertyDescriptor(view.dom.window.HTMLInputElement.prototype, "value")!.set!.call(rateInput, "");
+      rateInput.dispatchEvent(new view.dom.window.Event("input", { bubbles: true }));
+    });
+    await view.act(async () => {
+      rateInput.dispatchEvent(new view.dom.window.FocusEvent("focusout", { bubbles: true }));
+    });
+    assert.equal(view.patches.length, patchCountBefore, "清空汇率不应提交 rateUsdCny=0");
+    assert.equal(rateInput.value, "7", "清空汇率失焦应回填已存汇率");
   } finally { await view.close(); }
   const storage = await renderSettings({ request: "storage", storageError: true });
   try {
     assert.match(storage.content().textContent!, /存储占用统计失败/);
-    assert.equal(storage.nav().querySelectorAll("button").length, 12);
+    assert.equal(storage.nav().querySelectorAll("button").length, 14);
   } finally { await storage.close(); }
 });
 
@@ -321,10 +359,10 @@ test("会话自动命名开关在 AI 与 Agent 分区：默认开，点一下 pa
   } finally { await view.close(); }
 });
 
-test("关于页身份卡 GitHub 链接：打开仓库", async () => {
+test("更新与关于页身份卡 GitHub 链接：打开仓库", async () => {
   const view = await renderSettings();
   try {
-    await view.select("关于");
+    await view.select("更新与关于");
     assert.equal(view.content().querySelector(".ccode-repo-star-stage"), null);
     const button = view.button("GitHub", view.content());
     assert.ok(button.querySelector("svg"), "按钮上要有 GitHub 图标");
@@ -365,7 +403,7 @@ test("悬浮设置大窗模式（mode=modal）：左搜索分区+底部反馈与
     const header = view.host.querySelector("header")!;
     assert.ok(header, "modal 模式右栏顶部应有分区头");
     assert.match(header.textContent ?? "", /外观/);
-    assert.match(header.textContent ?? "", /主题、透明度与应用图标/);
+    assert.match(header.textContent ?? "", /主题配色、窗口透明度/);
     // Section 内不再重复画第二份 h2
     assert.equal(view.content().querySelectorAll("section > header > h2").length, 0);
 

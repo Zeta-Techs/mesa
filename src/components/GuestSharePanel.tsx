@@ -4,7 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { Check, Copy, Eye, Link2, MessageSquareText, Trash2 } from "lucide-react";
 import type { ProjectDto } from "../types";
 import { toast } from "../toast";
-import { fieldClass as baseFieldClass, paneOutlineButtonClass } from "./PageFrame";
+import { confirmDialog } from "./ConfirmDialog";
+import { Checkbox, MenuSelect, fieldClass as baseFieldClass, paneOutlineButtonClass } from "./PageFrame";
 import {
   GUEST_TTL_OPTIONS,
   formatGuestCommentForAi,
@@ -97,6 +98,11 @@ export default function GuestSharePanel({
   }
 
   async function handleRevoke(share: GuestShareDto) {
+    const ok = await confirmDialog(
+      `撤销只读围观链接「${share.label}」？\n\n撤销后原链接会立即失效，对方无法再打开查看。`,
+      { danger: true, confirmText: "撤销链接" },
+    );
+    if (!ok) return;
     try {
       await invoke("guest_share_revoke", { shareId: share.id });
       if (fresh?.share.id === share.id) setFresh(null);
@@ -172,23 +178,15 @@ export default function GuestSharePanel({
 
       {/* 新建围观链接 */}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <select
+        <MenuSelect
           value={projectPath}
-          onChange={(e) => setProjectPath(e.target.value)}
+          onChange={setProjectPath}
           aria-label="选择要围观的项目"
-          className={`${inputClass} max-w-[14rem] text-xs`}
+          placeholder="暂无已注册项目"
+          className="w-52 max-w-full"
           disabled={projects.length === 0 || creating}
-        >
-          {projects.length === 0 ? (
-            <option value="">暂无已注册项目</option>
-          ) : (
-            projects.map((p) => (
-              <option key={p.path} value={p.path}>
-                {p.name}
-              </option>
-            ))
-          )}
-        </select>
+          options={projects.map((p) => ({ value: p.path, label: p.name }))}
+        />
 
         <input
           type="text"
@@ -199,28 +197,22 @@ export default function GuestSharePanel({
           className={`${inputClass} w-48 text-xs`}
         />
 
-        <select
-          value={ttlHours}
-          onChange={(e) => setTtlHours(Number(e.target.value))}
+        <MenuSelect
+          value={String(ttlHours)}
+          onChange={(v) => setTtlHours(Number(v))}
           aria-label="链接有效期"
-          className={`${inputClass} w-24 text-xs`}
-        >
-          {GUEST_TTL_OPTIONS.map((opt) => (
-            <option key={opt.hours} value={opt.hours}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+          className="w-28"
+          options={GUEST_TTL_OPTIONS.map((opt) => ({
+            value: String(opt.hours),
+            label: opt.label,
+          }))}
+        />
 
-        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-l2">
-          <input
-            type="checkbox"
-            checked={allowComments}
-            onChange={(e) => setAllowComments(e.target.checked)}
-            className="accent-cta"
-          />
-          允许留批注
-        </label>
+        <Checkbox
+          checked={allowComments}
+          onChange={setAllowComments}
+          label={<span className="text-xs text-l2">允许留批注</span>}
+        />
 
         <button
           type="button"

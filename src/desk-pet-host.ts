@@ -249,7 +249,7 @@ export async function startDeskPetHost(): Promise<() => void> {
       const t = e.payload;
       if (t && t.kind === "settings") {
         const st = useAppStore.getState();
-        st.setSettingsSectionReq("startup");
+        st.setSettingsSectionReq("pet");
         st.setPage("settings");
         return;
       }

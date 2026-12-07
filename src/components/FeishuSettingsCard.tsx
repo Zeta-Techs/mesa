@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronRight, Info } from "lucide-react";
 import { fieldClass as baseFieldClass, paneOutlineButtonClass, primaryActionClass, Toggle } from "./PageFrame";
+import { confirmDialog } from "./ConfirmDialog";
 import { toast } from "../toast";
 import { forgetImConfig, type FeishuConfig } from "../im-bridge";
 
@@ -171,9 +172,12 @@ export default function FeishuSettingsCard() {
 
   const status = cfg ? (STATUS_TEXT[cfg.status] ?? cfg.status) : "读不到";
   const showPrefs = Boolean(cfg?.enabled || cfg?.hasSecret);
+  const credsDirty = Boolean(
+    secret.trim() || (cfg && appId.trim() !== (cfg.appId ?? "").trim()),
+  );
 
   return (
-    <div className="mt-6">
+    <div className="mt-6 first:mt-0">
       <div className="mb-2 px-0.5">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-l2">
           <span>手机上的项目助手（飞书）</span>
@@ -249,9 +253,16 @@ export default function FeishuSettingsCard() {
                 保存并打开
               </button>
             )}
-            {cfg?.enabled && secret.trim() && (
-              <button type="button" className={paneOutlineButtonClass} disabled={busy} onClick={() => void save(true)}>
-                换上新的 Secret
+            {cfg?.enabled && credsDirty && (
+              <button
+                type="button"
+                className={paneOutlineButtonClass}
+                disabled={busy || !appId.trim()}
+                onClick={() => void save(true)}
+              >
+                {secret.trim() && appId.trim() === (cfg.appId ?? "").trim()
+                  ? "换上新的 Secret"
+                  : "保存凭据"}
               </button>
             )}
             {cfg?.enabled && (cfg.status === "connecting" || cfg.status === "error") && (
@@ -279,7 +290,19 @@ export default function FeishuSettingsCard() {
           </div>
           <div className="flex min-w-0 max-w-full items-center justify-end gap-2">
             {cfg?.boundUser ? (
-              <button type="button" className={paneOutlineButtonClass} disabled={busy} onClick={() => void run("feishu_unbind")}>
+              <button
+                type="button"
+                className={paneOutlineButtonClass}
+                disabled={busy}
+                onClick={() => {
+                  void confirmDialog(
+                    `解绑当前飞书账号（${cfg.boundUser}）？\n\n解绑后机器人将停止接收你的私聊指令，需要重新配对才能继续使用。`,
+                    { danger: true, confirmText: "解绑" },
+                  ).then((ok) => {
+                    if (ok) void run("feishu_unbind");
+                  });
+                }}
+              >
                 解绑
               </button>
             ) : (

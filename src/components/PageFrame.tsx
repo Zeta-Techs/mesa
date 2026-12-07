@@ -247,6 +247,9 @@ export function MenuSelect({
   options,
   placeholder,
   disabled,
+  className = "",
+  title,
+  menuMinWidth,
   "aria-label": ariaLabel,
 }: {
   value: string;
@@ -255,6 +258,9 @@ export function MenuSelect({
   options: { value: string; label: string; short?: string; icon?: ReactNode; disabled?: boolean }[];
   placeholder?: string;
   disabled?: boolean;
+  className?: string;
+  title?: string;
+  menuMinWidth?: number;
   "aria-label"?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -277,7 +283,7 @@ export function MenuSelect({
       const spaceBelow = window.innerHeight - rect.bottom - 8;
       const flipUp = spaceBelow < estHeight && rect.top > spaceBelow;
       const top = flipUp ? Math.max(8, rect.top - estHeight - 4) : rect.bottom + 4;
-      const width = Math.max(rect.width, 140);
+      const width = Math.max(rect.width, menuMinWidth ?? 140);
       const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
       setPos({ top, left, width, flipUp });
     };
@@ -319,13 +325,17 @@ export function MenuSelect({
 
   useEffect(() => {
     if (!open) return;
-    const frame = requestAnimationFrame(() => {
+    const focusFirst = () => {
       const target =
         menuRef.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]:not(:disabled)') ??
         menuRef.current?.querySelector<HTMLElement>('[role="option"]:not(:disabled)');
       target?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      const frame = requestAnimationFrame(focusFirst);
+      return () => cancelAnimationFrame(frame);
+    }
+    focusFirst();
   }, [open]);
 
   function onListKeyDown(event: ReactKeyboardEvent<HTMLUListElement>) {
@@ -348,14 +358,15 @@ export function MenuSelect({
   }
 
   return (
-    <div ref={wrapRef} className="relative">
+    <div ref={wrapRef} className={`relative ${className}`}>
       <button
         type="button"
         disabled={disabled}
+        title={title}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-label={ariaLabel}
-        className={`${surfaceFieldClass} flex h-8 items-center justify-between gap-2 py-0 text-left ${
+        className={`${surfaceFieldClass} flex h-8 items-center justify-between gap-2 py-0 text-left disabled:opacity-50 ${
           current ? "text-l1" : "text-l4"
         }`}
         onClick={() => setOpen((next) => !next)}
@@ -383,7 +394,7 @@ export function MenuSelect({
             role="listbox"
             onKeyDown={onListKeyDown}
             style={{ top: pos.top, left: pos.left, width: pos.width }}
-            className={`${pos.flipUp ? "ccode-anchor-bottomleft" : "ccode-anchor-topleft"} ccode-float-surface ccode-menu-surface fixed z-50 max-h-64 overflow-auto rounded-lg border border-field p-1${exiting ? " ccode-exiting" : ""}`}
+            className={`${pos.flipUp ? "ccode-anchor-bottomleft" : "ccode-anchor-topleft"} ccode-float-surface ccode-menu-surface fixed z-60 max-h-64 overflow-auto rounded-lg border border-field p-1${exiting ? " ccode-exiting" : ""}`}
           >
             {options.map((item) => {
               const selected = item.value === value;

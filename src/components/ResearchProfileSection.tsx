@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { FoldMark, Toggle, fieldClass, paneOutlineButtonClass, primaryActionClass } from "./PageFrame";
+import { FoldMark, MenuSelect, Toggle, fieldClass, paneOutlineButtonClass, primaryActionClass } from "./PageFrame";
 import {
   activeProfileGroups,
   CATEGORY_EXAMPLES,
@@ -18,7 +18,6 @@ const fieldFixed = fieldClass
   .replace("rounded-md", "rounded-lg")
   .replace("bg-canvas", "bg-transparent")
   .replace("py-1.5", "h-8");
-const selectSm = `${fieldFixed} w-40 max-w-full`;
 const foldLinkClass = "-ml-1 inline-flex items-center text-l4 hover:text-l2";
 const foldHeadClass = "-ml-1 inline-flex items-center gap-0.5 text-l2 hover:text-l1";
 
@@ -327,16 +326,13 @@ export default function ResearchProfileSection() {
         </div>
         <div className="ccode-well space-y-2 rounded-xl border border-hairline p-4">
           <div className="flex gap-2">
-            <select
+            <MenuSelect
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={setCategory}
               aria-label="分类"
-              className={`${selectSm} shrink-0`}
-            >
-              {profile.categories.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
+              className="w-40 max-w-full shrink-0"
+              options={profile.categories.map((c) => ({ value: c, label: c }))}
+            />
             <input
               value={text}
               onChange={(e) => setText(e.target.value)}

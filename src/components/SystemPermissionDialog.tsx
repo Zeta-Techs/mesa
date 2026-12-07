@@ -28,7 +28,7 @@ import {
   type SystemPermissionKind,
   type SystemPermissionStatus,
 } from "../system-permissions";
-import { primaryActionClass, secondaryActionClass } from "./PageFrame";
+import { paneOutlineButtonClass, primaryActionClass, secondaryActionClass } from "./PageFrame";
 
 interface PermissionGuideRequest {
   kind: SystemPermissionKind;
@@ -468,19 +468,19 @@ export function SystemPermissionsPanel() {
   }, [loadAll]);
 
   return (
-    <div className="mt-2 rounded-lg border border-hairline bg-inset/35 px-3 py-2.5">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="text-micro text-l3">
+    <div className="ccode-well mt-2 overflow-hidden rounded-xl border border-hairline px-4 py-1.5">
+      <div className="flex items-center justify-between gap-3 border-b border-hairline py-2.5">
+        <p className="text-xs leading-5 text-l3">
           语音口述、随手抓屏、外部终端与通知需要系统放行，切回 Mesa 会自动更新状态。
         </p>
         <button
           type="button"
           disabled={loading}
           onClick={() => void loadAll()}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+          className={`${paneOutlineButtonClass} shrink-0 gap-1.5`}
         >
           <RefreshCw
-            size={11}
+            size={12}
             strokeWidth={1.8}
             aria-hidden="true"
             className={loading ? "animate-spin" : undefined}
@@ -488,7 +488,7 @@ export function SystemPermissionsPanel() {
           刷新状态
         </button>
       </div>
-      <div className="divide-y divide-hairline/70">
+      <div className="divide-y divide-hairline">
         {kinds.map((kind) => {
           const meta = getSystemPermissionMeta(kind, IS_MAC, IS_WINDOWS);
           const item = items[kind];
@@ -496,10 +496,10 @@ export function SystemPermissionsPanel() {
           const badge = permissionStatusPresentation(status);
           const ready = status === "granted" || status === "not_needed";
           return (
-            <div key={kind} className="flex items-center justify-between gap-3 py-2 first:pt-1 last:pb-0.5">
+            <div key={kind} className="flex items-center justify-between gap-4 py-3">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-l1">{meta.shortLabel}</span>
+                  <span className="text-sm font-medium text-l1">{meta.shortLabel}</span>
                   <span
                     className={`rounded-full px-1.5 py-px text-micro ${
                       badge.tone === "ok"
@@ -512,14 +512,14 @@ export function SystemPermissionsPanel() {
                     {badge.label}
                   </span>
                 </div>
-                <p className="mt-0.5 truncate text-micro text-l4" title={meta.purpose}>
+                <p className="mt-0.5 truncate text-xs text-l3" title={meta.purpose}>
                   {meta.purpose}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => openSystemPermissionGuide(kind)}
-                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-field bg-canvas px-2.5 text-micro font-medium text-l2 transition-colors hover:bg-hover hover:text-l1"
+                className={`${paneOutlineButtonClass} shrink-0 gap-1`}
               >
                 {ready ? "查看设置" : "去开启"}
                 <ExternalLink size={11} strokeWidth={1.8} aria-hidden="true" />

@@ -801,6 +801,11 @@ body {
     background-color: rgb(0 0 0 / 0.032);
     box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.065);
   }
+  /* 悬浮设置大窗右侧是实色画布（data-surface="canvas"），卡片沿用标准画布底色，不再多叠一层内描边 */
+  .ccode-settings-modal :where(.ccode-well) {
+    background-color: color-mix(in srgb, var(--ccode-surface-base, var(--color-canvas)) 65%, var(--color-raised));
+    box-shadow: none;
+  }
 
   /* 设置页/用量页分组卡：统一对齐 --ccode-radius-panel（12px）+ 发丝边，与 projectWellClass 同曲率 */
   .ccode-card {

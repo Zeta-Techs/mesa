@@ -127,10 +127,14 @@ test("空档案：写明 AI 拿不到，区别说明默认收起，没有原文�
     assert.match(ui.text(), /还没有条目：AI 现在什么也拿不到/);
     assert.doesNotMatch(ui.text(), /只对一个项目成立/, "区别说明默认收起，不占篇幅");
     assert.equal(ui.button("看 AI 拿到的原文"), undefined);
-    // 分类例句随分类换
-    const select = ui.host.querySelector("select") as HTMLSelectElement;
+    // 分类例句随分类换（分类选择使用自绘 MenuSelect）
+    const catBtn = ui.host.querySelector('button[aria-label="分类"]') as HTMLButtonElement;
     const input = ui.host.querySelectorAll("input")[0] as HTMLInputElement;
-    await ui.type(select, "写作偏好");
+    await ui.click(catBtn);
+    const writingOpt = [...ui.host.ownerDocument.body.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+      (b) => b.textContent?.trim() === "写作偏好",
+    );
+    await ui.click(writingOpt);
     assert.match(input.placeholder, /少用被动句/);
     await ui.type(input, "段首先给结论");
     await ui.type(ui.host.querySelectorAll("input")[1] as HTMLInputElement, "导师在组会上要求");

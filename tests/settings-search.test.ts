@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   SETTINGS_SEARCH_INDEX,
+  resolveSettingSection,
   searchSettings,
 } from "../src/settings-search.ts";
 
@@ -43,19 +44,31 @@ test("搜界面上不出现的词也能落到对档", () => {
     ["字体大小", "terminal"],
     ["滚动缓冲", "terminal"],
     ["开机自启", "startup"],
+    ["关窗", "startup"],
     ["汇率", "stats"],
     ["余额", "stats"],
+    ["安全上限", "stats"],
     ["外部终端", "terminal"],
     ["自动命名", "integration"],
     ["起名", "integration"],
     ["应用图标", "appearance"],
-    // 「只读」随想法期只读保护开关一起退出索引（2026-10-26 收掉）
+    ["聊天字号", "chat"],
+    ["行内代码", "chat"],
+    ["桌宠", "pet"],
+    ["输入框宠物", "pet"],
+    ["monolith", "pet"],
+    ["极简石碑", "pet"],
+    ["飞书", "collab"],
+    ["手机工作台", "collab"],
+    ["围观", "collab"],
     ["hooks", "integration"],
     ["brew", "network"],
     ["会话标题", "integration"],
     ["依赖体检", "diag"],
+    ["后台任务", "diag"],
     ["导出", "storage"],
     ["项目目录", "storage"],
+    ["检查更新", "about"],
   ];
   for (const [query, expected] of cases) {
     assert.equal(
@@ -95,6 +108,15 @@ test("索引与 SettingsPage 的 SETTING_NAV 保持同步", () => {
     ids.slice().sort(),
     "搜索索引与设置页分区对不上——加了分区没进索引，或者索引里有已删的档",
   );
+});
+
+test("resolveSettingSection 兼容已合并的旧分区 ID", () => {
+  assert.equal(resolveSettingSection("update"), "about");
+  assert.equal(resolveSettingSection("pet"), "pet");
+  assert.equal(resolveSettingSection("chat"), "chat");
+  assert.equal(resolveSettingSection("collab"), "collab");
+  assert.equal(resolveSettingSection("does-not-exist"), null);
+  assert.equal(resolveSettingSection(null), null);
 });
 
 test("每档都有别名，且没有空别名", () => {

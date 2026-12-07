@@ -5,6 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronRight, Info } from "lucide-react";
 import { fieldClass as baseFieldClass, paneOutlineButtonClass, SegTabs, Toggle } from "./PageFrame";
 import GuestSharePanel from "./GuestSharePanel";
+import { confirmDialog } from "./ConfirmDialog";
 import { toast } from "../toast";
 import { relTime } from "../rel-time";
 import {
@@ -31,7 +32,7 @@ const TUNNEL_ITEMS: readonly { id: MobileTunnelMode; label: string }[] = [
 ];
 
 const INTRO_DETAIL =
-  "本地服务只监听 127.0.0.1 回环，不向局域网明文开放（普通 Wi-Fi 的「从手机添加」仍保持只收不出）。经 Cloudflare Tunnel（手机免装 App、免账号、不与代理冲突）、Tailscale HTTPS 或自定义 HTTPS 隧道加密访问后，手机浏览器即可看进展、答人工请求、与项目助手流式对话、点「派出去」、只读审阅文件与脱敏 Diff、跨网传资料。每台手机独立配对（HttpOnly 加密 Cookie，本机 0600 文件仅存 SHA-256，最多 8 台随时移除）。确认命令、评审采纳、写回与删除仍留在电脑端执行。";
+  "本地服务仅限本机访问，不向局域网明文开放（普通 Wi-Fi 的「从手机添加」仍保持只收不出）。经 Cloudflare 加密通道（手机免装 App、免账号、不与代理冲突）、Tailscale 或自定义 HTTPS 访问后，手机浏览器即可看进展、答人工请求、与项目助手对话、点「派出去」、只读查看文件与脱敏改动、跨网传资料。每台手机独立加密配对（最多 8 台，随时可移除）；确认命令、评审采纳与写回删除仍留在电脑端执行。";
 
 async function copyText(text: string, okMsg: string): Promise<void> {
   try {
@@ -207,6 +208,11 @@ export default function MobileWorkbenchCard() {
   }
 
   async function removeDevice(deviceId: string, name: string) {
+    const ok = await confirmDialog(
+      `移除已配对设备「${name}」？\n\n移除后这台手机需要重新扫码配对才能访问工作台。`,
+      { danger: true, confirmText: "移除设备" },
+    );
+    if (!ok) return;
     setBusy(true);
     try {
       const next = await invoke<MobileWorkbenchStatusDto>("mobile_workbench_remove_device", { deviceId });
@@ -257,14 +263,14 @@ export default function MobileWorkbenchCard() {
   const serviceStatusText = !st
     ? "读取中…"
     : !st.enabled
-      ? "未开启；开启后仅监听本机回环，不向局域网暴露"
+      ? "未开启；开启后仅本机可连，不会向局域网公开"
       : !st.running
         ? st.lastError
           ? `启动失败：${st.lastError}`
           : "正在启动本机服务…"
         : st.publicUrl
           ? `已就绪 · ${st.publicUrl}`
-          : `运行中 · 127.0.0.1:${st.port}（仅本机可访问）`;
+          : `运行中 · 仅本机端口 ${st.port}（开启下方加密通道后手机可连）`;
 
   const cfStatusTone =
     cfBadge.tone === "ok" ? "text-ok-text" : cfBadge.tone === "warn" ? "text-warn-text" : "text-l3";
@@ -272,10 +278,10 @@ export default function MobileWorkbenchCard() {
     tsBadge.tone === "ok" ? "text-ok-text" : tsBadge.tone === "warn" ? "text-warn-text" : "text-l3";
 
   return (
-    <div className="mt-6">
+    <div className="mt-6 first:mt-0">
       <div className="mb-2 px-0.5">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-l2">
-          <span>手机工作台（PWA）</span>
+          <span>手机工作台</span>
           <span className="shrink-0 rounded-full bg-warn px-1.5 py-0.5 text-micro font-medium tracking-normal text-warn-text">
             实验功能
           </span>

@@ -5,16 +5,18 @@ import {
   ArrowDown,
   ArrowUp,
   BookUser,
+  Cat,
   ChartColumn,
-  Download,
   Globe,
   HardDrive,
   Info,
   Keyboard,
   LoaderCircle,
   MessageSquare,
+  MessageSquareText,
   Palette,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   SquareTerminal,
   Stethoscope,
@@ -23,7 +25,7 @@ import {
 } from "lucide-react";
 import appIconDark from "../assets/app-icon/dark.png";
 import appIconLight from "../assets/app-icon/light.png";
-import { searchSettings, type SettingSectionId } from "../settings-search.ts";
+import { resolveSettingSection, searchSettings, type SettingSectionId } from "../settings-search.ts";
 import { PROFILES_PANE_REQ_KEY } from "../profiles-pane";
 import FeishuSettingsCard from "../components/FeishuSettingsCard";
 import MobileWorkbenchCard from "../components/MobileWorkbenchCard";
@@ -54,6 +56,7 @@ import {
   compactPrimaryActionClass,
   fieldClass,
   hoverRevealClass,
+  MenuSelect,
   PageFrame,
   PageHeader,
   PaneNav,
@@ -404,11 +407,6 @@ const ghostActionClass = paneOutlineButtonClass;
 const secondaryActionClass = paneOutlineButtonClass;
 const rowActionClass = paneOutlineButtonClass;
 
-/** 下拉宽度收敛为紧凑对齐的三档：短枚举 sm、常规设置 md、带连接名/字体栈的长选项 lg */
-const selectSm = `${fieldFixed} w-48 max-w-full`;
-const selectMd = `${fieldFixed} w-64 max-w-full`;
-const selectLg = `${fieldFixed} w-72 max-w-full`;
-
 /** 自定义定价表格的列：前缀 · 币种 · 输入 / 输出 / 缓存读 / 缓存写 · 删除（表头与每行共用） */
 const PRICING_GRID =
   "grid grid-cols-[minmax(120px,1fr)_6.5rem_repeat(4,4.75rem)_28px] items-center gap-2";
@@ -550,22 +548,30 @@ function formatBytes(n: number): string {
 const SETTING_NAV: {
   id: SettingSectionId;
   label: string;
-  group: "basic" | "management";
+  group: "basic" | "ai" | "system";
   icon: LucideIcon;
   description: string;
 }[] = [
-  { id: "appearance", label: "外观", group: "basic", icon: Palette, description: "主题、透明度与应用图标" },
-  { id: "terminal", label: "终端", group: "basic", icon: SquareTerminal, description: "内嵌终端的显示、外部终端与自定义运行时" },
-  { id: "startup", label: "通用", group: "basic", icon: SlidersHorizontal, description: "启动页面、导航形态、关窗、系统通知与桌宠" },
+  { id: "appearance", label: "外观", group: "basic", icon: Palette, description: "主题配色、窗口透明度、界面大小、应用图标与顶栏快捷按钮" },
+  { id: "chat", label: "聊天", group: "basic", icon: MessageSquareText, description: "对话字体排版、行内代码配色、默认工作界面与新对话显示" },
+  { id: "pet", label: "宠物与助手", group: "basic", icon: Cat, description: "助手形象、桌面悬浮宠物与聊天输入框栖息宠物" },
+  { id: "terminal", label: "终端", group: "basic", icon: SquareTerminal, description: "内置终端显示与字体、外部终端与自定义运行时" },
+  { id: "startup", label: "通用", group: "basic", icon: SlidersHorizontal, description: "启动页面、关闭行为、导航与顶部灵动岛、系统通知与权限" },
   { id: "hotkeys", label: "快捷键", group: "basic", icon: Keyboard, description: "点绑定钮后按下新组合即保存，Esc 取消" },
-  { id: "integration", label: "AI 与 Agent", group: "management", icon: Sparkles, description: "内置 AI 功能、出图、启动 Agent 时带上的设置，以及手机上的项目助手" },
-  { id: "profile", label: "研究档案", group: "management", icon: BookUser, description: "跨项目的研究习惯（AI 开工时带上）与读过的文献总表" },
-  { id: "network", label: "网络", group: "management", icon: Globe, description: "出网代理、下载镜像与学校图书馆" },
-  { id: "stats", label: "用量", group: "management", icon: ChartColumn, description: "用量页折算费用用的汇率与价目" },
-  { id: "update", label: "更新", group: "management", icon: Download, description: "检查并安装 Mesa 新版本" },
-  { id: "diag", label: "诊断", group: "management", icon: Stethoscope, description: "排障用的诊断包、依赖体检与应用日志" },
-  { id: "storage", label: "数据与存储", group: "management", icon: HardDrive, description: "Mesa 在本机占用的目录，以及卸载" },
-  { id: "about", label: "关于", group: "management", icon: Info, description: "版本、许可、隐私与反馈" },
+  { id: "integration", label: "AI 与 Agent", group: "ai", icon: Sparkles, description: "内置 AI 模型、会话自动命名、出图、环境变量与注意力标记" },
+  { id: "collab", label: "手机与协作", group: "ai", icon: Smartphone, description: "手机工作台、给导师或同门的只读围观链接与飞书机器人" },
+  { id: "profile", label: "研究档案", group: "ai", icon: BookUser, description: "跨项目的研究习惯（AI 开工时带上）与读过的文献总表" },
+  { id: "stats", label: "用量与预算", group: "ai", icon: ChartColumn, description: "汇率折算、每日安全上限、防超额拦截与自定义价目" },
+  { id: "network", label: "网络", group: "system", icon: Globe, description: "出网代理、线路体检、下载镜像与学校图书馆" },
+  { id: "diag", label: "诊断", group: "system", icon: Stethoscope, description: "排障用的诊断包、生效配置、依赖体检、后台任务与应用日志" },
+  { id: "storage", label: "数据与存储", group: "system", icon: HardDrive, description: "工作副本位置、本机磁盘占用、缓存清理、内部对话与卸载" },
+  { id: "about", label: "更新与关于", group: "system", icon: Info, description: "版本更新、开源许可、隐私说明与发送反馈" },
+];
+
+const SETTING_NAV_GROUPS: readonly { id: "basic" | "ai" | "system"; label: string }[] = [
+  { id: "basic", label: "常用" },
+  { id: "ai", label: "AI 与协作" },
+  { id: "system", label: "系统" },
 ];
 
 /** 依赖体检指引文案的平台参数（installGuidance 显式传参，纯逻辑不读平台） */
@@ -1112,8 +1118,8 @@ function HotkeysSection({
           />
         }
       >
-        {/* 总开关关闭时整组弱化示意（仍可编辑，方便先配好再开） */}
-        <div className={`grid grid-cols-1 gap-x-8 lg:grid-cols-2 ${pageSwitchOn ? "" : "opacity-50"}`}>
+        {/* 总开关关闭时整组弱化示意（仍可编辑，方便先配好再开）；按内容区自身宽度切双列 */}
+        <div className={`grid grid-cols-1 gap-x-8 @min-[42rem]/settings:grid-cols-2 @min-[42rem]/settings:[&>*:nth-last-child(2):nth-child(odd)]:border-b-0 ${pageSwitchOn ? "" : "opacity-50"}`}>
           {PAGE_HOTKEY_DEFS.map((p) => (
             <CardRow key={p.id} label={p.label} title={p.hint}>
               <HotkeyCapture
@@ -1150,7 +1156,7 @@ function HotkeysSection({
         </div>
       </Card>
       <Card title="全局快捷键" hint="在任何页面都生效；「聊天 / 终端」只在运行页">
-        <div className="grid grid-cols-1 gap-x-8 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-8 @min-[42rem]/settings:grid-cols-2 @min-[42rem]/settings:[&>*:nth-last-child(2):nth-child(odd)]:border-b-0">
           <CardRow
             label="新对话"
             title={
@@ -1274,7 +1280,7 @@ function HotkeysSection({
       </Card>
       {/* 改不了的几个也列出来（Ctrl+Tab 换对话、侧栏里 ↑↓ 等），免得只能在说明书里找 */}
       <Card title="固定快捷键">
-        <div className="grid grid-cols-1 gap-x-8 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-8 @min-[42rem]/settings:grid-cols-2 @min-[42rem]/settings:[&>*:nth-last-child(2):nth-child(odd)]:border-b-0">
           {FIXED_HOTKEYS.map((k) => (
             <CardRow key={k.label} label={k.label} title={k.hint}>
               {/* 只读：左右镜像「恢复 / 禁用」占位，与上方两张卡的绑定钮竖向对齐 */}
@@ -1320,18 +1326,16 @@ function TerminalShellRow({
       }
       labelTitle={options.map((o) => `${o.label}：${o.path}`).join("\n") || undefined}
     >
-      <select
-        className={selectSm}
+      <MenuSelect
+        aria-label="内置终端 shell"
+        className="w-48 max-w-full"
         value={missing ? "auto" : value}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        <option value="auto">自动</option>
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+        onChange={onChange}
+        options={[
+          { value: "auto", label: "自动" },
+          ...options.map((o) => ({ value: o.id, label: o.label })),
+        ]}
+      />
     </Row>
   );
 }
@@ -1419,6 +1423,14 @@ function UninstallRow() {
             value={typed}
             disabled={busy}
             onChange={(event) => setTyped(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setArmed(false);
+                setTyped("");
+              }
+            }}
             placeholder="输入「卸载」"
             aria-label="输入卸载以确认"
             className={`${fieldClass} min-w-0 flex-1`}
@@ -1426,7 +1438,7 @@ function UninstallRow() {
           <button
             type="submit"
             disabled={busy || typed.trim() !== "卸载"}
-            className="inline-flex h-7 shrink-0 items-center justify-center rounded-md border border-err-text/40 px-2.5 text-xs text-err-text transition-colors hover:bg-hover disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-err-text/40 px-3 text-xs font-medium text-err-text transition-colors hover:bg-hover disabled:opacity-50"
           >
             {busy ? "正在卸载…" : "确认卸载"}
           </button>
@@ -1742,12 +1754,9 @@ export default function SettingsPage({
   }, [notice]);
   // 恢复上次查看的分区（HIG settings.md「Restore the most recently viewed pane」）：
   // 常改的设置往往连着改几次，每次都弹回「外观」要重新点。非法/清空的存量值回落外观。
-  const [activeSection, setActiveSection] = useState(() => {
+  const [activeSection, setActiveSection] = useState<SettingSectionId>(() => {
     try {
-      const saved = localStorage.getItem("ccode.settings.section");
-      return saved && SETTING_NAV.some((n) => n.id === saved)
-        ? saved
-        : "appearance";
+      return resolveSettingSection(localStorage.getItem("ccode.settings.section")) ?? "appearance";
     } catch {
       return "appearance";
     }
@@ -1872,11 +1881,17 @@ export default function SettingsPage({
   }
   useEffect(() => {
     if (!visible) return;
-    // 只在内容顶已滚到吸顶页头底下时才拉回（64px = scroll-mt-16）：窄宽度下分区栏在内容上方，
-    // 无条件拉回会一打开就把分区栏滚出视口
     const el = contentRef.current;
-    if (el && el.getBoundingClientRect().top < 64) el.scrollIntoView({ block: "start", inline: "nearest" });
-  }, [activeSection, visible]);
+    if (!el) return;
+    if (mode === "modal") {
+      // 悬浮设置大窗右侧自带独立滚动容器，切换分区时回顶
+      el.scrollTop = 0;
+      return;
+    }
+    // 整页模式只在内容顶已滚到吸顶页头底下时才拉回（64px = scroll-mt-16）：窄宽度下分区栏在内容上方，
+    // 无条件拉回会一打开就把分区栏滚出视口
+    if (el.getBoundingClientRect().top < 64) el.scrollIntoView({ block: "start", inline: "nearest" });
+  }, [activeSection, visible, mode]);
 
   // 应用数据占用：选中「数据与存储」时读一次（递归求目录大小，不适合常驻轮询）
   const [storage, setStorage] = useState<StorageEntryDto[] | null>(null);
@@ -2041,14 +2056,16 @@ export default function SettingsPage({
   }, [visible, activeSection]);
 
   useEffect(() => {
-    // 更新分区的「已是最新」与弹窗左下角版本标都要写本机版本
-    if (!visible || (mode !== "modal" && activeSection !== "about" && activeSection !== "update") || appVersion !== null) return;
-    getVersion()
-      .then(setAppVersion)
-      .catch(() => {
-        if (mode !== "modal") toast("应用版本读取失败", "warning");
-      });
-    if (buildInfo === null && (activeSection === "about" || activeSection === "update")) {
+    // 「更新与关于」的当前版本与弹窗左下角版本标都要读本机版本；构建架构信息仅在打开「更新与关于」时拉一次
+    if (!visible) return;
+    if (appVersion === null && (mode === "modal" || activeSection === "about")) {
+      getVersion()
+        .then(setAppVersion)
+        .catch(() => {
+          if (mode !== "modal") toast("应用版本读取失败", "warning");
+        });
+    }
+    if (buildInfo === null && activeSection === "about") {
       invoke<{ os: string; arch: string; channel: string }>("build_info")
         .then(setBuildInfo)
         .catch(() => setBuildInfo(null));
@@ -2453,9 +2470,14 @@ export default function SettingsPage({
     min: number,
     max: number,
     apply: (n: number) => void,
+    onInvalid?: () => void,
   ) {
-    const n = Number(raw);
-    if (!Number.isFinite(n)) return;
+    const trimmed = raw.trim();
+    const n = Number(trimmed);
+    if (!trimmed || !Number.isFinite(n) || (min > 0 && n <= 0)) {
+      onInvalid?.();
+      return;
+    }
     apply(Math.min(max, Math.max(min, Math.round(n * 100) / 100)));
   }
 
@@ -2543,24 +2565,29 @@ export default function SettingsPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, activeSection]);
 
-  // 收件箱 dep: 条目等外部请求：选中目标分区（消费后清空请求）
+  // 收件箱 dep: 条目等外部请求：选中目标分区（消费后清空请求；兼容旧 "update" → "about"）
   useEffect(() => {
     if (!visible || !settingsSectionReq) return;
-    const target = settingsSectionReq;
+    const target = resolveSettingSection(settingsSectionReq);
     setSettingsSectionReq(null);
-    if (SETTING_NAV.some((item) => item.id === target)) setActiveSection(target);
+    if (target) setActiveSection(target);
   }, [visible, settingsSectionReq, setSettingsSectionReq]);
 
-  // 有可用更新且用户还停在默认「外观」时切到更新分区，避免导航里的更新提示被忽略。
+  // 有可用更新且用户还停在默认「外观」时切到「更新与关于」分区，避免导航里的更新提示被忽略。
   // 已经点过别的分区或外部指定了分区（收件箱 dep: 等）不抢。
   useEffect(() => {
     if (!visible || !appUpdate || autoOpenedUpdate.current) return;
     autoOpenedUpdate.current = true;
     if (settingsSectionReq) return;
-    setActiveSection((cur) => (cur === "appearance" ? "update" : cur));
+    setActiveSection((cur) => (cur === "appearance" ? "about" : cur));
   }, [visible, appUpdate, settingsSectionReq]);
 
   async function clearLogs() {
+    const ok = await confirmDialog(
+      "清空当前应用日志？\n\n仅清除内存中的最近 100 条日志，不影响已导出的诊断包或日志文件。",
+      { danger: true, confirmText: "清空日志" },
+    );
+    if (!ok) return;
     setError(null);
     try {
       await invoke("clear_app_log");
@@ -2655,7 +2682,7 @@ export default function SettingsPage({
             type="button"
             aria-label="关闭错误提示"
             onClick={() => setError(null)}
-            className="shrink-0 rounded-sm text-l4 hover:text-l1"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
           >
             <X aria-hidden="true" className="h-3.5 w-3.5" />
           </button>
@@ -2680,7 +2707,7 @@ export default function SettingsPage({
             type="button"
             aria-label="关闭提示"
             onClick={() => setNotice(null)}
-            className="shrink-0 rounded-sm text-l4 hover:text-l1"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
           >
             <X aria-hidden="true" className="h-3.5 w-3.5" />
           </button>
@@ -2697,11 +2724,10 @@ export default function SettingsPage({
       {banners}
 
       <Section id="appearance" active={activeSection}>
-        {/* 主题卡（2026-10-17 细化）：内置十四套七列深浅成对 →「我的配色」同一网格（另存色卡 +
-            自定义入口）→ 选中自定义或某张色卡时才展开调色条。 */}
+        {/* 主题卡：内置十四套按深浅两排成对 →「我的配色」同一网格（另存色卡 + 自定义入口）→ 选中时展开调色条 */}
         <div className="mb-4">
           <div className="mb-2 flex items-center justify-between gap-3 px-0.5">
-            <h3 className="text-xs font-semibold tracking-wide text-l2">主题</h3>
+            <h3 className="text-xs font-semibold tracking-wide text-l2">主题与配色</h3>
             <label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-l2">
               跟随系统深浅
               <Toggle
@@ -2712,27 +2738,60 @@ export default function SettingsPage({
             </label>
           </div>
           <div className="ccode-well rounded-xl border border-hairline p-4">
+          <div className="mb-1.5 text-micro font-medium text-l4">深色</div>
           <div className="grid grid-cols-[repeat(7,minmax(4.5rem,1fr))] gap-2 overflow-x-auto">
-            {themeSwatches.map((t) => (
-              <ThemeTile
-                key={t.id}
-                name={t.name}
-                rail={t.rail}
-                canvas={t.canvas}
-                accent={t.accent}
-                ink={t.ink}
-                selected={settings?.theme === t.id}
-                title={`切换到${t.name}`}
-                onClick={() => {
-                  setCustomDraft(null);
-                  const id = followSystem ? followedTheme(t.id, systemIsDark()) : t.id;
-                  void patch({ theme: id, customThemeCardId: "" });
-                }}
-              />
-            ))}
+            {themeSwatches
+              .filter((t) => !isLightTheme(t.id))
+              .map((t) => (
+                <ThemeTile
+                  key={t.id}
+                  name={t.name}
+                  rail={t.rail}
+                  canvas={t.canvas}
+                  accent={t.accent}
+                  ink={t.ink}
+                  selected={settings?.theme === t.id}
+                  title={`切换到${t.name}`}
+                  onClick={() => {
+                    setCustomDraft(null);
+                    const darkNow = systemIsDark();
+                    const id = followSystem ? followedTheme(t.id, darkNow) : t.id;
+                    if (followSystem && id !== t.id) {
+                      toast(`已启用「跟随系统深浅」，自动切换为对应的${darkNow ? "深色" : "浅色"}配色`, "info");
+                    }
+                    void patch({ theme: id, customThemeCardId: "" });
+                  }}
+                />
+              ))}
+          </div>
+          <div className="mb-1.5 mt-3 text-micro font-medium text-l4">浅色</div>
+          <div className="grid grid-cols-[repeat(7,minmax(4.5rem,1fr))] gap-2 overflow-x-auto">
+            {themeSwatches
+              .filter((t) => isLightTheme(t.id))
+              .map((t) => (
+                <ThemeTile
+                  key={t.id}
+                  name={t.name}
+                  rail={t.rail}
+                  canvas={t.canvas}
+                  accent={t.accent}
+                  ink={t.ink}
+                  selected={settings?.theme === t.id}
+                  title={`切换到${t.name}`}
+                  onClick={() => {
+                    setCustomDraft(null);
+                    const darkNow = systemIsDark();
+                    const id = followSystem ? followedTheme(t.id, darkNow) : t.id;
+                    if (followSystem && id !== t.id) {
+                      toast(`已启用「跟随系统深浅」，自动切换为对应的${darkNow ? "深色" : "浅色"}配色`, "info");
+                    }
+                    void patch({ theme: id, customThemeCardId: "" });
+                  }}
+                />
+              ))}
           </div>
 
-          <div className="mb-1.5 mt-4 text-xs font-medium text-l3">我的配色</div>
+          <div className="mb-1.5 mt-4 text-micro font-medium text-l4">我的配色</div>
           <div className="grid grid-cols-[repeat(7,minmax(4.5rem,1fr))] gap-2 overflow-x-auto">
             {customCards.map((card) => {
               const derived = deriveThemeTokens(card);
@@ -2769,6 +2828,7 @@ export default function SettingsPage({
                           onKeyDown={(e) => {
                             if (e.key === "Enter") e.currentTarget.blur();
                             if (e.key === "Escape") {
+                              e.preventDefault();
                               e.stopPropagation();
                               setRenamingId(null);
                             }
@@ -2781,13 +2841,13 @@ export default function SettingsPage({
                     type="button"
                     title="删除"
                     aria-label={`删除色卡「${card.name}」`}
-                    className={`${hoverRevealClass} ${ghostActionClass} absolute right-0.5 top-0.5 z-10 h-6 w-6 text-l3 hover:text-l1`}
+                    className={`${hoverRevealClass} absolute right-1 top-1 z-10 inline-flex size-5 items-center justify-center rounded-md border border-hairline bg-canvas/90 text-micro text-l2 transition-colors hover:bg-hover hover:text-err-text`}
                     onClick={(e) => {
                       e.stopPropagation();
                       void deleteSavedCard(card);
                     }}
                   >
-                    ✕
+                    <X size={11} strokeWidth={2} aria-hidden="true" />
                   </button>
                 </div>
               );
@@ -2850,6 +2910,7 @@ export default function SettingsPage({
                       onKeyDown={(e) => {
                         if (e.key === "Enter") confirmSaveCard();
                         if (e.key === "Escape") {
+                          e.preventDefault();
                           e.stopPropagation();
                           setSavingCard(false);
                         }
@@ -2894,6 +2955,7 @@ export default function SettingsPage({
           </div>
         </div>
 
+        <SubHeading title="窗口与显示" />
         <Row
           label="侧栏 / 顶栏透明度"
           hint="立即生效；壁纸越花越往「原样」调"
@@ -2901,6 +2963,8 @@ export default function SettingsPage({
         >
           <SegTabs
             variant="boxed"
+            size="sm"
+            wrap
             items={CHROME_OPACITIES.map((pct) => ({
               id: String(pct),
               label: (
@@ -2913,30 +2977,55 @@ export default function SettingsPage({
             }))}
             value={String(normalizeChromeOpacity(settings?.chromeOpacity))}
             onChange={(id) => void patch({ chromeOpacity: Number(id) })}
-            className="flex-wrap"
           />
         </Row>
 
         <Row
           label="界面大小"
           hint={`整个界面一起放大缩小，立即生效；也可以按 ${IS_MAC ? "⌘= / ⌘-" : "Ctrl+= / Ctrl+-"}`}
-          labelTitle="文字、按钮、终端、PDF 一起变大变小，放大后照样清楚（按新的像素重画，不是把图片拉大）。窗口能拖到的最小尺寸也跟着变，放大后窗口太小时会被撑开一些。只想调聊天正文用下面的「聊天字号」，只调终端用「终端」里的字号"
+          labelTitle="文字、按钮、终端、PDF 一起变大变小，放大后照样清楚（按新的像素重画，不是把图片拉大）。窗口能拖到的最小尺寸也跟着变，放大后窗口太小时会被撑开一些。只想调聊天正文用「聊天 → 聊天字号」，只调终端用「终端」里的字号"
         >
           <SegTabs
             variant="boxed"
+            size="sm"
+            wrap
             items={UI_ZOOM_STEPS.map((z) => ({ id: String(z), label: formatUiZoom(z) }))}
             value={String(normalizeUiZoom(settings?.uiZoom))}
             onChange={(id) => void patch({ uiZoom: Number(id) })}
-            className="flex-wrap"
           />
         </Row>
 
+        <Row
+          label="应用图标"
+          align="start"
+          hint={
+            IS_MAC
+              ? "只换运行中的程序坞与托盘图标"
+              : IS_WINDOWS
+                ? "只换运行中的任务栏与托盘图标"
+                : "只换运行中的窗口与托盘图标"
+          }
+          labelTitle="安装包里的图标由系统决定：macOS 26 及以上随系统外观设置切深浅，更早的 macOS 与 Windows / Linux 是深色。这里选深色或浅色，只改 Mesa 运行期间程序坞（Windows 为任务栏）和托盘里的那一份，Finder、启动台、开始菜单不受影响；「跟随系统」= 不干预"
+        >
+          <AppIconPicker
+            value={settings?.appIconStyle ?? "system"}
+            onChange={(style) => void setAppIcon(style)}
+          />
+        </Row>
+
+        <TopbarQuickActionsSettingsCard light={isLightTheme(settings?.theme)} />
+      </Section>
+
+      <Section id="chat" active={activeSection}>
+        <SubHeading title="阅读排版" hint="只影响聊天正文与对话回放，代码块始终保持等宽" />
         <Row
           label="聊天字号"
           labelTitle="管聊天层和对话回放里的正文（你的提问与 AI 回复）。标题、行内代码跟着按比例变；终端字号在「终端」里单独调"
         >
           <SegTabs
             variant="boxed"
+            size="sm"
+            wrap
             items={CHAT_FONT_SIZES.map((id) => ({
               id,
               label: CHAT_FONT_SIZE_LABEL[id],
@@ -2961,6 +3050,8 @@ export default function SettingsPage({
         >
           <SegTabs
             variant="boxed"
+            size="sm"
+            wrap
             items={CHAT_FONT_FAMILIES.filter((id) => id !== "sans" || IS_WINDOWS).map((id) => ({
               id,
               label: CHAT_FONT_FAMILY_LABEL[id],
@@ -2978,6 +3069,8 @@ export default function SettingsPage({
         >
           <SegTabs
             variant="boxed"
+            size="sm"
+            wrap
             items={CHAT_ACCENTS.map((id) => ({
               id,
               label: CHAT_ACCENT_LABEL[id],
@@ -2993,6 +3086,7 @@ export default function SettingsPage({
         >
           <SegTabs
             variant="boxed"
+            size="sm"
             items={CHAT_SCROLLBARS.map((id) => ({
               id,
               label: CHAT_SCROLLBAR_LABEL[id],
@@ -3004,8 +3098,8 @@ export default function SettingsPage({
           />
         </Row>
 
-        <Row label="聊天预览" align="start">
-          <div className="md-body md-chat max-w-md rounded-md border border-hairline bg-inset px-3 py-2">
+        <Row label="实时预览" align="start">
+          <div className="md-body md-chat max-w-md rounded-lg border border-hairline bg-inset px-3 py-2">
             <p>
               已把结果写进 <code>notes/clips.md</code>，可以用 <code>npm test</code>{" "}
               复查，详见 <a href="#chat-preview" onClick={(e) => e.preventDefault()}>这份说明</a>。
@@ -3016,31 +3110,15 @@ export default function SettingsPage({
           </div>
         </Row>
 
+        <SubHeading title="对话界面" />
         <Row
-          label="应用图标"
-          align="start"
-          hint={
-            IS_MAC
-              ? "只换运行中的程序坞与托盘图标"
-              : IS_WINDOWS
-                ? "只换运行中的任务栏与托盘图标"
-                : "只换运行中的窗口与托盘图标"
-          }
-          labelTitle="安装包里的图标由系统决定：macOS 26 及以上随系统外观设置切深浅，更早的 macOS 与 Windows / Linux 是深色。这里选深色或浅色，只改 Mesa 运行期间程序坞（Windows 为任务栏）和托盘里的那一份，Finder、启动台、开始菜单不受影响；「跟随系统」= 不干预"
-        >
-          <AppIconPicker
-            value={settings?.appIconStyle ?? "system"}
-            onChange={(style) => void setAppIcon(style)}
-          />
-        </Row>
-
-        <Row
-          label="工作界面"
+          label="默认工作界面"
           hint="聊天模式默认走各家官方原生协议；官方订阅版 Claude、第三方网关版 Antigravity 自动使用兼容模式"
           labelTitle="按你的预设以「聊天」或「终端」作为工作界面。登录、更新、跑脚本这类命令行任务始终在终端打开；单段对话可在右上角 ⋯ 菜单临时改用另一种模式打开"
         >
           <SegTabs
             variant="boxed"
+            size="sm"
             items={[
               { id: "chat", label: "聊天" },
               { id: "terminal", label: "终端" },
@@ -3096,10 +3174,125 @@ export default function SettingsPage({
             onChange={(checked) => patch({ newChatOverview: checked })}
           />
         </Row>
+      </Section>
 
+      <Section id="pet" active={activeSection}>
+        <SubHeading
+          title="助手形象"
+          hint="同步应用到项目助手、顶栏按钮与桌面悬浮宠物"
+        />
+        <Row label="选择形象" align="start">
+          <div className="flex flex-wrap items-center gap-2 text-xs" role="radiogroup" aria-label="助手形象">
+            {(
+              [
+                { id: "cat" as BuddyStyle, name: "桌角黑猫", note: "极简像素" },
+                { id: "bot" as BuddyStyle, name: "像素小桌机", note: "多色像素" },
+                { id: "monolith" as BuddyStyle, name: "极简石碑", note: "精工终端" },
+              ] as const
+            ).map((opt) => {
+              const active = normalizeBuddyStyle(settings?.buddyStyle) === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => patch({ buddyStyle: opt.id })}
+                  className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                    active
+                      ? "border-cta bg-cta/10 text-l1"
+                      : "border-hairline bg-inset/60 text-l2 hover:bg-hover hover:text-l1"
+                  }`}
+                >
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-canvas/70">
+                    <MesaBuddy size={26} pose="idle" motion="still" pokeable={false} buddyStyle={opt.id} />
+                  </span>
+                  <span className="leading-tight">
+                    <span className="block text-xs font-medium text-l1">{opt.name}</span>
+                    <span className="block text-micro text-l3">{opt.note}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </Row>
+
+        <SubHeading
+          title="桌面悬浮宠物（桌宠）"
+          hint="独立悬浮在系统桌面角落，Mesa 切到后台也能随时看到 AI 进度与待确认事项"
+        />
         <Row
-          label="输入框栖息宠物"
-          hint="坐在输入框右上沿边陪伴写作，支持点戳互动、拖着散步与双击切换黑猫/小桌机"
+          label="在桌面上显示桌宠"
+          hint="点它看等你的事；拖动换位置；右键勿扰一小时或隐藏"
+          labelTitle="能就地回答 AI 的提问、放宽一次授权；评审、采纳、确认命令这类要看清楚的，点「去看看」回到 Mesa 里办。托盘菜单里也能开关"
+        >
+          <Toggle
+            label="在桌面上显示桌宠"
+            checked={settings?.deskPetEnabled ?? false}
+            onChange={(checked) => patch({ deskPetEnabled: checked })}
+          />
+        </Row>
+        <Row
+          label="提醒方式"
+          hint={
+            (settings?.deskPetSay ?? "important") === "important"
+              ? "有事等你、跑完、出错时弹气泡说话"
+              : "保持静音，只用动作表情和未读角标提示"
+          }
+          disabled={!(settings?.deskPetEnabled ?? false)}
+        >
+          <SegTabs
+            variant="boxed"
+            size="sm"
+            items={[
+              { id: "important", label: "有事提醒" },
+              { id: "quiet", label: "保持静音" },
+            ]}
+            value={settings?.deskPetSay ?? "important"}
+            onChange={(id) => void patch({ deskPetSay: id as "important" | "quiet" })}
+          />
+        </Row>
+        <Row
+          label="动作风格"
+          hint={
+            (settings?.deskPetMotion ?? "calm") === "calm"
+              ? "换状态时动一下就停住；你在 Mesa 窗口里时它不动"
+              : "一直保持轻柔循环动画"
+          }
+          disabled={!(settings?.deskPetEnabled ?? false)}
+        >
+          <SegTabs
+            variant="boxed"
+            size="sm"
+            items={[
+              { id: "calm", label: "安静" },
+              { id: "lively", label: "活泼" },
+            ]}
+            value={settings?.deskPetMotion ?? "calm"}
+            onChange={(id) => void patch({ deskPetMotion: id as "calm" | "lively" })}
+          />
+        </Row>
+        <Row label="桌宠大小" disabled={!(settings?.deskPetEnabled ?? false)}>
+          <SegTabs
+            variant="boxed"
+            size="sm"
+            items={[
+              { id: "small", label: "小" },
+              { id: "normal", label: "中" },
+              { id: "large", label: "大" },
+            ]}
+            value={settings?.deskPetSize ?? "normal"}
+            onChange={(id) => void patch({ deskPetSize: id as "small" | "normal" | "large" })}
+          />
+        </Row>
+
+        <SubHeading
+          title="聊天输入框栖息宠物"
+          hint="只在 Mesa 聊天窗口内陪伴写作，与桌面悬浮宠物互不影响"
+        />
+        <Row
+          label="显示输入框栖息宠物"
+          hint="坐在输入框右上沿陪伴写作，支持点戳互动、拖着散步与双击切换黑猫/小桌机"
         >
           <Toggle
             label="输入框栖息宠物"
@@ -3107,8 +3300,6 @@ export default function SettingsPage({
             onChange={(checked) => patch({ composerPet: checked })}
           />
         </Row>
-
-        <TopbarQuickActionsSettingsCard light={isLightTheme(settings?.theme)} />
       </Section>
 
       <Section id="terminal" active={activeSection}>
@@ -3121,20 +3312,23 @@ export default function SettingsPage({
             settings?.theme,
           )}
         />
+        <SubHeading title="内置终端" />
         <Row
           label="终端渲染"
           hint="重开终端生效；画面显示不对时选兼容"
-          labelTitle="自动用显卡绘制，出字和滚动更顺、框线连贯，显卡用不了时自动改用兼容；兼容按网页排版逐行绘制"
+          labelTitle="自动用显卡加速绘制，出字和滚动更顺、框线连贯，显卡不可用时自动改用兼容；兼容按网页排版逐行绘制"
         >
           {/* 旧设置里存过的 "webgl" 与自动同义（terminal-renderer.ts），显示成自动 */}
-          <select
-            className={selectSm}
+          <SegTabs
+            variant="boxed"
+            size="sm"
+            items={[
+              { id: "auto", label: "自动" },
+              { id: "dom", label: "兼容" },
+            ]}
             value={settings?.terminalRenderer === "dom" ? "dom" : "auto"}
-            onChange={(e) => patch({ terminalRenderer: e.target.value })}
-          >
-            <option value="auto">自动（WebGL）</option>
-            <option value="dom">兼容（DOM）</option>
-          </select>
+            onChange={(id) => void patch({ terminalRenderer: id })}
+          />
         </Row>
 
         <TerminalShellRow
@@ -3145,6 +3339,7 @@ export default function SettingsPage({
         <Row label="终端字号" hint="11–18">
           <input
             type="number"
+            aria-label="终端字号"
             min={11}
             max={18}
             className={`${fieldFixed} w-20`}
@@ -3155,15 +3350,23 @@ export default function SettingsPage({
             }}
             onBlur={() => {
               draftDirty.current.delete("fontSize");
-              commitNumber(fontSize, 11, 18, (n) =>
-                patch({ terminalFontSize: n }),
+              commitNumber(
+                fontSize,
+                11,
+                18,
+                (n) => patch({ terminalFontSize: n }),
+                () => setFontSize(String(settings?.terminalFontSize ?? 13)),
               );
             }}
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
               draftDirty.current.delete("fontSize");
-              commitNumber(fontSize, 11, 18, (n) =>
-                patch({ terminalFontSize: n }),
+              commitNumber(
+                fontSize,
+                11,
+                18,
+                (n) => patch({ terminalFontSize: n }),
+                () => setFontSize(String(settings?.terminalFontSize ?? 13)),
               );
             }}
           />
@@ -3188,7 +3391,7 @@ export default function SettingsPage({
                   </pre>
                 )}
                 {!fontInstalling && fontInstallResult && (
-                  <div className="rounded-sm ccode-well p-2 text-xs text-l2">
+                  <div className="rounded-md border border-hairline bg-inset/50 p-2 text-xs text-l2">
                     <span
                       className={
                         fontInstallResult.ok ? "text-ok-text" : "text-err-text"
@@ -3209,32 +3412,29 @@ export default function SettingsPage({
           }
         >
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <select
-              className={selectLg}
+            <MenuSelect
+              aria-label="终端字体"
+              className="w-64 max-w-full"
               value={fontFamily}
-              onChange={(e) => {
-                setFontFamily(e.target.value);
-                if (e.target.value !== "__custom__") {
+              onChange={(next) => {
+                setFontFamily(next);
+                if (next !== "__custom__") {
                   draftDirty.current.delete("customFont");
-                  patch({ terminalFontFamily: e.target.value });
+                  void patch({ terminalFontFamily: next });
                 } else {
-                  // 选中「自定义」但未提交字体名，同属未提交草稿
                   draftDirty.current.add("customFont");
                 }
               }}
-            >
-              {/* 选项来自 src/terminal-font.ts 单一出处（加字体只改那一处） */}
-              {TERMINAL_FONT_CHOICES.map((f) => (
-                <option key={f.value} value={f.value}>
-                  {f.label}
-                </option>
-              ))}
-              <option value="__custom__">自定义…</option>
-            </select>
+              options={[
+                ...TERMINAL_FONT_CHOICES.map((f) => ({ value: f.value, label: f.label })),
+                { value: "__custom__", label: "自定义…" },
+              ]}
+            />
             {fontFamily === "__custom__" && (
               <input
                 className={`${fieldFixed} w-40`}
                 placeholder="字体名，如 Fira Code"
+                aria-label="自定义终端字体名"
                 value={customFont}
                 onChange={(e) => {
                   draftDirty.current.add("customFont");
@@ -3333,9 +3533,10 @@ export default function SettingsPage({
           );
         })()}
 
-        <Row label="滚动缓冲行数" hint="1000–20000，新终端生效">
+        <Row label="滚动缓冲行数" hint="可回看的历史输出行数（1000–20000），新终端生效">
           <input
             type="number"
+            aria-label="滚动缓冲行数"
             min={1000}
             max={20000}
             step={1000}
@@ -3347,15 +3548,23 @@ export default function SettingsPage({
             }}
             onBlur={() => {
               draftDirty.current.delete("scrollback");
-              commitNumber(scrollback, 1000, 20000, (n) =>
-                patch({ scrollback: n }),
+              commitNumber(
+                scrollback,
+                1000,
+                20000,
+                (n) => patch({ scrollback: n }),
+                () => setScrollback(String(settings?.scrollback ?? 5000)),
               );
             }}
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
               draftDirty.current.delete("scrollback");
-              commitNumber(scrollback, 1000, 20000, (n) =>
-                patch({ scrollback: n }),
+              commitNumber(
+                scrollback,
+                1000,
+                20000,
+                (n) => patch({ scrollback: n }),
+                () => setScrollback(String(settings?.scrollback ?? 5000)),
               );
             }}
           />
@@ -3380,17 +3589,13 @@ export default function SettingsPage({
           label="外部终端"
           labelTitle={IS_WINDOWS ? "cmd 不经过 PowerShell，通常更快" : undefined}
         >
-          <select
-            className={selectLg}
+          <MenuSelect
+            aria-label="外部终端"
+            className="w-64 max-w-full"
             value={externalTerminalSelectValue(settings?.externalTerminal)}
-            onChange={(e) => patch({ externalTerminal: e.target.value })}
-          >
-            {EXTERNAL_TERMINALS.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+            onChange={(next) => void patch({ externalTerminal: next })}
+            options={EXTERNAL_TERMINALS.map((t) => ({ value: t.id, label: t.label }))}
+          />
         </Row>
         <Row
           label="外部终端默认完全访问"
@@ -3418,47 +3623,20 @@ export default function SettingsPage({
       </Section>
 
       <Section id="startup" active={activeSection}>
-        {/* 2026-10-24 用户：四种去处，不再是九个页面任选（start-page.ts） */}
+        <SubHeading title="启动与通知" />
+        {/* 四种去处（start-page.ts） */}
         <Row
           label="启动时进入"
           hint={START_PAGE_HINT[normalizeStartPage(settings?.startPage)]}
           labelTitle="上次待的地方：回到上次停着的项目群、负责人私聊或对话；还没有项目时进专家团"
         >
-          <select
-            className={selectSm}
+          <MenuSelect
+            aria-label="启动时进入"
+            className="w-48 max-w-full"
             value={normalizeStartPage(settings?.startPage)}
-            onChange={(e) => patch({ startPage: e.target.value })}
-          >
-            {START_PAGE_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </Row>
-        <Row
-          label="默认导航形态"
-          hint="下次启动生效"
-        >
-          <select
-            className={selectMd}
-            value={resolveStartupNavMode(
-              settings?.startupNavMode,
-              localStorage.getItem("ccode.navCollapsed") === "1",
-            )}
-            onChange={(e) =>
-              void patch({
-                startupNavMode: e.target.value as
-                  | "expanded"
-                  | "collapsed"
-                  | "hidden",
-              })
-            }
-          >
-            <option value="expanded">展开侧栏</option>
-            <option value="collapsed">图标侧栏</option>
-            <option value="hidden">完全隐藏 + 顶部灵动岛</option>
-          </select>
+            onChange={(next) => void patch({ startPage: next })}
+            options={START_PAGE_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+          />
         </Row>
 
         <Row
@@ -3472,20 +3650,22 @@ export default function SettingsPage({
           }
           labelTitle="留在后台时，对话、定时任务、从手机添加都照常进行；有对话在跑时退出会先问一句"
         >
-          <select
-            className={selectMd}
+          <SegTabs
+            variant="boxed"
+            size="sm"
+            items={[
+              { id: "background", label: "留在后台" },
+              { id: "quit", label: "退出 Mesa" },
+            ]}
             value={(settings?.closeToBackground ?? true) ? "background" : "quit"}
-            onChange={(e) => patch({ closeToBackground: e.target.value === "background" })}
-          >
-            <option value="background">留在后台</option>
-            <option value="quit">退出 Mesa</option>
-          </select>
+            onChange={(id) => void patch({ closeToBackground: id === "background" })}
+          />
         </Row>
 
         <Row
           label="系统通知"
           hint="Mesa 在后台、Agent 停下等你确认时弹系统通知"
-          labelTitle="同一件事 30 秒内不重复通知；开了桌宠并让小桌说话时，等你确认和新的人工请求由小桌说，不再弹系统通知"
+          labelTitle="同一件事 30 秒内不重复通知；开了桌宠并开启「有事提醒」时，等你确认和新的人工请求由桌宠提醒，不再弹系统通知"
         >
           <Toggle
             label="系统通知"
@@ -3507,125 +3687,55 @@ export default function SettingsPage({
           />
         </Row>
 
-        <SubHeading title="系统权限" />
-        <SystemPermissionsPanel />
-
-        {/* 项目助手与桌宠（2026-11-20：支持桌角黑猫 / Monolith 切换，同步到项目助手抽屉、顶栏图标与桌宠） */}
-        <SubHeading title="项目助手与桌宠" />
-        <Row label="助手形象">
-          <div className="flex flex-wrap items-center gap-2 text-xs" role="radiogroup" aria-label="助手形象">
-            {(
-              [
-                { id: "cat" as BuddyStyle, name: "桌角黑猫", note: "极简像素" },
-                { id: "bot" as BuddyStyle, name: "像素小桌机", note: "多色像素" },
-                { id: "monolith" as BuddyStyle, name: "Monolith", note: "精工终端" },
-              ] as const
-            ).map((opt) => {
-              const active = normalizeBuddyStyle(settings?.buddyStyle) === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => patch({ buddyStyle: opt.id })}
-                  className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                    active
-                      ? "border-cta bg-cta/10 text-l1"
-                      : "border-hairline bg-inset/60 text-l2 hover:bg-hover hover:text-l1"
-                  }`}
-                >
-                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-canvas/70">
-                    <MesaBuddy size={26} pose="idle" motion="still" pokeable={false} buddyStyle={opt.id} />
-                  </span>
-                  <span className="leading-tight">
-                    <span className="block text-xs font-medium text-l1">{opt.name}</span>
-                    <span className="block text-micro text-l3">{opt.note}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </Row>
-        <Row
-          label="在桌面上显示桌宠"
-          hint="点它看等你的事；拖动换位置；右键勿扰一小时或隐藏"
-          labelTitle="能就地回答 AI 的提问、放宽一次授权；评审、采纳、确认命令这类要看清楚的，点「去看看」回到 Mesa 里办。托盘菜单里也能开关"
-        >
-          <Toggle
-            label="在桌面上显示桌宠"
-            checked={settings?.deskPetEnabled ?? false}
-            onChange={(checked) => patch({ deskPetEnabled: checked })}
-          />
-        </Row>
-        <Row label="小桌说话" disabled={!(settings?.deskPetEnabled ?? false)}>
-          <select
-            className={selectMd}
-            disabled={!(settings?.deskPetEnabled ?? false)}
-            value={settings?.deskPetSay ?? "important"}
-            onChange={(e) => patch({ deskPetSay: e.target.value as "important" | "quiet" })}
-          >
-            <option value="important">有事等你、跑完、出错时说</option>
-            <option value="quiet">不说话，只换样子和数字</option>
-          </select>
-        </Row>
-        <Row
-          label="小桌动作"
-          hint={
-            (settings?.deskPetMotion ?? "calm") === "calm"
-              ? "换状态时动一下就停住；你在 Mesa 里时它不动"
-              : "一直保持轻柔循环动画"
-          }
-          disabled={!(settings?.deskPetEnabled ?? false)}
-        >
-          <select
-            className={selectMd}
-            disabled={!(settings?.deskPetEnabled ?? false)}
-            value={settings?.deskPetMotion ?? "calm"}
-            onChange={(e) => patch({ deskPetMotion: e.target.value as "calm" | "lively" })}
-          >
-            <option value="calm">安静</option>
-            <option value="lively">活泼</option>
-          </select>
-        </Row>
-        <Row label="小桌大小" disabled={!(settings?.deskPetEnabled ?? false)}>
-          <select
-            className={selectMd}
-            disabled={!(settings?.deskPetEnabled ?? false)}
-            value={settings?.deskPetSize ?? "normal"}
-            onChange={(e) => patch({ deskPetSize: e.target.value as "small" | "normal" | "large" })}
-          >
-            <option value="small">小</option>
-            <option value="normal">中</option>
-            <option value="large">大</option>
-          </select>
-        </Row>
-
         <SubHeading
-          title="顶部灵动岛"
+          title="导航与顶部灵动岛"
           hint={
             (settings?.hotkeyHideChrome ?? "mod+\\")
-              ? `按 ${comboLabel(settings?.hotkeyHideChrome ?? "mod+\\")} 临时隐藏侧栏`
+              ? `平时按 ${comboLabel(settings?.hotkeyHideChrome ?? "mod+\\")} 可随时切换隐藏侧栏`
               : undefined
           }
         />
         <Row
-          label="自动收起"
-          labelTitle="完全隐藏时，岛始终停在顶部，只留「恢复侧栏」；鼠标移入或键盘聚焦展开完整导航，移开后按此延时收起。选「立即」适合只借岛点一下就走，不留停在半开的岛"
+          label="默认导航形态"
+          hint="下次启动生效"
         >
-          <select
-            className={selectSm}
-            value={normalizeNavCapsuleDelay(settings?.navCapsuleHideDelayMs)}
-            onChange={(e) =>
-              void patch({ navCapsuleHideDelayMs: Number(e.target.value) })
+          <SegTabs
+            variant="boxed"
+            size="sm"
+            wrap
+            items={[
+              { id: "expanded", label: "展开侧栏" },
+              { id: "collapsed", label: "图标侧栏" },
+              { id: "hidden", label: "顶部灵动岛" },
+            ]}
+            value={resolveStartupNavMode(
+              settings?.startupNavMode,
+              localStorage.getItem("ccode.navCollapsed") === "1",
+            )}
+            onChange={(id) =>
+              void patch({
+                startupNavMode: id as "expanded" | "collapsed" | "hidden",
+              })
             }
-          >
-            <option value={0}>立即</option>
-            <option value={500}>0.5 秒</option>
-            <option value={1000}>1 秒</option>
-            <option value={2000}>2 秒</option>
-            <option value={5000}>5 秒</option>
-          </select>
+          />
+        </Row>
+        <Row
+          label="灵动岛自动收起"
+          labelTitle="完全隐藏侧栏时，灵动岛始终停在顶部，只留「恢复侧栏」；鼠标移入或键盘聚焦展开完整导航，移开后按此延时收起。选「立即」适合只借岛点一下就走，不留停在半开的岛"
+        >
+          <MenuSelect
+            aria-label="灵动岛自动收起延时"
+            className="w-36 max-w-full"
+            value={String(normalizeNavCapsuleDelay(settings?.navCapsuleHideDelayMs))}
+            onChange={(v) => void patch({ navCapsuleHideDelayMs: Number(v) })}
+            options={[
+              { value: "0", label: "立即" },
+              { value: "500", label: "0.5 秒" },
+              { value: "1000", label: "1 秒" },
+              { value: "2000", label: "2 秒" },
+              { value: "5000", label: "5 秒" },
+            ]}
+          />
         </Row>
         <Row
           label="跑完播报"
@@ -3639,22 +3749,21 @@ export default function SettingsPage({
           />
         </Row>
         <Row label="展开内容">
-          <select
-            className={selectSm}
+          <SegTabs
+            variant="boxed"
+            size="sm"
+            items={[
+              { id: "both", label: "图标 + 文字" },
+              { id: "icons", label: "仅图标" },
+              { id: "labels", label: "仅文字" },
+            ]}
             value={normalizeNavCapsuleDisplayMode(settings?.navCapsuleDisplayMode)}
-            onChange={(e) =>
+            onChange={(id) =>
               void patch({
-                navCapsuleDisplayMode: e.target.value as
-                  | "both"
-                  | "icons"
-                  | "labels",
+                navCapsuleDisplayMode: id as "both" | "icons" | "labels",
               })
             }
-          >
-            <option value="both">符号 + 文字</option>
-            <option value="icons">仅显示符号</option>
-            <option value="labels">仅显示文字</option>
-          </select>
+          />
         </Row>
         <Card
           title="岛上显示的入口"
@@ -3715,6 +3824,9 @@ export default function SettingsPage({
             })}
           </div>
         </Card>
+
+        <SubHeading title="系统权限" />
+        <SystemPermissionsPanel />
       </Section>
 
       {/* 快捷键：点击绑定钮进入录制态，按下新组合即保存；空串 = 禁用 */}
@@ -3730,11 +3842,13 @@ export default function SettingsPage({
         id="stats"
         active={activeSection}
       >
+        <SubHeading title="费用折算与预算防护" />
         <Row label="汇率（USD→CNY）" hint="用量页下次查询生效">
           <input
             type="number"
+            aria-label="汇率（USD→CNY）"
             step={0.01}
-            min={0}
+            min={0.01}
             className={`${fieldFixed} w-24`}
             value={rate}
             onChange={(e) => {
@@ -3743,12 +3857,24 @@ export default function SettingsPage({
             }}
             onBlur={() => {
               draftDirty.current.delete("rate");
-              commitNumber(rate, 0, 100, (n) => patch({ rateUsdCny: n }));
+              commitNumber(
+                rate,
+                0.01,
+                100,
+                (n) => patch({ rateUsdCny: n }),
+                () => setRate(String(settings?.rateUsdCny ?? 7.2)),
+              );
             }}
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
               draftDirty.current.delete("rate");
-              commitNumber(rate, 0, 100, (n) => patch({ rateUsdCny: n }));
+              commitNumber(
+                rate,
+                0.01,
+                100,
+                (n) => patch({ rateUsdCny: n }),
+                () => setRate(String(settings?.rateUsdCny ?? 7.2)),
+              );
             }}
           />
         </Row>
@@ -3759,6 +3885,7 @@ export default function SettingsPage({
         >
           <input
             type="number"
+            aria-label="每日花费安全上限（美元）"
             step={0.5}
             min={0}
             placeholder="不限"
@@ -3803,13 +3930,11 @@ export default function SettingsPage({
           />
         </Row>
 
-        {/* 自定义定价：表格编辑（每行 = 模型前缀 + 币种 + 输入 / 输出 / 缓存读 / 缓存写），保存时序列化为 pricing.json。
-            每行下面一句说清「不填时按什么价 · 管到用量里哪些模型」（2026-11-07 用户：原先只有前缀和两价，太简陋） */}
+        {/* 自定义定价：表格编辑（每行 = 模型前缀 + 币种 + 输入 / 输出 / 缓存读 / 缓存写），保存时序列化为 pricing.json */}
         <Card
           title="自定义定价"
           hint="按模型名前缀匹配，盖过公共模型库和内置价目；单位：每百万 token"
           action={
-            // 没改动时不放钮：一颗灰着的「已保存」看着像坏了（2026-10-17）
             (pricingDirty || savingPricing) && (
               <button
                 onClick={savePricing}
@@ -3822,144 +3947,150 @@ export default function SettingsPage({
           }
         >
           {pricingRows.length === 0 && (
-            // 空态说一句为什么是空的：内置价目已覆盖常见模型，这里只放例外
             <p className="px-1 py-1 text-xs text-l4">
               还没有自定义价目。用量页算不出价或价格不对时再加
             </p>
           )}
           {pricingRows.length > 0 && (
-            <div className={`${PRICING_GRID} mb-1 px-1 text-xs text-l4`}>
-              <span>模型前缀</span>
-              <span>币种</span>
-              <span>输入</span>
-              <span>输出</span>
-              <span title="命中缓存的输入；不填按输入价 1 折">缓存读</span>
-              <span title="写入缓存的输入；不填按输入价">缓存写</span>
-              <span />
-            </div>
-          )}
-          <div className="space-y-2">
-            {pricingRows.map((row, i) => {
-              const update = (change: Partial<PricingRow>) => {
-                const next = [...pricingRows];
-                next[i] = { ...row, ...change };
-                setPricingRows(next);
-                markPricingDirty(true);
-              };
-              const input = Number(row.input);
-              const hasInput = row.input.trim() !== "" && Number.isFinite(input);
-              const preview = pricingPreview[row.prefix.trim()];
-              const problem = pricingRowProblem(row);
-              return (
-                <div key={i}>
-                  <div className={PRICING_GRID}>
-                    <input
-                      className={`${fieldFixed} w-full`}
-                      placeholder="如 kimi-k3"
-                      value={row.prefix}
-                      onChange={(e) => update({ prefix: e.target.value })}
-                    />
-                    <select
-                      className={`${fieldFixed} w-full`}
-                      aria-label="币种"
-                      value={row.currency}
-                      onChange={(e) => update({ currency: e.target.value as PricingRow["currency"] })}
-                    >
-                      <option value="USD">美元 $</option>
-                      <option value="CNY">人民币 ¥</option>
-                    </select>
-                    <input
-                      className={`${fieldFixed} w-full`}
-                      aria-label="输入价"
-                      inputMode="decimal"
-                      value={row.input}
-                      onChange={(e) => update({ input: e.target.value })}
-                    />
-                    <input
-                      className={`${fieldFixed} w-full`}
-                      aria-label="输出价"
-                      inputMode="decimal"
-                      value={row.output}
-                      onChange={(e) => update({ output: e.target.value })}
-                    />
-                    <input
-                      className={`${fieldFixed} w-full`}
-                      aria-label="缓存读价"
-                      inputMode="decimal"
-                      placeholder={hasInput ? priceLabel(input * 0.1) : "输入 1 折"}
-                      value={row.cacheRead}
-                      onChange={(e) => update({ cacheRead: e.target.value })}
-                    />
-                    <input
-                      className={`${fieldFixed} w-full`}
-                      aria-label="缓存写价"
-                      inputMode="decimal"
-                      placeholder={hasInput ? priceLabel(input) : "同输入"}
-                      value={row.cacheWrite}
-                      onChange={(e) => update({ cacheWrite: e.target.value })}
-                    />
-                    <button
-                      type="button"
-                      aria-label={`删除 ${row.prefix || "该行"}`}
-                      className="flex h-7 w-7 items-center justify-center rounded-sm text-xs text-l4 hover:bg-hover hover:text-err-text"
-                      onClick={() => {
-                        setPricingRows(pricingRows.filter((_, j) => j !== i));
-                        markPricingDirty(true);
-                      }}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  {problem ? (
-                    <p className="mt-1 px-1 text-xs text-err-text">{problem}</p>
-                  ) : (
-                    preview && (
-                      <p className="mt-1 flex flex-wrap items-center gap-x-2 px-1 text-xs text-l4">
-                        <span>
-                          {preview.base
-                            ? `不填时按 $${priceLabel(preview.base.input)} / $${priceLabel(preview.base.output)}（${
-                                preview.base.source === "builtin" ? "内置价目" : "公共模型库"
-                              }）`
-                            : "内置价目和公共模型库里都查不到这个模型"}
-                        </span>
-                        {preview.base && !row.input.trim() && !row.output.trim() && row.currency === "USD" && (
+            <div className="overflow-x-auto pb-1">
+              <div className="min-w-[34rem]">
+                <div className={`${PRICING_GRID} mb-1 px-1 text-xs text-l4`}>
+                  <span>模型前缀</span>
+                  <span>币种</span>
+                  <span>输入</span>
+                  <span>输出</span>
+                  <span title="命中缓存的输入；不填按输入价 1 折">缓存读</span>
+                  <span title="写入缓存的输入；不填按输入价">缓存写</span>
+                  <span />
+                </div>
+                <div className="space-y-2">
+                  {pricingRows.map((row, i) => {
+                    const update = (change: Partial<PricingRow>) => {
+                      const next = [...pricingRows];
+                      next[i] = { ...row, ...change };
+                      setPricingRows(next);
+                      markPricingDirty(true);
+                    };
+                    const input = Number(row.input);
+                    const hasInput = row.input.trim() !== "" && Number.isFinite(input);
+                    const preview = pricingPreview[row.prefix.trim()];
+                    const problem = pricingRowProblem(row);
+                    return (
+                      <div key={i}>
+                        <div className={PRICING_GRID}>
+                          <input
+                            className={`${fieldFixed} w-full`}
+                            aria-label="模型前缀"
+                            placeholder="如 kimi-k3"
+                            value={row.prefix}
+                            onChange={(e) => update({ prefix: e.target.value })}
+                          />
+                          <MenuSelect
+                            aria-label="币种"
+                            className="w-full"
+                            menuMinWidth={120}
+                            value={row.currency}
+                            onChange={(v) => update({ currency: v as PricingRow["currency"] })}
+                            options={[
+                              { value: "USD", label: "美元 $" },
+                              { value: "CNY", label: "人民币 ¥" },
+                            ]}
+                          />
+                          <input
+                            className={`${fieldFixed} w-full`}
+                            aria-label="输入价"
+                            inputMode="decimal"
+                            value={row.input}
+                            onChange={(e) => update({ input: e.target.value })}
+                          />
+                          <input
+                            className={`${fieldFixed} w-full`}
+                            aria-label="输出价"
+                            inputMode="decimal"
+                            value={row.output}
+                            onChange={(e) => update({ output: e.target.value })}
+                          />
+                          <input
+                            className={`${fieldFixed} w-full`}
+                            aria-label="缓存读价"
+                            inputMode="decimal"
+                            placeholder={hasInput ? priceLabel(input * 0.1) : "输入 1 折"}
+                            value={row.cacheRead}
+                            onChange={(e) => update({ cacheRead: e.target.value })}
+                          />
+                          <input
+                            className={`${fieldFixed} w-full`}
+                            aria-label="缓存写价"
+                            inputMode="decimal"
+                            placeholder={hasInput ? priceLabel(input) : "同输入"}
+                            value={row.cacheWrite}
+                            onChange={(e) => update({ cacheWrite: e.target.value })}
+                          />
                           <button
                             type="button"
-                            className="text-l3 underline-offset-2 hover:text-l1 hover:underline"
-                            onClick={() =>
-                              update({
-                                input: priceLabel(preview.base!.input),
-                                output: priceLabel(preview.base!.output),
-                                cacheRead: priceLabel(preview.base!.cacheRead),
-                                cacheWrite: priceLabel(preview.base!.cacheWrite),
-                              })
-                            }
+                            aria-label={`删除 ${row.prefix || "该行"}`}
+                            className="flex h-7 w-7 items-center justify-center rounded-sm text-xs text-l4 hover:bg-hover hover:text-err-text"
+                            onClick={() => {
+                              setPricingRows(pricingRows.filter((_, j) => j !== i));
+                              markPricingDirty(true);
+                            }}
                           >
-                            照这个价改
+                            <X size={13} strokeWidth={1.8} aria-hidden="true" />
                           </button>
+                        </div>
+                        {problem ? (
+                          <p className="mt-1 px-1 text-xs text-err-text">{problem}</p>
+                        ) : (
+                          preview && (
+                            <p className="mt-1 flex flex-wrap items-center gap-x-2 px-1 text-xs text-l4">
+                              <span>
+                                {preview.base
+                                  ? `不填时按 $${priceLabel(preview.base.input)} / $${priceLabel(preview.base.output)}（${
+                                      preview.base.source === "builtin" ? "内置价目" : "公共模型库"
+                                    }）`
+                                  : "内置价目和公共模型库里都查不到这个模型"}
+                              </span>
+                              {preview.base && !row.input.trim() && !row.output.trim() && row.currency === "USD" && (
+                                <button
+                                  type="button"
+                                  className="text-l3 underline-offset-2 hover:text-l1 hover:underline"
+                                  onClick={() =>
+                                    update({
+                                      input: priceLabel(preview.base!.input),
+                                      output: priceLabel(preview.base!.output),
+                                      cacheRead: priceLabel(preview.base!.cacheRead),
+                                      cacheWrite: priceLabel(preview.base!.cacheWrite),
+                                    })
+                                  }
+                                >
+                                  照这个价改
+                                </button>
+                              )}
+                              <span>·</span>
+                              <span className="min-w-0 truncate" title={preview.matched.map((m) => m.model).join("、")}>
+                                {preview.matchedCount === 0
+                                  ? "用量里还没有这个前缀的模型"
+                                  : `管到用量里 ${preview.matched
+                                      .slice(0, 3)
+                                      .map((m) => m.model)
+                                      .join("、")}${preview.matchedCount > 3 ? ` 等 ${preview.matchedCount} 个模型` : ""}`}
+                              </span>
+                              {row.currency === "CNY" && hasInput && (
+                                <>
+                                  <span>·</span>
+                                  <span>按汇率 {rate || "7.2"} 折成美元记账</span>
+                                </>
+                              )}
+                            </p>
+                          )
                         )}
-                        <span>·</span>
-                        <span className="min-w-0 truncate" title={preview.matched.map((m) => m.model).join("、")}>
-                          {preview.matchedCount === 0
-                            ? "用量里还没有这个前缀的模型"
-                            : `管到用量里 ${preview.matched
-                                .slice(0, 3)
-                                .map((m) => m.model)
-                                .join("、")}${preview.matchedCount > 3 ? ` 等 ${preview.matchedCount} 个模型` : ""}`}
-                        </span>
-                        {row.currency === "CNY" && hasInput && (
-                          <>
-                            <span>·</span>
-                            <span>按汇率 {rate || "7.2"} 折成美元记账</span>
-                          </>
-                        )}
-                      </p>
-                    )
-                  )}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            </div>
+          )}
           <button
             type="button"
             className={`${rowActionClass} mt-2`}
@@ -4015,35 +4146,34 @@ export default function SettingsPage({
       <Section id="integration" active={activeSection}>
         {/* 两件事分两节（2026-10-17）：内置 AI 功能用哪份配置 / Mesa 对各家 Agent 加的约束。
             「会话自动命名」挪到配置卡后面，紧挨它用到的「会话摘要 / 起名」槽 */}
-        <SubHeading title="内置 AI 功能" />
+        <SubHeading title="内置 AI 模型" />
         <Row
           label="AI 专用配置"
           labelTitle="同一配置的每个模型各占一条"
         >
-          <select
-            className={selectLg}
+          <MenuSelect
+            aria-label="AI 专用配置"
+            className="w-72 max-w-full"
+            menuMinWidth={280}
             value={selectedAiProfileChoice(
               settings?.aiProfileId,
               settings?.aiModel,
               profiles,
             )}
-            onChange={(e) => patchAiProfile(e.target.value)}
-          >
-            <option value="">自动（最近使用）</option>
-            {aiChoices.map((choice) => (
-              <option key={choice.value} value={choice.value}>
-                {choice.label}
-              </option>
-            ))}
-          </select>
+            onChange={patchAiProfile}
+            options={[
+              { value: "", label: "自动（最近使用）" },
+              ...aiChoices.map((choice) => ({ value: choice.value, label: choice.label })),
+            ]}
+          />
         </Row>
 
-        {/* 同权控件分级（跨页三原则 #1）：按功能的几条收进一张卡，不与上方默认行排成一堵墙 */}
+        {/* 按功能单独配置：统一单列排布，长模型名完整可读不被弹窗宽度截断 */}
         <Card title="按功能单独配置" hint="留空跟随上方「AI 专用配置」；某项想用更便宜或更强的模型时再单配">
           {AI_FN_GROUPS.map((group) => (
-            <div key={group.title} className="mt-2 first:mt-0">
-              <p className="mb-0.5 px-2 text-micro font-medium text-l4">{group.title}</p>
-              <div className="grid grid-cols-1 gap-x-8 gap-y-0.5 xl:grid-cols-2">
+            <div key={group.title} className="mt-3 first:mt-1">
+              <p className="mb-1 text-micro font-medium text-l4">{group.title}</p>
+              <div>
                 {group.rows.map((fn) => {
                   const value = selectedAiProfileChoice(
                     settings?.aiProfiles?.[fn.key],
@@ -4053,19 +4183,18 @@ export default function SettingsPage({
                   const chosen = aiChoices.find((c) => c.value === value);
                   return (
                     <CardRow key={fn.key} label={fn.label} hint={fn.hint}>
-                      <select
-                        className={`${fieldFixed} w-56 max-w-[45vw] shrink-0`}
+                      <MenuSelect
+                        aria-label={`${fn.label}所用 AI 配置`}
                         title={chosen?.label ?? "跟随默认"}
+                        className="w-64 max-w-[52vw] shrink-0"
+                        menuMinWidth={260}
                         value={value}
-                        onChange={(e) => patchAiFnProfile(fn.key, e.target.value)}
-                      >
-                        <option value="">跟随默认</option>
-                        {aiChoices.map((choice) => (
-                          <option key={choice.value} value={choice.value}>
-                            {choice.label}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(next) => patchAiFnProfile(fn.key, next)}
+                        options={[
+                          { value: "", label: "跟随默认" },
+                          ...aiChoices.map((choice) => ({ value: choice.value, label: choice.label })),
+                        ]}
+                      />
                     </CardRow>
                   );
                 })}
@@ -4238,6 +4367,9 @@ export default function SettingsPage({
             }}
           />
         </Row>
+      </Section>
+
+      <Section id="collab" active={activeSection}>
         <MobileWorkbenchCard />
         <FeishuSettingsCard />
       </Section>
@@ -4247,6 +4379,7 @@ export default function SettingsPage({
       </Section>
 
       <Section id="network" active={activeSection}>
+        <SubHeading title="代理与下载" />
         <Row
           label="出网代理"
           align="start"
@@ -4335,8 +4468,8 @@ export default function SettingsPage({
         <Row
           label="不走代理的地址"
           align="start"
-          hint="每行一条，也支持逗号分隔；留空默认本机地址"
-          labelTitle="对应 NO_PROXY。填了出网代理但此项留空时，默认 localhost,127.0.0.1,::1；保存时自动整理为标准英文逗号分隔格式"
+          hint="每行一条，也支持逗号分隔；留空默认仅跳过本机地址"
+          labelTitle="填了出网代理但此项留空时，默认跳过本机地址（localhost、127.0.0.1、::1）；保存时自动整理为标准逗号分隔格式"
           extra={
             <textarea
               className={`${fieldFixed} mt-1 h-auto min-h-24 w-full resize-y py-2 font-mono text-xs leading-5`}
@@ -4376,9 +4509,8 @@ export default function SettingsPage({
           </Row>
         )}
 
-        <SubHeading title="文献全文" />
-        {/* 学校图书馆（2026-11-08 用户拍板改成三种访问方式）：校园网 / 校外访问链接 / 出版商网站登录（CARSI）；
-            旧「登录好了 · 已登录」只是记点按钮的日期、不是真状态，与「登录入口」一并去掉 */}
+        <SubHeading title="学校图书馆与文献全文" />
+        {/* 学校图书馆三种访问方式：校园网 / 校外访问链接 / 出版商网站登录（CARSI） */}
         <Row
           label="学校图书馆"
           hint={
@@ -4390,16 +4522,17 @@ export default function SettingsPage({
           }
           labelTitle="校园网或学校 VPN：出版商按学校的网络认人，Mesa 不用设置。学校的校外访问链接：图书馆「校外访问」给的地址，下载经它转一道。出版商网站上用学校账号登录：打开文献官网，选「机构登录 → CARSI → 你的学校」，浏览器会记住一段时间。学校只提供 WebVPN 的，Mesa 没法经它自动下载，请连学校的 VPN 客户端，或在 WebVPN 里打开文献页手动下载。"
         >
-          <select
-            className={selectMd}
+          <MenuSelect
             aria-label="怎么访问学校订阅的全文"
+            className="w-64 max-w-full"
             value={instAccess}
-            onChange={(e) => void patch({ institutionalAccess: e.target.value as "campus" | "proxy" | "carsi" })}
-          >
-            <option value="campus">校园网或学校 VPN</option>
-            <option value="proxy">学校的校外访问链接</option>
-            <option value="carsi">出版商网站上用学校账号登录</option>
-          </select>
+            onChange={(next) => void patch({ institutionalAccess: next as "campus" | "proxy" | "carsi" })}
+            options={[
+              { value: "campus", label: "校园网或学校 VPN" },
+              { value: "proxy", label: "学校的校外访问链接" },
+              { value: "carsi", label: "出版商网站上用学校账号登录" },
+            ]}
+          />
           {instAccess === "carsi" && (
             <button
               type="button"
@@ -4462,139 +4595,10 @@ export default function SettingsPage({
       </Section>
 
       <Section
-        id="update"
-        active={activeSection}
-      >
-        {appUpdate ? (
-          <Card
-            title={
-              <>
-                发现新版本 <span className="text-l1">v{appUpdate.version}</span>
-                {import.meta.env?.DEV && isDevPreviewUpdate(appUpdate) && (
-                  <span className="ml-2 rounded-full bg-cta-pill px-1.5 py-0.5 align-middle text-micro font-normal text-cta-pill-text">
-                    开发预览
-                  </span>
-                )}
-              </>
-            }
-            hint={
-              import.meta.env?.DEV && isDevPreviewUpdate(appUpdate)
-                ? `当前 v${appUpdate.currentVersion} · 开发版模拟预览，不会真的下载、停终端或重启`
-                : `当前 v${appUpdate.currentVersion} · 安装完成后会自动重启，进行中的对话请先保存`
-            }
-            action={
-              <div className="flex shrink-0 items-center gap-2">
-                {import.meta.env?.DEV && isDevPreviewUpdate(appUpdate) && (
-                  <button
-                    type="button"
-                    onClick={() => void setDevUpdatePreview(false)}
-                    className={`shrink-0 ${rowActionClass}`}
-                  >
-                    退出预览
-                  </button>
-                )}
-                <button
-                  onClick={() => void installUpdate()}
-                  disabled={installing}
-                  aria-busy={installing}
-                  className={`${primaryActionClass} shrink-0 ${installing ? UPDATE_ACTION_BUSY_CLASS : ""}`}
-                >
-                  <UpdateActionContent phase={installing ? installPhase : null} />
-                </button>
-              </div>
-            }
-          >
-            {installing && installPhase && (
-              <UpdateInstallProgress
-                className="mb-2"
-                phase={installPhase}
-                downloaded={installProgress?.downloaded ?? 0}
-                total={installProgress?.total ?? null}
-              />
-            )}
-            {installError && !installing && (
-              <InlineNotice tone="err" className="mb-2">{`安装失败：${installError}`}</InlineNotice>
-            )}
-            {appUpdateError && (
-              <InlineNotice tone="err" className="mb-2">{appUpdateError}</InlineNotice>
-            )}
-            {appUpdate.body?.trim() && <UpdateNotes text={appUpdate.body.trim()} />}
-          </Card>
-        ) : (
-          <Row
-            label="检查更新"
-            hint={
-              appUpdateStatus === "error"
-                ? appUpdateError ?? appUpdateStatusHint("error")
-                : appUpdateStatus === "none"
-                  ? [
-                      appVersion ? `v${appVersion}` : "",
-                      appUpdateStatusHint("none"),
-                      appUpdateCheckedAtLabel(appUpdateCheckedAt),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : appUpdateStatusHint(appUpdateStatus)
-            }
-          >
-            {appUpdateStatus !== "dev" && (
-              <button
-                onClick={() => checkAppUpdate()}
-                disabled={appUpdateStatus === "checking" || appUpdateStatus === "idle"}
-                className={`shrink-0 ${rowActionClass}`}
-              >
-                {appUpdateStatus === "checking" || appUpdateStatus === "idle"
-                  ? "检查中…"
-                  : "重新检查"}
-              </button>
-            )}
-          </Row>
-        )}
-        {appUpdateStatus === "dev" && (
-          <>
-            <Row
-              label="预览可更新状态"
-              hint="只在开发版：模拟发现新版本，在左下角 Mesa 入口、弹出菜单、更新弹窗和本页完整预览更新提示与下载流程，不会真的下载或重启"
-            >
-              <button
-                type="button"
-                onClick={() => void setDevUpdatePreview(true)}
-                className={`shrink-0 ${rowActionClass}`}
-              >
-                开启预览
-              </button>
-            </Row>
-            <Row
-              label="预览更新进度"
-              hint="只在开发版：用模拟数据走一遍下载、安装、重启的样子，不会真的下载或重启"
-              extra={
-                updatePreview.preview && (
-                  <UpdateInstallProgress
-                    phase={updatePreview.preview.phase}
-                    downloaded={updatePreview.preview.downloaded}
-                    total={updatePreview.preview.total}
-                  />
-                )
-              }
-            >
-              <button
-                type="button"
-                onClick={updatePreview.start}
-                disabled={updatePreview.preview !== null}
-                aria-busy={updatePreview.preview !== null}
-                className={`${primaryActionClass} shrink-0 ${updatePreview.preview ? UPDATE_ACTION_BUSY_CLASS : ""}`}
-              >
-                <UpdateActionContent phase={updatePreview.preview?.phase ?? null} />
-              </button>
-            </Row>
-          </>
-        )}
-      </Section>
-
-      <Section
         id="diag"
         active={activeSection}
       >
+        <SubHeading title="排障导出" />
         <Row
           label="诊断包"
           hint={
@@ -4602,7 +4606,7 @@ export default function SettingsPage({
               ? "系统 / WebView2 / 显卡 / 输入法与运行信息，已脱敏"
               : "系统与运行信息，已脱敏"
           }
-          labelTitle="排障附件：导出后附到「反馈与提需求」里；不含环境变量"
+          labelTitle="排障附件：导出后附到「发送反馈」里；不含环境变量"
         >
           <button
             onClick={exportDiagnosticsBundle}
@@ -4615,7 +4619,7 @@ export default function SettingsPage({
         <Row
           label="生效配置快照"
           hint="Mesa 当前实际用的设置，已脱敏"
-          labelTitle="应用设置、九家 Agent 的配置清单与能力表"
+          labelTitle="应用设置、各家 Agent 的配置清单与能力表"
         >
           <button
             onClick={exportEffectiveConfig}
@@ -4625,12 +4629,13 @@ export default function SettingsPage({
             {configDumpExporting ? "正在生成…" : "导出生效配置快照"}
           </button>
         </Row>
+        <SubHeading title="运行环境" />
         <Row
           label="依赖体检"
           hint="Git / Node.js / Quarto / TeX / PDF 处理库"
           extra={
             depCheck ? (
-              <div className="rounded-sm ccode-well p-2">
+              <div className="rounded-lg border border-hairline bg-inset/45 px-3 py-2">
                 <DepStatusLine
                   label="Git"
                   item={depCheck.git}
@@ -4984,7 +4989,7 @@ export default function SettingsPage({
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-l1">遗留失效工作树</p>
                     <p className="mt-0.5 text-xs text-l4">
-                      仅识别原仓库已删除或元数据失效的孤儿隔离目录，正在使用的工作树不会被列出。
+                      仅识别原仓库已删除或已失效的隔离工作目录，正在使用的工作副本不会被列出。
                     </p>
                   </div>
                   {orphanWorktrees && orphanWorktrees.length > 0 && (
@@ -5054,9 +5059,134 @@ export default function SettingsPage({
         id="about"
         active={activeSection}
       >
-        {/* 关于页二次收拢（2026-10-17 用户「看着有点乱」）：只回答两件事——我装的是什么（身份卡）、
-            出了事找谁（反馈）。GitHub 主页与开源许可降为身份卡右侧两个轻链接；致谢与数据来源是
-            「用了谁的东西」，与第三方许可同一类，并进许可浮层；隐私压成页脚一句，全文挂悬浮 */}
+        {/* 合并「软件更新」与「关于 Mesa」：有新版时顶部直接展示升级卡与更新说明，无新版时一行检查更新，下方紧接身份卡与反馈入口 */}
+        <SubHeading title="软件更新" />
+        {appUpdate ? (
+          <Card
+            title={
+              <>
+                发现新版本 <span className="text-l1">v{appUpdate.version}</span>
+                {import.meta.env?.DEV && isDevPreviewUpdate(appUpdate) && (
+                  <span className="ml-2 rounded-full bg-cta-pill px-1.5 py-0.5 align-middle text-micro font-normal text-cta-pill-text">
+                    开发预览
+                  </span>
+                )}
+              </>
+            }
+            hint={
+              import.meta.env?.DEV && isDevPreviewUpdate(appUpdate)
+                ? `当前 v${appUpdate.currentVersion} · 开发版模拟预览，不会真的下载、停终端或重启`
+                : `当前 v${appUpdate.currentVersion} · 安装完成后会自动重启，进行中的对话请先保存`
+            }
+            action={
+              <div className="flex shrink-0 items-center gap-2">
+                {import.meta.env?.DEV && isDevPreviewUpdate(appUpdate) && (
+                  <button
+                    type="button"
+                    onClick={() => void setDevUpdatePreview(false)}
+                    className={`shrink-0 ${rowActionClass}`}
+                  >
+                    退出预览
+                  </button>
+                )}
+                <button
+                  onClick={() => void installUpdate()}
+                  disabled={installing}
+                  aria-busy={installing}
+                  className={`${primaryActionClass} shrink-0 ${installing ? UPDATE_ACTION_BUSY_CLASS : ""}`}
+                >
+                  <UpdateActionContent phase={installing ? installPhase : null} />
+                </button>
+              </div>
+            }
+          >
+            {installing && installPhase && (
+              <UpdateInstallProgress
+                className="mb-2"
+                phase={installPhase}
+                downloaded={installProgress?.downloaded ?? 0}
+                total={installProgress?.total ?? null}
+              />
+            )}
+            {installError && !installing && (
+              <InlineNotice tone="err" className="mb-2">{`安装失败：${installError}`}</InlineNotice>
+            )}
+            {appUpdateError && (
+              <InlineNotice tone="err" className="mb-2">{appUpdateError}</InlineNotice>
+            )}
+            {appUpdate.body?.trim() && <UpdateNotes text={appUpdate.body.trim()} />}
+          </Card>
+        ) : (
+          <Row
+            label="检查更新"
+            hint={
+              appUpdateStatus === "error"
+                ? appUpdateError ?? appUpdateStatusHint("error")
+                : appUpdateStatus === "none"
+                  ? [
+                      appVersion ? `v${appVersion}` : "",
+                      appUpdateStatusHint("none"),
+                      appUpdateCheckedAtLabel(appUpdateCheckedAt),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : appUpdateStatusHint(appUpdateStatus)
+            }
+          >
+            {appUpdateStatus !== "dev" && (
+              <button
+                onClick={() => checkAppUpdate()}
+                disabled={appUpdateStatus === "checking" || appUpdateStatus === "idle"}
+                className={`shrink-0 ${rowActionClass}`}
+              >
+                {appUpdateStatus === "checking" || appUpdateStatus === "idle"
+                  ? "检查中…"
+                  : "重新检查"}
+              </button>
+            )}
+          </Row>
+        )}
+        {appUpdateStatus === "dev" && (
+          <>
+            <Row
+              label="预览可更新状态"
+              hint="只在开发版：模拟发现新版本，在左下角 Mesa 入口、弹出菜单、更新弹窗和本页完整预览更新提示与下载流程，不会真的下载或重启"
+            >
+              <button
+                type="button"
+                onClick={() => void setDevUpdatePreview(true)}
+                className={`shrink-0 ${rowActionClass}`}
+              >
+                开启预览
+              </button>
+            </Row>
+            <Row
+              label="预览更新进度"
+              hint="只在开发版：用模拟数据走一遍下载、安装、重启的样子，不会真的下载或重启"
+              extra={
+                updatePreview.preview && (
+                  <UpdateInstallProgress
+                    phase={updatePreview.preview.phase}
+                    downloaded={updatePreview.preview.downloaded}
+                    total={updatePreview.preview.total}
+                  />
+                )
+              }
+            >
+              <button
+                type="button"
+                onClick={updatePreview.start}
+                disabled={updatePreview.preview !== null}
+                aria-busy={updatePreview.preview !== null}
+                className={`${primaryActionClass} shrink-0 ${updatePreview.preview ? UPDATE_ACTION_BUSY_CLASS : ""}`}
+              >
+                <UpdateActionContent phase={updatePreview.preview?.phase ?? null} />
+              </button>
+            </Row>
+          </>
+        )}
+
+        <SubHeading title="关于 Mesa" />
         <div className="ccode-well flex flex-wrap items-center gap-4 rounded-xl border border-hairline p-4">
           <img
             src={settings?.appIconStyle === "light" ? appIconLight : appIconDark}
@@ -5080,17 +5210,6 @@ export default function SettingsPage({
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1">
-            {appUpdate && (
-              <button
-                type="button"
-                className={`${rowActionClass} mr-1 shrink-0`}
-                onClick={() => setActiveSection("update")}
-              >
-                {installing
-                  ? `正在更新到 v${appUpdate.version} · ${appUpdateRailLabel(installPhase, installProgress?.downloaded ?? 0, installProgress?.total ?? null)}`
-                  : `v${appUpdate.version} 可更新 · 去安装`}
-              </button>
-            )}
             <button
               type="button"
               className={`${ghostActionClass} gap-1.5`}
@@ -5120,13 +5239,13 @@ export default function SettingsPage({
           </div>
         </div>
         <Row
-          label="反馈与提需求"
+          label="发送反馈"
           labelTitle="别贴密钥或 token。诊断包已脱敏；自己复制的终端输出可能还带着密钥，发送前留意"
         >
           <button
             type="button"
             className={secondaryActionClass}
-            onClick={() => setFeedbackOpen(true)}
+            onClick={() => (onOpenFeedback ? onOpenFeedback() : setFeedbackOpen(true))}
           >
             打开反馈表单
           </button>
@@ -5167,16 +5286,118 @@ export default function SettingsPage({
     </>
   );
 
-  const renderSectionNavItems = (compact: boolean) => (
-    <>
+  const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if ((event.key === "Enter" || event.key === "ArrowDown") && matchedSections.length > 0) {
+      event.preventDefault();
+      setActiveSection(matchedSections[0]);
+    }
+  };
+
+  const renderNavButton = (
+    compact: boolean,
+    { id, label, icon: Icon }: (typeof SETTING_NAV)[number],
+    groupHint?: string,
+  ) => (
+    <li key={id} className="min-w-0">
+      <button
+        id={`settings-nav-${id}`}
+        type="button"
+        aria-current={activeSection === id ? "page" : undefined}
+        aria-controls="settings-content"
+        onClick={() => setActiveSection(id)}
+        className={
+          compact
+            ? `relative flex h-8 min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors sm:w-full ${
+                activeSection === id
+                  ? "ccode-popover-row-active font-medium text-l1"
+                  : "text-l2 hover:bg-hover hover:text-l1"
+              }`
+            : `relative flex h-8.5 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors @min-[48rem]/pane:w-full ${
+                activeSection === id
+                  ? "bg-rail-sel font-medium text-l1"
+                  : "text-l2 hover:bg-hover hover:text-l1"
+              }`
+        }
+      >
+        {!compact && activeSection === id && (
+          <span
+            aria-hidden="true"
+            className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-nav-accent"
+          />
+        )}
+        <Icon
+          aria-hidden="true"
+          strokeWidth={1.6}
+          className={`h-4 w-4 shrink-0 ${activeSection === id ? "text-l1" : "text-l3"}`}
+        />
+        <span className="min-w-0 truncate">{label}</span>
+        {groupHint && (
+          <span className="ml-auto shrink-0 text-micro text-l4">{groupHint}</span>
+        )}
+        {!groupHint && id === "about" && appUpdate && (
+          <span
+            className={`ml-auto inline-flex shrink-0 items-center gap-1 text-micro tabular-nums ${
+              installing ? "text-cta-pill-text" : "text-ok-text"
+            }`}
+          >
+            {installing ? (
+              <LoaderCircle
+                size={11}
+                strokeWidth={2}
+                aria-hidden="true"
+                className="animate-spin motion-reduce:animate-none"
+              />
+            ) : (
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
+            )}
+            {installing
+              ? appUpdateRailLabel(
+                  installPhase,
+                  installProgress?.downloaded ?? 0,
+                  installProgress?.total ?? null,
+                )
+              : "可更新"}
+          </span>
+        )}
+      </button>
+    </li>
+  );
+
+  const renderSectionNavItems = (compact: boolean) => {
+    const searching = Boolean(sectionQuery.trim());
+    if (searching) {
+      const ranked = matchedSections
+        .map((id) => SETTING_NAV.find((nav) => nav.id === id))
+        .filter((nav): nav is (typeof SETTING_NAV)[number] => Boolean(nav));
+      return (
+        <>
+          {ranked.length > 0 ? (
+            <div className="min-w-0">
+              <p className="px-2.5 pb-1 pt-2.5 text-micro font-medium text-l4">
+                匹配分区（按相关度）
+              </p>
+              <ul className={compact ? "flex flex-wrap gap-0.5 sm:flex-col" : "flex flex-wrap gap-0.5 @min-[48rem]/pane:flex-col"}>
+                {ranked.map((nav) =>
+                  renderNavButton(
+                    compact,
+                    nav,
+                    SETTING_NAV_GROUPS.find((g) => g.id === nav.group)?.label,
+                  ),
+                )}
+              </ul>
+            </div>
+          ) : (
+            <span role="status" className="block px-2.5 pt-3 text-xs text-l4">
+              没有匹配的设置
+            </span>
+          )}
+        </>
+      );
+    }
+    return (
       <div className={compact ? "flex flex-wrap gap-x-5 sm:flex-col" : "flex flex-wrap gap-x-6 @min-[48rem]/pane:flex-col"}>
-        {([
-          { id: "basic", label: "常用" },
-          { id: "management", label: "管理" },
-        ] as const).map((group) => {
-          const items = SETTING_NAV.filter(
-            (nav) => nav.group === group.id && matchedSections.includes(nav.id),
-          );
+        {SETTING_NAV_GROUPS.map((group) => {
+          const items = SETTING_NAV.filter((nav) => nav.group === group.id);
           if (items.length === 0) return null;
           return (
             <div key={group.id} className="min-w-0">
@@ -5184,7 +5405,7 @@ export default function SettingsPage({
                 id={`settings-group-${group.id}`}
                 className={
                   compact
-                    ? "px-2.5 pb-1 pt-3 text-micro font-medium tracking-[0.02em] text-l4"
+                    ? "px-2.5 pb-1 pt-2.5 text-micro font-medium tracking-[0.02em] text-l4"
                     : "px-2.5 pb-1.5 pt-3 text-micro font-medium text-l4 @min-[48rem]/pane:pt-3.5"
                 }
               >
@@ -5194,80 +5415,14 @@ export default function SettingsPage({
                 aria-labelledby={`settings-group-${group.id}`}
                 className={compact ? "flex flex-wrap gap-0.5 sm:flex-col" : "flex flex-wrap gap-0.5 @min-[48rem]/pane:flex-col"}
               >
-                {items.map(({ id, label, icon: Icon }) => (
-                  <li key={id} className="min-w-0">
-                    <button
-                      id={`settings-nav-${id}`}
-                      type="button"
-                      aria-current={activeSection === id ? "page" : undefined}
-                      aria-controls="settings-content"
-                      onClick={() => setActiveSection(id)}
-                      className={
-                        compact
-                          ? `relative flex h-8 min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors sm:w-full ${
-                              activeSection === id
-                                ? "ccode-popover-row-active font-medium text-l1"
-                                : "text-l2 hover:bg-hover hover:text-l1"
-                            }`
-                          : `relative flex h-8.5 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors @min-[48rem]/pane:w-full ${
-                              activeSection === id
-                                ? "bg-rail-sel font-medium text-l1"
-                                : "text-l2 hover:bg-hover hover:text-l1"
-                            }`
-                      }
-                    >
-                      {!compact && activeSection === id && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-nav-accent"
-                        />
-                      )}
-                      <Icon
-                        aria-hidden="true"
-                        strokeWidth={1.6}
-                        className={`h-4 w-4 shrink-0 ${activeSection === id ? "text-l1" : "text-l3"}`}
-                      />
-                      <span className="min-w-0 truncate">{label}</span>
-                      {id === "update" && appUpdate && (
-                        <span
-                          className={`ml-auto inline-flex shrink-0 items-center gap-1 text-micro tabular-nums ${
-                            installing ? "text-cta-pill-text" : "text-ok-text"
-                          }`}
-                        >
-                          {installing ? (
-                            <LoaderCircle
-                              size={11}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                              className="animate-spin motion-reduce:animate-none"
-                            />
-                          ) : (
-                            <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
-                          )}
-                          {installing
-                            ? appUpdateRailLabel(
-                                installPhase,
-                                installProgress?.downloaded ?? 0,
-                                installProgress?.total ?? null,
-                              )
-                            : "可更新"}
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                ))}
+                {items.map((nav) => renderNavButton(compact, nav))}
               </ul>
             </div>
           );
         })}
       </div>
-      {sectionQuery.trim() && matchedSections.length === 0 && (
-        <span role="status" className="block px-2.5 pt-3 text-xs text-l4">
-          没有匹配的设置
-        </span>
-      )}
-    </>
-  );
+    );
+  };
 
   // 2026-12-04 聊天层悬浮设置大窗：左搜索+分区+底部反馈与版本，右粘性标题说明+×关闭+独立画布滚动区
   if (mode === "modal") {
@@ -5278,6 +5433,7 @@ export default function SettingsPage({
             <PaneSearch
               value={sectionQuery}
               onChange={setSectionQuery}
+              onKeyDown={onSearchKeyDown}
               placeholder="找设置…"
               label="搜索设置"
             />
@@ -5305,7 +5461,7 @@ export default function SettingsPage({
               {appUpdate ? (
                 <button
                   type="button"
-                  onClick={() => setActiveSection("update")}
+                  onClick={() => setActiveSection("about")}
                   title={
                     installing
                       ? `正在更新到 v${appUpdate.version}`
@@ -5381,13 +5537,14 @@ export default function SettingsPage({
   // 独立整页形态（单测与回退兼容）
   return (
     <PageFrame width="wide">
-      <PageHeader title="设置" meta="外观、终端、AI 与应用管理" />
+      <PageHeader title="设置" meta="外观、聊天、宠物、AI 与系统管理" />
       <PaneSplit>
         <PaneNav inline storageKey="ccode.settings.navWidth" label="调整设置分区栏宽度" defaultWidth={200} minWidth={168} maxWidth={320}>
           <nav aria-label="设置分区" className="rounded-xl bg-rail2/65 p-1.5 pb-3">
             <PaneSearch
               value={sectionQuery}
               onChange={setSectionQuery}
+              onKeyDown={onSearchKeyDown}
               placeholder="找设置…"
               label="搜索设置"
               className="mb-1 @max-[48rem]/pane:max-w-80"
