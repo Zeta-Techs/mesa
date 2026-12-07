@@ -7,7 +7,9 @@ import {
   ArrowUp,
   AtSign,
   BookmarkPlus,
+  History,
   KeyRound,
+  Loader2,
   Maximize2,
   Minimize2,
   MessagesSquare,
@@ -21,7 +23,18 @@ import {
   X,
   Quote,
 } from "lucide-react";
-import type { McpServerDto, SkillDto } from "../types";
+import type { ConversationPageDto, McpServerDto, SessionMetaDto, SkillDto } from "../types";
+import { IS_WINDOWS } from "../hotkeys";
+import { sessionDisplayTitle } from "../quick-chat";
+import {
+  extractSessionExcerpt,
+  formatSessionMentionsContext,
+  matchSessionMentions,
+  MAX_LINKED_SESSIONS,
+  removeMentionToken,
+  sessionRefKey,
+  type LinkedSessionRef,
+} from "../session-mention";
 import type { SearchResultDto } from "./FileTree";
 import {
   applyMention,
@@ -240,6 +253,7 @@ function AddMenu({
   capturingScreen = false,
   onInjectSecret,
   onMention,
+  onMentionSession,
   onPhone,
   prompts,
   onPrompt,
@@ -264,6 +278,8 @@ function AddMenu({
   /** 「注入临时口令」：防泄露口令输入弹层，明文不进对话记录 */
   onInjectSecret: () => void;
   onMention: () => void;
+  /** 「引用历史对话」：在输入框补入 @ 并拉起历史对话检索 */
+  onMentionSession: () => void;
   /** 「从手机添加」：扫码传照片 / 文件 / 一句话，收到的直接附到这个输入框 */
   onPhone: () => void;
   /** 常用提示词（2026-10-30）：点名字填进输入框；canSavePrompt = 输入框里有字，可「存成提示词」 */
@@ -381,6 +397,21 @@ function AddMenu({
               >
                 <AtSign size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
                 引用项目文件
+                <span className="ml-auto font-mono text-micro text-l4">@</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                className={row}
+                title="引用另一条历史对话的结论作为本次背景，也可以直接打 @ 搜标题"
+                onClick={() => {
+                  setOpen(false);
+                  onMentionSession();
+                }}
+              >
+                <History size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                引用历史对话
                 <span className="ml-auto font-mono text-micro text-l4">@</span>
               </button>
             </li>
@@ -982,6 +1013,7 @@ export default function ChatComposer({
     }
     attachmentsRef.current.forEach(dropUrl);
     setAttachments([]);
+    setLinkedSessions([]);
     setViewing(null);
     setQuoteUnavailable(false);
     setError(null);
@@ -1236,37 +1268,50 @@ export default function ChatComposer({
     }
   }
 
-  // ---- @ 引用项目文件 ----
-  // 面板只为亲手刚打的 @ 弹（2026-10-28）：打 @ 立刻列最近改过的文件，接着打字就地搜；
+  // ---- @ 引用项目文件 & 引用历史对话 ----
+  // 面板只为亲手刚打的 @ 弹（2026-10-28）：打 @ 立刻列最近改过的文件与近期对话，接着打字同时搜文件与旧对话；
   // 打空格、Esc、删掉 @、光标离开即收起；搜不到就不露面板、不拦 Enter——「@张三」「@所有人」照常发
+  const allSessions = useAppStore((s) => s.sessions);
+  const [linkedSessions, setLinkedSessions] = useState<LinkedSessionRef[]>([]);
+  const linkedSessionsRef = useRef(linkedSessions);
+  linkedSessionsRef.current = linkedSessions;
+  const currentSessionId = draftKey?.startsWith("session:") ? draftKey.slice(8) : null;
+
   const [caret, setCaret] = useState(0);
   const [mentionArmed, setMentionArmed] = useState<number | null>(null);
-  const mention = cwd ? armedMentionAt(value, caret, mentionArmed) : null;
+  const mention = armedMentionAt(value, caret, mentionArmed);
   const mentionGone = mention === null;
   useEffect(() => {
     if (mentionGone && mentionArmed !== null) setMentionArmed(null);
   }, [mentionGone, mentionArmed]);
-  type MentionHit = { path: string; name: string; rel: string; isDir: boolean };
+  type FileMentionHit = { kind: "file"; path: string; name: string; rel: string; isDir: boolean };
+  type SessionMentionHit = { kind: "session"; session: SessionMetaDto; title: string; projectLabel: string };
+  type MentionHit = FileMentionHit | SessionMentionHit;
   // 结果记着答的是哪个查询：输入法一次上屏「张三」时，旧查询的列表不能被 Enter 选中
-  const [mentionResult, setMentionResult] = useState<{ query: string; hits: MentionHit[] } | null>(null);
+  const [mentionResult, setMentionResult] = useState<{ query: string; hits: FileMentionHit[] } | null>(null);
   const [mentionIdx, setMentionIdx] = useState(0);
   const mentionQuery = mention?.query ?? null;
-  const mentionHits = mentionResult && mentionResult.query === mentionQuery ? mentionResult.hits : [];
+  const fileMentionHits = mentionResult && mentionResult.query === mentionQuery ? mentionResult.hits : [];
+  useEffect(() => {
+    if (mentionQuery !== null && allSessions.length === 0) {
+      void useAppStore.getState().loadSessions();
+    }
+  }, [mentionQuery, allSessions.length]);
   useEffect(() => {
     if (mentionQuery === null || !cwd) {
       setMentionResult(null);
       return;
     }
     let stale = false;
-    const settle = (hits: MentionHit[]) => {
+    const settle = (hits: FileMentionHit[]) => {
       if (stale) return;
-      setMentionResult({ query: mentionQuery, hits: hits.slice(0, 8) });
+      setMentionResult({ query: mentionQuery, hits: hits.slice(0, 6) });
       setMentionIdx(0);
     };
     // 只打了 @：列最近改过的文件（同「＋ → 引用项目文件」弹层），不等防抖
     if (!mentionQuery) {
       invoke<{ path: string; name: string; rel: string }[]>("list_recent_files", { root: cwd })
-        .then((files) => settle(files.map((f) => ({ ...f, isDir: false }))))
+        .then((files) => settle(files.map((f) => ({ kind: "file", ...f, isDir: false }))))
         .catch(() => settle([]));
       return () => {
         stale = true;
@@ -1274,7 +1319,7 @@ export default function ChatComposer({
     }
     const t = window.setTimeout(() => {
       invoke<SearchResultDto[]>("search_files", { root: cwd, query: mentionQuery, showHidden: false })
-        .then(settle)
+        .then((list) => settle(list.map((f) => ({ kind: "file", ...f }))))
         .catch(() => settle([]));
     }, 150);
     return () => {
@@ -1282,8 +1327,99 @@ export default function ChatComposer({
       window.clearTimeout(t);
     };
   }, [mentionQuery, cwd]);
+
+  const linkedKeySet = new Set(linkedSessions.map((x) => x.key));
+  const sessionMentionHits: SessionMentionHit[] =
+    mentionQuery !== null && linkedSessions.length < MAX_LINKED_SESSIONS
+      ? matchSessionMentions(allSessions, mentionQuery, {
+          cwd,
+          excludeSessionId: currentSessionId,
+          excludeKeys: linkedKeySet,
+          isWindows: IS_WINDOWS,
+          limit: mentionQuery ? 5 : 3,
+        }).map((s) => ({
+          kind: "session",
+          session: s,
+          title: sessionDisplayTitle(s),
+          projectLabel: (s.projectPath || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "",
+        }))
+      : [];
+  const mentionHits: MentionHit[] = [...fileMentionHits, ...sessionMentionHits];
+
+  async function fetchSessionExcerpt(s: Pick<SessionMetaDto, "agent" | "filePath" | "summary">): Promise<string> {
+    try {
+      const page = await invoke<ConversationPageDto>("get_session_conversation_page", {
+        agent: s.agent,
+        filePath: s.filePath,
+        before: null,
+        around: null,
+      });
+      const excerpt = extractSessionExcerpt(page.messages ?? []);
+      if (excerpt) return excerpt;
+    } catch {
+      /* 回退到会话摘要 */
+    }
+    return (s.summary ?? "").trim();
+  }
+
+  function attachSessionMention(s: SessionMetaDto) {
+    const key = sessionRefKey(s.agent, s.sessionId);
+    if (linkedSessionsRef.current.some((x) => x.key === key)) return;
+    if (linkedSessionsRef.current.length >= MAX_LINKED_SESSIONS) return;
+    const item: LinkedSessionRef = {
+      key,
+      agent: s.agent,
+      sessionId: s.sessionId,
+      title: sessionDisplayTitle(s),
+      filePath: s.filePath,
+      projectLabel: (s.projectPath || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "",
+      excerpt: s.summary?.trim() || null,
+      loading: true,
+    };
+    setLinkedSessions((cur) => (cur.some((x) => x.key === key) ? cur : [...cur, item]));
+    void fetchSessionExcerpt(s).then((excerpt) => {
+      setLinkedSessions((cur) =>
+        cur.map((x) => (x.key === key ? { ...x, excerpt: excerpt || x.excerpt, loading: false } : x)),
+      );
+    });
+  }
+
+  function armSessionMentionFromMenu() {
+    if (allSessions.length === 0) void useAppStore.getState().loadSessions();
+    const el = ref.current;
+    const pos = el?.selectionStart ?? value.length;
+    const before = value.slice(0, pos);
+    const after = value.slice(pos);
+    const pad = before.length > 0 && !/\s$/.test(before) ? " " : "";
+    const atPos = before.length + pad.length;
+    const next = `${before}${pad}@${after}`;
+    setValue(next);
+    setCaret(atPos + 1);
+    setMentionArmed(atPos);
+    requestAnimationFrame(() => {
+      const box = ref.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(atPos + 1, atPos + 1);
+    });
+  }
+
   function pickMention(hit: MentionHit) {
     if (!mention) return;
+    if (hit.kind === "session") {
+      const next = removeMentionToken(value, caret, mention);
+      setMentionArmed(null);
+      setValue(next.value);
+      setCaret(next.caret);
+      attachSessionMention(hit.session);
+      requestAnimationFrame(() => {
+        const el = ref.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(next.caret, next.caret);
+      });
+      return;
+    }
     const next = applyMention(value, caret, mention, hit.rel.replace(/\\/g, "/"));
     setMentionArmed(null);
     setValue(next.value);
@@ -1441,15 +1577,33 @@ export default function ChatComposer({
         setError(`生成标注图失败：${String(reason)}`);
         return;
       }
+      // 跨会话引用：若有尚在加载摘要的历史对话，发送前拉取完已脱敏的最近问答并置前注入
+      const currentLinked = linkedSessionsRef.current;
+      let sessionCtx = "";
+      if (currentLinked.length > 0 && !raw) {
+        const resolved = await Promise.all(
+          currentLinked.map(async (item) => {
+            if (!item.loading && item.excerpt) return item;
+            const excerpt = await fetchSessionExcerpt({
+              agent: item.agent,
+              filePath: item.filePath,
+              summary: item.excerpt,
+            });
+            return { ...item, excerpt: excerpt || item.excerpt };
+          }),
+        );
+        sessionCtx = formatSessionMentionsContext(resolved);
+      }
       // 图片附件按绝对路径追加在正文后（一行一个）：路径文本是九家 CLI 通吃的图片输入方式，
       // 会话文件记下这行路径，回放/聊天层据此渲染内嵌图片卡
-      const joined = [quote ? quotePayload(quote, text) : text, ...paths].filter(Boolean).join("\n");
+      const joined = [sessionCtx, quote ? quotePayload(quote, text) : text, ...paths].filter(Boolean).join("\n");
       const payload = imageHead ? `${imageHead}\n${joined}` : joined;
       // 先清空再发：写进终端要等 CLI 能收键、多行正文粘进去后还要等 0.65 秒才按提交，原先等发完才清空，
       // 字在框里停一下才走（2026-10-25 用户：不够丝滑）。发失败再放回去——人这时已经接着打了字就不覆盖
-      const sent = { value, attachments: attachmentsRef.current, quote };
+      const sent = { value, attachments: attachmentsRef.current, quote, linkedSessions: currentLinked };
       setValue("");
       setQuote(null);
+      setLinkedSessions([]);
       setSlashDismissed(false);
       setViewing(null);
       setAttachments([]);
@@ -1463,6 +1617,7 @@ export default function ChatComposer({
         setValue((cur) => (cur === "" ? sent.value : cur));
         setAttachments((cur) => (cur.length === 0 ? sent.attachments : cur));
         setQuote((cur) => cur ?? sent.quote);
+        setLinkedSessions((cur) => (cur.length === 0 ? sent.linkedSessions : cur));
         return;
       }
       clearComposerDraft(draftKey);
@@ -1741,7 +1896,7 @@ export default function ChatComposer({
               </p>
             </div>
           )}
-          {/* @ 引用项目文件：刚打的 @ 列最近改过的文件，接着打字在工作目录里搜（search_files）；
+          {/* @ 引用项目文件 & 引用历史对话：刚打的 @ 列最近改过的文件与近期对话，接着打字同步检索；
               搜不到不露面板，免得「@张三」也弹 */}
           {mention && mentionHits.length > 0 && (
             <div
@@ -1749,29 +1904,84 @@ export default function ChatComposer({
                 narrow ? "top-full mt-2" : "bottom-full mb-2"
               }`}
             >
-              <div className="max-h-[min(17rem,40vh)] overflow-y-auto p-1.5">
-                {mention.query === "" && (
-                  <p className="px-2.5 pb-0.5 text-micro text-l4">最近改过的文件 · 接着打字搜整个文件夹</p>
+              <div className="max-h-[min(19rem,42vh)] overflow-y-auto p-1.5">
+                {fileMentionHits.length > 0 && (
+                  <p className="px-2.5 pb-0.5 text-micro text-l4">
+                    {mention.query === "" ? "最近改过的文件" : "项目文件"}
+                  </p>
                 )}
-                {mentionHits.map((h, i) => (
-                  <button
-                    key={h.path}
-                    type="button"
-                    onMouseEnter={() => setMentionIdx(i)}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => pickMention(h)}
-                    className={`flex w-full items-baseline gap-2 rounded-md px-2.5 py-1.5 text-left text-xs ${
-                      i === mentionIdx ? "bg-hover text-l1" : "text-l2"
-                    }`}
-                  >
-                    <span className="shrink-0">{h.name}{h.isDir ? "/" : ""}</span>
-                    <span className="min-w-0 truncate font-mono text-micro text-l4">{h.rel}</span>
-                  </button>
-                ))}
+                {mentionHits.map((h, i) => {
+                  const firstSession = h.kind === "session" && i === fileMentionHits.length;
+                  return (
+                    <div key={h.kind === "file" ? `f:${h.path}` : `s:${h.session.agent}:${h.session.sessionId}`}>
+                      {firstSession && (
+                        <p
+                          className={`px-2.5 pb-0.5 text-micro text-l4 ${
+                            fileMentionHits.length > 0 ? "mt-1 border-t border-hairline pt-1.5" : ""
+                          }`}
+                        >
+                          历史对话（带入结论上下文）
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onMouseEnter={() => setMentionIdx(i)}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => pickMention(h)}
+                        className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs ${
+                          i === mentionIdx ? "bg-hover text-l1" : "text-l2"
+                        }`}
+                      >
+                        {h.kind === "file" ? (
+                          <>
+                            <span className="shrink-0">{h.name}{h.isDir ? "/" : ""}</span>
+                            <span className="min-w-0 truncate font-mono text-micro text-l4">{h.rel}</span>
+                          </>
+                        ) : (
+                          <>
+                            <History size={12.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                            <span className="min-w-0 flex-1 truncate">{h.title}</span>
+                            {h.projectLabel && (
+                              <span className="shrink-0 font-mono text-micro text-l4">{h.projectLabel}</span>
+                            )}
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
               <p className="border-t border-hairline px-3 py-1.5 text-micro text-l4">
-                Enter 选中 · 空格或 Esc 当普通 @ · 引用的是相对路径，AI 会自己去读
+                Enter 选中 · 空格或 Esc 当普通 @ · 文件引路径，历史对话自动带入结论摘要
               </p>
+            </div>
+          )}
+          {/* 引用的历史对话芯片条（发送时自动附带已脱敏的最近结论摘要） */}
+          {linkedSessions.length > 0 && (
+            <div className="relative flex flex-wrap items-center gap-1.5 px-3 pt-2.5">
+              {linkedSessions.map((item) => (
+                <span
+                  key={item.key}
+                  data-testid="linked-session-chip"
+                  title={item.excerpt ? `将带入摘要：\n${item.excerpt}` : "正在读取历史对话摘要…"}
+                  className="inline-flex max-w-[16rem] items-center gap-1.5 rounded-md border border-hairline bg-strip/80 py-0.5 pl-2 pr-1 text-micro text-l2"
+                >
+                  {item.loading ? (
+                    <Loader2 size={11} strokeWidth={2} aria-hidden="true" className="shrink-0 animate-spin text-l4" />
+                  ) : (
+                    <History size={11} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                  )}
+                  <span className="min-w-0 truncate">{item.title}</span>
+                  <button
+                    type="button"
+                    aria-label={`移除引用对话 ${item.title}`}
+                    onClick={() => setLinkedSessions((cur) => cur.filter((x) => x.key !== item.key))}
+                    className="flex size-4 shrink-0 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
+                  >
+                    <X size={10.5} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
             </div>
           )}
           {/* 从手机添加：弹层收起后接收照常，这一行可展开或停止（30 分钟没新东西自动停） */}
@@ -1934,6 +2144,7 @@ export default function ChatComposer({
               capturingScreen={capturingScreen}
               onInjectSecret={() => setSecretModalOpen(true)}
               onMention={() => setProjectPickOpen(true)}
+              onMentionSession={armSessionMentionFromMenu}
               onPhone={openPhoneDrop}
               prompts={prompts}
               onPrompt={(p) => insertPrompt(p, false)}
