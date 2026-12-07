@@ -318,6 +318,19 @@ fn cli_installed_for(agent: &str) -> bool {
         .is_some()
 }
 
+/// 连接能否走内置直连只读代理（普通 API / 网关，免 CLI 冷启动、不限 4 家 CLI）
+fn profile_direct_readonly_eligible(p: &Profile, model: Option<&str>) -> bool {
+    crate::direct_llm::target_from_profile(p, model, None, false)
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+fn can_readonly_inspect(p: &Profile, model: Option<&str>) -> bool {
+    profile_direct_readonly_eligible(p, model)
+        || (is_native_inspect_agent(&p.agent) && cli_installed_for(&p.agent))
+}
+
 /// 在同家 Agent 里挑一条可用连接（显式 profile_id 优先，否则未停用的同家最近连接）
 pub(crate) fn pick_same_agent_profile<'a>(
     profiles: &'a [Profile],
@@ -725,8 +738,8 @@ fn execute_aside_inner(
         )
         .ok_or_else(|| "还没读到这段对话的记录：先发一句再问".to_string())?;
 
-        // 选的是原生只读 4 家且目录有效：走进程级只读查看工作区
-        if is_native_inspect_agent(&ov_prof.agent) && cli_installed_for(&ov_prof.agent) {
+        // 选的是支持只读查看（直连只读引擎或原生只读 4 家）且目录有效：走只读查看工作区
+        if can_readonly_inspect(&ov_prof, ov_model.as_deref()) {
             if let Some(cwd) = cwd_path.as_deref() {
                 let same_agent = ov_prof.agent == req.agent;
                 let prompt = crate::sessions::redact_sensitive_text(&if same_agent {
@@ -787,16 +800,16 @@ fn execute_aside_inner(
         });
     }
 
-    // 路径 1：原会话属于原生只读 4 家，且工作目录存在、同家连接与 CLI 均可用
-    if is_native_inspect_agent(&req.agent) && cli_installed_for(&req.agent) {
-        if let (Some(cwd), Some(same_prof)) = (
-            cwd_path.as_deref(),
-            pick_same_agent_profile(&profiles, &req.agent, req.profile_id.as_deref(), &hidden),
-        ) {
-            let same_prof = same_prof.clone();
-            let model = infer_session_model(&req.agent, session_id, req.model.as_deref());
-            let used_model = model.clone().or_else(|| same_prof.models.first().cloned());
-            if req.agent == "claude-code" {
+    // 路径 1：同家连接可用且支持只读查看（内置直连只读代理或原生只读 4 家 CLI）且工作目录存在
+    if let (Some(cwd), Some(same_prof)) = (
+        cwd_path.as_deref(),
+        pick_same_agent_profile(&profiles, &req.agent, req.profile_id.as_deref(), &hidden),
+    ) {
+        let same_prof = same_prof.clone();
+        let model = infer_session_model(&req.agent, session_id, req.model.as_deref());
+        let used_model = model.clone().or_else(|| same_prof.models.first().cloned());
+        if can_readonly_inspect(&same_prof, model.as_deref()) {
+            if req.agent == "claude-code" && cli_installed_for("claude-code") {
                 if let Some(sid) = session_id {
                     let prompt = crate::sessions::redact_sensitive_text(&fork_prompt_with_history(
                         &question,
@@ -826,7 +839,7 @@ fn execute_aside_inner(
                     });
                 }
             }
-            // Codex / Kimi / Grok（或刚发完第一句尚未拿到 session_id 的 Claude Code）：同家记忆副本只读回答
+            // 同家记忆副本只读回答（API 连接走 0 冷启动内置只读引擎；官方账号走 CLI）
             if let Some(transcript) = resolve_transcript(
                 &req.agent,
                 session_id,
@@ -880,6 +893,58 @@ fn execute_aside_inner(
         .as_ref()
         .and_then(|m| m.get("project-assistant").map(String::as_str));
 
+    // 路径 2a-直连：项目助手或全局默认指定了直连网关（gw:*）时直接走内置只读引擎/纯文本直连
+    if let Some(gw_target) = crate::ai::resolve_direct_gateway_choice(
+        &settings,
+        None,
+        None,
+        Some("project-assistant"),
+        req_effort.as_deref(),
+        false,
+    )? {
+        let can_read = cwd_path.is_some();
+        let prompt = crate::sessions::redact_sensitive_text(&delegate_prompt(
+            &req.agent,
+            &transcript,
+            &question,
+            &req.history,
+            can_read,
+        ));
+        let raw = if let Some(cwd) = cwd_path.as_deref() {
+            crate::ai::ai_inspect_readonly(
+                profiles.clone(),
+                Some(gw_target.source_id.clone()),
+                Some(gw_target.model.clone()),
+                cwd,
+                &[],
+                prompt,
+                req_effort,
+                on_line,
+                Some(&mut cost),
+                &[],
+            )?
+        } else {
+            crate::ai::ai_prompt_impl_full(
+                profiles.clone(),
+                Some(gw_target.source_id.clone()),
+                Some(gw_target.model.clone()),
+                Some("project-assistant"),
+                prompt,
+                req_effort,
+                on_line,
+                Some(&mut cost),
+            )?
+        };
+        return Ok(AsideAnswerDto {
+            text: crate::sessions::redact_sensitive_text(raw.trim()),
+            how: if can_read { "delegate" } else { "text" }.into(),
+            cost_usd: cost,
+            responder_agent: Some(gw_target.usage_agent),
+            responder_profile: Some(gw_target.display_name),
+            responder_model: Some(gw_target.model),
+        });
+    }
+
     // 路径 2a：优先借项目助手 / 全局默认 / 本机可用的只读 4 家连接，保留只读查看项目文件能力
     if let (Some(cwd), Some((delegate, del_model))) = (
         cwd_path.as_deref(),
@@ -909,7 +974,7 @@ fn execute_aside_inner(
             cwd,
             &[],
             prompt,
-            None,
+            req_effort,
             on_line,
             Some(&mut cost),
             &[],
@@ -963,7 +1028,7 @@ fn execute_aside_inner(
         text_model,
         Some("project-assistant"),
         prompt,
-        None,
+        req_effort,
         on_line,
         Some(&mut cost),
     )?;
@@ -1000,7 +1065,7 @@ fn execute_aside_standalone(
             .filter(|s| !s.is_empty())
             .map(str::to_string);
         let used_model = ov_model.clone().or_else(|| ov_prof.models.first().cloned());
-        if is_native_inspect_agent(&ov_prof.agent) && cli_installed_for(&ov_prof.agent) {
+        if can_readonly_inspect(&ov_prof, ov_model.as_deref()) {
             if let Some(cwd) = cwd_path {
                 let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
                     question,
@@ -1054,15 +1119,15 @@ fn execute_aside_standalone(
         });
     }
 
-    // 路径 1：同家原生只读 Agent 可用且工作目录存在
-    if is_native_inspect_agent(&req.agent) && cli_installed_for(&req.agent) {
-        if let (Some(cwd), Some(same_prof)) = (
-            cwd_path,
-            pick_same_agent_profile(&profiles, &req.agent, req.profile_id.as_deref(), hidden),
-        ) {
-            let same_prof = same_prof.clone();
-            let model = infer_session_model(&req.agent, session_id, req.model.as_deref());
-            let used_model = model.clone().or_else(|| same_prof.models.first().cloned());
+    // 路径 1：同家连接支持只读查看（直连引擎或原生只读 4 家）且工作目录存在
+    if let (Some(cwd), Some(same_prof)) = (
+        cwd_path,
+        pick_same_agent_profile(&profiles, &req.agent, req.profile_id.as_deref(), hidden),
+    ) {
+        let same_prof = same_prof.clone();
+        let model = infer_session_model(&req.agent, session_id, req.model.as_deref());
+        let used_model = model.clone().or_else(|| same_prof.models.first().cloned());
+        if can_readonly_inspect(&same_prof, model.as_deref()) {
             let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
                 question,
                 &req.history,
@@ -1100,6 +1165,56 @@ fn execute_aside_standalone(
         .as_ref()
         .and_then(|m| m.get("project-assistant").map(String::as_str));
 
+    // 路径 2a-直连：项目助手或全局默认指定了直连网关（gw:*）时直接走内置只读引擎/纯文本直连
+    if let Some(gw_target) = crate::ai::resolve_direct_gateway_choice(
+        &settings,
+        None,
+        None,
+        Some("project-assistant"),
+        req_effort.as_deref(),
+        false,
+    )? {
+        let can_read = cwd_path.is_some();
+        let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
+            question,
+            &req.history,
+            can_read,
+        ));
+        let raw = if let Some(cwd) = cwd_path {
+            crate::ai::ai_inspect_readonly(
+                profiles,
+                Some(gw_target.source_id.clone()),
+                Some(gw_target.model.clone()),
+                cwd,
+                &[],
+                prompt,
+                req_effort,
+                on_line,
+                Some(&mut cost),
+                &[],
+            )?
+        } else {
+            crate::ai::ai_prompt_impl_full(
+                profiles,
+                Some(gw_target.source_id.clone()),
+                Some(gw_target.model.clone()),
+                Some("project-assistant"),
+                prompt,
+                req_effort,
+                on_line,
+                Some(&mut cost),
+            )?
+        };
+        return Ok(AsideAnswerDto {
+            text: crate::sessions::redact_sensitive_text(raw.trim()),
+            how: "standalone".into(),
+            cost_usd: cost,
+            responder_agent: Some(gw_target.usage_agent),
+            responder_profile: Some(gw_target.display_name),
+            responder_model: Some(gw_target.model),
+        });
+    }
+
     // 路径 2a：借项目助手 / 全局默认 / 本机可用的原生只读 4 家查看工作区回答
     if let (Some(cwd), Some((delegate, del_model))) = (
         cwd_path,
@@ -1127,7 +1242,7 @@ fn execute_aside_standalone(
             cwd,
             &[],
             prompt,
-            None,
+            req_effort,
             on_line,
             Some(&mut cost),
             &[],
@@ -1179,7 +1294,7 @@ fn execute_aside_standalone(
         text_model,
         Some("project-assistant"),
         prompt,
-        None,
+        req_effort,
         on_line,
         Some(&mut cost),
     )?;

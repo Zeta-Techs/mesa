@@ -2401,8 +2401,11 @@ fn execute_one(id: &str, mut ctx: RunContext) -> RunDonePayload {
         let profiles = crate::profiles::ProfileStore::new()?.list()?;
         // 日程的显式连接失效必须停止，不得在无人确认时换供应商/认证出站。
         let cur_settings = crate::settings::read_current_checked()?;
-        let dedicated_model = cur_settings.ai_model.clone();
-        let dedicated = cur_settings.ai_profile_id.clone();
+        let dedicated = cur_settings
+            .ai_profile_id
+            .clone()
+            .filter(|id| !id.starts_with(crate::direct_llm::DIRECT_GATEWAY_PREFIX));
+        let dedicated_model = dedicated.as_ref().and_then(|_| cur_settings.ai_model.clone());
         let hidden: std::collections::HashSet<String> = cur_settings
             .hidden_profiles
             .unwrap_or_default()
@@ -4616,7 +4619,9 @@ fn sanitize_watch_skill_name(raw: &str) -> String {
 fn schedule_run_profile(pinned: Option<String>) -> Result<crate::profiles::Profile, String> {
     let profiles = crate::profiles::ProfileStore::new()?.list()?;
     let cur_settings = crate::settings::read_current_checked()?;
-    let dedicated = cur_settings.ai_profile_id;
+    let dedicated = cur_settings
+        .ai_profile_id
+        .filter(|id| !id.starts_with(crate::direct_llm::DIRECT_GATEWAY_PREFIX));
     let hidden: HashSet<String> = cur_settings
         .hidden_profiles
         .unwrap_or_default()

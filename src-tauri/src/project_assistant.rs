@@ -814,6 +814,7 @@ fn save_session_state(
 fn clear_session_state(project_root: &str) {
     if let Ok(dir) = project_dir(project_root) {
         let _ = fs::remove_file(dir.join(SESSION_FILE));
+        crate::direct_agent::clear_direct_history(&dir);
     }
 }
 
@@ -1141,11 +1142,14 @@ pub(crate) fn chat_sync(
         .as_ref()
         .and_then(|s| s.ai_profiles.as_ref())
         .and_then(|m| m.get("project-assistant").cloned());
+    let strip_gw = |opt: Option<String>| {
+        opt.filter(|v| !v.trim().is_empty() && !v.starts_with(crate::direct_llm::DIRECT_GATEWAY_PREFIX))
+    };
     let resolved_profile = crate::ai::resolve_profile_from(
         profiles.clone(),
-        profile_id.clone().filter(|v| !v.trim().is_empty()),
-        fn_profile,
-        settings.as_ref().and_then(|s| s.ai_profile_id.clone()),
+        strip_gw(profile_id.clone()),
+        strip_gw(fn_profile.clone()),
+        strip_gw(settings.as_ref().and_then(|s| s.ai_profile_id.clone())),
         &settings
             .as_ref()
             .and_then(|s| s.hidden_profiles.clone())
@@ -1154,6 +1158,52 @@ pub(crate) fn chat_sync(
             .collect(),
     )
     .ok();
+
+    let resolved_direct_target = {
+        let explicit_id = profile_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let gw_target = match settings.as_ref() {
+            Some(s) => crate::ai::resolve_direct_gateway_choice(
+                s,
+                explicit_id,
+                model.as_deref(),
+                Some("project-assistant"),
+                effort.as_deref(),
+                false,
+            )?,
+            None => None,
+        };
+        if gw_target.is_some() {
+            gw_target
+        } else if let Some(ref p_info) = resolved_profile {
+            let fn_model = settings.as_ref().and_then(|s| {
+                s.ai_profile_models
+                    .as_ref()
+                    .and_then(|m| m.get("project-assistant"))
+                    .map(String::as_str)
+            });
+            let preferred = crate::ai::preferred_ai_model(
+                &p_info.id,
+                explicit_id,
+                fn_profile.as_deref(),
+                fn_model,
+                settings.as_ref().and_then(|s| s.ai_profile_id.as_deref()),
+                settings.as_ref().and_then(|s| s.ai_model.as_deref()),
+            );
+            let selected_model =
+                crate::ai::pick_listed_model(&p_info.models, model.as_deref().or(preferred));
+            match crate::direct_llm::target_from_profile(
+                p_info,
+                selected_model.as_deref(),
+                effort.as_deref(),
+                false,
+            ) {
+                Ok(t) => t,
+                Err(spend_err) => return Err(spend_err),
+            }
+        } else {
+            None
+        }
+    };
 
     let helper = crate::image_gen::find_bundled_helper("assistant-mcp");
     let use_tier1 = helper.is_some()
@@ -1173,7 +1223,66 @@ pub(crate) fn chat_sync(
                 .unwrap_or_else(|| root_text.clone())
         });
 
-    let (raw_answer, cost, proposals, basis) = if use_tier1 {
+    let (raw_answer, cost, proposals, basis) = if let Some(direct_target) = resolved_direct_target {
+        let dir = project_dir(&root_text)?;
+        let _ = fs::create_dir_all(&dir);
+        let extra_dirs = collect_active_extra_dirs(&root_text);
+        let system_prompt = assistant_agent_system_prompt(&project_name, &root_text);
+        let mut user_msg_parts = Vec::new();
+        if let Some(w) = where_label.as_deref().filter(|s| !s.trim().is_empty()) {
+            user_msg_parts.push(format!("[当前页面：{w}]"));
+        }
+        if let Some(ft) = focus_title.as_deref().filter(|s| !s.trim().is_empty()) {
+            let fd = focus_detail.as_deref().unwrap_or("").trim();
+            user_msg_parts.push(if fd.is_empty() {
+                format!("[重点：{ft}]")
+            } else {
+                format!("[重点：{ft}]\n{fd}")
+            });
+        }
+        user_msg_parts.push(crate::sessions::redact_sensitive_text(&question));
+        let user_prompt = user_msg_parts.join("\n\n");
+
+        let direct_res = crate::direct_agent::run_direct_project_assistant(
+            &direct_target,
+            &root_path,
+            &extra_dirs,
+            &dir,
+            system_prompt,
+            user_prompt,
+            effort.as_deref(),
+            &images,
+            on_update.as_deref_mut(),
+            |run_id| hook(run_id),
+        );
+        if valid_stream_id.as_ref().is_some_and(|id| {
+            matches!(
+                active_streams().lock().unwrap_or_else(|e| e.into_inner()).get(id),
+                Some(ActiveStream::Cancelled)
+            )
+        }) {
+            return Err(ASSISTANT_CANCELLED.into());
+        }
+        let direct_out = direct_res?;
+        let guide_basis = direct_out
+            .proposals
+            .as_ref()
+            .filter(|p| !p.guide_headings.is_empty())
+            .map(|p| {
+                format!(
+                    "说明书{}",
+                    p.guide_headings
+                        .iter()
+                        .map(|h| format!("「{h}」"))
+                        .collect::<String>()
+                )
+            });
+        let basis = match guide_basis {
+            Some(g) => format!("{g} · 项目助手（直连只读 + Mesa 工具）"),
+            None => "项目助手（直连只读 + Mesa 工具）".to_string(),
+        };
+        (direct_out.text, direct_out.cost_usd, direct_out.proposals, basis)
+    } else if use_tier1 {
         let helper_path = helper.unwrap();
         let p_info = resolved_profile.as_ref().unwrap();
         let selected_model = crate::ai::pick_listed_model(&p_info.models, model.as_deref());
@@ -1617,6 +1726,19 @@ impl StreamState {
         // 一条消息的第一片立刻推（「在想」换成出字要跟手），后面的按 120ms 攒
         let was_empty = self.committed_text.is_empty() && self.text.is_empty();
         match kind {
+            // Mesa 原生直连只读引擎事件（已含整段正文与人类可读步骤）
+            "mesa_direct_update" => {
+                if let Some(t) = v.get("text").and_then(|x| x.as_str()) {
+                    self.committed_text.clear();
+                    self.text = t.to_string();
+                    text_changed = true;
+                }
+                if let Some(s) = v.get("step").and_then(|x| x.as_str()) {
+                    if !s.trim().is_empty() {
+                        step = Some(s.to_string());
+                    }
+                }
+            }
             // Claude
             "stream_event" => {
                 let ev = v.get("event")?;

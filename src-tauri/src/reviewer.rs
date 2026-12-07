@@ -167,6 +167,17 @@ pub(crate) fn latest_report_for_step_at(root: &Path, step_key: &str) -> Option<R
 
 // ===== 审稿人连接解析（只认 INSPECT_AGENTS 四家） =====
 
+fn profile_readonly_eligible(p: &Profile, model: Option<&str>) -> bool {
+    if INSPECT_AGENTS.contains(&p.agent.as_str()) {
+        return true;
+    }
+    // 普通 API / 网关连接在 Mesa 内置物理只读引擎上运行，不依赖 CLI 沙箱开关
+    crate::direct_llm::target_from_profile(p, model, None, false)
+        .ok()
+        .flatten()
+        .is_some()
+}
+
 pub(crate) fn resolve_reviewer_binding<'a>(
     project: Option<&ProjectDto>,
     profiles: &'a [Profile],
@@ -178,31 +189,36 @@ pub(crate) fn resolve_reviewer_binding<'a>(
         let Some(p) = profiles.iter().find(|p| p.id == binding.profile) else {
             return Err("审稿人绑定的连接已删除，请在「成员」页重新选择".into());
         };
-        if !INSPECT_AGENTS.contains(&p.agent.as_str()) {
+        if !profile_readonly_eligible(p, binding.model.as_deref()) {
             return Err(format!(
-                "审稿人必须保持进程级只读，仅支持 Claude Code / Codex / Kimi / Grok，当前绑定为 {}",
+                "审稿人必须保持严格只读，当前绑定（{}）暂不支持内置只读或进程级只读，请在「成员」页换一条 API 连接或 Claude Code / Codex / Kimi / Grok",
                 p.agent
             ));
         }
         return Ok((p, binding.model.clone(), binding.effort.clone()));
     }
     if let Some(agent) = proj.default_agent.as_deref().filter(|s| !s.trim().is_empty()) {
+        let pid = proj.default_profiles.get(agent);
+        let p = pid
+            .and_then(|id| profiles.iter().find(|p| &p.id == id))
+            .or_else(|| profiles.iter().find(|p| p.agent == agent));
+        let model = proj.default_models.get(agent).cloned();
+        if let Some(p) = p {
+            if !profile_readonly_eligible(p, model.as_deref()) {
+                return Err(format!(
+                    "审稿人未单独绑定，而项目默认连接（{agent}）暂不支持只读审阅，本轮不出场；可在「成员」页为审稿人绑定 API 连接或 Claude Code / Codex / Kimi / Grok"
+                ));
+            }
+            let effort = proj.default_presets.get(agent).and_then(|x| x.effort.clone());
+            return Ok((p, model, effort));
+        }
         if !INSPECT_AGENTS.contains(&agent) {
             return Err(format!(
                 "审稿人未单独绑定，而项目默认连接（{agent}）暂不支持进程级只读看文件，本轮不出场；可在「成员」页为审稿人绑定 Claude Code / Codex / Kimi / Grok"
             ));
         }
-        let pid = proj.default_profiles.get(agent);
-        let p = pid
-            .and_then(|id| profiles.iter().find(|p| &p.id == id))
-            .or_else(|| profiles.iter().find(|p| p.agent == agent));
-        if let Some(p) = p {
-            let model = proj.default_models.get(agent).cloned();
-            let effort = proj.default_presets.get(agent).and_then(|x| x.effort.clone());
-            return Ok((p, model, effort));
-        }
     }
-    Err("尚未配置支持只读审阅的连接（Claude Code / Codex / Kimi / Grok），请在「成员」页为审稿人绑定".into())
+    Err("尚未配置支持只读审阅的连接，请在「成员」页为审稿人绑定".into())
 }
 
 // ===== 工作区只读字节校验（§13 P3 验收硬要求） =====
@@ -610,6 +626,7 @@ pub async fn reviewer_set_auto(project_root: String, enabled: bool) -> Result<bo
 
 #[tauri::command]
 pub async fn reviewer_run(
+    app: tauri::AppHandle,
     project_root: String,
     step_name: String,
     step_key: String,
@@ -617,7 +634,9 @@ pub async fn reviewer_run(
     commit_sha: String,
     changed_files: Vec<String>,
     force: Option<bool>,
+    stream_id: Option<String>,
 ) -> Result<ReviewerReportDto, String> {
+    use tauri::Emitter;
     tauri::async_runtime::spawn_blocking(move || {
         let root_str = expand_tilde(project_root.trim());
         let root = PathBuf::from(&root_str);
@@ -712,8 +731,27 @@ pub async fn reviewer_run(
             当前步骤：{step_name}\n本轮改动文件：\n{files_list}\n"
         );
 
+        let valid_stream = stream_id
+            .map(|s| s.trim().to_string())
+            .filter(|id| !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
         let before = snapshot_worktree_hashes(&wt);
         let mut cost_usd: Option<f64> = None;
+        let mut stream_state = valid_stream
+            .as_ref()
+            .map(|_| crate::project_assistant::StreamState::new(wt.to_string_lossy().into_owned()));
+        let event_name = valid_stream.as_ref().map(|id| format!("reviewer-stream-{id}"));
+        let mut on_line = |line: &str| {
+            if let (Some(st), Some(ev)) = (stream_state.as_mut(), event_name.as_deref()) {
+                if let Some(up) = st.handle_line(line) {
+                    let _ = app.emit(ev, up);
+                }
+            }
+        };
+        let on_line_opt: Option<&mut dyn FnMut(&str)> = if valid_stream.is_some() {
+            Some(&mut on_line)
+        } else {
+            None
+        };
         let raw = crate::ai::ai_inspect_readonly(
             profiles.clone(),
             Some(profile.id.clone()),
@@ -722,7 +760,7 @@ pub async fn reviewer_run(
             &[],
             prompt,
             effort.as_deref(),
-            None,
+            on_line_opt,
             Some(&mut cost_usd),
             &review_images,
         )?;

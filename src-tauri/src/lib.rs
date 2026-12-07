@@ -13,6 +13,8 @@ mod app_icon;
 mod feedback;
 mod agents;
 mod ai;
+mod direct_agent;
+mod direct_llm;
 mod artifacts;
 mod citation;
 mod cli_permission;

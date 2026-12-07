@@ -199,6 +199,10 @@ impl McpSession {
         crate::storage::atomic_write(path, &bytes, true)
     }
 
+    pub(crate) fn into_proposals(self) -> AssistantProposalsDto {
+        self.proposals
+    }
+
     pub(crate) fn handle_message(&mut self, msg: &Value) -> Option<Value> {
         let method = msg.get("method").and_then(|v| v.as_str()).unwrap_or("");
         let id = msg.get("id").cloned();
@@ -257,7 +261,7 @@ impl McpSession {
         }
     }
 
-    fn call_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
+    pub(crate) fn call_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
         match name {
             "project_overview" => {
                 let ov = assistant_state::project_overview(&self.project_root)?;
@@ -1043,7 +1047,7 @@ pub(crate) fn sanitize_rel_path(raw: &str) -> Option<String> {
     Some(p)
 }
 
-fn tool_definitions() -> Value {
+pub(crate) fn tool_definitions() -> Value {
     json!([
         {
             "name": "project_overview",

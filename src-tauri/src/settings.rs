@@ -2043,6 +2043,42 @@ mod tests {
     }
 
     #[test]
+    fn clear_profile_refs_clears_direct_gateway_refs() {
+        let p = tmp();
+        let mut s = AppSettingsDto::default();
+        s.ai_profile_id = Some("gw:gw-1".into());
+        s.ai_model = Some("gpt-4o-mini".into());
+        s.ai_profiles = Some(BTreeMap::from([
+            ("translate".to_string(), "gw:gw-1".to_string()),
+            ("commit".to_string(), "gw:gw-2".to_string()),
+        ]));
+        s.ai_profile_models = Some(BTreeMap::from([
+            ("translate".to_string(), "gpt-4o-mini".to_string()),
+            ("commit".to_string(), "claude-haiku-4-5".to_string()),
+        ]));
+        write_to(&p, &s).unwrap();
+        clear_profile_refs_at(&p, "gw:gw-1");
+        let after = read_checked(&p).unwrap();
+        assert_eq!(after.ai_profile_id, None);
+        assert_eq!(after.ai_model, None);
+        assert_eq!(
+            after.ai_profiles,
+            Some(BTreeMap::from([(
+                "commit".to_string(),
+                "gw:gw-2".to_string()
+            )]))
+        );
+        assert_eq!(
+            after.ai_profile_models,
+            Some(BTreeMap::from([(
+                "commit".to_string(),
+                "claude-haiku-4-5".to_string()
+            )]))
+        );
+        std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn scutil_proxy_parsing_takes_enabled_entries() {
         let text = "<dictionary> {\n  HTTPEnable : 0\n  HTTPProxy : 0.0.0.0\n  HTTPPort : 0\n  HTTPSEnable : 1\n  HTTPSProxy : 127.0.0.1\n  HTTPSPort : 7890\n  SOCKSEnable : 1\n  SOCKSProxy : ::1\n  SOCKSPort : 1080\n}\n";
         assert_eq!(

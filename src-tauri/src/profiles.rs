@@ -1523,6 +1523,7 @@ impl ProfileStore {
             return Err(error);
         }
         crate::model_registry::purge_relay_for_gateway(id);
+        crate::settings::clear_profile_refs(&crate::direct_llm::make_direct_gateway_id(id));
         Ok(())
     }
 

@@ -222,6 +222,43 @@ fn headless_args(agent: &str, session_id: &str) -> Vec<String> {
     args
 }
 
+/// 会话文件指纹缓存：同一轮对话没写新内容时重复点开上下文浮层直接秒回，避免反复冷启 CLI 跑 `/context`。
+#[derive(Clone, PartialEq, Eq)]
+struct BreakdownFileFp {
+    len: u64,
+    mtime_ms: u128,
+}
+
+fn breakdown_cache() -> &'static std::sync::Mutex<
+    std::collections::HashMap<(String, String), (BreakdownFileFp, ContextBreakdownDto)>,
+> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<(String, String), (BreakdownFileFp, ContextBreakdownDto)>,
+        >,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn session_file_fp(agent_id: &str, session_id: &str) -> Option<BreakdownFileFp> {
+    let meta = crate::sessions::find_session_sync(agent_id, session_id)?;
+    let path = meta.file_path.trim();
+    if path.is_empty() {
+        return None;
+    }
+    let fs_meta = std::fs::metadata(path).ok()?;
+    let mtime_ms = fs_meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    Some(BreakdownFileFp {
+        len: fs_meta.len(),
+        mtime_ms,
+    })
+}
+
 #[tauri::command]
 pub async fn context_breakdown(
     store: tauri::State<'_, crate::profiles::ProfileStore>,
@@ -251,6 +288,17 @@ pub async fn context_breakdown(
         return Err("连接与 Agent 不匹配".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let fp = session_file_fp(&agent_id, &session_id);
+        let cache_key = (agent_id.clone(), session_id.clone());
+        if let Some(ref cur_fp) = fp {
+            if let Ok(guard) = breakdown_cache().lock() {
+                if let Some((cached_fp, dto)) = guard.get(&cache_key) {
+                    if cached_fp == cur_fp {
+                        return Ok(dto.clone());
+                    }
+                }
+            }
+        }
         let binary = crate::agents::binary_for(&agent_id).ok_or("未知 Agent")?;
         let binary_path = crate::agents::resolve_binary(binary)
             .ok_or_else(|| format!("未找到 {binary}（PATH 与常见安装目录均无）"))?;
@@ -293,7 +341,18 @@ pub async fn context_breakdown(
             "claude-code" => parse_claude(&stdout),
             _ => parse_qwen(&stdout),
         };
-        parsed.ok_or_else(|| {
+        if let Some(dto) = parsed {
+            if let Some(cur_fp) = fp.or_else(|| session_file_fp(&agent_id, &session_id)) {
+                if let Ok(mut guard) = breakdown_cache().lock() {
+                    if guard.len() > 64 {
+                        guard.clear();
+                    }
+                    guard.insert(cache_key, (cur_fp, dto.clone()));
+                }
+            }
+            return Ok(dto);
+        }
+        Err({
             let err = crate::updater::strip_ansi(&String::from_utf8_lossy(&out.stderr));
             let tail: String = err
                 .lines()

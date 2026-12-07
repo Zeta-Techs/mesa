@@ -432,6 +432,36 @@ pub(crate) fn check_spend_guard(profile: &crate::profiles::Profile) -> Option<St
     )
 }
 
+/// 网关直连（不经 Agent 绑定）的消费护栏检查：与 `check_spend_guard` 同口径
+pub(crate) fn check_gateway_spend_guard(gateway_id: &str, display_name: &str) -> Option<String> {
+    let daily_limit = crate::settings::daily_spend_guard_usd();
+    let stop_overage = crate::settings::stop_before_paid_overage();
+    if daily_limit.is_none() && !stop_overage {
+        return None;
+    }
+    let today_spent = if daily_limit.is_some() {
+        crate::usage::today_api_cost_usd()
+    } else {
+        0.0
+    };
+    let wallet_remaining = if stop_overage {
+        cache_get_stale(gateway_id)
+            .filter(|d| d.ok)
+            .and_then(|d| d.remaining.map(|r| (d.unlimited, r)))
+    } else {
+        None
+    };
+    evaluate_spend_guard(
+        false,
+        display_name,
+        daily_limit,
+        today_spent,
+        stop_overage,
+        wallet_remaining,
+        None,
+    )
+}
+
 fn parse_f64(v: &serde_json::Value) -> Option<f64> {
     v.as_f64()
         .or_else(|| v.as_i64().map(|n| n as f64))

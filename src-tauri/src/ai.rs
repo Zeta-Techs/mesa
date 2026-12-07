@@ -1175,10 +1175,106 @@ pub(crate) fn ai_prompt_impl_model(
     ai_prompt_impl_full(profiles, profile_id, model, fn_key, prompt, None, None, None)
 }
 
+/// Claude Code 纯文本无头调用瘦身参数（仅用于 `ai_prompt_impl_full` 回落 CLI 时，不用于需要读文件或写文件的路径）：
+/// 关掉所有工具、外部 MCP 与用户配置源，避免每次起名/翻译都重连外部 MCP 或加载冗长工具定义。
+pub(crate) fn claude_oneshot_slim_args(claude_version: Option<(u32, u32, u32)>) -> Vec<String> {
+    if claude_version.is_some_and(|v| v >= CLAUDE_INSPECT_TOOLS_MIN) {
+        vec![
+            "--tools".into(),
+            String::new(),
+            "--strict-mcp-config".into(),
+            "--setting-sources".into(),
+            String::new(),
+        ]
+    } else {
+        vec!["--strict-mcp-config".into()]
+    }
+}
+
+/// 轻任务思考强度降档（仅在连接原本已配了更高档位时压到 low，绝不给未配思考档的模型强加参数）
+pub(crate) fn cap_light_task_effort(profile: &mut Profile, fn_key: Option<&str>, explicit_effort: Option<&str>) {
+    if explicit_effort.is_some_and(|s| !s.trim().is_empty()) {
+        return;
+    }
+    if !crate::direct_llm::is_light_fn(fn_key) {
+        return;
+    }
+    if let Some(cur) = profile.request_policy.reasoning_effort.as_deref() {
+        let low = cur.trim().to_ascii_lowercase();
+        if !low.is_empty() && !matches!(low.as_str(), "none" | "off" | "minimal" | "low") {
+            profile.request_policy.reasoning_effort = Some("low".into());
+        }
+    }
+}
+
+/// 按设置优先级尝试解析直连网关目标（`gw:<gateway_id>`）：
+/// 1) 显式传入的 `profile_id` 是 `gw:*`（失败直接报错）
+/// 2) 功能专属 `ai_profiles[fn_key]` 是 `gw:*`（网关已删则回落）
+/// 3) 全局 `ai_profile_id` 是 `gw:*`（失败直接报错）
+pub(crate) fn resolve_direct_gateway_choice(
+    settings: &crate::settings::AppSettingsDto,
+    explicit_id: Option<&str>,
+    explicit_model: Option<&str>,
+    fn_key: Option<&str>,
+    effort: Option<&str>,
+    light_task: bool,
+) -> Result<Option<crate::direct_llm::DirectTarget>, String> {
+    if let Some(id) = explicit_id.filter(|v| !v.trim().is_empty()) {
+        if crate::direct_llm::parse_direct_gateway_id(id).is_some() {
+            return crate::direct_llm::resolve_direct_gateway_target(
+                id,
+                explicit_model,
+                effort,
+                light_task,
+            );
+        }
+        return Ok(None);
+    }
+    let fn_profile = fn_key.and_then(|k| settings.ai_profiles.as_ref().and_then(|m| m.get(k)));
+    let fn_model = fn_key.and_then(|k| {
+        settings
+            .ai_profile_models
+            .as_ref()
+            .and_then(|m| m.get(k))
+            .map(String::as_str)
+    });
+    if let Some(id) = fn_profile.map(String::as_str).filter(|v| !v.trim().is_empty()) {
+        if crate::direct_llm::parse_direct_gateway_id(id).is_some() {
+            if let Ok(Some(t)) = crate::direct_llm::resolve_direct_gateway_target(
+                id,
+                explicit_model.or(fn_model),
+                effort,
+                light_task,
+            ) {
+                return Ok(Some(t));
+            }
+            // 功能专属网关已删除时继续回落全局设置，与 profile 口径一致
+        } else {
+            return Ok(None);
+        }
+    }
+    if let Some(id) = settings
+        .ai_profile_id
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+    {
+        if crate::direct_llm::parse_direct_gateway_id(id).is_some() {
+            return crate::direct_llm::resolve_direct_gateway_target(
+                id,
+                explicit_model.or(settings.ai_model.as_deref()),
+                effort,
+                light_task,
+            );
+        }
+    }
+    Ok(None)
+}
+
 /// 项目助手要的两样（2026-11-04 用户：回答太慢）：
 /// - `effort`：把这次调用的思考档压到这一档——只在连接本来就设了思考档时改（Claude `CLAUDE_CODE_EFFORT_LEVEL`、
 ///   Codex `model_reasoning_effort`），没设的不加（加了不认的网关会 400）；
 /// - `on_line`：边跑边拿到 stdout 的完整一行（Claude 换成 `stream-json` 逐字吐，Codex `--json` 本就逐条），用于推到面板。
+/// 优先走原生直连 HTTP 引擎（普通 API / 网关，0 冷启动、流式出字、轻任务降档）；官方订阅账号、编程套餐或专有协议回落瘦身 CLI。
 pub(crate) fn ai_prompt_impl_full(
     profiles: Vec<Profile>,
     profile_id: Option<String>,
@@ -1186,13 +1282,47 @@ pub(crate) fn ai_prompt_impl_full(
     fn_key: Option<&str>,
     prompt: String,
     effort: Option<&str>,
-    on_line: Option<&mut dyn FnMut(&str)>,
+    mut on_line: Option<&mut dyn FnMut(&str)>,
     cost_out: Option<&mut Option<f64>>,
 ) -> Result<String, String> {
     let prompt = argv_safe_prompt(prompt);
+    let light_task = crate::direct_llm::is_light_fn(fn_key);
     // 设置页的按功能/全局专用 profile 作为显式 id 之外的默认（每次现读，改动即时生效）
     let settings = crate::settings::read_current_checked()?;
     let explicit_id = profile_id.clone().filter(|v| !v.trim().is_empty());
+
+    // 快路径 1：直接指向网关库条目（gw:<gateway_id>）
+    if let Some(target) = resolve_direct_gateway_choice(
+        &settings,
+        explicit_id.as_deref(),
+        model.as_deref(),
+        fn_key,
+        effort,
+        light_task,
+    )? {
+        let streaming = on_line.is_some();
+        let mut delta_bridge = |delta: &str| {
+            if let Some(cb) = on_line.as_deref_mut() {
+                cb(&crate::direct_llm::stream_delta_compat_line(delta));
+            }
+        };
+        let delta_cb: Option<&mut dyn FnMut(&str)> = if streaming {
+            Some(&mut delta_bridge)
+        } else {
+            None
+        };
+        return crate::direct_llm::run_oneshot_prompt(
+            &target,
+            fn_key,
+            &prompt,
+            if streaming { WATCHED_CAP } else { AI_TIMEOUT },
+            AI_TIMEOUT,
+            delta_cb,
+            cost_out,
+            notify_run_started,
+        );
+    }
+
     let fn_profile = fn_key.and_then(|k| {
         settings
             .ai_profiles
@@ -1225,11 +1355,44 @@ pub(crate) fn ai_prompt_impl_full(
         settings.ai_profile_id.as_deref(),
         settings.ai_model.as_deref(),
     );
+    let selected = pick_listed_model(&profile.models, model.as_deref().or(preferred));
+
+    // 快路径 2：普通 API 密钥 / 中转网关连接直接走原生 HTTP 引擎（跳过 CLI 冷启动与冗余系统提示词）；
+    // 官方订阅账号、编程套餐、Cursor 专有协议与自定义 extra_args 返回 None，继续走下方瘦身 CLI。
+    if let Some(target) = crate::direct_llm::target_from_profile(
+        &profile,
+        selected.as_deref(),
+        effort,
+        light_task,
+    )? {
+        let streaming = on_line.is_some();
+        let mut delta_bridge = |delta: &str| {
+            if let Some(cb) = on_line.as_deref_mut() {
+                cb(&crate::direct_llm::stream_delta_compat_line(delta));
+            }
+        };
+        let delta_cb: Option<&mut dyn FnMut(&str)> = if streaming {
+            Some(&mut delta_bridge)
+        } else {
+            None
+        };
+        return crate::direct_llm::run_oneshot_prompt(
+            &target,
+            fn_key,
+            &prompt,
+            if streaming { WATCHED_CAP } else { AI_TIMEOUT },
+            AI_TIMEOUT,
+            delta_cb,
+            cost_out,
+            notify_run_started,
+        );
+    }
+
     // Antigravity CLI 每次 `-p` 都会写入会话摘要库，不用于高频静默后台调用（自动起名/翻译等）；
     // 用户主动点名（研讨「只看材料」、项目助手、或显式指定 profile_id）照常放行
     let user_directed_agy = explicit_id.is_some() || matches!(fn_key, Some("consult" | "project-assistant"));
     if profile.agent == "agy" && !user_directed_agy {
-        return Err("Antigravity CLI 每次无头调用都会写入会话记录，暂不用于后台标题/翻译；请在设置「内置 AI 功能」改选其他 CLI".into());
+        return Err("Antigravity CLI 每次无头调用都会写入会话记录，暂不用于后台标题/翻译；请在设置「内置 AI 功能」改选直连网关或其他 CLI".into());
     }
     let _ = agents::binary_for(&profile.agent)
         .ok_or_else(|| format!("profile 所属 agent 不支持无头调用: {}", profile.agent))?;
@@ -1238,13 +1401,20 @@ pub(crate) fn ai_prompt_impl_full(
     let key = profiles::get_key_for_profile(&profile)?;
     agents::ensure_launch_credentials(&profile, key.as_deref())?;
     let mut profile = profile;
-    let selected = pick_listed_model(&profile.models, model.as_deref().or(preferred));
     if let Some(level) = effort.map(str::trim).filter(|s| !s.is_empty()) {
         profile.request_policy.reasoning_effort = Some(level.to_string());
     }
     crate::combo::apply_to_profile(&mut profile, selected.as_deref());
+    cap_light_task_effort(&mut profile, fn_key, effort);
     agents::validate_launch_compatibility(&profile, selected.as_deref())?;
     let mut plan = agents::launch_plan(&profile, key, selected.as_deref())?;
+    if profile.agent == "claude-code" {
+        crate::chat_channel::merge_settings_key(
+            &mut plan.args,
+            "disableAllHooks",
+            serde_json::Value::Bool(true),
+        );
+    }
     plan.args
         .extend(agents::codex_headless_catalog_args(&profile, selected.as_deref())?);
     let mut cmd = crate::process::background_command(&binary_path);
@@ -1265,11 +1435,24 @@ pub(crate) fn ai_prompt_impl_full(
             selected.as_deref().map(|m| (m, "")),
         );
     }
-    let oneshot = if streaming {
+    let mut oneshot = if streaming {
         headless_oneshot_stream_args(&profile.agent, &prompt)
     } else {
         headless_oneshot_args(&profile.agent, &prompt)
     };
+    if profile.agent == "claude-code" {
+        let ver = agents::cli_version("claude-code");
+        oneshot.extend(claude_oneshot_slim_args(ver));
+    } else if profile.agent == "grok" {
+        oneshot.extend([
+            "--permission-mode".into(),
+            "dontAsk".into(),
+            "--sandbox".into(),
+            "read-only".into(),
+            "--disable-web-search".into(),
+            "--no-subagents".into(),
+        ]);
+    }
     let structured_output = ephemeral
         || matches!(profile.agent.as_str(), "grok" | "agy")
         || (streaming && profile.agent == "kimi");
@@ -1655,7 +1838,7 @@ pub(crate) fn ai_inspect_readonly(
     extra_dirs: &[String],
     prompt: String,
     effort: Option<&str>,
-    on_line: Option<&mut dyn FnMut(&str)>,
+    mut on_line: Option<&mut dyn FnMut(&str)>,
     cost_out: Option<&mut Option<f64>>,
     images: &[String],
 ) -> Result<String, String> {
@@ -1665,14 +1848,9 @@ pub(crate) fn ai_inspect_readonly(
     let streaming = on_line.is_some();
     let settings = crate::settings::read_current_checked()?;
     let fn_key = "project-assistant";
-    let fn_profile = settings.ai_profiles.as_ref().and_then(|m| m.get(fn_key).cloned());
-    let profile = resolve_profile_from(
-        profiles,
-        profile_id.clone().filter(|v| !v.trim().is_empty()),
-        fn_profile,
-        settings.ai_profile_id.clone(),
-        &settings.hidden_profiles.unwrap_or_default().into_iter().collect(),
-    )?;
+    let explicit_id = profile_id.clone().filter(|v| !v.trim().is_empty());
+    let fork_sid = FORK_SESSION.with(|f| f.borrow().clone());
+
     let mut dirs: Vec<String> = extra_dirs
         .iter()
         .filter(|d| std::path::Path::new(d.as_str()).is_dir())
@@ -1687,6 +1865,87 @@ pub(crate) fn ai_inspect_readonly(
             }
         }
     }
+
+    // 直连只读快路径：未要求复用 Claude 实时会话分叉时，支持直连网关（gw:*）或任意普通 API 连接
+    // 直接运行内置物理只读代理（0 冷启动、不限 4 家 CLI、流式推送步骤与正文）
+    let run_direct = |target: &crate::direct_llm::DirectTarget,
+                      on_line_opt: &mut Option<&mut dyn FnMut(&str)>,
+                      cost_slot: Option<&mut Option<f64>>|
+     -> Result<String, String> {
+        let mut bridge = |u: crate::project_assistant::StreamUpdate| {
+            if let Some(cb) = on_line_opt.as_deref_mut() {
+                cb(&crate::direct_agent::stream_update_compat_line(&u));
+            }
+        };
+        let update_cb: Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)> =
+            if streaming { Some(&mut bridge) } else { None };
+        let (text, cost) = crate::direct_agent::run_direct_readonly_inspect(
+            target,
+            project_root,
+            &dirs,
+            prompt.clone(),
+            images,
+            if streaming { WATCHED_CAP } else { INSPECT_TIMEOUT },
+            INSPECT_TIMEOUT,
+            update_cb,
+            notify_run_started,
+        )?;
+        if let Some(out) = cost_slot {
+            *out = cost;
+        }
+        Ok(text)
+    };
+
+    if fork_sid.is_none() {
+        if let Some(gw_target) = resolve_direct_gateway_choice(
+            &settings,
+            explicit_id.as_deref(),
+            model.as_deref(),
+            Some(fn_key),
+            effort,
+            false,
+        )? {
+            return run_direct(&gw_target, &mut on_line, cost_out);
+        }
+    }
+
+    let fn_profile = settings.ai_profiles.as_ref().and_then(|m| m.get(fn_key).cloned());
+    let fn_model = settings
+        .ai_profile_models
+        .as_ref()
+        .and_then(|m| m.get(fn_key))
+        .map(String::as_str);
+    let profile = resolve_profile_from(
+        profiles,
+        explicit_id.clone(),
+        fn_profile.clone(),
+        settings.ai_profile_id.clone(),
+        &settings.hidden_profiles.unwrap_or_default().into_iter().collect(),
+    )?;
+    let preferred = preferred_ai_model(
+        &profile.id,
+        explicit_id.as_deref(),
+        fn_profile.as_deref(),
+        fn_model,
+        settings.ai_profile_id.as_deref(),
+        settings.ai_model.as_deref(),
+    );
+    let selected_for_direct = pick_listed_model(&profile.models, model.as_deref().or(preferred));
+
+    // Claude 原生分叉需走 `--resume --fork-session` 以命中原会话上下文与服务端缓存；
+    // 其余场景凡普通 API 连接一律走内置只读引擎。
+    let keep_claude_fork = fork_sid.is_some() && profile.agent == "claude-code";
+    if !keep_claude_fork {
+        if let Some(target) = crate::direct_llm::target_from_profile(
+            &profile,
+            selected_for_direct.as_deref(),
+            effort,
+            false,
+        )? {
+            return run_direct(&target, &mut on_line, cost_out);
+        }
+    }
+
     let prompt = format!("{}{}", image_prompt_note(&profile.agent, images), prompt);
     let claude_version = (profile.agent == "claude-code").then(|| agents::cli_version("claude-code")).flatten();
     let kimi_guard = if profile.agent == "kimi" && agents::kimi_variant() != Some("legacy") {
@@ -1709,7 +1968,7 @@ pub(crate) fn ai_inspect_readonly(
     // 问它一句（不打断，2026-11-11）：Claude Code 原生分叉——接上那段会话的记忆另起一份，配 --no-session-persistence 不落盘，
     // 原会话一个字不动；只认 Claude Code（Codex 的 fork 只有交互形态，exec resume 会写回原会话）
     if profile.agent == "claude-code" {
-        if let Some(sid) = FORK_SESSION.with(|f| f.borrow().clone()) {
+        if let Some(sid) = fork_sid {
             args.extend(["--resume".to_string(), sid, "--fork-session".into()]);
         }
     }
@@ -1726,6 +1985,13 @@ pub(crate) fn ai_inspect_readonly(
     crate::combo::apply_to_profile(&mut profile, selected.as_deref());
     agents::validate_launch_compatibility(&profile, selected.as_deref())?;
     let mut plan = agents::launch_plan(&profile, key, selected.as_deref())?;
+    if profile.agent == "claude-code" {
+        crate::chat_channel::merge_settings_key(
+            &mut plan.args,
+            "disableAllHooks",
+            serde_json::Value::Bool(true),
+        );
+    }
     plan.args
         .extend(agents::codex_headless_catalog_args(&profile, selected.as_deref())?);
     let ephemeral = oneshot_is_ephemeral(&profile.agent);
@@ -3224,6 +3490,13 @@ pub(crate) fn ai_assistant_agent(
     crate::combo::apply_to_profile(&mut profile, selected.as_deref());
     agents::validate_launch_compatibility(&profile, selected.as_deref())?;
     let mut plan = agents::launch_plan(&profile, key, selected.as_deref())?;
+    if profile.agent == "claude-code" {
+        crate::chat_channel::merge_settings_key(
+            &mut plan.args,
+            "disableAllHooks",
+            serde_json::Value::Bool(true),
+        );
+    }
     plan.args
         .extend(agents::codex_headless_catalog_args(&profile, selected.as_deref())?);
 
@@ -4709,8 +4982,18 @@ enum TitleOutcome {
     Retry,
 }
 
-fn auto_title_session_impl(
-    profiles: Vec<Profile>,
+enum PreparedTitleJob {
+    Done(TitleOutcome),
+    Ask {
+        agent: String,
+        session_id: String,
+        mmdd: String,
+        basis: String,
+        prompt: String,
+    },
+}
+
+fn prepare_title_job(
     agent: &str,
     session_id: &str,
     file_path: &str,
@@ -4718,17 +5001,17 @@ fn auto_title_session_impl(
     early: bool,
     meta: &dyn Fn() -> Option<crate::sessions::SessionMetaDto>,
     occupied: Option<&[String]>,
-) -> Result<TitleOutcome, String> {
+) -> Result<(PreparedTitleJob, Vec<String>), String> {
     if crate::sessions::session_marked_internal(agent, session_id) {
-        return Ok(TitleOutcome::Skipped);
+        return Ok((PreparedTitleJob::Done(TitleOutcome::Skipped), Vec::new()));
     }
     let state = crate::sessions::session_title_state(agent, session_id).unwrap_or_default();
     if !title_precheck(&state, early) {
-        return Ok(TitleOutcome::Skipped);
+        return Ok((PreparedTitleJob::Done(TitleOutcome::Skipped), Vec::new()));
     }
     let msgs = crate::sessions::conversation_impl(agent, file_path);
     if conversation_too_thin(&msgs) {
-        return Ok(TitleOutcome::Skipped);
+        return Ok((PreparedTitleJob::Done(TitleOutcome::Skipped), Vec::new()));
     }
     let mmdd = created_at.and_then(shanghai_mmdd).or_else(|| {
         first_message_timestamp(&msgs)
@@ -4736,11 +5019,11 @@ fn auto_title_session_impl(
             .and_then(shanghai_mmdd)
     });
     let Some(mmdd) = mmdd else {
-        return Ok(TitleOutcome::Skipped);
+        return Ok((PreparedTitleJob::Done(TitleOutcome::Skipped), Vec::new()));
     };
     let material = user_title_material(&msgs, early);
     if material.trim().is_empty() {
-        return Ok(TitleOutcome::Skipped);
+        return Ok((PreparedTitleJob::Done(TitleOutcome::Skipped), Vec::new()));
     }
     let background = meta().as_ref().and_then(title_background);
     let basis = title_basis(&material, background.as_deref());
@@ -4751,10 +5034,10 @@ fn auto_title_session_impl(
         .current_title()
         .is_some_and(|t| mesa_auto_title_ready(t, &owned));
     match plan_title(&state, &basis, background.is_some(), current_ready) {
-        TitlePlan::Skip => return Ok(TitleOutcome::Skipped),
+        TitlePlan::Skip => return Ok((PreparedTitleJob::Done(TitleOutcome::Skipped), owned)),
         TitlePlan::Adopt => {
             crate::sessions::record_title_basis(agent, session_id, &basis)?;
-            return Ok(TitleOutcome::Skipped);
+            return Ok((PreparedTitleJob::Done(TitleOutcome::Skipped), owned));
         }
         TitlePlan::Ask => {}
     }
@@ -4763,12 +5046,28 @@ fn auto_title_session_impl(
         &format!("{}\n{material}", background.as_deref().unwrap_or("")),
         40,
     );
-    let Ok(raw) = ai_prompt_impl(
-        profiles,
-        None,
-        Some(FN_SUMMARIZE),
-        build_session_title_prompt(&material, &mmdd, early, &reference, background.as_deref()),
-    ) else {
+    let prompt = build_session_title_prompt(&material, &mmdd, early, &reference, background.as_deref());
+    Ok((
+        PreparedTitleJob::Ask {
+            agent: agent.to_string(),
+            session_id: session_id.to_string(),
+            mmdd,
+            basis,
+            prompt,
+        },
+        owned,
+    ))
+}
+
+fn commit_title_answer(
+    agent: &str,
+    session_id: &str,
+    mmdd: &str,
+    basis: &str,
+    raw: Result<String, String>,
+    owned: &[String],
+) -> Result<TitleOutcome, String> {
+    let Ok(raw) = raw else {
         return Ok(TitleOutcome::Retry);
     };
     let Some((kind, theme)) = extract_title_candidate(&raw).and_then(|l| parse_kind_theme(&l))
@@ -4776,11 +5075,37 @@ fn auto_title_session_impl(
         return Ok(TitleOutcome::Retry);
     };
     let title = crate::sessions::redact_sensitive_text(&format!("{mmdd}|{kind}|{theme}"));
-    let title = uniquify_session_title(&title, &owned);
-    if !crate::sessions::try_set_custom_title(agent, session_id, &title, Some(&basis))? {
+    let title = uniquify_session_title(&title, owned);
+    if !crate::sessions::try_set_custom_title(agent, session_id, &title, Some(basis))? {
         return Ok(TitleOutcome::Skipped);
     }
     Ok(TitleOutcome::Titled(title))
+}
+
+fn auto_title_session_impl(
+    profiles: Vec<Profile>,
+    agent: &str,
+    session_id: &str,
+    file_path: &str,
+    created_at: Option<&str>,
+    early: bool,
+    meta: &dyn Fn() -> Option<crate::sessions::SessionMetaDto>,
+    occupied: Option<&[String]>,
+) -> Result<TitleOutcome, String> {
+    let (job, owned) = prepare_title_job(agent, session_id, file_path, created_at, early, meta, occupied)?;
+    match job {
+        PreparedTitleJob::Done(outcome) => Ok(outcome),
+        PreparedTitleJob::Ask {
+            agent,
+            session_id,
+            mmdd,
+            basis,
+            prompt,
+        } => {
+            let raw = ai_prompt_impl(profiles, None, Some(FN_SUMMARIZE), prompt);
+            commit_title_answer(&agent, &session_id, &mmdd, &basis, raw, &owned)
+        }
+    }
 }
 
 // ===== Tauri commands =====
@@ -4802,29 +5127,78 @@ pub struct ConflictAdviceDto {
     pub reason: String,
 }
 
-/// 无头一次性 prompt（供前端调试与未来功能复用）；fn_key = 功能 key（见 FN_* 常量），None 走全局默认
+fn sanitize_ai_stream_id(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_string())
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 80
+                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+fn ai_prompt_with_stream(
+    app: &tauri::AppHandle,
+    profiles: Vec<Profile>,
+    profile_id: Option<String>,
+    fn_key: Option<&str>,
+    prompt: String,
+    stream_id: Option<String>,
+) -> Result<String, String> {
+    use tauri::Emitter;
+    if let Some(sid) = sanitize_ai_stream_id(stream_id) {
+        let mut state = crate::project_assistant::StreamState::new(String::new());
+        let event_name = format!("ai-stream-{sid}");
+        let mut on_line = |line: &str| {
+            if let Some(up) = state.handle_line(line) {
+                if let Some(text) = up.text {
+                    let _ = app.emit(&event_name, serde_json::json!({ "text": text }));
+                }
+            }
+        };
+        ai_prompt_impl_full(
+            profiles,
+            profile_id,
+            None,
+            fn_key,
+            prompt,
+            None,
+            Some(&mut on_line),
+            None,
+        )
+    } else {
+        ai_prompt_impl(profiles, profile_id, fn_key, prompt)
+    }
+}
+
+/// 无头一次性 prompt（供前端调试与未来功能复用）；fn_key = 功能 key（见 FN_* 常量），None 走全局默认；
+/// 可选传 `stream_id` 开启实时流式出字（推送 `ai-stream-<stream_id>` 事件）。
 #[tauri::command]
 pub async fn ai_prompt(
+    app: tauri::AppHandle,
     store: tauri::State<'_, ProfileStore>,
     profile_id: Option<String>,
     fn_key: Option<String>,
     prompt: String,
+    stream_id: Option<String>,
 ) -> Result<String, String> {
     let profiles = store.list()?;
     tauri::async_runtime::spawn_blocking(move || {
-        ai_prompt_impl(profiles, profile_id, fn_key.as_deref(), prompt)
+        ai_prompt_with_stream(&app, profiles, profile_id, fn_key.as_deref(), prompt, stream_id)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// 「◈ 提交信息」生成；style = 状态栏分割菜单的风格偏好（None = 默认 conventional commits）
+/// 「◈ 提交信息」生成；style = 状态栏分割菜单的风格偏好（None = 默认 conventional commits）；
+/// 可选传 `stream_id` 开启实时流式出字。
 #[tauri::command]
 pub async fn ai_commit_message(
+    app: tauri::AppHandle,
     store: tauri::State<'_, ProfileStore>,
     cwd: String,
     paths: Option<Vec<String>>,
     style: Option<String>,
+    stream_id: Option<String>,
 ) -> Result<String, String> {
     let profiles = store.list()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -4834,11 +5208,13 @@ pub async fn ai_commit_message(
         let status = crate::sessions::redact_sensitive_text(&status);
         let numstat = crate::sessions::redact_sensitive_text(&numstat);
         let diff = crate::sessions::redact_sensitive_text(&diff);
-        ai_prompt_impl(
+        ai_prompt_with_stream(
+            &app,
             profiles,
             None,
             Some(FN_COMMIT),
             build_commit_prompt(&status, &numstat, &diff, style.as_deref()),
+            stream_id,
         )
     })
     .await
@@ -4847,10 +5223,12 @@ pub async fn ai_commit_message(
 
 #[tauri::command]
 pub async fn ai_summarize_session(
+    app: tauri::AppHandle,
     store: tauri::State<'_, ProfileStore>,
     agent: String,
     session_id: String,
     file_path: String,
+    stream_id: Option<String>,
 ) -> Result<String, String> {
     let profiles = store.list()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -4859,11 +5237,13 @@ pub async fn ai_summarize_session(
         if text.trim().is_empty() {
             return Err("会话内容为空，无法概括".into());
         }
-        let summary = ai_prompt_impl(
+        let summary = ai_prompt_with_stream(
+            &app,
             profiles,
             None,
             Some(FN_SUMMARIZE),
             build_summary_prompt(&cap_text_middle(&text, DIFF_CAP)),
+            stream_id,
         )?;
         let summary = crate::sessions::redact_sensitive_text(&summary);
         crate::sessions::set_session_summary(&agent, &session_id, &summary)?;
@@ -4971,12 +5351,76 @@ fn retitle_all_sessions_impl(
         pending.push((s, state));
     }
 
+    const RETITLE_CONCURRENCY: usize = 4;
     let mut renamed = 0u32;
     let mut skipped = 0u32;
     let mut failed = 0u32;
+    let mut batch: Vec<(crate::sessions::SessionMetaDto, Option<String>, String, String, String)> =
+        Vec::with_capacity(RETITLE_CONCURRENCY);
+
+    let flush_batch = |batch: &mut Vec<(crate::sessions::SessionMetaDto, Option<String>, String, String, String)>,
+                       profiles: &[Profile],
+                       taken: &mut Vec<String>,
+                       renamed: &mut u32,
+                       skipped: &mut u32,
+                       failed: &mut u32,
+                       gate: &dyn Fn() -> bool| {
+        if batch.is_empty() {
+            return;
+        }
+        let items = std::mem::take(batch);
+        let answers: Vec<Result<String, String>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = items
+                .iter()
+                .map(|(_, _, _, _, prompt)| {
+                    let p_clone = profiles.to_vec();
+                    let prompt_clone = prompt.clone();
+                    scope.spawn(move || {
+                        ai_prompt_impl(p_clone, None, Some(FN_SUMMARIZE), prompt_clone)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err("起名线程异常退出".into())))
+                .collect()
+        });
+        for ((s, current, mmdd, basis, _), raw) in items.into_iter().zip(answers) {
+            if !gate() {
+                break;
+            }
+            match commit_title_answer(&s.agent, &s.session_id, &mmdd, &basis, raw, taken) {
+                Ok(TitleOutcome::Titled(title)) => {
+                    taken.push(title);
+                    *renamed += 1;
+                }
+                Ok(TitleOutcome::Skipped | TitleOutcome::Retry) => {
+                    if let Some(cur) = current.as_deref() {
+                        let unique = uniquify_session_title(cur, taken);
+                        if unique != cur
+                            && crate::sessions::try_set_custom_title(
+                                &s.agent,
+                                &s.session_id,
+                                &unique,
+                                None,
+                            )
+                            .unwrap_or(false)
+                        {
+                            taken.push(unique);
+                            *renamed += 1;
+                            continue;
+                        }
+                        taken.push(cur.to_string());
+                    }
+                    *skipped += 1;
+                }
+                Err(_) => *failed += 1,
+            }
+        }
+    };
+
     for (s, state) in pending {
-        // 批量可跑几十秒到几分钟：用户中途在设置页关掉开关，下一轮就停，
-        // 不再有新标题落盘（评审确认的「关不掉」窗口）
+        // 批量可跑多轮：用户中途在设置页关掉开关，立刻停手不再落盘
         if !gate() {
             break;
         }
@@ -5008,8 +5452,7 @@ fn retitle_all_sessions_impl(
                 continue;
             }
         }
-        match auto_title_session_impl(
-            profiles.clone(),
+        match prepare_title_job(
             &s.agent,
             &s.session_id,
             &s.file_path,
@@ -5018,11 +5461,13 @@ fn retitle_all_sessions_impl(
             &|| Some(s.clone()),
             Some(&taken),
         ) {
-            Ok(TitleOutcome::Titled(title)) => {
-                taken.push(title);
-                renamed += 1;
+            Ok((PreparedTitleJob::Ask { mmdd, basis, prompt, .. }, _)) => {
+                batch.push((s, current, mmdd, basis, prompt));
+                if batch.len() >= RETITLE_CONCURRENCY {
+                    flush_batch(&mut batch, &profiles, &mut taken, &mut renamed, &mut skipped, &mut failed, gate);
+                }
             }
-            Ok(TitleOutcome::Skipped | TitleOutcome::Retry) => {
+            Ok((PreparedTitleJob::Done(_), _)) => {
                 if let Some(cur) = current.as_deref() {
                     let unique = uniquify_session_title(cur, &taken);
                     if unique != cur
@@ -5038,13 +5483,15 @@ fn retitle_all_sessions_impl(
                         renamed += 1;
                         continue;
                     }
-                    // 留着原标题的也算占用，后面的不能再撞上它
                     taken.push(cur.to_string());
                 }
                 skipped += 1;
             }
             Err(_) => failed += 1,
         }
+    }
+    if gate() {
+        flush_batch(&mut batch, &profiles, &mut taken, &mut renamed, &mut skipped, &mut failed, gate);
     }
     Ok(RetitleAllResultDto {
         renamed,
@@ -6461,6 +6908,51 @@ mod followup_text_tests {
             "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"text_delta\":\"已修好\"}}\n",
         );
         assert_eq!(followup_text("agy", raw).unwrap(), "已修好");
+    }
+
+    #[test]
+    fn claude_oneshot_slim_and_light_effort_cap() {
+        use crate::profiles::Profile;
+        let modern = super::claude_oneshot_slim_args(Some((2, 1, 326)));
+        assert!(modern.windows(2).any(|w| w == ["--tools", ""]));
+        assert!(modern.iter().any(|a| a == "--strict-mcp-config"));
+        assert!(modern.windows(2).any(|w| w == ["--setting-sources", ""]));
+        let legacy = super::claude_oneshot_slim_args(None);
+        assert_eq!(legacy, vec!["--strict-mcp-config"]);
+
+        let mut p: Profile = serde_json::from_value(serde_json::json!({
+            "id": "p1",
+            "agent": "claude-code",
+            "name": "默认",
+            "models": ["claude-sonnet-4-6"],
+            "hasKey": true
+        }))
+        .unwrap();
+        p.request_policy.reasoning_effort = Some("xhigh".into());
+        super::cap_light_task_effort(&mut p, Some("translate"), None);
+        assert_eq!(p.request_policy.reasoning_effort.as_deref(), Some("low"));
+
+        p.request_policy.reasoning_effort = Some("high".into());
+        super::cap_light_task_effort(&mut p, Some("pr"), None);
+        assert_eq!(
+            p.request_policy.reasoning_effort.as_deref(),
+            Some("high"),
+            "非轻任务保留原思考档"
+        );
+
+        let mut unset: Profile = serde_json::from_value(serde_json::json!({
+            "id": "p2",
+            "agent": "codex",
+            "name": "无思考档",
+            "models": ["gpt-5"],
+            "hasKey": true
+        }))
+        .unwrap();
+        super::cap_light_task_effort(&mut unset, Some("summarize"), None);
+        assert_eq!(
+            unset.request_policy.reasoning_effort, None,
+            "未配置思考档不强加"
+        );
     }
 }
 

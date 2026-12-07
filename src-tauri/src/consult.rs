@@ -1478,6 +1478,19 @@ pub async fn consult_create(
         }
         for m in meta.members.iter_mut() {
             let profile = profiles.iter().find(|p| p.id == m.profile_id);
+            let req_model = (!m.model.trim().is_empty()).then_some(m.model.as_str());
+            if !m.can_read_project {
+                // 普通 API / 网关连接在 Mesa 内置物理只读引擎上运行，不再受 4 家 CLI 外壳限制
+                if let Some(p) = profile {
+                    if crate::direct_llm::target_from_profile(p, req_model, None, false)
+                        .ok()
+                        .flatten()
+                        .is_some()
+                    {
+                        m.can_read_project = true;
+                    }
+                }
+            }
             let vision = if m.model.trim().is_empty() {
                 // 官方账号没写模型 = CLI 默认（Claude / GPT 当前默认都能看图）
                 profile.is_some_and(|p| p.account_type == crate::profiles::AccountType::Official)
