@@ -170,19 +170,19 @@
    nav-accent 默认取各主题 CTA 色，保持各自性格 */
 
 [data-theme="terracotta"] {
-  /* 陶土（2026-12-04 旗舰校准 · Claude 桌面版原味纯炭灰）：画布归零泥棕、取极净 #191918，
-     输入框自动浮至 #333231、柔边 #3c3b3a，浮层卡与内容卡同走克制纯炭梯阶；主按钮深墨棕字 6.4:1 */
-  --color-rail: #0e0e0d; --color-rail2: #1d1d1c; --color-rail-sel: #343330;
-  --color-strip: #222120; --color-canvas: #191918; --color-inset: #272624;
-  --color-raised: #2c2b29;
-  --color-seg-sel: #3b3a37; --color-hairline: #302f2d; --color-field: #3e3d3a;
-  --color-l1: #eceae6; --color-l2: #c7c5c0; --color-l3: #95938e; --color-l4: #6d6b67;
+  /* 陶土（2026-12-08 压深校准 · 沉稳暖炭灰）：画布从偏浅 #191918 压沉至 #151514，侧栏 #0c0c0b，
+     保留温润炭灰性格并收拢侧栏与画布落差；主按钮深墨棕字 6.4:1 */
+  --color-rail: #0c0c0b; --color-rail2: #191918; --color-rail-sel: #302f2c;
+  --color-strip: #1e1d1c; --color-canvas: #151514; --color-inset: #232220;
+  --color-raised: #292826;
+  --color-seg-sel: #373633; --color-hairline: #2c2b29; --color-field: #3a3936;
+  --color-l1: #e6e4e0; --color-l2: #c1bfba; --color-l3: #908e89; --color-l4: #696763;
   --color-cta: #d9825f; --color-cta-text: #1f110a; --color-cta-bd: #99553a;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #3f2218;
   --color-cta-pill-text: #f0a787;
   --color-folder: #a89b8e;
-  --color-editor-bg: #191918; --color-editor-fg: #c4c2bd; --color-editor-line: #63615d;
+  --color-editor-bg: #151514; --color-editor-fg: #c1bfba; --color-editor-line: #5f5d59;
   --color-done: #6d9a6f;
 }
 [data-theme="ayu"] {
@@ -202,18 +202,18 @@
   --color-done: #7fa56a;
 }
 [data-theme="mocha"] {
-  /* 暮紫（2026-12-04 旗舰校准 · 午夜纯深炭）：去灰去闷，保留极轻冷暮空气感与 Catppuccin Mauve */
-  --color-rail: #0e0e12; --color-rail2: #1c1c22; --color-rail-sel: #33333d;
-  --color-strip: #212127; --color-canvas: #18181d; --color-inset: #26262d;
-  --color-raised: #2b2b33;
-  --color-seg-sel: #3b3b46; --color-hairline: #2f2f38; --color-field: #3d3d48;
-  --color-l1: #e8eaf2; --color-l2: #c1c4d1; --color-l3: #9094a4; --color-l4: #696d7c;
+  /* 暮紫（2026-12-08 压深校准 · 午夜深暮炭）：画布从偏灰紫 #18181d 压沉至 #131318，侧栏 #0b0b0f，保留轻冷暮紫底韵与 Catppuccin Mauve */
+  --color-rail: #0b0b0f; --color-rail2: #17171d; --color-rail-sel: #2e2e39;
+  --color-strip: #1c1c23; --color-canvas: #131318; --color-inset: #212129;
+  --color-raised: #272730;
+  --color-seg-sel: #363642; --color-hairline: #2a2a34; --color-field: #383845;
+  --color-l1: #e4e6ef; --color-l2: #bdbecd; --color-l3: #8d91a1; --color-l4: #666a79;
   --color-cta: #c6a0f6; --color-cta-text: #251738; --color-cta-bd: #7352a0;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #2f2247;
   --color-cta-pill-text: #d3b5fa;
   --color-folder: #9397a8;
-  --color-editor-bg: #18181d; --color-editor-fg: #bcc0cf; --color-editor-line: #5e6171;
+  --color-editor-bg: #131318; --color-editor-fg: #bdbecd; --color-editor-line: #5b5e6e;
   --color-done: #63a48c;
 }
 [data-theme="neutral"] {
@@ -239,18 +239,18 @@
   --heat-4: var(--heat-anchor);
 }
 [data-theme="dracula"] {
-  /* 哥特（2026-12-04 旗舰校准 · 深渊夜靛黑）：彻底去灰，压沉到极净深靛黑 #14151c 衬 Dracula 霓虹洋红 */
-  --color-rail: #0b0c12; --color-rail2: #181921; --color-rail-sel: #2f3140;
-  --color-strip: #1d1e27; --color-canvas: #14151c; --color-inset: #22232e;
-  --color-raised: #272935;
-  --color-seg-sel: #37394a; --color-hairline: #2b2d3a; --color-field: #3a3c4c;
-  --color-l1: #e8ebf5; --color-l2: #c1c5d4; --color-l3: #8e92a5; --color-l4: #676b7d;
+  /* 哥特（2026-12-08 压深校准 · 深渊夜靛黑）：画布从 #14151c 微压至 #121319，侧栏 #0a0b10，更沉稳地衬 Dracula 霓虹洋红 */
+  --color-rail: #0a0b10; --color-rail2: #16171f; --color-rail-sel: #2d2f3e;
+  --color-strip: #1b1c25; --color-canvas: #121319; --color-inset: #20222c;
+  --color-raised: #262834;
+  --color-seg-sel: #353747; --color-hairline: #292b38; --color-field: #383a4a;
+  --color-l1: #e3e6f0; --color-l2: #bcc0d0; --color-l3: #8b8fa2; --color-l4: #65697b;
   --color-cta: #f06eb8; --color-cta-text: #2f0d22; --color-cta-bd: #a3437a;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #3d1931;
   --color-cta-pill-text: #f797cd;
   --color-folder: #848bb0;
-  --color-editor-bg: #14151c; --color-editor-fg: #bec2d2; --color-editor-line: #5d6174;
+  --color-editor-bg: #121319; --color-editor-fg: #bcc0d0; --color-editor-line: #5a5e71;
   --color-done: #54b890;
   /* 热力图：高饱和霓虹洋红（C=0.18）向无彩中性灰收彩至约 0.105，保留哥特色相而不刺眼 */
   --heat-anchor: color-mix(in oklab, var(--color-cta) 58%, #9a9a9a);
@@ -516,9 +516,9 @@
   --color-l4: #787c88;
 }
 [data-platform="windows"][data-theme="terracotta"] {
-  --color-l2: #dbd9d4;
-  --color-l3: #a8a6a0;
-  --color-l4: #817f7a;
+  --color-l2: #d5d3ce;
+  --color-l3: #a3a19b;
+  --color-l4: #7d7b76;
 }
 [data-platform="windows"][data-theme="ayu"] {
   --color-l2: #d5d3cd;
@@ -526,9 +526,9 @@
   --color-l4: #7d7b75;
 }
 [data-platform="windows"][data-theme="mocha"] {
-  --color-l2: #d6d9e4;
-  --color-l3: #a3a7b7;
-  --color-l4: #7d8191;
+  --color-l2: #d3d6e2;
+  --color-l3: #9fa3b4;
+  --color-l4: #797d8d;
 }
 [data-platform="windows"][data-theme="neutral"] {
   --color-l2: #d2d5dc;
@@ -536,9 +536,9 @@
   --color-l4: #797d88;
 }
 [data-platform="windows"][data-theme="dracula"] {
-  --color-l2: #d5d9e6;
-  --color-l3: #a1a5b8;
-  --color-l4: #7b7f92;
+  --color-l2: #d2d6e4;
+  --color-l3: #9ea2b5;
+  --color-l4: #787c8f;
 }
 [data-platform="windows"][data-theme="shadcn"] {
   --color-l2: #d1d6e0;
