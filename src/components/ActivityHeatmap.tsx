@@ -25,7 +25,6 @@ import {
   activityDatePhrase,
   activeMainDays,
   buildRollingGrid,
-  defaultHeatmapMonths,
   HEAT_WELL_PAD_PX,
   heatLayout,
   levelOf,
@@ -101,7 +100,6 @@ export default function ActivityHeatmap({
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [moreAgentsOpen, setMoreAgentsOpen] = useState(false);
   const moreAgentsRef = useRef<HTMLDivElement>(null);
-  const [windowChoice, setWindowChoice] = useState<6 | 12 | null>(null);
   const [pop, setPop] = useState<PopState | null>(null);
   const seq = useRef(0);
   const agentsSeq = useRef(0);
@@ -166,11 +164,9 @@ export default function ActivityHeatmap({
   }, [visible, reloadDto]);
 
   const today = dto?.today ?? "";
-  const heatMonths: 6 | 12 =
-    windowChoice ?? (dto ? defaultHeatmapMonths(dto.today, dto.firstDay) : 12);
   const bounds = useMemo(
-    () => (dto ? rollingBounds(dto.today, heatMonths) : null),
-    [dto, heatMonths],
+    () => (dto ? rollingBounds(dto.today) : null),
+    [dto],
   );
   const endYear = dto ? Number(dto.today.slice(0, 4)) : 0;
 
@@ -237,8 +233,8 @@ export default function ActivityHeatmap({
   }, [agentsMatrix, selectedAgent]);
 
   const grid = useMemo(
-    () => (dto ? buildRollingGrid(dto.today, heatMonths) : null),
-    [dto, heatMonths],
+    () => (dto ? buildRollingGrid(dto.today) : null),
+    [dto],
   );
   if (grid) weeksRef.current = grid.weeks.length;
   const hasChips =
@@ -250,8 +246,8 @@ export default function ActivityHeatmap({
   useLayoutEffect(() => {
     const track = measureRef.current;
     if (!track || typeof ResizeObserver === "undefined") return;
-    let cell = 11;
-    let sideNow = false;
+    let cell: number | null = null;
+    let sideNow: boolean | null = null;
     const sync = (urgent: boolean) => {
       const inner = Math.max(0, track.clientWidth - HEAT_WELL_PAD_PX);
       const { cell: nextCell, side: nextSide } = heatLayout(inner, weeksRef.current, window.devicePixelRatio);
@@ -288,8 +284,8 @@ export default function ActivityHeatmap({
       mq?.removeEventListener("change", onDpr);
     };
     // dto 为 null 的首帧不渲染主区（早退骨架），数据到了哨兵出现时才挂观察器；
-    // dto 重拉（今天跨周）或切换近 6 月/近 1 年都会让周列数变化，必须同步重算格子边长
-  }, [dto, heatMonths]);
+    // dto 重拉（今天跨周）会让周列数变化，哨兵宽度可能不变、观察器不响，也要重算
+  }, [dto]);
   const dayMap = useMemo(() => {
     const m = new Map<string, UsageActivityDayDto>();
     if (dto) for (const d of dto.days) m.set(d.day, d);
@@ -762,35 +758,11 @@ export default function ActivityHeatmap({
             </div>
           );
         })()}
-        <div className="ml-auto flex shrink-0 items-center gap-2.5">
-          <div
-            role="group"
-            aria-label="活跃度时间窗口"
-            className="ccode-seg-boxed is-sm inline-flex items-center"
-          >
-            {(
-              [
-                { m: 6 as const, label: "近 6 月" },
-                { m: 12 as const, label: "近 1 年" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.m}
-                type="button"
-                aria-pressed={heatMonths === opt.m}
-                onClick={() => setWindowChoice(opt.m)}
-                className="ccode-seg-boxed-item text-xs"
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          {bounds && (
-            <span className="text-xs tabular-nums text-l3">
-              {`${bounds.start.slice(0, 4)}.${bounds.start.slice(5, 7)} – ${bounds.end.slice(0, 4)}.${bounds.end.slice(5, 7)}`}
-            </span>
-          )}
-        </div>
+        {bounds && (
+          <span className="ml-auto shrink-0 text-xs tabular-nums text-l3">
+            {`${bounds.start.slice(0, 4)}.${bounds.start.slice(5, 7)} – ${bounds.end.slice(0, 4)}.${bounds.end.slice(5, 7)}`}
+          </span>
+        )}
       </div>
 
       <div className={side ? "ccode-heat-body is-side" : "ccode-heat-body"}>
