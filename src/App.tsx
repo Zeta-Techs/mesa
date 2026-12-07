@@ -391,7 +391,7 @@ const HELP_MENU: {
   {
     label: "支持",
     items: [
-      { icon: Megaphone, text: "反馈与提需求", feedback: true },
+      { icon: Megaphone, text: "发送反馈", feedback: true },
       { icon: ShieldAlert, text: "报告安全问题", url: `${REPO_URL}/security` },
       { icon: Activity, text: "诊断与日志", dialog: "diag" },
     ],
@@ -1111,12 +1111,14 @@ function RailLauncher({
               </button>
               <div className="mx-1.5 my-1 h-px bg-hairline/80" />
               <div className="space-y-0.5">
-                {HELP_MENU.map((group, gIdx) => (
-                  <div key={group.label}>
-                    {gIdx > 0 && <div className="mx-1.5 my-1 h-px bg-hairline/75" />}
-                    {group.items
-                      .filter((item) => !item.feedback)
-                      .map((item) => (
+                {HELP_MENU.map((group, gIdx) => {
+                  const items = group.items.filter((item) => !item.feedback);
+                  if (!items.length) return null;
+                  return (
+                    <div key={group.label}>
+                      {gIdx > 0 && <div className="mx-1.5 my-1 h-px bg-hairline/75" />}
+                      <div className="px-2.5 pb-0.5 pt-1 text-micro text-l4">{group.label}</div>
+                      {items.map((item) => (
                         <button
                           key={item.text}
                           type="button"
@@ -1131,10 +1133,10 @@ function RailLauncher({
                               onOpenHelpDialog(item.dialog);
                             }
                           }}
-                          className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                          className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-xs text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
                         >
                           <item.icon
-                            size={14}
+                            size={13}
                             strokeWidth={1.6}
                             aria-hidden="true"
                             className="shrink-0 text-l3"
@@ -1161,7 +1163,7 @@ function RailLauncher({
                           )}
                           {item.url && (
                             <ExternalLink
-                              size={12}
+                              size={11}
                               strokeWidth={1.6}
                               aria-hidden="true"
                               className="shrink-0 text-l4"
@@ -1169,8 +1171,9 @@ function RailLauncher({
                           )}
                         </button>
                       ))}
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             </>
           )}

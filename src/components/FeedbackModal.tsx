@@ -141,14 +141,6 @@ const KIND_ICONS: Record<FeedbackKind, typeof Bug> = {
   other: MessageSquare,
 };
 
-/** 芯片按钮（类型 / 服务商 / 网页邮箱）：选中 seg-sel，未选 strip */
-const chipClass = (selected: boolean) =>
-  `inline-flex h-7 items-center gap-1.5 rounded-md border border-field px-2.5 text-xs transition-colors ${
-    selected
-      ? "bg-seg-sel font-medium text-l1"
-      : "bg-strip text-l2 hover:bg-hover hover:text-l1"
-  }`;
-
 const labelClass = "mb-1 block text-xs text-l3";
 const baseName = (p: string) => p.split(/[\\/]/).pop() || p;
 
@@ -697,7 +689,7 @@ export default function FeedbackModal({
         if (!busy) onClose();
       }}
       dismissOnBackdrop={!busy}
-      title={view === "smtp" ? "邮箱直发设置" : "反馈与提需求"}
+      title={view === "smtp" ? "邮箱直发设置" : "发送反馈"}
       description={
         view === "smtp"
           ? "配好后反馈从 Mesa 里直接发出，截图和诊断包作为真实附件。授权码只存本机（仅本人可读的文件），界面永不回显。"
@@ -822,19 +814,14 @@ export default function FeedbackModal({
         <div className="space-y-3">
           <div>
             <span className={labelClass}>邮箱服务商</span>
-            <div className="flex flex-wrap gap-1.5 text-xs">
-              {SMTP_PROVIDERS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  aria-pressed={smtpProviderId === p.id}
-                  onClick={() => setSmtpProviderId(p.id)}
-                  className={chipClass(smtpProviderId === p.id)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
+            <SegTabs
+              variant="boxed"
+              size="sm"
+              wrap
+              items={SMTP_PROVIDERS.map((p) => ({ id: p.id, label: p.label }))}
+              value={smtpProviderId}
+              onChange={setSmtpProviderId}
+            />
           </div>
           {smtpProviderId === "custom" && (
             <div className="grid grid-cols-[1fr_7rem] gap-2">
@@ -904,31 +891,32 @@ export default function FeedbackModal({
         <div className="space-y-3.5">
           <div>
             <span className={labelClass}>类型</span>
-            {/* 全站 button { font: inherit } 会吞掉按钮上的 text-*：字号挂在容器上 */}
-            <div className="flex flex-wrap gap-1.5 text-xs">
-              {FEEDBACK_KINDS.map((k) => {
+            <SegTabs<FeedbackKind>
+              variant="boxed"
+              size="sm"
+              wrap
+              items={FEEDBACK_KINDS.map((k) => {
                 const Icon = KIND_ICONS[k.id];
-                return (
-                  <button
-                    key={k.id}
-                    type="button"
-                    onClick={() => {
-                      // 换类型 = 换脚手架：详情还是空的或仍是上一个模板的原样，
-                      // 就替换为新模板；用户已写过字则一字不动
-                      const tpl = FEEDBACK_TEMPLATES[kind] ?? "";
-                      const next = FEEDBACK_TEMPLATES[k.id] ?? "";
-                      if (!detail.trim() || detail === tpl) setDetail(next);
-                      setKind(k.id);
-                    }}
-                    aria-pressed={kind === k.id}
-                    className={chipClass(kind === k.id)}
-                  >
-                    <Icon size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
-                    {k.label}
-                  </button>
-                );
+                return {
+                  id: k.id,
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Icon size={12} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
+                      {k.label}
+                    </span>
+                  ),
+                };
               })}
-            </div>
+              value={kind}
+              onChange={(nextKind) => {
+                // 换类型 = 换脚手架：详情还是空的或仍是上一个模板的原样，
+                // 就替换为新模板；用户已写过字则一字不动
+                const tpl = FEEDBACK_TEMPLATES[kind] ?? "";
+                const next = FEEDBACK_TEMPLATES[nextKind] ?? "";
+                if (!detail.trim() || detail === tpl) setDetail(next);
+                setKind(nextKind);
+              }}
+            />
           </div>
           <label className="block">
             <span className={labelClass}>标题</span>
@@ -1104,7 +1092,7 @@ export default function FeedbackModal({
                 <Checkbox
                   checked={includeStats}
                   onChange={setIncludeStats}
-                  label={<span className="text-xs text-l2">附上使用计数（只有次数，不含文件名和内容，帮我们判断核验是否有用）</span>}
+                  label={<span className="text-xs text-l2">附上功能使用次数（不含文件名和内容，帮我们了解常用功能）</span>}
                 />
               </div>
             )}
@@ -1112,32 +1100,44 @@ export default function FeedbackModal({
 
           <div className="rounded-lg ccode-well p-3">
             {endpoint === null && (
-              <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="text-xs text-l3">发送方式</span>
-                <SegTabs<FeedbackChannel>
-                  className="text-xs"
-                  items={FEEDBACK_CHANNELS.map((c) => ({ id: c.id, label: c.label }))}
-                  value={channel}
-                  onChange={(c) => {
-                    setChannel(c);
-                    setHandoff(null);
-                  }}
-                />
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="text-xs text-l3">发送方式</span>
+                  <SegTabs<FeedbackChannel>
+                    variant="boxed"
+                    size="sm"
+                    items={(smtpConfig || channel === "smtp"
+                      ? FEEDBACK_CHANNELS
+                      : FEEDBACK_CHANNELS.filter((c) => c.id !== "smtp")
+                    ).map((c) => ({ id: c.id, label: c.label }))}
+                    value={channel}
+                    onChange={(c) => {
+                      setChannel(c);
+                      setHandoff(null);
+                    }}
+                  />
+                </div>
+                {!smtpConfig && channel !== "smtp" && (
+                  <button
+                    type="button"
+                    onClick={() => setView("smtp")}
+                    className="text-micro text-l3 transition-colors hover:text-l1"
+                  >
+                    用自己的邮箱直发…
+                  </button>
+                )}
               </div>
             )}
             {effective === "webmail" && (
-              <div className="mb-2 flex flex-wrap gap-1.5 text-xs">
-                {WEBMAIL_TARGETS.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    aria-pressed={webmailId === t.id}
-                    onClick={() => setWebmailId(t.id)}
-                    className={chipClass(webmailId === t.id)}
-                  >
-                    {t.label}
-                  </button>
-                ))}
+              <div className="mb-2">
+                <SegTabs
+                  variant="boxed"
+                  size="sm"
+                  wrap
+                  items={WEBMAIL_TARGETS.map((t) => ({ id: t.id, label: t.label }))}
+                  value={webmailId}
+                  onChange={setWebmailId}
+                />
               </div>
             )}
             <p className="text-micro leading-4 text-l3">

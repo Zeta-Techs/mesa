@@ -76,6 +76,8 @@ export function Modal({
     const onKeyDown = (event: KeyboardEvent) => {
       if (openStack[openStack.length - 1] !== me) return;
       if (event.key === "Escape") {
+        // 内部控件（如搜索框清词、行内编辑取消）已接管本次 Esc 时，不再关闭整座弹窗
+        if (event.defaultPrevented) return;
         event.preventDefault();
         onCloseRef.current();
         return;
@@ -99,10 +101,17 @@ export function Modal({
     };
     document.addEventListener("keydown", onKeyDown);
     const focusFrame = requestAnimationFrame(() => {
+      if (initialFocusRef?.current) {
+        initialFocusRef.current.focus();
+        return;
+      }
+      // 弹窗内子元素已由 autoFocus 拿到焦点（如危险确认窗的取消按钮、输入框）时保留，不抢回右上角关闭钮
+      const active = document.activeElement as HTMLElement | null;
+      if (active && panelRef.current?.contains(active) && active !== panelRef.current) return;
       const first = panelRef.current?.querySelector<HTMLElement>(
         'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
       );
-      (initialFocusRef?.current ?? first ?? panelRef.current)?.focus();
+      (first ?? panelRef.current)?.focus();
     });
     return () => {
       openStack.splice(openStack.indexOf(me) >>> 0, 1);
@@ -199,6 +208,8 @@ export function Sheet({
     const onKeyDown = (event: KeyboardEvent) => {
       if (openStack[openStack.length - 1] !== me) return;
       if (event.key === "Escape") {
+        // 内部控件（如搜索框清词、行内编辑取消）已接管本次 Esc 时，不再关闭整座弹窗
+        if (event.defaultPrevented) return;
         event.preventDefault();
         onCloseRef.current();
         return;

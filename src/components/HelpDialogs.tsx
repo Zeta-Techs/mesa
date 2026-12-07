@@ -235,13 +235,14 @@ export function HelpDiagnosticsDialog({
         )}
         <div className="ml-auto flex items-center gap-1">
           <SegTabs<"all" | "issues">
+            variant="boxed"
+            size="sm"
             items={[
               { id: "all", label: `全部 ${logs?.length ?? 0}` },
               { id: "issues", label: `错误与警告 ${issueCount}` },
             ]}
             value={filter}
             onChange={setFilter}
-            className="text-xs"
           />
           <button
             type="button"
@@ -659,9 +660,14 @@ export function HelpAboutDialog({
             返回
           </button>
         ) : (
-          <button type="button" className={secondaryActionClass} onClick={onFeedback}>
-            反馈与提需求
-          </button>
+          <>
+            <button type="button" className={`${quietActionClass} mr-auto`} onClick={onFeedback}>
+              发送反馈
+            </button>
+            <button type="button" className={secondaryActionClass} onClick={onClose}>
+              完成
+            </button>
+          </>
         )
       }
     >
@@ -721,18 +727,21 @@ export function HelpAboutDialog({
           </div>
 
           <p
-            className="mt-3 flex items-start gap-1.5 text-left text-micro leading-4 text-l3"
+            className="mt-3 flex cursor-help items-start gap-1.5 text-left text-micro leading-4 text-l3"
             title="API 密钥只存本机（仅本人可读的文件）；各 CLI 的会话目录只读。会联网的只有：检查更新（向 Mesa 的更新源问版本：发布页或官方镜像）、文献同步 / 下载 / 远查（把 DOI 或刊名发给 JabRef、NLM、ShowJCR、Unpaywall、Crossref、OpenAlex；从 ISSN 下载期刊词缩写表）、你主动发送的反馈"
           >
             <span className="ccode-icon-line">
               <ShieldCheck size={12} strokeWidth={1.8} aria-hidden="true" />
             </span>
-            密钥只存本机；除检查更新、文献检索和你发出的反馈外，不上传任何数据。
+            <span>
+              密钥只存本机；除检查更新、文献检索和你发出的反馈外，不上传任何数据。
+              <Info size={11} strokeWidth={1.8} aria-hidden="true" className="ml-1 inline align-[-1px] text-l4" />
+            </span>
           </p>
-          <p className="mt-3 text-micro leading-4 text-l4">
+          <p className="mt-2.5 text-micro leading-4 text-l3">
             © 2026 泽塔前沿科技（杭州）有限公司 · Apache-2.0
             <br />
-            不是 Claude Code、Codex 等任何 CLI 的官方产品，各家名称与商标归其所有者。
+            <span className="text-l4">不是 Claude Code、Codex 等任何 CLI 的官方产品，各家名称与商标归其所有者。</span>
           </p>
         </div>
       )}

@@ -2210,6 +2210,7 @@ button.ccode-nav-island-announce:hover {
   width: 1.75rem;
   height: 1.75rem;
 }
+#ccode-titlebar-page-actions .ccode-search-shell,
 #ccode-titlebar-page-actions input {
   height: 1.75rem;
 }
@@ -2670,11 +2671,13 @@ button.ccode-nav-island-announce:hover {
   .ccode-skill-preview { width: 100%; }
 }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
+@layer base {
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
 }
 
 button {

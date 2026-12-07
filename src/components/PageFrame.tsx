@@ -288,15 +288,20 @@ export function MenuSelect({
       setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        setOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
       document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
@@ -540,7 +545,9 @@ export function SegTabs<T extends string>({
         const delta = tabNavDelta(event.key);
         if (!delta) return;
         event.preventDefault();
-        onChange(items[nextTabIndex(selectedIndex, delta, items.length)].id);
+        const nextIdx = nextTabIndex(selectedIndex, delta, items.length);
+        onChange(items[nextIdx].id);
+        tabRefs.current[nextIdx]?.focus();
       }}
     >
       {boxed && indicator && (
@@ -990,7 +997,14 @@ export function PaneSearch({
         title={title}
         onBlur={onBlur}
         onChange={(event) => onChange(event.target.value)}
-        onKeyDown={onKeyDown}
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          if (!event.defaultPrevented && event.key === "Escape" && value) {
+            event.preventDefault();
+            event.stopPropagation();
+            onChange("");
+          }
+        }}
         placeholder={placeholder}
         aria-label={label}
         className="min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l3"
@@ -1051,6 +1065,7 @@ export function PaneNav({
   narrow?: "stack" | "hide";
   children: ReactNode;
 }) {
+  const inTitlebar = useContext(TitlebarPageContext);
   const [width, setWidth] = useState(() => {
     const saved = Number(typeof localStorage === "undefined" ? NaN : localStorage.getItem(storageKey));
     return Number.isFinite(saved) && saved > 0 ? clampNav(saved, minWidth, maxWidth) : defaultWidth;
@@ -1070,7 +1085,9 @@ export function PaneNav({
       style={{ "--pane-nav-w": `${width}px` } as CSSProperties}
       className={`relative shrink-0 flex-col ${
         inline
-          ? `${narrow === "hide" ? "hidden" : "flex w-full"} @min-[48rem]/pane:sticky @min-[48rem]/pane:top-16 @min-[48rem]/pane:flex @min-[48rem]/pane:w-(--pane-nav-w) @min-[48rem]/pane:self-start`
+          ? `${narrow === "hide" ? "hidden" : "flex w-full"} @min-[48rem]/pane:sticky ${
+              inTitlebar ? "@min-[48rem]/pane:top-3" : "@min-[48rem]/pane:top-16"
+            } @min-[48rem]/pane:flex @min-[48rem]/pane:w-(--pane-nav-w) @min-[48rem]/pane:self-start`
           : "flex min-h-0 w-(--pane-nav-w) border-r border-hairline bg-rail2"
       } ${className}`}
     >

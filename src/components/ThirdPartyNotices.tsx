@@ -67,13 +67,15 @@ export function ThirdPartyNotices({ text }: { text: string | null }) {
   return (
     <div className="flex min-h-0 flex-col">
       <SegTabs<NoticesTab>
+        variant="boxed"
+        size="sm"
         items={[
           { id: "credits", label: "致谢与数据来源" },
           { id: "deps", label: `组件许可 · ${total}` },
         ]}
         value={tab}
         onChange={setTab}
-        className="-ml-1 mb-3 text-xs"
+        className="mb-3 self-start"
       />
       {tab === "credits" ? (
         <div
