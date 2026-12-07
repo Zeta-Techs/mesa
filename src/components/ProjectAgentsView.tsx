@@ -1267,10 +1267,24 @@ export default function ProjectAgentsView({
                 const revBinding = taskBindings[REVIEWER_BINDING_SLOT];
                 const revProfiles = stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent));
                 const revInheritedOk = Boolean(inherited.agentId && isReviewerInspectAgent(inherited.agentId));
+                const revBoundProfile = revBinding
+                  ? revProfiles.find((p) => p.id === revBinding.profile)
+                  : null;
+                const revSameAsDefault =
+                  (!revBinding && revInheritedOk) ||
+                  Boolean(
+                    revBoundProfile &&
+                      inherited.agentId &&
+                      revBoundProfile.agent === inherited.agentId &&
+                      (!inherited.profileId || revBoundProfile.id === inherited.profileId),
+                  );
+                const revNote = revSameAsDefault
+                  ? "专门查初稿和定稿提意见、按 P0/P1/P2 分级且支持直接看图；当前与项目默认同源，建议换一家异构模型避开盲区"
+                  : "专门查初稿和定稿提意见、按 P0/P1/P2 分级且不改文件（支持 Claude Code / Codex / Kimi / Grok，选视觉模型可直接审图）";
                 return (
                   <SlotCard
                     label="审稿人（只读）"
-                    tag={revBinding ? "已指定" : revInheritedOk ? "" : "需选四家之一"}
+                    tag={revBinding ? (revSameAsDefault ? "与默认同源" : "已指定") : revInheritedOk ? "与默认同源" : "需选四家之一"}
                     marked={Boolean(revBinding)}
                     binding={revBinding}
                     unboundAgentId={revInheritedOk ? inherited.agentId : null}
@@ -1281,7 +1295,7 @@ export default function ProjectAgentsView({
                         : "项目默认不支持直接查稿，未指定时审稿不出场"
                     }
                     unboundDetail={revInheritedOk ? inherited.detail : "支持 Claude Code / Codex / Kimi / Grok"}
-                    note="专门查初稿和定稿提意见、不改文件（支持 Claude Code / Codex / Kimi / Grok）"
+                    note={revNote}
                     eligibleProfiles={revProfiles}
                     agents={agents}
                     defaultProfiles={defaultProfiles}
@@ -1344,7 +1358,16 @@ export default function ProjectAgentsView({
                             marked={Boolean(expBinding)}
                             binding={expBinding}
                             unboundLine="自动挑一条别家的"
-                            unboundDetail="研讨、问一句时和已请的错开"
+                            unboundDetail={
+                              exp.id === "figure-advisor"
+                                ? "推荐选支持看图的视觉模型，直接核查 PNG 成品与缩略图"
+                                : "研讨、问一句时和已请的错开"
+                            }
+                            note={
+                              exp.id === "figure-advisor"
+                                ? "作图顾问需要直接看图：如指定连接，请选支持多模态看图的模型"
+                                : undefined
+                            }
                             defaultOptionLabel="自动"
                             eligibleProfiles={stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent))}
                             agents={agents}

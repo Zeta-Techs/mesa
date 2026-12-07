@@ -98,6 +98,38 @@ export function uniqueExpertId(
 /** 内置里的「模板」：添加前先填好领域等具体内容，不直接照名字请进来 */
 export const TEMPLATE_BUILTIN_IDS: readonly string[] = ["domain-advisor"];
 
+export interface DomainExpertAnchors {
+  /** 目标期刊或基金申请代码（如 Nature Energy / E0208 青基） */
+  targetVenue: string;
+  /** 本领域最易翻车的常识红线（如 非锂体系严禁出现 Li+） */
+  redlines: string;
+  /** 须与本项目划清边界的前期论文、竞品或合作者在研项目 */
+  boundaryWork: string;
+}
+
+export const EMPTY_DOMAIN_ANCHORS: DomainExpertAnchors = {
+  targetVenue: "",
+  redlines: "",
+  boundaryWork: "",
+};
+
+const ANCHOR_MARKER = "【本课题专项锚点】";
+
+/** 把领域专家模板的 3 个专业锚点无损拼入工作规范（重复调用幂等替换锚点段，不丢用户正文） */
+export function composeDomainExpertInstructions(
+  baseInstructions: string,
+  anchors: DomainExpertAnchors,
+): string {
+  const idx = baseInstructions.indexOf(ANCHOR_MARKER);
+  const core = (idx >= 0 ? baseInstructions.slice(0, idx) : baseInstructions).trimEnd();
+  const lines: string[] = [];
+  if (anchors.targetVenue.trim()) lines.push(`- 目标刊物/基金：${anchors.targetVenue.trim()}`);
+  if (anchors.redlines.trim()) lines.push(`- 本领域常识红线：${anchors.redlines.trim()}`);
+  if (anchors.boundaryWork.trim()) lines.push(`- 须切割边界的前期/竞品工作：${anchors.boundaryWork.trim()}`);
+  if (lines.length === 0) return core;
+  return `${core}\n\n${ANCHOR_MARKER}\n${lines.join("\n")}`;
+}
+
 export interface ExpertDraftFields {
   id: string;
   name: string;

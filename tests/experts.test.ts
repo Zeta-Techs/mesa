@@ -59,3 +59,29 @@ test("AI 起草专家：提示词按项目类型与能否动手写，回复只�
   assert.equal(readExpertDraftReply('{"name":"","summary":"x"}', true), null);
   assert.equal(readExpertDraftReply("{坏的 json}", true), null);
 });
+
+test("领域专家模板锚点拼接：无损写入三项小同行锚点且重复更新幂等不重段", async () => {
+  const { composeDomainExpertInstructions } = await import("../src/experts.ts");
+  const base = "你是细分领域小同行只读专家。";
+  const once = composeDomainExpertInstructions(base, {
+    targetVenue: "Nature Energy / E0208 青基",
+    redlines: "非锂体系严禁出现 Li+",
+    boundaryWork: "须与前期碳载体论文划清边界",
+  });
+  assert.match(once, /【本课题专项锚点】/);
+  assert.match(once, /Nature Energy \/ E0208 青基/);
+  assert.match(once, /非锂体系严禁出现 Li\+/);
+  assert.match(once, /须与前期碳载体论文划清边界/);
+  const twice = composeDomainExpertInstructions(once, {
+    targetVenue: "Joule",
+    redlines: "",
+    boundaryWork: "",
+  });
+  assert.equal(twice.match(/【本课题专项锚点】/g)?.length, 1);
+  assert.match(twice, /Joule/);
+  assert.doesNotMatch(twice, /Nature Energy/);
+  assert.equal(
+    composeDomainExpertInstructions(twice, { targetVenue: "", redlines: "", boundaryWork: "" }),
+    base,
+  );
+});

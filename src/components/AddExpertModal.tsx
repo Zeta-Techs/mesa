@@ -4,12 +4,15 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { FileUp, ShieldAlert, Sparkles, UserPlus } from "lucide-react";
 import {
   buildExpertDraftPrompt,
+  composeDomainExpertInstructions,
+  EMPTY_DOMAIN_ANCHORS,
   expertRoleLabel,
   formatStrippedNotice,
   MAX_PROJECT_EXPERTS,
   readExpertDraftReply,
   TEMPLATE_BUILTIN_IDS,
   uniqueExpertId,
+  type DomainExpertAnchors,
   type ExpertDto,
   type ExpertImportPreviewDto,
 } from "../experts";
@@ -108,6 +111,8 @@ export default function AddExpertModal({
   const [importPath, setImportPath] = useState("");
   const [preview, setPreview] = useState<ExpertImportPreviewDto | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
+  const [fromDomainTemplate, setFromDomainTemplate] = useState(false);
+  const [domainAnchors, setDomainAnchors] = useState<DomainExpertAnchors>(EMPTY_DOMAIN_ANCHORS);
   const [formNote, setFormNote] = useState<string | null>(null);
   const [request, setRequest] = useState("");
   const [drafting, setDrafting] = useState(false);
@@ -119,6 +124,8 @@ export default function AddExpertModal({
     setPreview(null);
     setRequest("");
     setFormNote(null);
+    setFromDomainTemplate(false);
+    setDomainAnchors(EMPTY_DOMAIN_ANCHORS);
     setForm(editing ? formOf(editing) : emptyForm());
   }, [open, editing]);
 
@@ -177,8 +184,21 @@ export default function AddExpertModal({
 
   function startFromTemplate(item: ExpertDto) {
     setForm({ ...formOf(item), name: "", summary: item.summary.replace(/（可按课题自改）$/, "") });
-    setFormNote(`照「${item.name}」填好了，把名字和职责改成你的领域再添加。`);
+    setFromDomainTemplate(item.id === "domain-advisor");
+    setDomainAnchors(EMPTY_DOMAIN_ANCHORS);
+    setFormNote(`照「${item.name}」填好了，填上领域名和下面三项小同行锚点（选填），审稿会更精准。`);
     setTab("draft");
+  }
+
+  function updateAnchor<K extends keyof DomainExpertAnchors>(key: K, value: string) {
+    setDomainAnchors((prev) => {
+      const next = { ...prev, [key]: value };
+      setForm((cur) => ({
+        ...cur,
+        instructions: composeDomainExpertInstructions(cur.instructions, next),
+      }));
+      return next;
+    });
   }
 
   async function runDraft() {
@@ -457,6 +477,38 @@ export default function AddExpertModal({
                   className={fieldClass}
                 />
               </FieldRow>
+              {fromDomainTemplate && !editing && (
+                <div className="space-y-2 rounded-xl border border-hairline bg-inset/50 p-2.5">
+                  <p className="text-micro font-medium text-l2">小同行专业锚点（选填，填完自动写进下方工作规范）</p>
+                  <FieldRow label="目标刊/基金">
+                    <input
+                      aria-label="目标刊物或基金"
+                      value={domainAnchors.targetVenue}
+                      onChange={(e) => updateAnchor("targetVenue", e.target.value)}
+                      placeholder="如：Nature Energy / 国自然 E0208 青基 C 类"
+                      className={fieldClass}
+                    />
+                  </FieldRow>
+                  <FieldRow label="常识红线">
+                    <input
+                      aria-label="本领域常识红线"
+                      value={domainAnchors.redlines}
+                      onChange={(e) => updateAnchor("redlines", e.target.value)}
+                      placeholder="如：非锂体系严禁出现 Li+；微量掺杂不得称高熵"
+                      className={fieldClass}
+                    />
+                  </FieldRow>
+                  <FieldRow label="切割边界">
+                    <input
+                      aria-label="须切割边界的前期或竞品工作"
+                      value={domainAnchors.boundaryWork}
+                      onChange={(e) => updateAnchor("boundaryWork", e.target.value)}
+                      placeholder="如：须与本人已发表前期论文、合作者在研项目划清增量"
+                      className={fieldClass}
+                    />
+                  </FieldRow>
+                </div>
+              )}
               <FieldRow label="工作规范" top>
                 <textarea
                   required

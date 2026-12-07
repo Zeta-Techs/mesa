@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { BookOpenCheck, ChevronDown, ChevronRight, FileWarning, RefreshCw } from "lucide-react";
 import {
   shouldAutoRunReviewer,
+  summarizeFindingPriorities,
   type FigurePermitNoticeDto,
   type ReviewerReadDto,
   type ReviewerReportDto,
@@ -135,6 +136,7 @@ export default function ReviewerGroupPanel({
   }
 
   const report = info?.report ?? null;
+  const prio = report ? summarizeFindingPriorities(report.findings) : null;
 
   return (
     <div className="space-y-2">
@@ -190,6 +192,19 @@ export default function ReviewerGroupPanel({
               {report?.modelLabel && !report.skippedReason && (
                 <span className="font-normal text-micro text-l4">· {report.modelLabel}</span>
               )}
+              {prio && prio.totalTagged > 0 && (
+                <span className="inline-flex items-center gap-1 font-normal text-micro">
+                  {prio.p0 > 0 && (
+                    <span className="rounded bg-err-text/15 px-1.5 py-0.5 text-err-text">P0 {prio.p0}</span>
+                  )}
+                  {prio.p1 > 0 && (
+                    <span className="rounded bg-warn-text/15 px-1.5 py-0.5 text-warn-text">P1 {prio.p1}</span>
+                  )}
+                  {prio.p2 > 0 && (
+                    <span className="rounded bg-inset px-1.5 py-0.5 text-l3">P2 {prio.p2}</span>
+                  )}
+                </span>
+              )}
             </button>
 
             <div className="flex items-center gap-2">
@@ -226,6 +241,16 @@ export default function ReviewerGroupPanel({
           {!info.eligibleAgent && info.unavailableReason && (
             <p className="mt-1.5 text-micro text-l3">{info.unavailableReason}</p>
           )}
+          {info.eligibleAgent && (info.sameAsDefaultAgent || info.seesImages === false) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-micro text-warn-text">
+              {info.sameAsDefaultAgent && (
+                <span>提示：审稿人与项目默认用同家模型，建议在「成员」页换一家异构模型避开同源盲区</span>
+              )}
+              {info.seesImages === false && (
+                <span>当前审稿模型不支持看图，图表细节需配合视觉模型复核</span>
+              )}
+            </div>
+          )}
 
           {open && report && (
             <div className="mt-2 space-y-1.5 border-t border-hairline pt-2">
@@ -243,6 +268,19 @@ export default function ReviewerGroupPanel({
                       className="flex items-start justify-between gap-2 rounded-lg border border-hairline px-2.5 py-1.5"
                     >
                       <div className="min-w-0 flex-1">
+                        {f.priority && (
+                          <span
+                            className={`mr-1.5 inline-block rounded px-1 py-0.5 font-mono text-[10px] font-medium ${
+                              f.priority === "P0"
+                                ? "bg-err-text/15 text-err-text"
+                                : f.priority === "P1"
+                                  ? "bg-warn-text/15 text-warn-text"
+                                  : "bg-inset text-l3"
+                            }`}
+                          >
+                            {f.priority}
+                          </span>
+                        )}
                         {f.location && (
                           <span className="mr-1.5 font-mono text-micro text-l3">
                             [{f.location}]

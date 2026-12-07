@@ -11,6 +11,8 @@ export interface ReviewerFindingDto {
   location?: string | null;
   note: string;
   severity: "issue" | "question" | "suggestion" | string;
+  /** P0（一票否决硬伤）| P1（核心提分缺口）| P2（表述与细节） */
+  priority?: "P0" | "P1" | "P2" | string | null;
 }
 
 export interface ReviewerReportDto {
@@ -32,7 +34,26 @@ export interface ReviewerReadDto {
   eligibleAgent: boolean;
   unavailableReason?: string | null;
   connectionLabel?: string | null;
+  /** 审稿人与项目默认使用同一家模型/连接（容易同源盲区） */
+  sameAsDefaultAgent?: boolean;
+  /** 审稿人当前模型是否支持多模态看图 */
+  seesImages?: boolean;
   report?: ReviewerReportDto | null;
+}
+
+export function summarizeFindingPriorities(
+  findings: readonly Pick<ReviewerFindingDto, "priority">[],
+): { p0: number; p1: number; p2: number; totalTagged: number } {
+  let p0 = 0;
+  let p1 = 0;
+  let p2 = 0;
+  for (const f of findings) {
+    const p = (f.priority ?? "").toUpperCase();
+    if (p === "P0") p0 += 1;
+    else if (p === "P1") p1 += 1;
+    else if (p === "P2") p2 += 1;
+  }
+  return { p0, p1, p2, totalTagged: p0 + p1 + p2 };
 }
 
 export interface FigurePermitNoticeDto {

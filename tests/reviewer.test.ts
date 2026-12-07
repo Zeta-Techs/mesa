@@ -6,6 +6,7 @@ import {
   isReviewerInspectAgent,
   shouldAutoRunReviewer,
   reviewerRevisionKey,
+  summarizeFindingPriorities,
 } from "../src/reviewer.ts";
 
 test("isReviewerInspectAgent allows only the 4 process-level readonly agents", () => {
@@ -93,4 +94,15 @@ test("负责人还在工作区里跑时不自动请审稿人", () => {
   const base = { stepKind: "writing", autoReviewEnabled: true, eligibleAgent: true, hasCachedReport: false, commitSha: "abc" };
   assert.equal(shouldAutoRunReviewer(base), true);
   assert.equal(shouldAutoRunReviewer({ ...base, ownerRunning: true }), false);
+});
+
+test("审稿意见 P0/P1/P2 分级汇总", () => {
+  const sum = summarizeFindingPriorities([
+    { priority: "P0" },
+    { priority: "P1" },
+    { priority: "P1" },
+    { priority: "P2" },
+    { priority: null },
+  ]);
+  assert.deepEqual(sum, { p0: 1, p1: 2, p2: 1, totalTagged: 4 });
 });

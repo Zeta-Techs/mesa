@@ -35,6 +35,9 @@ pub struct ReviewerFindingDto {
     pub note: String,
     /// issue | question | suggestion
     pub severity: String,
+    /// P0（一票否决硬伤）| P1（核心提分缺口）| P2（表述与细节）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -66,6 +69,12 @@ pub struct ReviewerReadDto {
     pub unavailable_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_label: Option<String>,
+    /// 审稿人与项目默认使用同一家模型/连接（容易同源盲区，UI 柔和提示换异构模型）
+    #[serde(default)]
+    pub same_as_default_agent: bool,
+    /// 审稿人当前模型是否支持看图（决定是否自动附带 figures/*.png 进行多模态审图）
+    #[serde(default)]
+    pub sees_images: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<ReviewerReportDto>,
 }
@@ -297,24 +306,59 @@ pub(crate) fn parse_reviewer_findings(raw: &str) -> Vec<ReviewerFindingDto> {
         if body.chars().count() < 6 {
             continue;
         }
-        let severity = if body.contains("问题") || body.contains("矛盾") || body.contains("缺失") || body.contains("错误") || body.contains("风险") {
-            "issue"
-        } else if body.contains('？') || body.contains('?') || body.contains("待确认") {
-            "question"
-        } else {
-            "suggestion"
+        let (priority, body) = split_priority_prefix(body);
+        let severity = match priority.as_deref() {
+            Some("P0") | Some("P1") => "issue",
+            Some("P2") => "suggestion",
+            _ => {
+                if body.contains("问题")
+                    || body.contains("矛盾")
+                    || body.contains("缺失")
+                    || body.contains("错误")
+                    || body.contains("风险")
+                {
+                    "issue"
+                } else if body.contains('？') || body.contains('?') || body.contains("待确认") {
+                    "question"
+                } else {
+                    "suggestion"
+                }
+            }
         };
         let (location, note) = split_location_prefix(body);
         out.push(ReviewerFindingDto {
             location,
             note: note.to_string(),
             severity: severity.into(),
+            priority,
         });
         if out.len() >= 30 {
             break;
         }
     }
     out
+}
+
+fn split_priority_prefix(s: &str) -> (Option<String>, &str) {
+    let trimmed = s.trim();
+    for tag in ["P0", "P1", "P2"] {
+        for pat in [
+            format!("[{tag}]"),
+            format!("【{tag}】"),
+            format!("**{tag}**"),
+            format!("{tag}："),
+            format!("{tag}:"),
+            format!("{tag} "),
+        ] {
+            if let Some(rest) = trimmed.strip_prefix(&pat) {
+                return (
+                    Some(tag.to_string()),
+                    rest.trim_start_matches(['：', ':', '-', '—', ' ', '·']),
+                );
+            }
+        }
+    }
+    (None, trimmed)
 }
 
 fn strip_leading_index(s: &str) -> &str {
@@ -500,7 +544,7 @@ pub async fn reviewer_read(
             .and_then(|s| s.list().ok())
             .unwrap_or_default();
 
-        let (eligible_agent, unavailable_reason, connection_label) =
+        let (eligible_agent, unavailable_reason, connection_label, same_as_default_agent, sees_images) =
             match resolve_reviewer_binding(project.as_ref(), &profiles) {
                 Ok((p, model, _)) => {
                     let agent_name = crate::agent_specs::agent_spec(&p.agent)
@@ -514,9 +558,16 @@ pub async fn reviewer_read(
                         Some(m) => format!("{agent_name} · {m}"),
                         None => format!("{agent_name} · {}", p.name),
                     };
-                    (true, None, Some(label))
+                    let same_as_default = project.as_ref().is_some_and(|proj| {
+                        let unbound = !proj.task_bindings.contains_key("reviewer");
+                        let default_agent = proj.default_agent.as_deref().unwrap_or("");
+                        let default_pid = proj.default_profiles.get(default_agent).map(String::as_str);
+                        unbound || (!default_agent.is_empty() && default_agent == p.agent && default_pid.is_none_or(|id| id == p.id))
+                    });
+                    let vision = reviewer_model_sees_images(p, m);
+                    (true, None, Some(label), same_as_default, vision)
                 }
-                Err(reason) => (false, Some(reason), None),
+                Err(reason) => (false, Some(reason), None, false, false),
             };
 
         let cache = read_cache_at(&root);
@@ -535,6 +586,8 @@ pub async fn reviewer_read(
             eligible_agent,
             unavailable_reason,
             connection_label,
+            same_as_default_agent,
+            sees_images,
             report,
         })
     })
@@ -622,12 +675,40 @@ pub async fn reviewer_run(
                 .join("\n")
         };
 
+        let eff_model = model
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| profile.models.first().map(String::as_str));
+        let sees_images = reviewer_model_sees_images(profile, eff_model);
+        let review_images = if sees_images {
+            collect_review_images(&wt, &changed_files, 4)
+        } else {
+            Vec::new()
+        };
+        let vision_clause = if !review_images.is_empty() {
+            format!(
+                "5. 已附带本轮 {} 张成图（{}），请一并目视核查图内文字可读性、符号/单位一致性与裁边错位。\n",
+                review_images.len(),
+                review_images
+                    .iter()
+                    .filter_map(|p| Path::new(p).strip_prefix(&wt).ok())
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            )
+        } else if !sees_images {
+            "5. 当前连接未开启多模态看图，如本轮含配图或 PDF 排版，请在意见中如实注明「未目视核图」。\n".into()
+        } else {
+            String::new()
+        };
+
         let prompt = format!(
-            "你是这个科研项目群里唯一的「只读审稿人」。请严格遵守：\n\
+            "你是这个科研项目群里独立的「只读审稿人」。请严格遵守：\n\
             1. 只读查看工作区文件，绝不修改、创建或删除任何文件。\n\
-            2. 不要打分、不要宣布「通过」或「可以保存」，也不要替用户决定。\n\
-            3. 按行逐条列出你发现的证据缺口、逻辑矛盾、表述偏差或格式/引用隐患；每条用 `[相对路径:位置] 具体问题与建议` 开头。\n\
-            4. 如果没有明显问题，用 1–2 行如实写明你核对过的文件与核对点即可。\n\n\
+            2. 不要打总分、不要宣布「通过」或「可以保存」，也不要替用户决定。\n\
+            3. 按严重程度分级逐条列出发现的问题，每条严格用 `[P0]`（一票否决硬伤：学科常识错误、图文数字打架、跨体系符号残留、关键证据缺失或伪造）、`[P1]`（核心缺口：逻辑跳跃、对照不足、因果拔高、前期工作边界不清）、`[P2]`（表述润色与排版细节）开头，紧跟 `[相对路径:位置] 具体问题与可执行改法`。\n\
+            4. 如果没有明显问题，用 1–2 行如实写明你核对过的文件与核对点即可。\n\
+            {vision_clause}\n\
             当前步骤：{step_name}\n本轮改动文件：\n{files_list}\n"
         );
 
@@ -643,7 +724,7 @@ pub async fn reviewer_run(
             effort.as_deref(),
             None,
             Some(&mut cost_usd),
-            &[],
+            &review_images,
         )?;
         let after = snapshot_worktree_hashes(&wt);
         let readonly_verified = before == after;
@@ -751,6 +832,37 @@ pub async fn reviewer_scan_figure_permits(
     .map_err(|e| e.to_string())?
 }
 
+fn reviewer_model_sees_images(profile: &Profile, model: Option<&str>) -> bool {
+    match model.map(str::trim).filter(|s| !s.is_empty()) {
+        None => profile.account_type == crate::profiles::AccountType::Official,
+        Some(m) => crate::model_registry::model_supports_vision_for(m, profile.gateway_id.as_deref()),
+    }
+}
+
+/// 从本轮改动文件里挑出最多 `limit` 张成品配图（优先主成图、跳过 360px 缩略图与中间草图）给支持视觉的审稿人直审
+pub(crate) fn collect_review_images(wt: &Path, changed_files: &[String], limit: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for rel in changed_files {
+        if out.len() >= limit {
+            break;
+        }
+        let norm = rel.trim().replace('\\', "/");
+        if norm.is_empty() || norm.contains("..") {
+            continue;
+        }
+        let lower = norm.to_ascii_lowercase();
+        let is_img = lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".webp");
+        if !is_img || lower.ends_with("-thumb360.png") || lower.contains("/concepts/") || lower.contains("/.history/") {
+            continue;
+        }
+        let full = wt.join(&norm);
+        if full.is_file() {
+            out.push(full.to_string_lossy().into_owned());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -822,14 +934,41 @@ mod tests {
     #[test]
     fn reviewer_findings_parser_redacts_secrets_and_extracts_locations() {
         let raw = "\
-1. [manuscript/draft.md:42] 第 3 节论断缺少临床对照证据，建议补充引用\n\
-- manuscript/draft.md：表格 2 的样本量与正文不一致（问题）\n\
-- 密钥测试 sk-ant-api03-abcdef1234567890secretkey9999 是否已脱敏？\n";
+1. [P0] [manuscript/draft.md:42] 第 3 节论断缺少临床对照证据，建议补充引用\n\
+- [P1] manuscript/draft.md：表格 2 的样本量与正文不一致（问题）\n\
+- [P2] 密钥测试 sk-ant-api03-abcdef1234567890secretkey9999 建议精简措辞\n";
         let findings = parse_reviewer_findings(raw);
         assert_eq!(findings.len(), 3);
+        assert_eq!(findings[0].priority.as_deref(), Some("P0"));
         assert_eq!(findings[0].location.as_deref(), Some("manuscript/draft.md:42"));
+        assert_eq!(findings[0].severity, "issue");
+        assert_eq!(findings[1].priority.as_deref(), Some("P1"));
         assert_eq!(findings[1].severity, "issue");
+        assert_eq!(findings[2].priority.as_deref(), Some("P2"));
+        assert_eq!(findings[2].severity, "suggestion");
         assert!(!findings[2].note.contains("sk-ant-api03"));
+    }
+
+    #[test]
+    fn collect_review_images_picks_final_figures_and_skips_thumbs_and_concepts() {
+        let d = tmp_dir("imgs");
+        fs::create_dir_all(d.0.join("figures/fig1/concepts")).unwrap();
+        fs::write(d.0.join("figures/fig1/fig1.png"), b"png").unwrap();
+        fs::write(d.0.join("figures/fig1/fig1-thumb360.png"), b"png").unwrap();
+        fs::write(d.0.join("figures/fig1/concepts/c1.png"), b"png").unwrap();
+        fs::write(d.0.join("manuscript/draft.md"), b"md").ok();
+        let picked = collect_review_images(
+            &d.0,
+            &[
+                "manuscript/draft.md".into(),
+                "figures/fig1/fig1-thumb360.png".into(),
+                "figures/fig1/concepts/c1.png".into(),
+                "figures/fig1/fig1.png".into(),
+            ],
+            4,
+        );
+        assert_eq!(picked.len(), 1);
+        assert!(picked[0].ends_with("figures/fig1/fig1.png") || picked[0].ends_with("figures\\fig1\\fig1.png"));
     }
 
     #[test]
