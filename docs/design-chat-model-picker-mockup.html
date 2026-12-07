@@ -448,9 +448,9 @@ html[data-theme="neutral-light"] .effort-tone[data-tone="extra"] { color: #a21ca
   max-height: calc(100vh - 200px);
 }
 .picker-shell.hidden { display: none; }
-.picker-shell.layout-duo { width: 454px; height: 468px; flex-direction: row; }
-.picker-shell.layout-trio { width: 592px; height: 472px; flex-direction: row; }
-.picker-shell.layout-flow { width: 416px; height: 486px; flex-direction: column; }
+.picker-shell.layout-duo { width: 454px; height: 452px; flex-direction: row; }
+.picker-shell.layout-trio { width: 592px; height: 460px; flex-direction: row; }
+.picker-shell.layout-flow { width: 416px; height: 468px; flex-direction: column; }
 .picker-shell.layout-legacy { width: 344px; max-height: 460px; flex-direction: column; padding: 6px; }
 
 @keyframes popIn {
@@ -518,39 +518,118 @@ html[data-theme="neutral-light"] .effort-tone[data-tone="extra"] { color: #a21ca
   overflow: hidden;
 }
 
-/* 搜索行 */
-.search-bar {
+/* 做法 A：极薄抬头行 + 右上角 ★ | 🔍 合体微胶囊（零常驻大搜索条） */
+.slim-header {
   flex: none;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  height: 42px;
-  padding: 0 12px;
+  height: 36px;
+  padding: 0 10px 0 12px;
   border-bottom: 1px solid var(--pop-sep);
-  transition: border-color 150ms var(--ease);
 }
-.search-bar:focus-within { border-bottom-color: var(--accent); }
-.search-icon { color: var(--l4); flex: none; }
+.slim-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.slim-title {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--l1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.slim-sub {
+  font-size: 11px;
+  color: var(--l4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* ★ | 🔍 合体微胶囊 */
+.quick-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 2px;
+  border-radius: 7px;
+  background: var(--pill-bg);
+  border: 0.5px solid var(--pop-sep);
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+.quick-pill:hover { border-color: var(--pop-edge); }
+.quick-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--l3);
+  font-size: 11px;
+  transition: background-color 120ms, color 120ms;
+}
+.quick-pill-btn:hover { background: var(--hover); color: var(--l1); }
+.quick-pill-btn.has-fav svg { color: var(--warn); }
+.quick-pill-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--l4);
+}
+.quick-pill-sep {
+  width: 1px;
+  height: 11px;
+  background: var(--pop-sep);
+  margin: 0 1px;
+}
+
+/* 展开态：抬头原地滑出成「收藏 + 全库搜索」速达栏 */
+.quick-search-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1.5px solid var(--accent);
+  background: var(--pop-bg);
+  animation: quickExpand 140ms var(--ease);
+}
+@keyframes quickExpand {
+  from { opacity: 0.6; transform: translateY(-2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.search-icon { color: var(--accent-text); flex: none; }
 .search-input {
   flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
   font-size: 12.5px; color: var(--l1);
 }
 .search-input::placeholder { color: var(--l4); }
+.quick-close-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--pill-bg);
+  color: var(--l3);
+  font-size: 11px;
+  transition: background-color 120ms, color 120ms;
+}
+.quick-close-btn:hover { background: var(--hover); color: var(--l1); }
 .search-clear {
   width: 18px; height: 18px; border-radius: 999px;
   display: inline-flex; align-items: center; justify-content: center; color: var(--l4); font-size: 11px;
 }
 .search-clear:hover { background: var(--hover); color: var(--l1); }
-
-/* 搜索栏右侧轻量状态徽标 */
-.agent-mode-pill {
-  flex: none;
-  display: inline-flex; align-items: center; gap: 4px;
-  height: 22px; padding: 0 7px; border-radius: 6px;
-  background: var(--pill-bg); color: var(--l3); font-size: 11px;
-  transition: background-color 120ms, color 120ms;
-}
-.agent-mode-pill:hover { background: var(--hover); color: var(--l1); }
 
 /* 方案一：配置微卡横向切换带（带底边微型余量条，一眼看见余量） */
 .profile-cards-bar {
@@ -632,7 +711,7 @@ html[data-theme="neutral-light"] .effort-tone[data-tone="extra"] { color: #a21ca
 }
 .col-profiles-head {
   flex: none;
-  height: 42px;
+  height: 36px;
   padding: 0 11px;
   display: flex;
   align-items: center;
@@ -1090,7 +1169,7 @@ html[data-theme="neutral-light"] .quartz-bar {
   <header class="demo-bar" aria-label="设计稿控制条">
     <div class="demo-brand">
       <span class="demo-mark">M▁</span>
-      <span class="demo-title">底部星光尘轨 · 换 Agent / 配置原创设计稿</span>
+      <span class="demo-title">底部星光尘轨 · 右上角 ★|🔍 合体速达</span>
     </div>
 
     <div class="demo-group">
@@ -1126,7 +1205,7 @@ html[data-theme="neutral-light"] .quartz-bar {
     </button>
 
     <span class="demo-spacer"></span>
-    <span class="demo-kbd-hint">拖底栏星轨 · 点 ☆ 收藏 · <kbd>⌘1</kbd>–<kbd>⌘4</kbd> 秒切</span>
+    <span class="demo-kbd-hint">点右上 <kbd>★|🔍</kbd> 或直接打字秒搜 · <kbd>⌘1</kbd>–<kbd>⌘4</kbd> 切收藏</span>
   </header>
 
   <!-- ================= 模拟 Mesa 聊天画布 ================= -->
@@ -1476,6 +1555,9 @@ const state = {
   relayDraft: { agentId: "codex", profileId: "cx-official", modelId: "gpt-5.4", mode: "resume" },
   relayStaged: null,
   projectDefaultProfileId: "cc-official",
+  // 做法 A：统一的「收藏 + 搜索」速达层（平时完全收起在右上角 ★|🔍 微胶囊，不占主空间）
+  quickOpen: false,
+  quickFocusSearch: false,
   search: "",
   showMoreAgents: false,
   expandedModels: {},
@@ -1520,7 +1602,7 @@ function isFav(a, p, m) {
   return state.favorites.some((f) => favKey(f.agentId, f.profileId, f.modelId) === favKey(a, p, m));
 }
 function isRelayBrowsing() {
-  return state.stage === "runtime" && state.railTab !== "fav" && state.railTab !== state.active.agentId;
+  return state.stage === "runtime" && !state.quickOpen && state.railTab !== state.active.agentId;
 }
 
 let toastTimer = null;
@@ -1559,19 +1641,19 @@ function renderChatCanvas() {
   const p = getProfile(state.active.agentId, state.active.profileId);
 
   const notes = {
-    duo: "方案 1（454px）：左轨切家 · 上部配置微卡（带余量条）+ 模型 · 底部稳托星光尘轨",
-    trio: "方案 2（592px）：左轨 Agent · 中左独立配置列 · 中右模型列 · 底部宽幕星光尘轨",
-    flow: "方案 3（416px）：不抄左栏，顶轨切家 → 配置卡 → 模型 → 底部星光尘轨四拍自然流",
+    duo: "方案 1（454px）：纯净左轨 · 右上 ★|🔍 合体速达（打字秒搜）· 配置微卡 + 底部星光尘轨",
+    trio: "方案 2（592px）：纯净左轨 · 独立配置列 · 模型列右上 ★|🔍 合体速达 · 底部宽幕星光尘轨",
+    flow: "方案 3（416px）：纯净顶轨 · 右上 ★|🔍 合体速达 · 配置微卡 → 模型 → 底部星光尘轨",
     legacy: "现状单栏（344px）：换 Agent / 配置 / 接力需反复钻二级子屏再返回",
   };
   note.textContent = notes[state.scheme];
 
   if (state.stage === "launch") {
-    crumb.innerHTML = `<span class="chat-session-title">新对话</span><span style="opacity:.45">·</span><span>底部保留星光尘轨，上方自由换 Agent / 配置 / 模型</span>`;
+    crumb.innerHTML = `<span class="chat-session-title">新对话</span><span style="opacity:.45">·</span><span>左栏只留 Agent，点右上 ★|🔍 或直接敲键盘即可唤出收藏与全库搜索</span>`;
     stream.innerHTML = `
       <div class="empty-hero">
         <h1 class="empty-hero-title">今天推进什么？</h1>
-        <p class="empty-hero-sub">切一下顶部「方案 1 / 方案 2 / 方案 3」，点点不同 Agent 和 Haiku/Qwen 看看星光尘轨与自动晶柱的衔接。</p>
+        <p class="empty-hero-sub">试试点弹层右上角 <strong>★ | 🔍</strong> 小胶囊，或者<strong>直接敲键盘打字</strong>（比如敲 opus / 5.4）体验零占地秒搜。</p>
       </div>
     `;
   } else {
@@ -1693,7 +1775,7 @@ function renderPickerShell() {
     shell.innerHTML = `
       ${buildLeftRailHtml()}
       <div class="main-column">
-        ${buildSearchBarHtml()}
+        ${buildHeaderBarHtml()}
         ${buildDuoBodyHtml()}
         ${buildBottomDockHtml(false)}
       </div>
@@ -1707,39 +1789,34 @@ function renderPickerShell() {
       </div>
     `;
   } else {
-    // 方案 3：顶轨四拍流（完全不抄左栏，从上往下 Agent → 配置 → 模型 → 星光尘轨）
     shell.innerHTML = `
       ${buildTopRailHtml()}
-      ${buildSearchBarHtml()}
+      ${buildHeaderBarHtml()}
       ${buildDuoBodyHtml()}
       ${buildBottomDockHtml(false)}
     `;
   }
 
-  if (hadFocus) {
+  if (hadFocus || state.quickFocusSearch) {
+    state.quickFocusSearch = false;
     const inp = document.getElementById("pickerSearchInput");
     if (inp) {
       inp.focus();
-      if (selPos !== null) inp.setSelectionRange(selPos, selPos);
+      const end = selPos !== null ? selPos : inp.value.length;
+      inp.setSelectionRange(end, end);
     }
   }
 }
 
-/* ---- 左轨（方案 1 & 2） ---- */
+/* ---- 纯净左轨（做法 A：彻底拿掉星星与分隔线，只放各家 Agent 图标） ---- */
 function buildLeftRailHtml() {
   const primaryAgents = AGENTS.filter((a) => !a.extra);
   const extraAgents = AGENTS.filter((a) => a.extra);
   const visible = state.showMoreAgents ? [...primaryAgents, ...extraAgents] : primaryAgents;
 
   let html = `<nav class="left-rail" aria-label="Agent 列表">`;
-  html += `
-    <button type="button" class="rail-btn ${state.railTab === "fav" ? "active" : ""}" title="收藏与最近搭配（⌘1–⌘4）" onclick="selectRailTab('fav')">
-      <span class="rail-icon-wrap" style="color:${state.railTab === "fav" ? "var(--l1)" : "var(--l3)"}">${state.railTab === "fav" ? STAR_SOLID : STAR_OUTLINE}</span>
-    </button>
-    <div class="rail-sep"></div>
-  `;
   for (const a of visible) {
-    const active = state.railTab === a.id;
+    const active = !state.quickOpen && state.railTab === a.id;
     const isLive = state.stage === "runtime" && state.active.agentId === a.id;
     const isUsed = state.stage === "runtime" && !isLive && a.priorRelay;
     const dimmed = !a.installed || a.profiles.length === 0;
@@ -1764,20 +1841,14 @@ function buildLeftRailHtml() {
   return html;
 }
 
-/* ---- 顶轨（方案 3：四拍自然流） ---- */
+/* ---- 纯净顶轨（方案 3：只放各家 Agent 图标） ---- */
 function buildTopRailHtml() {
   const primaryAgents = AGENTS.filter((a) => !a.extra);
   const extraAgents = AGENTS.filter((a) => a.extra);
   const visible = state.showMoreAgents ? [...primaryAgents, ...extraAgents] : primaryAgents;
   let html = `<div class="flow-top-rail" role="tablist" aria-label="Agent 顶轨">`;
-  html += `
-    <button type="button" class="flow-agent-btn ${state.railTab === "fav" ? "active" : ""}" title="收藏与最近搭配（⌘1–⌘4）" onclick="selectRailTab('fav')">
-      ${state.railTab === "fav" ? STAR_SOLID : STAR_OUTLINE}
-    </button>
-    <span class="flow-vsep"></span>
-  `;
   for (const a of visible) {
-    const active = state.railTab === a.id;
+    const active = !state.quickOpen && state.railTab === a.id;
     const isLive = state.stage === "runtime" && state.active.agentId === a.id;
     const isUsed = state.stage === "runtime" && !isLive && a.priorRelay;
     const dimmed = !a.installed || a.profiles.length === 0;
@@ -1799,26 +1870,50 @@ function buildTopRailHtml() {
   return html;
 }
 
-/* ---- 顶部搜索栏 ---- */
-function buildSearchBarHtml() {
-  const a = state.railTab !== "fav" ? getAgent(state.railTab) : null;
-  const pill = !state.search && a
-    ? `<button type="button" class="agent-mode-pill" title="${a.label} · ${a.runtimeMode}（点击切换终端模式）" onclick="showToast('${a.label}：${a.runtimeMode}；可从此处切到终端模式')"><span>${a.label}</span><span style="opacity:.5">·</span><span>${a.runtimeMode}</span></button>`
-    : "";
+/* ---- 做法 A 核心：极薄抬头 + 右上角 ★ | 🔍 合体微胶囊（点开原地展开成速达搜框） ---- */
+function buildHeaderBarHtml(customTitle = null, customSub = null) {
+  if (state.quickOpen) {
+    return `
+      <div class="quick-search-bar">
+        <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="pickerSearchInput" class="search-input" type="text" value="${escapeAttr(state.search)}" placeholder="搜模型、配置或 Agent…（空着即看收藏与最近）" oninput="onSearchInput(this.value)" />
+        ${state.search ? `<button type="button" class="search-clear" title="清空回看收藏" onclick="onSearchInput('')">×</button>` : ""}
+        <button type="button" class="quick-close-btn" title="返回当前 Agent（Esc）" onclick="closeQuickDrawer()">返回</button>
+      </div>
+    `;
+  }
+
+  const a = getAgent(state.railTab);
+  const title = customTitle || (a ? a.label : "选择模型");
+  const sub = customSub !== null ? customSub : (a ? a.runtimeMode : "");
+  const favCount = state.favorites.length;
+
   return `
-    <div class="search-bar">
-      <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input id="pickerSearchInput" class="search-input" type="text" value="${escapeAttr(state.search)}" placeholder="搜模型、配置或 Agent..." oninput="onSearchInput(this.value)" />
-      ${state.search ? `<button type="button" class="search-clear" title="清除搜索" onclick="onSearchInput('')">×</button>` : pill}
+    <div class="slim-header">
+      <div class="slim-title-group">
+        <span class="slim-title">${escapeHtml(title)}</span>
+        ${sub ? `<span class="slim-sub">· ${escapeHtml(sub)}</span>` : ""}
+      </div>
+      <div class="quick-pill" role="group" aria-label="收藏与搜索">
+        <button type="button" class="quick-pill-btn ${favCount > 0 ? "has-fav" : ""}" title="收藏搭配与最近用过（⌘1–⌘4）" onclick="openQuickDrawer(false)">
+          <span style="display:inline-flex;transform:scale(0.86);">${favCount > 0 ? STAR_SOLID : STAR_OUTLINE}</span>
+          ${favCount > 0 ? `<span class="quick-pill-count">${favCount}</span>` : ""}
+        </button>
+        <span class="quick-pill-sep" aria-hidden="true"></span>
+        <button type="button" class="quick-pill-btn" title="搜索全部模型、配置或 Agent（弹层开着时直接敲键盘也能搜）" onclick="openQuickDrawer(true)">
+          <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </button>
+      </div>
     </div>
   `;
 }
 
-/* ---- 方案 1 & 3 主体：配置微卡条 + 模型列表 ---- */
+/* ---- 方案 1 & 3 主体：速达抽屉（空态=收藏+最近 / 输入态=全库搜）或 配置微卡 + 模型 ---- */
 function buildDuoBodyHtml() {
-  const q = state.search.trim().toLowerCase();
-  if (q) return buildGlobalSearchHtml(q);
-  if (state.railTab === "fav") return buildFavListHtml();
+  if (state.quickOpen) {
+    const q = state.search.trim().toLowerCase();
+    return q ? buildGlobalSearchHtml(q) : buildFavListHtml();
+  }
 
   const agent = getAgent(state.railTab);
   if (!agent || !agent.installed || agent.profiles.length === 0) return buildEmptyAgentHtml(agent);
@@ -1865,18 +1960,15 @@ function buildDuoBodyHtml() {
   return html;
 }
 
-/* ---- 方案 2 主体：中左配置专属列 + 中右模型专属列 ---- */
+/* ---- 方案 2 主体：速达展开时全宽展示；平时为中左配置列 + 中右模型列 ---- */
 function buildTrioUpperHtml() {
-  const q = state.search.trim().toLowerCase();
-  if (q) {
-    return `${buildSearchBarHtml()}${buildGlobalSearchHtml(q)}`;
-  }
-  if (state.railTab === "fav") {
-    return `${buildSearchBarHtml()}${buildFavListHtml()}`;
+  if (state.quickOpen) {
+    const q = state.search.trim().toLowerCase();
+    return `${buildHeaderBarHtml()}${q ? buildGlobalSearchHtml(q) : buildFavListHtml()}`;
   }
   const agent = getAgent(state.railTab);
   if (!agent || !agent.installed || agent.profiles.length === 0) {
-    return `${buildSearchBarHtml()}${buildEmptyAgentHtml(agent)}`;
+    return `${buildHeaderBarHtml()}${buildEmptyAgentHtml(agent)}`;
   }
 
   const activeProf = getProfile(agent.id, state.browseProfileByAgent[agent.id]);
@@ -1913,7 +2005,7 @@ function buildTrioUpperHtml() {
 
   const modelsPaneHtml = `
     <div class="col-models-pane">
-      ${buildSearchBarHtml()}
+      ${buildHeaderBarHtml(activeProf.name, activeProf.quotaLabel)}
       ${isRelayBrowsing() ? `<div class="relay-head-bar"><span>⇄ 跨家接力：${agent.label}</span><span style="font-size:11px;color:var(--l3);">底部确认交接</span></div>` : ""}
       ${buildModelsScrollHtml(agent, activeProf)}
     </div>
@@ -2066,8 +2158,8 @@ function renderModelRowHtml({ agent, profile, model, subOverride = null, shortcu
    6. 底部固定底舱：星光尘轨 / 折射石英自动晶柱 / 对话中跨家接力翻转舱
    ============================================================================ */
 function buildBottomDockHtml(wideMode) {
-  // 空 Agent 不显示无意义的滑块
-  if (state.railTab !== "fav") {
+  // 空 Agent 不显示无意义的滑块（速达抽屉打开时照常展示当前生效模型的星轨）
+  if (!state.quickOpen) {
     const ra = getAgent(state.railTab);
     if (ra && (!ra.installed || ra.profiles.length === 0)) return "";
   }
@@ -2099,7 +2191,7 @@ function buildBottomDockHtml(wideMode) {
   }
 
   // 正常态：底部始终保留 Mesa 招牌星光尘轨（或自动晶柱）
-  const tgt = state.railTab === "fav" ? state.active : state.inspect;
+  const tgt = state.quickOpen ? state.active : state.inspect;
   const agent = getAgent(tgt.agentId) || getAgent(state.active.agentId);
   const profile = getProfile(agent.id, tgt.profileId);
   const model = getModel(agent.id, profile.id, tgt.modelId);
@@ -2265,21 +2357,29 @@ function selectPermission(id) {
   showToast(`已切换权限：${PERMISSION_TIERS.find((t) => t.id === id)?.label}`);
 }
 
+function openQuickDrawer(focusSearch = false, initialChar = "") {
+  state.quickOpen = true;
+  state.quickFocusSearch = focusSearch;
+  if (initialChar) state.search = initialChar;
+  renderAll();
+}
+function closeQuickDrawer() {
+  state.quickOpen = false;
+  state.search = "";
+  renderAll();
+}
 function selectRailTab(tabId) {
   state.railTab = tabId;
+  state.quickOpen = false;
   state.search = "";
-  if (tabId === "fav") {
-    state.inspect = { ...state.active };
-  } else {
-    const a = getAgent(tabId);
-    if (a && a.profiles.length > 0) {
-      const pid = state.browseProfileByAgent[tabId] || a.profiles[0].id;
-      const p = getProfile(tabId, pid);
-      const mid = (tabId === state.active.agentId && p.id === state.active.profileId)
-        ? state.active.modelId
-        : (p.models.find((m) => !m.blocked)?.id || p.models[0].id);
-      state.inspect = { agentId: tabId, profileId: p.id, modelId: mid };
-    }
+  const a = getAgent(tabId);
+  if (a && a.profiles.length > 0) {
+    const pid = state.browseProfileByAgent[tabId] || a.profiles[0].id;
+    const p = getProfile(tabId, pid);
+    const mid = (tabId === state.active.agentId && p.id === state.active.profileId)
+      ? state.active.modelId
+      : (p.models.find((m) => !m.blocked)?.id || p.models[0].id);
+    state.inspect = { agentId: tabId, profileId: p.id, modelId: mid };
   }
   renderAll();
 }
@@ -2312,6 +2412,7 @@ function selectModel(agentId, profileId, modelId, comboEffort) {
   if (state.stage === "runtime" && agentId !== state.active.agentId) {
     const a = getAgent(agentId);
     state.railTab = agentId;
+    state.quickOpen = false;
     state.browseProfileByAgent[agentId] = profileId;
     state.relayDraft = { agentId, profileId, modelId, mode: a.priorRelay ? "resume" : "new" };
     state.search = "";
@@ -2320,11 +2421,17 @@ function selectModel(agentId, profileId, modelId, comboEffort) {
   }
 
   const prevProfile = state.active.profileId;
+  const fromQuick = state.quickOpen;
   state.active.agentId = agentId;
   state.active.profileId = profileId;
   state.active.modelId = modelId;
   state.inspect = { agentId, profileId, modelId };
+  state.railTab = agentId;
   state.browseProfileByAgent[agentId] = profileId;
+  if (fromQuick) {
+    state.quickOpen = false;
+    state.search = "";
+  }
 
   if (comboEffort !== null) state.active.effort = comboEffort;
   else if (!m.efforts.length) state.active.effort = "";
@@ -2332,14 +2439,14 @@ function selectModel(agentId, profileId, modelId, comboEffort) {
 
   if (state.stage === "runtime" && prevProfile !== profileId) {
     showToast(`已换配置「${getProfile(agentId, profileId).name}」· ${m.label}`);
-  } else if (state.railTab === "fav" || state.search.trim()) {
-    showToast(`已切换：${getAgent(agentId).label} · ${m.label}`);
+  } else if (fromQuick) {
+    showToast(`已秒切：${getAgent(agentId).label} · ${m.label}`);
   }
   renderAll();
 }
 
 function selectEffort(lv) {
-  if (state.stage === "launch" && state.railTab !== "fav") {
+  if (state.stage === "launch" && !state.quickOpen) {
     state.active.agentId = state.inspect.agentId;
     state.active.profileId = state.inspect.profileId;
     state.active.modelId = state.inspect.modelId;
@@ -2463,16 +2570,36 @@ document.getElementById("btnToggleImage").addEventListener("click", () => {
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (state.permOpen) { state.permOpen = false; renderAll(); return; }
+    if (state.quickOpen) { closeQuickDrawer(); return; }
     if (state.pickerOpen) { state.pickerOpen = false; renderAll(); return; }
   }
   if ((e.metaKey || e.ctrlKey) && ["1", "2", "3", "4"].includes(e.key)) {
     const f = state.favorites[Number(e.key) - 1];
     if (f) {
       e.preventDefault();
+      state.quickOpen = false;
       state.railTab = f.agentId;
       selectModel(f.agentId, f.profileId, f.modelId, f.effort);
       showToast(`⌘${e.key} 秒切：${getAgent(f.agentId).label} · ${getModel(f.agentId, f.profileId, f.modelId).label}`);
     }
+    return;
+  }
+  // 做法 A 无感直打秒搜：弹层开着且焦点不在聊天输入框时，直接敲字母/数字自动滑出速达搜索框
+  const activeEl = document.activeElement;
+  const inAnyInput = activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA");
+  if (
+    state.pickerOpen &&
+    state.scheme !== "legacy" &&
+    !state.quickOpen &&
+    !inAnyInput &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    e.key.length === 1 &&
+    e.key !== " "
+  ) {
+    e.preventDefault();
+    openQuickDrawer(true, e.key === "/" ? "" : e.key);
   }
 });
 
