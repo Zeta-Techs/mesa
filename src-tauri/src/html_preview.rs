@@ -28,18 +28,24 @@ object-src 'none'; \
 form-action 'none'; \
 base-uri 'none'";
 
-/// 同时开着的预览很少超过几个；超出按先进先出丢最早的（框只在挂上时取一次页面）
-const MAX_PAGES: usize = 8;
+/// 同时开着的预览页池容量（含对话内嵌交互式图表与右侧预览）；超出按先进先出丢最早的
+const MAX_PAGES: usize = 32;
+/// 单页 HTML 上限 4 MiB，防止大内联图把内存池撑爆
+const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
 
 static PAGES: Mutex<VecDeque<(String, Vec<u8>)>> = Mutex::new(VecDeque::new());
 
 fn put(html: String) -> String {
     let token = uuid::Uuid::new_v4().simple().to_string();
+    let mut bytes = html.into_bytes();
+    if bytes.len() > MAX_PAGE_BYTES {
+        bytes.truncate(MAX_PAGE_BYTES);
+    }
     let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
     while pages.len() >= MAX_PAGES {
         pages.pop_front();
     }
-    pages.push_back((token.clone(), html.into_bytes()));
+    pages.push_back((token.clone(), bytes));
     token
 }
 

@@ -1,6 +1,9 @@
 import { createContext, useContext, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   BarChart3,
   Check,
   Clock,
@@ -12,8 +15,10 @@ import {
   Mail,
   Minus,
   Plus,
+  Search,
   SlidersHorizontal,
 } from "lucide-react";
+import { chartToCsv, compareToMarkdownTable, sortAndFilterCompareRows } from "../visual-reply";
 import {
   formatCardFormReply,
   type CardTone,
@@ -107,62 +112,131 @@ function MetricsCard({ spec }: { spec: MetricsCardSpec }) {
   );
 }
 
-/** 02 · 方案横向对比与首选建议卡 */
+/** 02 · 方案横向对比与首选建议卡（支持按列数值/文本排序、关键字筛选与复制 Markdown 表格） */
 function CompareCard({ spec }: { spec: CompareCardSpec }) {
+  const [sortCol, setSortCol] = useState<number | null>(null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [query, setQuery] = useState("");
+  const { copiedKey, copy } = useCopyFlash();
   const hasRec = spec.rows.some((r) => r.recommended);
+  const visibleRows = useMemo(
+    () => sortAndFilterCompareRows(spec.rows, query, sortCol, sortDir),
+    [spec.rows, query, sortCol, sortDir],
+  );
+
+  function toggleSort(colIdx: number) {
+    if (sortCol !== colIdx) {
+      setSortCol(colIdx);
+      setSortDir("asc");
+    } else if (sortDir === "asc") {
+      setSortDir("desc");
+    } else {
+      setSortCol(null);
+    }
+  }
+
   return (
     <section className={DISPLAY_SHELL} data-mesa-card="compare" aria-label={spec.title ?? "方案对比"}>
-      {(spec.title || spec.subtitle || hasRec) && (
-        <header className="mb-3 flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-sm font-semibold text-l1">
-              <GitCompareArrows size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-              <span className="truncate">{spec.title ?? "方案对比"}</span>
-            </div>
-            {spec.subtitle && <div className="mt-0.5 text-xs text-l3">{spec.subtitle}</div>}
+      <header className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-l1">
+            <GitCompareArrows size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+            <span className="truncate">{spec.title ?? "方案对比"}</span>
           </div>
+          {spec.subtitle && <div className="mt-0.5 text-xs text-l3">{spec.subtitle}</div>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {spec.rows.length >= 5 && (
+            <label className="relative flex items-center">
+              <Search size={11} strokeWidth={1.8} className="pointer-events-none absolute left-2 text-l4" aria-hidden="true" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="筛选行…"
+                aria-label="筛选对比表行"
+                className="h-7 w-32 rounded-md border border-hairline bg-canvas pl-6 pr-2 text-micro text-l1 outline-none placeholder:text-l4 focus:border-field"
+              />
+            </label>
+          )}
           {hasRec && (
             <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-raised px-2 py-0.5 text-micro text-l2">
               <span className="size-1.5 rounded-full bg-cta" aria-hidden="true" />
               已标首选
             </span>
           )}
-        </header>
-      )}
+          <button
+            type="button"
+            className={SEC_BTN}
+            onClick={() => copy(compareToMarkdownTable(spec.columns, visibleRows), "compare")}
+          >
+            <Copy size={11} strokeWidth={1.8} aria-hidden="true" />
+            {copiedKey === "compare" ? "已复制" : "复制表格"}
+          </button>
+        </div>
+      </header>
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-xs">
           <thead>
             <tr>
-              {spec.columns.map((col, i) => (
-                <th
-                  key={`${col}-${i}`}
-                  className="whitespace-nowrap border-b border-hairline px-2.5 py-2 text-left text-micro font-medium text-l3"
-                >
-                  {col}
-                </th>
-              ))}
+              {spec.columns.map((col, i) => {
+                const active = sortCol === i;
+                return (
+                  <th
+                    key={`${col}-${i}`}
+                    aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
+                    className="whitespace-nowrap border-b border-hairline px-2.5 py-2 text-left text-micro font-medium text-l3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleSort(i)}
+                      className="inline-flex items-center gap-1 text-left hover:text-l1"
+                      title="点击按本列排序"
+                    >
+                      <span>{col}</span>
+                      {active ? (
+                        sortDir === "asc" ? (
+                          <ArrowUp size={11} strokeWidth={2} className="text-l1" aria-hidden="true" />
+                        ) : (
+                          <ArrowDown size={11} strokeWidth={2} className="text-l1" aria-hidden="true" />
+                        )
+                      ) : (
+                        <ArrowUpDown size={10} strokeWidth={1.6} className="opacity-40" aria-hidden="true" />
+                      )}
+                    </button>
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
-            {spec.rows.map((row, ri) => (
-              <tr
-                key={ri}
-                className={row.recommended ? "bg-hover/80" : undefined}
-              >
-                {row.cells.map((cell, ci) => (
-                  <td
-                    key={ci}
-                    className={`border-b border-hairline/70 px-2.5 py-2 align-top ${
-                      ci === 0 ? "font-medium text-l1" : "text-l2"
-                    } ${ri === spec.rows.length - 1 ? "border-b-0" : ""} ${
-                      row.recommended && ci === 0 ? "shadow-[inset_2px_0_0_var(--color-cta)]" : ""
-                    }`}
-                  >
-                    {cell}
-                  </td>
-                ))}
+            {visibleRows.length === 0 ? (
+              <tr>
+                <td colSpan={spec.columns.length} className="px-2.5 py-4 text-center text-micro text-l4">
+                  没有匹配「{query}」的对比项
+                </td>
               </tr>
-            ))}
+            ) : (
+              visibleRows.map((row, ri) => (
+                <tr
+                  key={ri}
+                  className={row.recommended ? "bg-hover/80" : undefined}
+                >
+                  {row.cells.map((cell, ci) => (
+                    <td
+                      key={ci}
+                      className={`border-b border-hairline/70 px-2.5 py-2 align-top ${
+                        ci === 0 ? "font-medium text-l1" : "text-l2"
+                      } ${ri === visibleRows.length - 1 ? "border-b-0" : ""} ${
+                        row.recommended && ci === 0 ? "shadow-[inset_2px_0_0_var(--color-cta)]" : ""
+                      }`}
+                    >
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
@@ -308,15 +382,26 @@ const CHART_STROKES = [
 function ChartCard({ spec }: { spec: ChartCardSpec }) {
   const [mode, setMode] = useState<"line" | "bar">(spec.mode ?? "line");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hiddenSeries, setHiddenSeries] = useState<Set<number>>(() => new Set());
+  const { copiedKey, copy } = useCopyFlash();
+
+  const activeSeries = useMemo(
+    () =>
+      spec.series
+        .map((s, si) => ({ s, si }))
+        .filter(({ si }) => !hiddenSeries.has(si)),
+    [spec.series, hiddenSeries],
+  );
+  const seriesToPlot = activeSeries.length > 0 ? activeSeries : spec.series.map((s, si) => ({ s, si }));
 
   const bounds = useMemo(() => {
-    const all = spec.series.flatMap((s) => s.values);
+    const all = seriesToPlot.flatMap(({ s }) => s.values);
     const rawMin = Math.min(...all);
     const rawMax = Math.max(...all);
     const min = mode === "bar" ? Math.min(0, rawMin) : rawMin - (rawMax - rawMin || 1) * 0.12;
     const max = rawMax + (rawMax - rawMin || 1) * 0.12;
     return { min, max: max === min ? min + 1 : max };
-  }, [spec.series, mode]);
+  }, [seriesToPlot, mode]);
 
   const W = 680;
   const H = 220;
@@ -335,6 +420,18 @@ function ChartCard({ spec }: { spec: ChartCardSpec }) {
   const ticks = [0, 0.33, 0.66, 1].map((t) => bounds.min + (bounds.max - bounds.min) * t);
   const unit = spec.unit ?? "";
 
+  function toggleSeries(si: number) {
+    setHiddenSeries((prev) => {
+      const next = new Set(prev);
+      if (next.has(si)) {
+        next.delete(si);
+      } else if (next.size + 1 < spec.series.length) {
+        next.add(si);
+      }
+      return next;
+    });
+  }
+
   return (
     <section className={DISPLAY_SHELL} data-mesa-card="chart" aria-label={spec.title ?? "数据图表"}>
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -345,24 +442,34 @@ function ChartCard({ spec }: { spec: ChartCardSpec }) {
           </div>
           {spec.subtitle && <div className="mt-0.5 text-xs text-l3">{spec.subtitle}</div>}
         </div>
-        <div className="inline-flex items-center gap-0.5 rounded-lg border border-hairline bg-canvas p-0.5 text-micro">
+        <div className="flex items-center gap-1.5">
+          <div className="inline-flex items-center gap-0.5 rounded-lg border border-hairline bg-canvas p-0.5 text-micro">
+            <button
+              type="button"
+              onClick={() => setMode("line")}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                mode === "line" ? "bg-raised font-medium text-l1" : "text-l3 hover:text-l1"
+              }`}
+            >
+              折线图
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("bar")}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                mode === "bar" ? "bg-raised font-medium text-l1" : "text-l3 hover:text-l1"
+              }`}
+            >
+              柱状图
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => setMode("line")}
-            className={`rounded-md px-2.5 py-1 transition-colors ${
-              mode === "line" ? "bg-raised font-medium text-l1" : "text-l3 hover:text-l1"
-            }`}
+            className={SEC_BTN}
+            onClick={() => copy(chartToCsv(spec.labels, seriesToPlot.map((x) => x.s)), "chart-csv")}
           >
-            折线图
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("bar")}
-            className={`rounded-md px-2.5 py-1 transition-colors ${
-              mode === "bar" ? "bg-raised font-medium text-l1" : "text-l3 hover:text-l1"
-            }`}
-          >
-            柱状图
+            <Copy size={11} strokeWidth={1.8} aria-hidden="true" />
+            {copiedKey === "chart-csv" ? "已复制" : "复制数据"}
           </button>
         </div>
       </header>
@@ -411,7 +518,7 @@ function ChartCard({ spec }: { spec: ChartCardSpec }) {
           ))}
 
           {mode === "line"
-            ? spec.series.map((s, si) => {
+            ? seriesToPlot.map(({ s, si }) => {
                 const color = CHART_STROKES[si % CHART_STROKES.length];
                 const pts = s.values.map((v, i) => `${xOf(i)},${yOf(v)}`).join(" ");
                 return (
@@ -439,18 +546,18 @@ function ChartCard({ spec }: { spec: ChartCardSpec }) {
               })
             : spec.labels.map((_, i) => {
                 const groupW = Math.min(54, (plotW / n) * 0.68);
-                const bw = Math.max(6, groupW / spec.series.length - 3);
-                const startX = xOf(i) - (spec.series.length * (bw + 3) - 3) / 2;
+                const bw = Math.max(6, groupW / seriesToPlot.length - 3);
+                const startX = xOf(i) - (seriesToPlot.length * (bw + 3) - 3) / 2;
                 return (
                   <g key={i}>
-                    {spec.series.map((s, si) => {
+                    {seriesToPlot.map(({ s, si }, plotIdx) => {
                       const v = s.values[i];
                       const y = yOf(v);
                       const h = Math.max(2, padT + plotH - y);
                       return (
                         <rect
                           key={s.name}
-                          x={startX + si * (bw + 3)}
+                          x={startX + plotIdx * (bw + 3)}
                           y={y}
                           width={bw}
                           height={h}
@@ -485,22 +592,33 @@ function ChartCard({ spec }: { spec: ChartCardSpec }) {
       </div>
 
       <footer className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-micro text-l3">
-        <div className="flex flex-wrap items-center gap-3.5">
-          {spec.series.map((s, si) => (
-            <span key={s.name} className="inline-flex items-center gap-1.5">
-              <span
-                className="h-0.5 w-3 rounded-full"
-                style={{ background: CHART_STROKES[si % CHART_STROKES.length] }}
-                aria-hidden="true"
-              />
-              <span>{s.name}</span>
-            </span>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          {spec.series.map((s, si) => {
+            const hidden = hiddenSeries.has(si);
+            return (
+              <button
+                key={s.name}
+                type="button"
+                onClick={() => spec.series.length > 1 && toggleSeries(si)}
+                className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-opacity ${
+                  spec.series.length > 1 ? "hover:bg-hover" : "cursor-default"
+                } ${hidden ? "line-through opacity-40" : ""}`}
+                title={spec.series.length > 1 ? "点击显示或隐藏该数据系列" : undefined}
+              >
+                <span
+                  className="h-0.5 w-3 rounded-full"
+                  style={{ background: CHART_STROKES[si % CHART_STROKES.length] }}
+                  aria-hidden="true"
+                />
+                <span>{s.name}</span>
+              </button>
+            );
+          })}
         </div>
         {hoverIdx !== null && (
           <div className="rounded-md border border-hairline bg-canvas px-2 py-0.5 font-mono text-micro tabular-nums text-l1">
             {spec.labels[hoverIdx]} ·{" "}
-            {spec.series.map((s) => `${s.name} ${s.values[hoverIdx]}${unit}`).join(" / ")}
+            {seriesToPlot.map(({ s }) => `${s.name} ${s.values[hoverIdx]}${unit}`).join(" / ")}
           </div>
         )}
       </footer>

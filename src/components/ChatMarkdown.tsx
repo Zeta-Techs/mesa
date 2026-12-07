@@ -23,9 +23,11 @@ import { formatBytes } from "../image-view";
 import { useFileVersion } from "../file-watch";
 import { pathKey, previewRoot } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
-import { splitMesaCardBlocks } from "../chat-cards";
+import { splitMesaCardBlocks, type MesaCardSpec } from "../chat-cards";
+import { splitVisualBlocks, type VisualBlockSpec } from "../visual-reply";
 import { hasMermaidFence } from "../mermaid-blocks";
 import MesaChatCard from "./ChatCards";
+import ChatVisualCard from "./ChatVisualCard";
 
 const MermaidDiagrams = lazy(() => import("./MermaidDiagrams"));
 
@@ -389,7 +391,25 @@ function MarkdownBody({
   text: string;
   cwd?: string | null;
 }) {
-  const segments = useMemo(() => splitMesaCardBlocks(text), [text]);
+  const segments = useMemo(() => {
+    const base = splitMesaCardBlocks(text);
+    const out: Array<
+      | { kind: "markdown"; text: string }
+      | { kind: "card"; spec: MesaCardSpec }
+      | { kind: "visual"; spec: VisualBlockSpec }
+    > = [];
+    for (const seg of base) {
+      if (seg.kind === "card") {
+        out.push({ kind: "card", spec: seg.spec });
+      } else {
+        for (const sub of splitVisualBlocks(seg.text)) {
+          if (sub.kind === "visual") out.push({ kind: "visual", spec: sub.spec });
+          else out.push({ kind: "markdown", text: sub.text });
+        }
+      }
+    }
+    return out;
+  }, [text]);
   if (segments.length === 1 && segments[0].kind === "markdown") {
     return <MarkdownFragment text={segments[0].text} cwd={cwd} />;
   }
@@ -398,6 +418,8 @@ function MarkdownBody({
       {segments.map((seg, idx) =>
         seg.kind === "card" ? (
           <MesaChatCard key={`card-${idx}-${seg.spec.type}`} spec={seg.spec} />
+        ) : seg.kind === "visual" ? (
+          <ChatVisualCard key={`visual-${idx}-${seg.spec.kind}`} spec={seg.spec} />
         ) : (
           <MarkdownFragment key={`md-${idx}`} text={seg.text} cwd={cwd} />
         ),
