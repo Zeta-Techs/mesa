@@ -792,6 +792,7 @@ pub fn run() {
             system_permissions::check_system_permissions,
             system_permissions::request_system_permission,
             system_permissions::open_system_permission_settings,
+            system_permissions::trigger_system_dictation,
             session_secrets::session_secret_set,
             session_secrets::session_secret_list,
             session_secrets::session_secret_remove,

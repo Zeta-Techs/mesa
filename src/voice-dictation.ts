@@ -86,6 +86,43 @@ export function mergeDictatedSegment(existing: string, segment: string): string 
   return `${existing}${clean}`;
 }
 
+/**
+ * 合并单条语音识别片段，消除 Safari / WKWebView 在 continuous 模式下常见的
+ * 「整段累计覆写」或「首尾词重叠重复」错乱（例如前一段为「帮我看」、后一段为「帮我看看代码」）。
+ */
+function appendDedupedVoiceChunk(acc: string, rawPiece: string): string {
+  const piece = rawPiece.trim();
+  if (!piece) return acc;
+  if (!acc) return piece;
+  // WKWebView 常把整句重发一遍并补长：新片段以已有文本开头时直接采用更长版本
+  if (piece.startsWith(acc)) return piece;
+  // 完全重复尾段直接略过
+  if (acc.endsWith(piece)) return acc;
+  // 检测局部重叠（从最长可能重叠缩到 2 字符）
+  const maxOverlap = Math.min(acc.length, piece.length, 32);
+  for (let len = maxOverlap; len >= 2; len--) {
+    if (acc.slice(-len) === piece.slice(0, len)) {
+      return acc + piece.slice(len);
+    }
+  }
+  return mergeDictatedSegment(acc, piece);
+}
+
+/**
+ * 从 SpeechRecognitionEvent.results 全量重建本次口述的实时全文（直接显示在输入框里）：
+ * 不再按 resultIndex 盲目累加，避免 WKWebView 反复改写前段时出现重复词或漏词。
+ */
+export function assembleSpeechTranscript(
+  results: SpeechRecognitionEventLike["results"],
+): string {
+  let acc = "";
+  for (let i = 0; i < results.length; i++) {
+    const piece = results[i]?.[0]?.transcript ?? "";
+    acc = appendDedupedVoiceChunk(acc, piece);
+  }
+  return acc;
+}
+
 /** 语音识别报错转人话提示 */
 export function voiceErrorMessage(code: string | undefined, isMac: boolean): string {
   const sysTip = isMac
@@ -104,13 +141,4 @@ export function voiceErrorMessage(code: string | undefined, isMac: boolean): str
     default:
       return `语音听写未能启动（${code || "当前窗口不支持"}），${sysTip}`;
   }
-}
-
-/** 可选 AI 深度顺句提示词（保留原意与全部专业术语/路径，只去口语冗余与补顺标点） */
-export function buildVoicePolishPrompt(text: string): string {
-  return (
-    "请将下面这段语音口述转成的文字整理为通顺、简洁的书面提问或指令。" +
-    "严格保留原意、全部文件名、代码标识符、专有名词与数字，不要擅自扩写或回答问题，只输出整理后的最终文本：\n\n" +
-    text.trim()
-  );
 }

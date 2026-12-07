@@ -20,7 +20,6 @@ import {
   Plus,
   Scan,
   Smartphone,
-  Sparkles,
   Square,
   TriangleAlert,
   X,
@@ -29,7 +28,7 @@ import {
 import type { ConversationPageDto, McpServerDto, SessionMetaDto, SkillDto } from "../types";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import {
-  buildVoicePolishPrompt,
+  assembleSpeechTranscript,
   cleanDictatedTranscript,
   getSpeechRecognitionCtor,
   mergeDictatedSegment,
@@ -951,17 +950,28 @@ export default function ChatComposer({
     readComposerStash(draftKey ?? null),
   );
 
-  // 语音口述输入 + 自动顺句清理（浏览器原生 SpeechRecognition + 确定性去口语词 + 可选 AI 精顺）
+  // 语音口述输入：macOS 优先直调系统原生听写（Apple 神经网络识别 + 自动标点，实时直接进输入框）；
+  // Windows / 回退路径走内置 SpeechRecognition，同样直接显示在输入框里（识别中文字柔淡，停止立即恢复正文色），不再顶出悬浮横条遮挡桌宠。
   const [dictating, setDictating] = useState(false);
-  const [dictationInterim, setDictationInterim] = useState("");
-  const [autoCleanVoice, setAutoCleanVoice] = useState(true);
-  const [dictatedBanner, setDictatedBanner] = useState(false);
-  const [polishingVoice, setPolishingVoice] = useState(false);
+  const [nativeDictating, setNativeDictating] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const autoCleanVoiceRef = useRef(autoCleanVoice);
-  autoCleanVoiceRef.current = autoCleanVoice;
+  const dictationBaseRef = useRef("");
+  const dictationLiveRef = useRef("");
+  const nativeDictationArmedRef = useRef(false);
+  const voiceDimmed = dictating || nativeDictating;
 
-  function stopDictation() {
+  function finalizeWebSpeechDictation() {
+    const base = dictationBaseRef.current;
+    const rawLive = dictationLiveRef.current;
+    dictationLiveRef.current = "";
+    if (rawLive.trim()) {
+      const cleaned = cleanDictatedTranscript(rawLive) || rawLive.trim();
+      setValue(mergeDictatedSegment(base, cleaned));
+    }
+    setDictating(false);
+  }
+
+  function stopDictation(discardUpdate = false) {
     const rec = recognitionRef.current;
     recognitionRef.current = null;
     if (rec) {
@@ -970,60 +980,49 @@ export default function ChatComposer({
       } catch {
         /* 忽略重复停止 */
       }
+      if (discardUpdate) {
+        dictationLiveRef.current = "";
+        setDictating(false);
+      } else {
+        finalizeWebSpeechDictation();
+      }
+    } else {
+      setDictating(false);
     }
-    setDictating(false);
-    setDictationInterim("");
+    if (nativeDictating || nativeDictationArmedRef.current) {
+      nativeDictationArmedRef.current = false;
+      setNativeDictating(false);
+    }
   }
 
-  useEffect(() => () => stopDictation(), []);
+  useEffect(() => () => stopDictation(true), []);
 
-  function startDictation() {
-    if (disabled) return;
-    if (dictating) {
-      stopDictation();
-      return;
-    }
+  function startWebSpeechDictation() {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setError(null);
       openSystemPermissionGuide("microphone", {
         detail: voiceErrorMessage("unsupported", IS_MAC),
-        onRetry: () => startDictation(),
+        onRetry: () => void startDictation(),
       });
       return;
     }
     setError(null);
-    setDictatedBanner(false);
+    dictationBaseRef.current = valueRef.current;
+    dictationLiveRef.current = "";
     try {
       const rec = new Ctor();
       rec.lang = "zh-CN";
       rec.continuous = true;
       rec.interimResults = true;
       rec.onresult = (event) => {
-        let interim = "";
-        let finalized = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const r = event.results[i];
-          const piece = r?.[0]?.transcript ?? "";
-          if (!piece) continue;
-          if (r.isFinal) finalized += piece;
-          else interim += piece;
-        }
-        setDictationInterim(interim.trim());
-        if (finalized.trim()) {
-          const cleaned = autoCleanVoiceRef.current
-            ? cleanDictatedTranscript(finalized)
-            : finalized.trim();
-          if (cleaned) {
-            setValue((cur) => mergeDictatedSegment(cur, cleaned));
-            setDictatedBanner(true);
-          }
-        }
+        const live = assembleSpeechTranscript(event.results);
+        dictationLiveRef.current = live;
+        setValue(mergeDictatedSegment(dictationBaseRef.current, live));
       };
       rec.onerror = (ev) => {
         recognitionRef.current = null;
-        setDictating(false);
-        setDictationInterim("");
+        finalizeWebSpeechDictation();
         if (ev?.error !== "aborted") {
           const msg = voiceErrorMessage(ev?.error, IS_MAC);
           if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
@@ -1032,7 +1031,7 @@ export default function ChatComposer({
               ev.error === "service-not-allowed" && IS_MAC ? "speech" : "microphone",
               {
                 detail: msg,
-                onRetry: () => startDictation(),
+                onRetry: () => void startDictation(),
               },
             );
           } else {
@@ -1043,12 +1042,14 @@ export default function ChatComposer({
       rec.onend = () => {
         if (recognitionRef.current === rec) {
           recognitionRef.current = null;
+          finalizeWebSpeechDictation();
+        } else {
+          setDictating(false);
         }
-        setDictating(false);
-        setDictationInterim("");
       };
       recognitionRef.current = rec;
       setDictating(true);
+      ref.current?.focus();
       rec.start();
     } catch {
       recognitionRef.current = null;
@@ -1056,37 +1057,39 @@ export default function ChatComposer({
       setError(null);
       openSystemPermissionGuide("microphone", {
         detail: voiceErrorMessage("unsupported", IS_MAC),
-        onRetry: () => startDictation(),
+        onRetry: () => void startDictation(),
       });
     }
   }
 
-  async function polishDictatedText() {
-    const raw = valueRef.current.trim();
-    if (!raw || polishingVoice) return;
-    setPolishingVoice(true);
-    setError(null);
-    try {
-      const baseCleaned = cleanDictatedTranscript(raw);
-      const out = await invoke<string>("ai_prompt", {
-        profileId: null,
-        fnKey: null,
-        prompt: buildVoicePolishPrompt(baseCleaned || raw),
-      });
-      const polished = out.trim();
-      if (polished) {
-        setValue(polished);
-        setDictatedBanner(false);
-        requestAnimationFrame(() => ref.current?.focus());
-      }
-    } catch (reason) {
-      // 未配置 AI 助手时回退为本地确定性顺句，并明确提示原因
-      const fallback = cleanDictatedTranscript(raw);
-      if (fallback && fallback !== raw) setValue(fallback);
-      setError(`AI 精顺不可用（已先完成本地去口语词）：${String(reason)}`);
-    } finally {
-      setPolishingVoice(false);
+  async function startDictation() {
+    if (disabled) return;
+    if (dictating) {
+      stopDictation();
+      return;
     }
+    if (nativeDictating || nativeDictationArmedRef.current) {
+      // 再次点击麦克风结束系统听写并立刻恢复正常字色
+      nativeDictationArmedRef.current = false;
+      setNativeDictating(false);
+      const el = ref.current;
+      if (el) {
+        el.blur();
+        requestAnimationFrame(() => el.focus());
+      }
+      return;
+    }
+    setError(null);
+    ref.current?.focus();
+    if (IS_MAC) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const started = await invoke<boolean>("trigger_system_dictation").catch(() => false);
+      if (started) {
+        nativeDictationArmedRef.current = true;
+        return;
+      }
+    }
+    startWebSpeechDictation();
   }
 
   // 按对话持久化草稿：初次挂载 / 切到另一段对话时还原草稿，tab:* 锁定 sessionId 时无感迁移
@@ -1175,8 +1178,7 @@ export default function ChatComposer({
     attachmentsRef.current.forEach(dropUrl);
     setAttachments([]);
     setLinkedSessions([]);
-    stopDictation();
-    setDictatedBanner(false);
+    stopDictation(true);
     setViewing(null);
     setQuoteUnavailable(false);
     setError(null);
@@ -1693,8 +1695,7 @@ export default function ChatComposer({
   async function submit(override?: string, raw = false, immediate = false) {
     const text = (override ?? value).trim();
     if ((!text && attachments.length === 0 && !quote) || disabled || busy || submittingRef.current) return;
-    if (dictating) stopDictation();
-    setDictatedBanner(false);
+    if (dictating || nativeDictating) stopDictation(true);
     setError(null);
     // 侧边提问直发：主框里敲 `/btw` 或 `/btw 问题` 直接交给侧边浮卡，不写进主对话、不打断主 Agent
     if (onAside && !raw && attachments.length === 0 && !quote) {
@@ -1924,69 +1925,6 @@ export default function ChatComposer({
           above={
             <>
               {queueTray}
-              {(dictating || (dictatedBanner && value.trim().length > 0)) && (
-                <div
-                  data-testid="composer-voice-bar"
-                  aria-live="polite"
-                  className="mb-1.5 flex items-center gap-2 rounded-lg border border-hairline bg-strip/80 px-2.5 py-1.5 text-xs text-l2"
-                >
-                  {dictating ? (
-                    <>
-                      <span className="size-2 shrink-0 animate-pulse rounded-full bg-err-text" aria-hidden="true" />
-                      <span className="shrink-0 font-medium text-l1">正在听写</span>
-                      <span className="min-w-0 flex-1 truncate text-micro text-l3">
-                        {dictationInterim || "请开始说话，停顿后自动整理并填入输入框…"}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setAutoCleanVoice((v) => !v)}
-                        title="自动去掉「嗯、那个、就是说」等口语垫词与结巴重复"
-                        className={`shrink-0 rounded-md border px-1.5 py-0.5 text-micro transition-colors ${
-                          autoCleanVoice
-                            ? "border-l3 bg-seg-sel text-l1"
-                            : "border-field bg-canvas text-l4 hover:text-l2"
-                        }`}
-                      >
-                        顺句{autoCleanVoice ? "：开" : "：关"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={stopDictation}
-                        className="shrink-0 rounded-md border border-field bg-canvas px-2 py-0.5 text-micro text-l1 transition-colors hover:bg-hover"
-                      >
-                        停止
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <Mic size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
-                      <span className="min-w-0 flex-1 truncate text-micro text-l3">
-                        已填入语音听写{autoCleanVoice ? "（已自动去口语词）" : ""}
-                      </span>
-                      {value.trim().length >= 16 && (
-                        <button
-                          type="button"
-                          disabled={polishingVoice}
-                          onClick={() => void polishDictatedText()}
-                          title="用内置 AI 进一步理顺长段口述语句与标点（保留专业术语和路径）"
-                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-field bg-canvas px-2 py-0.5 text-micro text-l1 transition-colors hover:bg-hover disabled:opacity-50"
-                        >
-                          <Sparkles size={11} strokeWidth={1.8} aria-hidden="true" />
-                          {polishingVoice ? "整理中…" : "AI 精顺"}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        aria-label="关闭听写提示"
-                        onClick={() => setDictatedBanner(false)}
-                        className="flex size-5 shrink-0 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
-                      >
-                        <X size={12} strokeWidth={1.8} aria-hidden="true" />
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
               {stashedDraft && (
                 <div
                   data-testid="composer-stash-bar"
@@ -2428,10 +2366,29 @@ export default function ChatComposer({
               }, 900);
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
-            onCompositionStart={lockIme}
+            onBlur={() => {
+              nativeDictationArmedRef.current = false;
+              setNativeDictating(false);
+            }}
+            onCompositionStart={() => {
+              lockIme();
+              if (nativeDictationArmedRef.current) setNativeDictating(true);
+            }}
             onCompositionUpdate={bumpPetKeyBeat}
-            onCompositionEnd={unlockImeAfterFrame}
+            onCompositionEnd={() => {
+              unlockImeAfterFrame();
+              if (nativeDictating) setNativeDictating(false);
+            }}
             onKeyDown={(e) => {
+              if (nativeDictationArmedRef.current && !e.nativeEvent.isComposing) {
+                nativeDictationArmedRef.current = false;
+                setNativeDictating(false);
+              }
+              if (e.key === "Escape" && dictating) {
+                e.preventDefault();
+                stopDictation();
+                return;
+              }
               // 组词中 / 确认候选的 Enter：只上屏，不发送（WKWebView 上 isComposing 不可靠）
               if (
                 imeBlocksEnter({
@@ -2581,13 +2538,16 @@ export default function ChatComposer({
             // 一行起，随内容长高（2026-10-23 用户：空态两行高太大，一行就行）
             rows={1}
             placeholder={
-              ghost ??
-              (viewed?.edit ? "描述修改内容" : imageGen?.on && !viewed ? "描述想要的画面，用中文说就行" : placeholder) ??
-              "输入消息"
+              dictating
+                ? "正在聆听，请直接说话…"
+                : ghost ??
+                  (viewed?.edit ? "描述修改内容" : imageGen?.on && !viewed ? "描述想要的画面，用中文说就行" : placeholder) ??
+                  "输入消息"
             }
-            // 插入符随风格 A 跟随当前主题克制主色（--color-cta）
-            // 平时封顶九行，「展开」后至少占四成窗口高（App.css .ccode-composer-text：滚动条滚时才出、上下沿渐隐）
-            className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-l1 outline-none focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l3 disabled:cursor-not-allowed disabled:opacity-60 ${
+            // 平时封顶九行，「展开」后至少占四成窗口高（App.css .ccode-composer-text：滚动条滚时才出、上下沿渐隐）；语音识别进行中文字柔淡，停止后立即恢复正常正文色
+            className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 caret-l1 outline-none transition-colors focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l3 disabled:cursor-not-allowed disabled:opacity-60 ${
+              voiceDimmed ? "text-l3" : "text-l1"
+            } ${
               expanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
             } ${ghost ? "pr-20" : fade.overflow || expanded ? "pr-8" : ""}`}
           />
@@ -2627,21 +2587,21 @@ export default function ChatComposer({
                 type="button"
                 data-testid="composer-voice-btn"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={startDictation}
+                onClick={() => void startDictation()}
                 title={
-                  dictating
-                    ? "停止语音听写"
-                    : `语音口述输入（自动去掉口语词、整理标点；也可用 ${IS_MAC ? "连按两下 Fn" : "Win + H"} 系统听写）`
+                  voiceDimmed
+                    ? "停止语音听写（恢复正常字体颜色）"
+                    : `语音输入（直接显示在输入框里，${IS_MAC ? "调用 macOS 系统听写 / 连按两下 Fn" : "支持 Win + H 系统听写"}）`
                 }
-                aria-label={dictating ? "停止语音听写" : "语音口述输入"}
-                aria-pressed={dictating}
+                aria-label={voiceDimmed ? "停止语音听写" : "语音输入"}
+                aria-pressed={voiceDimmed}
                 className={`inline-flex size-7 items-center justify-center rounded-md transition-colors ${
-                  dictating
-                    ? "bg-err/15 text-err-text"
+                  voiceDimmed
+                    ? "bg-hover text-l1"
                     : "text-l4 hover:bg-hover hover:text-l1"
                 }`}
               >
-                {dictating ? (
+                {voiceDimmed ? (
                   <MicOff size={13.5} strokeWidth={1.9} aria-hidden="true" />
                 ) : (
                   <Mic size={13.5} strokeWidth={1.8} aria-hidden="true" />

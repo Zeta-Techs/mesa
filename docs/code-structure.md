@@ -167,7 +167,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
   components/ExternalEditorIcon.tsx # 工作概览外部编辑器与系统文件管理器图标（2026-12-07）：Antigravity / Cursor 复用 AgentIcon，VS Code / 访达 / Zed / Windsurf / Trae / Sublime Text / Xcode 使用自绘极简矢量标，不新增第三方资产依赖
   components/UsageFilterBar.tsx # 用量页 Agent 与项目自绘浮层筛选栏（2026-12-07）：替代系统原生 <select>，Agent 行带官方图标与会话数，项目浮层支持搜索并按「我的项目 / 随手聊（合并全部 scratch*）/ 其他目录（默认折叠）」分组
 session-mention.ts           # 输入框 @引用旧对话纯逻辑（2026-12-07，tests/session-mention.test.ts）：同项目优先检索历史对话、剥离 @查询、从已脱敏分页消息抽末尾核心问答并格式化跨会话上下文块
-voice-dictation.ts           # 语音口述输入与自动顺句清理纯逻辑（2026-12-07，tests/voice-dictation.test.ts）：Web Speech API 兼容探测、确定性去口语词/结巴重复与标点规范、可选 AI 精顺提示词与权限直白引导
+voice-dictation.ts           # 语音输入与识别片段整理纯逻辑（2026-12-07，tests/voice-dictation.test.ts）：Web Speech API 兼容探测、assembleSpeechTranscript 消除 WKWebView 累计覆写与首尾重叠重复、确定性去口语词与标点规范及权限指引
 git-diff-views.ts            # 改动面板多文件连续通读与提交记录展示纯逻辑（2026-12-07，tests/git-diff-views.test.ts）：大型差异判定、多文件展开/上限裁剪与中文相对时间格式化
   components/OrderScheduleRow.tsx # 派活单「建成定时任务（先不启用）」（2026-11-08）：create_paused_schedule 一键建（Mesa 按单子生成技能、enabled=false），
                              #   就地「启用 / 停用 / 改一改 / 撤销」与技能全文；按「项目 + 派出时刻」记在 localStorage，定时任务页删掉了就回到可再建
@@ -1711,7 +1711,7 @@ src-tauri/src/
                              #   落盘复用 clipboard::paste_dir（paste-cap-*）与 7 天清理、PNG 魔数校验，测试态严禁触碰系统截屏 UI
   session_secrets.rs         # 防泄露「临时口令输入卡」后端（2026-12-07）：按目录/全局内存保存脚本临时口令 + 0600 临时 env 文件（撤销与退出覆零删除、启动清残留）；
                              #   严格拒绝系统/加载器/Agent 认证保留键；注入 pty.rs / ai.rs 子进程环境并汇入 profiles::stored_secrets 自动脱敏
-  system_permissions.rs      # 系统隐私/通知权限探测与设置页深链跳转（2026-12-07）：check_system_permissions / request_system_permission / open_system_permission_settings；
+  system_permissions.rs      # 系统隐私/通知权限探测与设置页深链跳转（2026-12-07）：check_system_permissions / request_system_permission / open_system_permission_settings / trigger_system_dictation（macOS 直调 AppKit startDictation: 系统原生听写）；
                              #   macOS 只读查 AVFoundation / Speech / CGPreflightScreenCaptureAccess / AXIsProcessTrusted，拉起前校验 Info.plist 防 TCC SIGABRT，缺失或已拒直跳对应系统设置页；配套 src-tauri/Info.plist 权限声明
   sessions.rs                # 会话浏览（2026-11-10 起 SessionMetaDto 拍平带 SessionStepMeta：stepIndex 按档案卡步骤顺序 apply_step_index、；session_image_bytes（Codex 会话里内嵌图片累计字节，按文件大小与修改时间缓存）
                              #   stepRole / laneNo / laneDone 由 runs::apply_step_runs 照 Run 复用键认；titleByUser = title_source=user）：十 agent 会话扫描/解析（Codex .zst、OpenCode SQLite/JSON、Antigravity CLI transcript_full.jsonl + 只读 conversation_summaries.db）、session_meta、pin 快照、

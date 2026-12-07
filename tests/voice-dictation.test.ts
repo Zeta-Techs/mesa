@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  assembleSpeechTranscript,
   cleanDictatedTranscript,
   mergeDictatedSegment,
   voiceErrorMessage,
@@ -36,4 +37,32 @@ test("voiceErrorMessage 给出直白提示与平台系统听写指引", () => {
   assert.match(voiceErrorMessage("not-allowed", true), /麦克风/);
   assert.match(voiceErrorMessage("not-allowed", true), /Fn/);
   assert.match(voiceErrorMessage("audio-capture", false), /Win \+ H/);
+});
+
+test("assembleSpeechTranscript 消除 WKWebView 累计覆写与首尾重叠重复", () => {
+  // 标准分段（Chromium / WebView2）
+  assert.equal(
+    assembleSpeechTranscript([
+      { isFinal: true, length: 1, 0: { transcript: "帮我检查" } },
+      { isFinal: false, length: 1, 0: { transcript: "一下报错日志" } },
+    ]),
+    "帮我检查一下报错日志",
+  );
+  // WKWebView 累计重发
+  assert.equal(
+    assembleSpeechTranscript([
+      { isFinal: true, length: 1, 0: { transcript: "帮我检查" } },
+      { isFinal: true, length: 1, 0: { transcript: "帮我检查一下" } },
+      { isFinal: false, length: 1, 0: { transcript: "帮我检查一下登录接口" } },
+    ]),
+    "帮我检查一下登录接口",
+  );
+  // 局部重叠
+  assert.equal(
+    assembleSpeechTranscript([
+      { isFinal: true, length: 1, 0: { transcript: "看一下这个文件" } },
+      { isFinal: false, length: 1, 0: { transcript: "这个文件的改动" } },
+    ]),
+    "看一下这个文件的改动",
+  );
 });
