@@ -5,6 +5,7 @@ import { BUILTIN_USAGE_GROUPS, groupByUsage, usageGroupOf } from "../src/skill-l
 
 test("用途归属：登记过的按小节，用户自己的技能落「其他」", () => {
   assert.equal(usageGroupOf("lit-search"), "文献");
+  assert.equal(usageGroupOf("nsfc-grant-writer"), "写作与成稿");
   assert.equal(usageGroupOf("stats-check"), "审查与校对");
   assert.equal(usageGroupOf("apple-design"), "其他");
 });

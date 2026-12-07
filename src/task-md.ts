@@ -70,6 +70,7 @@ const WRITING_SKILLS = new Set([
   "review-figures",
   "quarto-render",
   "proposal-writer",
+  "nsfc-grant-writer",
   "rebuttal-crafter",
 ]);
 

@@ -268,7 +268,7 @@ fn new_skill(
 /// marker 是库目录下的 . 开头文件（发现逻辑跳过），记录已播种到的版本；
 /// 用户删掉某个内置技能后不会被复活——逐技能删除墓碑（BUILTIN_TOMBSTONE_FILE）
 /// 记下用户删过的内置技能名，版本升级补播时跳过墓碑项。
-const BUILTIN_SEED_VERSION: u32 = 15;
+const BUILTIN_SEED_VERSION: u32 = 16;
 const BUILTIN_SEED_MARKER: &str = ".builtin-seed-version";
 
 /// 内置技能删除墓碑（库目录下 . 开头文件，一行一个技能名）：删除内置技能先落墓碑，
@@ -361,6 +361,10 @@ static BUILTIN_SKILLS: &[(&str, &str)] = &[
     (
         "proposal-writer",
         include_str!("../resources/skills/proposal-writer/SKILL.md"),
+    ),
+    (
+        "nsfc-grant-writer",
+        include_str!("../resources/skills/nsfc-grant-writer/SKILL.md"),
     ),
     (
         "image-gen",
@@ -1106,6 +1110,16 @@ static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
         "data-peek",
         "scripts/data_peek.py",
         include_str!("../resources/skills/data-peek/scripts/data_peek.py"),
+    ),
+    (
+        "nsfc-grant-writer",
+        "references/nsfc-2026-templates.md",
+        include_str!("../resources/skills/nsfc-grant-writer/references/nsfc-2026-templates.md"),
+    ),
+    (
+        "nsfc-grant-writer",
+        "references/anti-ai-and-review.md",
+        include_str!("../resources/skills/nsfc-grant-writer/references/anti-ai-and-review.md"),
     ),
 ];
 

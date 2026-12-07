@@ -545,7 +545,7 @@ pub(crate) fn step_kind(step: &StepDto, provides: &HashMap<String, Vec<String>>)
     if has(&["bib-check"]) && has(&["quarto-render"]) {
         return "final";
     }
-    if has(&["research-writing", "review-writing", "proposal-writer", "rebuttal-crafter"]) {
+    if has(&["research-writing", "review-writing", "proposal-writer", "nsfc-grant-writer", "rebuttal-crafter"]) {
         return "writing";
     }
     if has(&["figure-forge", "data-eda", "origin-plot"]) {

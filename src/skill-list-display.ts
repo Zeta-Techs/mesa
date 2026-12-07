@@ -15,6 +15,7 @@ export const BUILTIN_USAGE_GROUPS: ReadonlyArray<{ label: string; names: readonl
     label: "写作与成稿",
     names: [
       "proposal-writer",
+      "nsfc-grant-writer",
       "review-framework",
       "review-writing",
       "review-figures",
