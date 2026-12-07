@@ -1142,6 +1142,7 @@ fn finish_create(
         return Ok(op_err("git_failed", "工作树已创建，但列表里还看不到"));
     };
     write_lane_task_md(dest, branch, &base);
+    crate::workspaces::copy_worktree_includes_for_coding(repo, dest);
     let mut dto = op_ok(format!("已创建工作树 {branch}"));
     dto.created_initial_commit = Some(created_initial);
     dto.worktree = Some(wt);

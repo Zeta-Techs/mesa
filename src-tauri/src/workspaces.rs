@@ -647,6 +647,213 @@ fn safe_copy_into_worktree(worktree: &Path, rel: &str, src: &Path) -> Result<(),
         .map_err(|e| format!("复制文件 {rel} 失败: {e}"))
 }
 
+const WORKTREEINCLUDE_FILE_CAP: usize = 200;
+const WORKTREEINCLUDE_MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
+const WORKTREEINCLUDE_SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    ".venv",
+    "venv",
+    "dist",
+    "build",
+    ".next",
+];
+
+fn simple_glob_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_p: Option<usize> = None;
+    let mut star_t = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_p = Some(pi);
+            pi += 1;
+            star_t = ti;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_t += 1;
+            ti = star_t;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn match_worktreeinclude_pattern(pattern: &str, rel_posix: &str) -> bool {
+    let pat = pattern.trim_end_matches('/');
+    if pat.is_empty() {
+        return false;
+    }
+    if pattern.ends_with('/') {
+        return rel_posix.starts_with(&format!("{pat}/"));
+    }
+    if !pat.contains('/') {
+        let base = rel_posix.rsplit('/').next().unwrap_or(rel_posix);
+        return simple_glob_match(pat, rel_posix) || simple_glob_match(pat, base);
+    }
+    if let Some(rest) = pat.strip_prefix("**/") {
+        let base = rel_posix.rsplit('/').next().unwrap_or(rel_posix);
+        return simple_glob_match(rest, rel_posix) || simple_glob_match(rest, base);
+    }
+    simple_glob_match(pat, rel_posix)
+}
+
+fn collect_repo_files_bounded(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<String>,
+) {
+    if depth > 6 || out.len() >= 4000 {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        if out.len() >= 4000 {
+            break;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name_s = name.to_string_lossy();
+        if meta.is_dir() {
+            if WORKTREEINCLUDE_SKIP_DIRS.contains(&name_s.as_ref()) {
+                continue;
+            }
+            collect_repo_files_bounded(root, &path, depth + 1, out);
+        } else if meta.is_file() && meta.len() <= WORKTREEINCLUDE_MAX_FILE_BYTES {
+            if let Ok(rel) = path.strip_prefix(root) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+}
+
+/// 读取项目根 `.worktreeinclude`（兼容常见多 worktree 工具生态）：
+/// 支持直接相对路径、目录前缀（`dir/`）与通配符（`.env.*`、`apps/*/.env`）；
+/// 自动过滤注释、空行、否定行与任何越界路径（`..` / 绝对路径 / `.git`），有界防爆。
+pub(crate) fn read_worktreeinclude(repo: &Path) -> Vec<String> {
+    let file = repo.join(".worktreeinclude");
+    let Ok(raw) = fs::read_to_string(&file) else {
+        return Vec::new();
+    };
+    let mut exacts: Vec<String> = Vec::new();
+    let mut patterns: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            continue;
+        }
+        let norm = trimmed
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .trim_start_matches('/')
+            .to_string();
+        if norm.is_empty()
+            || norm == ".git"
+            || norm.starts_with(".git/")
+            || norm.contains("..")
+            || norm.contains(':')
+        {
+            continue;
+        }
+        if norm.contains('*') || norm.contains('?') || norm.ends_with('/') {
+            patterns.push(norm);
+        } else {
+            exacts.push(norm);
+        }
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for rel in exacts {
+        if out.len() >= WORKTREEINCLUDE_FILE_CAP {
+            break;
+        }
+        let src = repo.join(&rel);
+        if let Ok(meta) = fs::symlink_metadata(&src) {
+            if meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= WORKTREEINCLUDE_MAX_FILE_BYTES {
+                if seen.insert(rel.clone()) {
+                    out.push(rel);
+                }
+            } else if meta.is_dir() && !meta.file_type().is_symlink() {
+                patterns.push(format!("{rel}/"));
+            }
+        }
+    }
+
+    if !patterns.is_empty() && out.len() < WORKTREEINCLUDE_FILE_CAP {
+        let mut all_files = Vec::new();
+        collect_repo_files_bounded(repo, repo, 0, &mut all_files);
+        all_files.sort();
+        for rel in all_files {
+            if out.len() >= WORKTREEINCLUDE_FILE_CAP {
+                break;
+            }
+            if patterns.iter().any(|pat| match_worktreeinclude_pattern(pat, &rel)) {
+                if seen.insert(rel.clone()) {
+                    out.push(rel);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 合并 `.ccode/settings.toml` `files_to_copy`（或默认清单）与项目根 `.worktreeinclude`
+pub(crate) fn collect_worktree_copy_files(
+    repo: &Path,
+    configured: Option<&[String]>,
+) -> Result<Vec<String>, String> {
+    let mut files: Vec<String> = match configured {
+        Some(list) => list.to_vec(),
+        None => FILES_TO_COPY.iter().map(|s| s.to_string()).collect(),
+    };
+    validate_copy_paths(&files)?;
+    let mut seen: std::collections::HashSet<String> = files.iter().cloned().collect();
+    for extra in read_worktreeinclude(repo) {
+        if seen.insert(extra.clone()) {
+            files.push(extra);
+        }
+    }
+    Ok(files)
+}
+
+/// 编程工作树建完后同步复制 `.worktreeinclude` 与 `files_to_copy`（静默跳过不存在项，不阻断建树）
+pub(crate) fn copy_worktree_includes_for_coding(repo: &Path, worktree: &Path) {
+    let settings = crate::ws_settings::merged_settings(repo);
+    let Ok(files) = collect_worktree_copy_files(repo, settings.files_to_copy.as_deref()) else {
+        return;
+    };
+    for file in files {
+        let src = repo.join(&file);
+        if !src.is_file() {
+            continue;
+        }
+        let dest = worktree.join(&file);
+        if dest.exists() {
+            continue;
+        }
+        let _ = safe_copy_into_worktree(worktree, &file, &src);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn reserve_creating_workspace(
     conn: &Connection,
@@ -861,13 +1068,9 @@ where
     if let Some(parent) = worktree_path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建工作区目录失败: {e}"))?;
     }
-    // 项目级配置（三层合并）：files_to_copy 并集；没有设置层时用 W1 固定清单
+    // 项目级配置（三层合并）：files_to_copy 并集 + 兼容项目根 .worktreeinclude；没有设置层时用 W1 固定清单
     let settings = crate::ws_settings::merged_settings(&repo);
-    let files = settings
-        .files_to_copy
-        .clone()
-        .unwrap_or_else(|| FILES_TO_COPY.iter().map(|s| s.to_string()).collect());
-    validate_copy_paths(&files)?;
+    let files = collect_worktree_copy_files(&repo, settings.files_to_copy.as_deref())?;
     let id = uuid::Uuid::new_v4().to_string();
     let created_at = crate::sessions::now_iso();
     let port_base = reserve_creating_workspace(
@@ -6216,3 +6419,41 @@ pub mod doctor;
 mod tests;
 #[cfg(test)]
 mod scenarios;
+
+#[cfg(test)]
+mod worktreeinclude_tests {
+    use super::*;
+
+    #[test]
+    fn worktreeinclude_parses_exact_globs_dirs_and_rejects_traversal() {
+        let root = std::env::temp_dir().join(format!("ccode-wtinc-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::create_dir_all(root.join("certs")).unwrap();
+        fs::create_dir_all(root.join("apps/web")).unwrap();
+        fs::write(root.join(".env.staging"), "A=1\n").unwrap();
+        fs::write(root.join("config/local.toml"), "k = 1\n").unwrap();
+        fs::write(root.join("certs/dev.pem"), "pem\n").unwrap();
+        fs::write(root.join("apps/web/.env.local"), "B=2\n").unwrap();
+        fs::write(
+            root.join(".worktreeinclude"),
+            "# comment\n\n../evil\n.git/config\n.env.*\nconfig/local.toml\ncerts/\napps/*/.env.local\n",
+        )
+        .unwrap();
+
+        let matched = read_worktreeinclude(&root);
+        assert!(matched.contains(&".env.staging".to_string()));
+        assert!(matched.contains(&"config/local.toml".to_string()));
+        assert!(matched.contains(&"certs/dev.pem".to_string()));
+        assert!(matched.contains(&"apps/web/.env.local".to_string()));
+        assert!(!matched.iter().any(|p| p.contains("evil") || p.starts_with(".git")));
+
+        let wt = root.join("wt-out");
+        fs::create_dir_all(&wt).unwrap();
+        copy_worktree_includes_for_coding(&root, &wt);
+        assert_eq!(fs::read_to_string(wt.join(".env.staging")).unwrap(), "A=1\n");
+        assert_eq!(fs::read_to_string(wt.join("certs/dev.pem")).unwrap(), "pem\n");
+        assert_eq!(fs::read_to_string(wt.join("apps/web/.env.local")).unwrap(), "B=2\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

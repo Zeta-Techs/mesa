@@ -16,6 +16,8 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(120);
 const WINDOW_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_CAPTURE_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 160;
+const MAX_WINDOW_TEXT_CHARS: usize = 1200;
+const MAX_WINDOW_TEXT_LINES: usize = 18;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +25,8 @@ pub struct ScreenCaptureDto {
     pub path: String,
     pub app_name: Option<String>,
     pub window_title: Option<String>,
+    /// macOS 辅助功能可读到的前台窗口文字摘录（已脱敏、限长；未授权或读不到时为 None）
+    pub window_text: Option<String>,
     pub cancelled: bool,
 }
 
@@ -58,6 +62,41 @@ pub(crate) fn normalize_window_context(
     (app, title)
 }
 
+/// 清洗并脱敏抓取到的前台窗口无障碍文字：去控制符、去相邻重复行、限行数与总字数，并过敏感信息脱敏
+pub(crate) fn normalize_window_text(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let mut lines: Vec<String> = Vec::new();
+    let mut used = 0usize;
+    for line in raw.lines() {
+        let Some(clean) = sanitize_single_line(line, 240) else {
+            continue;
+        };
+        if lines.last().is_some_and(|prev| prev == &clean) {
+            continue;
+        }
+        let len = clean.chars().count();
+        if !lines.is_empty() && used + len + 1 > MAX_WINDOW_TEXT_CHARS {
+            break;
+        }
+        used += len + 1;
+        lines.push(clean);
+        if lines.len() >= MAX_WINDOW_TEXT_LINES {
+            break;
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let joined = lines.join("\n");
+    let redacted = crate::sessions::redact_sensitive_text(&joined);
+    let trimmed = redacted.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 fn build_capture_path() -> Result<PathBuf, String> {
     let dir = crate::clipboard::paste_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建截图缓存目录失败: {e}"))?;
@@ -68,38 +107,74 @@ fn build_capture_path() -> Result<PathBuf, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn probe_frontmost_window() -> (Option<String>, Option<String>) {
+fn probe_frontmost_window() -> (Option<String>, Option<String>, Option<String>) {
     if cfg!(test) {
-        return (None, None);
+        return (None, None, None);
     }
     let script = r#"tell application "System Events"
 set p to first application process whose frontmost is true
 set appName to name of p
 set winTitle to ""
+set bodyLines to {}
 try
-  set winTitle to name of front window of p
+  set w to front window of p
+  set winTitle to name of w
+  try
+    set focusedVal to value of (value of attribute "AXFocusedUIElement" of p)
+    if class of focusedVal is text and (length of focusedVal) > 0 then
+      set end of bodyLines to (text 1 thru (my minLen(length of focusedVal, 900)) of focusedVal)
+    end if
+  end try
+  if (count of bodyLines) is 0 then
+    try
+      set texts to value of every static text of w
+      repeat with t in texts
+        if class of t is text and (length of t) > 0 then
+          set end of bodyLines to t
+          if (count of bodyLines) ≥ 18 then exit repeat
+        end if
+      end repeat
+    end try
+  end if
 end try
-return appName & linefeed & winTitle
-end tell"#;
+set AppleScript's text item delimiters to linefeed
+set joinedBody to bodyLines as text
+return appName & linefeed & winTitle & linefeed & "---MESA-AX-TEXT---" & linefeed & joinedBody
+end tell
+on minLen(a, b)
+  if a < b then return a
+  return b
+end minLen"#;
     let mut cmd = crate::process::background_command("osascript");
     cmd.args(["-e", script]);
-    let Ok(out) = crate::process::capture_command(&mut cmd, WINDOW_PROBE_TIMEOUT, 16 * 1024) else {
-        return (None, None);
+    let Ok(out) = crate::process::capture_command(&mut cmd, WINDOW_PROBE_TIMEOUT, 32 * 1024) else {
+        return (None, None, None);
     };
     if out.timed_out || !out.status.is_some_and(|s| s.success()) {
-        return (None, None);
+        return (None, None, None);
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut lines = text.lines();
+    let (head, ax_body) = match text.split_once("\n---MESA-AX-TEXT---\n") {
+        Some((h, b)) => (h, Some(b)),
+        None => (text.as_ref(), None),
+    };
+    let mut lines = head.lines();
     let app = lines.next();
     let title = lines.next();
-    normalize_window_context(app, title)
+    let (app_n, title_n) = normalize_window_context(app, title);
+    // 若前台仍是 Mesa 自身，不附带窗口无障碍文字
+    let ax_text = if app.is_some_and(is_self_app_name) {
+        None
+    } else {
+        normalize_window_text(ax_body)
+    };
+    (app_n, title_n, ax_text)
 }
 
 #[cfg(windows)]
-fn probe_frontmost_window() -> (Option<String>, Option<String>) {
+fn probe_frontmost_window() -> (Option<String>, Option<String>, Option<String>) {
     if cfg!(test) {
-        return (None, None);
+        return (None, None, None);
     }
     let ps = r#"
 Add-Type @"
@@ -125,21 +200,22 @@ Write-Output $sb.ToString()
     let mut cmd = crate::process::background_command("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", ps]);
     let Ok(out) = crate::process::capture_command(&mut cmd, WINDOW_PROBE_TIMEOUT, 16 * 1024) else {
-        return (None, None);
+        return (None, None, None);
     };
     if out.timed_out || !out.status.is_some_and(|s| s.success()) {
-        return (None, None);
+        return (None, None, None);
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let mut lines = text.lines();
     let app = lines.next();
     let title = lines.next();
-    normalize_window_context(app, title)
+    let (app_n, title_n) = normalize_window_context(app, title);
+    (app_n, title_n, None)
 }
 
 #[cfg(all(not(target_os = "macos"), not(windows)))]
-fn probe_frontmost_window() -> (Option<String>, Option<String>) {
-    (None, None)
+fn probe_frontmost_window() -> (Option<String>, Option<String>, Option<String>) {
+    (None, None, None)
 }
 
 #[cfg(target_os = "macos")]
@@ -255,7 +331,7 @@ fn capture_blocking(
         std::thread::sleep(Duration::from_millis(240));
     }
 
-    let (app_name, window_title) = probe_frontmost_window();
+    let (app_name, window_title, window_text) = probe_frontmost_window();
     let capture_res = run_platform_capture(&out_path, mode);
 
     if was_visible {
@@ -269,6 +345,7 @@ fn capture_blocking(
             path: String::new(),
             app_name: None,
             window_title: None,
+            window_text: None,
             cancelled: true,
         });
     }
@@ -278,6 +355,7 @@ fn capture_blocking(
         path: out_path.to_string_lossy().into_owned(),
         app_name,
         window_title,
+        window_text,
         cancelled: false,
     })
 }
@@ -342,5 +420,15 @@ mod tests {
         assert!(validate_captured_png(&good).is_ok());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_window_text_dedups_and_redacts_secrets() {
+        let raw = "Error: ECONNREFUSED\nError: ECONNREFUSED\nOPENAI_API_KEY=sk-proj-1234567890abcdefghijklmnop\n";
+        let out = normalize_window_text(Some(raw)).unwrap();
+        assert_eq!(out.lines().count(), 2);
+        assert!(out.contains("Error: ECONNREFUSED"));
+        assert!(!out.contains("sk-proj-1234567890abcdefghijklmnop"));
+        assert_eq!(normalize_window_text(Some("   \n\t ")), None);
     }
 }
