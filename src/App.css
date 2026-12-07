@@ -6099,6 +6099,7 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
+  font-size: 18px;
   color: var(--color-l3);
   outline: none;
   transition: color 140ms var(--ccode-motion-ease), background-color 140ms var(--ccode-motion-ease);

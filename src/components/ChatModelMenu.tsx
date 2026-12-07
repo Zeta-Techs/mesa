@@ -1377,7 +1377,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                         }}
                         className="ccode-picker-rail-btn"
                       >
-                        <span className={`inline-flex text-[18px] ${a.installed ? "" : "opacity-40"}`}>
+                        <span className={`inline-flex ${a.installed ? "" : "opacity-40"}`}>
                           <AgentMark agentId={a.id} decorative />
                         </span>
                       </button>
@@ -1430,7 +1430,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                       }}
                       className="ccode-picker-rail-btn"
                     >
-                      <span className="relative inline-flex text-[18px]">
+                      <span className="relative inline-flex">
                         <AgentMark agentId={a.id} decorative />
                         {isSelf && live && (
                           <span
@@ -1664,7 +1664,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                                         <Star size={11} strokeWidth={1.9} fill="currentColor" aria-hidden="true" />
                                       </button>
                                       {idx < 4 && (
-                                        <kbd className="rounded border border-hairline bg-l1/[0.05] px-1 font-mono text-[10px] leading-4 text-l3">
+                                        <kbd className="rounded border border-hairline bg-l1/[0.05] px-1 font-mono text-micro leading-4 text-l3">
                                           {shortcutPrefix}
                                           {idx + 1}
                                         </kbd>
@@ -1874,7 +1874,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                             aria-label="收藏与最近搭配"
                             title={`收藏与最近搭配（${shortcutPrefix}1–4）`}
                             onClick={() => openQuick(false)}
-                            className="inline-flex h-5 items-center gap-1 rounded-[5px] px-1.5 text-micro text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                            className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-micro text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
                           >
                             <Star
                               size={11}
@@ -1884,7 +1884,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                               aria-hidden="true"
                             />
                             {validFavorites.length > 0 ? (
-                              <span className="font-mono text-[10px] tabular-nums text-l3">{validFavorites.length}</span>
+                              <span className="font-mono text-micro tabular-nums text-l3">{validFavorites.length}</span>
                             ) : shownCombos.length > 0 ? (
                               <span aria-hidden="true" className="size-1 rounded-full bg-l3" />
                             ) : null}
@@ -1898,7 +1898,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                         aria-label="搜索模型与配置"
                         title="搜索模型与配置（弹层开着时直接打字也能搜）"
                         onClick={() => openQuick(true)}
-                        className="inline-flex h-5 items-center justify-center rounded-[5px] px-1.5 text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                        className="inline-flex h-5 items-center justify-center rounded px-1.5 text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
                       >
                         <Search size={11.5} strokeWidth={2} aria-hidden="true" />
                       </button>
