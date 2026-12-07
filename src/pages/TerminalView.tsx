@@ -23,7 +23,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { useAppStore } from "../store";
 import { cacheComboSurface, cachedComboSurface } from "../runtime-model-effort";
-import type { ComboSurfaceDto } from "../types";
+import type { ComboSurfaceDto, EffortUnavailableReason } from "../types";
 
 /** 本机默认权限探查缓存（按 Agent）：切换侧栏对话时首帧直出真实权限档，不先闪「默认权限」再跳档名 */
 const cliPermNoteCache = new Map<string, CliPermissionNote | null>();
@@ -596,9 +596,13 @@ export interface LaunchPickState {
   model: string;
   profiles: LaunchMenuOption[];
   models: string[];
-  /** 本次思考档覆盖（"" = 按连接设置）；effortLevels 为空 = 这个组合调不了，不显示思考栏 */
+  /** 本次思考档覆盖（"" = 按连接设置）；effortLevels 为空 = 这个组合调不了 */
   effort: string;
   effortLevels: string[];
+  /** 不可调思考档时的精确原因码（来自 combo_surface.effortUnavailableReason） */
+  effortReason?: EffortUnavailableReason | null;
+  /** 中转体检备注（probe_failed 时供思考区提示） */
+  effortProbeNote?: string | null;
   /** 本次权限：可以改文件 / 只讨论（各家 CLI 用自己的只读或计划模式实现） */
   permission: "discuss" | "write_tree";
   /** 可以改文件时的原生权限档：null = 按本机设置；ask / auto / full 只加在本次命令行上 */
@@ -2168,16 +2172,26 @@ export const TerminalView = memo(function TerminalView({
   const [launchComboLevels, setLaunchComboLevels] = useState<string[]>(
     () => (Array.isArray(cachedLaunchCombo?.effortLevels) ? cachedLaunchCombo.effortLevels : []),
   );
+  const [launchEffortReason, setLaunchEffortReason] = useState<EffortUnavailableReason | null>(
+    () => cachedLaunchCombo?.effortUnavailableReason ?? null,
+  );
+  const [launchEffortProbeNote, setLaunchEffortProbeNote] = useState<string | null>(
+    () => cachedLaunchCombo?.probeNote ?? null,
+  );
   useEffect(() => {
     if (running || !profileId) {
       setLaunchEffortInjectable(false);
       setLaunchComboLevels([]);
+      setLaunchEffortReason(null);
+      setLaunchEffortProbeNote(null);
       return;
     }
     const hit = cachedComboSurface(profileId, effectiveLaunchModel || null);
     if (hit) {
       setLaunchEffortInjectable(hit.injectEffortAllowed === true);
       setLaunchComboLevels(Array.isArray(hit.effortLevels) ? hit.effortLevels : []);
+      setLaunchEffortReason(hit.effortUnavailableReason ?? null);
+      setLaunchEffortProbeNote(hit.probeNote ?? null);
     }
     let stale = false;
     invoke<ComboSurfaceDto>("combo_surface", {
@@ -2189,12 +2203,16 @@ export const TerminalView = memo(function TerminalView({
         if (!stale) {
           setLaunchEffortInjectable(c.injectEffortAllowed === true);
           setLaunchComboLevels(Array.isArray(c.effortLevels) ? c.effortLevels : []);
+          setLaunchEffortReason(c.effortUnavailableReason ?? null);
+          setLaunchEffortProbeNote(c.probeNote ?? null);
         }
       })
       .catch(() => {
         if (!stale) {
           setLaunchEffortInjectable(false);
           setLaunchComboLevels([]);
+          setLaunchEffortReason(null);
+          setLaunchEffortProbeNote(null);
         }
       });
     return () => {
@@ -2270,6 +2288,8 @@ export const TerminalView = memo(function TerminalView({
       models: modelOptions,
       effort: effortOverride?.trim() ?? "",
       effortLevels: launchEffortInjectable ? launchEffortLevels : [],
+      effortReason: launchEffortInjectable ? null : launchEffortReason,
+      effortProbeNote: launchEffortInjectable ? null : launchEffortProbeNote,
       permission: permission ?? (readonly ? "discuss" : "write_tree"),
       permissionMode,
       permissionModes: launchAgentDet?.permissionModes ?? [],
@@ -2295,6 +2315,8 @@ export const TerminalView = memo(function TerminalView({
       effortOverride,
       launchEffortInjectable,
       launchEffortLevels,
+      launchEffortReason,
+      launchEffortProbeNote,
       permission,
       permissionMode,
       readonly,

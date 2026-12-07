@@ -4795,6 +4795,25 @@ pub(crate) fn claude_model_effort_levels(model: &str) -> Vec<&'static str> {
     vec!["low", "medium", "high", "xhigh", "max"]
 }
 
+/// Qwen Code 0.28.0+ 源码级逐模型判断：是否仅支持开/关思考（`toggleOnly: true`），无多档强度可调。
+pub(crate) fn qwen_model_is_toggle_only(model: &str) -> bool {
+    let mut s = model
+        .trim()
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .to_ascii_lowercase();
+    if let Some((head, _)) = s.split_once(':') {
+        s = head.to_string();
+    }
+    s == "coder-model"
+        || s.starts_with("qwen3.5-plus")
+        || s.starts_with("qwen3.6-plus")
+        || s.starts_with("qwen3.6-flash")
+        || s.starts_with("qwen3.7-plus")
+        || s.starts_with("qwen3.7-max")
+}
+
 /// Qwen Code 0.28.0 源码级逐模型思考档（对齐 `MODEL_CONFIGURATIONS` 与 `getGptReasoningCapabilities`）：
 /// - `qwen3.5-plus` / `qwen3.6-*` / `qwen3.7-*` / `coder-model`：`toggleOnly: true`，无强度分档（空）
 /// - `qwen3.8-max` / `qwen3.8-flash`：`low / medium / xhigh`
@@ -4813,13 +4832,7 @@ pub(crate) fn qwen_model_effort_levels(model: &str) -> Vec<&'static str> {
     if s.is_empty() {
         return vec!["low", "medium", "high", "xhigh", "max"];
     }
-    if s == "coder-model"
-        || s.starts_with("qwen3.5-plus")
-        || s.starts_with("qwen3.6-plus")
-        || s.starts_with("qwen3.6-flash")
-        || s.starts_with("qwen3.7-plus")
-        || s.starts_with("qwen3.7-max")
-    {
+    if qwen_model_is_toggle_only(&s) {
         return vec![];
     }
     if s.starts_with("qwen3.8-max") || s.starts_with("qwen3.8-flash") {

@@ -3238,6 +3238,7 @@ test("不可手动调思考强度的模型展示折射石英自动晶柱，可�
           models: ["claude-haiku-4-5"],
           effort: "",
           effortLevels: [],
+          effortReason: "model_no_levels",
           permission: "write_tree",
           permissionMode: null,
           permissionModes: [],
@@ -3256,8 +3257,8 @@ test("不可手动调思考强度的模型展示折射石英自动晶柱，可�
     );
     await ui.click("claude-haiku-4-5");
     await waitMenuTick(ui);
-    assert.ok(ui.el.querySelector('[data-effort-auto="1"] .ccode-quartz-bar'), "无手动档位模型展示折射石英自动晶柱");
-    assert.match(ui.el.textContent ?? "", /自动分配思考深度/);
+    assert.ok(ui.el.querySelector('[data-effort-auto="1"] .ccode-quartz-bar'), "无手动档位模型展示折射石英晶柱");
+    assert.match(ui.el.textContent ?? "", /没有可选思考档位/);
   } finally {
     await ui.close();
   }

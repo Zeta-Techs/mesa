@@ -10,7 +10,14 @@ import { resolveChatQuotaView, walletRingRemainPct, type ChatQuotaTone } from ".
 import { formatBalanceAmount } from "./gateway-balance.ts";
 import { connectionModels } from "./model-history.ts";
 import { AGENTS } from "./types.ts";
-import type { DetectResult, Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "./types.ts";
+import type {
+  DetectResult,
+  EffortUnavailableReason,
+  Gateway,
+  GatewayBalanceDto,
+  PlanQuotaDto,
+  Profile,
+} from "./types.ts";
 
 export const FAVORITE_COMBO_LIMIT = 8;
 const FAVORITE_STORAGE_KEY = "ccode.chatFavoriteCombos";
@@ -415,4 +422,53 @@ export function searchPickerEntries(input: {
 
   scored.sort((a, b) => b.score - a.score || a.rank - b.rank);
   return scored.map((s) => s.hit);
+}
+
+/**
+ * 把后端 combo_surface 下发的不可调思考档原因码翻译成简短徽标与一句直白说明，
+ * 避免把「不支持思考」「中转丢参」「CLI 未开放」全混写成「自动分配思考深度」。
+ */
+export function describeUnavailableEffort(
+  reason: EffortUnavailableReason | null | undefined,
+  agentLabel: string,
+  probeNote?: string | null,
+): { label: string; note: string } {
+  switch (reason) {
+    case "not_thinking":
+      return {
+        label: "不支持",
+        note: "当前模型不带思考功能，无需调档",
+      };
+    case "probe_failed":
+      return {
+        label: "中转不支持",
+        note: probeNote || "实测当前中转不透传思考档参数",
+      };
+    case "toggle_only":
+      return {
+        label: "仅开关",
+        note: "当前模型只支持开/关思考，没有多档思考强度可调",
+      };
+    case "protocol_unsupported":
+      return {
+        label: "协议不支持",
+        note: `${agentLabel} 仅自家协议支持传思考档，当前中转协议会忽略`,
+      };
+    case "grok_undeclared":
+      return {
+        label: "未登记档位",
+        note: "Grok 需在本地 config.toml 声明该模型的档位后才能调档",
+      };
+    case "cli_unsupported":
+      return {
+        label: "暂不支持",
+        note: `${agentLabel} 当前连接暂不支持手动调思考档`,
+      };
+    case "model_no_levels":
+    default:
+      return {
+        label: "无分档",
+        note: "当前模型没有可选思考档位，按默认策略运行",
+      };
+  }
 }

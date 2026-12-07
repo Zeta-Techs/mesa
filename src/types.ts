@@ -130,6 +130,16 @@ export interface OfficialLoginSessionDto {
 
 export type ProbeStatus = "never" | "passed" | "failed";
 
+/** 思考档不可调时的精确原因（由 Rust combo.rs 单算下发，前端据此说人话） */
+export type EffortUnavailableReason =
+  | "not_thinking"
+  | "probe_failed"
+  | "toggle_only"
+  | "protocol_unsupported"
+  | "grok_undeclared"
+  | "model_no_levels"
+  | "cli_unsupported";
+
 export interface ComboSurfaceDto {
   agent: string;
   agents: string[];
@@ -147,6 +157,8 @@ export interface ComboSurfaceDto {
   /** 这次启动会注入的开场档；没注入（通道不通 / 没存策略）= null，状态栏不得冒充某一档 */
   launchEffort: string | null;
   injectEffortAllowed: boolean;
+  /** `injectEffortAllowed === false` 时的精确原因码 */
+  effortUnavailableReason?: EffortUnavailableReason | null;
   injectTemperatureAllowed: boolean;
   injectTopPAllowed: boolean;
   injectMaxTokensAllowed: boolean;

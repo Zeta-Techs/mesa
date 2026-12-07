@@ -29,6 +29,9 @@ pub struct ComboSurfaceDto {
     pub launch_effort: Option<String>,
     /// 启动注入是否写入 effort（通道 supported 且体检未失败且用户存了值时由 launch 再判）
     pub inject_effort_allowed: bool,
+    /// `inject_effort_allowed == false` 时的精确原因码（前端按它展示直白说明，不再笼统写「自动分配」）：
+    /// `not_thinking` / `probe_failed` / `toggle_only` / `protocol_unsupported` / `grok_undeclared` / `model_no_levels` / `cli_unsupported`
+    pub effort_unavailable_reason: Option<&'static str>,
     pub inject_temperature_allowed: bool,
     pub inject_top_p_allowed: bool,
     pub inject_max_tokens_allowed: bool,
@@ -197,9 +200,9 @@ pub fn surface_for_agents(
         || claude_alias_thinking;
     // 新添加但尚未进内置表 / 公共能力库的模型（声明层为 None）：与 apply_to_profile 同口径，
     // 「不知道」不等于「不会思考」——只要没有显式声明 false，就不拦思考档展示与切换
-    let effort_capable = thinking
-        || (!model.trim().is_empty()
-            && model_registry::model_thinking_declared_for(model, gid) != Some(false));
+    let thinking_declared = model_registry::model_thinking_declared_for(model, gid);
+    let effort_capable =
+        thinking || (!model.trim().is_empty() && thinking_declared != Some(false));
     let vision = model_registry::model_supports_vision_for(model, gid);
     let context = model_registry::model_context_size_known_for(model, gid);
     let output = model_registry::model_output_limit_for(model, gid);
@@ -222,8 +225,27 @@ pub fn surface_for_agents(
     // 只绑了 grok 的组合按「这次给不了档」算，不在开聊前 / 运行中摆一排点了没用的档位
     let grok_only = !agents.is_empty() && agents.iter().all(|(a, _)| *a == "grok");
     let grok_blocks = grok_only && !crate::agents::grok_model_declares_effort(model);
+    let kimi_protocol_blocks = !agents.is_empty()
+        && agents
+            .iter()
+            .all(|(a, p)| *a == "kimi" && p.is_some_and(|proto| proto != "kimi"));
     let inject_effort_allowed =
         effort_capable && channel_ok(channel_effort) && !probe_blocks(probe_effort) && !grok_blocks;
+    let effort_unavailable_reason = if inject_effort_allowed {
+        None
+    } else if thinking_declared == Some(false) && !thinking {
+        Some("not_thinking")
+    } else if probe_blocks(probe_effort) {
+        Some("probe_failed")
+    } else if kimi_protocol_blocks {
+        Some("protocol_unsupported")
+    } else if grok_blocks {
+        Some("grok_undeclared")
+    } else if !channel_ok(channel_effort) {
+        Some("cli_unsupported")
+    } else {
+        Some("model_no_levels")
+    };
     let show_native_effort =
         effort_capable && has_native_effort && !probe_blocks(probe_effort) && !grok_blocks;
     // 不会思考 → 隐藏思考档；persist/tui 的已存值仍可改/可见，不算「通道不通」
@@ -274,6 +296,7 @@ pub fn surface_for_agents(
         output,
         show_native_effort,
         inject_effort_allowed,
+        effort_unavailable_reason,
         inject_temperature_allowed: channel_ok(channel_temperature) && !probe_blocks(probe_temp),
         inject_top_p_allowed: channel_ok(channel_top_p) && !probe_blocks(probe_temp),
         inject_max_tokens_allowed: channel_ok(channel_max_tokens),
@@ -548,6 +571,32 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
     }
     if !surface.inject_effort_allowed && !surface.show_native_effort {
         surface.effort_levels.clear();
+    }
+    // 按最终 inject_effort_allowed 校准不可调原因（官方空模型覆盖 / agy / claude / qwen 逐模型封顶都会改写它）
+    if surface.inject_effort_allowed {
+        surface.effort_unavailable_reason = None;
+    } else if surface.effort_unavailable_reason.is_none()
+        || (profile.agent == "agy" && agy_model_cap.is_none())
+        || cli_model_cap.as_ref().is_some_and(Vec::is_empty)
+    {
+        let thinking_declared =
+            model_registry::model_thinking_declared_for(model, profile.gateway_id.as_deref());
+        surface.effort_unavailable_reason = if thinking_declared == Some(false) && !surface.thinking
+        {
+            Some("not_thinking")
+        } else if surface.probe_effort == "failed" {
+            Some("probe_failed")
+        } else if profile.agent == "qwen" && crate::agents::qwen_model_is_toggle_only(model) {
+            Some("toggle_only")
+        } else if (profile.agent == "agy" && agy_model_cap.is_none())
+            || cli_model_cap.as_ref().is_some_and(Vec::is_empty)
+        {
+            Some("model_no_levels")
+        } else if !channel_ok(surface.channel_effort) {
+            Some("cli_unsupported")
+        } else {
+            Some("model_no_levels")
+        };
     }
     // 通道不通（不会思考 / 体检失败 / 该家无注入通道）时启动不会注入，开场档就是「不知道」
     if surface.inject_effort_allowed {
@@ -1070,5 +1119,56 @@ mod tests {
         let s_hydrogen = surface_for_profile(&api_prof, Some("gemini-4-hydrogen"));
         assert!(s_hydrogen.inject_effort_allowed);
         assert_eq!(s_hydrogen.effort_levels, vec!["low", "medium", "high", "xhigh"]);
+    }
+
+    #[test]
+    fn unavailable_effort_reason_distinguishes_causes() {
+        use crate::profiles::AccountType;
+
+        // 1) Qwen toggleOnly 模型（qwen3.7-plus）-> toggle_only
+        let qwen = profile_with("qwen", &["qwen3.7-plus"], None);
+        let sq = surface_for_profile(&qwen, Some("qwen3.7-plus"));
+        assert!(!sq.inject_effort_allowed);
+        assert_eq!(sq.effort_unavailable_reason, Some("toggle_only"));
+
+        // 2) Kimi 走非 kimi 协议 -> protocol_unsupported
+        let mut kimi_ant = profile_with("kimi", &["kimi-k2.5"], None);
+        kimi_ant.account_type = AccountType::Api;
+        kimi_ant.protocol = Some("anthropic".into());
+        let sk = surface_for_profile(&kimi_ant, Some("kimi-k2.5"));
+        assert!(!sk.inject_effort_allowed);
+        assert_eq!(sk.effort_unavailable_reason, Some("protocol_unsupported"));
+
+        // 3) Grok 未登记档位模型 -> grok_undeclared
+        let grok = profile_with("grok", &["custom-grok"], None);
+        let sg = surface_for_profile(&grok, Some("custom-grok"));
+        assert!(!sg.inject_effort_allowed);
+        assert_eq!(sg.effort_unavailable_reason, Some("grok_undeclared"));
+
+        // 4) Claude 老款会思考但不支持分档的模型 -> model_no_levels
+        let claude = profile_with("claude-code", &["claude-sonnet-4-5"], None);
+        let sc = surface_for_profile(&claude, Some("claude-sonnet-4-5"));
+        assert!(!sc.inject_effort_allowed);
+        assert_eq!(sc.effort_unavailable_reason, Some("model_no_levels"));
+
+        // 5) 网关体检 effort 失败 -> probe_failed
+        let gw_fail = gw_with_probe(true);
+        let sp = surface_for(
+            "claude-code",
+            "grok-4",
+            Some(&gw_fail),
+            Some(Slot::Anthropic),
+            false,
+            &["grok-4".into()],
+            false,
+        );
+        assert!(!sp.inject_effort_allowed);
+        assert_eq!(sp.effort_unavailable_reason, Some("probe_failed"));
+
+        // 6) 可调模型 -> None
+        let claude_ok = profile_with("claude-code", &["claude-opus-4-6"], None);
+        let sok = surface_for_profile(&claude_ok, Some("claude-opus-4-6"));
+        assert!(sok.inject_effort_allowed);
+        assert_eq!(sok.effort_unavailable_reason, None);
     }
 }

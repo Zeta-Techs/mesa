@@ -2385,6 +2385,8 @@ export default function ChatSurface({
                 model: launchPick.model,
                 onModel: onPickLaunch.model,
                 effortLevels: launchPick.effortLevels,
+                effortReason: launchPick.effortReason,
+                effortProbeNote: launchPick.effortProbeNote,
                 effort: launchPick.effort,
                 onEffort: onPickLaunch.effort,
               }

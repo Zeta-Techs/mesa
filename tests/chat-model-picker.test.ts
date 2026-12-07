@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  describeUnavailableEffort,
   FAVORITE_COMBO_LIMIT,
   filterValidFavorites,
   isCustomAgentOrder,
@@ -254,5 +255,23 @@ describe("chat-model-picker 左侧 Agent 自定义排序", () => {
 
     const toTop = moveRailAgentBy(movedDown, ["claude-code", "agy", "codex"], "codex", "top");
     assert.equal(toTop[0], "codex");
+  });
+});
+
+describe("chat-model-picker 不可调思考档原因文案", () => {
+  it("按后端原因码返回准确徽标与说明，不把不同原因混写成自动分配", () => {
+    assert.deepEqual(describeUnavailableEffort("not_thinking", "Claude Code"), {
+      label: "不支持",
+      note: "当前模型不带思考功能，无需调档",
+    });
+    assert.equal(describeUnavailableEffort("toggle_only", "Qwen Code").label, "仅开关");
+    assert.match(describeUnavailableEffort("protocol_unsupported", "Kimi Code").note, /自家协议/);
+    assert.match(describeUnavailableEffort("grok_undeclared", "Grok").note, /config\.toml/);
+    assert.equal(
+      describeUnavailableEffort("probe_failed", "Codex", "实测该网关会丢弃 effort 参数").note,
+      "实测该网关会丢弃 effort 参数",
+    );
+    assert.match(describeUnavailableEffort("cli_unsupported", "CodeBuddy").note, /暂不支持手动调思考档/);
+    assert.equal(describeUnavailableEffort("model_no_levels", "Antigravity").label, "无分档");
   });
 });

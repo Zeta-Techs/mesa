@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { AGENTS } from "../types";
-import type { DetectResult, ModelCapabilityDto, Profile } from "../types";
+import type { DetectResult, EffortUnavailableReason, ModelCapabilityDto, Profile } from "../types";
 import { useAppStore } from "../store";
 import { useMenuKeyNav } from "../menu-key-nav";
 import { useRuntimeModelEffort } from "../runtime-model-effort";
@@ -32,6 +32,7 @@ import { profileQuotaKind } from "../chat-quota";
 import { ensurePlanQuotaFresh, ensureWalletBalanceFresh } from "./ChatQuotaRing";
 import {
   AGENT_ORDER_CHANGED_EVENT,
+  describeUnavailableEffort,
   FAVORITE_CHANGED_EVENT,
   filterValidFavorites,
   isCustomAgentOrder,
@@ -80,6 +81,8 @@ export interface NextLaunchPick {
   model: string;
   onModel: (model: string) => void;
   effortLevels: string[];
+  effortReason?: EffortUnavailableReason | null;
+  effortProbeNote?: string | null;
   effort: string;
   onEffort: (level: string) => void;
 }
@@ -1076,6 +1079,14 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         </div>
       );
     }
+    if (!launch && !next && rt.combo?.effortUnavailableReason) {
+      const info = describeUnavailableEffort(
+        rt.combo.effortUnavailableReason,
+        agentLabel,
+        rt.combo.probeNote,
+      );
+      return <AutoEffortCrystal label={info.label} note={info.note} />;
+    }
     if (!launch && !next && rt.combo?.thinking) {
       return (
         <AutoEffortCrystal
@@ -1085,12 +1096,10 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       );
     }
     if ((launch || next) && (!launch || launch.pick.profiles.length > 0)) {
-      return (
-        <AutoEffortCrystal
-          label="自动"
-          note="当前模型自动分配思考深度，无需手动调档"
-        />
-      );
+      const reason = launch ? launch.pick.effortReason : next?.effortReason;
+      const probeNote = launch ? launch.pick.effortProbeNote : next?.effortProbeNote;
+      const info = describeUnavailableEffort(reason, agentLabel, probeNote);
+      return <AutoEffortCrystal label={info.label} note={info.note} />;
     }
     return null;
   })();
@@ -2104,7 +2113,7 @@ function AutoEffortCrystal({ label, note }: { label: string; note: string }) {
       <div
         className="ccode-quartz-bar"
         role="img"
-        aria-label={`思考强度：${label}（自动分配，不可手动调节）`}
+        aria-label={`思考强度：${label}（不可手动调节）`}
       >
         <span className="ccode-quartz-facets" aria-hidden="true" />
         <span className="ccode-quartz-glint" aria-hidden="true" />
