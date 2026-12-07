@@ -1,18 +1,25 @@
 import {
+  AlertTriangle,
   BookOpen,
   BookOpenText,
   Box,
   Bug,
+  Check,
+  CheckCircle2,
   ChevronDown,
   ClipboardPaste,
+  Copy,
   Database,
+  ExternalLink,
   GitBranch,
   Globe,
   LoaderCircle,
   PackagePlus,
   Pencil,
   PlugZap,
+  RefreshCw,
   Search,
+  SlidersHorizontal,
   SquarePen,
   Trash2,
   type LucideIcon,
@@ -66,6 +73,7 @@ import {
   paneOutlineButtonClass,
   primaryActionClass,
   secondaryActionClass,
+  quietActionClass,
   ghostActionClass,
   fieldClass,
   RowAction,
@@ -82,6 +90,7 @@ import {
   applyNodeMcpProbe,
   BROWSER_CAPTURES_TOKEN,
   MCP_PRESETS,
+  partitionMcpSetupSteps,
   replaceBrowserCapturesTokenInEnv,
   writableMcpAgentIds,
   type AppliedMcpPreset,
@@ -291,18 +300,21 @@ function McpSecretFields({
   drafts,
   hints,
   onChange,
+  framed = false,
 }: {
   names: string[];
   drafts: Record<string, string>;
   hints: Record<string, string>;
   onChange: (next: Record<string, string>) => void;
+  /** 预设弹窗前置展示时用柔和卡片收拢，一眼聚焦必填项 */
+  framed?: boolean;
 }) {
   if (names.length === 0) return null;
-  return (
-    <div className="space-y-2">
+  const body = (
+    <div className="space-y-2.5">
       {names.map((name) => (
         <label key={name} className="block">
-          <span className="mb-1 block text-xs text-l3">
+          <span className="mb-1 block text-xs font-medium text-l2">
             {mcpSecretFieldLabel(name)}
           </span>
           <input
@@ -316,12 +328,21 @@ function McpSecretFields({
           />
           {name === "CONSENSUS_API_KEY" && (
             <p className="mt-1 text-micro text-l4">
-              在 Consensus 账号复制 API key（ak_ 开头）贴到这里。Mesa
-              保存后注入给 Agent，不必自己设环境变量。
+              在 Consensus 账号复制 API key（ak_ 开头）贴到这里；Mesa 保存后安全注入，不写入 CLI 明文配置。
             </p>
           )}
         </label>
       ))}
+    </div>
+  );
+  if (!framed) return body;
+  return (
+    <div className="ccode-well rounded-xl border border-hairline p-3.5">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-l2">必填凭证</span>
+        <span className="text-micro text-l4">加密存本机，不落各 CLI 明文</span>
+      </div>
+      {body}
     </div>
   );
 }
@@ -331,6 +352,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [modal, setModal] = useState<{
     id: string | null;
     form: Form;
@@ -341,6 +363,13 @@ export default function McpPage({ visible }: { visible: boolean }) {
     setupChecking?: boolean;
     /** 从「添加 MCP」菜单的预设打开：新建保存时自动分发到能写 MCP 的 Agent */
     fromPreset?: boolean;
+    /** 预设标识与展示短名（用于标题图标与标题文案） */
+    presetName?: string;
+    presetTitle?: string;
+    /** 引导卡中已就绪项是否展开查看明细（有待办或全就绪时默认收拢成一行摘要） */
+    showDoneSteps?: boolean;
+    /** 预设模式下底层预填参数是否展开编辑（默认折叠预览，减少弹窗压迫感） */
+    showAdvanced?: boolean;
     /** 密钥栏草稿：空 = 不改已存值 */
     secretDrafts?: Record<string, string>;
   } | null>(null);
@@ -551,6 +580,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
     const applied = applyMcpPreset(p, home, IS_WINDOWS);
     const probeKind: McpSetupProbeKind | undefined =
       p.probeKind ?? (applied.setup?.steps.some((s) => s.id) ? "blender" : undefined);
+    const presetTitle = p.label.split(/[（(]/)[0]?.trim() || p.name;
     setModal({
       id: null,
       form: formFromApplied(applied),
@@ -566,6 +596,10 @@ export default function McpPage({ visible }: { visible: boolean }) {
       probeKind,
       setupChecking: Boolean(applied.setup && probeKind),
       fromPreset: true,
+      presetName: p.name,
+      presetTitle,
+      showDoneSteps: false,
+      showAdvanced: false,
     });
     if (applied.setup && probeKind) void refreshSetupProbe(probeKind);
   }
@@ -1751,108 +1785,50 @@ export default function McpPage({ visible }: { visible: boolean }) {
         </ul>
       )}
 
-      {modal && (
-        <Modal
-          open
-          title={modal.id ? "编辑 MCP" : "添加 MCP"}
-          onClose={() => setModal(null)}
-          size={modal.setup ? "lg" : "md"}
-        >
-            {modal.setup && (
-              <div className="-mt-2 mb-3 space-y-2">
-                <p className="text-xs leading-5 text-l4">{modal.setup.intro}</p>
-                <div className="flex items-baseline justify-between gap-2">
-                  <p className="text-xs leading-5 text-l3">
-                    {modal.setup.progress ??
-                      (modal.setupChecking ? "正在检测本机…" : null)}
-                  </p>
-                  {modal.setup.steps.some((s) => s.id) && modal.probeKind && (
-                    <button
-                      type="button"
-                      className="shrink-0 text-micro text-l4 hover:text-l1"
-                      disabled={modal.setupChecking}
-                      onClick={() => void refreshSetupProbe(modal.probeKind!)}
-                    >
-                      {modal.setupChecking ? "检测中…" : "重新检测"}
-                    </button>
-                  )}
-                </div>
-                <ol className="space-y-1.5">
-                  {modal.setup.steps.map((s, i) => {
-                    const done = s.status === "done";
-                    const warn = s.status === "warn";
-                    return (
-                    <li key={i} className="flex gap-2 text-xs leading-5 text-l3">
-                      <span
-                        className={`w-4 shrink-0 ${
-                          done ? "text-ok-text" : "text-l4"
-                        }`}
-                      >
-                        {done ? "✓" : `${i + 1}.`}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className={
-                            done ? "text-l4" : warn ? "text-warn-text" : undefined
-                          }
-                        >
-                          {s.label}
-                          {!done && s.href && (
-                            <button
-                              type="button"
-                              className="ml-1.5 text-link hover:underline"
-                              onClick={() => void openUrl(s.href!)}
-                            >
-                              打开
-                            </button>
-                          )}
-                        </div>
-                        {s.detail && (
-                          <div className="mt-0.5 break-all font-mono text-micro text-l4">
-                            {s.detail}
-                          </div>
-                        )}
-                        {!done && s.command && (
-                          <div className="mt-0.5 flex items-start gap-1.5">
-                            <code className="min-w-0 flex-1 break-all font-mono text-micro text-l2">
-                              {s.command}
-                            </code>
-                            <button
-                              type="button"
-                              className="shrink-0 text-micro text-l4 hover:text-l1"
-                              onClick={() =>
-                                void navigator.clipboard
-                                  .writeText(s.command!)
-                                  .then(
-                                    () => toast("已复制"),
-                                    () => toast("复制失败"),
-                                  )
-                              }
-                            >
-                              复制
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </li>
-                    );
-                  })}
-                </ol>
-                <p className="text-xs leading-5 text-l4">{modal.setup.after}</p>
-              </div>
-            )}
-            {modal.note && (
-              <p className="-mt-2 mb-3 text-xs leading-5 text-l4">
-                {modal.note}
-              </p>
-            )}
-            {/* 字段都配小标题：原先只有占位字，填上值以后（blender / uv / 30）就看不出各格是什么 */}
-            <div className="space-y-3">
-              <div className="flex items-end gap-2">
-                <label className="min-w-0 flex-1">
+      {modal && (() => {
+        const isPresetCreate = Boolean(modal.fromPreset && !modal.id);
+        const PresetIcon = modal.presetName ? PRESET_ICONS[modal.presetName] ?? PlugZap : null;
+        const secretNames = mcpEnvRefNames([...modal.form.env, ...modal.form.headers]);
+        const formPreview =
+          modal.form.kind === "stdio"
+            ? shortenCommand(
+                modal.form.command.trim(),
+                modal.form.argsText.split(/\s+/).filter(Boolean),
+              )
+            : modal.form.url.trim();
+        const formFullCommand =
+          modal.form.kind === "stdio"
+            ? [modal.form.command.trim(), modal.form.argsText.trim()]
+                .filter(Boolean)
+                .join(" ")
+            : modal.form.url.trim();
+        const partitioned = modal.setup ? partitionMcpSetupSteps(modal.setup.steps) : null;
+        const totalSteps = modal.setup?.steps.length ?? 0;
+        const doneCount = partitioned?.done.length ?? 0;
+        const pendingCount = partitioned?.pending.length ?? 0;
+        const allStepsReady = totalSteps > 0 && pendingCount === 0 && !modal.setupChecking;
+        const showFormFields = !isPresetCreate || Boolean(modal.showAdvanced);
+        const targetNames = presetTargets.map(agentLabel).join("、");
+
+        function copyStepCommand(cmd: string) {
+          void navigator.clipboard.writeText(cmd).then(
+            () => {
+              setCopiedCmd(cmd);
+              setTimeout(() => {
+                setCopiedCmd((cur) => (cur === cmd ? null : cur));
+              }, 1600);
+            },
+            () => toast("复制失败"),
+          );
+        }
+
+        const formFields = (
+          <div className="space-y-3">
+            <div className="flex items-end gap-2">
+              <label className="min-w-0 flex-1">
                 <span className="mb-1 block text-xs text-l3">名称</span>
                 <input
-                  className={`${fieldClass} min-w-0 flex-1`}
+                  className={`${fieldClass} min-w-0`}
                   placeholder="字母/数字/连字符，如 fs-tools"
                   value={modal.form.name}
                   onChange={(e) =>
@@ -1862,39 +1838,39 @@ export default function McpPage({ visible }: { visible: boolean }) {
                     })
                   }
                 />
-                </label>
-                <div
-                  className="flex shrink-0 gap-0.5 rounded-sm border border-field p-0.5"
-                  title="stdio：本机拉起一个进程；remote：连一个网址"
-                >
-                  {(["stdio", "remote"] as const).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      className={`h-7 rounded-sm px-3 text-xs ${
-                        modal.form.kind === k
-                          ? "bg-seg-sel text-l1"
-                          : "text-l3 hover:text-l1"
-                      }`}
-                      onClick={() =>
-                        setModal({
-                          ...modal,
-                          form: { ...modal.form, kind: k },
-                        })
-                      }
-                    >
-                      {k}
-                    </button>
-                  ))}
-                </div>
+              </label>
+              <div
+                className="flex shrink-0 gap-0.5 rounded-md border border-field p-0.5"
+                title="stdio：本机拉起一个进程；remote：连一个网址"
+              >
+                {(["stdio", "remote"] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`h-7 rounded-sm px-3 text-xs transition-colors ${
+                      modal.form.kind === k
+                        ? "bg-seg-sel font-medium text-l1"
+                        : "text-l3 hover:text-l1"
+                    }`}
+                    onClick={() =>
+                      setModal({
+                        ...modal,
+                        form: { ...modal.form, kind: k },
+                      })
+                    }
+                  >
+                    {k}
+                  </button>
+                ))}
               </div>
-              {modal.form.kind === "stdio" ? (
-                <>
-                  <div className="flex items-end gap-2">
-                    <label className="basis-40 shrink-0 grow-0">
+            </div>
+            {modal.form.kind === "stdio" ? (
+              <>
+                <div className="flex items-end gap-2">
+                  <label className="min-w-0 flex-1">
                     <span className="mb-1 block text-xs text-l3">命令</span>
                     <input
-                      className={fieldClass}
+                      className={`${fieldClass} font-mono`}
                       placeholder="如 npx、uv"
                       value={modal.form.command}
                       onChange={(e) =>
@@ -1904,27 +1880,51 @@ export default function McpPage({ visible }: { visible: boolean }) {
                         })
                       }
                     />
-                    </label>
-                    <label className="min-w-0 flex-1">
-                    <span className="mb-1 block text-xs text-l3">参数（空格分隔）</span>
+                  </label>
+                  <label className="w-36 shrink-0">
+                    <span
+                      className="mb-1 block text-xs text-l3"
+                      title="体检等待该 server 启动的上限：默认 8 秒，慢启动可填 8–30 秒"
+                    >
+                      启动超时（秒）
+                    </span>
                     <input
                       className={`${fieldClass} font-mono`}
-                      title={modal.form.argsText}
-                      placeholder="如 -y @scope/server"
-                      value={modal.form.argsText}
+                      placeholder="默认 8"
+                      title="慢启动的 server 才需要填（8–30 生效）；收编 Codex/Grok 配置时会自动带入其 startup_timeout_sec"
+                      value={modal.form.timeoutText}
                       onChange={(e) =>
                         setModal({
                           ...modal,
-                          form: { ...modal.form, argsText: e.target.value },
+                          form: { ...modal.form, timeoutText: e.target.value },
                         })
                       }
                     />
-                    </label>
-                  </div>
-                  <label className="block">
+                  </label>
+                </div>
+                <label className="block">
+                  <span className="mb-1 block text-xs text-l3">参数（空格分隔）</span>
+                  <textarea
+                    rows={2}
+                    spellCheck={false}
+                    className={`${fieldClass} resize-y font-mono text-xs leading-5`}
+                    placeholder="如 -y @scope/server"
+                    value={modal.form.argsText}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.preventDefault();
+                    }}
+                    onChange={(e) =>
+                      setModal({
+                        ...modal,
+                        form: { ...modal.form, argsText: e.target.value },
+                      })
+                    }
+                  />
+                </label>
+                <label className="block">
                   <span className="mb-1 block text-xs text-l3">工作目录（可空）</span>
                   <input
-                    className={fieldClass}
+                    className={`${fieldClass} font-mono`}
                     placeholder="Claude Code / CodeBuddy / Cursor 不写这一项"
                     value={modal.form.cwd}
                     onChange={(e) =>
@@ -1934,38 +1934,18 @@ export default function McpPage({ visible }: { visible: boolean }) {
                       })
                     }
                   />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-xs text-l3">启动超时（秒，可空）</span>
-                    <input
-                      className={fieldClass}
-                      placeholder="默认 8 秒"
-                      title="体检等待该 server 启动的上限：默认 8 秒，填了按 8–30 秒生效"
-                      value={modal.form.timeoutText}
-                      onChange={(e) =>
-                        setModal({
-                          ...modal,
-                          form: { ...modal.form, timeoutText: e.target.value },
-                        })
-                      }
-                    />
-                    <p className="mt-1 text-micro text-l4">
-                      慢启动的 server 才需要填（8–30
-                      生效）；收编 Codex/Grok 配置时会自动带入其
-                      startup_timeout_sec
-                    </p>
-                  </label>
-                  <PairEditor
-                    label="环境变量"
-                    pairs={modal.form.env}
-                    onChange={(env) =>
-                      setModal({ ...modal, form: { ...modal.form, env } })
-                    }
-                  />
-                </>
-              ) : (
-                <>
-                  <label className="block">
+                </label>
+                <PairEditor
+                  label="环境变量"
+                  pairs={modal.form.env}
+                  onChange={(env) =>
+                    setModal({ ...modal, form: { ...modal.form, env } })
+                  }
+                />
+              </>
+            ) : (
+              <>
+                <label className="block">
                   <span className="mb-1 block text-xs text-l3">URL</span>
                   <input
                     className={`${fieldClass} font-mono`}
@@ -1978,51 +1958,388 @@ export default function McpPage({ visible }: { visible: boolean }) {
                       })
                     }
                   />
-                  </label>
-                  <PairEditor
-                    label="请求头"
-                    pairs={modal.form.headers}
-                    onChange={(headers) =>
-                      setModal({ ...modal, form: { ...modal.form, headers } })
+                </label>
+                <PairEditor
+                  label="请求头"
+                  pairs={modal.form.headers}
+                  onChange={(headers) =>
+                    setModal({ ...modal, form: { ...modal.form, headers } })
+                  }
+                />
+              </>
+            )}
+          </div>
+        );
+
+        return (
+          <Modal
+            open
+            title={
+              modal.id ? (
+                "编辑 MCP"
+              ) : isPresetCreate && modal.presetTitle ? (
+                <span className="inline-flex items-center gap-2">
+                  {PresetIcon && (
+                    <PresetIcon
+                      size={16}
+                      strokeWidth={1.8}
+                      className="shrink-0 text-l3"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="truncate">添加 {modal.presetTitle}</span>
+                </span>
+              ) : (
+                "添加 MCP"
+              )
+            }
+            description={modal.setup ? modal.setup.intro : undefined}
+            onClose={() => setModal(null)}
+            size={modal.setup ? "lg" : "md"}
+            overflow="hidden"
+            contentClassName="flex-1 overflow-y-auto pr-1 -mr-1"
+            footer={
+              <div className="flex w-full items-center justify-between gap-3">
+                {isPresetCreate ? (
+                  <p
+                    className="min-w-0 flex-1 truncate text-xs text-l4"
+                    title={
+                      presetTargets.length > 0
+                        ? `将自动启用到${installedAgentIds.length > 0 ? "本机已装的" : ""}：${targetNames}`
+                        : "本机没有检测到可写入的 Agent，只保存不启用"
                     }
+                  >
+                    {presetTargets.length > 0
+                      ? `将启用到 ${presetTargets.length} 个${installedAgentIds.length > 0 ? "已装 " : ""}Agent`
+                      : "未检测到可写入的 Agent，仅保存"}
+                  </p>
+                ) : (
+                  <span />
+                )}
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    className={`${quietActionClass} shrink-0 whitespace-nowrap`}
+                    onClick={() => setModal(null)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className={`${primaryActionClass} shrink-0 whitespace-nowrap`}
+                    disabled={saving}
+                    onClick={() => void save()}
+                  >
+                    {saving
+                      ? "保存中…"
+                      : isPresetCreate
+                        ? "添加并启用"
+                        : "保存"}
+                  </button>
+                </div>
+              </div>
+            }
+          >
+            <div className="space-y-3.5">
+              {modal.setup && partitioned && (
+                <div className="ccode-well overflow-hidden rounded-xl border border-hairline">
+                  {/* 卡片顶栏：环境检测进度 + 重新检测 */}
+                  <div className="flex items-center justify-between gap-2 border-b border-hairline px-3.5 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {modal.setupChecking ? (
+                        <LoaderCircle
+                          size={14}
+                          className="shrink-0 animate-spin text-l3"
+                          aria-hidden="true"
+                        />
+                      ) : allStepsReady ? (
+                        <CheckCircle2
+                          size={14}
+                          className="shrink-0 text-ok-text"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <span
+                          className={`h-2 w-2 shrink-0 rounded-full ${
+                            partitioned.pending.some((x) => x.step.status === "warn")
+                              ? "bg-warn-text"
+                              : doneCount > 0
+                                ? "bg-ok-text"
+                                : "bg-l4"
+                          }`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="truncate text-xs font-medium text-l1">
+                        {modal.setupChecking
+                          ? "正在检测本机环境…"
+                          : allStepsReady
+                            ? `本机环境已就绪（${doneCount}/${totalSteps}）`
+                            : doneCount > 0
+                              ? `已就绪 ${doneCount}/${totalSteps} 项，还差 ${pendingCount} 项`
+                              : `准备步骤（共 ${totalSteps} 项）`}
+                      </span>
+                    </div>
+                    {modal.setup.steps.some((s) => s.id) && modal.probeKind && (
+                      <button
+                        type="button"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                        disabled={modal.setupChecking}
+                        onClick={() => void refreshSetupProbe(modal.probeKind!)}
+                      >
+                        <RefreshCw
+                          size={12}
+                          className={modal.setupChecking ? "animate-spin" : undefined}
+                          aria-hidden="true"
+                        />
+                        <span>{modal.setupChecking ? "检测中" : "重新检测"}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 已就绪项折叠摘要：有绿勾就收拢成一行，避免把待做步骤挤出首屏 */}
+                  {doneCount > 0 && (
+                    <div className={pendingCount > 0 ? "border-b border-hairline" : undefined}>
+                      <button
+                        type="button"
+                        className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition-colors hover:bg-hover"
+                        onClick={() =>
+                          setModal((m) =>
+                            m ? { ...m, showDoneSteps: !m.showDoneSteps } : m,
+                          )
+                        }
+                      >
+                        <div className="flex min-w-0 items-center gap-2 text-xs">
+                          <Check
+                            size={13}
+                            strokeWidth={2.2}
+                            className="shrink-0 text-ok-text"
+                            aria-hidden="true"
+                          />
+                          <span className="shrink-0 text-l2">已完成 {doneCount} 项</span>
+                          <span className="min-w-0 truncate text-l4">
+                            {partitioned.done.map((x) => x.shortName).join(" · ")}
+                          </span>
+                        </div>
+                        <ChevronDown
+                          size={14}
+                          className={`shrink-0 text-l4 transition-transform ${
+                            modal.showDoneSteps ? "rotate-180" : ""
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                      {modal.showDoneSteps && (
+                        <ul className="space-y-2 border-t border-hairline px-3.5 py-2.5">
+                          {partitioned.done.map(({ index, step }) => (
+                            <li key={index} className="flex items-start gap-2 text-xs leading-5">
+                              <Check
+                                size={13}
+                                strokeWidth={2.2}
+                                className="mt-0.5 shrink-0 text-ok-text"
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-l3">{step.label}</div>
+                                {step.detail && (
+                                  <div className="mt-0.5 break-all font-mono text-micro text-l4">
+                                    {step.detail}
+                                  </div>
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 待处理 / 警告项：始终展开聚焦 */}
+                  {pendingCount > 0 && (
+                    <ol className="divide-y divide-hairline">
+                      {partitioned.pending.map(({ index, step }) => {
+                        const warn = step.status === "warn";
+                        const isCopied = Boolean(step.command && copiedCmd === step.command);
+                        return (
+                          <li
+                            key={index}
+                            className="flex items-start gap-2.5 px-3.5 py-3 text-xs leading-5"
+                          >
+                            {warn ? (
+                              <span
+                                className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-warn text-warn-text"
+                                aria-hidden="true"
+                              >
+                                <AlertTriangle size={12} strokeWidth={2} />
+                              </span>
+                            ) : (
+                              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-field text-micro font-medium text-l2">
+                                {index}
+                              </span>
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className={warn ? "text-warn-text" : "text-l1"}>
+                                {step.label}
+                              </div>
+                              {step.detail && (
+                                <div
+                                  className={`break-all font-mono text-micro ${
+                                    warn ? "text-warn-text/90" : "text-l4"
+                                  }`}
+                                >
+                                  {step.detail}
+                                </div>
+                              )}
+                              {(step.command || step.href) && (
+                                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                  {step.command && (
+                                    <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-hairline bg-canvas px-2.5 py-1.5">
+                                      <code className="min-w-0 flex-1 break-all font-mono text-micro text-l2">
+                                        {step.command}
+                                      </code>
+                                      <button
+                                        type="button"
+                                        className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                                        onClick={() => copyStepCommand(step.command!)}
+                                      >
+                                        {isCopied ? (
+                                          <>
+                                            <Check size={11} className="text-ok-text" aria-hidden="true" />
+                                            <span className="text-ok-text">已复制</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Copy size={11} aria-hidden="true" />
+                                            <span>复制</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
+                                  )}
+                                  {step.href && (
+                                    <button
+                                      type="button"
+                                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-field px-2.5 py-1 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+                                      onClick={() => void openUrl(step.href!)}
+                                    >
+                                      <span>打开官方说明</span>
+                                      <ExternalLink size={11} aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  )}
+
+                  {/* 运行附注：紧凑单行留在卡底 */}
+                  {modal.setup.after && (
+                    <div className="border-t border-hairline px-3.5 py-2 text-micro leading-5 text-l4">
+                      {modal.setup.after}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 安全提醒独立高亮条（如 Blender 无防护执行代码） */}
+              {modal.setup?.warning && (
+                <div className="flex items-start gap-2 rounded-lg bg-warn px-3 py-2 text-xs leading-5 text-warn-text">
+                  <AlertTriangle
+                    size={14}
+                    strokeWidth={2}
+                    className="mt-0.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{modal.setup.warning}</span>
+                </div>
+              )}
+
+              {/* 无 setup 步骤的远程预设说明（Consensus / Undermind / Context7 / GitHub） */}
+              {modal.note && (
+                <div className="ccode-well rounded-xl border border-hairline px-3.5 py-2.5 text-xs leading-5 text-l3">
+                  {modal.note}
+                </div>
+              )}
+
+              {/* 预设模式下把必填密钥栏前置，打开直接填完点启用 */}
+              {isPresetCreate && secretNames.length > 0 && (
+                <McpSecretFields
+                  framed
+                  names={secretNames}
+                  drafts={modal.secretDrafts ?? {}}
+                  hints={secretHints}
+                  onChange={(secretDrafts) => setModal({ ...modal, secretDrafts })}
+                />
+              )}
+
+              {/* 预设模式：已预填的底层参数默认收拢为一行预览卡，需要微调再展开；手动填写/编辑直接展开 */}
+              {isPresetCreate ? (
+                <div className="ccode-well overflow-hidden rounded-xl border border-hairline">
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-hover"
+                    onClick={() =>
+                      setModal((m) =>
+                        m ? { ...m, showAdvanced: !m.showAdvanced } : m,
+                      )
+                    }
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <SlidersHorizontal
+                        size={13}
+                        className="shrink-0 text-l4"
+                        aria-hidden="true"
+                      />
+                      <span className="shrink-0 text-xs font-medium text-l2">
+                        高级配置
+                      </span>
+                      <span className="shrink-0 rounded-sm bg-inset px-1.5 py-0.5 font-mono text-micro text-l3">
+                        {modal.form.kind === "stdio" ? "stdio" : "HTTP"}
+                      </span>
+                      {formPreview && (
+                        <span
+                          className="min-w-0 truncate font-mono text-micro text-l4"
+                          title={formFullCommand}
+                        >
+                          {formPreview}
+                        </span>
+                      )}
+                    </div>
+                    <span className="inline-flex shrink-0 items-center gap-1 text-micro text-l4">
+                      <span>{showFormFields ? "收起" : "修改"}</span>
+                      <ChevronDown
+                        size={13}
+                        className={`transition-transform ${
+                          showFormFields ? "rotate-180" : ""
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </span>
+                  </button>
+                  {showFormFields && (
+                    <div className="border-t border-hairline px-3.5 py-3.5">
+                      {formFields}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {formFields}
+                  <McpSecretFields
+                    names={secretNames}
+                    drafts={modal.secretDrafts ?? {}}
+                    hints={secretHints}
+                    onChange={(secretDrafts) => setModal({ ...modal, secretDrafts })}
                   />
                 </>
               )}
-              <McpSecretFields
-                names={mcpEnvRefNames([...modal.form.env, ...modal.form.headers])}
-                drafts={modal.secretDrafts ?? {}}
-                hints={secretHints}
-                onChange={(secretDrafts) => setModal({ ...modal, secretDrafts })}
-              />
-              <div className="flex items-center justify-end gap-2 pt-1">
-                {modal.fromPreset && !modal.id && (
-                  <p className="mr-auto min-w-0 text-micro text-l4">
-                    {presetTargets.length > 0
-                      ? `将启用到${installedAgentIds.length > 0 ? "本机已装的" : ""}：${presetTargets.map(agentLabel).join("、")}`
-                      : "本机没有检测到可写入的 Agent，只保存不启用"}
-                  </p>
-                )}
-                <button
-                  className={ghostActionClass}
-                  onClick={() => setModal(null)}
-                >
-                  取消
-                </button>
-                <button
-                  className={primaryActionClass}
-                  disabled={saving}
-                  onClick={() => void save()}
-                >
-                  {saving
-                    ? "保存中…"
-                    : modal.fromPreset && !modal.id
-                      ? "添加并启用"
-                      : "保存"}
-                </button>
-              </div>
             </div>
-        </Modal>
-      )}
+          </Modal>
+        );
+      })()}
       {/* 收编条目删除双选弹层：主选「仅从清单移除」不动 Agent 侧原有配置（收编条目本是
           从 Agent 配置读进来的，默认动作绝不能反向删用户原有配置）；影响面列表说明
           「连同删除」会碰哪些 agent（apps 全为 false 时不列） */}

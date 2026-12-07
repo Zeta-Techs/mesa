@@ -39,6 +39,8 @@ export interface McpPresetSetup {
   intro: string;
   steps: McpPresetSetupStep[];
   after: string;
+  /** 安全警告或高风险提醒（如 Blender 执行无沙箱代码），在弹窗中独立高亮呈现 */
+  warning?: string;
 }
 
 export interface McpPreset {
@@ -73,8 +75,54 @@ export interface ResolvedMcpSetup {
   intro: string;
   steps: ResolvedMcpSetupStep[];
   after: string;
+  warning?: string;
   /** 探测摘要，如「已检测到 3/5 项就绪」 */
   progress?: string;
+}
+
+/** 弹窗中为已就绪的引导步骤生成简洁短标签，便于折叠摘要一行展示 */
+export function mcpSetupStepShortName(step: Pick<ResolvedMcpSetupStep, "id" | "label">): string {
+  switch (step.id) {
+    case "blender":
+      return "Blender";
+    case "addon":
+      return "官方插件";
+    case "uv":
+      return "uv";
+    case "repo":
+      return "本地仓库";
+    case "running":
+      return "Blender 服务";
+    case "npx":
+      return "Node / npx";
+    case "chrome":
+      return "浏览器";
+    case "google-chrome":
+      return "Google Chrome";
+    default: {
+      const head = step.label.split(/[（(：:]/)[0]?.trim() ?? step.label.trim();
+      return head.length > 14 ? `${head.slice(0, 14)}…` : head;
+    }
+  }
+}
+
+export interface PartitionedMcpSetupSteps {
+  done: Array<{ index: number; step: ResolvedMcpSetupStep; shortName: string }>;
+  pending: Array<{ index: number; step: ResolvedMcpSetupStep; shortName: string }>;
+}
+
+/** 把安装步骤拆成已就绪与待处理两组，同时保留原始 1-based 步骤编号 */
+export function partitionMcpSetupSteps(
+  steps: readonly ResolvedMcpSetupStep[],
+): PartitionedMcpSetupSteps {
+  const done: PartitionedMcpSetupSteps["done"] = [];
+  const pending: PartitionedMcpSetupSteps["pending"] = [];
+  steps.forEach((step, idx) => {
+    const entry = { index: idx + 1, step, shortName: mcpSetupStepShortName(step) };
+    if (step.status === "done") done.push(entry);
+    else pending.push(entry);
+  });
+  return { done, pending };
 }
 
 export interface AppliedMcpPreset {
@@ -364,6 +412,9 @@ export function applyMcpPreset(
     ? {
         intro: expandHomeToken(p.setup.intro, homeDir, isWindows),
         after: expandHomeToken(p.setup.after, homeDir, isWindows),
+        warning: p.setup.warning
+          ? expandHomeToken(p.setup.warning, homeDir, isWindows)
+          : undefined,
         steps: p.setup.steps
           .filter((s) => stepApplies(s.when, isWindows))
           .map((s) => ({
@@ -435,7 +486,7 @@ export const MCP_PRESETS: McpPreset[] = [
         },
       ],
       after:
-        "点「添加并启用」会自动写入本机已装的各家 CLI，新开对话即可使用（可配合内置技能 web-verify）。想在后台静默跑、不弹浏览器窗口，可在下方参数列表补一行 --headless。首次启动 npx 下载依赖可能耗时十几秒。",
+        "首次启动 npx 下载依赖可能耗时十几秒；如需后台静默运行、不弹浏览器窗口，可在下方「高级配置」参数里补一行 --headless。",
     },
   },
   // Chrome DevTools 官方 MCP（ChromeDevTools/chrome-devtools-mcp）：网页调试、控制台报错、网络请求与性能分析。
@@ -467,7 +518,7 @@ export const MCP_PRESETS: McpPreset[] = [
         },
       ],
       after:
-        "点「添加并启用」后新开对话生效。默认使用 --isolated 隔离配置（不碰个人 Chrome 登录态）与 --no-usage-statistics（关闭默认向 Google 上报的使用统计）；若不想弹浏览器窗口，可在参数里补一行 --headless。首次启动下载依赖需稍等片刻。",
+        "默认已启用 --isolated（不碰个人 Chrome 登录态）与 --no-usage-statistics（关闭使用统计上报）；如需后台静默运行，可在下方「高级配置」补一行 --headless。",
     },
   },
   // Context7 官方远程 MCP（upstash/context7）：写代码时实时查主流库与框架的最新官方文档，纯只读。
@@ -513,7 +564,7 @@ export const MCP_PRESETS: McpPreset[] = [
         },
       ],
       after:
-        "下方密钥栏 DSN 示例：SQLite 填 sqlite:///绝对路径/data.db（或相对路径 sqlite:///./data.db），PostgreSQL 填 postgresql://只读账号:密码@localhost:5432/库名。强烈建议使用只读数据库账号；审批卡会自动对 DROP / DELETE / TRUNCATE / UPDATE / ALTER 等写库语句亮风险提醒。",
+        "DSN 示例：SQLite 填 sqlite:///绝对路径/data.db，PostgreSQL 填 postgresql://只读账号:密码@localhost:5432/库名。强烈建议使用只读账号；Mesa 审批卡会自动拦截写库和删表语句。",
     },
   },
   // Consensus 官方 hosted MCP（lit-search 技能推荐）；支持 API key（Bearer）或个人账号 OAuth 登录。
@@ -597,7 +648,9 @@ export const MCP_PRESETS: McpPreset[] = [
         },
       ],
       after:
-        "做完后点「添加并启用」。会写入能分发的 Agent，新开的对话即可用。连通检测也要 Blender 已打开；第一次 uv 会装依赖，可能要等十几秒。官方 1.0.2 起已自锁 mcp<2（命令保留 --with mcp<2 以兼容早先克隆的仓库）。若报 No such file or directory，把 --directory 改成表单里已经展开的家目录路径，不要留「你的用户名」。官方警告：模型生成的代码会在 Blender 里无防护执行，不要对着存重要工程的本机开。",
+        "连通检测与日常使用都需要保持 Blender 打开；首次运行 uv 安装依赖可能耗时十几秒（命令保留 --with mcp<2 以兼容早先克隆的仓库）。",
+      warning:
+        "官方安全提醒：模型生成的代码会在 Blender 内无防护执行，请勿对着存有重要工程的本机开启。",
     },
   },
 ];

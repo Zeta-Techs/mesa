@@ -11,6 +11,8 @@ import {
   isBrowserMcpName,
   joinUnderHome,
   MCP_PRESETS,
+  mcpSetupStepShortName,
+  partitionMcpSetupSteps,
   replaceBrowserCapturesTokenInEnv,
   writableMcpAgentIds,
 } from "../src/mcp-presets.ts";
@@ -107,6 +109,28 @@ test("Blender 探测把已完成步骤打勾，查不到的保持未做", () => 
   assert.equal(marked.steps.find((s) => s.id === "addon")?.status, "todo");
   assert.equal(marked.steps.find((s) => s.id === "repo")?.status, "todo");
   assert.equal(marked.steps.find((s) => s.id === "running")?.status, "todo");
+  assert.ok(marked.steps.find((s) => s.id === "blender")?.status === "done");
+  const grouped = partitionMcpSetupSteps(marked.steps);
+  assert.deepEqual(
+    grouped.done.map((x) => [x.index, x.shortName]),
+    [
+      [1, "Blender"],
+      [3, "uv"],
+    ],
+  );
+  assert.deepEqual(
+    grouped.pending.map((x) => [x.index, x.shortName]),
+    [
+      [2, "官方插件"],
+      [4, "本地仓库"],
+      [5, "Blender 服务"],
+    ],
+  );
+  assert.ok(applied.setup.warning?.includes("无防护执行"));
+  assert.equal(
+    mcpSetupStepShortName({ id: "google-chrome", label: "安装 Google Chrome" }),
+    "Google Chrome",
+  );
   assert.equal(marked.progress, "已检测到 2/5 项就绪。");
 });
 
