@@ -344,6 +344,62 @@ export function planWindowCaption(window: string): string {
   return `${planWindowLabel(window)}剩余`;
 }
 
+/** 各滚动配额窗口的标准总时长（毫秒）；非固定时间窗返回 null */
+export function planWindowDurationMs(window: string): number | null {
+  if (window === "five_hour") return 5 * 3_600_000;
+  if (window === "weekly" || window === "agy_argon_weekly") return 7 * 86_400_000;
+  if (window === "monthly") return 30 * 86_400_000;
+  if (window === "daily") return 86_400_000;
+  return null;
+}
+
+export interface PlanWindowPace {
+  /** 按匀速消耗推算，此刻本应剩余的百分比（0–100，即油量条上时间刻度竖线的位置） */
+  expectedRemainPct: number;
+  /** 本窗口已过去的时间占比（0–100） */
+  elapsedPct: number;
+  /** fast = 消耗快于时间流逝 / steady = 与时间基本同步 / comfortable = 余量充裕 */
+  state: "fast" | "steady" | "comfortable";
+  /** 面向用户的简短中文节奏说明 */
+  label: string;
+  /** 悬停完整解释 */
+  title: string;
+}
+
+/**
+ * 计算配额窗口的「时间节奏刻度」：在剩余百分比油量条上标出当前时间节点。
+ * - 刻度线在 `expectedRemainPct`（剩 50% 时间就在条正中）；
+ * - 实际剩余条在刻度线右侧 = 比时间省（余量充裕），在左侧 = 比时间烧得快（消耗偏快）。
+ */
+export function planWindowPace(
+  window: string,
+  resetsAt: number | null | undefined,
+  usedPercent: number,
+  now: number,
+): PlanWindowPace | null {
+  if (resetsAt == null || !Number.isFinite(resetsAt) || !Number.isFinite(usedPercent)) return null;
+  const duration = planWindowDurationMs(window);
+  if (duration == null) return null;
+  const remainMs = resetsAt - now;
+  if (remainMs <= 0 || remainMs > duration * 1.05) return null;
+  const expectedRemainPct = Math.min(100, Math.max(0, (remainMs / duration) * 100));
+  const elapsedPct = Math.min(100, Math.max(0, 100 - expectedRemainPct));
+  const actualRemainPct = planRemainingPercent(usedPercent);
+  const diff = actualRemainPct - expectedRemainPct;
+  const state: PlanWindowPace["state"] =
+    diff < -8 ? "fast" : diff > 8 && elapsedPct >= 5 ? "comfortable" : "steady";
+  const label =
+    state === "fast" ? "消耗偏快" : state === "comfortable" ? "余量充裕" : "节奏平稳";
+  const title = `窗口时间已过 ${Math.round(elapsedPct)}%（匀速基准剩 ${Math.round(expectedRemainPct)}%），当前剩余 ${Math.round(actualRemainPct)}% · ${label}`;
+  return {
+    expectedRemainPct,
+    elapsedPct,
+    state,
+    label,
+    title,
+  };
+}
+
 // ===== 绝对值（智谱积分、Kimi 配额点数；MiniMax 只有百分比） =====
 
 /** 配额点数格式化：整数不带小数、小数留一位；手写千分位（不依赖 locale，CI 输出可断言） */

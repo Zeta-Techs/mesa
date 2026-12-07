@@ -25,8 +25,10 @@ import {
   planResetRemain,
   planTabLabel,
   planWindowCaption,
+  planWindowDurationMs,
   planWindowLabel,
   planWindowLimitLabel,
+  planWindowPace,
   planWindowsByTightness,
   planWindowUnused,
   quotaBarLevel,
@@ -401,4 +403,34 @@ test("竖着滚页面不切", () => {
 test("惯性尾巴忽大忽小、夹着空帧，不算又扫了一次", () => {
   const jitter = [8, 16, 22, 15, 9, 6, 3, 0, 4, 1, 6, 2, 5, 0, 3, 1, 4, 2];
   assert.deepEqual(feed(PLAN_WHEEL_IDLE, jitter, 0).steps, [1]);
+});
+
+test("订阅额度时间节奏竖线：准确识别消耗偏快、节奏平稳与余量充裕", () => {
+  assert.equal(planWindowDurationMs("five_hour"), 5 * 3_600_000);
+  assert.equal(planWindowDurationMs("weekly"), 7 * 86_400_000);
+  assert.equal(planWindowDurationMs("credits"), null);
+
+  // 5 小时窗口刚过 1 小时（剩 80% 时间），却已经用掉 45%（只剩 55%）→ 消耗偏快
+  const fast = planWindowPace("five_hour", NOW + 4 * 3_600_000, 45, NOW);
+  assert.ok(fast);
+  assert.equal(Math.round(fast.expectedRemainPct), 80);
+  assert.equal(Math.round(fast.elapsedPct), 20);
+  assert.equal(fast.state, "fast");
+  assert.equal(fast.label, "消耗偏快");
+
+  // 7 天窗口过了 3.5 天（剩 50% 时间），只用掉 15%（剩 85%）→ 余量充裕
+  const comfy = planWindowPace("weekly", NOW + 3.5 * 86_400_000, 15, NOW);
+  assert.ok(comfy);
+  assert.equal(Math.round(comfy.expectedRemainPct), 50);
+  assert.equal(comfy.state, "comfortable");
+  assert.equal(comfy.label, "余量充裕");
+
+  // 5 小时窗口过了一半（剩 50% 时间），用掉 48%（剩 52%）→ 节奏平稳
+  const steady = planWindowPace("five_hour", NOW + 2.5 * 3_600_000, 48, NOW);
+  assert.ok(steady);
+  assert.equal(steady.state, "steady");
+
+  // 已到期或无固定窗口不画刻度
+  assert.equal(planWindowPace("five_hour", NOW - 1000, 10, NOW), null);
+  assert.equal(planWindowPace("credits", NOW + 3_600_000, 10, NOW), null);
 });

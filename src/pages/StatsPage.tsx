@@ -37,6 +37,7 @@ import {
   planCapsuleLabel,
   planWindowCaption,
   planWindowLabel,
+  planWindowPace,
   planWindowsByTightness,
   gatewayHasPlanQuota,
   planLevelLabel,
@@ -321,19 +322,43 @@ function PlanWindowBlock({
   const abs = planRemainingQuotaPair(win.used, win.total);
   const remain = planResetRemain(win.resetsAt, now);
   const point = formatResetPoint(win.resetsAt, now);
-  const remainTitle = remain
-    ? [point, lastReset ? `上次重置：${lastReset}` : null].filter(Boolean).join(" · ")
-    : "这家没有给出这个窗口的重置时间";
+  const pace = planWindowPace(win.window, win.resetsAt, win.usedPercent, now);
+  const remainTitle = [
+    remain ? point : "这家没有给出这个窗口的重置时间",
+    lastReset ? `上次重置：${lastReset}` : null,
+    pace?.title ?? null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const fill = remainPct;
   const caption = planWindowCaption(win.window);
+  const spentHatchStyle: React.CSSProperties = {
+    backgroundImage:
+      "repeating-linear-gradient(-45deg, transparent 0 4px, color-mix(in srgb, var(--color-l4) 16%, transparent) 4px 7px)",
+  };
 
   if (!primary) {
-    // 次级窗口：一行说完「哪个窗口 / 还剩多少 / 何时重置」。
-    // 条与密钥行共用 SecondaryUsageTrack，倒计时跟在余量后面，不把空档留在行尾。
+    // 次级窗口：一行说完「哪个窗口 / 还剩多少（带时间进度竖线）/ 何时重置」。
     return (
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2.5" title={pace?.title}>
         <span className="w-24 max-w-24 shrink-0 truncate text-xs text-l3">{caption}</span>
-        <SecondaryUsageTrack fill={fill} bar={bar} />
+        <div
+          className="relative h-2 min-w-0 flex-1 overflow-hidden rounded bg-l4/15"
+          style={spentHatchStyle}
+        >
+          <div
+            className={`h-full rounded ${fill > 0 ? bar : ""}`}
+            style={{ width: `${fill}%` }}
+          />
+          {pace && (
+            <span
+              aria-hidden="true"
+              title={pace.title}
+              style={{ left: `${pace.expectedRemainPct}%` }}
+              className="pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2 bg-l1/85 shadow-[0_0_0_1px_var(--color-canvas)]"
+            />
+          )}
+        </div>
         <span className={`min-w-8 shrink-0 whitespace-nowrap text-xs tabular-nums ${text}`}>
           {shownPct}%
         </span>
@@ -349,9 +374,26 @@ function PlanWindowBlock({
     );
   }
 
+  const pacePillCls =
+    pace?.state === "fast"
+      ? "bg-warn text-warn-text"
+      : pace?.state === "comfortable"
+        ? "bg-ok text-ok-text"
+        : "bg-inset text-l3";
+
   return (
     <div>
-      <div className="text-xs font-medium tracking-wider text-l3">{caption}</div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium tracking-wider text-l3">{caption}</span>
+        {pace && (
+          <span
+            className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-micro font-medium ${pacePillCls}`}
+            title={pace.title}
+          >
+            {pace.label}
+          </span>
+        )}
+      </div>
       <div className="mt-0.5 flex flex-col gap-2">
         <div className="flex items-baseline gap-2">
           <span className={`text-2xl font-semibold tracking-tight tabular-nums ${text}`}>
@@ -360,20 +402,33 @@ function PlanWindowBlock({
           </span>
           {abs && <span className="text-xs tabular-nums text-l3">{abs}</span>}
         </div>
-        <div className="h-2 overflow-hidden rounded bg-l4/20">
-          <div
-            className={`h-full rounded ${fill > 0 ? bar : ""}`}
-            style={{ width: `${fill}%` }}
-          />
-        </div>
-        {/* 倒计时描述的是这条的重置时间，贴着条走——原 ml-auto 把它顶到卡右缘，
-            和条之间隔半个屏幕 */}
         <div
-          className={`text-micro ${remain ? "text-l3" : "text-l4"}`}
+          className="relative h-5 overflow-hidden rounded-md bg-l4/15"
+          style={spentHatchStyle}
           title={remainTitle}
         >
-          {remain ?? "暂无重置时间"}
+          <div
+            className={`h-full rounded-md transition-[width] duration-300 ${fill > 0 ? bar : ""}`}
+            style={{ width: `${fill}%` }}
+          />
+          {pace && (
+            <span
+              aria-hidden="true"
+              style={{ left: `${pace.expectedRemainPct}%` }}
+              className="pointer-events-none absolute inset-y-0.5 w-[2px] -translate-x-1/2 rounded-full bg-l1/90 shadow-[0_0_0_1px_var(--color-canvas)]"
+            />
+          )}
+          {remain && (
+            <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded bg-canvas/85 px-1.5 py-px font-mono text-micro tabular-nums text-l2 backdrop-blur-[2px]">
+              ↻ {remain.replace(/^还有\s*/, "")}
+            </span>
+          )}
         </div>
+        {!remain && (
+          <div className="text-micro text-l4" title={remainTitle}>
+            暂无重置时间
+          </div>
+        )}
       </div>
     </div>
   );
