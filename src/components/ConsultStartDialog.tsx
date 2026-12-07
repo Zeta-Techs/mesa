@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Plus, X } from "lucide-react";
+import { Plus, Sparkles, X } from "lucide-react";
 import { Modal } from "./Modal";
 import AgentModelPicker from "./AgentModelPicker";
 import AddExpertModal from "./AddExpertModal";
@@ -14,9 +14,11 @@ import { imageExtFromMime } from "../terminal-input";
 import { DISCUSS_BINDING_SLOT, slotPrefs } from "../project-agents";
 import { expertSlotKey, MAX_PROJECT_EXPERTS, type ExpertDto } from "../experts";
 import {
+  BLIND_REVIEW_PANELS,
   buildStepConsultRoles,
   DEFAULT_CROSS_ROUNDS,
   estimateCost,
+  findBlindReviewRole,
   MAX_IMAGES,
   familyName,
   INSPECT_AGENTS,
@@ -27,11 +29,13 @@ import {
   MIN_MEMBERS,
   memberNames,
   memberOptions,
+  pickBlindReviewAssignments,
   pickDefaultMembers,
   pickExpertOption,
   sameFamilies,
   toProjectRel,
   usdText,
+  type BlindReviewPanelPreset,
   type ConsultDto,
   type ConsultMaterial,
   type CostStat,
@@ -287,12 +291,24 @@ export default function ConsultStartDialog({
 
   const expertOf = (o: MemberOption) => experts.find((e) => e.id === personas[o.key]) ?? null;
   const stepRoleOf = (o: MemberOption) => stepRoles.find((r) => r.id === personas[o.key]) ?? null;
+  const panelRoleOf = (o: MemberOption) => findBlindReviewRole(personas[o.key]);
   const names = memberNames(picked).map(
-    (n, i) => stepRoleOf(picked[i])?.name ?? expertOf(picked[i])?.name ?? n,
+    (n, i) => panelRoleOf(picked[i])?.name ?? stepRoleOf(picked[i])?.name ?? expertOf(picked[i])?.name ?? n,
   );
   const assigned = new Set(picked.map((p) => personas[p.key]).filter(Boolean));
   const freeExperts = experts.filter((e) => !assigned.has(e.id));
   const freeStepRoles = stepRoles.filter((r) => !assigned.has(r.id));
+  const showBlindPanels = rootWorkMode !== "coding" && rootWorkMode !== "office" && options.length >= MIN_MEMBERS;
+  const applyBlindPanel = (panel: BlindReviewPanelPreset) => {
+    const { picked: nextPicked, personas: nextPersonas } = pickBlindReviewAssignments(panel, options);
+    if (nextPicked.length < MIN_MEMBERS) return;
+    setPicked(nextPicked);
+    setPersonas(nextPersonas);
+    setCross(1);
+    const curQ = question.trim();
+    const isPresetQ = !curQ || BLIND_REVIEW_PANELS.some((p) => p.defaultQuestion === curQ);
+    if (isPresetQ) setQuestion(panel.defaultQuestion);
+  };
   const dropMember = (key: string) => {
     setPicked((ps) => ps.filter((p) => p.key !== key));
     setPersonas((cur) => {
@@ -345,6 +361,8 @@ export default function ConsultStartDialog({
         members: picked.map((o, i) => {
           const ex = expertOf(o);
           const sr = stepRoleOf(o);
+          const pr = panelRoleOf(o);
+          const roleBrief = pr?.roleBrief ?? sr?.roleBrief;
           return {
             name: names[i],
             family: o.family,
@@ -352,7 +370,7 @@ export default function ConsultStartDialog({
             profileId: o.profileId,
             model: o.model,
             expert: ex?.id ?? null,
-            ...(sr ? { roleBrief: sr.roleBrief } : {}),
+            ...(roleBrief ? { roleBrief } : {}),
           };
         }),
         crossRounds: cross,
@@ -575,7 +593,7 @@ export default function ConsultStartDialog({
                 </div>
                 {!o.canRead && <div className="mt-0.5 text-micro text-warn-text">仅看材料</div>}
                 {o.family && dupFamilies.has(o.family) && <div className="mt-0.5 text-micro text-warn-text">同家模型</div>}
-                {(experts.length > 0 || stepRoles.length > 0) && (
+                {(experts.length > 0 || stepRoles.length > 0 || panelRoleOf(o)) && (
                   <select
                     aria-label={`${names[i]} 以谁的身份答`}
                     value={personas[o.key] ?? ""}
@@ -588,10 +606,13 @@ export default function ConsultStartDialog({
                         return next;
                       });
                     }}
-                    title="指定这张卡以哪个步骤视角或哪位专家的身份只读作答"
+                    title="指定这张卡以哪个盲审角色、步骤视角或哪位专家的身份只读作答"
                     className="mt-1 h-5 w-full truncate rounded border border-transparent bg-transparent px-0.5 text-micro text-l3 outline-none hover:border-field focus:border-field"
                   >
                     <option value="">模型本身</option>
+                    {panelRoleOf(o) && (
+                      <option value={panelRoleOf(o)!.id}>盲审 · {panelRoleOf(o)!.name}</option>
+                    )}
                     {stepRoles
                       .filter((r) => r.id === personas[o.key] || !assigned.has(r.id))
                       .map((r) => (
@@ -644,6 +665,30 @@ export default function ConsultStartDialog({
               </AgentModelPicker>
             )}
           </div>
+          {showBlindPanels && (
+            <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="一键组建多专家盲审组">
+              <span className="text-micro text-l4">一键盲审组：</span>
+              {BLIND_REVIEW_PANELS.map((panel) => {
+                const active = panel.roles.every((r) => assigned.has(r.id));
+                return (
+                  <button
+                    key={panel.id}
+                    type="button"
+                    onClick={() => applyBlindPanel(panel)}
+                    title={panel.description}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro transition-colors ${
+                      active
+                        ? "border-cta-bd bg-cta/12 text-cta"
+                        : "border-hairline bg-canvas/70 text-l2 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    <Sparkles size={10} strokeWidth={1.8} aria-hidden="true" />
+                    <span>{panel.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {freeStepRoles.length > 0 && options.length > 0 && (
             <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="拉步骤负责人视角把关">
               <span className="text-micro text-l4">拉步骤视角把关：</span>

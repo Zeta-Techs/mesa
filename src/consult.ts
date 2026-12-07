@@ -756,3 +756,295 @@ export function buildConsultAiSynthesisTranscript(
   }
   return parts.join("\n\n");
 }
+
+// ── 一键三专家盲审组预设 + P0/P1/P2 盲审台账收束 ──
+
+export interface BlindReviewRole {
+  /** 稳定标识（带 `panel-role:` 前缀，与自定义专家与步骤视角互不冲突） */
+  id: string;
+  /** 成员卡显示名（如「大同行主编」「小同行审稿人」「方法与图表审校」） */
+  name: string;
+  /** 简述 */
+  summary: string;
+  /** 注入后端 roleBrief 的只读角色说明 */
+  roleBrief: string;
+}
+
+export interface BlindReviewPanelPreset {
+  id: "paper-blind-3" | "nsfc-blind-3";
+  label: string;
+  description: string;
+  defaultQuestion: string;
+  roles: readonly BlindReviewRole[];
+}
+
+export const BLIND_REVIEW_PANELS: readonly BlindReviewPanelPreset[] = [
+  {
+    id: "paper-blind-3",
+    label: "三专家论文盲审",
+    description: "大同行主编 + 小同行审稿人 + 方法与图表审校，先背靠背独立审、再交叉挑刺",
+    defaultQuestion:
+      "请三位专家按各自视角对本稿件进行背靠背严格盲审，按 [P0]（一票否决硬伤）/ [P1]（核心提分缺口）/ [P2]（表述与细节）分级逐条列出问题、文件位置与可执行改法，并给出是否建议送审/大修的直率判断。",
+    roles: [
+      {
+        id: "panel-role:paper-blind-3:editor",
+        name: "大同行主编",
+        summary: "审前 500 字立意、创新增量与直接拒稿硬伤",
+        roleBrief: [
+          "你是本轮盲审的「大同行期刊主编」。假设只有 10 分钟快速初审，严格按 [P0]/[P1]/[P2] 逐条给出意见：",
+          "1. 标题、摘要与引言前 500 字是否立刻立住核心科学痛点与增量贡献，是否陷入冗长通史；",
+          "2. 核心结论是否具备发表目标刊物的创新高度，是否存在直接 desk reject 的硬伤；",
+          "3. 全文逻辑链（问题 → 设计 → 证据 → 结论）是否自洽，结论有无越界夸大。",
+          "每条以 `[P0] [相对路径:位置] 具体问题与改法` 格式输出，宁严勿宽，绝不改文件。",
+        ].join("\n"),
+      },
+      {
+        id: "panel-role:paper-blind-3:specialist",
+        name: "小同行审稿人",
+        summary: "审学科常识、实验对照、数据口径与引文真实性",
+        roleBrief: [
+          "你是本轮盲审的「细分领域小同行审稿人」。请严格按 [P0]/[P1]/[P2] 逐条深挖专业硬伤：",
+          "1. 基本学科概念、化学/物理/机理常识、术语与化学式是否准确无硬伤；",
+          "2. 实验对照、变量设置与核心表征是否足以排除竞争解释，有无把相关性拔高为因果定论；",
+          "3. 正文、表格、图注的数字与引用是否 100% 一致，是否存在错引、漏引或查无出处的数值。",
+          "每条以 `[P0]/[P1]/[P2] [相对路径:位置] 具体问题与改法` 输出，不编造文献，绝不改文件。",
+        ].join("\n"),
+      },
+      {
+        id: "panel-role:paper-blind-3:method-fig",
+        name: "方法与图表审校",
+        summary: "审统计方法、图表视觉可读性、符号一致与去 AI 味",
+        roleBrief: [
+          "你是本轮盲审的「方法学与图表视觉审校专家」。请严格按 [P0]/[P1]/[P2] 逐条审查：",
+          "1. 统计检验、样本量、重复定义与分析步骤是否可复现；",
+          "2. 若项目有 figures/ 成图或页面渲染图且你能看图，务必直接查看并核查缩印可读性、坐标轴/单位/图例与正文一致、跨体系符号误留（若无法看图须明示）；",
+          "3. 排查空洞 AI 腔套话、模板复读、Markdown/占位符残留与中英文格式问题。",
+          "每条以 `[P0]/[P1]/[P2] [相对路径:位置] 具体问题与改法` 输出，绝不改文件。",
+        ].join("\n"),
+      },
+    ],
+  },
+  {
+    id: "nsfc-blind-3",
+    label: "三专家基金函评",
+    description: "大同行 + 小同行 + 形式与合规专家，严格按 2026–2027 国自然新提纲盲审",
+    defaultQuestion:
+      "请三位函评专家按 2026–2027 国自然新提纲对本申请书做背靠背严格盲审：各自给出 A/B/C/D 评级与资助建议，并按 [P0]（一票否决硬伤）/ [P1]（核心提分缺口）/ [P2]（细节精修）逐条标明位置与可执行改法，最后总结 Top 3 优先整改项。",
+    roles: [
+      {
+        id: "panel-role:nsfc-blind-3:generalist",
+        name: "大同行专家",
+        summary: "审立项高度、前 500 字二律背反与资助体量匹配",
+        roleBrief: [
+          "你是国家自然科学基金「大同行函评专家」。请给出评级（A/B+/B/C/D）与资助建议，并按 [P0]/[P1]/[P2] 严审：",
+          "1. 题目、中文摘要（≤400 字）与立项前 500 字是否一眼立住核心痛点与「A 升则 B 降」底层矛盾；",
+          "2. 关键科学问题是否为底层 why/how 追问，有无误把工程工艺、性能指标或搭平台当科学问题；",
+          "3. 创新高度与研究体量是否匹配申请类别（避免大杂烩摊大饼），预期指标是否克制并带工况边界。",
+          "每条以 `[P0]/[P1]/[P2] [相对路径:位置] 具体问题与改法` 输出，绝不改文件。",
+        ].join("\n"),
+      },
+      {
+        id: "panel-role:nsfc-blind-3:specialist",
+        name: "小同行专家",
+        summary: "审机理常识、变量矩阵、否定判据与前期增量切割",
+        roleBrief: [
+          "你是国家自然科学基金「小同行领域函评专家」。请给出评级（A/B+/B/C/D）与资助建议，并按 [P0]/[P1]/[P2] 深挖硬伤：",
+          "1. 核查学科基本常识、反应机理、表征物理量与实验可行性，揪出空心化方案或体系串台；",
+          "2. 审视变量矩阵、对照参比与否定判据是否足以验证科学假说，表征/计算与电化学/性能验证是否闭环；",
+          "3. 严查「已经做完了」嫌疑及与前期论文、合作者在研项目、相邻最新文献的增量边界是否切割清晰。",
+          "每条以 `[P0]/[P1]/[P2] [相对路径:位置] 具体问题与改法` 输出，绝不改文件。",
+        ].join("\n"),
+      },
+      {
+        id: "panel-role:nsfc-blind-3:compliance",
+        name: "形式与合规专家",
+        summary: "审 2026 新提纲红线、风险应对、图文数字一致与去 AI 味",
+        roleBrief: [
+          "你是国家自然科学基金「方法学与形式合规函评专家」。请给出评级与资助建议，并按 [P0]/[P1]/[P2] 逐条排雷：",
+          "1. 2026–2027 新提纲合规：官方一级标题与括号说明一字未改、正文 ≤30 页、摘要 ≤400 字、必答「研究风险及应对措施」（三步闭环）与 AI 合规说明区；",
+          "2. 逐张核对配图与正文/图注的数字、化学式、符号（禁跨体系离子残留）、轴标与重复子图，检查有无 AI 穿帮指纹（第三方吃论文口癖、空话、长定语复读、占位符残留）；",
+          "3. 核查参考文献与正文主张是否一一支撑，核不到的明确标【待核】，专属决策事项不得越权代填。",
+          "每条以 `[P0]/[P1]/[P2] [相对路径:位置] 具体问题与改法` 输出，绝不改文件。",
+        ].join("\n"),
+      },
+    ],
+  },
+];
+
+export function findBlindReviewRole(id: string | undefined): BlindReviewRole | null {
+  if (!id) return null;
+  for (const panel of BLIND_REVIEW_PANELS) {
+    const hit = panel.roles.find((r) => r.id === id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** 为一键三专家盲审组挑最多 3 位不同模型族成员（优先能只读看项目且模型族互异），并绑定对应角色 */
+export function pickBlindReviewAssignments(
+  panel: BlindReviewPanelPreset,
+  options: readonly MemberOption[],
+): { picked: MemberOption[]; personas: Record<string, string> } {
+  const sorted = [...options].sort((a, b) => Number(b.canRead) - Number(a.canRead));
+  const picked: MemberOption[] = [];
+  const usedKeys = new Set<string>();
+  const usedFamilies = new Set<string>();
+
+  // 第一轮：优先挑不同模型族 + 能看项目
+  for (const o of sorted) {
+    if (picked.length >= panel.roles.length) break;
+    const fam = o.family ?? "";
+    if (fam && usedFamilies.has(fam)) continue;
+    picked.push(o);
+    usedKeys.add(o.key);
+    if (fam) usedFamilies.add(fam);
+  }
+  // 第二轮：如果可用模型族不足 3 家，补足剩余不同连接/模型
+  for (const o of sorted) {
+    if (picked.length >= panel.roles.length) break;
+    if (usedKeys.has(o.key)) continue;
+    picked.push(o);
+    usedKeys.add(o.key);
+  }
+
+  const personas: Record<string, string> = {};
+  picked.forEach((o, idx) => {
+    const role = panel.roles[idx];
+    if (role) personas[o.key] = role.id;
+  });
+  return { picked, personas };
+}
+
+export type BlindReviewLevel = "P0" | "P1" | "P2";
+export type BlindReviewDecision = "fix" | "ask_user" | "keep";
+
+export interface BlindReviewItem {
+  id: string;
+  level: BlindReviewLevel;
+  sourceExpert: string;
+  location: string;
+  text: string;
+  decision: BlindReviewDecision;
+}
+
+const PRIO_LINE_RE =
+  /^(?:[-*•]\s*|\d+[.)、]\s*)?(?:\[|\【|\*\*)?(P[012])(?:\]|\】|\*\*)?\s*(?:[:：\-—·]\s*)?(.*)$/i;
+const LOC_PREFIX_RE = /^\[([^\]\n]{1,100})\]\s*(?:[:：]\s*)?(.*)$/;
+const LEVEL_RANK: Record<BlindReviewLevel, number> = { P0: 0, P1: 1, P2: 2 };
+
+/**
+ * 从多专家研讨消息中自动抽取结构化 P0/P1/P2 盲审台账条目：
+ * - 优先解析显式 `[P0]`/`[P1]`/`[P2]` 条目并分离 `[路径:位置]`；
+ * - 某位专家未写 P0/P1/P2 标签时，温和回退收集其核心结论归入 P1，确保任意多专家研讨都能汇成台账；
+ * - 去重后按 P0 → P1 → P2 排序并编排 `P0-1` / `P1-1` / `P2-1`。
+ */
+export function extractBlindReviewItems(
+  record: ConsultRecord,
+  msgs: readonly ConsultMessage[],
+): BlindReviewItem[] {
+  const raw: Array<Omit<BlindReviewItem, "id">> = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (
+    level: BlindReviewLevel,
+    sourceExpert: string,
+    location: string,
+    text: string,
+  ) => {
+    const clean = text.replace(/\s+/g, " ").trim();
+    if (clean.length < 4) return;
+    const key = `${level}|${clean.toLowerCase().slice(0, 80)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    raw.push({
+      level,
+      sourceExpert,
+      location: location.trim(),
+      text: clean,
+      decision: "fix",
+    });
+  };
+
+  for (const m of msgs) {
+    const who = memberOf(record, m.member)?.name ?? "专家";
+    let matchedInMsg = 0;
+    for (const line of (m.text || "").split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("```")) continue;
+      const pm = PRIO_LINE_RE.exec(trimmed);
+      if (!pm) continue;
+      const level = pm[1].toUpperCase() as BlindReviewLevel;
+      let rest = (pm[2] ?? "").trim();
+      let loc = "";
+      const lm = LOC_PREFIX_RE.exec(rest);
+      if (lm) {
+        loc = lm[1].trim();
+        rest = (lm[2] ?? "").trim();
+      }
+      if (rest.length >= 4) {
+        pushUnique(level, who, loc, rest);
+        matchedInMsg += 1;
+      }
+    }
+    if (matchedInMsg === 0) {
+      const fallback = (m.conclusion ?? "").trim();
+      if (fallback.length >= 4) {
+        const firstRef = m.refs.find((r) => r.state !== "missing")?.raw.trim() ?? "";
+        pushUnique("P1", who, firstRef, fallback);
+      }
+    }
+  }
+
+  raw.sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level]);
+  const counters: Record<BlindReviewLevel, number> = { P0: 0, P1: 0, P2: 0 };
+  return raw.map((item) => {
+    counters[item.level] += 1;
+    return {
+      ...item,
+      id: `${item.level}-${counters[item.level]}`,
+    };
+  });
+}
+
+export const BLIND_DECISION_LABEL: Record<BlindReviewDecision, string> = {
+  fix: "必改",
+  ask_user: "待我拍板",
+  keep: "保留原写法",
+};
+
+/** 导出标准 Markdown 盲审逐条回应台账（可直接粘进收尾报告、私聊或任务书） */
+export function formatBlindReviewLedgerMarkdown(
+  record: ConsultRecord,
+  items: readonly BlindReviewItem[],
+): string {
+  const counts = { P0: 0, P1: 0, P2: 0 };
+  for (const it of items) counts[it.level] += 1;
+  const esc = (s: string) => s.replace(/\|/g, "\\|").replace(/\r?\n+/g, " ");
+  const lines = [
+    `### 盲审修改台账 · ${record.meta.title}`,
+    "",
+    `- 统计：共 ${items.length} 条（P0 ${counts.P0} 条 · P1 ${counts.P1} 条 · P2 ${counts.P2} 条）`,
+    `- 原始盲审记录：\`.ccode/consults/${record.meta.id}.jsonl\``,
+    "",
+    "| 编号 | 级别 | 来源专家 | 位置 | 问题与修改建议 | 处置决定 |",
+    "| :--- | :---: | :--- | :--- | :--- | :---: |",
+    ...items.map(
+      (it) =>
+        `| ${it.id} | ${it.level} | ${esc(it.sourceExpert)} | ${esc(it.location || "—")} | ${esc(it.text)} | ${BLIND_DECISION_LABEL[it.decision]} |`,
+    ),
+  ];
+  return lines.join("\n");
+}
+
+/** 仅提取标为「必改」的意见，用于一键塞进评审页退回意见栏或主笔改稿任务 */
+export function formatBlindReviewFixNotes(
+  record: ConsultRecord,
+  items: readonly BlindReviewItem[],
+): string[] {
+  return items
+    .filter((it) => it.decision === "fix")
+    .map((it) => {
+      const loc = it.location ? `[${it.location}] ` : "";
+      return `[盲审 ${it.id} · ${it.sourceExpert}] ${loc}${it.text}（出处：${record.meta.title}）`;
+    });
+}

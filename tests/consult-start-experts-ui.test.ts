@@ -347,6 +347,17 @@ test("名册空着也能在研讨里就地添加一位只读专家，加完直�
     assert.ok(doc.querySelector('button[aria-label="不请 统计顾问"]'), "加完直接请进来");
     const select = doc.querySelector('select[aria-label="统计顾问 以谁的身份答"]') as HTMLSelectElement;
     assert.equal(select.value, "stat-advisor");
+
+    // 科研项目提供「一键盲审组」预设：点「三专家基金函评」自动换为三位异构盲审角色并预填问题
+    const nsfcBtn = buttons().find((b) => b.textContent?.includes("三专家基金函评"));
+    assert.ok(nsfcBtn, "科研项目应露出三专家基金函评预设");
+    await act(async () => nsfcBtn!.click());
+    await flush();
+    assert.ok(doc.querySelector('button[aria-label="不请 大同行专家"]'), "自动挂上大同行专家");
+    assert.ok(doc.querySelector('button[aria-label="不请 小同行专家"]'), "自动挂上小同行专家");
+    assert.ok(doc.querySelector('button[aria-label="不请 形式与合规专家"]'), "自动挂上形式与合规专家");
+    const q = doc.querySelector("textarea") as HTMLTextAreaElement;
+    assert.match(q.value, /2026–2027 国自然新提纲/);
   } finally {
     await act(async () => root.unmount());
     for (const [key, desc] of restore) {

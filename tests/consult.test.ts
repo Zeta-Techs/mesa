@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   adoptionReason,
+  BLIND_REVIEW_PANELS,
   buildConsultAiSynthesisTranscript,
   buildConsultSynthesisMarkdown,
   buildStepConsultRoles,
   collectStepConsultMaterials,
+  extractBlindReviewItems,
+  formatBlindReviewFixNotes,
+  formatBlindReviewLedgerMarkdown,
   liveConsultState,
   consultCaret,
   sidebarConsults,
@@ -21,6 +25,7 @@ import {
   memberNames,
   memberOptions,
   mentionedNames,
+  pickBlindReviewAssignments,
   pickDefaultMembers,
   pickExpertOption,
   round1Messages,
@@ -454,4 +459,60 @@ test("buildConsultSynthesisMarkdown 与 buildConsultAiSynthesisTranscript：整�
   const tr = buildConsultAiSynthesisTranscript(rec, [m1, m2]);
   assert.match(tr, /### Claude/);
   assert.match(tr, /### GPT/);
+});
+
+test("一键三专家盲审组选人与 P0/P1/P2 盲审修改台账抽取、排序、处置与导出", () => {
+  const nsfc = BLIND_REVIEW_PANELS.find((p) => p.id === "nsfc-blind-3")!;
+  const opts = [
+    { key: "p1:m1", profileId: "p1", profileName: "Claude", agentId: "claude-code", model: "claude-sonnet", family: "anthropic", canRead: true },
+    { key: "p1:m2", profileId: "p1", profileName: "Claude", agentId: "claude-code", model: "claude-opus", family: "anthropic", canRead: true },
+    { key: "p2:m1", profileId: "p2", profileName: "Codex", agentId: "codex", model: "gpt-5", family: "openai", canRead: true },
+    { key: "p3:m1", profileId: "p3", profileName: "Kimi", agentId: "kimi", model: "kimi-k2", family: "moonshot", canRead: true },
+  ];
+  const { picked, personas } = pickBlindReviewAssignments(nsfc, opts);
+  assert.equal(picked.length, 3);
+  assert.equal(new Set(picked.map((p) => p.family)).size, 3, "优先选三位不同模型族");
+  assert.deepEqual(
+    picked.map((p) => personas[p.key]),
+    nsfc.roles.map((r) => r.id),
+  );
+
+  const msg1 = m({
+    id: "b1",
+    member: "m1",
+    text: [
+      "- [P1] [proposal.md:12] 摘要未体现需求牵引句，建议压缩前句并补入",
+      "- [P0] [figures/fig2.png] 镁电池机理图残留 Li+ 符号，必须立即清除",
+      "- [P2] [proposal.md:88] 长定语重复出现三次，建议改写视角",
+    ].join("\n"),
+    conclusion: "存在一处 P0 跨体系符号硬伤",
+  });
+  const msg2 = m({
+    id: "b2",
+    member: "m2",
+    text: "整体设计合理，建议补充对照参比的边界条件。",
+    conclusion: "需在方案中补充完全预硫代参比对照组",
+    refs: [{ raw: "proposal.md:54", path: "proposal.md", loc: "54", state: "ok" }],
+  });
+  const rec = record([msg1, msg2]);
+  const items = extractBlindReviewItems(rec, [msg1, msg2]);
+  assert.equal(items.length, 4);
+  assert.deepEqual(
+    items.map((it) => `${it.id}:${it.level}`),
+    ["P0-1:P0", "P1-1:P1", "P1-2:P1", "P2-1:P2"],
+  );
+  assert.equal(items[0].location, "figures/fig2.png");
+  assert.equal(items[2].location, "proposal.md:54", "无显式标签专家温和回落其结论为 P1 并带出首条依据");
+
+  items[1].decision = "ask_user";
+  items[3].decision = "keep";
+  const md = formatBlindReviewLedgerMarkdown(rec, items);
+  assert.match(md, /P0 1 条 · P1 2 条 · P2 1 条/);
+  assert.match(md, /\| P0-1 \| P0 \|.*\| 必改 \|/);
+  assert.match(md, /\| P1-1 \| P1 \|.*\| 待我拍板 \|/);
+  assert.match(md, /\| P2-1 \| P2 \|.*\| 保留原写法 \|/);
+
+  const fixes = formatBlindReviewFixNotes(rec, items);
+  assert.equal(fixes.length, 2, "只导出标为必改的条目进退回意见");
+  assert.match(fixes[0], /\[盲审 P0-1/);
 });

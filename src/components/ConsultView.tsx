@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUp, BookmarkPlus, Check, Copy, CornerDownLeft, FileCheck2, Library, ListPlus, MoreHorizontal, RotateCcw, Send, Sparkles, Square, Users } from "lucide-react";
+import { ArrowUp, BookmarkPlus, Check, ClipboardList, Copy, CornerDownLeft, FileCheck2, Library, ListPlus, MoreHorizontal, RotateCcw, Send, Sparkles, Square, Users } from "lucide-react";
 import ChatMarkdown from "./ChatMarkdown";
 import VendorIcon from "./VendorIcon";
 import RememberCard from "./RememberCard";
@@ -10,10 +10,14 @@ import { useAppStore } from "../store";
 import { toast } from "../toast";
 import type { VendorId } from "../vendor-icon";
 import {
+  BLIND_DECISION_LABEL,
   buildConsultAiSynthesisTranscript,
   buildConsultSynthesisMarkdown,
   contrastRows,
   discussCarrySummaryText,
+  extractBlindReviewItems,
+  formatBlindReviewFixNotes,
+  formatBlindReviewLedgerMarkdown,
   isScratchConsult,
   discussCarryText,
   memberOf,
@@ -27,6 +31,8 @@ import {
   STATUS_TEXT,
   streamMessages,
   usdText,
+  type BlindReviewDecision,
+  type BlindReviewItem,
   type ConsultDto,
   type ConsultEvent,
   type ConsultMember,
@@ -184,13 +190,24 @@ function Tail({ m, compact = false }: { m: ConsultMessage; compact?: boolean }) 
 }
 
 /** 不放项目的研讨（随手聊）里「能看项目」改说「能看文件」：读的是随手聊目录 */
-function TierTag({ member, scratch }: { member: ConsultMember; scratch: boolean }) {
+function TierTag({ member, scratch, hasImages = false }: { member: ConsultMember; scratch: boolean; hasImages?: boolean }) {
+  const needsVisionWarn = member.canReadProject && !member.seesImages && (hasImages || /作图|图表|审校/.test(member.name));
   return member.canReadProject ? (
-    <span
-      className="rounded-sm border border-hairline px-1 text-micro leading-4 text-l4"
-      title={scratch ? "CLI 外壳能只读打开随手聊目录里的文件" : "CLI 外壳能只读打开项目里的文件"}
-    >
-      {scratch ? "能看文件" : "能看项目"}
+    <span className="inline-flex shrink-0 items-center gap-1">
+      <span
+        className="rounded-sm border border-hairline px-1 text-micro leading-4 text-l4"
+        title={scratch ? "CLI 外壳能只读打开随手聊目录里的文件" : "CLI 外壳能只读打开项目里的文件"}
+      >
+        {scratch ? "能看文件" : "能看项目"}
+      </span>
+      {needsVisionWarn && (
+        <span
+          className="rounded-sm border border-warn-text/35 px-1 text-micro leading-4 text-warn-text"
+          title="所选模型不支持多模态看图，图表细节需配合视觉模型复核"
+        >
+          不能看图
+        </span>
+      )}
     </span>
   ) : (
     <span
@@ -233,6 +250,8 @@ export default function ConsultView({
   const [synthesizing, setSynthesizing] = useState(false);
   const [writingDraft, setWritingDraft] = useState(false);
   const [draftWritten, setDraftWritten] = useState(false);
+  const [ledgerPanelOpen, setLedgerPanelOpen] = useState(false);
+  const [ledgerItems, setLedgerItems] = useState<BlindReviewItem[]>([]);
   useEffect(() => {
     setExcludedMembers(new Set());
     setRemembering(null);
@@ -240,6 +259,8 @@ export default function ConsultView({
     setDraftPanelOpen(false);
     setDraftSynthesisText("");
     setDraftWritten(false);
+    setLedgerPanelOpen(false);
+    setLedgerItems([]);
   }, [id]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -400,9 +421,88 @@ export default function ConsultView({
 
   function openDraftSynthesisPanel() {
     if (!record || pickedMsgs.length === 0) return;
+    setLedgerPanelOpen(false);
     setDraftSynthesisText(buildConsultSynthesisMarkdown(record, pickedMsgs));
     setDraftWritten(false);
     setDraftPanelOpen(true);
+  }
+
+  function openLedgerPanel() {
+    if (!record) return;
+    const sourceMsgs = pickedMsgs.length > 0 ? pickedMsgs : rowsWithConclusion.map((r) => r.latestMsg!);
+    const items = extractBlindReviewItems(record, sourceMsgs);
+    if (items.length === 0) {
+      toast("目前还没有可汇入台账的评审意见", "info");
+      return;
+    }
+    setDraftPanelOpen(false);
+    setLedgerItems(items);
+    setLedgerPanelOpen(true);
+  }
+
+  function setLedgerDecision(itemId: string, decision: BlindReviewDecision) {
+    setLedgerItems((prev) => prev.map((it) => (it.id === itemId ? { ...it, decision } : it)));
+  }
+
+  async function copyLedgerMarkdown() {
+    if (!record || ledgerItems.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(formatBlindReviewLedgerMarkdown(record, ledgerItems));
+      toast(`已复制 ${ledgerItems.length} 条盲审台账（Markdown 表格）`, "success");
+    } catch {
+      toast("复制失败", "error");
+    }
+  }
+
+  function pushLedgerFixesToReturnNotes() {
+    if (!record || !roundPath) return;
+    const lines = formatBlindReviewFixNotes(record, ledgerItems);
+    if (lines.length === 0) {
+      toast("没有标为「必改」的条目", "info");
+      return;
+    }
+    for (const line of lines) appendStoredNote(roundPath, line);
+    const worktreePath = roundPath;
+    toast(`已把 ${lines.length} 条盲审必改项加进「${record.meta.step}」退回意见`, "success", {
+      actions: [
+        {
+          label: "去评审",
+          onClick: () => {
+            const s = useAppStore.getState();
+            s.setWorkspaceReviewRequest({ worktreePath, runId: null, requestId: crypto.randomUUID() });
+            s.setPage("terminal");
+          },
+        },
+      ],
+    });
+  }
+
+  async function carryLedgerToDiscuss() {
+    if (!record?.meta.step || ledgerItems.length === 0) return;
+    const stepName = record.meta.step;
+    const md = formatBlindReviewLedgerMarkdown(record, ledgerItems);
+    const text = `请按以下盲审修改台账逐条落实「必改」项；标「待我拍板」的项只列可选方案不代填，标「保留原写法」的项不动：\n\n${md}`;
+    const cfg = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }).catch(() => null);
+    const stepIndex = cfg?.config.steps.findIndex((s) => s.name === stepName) ?? -1;
+    if (stepIndex < 0) {
+      toast(`项目里已经没有「${stepName}」这一步了`, "warning");
+      return;
+    }
+    const s = useAppStore.getState();
+    const token = Date.now();
+    s.setDiscussCarryReq({ projectRoot, stepName, text, token });
+    s.setOwnerDmReq({ projectRoot, stepIndex, nonce: token });
+    s.setSelectProjectReq(projectRoot);
+    s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
+    s.setPage("workspaces");
+  }
+
+  function sendLedgerToAssistant() {
+    if (!record || ledgerItems.length === 0) return;
+    openAssistant(projectRoot, "按以下盲审修改台账安排逐条修改（必改项逐条销项，待我拍板项只列选项不代填）", {
+      title: `盲审台账：${record.meta.title}`,
+      detail: formatBlindReviewLedgerMarkdown(record, ledgerItems),
+    });
   }
 
   async function runAiSynthesis() {
@@ -658,7 +758,7 @@ export default function ConsultView({
           <span className="truncate text-xs font-medium text-l1">{member.name}</span>
           <span className="min-w-0 truncate text-micro text-l4">{member.model || "默认模型"}</span>
           <span className="flex-1" />
-          <TierTag member={member} scratch={scratch} />
+          <TierTag member={member} scratch={scratch} hasImages={hasImages} />
         </div>
         {run ? (
           <div className="flex flex-1 flex-col text-xs text-l3">
@@ -923,6 +1023,17 @@ export default function ConsultView({
                 </span>
               </button>
             )}
+            {rowsWithConclusion.length >= 2 && (
+              <button
+                type="button"
+                onClick={openLedgerPanel}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-hairline bg-canvas px-2.5 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                title="把各家意见汇成 P0/P1/P2 逐条修改台账，逐条勾选「必改 / 待我拍板 / 保留原写法」"
+              >
+                <ClipboardList size={12} strokeWidth={1.8} aria-hidden="true" />
+                <span>汇成盲审台账</span>
+              </button>
+            )}
             {scratch ? (
               <button
                 type="button"
@@ -1024,6 +1135,127 @@ export default function ConsultView({
           </div>
         </div>
       )}
+      {ledgerPanelOpen && ledgerItems.length > 0 && (() => {
+        const p0 = ledgerItems.filter((i) => i.level === "P0").length;
+        const p1 = ledgerItems.filter((i) => i.level === "P1").length;
+        const p2 = ledgerItems.filter((i) => i.level === "P2").length;
+        const fixCount = ledgerItems.filter((i) => i.decision === "fix").length;
+        return (
+          <div
+            aria-label="盲审逐条修改台账"
+            className="border-t border-hairline bg-canvas/80 px-3.5 py-3 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-medium text-l1">盲审修改台账（共 {ledgerItems.length} 条）</span>
+                {p0 > 0 && <span className="rounded bg-err-text/15 px-1.5 py-0.5 text-micro text-err-text">P0 {p0}</span>}
+                {p1 > 0 && <span className="rounded bg-warn-text/15 px-1.5 py-0.5 text-micro text-warn-text">P1 {p1}</span>}
+                {p2 > 0 && <span className="rounded bg-inset px-1.5 py-0.5 text-micro text-l3">P2 {p2}</span>}
+              </div>
+              <button
+                type="button"
+                onClick={() => setLedgerPanelOpen(false)}
+                className="inline-flex h-6 items-center rounded-md px-2 text-micro text-l3 hover:bg-hover hover:text-l1"
+              >
+                收起
+              </button>
+            </div>
+            <ul className="mt-2 max-h-64 space-y-1.5 overflow-auto pr-0.5">
+              {ledgerItems.map((it) => (
+                <li
+                  key={it.id}
+                  className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-hairline bg-canvas px-2.5 py-1.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`rounded px-1 py-0.5 font-mono text-[10px] font-medium ${
+                          it.level === "P0"
+                            ? "bg-err-text/15 text-err-text"
+                            : it.level === "P1"
+                              ? "bg-warn-text/15 text-warn-text"
+                              : "bg-inset text-l3"
+                        }`}
+                      >
+                        {it.id}
+                      </span>
+                      <span className="text-micro font-medium text-l2">{it.sourceExpert}</span>
+                      {it.location && (
+                        <span className="font-mono text-micro text-l4">[{it.location}]</span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs leading-relaxed text-l1">{it.text}</p>
+                  </div>
+                  <div className="inline-flex shrink-0 rounded-md border border-hairline bg-strip/60 p-0.5">
+                    {(["fix", "ask_user", "keep"] as const).map((dec) => (
+                      <button
+                        key={dec}
+                        type="button"
+                        onClick={() => setLedgerDecision(it.id, dec)}
+                        className={`rounded px-1.5 py-0.5 text-micro transition-colors ${
+                          it.decision === dec
+                            ? dec === "fix"
+                              ? "bg-cta text-cta-text font-medium"
+                              : "bg-seg-sel text-l1 font-medium"
+                            : "text-l3 hover:text-l1"
+                        }`}
+                      >
+                        {BLIND_DECISION_LABEL[dec]}
+                      </button>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-micro text-l4">
+                已标「必改」{fixCount} 条；「待我拍板」只留选项不代填，「保留原写法」跳过不改。
+              </span>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void copyLedgerMarkdown()}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-hairline bg-canvas px-2.5 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
+                  <span>复制台账 Markdown</span>
+                </button>
+                {canReturnNotes && (
+                  <button
+                    type="button"
+                    disabled={fixCount === 0}
+                    onClick={pushLedgerFixesToReturnNotes}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text transition-[filter] hover:brightness-110 disabled:opacity-45"
+                  >
+                    <ListPlus size={12} strokeWidth={2} aria-hidden="true" />
+                    <span>把 {fixCount} 条必改项加进退回意见</span>
+                  </button>
+                )}
+                {canCarryDiscuss && (
+                  <button
+                    type="button"
+                    onClick={() => void carryLedgerToDiscuss()}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text transition-[filter] hover:brightness-110"
+                  >
+                    <CornerDownLeft size={12} strokeWidth={2} aria-hidden="true" />
+                    <span>带回「{record.meta.step}」私聊逐条改</span>
+                  </button>
+                )}
+                {!scratch && !canReturnNotes && !canCarryDiscuss && (
+                  <button
+                    type="button"
+                    onClick={sendLedgerToAssistant}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text transition-[filter] hover:brightness-110"
+                  >
+                    <Send size={12} strokeWidth={2} aria-hidden="true" />
+                    <span>派项目助手按台账改稿</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   ) : null;
 
