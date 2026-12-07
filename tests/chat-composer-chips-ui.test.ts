@@ -3396,3 +3396,101 @@ test("模型菜单方案 1 + 做法 A：收藏星标持久化、直打字母秒�
     await ui.close();
   }
 });
+
+test("模型菜单左侧 Agent 图标支持右键置顶/恢复默认与 Alt+方向键自定义排序并持久化", async () => {
+  const ui = await mount();
+  try {
+    ui.useAppStore.setState({
+      agents: [
+        { id: "claude-code", binaryPath: "/bin/claude", version: "2.0.0", modelSwitch: null, effort: null, permissionModes: [], readonlySupported: true },
+        { id: "codex", binaryPath: "/bin/codex", version: "0.170.0", modelSwitch: null, effort: null, permissionModes: [], readonlySupported: true },
+        { id: "gemini", binaryPath: "/bin/gemini", version: "1.0.0", modelSwitch: null, effort: null, permissionModes: [], readonlySupported: true },
+      ],
+      profiles: [
+        { id: "p1", agent: "claude-code", name: "官方", accountType: "official", models: ["claude-opus-4-6"], gatewayId: null },
+      ],
+    });
+    await ui.render(
+      ui.h(ui.Menu, {
+        kind: "launch",
+        pick: {
+          editable: true,
+          resumeSessionId: null,
+          agentId: "claude-code",
+          profileId: "p1",
+          model: "claude-opus-4-6",
+          profiles: [{ value: "p1", label: "官方" }],
+          models: ["claude-opus-4-6"],
+          effort: "",
+          effortLevels: [],
+          permission: "write_tree",
+          permissionMode: null,
+          permissionModes: [],
+          readonlySupported: true,
+          permissionNote: null,
+          observedTier: null,
+          autoNote: null,
+          rememberPermission: false,
+        },
+        onAgent: () => {},
+        onProfile: () => {},
+        onModel: () => {},
+        onEffort: () => {},
+        onPermission: () => {},
+      }),
+    );
+    await ui.click("claude-opus-4-6");
+    const railOrder = () =>
+      Array.from(ui.el.querySelectorAll<HTMLButtonElement>("button[data-rail-agent]")).map((b) =>
+        b.getAttribute("data-rail-agent"),
+      );
+    assert.deepEqual(railOrder(), ["claude-code", "codex", "gemini"]);
+
+    // 右键 Gemini → 移到最前，且外层模型菜单保持打开
+    const gemBtn = ui.el.querySelector<HTMLButtonElement>('button[data-rail-agent="gemini"]')!;
+    await ui.act(async () => {
+      gemBtn.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 }));
+    });
+    await ui.click("移到最前");
+    assert.deepEqual(railOrder(), ["gemini", "claude-code", "codex"]);
+    assert.ok(window.localStorage.getItem("ccode.chatAgentOrder")?.includes("gemini"), "自定义顺序落盘持久化");
+
+    // 键盘 Alt+ArrowDown 将 Gemini 下移一位
+    const gemAfter = ui.el.querySelector<HTMLButtonElement>('button[data-rail-agent="gemini"]')!;
+    await ui.act(async () => {
+      gemAfter.dispatchEvent(new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowDown", altKey: true }));
+    });
+    assert.deepEqual(railOrder(), ["claude-code", "gemini", "codex"]);
+
+    // 指针上下拖拽排序：将 Codex 拖到首位（JSDOM 下模拟 3 个 34px 高的竖排槽位）
+    const railBtns = Array.from(ui.el.querySelectorAll<HTMLButtonElement>("button[data-rail-agent]"));
+    railBtns.forEach((btn, i) => {
+      btn.getBoundingClientRect = () =>
+        ({ left: 0, top: i * 35, width: 48, height: 34, right: 48, bottom: i * 35 + 34, x: 0, y: i * 35 }) as DOMRect;
+    });
+    const codexBtn = ui.el.querySelector<HTMLButtonElement>('button[data-rail-agent="codex"]')!;
+    await ui.act(async () => {
+      codexBtn.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 24, clientY: 85 }));
+    });
+    await ui.act(async () => {
+      window.dispatchEvent(new window.MouseEvent("pointermove", { bubbles: true, clientX: 24, clientY: 10 }));
+    });
+    await ui.act(async () => {
+      window.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true, clientX: 24, clientY: 10 }));
+    });
+    await ui.act(async () => new Promise((r) => setTimeout(r, 180)));
+    assert.deepEqual(railOrder(), ["codex", "claude-code", "gemini"], "指针拖拽松手后顺滑落位并更新顺序");
+
+    // 右键恢复默认顺序
+    await ui.act(async () => {
+      ui.el
+        .querySelector<HTMLButtonElement>('button[data-rail-agent="codex"]')!
+        .dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 }));
+    });
+    await ui.click("恢复默认顺序");
+    assert.deepEqual(railOrder(), ["claude-code", "codex", "gemini"]);
+    assert.equal(window.localStorage.getItem("ccode.chatAgentOrder"), null);
+  } finally {
+    await ui.close();
+  }
+});

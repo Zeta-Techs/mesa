@@ -6127,6 +6127,21 @@ select:focus-visible {
   border-radius: 999px;
   background-color: var(--color-cta);
 }
+.ccode-picker-rail-btn[data-draggable="true"] {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.ccode-picker-rail-btn[data-dragging="true"] {
+  cursor: grabbing;
+  z-index: 20;
+}
+.ccode-picker-rail-btn[data-dragging="true"] > span {
+  padding: 5px;
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--color-l1) 12%, var(--color-raised));
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.24);
+}
 .ccode-picker-quick-pill {
   display: inline-flex;
   align-items: center;

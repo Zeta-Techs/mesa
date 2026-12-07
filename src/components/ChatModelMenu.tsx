@@ -3,13 +3,17 @@ import { officialModelLabel, type OfficialAliasTable } from "../official-model-n
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  ArrowDown,
   ArrowLeftRight,
+  ArrowUp,
+  ArrowUpToLine,
   Check,
   ChevronDown,
   ChevronLeft,
   History,
   Info,
   Lock,
+  RotateCcw,
   Search,
   Star,
   X,
@@ -27,16 +31,32 @@ import { IS_MAC } from "../hotkeys";
 import { profileQuotaKind } from "../chat-quota";
 import { ensurePlanQuotaFresh, ensureWalletBalanceFresh } from "./ChatQuotaRing";
 import {
+  AGENT_ORDER_CHANGED_EVENT,
   FAVORITE_CHANGED_EVENT,
   filterValidFavorites,
+  isCustomAgentOrder,
   isFavoriteTarget,
+  moveRailAgentBy,
+  normalizeAgentOrder,
   partitionRailAgents,
   profileCardQuota,
+  readAgentOrder,
   readFavoriteCombos,
+  reorderRailAgentIds,
   searchPickerEntries,
   toggleFavoriteCombo,
+  writeAgentOrder,
   writeFavoriteCombos,
 } from "../chat-model-picker";
+import {
+  clampTabDragDx,
+  rubberbandTabDx,
+  tabDragSettleDx,
+  tabDragShift,
+  tabDragTarget,
+  type TabSlot,
+} from "../tab-drag";
+import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import { relayAgentRows, relayModeRows, type RelayAgentRow } from "../chat-relay";
 import ContextRing from "./ContextRing";
 import type { ContextSnapshot } from "../composer-assist";
@@ -185,13 +205,32 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   const [relayDraftMode, setRelayDraftMode] = useState<"new" | "resume" | null>(null);
 
   const [rawFavorites, setRawFavorites] = useState<LaunchCombo[]>(() => readFavoriteCombos());
+  const [agentOrder, setAgentOrder] = useState<string[]>(() => readAgentOrder());
+  const [railMenu, setRailMenu] = useState<{ x: number; y: number; agentId: string } | null>(null);
+  const [railDrag, setRailDrag] = useState<{
+    id: string;
+    from: number;
+    target: number;
+    dy: number;
+    slots: TabSlot[];
+    settling: boolean;
+  } | null>(null);
+
   useEffect(() => {
-    const sync = () => setRawFavorites(readFavoriteCombos());
-    window.addEventListener(FAVORITE_CHANGED_EVENT, sync);
-    return () => window.removeEventListener(FAVORITE_CHANGED_EVENT, sync);
+    const syncFav = () => setRawFavorites(readFavoriteCombos());
+    const syncOrder = () => setAgentOrder(readAgentOrder());
+    window.addEventListener(FAVORITE_CHANGED_EVENT, syncFav);
+    window.addEventListener(AGENT_ORDER_CHANGED_EVENT, syncOrder);
+    return () => {
+      window.removeEventListener(FAVORITE_CHANGED_EVENT, syncFav);
+      window.removeEventListener(AGENT_ORDER_CHANGED_EVENT, syncOrder);
+    };
   }, []);
   useEffect(() => {
-    if (open) setRawFavorites(readFavoriteCombos());
+    if (open) {
+      setRawFavorites(readFavoriteCombos());
+      setAgentOrder(readAgentOrder());
+    }
   }, [open]);
 
   const onOpenChange = props.onOpenChange;
@@ -205,7 +244,13 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const railNavRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const suppressRailClickRef = useRef(false);
+  const railSettleTimerRef = useRef<number | null>(null);
+  const railDragCleanupRef = useRef<(() => void) | null>(null);
+  const agentOrderRef = useRef(agentOrder);
+  agentOrderRef.current = agentOrder;
 
   const profiles = useAppStore((s) => s.profiles);
   const agents = useAppStore((s) => s.agents);
@@ -284,14 +329,31 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     [relayBrowseAgent, relayRows],
   );
 
-  // 开聊前完整左轨（不含 resumePick） vs 对话中/接回前接力左轨
+  // 开聊前完整左轨（不含 resumePick） vs 对话中/接回前接力左轨（均按自定义 agentOrder 排布）
   const canPickAnyAgent = Boolean(launch && !launch.pick.resumePick);
   const railPartition = useMemo(
     () =>
       canPickAnyAgent
-        ? partitionRailAgents({ agents, profiles, hiddenProfiles, currentAgentId: agentId })
+        ? partitionRailAgents({ agents, profiles, hiddenProfiles, currentAgentId: agentId, agentOrder })
         : { primary: [], extra: [] },
-    [canPickAnyAgent, agents, profiles, hiddenProfiles, agentId],
+    [canPickAnyAgent, agents, profiles, hiddenProfiles, agentId, agentOrder],
+  );
+  const visibleLaunchRail = useMemo(
+    () => (showExtraAgents ? [...railPartition.primary, ...railPartition.extra] : railPartition.primary),
+    [showExtraAgents, railPartition],
+  );
+  const visibleRelayRail = useMemo(() => {
+    if (canPickAnyAgent || relayRows.length === 0) return [];
+    const byId = new Map<string, (typeof AGENTS)[number]>(AGENTS.map((a) => [a.id, a]));
+    const allowed = new Set<string>([agentId, ...relayRows.map((r) => r.agentId)]);
+    return normalizeAgentOrder(agentOrder)
+      .filter((id) => allowed.has(id))
+      .map((id) => byId.get(id))
+      .filter((a): a is (typeof AGENTS)[number] => Boolean(a));
+  }, [canPickAnyAgent, relayRows, agentId, agentOrder]);
+  const visibleRailIds = useMemo(
+    () => (canPickAnyAgent ? visibleLaunchRail.map((a) => a.id) : visibleRelayRail.map((a) => a.id)),
+    [canPickAnyAgent, visibleLaunchRail, visibleRelayRail],
   );
   const showRail = canPickAnyAgent || relayRows.length > 0;
 
@@ -499,8 +561,182 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       setSearchQuery("");
       setShowExtraAgents(false);
       setRelayBrowseAgent(null);
+      setRailMenu(null);
+      setRailDrag(null);
+      railDragCleanupRef.current?.();
+      if (railSettleTimerRef.current != null) {
+        window.clearTimeout(railSettleTimerRef.current);
+        railSettleTimerRef.current = null;
+      }
     }
   }, [open]);
+
+  // 卸载兜底：若拖拽中途组件卸载，清理 window 监听与定时器
+  useEffect(() => {
+    return () => {
+      railDragCleanupRef.current?.();
+      if (railSettleTimerRef.current != null) {
+        window.clearTimeout(railSettleTimerRef.current);
+        railSettleTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  function commitAgentOrder(next: string[] | null) {
+    const normalized = normalizeAgentOrder(next);
+    setAgentOrder(normalized);
+    writeAgentOrder(next);
+  }
+
+  function startRailDrag(e: React.PointerEvent<HTMLButtonElement>, id: string) {
+    if (e.button !== 0 || visibleRailIds.length <= 1) return;
+    const navEl = railNavRef.current;
+    if (!navEl) return;
+    const startY = e.clientY;
+    const snapshotIds = [...visibleRailIds];
+    let active = false;
+    let slots: TabSlot[] = [];
+    let from = 0;
+    let lastTarget = 0;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      if (railDragCleanupRef.current === cleanup) railDragCleanupRef.current = null;
+    };
+    railDragCleanupRef.current?.();
+    railDragCleanupRef.current = cleanup;
+    const finish = (ev: PointerEvent) => {
+      cleanup();
+      if (!active) return;
+      suppressRailClickRef.current = true;
+      const swallow = (ce: MouseEvent) => {
+        ce.preventDefault();
+        ce.stopPropagation();
+      };
+      window.addEventListener("click", swallow, { capture: true });
+      window.setTimeout(() => {
+        suppressRailClickRef.current = false;
+        window.removeEventListener("click", swallow, { capture: true });
+      }, 0);
+      if (ev.type === "pointercancel" || lastTarget === from) {
+        setRailDrag(null);
+        return;
+      }
+      const target = lastTarget;
+      setRailDrag((cur) =>
+        cur ? { ...cur, dy: tabDragSettleDx(cur.slots, from, target), settling: true } : null,
+      );
+      if (railSettleTimerRef.current != null) window.clearTimeout(railSettleTimerRef.current);
+      railSettleTimerRef.current = window.setTimeout(() => {
+        railSettleTimerRef.current = null;
+        commitAgentOrder(reorderRailAgentIds(agentOrderRef.current, snapshotIds, from, target));
+        setRailDrag(null);
+      }, 140);
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (!active) {
+        if (Math.abs(ev.clientY - startY) <= 5) return;
+        active = true;
+        setRailMenu(null);
+        const els = Array.from(navEl.querySelectorAll<HTMLElement>("[data-rail-agent]"));
+        slots = els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { left: r.top, width: r.height };
+        });
+        from = Math.max(0, els.findIndex((el) => el.getAttribute("data-rail-agent") === id));
+        lastTarget = from;
+        window.getSelection()?.removeAllRanges();
+        document.body.style.userSelect = "none";
+        document.body.style.cursor = "grabbing";
+      }
+      const rawDy = ev.clientY - startY;
+      const clamped = clampTabDragDx(slots, from, rawDy);
+      const target = tabDragTarget(slots, from, clamped);
+      lastTarget = target;
+      setRailDrag({
+        id,
+        from,
+        target,
+        dy: rubberbandTabDx(slots, from, rawDy),
+        slots,
+        settling: false,
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  }
+
+  function railButtonDragStyle(id: string, index: number): React.CSSProperties | undefined {
+    if (!railDrag) return undefined;
+    if (railDrag.id === id) {
+      return {
+        transform: `translateY(${railDrag.dy}px) scale(1.06)`,
+        transition: railDrag.settling ? "transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1)" : "none",
+      };
+    }
+    const shift = tabDragShift(railDrag.slots, railDrag.from, railDrag.target, index);
+    return {
+      transform: shift ? `translateY(${shift}px)` : undefined,
+      transition: "transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+    };
+  }
+
+  function handleRailKeyReorder(e: React.KeyboardEvent<HTMLButtonElement>, id: string) {
+    if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || visibleRailIds.length <= 1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    commitAgentOrder(moveRailAgentBy(agentOrder, visibleRailIds, id, e.key === "ArrowUp" ? "up" : "down"));
+  }
+
+  function openRailContextMenu(e: React.MouseEvent<HTMLButtonElement>, id: string) {
+    if (visibleRailIds.length <= 1 && !isCustomAgentOrder(agentOrder)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setRailMenu({ x: e.clientX, y: e.clientY, agentId: id });
+  }
+
+  const railMenuItems: ContextMenuItem[] = useMemo(() => {
+    if (!railMenu) return [];
+    const idx = visibleRailIds.indexOf(railMenu.agentId);
+    const items: ContextMenuItem[] = [
+      {
+        label: "移到最前",
+        icon: ArrowUpToLine,
+        disabled: idx <= 0,
+        onSelect: () => commitAgentOrder(moveRailAgentBy(agentOrder, visibleRailIds, railMenu.agentId, "top")),
+      },
+      {
+        label: "上移",
+        icon: ArrowUp,
+        hint: IS_MAC ? "⌥↑" : "Alt+↑",
+        disabled: idx <= 0,
+        onSelect: () => commitAgentOrder(moveRailAgentBy(agentOrder, visibleRailIds, railMenu.agentId, "up")),
+      },
+      {
+        label: "下移",
+        icon: ArrowDown,
+        hint: IS_MAC ? "⌥↓" : "Alt+↓",
+        disabled: idx < 0 || idx >= visibleRailIds.length - 1,
+        onSelect: () => commitAgentOrder(moveRailAgentBy(agentOrder, visibleRailIds, railMenu.agentId, "down")),
+      },
+    ];
+    if (isCustomAgentOrder(agentOrder)) {
+      items.push(
+        { separator: true },
+        {
+          label: "恢复默认顺序",
+          icon: RotateCcw,
+          onSelect: () => commitAgentOrder(null),
+        },
+      );
+    }
+    return items;
+  }, [railMenu, visibleRailIds, agentOrder]);
 
   function openQuick(focusSearch: boolean, initialQuery = "") {
     setView("main");
@@ -589,6 +825,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     view,
     quickOpen,
     relayBrowseAgent,
+    railMenuOpen: Boolean(railMenu),
     canPickAnyAgent,
     validFavorites,
     applyLaunchCombo,
@@ -599,6 +836,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     view,
     quickOpen,
     relayBrowseAgent,
+    railMenuOpen: Boolean(railMenu),
     canPickAnyAgent,
     validFavorites,
     applyLaunchCombo,
@@ -609,10 +847,12 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
+      if (kbRef.current.railMenuOpen) return;
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       const cur = kbRef.current;
+      if (cur.railMenuOpen) return;
       if (e.key === "Escape") {
         e.preventDefault();
         if (cur.view === "beta") setView("main");
@@ -995,6 +1235,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       currentAgentId: agentId,
       currentProfileId: profileId,
       currentModels: models,
+      agentOrder,
       readHistory: readModelHistory,
       formatModelLabel: (ag, prof, m) =>
         prof.accountType === "official" ? officialModelLabel(ag, m, officialAliases).text : m,
@@ -1095,28 +1336,36 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
           }`}
           style={{ maxHeight: room }}
         >
-          {/* ================= 方案 1 左栏：纯净 Agent 官方图标轨 ================= */}
+          {/* ================= 方案 1 左栏：纯净 Agent 官方图标轨（支持拖拽、右键与 Alt+↑↓ 自定义排序） ================= */}
           {showRail && (
             <nav
+              ref={railNavRef}
               aria-label="选择 Agent"
               className="ccode-picker-rail ccode-no-scrollbar overflow-y-auto overscroll-contain"
             >
               {canPickAnyAgent ? (
                 <>
-                  {(showExtraAgents
-                    ? [...railPartition.primary, ...railPartition.extra]
-                    : railPartition.primary
-                  ).map((a) => {
+                  {visibleLaunchRail.map((a, idx) => {
                     const active = !quickOpen && view === "main" && a.id === agentId;
+                    const draggingSelf = railDrag?.id === a.id;
                     return (
                       <button
                         key={a.id}
                         type="button"
                         data-rail-agent={a.id}
                         data-active={active}
+                        data-draggable={visibleRailIds.length > 1 ? "true" : undefined}
+                        data-dragging={draggingSelf ? "true" : undefined}
                         aria-label={a.label}
                         title={a.installed ? undefined : `${a.label}（本机还没装）`}
-                        onClick={() => handleSwitchLaunchAgent(a.id)}
+                        style={railButtonDragStyle(a.id, idx)}
+                        onPointerDown={(e) => startRailDrag(e, a.id)}
+                        onContextMenu={(e) => openRailContextMenu(e, a.id)}
+                        onKeyDown={(e) => handleRailKeyReorder(e, a.id)}
+                        onClick={() => {
+                          if (suppressRailClickRef.current) return;
+                          handleSwitchLaunchAgent(a.id);
+                        }}
                         className="ccode-picker-rail-btn"
                       >
                         <span className={`inline-flex text-[18px] ${a.installed ? "" : "opacity-40"}`}>
@@ -1138,22 +1387,30 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                   )}
                 </>
               ) : (
-                // 对话中 / 接回前：左轨列出当前 Agent（带在线绿点）+ 可接力别家 Agent
-                AGENTS.filter((a) => a.id === agentId || relayRows.some((r) => r.agentId === a.id)).map((a) => {
+                // 对话中 / 接回前：左轨列出当前 Agent（带在线绿点）+ 可接力别家 Agent（按自定义顺序排布）
+                visibleRelayRail.map((a, idx) => {
                   const isSelf = a.id === agentId;
                   const r = relayRows.find((x) => x.agentId === a.id);
                   const active = isSelf
                     ? !quickOpen && view === "main" && !relayBrowseAgent
                     : !quickOpen && view === "main" && relayBrowseAgent === a.id;
+                  const draggingSelf = railDrag?.id === a.id;
                   return (
                     <button
                       key={a.id}
                       type="button"
                       data-rail-agent={a.id}
                       data-active={active}
+                      data-draggable={visibleRailIds.length > 1 ? "true" : undefined}
+                      data-dragging={draggingSelf ? "true" : undefined}
                       aria-label={isSelf ? `${a.label}（当前对话）` : `换到 ${a.label} 接力`}
                       title={isSelf ? `${a.label}（当前对话）` : `${a.label} · 点击发起跨家接力`}
+                      style={railButtonDragStyle(a.id, idx)}
+                      onPointerDown={(e) => startRailDrag(e, a.id)}
+                      onContextMenu={(e) => openRailContextMenu(e, a.id)}
+                      onKeyDown={(e) => handleRailKeyReorder(e, a.id)}
                       onClick={() => {
+                        if (suppressRailClickRef.current) return;
                         if (isSelf) {
                           setRelayBrowseAgent(null);
                           setView("main");
@@ -1737,6 +1994,14 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
             )}
           </div>
         </div>
+      )}
+      {railMenu && (
+        <ContextMenu
+          x={railMenu.x}
+          y={railMenu.y}
+          items={railMenuItems}
+          onClose={() => setRailMenu(null)}
+        />
       )}
     </div>
   );

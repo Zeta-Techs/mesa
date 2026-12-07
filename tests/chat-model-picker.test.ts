@@ -3,9 +3,13 @@ import assert from "node:assert/strict";
 import {
   FAVORITE_COMBO_LIMIT,
   filterValidFavorites,
+  isCustomAgentOrder,
   isFavoriteTarget,
+  moveRailAgentBy,
+  normalizeAgentOrder,
   partitionRailAgents,
   profileCardQuota,
+  reorderRailAgentIds,
   searchPickerEntries,
   toggleFavoriteCombo,
 } from "../src/chat-model-picker.ts";
@@ -201,5 +205,54 @@ describe("chat-model-picker 全库检索", () => {
       currentAgentId: "claude-code",
     });
     assert.equal(scoped.length, 0);
+  });
+});
+
+describe("chat-model-picker 左侧 Agent 自定义排序", () => {
+  it("归一化保留有效自定义顺序并自动补齐未列出的 Agent", () => {
+    const norm = normalizeAgentOrder(["codex", "agy", "unknown", "codex"]);
+    assert.equal(norm[0], "codex");
+    assert.equal(norm[1], "agy");
+    assert.equal(norm[2], "claude-code");
+    assert.equal(isCustomAgentOrder(norm), true);
+    assert.equal(isCustomAgentOrder(normalizeAgentOrder(null)), false);
+  });
+
+  it("在可见子集内拖拽重排与方向微调，不打乱未显示扩展项顺序", () => {
+    const base = normalizeAgentOrder(null);
+    const visible = ["claude-code", "codex", "agy"];
+    const dragged = reorderRailAgentIds(base, visible, 2, 0);
+    const { primary } = partitionRailAgents({
+      agents: [
+        { id: "claude-code", binaryPath: "/bin/claude" },
+        { id: "codex", binaryPath: "/bin/codex" },
+        { id: "agy", binaryPath: "/bin/agy" },
+      ],
+      profiles: [],
+      currentAgentId: "claude-code",
+      agentOrder: dragged,
+    });
+    assert.deepEqual(
+      primary.map((a) => a.id),
+      ["agy", "claude-code", "codex"],
+    );
+
+    const movedDown = moveRailAgentBy(dragged, ["agy", "claude-code", "codex"], "agy", "down");
+    assert.deepEqual(
+      partitionRailAgents({
+        agents: [
+          { id: "claude-code", binaryPath: "/bin/claude" },
+          { id: "codex", binaryPath: "/bin/codex" },
+          { id: "agy", binaryPath: "/bin/agy" },
+        ],
+        profiles: [],
+        currentAgentId: "claude-code",
+        agentOrder: movedDown,
+      }).primary.map((a) => a.id),
+      ["claude-code", "agy", "codex"],
+    );
+
+    const toTop = moveRailAgentBy(movedDown, ["claude-code", "agy", "codex"], "codex", "top");
+    assert.equal(toTop[0], "codex");
   });
 });

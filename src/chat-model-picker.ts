@@ -15,6 +15,111 @@ import type { DetectResult, Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } 
 export const FAVORITE_COMBO_LIMIT = 8;
 const FAVORITE_STORAGE_KEY = "ccode.chatFavoriteCombos";
 export const FAVORITE_CHANGED_EVENT = "ccode-chat-favorites-changed";
+const AGENT_ORDER_STORAGE_KEY = "ccode.chatAgentOrder";
+export const AGENT_ORDER_CHANGED_EVENT = "ccode-chat-agent-order-changed";
+
+const DEFAULT_AGENT_IDS: readonly string[] = AGENTS.map((a) => a.id);
+
+/** 将自定义 Agent 顺序归一化：去掉未知/重复项，并按默认顺序补齐后续新增的 Agent */
+export function normalizeAgentOrder(order?: readonly string[] | null): string[] {
+  const known = new Set(DEFAULT_AGENT_IDS);
+  const result: string[] = [];
+  const seen = new Set<string>();
+  if (order) {
+    for (const id of order) {
+      if (known.has(id) && !seen.has(id)) {
+        seen.add(id);
+        result.push(id);
+      }
+    }
+  }
+  for (const id of DEFAULT_AGENT_IDS) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+/** 当前顺序是否与内置默认顺序不同 */
+export function isCustomAgentOrder(order?: readonly string[] | null): boolean {
+  if (!order || order.length === 0) return false;
+  const norm = normalizeAgentOrder(order);
+  return norm.some((id, idx) => id !== DEFAULT_AGENT_IDS[idx]);
+}
+
+/**
+ * 在可见左轨列表内把 fromIdx 拖到 toIdx，并映射回完整 Agent 顺序表（未显示的扩展项相对位置不受影响）
+ */
+export function reorderRailAgentIds(
+  currentOrder: readonly string[] | null | undefined,
+  visibleIds: readonly string[],
+  fromIdx: number,
+  toIdx: number,
+): string[] {
+  const full = normalizeAgentOrder(currentOrder);
+  if (
+    fromIdx === toIdx ||
+    fromIdx < 0 ||
+    toIdx < 0 ||
+    fromIdx >= visibleIds.length ||
+    toIdx >= visibleIds.length
+  ) {
+    return full;
+  }
+  const nextVisible = [...visibleIds];
+  const [moved] = nextVisible.splice(fromIdx, 1);
+  nextVisible.splice(toIdx, 0, moved);
+  const visibleSet = new Set(visibleIds);
+  let cursor = 0;
+  return full.map((id) => (visibleSet.has(id) ? nextVisible[cursor++] : id));
+}
+
+/** 在可见左轨列表内按方向微调（置顶 / 上移 / 下移） */
+export function moveRailAgentBy(
+  currentOrder: readonly string[] | null | undefined,
+  visibleIds: readonly string[],
+  agentId: string,
+  dir: "top" | "up" | "down",
+): string[] {
+  const fromIdx = visibleIds.indexOf(agentId);
+  if (fromIdx < 0) return normalizeAgentOrder(currentOrder);
+  const toIdx =
+    dir === "top"
+      ? 0
+      : dir === "up"
+        ? Math.max(0, fromIdx - 1)
+        : Math.min(visibleIds.length - 1, fromIdx + 1);
+  return reorderRailAgentIds(currentOrder, visibleIds, fromIdx, toIdx);
+}
+
+export function readAgentOrder(): string[] {
+  try {
+    const raw = localStorage.getItem(AGENT_ORDER_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_AGENT_IDS];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? normalizeAgentOrder(parsed.filter((x): x is string => typeof x === "string"))
+      : [...DEFAULT_AGENT_IDS];
+  } catch {
+    return [...DEFAULT_AGENT_IDS];
+  }
+}
+
+export function writeAgentOrder(order: readonly string[] | null): void {
+  const normalized = order ? normalizeAgentOrder(order) : null;
+  const custom = normalized && isCustomAgentOrder(normalized);
+  try {
+    if (!custom) localStorage.removeItem(AGENT_ORDER_STORAGE_KEY);
+    else localStorage.setItem(AGENT_ORDER_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // 本地存储不可用时退回当前内存态
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new window.CustomEvent(AGENT_ORDER_CHANGED_EVENT));
+  }
+}
 
 export function sameFavoriteTarget(
   a: Pick<LaunchCombo, "agentId" | "profileId" | "model">,
@@ -117,6 +222,7 @@ export function partitionRailAgents(input: {
   profiles: readonly Pick<Profile, "id" | "agent">[];
   hiddenProfiles?: readonly string[];
   currentAgentId: string;
+  agentOrder?: readonly string[] | null;
 }): { primary: RailAgentItem[]; extra: RailAgentItem[] } {
   const hidden = new Set(input.hiddenProfiles ?? []);
   const installedSet = new Set(input.agents.filter((a) => a.binaryPath != null).map((a) => a.id));
@@ -126,9 +232,13 @@ export function partitionRailAgents(input: {
     countByAgent.set(p.agent, (countByAgent.get(p.agent) ?? 0) + 1);
   }
 
+  const orderedIds = normalizeAgentOrder(input.agentOrder);
+  const byId = new Map<string, (typeof AGENTS)[number]>(AGENTS.map((a) => [a.id, a]));
   const primary: RailAgentItem[] = [];
   const extra: RailAgentItem[] = [];
-  for (const a of AGENTS) {
+  for (const id of orderedIds) {
+    const a = byId.get(id);
+    if (!a) continue;
     const installed = installedSet.has(a.id);
     const profileCount = countByAgent.get(a.id) ?? 0;
     const item: RailAgentItem = { id: a.id, label: a.label, installed, profileCount };
@@ -237,6 +347,7 @@ export function searchPickerEntries(input: {
   currentAgentId: string;
   currentProfileId?: string | null;
   currentModels?: readonly string[];
+  agentOrder?: readonly string[] | null;
   readHistory?: (agentId: string, profileId: string) => string[];
   formatModelLabel?: (agentId: string, profile: SearchableProfile, model: string) => string;
 }): PickerSearchHit[] {
@@ -249,7 +360,7 @@ export function searchPickerEntries(input: {
 
   const hidden = new Set(input.hiddenProfiles ?? []);
   const allowed = input.allowedAgents ? new Set(input.allowedAgents) : null;
-  const agentRank = new Map<string, number>(AGENTS.map((a, i) => [a.id, i]));
+  const agentRank = new Map<string, number>(normalizeAgentOrder(input.agentOrder).map((id, i) => [id, i]));
   const labelOf = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
 
   const scored: { hit: PickerSearchHit; score: number; rank: number }[] = [];
