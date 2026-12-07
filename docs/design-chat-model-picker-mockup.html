@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="neutral" data-scheme="a" data-stage="launch" data-effort-ui="list">
+<html lang="zh-CN" data-theme="neutral" data-scheme="duo" data-stage="launch">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Mesa 聊天面板 · 三栏 Agent 与配置切换器设计稿</title>
+<title>Mesa 聊天面板 · 底部星光尘轨 × 三套原创换 Agent / 配置设计稿</title>
 <style>
 /* ============================================================================
    Mesa 真实主题令牌（同步 src/App.css：极简灰蓝 / 沉浸黑 / 曜石黑金 / 浅色画廊）
@@ -15,21 +15,22 @@ html[data-theme] {
 
   /* 默认：极简灰蓝（Mesa 首装默认） */
   --canvas: #141519;
-  --rail-bg: #111216;
+  --rail-bg: #101115;
   --pop-bg: #18191e;
-  --pop-sub: #14151a;
+  --pop-sub: #131419;
+  --pop-dock: #15161b;
   --pop-edge: rgba(255, 255, 255, 0.095);
-  --pop-sep: rgba(255, 255, 255, 0.075);
+  --pop-sep: rgba(255, 255, 255, 0.072);
   --pop-highlight: rgba(255, 255, 255, 0.055);
   --composer-bg: #1f2026;
   --composer-edge: rgba(255, 255, 255, 0.105);
   --bubble-bg: rgba(255, 255, 255, 0.06);
 
   --hover: rgba(255, 255, 255, 0.055);
-  --row-sel: rgba(255, 255, 255, 0.09);
-  --row-sel-edge: rgba(255, 255, 255, 0.08);
-  --pill-bg: rgba(255, 255, 255, 0.045);
-  --pill-sel-bg: rgba(91, 147, 209, 0.17);
+  --row-sel: rgba(255, 255, 255, 0.088);
+  --row-sel-edge: rgba(255, 255, 255, 0.085);
+  --pill-bg: rgba(255, 255, 255, 0.042);
+  --pill-sel-bg: rgba(91, 147, 209, 0.16);
   --pill-sel-edge: rgba(91, 147, 209, 0.42);
   --kbd-bg: rgba(255, 255, 255, 0.06);
   --kbd-edge: rgba(255, 255, 255, 0.09);
@@ -39,9 +40,9 @@ html[data-theme] {
   --l3: #8c919e;
   --l4: #606573;
 
-  --accent: #4c8bf5;
-  --accent-soft: rgba(76, 139, 245, 0.15);
-  --accent-text: #8ab8ff;
+  --accent: #5592e6;
+  --accent-soft: rgba(85, 146, 230, 0.15);
+  --accent-text: #8ebdff;
   --accent-ink: #ffffff;
 
   --ok: #54b28a;
@@ -62,36 +63,36 @@ html[data-theme] {
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* 沉浸黑（最贴近参考图极深墨黑） */
 html[data-theme="midnight"] {
-  --canvas: #0c0d10;
-  --rail-bg: #0a0b0d;
-  --pop-bg: #111215;
-  --pop-sub: #0d0e11;
+  --canvas: #0b0c0f;
+  --rail-bg: #08090c;
+  --pop-bg: #111216;
+  --pop-sub: #0d0e12;
+  --pop-dock: #0e0f13;
   --pop-edge: rgba(255, 255, 255, 0.085);
-  --pop-sep: rgba(255, 255, 255, 0.07);
-  --composer-bg: #18191d;
+  --pop-sep: rgba(255, 255, 255, 0.068);
+  --composer-bg: #17181d;
   --composer-edge: rgba(255, 255, 255, 0.095);
   --bubble-bg: rgba(255, 255, 255, 0.055);
   --l1: #f0f1f4;
   --l2: #c2c5ce;
   --l3: #898d98;
   --l4: #5c606b;
-  --accent: #3b82f6;
-  --accent-soft: rgba(59, 130, 246, 0.16);
-  --accent-text: #7fb2ff;
-  --pill-sel-bg: rgba(59, 130, 246, 0.18);
-  --pill-sel-edge: rgba(59, 130, 246, 0.44);
+  --accent: #4c8bf5;
+  --accent-soft: rgba(76, 139, 245, 0.16);
+  --accent-text: #85b8ff;
+  --pill-sel-bg: rgba(76, 139, 245, 0.18);
+  --pill-sel-edge: rgba(76, 139, 245, 0.44);
 }
 
-/* 曜石黑金（Mesa 暖炭琥珀） */
 html[data-theme="ayu"] {
   --canvas: #141413;
   --rail-bg: #10100f;
   --pop-bg: #1b1a18;
-  --pop-sub: #161513;
+  --pop-sub: #151412;
+  --pop-dock: #171614;
   --pop-edge: rgba(255, 246, 230, 0.095);
-  --pop-sep: rgba(255, 246, 230, 0.075);
+  --pop-sep: rgba(255, 246, 230, 0.072);
   --composer-bg: #22211e;
   --composer-edge: rgba(255, 246, 230, 0.105);
   --bubble-bg: rgba(255, 246, 230, 0.055);
@@ -107,24 +108,24 @@ html[data-theme="ayu"] {
   --pill-sel-edge: rgba(239, 178, 56, 0.42);
 }
 
-/* 浅色画廊（极简灰蓝·浅） */
 html[data-theme="neutral-light"] {
   color-scheme: light;
-  --canvas: #f2f4f7;
-  --rail-bg: #eef0f4;
+  --canvas: #f1f3f6;
+  --rail-bg: #eaecef;
   --pop-bg: #ffffff;
-  --pop-sub: #f7f8fa;
+  --pop-sub: #f6f7fa;
+  --pop-dock: #fafbfd;
   --pop-edge: rgba(15, 23, 42, 0.11);
-  --pop-sep: rgba(15, 23, 42, 0.08);
-  --pop-highlight: rgba(255, 255, 255, 0.95);
+  --pop-sep: rgba(15, 23, 42, 0.075);
+  --pop-highlight: rgba(255, 255, 255, 0.96);
   --composer-bg: #ffffff;
   --composer-edge: rgba(15, 23, 42, 0.12);
   --bubble-bg: rgba(15, 23, 42, 0.055);
 
   --hover: rgba(15, 23, 42, 0.048);
-  --row-sel: rgba(15, 23, 42, 0.075);
-  --row-sel-edge: rgba(15, 23, 42, 0.08);
-  --pill-bg: rgba(15, 23, 42, 0.045);
+  --row-sel: rgba(15, 23, 42, 0.072);
+  --row-sel-edge: rgba(15, 23, 42, 0.085);
+  --pill-bg: rgba(15, 23, 42, 0.042);
   --pill-sel-bg: rgba(46, 93, 145, 0.11);
   --pill-sel-edge: rgba(46, 93, 145, 0.34);
   --kbd-bg: rgba(15, 23, 42, 0.055);
@@ -157,7 +158,7 @@ html[data-theme="neutral-light"] {
 }
 
 /* ============================================================================
-   基础排版与整屏舞台
+   基础布局与舞台
    ============================================================================ */
 *, *::before, *::after { box-sizing: border-box; }
 html, body {
@@ -174,19 +175,9 @@ html, body {
   overflow: hidden;
   transition: background-color 200ms ease, color 200ms ease;
 }
-button, input {
-  font: inherit;
-  color: inherit;
-}
-button {
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-}
-button:disabled {
-  cursor: default;
-}
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+button:disabled { cursor: default; }
 
 .app-shell {
   display: flex;
@@ -197,116 +188,62 @@ button:disabled {
 }
 
 /* ============================================================================
-   顶部设计稿控制台（独立于 Mesa 聊天区）
+   顶部设计稿切换栏
    ============================================================================ */
 .demo-bar {
   flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 14px;
+  gap: 8px 14px;
   padding: 8px 16px;
   background: var(--rail-bg);
   border-bottom: 1px solid var(--pop-sep);
   z-index: 60;
 }
-.demo-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-right: 4px;
-}
+.demo-brand { display: flex; align-items: center; gap: 8px; margin-right: 2px; }
 .demo-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-weight: 700;
-  font-size: 11px;
-  letter-spacing: -0.04em;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 6px;
+  background: var(--accent-soft); color: var(--accent-text);
+  font-weight: 700; font-size: 11px; letter-spacing: -0.04em;
 }
-.demo-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--l1);
-  white-space: nowrap;
-}
-.demo-group {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.demo-label {
-  font-size: 11px;
-  color: var(--l4);
-  white-space: nowrap;
-}
+.demo-title { font-size: 12px; font-weight: 600; color: var(--l1); white-space: nowrap; }
+.demo-group { display: flex; align-items: center; gap: 5px; }
+.demo-label { font-size: 11px; color: var(--l4); white-space: nowrap; }
 .seg {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--pill-bg);
-  border: 1px solid var(--pop-sep);
-  gap: 2px;
+  display: inline-flex; align-items: center; padding: 2px;
+  border-radius: 8px; background: var(--pill-bg); border: 1px solid var(--pop-sep); gap: 2px;
 }
 .seg button {
-  padding: 3px 9px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  color: var(--l3);
-  white-space: nowrap;
-  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+  padding: 3px 9px; border-radius: 6px; font-size: 11.5px; color: var(--l3);
+  white-space: nowrap; transition: background-color 140ms var(--ease), color 140ms var(--ease);
 }
 .seg button:hover { color: var(--l1); }
 .seg button.active {
-  background: var(--row-sel);
-  color: var(--l1);
-  font-weight: 500;
+  background: var(--row-sel); color: var(--l1); font-weight: 500;
   box-shadow: inset 0 0 0 0.5px var(--row-sel-edge);
 }
 .toggle-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
-  border-radius: 7px;
-  font-size: 11.5px;
-  color: var(--l3);
-  background: var(--pill-bg);
-  border: 1px solid var(--pop-sep);
-  transition: all 140ms var(--ease);
-  white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 9px; border-radius: 7px; font-size: 11.5px; color: var(--l3);
+  background: var(--pill-bg); border: 1px solid var(--pop-sep);
+  transition: all 140ms var(--ease); white-space: nowrap;
 }
 .toggle-pill:hover { color: var(--l1); }
 .toggle-pill.active {
-  background: var(--warn-soft);
-  border-color: rgba(212, 167, 89, 0.35);
-  color: var(--warn);
+  background: var(--warn-soft); border-color: rgba(212, 167, 89, 0.35); color: var(--warn);
 }
-.demo-spacer { flex: 1; min-width: 8px; }
-.demo-kbd-hint {
-  font-size: 11px;
-  color: var(--l4);
-  white-space: nowrap;
-}
+.demo-spacer { flex: 1; min-width: 6px; }
+.demo-kbd-hint { font-size: 11px; color: var(--l4); white-space: nowrap; }
 .demo-kbd-hint kbd {
-  display: inline-block;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--kbd-bg);
-  border: 0.5px solid var(--kbd-edge);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--l3);
+  display: inline-block; padding: 0 4px; border-radius: 4px;
+  background: var(--kbd-bg); border: 0.5px solid var(--kbd-edge);
+  font-family: var(--font-mono); font-size: 10.5px; color: var(--l3);
 }
 
 /* ============================================================================
-   Mesa 聊天画布主区
+   Mesa 聊天画布
    ============================================================================ */
 .chat-stage {
   position: relative;
@@ -318,377 +255,169 @@ button:disabled {
   background: var(--canvas);
   overflow: hidden;
 }
-
-/* 新对话柔和地平光晕 */
 .horizon-glow {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
+  position: absolute; inset: 0; pointer-events: none;
   background: radial-gradient(ellipse 68% 42% at 50% 96%, var(--accent-soft) 0%, transparent 70%);
-  opacity: 0.55;
-  transition: opacity 280ms ease;
+  opacity: 0.52; transition: opacity 260ms ease;
 }
 html[data-stage="runtime"] .horizon-glow { opacity: 0; }
 
-/* 模拟 Mesa 顶部会话微条 */
 .chat-topbar {
-  width: 100%;
-  max-width: 792px;
-  padding: 12px 20px 6px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  z-index: 2;
+  width: 100%; max-width: 820px; padding: 12px 20px 6px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; z-index: 2;
 }
 .chat-session-crumb {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--l3);
+  display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--l3); min-width: 0;
 }
 .live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--ok);
-  box-shadow: 0 0 8px var(--ok);
+  width: 6px; height: 6px; border-radius: 999px; flex: none;
+  background: var(--ok); box-shadow: 0 0 8px var(--ok);
 }
-.chat-session-title {
-  color: var(--l2);
-  font-weight: 500;
-}
+.chat-session-title { color: var(--l2); font-weight: 500; white-space: nowrap; }
 .chat-scheme-note {
-  font-size: 11px;
-  color: var(--l4);
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--pill-bg);
-  border: 0.5px solid var(--pop-sep);
+  font-size: 11px; color: var(--l3); padding: 3px 10px; border-radius: 999px;
+  background: var(--pill-bg); border: 0.5px solid var(--pop-sep); white-space: nowrap;
 }
 
-/* 对话消息流 */
 .chat-stream {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  max-width: 792px;
-  padding: 16px 20px 24px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  z-index: 2;
+  position: relative; flex: 1; min-height: 0; width: 100%; max-width: 820px;
+  padding: 14px 20px 24px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 16px; z-index: 2;
 }
 .empty-hero {
-  margin: auto 0;
-  padding-bottom: 120px;
-  text-align: center;
+  margin: auto 0; padding-bottom: 130px; text-align: center;
 }
 .empty-hero-title {
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--l1);
-  margin: 0 0 8px;
+  font-size: 20px; font-weight: 600; letter-spacing: -0.02em; color: var(--l1); margin: 0 0 8px;
 }
-.empty-hero-sub {
-  font-size: 12.5px;
-  color: var(--l3);
-  margin: 0;
-}
+.empty-hero-sub { font-size: 12.5px; color: var(--l3); margin: 0; }
 
 .msg-user {
-  align-self: flex-end;
-  max-width: 78%;
-  padding: 9px 14px;
-  border-radius: 13px;
-  background: var(--bubble-bg);
-  color: var(--l1);
-  font-size: 13.5px;
-  line-height: 1.55;
+  align-self: flex-end; max-width: 78%; padding: 9px 14px;
+  border-radius: 13px; background: var(--bubble-bg); color: var(--l1); font-size: 13.5px; line-height: 1.55;
 }
 .msg-ai {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  color: var(--l1);
-  font-size: 13.5px;
-  line-height: 1.65;
-  max-width: 92%;
+  display: flex; flex-direction: column; gap: 8px; color: var(--l1);
+  font-size: 13.5px; line-height: 1.65; max-width: 92%;
 }
-.msg-ai-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--l3);
-}
+.msg-ai-meta { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--l3); }
 .msg-ai-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: var(--pill-bg);
-  border: 0.5px solid var(--pop-sep);
-  font-size: 11px;
-  color: var(--l3);
-  width: fit-content;
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px;
+  border-radius: 6px; background: var(--pill-bg); border: 0.5px solid var(--pop-sep);
+  font-size: 11px; color: var(--l3); width: fit-content;
 }
 .msg-ai p { margin: 0; color: var(--l2); }
 .msg-ai code {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--pill-bg);
-  color: var(--l1);
+  font-family: var(--font-mono); font-size: 12px; padding: 1px 5px;
+  border-radius: 4px; background: var(--pill-bg); color: var(--l1);
 }
 
 /* ============================================================================
-   底部 Composer 与状态栏（锚定三栏弹层的真实上下文）
+   底部输入框与工具条
    ============================================================================ */
 .composer-dock {
-  position: relative;
-  width: 100%;
-  max-width: 792px;
-  padding: 0 20px 18px;
-  z-index: 20;
+  position: relative; width: 100%; max-width: 820px; padding: 0 20px 18px; z-index: 20;
 }
-
-/* 顶部提示条（图片不支持警告 / 跨家接力预告） */
-.composer-banners {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 8px;
-}
+.composer-banners { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
 .banner-strip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 11px;
-  border-radius: 10px;
-  font-size: 12px;
-  border: 0.5px solid var(--pop-sep);
-  background: var(--pop-bg);
+  display: flex; align-items: center; gap: 8px; padding: 7px 11px;
+  border-radius: 10px; font-size: 12px; border: 0.5px solid var(--pop-sep); background: var(--pop-bg);
 }
-.banner-strip.warn {
-  background: var(--warn-soft);
-  border-color: rgba(212, 167, 89, 0.35);
-  color: var(--warn);
+.banner-strip.warn { background: var(--warn-soft); border-color: rgba(212, 167, 89, 0.35); color: var(--warn); }
+.banner-strip.relay { background: var(--accent-soft); border-color: var(--pill-sel-edge); color: var(--accent-text); }
+.banner-act {
+  margin-left: auto; font-size: 11.5px; padding: 2px 8px; border-radius: 6px;
+  background: var(--hover); color: var(--l1); white-space: nowrap;
 }
-.banner-strip.relay {
-  background: var(--accent-soft);
-  border-color: var(--pill-sel-edge);
-  color: var(--accent-text);
-}
-.banner-strip .banner-act {
-  margin-left: auto;
-  font-size: 11.5px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: var(--hover);
-  color: var(--l1);
-}
-.banner-strip .banner-act:hover { background: var(--row-sel); }
+.banner-act:hover { background: var(--row-sel); }
 
-/* 模拟输入框外框 */
 .composer-box {
-  position: relative;
-  border-radius: 14px;
-  background: var(--composer-bg);
-  border: 1px solid var(--composer-edge);
-  box-shadow: var(--composer-shadow);
-  padding: 8px 10px;
-  transition: border-color 180ms var(--ease), box-shadow 220ms var(--ease);
+  position: relative; border-radius: 14px; background: var(--composer-bg);
+  border: 1px solid var(--composer-edge); box-shadow: var(--composer-shadow);
+  padding: 8px 10px; transition: border-color 180ms var(--ease), box-shadow 220ms var(--ease);
 }
 .composer-box.flash-full {
   border-color: rgba(212, 167, 89, 0.72);
-  box-shadow:
-    0 0 0 1px rgba(212, 167, 89, 0.28),
-    0 8px 26px rgba(212, 167, 89, 0.14);
+  box-shadow: 0 0 0 1px rgba(212, 167, 89, 0.28), 0 8px 26px rgba(212, 167, 89, 0.14);
 }
-.composer-attachments {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 2px 8px;
-}
+.composer-attachments { display: flex; align-items: center; gap: 8px; padding: 2px 2px 8px; }
 .img-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 8px 4px 4px;
-  border-radius: 8px;
-  background: var(--pill-bg);
-  border: 0.5px solid var(--pop-sep);
-  font-size: 11.5px;
-  color: var(--l2);
+  display: inline-flex; align-items: center; gap: 7px; padding: 4px 8px 4px 4px;
+  border-radius: 8px; background: var(--pill-bg); border: 0.5px solid var(--pop-sep);
+  font-size: 11.5px; color: var(--l2);
 }
 .img-thumb {
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
+  width: 24px; height: 24px; border-radius: 5px;
   background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 52%, #ec4899 100%);
   position: relative;
-  overflow: hidden;
 }
 .img-thumb::after {
-  content: "";
-  position: absolute;
-  inset: 5px 4px 6px 4px;
-  border-bottom: 1.5px solid rgba(255,255,255,0.85);
-  border-left: 1.5px solid rgba(255,255,255,0.85);
+  content: ""; position: absolute; inset: 5px 4px 6px 4px;
+  border-bottom: 1.5px solid rgba(255,255,255,0.85); border-left: 1.5px solid rgba(255,255,255,0.85);
 }
-
-.composer-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
+.composer-row { display: flex; align-items: center; gap: 8px; }
 .composer-plus {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--l3);
-  transition: background-color 140ms, color 140ms;
+  width: 28px; height: 28px; border-radius: 7px; display: inline-flex;
+  align-items: center; justify-content: center; color: var(--l3);
 }
 .composer-plus:hover { background: var(--hover); color: var(--l1); }
 .composer-input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  font-size: 13.5px;
-  line-height: 24px;
-  color: var(--l1);
+  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+  font-size: 13.5px; line-height: 24px; color: var(--l1);
 }
 .composer-input::placeholder { color: var(--l4); }
-/* Mesa M▁ 风格发送块 */
 .send-block {
-  width: 34px;
-  height: 26px;
-  border-radius: 7px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent);
-  color: var(--accent-ink);
-  transition: transform 120ms var(--ease), opacity 140ms;
+  width: 34px; height: 26px; border-radius: 7px; display: inline-flex;
+  align-items: center; justify-content: center; background: var(--accent); color: var(--accent-ink);
+  transition: transform 120ms var(--ease), filter 120ms;
 }
 .send-block:hover { filter: brightness(1.06); }
 .send-block:active { transform: scale(0.96); }
 
-/* 底部工具条（左：权限 + 项目，右：用量环 + Agent/模型芯片） */
 .composer-footer {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 4px 0;
+  position: relative; display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 7px 4px 0;
 }
-.meta-left, .meta-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
+.meta-left, .meta-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .chip-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 7px;
-  font-size: 11.5px;
-  color: var(--l3);
-  white-space: nowrap;
-  transition: background-color 140ms, color 140ms, border-color 140ms;
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px;
+  border-radius: 7px; font-size: 11.5px; color: var(--l3); white-space: nowrap;
+  transition: background-color 140ms, color 140ms;
 }
-.chip-btn:hover, .chip-btn.is-open {
-  background: var(--hover);
-  color: var(--l1);
-}
-.chip-btn.perm-flash {
-  color: var(--caution);
-}
+.chip-btn:hover, .chip-btn.is-open { background: var(--hover); color: var(--l1); }
+.chip-btn.perm-flash { color: var(--caution); }
 .chip-static {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 6px;
-  font-size: 11.5px;
-  color: var(--l3);
-  white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px;
+  font-size: 11.5px; color: var(--l3); white-space: nowrap;
 }
 .diff-add { color: var(--ok); font-family: var(--font-mono); font-size: 11px; }
 .diff-del { color: var(--err); font-family: var(--font-mono); font-size: 11px; }
 
-/* 模型入口芯片（与 Mesa 现行 .ccode-model-trigger-chip 同一语言） */
 .model-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 27px;
-  max-width: 340px;
-  padding: 0 9px;
-  border-radius: 8px;
-  border: 1px solid var(--pop-sep);
-  background: var(--pill-bg);
-  color: var(--l2);
-  font-size: 12px;
-  transition: all 140ms var(--ease);
+  display: inline-flex; align-items: center; gap: 6px; height: 27px; max-width: 350px;
+  padding: 0 9px; border-radius: 8px; border: 1px solid var(--pop-sep); background: var(--pill-bg);
+  color: var(--l2); font-size: 12px; transition: all 140ms var(--ease);
 }
 .model-chip:hover, .model-chip.is-open {
-  background: var(--hover);
-  border-color: var(--pop-edge);
-  color: var(--l1);
+  background: var(--hover); border-color: var(--pop-edge); color: var(--l1);
 }
 .model-chip.is-relay {
-  border-color: var(--pill-sel-edge);
-  background: var(--accent-soft);
-  color: var(--l1);
+  border-color: var(--pill-sel-edge); background: var(--accent-soft); color: var(--l1);
 }
-.model-chip-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.model-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-chip-profile {
-  color: var(--l4);
-  font-size: 11px;
-  max-width: 84px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--l4); font-size: 11px; max-width: 88px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-
-/* 上下文与额度双微环 */
 .mini-ring {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 6px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-family: var(--font-mono);
-  color: var(--l3);
-  font-variant-numeric: tabular-nums;
+  display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px;
+  border-radius: 6px; font-size: 11px; font-family: var(--font-mono);
+  color: var(--l3); font-variant-numeric: tabular-nums;
 }
 .mini-ring svg { width: 14px; height: 14px; transform: rotate(-90deg); }
 
-/* 思考档文字随强度着色（与 App.css 同步） */
-.effort-tone[data-tone="default"] { color: var(--l3); }
+/* 思考档文字着色（同步 App.css） */
+.effort-tone[data-tone="default"] { color: var(--l2); }
 .effort-tone[data-tone="low"] { color: #5eead4; }
 .effort-tone[data-tone="medium"] { color: #7db4ff; }
 .effort-tone[data-tone="high"] { color: #a78bfa; }
@@ -699,21 +428,15 @@ html[data-theme="neutral-light"] .effort-tone[data-tone="high"] { color: #6d28d9
 html[data-theme="neutral-light"] .effort-tone[data-tone="extra"] { color: #a21caf; }
 
 /* ============================================================================
-   核心设计：三栏空间切换弹层（借鉴参考图，专为 Mesa 四维重构）
+   核心弹窗容器（三套原创架构共享精致浮层质感，尺寸随方案优雅自适应）
    ============================================================================ */
-.picker-anchor {
-  position: relative;
-}
-.picker-popover {
+.picker-anchor { position: relative; }
+.picker-shell {
   position: absolute;
   right: 0;
   bottom: calc(100% + 10px);
-  width: 604px;
-  max-width: calc(100vw - 24px);
-  height: 408px;
-  max-height: calc(100vh - 210px);
   display: flex;
-  border-radius: 14px;
+  border-radius: 15px;
   background: var(--pop-bg);
   border: 1px solid var(--pop-edge);
   box-shadow: var(--pop-shadow);
@@ -721,16 +444,24 @@ html[data-theme="neutral-light"] .effort-tone[data-tone="extra"] { color: #a21ca
   z-index: 40;
   transform-origin: bottom right;
   animation: popIn 160ms var(--ease);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 200px);
 }
-.picker-popover.hidden { display: none; }
+.picker-shell.hidden { display: none; }
+.picker-shell.layout-duo { width: 454px; height: 468px; flex-direction: row; }
+.picker-shell.layout-trio { width: 592px; height: 472px; flex-direction: row; }
+.picker-shell.layout-flow { width: 416px; height: 486px; flex-direction: column; }
+.picker-shell.layout-legacy { width: 344px; max-height: 460px; flex-direction: column; padding: 6px; }
 
 @keyframes popIn {
   from { opacity: 0; transform: translateY(6px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-/* ---- 第 1 列：左图标轨（★ 收藏 + Agent 官方图标） ---- */
-.col-rail {
+/* ============================================================================
+   左图标轨（方案一 & 方案二：通高到底，充当空间锚点）
+   ============================================================================ */
+.left-rail {
   width: 52px;
   flex: none;
   display: flex;
@@ -742,850 +473,632 @@ html[data-theme="neutral-light"] .effort-tone[data-tone="extra"] { color: #a21ca
   overflow-y: auto;
   scrollbar-width: none;
 }
-.col-rail::-webkit-scrollbar { display: none; }
-
+.left-rail::-webkit-scrollbar { display: none; }
 .rail-btn {
-  position: relative;
-  width: 100%;
-  height: 40px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--l3);
-  transition: color 140ms, background-color 140ms;
+  position: relative; width: 100%; height: 40px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--l3); transition: color 140ms, background-color 140ms;
 }
-.rail-btn:hover {
-  color: var(--l1);
-  background: var(--hover);
-}
-.rail-btn.active {
-  color: var(--l1);
-}
-/* 借鉴参考图：选中项右侧标志性竖向亮条 */
+.rail-btn:hover { color: var(--l1); background: var(--hover); }
+.rail-btn.active { color: var(--l1); }
 .rail-btn.active::after {
-  content: "";
-  position: absolute;
-  right: 2px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 22px;
-  border-radius: 999px;
-  background: var(--accent);
+  content: ""; position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+  width: 3px; height: 22px; border-radius: 999px; background: var(--accent);
 }
-.rail-btn.dimmed { opacity: 0.38; }
+.rail-btn.dimmed { opacity: 0.36; }
 .rail-btn.dimmed:hover, .rail-btn.dimmed.active { opacity: 0.85; }
-
 .rail-icon-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  font-size: 19px;
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; font-size: 19px;
 }
-/* 对话中态：当前运行 Agent 绿色在线点 */
 .rail-live-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--ok);
-  border: 1.5px solid var(--pop-sub);
+  position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px;
+  border-radius: 999px; background: var(--ok); border: 1.5px solid var(--pop-sub);
 }
-/* 对话中态：曾参与过接力的 Agent 柔灰点 */
 .rail-used-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--l3);
-  border: 1.5px solid var(--pop-sub);
+  position: absolute; right: -2px; bottom: -2px; width: 6px; height: 6px;
+  border-radius: 999px; background: var(--l3); border: 1.5px solid var(--pop-sub);
 }
-
-.rail-sep {
-  width: 24px;
-  height: 1px;
-  flex: none;
-  background: var(--pop-sep);
-  margin: 5px 0;
-}
+.rail-sep { width: 24px; height: 1px; flex: none; background: var(--pop-sep); margin: 5px 0; }
 .rail-more {
-  margin-top: auto;
-  width: 32px;
-  height: 28px;
-  border-radius: 7px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--l4);
-  font-size: 12px;
+  margin-top: auto; width: 32px; height: 28px; border-radius: 7px;
+  display: inline-flex; align-items: center; justify-content: center; color: var(--l4); font-size: 12px;
 }
 .rail-more:hover { background: var(--hover); color: var(--l2); }
 
-/* ---- 第 2 列：搜索 + 配置切换 + 模型列表 ---- */
-.col-mid {
+/* ============================================================================
+   右侧主容器（方案一 / 二）：上方是选配置与模型，下方固定托着「星光尘轨」
+   ============================================================================ */
+.main-column {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--pop-sep);
   overflow: hidden;
 }
 
-.mid-search-wrap {
+/* 搜索行 */
+.search-bar {
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 44px;
-  padding: 0 13px;
-  border-bottom: 1.5px solid var(--pop-sep);
+  height: 42px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--pop-sep);
   transition: border-color 150ms var(--ease);
 }
-.mid-search-wrap:focus-within {
-  border-bottom-color: var(--accent);
+.search-bar:focus-within { border-bottom-color: var(--accent); }
+.search-icon { color: var(--l4); flex: none; }
+.search-input {
+  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+  font-size: 12.5px; color: var(--l1);
 }
-.mid-search-icon { color: var(--l4); flex: none; }
-.mid-search-input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  font-size: 13px;
-  color: var(--l1);
+.search-input::placeholder { color: var(--l4); }
+.search-clear {
+  width: 18px; height: 18px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; color: var(--l4); font-size: 11px;
 }
-.mid-search-input::placeholder { color: var(--l4); }
-.mid-search-clear {
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--l4);
-  font-size: 11px;
-}
-.mid-search-clear:hover { background: var(--hover); color: var(--l1); }
+.search-clear:hover { background: var(--hover); color: var(--l1); }
 
-/* 对话中点击别家 Agent 的接力横幅 */
-.relay-head-bar {
+/* 搜索栏右侧轻量状态徽标 */
+.agent-mode-pill {
+  flex: none;
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 22px; padding: 0 7px; border-radius: 6px;
+  background: var(--pill-bg); color: var(--l3); font-size: 11px;
+  transition: background-color 120ms, color 120ms;
+}
+.agent-mode-pill:hover { background: var(--hover); color: var(--l1); }
+
+/* 方案一：配置微卡横向切换带（带底边微型余量条，一眼看见余量） */
+.profile-cards-bar {
   flex: none;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 12px;
-  background: var(--accent-soft);
-  border-bottom: 1px solid var(--pop-sep);
-  font-size: 11.5px;
-  color: var(--accent-text);
-}
-.relay-head-sub { font-size: 11px; color: var(--l3); }
-
-/* 方案 A：配置胶囊切页条（仅多配置时出现） */
-.profile-strip {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 8px 10px 6px;
+  align-items: stretch;
+  gap: 6px;
+  padding: 9px 10px 8px;
   overflow-x: auto;
   scrollbar-width: none;
   border-bottom: 0.5px solid var(--pop-sep);
 }
-.profile-strip::-webkit-scrollbar { display: none; }
-.profile-pill {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 7px;
-  font-size: 11.5px;
-  color: var(--l3);
+.profile-cards-bar::-webkit-scrollbar { display: none; }
+.p-card {
+  position: relative;
+  flex: 1 0 auto;
+  min-width: 108px;
+  max-width: 152px;
+  padding: 6px 9px 8px;
+  border-radius: 9px;
   background: var(--pill-bg);
   border: 1px solid transparent;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
   transition: all 140ms var(--ease);
 }
-.profile-pill:hover {
-  color: var(--l1);
-  background: var(--hover);
-}
-.profile-pill.active {
+.p-card:hover { background: var(--hover); }
+.p-card.active {
   background: var(--pill-sel-bg);
   border-color: var(--pill-sel-edge);
-  color: var(--l1);
-  font-weight: 500;
 }
-.profile-pill-meta {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--l4);
+.p-card-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 12px; font-weight: 500; color: var(--l2);
 }
-.profile-pill.active .profile-pill-meta { color: var(--accent-text); }
-.dot-ok { width: 5px; height: 5px; border-radius: 999px; background: var(--ok); flex: none; }
-.dot-warn { width: 5px; height: 5px; border-radius: 999px; background: var(--warn); flex: none; }
+.p-card.active .p-card-top { color: var(--l1); }
+.p-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-card-sub {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  font-size: 10.5px; color: var(--l4);
+}
+.p-card-quota { font-family: var(--font-mono); color: var(--l3); }
+.p-card.active .p-card-quota { color: var(--accent-text); }
+.p-card-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.p-card-bar > span {
+  display: block; height: 100%; background: var(--ok); opacity: 0.72;
+}
+.p-card-bar.warn > span { background: var(--warn); opacity: 0.9; }
 
-/* 单配置 Agent 的安静一行上下文 */
-.single-profile-bar {
+.single-profile-strip {
   flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 12px 4px; font-size: 11px; color: var(--l4);
+}
+
+/* ============================================================================
+   方案二专属：上方双列（中左：配置专属列 186px | 中右：模型专属列）
+   ============================================================================ */
+.trio-upper {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.col-profiles {
+  width: 186px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--pop-sep);
+  background: var(--pop-sub);
+  overflow: hidden;
+}
+.col-profiles-head {
+  flex: none;
+  height: 42px;
+  padding: 0 11px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 12px 3px;
-  font-size: 11px;
-  color: var(--l4);
+  border-bottom: 1px solid var(--pop-sep);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--l2);
 }
-
-/* 中间模型滚区 */
-.mid-list {
+.col-profiles-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 7px 8px 10px;
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  scrollbar-width: thin;
+}
+.trio-p-item {
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: all 130ms var(--ease);
+}
+.trio-p-item:hover { background: var(--hover); }
+.trio-p-item.active {
+  background: var(--row-sel);
+  border-color: var(--row-sel-edge);
+}
+.trio-p-row1 {
+  display: flex; align-items: center; justify-content: space-between; gap: 5px;
+  font-size: 12px; font-weight: 500; color: var(--l2);
+}
+.trio-p-item.active .trio-p-row1 { color: var(--l1); }
+.trio-p-row2 {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 10.5px; color: var(--l4);
+}
+.trio-p-track {
+  width: 100%; height: 3px; border-radius: 999px; background: var(--pill-bg); overflow: hidden;
+}
+.trio-p-fill { height: 100%; border-radius: 999px; background: var(--ok); }
+.trio-p-fill.warn { background: var(--warn); }
+.col-profiles-foot {
+  flex: none;
+  padding: 6px 7px;
+  border-top: 0.5px solid var(--pop-sep);
+}
+.col-profiles-add {
+  width: 100%; height: 28px; border-radius: 7px;
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  font-size: 11.5px; color: var(--l3);
+}
+.col-profiles-add:hover { background: var(--hover); color: var(--l1); }
+.col-models-pane {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
+}
+
+/* ============================================================================
+   方案三专属：竖向四拍灵动卡（顶部横向 Agent 图标带）
+   ============================================================================ */
+.flow-top-rail {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 10px 6px;
+  background: var(--pop-sub);
+  border-bottom: 1px solid var(--pop-sep);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.flow-top-rail::-webkit-scrollbar { display: none; }
+.flow-agent-btn {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--l3);
+  transition: all 130ms var(--ease);
+}
+.flow-agent-btn:hover { background: var(--hover); color: var(--l1); }
+.flow-agent-btn.active {
+  background: var(--row-sel);
+  color: var(--l1);
+}
+.flow-agent-btn.active::after {
+  content: "";
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 16px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.flow-agent-btn.dimmed { opacity: 0.36; }
+.flow-vsep { width: 1px; height: 18px; background: var(--pop-sep); margin: 0 3px; flex: none; }
+
+/* ============================================================================
+   共享：模型滚动区 & 行样式
+   ============================================================================ */
+.relay-head-bar {
+  flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 12px; background: var(--accent-soft);
+  border-bottom: 1px solid var(--pop-sep); font-size: 11.5px; color: var(--accent-text);
+}
+.scroll-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 7px 8px 8px;
   scrollbar-width: thin;
   scrollbar-color: var(--pop-edge) transparent;
 }
-.mid-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 7px 8px 4px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--l4);
+.section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 8px 4px; font-size: 11px; font-weight: 500; color: var(--l4);
 }
-.mid-section-head:first-child { padding-top: 2px; }
-.mid-section-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--l4);
-}
+.section-head:first-child { padding-top: 2px; }
 
 .model-row {
-  position: relative;
   width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  text-align: left;
-  color: var(--l2);
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 9px; border-radius: 8px; text-align: left;
+  color: var(--l2); margin-bottom: 2px;
   transition: background-color 110ms, color 110ms;
-  margin-bottom: 2px;
 }
-.model-row:hover {
-  background: var(--hover);
-  color: var(--l1);
-}
+.model-row:hover { background: var(--hover); color: var(--l1); }
 .model-row.selected {
-  background: var(--row-sel);
-  color: var(--l1);
+  background: var(--row-sel); color: var(--l1);
   box-shadow: inset 0 0 0 0.5px var(--row-sel-edge);
 }
-.model-row.blocked {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
+.model-row.blocked { opacity: 0.44; cursor: not-allowed; }
 .model-row.blocked:hover { background: transparent; color: var(--l2); }
 
 .model-row-icon {
-  flex: none;
-  width: 17px;
-  height: 17px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 16px;
+  flex: none; width: 17px; height: 17px;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 16px;
 }
-.model-row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
+.model-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .model-row-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 450;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex; align-items: center; gap: 6px;
+  font-size: 13px; line-height: 18px; font-weight: 450;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .model-row.selected .model-row-title { font-weight: 550; }
 .model-row-sub {
-  font-size: 11px;
-  line-height: 15px;
-  color: var(--l4);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 11px; line-height: 15px; color: var(--l4);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .vision-warn {
-  flex: none;
-  font-size: 10.5px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--warn-soft);
-  color: var(--warn);
+  flex: none; font-size: 10.5px; padding: 1px 5px; border-radius: 4px;
+  background: var(--warn-soft); color: var(--warn);
 }
-
-.model-row-right {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
+.model-row-right { flex: none; display: inline-flex; align-items: center; gap: 5px; }
 .star-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--l4);
-  opacity: 0;
-  transition: opacity 120ms, color 120ms, background-color 120ms;
+  width: 22px; height: 22px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--l4); opacity: 0; transition: opacity 120ms, color 120ms, background-color 120ms;
 }
-.model-row:hover .star-btn,
-.model-row.selected .star-btn,
-.star-btn.starred {
-  opacity: 1;
-}
+.model-row:hover .star-btn, .model-row.selected .star-btn, .star-btn.starred { opacity: 1; }
 .star-btn:hover { background: var(--hover); color: var(--l1); }
 .star-btn.starred { color: var(--warn); }
-
 .kbd-cap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 26px;
-  height: 20px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: var(--kbd-bg);
-  border: 0.5px solid var(--kbd-edge);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--l3);
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 25px; height: 20px; padding: 0 5px; border-radius: 5px;
+  background: var(--kbd-bg); border: 0.5px solid var(--kbd-edge);
+  font-family: var(--font-mono); font-size: 10.5px; color: var(--l3);
+}
+.check-slot {
+  width: 14px; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--accent-text);
 }
 .show-more-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  padding: 6px 10px;
-  border-radius: 7px;
-  font-size: 12px;
-  color: var(--l3);
+  display: inline-flex; align-items: center; gap: 4px; margin-top: 3px;
+  padding: 5px 9px; border-radius: 7px; font-size: 11.5px; color: var(--l3);
 }
 .show-more-btn:hover { background: var(--hover); color: var(--l1); }
 
-/* 空状态（未安装/未配置 Agent） */
-.empty-agent-box {
-  padding: 28px 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
+.empty-box {
+  padding: 24px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
 }
-.empty-agent-box p { margin: 0; font-size: 12px; color: var(--l3); line-height: 1.55; }
+.empty-box p { margin: 0; font-size: 12px; color: var(--l3); line-height: 1.55; }
 .ghost-cta {
-  padding: 6px 12px;
-  border-radius: 7px;
-  background: var(--row-sel);
-  border: 0.5px solid var(--pop-edge);
-  color: var(--l1);
-  font-size: 12px;
+  padding: 6px 12px; border-radius: 7px; background: var(--row-sel);
+  border: 0.5px solid var(--pop-edge); color: var(--l1); font-size: 12px;
 }
 .ghost-cta:hover { background: var(--accent-soft); border-color: var(--pill-sel-edge); color: var(--accent-text); }
 
-/* ---- 第 3 列：右列参数与通道详情（对齐参考图 Reasoning + Access） ---- */
-.col-right {
-  width: 236px;
+/* ============================================================================
+   底部核心底舱：原汁原味 Mesa 星光尘轨 + 折射石英晶柱 + 跨家接力翻转舱
+   ============================================================================ */
+.bottom-dock {
   flex: none;
+  background: var(--pop-dock);
+  border-top: 1px solid var(--pop-sep);
+  padding: 10px 13px 9px;
   display: flex;
   flex-direction: column;
-  background: var(--pop-bg);
-  overflow: hidden;
+  gap: 8px;
 }
-.right-head {
-  flex: none;
-  height: 44px;
-  padding: 0 14px;
+
+.dock-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-bottom: 1px solid var(--pop-sep);
 }
-.right-head-title {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--l3);
-}
-.right-head-meta {
-  font-size: 11.5px;
-  color: var(--l4);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.right-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-}
-
-/* 列表式思考档位（严格对齐参考图手感） */
-.effort-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.effort-row {
-  width: 100%;
-  height: 33px;
-  padding: 0 10px;
-  border-radius: 7px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 13px;
-  color: var(--l2);
-  transition: background-color 110ms, color 110ms;
-}
-.effort-row:hover {
-  background: var(--hover);
-  color: var(--l1);
-}
-.effort-row.selected {
-  color: var(--l1);
-  font-weight: 500;
-}
-.effort-default-tag {
-  font-size: 11.5px;
-  color: var(--l4);
-  font-weight: 400;
-}
-.effort-check {
-  color: var(--l1);
+.dock-title {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--l2);
+}
+.dock-context-chip {
+  font-size: 11px;
+  color: var(--l4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-value {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-/* Mesa 招牌星尘光轨滑块（右列紧凑融合版） */
-.stardust-box {
-  padding: 8px 6px 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.stardust-val-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-}
-.stardust-track {
+/* Mesa 真实星光尘轨（同步 src/App.css .ccode-stardust-slider） */
+.stardust-slider {
   position: relative;
   height: 26px;
   border-radius: 999px;
-  background: rgba(8, 9, 14, 0.72);
+  background: rgba(8, 9, 14, 0.74);
   border: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.45);
   cursor: pointer;
+  user-select: none;
 }
-html[data-theme="neutral-light"] .stardust-track {
+html[data-theme="neutral-light"] .stardust-slider {
   background: rgba(15, 23, 42, 0.08);
   border-color: rgba(15, 23, 42, 0.12);
-  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.09);
+  box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.10);
+}
+.stardust-slider[data-tone="high"],
+.stardust-slider[data-tone="extra"] {
+  border-color: rgba(192, 132, 252, 0.38);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.42), 0 0 18px -4px rgba(168, 85, 247, 0.45);
 }
 .stardust-clip {
-  position: absolute;
-  inset: 2px;
-  border-radius: 999px;
-  overflow: hidden;
-  pointer-events: none;
+  position: absolute; inset: 2px; border-radius: 999px; overflow: hidden; pointer-events: none;
 }
 .stardust-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: 999px;
+  position: absolute; top: 0; bottom: 0; left: 0; border-radius: 999px; overflow: hidden;
   background: linear-gradient(90deg, #334155 0%, #64748b 65%, #94a3b8 100%);
-  transition: width 180ms var(--ease), background 220ms ease, box-shadow 220ms ease;
+  box-shadow: 0 0 10px rgba(148, 163, 184, 0.25);
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), background 220ms ease, box-shadow 220ms ease;
 }
-.stardust-track[data-tone="low"] .stardust-fill {
+.stardust-slider[data-tone="low"] .stardust-fill {
   background: linear-gradient(90deg, #115e59 0%, #0d9488 55%, #2dd4bf 100%);
-  box-shadow: 0 0 12px rgba(45, 212, 191, 0.36);
+  box-shadow: 0 0 14px rgba(45, 212, 191, 0.38);
 }
-.stardust-track[data-tone="medium"] .stardust-fill {
+.stardust-slider[data-tone="medium"] .stardust-fill {
   background: linear-gradient(90deg, #1e3a8a 0%, #2563eb 56%, #60a5fa 100%);
-  box-shadow: 0 0 14px rgba(96, 165, 250, 0.42);
+  box-shadow: 0 0 16px rgba(96, 165, 250, 0.44);
 }
-.stardust-track[data-tone="high"] .stardust-fill {
+.stardust-slider[data-tone="high"] .stardust-fill {
   background: linear-gradient(90deg, #312e81 0%, #6366f1 55%, #a78bfa 100%);
-  box-shadow: 0 0 16px rgba(129, 140, 248, 0.48);
+  box-shadow: 0 0 18px rgba(129, 140, 248, 0.50);
 }
-.stardust-track[data-tone="extra"] .stardust-fill {
+.stardust-slider[data-tone="extra"] .stardust-fill {
   background: linear-gradient(90deg, #4c1d95 0%, #7c3aed 40%, #a855f7 76%, #e879f9 100%);
-  box-shadow: 0 0 18px rgba(192, 132, 252, 0.56);
+  box-shadow: 0 0 22px rgba(192, 132, 252, 0.60);
 }
-.stardust-stars {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+.stardust-sheen {
+  position: absolute; inset: 0;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.24) 50%, transparent 78%);
+  animation: stardustSheen 4.4s ease-in-out infinite;
 }
-.stardust-star { animation: twinkle 2.4s ease-in-out infinite; }
-@keyframes twinkle {
-  0%, 100% { opacity: 0.28; }
-  50% { opacity: 0.98; }
+@keyframes stardustSheen {
+  0%, 46% { transform: translateX(-110%); }
+  88%, 100% { transform: translateX(120%); }
 }
+.stardust-constellation {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+}
+.stardust-star { animation: stardustTwinkle 2.4s ease-in-out infinite; }
+@keyframes stardustTwinkle {
+  0%, 100% { opacity: 0.30; }
+  50% { opacity: 1; }
+}
+.stardust-ticks {
+  position: absolute; inset: 0 13px; display: flex; align-items: center;
+  justify-content: space-between; pointer-events: none;
+}
+.stardust-tick {
+  width: 3.5px; height: 3.5px; border-radius: 999px; background: rgba(255, 255, 255, 0.24);
+}
+html[data-theme="neutral-light"] .stardust-tick { background: rgba(15, 23, 42, 0.22); }
 .stardust-thumb {
-  position: absolute;
-  top: 50%;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  transform: translate(-50%, -50%);
-  background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  position: absolute; top: 50%; width: 19px; height: 19px; border-radius: 999px;
+  background: #ffffff; transform: translate(-50%, -50%);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.08);
   pointer-events: none;
-  transition: left 180ms var(--ease);
+  transition: left 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .stardust-range {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer;
 }
-.stardust-labels {
-  display: flex;
-  justify-content: space-between;
-  gap: 2px;
-  font-size: 10.5px;
-  color: var(--l4);
-  padding: 0 2px;
-}
-.stardust-labels button {
-  padding: 2px 3px;
-  border-radius: 4px;
-  color: var(--l4);
-  font-size: 10.5px;
-}
-.stardust-labels button:hover { color: var(--l2); }
-.stardust-labels button.active { color: var(--l1); font-weight: 600; }
-
-/* 自动思考晶柱（不支持手动选档的模型） */
-.quartz-box {
-  padding: 10px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.quartz-bar {
+.stardust-scale {
   position: relative;
-  height: 24px;
-  border-radius: 999px;
-  background: linear-gradient(110deg, var(--pill-bg) 0%, var(--row-sel) 50%, var(--pill-bg) 100%);
-  border: 0.5px solid var(--pop-edge);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--l3);
-  font-size: 11px;
-  gap: 5px;
+  margin: 0 12px;
+  height: 16px;
 }
-.quartz-note {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--l4);
-  line-height: 1.5;
+.stardust-scale button {
+  position: absolute; top: 0; transform: translateX(-50%);
+  font-size: 11px; line-height: 16px; color: var(--l4); white-space: nowrap;
+  transition: color 120ms;
 }
+.stardust-scale button:hover { color: var(--l2); }
+.stardust-scale button.active { color: var(--l1); font-weight: 550; }
 
-/* 右列底部：配置通道 & 运行方式（对齐参考图 Cyber Access >） */
-.right-footer {
-  margin-top: auto;
-  border-top: 1px solid var(--pop-sep);
-  padding: 6px 8px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* 不可手动调档：原汁原味 Mesa 折射石英自动晶柱（同步 src/App.css .ccode-quartz-bar） */
+.quartz-bar {
+  position: relative; display: flex; align-items: center; justify-content: flex-end;
+  height: 24px; padding-right: 4px; border-radius: 999px; overflow: hidden;
+  border: 1px solid rgba(226, 232, 240, 0.34);
+  background: linear-gradient(102deg, #334155 0%, #94a3b8 14%, #f8fafc 27%, #64748b 43%, #e2e8f0 61%, #94a3b8 77%, #f8fafc 91%, #475569 100%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.76), inset 0 -2px 4px rgba(15, 23, 42, 0.42), 0 0 16px -5px rgba(203, 213, 225, 0.36);
 }
-.right-nav-card {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  text-align: left;
-  transition: background-color 120ms;
+html[data-theme="neutral-light"] .quartz-bar {
+  border-color: rgba(100, 116, 139, 0.32);
+  background: linear-gradient(102deg, #94a3b8 0%, #cbd5e1 16%, #ffffff 30%, #94a3b8 46%, #f1f5f9 64%, #cbd5e1 80%, #ffffff 92%, #94a3b8 100%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.92), inset 0 -1px 3px rgba(15, 23, 42, 0.16);
 }
-.right-nav-card:hover { background: var(--hover); }
-.right-nav-k {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--l4);
+.quartz-facets {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(124deg, transparent 9%, rgba(255, 255, 255, 0.56) 15%, transparent 21%),
+    linear-gradient(56deg, transparent 35%, rgba(15, 23, 42, 0.28) 40%, rgba(255, 255, 255, 0.46) 46%, transparent 53%),
+    linear-gradient(142deg, transparent 62%, rgba(255, 255, 255, 0.56) 68%, rgba(56, 189, 248, 0.20) 74%, transparent 80%);
 }
-.right-nav-v {
-  font-size: 13px;
-  color: var(--l1);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.quartz-glint {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.72) 49%, transparent 64%);
+  animation: stardustSheen 4.8s ease-in-out infinite;
 }
-.quota-bar-track {
-  width: 100%;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--pill-bg);
-  margin-top: 5px;
-  overflow: hidden;
+.quartz-lock {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 17px; height: 17px; border-radius: 999px;
+  background: rgba(15, 23, 42, 0.58); border: 1px solid rgba(255, 255, 255, 0.44); color: #f8fafc;
 }
-.quota-bar-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--ok);
-}
-.quota-bar-fill.warn { background: var(--warn); }
+.quartz-note { margin: 0; font-size: 11px; color: var(--l4); line-height: 1.45; }
 
-/* 右列子抽屉（配置切换 / 运行详情 / 接力确认） */
-.sub-back-btn {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-  height: 44px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--pop-sep);
-  font-size: 12.5px;
-  color: var(--l3);
+/* 底部微元信息尾条（项目默认 / 终端切出） */
+.dock-meta-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-top: 4px; border-top: 0.5px solid var(--pop-sep);
+  font-size: 11px; color: var(--l4);
 }
-.sub-back-btn:hover { background: var(--hover); color: var(--l1); }
+.dock-meta-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.dock-mini-btn {
+  padding: 2px 6px; border-radius: 5px; font-size: 11px; color: var(--l3);
+  transition: background-color 120ms, color 120ms;
+}
+.dock-mini-btn:hover { background: var(--hover); color: var(--l1); }
+.dock-mini-btn.pinned { color: var(--accent-text); }
 
-.relay-panel {
-  padding: 10px 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  flex: 1;
+/* 底部接力翻转舱（对话中点别家 Agent 时，原星光尘轨区原地变身） */
+.relay-dock-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
-.relay-target-card {
-  padding: 9px 10px;
-  border-radius: 9px;
-  background: var(--pill-bg);
-  border: 0.5px solid var(--pop-sep);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+.relay-mode-seg {
+  display: inline-flex; padding: 2px; border-radius: 8px;
+  background: var(--pill-bg); border: 0.5px solid var(--pop-sep); gap: 2px;
 }
-.relay-target-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 550;
-  color: var(--l1);
+.relay-mode-seg button {
+  padding: 4px 8px; border-radius: 6px; font-size: 11.5px; color: var(--l3);
 }
-.relay-target-sub {
-  font-size: 11px;
-  color: var(--l4);
-  padding-left: 22px;
+.relay-mode-seg button:hover { color: var(--l1); }
+.relay-mode-seg button.active {
+  background: var(--row-sel); color: var(--l1); font-weight: 500;
 }
-.relay-opt {
-  width: 100%;
-  padding: 8px 9px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  text-align: left;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  transition: all 120ms;
-}
-.relay-opt:hover { background: var(--hover); }
-.relay-opt.active {
-  background: var(--pill-sel-bg);
-  border-color: var(--pill-sel-edge);
-}
-.relay-opt-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12.5px;
-  color: var(--l1);
-  font-weight: 500;
-}
-.relay-opt-desc { font-size: 11px; color: var(--l4); line-height: 1.4; }
-.relay-commit-btn {
-  margin-top: auto;
-  width: 100%;
-  height: 34px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 12.5px;
-  font-weight: 550;
+.relay-go-btn {
+  height: 30px; padding: 0 13px; border-radius: 8px;
+  background: var(--accent); color: var(--accent-ink);
+  font-size: 12px; font-weight: 550; white-space: nowrap;
   transition: filter 120ms;
 }
-.relay-commit-btn:hover { filter: brightness(1.08); }
+.relay-go-btn:hover { filter: brightness(1.08); }
 
 /* ============================================================================
-   现状单栏对照菜单（用于和三栏方案直观对比点击层级）
+   现状单栏对照与左下权限弹层
    ============================================================================ */
-.legacy-popover {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 10px);
-  width: 344px;
-  max-height: 450px;
-  display: flex;
-  flex-direction: column;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--pop-bg);
-  border: 1px solid var(--pop-edge);
-  box-shadow: var(--pop-shadow);
-  z-index: 40;
-  animation: popIn 160ms var(--ease);
-}
-.legacy-popover.hidden { display: none; }
 .legacy-who-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 8px;
-  background: var(--pill-bg);
-  color: var(--l1);
-  margin-bottom: 4px;
+  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px;
+  border-radius: 8px; background: var(--pill-bg); color: var(--l1); margin-bottom: 4px;
 }
 .legacy-who-btn:hover { background: var(--hover); }
-.legacy-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 2px;
-}
+.legacy-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 2px; }
 .legacy-badge {
-  font-size: 10.5px;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: var(--warn-soft);
-  color: var(--warn);
+  font-size: 10.5px; padding: 1px 6px; border-radius: 999px;
+  background: var(--warn-soft); color: var(--warn);
 }
 
-/* ============================================================================
-   左下权限弹层（完整还原 Mesa 4 档权限）
-   ============================================================================ */
 .perm-anchor { position: relative; }
 .perm-popover {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 10px);
-  width: 278px;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--pop-bg);
-  border: 1px solid var(--pop-edge);
-  box-shadow: var(--pop-shadow);
-  z-index: 45;
-  animation: popIn 140ms var(--ease);
+  position: absolute; left: 0; bottom: calc(100% + 10px);
+  width: 278px; padding: 6px; border-radius: 14px;
+  background: var(--pop-bg); border: 1px solid var(--pop-edge);
+  box-shadow: var(--pop-shadow); z-index: 45; animation: popIn 140ms var(--ease);
 }
 .perm-popover.hidden { display: none; }
 .perm-row {
-  width: 100%;
-  padding: 7px 9px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  text-align: left;
-  color: var(--l2);
+  width: 100%; padding: 7px 9px; border-radius: 8px;
+  display: flex; align-items: center; gap: 9px; text-align: left; color: var(--l2);
 }
 .perm-row:hover { background: var(--hover); color: var(--l1); }
 .perm-row.selected { background: var(--row-sel); color: var(--l1); }
 .perm-row-desc { font-size: 11px; color: var(--l4); margin-left: auto; }
 
-/* Toast 微反馈 */
 .toast {
-  position: fixed;
-  bottom: 20px;
-  left: 50%;
-  transform: translateX(-50%) translateY(16px);
-  padding: 7px 14px;
-  border-radius: 999px;
-  background: var(--pop-bg);
-  border: 1px solid var(--pop-edge);
-  box-shadow: var(--pop-shadow);
-  font-size: 12px;
-  color: var(--l1);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 180ms, transform 180ms var(--ease);
-  z-index: 90;
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(16px);
+  padding: 7px 14px; border-radius: 999px; background: var(--pop-bg);
+  border: 1px solid var(--pop-edge); box-shadow: var(--pop-shadow);
+  font-size: 12px; color: var(--l1); opacity: 0; pointer-events: none;
+  transition: opacity 180ms, transform 180ms var(--ease); z-index: 90;
 }
-.toast.show {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-/* 窄屏自适应 */
-@media (max-width: 660px) {
-  .picker-popover {
-    width: calc(100vw - 20px);
-    height: 440px;
-  }
-  .col-right { width: 176px; }
+@media (max-width: 640px) {
+  .picker-shell.layout-trio { width: calc(100vw - 20px); }
+  .col-profiles { width: 138px; }
   .demo-kbd-hint { display: none; }
 }
 </style>
 </head>
 <body>
 <div class="app-shell">
-  <!-- ================= 顶部设计稿切换控制台 ================= -->
+  <!-- ================= 顶部设计稿控制台 ================= -->
   <header class="demo-bar" aria-label="设计稿控制条">
     <div class="demo-brand">
       <span class="demo-mark">M▁</span>
-      <span class="demo-title">聊天切换器设计稿</span>
+      <span class="demo-title">底部星光尘轨 · 换 Agent / 配置原创设计稿</span>
     </div>
 
     <div class="demo-group">
-      <span class="demo-label">布局</span>
-      <div class="seg" role="group" aria-label="布局方案">
-        <button type="button" data-set-scheme="a" class="active">方案 A · 配置胶囊（推荐）</button>
-        <button type="button" data-set-scheme="b">方案 B · 配置分组直选</button>
+      <span class="demo-label">架构方案</span>
+      <div class="seg" role="group" aria-label="架构方案">
+        <button type="button" data-set-scheme="duo" class="active">方案 1 · 左轨双区 + 底星轨（推荐）</button>
+        <button type="button" data-set-scheme="trio">方案 2 · 三列全景 + 宽幕星轨</button>
+        <button type="button" data-set-scheme="flow">方案 3 · 顶轨四拍流 + 底星轨</button>
         <button type="button" data-set-scheme="legacy">现状单栏对比</button>
       </div>
     </div>
@@ -1594,15 +1107,7 @@ html[data-theme="neutral-light"] .stardust-track {
       <span class="demo-label">阶段</span>
       <div class="seg" role="group" aria-label="对话阶段">
         <button type="button" data-set-stage="launch" class="active">开聊前</button>
-        <button type="button" data-set-stage="runtime">对话中（含跨家接力）</button>
-      </div>
-    </div>
-
-    <div class="demo-group">
-      <span class="demo-label">思考控件</span>
-      <div class="seg" role="group" aria-label="思考控件形态">
-        <button type="button" data-set-effort-ui="list" class="active">列表式（对齐参考图）</button>
-        <button type="button" data-set-effort-ui="stardust">星尘光轨（Mesa 招牌）</button>
+        <button type="button" data-set-stage="runtime">对话中（跨家接力）</button>
       </div>
     </div>
 
@@ -1616,15 +1121,15 @@ html[data-theme="neutral-light"] .stardust-track {
       </div>
     </div>
 
-    <button type="button" id="btnToggleImage" class="toggle-pill" title="模拟输入框已附带图片，观察不支持看图的模型提醒">
-      <span>🖼 模拟附带图片</span>
+    <button type="button" id="btnToggleImage" class="toggle-pill" title="模拟附带图片，观察不支持看图的模型提醒">
+      <span>🖼 附带图片</span>
     </button>
 
     <span class="demo-spacer"></span>
-    <span class="demo-kbd-hint">试试点左栏切家 · 悬停点 ☆ 收藏 · <kbd>⌘1</kbd>–<kbd>⌘4</kbd> 秒切</span>
+    <span class="demo-kbd-hint">拖底栏星轨 · 点 ☆ 收藏 · <kbd>⌘1</kbd>–<kbd>⌘4</kbd> 秒切</span>
   </header>
 
-  <!-- ================= 模拟 Mesa 聊天面板 ================= -->
+  <!-- ================= 模拟 Mesa 聊天画布 ================= -->
   <main class="chat-stage">
     <div class="horizon-glow" aria-hidden="true"></div>
 
@@ -1650,17 +1155,15 @@ html[data-theme="neutral-light"] .stardust-track {
           <button type="button" class="composer-plus" title="添加文件、提示词、技能或 MCP" onclick="showToast('「+」添加菜单（原样保留）')">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           </button>
-          <input class="composer-input" id="composerInput" type="text" placeholder="输入消息，或点右下芯片体验三栏切换…" />
+          <input class="composer-input" id="composerInput" type="text" placeholder="输入消息，或切换上方 3 套布局体验底部星光尘轨…" />
           <button type="button" class="send-block" title="发送（Enter）" onclick="simulateSend()">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
           </button>
         </div>
       </div>
 
-      <!-- 底部元信息与切换入口栏 -->
       <div class="composer-footer">
         <div class="meta-left">
-          <!-- 左下：Mesa 权限菜单 -->
           <div class="perm-anchor">
             <button type="button" class="chip-btn" id="permTrigger" onclick="togglePermMenu()">
               <span id="permGlyphWrap"></span>
@@ -1688,22 +1191,11 @@ html[data-theme="neutral-light"] .stardust-track {
             </svg>
             <span>38%</span>
           </span>
+          <span class="mini-ring" id="quotaRing"></span>
 
-          <span class="mini-ring" id="quotaRing" title="当前配置余量"></span>
-
-          <!-- 右下核心入口：Agent + 模型 + 思考档芯片 & 弹层宿主 -->
           <div class="picker-anchor">
             <button type="button" class="model-chip is-open" id="modelTrigger" onclick="togglePicker()" aria-haspopup="dialog" aria-expanded="true"></button>
-
-            <!-- 新设计：三栏空间切换器 -->
-            <div class="picker-popover" id="pickerPopover" role="dialog" aria-label="选择 Agent、配置、模型与思考强度">
-              <nav class="col-rail" id="colRail" aria-label="Agent 列表"></nav>
-              <div class="col-mid" id="colMid"></div>
-              <aside class="col-right" id="colRight"></aside>
-            </div>
-
-            <!-- 对照用：现状单栏二级菜单 -->
-            <div class="legacy-popover hidden" id="legacyPopover" role="dialog" aria-label="现状单栏菜单对照"></div>
+            <div class="picker-shell layout-duo" id="pickerShell" role="dialog" aria-label="切换 Agent、配置、模型与思考强度"></div>
           </div>
         </div>
       </div>
@@ -1715,7 +1207,7 @@ html[data-theme="neutral-light"] .stardust-track {
 
 <script>
 /* ============================================================================
-   1. Mesa 真实十家 Agent 官方 SVG 图标（直接取自 src/assets/agent-icons/*.svg）
+   1. Mesa 真实十家 Agent 官方 SVG 图标 + Mesa M 思考标 + 权限界线标
    ============================================================================ */
 let svgUid = 0;
 const RAW_ICONS = {
@@ -1732,10 +1224,14 @@ const RAW_ICONS = {
 };
 
 function agentSvg(id, size = 16) {
-  const raw = RAW_ICONS[id] || "";
   const uniq = `u${++svgUid}-`;
-  const fixed = raw.replaceAll("lobe-", uniq);
-  return `<span style="display:inline-flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;font-size:${size}px;line-height:1;">${fixed}</span>`;
+  const raw = (RAW_ICONS[id] || "").replaceAll("lobe-", uniq);
+  return `<span style="display:inline-flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;font-size:${size}px;line-height:1;">${raw}</span>`;
+}
+
+function effortMarkSvg(depth) {
+  const y = depth === null ? 7.2 : (3.6 + depth * 6.8).toFixed(1);
+  return `<svg viewBox="0 0 16 14" width="13" height="11" aria-hidden="true" style="${depth === null ? "opacity:.45" : ""}"><path d="M2 13V2L8 ${y}L14 2V13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="miter"/></svg>`;
 }
 
 function permGlyphSvg(tier) {
@@ -1756,26 +1252,22 @@ const STAR_SOLID = `<svg width="14" height="14" viewBox="0 0 24 24" fill="curren
 const CHECK_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
 const CHEVRON_R = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
 const CHEVRON_L = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`;
+const LOCK_SVG = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
 
 /* ============================================================================
-   2. 真实 Mesa 数据模型（Agent × 配置 Profile × 模型 Model × 思考档 Effort）
+   2. 真实 Mesa 数据（Agent × 配置 Profile × 模型 Model × 思考档）
    ============================================================================ */
 const AGENTS = [
   {
     id: "claude-code",
     label: "Claude Code",
     installed: true,
-    runtimeMode: "原生协议 · 热切不重启",
+    runtimeMode: "原生热切",
     priorRelay: false,
     profiles: [
       {
-        id: "cc-official",
-        name: "官方订阅 Pro",
-        kind: "官方登录",
-        quotaLabel: "周余量 82%",
-        quotaShort: "82%",
-        quotaPct: 82,
-        tone: "ok",
+        id: "cc-official", name: "官方订阅 Pro", kind: "官方登录",
+        quotaLabel: "周余量 82%", quotaShort: "82%", quotaPct: 82, tone: "ok",
         models: [
           { id: "claude-opus-4-6", label: "Claude Opus 4.6", alias: "opus", caps: "200K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high", "max"], defaultEffort: "medium", primary: true },
           { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", alias: "sonnet", caps: "200K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high", "max"], defaultEffort: "medium", primary: true },
@@ -1784,27 +1276,17 @@ const AGENTS = [
         ],
       },
       {
-        id: "cc-relay",
-        name: "硅基中转站",
-        kind: "中转 API",
-        quotaLabel: "余额 ¥48.2",
-        quotaShort: "¥48.2",
-        quotaPct: 58,
-        tone: "ok",
+        id: "cc-relay", name: "硅基中转站", kind: "中转 API",
+        quotaLabel: "余额 ¥48.2", quotaShort: "¥48.2", quotaPct: 58, tone: "ok",
         models: [
-          { id: "claude-opus-4-6-relay", label: "claude-opus-4-6", alias: "直通中转", caps: "200K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high", "max"], defaultEffort: "medium", primary: true },
-          { id: "claude-sonnet-4-6-relay", label: "claude-sonnet-4-6", alias: "直通中转", caps: "200K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "medium", primary: true },
-          { id: "deepseek-r1-0528", label: "deepseek-r1-0528", alias: "Anthropic 兼容", caps: "128K · 思考", vision: false, efforts: [], defaultEffort: "", primary: true },
+          { id: "claude-opus-4-6-relay", label: "claude-opus-4-6", alias: "中转直通", caps: "200K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high", "max"], defaultEffort: "medium", primary: true },
+          { id: "claude-sonnet-4-6-relay", label: "claude-sonnet-4-6", alias: "中转直通", caps: "200K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "medium", primary: true },
+          { id: "deepseek-r1-0528", label: "deepseek-r1-0528", alias: "兼容协议", caps: "128K · 推理", vision: false, efforts: [], defaultEffort: "", primary: true },
         ],
       },
       {
-        id: "cc-lab",
-        name: "实验室隔离号",
-        kind: "只隔登录 · 共享配置",
-        quotaLabel: "周余量 24%",
-        quotaShort: "24%",
-        quotaPct: 24,
-        tone: "warn",
+        id: "cc-lab", name: "实验室隔离号", kind: "只隔登录",
+        quotaLabel: "周余量 24%", quotaShort: "24%", quotaPct: 24, tone: "warn",
         models: [
           { id: "claude-sonnet-4-6-lab", label: "Claude Sonnet 4.6", alias: "sonnet", caps: "200K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "medium", primary: true },
           { id: "claude-opus-4-6-lab", label: "Claude Opus 4.6", alias: "opus", caps: "200K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high", "max"], defaultEffort: "medium", primary: true },
@@ -1816,32 +1298,22 @@ const AGENTS = [
     id: "codex",
     label: "Codex",
     installed: true,
-    runtimeMode: "原生协议 · 热切不重启",
-    priorRelay: true, // 对话中模拟「此前接力过 Codex，可接回上次那段」
+    runtimeMode: "原生热切",
+    priorRelay: true,
     profiles: [
       {
-        id: "cx-official",
-        name: "ChatGPT Plus",
-        kind: "官方登录",
-        quotaLabel: "5 小时余量 74%",
-        quotaShort: "74%",
-        quotaPct: 74,
-        tone: "ok",
+        id: "cx-official", name: "ChatGPT Plus", kind: "官方登录",
+        quotaLabel: "5h 余量 74%", quotaShort: "74%", quotaPct: 74, tone: "ok",
         models: [
           { id: "gpt-5.4", label: "GPT-5.4", alias: "主力推理", caps: "400K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium", primary: true },
-          { id: "gpt-5.4-mini", label: "GPT-5.4 Mini", alias: "高频轻量", caps: "400K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "medium", primary: true },
+          { id: "gpt-5.4-mini", label: "GPT-5.4 Mini", alias: "轻量极速", caps: "400K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "medium", primary: true },
           { id: "gpt-5.3-codex", label: "GPT-5.3 Codex", alias: "代码专精", caps: "256K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high", primary: true },
-          { id: "gpt-image-1", label: "gpt-image-1", alias: "", caps: "出图模型，不能对话", vision: true, efforts: [], defaultEffort: "", primary: false, blocked: "出图模型，对话需在「+ → 画图」使用" },
+          { id: "gpt-image-1", label: "gpt-image-1", alias: "", caps: "出图模型，不能对话", vision: true, efforts: [], defaultEffort: "", primary: false, blocked: "出图模型，请通过「+ → 画图」调用" },
         ],
       },
       {
-        id: "cx-openrouter",
-        name: "OpenRouter API",
-        kind: "中转 API",
-        quotaLabel: "余额 $12.4",
-        quotaShort: "$12.4",
-        quotaPct: 62,
-        tone: "ok",
+        id: "cx-openrouter", name: "OpenRouter", kind: "中转 API",
+        quotaLabel: "余额 $12.4", quotaShort: "$12.4", quotaPct: 62, tone: "ok",
         models: [
           { id: "openai/gpt-5.4", label: "openai/gpt-5.4", alias: "按量计费", caps: "400K · 思考 · 看图", vision: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium", primary: true },
           { id: "openai/o3-pro", label: "openai/o3-pro", alias: "深度验证", caps: "200K · 深度思考", vision: true, efforts: ["medium", "high"], defaultEffort: "high", primary: true },
@@ -1853,17 +1325,12 @@ const AGENTS = [
     id: "gemini",
     label: "Gemini CLI",
     installed: true,
-    runtimeMode: "ACP 原生 · 热切不重启",
+    runtimeMode: "ACP 热切",
     priorRelay: false,
     profiles: [
       {
-        id: "gm-google",
-        name: "Google 官方登录",
-        kind: "官方登录",
-        quotaLabel: "今日余量 91%",
-        quotaShort: "91%",
-        quotaPct: 91,
-        tone: "ok",
+        id: "gm-google", name: "Google 官方", kind: "官方登录",
+        quotaLabel: "今日余量 91%", quotaShort: "91%", quotaPct: 91, tone: "ok",
         models: [
           { id: "gemini-3-pro", label: "Gemini 3 Pro", alias: "pro", caps: "1M · 思考 · 看图", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "medium", primary: true },
           { id: "gemini-3-flash", label: "Gemini 3 Flash", alias: "flash", caps: "1M · 极速 · 看图", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "low", primary: true },
@@ -1871,13 +1338,8 @@ const AGENTS = [
         ],
       },
       {
-        id: "gm-apikey",
-        name: "AI Studio Key",
-        kind: "直连 API",
-        quotaLabel: "直连不限频",
-        quotaShort: "API",
-        quotaPct: 100,
-        tone: "ok",
+        id: "gm-apikey", name: "AI Studio Key", kind: "直连 API",
+        quotaLabel: "直连不限频", quotaShort: "API", quotaPct: 100, tone: "ok",
         models: [
           { id: "gemini-3-pro-api", label: "gemini-3-pro-preview", alias: "", caps: "1M · 思考 · 看图", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "medium", primary: true },
         ],
@@ -1888,30 +1350,20 @@ const AGENTS = [
     id: "agy",
     label: "Antigravity CLI",
     installed: true,
-    runtimeMode: "ACP 原生 · 热切不重启",
+    runtimeMode: "ACP 热切",
     priorRelay: false,
     profiles: [
       {
-        id: "agy-an",
-        name: "个人账号 AN",
-        kind: "官方登录",
-        quotaLabel: "额度 6 Luna",
-        quotaShort: "6 Luna",
-        quotaPct: 78,
-        tone: "ok",
+        id: "agy-an", name: "个人账号 AN", kind: "官方登录",
+        quotaLabel: "6 Luna", quotaShort: "6 Luna", quotaPct: 78, tone: "ok",
         models: [
           { id: "gemini-4-neon", label: "Gemini 4 Neon", alias: "主力旗舰", caps: "1M · 思考 · 看图", vision: true, efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high", primary: true },
           { id: "gemini-4-flash", label: "Gemini 4 Flash", alias: "极速响应", caps: "1M · 看图", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "medium", primary: true },
         ],
       },
       {
-        id: "agy-a2",
-        name: "科研组账号 A2",
-        kind: "官方登录",
-        quotaLabel: "额度 12 Luna",
-        quotaShort: "12 Luna",
-        quotaPct: 92,
-        tone: "ok",
+        id: "agy-a2", name: "课题组账号 A2", kind: "官方登录",
+        quotaLabel: "12 Luna", quotaShort: "12 Luna", quotaPct: 92, tone: "ok",
         models: [
           { id: "gemini-4-neon-a2", label: "Gemini 4 Neon", alias: "团队池", caps: "1M · 思考 · 看图", vision: true, efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high", primary: true },
         ],
@@ -1922,17 +1374,12 @@ const AGENTS = [
     id: "qwen",
     label: "Qwen Code",
     installed: true,
-    runtimeMode: "原生协议 · 换模重开接回",
+    runtimeMode: "换模重开",
     priorRelay: false,
     profiles: [
       {
-        id: "qw-bailian",
-        name: "百炼 Coding Plan",
-        kind: "OpenAI 兼容",
-        quotaLabel: "余量 66%",
-        quotaShort: "66%",
-        quotaPct: 66,
-        tone: "ok",
+        id: "qw-bailian", name: "百炼 Coding Plan", kind: "OpenAI 兼容",
+        quotaLabel: "余量 66%", quotaShort: "66%", quotaPct: 66, tone: "ok",
         models: [
           { id: "qwen3-coder-plus", label: "qwen3-coder-plus", alias: "纯文本代码", caps: "256K · 代码专精", vision: false, efforts: [], defaultEffort: "", primary: true },
           { id: "qwen3-vl-max", label: "qwen3-vl-max", alias: "多模态", caps: "128K · 看图", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "medium", primary: true },
@@ -1944,19 +1391,14 @@ const AGENTS = [
     id: "kimi",
     label: "Kimi Code",
     installed: true,
-    runtimeMode: "终端协议 · 换模热切",
+    runtimeMode: "终端协议",
     priorRelay: false,
     profiles: [
       {
-        id: "km-official",
-        name: "Kimi 官方账号",
-        kind: "官方登录",
-        quotaLabel: "余量充足",
-        quotaShort: "正常",
-        quotaPct: 88,
-        tone: "ok",
+        id: "km-official", name: "Kimi 官方账号", kind: "官方登录",
+        quotaLabel: "余量充足", quotaShort: "正常", quotaPct: 88, tone: "ok",
         models: [
-          { id: "kimi-k2.5", label: "Kimi K2.5", alias: "主力长文", caps: "256K · 思考 · 看图", vision: true, efforts: [], defaultEffort: "", primary: true },
+          { id: "kimi-k2.5", label: "Kimi K2.5", alias: "长文综合", caps: "256K · 思考 · 看图", vision: true, efforts: [], defaultEffort: "", primary: true },
         ],
       },
     ],
@@ -1965,17 +1407,12 @@ const AGENTS = [
     id: "cursor",
     label: "Cursor",
     installed: true,
-    runtimeMode: "终端兼容模式",
+    runtimeMode: "终端兼容",
     priorRelay: false,
     profiles: [
       {
-        id: "cur-local",
-        name: "本机登录",
-        kind: "官方登录",
-        quotaLabel: "Pro 订阅",
-        quotaShort: "Pro",
-        quotaPct: 70,
-        tone: "ok",
+        id: "cur-local", name: "本机登录", kind: "官方登录",
+        quotaLabel: "Pro 订阅", quotaShort: "Pro", quotaPct: 70, tone: "ok",
         models: [
           { id: "cursor-auto", label: "Auto (CLI 默认)", alias: "自动路由", caps: "200K · 看图", vision: true, efforts: [], defaultEffort: "", primary: true },
           { id: "composer-1.5", label: "Composer 1.5", alias: "快编", caps: "200K", vision: true, efforts: ["low", "medium", "high"], defaultEffort: "medium", primary: true },
@@ -1988,50 +1425,44 @@ const AGENTS = [
   { id: "codebuddy", label: "CodeBuddy", installed: false, runtimeMode: "未安装", profiles: [], extra: true },
 ];
 
-const EFFORT_LABELS = {
-  "": "默认",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "Extra High",
-  max: "Max",
-};
-
+const EFFORT_LABELS = { "": "默认", low: "低", medium: "中", high: "高", xhigh: "极高", max: "Max" };
+const EFFORT_EN = { "": "默认思考强度", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max" };
 const PERMISSION_TIERS = [
   { id: "discuss", label: "先出方案", short: "只读规划，不改文件" },
   { id: "ask", label: "请求批准", short: "改文件、跑命令先问" },
   { id: "auto", label: "帮我批准", short: "常规放行，风险才问" },
   { id: "full", label: "完全访问", short: "全部操作不再询问" },
 ];
-
-const STARDUST_STARS = [
-  [18, 7, 1], [28, 15, 0], [38, 9, 0], [54, 14, 1], [66, 8, 0], [78, 14, 0],
-  [92, 7, 1], [104, 15, 1], [116, 9, 0], [128, 14, 0], [142, 8, 1], [156, 15, 0],
-  [168, 7, 1], [180, 13, 0], [194, 9, 1], [206, 15, 1], [218, 8, 0], [230, 14, 1],
+const STARDUST_CLUSTERS = [
+  [20, 7, 1], [28, 14, 0], [36, 9, 0], [56, 15, 1], [64, 8, 0], [74, 13, 0], [52, 11, 0],
+  [98, 7, 1], [108, 14, 1], [116, 9, 0], [92, 16, 0], [124, 14, 0], [146, 9, 1], [154, 15, 0],
+  [162, 7, 1], [170, 13, 0], [140, 16, 0], [178, 10, 0], [196, 8, 1], [204, 15, 1],
+  [214, 9, 0], [222, 14, 1], [232, 8, 0], [242, 15, 1], [254, 10, 0], [264, 14, 0],
 ];
 
 /* ============================================================================
-   3. 交互状态机
+   3. 交互状态
    ============================================================================ */
 const state = {
-  scheme: "a",          // "a" | "b" | "legacy"
-  stage: "launch",      // "launch" | "runtime"
-  effortUi: "list",     // "list" | "stardust"
+  scheme: "duo",   // "duo" | "trio" | "flow" | "legacy"
+  stage: "launch", // "launch" | "runtime"
   theme: "neutral",
   withImage: false,
-
   pickerOpen: true,
   permOpen: false,
   permission: "full",
 
-  // 当前对话生效的选择（在 runtime 态下代表正在运行的会话）
   active: {
     agentId: "claude-code",
     profileId: "cc-official",
     modelId: "claude-opus-4-6",
     effort: "high",
   },
-  // 弹层当前浏览的左栏 tab（"fav" 或 agentId）与正在看的配置
+  inspect: {
+    agentId: "claude-code",
+    profileId: "cc-official",
+    modelId: "claude-opus-4-6",
+  },
   railTab: "claude-code",
   browseProfileByAgent: {
     "claude-code": "cc-official",
@@ -2042,30 +1473,14 @@ const state = {
     kimi: "km-official",
     cursor: "cur-local",
   },
-  // 右栏当前正在检查/调节的目标（切左栏浏览别家时同步更新，避免左右列对不上）
-  inspectTarget: {
-    agentId: "claude-code",
-    profileId: "cc-official",
-    modelId: "claude-opus-4-6",
-  },
-  // 弹层中跨家接力草稿（在 runtime 态点别家 Agent 时使用）
-  relayDraft: {
-    agentId: "codex",
-    profileId: "cx-official",
-    modelId: "gpt-5.4",
-    mode: "resume", // "resume" | "new"
-  },
-  // 已确认挂到输入框上的接力目标
+  relayDraft: { agentId: "codex", profileId: "cx-official", modelId: "gpt-5.4", mode: "resume" },
   relayStaged: null,
-
+  projectDefaultProfileId: "cc-official",
   search: "",
   showMoreAgents: false,
   expandedModels: {},
-  rightSubView: "main", // "main" | "profile" | "runtime"
-  projectDefaultProfileId: "cc-official",
-  legacySubView: "main", // "main" | "who" | "relay"
+  legacySubView: "main",
 
-  // 收藏搭配（可实时点 ☆ / ★ 增删）
   favorites: [
     { agentId: "claude-code", profileId: "cc-official", modelId: "claude-opus-4-6", effort: "high" },
     { agentId: "codex", profileId: "cx-official", modelId: "gpt-5.4", effort: "xhigh" },
@@ -2078,26 +1493,27 @@ const state = {
   ],
 };
 
-/* ============================================================================
-   4. 工具查询函数
-   ============================================================================ */
 function getAgent(id) { return AGENTS.find((a) => a.id === id); }
 function getProfile(agentId, profileId) {
   const a = getAgent(agentId);
-  if (!a) return null;
-  return a.profiles.find((p) => p.id === profileId) || a.profiles[0] || null;
+  return a ? (a.profiles.find((p) => p.id === profileId) || a.profiles[0] || null) : null;
 }
 function getModel(agentId, profileId, modelId) {
   const p = getProfile(agentId, profileId);
-  if (!p) return null;
-  return p.models.find((m) => m.id === modelId) || p.models[0] || null;
+  return p ? (p.models.find((m) => m.id === modelId) || p.models[0] || null) : null;
 }
-function effortToneOf(effort) {
-  if (!effort) return "default";
-  if (effort === "low") return "low";
-  if (effort === "medium") return "medium";
-  if (effort === "high") return "high";
+function effortToneOf(v) {
+  if (!v) return "default";
+  if (v === "low") return "low";
+  if (v === "medium") return "medium";
+  if (v === "high") return "high";
   return "extra";
+}
+function effortDepthOf(v, levels) {
+  if (!v || !levels.length) return null;
+  const i = levels.indexOf(v);
+  if (i < 0) return 0.5;
+  return levels.length <= 1 ? 1 : i / (levels.length - 1);
 }
 function favKey(a, p, m) { return `${a}::${p}::${m}`; }
 function isFav(a, p, m) {
@@ -2117,43 +1533,22 @@ function showToast(msg) {
 }
 
 /* ============================================================================
-   5. 渲染主入口
+   4. 总渲染
    ============================================================================ */
 function renderAll() {
   document.documentElement.dataset.theme = state.theme;
   document.documentElement.dataset.scheme = state.scheme;
   document.documentElement.dataset.stage = state.stage;
-  document.documentElement.dataset.effortUi = state.effortUi;
 
-  renderTopControls();
+  document.querySelectorAll("[data-set-scheme]").forEach((b) => b.classList.toggle("active", b.dataset.setScheme === state.scheme));
+  document.querySelectorAll("[data-set-stage]").forEach((b) => b.classList.toggle("active", b.dataset.setStage === state.stage));
+  document.querySelectorAll("[data-set-theme]").forEach((b) => b.classList.toggle("active", b.dataset.setTheme === state.theme));
+  document.getElementById("btnToggleImage").classList.toggle("active", state.withImage);
+
   renderChatCanvas();
   renderComposerArea();
   renderPermissionControl();
-
-  const pop = document.getElementById("pickerPopover");
-  const leg = document.getElementById("legacyPopover");
-  if (!state.pickerOpen) {
-    pop.classList.add("hidden");
-    leg.classList.add("hidden");
-  } else if (state.scheme === "legacy") {
-    pop.classList.add("hidden");
-    leg.classList.remove("hidden");
-    renderLegacyPopover();
-  } else {
-    leg.classList.add("hidden");
-    pop.classList.remove("hidden");
-    renderRail();
-    renderMid();
-    renderRight();
-  }
-}
-
-function renderTopControls() {
-  document.querySelectorAll("[data-set-scheme]").forEach((b) => b.classList.toggle("active", b.dataset.setScheme === state.scheme));
-  document.querySelectorAll("[data-set-stage]").forEach((b) => b.classList.toggle("active", b.dataset.setStage === state.stage));
-  document.querySelectorAll("[data-set-effort-ui]").forEach((b) => b.classList.toggle("active", b.dataset.setEffortUi === state.effortUi));
-  document.querySelectorAll("[data-set-theme]").forEach((b) => b.classList.toggle("active", b.dataset.setTheme === state.theme));
-  document.getElementById("btnToggleImage").classList.toggle("active", state.withImage);
+  renderPickerShell();
 }
 
 function renderChatCanvas() {
@@ -2163,19 +1558,20 @@ function renderChatCanvas() {
   const a = getAgent(state.active.agentId);
   const p = getProfile(state.active.agentId, state.active.profileId);
 
-  const schemeText = state.scheme === "a"
-    ? "方案 A：左轨换 Agent · 中栏顶部胶囊切配置 · 右栏调思考与通道"
-    : state.scheme === "b"
-      ? "方案 B：左轨换 Agent · 中栏按配置分组一步直选 · 右栏调思考与通道"
-      : "现状单栏：换 Agent / 配置 / 接力需点进二级子屏再返回";
-  note.textContent = schemeText;
+  const notes = {
+    duo: "方案 1（454px）：左轨切家 · 上部配置微卡（带余量条）+ 模型 · 底部稳托星光尘轨",
+    trio: "方案 2（592px）：左轨 Agent · 中左独立配置列 · 中右模型列 · 底部宽幕星光尘轨",
+    flow: "方案 3（416px）：不抄左栏，顶轨切家 → 配置卡 → 模型 → 底部星光尘轨四拍自然流",
+    legacy: "现状单栏（344px）：换 Agent / 配置 / 接力需反复钻二级子屏再返回",
+  };
+  note.textContent = notes[state.scheme];
 
   if (state.stage === "launch") {
-    crumb.innerHTML = `<span class="chat-session-title">新对话</span><span style="opacity:.45">·</span><span>发出第一句前，Agent / 配置 / 模型 / 思考强度都能随时换</span>`;
+    crumb.innerHTML = `<span class="chat-session-title">新对话</span><span style="opacity:.45">·</span><span>底部保留星光尘轨，上方自由换 Agent / 配置 / 模型</span>`;
     stream.innerHTML = `
       <div class="empty-hero">
         <h1 class="empty-hero-title">今天推进什么？</h1>
-        <p class="empty-hero-sub">点开下方三栏面板试试：左栏切 Agent，中栏切配置和模型，右栏调思考深度与通道详情。</p>
+        <p class="empty-hero-sub">切一下顶部「方案 1 / 方案 2 / 方案 3」，点点不同 Agent 和 Haiku/Qwen 看看星光尘轨与自动晶柱的衔接。</p>
       </div>
     `;
   } else {
@@ -2185,13 +1581,12 @@ function renderChatCanvas() {
       <div class="msg-ai">
         <div class="msg-ai-meta">
           ${agentSvg(state.active.agentId, 14)}
-          <span>${a.label}</span>
-          <span style="opacity:.45">·</span>
+          <span>${a.label}</span><span style="opacity:.45">·</span>
           <span>${getModel(state.active.agentId, state.active.profileId, state.active.modelId)?.label || ""}</span>
         </div>
         <div class="msg-ai-chip">✓ 已读取 <code>results/ablation_summary.csv</code> 并更新 <code>scripts/plot_fig2.py</code></div>
         <p>已按单栏 88 mm × 62 mm 规格重绘误差棒图，三组基线改为低饱和灰蓝 / 鼠尾草 / 暖沙配色，误差线标明均值 ± SD（n = 5），输出到 <code>figures/fig2_ablation.pdf</code>。</p>
-        <p style="color:var(--l3);font-size:12px;">💡 当前处于「对话中」状态：在下方三栏面板点左栏 <strong>其他 Agent 图标（如 Codex）</strong>，右栏会直接变成「跨家接力」交接区，不用再钻二级菜单。</p>
+        <p style="color:var(--l3);font-size:12px;">💡 当前为「对话中」状态：点开别家 Agent（比如 Codex）看看底部原本的星光尘轨如何原地平滑翻转成「接力交接底舱」。</p>
       </div>
     `;
   }
@@ -2201,7 +1596,6 @@ function renderComposerArea() {
   document.getElementById("composerAttachments").style.display = state.withImage ? "flex" : "none";
   document.getElementById("ctxRing").style.display = state.stage === "runtime" ? "inline-flex" : "none";
 
-  // 计算当前模型与警告
   const effTarget = state.relayStaged
     ? { agentId: state.relayStaged.agentId, profileId: state.relayStaged.profileId, modelId: state.relayStaged.modelId, effort: state.relayStaged.effort || "" }
     : state.active;
@@ -2209,26 +1603,24 @@ function renderComposerArea() {
   const p = getProfile(effTarget.agentId, effTarget.profileId);
   const m = getModel(effTarget.agentId, effTarget.profileId, effTarget.modelId);
 
-  // 额度微环
   const qr = document.getElementById("quotaRing");
   if (p) {
-    const strokeCol = p.tone === "warn" ? "var(--warn)" : "var(--ok)";
-    const dashOff = (47.1 * (1 - p.quotaPct / 100)).toFixed(1);
+    const col = p.tone === "warn" ? "var(--warn)" : "var(--ok)";
+    const off = (47.1 * (1 - p.quotaPct / 100)).toFixed(1);
     qr.title = `${p.name} · ${p.quotaLabel}`;
     qr.innerHTML = `
       <svg viewBox="0 0 20 20">
         <circle cx="10" cy="10" r="7.5" fill="none" stroke="var(--pop-edge)" stroke-width="2.2"/>
-        <circle cx="10" cy="10" r="7.5" fill="none" stroke="${strokeCol}" stroke-width="2.2" stroke-dasharray="47.1" stroke-dashoffset="${dashOff}" stroke-linecap="round"/>
+        <circle cx="10" cy="10" r="7.5" fill="none" stroke="${col}" stroke-width="2.2" stroke-dasharray="47.1" stroke-dashoffset="${off}" stroke-linecap="round"/>
       </svg>
       <span>${p.quotaShort}</span>
     `;
   }
 
-  // 右下模型芯片
   const chip = document.getElementById("modelTrigger");
   chip.classList.toggle("is-open", state.pickerOpen);
   chip.classList.toggle("is-relay", Boolean(state.relayStaged));
-  const effLabel = effTarget.effort ? (EFFORT_LABELS[effTarget.effort] || effTarget.effort) : "";
+  const effLabel = effTarget.effort ? (EFFORT_EN[effTarget.effort] || effTarget.effort) : "";
   const effTone = effortToneOf(effTarget.effort);
   chip.title = `${a.label} · ${p ? p.name : ""} · ${m ? m.label : ""}`;
   chip.innerHTML = `
@@ -2239,7 +1631,6 @@ function renderComposerArea() {
     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="opacity:.6;flex:none"><path d="m6 9 6 6 6-6"/></svg>
   `;
 
-  // 框上方提醒条（看不了图 / 跨家接力已挂起）
   const banners = document.getElementById("composerBanners");
   let html = "";
   if (state.relayStaged) {
@@ -2257,7 +1648,7 @@ function renderComposerArea() {
   if (state.withImage && m && m.vision === false) {
     html += `
       <div class="banner-strip warn">
-        <span>⚠ ${m.label} 看不了图：图上的标注它看不到，带图发出去会报错。建议换一个带看图能力的模型。</span>
+        <span>⚠ ${m.label} 看不了图：图上的标注它看不到，带图发出去会报错。</span>
         <button type="button" class="banner-act" onclick="quickSwitchVision()">换 Claude Opus 4.6</button>
       </div>
     `;
@@ -2284,366 +1675,431 @@ function renderPermissionControl() {
 }
 
 /* ============================================================================
-   6. 三栏弹层渲染：左轨 / 中栏 / 右栏
+   5. 弹层总调度：4 套布局（方案 1 duo / 方案 2 trio / 方案 3 flow / 现状 legacy）
    ============================================================================ */
-function renderRail() {
-  const el = document.getElementById("colRail");
+function renderPickerShell() {
+  const shell = document.getElementById("pickerShell");
+  const hadFocus = document.activeElement && document.activeElement.id === "pickerSearchInput";
+  const selPos = hadFocus ? document.activeElement.selectionStart : null;
+
+  shell.className = `picker-shell layout-${state.scheme}${state.pickerOpen ? "" : " hidden"}`;
+  if (!state.pickerOpen) return;
+
+  if (state.scheme === "legacy") {
+    shell.innerHTML = buildLegacyHtml();
+    return;
+  }
+  if (state.scheme === "duo") {
+    shell.innerHTML = `
+      ${buildLeftRailHtml()}
+      <div class="main-column">
+        ${buildSearchBarHtml()}
+        ${buildDuoBodyHtml()}
+        ${buildBottomDockHtml(false)}
+      </div>
+    `;
+  } else if (state.scheme === "trio") {
+    shell.innerHTML = `
+      ${buildLeftRailHtml()}
+      <div class="main-column">
+        ${buildTrioUpperHtml()}
+        ${buildBottomDockHtml(true)}
+      </div>
+    `;
+  } else {
+    // 方案 3：顶轨四拍流（完全不抄左栏，从上往下 Agent → 配置 → 模型 → 星光尘轨）
+    shell.innerHTML = `
+      ${buildTopRailHtml()}
+      ${buildSearchBarHtml()}
+      ${buildDuoBodyHtml()}
+      ${buildBottomDockHtml(false)}
+    `;
+  }
+
+  if (hadFocus) {
+    const inp = document.getElementById("pickerSearchInput");
+    if (inp) {
+      inp.focus();
+      if (selPos !== null) inp.setSelectionRange(selPos, selPos);
+    }
+  }
+}
+
+/* ---- 左轨（方案 1 & 2） ---- */
+function buildLeftRailHtml() {
   const primaryAgents = AGENTS.filter((a) => !a.extra);
   const extraAgents = AGENTS.filter((a) => a.extra);
   const visible = state.showMoreAgents ? [...primaryAgents, ...extraAgents] : primaryAgents;
 
-  let html = `
+  let html = `<nav class="left-rail" aria-label="Agent 列表">`;
+  html += `
     <button type="button" class="rail-btn ${state.railTab === "fav" ? "active" : ""}" title="收藏与最近搭配（⌘1–⌘4）" onclick="selectRailTab('fav')">
-      <span class="rail-icon-wrap" style="color:${state.railTab === "fav" ? "var(--l1)" : "var(--l3)"}">
-        ${state.railTab === "fav" ? STAR_SOLID : STAR_OUTLINE}
-      </span>
+      <span class="rail-icon-wrap" style="color:${state.railTab === "fav" ? "var(--l1)" : "var(--l3)"}">${state.railTab === "fav" ? STAR_SOLID : STAR_OUTLINE}</span>
     </button>
     <div class="rail-sep"></div>
   `;
-
   for (const a of visible) {
     const active = state.railTab === a.id;
     const isLive = state.stage === "runtime" && state.active.agentId === a.id;
     const isUsed = state.stage === "runtime" && !isLive && a.priorRelay;
     const dimmed = !a.installed || a.profiles.length === 0;
     const tip = state.stage === "runtime"
-      ? (isLive ? `${a.label}（当前对话运行中）` : dimmed ? `${a.label}（${a.runtimeMode}）` : `${a.label} · 点击发起跨家接力`)
+      ? (isLive ? `${a.label}（当前运行中）` : dimmed ? `${a.label}（${a.runtimeMode}）` : `${a.label} · 点击发起跨家接力`)
       : `${a.label}${dimmed ? `（${a.runtimeMode}）` : `（${a.profiles.length} 条配置）`}`;
     html += `
       <button type="button" class="rail-btn ${active ? "active" : ""} ${dimmed ? "dimmed" : ""}" title="${tip}" onclick="selectRailTab('${a.id}')">
         <span class="rail-icon-wrap">
           ${agentSvg(a.id, 19)}
-          ${isLive ? `<span class="rail-live-dot" title="当前对话运行中"></span>` : ""}
-          ${isUsed ? `<span class="rail-used-dot" title="此前接力用过，可接回"></span>` : ""}
+          ${isLive ? `<span class="rail-live-dot"></span>` : ""}
+          ${isUsed ? `<span class="rail-used-dot"></span>` : ""}
         </span>
       </button>
     `;
   }
-
   html += `
-    <button type="button" class="rail-more" title="${state.showMoreAgents ? "收起未配置/未安装 Agent" : "展开其余 3 家 Agent"}" onclick="toggleMoreAgents()">
+    <button type="button" class="rail-more" title="${state.showMoreAgents ? "收起未配置/未安装" : "展开其余 3 家 Agent"}" onclick="toggleMoreAgents()">
       ${state.showMoreAgents ? "‹" : "···"}
     </button>
-  `;
-  el.innerHTML = html;
+  </nav>`;
+  return html;
 }
 
-function renderMid() {
-  const el = document.getElementById("colMid");
-  const hadFocus = document.activeElement && document.activeElement.id === "pickerSearchInput";
-  const selPos = hadFocus ? document.activeElement.selectionStart : null;
+/* ---- 顶轨（方案 3：四拍自然流） ---- */
+function buildTopRailHtml() {
+  const primaryAgents = AGENTS.filter((a) => !a.extra);
+  const extraAgents = AGENTS.filter((a) => a.extra);
+  const visible = state.showMoreAgents ? [...primaryAgents, ...extraAgents] : primaryAgents;
+  let html = `<div class="flow-top-rail" role="tablist" aria-label="Agent 顶轨">`;
+  html += `
+    <button type="button" class="flow-agent-btn ${state.railTab === "fav" ? "active" : ""}" title="收藏与最近搭配（⌘1–⌘4）" onclick="selectRailTab('fav')">
+      ${state.railTab === "fav" ? STAR_SOLID : STAR_OUTLINE}
+    </button>
+    <span class="flow-vsep"></span>
+  `;
+  for (const a of visible) {
+    const active = state.railTab === a.id;
+    const isLive = state.stage === "runtime" && state.active.agentId === a.id;
+    const isUsed = state.stage === "runtime" && !isLive && a.priorRelay;
+    const dimmed = !a.installed || a.profiles.length === 0;
+    html += `
+      <button type="button" class="flow-agent-btn ${active ? "active" : ""} ${dimmed ? "dimmed" : ""}" title="${a.label}" onclick="selectRailTab('${a.id}')">
+        <span class="rail-icon-wrap" style="width:18px;height:18px;font-size:17px;">
+          ${agentSvg(a.id, 17)}
+          ${isLive ? `<span class="rail-live-dot"></span>` : ""}
+          ${isUsed ? `<span class="rail-used-dot"></span>` : ""}
+        </span>
+      </button>
+    `;
+  }
+  html += `
+    <button type="button" class="flow-agent-btn" style="margin-left:auto;font-size:12px;" title="展开其余 Agent" onclick="toggleMoreAgents()">
+      ${state.showMoreAgents ? "‹" : "···"}
+    </button>
+  </div>`;
+  return html;
+}
 
-  let html = `
-    <div class="mid-search-wrap">
-      <svg class="mid-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input id="pickerSearchInput" class="mid-search-input" type="text" value="${escapeAttr(state.search)}" placeholder="搜索模型、配置或 Agent..." oninput="onSearchInput(this.value)" />
-      ${state.search ? `<button type="button" class="mid-search-clear" title="清除搜索" onclick="onSearchInput('')">×</button>` : ""}
+/* ---- 顶部搜索栏 ---- */
+function buildSearchBarHtml() {
+  const a = state.railTab !== "fav" ? getAgent(state.railTab) : null;
+  const pill = !state.search && a
+    ? `<button type="button" class="agent-mode-pill" title="${a.label} · ${a.runtimeMode}（点击切换终端模式）" onclick="showToast('${a.label}：${a.runtimeMode}；可从此处切到终端模式')"><span>${a.label}</span><span style="opacity:.5">·</span><span>${a.runtimeMode}</span></button>`
+    : "";
+  return `
+    <div class="search-bar">
+      <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="pickerSearchInput" class="search-input" type="text" value="${escapeAttr(state.search)}" placeholder="搜模型、配置或 Agent..." oninput="onSearchInput(this.value)" />
+      ${state.search ? `<button type="button" class="search-clear" title="清除搜索" onclick="onSearchInput('')">×</button>` : pill}
     </div>
   `;
+}
 
+/* ---- 方案 1 & 3 主体：配置微卡条 + 模型列表 ---- */
+function buildDuoBodyHtml() {
   const q = state.search.trim().toLowerCase();
+  if (q) return buildGlobalSearchHtml(q);
+  if (state.railTab === "fav") return buildFavListHtml();
 
-  // 1) 全局搜索态（跨 Agent + 配置 + 模型）
-  if (q) {
-    const hits = [];
-    for (const a of AGENTS) {
-      for (const p of a.profiles) {
-        for (const m of p.models) {
-          const hay = `${a.label} ${p.name} ${m.label} ${m.id} ${m.alias} ${m.caps}`.toLowerCase();
-          if (hay.includes(q)) hits.push({ a, p, m });
-        }
-      }
-    }
-    html += `<div class="mid-list">`;
-    html += `<div class="mid-section-head"><span>全库搜索结果</span><span>${hits.length} 项</span></div>`;
-    if (hits.length === 0) {
-      html += `<div class="empty-agent-box"><p>没有找到匹配「${escapeHtml(state.search)}」的模型或配置。</p></div>`;
-    } else {
-      for (const { a, p, m } of hits) {
-        html += renderModelRowHtml({
-          agent: a,
-          profile: p,
-          model: m,
-          subOverride: `${a.label} · ${p.name}${m.caps ? ` · ${m.caps}` : ""}`,
-        });
-      }
-    }
-    html += `</div>`;
-    el.innerHTML = html;
-    restoreSearchFocus(hadFocus, selPos);
-    return;
-  }
-
-  // 2) ★ 收藏与常用搭配页
-  if (state.railTab === "fav") {
-    html += `<div class="mid-list">`;
-    html += `<div class="mid-section-head"><span>已收藏搭配</span><span>一键换四样</span></div>`;
-    if (state.favorites.length === 0) {
-      html += `<div class="empty-agent-box"><p>还没有收藏。在任意模型行点亮 ☆，就能用 ⌘1–⌘4 秒切整套「Agent + 配置 + 模型 + 思考档」。</p></div>`;
-    } else {
-      state.favorites.forEach((f, idx) => {
-        const a = getAgent(f.agentId);
-        const p = getProfile(f.agentId, f.profileId);
-        const m = getModel(f.agentId, f.profileId, f.modelId);
-        if (!a || !p || !m) return;
-        const effText = f.effort ? ` · ${EFFORT_LABELS[f.effort] || f.effort}` : "";
-        html += renderModelRowHtml({
-          agent: a,
-          profile: p,
-          model: m,
-          subOverride: `${p.name}${effText}`,
-          shortcut: idx < 4 ? `⌘${idx + 1}` : null,
-          comboEffort: f.effort,
-          isFavList: true,
-        });
-      });
-    }
-
-    html += `<div class="mid-section-head" style="margin-top:8px;"><span>最近在 Ccode 用过</span><span>历史搭配</span></div>`;
-    for (const c of state.recentCombos) {
-      const a = getAgent(c.agentId);
-      const p = getProfile(c.agentId, c.profileId);
-      const m = getModel(c.agentId, c.profileId, c.modelId);
-      if (!a || !p || !m) continue;
-      const effText = c.effort ? ` · ${EFFORT_LABELS[c.effort] || c.effort}` : "";
-      html += renderModelRowHtml({
-        agent: a,
-        profile: p,
-        model: m,
-        subOverride: `${a.label} · ${p.name}${effText}`,
-        comboEffort: c.effort,
-      });
-    }
-    html += `</div>`;
-    el.innerHTML = html;
-    restoreSearchFocus(hadFocus, selPos);
-    return;
-  }
-
-  // 3) 具体 Agent 页
   const agent = getAgent(state.railTab);
-  if (!agent || !agent.installed || agent.profiles.length === 0) {
-    html += `
-      <div class="mid-list">
-        <div class="empty-agent-box">
-          <div style="display:flex;align-items:center;gap:8px;font-weight:600;color:var(--l1);">
-            ${agentSvg(agent.id, 18)}
-            <span>${agent.label}</span>
-          </div>
-          <p>${!agent.installed
-            ? `本机未检测到 ${agent.label} 命令行工具。安装后回到这里即可一键启用。`
-            : `${agent.label} 还没有可用配置。去「连接」页添加官方登录或中转 API。`}</p>
-          <button type="button" class="ghost-cta" onclick="showToast('将打开「连接」页配置 ${agent.label}')">
-            ${!agent.installed ? "查看安装引导 →" : "去「连接」页添加配置 →"}
-          </button>
-        </div>
-      </div>
-    `;
-    el.innerHTML = html;
-    restoreSearchFocus(hadFocus, selPos);
-    return;
-  }
+  if (!agent || !agent.installed || agent.profiles.length === 0) return buildEmptyAgentHtml(agent);
 
-  // 对话中浏览其他 Agent：顶部给出温柔清晰的接力语境条
+  let html = "";
   if (isRelayBrowsing()) {
     html += `
       <div class="relay-head-bar">
         <span>⇄ 选 ${agent.label} 接力</span>
-        <span class="relay-head-sub">当前对话保持不动</span>
+        <span style="font-size:11px;color:var(--l3);">下方星轨已翻转为接力确认舱</span>
       </div>
     `;
   }
 
-  const activeProfId = state.browseProfileByAgent[agent.id] || agent.profiles[0].id;
-  const activeProf = getProfile(agent.id, activeProfId);
-
-  // 方案 A：顶部配置胶囊条 + 纯净模型列表
-  if (state.scheme === "a") {
-    if (agent.profiles.length > 1) {
-      html += `<div class="profile-strip" role="tablist" aria-label="${agent.label} 的配置">`;
-      for (const p of agent.profiles) {
-        const sel = p.id === activeProf.id;
-        html += `
-          <button type="button" role="tab" aria-selected="${sel}" class="profile-pill ${sel ? "active" : ""}" onclick="selectProfileTab('${agent.id}', '${p.id}')">
-            <span class="${p.tone === "warn" ? "dot-warn" : "dot-ok"}"></span>
-            <span>${p.name}</span>
-            <span class="profile-pill-meta">${p.quotaShort}</span>
-          </button>
-        `;
-      }
-      html += `</div>`;
-    } else {
+  const activeProf = getProfile(agent.id, state.browseProfileByAgent[agent.id]);
+  if (agent.profiles.length > 1) {
+    html += `<div class="profile-cards-bar" role="tablist" aria-label="${agent.label} 的配置">`;
+    for (const p of agent.profiles) {
+      const sel = p.id === activeProf.id;
       html += `
-        <div class="single-profile-bar">
-          <span>${activeProf.name} · ${activeProf.kind}</span>
-          <span>${activeProf.quotaLabel}</span>
-        </div>
-      `;
-    }
-
-    const expanded = Boolean(state.expandedModels[`${agent.id}:${activeProf.id}`]);
-    const primaryList = activeProf.models.filter((m) => m.primary);
-    const hiddenList = activeProf.models.filter((m) => !m.primary);
-    const shown = expanded ? activeProf.models : primaryList;
-
-    html += `<div class="mid-list">`;
-    shown.forEach((m, idx) => {
-      html += renderModelRowHtml({
-        agent,
-        profile: activeProf,
-        model: m,
-        shortcut: !isRelayBrowsing() && idx < 4 && !m.blocked ? `⌘${idx + 1}` : null,
-      });
-    });
-    if (hiddenList.length > 0) {
-      html += `
-        <button type="button" class="show-more-btn" onclick="toggleExpandModels('${agent.id}:${activeProf.id}')">
-          ${expanded ? "收起其他模型" : `显示更多 (${hiddenList.length})`}
+        <button type="button" role="tab" aria-selected="${sel}" class="p-card ${sel ? "active" : ""}" onclick="selectProfileTab('${agent.id}', '${p.id}')">
+          <div class="p-card-top">
+            <span class="p-card-name">${escapeHtml(p.name)}</span>
+          </div>
+          <div class="p-card-sub">
+            <span>${escapeHtml(p.kind)}</span>
+            <span class="p-card-quota">${escapeHtml(p.quotaShort)}</span>
+          </div>
+          <span class="p-card-bar ${p.tone === "warn" ? "warn" : ""}"><span style="width:${p.quotaPct}%"></span></span>
         </button>
       `;
     }
     html += `</div>`;
   } else {
-    // 方案 B：按配置直接分组（一步到位同时换配置 + 模型）
-    html += `<div class="mid-list">`;
-    for (const p of agent.profiles) {
-      const expanded = Boolean(state.expandedModels[`${agent.id}:${p.id}`]);
-      const primaryList = p.models.filter((m) => m.primary);
-      const hiddenList = p.models.filter((m) => !m.primary);
-      const shown = expanded ? p.models : primaryList;
-      html += `
-        <div class="mid-section-head">
-          <span style="color:var(--l2);">${p.name}</span>
-          <span class="mid-section-badge"><span class="${p.tone === "warn" ? "dot-warn" : "dot-ok"}"></span>${p.quotaLabel}</span>
-        </div>
-      `;
-      for (const m of shown) {
-        html += renderModelRowHtml({ agent, profile: p, model: m });
-      }
-      if (hiddenList.length > 0) {
-        html += `
-          <button type="button" class="show-more-btn" onclick="toggleExpandModels('${agent.id}:${p.id}')">
-            ${expanded ? "收起" : `显示更多 (${hiddenList.length})`}
-          </button>
-        `;
-      }
-    }
-    html += `</div>`;
+    html += `
+      <div class="single-profile-strip">
+        <span>配置：${escapeHtml(activeProf.name)}（${escapeHtml(activeProf.kind)}）</span>
+        <span>${escapeHtml(activeProf.quotaLabel)}</span>
+      </div>
+    `;
   }
 
-  el.innerHTML = html;
-  restoreSearchFocus(hadFocus, selPos);
+  html += buildModelsScrollHtml(agent, activeProf);
+  return html;
+}
+
+/* ---- 方案 2 主体：中左配置专属列 + 中右模型专属列 ---- */
+function buildTrioUpperHtml() {
+  const q = state.search.trim().toLowerCase();
+  if (q) {
+    return `${buildSearchBarHtml()}${buildGlobalSearchHtml(q)}`;
+  }
+  if (state.railTab === "fav") {
+    return `${buildSearchBarHtml()}${buildFavListHtml()}`;
+  }
+  const agent = getAgent(state.railTab);
+  if (!agent || !agent.installed || agent.profiles.length === 0) {
+    return `${buildSearchBarHtml()}${buildEmptyAgentHtml(agent)}`;
+  }
+
+  const activeProf = getProfile(agent.id, state.browseProfileByAgent[agent.id]);
+  const profilesHtml = `
+    <div class="col-profiles">
+      <div class="col-profiles-head">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(agent.label)}</span>
+        <span style="font-size:10.5px;color:var(--l4);font-weight:400;">${agent.profiles.length} 配置</span>
+      </div>
+      <div class="col-profiles-list">
+        ${agent.profiles.map((p) => {
+          const sel = p.id === activeProf.id;
+          const isProjDef = state.projectDefaultProfileId === p.id;
+          return `
+            <button type="button" class="trio-p-item ${sel ? "active" : ""}" onclick="selectProfileTab('${agent.id}', '${p.id}')">
+              <div class="trio-p-row1">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.name)}</span>
+                ${sel ? `<span style="color:var(--accent-text);display:inline-flex;">${CHECK_SVG}</span>` : ""}
+              </div>
+              <div class="trio-p-row2">
+                <span>${escapeHtml(p.kind)}${isProjDef ? " · 默认" : ""}</span>
+                <span style="font-family:var(--font-mono);color:${p.tone === "warn" ? "var(--warn)" : "var(--l3)"};">${escapeHtml(p.quotaShort)}</span>
+              </div>
+              <div class="trio-p-track"><div class="trio-p-fill ${p.tone === "warn" ? "warn" : ""}" style="width:${p.quotaPct}%"></div></div>
+            </button>
+          `;
+        }).join("")}
+      </div>
+      <div class="col-profiles-foot">
+        <button type="button" class="col-profiles-add" onclick="showToast('将打开「连接」页为 ${agent.label} 添加新配置')">+ 管理配置</button>
+      </div>
+    </div>
+  `;
+
+  const modelsPaneHtml = `
+    <div class="col-models-pane">
+      ${buildSearchBarHtml()}
+      ${isRelayBrowsing() ? `<div class="relay-head-bar"><span>⇄ 跨家接力：${agent.label}</span><span style="font-size:11px;color:var(--l3);">底部确认交接</span></div>` : ""}
+      ${buildModelsScrollHtml(agent, activeProf)}
+    </div>
+  `;
+
+  return `<div class="trio-upper">${profilesHtml}${modelsPaneHtml}</div>`;
+}
+
+function buildModelsScrollHtml(agent, profile) {
+  const key = `${agent.id}:${profile.id}`;
+  const expanded = Boolean(state.expandedModels[key]);
+  const primaryList = profile.models.filter((m) => m.primary);
+  const hiddenList = profile.models.filter((m) => !m.primary);
+  const shown = expanded ? profile.models : primaryList;
+
+  let html = `<div class="scroll-list">`;
+  shown.forEach((m, idx) => {
+    html += renderModelRowHtml({
+      agent, profile, model: m,
+      shortcut: !isRelayBrowsing() && idx < 4 && !m.blocked ? `⌘${idx + 1}` : null,
+    });
+  });
+  if (hiddenList.length > 0) {
+    html += `
+      <button type="button" class="show-more-btn" onclick="toggleExpandModels('${key}')">
+        ${expanded ? "收起其他模型" : `显示更多 (${hiddenList.length})`}
+      </button>
+    `;
+  }
+  html += `</div>`;
+  return html;
+}
+
+function buildGlobalSearchHtml(q) {
+  const hits = [];
+  for (const a of AGENTS) {
+    for (const p of a.profiles) {
+      for (const m of p.models) {
+        const hay = `${a.label} ${p.name} ${m.label} ${m.id} ${m.alias} ${m.caps}`.toLowerCase();
+        if (hay.includes(q)) hits.push({ a, p, m });
+      }
+    }
+  }
+  let html = `<div class="scroll-list"><div class="section-head"><span>全库直搜</span><span>${hits.length} 项</span></div>`;
+  if (!hits.length) {
+    html += `<div class="empty-box"><p>没找到匹配「${escapeHtml(state.search)}」的模型或配置。</p></div>`;
+  } else {
+    for (const { a, p, m } of hits) {
+      html += renderModelRowHtml({ agent: a, profile: p, model: m, subOverride: `${a.label} · ${p.name}${m.caps ? ` · ${m.caps}` : ""}` });
+    }
+  }
+  html += `</div>`;
+  return html;
+}
+
+function buildFavListHtml() {
+  let html = `<div class="scroll-list">`;
+  html += `<div class="section-head"><span>已收藏搭配</span><span>一键换四样</span></div>`;
+  if (!state.favorites.length) {
+    html += `<div class="empty-box"><p>在任意模型行点亮 ☆ 即可收藏，用 ⌘1–⌘4 秒切整套「Agent + 配置 + 模型 + 思考档」。</p></div>`;
+  } else {
+    state.favorites.forEach((f, idx) => {
+      const a = getAgent(f.agentId);
+      const p = getProfile(f.agentId, f.profileId);
+      const m = getModel(f.agentId, f.profileId, f.modelId);
+      if (!a || !p || !m) return;
+      const eff = f.effort ? ` · ${EFFORT_EN[f.effort] || f.effort}` : "";
+      html += renderModelRowHtml({
+        agent: a, profile: p, model: m,
+        subOverride: `${p.name}${eff}`,
+        shortcut: idx < 4 ? `⌘${idx + 1}` : null,
+        comboEffort: f.effort,
+      });
+    });
+  }
+  html += `<div class="section-head" style="margin-top:6px;"><span>最近在 Ccode 用过</span><span>历史搭配</span></div>`;
+  for (const c of state.recentCombos) {
+    const a = getAgent(c.agentId);
+    const p = getProfile(c.agentId, c.profileId);
+    const m = getModel(c.agentId, c.profileId, c.modelId);
+    if (!a || !p || !m) continue;
+    const eff = c.effort ? ` · ${EFFORT_EN[c.effort] || c.effort}` : "";
+    html += renderModelRowHtml({
+      agent: a, profile: p, model: m,
+      subOverride: `${a.label} · ${p.name}${eff}`,
+      comboEffort: c.effort,
+    });
+  }
+  html += `</div>`;
+  return html;
+}
+
+function buildEmptyAgentHtml(agent) {
+  return `
+    <div class="scroll-list">
+      <div class="empty-box">
+        <div style="display:flex;align-items:center;gap:8px;font-weight:600;color:var(--l1);">
+          ${agentSvg(agent.id, 18)}<span>${agent.label}</span>
+        </div>
+        <p>${!agent.installed
+          ? `本机未检测到 ${agent.label}。安装完成后回到这里即可一键启用。`
+          : `${agent.label} 还没有可用配置。去「连接」页添加官方登录或中转 API。`}</p>
+        <button type="button" class="ghost-cta" onclick="showToast('将打开「连接」页配置 ${agent.label}')">
+          ${!agent.installed ? "查看安装引导 →" : "去「连接」页添加配置 →"}
+        </button>
+      </div>
+    </div>
+  `;
 }
 
 function renderModelRowHtml({ agent, profile, model, subOverride = null, shortcut = null, comboEffort = null }) {
   const relayMode = isRelayBrowsing();
-  const isCommitted =
+  const isActive =
     state.active.agentId === agent.id &&
     state.active.profileId === profile.id &&
     state.active.modelId === model.id;
   const isSel = relayMode
     ? (state.relayDraft.agentId === agent.id && state.relayDraft.profileId === profile.id && state.relayDraft.modelId === model.id)
-    : (isCommitted || (state.inspectTarget.agentId === agent.id && state.inspectTarget.profileId === profile.id && state.inspectTarget.modelId === model.id));
+    : (isActive || (state.inspect.agentId === agent.id && state.inspect.profileId === profile.id && state.inspect.modelId === model.id));
 
   const starred = isFav(agent.id, profile.id, model.id);
   const noVisionWarn = state.withImage && model.vision === false && !model.blocked;
-  const sub = model.blocked
-    ? model.blocked
-    : (subOverride || [model.alias, model.caps].filter(Boolean).join(" · "));
-
+  const sub = model.blocked ? model.blocked : (subOverride || [model.alias, model.caps].filter(Boolean).join(" · "));
   const clickCall = model.blocked
     ? ""
     : `selectModel('${agent.id}', '${profile.id}', '${model.id}', ${comboEffort !== null ? `'${comboEffort}'` : "null"})`;
 
   return `
-    <div class="model-row ${isSel ? "selected" : ""} ${model.blocked ? "blocked" : ""}" role="button" tabindex="${model.blocked ? -1 : 0}" onclick="${clickCall}" title="${escapeAttr(model.blocked || `${agent.label} · ${profile.name} · ${model.label}`)}">
+    <div class="model-row ${isSel ? "selected" : ""} ${model.blocked ? "blocked" : ""}" role="button" tabindex="${model.blocked ? -1 : 0}" onclick="${clickCall}">
       <span class="model-row-icon">${agentSvg(agent.id, 16)}</span>
       <span class="model-row-main">
-        <span class="model-row-title">${escapeHtml(model.label)}${isCommitted && !relayMode ? `<span style="width:5px;height:5px;border-radius:999px;background:var(--accent);flex:none;" title="当前生效"></span>` : ""}</span>
+        <span class="model-row-title">${escapeHtml(model.label)}</span>
         ${sub ? `<span class="model-row-sub">${escapeHtml(sub)}</span>` : ""}
       </span>
       <span class="model-row-right">
         ${noVisionWarn ? `<span class="vision-warn">看不了图</span>` : ""}
         ${!model.blocked ? `
-          <button type="button" class="star-btn ${starred ? "starred" : ""}" title="${starred ? "取消收藏" : "收藏到左栏 ★ 常用搭配"}" onclick="event.stopPropagation(); toggleFav('${agent.id}', '${profile.id}', '${model.id}')">
+          <button type="button" class="star-btn ${starred ? "starred" : ""}" title="${starred ? "取消收藏" : "收藏到 ★ 常用搭配"}" onclick="event.stopPropagation(); toggleFav('${agent.id}', '${profile.id}', '${model.id}')">
             ${starred ? STAR_SOLID : STAR_OUTLINE}
           </button>
         ` : ""}
         ${shortcut ? `<span class="kbd-cap">${shortcut}</span>` : ""}
+        <span class="check-slot">${isSel ? CHECK_SVG : ""}</span>
       </span>
     </div>
   `;
 }
 
-function renderRight() {
-  const el = document.getElementById("colRight");
-
-  // 1) 未安装/未配置 Agent 的空右栏
+/* ============================================================================
+   6. 底部固定底舱：星光尘轨 / 折射石英自动晶柱 / 对话中跨家接力翻转舱
+   ============================================================================ */
+function buildBottomDockHtml(wideMode) {
+  // 空 Agent 不显示无意义的滑块
   if (state.railTab !== "fav") {
     const ra = getAgent(state.railTab);
-    if (ra && (!ra.installed || ra.profiles.length === 0)) {
-      el.innerHTML = `
-        <div class="right-head">
-          <span class="right-head-title">详情</span>
-          <span class="right-head-meta">${ra.runtimeMode}</span>
-        </div>
-        <div class="right-body">
-          <p class="quartz-note" style="padding:8px 6px;">配置完成后，这里会显示该模型的思考强度档位、余量与运行通道。</p>
-        </div>
-      `;
-      return;
-    }
+    if (ra && (!ra.installed || ra.profiles.length === 0)) return "";
   }
 
-  // 2) 对话中 + 点了左栏别家 Agent → 右栏变身「跨家接力交接面板」
+  // 对话中浏览别家 Agent → 底舱原地翻转为「跨家接力交接舱」
   if (isRelayBrowsing()) {
     const a = getAgent(state.railTab);
     if (state.relayDraft.agentId !== a.id) {
       const p0 = a.profiles[0];
-      const m0 = p0.models[0];
-      state.relayDraft = {
-        agentId: a.id,
-        profileId: p0.id,
-        modelId: m0.id,
-        mode: a.priorRelay ? "resume" : "new",
-      };
+      state.relayDraft = { agentId: a.id, profileId: p0.id, modelId: p0.models[0].id, mode: a.priorRelay ? "resume" : "new" };
     }
     const p = getProfile(state.relayDraft.agentId, state.relayDraft.profileId);
     const m = getModel(state.relayDraft.agentId, state.relayDraft.profileId, state.relayDraft.modelId);
-    el.innerHTML = `
-      <div class="right-head">
-        <span class="right-head-title">跨家接力</span>
-        <span class="right-head-meta">下一句生效</span>
-      </div>
-      <div class="relay-panel">
-        <div class="relay-target-card">
-          <div class="relay-target-top">${agentSvg(a.id, 15)}<span>${escapeHtml(m.label)}</span></div>
-          <div class="relay-target-sub">${escapeHtml(p.name)} · ${escapeHtml(p.quotaShort)}</div>
+    return `
+      <div class="bottom-dock">
+        <div class="dock-head">
+          <span class="dock-title">${agentSvg(a.id, 14)}<span>下一句交给 ${escapeHtml(a.label)} · ${escapeHtml(m.label)}</span></span>
+          <span class="dock-context-chip">${escapeHtml(p.name)}</span>
         </div>
-
-        <div style="display:flex;flex-direction:column;gap:4px;">
-          <div style="font-size:11px;color:var(--l4);padding:2px 4px;">怎么接</div>
-          ${a.priorRelay ? `
-            <button type="button" class="relay-opt ${state.relayDraft.mode === "resume" ? "active" : ""}" onclick="setRelayMode('resume')">
-              <span class="relay-opt-title"><span>接回上次那段</span>${state.relayDraft.mode === "resume" ? CHECK_SVG : ""}</span>
-              <span class="relay-opt-desc">这段对话之前用过 ${a.label}，接着它上次记忆继续</span>
-            </button>
-          ` : ""}
-          <button type="button" class="relay-opt ${state.relayDraft.mode === "new" ? "active" : ""}" onclick="setRelayMode('new')">
-            <span class="relay-opt-title"><span>带摘要新开一段</span>${state.relayDraft.mode === "new" ? CHECK_SVG : ""}</span>
-            <span class="relay-opt-desc">Mesa 自动整理当前进展与结论交给 ${a.label}</span>
-          </button>
+        <div class="relay-dock-row">
+          <div class="relay-mode-seg">
+            ${a.priorRelay ? `<button type="button" class="${state.relayDraft.mode === "resume" ? "active" : ""}" onclick="setRelayMode('resume')">接回上次那段</button>` : ""}
+            <button type="button" class="${state.relayDraft.mode === "new" ? "active" : ""}" onclick="setRelayMode('new')">带摘要新开一段</button>
+          </div>
+          <button type="button" class="relay-go-btn" onclick="commitRelay()">确认接力 →</button>
         </div>
-
-        <button type="button" class="relay-commit-btn" onclick="commitRelay()">下一句交给 ${a.label}</button>
       </div>
     `;
-    return;
   }
 
-  // 3) 正常模式（开聊前 / 对话中查看当前 Agent）
-  // 始终对齐当前正在浏览的 inspectTarget（切左栏或换配置时左右列实时一致）
-  const tgt = state.railTab === "fav" ? state.active : state.inspectTarget;
+  // 正常态：底部始终保留 Mesa 招牌星光尘轨（或自动晶柱）
+  const tgt = state.railTab === "fav" ? state.active : state.inspect;
   const agent = getAgent(tgt.agentId) || getAgent(state.active.agentId);
   const profile = getProfile(agent.id, tgt.profileId);
   const model = getModel(agent.id, profile.id, tgt.modelId);
@@ -2651,244 +2107,150 @@ function renderRight() {
     agent.id === state.active.agentId &&
     profile.id === state.active.profileId &&
     model.id === state.active.modelId;
-  const shownEffort = isSameAsActive ? state.active.effort : (model.defaultEffort || "");
+  const curEffort = isSameAsActive ? state.active.effort : (model.defaultEffort || "");
+  const isProjDefault = state.projectDefaultProfileId === profile.id;
 
-  // 右栏子屏：快速切换同家配置
-  if (state.rightSubView === "profile") {
-    const isProjDefault = state.projectDefaultProfileId === profile.id;
-    el.innerHTML = `
-      <button type="button" class="sub-back-btn" onclick="setRightSubView('main')">
-        ${CHEVRON_L}<span>${agent.label} 的配置通道</span>
-      </button>
-      <div class="right-body" style="gap:4px;">
-        ${agent.profiles.map((p) => {
-          const sel = p.id === profile.id;
-          return `
-            <button type="button" class="relay-opt ${sel ? "active" : ""}" onclick="switchSameAgentProfile('${agent.id}', '${p.id}')">
-              <span class="relay-opt-title">
-                <span style="display:inline-flex;align-items:center;gap:6px;"><span class="${p.tone === "warn" ? "dot-warn" : "dot-ok"}"></span>${escapeHtml(p.name)}</span>
-                ${sel ? CHECK_SVG : ""}
-              </span>
-              <span class="relay-opt-desc">${escapeHtml(p.kind)} · ${escapeHtml(p.quotaLabel)}</span>
-            </button>
-          `;
-        }).join("")}
-        ${state.stage === "runtime" ? `<p class="quartz-note" style="padding:4px 6px;">对话中换同家配置会暂停并重开接回原对话，聊过的内容不会丢。</p>` : ""}
-      </div>
-      <div class="right-footer">
-        <button type="button" class="right-nav-card" onclick="toggleProjectDefault('${profile.id}')">
-          <div>
-            <div class="right-nav-k">项目默认</div>
-            <div class="right-nav-v" style="font-size:12px;">${isProjDefault ? "✓ 已是「Ccode」默认" : "设为「Ccode」默认"}</div>
-          </div>
-        </button>
-        <button type="button" class="right-nav-card" onclick="showToast('将打开「连接」页管理 ${agent.label} 的全部配置')">
-          <div class="right-nav-v" style="font-size:12px;color:var(--l2);">去「连接」页管理</div>
-          <span style="color:var(--l4)">${CHEVRON_R}</span>
-        </button>
-      </div>
-    `;
-    return;
-  }
+  const metaFooter = `
+    <div class="dock-meta-row">
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">经「${escapeHtml(profile.name)}」· ${escapeHtml(profile.quotaLabel)}</span>
+      <span class="dock-meta-actions">
+        <button type="button" class="dock-mini-btn ${isProjDefault ? "pinned" : ""}" onclick="toggleProjectDefault('${profile.id}')">${isProjDefault ? "✓ 项目默认" : "设为项目默认"}</button>
+        <button type="button" class="dock-mini-btn" onclick="showToast('已切到终端模式打开')">切终端</button>
+      </span>
+    </div>
+  `;
 
-  // 右栏子屏：运行模式说明与终端切出
-  if (state.rightSubView === "runtime") {
-    el.innerHTML = `
-      <button type="button" class="sub-back-btn" onclick="setRightSubView('main')">
-        ${CHEVRON_L}<span>运行与切换方式</span>
-      </button>
-      <div class="right-body" style="gap:10px;padding:12px;">
-        <div style="font-size:12.5px;color:var(--l1);font-weight:500;">${agent.runtimeMode}</div>
-        <p class="quartz-note">当前走 Mesa 原生聊天协议：模型与思考强度支持会话内热切，无需重启 CLI 进程。</p>
-        <button type="button" class="ghost-cta" onclick="showToast('已切换为终端视图打开当前对话')">改用终端模式打开</button>
-      </div>
-    `;
-    return;
-  }
-
-  // 右栏主屏：思考强度 + 底部配置通道 / 运行方式
-  const shortCaps = model.caps ? model.caps.split(" · ").slice(0, 2).join(" · ") : profile.quotaShort;
-  let effortHtml = "";
-
+  // 自动模型：折射石英晶柱（等高承接，切模型不跳动）
   if (!model.efforts || model.efforts.length === 0) {
-    effortHtml = `
-      <div class="quartz-box">
-        <div class="quartz-bar">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span>自动分配</span>
+    return `
+      <div class="bottom-dock">
+        <div class="dock-head">
+          <span class="dock-title">${effortMarkSvg(null)}<span>思考强度</span>${wideMode ? `<span class="dock-context-chip">· ${escapeHtml(model.label)}</span>` : ""}</span>
+          <span class="dock-value" style="color:var(--l3);">自动</span>
         </div>
-        <p class="quartz-note">当前模型自动决定思考深度，无需手动调档。</p>
-      </div>
-    `;
-  } else if (state.effortUi === "list") {
-    const levels = model.efforts;
-    const curEff = shownEffort || model.defaultEffort;
-    effortHtml = `<div class="effort-list">`;
-    for (const lv of levels) {
-      const sel = lv === curEff;
-      const isDef = lv === model.defaultEffort;
-      effortHtml += `
-        <button type="button" class="effort-row ${sel ? "selected" : ""}" onclick="selectEffort('${lv}')">
-          <span>${EFFORT_LABELS[lv] || lv}</span>
-          <span style="display:inline-flex;align-items:center;gap:6px;">
-            ${isDef && !sel ? `<span class="effort-default-tag">默认</span>` : ""}
-            ${sel ? `<span class="effort-check effort-tone" data-tone="${effortToneOf(lv)}">${CHECK_SVG}</span>` : ""}
-          </span>
-        </button>
-      `;
-    }
-    effortHtml += `</div>`;
-  } else {
-    // Mesa 招牌星尘光轨滑块
-    const choices = ["", ...model.efforts];
-    window.__stardustChoices = choices;
-    const curVal = shownEffort || "";
-    const idx = Math.max(0, choices.indexOf(curVal));
-    const last = choices.length - 1;
-    const pct = last > 0 ? (idx / last) * 100 : 0;
-    const tone = effortToneOf(curVal);
-    const starN = tone === "extra" ? 18 : tone === "high" ? 13 : tone === "medium" ? 9 : tone === "low" ? 6 : 3;
-    const fillW = idx <= 0 ? "24px" : idx >= last ? "100%" : `calc(${pct}% + 10px)`;
-    const thumbL = idx <= 0 ? "12px" : idx >= last ? "calc(100% - 12px)" : `${pct}%`;
-
-    const starsSvg = STARDUST_STARS.slice(0, starN).map(([x, y, cross], i) => {
-      const dur = (1.9 + (i % 4) * 0.45).toFixed(2);
-      const del = ((i % 6) * 0.25).toFixed(2);
-      return cross
-        ? `<g class="stardust-star" style="animation-duration:${dur}s;animation-delay:${del}s"><rect x="${x - 2}" y="${y}" width="5" height="1" fill="#fff"/><rect x="${x}" y="${y - 2}" width="1" height="5" fill="#fff"/></g>`
-        : `<rect class="stardust-star" style="animation-duration:${dur}s;animation-delay:${del}s" x="${x}" y="${y}" width="1.6" height="1.6" rx="0.5" fill="#fff" fill-opacity="0.85"/>`;
-    }).join("");
-
-    effortHtml = `
-      <div class="stardust-box">
-        <div class="stardust-val-row">
-          <span style="color:var(--l3);">当前档位</span>
-          <span class="effort-tone" data-tone="${tone}" style="font-weight:600;">${EFFORT_LABELS[curVal] || curVal}</span>
+        <div class="quartz-bar" role="img" aria-label="思考强度：自动分配">
+          <span class="quartz-facets"></span>
+          <span class="quartz-glint"></span>
+          <span class="quartz-lock">${LOCK_SVG}</span>
         </div>
-        <div class="stardust-track" data-tone="${tone}">
-          <div class="stardust-clip">
-            <div class="stardust-fill" style="width:${fillW}">
-              <svg class="stardust-stars" viewBox="0 0 240 22" preserveAspectRatio="none">${starsSvg}</svg>
-            </div>
-          </div>
-          <span class="stardust-thumb" style="left:${thumbL}"></span>
-          <input class="stardust-range" type="range" min="0" max="${last}" step="1" value="${idx}" oninput="selectEffortByIdx(this.value)" />
-        </div>
-        <div class="stardust-labels">
-          ${choices.map((c, i) => `
-            <button type="button" class="${i === idx ? "active" : ""}" onclick="selectEffort('${c}')">${c === "" ? "默认" : c === "xhigh" ? "XHigh" : (EFFORT_LABELS[c] || c)}</button>
-          `).join("")}
-        </div>
+        <p class="quartz-note">当前模型自动分配思考深度，无需手动调档</p>
+        ${metaFooter}
       </div>
     `;
   }
 
-  el.innerHTML = `
-    <div class="right-head">
-      <span class="right-head-title">思考强度</span>
-      <span class="right-head-meta" title="${escapeAttr(model.caps || "")}">${escapeHtml(shortCaps)}</span>
-    </div>
-    <div class="right-body">
-      ${effortHtml}
-    </div>
-    <div class="right-footer">
-      <button type="button" class="right-nav-card" onclick="setRightSubView('profile')" title="切换同家其他配置或设为项目默认">
-        <div style="min-width:0;flex:1;">
-          <div class="right-nav-k"><span>配置通道</span><span>· ${escapeHtml(profile.kind)}</span></div>
-          <div class="right-nav-v">${escapeHtml(profile.name)}</div>
-          <div class="quota-bar-track"><div class="quota-bar-fill ${profile.tone === "warn" ? "warn" : ""}" style="width:${profile.quotaPct}%"></div></div>
+  // 手动模型：原汁原味 Mesa 随档变色星光尘轨
+  const choices = ["", ...model.efforts];
+  window.__stardustChoices = choices;
+  const idx = Math.max(0, choices.indexOf(curEffort));
+  const last = choices.length - 1;
+  const pct = (i) => (last > 0 ? (i / last) * 100 : 0);
+  const ratio = pct(idx);
+  const tone = effortToneOf(curEffort);
+  const depth = effortDepthOf(curEffort, model.efforts);
+  const fillWidth = idx <= 0 ? "26px" : idx >= last ? "100%" : `calc(${ratio}% + 10px)`;
+  const thumbLeft = idx <= 0 ? "13px" : idx >= last ? "calc(100% - 13px)" : `${ratio}%`;
+  const starCount = tone === "extra" ? 26 : tone === "high" ? 19 : tone === "medium" ? 13 : tone === "low" ? 8 : 4;
+
+  const starsSvg = STARDUST_CLUSTERS.slice(0, starCount).map(([x, y, isCross], i) => {
+    const dur = (2.0 + (i % 5) * 0.42).toFixed(2);
+    const del = ((i % 7) * 0.3).toFixed(2);
+    return isCross
+      ? `<g class="stardust-star" style="animation-duration:${dur}s;animation-delay:${del}s"><rect x="${x - 2}" y="${y}" width="5" height="1" fill="#fff" fill-opacity="0.94"/><rect x="${x}" y="${y - 2}" width="1" height="5" fill="#fff" fill-opacity="0.94"/></g>`
+      : `<rect class="stardust-star" style="animation-duration:${dur}s;animation-delay:${del}s" x="${x}" y="${y}" width="1.6" height="1.6" rx="0.5" fill="#fff" fill-opacity="0.8"/>`;
+  }).join("");
+
+  return `
+    <div class="bottom-dock">
+      <div class="dock-head">
+        <span class="dock-title">${effortMarkSvg(depth)}<span>思考强度</span>${wideMode ? `<span class="dock-context-chip">· ${escapeHtml(model.label)}</span>` : ""}</span>
+        <span class="dock-value effort-tone" data-tone="${tone}">${EFFORT_EN[curEffort] || curEffort}</span>
+      </div>
+      <div class="stardust-slider" data-tone="${tone}">
+        <div class="stardust-clip">
+          <div class="stardust-fill" style="width:${fillWidth}">
+            <span class="stardust-sheen"></span>
+            <svg class="stardust-constellation" viewBox="0 0 280 22" preserveAspectRatio="none">${starsSvg}</svg>
+          </div>
         </div>
-        <span style="color:var(--l4);flex:none;">${CHEVRON_R}</span>
-      </button>
-      <button type="button" class="right-nav-card" onclick="setRightSubView('runtime')">
-        <div style="min-width:0;flex:1;">
-          <div class="right-nav-k">运行方式</div>
-          <div class="right-nav-v" style="font-size:12px;color:var(--l2);">${escapeHtml(agent.runtimeMode)}</div>
-        </div>
-        <span style="color:var(--l4);flex:none;">${CHEVRON_R}</span>
-      </button>
+        <div class="stardust-ticks">${choices.map(() => `<span class="stardust-tick"></span>`).join("")}</div>
+        <span class="stardust-thumb" style="left:${thumbLeft}"></span>
+        <input class="stardust-range" type="range" min="0" max="${last}" step="1" value="${idx}" aria-label="思考强度" oninput="selectEffortByIdx(this.value)" />
+      </div>
+      <div class="stardust-scale">
+        ${choices.map((c, i) => `
+          <button type="button" class="${i === idx ? "active" : ""}" style="left:${pct(i)}%" onclick="selectEffort('${c}')">${EFFORT_LABELS[c] || c}</button>
+        `).join("")}
+      </div>
+      ${metaFooter}
     </div>
   `;
 }
 
-/* ============================================================================
-   7. 现状单栏菜单对照渲染（让用户 1 秒体感点击路径差异）
-   ============================================================================ */
-function renderLegacyPopover() {
-  const el = document.getElementById("legacyPopover");
+/* ---- 现状单栏对照 ---- */
+function buildLegacyHtml() {
   const a = getAgent(state.active.agentId);
   const p = getProfile(state.active.agentId, state.active.profileId);
 
   if (state.legacySubView === "who") {
-    el.innerHTML = `
-      <button type="button" class="effort-row" style="height:30px;color:var(--l3);" onclick="state.legacySubView='main';renderAll()">
+    return `
+      <button type="button" class="model-row" style="height:30px;padding:0 8px;color:var(--l3);" onclick="state.legacySubView='main';renderAll()">
         <span style="display:inline-flex;align-items:center;gap:4px;">${CHEVRON_L} 模型</span>
-        <span class="legacy-badge">现状 · 二级屏</span>
+        <span class="legacy-badge" style="margin-left:auto;">现状 · 二级屏</span>
       </button>
       <div style="height:1px;background:var(--pop-sep);margin:4px 6px;"></div>
-      <div class="mid-section-head"><span>Agent（两列网格）</span></div>
+      <div class="section-head"><span>Agent（两列网格）</span></div>
       <div class="legacy-grid">
         ${AGENTS.slice(0, 8).map((ag) => `
-          <button type="button" class="effort-row ${ag.id === a.id ? "selected" : ""}" style="height:30px;justify-content:flex-start;gap:6px;background:${ag.id === a.id ? "var(--row-sel)" : ""}" onclick="selectLegacyAgent('${ag.id}')">
-            ${agentSvg(ag.id, 14)}
-            <span style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${ag.label}</span>
+          <button type="button" class="model-row ${ag.id === a.id ? "selected" : ""}" style="height:30px;padding:0 8px;margin:0;" onclick="selectLegacyAgent('${ag.id}')">
+            ${agentSvg(ag.id, 14)}<span style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${ag.label}</span>
           </button>
         `).join("")}
       </div>
       <div style="height:1px;background:var(--pop-sep);margin:6px;"></div>
-      <div class="mid-section-head"><span>配置（选完才能返回看模型）</span></div>
+      <div class="section-head"><span>配置（选完才能返回看模型）</span></div>
       ${a.profiles.map((pr) => `
-        <button type="button" class="effort-row ${pr.id === p.id ? "selected" : ""}" onclick="selectLegacyProfile('${pr.id}')">
-          <span style="font-size:12.5px;">${pr.name}</span>
+        <button type="button" class="model-row ${pr.id === p.id ? "selected" : ""}" style="height:32px;padding:0 9px;" onclick="selectLegacyProfile('${pr.id}')">
+          <span style="font-size:12.5px;flex:1;">${pr.name}</span>
           <span style="font-size:11px;color:var(--l4);">${pr.quotaShort}</span>
         </button>
       `).join("")}
     `;
-    return;
   }
 
-  el.innerHTML = `
+  return `
     <button type="button" class="legacy-who-btn" onclick="state.legacySubView='who';renderAll()">
       ${agentSvg(a.id, 15)}
       <span style="font-weight:500;">${a.label}</span>
       <span style="font-size:11.5px;color:var(--l3);">${p.name}</span>
       <span style="margin-left:auto;display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--l4);">${state.stage === "runtime" ? "换配置" : "换"} ${CHEVRON_R}</span>
     </button>
-    <div class="mid-section-head"><span>模型（单栏）</span><span class="legacy-badge">现状对比</span></div>
-    <div style="max-height:190px;overflow-y:auto;">
+    <div class="section-head"><span>模型（单栏）</span><span class="legacy-badge">现状对比</span></div>
+    <div style="max-height:175px;overflow-y:auto;">
       ${p.models.filter((m) => m.primary).map((m) => `
-        <button type="button" class="effort-row ${m.id === state.active.modelId ? "selected" : ""}" style="background:${m.id === state.active.modelId ? "var(--row-sel)" : ""}" onclick="selectModel('${a.id}','${p.id}','${m.id}',null)">
-          <span style="font-size:12.5px;">${m.label}</span>
-          ${m.id === state.active.modelId ? CHECK_SVG : ""}
-        </button>
+        <div class="model-row ${m.id === state.active.modelId ? "selected" : ""}" role="button" onclick="selectModel('${a.id}','${p.id}','${m.id}',null)">
+          <span style="font-size:12.5px;flex:1;">${m.label}</span>
+          <span class="check-slot">${m.id === state.active.modelId ? CHECK_SVG : ""}</span>
+        </div>
       `).join("")}
     </div>
-    <div style="height:1px;background:var(--pop-sep);margin:6px;"></div>
-    <div style="padding:4px 8px;font-size:11.5px;color:var(--l4);">
-      现状痛点：换 Agent、换配置、看模型、跨家接力分散在 3 层子屏里来回点「返回」，且不能搜索、不能收藏整套搭配。
-    </div>
+    ${buildBottomDockHtml(false)}
   `;
 }
 
 /* ============================================================================
-   8. 交互动作处理
+   7. 交互动作
    ============================================================================ */
 function togglePicker() {
   state.pickerOpen = !state.pickerOpen;
-  if (state.pickerOpen) {
-    state.permOpen = false;
-    state.rightSubView = "main";
-    state.legacySubView = "main";
-  }
+  if (state.pickerOpen) { state.permOpen = false; state.legacySubView = "main"; }
   renderAll();
 }
-
 function togglePermMenu() {
   state.permOpen = !state.permOpen;
   if (state.permOpen) state.pickerOpen = false;
   renderAll();
 }
-
 function selectPermission(id) {
   const prev = state.permission;
   state.permission = id;
@@ -2897,75 +2259,49 @@ function selectPermission(id) {
   if (id === "full" && prev !== "full") {
     const box = document.getElementById("composerBox");
     const btn = document.getElementById("permTrigger");
-    box.classList.add("flash-full");
-    btn.classList.add("perm-flash");
-    setTimeout(() => {
-      box.classList.remove("flash-full");
-      btn.classList.remove("perm-flash");
-    }, 1100);
+    box.classList.add("flash-full"); btn.classList.add("perm-flash");
+    setTimeout(() => { box.classList.remove("flash-full"); btn.classList.remove("perm-flash"); }, 1100);
   }
-  const label = PERMISSION_TIERS.find((t) => t.id === id)?.label;
-  showToast(`已切换权限：${label}`);
+  showToast(`已切换权限：${PERMISSION_TIERS.find((t) => t.id === id)?.label}`);
 }
 
 function selectRailTab(tabId) {
   state.railTab = tabId;
   state.search = "";
-  state.rightSubView = "main";
   if (tabId === "fav") {
-    state.inspectTarget = {
-      agentId: state.active.agentId,
-      profileId: state.active.profileId,
-      modelId: state.active.modelId,
-    };
+    state.inspect = { ...state.active };
   } else {
     const a = getAgent(tabId);
     if (a && a.profiles.length > 0) {
       const pid = state.browseProfileByAgent[tabId] || a.profiles[0].id;
       const p = getProfile(tabId, pid);
-      const mid =
-        tabId === state.active.agentId && p.id === state.active.profileId
-          ? state.active.modelId
-          : (p.models.find((m) => !m.blocked)?.id || p.models[0].id);
-      state.inspectTarget = { agentId: tabId, profileId: p.id, modelId: mid };
+      const mid = (tabId === state.active.agentId && p.id === state.active.profileId)
+        ? state.active.modelId
+        : (p.models.find((m) => !m.blocked)?.id || p.models[0].id);
+      state.inspect = { agentId: tabId, profileId: p.id, modelId: mid };
     }
   }
   renderAll();
 }
-
-function toggleMoreAgents() {
-  state.showMoreAgents = !state.showMoreAgents;
-  renderAll();
-}
+function toggleMoreAgents() { state.showMoreAgents = !state.showMoreAgents; renderAll(); }
 
 function selectProfileTab(agentId, profileId) {
   state.browseProfileByAgent[agentId] = profileId;
   const p = getProfile(agentId, profileId);
   if (!p || !p.models.length) { renderAll(); return; }
   const firstModel = p.models.find((m) => !m.blocked) || p.models[0];
-  state.inspectTarget = { agentId, profileId, modelId: firstModel.id };
+  state.inspect = { agentId, profileId, modelId: firstModel.id };
 
   if (isRelayBrowsing()) {
     state.relayDraft.agentId = agentId;
     state.relayDraft.profileId = profileId;
     state.relayDraft.modelId = firstModel.id;
   } else if (state.stage === "launch") {
-    state.active.agentId = agentId;
-    state.active.profileId = profileId;
-    state.active.modelId = firstModel.id;
-    state.active.effort = firstModel.defaultEffort || "";
+    state.active = { agentId, profileId, modelId: firstModel.id, effort: firstModel.defaultEffort || "" };
   } else if (agentId === state.active.agentId && profileId !== state.active.profileId) {
-    state.active.profileId = profileId;
-    state.active.modelId = firstModel.id;
-    state.active.effort = firstModel.defaultEffort || "";
+    state.active = { agentId, profileId, modelId: firstModel.id, effort: firstModel.defaultEffort || "" };
     showToast(`已换到「${p.name}」（对话中将重开接回原对话，内容不丢）`);
   }
-  renderAll();
-}
-
-function switchSameAgentProfile(agentId, profileId) {
-  selectProfileTab(agentId, profileId);
-  state.rightSubView = "main";
   renderAll();
 }
 
@@ -2973,17 +2309,11 @@ function selectModel(agentId, profileId, modelId, comboEffort) {
   const m = getModel(agentId, profileId, modelId);
   if (!m || m.blocked) return;
 
-  // 如果是在「对话中」选了别家 Agent → 更新接力草稿（在右栏点确认或直接预览）
   if (state.stage === "runtime" && agentId !== state.active.agentId) {
     const a = getAgent(agentId);
     state.railTab = agentId;
     state.browseProfileByAgent[agentId] = profileId;
-    state.relayDraft = {
-      agentId,
-      profileId,
-      modelId,
-      mode: a.priorRelay ? "resume" : "new",
-    };
+    state.relayDraft = { agentId, profileId, modelId, mode: a.priorRelay ? "resume" : "new" };
     state.search = "";
     renderAll();
     return;
@@ -2993,38 +2323,30 @@ function selectModel(agentId, profileId, modelId, comboEffort) {
   state.active.agentId = agentId;
   state.active.profileId = profileId;
   state.active.modelId = modelId;
-  state.inspectTarget = { agentId, profileId, modelId };
+  state.inspect = { agentId, profileId, modelId };
   state.browseProfileByAgent[agentId] = profileId;
 
-  if (comboEffort !== null) {
-    state.active.effort = comboEffort;
-  } else if (m.efforts.length === 0) {
-    state.active.effort = "";
-  } else if (!m.efforts.includes(state.active.effort)) {
-    state.active.effort = m.defaultEffort || m.efforts[0];
-  }
+  if (comboEffort !== null) state.active.effort = comboEffort;
+  else if (!m.efforts.length) state.active.effort = "";
+  else if (!m.efforts.includes(state.active.effort)) state.active.effort = m.defaultEffort || m.efforts[0];
 
   if (state.stage === "runtime" && prevProfile !== profileId) {
-    const p = getProfile(agentId, profileId);
-    showToast(`已换配置「${p.name}」· ${m.label}（重开接回原对话）`);
+    showToast(`已换配置「${getProfile(agentId, profileId).name}」· ${m.label}`);
   } else if (state.railTab === "fav" || state.search.trim()) {
     showToast(`已切换：${getAgent(agentId).label} · ${m.label}`);
   }
-  state.rightSubView = "main";
   renderAll();
 }
 
 function selectEffort(lv) {
-  // 若正在开聊前浏览别家，直接调右栏思考档时一并切过去，省一次点选
   if (state.stage === "launch" && state.railTab !== "fav") {
-    state.active.agentId = state.inspectTarget.agentId;
-    state.active.profileId = state.inspectTarget.profileId;
-    state.active.modelId = state.inspectTarget.modelId;
+    state.active.agentId = state.inspect.agentId;
+    state.active.profileId = state.inspect.profileId;
+    state.active.modelId = state.inspect.modelId;
   }
   state.active.effort = lv;
   renderAll();
 }
-
 function selectEffortByIdx(idx) {
   const choices = window.__stardustChoices || [];
   selectEffort(choices[Number(idx)] ?? "");
@@ -3040,32 +2362,14 @@ function toggleFav(agentId, profileId, modelId) {
     const m = getModel(agentId, profileId, modelId);
     const eff = (state.active.modelId === modelId ? state.active.effort : m?.defaultEffort) || "";
     state.favorites.unshift({ agentId, profileId, modelId, effort: eff });
-    showToast("已收藏到左栏 ★ 常用搭配");
+    showToast("已收藏到 ★ 常用搭配");
   }
   renderAll();
 }
 
-function toggleExpandModels(key) {
-  state.expandedModels[key] = !state.expandedModels[key];
-  renderAll();
-}
-
-function setRightSubView(v) {
-  state.rightSubView = v;
-  renderAll();
-}
-
-function toggleProjectDefault(profileId) {
-  state.projectDefaultProfileId = profileId;
-  showToast("已设为当前项目「Ccode」的默认配置");
-  renderAll();
-}
-
-function setRelayMode(mode) {
-  state.relayDraft.mode = mode;
-  renderAll();
-}
-
+function toggleExpandModels(key) { state.expandedModels[key] = !state.expandedModels[key]; renderAll(); }
+function toggleProjectDefault(pid) { state.projectDefaultProfileId = pid; showToast("已设为当前项目「Ccode」默认配置"); renderAll(); }
+function setRelayMode(mode) { state.relayDraft.mode = mode; renderAll(); }
 function commitRelay() {
   const m = getModel(state.relayDraft.agentId, state.relayDraft.profileId, state.relayDraft.modelId);
   state.relayStaged = { ...state.relayDraft, effort: m?.defaultEffort || "" };
@@ -3073,28 +2377,22 @@ function commitRelay() {
   renderAll();
   showToast(`已挂起接力：下一句将交给 ${getAgent(state.relayStaged.agentId).label}`);
 }
-
-function cancelRelay() {
-  state.relayStaged = null;
-  renderAll();
-  showToast("已取消接力，继续由当前 Agent 回复");
-}
-
+function cancelRelay() { state.relayStaged = null; renderAll(); showToast("已取消接力"); }
 function quickSwitchVision() {
   state.relayStaged = null;
   state.active = { agentId: "claude-code", profileId: "cc-official", modelId: "claude-opus-4-6", effort: "high" };
-  state.inspectTarget = { agentId: "claude-code", profileId: "cc-official", modelId: "claude-opus-4-6" };
+  state.inspect = { agentId: "claude-code", profileId: "cc-official", modelId: "claude-opus-4-6" };
   state.railTab = "claude-code";
   state.browseProfileByAgent["claude-code"] = "cc-official";
   renderAll();
   showToast("已换到支持看图的 Claude Opus 4.6");
 }
-
 function selectLegacyAgent(id) {
   const a = getAgent(id);
   if (!a || !a.profiles.length) return;
   const p = a.profiles[0];
   state.active = { agentId: a.id, profileId: p.id, modelId: p.models[0].id, effort: p.models[0].defaultEffort || "" };
+  state.inspect = { agentId: a.id, profileId: p.id, modelId: p.models[0].id };
   renderAll();
 }
 function selectLegacyProfile(pid) {
@@ -3102,15 +2400,11 @@ function selectLegacyProfile(pid) {
   if (!p) return;
   state.active.profileId = pid;
   state.active.modelId = p.models[0].id;
+  state.inspect = { agentId: state.active.agentId, profileId: pid, modelId: p.models[0].id };
   state.legacySubView = "main";
   renderAll();
 }
-
-function onSearchInput(v) {
-  state.search = v;
-  renderMid();
-}
-
+function onSearchInput(v) { state.search = v; renderPickerShell(); }
 function simulateSend() {
   const inp = document.getElementById("composerInput");
   if (state.relayStaged) {
@@ -3121,11 +2415,7 @@ function simulateSend() {
       modelId: state.relayStaged.modelId,
       effort: state.relayStaged.effort || "",
     };
-    state.inspectTarget = {
-      agentId: state.active.agentId,
-      profileId: state.active.profileId,
-      modelId: state.active.modelId,
-    };
+    state.inspect = { agentId: state.active.agentId, profileId: state.active.profileId, modelId: state.active.modelId };
     state.railTab = state.active.agentId;
     state.relayStaged = null;
     inp.value = "";
@@ -3133,29 +2423,15 @@ function simulateSend() {
     showToast(`已交接给 ${a.label} 继续回复`);
     return;
   }
-  const m = getModel(state.active.agentId, state.active.profileId, state.active.modelId);
-  showToast(`已发送给 ${getAgent(state.active.agentId).label} · ${m.label}`);
+  showToast(`已发送给 ${getAgent(state.active.agentId).label} · ${getModel(state.active.agentId, state.active.profileId, state.active.modelId).label}`);
   inp.value = "";
 }
 
-function restoreSearchFocus(hadFocus, selPos) {
-  if (!hadFocus) return;
-  const inp = document.getElementById("pickerSearchInput");
-  if (inp) {
-    inp.focus();
-    if (selPos !== null) inp.setSelectionRange(selPos, selPos);
-  }
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-function escapeAttr(s) {
-  return escapeHtml(s).replace(/"/g, "&quot;");
-}
+function escapeHtml(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function escapeAttr(s) { return escapeHtml(s).replace(/"/g, "&quot;"); }
 
 /* ============================================================================
-   9. 顶栏事件与全局快捷键（⌘1–⌘4 / Esc）
+   8. 顶栏与键盘事件
    ============================================================================ */
 document.querySelectorAll("[data-set-scheme]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -3170,46 +2446,27 @@ document.querySelectorAll("[data-set-stage]").forEach((btn) => {
     state.stage = btn.dataset.setStage;
     state.relayStaged = null;
     state.pickerOpen = true;
-    state.rightSubView = "main";
-    // 切到「对话中」时默认保当前 Agent，方便用户点左栏体验跨家接力
     state.railTab = state.active.agentId;
-    state.inspectTarget = {
-      agentId: state.active.agentId,
-      profileId: state.active.profileId,
-      modelId: state.active.modelId,
-    };
-    renderAll();
-  });
-});
-document.querySelectorAll("[data-set-effort-ui]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    state.effortUi = btn.dataset.setEffortUi;
-    state.pickerOpen = true;
-    state.rightSubView = "main";
+    state.inspect = { agentId: state.active.agentId, profileId: state.active.profileId, modelId: state.active.modelId };
     renderAll();
   });
 });
 document.querySelectorAll("[data-set-theme]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    state.theme = btn.dataset.setTheme;
-    renderAll();
-  });
+  btn.addEventListener("click", () => { state.theme = btn.dataset.setTheme; renderAll(); });
 });
 document.getElementById("btnToggleImage").addEventListener("click", () => {
   state.withImage = !state.withImage;
   renderAll();
-  if (state.withImage) showToast("已模拟附带图片：切到 Qwen 或 硅基中转 DeepSeek 可看「看不了图」提醒");
+  if (state.withImage) showToast("已模拟附带图片：点 Qwen 或 硅基中转 DeepSeek 可看「看不了图」提醒");
 });
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (state.permOpen) { state.permOpen = false; renderAll(); return; }
-    if (state.rightSubView !== "main") { state.rightSubView = "main"; renderAll(); return; }
     if (state.pickerOpen) { state.pickerOpen = false; renderAll(); return; }
   }
   if ((e.metaKey || e.ctrlKey) && ["1", "2", "3", "4"].includes(e.key)) {
-    const idx = Number(e.key) - 1;
-    const f = state.favorites[idx];
+    const f = state.favorites[Number(e.key) - 1];
     if (f) {
       e.preventDefault();
       state.railTab = f.agentId;
@@ -3219,21 +2476,13 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// 点击聊天空白处收起弹层
 document.addEventListener("mousedown", (e) => {
   const inPicker = e.target.closest(".picker-anchor") || e.target.closest(".demo-bar");
   const inPerm = e.target.closest(".perm-anchor");
-  if (state.pickerOpen && !inPicker) {
-    state.pickerOpen = false;
-    renderAll();
-  }
-  if (state.permOpen && !inPerm) {
-    state.permOpen = false;
-    renderAll();
-  }
+  if (state.pickerOpen && !inPicker) { state.pickerOpen = false; renderAll(); }
+  if (state.permOpen && !inPerm) { state.permOpen = false; renderAll(); }
 });
 
-// 初始渲染
 renderAll();
 </script>
 </body>
