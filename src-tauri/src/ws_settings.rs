@@ -304,6 +304,43 @@ pub async fn upsert_project_run_scripts(
     .map_err(|e| e.to_string())?
 }
 
+fn delete_run_script_at(repo: &Path, name: &str) -> Result<bool, String> {
+    let key = name.trim();
+    if key.is_empty() {
+        return Err("run 脚本名不能为空".into());
+    }
+    let path = repo.join(".ccode").join("settings.toml");
+    if !path.exists() {
+        return Ok(false);
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("读取 settings.toml 失败: {e}"))?;
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("settings.toml 解析失败，未修改: {e}"))?;
+    let removed = doc
+        .get_mut("scripts")
+        .and_then(|s| s.as_table_mut())
+        .and_then(|s| s.get_mut("run"))
+        .and_then(|r| r.as_table_like_mut())
+        .and_then(|r| r.remove(key))
+        .is_some();
+    if removed {
+        crate::profiles::atomic_write(&path, &doc.to_string())?;
+    }
+    Ok(removed)
+}
+
+/// 删除仓库层 .ccode/settings.toml 中指定的项目 run 脚本（保留其余键与注释）
+#[tauri::command]
+pub async fn delete_project_run_script(repo_path: String, name: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = PathBuf::from(crate::sessions::expand_tilde(&repo_path));
+        delete_run_script_at(&repo, &name)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,6 +639,27 @@ test = { command = "local test" }
         assert_eq!(trace.setup, None);
         assert_eq!(trace.archive, None);
         assert!(trace.run.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn delete_run_script_preserves_other_scripts() {
+        let dir = std::env::temp_dir().join(format!("ccode-wss-del-{}", uuid::Uuid::new_v4()));
+        let repo = dir.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        upsert_run_scripts_at(
+            &repo,
+            &[
+                RunScriptInput { name: "dev".into(), command: "npm run dev".into(), default: true },
+                RunScriptInput { name: "test".into(), command: "npm test".into(), default: false },
+            ],
+        )
+        .unwrap();
+        assert!(delete_run_script_at(&repo, "dev").unwrap());
+        assert!(!delete_run_script_at(&repo, "missing").unwrap());
+        let merged = merged_settings_traced_with_user(&repo, None).0;
+        assert_eq!(merged.run.len(), 1);
+        assert_eq!(merged.run[0].name, "test");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

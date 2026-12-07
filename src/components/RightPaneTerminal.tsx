@@ -30,8 +30,16 @@ interface ShellTab {
   id: string;
   label: string;
   cwd: string;
+  initialCommand?: string;
   exitedCode: number | null;
   error: string | null;
+}
+
+export interface AuxTerminalRunRequest {
+  name: string;
+  command: string;
+  cwd?: string;
+  seq: number;
 }
 
 const OUTPUT_ACK_CHUNK = 16_384;
@@ -340,6 +348,14 @@ function AuxShellInstance({
         // 关键：后端 spawn_tracked 默认 visible=false，必须在订阅通道后显式置可见才会刷出提示符与实时输出
         const isShown = visibleRef.current && activeRef.current;
         await invoke("pty_set_visible", { ptyId, visible: isShown });
+        if (shell.initialCommand) {
+          const cmd = shell.initialCommand;
+          window.setTimeout(() => {
+            if (!cancelled && ptyIdRef.current === ptyId) {
+              void invoke("pty_write", { ptyId, data: `${cmd}\r` }).catch(() => {});
+            }
+          }, 180);
+        }
         if (isShown) {
           window.requestAnimationFrame(() => {
             try {
@@ -438,6 +454,7 @@ export default function RightPaneTerminal({
   cwd,
   visible,
   dock,
+  runRequest = null,
   onToggleDock,
   onCloseBottom,
   onSendToChat,
@@ -446,24 +463,45 @@ export default function RightPaneTerminal({
   cwd: string;
   visible: boolean;
   dock: "right" | "bottom";
+  /** 来自工作概览项目脚本的一键运行请求：新建带脚本名的 Shell 标签并自动执行命令 */
+  runRequest?: AuxTerminalRunRequest | null;
   onToggleDock: () => void;
   onCloseBottom?: () => void;
   onSendToChat: (text: string) => void;
   onAskAside?: (text: string) => void;
 }) {
   const seqRef = useRef(1);
+  const lastRunSeqRef = useRef(0);
   const [activated, setActivated] = useState(false);
   const [shells, setShells] = useState<ShellTab[]>([]);
   const [activeId, setActiveId] = useState<string>("");
   const [selections, setSelections] = useState<Record<string, string>>({});
+
+  // 外部一键运行项目脚本（如工作概览 → 项目脚本）：新建专属标签并自动在对应目录执行
+  useEffect(() => {
+    if (!runRequest || runRequest.seq === lastRunSeqRef.current) return;
+    lastRunSeqRef.current = runRequest.seq;
+    setActivated(true);
+    const n = seqRef.current++;
+    const id = `aux-sh-${n}`;
+    const label = runRequest.name.trim() || `脚本 ${n}`;
+    const targetCwd = runRequest.cwd?.trim() || cwd || ".";
+    setShells((prev) => [
+      ...prev,
+      { id, label, cwd: targetCwd, initialCommand: runRequest.command, exitedCode: null, error: null },
+    ]);
+    setActiveId(id);
+  }, [runRequest, cwd]);
 
   // 懒启动：首次变为可见时才按当前目录起第一个 Shell
   useEffect(() => {
     if (!visible || activated) return;
     setActivated(true);
     const id = `aux-sh-${seqRef.current++}`;
-    setShells([{ id, label: "终端 1", cwd: cwd || ".", exitedCode: null, error: null }]);
-    setActiveId(id);
+    setShells((prev) =>
+      prev.length > 0 ? prev : [{ id, label: "终端 1", cwd: cwd || ".", exitedCode: null, error: null }],
+    );
+    setActiveId((cur) => cur || id);
   }, [visible, activated, cwd]);
 
   const addShell = useCallback(() => {

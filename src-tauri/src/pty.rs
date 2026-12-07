@@ -3075,7 +3075,7 @@ mod tests {
         // 不带 async 的 Tauri 命令跑在主线程上。这几个会等子进程 / 外部应用 / 回收站或冻结快照，
         // 改回同步，等待期间所有终端的输出和按键都会停住（conventions/terminal.md「会等待的命令不占主线程」）。
         // 写 app.db 的命令同理：后台在写库时主线程最多等满 busy_timeout
-        let sources: [(&str, &str, &[&str]); 15] = [
+        let sources: [(&str, &str, &[&str]); 18] = [
             (
                 "pty.rs",
                 include_str!("pty.rs"),
@@ -3171,6 +3171,21 @@ mod tests {
             ),
             ("artifacts.rs", include_str!("artifacts.rs"), &["run_artifacts"]),
             ("fonts.rs", include_str!("fonts.rs"), &["font_status"]),
+            (
+                "git_info.rs",
+                include_str!("git_info.rs"),
+                &["git_list_branches", "git_switch_branch", "git_create_branch"],
+            ),
+            (
+                "fs_tree.rs",
+                include_str!("fs_tree.rs"),
+                &["list_external_editors", "open_in_external_editor"],
+            ),
+            (
+                "ws_settings.rs",
+                include_str!("ws_settings.rs"),
+                &["workspace_settings", "upsert_project_run_scripts", "delete_project_run_script"],
+            ),
             (
                 "ask_aside.rs",
                 include_str!("ask_aside.rs"),

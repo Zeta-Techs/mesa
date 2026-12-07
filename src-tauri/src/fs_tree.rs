@@ -1723,6 +1723,182 @@ pub async fn open_in_system(path: String, root: String) -> Result<Option<String>
         .map_err(|e| format!("无法用系统应用打开: {e}"))?
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalEditorDto {
+    pub id: String,
+    pub label: String,
+    /// "editor" | "finder"
+    pub kind: String,
+}
+
+struct ExternalEditorSpec {
+    id: &'static str,
+    label: &'static str,
+    cli: &'static str,
+    mac_apps: &'static [&'static str],
+}
+
+const EXTERNAL_EDITORS: &[ExternalEditorSpec] = &[
+    ExternalEditorSpec {
+        id: "vscode",
+        label: "VS Code",
+        cli: "code",
+        mac_apps: &["Visual Studio Code.app"],
+    },
+    ExternalEditorSpec {
+        id: "cursor",
+        label: "Cursor",
+        cli: "cursor",
+        mac_apps: &["Cursor.app"],
+    },
+    ExternalEditorSpec {
+        id: "antigravity",
+        label: "Antigravity",
+        cli: "agy",
+        mac_apps: &["Antigravity.app"],
+    },
+    ExternalEditorSpec {
+        id: "zed",
+        label: "Zed",
+        cli: "zed",
+        mac_apps: &["Zed.app"],
+    },
+    ExternalEditorSpec {
+        id: "windsurf",
+        label: "Windsurf",
+        cli: "windsurf",
+        mac_apps: &["Windsurf.app"],
+    },
+    ExternalEditorSpec {
+        id: "trae",
+        label: "Trae",
+        cli: "trae",
+        mac_apps: &["Trae.app"],
+    },
+    ExternalEditorSpec {
+        id: "sublime",
+        label: "Sublime Text",
+        cli: "subl",
+        mac_apps: &["Sublime Text.app"],
+    },
+    ExternalEditorSpec {
+        id: "xcode",
+        label: "Xcode",
+        cli: "xed",
+        mac_apps: &["Xcode.app"],
+    },
+];
+
+#[cfg(target_os = "macos")]
+fn find_mac_app(apps: &[&str]) -> Option<PathBuf> {
+    let user_apps = crate::dirs::home_dir().map(|h| h.join("Applications"));
+    for app in apps {
+        let sys = PathBuf::from("/Applications").join(app);
+        if sys.exists() {
+            return Some(sys);
+        }
+        if let Some(ref ua) = user_apps {
+            let p = ua.join(app);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn editor_installed(spec: &ExternalEditorSpec) -> bool {
+    #[cfg(target_os = "macos")]
+    if find_mac_app(spec.mac_apps).is_some() {
+        return true;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = spec.mac_apps;
+    crate::agents::resolve_binary(spec.cli).is_some()
+}
+
+fn list_external_editors_sync() -> Vec<ExternalEditorDto> {
+    let mut out = Vec::new();
+    for spec in EXTERNAL_EDITORS {
+        if editor_installed(spec) {
+            out.push(ExternalEditorDto {
+                id: spec.id.into(),
+                label: spec.label.into(),
+                kind: "editor".into(),
+            });
+        }
+    }
+    out.push(ExternalEditorDto {
+        id: "finder".into(),
+        label: if cfg!(target_os = "macos") {
+            "访达"
+        } else if cfg!(windows) {
+            "资源管理器"
+        } else {
+            "文件管理器"
+        }
+        .into(),
+        kind: "finder".into(),
+    });
+    out
+}
+
+fn open_in_external_editor_sync(editor_id: &str, raw_path: &str) -> Result<(), String> {
+    let expanded = expand_tilde(raw_path.trim());
+    if expanded.is_empty() {
+        return Err("路径为空".into());
+    }
+    let clean = crate::paths::strip_verbatim(PathBuf::from(expanded));
+    if !clean.exists() {
+        return Err(format!("路径不存在：{}", clean.display()));
+    }
+    let id = editor_id.trim();
+    if id == "finder" {
+        return tauri_plugin_opener::open_path(clean, None::<&str>)
+            .map_err(|e| format!("无法在文件管理器中打开: {e}"));
+    }
+    let spec = EXTERNAL_EDITORS
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| format!("不支持的外部编辑器：{id}"))?;
+
+    #[cfg(target_os = "macos")]
+    if let Some(app_path) = find_mac_app(spec.mac_apps) {
+        crate::process::background_command("open")
+            .arg("-a")
+            .arg(&app_path)
+            .arg(&clean)
+            .spawn()
+            .map_err(|e| format!("无法用 {} 打开: {e}", spec.label))?;
+        return Ok(());
+    }
+
+    let bin = crate::agents::resolve_binary(spec.cli)
+        .ok_or_else(|| format!("未检测到 {}，请先安装或确认命令行已加入 PATH", spec.label))?;
+    crate::process::background_command(bin)
+        .arg(&clean)
+        .spawn()
+        .map_err(|e| format!("无法用 {} 打开: {e}", spec.label))?;
+    Ok(())
+}
+
+/// 探测本机已安装的外部代码编辑器（VS Code / Cursor / Antigravity / Zed 等）+ 系统文件管理器
+#[tauri::command]
+pub async fn list_external_editors() -> Result<Vec<ExternalEditorDto>, String> {
+    tauri::async_runtime::spawn_blocking(list_external_editors_sync)
+        .await
+        .map_err(|e| format!("探测外部编辑器失败: {e}"))
+}
+
+/// 用指定的白名单外部编辑器或系统文件管理器打开当前目录
+#[tauri::command]
+pub async fn open_in_external_editor(editor_id: String, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_in_external_editor_sync(&editor_id, &path))
+        .await
+        .map_err(|e| format!("打开外部应用失败: {e}"))?
+}
+
 /// 在系统文件管理器（访达 / 资源管理器）中定位并选中文件或目录：先展开 `~/`，避免 `~/.claude/plans/*.md` 直接传给 opener 报 os error 2
 #[tauri::command]
 pub async fn reveal_in_folder(path: String) -> Result<(), String> {
@@ -2960,6 +3136,16 @@ mod system_dir_tests {
         if let Some(doc) = crate::dirs::document_dir() {
             assert!(!is_protected_str(&doc.join("my-research").to_string_lossy()));
         }
+    }
+
+    #[test]
+    fn external_editors_list_always_includes_finder_and_rejects_unknown_id() {
+        let editors = list_external_editors_sync();
+        assert!(editors.iter().any(|e| e.id == "finder" && e.kind == "finder"));
+        let err = open_in_external_editor_sync("evil-shell", ".").unwrap_err();
+        assert!(err.contains("不支持"), "未知编辑器 id 必须拒绝: {err}");
+        let missing = open_in_external_editor_sync("finder", "/nonexistent-ccode-path-xyz").unwrap_err();
+        assert!(missing.contains("不存在"), "不存在的路径应报错: {missing}");
     }
 
     #[cfg(windows)]

@@ -1167,6 +1167,25 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     Record<string, { text: string; seq: number }>
   >({});
   const asideAskSeqRef = useRef(1);
+  const [auxRunRequest, setAuxRunRequest] = useState<{
+    name: string;
+    command: string;
+    cwd?: string;
+    seq: number;
+  } | null>(null);
+  const auxRunSeqRef = useRef(1);
+  const runProjectScript = useCallback(
+    (name: string, command: string, targetCwd?: string) => {
+      if (rightPane.terminalDock === "bottom") {
+        setBottomTerminalOpen(true);
+      } else {
+        openRightModule("terminal");
+      }
+      const seq = auxRunSeqRef.current++;
+      setAuxRunRequest({ name, command, cwd: targetCwd, seq });
+    },
+    [rightPane.terminalDock, openRightModule],
+  );
   const askSideChat = useCallback(
     (tabId: string, text: string) => {
       if (!tabId) return;
@@ -5173,6 +5192,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   ports: sortedBgPorts,
                   onOpenTasks: openTasksPanel,
                 }}
+                onRunScript={(name, command) => runProjectScript(name, command, gitPanelCwd)}
                 onSelect={(mod) => {
                   setOverviewAnchor(null);
                   openRightModule(mod);
@@ -6735,6 +6755,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 : rightOpen && rightActive === "terminal")
             }
             dock={rightPane.terminalDock}
+            runRequest={auxRunRequest}
             onToggleDock={toggleTerminalDock}
             onCloseBottom={() => setBottomTerminalOpen(false)}
             onSendToChat={(text) => {

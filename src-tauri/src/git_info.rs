@@ -884,6 +884,130 @@ pub async fn git_push(cwd: String) -> Result<String, String> {
         .map_err(|e| format!("推送失败: {e}"))?
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchDto {
+    pub name: String,
+    pub current: bool,
+    pub upstream: Option<String>,
+}
+
+fn validate_git_branch_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("分支名不能为空".into());
+    }
+    if name.len() > 120 {
+        return Err("分支名太长（最多 120 个字符）".into());
+    }
+    if name.starts_with('-')
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || name.ends_with('.')
+        || name.ends_with(".lock")
+        || name.contains("..")
+        || name.contains("//")
+        || name.contains("@{")
+        || name.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
+    {
+        return Err(format!("分支名「{name}」含非法字符或格式不正确"));
+    }
+    Ok(name.to_string())
+}
+
+fn git_list_branches_sync(cwd: &str) -> Result<Vec<GitBranchDto>, String> {
+    let cwd = expand_tilde(cwd);
+    if !probe_is_work_tree(&cwd)? {
+        return Ok(Vec::new());
+    }
+    let out = run_git(
+        &cwd,
+        &[
+            "for-each-ref",
+            "--format=%(HEAD)%09%(refname:short)%09%(upstream:short)",
+            "--sort=-committerdate",
+            "refs/heads",
+        ],
+    )?;
+    if !out.status.success() {
+        return Err(format!("读取分支列表失败: {}", output_tail(&out)));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut list: Vec<GitBranchDto> = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.splitn(3, '\t');
+        let head = parts.next().unwrap_or("").trim();
+        let name = parts.next().unwrap_or("").trim();
+        let upstream = parts.next().unwrap_or("").trim();
+        if name.is_empty() {
+            continue;
+        }
+        list.push(GitBranchDto {
+            name: name.to_string(),
+            current: head == "*",
+            upstream: if upstream.is_empty() {
+                None
+            } else {
+                Some(upstream.to_string())
+            },
+        });
+    }
+    // 当前分支排最前，其余按最近提交时间保持降序
+    list.sort_by_key(|b| if b.current { 0u8 } else { 1u8 });
+    Ok(list)
+}
+
+fn git_switch_branch_sync(cwd: &str, branch: &str) -> Result<String, String> {
+    let cwd = expand_tilde(cwd);
+    let name = validate_git_branch_name(branch)?;
+    if !probe_is_work_tree(&cwd)? {
+        return Err("当前目录不是 Git 仓库".into());
+    }
+    let out = run_git(&cwd, &["checkout", &name])?;
+    if !out.status.success() {
+        return Err(format!("切换分支失败: {}", output_tail(&out)));
+    }
+    Ok(name)
+}
+
+fn git_create_branch_sync(cwd: &str, name: &str) -> Result<String, String> {
+    let cwd = expand_tilde(cwd);
+    let branch = validate_git_branch_name(name)?;
+    if !probe_is_work_tree(&cwd)? {
+        return Err("当前目录不是 Git 仓库".into());
+    }
+    let out = run_git(&cwd, &["checkout", "-b", &branch])?;
+    if !out.status.success() {
+        return Err(format!("新建分支失败: {}", output_tail(&out)));
+    }
+    Ok(branch)
+}
+
+#[tauri::command]
+pub async fn git_list_branches(cwd: String) -> Result<Vec<GitBranchDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || git_list_branches_sync(&cwd))
+        .await
+        .map_err(|e| format!("读取分支列表失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_switch_branch(cwd: String, branch: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_switch_branch_sync(&cwd, &branch))
+        .await
+        .map_err(|e| format!("切换分支失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_create_branch(cwd: String, name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_create_branch_sync(&cwd, &name))
+        .await
+        .map_err(|e| format!("新建分支失败: {e}"))?
+}
+
 #[tauri::command]
 pub async fn git_abort_merge(cwd: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -3238,6 +3362,42 @@ mod tests {
         let after = git_discard_file_sync(cwd, "a.txt").unwrap();
         assert!(after.files.is_empty());
         assert_eq!(fs::read_to_string(&file).unwrap(), "v1\n");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn git_branch_list_create_switch_and_validation() {
+        assert!(validate_git_branch_name("").is_err());
+        assert!(validate_git_branch_name("-bad").is_err());
+        assert!(validate_git_branch_name("feat..bad").is_err());
+        assert!(validate_git_branch_name("feat bad").is_err());
+        assert_eq!(validate_git_branch_name(" feat/overview-1 ").unwrap(), "feat/overview-1");
+
+        let dir = std::env::temp_dir().join(format!("ccode-git-branch-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-b", "main"]);
+        git(&dir, &["config", "user.name", "Test"]);
+        git(&dir, &["config", "user.email", "t@example.com"]);
+        let cwd = dir.to_str().unwrap();
+        fs::write(dir.join("README.md"), "hello\n").unwrap();
+        git_commit_sync(cwd, "init", false, None).unwrap();
+
+        let initial = git_list_branches_sync(cwd).unwrap();
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].name, "main");
+        assert!(initial[0].current);
+
+        assert_eq!(git_create_branch_sync(cwd, "feat/quick-test").unwrap(), "feat/quick-test");
+        let after_create = git_list_branches_sync(cwd).unwrap();
+        assert_eq!(after_create.len(), 2);
+        assert_eq!(after_create[0].name, "feat/quick-test");
+        assert!(after_create[0].current);
+
+        assert_eq!(git_switch_branch_sync(cwd, "main").unwrap(), "main");
+        let after_switch = git_list_branches_sync(cwd).unwrap();
+        assert_eq!(after_switch[0].name, "main");
+        assert!(after_switch[0].current);
+
         fs::remove_dir_all(&dir).ok();
     }
 }

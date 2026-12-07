@@ -5,9 +5,12 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   ClipboardCheck,
+  ExternalLink,
   FileDiff,
   FolderGit2,
   FolderTree,
@@ -18,6 +21,8 @@ import {
   Loader2,
   MessagesSquare,
   MinusCircle,
+  Play,
+  Plus,
   RefreshCw,
   Sparkles,
   Terminal as TerminalIcon,
@@ -27,6 +32,15 @@ import {
 import { defaultCommitMessage } from "../git-commit-message";
 import { IS_MAC } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
+import {
+  filterGitBranches,
+  LAST_EXTERNAL_EDITOR_KEY,
+  pickPreferredEditor,
+  validateRunScriptDraft,
+  type ExternalEditorDto,
+  type GitBranchDto,
+  type ProjectRunScript,
+} from "../overview-actions";
 import type {
   RightPaneModule,
   SessionBackgroundTaskItem,
@@ -84,6 +98,7 @@ export default function RightPaneOverview({
   summary,
   git = null,
   work = null,
+  onRunScript,
   onSelect,
   onClose,
 }: {
@@ -95,6 +110,8 @@ export default function RightPaneOverview({
   summary: RightPaneLiveSummary;
   git?: RightPaneOverviewGitContext | null;
   work?: RightPaneOverviewWorkContext | null;
+  /** 一键在辅助终端执行项目脚本 */
+  onRunScript?: (name: string, command: string) => void;
   onSelect: (id: RightPaneModule) => void;
   onClose: () => void;
 }) {
@@ -103,17 +120,100 @@ export default function RightPaneOverview({
   const [commitOpen, setCommitOpen] = useState(false);
   const [commitMsg, setCommitMsg] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
-  const [gitBusy, setGitBusy] = useState<null | "commit" | "push" | "pull" | "fetch" | "init" | "pr">(null);
+  const [gitBusy, setGitBusy] = useState<null | "commit" | "push" | "pull" | "fetch" | "init" | "pr" | "branch">(null);
   const [gitErr, setGitErr] = useState<string | null>(null);
+
+  // 外部编辑器探测与选择
+  const [editors, setEditors] = useState<ExternalEditorDto[]>([]);
+  const [editorMenuOpen, setEditorMenuOpen] = useState(false);
+  const [savedEditorId, setSavedEditorId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(LAST_EXTERNAL_EDITOR_KEY);
+    } catch {
+      return null;
+    }
+  });
+
+  // 项目脚本（.ccode/settings.toml scripts.run）
+  const [scripts, setScripts] = useState<ProjectRunScript[]>([]);
+  const [addingScript, setAddingScript] = useState(false);
+  const [scriptName, setScriptName] = useState("");
+  const [scriptCmd, setScriptCmd] = useState("");
+  const [scriptSaving, setScriptSaving] = useState(false);
+  const [scriptErr, setScriptErr] = useState<string | null>(null);
+
+  // Git 分支原地切换 / 新建
+  const [branchOpen, setBranchOpen] = useState(false);
+  const [branches, setBranches] = useState<GitBranchDto[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchQuery, setBranchQuery] = useState("");
 
   useEffect(() => () => imeRef.current.dispose(), []);
 
-  // 关闭浮层时收起临时轻提交框与报错
+  // 打开浮层时按需加载本机编辑器列表与项目运行脚本
+  const activeDir = git?.cwd?.trim() || "";
+  const hasRealDir = Boolean(activeDir && activeDir !== "~");
+  const isScratch = Boolean(git?.isScratch);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    if (hasRealDir) {
+      void invoke<ExternalEditorDto[]>("list_external_editors")
+        .then((list) => {
+          if (!cancelled && Array.isArray(list)) setEditors(list);
+        })
+        .catch(() => {});
+    }
+    if (hasRealDir && !isScratch) {
+      void invoke<{ run?: ProjectRunScript[] }>("workspace_settings", { repoPath: activeDir })
+        .then((ws) => {
+          if (!cancelled) setScripts(Array.isArray(ws?.run) ? ws.run : []);
+        })
+        .catch(() => {
+          if (!cancelled) setScripts([]);
+        });
+    } else {
+      setScripts([]);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeDir, hasRealDir, isScratch]);
+
+  // 展开分支选择区时拉取本地分支列表
+  useEffect(() => {
+    if (!open || !branchOpen || !activeDir) return;
+    let cancelled = false;
+    setBranchesLoading(true);
+    void invoke<GitBranchDto[]>("git_list_branches", { cwd: activeDir })
+      .then((list) => {
+        if (!cancelled) setBranches(Array.isArray(list) ? list : []);
+      })
+      .catch((reason) => {
+        if (!cancelled) setGitErr(String(reason));
+      })
+      .finally(() => {
+        if (!cancelled) setBranchesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, branchOpen, activeDir]);
+
+  // 关闭浮层时收起临时轻提交框、分支选择、脚本表单与报错
   useEffect(() => {
     if (open) return;
     setCommitOpen(false);
     setCommitMsg("");
     setGitErr(null);
+    setEditorMenuOpen(false);
+    setAddingScript(false);
+    setScriptName("");
+    setScriptCmd("");
+    setScriptErr(null);
+    setBranchOpen(false);
+    setBranchQuery("");
   }, [open]);
 
   useEffect(() => {
@@ -131,6 +231,14 @@ export default function RightPaneOverview({
         if (commitOpen) {
           setCommitOpen(false);
           setGitErr(null);
+        } else if (branchOpen) {
+          setBranchOpen(false);
+          setBranchQuery("");
+        } else if (addingScript) {
+          setAddingScript(false);
+          setScriptErr(null);
+        } else if (editorMenuOpen) {
+          setEditorMenuOpen(false);
         } else {
           onClose();
         }
@@ -145,7 +253,7 @@ export default function RightPaneOverview({
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("resize", onResize);
     };
-  }, [open, commitOpen, onClose, triggerRef]);
+  }, [open, commitOpen, branchOpen, addingScript, editorMenuOpen, onClose, triggerRef]);
 
   if (!open || !anchorRect || typeof document === "undefined") return null;
 
@@ -157,7 +265,7 @@ export default function RightPaneOverview({
   const detailedBgTotal = sessionBgTasks.length + bgRunsList.length + bgPortsList.length;
   const hasWorkPreview = subagents.length > 0 || detailedBgTotal > 0;
 
-  const MENU_W = commitOpen || hasWorkPreview ? 280 : 244;
+  const MENU_W = commitOpen || branchOpen || addingScript || hasWorkPreview ? 284 : 252;
   const top = anchorRect.bottom + 6;
   const maxHeight = Math.max(180, window.innerHeight - top - 12);
   const left = Math.max(
@@ -182,6 +290,101 @@ export default function RightPaneOverview({
       git.cwd !== "~",
   );
   const showGitSection = Boolean(git && (isGitRepo || showNonGitInit));
+
+  const preferredEditor = pickPreferredEditor(editors, savedEditorId);
+  const branchFiltered = filterGitBranches(branches, branchQuery);
+
+  async function openExternal(editor: ExternalEditorDto) {
+    if (!hasRealDir) return;
+    try {
+      await invoke("open_in_external_editor", { editorId: editor.id, path: activeDir });
+      setSavedEditorId(editor.id);
+      try {
+        localStorage.setItem(LAST_EXTERNAL_EDITOR_KEY, editor.id);
+      } catch {
+        /* 忽略存储失败 */
+      }
+      setEditorMenuOpen(false);
+      onClose();
+    } catch (reason) {
+      toast(String(reason), "error");
+    }
+  }
+
+  async function saveNewScript() {
+    if (!hasRealDir || scriptSaving) return;
+    const check = validateRunScriptDraft(scriptName, scriptCmd);
+    if (!check.ok) {
+      setScriptErr(check.reason);
+      return;
+    }
+    setScriptSaving(true);
+    setScriptErr(null);
+    try {
+      await invoke("upsert_project_run_scripts", {
+        repoPath: activeDir,
+        scripts: [{ name: check.name, command: check.command, default: scripts.length === 0 }],
+      });
+      const ws = await invoke<{ run?: ProjectRunScript[] }>("workspace_settings", { repoPath: activeDir });
+      setScripts(Array.isArray(ws?.run) ? ws.run : []);
+      setScriptName("");
+      setScriptCmd("");
+      setAddingScript(false);
+      toast(`已保存脚本「${check.name}」`, "success");
+    } catch (reason) {
+      setScriptErr(String(reason));
+    } finally {
+      setScriptSaving(false);
+    }
+  }
+
+  async function removeScript(name: string) {
+    if (!hasRealDir) return;
+    try {
+      await invoke("delete_project_run_script", { repoPath: activeDir, name });
+      setScripts((prev) => prev.filter((s) => s.name !== name));
+    } catch (reason) {
+      setScriptErr(String(reason));
+    }
+  }
+
+  async function switchBranch(branch: string) {
+    if (!git || writeLocked) return;
+    if (branch === gSum?.branch) {
+      setBranchOpen(false);
+      return;
+    }
+    setGitBusy("branch");
+    setGitErr(null);
+    try {
+      const switched = await invoke<string>("git_switch_branch", { cwd: git.cwd, branch });
+      git.onRefreshGit();
+      setBranchOpen(false);
+      setBranchQuery("");
+      toast(`已切到分支 ${switched}`, "success");
+    } catch (reason) {
+      setGitErr(String(reason));
+    } finally {
+      setGitBusy(null);
+    }
+  }
+
+  async function createBranch(name: string) {
+    if (!git || writeLocked) return;
+    setGitBusy("branch");
+    setGitErr(null);
+    try {
+      const created = await invoke<string>("git_create_branch", { cwd: git.cwd, name });
+      git.onRefreshGit();
+      setBranchOpen(false);
+      setBranchQuery("");
+      toast(`已新建并切到分支 ${created}`, "success");
+    } catch (reason) {
+      setGitErr(String(reason));
+    } finally {
+      setGitBusy(null);
+    }
+  }
 
   async function genCommitMessage() {
     if (!git || !gSum || !hasChanges || writeLocked) return;
@@ -414,18 +617,207 @@ export default function RightPaneOverview({
         ) : null}
       </button>
 
+      {/* 外部编辑器打开 + 项目脚本（非空有效目录才展示，保持克制零噪音） */}
+      {hasRealDir && (preferredEditor || (!isScratch && onRunScript)) && (
+        <>
+          <div className="my-1.5 h-px bg-hairline" />
+          <div className="space-y-0.5">
+            {preferredEditor && (
+              <div>
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void openExternal(preferredEditor)}
+                    title={`用 ${preferredEditor.label} 打开当前目录`}
+                    className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+                  >
+                    <ExternalLink size={13.5} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                    <span className="min-w-0 truncate">在 {preferredEditor.label} 中打开</span>
+                  </button>
+                  {editors.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setEditorMenuOpen((v) => !v)}
+                      title="选择其他外部应用打开"
+                      aria-label="切换外部打开方式"
+                      aria-expanded={editorMenuOpen}
+                      className="flex size-7 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      <ChevronDown
+                        size={12}
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                        className={`transition-transform ${editorMenuOpen ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                  )}
+                </div>
+                {editorMenuOpen && editors.length > 1 && (
+                  <div className="mt-0.5 space-y-0.5 pl-6 pr-1 pb-0.5">
+                    {editors.map((ed) => (
+                      <button
+                        key={ed.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void openExternal(ed)}
+                        className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                      >
+                        <span className="min-w-0 flex-1 truncate">{ed.label}</span>
+                        {ed.id === preferredEditor.id && (
+                          <Check size={12} strokeWidth={2} className="shrink-0 text-l3" aria-hidden="true" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!isScratch && onRunScript && (
+              <div className="pt-0.5">
+                {scripts.map((sc) => (
+                  <div
+                    key={sc.name}
+                    className="group/script flex h-7 items-center gap-1 rounded-lg pr-1 transition-colors hover:bg-hover"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      title={`在辅助终端运行：${sc.command}`}
+                      onClick={() => {
+                        onClose();
+                        onRunScript(sc.name, sc.command);
+                      }}
+                      className="flex h-7 min-w-0 flex-1 items-center gap-2 px-2 text-left text-xs text-l1"
+                    >
+                      <Play size={11.5} strokeWidth={2} className="shrink-0 text-l3" aria-hidden="true" />
+                      <span className="shrink-0 font-medium">{sc.name}</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-micro text-l4">
+                        {sc.command}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void removeScript(sc.name);
+                      }}
+                      title={`删除脚本「${sc.name}」`}
+                      aria-label={`删除脚本「${sc.name}」`}
+                      className="flex size-5 shrink-0 items-center justify-center rounded-sm text-l4 opacity-0 transition-opacity hover:bg-hover hover:text-err-text group-hover/script:opacity-100 focus-visible:opacity-100"
+                    >
+                      <X size={11} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+
+                {addingScript ? (
+                  <div className="mt-1 space-y-1.5 rounded-lg border border-hairline bg-strip/60 p-2">
+                    <input
+                      autoFocus
+                      value={scriptName}
+                      disabled={scriptSaving}
+                      onChange={(e) => setScriptName(e.target.value)}
+                      onCompositionStart={imeRef.current.onCompositionStart}
+                      onCompositionEnd={imeRef.current.onCompositionEnd}
+                      placeholder="脚本名（如 dev、test）"
+                      aria-label="项目脚本名称"
+                      className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none placeholder:text-l4 focus:border-l3"
+                    />
+                    <input
+                      value={scriptCmd}
+                      disabled={scriptSaving}
+                      onChange={(e) => setScriptCmd(e.target.value)}
+                      onCompositionStart={imeRef.current.onCompositionStart}
+                      onCompositionEnd={imeRef.current.onCompositionEnd}
+                      onKeyDown={(e) => {
+                        if (imeRef.current.blocksKey(e)) return;
+                        if (e.key === "Enter" && !scriptSaving) {
+                          e.preventDefault();
+                          void saveNewScript();
+                        }
+                      }}
+                      placeholder="命令（如 npm run dev）"
+                      aria-label="项目脚本命令"
+                      className="h-7 w-full rounded-md border border-field bg-canvas px-2 font-mono text-xs text-l1 outline-none placeholder:text-l4 focus:border-l3"
+                    />
+                    {scriptErr && <p className="text-micro text-err-text">{scriptErr}</p>}
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={scriptSaving}
+                        onClick={() => void saveNewScript()}
+                        className="inline-flex h-6 flex-1 items-center justify-center rounded-md bg-cta px-2 text-micro font-medium text-cta-text transition-colors hover:brightness-110 disabled:opacity-40"
+                      >
+                        {scriptSaving ? "保存中…" : "保存"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingScript(false);
+                          setScriptErr(null);
+                        }}
+                        className="inline-flex h-6 items-center justify-center rounded-md px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setScriptErr(null);
+                      setAddingScript(true);
+                    }}
+                    className="flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
+                  >
+                    <Plus size={12.5} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+                    <span>添加项目脚本</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
       {/* 中段：情境 Git 轻操作（随手聊非 Git 目录不渲染；真实 Git 仓库按当前状态只露可用操作） */}
       {showGitSection && git && (
         <>
           <div className="my-1.5 h-px bg-hairline" />
           {isGitRepo && gSum ? (
             <div className="space-y-1.5 px-1.5 py-0.5">
-              {/* 分支与同步状态行 */}
+              {/* 分支与同步状态行（点击分支名原地切换或新建分支） */}
               <div className="flex items-center gap-1.5 text-micro">
-                <GitBranch size={12} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate font-mono font-medium text-l2" title={gSum.branch}>
-                  {gSum.branch || "HEAD"}
-                </span>
+                <button
+                  type="button"
+                  disabled={git.agentBusy || gitBusy === "branch"}
+                  onClick={() => {
+                    setGitErr(null);
+                    setBranchOpen((v) => !v);
+                  }}
+                  title={
+                    git.agentBusy
+                      ? "AI 正在运行，请等本轮完成后再切换分支"
+                      : `当前分支 ${gSum.branch || "HEAD"}（点击切换或新建分支）`
+                  }
+                  aria-expanded={branchOpen}
+                  className="inline-flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 -ml-1 text-left transition-colors hover:bg-hover disabled:opacity-50"
+                >
+                  <GitBranch size={12} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                  <span className="min-w-0 truncate font-mono font-medium text-l2">
+                    {gSum.branch || "HEAD"}
+                  </span>
+                  <ChevronDown
+                    size={11}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                    className={`shrink-0 text-l4 transition-transform ${branchOpen ? "rotate-180" : ""}`}
+                  />
+                </button>
                 {ahead > 0 && (
                   <span
                     className="inline-flex shrink-0 items-center gap-0.5 font-mono tabular-nums text-l3"
@@ -463,6 +855,68 @@ export default function RightPaneOverview({
                   />
                 </button>
               </div>
+
+              {/* 原地分支切换 / 新建分支抽屉 */}
+              {branchOpen && (
+                <div className="space-y-1.5 rounded-lg border border-hairline bg-strip/60 p-1.5">
+                  <input
+                    autoFocus
+                    value={branchQuery}
+                    disabled={gitBusy === "branch"}
+                    onChange={(e) => setBranchQuery(e.target.value)}
+                    onCompositionStart={imeRef.current.onCompositionStart}
+                    onCompositionEnd={imeRef.current.onCompositionEnd}
+                    onKeyDown={(e) => {
+                      if (imeRef.current.blocksKey(e)) return;
+                      if (e.key === "Enter" && !writeLocked) {
+                        e.preventDefault();
+                        if (branchFiltered.matches.length === 1 && !branchFiltered.canCreate) {
+                          void switchBranch(branchFiltered.matches[0]!.name);
+                        } else if (branchFiltered.canCreate) {
+                          void createBranch(branchFiltered.canCreate);
+                        }
+                      }
+                    }}
+                    placeholder="搜分支或输入新分支名…"
+                    aria-label="搜索或新建分支"
+                    className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none placeholder:text-l4 focus:border-l3"
+                  />
+                  {branchesLoading ? (
+                    <p className="px-1.5 py-1 text-micro text-l4">读取分支中…</p>
+                  ) : (
+                    <div className="ccode-chat-scroll max-h-40 space-y-0.5 overflow-y-auto">
+                      {branchFiltered.matches.map((b) => (
+                        <button
+                          key={b.name}
+                          type="button"
+                          disabled={writeLocked}
+                          onClick={() => void switchBranch(b.name)}
+                          className="flex h-7 w-full items-center gap-1.5 rounded-md px-1.5 text-left font-mono text-micro text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-40"
+                        >
+                          <span className="min-w-0 flex-1 truncate">{b.name}</span>
+                          {b.current && <Check size={12} strokeWidth={2} className="shrink-0 text-l3" aria-hidden="true" />}
+                        </button>
+                      ))}
+                      {branchFiltered.canCreate && (
+                        <button
+                          type="button"
+                          disabled={writeLocked}
+                          onClick={() => void createBranch(branchFiltered.canCreate!)}
+                          className="flex h-7 w-full items-center gap-1.5 rounded-md px-1.5 text-left text-micro text-l1 transition-colors hover:bg-hover disabled:opacity-40"
+                        >
+                          <Plus size={12} strokeWidth={2} className="shrink-0 text-l3" aria-hidden="true" />
+                          <span className="min-w-0 flex-1 truncate">
+                            新建并切到分支 <span className="font-mono">{branchFiltered.canCreate}</span>
+                          </span>
+                        </button>
+                      )}
+                      {!branchFiltered.matches.length && !branchFiltered.canCreate && (
+                        <p className="px-1.5 py-1 text-micro text-l4">没有匹配的分支</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* 浮层内轻提交框 */}
               {hasChanges && commitOpen && (
