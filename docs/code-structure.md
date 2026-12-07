@@ -1412,7 +1412,7 @@ src-tauri/src/
                              #   effort_levels 思考档槽位（claude /effort 五档、kimi on/off、qwen 0.22.0
                              #   /effort 五档实证；codex 待实机）；
                              #   能力表三字段 fail-loud（原因即用户可见文案，后端报错与前端置灰同源）：
-                             #   set_global（cursor 不支持）/ mcp_write（grok 只读，请用 grok mcp add）/
+                             #   set_global（cursor 不支持）/ mcp_write（十家全部支持）/
                              #   skill_dist（cursor/grok 强制 copy）——global_config/mcp.rs/skills.rs 全部改查表，
                              #   前端经 agent_capabilities command 读表置灰）；
                              #   请求策略通道表 request_policy_support（逐字段按入口记账：
@@ -1777,7 +1777,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   （tests/skill-delete.test.ts）
   mcp_blender.rs             # Blender 官方 MCP 本机安装探测（只读：Blender 版本/插件文件/uv/仓库/TCP 9876）
   mcp_browser.rs             # 本地 Node/npx 与浏览器验收 MCP（Playwright / Chrome DevTools / DBHub 等）只读本机探测（`probe_node_mcp_setup` 仅探 Node/npx 与真实版本串，`probe_browser_mcp_setup` 区分任意 Chromium/Playwright 缓存与本机 Google Chrome）+ 托管截图目录 `<config_root>/browser-captures`（入 pdf.rs 读图白名单、启动自动清理 7 天旧图）
-  mcp.rs                     # MCP 清单与分发（§6.15，规格 matrix §10）：统一模型→九家映射（grok 只读；agy 写 ~/.gemini/config/mcp_config.json，远程 serverUrl）、读-改-写一个键/段 + 备份 +
+  mcp.rs                     # MCP 清单与分发（§6.15，规格 matrix §10）：统一模型→十家全部可写映射（codex/grok 均走 TOML 保格式读-改-原子写；agy 写 ~/.gemini/config/mcp_config.json，与桌面客户端共用，远程 serverUrl）、读-改-写一个键/段 + 备份 +
                              # 原子写 + 读回校验、JSONC 容错读、密钥引用转写（不落明文；引用值可存 mcp-keys.json，启动/体检注入）、stdio 裸命令名 resolve_binary
                              #   绝对化 + node shim 深化、相对路径命令拒写（跨 agent 必挂，报错引导改绝对路径）；
                              #   全局启用开关（enabled 字段：停用=移除各 agent 条目但保留 apps 映射，重开按原样重投；

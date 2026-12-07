@@ -134,7 +134,8 @@ pub enum SetGlobalCap {
 pub enum McpWriteCap {
     /// 读-改-写分发全支持
     Full,
-    /// 只读清单可解析、分发/写入拒绝；值为直接给用户看的原因
+    /// 只读清单可解析、分发/写入拒绝；值为直接给用户看的原因（当前十家已全部 Full，保留供后续新 CLI 声明）
+    #[allow(dead_code)]
     ReadOnly(&'static str),
 }
 
@@ -1096,13 +1097,12 @@ static AGENT_SPECS: &[AgentSpec] = &[
             "/effort {level}",
         )),
         submit_csi_u: false,
-        // 「设为全局默认」（2026-09-01 落地）：~/.grok/config.toml 写顶层 api_key +
-        // [endpoints].models_base_url + [models].default/请求策略全局默认；
-        // 写入面与冲突探针（顶层 api_key/env_key 压官方登录）语义自洽，见 global_config::patch_grok_config
+        // 「设为全局默认」（2026-09-01 落地）：~/.grok/config.toml 写 [models] / [model.<id>]；
+        // 写入面与冲突探针语义自洽，见 global_config::patch_grok_config
         set_global: SetGlobalCap::Supported,
-        mcp_write: McpWriteCap::ReadOnly(
-            "Grok 的 MCP 分发暂不支持（TOML [mcp_servers] 段与 model 同文件）；请用 `grok mcp add` 或编辑 ~/.grok/config.toml",
-        ),
+        // 2026-12-07（grok 1.0.100 沙箱实测）：~/.grok/config.toml [mcp_servers.<name>] 支持 toml_edit
+        // 保格式原子分发，stdio env / remote headers 均支持 ${VAR} 展开 + bearer_token_env_var + cwd + startup_timeout_sec
+        mcp_write: McpWriteCap::Full,
         skill_dist: SkillDist::CopyOnly("~/.grok/skills 首版未经实机验证，保守强制 copy"),
         clients: &[],
     },
@@ -2234,13 +2234,7 @@ mod tests {
             panic!("cursor 应为 Unsupported");
         };
         assert!(!reason.is_empty(), "cursor 缺原因文案");
-        // MCP 分发：仅 grok 只读（原因指向 grok mcp add），其余九家 Full
-        assert_eq!(
-            agent_spec("grok").unwrap().mcp_write,
-            McpWriteCap::ReadOnly(
-                "Grok 的 MCP 分发暂不支持（TOML [mcp_servers] 段与 model 同文件）；请用 `grok mcp add` 或编辑 ~/.grok/config.toml"
-            )
-        );
+        // MCP 分发：十家全部 Full（grok 2026-12-07 起支持 ~/.grok/config.toml 原子分发）
         for id in [
             "claude-code",
             "codex",
@@ -2250,6 +2244,7 @@ mod tests {
             "kimi",
             "codebuddy",
             "cursor",
+            "grok",
             "agy",
         ] {
             assert_eq!(
@@ -2286,13 +2281,13 @@ mod tests {
         assert_eq!(claude.set_global, SetGlobalCap::Supported);
         assert_eq!(claude.mcp_write, McpWriteCap::Full);
         assert_eq!(claude.skill_dist, SkillDist::SymlinkOrCopy);
-        // DTO 形态：grok 的 MCP/技能两项带原因，set_global 已支持（2026-09-01 起）
+        // DTO 形态：grok 的 set_global / mcp_write 均已支持，仅技能仍为 copyOnly 带原因
         let dto = agent_capabilities()
             .into_iter()
             .find(|c| c.agent == "grok")
             .unwrap();
         assert!(dto.set_global.supported && dto.set_global.reason.is_none());
-        assert!(!dto.mcp_write.supported && dto.mcp_write.reason.is_some());
+        assert!(dto.mcp_write.supported && dto.mcp_write.reason.is_none());
         assert_eq!(dto.skill_dist.mode, "copyOnly");
         assert!(dto.skill_dist.reason.is_some());
         let claude_dto = agent_capabilities()

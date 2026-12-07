@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-07 · Grok Build 补齐 MCP 原子分发与 OAuth 登录（十家 Agent 全部可写）
+
+用户反馈 MCP 页仅 Grok Build 仍标「只读」询问能否跟进。经 `grok 1.0.100` 隔离 `GROK_HOME` 沙箱抓包实测确认：`[mcp_servers.<name>]` 的 stdio `env` 与 remote `headers` 均原生展开 `${VAR}`/`$VAR`，remote 的 `bearer_token_env_var` 原生注入 `Authorization: Bearer <env>`，`cwd` / `startup_timeout_sec` / `enabled` 均稳定识别，且已提供 `grok mcp login <name>` 浏览器 OAuth 登录子命令。遂将 `agent_specs.rs` 中 `grok.mcp_write` 升级为 `McpWriteCap::Full`，在 `mcp.rs` 新增 `entry_grok_toml` 并把 `write_codex_entry` 泛化为 `write_toml_entry(agent, name, entry)`（与 Codex 共享 `toml_edit` 保格式读-改-写 + 写前备份 + 原子写 + 读回校验，绝不动 `[models]`/`[model.*]` 等其余段），同时补齐 `entry_modified_externally` 与 `mcp_oauth_login_guide`；另注明 Antigravity CLI 与桌面客户端共用 `~/.gemini/config/mcp_config.json`。
+
 ### 2026-12-07 · 添加专家补齐：只读专家作答连接、内置按项目类型、添加不覆盖、研讨里就地添加
 
 用户让审查「添加专家」是否做完善、与方案研讨里请专家的区别和整体设计问题。核对后：两处是「名册」与「座位」——成员页加的是长期角色（一份说明书），研讨里的成员是戴着这份说明的模型；问题集中在 ① 导入 / 自定义撞标识会悄悄覆盖已有专家文件；② 移除一点就硬删、绑定成孤儿；③ 只读专家没有绑定位，「用哪家在成员页绑定」不成立；④ 三期对编程、办公开放专家，内置却只有科研顾问；⑤ 加进来不能改、设计稿的「说一句起草」弹框里没有；⑥ 研讨里名册空着没有入口；⑦ 侧栏、开项目弹框与说明书仍把步骤负责人叫「专家」。用户「按顺序修」「一起改」：后端 `experts_save(replace)` 默认拒收重名、`experts_builtin_catalog(workMode)` 按项目类型给、`experts_delete` 顺带 `clear_agent_binding_slot`、助手 `consult` 先读 `expert:<id>` / `reviewer` 绑定且点名不到的专家直接报现有几位（不再拿审稿人口吻顶替），说明与研讨同用 `consult::expert_brief`；前端 `AddExpertModal` 改三种加法（内置分段 / 起草一位 / 导入）、支持编辑，成员页给只读专家加作答连接卡、移除确认，研讨弹框可就地添加只读专家，开项目弹框写「N 位负责人」。细则见 `product-decisions.md` 项目群一节。

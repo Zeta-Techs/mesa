@@ -951,7 +951,7 @@ AI 写好、要你来填的清单，行上都是 **打开填写** 和 **填好�
 
 ![20](20.png)
 
-**MCP** 接外部服务。学术检索用 Consensus（预设 + 密钥，个人账号也可删掉请求头改走 OAuth 登录）和 Undermind（预设 + 去终端登录），见 7.3。Grok 的 MCP 只能在 Grok 里用 `grok mcp add` 添加。Blender 是可选预设，用得上时再配（Origin 通过 Windows 下的 `origin-plot` 技能调用，不在 MCP 页配置）。
+**MCP** 接外部服务。学术检索用 Consensus（预设 + 密钥，个人账号也可删掉请求头改走 OAuth 登录）和 Undermind（预设 + 去终端登录），见 7.3；十家 Agent（含 Grok Build）均支持一键分发。Blender 是可选预设，用得上时再配（Origin 通过 Windows 下的 `origin-plot` 技能调用，不在 MCP 页配置）。
 
 ![21](21.png)
 

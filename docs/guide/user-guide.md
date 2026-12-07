@@ -2699,7 +2699,7 @@ AI 画完会先自己看一遍：东西齐不齐、科学上有没有画错、�
 Undermind 这类远程 MCP 要用你自己的账号授权（OAuth）。登录凭证存在各个 Agent 自己那里，所以每个用到它的 Agent 都要各登一次，Mesa 替不了。
 
 1. 点这一行展开，下面 **分发到各 Agent** 子卡里逐家列出分到的 Agent 和各自的磁盘写入与账号登录状态（右上角可 **重新查询**）。
-2. 写着 **已登录** 的不用管。Codex、Claude Code、OpenCode、Cursor 旁边有 **登录** 按钮：点它会打开一个终端标签，填好这家的登录命令（如 `claude mcp login <名字>`），回车后在浏览器里授权。
+2. 写着 **已登录** 的不用管。Codex、Claude Code、OpenCode、Cursor、Grok Build 旁边有 **登录** 按钮：点它会打开一个终端标签，填好这家的登录命令（如 `claude mcp login <名字>`、`grok mcp login <名字>`），回车后在浏览器里授权。
 3. 其余 Agent 没有终端登录命令，该行下方写着做法：Gemini CLI、Qwen Code 在这家的对话里输入 `/mcp auth <名字>`；Kimi Code、CodeBuddy 在对话里输入 `/mcp`，选中这条 MCP 登录。
 4. 登完回到 MCP 页，状态会自动重新查一遍；也可以点子卡右上角 **重新查询**。
 
@@ -2718,7 +2718,8 @@ Undermind 这类远程 MCP 要用你自己的账号授权（OAuth）。登录凭
 
 ### 11.2 其他
 
-- **Grok 的 MCP** 在 Mesa 里只能看，不能代为写入；要用 Grok 自己的 `grok mcp add`。
+- **十家 Agent 均支持一键分发**：包含 Grok Build（保格式写入 `~/.grok/config.toml` 的 `[mcp_servers.<名字>]` 段，不动模型和其余配置）。
+- **Antigravity CLI 与桌面客户端共用配置**：Antigravity CLI 和 Antigravity 桌面客户端读写同一份 `~/.gemini/config/mcp_config.json`（与 Cursor CLI / Cursor IDE 共用 `~/.cursor/mcp.json` 同理），在 Mesa 里启停会同步反映到桌面客户端；若想由客户端单独管理，可在展开卡片里关掉 **Antigravity CLI** 那一格。
 - **Blender** 是可选预设，需要三维科研示意时再配（Origin 在 Mesa 里通过 Windows 下的绘图技能 `origin-plot` 调用，不在 MCP 页配置）。
 
 ---

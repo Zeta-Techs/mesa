@@ -77,7 +77,7 @@ pub struct McpServerDto {
     #[serde(default)]
     pub origin: String,
     /// 慢启动 server 的启动超时声明（毫秒）：收编 codex/grok 的 startup_timeout_sec 自动带入，
-    /// 也可在编辑表单手调；体检按 clamp(8s, 30s) 生效，分发只写进 codex 的 startup_timeout_sec
+    /// 也可在编辑表单手调；体检按 clamp(8s, 30s) 生效，分发写进 codex/grok 的 startup_timeout_sec
     /// （同一 clamp；别家无实证等价字段，matrix §10.2）
     #[serde(default)]
     pub startup_timeout_ms: Option<u64>,
@@ -1132,6 +1132,77 @@ fn entry_toml(server: &McpServerDto) -> Result<toml_edit::Table, String> {
     Ok(t)
 }
 
+/// grok 的 TOML 条目（[mcp_servers.<name>]，2026-12-07 grok 1.0.100 沙箱实测）：
+/// - stdio：command/args/cwd/env（env 原生支持 ${VAR}/$VAR 通用插值，不限同名转发）+ enabled = true；
+/// - remote：url + Authorization Bearer ${VAR} 落 bearer_token_env_var（其余 headers 落 headers 表，原生支持 ${VAR} 插值）+ enabled = true；
+/// - 显式声明 startup_timeout_ms 时同 codex 写 startup_timeout_sec（clamp 8..=30）。
+fn entry_grok_toml(server: &McpServerDto) -> Result<toml_edit::Table, String> {
+    let mut t = toml_edit::Table::new();
+    if server.kind == "stdio" {
+        if server.command.trim().is_empty() {
+            return Err("stdio 类型必须填命令".into());
+        }
+        let command = resolve_or_reject_relative(server)?;
+        let (command, args) = resolve_command_deep(&command, &server.args);
+        t["command"] = toml_edit::value(command.as_str());
+        if !args.is_empty() {
+            let mut arr = toml_edit::Array::new();
+            for a in &args {
+                arr.push(a.as_str());
+            }
+            t["args"] = toml_edit::value(arr);
+        }
+        if !server.cwd.trim().is_empty() {
+            t["cwd"] = toml_edit::value(server.cwd.trim());
+        }
+        let mut env = toml_edit::Table::new();
+        for p in &server.env {
+            let key = p.key.trim();
+            if key.is_empty() {
+                continue;
+            }
+            env[key] = toml_edit::value(p.value.as_str());
+        }
+        if !env.is_empty() {
+            t["env"] = toml_edit::Item::Table(env);
+        }
+    } else {
+        if server.url.trim().is_empty() {
+            return Err("remote 类型必须填 URL".into());
+        }
+        t["url"] = toml_edit::value(server.url.trim());
+        let mut headers = toml_edit::Table::new();
+        for p in &server.headers {
+            let key = p.key.trim();
+            if key.is_empty() {
+                continue;
+            }
+            let v = p.value.trim();
+            let bearer = v
+                .strip_prefix("Bearer ")
+                .or_else(|| v.strip_prefix("bearer "));
+            if key.eq_ignore_ascii_case("authorization") {
+                if let Some(b) = bearer {
+                    if let Some(name) = env_ref(b) {
+                        t["bearer_token_env_var"] = toml_edit::value(name);
+                        continue;
+                    }
+                }
+            }
+            headers[key] = toml_edit::value(p.value.as_str());
+        }
+        if !headers.is_empty() {
+            t["headers"] = toml_edit::Item::Table(headers);
+        }
+    }
+    t["enabled"] = toml_edit::value(true);
+    if let Some(ms) = server.startup_timeout_ms {
+        let secs = ((ms / 1000) as i64).clamp(8, 30);
+        t["startup_timeout_sec"] = toml_edit::value(secs);
+    }
+    Ok(t)
+}
+
 // ===== 各家目标文件解析（尊重整体搬迁环境变量；三平台由 home 推导） =====
 
 fn home() -> Result<PathBuf, String> {
@@ -1229,15 +1300,14 @@ fn agent_paths(agent: &str) -> Result<(PathBuf, Vec<PathBuf>), String> {
             let p = home.join(".cursor").join("mcp.json");
             (p.clone(), vec![p])
         }
-        // grok：~/.grok/config.toml 的 [mcp_servers.<name>] 段（TOML，不是 JSON）；
-        // GROK_HOME 可整体搬迁。首版只做只读清单（agent_entries 解析 TOML），分发/写入
-        // 在 apply_to_agent 明确拒绝（grok 自带 `grok mcp add` CLI，不硬造 TOML 原子写管线）
+        // grok：~/.grok/config.toml 的 [mcp_servers.<name>] 段（TOML，GROK_HOME 可整体搬迁）；
+        // 与 codex 同走 write_toml_entry 保格式读-改-写 + 备份 + 原子写，不动 [models]/[model.*] 等其余段
         "grok" => {
             let base = crate::agent_specs::agent_config_root_with(agent, &home, &env_home).ok_or("未知 agent")?;
             let p = base.join("config.toml");
             (p.clone(), vec![p])
         }
-        // Antigravity CLI 用户级 MCP 在 ~/.gemini/config/mcp_config.json（独立于 Gemini CLI 的 ~/.gemini/settings.json）
+        // Antigravity CLI 与 Antigravity 桌面客户端共用 ~/.gemini/config/mcp_config.json（独立于 Gemini CLI 的 ~/.gemini/settings.json）
         "agy" => {
             let p = home.join(".gemini").join("config").join("mcp_config.json");
             (p.clone(), vec![p])
@@ -1419,9 +1489,14 @@ fn write_json_entry(
     Ok(())
 }
 
-/// codex：toml_edit 保格式读-改-写 [mcp_servers.<name>]，其余段不动
-fn write_codex_entry(name: &str, entry: Option<toml_edit::Table>) -> Result<(), String> {
-    let (path, _) = agent_paths("codex")?;
+/// codex / grok：toml_edit 保格式读-改-写 [mcp_servers.<name>]，其余段（model / auth_provider / 注释等）不动
+fn write_toml_entry(
+    agent: &str,
+    name: &str,
+    entry: Option<toml_edit::Table>,
+) -> Result<(), String> {
+    let (path, _) = agent_paths(agent)?;
+    let key = toml_servers_key(agent);
     let _lock = agent_config_guard()?;
     let mut doc = if path.exists() {
         let text = std::fs::read_to_string(&path)
@@ -1432,13 +1507,13 @@ fn write_codex_entry(name: &str, entry: Option<toml_edit::Table>) -> Result<(), 
     } else {
         toml_edit::DocumentMut::new()
     };
-    if doc.get("mcp_servers").is_none() {
-        doc["mcp_servers"] = toml_edit::Item::Table(toml_edit::Table::new());
+    if doc.get(key).is_none() {
+        doc[key] = toml_edit::Item::Table(toml_edit::Table::new());
     }
     let expect_present = entry.is_some();
-    let servers = doc["mcp_servers"]
+    let servers = doc[key]
         .as_table_mut()
-        .ok_or_else(|| format!("{} 的 mcp_servers 不是表，已拒写", path.display()))?;
+        .ok_or_else(|| format!("{} 的 {key} 不是表，已拒写", path.display()))?;
     match entry {
         Some(t) => {
             servers.insert(name, toml_edit::Item::Table(t));
@@ -1455,7 +1530,7 @@ fn write_codex_entry(name: &str, entry: Option<toml_edit::Table>) -> Result<(), 
     let back = text
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| format!("写入后 {} 无法解析: {e}", path.display()))?;
-    let present = back.get("mcp_servers").and_then(|t| t.get(name)).is_some();
+    let present = back.get(key).and_then(|t| t.get(name)).is_some();
     if present != expect_present {
         return Err(format!("写入 {} 后读回校验失败", path.display()));
     }
@@ -1472,8 +1547,7 @@ fn apply_to_agent(agent: &str, server: &McpServerDto, install: bool) -> Result<(
             return Err(plaintext_reject_error(&suspects));
         }
     }
-    // 只读能力的 agent（grok：TOML [mcp_servers] 与 model 同文件，自带 `grok mcp add`
-    // CLI 做读改写，首版不硬造 TOML 原子写管线）按能力表带原因拒绝
+    // 若未来有只读能力的 agent，仍按能力表带原因拒绝
     if let Some(crate::agent_specs::McpWriteCap::ReadOnly(reason)) =
         crate::agent_specs::agent_spec(agent).map(|s| s.mcp_write)
     {
@@ -1485,7 +1559,14 @@ fn apply_to_agent(agent: &str, server: &McpServerDto, install: bool) -> Result<(
         } else {
             None
         };
-        write_codex_entry(&server.name, entry)
+        write_toml_entry("codex", &server.name, entry)
+    } else if agent == "grok" {
+        let entry = if install {
+            Some(entry_grok_toml(server)?)
+        } else {
+            None
+        };
+        write_toml_entry("grok", &server.name, entry)
     } else {
         let entry = if install {
             Some(entry_json(server, agent)?)
@@ -1534,8 +1615,7 @@ fn toml_servers_key(agent: &str) -> &'static str {
 fn agent_entries(agent: &str) -> Result<Vec<(String, serde_json::Value)>, String> {
     let (_, candidates) = agent_paths(agent)?;
     if agent == "codex" || agent == "grok" {
-        // codex：config.toml 的 [mcp_servers.<name>]（分发可写，见 write_codex_entry）
-        // grok：同段名同构（TOML），首版只读清单不写——解析成本低且 toml_edit 已在依赖里
+        // codex / grok：config.toml 的 [mcp_servers.<name>]（均走 write_toml_entry 分发）
         let Some(path) = candidates.iter().find(|p| p.exists()) else {
             return Ok(Vec::new());
         };
@@ -1810,6 +1890,8 @@ fn entry_modified_externally(agent: &str, server: &McpServerDto) -> Result<bool,
     };
     let expected = if agent == "codex" {
         entry_toml(server).map(|t| toml_to_json(&toml_edit::Item::Table(t)))
+    } else if agent == "grok" {
+        entry_grok_toml(server).map(|t| toml_to_json(&toml_edit::Item::Table(t)))
     } else {
         entry_json(server, agent)
     };
@@ -4061,6 +4143,7 @@ done
             ("claude-code", "claude mcp login undermind"),
             ("opencode", "opencode mcp auth undermind"),
             ("cursor", "cursor-agent mcp login undermind"),
+            ("grok", "grok mcp login undermind"),
         ] {
             assert_eq!(mcp_oauth_login_guide(agent, "undermind").0.as_deref(), Some(cmd));
         }
@@ -4068,6 +4151,73 @@ done
         assert!(cmd.is_none());
         assert!(how.contains("/mcp auth undermind"));
         assert!(mcp_oauth_login_guide("kimi", "undermind").0.is_none());
+    }
+
+    #[test]
+    fn grok_toml_distribute_preserves_other_sections_and_round_trips() {
+        let _env = Fixture::new();
+        let grok_dir = home().unwrap().join(".grok");
+        std::fs::create_dir_all(&grok_dir).unwrap();
+        let cfg_path = grok_dir.join("config.toml");
+        std::fs::write(
+            &cfg_path,
+            "# keep comment\n[models]\ndefault = \"grok-4\"\n\n[model.grok-4]\nbase_url = \"https://api.x.ai/v1\"\n",
+        )
+        .unwrap();
+
+        let mut stdio = stdio_server();
+        stdio.name = "dbhub".into();
+        stdio.command = "/usr/local/bin/npx".into();
+        stdio.args = vec!["-y".into(), "@bytebase/dbhub@latest".into()];
+        stdio.cwd = "/tmp".into();
+        stdio.env = vec![McpEnvPair {
+            key: "DSN".into(),
+            value: "${DSN}".into(),
+        }];
+        stdio.startup_timeout_ms = Some(30_000);
+        apply_to_agent("grok", &stdio, true).unwrap();
+
+        let mut remote = remote_server();
+        remote.name = "consensus".into();
+        remote.url = "https://mcp.consensus.app/mcp".into();
+        remote.headers = vec![
+            McpEnvPair {
+                key: "Authorization".into(),
+                value: "Bearer ${CONSENSUS_API_KEY}".into(),
+            },
+            McpEnvPair {
+                key: "X-Custom".into(),
+                value: "${CUSTOM_HDR}".into(),
+            },
+        ];
+        apply_to_agent("grok", &remote, true).unwrap();
+
+        let text = std::fs::read_to_string(&cfg_path).unwrap();
+        assert!(text.contains("# keep comment"));
+        assert!(text.contains("default = \"grok-4\""));
+        assert!(text.contains("bearer_token_env_var = \"CONSENSUS_API_KEY\""));
+        assert!(text.contains("X-Custom = \"${CUSTOM_HDR}\""));
+        assert!(text.contains("DSN = \"${DSN}\""));
+        assert!(text.contains("startup_timeout_sec = 30"));
+        assert!(text.contains("enabled = true"));
+
+        // 写后即比对必须零漂移
+        assert!(!entry_modified_externally("grok", &stdio).unwrap());
+        assert!(!entry_modified_externally("grok", &remote).unwrap());
+
+        // 外部禁用 enabled = false 能识别，重新分发恢复 enabled = true
+        let disabled_text = text.replacen("enabled = true", "enabled = false", 1);
+        std::fs::write(&cfg_path, disabled_text).unwrap();
+        assert!(entry_disabled_externally("grok", "dbhub").unwrap());
+        apply_to_agent("grok", &stdio, true).unwrap();
+        assert!(!entry_disabled_externally("grok", "dbhub").unwrap());
+
+        // 移除只删目标条目，其余模型段与另一条 MCP 完好保留
+        apply_to_agent("grok", &stdio, false).unwrap();
+        let after = std::fs::read_to_string(&cfg_path).unwrap();
+        assert!(after.contains("default = \"grok-4\""));
+        assert!(!after.contains("[mcp_servers.dbhub]"));
+        assert!(after.contains("[mcp_servers.consensus]"));
     }
 
     #[test]
@@ -5041,8 +5191,8 @@ pub struct McpOauthAgentDto {
     pub how: String,
 }
 
-/// 各家远程 MCP 的 OAuth 登录做法（2026-10-31 本机 CLI 帮助核实：codex 0.15x、claude 2.1.308、
-/// opencode 1.19.5、cursor-agent 2026.10.22 有终端登录子命令；gemini / qwen 只有对话内 `/mcp auth`）。
+/// 各家远程 MCP 的 OAuth 登录做法（codex / claude / opencode / cursor-agent / grok 有终端登录子命令；
+/// gemini / qwen 只有对话内 `/mcp auth`）。
 /// name 已过 [A-Za-z0-9_-] 校验，拼进命令安全。
 fn mcp_oauth_login_guide(agent: &str, name: &str) -> (Option<String>, String) {
     let browser = "终端执行后浏览器授权".to_string();
@@ -5051,6 +5201,7 @@ fn mcp_oauth_login_guide(agent: &str, name: &str) -> (Option<String>, String) {
         "claude-code" => (Some(format!("claude mcp login {name}")), browser),
         "opencode" => (Some(format!("opencode mcp auth {name}")), browser),
         "cursor" => (Some(format!("cursor-agent mcp login {name}")), browser),
+        "grok" => (Some(format!("grok mcp login {name}")), browser),
         "gemini" | "qwen" => (None, format!("在这家的对话里输入 /mcp auth {name}")),
         _ => (None, "在这家的对话里输入 /mcp，选中它登录".into()),
     }
