@@ -192,3 +192,18 @@ test("heatLayout：宽卡先留统计栏、格子在剩下里取最大；留了�
   // 再宽也只到 17
   assert.deepEqual(heatLayout(2400, 57), { cell: 17, side: true });
 });
+
+test("rollingBounds(today, 6) 与 defaultHeatmapMonths 自动避开左半边半年空区", async () => {
+  const { rollingBounds, defaultHeatmapMonths } = await import("../src/usage-activity.ts");
+  assert.deepEqual(rollingBounds("2026-12-07", 6), {
+    start: "2026-06-01",
+    end: "2026-12-07",
+  });
+  assert.deepEqual(rollingBounds("2026-03-15", 6), {
+    start: "2025-09-01",
+    end: "2026-03-15",
+  });
+  assert.equal(defaultHeatmapMonths("2026-12-07", "2026-06-15"), 6);
+  assert.equal(defaultHeatmapMonths("2026-12-07", "2026-02-10"), 12);
+  assert.equal(defaultHeatmapMonths("2026-12-07", null), 12);
+});

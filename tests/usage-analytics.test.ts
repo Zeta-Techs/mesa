@@ -2,12 +2,14 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildMultiAgentTrend,
+  buildSmoothLinePath,
   effectiveCacheSavings,
   groupUsageProjectFilters,
   isUsageScratchPath,
   projectFilterLabel,
   SCRATCH_PROJECT_FILTER,
   tokenCompositionSegments,
+  walletSummaryRingState,
 } from "../src/usage-analytics.ts";
 
 describe("usage-analytics helpers", () => {
@@ -41,7 +43,7 @@ describe("usage-analytics helpers", () => {
     assert.equal(effectiveCacheSavings({ cacheSavingsUsd: 0.001, cacheSavingsAllUsd: 0.001 }), null);
   });
 
-  it("builds aligned multi-agent trend series sorted by volume", () => {
+  it("builds aligned multi-agent trend series sorted by input+output tokens matching overview cards", () => {
     const days = ["2026-12-05", "2026-12-06", "2026-12-07"];
     const model = buildMultiAgentTrend(
       days,
@@ -53,10 +55,51 @@ describe("usage-analytics helpers", () => {
       "tokens",
     );
     assert.deepEqual(model.series.map((s) => s.agent), ["claude-code", "agy", "codex"]);
-    assert.deepEqual(model.series[0].values, [0, 2000, 0]);
-    assert.equal(model.maxVal, 2000);
+    assert.deepEqual(model.series[0].values, [0, 300, 0]);
+    assert.equal(model.maxVal, 300);
     assert.equal(projectFilterLabel("/Users/alice/Documents/Ccode/"), "Ccode");
     assert.equal(projectFilterLabel(SCRATCH_PROJECT_FILTER), "随手聊");
+  });
+
+  it("builds monotone cubic smooth SVG path without overshooting bounds", () => {
+    const pts: Array<readonly [number, number]> = [
+      [0, 90],
+      [100, 10],
+      [200, 90],
+      [300, 90],
+    ];
+    const path = buildSmoothLinePath(pts, 10, 90);
+    assert.ok(path.startsWith("M0.0 90.0 C"));
+    assert.ok(path.endsWith("300.0 90.0"));
+    // 检查所有控制点 Y 均严格落在 [10, 90] 之间
+    const ys = [...path.matchAll(/[MC,]\s*[\d.]+\s+([\d.]+)/g)].map((m) => Number(m[1]));
+    assert.ok(ys.every((y) => y >= 10 && y <= 90));
+  });
+
+  it("keeps healthy enterprise wallet balance calm green instead of red alarm sliver", () => {
+    const healthy = walletSummaryRingState({
+      source: "user",
+      currency: "CNY",
+      remaining: 4916.46,
+      usedPct: 97,
+    });
+    assert.deepEqual(healthy, { pct: 100, tone: null });
+
+    const low = walletSummaryRingState({
+      source: "user",
+      currency: "CNY",
+      remaining: 15,
+      usedPct: 95,
+    });
+    assert.equal(low?.tone, "err");
+
+    const keyLow = walletSummaryRingState({
+      source: "token",
+      currency: "USD",
+      remaining: 8,
+      usedPct: 92,
+    });
+    assert.deepEqual(keyLow, { pct: 8, tone: "err" });
   });
 
   it("groups available projects into registered projects, merged scratch, and collapsed other dirs", () => {

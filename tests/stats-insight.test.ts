@@ -87,12 +87,14 @@ test("sessionDisplayTitle：自定义 > 扫描 > 短 id", () => {
   );
 });
 
-test("compact 统计页数字方言：K/M 两档", () => {
+test("compact 统计页数字方言：K/M/B 三档统一进位", () => {
   assert.equal(compact(999), "999");
   assert.equal(compact(1_234), "1.2K");
   assert.equal(compact(12_000), "12K");
   assert.equal(compact(1_234_567), "1.2M");
   assert.equal(compact(796_597_060), "796.6M");
+  assert.equal(compact(1_576_100_000), "1.58B");
+  assert.equal(compact(12_400_000_000), "12.4B");
 });
 
 test("fmtCost：~ 无价格、≥ 含未计价、$/¥ 换算", () => {

@@ -74,8 +74,12 @@ export function sessionDisplayTitle(opts: {
   return shortSessionId(opts.sessionId);
 }
 
-/** 紧凑数字：1234567 → 1.2M，12345 → 12K（统计页统一数字方言） */
+/** 紧凑数字：2420000000 → 2.42B，1234567 → 1.2M，12345 → 12K（统计页全页统一数字方言） */
 export function compact(n: number): string {
+  if (n >= 1_000_000_000) {
+    const decimals = n >= 10_000_000_000 ? 1 : 2;
+    return `${(n / 1_000_000_000).toFixed(decimals).replace(/\.?0+$/, "")}B`;
+  }
   if (n >= 1_000_000)
     return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;

@@ -84,8 +84,10 @@ import {
 } from "../usage-dist";
 import {
   buildMultiAgentTrend,
+  buildSmoothLinePath,
   effectiveCacheSavings,
   tokenCompositionSegments,
+  walletSummaryRingState,
   type MultiAgentTrendModel,
 } from "../usage-analytics";
 import AgentIcon from "../components/AgentIcon";
@@ -454,15 +456,6 @@ function wowLabel(
   };
 }
 
-/** 概览卡紧凑 token 读数：十亿级自动进位到 B，悬停保留精确全数对账 */
-function compactOverviewTokens(n: number): string {
-  if (n >= 1_000_000_000) {
-    const decimals = n >= 10_000_000_000 ? 1 : 2;
-    return `${(n / 1_000_000_000).toFixed(decimals).replace(/\.?0+$/, "")}B`;
-  }
-  return compact(n);
-}
-
 type ChartPt = {
   day: string;
   value: number;
@@ -471,23 +464,33 @@ type ChartPt = {
   short: string;
 };
 
-/** 花费/用量共用折线（手绘 SVG）。日期轴常驻，悬停才出当日数字；峰值处常驻一根虚线参考线写出最高值
- *  （2026-10-23 审查：只有日期没有任何数值，看不出起伏有多大） */
-function UsageChart({ pts, aria }: { pts: ChartPt[]; aria: string }) {
+/** 花费/用量共用平滑曲线（手绘 SVG + Fritsch-Carlson 单调三次样条）。
+ *  峰值与 50% 参考线常驻，不靠悬停即可直观读出量级，悬停显示当日明细。 */
+function UsageChart({
+  pts,
+  aria,
+  formatMid,
+}: {
+  pts: ChartPt[];
+  aria: string;
+  formatMid: (v: number) => string;
+}) {
   const [hover, setHover] = useState<number | null>(null);
   const peak = Math.max(0.01, ...pts.map((d) => d.value));
   const peakIdx = pts.findIndex((d) => d.value === peak);
   const W = 720;
-  const H = 96;
-  const PAD = 6;
+  const H = 112;
+  const PAD_TOP = 10;
+  const PAD_BOT = 6;
+  const plotH = H - PAD_TOP - PAD_BOT;
+  const baseY = H - PAD_BOT;
+  const midY = PAD_TOP + plotH / 2;
   const stepX = W / Math.max(1, pts.length - 1);
   const coords = pts.map((d, i) => {
-    return [i * stepX, H - PAD - (d.value / peak) * (H - PAD * 2)] as const;
+    return [i * stepX, baseY - (d.value / peak) * plotH] as const;
   });
-  const line = coords
-    .map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`)
-    .join(" ");
-  const area = `${line} L${W} ${H} L0 ${H} Z`;
+  const line = buildSmoothLinePath(coords, PAD_TOP, baseY);
+  const area = `${line} L${W} ${baseY} L0 ${baseY} Z`;
   const labels = axisLabels(pts.map((d) => d.day));
   const last = Math.max(1, pts.length - 1);
 
@@ -500,6 +503,7 @@ function UsageChart({ pts, aria }: { pts: ChartPt[]; aria: string }) {
   const hd = hover !== null ? pts[hover] : null;
   const hx = hover !== null ? (coords[hover][0] / W) * 100 : 0;
   const hy = hover !== null ? (coords[hover][1] / H) * 100 : 0;
+  const hasData = pts.some((d) => d.value > 0);
 
   return (
     <div>
@@ -511,44 +515,74 @@ function UsageChart({ pts, aria }: { pts: ChartPt[]; aria: string }) {
         <svg
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
-          className="block h-24 w-full"
+          className="block h-28 w-full"
           role="img"
           aria-label={aria}
         >
           <defs>
             <linearGradient id="usageChartFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="var(--color-cta)" stopOpacity="0.15" />
+              <stop offset="0" stopColor="var(--color-cta)" stopOpacity="0.18" />
               <stop offset="1" stopColor="var(--color-cta)" stopOpacity="0" />
             </linearGradient>
           </defs>
-          <path d={area} fill="url(#usageChartFill)" />
-          {peakIdx >= 0 && (
-            <line
-              x1={0}
-              x2={W}
-              y1={PAD}
-              y2={PAD}
-              className="stroke-l4"
-              strokeWidth={1}
-              strokeDasharray="3 4"
-              vectorEffect="non-scaling-stroke"
-            />
+          <line
+            x1={0}
+            x2={W}
+            y1={baseY}
+            y2={baseY}
+            className="stroke-hairline"
+            strokeWidth={1}
+            vectorEffect="non-scaling-stroke"
+          />
+          {hasData && (
+            <>
+              <line
+                x1={0}
+                x2={W}
+                y1={midY}
+                y2={midY}
+                className="stroke-l4/25"
+                strokeWidth={1}
+                strokeDasharray="2 5"
+                vectorEffect="non-scaling-stroke"
+              />
+              <line
+                x1={0}
+                x2={W}
+                y1={PAD_TOP}
+                y2={PAD_TOP}
+                className="stroke-l4/50"
+                strokeWidth={1}
+                strokeDasharray="3 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            </>
           )}
+          <path d={area} fill="url(#usageChartFill)" />
           <path
             d={line}
             className="stroke-cta"
-            strokeWidth={1.5}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
             fill="none"
             vectorEffect="non-scaling-stroke"
           />
         </svg>
-        {peakIdx >= 0 && !hd && (
-          <>
-            <div
-              className="pointer-events-none absolute size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cta"
-              style={{ left: `${(coords[peakIdx][0] / W) * 100}%`, top: `${(PAD / H) * 100}%` }}
-            />
-          </>
+        {hasData && !hd && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute right-0 -translate-y-1/2 rounded-sm bg-strip/80 px-1 text-micro tabular-nums text-l4"
+            style={{ top: `${(midY / H) * 100}%` }}
+          >
+            {formatMid(peak / 2)}
+          </span>
+        )}
+        {peakIdx >= 0 && hasData && !hd && (
+          <div
+            className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cta ring-2 ring-strip"
+            style={{ left: `${(coords[peakIdx][0] / W) * 100}%`, top: `${(PAD_TOP / H) * 100}%` }}
+          />
         )}
         {hd && (
           <>
@@ -557,7 +591,7 @@ function UsageChart({ pts, aria }: { pts: ChartPt[]; aria: string }) {
               style={{ left: `${hx}%` }}
             />
             <div
-              className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cta ring-2 ring-strip"
+              className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cta ring-2 ring-strip"
               style={{ left: `${hx}%`, top: `${hy}%` }}
             />
             <div
@@ -572,11 +606,11 @@ function UsageChart({ pts, aria }: { pts: ChartPt[]; aria: string }) {
           </>
         )}
       </div>
-      <div className="relative mt-1 h-4 text-micro text-l3">
+      <div className="relative mt-1.5 h-4 text-micro text-l3">
         {labels.map((l) => (
           <span
             key={l.index}
-            className="absolute whitespace-nowrap"
+            className="absolute whitespace-nowrap tabular-nums"
             style={{
               left: `${(l.index / last) * 100}%`,
               transform:
@@ -595,7 +629,7 @@ function UsageChart({ pts, aria }: { pts: ChartPt[]; aria: string }) {
   );
 }
 
-/** 分 Agent 多折线趋势图（与 UsageChart 同高极简视觉，支持点击图例开关单家折线） */
+/** 分 Agent 平滑多曲线趋势图：单调三次样条 + 轻柔面积渐变 + 悬停图例聚光单条曲线 + 峰值/中线参考读数 */
 function MultiAgentChart({
   model,
   metric,
@@ -610,24 +644,36 @@ function MultiAgentChart({
   aria: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const [focusedAgent, setFocusedAgent] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const visibleSeries = useMemo(
     () => model.series.filter((s) => !hidden[s.agent]),
     [model.series, hidden],
   );
-  const peak = useMemo(() => {
-    let m = 0.01;
+  const peakInfo = useMemo(() => {
+    let val = 0;
+    let dayIdx = -1;
+    let agent: string | null = null;
     for (const s of visibleSeries) {
-      for (const v of s.values) {
-        if (v > m) m = v;
-      }
+      s.values.forEach((v, i) => {
+        if (v > val) {
+          val = v;
+          dayIdx = i;
+          agent = s.agent;
+        }
+      });
     }
-    return m;
+    return { val: Math.max(0.01, val), hasData: val > 0, dayIdx, agent };
   }, [visibleSeries]);
+  const peak = peakInfo.val;
 
   const W = 720;
-  const H = 96;
-  const PAD = 6;
+  const H = 112;
+  const PAD_TOP = 10;
+  const PAD_BOT = 6;
+  const plotH = H - PAD_TOP - PAD_BOT;
+  const baseY = H - PAD_BOT;
+  const midY = PAD_TOP + plotH / 2;
   const last = Math.max(1, model.days.length - 1);
   const stepX = W / last;
   const labels = axisLabels(model.days);
@@ -663,40 +709,109 @@ function MultiAgentChart({
         <svg
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
-          className="block h-24 w-full"
+          className="block h-28 w-full"
           role="img"
           aria-label={aria}
         >
+          <defs>
+            {visibleSeries.map((s) => {
+              const focused = focusedAgent === s.agent;
+              const topOpacity = focused ? 0.2 : focusedAgent ? 0.03 : 0.1;
+              return (
+                <linearGradient
+                  key={`grad-${s.agent}`}
+                  id={`agentTrendGrad-${s.agent}`}
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1"
+                >
+                  <stop offset="0" stopColor={agentBrand(s.agent)} stopOpacity={topOpacity} />
+                  <stop offset="1" stopColor={agentBrand(s.agent)} stopOpacity="0" />
+                </linearGradient>
+              );
+            })}
+          </defs>
           <line
             x1={0}
             x2={W}
-            y1={PAD}
-            y2={PAD}
-            className="stroke-l4/60"
+            y1={baseY}
+            y2={baseY}
+            className="stroke-hairline"
             strokeWidth={1}
-            strokeDasharray="3 4"
             vectorEffect="non-scaling-stroke"
           />
-          {visibleSeries.map((s) => {
-            const d = s.values
-              .map((v, i) => {
-                const x = i * stepX;
-                const y = H - PAD - (v / peak) * (H - PAD * 2);
-                return `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
-              })
-              .join(" ");
-            return (
-              <path
-                key={s.agent}
-                d={d}
-                stroke={agentBrand(s.agent)}
-                strokeWidth={1.5}
-                fill="none"
+          {peakInfo.hasData && (
+            <>
+              <line
+                x1={0}
+                x2={W}
+                y1={midY}
+                y2={midY}
+                className="stroke-l4/25"
+                strokeWidth={1}
+                strokeDasharray="2 5"
                 vectorEffect="non-scaling-stroke"
               />
+              <line
+                x1={0}
+                x2={W}
+                y1={PAD_TOP}
+                y2={PAD_TOP}
+                className="stroke-l4/50"
+                strokeWidth={1}
+                strokeDasharray="3 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            </>
+          )}
+          {visibleSeries.map((s) => {
+            const coords = s.values.map((v, i) => [
+              i * stepX,
+              baseY - (v / peak) * plotH,
+            ] as const);
+            const d = buildSmoothLinePath(coords, PAD_TOP, baseY);
+            const area = `${d} L${W} ${baseY} L0 ${baseY} Z`;
+            const dimmed = focusedAgent !== null && focusedAgent !== s.agent;
+            const emphasized = focusedAgent === s.agent;
+            return (
+              <g key={s.agent}>
+                <path d={area} fill={`url(#agentTrendGrad-${s.agent})`} />
+                <path
+                  d={d}
+                  stroke={agentBrand(s.agent)}
+                  strokeWidth={emphasized ? 2.25 : 1.75}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeOpacity={dimmed ? 0.2 : 0.95}
+                  fill="none"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
             );
           })}
         </svg>
+        {peakInfo.hasData && hover === null && (
+          <>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute right-0 -translate-y-1/2 rounded-sm bg-strip/80 px-1 text-micro tabular-nums text-l4"
+              style={{ top: `${(midY / H) * 100}%` }}
+            >
+              {fmtVal(peak / 2)}
+            </span>
+            {peakInfo.dayIdx >= 0 && peakInfo.agent && (
+              <div
+                className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-strip"
+                style={{
+                  left: `${((peakInfo.dayIdx * stepX) / W) * 100}%`,
+                  top: `${(PAD_TOP / H) * 100}%`,
+                  backgroundColor: agentBrand(peakInfo.agent),
+                }}
+              />
+            )}
+          </>
+        )}
         {hover !== null && hoverDay && (
           <>
             <div
@@ -706,7 +821,7 @@ function MultiAgentChart({
             {visibleSeries.map((s) => {
               const v = s.values[hover] ?? 0;
               if (v <= 0) return null;
-              const yPct = ((H - PAD - (v / peak) * (H - PAD * 2)) / H) * 100;
+              const yPct = ((baseY - (v / peak) * plotH) / H) * 100;
               return (
                 <div
                   key={s.agent}
@@ -734,7 +849,7 @@ function MultiAgentChart({
                     <div key={r.agent} className="flex items-center justify-between gap-3 tabular-nums">
                       <span className="inline-flex items-center gap-1.5">
                         <span
-                          className="size-1.5 shrink-0 rounded-full"
+                          className="h-2.5 w-0.5 shrink-0 rounded-full"
                           style={{ backgroundColor: agentBrand(r.agent) }}
                         />
                         <span>{agentLabel(r.agent)}</span>
@@ -748,11 +863,11 @@ function MultiAgentChart({
           </>
         )}
       </div>
-      <div className="relative mt-1 h-4 text-micro text-l3">
+      <div className="relative mt-1.5 h-4 text-micro text-l3">
         {labels.map((l) => (
           <span
             key={l.index}
-            className="absolute whitespace-nowrap"
+            className="absolute whitespace-nowrap tabular-nums"
             style={{
               left: `${(l.index / last) * 100}%`,
               transform:
@@ -770,27 +885,40 @@ function MultiAgentChart({
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         {model.series.map((s) => {
           const isHidden = Boolean(hidden[s.agent]);
+          const isFocused = focusedAgent === s.agent;
           return (
             <button
               key={s.agent}
               type="button"
               aria-pressed={!isHidden}
+              onMouseEnter={() => {
+                if (!isHidden) setFocusedAgent(s.agent);
+              }}
+              onMouseLeave={() => setFocusedAgent((cur) => (cur === s.agent ? null : cur))}
               onClick={() =>
                 setHidden((prev) => {
                   const next = { ...prev, [s.agent]: !prev[s.agent] };
-                  // 至少保留一条折线可见
+                  // 至少保留一条曲线可见
                   const anyLeft = model.series.some((x) => !next[x.agent]);
+                  if (anyLeft && next[s.agent]) {
+                    setFocusedAgent((cur) => (cur === s.agent ? null : cur));
+                  }
                   return anyLeft ? next : prev;
                 })
               }
-              title={isHidden ? `显示 ${agentLabel(s.agent)}` : `隐藏 ${agentLabel(s.agent)}`}
-              className={`inline-flex h-6 items-center gap-1.5 rounded-md border border-hairline px-2 text-micro tabular-nums transition-colors ${
-                isHidden ? "opacity-40 hover:opacity-75" : "bg-inset/60 text-l2 hover:bg-hover hover:text-l1"
+              title={isHidden ? `显示 ${agentLabel(s.agent)}` : `点击隐藏，悬停高亮 ${agentLabel(s.agent)}`}
+              className={`inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-micro tabular-nums transition-colors ${
+                isHidden
+                  ? "border-hairline opacity-40 hover:opacity-75"
+                  : isFocused
+                    ? "border-field bg-hover text-l1"
+                    : "border-hairline bg-inset/60 text-l2 hover:bg-hover hover:text-l1"
               }`}
             >
               <span
-                className="size-1.5 shrink-0 rounded-full"
+                className="h-3 w-0.5 shrink-0 rounded-full"
                 style={{ backgroundColor: agentBrand(s.agent) }}
+                aria-hidden="true"
               />
               <AgentIcon agent={s.agent} label={agentLabel(s.agent)} size={12} />
               <span>{agentLabel(s.agent)}</span>
@@ -820,7 +948,7 @@ function QuotaFold({ open, onToggle, label }: { open: boolean; onToggle: () => v
 
 type QuotaTone = "warn" | "err" | null;
 
-/** 收起态的小圆环：订阅余量与网关余额统一按剩余比例绘制（满圈 = 余量充足，与展开后的进度条同向）；颜色走告警档 */
+/** 收起态的小圆环：与侧栏底部额度圆环保持同一颜色语言（正常态统一用 --color-ok-meter 绿，告警用琥珀/红） */
 function QuotaRing({ pct, tone, label }: { pct: number; tone: QuotaTone; label: string }) {
   const r = 14;
   const c = 2 * Math.PI * r;
@@ -839,7 +967,8 @@ function QuotaRing({ pct, tone, label }: { pct: number; tone: QuotaTone; label: 
           strokeLinecap="round"
           stroke="currentColor"
           strokeDasharray={`${(c * p) / 100} ${c}`}
-          className={tone === "err" ? "text-err-text" : tone === "warn" ? "text-warn-text" : "text-cta"}
+          className={tone === "err" ? "text-err-text" : tone === "warn" ? "text-warn-text" : undefined}
+          style={tone === null ? { color: "var(--color-ok-meter)" } : undefined}
         />
       )}
     </svg>
@@ -1818,6 +1947,13 @@ const WalletBalanceCard = memo(function WalletBalanceCard({
               {walletGroupsVisible.map((g, idx) => {
                 const gUsedPct = walletUsedPercent(g.head.used, g.head.total);
                 const gLabel = walletAmountCaption(g.head.source);
+                const ringState = walletSummaryRingState({
+                  source: g.head.source,
+                  currency: g.head.currency,
+                  remaining: g.head.remaining,
+                  usedPct: gUsedPct,
+                  unlimited: g.head.tokenUnlimited || g.head.unlimited,
+                });
                 return (
                   <div key={g.key} className="w-full shrink-0">
                     <QuotaSummary
@@ -1826,12 +1962,15 @@ const WalletBalanceCard = memo(function WalletBalanceCard({
                         {
                           label: gLabel,
                           ring:
-                            gUsedPct == null
+                            ringState == null
                               ? null
                               : {
-                                  pct: 100 - gUsedPct,
-                                  tone: (gUsedPct >= 90 ? "err" : gUsedPct >= 80 ? "warn" : null) as QuotaTone,
-                                  label: `${gLabel}：剩余 ${Math.round(100 - gUsedPct)}%`,
+                                  pct: ringState.pct,
+                                  tone: ringState.tone,
+                                  label:
+                                    gUsedPct != null
+                                      ? `${gLabel}：累计剩余比例 ${Math.round(100 - gUsedPct)}%`
+                                      : gLabel,
                                 },
                           value: hideQuota
                             ? formatBalanceAmountMasked(g.head.currency)
@@ -2834,7 +2973,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
     <PageFrame width="wide">
       <PageHeader
         title="用量"
-        meta="只计经 Mesa 记下归属的会话。费用按官方价估算，≥ 含未计价，~ 无价格。"
+        meta="只计经 Mesa 记下归属的会话 · ≥ 含未计价，~ 无价格"
       />
       <PageToolbar>
         <SegTabs variant="boxed" items={RANGES} value={range} onChange={setRange} />
@@ -2879,6 +3018,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
               }}
             />
           </label>
+          <span aria-hidden="true" className="hidden h-4 w-px bg-hairline sm:inline-block" />
           {/* 币种：两格分段切换（原先一颗裸「¥」，不悬停看不出能点；2026-10-23 审查） */}
           <div
             role="group"
@@ -2971,7 +3111,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
             <section className="ccode-well ccode-card flex flex-col p-4" aria-label="花费">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  <h2 className="text-sm font-medium text-l2">花费</h2>
+                  <h2 className="text-base font-medium text-l1">花费</h2>
                   <span
                     className="inline-flex text-l4 hover:text-l2"
                     title="按各厂商官方价（含缓存读写价）估算；官方订阅与 Mesa 内部 AI 统计 tokens 但不计入费用；≥ 表示含未计价模型；经中转站的实际扣费以中转站为准。"
@@ -3015,14 +3155,16 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                 {stats.cards.officialTokens > 0 && (
                   <StatCell
                     label="订阅不计费"
-                    value={compactOverviewTokens(stats.cards.officialTokens)}
+                    sub="tokens"
+                    value={compact(stats.cards.officialTokens)}
                     title={`官方订阅：${stats.cards.officialTokens.toLocaleString("en-US")} tokens（不计入费用）`}
                   />
                 )}
                 {stats.cards.internalTokens > 0 && (
                   <StatCell
                     label="内部不计费"
-                    value={compactOverviewTokens(stats.cards.internalTokens)}
+                    sub="tokens"
+                    value={compact(stats.cards.internalTokens)}
                     title={`Mesa 内部 AI：${stats.cards.internalTokens.toLocaleString("en-US")} tokens（不计入费用）`}
                   />
                 )}
@@ -3042,6 +3184,52 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                   );
                 })()}
               </dl>
+              {(() => {
+                const costAgents = stats.byAgent
+                  .filter((a) => (a.costUsd ?? 0) > 0)
+                  .sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0));
+                const costTotal = costAgents.reduce((sum, a) => sum + (a.costUsd ?? 0), 0);
+                if (costTotal <= 0) return null;
+                return (
+                  <div className="mt-auto space-y-1.5 pt-3">
+                    <div
+                      className="flex h-1.5 w-full overflow-hidden rounded-full bg-l4/15"
+                      aria-label="按 Agent 统计的花费构成"
+                    >
+                      {costAgents.map((a) => {
+                        const pct = ((a.costUsd ?? 0) / costTotal) * 100;
+                        return (
+                          <span
+                            key={a.agent}
+                            style={{
+                              width: `${Math.max(1.5, pct)}%`,
+                              backgroundColor: agentBrand(a.agent),
+                            }}
+                            className="transition-[width]"
+                            title={`${agentLabel(a.agent)}：${fmtCost(a.costUsd ?? 0, currency, rate, false)}（${pct.toFixed(1)}%）`}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-l4">
+                      {costAgents.slice(0, 4).map((a) => {
+                        const pct = ((a.costUsd ?? 0) / costTotal) * 100;
+                        return (
+                          <span key={a.agent} className="inline-flex items-center gap-1 tabular-nums">
+                            <span
+                              aria-hidden="true"
+                              className="size-1.5 rounded-full"
+                              style={{ backgroundColor: agentBrand(a.agent) }}
+                            />
+                            <span>{agentLabel(a.agent)}</span>
+                            <span>{pct >= 1 ? `${Math.round(pct)}%` : "<1%"}</span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </section>
             <section className="ccode-well ccode-card flex flex-col p-4" aria-label="tokens">
               {(() => {
@@ -3054,10 +3242,10 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                   <>
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
-                        <h2 className="text-sm font-medium text-l2">Tokens</h2>
+                        <h2 className="text-base font-medium text-l1">Tokens</h2>
                         <span
                           className="inline-flex text-l4 hover:text-l2"
-                          title="上方大数字仅统计输入与输出，缓存读写单独列示；悬停各数字可查看精确全数。"
+                          title="上方大数字统计新输入与输出（与下方趋势折线同口径）；缓存读写单独列示，底部彩条为四类总计占比；悬停各数字可看精确全数。"
                         >
                           <Info aria-hidden="true" className="h-3.5 w-3.5" />
                         </span>
@@ -3076,31 +3264,29 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                         className="text-2xl font-semibold tracking-tight tabular-nums text-l1"
                         title={`${totalTokens.toLocaleString("en-US")} tokens`}
                       >
-                        {compactOverviewTokens(totalTokens)}
+                        {compact(totalTokens)}
                       </span>
                       <span className="text-xs text-l4">输入 + 输出</span>
                     </div>
                     <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-hairline pt-3 sm:grid-cols-4">
                       <StatCell
                         label="输入"
-                        sub={totalTokens > 0 ? `${inShare}%` : undefined}
-                        value={compactOverviewTokens(stats.cards.input)}
-                        title={`输入：${stats.cards.input.toLocaleString("en-US")} tokens`}
+                        value={compact(stats.cards.input)}
+                        title={`输入：${stats.cards.input.toLocaleString("en-US")} tokens（占输入+输出的 ${inShare}%）`}
                       />
                       <StatCell
                         label="输出"
-                        sub={totalTokens > 0 ? `${100 - inShare}%` : undefined}
-                        value={compactOverviewTokens(stats.cards.output)}
-                        title={`输出：${stats.cards.output.toLocaleString("en-US")} tokens`}
+                        value={compact(stats.cards.output)}
+                        title={`输出：${stats.cards.output.toLocaleString("en-US")} tokens（占输入+输出的 ${100 - inShare}%）`}
                       />
                       <StatCell
                         label="缓存读"
-                        value={compactOverviewTokens(stats.cards.cacheRead)}
+                        value={compact(stats.cards.cacheRead)}
                         title={`缓存读：${stats.cards.cacheRead.toLocaleString("en-US")} tokens`}
                       />
                       <StatCell
                         label="缓存写"
-                        value={compactOverviewTokens(stats.cards.cacheWrite)}
+                        value={compact(stats.cards.cacheWrite)}
                         title={`缓存写：${stats.cards.cacheWrite.toLocaleString("en-US")} tokens`}
                       />
                     </dl>
@@ -3119,10 +3305,10 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                         output: "bg-l1/65",
                       };
                       return (
-                        <div className="mt-3 space-y-1.5">
+                        <div className="mt-auto space-y-1.5 pt-3">
                           <div
                             className="flex h-1.5 w-full overflow-hidden rounded-full bg-l4/15"
-                            aria-label="按类型统计的 Token 构成"
+                            aria-label="按四类总计的 Token 构成"
                           >
                             {comp.segments.map((seg) =>
                               seg.tokens > 0 ? (
@@ -3130,7 +3316,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                                   key={seg.kind}
                                   style={{ width: `${seg.widthPct}%` }}
                                   className={`${colorOf[seg.kind]} transition-[width]`}
-                                  title={`${seg.label}：${seg.tokens.toLocaleString("en-US")} tokens（${seg.pct.toFixed(1)}%）`}
+                                  title={`${seg.label}：${seg.tokens.toLocaleString("en-US")} tokens（占四类总计 ${seg.pct.toFixed(1)}%）`}
                                 />
                               ) : null,
                             )}
@@ -3164,19 +3350,42 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                     <h2 className="text-base font-medium text-l1">
                       {metric === "cost" ? "每天花费" : "每天 tokens"}
                     </h2>
-                    <p className="mt-0.5 text-sm text-l3">
-                      {rangeLabel}，{effectiveChartMode === "byAgent" ? "按各家 Agent 分列" : "按天合计"}
+                    <p className="mt-0.5 text-xs text-l3">
+                      {rangeLabel} · {effectiveChartMode === "byAgent" ? "按各家 Agent 分列" : "按天合计"}
+                      {metric === "tokens" ? "（输入 + 输出）" : ""}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2.5">
-                  {/* 右上写峰值（与图里那根虚线对应） */}
-                  {effectiveChartMode === "total" && (() => {
-                    const top = chartPts.reduce((a, b) => (b.value > a.value ? b : a), chartPts[0]);
-                    return top.value > 0 ? (
-                      <span className="text-xs tabular-nums text-l3" title={`${top.day} 最高`}>
-                        最高 {top.short} · {top.day.slice(5)}
+                  {/* 右上常驻峰值读数（合计与按 Agent 两种模式均显示，与顶部参考虚线对应） */}
+                  {(() => {
+                    if (effectiveChartMode === "total") {
+                      const top = chartPts.reduce((a, b) => (b.value > a.value ? b : a), chartPts[0]);
+                      return top.value > 0 ? (
+                        <span className="text-xs tabular-nums text-l3" title={`${top.day} 最高`}>
+                          最高 {top.short} · {top.day.slice(5)}
+                        </span>
+                      ) : null;
+                    }
+                    let bestVal = 0;
+                    let bestDay = "";
+                    for (const s of multiAgentTrend.series) {
+                      s.values.forEach((v, idx) => {
+                        if (v > bestVal) {
+                          bestVal = v;
+                          bestDay = multiAgentTrend.days[idx] ?? "";
+                        }
+                      });
+                    }
+                    if (bestVal <= 0) return null;
+                    const bestShort =
+                      metric === "cost"
+                        ? fmtCost(bestVal, currency, rate, false)
+                        : `${compact(bestVal)} tokens`;
+                    return (
+                      <span className="text-xs tabular-nums text-l3" title={`${bestDay} 单家最高`}>
+                        最高 {bestShort} · {bestDay.slice(5)}
                       </span>
-                    ) : null;
+                    );
                   })()}
                   {canByAgentChart && (
                     <SegTabs
@@ -3219,6 +3428,9 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                 ) : (
                   <UsageChart
                     pts={chartPts}
+                    formatMid={(v) =>
+                      metric === "cost" ? fmtCost(v, currency, rate, false) : compact(v)
+                    }
                     aria={
                       metric === "cost"
                         ? `${rangeLabel}花费折线`

@@ -853,7 +853,7 @@ body {
     height: 15px;
     font-size: var(--text-micro);
     line-height: var(--text-micro--line-height);
-    color: var(--color-l4);
+    color: var(--color-l3);
     text-align: left;
     white-space: nowrap;
   }
@@ -870,7 +870,7 @@ body {
     padding-right: 4px;
     font-size: var(--text-micro);
     line-height: var(--text-micro--line-height);
-    color: var(--color-l4);
+    color: var(--color-l3);
     text-align: right;
   }
   .ccode-heat td {

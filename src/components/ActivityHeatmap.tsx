@@ -6,6 +6,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
+import { Check, ChevronDown } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
@@ -24,6 +25,7 @@ import {
   activityDatePhrase,
   activeMainDays,
   buildRollingGrid,
+  defaultHeatmapMonths,
   HEAT_WELL_PAD_PX,
   heatLayout,
   levelOf,
@@ -97,6 +99,9 @@ export default function ActivityHeatmap({
   const [tip, setTip] = useState<TipState | null>(null);
   const [agentsMatrix, setAgentsMatrix] = useState<UsageActivityAgentsDto | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
+  const [moreAgentsOpen, setMoreAgentsOpen] = useState(false);
+  const moreAgentsRef = useRef<HTMLDivElement>(null);
+  const [windowChoice, setWindowChoice] = useState<6 | 12 | null>(null);
   const [pop, setPop] = useState<PopState | null>(null);
   const seq = useRef(0);
   const agentsSeq = useRef(0);
@@ -161,11 +166,31 @@ export default function ActivityHeatmap({
   }, [visible, reloadDto]);
 
   const today = dto?.today ?? "";
+  const heatMonths: 6 | 12 =
+    windowChoice ?? (dto ? defaultHeatmapMonths(dto.today, dto.firstDay) : 12);
   const bounds = useMemo(
-    () => (dto ? rollingBounds(dto.today) : null),
-    [dto],
+    () => (dto ? rollingBounds(dto.today, heatMonths) : null),
+    [dto, heatMonths],
   );
   const endYear = dto ? Number(dto.today.slice(0, 4)) : 0;
+
+  useEffect(() => {
+    if (!moreAgentsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (moreAgentsRef.current && !moreAgentsRef.current.contains(e.target as Node)) {
+        setMoreAgentsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreAgentsOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreAgentsOpen]);
 
   // 窗口跨两个自然年，年矩阵接口一次只给一年：两年都拉，按今年的排序拼起来
   useEffect(() => {
@@ -212,8 +237,8 @@ export default function ActivityHeatmap({
   }, [agentsMatrix, selectedAgent]);
 
   const grid = useMemo(
-    () => (dto ? buildRollingGrid(dto.today) : null),
-    [dto],
+    () => (dto ? buildRollingGrid(dto.today, heatMonths) : null),
+    [dto, heatMonths],
   );
   if (grid) weeksRef.current = grid.weeks.length;
   const hasChips =
@@ -263,8 +288,8 @@ export default function ActivityHeatmap({
       mq?.removeEventListener("change", onDpr);
     };
     // dto 为 null 的首帧不渲染主区（早退骨架），数据到了哨兵出现时才挂观察器；
-    // dto 重拉（今天跨周）会让周列数变化，哨兵宽度可能不变、观察器不响，也要重算
-  }, [dto]);
+    // dto 重拉（今天跨周）或切换近 6 月/近 1 年都会让周列数变化，必须同步重算格子边长
+  }, [dto, heatMonths]);
   const dayMap = useMemo(() => {
     const m = new Map<string, UsageActivityDayDto>();
     if (dto) for (const d of dto.days) m.set(d.day, d);
@@ -637,44 +662,135 @@ export default function ActivityHeatmap({
             <span className="text-micro text-warn-text">索引刷新失败，显示上次统计</span>
           )}
         </div>
-        {chips.length > 0 && (
-          <div
-            className="ccode-heat-agents ccode-seg-boxed is-sm"
-            role="group"
-            aria-label="按 Agent 筛选"
-          >
-            {[
-              { id: null as string | null, label: "全部" },
-              ...chips.map((a) => ({ id: a as string | null, label: agentLabel(a) })),
-            ].map((chip) => {
-              const active = selectedAgent === chip.id;
-              return (
-                <button
-                  key={chip.id ?? "all"}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setSelectedAgent(chip.id)}
-                  title={
-                    chip.id === "codebuddy" || chip.id === "cursor"
-                      ? `${chip.label}（该 Agent 的用量字段尚未完全实证，数据可能偏薄）`
-                      : chip.label
-                  }
-                  className="ccode-seg-boxed-item flex items-center gap-1.5 text-xs"
-                >
-                  {chip.id && (
-                    <AgentIcon agent={chip.id} label={chip.label} size={13} />
+        {chips.length > 0 && (() => {
+          // 超过 4 家 Agent 时前 3 家常驻顶栏，其余收进紧凑「更多 ∨」浮层，避免热力图标题行换行挤满
+          const inlineCap = chips.length <= 4 ? chips.length : 3;
+          const primaryChips = chips.slice(0, inlineCap);
+          const overflowChips = chips.slice(inlineCap);
+          const overflowActive = Boolean(selectedAgent && overflowChips.includes(selectedAgent));
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                className="ccode-heat-agents ccode-seg-boxed is-sm"
+                role="group"
+                aria-label="按 Agent 筛选"
+              >
+                {[
+                  { id: null as string | null, label: "全部" },
+                  ...primaryChips.map((a) => ({ id: a as string | null, label: agentLabel(a) })),
+                ].map((chip) => {
+                  const active = selectedAgent === chip.id;
+                  return (
+                    <button
+                      key={chip.id ?? "all"}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setSelectedAgent(chip.id);
+                        setMoreAgentsOpen(false);
+                      }}
+                      title={
+                        chip.id === "codebuddy" || chip.id === "cursor"
+                          ? `${chip.label}（该 Agent 的用量字段尚未完全实证，数据可能偏薄）`
+                          : chip.label
+                      }
+                      className="ccode-seg-boxed-item flex items-center gap-1.5 text-xs"
+                    >
+                      {chip.id && (
+                        <AgentIcon agent={chip.id} label={chip.label} size={13} />
+                      )}
+                      <span className="min-w-0 truncate">{chip.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {overflowChips.length > 0 && (
+                <div ref={moreAgentsRef} className="relative">
+                  <button
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded={moreAgentsOpen}
+                    onClick={() => setMoreAgentsOpen((v) => !v)}
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors ${
+                      overflowActive
+                        ? "border-field bg-seg-sel text-l1"
+                        : "border-hairline bg-inset/50 text-l3 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    {overflowActive && selectedAgent ? (
+                      <>
+                        <AgentIcon agent={selectedAgent} label={agentLabel(selectedAgent)} size={13} />
+                        <span>{agentLabel(selectedAgent)}</span>
+                      </>
+                    ) : (
+                      <span>更多 {overflowChips.length} 家</span>
+                    )}
+                    <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                  {moreAgentsOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="其他 Agent"
+                      className="ccode-float-surface ccode-menu-surface absolute left-0 top-full z-30 mt-1 min-w-44 rounded-lg border border-field p-1 text-xs"
+                    >
+                      {overflowChips.map((a) => {
+                        const active = selectedAgent === a;
+                        return (
+                          <button
+                            key={a}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            onClick={() => {
+                              setSelectedAgent(a);
+                              setMoreAgentsOpen(false);
+                            }}
+                            className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                              active ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+                            }`}
+                          >
+                            <AgentIcon agent={a} label={agentLabel(a)} size={13} />
+                            <span className="min-w-0 flex-1 truncate">{agentLabel(a)}</span>
+                            {active && <Check size={12} strokeWidth={2} className="shrink-0 text-l2" aria-hidden="true" />}
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                  <span className="min-w-0 truncate">{chip.label}</span>
-                </button>
-              );
-            })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+        <div className="ml-auto flex shrink-0 items-center gap-2.5">
+          <div
+            role="group"
+            aria-label="活跃度时间窗口"
+            className="ccode-seg-boxed is-sm inline-flex items-center"
+          >
+            {(
+              [
+                { m: 6 as const, label: "近 6 月" },
+                { m: 12 as const, label: "近 1 年" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.m}
+                type="button"
+                aria-pressed={heatMonths === opt.m}
+                onClick={() => setWindowChoice(opt.m)}
+                className="ccode-seg-boxed-item text-xs"
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-        )}
-        {bounds && (
-          <span className="ml-auto shrink-0 text-xs tabular-nums text-l3">
-            {`${bounds.start.slice(0, 4)}.${bounds.start.slice(5, 7)} – ${bounds.end.slice(0, 4)}.${bounds.end.slice(5, 7)}`}
-          </span>
-        )}
+          {bounds && (
+            <span className="text-xs tabular-nums text-l3">
+              {`${bounds.start.slice(0, 4)}.${bounds.start.slice(5, 7)} – ${bounds.end.slice(0, 4)}.${bounds.end.slice(5, 7)}`}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className={side ? "ccode-heat-body is-side" : "ccode-heat-body"}>

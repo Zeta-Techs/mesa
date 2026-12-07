@@ -37,12 +37,34 @@ export function activeMainDays(days: UsageActivityDayDto[]): Set<string> {
   return set;
 }
 
-/** 热力图窗口：去年同一个月的 1 日到今天。今天是 2026-10-15 时即 2025-10-01…2026-10-15。
+/** 热力图窗口：默认去年同月 1 日到今天（months = 12）；支持 6 个月紧凑窗口（向前推 5 个月起 1 日到今天）。
  *  右边停在今天，不补到年末，也不补完本月剩下的日子。 */
-export function rollingBounds(today: string): { start: string; end: string } {
+export function rollingBounds(
+  today: string,
+  months: 6 | 12 = 12,
+): { start: string; end: string } {
   const y = Number(today.slice(0, 4));
-  const m = today.slice(5, 7);
-  return { start: `${String(y - 1).padStart(4, "0")}-${m}-01`, end: today };
+  const m = Number(today.slice(5, 7));
+  if (months === 6) {
+    // 含本月共 6 个自然月：如 2026-12-07 → 2026-07-01；如果用户最早活跃在 6 月初也自动给到前 6 个月起点
+    const total = y * 12 + (m - 1) - 6;
+    const sy = Math.floor(total / 12);
+    const sm = (total % 12) + 1;
+    return {
+      start: `${String(sy).padStart(4, "0")}-${String(sm).padStart(2, "0")}-01`,
+      end: today,
+    };
+  }
+  return {
+    start: `${String(y - 1).padStart(4, "0")}-${String(m).padStart(2, "0")}-01`,
+    end: today,
+  };
+}
+
+/** 活跃记录全部落在近 6 个月内时默认选 6 个月视图，避免左半边大片空黑；有更早历史则默认展示近 1 年 */
+export function defaultHeatmapMonths(today: string, firstDay: string | null): 6 | 12 {
+  if (!firstDay) return 12;
+  return firstDay >= rollingBounds(today, 6).start ? 6 : 12;
 }
 
 export interface YearHeatGrid {
@@ -57,8 +79,8 @@ export interface YearHeatGrid {
 /** 去年同月 1 日到今天。首列按周一对齐（窗口开始前的日子是 null，不画格）。
  *  最后一列停在今天所在的星期，今天之后的日子不画。月份按出现顺序标注，
  *  所以头尾两个 10 月都会标出来。 */
-export function buildRollingGrid(today: string): YearHeatGrid {
-  const { start, end } = rollingBounds(today);
+export function buildRollingGrid(today: string, months: 6 | 12 = 12): YearHeatGrid {
+  const { start, end } = rollingBounds(today, months);
   const startMs = utcDay(start) - weekdayIndex(start) * DAY_MS;
   const endMs = utcDay(end);
   const weeks: ({ day: string } | null)[][] = [];

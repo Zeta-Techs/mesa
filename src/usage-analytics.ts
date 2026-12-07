@@ -191,7 +191,8 @@ export function buildMultiAgentTrend(
   const totalsByAgent = new Map<string, number>();
   for (const pt of points) {
     if (!dayIdx.has(pt.day)) continue;
-    const v = metric === "cost" ? pt.costUsd : pt.totalTokens || pt.tokens;
+    // 与页首 Tokens 卡及「合计」折线同口径（仅输入 + 输出），切换「合计 / 按 Agent」不跳口径
+    const v = metric === "cost" ? pt.costUsd : pt.tokens;
     if (v <= 0) continue;
     totalsByAgent.set(pt.agent, (totalsByAgent.get(pt.agent) ?? 0) + v);
   }
@@ -208,7 +209,7 @@ export function buildMultiAgentTrend(
     const idx = dayIdx.get(pt.day);
     const arr = seriesMap.get(pt.agent);
     if (idx == null || !arr) continue;
-    const v = metric === "cost" ? pt.costUsd : pt.totalTokens || pt.tokens;
+    const v = metric === "cost" ? pt.costUsd : pt.tokens;
     arr[idx] += v;
   }
 
@@ -225,4 +226,126 @@ export function buildMultiAgentTrend(
     };
   });
   return { days: [...dailyDays], series, maxVal };
+}
+
+/**
+ * Fritsch-Carlson 单调三次 Hermite 平滑曲线路径：
+ * - 消除生硬折线尖角，让趋势曲线更顺滑；
+ * - 严格保单调，零值段不会下穿底轴、峰值处不会上冲越过参考线。
+ */
+export function buildSmoothLinePath(
+  coords: ReadonlyArray<readonly [number, number]>,
+  minY?: number,
+  maxY?: number,
+): string {
+  const n = coords.length;
+  if (n === 0) return "";
+  if (n === 1) return `M${coords[0][0].toFixed(1)} ${coords[0][1].toFixed(1)}`;
+  if (n === 2) {
+    return `M${coords[0][0].toFixed(1)} ${coords[0][1].toFixed(1)} L${coords[1][0].toFixed(1)} ${coords[1][1].toFixed(1)}`;
+  }
+
+  const dx = new Array<number>(n - 1);
+  const sec = new Array<number>(n - 1);
+  for (let i = 0; i < n - 1; i++) {
+    dx[i] = coords[i + 1][0] - coords[i][0];
+    sec[i] = dx[i] === 0 ? 0 : (coords[i + 1][1] - coords[i][1]) / dx[i];
+  }
+
+  const m = new Array<number>(n);
+  m[0] = sec[0];
+  m[n - 1] = sec[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    m[i] = sec[i - 1] * sec[i] <= 0 ? 0 : (sec[i - 1] + sec[i]) / 2;
+  }
+
+  for (let i = 0; i < n - 1; i++) {
+    if (sec[i] === 0) {
+      m[i] = 0;
+      m[i + 1] = 0;
+    } else {
+      const a = m[i] / sec[i];
+      const b = m[i + 1] / sec[i];
+      const h = Math.hypot(a, b);
+      if (h > 3) {
+        const t = 3 / h;
+        m[i] = t * a * sec[i];
+        m[i + 1] = t * b * sec[i];
+      }
+    }
+  }
+
+  const clampY = (y: number) => {
+    let out = y;
+    if (minY !== undefined && out < minY) out = minY;
+    if (maxY !== undefined && out > maxY) out = maxY;
+    return out;
+  };
+
+  const parts: string[] = [`M${coords[0][0].toFixed(1)} ${coords[0][1].toFixed(1)}`];
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = coords[i];
+    const [x1, y1] = coords[i + 1];
+    const step = dx[i] / 3;
+    const cx1 = x0 + step;
+    const cy1 = clampY(y0 + m[i] * step);
+    const cx2 = x1 - step;
+    const cy2 = clampY(y1 - m[i + 1] * step);
+    parts.push(
+      `C${cx1.toFixed(1)} ${cy1.toFixed(1)},${cx2.toFixed(1)} ${cy2.toFixed(1)},${x1.toFixed(1)} ${y1.toFixed(1)}`,
+    );
+  }
+  return parts.join(" ");
+}
+
+/**
+ * 钱包余额收起态圆环的比例与告警色判定：
+ * - 限额密钥：忠实按真剩余比例 + ≥90% 红 / ≥80% 琥珀告警；
+ * - 账户级累计钱包（source === "user"）：历史累计消费很高但当前余额仍然充裕（如 ≥ ¥100 / $10）时，
+ *   不亮吓人的红色空环，改为按舒适水位显示平和绿环，只在余额真的偏低时告警。
+ */
+export function walletSummaryRingState(input: {
+  source?: string | null;
+  currency?: string | null;
+  remaining?: number | null;
+  usedPct: number | null;
+  unlimited?: boolean;
+}): { pct: number; tone: "warn" | "err" | null } | null {
+  if (input.unlimited) return { pct: 100, tone: null };
+  const rem = input.remaining;
+  const isUserWallet = input.source === "user";
+  const cur = (input.currency ?? "").toUpperCase();
+  const comfortableCap = cur === "CNY" ? 2000 : cur === "TOKENS" ? 1_000_000 : 50;
+  const warnFloor = cur === "CNY" ? 100 : cur === "TOKENS" ? 50_000 : 10;
+  const errFloor = cur === "CNY" ? 20 : cur === "TOKENS" ? 10_000 : 3;
+
+  if (isUserWallet && rem != null && Number.isFinite(rem)) {
+    if (rem <= 0) return { pct: 0, tone: "err" };
+    if (rem >= warnFloor) {
+      const rawRemain = input.usedPct != null ? 100 - input.usedPct : null;
+      const comfortPct = Math.min(100, Math.max(18, Math.round((rem / comfortableCap) * 100)));
+      const pct = rawRemain != null && rawRemain >= 15 ? rawRemain : comfortPct;
+      return { pct, tone: null };
+    }
+    const pct =
+      input.usedPct != null
+        ? Math.max(4, 100 - input.usedPct)
+        : Math.min(100, Math.max(4, Math.round((rem / comfortableCap) * 100)));
+    return { pct, tone: rem < errFloor ? "err" : "warn" };
+  }
+
+  if (input.usedPct == null) {
+    if (rem != null && Number.isFinite(rem)) {
+      if (rem <= 0) return { pct: 0, tone: "err" };
+      return {
+        pct: Math.min(100, Math.max(6, Math.round((rem / comfortableCap) * 100))),
+        tone: rem < errFloor ? "err" : rem < warnFloor ? "warn" : null,
+      };
+    }
+    return null;
+  }
+  return {
+    pct: 100 - input.usedPct,
+    tone: input.usedPct >= 90 ? "err" : input.usedPct >= 80 ? "warn" : null,
+  };
 }
