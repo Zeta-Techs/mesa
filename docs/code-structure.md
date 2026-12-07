@@ -315,7 +315,7 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
                              #   [输入, 输出]，填了缓存价或人民币写对象，与 pricing.rs parse_entry 同口径）、pricingRowProblem 行内校验；tests/pricing-rows.test.ts
   usage-dist.ts              # 用量页分布区纯逻辑：shareOf/barWidthPct/sharePctLabel、visibleDistRows（先露 10 行、≤12 行不折）、
                              #   toTsv（复制表格，格内换行/制表符压空格）；tests/usage-dist.test.ts。StatsPage 的 DistList 统一渲染六个页签
-  usage-analytics.ts         # 用量页高级汇总纯逻辑（2026-12-07）：tokenCompositionSegments（输入/缓存读/缓存写/输出构成细条占比）、effectiveCacheSavings（缓存节省金额口径）、groupUsageProjectFilters、buildMultiAgentTrend（与总览同口径的按 Agent 趋势矩阵）、buildSmoothLinePath（单调三次平滑样条曲线）与 walletSummaryRingState（健康余额圆环水位）；tests/usage-analytics.test.ts
+  usage-analytics.ts         # 用量页高级汇总纯逻辑（2026-12-07）：tokenCompositionSegments（输入/缓存读/缓存写/输出构成细条占比）、effectiveCacheSavings（缓存节省金额口径）、groupUsageProjectFilters、buildMultiAgentTrend（与总览同口径的按 Agent 趋势矩阵）与 buildSmoothLinePath（单调三次平滑样条曲线）；tests/usage-analytics.test.ts
   phone-drop.ts              # 从手机添加纯逻辑（docs/design-phone-drop.md）：条目动作可用性（其他文件不放进项目）、放进哪个项目
                              #   （对话目录所在科研/办公项目最长匹配，否则最近打开；编程不放）、状态/收件箱/停止原因文案、
                              #   已配对手机的「上次用」行（tests/phone-drop.test.ts）

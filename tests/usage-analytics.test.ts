@@ -9,7 +9,6 @@ import {
   projectFilterLabel,
   SCRATCH_PROJECT_FILTER,
   tokenCompositionSegments,
-  walletSummaryRingState,
 } from "../src/usage-analytics.ts";
 
 describe("usage-analytics helpers", () => {
@@ -74,32 +73,6 @@ describe("usage-analytics helpers", () => {
     // 检查所有控制点 Y 均严格落在 [10, 90] 之间
     const ys = [...path.matchAll(/[MC,]\s*[\d.]+\s+([\d.]+)/g)].map((m) => Number(m[1]));
     assert.ok(ys.every((y) => y >= 10 && y <= 90));
-  });
-
-  it("keeps healthy enterprise wallet balance calm green instead of red alarm sliver", () => {
-    const healthy = walletSummaryRingState({
-      source: "user",
-      currency: "CNY",
-      remaining: 4916.46,
-      usedPct: 97,
-    });
-    assert.deepEqual(healthy, { pct: 100, tone: null });
-
-    const low = walletSummaryRingState({
-      source: "user",
-      currency: "CNY",
-      remaining: 15,
-      usedPct: 95,
-    });
-    assert.equal(low?.tone, "err");
-
-    const keyLow = walletSummaryRingState({
-      source: "token",
-      currency: "USD",
-      remaining: 8,
-      usedPct: 92,
-    });
-    assert.deepEqual(keyLow, { pct: 8, tone: "err" });
   });
 
   it("groups available projects into registered projects, merged scratch, and collapsed other dirs", () => {

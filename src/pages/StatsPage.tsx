@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -87,9 +87,15 @@ import {
   buildSmoothLinePath,
   effectiveCacheSavings,
   tokenCompositionSegments,
-  walletSummaryRingState,
   type MultiAgentTrendModel,
 } from "../usage-analytics";
+import {
+  getWalletBudgetsSnapshot,
+  resolveWalletMeter,
+  subscribeWalletBudgets,
+  walletBudgetKey,
+} from "../wallet-budget";
+import WalletBudgetInlineEditor from "../components/WalletBudgetInlineEditor";
 import AgentIcon from "../components/AgentIcon";
 import UsageFilterBar from "../components/UsageFilterBar";
 import VendorIcon from "../components/VendorIcon";
@@ -1749,6 +1755,11 @@ const WalletBalanceCard = memo(function WalletBalanceCard({
     loadQuotaDisplayPrefs("ccode.stats.walletPrefs"),
   );
   const [walletFilterOpen, setWalletFilterOpen] = useState(false);
+  const walletBudgets = useSyncExternalStore(
+    subscribeWalletBudgets,
+    getWalletBudgetsSnapshot,
+    getWalletBudgetsSnapshot,
+  );
   const [hideQuota, setHideQuota] = useState(
     () => localStorage.getItem("ccode.stats.hideQuota") === "1",
   );
@@ -1847,6 +1858,16 @@ const WalletBalanceCard = memo(function WalletBalanceCard({
   const row = group.head;
   const dataAt = planQuotaDataAt(row.queriedAt, row.fromCache);
   const usedPct = walletUsedPercent(row.used, row.total);
+  const rowRingUsedPct =
+    row.source !== "wallet" && !row.unlimited && usedPct != null ? Math.round(usedPct) : null;
+  const rowBudgetKey = walletBudgetKey(row);
+  const rowBudget = walletBudgets[rowBudgetKey] ?? null;
+  const rowMeter = resolveWalletMeter({
+    row,
+    budget: rowBudget,
+    ringUsedPct: rowRingUsedPct,
+    usedPct,
+  });
   const hasAmount = row.remaining != null || row.total != null;
   const amount = splitBalanceAmount(row.remaining ?? row.total ?? NaN, row.currency);
   const balanceBar = walletBalanceBar(row.used, row.total);
@@ -1946,14 +1967,26 @@ const WalletBalanceCard = memo(function WalletBalanceCard({
             <div ref={walletSwipe.trackRef} className="flex items-start will-change-transform">
               {walletGroupsVisible.map((g, idx) => {
                 const gUsedPct = walletUsedPercent(g.head.used, g.head.total);
-                const gLabel = walletAmountCaption(g.head.source);
-                const ringState = walletSummaryRingState({
-                  source: g.head.source,
-                  currency: g.head.currency,
-                  remaining: g.head.remaining,
+                const gRingUsedPct =
+                  g.head.source !== "wallet" && !g.head.unlimited && gUsedPct != null
+                    ? Math.round(gUsedPct)
+                    : null;
+                const gBudget = walletBudgets[walletBudgetKey(g.head)] ?? null;
+                const gMeter = resolveWalletMeter({
+                  row: g.head,
+                  budget: gBudget,
+                  ringUsedPct: gRingUsedPct,
                   usedPct: gUsedPct,
-                  unlimited: g.head.tokenUnlimited || g.head.unlimited,
                 });
+                const gTone: QuotaTone =
+                  gMeter.tone === "danger" ? "err" : gMeter.tone === "warn" ? "warn" : null;
+                const gBaseLabel = walletAmountCaption(g.head.source);
+                const gLabel =
+                  gMeter.mode === "budget" || gMeter.mode === "ratio"
+                    ? `${gBaseLabel} · ${gMeter.remainPct}%`
+                    : gMeter.mode === "balance"
+                      ? `${gBaseLabel} · ${gMeter.statusWord}`
+                      : gBaseLabel;
                 return (
                   <div key={g.key} className="w-full shrink-0">
                     <QuotaSummary
@@ -1961,17 +1994,16 @@ const WalletBalanceCard = memo(function WalletBalanceCard({
                       items={[
                         {
                           label: gLabel,
-                          ring:
-                            ringState == null
-                              ? null
-                              : {
-                                  pct: ringState.pct,
-                                  tone: ringState.tone,
-                                  label:
-                                    gUsedPct != null
-                                      ? `${gLabel}：累计剩余比例 ${Math.round(100 - gUsedPct)}%`
-                                      : gLabel,
-                                },
+                          ring: {
+                            pct: gMeter.remainPct ?? 100,
+                            tone: gTone,
+                            label:
+                              gMeter.mode === "budget"
+                                ? `${gBaseLabel}：按自设参考满额剩余 ${gMeter.remainPct}%`
+                                : gMeter.mode === "ratio"
+                                  ? `${gBaseLabel}：剩余 ${gMeter.remainPct}%`
+                                  : gLabel,
+                          },
                           value: hideQuota
                             ? formatBalanceAmountMasked(g.head.currency)
                             : g.head.remaining != null || g.head.total != null
@@ -2060,18 +2092,52 @@ const WalletBalanceCard = memo(function WalletBalanceCard({
                 <span className="font-mono text-xs tabular-nums text-l4">{walletAbs}</span>
               )}
             </div>
-            {row.source === "wallet" && balanceBar && (
+            {row.source === "wallet" && (
               <>
-                <div className="mt-2 h-2 overflow-hidden rounded bg-l4/20">
-                  <div
-                    className={`h-full rounded ${balanceBar.bar}`}
-                    style={{ width: `${Math.min(100, Math.max(0, balanceBar.remainPct))}%` }}
+                {rowMeter.mode === "budget" ? (
+                  <>
+                    <div className="mt-2 h-2 overflow-hidden rounded bg-l4/20">
+                      <div
+                        className={`h-full rounded ${
+                          rowMeter.tone === "danger"
+                            ? "bg-err-text"
+                            : rowMeter.tone === "warn"
+                              ? "bg-warn-text"
+                              : ""
+                        }`}
+                        style={{
+                          width: `${Math.min(100, Math.max(0, rowMeter.remainPct))}%`,
+                          ...(rowMeter.tone === "ok"
+                            ? { backgroundColor: "var(--color-ok-meter)" }
+                            : {}),
+                        }}
+                      />
+                    </div>
+                    <div className="mt-1 text-micro tabular-nums text-l4">
+                      剩余 {rowMeter.remainPct}%（按参考满额 {formatBalanceAmount(rowMeter.budget, row.currency)}）
+                    </div>
+                  </>
+                ) : rowMeter.mode === "ratio" && balanceBar ? (
+                  <>
+                    <div className="mt-2 h-2 overflow-hidden rounded bg-l4/20">
+                      <div
+                        className={`h-full rounded ${balanceBar.bar}`}
+                        style={{ width: `${Math.min(100, Math.max(0, balanceBar.remainPct))}%` }}
+                      />
+                    </div>
+                    {usedPct != null && (
+                      <div className="mt-1 text-micro tabular-nums text-l4">
+                        剩余 {Math.round(balanceBar.remainPct)}%
+                      </div>
+                    )}
+                  </>
+                ) : null}
+                {!row.unlimited && (
+                  <WalletBudgetInlineEditor
+                    budgetKey={rowBudgetKey}
+                    currency={row.currency}
+                    budget={rowBudget}
                   />
-                </div>
-                {usedPct != null && (
-                  <div className="mt-1 text-micro tabular-nums text-l4">
-                    剩余 {Math.round(balanceBar.remainPct)}%
-                  </div>
                 )}
               </>
             )}
