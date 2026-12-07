@@ -45,7 +45,9 @@ import RouteCheckCard from "../components/RouteCheckCard";
 import { formatNoProxyLines, normalizeNoProxyInput } from "../route-check";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
 import { exit } from "@tauri-apps/plugin-process";
+import { openSystemPermissionGuide, SystemPermissionsPanel } from "../components/SystemPermissionDialog";
 import { applyTheme, useAppStore } from "../store";
 import type { AppSettings } from "../store";
 import {
@@ -3488,9 +3490,25 @@ export default function SettingsPage({
           <Toggle
             label="系统通知"
             checked={settings?.notificationsEnabled ?? true}
-            onChange={(checked) => patch({ notificationsEnabled: checked })}
+            onChange={(checked) => {
+              patch({ notificationsEnabled: checked });
+              if (checked) {
+                void isPermissionGranted()
+                  .then(async (granted) => {
+                    if (granted) return;
+                    const res = await requestPermission().catch(() => "denied");
+                    if (res !== "granted") {
+                      openSystemPermissionGuide("notifications");
+                    }
+                  })
+                  .catch(() => {});
+              }
+            }}
           />
         </Row>
+
+        <SubHeading title="系统权限" />
+        <SystemPermissionsPanel />
 
         {/* 项目助手与桌宠（2026-11-20：支持桌角黑猫 / Monolith 切换，同步到项目助手抽屉、顶栏图标与桌宠） */}
         <SubHeading title="项目助手与桌宠" />

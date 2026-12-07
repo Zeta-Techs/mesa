@@ -36,6 +36,8 @@ import {
   voiceErrorMessage,
   type SpeechRecognitionLike,
 } from "../voice-dictation";
+import { detectSystemPermissionKind } from "../system-permissions";
+import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import { sessionDisplayTitle } from "../quick-chat";
 import {
   extractSessionExcerpt,
@@ -873,7 +875,17 @@ export default function ChatComposer({
       if (!dto || dto.cancelled || !dto.path) return;
       applyScreenCapture(dto.path, formatCaptureContextLine(dto));
     } catch (reason) {
-      setError(`随手抓屏失败：${String(reason)}`);
+      const msg = String(reason);
+      const permKind = detectSystemPermissionKind(msg, "screen_recording");
+      if (permKind) {
+        setError(null);
+        openSystemPermissionGuide(permKind, {
+          detail: msg,
+          onRetry: () => void handleScreenCapture(),
+        });
+      } else {
+        setError(`随手抓屏失败：${msg}`);
+      }
     }
   }
   useEffect(() => {
@@ -973,7 +985,11 @@ export default function ChatComposer({
     }
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      setError(voiceErrorMessage("unsupported", IS_MAC));
+      setError(null);
+      openSystemPermissionGuide("microphone", {
+        detail: voiceErrorMessage("unsupported", IS_MAC),
+        onRetry: () => startDictation(),
+      });
       return;
     }
     setError(null);
@@ -1009,7 +1025,19 @@ export default function ChatComposer({
         setDictating(false);
         setDictationInterim("");
         if (ev?.error !== "aborted") {
-          setError(voiceErrorMessage(ev?.error, IS_MAC));
+          const msg = voiceErrorMessage(ev?.error, IS_MAC);
+          if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+            setError(null);
+            openSystemPermissionGuide(
+              ev.error === "service-not-allowed" && IS_MAC ? "speech" : "microphone",
+              {
+                detail: msg,
+                onRetry: () => startDictation(),
+              },
+            );
+          } else {
+            setError(msg);
+          }
         }
       };
       rec.onend = () => {
@@ -1025,7 +1053,11 @@ export default function ChatComposer({
     } catch {
       recognitionRef.current = null;
       setDictating(false);
-      setError(voiceErrorMessage("unsupported", IS_MAC));
+      setError(null);
+      openSystemPermissionGuide("microphone", {
+        detail: voiceErrorMessage("unsupported", IS_MAC),
+        onRetry: () => startDictation(),
+      });
     }
   }
 

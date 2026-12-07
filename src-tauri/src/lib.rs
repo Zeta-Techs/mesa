@@ -197,6 +197,7 @@ mod official_cli;
 mod official_login;
 mod screen_capture;
 mod session_secrets;
+mod system_permissions;
 mod task_review;
 mod tray;
 mod ui_zoom;
@@ -788,6 +789,9 @@ pub fn run() {
             pty::terminal_link_target,
             clipboard::save_clipboard_image,
             screen_capture::capture_screen_context,
+            system_permissions::check_system_permissions,
+            system_permissions::request_system_permission,
+            system_permissions::open_system_permission_settings,
             session_secrets::session_secret_set,
             session_secrets::session_secret_list,
             session_secrets::session_secret_remove,

@@ -31,6 +31,8 @@ import {
   type WorkspaceDto,
 } from "../types";
 import { Modal } from "./Modal";
+import { detectSystemPermissionKind } from "../system-permissions";
+import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import {
   InlineNotice,
   fieldClass,
@@ -400,7 +402,15 @@ export function ExternalTerminalDialog({
       onLaunched?.({ fullAccess, cwd: finalCwd });
       onClose();
     } catch (e) {
-      setError(String(e));
+      const msg = String(e);
+      const permKind = detectSystemPermissionKind(msg, "automation");
+      if (permKind) {
+        openSystemPermissionGuide(permKind, {
+          detail: msg,
+          onRetry: () => void handleLaunch(),
+        });
+      }
+      setError(msg);
     } finally {
       setBusy(false);
     }

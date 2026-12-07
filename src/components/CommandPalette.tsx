@@ -31,6 +31,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../store";
 import { usePhoneDropStore } from "../phone-drop-store";
 import { useScreenCaptureStore } from "../screen-capture";
+import { detectSystemPermissionKind } from "../system-permissions";
+import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import { openOnboardingGuide } from "./OnboardingGuide";
 import { filterCommands, matchedKeyword, type PaletteCommand } from "../command-palette";
 import { DEFAULT_THEME_ID, THEMES } from "../themes";
@@ -391,7 +393,15 @@ export default function CommandPalette({
                   if (st.page !== "terminal") st.setPage("terminal");
                   if (st.terminalRunInputs.length === 0) onQuickChat();
                 })
-                .catch((err) => toast(`随手抓屏失败：${String(err)}`, "warning"));
+                .catch((err) => {
+                  const msg = String(err);
+                  const permKind = detectSystemPermissionKind(msg, "screen_recording");
+                  if (permKind) {
+                    openSystemPermissionGuide(permKind, { detail: msg });
+                  } else {
+                    toast(`随手抓屏失败：${msg}`, "warning");
+                  }
+                });
             },
           },
           {

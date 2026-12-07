@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Mesa 仅在你点击输入框语音按钮时访问麦克风进行语音口述输入，不会在后台录音。</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Mesa 使用系统语音识别将你的语音口述实时转为输入框文字。</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Mesa 仅在你主动使用「随手抓屏」时截取选定区域或窗口附进输入框。</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Mesa 需要自动化权限以在外部终端继续对话、读取截屏来源窗口信息或将文献同步到 EndNote。</string>
+</dict>
+</plist>

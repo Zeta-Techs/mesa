@@ -352,6 +352,7 @@ components/AskAiModal.tsx  # 「问 AI」弹层（App 全局挂一份，store.as
   components/ConfigFileEditorDialog.tsx # 连接页 Agent ⋯「编辑配置文件…」弹层（ProfilesPage 懒加载）：按文件分页签的 Monaco 编辑器，每文件一个 model；
                              #   没设过 MonacoEnvironment / 主题时自己补（单独打开时文件预览可能还没加载）；保存后只刷新这一页
   components/ConfirmDialog.tsx # 全局确认/提示框（confirmDialog/alertDialog，126 处共用）：语气图标 + 结构化正文（标题/对照表/注意条，
+  components/SystemPermissionDialog.tsx # 全局系统隐私/通知权限引导弹层（openSystemPermissionGuide / SystemPermissionDialogHost）与设置页「系统权限」集中状态卡（SystemPermissionsPanel）；实时查状态、切回自动复检、一键拉起原生授权或跳对应系统设置页
                              #   解析在 confirm-dialog.ts）+ 危险钮 dangerActionClass、按钮动词推断、危险默认焦点给取消
   components/DoctorDialog.tsx # 项目体检闸门（design-project-doctor.md）：doctorGate(id, intent, 步骤名) 先调 workspace_doctor，不拦就放行，
                              #   还拦着的弹框逐条列出、一键处理（click，点前 confirmDialog）或去哪处理（goto），「处理好了，继续」重查放行；z-60
@@ -944,6 +945,7 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
   terminal-notify.ts         # OSC 9 / 777 通知标题（777 三段式取标题）与 OSC 9;4 进度解析
                              # （parseOsc9Progress → 标签条徽章），从画面文字里抽走（tests/terminal-notify.test.ts）
   system-notification.ts     # 系统通知唯一出口：权限申请（macOS 首次弹窗、被拒静默）+ 一律带平台提示音；
+  system-permissions.ts      # 系统隐私/通知权限引导目录、状态徽标与错误归类纯逻辑（tests/system-permissions.test.ts）：覆盖麦克风、语音识别、录屏、辅助功能、自动化与通知
                              # 等确认 / 雷达完成 / 人工请求 / 手机投递四类都从这里走，别处禁直接 sendNotification
   notification-sound.ts      # 平台 → 通知声音名纯函数（Mac Hero / Windows Default / Linux XDG）：三家桌面后端
                              # 不指定就静音、名字认不得也静音（tests/notification-sound.test.ts 锁名单与「src/ 无旁路」）
@@ -1709,6 +1711,8 @@ src-tauri/src/
                              #   落盘复用 clipboard::paste_dir（paste-cap-*）与 7 天清理、PNG 魔数校验，测试态严禁触碰系统截屏 UI
   session_secrets.rs         # 防泄露「临时口令输入卡」后端（2026-12-07）：按目录/全局内存保存脚本临时口令 + 0600 临时 env 文件（撤销与退出覆零删除、启动清残留）；
                              #   严格拒绝系统/加载器/Agent 认证保留键；注入 pty.rs / ai.rs 子进程环境并汇入 profiles::stored_secrets 自动脱敏
+  system_permissions.rs      # 系统隐私/通知权限探测与设置页深链跳转（2026-12-07）：check_system_permissions / request_system_permission / open_system_permission_settings；
+                             #   macOS 只读查 AVFoundation / Speech / CGPreflightScreenCaptureAccess / AXIsProcessTrusted，拉起前校验 Info.plist 防 TCC SIGABRT，缺失或已拒直跳对应系统设置页；配套 src-tauri/Info.plist 权限声明
   sessions.rs                # 会话浏览（2026-11-10 起 SessionMetaDto 拍平带 SessionStepMeta：stepIndex 按档案卡步骤顺序 apply_step_index、；session_image_bytes（Codex 会话里内嵌图片累计字节，按文件大小与修改时间缓存）
                              #   stepRole / laneNo / laneDone 由 runs::apply_step_runs 照 Run 复用键认；titleByUser = title_source=user）：十 agent 会话扫描/解析（Codex .zst、OpenCode SQLite/JSON、Antigravity CLI transcript_full.jsonl + 只读 conversation_summaries.db）、session_meta、pin 快照、
                              # 各家会话根目录唯一入口 SessionRoots（配置根经 agent_specs::agent_config_root_with 认搬迁变量，

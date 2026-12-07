@@ -70,6 +70,7 @@ import TopNavCapsule from "./components/TopNavCapsule";
 import TopbarQuickActions from "./components/TopbarQuickActions";
 import RailQuotaStrip, { useRailQuotaItems } from "./components/RailQuotaStrip";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
+import { SystemPermissionDialogHost, systemPermissionDialogOpen } from "./components/SystemPermissionDialog";
 import { DoctorDialogHost } from "./components/DoctorDialog";
 import { markCoachTipSeen } from "./coach-tips";
 import { HoverTip, useHoverTip } from "./components/HoverTip";
@@ -1912,7 +1913,12 @@ function App() {
         // ⌘W：只在运行页、有正看着的对话时关它；别的页面什么也不做（不退回关窗口，关窗口是 ⇧⌘W）。
         // 确认框开着时不接：确认框只有一个，再弹会把正在问的那件事当成「取消」顶掉
         const st = useAppStore.getState();
-        if (st.page === "terminal" && st.terminalActiveTabId && !confirmDialogOpen()) {
+        if (
+          st.page === "terminal" &&
+          st.terminalActiveTabId &&
+          !confirmDialogOpen() &&
+          !systemPermissionDialogOpen()
+        ) {
           markCoachTipSeen("closeKey");
           st.requestCloseTab(st.terminalActiveTabId);
         }
@@ -3470,6 +3476,8 @@ function App() {
           <AskAiModal />
           {/* 全局确认框宿主（confirmDialog）：z-70，压过一切覆盖层 */}
           <ConfirmDialogHost />
+          {/* 系统隐私/通知权限引导宿主（openSystemPermissionGuide）：z-70 */}
+          <SystemPermissionDialogHost />
           {/* 项目体检框（doctorGate）：z-60，在评审覆盖层之上、确认框之下 */}
           <DoctorDialogHost />
           {/* 上手引导：首次判定、全屏向导、每做完一步的提示 */}
