@@ -110,7 +110,7 @@ describe("chat-model-picker 左栏 Agent 分组与配置微卡余量", () => {
       },
     ];
     const planBadge = profileCardQuota(official, planRows, [], []);
-    assert.deepEqual(planBadge, { shortText: "82%", remainPct: 82, tone: "ok" });
+    assert.deepEqual(planBadge, { shortText: "82%", fullText: "82%", remainPct: 82, tone: "ok" });
 
     const relay = makeProfile({
       id: "p-gw",
@@ -134,10 +134,32 @@ describe("chat-model-picker 左栏 Agent 分组与配置微卡余量", () => {
         expiresAt: null,
         queriedAt: 1,
       },
+      {
+        gatewayId: "gw-2",
+        gatewayName: "大额站",
+        origin: "https://big.example.com",
+        source: "wallet",
+        ok: true,
+        error: null,
+        currency: "CNY",
+        remaining: 4916.46,
+        used: 50000,
+        total: 54916.46,
+        unlimited: false,
+        expiresAt: null,
+        queriedAt: 1,
+      },
     ];
     const walletBadge = profileCardQuota(relay, [], walletRows, []);
-    assert.equal(walletBadge?.shortText, "¥48.20");
-    assert.equal(walletBadge?.remainPct, 48);
+    assert.equal(walletBadge?.shortText, "¥48.2");
+    assert.equal(walletBadge?.fullText, "¥48.20");
+    assert.equal(walletBadge?.remainPct, null, "账户钱包不画误导性占比细条");
+
+    const bigRelay = makeProfile({ id: "p-big", agent: "codex", name: "Codex", gatewayId: "gw-2" });
+    const bigBadge = profileCardQuota(bigRelay, [], walletRows, []);
+    assert.equal(bigBadge?.shortText, "¥4,916", "大额余额胶囊内省去小数防截断");
+    assert.equal(bigBadge?.fullText, "¥4,916.46", "悬停仍保留完整两位小数");
+    assert.equal(bigBadge?.remainPct, null);
 
     const emptyBadge = profileCardQuota(makeProfile({ id: "p-empty", agent: "kimi", name: "无额度" }), [], [], []);
     assert.equal(emptyBadge, null);

@@ -144,11 +144,27 @@ export function partitionRailAgents(input: {
 }
 
 export interface ProfileCardQuota {
-  /** 右侧短读数（如 82% / ¥48.2 / $12.4 / 不限） */
+  /** 胶囊内紧凑读数（如 82% / ¥4,916 / $12.4 / 不限） */
   shortText: string;
-  /** 底部 2px 微进度条剩余百分比（0–100）；无法换算时为 null */
+  /** 悬停提示用的完整读数（保留两位小数，如 ¥4,916.46） */
+  fullText: string;
+  /** 真实百分比余量（0–100，仅订阅套餐或有限额密钥提供，账户大额钱包返回 null 避免画出误导性窄条） */
   remainPct: number | null;
   tone: ChatQuotaTone;
+}
+
+/** 紧凑金额格式：≥100 省略小数省宽度，10–99 保留 1 位小数，<10 保留原精度 */
+function compactWalletAmount(value: number, currency: string): string {
+  if (!Number.isFinite(value)) return formatBalanceAmount(value, currency);
+  const full = formatBalanceAmount(value, currency);
+  const abs = Math.abs(value);
+  if (abs >= 100) {
+    return full.replace(/\.\d+$/, "");
+  }
+  if (abs >= 10) {
+    return full.replace(/(\.\d)0+$/, "$1").replace(/\.0+$/, "");
+  }
+  return full;
 }
 
 /** 为配置微卡解析单条连接的余量/余额摘要（无有效数据时返回 null） */
@@ -161,27 +177,33 @@ export function profileCardQuota(
   const view = resolveChatQuotaView(profile, planRows, walletRows, gateways);
   if (!view) return null;
   if (view.kind === "plan") {
+    const text = `${view.remainPct}%`;
     return {
-      shortText: `${view.remainPct}%`,
+      shortText: text,
+      fullText: text,
       remainPct: view.remainPct,
       tone: view.tone,
     };
   }
-  const remainPct = walletRingRemainPct(view);
   if (view.row.unlimited) {
-    return { shortText: "不限", remainPct: 100, tone: "ok" };
+    return { shortText: "不限", fullText: "不限额度", remainPct: 100, tone: "ok" };
   }
+  // 只有真上限（限额密钥）才展示百分比进度；账户钱包历史累计占比高时会误画出极窄绿条，只展示金额读数
+  const pct = view.ringUsedPct != null ? walletRingRemainPct(view) : null;
   if (view.row.remaining != null && Number.isFinite(view.row.remaining)) {
     return {
-      shortText: formatBalanceAmount(view.row.remaining, view.row.currency),
-      remainPct,
+      shortText: compactWalletAmount(view.row.remaining, view.row.currency),
+      fullText: formatBalanceAmount(view.row.remaining, view.row.currency),
+      remainPct: pct,
       tone: view.tone,
     };
   }
   if (view.remainPct != null) {
+    const text = `${Math.round(view.remainPct)}%`;
     return {
-      shortText: `${Math.round(view.remainPct)}%`,
-      remainPct,
+      shortText: text,
+      fullText: text,
+      remainPct: Math.round(view.remainPct),
       tone: view.tone,
     };
   }

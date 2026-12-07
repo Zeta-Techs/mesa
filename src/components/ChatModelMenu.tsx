@@ -660,7 +660,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
 
   // ---- 共享样式与动作 ----
   const twoLine = (selected: boolean) =>
-    `flex w-full min-w-0 items-start gap-2 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors ${
+    `flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors ${
       selected
         ? "ccode-popover-row-active text-l1"
         : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
@@ -906,16 +906,27 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   const showRuntimeProfileCards = Boolean(!launch && switchConn && connAlternatives.length > 0 && profile);
   const showProfileCards = showLaunchProfileCards || showRuntimeProfileCards;
 
-  const renderProfileCard = (opts: {
+  const renderProfileChip = (opts: {
     key: string;
     name: string;
     subHint: string | null;
+    officialFallback: string | null;
     prof: Profile | undefined;
     active: boolean;
     disabled?: boolean;
     onClick: () => void;
   }) => {
     const quota = profileCardQuota(opts.prof, planQuotaRows, walletBalanceRows, gateways);
+    // 有真实余量/余额时胶囊右侧直接给紧凑读数；官方账号尚无额度读数时附轻副标（如 CLI 登录），避免重复铺模型名撑破宽度
+    const rightTag = quota?.shortText ?? opts.officialFallback;
+    const dotTone =
+      quota?.tone === "danger"
+        ? "bg-err-text"
+        : quota?.tone === "warn"
+          ? "bg-warn-text"
+          : quota
+            ? "bg-ok-text"
+            : null;
     return (
       <button
         key={opts.key}
@@ -923,34 +934,30 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         data-active={opts.active}
         disabled={opts.disabled}
         onClick={opts.onClick}
-        className="ccode-picker-pcard disabled:cursor-not-allowed disabled:opacity-45"
-        title={[opts.name, opts.subHint, quota?.shortText].filter(Boolean).join(" · ")}
+        className="ccode-picker-pchip disabled:cursor-not-allowed disabled:opacity-45"
+        title={[opts.name, opts.subHint, quota?.fullText].filter(Boolean).join(" · ")}
       >
-        <span className={`block truncate text-xs leading-4 ${opts.active ? "font-medium text-l1" : "text-l2"}`}>
+        {dotTone && <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotTone}`} />}
+        <span className={`truncate text-xs ${opts.active ? "font-medium text-l1" : "text-l2"}`}>
           {opts.name}
         </span>
-        {(opts.subHint || quota) && (
-          <span className="mt-0.5 flex items-center justify-between gap-1.5 text-[10.5px] leading-3.5 text-l4">
-            <span className="min-w-0 truncate font-mono">{opts.subHint ?? ""}</span>
-            {quota && (
-              <span
-                className={`shrink-0 font-mono tabular-nums ${
-                  quota.tone === "danger"
-                    ? "text-err-text"
-                    : quota.tone === "warn"
-                      ? "text-warn-text"
-                      : opts.active
-                        ? "text-cta-pill-text"
-                        : "text-l3"
-                }`}
-              >
-                {quota.shortText}
-              </span>
-            )}
+        {rightTag && (
+          <span
+            className={`shrink-0 font-mono text-[10.5px] tabular-nums ${
+              quota?.tone === "danger"
+                ? "text-err-text"
+                : quota?.tone === "warn"
+                  ? "text-warn-text"
+                  : quota && opts.active
+                    ? "text-cta-pill-text"
+                    : "text-l4"
+            }`}
+          >
+            {rightTag}
           </span>
         )}
         {quota?.remainPct != null && (
-          <span className="ccode-picker-pcard-bar" data-tone={quota.tone} aria-hidden="true">
+          <span className="ccode-picker-pchip-bar" data-tone={quota.tone} aria-hidden="true">
             <span style={{ width: `${Math.max(4, Math.min(100, quota.remainPct))}%` }} />
           </span>
         )}
@@ -1463,17 +1470,18 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                 </div>
 
                 {activeRelayRow.profiles.length > 1 && (
-                  <div className="ccode-no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto border-b border-hairline/70 px-2 py-2">
+                  <div className="flex max-h-20 shrink-0 flex-wrap gap-1.5 overflow-y-auto border-b border-hairline/70 px-2.5 py-2">
                     {activeRelayRow.profiles.map((rp) => {
                       const fullProf = profiles.find((x) => x.id === rp.id);
-                      const subHint =
-                        fullProf?.accountType === "official"
-                          ? (fullProf.officialRef?.accountHint || "CLI 登录")
-                          : (rp.models[0] || null);
-                      return renderProfileCard({
+                      const isOfficial = fullProf?.accountType === "official";
+                      const subHint = isOfficial
+                        ? (fullProf?.officialRef?.accountHint || "CLI 登录")
+                        : (rp.models[0] || null);
+                      return renderProfileChip({
                         key: rp.id,
                         name: rp.name,
                         subHint,
+                        officialFallback: isOfficial ? (fullProf?.officialRef?.accountHint || "CLI 登录") : null,
                         prof: fullProf,
                         active: rp.id === relayDraftProfObj?.id,
                         onClick: () => {
@@ -1578,126 +1586,131 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                 </div>
               </>
             ) : (
-              /* ---------- 常态主屏：极薄抬头 + ★|🔍 微胶囊 + 配置微卡带 + 模型列表 + 底部星光尘轨 ---------- */
+              /* ---------- 常态主屏：统一顶区（抬头 + ★|🔍 + 自动换行轻胶囊配置）+ 模型列表 + 底部星光尘轨 ---------- */
               <>
-                <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline/80 px-2.5">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    {!showRail && agentId && <AgentMark agentId={agentId} decorative />}
-                    {next && <span className="shrink-0 text-micro text-l4">接着聊用</span>}
-                    <span className="truncate text-xs font-medium text-l1">{agentLabel}</span>
-                    {!showProfileCards && profileLabel && (
-                      <span className="min-w-0 truncate text-micro text-l4">{profileLabel}</span>
-                    )}
-                    {betaHint(true)}
+                <div className="shrink-0 border-b border-hairline/80">
+                  <div className="flex h-9 items-center justify-between gap-2 px-2.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {!showRail && agentId && <AgentMark agentId={agentId} decorative />}
+                      {next && <span className="shrink-0 text-micro text-l4">接着聊用</span>}
+                      <span className="truncate text-xs font-medium text-l1">{agentLabel}</span>
+                      {!showProfileCards && profileLabel && (
+                        <span className="min-w-0 truncate text-micro text-l4">{profileLabel}</span>
+                      )}
+                      {betaHint(true)}
+                    </div>
+                    <div className="ccode-picker-quick-pill shrink-0" role="group" aria-label="收藏与搜索">
+                      {canPickAnyAgent && (
+                        <>
+                          <button
+                            type="button"
+                            data-quick-fav
+                            aria-label="收藏与最近搭配"
+                            title={`收藏与最近搭配（${shortcutPrefix}1–4）`}
+                            onClick={() => openQuick(false)}
+                            className="inline-flex h-5 items-center gap-1 rounded-[5px] px-1.5 text-micro text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                          >
+                            <Star
+                              size={11}
+                              strokeWidth={1.9}
+                              fill={validFavorites.length > 0 ? "currentColor" : "none"}
+                              className={validFavorites.length > 0 ? "text-warn-text" : ""}
+                              aria-hidden="true"
+                            />
+                            {validFavorites.length > 0 ? (
+                              <span className="font-mono text-[10px] tabular-nums text-l3">{validFavorites.length}</span>
+                            ) : shownCombos.length > 0 ? (
+                              <span aria-hidden="true" className="size-1 rounded-full bg-l3" />
+                            ) : null}
+                          </button>
+                          <span aria-hidden="true" className="mx-0.5 h-2.5 w-px bg-hairline" />
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        data-quick-search
+                        aria-label="搜索模型与配置"
+                        title="搜索模型与配置（弹层开着时直接打字也能搜）"
+                        onClick={() => openQuick(true)}
+                        className="inline-flex h-5 items-center justify-center rounded-[5px] px-1.5 text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                      >
+                        <Search size={11.5} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="ccode-picker-quick-pill shrink-0" role="group" aria-label="收藏与搜索">
-                    {canPickAnyAgent && (
-                      <>
-                        <button
-                          type="button"
-                          data-quick-fav
-                          aria-label="收藏与最近搭配"
-                          title={`收藏与最近搭配（${shortcutPrefix}1–4）`}
-                          onClick={() => openQuick(false)}
-                          className="inline-flex h-5 items-center gap-1 rounded-[5px] px-1.5 text-micro text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                        >
-                          <Star
-                            size={11}
-                            strokeWidth={1.9}
-                            fill={validFavorites.length > 0 ? "currentColor" : "none"}
-                            className={validFavorites.length > 0 ? "text-warn-text" : ""}
-                            aria-hidden="true"
-                          />
-                          {validFavorites.length > 0 ? (
-                            <span className="font-mono text-[10px] tabular-nums text-l3">{validFavorites.length}</span>
-                          ) : shownCombos.length > 0 ? (
-                            <span aria-hidden="true" className="size-1 rounded-full bg-l3" />
-                          ) : null}
-                        </button>
-                        <span aria-hidden="true" className="mx-0.5 h-2.5 w-px bg-hairline" />
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      data-quick-search
-                      aria-label="搜索模型与配置"
-                      title="搜索模型与配置（弹层开着时直接打字也能搜）"
-                      onClick={() => openQuick(true)}
-                      className="inline-flex h-5 items-center justify-center rounded-[5px] px-1.5 text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                    >
-                      <Search size={11.5} strokeWidth={2} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
 
-                {/* 配置微卡带（多配置时直接展示，零二级跳转） */}
-                {showLaunchProfileCards && launch && (
-                  <div
-                    role="tablist"
-                    aria-label={`${agentLabel} 的配置`}
-                    className="ccode-no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto border-b border-hairline/70 px-2 py-2"
-                  >
-                    {launch.pick.profiles.map((p) => {
-                      const prof = profiles.find((x) => x.id === p.value);
-                      const subHint =
-                        prof?.accountType === "official"
-                          ? (prof.officialRef?.accountHint || "CLI 登录")
-                          : (prof?.models[0] || p.group || null);
-                      return renderProfileCard({
-                        key: p.value,
-                        name: p.label,
-                        subHint,
-                        prof,
-                        active: p.value === profileId,
-                        disabled: p.disabled,
-                        onClick: () => {
-                          if (p.value !== profileId) launch.onProfile(p.value);
-                        },
-                      });
-                    })}
-                  </div>
-                )}
-
-                {showRuntimeProfileCards && profile && (
-                  <div className="shrink-0 border-b border-hairline/70 px-2 py-2">
+                  {/* 多配置紧凑轻胶囊：自动换行不截断，与抬头共用同一顶区减少分隔线 */}
+                  {showLaunchProfileCards && launch && (
                     <div
                       role="tablist"
                       aria-label={`${agentLabel} 的配置`}
-                      className="ccode-no-scrollbar flex gap-1.5 overflow-x-auto"
+                      className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto px-2.5 pb-2 pt-0.5"
                     >
-                      {renderProfileCard({
-                        key: profile.id,
-                        name: profile.name,
-                        subHint: profile.models[0] ?? null,
-                        prof: profile,
-                        active: true,
-                        onClick: () => {},
+                      {launch.pick.profiles.map((p) => {
+                        const prof = profiles.find((x) => x.id === p.value);
+                        const isOfficial = prof?.accountType === "official";
+                        const subHint = isOfficial
+                          ? (prof?.officialRef?.accountHint || "CLI 登录")
+                          : (prof?.models[0] || p.group || null);
+                        return renderProfileChip({
+                          key: p.value,
+                          name: p.label,
+                          subHint,
+                          officialFallback: isOfficial ? (prof?.officialRef?.accountHint || "CLI 登录") : null,
+                          prof,
+                          active: p.value === profileId,
+                          disabled: p.disabled,
+                          onClick: () => {
+                            if (p.value !== profileId) launch.onProfile(p.value);
+                          },
+                        });
                       })}
-                      {connAlternatives.map((p) =>
-                        renderProfileCard({
-                          key: p.id,
-                          name: p.name,
-                          subHint: p.models[0] ?? null,
-                          prof: p,
-                          active: false,
-                          disabled: runtime?.busy,
-                          onClick: () => void handleSwitchRuntimeConnection(p),
-                        }),
+                    </div>
+                  )}
+
+                  {showRuntimeProfileCards && profile && (
+                    <div className="px-2.5 pb-2 pt-0.5">
+                      <div
+                        role="tablist"
+                        aria-label={`${agentLabel} 的配置`}
+                        className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto"
+                      >
+                        {renderProfileChip({
+                          key: profile.id,
+                          name: profile.name,
+                          subHint: profile.models[0] ?? null,
+                          officialFallback: profile.accountType === "official" ? (profile.officialRef?.accountHint || "CLI 登录") : null,
+                          prof: profile,
+                          active: true,
+                          onClick: () => {},
+                        })}
+                        {connAlternatives.map((p) =>
+                          renderProfileChip({
+                            key: p.id,
+                            name: p.name,
+                            subHint: p.models[0] ?? null,
+                            officialFallback: p.accountType === "official" ? (p.officialRef?.accountHint || "CLI 登录") : null,
+                            prof: p,
+                            active: false,
+                            disabled: runtime?.busy,
+                            onClick: () => void handleSwitchRuntimeConnection(p),
+                          }),
+                        )}
+                      </div>
+                      {runtime?.busy && (
+                        <p className="mt-1 px-0.5 text-micro leading-4 text-l4">
+                          {agentLabel} 正在回复，等这一轮结束再换。
+                        </p>
                       )}
                     </div>
-                    {runtime?.busy && (
-                      <p className="mt-1 px-0.5 text-micro leading-4 text-l4">
-                        {agentLabel} 正在回复，等这一轮结束再换。
-                      </p>
-                    )}
-                  </div>
-                )}
+                  )}
 
-                {launch?.pick.resumePick && !relayAvailable && (
-                  <p className="shrink-0 border-b border-hairline/60 px-3 py-1 text-micro text-l4">
-                    要换 Agent 请新开一段对话。
-                  </p>
-                )}
+                  {launch?.pick.resumePick && !relayAvailable && (
+                    <p className="px-2.5 pb-1.5 text-micro text-l4">
+                      要换 Agent 请新开一段对话。
+                    </p>
+                  )}
+                </div>
 
                 {launch && launch.pick.profiles.length === 0 ? (
                   <div ref={bodyRef} className={scrollBody}>
