@@ -10,7 +10,6 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
-  ExternalLink,
   FileDiff,
   FolderGit2,
   FolderTree,
@@ -49,6 +48,7 @@ import type {
 } from "../right-pane";
 import { toast } from "../toast";
 import type { CodingOpDto, GitCommitResultDto, PortInfoDto, RunDto } from "../types";
+import ExternalEditorIcon from "./ExternalEditorIcon";
 import type { GitSummary } from "./GitPanel";
 import type { RightPaneLiveSummary } from "./RightPaneTabBar";
 import type { RightPaneTaskFilter } from "./RightPaneTasks";
@@ -632,7 +632,7 @@ export default function RightPaneOverview({
                     title={`用 ${preferredEditor.label} 打开当前目录`}
                     className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
                   >
-                    <ExternalLink size={13.5} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                    <ExternalEditorIcon editorId={preferredEditor.id} size={14} />
                     <span className="min-w-0 truncate">在 {preferredEditor.label} 中打开</span>
                   </button>
                   {editors.length > 1 && (
@@ -654,7 +654,7 @@ export default function RightPaneOverview({
                   )}
                 </div>
                 {editorMenuOpen && editors.length > 1 && (
-                  <div className="mt-0.5 space-y-0.5 pl-6 pr-1 pb-0.5">
+                  <div className="mt-0.5 space-y-0.5 pl-3 pr-1 pb-0.5">
                     {editors.map((ed) => (
                       <button
                         key={ed.id}
@@ -663,6 +663,7 @@ export default function RightPaneOverview({
                         onClick={() => void openExternal(ed)}
                         className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
                       >
+                        <ExternalEditorIcon editorId={ed.id} size={14} />
                         <span className="min-w-0 flex-1 truncate">{ed.label}</span>
                         {ed.id === preferredEditor.id && (
                           <Check size={12} strokeWidth={2} className="shrink-0 text-l3" aria-hidden="true" />
