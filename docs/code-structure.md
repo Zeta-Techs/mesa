@@ -329,6 +329,7 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
   components/ClientOpenDialog.tsx # useClientOpen 钩子 + 确认层：对话页底栏/右键菜单与工作台项目行共用；预检全过直接打开，有 note/warn/fix/block 才弹层（Codex 缺渠道「写入并打开」可选连接，Claude 渠道会变提示，被拦只给原因/下载入口）
   external-terminal-dirs.ts  # 外部终端弹窗目录记忆纯逻辑（ccode.externalTerminalDirs）：默认预填上次打开的项目（过滤/折回内部隔离 worktree 与 scratch），合并手动浏览打开过的目录、已注册项目与 CLI 最近仓库生成「最近项目」（tests/external-terminal-dirs.test.ts）
   components/ExternalTerminalDialog.tsx # 外部终端打开/继续弹窗（ProfilesPage / SessionsPage / ProjectTree 共用）：选工作文件夹（默认上次打开的项目，最近项目一键点选 + 系统目录浏览，目录逻辑在 external-terminal-dirs.ts）、启动模型与思考档位、「默认权限 / 完全访问」档位（可勾选记住为默认），底栏一键打开外部终端或复制带文件夹与权限的启动/继续命令
+  components/OfficialLoginModal.tsx # 官方账号卡片式登录弹窗（2026-12-07，ProfilesPage 挂载）：展示登录方式选择、打开浏览器登录主钮、一次性设备码复制、回调粘贴提交、脱敏过程日志与终端兜底入口，纯逻辑在 official-login.ts（tests/official-login.test.ts）
 components/AskAiModal.tsx  # 「问 AI」弹层（App 全局挂一份，store.askAiReq）：选 Agent/连接/模型，可勾「设为默认」（记忆存取在 ask-ai.ts）；beginAskAi = 三处共用入口（ScheduleSection / ProjectGroup / ProjectFilesView），先拼项目上下文包（composeLaunchPrompt），上次的选择仍有效就直连进终端不弹窗；startProjectChat 只委托 quick-chat-launch 的 openProjectChat（侧栏项目行「＋」与项目页「＋ 新对话」共用）
   components/FileTypeMark.tsx # 文件类型线条图标：FileTypeGlyph（Lucide 线条 + 识别色经 --file-glyph 传入，浅色主题由 .ccode-file-glyph 压暗；
                              #   附件卡 / 文件选择窗 / 资源列表 / 改动面板按 size 复用）+ FileTypeMark（14px 槽，与文件夹图标同宽对齐）
@@ -1881,6 +1882,9 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   official_cli.rs            # 拉起官方 CLI 取官方账号信息（2026-12-01，取代 official_renew.rs）：outbound_for（后台查须配出网代理，用户显式操作才放行无代理）、
                              #   Claude auth status / `-p /usage`（须为本地命令）/ auth logout，Codex app-server stdio JSON-RPC 会话（CodexAppServer）；
                              #   清网关变量、固定家目录运行；Mesa 不碰令牌，续期由 CLI 自己做
+  official_login.rs          # 官方账号卡片式登录会话（2026-12-07）：按 Agent 登录方式（Codex browser/device、Claude claudeai/sso、agy acp --login 等）
+                             #   拉起本机未修改官方 CLI 的 PTY 会话，从去 ANSI 输出提取公开登录链接与一次性设备码（日志行经 redact_sensitive_text 脱敏），
+                             #   支持提交回调输入、取消与退出应用清理（shutdown），绝不读/存/刷新 OAuth 令牌；无独立登录子命令的家返回 needsTerminal 兜底
   gateway_balance.rs         # 网关余额查询（用量页「网关余额」卡，与订阅余量并列，2026-09-20）：
                              #   New API 兼容预付钱包，出卡零配置（槽 URL 主机命中 zetatechs.com 即出；加站点 = WALLET_HOSTS 加一条）；
                              #   公开 GET {origin}/api/status 取 quota_display_type / quota_per_unit；

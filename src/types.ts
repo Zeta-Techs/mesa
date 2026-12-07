@@ -100,6 +100,20 @@ export interface CreateOfficialAccountResult {
   alreadyConnected: boolean;
 }
 
+export interface OfficialLoginSessionDto {
+  sessionId: string;
+  agent: string;
+  bindingId: string | null;
+  method: string;
+  status: "running" | "succeeded" | "failed" | "cancelled" | "terminal_required";
+  authUrl: string | null;
+  deviceCode: string | null;
+  exitCode: number | null;
+  error: string | null;
+  logLines: string[];
+  needsTerminal: boolean;
+}
+
 export type ProbeStatus = "never" | "passed" | "failed";
 
 export interface ComboSurfaceDto {

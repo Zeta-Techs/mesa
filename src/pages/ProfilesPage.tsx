@@ -54,6 +54,8 @@ import {
   officialAccountModeOf,
   supportsMultiOfficial,
 } from "../official-accounts";
+import { OfficialLoginModal, type OfficialLoginTarget } from "../components/OfficialLoginModal";
+import { formatCheckedAgo, formatOfficialIdentity } from "../official-login";
 import { presetsForAgent, NO_PRESET_REASON, type ProviderPreset } from "../presets";
 import {
   extraBindTargets,
@@ -302,9 +304,11 @@ export function ProfileModal({
   presetAgent,
   presetGatewayId,
   officialSupported,
+  officialStatusByAgent,
   effectiveGlobalId,
   onClose,
   onSaved,
+  onOfficialCreated,
   onOpenGateway,
   backLabel = "返回连接",
   hidden = false,
@@ -316,11 +320,15 @@ export function ProfileModal({
   presetGatewayId?: string;
   /** 各 Agent 是否支持官方账号（来自 official_account_status） */
   officialSupported: Record<string, boolean>;
+  /** 各 Agent 官方账号当前登录状态（供添加官方账号时当场展示与决定是否弹出引导登录） */
+  officialStatusByAgent?: Record<string, OfficialAccountStatusDto>;
   /** 经外部切回识别后的当前生效全局连接 id（未传时回落 settings.activeGlobalProfiles） */
   effectiveGlobalId?: string | null;
   onClose: () => void;
   /** 保存成功回调：页面据此判断要不要提示「该 Agent 有标签在跑，需重开才生效」 */
   onSaved?: (agent: string, name: string) => void;
+  /** 经统一「添加连接」建好官方连接后回调：需要登录时自动打开卡片式官方登录 */
+  onOfficialCreated?: (agent: string, profile: Profile, needsLogin: boolean) => void;
   onOpenGateway?: (id: string) => void;
   /** 返回钮文字：从网关库进来时写「返回网关库」 */
   backLabel?: string;
@@ -369,6 +377,11 @@ export function ProfileModal({
   const [makeDefaultOnCreate, setMakeDefaultOnCreate] = useState(
     () => !initial && !useAppStore.getState().settings?.defaultProfiles?.[opening?.agent ?? "claude-code"],
   );
+  // 统一添加官方号时可选「本机默认官方号 / 独立隔离官方号」（支持目录隔离的六家）
+  const allModalProfiles = useAppStore((s) => s.profiles);
+  const loadModalAll = useAppStore((s) => s.loadAll);
+  const [officialCreateMode, setOfficialCreateMode] = useState<"default" | "isolated">("default");
+  const [officialIsolatedName, setOfficialIsolatedName] = useState("");
   const [combo, setCombo] = useState<ComboSurfaceDto | null>(null);
   // 已绑模型名单按住拖排序（2026-11-18 用户：添加完的模型顺序应能手动拖动）
   const modelDrag = useDragSort();
@@ -1035,6 +1048,43 @@ export function ProfileModal({
         onClose();
         return;
       }
+      if (!initial && input.accountType === "official") {
+        const hasDefaultOfficial = allModalProfiles.some(
+          (p) =>
+            p.agent === input.agent &&
+            p.accountType === "official" &&
+            officialAccountModeOf(p) === "default",
+        );
+        const wantIsolated =
+          supportsMultiOfficial(input.agent) &&
+          (officialCreateMode === "isolated" || hasDefaultOfficial);
+        if (wantIsolated) {
+          const cleanName = officialIsolatedName.trim() || input.name.trim();
+          if (!cleanName) throw new Error("请填写独立官方号的备注名（如「团队 Max」「个人 Plus」）");
+          const res = await invoke<CreateOfficialAccountResult>("official_create_account", {
+            agent: input.agent,
+            name: cleanName,
+          });
+          await loadModalAll();
+          await applyCreatedDefault(input.agent, res.profile.id);
+          onSaved?.(input.agent, res.profile.name);
+          onOfficialCreated?.(input.agent, res.profile, !res.alreadyConnected);
+          onClose();
+          return;
+        }
+        await saveProfile(null, input);
+        const created = useAppStore
+          .getState()
+          .profiles.find((p) => !beforeProfileIds.has(p.id) && p.agent === input.agent);
+        await applyCreatedDefault(input.agent, created?.id);
+        onSaved?.(input.agent, input.name);
+        if (created) {
+          const alreadyLoggedIn = Boolean(officialStatusByAgent?.[input.agent]?.connected);
+          onOfficialCreated?.(input.agent, created, !alreadyLoggedIn);
+        }
+        onClose();
+        return;
+      }
       await saveProfile(initial?.id ?? null, input);
       await applyCreatedDefault(input.agent);
       onSaved?.(input.agent, input.name);
@@ -1319,17 +1369,94 @@ export function ProfileModal({
                 </button>
               )}
             </div>
-            {form.accountType === "official" && (
-              <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-hairline ccode-well px-3.5 py-2.5 text-xs">
-                <VendorIcon vendor={vendorForOfficialAgent(form.agent)} name={agentLabel} />
-                <span className="min-w-0 flex-1">
-                  <span className="block font-medium text-l1">使用 {agentLabel} 官方登录态</span>
-                  <span className="mt-0.5 block text-micro text-l3">
-                    启动时不注入第三方地址与密钥，直接走 CLI 自身账号认证；也可一键把外部终端切回官方账号。
-                  </span>
-                </span>
-              </div>
-            )}
+            {form.accountType === "official" && (() => {
+              const st = officialStatusByAgent?.[form.agent];
+              const identity = formatOfficialIdentity(st?.email, st?.plan);
+              const hasDefaultOfficial = allModalProfiles.some(
+                (p) =>
+                  p.agent === form.agent &&
+                  p.accountType === "official" &&
+                  officialAccountModeOf(p) === "default",
+              );
+              const multiSupported = supportsMultiOfficial(form.agent);
+              const useIsolated = multiSupported && (officialCreateMode === "isolated" || hasDefaultOfficial);
+              return (
+                <div className="mt-3 space-y-2.5 rounded-lg border border-hairline ccode-well px-3.5 py-3 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <VendorIcon vendor={vendorForOfficialAgent(form.agent)} name={agentLabel} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-1.5 font-medium text-l1">
+                        <span>使用 {agentLabel} 官方账号</span>
+                        {st?.connected ? (
+                          <span className="rounded-full bg-ok/20 px-1.5 py-px text-micro font-normal text-ok-text">
+                            本机已登录{identity ? ` · ${identity}` : ""}
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-inset px-1.5 py-px text-micro font-normal text-l3">
+                            尚未登录 · 保存后打开登录引导
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block text-micro text-l3">
+                        由官方 CLI 自行认证，Mesa 不读取或保存登录令牌；启动时不注入第三方地址与密钥。
+                      </span>
+                    </span>
+                  </div>
+                  {multiSupported && (
+                    <div className="border-t border-hairline/70 pt-2.5">
+                      <div className="mb-1.5 text-micro text-l3">账号存放位置</div>
+                      <div className="grid gap-1.5 sm:grid-cols-2">
+                        {!hasDefaultOfficial && (
+                          <button
+                            type="button"
+                            onClick={() => setOfficialCreateMode("default")}
+                            className={`rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                              !useIsolated
+                                ? "border-field bg-seg-sel/75 text-l1"
+                                : "border-hairline bg-canvas/50 text-l2 hover:bg-hover"
+                            }`}
+                          >
+                            <div className="text-xs font-medium text-l1">本机默认官方号</div>
+                            <div className="text-micro text-l3">复用电脑里已登录的默认账号</div>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setOfficialCreateMode("isolated")}
+                          className={`rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                            useIsolated
+                              ? "border-field bg-seg-sel/75 text-l1"
+                              : "border-hairline bg-canvas/50 text-l2 hover:bg-hover"
+                          }`}
+                        >
+                          <div className="text-xs font-medium text-l1">独立隔离官方号</div>
+                          <div className="text-micro text-l3">
+                            单独目录（{isolatedEnvVarOf(form.agent)}），不覆盖默认登录
+                          </div>
+                        </button>
+                      </div>
+                      {useIsolated && (
+                        <div className="mt-2">
+                          <label className="mb-1 block text-micro text-l2">账号备注名</label>
+                          <input
+                            type="text"
+                            value={officialIsolatedName}
+                            onChange={(e) => setOfficialIsolatedName(e.target.value)}
+                            placeholder="例如：课题组 Plus / 个人 Max"
+                            className="h-8 w-full rounded-md border border-field bg-canvas px-2.5 text-xs text-l1 outline-none focus:border-cta"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {form.agent === "agy" && (
+                    <p className="text-micro text-l3">
+                      Antigravity 官方 CLI 仅支持单个 Google 官方登录；如需多路配置，可选择「填入新 API 密钥」添加多条 Gemini API Key 或中转连接。
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -3251,6 +3378,17 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
   const [addOfficialModal, setAddOfficialModal] = useState<string | null>(null);
   const [addOfficialName, setAddOfficialName] = useState("");
   const [addOfficialBusy, setAddOfficialBusy] = useState(false);
+  /** 卡片式官方登录弹层目标 */
+  const [loginTarget, setLoginTarget] = useState<OfficialLoginTarget | null>(null);
+  /** 每家最近一次完成官方状态检测的时间戳，以及刷新中状态 */
+  const [officialCheckedAt, setOfficialCheckedAt] = useState<Record<string, number>>({});
+  const [officialRefreshing, setOfficialRefreshing] = useState<Record<string, boolean>>({});
+  const [, setCheckedClockTick] = useState(0);
+  useEffect(() => {
+    if (!visible) return;
+    const t = window.setInterval(() => setCheckedClockTick((n) => n + 1), 30000);
+    return () => window.clearInterval(t);
+  }, [visible]);
   // 冲突提醒的显式忽略（同收件箱 v3.88 口径）：按「冲突清单签名」记录，⟳ 重检后
   // 残留项有增减（签名变化）提醒自动复现；只隐藏提醒，官方账号启动拦截仍在后端生效
   const [conflictDismissed, setConflictDismissed] = useState<Record<string, string>>(
@@ -3300,6 +3438,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
 
   /** 重新检测某个 Agent 的官方账号连接状态（含默认号与附加隔离号） */
   async function refreshOfficial(agentId: string) {
+    setOfficialRefreshing((prev) => ({ ...prev, [agentId]: true }));
     try {
       const [st, list] = await Promise.all([
         invoke<OfficialAccountStatusDto>("official_account_status", { agentId }),
@@ -3309,6 +3448,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       ]);
       setOfficialStatus((prev) => ({ ...prev, [agentId]: st }));
       setOfficialBindings((prev) => ({ ...prev, [agentId]: list }));
+      setOfficialCheckedAt((prev) => ({ ...prev, [agentId]: Date.now() }));
       if (agentId === "claude-code" || agentId === "gemini") {
         // 实测在后台跑：现在先读一次，稍后再读一次拿刚测出来的
         loadOfficialAliases();
@@ -3316,32 +3456,58 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       }
     } catch {
       toast(`无法读取 ${labelOf(agentId)} 官方账号状态`, "warning");
+    } finally {
+      setOfficialRefreshing((prev) => ({ ...prev, [agentId]: false }));
     }
   }
 
-  /** 为某条具体官方账号绑定打开内嵌登录终端（隔离目录号带专属 CLAUDE_CONFIG_DIR / CODEX_HOME） */
-  function loginOfficialBinding(profile: Profile, st: OfficialBindingStatusDto | null) {
-    const cmd = st?.loginCommand ?? officialStatus[profile.agent]?.loginCommand;
+  /** 兜底：切到内嵌终端执行官方登录命令 */
+  function openTerminalLoginFallback(target: OfficialLoginTarget) {
+    const binding = target.bindingId
+      ? profiles.find((p) => p.id === target.bindingId) ?? null
+      : profiles.find((p) => p.agent === target.agentId && p.accountType === "official") ?? null;
+    const bSt = target.bindingId
+      ? (officialBindings[target.agentId] ?? []).find((x) => x.bindingId === target.bindingId) ?? null
+      : null;
+    const cmd = bSt?.loginCommand ?? officialStatus[target.agentId]?.loginCommand;
     if (!cmd) {
-      toast(`${labelOf(profile.agent)} 暂不支持内置登录，请在终端自行登录`, "warning");
+      toast(`${target.agentLabel} 暂不支持内置登录，请在终端自行登录`, "warning");
       return;
     }
     const env = {
-      ...(st?.loginEnv ?? officialStatus[profile.agent]?.loginEnv ?? {}),
-      ...(profile.extraEnv ?? {}),
+      ...(bSt?.loginEnv ?? officialStatus[target.agentId]?.loginEnv ?? {}),
+      ...(binding?.extraEnv ?? {}),
     };
+    setLoginTarget(null);
     setPendingTerminal({
       cwd: "~",
       extraEnv: env,
-      title: `登录 ${labelOf(profile.agent)} · ${profile.name}`,
+      title: target.accountName
+        ? `登录 ${target.agentLabel} · ${target.accountName}`
+        : `登录 ${target.agentLabel}`,
       prefillCommand: cmd,
       shellOnly: true,
-      reuseKey: `login:${profile.agent}:${profile.id}`,
+      reuseKey: target.bindingId ? `login:${target.agentId}:${target.bindingId}` : `login:${target.agentId}`,
     });
     setPage("terminal");
   }
 
-  /** Claude / Codex：创建独立隔离目录官方账号，并在终端用该隔离目录发起登录 */
+  /** 为某条具体官方账号绑定打开卡片式官方登录引导（可一键改用终端兜底） */
+  function loginOfficialBinding(profile: Profile, st: OfficialBindingStatusDto | null) {
+    const det = agents.find((a) => a.id === profile.agent);
+    setLoginTarget({
+      agentId: profile.agent,
+      agentLabel: labelOf(profile.agent),
+      bindingId: profile.id,
+      accountName: profile.name,
+      version: det?.version ?? null,
+      connected: st?.connected ?? false,
+      email: st?.email ?? null,
+      plan: st?.plan ?? null,
+    });
+  }
+
+  /** 创建独立隔离目录官方账号，并立即打开卡片式登录引导 */
   async function submitCreateIsolatedOfficial(agentId: string) {
     const clean = addOfficialName.trim();
     if (!clean) {
@@ -3358,20 +3524,16 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       await refreshOfficial(agentId);
       setAddOfficialModal(null);
       setAddOfficialName("");
-      if (res.loginCommand) {
-        setPendingTerminal({
-          cwd: "~",
-          extraEnv: { ...(res.loginEnv ?? {}) },
-          title: `登录 ${labelOf(agentId)} · ${res.profile.name}`,
-          prefillCommand: res.loginCommand,
-          shellOnly: true,
-          reuseKey: `login:${agentId}:${res.profile.id}`,
-        });
-        setPage("terminal");
-        toast(`已创建隔离官方号「${res.profile.name}」，在终端完成登录后即可独立使用`, "success");
-      } else {
-        toast(`已创建隔离官方号「${res.profile.name}」`, "success");
-      }
+      const det = agents.find((a) => a.id === agentId);
+      setLoginTarget({
+        agentId,
+        agentLabel: labelOf(agentId),
+        bindingId: res.profile.id,
+        accountName: res.profile.name,
+        version: det?.version ?? null,
+        connected: res.alreadyConnected,
+      });
+      toast(`已创建独立官方号「${res.profile.name}」，按引导完成登录即可使用`, "success");
     } catch (e) {
       toast(`创建失败：${String(e)}`, "error");
     } finally {
@@ -3379,30 +3541,31 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
     }
   }
 
-  // 页面保持挂载：挂载与每次回切本页都重新探测（登录在终端页完成后回来要能看到已连接；
+  // 页面保持挂载：挂载与每次回切本页都重新探测（登录完成后回来要能看到已连接；
   // 探测是本地 auth 文件只读扫描，成本低）
   useEffect(() => {
     if (!visible) return;
     for (const a of AGENTS) void refreshOfficial(a.id);
   }, [visible]);
 
-  /** 「连接」：在内嵌终端开新标签执行 CLI 登录命令（Codex 走设备码，其余多为浏览器 OAuth）；回切本页自动刷新状态。
-   *  reuseKey 去重：重复点「登录」聚焦已有标签而不是再开一个——两个 login 进程会各弹一个浏览器页 */
+  /** 组头「官方登录」：打开卡片式登录引导，完成自动刷新状态 */
   function connectOfficial(agentId: string) {
     const st = officialStatus[agentId];
-    if (!st?.loginCommand) return;
+    if (!st?.supported) return;
+    const det = agents.find((a) => a.id === agentId);
     const official = profiles.find(
-      (p) => p.agent === agentId && p.accountType === "official",
+      (p) => p.agent === agentId && p.accountType === "official" && officialAccountModeOf(p) === "default",
     );
-    setPendingTerminal({
-      cwd: "~",
-      extraEnv: { ...(st.loginEnv ?? {}), ...(official?.extraEnv ?? {}) },
-      title: `登录 ${labelOf(agentId)}`,
-      prefillCommand: st.loginCommand,
-      shellOnly: true,
-      reuseKey: `login:${agentId}`,
+    setLoginTarget({
+      agentId,
+      agentLabel: labelOf(agentId),
+      bindingId: official?.id ?? null,
+      accountName: official?.name ?? "默认官方账号",
+      version: det?.version ?? null,
+      connected: st.connected,
+      email: st.email ?? null,
+      plan: st.plan ?? null,
     });
-    setPage("terminal");
   }
 
   async function clearAccountConflicts(agentId: string) {
@@ -5186,11 +5349,29 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                     ) : null;
                   })()}
                   {officialStatus[agent.id]?.supported && det?.binaryPath && (
-                    <OfficialStatusChip
-                      agentId={agent.id}
-                      st={officialStatus[agent.id]}
-                      onConnect={() => connectOfficial(agent.id)}
-                    />
+                    <span className="inline-flex shrink-0 items-center gap-1.5">
+                      <OfficialStatusChip
+                        agentId={agent.id}
+                        st={officialStatus[agent.id]}
+                        onConnect={() => connectOfficial(agent.id)}
+                      />
+                      {(() => {
+                        const ago = formatCheckedAgo(officialCheckedAt[agent.id]);
+                        const busy = Boolean(officialRefreshing[agent.id]);
+                        return (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void refreshOfficial(agent.id)}
+                            title={ago ? `${ago}，点击重新检测官方账号状态` : "重新检测官方账号状态"}
+                            className="inline-flex h-5 items-center gap-1 rounded px-1 text-micro text-l4 transition-colors hover:bg-hover hover:text-l2 disabled:opacity-50"
+                          >
+                            <RefreshCw size={10} className={busy ? "animate-spin" : ""} aria-hidden="true" />
+                            {ago && <span>{ago}</span>}
+                          </button>
+                        );
+                      })()}
+                    </span>
                   )}
                   {/* 官方账号接入：还没有任何官方连接时一键加默认官方号；目录隔离的六家已有后继续提供「＋ 添加官方号」，Antigravity 写明只能登录一个 */}
                   {officialStatus[agent.id]?.supported &&
@@ -6231,6 +6412,21 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
           officialSupported={Object.fromEntries(
             Object.entries(officialStatus).map(([k, v]) => [k, v.supported]),
           )}
+          officialStatusByAgent={officialStatus}
+          onOfficialCreated={(agent, profile, needsLogin) => {
+            void refreshOfficial(agent);
+            if (needsLogin) {
+              const det = agents.find((a) => a.id === agent);
+              setLoginTarget({
+                agentId: agent,
+                agentLabel: labelOf(agent),
+                bindingId: profile.id,
+                accountName: profile.name,
+                version: det?.version ?? null,
+                connected: false,
+              });
+            }
+          }}
           effectiveGlobalId={
             modal.initial
               ? effectiveGlobalProfileId(
@@ -6699,13 +6895,26 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   onClick={() => void submitCreateIsolatedOfficial(addOfficialModal)}
                   className="h-8 rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
                 >
-                  {addOfficialBusy ? "创建中…" : "创建并去终端登录"}
+                  {addOfficialBusy ? "创建中…" : "创建并开始登录"}
                 </button>
               </div>
             </div>
           </div>
         </div>
       )}
+      <OfficialLoginModal
+        target={loginTarget}
+        onClose={() => setLoginTarget(null)}
+        onCompleted={async (agentId) => {
+          await loadAll();
+          await refreshOfficial(agentId);
+          setLoginTarget((cur) => {
+            if (!cur || cur.agentId !== agentId) return cur;
+            return { ...cur, connected: true };
+          });
+        }}
+        onFallbackTerminal={openTerminalLoginFallback}
+      />
       <ExternalTerminalDialog
         target={externalDialogTarget}
         onClose={() => setExternalDialogTarget(null)}

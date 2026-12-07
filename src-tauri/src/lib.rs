@@ -193,6 +193,7 @@ mod subscription_quota;
 mod official_accounts;
 mod official_quota;
 mod official_cli;
+mod official_login;
 mod task_review;
 mod tray;
 mod ui_zoom;
@@ -226,6 +227,7 @@ fn shutdown_for_exit(app: &tauri::AppHandle) {
     phone_drop::shutdown();
     feishu::shutdown();
     mobile_workbench::shutdown();
+    official_login::shutdown();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while process::capture_count() > 0 && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -684,6 +686,10 @@ pub fn run() {
             agents::official_account_status,
             official_accounts::official_create_account,
             official_accounts::official_bindings_status,
+            official_login::official_login_start,
+            official_login::official_login_poll,
+            official_login::official_login_send_input,
+            official_login::official_login_cancel,
             grok_login::grok_login_check,
             grok_login::grok_logout,
             agents::clear_account_conflicts,
