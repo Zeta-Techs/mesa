@@ -167,6 +167,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
   components/ExternalEditorIcon.tsx # 工作概览外部编辑器与系统文件管理器图标（2026-12-07）：Antigravity / Cursor 复用 AgentIcon，VS Code / 访达 / Zed / Windsurf / Trae / Sublime Text / Xcode 使用自绘极简矢量标，不新增第三方资产依赖
   components/UsageFilterBar.tsx # 用量页 Agent 与项目自绘浮层筛选栏（2026-12-07）：替代系统原生 <select>，Agent 行带官方图标与会话数，项目浮层支持搜索并按「我的项目 / 随手聊（合并全部 scratch*）/ 其他目录（默认折叠）」分组
 session-mention.ts           # 输入框 @引用旧对话纯逻辑（2026-12-07，tests/session-mention.test.ts）：同项目优先检索历史对话、剥离 @查询、从已脱敏分页消息抽末尾核心问答并格式化跨会话上下文块
+voice-dictation.ts           # 语音口述输入与自动顺句清理纯逻辑（2026-12-07，tests/voice-dictation.test.ts）：Web Speech API 兼容探测、确定性去口语词/结巴重复与标点规范、可选 AI 精顺提示词与权限直白引导
   components/OrderScheduleRow.tsx # 派活单「建成定时任务（先不启用）」（2026-11-08）：create_paused_schedule 一键建（Mesa 按单子生成技能、enabled=false），
                              #   就地「启用 / 停用 / 改一改 / 撤销」与技能全文；按「项目 + 派出时刻」记在 localStorage，定时任务页删掉了就回到可再建
   components/PageFrame.tsx   # 页面公共件：PageFrame/PageHeader（旧管理页外壳）、按钮类、SegTabs（pill / boxed 分段控件）、Toggle、NoticeBar…；
