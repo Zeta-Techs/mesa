@@ -10,9 +10,12 @@ import {
   levelOf,
   levelThresholds,
   mainTokens,
+  parsePinnedHeatmapAgents,
+  partitionHeatmapAgents,
   rollingBounds,
   shiftDay,
   streaks,
+  togglePinnedHeatmapAgent,
   weekdayIndex,
   yearStats,
 } from "../src/usage-activity.ts";
@@ -191,4 +194,83 @@ test("heatLayout：宽卡先留统计栏、格子在剩下里取最大；留了�
   assert.deepEqual(heatLayout(918, 57), { cell: 12, side: false });
   // 再宽也只到 17
   assert.deepEqual(heatLayout(2400, 57), { cell: 17, side: true });
+});
+
+test("parsePinnedHeatmapAgents / togglePinnedHeatmapAgent：解析去重、显式空数组与切换", () => {
+  assert.equal(parsePinnedHeatmapAgents(null), null);
+  assert.equal(parsePinnedHeatmapAgents("not-json"), null);
+  assert.equal(parsePinnedHeatmapAgents("{}"), null);
+  assert.deepEqual(parsePinnedHeatmapAgents("[]"), []);
+  assert.deepEqual(parsePinnedHeatmapAgents('["agy","claude","agy",123,""]'), ["agy", "claude"]);
+
+  assert.deepEqual(togglePinnedHeatmapAgent(["agy", "claude"], "codex"), ["agy", "claude", "codex"]);
+  assert.deepEqual(togglePinnedHeatmapAgent(["agy", "claude"], "claude"), ["agy"]);
+  assert.deepEqual(togglePinnedHeatmapAgent(["agy"], "agy"), []);
+});
+
+test("partitionHeatmapAgents：自动模式按近 30 天用量优先，把近期主力（如 agy）排到顶栏", () => {
+  const agents = ["claude", "grok", "codex", "agy", "kimi", "gemini"];
+  const days = [
+    // 几个月前 Grok 和 Claude 跑过很多，但近 30 天没怎么用 Grok
+    {
+      day: "2026-08-10",
+      byAgent: [
+        { agent: "grok", tokens: 500_000_000, sessions: 80 },
+        { agent: "claude", tokens: 400_000_000, sessions: 60 },
+        { agent: "kimi", tokens: 100_000_000, sessions: 20 },
+      ],
+    },
+    // 近 30 天主力是 agy + claude + codex
+    {
+      day: "2026-12-05",
+      byAgent: [
+        { agent: "agy", tokens: 65_000_000, sessions: 12 },
+        { agent: "claude", tokens: 4_000_000, sessions: 5 },
+        { agent: "codex", tokens: 900_000, sessions: 2 },
+      ],
+    },
+  ];
+
+  const auto = partitionHeatmapAgents({
+    agents,
+    days,
+    today: "2026-12-07",
+    pinnedAgents: null,
+  });
+  assert.equal(auto.isCustom, false);
+  assert.deepEqual(auto.primary, ["agy", "claude", "codex"]);
+  assert.deepEqual(auto.overflow, ["grok", "kimi", "gemini"]);
+  assert.deepEqual(auto.ranked, ["agy", "claude", "codex", "grok", "kimi", "gemini"]);
+
+  // 用户手动固定：保留用户指定顺序，并忽略当前窗口不存在的旧 id
+  const custom = partitionHeatmapAgents({
+    agents,
+    days,
+    today: "2026-12-07",
+    pinnedAgents: ["gemini", "agy", "nonexistent"],
+  });
+  assert.equal(custom.isCustom, true);
+  assert.deepEqual(custom.primary, ["gemini", "agy"]);
+  assert.deepEqual(custom.overflow, ["claude", "codex", "grok", "kimi"]);
+
+  // 全部取消固定（显式空数组）：保持自定义态，全部收进「更多」方便重新勾选
+  const empty = partitionHeatmapAgents({
+    agents,
+    days,
+    today: "2026-12-07",
+    pinnedAgents: [],
+  });
+  assert.equal(empty.isCustom, true);
+  assert.deepEqual(empty.primary, []);
+  assert.deepEqual(empty.overflow, auto.ranked);
+
+  // 固定的 id 全部不在当前窗口中：回落自动模式，避免白框
+  const stale = partitionHeatmapAgents({
+    agents,
+    days,
+    today: "2026-12-07",
+    pinnedAgents: ["old-agent"],
+  });
+  assert.equal(stale.isCustom, false);
+  assert.deepEqual(stale.primary, ["agy", "claude", "codex"]);
 });

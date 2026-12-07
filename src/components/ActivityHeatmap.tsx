@@ -6,7 +6,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Pin, SlidersHorizontal } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
@@ -26,12 +26,16 @@ import {
   activeMainDays,
   buildRollingGrid,
   HEAT_WELL_PAD_PX,
+  HEATMAP_PINNED_AGENTS_KEY,
   heatLayout,
   levelOf,
   levelThresholds,
   mainTokens,
+  parsePinnedHeatmapAgents,
+  partitionHeatmapAgents,
   shiftDay,
   streaks,
+  togglePinnedHeatmapAgent,
   rollingBounds,
   weekdayIndex,
   yearStats,
@@ -100,6 +104,20 @@ export default function ActivityHeatmap({
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [moreAgentsOpen, setMoreAgentsOpen] = useState(false);
   const moreAgentsRef = useRef<HTMLDivElement>(null);
+  const [pinnedAgents, setPinnedAgents] = useState<string[] | null>(() => {
+    try {
+      return parsePinnedHeatmapAgents(localStorage.getItem(HEATMAP_PINNED_AGENTS_KEY));
+    } catch {
+      return null;
+    }
+  });
+  const savePinnedAgents = useCallback((next: string[] | null) => {
+    setPinnedAgents(next);
+    try {
+      if (next === null) localStorage.removeItem(HEATMAP_PINNED_AGENTS_KEY);
+      else localStorage.setItem(HEATMAP_PINNED_AGENTS_KEY, JSON.stringify(next));
+    } catch {}
+  }, []);
   const [pop, setPop] = useState<PopState | null>(null);
   const seq = useRef(0);
   const agentsSeq = useRef(0);
@@ -239,6 +257,20 @@ export default function ActivityHeatmap({
   if (grid) weeksRef.current = grid.weeks.length;
   const hasChips =
     agentsMatrix?.year === endYear && (agentsMatrix?.agents.length ?? 0) >= 2;
+  const chips = useMemo(
+    () => (hasChips && agentsMatrix ? agentsMatrix.agents : []),
+    [hasChips, agentsMatrix],
+  );
+  const agentPartition = useMemo(
+    () =>
+      partitionHeatmapAgents({
+        agents: chips,
+        days: agentsMatrix?.days ?? [],
+        today,
+        pinnedAgents,
+      }),
+    [chips, agentsMatrix, today, pinnedAgents],
+  );
 
   // 卡片随窗口即时变宽，格子边长必须在同一帧到位：布局副作用里首算（免首帧先画 11px 再跳），
   // 观察器回调（在绘制前）里 flushSync 同步重渲。走普通调度会晚一帧——缩窗那一帧旧网格撑出卡外、
@@ -590,7 +622,6 @@ export default function ActivityHeatmap({
   const peakSuffix = stats.peakDay
     ? `${Number(stats.peakDay.slice(5, 7))}月${Number(stats.peakDay.slice(8, 10))}日`
     : "";
-  const chips = hasChips && agentsMatrix ? agentsMatrix.agents : [];
 
   const statsLine = (
         <p className="flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums text-l3">
@@ -659,11 +690,11 @@ export default function ActivityHeatmap({
           )}
         </div>
         {chips.length > 0 && (() => {
-          // 超过 4 家 Agent 时前 3 家常驻顶栏，其余收进紧凑「更多 ∨」浮层，避免热力图标题行换行挤满
-          const inlineCap = chips.length <= 4 ? chips.length : 3;
-          const primaryChips = chips.slice(0, inlineCap);
-          const overflowChips = chips.slice(inlineCap);
+          // 默认按近 30 天用量优先取前 3 家常驻顶栏；用户可在「更多 ∨」里点图钉自定义常驻项
+          const { primary: primaryChips, overflow: overflowChips, ranked: rankedChips, isCustom } = agentPartition;
+          const primarySet = new Set(primaryChips);
           const overflowActive = Boolean(selectedAgent && overflowChips.includes(selectedAgent));
+          const showMoreTrigger = chips.length > 4 || isCustom;
           return (
             <div className="flex flex-wrap items-center gap-1.5">
               <div
@@ -700,55 +731,102 @@ export default function ActivityHeatmap({
                   );
                 })}
               </div>
-              {overflowChips.length > 0 && (
+              {showMoreTrigger && (
                 <div ref={moreAgentsRef} className="relative">
                   <button
                     type="button"
                     aria-haspopup="listbox"
                     aria-expanded={moreAgentsOpen}
+                    aria-label={overflowChips.length === 0 ? "自定义顶栏显示的 Agent" : undefined}
+                    title={
+                      overflowChips.length === 0
+                        ? "自定义顶栏显示的 Agent"
+                        : "查看其余 Agent，或点击图钉设置顶栏常驻项"
+                    }
                     onClick={() => setMoreAgentsOpen((v) => !v)}
                     className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors ${
-                      overflowActive
+                      overflowActive || moreAgentsOpen
                         ? "border-field bg-seg-sel text-l1"
                         : "border-hairline bg-inset/50 text-l3 hover:bg-hover hover:text-l1"
                     }`}
                   >
-                    {overflowActive && selectedAgent ? (
+                    {overflowChips.length === 0 ? (
+                      <SlidersHorizontal size={12} strokeWidth={1.8} aria-hidden="true" />
+                    ) : overflowActive && selectedAgent ? (
                       <>
                         <AgentIcon agent={selectedAgent} label={agentLabel(selectedAgent)} size={13} />
                         <span>{agentLabel(selectedAgent)}</span>
+                        <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
                       </>
                     ) : (
-                      <span>更多 {overflowChips.length} 家</span>
+                      <>
+                        <span>更多 {overflowChips.length} 家</span>
+                        <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
+                      </>
                     )}
-                    <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
                   </button>
                   {moreAgentsOpen && (
                     <div
                       role="listbox"
-                      aria-label="其他 Agent"
-                      className="ccode-float-surface ccode-menu-surface absolute left-0 top-full z-30 mt-1 min-w-44 rounded-lg border border-field p-1 text-xs"
+                      aria-label="筛选与自定义顶栏 Agent"
+                      className="ccode-float-surface ccode-menu-surface absolute left-0 top-full z-30 mt-1 min-w-56 rounded-lg border border-field p-1 text-xs"
                     >
-                      {overflowChips.map((a) => {
-                        const active = selectedAgent === a;
-                        return (
+                      <div className="mb-1 flex items-center justify-between gap-3 border-b border-hairline px-2 pb-1.5 pt-1">
+                        <span className="text-micro text-l3">顶栏显示</span>
+                        {isCustom ? (
                           <button
-                            key={a}
                             type="button"
-                            role="option"
-                            aria-selected={active}
-                            onClick={() => {
-                              setSelectedAgent(a);
-                              setMoreAgentsOpen(false);
-                            }}
-                            className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
-                              active ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
-                            }`}
+                            onClick={() => savePinnedAgents(null)}
+                            className="shrink-0 text-micro text-l3 transition-colors hover:text-l1"
                           >
-                            <AgentIcon agent={a} label={agentLabel(a)} size={13} />
-                            <span className="min-w-0 flex-1 truncate">{agentLabel(a)}</span>
-                            {active && <Check size={12} strokeWidth={2} className="shrink-0 text-l2" aria-hidden="true" />}
+                            恢复近期自动
                           </button>
+                        ) : (
+                          <span className="shrink-0 text-micro text-l4">按近 30 天排序</span>
+                        )}
+                      </div>
+                      {rankedChips.map((a) => {
+                        const active = selectedAgent === a;
+                        const pinned = primarySet.has(a);
+                        const label = agentLabel(a);
+                        return (
+                          <div key={a} className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={active}
+                              onClick={() => {
+                                setSelectedAgent(a);
+                                setMoreAgentsOpen(false);
+                              }}
+                              className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                                active ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+                              }`}
+                            >
+                              <AgentIcon agent={a} label={label} size={13} />
+                              <span className="min-w-0 flex-1 truncate">{label}</span>
+                              {active && <Check size={12} strokeWidth={2} className="shrink-0 text-l2" aria-hidden="true" />}
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={pinned}
+                              aria-label={pinned ? `取消将 ${label} 固定在顶栏` : `将 ${label} 固定在顶栏`}
+                              title={pinned ? "已显示在顶栏，点击移入更多" : "固定显示到顶栏"}
+                              onClick={() => savePinnedAgents(togglePinnedHeatmapAgent(primaryChips, a))}
+                              className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ${
+                                pinned
+                                  ? "bg-seg-sel text-l1 hover:bg-hover"
+                                  : "text-l4 hover:bg-hover hover:text-l1"
+                              }`}
+                            >
+                              <Pin
+                                size={12}
+                                strokeWidth={1.8}
+                                fill={pinned ? "currentColor" : "none"}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          </div>
                         );
                       })}
                     </div>

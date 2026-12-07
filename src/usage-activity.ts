@@ -3,7 +3,7 @@
  *  禁 new Date(day)——本地午夜偏移会把格子错位；day 串本身已是后端本机时区归日结果。
  *  口径：着色/活跃/streak 恒只算非 internal 用量（official 订阅计入）；着色量=四类合计。 */
 
-import type { UsageActivityDayDto } from "./types";
+import type { UsageActivityAgentsDayDto, UsageActivityDayDto } from "./types";
 
 export type HeatLevel = 0 | 1 | 2 | 3 | 4;
 
@@ -236,4 +236,128 @@ export function heatCellPx(avail: number, weeks: number, dpr = 1): number {
   const k = Number.isInteger(dpr) && dpr >= 1 ? dpr : 1;
   const raw = Math.floor((((avail - HEAT_LABEL_PX) / w) - HEAT_GAP_PX) * k) / k;
   return Math.max(HEAT_CELL_MIN_PX, Math.min(HEAT_CELL_MAX_PX, raw));
+}
+
+export const HEATMAP_PINNED_AGENTS_KEY = "ccode.heatmap.pinnedAgents";
+
+/** 解析本地保存的顶栏常驻 Agent 清单：未设置或损坏返回 null（走按近期自动），显式空数组返回 [] */
+export function parsePinnedHeatmapAgents(raw: string | null): string[] | null {
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of parsed) {
+      if (typeof item !== "string" || item.length === 0 || seen.has(item)) continue;
+      seen.add(item);
+      out.push(item);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** 切换某家 Agent 在热力图顶栏的固定状态（纯函数，保留现有顺序） */
+export function togglePinnedHeatmapAgent(
+  currentPrimary: readonly string[],
+  agentId: string,
+): string[] {
+  if (currentPrimary.includes(agentId)) {
+    return currentPrimary.filter((id) => id !== agentId);
+  }
+  return [...currentPrimary, agentId];
+}
+
+export interface HeatmapAgentPartition {
+  /** 常驻在热力图顶栏的 Agent（不含「全部」） */
+  primary: string[];
+  /** 收进「更多 N 家」浮层的 Agent */
+  overflow: string[];
+  /** 全部 Agent 按近 30 天用量降序 → 窗口总量降序排列 */
+  ranked: string[];
+  /** 当前是否由用户手工固定（用于展示「按近期自动」恢复入口） */
+  isCustom: boolean;
+}
+
+/**
+ * 热力图顶栏 Agent 排序与分桶：
+ * - 自动模式按近 30 天用量降序（再按近 30 天会话数、整窗总量、原顺序兜底），让近期主力（如 agy）自然靠前；
+ * - 用户显式固定后以固定清单为准（过滤掉当前窗口不存在的旧 id；若旧 id 全部失配则回落自动模式）。
+ */
+export function partitionHeatmapAgents(input: {
+  agents: readonly string[];
+  days: readonly UsageActivityAgentsDayDto[];
+  today: string;
+  pinnedAgents: readonly string[] | null;
+  defaultCap?: number;
+}): HeatmapAgentPartition {
+  const { agents, days, today, pinnedAgents, defaultCap = 3 } = input;
+  const orderIndex = new Map<string, number>();
+  agents.forEach((id, i) => orderIndex.set(id, i));
+
+  const recentTokens = new Map<string, number>();
+  const recentSessions = new Map<string, number>();
+  const totalTokens = new Map<string, number>();
+  const totalSessions = new Map<string, number>();
+
+  if (today) {
+    const { start } = rollingBounds(today);
+    const recentStart = shiftDay(today, -29);
+    for (const d of days) {
+      if (d.day < start || d.day > today) continue;
+      const isRecent = d.day >= recentStart;
+      for (const row of d.byAgent) {
+        totalTokens.set(row.agent, (totalTokens.get(row.agent) ?? 0) + row.tokens);
+        totalSessions.set(row.agent, (totalSessions.get(row.agent) ?? 0) + row.sessions);
+        if (isRecent) {
+          recentTokens.set(row.agent, (recentTokens.get(row.agent) ?? 0) + row.tokens);
+          recentSessions.set(row.agent, (recentSessions.get(row.agent) ?? 0) + row.sessions);
+        }
+      }
+    }
+  }
+
+  const ranked = [...agents].sort((a, b) => {
+    const rt = (recentTokens.get(b) ?? 0) - (recentTokens.get(a) ?? 0);
+    if (rt !== 0) return rt;
+    const rs = (recentSessions.get(b) ?? 0) - (recentSessions.get(a) ?? 0);
+    if (rs !== 0) return rs;
+    const tt = (totalTokens.get(b) ?? 0) - (totalTokens.get(a) ?? 0);
+    if (tt !== 0) return tt;
+    const ts = (totalSessions.get(b) ?? 0) - (totalSessions.get(a) ?? 0);
+    if (ts !== 0) return ts;
+    return (orderIndex.get(a) ?? 0) - (orderIndex.get(b) ?? 0);
+  });
+
+  if (pinnedAgents !== null) {
+    if (pinnedAgents.length === 0) {
+      return { primary: [], overflow: ranked, ranked, isCustom: true };
+    }
+    const available = new Set(agents);
+    const seen = new Set<string>();
+    const validPinned: string[] = [];
+    for (const id of pinnedAgents) {
+      if (!available.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      validPinned.push(id);
+    }
+    if (validPinned.length > 0) {
+      return {
+        primary: validPinned,
+        overflow: ranked.filter((id) => !seen.has(id)),
+        ranked,
+        isCustom: true,
+      };
+    }
+  }
+
+  const cap = ranked.length <= 4 ? ranked.length : defaultCap;
+  return {
+    primary: ranked.slice(0, cap),
+    overflow: ranked.slice(cap),
+    ranked,
+    isCustom: false,
+  };
 }
