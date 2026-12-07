@@ -19,10 +19,9 @@ import {
   composerPetStyleFor,
   habitatPropLabel,
   habitatPropLine,
-  isEquippableProp,
   isPointNearPet,
   keyboardTapSide,
-  nextAvailableDeskProp,
+  nextHabitatProp,
   nextPokeState,
   petHabitatProp,
   resolveComposerPetPose,
@@ -227,7 +226,7 @@ export default function ComposerPet({
   const [auroraPhase, setAuroraPhase] = useState<number | null>(null);
   const [bubble, setBubble] = useState<string | null>(null);
   const [manualProp, setManualProp] = useState<HabitatProp | null>(null);
-  const [equipped, setEquipped] = useState<EquippedProp[]>([]);
+  const [equippedProp, setEquippedProp] = useState<EquippedProp | null>(null);
   const [userKeyActive, setUserKeyActive] = useState(false);
   const [tapStep, setTapStep] = useState(0);
   const [aiTapPhase, setAiTapPhase] = useState(0);
@@ -273,8 +272,9 @@ export default function ComposerPet({
     moved: boolean;
   } | null>(null);
 
-  const hasKeyboard = equipped.includes("keyboard");
-  const hasLamp = equipped.includes("lamp");
+  const hasKeyboard = equippedProp === "keyboard";
+  const hasLamp = equippedProp === "lamp";
+  const showDeskProp = equippedProp === null;
   const sleeping = idleSleeping || lullaby;
 
   // 退让态（悬停圆环或上方弹条）激活时收掉未松手的摆件拖拽影子
@@ -422,16 +422,17 @@ export default function ComposerPet({
     showTip(`已换装为${composerPetLabel(target)}`);
   }
 
-  const rawDeskProp = manualProp ?? petHabitatProp(new Date().getHours());
-  const prop: HabitatProp =
-    isEquippableProp(rawDeskProp) && equipped.includes(rawDeskProp)
-      ? nextAvailableDeskProp(rawDeskProp, equipped)
-      : rawDeskProp;
-  const nextProp = nextAvailableDeskProp(prop, equipped);
+  const prop: HabitatProp = manualProp ?? petHabitatProp(new Date().getHours());
+  const nextProp = nextHabitatProp(equippedProp ?? prop);
   const nextStyle = toggleComposerPetStyle(style);
 
   function cycleProp() {
-    const next = nextAvailableDeskProp(prop, equipped);
+    const next = nextHabitatProp(equippedProp ?? prop);
+    if (equippedProp === "keyboard") {
+      setUserKeyActive(false);
+      if (keyTapTimerRef.current) window.clearTimeout(keyTapTimerRef.current);
+    }
+    if (equippedProp) setEquippedProp(null);
     if (idleSleeping) setIdleSleeping(false);
     if (lullaby) setLullaby(false);
     setManualProp(next);
@@ -466,9 +467,7 @@ export default function ComposerPet({
     }
 
     if (outcome.equip) {
-      const nextEquipped = equipped.includes(outcome.equip) ? equipped : [...equipped, outcome.equip];
-      setEquipped(nextEquipped);
-      setManualProp(nextAvailableDeskProp(droppedProp, nextEquipped));
+      setEquippedProp(outcome.equip);
       pulseHop(620);
       showTip(outcome.line, 4600);
       return;
@@ -495,7 +494,7 @@ export default function ComposerPet({
   }
 
   function unequipProp(target: EquippedProp) {
-    setEquipped((cur) => cur.filter((p) => p !== target));
+    setEquippedProp((cur) => (cur === target ? null : cur));
     if (target === "keyboard") {
       setUserKeyActive(false);
       if (keyTapTimerRef.current) window.clearTimeout(keyTapTimerRef.current);
@@ -833,77 +832,79 @@ export default function ComposerPet({
         {propReaction && !draggingDir && <PropReactionOverlay prop={propReaction.prop} seq={propReaction.seq} />}
       </div>
 
-      {/* 桌角微道具：单击切换花样，按住拖到宠物身上触发专属互动 */}
-      <button
-        type="button"
-        data-pet-prop={prop}
-        data-bloomed={prop === "sprout" && sproutBloomed ? "1" : undefined}
-        data-dragging={propDrag ? "1" : undefined}
-        aria-label={`桌角摆件：${habitatPropLabel(prop)}，点击切换，按住拖给宠物互动`}
-        title={`${habitatPropLabel(prop)} · 点击换摆件 · 按住拖给宠物互动`}
-        disabled={yielding}
-        onPointerDown={(e) => {
-          if (e.button !== 0 || yielding) return;
-          e.stopPropagation();
-          propDragRef.current = {
-            pointerId: e.pointerId,
-            prop,
-            startX: e.clientX,
-            startY: e.clientY,
-            moved: false,
-          };
-          e.currentTarget.setPointerCapture?.(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          const d = propDragRef.current;
-          if (!d || d.pointerId !== e.pointerId) return;
-          const dist = Math.hypot(e.clientX - d.startX, e.clientY - d.startY);
-          if (!d.moved && dist >= PET_DRAG_THRESHOLD_PX) {
-            d.moved = true;
-            setBubble(null);
-          }
-          if (!d.moved) return;
-          const rect = actorRef.current?.getBoundingClientRect();
-          const overPet = rect ? isPointNearPet(e.clientX, e.clientY, rect) : false;
-          setPropDrag({
-            prop: d.prop,
-            clientX: e.clientX,
-            clientY: e.clientY,
-            overPet,
-          });
-        }}
-        onPointerUp={(e) => {
-          const d = propDragRef.current;
-          if (!d || d.pointerId !== e.pointerId) return;
-          const wasDrag = d.moved;
-          propDragRef.current = null;
-          e.currentTarget.releasePointerCapture?.(e.pointerId);
-          setPropDrag(null);
-          if (!wasDrag) return;
-          suppressPropClickRef.current = true;
-          window.setTimeout(() => {
-            suppressPropClickRef.current = false;
-          }, 0);
-          const rect = actorRef.current?.getBoundingClientRect();
-          const overPet = rect ? isPointNearPet(e.clientX, e.clientY, rect) : false;
-          if (overPet) applyPropToPet(d.prop);
-        }}
-        onPointerCancel={() => {
-          propDragRef.current = null;
-          setPropDrag(null);
-        }}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (suppressPropClickRef.current) {
-            suppressPropClickRef.current = false;
-            return;
-          }
-          cycleProp();
-        }}
-        className="ccode-pet-prop-btn"
-      >
-        <HabitatPropSvg prop={prop} bloomed={prop === "sprout" && sproutBloomed} />
-      </button>
+      {/* 桌角微道具：单击切换花样，按住拖到宠物身上触发专属互动；已把键盘/台灯递给宠物时桌角留空不再另出摆件 */}
+      {showDeskProp && (
+        <button
+          type="button"
+          data-pet-prop={prop}
+          data-bloomed={prop === "sprout" && sproutBloomed ? "1" : undefined}
+          data-dragging={propDrag ? "1" : undefined}
+          aria-label={`桌角摆件：${habitatPropLabel(prop)}，点击切换，按住拖给宠物互动`}
+          title={`${habitatPropLabel(prop)} · 点击换摆件 · 按住拖给宠物互动`}
+          disabled={yielding}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || yielding) return;
+            e.stopPropagation();
+            propDragRef.current = {
+              pointerId: e.pointerId,
+              prop,
+              startX: e.clientX,
+              startY: e.clientY,
+              moved: false,
+            };
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const d = propDragRef.current;
+            if (!d || d.pointerId !== e.pointerId) return;
+            const dist = Math.hypot(e.clientX - d.startX, e.clientY - d.startY);
+            if (!d.moved && dist >= PET_DRAG_THRESHOLD_PX) {
+              d.moved = true;
+              setBubble(null);
+            }
+            if (!d.moved) return;
+            const rect = actorRef.current?.getBoundingClientRect();
+            const overPet = rect ? isPointNearPet(e.clientX, e.clientY, rect) : false;
+            setPropDrag({
+              prop: d.prop,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              overPet,
+            });
+          }}
+          onPointerUp={(e) => {
+            const d = propDragRef.current;
+            if (!d || d.pointerId !== e.pointerId) return;
+            const wasDrag = d.moved;
+            propDragRef.current = null;
+            e.currentTarget.releasePointerCapture?.(e.pointerId);
+            setPropDrag(null);
+            if (!wasDrag) return;
+            suppressPropClickRef.current = true;
+            window.setTimeout(() => {
+              suppressPropClickRef.current = false;
+            }, 0);
+            const rect = actorRef.current?.getBoundingClientRect();
+            const overPet = rect ? isPointNearPet(e.clientX, e.clientY, rect) : false;
+            if (overPet) applyPropToPet(d.prop);
+          }}
+          onPointerCancel={() => {
+            propDragRef.current = null;
+            setPropDrag(null);
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (suppressPropClickRef.current) {
+              suppressPropClickRef.current = false;
+              return;
+            }
+            cycleProp();
+          }}
+          className="ccode-pet-prop-btn"
+        >
+          <HabitatPropSvg prop={prop} bloomed={prop === "sprout" && sproutBloomed} />
+        </button>
+      )}
 
       {/* 拖拽摆件时随指针浮起的清晰像素影子 */}
       {propDrag && !yielding && (

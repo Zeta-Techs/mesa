@@ -13,10 +13,8 @@ import {
   composerPetStyleFor,
   habitatPropLabel,
   habitatPropLine,
-  isEquippableProp,
   isPointNearPet,
   keyboardTapSide,
-  nextAvailableDeskProp,
   nextHabitatProp,
   nextPokeState,
   petHabitatProp,
@@ -100,7 +98,7 @@ test("气泡文案区分专注光环彩蛋、睡醒与常规轮播", () => {
   assert.match(composerPetLine(0, { style: "cat", superFocus: false, effortHigh: true }), /高思考档位/);
 });
 
-test("点击桌角摆件按五件顺序轮换、跳过已装备件，且右角磁吸归零", () => {
+test("点击桌角摆件按五件顺序轮换且右角磁吸归零", () => {
   assert.equal(nextHabitatProp("coffee"), "sprout");
   assert.equal(nextHabitatProp("sprout"), "lamp");
   assert.equal(nextHabitatProp("lamp"), "star");
@@ -110,12 +108,6 @@ test("点击桌角摆件按五件顺序轮换、跳过已装备件，且右角�
   assert.equal(habitatPropLabel("keyboard"), "机械小键盘");
   assert.match(habitatPropLine("lamp"), /台灯/);
   assert.match(habitatPropLine("keyboard"), /键盘/);
-  assert.equal(isEquippableProp("keyboard"), true);
-  assert.equal(isEquippableProp("lamp"), true);
-  assert.equal(isEquippableProp("coffee"), false);
-  // 跳过已装备在宠物身上的摆件，避免桌角出现重复项
-  assert.equal(nextAvailableDeskProp("star", ["keyboard"]), "coffee");
-  assert.equal(nextAvailableDeskProp("sprout", ["lamp", "keyboard"]), "star");
   assert.equal(snapPetOffsetX(-PET_HOME_SNAP_PX), 0);
   assert.equal(snapPetOffsetX(-PET_HOME_SNAP_PX - 1), -PET_HOME_SNAP_PX - 1);
 });

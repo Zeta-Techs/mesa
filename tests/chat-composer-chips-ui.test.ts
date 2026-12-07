@@ -3082,13 +3082,13 @@ test("输入框栖息宠物与摆件拖拽互动：递小键盘打字交替敲�
       });
     };
 
-    // 1. 切到机械小键盘并拖给黑猫：装备到身前，桌角自动轮换不重复
+    // 1. 切到机械小键盘并拖给黑猫：装备到身前，桌角清空不再另出摆件
     const kbdBtn = await cycleUntil("keyboard");
     await dragPropToPet(kbdBtn);
     const pet = () => ui.el.querySelector("[data-composer-pet='1']")!;
     assert.equal(pet().getAttribute("data-pet-keyboard"), "1");
     assert.ok(ui.el.querySelector("[data-pet-equipped='keyboard']"), "宠物身前出现已装备小键盘");
-    assert.notEqual(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "keyboard");
+    assert.equal(ui.el.querySelector("[data-pet-prop]"), null, "把键盘拖给宠物后桌角不再出现另外的摆件");
 
     // 输入框连续敲字：宠物进入 typing 姿态，且左右键区随敲字交替亮起
     const textarea = ui.el.querySelector("textarea")!;
@@ -3131,6 +3131,9 @@ test("输入框栖息宠物与摆件拖拽互动：递小键盘打字交替敲�
     await dragPropToPet(await cycleUntil("lamp"));
     assert.equal(pet().getAttribute("data-pet-lamp"), "1");
     assert.ok(ui.el.querySelector("[data-pet-equipped='lamp']"));
+    assert.equal(ui.el.querySelector("[data-pet-prop]"), null, "把台灯拖给宠物后桌角同样不再另出摆件");
+    await ui.act(async () => ui.el.querySelector<HTMLButtonElement>("[data-pet-equipped='lamp']")!.click());
+    assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "lamp");
 
     await dragPropToPet(await cycleUntil("star"));
     assert.equal(pet().getAttribute("data-pet-pose"), "sleep", "递星月夜灯后立刻进入小憩");

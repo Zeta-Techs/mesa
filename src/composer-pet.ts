@@ -65,20 +65,6 @@ export function nextHabitatProp(current: HabitatProp): HabitatProp {
   return HABITAT_PROP_ORDER[(idx + 1) % HABITAT_PROP_ORDER.length];
 }
 
-export function isEquippableProp(prop: HabitatProp): prop is EquippedProp {
-  return prop === "keyboard" || prop === "lamp";
-}
-
-/** 切桌角摆件时跳过已经装备在宠物身上的那几件，避免桌上和宠物同时出现重复件 */
-export function nextAvailableDeskProp(current: HabitatProp, equipped: readonly EquippedProp[]): HabitatProp {
-  let candidate = current;
-  for (let i = 0; i < HABITAT_PROP_ORDER.length; i += 1) {
-    candidate = nextHabitatProp(candidate);
-    if (!isEquippableProp(candidate) || !equipped.includes(candidate)) return candidate;
-  }
-  return nextHabitatProp(current);
-}
-
 export function habitatPropLabel(prop: HabitatProp): string {
   switch (prop) {
     case "coffee":
