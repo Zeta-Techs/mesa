@@ -55,6 +55,105 @@ export function pickBulkExpandPaths(
   return visiblePaths.slice(0, Math.max(1, cap));
 }
 
+/** 改动面板文件列表呈现偏好键：list（按状态分组） / tree（按目录树折叠） */
+export const DIFF_FILE_VIEW_MODE_KEY = "ccode.gitPanel.fileViewMode";
+export type DiffFileViewMode = "list" | "tree";
+
+export interface DiffTreeDirNode<T> {
+  kind: "dir";
+  path: string;
+  name: string;
+  children: DiffTreeNode<T>[];
+  fileCount: number;
+}
+
+export interface DiffTreeFileNode<T> {
+  kind: "file";
+  path: string;
+  name: string;
+  file: T;
+}
+
+export type DiffTreeNode<T> = DiffTreeDirNode<T> | DiffTreeFileNode<T>;
+
+interface MutableDir<T> {
+  name: string;
+  path: string;
+  dirs: Map<string, MutableDir<T>>;
+  files: DiffTreeFileNode<T>[];
+}
+
+function finalizeTreeDir<T>(dir: MutableDir<T>): DiffTreeDirNode<T> {
+  const dirChildren = [...dir.dirs.values()]
+    .map(finalizeTreeDir)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const fileChildren = [...dir.files].sort((a, b) => a.name.localeCompare(b.name));
+  let node: DiffTreeDirNode<T> = {
+    kind: "dir",
+    path: dir.path,
+    name: dir.name,
+    children: [...dirChildren, ...fileChildren],
+    fileCount:
+      dirChildren.reduce((sum, d) => sum + d.fileCount, 0) + fileChildren.length,
+  };
+  // 合并单子目录链（如 src -> components 合成 src/components），窄栏下省缩进
+  while (node.children.length === 1 && node.children[0]!.kind === "dir") {
+    const only = node.children[0] as DiffTreeDirNode<T>;
+    node = {
+      kind: "dir",
+      path: only.path,
+      name: `${node.name}/${only.name}`,
+      children: only.children,
+      fileCount: only.fileCount,
+    };
+  }
+  return node;
+}
+
+/** 将改动文件清单组织成按目录层级折叠的文件树（单子目录自动合并，文件夹在前、文件在后） */
+export function buildDiffFileTree<T extends { path: string }>(
+  files: readonly T[],
+): DiffTreeNode<T>[] {
+  const root: MutableDir<T> = { name: "", path: "", dirs: new Map(), files: [] };
+  for (const file of files) {
+    const norm = file.path.replace(/\\/g, "/").replace(/^\/+/, "");
+    const parts = norm.split("/").filter(Boolean);
+    if (parts.length === 0) continue;
+    let cur = root;
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i]!;
+      acc = acc ? `${acc}/${seg}` : seg;
+      let next = cur.dirs.get(seg);
+      if (!next) {
+        next = { name: seg, path: acc, dirs: new Map(), files: [] };
+        cur.dirs.set(seg, next);
+      }
+      cur = next;
+    }
+    const base = parts[parts.length - 1]!;
+    cur.files.push({ kind: "file", path: file.path, name: base, file });
+  }
+  const topDirs = [...root.dirs.values()]
+    .map(finalizeTreeDir)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const topFiles = [...root.files].sort((a, b) => a.name.localeCompare(b.name));
+  return [...topDirs, ...topFiles];
+}
+
+/** 按文件树的视觉遍历顺序平铺出文件数组（让宽栏左侧连续差异流与右侧树顺序一致） */
+export function flattenDiffTreeFiles<T>(nodes: readonly DiffTreeNode<T>[]): T[] {
+  const out: T[] = [];
+  const walk = (list: readonly DiffTreeNode<T>[]) => {
+    for (const node of list) {
+      if (node.kind === "file") out.push(node.file);
+      else walk(node.children);
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
 /** 简洁中文相对时间（如「刚刚」「13 分钟前」「2 小时前」「5 天前」） */
 export function formatCommitAgeZh(
   unixSeconds: number,

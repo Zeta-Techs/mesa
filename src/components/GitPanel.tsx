@@ -10,10 +10,13 @@ import {
   ChevronsUpDown,
   ClipboardCheck,
   FileText,
+  Folder,
   FolderGit2,
   FolderOpen,
+  FolderTree,
   GitBranch,
   GitCommitHorizontal,
+  List,
   MessageSquarePlus,
   PanelRightClose,
   PanelRightOpen,
@@ -64,11 +67,16 @@ import {
 } from "../right-pane";
 import {
   BULK_EXPAND_CAP,
+  DIFF_FILE_VIEW_MODE_KEY,
+  buildDiffFileTree,
+  flattenDiffTreeFiles,
   formatCommitAgeZh,
   isLargeDiff,
   pickBulkExpandPaths,
   pruneExpandedPaths,
   toggleExpandedPath,
+  type DiffFileViewMode,
+  type DiffTreeNode,
 } from "../git-diff-views";
 
 /** 提货单里 Mesa 可直接预览的文件后缀（除压缩包/未知二进制外均可就地看） */
@@ -513,9 +521,31 @@ function GitPanel({
   } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [prOpening, setPrOpening] = useState(false);
-  // 面板内文件筛选 + 行级 Diff 批注 + 非 Git 仓库初始化状态
+  // 面板内文件筛选 + 文件树/列表切换 + 行级 Diff 批注 + 非 Git 仓库初始化状态
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [fileViewMode, setFileViewMode] = useState<DiffFileViewMode>(() => {
+    try {
+      return localStorage.getItem(DIFF_FILE_VIEW_MODE_KEY) === "tree" ? "tree" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
+  function toggleFileViewMode() {
+    setFileViewMode((cur) => {
+      const next: DiffFileViewMode = cur === "tree" ? "list" : "tree";
+      try {
+        localStorage.setItem(DIFF_FILE_VIEW_MODE_KEY, next);
+      } catch {
+        /* 忽略存储失败 */
+      }
+      return next;
+    });
+  }
+  function toggleDirCollapsed(dirPath: string) {
+    setCollapsedDirs((cur) => toggleExpandedPath(cur, dirPath));
+  }
   const [reviewComments, setReviewComments] = useState<DiffReviewComment[]>([]);
   const [draftCommentKey, setDraftCommentKey] = useState<string | null>(null);
   const [draftCommentText, setDraftCommentText] = useState("");
@@ -785,6 +815,7 @@ function GitPanel({
     setOutput(null);
     setMessage("");
     setSelectedPaths(new Set());
+    setCollapsedDirs(new Set());
     setExpandedPaths(new Set());
     setActiveDiffPath(null);
     setDiffCache({});
@@ -1473,11 +1504,12 @@ function GitPanel({
   const uncommittedSet = new Set((status?.files ?? []).map((file) => file.path));
 
   /** 连续多文件差异流中的单文件行（支持同时展开多个文件从上往下通读） */
-  function renderFullRow(f: GitFileDto) {
+  function renderFullRow(f: GitFileDto, opts?: { basenameOnly?: boolean }) {
     const expanded = expandedPaths.has(f.path);
     const active = activeDiffPath === f.path;
     const canOpen = f.status !== "D";
     const canDiscard = !isHistoryScope && !readOnly && uncommittedSet.has(f.path);
+    const baseName = f.path.split(/[\\/]/).pop() ?? f.path;
     return (
       <div
         key={`${f.status}:${f.path}`}
@@ -1508,7 +1540,15 @@ function GitPanel({
             <span title={statusBadgeTitle(f.status)} className="contents">
               <FileTypeBadge path={f.path} />
             </span>
-            <PathLabel path={f.path} status={f.status} />
+            {opts?.basenameOnly ? (
+              <span
+                className={`min-w-0 flex-1 truncate font-mono text-xs font-medium ${STATUS_TEXT[f.status] ?? "text-l1"}`}
+              >
+                {baseName}
+              </span>
+            ) : (
+              <PathLabel path={f.path} status={f.status} />
+            )}
             {(f.additions !== null || f.deletions !== null) && (
               <span className="shrink-0 font-mono text-micro tabular-nums">
                 {f.additions !== null && (
@@ -1611,6 +1651,49 @@ function GitPanel({
         </button>
       </div>
     );
+  }
+
+  /** 按目录层级递归渲染改动文件树（单子目录已自动合并，支持文件夹折叠） */
+  function renderDiffTree(
+    nodes: readonly DiffTreeNode<GitFileDto>[],
+    compact: boolean,
+    depth = 0,
+  ) {
+    const indentPx = depth * 12;
+    return nodes.map((node) => {
+      if (node.kind === "file") {
+        return (
+          <div key={`tf:${node.path}`} style={indentPx > 0 ? { paddingLeft: indentPx } : undefined}>
+            {compact ? renderCompactRow(node.file) : renderFullRow(node.file, { basenameOnly: true })}
+          </div>
+        );
+      }
+      const collapsed = collapsedDirs.has(node.path);
+      return (
+        <div key={`td:${node.path}`} className="mb-0.5 last:mb-0">
+          <button
+            type="button"
+            onClick={() => toggleDirCollapsed(node.path)}
+            aria-expanded={!collapsed}
+            title={node.path}
+            style={indentPx > 0 ? { paddingLeft: indentPx + 6 } : undefined}
+            className={`flex w-full items-center gap-1.5 rounded-md px-1.5 text-left transition-colors hover:bg-hover ${
+              compact ? "h-7" : "h-7"
+            }`}
+          >
+            <FoldMark open={!collapsed} />
+            <Folder size={12.5} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate font-mono text-micro text-l2">
+              {node.name}
+            </span>
+            <span className="shrink-0 rounded-full bg-inset px-1.5 py-px text-micro tabular-nums text-l4">
+              {node.fileCount}
+            </span>
+          </button>
+          {!collapsed && renderDiffTree(node.children, compact, depth + 1)}
+        </div>
+      );
+    });
   }
 
   /** 竖排可折叠「提交记录」抽屉（含顶部「所有更改」返回入口 + 作者与中文相对时间） */
@@ -1974,6 +2057,30 @@ function GitPanel({
             <Search size={13} strokeWidth={1.8} aria-hidden="true" />
           </button>
         )}
+        {status?.isRepo && files.length > 0 && (
+          <button
+            type="button"
+            onClick={toggleFileViewMode}
+            aria-pressed={fileViewMode === "tree"}
+            aria-label={fileViewMode === "tree" ? "切换为按状态分组列表" : "切换为目录文件树"}
+            title={
+              fileViewMode === "tree"
+                ? "当前为目录文件树，点击切换回按状态分组列表"
+                : "切换到按文件夹层级折叠的文件树视图"
+            }
+            className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-colors ${
+              fileViewMode === "tree"
+                ? "bg-seg-sel text-l1"
+                : "text-l3 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            {fileViewMode === "tree" ? (
+              <List size={13} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <FolderTree size={13} strokeWidth={1.8} aria-hidden="true" />
+            )}
+          </button>
+        )}
         {status?.isRepo && wide && (
           <button
             type="button"
@@ -2296,6 +2403,7 @@ function GitPanel({
           const visibleFiles = q
             ? files.filter((f) => f.path.toLowerCase().includes(q))
             : files;
+          const fileTree = fileViewMode === "tree" ? buildDiffFileTree(visibleFiles) : null;
           const mainBody =
             diffScope === "branch" && branchDiffLoading ? (
               <div className="p-3"><LoadingRows compact /></div>
@@ -2334,6 +2442,12 @@ function GitPanel({
               <div className="px-2 py-6 text-center text-xs text-l4">
                 没有匹配「{searchQuery.trim()}」的改动文件
               </div>
+            ) : fileTree ? (
+              wide ? (
+                flattenDiffTreeFiles(fileTree).map((f) => renderFullRow(f))
+              ) : (
+                renderDiffTree(fileTree, false)
+              )
             ) : (
               groupFilesByStatus(visibleFiles).map((group) => (
                 <div key={group.key} className="mt-2.5 first:mt-0">
@@ -2362,7 +2476,7 @@ function GitPanel({
                 <div className="ccode-chat-scroll min-w-0 flex-1 overflow-y-auto p-2.5">
                   {mainBody}
                 </div>
-                {/* 右侧目录栏：上半区改动文件快速跳转目录 + 下半区可折叠竖排「提交记录（含所有更改）」 */}
+                {/* 右侧目录栏：上半区改动文件快速跳转目录（支持列表/目录树切换）+ 下半区可折叠竖排「提交记录（含所有更改）」 */}
                 {!listCollapsed && (
                   <div className="flex w-56 shrink-0 flex-col overflow-hidden border-l border-hairline">
                     <div className="ccode-chat-scroll min-h-0 flex-1 overflow-y-auto p-1.5">
@@ -2370,6 +2484,8 @@ function GitPanel({
                         <p className="px-2 py-3 text-micro text-l4">
                           {files.length === 0 ? "当前视图无改动文件" : "无匹配文件"}
                         </p>
+                      ) : fileTree ? (
+                        renderDiffTree(fileTree, true)
                       ) : (
                         groupFilesByStatus(visibleFiles).map((group) => (
                           <div key={group.key} className="mt-2 first:mt-0">

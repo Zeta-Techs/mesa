@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BULK_EXPAND_CAP,
+  buildDiffFileTree,
+  flattenDiffTreeFiles,
   formatCommitAgeZh,
   isLargeDiff,
   pickBulkExpandPaths,
@@ -38,4 +40,33 @@ test("formatCommitAgeZh 输出统一中文相对时间并支持兜底", () => {
   assert.equal(formatCommitAgeZh(1_700_000_000 - 3 * 3600, "", now), "3 小时前");
   assert.equal(formatCommitAgeZh(1_700_000_000 - 6 * 86400, "", now), "6 天前");
   assert.equal(formatCommitAgeZh(0, "2 days ago", now), "2 days ago");
+});
+
+test("buildDiffFileTree 按目录构建树、自动合并单子目录链并按目录在前排序", () => {
+  const files = [
+    { path: "README.md" },
+    { path: "src/components/GitPanel.tsx" },
+    { path: "src/components/ChatSurface.tsx" },
+    { path: "docs/guide/user-guide.md" },
+  ];
+  const tree = buildDiffFileTree(files);
+  assert.equal(tree.length, 3);
+  assert.equal(tree[0]!.kind, "dir");
+  assert.equal(tree[0]!.name, "docs/guide");
+  assert.equal(tree[0]!.kind === "dir" ? tree[0]!.fileCount : 0, 1);
+  assert.equal(tree[1]!.kind, "dir");
+  assert.equal(tree[1]!.name, "src/components");
+  assert.equal(tree[1]!.kind === "dir" ? tree[1]!.fileCount : 0, 2);
+  assert.equal(tree[2]!.kind, "file");
+  assert.equal(tree[2]!.name, "README.md");
+
+  assert.deepEqual(
+    flattenDiffTreeFiles(tree).map((f) => f.path),
+    [
+      "docs/guide/user-guide.md",
+      "src/components/ChatSurface.tsx",
+      "src/components/GitPanel.tsx",
+      "README.md",
+    ],
+  );
 });
