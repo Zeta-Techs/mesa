@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Coffee, CornerUpRight, EyeOff, Keyboard, LampDesk, MoonStar, Sprout } from "lucide-react";
+import { ArrowLeftRight, CornerUpRight, EyeOff, Sparkles, Undo2 } from "lucide-react";
 import MesaBuddy from "./MesaBuddy";
-import MesaBuddyIcon from "./MesaBuddyIcon";
 import type { EffortTone } from "../effort-depth";
 import {
   INITIAL_POKE_TRACKER,
@@ -168,15 +167,6 @@ function PropReactionOverlay({ prop, seq }: { prop: HabitatProp; seq: number }) 
     );
   }
   return null;
-}
-
-/** 气泡「换摆件」按钮同笔触线稿图标（预告点一下会切到的下一件摆件） */
-function HabitatPropLineIcon({ prop }: { prop: HabitatProp }) {
-  if (prop === "coffee") return <Coffee size={11.5} strokeWidth={1.8} aria-hidden="true" />;
-  if (prop === "sprout") return <Sprout size={11.5} strokeWidth={1.8} aria-hidden="true" />;
-  if (prop === "lamp") return <LampDesk size={11.5} strokeWidth={1.8} aria-hidden="true" />;
-  if (prop === "keyboard") return <Keyboard size={11.5} strokeWidth={1.8} aria-hidden="true" />;
-  return <MoonStar size={11.5} strokeWidth={1.8} aria-hidden="true" />;
 }
 
 /**
@@ -424,7 +414,6 @@ export default function ComposerPet({
 
   const prop: HabitatProp = manualProp ?? petHabitatProp(new Date().getHours());
   const nextProp = nextHabitatProp(equippedProp ?? prop);
-  const nextStyle = toggleComposerPetStyle(style);
 
   function cycleProp() {
     const next = nextHabitatProp(equippedProp ?? prop);
@@ -594,7 +583,7 @@ export default function ComposerPet({
                 }}
                 className="ccode-pet-action"
               >
-                <MesaBuddyIcon buddyStyle={nextStyle} size={12} strokeWidth={1.8} aria-hidden="true" />
+                <ArrowLeftRight size={11.5} strokeWidth={1.75} aria-hidden="true" />
                 <span>换{style === "cat" ? "小桌机" : "黑猫"}</span>
               </button>
               <button
@@ -606,7 +595,7 @@ export default function ComposerPet({
                 title={`切换到${habitatPropLabel(nextProp)}`}
                 className="ccode-pet-action"
               >
-                <HabitatPropLineIcon prop={nextProp} />
+                <Sparkles size={11.5} strokeWidth={1.75} aria-hidden="true" />
                 <span>换摆件</span>
               </button>
               {hasKeyboard && (
@@ -618,7 +607,7 @@ export default function ComposerPet({
                   }}
                   className="ccode-pet-action"
                 >
-                  <Keyboard size={11} strokeWidth={1.8} aria-hidden="true" />
+                  <Undo2 size={11.5} strokeWidth={1.75} aria-hidden="true" />
                   <span>收键盘</span>
                 </button>
               )}
@@ -631,7 +620,7 @@ export default function ComposerPet({
                   }}
                   className="ccode-pet-action"
                 >
-                  <LampDesk size={11} strokeWidth={1.8} aria-hidden="true" />
+                  <Undo2 size={11.5} strokeWidth={1.75} aria-hidden="true" />
                   <span>收台灯</span>
                 </button>
               )}
@@ -645,7 +634,7 @@ export default function ComposerPet({
                   }}
                   className="ccode-pet-action"
                 >
-                  <CornerUpRight size={11} strokeWidth={1.8} aria-hidden="true" />
+                  <CornerUpRight size={11.5} strokeWidth={1.75} aria-hidden="true" />
                   <span>回右角</span>
                 </button>
               )}
@@ -660,7 +649,7 @@ export default function ComposerPet({
                   }}
                   className="ccode-pet-action is-quiet ml-auto"
                 >
-                  <EyeOff size={11} strokeWidth={1.8} aria-hidden="true" />
+                  <EyeOff size={11.5} strokeWidth={1.75} aria-hidden="true" />
                   <span>隐藏</span>
                 </button>
               )}

@@ -6637,7 +6637,7 @@ select:focus-visible {
 .ccode-pet-action {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   height: 21px;
   padding: 0 6px;
   border: 0;
@@ -6650,9 +6650,17 @@ select:focus-visible {
   white-space: nowrap;
   transition: background-color 120ms ease, color 120ms ease;
 }
+.ccode-pet-action svg {
+  color: var(--color-l3);
+  flex-shrink: 0;
+  transition: color 120ms ease;
+}
 .ccode-pet-action:hover {
   background-color: var(--color-hover);
   color: var(--color-l1);
+}
+.ccode-pet-action:hover svg {
+  color: currentColor;
 }
 .ccode-pet-action.is-quiet {
   color: var(--color-l4);
