@@ -10,6 +10,7 @@ import {
   Link,
   MoreHorizontal,
   Pencil,
+  Plus,
   RefreshCw,
   Tag,
   Trash2,
@@ -52,16 +53,18 @@ import {
   fieldClass,
   FoldMark,
   LoadingRows,
+  MenuSelect,
   PageFrame,
   PageHeader,
   PageToolbar,
-  paneOutlineButtonClass,
   PaneSearch,
   primaryActionClass,
+  quietActionClass,
   RowAction,
   rowActionClass,
   secondaryActionClass,
   SegTabs,
+  Toggle,
   hoverRevealClass,
   dangerActionClass,
   NoticeBar,
@@ -346,28 +349,66 @@ function ImportModal({
     await run("import_skills_from_zip", { path });
   }
 
-  const tabBtn = (k: typeof tab, label: string) => (
-    <button
-      key={k}
-      onClick={() => setTab(k)}
-      className={`rounded-sm px-2.5 py-1 text-xs ${
-        tab === k ? "bg-seg-sel text-l1" : "text-l3 hover:text-l1"
-      }`}
-    >
-      {label}
-    </button>
-  );
-
   return (
-    <Modal open title="导入技能" onClose={onClose} size="md">
-        <div className="mb-4 flex gap-1">
-          {tabBtn("dir", "本地目录")}
-          {tabBtn("zip", "ZIP 文件")}
-          {tabBtn("github", "GitHub 仓库")}
+    <Modal
+      open
+      title="导入技能"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      dismissOnBackdrop={!busy}
+      size="md"
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={busy} className={secondaryActionClass}>
+            关闭
+          </button>
+          {tab === "dir" && (
+            <button type="button" onClick={pickDir} disabled={busy} className={primaryActionClass}>
+              {busy ? "导入中…" : "选择目录…"}
+            </button>
+          )}
+          {tab === "zip" && (
+            <button type="button" onClick={pickZip} disabled={busy} className={primaryActionClass}>
+              {busy ? "导入中…" : "选择 ZIP…"}
+            </button>
+          )}
+          {tab === "github" && (
+            <button
+              type="button"
+              onClick={() => {
+                const parsed = parseGithubInput(repo);
+                void run("import_skills_from_github", {
+                  repo: parsed.repo,
+                  branch: branch.trim() || parsed.branch,
+                  subdir: subdir.trim() || parsed.subdir,
+                });
+              }}
+              disabled={busy || !repo.trim()}
+              className={primaryActionClass}
+            >
+              {busy ? "下载中…" : "导入"}
+            </button>
+          )}
+        </>
+      }
+    >
+        <div className="mb-4">
+          <SegTabs<typeof tab>
+            variant="boxed"
+            size="sm"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { id: "dir", label: "本地目录" },
+              { id: "zip", label: "ZIP 文件" },
+              { id: "github", label: "GitHub 仓库" },
+            ]}
+          />
         </div>
         {tab === "dir" && (
           <p className="text-xs text-l3">
-            选择包含技能（SKILL.md）的目录。
+            选择包含技能说明文件（SKILL.md）的文件夹。
           </p>
         )}
         {tab === "zip" && (
@@ -379,8 +420,9 @@ function ImportModal({
               {GITHUB_PRESETS.map((p) => (
                 <button
                   key={p}
+                  type="button"
                   onClick={() => setRepo(p)}
-                  className="rounded-sm bg-inset px-1.5 py-0.5 text-xs text-l3 hover:text-l1"
+                  className="rounded-md bg-inset px-2 py-0.5 text-xs text-l3 hover:bg-hover hover:text-l1"
                 >
                   {p}
                 </button>
@@ -423,7 +465,7 @@ function ImportModal({
           <p className="mt-2 text-xs text-l3">导入中…</p>
         )}
         {result && (
-          <div className="mt-3 rounded-sm border border-field ccode-well p-3 text-xs">
+          <div className="mt-3 rounded-lg border border-field ccode-well p-3 text-xs">
             <p className="text-l2">{summary(result)}</p>
             {result.added.length > 0 && (
               <p className="mt-1 break-words text-l2">
@@ -465,19 +507,19 @@ function ImportModal({
                         }))
                       }
                       aria-label={`${conflict.name} 另存为名称`}
-                      className="rounded-sm border border-field bg-canvas px-2 py-1 text-xs text-l2 outline-none focus:border-l4"
+                      className="rounded-md border border-field bg-canvas px-2 py-1 text-xs text-l2 outline-none focus:border-l4"
                     />
                   </div>
                 ))}
                 <p className="text-l4">
-                  覆盖会先备份旧库目录；另存为使用右侧名称。
+                  覆盖会先备份旧文件；另存为使用右侧名称。
                 </p>
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => void resolveConflicts("skip")}
                     disabled={busy}
-                    className="rounded-sm px-2 py-1 text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
+                    className={quietActionClass}
                   >
                     跳过冲突
                   </button>
@@ -498,7 +540,7 @@ function ImportModal({
                     type="button"
                     onClick={() => void resolveConflicts("overwrite")}
                     disabled={busy}
-                    className="rounded-sm border border-cta-bd bg-cta px-2 py-1 text-cta-text hover:brightness-110 disabled:opacity-50"
+                    className={primaryActionClass}
                   >
                     备份并覆盖
                   </button>
@@ -508,52 +550,6 @@ function ImportModal({
           </div>
         )}
         {error && <NoticeBar tone="err" className="mt-2">{error}</NoticeBar>}
-        <div className="mt-4 flex justify-end gap-2">
-          {tab === "dir" && (
-            <button
-              type="button"
-              onClick={pickDir}
-              disabled={busy}
-              className={primaryActionClass}
-            >
-              {busy ? "导入中…" : "选择目录…"}
-            </button>
-          )}
-          {tab === "zip" && (
-            <button
-              type="button"
-              onClick={pickZip}
-              disabled={busy}
-              className={primaryActionClass}
-            >
-              {busy ? "导入中…" : "选择 ZIP…"}
-            </button>
-          )}
-          {tab === "github" && (
-            <button
-              type="button"
-              onClick={() => {
-                const parsed = parseGithubInput(repo);
-                void run("import_skills_from_github", {
-                  repo: parsed.repo,
-                  branch: branch.trim() || parsed.branch,
-                  subdir: subdir.trim() || parsed.subdir,
-                });
-              }}
-              disabled={busy || !repo.trim()}
-              className={primaryActionClass}
-            >
-              {busy ? "下载中…" : "导入"}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className={secondaryActionClass}
-          >
-            关闭
-          </button>
-        </div>
     </Modal>
   );
 }
@@ -593,13 +589,38 @@ function DiscoverModal({
   }
 
   return (
-    <Modal open title="发现未纳管技能" onClose={onClose} size="md">
+    <Modal
+      open
+      title="从其他 Agent 导入技能"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      dismissOnBackdrop={!busy}
+      size="md"
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={busy} className={secondaryActionClass}>
+            取消
+          </button>
+          {items.length > 0 && (
+            <button
+              type="button"
+              onClick={importSelected}
+              disabled={busy || checked.size === 0}
+              className={primaryActionClass}
+            >
+              {busy ? "导入中…" : `导入选中（${checked.size}）`}
+            </button>
+          )}
+        </>
+      }
+    >
         {items.length === 0 ? (
-          <p className="mb-4 text-sm text-l4">
-            各 Agent 目录里没有发现未纳管的技能
+          <p className="py-4 text-center text-sm text-l3">
+            各 Agent 目录里没有发现尚未导入 Mesa 的技能
           </p>
         ) : (
-          <div className="mb-4 max-h-64 overflow-auto">
+          <div className="max-h-64 overflow-auto">
             {items.map((it) => (
               <Checkbox
                 key={it.path}
@@ -613,12 +634,12 @@ function DiscoverModal({
                   });
                 }}
                 align="start"
-                className="border-b border-hairline py-2 text-sm"
+                className="border-b border-hairline py-2 text-sm last:border-b-0"
                 label={
                   <span className="min-w-0">
                     <span className="mr-2 text-l1">{it.name}</span>
-                    <span className="rounded-sm bg-inset px-1 text-xs text-l3">
-                      {it.fromAgent}
+                    <span className="rounded-md bg-inset px-1.5 py-0.5 text-micro text-l3">
+                      {AGENTS.find((a) => a.id === it.fromAgent)?.label ?? it.fromAgent}
                     </span>
                     <span
                       className="block truncate text-xs text-l3"
@@ -632,24 +653,7 @@ function DiscoverModal({
             ))}
           </div>
         )}
-        {error && <NoticeBar tone="err" className="mb-2">{error}</NoticeBar>}
-        <div className="flex justify-end gap-2">
-          <button
-            onClick={onClose}
-            className={secondaryActionClass}
-          >
-            取消
-          </button>
-          {items.length > 0 && (
-            <button
-              onClick={importSelected}
-              disabled={busy || checked.size === 0}
-              className={primaryActionClass}
-            >
-              {busy ? "导入中…" : `导入选中（${checked.size}）`}
-            </button>
-          )}
-        </div>
+        {error && <NoticeBar tone="err" className="mt-2">{error}</NoticeBar>}
     </Modal>
   );
 }
@@ -935,13 +939,42 @@ function OptimizeModal({
     }
   }
 
-  // 另存路径的预览/编辑阶段：全文可见可改，provides 行显形（它决定流程入口点亮，必须让人看见）
   if (mode === "new" && draft) {
     return (
-      <Modal open title={`◈ 优化另存：${skill.name}`} onClose={onClose} size="lg">
+      <Modal
+        open
+        title={`优化另存：${skill.name}`}
+        onClose={() => {
+          if (!busy) onClose();
+        }}
+        dismissOnBackdrop={!busy}
+        size="lg"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(null);
+                setError(null);
+              }}
+              disabled={busy}
+              className={secondaryActionClass}
+            >
+              返回重选
+            </button>
+            <button
+              type="button"
+              onClick={() => void confirmCreate()}
+              disabled={busy || !draft.content.trim() || !draft.name.trim()}
+              className={primaryActionClass}
+            >
+              {busy ? "保存中…" : "保存为新技能"}
+            </button>
+          </>
+        }
+      >
         <p className="mb-3 text-xs text-l3">
-          AI 合成稿如下，可再改；确认后作为新技能落库，源技能零触碰。frontmatter 里的
-          provides 行决定它能顶替哪个内置位（流程里换上后对应入口才点亮）。
+          以下是 AI 生成的新技能内容，可直接微调；确认后保存为独立新技能，原技能保持不变。
         </p>
         <label className="mb-3 block">
           <span className="mb-1 block text-xs text-l3">新技能名（可改）</span>
@@ -952,61 +985,69 @@ function OptimizeModal({
           />
         </label>
         <textarea
-          className={`${fieldClass} mb-3 min-h-64 flex-1 resize-y font-mono text-xs`}
+          className={`${fieldClass} min-h-64 flex-1 resize-y font-mono text-xs`}
           value={draft.content}
           onChange={(e) => setDraft({ ...draft, content: e.target.value })}
         />
-        {error && <NoticeBar tone="err" className="mb-2">{error}</NoticeBar>}
-        <div className="flex justify-end gap-2">
-          <button
-            onClick={() => {
-              setDraft(null);
-              setError(null);
-            }}
-            disabled={busy}
-            className={secondaryActionClass}
-          >
-            返回重选
-          </button>
-          <button
-            onClick={() => void confirmCreate()}
-            disabled={busy || !draft.content.trim() || !draft.name.trim()}
-            className={primaryActionClass}
-          >
-            {busy ? "落库中…" : "确认落库为新技能"}
-          </button>
-        </div>
+        {error && <NoticeBar tone="err" className="mt-2">{error}</NoticeBar>}
       </Modal>
     );
   }
 
   return (
-    <Modal open title={`◈ 优化技能：${skill.name}`} onClose={onClose} size="md">
-        {/* 去向分段：唯一入口内部二选一，不增第二套入口 */}
-        <div className="mb-3 flex gap-1 rounded-sm border border-hairline p-1 text-sm">
-          {([["terminal", "原地改（开终端）"], ["new", "另存为新技能（AI 出稿）"]] as const).map(
-            ([value, label]) => (
-              <button
-                key={value}
-                onClick={() => setMode(value)}
-                className={`flex-1 rounded-sm px-2 py-1 ${mode === value ? "bg-active text-l1" : "text-l3 hover:bg-hover"}`}
-              >
-                {label}
-              </button>
-            ),
-          )}
+    <Modal
+      open
+      title={`优化技能：${skill.name}`}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      dismissOnBackdrop={!busy}
+      size="md"
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={busy} className={secondaryActionClass}>
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={() => void submit()}
+            disabled={busy || !opinion.trim() || (mode === "new" && sources.size === 0)}
+            className={primaryActionClass}
+          >
+            {busy
+              ? mode === "terminal"
+                ? "打开中…"
+                : "AI 出稿中…"
+              : mode === "terminal"
+                ? "开终端优化"
+                : `AI 合成（${sources.size} 个源）`}
+          </button>
+        </>
+      }
+    >
+        <div className="mb-3">
+          <SegTabs<typeof mode>
+            variant="boxed"
+            size="sm"
+            fill
+            value={mode}
+            onChange={setMode}
+            items={[
+              { id: "terminal", label: "原地改（开终端）" },
+              { id: "new", label: "另存为新技能（AI 出稿）" },
+            ]}
+          />
         </div>
         {mode === "terminal" ? (
           <p className="mb-3 text-xs text-l3">
-            开终端让 Agent 按你的意见直接改这个技能。改之前 Mesa 先留一份底，改完回到技能页点这一行的「看优化改动」，保留或撤回。
+            打开终端让 Agent 按你的意见直接改这个技能。改之前 Mesa 先留一份备份，改完回到技能页点这一行的「看优化改动」，可决定保留或撤回。
           </p>
         ) : (
           <>
             <p className="mb-3 text-xs text-l3">
-              AI 按你的优化方向把勾选的技能合成一份新技能（内置源的流水线落点为骨架）；
-              出稿后预览可改，确认才落库，源技能零触碰。
+              AI 按你的优化方向把勾选的技能合成一份新技能；出稿后可预览修改，确认后才保存，原技能保持不变。
             </p>
-            <div className="mb-3 max-h-64 overflow-auto rounded-sm border border-hairline">
+            <div className="mb-3 max-h-64 overflow-auto rounded-lg border border-hairline">
               {(skillLib ?? []).map((s) => (
                 <Checkbox
                   key={s.id}
@@ -1034,7 +1075,7 @@ function OptimizeModal({
         )}
         <textarea
           autoFocus
-          className={`${fieldClass} mb-3 h-24 resize-y`}
+          className={`${fieldClass} h-24 resize-y`}
           value={opinion}
           onChange={(e) => setOpinion(e.target.value)}
           placeholder={
@@ -1043,28 +1084,7 @@ function OptimizeModal({
               : "优化方向，如：把我的检索习惯融进内置流程，保留严格档；检查清单按我们组的口径重写"
           }
         />
-        {error && <NoticeBar tone="err" className="mb-2">{error}</NoticeBar>}
-        <div className="flex justify-end gap-2">
-          <button
-            onClick={onClose}
-            className={secondaryActionClass}
-          >
-            取消
-          </button>
-          <button
-            onClick={() => void submit()}
-            disabled={busy || !opinion.trim() || (mode === "new" && sources.size === 0)}
-            className={primaryActionClass}
-          >
-            {busy
-              ? mode === "terminal"
-                ? "打开中…"
-                : "AI 出稿中…"
-              : mode === "terminal"
-                ? "开终端优化"
-                : `AI 合成（${sources.size} 个源）`}
-          </button>
-        </div>
+        {error && <NoticeBar tone="err" className="mt-2">{error}</NoticeBar>}
     </Modal>
   );
 }
@@ -1297,16 +1317,29 @@ function BindToStepModal({
   }
 
   return (
-    <Modal open title={`挂载到步骤：${skill.name}`} onClose={onClose} size="md">
+    <Modal
+      open
+      title={`挂载到步骤：${skill.name}`}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      dismissOnBackdrop={!busy}
+      size="md"
+      footer={
+        <button type="button" onClick={onClose} disabled={busy} className={secondaryActionClass}>
+          关闭
+        </button>
+      }
+    >
         <p className="mb-3 text-xs text-l3">
-          把技能挂到项目研究流程的某一步；下次开工 TASK.md 的「本步骤技能」段会列出它。
+          把这项技能挂到项目研究流程的某一步；下次开工时该步骤会自动带上它。
         </p>
         {projectsError ? (
           <div className="py-6 text-center">
             <p className="text-sm text-err-text">读取项目列表失败：{projectsError}</p>
             <button
               type="button"
-              className="mt-2 rounded-sm px-3 py-1.5 text-sm text-l2 hover:bg-hover"
+              className={`${secondaryActionClass} mt-2`}
               onClick={() => loadProjects()}
             >
               重试
@@ -1316,22 +1349,19 @@ function BindToStepModal({
           <p className="py-6 text-center text-sm text-l4">读取项目列表…</p>
         ) : projects.length === 0 ? (
           <p className="py-6 text-center text-sm text-l4">
-            还没有注册项目——先在项目页注册并配好研究流程
+            还没有添加项目——先新建项目并配好研究流程
           </p>
         ) : (
           <>
-            <select
-              value={projectPath}
-              onChange={(e) => setProjectPath(e.target.value)}
-              className={`${fieldClass} mb-2`}
-            >
-              {projects.map((p) => (
-                <option key={p.path} value={p.path}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <div className="max-h-56 overflow-auto rounded-sm border border-field">
+            <div className="mb-2.5">
+              <MenuSelect
+                aria-label="选择项目"
+                value={projectPath}
+                onChange={setProjectPath}
+                options={projects.map((p) => ({ value: p.path, label: p.name }))}
+              />
+            </div>
+            <div className="max-h-56 overflow-auto rounded-lg border border-field">
               {steps === "loading" ? (
                 <p className="px-3 py-4 text-center text-xs text-l4">
                   读取步骤…
@@ -1340,7 +1370,7 @@ function BindToStepModal({
                 <div className="px-3 py-4 text-center">
                   <button
                     type="button"
-                    className="text-xs text-l2 hover:bg-hover rounded-sm px-2 py-1"
+                    className={rowActionClass}
                     onClick={() => setStepsTick((n) => n + 1)}
                   >
                     重新读取步骤
@@ -1362,11 +1392,11 @@ function BindToStepModal({
                       title={
                         mounted ? "该步骤已挂载此技能" : `挂载到「${step.name}」`
                       }
-                      className="flex w-full items-center justify-between px-3 py-1.5 text-left text-sm text-l2 hover:bg-hover disabled:opacity-50"
+                      className="flex w-full items-center justify-between px-3 py-2 text-left text-sm text-l2 hover:bg-hover disabled:opacity-50"
                     >
                       <span className="min-w-0 truncate">{step.name}</span>
                       <span className="shrink-0 text-micro text-l4">
-                        {mounted ? "已挂载" : "＋ 挂载"}
+                        {mounted ? "已挂载" : "挂载"}
                       </span>
                     </button>
                   );
@@ -1376,14 +1406,6 @@ function BindToStepModal({
           </>
         )}
         {error && <NoticeBar tone="err" className="mt-2">{error}</NoticeBar>}
-        <div className="mt-3 flex justify-end">
-          <button
-            onClick={onClose}
-            className={secondaryActionClass}
-          >
-            关闭
-          </button>
-        </div>
     </Modal>
   );
 }
@@ -2057,37 +2079,79 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
   });
 
   return (
-    <div className="flex h-full">
-      {/* 2026-10-29：分类组去卡片，组标题改粗体节标题，技能行去掉重复图标；页头与宽度维持原样（同日试过对话头式小页头 + 对话栏宽度，用户否掉） */}
+    <div className="relative flex h-full">
+      {/* 2026-10-29：分类组去卡片，组标题改粗体节标题，技能行去掉重复图标；页头与宽度维持原样 */}
       <div className="min-w-0 flex-1 overflow-auto">
         <PageFrame width="wide">
           <PageHeader
             title="技能"
-            meta={`${skills.length} 个 · 已应用 ${appliedCount}`}
+            meta={`${skills.length} 个 · 已启用 ${appliedCount}`}
             actions={
               <>
                 <button
                   type="button"
                   onClick={() => setEditor({ mode: "create" })}
-                  className={primaryActionClass}
+                  className={`${primaryActionClass} gap-1`}
                 >
-                  ＋ 创建技能
+                  <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
+                  <span>创建技能</span>
                 </button>
                 <button
                   type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(topMenu)}
                   onClick={(event) => {
                     const rect = event.currentTarget.getBoundingClientRect();
-                    setTopMenu({ x: rect.right - 176, y: rect.bottom + 4 });
+                    setTopMenu({ x: rect.right, y: rect.bottom + 4 });
                   }}
                   title="更多技能操作"
                   aria-label="更多技能操作"
-                  className="flex h-8 w-8 items-center justify-center rounded-sm text-sm text-l3 hover:bg-hover hover:text-l1"
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-l3 hover:bg-hover hover:text-l1"
                 >
-                  ⋯
+                  <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
                 </button>
               </>
             }
           />
+          {!loading && skills.length > 0 && (
+            <PageToolbar>
+              <SegTabs
+                variant="boxed"
+                size="sm"
+                value={statusFilter}
+                onChange={setStatusFilter}
+                items={[
+                  { id: "all", label: `全部 ${skills.length}` },
+                  { id: "applied", label: `已启用 ${appliedCount}` },
+                  {
+                    id: "attention",
+                    label: (
+                      <span className="inline-flex items-center gap-1.5">
+                        {attentionCount > 0 && (
+                          <span className="size-1.5 rounded-full bg-warn-text" aria-hidden="true" />
+                        )}
+                        待同步/更新 {attentionCount}
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+              <div className="ml-auto flex items-center gap-2">
+                {(q || statusFilter !== "all") && (
+                  <span className="shrink-0 text-micro tabular-nums text-l4">
+                    {matched.length} / {skills.length}
+                  </span>
+                )}
+                <PaneSearch
+                  className="w-60 max-w-full"
+                  value={query}
+                  onChange={setQuery}
+                  placeholder="搜索技能（名称 / 描述 / 分类）"
+                  label="搜索技能"
+                />
+              </div>
+            </PageToolbar>
+          )}
           {optimizeReview && (
             <section
               className="mb-3 rounded-md ccode-well p-3 text-xs"
@@ -2247,47 +2311,24 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
             />
           ) : (
             <div>
-              <PageToolbar>
-                <SegTabs
-                  variant="boxed"
-                  size="sm"
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                  items={[
-                    { id: "all", label: `全部 ${skills.length}` },
-                    { id: "applied", label: `已启用 ${appliedCount}` },
-                    {
-                      id: "attention",
-                      label: (
-                        <span className="inline-flex items-center gap-1.5">
-                          {attentionCount > 0 && (
-                            <span className="size-1.5 rounded-full bg-warn-text" aria-hidden="true" />
-                          )}
-                          待同步/更新 {attentionCount}
-                        </span>
-                      ),
-                    },
-                  ]}
-                />
-                <div className="ml-auto flex items-center gap-2">
-                  {(q || statusFilter !== "all") && (
-                    <span className="shrink-0 text-micro tabular-nums text-l4">
-                      {matched.length} / {skills.length}
-                    </span>
-                  )}
-                  <PaneSearch
-                    className="w-64 max-w-full"
-                    value={query}
-                    onChange={setQuery}
-                    placeholder="搜索技能（名称 / 描述 / 分类）"
-                    label="搜索技能"
-                  />
-                </div>
-              </PageToolbar>
               {matched.length === 0 && (
-                <p className="py-8 text-center text-xs text-l4">
-                  {q ? `没有匹配「${query}」的技能` : "当前筛选下没有技能"}
-                </p>
+                <EmptyState
+                  compact
+                  title={q ? `没有匹配「${query.trim()}」的技能` : "当前筛选下没有技能"}
+                  detail="换个关键词，或切换回「全部」查看所有技能。"
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuery("");
+                        setStatusFilter("all");
+                      }}
+                      className={secondaryActionClass}
+                    >
+                      显示全部
+                    </button>
+                  }
+                />
               )}
               <div>
                 {[
@@ -2320,7 +2361,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                         <span className="text-l4">
                           <FoldMark open={!catCollapsed.has(category)} />
                         </span>
-                        <span className="text-sm font-semibold text-l1">{category}</span>
+                        <span className="text-base font-semibold text-l1">{category}</span>
                         <span className="text-xs tabular-nums text-l4">
                           {categorySkills.length} 个
                         </span>
@@ -2384,38 +2425,29 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                                 })()}
                                 <div className="min-w-0">
                                   <div className="flex min-w-0 items-center gap-1.5">
-                                    <span className="min-w-0 truncate text-sm font-semibold text-l1">
+                                    <span className="min-w-0 truncate text-sm font-medium text-l1">
                                       {skill.name}
                                     </span>
                                     {skill.mentionsMcp && (
                                       <TipBadge
-                                        text="SKILL.md 正文提及 MCP 工具/服务器"
-                                        className="shrink-0 rounded-sm bg-inset px-1.5 py-0.5 font-mono text-micro text-l3"
+                                        text="这份技能正文里提到了配合使用的 MCP 工具"
+                                        className="shrink-0 rounded-md bg-inset px-1.5 py-0.5 font-mono text-micro text-l3"
                                       >
-                                        ⌗ MCP
+                                        MCP
                                       </TipBadge>
                                     )}
                                     {(skill.tags ?? []).slice(0, 4).map((tag) => (
                                       <span
                                         key={tag}
-                                        className="h-5 max-w-24 shrink-0 truncate rounded-full bg-inset px-2 text-micro leading-5 text-l2"
+                                        className="h-5 max-w-24 shrink-0 truncate rounded-full bg-inset px-2 text-micro leading-5 text-l3"
                                       >
                                         {tag}
                                       </span>
                                     ))}
-                                    {(stale || update?.updateAvailable) && (
+                                    {!stale && update?.updateAvailable && (
                                       <TipBadge
                                         className="size-1.5 shrink-0 rounded-full bg-warn-text"
-                                        text={[
-                                          stale
-                                            ? `副本过期：${(skill.staleCopies ?? []).join("、")}。点「同步副本」重新分发。`
-                                            : "",
-                                          update?.updateAvailable
-                                            ? update.message
-                                            : "",
-                                        ]
-                                          .filter(Boolean)
-                                          .join("\n")}
+                                        text={update.message}
                                       />
                                     )}
                                     {stale && (
@@ -2567,7 +2599,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                                         const rect =
                                           e.currentTarget.getBoundingClientRect();
                                         setRowMenu({
-                                          x: rect.right - 176,
+                                          x: rect.right,
                                           y: rect.bottom + 4,
                                           skill,
                                         });
@@ -2596,7 +2628,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
       {preview && (
         <aside
           aria-label={`${preview.skill.name} 预览`}
-          className="ccode-workbench-detail ccode-skill-preview flex w-[clamp(370px,35vw,470px)] shrink-0 flex-col border-l border-hairline"
+          className="ccode-skill-preview flex w-[clamp(370px,35vw,470px)] max-w-full shrink-0 flex-col border-l border-hairline bg-canvas text-sm"
         >
           <div className="ccode-drawer-head shrink-0 px-4 pb-3 pt-3.5">
             <div className="flex items-start justify-between gap-2">
@@ -2605,7 +2637,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                   <h2 className="truncate text-base font-semibold text-l1">
                     {preview.skill.name}
                   </h2>
-                  <span className="shrink-0 rounded-sm bg-inset px-1.5 py-0.5 text-micro text-l3">
+                  <span className="shrink-0 rounded-md bg-inset px-1.5 py-0.5 text-micro text-l3">
                     {SOURCE_LABEL[preview.skill.source] ?? preview.skill.source}
                   </span>
                 </div>
@@ -2651,7 +2683,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
               <button
                 type="button"
                 onClick={() => void onEdit(preview.skill)}
-                className={`${paneOutlineButtonClass} inline-flex items-center gap-1`}
+                className={`${rowActionClass} gap-1`}
               >
                 <Pencil size={12} strokeWidth={1.8} aria-hidden="true" />
                 编辑
@@ -2659,7 +2691,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
               <button
                 type="button"
                 onClick={() => setOptimize(preview.skill)}
-                className={`${paneOutlineButtonClass} inline-flex items-center gap-1`}
+                className={`${rowActionClass} gap-1`}
                 title="开终端让 Agent 按你的意见改写"
               >
                 <WandSparkles size={12} strokeWidth={1.8} aria-hidden="true" />
@@ -2668,10 +2700,11 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
               <button
                 type="button"
                 onClick={() => setBindSkill(preview.skill)}
-                className={`${paneOutlineButtonClass} inline-flex items-center gap-1`}
-                title="选项目与步骤，把此技能挂进研究流程（写回 project.toml）"
+                className={`${rowActionClass} gap-1`}
+                title="选项目与步骤，把这项技能挂进研究流程"
               >
-                ＋ 挂载到步骤
+                <Plus size={12} strokeWidth={2} aria-hidden="true" />
+                挂载到步骤
               </button>
             </div>
           </div>
@@ -2685,10 +2718,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                 )}
               </div>
 
-              {(Boolean(preview.skill.derivedFrom?.length) ||
-                Boolean(preview.skill.repo) ||
-                (preview.skill.staleCopies ?? []).length > 0 ||
-                Boolean(updates[preview.skill.id]?.updateAvailable)) && (
+              {(Boolean(preview.skill.derivedFrom?.length) || Boolean(preview.skill.repo)) && (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-hairline pt-2 text-xs text-l3">
                   {preview.skill.derivedFrom?.length ? (
                     <span>
@@ -2707,7 +2737,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                         <button
                           type="button"
                           onClick={() => void openUrl(url)}
-                          className="font-mono text-xs text-l2 underline decoration-white/20 underline-offset-2 hover:text-l1"
+                          className="font-mono text-xs text-l2 underline decoration-field underline-offset-2 hover:text-l1"
                           title={`在浏览器打开 ${url}`}
                         >
                           {preview.skill.repo}
@@ -2720,16 +2750,6 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                         </span>
                       );
                     })()}
-                  {(preview.skill.staleCopies ?? []).length > 0 && (
-                    <span className="rounded-full bg-warn px-2 py-0.5 text-micro text-warn-text">
-                      副本需同步：{(preview.skill.staleCopies ?? []).join("、")}
-                    </span>
-                  )}
-                  {updates[preview.skill.id]?.updateAvailable && (
-                    <span className="rounded-full bg-warn px-2 py-0.5 text-micro text-warn-text">
-                      GitHub 可更新
-                    </span>
-                  )}
                 </div>
               )}
 
@@ -2803,7 +2823,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                   );
                 })()}
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="divide-y divide-hairline">
                 {AGENTS.map((agent) => {
                   const enabled = !!preview.skill.apps[agent.id];
                   const key = `${preview.skill.id}:${agent.id}`;
@@ -2813,29 +2833,18 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                   const mode = enabled
                     ? (preview.skill.appModes ?? {})[agent.id]
                     : undefined;
+                  const busy = Boolean(applying[key] || applying[`${preview.skill.id}:__all__`]);
                   return (
-                    <button
+                    <div
                       key={agent.id}
-                      type="button"
-                      onClick={() => void toggleApp(preview.skill, agent.id)}
-                      disabled={
-                        applying[key] ||
-                        applying[`${preview.skill.id}:__all__`]
-                      }
+                      className="flex min-h-9 items-center gap-2 py-1.5 text-xs"
                       title={
                         enabled
-                          ? `${mode === "copy" ? "copy（有漂移检测）" : "symlink"}；点击取消应用${notInstalled ? "（本机未安装这个 CLI）" : ""}`
+                          ? `${mode === "copy" ? "复制副本（支持同步检测）" : "快捷链接"}；关闭后不再分发给 ${agent.label}${notInstalled ? "（本机未安装）" : ""}`
                           : notInstalled
-                            ? `本机未安装 ${agent.label}，应用后也没有 CLI 读取；仍可点击预先分发`
-                            : `应用到 ${agent.label}`
+                            ? `本机未安装 ${agent.label}，可提前开启分发`
+                            : `开启后 ${agent.label} 可直接使用这项技能`
                       }
-                      className={`flex h-8.5 items-center gap-2 rounded-lg border px-2.5 text-xs transition-colors disabled:opacity-50 ${
-                        enabled
-                          ? "border-field bg-seg-sel/70 font-medium text-l1"
-                          : notInstalled
-                            ? "border-hairline bg-canvas/50 text-l4 hover:bg-inset/60 hover:text-l3"
-                            : "border-hairline bg-canvas/70 text-l3 hover:bg-inset/60 hover:text-l1"
-                      }`}
                     >
                       <AgentIcon
                         agent={agent.id}
@@ -2843,17 +2852,19 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                         size={14}
                         className={enabled ? "" : "opacity-55"}
                       />
-                      <span className="min-w-0 flex-1 truncate text-left">
+                      <span className={`min-w-0 flex-1 truncate ${enabled ? "font-medium text-l1" : notInstalled ? "text-l4" : "text-l2"}`}>
                         {agent.label}
                       </span>
-                      {applying[key] ? (
-                        <span className="text-micro text-l4">…</span>
-                      ) : enabled ? (
-                        <span className="size-1.5 shrink-0 rounded-full bg-ok-text" aria-hidden="true" />
-                      ) : notInstalled ? (
+                      {notInstalled && (
                         <span className="shrink-0 text-micro text-l4">未装</span>
-                      ) : null}
-                    </button>
+                      )}
+                      <Toggle
+                        checked={enabled}
+                        disabled={busy}
+                        label={`${preview.skill.name} · ${agent.label}`}
+                        onChange={() => void toggleApp(preview.skill, agent.id)}
+                      />
+                    </div>
                   );
                 })}
               </div>
@@ -2863,37 +2874,34 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
             <div className="ccode-well rounded-xl border border-hairline p-3.5">
               <div className="mb-3 flex items-center gap-2 border-b border-hairline pb-2.5">
                 <span className="font-mono text-xs font-semibold text-l2">SKILL.md</span>
-                <div className="ccode-seg-boxed is-sm inline-flex items-center">
-                  <button
-                    type="button"
-                    aria-pressed={!skillSourceView}
-                    onClick={() => setSkillSourceView(false)}
-                    className="ccode-seg-boxed-item text-micro"
-                  >
-                    排版
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={skillSourceView}
-                    onClick={() => setSkillSourceView(true)}
-                    className="ccode-seg-boxed-item text-micro"
-                  >
-                    源码
-                  </button>
-                </div>
+                <SegTabs<"render" | "source">
+                  variant="boxed"
+                  size="sm"
+                  value={skillSourceView ? "source" : "render"}
+                  onChange={(v) => setSkillSourceView(v === "source")}
+                  items={[
+                    { id: "render", label: "排版" },
+                    { id: "source", label: "源码" },
+                  ]}
+                />
                 <button
                   type="button"
                   disabled={translating}
                   onClick={() => void toggleTranslation()}
-                  className="ml-auto rounded-md border border-hairline bg-inset/60 px-2 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1 disabled:opacity-50"
+                  className="ml-auto inline-flex h-7 items-center gap-1 rounded-md border border-hairline bg-inset/60 px-2 text-micro text-l2 hover:bg-hover hover:text-l1 disabled:opacity-50"
                 >
-                  {translating
-                    ? "翻译中…"
-                    : translation
-                      ? showOriginal
-                        ? "显示译文"
-                        : "显示原文"
-                      : "◈ 翻译为中文"}
+                  {!translating && !translation && (
+                    <WandSparkles size={11} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                  <span>
+                    {translating
+                      ? "翻译中…"
+                      : translation
+                        ? showOriginal
+                          ? "显示译文"
+                          : "显示原文"
+                        : "翻译为中文"}
+                  </span>
                 </button>
               </div>
               {skillSourceView ? (
@@ -3021,6 +3029,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
         <ContextMenu
           x={topMenu.x}
           y={topMenu.y}
+          alignRight
           onClose={() => setTopMenu(null)}
           items={[
             {
@@ -3044,7 +3053,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
             { separator: true },
             {
               icon: FolderSearch,
-              label: "发现未纳管技能",
+              label: "从其他 Agent 导入技能",
               onSelect: () => void onDiscover(),
             },
             {
@@ -3068,6 +3077,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
         <ContextMenu
           x={rowMenu.x}
           y={rowMenu.y}
+          alignRight
           onClose={() => setRowMenu(null)}
           items={[
             {
