@@ -56,6 +56,14 @@ import {
 } from "../official-accounts";
 import { OfficialLoginModal, type OfficialLoginTarget } from "../components/OfficialLoginModal";
 import { formatCheckedAgo, formatOfficialIdentity } from "../official-login";
+import {
+  configDirMetaFor,
+  countRuntimeOverrides,
+  formatCliArgs,
+  normalizeRuntimeOverrides,
+  parseCliArgs,
+  runtimeOverridesSummary,
+} from "../runtime-overrides";
 import { presetsForAgent, NO_PRESET_REASON, type ProviderPreset } from "../presets";
 import {
   extraBindTargets,
@@ -405,6 +413,9 @@ export function ProfileModal({
     extraEnvText: Object.entries(initial?.extraEnv ?? {})
       .map(([k, v]) => `${k}=${v}`)
       .join("\n"),
+    binaryPath: initial?.runtimeOverrides?.binaryPath ?? "",
+    homeDir: initial?.runtimeOverrides?.homeDir ?? "",
+    extraArgsText: formatCliArgs(initial?.runtimeOverrides?.extraArgs),
     requestPolicy: {
       temperature: initial?.requestPolicy?.temperature ?? null,
       topP: initial?.requestPolicy?.topP ?? null,
@@ -901,6 +912,11 @@ export function ProfileModal({
           )
         : {},
       extraEnv: parseEnvLines(form.extraEnvText),
+      runtimeOverrides: normalizeRuntimeOverrides({
+        binaryPath: form.binaryPath,
+        homeDir: form.homeDir,
+        extraArgsText: form.extraArgsText,
+      }),
       requestPolicy: {
         ...form.requestPolicy,
         headerEnv: parseHeaderEnvLines(headerEnvText),
@@ -945,6 +961,7 @@ export function ProfileModal({
               models: input.models,
               roleModels: t.main ? input.roleModels : undefined,
               extraEnv: t.main ? input.extraEnv : {},
+              runtimeOverrides: t.main ? input.runtimeOverrides : undefined,
             });
             done.push(t.agent);
           }
@@ -970,6 +987,7 @@ export function ProfileModal({
           models: input.models,
           roleModels: input.roleModels,
           extraEnv: input.extraEnv,
+          runtimeOverrides: input.runtimeOverrides,
         };
         const created = await bindGateway(bind);
         await applyCreatedDefault(input.agent, created.id);
@@ -1023,6 +1041,7 @@ export function ProfileModal({
             models: input.models,
             roleModels: input.roleModels,
             extraEnv: input.extraEnv,
+            runtimeOverrides: input.runtimeOverrides,
           });
           mainCreatedId = createdMain.id;
           done.push(input.agent);
@@ -1132,6 +1151,15 @@ export function ProfileModal({
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith("#")).length;
+  const runtimeOverrideCount = countRuntimeOverrides(
+    normalizeRuntimeOverrides({
+      binaryPath: form.binaryPath,
+      homeDir: form.homeDir,
+      extraArgsText: form.extraArgsText,
+    }),
+  );
+  const configDirMeta = configDirMetaFor(form.agent);
+  const parsedExtraArgs = parseCliArgs(form.extraArgsText);
   return (
     <PagePanel
       hidden={hidden}
@@ -2343,7 +2371,12 @@ export function ProfileModal({
               <span>高级设置</span>
             </span>
             <span className="truncate text-micro font-normal text-l3">
-              {extraEnvLineCount > 0 ? `已设 ${extraEnvLineCount} 项环境变量` : "附加环境变量等"}
+              {(() => {
+                const parts: string[] = [];
+                if (runtimeOverrideCount > 0) parts.push(`运行环境 ${runtimeOverrideCount} 项`);
+                if (extraEnvLineCount > 0) parts.push(`环境变量 ${extraEnvLineCount} 项`);
+                return parts.length > 0 ? `已设 ${parts.join(" · ")}` : "运行环境、启动参数与环境变量";
+              })()}
             </span>
           </summary>
           <div className="border-t border-hairline px-3.5 py-3">
@@ -2466,6 +2499,94 @@ export function ProfileModal({
               )}
             </div>
             )}
+            {/* 单条连接运行环境覆盖：可执行文件路径 / 配置目录 / 额外启动参数 */}
+            <div className="mb-3 space-y-2.5 border-b border-hairline/70 pb-3">
+              <div>
+                <label className="mb-1 block text-xs text-l3">
+                  可执行文件路径
+                  <span className="ml-1.5 text-micro text-l4">留空则自动探测本机默认 CLI</span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    className={`${fieldClass} flex-1 font-mono text-xs`}
+                    placeholder="例如：/opt/homebrew/bin/codex 或自定义测试版路径"
+                    value={form.binaryPath}
+                    onChange={(e) => setForm({ ...form, binaryPath: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const picked = await open({ multiple: false, directory: false }).catch(() => null);
+                      if (typeof picked === "string" && picked.trim()) {
+                        setForm((f) => ({ ...f, binaryPath: picked.trim() }));
+                      }
+                    }}
+                    className="h-8 shrink-0 rounded-md border border-field px-2.5 text-xs text-l2 hover:bg-hover hover:text-l1"
+                  >
+                    浏览…
+                  </button>
+                </div>
+              </div>
+              {configDirMeta && (
+                <div>
+                  <label className="mb-1 block text-xs text-l3">
+                    自定义配置目录
+                    <span className="ml-1.5 font-mono text-micro text-l4">{configDirMeta.envVar}</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      className={`${fieldClass} flex-1 font-mono text-xs`}
+                      placeholder={`留空走默认目录（如 ${configDirMeta.placeholder}）`}
+                      value={form.homeDir}
+                      onChange={(e) => setForm({ ...form, homeDir: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const picked = await open({ multiple: false, directory: true }).catch(() => null);
+                        if (typeof picked === "string" && picked.trim()) {
+                          setForm((f) => ({ ...f, homeDir: picked.trim() }));
+                        }
+                      }}
+                      className="h-8 shrink-0 rounded-md border border-field px-2.5 text-xs text-l2 hover:bg-hover hover:text-l1"
+                    >
+                      浏览…
+                    </button>
+                  </div>
+                  {configDirMeta.note && (
+                    <p className="mt-1 text-micro text-l4">{configDirMeta.note}</p>
+                  )}
+                </div>
+              )}
+              <div>
+                <label className="mb-1 block text-xs text-l3">
+                  额外启动参数
+                  <span className="ml-1.5 text-micro text-l4">每次启动自动追加，支持引号包裹含空格参数</span>
+                </label>
+                <input
+                  type="text"
+                  className={`${fieldClass} font-mono text-xs`}
+                  placeholder="例如：--verbose 或 -c sandbox_mode=workspace-write"
+                  value={form.extraArgsText}
+                  onChange={(e) => setForm({ ...form, extraArgsText: e.target.value })}
+                />
+                {parsedExtraArgs.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                    <span className="text-micro text-l4">将传入：</span>
+                    {parsedExtraArgs.map((arg, idx) => (
+                      <code
+                        key={`${idx}-${arg}`}
+                        className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro text-l2"
+                      >
+                        {arg}
+                      </code>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
             <label className="block text-sm">
               <span className="mb-1 block text-xs text-l3">
                 附加环境变量（每行 KEY=VALUE，可覆盖内置值
@@ -5872,6 +5993,12 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                 ) : hidden ? (
                                   <StatusPill tone="muted" tip="已停用：不会被恢复会话和 AI 功能自动挑中；启动栏下拉里沉到「已停用」分组，仍可手选">已停用</StatusPill>
                                 ) : null}
+                                {(() => {
+                                  const lines = runtimeOverridesSummary(profile.agent, profile.runtimeOverrides);
+                                  return lines.length > 0 ? (
+                                    <StatusPill tone="muted" tip={lines.join("\n")}>自定义运行</StatusPill>
+                                  ) : null;
+                                })()}
                               </span>
                               {/* 第二行（宽屏中间列）：统一格式「端点或认证说明 ｜ 启动默认模型徽章 + 备选」，不夹带冗余网关名；端点栏宽窄屏都定宽，模型列左对齐、中间不加点 */}
                               <span className="col-start-2 row-start-2 mt-0.5 flex min-w-0 items-center gap-2 text-xs @min-[60rem]/rows:col-start-3 @min-[60rem]/rows:row-span-2 @min-[60rem]/rows:row-start-1 @min-[60rem]/rows:mt-0 @min-[60rem]/rows:self-center">

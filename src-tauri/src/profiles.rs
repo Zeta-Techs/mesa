@@ -83,6 +83,79 @@ impl RoleModels {
     }
 }
 
+/// 单条连接的运行环境高级覆盖（2026-12-07）：自定义程序路径、自定义配置目录、额外启动参数。
+/// 所有字段可选，留空时走 Mesa 默认自动探测与标准配置目录。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeOverrides {
+    /// 自定义 CLI 可执行文件路径（支持 ~/ 展开或裸命令名）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary_path: Option<String>,
+    /// 自定义配置目录（按各家官方搬迁环境变量注入，如 CODEX_HOME / CLAUDE_CONFIG_DIR）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_dir: Option<String>,
+    /// 附加 CLI 启动参数（追加在 adapter 参数之后、prompt_args 之前）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_args: Vec<String>,
+}
+
+impl RuntimeOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.binary_path.as_deref().map(str::trim).unwrap_or("").is_empty()
+            && self.home_dir.as_deref().map(str::trim).unwrap_or("").is_empty()
+            && self.extra_args.iter().all(|a| a.trim().is_empty())
+    }
+
+    pub fn normalized(self) -> Self {
+        Self {
+            binary_path: self
+                .binary_path
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            home_dir: self
+                .home_dir
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            extra_args: self
+                .extra_args
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
+        }
+    }
+
+    /// 导出时剔除本机绝对路径（binary_path / home_dir）与疑似密钥参数，避免泄露本机路径或口令
+    pub fn for_export(&self) -> Self {
+        let mut safe_args = Vec::new();
+        let mut skip_next = false;
+        for arg in &self.extra_args {
+            if skip_next {
+                skip_next = false;
+                continue;
+            }
+            let lower = arg.to_ascii_lowercase();
+            let flag_is_secret = lower.contains("api-key")
+                || lower.contains("api_key")
+                || lower.contains("token")
+                || lower.contains("secret")
+                || lower.contains("password");
+            if flag_is_secret {
+                if !arg.contains('=') {
+                    skip_next = true;
+                }
+                continue;
+            }
+            safe_args.push(arg.clone());
+        }
+        Self {
+            binary_path: None,
+            home_dir: None,
+            extra_args: safe_args,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
@@ -144,6 +217,9 @@ pub struct Profile {
     /// 多官方账号元信息（None 等价于 Default 本机默认槽位）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub official_ref: Option<crate::official_accounts::OfficialAccountRef>,
+    /// 单条连接运行环境覆盖（自定义程序路径 / 配置目录 / 启动参数）
+    #[serde(default, skip_serializing_if = "RuntimeOverrides::is_empty")]
+    pub runtime_overrides: RuntimeOverrides,
 }
 
 impl Profile {
@@ -362,6 +438,9 @@ pub struct Binding {
     /// 多官方账号元信息（None 等价于本机默认官方槽位）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub official_ref: Option<crate::official_accounts::OfficialAccountRef>,
+    /// 单条连接运行环境覆盖（自定义程序路径 / 配置目录 / 启动参数）
+    #[serde(default, skip_serializing_if = "RuntimeOverrides::is_empty")]
+    pub runtime_overrides: RuntimeOverrides,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -417,6 +496,8 @@ pub struct BindingInput {
     pub role_models: RoleModels,
     #[serde(default)]
     pub extra_env: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub runtime_overrides: RuntimeOverrides,
 }
 
 #[derive(Debug, Deserialize)]
@@ -446,6 +527,9 @@ pub struct ProfileInput {
     /// 绑定保存时对照的网关内容版本；不匹配则拒绝，避免旧表单覆盖共享网关。
     #[serde(default)]
     pub expected_gateway_revision: Option<String>,
+    /// 运行环境覆盖；None = 保留原值（兼容旧调用方）
+    #[serde(default)]
+    pub runtime_overrides: Option<RuntimeOverrides>,
 }
 
 /// keys.json 里系统访问令牌的键：网关 id + `#wallet`（UUID 不含 #，不与推理密钥撞）
@@ -804,6 +888,7 @@ impl ProfileStore {
                 extra_env: input.extra_env,
                 last_used_at: None,
                 official_ref: None,
+                runtime_overrides: input.runtime_overrides.unwrap_or_default().normalized(),
             };
             let profile = crate::gateway_store::materialize(&binding, None, None);
             crate::profile_validation::validate_profile_fields(&profile)?;
@@ -865,6 +950,7 @@ impl ProfileStore {
             extra_env: input.extra_env.clone(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: input.runtime_overrides.unwrap_or_default().normalized(),
         };
         let mut profile = crate::gateway_store::materialize(&binding, Some(&gateway), None);
         profile.has_key = gateway.key_hint.is_some();
@@ -936,6 +1022,7 @@ impl ProfileStore {
             extra_env: src.extra_env.clone(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: src.runtime_overrides.clone(),
         };
         let mut copy = crate::gateway_store::materialize(&binding, Some(&gw), None);
         copy.has_key = pending_key.is_some();
@@ -1003,6 +1090,7 @@ impl ProfileStore {
             extra_env: src.extra_env.clone(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: src.runtime_overrides.clone(),
         };
         if has_duplicate_binding(&bindings, None, &binding) {
             return Err("该 Agent 已经有相同模型选择的绑定".into());
@@ -1060,6 +1148,9 @@ impl ProfileStore {
             }
         }
         bindings[idx].extra_env = input.extra_env.clone();
+        if let Some(ro) = input.runtime_overrides.clone() {
+            bindings[idx].runtime_overrides = ro.normalized();
+        }
         let gateways = crate::gateway_store::load_gateways()?;
         if bindings[idx].kind == BindingKind::Official {
             if input.account_type != AccountType::Official {
@@ -1164,6 +1255,7 @@ impl ProfileStore {
             extra_env: Default::default(),
             last_used_at: None,
             official_ref: Some(official_ref),
+            runtime_overrides: Default::default(),
         };
         let profile = crate::gateway_store::materialize(&binding, None, None);
         crate::profile_validation::validate_profile_fields(&profile)?;
@@ -1447,6 +1539,7 @@ impl ProfileStore {
                 request_policy: RequestPolicy::default(),
                 api_key: None,
                 expected_gateway_revision: None,
+                runtime_overrides: Some(input.runtime_overrides),
             });
         }
         let gid = input.gateway_id.clone().ok_or("请选择网关")?;
@@ -1464,6 +1557,7 @@ impl ProfileStore {
             extra_env: input.extra_env.clone(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: input.runtime_overrides.normalized(),
         };
         let mut bindings = crate::gateway_store::load_bindings()?;
         if has_duplicate_binding(&bindings, None, &binding) {
@@ -2152,6 +2246,7 @@ pub fn import_profiles(
             request_policy: p.request_policy,
             api_key: None,
             expected_gateway_revision: None,
+            runtime_overrides: Some(p.runtime_overrides),
         })?;
         added += 1;
     }
@@ -2207,6 +2302,8 @@ struct BindingExportV2 {
     #[serde(default, skip_serializing_if = "RoleModels::is_empty")]
     role_models: RoleModels,
     extra_env: std::collections::HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "RuntimeOverrides::is_empty")]
+    runtime_overrides: RuntimeOverrides,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2280,6 +2377,7 @@ fn build_export_v2(
                 models: b.models.clone(),
                 role_models: b.role_models.clone(),
                 extra_env: extra_env_for_export(&b.extra_env),
+                runtime_overrides: b.runtime_overrides.for_export(),
             })
         })
         .collect();
@@ -2474,6 +2572,7 @@ fn apply_import_v2(
             extra_env: b.extra_env.clone(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: b.runtime_overrides.clone().normalized(),
         };
         if has_duplicate_binding(bindings, None, &binding) {
             skipped.push(format!(
@@ -3040,6 +3139,7 @@ mod tests {
             model_sync_note: None,
             provider_override: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         };
         // 同族可行：anthropic → qwen 取 anthropic；openai 源保留源协议取值
         assert_eq!(
@@ -3139,6 +3239,7 @@ mod tests {
             model_sync_note: None,
             provider_override: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         };
         assert_eq!(p.provider_name(), crate::provider_id::provider_id(gid));
         p.apply_session_provider(Some("ccode"));
@@ -3208,6 +3309,7 @@ mod tests {
             extra_env: Default::default(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         }
     }
 
@@ -3309,6 +3411,7 @@ mod tests {
                     .iter()
                     .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
                     .collect(),
+                runtime_overrides: Default::default(),
             }
         };
         let doc = ConfigExportV2 {
@@ -3442,6 +3545,7 @@ mod tests {
                     e.insert("HTTPS_PROXY".into(), "http://127.0.0.1:7890".into());
                     e
                 },
+                runtime_overrides: Default::default(),
             }],
         };
         let res = apply_import_v2(incoming, &mut gateways, &mut bindings, &mut live_keys);
@@ -3718,6 +3822,7 @@ mod tests {
             models: vec![],
             role_models: Default::default(),
             extra_env: Default::default(),
+            runtime_overrides: Default::default(),
         };
         let profile = store.bind_gateway(binding_input).unwrap();
         // slot_missing=false (anthropic slot is set), no key needed (no_auth=true)

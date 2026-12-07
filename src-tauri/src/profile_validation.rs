@@ -1231,6 +1231,7 @@ pub async fn probe_gateway_slot(
         extra_env: Default::default(),
         last_used_at: None,
         official_ref: None,
+        runtime_overrides: Default::default(),
     };
     let mut profile = crate::gateway_store::materialize(&binding, Some(&gw), model.as_deref());
     profile.has_key = draft_key.is_some() || gw.key_hint.is_some();
@@ -1971,6 +1972,7 @@ mod tests {
             model_sync_note: None,
             provider_override: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         }
     }
 

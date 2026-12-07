@@ -98,6 +98,15 @@ fn env_preview_source(name: &str, profile: &Profile) -> &'static str {
     if profile.extra_env.contains_key(name) {
         return "附加环境变量";
     }
+    if profile
+        .runtime_overrides
+        .home_dir
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        && config_dir_env_for_agent(&profile.agent) == Some(name)
+    {
+        return "自定义配置目录";
+    }
     match name {
         // apply_request_policy_env 与各臂策略注入的键全集
         "CLAUDE_CODE_EXTRA_BODY"
@@ -276,6 +285,32 @@ pub(crate) fn launch_plan_preview(
                 .into(),
         );
     }
+    if let Some(custom_bin) = profile
+        .runtime_overrides
+        .binary_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        notes.push(format!("已指定自定义程序路径：{custom_bin}"));
+    }
+    if let Some(custom_home) = profile
+        .runtime_overrides
+        .home_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(var) = config_dir_env_for_agent(&profile.agent) {
+            notes.push(format!("已指定自定义配置目录：{var}={custom_home}"));
+        }
+    }
+    if !profile.runtime_overrides.extra_args.is_empty() {
+        notes.push(format!(
+            "附加启动参数：{}",
+            profile.runtime_overrides.extra_args.join(" ")
+        ));
+    }
     let args = plan
         .args
         .into_iter()
@@ -291,7 +326,8 @@ pub(crate) fn launch_plan_preview(
         .collect();
     Ok(LaunchPlanPreviewDto {
         agent: profile.agent.clone(),
-        binary: resolve_binary(binary_for(&profile.agent).unwrap_or(""))
+        binary: resolve_profile_binary(&profile)
+            .ok()
             .map(|p| p.to_string_lossy().into_owned()),
         args,
         env,
@@ -301,6 +337,101 @@ pub(crate) fn launch_plan_preview(
         overlays,
         notes,
     })
+}
+
+/// 各家已实证支持的配置目录搬迁环境变量名（详见 agent_specs.rs / agent-integration-matrix.md）
+pub fn config_dir_env_for_agent(agent: &str) -> Option<&'static str> {
+    match agent {
+        "claude-code" => Some("CLAUDE_CONFIG_DIR"),
+        "codex" => Some("CODEX_HOME"),
+        "gemini" => Some("GEMINI_CLI_HOME"),
+        "qwen" => Some("QWEN_HOME"),
+        "opencode" => Some("OPENCODE_CONFIG_DIR"),
+        "kimi" => Some("KIMI_CODE_HOME"),
+        "codebuddy" => Some("CODEBUDDY_CONFIG_DIR"),
+        "grok" => Some("GROK_HOME"),
+        _ => None,
+    }
+}
+
+/// 展开路径开头的 `~`（`~`、`~/...`、`~\...`）；其余原样返回
+pub fn expand_user_path(raw: &str) -> std::path::PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        if let Some(h) = crate::dirs::home_dir() {
+            return h;
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        if let Some(h) = crate::dirs::home_dir() {
+            return h.join(rest);
+        }
+    }
+    std::path::PathBuf::from(trimmed)
+}
+
+/// 按 Profile 的自定义程序路径或默认规则解析 CLI 二进制路径。
+/// 当用户显式填了自定义程序路径但找不到时，明确报错不悄悄回落默认程序。
+pub fn resolve_profile_binary(profile: &Profile) -> Result<std::path::PathBuf, String> {
+    if let Some(custom) = profile
+        .runtime_overrides
+        .binary_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let looks_like_path = custom.starts_with('~')
+            || custom.contains('/')
+            || custom.contains('\\')
+            || std::path::Path::new(custom).is_absolute();
+        if looks_like_path {
+            let expanded = expand_user_path(custom);
+            if expanded.is_file() {
+                return Ok(expanded);
+            }
+            #[cfg(windows)]
+            if expanded.extension().is_none() {
+                for ext in ["exe", "cmd", "bat"] {
+                    let cand = expanded.with_extension(ext);
+                    if cand.is_file() {
+                        return Ok(cand);
+                    }
+                }
+            }
+            return Err(format!(
+                "自定义的程序路径不存在或不是可执行文件：{custom}"
+            ));
+        }
+        return resolve_binary(custom)
+            .ok_or_else(|| format!("未找到自定义的程序「{custom}」（PATH 与常见安装目录均无）"));
+    }
+    let binary = binary_for(&profile.agent)
+        .ok_or_else(|| format!("未知 agent: {}", profile.agent))?;
+    resolve_binary(binary)
+        .ok_or_else(|| format!("未找到 {binary}（PATH 与常见安装目录均无）"))
+}
+
+/// 应用单条连接的运行环境高级覆盖（自定义配置目录环境变量 + 附加启动参数）。
+/// 在 `profile.extra_env` 之前注入配置目录，保留 `extra_env` 的最高覆盖权。
+fn apply_runtime_overrides(plan: &mut LaunchPlan, profile: &Profile) {
+    if let Some(raw_dir) = profile
+        .runtime_overrides
+        .home_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(var) = config_dir_env_for_agent(&profile.agent) {
+            let expanded = expand_user_path(raw_dir).to_string_lossy().into_owned();
+            plan.env.push((var.to_string(), expanded));
+        }
+    }
+    for arg in &profile.runtime_overrides.extra_args {
+        let trimmed = arg.trim();
+        if !trimmed.is_empty() {
+            plan.args.push(trimmed.to_string());
+        }
+    }
 }
 
 /// 解析 CLI 二进制的绝对路径：先 which（继承进程 PATH），miss 时按平台查常见
@@ -2259,6 +2390,7 @@ pub fn launch_plan(
             &profile.extra_env,
         );
         plan.env.extend(shared_env());
+        apply_runtime_overrides(&mut plan, profile);
         // extra_env 依旧最后注入（用户显式覆盖的逃生口，与 api 模式一致；被 env_remove 接管的空代理键不再塞入）
         for (k, v) in &profile.extra_env {
             if plan.env_remove.iter().any(|r| r == k) {
@@ -2774,8 +2906,9 @@ pub fn launch_plan(
     {
         plan.env.push(("OPENTUI_NOTIFICATION_PROTOCOL".into(), "osc777".into()));
     }
-    // 共用环境变量（设置里）在前，连接自己的附加环境变量在后覆盖
+    // 共用环境变量（设置里）在前，单条连接运行环境覆盖其次，附加环境变量在最后覆盖
     plan.env.extend(shared_env());
+    apply_runtime_overrides(&mut plan, profile);
     // 附加环境变量放在最后：CommandBuilder 重复 env 后者生效，用户可借此覆盖 adapter 内置值
     for (k, v) in &profile.extra_env {
         plan.env.push((k.clone(), v.clone()));

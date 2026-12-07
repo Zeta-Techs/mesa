@@ -35,6 +35,7 @@ fn bind(id: &str, agent: &str, gid: Option<&str>, kind: BindingKind) -> Binding 
         extra_env: Default::default(),
         last_used_at: None,
         official_ref: None,
+        runtime_overrides: Default::default(),
     }
 }
 

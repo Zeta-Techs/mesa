@@ -425,6 +425,7 @@ pub fn restore_merged_bindings(
             extra_env: e.extra_env.clone(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         });
         restored += 1;
     }
@@ -559,6 +560,7 @@ pub fn materialize(
         model_sync_note,
         provider_override: None,
         official_ref: binding.official_ref.clone(),
+        runtime_overrides: binding.runtime_overrides.clone(),
     }
 }
 
@@ -768,6 +770,7 @@ pub fn migrate_from_profiles(
                 extra_env: p.extra_env,
                 last_used_at: p.last_used_at,
                 official_ref: p.official_ref,
+                runtime_overrides: p.runtime_overrides,
             });
         } else {
             api.push(p);
@@ -902,6 +905,7 @@ pub fn migrate_from_profiles(
                     extra_env: kept.extra_env.clone(),
                     last_used_at: kept.last_used_at.clone(),
                     official_ref: None,
+                    runtime_overrides: kept.runtime_overrides.clone(),
                 });
             }
 
@@ -992,6 +996,7 @@ mod tests {
             model_sync_note: None,
             provider_override: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         }
     }
 
@@ -1302,6 +1307,7 @@ mod tests {
             extra_env: HashMap::new(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         }];
         let (n, copies) = restore_merged_bindings(&journal, &mut gateways, &mut bindings);
         assert_eq!(n, 1);
@@ -1363,6 +1369,7 @@ mod tests {
             extra_env: HashMap::new(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         }];
         let (n, copies) = restore_merged_bindings(&journal, &mut gateways, &mut bindings);
         assert_eq!(n, 1);
@@ -1434,6 +1441,7 @@ mod tests {
             extra_env: HashMap::new(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         };
         let first = materialize(&b, Some(&gw), None);
         assert_eq!(first.name, "test");
@@ -1490,6 +1498,7 @@ mod tests {
             extra_env: HashMap::new(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         };
         assert_eq!(
             materialize(&mk("gemini"), Some(&gw), None).base_url.as_deref(),
@@ -1564,6 +1573,7 @@ mod tests {
             extra_env: HashMap::new(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         };
         let profile = materialize(&b, Some(&gw), None);
         assert!(profile.request_policy.reasoning_effort.is_none());
@@ -1769,6 +1779,7 @@ mod tests {
             extra_env: Default::default(),
             last_used_at: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         };
         assert_eq!(
             connection_state(&binding("model-a"), Some(&gw), false, true, false).0,

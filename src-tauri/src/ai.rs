@@ -1231,10 +1231,9 @@ pub(crate) fn ai_prompt_impl_full(
     if profile.agent == "agy" && !user_directed_agy {
         return Err("Antigravity CLI 每次无头调用都会写入会话记录，暂不用于后台标题/翻译；请在设置「内置 AI 功能」改选其他 CLI".into());
     }
-    let binary = agents::binary_for(&profile.agent)
+    let _ = agents::binary_for(&profile.agent)
         .ok_or_else(|| format!("profile 所属 agent 不支持无头调用: {}", profile.agent))?;
-    let binary_path = agents::resolve_binary(binary)
-        .ok_or_else(|| format!("未找到 {binary}（PATH 与常见安装目录均无）"))?;
+    let binary_path = agents::resolve_profile_binary(&profile)?;
     // 密钥只在调用瞬间读出注入子进程，与终端启动同一约束
     let key = profiles::get_key_for_profile(&profile)?;
     agents::ensure_launch_credentials(&profile, key.as_deref())?;
@@ -1714,10 +1713,9 @@ pub(crate) fn ai_inspect_readonly(
             args.extend(["--resume".to_string(), sid, "--fork-session".into()]);
         }
     }
-    let binary = agents::binary_for(&profile.agent)
+    let _ = agents::binary_for(&profile.agent)
         .ok_or_else(|| format!("profile 所属 agent 不支持无头调用: {}", profile.agent))?;
-    let binary_path = agents::resolve_binary(binary)
-        .ok_or_else(|| format!("未找到 {binary}（PATH 与常见安装目录均无）"))?;
+    let binary_path = agents::resolve_profile_binary(&profile)?;
     let key = profiles::get_key_for_profile(&profile)?;
     agents::ensure_launch_credentials(&profile, key.as_deref())?;
     let mut profile = profile;
@@ -3207,10 +3205,9 @@ pub(crate) fn ai_assistant_agent(
             }
         }
     }
-    let binary = agents::binary_for(&profile.agent)
+    let _ = agents::binary_for(&profile.agent)
         .ok_or_else(|| format!("profile 所属 agent 不支持无头调用: {}", profile.agent))?;
-    let binary_path = agents::resolve_binary(binary)
-        .ok_or_else(|| format!("未找到 {binary}（PATH 与常见安装目录均无）"))?;
+    let binary_path = agents::resolve_profile_binary(&profile)?;
     let key = profiles::get_key_for_profile(&profile)?;
     agents::ensure_launch_credentials(&profile, key.as_deref())?;
     let mut profile = profile;
@@ -3449,10 +3446,9 @@ pub(crate) fn build_headless_command_granted(
     write: bool,
     grant: Option<&crate::grant::Grant>,
 ) -> Result<HeadlessCommand, String> {
-    let binary = agents::binary_for(&profile.agent)
+    let _ = agents::binary_for(&profile.agent)
         .ok_or_else(|| format!("profile 所属 agent 不支持无头调用: {}", profile.agent))?;
-    let binary_path = agents::resolve_binary(binary)
-        .ok_or_else(|| format!("未找到 {binary}（PATH 与常见安装目录均无）"))?;
+    let binary_path = agents::resolve_profile_binary(&profile)?;
     let key = profiles::get_key_for_profile(&profile)?;
     agents::ensure_launch_credentials(&profile, key.as_deref())?;
     let mut profile = profile.clone();
@@ -5298,6 +5294,7 @@ mod tests {
             model_sync_note: None,
             provider_override: None,
             official_ref: None,
+            runtime_overrides: Default::default(),
         }
     }
 

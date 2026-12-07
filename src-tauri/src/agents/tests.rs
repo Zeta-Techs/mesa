@@ -39,6 +39,7 @@ fn profile(agent: &str, base_url: Option<&str>) -> Profile {
         model_sync_note: None,
         provider_override: None,
         official_ref: None,
+        runtime_overrides: Default::default(),
     }
 }
 
@@ -4631,4 +4632,55 @@ fn agy_official_model_mapping_and_helper_launch_formatting() {
     assert_eq!(fa_off, Some(false));
     assert_eq!(eff_eq.as_deref(), Some("low"));
     assert_eq!(pass_off, vec!["--conversation", "conv-1"]);
+}
+
+#[test]
+fn runtime_overrides_apply_home_dir_and_extra_args_and_fail_loud_on_missing_binary() {
+    let mut p = profile("codex", Some("https://relay.example.com/v1"));
+    p.runtime_overrides = crate::profiles::RuntimeOverrides {
+        binary_path: Some("/nonexistent/mesa-test-codex-bin".into()),
+        home_dir: Some("~/custom-codex-home".into()),
+        extra_args: vec!["--sandbox".into(), "workspace-write".into()],
+    };
+    let err = resolve_profile_binary(&p).unwrap_err();
+    assert!(err.contains("自定义的程序路径不存在"), "unexpected err: {err}");
+
+    let plan = launch_plan(&p, Some("sk-test".into()), Some("gpt-5")).unwrap();
+    let codex_home = plan
+        .env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "CODEX_HOME")
+        .map(|(_, v)| v.as_str());
+    assert!(codex_home.is_some_and(|v| v.ends_with("custom-codex-home")));
+    assert!(plan.args.ends_with(&["--sandbox".to_string(), "workspace-write".to_string()]));
+
+    // extra_env 仍保留最高覆盖权
+    p.extra_env.insert("CODEX_HOME".into(), "/override/codex".into());
+    let plan2 = launch_plan(&p, Some("sk-test".into()), Some("gpt-5")).unwrap();
+    let last_home = plan2
+        .env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "CODEX_HOME")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(last_home, Some("/override/codex"));
+
+    // 导出自动剥离本机路径与敏感参数
+    let exp = crate::profiles::RuntimeOverrides {
+        binary_path: Some("/usr/local/bin/codex".into()),
+        home_dir: Some("/Users/me/.codex-alt".into()),
+        extra_args: vec![
+            "--verbose".into(),
+            "--api-key".into(),
+            "sk-secret".into(),
+            "--token=abc".into(),
+            "--sandbox".into(),
+            "read-only".into(),
+        ],
+    }
+    .for_export();
+    assert!(exp.binary_path.is_none());
+    assert!(exp.home_dir.is_none());
+    assert_eq!(exp.extra_args, vec!["--verbose", "--sandbox", "read-only"]);
 }

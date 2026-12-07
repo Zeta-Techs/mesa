@@ -446,6 +446,20 @@ fn resolve_login_env(
                         env.insert(k, v);
                     }
                 }
+                if let Some(raw_home) = profile
+                    .runtime_overrides
+                    .home_dir
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    if let Some(var) = crate::agents::config_dir_env_for_agent(agent) {
+                        let expanded = crate::agents::expand_user_path(raw_home)
+                            .to_string_lossy()
+                            .into_owned();
+                        env.insert(var.to_string(), expanded);
+                    }
+                }
                 for (k, v) in profile.extra_env {
                     env.insert(k, v);
                 }
@@ -481,8 +495,25 @@ fn start_login_blocking(
 
     let spec = crate::agent_specs::agent_spec(&agent)
         .ok_or_else(|| format!("未知 Agent: {agent}"))?;
-    let bin = crate::agents::resolve_binary(spec.binary)
-        .ok_or_else(|| format!("未找到 {} 可执行程序（{}），请先安装", spec.display_name, spec.binary))?;
+    let bin = if let Some(bid) = binding_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Ok(store) = crate::profiles::ProfileStore::new() {
+            if let Ok(p) = store.get(bid) {
+                crate::agents::resolve_profile_binary(&p)?
+            } else {
+                crate::agents::resolve_binary(spec.binary).ok_or_else(|| {
+                    format!("未找到 {} 可执行程序（{}），请先安装", spec.display_name, spec.binary)
+                })?
+            }
+        } else {
+            crate::agents::resolve_binary(spec.binary).ok_or_else(|| {
+                format!("未找到 {} 可执行程序（{}），请先安装", spec.display_name, spec.binary)
+            })?
+        }
+    } else {
+        crate::agents::resolve_binary(spec.binary).ok_or_else(|| {
+            format!("未找到 {} 可执行程序（{}），请先安装", spec.display_name, spec.binary)
+        })?
+    };
 
     cancel_matching(&agent, binding_id.as_deref());
     let (extra_env, purge_env) = resolve_login_env(&agent, binding_id.as_deref())?;

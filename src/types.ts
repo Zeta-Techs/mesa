@@ -34,6 +34,15 @@ export interface VersionComparison {
   afterPath: string | null;
 }
 
+export interface RuntimeOverrides {
+  /** 自定义可执行文件路径（留空自动探测） */
+  binaryPath?: string;
+  /** 自定义配置目录（按各家官方搬迁环境变量注入，如 CODEX_HOME / CLAUDE_CONFIG_DIR） */
+  homeDir?: string;
+  /** 附加 CLI 启动参数 */
+  extraArgs?: string[];
+}
+
 export interface Profile {
   id: string;
   agent: string;
@@ -69,6 +78,8 @@ export interface Profile {
   modelSyncNote?: string | null;
   /** 多官方账号元信息（缺省或 mode="default" = 本机默认 CLI 槽位） */
   officialRef?: OfficialAccountRef | null;
+  /** 单条连接运行环境覆盖（自定义程序路径 / 配置目录 / 启动参数） */
+  runtimeOverrides?: RuntimeOverrides;
 }
 
 export type OfficialAccountMode = "default" | "isolatedDir";
@@ -313,6 +324,7 @@ export interface BindingInput {
   models: string[];
   roleModels?: RoleModels;
   extraEnv: Record<string, string>;
+  runtimeOverrides?: RuntimeOverrides;
 }
 
 export interface ProfileInput {
@@ -331,6 +343,7 @@ export interface ProfileInput {
   /** 明文密钥，仅保存时提交；编辑时留空表示不修改 */
   apiKey: string | null;
   expectedGatewayRevision?: string | null;
+  runtimeOverrides?: RuntimeOverrides;
 }
 
 /** 请求级策略声明。仅在对应 Agent/协议支持时才会实际生效。 */

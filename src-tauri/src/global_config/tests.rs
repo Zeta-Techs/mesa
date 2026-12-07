@@ -72,6 +72,7 @@ fn profile(agent: &str) -> Profile {
         model_sync_note: None,
         provider_override: None,
         official_ref: None,
+        runtime_overrides: Default::default(),
     }
 }
 

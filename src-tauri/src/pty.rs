@@ -1162,9 +1162,7 @@ fn pty_spawn_sync(
         return Err("这个网关还没配该协议的端点，请先在网关库补槽".into());
     }
     profile.apply_session_provider(resume_provider.as_deref());
-    let binary = agents::binary_for(&agent_id).ok_or_else(|| format!("未知 agent: {agent_id}"))?;
-    let binary_path = agents::resolve_binary(binary)
-        .ok_or_else(|| format!("未找到 {binary}（PATH 与常见安装目录均无）"))?;
+    let binary_path = agents::resolve_profile_binary(&profile)?;
     // 密钥只在启动瞬间从 keys.json 读出，注入子进程环境后即丢弃；keys.json 损坏时报错阻断启动
     let key = profiles::get_key_for_profile(&profile)?;
     agents::ensure_launch_credentials(&profile, key.as_deref())?;
