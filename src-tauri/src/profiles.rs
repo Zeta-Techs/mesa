@@ -402,6 +402,12 @@ pub struct GatewayCompat {
     /// 不发思考参数：不收 thinking 字段的中转。Claude `CLAUDE_CODE_DISABLE_THINKING=1`
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_thinking: bool,
+    /// 通用余额查询模式：None = 仅内置已知站自动查；Some("newapi") = 任意 New API / One API 兼容中转；Some("http") = 自定义 HTTP JSON 端点
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance_mode: Option<String>,
+    /// 当 balance_mode == "http" 时的余额查询 GET URL
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance_url: Option<String>,
 }
 
 impl GatewayCompat {

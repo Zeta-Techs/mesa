@@ -3454,6 +3454,9 @@ pub(crate) fn build_headless_command_granted(
     let mut profile = profile.clone();
     let selected = pick_listed_model(&profile.models, model);
     crate::combo::apply_to_profile(&mut profile, selected.as_deref());
+    if let Some(reason) = crate::gateway_balance::check_spend_guard(&profile) {
+        return Err(reason);
+    }
     agents::validate_launch_compatibility(&profile, selected.as_deref())?;
     let mut plan = agents::launch_plan(&profile, key, selected.as_deref())?;
     plan.args

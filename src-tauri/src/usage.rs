@@ -2227,6 +2227,42 @@ pub(crate) fn session_cost_priced(agent: &str, session_id: &str) -> Option<f64> 
     (u.priced && u.cost_usd > 0.0).then_some(u.cost_usd)
 }
 
+/// 读取今日（本地自然日）已入库的非官方 API 估算总花费（美元），供防超额保护快速校验（不触发全量重扫）
+pub(crate) fn today_api_cost_usd() -> f64 {
+    let Ok(conn) = usage_db() else { return 0.0 };
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let pricing_path = crate::dirs::config_dir().map(|d| d.join("ccode").join("pricing.json"));
+    let chain = load_pricing(pricing_path.as_deref());
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT model, SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(cache_write_1h)
+         FROM usage_daily WHERE day = ?1 AND official = 0 GROUP BY model",
+    ) else {
+        return 0.0;
+    };
+    let Ok(rows) = stmt.query_map([&today], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            TokenAcc {
+                input: row.get::<_, i64>(1)?.max(0) as u64,
+                output: row.get::<_, i64>(2)?.max(0) as u64,
+                cache_read: row.get::<_, i64>(3)?.max(0) as u64,
+                cache_write: row.get::<_, i64>(4)?.max(0) as u64,
+                cache_write_1h: row.get::<_, i64>(5)?.max(0) as u64,
+            },
+        ))
+    }) else {
+        return 0.0;
+    };
+    let mut total = 0.0;
+    for item in rows.flatten() {
+        let (model, acc) = item;
+        if let Some(price) = full_price_of(&model, &chain) {
+            total += cost_of(&acc, price);
+        }
+    }
+    total
+}
+
 /// 一次不落盘调用的花费（项目助手每条回答下面写，2026-11-04）：同统计页口径（用户 pricing.json > 公共库 > 内置），
 /// 有一个模型查不到价就返回 None（不报半个数）
 pub(crate) fn events_cost_usd(events: &[UsageEvent]) -> Option<f64> {

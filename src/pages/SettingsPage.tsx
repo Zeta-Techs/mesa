@@ -1767,6 +1767,7 @@ export default function SettingsPage({
   const [customFont, setCustomFont] = useState("");
   const [scrollback, setScrollback] = useState("");
   const [rate, setRate] = useState("");
+  const [dailySpendGuard, setDailySpendGuard] = useState("");
   const [outboundProxy, setOutboundProxy] = useState("");
   const [sharedEnvText, setSharedEnvText] = useState("");
   const [customDraft, setCustomDraft] = useState<CustomThemeSeeds | null>(null);
@@ -2022,6 +2023,13 @@ export default function SettingsPage({
         setFontSize(String(settings.terminalFontSize));
       if (!dirty.has("scrollback")) setScrollback(String(settings.scrollback));
       if (!dirty.has("rate")) setRate(String(settings.rateUsdCny));
+      if (!dirty.has("dailySpendGuard")) {
+        setDailySpendGuard(
+          settings.dailySpendGuardUsd && settings.dailySpendGuardUsd > 0
+            ? String(settings.dailySpendGuardUsd)
+            : "",
+        );
+      }
       if (!dirty.has("outboundProxy"))
         setOutboundProxy(settings.outboundProxy ?? "");
       if (!dirty.has("sharedEnv"))
@@ -3657,6 +3665,56 @@ export default function SettingsPage({
               draftDirty.current.delete("rate");
               commitNumber(rate, 0, 100, (n) => patch({ rateUsdCny: n }));
             }}
+          />
+        </Row>
+
+        <Row
+          label="每日花费安全上限（美元）"
+          hint="今日估算 API 花费达到该值后，启动新对话或定时任务前拦下提醒；留空或填 0 表示不限制"
+        >
+          <input
+            type="number"
+            step={0.5}
+            min={0}
+            placeholder="不限"
+            className={`${fieldFixed} w-24`}
+            value={dailySpendGuard}
+            onChange={(e) => {
+              draftDirty.current.add("dailySpendGuard");
+              setDailySpendGuard(e.target.value);
+            }}
+            onBlur={() => {
+              draftDirty.current.delete("dailySpendGuard");
+              const trimmed = dailySpendGuard.trim();
+              if (!trimmed || Number(trimmed) <= 0) {
+                setDailySpendGuard("");
+                void patch({ dailySpendGuardUsd: 0 });
+              } else {
+                commitNumber(trimmed, 0, 100000, (n) => patch({ dailySpendGuardUsd: n }));
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              draftDirty.current.delete("dailySpendGuard");
+              const trimmed = dailySpendGuard.trim();
+              if (!trimmed || Number(trimmed) <= 0) {
+                setDailySpendGuard("");
+                void patch({ dailySpendGuardUsd: 0 });
+              } else {
+                commitNumber(trimmed, 0, 100000, (n) => patch({ dailySpendGuardUsd: n }));
+              }
+            }}
+          />
+        </Row>
+
+        <Row
+          label="撞超额扣费前自动拦截"
+          hint="开启后：检测到官方订阅窗口已满（≥99.5%）或中转钱包余额见底（≤0）时，启动前拦下提醒"
+        >
+          <Toggle
+            label="撞超额扣费前自动拦截"
+            checked={Boolean(settings?.stopBeforePaidOverage)}
+            onChange={(checked) => patch({ stopBeforePaidOverage: checked })}
           />
         </Row>
 

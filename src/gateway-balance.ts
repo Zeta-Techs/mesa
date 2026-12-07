@@ -27,7 +27,16 @@ export function gatewayHasWallet(gateway: {
         cursor?: string | null;
       }
     | null;
+  compat?: {
+    balanceMode?: string | null;
+    balanceUrl?: string | null;
+  } | null;
 }): boolean {
+  const mode = gateway.compat?.balanceMode?.trim();
+  if (mode === "http") {
+    const u = gateway.compat?.balanceUrl?.trim() ?? "";
+    return u.startsWith("https://") || u.startsWith("http://");
+  }
   const urls = [
     gateway.slots?.anthropic ?? null,
     gateway.slots?.openai ?? null,
@@ -35,6 +44,12 @@ export function gatewayHasWallet(gateway: {
     gateway.slots?.gemini ?? null,
     gateway.slots?.cursor ?? null,
   ];
+  if (mode === "newapi") {
+    return urls.some((u) => {
+      const s = u?.trim() ?? "";
+      return s.startsWith("https://") || s.startsWith("http://");
+    });
+  }
   return urls.some((u) => {
     if (!u) return false;
     return walletHostMatches(endpointHost(u));
@@ -43,14 +58,18 @@ export function gatewayHasWallet(gateway: {
 
 export function walletKindLabel(kind: string): string {
   if (kind === "newapi") return "New API";
+  if (kind === "http") return "自定义 HTTP";
   return kind;
 }
 
 /**
- * 大数字上方的说明：钱包来源写「当前可用余额」，密钥来源写「密钥额度」
+ * 大数字上方的说明：钱包来源写「当前可用余额」，密钥来源写「密钥额度」，自定义 HTTP 写「接口余额」
  */
 export function walletAmountCaption(source: string): string {
-  return source === "wallet" ? "当前可用余额" : source === "token" ? "密钥额度" : "余额";
+  if (source === "wallet") return "当前可用余额";
+  if (source === "token") return "密钥额度";
+  if (source === "http") return "接口余额";
+  return "余额";
 }
 
 /**
@@ -104,10 +123,11 @@ export function walletKeyAmountLine(
     : `${formatBalanceAmount(used, currency)} / ${formatBalanceAmount(total, currency)}`;
 }
 
-/** 站点币种金额：CNY → ¥、USD → $、TOKENS → 整数 + tokens；不走用量页汇率。 */
+/** 站点币种金额：CNY → ¥、USD → $、TOKENS → 整数 + tokens、PCT → 剩余百分比；不走用量页汇率。 */
 export function formatBalanceAmount(value: number, currency: string): string {
   if (!Number.isFinite(value)) return "—";
   if (currency === "TOKENS") return `${Math.round(value).toLocaleString("en-US")} tokens`;
+  if (currency === "PCT") return `${Math.round(value)}%`;
   const symbol = currency === "CNY" ? "¥" : "$";
   return value < 0 ? `-${symbol}${groupedMoney(-value)}` : `${symbol}${groupedMoney(value)}`;
 }
@@ -115,6 +135,7 @@ export function formatBalanceAmount(value: number, currency: string): string {
 /** 隐藏额度时的占位，保留币种符号。 */
 export function formatBalanceAmountMasked(currency: string): string {
   if (currency === "TOKENS") return "•••";
+  if (currency === "PCT") return "••%";
   return `${currency === "CNY" ? "¥" : "$"}•••`;
 }
 

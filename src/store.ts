@@ -126,6 +126,10 @@ export interface AppSettings {
   terminalPalette?: string; // "auto"/缺省 = 跟随主题；其余为四套深色 + 四套配对浅色，见 terminal-palettes.ts
   scrollback: number;
   rateUsdCny: number;
+  /** 每日 API 估算花费安全上限（美元）；未设或 0 表示关闭 */
+  dailySpendGuardUsd?: number | null;
+  /** 订阅窗口已满或钱包余额见底前自动拦截启动，防静默触发超额计费 */
+  stopBeforePaidOverage?: boolean;
   brewMirror: boolean;
   /** 长任务 OS 通知：注意力跃迁且窗口未聚焦时发系统通知（默认开） */
   notificationsEnabled: boolean;

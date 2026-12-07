@@ -1637,6 +1637,7 @@ fn gateway_compat_reaches_claude_overlay_and_codex_provider() {
         timeout_secs: Some(600),
         no_experimental_betas: true,
         no_thinking: false,
+        ..Default::default()
     };
     tests::TEST_CLAUDE_USER_KEYS.with(|k| *k.borrow_mut() = vec!["CLAUDE_CODE_DISABLE_THINKING".into()]);
     let plan = launch_plan(&p, Some("sk".into()), Some("m1")).unwrap();

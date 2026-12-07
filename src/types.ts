@@ -241,6 +241,10 @@ export interface GatewayCompat {
   noExperimentalBetas?: boolean;
   /** 不发思考参数：Claude CLAUDE_CODE_DISABLE_THINKING */
   noThinking?: boolean;
+  /** 通用余额查询模式：null/缺省 = 仅内置白名单自动查；"newapi" = 任意 New API / One API 兼容站点；"http" = 自定义 HTTP JSON 接口 */
+  balanceMode?: "newapi" | "http" | null;
+  /** 自定义 HTTP 余额接口 GET URL（balanceMode === "http" 时生效） */
+  balanceUrl?: string | null;
 }
 
 export interface GlobalDriftDto {

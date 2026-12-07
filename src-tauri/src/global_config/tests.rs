@@ -323,7 +323,7 @@ fn codex_config_patch_preserves_other_tables() {
 
 #[test]
 fn gateway_compat_written_on_global_and_cleared_when_off() {
-    let on = crate::profiles::GatewayCompat { timeout_secs: Some(600), no_experimental_betas: true, no_thinking: true };
+    let on = crate::profiles::GatewayCompat { timeout_secs: Some(600), no_experimental_betas: true, no_thinking: true, ..Default::default() };
     let v: Value = serde_json::from_str(&patch_claude_compat(r#"{"env":{"API_TIMEOUT_MS":"1"}}"#, &on).unwrap()).unwrap();
     assert_eq!(v["env"]["API_TIMEOUT_MS"], "600000");
     assert_eq!(v["env"]["CLAUDE_CODE_DISABLE_THINKING"], "1");

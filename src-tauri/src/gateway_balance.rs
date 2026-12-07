@@ -162,6 +162,276 @@ fn detect_wallet_origin(slots: &ProtocolSlots) -> Option<String> {
     None
 }
 
+/// 任一槽里第一个合法 http(s) URL 的 origin（供用户显式开启 New API 兼容查余额时定位站点）
+fn first_slot_origin(slots: &ProtocolSlots) -> Option<String> {
+    slot_urls(slots).find_map(origin_from_url)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BalanceTarget {
+    NewApi { origin: String },
+    CustomHttp { url: String, origin: String },
+}
+
+/// 判断一个网关是否应出余额卡及走哪条查询通道：
+/// 1) 显式设 `balance_mode == "http"` 且填了合法 http(s) `balance_url` → 自定义 HTTP JSON 查询；
+/// 2) 显式设 `balance_mode == "newapi"` → 任意自填中转站走 New API / One API 钱包查询；
+/// 3) 默认（None）→ 沿用既有零配置白名单（`WALLET_HOSTS`）。
+fn resolve_balance_target(gateway: &Gateway) -> Option<BalanceTarget> {
+    match gateway.compat.balance_mode.as_deref().map(str::trim) {
+        Some("http") => {
+            let url = gateway
+                .compat
+                .balance_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
+            let origin = origin_from_url(url)?;
+            Some(BalanceTarget::CustomHttp {
+                url: url.to_string(),
+                origin,
+            })
+        }
+        Some("newapi") => {
+            let origin = first_slot_origin(&gateway.slots)?;
+            Some(BalanceTarget::NewApi { origin })
+        }
+        _ => detect_wallet_origin(&gateway.slots).map(|origin| BalanceTarget::NewApi { origin }),
+    }
+}
+
+fn parse_expiry_ms(v: &serde_json::Value) -> Option<i64> {
+    if let Some(n) = v.as_i64() {
+        if n <= 0 {
+            return None;
+        }
+        // 秒级时间戳转毫秒
+        return Some(if n < 10_000_000_000 { n * 1000 } else { n });
+    }
+    let s = v.as_str()?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    chrono::DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|dt| dt.timestamp_millis())
+}
+
+/// 解析自定义 HTTP 余额查询响应 JSON（兼容顶层或 `data` 包裹、常规余额字段与 `usedPercent` 百分比形态）。
+/// 账户名绝不取 email，防止联系方式泄入界面 DTO。
+fn parse_custom_http_balance(
+    raw: &serde_json::Value,
+    gateway: &Gateway,
+    origin: String,
+    has_wallet_token: bool,
+) -> Result<GatewayBalanceDto, String> {
+    let root = raw
+        .get("data")
+        .filter(|d| d.is_object())
+        .unwrap_or(raw);
+    let obj = root
+        .as_object()
+        .ok_or_else(|| "自定义余额接口返回不是 JSON 对象".to_string())?;
+
+    let mut dto = empty_dto(gateway, origin, None);
+    dto.kind = "http".into();
+    dto.source = "http".into();
+    dto.has_wallet_token = has_wallet_token;
+
+    let currency = obj
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| matches!(s.as_str(), "CNY" | "USD" | "TOKENS" | "PCT"))
+        .unwrap_or_else(|| "USD".into());
+    dto.currency = currency;
+
+    dto.account = ["account", "label", "name"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.contains('@'))
+        .map(str::to_string);
+
+    dto.expires_at = ["expiresAt", "expires_at", "resetsAt", "resets_at"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(parse_expiry_ms));
+
+    if obj.get("unlimited").and_then(|v| v.as_bool()) == Some(true) {
+        dto.unlimited = true;
+        dto.ok = true;
+        return Ok(dto);
+    }
+
+    let remaining = ["remaining", "balance", "remain"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(parse_f64));
+    let used = ["used", "spent"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(parse_f64));
+    let total = ["total", "limit", "quota"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(parse_f64));
+
+    if let Some(rem) = remaining {
+        dto.remaining = Some(rem);
+        dto.used = used.or_else(|| total.map(|t| (t - rem).max(0.0)));
+        dto.total = total.or_else(|| used.map(|u| rem + u));
+        dto.ok = true;
+        return Ok(dto);
+    }
+    if let (Some(t), Some(u)) = (total, used) {
+        dto.remaining = Some((t - u).max(0.0));
+        dto.used = Some(u);
+        dto.total = Some(t);
+        dto.ok = true;
+        return Ok(dto);
+    }
+    if let Some(used_pct) = obj
+        .get("usedPercent")
+        .or_else(|| obj.get("used_percent"))
+        .and_then(parse_f64)
+    {
+        let clamped = used_pct.clamp(0.0, 100.0);
+        dto.currency = "PCT".into();
+        dto.used = Some(clamped);
+        dto.total = Some(100.0);
+        dto.remaining = Some((100.0 - clamped).max(0.0));
+        dto.ok = true;
+        return Ok(dto);
+    }
+
+    Err("自定义余额接口缺少 remaining / balance / total+used / usedPercent 字段".into())
+}
+
+async fn refresh_custom_http(
+    gateway: &Gateway,
+    url: &str,
+    origin: &str,
+    infer_key: Option<&str>,
+    wallet_pat: Option<&str>,
+) -> GatewayBalanceDto {
+    let bearer = wallet_pat.or(infer_key);
+    let has_wallet_token = wallet_pat.is_some();
+    match http_get(url, bearer, gateway.wallet_user_id.as_deref()).await {
+        Ok(o) if o.status >= 200 && o.status < 300 => {
+            match parse_custom_http_balance(&o.body, gateway, origin.to_string(), has_wallet_token)
+            {
+                Ok(dto) => dto,
+                Err(msg) => {
+                    let mut dto = empty_dto(gateway, origin.to_string(), Some(msg));
+                    dto.kind = "http".into();
+                    dto.has_wallet_token = has_wallet_token;
+                    dto
+                }
+            }
+        }
+        Ok(o) => {
+            let mut dto = empty_dto(gateway, origin.to_string(), Some(map_http_error(&o)));
+            dto.kind = "http".into();
+            dto.has_wallet_token = has_wallet_token;
+            dto
+        }
+        Err(e) => {
+            let mut dto = empty_dto(gateway, origin.to_string(), Some(e));
+            dto.kind = "http".into();
+            dto.has_wallet_token = has_wallet_token;
+            dto
+        }
+    }
+}
+
+/// 纯逻辑：按已设防超额策略判定本次启动是否应拦下（便于单测覆盖全部边界）
+pub(crate) fn evaluate_spend_guard(
+    is_official: bool,
+    profile_name: &str,
+    daily_limit_usd: Option<f64>,
+    today_spent_usd: f64,
+    stop_before_overage: bool,
+    wallet_remaining: Option<(bool, f64)>, // (unlimited, remaining)
+    official_max_used_pct: Option<f64>,
+) -> Option<String> {
+    if !is_official {
+        if let Some(limit) = daily_limit_usd.filter(|v| v.is_finite() && *v > 0.0) {
+            if today_spent_usd >= limit {
+                return Some(format!(
+                    "已触发防超额保护：今日 API 估算花费 ${today_spent_usd:.2} 已达上限 ${limit:.2}。如需继续，可在「设置 → 用量」调高或关闭每日上限。"
+                ));
+            }
+        }
+    }
+    if stop_before_overage {
+        if !is_official {
+            if let Some((unlimited, remaining)) = wallet_remaining {
+                if !unlimited && remaining <= 0.0 {
+                    return Some(format!(
+                        "已触发防超额保护：连接「{profile_name}」对应中转站余额已见底（{remaining:.2}）。请在充值后刷新用量页，或在「设置 → 用量」关闭防超额拦截。"
+                    ));
+                }
+            }
+        } else if let Some(pct) = official_max_used_pct {
+            if pct >= 99.5 {
+                return Some(format!(
+                    "已触发防超额保护：「{profile_name}」当前官方订阅额度窗口已满（{pct:.0}%），为防静默转入按量超额扣费已拦下启动。可等窗口重置、换其他账号，或在「设置 → 用量」关闭防超额拦截。"
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// 启动前快速校验防超额保护（零外网请求：仅读本地设置、今日 SQLite 估算花费与内存缓存余量）
+pub(crate) fn check_spend_guard(profile: &crate::profiles::Profile) -> Option<String> {
+    let daily_limit = crate::settings::daily_spend_guard_usd();
+    let stop_overage = crate::settings::stop_before_paid_overage();
+    if daily_limit.is_none() && !stop_overage {
+        return None;
+    }
+    let is_official = profile.account_type == crate::profiles::AccountType::Official;
+    let today_spent = if !is_official && daily_limit.is_some() {
+        crate::usage::today_api_cost_usd()
+    } else {
+        0.0
+    };
+    let wallet_remaining = if !is_official && stop_overage {
+        profile
+            .gateway_id
+            .as_deref()
+            .and_then(cache_get_stale)
+            .filter(|d| d.ok)
+            .and_then(|d| d.remaining.map(|r| (d.unlimited, r)))
+    } else {
+        None
+    };
+    let official_max_used_pct = if is_official && stop_overage {
+        let now = now_ms();
+        let row_id = if profile.official_isolated_dir().is_some() {
+            format!("official:{}:{}", profile.agent, profile.id)
+        } else {
+            format!("official:{}", profile.agent)
+        };
+        crate::subscription_quota::cache_get(&row_id, now)
+            .filter(|d| d.ok)
+            .and_then(|d| {
+                d.windows
+                    .iter()
+                    .map(|w| w.used_percent)
+                    .fold(None::<f64>, |acc, x| Some(acc.map_or(x, |a| a.max(x))))
+            })
+    } else {
+        None
+    };
+    evaluate_spend_guard(
+        is_official,
+        &profile.name,
+        daily_limit,
+        today_spent,
+        stop_overage,
+        wallet_remaining,
+        official_max_used_pct,
+    )
+}
+
 fn parse_f64(v: &serde_json::Value) -> Option<f64> {
     v.as_f64()
         .or_else(|| v.as_i64().map(|n| n as f64))
@@ -783,12 +1053,12 @@ async fn refresh_gateway(
 struct Job {
     idx: usize,
     gateway: Gateway,
-    origin: String,
+    target: BalanceTarget,
     infer_key: Option<String>,
     wallet_pat: Option<String>,
 }
 
-/// 用量页「网关余额」总览：扫全部网关，钱包站命中才出卡。
+/// 用量页「网关余额」总览：扫全部网关，命中已知 New API 站或用户显式开启余额查询（New API / 自定义 HTTP）才出卡。
 ///
 /// 多网关并发：先把要联网的行全部 spawn，再按序收结果——等待时间 ≈ 最慢的一个网关，
 /// 不是各网关相加（多网关实测：顺序中位 ≈2.1s → 并发中位 ≈0.66s）。
@@ -803,8 +1073,13 @@ pub async fn gateway_balance_overview(force: Option<bool>) -> Vec<GatewayBalance
     for gateway in gateways {
         let idx = cursor;
         cursor += 1;
-        let Some(origin) = detect_wallet_origin(&gateway.slots) else {
+        let Some(target) = resolve_balance_target(&gateway) else {
             continue;
+        };
+        let origin = match &target {
+            BalanceTarget::NewApi { origin } | BalanceTarget::CustomHttp { origin, .. } => {
+                origin.clone()
+            }
         };
         let infer_key = match crate::profiles::get_key(&gateway.id) {
             Ok(k) => k.filter(|s| !s.trim().is_empty()),
@@ -829,7 +1104,8 @@ pub async fn gateway_balance_overview(force: Option<bool>) -> Vec<GatewayBalance
                     continue;
                 }
             };
-        if infer_key.is_none() && wallet_pat.is_none() {
+        let needs_key = matches!(target, BalanceTarget::NewApi { .. });
+        if needs_key && infer_key.is_none() && wallet_pat.is_none() {
             rows[idx] = Some(empty_dto(
                 &gateway,
                 origin,
@@ -846,7 +1122,7 @@ pub async fn gateway_balance_overview(force: Option<bool>) -> Vec<GatewayBalance
         jobs.push(Job {
             idx,
             gateway,
-            origin,
+            target,
             infer_key,
             wallet_pat,
         });
@@ -856,13 +1132,27 @@ pub async fn gateway_balance_overview(force: Option<bool>) -> Vec<GatewayBalance
         .into_iter()
         .map(|job| {
             tauri::async_runtime::spawn(async move {
-                let dto = refresh_gateway(
-                    &job.gateway,
-                    &job.origin,
-                    job.infer_key.as_deref(),
-                    job.wallet_pat.as_deref(),
-                )
-                .await;
+                let dto = match &job.target {
+                    BalanceTarget::NewApi { origin } => {
+                        refresh_gateway(
+                            &job.gateway,
+                            origin,
+                            job.infer_key.as_deref(),
+                            job.wallet_pat.as_deref(),
+                        )
+                        .await
+                    }
+                    BalanceTarget::CustomHttp { url, origin } => {
+                        refresh_custom_http(
+                            &job.gateway,
+                            url,
+                            origin,
+                            job.infer_key.as_deref(),
+                            job.wallet_pat.as_deref(),
+                        )
+                        .await
+                    }
+                };
                 (job.idx, dto)
             })
         })
@@ -1155,5 +1445,103 @@ mod tests {
         let fallback = SiteStatus::fallback();
         assert_eq!(fallback.currency, "USD");
         assert!((fallback.per_unit - 500_000.0).abs() < 1e-9);
+    }
+
+    fn sample_gateway(url: &str, mode: Option<&str>, balance_url: Option<&str>) -> Gateway {
+        Gateway {
+            id: "gw-1".into(),
+            name: "我的中转".into(),
+            no_auth: false,
+            key_hint: None,
+            slots: slots_with(&[("openai", url)]),
+            header_env: Default::default(),
+            models: Vec::new(),
+            catalog_fetched_at: None,
+            catalog_from_slot: None,
+            last_probe: Vec::new(),
+            slot_probes: Vec::new(),
+            revision: String::new(),
+            wallet_user_id: None,
+            wallet_key_hint: None,
+            compat: crate::profiles::GatewayCompat {
+                balance_mode: mode.map(str::to_string),
+                balance_url: balance_url.map(str::to_string),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn resolve_balance_target_supports_any_newapi_relay_and_custom_http() {
+        let plain = sample_gateway("https://my-relay.example.org/v1", None, None);
+        assert_eq!(resolve_balance_target(&plain), None);
+
+        let newapi = sample_gateway("https://my-relay.example.org/v1", Some("newapi"), None);
+        assert_eq!(
+            resolve_balance_target(&newapi),
+            Some(BalanceTarget::NewApi {
+                origin: "https://my-relay.example.org".into()
+            })
+        );
+
+        let http = sample_gateway(
+            "https://my-relay.example.org/v1",
+            Some("http"),
+            Some("https://quota.example.org/api/balance"),
+        );
+        assert_eq!(
+            resolve_balance_target(&http),
+            Some(BalanceTarget::CustomHttp {
+                url: "https://quota.example.org/api/balance".into(),
+                origin: "https://quota.example.org".into()
+            })
+        );
+    }
+
+    #[test]
+    fn parse_custom_http_balance_handles_direct_nested_and_percent_shapes() {
+        let gw = sample_gateway("https://relay.example.org/v1", Some("http"), Some("https://relay.example.org/q"));
+        let dto = parse_custom_http_balance(
+            &serde_json::json!({"data":{"remaining":12.5,"used":7.5,"currency":"CNY","label":"课题组钱包"}}),
+            &gw,
+            "https://relay.example.org".into(),
+            true,
+        )
+        .unwrap();
+        assert!(dto.ok);
+        assert_eq!(dto.kind, "http");
+        assert_eq!(dto.currency, "CNY");
+        assert_eq!(dto.remaining, Some(12.5));
+        assert_eq!(dto.total, Some(20.0));
+        assert_eq!(dto.account.as_deref(), Some("课题组钱包"));
+
+        let pct = parse_custom_http_balance(
+            &serde_json::json!({"usedPercent":82,"account":"ignore@email.test"}),
+            &gw,
+            "https://relay.example.org".into(),
+            false,
+        )
+        .unwrap();
+        assert!(pct.ok);
+        assert_eq!(pct.currency, "PCT");
+        assert_eq!(pct.remaining, Some(18.0));
+        assert_eq!(pct.account, None, "邮箱绝不放进 account DTO");
+    }
+
+    #[test]
+    fn evaluate_spend_guard_enforces_daily_limit_and_overage_stop() {
+        assert!(evaluate_spend_guard(false, "中转", Some(10.0), 4.5, false, None, None).is_none());
+        let hit = evaluate_spend_guard(false, "中转", Some(10.0), 10.2, false, None, None).unwrap();
+        assert!(hit.contains("已达上限"));
+
+        // 官方订阅不吃 API 每日上限，但吃满额防超额保护
+        assert!(evaluate_spend_guard(true, "Codex", Some(1.0), 99.0, false, None, Some(100.0)).is_none());
+        let over = evaluate_spend_guard(true, "Codex", None, 0.0, true, None, Some(100.0)).unwrap();
+        assert!(over.contains("窗口已满"));
+
+        // 网关钱包见底时触发防超额保护；不限额不触发
+        let empty = evaluate_spend_guard(false, "中转", None, 0.0, true, Some((false, 0.0)), None).unwrap();
+        assert!(empty.contains("余额已见底"));
+        assert!(evaluate_spend_guard(false, "中转", None, 0.0, true, Some((true, 0.0)), None).is_none());
     }
 }

@@ -263,6 +263,10 @@ pub struct AppSettingsDto {
     pub terminal_palette: Option<String>,
     pub scrollback: Option<u32>,
     pub rate_usd_cny: Option<f64>,
+    /// 每日 API 花费安全上限（美元）；<=0 或 None 表示关闭防超额每日上限
+    pub daily_spend_guard_usd: Option<f64>,
+    /// 订阅额度窗口满额或网关钱包余额见底前自动拦下启动，防止触发按量超额扣费（默认关）
+    pub stop_before_paid_overage: Option<bool>,
     pub brew_mirror: Option<bool>,
     /// 长任务 OS 通知开关（注意力跃迁且窗口未聚焦时发系统通知）
     pub notifications_enabled: Option<bool>,
@@ -1023,6 +1027,8 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
             .filter(|p| KNOWN_PALETTES.contains(&p.as_str())),
         scrollback: s.scrollback.or(Some(DEFAULT_SCROLLBACK)),
         rate_usd_cny: s.rate_usd_cny.or(Some(DEFAULT_RATE_USD_CNY)),
+        daily_spend_guard_usd: s.daily_spend_guard_usd.filter(|v| v.is_finite() && *v > 0.0),
+        stop_before_paid_overage: s.stop_before_paid_overage.or(Some(false)),
         brew_mirror: s.brew_mirror.or(Some(DEFAULT_BREW_MIRROR)),
         notifications_enabled: s
             .notifications_enabled
@@ -1218,6 +1224,16 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     }
     if patch.rate_usd_cny.is_some() {
         cur.rate_usd_cny = patch.rate_usd_cny;
+    }
+    if let Some(limit) = patch.daily_spend_guard_usd {
+        cur.daily_spend_guard_usd = if limit.is_finite() && limit > 0.0 {
+            Some(limit)
+        } else {
+            None
+        };
+    }
+    if patch.stop_before_paid_overage.is_some() {
+        cur.stop_before_paid_overage = patch.stop_before_paid_overage;
     }
     if patch.brew_mirror.is_some() {
         cur.brew_mirror = patch.brew_mirror;
@@ -1758,6 +1774,16 @@ pub(crate) fn set_desk_pet_enabled(on: bool) -> Result<(), String> {
 
 pub(crate) fn rate_setting() -> Option<f64> {
     read_current().rate_usd_cny.filter(|r| *r > 0.0)
+}
+
+pub(crate) fn daily_spend_guard_usd() -> Option<f64> {
+    read_current()
+        .daily_spend_guard_usd
+        .filter(|v| v.is_finite() && *v > 0.0)
+}
+
+pub(crate) fn stop_before_paid_overage() -> bool {
+    read_current().stop_before_paid_overage.unwrap_or(false)
 }
 
 /// 精确注意力标记读取口径（含旧字段迁移）：新 map 有键以它为准；

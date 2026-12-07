@@ -352,3 +352,33 @@ test("钱包浮层明细：站点标签、累计已用、密钥额度与到期",
   // 网关名就是域名时不重复标签
   assert.equal(walletPopoverDetail({ ...base, gatewayName: "api.example.com" }, now).host, null);
 });
+
+test("通用中转站与自定义 HTTP 余额查询识别与格式化", () => {
+  assert.equal(
+    gatewayHasWallet({ slots: { openai: "https://my-relay.example.org/v1" } }),
+    false,
+  );
+  assert.equal(
+    gatewayHasWallet({
+      slots: { openai: "https://my-relay.example.org/v1" },
+      compat: { balanceMode: "newapi" },
+    }),
+    true,
+  );
+  assert.equal(
+    gatewayHasWallet({
+      slots: { openai: "https://my-relay.example.org/v1" },
+      compat: { balanceMode: "http", balanceUrl: "https://quota.example.org/balance" },
+    }),
+    true,
+  );
+  assert.equal(
+    gatewayHasWallet({
+      slots: { openai: "https://my-relay.example.org/v1" },
+      compat: { balanceMode: "http", balanceUrl: "" },
+    }),
+    false,
+  );
+  assert.equal(walletKindLabel("http"), "自定义 HTTP");
+  assert.equal(formatBalanceAmount(42, "PCT"), "42%");
+});

@@ -1169,6 +1169,9 @@ fn pty_spawn_sync(
     let model = selected.or_else(|| profile.models.first().cloned());
     crate::combo::apply_to_profile(&mut profile, model.as_deref());
     agents::validate_launch_compatibility(&profile, model.as_deref())?;
+    if let Some(reason) = crate::gateway_balance::check_spend_guard(&profile) {
+        return Err(reason);
+    }
     // 恢复会话不注入初始 prompt（那是既有会话的延续，不是开步）；分叉同理
     let prompt = match (&resume_session_id, &fork) {
         (None, None) => initial_prompt.as_deref(),

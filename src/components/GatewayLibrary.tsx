@@ -359,6 +359,8 @@ export default function GatewayLibrary({
   const [compatTimeout, setCompatTimeout] = useState("");
   const [compatNoBetas, setCompatNoBetas] = useState(false);
   const [compatNoThinking, setCompatNoThinking] = useState(false);
+  const [balanceMode, setBalanceMode] = useState<"" | "newapi" | "http">("");
+  const [balanceUrl, setBalanceUrl] = useState("");
   const [models, setModels] = useState<GatewayModel[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [comboByModel, setComboByModel] = useState<Record<string, ComboSurfaceDto>>({});
@@ -415,6 +417,8 @@ export default function GatewayLibrary({
         compatTimeout,
         compatNoBetas,
         compatNoThinking,
+        balanceMode,
+        balanceUrl,
         models,
       ]),
     [
@@ -429,6 +433,8 @@ export default function GatewayLibrary({
       compatTimeout,
       compatNoBetas,
       compatNoThinking,
+      balanceMode,
+      balanceUrl,
       models,
     ],
   );
@@ -532,6 +538,8 @@ export default function GatewayLibrary({
       setCompatTimeout("");
       setCompatNoBetas(false);
       setCompatNoThinking(false);
+      setBalanceMode("");
+      setBalanceUrl("");
       setModels([]);
       setShowSlots(false);
       return;
@@ -566,6 +574,12 @@ export default function GatewayLibrary({
     setCompatTimeout(g.compat?.timeoutSecs ? String(g.compat.timeoutSecs) : "");
     setCompatNoBetas(!!g.compat?.noExperimentalBetas);
     setCompatNoThinking(!!g.compat?.noThinking);
+    setBalanceMode(
+      g.compat?.balanceMode === "newapi" || g.compat?.balanceMode === "http"
+        ? g.compat.balanceMode
+        : "",
+    );
+    setBalanceUrl(g.compat?.balanceUrl ?? "");
     setModels(g.models.map((m) => ({ ...m })));
   }
 
@@ -728,7 +742,7 @@ export default function GatewayLibrary({
     }
   }
 
-  const showWalletFields = useMemo(
+  const isKnownWalletHost = useMemo(
     () =>
       gatewayHasWallet({
         slots: {
@@ -741,6 +755,11 @@ export default function GatewayLibrary({
       }),
     [slots, masterUrl],
   );
+  const walletActive =
+    isKnownWalletHost ||
+    balanceMode === "newapi" ||
+    (balanceMode === "http" &&
+      (balanceUrl.trim().startsWith("https://") || balanceUrl.trim().startsWith("http://")));
 
   function slotSum(key: keyof ProtocolSlots): SlotProbeSummary | undefined {
     if (draftProbes[key]) return draftProbes[key];
@@ -796,6 +815,8 @@ export default function GatewayLibrary({
         })(),
         noExperimentalBetas: compatNoBetas,
         noThinking: compatNoThinking,
+        balanceMode: balanceMode || null,
+        balanceUrl: balanceMode === "http" ? balanceUrl.trim() || null : null,
       },
       models,
       apiKey: apiKey.trim() || null,
@@ -2351,63 +2372,136 @@ export default function GatewayLibrary({
                 )}
               </div>
 
-              {showWalletFields && (
-                <div>
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-sm text-l2 transition-colors hover:bg-hover/60"
-                    onClick={() => setShowWallet((v) => !v)}
-                  >
-                    <FoldMark open={showWallet} />
-                    <span className="flex-1 text-sm font-medium text-l1">查余额（New API 站点）</span>
-                    <span className="text-micro text-l3">
-                      {walletToken.trim()
-                        ? "已填，保存后生效"
-                        : editing !== "new" && editing.walletKeyHint
-                          ? `已设令牌 ${editing.walletKeyHint}`
-                          : "未设置"}
-                    </span>
-                  </button>
-                  {showWallet && (
-                    <div className="space-y-3 border-t border-hairline bg-canvas/40 px-3.5 py-3">
-                      <p className="text-micro text-l3">
-                        查钱包余额用系统访问令牌，不是上面的推理密钥。打开站点钱包页登录后，在个人设置里生成。
-                      </p>
-                      <div className="text-sm text-l2">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <label htmlFor={walletInputId}>系统访问令牌</label>
-                          {editing !== "new" && editing.walletKeyHint && (
-                            <button type="button" className={`${dangerGhostClass} -my-1`} onClick={() => void onClearWalletToken()}>
-                              清除系统访问令牌
+              <div>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-sm text-l2 transition-colors hover:bg-hover/60"
+                  onClick={() => setShowWallet((v) => !v)}
+                >
+                  <FoldMark open={showWallet} />
+                  <span className="flex-1 text-sm font-medium text-l1">查余额（中转站 / 自定义 HTTP）</span>
+                  <span className="text-micro text-l3">
+                    {balanceMode === "http"
+                      ? balanceUrl.trim()
+                        ? "自定义 HTTP"
+                        : "待填接口地址"
+                      : balanceMode === "newapi"
+                        ? "New API 兼容"
+                        : isKnownWalletHost
+                          ? walletToken.trim()
+                            ? "已填令牌，保存后生效"
+                            : editing !== "new" && editing.walletKeyHint
+                              ? `已设令牌 ${editing.walletKeyHint}`
+                              : "自动（已知站点）"
+                          : "关闭"}
+                  </span>
+                </button>
+                {showWallet && (
+                  <div className="space-y-3 border-t border-hairline bg-canvas/40 px-3.5 py-3">
+                    <div className="block text-xs text-l2">
+                      <span className="mb-1 block">余额查询方式</span>
+                      <div className="grid gap-1.5 sm:grid-cols-3">
+                        {(
+                          [
+                            {
+                              id: "" as const,
+                              label: isKnownWalletHost ? "自动（已知站）" : "关闭",
+                              hint: isKnownWalletHost ? "自动查当前站钱包" : "不在用量页查余额",
+                            },
+                            {
+                              id: "newapi" as const,
+                              label: "New API 兼容站",
+                              hint: "任意 New / One API 中转",
+                            },
+                            {
+                              id: "http" as const,
+                              label: "自定义 HTTP",
+                              hint: "填写返回 JSON 的查询网址",
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const active = balanceMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id || "auto"}
+                              type="button"
+                              onClick={() => setBalanceMode(opt.id)}
+                              className={`rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                                active
+                                  ? "border-field bg-seg-sel/75 text-l1"
+                                  : "border-hairline bg-inset/50 text-l2 hover:bg-hover"
+                              }`}
+                            >
+                              <div className="text-xs font-medium text-l1">{opt.label}</div>
+                              <div className="text-micro text-l3">{opt.hint}</div>
                             </button>
-                          )}
-                        </div>
-                        <input
-                          id={walletInputId}
-                          className={`${fieldClass} mt-1 w-full`}
-                          type="password"
-                          value={walletToken}
-                          onChange={(e) => setWalletToken(e.target.value)}
-                          placeholder={
-                            editing !== "new" && editing.walletKeyHint
-                              ? `已保存 ${editing.walletKeyHint}，输入新令牌即替换`
-                              : "不是 sk- 推理密钥"
-                          }
-                        />
+                          );
+                        })}
                       </div>
+                    </div>
+
+                    {balanceMode === "http" && (
                       <label className="block text-xs text-l2">
-                        用户 ID（一般不用填）
+                        余额查询地址（GET JSON）
                         <input
                           className={`${fieldClass} mt-1 w-full font-mono text-xs`}
-                          value={walletUserId}
-                          onChange={(e) => setWalletUserId(e.target.value)}
-                          placeholder="老站点才要"
+                          value={balanceUrl}
+                          onChange={(e) => setBalanceUrl(e.target.value)}
+                          placeholder="https://relay.example.com/api/balance"
                         />
+                        <span className="mt-1 block text-micro text-l3">
+                          请求会自动带上系统访问令牌（未填则用上方推理密钥）作为 Bearer Token；返回 JSON 含{" "}
+                          <code>remaining</code> / <code>used</code> / <code>total</code> / <code>currency</code>{" "}
+                          或 <code>usedPercent</code> 即可识别。
+                        </span>
                       </label>
-                    </div>
-                  )}
-                </div>
-              )}
+                    )}
+
+                    {walletActive && (
+                      <>
+                        <p className="text-micro text-l3">
+                          {balanceMode === "http"
+                            ? "如果余额接口需要单独的只读令牌，填在下面（不填则自动复用上方推理密钥）。"
+                            : "查 New API 账户钱包余额用系统访问令牌（不是推理密钥），在站点个人设置里生成；不填时仅尝试查当前推理密钥的额度。"}
+                        </p>
+                        <div className="text-sm text-l2">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <label htmlFor={walletInputId}>系统访问令牌（可选）</label>
+                            {editing !== "new" && editing.walletKeyHint && (
+                              <button type="button" className={`${dangerGhostClass} -my-1`} onClick={() => void onClearWalletToken()}>
+                                清除系统访问令牌
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            id={walletInputId}
+                            className={`${fieldClass} mt-1 w-full`}
+                            type="password"
+                            value={walletToken}
+                            onChange={(e) => setWalletToken(e.target.value)}
+                            placeholder={
+                              editing !== "new" && editing.walletKeyHint
+                                ? `已保存 ${editing.walletKeyHint}，输入新令牌即替换`
+                                : "不是 sk- 推理密钥"
+                            }
+                          />
+                        </div>
+                        {balanceMode !== "http" && (
+                          <label className="block text-xs text-l2">
+                            用户 ID（一般不用填）
+                            <input
+                              className={`${fieldClass} mt-1 w-full font-mono text-xs`}
+                              value={walletUserId}
+                              onChange={(e) => setWalletUserId(e.target.value)}
+                              placeholder="老站点才要"
+                            />
+                          </label>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         ) : (
