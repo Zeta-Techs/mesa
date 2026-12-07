@@ -120,6 +120,7 @@ mod consult;
 mod ask_aside;
 mod fan_out;
 mod feishu;
+mod guest_share;
 mod mobile_workbench;
 
 mod capability_golden;
@@ -791,6 +792,10 @@ pub fn run() {
             session_secrets::session_secret_list,
             session_secrets::session_secret_remove,
             session_secrets::session_secret_clear_scope,
+            guest_share::guest_share_list,
+            guest_share::guest_share_create,
+            guest_share::guest_share_revoke,
+            guest_share::guest_share_mark_comment,
             clipboard::read_clipboard_files,
             terminal_replay::save_terminal_replay,
             terminal_replay::load_terminal_replay,

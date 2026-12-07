@@ -197,14 +197,14 @@ fn with_config_mut<T>(f: impl FnOnce(&mut StoredConfig) -> Result<T, String>) ->
     Ok(out)
 }
 
-fn sha256_hex(input: &str) -> String {
+pub(crate) fn sha256_hex(input: &str) -> String {
     let mut h = Sha256::new();
     h.update(input.as_bytes());
     format!("{:x}", h.finalize())
 }
 
 /// 常量时间字节比较（防时序侧信道）
-fn ct_eq(a: &str, b: &str) -> bool {
+pub(crate) fn ct_eq(a: &str, b: &str) -> bool {
     let (ab, bb) = (a.as_bytes(), b.as_bytes());
     if ab.len() != bb.len() {
         return false;
@@ -220,7 +220,7 @@ fn csrf_for_token(token: &str) -> String {
     sha256_hex(&format!("mesa-mw-csrf:{token}"))[..32].to_string()
 }
 
-fn new_random_token() -> String {
+pub(crate) fn new_random_token() -> String {
     format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
 }
 
@@ -229,7 +229,7 @@ fn new_pairing_token() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
-fn qr_svg(url: &str) -> Option<String> {
+pub(crate) fn qr_svg(url: &str) -> Option<String> {
     use qrcode::render::svg;
     let code = qrcode::QrCode::with_error_correction_level(url.as_bytes(), qrcode::EcLevel::L).ok()?;
     Some(
@@ -1274,7 +1274,7 @@ fn registered_projects() -> Vec<crate::projects::ProjectDto> {
         .unwrap_or_default()
 }
 
-fn verify_registered_project(project_root: &str) -> Result<crate::projects::ProjectDto, String> {
+pub(crate) fn verify_registered_project(project_root: &str) -> Result<crate::projects::ProjectDto, String> {
     let norm = crate::sessions::expand_tilde(project_root.trim());
     registered_projects()
         .into_iter()
@@ -1283,7 +1283,7 @@ fn verify_registered_project(project_root: &str) -> Result<crate::projects::Proj
 }
 
 /// 只读文件安全校验：严禁读项目外路径、隐藏密钥文件与私钥
-fn resolve_safe_project_file(project_root: &str, rel_path: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_safe_project_file(project_root: &str, rel_path: &str) -> Result<PathBuf, String> {
     let clean = rel_path.trim().trim_start_matches("./").replace('\\', "/");
     if clean.is_empty() || clean.starts_with('/') || clean.starts_with('~') {
         return Err("路径非法".into());
@@ -1587,7 +1587,102 @@ fn handle_request(sess: Arc<RunningServer>, mut rq: tiny_http::Request) {
                 ));
                 return;
             }
+            "/guest" => {
+                let _ = rq.respond(reply_bytes(
+                    200,
+                    "text/html; charset=utf-8",
+                    crate::guest_share::GUEST_HTML.as_bytes().to_vec(),
+                    Some(crate::guest_share::GUEST_CSP),
+                    &[("X-Robots-Tag", "noindex, nofollow")],
+                ));
+                return;
+            }
+            "/guest-assets/app.js" => {
+                let _ = rq.respond(reply_bytes(
+                    200,
+                    "application/javascript; charset=utf-8",
+                    crate::guest_share::GUEST_JS.as_bytes().to_vec(),
+                    None,
+                    &[],
+                ));
+                return;
+            }
+            "/guest-assets/app.css" => {
+                let _ = rq.respond(reply_bytes(
+                    200,
+                    "text/css; charset=utf-8",
+                    crate::guest_share::GUEST_CSS.as_bytes().to_vec(),
+                    None,
+                    &[],
+                ));
+                return;
+            }
+            p if p.starts_with("/guest/") => {
+                let _ = rq.respond(reply_bytes(
+                    200,
+                    "text/html; charset=utf-8",
+                    crate::guest_share::GUEST_HTML.as_bytes().to_vec(),
+                    Some(crate::guest_share::GUEST_CSP),
+                    &[("X-Robots-Tag", "noindex, nofollow")],
+                ));
+                return;
+            }
             _ => {}
+        }
+    }
+
+    // 1b. 导师 / 同门只读围观 API（独立令牌鉴权，严格只读单项目，不接触配对设备 Cookie）
+    if path.starts_with("/api/guest/") {
+        let guest_token = header_val(&rq, "x-mesa-guest-token").unwrap_or_default();
+        match (method.as_str(), path.as_str()) {
+            ("GET", "/api/guest/overview") => {
+                match crate::guest_share::api_overview(&guest_token) {
+                    Ok(val) => {
+                        let _ = rq.respond(reply_json(200, val));
+                    }
+                    Err((code, msg)) => {
+                        let _ = rq.respond(reply_err(code, &msg));
+                    }
+                }
+                return;
+            }
+            ("GET", "/api/guest/file") => {
+                let Some(rel) = query.get("path") else {
+                    let _ = rq.respond(reply_err(400, "缺少 path 参数"));
+                    return;
+                };
+                match crate::guest_share::api_read_file(&guest_token, rel) {
+                    Ok(val) => {
+                        let _ = rq.respond(reply_json(200, val));
+                    }
+                    Err((code, msg)) => {
+                        let _ = rq.respond(reply_err(code, &msg));
+                    }
+                }
+                return;
+            }
+            ("POST", "/api/guest/comment") => {
+                let body = match read_json_body(&mut rq) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let _ = rq.respond(reply_err(400, &e));
+                        return;
+                    }
+                };
+                match crate::guest_share::api_add_comment(sess.app.as_ref(), &guest_token, &body) {
+                    Ok(val) => {
+                        let _ = rq.respond(reply_json(200, val));
+                    }
+                    Err((code, msg)) => {
+                        let _ = rq.respond(reply_err(code, &msg));
+                    }
+                }
+                return;
+            }
+            _ => {
+                let _ = rq.respond(reply_err(404, "不支持的只读围观接口"));
+                return;
+            }
         }
     }
 
@@ -2510,8 +2605,8 @@ fn maybe_restore_cloudflare_tunnel(
     }
 }
 
-/// 零阻塞获取当前可用的加密公网地址（供飞书通知卡片一键附带「在手机工作台打开」按钮）
-fn current_public_url_fast() -> Option<String> {
+/// 零阻塞获取当前可用的加密公网地址（供飞书通知卡片与只读围观链接使用）
+pub(crate) fn current_public_url_fast() -> Option<String> {
     let cfg = load_config();
     if !cfg.enabled {
         return None;
@@ -2523,6 +2618,14 @@ fn current_public_url_fast() -> Option<String> {
         "custom" => (!cfg.custom_base_url.is_empty()).then_some(cfg.custom_base_url),
         _ => rt.last_serve_url.clone(),
     }
+}
+
+/// 零阻塞获取当前本机回环地址（尚未开启外网加密通道时用于本机预览或提示）
+pub(crate) fn current_local_url_fast() -> Option<String> {
+    let rt = runtime().lock().unwrap_or_else(|e| e.into_inner());
+    rt.running
+        .as_ref()
+        .map(|s| format!("http://127.0.0.1:{}", s.port))
 }
 
 /// 应用启动时若用户开启了手机工作台，则在后台启动 `127.0.0.1` 本地监听，并自动恢复上次开启的加密通道

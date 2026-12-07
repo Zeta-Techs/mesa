@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-07 · 对照 T3 Code 补齐八项工作台能力与 Antigravity 合规收口
+
+用户要求对照 T3 Code 完整设计补齐 Mesa 缺项，并专项核对供应商登录方式与多 Antigravity (`agy`) 账号可行性。经拆查确认：① **Antigravity (`agy`) 严守合规底线**：T3 Code 靠注入未公开内部变量（`AGY_ACP_FORCE_FILE_STORAGE` / `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` / 伪造 `SSH_CONNECTION`）绕开系统钥匙串强行拆文件令牌，既易随上游升级失效又触碰 Mesa 2026-12-01 合规红线，用户拍板保留 **「1 个官方 Google 账号 + 任意多条 Gemini API Key / 中转」**，不引入未公开环境变量变通法；② **八项能力逐一落地并按单主题提交**：(1) `official_login.rs` + `OfficialLoginModal.tsx` 统一「添加连接 → 官方账号」与弹窗卡片式官方登录引导（仍驱动未修改官方 CLI，不读存令牌）；(2) `RuntimeOverrides` 补齐单条连接自定义程序路径/配置目录/额外启动参数（导出自动剥离本机路径与疑似密钥）；(3) `official_accounts.rs` 为六家官方目录隔离账号新增 `share_home` 白名单共享配置模式（严禁链接任何凭据文件，删除先解链再删目录）；(4) `gateway_balance.rs` 放开任意 New API 兼容中转站与自定义 HTTP JSON 余额查询，并新增每日 API 估算花费上限与防超额扣费自动拦截；(5) `screen_capture.rs` + `screen-capture.ts` 打通输入框/命令面板/托盘跨窗口「随手抓一屏」；(6) `visual-reply.ts` + `ChatVisualCard.tsx` 复用 `mesa-html://` 沙盒在对话内嵌可交互 HTML/SVG 卡片并增强 `CompareCard` / `ChartCard` 交互；(7) `session_secrets.rs` + `SecretInputModal.tsx` + `mesa-card` `type: "secret"` 落地明文不进对话的临时口令注入与自动脱敏；(8) `guest_share.rs` + `GuestSharePanel.tsx` 复用手机工作台回环加密通道落地单项目只读围观链接与待审批注队列。
+
 ### 2026-12-07 · Grok Build 补齐 MCP 原子分发与 OAuth 登录（十家 Agent 全部可写）
 
 用户反馈 MCP 页仅 Grok Build 仍标「只读」询问能否跟进。经 `grok 1.0.100` 隔离 `GROK_HOME` 沙箱抓包实测确认：`[mcp_servers.<name>]` 的 stdio `env` 与 remote `headers` 均原生展开 `${VAR}`/`$VAR`，remote 的 `bearer_token_env_var` 原生注入 `Authorization: Bearer <env>`，`cwd` / `startup_timeout_sec` / `enabled` 均稳定识别，且已提供 `grok mcp login <name>` 浏览器 OAuth 登录子命令。遂将 `agent_specs.rs` 中 `grok.mcp_write` 升级为 `McpWriteCap::Full`，在 `mcp.rs` 新增 `entry_grok_toml` 并把 `write_codex_entry` 泛化为 `write_toml_entry(agent, name, entry)`（与 Codex 共享 `toml_edit` 保格式读-改-写 + 写前备份 + 原子写 + 读回校验，绝不动 `[models]`/`[model.*]` 等其余段），同时补齐 `entry_modified_externally` 与 `mcp_oauth_login_guide`；另注明 Antigravity CLI 与桌面客户端共用 `~/.gemini/config/mcp_config.json`。

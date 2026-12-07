@@ -1,0 +1,64 @@
+export interface GuestCommentDto {
+  id: string;
+  author: string;
+  refTitle?: string;
+  body: string;
+  createdAt: string;
+  status: "pending" | "applied" | "dismissed" | string;
+}
+
+export interface GuestShareDto {
+  id: string;
+  label: string;
+  projectPath: string;
+  projectName: string;
+  createdAt: string;
+  expiresAt: string;
+  expired: boolean;
+  allowComments: boolean;
+  pendingComments: number;
+  comments: GuestCommentDto[];
+}
+
+export interface GuestShareCreatedDto {
+  share: GuestShareDto;
+  shareUrl: string;
+  isPublicUrl: boolean;
+  qrSvg: string | null;
+}
+
+export const GUEST_TTL_OPTIONS: readonly { hours: number; label: string }[] = [
+  { hours: 24, label: "24 小时" },
+  { hours: 72, label: "3 天" },
+  { hours: 24 * 7, label: "7 天" },
+  { hours: 24 * 30, label: "30 天" },
+];
+
+export function formatShareRemaining(expiresAt: string, nowMs = Date.now()): string {
+  const ts = Date.parse(expiresAt);
+  if (!Number.isFinite(ts)) return "有效期未知";
+  const diffMs = ts - nowMs;
+  if (diffMs <= 0) return "已过期";
+  const hours = Math.floor(diffMs / 3_600_000);
+  if (hours < 1) {
+    const mins = Math.max(1, Math.ceil(diffMs / 60_000));
+    return `剩 ${mins} 分钟`;
+  }
+  if (hours < 48) return `剩 ${hours} 小时`;
+  const days = Math.floor(hours / 24);
+  return `剩 ${days} 天`;
+}
+
+/** 把导师/同门的只读围观批注整理成发给 AI 的修改指令（需作者确认后自行发出，绝不自动执行） */
+export function formatGuestCommentForAi(
+  projectName: string,
+  comment: Pick<GuestCommentDto, "author" | "refTitle" | "body">,
+): string {
+  const target = comment.refTitle ? `针对「${comment.refTitle}」` : "";
+  return [
+    `【来自只读围观的批注 · ${projectName}】`,
+    `${comment.author || "访客"}${target}提出意见：`,
+    comment.body.trim(),
+    "请先评估这条意见的合理性与改动范围，给我列出修改方案后再动手。",
+  ].join("\n");
+}

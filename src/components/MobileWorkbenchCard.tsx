@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronRight, Info } from "lucide-react";
 import { fieldClass as baseFieldClass, paneOutlineButtonClass, SegTabs, Toggle } from "./PageFrame";
+import GuestSharePanel from "./GuestSharePanel";
 import { toast } from "../toast";
 import { relTime } from "../rel-time";
 import {
@@ -627,6 +628,12 @@ export default function MobileWorkbenchCard() {
             )}
           </div>
         )}
+
+        {/* 行 5：给导师 / 同门的只读围观链接（复用本机加密通道，零云端中转） */}
+        <GuestSharePanel
+          tunnelReady={Boolean(st?.publicUrl)}
+          serverRunning={Boolean(st?.running)}
+        />
       </div>
 
       <details className="group mt-2 px-0.5 text-xs">

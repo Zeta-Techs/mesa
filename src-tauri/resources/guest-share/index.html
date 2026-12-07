@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Mesa 项目进度只读围观</title>
+  <link rel="stylesheet" href="/guest-assets/app.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" aria-hidden="true"></span>
+        <div>
+          <h1 id="project-title">正在载入项目进度…</h1>
+          <p id="share-meta" class="meta">只读围观视图 · 所有内容均从作者本机脱敏实时读取</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span class="badge">只读模式</span>
+        <button id="refresh-btn" type="button" class="btn">刷新</button>
+      </div>
+    </header>
+
+    <main id="app-main" class="main" hidden>
+      <section id="overview-card" class="card">
+        <h2>项目概况与步骤进度</h2>
+        <p id="project-goal" class="lead"></p>
+        <div id="steps-list" class="steps"></div>
+      </section>
+
+      <div class="grid-two">
+        <section class="card">
+          <div class="card-head">
+            <h2>项目文件（只读）</h2>
+            <input id="file-filter" type="search" class="input input-sm" placeholder="筛选文件名…" aria-label="筛选文件名" />
+          </div>
+          <ul id="files-list" class="file-list"></ul>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2 id="preview-title">文件预览</h2>
+            <span id="preview-note" class="meta"></span>
+          </div>
+          <pre id="preview-body" class="preview-body">点击左侧任意文本或 Markdown 文件查看脱敏只读内容。</pre>
+        </section>
+      </div>
+
+      <section id="qa-card" class="card" hidden>
+        <h2>近期项目讨论摘录</h2>
+        <div id="qa-list" class="qa-list"></div>
+      </section>
+
+      <section id="comments-card" class="card">
+        <div class="card-head">
+          <h2>批注与修改建议</h2>
+          <span id="comments-hint" class="meta"></span>
+        </div>
+        <div id="comments-list" class="comments-list"></div>
+        <form id="comment-form" class="comment-form" hidden>
+          <div class="form-row">
+            <input id="author-input" type="text" maxlength="32" class="input" placeholder="你的称呼（如 张老师 / 师兄）" />
+            <input id="ref-input" type="text" maxlength="160" class="input" placeholder="针对哪一步或哪个文件（可选）" />
+          </div>
+          <textarea id="body-input" rows="3" maxlength="1000" class="input textarea" placeholder="写下你的批注或修改建议——留言会先进入作者电脑端的待审队列，由作者确认后再转给 AI 执行…"></textarea>
+          <div class="form-foot">
+            <span id="form-status" class="meta"></span>
+            <button id="submit-btn" type="submit" class="btn btn-primary">提交批注</button>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <section id="error-card" class="card error-card" hidden>
+      <h2>无法打开只读围观链接</h2>
+      <p id="error-text" class="lead"></p>
+    </section>
+  </div>
+  <script src="/guest-assets/app.js" defer></script>
+</body>
+</html>
