@@ -9,6 +9,8 @@ import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } fro
 import { createImeLock } from "../ime-guard";
 import { memoWithLatestFunctions } from "../stable-props";
 import ChatSearch from "./ChatSearch";
+import ChatOutlineButton from "./ChatOutlineButton";
+import { CHAT_OUTLINE_MIN_TURNS, extractChatOutline } from "../chat-outline";
 import { locateChatQuote, messageIdentity } from "../chat-navigation";
 import { ChatImageCaptionContext, ChatImageEditContext, ChatStepStartContext } from "./ChatMarkdown";
 import { ChatCardReplyContext } from "./ChatCards";
@@ -758,6 +760,7 @@ export default function ChatSurface({
     const fromEnd = list.slice(index + 1).filter((message) => messageIdentity(message) === identity).length;
     setFocus((prev) => ({ identity, fromEnd, query, seq: (prev?.seq ?? 0) + 1 }));
   }, []);
+  const outlineItems = useMemo(() => extractChatOutline(messages), [messages]);
   const focusIndex = useMemo(() => {
     if (!focus) return -1;
     const matches = messages.flatMap((message, index) => messageIdentity(message) === focus.identity ? [index] : []);
@@ -2426,6 +2429,18 @@ export default function ChatSurface({
         onLoadOlder={onLoadOlder ? () => { followRef.current = false; void loadOlder(); } : undefined}
         onFocus={focusMessage}
         onClose={() => { setSearchOpen(false); setFocus(null); setComposerFocus((value) => value + 1); }} />}
+      {!emptyLayout && !searchOpen && outlineItems.length >= CHAT_OUTLINE_MIN_TURNS && (
+        <ChatOutlineButton
+          items={outlineItems}
+          activeIndex={focusIndex}
+          onJump={(idx) => focusMessage(idx, "")}
+          onJumpBottom={() => {
+            followRef.current = true;
+            setFocus(null);
+            scrollBottom();
+          }}
+        />
+      )}
       {dropHover && (
         <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-lg border-2 border-dashed border-cta/60 bg-chat-canvas/85">
           <p className="text-sm text-l2">松开，添加到消息里</p>
