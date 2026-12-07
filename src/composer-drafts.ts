@@ -8,6 +8,8 @@ import type { ChatQuote } from "./chat-navigation.ts";
 
 export const COMPOSER_DRAFTS_STORAGE_KEY = "mesa.composer.drafts.v1";
 export const COMPOSER_DRAFTS_CAP = 40;
+export const COMPOSER_STASH_STORAGE_KEY = "mesa.composer.stash.v1";
+export const COMPOSER_STASH_CAP = 30;
 
 export interface ComposerDraft {
   text: string;
@@ -44,10 +46,13 @@ export function draftKeyFor(opts: {
   return null;
 }
 
-function loadMap(storage: StorageLike | null): DraftStoreMap {
+function loadMap(
+  storage: StorageLike | null,
+  storageKey = COMPOSER_DRAFTS_STORAGE_KEY,
+): DraftStoreMap {
   if (!storage) return {};
   try {
-    const raw = storage.getItem(COMPOSER_DRAFTS_STORAGE_KEY);
+    const raw = storage.getItem(storageKey);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -57,22 +62,27 @@ function loadMap(storage: StorageLike | null): DraftStoreMap {
   }
 }
 
-function saveMap(storage: StorageLike | null, map: DraftStoreMap): void {
+function saveMap(
+  storage: StorageLike | null,
+  map: DraftStoreMap,
+  storageKey = COMPOSER_DRAFTS_STORAGE_KEY,
+  cap = COMPOSER_DRAFTS_CAP,
+): void {
   if (!storage) return;
   try {
     const entries = Object.entries(map);
     if (entries.length === 0) {
-      storage.removeItem?.(COMPOSER_DRAFTS_STORAGE_KEY);
+      storage.removeItem?.(storageKey);
       return;
     }
-    if (entries.length > COMPOSER_DRAFTS_CAP) {
+    if (entries.length > cap) {
       entries.sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0));
       const trimmed: DraftStoreMap = {};
-      for (const [k, v] of entries.slice(0, COMPOSER_DRAFTS_CAP)) trimmed[k] = v;
-      storage.setItem(COMPOSER_DRAFTS_STORAGE_KEY, JSON.stringify(trimmed));
+      for (const [k, v] of entries.slice(0, cap)) trimmed[k] = v;
+      storage.setItem(storageKey, JSON.stringify(trimmed));
       return;
     }
-    storage.setItem(COMPOSER_DRAFTS_STORAGE_KEY, JSON.stringify(map));
+    storage.setItem(storageKey, JSON.stringify(map));
   } catch {
     // 隐私模式或配额满时静默忽略，不阻塞输入
   }
@@ -159,4 +169,89 @@ export function formatByteSize(bytes: number | null | undefined): string | null 
   if (mb < 1024) return `${mb >= 100 ? Math.round(mb) : Math.round(mb * 10) / 10} MB`;
   const gb = mb / 1024;
   return `${Math.round(gb * 10) / 10} GB`;
+}
+
+/** 读取某会话暂存箱里的半截草稿（与正在写的草稿分桶保存，发短句插播时不清空暂存） */
+export function readComposerStash(
+  key: string | null | undefined,
+  storage: StorageLike | null = defaultStorage(),
+): ComposerDraft | null {
+  if (!key) return null;
+  const hit = loadMap(storage, COMPOSER_STASH_STORAGE_KEY)[key];
+  if (!hit || typeof hit !== "object") return null;
+  const text = typeof hit.text === "string" ? hit.text : "";
+  const paths = Array.isArray(hit.paths)
+    ? hit.paths.filter((p): p is string => typeof p === "string" && p.length > 0)
+    : [];
+  const quote = hit.quote && typeof hit.quote === "object" ? hit.quote : null;
+  if (isDraftEmpty({ text, paths, quote })) return null;
+  return { text, paths, quote, updatedAt: typeof hit.updatedAt === "number" ? hit.updatedAt : 0 };
+}
+
+export function writeComposerStash(
+  key: string | null | undefined,
+  draft: Omit<ComposerDraft, "updatedAt"> & { updatedAt?: number },
+  storage: StorageLike | null = defaultStorage(),
+): void {
+  if (!key) return;
+  const map = loadMap(storage, COMPOSER_STASH_STORAGE_KEY);
+  if (isDraftEmpty(draft)) {
+    if (key in map) {
+      delete map[key];
+      saveMap(storage, map, COMPOSER_STASH_STORAGE_KEY, COMPOSER_STASH_CAP);
+    }
+    return;
+  }
+  map[key] = {
+    text: draft.text,
+    paths: draft.paths,
+    ...(draft.quote ? { quote: draft.quote } : {}),
+    updatedAt: draft.updatedAt ?? Date.now(),
+  };
+  saveMap(storage, map, COMPOSER_STASH_STORAGE_KEY, COMPOSER_STASH_CAP);
+}
+
+export function clearComposerStash(
+  key: string | null | undefined,
+  storage: StorageLike | null = defaultStorage(),
+): void {
+  if (!key) return;
+  const map = loadMap(storage, COMPOSER_STASH_STORAGE_KEY);
+  if (key in map) {
+    delete map[key];
+    saveMap(storage, map, COMPOSER_STASH_STORAGE_KEY, COMPOSER_STASH_CAP);
+  }
+}
+
+export function migrateComposerStash(
+  fromKey: string | null | undefined,
+  toKey: string | null | undefined,
+  storage: StorageLike | null = defaultStorage(),
+): void {
+  if (!fromKey || !toKey || fromKey === toKey) return;
+  const map = loadMap(storage, COMPOSER_STASH_STORAGE_KEY);
+  const src = map[fromKey];
+  if (!src) return;
+  if (!map[toKey]) {
+    map[toKey] = { ...src, updatedAt: Date.now() };
+  }
+  delete map[fromKey];
+  saveMap(storage, map, COMPOSER_STASH_STORAGE_KEY, COMPOSER_STASH_CAP);
+}
+
+/** 暂存箱单行预览文案（正文摘录 + 附件数/引用标记） */
+export function stashPreviewText(stash: Pick<ComposerDraft, "text" | "paths" | "quote">): string {
+  const single = stash.text.replace(/\s+/g, " ").trim();
+  const parts: string[] = [];
+  if (single) {
+    const chars = Array.from(single);
+    parts.push(chars.length > 46 ? `${chars.slice(0, 46).join("")}…` : single);
+  }
+  if (stash.paths.length > 0) {
+    parts.push(`${stash.paths.length} 个附件`);
+  }
+  if (stash.quote) {
+    parts.push("含引用");
+  }
+  return parts.join(" · ") || "草稿";
 }

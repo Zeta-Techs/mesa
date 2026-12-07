@@ -3,11 +3,16 @@ import test from "node:test";
 import {
   COMPOSER_DRAFTS_CAP,
   clearComposerDraft,
+  clearComposerStash,
   draftKeyFor,
   formatByteSize,
   migrateComposerDraft,
+  migrateComposerStash,
   readComposerDraft,
+  readComposerStash,
+  stashPreviewText,
   writeComposerDraft,
+  writeComposerStash,
   type StorageLike,
 } from "../src/composer-drafts.ts";
 
@@ -65,4 +70,20 @@ test("formatByteSize 紧凑格式化字节大小", () => {
   assert.equal(formatByteSize(1536), "1.5 KB");
   assert.equal(formatByteSize(240 * 1024), "240 KB");
   assert.equal(formatByteSize(2.5 * 1024 * 1024), "2.5 MB");
+});
+
+test("草稿暂存箱读写、迁移与单行预览", () => {
+  const st = memStorage();
+  writeComposerStash("tab:t9", { text: "这是一段写到一半的长提示词，需要稍后接着完善", paths: ["/tmp/a.png"], quote: null, updatedAt: 10 }, st);
+  const loaded = readComposerStash("tab:t9", st);
+  assert.equal(loaded?.text, "这是一段写到一半的长提示词，需要稍后接着完善");
+  assert.deepEqual(loaded?.paths, ["/tmp/a.png"]);
+  assert.match(stashPreviewText(loaded!), /1 个附件/);
+
+  migrateComposerStash("tab:t9", "session:s9", st);
+  assert.equal(readComposerStash("tab:t9", st), null);
+  assert.equal(readComposerStash("session:s9", st)?.paths.length, 1);
+
+  clearComposerStash("session:s9", st);
+  assert.equal(readComposerStash("session:s9", st), null);
 });

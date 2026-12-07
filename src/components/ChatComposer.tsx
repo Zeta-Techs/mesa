@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowUp,
   AtSign,
   BookmarkPlus,
@@ -62,11 +64,17 @@ import { FULL_ACCESS_SURGE_MS, type ComposerMeterPreview } from "../composer-aur
 import type { EffortTone } from "../effort-depth";
 import {
   clearComposerDraft,
+  clearComposerStash,
   formatByteSize,
   isDraftEmpty,
   migrateComposerDraft,
+  migrateComposerStash,
   readComposerDraft,
+  readComposerStash,
+  stashPreviewText,
   writeComposerDraft,
+  writeComposerStash,
+  type ComposerDraft,
 } from "../composer-drafts";
 
 /** 按扩展名认图片附件（选来的、读不出缩略图的也要算） */
@@ -239,6 +247,9 @@ function AddMenu({
   canSavePrompt,
   imageGen = null,
   onAside = null,
+  canStash = false,
+  hasStash = false,
+  onStash = null,
 }: {
   skills: SkillDto[];
   mcps: McpServerDto[];
@@ -264,6 +275,10 @@ function AddMenu({
   imageGen?: { on: boolean; model: string | null; toggle: () => void } | null;
   /** 侧边「问它一句（不打断）」入口（没有就不出这一项） */
   onAside?: (() => void) | null;
+  /** 草稿暂存箱：当前有输入内容时可一键收起（已有暂存时则互换） */
+  canStash?: boolean;
+  hasStash?: boolean;
+  onStash?: (() => void) | null;
 }) {
   const [open, setOpen] = useState(false);
   // 菜单开着时提示词首次读盘（之后全应用共用一份）
@@ -398,6 +413,22 @@ function AddMenu({
                   <MessagesSquare size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
                   问它一句
                   <span className="ml-auto text-micro text-l4">/btw · 不打断</span>
+                </button>
+              </li>
+            )}
+            {onStash && canStash && (
+              <li>
+                <button
+                  type="button"
+                  className={row}
+                  onClick={() => {
+                    setOpen(false);
+                    onStash();
+                  }}
+                >
+                  <Archive size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                  {hasStash ? "与暂存草稿互换" : "暂存当前草稿"}
+                  <span className="ml-auto text-micro text-l4">先插播，稍后放回</span>
                 </button>
               </li>
             )}
@@ -861,6 +892,11 @@ export default function ChatComposer({
     fresh.forEach(loadFileSize);
   }
 
+  // 草稿暂存箱：写长消息写到一半时可先收起到上方细条，发完插播短句再一键放回（若框内也有内容则安全互换）
+  const [stashedDraft, setStashedDraft] = useState<ComposerDraft | null>(() =>
+    readComposerStash(draftKey ?? null),
+  );
+
   // 按对话持久化草稿：初次挂载 / 切到另一段对话时还原草稿，tab:* 锁定 sessionId 时无感迁移
   useEffect(() => {
     const nextKey = draftKey ?? null;
@@ -886,6 +922,7 @@ export default function ChatComposer({
     };
 
     if (prevKey === undefined) {
+      setStashedDraft(readComposerStash(nextKey));
       if (
         nextKey &&
         valueRef.current === "" &&
@@ -912,6 +949,8 @@ export default function ChatComposer({
     // - 当前框里已打字：保留当前内存态并搬移到 session 键下；
     // - 当前框为空（如从侧栏点开旧对话刚读出 sessionId）：优先还原该 session 既有的持久化草稿
     if (prevKey?.startsWith("tab:") && nextKey?.startsWith("session:")) {
+      migrateComposerStash(prevKey, nextKey);
+      setStashedDraft(readComposerStash(nextKey));
       const curDraft = {
         text: valueRef.current,
         paths: attachmentsRef.current.map((a) => a.path),
@@ -933,7 +972,7 @@ export default function ChatComposer({
       return;
     }
 
-    // 切换到另一段对话：先把旧对话草稿落盘，再清空并载入新对话草稿
+    // 切换到另一段对话：先把旧对话草稿落盘，再清空并载入新对话草稿与暂存箱
     if (prevKey) {
       writeComposerDraft(prevKey, {
         text: valueRef.current,
@@ -947,10 +986,89 @@ export default function ChatComposer({
     setQuoteUnavailable(false);
     setError(null);
     restoreSaved(nextKey);
+    setStashedDraft(readComposerStash(nextKey));
     hydratedDraftKeyRef.current = nextKey;
     // 只在 draftKey 切换时同步加载/迁移
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);
+
+  const hasLiveDraft = !isDraftEmpty({
+    text: value,
+    paths: attachments.map((a) => a.path),
+    quote,
+  });
+
+  function applyDraftToLive(target: ComposerDraft | null) {
+    attachmentsRef.current.forEach(dropUrl);
+    setViewing(null);
+    setQuoteUnavailable(false);
+    setError(null);
+    if (!target) {
+      setValue("");
+      setQuote(null);
+      setAttachments([]);
+      return;
+    }
+    setValue(target.text);
+    setQuote(target.quote ?? null);
+    if (target.paths.length > 0) {
+      const fresh = target.paths.filter((p, i) => target.paths.indexOf(p) === i);
+      setAttachments(fresh.map((p) => ({ path: p, url: null })));
+      fresh.filter((p) => IMAGE_EXT.test(p)).forEach(loadThumb);
+      fresh.filter((p) => docThumbKind(p) !== null).forEach(loadDocThumb);
+      fresh.forEach(loadFileSize);
+    } else {
+      setAttachments([]);
+    }
+  }
+
+  function stashCurrentDraft() {
+    const live: ComposerDraft = {
+      text: valueRef.current,
+      paths: attachmentsRef.current.map((a) => a.path),
+      quote: quoteRef.current,
+      updatedAt: Date.now(),
+    };
+    if (isDraftEmpty(live)) return;
+    const prevStash = stashedDraft;
+    const key = draftKey ?? null;
+    writeComposerStash(key, live);
+    setStashedDraft(live);
+    applyDraftToLive(prevStash);
+    requestAnimationFrame(() => ref.current?.focus());
+  }
+
+  function restoreStashedDraft() {
+    if (!stashedDraft) return;
+    const toRestore = stashedDraft;
+    const live: ComposerDraft = {
+      text: valueRef.current,
+      paths: attachmentsRef.current.map((a) => a.path),
+      quote: quoteRef.current,
+      updatedAt: Date.now(),
+    };
+    const key = draftKey ?? null;
+    if (!isDraftEmpty(live)) {
+      writeComposerStash(key, live);
+      setStashedDraft(live);
+    } else {
+      clearComposerStash(key);
+      setStashedDraft(null);
+    }
+    applyDraftToLive(toRestore);
+    requestAnimationFrame(() => {
+      const el = ref.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(toRestore.text.length, toRestore.text.length);
+    });
+  }
+
+  function discardStashedDraft() {
+    clearComposerStash(draftKey ?? null);
+    setStashedDraft(null);
+    requestAnimationFrame(() => ref.current?.focus());
+  }
 
   // 输入内容、附件或引用变动时防抖落盘（200ms）
   useEffect(() => {
@@ -1486,6 +1604,36 @@ export default function ChatComposer({
           above={
             <>
               {queueTray}
+              {stashedDraft && (
+                <div
+                  data-testid="composer-stash-bar"
+                  aria-label="暂存的草稿"
+                  className="mb-1.5 flex items-center gap-2 rounded-lg border border-hairline bg-strip/80 px-2.5 py-1.5 text-xs text-l2"
+                >
+                  <ArchiveRestore size={12.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                  <span className="shrink-0 text-micro text-l4">已暂存</span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-l2" title={stashedDraft.text || undefined}>
+                    {stashPreviewText(stashedDraft)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={restoreStashedDraft}
+                    title={hasLiveDraft ? "将当前输入框内容存入暂存箱，并放回这份草稿" : "将暂存草稿放回输入框继续编辑"}
+                    className="shrink-0 rounded-md border border-field bg-canvas px-2 py-0.5 text-micro text-l1 transition-colors hover:bg-hover"
+                  >
+                    {hasLiveDraft ? "互换" : "放回"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="丢弃暂存草稿"
+                    title="清空这份暂存草稿"
+                    onClick={discardStashedDraft}
+                    className="flex size-5 shrink-0 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
+                  >
+                    <X size={12} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {quote && <div className="mb-2 rounded-md border-l-2 border-cta-bd bg-inset px-3 py-1.5 text-xs text-l2" aria-label="引用草稿">
                 <div className="flex items-center gap-1.5">
                   <Quote size={13} aria-hidden="true" /><span>引用追问</span>
@@ -1795,6 +1943,9 @@ export default function ChatComposer({
                 imageGen ? { on: imageGen.on, model: imageGen.model, toggle: () => imageGen.setOn(!imageGen.on) } : null
               }
               onAside={onAside ? () => onAside() : null}
+              canStash={hasLiveDraft}
+              hasStash={Boolean(stashedDraft)}
+              onStash={stashCurrentDraft}
             />
             {imageGen?.on && imageGen.pill}
           </span>
@@ -2032,6 +2183,19 @@ export default function ChatComposer({
           )}
           </div>
           <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1.5">
+            {hasLiveDraft && !busy && !disabled && (value.trim().length >= 16 || value.includes("\n") || attachments.length > 0 || Boolean(quote)) && (
+              <button
+                type="button"
+                data-testid="composer-stash-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={stashCurrentDraft}
+                title={stashedDraft ? "暂存当前内容并与暂存草稿互换" : "暂存当前草稿，先插播短句稍后放回"}
+                aria-label={stashedDraft ? "与暂存草稿互换" : "暂存当前草稿"}
+                className="inline-flex size-7 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <Archive size={13.5} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            )}
             <SendBlock
               disabled={!canSubmit}
               busy={Boolean(busy)}

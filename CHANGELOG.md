@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 新增：**聊天输入框草稿「暂存箱」**——写长提示词写到一半需要临时插播短问题或纠偏时，可点输入框右侧暂存图标（或 **＋ → 暂存当前草稿**）把当前正文、附件与引用先收起在输入框上方细条，发完插播消息后点 **放回** 即可还原接着写；若框里已写新内容则会安全 **互换**，永不覆盖丢失，并按会话持久保存。
 - 改进：**用量页 Agent 与项目筛选改用 Mesa 自绘浮层与智能分组**——替换掉样式割裂的系统原生下拉框：① Agent 筛选浮层每行展示各家真实图标与当前时段会话数；② 项目筛选浮层支持搜索，自动按 **我的项目**（展示你在侧栏登记的正式项目名）、**随手聊**（后端与前端同步把所有 `scratch` / `scratch-YYYY-MM-DD-*` 临时目录合并为唯一入口，不再刷屏）与 **其他目录**（未登记及临时测试目录默认折叠在最底）三组呈现。
 - 改进：**实测补齐 Gemini CLI 思考档全局写入并在模型菜单如实标明「仅全局生效」**——基于本机 Gemini CLI 0.72.1 假网关实测：`GEMINI_CLI_SYSTEM_SETTINGS_PATH` / `SYSTEM_DEFAULTS_PATH` 均强制要求父目录属主为 `root`（uid 0），非 root 桌面端无法做单次会话覆写；而用户 `~/.gemini/settings.json` 的 `modelConfigs.customOverrides` 写 `thinkingConfig`（Gemini 3+ 写 `thinkingLevel: LOW / MEDIUM / HIGH`，Gemini 2.5 写 `thinkingBudget`）实线生效。Mesa 现将 Gemini 思考档通道标为 `persist`、在连接页「设为全局」时一并落盘，并在聊天模型菜单直白提示「仅全局生效」。
 - 改进：**按模型族开放 Cursor CLI 思考档调节**——基于本机 `cursor-agent` 2026.12.04 目录（350 条模型中 332 条按家族带 `none / low / medium / high / xhigh / max` 变体），模型菜单现自动按所选模型所属家族开放对应思考档滑块并在启动时映射到精确 `--model` 变体（同时兼容 `[effort=...]` 参数化语法），对话中支持重开接回换档；无分档模型（如 `auto`、`composer-2.5`、`gemini-3.5-flash`）保持准确标注「无分档」。
