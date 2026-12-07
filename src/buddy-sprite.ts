@@ -14,8 +14,18 @@ export function normalizeBuddyStyle(value?: string | null): BuddyStyle {
   return DEFAULT_BUDDY_STYLE;
 }
 
-/** wait / walkRight / walkLeft 是桌宠用的：有事等你回、被拖着往右 / 往左走 */
-export type BuddyPose = "idle" | "wave" | "think" | "happy" | "oops" | "sleep" | "wait" | "walkRight" | "walkLeft";
+/** wait / walkRight / walkLeft 是桌宠用的；typing 是输入框宠物装备小键盘后的交替拍键姿势 */
+export type BuddyPose =
+  | "idle"
+  | "wave"
+  | "think"
+  | "happy"
+  | "oops"
+  | "sleep"
+  | "wait"
+  | "walkRight"
+  | "walkLeft"
+  | "typing";
 /** 保留时段道具类型签名以兼容 buddy-time.ts / desk-pet.ts（像素黑猫与 Monolith 不堆砌桌面杂物） */
 export type BuddyProp = "coffee" | "lamp" | null;
 
@@ -298,6 +308,34 @@ export const CAT_FRAMES: Record<BuddyPose, readonly (readonly string[])[]> = {
   ],
   walkRight: WALK_RIGHT_FRAMES,
   walkLeft: WALK_RIGHT_FRAMES.map(mirrorGrid),
+  typing: [
+    // 0: 左爪高抬、右爪拍键 + 专注亮眼
+    [
+      "..M....M.....",
+      "..MM..MM.....",
+      "..MMMMMM.....",
+      "..MHMMHM.....",
+      "..MMMMMM...M.",
+      "MM.MMMMM...M.",
+      ".MMMMMMMM..M.",
+      "..MMMMMMM.M..",
+      "......MMM....",
+      ".............",
+    ],
+    // 1: 右爪高抬、左爪拍键 + 尾巴轻摆
+    [
+      "..M....M.....",
+      "..MM..MM.....",
+      "..MMMMMM.....",
+      "..MAMMAM.....",
+      "..MMMMMM..M..",
+      "..MMMMM.MM.M.",
+      "..MMMMMMMM.M.",
+      ".MMMMMMM..M..",
+      ".MMM.........",
+      ".............",
+    ],
+  ],
 };
 
 const BOT_WALK_RIGHT_FRAMES: readonly (readonly string[])[] = [
@@ -559,6 +597,36 @@ export const BOT_FRAMES: Record<BuddyPose, readonly (readonly string[])[]> = {
   ],
   walkRight: BOT_WALK_RIGHT_FRAMES,
   walkLeft: BOT_WALK_RIGHT_FRAMES.map(mirrorGrid),
+  typing: [
+    // 0: 左臂抬起、右臂拍键，胸灯亮琥珀
+    [
+      ".....H.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".OFKFFFKFO.",
+      ".OFFAFFFFO.",
+      ".OOOOOOOOO.",
+      "P.PPPPPPP..",
+      "..PPFAFPP.P",
+      "..PPPPPPP.P",
+      "..P.....P..",
+    ],
+    // 1: 右臂抬起、左臂拍键，胸灯切亮白
+    [
+      ".....D.....",
+      "....DDD....",
+      ".....S.....",
+      ".OOOOOOOOO.",
+      ".OFKFFFKFO.",
+      ".OFFFFAFFO.",
+      ".OOOOOOOOO.",
+      "..PPPPPPP.P",
+      "P.PPFWFPP..",
+      "P.PPPPPPP..",
+      "..P.....P..",
+    ],
+  ],
 };
 
 const ROWS: Record<BuddyPose, BuddyRow> = {
@@ -571,6 +639,7 @@ const ROWS: Record<BuddyPose, BuddyRow> = {
   wait: { durations: [1100, 360], repeat: null, after: "rest", hold: 0, calmHold: 0 },
   walkRight: { durations: [160, 160], repeat: null, after: "rest", hold: 0, calmHold: 0 },
   walkLeft: { durations: [160, 160], repeat: null, after: "rest", hold: 0, calmHold: 0 },
+  typing: { durations: [220, 220], repeat: null, after: "rest", hold: 0, calmHold: 0 },
 };
 
 /** 姿势 → 帧时序与安静档停帧规则（保留 _prop 参数以兼容既有调用方） */

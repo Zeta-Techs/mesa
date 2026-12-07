@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   INITIAL_POKE_TRACKER,
+  PET_DROP_MARGIN_LEFT_PX,
+  PET_DROP_MARGIN_RIGHT_PX,
   PET_HOME_SNAP_PX,
   PET_POKE_COMBO_WINDOW_MS,
   PET_SUPER_FOCUS_MS,
@@ -11,10 +13,15 @@ import {
   composerPetStyleFor,
   habitatPropLabel,
   habitatPropLine,
+  isEquippableProp,
+  isPointNearPet,
+  keyboardTapSide,
+  nextAvailableDeskProp,
   nextHabitatProp,
   nextPokeState,
   petHabitatProp,
   resolveComposerPetPose,
+  resolvePropDrop,
   snapPetOffsetX,
   toggleComposerPetStyle,
 } from "../src/composer-pet.ts";
@@ -93,13 +100,83 @@ test("气泡文案区分专注光环彩蛋、睡醒与常规轮播", () => {
   assert.match(composerPetLine(0, { style: "cat", superFocus: false, effortHigh: true }), /高思考档位/);
 });
 
-test("点击桌角摆件按顺序轮换且右角磁吸归零", () => {
+test("点击桌角摆件按五件顺序轮换、跳过已装备件，且右角磁吸归零", () => {
   assert.equal(nextHabitatProp("coffee"), "sprout");
   assert.equal(nextHabitatProp("sprout"), "lamp");
   assert.equal(nextHabitatProp("lamp"), "star");
-  assert.equal(nextHabitatProp("star"), "coffee");
+  assert.equal(nextHabitatProp("star"), "keyboard");
+  assert.equal(nextHabitatProp("keyboard"), "coffee");
   assert.equal(habitatPropLabel("coffee"), "手冲咖啡");
+  assert.equal(habitatPropLabel("keyboard"), "机械小键盘");
   assert.match(habitatPropLine("lamp"), /台灯/);
+  assert.match(habitatPropLine("keyboard"), /键盘/);
+  assert.equal(isEquippableProp("keyboard"), true);
+  assert.equal(isEquippableProp("lamp"), true);
+  assert.equal(isEquippableProp("coffee"), false);
+  // 跳过已装备在宠物身上的摆件，避免桌角出现重复项
+  assert.equal(nextAvailableDeskProp("star", ["keyboard"]), "coffee");
+  assert.equal(nextAvailableDeskProp("sprout", ["lamp", "keyboard"]), "star");
   assert.equal(snapPetOffsetX(-PET_HOME_SNAP_PX), 0);
   assert.equal(snapPetOffsetX(-PET_HOME_SNAP_PX - 1), -PET_HOME_SNAP_PX - 1);
+});
+
+test("拖拽摆件投放区判定：左侧宽松吸附，右侧卡在桌角摆件之前防误触", () => {
+  const rect = { left: 100, right: 136, top: 200, bottom: 228 };
+  assert.equal(isPointNearPet(118, 214, rect), true);
+  assert.equal(isPointNearPet(100 - PET_DROP_MARGIN_LEFT_PX, 214, rect), true);
+  assert.equal(isPointNearPet(136 + PET_DROP_MARGIN_RIGHT_PX, 214, rect), true);
+  // 右侧紧挨的桌角摆件（+6px 起）不应误判为已拖到宠物身上
+  assert.equal(isPointNearPet(136 + PET_DROP_MARGIN_RIGHT_PX + 2, 214, rect), false);
+  assert.equal(isPointNearPet(Number.NaN, 214, rect), false);
+});
+
+test("五件摆件拖给宠物触发各自专属结算与小键盘跟敲姿态优先级", () => {
+  const kbd = resolvePropDrop("keyboard", "cat");
+  assert.equal(kbd.equip, "keyboard");
+  assert.equal(kbd.wakeUp, true);
+  assert.match(kbd.line, /键盘/);
+
+  const botKbd = resolvePropDrop("keyboard", "bot");
+  assert.equal(botKbd.equip, "keyboard");
+  assert.match(botKbd.line, /键盘/);
+
+  const coffee = resolvePropDrop("coffee", "cat");
+  assert.equal(coffee.equip, null);
+  assert.equal(coffee.effect, "coffee");
+  assert.equal(coffee.wakeUp, true);
+
+  const sprout = resolvePropDrop("sprout", "bot");
+  assert.equal(sprout.equip, null);
+  assert.equal(sprout.effect, "sprout");
+  assert.match(sprout.line, /花/);
+
+  const lamp = resolvePropDrop("lamp", "cat");
+  assert.equal(lamp.equip, "lamp");
+  assert.equal(lamp.wakeUp, true);
+
+  const star = resolvePropDrop("star", "cat");
+  assert.equal(star.equip, null);
+  assert.equal(star.forceSleep, true);
+  assert.equal(star.wakeUp, false);
+
+  const base = {
+    draggingDir: null as "left" | "right" | null,
+    propHovering: false,
+    pokeActive: false,
+    waking: false,
+    awaiting: false,
+    running: false,
+    typing: false,
+    keyboardTapping: false,
+    hasKeyboard: false,
+    idleSleeping: false,
+  };
+  assert.equal(resolveComposerPetPose({ ...base, propHovering: true, pokeActive: true }), "wave");
+  assert.equal(resolveComposerPetPose({ ...base, hasKeyboard: true, keyboardTapping: true }), "typing");
+  // 装备小键盘后输入框留有草稿但暂未按键时，爪子乖乖歇着不切 think
+  assert.equal(resolveComposerPetPose({ ...base, hasKeyboard: true, typing: true, keyboardTapping: false }), "idle");
+  assert.equal(resolveComposerPetPose({ ...base, hasKeyboard: true, keyboardTapping: true, awaiting: true }), "wait");
+  assert.equal(keyboardTapSide(0), "right");
+  assert.equal(keyboardTapSide(1), "left");
+  assert.equal(keyboardTapSide(2), "right");
 });

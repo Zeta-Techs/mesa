@@ -581,6 +581,16 @@ export default function ChatComposer({
   const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
   const composerPetOn = useAppStore((s) => s.settings?.composerPet ?? true);
   const petVisible = Boolean(showPet && composerPetOn);
+  const [petKeyBeat, setPetKeyBeat] = useState(0);
+  const lastPetKeyBeatAtRef = useRef(0);
+  function bumpPetKeyBeat() {
+    if (!petVisible) return;
+    const now = Date.now();
+    // 同一按键在输入法组词时可能同时触发 compositionupdate 与 change，35ms 内只记一拍确保左右爪稳定交替
+    if (now - lastPetKeyBeatAtRef.current < 35) return;
+    lastPetKeyBeatAtRef.current = now;
+    setPetKeyBeat((n) => n + 1);
+  }
   // WKWebView：确认候选的 Enter 在 compositionend 之后、isComposing 已是 false。
   // 组词开始锁上，compositionend 后再留一帧，让那次 Enter 只上屏不发送。
   const composingLockRef = useRef(false);
@@ -1377,6 +1387,7 @@ export default function ChatComposer({
             petVisible ? (
               <ComposerPet
                 typing={Boolean(value.trim())}
+                keyBeat={petKeyBeat}
                 running={Boolean(running)}
                 awaiting={Boolean(petAwaiting)}
                 effortHigh={effortTone === "high" || effortTone === "extra"}
@@ -1729,6 +1740,7 @@ export default function ChatComposer({
               if (typedAt !== null) setMentionArmed(typedAt);
               setValue(next);
               setCaret(nextCaret);
+              bumpPetKeyBeat();
               if (error) setError(null);
               if (slashDismissed) setSlashDismissed(false);
             }}
@@ -1744,6 +1756,7 @@ export default function ChatComposer({
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onCompositionStart={lockIme}
+            onCompositionUpdate={bumpPetKeyBeat}
             onCompositionEnd={unlockImeAfterFrame}
             onKeyDown={(e) => {
               // 组词中 / 确认候选的 Enter：只上屏，不发送（WKWebView 上 isComposing 不可靠）

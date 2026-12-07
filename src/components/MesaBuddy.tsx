@@ -56,6 +56,7 @@ export default function MesaBuddy({
   buddyStyle,
   crystalColor = null,
   auroraPhase = null,
+  frameOverride = null,
   tight = false,
 }: {
   size?: number;
@@ -71,6 +72,8 @@ export default function MesaBuddy({
   crystalColor?: string | null;
   /** 连点触发极光共振彩蛋时的逐帧相位（仅作用于猫身/机身，保留眼神清晰） */
   auroraPhase?: number | null;
+  /** 外部锁帧（如装备小键盘跟敲时，每次真实按键或 AI 节拍直接驱动左右爪切帧） */
+  frameOverride?: number | null;
   /** 贴底紧致模式（输入框沿边宠物用：去掉外层正方形上下留白，让像素脚严丝合缝坐在框边上） */
   tight?: boolean;
 }) {
@@ -88,6 +91,7 @@ export default function MesaBuddy({
   const [frame, setFrame] = useState(0);
 
   useEffect(() => {
+    if (typeof frameOverride === "number") return;
     if (motion === "still") {
       setFrame(row.calmHold);
       return;
@@ -129,8 +133,9 @@ export default function MesaBuddy({
     return () => window.clearTimeout(timer);
     // row 按 key 唯一确定，不把对象引用放进依赖
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, motion]);
+  }, [key, motion, frameOverride !== null]);
 
+  const activeFrame = typeof frameOverride === "number" ? Math.abs(Math.trunc(frameOverride)) : frame;
   const pokeable = allowPoke && size >= 56 && pose === "idle";
   const visual =
     style === "monolith" ? (
@@ -139,12 +144,12 @@ export default function MesaBuddy({
       <PixelBotSvg
         size={size}
         pose={effectivePose}
-        frame={frame}
+        frame={activeFrame}
         crystalColor={crystalColor}
         auroraPhase={auroraPhase}
       />
     ) : (
-      <PixelCatSvg size={size} pose={effectivePose} frame={frame} auroraPhase={auroraPhase} />
+      <PixelCatSvg size={size} pose={effectivePose} frame={activeFrame} auroraPhase={auroraPhase} />
     );
 
   return (
@@ -359,7 +364,7 @@ function MonolithSvg({
             <rect x="35.5" y="25" width="9.5" height="3.4" rx="1.7" fill={accent} />
           </g>
         )}
-        {pose === "think" && (
+        {(pose === "think" || pose === "typing") && (
           <>
             <g filter={`url(#${glowId})`}>
               <rect x="19.5" y="23.5" width="8.5" height="2.6" rx="1.3" fill={accent} />

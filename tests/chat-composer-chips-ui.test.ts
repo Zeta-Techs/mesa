@@ -3027,6 +3027,118 @@ test("输入框方案 A 精工微光与栖息互动宠物：点戳冒泡、连�
   }
 });
 
+test("输入框栖息宠物与摆件拖拽互动：递小键盘打字交替敲键、递咖啡/绿植/台灯/星月各自生效", async () => {
+  const ui = await mount();
+  try {
+    await ui.act(async () =>
+      ui.useAppStore.setState({
+        settings: {
+          ...(ui.useAppStore.getState().settings ?? {}),
+          composerPet: true,
+          buddyStyle: "cat",
+        },
+      }),
+    );
+    await ui.render(
+      ui.h(ui.Composer, {
+        onSend: async () => null,
+        showPet: true,
+      }),
+    );
+
+    const actor = ui.el.querySelector<HTMLElement>('[data-composer-pet="1"] [role="button"]')!;
+    // 给宠物主体设置稳定的包围盒，模拟真实窗口中「摆件在宠物右侧、向左拖到宠物身上」
+    actor.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        right: 136,
+        top: 200,
+        bottom: 228,
+        width: 36,
+        height: 28,
+        x: 100,
+        y: 200,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const cycleUntil = async (target: string) => {
+      for (let i = 0; i < 6; i++) {
+        const cur = ui.el.querySelector<HTMLButtonElement>("[data-pet-prop]")!;
+        if (cur.getAttribute("data-pet-prop") === target) return cur;
+        await ui.act(async () => cur.click());
+      }
+      throw new Error(`未切到目标摆件 ${target}`);
+    };
+
+    const dragPropToPet = async (btn: HTMLButtonElement) => {
+      await ui.act(async () => {
+        btn.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 152, clientY: 214 }));
+        btn.dispatchEvent(new window.MouseEvent("pointermove", { bubbles: true, button: 0, clientX: 118, clientY: 214 }));
+      });
+      assert.ok(ui.el.querySelector("[data-pet-prop-ghost]"), "拖拽摆件时显示跟随像素影子");
+      assert.equal(ui.el.querySelector("[data-composer-pet='1']")?.getAttribute("data-pet-pose"), "wave", "悬停宠物附近时挥爪迎接");
+      await ui.act(async () => {
+        btn.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 118, clientY: 214 }));
+      });
+    };
+
+    // 1. 切到机械小键盘并拖给黑猫：装备到身前，桌角自动轮换不重复
+    const kbdBtn = await cycleUntil("keyboard");
+    await dragPropToPet(kbdBtn);
+    const pet = () => ui.el.querySelector("[data-composer-pet='1']")!;
+    assert.equal(pet().getAttribute("data-pet-keyboard"), "1");
+    assert.ok(ui.el.querySelector("[data-pet-equipped='keyboard']"), "宠物身前出现已装备小键盘");
+    assert.notEqual(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "keyboard");
+
+    // 输入框连续敲字：宠物进入 typing 姿态，且左右键区随敲字交替亮起
+    const textarea = ui.el.querySelector("textarea")!;
+    const setNativeValue = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;
+    const origNow = Date.now;
+    let fakeNow = origNow() + 1000;
+    Date.now = () => fakeNow;
+    try {
+      await ui.act(async () => {
+        setNativeValue.call(textarea, "a");
+        textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      assert.equal(pet().getAttribute("data-pet-pose"), "typing");
+      const firstSide = pet().getAttribute("data-pet-tapping");
+      assert.ok(firstSide === "left" || firstSide === "right");
+
+      fakeNow += 60;
+      await ui.act(async () => {
+        setNativeValue.call(textarea, "ab");
+        textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      const secondSide = pet().getAttribute("data-pet-tapping");
+      assert.equal(secondSide, firstSide === "left" ? "right" : "left", "连续敲字时左右爪交替拍键");
+    } finally {
+      Date.now = origNow;
+    }
+
+    // 点已装备的小键盘可收回到桌角
+    await ui.act(async () => ui.el.querySelector<HTMLButtonElement>("[data-pet-equipped='keyboard']")!.click());
+    assert.equal(pet().getAttribute("data-pet-keyboard"), null);
+    assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "keyboard");
+
+    // 2. 拖手冲咖啡、小绿植、暖色台灯与星月夜灯均触发对应互动
+    await dragPropToPet(await cycleUntil("coffee"));
+    assert.equal(pet().getAttribute("data-pet-coffee"), "1");
+
+    await dragPropToPet(await cycleUntil("sprout"));
+    assert.equal(pet().getAttribute("data-pet-bloomed"), "1");
+
+    await dragPropToPet(await cycleUntil("lamp"));
+    assert.equal(pet().getAttribute("data-pet-lamp"), "1");
+    assert.ok(ui.el.querySelector("[data-pet-equipped='lamp']"));
+
+    await dragPropToPet(await cycleUntil("star"));
+    assert.equal(pet().getAttribute("data-pet-pose"), "sleep", "递星月夜灯后立刻进入小憩");
+  } finally {
+    await ui.close();
+  }
+});
+
 test("新对话概览卡热力图：点击有记录方块展开当日对话，存在本地会话时直接进聊天页", async () => {
   const ui = await mount();
   try {

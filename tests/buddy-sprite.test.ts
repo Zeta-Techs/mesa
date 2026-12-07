@@ -14,7 +14,7 @@ import {
   type BuddyPose,
 } from "../src/buddy-sprite.ts";
 
-const POSES: BuddyPose[] = ["idle", "wave", "think", "happy", "oops", "sleep", "wait", "walkRight", "walkLeft"];
+const POSES: BuddyPose[] = ["idle", "wave", "think", "happy", "oops", "sleep", "wait", "walkRight", "walkLeft", "typing"];
 const VALID_PIXELS = new Set([".", "M", "A", "H", "B", "E"]);
 const VALID_BOT_PIXELS = new Set([".", "O", "P", "D", "H", "S", "F", "K", "B", "W", "A", "E"]);
 
@@ -58,7 +58,7 @@ test("挥手和开心放完回到待机，出错停在最后一帧，待机 / �
   const oops = buddyRow("oops", null);
   assert.equal(oops.after, "hold");
   assert.equal(oops.hold, oops.durations.length - 1);
-  for (const p of ["idle", "think", "sleep", "wait"] as const) {
+  for (const p of ["idle", "think", "sleep", "wait", "typing"] as const) {
     assert.equal(buddyRow(p, null).repeat, null);
   }
 });

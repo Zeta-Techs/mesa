@@ -786,8 +786,8 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   desk-pet.ts                # 桌宠报信纯逻辑：等你的事 / 现在的情况 → 桌宠条目（键、能点什么、去看看去哪）、新来的比对、冒哪一句、反应与样子先后；
                              # 第二期：petSpeaksInstead（桌宠开着时等确认 / 人工请求不另弹系统通知，勿扰键主窗口与小窗共用）、defaultAskProject、deskOnlyNotes（tests/desk-pet.test.ts）
   desk-pet-host.ts           # 桌宠的主窗口一侧（ProjectAssistantHost 挂）：每 20 秒跨项目（最多 8 个）拼清单发给小窗，按「等你的事」原路办小窗点的事，收 desk-pet:open 跳过去；问小桌（desk-pet:ask）交给那个项目的项目助手，边想边回 ask-progress，答完 ask-done
-  buddy-sprite.ts            # 项目助手与桌宠形象纯数据：BuddyStyle（cat / bot / monolith，默认 cat）、13×10 桌角黑猫与 11×11 像素小桌机 9 态逐帧矩阵（左走由右走镜像生成）与帧时序/安静档停帧规则（tests/buddy-sprite.test.ts）
-  composer-pet.ts            # 输入框栖息宠物纯交互状态：黑猫/小桌机切换、昼夜微道具、1.8s 三连点专注光环彩蛋、水平拖拽钳位与姿势优先级仲裁（tests/composer-pet.test.ts）
+  buddy-sprite.ts            # 项目助手与桌宠形象纯数据：BuddyStyle（cat / bot / monolith，默认 cat）、13×10 桌角黑猫与 11×11 像素小桌机 10 态逐帧矩阵（含 typing 交替拍键，左走由右走镜像生成）与帧时序/安静档停帧规则（tests/buddy-sprite.test.ts）
+  composer-pet.ts            # 输入框栖息宠物纯交互状态：黑猫/小桌机切换、五件桌角微道具（含机械小键盘）、拖拽递物吸附判定与五件专属互动结算、1.8s 三连点专注光环彩蛋、水平拖拽钳位与姿势优先级仲裁（tests/composer-pet.test.ts）
   new-chat-overview.ts       # 新对话居中科研概览卡纯逻辑：时间窗截断、6 格 KPI 与非 internal 模型排行汇总、26 周紧凑热力图与学术/名著用量换算（tests/new-chat-overview.test.ts）
   buddy-time.ts              # 小桌跟着时间换样子：buddyDayPart（早上 6–11 / 白天 / 傍晚 18–22 / 夜深 22–6）、buddyMood（大图姿势、头像姿势、桌上道具、开场白）（tests/buddy-time.test.ts）
   project-blockers.ts        # 工作台卡点一行：出错的步骤 / 失败目标 / Mesa 近一天出错 / 等你拍板，按这个顺序（tests/project-blockers.test.ts）
