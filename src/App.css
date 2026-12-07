@@ -6492,6 +6492,7 @@ select:focus-visible {
 /* 即时递送摆件的像素短动效（喝咖啡 / 绿植开花 / 星月哄睡） */
 .ccode-pet-react {
   position: absolute;
+  /* 局部档 4：压过身前键盘（3）与台灯（2） */
   z-index: 4;
   pointer-events: none;
   display: inline-flex;
@@ -6576,7 +6577,8 @@ select:focus-visible {
 }
 .ccode-pet-prop-ghost {
   position: fixed;
-  z-index: 80;
+  /* 拖拽跟手的摆件影子与下拉同档（z-50）：拖的时候不会有模态或确认框开着 */
+  z-index: 50;
   pointer-events: none;
   transform: translate(-50%, -65%) scale(1.18);
   filter: drop-shadow(0 4px 8px rgb(0 0 0 / 0.3));
