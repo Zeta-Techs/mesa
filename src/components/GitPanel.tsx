@@ -357,6 +357,19 @@ const SPLIT_MIN_WIDTH = 640;
 /** 看 diff 时右边文件列收起与否（localStorage） */
 const LIST_COLLAPSED_KEY = "ccode.gitPanel.listCollapsed";
 
+/** 左右分栏时右侧目录/文件树宽度（像素，localStorage 持久化） */
+const RAIL_WIDTH_KEY = "ccode.gitPanel.railWidth";
+const RAIL_MIN_WIDTH = 136;
+const RAIL_MAX_WIDTH = 460;
+const LEFT_MIN_WIDTH = 160;
+
+function clampRailWidth(desired: number, panelWidth: number): number {
+  const max = panelWidth > 0
+    ? Math.max(RAIL_MIN_WIDTH, Math.min(RAIL_MAX_WIDTH, panelWidth - LEFT_MIN_WIDTH))
+    : RAIL_MAX_WIDTH;
+  return Math.max(RAIL_MIN_WIDTH, Math.min(max, Math.round(desired)));
+}
+
 /** 状态 → 文件名单色（v3.92 起替代独立 M/?? 徽标块：状态色直接上到文件名，
     前缀只剩勾选框 + 类型图标，更清爽；黄=修改 绿=新增 红=删除） */
 const STATUS_TEXT: Record<string, string> = {
@@ -502,6 +515,31 @@ function GitPanel({
   const [listCollapsed, setListCollapsed] = useState(
     () => typeof localStorage !== "undefined" && localStorage.getItem(LIST_COLLAPSED_KEY) === "1",
   );
+  // 左右分栏中间分割线可拖拽调整右侧文件树/目录宽度（记住上次宽度，双击恢复默认）
+  const [savedRailWidth, setSavedRailWidth] = useState<number | null>(() => {
+    try {
+      const raw = localStorage.getItem(RAIL_WIDTH_KEY);
+      if (!raw) return null;
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= RAIL_MIN_WIDTH ? n : null;
+    } catch {
+      return null;
+    }
+  });
+  const [railDragging, setRailDragging] = useState(false);
+  const railDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const defaultRailWidth = wide ? 224 : 188;
+  const effectiveRailWidth = clampRailWidth(savedRailWidth ?? defaultRailWidth, panelWidth);
+  const effectiveRailWidthRef = useRef(effectiveRailWidth);
+  effectiveRailWidthRef.current = effectiveRailWidth;
+  function persistRailWidth(next: number | null) {
+    try {
+      if (next === null) localStorage.removeItem(RAIL_WIDTH_KEY);
+      else localStorage.setItem(RAIL_WIDTH_KEY, String(Math.round(next)));
+    } catch {
+      /* 忽略存储失败 */
+    }
+  }
   function toggleList() {
     setListCollapsed((v) => {
       try {
@@ -2479,39 +2517,108 @@ function GitPanel({
           if (useSplitLayout) {
             const showSideRail = treeSplit || !listCollapsed;
             return (
-              <div className="flex h-full">
+              <div className={`flex h-full ${railDragging ? "select-none" : ""}`}>
                 {/* 左侧主区：改动文件与可同时展开的连续差异流 */}
                 <div className="ccode-chat-scroll min-w-0 flex-1 overflow-y-auto p-2.5">
                   {mainBody}
                 </div>
-                {/* 右侧栏：文件树模式下固定展示目录文件树，宽栏列表模式下展示分组目录；下半区均为可折叠「提交记录」 */}
+                {/* 右侧栏：中间分割线支持左右拖拽调宽、双击复原，左右各留抓手热区不被裁切 */}
                 {showSideRail && (
-                  <div
-                    className={`flex shrink-0 flex-col overflow-hidden border-l border-hairline ${
-                      wide ? "w-56" : "w-44"
-                    }`}
-                  >
-                    <div className="ccode-chat-scroll min-h-0 flex-1 overflow-y-auto p-1.5">
-                      {visibleFiles.length === 0 ? (
-                        <p className="px-2 py-3 text-micro text-l4">
-                          {files.length === 0 ? "当前视图无改动文件" : "无匹配文件"}
-                        </p>
-                      ) : fileTree ? (
-                        renderDiffTree(fileTree, true)
-                      ) : (
-                        groupFilesByStatus(visibleFiles).map((group) => (
-                          <div key={group.key} className="mt-2 first:mt-0">
-                            <div className="mb-0.5 flex items-center gap-1 px-1.5 text-micro text-l4">
-                              <span className="font-medium">{group.label}</span>
-                              <span className="tabular-nums">{group.files.length}</span>
-                            </div>
-                            {group.files.map((f) => renderCompactRow(f))}
-                          </div>
-                        ))
-                      )}
+                  <>
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label="拖动调整左侧改动与右侧文件树宽度"
+                      aria-valuemin={RAIL_MIN_WIDTH}
+                      aria-valuemax={
+                        panelWidth > 0
+                          ? Math.max(RAIL_MIN_WIDTH, Math.min(RAIL_MAX_WIDTH, panelWidth - LEFT_MIN_WIDTH))
+                          : RAIL_MAX_WIDTH
+                      }
+                      aria-valuenow={effectiveRailWidth}
+                      tabIndex={0}
+                      title="拖动调整左右分栏宽度，双击恢复默认"
+                      onPointerDown={(event) => {
+                        event.preventDefault();
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                        railDragRef.current = {
+                          startX: event.clientX,
+                          startWidth: effectiveRailWidthRef.current,
+                        };
+                        setRailDragging(true);
+                      }}
+                      onPointerMove={(event) => {
+                        const drag = railDragRef.current;
+                        if (!drag) return;
+                        const next = clampRailWidth(
+                          drag.startWidth + (drag.startX - event.clientX),
+                          panelWidth,
+                        );
+                        setSavedRailWidth(next);
+                      }}
+                      onPointerUp={(event) => {
+                        if (!railDragRef.current) return;
+                        railDragRef.current = null;
+                        setRailDragging(false);
+                        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                          event.currentTarget.releasePointerCapture(event.pointerId);
+                        }
+                        persistRailWidth(effectiveRailWidthRef.current);
+                      }}
+                      onPointerCancel={() => {
+                        railDragRef.current = null;
+                        setRailDragging(false);
+                      }}
+                      onDoubleClick={() => {
+                        setSavedRailWidth(null);
+                        persistRailWidth(null);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                        event.preventDefault();
+                        const delta = event.key === "ArrowLeft" ? 16 : -16;
+                        const next = clampRailWidth(effectiveRailWidthRef.current + delta, panelWidth);
+                        setSavedRailWidth(next);
+                        persistRailWidth(next);
+                      }}
+                      className="group relative z-20 w-px shrink-0 cursor-col-resize bg-hairline outline-none"
+                    >
+                      <span className="absolute inset-y-0 -left-1.5 -right-1.5 flex justify-center">
+                        <span
+                          className={`h-full w-0.5 transition-colors ${
+                            railDragging
+                              ? "bg-l3"
+                              : "bg-transparent group-hover:bg-field group-focus-visible:bg-l3"
+                          }`}
+                        />
+                      </span>
                     </div>
-                    {renderCommitsDrawer(false)}
-                  </div>
+                    <div
+                      style={{ width: effectiveRailWidth }}
+                      className="flex shrink-0 flex-col overflow-hidden"
+                    >
+                      <div className="ccode-chat-scroll min-h-0 flex-1 overflow-y-auto p-1.5">
+                        {visibleFiles.length === 0 ? (
+                          <p className="px-2 py-3 text-micro text-l4">
+                            {files.length === 0 ? "当前视图无改动文件" : "无匹配文件"}
+                          </p>
+                        ) : fileTree ? (
+                          renderDiffTree(fileTree, true)
+                        ) : (
+                          groupFilesByStatus(visibleFiles).map((group) => (
+                            <div key={group.key} className="mt-2 first:mt-0">
+                              <div className="mb-0.5 flex items-center gap-1 px-1.5 text-micro text-l4">
+                                <span className="font-medium">{group.label}</span>
+                                <span className="tabular-nums">{group.files.length}</span>
+                              </div>
+                              {group.files.map((f) => renderCompactRow(f))}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                      {renderCommitsDrawer(false)}
+                    </div>
+                  </>
                 )}
               </div>
             );
