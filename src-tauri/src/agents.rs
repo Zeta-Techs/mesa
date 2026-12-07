@@ -1974,6 +1974,164 @@ fn agy_has_effort_suffix(id: &str) -> bool {
         .any(|suf| lower.ends_with(suf))
 }
 
+const CURSOR_EFFORT_ORDER: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CursorEffortFamily {
+    pub levels: Vec<&'static str>,
+    pub slug_by_level: Vec<(&'static str, String)>,
+}
+
+/// 拆分 Cursor 模型 slug：支持 `<base>-<effort>`、`<base>-<effort>-fast`、`<base>-<effort>-thinking`
+/// 以及不带档位后缀的默认成员（如 `gpt-5.3-codex` / `gpt-5.3-codex-fast`）。
+fn parse_cursor_slug_parts(slug: &str) -> (String, Option<&'static str>, &'static str) {
+    let trimmed = slug.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let (core, tail) = if let Some(c) = lower.strip_suffix("-fast") {
+        (c, "-fast")
+    } else if let Some(c) = lower.strip_suffix("-thinking") {
+        (c, "-thinking")
+    } else {
+        (lower.as_str(), "")
+    };
+    for &eff in CURSOR_EFFORT_ORDER {
+        let suf = format!("-{eff}");
+        if let Some(base) = core.strip_suffix(&suf) {
+            if !base.is_empty() {
+                return (base.to_string(), Some(eff), tail);
+            }
+        }
+    }
+    (core.to_string(), None, tail)
+}
+
+/// 按 Cursor 模型目录（`official-models/cursor.json` + 连接模型表）解析所选模型所属的思考档家族。
+/// - 至少有 2 个真实档位变体才返回 Some（如 `claude-opus-5-5-*`、`gpt-5.3-codex*`、`grok-4.7-*`、`gemini-4-neon-*`）；
+/// - 无分档模型（如 `auto`、`composer-2.5`、`gemini-3.5-flash`、`gpt-5-mini`）返回 None；
+/// - 带 `[...]` 参数化语法的模型（如 `claude-opus-4-8[context=1m,effort=high]`）返回通用五档供原地改写 `effort=...`。
+pub(crate) fn cursor_effort_family_with_models(
+    model: &str,
+    catalog: &[String],
+) -> Option<CursorEffortFamily> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains('[') && trimmed.ends_with(']') {
+        let levels = vec!["low", "medium", "high", "xhigh", "max"];
+        let slug_by_level = levels
+            .iter()
+            .map(|&lv| (lv, rewrite_cursor_bracket_effort(trimmed, lv)))
+            .collect();
+        return Some(CursorEffortFamily { levels, slug_by_level });
+    }
+    let (target_base, _target_eff, target_tail) = parse_cursor_slug_parts(trimmed);
+    let mut found: Vec<(&'static str, String)> = Vec::new();
+    let mut bare_slug: Option<String> = None;
+    for item in catalog {
+        let s = item.trim();
+        if s.is_empty() || s.contains('[') {
+            continue;
+        }
+        let (base, eff, tail) = parse_cursor_slug_parts(s);
+        if base != target_base || tail != target_tail {
+            continue;
+        }
+        match eff {
+            Some(lv) => {
+                if !found.iter().any(|(k, _)| *k == lv) {
+                    found.push((lv, s.to_string()));
+                }
+            }
+            None => {
+                if bare_slug.is_none() {
+                    bare_slug = Some(s.to_string());
+                }
+            }
+        }
+    }
+    // 类似 gpt-5.3-codex / gpt-5.2：目录有 -low / 裸名 / -high / -xhigh，裸名即默认中档
+    if let Some(bare) = bare_slug {
+        if !found.is_empty() && !found.iter().any(|(k, _)| *k == "medium") {
+            found.push(("medium", bare));
+        }
+    }
+    if found.len() < 2 {
+        return None;
+    }
+    let mut levels = Vec::new();
+    let mut slug_by_level = Vec::new();
+    for &lv in CURSOR_EFFORT_ORDER {
+        if let Some((_, slug)) = found.iter().find(|(k, _)| *k == lv) {
+            levels.push(lv);
+            slug_by_level.push((lv, slug.clone()));
+        }
+    }
+    (levels.len() >= 2).then_some(CursorEffortFamily { levels, slug_by_level })
+}
+
+fn rewrite_cursor_bracket_effort(model: &str, effort: &str) -> String {
+    let Some((head, rest)) = model.split_once('[') else {
+        return model.to_string();
+    };
+    let inner = rest.trim_end_matches(']');
+    let mut parts: Vec<String> = Vec::new();
+    let mut replaced = false;
+    for part in inner.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if part.to_ascii_lowercase().starts_with("effort=") {
+            parts.push(format!("effort={effort}"));
+            replaced = true;
+        } else {
+            parts.push(part.to_string());
+        }
+    }
+    if !replaced {
+        parts.push(format!("effort={effort}"));
+    }
+    format!("{head}[{}]", parts.join(","))
+}
+
+pub(crate) fn cursor_catalog_for_profile(profile: &Profile) -> Vec<String> {
+    let mut catalog: Vec<String> = if cfg!(test) {
+        Vec::new()
+    } else {
+        read_official_models_cache("cursor")
+    };
+    for m in &profile.models {
+        let t = m.trim();
+        if !t.is_empty() && !catalog.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+            catalog.push(t.to_string());
+        }
+    }
+    catalog
+}
+
+pub(crate) fn cursor_effort_family_for_profile(
+    profile: &Profile,
+    model: &str,
+) -> Option<CursorEffortFamily> {
+    let catalog = cursor_catalog_for_profile(profile);
+    cursor_effort_family_with_models(model, &catalog)
+}
+
+/// 将 Cursor 选中模型与思考档解析为实际传给 `cursor-agent --model` 的 slug；无匹配或未选档时原样返回。
+pub(crate) fn cursor_model_with_effort(
+    model: &str,
+    raw_effort: Option<&str>,
+    catalog: &[String],
+) -> String {
+    let Some(picked) = raw_effort.and_then(crate::agent_specs::launch_reasoning_effort) else {
+        return model.to_string();
+    };
+    let Some(fam) = cursor_effort_family_with_models(model, catalog) else {
+        return model.to_string();
+    };
+    if let Some((_, slug)) = fam.slug_by_level.iter().find(|(lv, _)| *lv == picked.as_str()) {
+        return slug.clone();
+    }
+    model.to_string()
+}
+
 pub(crate) fn agy_effort_for_levels(raw: Option<&str>, levels: &[&'static str]) -> Option<&'static str> {
     let picked = crate::agent_specs::launch_reasoning_effort(raw?)?;
     let wanted: &[&str] = match picked.as_str() {
@@ -2845,8 +3003,14 @@ pub fn launch_plan(
                         plan.env.push(((*key_env).into(), key));
                     }
                     if let Some(model) = model {
+                        let catalog = cursor_catalog_for_profile(profile);
+                        let resolved = cursor_model_with_effort(
+                            model,
+                            profile.request_policy.reasoning_effort.as_deref(),
+                            &catalog,
+                        );
                         plan.args.push((*model_flag).into());
-                        plan.args.push(model.into());
+                        plan.args.push(resolved);
                     }
                 }
             },
@@ -4177,11 +4341,17 @@ fn apply_official_inject(
                     crate::provider_id::CODEX_CHATGPT
                 ));
             }
-            // cursor 官方账号：不注入密钥/端点，模型 flag 与认证方式无关照常可用
+            // cursor 官方账号：不注入密钥/端点，模型 flag 与认证方式无关照常可用；按模型族映射所选思考档
             SpecialLaunch::CursorFlags { model_flag, .. } => {
                 if let Some(m) = model {
+                    let catalog = cursor_catalog_for_profile(profile);
+                    let resolved = cursor_model_with_effort(
+                        m,
+                        profile.request_policy.reasoning_effort.as_deref(),
+                        &catalog,
+                    );
                     plan.args.push((*model_flag).into());
-                    plan.args.push(m.into());
+                    plan.args.push(resolved);
                 }
             }
             // kimi 官方账号：KIMI_MODEL_* env 合成通道会抢 OAuth 登录态（已被 purge 清单移除），

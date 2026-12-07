@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 改进：**按模型族开放 Cursor CLI 思考档调节**——基于本机 `cursor-agent` 2026.12.04 目录（350 条模型中 332 条按家族带 `none / low / medium / high / xhigh / max` 变体），模型菜单现自动按所选模型所属家族开放对应思考档滑块并在启动时映射到精确 `--model` 变体（同时兼容 `[effort=...]` 参数化语法），对话中支持重开接回换档；无分档模型（如 `auto`、`composer-2.5`、`gemini-3.5-flash`）保持准确标注「无分档」。
 - 改进：**开放 CodeBuddy 官方账号思考档调节**——基于 CodeBuddy 2.189.0 实测，官方账号现已在模型菜单开放 `low / medium / high / xhigh / max` 五档思考强度调节（启动经 `--effort` 会话级注入，对话中支持 ACP 原地热切或重开接回，不改全局 `~/.codebuddy/settings.json`）；第三方中转连接仍按原安全口径门控不误注。
 
 - 改进：**工作概览「外部应用打开」补齐各编辑器与文件管理器图标**——「在 VS Code / Cursor / Antigravity / 访达 等中打开」主按钮与展开的应用选择清单均显示对应辨识图标（Antigravity 与 Cursor 复用内置官方品牌图标，VS Code、访达及 Zed 等主流编辑器配清晰矢量标）。

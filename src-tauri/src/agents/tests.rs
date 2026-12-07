@@ -4704,3 +4704,41 @@ fn codebuddy_official_injects_effort_flag_only_for_official_account() {
     let api_plan = launch_plan(&api, Some("sk-test".into()), Some("glm-5.3")).unwrap();
     assert!(!api_plan.args.iter().any(|a| a == "--effort"), "第三方中转不注入 --effort");
 }
+
+#[test]
+fn cursor_effort_resolves_variant_slug_and_bracket_syntax() {
+    let catalog: Vec<String> = [
+        "auto",
+        "composer-2.5",
+        "gpt-5.3-codex-low",
+        "gpt-5.3-codex",
+        "gpt-5.3-codex-high",
+        "gpt-5.3-codex-xhigh",
+        "claude-opus-5-5-low-fast",
+        "claude-opus-5-5-high-fast",
+        "claude-opus-5-5-max-fast",
+        "claude-4.6-opus-high-thinking",
+        "claude-4.6-opus-max-thinking",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+
+    assert_eq!(cursor_model_with_effort("gpt-5.3-codex", Some("xhigh"), &catalog), "gpt-5.3-codex-xhigh");
+    assert_eq!(cursor_model_with_effort("gpt-5.3-codex-high", Some("medium"), &catalog), "gpt-5.3-codex");
+    assert_eq!(cursor_model_with_effort("claude-opus-5-5-low-fast", Some("max"), &catalog), "claude-opus-5-5-max-fast");
+    assert_eq!(cursor_model_with_effort("claude-4.6-opus-high-thinking", Some("max"), &catalog), "claude-4.6-opus-max-thinking");
+    assert_eq!(cursor_model_with_effort("auto", Some("high"), &catalog), "auto");
+    assert_eq!(
+        cursor_model_with_effort("claude-opus-4-8[context=1m,effort=high,fast=false]", Some("xhigh"), &catalog),
+        "claude-opus-4-8[context=1m,effort=xhigh,fast=false]"
+    );
+
+    let mut cur = profile("cursor", None);
+    cur.account_type = crate::profiles::AccountType::Official;
+    cur.models = catalog;
+    cur.request_policy.reasoning_effort = Some("xhigh".into());
+    let plan = launch_plan(&cur, None, Some("gpt-5.3-codex")).unwrap();
+    let idx = plan.args.iter().position(|a| a == "--model").expect("应传 --model");
+    assert_eq!(plan.args.get(idx + 1).map(String::as_str), Some("gpt-5.3-codex-xhigh"));
+}

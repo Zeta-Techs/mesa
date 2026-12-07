@@ -18,6 +18,7 @@ test("会写回全局配置的切换改走重开接回；写不回去的照旧�
   assert.equal(switchByRelaunch("agy", "model", true), true);
   assert.equal(switchByRelaunch("agy", "effort", true), true);
   assert.equal(switchByRelaunch("codebuddy", "effort", true), true, "CodeBuddy /effort 写全局配置，官方账号改走重开接回");
+  assert.equal(switchByRelaunch("cursor", "effort", true), true, "Cursor 思考档经 --model 变体注入，中途换档改走重开接回");
   assert.equal(switchByRelaunch("grok", "model", true), true);
   assert.equal(switchByRelaunch("grok", "effort", true), false, "Grok /effort 不写配置，照旧中途切");
   assert.equal(switchByRelaunch("gemini", "model", true), false, "Gemini /model set 只管这一段");

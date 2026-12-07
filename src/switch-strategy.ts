@@ -78,6 +78,8 @@ export const SWITCH_PERSISTS: Record<string, { model?: boolean; effort?: boolean
   // CodeBuddy 2.189.0 源码实测：TUI /effort 会调 settingsManager.set("reasoningEffort", ..., USER) 写全局配置，
   // 而启动参数 --effort 仅对本会话生效（ACP 原生模式优先原地热切，不支持时回落重开接回）
   codebuddy: { effort: true },
+  // Cursor CLI：思考档经 --model 变体 slug（如 claude-opus-5-5-high）或 [effort=...] 指定，中途换档重开接回
+  cursor: { effort: true },
 };
 
 export function switchPersists(agentId: string, kind: "model" | "effort", version?: string | null): boolean {

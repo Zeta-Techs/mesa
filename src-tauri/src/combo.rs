@@ -355,10 +355,13 @@ pub fn apply_to_profile(profile: &mut Profile, model: Option<&str>) {
         && profile.account_type == crate::profiles::AccountType::Official
         && !model_name.is_empty()
         && crate::agents::agy_official_effort_family(model_name).is_none();
+    let cursor_no_effort = profile.agent == "cursor"
+        && crate::agents::cursor_effort_family_for_profile(profile, model_name).is_none();
     if !channel_carries(surface.channel_effort)
         || thinking_declared == Some(false)
         || probe_failed(surface.probe_effort)
         || agy_official_no_effort
+        || cursor_no_effort
     {
         profile.request_policy.reasoning_effort = None;
     }
@@ -434,6 +437,11 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
     } else {
         None
     };
+    let cursor_model_cap: Option<Vec<&'static str>> = if profile.agent == "cursor" {
+        crate::agents::cursor_effort_family_for_profile(profile, model).map(|f| f.levels)
+    } else {
+        None
+    };
     let codex_official_levels = if profile.agent == "codex" {
         crate::agents::codex_official_effort_levels(model, is_official)
     } else {
@@ -468,6 +476,8 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
         } else {
             cap.iter().map(|s| (*s).to_string()).collect()
         }
+    } else if let Some(ref cap) = cursor_model_cap {
+        cap.iter().map(|s| (*s).to_string()).collect()
     } else if profile.agent == "codex" {
         let cap = codex_official_levels.clone().unwrap_or_else(|| {
             crate::agent_specs::effort_options("codex")
@@ -580,6 +590,7 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
                 .collect();
         }
     } else if (profile.agent == "agy" && agy_model_cap.is_none())
+        || (profile.agent == "cursor" && cursor_model_cap.is_none())
         || cli_model_cap.as_ref().is_some_and(Vec::is_empty)
     {
         surface.inject_effort_allowed = false;
@@ -589,11 +600,12 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
     if !surface.inject_effort_allowed && !surface.show_native_effort {
         surface.effort_levels.clear();
     }
-    // 按最终 inject_effort_allowed 校准不可调原因（官方空模型覆盖 / agy / claude / qwen 逐模型封顶都会改写它）
+    // 按最终 inject_effort_allowed 校准不可调原因（官方空模型覆盖 / agy / cursor / claude / qwen 逐模型封顶都会改写它）
     if surface.inject_effort_allowed {
         surface.effort_unavailable_reason = None;
     } else if surface.effort_unavailable_reason.is_none()
         || (profile.agent == "agy" && agy_model_cap.is_none())
+        || (profile.agent == "cursor" && cursor_model_cap.is_none())
         || cli_model_cap.as_ref().is_some_and(Vec::is_empty)
     {
         let thinking_declared =
@@ -606,6 +618,7 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
         } else if profile.agent == "qwen" && crate::agents::qwen_model_is_toggle_only(model) {
             Some("toggle_only")
         } else if (profile.agent == "agy" && agy_model_cap.is_none())
+            || (profile.agent == "cursor" && cursor_model_cap.is_none())
             || cli_model_cap.as_ref().is_some_and(Vec::is_empty)
         {
             Some("model_no_levels")
@@ -1214,5 +1227,45 @@ mod tests {
         assert_eq!(s_api.effort_unavailable_reason, Some("cli_unsupported"));
         apply_to_profile(&mut api, Some("glm-5.3"));
         assert_eq!(api.request_policy.reasoning_effort, None);
+    }
+
+    #[test]
+    fn cursor_effort_surface_by_model_family() {
+        use crate::profiles::AccountType;
+        let mut cur = profile_with(
+            "cursor",
+            &[
+                "auto",
+                "composer-2.5",
+                "gpt-5.3-codex-low",
+                "gpt-5.3-codex",
+                "gpt-5.3-codex-high",
+                "gpt-5.3-codex-xhigh",
+                "claude-opus-5-5-low",
+                "claude-opus-5-5-high",
+                "claude-opus-5-5-max",
+            ],
+            Some("high"),
+        );
+        cur.account_type = AccountType::Official;
+        cur.base_url = None;
+
+        let s_codex = surface_for_profile(&cur, Some("gpt-5.3-codex"));
+        assert!(s_codex.inject_effort_allowed);
+        assert_eq!(s_codex.effort_levels, vec!["low", "medium", "high", "xhigh"]);
+        assert_eq!(s_codex.effort_unavailable_reason, None);
+
+        let s_opus = surface_for_profile(&cur, Some("claude-opus-5-5-low"));
+        assert!(s_opus.inject_effort_allowed);
+        assert_eq!(s_opus.effort_levels, vec!["low", "high", "max"]);
+
+        let s_auto = surface_for_profile(&cur, Some("auto"));
+        assert!(!s_auto.inject_effort_allowed);
+        assert!(s_auto.effort_levels.is_empty());
+        assert_eq!(s_auto.effort_unavailable_reason, Some("model_no_levels"));
+
+        let s_comp = surface_for_profile(&cur, Some("composer-2.5"));
+        assert!(!s_comp.inject_effort_allowed);
+        assert_eq!(s_comp.effort_unavailable_reason, Some("model_no_levels"));
     }
 }

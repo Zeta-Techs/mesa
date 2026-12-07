@@ -1270,6 +1270,7 @@ pub(crate) fn effort_options(agent: &str) -> Vec<&'static str> {
         "opencode" => vec!["none", "minimal", "low", "medium", "high"],
         "grok" => GROK_REASONING_EFFORTS.to_vec(),
         "agy" => vec!["low", "medium", "high", "xhigh", "max"],
+        "cursor" => vec!["none", "low", "medium", "high", "xhigh", "max"],
         // kimi 合法值随模型 catalog 漂移（low/medium/high/xhigh/max/on/off），env 通道无闭集
         // 校验且官方明确原样透传——自由输入反而更准，不给下拉
         _ => vec![],
@@ -1436,7 +1437,9 @@ pub(crate) fn request_policy_support(agent: &str) -> RequestPolicySupportDto {
         // agy 1.5.8 实测：仅 --effort <low|medium|high> 可注入 thinkingConfig.thinkingLevel；
         // 采样参数与自定义请求头均无 CLI 参数、环境变量或 settings.json 入口
         "agy" => row("unsupported", "unsupported", "unsupported", "inject", "unsupported"),
-        // cursor 本机未安装（2026-08-28），无法 strings 实证——保持 unknown 如实标注
+        // cursor 2026.12.04 本机实测：--model 支持官方目录分档 slug（如 claude-opus-5-5-high / gpt-5.3-codex-xhigh）
+        // 与 bracket 参数化（model[context=1m,effort=high]）；采样参数与自定义请求头仍未见入口
+        "cursor" => row("unknown", "unknown", "unknown", "inject", "unknown"),
         _ => row("unknown", "unknown", "unknown", "unknown", "unknown"),
     }
 }
@@ -2349,6 +2352,7 @@ mod tests {
             .find(|c| c.agent == "cursor")
             .unwrap();
         assert_eq!(cursor_dto.request_policy.temperature, "unknown");
+        assert_eq!(cursor_dto.request_policy.reasoning_effort, "inject");
         let codebuddy_dto = agent_capabilities()
             .into_iter()
             .find(|c| c.agent == "codebuddy")
