@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   adoptionReason,
+  buildConsultAiSynthesisTranscript,
+  buildConsultSynthesisMarkdown,
+  buildStepConsultRoles,
+  collectStepConsultMaterials,
   liveConsultState,
   consultCaret,
   sidebarConsults,
@@ -392,4 +396,62 @@ test("随手研讨按随手聊目录认", () => {
   assert.equal(isScratchConsult("C:\\Users\\Me\\ccode\\scratch", true), true);
   assert.equal(isScratchConsult("/u/p/a"), false);
   assert.equal(isScratchConsult("/u/ccode/scratchpad"), false);
+});
+
+test("buildStepConsultRoles 与 collectStepConsultMaterials：优先拉紧邻下游把关，并收集本步草稿与上游产物", () => {
+  const steps = [
+    { name: "文献检索与筛选", brief: "检索并筛选文献", expectedArtifacts: ["papers/screening.md", "papers/included.json"] },
+    { name: "文献精读与笔记", brief: "逐篇精读并提炼研究空白", expectedArtifacts: ["notes/index.json"] },
+    { name: "综述大纲", brief: "设计章节框架", expectedArtifacts: ["outline.md"] },
+    { name: "综述初稿", brief: "按大纲撰稿", expectedArtifacts: ["manuscript/draft.md"] },
+  ];
+  const roles = buildStepConsultRoles(steps, "文献检索与筛选");
+  assert.deepEqual(
+    roles.map((r) => [r.relation, r.name]),
+    [
+      ["downstream", "精读 · 下游把关"],
+      ["downstream", "大纲 · 下游把关"],
+      ["current", "检索 · 本步方案"],
+    ],
+  );
+  assert.match(roles[0].roleBrief, /文献精读与笔记/);
+  assert.match(roles[0].roleBrief, /notes\/index\.json/);
+
+  const mats = collectStepConsultMaterials({
+    steps,
+    currentStepName: "综述大纲",
+    draftRelPath: ".ccode/drafts/outline.md",
+    hasDraft: true,
+  });
+  assert.deepEqual(mats, [
+    ".ccode/drafts/outline.md",
+    "notes/index.json",
+    "papers/screening.md",
+    "papers/included.json",
+  ]);
+});
+
+test("buildConsultSynthesisMarkdown 与 buildConsultAiSynthesisTranscript：整洁汇总结论、不确定点与溯源记录", () => {
+  const m1 = m({
+    id: "x1",
+    member: "m1",
+    conclusion: "优先覆盖近五年高影响因子文献",
+    unsure: "是否纳入预印本",
+    refs: [{ raw: "papers/screening.md", path: "papers/screening.md", loc: "", state: "ok" }],
+  });
+  const m2 = m({
+    id: "x2",
+    member: "m2",
+    conclusion: "需同步保留材料晶型字段方便精读分类",
+  });
+  const rec = record([m1, m2]);
+  const md = buildConsultSynthesisMarkdown(rec, [m1, m2]);
+  assert.match(md, /优先覆盖近五年高影响因子文献/);
+  assert.match(md, /依据：papers\/screening\.md/);
+  assert.match(md, /待留意的不确定点：Claude：是否纳入预印本/);
+  assert.match(md, /\.ccode\/consults\/c\.jsonl/);
+
+  const tr = buildConsultAiSynthesisTranscript(rec, [m1, m2]);
+  assert.match(tr, /### Claude/);
+  assert.match(tr, /### GPT/);
 });

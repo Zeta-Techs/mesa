@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  FileCheck2,
   FileText,
   Play,
   RotateCw,
@@ -782,5 +783,114 @@ export function OwnerTaskBookCard({
         在右栏看
       </button>
     </div>
+  );
+}
+
+/** 方案草稿确认卡：把商量定下的决策建议与执行要点一键写入本步任务书草稿 */
+export function OwnerDraftPlanCard({
+  entry,
+  busy,
+  onApply,
+  onDismiss,
+}: {
+  entry: OwnerDmEntryDto;
+  busy: boolean;
+  onApply: (decisions: Array<{ q: string; answer: string }>, additions: string) => void;
+  onDismiss: () => void;
+}) {
+  const payload = (entry.payload ?? {}) as {
+    decisions?: Array<{ q?: string; answer?: string }>;
+    additions?: string;
+  };
+  const decisions = Array.isArray(payload.decisions)
+    ? payload.decisions
+        .map((d) => ({ q: String(d?.q ?? "").trim(), answer: String(d?.answer ?? "").trim() }))
+        .filter((d) => d.q && d.answer)
+    : [];
+  const [additions, setAdditions] = useState(
+    typeof payload.additions === "string" ? payload.additions : "",
+  );
+  const [editing, setEditing] = useState(false);
+
+  if (entry.cardStatus === "accepted") {
+    return (
+      <div className="flex items-center gap-2 rounded-lg border border-ok-text/30 bg-inset/40 px-3 py-2 text-micro text-l2">
+        <CheckCircle2 size={13} strokeWidth={1.8} className="shrink-0 text-ok-text" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">已写入本步任务书草稿：{entry.text}</span>
+      </div>
+    );
+  }
+  if (entry.cardStatus === "dismissed") {
+    return (
+      <div className="rounded-lg bg-inset/30 px-3 py-1.5 text-micro text-l4">
+        已暂不采用方案草稿：{entry.text}
+      </div>
+    );
+  }
+
+  return (
+    <section
+      aria-label="方案写入任务书确认卡"
+      className="ccode-well rounded-xl border border-cta-bd/35 px-3.5 py-3 text-xs"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <FileCheck2 size={13} strokeWidth={1.8} className="shrink-0 text-cta" aria-hidden="true" />
+          <span className="truncate font-medium text-l1">建议写入任务书草稿</span>
+        </div>
+        {additions.trim() && (
+          <button
+            type="button"
+            onClick={() => setEditing((v) => !v)}
+            className="shrink-0 text-micro text-l3 hover:text-l1 hover:underline"
+          >
+            {editing ? "收起编辑" : "微调内容"}
+          </button>
+        )}
+      </div>
+      <p className="mt-1 text-micro leading-5 text-l2">{entry.text}</p>
+      {decisions.length > 0 && (
+        <ul className="mt-2 space-y-1 rounded-lg border border-hairline bg-canvas/70 px-2.5 py-2 text-micro">
+          {decisions.map((d) => (
+            <li key={d.q} className="flex flex-wrap gap-1 text-l2">
+              <span className="text-l3">{decisionAsk(d.q)}：</span>
+              <span className="font-medium text-l1">{d.answer}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {editing ? (
+        <textarea
+          aria-label="编辑要写入任务书草稿的方案要点"
+          value={additions}
+          onChange={(e) => setAdditions(e.target.value)}
+          rows={4}
+          className="mt-2 w-full resize-y rounded-lg border border-field bg-canvas px-2.5 py-1.5 font-mono text-micro leading-5 text-l1 outline-none focus:border-cta"
+        />
+      ) : additions.trim() ? (
+        <p className="mt-2 whitespace-pre-wrap rounded-lg border border-hairline bg-canvas/60 px-2.5 py-2 text-micro leading-5 text-l2">
+          {additions}
+        </p>
+      ) : null}
+      <div className="mt-2.5 flex items-center justify-end gap-1.5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onDismiss}
+          className={`${ghostActionClass} !h-7 !px-2 !text-micro`}
+        >
+          暂不
+        </button>
+        <button
+          type="button"
+          disabled={busy || (decisions.length === 0 && !additions.trim())}
+          onClick={() => onApply(decisions, additions)}
+          className={`${compactPrimaryActionClass} gap-1`}
+        >
+          <FileCheck2 size={12} strokeWidth={1.8} aria-hidden="true" />
+          <span>{busy ? "写入中…" : "写入任务书草稿"}</span>
+        </button>
+      </div>
+    </section>
   );
 }

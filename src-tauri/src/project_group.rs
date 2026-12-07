@@ -2859,7 +2859,7 @@ const OWNER_DM_TEXT_CAP: usize = 8000;
 pub struct OwnerDmEntryDto {
     pub id: String,
     pub at: String,
-    /// qa | advisor | kickoff_ready | propose_task | decision_note | system
+    /// qa | advisor | kickoff_ready | propose_task | draft_plan | decision_note | system
     pub kind: String,
     pub actor_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3063,7 +3063,7 @@ pub(crate) fn owner_dm_append_sync(
     let mut entries = read_dm_entries_at(&file);
 
     let kind = match input.kind.trim() {
-        "qa" | "advisor" | "kickoff_ready" | "propose_task" | "decision_note" | "system" => {
+        "qa" | "advisor" | "kickoff_ready" | "propose_task" | "draft_plan" | "decision_note" | "system" => {
             input.kind.trim().to_string()
         }
         other => return Err(format!("不支持的私聊条目类型：{other}")),

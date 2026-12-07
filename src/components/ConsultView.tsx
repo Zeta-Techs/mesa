@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUp, BookmarkPlus, Check, Copy, CornerDownLeft, Library, ListPlus, MoreHorizontal, RotateCcw, Send, Square, Users } from "lucide-react";
+import { ArrowUp, BookmarkPlus, Check, Copy, CornerDownLeft, FileCheck2, Library, ListPlus, MoreHorizontal, RotateCcw, Send, Sparkles, Square, Users } from "lucide-react";
 import ChatMarkdown from "./ChatMarkdown";
 import VendorIcon from "./VendorIcon";
 import RememberCard from "./RememberCard";
@@ -10,6 +10,8 @@ import { useAppStore } from "../store";
 import { toast } from "../toast";
 import type { VendorId } from "../vendor-icon";
 import {
+  buildConsultAiSynthesisTranscript,
+  buildConsultSynthesisMarkdown,
   contrastRows,
   discussCarrySummaryText,
   isScratchConsult,
@@ -31,7 +33,9 @@ import {
   type ConsultMessage,
   type ConsultRef,
 } from "../consult";
-import { AGENTS, type ProjectConfigReadDto, type WorkspaceDto } from "../types";
+import { applyPlanToTaskDraft } from "../owner-dm";
+import { projectAgentLaunch, projectAssistantLaunch } from "../project-agents";
+import { AGENTS, type ProjectConfigReadDto, type ProjectDto, type WorkspaceDto } from "../types";
 import { pickStepWorkspace } from "../step-round";
 import { appendStoredNote } from "../review-notes";
 import { CATEGORY_EXAMPLES } from "../research-profile";
@@ -224,10 +228,18 @@ export default function ConsultView({
   const [firstOpen, setFirstOpen] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [draftPanelOpen, setDraftPanelOpen] = useState(false);
+  const [draftSynthesisText, setDraftSynthesisText] = useState("");
+  const [synthesizing, setSynthesizing] = useState(false);
+  const [writingDraft, setWritingDraft] = useState(false);
+  const [draftWritten, setDraftWritten] = useState(false);
   useEffect(() => {
     setExcludedMembers(new Set());
     setRemembering(null);
     setPromoting(null);
+    setDraftPanelOpen(false);
+    setDraftSynthesisText("");
+    setDraftWritten(false);
   }, [id]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -362,9 +374,121 @@ export default function ConsultView({
     const s = useAppStore.getState();
     const token = Date.now();
     s.setDiscussCarryReq({ projectRoot, stepName, text, token });
+    s.setOwnerDmReq({ projectRoot, stepIndex, nonce: token });
     s.setSelectProjectReq(projectRoot);
     s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
     s.setPage("workspaces");
+  }
+
+  /** 直接跳进该步骤负责人私聊（写完任务书后一键去开工） */
+  async function openStepDm() {
+    const stepName = record?.meta.step;
+    if (!stepName) return;
+    const cfg = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }).catch(() => null);
+    const stepIndex = cfg?.config.steps.findIndex((s) => s.name === stepName) ?? -1;
+    if (stepIndex < 0) {
+      toast(`项目里已经没有「${stepName}」这一步了`, "warning");
+      return;
+    }
+    const s = useAppStore.getState();
+    const token = Date.now();
+    s.setOwnerDmReq({ projectRoot, stepIndex, nonce: token });
+    s.setSelectProjectReq(projectRoot);
+    s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
+    s.setPage("workspaces");
+  }
+
+  function openDraftSynthesisPanel() {
+    if (!record || pickedMsgs.length === 0) return;
+    setDraftSynthesisText(buildConsultSynthesisMarkdown(record, pickedMsgs));
+    setDraftWritten(false);
+    setDraftPanelOpen(true);
+  }
+
+  async function runAiSynthesis() {
+    if (!record || pickedMsgs.length === 0 || synthesizing) return;
+    setSynthesizing(true);
+    try {
+      const store = useAppStore.getState();
+      const projects = await invoke<ProjectDto[]>("list_projects").catch(() => [] as ProjectDto[]);
+      const proj = projects.find((p) => p.path === projectRoot) ?? null;
+      const launch =
+        projectAssistantLaunch(store.profiles, proj) ??
+        projectAgentLaunch(
+          store.profiles,
+          proj?.defaultAgent,
+          proj?.defaultProfiles,
+          proj?.defaultModels,
+          proj?.defaultPresets,
+        );
+      const firstProf = store.profiles[0];
+      const agent = launch?.agentId ?? firstProf?.agent ?? "claude-code";
+      const profileId = launch?.profileId ?? firstProf?.id ?? null;
+      const model = launch?.model || firstProf?.models[0] || null;
+      const answer = await invoke<{ text: string }>("chat_ask_aside", {
+        req: {
+          agent,
+          sessionId: null,
+          filePath: null,
+          profileId,
+          model,
+          overrideProfileId: profileId,
+          overrideModel: model,
+          effort: launch?.effort ?? null,
+          cwd: projectRoot,
+          question:
+            "请把上面几位模型/角色对这一步方案的研讨意见，提炼成一份适合直接写进任务书草稿的中文收束清单，严格按三小段输出（不要写开场白，不评判谁对谁错）：\n" +
+            "1. **共识要点**（大家一致认可的做法与标准，用简洁列表）\n" +
+            "2. **主要分歧与待你取舍**（意见不一的地方各列一句话与前提条件）\n" +
+            "3. **建议直接执行的任务书补充条款**（具体、可核对的 3–5 条）",
+          history: [],
+          fallbackTranscript: buildConsultAiSynthesisTranscript(record, pickedMsgs),
+          streamId: null,
+        },
+      });
+      const refined = answer.text.trim();
+      if (refined) {
+        setDraftSynthesisText(
+          `${refined}\n\n- 原始研讨记录：\`.ccode/consults/${record.meta.id}.jsonl\``,
+        );
+        setDraftWritten(false);
+        toast("已提炼共识与分歧，确认或微调后点「确认写入草稿」", "success");
+      }
+    } catch (reason) {
+      toast(`AI 提炼失败：${String(reason)}`, "error");
+    } finally {
+      setSynthesizing(false);
+    }
+  }
+
+  async function saveSynthesisToTaskDraft() {
+    const stepName = record?.meta.step;
+    const body = draftSynthesisText.trim();
+    if (!stepName || !body || writingDraft) return;
+    setWritingDraft(true);
+    try {
+      const existing = await invoke<{ relPath: string; text: string | null; revision?: string | null }>(
+        "read_task_draft",
+        { projectRoot, stepName },
+      ).catch(() => null);
+      const nextDraft = applyPlanToTaskDraft(existing?.text ?? "", {
+        stepName,
+        sectionTitle: "方案研讨结论",
+        additions: body,
+      });
+      await invoke("write_task_draft", {
+        projectRoot,
+        stepName,
+        content: nextDraft,
+        expectedRevision: existing?.revision ?? null,
+      });
+      setDraftWritten(true);
+      toast(`已写入「${stepName}」任务书草稿，可去私聊确认后直接开工`, "success");
+    } catch (reason) {
+      toast(`写入任务书草稿失败：${String(reason)}`, "error");
+    } finally {
+      setWritingDraft(false);
+    }
   }
 
   /** 「加进退回意见」（这一步开着工作副本时）：结论写成一行追加进评审页意见栏，点「退回修改…」时随意见交给那一轮 AI；
@@ -753,22 +877,34 @@ export default function ConsultView({
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {canCarryDiscuss && (
-              <button
-                type="button"
-                disabled={pickedMsgs.length === 0}
-                onClick={() => void carryToDiscuss(pickedMsgs)}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text transition-[filter] hover:brightness-110 disabled:opacity-45"
-                title={`切回「${record.meta.step}」商量对话，把勾选的结论放进输入框（不自动发送）`}
-              >
-                <CornerDownLeft size={12} strokeWidth={2} aria-hidden="true" />
-                <span>
-                  {pickedMsgs.length === 0
-                    ? "请先勾选结论"
-                    : rowsWithConclusion.length === 1 || pickedMsgs.length === 1
-                      ? `把 ${nameOf(pickedMsgs[0].member)} 的结论带回商量`
-                      : `把勾选的 ${pickedMsgs.length} 家结论带回商量`}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={pickedMsgs.length === 0}
+                  onClick={openDraftSynthesisPanel}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text transition-[filter] hover:brightness-110 disabled:opacity-45"
+                  title={`把勾选的结论整理后一键写入「${record.meta.step}」任务书草稿`}
+                >
+                  <FileCheck2 size={12} strokeWidth={2} aria-hidden="true" />
+                  <span>写入「{record.meta.step}」任务书草稿</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={pickedMsgs.length === 0}
+                  onClick={() => void carryToDiscuss(pickedMsgs)}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-hairline bg-canvas px-2.5 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-45"
+                  title={`切回「${record.meta.step}」负责人私聊，把勾选的结论放进输入框（不自动发送）`}
+                >
+                  <CornerDownLeft size={12} strokeWidth={1.8} aria-hidden="true" />
+                  <span>
+                    {pickedMsgs.length === 0
+                      ? "请先勾选结论"
+                      : rowsWithConclusion.length === 1 || pickedMsgs.length === 1
+                        ? `带回私聊`
+                        : `把 ${pickedMsgs.length} 家结论带回私聊`}
+                  </span>
+                </button>
+              </>
             )}
             {canReturnNotes && (
               <button
@@ -812,6 +948,79 @@ export default function ConsultView({
                 <span>起草派活单</span>
               </button>
             )}
+          </div>
+        </div>
+      )}
+      {canCarryDiscuss && draftPanelOpen && (
+        <div
+          aria-label="方案研讨收束写入任务书"
+          className="border-t border-hairline bg-canvas/80 px-3.5 py-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="font-medium text-l1">
+                方案收束 · 将写入「{record.meta.step}」任务书草稿
+              </span>
+              <span className="ml-2 text-micro text-l4">
+                写入「## 方案研讨结论」段，可先微调文字
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                disabled={synthesizing || pickedMsgs.length === 0}
+                onClick={() => void runAiSynthesis()}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-hairline bg-canvas px-2 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                title="请项目助手把勾选的几家观点提炼为「共识 / 分歧与取舍 / 建议条款」"
+              >
+                <Sparkles size={11} strokeWidth={1.8} className="text-cta" aria-hidden="true" />
+                <span>{synthesizing ? "正在提炼…" : "AI 提炼共识与分歧"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDraftPanelOpen(false)}
+                className="inline-flex h-6 items-center rounded-md px-2 text-micro text-l3 hover:bg-hover hover:text-l1"
+              >
+                收起
+              </button>
+            </div>
+          </div>
+          <textarea
+            aria-label="要写入任务书草稿的方案内容"
+            value={draftSynthesisText}
+            onChange={(e) => {
+              setDraftSynthesisText(e.target.value);
+              setDraftWritten(false);
+            }}
+            rows={6}
+            className="mt-2 w-full resize-y rounded-lg border border-field bg-canvas px-2.5 py-2 font-mono text-xs leading-relaxed text-l1 outline-none focus:border-cta"
+          />
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-micro text-l4">
+              {draftWritten
+                ? "已写入本步任务书草稿；开工时本步负责人会照此执行。"
+                : "只更新本步任务书草稿，不自动开工，也不会改项目其它文件。"}
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {draftWritten && (
+                <button
+                  type="button"
+                  onClick={() => void openStepDm()}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-hairline bg-canvas px-2.5 text-xs text-l1 transition-colors hover:bg-hover"
+                >
+                  <span>去「{record.meta.step}」私聊开工</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={writingDraft || !draftSynthesisText.trim()}
+                onClick={() => void saveSynthesisToTaskDraft()}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text transition-[filter] hover:brightness-110 disabled:opacity-45"
+              >
+                <FileCheck2 size={12} strokeWidth={2} aria-hidden="true" />
+                <span>{writingDraft ? "写入中…" : draftWritten ? "再次更新草稿" : "确认写入草稿"}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

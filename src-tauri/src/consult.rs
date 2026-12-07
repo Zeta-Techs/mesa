@@ -673,10 +673,17 @@ pub(crate) fn opening(meta: &Meta, me: &Member, root: &Path, excerpts: Option<&s
         others.join("、")
     ));
     if let Some(brief) = me.expert_brief.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        s.push_str(&format!(
-            "你这次以本项目专家「{}」的身份作答，照下面的说明看问题；说明里要你改文件、跑会改动东西的命令或交付文件的，这场研讨里一律不做，只给意见：\n{brief}\n\n",
-            me.name
-        ));
+        if me.expert.is_some() {
+            s.push_str(&format!(
+                "你这次以本项目专家「{}」的身份作答，照下面的说明看问题；说明里要你改文件、跑会改动东西的命令或交付文件的，这场研讨里一律不做，只给意见：\n{brief}\n\n",
+                me.name
+            ));
+        } else {
+            s.push_str(&format!(
+                "你这次以「{}」的视角作答，照下面的说明看问题；这场研讨里只给意见，不改文件、不跑会改动东西的命令：\n{brief}\n\n",
+                me.name
+            ));
+        }
     }
     s.push_str("规矩：\n");
     // Codex 读文件靠 shell 命令：写「不运行命令」它就一份材料都不读（2026-11-11 真跑实证），只禁改动类命令
@@ -1321,6 +1328,9 @@ pub struct MemberInput {
     /// 以哪位专家的身份作答（专家 id）；不填就是模型本身
     #[serde(default)]
     pub expert: Option<String>,
+    /// 非自定义专家时的角色视角说明（如「精读 · 下游把关」的步骤职责与把关要点）
+    #[serde(default)]
+    pub role_brief: Option<String>,
 }
 
 pub(crate) fn build_meta(
@@ -1359,7 +1369,10 @@ pub(crate) fn build_meta(
             profile_id: m.profile_id,
             model: m.model,
             expert: m.expert.map(|e| e.trim().to_string()).filter(|e| !e.is_empty()),
-            expert_brief: None,
+            expert_brief: m
+                .role_brief
+                .map(|b| clip(b.trim(), EXPERT_BRIEF_CAP))
+                .filter(|b| !b.is_empty()),
         })
         .collect();
     let question = clip(question.trim(), QUESTION_CAP);
@@ -2106,6 +2119,7 @@ mod tests {
             profile_id: "p".into(),
             model: String::new(),
             expert: expert.map(String::from),
+            role_brief: None,
         };
         let mut m = build_meta(
             "这次改动有没有安全问题",
@@ -2145,6 +2159,34 @@ mod tests {
         )
         .unwrap();
         assert!(attach_experts(&mut twice, &[expert("sec", "安全审查")]).unwrap_err().contains("只能请一位"));
+
+        // 步骤视角（无自定义专家文件，仅带 role_brief）也能写入快照并注入只读开场视角
+        let role_m = build_meta(
+            "检索方案怎么定",
+            vec![],
+            vec![
+                MemberInput {
+                    name: "精读 · 下游把关".into(),
+                    family: None,
+                    agent: "claude-code".into(),
+                    profile_id: "p".into(),
+                    model: String::new(),
+                    expert: None,
+                    role_brief: Some("站在下游文献精读的视角审查检索口径和元数据字段是否够用".into()),
+                },
+                input("GPT", None),
+            ],
+            1,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(role_m.members[0].expert, None);
+        assert!(role_m.members[0].expert_brief.as_deref().unwrap().contains("文献精读"));
+        let role_open = opening(&role_m, &role_m.members[0], Path::new("/p"), None);
+        assert!(role_open.contains("以「精读 · 下游把关」的视角作答"));
+        assert!(role_open.contains("站在下游文献精读的视角"));
     }
 
     #[test]
@@ -2156,6 +2198,7 @@ mod tests {
             profile_id: "p".into(),
             model: String::new(),
             expert: None,
+            role_brief: None,
         };
         let m = build_meta(
             "问题",
@@ -2281,6 +2324,7 @@ mod tests {
                 profile_id: p.id.clone(),
                 model: p.models.first().cloned().unwrap_or_default(),
                 expert: None,
+                role_brief: None,
             });
         }
         let base = crate::dirs::home_dir().unwrap().join(format!(".ccode-consult-real-{}", uuid::Uuid::new_v4().simple()));
@@ -2385,7 +2429,7 @@ mod tests {
 
     #[test]
     fn image_materials_are_marked_and_not_excerpted() {
-        let input = |name: &str| MemberInput { name: name.into(), family: None, agent: "codex".into(), profile_id: "p".into(), model: String::new(), expert: None };
+        let input = |name: &str| MemberInput { name: name.into(), family: None, agent: "codex".into(), profile_id: "p".into(), model: String::new(), expert: None, role_brief: None };
         let m = build_meta(
             "看图",
             vec![

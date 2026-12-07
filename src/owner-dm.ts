@@ -7,8 +7,10 @@ import { isSettingPlaceholder } from "./project-context.ts";
 import { parseSettingLine } from "./setting-choices.ts";
 import {
   decisionAsk,
+  formatDecisionAnswer,
   parseDecisions,
   unansweredDecisions,
+  upsertDecisions,
 } from "./step-decisions.ts";
 import type { ProjectConfigDto, ProjectStepDto, StepDecisionDto } from "./types";
 
@@ -17,6 +19,7 @@ export type OwnerDmEntryKind =
   | "advisor"
   | "kickoff_ready"
   | "propose_task"
+  | "draft_plan"
   | "decision_note"
   | "system";
 
@@ -317,7 +320,8 @@ export function buildOwnerAsideFallbackTranscript(params: {
     [
       "只读边界与可执行卡片约定：",
       "- 你现在处于只读商量态，不能直接改文件；回答务必简洁务实。",
-      "- 仅当用户明确表示准备开工或让你动手修改/执行某项具体任务时，才可在回答末尾另起一行附带一条结构化标记（正文不要提及标记本身）：",
+      "- 仅当用户正在和你商量本步开工方案并需要把商定要点落进任务书草稿，或明确表示准备开工/执行某项具体任务时，才可在回答末尾另起一行附带一条结构化标记（正文不要提及标记本身）：",
+      '  · 给出成型的本步方案、待拍板建议与任务书补充要点：[[DRAFT_PLAN:{"summary":"一句话概括这套方案","decisions":[{"q":"待拍板问题原文","answer":"建议选定的答案"}],"additions":"要补充写进任务书草稿的具体做法与边界（多行用 \\n 分隔）"}]]',
       '  · 尚未开工且前提齐备准备启动本步：[[KICKOFF_READY:{"summary":"一句话说明开工后要做的事"}]]',
       '  · 明确需要执行一项具体任务：[[PROPOSE_TASK:{"title":"简短标题","task":"具体做法","doneCriteria":"验收标准"}]]',
     ].join("\n"),
@@ -325,17 +329,54 @@ export function buildOwnerAsideFallbackTranscript(params: {
   return parts.join("\n\n");
 }
 
+export interface DraftPlanPayload {
+  summary: string;
+  decisions: Array<{ q: string; answer: string }>;
+  additions: string;
+}
+
 export interface ParsedOwnerAsideReply {
   cleanText: string;
   kickoffReady: { summary: string } | null;
   proposedTask: { title: string; task: string; doneCriteria: string } | null;
+  draftPlan: DraftPlanPayload | null;
 }
 
-/** 从只读私聊回答里提取可选的结构化开工/提议任务标记，并从展示正文里干净剥离 */
+/** 从只读私聊回答里提取可选的结构化方案/开工/提议任务标记，并从展示正文里干净剥离 */
 export function parseOwnerAsideReply(raw: string): ParsedOwnerAsideReply {
   let clean = raw;
   let kickoffReady: { summary: string } | null = null;
   let proposedTask: { title: string; task: string; doneCriteria: string } | null = null;
+  let draftPlan: DraftPlanPayload | null = null;
+
+  clean = clean.replace(/\[\[DRAFT_PLAN:(\{[\s\S]*?\})\]\]/g, (_match, jsonStr: string) => {
+    try {
+      const obj = JSON.parse(jsonStr) as Record<string, unknown>;
+      const summary = typeof obj.summary === "string" ? obj.summary.trim() : "";
+      const additions = typeof obj.additions === "string" ? obj.additions.trim() : "";
+      const decisions = Array.isArray(obj.decisions)
+        ? obj.decisions
+            .map((d) => {
+              if (!d || typeof d !== "object") return null;
+              const rec = d as Record<string, unknown>;
+              const q = typeof rec.q === "string" ? rec.q.trim() : "";
+              const answer = typeof rec.answer === "string" ? rec.answer.trim() : "";
+              return q && answer ? { q, answer } : null;
+            })
+            .filter((x): x is { q: string; answer: string } => Boolean(x))
+        : [];
+      if (summary || additions || decisions.length > 0) {
+        draftPlan = {
+          summary: summary || "本步商定方案",
+          decisions,
+          additions,
+        };
+      }
+      return "";
+    } catch {
+      return _match;
+    }
+  });
 
   clean = clean.replace(/\[\[KICKOFF_READY:(\{[\s\S]*?\})\]\]/g, (_match, jsonStr: string) => {
     try {
@@ -365,7 +406,69 @@ export function parseOwnerAsideReply(raw: string): ParsedOwnerAsideReply {
     cleanText: clean.trim() || raw.trim(),
     kickoffReady,
     proposedTask,
+    draftPlan,
   };
+}
+
+/** 一键「和负责人商量本步方案」的开场问句：直指本步职责、待拍板项与风险点 */
+export function buildStepDiscussOpeningQuestion(params: {
+  topic?: string | null;
+  step: Pick<ProjectStepDto, "name" | "brief" | "expectedArtifacts">;
+  unanswered: readonly StepDecisionDto[];
+}): string {
+  const topicPart = params.topic?.trim() ? `围绕课题「${params.topic.trim()}」，` : "";
+  const openQs = params.unanswered.map((d) => decisionAsk(d.q)).filter(Boolean);
+  const lines = [
+    `开工前先和你商量一下「${params.step.name}」的方案：${topicPart}请你结合本步任务简报和项目已有设定，给我一版简洁可落地的执行思路（先不改文件）。`,
+  ];
+  if (openQs.length > 0) {
+    lines.push(
+      `请顺便对这 ${openQs.length} 项待拍板问题给出明确建议与理由：${openQs.map((q, i) => `${i + 1}. ${q}`).join("；")}。`,
+    );
+  }
+  lines.push("最后列 2–3 个最容易踩坑的边界点，方便我确认后写进任务书再开工。");
+  return lines.join("\n");
+}
+
+/**
+ * 把商量或研讨定下的方案写进本步任务书草稿（幂等替换同名 `## <sectionTitle>` 段，同时回填匹配的待拍板决定，不丢其他段落）。
+ */
+export function applyPlanToTaskDraft(
+  currentDraft: string,
+  params: {
+    stepName?: string;
+    decisions?: readonly { q: string; answer: string }[];
+    sectionTitle: string;
+    additions: string;
+  },
+): string {
+  let next = currentDraft.trim()
+    ? currentDraft.replace(/\r\n/g, "\n")
+    : `# ${params.stepName ? `${params.stepName} · ` : ""}任务书草稿`;
+
+  const decs = (params.decisions ?? [])
+    .map((d) => ({ q: d.q.trim(), answer: d.answer.trim() }))
+    .filter((d) => d.q && d.answer);
+  if (decs.length > 0) {
+    next = upsertDecisions(
+      next,
+      decs.map((d) => ({ q: d.q, answer: formatDecisionAnswer("approve", d.answer) })),
+    );
+  }
+
+  const body = params.additions.trim();
+  if (body) {
+    const heading = `## ${params.sectionTitle.trim() || "商定方案"}`;
+    const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const sectionRe = new RegExp(`(^|\\n)${escaped}\\n[\\s\\S]*?(?=\\n## |$)`);
+    const replacementBlock = `${heading}\n\n${body}`;
+    if (sectionRe.test(next)) {
+      next = next.replace(sectionRe, (_m, lead: string) => `${lead}${replacementBlock}`);
+    } else {
+      next = `${next.trimEnd()}\n\n${replacementBlock}`;
+    }
+  }
+  return `${next.trimEnd()}\n`;
 }
 
 // ===== 轮次记录展示清洗与同会话去重（2026-12-06）=====

@@ -572,3 +572,187 @@ export function consultCaret(c: Pick<ConsultListItem, "busy" | "awaiting" | "upd
   if (c.busy) return "working";
   return workbenchLiveConsults([c], nowMs).length > 0 ? "idle" : null;
 }
+
+// ── 方案 B：步骤视角角色预设（本步 + 下游把关）与研讨结论沉淀任务书 ──
+
+export interface StepConsultRole {
+  /** 稳定标识（带 `step-role:` 前缀，与自定义专家 id 互不冲突） */
+  id: string;
+  stepName: string;
+  shortName: string;
+  relation: "current" | "downstream";
+  /** 成员卡显示名（如「精读 · 下游把关」） */
+  name: string;
+  /** 一句简介（悬停提示） */
+  summary: string;
+  /** 注入后端 roleBrief 的只读角色说明 */
+  roleBrief: string;
+}
+
+function conciseStepName(name: string): string {
+  const trimmed = name.trim();
+  const shortRules: readonly [RegExp, string][] = [
+    [/检索|筛选/, "检索"],
+    [/精读|笔记/, "精读"],
+    [/大纲|框架|开题/, "大纲"],
+    [/初稿|写作/, "初稿"],
+    [/润色|定稿|排版/, "定稿"],
+    [/清洗/, "清洗"],
+    [/探索|分析|统计/, "分析"],
+    [/实验|方法/, "实验"],
+    [/审稿|返修/, "返修"],
+  ];
+  for (const [re, label] of shortRules) {
+    if (re.test(trimmed)) return label;
+  }
+  return trimmed.length <= 4 ? trimmed : trimmed.slice(0, 4);
+}
+
+/**
+ * 为某一步的开工前多模型研讨生成「本步 + 紧邻下游步骤负责人」把关视角：
+ * - 下游优先排前（最容易发现「上游做完下游用不上」的口径/字段/粒度漏洞，最多取紧邻的 2 个下游步）；
+ * - 同时提供本步执行视角，方便用户自由组合。
+ */
+export function buildStepConsultRoles(
+  steps: readonly { name: string; brief?: string; expectedArtifacts?: readonly string[] }[],
+  currentStepName: string | null | undefined,
+): StepConsultRole[] {
+  const target = currentStepName?.trim() ?? "";
+  if (!target || steps.length === 0) return [];
+  const idx = steps.findIndex((s) => s.name === target);
+  if (idx < 0) return [];
+
+  const cur = steps[idx];
+  const out: StepConsultRole[] = [];
+
+  for (const down of steps.slice(idx + 1, idx + 3)) {
+    const short = conciseStepName(down.name);
+    const deliverables = (down.expectedArtifacts ?? []).slice(0, 4).join("、");
+    const briefLines = [
+      `你是本项目下游步骤「${down.name}」的负责人，现在受邀提前把关上游「${cur.name}」的执行方案。`,
+      down.brief?.trim() ? `你后续步骤的职责：${down.brief.trim().slice(0, 320)}` : "",
+      deliverables ? `你后续需要产出的交付物：${deliverables}` : "",
+      `把关重点：站在下游接手使用的角度，挑出「${cur.name}」方案里可能导致后续卡壳、返工或信息不足的地方（如筛选口径、字段粒度、分组结构、文件格式或遗漏维度），给出具体可写入本步任务书的修改建议。`,
+    ].filter(Boolean);
+    out.push({
+      id: `step-role:${down.name}`,
+      stepName: down.name,
+      shortName: short,
+      relation: "downstream",
+      name: `${short} · 下游把关`,
+      summary: `站在「${down.name}」接手使用的角度把关，避免做完下游用不上`,
+      roleBrief: briefLines.join("\n"),
+    });
+  }
+
+  const curShort = conciseStepName(cur.name);
+  const curDeliverables = (cur.expectedArtifacts ?? []).slice(0, 4).join("、");
+  out.push({
+    id: `step-role:${cur.name}`,
+    stepName: cur.name,
+    shortName: curShort,
+    relation: "current",
+    name: `${curShort} · 本步方案`,
+    summary: `立足「${cur.name}」的执行职责，设计落地步骤与避坑点`,
+    roleBrief: [
+      `你是本项目「${cur.name}」的负责人，现在负责提出可执行、可验证的本步实施方案。`,
+      cur.brief?.trim() ? `本步职责：${cur.brief.trim().slice(0, 320)}` : "",
+      curDeliverables ? `本步预期交付物：${curDeliverables}` : "",
+      "回答重点：给出具体可执行的做法、每个待拍板问题的明确建议与理由，以及最容易踩坑的边界条件。",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  });
+
+  return out;
+}
+
+/** 收集本步研讨最值得自动附带的候选材料路径（本步草稿 + 上游核心产物，供后端探测存在的文件后自动挂载） */
+export function collectStepConsultMaterials(params: {
+  steps: readonly { name: string; expectedArtifacts?: readonly string[] }[];
+  currentStepName: string;
+  draftRelPath?: string | null;
+  hasDraft?: boolean;
+}): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (p: string | null | undefined) => {
+    const clean = (p ?? "").trim().replace(/^\/+/, "");
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push(clean);
+  };
+  if (params.hasDraft && params.draftRelPath) push(params.draftRelPath);
+  const idx = params.steps.findIndex((s) => s.name === params.currentStepName);
+  if (idx > 0) {
+    // 紧邻上游步骤优先，再往前补
+    for (let i = idx - 1; i >= 0; i -= 1) {
+      for (const art of params.steps[i].expectedArtifacts ?? []) {
+        push(art);
+        if (out.length >= MAX_MATERIALS) return out;
+      }
+    }
+  }
+  return out.slice(0, MAX_MATERIALS);
+}
+
+/** 把勾选的研讨结论整理成可直接写入本步任务书草稿的 Markdown 摘要（零额外模型调用） */
+export function buildConsultSynthesisMarkdown(
+  record: ConsultRecord,
+  msgs: readonly ConsultMessage[],
+): string {
+  const valid = msgs.filter((m) => (m.conclusion ?? m.text).trim().length > 0);
+  if (valid.length === 0) return "";
+  const lines: string[] = [];
+  lines.push(`- 研讨主题：${record.meta.title}`);
+  for (const m of valid) {
+    const who = memberOf(record, m.member)?.name ?? "成员";
+    const core = (m.conclusion?.trim() || m.text.trim().slice(0, 260)).replace(/\s*\n+\s*/g, " ");
+    const refs = m.refs.filter((r) => r.state !== "missing").map((r) => r.raw.trim()).filter(Boolean);
+    const refPart = refs.length > 0 ? `（依据：${refs.join("；")}）` : "";
+    lines.push(`- **${who}**：${core}${refPart}`);
+  }
+  const unsures = valid
+    .map((m) => {
+      const u = m.unsure?.trim();
+      if (!u) return null;
+      const who = memberOf(record, m.member)?.name ?? "成员";
+      return `${who}：${u.replace(/\s*\n+\s*/g, " ")}`;
+    })
+    .filter((x): x is string => Boolean(x));
+  if (unsures.length > 0) {
+    lines.push(`- 待留意的不确定点：${unsures.join("；")}`);
+  }
+  lines.push(`- 原始研讨记录：\`.ccode/consults/${record.meta.id}.jsonl\``);
+  return lines.join("\n");
+}
+
+/** 供「AI 提炼共识与分歧」只读调用使用的素材摘要 */
+export function buildConsultAiSynthesisTranscript(
+  record: ConsultRecord,
+  msgs: readonly ConsultMessage[],
+): string {
+  const parts: string[] = [
+    `研讨题目：${record.meta.title}`,
+    `原始问题：${record.meta.question}`,
+    record.meta.step ? `所属步骤：${record.meta.step}` : "",
+    "以下是参与研讨的几位模型/角色给出的最终结论与理由：",
+  ].filter(Boolean);
+  for (const m of msgs) {
+    const who = memberOf(record, m.member)?.name ?? "成员";
+    const body = m.text.trim().slice(0, 1200);
+    const concl = m.conclusion?.trim() ?? "";
+    const unsure = m.unsure?.trim() ?? "";
+    parts.push(
+      [
+        `### ${who}`,
+        concl ? `结论：${concl}` : "",
+        body ? `要点：${body}` : "",
+        unsure ? `没把握之处：${unsure}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
+  }
+  return parts.join("\n\n");
+}

@@ -9,6 +9,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  FileCheck2,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -17,10 +18,12 @@ import {
   PencilLine,
   Play,
   SlidersHorizontal,
+  Sparkles,
   Square,
   SquareTerminal,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 import { selectHiddenProfiles, useAppStore, type TerminalOwnerReturn } from "../store";
 import { toast } from "../toast";
@@ -35,9 +38,11 @@ import ComposerAura, { disableComposerEffect } from "./ComposerAura";
 import { MesaStatusLead } from "./MesaMark";
 import type { GroupMemberDto, GroupOverviewDto } from "../project-group";
 import {
+  applyPlanToTaskDraft,
   buildDecidedSummary,
   buildDmTimelineSections,
   buildOwnerAsideFallbackTranscript,
+  buildStepDiscussOpeningQuestion,
   cleanRunReplyBody,
   consecutiveAdvisorTurns,
   dedupeRunCardDisplay,
@@ -51,6 +56,8 @@ import {
   type OwnerDmRunningMode,
   type OwnerDmSnapshotDto,
 } from "../owner-dm";
+import { collectStepConsultMaterials, stepConsultQuestion } from "../consult";
+import { decisionAsk } from "../step-decisions";
 import {
   buildInboxRoundPrompt,
   parseSubscriptionQueries,
@@ -120,6 +127,7 @@ import { runIdForPath } from "../run-overview";
 import { AGENTS, type FanOutPlanDto, type ProjectConfigDto, type ProjectConfigReadDto, type ProjectDto, type ProjectStepDto, type WorkspaceDto } from "../types";
 import {
   OwnerDecisionCard,
+  OwnerDraftPlanCard,
   OwnerHandbackCard,
   OwnerKickoffCard,
   OwnerProposeTaskCard,
@@ -273,7 +281,12 @@ export default function OwnerDmView({
     projectRoot: string;
     question?: string;
     step?: string;
+    autoMaterials?: string[];
   } | null>(null);
+  const [carriedConsultNote, setCarriedConsultNote] = useState<string | null>(null);
+  const [replyDraftEntryId, setReplyDraftEntryId] = useState<string | null>(null);
+  const [replyDraftText, setReplyDraftText] = useState("");
+  const discussCarryReq = useAppStore((s) => s.discussCarryReq);
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
   const [inboxItems, setInboxItems] = useState<OwnerInboxItemDto[]>([]);
   const [runningInbox, setRunningInbox] = useState(false);
@@ -524,8 +537,26 @@ export default function OwnerDmView({
     setInlineKickoffOpen(false);
     setMoreMenuOpen(false);
     setMemberMenuOpen(false);
+    setCarriedConsultNote(null);
+    setReplyDraftEntryId(null);
+    setReplyDraftText("");
     void loadAll();
   }, [project.path, member?.name, loadAll]);
+
+  // 接住研讨页点「带回私聊」传来的结论：填进输入框并给出一键直写任务书草稿的快捷条
+  useEffect(() => {
+    if (!discussCarryReq || !member) return;
+    if (
+      discussCarryReq.stepName !== member.name ||
+      !samePath(discussCarryReq.projectRoot, project.path, IS_WINDOWS)
+    ) {
+      return;
+    }
+    useAppStore.getState().setDiscussCarryReq(null);
+    setInputText(discussCarryReq.text);
+    setCarriedConsultNote(discussCarryReq.text);
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }, [discussCarryReq, member, project.path]);
 
   useEffect(() => {
     void loadAll();
@@ -666,6 +697,55 @@ export default function OwnerDmView({
     } finally {
       setSavingDraft(false);
     }
+  }
+
+  function openStepConsult() {
+    const pendingQs = decidedSummary.unanswered.map((d) => decisionAsk(d.q)).filter(Boolean);
+    const taskKind = workspace ? "round" : draftText.trim() ? "file" : null;
+    const question = stepConsultQuestion(member.stepN, member.name, taskKind, pendingQs);
+    const autoMaterials = collectStepConsultMaterials({
+      steps: cfg?.steps ?? [],
+      currentStepName: member.name,
+      draftRelPath,
+      hasDraft: Boolean(draftText.trim()),
+    });
+    setConsultInitial({
+      projectRoot: project.path,
+      step: member.name,
+      question,
+      autoMaterials,
+    });
+  }
+
+  async function handleStartStepDiscuss() {
+    if (!step || asking) return;
+    const q = buildStepDiscussOpeningQuestion({
+      topic: cfg?.topic,
+      step,
+      unanswered: decidedSummary.unanswered,
+    });
+    await runReadOnlyAsk(q, member, false);
+  }
+
+  async function handleApplyDraftPlan(
+    entry: OwnerDmEntryDto | null,
+    decisions: Array<{ q: string; answer: string }>,
+    additions: string,
+    sectionTitle = "商定方案",
+  ) {
+    const nextDraft = applyPlanToTaskDraft(draftText, {
+      stepName: member.name,
+      decisions,
+      sectionTitle,
+      additions,
+    });
+    await writeDraftText(nextDraft, `已写入「${member.shortName}」任务书草稿`);
+    if (entry) {
+      await handleUpdateCardStatus(entry.id, "accepted");
+    }
+    setReplyDraftEntryId(null);
+    setReplyDraftText("");
+    setCarriedConsultNote(null);
   }
 
   async function saveLitSource(nextSource: string) {
@@ -1242,7 +1322,7 @@ export default function OwnerDmView({
         : respAgent;
 
       const parsedReply = isAdvisor
-        ? { cleanText: answer.text, kickoffReady: null, proposedTask: null }
+        ? { cleanText: answer.text, kickoffReady: null, proposedTask: null, draftPlan: null }
         : parseOwnerAsideReply(answer.text);
 
       const entryInput: OwnerDmEntryInput = {
@@ -1259,7 +1339,24 @@ export default function OwnerDmView({
         stepName: member.name,
         entry: entryInput,
       });
-      // 若只读回答附带了结构化开工/提议任务标记，顺手落成一张真正可一键确认的执行卡
+      // 若只读回答附带了结构化方案/开工/提议任务标记，顺手落成一张可一键确认的执行卡
+      if (parsedReply.draftPlan) {
+        await invoke<OwnerDmEntryDto>("owner_dm_append", {
+          projectRoot: project.path,
+          stepName: member.name,
+          entry: {
+            kind: "draft_plan",
+            actorName: targetMember.shortName,
+            actorAvatar: targetMember.avatar,
+            text: parsedReply.draftPlan.summary,
+            cardStatus: "pending",
+            payload: {
+              decisions: parsedReply.draftPlan.decisions,
+              additions: parsedReply.draftPlan.additions,
+            },
+          },
+        }).catch(() => {});
+      }
       if (parsedReply.kickoffReady && !workspace) {
         await invoke<OwnerDmEntryDto>("owner_dm_append", {
           projectRoot: project.path,
@@ -1921,6 +2018,17 @@ export default function OwnerDmView({
 
           {/* 右侧 12-02 统一 3 钮：主动作 + ⋯ + 右栏工位 */}
           <div className="ml-auto flex shrink-0 items-center gap-1">
+            {!workspace && !isRunning && step && (
+              <button
+                type="button"
+                onClick={openStepConsult}
+                className={secondaryActionClass}
+                title="请 2–4 家不同模型（可拉下游负责人视角）联合商讨这一步的方案"
+              >
+                <Users size={12} strokeWidth={1.8} className="mr-1 text-l3" aria-hidden="true" />
+                联合研讨
+              </button>
+            )}
             {member.state === "review" || member.state === "conflict" ? (
               <button
                 type="button"
@@ -1983,10 +2091,7 @@ export default function OwnerDmView({
                     role="menuitem"
                     onClick={() => {
                       setMoreMenuOpen(false);
-                      setConsultInitial({
-                        projectRoot: project.path,
-                        step: member.name,
-                      });
+                      openStepConsult();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-l2 transition-colors hover:bg-hover hover:text-l1"
                   >
@@ -2144,14 +2249,41 @@ export default function OwnerDmView({
               )}
 
               {sections.length === 0 && !asking && (
-                <div className="rounded-xl border border-dashed border-hairline px-4 py-5 text-center text-xs text-l3">
-                  <p className="font-medium text-l2">
-                    直接问「{member.shortName}」问题、核对思路或敲定方向
+                <section
+                  aria-label="开工前方案商讨"
+                  className="ccode-well rounded-xl border border-hairline px-4 py-3.5 text-xs"
+                >
+                  <p className="font-medium text-l1">
+                    {workspace
+                      ? `直接问「${member.shortName}」进展、核对细节或安排下一轮`
+                      : `开工前先和「${member.shortName}」商量方案，定好任务书再点「开工」`}
                   </p>
-                  <p className="mt-1 text-micro text-l4">
-                    平时发送都是只读问答，不会偷偷改文件；想动手时点右上角「开工」或输入 /开工，输入 @ 可拉其他负责人进来旁听。
+                  <p className="mt-1 text-micro leading-5 text-l3">
+                    平时发消息都是只读商量、不会改文件；输入框右下角可随时换商量用的模型和思考档位，输入 @ 还能临时拉别的负责人旁听。
                   </p>
-                </div>
+                  {!workspace && step && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={asking}
+                        onClick={() => void handleStartStepDiscuss()}
+                        className={`${secondaryActionClass} gap-1.5`}
+                      >
+                        <Sparkles size={12} strokeWidth={1.8} className="text-cta" aria-hidden="true" />
+                        <span>和「{member.shortName}」商量本步方案</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openStepConsult}
+                        className={`${secondaryActionClass} gap-1.5`}
+                        title="请 2–4 家不同模型背靠背独立出方案、交叉挑刺，可拉下游步骤负责人视角把关"
+                      >
+                        <Users size={12} strokeWidth={1.8} className="text-l3" aria-hidden="true" />
+                        <span>请多模型联合研讨</span>
+                      </button>
+                    </div>
+                  )}
+                </section>
               )}
 
               {sections.map((sec) => (
@@ -2279,6 +2411,19 @@ export default function OwnerDmView({
                         />
                       );
                     }
+                    if (e.kind === "draft_plan") {
+                      return (
+                        <OwnerDraftPlanCard
+                          key={e.id}
+                          entry={e}
+                          busy={savingDraft}
+                          onApply={(decisions, additions) =>
+                            void handleApplyDraftPlan(e, decisions, additions)
+                          }
+                          onDismiss={() => void handleUpdateCardStatus(e.id, "dismissed")}
+                        />
+                      );
+                    }
                     if (e.kind === "propose_task") {
                       return (
                         <OwnerProposeTaskCard
@@ -2380,7 +2525,11 @@ export default function OwnerDmView({
                           </div>
                           <div
                             data-copy-skip=""
-                            className="mt-1 -ml-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100"
+                            className={`mt-1 -ml-1.5 flex flex-wrap items-center gap-1 transition-opacity ${
+                              !workspace && !isAdvisor
+                                ? "opacity-85 hover:opacity-100"
+                                : "opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100"
+                            }`}
                           >
                             <button
                               type="button"
@@ -2403,7 +2552,58 @@ export default function OwnerDmView({
                                 <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
                               )}
                             </button>
+                            {(!workspace || Boolean(draftText.trim())) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (replyDraftEntryId === e.id) {
+                                    setReplyDraftEntryId(null);
+                                  } else {
+                                    setReplyDraftEntryId(e.id);
+                                    setReplyDraftText(e.text);
+                                  }
+                                }}
+                                className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                                title="把这段商量内容（可先编辑删改）写入本步任务书草稿"
+                              >
+                                <FileCheck2 size={12} strokeWidth={1.8} aria-hidden="true" />
+                                <span>写入任务书草稿</span>
+                              </button>
+                            )}
                           </div>
+                          {replyDraftEntryId === e.id && (
+                            <div className="mt-2 rounded-xl border border-hairline bg-inset/40 p-2.5 text-xs">
+                              <p className="text-micro font-medium text-l2">
+                                编辑后写入「{member.shortName}」任务书草稿（## 商定方案）
+                              </p>
+                              <textarea
+                                aria-label="编辑要写入任务书草稿的内容"
+                                value={replyDraftText}
+                                onChange={(ev) => setReplyDraftText(ev.target.value)}
+                                rows={5}
+                                className="mt-1.5 w-full resize-y rounded-lg border border-field bg-canvas px-2.5 py-1.5 font-mono text-micro leading-5 text-l1 outline-none focus:border-cta"
+                              />
+                              <div className="mt-2 flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setReplyDraftEntryId(null)}
+                                  className="inline-flex h-6 items-center rounded-md px-2 text-micro text-l3 hover:bg-hover hover:text-l1"
+                                >
+                                  取消
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingDraft || !replyDraftText.trim()}
+                                  onClick={() =>
+                                    void handleApplyDraftPlan(null, [], replyDraftText, "商定方案")
+                                  }
+                                  className={`${compactPrimaryActionClass} !h-6 !px-2.5 !text-micro`}
+                                >
+                                  {savingDraft ? "写入中…" : "确认写入草稿"}
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -2417,12 +2617,7 @@ export default function OwnerDmView({
                   <span>已经连续拉其他负责人聊了 {advisorStreak} 轮，需要大家各自深度思考的话可以开一场研讨。</span>
                   <button
                     type="button"
-                    onClick={() =>
-                      setConsultInitial({
-                        projectRoot: project.path,
-                        step: member.name,
-                      })
-                    }
+                    onClick={openStepConsult}
                     className={`${secondaryActionClass} !h-6 shrink-0 !px-2 !text-micro`}
                   >
                     开研讨
@@ -2601,6 +2796,35 @@ export default function OwnerDmView({
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* 从研讨页「带回私聊」时的快捷落地条：可直接写入任务书草稿，或在下方微调发给负责人 */}
+          {carriedConsultNote && (
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cta-bd/35 bg-inset/60 px-2.5 py-1.5 text-micro">
+              <span className="min-w-0 flex-1 text-l2">
+                已带回研讨结论到下方输入框，可直接写入任务书草稿，或修改后发给「{member.shortName}」细化。
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={savingDraft || !inputText.trim()}
+                  onClick={() =>
+                    void handleApplyDraftPlan(null, [], inputText.trim(), "方案研讨结论")
+                  }
+                  className={`${compactPrimaryActionClass} !h-6 !px-2 !text-micro`}
+                >
+                  直接写入草稿
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭带回提示"
+                  onClick={() => setCarriedConsultNote(null)}
+                  className="rounded p-0.5 text-l4 hover:bg-hover hover:text-l1"
+                >
+                  <X size={12} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           )}
 

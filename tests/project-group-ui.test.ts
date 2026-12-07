@@ -700,7 +700,7 @@ test("GroupWelcomeCard：三步开工向导支持展示并切换默认模型、�
       assert.ok(text.includes("已定 0/5"));
       assert.ok(text.includes("展开其余 1 项"));
       assert.ok(!text.includes("综述深度"), "默认收起第 5 项设定");
-      assert.ok(text.includes("开始第 1 步 · 检索"));
+      assert.ok(text.includes("进第 1 步「检索」商量 / 开工"));
 
       // 展开全部设定
       await act(async () => {
@@ -746,13 +746,13 @@ test("GroupWelcomeCard：三步开工向导支持展示并切换默认模型、�
       assert.equal(projectUpdates.at(-1)?.defaultAgent, "codex");
       assert.equal(refreshCount, 2);
 
-      // 点击「逐位配模型」和「开始第 1 步 · 检索」
+      // 点击「逐位配模型」和「进第 1 步「检索」商量 / 开工」
       await act(async () => {
         Array.from(doc.querySelectorAll("button"))
           .find((b) => b.textContent?.includes("逐位配模型"))
           ?.click();
         Array.from(doc.querySelectorAll("button"))
-          .find((b) => b.textContent?.includes("开始第 1 步 · 检索"))
+          .find((b) => b.textContent?.includes("进第 1 步「检索」商量 / 开工"))
           ?.click();
       });
       assert.equal(membersTabClicks, 1);

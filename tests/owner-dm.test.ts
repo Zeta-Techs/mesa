@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyPlanToTaskDraft,
   buildDecidedSummary,
   buildDmTimelineSections,
   buildOwnerAsideFallbackTranscript,
+  buildStepDiscussOpeningQuestion,
   cleanRunReplyBody,
   consecutiveAdvisorTurns,
   dedupeRunCardDisplay,
@@ -226,6 +228,45 @@ test("parseOwnerAsideReply extracts PROPOSE_TASK and KICKOFF_READY markers and s
   const r3 = parseOwnerAsideReply(malformed);
   assert.equal(r3.proposedTask, null);
   assert.match(r3.cleanText, /不应崩溃/);
+
+  const withDraftPlan =
+    '这是整理好的第 1 步执行方案。\n\n[[DRAFT_PLAN:{"summary":"限定近 5 年高区硼化物 HER 文献","decisions":[{"q":"时间范围","answer":"近 5 年"}],"additions":"- 重点保留电化学过电位与 Tafel 斜率\\n- 排除纯理论无实验验证文章"}]]';
+  const r4 = parseOwnerAsideReply(withDraftPlan);
+  assert.equal(r4.cleanText, "这是整理好的第 1 步执行方案。");
+  assert.deepEqual(r4.draftPlan, {
+    summary: "限定近 5 年高区硼化物 HER 文献",
+    decisions: [{ q: "时间范围", answer: "近 5 年" }],
+    additions: "- 重点保留电化学过电位与 Tafel 斜率\n- 排除纯理论无实验验证文章",
+  });
+});
+
+test("buildStepDiscussOpeningQuestion 与 applyPlanToTaskDraft：开场商量带待拍板项，写草稿幂等覆盖同名段", () => {
+  const q = buildStepDiscussOpeningQuestion({
+    topic: "硼化物综述析氢",
+    step: { name: "文献检索与筛选", brief: "检索并筛选", expectedArtifacts: ["papers/included.json"] },
+    unanswered: [{ q: "时间范围：（近 5 年 / 近 10 年）", options: ["近 5 年", "近 10 年"] }],
+  });
+  assert.match(q, /硼化物综述析氢/);
+  assert.match(q, /文献检索与筛选/);
+  assert.match(q, /1\. 时间范围/);
+
+  const first = applyPlanToTaskDraft("", {
+    stepName: "文献检索与筛选",
+    decisions: [{ q: "时间范围", answer: "近 5 年" }],
+    sectionTitle: "商定方案",
+    additions: "- 检索 WoS + Scopus",
+  });
+  assert.match(first, /## 已定方向/);
+  assert.match(first, /时间范围/);
+  assert.match(first, /## 商定方案\n\n- 检索 WoS \+ Scopus/);
+
+  const second = applyPlanToTaskDraft(`${first}\n## 其他说明\n\n保留这段`, {
+    sectionTitle: "商定方案",
+    additions: "- 改为 WoS + PubMed",
+  });
+  assert.equal(second.match(/## 商定方案/g)?.length, 1, "再次写入同名段应覆盖而非重复追加");
+  assert.match(second, /改为 WoS \+ PubMed/);
+  assert.match(second, /## 其他说明\n\n保留这段/, "不影响草稿中其他段落");
 });
 
 test("cleanRunReplyBody and formatRunPreviewSnippet sanitize truncated markdown snippets", () => {

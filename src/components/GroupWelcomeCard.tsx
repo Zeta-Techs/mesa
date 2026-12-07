@@ -519,7 +519,7 @@ export default function GroupWelcomeCard({
         </div>
       )}
 
-      {/* 步骤 3：直接从第 1 步开工 */}
+      {/* 步骤 3：进第 1 步先商量方案再开工 */}
       {firstMember && onStartFirstStep && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-hairline pt-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -527,16 +527,16 @@ export default function GroupWelcomeCard({
               {startStepNo}
             </span>
             <span className="text-micro leading-4 text-l3">
-              准备好即可开工；也可以先在下方跟项目助手聊方向，或 @ 某位负责人交代任务。
+              进去后可先和负责人商量方案或请多模型联合研讨，定好任务书再点「开工」；也可先在下方问项目助手。
             </span>
           </div>
           <button
             type="button"
             onClick={onStartFirstStep}
-            title={`进入第 1 步「${firstMember.name}」的负责人对话与工位`}
+            title={`进入第 1 步「${firstMember.name}」：先商量方案、确认任务书再开工`}
             className={`${compactPrimaryActionClass} shrink-0 gap-1.5`}
           >
-            <span>开始第 1 步 · {firstMember.shortName}</span>
+            <span>进第 1 步「{firstMember.shortName}」商量 / 开工</span>
             <ArrowRight size={13} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>

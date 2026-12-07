@@ -17,6 +17,7 @@ const bundle = await build({
       export { createRoot } from 'react-dom/client';
       export {
         OwnerDecisionCard,
+        OwnerDraftPlanCard,
         OwnerKickoffCard,
         OwnerProposeTaskCard,
         OwnerHandbackCard,
@@ -638,4 +639,60 @@ test("OwnerStationPane probes projectRoot for archived saved steps and hides emp
       await act(async () => root.unmount());
     },
   );
+});
+
+test("OwnerDraftPlanCard：展示决策建议与方案要点，支持一键写入任务书草稿", async () => {
+  await withDom(async () => null, async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, OwnerDraftPlanCard } = mod;
+    const root = createRoot(rootEl);
+    const applied: Array<{ decisions: any[]; additions: string }> = [];
+    let dismissed = 0;
+
+    await act(async () => {
+      root.render(
+        createElement(OwnerDraftPlanCard, {
+          entry: {
+            id: "dp-1",
+            at: "2026-12-07T09:30:00Z",
+            kind: "draft_plan",
+            actorName: "检索",
+            text: "聚焦近 5 年过渡金属硼化物 HER 文献",
+            cardStatus: "pending",
+            payload: {
+              decisions: [{ q: "时间范围", answer: "近 5 年" }],
+              additions: "- 仅纳入含实验过电位数据的研究",
+            },
+          },
+          busy: false,
+          onApply: (decisions: any[], additions: string) => applied.push({ decisions, additions }),
+          onDismiss: () => {
+            dismissed += 1;
+          },
+        }),
+      );
+    });
+
+    const text = doc.body.textContent ?? "";
+    assert.ok(text.includes("建议写入任务书草稿"));
+    assert.ok(text.includes("近 5 年"));
+    assert.ok(text.includes("仅纳入含实验过电位数据的研究"));
+
+    await act(async () => {
+      Array.from(doc.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("写入任务书草稿"))
+        ?.click();
+      Array.from(doc.querySelectorAll("button"))
+        .find((b) => b.textContent?.trim() === "暂不")
+        ?.click();
+    });
+    assert.deepEqual(applied, [
+      {
+        decisions: [{ q: "时间范围", answer: "近 5 年" }],
+        additions: "- 仅纳入含实验过电位数据的研究",
+      },
+    ]);
+    assert.equal(dismissed, 1);
+
+    await act(async () => root.unmount());
+  });
 });

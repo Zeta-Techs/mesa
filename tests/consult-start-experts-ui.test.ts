@@ -171,3 +171,99 @@ test("编程项目请过只读专家：研讨弹框点「＋ 代码审查」请�
     dom.window.close();
   }
 });
+
+test("从科研步骤发起研讨：自动挂载存在的候选材料，可一键拉下游步骤视角把关并传 roleBrief", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    localStorage: dom.window.localStorage,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    Event: dom.window.Event,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  const created: any[] = [];
+  Object.assign(dom.window, {
+    __store: { profiles, settings: { hiddenProfiles: [] } },
+    __TAURI_INTERNALS__: {
+      transformCallback: () => 1,
+      invoke: async (cmd: string, args: any) => {
+        if (cmd === "consult_cost_stats") return [];
+        if (cmd === "consult_existing_files") return [".ccode/drafts/lit-search.md"];
+        if (cmd === "list_projects") return [{ path: "/repo/review", name: "review", workMode: "research", taskBindings: {} }];
+        if (cmd === "experts_list") return [];
+        if (cmd === "read_project_config") {
+          return {
+            config: {
+              steps: [
+                { name: "文献检索与筛选", brief: "检索并筛选", expectedArtifacts: ["papers/included.json"] },
+                { name: "文献精读与笔记", brief: "精读并抽表", expectedArtifacts: ["notes/index.json"] },
+              ],
+            },
+          };
+        }
+        if (cmd === "consult_create") {
+          created.push(args);
+          return { consult: { meta: { id: "c2", members: args.members } } };
+        }
+        throw new Error(`Unexpected IPC: ${cmd}`);
+      },
+    },
+  });
+  const mod = loadMod();
+  const { createElement, act, createRoot, ConsultStartDialog } = mod;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const doc = dom.window.document;
+  const text = () => doc.body.textContent ?? "";
+  const buttons = () => Array.from(doc.querySelectorAll("button")) as HTMLButtonElement[];
+  const flush = () => act(async () => new Promise((r) => setTimeout(r, 15)));
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ConsultStartDialog, {
+          open: true,
+          onClose: () => {},
+          projects: [{ path: "/repo/review", name: "review" }],
+          initial: {
+            projectRoot: "/repo/review",
+            step: "文献检索与筛选",
+            question: "第 1 步「文献检索与筛选」方案怎么定？",
+            autoMaterials: [".ccode/drafts/lit-search.md"],
+          },
+          onCreated: () => {},
+        }),
+      ),
+    );
+    await flush();
+    assert.ok(text().includes(".ccode/drafts/lit-search.md"), "存在的候选材料自动挂进材料列表");
+    assert.ok(text().includes("拉步骤视角把关："), text());
+    const downstreamBtn = buttons().find((b) => b.textContent === "＋ 精读 · 下游把关");
+    assert.ok(downstreamBtn, "应列出紧邻下游「精读 · 下游把关」按钮");
+    await act(async () => downstreamBtn!.click());
+    await act(async () => buttons().find((b) => b.textContent === "开始研讨")!.click());
+    await flush();
+    assert.equal(created.length, 1);
+    const members = created[0].members as Array<{ name: string; expert: string | null; roleBrief?: string }>;
+    const down = members.find((m) => m.name === "精读 · 下游把关");
+    assert.ok(down, JSON.stringify(members));
+    assert.equal(down!.expert, null);
+    assert.match(down!.roleBrief ?? "", /文献精读与笔记/);
+    assert.deepEqual(created[0].materials, [{ path: ".ccode/drafts/lit-search.md", range: "" }]);
+  } finally {
+    await act(async () => root.unmount());
+    for (const [key, desc] of restore) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});

@@ -13,6 +13,7 @@ import { imageExtFromMime } from "../terminal-input";
 import { DISCUSS_BINDING_SLOT, slotPrefs } from "../project-agents";
 import { expertSlotKey, type ExpertDto } from "../experts";
 import {
+  buildStepConsultRoles,
   DEFAULT_CROSS_ROUNDS,
   estimateCost,
   MAX_IMAGES,
@@ -34,8 +35,9 @@ import {
   type ConsultMaterial,
   type CostStat,
   type MemberOption,
+  type StepConsultRole,
 } from "../consult";
-import { AGENTS, type ProjectDto } from "../types";
+import { AGENTS, type ProjectConfigReadDto, type ProjectDto } from "../types";
 
 const agentLabel = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
 const LAST_KEY = (root: string) => `consultLast:${root}`;
@@ -78,6 +80,8 @@ export default function ConsultStartDialog({
     readLabel?: string;
     /** 步骤卡发起：是哪一步（换了项目就不带） */
     step?: string;
+    /** 步骤发起时的候选材料相对路径（存在的文件会自动附进材料区） */
+    autoMaterials?: string[];
   } | null;
   /** members：几家在答（开始后的提示里写） */
   onCreated: (projectRoot: string, id: string, members: number) => void;
@@ -89,9 +93,10 @@ export default function ConsultStartDialog({
   const [question, setQuestion] = useState("");
   const [materials, setMaterials] = useState<ConsultMaterial[]>([]);
   const [picked, setPicked] = useState<MemberOption[]>([]);
-  /** 成员卡（option key）→ 以哪位专家的身份作答 */
+  /** 成员卡（option key）→ 以哪位专家或步骤视角的身份作答 */
   const [personas, setPersonas] = useState<Record<string, string>>({});
   const [experts, setExperts] = useState<ExpertDto[]>([]);
+  const [stepRoles, setStepRoles] = useState<StepConsultRole[]>([]);
   const [expertBindings, setExpertBindings] = useState<ProjectDto["taskBindings"]>({});
   const [cross, setCross] = useState(DEFAULT_CROSS_ROUNDS);
   const [busy, setBusy] = useState(false);
@@ -172,6 +177,26 @@ export default function ConsultStartDialog({
     };
   }, [open, root, scratch]);
 
+  // 从科研步骤发起研讨时，读取步骤链生成「下游把关 + 本步方案」角色视角预设
+  const activeStep = initial?.step && initial.projectRoot === root ? initial.step : null;
+  useEffect(() => {
+    if (!open || !root || scratch || !activeStep) {
+      setStepRoles([]);
+      return;
+    }
+    let stale = false;
+    void invoke<ProjectConfigReadDto>("read_project_config", { path: root })
+      .then((read) => {
+        if (!stale) setStepRoles(buildStepConsultRoles(read.config.steps ?? [], activeStep));
+      })
+      .catch(() => {
+        if (!stale) setStepRoles([]);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [open, root, scratch, activeStep]);
+
   useEffect(() => {
     if (!open || !root) return;
     let stale = false;
@@ -217,16 +242,32 @@ export default function ConsultStartDialog({
     return () => window.clearTimeout(t);
   }, [open, fileRoot, fileQuery]);
 
-  // 快捷材料：探测当前项目/工作副本中真实存在的核心文档，免得盲搜文件名
+  // 快捷材料：探测当前项目/工作副本中真实存在的核心文档，免得盲搜文件名；
+  // 从步骤发起且带候选材料时，把真实存在的前 3 份自动附进材料区（用户可随时点 × 去掉）
+  const autoMaterialSeed = useMemo(
+    () => (activeStep ? (initial?.autoMaterials ?? []) : []),
+    [activeStep, initial?.autoMaterials],
+  );
   useEffect(() => {
     if (!open || !fileRoot) {
       setQuickFiles([]);
       return;
     }
     let stale = false;
-    void invoke<string[]>("consult_existing_files", { root: fileRoot, paths: QUICK_MATERIAL_CANDIDATES })
+    const probePaths = Array.from(new Set([...autoMaterialSeed, ...QUICK_MATERIAL_CANDIDATES]));
+    void invoke<string[]>("consult_existing_files", { root: fileRoot, paths: probePaths })
       .then((found) => {
-        if (!stale) setQuickFiles(found);
+        if (stale) return;
+        setQuickFiles(found);
+        if (autoMaterialSeed.length > 0 && (initial?.materials?.length ?? 0) === 0) {
+          const autoHits = autoMaterialSeed.filter((p) => found.includes(p)).slice(0, 3);
+          if (autoHits.length > 0) {
+            setMaterials((cur) => {
+              if (cur.length > 0) return cur;
+              return autoHits.map((path) => ({ path, range: "" }));
+            });
+          }
+        }
       })
       .catch(() => {
         if (!stale) setQuickFiles([]);
@@ -234,12 +275,16 @@ export default function ConsultStartDialog({
     return () => {
       stale = true;
     };
-  }, [open, fileRoot]);
+  }, [open, fileRoot, autoMaterialSeed, initial?.materials]);
 
   const expertOf = (o: MemberOption) => experts.find((e) => e.id === personas[o.key]) ?? null;
-  const names = memberNames(picked).map((n, i) => expertOf(picked[i])?.name ?? n);
+  const stepRoleOf = (o: MemberOption) => stepRoles.find((r) => r.id === personas[o.key]) ?? null;
+  const names = memberNames(picked).map(
+    (n, i) => stepRoleOf(picked[i])?.name ?? expertOf(picked[i])?.name ?? n,
+  );
   const assigned = new Set(picked.map((p) => personas[p.key]).filter(Boolean));
   const freeExperts = experts.filter((e) => !assigned.has(e.id));
+  const freeStepRoles = stepRoles.filter((r) => !assigned.has(r.id));
   const dropMember = (key: string) => {
     setPicked((ps) => ps.filter((p) => p.key !== key));
     setPersonas((cur) => {
@@ -253,6 +298,12 @@ export default function ConsultStartDialog({
     if (!o || picked.length >= MAX_MEMBERS) return;
     setPicked((ps) => [...ps, o]);
     setPersonas((cur) => ({ ...cur, [o.key]: e.id }));
+  };
+  const inviteStepRole = (r: StepConsultRole) => {
+    const o = pickExpertOption(options, picked, null);
+    if (!o || picked.length >= MAX_MEMBERS) return;
+    setPicked((ps) => [...ps, o]);
+    setPersonas((cur) => ({ ...cur, [o.key]: r.id }));
   };
   const dupFamilies = sameFamilies(picked);
   const est = estimateCost(picked, cross, costStats);
@@ -283,14 +334,19 @@ export default function ConsultStartDialog({
         projectRoot: root,
         question: question.trim(),
         materials,
-        members: picked.map((o, i) => ({
-          name: names[i],
-          family: o.family,
-          agent: o.agentId,
-          profileId: o.profileId,
-          model: o.model,
-          expert: personas[o.key] ?? null,
-        })),
+        members: picked.map((o, i) => {
+          const ex = expertOf(o);
+          const sr = stepRoleOf(o);
+          return {
+            name: names[i],
+            family: o.family,
+            agent: o.agentId,
+            profileId: o.profileId,
+            model: o.model,
+            expert: ex?.id ?? null,
+            ...(sr ? { roleBrief: sr.roleBrief } : {}),
+          };
+        }),
         crossRounds: cross,
         relayLimit: null,
         readRoot,
@@ -490,7 +546,13 @@ export default function ConsultStartDialog({
 
         <Field
           label="请谁"
-          hint={experts.length > 0 ? "建议 2–4 位不同模型；专家用卡上那条连接、按他的说明只读作答" : "建议 2–4 位不同模型"}
+          hint={
+            stepRoles.length > 0
+              ? "建议 2–4 位不同模型；可拉下游步骤视角把关，或挂上项目专家身份只读作答"
+              : experts.length > 0
+                ? "建议 2–4 位不同模型；专家用卡上那条连接、按他的说明只读作答"
+                : "建议 2–4 位不同模型"
+          }
         >
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {picked.map((o, i) => (
@@ -504,7 +566,7 @@ export default function ConsultStartDialog({
                 </div>
                 {!o.canRead && <div className="mt-0.5 text-micro text-warn-text">仅看材料</div>}
                 {o.family && dupFamilies.has(o.family) && <div className="mt-0.5 text-micro text-warn-text">同家模型</div>}
-                {experts.length > 0 && (
+                {(experts.length > 0 || stepRoles.length > 0) && (
                   <select
                     aria-label={`${names[i]} 以谁的身份答`}
                     value={personas[o.key] ?? ""}
@@ -517,10 +579,17 @@ export default function ConsultStartDialog({
                         return next;
                       });
                     }}
-                    title="以本项目哪位专家的身份作答：用这条连接与模型，按专家的说明只读给意见"
+                    title="指定这张卡以哪个步骤视角或哪位专家的身份只读作答"
                     className="mt-1 h-5 w-full truncate rounded border border-transparent bg-transparent px-0.5 text-micro text-l3 outline-none hover:border-field focus:border-field"
                   >
                     <option value="">模型本身</option>
+                    {stepRoles
+                      .filter((r) => r.id === personas[o.key] || !assigned.has(r.id))
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          视角 · {r.name}
+                        </option>
+                      ))}
                     {experts
                       .filter((ex) => ex.id === personas[o.key] || !assigned.has(ex.id))
                       .map((ex) => (
@@ -566,6 +635,27 @@ export default function ConsultStartDialog({
               </AgentModelPicker>
             )}
           </div>
+          {freeStepRoles.length > 0 && options.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="拉步骤负责人视角把关">
+              <span className="text-micro text-l4">拉步骤视角把关：</span>
+              {freeStepRoles.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  disabled={picked.length >= MAX_MEMBERS}
+                  onClick={() => inviteStepRole(r)}
+                  title={
+                    picked.length >= MAX_MEMBERS
+                      ? `已请满 ${MAX_MEMBERS} 位，先去掉一位`
+                      : `${r.summary}（自动挑一条不同家模型，只读作答）`
+                  }
+                  className="rounded-full border border-hairline bg-canvas/70 px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                >
+                  ＋ {r.name}
+                </button>
+              ))}
+            </div>
+          )}
           {freeExperts.length > 0 && options.length > 0 && (
             <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="本项目的专家">
               <span className="text-micro text-l4">本项目的专家：</span>
