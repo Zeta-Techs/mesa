@@ -13,15 +13,20 @@ export type McpSetupStepId =
   | "repo"
   | "running"
   | "npx"
-  | "chrome";
+  | "chrome"
+  | "google-chrome";
 
-export type McpSetupProbeKind = "blender" | "browser";
+export type McpSetupProbeKind = "blender" | "browser" | "node";
+
+export type McpNodeRequirement = "node20" | "chrome-devtools" | "node22_5";
 
 export type McpSetupStepStatus = "todo" | "done" | "warn";
 
 export interface McpPresetSetupStep {
   /** 本机探测键；无则不做检测 */
   id?: McpSetupStepId;
+  /** Node/npx 步骤的精确最低版本要求（覆盖通用底线，避免误判已就绪） */
+  nodeRequirement?: McpNodeRequirement;
   label: string;
   href?: string;
   /** 可复制命令，可含 `{home}` */
@@ -56,6 +61,7 @@ export interface McpPreset {
 
 export interface ResolvedMcpSetupStep {
   id?: McpSetupStepId;
+  nodeRequirement?: McpNodeRequirement;
   label: string;
   href?: string;
   command?: string;
@@ -135,9 +141,14 @@ export interface BlenderMcpProbe {
   running: BlenderMcpProbeItem;
 }
 
-export interface BrowserMcpProbe {
+export interface NodeMcpProbe {
   npx: BlenderMcpProbeItem;
+  nodeVersion?: string | null;
+}
+
+export interface BrowserMcpProbe extends NodeMcpProbe {
   chrome: BlenderMcpProbeItem;
+  systemChrome?: BlenderMcpProbeItem;
   outputDir: string;
 }
 
@@ -177,6 +188,70 @@ function probeToStep(
   return { status: "todo", detail: item.detail ?? undefined };
 }
 
+/** 从 `v22.14.0` 或 `Node v20.19.1 · /path/to/npx` 中提取 [major, minor, patch] */
+export function parseNodeSemver(
+  raw: string | null | undefined,
+): [number, number, number] | null {
+  if (!raw) return null;
+  const m = raw.match(/\bv?(\d+)\.(\d+)(?:\.(\d+))?\b/i);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
+}
+
+/** 按各预设上游包真实 engines.node 校验 Node 版本 */
+export function checkNodeRequirement(
+  rawVersion: string | null | undefined,
+  req: McpNodeRequirement,
+): { ok: boolean; reason?: string } | null {
+  const ver = parseNodeSemver(rawVersion);
+  if (!ver) return null;
+  const [major, minor, patch] = ver;
+  const label = `v${major}.${minor}.${patch}`;
+  if (req === "node20") {
+    return major >= 20
+      ? { ok: true }
+      : { ok: false, reason: `当前 Node ${label}，需 Node.js 20 或更新版本` };
+  }
+  if (req === "chrome-devtools") {
+    const ok =
+      (major === 20 && minor >= 19) ||
+      (major === 22 && minor >= 12) ||
+      major >= 23;
+    return ok
+      ? { ok: true }
+      : {
+          ok: false,
+          reason: `当前 Node ${label}，Chrome DevTools MCP 需 Node.js 20.19+ / 22.12+ 或 23+`,
+        };
+  }
+  const ok = major > 22 || (major === 22 && minor >= 5);
+  return ok
+    ? { ok: true }
+    : { ok: false, reason: `当前 Node ${label}，DBHub 需 Node.js 22.5 或更新版本` };
+}
+
+function mapNpxStep(
+  step: ResolvedMcpSetupStep,
+  probe: NodeMcpProbe,
+): { status: McpSetupStepStatus; detail?: string } {
+  if (probe.npx.status === "missing") {
+    return probeToStep(probe.npx);
+  }
+  if (step.nodeRequirement) {
+    const checked = checkNodeRequirement(
+      probe.nodeVersion ?? probe.npx.detail,
+      step.nodeRequirement,
+    );
+    if (checked) {
+      if (!checked.ok) {
+        return { status: "warn", detail: checked.reason };
+      }
+      return { status: "done", detail: probe.npx.detail ?? undefined };
+    }
+  }
+  return probeToStep(probe.npx);
+}
+
 /** 把本机探测结果标到 Blender 安装步骤上；查不到的保持未做。 */
 export function applyBlenderMcpProbe(
   setup: ResolvedMcpSetup,
@@ -185,7 +260,9 @@ export function applyBlenderMcpProbe(
 ): ResolvedMcpSetup {
   const steps = setup.steps.map((s) => {
     if (!s.id || !probe) return { ...s, status: s.status ?? "todo" };
-    if (s.id === "npx" || s.id === "chrome") return { ...s, status: s.status ?? "todo" };
+    if (s.id === "npx" || s.id === "chrome" || s.id === "google-chrome") {
+      return { ...s, status: s.status ?? "todo" };
+    }
     const mapped = probeToStep(probe[s.id]);
     return { ...s, ...mapped };
   });
@@ -203,6 +280,31 @@ export function applyBlenderMcpProbe(
   return { ...setup, steps, progress };
 }
 
+/** 把本机 Node/npx 探测结果标到纯 Node 类 MCP 预设步骤上（如 DBHub） */
+export function applyNodeMcpProbe(
+  setup: ResolvedMcpSetup,
+  probe: NodeMcpProbe | null,
+  checking = false,
+): ResolvedMcpSetup {
+  const steps = setup.steps.map((s) => {
+    if (!s.id || !probe) return { ...s, status: s.status ?? "todo" };
+    if (s.id !== "npx") return { ...s, status: s.status ?? "todo" };
+    return { ...s, ...mapNpxStep(s, probe) };
+  });
+  const done = steps.filter((s) => s.status === "done").length;
+  const total = steps.length;
+  const progress = checking
+    ? "正在检测本机环境…"
+    : !probe
+      ? undefined
+      : done === 0
+        ? undefined
+        : done === total
+          ? "本机环境已就绪，可以直接添加并启用。新开的对话即可用。"
+          : `已检测到 ${done}/${total} 项就绪。`;
+  return { ...setup, steps, progress };
+}
+
 /** 把本机 Node/npx 与浏览器探测结果标到浏览器 MCP 预设步骤上 */
 export function applyBrowserMcpProbe(
   setup: ResolvedMcpSetup,
@@ -211,9 +313,16 @@ export function applyBrowserMcpProbe(
 ): ResolvedMcpSetup {
   const steps = setup.steps.map((s) => {
     if (!s.id || !probe) return { ...s, status: s.status ?? "todo" };
-    if (s.id !== "npx" && s.id !== "chrome") return { ...s, status: s.status ?? "todo" };
-    const mapped = probeToStep(probe[s.id]);
-    return { ...s, ...mapped };
+    if (s.id === "npx") {
+      return { ...s, ...mapNpxStep(s, probe) };
+    }
+    if (s.id === "chrome") {
+      return { ...s, ...probeToStep(probe.chrome) };
+    }
+    if (s.id === "google-chrome") {
+      return { ...s, ...probeToStep(probe.systemChrome ?? probe.chrome) };
+    }
+    return { ...s, status: s.status ?? "todo" };
   });
   const done = steps.filter((s) => s.status === "done").length;
   const total = steps.length;
@@ -259,6 +368,7 @@ export function applyMcpPreset(
           .filter((s) => stepApplies(s.when, isWindows))
           .map((s) => ({
             id: s.id,
+            nodeRequirement: s.nodeRequirement,
             label: expandHomeToken(s.label, homeDir, isWindows),
             href: s.href,
             command: s.command
@@ -285,7 +395,7 @@ export function applyMcpPreset(
 }
 
 const BLENDER_LAB = "https://www.blender.org/lab/mcp-server/";
-const BLENDER_ADDON = `${BLENDER_LAB}#addon`;
+const BLENDER_ADDON = `${BLENDER_LAB}#add-on`;
 const BLENDER_REPO = "https://projects.blender.org/lab/blender_mcp.git";
 const UV_INSTALL = "https://docs.astral.sh/uv/getting-started/installation/";
 const NODE_INSTALL = "https://nodejs.org/";
@@ -312,7 +422,8 @@ export const MCP_PRESETS: McpPreset[] = [
       steps: [
         {
           id: "npx",
-          label: "安装 Node.js 18 或更新版本（提供 npx 启动 @playwright/mcp）",
+          nodeRequirement: "node20",
+          label: "安装 Node.js 20 或更新版本（提供 npx 启动 @playwright/mcp）",
           href: NODE_INSTALL,
         },
         {
@@ -328,13 +439,14 @@ export const MCP_PRESETS: McpPreset[] = [
     },
   },
   // Chrome DevTools 官方 MCP（ChromeDevTools/chrome-devtools-mcp）：网页调试、控制台报错、网络请求与性能分析。
+  // 默认带 --isolated 隔离档案与 --no-usage-statistics（关闭上游默认开启的 Google 使用统计上报）。
   {
     label: "Chrome DevTools（网页调试与抓报错）",
-    note: "Google Chrome DevTools 官方 MCP：侧重读控制台报错、失败网络请求、页面排版检查与性能分析。默认隔离档案。",
+    note: "Google Chrome DevTools 官方 MCP：侧重读控制台报错、失败网络请求、页面排版检查与性能分析。默认隔离档案并关闭使用统计上报。",
     name: "chrome-devtools",
     kind: "stdio",
     command: "npx",
-    args: ["-y", "chrome-devtools-mcp@latest", "--isolated"],
+    args: ["-y", "chrome-devtools-mcp@latest", "--isolated", "--no-usage-statistics"],
     startupTimeoutMs: 30_000,
     probeKind: "browser",
     setup: {
@@ -343,17 +455,19 @@ export const MCP_PRESETS: McpPreset[] = [
       steps: [
         {
           id: "npx",
-          label: "安装 Node.js 18 或更新版本（提供 npx 启动 chrome-devtools-mcp）",
+          nodeRequirement: "chrome-devtools",
+          label:
+            "安装 Node.js 20.19+ / 22.12+ 或 23+（提供 npx 启动 chrome-devtools-mcp）",
           href: NODE_INSTALL,
         },
         {
-          id: "chrome",
-          label: "安装 Google Chrome（或 Chromium）",
+          id: "google-chrome",
+          label: "安装 Google Chrome（官方仅保证支持 Chrome 稳定版）",
           href: CHROME_INSTALL,
         },
       ],
       after:
-        "点「添加并启用」后新开对话生效。默认使用 --isolated 隔离配置，不碰个人 Chrome 登录态；若不想弹浏览器窗口，可在参数里补一行 --headless。首次启动下载依赖需稍等片刻。",
+        "点「添加并启用」后新开对话生效。默认使用 --isolated 隔离配置（不碰个人 Chrome 登录态）与 --no-usage-statistics（关闭默认向 Google 上报的使用统计）；若不想弹浏览器窗口，可在参数里补一行 --headless。首次启动下载依赖需稍等片刻。",
     },
   },
   // Context7 官方远程 MCP（upstash/context7）：写代码时实时查主流库与框架的最新官方文档，纯只读。
@@ -375,25 +489,26 @@ export const MCP_PRESETS: McpPreset[] = [
       { key: "Authorization", value: "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" },
     ],
   },
-  // Bytebase 开源 DBHub MCP（bytebase/dbhub）：统一连接 SQLite / PostgreSQL / MySQL / MariaDB / SQL Server。
+  // Bytebase 开源 DBHub MCP（bytebase/dbhub）：统一连接 SQLite / PostgreSQL / MySQL / MariaDB / SQL Server / Oracle / ClickHouse。
   // 用同名环境变量 DSN=${DSN}，同时满足 Codex env_vars 同名转发校验与 Mesa 密钥不落明文红线。
   {
     label: "DBHub（数据库探查：SQLite / Postgres / MySQL）",
-    note: "Bytebase 开源 DBHub MCP：一套接口查 SQLite、PostgreSQL、MySQL 等数据库表结构与抽样数据。把连接串（DSN）填进下方密钥栏，密钥不落各家 CLI 配置文件。强烈建议使用仅含 SELECT 权限的只读账号；Mesa 审批卡也会自动拦截写库和删表语句。",
+    note: "Bytebase 开源 DBHub MCP：一套接口查 SQLite、PostgreSQL、MySQL、MariaDB、SQL Server、Oracle、ClickHouse 表结构与抽样数据。把连接串（DSN）填进下方密钥栏，密钥不落各家 CLI 配置文件。强烈建议使用仅含 SELECT 权限的只读账号；Mesa 审批卡也会自动拦截写库和删表语句。",
     name: "dbhub",
     kind: "stdio",
     command: "npx",
     args: ["-y", "@bytebase/dbhub@latest"],
     env: [{ key: "DSN", value: "${DSN}" }],
     startupTimeoutMs: 30_000,
-    probeKind: "browser",
+    probeKind: "node",
     setup: {
       intro:
-        "通过本地 DBHub 进程连接 SQLite、PostgreSQL、MySQL 等数据库，让各家 CLI 查表结构和采样数据不必手写脚本。连接串会加密存在 Mesa 密钥库里，不以明文写进各家 CLI 配置。",
+        "通过本地 DBHub 进程连接 SQLite、PostgreSQL、MySQL、MariaDB、SQL Server、Oracle、ClickHouse 等数据库，让各家 CLI 查表结构和采样数据不必手写脚本。连接串会加密存在 Mesa 密钥库里，不以明文写进各家 CLI 配置。",
       steps: [
         {
           id: "npx",
-          label: "安装 Node.js 18 或更新版本（提供 npx 启动 @bytebase/dbhub）",
+          nodeRequirement: "node22_5",
+          label: "安装 Node.js 22.5 或更新版本（提供 npx 启动 @bytebase/dbhub）",
           href: NODE_INSTALL,
         },
       ],
@@ -401,11 +516,11 @@ export const MCP_PRESETS: McpPreset[] = [
         "下方密钥栏 DSN 示例：SQLite 填 sqlite:///绝对路径/data.db（或相对路径 sqlite:///./data.db），PostgreSQL 填 postgresql://只读账号:密码@localhost:5432/库名。强烈建议使用只读数据库账号；审批卡会自动对 DROP / DELETE / TRUNCATE / UPDATE / ALTER 等写库语句亮风险提醒。",
     },
   },
-  // Consensus 官方 hosted MCP（lit-search 技能推荐）；需 Consensus API key。
+  // Consensus 官方 hosted MCP（lit-search 技能推荐）；支持 API key（Bearer）或个人账号 OAuth 登录。
   // Bearer 后用 ${VAR} 带括号写法：claude/codebuddy/cursor 只插值 ${VAR} 形式（matrix §10.3）
   {
     label: "Consensus（学术搜索）",
-    note: "Consensus 官方 hosted MCP。把 API key 填到下面的密钥栏，Mesa 保存后注入给 Agent；请求头保持 Bearer ${CONSENSUS_API_KEY}，密钥不落清单。",
+    note: "Consensus 官方 hosted MCP。把 API key 填到下面的密钥栏，Mesa 保存后注入给 Agent（请求头保持 Bearer ${CONSENSUS_API_KEY}，密钥不落清单）。如果使用个人账号且不想填密钥，也可以删掉下方 Authorization 请求头，保存分发后改走浏览器 OAuth 登录。",
     name: "consensus",
     kind: "remote",
     url: "https://mcp.consensus.app/mcp",
@@ -423,7 +538,7 @@ export const MCP_PRESETS: McpPreset[] = [
     url: "https://mcp.undermind.ai/mcp",
   },
   // Blender 官方 MCP（blender.org/lab）：stdio 进程 + Blender 内插件，不是 hosted URL。
-  // 命令口径来自官方 Setup wiki（uv --directory <repo>/mcp run blender-mcp）。
+  // 命令口径来自官方 Setup wiki（uv --directory <repo>/mcp run blender-mcp）；保留 --with mcp<2 兼容早期克隆仓库。
   {
     label: "Blender（3D 场景）",
     note: "Blender 官方 MCP。按表单步骤装好后添加并启用，新开的对话即可用。需要 Blender 开着。",
@@ -482,7 +597,7 @@ export const MCP_PRESETS: McpPreset[] = [
         },
       ],
       after:
-        "做完后点「添加并启用」。会写入能分发的 Agent，新开的对话即可用。连通检测也要 Blender 已打开；第一次 uv 会装依赖，可能要等十几秒。若检测报 MCPServer 改名，参数里必须有 --with mcp<2。若报 No such file or directory，把 --directory 改成表单里已经展开的家目录路径，不要留「你的用户名」。官方警告：模型生成的代码会在 Blender 里无防护执行，不要对着存重要工程的本机开。",
+        "做完后点「添加并启用」。会写入能分发的 Agent，新开的对话即可用。连通检测也要 Blender 已打开；第一次 uv 会装依赖，可能要等十几秒。官方 1.0.2 起已自锁 mcp<2（命令保留 --with mcp<2 以兼容早先克隆的仓库）。若报 No such file or directory，把 --directory 改成表单里已经展开的家目录路径，不要留「你的用户名」。官方警告：模型生成的代码会在 Blender 里无防护执行，不要对着存重要工程的本机开。",
     },
   },
 ];

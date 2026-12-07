@@ -1,8 +1,13 @@
 import {
+  BookOpen,
   BookOpenText,
   Box,
+  Bug,
   ChevronDown,
   ClipboardPaste,
+  Database,
+  GitBranch,
+  Globe,
   LoaderCircle,
   PackagePlus,
   Pencil,
@@ -74,6 +79,7 @@ import {
   applyBlenderMcpProbe,
   applyBrowserMcpProbe,
   applyMcpPreset,
+  applyNodeMcpProbe,
   BROWSER_CAPTURES_TOKEN,
   MCP_PRESETS,
   replaceBrowserCapturesTokenInEnv,
@@ -83,6 +89,7 @@ import {
   type BrowserMcpProbe,
   type McpPreset,
   type McpSetupProbeKind,
+  type NodeMcpProbe,
   type ResolvedMcpSetup,
 } from "../mcp-presets";
 
@@ -161,6 +168,11 @@ interface DiscoveredMcp {
 
 // 「添加 MCP」菜单里预设也要有图标：菜单只要有一行带图标就给每行留图标位，预设空着一格看着像缩进没对齐
 const PRESET_ICONS: Record<string, LucideIcon> = {
+  playwright: Globe,
+  "chrome-devtools": Bug,
+  context7: BookOpen,
+  github: GitBranch,
+  dbhub: Database,
   consensus: Search,
   undermind: BookOpenText,
   blender: Box,
@@ -460,7 +472,9 @@ export default function McpPage({ visible }: { visible: boolean }) {
     const markChecking = (setup: ResolvedMcpSetup) =>
       kind === "browser"
         ? applyBrowserMcpProbe(setup, null, true)
-        : applyBlenderMcpProbe(setup, null, true);
+        : kind === "node"
+          ? applyNodeMcpProbe(setup, null, true)
+          : applyBlenderMcpProbe(setup, null, true);
     setModal((m) =>
       m?.setup && m.probeKind === kind
         ? {
@@ -483,6 +497,17 @@ export default function McpPage({ visible }: { visible: boolean }) {
                   env: replaceBrowserCapturesTokenInEnv(m.form.env, probe.outputDir),
                 },
                 setup: applyBrowserMcpProbe(m.setup, probe),
+              }
+            : m,
+        );
+      } else if (kind === "node") {
+        const probe = await invoke<NodeMcpProbe>("probe_node_mcp_setup");
+        setModal((m) =>
+          m?.setup && m.probeKind === "node"
+            ? {
+                ...m,
+                setupChecking: false,
+                setup: applyNodeMcpProbe(m.setup, probe),
               }
             : m,
         );
@@ -534,7 +559,9 @@ export default function McpPage({ visible }: { visible: boolean }) {
         applied.setup && probeKind
           ? probeKind === "browser"
             ? applyBrowserMcpProbe(applied.setup, null, true)
-            : applyBlenderMcpProbe(applied.setup, null, true)
+            : probeKind === "node"
+              ? applyNodeMcpProbe(applied.setup, null, true)
+              : applyBlenderMcpProbe(applied.setup, null, true)
           : applied.setup ?? undefined,
       probeKind,
       setupChecking: Boolean(applied.setup && probeKind),

@@ -4,7 +4,9 @@ import {
   applyBlenderMcpProbe,
   applyBrowserMcpProbe,
   applyMcpPreset,
+  applyNodeMcpProbe,
   BROWSER_CAPTURES_TOKEN,
+  checkNodeRequirement,
   expandHomeToken,
   isBrowserMcpName,
   joinUnderHome,
@@ -31,6 +33,12 @@ test("内置预设含 Playwright / Chrome DevTools / Consensus / Undermind / Ble
   assert.equal(preset("blender").kind, "stdio");
   assert.equal(preset("blender").command, "uv");
   assert.ok(preset("blender").setup);
+  assert.equal(preset("dbhub").probeKind, "node");
+  assert.ok(preset("chrome-devtools").args?.includes("--no-usage-statistics"));
+  assert.ok(
+    preset("blender").setup?.steps.some((s) => s.href?.endsWith("#add-on")),
+  );
+  assert.match(preset("consensus").note, /OAuth/);
 });
 
 test("joinUnderHome 三平台分隔符", () => {
@@ -158,6 +166,53 @@ test("浏览器 MCP 预设：隔离档案、环境变量承载含空格截图目
   assert.equal(isBrowserMcpName("chrome-devtools"), true);
   assert.equal(isBrowserMcpName("my_puppeteer"), true);
   assert.equal(isBrowserMcpName("consensus"), false);
+
+  // Chrome DevTools：默认关遥测、严格校验 Node 20.19+/22.12+/23+ 与本机 Google Chrome
+  const cdt = applyMcpPreset(preset("chrome-devtools"), "/Users/alice", false);
+  assert.ok(cdt.args.includes("--isolated"));
+  assert.ok(cdt.args.includes("--no-usage-statistics"));
+  assert.ok(cdt.setup);
+  const cdtOldNode = applyBrowserMcpProbe(cdt.setup, {
+    npx: { status: "ok", detail: "Node v20.10.0 · /usr/local/bin/npx" },
+    nodeVersion: "v20.10.0",
+    chrome: { status: "ok", detail: "Playwright Chromium" },
+    systemChrome: { status: "missing", detail: "未检测到本机 Google Chrome" },
+    outputDir: macCaptures,
+  });
+  assert.equal(cdtOldNode.steps.find((s) => s.id === "npx")?.status, "warn");
+  assert.equal(
+    cdtOldNode.steps.find((s) => s.id === "google-chrome")?.status,
+    "todo",
+  );
+  const cdtReady = applyBrowserMcpProbe(cdt.setup, {
+    npx: { status: "ok", detail: "Node v22.14.0 · /opt/homebrew/bin/npx" },
+    nodeVersion: "v22.14.0",
+    chrome: { status: "ok", detail: "Google Chrome" },
+    systemChrome: { status: "ok", detail: "Google Chrome" },
+    outputDir: macCaptures,
+  });
+  assert.equal(cdtReady.steps.find((s) => s.id === "npx")?.status, "done");
+  assert.equal(
+    cdtReady.steps.find((s) => s.id === "google-chrome")?.status,
+    "done",
+  );
+  assert.match(cdtReady.progress ?? "", /已就绪/);
+});
+
+test("checkNodeRequirement 精确区分三套预设的最低 Node 版本门槛", () => {
+  assert.equal(checkNodeRequirement("v18.20.0", "node20")?.ok, false);
+  assert.equal(checkNodeRequirement("v20.0.0", "node20")?.ok, true);
+
+  assert.equal(checkNodeRequirement("v20.18.1", "chrome-devtools")?.ok, false);
+  assert.equal(checkNodeRequirement("v20.19.0", "chrome-devtools")?.ok, true);
+  assert.equal(checkNodeRequirement("v21.7.3", "chrome-devtools")?.ok, false);
+  assert.equal(checkNodeRequirement("v22.11.0", "chrome-devtools")?.ok, false);
+  assert.equal(checkNodeRequirement("v22.12.0", "chrome-devtools")?.ok, true);
+  assert.equal(checkNodeRequirement("v23.0.0", "chrome-devtools")?.ok, true);
+
+  assert.equal(checkNodeRequirement("v20.19.0", "node22_5")?.ok, false);
+  assert.equal(checkNodeRequirement("v22.4.0", "node22_5")?.ok, false);
+  assert.equal(checkNodeRequirement("v22.5.0", "node22_5")?.ok, true);
 });
 
 test("从预设启用跳过本机没装的 agent；检测未就位时不过滤", () => {
@@ -189,10 +244,17 @@ test("高频官方外挂预设：Context7 免密钥只读、GitHub PAT 密钥引
   // 同名 DSN=${DSN} 兼容 Codex env_vars 白名单转发且不落明文连接串
   assert.deepEqual(db.env, [{ key: "DSN", value: "${DSN}" }]);
   assert.ok(db.setup);
-  const dbReady = applyBrowserMcpProbe(db.setup, {
+  const dbTooOld = applyNodeMcpProbe(db.setup, {
+    npx: { status: "ok", detail: "Node v20.19.0 · /opt/homebrew/bin/npx" },
+    nodeVersion: "v20.19.0",
+  });
+  assert.equal(dbTooOld.steps.length, 1);
+  assert.equal(dbTooOld.steps[0]?.status, "warn");
+  assert.match(dbTooOld.steps[0]?.detail ?? "", /22\.5/);
+
+  const dbReady = applyNodeMcpProbe(db.setup, {
     npx: { status: "ok", detail: "Node v22.14.0" },
-    chrome: { status: "missing" },
-    outputDir: "",
+    nodeVersion: "v22.14.0",
   });
   assert.equal(dbReady.steps.length, 1);
   assert.equal(dbReady.steps[0]?.status, "done");

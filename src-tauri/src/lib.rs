@@ -866,6 +866,7 @@ pub fn run() {
             mcp::resolve_mcp_command_fix,
             mcp_blender::probe_blender_mcp_setup,
             mcp_browser::probe_browser_mcp_setup,
+            mcp_browser::probe_node_mcp_setup,
             fs_tree::list_dir,
             fs_tree::read_file_preview,
             research_tools::research_tool_preflight,

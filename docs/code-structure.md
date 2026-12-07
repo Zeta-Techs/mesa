@@ -542,7 +542,8 @@ task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTa
   mcp-presets.ts             # MCP 内置预设表（加预设 = 加一条；密钥一律 ${VAR} 引用；
                              #   remote 填 url/headers，stdio 填 command/args/env，`{home}` 打开表单时展开为家目录、
                              #   `{browser_captures}` 展开为 Mesa 托管浏览器截图目录；需本机安装的用 setup 步骤与只读探测引导，不代装；
-                             #   含 Playwright / Chrome DevTools 浏览器验收、Context7 最新库文档、GitHub 官方托管、DBHub 数据库探查等预设与 isBrowserMcpName / applyBrowserMcpProbe）
+                             #   含 Playwright / Chrome DevTools 浏览器验收、Context7 最新库文档、GitHub 官方托管、DBHub 数据库探查等预设，
+                             #   按上游真实 engines.node 做分预设版本校验 checkNodeRequirement 与 applyNodeMcpProbe / applyBrowserMcpProbe / isBrowserMcpName）
   mcp-display.ts             # MCP 页展示纯逻辑：协议徽章固定识别色（stdio 紫/remote 蓝）+ 命令路径智能缩略
                              # （家目录折 ~、段数>3 且 >28 字符才砍中段留首尾）+ 收编条目判定与删除影响面
                              # （isAdoptedMcp/mcpDeleteImpact/mcpOriginLabel，tests/mcp-display.test.ts）+
@@ -1775,7 +1776,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   delete_impl 先备份库目录进 skill-backups（留 5 份）再卸载；纯逻辑在 src/skill-delete.ts
                              #   （tests/skill-delete.test.ts）
   mcp_blender.rs             # Blender 官方 MCP 本机安装探测（只读：Blender 版本/插件文件/uv/仓库/TCP 9876）
-  mcp_browser.rs             # 浏览器验收 MCP（Playwright / Chrome DevTools）只读本机探测（Node/npx 与 Chrome/Chromium/Playwright 缓存）+ 托管截图目录 `<config_root>/browser-captures`（入 pdf.rs 读图白名单、启动自动清理 7 天旧图）
+  mcp_browser.rs             # 本地 Node/npx 与浏览器验收 MCP（Playwright / Chrome DevTools / DBHub 等）只读本机探测（`probe_node_mcp_setup` 仅探 Node/npx 与真实版本串，`probe_browser_mcp_setup` 区分任意 Chromium/Playwright 缓存与本机 Google Chrome）+ 托管截图目录 `<config_root>/browser-captures`（入 pdf.rs 读图白名单、启动自动清理 7 天旧图）
   mcp.rs                     # MCP 清单与分发（§6.15，规格 matrix §10）：统一模型→九家映射（grok 只读；agy 写 ~/.gemini/config/mcp_config.json，远程 serverUrl）、读-改-写一个键/段 + 备份 +
                              # 原子写 + 读回校验、JSONC 容错读、密钥引用转写（不落明文；引用值可存 mcp-keys.json，启动/体检注入）、stdio 裸命令名 resolve_binary
                              #   绝对化 + node shim 深化、相对路径命令拒写（跨 agent 必挂，报错引导改绝对路径）；

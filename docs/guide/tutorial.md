@@ -197,7 +197,7 @@ Mac 没装 Homebrew 时：Git 这一行会弹出系统的 Xcode 命令行工具�
 | 项目 | **项目** | 每个课题的主页，点侧栏里的课题名进来。项目列表从各 Agent 的历史会话**自动汇总**出来，不用手动建档；一个课题对应一个项目文件夹，对话、步骤、文件、定时任务都归在它名下。课题收着时，名字那一行行尾的小光标说明里面有 AI 开着：琥珀色 = 等你确认，灰色一明一暗 = 在干活 |
 | 资源与管理 | **连接** | 十个 Agent 的连接设置：选服务商预设即可填好地址；同一把密钥可同时用于多个 Agent；**验证并拉取模型** 会真实发一次请求、取回可用模型列表；密钥默认只在 Mesa 启动的运行中提供，不修改系统级 CLI 配置（除非你主动点 **设为全局默认**，见 5.5） |
 | | **技能** | 给 AI 的科研规范说明：lit-search、review-writing 等内置技能规定了保留检索记录、八段笔记、引用与参考文献一一对应等要求，随流程步骤**自动带上**；也能从 GitHub / ZIP 导入自己的技能，分发到各 Agent |
-| | **MCP** | 接入外部工具。Consensus / Undermind 有预设，点一下即可配好学术检索；Blender、Origin 用得上时再配置 |
+| | **MCP** | 接入外部工具。内置 Playwright、Chrome DevTools、Context7、GitHub、DBHub、Consensus、Undermind 与 Blender 预设，点一下即可预填配置 |
 | | **用量** | 按每次运行记录费用，并归到对应课题名下，而不是只有一笔全局总数；订阅余量、网关余额一起看 |
 | | **设置** | 主题、终端、出网代理与学校图书馆、更新都在这里；**诊断** 能一键补齐 Git / Quarto / TeX 等科研依赖 |
 
@@ -951,7 +951,7 @@ AI 写好、要你来填的清单，行上都是 **打开填写** 和 **填好�
 
 ![20](20.png)
 
-**MCP** 接外部服务。学术检索用 Consensus（预设 + 密钥）和 Undermind（预设 + 去终端登录），见 7.3。Grok 的 MCP 只能在 Grok 里用 `grok mcp add` 添加。Blender、Origin 是可选，用得上时再配（Origin 仅 Windows）。
+**MCP** 接外部服务。学术检索用 Consensus（预设 + 密钥，个人账号也可删掉请求头改走 OAuth 登录）和 Undermind（预设 + 去终端登录），见 7.3。Grok 的 MCP 只能在 Grok 里用 `grok mcp add` 添加。Blender 是可选预设，用得上时再配（Origin 通过 Windows 下的 `origin-plot` 技能调用，不在 MCP 页配置）。
 
 ![21](21.png)
 
