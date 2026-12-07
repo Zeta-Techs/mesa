@@ -20,7 +20,7 @@ PURPOSE_MIN_PT = {"journal": 5, "graphical-abstract": 6, "roadmap": 6, "poster":
 DEFAULT_LATIN = ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"]
 DEFAULT_CJK = ["Source Han Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "SimHei", "Arial Unicode MS"]
 
-# 经过验证的 5 套顶刊配色方案（theme.palette 可直接选用，theme.colors 里的同名键可覆盖）
+# 经过验证的 6 套顶刊配色方案（theme.palette 可直接选用，theme.colors 里的同名键可覆盖）
 PALETTES = {
     "nature-reviews": {
         "text_color": "#1C2833",
@@ -85,6 +85,19 @@ PALETTES = {
             "muted": "#616A6B",
             "panel_bg": "#F6F8FA",
             "border": "#D6DBDF",
+        },
+    },
+    "editorial-indigo": {
+        "text_color": "#1A2433",
+        "colors": {
+            "primary": "#173A5E",
+            "accent": "#C87D23",
+            "secondary": "#217E74",
+            "tertiary": "#2E6F9E",
+            "highlight": "#B6821E",
+            "muted": "#64748B",
+            "panel_bg": "#F8FAFC",
+            "border": "#DCE3EA",
         },
     },
 }

@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""顶刊科研插画着色管线与像素锚点导出（blender-research 技能随包）。
+"""顶刊科研插画着色管线、工作室 PBR 管线与像素锚点导出（blender-research 技能随包）。
 
-核心设计（插画着色与随色描边思路参考 MIT 开源项目 lgwrightlab/schematic-figure）：
-- HSL 冷暖色阶（暖亮 light、冷暗 dark / deep、同色系深 42% 轮廓线 line），通过相机空间法线点积 n·l + SmoothStep
-  构建 3–4 阶平涂 Emission 着色器（金属叠加天空/地面反射分割，玻璃与液体用 LayerWeight(Facing) 呈现中心通透、边缘加厚），
-  在 Cycles（CPU/GPU）下稳定输出锐利顶刊插画观感且关闭降噪器防糊线。
-- Freestyle 双线宽随色描边：外轮廓（silhouette/border/contour/external_contour）按 fig_width_mm 换算为精确 outline_pt
-  （默认 0.55 pt），内折痕与材质交界线为 0.55×；每条线通过 MATERIAL(LINE) 修饰器自动继承所在物体的专属深色描边。
-- 独立扁平接触阴影通道（shadow_floor + holdout pass），将物体脚底单色浅灰阴影干净叠回主成图下方。
+核心设计（支持两套零 AI 像素顶刊渲染模式）：
+- style="illustration"（4 阶平涂漫反射 + 按栏宽换算的双线宽随色 Freestyle 轮廓描边，思路参考 MIT 项目 lgwrightlab/schematic-figure）：
+  HSL 冷暖色阶通过相机空间法线点积 n·l + SmoothStep 构建 3–4 阶平涂 Emission 着色器，关闭降噪器保锐利，叠加独立扁平接触阴影通道。
+- style="editorial-pbr"（Nature Energy / Joule 工作室 PBR 质感管线，无卡通轮廓线）：
+  Cycles GPU/CPU 自适应采样 + OpenImageDenoise + Standard 色彩管理 + 均匀中性棚拍环境（零波纹贴图）+ 随场景半径缩放的三点柔和面光 + 隐形阴影底板与边缘透明羽化（feather_shadow_edges，纯白画布零接缝）。
 - 自动调用 world_to_camera_view 投影命名 3D 锚点为左上角原点 [0..1] 归一化像素坐标，写出 <png>.json 供 schematic-forge 直用。
 """
 from __future__ import annotations
@@ -66,6 +64,22 @@ PALETTES: dict[str, dict[str, str]] = {
         "wire_ce": "#2E8B6E",
         "wire_re": "#C95232",
         "line": "#20262C",
+    },
+    "editorial-indigo": {
+        "primary": "#173A5E",
+        "secondary": "#217E74",
+        "accent": "#C87D23",
+        "neutral": "#B4BEC8",
+        "glass": "#A8D8F5",
+        "liquid": "#B6E2D8",
+        "gold": "#DAB048",
+        "dark": "#2D3744",
+        "metal": "#BBC6D2",
+        "ptfe": "#EFF2F5",
+        "wire_we": "#173A5E",
+        "wire_ce": "#217E74",
+        "wire_re": "#D4741A",
+        "line": "#1A2433",
     },
 }
 
@@ -277,6 +291,70 @@ def write_anchor_sidecar(
     return sidecar
 
 
+def feather_shadow_edges(
+    src_png: Path,
+    dst_png: Path | None = None,
+    shadow_alpha_cutoff: float = 50.0,
+    border_ratio: float = 0.14,
+) -> bool:
+    """只对画幅边缘极浅的阴影底板像素（alpha < shadow_alpha_cutoff）做平滑羽化归零，
+    确保透明底 PBR 渲染图贴到纯白画布时无隐约灰框接缝，同时 100% 不碰实心 3D 主体。"""
+    src = Path(src_png)
+    dst = Path(dst_png) if dst_png is not None else src
+    if not src.is_file():
+        return False
+    try:
+        from PIL import Image
+    except ImportError:
+        return False
+
+    with Image.open(src) as im:
+        rgba = im.convert("RGBA")
+        w, h = rgba.size
+        if w <= 2 or h <= 2:
+            return False
+        try:
+            import numpy as np
+
+            arr = np.array(rgba, dtype=np.float32)
+            a = arr[:, :, 3]
+            margin_y = max(1.0, border_ratio * h)
+            margin_x = max(1.0, border_ratio * w)
+            yy = np.minimum(np.arange(h, dtype=np.float32), (h - 1) - np.arange(h, dtype=np.float32)) / margin_y
+            xx = np.minimum(np.arange(w, dtype=np.float32), (w - 1) - np.arange(w, dtype=np.float32)) / margin_x
+            edge_fade = np.clip(np.minimum(yy[:, None], xx[None, :]), 0.0, 1.0)
+            edge_fade = edge_fade * edge_fade * (3.0 - 2.0 * edge_fade)
+            is_shadow = a < float(shadow_alpha_cutoff)
+            scale = float(shadow_alpha_cutoff) / max(1.0, float(shadow_alpha_cutoff) - 5.0)
+            a_clean = np.where(is_shadow, np.maximum(0.0, (a - 5.0) * scale) * edge_fade, a)
+            arr[:, :, 3] = np.clip(a_clean, 0.0, 255.0)
+            out_im = Image.fromarray(arr.astype(np.uint8), mode="RGBA")
+        except ImportError:
+            px = list(rgba.get_flattened_data() if hasattr(rgba, "get_flattened_data") else rgba.getdata())
+            margin_y = max(1.0, border_ratio * h)
+            margin_x = max(1.0, border_ratio * w)
+            cutoff = float(shadow_alpha_cutoff)
+            scale = cutoff / max(1.0, cutoff - 5.0)
+            out_px = []
+            for idx, (r, g, b, a_val) in enumerate(px):
+                if a_val < cutoff:
+                    x = idx % w
+                    y = idx // w
+                    fx = min(x, w - 1 - x) / margin_x
+                    fy = min(y, h - 1 - y) / margin_y
+                    t = max(0.0, min(1.0, min(fx, fy)))
+                    fade = t * t * (3.0 - 2.0 * t)
+                    na = int(round(max(0.0, min(255.0, max(0.0, (a_val - 5.0) * scale) * fade))))
+                    out_px.append((r, g, b, na))
+                else:
+                    out_px.append((r, g, b, a_val))
+            out_im = Image.new("RGBA", (w, h))
+            out_im.putdata(out_px)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    out_im.save(dst)
+    return True
+
+
 # ---------------- 以下函数在 Blender 进程内调用 ----------------
 
 
@@ -304,6 +382,128 @@ def _camera_light_vecs(azim_deg: float = -135.0, elev_deg: float = 30.0):
     return lc, hc
 
 
+def make_pbr_mat(
+    name: str,
+    hex_color: str,
+    metallic: float = 0.0,
+    roughness: float = 0.28,
+    coat: float = 0.25,
+    transmission: float = 0.0,
+    ior: float = 1.45,
+    alpha: float = 1.0,
+    emission_strength: float = 0.0,
+    bump_scale: float = 0.0,
+    bump_strength: float = 0.12,
+) -> Any:
+    """工作室 PBR 材质（Nature Energy / Joule 质感，缎面柔光防白底过曝）。"""
+    import bpy
+
+    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    col = hex_to_rgba(hex_color, 1.0)
+    bsdf.inputs["Base Color"].default_value = col
+    if "Metallic" in bsdf.inputs:
+        bsdf.inputs["Metallic"].default_value = _clamp(metallic)
+    if "Roughness" in bsdf.inputs:
+        bsdf.inputs["Roughness"].default_value = _clamp(roughness)
+    if "IOR" in bsdf.inputs:
+        bsdf.inputs["IOR"].default_value = float(ior)
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = _clamp(coat)
+        bsdf.inputs["Coat Roughness"].default_value = 0.10
+    if "Transmission Weight" in bsdf.inputs:
+        bsdf.inputs["Transmission Weight"].default_value = _clamp(transmission)
+    if "Alpha" in bsdf.inputs:
+        bsdf.inputs["Alpha"].default_value = _clamp(alpha)
+    if emission_strength > 0.0 and "Emission Color" in bsdf.inputs:
+        bsdf.inputs["Emission Color"].default_value = col
+        bsdf.inputs["Emission Strength"].default_value = float(emission_strength)
+    if bump_scale > 0.0:
+        tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = float(bump_scale)
+        noise.inputs["Detail"].default_value = 6.0
+        noise.inputs["Roughness"].default_value = 0.65
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = float(bump_strength)
+        bump.inputs["Distance"].default_value = 0.025
+        nt.links.new(tex_coord.outputs["Object"], noise.inputs["Vector"])
+        nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
+def make_glass_shell_mat(
+    name: str,
+    hex_color: str,
+    opacity: float = 0.24,
+    ior: float = 1.47,
+) -> Any:
+    """科研级清透玻璃/蓝宝石窗/电解液外壳：Fresnel 边缘微反光且内部电极锐利通透。"""
+    import bpy
+
+    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    trans = nt.nodes.new("ShaderNodeBsdfTransparent")
+    trans.inputs["Color"].default_value = (0.96, 0.99, 1.0, 1.0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Base Color"].default_value = hex_to_rgba(hex_color, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.05
+    if "IOR" in bsdf.inputs:
+        bsdf.inputs["IOR"].default_value = float(ior)
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 0.8
+        bsdf.inputs["Coat Roughness"].default_value = 0.04
+    lw = nt.nodes.new("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.35
+    math_add = nt.nodes.new("ShaderNodeMath")
+    math_add.operation = "MULTIPLY_ADD"
+    math_add.use_clamp = True
+    math_add.inputs[1].default_value = 0.60
+    math_add.inputs[2].default_value = _clamp(opacity)
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(lw.outputs["Facing"], math_add.inputs[0])
+    nt.links.new(math_add.outputs["Value"], mix.inputs["Fac"])
+    nt.links.new(trans.outputs["BSDF"], mix.inputs[1])
+    nt.links.new(bsdf.outputs["BSDF"], mix.inputs[2])
+    nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
+    return mat
+
+
+def make_beam_mat(
+    name: str,
+    hex_color: str,
+    opacity: float = 0.42,
+    emit_strength: float = 1.4,
+) -> Any:
+    """半透明发光光束材质（用于同步辐射 X 射线、激光与荧光探测通道）。"""
+    import bpy
+
+    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    trans = nt.nodes.new("ShaderNodeBsdfTransparent")
+    emit = nt.nodes.new("ShaderNodeEmission")
+    emit.inputs["Color"].default_value = hex_to_rgba(hex_color, 1.0)
+    emit.inputs["Strength"].default_value = float(emit_strength)
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    mix.inputs["Fac"].default_value = _clamp(opacity)
+    nt.links.new(trans.outputs["BSDF"], mix.inputs[1])
+    nt.links.new(emit.outputs["Emission"], mix.inputs[2])
+    nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
+    return mat
+
+
 def make_material(
     name: str,
     hex_color: str,
@@ -312,11 +512,25 @@ def make_material(
     engine: str = "CYCLES",
     kind: str = "opaque",
 ) -> Any:
-    """创建顶刊插画材质（相机空间 4 阶平涂 Emission + 随色 line_color）或哑光 Cycles 材质。
+    """创建顶刊插画材质（4 阶平涂 Emission）、工作室 PBR 材质（editorial-pbr）或哑光 Cycles 材质。
 
     kind: "opaque" | "metal" | "glass" | "liquid" | "emit"
     """
     import bpy
+
+    if kind == "opaque" and alpha < 0.96:
+        kind = "glass" if alpha <= 0.48 else "liquid"
+
+    if style == "editorial-pbr":
+        if kind == "glass":
+            return make_glass_shell_mat(name, hex_color, opacity=max(0.16, min(0.34, alpha * 0.85)), ior=1.47)
+        if kind == "liquid":
+            return make_glass_shell_mat(name, hex_color, opacity=max(0.32, min(0.58, alpha)), ior=1.33)
+        if kind == "emit":
+            return make_beam_mat(name, hex_color, opacity=max(0.36, min(0.75, alpha)), emit_strength=1.4)
+        if kind == "metal":
+            return make_pbr_mat(name, hex_color, metallic=0.82, roughness=0.30, coat=0.06, alpha=alpha)
+        return make_pbr_mat(name, hex_color, metallic=0.05, roughness=0.28, coat=0.22, alpha=alpha)
 
     mat = bpy.data.materials.get(name) or bpy.data.materials.new(name=name)
     mat.use_nodes = True
@@ -325,9 +539,6 @@ def make_material(
 
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     out.location = (640, 0)
-
-    if kind == "opaque" and alpha < 0.96:
-        kind = "glass" if alpha <= 0.48 else "liquid"
 
     contrast = 1.32 if kind == "metal" else 1.0
     base_c = tone_rgba(hex_color, "base", contrast)
@@ -605,6 +816,163 @@ def setup_illustration_scene(
     return engine
 
 
+def setup_editorial_pbr_scene(
+    scene: Any,
+    width_px: int = 1600,
+    height_px: int = 1000,
+    transparent: bool = True,
+    samples: int = 72,
+    requested_engine: str = "auto",
+) -> str:
+    """配置 Nature Energy / Joule 工作室 PBR 渲染管线（Cycles GPU 自动探测 + OpenImageDenoise + 均匀棚拍环境，无卡通描边）。"""
+    import bpy
+
+    engine = choose_render_engine(scene, style="editorial-pbr", requested=requested_engine)
+    scene.render.engine = engine
+    scene.render.resolution_x = int(width_px)
+    scene.render.resolution_y = int(height_px)
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGBA" if transparent else "RGB"
+    scene.render.film_transparent = bool(transparent)
+    scene.render.use_freestyle = False
+
+    try:
+        scene.view_settings.view_transform = "Standard"
+        scene.view_settings.look = "None"
+        scene.view_settings.exposure = 0.02
+        scene.view_settings.gamma = 1.0
+    except Exception:
+        pass
+
+    if engine == "CYCLES":
+        use_gpu = False
+        try:
+            prefs = bpy.context.preferences.addons["cycles"].preferences
+            for dev_type in ("METAL", "OPTIX", "CUDA", "HIP", "ONEAPI"):
+                try:
+                    prefs.compute_device_type = dev_type
+                    prefs.get_devices()
+                    matched = [d for d in prefs.devices if d.type == dev_type]
+                    if matched:
+                        for d in prefs.devices:
+                            d.use = d.type == dev_type
+                        use_gpu = True
+                        break
+                except Exception:
+                    continue
+        except Exception:
+            use_gpu = False
+        scene.cycles.device = "GPU" if use_gpu else "CPU"
+        scene.cycles.samples = max(16, int(samples))
+        scene.cycles.seed = 0
+        scene.cycles.use_adaptive_sampling = True
+        scene.cycles.adaptive_threshold = 0.015
+        scene.cycles.use_denoising = True
+        try:
+            scene.cycles.denoiser = "OPENIMAGEDENOISE"
+        except Exception:
+            pass
+        scene.cycles.max_bounces = 8
+        scene.cycles.diffuse_bounces = 4
+        scene.cycles.glossy_bounces = 4
+        scene.cycles.transmission_bounces = 8
+        scene.cycles.transparent_max_bounces = 12
+
+    if not scene.world:
+        scene.world = bpy.data.worlds.new("MesaEditorialWorld")
+    scene.world.use_nodes = True
+    w_nt = scene.world.node_tree
+    w_nt.nodes.clear()
+    bg = w_nt.nodes.new("ShaderNodeBackground")
+    bg.inputs["Color"].default_value = (0.945, 0.96, 0.98, 1.0)
+    bg.inputs["Strength"].default_value = 0.62
+    w_out = w_nt.nodes.new("ShaderNodeOutputWorld")
+    w_nt.links.new(bg.outputs["Background"], w_out.inputs["Surface"])
+    return engine
+
+
+def add_studio_lights(scene: Any, mesh_objects: list[Any]) -> list[Any]:
+    """按场景包围盒半径自动缩放的三点柔和面光棚拍布光（柔和金属高光、杜绝刺眼亮点）。"""
+    import bpy
+    from mathutils import Vector
+
+    corners: list[Any] = []
+    for obj in mesh_objects:
+        if obj.type not in ("MESH", "CURVE") or getattr(obj, "is_shadow_catcher", False):
+            continue
+        for c in obj.bound_box:
+            corners.append(obj.matrix_world @ Vector(c))
+    if corners:
+        xs = [v.x for v in corners]
+        ys = [v.y for v in corners]
+        zs = [v.z for v in corners]
+        center = Vector(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, (min(zs) + max(zs)) / 2))
+        radius = max(2.0, max((v - center).length for v in corners))
+    else:
+        center = Vector((0.0, 0.0, 0.0))
+        radius = 2.5
+
+    r = radius
+    lights_cfg = [
+        ("MesaKeyLight", center + Vector((-2.4 * r, -2.8 * r, 2.0 * r)), (1.0, 0.985, 0.96), 44.0 * (r ** 2), 2.8 * r),
+        ("MesaFillLight", center + Vector((2.8 * r, -1.6 * r, 1.5 * r)), (0.91, 0.955, 1.0), 28.0 * (r ** 2), 3.0 * r),
+        ("MesaRimLight", center + Vector((0.8 * r, 3.0 * r, 2.1 * r)), (1.0, 0.965, 0.91), 36.0 * (r ** 2), 2.2 * r),
+    ]
+    created: list[Any] = []
+    for name, pos, col, energy, size in lights_cfg:
+        ldata = bpy.data.lights.new(name=name, type="AREA")
+        ldata.shape = "DISK"
+        ldata.size = size
+        ldata.energy = energy
+        ldata.color = col
+        lobj = bpy.data.objects.new(name, ldata)
+        scene.collection.objects.link(lobj)
+        lobj.location = pos
+        lobj.rotation_euler = (center - pos).normalized().to_track_quat("-Z", "Y").to_euler()
+        created.append(lobj)
+    return created
+
+
+def add_pbr_shadow_catcher_floor(scene: Any, mesh_objects: list[Any], z_offset: float = -0.04) -> Any:
+    """为 editorial-pbr 场景添加隐形阴影接收地板（配合透明底 + feather_shadow_edges 实现无接缝落影）。"""
+    import bmesh
+    import bpy
+    from mathutils import Vector
+
+    corners = [
+        o.matrix_world @ Vector(c)
+        for o in mesh_objects
+        if o.type in ("MESH", "CURVE") and not getattr(o, "is_shadow_catcher", False)
+        for c in o.bound_box
+    ]
+    if corners:
+        min_z = min(v.z for v in corners) + z_offset
+        cx = sum(v.x for v in corners) / len(corners)
+        cy = sum(v.y for v in corners) / len(corners)
+        span = max(8.0, max((v - Vector((cx, cy, min_z))).length for v in corners) * 3.2)
+    else:
+        min_z, cx, cy, span = z_offset, 0.0, 0.0, 12.0
+
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=span)
+    bmesh.ops.translate(bm, vec=(cx, cy, min_z), verts=bm.verts)
+    mesh = bpy.data.meshes.new("MesaPbrShadowFloor")
+    bm.to_mesh(mesh)
+    bm.free()
+    floor = bpy.data.objects.new("MesaPbrShadowFloor", mesh)
+    scene.collection.objects.link(floor)
+    floor.is_shadow_catcher = True
+    mat = bpy.data.materials.new("MesaPbrShadowFloorMat")
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    if bsdf is not None:
+        bsdf.inputs["Base Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.92
+    floor.data.materials.append(mat)
+    return floor
+
+
 def add_contact_shadow_floor(scene: Any, mesh_objects: list[Any]):
     """在场景所有主体最低点下方放置隐形阴影接收地板，供扁平接触阴影通道使用。"""
     import bpy
@@ -775,6 +1143,8 @@ def frame_camera(
     ))
 
     cam_data = bpy.data.cameras.new("MesaCamera")
+    cam_data.clip_start = 0.05
+    cam_data.clip_end = max(100.0, radius * 20.0)
     cam_obj = bpy.data.objects.new("MesaCamera", cam_data)
     scene.collection.objects.link(cam_obj)
     cam_obj.location = cam_pos
@@ -786,18 +1156,29 @@ def frame_camera(
 
     if ortho:
         cam_data.type = "ORTHO"
+        cam_data.sensor_fit = "AUTO"
         inv_mat = cam_obj.matrix_world.inverted()
         if corners:
             cam_pts = [inv_mat @ v for v in corners]
             span_x = max(p.x for p in cam_pts) - min(p.x for p in cam_pts)
             span_y = max(p.y for p in cam_pts) - min(p.y for p in cam_pts)
-            need_w = max(span_x, span_y * aspect) * (1.0 + 2.0 * margin)
-            cam_data.ortho_scale = max(1.0, need_w)
+            cx_l = 0.5 * (max(p.x for p in cam_pts) + min(p.x for p in cam_pts))
+            cy_l = 0.5 * (max(p.y for p in cam_pts) + min(p.y for p in cam_pts))
+            # 沿屏幕平面做二次精确居中，避免非对称物体斜视投影偏心
+            cam_obj.location += cam_obj.matrix_world.to_3x3() @ Vector((cx_l, cy_l, 0.0))
+            bpy.context.view_layer.update()
+            # sensor_fit="AUTO" 下横幅 ortho_scale 是宽、竖幅（aspect < 1）是高，分别换算杜绝竖图裁顶裁底
+            if aspect >= 1.0:
+                need_scale = max(span_x, span_y * aspect) * (1.0 + 2.0 * margin)
+            else:
+                need_scale = max(span_y, span_x / max(aspect, 1e-4)) * (1.0 + 2.0 * margin)
+            cam_data.ortho_scale = max(1.0, need_scale)
         else:
             cam_data.ortho_scale = radius * 2.4
     else:
         cam_data.type = "PERSP"
         cam_data.lens = 50.0
+    bpy.context.view_layer.update()
     return cam_obj
 
 

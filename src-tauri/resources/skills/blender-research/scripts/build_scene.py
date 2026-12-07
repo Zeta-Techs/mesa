@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Build an explicitly specified schematic (single scene or multi-asset batch) in a NEW Blender background process.
 
-支持两种渲染风格与两种组织形态：
+支持三种渲染风格与两种组织形态：
 - style: "illustration"（默认用于科研构件/传了 fig_width_mm 时：4 阶平涂漫反射 + 按栏宽换算的 Freestyle 描边 + 自动导出 .png.json 像素锚点）
+  、"editorial-pbr"（Nature Energy / Joule 工作室 PBR 真实光影管线：GPU/CPU Cycles + OpenImageDenoise + 三点柔和棚拍光 + 边缘羽化隐形阴影底板，无卡通描边）
   或 "cycles"（向后兼容旧版基础几何示意）。
 - 单场景（objects）或多图复用批量资产（assets: [{name, objects, anchors, camera}, ...]），全部产物哈希、锚点文件与成图边缘裁切自检记入 blender-manifest.json。
 """
@@ -69,8 +70,8 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
     if not data.get("provenance") or not data.get("limitations"):
         raise ValueError("Source/provenance and limitations are required")
     style = data.get("style", "auto")
-    if style not in ("auto", "illustration", "cycles"):
-        raise ValueError("style must be 'auto', 'illustration', or 'cycles'")
+    if style not in ("auto", "illustration", "editorial-pbr", "cycles"):
+        raise ValueError("style must be 'auto', 'illustration', 'editorial-pbr', or 'cycles'")
     if "fig_width_mm" in data:
         fw = data["fig_width_mm"]
         if not isinstance(fw, (int, float)) or not math.isfinite(fw) or fw <= 0:
@@ -99,7 +100,7 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
 
 def _resolve_style(data: dict[str, Any], objects: list[dict[str, Any]]) -> str:
     style = data.get("style", "auto")
-    if style in ("illustration", "cycles"):
+    if style in ("illustration", "editorial-pbr", "cycles"):
         return style
     if "fig_width_mm" in data or any(o.get("shape") in AK.SUPPORTED_KIT_SHAPES for o in objects):
         return "illustration"
@@ -124,12 +125,12 @@ def _render_single_unit(
     scene.unit_settings.system = data["units"]
 
     style = _resolve_style(data, objects)
-    palette = str(data.get("palette") or "nature-reviews")
+    palette = str(data.get("palette") or ("editorial-indigo" if style == "editorial-pbr" else "nature-reviews"))
     fig_width_mm = float(data.get("fig_width_mm") or 183.0)
     line_pt = float(data.get("line_pt") or 0.55)
-    transparent = bool(data.get("transparent", style == "illustration"))
+    transparent = bool(data.get("transparent", style in ("illustration", "editorial-pbr")))
     requested_engine = str(data.get("engine") or "auto")
-    shadow_opacity = float(data.get("shadow_opacity", 0.18 if style == "illustration" else 0.0))
+    shadow_opacity = float(data.get("shadow_opacity", 0.18 if style in ("illustration", "editorial-pbr") else 0.0))
 
     if style == "illustration":
         engine = SI.setup_illustration_scene(
@@ -141,6 +142,15 @@ def _render_single_unit(
             transparent=transparent,
             style="illustration",
             palette=palette,
+            requested_engine=requested_engine,
+        )
+    elif style == "editorial-pbr":
+        engine = SI.setup_editorial_pbr_scene(
+            scene,
+            width_px=width_px,
+            height_px=height_px,
+            transparent=transparent,
+            samples=int(data.get("samples") or 72),
             requested_engine=requested_engine,
         )
     else:
@@ -194,7 +204,7 @@ def _render_single_unit(
             obj.location = loc
             obj.scale = sc
             col = item.get("color")
-            if col or style == "illustration":
+            if col or style in ("illustration", "editorial-pbr"):
                 hex_c = SI.resolve_color(col, palette)
                 mat = SI.make_material(f"mat_{name}", hex_c, alpha=float(item.get("alpha", 1.0)), style=style, engine=engine)
                 obj.data.materials.append(mat)
@@ -206,7 +216,7 @@ def _render_single_unit(
             anchors_world[str(k)] = (float(v[0]), float(v[1]), float(v[2]))
 
     cam_opt = camera_cfg or data.get("camera") or {}
-    if style == "illustration" or cam_opt:
+    if style in ("illustration", "editorial-pbr") or cam_opt:
         cam = SI.frame_camera(
             scene,
             mesh_objs,
@@ -228,12 +238,19 @@ def _render_single_unit(
     scene["mesa_limitations"] = str(data["limitations"])
     scene["mesa_style"] = style
 
-    floor = SI.add_contact_shadow_floor(scene, mesh_objs) if (style == "illustration" and shadow_opacity > 0) else None
-    bpy.ops.wm.save_as_mainfile(filepath=str(out_blend))
-    if style == "illustration":
-        SI.render_with_contact_shadow(scene, cam, out_png, floor=floor, shadow_opacity=shadow_opacity)
-    else:
+    if style == "editorial-pbr":
+        SI.add_studio_lights(scene, mesh_objs)
+        if shadow_opacity > 0:
+            SI.add_pbr_shadow_catcher_floor(scene, mesh_objs)
+        bpy.ops.wm.save_as_mainfile(filepath=str(out_blend))
         bpy.ops.render.render(write_still=True)
+    else:
+        floor = SI.add_contact_shadow_floor(scene, mesh_objs) if (style == "illustration" and shadow_opacity > 0) else None
+        bpy.ops.wm.save_as_mainfile(filepath=str(out_blend))
+        if style == "illustration":
+            SI.render_with_contact_shadow(scene, cam, out_png, floor=floor, shadow_opacity=shadow_opacity)
+        else:
+            bpy.ops.render.render(write_still=True)
 
     if not out_blend.is_file() or not out_blend.stat().st_size:
         raise ValueError(f"Missing {out_blend.name}")
@@ -263,8 +280,9 @@ def inside(params: Path, output: Path) -> None:
 
     data = validate(json.loads(params.read_text(encoding="utf-8")))
     res = data.get("resolution") or {}
-    default_w = int(res.get("width", 1400 if data.get("style") == "illustration" or "fig_width_mm" in data else 800))
-    default_h = int(res.get("height", 1000 if data.get("style") == "illustration" or "fig_width_mm" in data else 600))
+    is_hi_res = data.get("style") in ("illustration", "editorial-pbr") or "fig_width_mm" in data
+    default_w = int(res.get("width", 1400 if is_hi_res else 800))
+    default_h = int(res.get("height", 1000 if is_hi_res else 600))
 
     outputs: list[dict[str, Any]] = []
     warnings: list[str] = []
@@ -389,19 +407,31 @@ def main() -> int:
         manifest_path = a.output / "blender-manifest.json"
         if not manifest_path.is_file():
             raise ValueError("Missing render manifest")
-        # Blender 内置 Python 通常不含 Pillow，这里在宿主进程用 Pillow 补做空图与边缘裁切自检并回写 manifest
+        # Blender 内置 Python 通常不含 Pillow，这里在宿主进程为 editorial-pbr 做边缘阴影羽化并补做空图/裁切自检
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             changed = False
             for unit in manifest.get("unitsReport") or []:
+                png_name = unit.get("png")
+                if not png_name:
+                    continue
+                png_file = a.output / png_name
+                if unit.get("style") == "editorial-pbr" and SI.feather_shadow_edges(png_file):
+                    new_sha = hashlib.sha256(png_file.read_bytes()).hexdigest()
+                    for out_entry in manifest.get("outputs") or []:
+                        if out_entry.get("path") == png_name:
+                            out_entry["sha256"] = new_sha
+                    changed = True
                 ic = unit.get("imageCheck") or {}
-                if not ic.get("checked") and unit.get("png"):
-                    res = SI.check_render_image(a.output / unit["png"])
+                if (not ic.get("checked") or unit.get("style") == "editorial-pbr"):
+                    res = SI.check_render_image(png_file)
                     if res.get("checked"):
                         unit["imageCheck"] = res
                         for wmsg in res.get("warnings") or []:
                             prefix = f"[{unit['name']}] " if len(manifest.get("unitsReport") or []) > 1 else ""
-                            manifest.setdefault("warnings", []).append(prefix + wmsg)
+                            full_w = prefix + wmsg
+                            if full_w not in manifest.setdefault("warnings", []):
+                                manifest["warnings"].append(full_w)
                         changed = True
             if changed:
                 manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")

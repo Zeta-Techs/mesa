@@ -22,6 +22,8 @@ SUPPORTED_KIT_SHAPES = (
     "electrode_interface",
     "crystal_lattice",
     "sample_vial",
+    "operando_coin_cell",
+    "layered_tmd_interface",
 )
 
 
@@ -52,6 +54,318 @@ def _link_bmesh(name: str, bm: Any, mat: Any = None, location=(0.0, 0.0, 0.0), s
     if mat is not None:
         obj.data.materials.append(mat)
     return obj
+
+
+def link_crisp_bmesh(
+    name: str,
+    bm: Any,
+    mat: Any = None,
+    location=(0.0, 0.0, 0.0),
+    split_deg: float = 32.0,
+) -> Any:
+    """重算法线并沿二面角 > split_deg 的棱边做 split_edges：
+    使机加工平端面保持绝对平整（杜绝径向波纹伪影），同时弧面保持丝滑平滑着色。"""
+    import bmesh
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if split_deg > 0:
+        rad = math.radians(split_deg)
+        sharp = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > rad]
+        if sharp:
+            bmesh.ops.split_edges(bm, edges=sharp)
+    return _link_bmesh(name, bm, mat, location=location, smooth=True)
+
+
+def make_bevel_box(
+    name: str,
+    size: tuple[float, float, float],
+    center: tuple[float, float, float],
+    mat: Any,
+    bevel_width: float = 0.045,
+    split_deg: float = 35.0,
+) -> Any:
+    """带均匀世界尺度倒角的立方块：先缩放顶点坐标再倒角，避免各向异性拉扁倒角。"""
+    import bmesh
+
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        v.co.x *= size[0]
+        v.co.y *= size[1]
+        v.co.z *= size[2]
+    if bevel_width > 0:
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel_width, segments=3, affect="EDGES", clamp_overlap=True)
+    bmesh.ops.translate(bm, vec=center, verts=bm.verts)
+    return link_crisp_bmesh(name, bm, mat, split_deg=split_deg)
+
+
+def make_bevel_cylinder(
+    name: str,
+    radius: float,
+    depth: float,
+    center: tuple[float, float, float],
+    mat: Any,
+    segments: int = 64,
+    bevel_w: float = 0.02,
+    axis: str = "Z",
+    split_deg: float = 32.0,
+) -> Any:
+    """带端面微倒角与锐棱切分的精密圆柱（电极片、蓝宝石窗、金属壳体）。"""
+    import bmesh
+    from mathutils import Euler
+
+    bm = bmesh.new()
+    bmesh.ops.create_cone(
+        bm,
+        cap_ends=True,
+        cap_tris=False,
+        segments=segments,
+        radius1=radius,
+        radius2=radius,
+        depth=depth,
+    )
+    if bevel_w > 0:
+        cap_edges = [e for e in bm.edges if abs(e.verts[0].co.z - e.verts[1].co.z) < 1e-4]
+        if cap_edges:
+            bmesh.ops.bevel(bm, geom=cap_edges, offset=bevel_w, segments=2, affect="EDGES", clamp_overlap=True)
+    if axis == "X":
+        bmesh.ops.rotate(bm, verts=bm.verts, matrix=Euler((0.0, math.pi / 2.0, 0.0)).to_matrix())
+    elif axis == "Y":
+        bmesh.ops.rotate(bm, verts=bm.verts, matrix=Euler((math.pi / 2.0, 0.0, 0.0)).to_matrix())
+    bmesh.ops.translate(bm, vec=center, verts=bm.verts)
+    return link_crisp_bmesh(name, bm, mat, split_deg=split_deg)
+
+
+def make_torus_ring(
+    name: str,
+    center: tuple[float, float, float],
+    major_r: float,
+    minor_r: float,
+    mat: Any,
+    segs: int = 44,
+) -> Any:
+    """纯 bmesh 圆环（用于空位光环、密封 O 型圈）。"""
+    import bmesh
+
+    bm = bmesh.new()
+    n_u, n_v = max(16, int(segs)), 18
+    verts = []
+    for i in range(n_u):
+        u = 2.0 * math.pi * i / n_u
+        cu, su = math.cos(u), math.sin(u)
+        ring = []
+        for j in range(n_v):
+            v = 2.0 * math.pi * j / n_v
+            r = major_r + minor_r * math.cos(v)
+            ring.append(bm.verts.new((center[0] + r * cu, center[1] + r * su, center[2] + minor_r * math.sin(v))))
+        verts.append(ring)
+    for i in range(n_u):
+        i2 = (i + 1) % n_u
+        for j in range(n_v):
+            j2 = (j + 1) % n_v
+            bm.faces.new((verts[i][j], verts[i2][j], verts[i2][j2], verts[i][j2]))
+    return _link_bmesh(name, bm, mat, smooth=True)
+
+
+def make_washer_ring(
+    name: str,
+    r_in: float,
+    r_out: float,
+    z0: float,
+    z1: float,
+    mat: Any,
+    segs: int = 72,
+    theta0: float = 0.0,
+    theta1: float = math.pi * 2.0,
+    bevel_w: float = 0.015,
+) -> Any:
+    """纯 bmesh 中空垫片/带窗电池壳（支持任意扇形剖切 theta0..theta1，完全零 BOOLEAN）。"""
+    import bmesh
+
+    bm = bmesh.new()
+    full = (theta1 - theta0) >= (2.0 * math.pi - 1e-3)
+    steps = segs if full else segs + 1
+    verts = []
+    for k in range(steps):
+        th = theta0 + (theta1 - theta0) * k / segs
+        c, s = math.cos(th), math.sin(th)
+        verts.append((
+            bm.verts.new((r_in * c, r_in * s, z0)),
+            bm.verts.new((r_out * c, r_out * s, z0)),
+            bm.verts.new((r_out * c, r_out * s, z1)),
+            bm.verts.new((r_in * c, r_in * s, z1)),
+        ))
+    for k in range(segs):
+        a = verts[k]
+        b = verts[(k + 1) % steps] if full else verts[k + 1]
+        bm.faces.new((a[1], b[1], b[2], a[2]))
+        bm.faces.new((b[0], a[0], a[3], b[3]))
+        bm.faces.new((a[3], a[2], b[2], b[3]))
+        bm.faces.new((b[0], b[1], a[1], a[0]))
+    if not full:
+        a, b = verts[0], verts[-1]
+        bm.faces.new((a[0], a[1], a[2], a[3]))
+        bm.faces.new((b[3], b[2], b[1], b[0]))
+    if bevel_w > 0:
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel_w, segments=2, affect="EDGES", clamp_overlap=True)
+    return link_crisp_bmesh(name, bm, mat, split_deg=30.0)
+
+
+def make_wave_spring(
+    name: str,
+    r_in: float,
+    r_out: float,
+    z_mid: float,
+    amp: float,
+    thick: float,
+    mat: Any,
+    waves: int = 3,
+    segs: int = 84,
+) -> Any:
+    """纯 bmesh 纽扣电池波形弹片（正弦起伏金属环）。"""
+    import bmesh
+
+    bm = bmesh.new()
+    verts = []
+    for k in range(segs):
+        th = 2.0 * math.pi * k / segs
+        c, s = math.cos(th), math.sin(th)
+        zw = z_mid + amp * math.sin(waves * th)
+        verts.append((
+            bm.verts.new((r_in * c, r_in * s, zw - thick * 0.5)),
+            bm.verts.new((r_out * c, r_out * s, zw - thick * 0.5)),
+            bm.verts.new((r_out * c, r_out * s, zw + thick * 0.5)),
+            bm.verts.new((r_in * c, r_in * s, zw + thick * 0.5)),
+        ))
+    for k in range(segs):
+        a, b = verts[k], verts[(k + 1) % segs]
+        bm.faces.new((a[1], b[1], b[2], a[2]))
+        bm.faces.new((b[0], a[0], a[3], b[3]))
+        bm.faces.new((a[3], a[2], b[2], b[3]))
+        bm.faces.new((b[0], b[1], a[1], a[0]))
+    return link_crisp_bmesh(name, bm, mat, split_deg=32.0)
+
+
+def make_hex_graphene_sheet(
+    name_prefix: str,
+    nx: int,
+    ny: int,
+    a: float,
+    z0: float,
+    mat_c: Any,
+    mat_bond: Any,
+    mat_n: Any = None,
+    n_sites: list[tuple[int, int, int]] | set[tuple[int, int, int]] | None = None,
+    origin: tuple[float, float] = (0.0, 0.0),
+) -> tuple[list[Any], dict[tuple[int, int, int], Any]]:
+    """六方蜂窝碳/掺氮石墨烯片层（纯球棍 bmesh，自动连键）。"""
+    from mathutils import Vector
+
+    objs: list[Any] = []
+    n_set = {tuple(x) for x in (n_sites or [])}
+    a1 = Vector((a, 0.0, 0.0))
+    a2 = Vector((0.5 * a, 0.5 * math.sqrt(3.0) * a, 0.0))
+    b_shift = (a1 + a2) / 3.0
+    c_off = ((nx - 1) * 0.5) * a1 + ((ny - 1) * 0.5) * a2
+
+    atoms: dict[tuple[int, int, int], Any] = {}
+    for ix in range(nx):
+        for iy in range(ny):
+            base = ix * a1 + iy * a2 - c_off + Vector((origin[0], origin[1], z0))
+            for sub, p in enumerate((base, base + b_shift)):
+                key = (ix, iy, sub)
+                is_n = key in n_set and mat_n is not None
+                mat = mat_n if is_n else mat_c
+                rad = 0.14 if is_n else 0.118
+                objs.append(_make_sphere(f"{name_prefix}_C_{ix}_{iy}_{sub}", rad, tuple(p), mat, segs=24))
+                atoms[key] = p
+
+    bond_cut = a / math.sqrt(3.0) * 1.15
+    keys = list(atoms.keys())
+    for i1 in range(len(keys)):
+        p1 = atoms[keys[i1]]
+        for i2 in range(i1 + 1, len(keys)):
+            p2 = atoms[keys[i2]]
+            if (p1 - p2).length <= bond_cut:
+                b = _make_bond(f"{name_prefix}_b_{i1}_{i2}", tuple(p1), tuple(p2), 0.040, mat_bond)
+                if b:
+                    objs.append(b)
+    return objs, atoms
+
+
+def make_layered_tmd_sheet(
+    name_prefix: str,
+    nx: int,
+    ny: int,
+    a: float,
+    z_mid: float,
+    dz_chalc: float,
+    mat_metal: Any,
+    mat_chalc: Any,
+    mat_bond: Any,
+    mat_metal_active: Any = None,
+    mat_vac_ring: Any = None,
+    mat_sub: Any = None,
+    vacancies: list[tuple[int, int]] | set[tuple[int, int]] | None = None,
+    substitutions: list[tuple[int, int]] | set[tuple[int, int]] | None = None,
+    origin: tuple[float, float] = (0.0, 0.0),
+    r_metal: float = 0.165,
+    r_chalc: float = 0.135,
+    r_sub: float = 0.128,
+    bond_r: float = 0.038,
+) -> tuple[list[Any], dict[str, dict[tuple[int, int], Any]]]:
+    """通用 2H-MX2 三棱柱层状材料单层（支持顶层阴离子空位光环与异质原子替代）。"""
+    from mathutils import Vector
+
+    objs: list[Any] = []
+    vac_set = {tuple(x) for x in (vacancies or [])}
+    sub_set = {tuple(x) for x in (substitutions or [])}
+    a1 = Vector((a, 0.0, 0.0))
+    a2 = Vector((0.5 * a, 0.5 * math.sqrt(3.0) * a, 0.0))
+    ch_shift = (a1 + a2) / 3.0
+    c_off = ((nx - 1) * 0.5) * a1 + ((ny - 1) * 0.5) * a2
+
+    m_pos, top_pos, bot_pos, vac_pos, sub_pos = {}, {}, {}, {}, {}
+    for ix in range(nx):
+        for iy in range(ny):
+            pm = ix * a1 + iy * a2 - c_off + Vector((origin[0], origin[1], z_mid))
+            near_vac = any((ix - dx, iy - dy) in vac_set for dx, dy in ((0, 0), (1, 0), (0, 1)))
+            mm = (mat_metal_active or mat_metal) if near_vac else mat_metal
+            objs.append(_make_sphere(f"{name_prefix}_M_{ix}_{iy}", r_metal, tuple(pm), mm, segs=24))
+            m_pos[(ix, iy)] = pm
+
+            pxy = pm + ch_shift
+            p_bot = Vector((pxy.x, pxy.y, z_mid - dz_chalc))
+            p_top = Vector((pxy.x, pxy.y, z_mid + dz_chalc))
+            objs.append(_make_sphere(f"{name_prefix}_XB_{ix}_{iy}", r_chalc, tuple(p_bot), mat_chalc, segs=22))
+            bot_pos[(ix, iy)] = p_bot
+
+            if (ix, iy) in vac_set:
+                if mat_vac_ring is not None:
+                    objs.append(make_torus_ring(f"{name_prefix}_Vac_{ix}_{iy}", tuple(p_top), r_chalc * 1.25, 0.036, mat_vac_ring))
+                vac_pos[(ix, iy)] = p_top
+            elif (ix, iy) in sub_set and mat_sub is not None:
+                objs.append(_make_sphere(f"{name_prefix}_Sub_{ix}_{iy}", r_sub, tuple(p_top), mat_sub, segs=22))
+                top_pos[(ix, iy)] = p_top
+                sub_pos[(ix, iy)] = p_top
+            else:
+                objs.append(_make_sphere(f"{name_prefix}_XT_{ix}_{iy}", r_chalc, tuple(p_top), mat_chalc, segs=22))
+                top_pos[(ix, iy)] = p_top
+
+    bond_cut = math.sqrt((a / math.sqrt(3.0)) ** 2 + dz_chalc ** 2) * 1.12
+    for mk, pm in m_pos.items():
+        for sk, ps in bot_pos.items():
+            if (pm - ps).length <= bond_cut:
+                b = _make_bond(f"{name_prefix}_bB_{mk}_{sk}", tuple(pm), tuple(ps), bond_r, mat_bond)
+                if b:
+                    objs.append(b)
+        for sk, ps in top_pos.items():
+            if (pm - ps).length <= bond_cut:
+                b = _make_bond(f"{name_prefix}_bT_{mk}_{sk}", tuple(pm), tuple(ps), bond_r, mat_bond)
+                if b:
+                    objs.append(b)
+
+    return objs, {"metal": m_pos, "top": top_pos, "bot": bot_pos, "vac": vac_pos, "sub": sub_pos}
 
 
 def _make_box(name: str, size: tuple[float, float, float], center: tuple[float, float, float], mat: Any) -> Any:
@@ -550,6 +864,126 @@ def make_sample_vial(
     return objs, _offset_anchors(raw_anchors, loc, scale, prefix)
 
 
+def make_operando_coin_cell(
+    prefix: str,
+    loc=(0.0, 0.0, 0.0),
+    scale=(1.0, 1.0, 1.0),
+    palette: str = "editorial-indigo",
+    style: str = "editorial-pbr",
+    engine: str = "CYCLES",
+    opts: dict[str, Any] | None = None,
+) -> tuple[list[Any], dict[str, tuple[float, float, float]]]:
+    """原位透射/荧光 XAS/XRD 纽扣电池展开爆炸图（纯 bmesh 零布尔：顶底开窗壳、光学窗、工作电极、隔膜、对电极、垫片、波形弹片与可选入射光束）。"""
+    o = opts or {}
+    gap = float(o.get("explode_gap", 0.52))
+    show_beam = bool(o.get("show_beam", True))
+
+    m_case = SI.make_material(f"{prefix}_case", SI.resolve_color("metal", palette), style=style, engine=engine, kind="metal")
+    m_win = SI.make_material(f"{prefix}_win", SI.resolve_color("glass", palette), alpha=0.34, style=style, engine=engine, kind="glass")
+    m_cat = SI.make_material(f"{prefix}_cat", SI.resolve_color("primary", palette), style=style, engine=engine)
+    m_sep = SI.make_material(f"{prefix}_sep", SI.resolve_color("ptfe", palette), style=style, engine=engine)
+    m_an = SI.make_material(f"{prefix}_an", SI.resolve_color("neutral", palette), style=style, engine=engine, kind="metal")
+    m_sp = SI.make_material(f"{prefix}_sp", SI.resolve_color("gold", palette), style=style, engine=engine, kind="metal")
+    m_beam = SI.make_material(f"{prefix}_beam", SI.resolve_color("accent", palette), alpha=0.52, style=style, engine=engine, kind="emit")
+
+    zs = [i * gap for i in range(8)]
+    objs = [
+        # 底部开窗壳（z0）
+        make_washer_ring(f"{prefix}_bot_case", 0.42, 1.35, zs[0] - 0.14, zs[0] + 0.14, m_case),
+        # 波形弹片（z1）
+        make_wave_spring(f"{prefix}_wave_spring", 0.55, 1.12, zs[1], 0.08, 0.045, m_case, waves=3),
+        # 不锈钢垫片（z2）
+        make_washer_ring(f"{prefix}_spacer", 0.42, 1.16, zs[2] - 0.06, zs[2] + 0.06, m_sp),
+        # 对电极圆片（z3）
+        make_bevel_cylinder(f"{prefix}_anode", 1.06, 0.12, (0.0, 0.0, zs[3]), m_an),
+        # 多孔隔膜（z4）
+        make_bevel_cylinder(f"{prefix}_separator", 1.18, 0.07, (0.0, 0.0, zs[4]), m_sep),
+        # 工作电极（z5）
+        make_bevel_cylinder(f"{prefix}_cathode", 0.98, 0.12, (0.0, 0.0, zs[5]), m_cat),
+        # 光学/X 射线透明窗（z6）
+        make_bevel_cylinder(f"{prefix}_optical_window", 0.68, 0.08, (0.0, 0.0, zs[6]), m_win),
+        # 顶部开窗壳（z7）
+        make_washer_ring(f"{prefix}_top_case", 0.42, 1.38, zs[7] - 0.14, zs[7] + 0.14, m_case),
+    ]
+    if show_beam:
+        beam_h = zs[7] + 1.15 - (zs[0] - 0.95)
+        beam_z = 0.5 * ((zs[7] + 1.15) + (zs[0] - 0.95))
+        objs.append(make_bevel_cylinder(f"{prefix}_xray_beam", 0.11, beam_h, (0.0, 0.0, beam_z), m_beam, segments=32, bevel_w=0.0))
+
+    _apply_parent_xform(objs, loc, scale)
+    raw_anchors = {
+        "bottom_case": (1.35, 0.0, zs[0]),
+        "wave_spring": (1.12, 0.0, zs[1]),
+        "spacer": (1.16, 0.0, zs[2]),
+        "anode": (1.06, 0.0, zs[3]),
+        "separator": (1.18, 0.0, zs[4]),
+        "cathode": (0.98, 0.0, zs[5]),
+        "optical_window": (0.68, 0.0, zs[6]),
+        "top_case": (1.38, 0.0, zs[7]),
+        "xray_beam": (0.0, 0.0, zs[7] + 0.85),
+    }
+    return objs, _offset_anchors(raw_anchors, loc, scale, prefix)
+
+
+def make_layered_tmd_interface(
+    prefix: str,
+    loc=(0.0, 0.0, 0.0),
+    scale=(1.0, 1.0, 1.0),
+    palette: str = "editorial-indigo",
+    style: str = "editorial-pbr",
+    engine: str = "CYCLES",
+    opts: dict[str, Any] | None = None,
+) -> tuple[list[Any], dict[str, tuple[float, float, float]]]:
+    """2H-MX2 阴离子空位层状材料 / 掺氮石墨烯异质结界面（纯 bmesh 参数化原子模型）。"""
+    o = opts or {}
+    nx = max(2, min(6, int(o.get("nx", 4))))
+    ny = max(2, min(6, int(o.get("ny", 3))))
+    vacancies = [tuple(v) for v in (o.get("vacancies") or [(nx // 2, ny // 2)]) if isinstance(v, (list, tuple)) and len(v) == 2]
+    substitutions = [tuple(v) for v in (o.get("substitutions") or [(max(0, nx // 2 - 1), ny // 2)]) if isinstance(v, (list, tuple)) and len(v) == 2]
+    n_sites = [tuple(v) for v in (o.get("n_sites") or [(1, 1, 0), (2, 1, 1)]) if isinstance(v, (list, tuple)) and len(v) == 3]
+
+    m_c = SI.make_material(f"{prefix}_c", SI.resolve_color("dark", palette), style=style, engine=engine)
+    m_n = SI.make_material(f"{prefix}_n", "#2574B8", style=style, engine=engine)
+    m_metal = SI.make_material(f"{prefix}_metal", SI.resolve_color("primary", palette), style=style, engine=engine, kind="metal")
+    m_m_act = SI.make_material(f"{prefix}_m_act", "#2E6F9E", style=style, engine=engine, kind="metal")
+    m_chalc = SI.make_material(f"{prefix}_chalc", SI.resolve_color("secondary", palette), style=style, engine=engine)
+    m_sub = SI.make_material(f"{prefix}_sub", "#E6CB78", style=style, engine=engine)
+    m_bond = SI.make_material(f"{prefix}_bond", SI.resolve_color("neutral", palette), style=style, engine=engine, kind="metal")
+    m_vac = SI.make_material(f"{prefix}_vac", SI.resolve_color("accent", palette), alpha=0.85, style=style, engine=engine, kind="emit")
+
+    g_objs, _ = make_hex_graphene_sheet(f"{prefix}_g", nx + 1, ny + 1, 0.78, 0.0, m_c, m_bond, mat_n=m_n, n_sites=n_sites)
+    t_objs, t_pos = make_layered_tmd_sheet(
+        f"{prefix}_tmd",
+        nx,
+        ny,
+        0.92,
+        1.05,
+        0.38,
+        m_metal,
+        m_chalc,
+        m_bond,
+        mat_metal_active=m_m_act,
+        mat_vac_ring=m_vac,
+        mat_sub=m_sub,
+        vacancies=vacancies,
+        substitutions=substitutions,
+    )
+    objs = g_objs + t_objs
+    _apply_parent_xform(objs, loc, scale)
+
+    raw_anchors: dict[str, tuple[float, float, float]] = {
+        "graphene_base": (-1.1, -0.5, 0.0),
+        "tmd_layer": (-0.9, 0.0, 1.05),
+    }
+    if t_pos["vac"]:
+        vp = next(iter(t_pos["vac"].values()))
+        raw_anchors["vacancy_site"] = (float(vp.x), float(vp.y), float(vp.z))
+    if t_pos["sub"]:
+        sp = next(iter(t_pos["sub"].values()))
+        raw_anchors["substitution_site"] = (float(sp.x), float(sp.y), float(sp.z))
+    return objs, _offset_anchors(raw_anchors, loc, scale, prefix)
+
+
 BUILDERS = {
     "three_electrode_cell": make_three_electrode_cell,
     "flow_cell": make_flow_cell,
@@ -558,4 +992,6 @@ BUILDERS = {
     "electrode_interface": make_electrode_interface,
     "crystal_lattice": make_crystal_lattice,
     "sample_vial": make_sample_vial,
+    "operando_coin_cell": make_operando_coin_cell,
+    "layered_tmd_interface": make_layered_tmd_interface,
 }

@@ -888,17 +888,21 @@ test("Blender validates provenance and dimensions without executing Blender; Ori
     data.objects[0].scale[0]=-1;writeFileSync(file,JSON.stringify(data));
     result = run(script,["--params",file,"--validate"]);assert.notEqual(result.status,0);
     // 2026-11-23：illustration 管线 + 高频科研构件 + 多图批量 assets 校验 + scene_illus 成图裁边/线宽换算自检
+    // 2026-12-07：新增 editorial-pbr 工作室 PBR 管线、operando_coin_cell / layered_tmd_interface 构件、editorial-indigo 配色与边缘阴影羽化
     const batchFile = join(root, "batch.json");
     writeFileSync(batchFile, JSON.stringify({
       kind: "schematic",
       units: "NONE",
-      style: "illustration",
+      style: "editorial-pbr",
+      palette: "editorial-indigo",
       fig_width_mm: 183,
       provenance: "unit test",
       limitations: "not to scale",
       assets: [
         { name: "cell", objects: [{ name: "c1", shape: "three_electrode_cell" }], anchors: { custom: [0, 0, 1] } },
         { name: "lat", objects: [{ name: "l1", shape: "crystal_lattice", options: { nx: 2, ny: 2, nz: 2 } }] },
+        { name: "coin", objects: [{ name: "cc", shape: "operando_coin_cell", options: { show_beam: true } }] },
+        { name: "tmd", objects: [{ name: "ti", shape: "layered_tmd_interface", options: { nx: 3, ny: 2 } }] },
       ],
     }));
     result = run(script, ["--params", batchFile, "--validate"]);
@@ -911,6 +915,7 @@ test("Blender validates provenance and dimensions without executing Blender; Ori
       "import scene_illus as SI",
       "px = SI.compute_freestyle_px(1800, 183.0, 0.75)",
       "assert 2.0 <= px <= 3.2, px",
+      "assert SI.resolve_color('primary', 'editorial-indigo') == '#173A5E'",
       ...(hasPillow ? [] : ["sys.exit(0)"]),
       "from PIL import Image, ImageDraw",
       "d = pathlib.Path(sys.argv[2])",
@@ -922,6 +927,11 @@ test("Blender validates provenance and dimensions without executing Blender; Ori
       "assert any('edge_clipped(left)' in w for w in r_clip['warnings']), r_clip",
       "sc = SI.write_anchor_sidecar(p_clip, {'we_tip': [0.5, 0.4]}, (200, 200), 183.0)",
       "assert json.loads(sc.read_text())['anchors']['we_tip'] == [0.5, 0.4]",
+      "im_sh = Image.new('RGBA', (100, 100), (20, 20, 20, 28)); ImageDraw.Draw(im_sh).rectangle([35, 35, 65, 65], fill=(23, 58, 94, 255)); p_sh = d / 'sh.png'; im_sh.save(p_sh)",
+      "assert SI.feather_shadow_edges(p_sh) is True",
+      "out_sh = Image.open(p_sh).convert('RGBA')",
+      "assert out_sh.getpixel((0, 0))[3] == 0, out_sh.getpixel((0, 0))",
+      "assert out_sh.getpixel((50, 50))[3] == 255, out_sh.getpixel((50, 50))",
     ].join("\n"), resolve("src-tauri/resources/skills/blender-research/scripts"), root], { encoding: "utf8" });
     assert.equal(illusCheck.status, 0, illusCheck.stderr);
     result=run(resolve("src-tauri/resources/skills/origin-plot/scripts/plot_origin.py"),["--probe"]);

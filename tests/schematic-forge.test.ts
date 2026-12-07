@@ -333,9 +333,13 @@ test("科研原语与顶刊配色：贝塞尔弯曲/耦合箭头、自由能台�
     const palList = run(root, "style_profile.py", ["--list-palettes"]);
     assert.equal(palList.status, 0, palList.stderr);
     assert.match(palList.stdout, /chem-rev-mineral/);
+    assert.match(palList.stdout, /editorial-indigo/);
     const preset = run(root, "style_profile.py", ["--preset", "jacs-vibrant", "--out", "sp.json"]);
     assert.equal(preset.status, 0, preset.stderr);
     assert.equal(JSON.parse(readFileSync(join(root, "sp.json"), "utf8")).theme.palette, "jacs-vibrant");
+    const edPreset = run(root, "style_profile.py", ["--preset", "editorial-indigo", "--out", "ed.json"]);
+    assert.equal(edPreset.status, 0, edPreset.stderr);
+    assert.equal(JSON.parse(readFileSync(join(root, "ed.json"), "utf8")).theme.colors.primary, "#173A5E");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

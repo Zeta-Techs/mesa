@@ -67,8 +67,8 @@ def main():
     ap.add_argument("paths", nargs="*")
     ap.add_argument("--out")
     ap.add_argument("--max-colors", type=int, default=6)
-    ap.add_argument("--list-palettes", action="store_true", help="列出内置的 5 套顶刊配色方案")
-    ap.add_argument("--preset", help="直接选用内置顶刊配色（如 nature-reviews / chem-rev-mineral / jacs-vibrant / cell-pastel / science-clean）")
+    ap.add_argument("--list-palettes", action="store_true", help="列出内置的 6 套顶刊配色方案")
+    ap.add_argument("--preset", help="直接选用内置顶刊配色（如 nature-reviews / editorial-indigo / chem-rev-mineral / jacs-vibrant / cell-pastel / science-clean）")
     a = ap.parse_args()
     if a.list_palettes:
         for name, pal in F.PALETTES.items():

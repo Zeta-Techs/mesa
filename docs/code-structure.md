@@ -2106,8 +2106,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   （技能脚本）figure-forge/scripts/fig_lint.py  # 数据图画后自检（2026-11-05）：子进程里给 matplotlib savefig 挂钩子、照常跑 manifest 登记的脚本，
                              #   保存那一刻查缺字（warnings + logging 两路）、文字出界 / 相交（只算真正画出来的刻度标签）、字号下限、SVG 转曲、JPEG，
                              #   灰度预览进 .ccode/checks/fig-lint/；kind=schematic 的登记不归它（fig_check 同样跳过）
-  （技能脚本）schematic-forge/scripts/  # 科研示意图（2026-11-05，design-research-figures.md；2026-11-14 顶刊图层与原语升级）：figlib.py 图纸读取 /
-                             #   内置 5 套顶刊配色（PALETTES）/ 字体库（系统字体按族名索引、缓存进临时目录）/ 量字排版（中西文分段选字体、显式断行、4% 余量）/
+  （技能脚本）schematic-forge/scripts/  # 科研示意图（2026-11-05，design-research-figures.md；2026-11-14 顶刊图层与原语升级；2026-12-07 editorial-indigo 极简白底升级）：figlib.py 图纸读取 /
+                             #   内置 6 套顶刊配色（PALETTES，含 editorial-indigo）/ 字体库（系统字体按族名索引、缓存进临时目录）/ 量字排版（中西文分段选字体、显式断行、4% 余量）/
                              #   归一化图像锚点（hero_panel.anchors）/ 二次贝塞尔弯曲与分叉耦合反应箭头 / 参数化科学曲线（energy_steps、volcano_curve、dos_lobe）/
                              #   3D 径向高光球（sphere）与晶格团簇阵列（lattice）/ 胶囊标题卡片（header_card、线性渐变、微投影、chevron）/ 45° 圆点引出线（callout）；
                              #   render_figure.py 图纸 → SVG + 原生可编辑 OOXML PPTX（a:gradFill 线性与径向渐变、a:outerShdw 投影、a:quadBezTo / a:cubicBezTo 曲线、

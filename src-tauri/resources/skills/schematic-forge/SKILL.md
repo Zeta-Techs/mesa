@@ -26,9 +26,10 @@ provides: [schematic-forge]
 - 仅在非正式投稿（组会 PPT / 海报 / 科普封面概念稿）或用户已核实目标期刊允许并批准（图纸顶层写 `"ai_policy_confirmed": true`）时，才可用 `$MESA_IMAGE_TOOL` 出无字底图。
 
 **按图型与学科选架构（顶刊无框极简，告别「满屏彩色套框 / PPT 流程图」）**：
-- **双学科视觉预设**：
-  - **`nature-minimal`（物理 / 方法 / 器件默认）**：纯白底 + 0.45 pt 细灰分割线 + 留白分组 + 极简底基线谱图；
-  - **`chem-review-pastel`（化学 / 材料 / 能源综述默认）**：**无外框全出血淡彩渐变分幕底（`@6`–`@10`，`role: "backdrop"`）+ 左侧 1.2–1.6 mm（约 3 pt）深色竖条 + 渐变实心短导向箭头 + 圆形微阴影放大视窗（zoom medallion）**，替代笨重套框 `header_card` 与深色 `chevron` 横幅。
+- **三类顶刊视觉预设（按图型与审美取向选用）**：
+  - **`editorial-minimal`（*Nature Energy / Joule* 级纯白留白精修风，告别千篇一律灰框模板）**：纯白画布 `#FFFFFF`（不铺满屏淡灰大底框、不画笨重粗竖条），用 **`0.65 pt` 细灰横线（`#DCE3EA`）+ 左端 `11×1.1 mm` 精致色标条（`editorial tab`）**引出面板标题；多列分区仅用 `0.45–0.5 pt` 细竖分割线，卡片用纯白底 + `0.55 pt` 细灰边 + 紧凑数字编号胶囊（字号 ≥ 6.1 pt），逻辑框图/技术路线图可配小型纯矢量科学微图标（晶格/谱线/电池，`decorative: true`）强化辨识度；搭配 `editorial-indigo` 配色与 `blender-research` 的 `editorial-pbr` 3D 底图效果最佳；
+  - **`nature-minimal`（物理 / 方法 / 器件极简默认）**：纯白底 + 0.45 pt 细灰分割线 + 留白分组 + 极简底基线谱图；
+  - **`chem-review-pastel`（化学 / 材料 / 能源综述淡彩分幕）**：**无外框全出血淡彩渐变分幕底（`@6`–`@10`，`role: "backdrop"`）+ 左侧 1.2–1.6 mm（约 3 pt）深色竖条 + 渐变实心短导向箭头 + 圆形微阴影放大视窗（zoom medallion）**，替代笨重套框 `header_card` 与深色 `chevron` 横幅。
 - **构图拓扑决策表（按阶段数硬绑定，杜绝 5 窄列硬挤与伪因果）**：
   - `2–3` 个带 3D/复杂结构图的阶段 → 单行左向右；
   - `4` 个阶段 → `2×2` 或「左 2+2 双轨并行 → 右汇流」；
@@ -46,7 +47,11 @@ provides: [schematic-forge]
   - **多轨视觉均衡与复合模块居中**：左 3+2 双轨并行时，下轨 2 格通过适度加宽主视觉或均衡列距填满节奏，不留大片死白再用勉强的过渡短语硬填；同一格内含多个并列实体（如 UHV 腔 + 采样瓶）时，底部判据与红叉按**整格多实体合集中心**对齐并涵盖全部实体，不偏挂在单一左侧构件下；
   - **圆形放大视窗（Zoom Medallion）留足弧边呼吸感**：圆框内顶部/底部标题与谱峰边缘距圆环内壁保持 **≥ 2.5 mm**（`schematic_check.py` 的 `ELLIPSE-MARGIN` 会自动检测贴边）；
   - **禁止底部跨列梳状总线**：全局反馈统一改用画布外缘单条外拱虚线弧，且**反馈弧必须回到审核节点或上游流程重验，严禁跳过审核直接指向通过态**；
-  - `chevron` 与 `header_card` 仅限组会幻灯片（`slide`）或用户明确点名要卡片式路线图时使用。
+  - **纯白底图接缝、字形与富文本避坑（实测红线）**：
+    - 嵌入 Blender `editorial-pbr` 透明底 PNG 到纯白 `hero_panel` 前，务必先过 `feather_shadow_edges` 羽化外缘极浅阴影，避免白底上出现隐约灰色方框边界；
+    - 富文本仅支持 `**粗体**`、`_{下标}`、`^{上标}`，**严禁写单星号 `*斜体*`**（脚本不解析斜体，会原样印出字面 `*`）；
+    - 避开中英字体常缺字的生僻符号（如直径符号 `⌀` U+2300，改写「直径」或经 `schematic_check.py` 无缺字告警的符号）；
+    - `chevron` 与 `header_card` 仅限组会幻灯片（`slide`）或用户明确点名要卡片式路线图时使用。
 
 **本机无 Blender 探测与风格路线选择（绝不因缺 Blender 卡死）**：
 - 需要三维装置/界面主视觉时，先静默一行探测本机是否装了 Blender（macOS `which blender` 或 `/Applications/Blender.app/Contents/MacOS/blender`；Windows `where blender` 或 `C:\Program Files\Blender Foundation\Blender*\blender.exe`；Linux `which blender`）。**绝不要假设本机一定有 Blender，也不要把缺 Blender 当报错停工。**
@@ -111,23 +116,24 @@ provides: [schematic-forge]
 }
 ```
 
-**范例 B（顶刊无框极简路线/判据图：淡底左色条 + 细分割线，零重框卡片）**：
+**范例 B（顶刊纯白留白精修风 `editorial-minimal`：细灰横线 + 精致色标条 + 细竖分割，零灰框模板感）**：
 
 ```json
 {
-  "name": "evidence-protocol",
+  "name": "editorial-dual-column",
   "canvas": {"width_mm": 183, "height_mm": 64, "purpose": "journal", "background": "#FFFFFF"},
-  "theme": {"palette": "nature-reviews", "base_pt": 6.8, "line_pt": 0.6},
+  "theme": {"palette": "editorial-indigo", "base_pt": 6.8, "line_pt": 0.55},
   "elements": [
-    {"id": "z1", "type": "box", "role": "backdrop", "x": 4, "y": 10, "w": 54, "h": 48, "fill": "primary@6", "stroke": "none"},
-    {"id": "bar1", "type": "box", "decorative": true, "x": 4, "y": 10, "w": 1.4, "h": 48, "fill": "primary", "stroke": "none"},
-    {"id": "t1", "type": "text", "x": 8, "y": 13, "w": 47, "h": 6, "pt": 7.4, "align": "left", "text": "**01  Baseline & Cell**"},
-    {"id": "b1", "type": "text", "x": 8, "y": 21, "w": 47, "h": 34, "pt": 6.4, "align": "left",
-     "text": "Non-Pt counter\n85% iR correction\nAr^{+} depth XPS"},
-    {"id": "z2", "type": "box", "role": "backdrop", "x": 65, "y": 10, "w": 54, "h": 48, "fill": "secondary@6", "stroke": "none"},
-    {"id": "bar2", "type": "box", "decorative": true, "x": 65, "y": 10, "w": 1.4, "h": 48, "fill": "secondary", "stroke": "none"},
-    {"id": "t2", "type": "text", "x": 69, "y": 13, "w": 47, "h": 6, "pt": 7.4, "align": "left", "text": "**02  Operando State**"},
-    {"id": "arr12", "type": "arrow", "from": "z1:right", "to": "z2:left", "stroke": "primary", "stroke_pt": 0.75}
+    {"id": "ha-rule", "type": "line", "decorative": true, "from": [2, 4], "to": [88, 4], "stroke": "#DCE3EA", "stroke_pt": 0.65},
+    {"id": "ha-tab", "type": "box", "decorative": true, "x": 2, "y": 3.45, "w": 11, "h": 1.1, "fill": "accent", "stroke": "none"},
+    {"id": "ha-ttl", "type": "text", "x": 2, "y": 6, "w": 86, "h": 5.2, "pt": 7.4, "align": "left", "color": "accent", "text": "**a**  Baseline Mechanism"},
+    {"id": "card1", "type": "box", "x": 2, "y": 14, "w": 84, "h": 42, "fill": "#FFFFFF", "stroke": "#DCE3EA", "stroke_pt": 0.55, "radius": 1.4, "text": "Open-air pure white card"},
+    {"id": "div-mid", "type": "line", "decorative": true, "from": [91.5, 4], "to": [91.5, 58], "stroke": "#DCE3EA", "stroke_pt": 0.5},
+    {"id": "hb-rule", "type": "line", "decorative": true, "from": [95, 4], "to": [181, 4], "stroke": "#DCE3EA", "stroke_pt": 0.65},
+    {"id": "hb-tab", "type": "box", "decorative": true, "x": 95, "y": 3.45, "w": 11, "h": 1.1, "fill": "primary", "stroke": "none"},
+    {"id": "hb-ttl", "type": "text", "x": 95, "y": 6, "w": 86, "h": 5.2, "pt": 7.4, "align": "left", "color": "primary", "text": "**b**  Operando Verification"},
+    {"id": "card2", "type": "box", "x": 95, "y": 14, "w": 84, "h": 42, "fill": "#FFFFFF", "stroke": "#DCE3EA", "stroke_pt": 0.55, "radius": 1.4, "text": "Pure white panel with thin border"},
+    {"id": "arr12", "type": "arrow", "from": "card1:right", "to": "card2:left", "stroke": "primary", "stroke_pt": 0.75}
   ]
 }
 ```
@@ -135,7 +141,8 @@ provides: [schematic-forge]
 ### 核心语法与科研专属原语
 
 - **单位与叠放**：坐标、宽高一律**毫米**；字号、线宽用 pt；列表后画的在上。富文本支持 `\n` 分段、`**粗体**`、`_{下标}`、`^{上标}`（粗体里可套上下标）。
-- **5 套顶刊验证配色（`theme.palette`）**：
+- **6 套顶刊验证配色（`theme.palette`）**：
+  - `editorial-indigo`（深海靛蓝 `#173A5E` + 琥珀金 `#C87D23` + 矿物青绿 `#217E74` + 钴灰蓝 `#2E6F9E` + 极细灰线 `#DCE3EA`，适合纯白极简精修风与 PBR 3D 混排）
   - `nature-reviews`（深海蓝 `#1B4F72` + 珊瑚橙 `#D35400` + 鼠尾草绿 `#2E8B57` + 暖灰底 `#F7F9FA`）
   - `chem-rev-mineral`（岩青 `#2C3E50` + 琥珀金 `#D4AC0D` + 绛紫 `#7D3C98` + 青瓷 `#148F77`）
   - `jacs-vibrant`、`cell-pastel`、`science-clean`（`python3 scripts/style_profile.py --list-palettes` 查看详情，`--preset <名>` 可导出）。颜色支持 `primary@12`（12% 浅色衬底）；大面积背板只用 8%–15% 淡色，高饱和色留给活性中心与主反应流。
@@ -209,7 +216,7 @@ Mesa 聊天里点这张 PNG「接着改」发来的消息带 `原图：` `图纸
 
 ## 10. 组图（拼版）
 
-把数据图、示意图、照片拼成一张 (a)(b)(c)：图纸里每块写 `{"id": "pa", "type": "figure", "x": …, "y": …, "w": …, "h": …, "src": "../fig2-ablation.svg", "label": "a"}`；顶层 `"panel_labels": {"pt": 8, "bold": true}` 统一面板字母。检查脚本会按缩放后的尺寸查每块里最小字号、同排字母是否在一条线上。照片块只许整体缩放、`crop: [x, y, w, h]`（像素）裁切，不改像素。画布宽按目标期刊栏宽。
+把数据图、示意图、照片拼成一张 (a)(b)(c)：图纸里每块写 `{"id": "pa", "type": "figure", "x": …, "y": …, "w": …, "h": …, "src": "../fig2-ablation.svg", "label": "a"}`；顶层 `"panel_labels": {"pt": 8, "bold": true}` 统一面板字母。检查脚本会按缩放后的尺寸查每块里最小字号、同排字母是否在一条线上。照片与已发表数据图块**只许整体缩放、`crop: [x, y, w, h]`（像素）裁去扫描黑边或外缘空白，严禁涂抹修改数据区像素**；若原图自带内部 `(a)(b)` 字母，裁切或编号时避免与新面板标签重影。画布宽按目标期刊栏宽。
 单张数据图要进组会 PPT：`python3 scripts/render_figure.py --wrap figures/fig2.svg`（出 `figures/fig2-slide/`，SVG 嵌在 PPTX 里、标题和图注是文本框）。
 
 ## 11. 复刻：把已有图拆成可编辑（用户给一张图要「拆开能改」）
