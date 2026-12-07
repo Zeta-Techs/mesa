@@ -1,0 +1,285 @@
+/**
+ * 聊天模型菜单方案 1（左轨双区 + 右上角 ★|🔍 合体速达 + 配置微卡 + 底部星光尘轨）的纯逻辑模块：
+ * - 收藏搭配（localStorage 持久化 + 多标签事件同步）
+ * - 左栏 Agent 图标轨主/扩展分组
+ * - 配置微卡实时余量/余额摘要（复用 chat-quota.ts，无数据时返回 null 不虚构）
+ * - 跨 Agent / 配置 / 模型全库检索
+ */
+import type { LaunchCombo } from "./launch-combos.ts";
+import { resolveChatQuotaView, walletRingRemainPct, type ChatQuotaTone } from "./chat-quota.ts";
+import { formatBalanceAmount } from "./gateway-balance.ts";
+import { connectionModels } from "./model-history.ts";
+import { AGENTS } from "./types.ts";
+import type { DetectResult, Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "./types.ts";
+
+export const FAVORITE_COMBO_LIMIT = 8;
+const FAVORITE_STORAGE_KEY = "ccode.chatFavoriteCombos";
+export const FAVORITE_CHANGED_EVENT = "ccode-chat-favorites-changed";
+
+export function sameFavoriteTarget(
+  a: Pick<LaunchCombo, "agentId" | "profileId" | "model">,
+  b: Pick<LaunchCombo, "agentId" | "profileId" | "model">,
+): boolean {
+  return a.agentId === b.agentId && a.profileId === b.profileId && a.model.trim() === b.model.trim();
+}
+
+export function isFavoriteTarget(
+  list: readonly LaunchCombo[],
+  target: Pick<LaunchCombo, "agentId" | "profileId" | "model">,
+): boolean {
+  return list.some((item) => sameFavoriteTarget(item, target));
+}
+
+/** 切换某套搭配的收藏状态：已收藏则移除，未收藏则置顶并封顶 limit */
+export function toggleFavoriteCombo(
+  list: readonly LaunchCombo[],
+  combo: LaunchCombo,
+  limit = FAVORITE_COMBO_LIMIT,
+): LaunchCombo[] {
+  const normalized: LaunchCombo = {
+    agentId: combo.agentId,
+    profileId: combo.profileId,
+    model: combo.model.trim(),
+    effort: combo.effort,
+  };
+  if (isFavoriteTarget(list, normalized)) {
+    return list.filter((item) => !sameFavoriteTarget(item, normalized));
+  }
+  return [normalized, ...list.filter((item) => !sameFavoriteTarget(item, normalized))].slice(0, limit);
+}
+
+/** 滤掉已删除或隐藏连接的收藏项，避免点出失效配置 */
+export function filterValidFavorites(
+  list: readonly LaunchCombo[],
+  profiles: readonly Pick<Profile, "id" | "agent">[],
+  hiddenProfiles: readonly string[] = [],
+): LaunchCombo[] {
+  const hidden = new Set(hiddenProfiles);
+  const valid = new Map(profiles.filter((p) => !hidden.has(p.id)).map((p) => [p.id, p.agent]));
+  return list.filter((c) => valid.get(c.profileId) === c.agentId);
+}
+
+export function readFavoriteCombos(): LaunchCombo[] {
+  try {
+    const raw = localStorage.getItem(FAVORITE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (c): c is LaunchCombo =>
+          Boolean(
+            c &&
+              typeof c === "object" &&
+              typeof (c as LaunchCombo).agentId === "string" &&
+              typeof (c as LaunchCombo).profileId === "string" &&
+              typeof (c as LaunchCombo).model === "string",
+          ),
+      )
+      .map((c) => ({
+        agentId: c.agentId,
+        profileId: c.profileId,
+        model: c.model.trim(),
+        effort: typeof c.effort === "string" ? c.effort : "",
+      }))
+      .slice(0, FAVORITE_COMBO_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+export function writeFavoriteCombos(list: readonly LaunchCombo[]): void {
+  try {
+    if (list.length === 0) localStorage.removeItem(FAVORITE_STORAGE_KEY);
+    else localStorage.setItem(FAVORITE_STORAGE_KEY, JSON.stringify(list.slice(0, FAVORITE_COMBO_LIMIT)));
+  } catch {
+    // 本地存储不可用时退回仅本次会话内存态
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new window.CustomEvent(FAVORITE_CHANGED_EVENT));
+  }
+}
+
+export interface RailAgentItem {
+  id: string;
+  label: string;
+  installed: boolean;
+  profileCount: number;
+}
+
+/**
+ * 左栏图标轨分组：
+ * - primary：已安装、已有可用配置、或当前正选中的 Agent（始终露在左轨）
+ * - extra：未安装且无配置的 Agent（折叠在左轨底部「···」里，保持首屏克制不拥挤）
+ */
+export function partitionRailAgents(input: {
+  agents: readonly Pick<DetectResult, "id" | "binaryPath">[];
+  profiles: readonly Pick<Profile, "id" | "agent">[];
+  hiddenProfiles?: readonly string[];
+  currentAgentId: string;
+}): { primary: RailAgentItem[]; extra: RailAgentItem[] } {
+  const hidden = new Set(input.hiddenProfiles ?? []);
+  const installedSet = new Set(input.agents.filter((a) => a.binaryPath != null).map((a) => a.id));
+  const countByAgent = new Map<string, number>();
+  for (const p of input.profiles) {
+    if (hidden.has(p.id)) continue;
+    countByAgent.set(p.agent, (countByAgent.get(p.agent) ?? 0) + 1);
+  }
+
+  const primary: RailAgentItem[] = [];
+  const extra: RailAgentItem[] = [];
+  for (const a of AGENTS) {
+    const installed = installedSet.has(a.id);
+    const profileCount = countByAgent.get(a.id) ?? 0;
+    const item: RailAgentItem = { id: a.id, label: a.label, installed, profileCount };
+    if (installed || profileCount > 0 || a.id === input.currentAgentId) {
+      primary.push(item);
+    } else {
+      extra.push(item);
+    }
+  }
+  // 极端空环境（本机一个也没装且 currentAgentId 不在表内）：保留全部在 primary，避免空轨
+  if (primary.length === 0) return { primary: extra, extra: [] };
+  return { primary, extra };
+}
+
+export interface ProfileCardQuota {
+  /** 右侧短读数（如 82% / ¥48.2 / $12.4 / 不限） */
+  shortText: string;
+  /** 底部 2px 微进度条剩余百分比（0–100）；无法换算时为 null */
+  remainPct: number | null;
+  tone: ChatQuotaTone;
+}
+
+/** 为配置微卡解析单条连接的余量/余额摘要（无有效数据时返回 null） */
+export function profileCardQuota(
+  profile: Profile | null | undefined,
+  planRows: readonly PlanQuotaDto[],
+  walletRows: readonly GatewayBalanceDto[],
+  gateways: readonly Gateway[],
+): ProfileCardQuota | null {
+  const view = resolveChatQuotaView(profile, planRows, walletRows, gateways);
+  if (!view) return null;
+  if (view.kind === "plan") {
+    return {
+      shortText: `${view.remainPct}%`,
+      remainPct: view.remainPct,
+      tone: view.tone,
+    };
+  }
+  const remainPct = walletRingRemainPct(view);
+  if (view.row.unlimited) {
+    return { shortText: "不限", remainPct: 100, tone: "ok" };
+  }
+  if (view.row.remaining != null && Number.isFinite(view.row.remaining)) {
+    return {
+      shortText: formatBalanceAmount(view.row.remaining, view.row.currency),
+      remainPct,
+      tone: view.tone,
+    };
+  }
+  if (view.remainPct != null) {
+    return {
+      shortText: `${Math.round(view.remainPct)}%`,
+      remainPct,
+      tone: view.tone,
+    };
+  }
+  return null;
+}
+
+export interface PickerSearchHit {
+  agentId: string;
+  agentLabel: string;
+  profileId: string;
+  profileName: string;
+  model: string;
+  displayModel: string;
+  /** 仅用于展示辅助标签 */
+  accountType?: Profile["accountType"];
+}
+
+export type SearchableProfile = Pick<Profile, "id" | "agent" | "name" | "models" | "accountType">;
+
+/**
+ * 跨 Agent / 配置 / 模型全库检索：
+ * - 多关键词按空格拆开，全部命中才返回（如 `claude opus`、`官方 sonnet`）
+ * - 排序：模型名命中靠前 > 当前 Agent 靠前 > AGENTS 顺序
+ */
+export function searchPickerEntries(input: {
+  query: string;
+  profiles: readonly SearchableProfile[];
+  hiddenProfiles?: readonly string[];
+  /** 限定可检索的 Agent（如接回/运行态只搜当前家或当前+接力家）；不传则全库 */
+  allowedAgents?: readonly string[] | null;
+  currentAgentId: string;
+  currentProfileId?: string | null;
+  currentModels?: readonly string[];
+  readHistory?: (agentId: string, profileId: string) => string[];
+  formatModelLabel?: (agentId: string, profile: SearchableProfile, model: string) => string;
+}): PickerSearchHit[] {
+  const tokens = input.query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return [];
+
+  const hidden = new Set(input.hiddenProfiles ?? []);
+  const allowed = input.allowedAgents ? new Set(input.allowedAgents) : null;
+  const agentRank = new Map<string, number>(AGENTS.map((a, i) => [a.id, i]));
+  const labelOf = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
+
+  const scored: { hit: PickerSearchHit; score: number; rank: number }[] = [];
+  const seen = new Set<string>();
+
+  for (const p of input.profiles) {
+    if (hidden.has(p.id)) continue;
+    if (allowed && !allowed.has(p.agent)) continue;
+    const extraModels =
+      p.agent === input.currentAgentId && p.id === input.currentProfileId && input.currentModels
+        ? input.currentModels
+        : [];
+    const baseModels = extraModels.length > 0 ? [...extraModels, ...p.models] : p.models;
+    const history = input.readHistory ? input.readHistory(p.agent, p.id) : [];
+    const models = connectionModels(baseModels, history);
+    const list = models.length > 0 ? models : [""];
+    const agentLabel = labelOf(p.agent);
+
+    for (const m of list) {
+      const key = `${p.agent}\t${p.id}\t${m}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const displayModel = m
+        ? (input.formatModelLabel ? input.formatModelLabel(p.agent, p, m) : m)
+        : "按配置默认";
+      const hay = `${agentLabel} ${p.agent} ${p.name} ${m} ${displayModel}`.toLowerCase();
+      if (!tokens.every((t) => hay.includes(t))) continue;
+
+      const lowerModel = `${m} ${displayModel}`.toLowerCase();
+      let score = 0;
+      if (tokens.every((t) => lowerModel.includes(t))) score += 20;
+      if (lowerModel.startsWith(tokens[0])) score += 10;
+      if (p.agent === input.currentAgentId) score += 5;
+      if (p.id === input.currentProfileId) score += 2;
+
+      scored.push({
+        hit: {
+          agentId: p.agent,
+          agentLabel,
+          profileId: p.id,
+          profileName: p.name,
+          model: m,
+          displayModel,
+          accountType: p.accountType,
+        },
+        score,
+        rank: agentRank.get(p.agent) ?? 99,
+      });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.rank - b.rank);
+  return scored.map((s) => s.hit);
+}

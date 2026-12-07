@@ -370,7 +370,7 @@ const status = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-test("模型菜单开聊前：合并主屏同屏展示模型列表与方案 B 星尘思考滑块，点 Agent · 配置进二级切换", async () => {
+test("模型菜单开聊前（方案 1）：左轨换 Agent、配置微卡一键换配置、模型列表与底部星光尘轨同屏呈现", async () => {
   const ui = await mount();
   try {
     const calls: string[] = [];
@@ -405,8 +405,10 @@ test("模型菜单开聊前：合并主屏同屏展示模型列表与方案 B �
     assert.ok(ui.el.querySelector('[data-agent-mark][role="img"][aria-label="Claude Code"]'), "Agent 图标带 Agent 名供读屏");
     await ui.click("glm-5.3");
     await waitMenuTick(ui);
-    // 合并主屏：顶部 Agent·配置 + 模型列表能力灰字 + 底部方案 B 随档变色星尘滑块同屏可见
+    // 方案 1 主屏：左栏纯净 Agent 轨 + 配置微卡带 + 模型能力灰字 + 底部星光尘轨同屏可见
     assert.ok(!ui.el.ownerDocument.activeElement?.hasAttribute("data-beta-hint"), "打开时焦点不落到右上角测试版符号上");
+    assert.ok(ui.el.querySelector('nav[aria-label="选择 Agent"]'), "左侧呈现纯净 Agent 图标轨");
+    assert.ok(ui.el.querySelector('[data-quick-fav]') && ui.el.querySelector('[data-quick-search]'), "右上角呈现 ★|🔍 合体微胶囊");
     assert.match(ui.el.textContent ?? "", /默认思考强度/);
     assert.match(ui.el.textContent ?? "", /200K · 思考/);
     assert.match(ui.el.textContent ?? "", /128K · 思考 · 看图/);
@@ -418,12 +420,10 @@ test("模型菜单开聊前：合并主屏同屏展示模型列表与方案 B �
     // 拖到 high（第 3 格）松手才提交
     await slideEffort(ui, 3);
     assert.deepEqual(calls.at(-1), "effort:high");
-    // 进二级换配置，选完回到合并主屏
-    await ui.click("GLM-flash");
-    assert.match(ui.el.textContent ?? "", /配置/);
+    // 配置微卡就在主屏：直接一键换配置，不用再钻二级屏
     await ui.click("官方");
     assert.deepEqual(calls.at(-1), "profile:p2");
-    assert.match(ui.el.textContent ?? "", /200K · 思考/, "回到合并主屏");
+    assert.match(ui.el.textContent ?? "", /200K · 思考/, "换完配置仍停在主屏");
     // 开聊前直接同屏选模型，仍停在主屏方便顺手调思考档
     await ui.click("glm-5.2");
     assert.deepEqual(calls.at(-1), "model:glm-5.2");
@@ -433,7 +433,7 @@ test("模型菜单开聊前：合并主屏同屏展示模型列表与方案 B �
   }
 });
 
-test("模型菜单接回旧对话（还没发第一句）：那一行不写「接回用」（2026-11-16 删），不写底部说明；换配置那层写明 Agent 不能换", async () => {
+test("模型菜单接回旧对话（还没发第一句）：不写「接回用」，无接力时隐藏左栏 Agent 轨并提示不能换 Agent", async () => {
   const ui = await mount();
   try {
     await ui.render(
@@ -466,9 +466,10 @@ test("模型菜单接回旧对话（还没发第一句）：那一行不写「�
     await ui.click("glm-5.3");
     assert.doesNotMatch(ui.el.textContent ?? "", /接回用/);
     assert.doesNotMatch(ui.el.textContent ?? "", /发第一句时/);
-    await ui.click("换配置");
+    assert.equal(ui.el.querySelector('nav[aria-label="选择 Agent"]'), null, "无接力时不展示左栏别家 Agent");
     assert.match(ui.el.textContent ?? "", /要换 Agent 请新开一段对话/);
     assert.doesNotMatch(ui.el.textContent ?? "", /Codex/, "不列别家 Agent");
+    assert.ok(ui.button("官方"), "同家配置微卡直接在主屏可切");
   } finally {
     await ui.close();
   }
@@ -609,7 +610,7 @@ test("模型菜单运行中：会写回 CLI 全局配置的切换改走重开接
   }
 });
 
-test("模型菜单运行中：Agent · 配置那一行能点，列同家其他连接，确认后停下按原会话接回；生成中置灰", async () => {
+test("模型菜单运行中：同家其他连接以配置微卡直接平铺，确认后停下按原会话接回；生成中置灰", async () => {
   const ui = await mount();
   try {
     await ui.act(async () =>
@@ -636,7 +637,6 @@ test("模型菜单运行中：Agent · 配置那一行能点，列同家其他�
     };
     await ui.render(ui.h(ui.Menu, props));
     await ui.click("glm-5.3 · high");
-    await ui.click("换配置");
     const text = ui.el.textContent ?? "";
     assert.match(text, /Kimi/);
     assert.doesNotMatch(text, /OpenAI|藏起来的/, "只列同家、没隐藏的连接");
@@ -644,15 +644,14 @@ test("模型菜单运行中：Agent · 配置那一行能点，列同家其他�
     await ui.click("Kimi");
     assert.match(String((ui.host.confirms.at(-1) as unknown[])[0]), /这条连接里没有 glm-5\.3，会改用 kimi-k3/);
     assert.deepEqual(switched, ["p2"]);
-    // 生成中：换连接会打断这一轮
+    // 生成中：换连接会打断这一轮，配置微卡置灰并提示
     await ui.render(ui.h(ui.Menu, { ...props, busy: true }));
     await ui.click("glm-5.3 · high");
-    await ui.click("换配置");
     assert.equal(ui.button("Kimi").disabled, true);
     assert.match(ui.el.textContent ?? "", /正在回复，等这一轮结束再换/);
-    // 没传换连接（没有会话可接回）：那一行只显示
+    // 没传换连接（没有会话可接回）：不展示同家配置切换带
     await ui.render(ui.h(ui.Menu, { ...props, onSwitchConnection: null }));
-    assert.ok(!Array.from(ui.el.querySelectorAll("button")).some((b) => b.textContent?.includes("换配置")));
+    assert.equal(ui.el.querySelector('[role="tablist"]'), null);
   } finally {
     await ui.close();
   }
@@ -1601,12 +1600,14 @@ test("模型菜单开聊前：最近在这个项目用过的搭配一点四样�
     await ui.act(async () => new Promise((r) => setTimeout(r, 0)));
     await ui.click("glm-flash");
     await waitMenuTick(ui);
+    assert.match(ui.el.textContent ?? "", /看不了图/);
+    // 做法 A：最近用过收进右上角 ★ 速达抽屉，点一下即显并支持一键四样全换
+    await ui.act(async () => ui.el.querySelector<HTMLButtonElement>("[data-quick-fav]")!.click());
     const text = ui.el.textContent ?? "";
-    assert.match(text, /最近在 Ccode 用过/, "合并主屏直接列出最近搭配与模型");
-    // 「最近用过」只剩 Codex 一行：和当前一样的那套不列（各行前是 Agent 图标，读屏名就是 Agent 名）
+    assert.match(text, /最近在 Ccode 用过/, "右上 ★ 速达抽屉列出最近搭配");
+    // 「最近用过」只剩 Codex 一行：和当前一样的那套不列
     const comboRows = Array.from(ui.el.querySelectorAll('[role="dialog"] [data-agent-mark][role="img"]')).map((m) => m.getAttribute("aria-label"));
-    assert.deepEqual(comboRows, ["Codex", "Claude Code"], "搭配一行 + 菜单顶行的 Agent");
-    assert.match(text, /看不了图/);
+    assert.deepEqual(comboRows, ["Codex"], "仅保留不同于当前选择的最近搭配");
     await ui.click("Codex");
     assert.deepEqual(combos, [{ agentId: "codex", profileId: "cx", model: "gpt-5.5", effort: "medium" }]);
   } finally {
@@ -2326,7 +2327,7 @@ test("Antigravity 运行中切思考档：官方空模型列表仍能读到 comb
   }
 });
 
-test("模型菜单 WhoView：十家 Agent 排两列带装饰性 Agent 图标、已装项无冗余 title 气泡、配置行显示默认模型或 CLI 登录", async () => {
+test("模型菜单左轨与配置微卡：已装 Agent 在左轨无冗余 title、未装带提示可展开、官方配置卡显示 CLI 登录", async () => {
   const ui = await mount();
   try {
     ui.useAppStore.setState({
@@ -2373,15 +2374,19 @@ test("模型菜单 WhoView：十家 Agent 排两列带装饰性 Agent 图标、�
     );
     await ui.click("gemini-4-carbon");
     const dialog = ui.el.querySelector('[role="dialog"]')!;
-    assert.ok(dialog.className.includes("w-[21.5rem]"), "加宽菜单避免 Antigravity CLI 截断");
-    await ui.click("换");
-    const cursorBtn = Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent?.includes("Cursor"))!;
-    assert.ok(cursorBtn, "WhoView 列出 Cursor");
-    assert.equal(cursorBtn.getAttribute("title"), null, "已安装 Agent 不再弹冗余原生 title 遮挡下排");
+    assert.ok(dialog.className.includes("w-[28.25rem]"), "左轨双区采用宽屏舒适尺寸");
+    const cursorBtn = dialog.querySelector<HTMLButtonElement>('button[data-rail-agent="cursor"]')!;
+    assert.ok(cursorBtn, "左轨列出已安装的 Cursor");
+    assert.equal(cursorBtn.getAttribute("title"), null, "已安装 Agent 不再弹冗余原生 title 遮挡");
     assert.ok(cursorBtn.querySelector('[data-agent-mark][aria-hidden="true"]'), "带装饰性 Agent 图标");
-    const agyBtn = Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent?.includes("Antigravity CLI"))!;
+    const agyBtn = dialog.querySelector<HTMLButtonElement>('button[data-rail-agent="agy"]')!;
     assert.match(agyBtn.getAttribute("title") ?? "", /本机还没装/);
-    assert.match(dialog.textContent ?? "", /CLI 登录/, "官方账号右侧给出 CLI 登录副标");
+    assert.match(dialog.textContent ?? "", /CLI 登录/, "官方账号配置微卡显示 CLI 登录副标");
+    // 展开底部「···」露出其余未安装 Agent
+    const moreBtn = dialog.querySelector<HTMLButtonElement>('button[aria-label="展开其余 Agent"]')!;
+    assert.ok(moreBtn, "未安装且无配置的 Agent 收在底部 ···");
+    await ui.act(async () => moreBtn.click());
+    assert.ok(dialog.querySelector('button[data-rail-agent="grok"]'), "展开后可见其余未安装 Agent");
   } finally {
     await ui.close();
   }
@@ -3253,6 +3258,140 @@ test("不可手动调思考强度的模型展示折射石英自动晶柱，可�
     await waitMenuTick(ui);
     assert.ok(ui.el.querySelector('[data-effort-auto="1"] .ccode-quartz-bar'), "无手动档位模型展示折射石英自动晶柱");
     assert.match(ui.el.textContent ?? "", /自动分配思考深度/);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("模型菜单方案 1 + 做法 A：收藏星标持久化、直打字母秒搜全库、对话中点左轨别家底舱翻转成跨家接力", async () => {
+  const ui = await mount();
+  try {
+    ui.useAppStore.setState({
+      agents: [
+        { id: "claude-code", binaryPath: "/usr/local/bin/claude", version: "2.0.0", modelSwitch: null, effort: null, permissionModes: ["ask", "auto", "full"], readonlySupported: true },
+        { id: "codex", binaryPath: "/usr/local/bin/codex", version: "0.170.0", modelSwitch: null, effort: null, permissionModes: ["ask", "auto", "full"], readonlySupported: true },
+      ],
+      profiles: [
+        { id: "p-cc", agent: "claude-code", name: "官方 Pro", accountType: "official", models: ["claude-opus-4-6", "claude-sonnet-4-6"], gatewayId: null },
+        { id: "p-cx", agent: "codex", name: "ChatGPT Plus", accountType: "official", models: ["gpt-5.4"], gatewayId: null },
+      ],
+    });
+    const combos: unknown[] = [];
+    await ui.render(
+      ui.h(ui.Menu, {
+        kind: "launch",
+        pick: {
+          editable: true,
+          resumeSessionId: null,
+          agentId: "claude-code",
+          profileId: "p-cc",
+          model: "claude-opus-4-6",
+          profiles: [{ value: "p-cc", label: "官方 Pro" }],
+          models: ["claude-opus-4-6", "claude-sonnet-4-6"],
+          effort: "high",
+          effortLevels: ["low", "medium", "high"],
+          permission: "write_tree",
+          permissionMode: null,
+          permissionModes: ["ask", "auto", "full"],
+          readonlySupported: true,
+          permissionNote: null,
+          observedTier: null,
+          autoNote: null,
+          rememberPermission: false,
+        },
+        onAgent: () => {},
+        onProfile: () => {},
+        onModel: () => {},
+        onEffort: () => {},
+        onPermission: () => {},
+        onCombo: (c: unknown) => combos.push(c),
+      }),
+    );
+    await ui.click("claude-opus-4-6");
+    // 1. 收藏当前模型并在 ★ 抽屉里看见它
+    const starBtn = ui.el.querySelector<HTMLButtonElement>('button[aria-label="收藏 claude-opus-4-6"]')!;
+    assert.ok(starBtn, "模型行提供收藏星标");
+    await ui.act(async () => starBtn.click());
+    await ui.act(async () => ui.el.querySelector<HTMLButtonElement>("[data-quick-fav]")!.click());
+    assert.match(ui.el.textContent ?? "", /已收藏搭配/);
+    assert.match(ui.el.textContent ?? "", /claude-opus-4-6/);
+    // 按 Esc 先收回速达抽屉（不关整个弹层）
+    await ui.act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    assert.ok(ui.el.querySelector("[data-quick-search]"), "第一次 Esc 收回速达抽屉回到主屏");
+
+    // 2. 做法 A 无感直打秒搜：直接敲字母 "g" 自动滑出搜索栏并跨家搜出 Codex 的 gpt-5.4
+    await ui.act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "g" }));
+    });
+    const searchInput = ui.el.querySelector<HTMLInputElement>('input[aria-label="搜索模型、配置或 Agent"]')!;
+    assert.ok(searchInput, "直接敲字母自动展开搜框");
+    assert.equal(searchInput.value, "g");
+    assert.match(ui.el.textContent ?? "", /gpt-5\.4/);
+    await ui.click("gpt-5.4");
+    assert.deepEqual(combos.at(-1), {
+      agentId: "codex",
+      profileId: "p-cx",
+      model: "gpt-5.4",
+      effort: "",
+    });
+
+    // 关闭开聊前弹层后，切到对话中态重新点开：左轨直接露出可接力的 Codex，点击后底舱翻转成跨家接力交接区
+    await ui.act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    const pickedRelay: unknown[] = [];
+    let relayLoaded = 0;
+    await ui.render(
+      ui.h(ui.Menu, {
+        kind: "runtime",
+        status: status({ agentId: "claude-code", profileId: "p-cc", model: "claude-opus-4-6", running: true, ptyId: "pty-1" }),
+        profileModels: ["claude-opus-4-6"],
+        modelSwitch: { kind: "direct", command: "/model {model}" },
+        effort: { levels: ["low", "high"], command: "/effort {level}" },
+        submitCsiU: false,
+        onTuiCommand: () => {},
+        relay: {
+          state: {
+            available: true,
+            pick: null,
+            blocked: null,
+            options: [
+              {
+                agent: "codex",
+                priorSession: "cx-prev",
+                priorFile: null,
+                deltaRounds: 2,
+                roundsBy: "Claude Code 做了 2 轮",
+                resumable: true,
+                recommendNew: false,
+                reason: null,
+              },
+            ],
+          },
+          onPick: (t: unknown) => pickedRelay.push(t),
+          onLoad: () => relayLoaded++,
+        },
+      }),
+    );
+    await ui.click("claude-opus-4-6");
+    assert.ok(relayLoaded >= 1, "打开运行态菜单自动加载接力状态");
+    const codexRail = ui.el.querySelector<HTMLButtonElement>('button[data-rail-agent="codex"]')!;
+    assert.ok(codexRail, "对话中左轨直接露出可接力的 Codex");
+    await ui.act(async () => codexRail.click());
+    assert.match(ui.el.textContent ?? "", /换到 Codex 接力/);
+    assert.match(ui.el.textContent ?? "", /接回原来那段 · 补 2 轮/);
+    await ui.click("下一句交给 Codex");
+    assert.deepEqual(pickedRelay, [
+      {
+        agentId: "codex",
+        profileId: "p-cx",
+        model: "gpt-5.4",
+        mode: "resume",
+        resumeSession: "cx-prev",
+      },
+    ]);
   } finally {
     await ui.close();
   }

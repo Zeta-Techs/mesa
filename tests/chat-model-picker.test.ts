@@ -1,0 +1,183 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  FAVORITE_COMBO_LIMIT,
+  filterValidFavorites,
+  isFavoriteTarget,
+  partitionRailAgents,
+  profileCardQuota,
+  searchPickerEntries,
+  toggleFavoriteCombo,
+} from "../src/chat-model-picker.ts";
+import type { GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
+
+function makeProfile(over: Partial<Profile> & Pick<Profile, "id" | "agent" | "name">): Profile {
+  return {
+    id: over.id,
+    agent: over.agent,
+    name: over.name,
+    models: over.models ?? [],
+    gatewayId: over.gatewayId ?? null,
+    accountType: over.accountType ?? "api",
+    env: {},
+    extraArgs: [],
+    createdAt: 0,
+    updatedAt: 0,
+    ...over,
+  } as Profile;
+}
+
+describe("chat-model-picker 收藏搭配与过滤", () => {
+  it("收藏与取消收藏按 agent+profile+model 去重，并按上限截断", () => {
+    const c1 = { agentId: "claude-code", profileId: "p1", model: "claude-opus-4-6", effort: "high" };
+    const c2 = { agentId: "codex", profileId: "p2", model: "gpt-5.4", effort: "xhigh" };
+    let list = toggleFavoriteCombo([], c1);
+    assert.equal(list.length, 1);
+    assert.equal(isFavoriteTarget(list, c1), true);
+
+    list = toggleFavoriteCombo(list, c2);
+    assert.equal(list[0].model, "gpt-5.4", "新收藏置顶");
+
+    // 同一 model 不同 effort 再次点击视为取消收藏
+    list = toggleFavoriteCombo(list, { ...c1, effort: "low" });
+    assert.equal(list.length, 1);
+    assert.equal(isFavoriteTarget(list, c1), false);
+
+    // 超上限截断
+    let capped = list;
+    for (let i = 0; i < FAVORITE_COMBO_LIMIT + 3; i++) {
+      capped = toggleFavoriteCombo(capped, {
+        agentId: "claude-code",
+        profileId: "p1",
+        model: `m-${i}`,
+        effort: "",
+      });
+    }
+    assert.equal(capped.length, FAVORITE_COMBO_LIMIT);
+  });
+
+  it("自动滤掉已删除或隐藏配置的收藏项", () => {
+    const profiles = [
+      makeProfile({ id: "p1", agent: "claude-code", name: "官方" }),
+      makeProfile({ id: "p2", agent: "codex", name: "隐藏的" }),
+    ];
+    const valid = filterValidFavorites(
+      [
+        { agentId: "claude-code", profileId: "p1", model: "opus", effort: "high" },
+        { agentId: "codex", profileId: "p2", model: "gpt-5.4", effort: "" },
+        { agentId: "gemini", profileId: "deleted", model: "pro", effort: "" },
+      ],
+      profiles,
+      ["p2"],
+    );
+    assert.equal(valid.length, 1);
+    assert.equal(valid[0].profileId, "p1");
+  });
+});
+
+describe("chat-model-picker 左栏 Agent 分组与配置微卡余量", () => {
+  it("已安装、有配置或当前选中的进入主轨，其余收进折叠扩展", () => {
+    const { primary, extra } = partitionRailAgents({
+      agents: [{ id: "claude-code", binaryPath: "/usr/local/bin/claude" }],
+      profiles: [makeProfile({ id: "p2", agent: "codex", name: "中转" })],
+      currentAgentId: "agy",
+    });
+    assert.deepEqual(
+      primary.map((a) => a.id),
+      ["claude-code", "codex", "agy"],
+    );
+    assert.ok(extra.length >= 6);
+    assert.ok(extra.every((a) => !a.installed && a.profileCount === 0));
+  });
+
+  it("有订阅余量或钱包余额时返回短读数，无数据时返回 null 不虚构", () => {
+    const official = makeProfile({
+      id: "p-cc",
+      agent: "claude-code",
+      name: "官方 Pro",
+      accountType: "official",
+    });
+    const planRows: PlanQuotaDto[] = [
+      {
+        gatewayId: "official:claude-code",
+        gatewayName: "Claude 官方",
+        provider: "claude",
+        ok: true,
+        error: null,
+        level: "Pro",
+        windows: [{ window: "weekly", usedPercent: 18, resetsAt: null, used: null, total: null }],
+        queriedAt: 1,
+      },
+    ];
+    const planBadge = profileCardQuota(official, planRows, [], []);
+    assert.deepEqual(planBadge, { shortText: "82%", remainPct: 82, tone: "ok" });
+
+    const relay = makeProfile({
+      id: "p-gw",
+      agent: "claude-code",
+      name: "中转站",
+      gatewayId: "gw-1",
+    });
+    const walletRows: GatewayBalanceDto[] = [
+      {
+        gatewayId: "gw-1",
+        gatewayName: "硅基",
+        origin: "https://relay.example.com",
+        source: "wallet",
+        ok: true,
+        error: null,
+        currency: "CNY",
+        remaining: 48.2,
+        used: 51.8,
+        total: 100,
+        unlimited: false,
+        expiresAt: null,
+        queriedAt: 1,
+      },
+    ];
+    const walletBadge = profileCardQuota(relay, [], walletRows, []);
+    assert.equal(walletBadge?.shortText, "¥48.20");
+    assert.equal(walletBadge?.remainPct, 48);
+
+    const emptyBadge = profileCardQuota(makeProfile({ id: "p-empty", agent: "kimi", name: "无额度" }), [], [], []);
+    assert.equal(emptyBadge, null);
+  });
+});
+
+describe("chat-model-picker 全库检索", () => {
+  it("支持多词跨 Agent / 配置 / 模型匹配，并优先模型名命中与当前 Agent", () => {
+    const profiles = [
+      makeProfile({ id: "p1", agent: "claude-code", name: "官方 Pro", models: ["claude-opus-4-6", "claude-sonnet-4-6"] }),
+      makeProfile({ id: "p2", agent: "claude-code", name: "硅基中转", models: ["deepseek-r1"] }),
+      makeProfile({ id: "p3", agent: "codex", name: "ChatGPT Plus", models: ["gpt-5.4", "gpt-5.4-mini"] }),
+      makeProfile({ id: "p4", agent: "codex", name: "隐藏连接", models: ["gpt-5.4"] }),
+    ];
+
+    const hits = searchPickerEntries({
+      query: "gpt 5.4",
+      profiles,
+      hiddenProfiles: ["p4"],
+      currentAgentId: "claude-code",
+    });
+    assert.deepEqual(
+      hits.map((h) => `${h.profileId}:${h.model}`),
+      ["p3:gpt-5.4", "p3:gpt-5.4-mini"],
+    );
+
+    const byProfile = searchPickerEntries({
+      query: "硅基",
+      profiles,
+      currentAgentId: "claude-code",
+    });
+    assert.equal(byProfile.length, 1);
+    assert.equal(byProfile[0].model, "deepseek-r1");
+
+    const scoped = searchPickerEntries({
+      query: "gpt",
+      profiles,
+      allowedAgents: ["claude-code"],
+      currentAgentId: "claude-code",
+    });
+    assert.equal(scoped.length, 0);
+  });
+});

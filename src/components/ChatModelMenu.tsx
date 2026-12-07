@@ -1,8 +1,19 @@
 import type { ChatChannelSnapshot } from "../chat-channel";
 import { officialModelLabel, type OfficialAliasTable } from "../official-model-names";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, History, Info, Lock } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  History,
+  Info,
+  Lock,
+  Search,
+  Star,
+  X,
+} from "lucide-react";
 import { AGENTS } from "../types";
 import type { DetectResult, ModelCapabilityDto, Profile } from "../types";
 import { useAppStore } from "../store";
@@ -12,6 +23,21 @@ import { connectionModels, readModelHistory } from "../model-history";
 import { nonChatReason } from "../model-kinds";
 import { modelCapsLabel } from "../model-caps-label";
 import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
+import { IS_MAC } from "../hotkeys";
+import { profileQuotaKind } from "../chat-quota";
+import { ensurePlanQuotaFresh, ensureWalletBalanceFresh } from "./ChatQuotaRing";
+import {
+  FAVORITE_CHANGED_EVENT,
+  filterValidFavorites,
+  isFavoriteTarget,
+  partitionRailAgents,
+  profileCardQuota,
+  readFavoriteCombos,
+  searchPickerEntries,
+  toggleFavoriteCombo,
+  writeFavoriteCombos,
+} from "../chat-model-picker";
+import { relayAgentRows, relayModeRows, type RelayAgentRow } from "../chat-relay";
 import ContextRing from "./ContextRing";
 import type { ContextSnapshot } from "../composer-assist";
 import EffortMark from "./EffortMark";
@@ -19,7 +45,7 @@ import { effortDepth, effortTone } from "../effort-depth";
 import type { LaunchCombo } from "../launch-combos";
 import { breakdownRequest } from "../context-breakdown";
 import { ChatBetaNotes, useChatBeta, type NativeModeToggle } from "./ChatBetaBadge";
-import RelayPicker, { AgentMark, type RelayMenuProps } from "./RelayPicker";
+import { AgentMark, type RelayMenuProps } from "./RelayPicker";
 import { confirmDialog } from "./ConfirmDialog";
 import { HoverTip, useHoverTip } from "./HoverTip";
 import type {
@@ -108,19 +134,23 @@ type RuntimeProps = {
   busy?: boolean;
 } & SharedProps;
 
-/** 菜单最高多少（px）：合并模型列表与星尘思考滑块后保留充裕名单滚区 */
-const MENU_CAP = 520;
+/** 菜单最高多少（px）：左轨 + 配置微卡 + 模型滚区 + 底部星光尘轨的黄金视窗上限 */
+const MENU_CAP = 500;
+const NO_HIDDEN: string[] = [];
 
 /**
- * 聊天输入框右下的「模型 · 思考」菜单（docs/design-chat-layer.md §4.3）：开聊前、运行中、停了可接着聊三种情形
- * 同一个单栏菜单——顶部一行「Agent · 配置」（开聊前点进二级换），中间模型（名字下一行是能力灰字），下面思考强度滑块，
- * 底部只在需要时写一两行说明（完整原委在悬停提示）。行的样子与左下权限菜单同一套（2026-10-18 审美一轮）。原先开聊前是四栏宽弹层、开聊后是另一个窄菜单，用户要学两次（2026-10-17 用户确认第一期）。
- * 运行中的显示与切换和终端底栏同一份（runtime-model-effort.ts）；模型名以屏上读回为准，未读回标「待确认」。
+ * 聊天输入框右下的「Agent · 配置 · 模型 · 思考」空间切换器（2026-12-07 方案 1 + 做法 A）：
+ * - 左栏 48px 纯净图标轨：开聊前一键换 Agent（未安装折叠进底部「···」），对话中点别家直接预览跨家接力；
+ * - 右主区顶行：极薄抬头 + 右上角「★ | 🔍」合体微胶囊（支持直接打字秒搜，空搜态展示收藏搭配 ⌘1–⌘4 与最近用过）；
+ * - 中上段：多配置时横排「配置微卡带」（自带实时余量/余额与底部细进度条），一步切配置不钻二级屏；
+ * - 中段：模型列表（能力灰字、看图警告、非对话置灰、悬停 ☆ 收藏）；
+ * - 底舱固定托底：原汁原味星光尘轨 / 折射石英自动晶柱；对话中浏览别家 Agent 时原地平滑翻转成「接力交接底舱」。
  */
 export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   const launch = props.kind === "launch" ? props : null;
   const runtime = props.kind === "runtime" ? props : null;
-  // Codex 会话里存的图（2026-11-11）：上下文圆环到 8MB 变橙并说明；每轮用量变了再读一次（后端按文件大小与修改时间缓存）
+
+  // Codex 会话里存的图（2026-11-11）：上下文圆环到 8MB 变橙并说明；每轮用量变了再读一次
   const [imageBytes, setImageBytes] = useState<number | null>(null);
   const imgAgent = runtime?.status?.agentId ?? null;
   const imgSession = runtime?.status?.sessionId ?? null;
@@ -140,9 +170,30 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       stale = true;
     };
   }, [imgAgent, imgSession, imgTick]);
+
   const [open, setOpen] = useState(false);
-  // 2026-12-06 合并主屏：模型名单与方案 B 星尘思考滑块同屏呈现，换 Agent / 连接 / 接力走二级子屏
-  const [view, setView] = useState<"main" | "who" | "beta" | "relay" | "conn">("main");
+  const [view, setView] = useState<"main" | "beta">("main");
+  // 做法 A：右上角 ★|🔍 合体速达抽屉（平时收起不占空间；空搜态=收藏+最近，输入态=全库检索）
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickFocusSearch, setQuickFocusSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showExtraAgents, setShowExtraAgents] = useState(false);
+  // 对话中点击左栏别家 Agent 时的接力预览状态
+  const [relayBrowseAgent, setRelayBrowseAgent] = useState<string | null>(null);
+  const [relayDraftProfile, setRelayDraftProfile] = useState<string>("");
+  const [relayDraftModel, setRelayDraftModel] = useState<string>("");
+  const [relayDraftMode, setRelayDraftMode] = useState<"new" | "resume" | null>(null);
+
+  const [rawFavorites, setRawFavorites] = useState<LaunchCombo[]>(() => readFavoriteCombos());
+  useEffect(() => {
+    const sync = () => setRawFavorites(readFavoriteCombos());
+    window.addEventListener(FAVORITE_CHANGED_EVENT, sync);
+    return () => window.removeEventListener(FAVORITE_CHANGED_EVENT, sync);
+  }, []);
+  useEffect(() => {
+    if (open) setRawFavorites(readFavoriteCombos());
+  }, [open]);
+
   const onOpenChange = props.onOpenChange;
   useEffect(() => {
     onOpenChange?.(open);
@@ -150,42 +201,18 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       if (open) onOpenChange?.(false);
     };
   }, [open, onOpenChange]);
+
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  useMenuKeyNav(menuRef, open, view);
-  // 下面放得下就往下开（开聊前输入框在屏幕中间），贴底时往上（popover-side.ts，2026-10-18 用户）。
-  // 两边都放不下时按那一边的空间限高，中间的名单区自己滚动，不再溢出窗口（2026-10-20 用户）
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [side, setSide] = useState<"above" | "below">("above");
-  const [room, setRoom] = useState(MENU_CAP);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const place = () => {
-      const menu = menuRef.current;
-      if (!rootRef.current || !menu) return;
-      const anchor = rootRef.current.getBoundingClientRect();
-      const body = bodyRef.current;
-      // 已被限高时 offsetHeight 偏小：滚动区按内容全高补回来，才是「不限高要多高」
-      const natural = menu.offsetHeight + (body ? body.scrollHeight - body.clientHeight : 0);
-      // 边界按看得见的区域算（运行页在顶栏下面，按整个窗口算会顶出去被盖住）
-      const bounds = clipBounds(rootRef.current);
-      const s = pickPopoverSide(anchor, bounds, Math.min(natural, MENU_CAP));
-      setSide(s);
-      setRoom(popoverRoom(anchor, bounds, s, MENU_CAP));
-    };
-    place();
-    // 打开时把当前选中的那一行滚进可视区（名单长、选的在后面时）
-    const body = bodyRef.current;
-    const selected = body?.querySelector<HTMLElement>('[data-selected="true"]');
-    if (body && selected) {
-      const top = selected.offsetTop; // 滚动区自带 relative，offsetTop 就是相对它的
-      if (top + selected.offsetHeight > body.clientHeight) body.scrollTop = top - body.clientHeight / 2;
-    }
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [open, view]);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
   const profiles = useAppStore((s) => s.profiles);
   const agents = useAppStore((s) => s.agents);
+  const gateways = useAppStore((s) => s.gateways);
+  const planQuotaRows = useAppStore((s) => s.planQuotaRows);
+  const walletBalanceRows = useAppStore((s) => s.walletBalanceRows);
+  const hiddenProfiles = useAppStore((s) => s.settings?.hiddenProfiles) ?? NO_HIDDEN;
 
   const status = runtime?.status ?? null;
   const rt = useRuntimeModelEffort({
@@ -200,27 +227,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     channel: props.channel ?? null,
     inlineSwitch: runtime?.onInlineSwitch,
   });
-  // 换了要重开接回、而这一轮还在生成：先不让换（重开会打断这一轮）；Codex 这类生成中不收切换命令的同样等
   const relaunchWaiting = Boolean(runtime) && rt.relaunchBlocked && (rt.modelWaitsForTurn || rt.effortWaitsForTurn);
-
-  useEffect(() => {
-    if (!open) {
-      setView("main");
-      return;
-    }
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("mousedown", onDown, true);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("mousedown", onDown, true);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
 
   const live = Boolean(status?.running && status.ptyId);
   const next = runtime && !live ? (runtime.next ?? null) : null;
@@ -231,17 +238,79 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   const profileLabel = launch
     ? (launch.pick.profiles.find((p) => p.value === profileId)?.label ?? "选择配置")
     : (profile?.name ?? "");
-  // 运行中 / 停了可接着聊：同家其他连接（与终端「这次启动」卡同一口径：同 Agent、不是当前这条、没被隐藏）
-  const hiddenProfiles = useAppStore((s) => s.settings?.hiddenProfiles);
+
   const switchConn = runtime?.onSwitchConnection ?? null;
-  const connAlternatives = switchConn
-    ? profiles.filter((p) => p.agent === agentId && p.id !== profileId && !(hiddenProfiles ?? []).includes(p.id))
-    : [];
+  const connAlternatives = useMemo(
+    () =>
+      switchConn
+        ? profiles.filter((p) => p.agent === agentId && p.id !== profileId && !hiddenProfiles.includes(p.id))
+        : [],
+    [switchConn, profiles, agentId, profileId, hiddenProfiles],
+  );
   const beta = useChatBeta(agentId || null, Boolean(props.native?.on));
-  // 连接名不再单写在底栏（2026-10-23）：芯片悬停里带上「经哪条连接」
   const via = profileLabel && profileId ? ` · 经「${profileLabel}」` : "";
 
-  // ---- 模型名单与当前模型（三种情形各取各的来源，名单同源 model-history.ts） ----
+  // 接力可用列表（对话中 / 接回前且调用方给了 relay 时，左轨直接列出别家 Agent）
+  const relayAvailable = Boolean(props.relay?.state.available);
+  const relayOnLoad = props.relay?.onLoad;
+  useEffect(() => {
+    if (open && relayAvailable) relayOnLoad?.();
+  }, [open, relayAvailable, relayOnLoad]);
+
+  const relayRows: RelayAgentRow[] = useMemo(() => {
+    if (!relayAvailable || !props.relay) return [];
+    return relayAgentRows({
+      currentAgent: agentId,
+      agents: AGENTS.map((a) => ({
+        id: a.id,
+        label: a.label,
+        installed: agents.find((x) => x.id === a.id)?.binaryPath != null,
+      })),
+      profiles: profiles.map((p) => ({ id: p.id, agent: p.agent, name: p.name, models: p.models })),
+      hiddenProfiles,
+      options: props.relay.state.options,
+      lastProfile: (ag) => {
+        try {
+          return localStorage.getItem(`ccode.lastProfile.${ag}`);
+        } catch {
+          return null;
+        }
+      },
+    });
+  }, [relayAvailable, props.relay, agentId, agents, profiles, hiddenProfiles]);
+
+  const activeRelayRow = useMemo(
+    () => (relayBrowseAgent ? (relayRows.find((r) => r.agentId === relayBrowseAgent) ?? null) : null),
+    [relayBrowseAgent, relayRows],
+  );
+
+  // 开聊前完整左轨（不含 resumePick） vs 对话中/接回前接力左轨
+  const canPickAnyAgent = Boolean(launch && !launch.pick.resumePick);
+  const railPartition = useMemo(
+    () =>
+      canPickAnyAgent
+        ? partitionRailAgents({ agents, profiles, hiddenProfiles, currentAgentId: agentId })
+        : { primary: [], extra: [] },
+    [canPickAnyAgent, agents, profiles, hiddenProfiles, agentId],
+  );
+  const showRail = canPickAnyAgent || relayRows.length > 0;
+
+  // 打开弹层时：仅当可见配置里确有订阅/钱包通道时后台静默保鲜额度（内置 2 分钟去重，零冗余开销）
+  useEffect(() => {
+    if (!open) return;
+    let needPlan = false;
+    let needWallet = false;
+    for (const p of profiles) {
+      if (p.agent !== agentId) continue;
+      const k = profileQuotaKind(p, gateways);
+      if (k === "plan") needPlan = true;
+      else if (k === "wallet") needWallet = true;
+    }
+    if (needPlan) ensurePlanQuotaFresh();
+    if (needWallet) ensureWalletBalanceFresh();
+  }, [open, agentId, profiles, gateways]);
+
+  // ---- 模型名单与当前模型 ----
   let models: string[];
   let currentModel: string;
   if (launch) {
@@ -262,25 +331,45 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     );
     currentModel = canonicalShown;
   }
-  // 能力灰字菜单打开才查；输入框里有图时也查（要知道当前模型能不能看图）
+
   const caps = useModelCaps(open || props.imageKind ? models : [], profile?.gatewayId ?? null);
-  // 官方账号的别名（opus、pro…）显示成本机 CLI 实测的完整型号，别名退到第二行（2026-10-28 用户：菜单里看不出型号）
   const officialAliases = useOfficialAliases(profile?.accountType === "official");
   const nameOf = (m: string) =>
     profile?.accountType === "official"
       ? officialModelLabel(agentId, m, officialAliases)
       : { text: m, tip: m };
   const hasImages = Boolean(props.imageKind);
-  // 和当前选择一模一样的那套不列（列了也是点了没变化）
-  const shownCombos = (launch?.combos ?? []).filter(
-    (c) =>
-      !(
-        c.agentId === launch?.pick.agentId &&
-        c.profileId === launch?.pick.profileId &&
-        c.model === launch?.pick.model.trim() &&
-        c.effort === launch?.pick.effort
-      ),
+
+  // 合并 store profiles 与当前 launch.pick.profiles 用于收藏有效性校验（兼容最小测试环境）
+  const knownProfiles = useMemo(() => {
+    if (!launch) return profiles;
+    const ids = new Set(profiles.map((p) => p.id));
+    const extras = launch.pick.profiles
+      .filter((p) => !ids.has(p.value))
+      .map((p) => ({ id: p.value, agent: launch.pick.agentId }));
+    return extras.length > 0 ? [...profiles, ...extras] : profiles;
+  }, [launch, profiles]);
+
+  const validFavorites = useMemo(
+    () => (canPickAnyAgent ? filterValidFavorites(rawFavorites, knownProfiles, hiddenProfiles) : []),
+    [canPickAnyAgent, rawFavorites, knownProfiles, hiddenProfiles],
   );
+
+  // 和当前选择一模一样的那套不列在「最近用过」
+  const shownCombos = useMemo(
+    () =>
+      (launch?.combos ?? []).filter(
+        (c) =>
+          !(
+            c.agentId === launch?.pick.agentId &&
+            c.profileId === launch?.pick.profileId &&
+            c.model === launch?.pick.model.trim() &&
+            c.effort === launch?.pick.effort
+          ),
+      ),
+    [launch],
+  );
+
   const imageWarning =
     hasImages && currentModel && caps.vision[currentModel] === false
       ? props.imageKind === "marks"
@@ -316,17 +405,14 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       ? rt.levels[rt.effortIdx]
       : (rt.knownEffort ?? (rt.effortSeenDefault || rt.combo?.thinking ? "默认" : null));
 
-  // 芯片与菜单同一套显示名：不把 CLI 内部词露在底栏——default / auto 不分账号类型都写「CLI 默认」（空别名表只换这两个），
-  // 官方账号的别名再换成完整型号
   const chipModel = (m: string) =>
     !m ? m : profile?.accountType === "official" ? nameOf(m).text : officialModelLabel(agentId, m, {}).text;
 
-  // ---- 芯片文字（2026-10-22）：前面是 Agent 图标（哪家 Agent，2026-11-16 由品牌色 M 换官方图标），后面写模型 · 思考档 ----
+  // ---- 芯片文字 ----
   let label: string;
   let title: string;
   let chipEffort: string | null;
   if (launch) {
-    // 这家一条连接都没有（快速开聊在本机没有可用连接时也会落到这里）：芯片上直接说，不等点开才看见
     const noConn = launch.pick.profiles.length === 0;
     label = noConn ? `${agentLabel} · 还没有连接` : chipModel(currentModel) || agentLabel;
     chipEffort = noConn ? null : launch.pick.effort || null;
@@ -351,13 +437,11 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
           ? `${shown}\n已发送切换；这家 CLI 不回显当前模型，以终端里显示的为准`
           : `${agentLabel} · ${shown}${via}\n换模型或思考强度`;
   }
-  const chipEffortLevels = effortChoices
-    ? effortChoices.map((c) => c.value).filter(Boolean)
-    : [];
+  const chipEffortLevels = effortChoices ? effortChoices.map((c) => c.value).filter(Boolean) : [];
   const chipEffortTone = chipEffort
     ? effortTone(effortDepth(chipEffort === "默认" ? "" : chipEffort, chipEffortLevels), chipEffort)
     : "default";
-  // 选了换 Agent（接力）：芯片当场换成接手那家和它的模型（2026-11-11 用户：别等发第一句才变），思考档回默认不写
+
   const relayPicked = props.relay?.state.pick ?? null;
   const chipAgent = relayPicked ? relayPicked.agentId : agentId;
   if (relayPicked) {
@@ -369,38 +453,232 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   }
   const pendingMark = !relayPicked && !launch && !next && rt.modelState !== "confirmed";
 
-  // 与权限菜单共享风格 A 建筑感同心曲率（外 14px / 内行 7px rounded-md）：选中走柔和微抬与主题克制勾选色
+  // 菜单打开/切屏的键盘导航与自动滚动定位（速达搜索框聚焦时不抢焦点）
+  useMenuKeyNav(menuRef, open && !quickOpen, `${view}:${agentId}:${relayBrowseAgent ?? ""}`);
+
+  const [side, setSide] = useState<"above" | "below">("above");
+  const [room, setRoom] = useState(MENU_CAP);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const menu = menuRef.current;
+      if (!rootRef.current || !menu) return;
+      const anchor = rootRef.current.getBoundingClientRect();
+      const body = bodyRef.current;
+      const natural = menu.offsetHeight + (body ? body.scrollHeight - body.clientHeight : 0);
+      const bounds = clipBounds(rootRef.current);
+      const s = pickPopoverSide(anchor, bounds, Math.min(natural, MENU_CAP));
+      setSide(s);
+      setRoom(popoverRoom(anchor, bounds, s, MENU_CAP));
+    };
+    place();
+    const body = bodyRef.current;
+    const selected = body?.querySelector<HTMLElement>('[data-selected="true"]');
+    if (body && selected) {
+      const top = selected.offsetTop;
+      if (top + selected.offsetHeight > body.clientHeight) body.scrollTop = top - body.clientHeight / 2;
+    }
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open, view, quickOpen, agentId, relayBrowseAgent]);
+
+  // 速达抽屉展开并要求聚焦搜索框时自动聚焦
+  useEffect(() => {
+    if (open && quickOpen && quickFocusSearch) {
+      setQuickFocusSearch(false);
+      searchInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, quickOpen, quickFocusSearch]);
+
+  // 关闭时复位临时视图状态
+  useEffect(() => {
+    if (!open) {
+      setView("main");
+      setQuickOpen(false);
+      setQuickFocusSearch(false);
+      setSearchQuery("");
+      setShowExtraAgents(false);
+      setRelayBrowseAgent(null);
+    }
+  }, [open]);
+
+  function openQuick(focusSearch: boolean, initialQuery = "") {
+    setView("main");
+    setRelayBrowseAgent(null);
+    setQuickOpen(true);
+    setQuickFocusSearch(focusSearch);
+    if (initialQuery) setSearchQuery(initialQuery);
+  }
+  function closeQuick() {
+    setQuickOpen(false);
+    setSearchQuery("");
+  }
+
+  function handleSwitchLaunchAgent(nextAgentId: string) {
+    if (!launch) return;
+    setView("main");
+    closeQuick();
+    if (nextAgentId === launch.pick.agentId) return;
+    launch.onAgent(nextAgentId);
+    // 换 Agent：思考档换家后不一定还认，回到「默认」；新那家做不到只讨论 / 没有所选原生权限档，回「按本机设置」
+    if (launch.pick.effort) launch.onEffort("");
+    const nextAgent = agents.find((x) => x.id === nextAgentId);
+    if (
+      (launch.pick.permission === "discuss" && !nextAgent?.readonlySupported) ||
+      (launch.pick.permissionMode && !nextAgent?.permissionModes?.includes(launch.pick.permissionMode))
+    ) {
+      launch.onPermission("write_tree", null);
+    }
+  }
+
+  function applyLaunchCombo(combo: LaunchCombo) {
+    if (!launch) return;
+    if (launch.onCombo) {
+      launch.onCombo(combo);
+    } else {
+      if (combo.agentId !== launch.pick.agentId) handleSwitchLaunchAgent(combo.agentId);
+      if (combo.profileId) launch.onProfile(combo.profileId);
+      if (combo.model) launch.onModel(combo.model);
+      launch.onEffort(combo.effort);
+    }
+    closeQuick();
+  }
+
+  function enterRelayBrowse(row: RelayAgentRow) {
+    setView("main");
+    closeQuick();
+    setRelayBrowseAgent(row.agentId);
+    const samePicked = relayPicked?.agentId === row.agentId ? relayPicked : null;
+    const initProf = samePicked?.profileId && row.profiles.some((p) => p.id === samePicked.profileId)
+      ? samePicked.profileId
+      : (row.profiles[0]?.id ?? "");
+    const profObj = row.profiles.find((p) => p.id === initProf) ?? row.profiles[0];
+    const profModels = profObj ? connectionModels(profObj.models, readModelHistory(row.agentId, profObj.id)) : [];
+    const initModel = samePicked?.model && (profModels.length === 0 || profModels.includes(samePicked.model))
+      ? samePicked.model
+      : (profModels[0] ?? "");
+    const modes = row.used ? relayModeRows(row.used) : [];
+    const initMode = samePicked?.mode ?? modes[0]?.mode ?? "new";
+    setRelayDraftProfile(initProf);
+    setRelayDraftModel(initModel);
+    setRelayDraftMode(initMode);
+  }
+
+  function commitRelayDraft(row: RelayAgentRow) {
+    if (!props.relay || props.relay.state.blocked || !relayDraftProfile) return;
+    const modes = row.used ? relayModeRows(row.used) : [];
+    const chosenMode = relayDraftMode ?? modes[0]?.mode ?? "new";
+    props.relay.onPick({
+      agentId: row.agentId,
+      profileId: relayDraftProfile,
+      model: relayDraftModel,
+      mode: chosenMode,
+      resumeSession: chosenMode === "resume" ? (row.used?.priorSession ?? null) : null,
+    });
+    setOpen(false);
+  }
+
+  function handleToggleFavorite(target: LaunchCombo) {
+    const nextList = toggleFavoriteCombo(rawFavorites, target);
+    setRawFavorites(nextList);
+    writeFavoriteCombos(nextList);
+  }
+
+  // 点击外部关闭 + Esc 分层退回 + ⌘1–⌘4 秒切收藏 + 做法 A 无感直打秒搜
+  const kbRef = useRef({
+    view,
+    quickOpen,
+    relayBrowseAgent,
+    canPickAnyAgent,
+    validFavorites,
+    applyLaunchCombo,
+    openQuick,
+    closeQuick,
+  });
+  kbRef.current = {
+    view,
+    quickOpen,
+    relayBrowseAgent,
+    canPickAnyAgent,
+    validFavorites,
+    applyLaunchCombo,
+    openQuick,
+    closeQuick,
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const cur = kbRef.current;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (cur.view === "beta") setView("main");
+        else if (cur.quickOpen) cur.closeQuick();
+        else if (cur.relayBrowseAgent) setRelayBrowseAgent(null);
+        else setOpen(false);
+        return;
+      }
+      // ⌘1–⌘4（Windows/Linux 用 Ctrl+1–4）秒切前 4 条收藏搭配
+      const mod = IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (mod && !e.altKey && !e.shiftKey && cur.canPickAnyAgent && ["1", "2", "3", "4"].includes(e.key)) {
+        const fav = cur.validFavorites[Number(e.key) - 1];
+        if (fav) {
+          e.preventDefault();
+          cur.applyLaunchCombo(fav);
+        }
+        return;
+      }
+      // 做法 A 无感直打秒搜：焦点不在输入框里时，敲字母/数字自动在抬头原地滑出搜索框
+      const activeEl = document.activeElement;
+      const inInput =
+        activeEl instanceof HTMLElement &&
+        (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.isContentEditable);
+      if (
+        cur.view === "main" &&
+        !cur.quickOpen &&
+        !inInput &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key.length === 1 &&
+        e.key !== " "
+      ) {
+        e.preventDefault();
+        cur.openQuick(true, e.key === "/" ? "" : e.key);
+      }
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  // ---- 共享样式与动作 ----
+  const twoLine = (selected: boolean) =>
+    `flex w-full min-w-0 items-start gap-2 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors ${
+      selected
+        ? "ccode-popover-row-active text-l1"
+        : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+    }`;
   const item = (selected: boolean) =>
     `flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left outline-none transition-colors ${
       selected
         ? "ccode-popover-row-active font-medium text-l1"
         : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
     }`;
-  const twoLine = (selected: boolean) =>
-    `flex w-full min-w-0 items-start gap-2.5 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors ${
-      selected
-        ? "ccode-popover-row-active text-l1"
-        : "text-l2 hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-    }`;
-  const mark = (selected: boolean) => (
-    <Check
-      size={14}
-      strokeWidth={2.2}
-      aria-hidden="true"
-      className={`shrink-0 ${selected ? "text-cta-pill-text" : "invisible"}`}
-    />
-  );
   const section = "px-2.5 pb-1 pt-2 text-micro font-medium tracking-[0.02em] text-l4";
   const note = "px-2.5 pb-1.5 pt-0.5 text-micro leading-4 text-l4";
-  const divider = <div className="mx-1.5 my-1.5 h-px shrink-0 bg-hairline/80" />;
-  // 中段滚动区：至少留出两三行，再矮就让整块溢出也比名单缩成一条缝强
-  const scrollBody = "relative min-h-[4.5rem] flex-1 overflow-y-auto overscroll-contain";
+  const scrollBody = "relative min-h-[4.5rem] flex-1 overflow-y-auto overscroll-contain px-1.5 py-1.5";
 
   function pickModel(m: string) {
     if (launch) launch.onModel(m);
     else if (next) next.onModel(m);
     else rt.pickModel(m);
-    // 运行中切换会写终端或重开，直接收起；开聊前 / 接着聊留在同屏方便顺手调下方思考滑块
     if (runtime && !next) setOpen(false);
   }
   function pickEffort(v: string) {
@@ -414,55 +692,92 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     setOpen(false);
   }
 
-  // ---- 模型段：开聊前 / 接着聊 = 选启动参数；运行中 = 按这家的切换机制 ----
-  // 名单不再自己限高：整个中段是一个滚动区（原先名单、配置各自 max-h 套娃滚动，叠起来照样溢出窗口）
+  async function handleSwitchRuntimeConnection(targetProfile: Profile) {
+    if (!switchConn || runtime?.busy) return;
+    const cur = currentModel.trim();
+    const fallback = cur && !targetProfile.models.includes(cur) && targetProfile.models[0] ? targetProfile.models[0] : null;
+    const ok = await confirmDialog(
+      `换到「${targetProfile.name}」接着这段对话？\n\nMesa 会停下 ${agentLabel}，换成这条连接后接回原来这段对话，聊过的内容不会丢。${
+        fallback ? `\n\n这条连接里没有 ${cur}，会改用 ${fallback}。` : ""
+      }`,
+      { confirmText: "换配置" },
+    );
+    if (!ok) return;
+    setOpen(false);
+    switchConn(targetProfile.id);
+  }
+
+  // ---- 模型名单区 ----
   const modelSection = (() => {
     const list = (
       <ul className="space-y-0.5">
         {models.length === 0 && <li className={note}>用配置默认的模型</li>}
         {models.map((m) => {
-          // 出图 / 视频 / 向量等模型选成对话模型，CLI 每一轮都会被网关拒（2026-10-23 gpt-image 实例）：置灰并说原因
           const blocked = nonChatReason(m);
           const isCurrent = m === currentModel;
+          const canStar = Boolean(canPickAnyAgent && profileId && !blocked);
+          const starred = canStar && isFavoriteTarget(validFavorites, { agentId, profileId, model: m });
           return (
-          <li key={m}>
-            <button
-              type="button"
-              data-selected={isCurrent}
-              disabled={Boolean(blocked) || (relaunchWaiting && rt.modelWaitsForTurn)}
-              className={`${twoLine(isCurrent)} disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent`}
-              title={blocked ? `${m}\n${blocked}` : nameOf(m).tip}
-              onClick={() => pickModel(m)}
-            >
-              <span className="min-w-0 flex-1">
-                <span className={`block truncate leading-[18px] ${isCurrent ? "font-medium text-l1" : ""}`}>
-                  {nameOf(m).text}
-                </span>
-                {/* 能力灰字（200K · 思考 · 看图）放在名字下面一行，名字长也不挤；显示成型号的官方别名，别名写在灰字最前 */}
-                {blocked ? (
-                  <span className="mt-0.5 block truncate text-micro leading-4 text-l4">{blocked.split("，")[0]}，不能对话</span>
-                ) : (
-                  (caps.labels[m] || nameOf(m).text !== m) && (
+            <li key={m} className="group/mrow relative flex items-center">
+              <button
+                type="button"
+                data-selected={isCurrent}
+                disabled={Boolean(blocked) || (relaunchWaiting && rt.modelWaitsForTurn)}
+                className={`${twoLine(isCurrent)} ${canStar ? "pr-12" : ""} disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent`}
+                title={blocked ? `${m}\n${blocked}` : nameOf(m).tip}
+                onClick={() => pickModel(m)}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className={`block truncate leading-[18px] ${isCurrent ? "font-medium text-l1" : ""}`}>
+                    {nameOf(m).text}
+                  </span>
+                  {blocked ? (
                     <span className="mt-0.5 block truncate text-micro leading-4 text-l4">
-                      {[nameOf(m).text !== m ? m : "", caps.labels[m] ?? ""].filter(Boolean).join(" · ")}
+                      {blocked.split("，")[0]}，不能对话
                     </span>
-                  )
+                  ) : (
+                    (caps.labels[m] || nameOf(m).text !== m) && (
+                      <span className="mt-0.5 block truncate text-micro leading-4 text-l4">
+                        {[nameOf(m).text !== m ? m : "", caps.labels[m] ?? ""].filter(Boolean).join(" · ")}
+                      </span>
+                    )
+                  )}
+                </span>
+                {hasImages && caps.vision[m] === false && (
+                  <span className="mt-0.5 shrink-0 text-micro text-caution-text">看不了图</span>
                 )}
-              </span>
-              {/* 输入框里有图、这个模型确知看不了：当场标出来（不知道的不标） */}
-              {hasImages && caps.vision[m] === false && (
-                <span className="mt-0.5 shrink-0 text-micro text-caution-text">看不了图</span>
+                <span className="ccode-icon-line leading-[18px]">
+                  <Check
+                    size={14}
+                    strokeWidth={2.2}
+                    aria-hidden="true"
+                    className={isCurrent ? "text-cta-pill-text" : "invisible"}
+                  />
+                </span>
+              </button>
+              {canStar && (
+                <button
+                  type="button"
+                  aria-label={starred ? `取消收藏 ${nameOf(m).text}` : `收藏 ${nameOf(m).text}`}
+                  title={starred ? "取消收藏" : "收藏到右上 ★ 常用搭配"}
+                  onClick={() =>
+                    handleToggleFavorite({
+                      agentId,
+                      profileId,
+                      model: m,
+                      effort: isCurrent ? (currentEffort ?? "") : "",
+                    })
+                  }
+                  className={`absolute right-7 inline-flex size-6 items-center justify-center rounded-md transition-opacity outline-none hover:bg-hover focus-visible:opacity-100 ${
+                    starred
+                      ? "text-warn-text opacity-100"
+                      : "text-l4 opacity-0 group-hover/mrow:opacity-100 group-focus-within/mrow:opacity-100 hover:text-l1"
+                  }`}
+                >
+                  <Star size={12} strokeWidth={1.9} fill={starred ? "currentColor" : "none"} aria-hidden="true" />
+                </button>
               )}
-              <span className="ccode-icon-line leading-[18px]">
-                <Check
-                  size={14}
-                  strokeWidth={2.2}
-                  aria-hidden="true"
-                  className={isCurrent ? "text-cta-pill-text" : "invisible"}
-                />
-              </span>
-            </button>
-          </li>
+            </li>
           );
         })}
       </ul>
@@ -487,14 +802,14 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       <>
         <div className={`${item(true)} cursor-default hover:bg-transparent`}>
           <span className="min-w-0 flex-1 truncate">{currentModel ? nameOf(currentModel).text : "当前模型"}</span>
-          {mark(true)}
+          <Check size={14} strokeWidth={2.2} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
         </div>
         <p className={note}>{agentLabel} 中途不能换模型；新开一段对话时在这里选。</p>
       </>
     );
   })();
 
-  // ---- 思考段 ----
+  // ---- 底部思考强度（星光尘轨 / 折射石英晶柱） ----
   const effortSection = (() => {
     if (effortChoices) {
       return (
@@ -508,15 +823,17 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     }
     if (!launch && !next && rt.effortLive) {
       return (
-        <button
-          type="button"
-          className={item(false)}
-          onClick={() => openPicker(rt.effortLive!.command)}
-          title="这家 CLI 的思考强度在它自己的选择器里选；点了会在下方露出终端，在那里选"
-        >
-          <span className="truncate">{rt.knownEffort ? `当前 ${rt.knownEffort}` : "当前档"}</span>
-          <span className="ml-auto shrink-0 text-xs text-l4">在终端里换…</span>
-        </button>
+        <div className="px-2 py-1.5">
+          <button
+            type="button"
+            className={item(false)}
+            onClick={() => openPicker(rt.effortLive!.command)}
+            title="这家 CLI 的思考强度在它自己的选择器里选；点了会在下方露出终端，在那里选"
+          >
+            <span className="truncate">{rt.knownEffort ? `当前 ${rt.knownEffort}` : "当前档"}</span>
+            <span className="ml-auto shrink-0 text-xs text-l4">在终端里换…</span>
+          </button>
+        </div>
       );
     }
     if (!launch && !next && rt.combo?.thinking) {
@@ -527,7 +844,6 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         />
       );
     }
-    // 开聊前 / 接着聊遇到不支持手动选档的自动模型：展示折射石英晶柱，避免切换模型时菜单突然塌陷
     if ((launch || next) && (!launch || launch.pick.profiles.length > 0)) {
       return (
         <AutoEffortCrystal
@@ -539,7 +855,6 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     return null;
   })();
 
-  // 仅在不可操作（正在生成）或存在全局副作用（把思考档存成 CLI 默认）时显示一行提示；常驻流程说明已精简
   const footer: { short: string; full: string } | null = launch || next
     ? null
     : relaunchWaiting
@@ -564,7 +879,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
 
   const footerNote = footer && (
     <p
-      className="mx-1 mt-1 flex shrink-0 gap-1.5 border-t border-hairline px-1 pb-0.5 pt-1.5 text-micro leading-4 text-l4"
+      className="mx-1.5 flex shrink-0 gap-1.5 border-t border-hairline/75 px-1.5 py-1.5 text-micro leading-4 text-l4"
       title={footer.full}
     >
       <span className="ccode-icon-line">
@@ -573,7 +888,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       <span>{footer.short}</span>
     </p>
   );
-  // 右上角说明图标：仅在兼容模式（测试版 / 简化）或本机 CLI 新于核对版本时显示，统一用中性 Info 图标；正常原生聊天与终端模式不显示
+
   const betaHint = (inline = false) =>
     !props.hideChatBeta &&
     beta.badge && (
@@ -586,41 +901,133 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       />
     );
 
-  // 换一家 Agent 接着做（接力）：用清晰双箭头替代杂乱旧图标，右侧直接给轻提示不再冒遮挡底部的原生气泡
-  const relayRow = props.relay?.state.available ? (
-    <>
-      <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/75" />
-      <button
-        type="button"
-        onClick={() => setView("relay")}
-        className="group flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2.5 text-left text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-      >
-        <ArrowLeftRight
-          size={13}
-          strokeWidth={1.75}
-          aria-hidden="true"
-          className="shrink-0 text-l3 transition-colors group-hover:text-l1"
-        />
-        <span className="min-w-0 flex-1 truncate">
-          {relayPicked
-            ? `接力给 ${AGENTS.find((a) => a.id === relayPicked.agentId)?.label ?? relayPicked.agentId}`
-            : "换 Agent"}
-        </span>
-        {!relayPicked && <span className="shrink-0 text-micro text-l4">下一句接力</span>}
-        <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
-      </button>
-    </>
-  ) : null;
+  // ---- 配置微卡带（开聊前 / 运行中换同家连接） ----
+  const showLaunchProfileCards = Boolean(launch && launch.pick.profiles.length > 1);
+  const showRuntimeProfileCards = Boolean(!launch && switchConn && connAlternatives.length > 0 && profile);
+  const showProfileCards = showLaunchProfileCards || showRuntimeProfileCards;
 
-  // 上下文用量圆环（docs/design-chat-layer.md §4.4）：上一轮输入占模型窗口的比例，>80% 变 warn；窗口不知道就不画
+  const renderProfileCard = (opts: {
+    key: string;
+    name: string;
+    subHint: string | null;
+    prof: Profile | undefined;
+    active: boolean;
+    disabled?: boolean;
+    onClick: () => void;
+  }) => {
+    const quota = profileCardQuota(opts.prof, planQuotaRows, walletBalanceRows, gateways);
+    return (
+      <button
+        key={opts.key}
+        type="button"
+        data-active={opts.active}
+        disabled={opts.disabled}
+        onClick={opts.onClick}
+        className="ccode-picker-pcard disabled:cursor-not-allowed disabled:opacity-45"
+        title={[opts.name, opts.subHint, quota?.shortText].filter(Boolean).join(" · ")}
+      >
+        <span className={`block truncate text-xs leading-4 ${opts.active ? "font-medium text-l1" : "text-l2"}`}>
+          {opts.name}
+        </span>
+        {(opts.subHint || quota) && (
+          <span className="mt-0.5 flex items-center justify-between gap-1.5 text-[10.5px] leading-3.5 text-l4">
+            <span className="min-w-0 truncate font-mono">{opts.subHint ?? ""}</span>
+            {quota && (
+              <span
+                className={`shrink-0 font-mono tabular-nums ${
+                  quota.tone === "danger"
+                    ? "text-err-text"
+                    : quota.tone === "warn"
+                      ? "text-warn-text"
+                      : opts.active
+                        ? "text-cta-pill-text"
+                        : "text-l3"
+                }`}
+              >
+                {quota.shortText}
+              </span>
+            )}
+          </span>
+        )}
+        {quota?.remainPct != null && (
+          <span className="ccode-picker-pcard-bar" data-tone={quota.tone} aria-hidden="true">
+            <span style={{ width: `${Math.max(4, Math.min(100, quota.remainPct))}%` }} />
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  // ---- 速达抽屉检索结果 ----
+  const searchAllowedAgents = useMemo(() => {
+    if (canPickAnyAgent) return null;
+    const set = new Set<string>([agentId]);
+    for (const r of relayRows) set.add(r.agentId);
+    return [...set];
+  }, [canPickAnyAgent, agentId, relayRows]);
+
+  const searchHits = useMemo(() => {
+    if (!quickOpen || !searchQuery.trim()) return [];
+    const baseProfiles =
+      profiles.length > 0
+        ? profiles
+        : launch
+          ? launch.pick.profiles.map((p) => ({
+              id: p.value,
+              agent: launch.pick.agentId,
+              name: p.label,
+              models: p.value === launch.pick.profileId ? launch.pick.models : [],
+              accountType: "api" as const,
+            }))
+          : [];
+    return searchPickerEntries({
+      query: searchQuery,
+      profiles: baseProfiles,
+      hiddenProfiles,
+      allowedAgents: searchAllowedAgents,
+      currentAgentId: agentId,
+      currentProfileId: profileId,
+      currentModels: models,
+      readHistory: readModelHistory,
+      formatModelLabel: (ag, prof, m) =>
+        prof.accountType === "official" ? officialModelLabel(ag, m, officialAliases).text : m,
+    });
+  }, [
+    quickOpen,
+    searchQuery,
+    profiles,
+    launch,
+    hiddenProfiles,
+    searchAllowedAgents,
+    agentId,
+    profileId,
+    models,
+    officialAliases,
+  ]);
+
+  // 上下文圆环
   const ctxWindow = rt.combo?.context ?? runtime?.contextWindowFallback ?? null;
   const ctxUsed = runtime?.contextUsed ?? null;
   const ctxRatio =
     runtime?.showRing !== false && ctxWindow && ctxUsed ? Math.min(1, ctxUsed / ctxWindow) : null;
 
+  const shortcutPrefix = IS_MAC ? "⌘" : "Ctrl+";
+
+  // 接力模式子视图数据
+  const relayDraftProfObj = activeRelayRow
+    ? (activeRelayRow.profiles.find((p) => p.id === relayDraftProfile) ?? activeRelayRow.profiles[0] ?? null)
+    : null;
+  const relayDraftModels = activeRelayRow && relayDraftProfObj
+    ? (() => {
+        const list = connectionModels(relayDraftProfObj.models, readModelHistory(activeRelayRow.agentId, relayDraftProfObj.id));
+        return list.length > 0 ? list : [""];
+      })()
+    : [];
+  const relayModes = activeRelayRow?.used ? relayModeRows(activeRelayRow.used) : [];
+  const chosenRelayMode = relayDraftMode ?? relayModes[0]?.mode ?? "new";
+
   return (
     <div ref={rootRef} className="relative flex min-w-0 items-center gap-1">
-      {/* 上下文圆环在模型芯片左边（2026-10-27 用户）；窗口大小不知道的家（如 Grok）不画 */}
       {!relayPicked && ctxRatio !== null && ctxWindow && ctxUsed && (
         <ContextRing
           showPercent
@@ -647,10 +1054,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
           open ? "is-open bg-hover text-l1" : ""
         }`}
       >
-        {/* Agent 图标（2026-10-22 圆点→品牌色 M，2026-11-16 用户拍板换官方图标）：图标就说明用的是哪家，
-            不再写 Agent 名，悬停与读屏报名字；思考档写在后面的文字里并随方案 B 着色 */}
         {chipAgent && <AgentMark agentId={chipAgent} />}
-        {/* 模型与档名同一段文字：间距与「Agent · 模型」一致，太长时一起截断 */}
         <span className={`truncate leading-[18px] ${pendingMark ? "italic" : ""}`}>
           {label}
           {chipEffort ? (
@@ -663,17 +1067,17 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
           ) : null}
         </span>
         {pendingMark && rt.modelState === "pending" && <span className="shrink-0 text-l4">待确认</span>}
-        {/* CLI 比 Mesa 核对过的新：芯片上不再挂点（2026-11-20 用户），提醒只在菜单里那一行与悬停 */}
         <ChevronDown size={11} strokeWidth={1.8} aria-hidden="true" className="shrink-0 opacity-60" />
       </button>
+
       {open && (
         <div
           ref={menuRef}
           role="dialog"
           aria-label={next ? "接着聊用的模型与思考强度" : "模型与思考强度"}
-          // 字号挂在容器上：全站 button / input { font: inherit } 会吞掉按钮自己的 text-*
-          // 限高（room）+ 纵向三段：顶部 Agent 行与底部思考 / 说明固定，中间名单区滚动
-          className={`absolute ${props.align === "left" ? "left-0" : "right-0"} z-30 flex w-[21.5rem] flex-col overflow-y-auto ccode-float-surface ccode-composer-popover p-1.5 text-sm whitespace-normal select-text ${
+          className={`absolute ${props.align === "left" ? "left-0" : "right-0"} z-30 flex ${
+            showRail ? "w-[28.25rem]" : "w-[22.5rem]"
+          } max-w-[calc(100vw-24px)] overflow-hidden ccode-float-surface ccode-composer-popover text-sm whitespace-normal select-text ${
             side === "below"
               ? props.align === "left"
                 ? "top-full mt-2 origin-top-left"
@@ -684,369 +1088,648 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
           }`}
           style={{ maxHeight: room }}
         >
-          {view === "who" && launch ? (
-            <WhoView
-              pick={launch.pick}
-              agents={agents}
-              profiles={profiles}
-              relay={props.relay?.state.available ? props.relay : null}
-              onBack={() => setView("main")}
-              onAgent={(id) => {
-                launch.onAgent(id);
-                // 换 Agent：思考档换家后不一定还认，回到「默认」；新那家做不到只讨论 /
-                // 没有所选的原生权限档，就回到「按本机设置」，免得启动时才被拒
-                if (launch.pick.effort) launch.onEffort("");
-                const nextAgent = agents.find((x) => x.id === id);
-                if (
-                  (launch.pick.permission === "discuss" && !nextAgent?.readonlySupported) ||
-                  (launch.pick.permissionMode &&
-                    !nextAgent?.permissionModes?.includes(launch.pick.permissionMode))
-                ) {
-                  launch.onPermission("write_tree", null);
-                }
-              }}
-              onProfile={(id) => {
-                launch.onProfile(id);
-                setView("main");
-              }}
-              bodyRef={bodyRef}
-              bodyClass={scrollBody}
-              item={item}
-              mark={mark}
-              section={section}
-              note={note}
-            />
-          ) : view === "relay" && props.relay ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setView("main")}
-                className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-              >
-                <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
-                <span className="text-xs">模型</span>
-              </button>
-              <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
-              <div ref={bodyRef} className={scrollBody}>
-                <RelayPicker relay={props.relay} currentAgent={agentId} onPicked={() => setOpen(false)} />
-              </div>
-            </>
-          ) : view === "conn" && switchConn ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setView("main")}
-                className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-              >
-                <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
-                <span className="text-xs">模型</span>
-              </button>
-              <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
-              <h4 className={`${section} shrink-0`}>{agentLabel} 的配置</h4>
-              <div ref={bodyRef} className={`${scrollBody} space-y-0.5`}>
-                {profile && (
-                  <div className={item(true)} data-selected aria-disabled="true">
-                    <span className="min-w-0 flex-1 truncate">{profile.name}</span>
-                    {profile.models[0] && (
-                      <span className="max-w-[9rem] shrink-0 truncate font-mono text-micro text-l4">
-                        {profile.models[0]}
-                      </span>
-                    )}
-                    {mark(true)}
-                  </div>
-                )}
-                {connAlternatives.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    disabled={runtime?.busy}
-                    className={`${item(false)} disabled:cursor-not-allowed disabled:opacity-40`}
-                    onClick={() =>
-                      void (async () => {
-                        const cur = currentModel.trim();
-                        const fallback = cur && !p.models.includes(cur) && p.models[0] ? p.models[0] : null;
-                        const ok = await confirmDialog(
-                          `换到「${p.name}」接着这段对话？\n\nMesa 会停下 ${agentLabel}，换成这条连接后接回原来这段对话，聊过的内容不会丢。${
-                            fallback ? `\n\n这条连接里没有 ${cur}，会改用 ${fallback}。` : ""
-                          }`,
-                          { confirmText: "换配置" },
-                        );
-                        if (!ok) return;
-                        setOpen(false);
-                        switchConn(p.id);
-                      })()
-                    }
-                  >
-                    <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                    {p.models[0] && (
-                      <span className="max-w-[9rem] shrink-0 truncate font-mono text-micro text-l4">
-                        {p.models[0]}
-                      </span>
-                    )}
-                    {mark(false)}
-                  </button>
-                ))}
-              </div>
-              {runtime?.busy && (
-                <p className={note}>{agentLabel} 正在回复，等这一轮结束再换。</p>
-              )}
-            </>
-          ) : view === "beta" ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setView("main")}
-                className="group flex h-7 w-full shrink-0 items-center gap-1.5 rounded-md px-2 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover"
-              >
-                <ChevronLeft
-                  size={13}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                  className="shrink-0 text-l3 transition-colors group-hover:text-l1"
-                />
-                <span className="text-xs font-medium text-l1">{beta.heading}</span>
-              </button>
-              <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
-              <div ref={bodyRef} className={scrollBody}>
-                <ChatBetaNotes
-                  agentId={agentId || null}
-                  channel={props.channel}
-                  live={props.live}
-                  native={props.native}
-                  onOpenTerminal={
-                    props.onOpenTerminal
-                      ? () => {
-                          setOpen(false);
-                          props.onOpenTerminal?.();
-                        }
-                      : undefined
-                  }
-                  onSwitchToTerminalMode={
-                    props.native
-                      ? () => {
-                          setOpen(false);
-                          props.native?.onToggle(false);
-                        }
-                      : undefined
-                  }
-                />
-              </div>
-            </>
-          ) : (
-            <>
-              {/* 合并主屏（2026-12-06 用户拍板）：顶部 Agent·配置切换、中间模型列表、底部方案 B 随档变色星尘思考滑块同屏呈现 */}
-              {launch && shownCombos.length > 0 && (
-                // 最近在这个项目用过的搭配（2026-10-22）：九家 × 多条连接，常换的其实是整套；点一下四样一起换
-                <div className="shrink-0">
-                  <h4 className={`${section} flex items-center gap-1.5`}>
-                    <History size={12} strokeWidth={1.8} aria-hidden="true" />
-                    {launch.combosWhere ? `最近在 ${launch.combosWhere} 用过` : "最近用过"}
-                  </h4>
-                  {shownCombos.map((c) => {
-                    const name = AGENTS.find((a) => a.id === c.agentId)?.label ?? c.agentId;
-                    const conn = profiles.find((p) => p.id === c.profileId)?.name ?? "";
-                    const model = c.model || profiles.find((p) => p.id === c.profileId)?.models[0] || "";
+          {/* ================= 方案 1 左栏：纯净 Agent 官方图标轨 ================= */}
+          {showRail && (
+            <nav
+              aria-label="选择 Agent"
+              className="ccode-picker-rail ccode-no-scrollbar overflow-y-auto overscroll-contain"
+            >
+              {canPickAnyAgent ? (
+                <>
+                  {(showExtraAgents
+                    ? [...railPartition.primary, ...railPartition.extra]
+                    : railPartition.primary
+                  ).map((a) => {
+                    const active = !quickOpen && view === "main" && a.id === agentId;
                     return (
                       <button
-                        key={`${c.agentId}\t${c.profileId}\t${c.model}\t${c.effort}`}
+                        key={a.id}
                         type="button"
-                        className={item(false)}
-                        title={`${name}${conn ? ` · ${conn}` : ""}${model ? ` · ${model}` : ""}${c.effort ? ` · ${c.effort}` : ""}\n点一下：Agent、连接、模型和思考强度一起换`}
-                        onClick={() => {
-                          launch.onCombo?.(c);
-                          setOpen(false);
-                        }}
+                        data-rail-agent={a.id}
+                        data-active={active}
+                        aria-label={a.label}
+                        title={a.installed ? undefined : `${a.label}（本机还没装）`}
+                        onClick={() => handleSwitchLaunchAgent(a.id)}
+                        className="ccode-picker-rail-btn"
                       >
-                        <AgentMark agentId={c.agentId} />
-                        <span className="shrink-0">{name}</span>
-                        <span className="ml-auto min-w-0 truncate text-xs text-l4">
-                          {[model || null, c.effort || null].filter(Boolean).join(" · ")}
+                        <span className={`inline-flex text-[18px] ${a.installed ? "" : "opacity-40"}`}>
+                          <AgentMark agentId={a.id} decorative />
                         </span>
                       </button>
                     );
                   })}
-                  {divider}
-                </div>
-              )}
-              {launch ? (
-                <button
-                  type="button"
-                  className="group my-0.5 flex h-8 w-full shrink-0 items-center gap-2 rounded-md bg-l1/[0.04] px-2.5 text-left text-l1 outline-none transition-colors hover:bg-l1/[0.075] focus-visible:bg-hover"
-                  onClick={() => setView("who")}
-                >
-                  <AgentMark agentId={agentId} />
-                  <span className="truncate font-medium">{agentLabel}</span>
-                  {profileId && <span className="min-w-0 truncate text-xs text-l3">{profileLabel}</span>}
-                  <span className="ml-auto flex shrink-0 items-center gap-0.5 text-micro text-l4 transition-colors group-hover:text-l2">
-                    {launch.pick.resumePick ? "换配置" : "换"}
-                    <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
-                  </span>
-                </button>
-              ) : connAlternatives.length > 0 ? (
-                <button
-                  type="button"
-                  className="group my-0.5 flex h-8 w-full shrink-0 items-center gap-2 rounded-md bg-l1/[0.04] px-2.5 text-left text-l1 outline-none transition-colors hover:bg-l1/[0.075] focus-visible:bg-hover"
-                  onClick={() => setView("conn")}
-                >
-                  {next && <span className="shrink-0 text-micro text-l4">接着聊用</span>}
-                  <AgentMark agentId={agentId} />
-                  <span className="truncate font-medium">{agentLabel}</span>
-                  {profileLabel && <span className="min-w-0 truncate text-xs text-l3">{profileLabel}</span>}
-                  <span className="ml-auto flex shrink-0 items-center gap-0.5 text-micro text-l4 transition-colors group-hover:text-l2">
-                    换配置
-                    <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
-                  </span>
-                </button>
+                  {railPartition.extra.length > 0 && (
+                    <button
+                      type="button"
+                      aria-label={showExtraAgents ? "收起未安装 Agent" : "展开其余 Agent"}
+                      title={showExtraAgents ? "收起未安装或未配置的 Agent" : `展开其余 ${railPartition.extra.length} 家 Agent`}
+                      onClick={() => setShowExtraAgents((v) => !v)}
+                      className="mt-auto flex h-7 w-8 shrink-0 items-center justify-center rounded-md text-xs text-l4 outline-none hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                    >
+                      {showExtraAgents ? "‹" : "···"}
+                    </button>
+                  )}
+                </>
               ) : (
-                <div className="my-0.5 flex h-8 shrink-0 items-center gap-2 rounded-md bg-l1/[0.03] px-2.5 text-l1">
-                  {next && <span className="shrink-0 text-micro text-l4">接着聊用</span>}
-                  <AgentMark agentId={agentId} />
-                  <span className="truncate font-medium">{agentLabel}</span>
-                  {profileLabel && <span className="min-w-0 truncate text-xs text-l3">{profileLabel}</span>}
-                </div>
+                // 对话中 / 接回前：左轨列出当前 Agent（带在线绿点）+ 可接力别家 Agent
+                AGENTS.filter((a) => a.id === agentId || relayRows.some((r) => r.agentId === a.id)).map((a) => {
+                  const isSelf = a.id === agentId;
+                  const r = relayRows.find((x) => x.agentId === a.id);
+                  const active = isSelf
+                    ? !quickOpen && view === "main" && !relayBrowseAgent
+                    : !quickOpen && view === "main" && relayBrowseAgent === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      data-rail-agent={a.id}
+                      data-active={active}
+                      aria-label={isSelf ? `${a.label}（当前对话）` : `换到 ${a.label} 接力`}
+                      title={isSelf ? `${a.label}（当前对话）` : `${a.label} · 点击发起跨家接力`}
+                      onClick={() => {
+                        if (isSelf) {
+                          setRelayBrowseAgent(null);
+                          setView("main");
+                          closeQuick();
+                        } else if (r) {
+                          enterRelayBrowse(r);
+                        }
+                      }}
+                      className="ccode-picker-rail-btn"
+                    >
+                      <span className="relative inline-flex text-[18px]">
+                        <AgentMark agentId={a.id} decorative />
+                        {isSelf && live && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full bg-ok-text ring-1 ring-raised"
+                          />
+                        )}
+                        {!isSelf && r?.used && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full bg-l3 ring-1 ring-raised"
+                          />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })
               )}
-              <div className="flex shrink-0 items-center justify-between pr-0.5">
-                <h4 className={section}>模型</h4>
-                {betaHint(true)}
-              </div>
-              <div ref={bodyRef} className={scrollBody}>
-                {modelSection}
-                {!launch && !next && rt.modelState === "unverifiable" && (
-                  <p className={note}>{agentLabel} 不回显当前模型，切完以终端里显示的为准。</p>
-                )}
-                {!launch && rt.combo?.mixedModelsNote && <p className={note}>{rt.combo.mixedModelsNote}</p>}
-              </div>
-              {effortSection && (
-                <div className="mt-1.5 shrink-0">
-                  {effortSection}
-                </div>
-              )}
-              {relayRow}
-              {footerNote}
-            </>
+            </nav>
           )}
+
+          {/* ================= 方案 1 右主区：抬头 + 配置微卡 + 模型 + 底部星光尘轨 ================= */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {view === "beta" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setView("main")}
+                  className="group flex h-9 w-full shrink-0 items-center gap-1.5 border-b border-hairline/80 px-2.5 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover"
+                >
+                  <ChevronLeft
+                    size={13}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                    className="shrink-0 text-l3 transition-colors group-hover:text-l1"
+                  />
+                  <span className="text-xs font-medium text-l1">{beta.heading}</span>
+                </button>
+                <div ref={bodyRef} className={scrollBody}>
+                  <ChatBetaNotes
+                    agentId={agentId || null}
+                    channel={props.channel}
+                    live={props.live}
+                    native={props.native}
+                    onOpenTerminal={
+                      props.onOpenTerminal
+                        ? () => {
+                            setOpen(false);
+                            props.onOpenTerminal?.();
+                          }
+                        : undefined
+                    }
+                    onSwitchToTerminalMode={
+                      props.native
+                        ? () => {
+                            setOpen(false);
+                            props.native?.onToggle(false);
+                          }
+                        : undefined
+                    }
+                  />
+                </div>
+              </>
+            ) : quickOpen ? (
+              /* ---------- 做法 A 速达抽屉：顶部原地搜框 + 空态收藏/最近 + 输入态全库搜 ---------- */
+              <>
+                <div className="ccode-picker-search-bar ccode-search-shell shrink-0">
+                  <Search size={13} strokeWidth={2} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={
+                      canPickAnyAgent
+                        ? "搜模型、配置或 Agent…（空着即看收藏）"
+                        : "搜模型或配置…"
+                    }
+                    aria-label="搜索模型、配置或 Agent"
+                    className="min-w-0 flex-1 bg-transparent text-xs text-l1 placeholder:text-l4 outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      aria-label="清空搜索"
+                      onClick={() => {
+                        setSearchQuery("");
+                        searchInputRef.current?.focus();
+                      }}
+                      className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-l4 hover:bg-hover hover:text-l1"
+                    >
+                      <X size={11} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={closeQuick}
+                    className="shrink-0 rounded-md bg-l1/[0.06] px-2 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+                  >
+                    返回
+                  </button>
+                </div>
+
+                <div ref={bodyRef} className={scrollBody}>
+                  {searchQuery.trim() ? (
+                    <>
+                      <div className="flex items-center justify-between px-2.5 pb-1 pt-1 text-micro text-l4">
+                        <span>全库搜索结果</span>
+                        <span className="font-mono tabular-nums">{searchHits.length}</span>
+                      </div>
+                      {searchHits.length === 0 ? (
+                        <p className={note}>没有找到匹配「{searchQuery.trim()}」的模型或配置。</p>
+                      ) : (
+                        <ul className="space-y-0.5">
+                          {searchHits.map((hit) => {
+                            const blocked = hit.model ? nonChatReason(hit.model) : null;
+                            const isCurrent =
+                              hit.agentId === agentId &&
+                              hit.profileId === profileId &&
+                              hit.model === currentModel;
+                            return (
+                              <li key={`${hit.agentId}\t${hit.profileId}\t${hit.model}`}>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(blocked)}
+                                  data-selected={isCurrent}
+                                  className={`${twoLine(isCurrent)} disabled:cursor-default disabled:opacity-45`}
+                                  onClick={() => {
+                                    if (canPickAnyAgent) {
+                                      applyLaunchCombo({
+                                        agentId: hit.agentId,
+                                        profileId: hit.profileId,
+                                        model: hit.model,
+                                        effort: "",
+                                      });
+                                    } else if (hit.agentId !== agentId) {
+                                      const r = relayRows.find((x) => x.agentId === hit.agentId);
+                                      if (r) {
+                                        enterRelayBrowse(r);
+                                        setRelayDraftProfile(hit.profileId);
+                                        setRelayDraftModel(hit.model);
+                                      }
+                                    } else {
+                                      if (launch && hit.profileId !== profileId) launch.onProfile(hit.profileId);
+                                      if (hit.model) pickModel(hit.model);
+                                      closeQuick();
+                                    }
+                                  }}
+                                >
+                                  <span className="mt-0.5 shrink-0">
+                                    <AgentMark agentId={hit.agentId} decorative />
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate leading-[18px] text-l1">
+                                      {hit.displayModel}
+                                    </span>
+                                    <span className="mt-0.5 block truncate text-micro leading-4 text-l4">
+                                      {hit.agentLabel} · {hit.profileName}
+                                    </span>
+                                  </span>
+                                  {isCurrent && (
+                                    <Check
+                                      size={14}
+                                      strokeWidth={2.2}
+                                      aria-hidden="true"
+                                      className="mt-0.5 shrink-0 text-cta-pill-text"
+                                    />
+                                  )}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {canPickAnyAgent && (
+                        <>
+                          <div className="flex items-center justify-between px-2.5 pb-1 pt-1 text-micro text-l4">
+                            <span>已收藏搭配</span>
+                            <span>一键换四样</span>
+                          </div>
+                          {validFavorites.length === 0 ? (
+                            <p className={note}>
+                              在任意模型行点 ☆ 可收藏搭配，收藏后可用 {shortcutPrefix}1–4 一键切换。
+                            </p>
+                          ) : (
+                            <ul className="space-y-0.5">
+                              {validFavorites.map((fav, idx) => {
+                                const agName = AGENTS.find((a) => a.id === fav.agentId)?.label ?? fav.agentId;
+                                const profName =
+                                  profiles.find((p) => p.id === fav.profileId)?.name ??
+                                  launch?.pick.profiles.find((p) => p.value === fav.profileId)?.label ??
+                                  "";
+                                const isCurrent =
+                                  fav.agentId === agentId &&
+                                  fav.profileId === profileId &&
+                                  fav.model === currentModel;
+                                return (
+                                  <li
+                                    key={`${fav.agentId}\t${fav.profileId}\t${fav.model}`}
+                                    className="group/fav relative flex items-center"
+                                  >
+                                    <button
+                                      type="button"
+                                      data-selected={isCurrent}
+                                      className={`${twoLine(isCurrent)} pr-14`}
+                                      onClick={() => applyLaunchCombo(fav)}
+                                    >
+                                      <span className="mt-0.5 shrink-0">
+                                        <AgentMark agentId={fav.agentId} />
+                                      </span>
+                                      <span className="min-w-0 flex-1">
+                                        <span className="block truncate leading-[18px] text-l1">
+                                          {fav.model || agName}
+                                        </span>
+                                        <span className="mt-0.5 block truncate text-micro leading-4 text-l4">
+                                          {[profName || agName, fav.effort || null].filter(Boolean).join(" · ")}
+                                        </span>
+                                      </span>
+                                    </button>
+                                    <span className="pointer-events-none absolute right-2 flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        aria-label={`取消收藏 ${fav.model || agName}`}
+                                        title="取消收藏"
+                                        onClick={() => handleToggleFavorite(fav)}
+                                        className="pointer-events-auto inline-flex size-5 items-center justify-center rounded text-warn-text hover:bg-hover"
+                                      >
+                                        <Star size={11} strokeWidth={1.9} fill="currentColor" aria-hidden="true" />
+                                      </button>
+                                      {idx < 4 && (
+                                        <kbd className="rounded border border-hairline bg-l1/[0.05] px-1 font-mono text-[10px] leading-4 text-l3">
+                                          {shortcutPrefix}
+                                          {idx + 1}
+                                        </kbd>
+                                      )}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </>
+                      )}
+
+                      {launch && shownCombos.length > 0 && (
+                        <>
+                          <h4 className={`${section} flex items-center gap-1.5`}>
+                            <History size={12} strokeWidth={1.8} aria-hidden="true" />
+                            {launch.combosWhere ? `最近在 ${launch.combosWhere} 用过` : "最近用过"}
+                          </h4>
+                          <ul className="space-y-0.5">
+                            {shownCombos.map((c) => {
+                              const name = AGENTS.find((a) => a.id === c.agentId)?.label ?? c.agentId;
+                              const conn = profiles.find((p) => p.id === c.profileId)?.name ?? "";
+                              const modelText = c.model || profiles.find((p) => p.id === c.profileId)?.models[0] || "";
+                              return (
+                                <li key={`${c.agentId}\t${c.profileId}\t${c.model}\t${c.effort}`}>
+                                  <button
+                                    type="button"
+                                    className={item(false)}
+                                    title={`${name}${conn ? ` · ${conn}` : ""}${modelText ? ` · ${modelText}` : ""}${c.effort ? ` · ${c.effort}` : ""}\n点一下：Agent、连接、模型和思考强度一起换`}
+                                    onClick={() => {
+                                      launch.onCombo?.(c);
+                                      setOpen(false);
+                                    }}
+                                  >
+                                    <AgentMark agentId={c.agentId} />
+                                    <span className="shrink-0">{name}</span>
+                                    <span className="ml-auto min-w-0 truncate text-xs text-l4">
+                                      {[modelText || null, c.effort || null].filter(Boolean).join(" · ")}
+                                    </span>
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {effortSection && <div className="ccode-picker-dock">{effortSection}</div>}
+              </>
+            ) : activeRelayRow ? (
+              /* ---------- 对话中点击左栏别家 Agent：原地预览接力 + 底部接力交接底舱 ---------- */
+              <>
+                <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline/80 bg-cta/[0.08] px-2.5">
+                  <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-cta-pill-text">
+                    <ArrowLeftRight size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                    <span className="truncate">换到 {activeRelayRow.label} 接力</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRelayBrowseAgent(null)}
+                    className="shrink-0 rounded-md px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+                  >
+                    返回当前
+                  </button>
+                </div>
+
+                {activeRelayRow.profiles.length > 1 && (
+                  <div className="ccode-no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto border-b border-hairline/70 px-2 py-2">
+                    {activeRelayRow.profiles.map((rp) => {
+                      const fullProf = profiles.find((x) => x.id === rp.id);
+                      const subHint =
+                        fullProf?.accountType === "official"
+                          ? (fullProf.officialRef?.accountHint || "CLI 登录")
+                          : (rp.models[0] || null);
+                      return renderProfileCard({
+                        key: rp.id,
+                        name: rp.name,
+                        subHint,
+                        prof: fullProf,
+                        active: rp.id === relayDraftProfObj?.id,
+                        onClick: () => {
+                          setRelayDraftProfile(rp.id);
+                          const ms = connectionModels(rp.models, readModelHistory(activeRelayRow.agentId, rp.id));
+                          setRelayDraftModel(ms[0] ?? "");
+                        },
+                      });
+                    })}
+                  </div>
+                )}
+
+                <div ref={bodyRef} className={scrollBody}>
+                  {activeRelayRow.profiles.length === 1 && relayDraftProfObj && (
+                    <div className="px-2.5 pb-1 pt-0.5 text-micro text-l4">
+                      配置：{relayDraftProfObj.name}
+                    </div>
+                  )}
+                  <ul className="space-y-0.5">
+                    {relayDraftModels.map((m) => {
+                      const sel = m === relayDraftModel;
+                      return (
+                        <li key={m || "default"}>
+                          <button
+                            type="button"
+                            data-selected={sel}
+                            disabled={Boolean(props.relay?.state.blocked)}
+                            className={`${item(sel)} disabled:opacity-45`}
+                            onClick={() => setRelayDraftModel(m)}
+                          >
+                            <span className="min-w-0 flex-1 truncate">{m || "按连接默认"}</span>
+                            <Check
+                              size={14}
+                              strokeWidth={2.2}
+                              aria-hidden="true"
+                              className={sel ? "shrink-0 text-cta-pill-text" : "invisible shrink-0"}
+                            />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+
+                {/* 底部星光尘轨区原地翻转为「跨家接力交接舱」 */}
+                <div className="ccode-picker-dock px-2.5 py-2">
+                  {props.relay?.state.blocked && (
+                    <p className="mb-1.5 text-micro leading-4 text-warn-text">{props.relay.state.blocked}</p>
+                  )}
+                  {relayModes.length > 0 && (
+                    <div className="mb-2">
+                      <div className="inline-flex rounded-md border border-hairline/80 bg-l1/[0.04] p-0.5">
+                        {relayModes.map((m) => (
+                          <button
+                            key={m.mode}
+                            type="button"
+                            onClick={() => setRelayDraftMode(m.mode)}
+                            className={`rounded px-2 py-1 text-micro transition-colors ${
+                              chosenRelayMode === m.mode
+                                ? "bg-seg-sel font-medium text-l1"
+                                : "text-l3 hover:text-l1"
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                      {relayModes.find((m) => m.mode === chosenRelayMode)?.note && (
+                        <p className="mt-1 text-micro leading-4 text-l4">
+                          {relayModes.find((m) => m.mode === chosenRelayMode)?.note}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-micro text-l3">
+                      {relayDraftModel || relayDraftProfObj?.name || activeRelayRow.label}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {relayPicked && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            props.relay?.onPick(null);
+                            setOpen(false);
+                          }}
+                          className="h-7 rounded-md px-2 text-micro text-l3 hover:bg-hover hover:text-l1"
+                        >
+                          不换了
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={Boolean(props.relay?.state.blocked) || !relayDraftProfile}
+                        onClick={() => commitRelayDraft(activeRelayRow)}
+                        className="h-7 rounded-md bg-cta px-2.5 text-xs font-medium text-cta-text transition-opacity hover:opacity-90 disabled:opacity-40"
+                      >
+                        下一句交给 {activeRelayRow.label}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              /* ---------- 常态主屏：极薄抬头 + ★|🔍 微胶囊 + 配置微卡带 + 模型列表 + 底部星光尘轨 ---------- */
+              <>
+                <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline/80 px-2.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {!showRail && agentId && <AgentMark agentId={agentId} decorative />}
+                    {next && <span className="shrink-0 text-micro text-l4">接着聊用</span>}
+                    <span className="truncate text-xs font-medium text-l1">{agentLabel}</span>
+                    {!showProfileCards && profileLabel && (
+                      <span className="min-w-0 truncate text-micro text-l4">{profileLabel}</span>
+                    )}
+                    {betaHint(true)}
+                  </div>
+                  <div className="ccode-picker-quick-pill shrink-0" role="group" aria-label="收藏与搜索">
+                    {canPickAnyAgent && (
+                      <>
+                        <button
+                          type="button"
+                          data-quick-fav
+                          aria-label="收藏与最近搭配"
+                          title={`收藏与最近搭配（${shortcutPrefix}1–4）`}
+                          onClick={() => openQuick(false)}
+                          className="inline-flex h-5 items-center gap-1 rounded-[5px] px-1.5 text-micro text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                        >
+                          <Star
+                            size={11}
+                            strokeWidth={1.9}
+                            fill={validFavorites.length > 0 ? "currentColor" : "none"}
+                            className={validFavorites.length > 0 ? "text-warn-text" : ""}
+                            aria-hidden="true"
+                          />
+                          {validFavorites.length > 0 ? (
+                            <span className="font-mono text-[10px] tabular-nums text-l3">{validFavorites.length}</span>
+                          ) : shownCombos.length > 0 ? (
+                            <span aria-hidden="true" className="size-1 rounded-full bg-l3" />
+                          ) : null}
+                        </button>
+                        <span aria-hidden="true" className="mx-0.5 h-2.5 w-px bg-hairline" />
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      data-quick-search
+                      aria-label="搜索模型与配置"
+                      title="搜索模型与配置（弹层开着时直接打字也能搜）"
+                      onClick={() => openQuick(true)}
+                      className="inline-flex h-5 items-center justify-center rounded-[5px] px-1.5 text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                    >
+                      <Search size={11.5} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* 配置微卡带（多配置时直接展示，零二级跳转） */}
+                {showLaunchProfileCards && launch && (
+                  <div
+                    role="tablist"
+                    aria-label={`${agentLabel} 的配置`}
+                    className="ccode-no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto border-b border-hairline/70 px-2 py-2"
+                  >
+                    {launch.pick.profiles.map((p) => {
+                      const prof = profiles.find((x) => x.id === p.value);
+                      const subHint =
+                        prof?.accountType === "official"
+                          ? (prof.officialRef?.accountHint || "CLI 登录")
+                          : (prof?.models[0] || p.group || null);
+                      return renderProfileCard({
+                        key: p.value,
+                        name: p.label,
+                        subHint,
+                        prof,
+                        active: p.value === profileId,
+                        disabled: p.disabled,
+                        onClick: () => {
+                          if (p.value !== profileId) launch.onProfile(p.value);
+                        },
+                      });
+                    })}
+                  </div>
+                )}
+
+                {showRuntimeProfileCards && profile && (
+                  <div className="shrink-0 border-b border-hairline/70 px-2 py-2">
+                    <div
+                      role="tablist"
+                      aria-label={`${agentLabel} 的配置`}
+                      className="ccode-no-scrollbar flex gap-1.5 overflow-x-auto"
+                    >
+                      {renderProfileCard({
+                        key: profile.id,
+                        name: profile.name,
+                        subHint: profile.models[0] ?? null,
+                        prof: profile,
+                        active: true,
+                        onClick: () => {},
+                      })}
+                      {connAlternatives.map((p) =>
+                        renderProfileCard({
+                          key: p.id,
+                          name: p.name,
+                          subHint: p.models[0] ?? null,
+                          prof: p,
+                          active: false,
+                          disabled: runtime?.busy,
+                          onClick: () => void handleSwitchRuntimeConnection(p),
+                        }),
+                      )}
+                    </div>
+                    {runtime?.busy && (
+                      <p className="mt-1 px-0.5 text-micro leading-4 text-l4">
+                        {agentLabel} 正在回复，等这一轮结束再换。
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {launch?.pick.resumePick && !relayAvailable && (
+                  <p className="shrink-0 border-b border-hairline/60 px-3 py-1 text-micro text-l4">
+                    要换 Agent 请新开一段对话。
+                  </p>
+                )}
+
+                {launch && launch.pick.profiles.length === 0 ? (
+                  <div ref={bodyRef} className={scrollBody}>
+                    <p className={note}>这个 Agent 还没有配置，去「连接」页添加</p>
+                  </div>
+                ) : (
+                  <div ref={bodyRef} className={scrollBody}>
+                    {modelSection}
+                    {!launch && !next && rt.modelState === "unverifiable" && (
+                      <p className={note}>{agentLabel} 不回显当前模型，切完以终端里显示的为准。</p>
+                    )}
+                    {!launch && rt.combo?.mixedModelsNote && <p className={note}>{rt.combo.mixedModelsNote}</p>}
+                  </div>
+                )}
+
+                {/* 底部固定底舱：星光尘轨 / 折射石英自动晶柱 + 必要状态提示 */}
+                {(effortSection || footerNote) && (
+                  <div className="ccode-picker-dock">
+                    {effortSection}
+                    {footerNote}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-function WhoView({
-  pick,
-  agents,
-  profiles,
-  relay,
-  onBack,
-  onAgent,
-  onProfile,
-  bodyRef,
-  bodyClass,
-  item,
-  mark,
-  section,
-  note,
-}: {
-  pick: LaunchPickState;
-  agents: DetectResult[];
-  profiles: Profile[];
-  relay: RelayMenuProps | null;
-  onBack: () => void;
-  onAgent: (id: string) => void;
-  onProfile: (id: string) => void;
-  bodyRef: RefObject<HTMLDivElement | null>;
-  bodyClass: string;
-  item: (selected: boolean) => string;
-  mark: (selected: boolean) => ReactNode;
-  section: string;
-  note: string;
-}) {
-  let lastGroup: string | undefined;
-  return (
-    <>
-      <button
-        type="button"
-        onClick={onBack}
-        className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-      >
-        <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
-        <span className="text-xs">模型</span>
-      </button>
-      <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
-      {/* Agent 与配置同在一个滚动区里：原先两段各自 max-h 再叠起来，九家 Agent 一摆就顶出窗口（2026-10-20 用户） */}
-      <div ref={bodyRef} className={bodyClass}>
-        {/* 接着聊一段已有的对话：Agent 跟着对话走，只列配置 */}
-        {!pick.resumePick && (
-          <>
-            <h4 className={section}>Agent</h4>
-            {/* 十家排成两列：带官方图标锚点，已装项不挂冗余 title 免原生气泡遮挡下排按钮 */}
-            <div className="grid grid-cols-2 gap-1 px-0.5">
-              {AGENTS.map((a) => {
-                const installed = agents.find((x) => x.id === a.id)?.binaryPath != null;
-                const selected = a.id === pick.agentId;
-                return (
-                  <button
-                    key={a.id}
-                    type="button"
-                    data-selected={selected}
-                    className={item(selected)}
-                    title={installed ? undefined : `${a.label}（本机还没装）`}
-                    onClick={() => onAgent(a.id)}
-                  >
-                    <span className={installed ? "shrink-0" : "shrink-0 opacity-40"}>
-                      <AgentMark agentId={a.id} decorative />
-                    </span>
-                    <span className={`min-w-0 flex-1 truncate ${installed ? "" : "text-l4"}`}>{a.label}</span>
-                    {!installed && <span className="shrink-0 text-micro text-l4">未安装</span>}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
-          </>
-        )}
-        <h4 className={section}>配置</h4>
-        {pick.resumePick && !relay && <p className={note}>要换 Agent 请新开一段对话。</p>}
-        <ul className="space-y-0.5">
-          {pick.profiles.length === 0 && (
-            <li className={note}>这个 Agent 还没有配置，去「连接」页添加</li>
-          )}
-          {pick.profiles.map((p) => {
-            const header = p.group && p.group !== lastGroup ? p.group : null;
-            lastGroup = p.group;
-            const prof = profiles.find((x) => x.id === p.value);
-            const subHint =
-              prof?.accountType === "official"
-                ? (prof.officialRef?.accountHint || prof.models[0] || "CLI 登录")
-                : (prof?.models[0] || null);
-            return (
-              <li key={p.value}>
-                {header && <div className="px-2.5 pb-0.5 pt-1.5 text-micro text-l4">{header}</div>}
-                <button
-                  type="button"
-                  disabled={p.disabled}
-                  data-selected={p.value === pick.profileId}
-                  className={`${item(p.value === pick.profileId)} disabled:opacity-40`}
-                  onClick={() => onProfile(p.value)}
-                >
-                  <span className="min-w-0 flex-1 truncate">{p.label}</span>
-                  {subHint && (
-                    <span className="max-w-[9rem] shrink-0 truncate font-mono text-micro text-l4">{subHint}</span>
-                  )}
-                  {mark(p.value === pick.profileId)}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-    </>
-  );
-}
-
-
-/** 菜单里每个模型后面那行灰字（200K · 思考 · 看图）与能不能看图：能力库按网关逐字段查 */
-/** 官方账号别名 → 本机 CLI 实测的完整型号（后端 official_model_aliases，连接页查官方状态时按 CLI 版本重测）。
- *  官方账号时读一次（输入框上的按钮也要显示型号），几百字节的小表 */
+/** 官方账号别名 → 本机 CLI 实测的完整型号 */
 function useOfficialAliases(enabled: boolean): OfficialAliasTable {
   const [table, setTable] = useState<OfficialAliasTable>({});
   useEffect(() => {
@@ -1196,10 +1879,8 @@ export function EffortSlider({
       return;
     }
     onCommit(choices[picked].value);
-    // 松手后回到真值：运行中要等 CLI 回显（中途换档会先弹确认，选 No 档位不变）；开聊前 current 会立刻跟上
     setDraft(null);
   }
-  // 档不多（≤6，含「默认」）时每个刻度下都写档名，一眼看出在哪一格、点名字也能选；Grok 那种八档只写两端
   const labelAll = choices.length <= 6;
   const dragging = draft !== null;
   const ratio = idx >= 0 ? pct(idx) : 0;
@@ -1335,8 +2016,7 @@ export function EffortSlider({
   );
 }
 
-/** 模型菜单右上角的说明图标（统一用中性 Info 图标，仅在兼容模式或本机 CLI 新于核对版本时显示）；悬停显示一句话说明，点进去看详情与回退终端入口。
- *  不随获得焦点弹出：打开菜单时焦点可能落到它身上，一打开就冒提示（2026-11-16 用户截图）；读屏读 aria-label */
+/** 模型菜单抬头说明图标（统一用中性 Info 图标，仅在兼容模式或本机 CLI 新于核对版本时显示） */
 function BetaHint({ summary, warn, newer, inline = false, onOpen }: {
   summary: string;
   warn: string | null;
