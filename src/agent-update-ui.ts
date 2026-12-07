@@ -221,3 +221,117 @@ export function agentCardHeadline(input: {
     }`,
   };
 }
+
+/**
+ * 把 CLI `--version` 原始输出洗成适合在连接页常显的紧凑版本号：
+ * - 常规语义版本（如 `codex-cli 0.165.0`、`grok 1.0.100 (a43f92)`、`2.1.320 (Claude Code)`）→ `v0.165.0` / `v1.0.100` / `v2.1.320`
+ * - 日期型版本（如 `2026.10.22-aaa8809`）→ `2026.10.22`（去掉短 commit 后缀）
+ * - 识别不出数字版本时兜底返回裁剪后的原文；空串返回 null
+ */
+export function formatCliVersion(raw: string | null | undefined): string | null {
+  const text = (raw ?? "").trim();
+  if (!text) return null;
+  const dateMatch = text.match(/\b(20\d{2}\.\d{1,2}\.\d{1,2})\b/);
+  if (dateMatch) return dateMatch[1];
+  const semverMatch = text.match(/\bv?(\d+\.\d+(?:\.\d+)?(?:-(?:alpha|beta|rc|preview|dev)[0-9A-Za-z.]*)?)\b/i);
+  if (semverMatch) return `v${semverMatch[1]}`;
+  return text.length > 16 ? `${text.slice(0, 16)}…` : text;
+}
+
+export interface CliUpdateSummaryItem {
+  id: string;
+  label: string;
+  installed: string | null;
+  latest: string | null;
+}
+
+/** 汇总本机已装且确有新版本的 CLI（与连接页 checkSaysOutdated 同口径，不采信过时采样） */
+export function collectOutdatedCliUpdates(
+  updateMap: Record<string, { installed?: string | null; latest?: string | null; outdated: boolean } | undefined>,
+  detectedAgents: ReadonlyArray<{ id: string; binaryPath?: string | null; version?: string | null }>,
+  agentCatalog: ReadonlyArray<{ id: string; label: string }>,
+): CliUpdateSummaryItem[] {
+  const detById = new Map(detectedAgents.map((a) => [a.id, a]));
+  const out: CliUpdateSummaryItem[] = [];
+  for (const agent of agentCatalog) {
+    const det = detById.get(agent.id);
+    if (!det?.binaryPath) continue;
+    const info = updateMap[agent.id];
+    if (!checkSaysOutdated(info, det.version)) continue;
+    out.push({
+      id: agent.id,
+      label: agent.label,
+      installed: formatCliVersion(det.version ?? info?.installed),
+      latest: formatCliVersion(info?.latest),
+    });
+  }
+  return out;
+}
+
+export interface RailToolBadge {
+  count: number;
+  label: string;
+  title: string;
+}
+
+export interface RailToolUpdateSummary {
+  profiles: RailToolBadge | null;
+  skills: RailToolBadge | null;
+  hasAny: boolean;
+  launcherSummary: string | null;
+}
+
+/** 侧栏左下角「设置与工具」面板与按钮的 CLI / 技能更新小提示推导 */
+export function railToolUpdateSummary(input: {
+  cliUpdates: readonly CliUpdateSummaryItem[];
+  builtinSkillUpdates: readonly string[];
+  externalSkillUpdates?: readonly string[];
+}): RailToolUpdateSummary {
+  const { cliUpdates, builtinSkillUpdates, externalSkillUpdates = [] } = input;
+  const profiles: RailToolBadge | null =
+    cliUpdates.length > 0
+      ? {
+          count: cliUpdates.length,
+          label: `${cliUpdates.length} 更新`,
+          title: `可更新 CLI：${cliUpdates
+            .map((item) =>
+              item.installed && item.latest
+                ? `${item.label}（${item.installed} → ${item.latest}）`
+                : item.latest
+                  ? `${item.label}（→ ${item.latest}）`
+                  : item.label,
+            )
+            .join("、")}`,
+        }
+      : null;
+
+  const builtinSet = new Set(builtinSkillUpdates);
+  const extOnly = externalSkillUpdates.filter((name) => !builtinSet.has(name));
+  const skillCount = builtinSet.size + extOnly.length;
+  const skillParts: string[] = [];
+  if (builtinSet.size > 0) {
+    skillParts.push(`内置技能可更新：${[...builtinSet].join("、")}`);
+  }
+  if (extOnly.length > 0) {
+    skillParts.push(`外部技能可更新：${extOnly.join("、")}`);
+  }
+  const skills: RailToolBadge | null =
+    skillCount > 0
+      ? {
+          count: skillCount,
+          label: `${skillCount} 更新`,
+          title: skillParts.join("；"),
+        }
+      : null;
+
+  const summaryParts: string[] = [];
+  if (profiles) summaryParts.push(`${profiles.count} 个 CLI 可更新`);
+  if (skills) summaryParts.push(`${skills.count} 个技能可更新`);
+
+  return {
+    profiles,
+    skills,
+    hasAny: Boolean(profiles || skills),
+    launcherSummary: summaryParts.length > 0 ? summaryParts.join("，") : null,
+  };
+}

@@ -104,10 +104,15 @@ import {
   runDoneNotifyTitle,
   shouldNotifyRunDone,
 } from "./schedule-tasks";
-import type {
-  SchedulerRunDonePayload,
-  SchedulerRunStartedPayload,
+import {
+  AGENTS,
+  type SchedulerRunDonePayload,
+  type SchedulerRunStartedPayload,
 } from "./types";
+import {
+  collectOutdatedCliUpdates,
+  railToolUpdateSummary,
+} from "./agent-update-ui";
 import {
   eventMatchesCombo,
   comboLabel,
@@ -642,8 +647,19 @@ function RailLauncher({
   onOpenHelpUrl: (url: string) => void;
 }) {
   const settings = useAppStore((s) => s.settings);
+  const agents = useAppStore((s) => s.agents);
+  const cliUpdateChecks = useAppStore((s) => s.cliUpdateChecks);
+  const builtinSkillUpdates = useAppStore((s) => s.builtinSkillUpdates);
+  const externalSkillUpdates = useAppStore((s) => s.externalSkillUpdates);
   const appUpdateVersion = useAppStore((s) => s.appUpdate?.version ?? null);
   const { installing, phase: installPhase, progress: installProgress } = useAppUpdateInstall();
+
+  const cliOutdated = collectOutdatedCliUpdates(cliUpdateChecks, agents, AGENTS);
+  const toolSummary = railToolUpdateSummary({
+    cliUpdates: cliOutdated,
+    builtinSkillUpdates,
+    externalSkillUpdates,
+  });
 
   const resourceItems = RAIL_TOOL_ITEMS;
   const activeToolItem = resourceItems.find((n) => n.id === page) ?? null;
@@ -669,6 +685,13 @@ function RailLauncher({
         installProgress?.total ?? null,
       )
     : null;
+  const launcherTip =
+    updateTip ??
+    (toolSummary.launcherSummary
+      ? `设置与工具 · ${toolSummary.launcherSummary}`
+      : activeToolItem
+        ? `设置与工具 · ${activeToolItem.label}`
+        : "设置与工具");
 
   return (
     <div
@@ -678,7 +701,7 @@ function RailLauncher({
     >
       {collapsed ? (
         <RailTooltip
-          label={updateTip ?? "设置与工具"}
+          label={launcherTip}
           collapsed
         >
           <button
@@ -686,7 +709,7 @@ function RailLauncher({
             data-rail-launcher
             aria-haspopup="menu"
             aria-expanded={open}
-            aria-label="设置与工具"
+            aria-label={launcherTip}
             onClick={onToggle}
             className={`relative mx-auto flex size-9 items-center justify-center rounded-lg transition-colors ${
               open || activeToolItem
@@ -700,13 +723,15 @@ function RailLauncher({
               aria-hidden="true"
               className={open || activeToolItem ? "text-l1" : ""}
             />
-            {appUpdateVersion && (
+            {(appUpdateVersion || toolSummary.hasAny) && (
               <span
                 aria-hidden="true"
                 className={`absolute right-1.5 top-1.5 size-2 rounded-full border border-rail ${
-                  installing
-                    ? "bg-cta animate-pulse motion-reduce:animate-none"
-                    : "bg-ok-text"
+                  appUpdateVersion
+                    ? installing
+                      ? "bg-cta animate-pulse motion-reduce:animate-none"
+                      : "bg-ok-text"
+                    : "bg-cta-pill-text"
                 }`}
               />
             )}
@@ -719,11 +744,8 @@ function RailLauncher({
           data-rail-launcher-compact="1"
           aria-haspopup="menu"
           aria-expanded={open}
-          aria-label={updateTip ?? "设置与工具"}
-          title={
-            updateTip ??
-            (activeToolItem ? `设置与工具 · ${activeToolItem.label}` : "设置与工具")
-          }
+          aria-label={launcherTip}
+          title={launcherTip}
           onClick={onToggle}
           className={`group/gear flex w-9 shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
             open || activeToolItem
@@ -742,14 +764,16 @@ function RailLauncher({
                   : "text-l2 group-hover/gear:text-l1"
               }
             />
-            {appUpdateVersion && (
+            {(appUpdateVersion || toolSummary.hasAny) && (
               <span
                 aria-hidden="true"
                 data-rail-update-dot
                 className={`absolute -right-0.5 -top-0.5 size-2 rounded-full border border-rail ${
-                  installing
-                    ? "bg-cta animate-pulse motion-reduce:animate-none"
-                    : "bg-ok-text"
+                  appUpdateVersion
+                    ? installing
+                      ? "bg-cta animate-pulse motion-reduce:animate-none"
+                      : "bg-ok-text"
+                    : "bg-cta-pill-text"
                 }`}
               />
             )}
@@ -775,7 +799,8 @@ function RailLauncher({
             data-rail-launcher
             aria-haspopup="menu"
             aria-expanded={open}
-            aria-label="设置与工具"
+            aria-label={launcherTip}
+            title={toolSummary.launcherSummary ? launcherTip : undefined}
             onClick={onToggle}
             className={`flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-left transition-colors ${
               open || activeToolItem
@@ -797,6 +822,13 @@ function RailLauncher({
                 </span>
               )}
             </span>
+            {!appUpdateVersion && toolSummary.hasAny && (
+              <span
+                aria-hidden="true"
+                data-rail-update-dot
+                className="size-1.5 shrink-0 rounded-full bg-cta-pill-text"
+              />
+            )}
             <ChevronUp
               size={13}
               strokeWidth={1.6}
@@ -931,11 +963,18 @@ function RailLauncher({
                 {resourceItems.map((n) => {
                   const active = page === n.id;
                   const shortcut = shortcutFor(n.id);
+                  const toolBadge =
+                    n.id === "profiles"
+                      ? toolSummary.profiles
+                      : n.id === "skills"
+                        ? toolSummary.skills
+                        : null;
                   return (
                     <button
                       key={n.id}
                       type="button"
                       role="menuitem"
+                      title={toolBadge?.title}
                       onClick={() => {
                         onClose();
                         onNavigate(n.id);
@@ -953,6 +992,11 @@ function RailLauncher({
                         className={`shrink-0 ${active ? "text-l1" : "text-l3"}`}
                       />
                       <span className="min-w-0 flex-1 truncate">{n.label}</span>
+                      {toolBadge && (
+                        <span className="shrink-0 rounded-full bg-cta-pill/65 px-1.5 py-0.5 text-micro font-medium tabular-nums text-cta-pill-text">
+                          {toolBadge.label}
+                        </span>
+                      )}
                       {active ? (
                         <Check
                           size={14}
@@ -1561,6 +1605,8 @@ function App() {
     railMenuRootRef.current
       ?.querySelector<HTMLElement>('[role="menuitem"]')
       ?.focus();
+    // 打开左下角菜单时静默同步一次 CLI / 内置技能更新小提示（后端带缓存，开销极低）
+    void useAppStore.getState().refreshToolUpdateBadges();
   }, [railMenuOpen, railMenuView]);
   useEffect(() => {
     if (!helpOpen && !railMenuOpen) return;
@@ -2307,6 +2353,8 @@ function App() {
     ]).then(() => {
       applyStartAction();
       setBootDataReady(true);
+      // 首屏就绪后静默探测 CLI / 内置技能更新，供左下角「设置与工具」面板显示小提示
+      void useAppStore.getState().refreshToolUpdateBadges();
     });
     // 依赖体检（git/node/安装渠道）：缺 git 时收件箱常驻「依赖」条目；失败静默不阻塞首屏
     useAppStore.getState().refreshDepCheck();

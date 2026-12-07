@@ -509,7 +509,10 @@ export default function TaskCardsSection({
     let stale = false;
     invoke<string[]>("check_builtin_skill_updates")
       .then((list) => {
-        if (!stale) setBuiltinUpdates(list);
+        if (!stale) {
+          setBuiltinUpdates(list);
+          useAppStore.getState().setBuiltinSkillUpdates(list);
+        }
       })
       .catch(() => {
         if (!stale) setBuiltinUpdates([]);
@@ -535,7 +538,11 @@ export default function TaskCardsSection({
         }
       }
       if (done.length > 0) {
-        setBuiltinUpdates((prev) => prev.filter((n) => !done.includes(n)));
+        setBuiltinUpdates((prev) => {
+          const next = prev.filter((n) => !done.includes(n));
+          useAppStore.getState().setBuiltinSkillUpdates(next);
+          return next;
+        });
         for (const n of done) skippedSkillUpdatesRef.current.delete(n);
         toast(`内置技能「${done.join("、")}」已备份并更新到最新版（已同步给各 Agent）`, "info");
       }
@@ -554,6 +561,7 @@ export default function TaskCardsSection({
   async function maybeSyncStepBuiltinSkills(step: { skills: string[] }, auto: boolean): Promise<void> {
     const latest = await invoke<string[]>("check_builtin_skill_updates").catch(() => builtinUpdates);
     setBuiltinUpdates(latest);
+    useAppStore.getState().setBuiltinSkillUpdates(latest);
     const outdated = step.skills.filter((s) => latest.includes(s));
     if (outdated.length === 0) return;
     if (auto) {

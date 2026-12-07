@@ -1573,9 +1573,13 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (!visible) return;
     invoke<string[]>("check_builtin_skill_updates")
-      .then(setBuiltinUpdates)
+      .then((names) => {
+        setBuiltinUpdates(names);
+        useAppStore.getState().setBuiltinSkillUpdates(names);
+      })
       .catch((reason) => {
         setBuiltinUpdates([]);
+        useAppStore.getState().setBuiltinSkillUpdates([]);
         setError(`检查内置技能更新失败：${String(reason)}`);
       });
   }, [visible]);
@@ -1587,7 +1591,11 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
     setBuiltinErrors((prev) => ({ ...prev, [name]: "" }));
     try {
       const synced = await invoke<string[]>("apply_builtin_skill_update", { name, expectedRevision });
-      setBuiltinUpdates((prev) => prev.filter((n) => n !== name));
+      setBuiltinUpdates((prev) => {
+        const next = prev.filter((n) => n !== name);
+        useAppStore.getState().setBuiltinSkillUpdates(next);
+        return next;
+      });
       const labels = synced.map((id) => AGENTS.find((a) => a.id === id)?.label ?? id);
       setNotice(
         `内置技能「${name}」已更新到最新版（原文件已备份）` +
@@ -1625,7 +1633,11 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
         failed[name] = String(e);
       }
     }
-    setBuiltinUpdates((prev) => prev.filter((n) => !done.includes(n)));
+    setBuiltinUpdates((prev) => {
+      const next = prev.filter((n) => !done.includes(n));
+      useAppStore.getState().setBuiltinSkillUpdates(next);
+      return next;
+    });
     setBuiltinErrors((prev) => ({ ...prev, ...failed }));
     const labels = [...synced].map((id) => AGENTS.find((a) => a.id === id)?.label ?? id);
     const failedCount = Object.keys(failed).length;
@@ -1887,14 +1899,24 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
     try {
       await invoke("apply_skill_update", { id: skill.id });
       setNotice(`技能「${skill.name}」已更新到 GitHub 最新版本`);
-      setUpdates((prev) => ({
-        ...prev,
-        [skill.id]: {
-          ...prev[skill.id],
-          updateAvailable: false,
-          message: "已是 GitHub 最新版本",
-        },
-      }));
+      setUpdates((prev) => {
+        const next = {
+          ...prev,
+          [skill.id]: {
+            ...prev[skill.id],
+            updateAvailable: false,
+            message: "已是 GitHub 最新版本",
+          },
+        };
+        useAppStore
+          .getState()
+          .setExternalSkillUpdates(
+            Object.values(next)
+              .filter((u) => u.updateAvailable)
+              .map((u) => skills.find((s) => s.id === u.id)?.name ?? u.id),
+          );
+        return next;
+      });
       setError(null);
       await refresh();
     } catch (e) {
@@ -1936,6 +1958,13 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
     try {
       const items = await invoke<SkillUpdateDto[]>("check_skill_updates");
       setUpdates(Object.fromEntries(items.map((item) => [item.id, item])));
+      useAppStore
+        .getState()
+        .setExternalSkillUpdates(
+          items
+            .filter((item) => item.updateAvailable)
+            .map((item) => skills.find((s) => s.id === item.id)?.name ?? item.id),
+        );
       setNotice(
         items.length ? "GitHub 技能更新检查完成" : "没有可检查的 GitHub 技能",
       );

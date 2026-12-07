@@ -79,7 +79,15 @@ import type {
 
 const RECENT_REPOS_CACHE_KEY = "ccode.recentRepos";
 /** 应用更新检查代数：后一次检查作废前一次的结果，避免慢请求盖住新结果 */
+export interface CliUpdateCheckItem {
+  id: string;
+  installed?: string | null;
+  latest?: string | null;
+  outdated: boolean;
+}
+
 let appUpdateCheckGen = 0;
+let toolUpdateCheckInFlight = false;
 
 function cachedRecentRepos(): RepoDto[] {
   try {
@@ -1119,6 +1127,17 @@ interface AppState {
   appUpdateCheckedAt: number | null;
   /** 启动时检查应用更新；开发模式跳过；失败写入 status 而不伪装成「已是最新」 */
   checkAppUpdate: () => Promise<void>;
+  /** 各家 CLI 最新版检查快照（连接页与左下角菜单共享，后端自带缓存） */
+  cliUpdateChecks: Record<string, CliUpdateCheckItem>;
+  setCliUpdateChecks: (items: readonly CliUpdateCheckItem[]) => void;
+  /** 本地有新版可升级的内置技能名列表 */
+  builtinSkillUpdates: string[];
+  setBuiltinSkillUpdates: (names: readonly string[]) => void;
+  /** 技能页检查到的 GitHub 外部技能更新名列表 */
+  externalSkillUpdates: string[];
+  setExternalSkillUpdates: (names: readonly string[]) => void;
+  /** 静默刷新左下角工具菜单的 CLI / 内置技能更新小提示（内置技能纯本地对比，CLI 复用后端缓存） */
+  refreshToolUpdateBadges: () => Promise<void>;
   loadAll: () => Promise<void>;
   connectionLoadError: string | null;
   /** 拉取全部 Agent 的会话元数据，返回最新列表供轮询比对 */
@@ -1707,6 +1726,44 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
       set({ appUpdateStatus: "error", appUpdateError: message });
+    }
+  },
+
+  cliUpdateChecks: {},
+  setCliUpdateChecks: (items) => {
+    const next = Object.fromEntries(items.map((item) => [item.id, item]));
+    set({ cliUpdateChecks: next });
+  },
+  builtinSkillUpdates: [],
+  setBuiltinSkillUpdates: (names) => {
+    const next = [...names];
+    const prev = get().builtinSkillUpdates;
+    if (prev.length === next.length && prev.every((v, i) => v === next[i])) return;
+    set({ builtinSkillUpdates: next });
+  },
+  externalSkillUpdates: [],
+  setExternalSkillUpdates: (names) => {
+    const next = [...names];
+    const prev = get().externalSkillUpdates;
+    if (prev.length === next.length && prev.every((v, i) => v === next[i])) return;
+    set({ externalSkillUpdates: next });
+  },
+  refreshToolUpdateBadges: async () => {
+    if (toolUpdateCheckInFlight) return;
+    toolUpdateCheckInFlight = true;
+    try {
+      const [builtinRes, cliRes] = await Promise.allSettled([
+        invoke<string[]>("check_builtin_skill_updates"),
+        invoke<CliUpdateCheckItem[]>("check_agent_updates", { force: false }),
+      ]);
+      if (builtinRes.status === "fulfilled") {
+        get().setBuiltinSkillUpdates(builtinRes.value);
+      }
+      if (cliRes.status === "fulfilled") {
+        get().setCliUpdateChecks(cliRes.value);
+      }
+    } finally {
+      toolUpdateCheckInFlight = false;
     }
   },
 

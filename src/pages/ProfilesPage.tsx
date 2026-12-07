@@ -136,6 +136,7 @@ import {
   agentHeaderUpdateState,
   agentNavUpdateState,
   checkSaysOutdated,
+  formatCliVersion,
 } from "../agent-update-ui";
 import UpdateProgressBar from "../components/UpdateProgressBar";
 import { installNotes } from "../agent-install-notes";
@@ -3769,6 +3770,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       });
       if (seq !== updateCheckSeqRef.current) return;
       setUpdateInfo(Object.fromEntries(list.map((i) => [i.id, i])));
+      useAppStore.getState().setCliUpdateChecks(list);
     } catch {
       /* 检查失败（网络等）不影响页面 */
     } finally {
@@ -4793,7 +4795,9 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
             {/* 按住上下拖调整 Agent 顺序；未安装且无连接的折叠进底部「未安装 CLI」，不抢主视野 */}
             <div data-agent-group-list className="flex flex-col gap-0.5">
               {primaryNavAgents.map((agent, navIndex) => {
-                const installed = !!agents.find((x) => x.id === agent.id)?.binaryPath;
+                const det = agents.find((x) => x.id === agent.id);
+                const installed = !!det?.binaryPath;
+                const cliVer = installed ? formatCliVersion(det?.version) : null;
                 const count = profiles.filter((p) => p.agent === agent.id && matchProfile(p)).length;
                 const conflictNotice = conflictNoticeFor(agent.id);
                 const conflicted = conflictNotice !== null;
@@ -4901,7 +4905,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       }
                       muted={!installed}
                       selected={activePane === agent.id}
-                      title={`${installed ? `${agent.label}：${count} 个连接；按住上下拖可调整顺序` : `${agent.label}（本机未安装）`}${caps[agent.id]?.tierNote ? `\n${caps[agent.id].tierNote}` : ""}`}
+                      title={`${installed ? `${agent.label}${cliVer ? ` ${cliVer}` : ""}：${count} 个连接；按住上下拖可调整顺序` : `${agent.label}（本机未安装）`}${caps[agent.id]?.tierNote ? `\n${caps[agent.id].tierNote}` : ""}`}
                       onClick={() => {
                         if (suppressHeaderClickRef.current) return;
                         selectPane(agent.id);
@@ -5110,6 +5114,17 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   >
                     {agent.label}
                   </h2>
+                  {det?.binaryPath && (() => {
+                    const cliVer = formatCliVersion(det.version);
+                    return cliVer ? (
+                      <span
+                        className="shrink-0 font-mono text-xs tabular-nums text-l4"
+                        title={`${agent.binary} ${det.version ?? ""}`.trim()}
+                      >
+                        {cliVer}
+                      </span>
+                    ) : null;
+                  })()}
                   {/* 组头不写连接数（2026-10-28 用户拍板去掉）：展开就看得见，常驻只添噪 */}
                   {/* 连接冲突提升为组头琥珀胶囊（v3.93；2026-11-24 分档）：只有存在默认目录官方号、且并非
                       「进程级可覆盖三家自己设的 API 全局默认」时才亮；点击弹层列出具体文件/变量 */}
