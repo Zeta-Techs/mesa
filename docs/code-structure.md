@@ -185,7 +185,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   对比几个（compare / pickMulti，最多 MAX_COMPARE，只在前端，按标签存 localStorage）：headerAction「对比几个 / 只用一个」，onEditImage 挑中结果回单个模型；
                              #   出图进度 ImageGenProgress（生成中每 2 秒读调用记录，inflightCalls 每条一根估算进度，耗时与连接页共用 ccode.imageGen.durations）
                              #   （tests/chat-image-gen-ui.test.ts）
-  components/ChatOutlineButton.tsx # 长对话问答快速跳转目录（2026-12-07）：提问 ≥ 4 轮时在聊天区右上角安静露出一枚「N 轮」按钮，点开列出编号提问、支持按关键词/轮号筛选并经 focusMessage 跨虚拟窗口精准跳转
+  components/ChatOutlineButton.tsx # 长对话右缘提问刻度轨与精简跳转目录（2026-12-07）：提问 ≥ 4 轮时在聊天区右缘浮出一排可独立点击的极细刻度，点击任一刻度直达对应轮次，悬停联动高亮并在左侧展开紧凑浮层（默认收起搜索栏按需点放大镜筛选、图标一键回最底）
   components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded；2026-12-07 补齐上下文开关、整条带回、升为主对话、按主会话持久化与划词预填）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问与 seedExcerpt 划词预填草稿
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「铺满 / 收起」；全关后安静显示「新建工作视图」
   components/RightPaneOverview.tsx # 运行页对话顶栏「工作概览」浮层（2026-12-01；2026-12-07 打通外部编辑器自动探测打开、.ccode/settings.toml 项目脚本一键跑/增删、Git 分支原地切换与新建）：零红点替代方案，不展开右栏即可扫览改动增删行、已开文件、监听端口、侧边对话、子 Agent 清单、对话后台任务与后台运行数并一步直达
