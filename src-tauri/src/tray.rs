@@ -105,6 +105,8 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
 
     let show = MenuItem::with_id(app, "show", "打开 Mesa", true, None::<&str>)
         .map_err(|e| e.to_string())?;
+    let capture = MenuItem::with_id(app, "screen-capture", "随手抓一屏进对话", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
     let quit =
         MenuItem::with_id(app, "quit", "退出 Mesa", true, None::<&str>).map_err(|e| e.to_string())?;
     let sep = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
@@ -119,7 +121,8 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
         None::<&str>,
     )
     .map_err(|e| e.to_string())?;
-    let mut items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = vec![Box::new(show), Box::new(pet)];
+    let mut items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> =
+        vec![Box::new(show), Box::new(capture), Box::new(pet)];
     let costs = month_costs();
     let rate = settings.rate_usd_cny.filter(|r| *r > 0.0).unwrap_or(7.2);
     let switchers = crate::dirs::home_dir()
@@ -287,6 +290,10 @@ fn open_connections(app: &AppHandle, agent: &str, profile_id: Option<String>) {
 fn handle_menu(app: &AppHandle, id: &str) {
     if id == "show" {
         show_main(app);
+        return;
+    }
+    if id == "screen-capture" {
+        crate::screen_capture::trigger_from_tray(app.clone());
         return;
     }
     if id == "desk-pet" {

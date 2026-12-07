@@ -73,6 +73,7 @@ import InboxPopover, {
 } from "./components/InboxPopover";
 import "./App.css";
 import { useAppStore, runInboxAction, visibleInboxItems } from "./store";
+import { useScreenCaptureStore, type ScreenCaptureDto } from "./screen-capture";
 import {
   APP_UPDATE_FOCUS_RECHECK_MS,
   APP_UPDATE_RECHECK_INTERVAL_MS,
@@ -1893,6 +1894,27 @@ function App() {
       useAppStore
         .getState()
         .setTrayGlobalReq({ agent: e.payload.agent, profileId: e.payload.profileId, token: Date.now() });
+    }).then((f) => {
+      if (cancelled) f();
+      else un = f;
+    });
+    return () => {
+      cancelled = true;
+      un?.();
+    };
+  }, [setPage]);
+
+  // 系统托盘「随手抓一屏进对话」完成事件：写入待认领抓屏并切到对话页让可见输入框接手
+  useEffect(() => {
+    let un: (() => void) | undefined;
+    let cancelled = false;
+    listen<ScreenCaptureDto>("mesa:screen-capture", (e) => {
+      const dto = e.payload;
+      if (!dto || dto.cancelled || !dto.path) return;
+      useScreenCaptureStore.getState().deliver(dto);
+      const st = useAppStore.getState();
+      if (st.page !== "terminal") setPage("terminal");
+      if (st.terminalRunInputs.length === 0) void openQuickChat();
     }).then((f) => {
       if (cancelled) f();
       else un = f;

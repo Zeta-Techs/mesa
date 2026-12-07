@@ -315,6 +315,8 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
                              #   usePhoneDropEvents（App 挂一次）里接，输入框只从 deliveries 取自己那份（防多监听器各改各的）；
                              #   starting 期间丢弃旧会话迟到的「已停止」事件；openForComposer：有已配对手机就直接开始接收不弹窗；
                              #   没有目标输入框时收到东西自动弹窗（onArrive 交 App 发系统通知）
+  screen-capture.ts          # 跨窗口「随手抓一屏」前端状态与来源标注（2026-12-07）：formatCaptureContextLine（拼前台应用名与窗口标题），
+                             #   useScreenCaptureStore 衔接 ChatComposer「＋ → 随手抓屏」、命令面板与系统托盘事件（tests/screen-capture.test.ts）
   components/ProjectFilePicker.tsx # 聊天输入框「＋ → 引用项目文件」弹层：list_recent_files 最近改过的在前、search_files 搜整个项目（只留文件）、
                              #   每次打开是列表（可换网格）、滚到看得见才画缩略图（file-thumb.ts）、点行多选、双击直接添加；添加 = ChatComposer addPathAttachments（同「文件或图片」）
   prompts.ts                 # 常用提示词纯逻辑（2026-10-30）：promptLabel（没名称拿正文首行）/ promptPreview / filterPrompts（名称前缀优先，/ 面板用）/
@@ -1681,6 +1683,9 @@ src-tauri/src/
                              # 50MB 上限 + 每次顺带清理 7 天前残留（机制约定见 conventions/terminal.md「输入侧」）；is_pasted_image（项目助手只收这里的图，2026-11-05）；
                              # 字节是请求体原样（tauri::ipc::Request，postMessage 退路收 JSON 数组）、扩展名在 x-image-ext 头，后台线程落盘；
                              # read_clipboard_files = 文件管理器复制文件的粘贴（mac NSPasteboard / win CF_HDROP / linux 空）
+  screen_capture.rs          # 跨窗口「随手抓一屏」进输入框（2026-12-07）：capture_screen_context 异步命令与托盘 trigger_from_tray；
+                             #   macOS 走 screencapture -i/-x + osascript 只读探测前台窗口，Windows 走 PowerShell System.Drawing；
+                             #   落盘复用 clipboard::paste_dir（paste-cap-*）与 7 天清理、PNG 魔数校验，测试态严禁触碰系统截屏 UI
   sessions.rs                # 会话浏览（2026-11-10 起 SessionMetaDto 拍平带 SessionStepMeta：stepIndex 按档案卡步骤顺序 apply_step_index、；session_image_bytes（Codex 会话里内嵌图片累计字节，按文件大小与修改时间缓存）
                              #   stepRole / laneNo / laneDone 由 runs::apply_step_runs 照 Run 复用键认；titleByUser = title_source=user）：十 agent 会话扫描/解析（Codex .zst、OpenCode SQLite/JSON、Antigravity CLI transcript_full.jsonl + 只读 conversation_summaries.db）、session_meta、pin 快照、
                              # 各家会话根目录唯一入口 SessionRoots（配置根经 agent_specs::agent_config_root_with 认搬迁变量，

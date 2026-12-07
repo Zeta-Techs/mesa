@@ -9,11 +9,15 @@ const MAX_IMAGE_BYTES: usize = 50 * 1024 * 1024;
 /// 粘贴图片保留 7 天
 const PASTE_TTL_SECS: i64 = 7 * 24 * 3600;
 
-fn paste_dir() -> Result<PathBuf, String> {
+pub(crate) fn paste_dir() -> Result<PathBuf, String> {
     Ok(crate::dirs::config_dir()
         .ok_or("无法确定平台配置目录")?
         .join("ccode")
         .join("tmp"))
+}
+
+pub(crate) fn cleanup_old_pastes(dir: &std::path::Path) {
+    cleanup_old(dir, PASTE_TTL_SECS);
 }
 
 /// 是不是 Mesa 自己存下的粘贴图：在粘贴目录里、是文件、扩展名是图片。项目助手只把这种图交给 AI，不收任意路径

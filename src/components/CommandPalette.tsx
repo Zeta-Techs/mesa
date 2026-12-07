@@ -18,6 +18,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Scan,
   Search,
   ShieldAlert,
   SlidersHorizontal,
@@ -29,6 +30,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../store";
 import { usePhoneDropStore } from "../phone-drop-store";
+import { useScreenCaptureStore } from "../screen-capture";
 import { openOnboardingGuide } from "./OnboardingGuide";
 import { filterCommands, matchedKeyword, type PaletteCommand } from "../command-palette";
 import { DEFAULT_THEME_ID, THEMES } from "../themes";
@@ -369,6 +371,28 @@ export default function CommandPalette({
             },
             icon: icon(FolderOpen),
             run: openAddExistingFolder,
+          },
+          {
+            cmd: {
+              id: "screen-capture",
+              title: "随手抓一屏进对话",
+              group: "快速操作",
+              keywords: ["capture", "screenshot", "screen", "抓屏", "截屏", "截图", "屏幕", "zhuaping", "jieping"],
+            },
+            icon: icon(Scan),
+            run: () => {
+              void useScreenCaptureStore
+                .getState()
+                .triggerCapture({ mode: "interactive", hideSelf: true })
+                .then((dto) => {
+                  if (!dto || dto.cancelled || !dto.path) return;
+                  useScreenCaptureStore.getState().deliver(dto);
+                  const st = useAppStore.getState();
+                  if (st.page !== "terminal") st.setPage("terminal");
+                  if (st.terminalRunInputs.length === 0) onQuickChat();
+                })
+                .catch((err) => toast(`随手抓屏失败：${String(err)}`, "warning"));
+            },
           },
           {
             cmd: {

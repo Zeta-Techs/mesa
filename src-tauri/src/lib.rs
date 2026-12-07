@@ -194,6 +194,7 @@ mod official_accounts;
 mod official_quota;
 mod official_cli;
 mod official_login;
+mod screen_capture;
 mod task_review;
 mod tray;
 mod ui_zoom;
@@ -782,6 +783,7 @@ pub fn run() {
             pty::pty_kill,
             pty::terminal_link_target,
             clipboard::save_clipboard_image,
+            screen_capture::capture_screen_context,
             clipboard::read_clipboard_files,
             terminal_replay::save_terminal_replay,
             terminal_replay::load_terminal_replay,

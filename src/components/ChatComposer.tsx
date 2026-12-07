@@ -11,6 +11,7 @@ import {
   MessageSquareText,
   Paperclip,
   Plus,
+  Scan,
   Smartphone,
   Square,
   TriangleAlert,
@@ -40,6 +41,7 @@ import InsertMenuItems from "./InsertMenuItems";
 import ImageModelMark from "./ImageModelMark";
 import { usePhoneDropStore } from "../phone-drop-store";
 import type { PhoneItem } from "../phone-drop";
+import { formatCaptureContextLine, useScreenCaptureStore } from "../screen-capture";
 import ChatImageStage, { MarkupLayer } from "./ChatImageStage";
 import { appendMarkRef, exportMarkup, nextMarkNumber, type Markup } from "../image-markup";
 import { attachmentLines, composerImageKind, isInspectionImage, schematicSourceOf } from "../chat-image";
@@ -224,6 +226,8 @@ function AddMenu({
   canMention,
   onInsert,
   onPickFiles,
+  onScreenCapture,
+  capturingScreen = false,
   onMention,
   onPhone,
   prompts,
@@ -240,6 +244,9 @@ function AddMenu({
   canMention: boolean;
   onInsert: (text: string) => void;
   onPickFiles: () => void;
+  /** 「随手抓屏」：收起窗口框选屏幕/应用窗口，截图与窗口来源一起附进输入框 */
+  onScreenCapture: () => void;
+  capturingScreen?: boolean;
   onMention: () => void;
   /** 「从手机添加」：扫码传照片 / 文件 / 一句话，收到的直接附到这个输入框 */
   onPhone: () => void;
@@ -296,6 +303,21 @@ function AddMenu({
                 <Paperclip size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
                 文件或图片
                 <span className="ml-auto text-micro text-l4">也可以拖进来、粘贴</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                className={row}
+                disabled={capturingScreen}
+                onClick={() => {
+                  setOpen(false);
+                  onScreenCapture();
+                }}
+              >
+                <Scan size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                {capturingScreen ? "正在抓屏…" : "随手抓屏"}
+                <span className="ml-auto text-micro text-l4">框选区域或点选窗口</span>
               </button>
             </li>
             <li>
@@ -733,6 +755,42 @@ export default function ChatComposer({
     // 有已配对的手机：直接开始接收，不弹窗；没有：弹窗扫码配对
     usePhoneDropStore.getState().openForComposer({ composerId, cwd: cwd ?? null });
   }
+
+  // ---- 跨窗口「随手抓一屏」：直接点击或从系统托盘 / 命令面板送来 ----
+  const capturingScreen = useScreenCaptureStore((s) => s.capturing);
+  const pendingScreenCapture = useScreenCaptureStore((s) => s.pending);
+  function applyScreenCapture(path: string, contextLine: string | null) {
+    addPathAttachments([path]);
+    if (contextLine) {
+      setValue((cur) => (cur ? `${cur}\n${contextLine}\n` : `${contextLine}\n`));
+    }
+    setError(null);
+    requestAnimationFrame(() => {
+      const el = ref.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+  }
+  async function handleScreenCapture() {
+    try {
+      const dto = await useScreenCaptureStore.getState().triggerCapture({ mode: "interactive", hideSelf: true });
+      if (!dto || dto.cancelled || !dto.path) return;
+      applyScreenCapture(dto.path, formatCaptureContextLine(dto));
+    } catch (reason) {
+      setError(`随手抓屏失败：${String(reason)}`);
+    }
+  }
+  useEffect(() => {
+    if (!pendingScreenCapture || disabled) return;
+    const el = ref.current;
+    // 只有当前屏幕上真正可见的输入框才认领托盘/命令面板送来的截屏，避免被后台隐藏标签抢走
+    if (!el || el.offsetParent === null) return;
+    const claimed = useScreenCaptureStore.getState().consume();
+    if (!claimed) return;
+    applyScreenCapture(claimed.path, claimed.contextLine);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingScreenCapture, disabled]);
 
   /** 已在附件里的图片补缩略图：走白名单读图（粘贴区 / 手机暂存区 / 工作目录）；HEIC 等读不了的保持文件名卡 */
   function loadThumb(path: string) {
@@ -1702,6 +1760,8 @@ export default function ChatComposer({
               canMention={Boolean(cwd)}
               onInsert={insertResourceText}
               onPickFiles={() => void pickFiles()}
+              onScreenCapture={() => void handleScreenCapture()}
+              capturingScreen={capturingScreen}
               onMention={() => setProjectPickOpen(true)}
               onPhone={openPhoneDrop}
               prompts={prompts}
