@@ -4,6 +4,7 @@
 //! 工作区/仓库根内、终端标签 cwd 根内（前端 hint，风格同 read_file_preview 的 root 约束）、
 //! Ccode 自管的剪贴板图片目录（<config>/ccode/tmp/paste-*，clipboard.rs 写入侧白名单），
 //! 以及上述各根 artifacts.yaml 提货单中登记产物的精确路径（P4：登记产物可位于根之外），
+//! Antigravity 会话的 `brain/` 子目录（存放对话附件截图与产物图，严禁放行上层配置/凭证目录），
 //! 和用户本次运行里拖进窗口 / 在附件选择器里选的文件（attach_grants.rs，精确路径）。
 //! 目标路径 canonicalize 后再判定，堵符号链接绕过。
 
@@ -71,6 +72,16 @@ pub(crate) fn whitelisted_target(path: &str, cwd_hint: Option<&str>) -> Result<P
     Ok(target)
 }
 
+/// 枚举所有候选 Antigravity 数据根的 `brain/` 子目录（已规范化）：
+/// 只放行 `brain/`（存放 `.user_uploaded/` 聊天截图、生成图与附件），
+/// 同级上层的 `settings.json`、凭证与 `conversation_summaries.db` 一概隔绝在外。
+fn agy_brain_roots_from(primary_agy_root: &Path) -> Vec<PathBuf> {
+    crate::sessions::agy_data_roots(primary_agy_root)
+        .into_iter()
+        .filter_map(|info| canon(&info.root.join("brain")))
+        .collect()
+}
+
 /// 白名单收集：任一来源失败静默跳过（宁缺勿滥，绝不因 db 读不到而整体放行）
 fn collect_whitelist(cwd_hint: Option<&str>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut roots: Vec<PathBuf> = Vec::new();
@@ -117,6 +128,12 @@ fn collect_whitelist(cwd_hint: Option<&str>) -> (Vec<PathBuf>, Vec<PathBuf>) {
                 .into_iter()
                 .filter_map(|p| canon(&p)),
         );
+    }
+    // Antigravity（桌面客户端与 CLI）会话的 brain/ 子目录：让对话里上传的截图（.user_uploaded/）
+    // 与生成产物图能在 Mesa 内嵌展示；严格限定 brain/ 子目录，绝不放行上层配置与凭证目录
+    #[cfg(not(test))]
+    if let Some(primary) = crate::agent_specs::agent_config_root("agy") {
+        roots.extend(agy_brain_roots_from(&primary));
     }
     (roots, resources)
 }
@@ -430,6 +447,39 @@ mod tests {
         drop(file);
         let err = read_docx_sync(f.to_str().unwrap(), Some(dir.to_str().unwrap())).unwrap_err();
         assert!(err.contains("50 MB"), "{err}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn agy_brain_roots_allow_uploads_and_block_sibling_config() {
+        let dir = tmpdir("agy-brain");
+        let cli_root = dir.join(".gemini/antigravity-cli");
+        let desktop_root = dir.join(".gemini/antigravity");
+        let desk_upload = desktop_root.join("brain/conv-1/.user_uploaded/shot.png");
+        let cli_artifact = cli_root.join("brain/conv-2/chart.png");
+        let sibling_secret = desktop_root.join("secret.png");
+        fs::create_dir_all(desk_upload.parent().unwrap()).unwrap();
+        fs::create_dir_all(cli_artifact.parent().unwrap()).unwrap();
+        fs::write(&desk_upload, b"\x89PNG\r\n\x1a\nfake").unwrap();
+        fs::write(&cli_artifact, b"\x89PNG\r\n\x1a\nfake").unwrap();
+        fs::write(&sibling_secret, b"\x89PNG\r\n\x1a\nsecret").unwrap();
+
+        let roots = agy_brain_roots_from(&cli_root);
+        assert!(path_allowed(&desk_upload.canonicalize().unwrap(), &roots, &[]));
+        assert!(path_allowed(&cli_artifact.canonicalize().unwrap(), &roots, &[]));
+        assert!(
+            !path_allowed(&sibling_secret.canonicalize().unwrap(), &roots, &[]),
+            "brain 之外的同根文件绝不可被白名单放行"
+        );
+        #[cfg(unix)]
+        {
+            let escape_link = desktop_root.join("brain/conv-1/escape.png");
+            std::os::unix::fs::symlink(&sibling_secret, &escape_link).unwrap();
+            assert!(
+                !path_allowed(&escape_link.canonicalize().unwrap(), &roots, &[]),
+                "指向 brain 之外的符号链接规范化后必须被拒绝"
+            );
+        }
         fs::remove_dir_all(&dir).ok();
     }
 }
