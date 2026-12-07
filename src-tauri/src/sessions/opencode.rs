@@ -313,11 +313,34 @@ pub(super) fn opencode_scan_db(db_path: &Path) -> Vec<SessionMetaDto> {
     out
 }
 
-/// part.data → 块：text / reasoning→thinking / tool→tool_use(+tool_result)；
-/// step-start/finish、file、snapshot、agent、retry、subtask、compaction 等一律跳过
+/// 从 OpenCode `type == "file"` 的图片 part 还原本地路径（`file://` 直接解码，`data:image/...` 按需落盘缓存）
+fn opencode_part_image_path(data: &Value) -> Option<String> {
+    if get_str(data, "type") != Some("file") {
+        return None;
+    }
+    let mime = get_str(data, "mime").or_else(|| get_str(data, "media_type"));
+    let url = get_str(data, "url")?;
+    let is_image = mime.is_some_and(|m| m.trim().to_ascii_lowercase().starts_with("image/"))
+        || (url.len() > 11 && url[..11].eq_ignore_ascii_case("data:image/"));
+    if !is_image {
+        return None;
+    }
+    if url.starts_with("file://") {
+        return agy_file_uri_to_path(url);
+    }
+    crate::clipboard::materialize_inline_image(mime, url)
+}
+
+/// part.data → 块：text / reasoning→thinking / tool→tool_use(+tool_result) / 图片 file→路径文本；
+/// step-start/finish、非图 file、snapshot、agent、retry、subtask、compaction 等跳过
 pub(super) fn opencode_part_blocks(data: &Value) -> Vec<BlockDto> {
     let mut blocks = Vec::new();
     match get_str(data, "type") {
+        Some("file") => {
+            if let Some(path) = opencode_part_image_path(data) {
+                blocks.push(text_block(path));
+            }
+        }
         Some("text") => {
             if let Some(t) = get_str(data, "text") {
                 if !t.trim().is_empty() {
@@ -417,7 +440,12 @@ pub(super) fn opencode_message(
         .map(opencode_ms_to_iso);
     match get_str(data, "role") {
         Some("user") => {
-            let text = opencode_user_text(data, &parts)?;
+            let body = opencode_user_text(data, &parts);
+            let images: Vec<String> = parts
+                .iter()
+                .filter_map(|p| opencode_part_image_path(p))
+                .collect();
+            let text = merge_inline_image_paths(body, images)?;
             Some(ChatMessageDto {
                 role: "user".into(),
                 blocks: vec![text_block(text)],

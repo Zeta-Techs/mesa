@@ -483,10 +483,43 @@ pub(super) fn restore_claude_image_paths(msg: &mut ChatMessageDto, sources: &[St
     block.text = if body.is_empty() { paths } else { format!("{body}\n{paths}") };
 }
 
+struct PendingClaudeImages {
+    msg_idx: usize,
+    prompt_id: Option<String>,
+    inline: Vec<(Option<String>, String)>,
+}
+
+/// 当 Claude 用户消息带有内嵌 base64 图片却没有随后的 `[Image: source: ...]` 来源行时
+/// （如外部终端/Claude 桌面版直接 `Cmd+V` 贴剪贴板截图），按内容哈希还原为缓存图路径。
+fn flush_pending_claude_images(
+    msgs: &mut Vec<ChatMessageDto>,
+    pending: Option<PendingClaudeImages>,
+) {
+    let Some(p) = pending else {
+        return;
+    };
+    let resolved: Vec<String> = p
+        .inline
+        .iter()
+        .filter_map(|(mime, data)| {
+            crate::clipboard::materialize_inline_image(mime.as_deref(), data)
+        })
+        .collect();
+    if let Some(msg) = msgs.get_mut(p.msg_idx) {
+        if !resolved.is_empty() {
+            restore_claude_image_paths(msg, &resolved);
+        }
+        // 纯图片消息若既无文字又没解出合法图片（例如坏数据），撤掉空壳气泡
+        if msg.blocks.is_empty() && p.msg_idx + 1 == msgs.len() {
+            msgs.pop();
+        }
+    }
+}
+
 pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
     let mut msgs = Vec::new();
-    // 最近一条带图片附件的用户消息：（在 msgs 里的下标，promptId）——等它的 `[Image: source:]` 来源行
-    let mut awaiting_sources: Option<(usize, Option<String>)> = None;
+    // 最近一条带图片附件的用户消息：等紧随其后的 `[Image: source:]` 来源行；若无则落盘内嵌 base64
+    let mut awaiting_sources: Option<PendingClaudeImages> = None;
     for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue; // 末行截断等坏行直接跳过
@@ -495,20 +528,45 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
             continue; // 子 agent 支线消息不进主对话
         }
         if v.get("isMeta").and_then(|x| x.as_bool()) == Some(true) {
-            if let (Some((idx, prompt)), Some(sources)) = (&awaiting_sources, claude_image_sources(&v)) {
-                let same_prompt = match (prompt.as_deref(), get_str(&v, "promptId")) {
-                    (Some(a), Some(b)) => a == b,
-                    _ => true,
-                };
-                if same_prompt {
-                    if let Some(msg) = msgs.get_mut(*idx) {
-                        restore_claude_image_paths(msg, &sources);
+            if let Some(sources) = claude_image_sources(&v) {
+                let same_prompt = awaiting_sources.as_ref().is_some_and(|p| {
+                    match (p.prompt_id.as_deref(), get_str(&v, "promptId")) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => true,
                     }
-                    awaiting_sources = None;
+                });
+                if same_prompt {
+                    if let Some(pending) = awaiting_sources.take() {
+                        // 原路径在白名单内且仍存在时优先用原路径；否则（如重启后桌面图或已删）用内嵌 base64 复活
+                        let merged: Vec<String> = sources
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, src)| {
+                                if crate::pdf::is_whitelisted_existing_file(&src) {
+                                    src
+                                } else {
+                                    pending
+                                        .inline
+                                        .get(i)
+                                        .and_then(|(m, d)| {
+                                            crate::clipboard::materialize_inline_image(
+                                                m.as_deref(),
+                                                d,
+                                            )
+                                        })
+                                        .unwrap_or(src)
+                                }
+                            })
+                            .collect();
+                        if let Some(msg) = msgs.get_mut(pending.msg_idx) {
+                            restore_claude_image_paths(msg, &merged);
+                        }
+                    }
                 }
             }
             continue;
         }
+        flush_pending_claude_images(&mut msgs, awaiting_sources.take());
         let ts = get_str(&v, "timestamp").map(String::from);
         match get_str(&v, "type") {
             Some("user") => {
@@ -524,6 +582,7 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
                     Value::String(s) => push_claude_user_string(&mut msgs, s, ts, get_str(&v, "uuid").map(String::from)),
                     Value::Array(arr) => {
                         let mut blocks = Vec::new();
+                        let mut inline_images: Vec<(Option<String>, String)> = Vec::new();
                         for b in arr {
                             match get_str(b, "type") {
                                 Some("text") => {
@@ -532,6 +591,18 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
                                         // （2026-10-26 审查：分叉提示显示在了用户气泡里）
                                         if !is_claude_interrupt_marker(t) && !t.trim_start().starts_with("<system-reminder>") {
                                             blocks.push(text_block(t.to_string()));
+                                        }
+                                    }
+                                }
+                                Some("image") => {
+                                    if let Some(src) = b.get("source") {
+                                        if get_str(src, "type") == Some("base64") {
+                                            if let Some(data) = get_str(src, "data") {
+                                                inline_images.push((
+                                                    get_str(src, "media_type").map(String::from),
+                                                    data.to_string(),
+                                                ));
+                                            }
                                         }
                                     }
                                 }
@@ -545,15 +616,19 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
                                 _ => {}
                             }
                         }
-                        if blocks.is_empty() {
+                        let has_image_block = arr.iter().any(|b| get_str(b, "type") == Some("image"));
+                        if blocks.is_empty() && inline_images.is_empty() {
                             continue;
                         }
-                        if blocks.iter().all(|b| b.kind == "tool_result") {
+                        if !blocks.is_empty() && blocks.iter().all(|b| b.kind == "tool_result") {
                             push_tool_result(&mut msgs, blocks, ts);
                         } else {
-                            if arr.iter().any(|b| get_str(b, "type") == Some("image")) {
-                                awaiting_sources =
-                                    Some((msgs.len(), get_str(&v, "promptId").map(String::from)));
+                            if has_image_block {
+                                awaiting_sources = Some(PendingClaudeImages {
+                                    msg_idx: msgs.len(),
+                                    prompt_id: get_str(&v, "promptId").map(String::from),
+                                    inline: inline_images,
+                                });
                             }
                             msgs.push(ChatMessageDto {
                                 role: "user".into(),
@@ -651,5 +726,6 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
             _ => {} // summary / ai-title / file-history-snapshot 等非对话类型
         }
     }
+    flush_pending_claude_images(&mut msgs, awaiting_sources.take());
     msgs
 }

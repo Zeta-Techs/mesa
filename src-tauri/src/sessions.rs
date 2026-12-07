@@ -296,6 +296,86 @@ fn text_block(text: String) -> BlockDto {
     }
 }
 
+/// 判断一行文本是否为本地图片路径（与前端 `chat-image.ts imagePathFromLine` 同口径，用于内嵌图去重与失效路径替换）
+fn line_local_image_path(line: &str) -> Option<&str> {
+    let t = line.trim();
+    if t.is_empty() || t.contains("://") {
+        return None;
+    }
+    let unquoted = if t.len() > 1
+        && ((t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"')))
+    {
+        &t[1..t.len() - 1]
+    } else {
+        t
+    };
+    let lower = unquoted.to_ascii_lowercase();
+    let ext_ok = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]
+        .iter()
+        .any(|e| lower.ends_with(e));
+    if !ext_ok {
+        return None;
+    }
+    let has_sep = unquoted.contains('/') || unquoted.contains('\\');
+    let is_abs = unquoted.starts_with('/')
+        || unquoted.starts_with('~')
+        || (unquoted.len() >= 3
+            && unquoted.as_bytes()[0].is_ascii_alphabetic()
+            && unquoted.as_bytes()[1] == b':'
+            && matches!(unquoted.as_bytes()[2], b'/' | b'\\'));
+    (has_sep || is_abs).then_some(unquoted)
+}
+
+/// 将从会话内嵌 base64 还原出来的图片路径与正文合并：
+/// - 正文里已有足够数量可读的本地图片路径时不再重复追加（防同图出现两张）
+/// - 若正文里有已失效或白名单外的旧图片路径行，由还原出的有效内嵌图顶替（避免同时出失败卡片）
+fn merge_inline_image_paths(body: Option<String>, inline_paths: Vec<String>) -> Option<String> {
+    if inline_paths.is_empty() {
+        return body;
+    }
+    let Some(text) = body.filter(|b| !b.trim().is_empty()) else {
+        return Some(inline_paths.join("\n"));
+    };
+    let mut readable_count = 0usize;
+    let mut existing_lines: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        if let Some(p) = line_local_image_path(line) {
+            existing_lines.push(p);
+            if crate::pdf::is_whitelisted_existing_file(p) {
+                readable_count += 1;
+            }
+        }
+    }
+    if readable_count >= inline_paths.len() {
+        return Some(text);
+    }
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|line| match line_local_image_path(line) {
+            Some(p) => crate::pdf::is_whitelisted_existing_file(p),
+            None => true,
+        })
+        .collect();
+    let kept_body = kept.join("\n").trim().to_string();
+    let mut extra: Vec<&str> = Vec::new();
+    for p in &inline_paths {
+        if !existing_lines.iter().any(|e| *e == p.as_str())
+            && !extra.iter().any(|e| *e == p.as_str())
+        {
+            extra.push(p.as_str());
+        }
+    }
+    if extra.is_empty() {
+        return (!kept_body.is_empty()).then_some(kept_body);
+    }
+    let joined = extra.join("\n");
+    if kept_body.is_empty() {
+        Some(joined)
+    } else {
+        Some(format!("{kept_body}\n{joined}"))
+    }
+}
+
 fn default_session_source() -> String {
     "cli".into()
 }

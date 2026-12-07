@@ -215,6 +215,71 @@ pub(super) fn codex_file_meta(
     ))
 }
 
+/// 回放用正文提取：除 `input_text` / `output_text` 外，按需还原 `input_image` / `output_image`
+/// 的内嵌 `data:image/...;base64,...` 为缓存路径并防重合并（`codex_message_text` 仅取纯文本供扫描标题）
+fn codex_message_content(p: &Value) -> Option<String> {
+    if get_str(p, "type") != Some("message") {
+        return None;
+    }
+    let parts = p.get("content")?.as_array()?;
+    let body = codex_message_text(p);
+    let inline_paths: Vec<String> = parts
+        .iter()
+        .filter_map(|c| match get_str(c, "type") {
+            Some("input_image") | Some("output_image") | Some("image") => {
+                let raw = get_str(c, "image_url")
+                    .or_else(|| c.get("image_url").and_then(|u| get_str(u, "url")))
+                    .or_else(|| get_str(c, "url"))
+                    .or_else(|| get_str(c, "data"))?;
+                let mime = get_str(c, "mime_type").or_else(|| get_str(c, "media_type"));
+                crate::clipboard::materialize_inline_image(mime, raw)
+            }
+            _ => None,
+        })
+        .collect();
+    merge_inline_image_paths(body, inline_paths)
+}
+
+/// Codex 工具返回若为含 `input_image` 的数组，把里面的内嵌 base64 还原成路径行，避免把几 MB base64 乱码塞进 tool_result
+fn codex_tool_output_text(output: Option<&Value>) -> String {
+    if let Some(Value::Array(arr)) = output {
+        let has_img = arr
+            .iter()
+            .any(|item| matches!(get_str(item, "type"), Some("input_image" | "output_image" | "image")));
+        if has_img {
+            let mut lines = Vec::new();
+            for item in arr {
+                match get_str(item, "type") {
+                    Some("input_image") | Some("output_image") | Some("image") => {
+                        let raw = get_str(item, "image_url")
+                            .or_else(|| item.get("image_url").and_then(|u| get_str(u, "url")))
+                            .or_else(|| get_str(item, "url"))
+                            .or_else(|| get_str(item, "data"));
+                        if let Some(path) = raw.and_then(|r| {
+                            crate::clipboard::materialize_inline_image(
+                                get_str(item, "mime_type"),
+                                r,
+                            )
+                        }) {
+                            lines.push(path);
+                        }
+                    }
+                    _ => {
+                        let t = get_str(item, "text")
+                            .map(str::to_string)
+                            .unwrap_or_else(|| stringify_payload(Some(item)));
+                        if !t.trim().is_empty() {
+                            lines.push(t);
+                        }
+                    }
+                }
+            }
+            return lines.join("\n");
+        }
+    }
+    stringify_payload(output)
+}
+
 pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
     let mut msgs = Vec::new();
     let mut legacy = Vec::new();
@@ -236,7 +301,7 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                         if role != "user" && role != "assistant" {
                             continue; // developer/system 指令不进对话视图
                         }
-                        if let Some(text) = codex_message_text(p) {
+                        if let Some(text) = codex_message_content(p) {
                             if role == "user" && is_injected_context_message(&text) {
                                 continue;
                             }
@@ -288,7 +353,7 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                         }
                     }
                     Some("function_call_output") | Some("custom_tool_call_output") => {
-                        let text = stringify_payload(p.get("output"));
+                        let text = codex_tool_output_text(p.get("output"));
                         push_tool_result(
                             &mut msgs,
                             vec![BlockDto {

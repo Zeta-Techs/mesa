@@ -41,6 +41,13 @@ pub(super) fn qwen_parts_blocks(msg: &Value) -> Vec<BlockDto> {
                 is_error: false,
                 call_id: get_str(fr, "id").map(String::from),
             });
+        } else if let Some(inline) = p.get("inlineData").or_else(|| p.get("inline_data")) {
+            if let Some(data) = get_str(inline, "data") {
+                let mime = get_str(inline, "mimeType").or_else(|| get_str(inline, "mime_type"));
+                if let Some(path) = crate::clipboard::materialize_inline_image(mime, data) {
+                    blocks.push(text_block(path));
+                }
+            }
         } else if let Some(t) = get_str(p, "text") {
             let kind = if p.get("thought").and_then(|x| x.as_bool()) == Some(true) {
                 "thinking"

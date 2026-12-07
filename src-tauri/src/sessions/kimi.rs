@@ -30,6 +30,28 @@ pub(super) fn kimi_content_text(c: &Value) -> Option<String> {
     }
 }
 
+fn kimi_part_image_path(p: &Value) -> Option<String> {
+    match get_str(p, "type") {
+        Some("image_url") | Some("image") => {
+            let raw = p
+                .get("image_url")
+                .and_then(|u| get_str(u, "url").or_else(|| u.as_str()))
+                .or_else(|| get_str(p, "url"))
+                .or_else(|| get_str(p, "data"))?;
+            let mime = get_str(p, "mime_type").or_else(|| get_str(p, "media_type"));
+            crate::clipboard::materialize_inline_image(mime, raw)
+        }
+        _ => None,
+    }
+}
+
+fn kimi_content_images(c: &Value) -> Vec<String> {
+    match c {
+        Value::Array(arr) => arr.iter().filter_map(kimi_part_image_path).collect(),
+        _ => Vec::new(),
+    }
+}
+
 pub(super) fn kimi_content_blocks(c: &Value) -> Vec<BlockDto> {
     let mut blocks = Vec::new();
     match c {
@@ -53,7 +75,9 @@ pub(super) fn kimi_content_blocks(c: &Value) -> Vec<BlockDto> {
                         }
                     }
                     _ => {
-                        if let Some(t) = get_str(p, "text") {
+                        if let Some(path) = kimi_part_image_path(p) {
+                            blocks.push(text_block(path));
+                        } else if let Some(t) = get_str(p, "text") {
                             blocks.push(text_block(t.to_string()));
                         }
                     }
@@ -207,7 +231,9 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
                 if v.get("origin").and_then(|o| get_str(o, "kind")) != Some("user") {
                     continue; // slash 命令等非用户来源不进对话
                 }
-                if let Some(text) = v.get("input").and_then(kimi_content_text) {
+                let body = v.get("input").and_then(kimi_content_text);
+                let images = v.get("input").map(kimi_content_images).unwrap_or_default();
+                if let Some(text) = merge_inline_image_paths(body, images) {
                     msgs.push(ChatMessageDto {
                         role: "user".into(),
                         blocks: vec![text_block(text.clone())],
@@ -252,7 +278,9 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
                                 }
                             }
                             _ => {
-                                if let Some(t) = get_str(p, "text") {
+                                if let Some(path) = kimi_part_image_path(p) {
+                                    msgs[i].blocks.push(text_block(path));
+                                } else if let Some(t) = get_str(p, "text") {
                                     msgs[i].blocks.push(text_block(t.to_string()));
                                 }
                             }

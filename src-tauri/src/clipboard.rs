@@ -8,6 +8,10 @@ use std::path::PathBuf;
 const MAX_IMAGE_BYTES: usize = 50 * 1024 * 1024;
 /// 粘贴图片保留 7 天
 const PASTE_TTL_SECS: i64 = 7 * 24 * 3600;
+/// 会话内嵌图片按需还原缓存保留 14 天（删后重看老对话会自动幂等重建）
+const SESSION_IMG_TTL_SECS: i64 = 14 * 24 * 3600;
+/// 会话内嵌图片 base64 字符长度硬上限（对应约 20MB 原始字节，与 reader::IMAGE_CAP 对齐）
+const SESSION_IMG_MAX_B64: usize = 28 * 1024 * 1024;
 
 pub(crate) fn paste_dir() -> Result<PathBuf, String> {
     Ok(crate::dirs::config_dir()
@@ -18,6 +22,7 @@ pub(crate) fn paste_dir() -> Result<PathBuf, String> {
 
 pub(crate) fn cleanup_old_pastes(dir: &std::path::Path) {
     cleanup_old(dir, PASTE_TTL_SECS);
+    cleanup_old_with_prefix(&dir.join("session-img"), "session-img-", SESSION_IMG_TTL_SECS);
 }
 
 /// 是不是 Mesa 自己存下的粘贴图：在粘贴目录里、是文件、扩展名是图片。项目助手只把这种图交给 AI，不收任意路径
@@ -60,13 +65,28 @@ fn sniff_ext(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// paste-* 且 mtime 早于截止时刻才算残留（其它文件绝不碰）
+/// `<prefix>*` 且 mtime 早于截止时刻才算残留（其它文件绝不碰）
+fn is_expired_with_prefix(
+    name: &str,
+    prefix: &str,
+    mtime_secs: i64,
+    now_secs: i64,
+    ttl_secs: i64,
+) -> bool {
+    name.starts_with(prefix) && mtime_secs < now_secs - ttl_secs
+}
+
+#[cfg(test)]
 fn is_expired_paste(name: &str, mtime_secs: i64, now_secs: i64, ttl_secs: i64) -> bool {
-    name.starts_with("paste-") && mtime_secs < now_secs - ttl_secs
+    is_expired_with_prefix(name, "paste-", mtime_secs, now_secs, ttl_secs)
 }
 
 /// 清理 dir 下的过期粘贴图片（失败静默：清理是顺带动作，不挡主流程）
 fn cleanup_old(dir: &std::path::Path, ttl_secs: i64) {
+    cleanup_old_with_prefix(dir, "paste-", ttl_secs);
+}
+
+fn cleanup_old_with_prefix(dir: &std::path::Path, prefix: &str, ttl_secs: i64) {
     let now = chrono::Utc::now().timestamp();
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -80,11 +100,155 @@ fn cleanup_old(dir: &std::path::Path, ttl_secs: i64) {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64);
         if let Some(m) = mtime {
-            if is_expired_paste(&name.to_string_lossy(), m, now, ttl_secs) {
+            if is_expired_with_prefix(&name.to_string_lossy(), prefix, m, now, ttl_secs) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
+}
+
+/// 允许自动还原落盘的光栅图 MIME 白名单（拒绝 SVG 等可含脚本的矢量格式）
+fn allowed_inline_image_mime(mime: &str) -> bool {
+    matches!(
+        mime.trim().to_ascii_lowercase().as_str(),
+        "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp"
+    )
+}
+
+/// 拆分 `data:image/<type>;base64,<b64>` 或纯 base64 字符串，拒绝非光栅图 MIME
+fn split_inline_image_b64<'a>(mime_hint: Option<&'a str>, raw: &'a str) -> Option<&'a str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.len() > 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+        let rest = &trimmed[5..];
+        let comma = rest.find(',')?;
+        let meta = &rest[..comma];
+        let b64 = rest[comma + 1..].trim();
+        let mut parts = meta.split(';');
+        let mime = parts.next()?.trim();
+        let is_b64 = parts.any(|p| p.trim().eq_ignore_ascii_case("base64"));
+        if !is_b64 || !allowed_inline_image_mime(mime) {
+            return None;
+        }
+        return (!b64.is_empty()).then_some(b64);
+    }
+    if let Some(mime) = mime_hint {
+        if !allowed_inline_image_mime(mime) {
+            return None;
+        }
+    }
+    Some(trimmed)
+}
+
+fn decode_b64_bytes(b64: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let clean: std::borrow::Cow<'_, str> = if b64.bytes().any(|b| b.is_ascii_whitespace()) {
+        std::borrow::Cow::Owned(b64.bytes().filter(|b| !b.is_ascii_whitespace()).map(char::from).collect())
+    } else {
+        std::borrow::Cow::Borrowed(b64)
+    };
+    base64::engine::general_purpose::STANDARD
+        .decode(clean.as_bytes())
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(clean.as_bytes()))
+        .ok()
+}
+
+/// 只解最前面 16 个非空白 base64 字符（12 字节）完成魔数嗅探，命中缓存时免全量解码
+fn sniff_b64_head_ext(b64: &str) -> Option<&'static str> {
+    let head_b64: String = b64
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .take(16)
+        .map(char::from)
+        .collect();
+    if head_b64.len() < 8 {
+        return None;
+    }
+    // 截到 4 字符边界保证解码稳定
+    let aligned = (head_b64.len() / 4) * 4;
+    let bytes = decode_b64_bytes(&head_b64[..aligned])?;
+    sniff_ext(&bytes)
+}
+
+fn hash_b64_short(b64: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    for chunk in b64.split_ascii_whitespace() {
+        hasher.update(chunk.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(16);
+    for b in &digest[..8] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
+fn session_img_dir() -> Option<PathBuf> {
+    #[cfg(not(test))]
+    {
+        paste_dir().ok().map(|d| d.join("session-img"))
+    }
+    #[cfg(test)]
+    {
+        Some(
+            std::env::temp_dir()
+                .join(format!("ccode-test-session-img-{}", std::process::id())),
+        )
+    }
+}
+
+/// 将 CLI 会话里直接内嵌的 base64 截图（Claude / Codex / OpenCode / Gemini / Qwen / Kimi）
+/// 按内容哈希幂等还原到 Mesa 自管的 `<config>/ccode/tmp/session-img/` 缓存目录，返回本地路径供现有
+/// `ChatImageCard` + `image-cache` + 灯箱全链路直接显示；命中已存在文件时跳过解码与写盘。
+pub(crate) fn materialize_inline_image(mime_hint: Option<&str>, raw: &str) -> Option<String> {
+    let dir = session_img_dir()?;
+    materialize_inline_image_in(&dir, mime_hint, raw)
+}
+
+pub(crate) fn materialize_inline_image_in(
+    dir: &std::path::Path,
+    mime_hint: Option<&str>,
+    raw: &str,
+) -> Option<String> {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    static CLEANED: AtomicBool = AtomicBool::new(false);
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+
+    let b64 = split_inline_image_b64(mime_hint, raw)?;
+    if b64.len() < 16 || b64.len() > SESSION_IMG_MAX_B64 {
+        return None;
+    }
+    let ext = sniff_b64_head_ext(b64)?;
+    let hash = hash_b64_short(b64);
+    let target = dir.join(format!("session-img-{hash}.{ext}"));
+    if target.is_file() {
+        return Some(target.to_string_lossy().into_owned());
+    }
+    let bytes = decode_b64_bytes(b64)?;
+    if bytes.is_empty()
+        || bytes.len() as u64 > crate::reader::IMAGE_CAP
+        || sniff_ext(&bytes) != Some(ext)
+    {
+        return None;
+    }
+    std::fs::create_dir_all(dir).ok()?;
+    if !CLEANED.swap(true, Ordering::Relaxed) {
+        cleanup_old_with_prefix(dir, "session-img-", SESSION_IMG_TTL_SECS);
+    }
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".session-img-{hash}-{}-{seq}.tmp", std::process::id()));
+    std::fs::write(&tmp, &bytes).ok()?;
+    if std::fs::rename(&tmp, &target).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        if !target.is_file() {
+            return None;
+        }
+    }
+    Some(target.to_string_lossy().into_owned())
 }
 
 /// 扩展名放在这个请求头里（请求体是图片字节本身）
@@ -192,6 +356,35 @@ mod tests {
 
         assert!(fresh.exists());
         assert!(other.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn materialize_inline_image_validates_caches_and_rejects_svg_or_garbage() {
+        use base64::Engine;
+        let dir = std::env::temp_dir().join(format!(
+            "ccode-inline-img-test-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01";
+        let b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+        let data_url = format!("data:image/png;base64,{b64}");
+
+        // Data URL 与纯 base64 映射到同一个按内容哈希去重的文件路径
+        let p1 = materialize_inline_image_in(&dir, None, &data_url).expect("PNG data URL 应成功落盘");
+        let p2 = materialize_inline_image_in(&dir, Some("image/png"), &b64).expect("同内容纯 base64 应命中缓存");
+        assert_eq!(p1, p2);
+        assert!(p1.ends_with(".png"));
+        assert_eq!(std::fs::read(&p1).unwrap(), png_bytes);
+
+        // 拒绝 SVG、非图片、残缺假数据
+        let svg_b64 = base64::engine::general_purpose::STANDARD.encode(b"<svg xmlns='x'></svg>");
+        assert!(materialize_inline_image_in(&dir, Some("image/svg+xml"), &svg_b64).is_none());
+        assert!(materialize_inline_image_in(&dir, None, &format!("data:image/svg+xml;base64,{svg_b64}")).is_none());
+        assert!(materialize_inline_image_in(&dir, Some("image/png"), "iVBO").is_none());
+        assert!(materialize_inline_image_in(&dir, Some("text/plain"), &b64).is_none());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

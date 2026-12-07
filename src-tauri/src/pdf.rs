@@ -4,7 +4,7 @@
 //! 工作区/仓库根内、终端标签 cwd 根内（前端 hint，风格同 read_file_preview 的 root 约束）、
 //! Ccode 自管的剪贴板图片目录（<config>/ccode/tmp/paste-*，clipboard.rs 写入侧白名单），
 //! 以及上述各根 artifacts.yaml 提货单中登记产物的精确路径（P4：登记产物可位于根之外），
-//! Antigravity 会话的 `brain/` 子目录（存放对话附件截图与产物图，严禁放行上层配置/凭证目录），
+//! Antigravity `brain/`、Gemini CLI `tmp/`、Codex `generated_images/` 等 CLI 专用图片子目录（严禁放行上层配置/凭证目录），
 //! 和用户本次运行里拖进窗口 / 在附件选择器里选的文件（attach_grants.rs，精确路径）。
 //! 目标路径 canonicalize 后再判定，堵符号链接绕过。
 
@@ -72,14 +72,41 @@ pub(crate) fn whitelisted_target(path: &str, cwd_hint: Option<&str>) -> Result<P
     Ok(target)
 }
 
-/// 枚举所有候选 Antigravity 数据根的 `brain/` 子目录（已规范化）：
-/// 只放行 `brain/`（存放 `.user_uploaded/` 聊天截图、生成图与附件），
-/// 同级上层的 `settings.json`、凭证与 `conversation_summaries.db` 一概隔绝在外。
-fn agy_brain_roots_from(primary_agy_root: &Path) -> Vec<PathBuf> {
-    crate::sessions::agy_data_roots(primary_agy_root)
-        .into_iter()
-        .filter_map(|info| canon(&info.root.join("brain")))
-        .collect()
+/// 快速判定某条本地路径是否“文件存在且在当前只读白名单内”：
+/// 会话解析还原图片时，优先保留仍可读的原始本地路径；原路径已删或落在白名单外（如重启后的桌面路径）再回落内嵌图。
+pub(crate) fn is_whitelisted_existing_file(path: &str) -> bool {
+    whitelisted_target(path, None).is_ok()
+}
+
+/// 枚举 CLI 专用只读媒体子目录（已规范化）：
+/// - Antigravity（桌面客户端与 CLI）：`<agy_root>/brain`
+/// - Gemini CLI（默认与多官方号隔离根）：`<gemini_root>/tmp`
+/// - Codex（默认与多官方号隔离根）：`<codex_root>/generated_images`
+/// 同级上层的 `settings.json` / `.env` / `auth.json` / `oauth_creds.json` / `conversation_summaries.db` 一概隔绝在外。
+fn cli_media_roots_from(
+    primary_agy_root: Option<&Path>,
+    gemini_roots: &[PathBuf],
+    codex_roots: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(agy) = primary_agy_root {
+        out.extend(
+            crate::sessions::agy_data_roots(agy)
+                .into_iter()
+                .filter_map(|info| canon(&info.root.join("brain"))),
+        );
+    }
+    for root in gemini_roots {
+        if let Some(c) = canon(&root.join("tmp")) {
+            out.push(c);
+        }
+    }
+    for root in codex_roots {
+        if let Some(c) = canon(&root.join("generated_images")) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// 白名单收集：任一来源失败静默跳过（宁缺勿滥，绝不因 db 读不到而整体放行）
@@ -129,11 +156,30 @@ fn collect_whitelist(cwd_hint: Option<&str>) -> (Vec<PathBuf>, Vec<PathBuf>) {
                 .filter_map(|p| canon(&p)),
         );
     }
-    // Antigravity（桌面客户端与 CLI）会话的 brain/ 子目录：让对话里上传的截图（.user_uploaded/）
-    // 与生成产物图能在 Mesa 内嵌展示；严格限定 brain/ 子目录，绝不放行上层配置与凭证目录
+    // CLI 专用媒体子目录（Antigravity brain/、Gemini CLI tmp/、Codex generated_images/）：
+    // 让对话里上传的截图与生成图能在 Mesa 内嵌展示；严格限定安全子目录，绝不放行上层配置与凭证目录
     #[cfg(not(test))]
-    if let Some(primary) = crate::agent_specs::agent_config_root("agy") {
-        roots.extend(agy_brain_roots_from(&primary));
+    {
+        let primary_agy = crate::agent_specs::agent_config_root("agy");
+        let mut gemini_roots: Vec<PathBuf> = Vec::new();
+        if let Some(g) = crate::agent_specs::agent_config_root("gemini") {
+            gemini_roots.push(g);
+        }
+        for (_, iso) in crate::official_accounts::all_isolated_roots("gemini") {
+            gemini_roots.push(iso.join(".gemini"));
+        }
+        let mut codex_roots: Vec<PathBuf> = Vec::new();
+        if let Some(c) = crate::agent_specs::agent_config_root("codex") {
+            codex_roots.push(c);
+        }
+        for (_, iso) in crate::official_accounts::all_isolated_roots("codex") {
+            codex_roots.push(iso);
+        }
+        roots.extend(cli_media_roots_from(
+            primary_agy.as_deref(),
+            &gemini_roots,
+            &codex_roots,
+        ));
     }
     (roots, resources)
 }
@@ -451,33 +497,58 @@ mod tests {
     }
 
     #[test]
-    fn agy_brain_roots_allow_uploads_and_block_sibling_config() {
-        let dir = tmpdir("agy-brain");
-        let cli_root = dir.join(".gemini/antigravity-cli");
-        let desktop_root = dir.join(".gemini/antigravity");
+    fn cli_media_roots_allow_safe_subdirs_and_block_sibling_config() {
+        let dir = tmpdir("cli-media");
+        let gemini_root = dir.join(".gemini");
+        let cli_root = gemini_root.join("antigravity-cli");
+        let desktop_root = gemini_root.join("antigravity");
+        let codex_root = dir.join(".codex");
+
         let desk_upload = desktop_root.join("brain/conv-1/.user_uploaded/shot.png");
         let cli_artifact = cli_root.join("brain/conv-2/chart.png");
-        let sibling_secret = desktop_root.join("secret.png");
-        fs::create_dir_all(desk_upload.parent().unwrap()).unwrap();
-        fs::create_dir_all(cli_artifact.parent().unwrap()).unwrap();
-        fs::write(&desk_upload, b"\x89PNG\r\n\x1a\nfake").unwrap();
-        fs::write(&cli_artifact, b"\x89PNG\r\n\x1a\nfake").unwrap();
-        fs::write(&sibling_secret, b"\x89PNG\r\n\x1a\nsecret").unwrap();
+        let gemini_tmp = gemini_root.join("tmp/draft/page1.jpg");
+        let codex_gen = codex_root.join("generated_images/out.png");
 
-        let roots = agy_brain_roots_from(&cli_root);
+        let sibling_agy = desktop_root.join("secret.png");
+        let sibling_gemini = gemini_root.join("oauth_creds.png");
+        let sibling_codex = codex_root.join("auth.png");
+
+        for f in [
+            &desk_upload,
+            &cli_artifact,
+            &gemini_tmp,
+            &codex_gen,
+            &sibling_agy,
+            &sibling_gemini,
+            &sibling_codex,
+        ] {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, b"\x89PNG\r\n\x1a\nfake").unwrap();
+        }
+
+        let roots = cli_media_roots_from(
+            Some(&cli_root),
+            &[gemini_root.clone()],
+            &[codex_root.clone()],
+        );
         assert!(path_allowed(&desk_upload.canonicalize().unwrap(), &roots, &[]));
         assert!(path_allowed(&cli_artifact.canonicalize().unwrap(), &roots, &[]));
-        assert!(
-            !path_allowed(&sibling_secret.canonicalize().unwrap(), &roots, &[]),
-            "brain 之外的同根文件绝不可被白名单放行"
-        );
+        assert!(path_allowed(&gemini_tmp.canonicalize().unwrap(), &roots, &[]));
+        assert!(path_allowed(&codex_gen.canonicalize().unwrap(), &roots, &[]));
+        for blocked in [&sibling_agy, &sibling_gemini, &sibling_codex] {
+            assert!(
+                !path_allowed(&blocked.canonicalize().unwrap(), &roots, &[]),
+                "专用媒体子目录之外的同根文件绝不可放行: {}",
+                blocked.display()
+            );
+        }
         #[cfg(unix)]
         {
             let escape_link = desktop_root.join("brain/conv-1/escape.png");
-            std::os::unix::fs::symlink(&sibling_secret, &escape_link).unwrap();
+            std::os::unix::fs::symlink(&sibling_agy, &escape_link).unwrap();
             assert!(
                 !path_allowed(&escape_link.canonicalize().unwrap(), &roots, &[]),
-                "指向 brain 之外的符号链接规范化后必须被拒绝"
+                "指向子目录之外的符号链接规范化后必须被拒绝"
             );
         }
         fs::remove_dir_all(&dir).ok();

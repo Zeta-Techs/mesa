@@ -77,6 +77,21 @@ pub(super) fn gemini_display_text(v: &Value) -> Option<String> {
         .or_else(|| v.get("content").and_then(gemini_content_text))
 }
 
+/// 从 Gemini `content` / `displayContent` 数组里的 `inlineData` 还原内嵌图片路径
+fn gemini_inline_images(c: Option<&Value>) -> Vec<String> {
+    let Some(Value::Array(arr)) = c else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|p| {
+            let inline = p.get("inlineData").or_else(|| p.get("inline_data"))?;
+            let mime = get_str(inline, "mimeType").or_else(|| get_str(inline, "mime_type"));
+            let data = get_str(inline, "data")?;
+            crate::clipboard::materialize_inline_image(mime, data)
+        })
+        .collect()
+}
+
 /// 用户真正说的话：注入的上下文、只有工具结果（functionResponse）的记录都返回 None
 pub(super) fn gemini_user_text(v: &Value) -> Option<String> {
     if gemini_is_injected_context(v) {
@@ -277,7 +292,17 @@ pub(super) fn parse_gemini(lines: &[String]) -> Vec<ChatMessageDto> {
         match get_str(&v, "type") {
             Some("user") => {
                 // 注入的环境上下文、只有工具结果（functionResponse）的记录都不进对话视图
-                let msg = gemini_user_text(&v).map(|text| ChatMessageDto {
+                let body = gemini_user_text(&v);
+                let images = if gemini_is_injected_context(&v) {
+                    Vec::new()
+                } else {
+                    let mut imgs = gemini_inline_images(v.get("content"));
+                    if imgs.is_empty() {
+                        imgs = gemini_inline_images(v.get("displayContent"));
+                    }
+                    imgs
+                };
+                let msg = merge_inline_image_paths(body, images).map(|text| ChatMessageDto {
                     role: "user".into(),
                     blocks: vec![text_block(text)],
                     timestamp: ts,
@@ -289,7 +314,9 @@ pub(super) fn parse_gemini(lines: &[String]) -> Vec<ChatMessageDto> {
             }
             Some("gemini") => {
                 let mut blocks = Vec::new();
-                if let Some(text) = v.get("content").and_then(gemini_content_text) {
+                let body = v.get("content").and_then(gemini_content_text);
+                let images = gemini_inline_images(v.get("content"));
+                if let Some(text) = merge_inline_image_paths(body, images) {
                     blocks.push(text_block(text));
                 }
                 if let Some(calls) = v.get("toolCalls").and_then(|t| t.as_array()) {

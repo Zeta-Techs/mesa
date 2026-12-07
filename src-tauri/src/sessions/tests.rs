@@ -4482,3 +4482,143 @@ fn resolve_live_session_file_follows_codex_zst_decompression_and_recompression()
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn inline_base64_images_materialize_across_claude_codex_opencode_gemini_qwen_kimi() {
+    use base64::Engine;
+    let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01";
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+    let data_url = format!("data:image/png;base64,{b64}");
+
+    // 1) Claude：无 `[Image: source:]` 的外部直接贴图自动还原并替换 `[Image #1]`；
+    //    有已失效/不在白名单的旧来源路径时亦自动用内嵌 base64 复活
+    let claude_lines = vec![
+        serde_json::json!({
+            "type": "user",
+            "promptId": "p-clip",
+            "message": {
+                "role": "user",
+                "content": [
+                    { "type": "text", "text": "[Image #1] 看这张截图" },
+                    { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": b64 } }
+                ]
+            }
+        })
+        .to_string(),
+        serde_json::json!({
+            "type": "user",
+            "promptId": "p-missing",
+            "message": {
+                "role": "user",
+                "content": [
+                    { "type": "text", "text": "[Image #2] 老桌面图" },
+                    { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": b64 } }
+                ]
+            }
+        })
+        .to_string(),
+        serde_json::json!({
+            "type": "user",
+            "isMeta": true,
+            "promptId": "p-missing",
+            "message": {
+                "role": "user",
+                "content": [{ "type": "text", "text": "[Image: source: /nonexistent/desktop/old.png]" }]
+            }
+        })
+        .to_string(),
+    ];
+    let claude_msgs = parse_claude(&claude_lines);
+    assert_eq!(claude_msgs.len(), 2);
+    assert!(claude_msgs[0].blocks[0].text.contains("看这张截图"));
+    assert!(
+        claude_msgs[0].blocks[0].text.contains("session-img-")
+            && claude_msgs[0].blocks[0].text.ends_with(".png"),
+        "Claude 外部粘贴截图应还原为缓存图路径: {:?}",
+        claude_msgs[0].blocks[0].text
+    );
+    assert!(!claude_msgs[0].blocks[0].text.contains("[Image #1]"));
+    assert!(
+        claude_msgs[1].blocks[0].text.contains("session-img-"),
+        "Claude 不可读原路径应由内嵌 base64 复活: {:?}",
+        claude_msgs[1].blocks[0].text
+    );
+
+    // 2) Codex：用户 `input_image` 还原 + `custom_tool_call_output` 内嵌图不再吐出整坨 base64
+    let codex_lines = vec![
+        serde_json::json!({
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [
+                    { "type": "input_text", "text": "帮我看看图" },
+                    { "type": "input_image", "image_url": data_url }
+                ]
+            }
+        })
+        .to_string(),
+        serde_json::json!({
+            "type": "response_item",
+            "payload": {
+                "type": "custom_tool_call_output",
+                "call_id": "c1",
+                "output": [
+                    { "type": "text", "text": "已截图" },
+                    { "type": "input_image", "image_url": data_url }
+                ]
+            }
+        })
+        .to_string(),
+    ];
+    let codex_msgs = parse_codex(&codex_lines);
+    assert!(codex_msgs[0].blocks[0].text.contains("session-img-"));
+    assert!(codex_msgs[0].blocks[0].text.contains("帮我看看图"));
+    let tool_out = &codex_msgs[1].blocks[0].text;
+    assert!(tool_out.contains("session-img-") && !tool_out.contains("data:image/"), "{tool_out}");
+
+    // 3) OpenCode：`type == "file"` 的内嵌 `paste.png`（纯贴图无文字也能出气泡）
+    let oc_msg_data = serde_json::json!({ "role": "user" });
+    let oc_file_part = serde_json::json!({
+        "type": "file",
+        "mime": "image/png",
+        "url": data_url,
+        "filename": "paste.png"
+    });
+    let oc_msg = opencode_message(&oc_msg_data, vec![&oc_file_part], Some(1_700_000_000_000))
+        .expect("OpenCode 纯粘贴图片消息应还原");
+    assert!(oc_msg.blocks[0].text.contains("session-img-"));
+
+    // 4) Gemini / Qwen / Kimi 内嵌图片块
+    let gemini_lines = vec![serde_json::json!({
+        "type": "user",
+        "id": "g1",
+        "content": [
+            { "text": "看下图表" },
+            { "inlineData": { "mimeType": "image/png", "data": b64 } }
+        ]
+    })
+    .to_string()];
+    let gemini_msgs = parse_gemini(&gemini_lines);
+    assert!(gemini_msgs[0].blocks[0].text.contains("session-img-"));
+
+    let qwen_blocks = qwen_parts_blocks(&serde_json::json!({
+        "parts": [
+            { "text": "分析" },
+            { "inlineData": { "mimeType": "image/png", "data": b64 } }
+        ]
+    }));
+    assert!(qwen_blocks.iter().any(|b| b.text.contains("session-img-")));
+
+    let kimi_lines = vec![serde_json::json!({
+        "type": "turn.prompt",
+        "origin": { "kind": "user" },
+        "input": [
+            { "type": "text", "text": "这是啥" },
+            { "type": "image_url", "image_url": { "url": data_url } }
+        ]
+    })
+    .to_string()];
+    let kimi_msgs = parse_kimi(&kimi_lines);
+    assert!(kimi_msgs[0].blocks[0].text.contains("session-img-"));
+}
