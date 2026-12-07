@@ -2933,7 +2933,7 @@ export default function OwnerDmView({
                             : `写下下一轮要交给「${member.shortName}」的话…`
                         : `问「${member.shortName}」问题（默认只读，不改文件）· @成员 拉人聊 · /开工`
                     }
-                    className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-cta outline-none placeholder:text-l3 disabled:opacity-60 ${
+                    className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-l1 outline-none placeholder:text-l3 disabled:opacity-60 ${
                       composerExpanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
                     } ${composerFade.overflow || composerExpanded ? "pr-8" : ""}`}
                   />

@@ -1048,7 +1048,7 @@ function FormCard({ spec }: { spec: FormCardSpec }) {
                 disabled={Boolean(submitted)}
                 placeholder={field.placeholder ?? "选填…"}
                 onChange={(e) => setValues((prev) => ({ ...prev, [field.id]: e.target.value }))}
-                className="h-8 w-full rounded-md border border-field bg-canvas px-2.5 text-xs text-l1 caret-cta outline-none placeholder:text-l4 focus:border-cta"
+                className="h-8 w-full rounded-md border border-field bg-canvas px-2.5 text-xs text-l1 caret-l1 outline-none placeholder:text-l4 focus:border-cta"
               />
             </label>
           );

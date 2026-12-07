@@ -256,7 +256,7 @@ export default function TurnDiffCard({
                                 }}
                                 aria-label="输入行内批注"
                                 placeholder="写下对这一行的修改意见…"
-                                className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 caret-cta outline-none placeholder:text-l4"
+                                className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 caret-l1 outline-none placeholder:text-l4"
                               />
                               <button
                                 type="submit"

@@ -3226,9 +3226,11 @@ select:focus-visible {
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 10%, transparent);
 }
 .ccode-send-block[data-state="sending"] {
-  background: var(--color-cta);
-  color: var(--color-cta-text);
-  opacity: 0.58;
+  background: color-mix(in srgb, var(--color-l1) 10%, transparent);
+  color: var(--color-l2);
+  box-shadow:
+    0 0 0 transparent,
+    inset 0 0 0 1px color-mix(in srgb, var(--color-l1) 14%, transparent);
   cursor: progress;
 }
 .ccode-send-block[data-state="ready"] {
@@ -3241,22 +3243,32 @@ select:focus-visible {
 .ccode-send-block[data-state="ready"]:hover {
   filter: brightness(1.06);
 }
-/* 外发光排在前、内描边在后：与 ready 的单层外发光同位同类，box-shadow 才能逐层过渡（inset 与非 inset 错位会整条瞬切） */
+/* 停止钮不用强调色，保持中性克制；外阴影占首层、内描边占次层以与 ready 平滑插值 */
 .ccode-send-block[data-state="stop"] {
-  color: var(--color-cta-pill-text);
+  background: color-mix(in srgb, var(--color-l1) 12%, transparent);
+  color: var(--color-l1);
   box-shadow:
-    0 0 5px color-mix(in srgb, var(--color-cta) 14%, transparent),
-    inset 0 0 0 1.5px color-mix(in srgb, var(--color-cta) 75%, transparent);
+    0 0 0 transparent,
+    inset 0 0 0 1px color-mix(in srgb, var(--color-l1) 20%, transparent);
 }
 .ccode-send-block[data-state="stop"]:hover {
-  background: color-mix(in srgb, var(--color-cta) 14%, transparent);
+  background: color-mix(in srgb, var(--color-l1) 18%, transparent);
 }
-[data-theme$="-light"] .ccode-send-block[data-state="ready"],
-[data-theme$="-light"] .ccode-send-block[data-state="sending"] {
+[data-theme$="-light"] .ccode-send-block[data-state="ready"] {
   box-shadow: none;
 }
+[data-theme$="-light"] .ccode-send-block[data-state="sending"] {
+  background: color-mix(in srgb, var(--color-l1) 7%, transparent);
+  color: var(--color-l2);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-l1) 12%, transparent);
+}
 [data-theme$="-light"] .ccode-send-block[data-state="stop"] {
-  box-shadow: inset 0 0 0 1.5px var(--color-cta);
+  background: color-mix(in srgb, var(--color-l1) 9%, transparent);
+  color: var(--color-l1);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-l1) 18%, transparent);
+}
+[data-theme$="-light"] .ccode-send-block[data-state="stop"]:hover {
+  background: color-mix(in srgb, var(--color-l1) 15%, transparent);
 }
 /* 箭头与停止方块叠在同一格里交叉淡入淡出：ready → sending → stop 是同一个按钮连续变，不是换一个 */
 .ccode-send-arrow,

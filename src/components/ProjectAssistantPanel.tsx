@@ -2077,7 +2077,7 @@ export default function ProjectAssistantPanel({
                 ref={inputRef}
                 data-fade-top={composerFade.top || undefined}
                 data-fade-bottom={composerFade.bottom || undefined}
-                className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-cta outline-none placeholder:text-l3 ${
+                className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-l1 outline-none placeholder:text-l3 ${
                   composerExpanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
                 } ${composerFade.overflow || composerExpanded ? "pr-8" : ""}`}
                 rows={1}

@@ -3468,7 +3468,7 @@ function NativePlanReadyCard({
                       }}
                       aria-label={`批注方案：${sec.heading}`}
                       placeholder="写下对这一节的修改意见…"
-                      className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 caret-cta outline-none placeholder:text-l4"
+                      className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 caret-l1 outline-none placeholder:text-l4"
                     />
                     <button
                       type="submit"

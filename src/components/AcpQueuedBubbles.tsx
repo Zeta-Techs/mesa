@@ -110,7 +110,7 @@ function InlineQueuedEditor({
             submitEdit();
           }
         }}
-        className="block max-h-[180px] w-full resize-none bg-transparent text-sm leading-5 text-l1 caret-cta outline-none focus:outline-none focus-visible:outline-none placeholder:text-l3"
+        className="block max-h-[180px] w-full resize-none bg-transparent text-sm leading-5 text-l1 caret-l1 outline-none focus:outline-none focus-visible:outline-none placeholder:text-l3"
         placeholder="修改要发送的内容"
       />
       {attachments.length > 0 && (

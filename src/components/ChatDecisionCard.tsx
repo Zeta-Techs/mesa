@@ -725,7 +725,7 @@ function ScreenCard({
             }}
             placeholder="要输入到终端的内容（如浏览器里给的代码）"
             spellCheck={false}
-            className="h-7 min-w-0 flex-1 rounded-md border border-hairline bg-canvas px-2.5 font-mono text-xs text-l1 caret-cta outline-none transition-colors focus:border-cta/70"
+            className="h-7 min-w-0 flex-1 rounded-md border border-hairline bg-canvas px-2.5 font-mono text-xs text-l1 caret-l1 outline-none transition-colors focus:border-cta/70"
           />
           <button type="submit" disabled={!text.trim()} className={`${DECISION_PRIMARY_CLS} shrink-0`}>
             <span className="text-xs">发给终端</span>
@@ -1068,7 +1068,7 @@ function PlanCard({
                         }}
                         aria-label={`批注方案：${sec.heading}`}
                         placeholder="写下对这一节的修改意见…"
-                        className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 caret-cta outline-none placeholder:text-l4"
+                        className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 caret-l1 outline-none placeholder:text-l4"
                       />
                       <button
                         type="submit"
@@ -1171,7 +1171,7 @@ function PlanCard({
             }}
             aria-label="接着改方案：写下要改哪里"
             placeholder="接着改方案：写下要改哪里，先不开工"
-            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-cta outline-none placeholder:text-l4"
+            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-l1 outline-none placeholder:text-l4"
           />
           <button
             type="submit"
@@ -1435,7 +1435,7 @@ function AskQuestionBody({
                       ? "都不合适？输入自定义内容（掩码隐藏）"
                       : "都不合适？写你自己的答案"
             }
-            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-cta outline-none placeholder:text-l4 disabled:opacity-60"
+            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-l1 outline-none placeholder:text-l4 disabled:opacity-60"
           />
           <button
             type="submit"

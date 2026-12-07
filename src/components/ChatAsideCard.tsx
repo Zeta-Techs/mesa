@@ -1407,7 +1407,7 @@ function ChatAsidePane({
                   ? "随口问一句，不打断主对话"
                   : "接着追问，仍不进主对话"
               }
-              className="ccode-composer-text block max-h-[8.25rem] min-w-0 flex-1 resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-cta outline-none placeholder:text-l3 disabled:opacity-50"
+              className="ccode-composer-text block max-h-[8.25rem] min-w-0 flex-1 resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-l1 outline-none placeholder:text-l3 disabled:opacity-50"
             />
             <div className="flex h-[34px] shrink-0 items-center">
               <button
