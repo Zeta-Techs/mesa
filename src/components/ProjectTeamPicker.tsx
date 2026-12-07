@@ -6,9 +6,9 @@ import type { TeamChoice } from "../project-kind";
 /** 选中那一项的一句说明：专家团写几位负责人、按什么顺序，其余直白说明项目形态 */
 export function teamChoiceHint(mode: TeamChoice, team: ExpertTeamViewModel | null): string {
   if (mode === "research") {
-    if (!team) return "按步骤配齐专家成员，建好后进入项目群。";
+    if (!team) return "每一步配一位负责人，建好后进入项目群。";
     const chain = team.members.map((m) => m.shortName).join(" → ");
-    return `${team.members.length} 位专家：${chain}；建好后进入项目群。`;
+    return `${team.members.length} 位负责人：${chain}；建好后进入项目群。`;
   }
   const card = NO_PIPELINE_CARDS.find((c) => c.workMode === mode);
   const tail = mode === "chat" ? "。" : "；项目页含进度条与项目助手。";
