@@ -217,19 +217,19 @@
   --color-done: #63a48c;
 }
 [data-theme="neutral"] {
-  /* 首装默认「极简灰蓝」（2026-12-04 旗舰校准 · Linear / Claude 纯石墨黑）：
-     纯净中性微冷石墨画布 #16171a，深邃侧栏 #0c0d10，钢蓝强调色对比度 5.6:1 */
-  --color-rail: #0c0d10; --color-rail2: #1a1b1f; --color-rail-sel: #31333a;
-  --color-strip: #1f2024; --color-canvas: #16171a; --color-inset: #24252a;
-  --color-raised: #292a30;
-  --color-seg-sel: #383a42; --color-hairline: #2d2e35; --color-field: #3b3d46;
-  --color-l1: #e8eaee; --color-l2: #c2c5cd; --color-l3: #90949f; --color-l4: #696d78;
+  /* 首装默认「极简灰蓝」（2026-12-08 压深校准 · Linear / Claude 深邃纯石墨黑）：
+     主画布与聊天层沉至 #111215（消除此前 #16171a 泛灰感），侧栏 #0a0b0d，六级表面与字色顺势微收，钢蓝强调色不变 */
+  --color-rail: #0a0b0d; --color-rail2: #15161a; --color-rail-sel: #2c2e36;
+  --color-strip: #1a1b20; --color-canvas: #111215; --color-inset: #1f2026;
+  --color-raised: #25262d;
+  --color-seg-sel: #33353e; --color-hairline: #272830; --color-field: #363842;
+  --color-l1: #e3e5ea; --color-l2: #bec1ca; --color-l3: #8c909c; --color-l4: #666a75;
   --color-cta: #5b93d1; --color-cta-text: #0d1826; --color-cta-bd: #3d6a9c;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #1a2f47;
   --color-cta-pill-text: #8cbbf0;
-  --color-folder: #9095a0;
-  --color-editor-bg: #16171a; --color-editor-fg: #c2c5cd; --color-editor-line: #5e626d;
+  --color-folder: #8c919d;
+  --color-editor-bg: #111215; --color-editor-fg: #bec1ca; --color-editor-line: #5b5f6a;
   --color-done: #5c987a;
   /* 热力图：钢蓝锚点略向白抬至 82%，四档亮度与彩度平滑递进 */
   --heat-anchor: color-mix(in oklab, var(--color-cta) 82%, white);
@@ -531,9 +531,9 @@
   --color-l4: #7d8191;
 }
 [data-platform="windows"][data-theme="neutral"] {
-  --color-l2: #d6d9df;
-  --color-l3: #a3a7b2;
-  --color-l4: #7c808b;
+  --color-l2: #d2d5dc;
+  --color-l3: #9fa3af;
+  --color-l4: #797d88;
 }
 [data-platform="windows"][data-theme="dracula"] {
   --color-l2: #d5d9e6;
