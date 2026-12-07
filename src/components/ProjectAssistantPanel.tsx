@@ -280,7 +280,12 @@ export default function ProjectAssistantPanel({
   /** 在底部输入框选定某位负责人并发送时，直接写入其待办箱（不调 AI） */
   onAssignOwner?: (stepIndex: number, text: string) => Promise<boolean>;
   /** 嵌入项目群：@ 了负责人后默认「问他们」——各位只读答一句，返回记进群记录的成员发言（group-ask-run.ts） */
-  onAskOwners?: (stepIndexes: number[], question: string, recent: AssistantTurn[]) => Promise<AssistantTurn[]>;
+  onAskOwners?: (
+    stepIndexes: number[],
+    question: string,
+    recent: AssistantTurn[],
+    onStream?: (update: { stepIndex: number; shortName: string; step?: string; text?: string }) => void,
+  ) => Promise<AssistantTurn[]>;
   /** 在底部输入框对某位负责人点「问他一句」，直接进其只读私聊 */
   onAskOwner?: (stepIndex: number) => void;
   /** 派出派活单 / 补料单后通知宿主刷新线程 */
@@ -350,8 +355,12 @@ export default function ProjectAssistantPanel({
   const [selectedOwnerIdxs, setSelectedOwnerIdxs] = useState<number[]>([]);
   const [ownerPickerOpen, setOwnerPickerOpen] = useState(false);
   const [assigningOwner, setAssigningOwner] = useState(false);
-  /** 正在问的那几位：问题与短名（「问他们」等回答时画在对话末尾） */
-  const [ownerAsking, setOwnerAsking] = useState<{ question: string; names: string } | null>(null);
+  /** 正在问的那几位：问题、短名与实时流式进度（「问他们」等回答时画在对话末尾） */
+  const [ownerAsking, setOwnerAsking] = useState<{
+    question: string;
+    names: string;
+    streams: Record<number, { shortName: string; step?: string; text?: string }>;
+  } | null>(null);
   const selectedOwners =
     embedded && embeddedOwners ? embeddedOwners.filter((o) => selectedOwnerIdxs.includes(o.stepIndex)) : [];
   const hasOwnerTarget = selectedOwners.length > 0;
@@ -392,12 +401,29 @@ export default function ProjectAssistantPanel({
     const text = draft.trim();
     if (!text) return;
     clearComposer();
-    setOwnerAsking({ question: text, names: ownerLabel });
+    setOwnerAsking({ question: text, names: ownerLabel, streams: {} });
     try {
       const added = await onAskOwners(
         selectedOwners.map((o) => o.stepIndex),
         text,
         turns,
+        (up) => {
+          setOwnerAsking((cur) => {
+            if (!cur) return cur;
+            const prev = cur.streams[up.stepIndex] ?? { shortName: up.shortName };
+            return {
+              ...cur,
+              streams: {
+                ...cur.streams,
+                [up.stepIndex]: {
+                  shortName: up.shortName,
+                  step: up.step ?? prev.step,
+                  text: typeof up.text === "string" ? up.text : prev.text,
+                },
+              },
+            };
+          });
+        },
       );
       if (added.length > 0) {
         setTurns((list) => [...list, ...added]);
@@ -2479,6 +2505,20 @@ export default function ProjectAssistantPanel({
               <div className="flex min-w-0 items-center gap-2 text-sm text-l3">
                 <MesaStatusLead text={`${ownerAsking.names} 正在答（只读）…`} motion="thinking" sweep />
               </div>
+              {Object.entries(ownerAsking.streams).map(([idx, s]) => (
+                <div
+                  key={idx}
+                  className="rounded-lg border border-hairline bg-inset/40 px-3 py-2 text-xs text-l2"
+                >
+                  <div className="flex items-center gap-2 text-micro text-l3">
+                    <span className="font-medium text-l1">{s.shortName}</span>
+                    {s.step && <span>· {s.step}</span>}
+                  </div>
+                  {s.text && (
+                    <p className="mt-1 whitespace-pre-wrap leading-relaxed text-l2">{s.text}</p>
+                  )}
+                </div>
+              ))}
             </article>
           )}
           {busy && (

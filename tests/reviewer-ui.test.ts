@@ -30,7 +30,10 @@ const bundle = await build({
           namespace: "stub",
         }));
         b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
-          contents: `export const invoke = (...a) => globalThis.__MOCK_INVOKE__(...a);`,
+          contents: `
+            export const invoke = (...a) => globalThis.__MOCK_INVOKE__(...a);
+            export const listen = async () => () => {};
+          `,
           loader: "js",
         }));
       },

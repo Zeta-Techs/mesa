@@ -1,11 +1,19 @@
 /** 项目群「问他们」的执行（纯逻辑在 group-ask.ts）：同时问被 @ 的几位，答上来的按流程顺序记进群记录 */
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { AssistantTurn } from "./project-assistant-run";
 import type { GroupMemberDto } from "./project-group";
 import { projectAgentLaunch, resolveMemberTaskLaunchWithSource } from "./project-agents";
 import { AGENTS, type ProjectDto } from "./types";
 import { groupAskPrompt, groupTranscript, memberContext, type MemberReply } from "./group-ask";
+
+export interface GroupOwnerStreamUpdate {
+  stepIndex: number;
+  shortName: string;
+  step?: string;
+  text?: string;
+}
 
 interface AsideAnswerDto {
   text: string;
@@ -27,8 +35,9 @@ export async function askOwnersInGroup(params: {
   question: string;
   recentTurns: readonly AssistantTurn[];
   profiles: readonly { id: string; agent: string; models?: readonly string[] }[];
+  onStream?: (update: GroupOwnerStreamUpdate) => void;
 }): Promise<{ turns: AssistantTurn[]; failures: { shortName: string; reason: string }[] }> {
-  const { project, members, question, recentTurns, profiles } = params;
+  const { project, members, question, recentTurns, profiles, onStream } = params;
   const targets = members.filter((m) => params.stepIndexes.includes(m.stepIndex)).sort((a, b) => a.stepIndex - b.stepIndex);
   const askId = `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   const transcript = groupTranscript(recentTurns);
@@ -49,28 +58,47 @@ export async function askOwnersInGroup(params: {
         projectDefault,
         project.defaultPresets,
       ).launch;
-      const answer = await invoke<AsideAnswerDto>("chat_ask_aside", {
-        req: {
-          agent: launch?.agentId ?? "claude-code",
-          sessionId: null,
-          filePath: null,
-          profileId: launch?.profileId ?? null,
-          model: launch?.model || null,
-          overrideProfileId: launch?.profileId ?? null,
-          overrideModel: launch?.model || null,
-          cwd: m.worktreePath ?? project.path,
-          question: groupAskPrompt(
-            m.name,
-            question,
-            targets.filter((o) => o.stepIndex !== m.stepIndex).map((o) => o.shortName),
-          ),
-          history: [],
-          fallbackTranscript: memberContext(m, transcript),
-          streamId: null,
-        },
-      });
-      const who = agentLabel(answer.responderAgent ?? launch?.agentId ?? "claude-code");
-      return { m, answer, modelLabel: answer.responderModel ? `${who} · ${answer.responderModel}` : who };
+      const streamId = onStream
+        ? `${askId}-s${m.stepIndex}`
+        : null;
+      const unlisten = streamId
+        ? await listen<{ text?: string; step?: string }>(`aside-stream-${streamId}`, (event) => {
+            const p = event.payload;
+            if (!p) return;
+            onStream?.({
+              stepIndex: m.stepIndex,
+              shortName: m.shortName,
+              step: p.step,
+              text: p.text,
+            });
+          }).catch(() => null)
+        : null;
+      try {
+        const answer = await invoke<AsideAnswerDto>("chat_ask_aside", {
+          req: {
+            agent: launch?.agentId ?? "claude-code",
+            sessionId: null,
+            filePath: null,
+            profileId: launch?.profileId ?? null,
+            model: launch?.model || null,
+            overrideProfileId: launch?.profileId ?? null,
+            overrideModel: launch?.model || null,
+            cwd: m.worktreePath ?? project.path,
+            question: groupAskPrompt(
+              m.name,
+              question,
+              targets.filter((o) => o.stepIndex !== m.stepIndex).map((o) => o.shortName),
+            ),
+            history: [],
+            fallbackTranscript: memberContext(m, transcript),
+            streamId,
+          },
+        });
+        const who = agentLabel(answer.responderAgent ?? launch?.agentId ?? "claude-code");
+        return { m, answer, modelLabel: answer.responderModel ? `${who} · ${answer.responderModel}` : who };
+      } finally {
+        unlisten?.();
+      }
     }),
   );
   const turns: AssistantTurn[] = [];

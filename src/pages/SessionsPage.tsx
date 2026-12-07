@@ -1017,21 +1017,38 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
   /** 回放区页签：对话 / 当前项目改动（只读当前磁盘状态，不是历史快照） */
   const [replayTab, setReplayTab] = useState<"chat" | "diff">("chat");
 
-  /** ◈ AI 摘要：生成/重新生成当前回放会话的摘要块 */
+  /** ◈ AI 摘要：生成/重新生成当前回放会话的摘要块（直连模式下边生成边显示） */
   async function onSummarize() {
     if (!selected) return;
     setAiSummarizing(true);
+    const prevSummary = summary;
+    const streamId = `sum-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let streamed = "";
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listen<{ delta?: string }>(`ai-stream-${streamId}`, (ev) => {
+        const delta = ev.payload?.delta;
+        if (!delta) return;
+        streamed += delta;
+        setSummary(streamed);
+      });
+    } catch {
+      /* 非 Tauri 环境跳过流式监听 */
+    }
     try {
       const text = await invoke<string>("ai_summarize_session", {
         agent: selected.agent,
         sessionId: selected.sessionId,
         filePath: selected.filePath,
+        streamId,
       });
       setSummary(text);
       setError(null);
     } catch (e) {
+      if (!streamed) setSummary(prevSummary);
       setError(`${e}（检查设置页「AI 专用配置」是否可用，或换更快的模型）`);
     } finally {
+      unlisten?.();
       setAiSummarizing(false);
     }
   }

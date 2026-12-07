@@ -1085,6 +1085,7 @@ export default function ProjectGroupView({
     stepIndexes: number[],
     question: string,
     recent: AssistantTurn[],
+    onStream?: (update: { stepIndex: number; shortName: string; step?: string; text?: string }) => void,
   ): Promise<AssistantTurn[]> {
     if (!overview) return [];
     const { turns, failures } = await askOwnersInGroup({
@@ -1094,6 +1095,7 @@ export default function ProjectGroupView({
       question,
       recentTurns: recent,
       profiles,
+      onStream,
     });
     for (const f of failures) toast(`「${f.shortName}」没答上：${f.reason}`, "error");
     if (turns.length > 0) setLocalTick((n) => n + 1);

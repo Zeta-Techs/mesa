@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { BookOpenCheck, ChevronDown, ChevronRight, FileWarning, RefreshCw } from "lucide-react";
 import {
   shouldAutoRunReviewer,
@@ -42,6 +43,8 @@ export default function ReviewerGroupPanel({
   const [info, setInfo] = useState<ReviewerReadDto | null>(null);
   const [permits, setPermits] = useState<FigurePermitNoticeDto[]>([]);
   const [running, setRunning] = useState(false);
+  const [streamStep, setStreamStep] = useState<string | null>(null);
+  const [streamText, setStreamText] = useState<string>("");
 
   const [open, setOpen] = useState(true);
   const autoRanKeyRef = useRef<string | null>(null);
@@ -78,6 +81,20 @@ export default function ReviewerGroupPanel({
         return;
       }
       setRunning(true);
+      setStreamStep(null);
+      setStreamText("");
+      const streamId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `rev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const unlisten = await listen<{ text?: string; step?: string }>(
+        `reviewer-stream-${streamId}`,
+        (event) => {
+          const p = event.payload;
+          if (p?.step) setStreamStep(p.step);
+          if (typeof p?.text === "string") setStreamText(p.text);
+        },
+      ).catch(() => null);
       try {
         const rep = await invoke<ReviewerReportDto>("reviewer_run", {
           projectRoot,
@@ -87,6 +104,7 @@ export default function ReviewerGroupPanel({
           commitSha: commitSha || "working-tree",
           changedFiles,
           force,
+          streamId,
         });
         setInfo((prev) =>
           prev ? { ...prev, report: rep } : null,
@@ -97,7 +115,10 @@ export default function ReviewerGroupPanel({
       } catch (reason) {
         toast(`审稿人审阅失败：${String(reason)}`, "error");
       } finally {
+        unlisten?.();
         setRunning(false);
+        setStreamStep(null);
+        setStreamText("");
       }
     },
     [changedFiles, commitSha, ownerRunning, projectRoot, running, stepKey, stepName, worktreePath],
@@ -248,6 +269,17 @@ export default function ReviewerGroupPanel({
               )}
               {info.seesImages === false && (
                 <span>当前审稿模型不支持看图，图表细节需配合视觉模型复核</span>
+              )}
+            </div>
+          )}
+
+          {running && (streamStep || streamText) && (
+            <div className="mt-2 space-y-1.5 border-t border-hairline pt-2 text-micro text-l2">
+              {streamStep && <p className="text-l3">正在{streamStep}…</p>}
+              {streamText && (
+                <p className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-inset/60 px-2.5 py-1.5 leading-relaxed text-l2">
+                  {streamText}
+                </p>
               )}
             </div>
           )}

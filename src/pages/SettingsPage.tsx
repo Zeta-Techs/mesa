@@ -104,6 +104,7 @@ import {
   type NavCapsuleItemId,
 } from "../nav-capsule";
 import {
+  aiGatewayChoices,
   aiProfileChoices,
   parseAiProfileChoice,
   selectedAiProfileChoice,
@@ -1703,10 +1704,18 @@ export default function SettingsPage({
   const loadSettings = useAppStore((s) => s.loadSettings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const profiles = useAppStore((s) => s.profiles);
-  const aiChoices = aiProfileChoices(
+  const gateways = useAppStore((s) => s.gateways);
+  const gatewayAiChoices = aiGatewayChoices(gateways);
+  const profileAiChoices = aiProfileChoices(
     profiles,
     (id) => AGENTS.find((a) => a.id === id)?.label ?? id,
   );
+  const aiChoices = [
+    ...gatewayAiChoices,
+    ...(gatewayAiChoices.length > 0
+      ? profileAiChoices.map((c) => ({ ...c, group: "Agent 连接" }))
+      : profileAiChoices),
+  ];
   const loadAll = useAppStore((s) => s.loadAll);
   const appUpdate = useAppStore((s) => s.appUpdate);
   const appUpdateStatus = useAppStore((s) => s.appUpdateStatus);
@@ -4149,21 +4158,27 @@ export default function SettingsPage({
         <SubHeading title="内置 AI 模型" />
         <Row
           label="AI 专用配置"
-          labelTitle="同一配置的每个模型各占一条"
+          hint="选直连网关或 API Key 连接时直接请求模型、免启命令行，响应最快；官方订阅和编程套餐仍按规则走原版命令行"
+          labelTitle="同一网关或连接的每个模型各占一条"
         >
           <MenuSelect
             aria-label="AI 专用配置"
             className="w-72 max-w-full"
-            menuMinWidth={280}
+            menuMinWidth={300}
             value={selectedAiProfileChoice(
               settings?.aiProfileId,
               settings?.aiModel,
               profiles,
+              gateways,
             )}
             onChange={patchAiProfile}
             options={[
               { value: "", label: "自动（最近使用）" },
-              ...aiChoices.map((choice) => ({ value: choice.value, label: choice.label })),
+              ...aiChoices.map((choice) => ({
+                value: choice.value,
+                label: choice.label,
+                group: choice.group,
+              })),
             ]}
           />
         </Row>
@@ -4179,6 +4194,7 @@ export default function SettingsPage({
                     settings?.aiProfiles?.[fn.key],
                     settings?.aiProfileModels?.[fn.key],
                     profiles,
+                    gateways,
                   );
                   const chosen = aiChoices.find((c) => c.value === value);
                   return (
@@ -4187,12 +4203,16 @@ export default function SettingsPage({
                         aria-label={`${fn.label}所用 AI 配置`}
                         title={chosen?.label ?? "跟随默认"}
                         className="w-64 max-w-[52vw] shrink-0"
-                        menuMinWidth={260}
+                        menuMinWidth={280}
                         value={value}
                         onChange={(next) => patchAiFnProfile(fn.key, next)}
                         options={[
                           { value: "", label: "跟随默认" },
-                          ...aiChoices.map((choice) => ({ value: choice.value, label: choice.label })),
+                          ...aiChoices.map((choice) => ({
+                            value: choice.value,
+                            label: choice.label,
+                            group: choice.group,
+                          })),
                         ]}
                       />
                     </CardRow>

@@ -374,7 +374,7 @@ function TrendChart({
 }
 
 type ExplainState =
-  | { status: "loading" }
+  | { status: "loading"; text?: string }
   | { status: "ok"; text: string }
   | { status: "error"; error: string };
 
@@ -714,17 +714,18 @@ function WatchEntryRow({
       {explain && (
         <div className="mt-1 rounded-md ccode-well p-2 text-xs leading-5 text-l2">
           {explain.status === "loading" && (
-            <div
-              className="flex items-center gap-2 py-1 text-l3"
-              role="status"
-              aria-live="polite"
-            >
-              <span className="flex items-center gap-1" aria-hidden="true">
-                <span className="size-1.5 animate-pulse rounded-full bg-l3" />
-                <span className="size-1.5 animate-pulse rounded-full bg-l3 [animation-delay:120ms]" />
-                <span className="size-1.5 animate-pulse rounded-full bg-l3 [animation-delay:240ms]" />
-              </span>
-              解读进行中…
+            <div role="status" aria-live="polite" className="space-y-1.5">
+              {explain.text ? (
+                <p className="whitespace-pre-line text-l2">{explain.text}</p>
+              ) : null}
+              <div className="flex items-center gap-2 py-0.5 text-l3">
+                <span className="flex items-center gap-1" aria-hidden="true">
+                  <span className="size-1.5 animate-pulse rounded-full bg-l3" />
+                  <span className="size-1.5 animate-pulse rounded-full bg-l3 [animation-delay:120ms]" />
+                  <span className="size-1.5 animate-pulse rounded-full bg-l3 [animation-delay:240ms]" />
+                </span>
+                解读进行中…
+              </div>
             </div>
           )}
           {explain.status === "error" && (
@@ -1457,13 +1458,32 @@ export default function LitWatchCard({
   /** ◈ 解读：快筛五节；已落盘的直接展开。ai_prompt 传功能键 watch-explain（设置页「雷达解读」行可配专属连接+模型，未配走自动回落链）。 */
   async function explain(entry: WatchEntryDto) {
     setExplainOpen((cur) => new Set(cur).add(entry.id));
-    setExplains((cur) => ({ ...cur, [entry.id]: { status: "loading" } }));
+    setExplains((cur) => ({ ...cur, [entry.id]: { status: "loading", text: "" } }));
     const prompt = watchExplainPrompt(entry, cfg.topic);
+    const streamId = `watch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listen<{ delta?: string }>(`ai-stream-${streamId}`, (ev) => {
+        const delta = ev.payload?.delta;
+        if (!delta) return;
+        setExplains((cur) => {
+          const prev = cur[entry.id];
+          if (prev?.status !== "loading") return cur;
+          return {
+            ...cur,
+            [entry.id]: { status: "loading", text: (prev.text ?? "") + delta },
+          };
+        });
+      });
+    } catch {
+      /* 测试环境无事件通道时退回静默等待 */
+    }
     try {
       const text = (await invoke<string>("ai_prompt", {
         profileId: null,
         fnKey: "watch-explain",
         prompt,
+        streamId,
       })).trim();
       if (!text) throw new Error("AI 返回为空");
       setExplains((cur) => ({
@@ -1489,6 +1509,8 @@ export default function LitWatchCard({
         ...cur,
         [entry.id]: { status: "error", error: String(reason) },
       }));
+    } finally {
+      unlisten?.();
     }
   }
 

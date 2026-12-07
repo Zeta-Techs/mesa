@@ -1,5 +1,5 @@
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, CircleCheck, CircleX, Info, Search, TriangleAlert, X, createLucideIcon } from "lucide-react";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
@@ -254,8 +254,8 @@ export function MenuSelect({
 }: {
   value: string;
   onChange: (value: string) => void;
-  /** short：选中后框里显示的短名（选项文字带说明时用，免得框里一长串被截断） */
-  options: { value: string; label: string; short?: string; icon?: ReactNode; disabled?: boolean }[];
+  /** short：选中后框里显示的短名（选项文字带说明时用，免得框里一长串被截断）；group：非空时在分组切换处渲染分组小标题 */
+  options: { value: string; label: string; short?: string; icon?: ReactNode; disabled?: boolean; group?: string }[];
   placeholder?: string;
   disabled?: boolean;
   className?: string;
@@ -396,33 +396,45 @@ export function MenuSelect({
             style={{ top: pos.top, left: pos.left, width: pos.width }}
             className={`${pos.flipUp ? "ccode-anchor-bottomleft" : "ccode-anchor-topleft"} ccode-float-surface ccode-menu-surface fixed z-60 max-h-64 overflow-auto rounded-lg border border-field p-1${exiting ? " ccode-exiting" : ""}`}
           >
-            {options.map((item) => {
+            {options.map((item, idx) => {
               const selected = item.value === value;
+              const prevGroup = idx > 0 ? options[idx - 1]?.group : undefined;
+              const showGroupHeader = Boolean(item.group && item.group !== prevGroup);
               return (
-                <li key={item.value}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    disabled={item.disabled}
-                    className={`ccode-menu-item flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs transition-colors disabled:opacity-40 ${
-                      selected
-                        ? "bg-hover font-medium text-l1"
-                        : "text-l2 hover:bg-hover hover:text-l1 focus:bg-hover focus:text-l1"
-                    }`}
-                    onClick={() => {
-                      onChange(item.value);
-                      closeNow();
-                      setOpen(false);
-                    }}
-                  >
-                    {item.icon}
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                    {selected && (
-                      <Check size={13} strokeWidth={2.2} className="shrink-0 text-l1" aria-hidden="true" />
-                    )}
-                  </button>
-                </li>
+                <Fragment key={item.value}>
+                  {showGroupHeader && (
+                    <li
+                      role="presentation"
+                      className={`select-none px-2 pb-0.5 text-micro font-medium text-l4 ${idx > 0 ? "mt-1 border-t border-hair pt-1.5" : "pt-1"}`}
+                    >
+                      {item.group}
+                    </li>
+                  )}
+                  <li>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      disabled={item.disabled}
+                      className={`ccode-menu-item flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs transition-colors disabled:opacity-40 ${
+                        selected
+                          ? "bg-hover font-medium text-l1"
+                          : "text-l2 hover:bg-hover hover:text-l1 focus:bg-hover focus:text-l1"
+                      }`}
+                      onClick={() => {
+                        onChange(item.value);
+                        closeNow();
+                        setOpen(false);
+                      }}
+                    >
+                      {item.icon}
+                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      {selected && (
+                        <Check size={13} strokeWidth={2.2} className="shrink-0 text-l1" aria-hidden="true" />
+                      )}
+                    </button>
+                  </li>
+                </Fragment>
               );
             })}
           </ul>,

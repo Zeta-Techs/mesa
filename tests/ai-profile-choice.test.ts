@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  aiGatewayChoices,
   aiProfileChoices,
   parseAiProfileChoice,
   selectedAiProfileChoice,
@@ -56,4 +57,53 @@ test("选项里的 Agent 写展示名而不是内部 id", () => {
   const choices = aiProfileChoices([glm], (id) => (id === "claude-code" ? "Claude Code" : id));
   assert.equal(choices[0].label, "GLM（Claude Code · glm-5.3）");
   assert.equal(aiProfileChoices([glm])[0].label, "GLM（claude-code · glm-5.3）", "不传映射原样显示 id");
+});
+
+test("直连网关下拉过滤编程套餐与非对话模型并生成 gw: 前缀选项", () => {
+  const choices = aiGatewayChoices([
+    {
+      id: "gw-open",
+      name: "OneAPI",
+      slots: { openai: "https://relay.example.com/v1" },
+      models: [
+        { id: "gpt-4o-mini", status: "available" },
+        { id: "gpt-image-1", status: "available" },
+        { id: "old-model", status: "stale" },
+      ],
+    },
+    {
+      id: "gw-plan",
+      name: "智谱套餐",
+      slots: { anthropic: "https://open.bigmodel.cn/api/coding/paas/v4" },
+      models: [{ id: "glm-5.3", status: "available" }],
+    },
+    {
+      id: "gw-empty",
+      name: "空槽位",
+      slots: {},
+      models: [{ id: "gpt-4o", status: "available" }],
+    },
+  ]);
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0].profileId, "gw:gw-open");
+  assert.equal(choices[0].model, "gpt-4o-mini");
+  assert.equal(choices[0].label, "OneAPI（直连 · gpt-4o-mini）");
+  assert.ok(choices[0].group?.includes("直连网关"));
+
+  assert.equal(
+    selectedAiProfileChoice("gw:gw-open", "gpt-4o-mini", [glm], [
+      {
+        id: "gw-open",
+        name: "OneAPI",
+        slots: { openai: "https://relay.example.com/v1" },
+        models: [{ id: "gpt-4o-mini", status: "available" }],
+      },
+    ]),
+    choices[0].value,
+  );
+  // 网关列表尚未加载时保留已存值
+  assert.deepEqual(
+    parseAiProfileChoice(selectedAiProfileChoice("gw:gw-open", "gpt-4o-mini", [glm], [])),
+    { profileId: "gw:gw-open", model: "gpt-4o-mini" },
+  );
 });

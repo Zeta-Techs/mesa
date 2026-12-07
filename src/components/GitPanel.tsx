@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   ArrowDown,
@@ -721,7 +722,7 @@ function GitPanel({
     }, 2200);
   }
 
-  /** ◈ AI 生成提交信息：填入输入框由用户审阅后再提交（不自动提交） */
+  /** ◈ AI 生成提交信息：填入输入框由用户审阅后再提交（不自动提交；直连模式下实时流式填充） */
   async function genMessage() {
     const paths = wsDiff?.inWorkspace
       ? null
@@ -729,13 +730,27 @@ function GitPanel({
           .filter((file) => selectedPaths.has(file.path))
           .map((file) => file.path);
     setAiBusy(true);
+    const streamId = `commit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let streamed = "";
+    let unlisten: (() => void) | null = null;
     try {
-      const text = await invoke<string>("ai_commit_message", { cwd, paths });
+      unlisten = await listen<{ delta?: string }>(`ai-stream-${streamId}`, (ev) => {
+        const delta = ev.payload?.delta;
+        if (!delta) return;
+        streamed += delta;
+        setMessage(streamed.trimStart());
+      });
+    } catch {
+      /* 非 Tauri 环境跳过流式监听 */
+    }
+    try {
+      const text = await invoke<string>("ai_commit_message", { cwd, paths, streamId });
       setMessage(text.trim());
       setError(null);
     } catch (e) {
       setError(`${e}（检查设置页「AI 专用配置」是否可用，或换更快的模型）`);
     } finally {
+      unlisten?.();
       setAiBusy(false);
     }
   }

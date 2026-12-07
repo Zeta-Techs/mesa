@@ -24,8 +24,8 @@ export interface ParallelPaneApi {
 
 export type ParallelMark = { page: number; boxes: readonly PdfFracBox[]; tone: "hover" | "focus" };
 
-/** 同时在翻几批 */
-const CONCURRENCY = 3;
+/** 同时在翻几批（走直连长连接池后无 CLI 冷启动开销，适当放宽并发加速整篇翻译） */
+const CONCURRENCY = 5;
 /** 切段最多读多少页（再长的书按需另说） */
 const MAX_PAGES = 500;
 /** 本次打开 Mesa 内的译文（按 PDF 路径，再按段落哈希）；换篇、关双语、重进都不丢。持久的那份在项目
