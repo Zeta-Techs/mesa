@@ -16,7 +16,6 @@ import {
   FolderTree,
   GitBranch,
   GitCommitHorizontal,
-  List,
   MessageSquarePlus,
   PanelRightClose,
   PanelRightOpen,
@@ -486,13 +485,14 @@ function GitPanel({
   const diffReqSeqRef = useRef<Record<string, number>>({});
   const fileCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [imageRev, setImageRev] = useState(0);
-  // 面板够宽才分左右两栏（右栏宽度可拖，量自己）
+  // 量面板自身宽度：宽栏（≥ 640px）默认左右分栏；点「文件树」时只要宽度 ≥ 340px 即直接切为「左改动 + 右文件树」
   const rootRef = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(false);
+  const [panelWidth, setPanelWidth] = useState(0);
+  const wide = panelWidth >= SPLIT_MIN_WIDTH;
   useEffect(() => {
     const el = rootRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const measure = () => setWide(el.clientWidth >= SPLIT_MIN_WIDTH);
+    const measure = () => setPanelWidth(el.clientWidth);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -539,6 +539,14 @@ function GitPanel({
         localStorage.setItem(DIFF_FILE_VIEW_MODE_KEY, next);
       } catch {
         /* 忽略存储失败 */
+      }
+      if (next === "tree") {
+        setListCollapsed(false);
+        try {
+          localStorage.setItem(LIST_COLLAPSED_KEY, "0");
+        } catch {
+          /* 忽略存储失败 */
+        }
       }
       return next;
     });
@@ -2057,31 +2065,33 @@ function GitPanel({
             <Search size={13} strokeWidth={1.8} aria-hidden="true" />
           </button>
         )}
-        {status?.isRepo && files.length > 0 && (
+        {status?.isRepo && (
           <button
             type="button"
             onClick={toggleFileViewMode}
             aria-pressed={fileViewMode === "tree"}
-            aria-label={fileViewMode === "tree" ? "切换为按状态分组列表" : "切换为目录文件树"}
+            aria-label={fileViewMode === "tree" ? "关闭右侧目录文件树" : "显示右侧目录文件树"}
             title={
               fileViewMode === "tree"
-                ? "当前为目录文件树，点击切换回按状态分组列表"
-                : "切换到按文件夹层级折叠的文件树视图"
+                ? "当前为左侧改动 + 右侧目录文件树，点击切回分组列表"
+                : "打开右侧目录文件树（左侧看改动、右侧按文件夹浏览）"
             }
-            className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-colors ${
+            className={`${
+              files.length > 0 ||
+              (inWs && (wsDiff!.totalAdd > 0 || wsDiff!.totalDel > 0 || Boolean(onOpenReview))) ||
+              (!inWs && (status.totalAdd > 0 || status.totalDel > 0))
+                ? ""
+                : "ml-auto"
+            } flex size-6 shrink-0 items-center justify-center rounded-md transition-colors ${
               fileViewMode === "tree"
                 ? "bg-seg-sel text-l1"
                 : "text-l3 hover:bg-hover hover:text-l1"
             }`}
           >
-            {fileViewMode === "tree" ? (
-              <List size={13} strokeWidth={1.8} aria-hidden="true" />
-            ) : (
-              <FolderTree size={13} strokeWidth={1.8} aria-hidden="true" />
-            )}
+            <FolderTree size={13} strokeWidth={1.8} aria-hidden="true" />
           </button>
         )}
-        {status?.isRepo && wide && (
+        {status?.isRepo && wide && fileViewMode !== "tree" && (
           <button
             type="button"
             onClick={toggleList}
@@ -2109,13 +2119,7 @@ function GitPanel({
           title="刷新改动状态、提交记录与已展开 diff"
           aria-label="刷新改动"
           className={`${
-            status?.isRepo &&
-            (wide ||
-              files.length > 0 ||
-              (inWs && (wsDiff!.totalAdd > 0 || wsDiff!.totalDel > 0 || Boolean(onOpenReview))) ||
-              (!inWs && (status.totalAdd > 0 || status.totalDel > 0)))
-              ? ""
-              : "ml-auto"
+            status?.isRepo ? "" : "ml-auto"
           } flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-40`}
         >
           <RefreshCw
@@ -2404,6 +2408,9 @@ function GitPanel({
             ? files.filter((f) => f.path.toLowerCase().includes(q))
             : files;
           const fileTree = fileViewMode === "tree" ? buildDiffFileTree(visibleFiles) : null;
+          // 点开「文件树」时只要宽度 ≥ 340px 即直接切为「左侧改动 + 右侧目录文件树」；极窄兜底才回单栏树
+          const treeSplit = fileViewMode === "tree" && (panelWidth === 0 || panelWidth >= 340);
+          const useSplitLayout = treeSplit || wide;
           const mainBody =
             diffScope === "branch" && branchDiffLoading ? (
               <div className="p-3"><LoadingRows compact /></div>
@@ -2443,7 +2450,7 @@ function GitPanel({
                 没有匹配「{searchQuery.trim()}」的改动文件
               </div>
             ) : fileTree ? (
-              wide ? (
+              useSplitLayout ? (
                 flattenDiffTreeFiles(fileTree).map((f) => renderFullRow(f))
               ) : (
                 renderDiffTree(fileTree, false)
@@ -2469,16 +2476,21 @@ function GitPanel({
               ))
             );
 
-          if (wide) {
+          if (useSplitLayout) {
+            const showSideRail = treeSplit || !listCollapsed;
             return (
               <div className="flex h-full">
-                {/* 左主区：支持同时展开多个文件连续滚动通读 */}
+                {/* 左侧主区：改动文件与可同时展开的连续差异流 */}
                 <div className="ccode-chat-scroll min-w-0 flex-1 overflow-y-auto p-2.5">
                   {mainBody}
                 </div>
-                {/* 右侧目录栏：上半区改动文件快速跳转目录（支持列表/目录树切换）+ 下半区可折叠竖排「提交记录（含所有更改）」 */}
-                {!listCollapsed && (
-                  <div className="flex w-56 shrink-0 flex-col overflow-hidden border-l border-hairline">
+                {/* 右侧栏：文件树模式下固定展示目录文件树，宽栏列表模式下展示分组目录；下半区均为可折叠「提交记录」 */}
+                {showSideRail && (
+                  <div
+                    className={`flex shrink-0 flex-col overflow-hidden border-l border-hairline ${
+                      wide ? "w-56" : "w-44"
+                    }`}
+                  >
                     <div className="ccode-chat-scroll min-h-0 flex-1 overflow-y-auto p-1.5">
                       {visibleFiles.length === 0 ? (
                         <p className="px-2 py-3 text-micro text-l4">
