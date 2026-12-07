@@ -3171,7 +3171,17 @@ mod tests {
             ),
             ("artifacts.rs", include_str!("artifacts.rs"), &["run_artifacts"]),
             ("fonts.rs", include_str!("fonts.rs"), &["font_status"]),
-            ("ask_aside.rs", include_str!("ask_aside.rs"), &["run_ask_aside", "chat_ask_aside"]),
+            (
+                "ask_aside.rs",
+                include_str!("ask_aside.rs"),
+                &[
+                    "run_ask_aside",
+                    "chat_ask_aside",
+                    "aside_threads_load",
+                    "aside_threads_save",
+                    "aside_threads_delete",
+                ],
+            ),
         ];
         for (file, source, commands) in sources {
             let source = source.replace("\r\n", "\n");

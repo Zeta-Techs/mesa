@@ -5709,10 +5709,12 @@ fn delete_session_impl(agent: &str, session_id: &str, file_path: &str) -> Result
         HashMap::new()
     };
     let member_ids = delete_session_files(agent, session_id, file_path, &chain_members, false)?;
-    // 用户亲手删除：用量历史一起删（其余「文件消失」一律保留用量，见 usage::rebuild）
+    // 用户亲手删除：用量历史与侧边对话记录一起清理（其余「文件消失」一律保留用量，见 usage::rebuild）
     crate::usage::forget_session_usage(agent, session_id);
+    crate::ask_aside::delete_persisted_threads_for_session(agent, session_id);
     for id in &member_ids {
         crate::usage::forget_session_usage(agent, id);
+        crate::ask_aside::delete_persisted_threads_for_session(agent, id);
     }
     let mut conn = open_db()?;
     let tx = conn
@@ -5788,8 +5790,10 @@ fn delete_project_sessions_impl(
         match delete_session_files(&s.agent, &s.session_id, &s.file_path, &chain_members, false) {
             Ok(member_ids) => {
                 crate::usage::forget_session_usage(&s.agent, &s.session_id);
+                crate::ask_aside::delete_persisted_threads_for_session(&s.agent, &s.session_id);
                 for id in &member_ids {
                     crate::usage::forget_session_usage(&s.agent, id);
+                    crate::ask_aside::delete_persisted_threads_for_session(&s.agent, id);
                 }
                 tx.execute(
                     "DELETE FROM session_meta WHERE agent=?1 AND session_id=?2",

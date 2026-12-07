@@ -180,7 +180,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
                              #   对比几个（compare / pickMulti，最多 MAX_COMPARE，只在前端，按标签存 localStorage）：headerAction「对比几个 / 只用一个」，onEditImage 挑中结果回单个模型；
                              #   出图进度 ImageGenProgress（生成中每 2 秒读调用记录，inflightCalls 每条一根估算进度，耗时与连接页共用 ccode.imageGen.durations）
                              #   （tests/chat-image-gen-ui.test.ts）
-  components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问
+  components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded；2026-12-07 补齐上下文开关、整条带回、升为主对话、按主会话持久化与划词预填）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问与 seedExcerpt 划词预填草稿
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「铺满 / 收起」；全关后安静显示「新建工作视图」
   components/RightPaneOverview.tsx # 运行页对话顶栏「工作概览」浮层（2026-12-01）：零红点替代方案，不展开右栏即可扫览改动增删行、已开文件、监听端口、侧边对话、子 Agent 清单、对话后台任务与后台运行数并一步直达
   components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 6 行实况入口 + 本轮修改文件快捷芯片
@@ -188,8 +188,8 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
   components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止
                              #   （宽屏经 asideSlot portal 挂进 pane-body 右列与左侧主对话+主状态栏平级并排，可拖宽记 localStorage，窄容器自动叠加）；
-                             #   单行页签顶栏（+ 新建 / × 关单条 / 清空 / 收起）+ 与左侧同高单行输入盒 + 32px 底栏（只读徽标 + AsideModelPicker 独立模型选择器）；
-                             #   联动顶栏开合按钮与微点状态；支持 `/btw <问题>` 直发 / 斜杠 `/btw`（Tab 补全）/「+」菜单呼出、ChatMarkdown 渲染、复制与带入主输入框（tests/chat-aside-ui.test.ts）
+                             #   单行页签顶栏（+ 新建 / × 关单条 / 带回 / 升为主对话 / 清空 / 收起）+ 与左侧同高单行输入盒 + 32px 底栏（带主对话/仅侧聊开关 + 只读徽标 + AsideModelPicker 独立模型选择器）；
+                             #   联动顶栏开合按钮与微点状态；支持 `/btw <问题>` 直发 / 斜杠 `/btw`（Tab 补全）/「+」菜单 / 主对话选区浮条「问侧聊」呼出、ChatMarkdown 渲染、单条/整条带回主输入框、升级为独立主对话标签与按主会话持久化恢复（tests/chat-aside-ui.test.ts）
   components/AcpQueuedBubbles.tsx # 原生 ACP 七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）的 Mesa 侧排队气泡（2026-11-30）：
                              #   挂在 ChatSurface 滚动流最底（当前轮实时回复下方），展示每条待发消息与附件卡、气泡内原地编辑器（IME 护栏、保留出图抬头与附件路径、回合已结束时显示「保存并发送」）、撤回与队首「立即发送 / 发送」
   components/LiveTurnTimeline.tsx # 原生活跃回合实时工具时间线（2026-11-30）：
@@ -903,6 +903,8 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              #   schematicSourceOf：figures/<图名>/<图名>.png 认作示意图，接着改时 attachmentLines 加「图纸：」「可编辑文件：」两行
   chat-aside.ts              # 聊天页「侧边提问 / 问它一句（不打断）」纯逻辑（tests/chat-aside.test.ts）：parseBtwInput（主框 `/btw` 与 `/btw 问题` 识别）、
                              #   多线程管理（createAsideThread / asideThreadTitleFromQuestion / removeAsideThread / summarizeAsidePane / clampAsidePaneWidth）、
+                             #   上下文开关与持久化转换（threadIncludesParentContext / buildAsideStorageKey / toPersistedAsideThreads / hydratePersistedAsideThreads / maxAsideThreadSeq）、
+                             #   交接文案拼装（formatAsideThreadForMain / formatAsideThreadForPromote / formatSelectionForAside）、
                              #   侧边独立模型选择（buildAsideModelGroups / resolveAsideModelOverride）、canAskAside、asideMethodHint、asideModeBadge 与兜底记录拼接 buildFallbackTranscript
   chat-cards.ts              # 聊天层 ```mesa-card 围栏切分、10 类卡片 JSON 严格校验（fail-closed 回退原 Markdown；safeCardUrl 仅放行 http/https）与交互表单回传文案拼装 formatCardFormReply（tests/chat-cards.test.ts）
   visual-reply.ts            # 对话内嵌交互式 HTML/SVG 围栏识别与沙盒文档拼装（splitVisualBlocks / buildVisualSandboxDocument）、对比表智能数值排序/筛选/Markdown 导出与图表 CSV 导出（tests/visual-reply.test.ts）
@@ -1432,9 +1434,10 @@ src-tauri/src/
                              #   只认二进制/配置 schema 实证，调研录 matrix §9 第 8 条；agents.rs
                              #   apply_request_policy_env 按表注入启动 env，未实证一律不注）；
                              #   resolve_binary 兜底候选目录 binary_candidate_dirs 同在本模块（macOS 含 /Library/TeX/texbin、/Applications/quarto/bin；Linux /opt/quarto/bin；Windows Program Files\Quarto\bin）
-  ask_aside.rs               # 问它一句（不打断，2026-11-11 工作台版；2026-11-25 扩展聊天页与全 10 家 Agent；2026-12-01 接入流式步骤/取消与 Codex 常驻 app-server 无落盘分叉）：run_ask_aside / chat_ask_aside / chat_ask_aside_cancel 共用 execute_aside——
-                             #   Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），运行中的 Codex 优先复用主对话常驻 app-server 走 thread/fork (ephemeral + read-only + approvalPolicy=never)，已关闭 Codex / Kimi / Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答
-                             #   （无只读 CLI 时回落纯文本按记录答）；支持卡内最近 8 轮追问历史、aside-stream-<streamId> 实时流式推送与取消；fork_real_run 真跑钉住原会话不变
+  ask_aside.rs               # 问它一句（不打断，2026-11-11 工作台版；2026-11-25 扩展聊天页与全 10 家 Agent；2026-12-01 接入流式步骤/取消与 Codex 常驻 app-server 无落盘分叉；2026-12-07 补齐 include_parent_context 独立快问与按主会话 0600 脱敏持久化）：run_ask_aside / chat_ask_aside / chat_ask_aside_cancel 共用 execute_aside——
+                             #   include_parent_context=false 时走 execute_aside_standalone（跳过分叉与主对话副本，仅送侧聊历史与当前问题，how="standalone"）；
+                             #   include_parent_context=true 时 Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），运行中的 Codex 优先复用主对话常驻 app-server 走 thread/fork (ephemeral + read-only + approvalPolicy=never)，已关闭 Codex / Kimi / Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答（无只读 CLI 时回落纯文本按记录答）；
+                             #   aside_threads_load / aside_threads_save / aside_threads_delete 将非空侧边线程按 session_key SHA-256 存入 config_root/aside-threads/*.json（0600 原子写 + 出入站脱敏 + 256 KB 上限 + 空列表自动删文件，主会话删除时经 delete_persisted_threads_for_session 同步清理）；fork_real_run 真跑钉住原会话不变
   agents.rs                  # 适配器分发入口 + resolve_binary 二进制解析（GUI 短 PATH 兜底；Windows 最后再查注册表 PATH，接住 winget 无开发者模式时只改 PATH 的安装；resolve_binary_all 列全部候选给占位程序场景）+ readonly_launch_args（聊想法只读注入）；
                              # 官方账号 Codex：apply_official_inject 必带 -c model_provider="openai"（内置 ChatGPT 渠道；磁盘
                              #   config.toml 的网关默认会盖过订阅，不得省略；只影响本进程、不写 model_providers 块）；

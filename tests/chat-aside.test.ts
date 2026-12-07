@@ -10,15 +10,23 @@ import {
   asideModeBadge,
   asideThreadTitleFromQuestion,
   buildAsideModelGroups,
+  buildAsideStorageKey,
   buildFallbackTranscript,
   canAskAside,
   clampAsidePaneWidth,
   createAsideThread,
+  formatAsideThreadForMain,
+  formatAsideThreadForPromote,
+  formatSelectionForAside,
+  hydratePersistedAsideThreads,
+  maxAsideThreadSeq,
   parseBtwInput,
   removeAsideThread,
   resolveAsideModelOverride,
   summarizeAsidePane,
+  threadIncludesParentContext,
   toAsideHistory,
+  toPersistedAsideThreads,
   type AsideProfileLike,
   type AsideTurn,
 } from "../src/chat-aside.ts";
@@ -242,5 +250,92 @@ describe("buildAsideModelGroups & resolveAsideModelOverride", () => {
       model: "sonnet",
     });
     assert.equal(resolveAsideModelOverride({ profileId: "gone", model: "sonnet" }, profiles), null);
+  });
+});
+
+describe("standalone context, persistence helpers & handoff formatters", () => {
+  it("allows empty chats when includeParentContext is false and returns standalone hints/badges", () => {
+    assert.deepEqual(
+      canAskAside({ sessionId: null, filePath: null, messageCount: 0, includeParentContext: false }),
+      { ok: true },
+    );
+    assert.match(asideMethodHint("claude-code", false), /不带主对话上下文/);
+    const badge = asideModeBadge("standalone", "codex", "Codex");
+    assert.equal(badge.label, "独立快问");
+    assert.match(badge.title, /不附带主对话上下文/);
+    assert.equal(threadIncludesParentContext(createAsideThread("sq-1")), true);
+    assert.equal(threadIncludesParentContext(createAsideThread("sq-2", false)), false);
+  });
+
+  it("builds deterministic storage keys and filters empty threads on persist/hydrate", () => {
+    assert.equal(buildAsideStorageKey("Claude-Code", "sid-9", "/tmp/a.jsonl"), "session:claude-code:sid-9");
+    assert.equal(buildAsideStorageKey("codex", null, "/tmp/a.jsonl"), "file:/tmp/a.jsonl");
+    assert.equal(buildAsideStorageKey("codex", "  ", null), null);
+
+    const empty = createAsideThread("sq-1");
+    const filled = {
+      ...createAsideThread("sq-5", false),
+      title: "查构建命令",
+      turns: [
+        {
+          id: "t-1",
+          question: "测试怎么跑？",
+          answer: "运行 npm test。",
+          how: "standalone",
+          costUsd: null,
+          responderAgent: "codex",
+          responderProfile: "Codex",
+        },
+      ],
+    };
+    const persisted = toPersistedAsideThreads([empty, filled]);
+    assert.equal(persisted.length, 1);
+    assert.equal(persisted[0].id, "sq-5");
+    assert.equal(persisted[0].includeParentContext, false);
+
+    const hydrated = hydratePersistedAsideThreads(persisted);
+    assert.equal(hydrated.length, 1);
+    assert.equal(hydrated[0].includeParentContext, false);
+    assert.equal(hydrated[0].pendingQuestion, null);
+    assert.equal(maxAsideThreadSeq(hydrated), 5);
+  });
+
+  it("formats thread for main merge-back, promote-to-main, and selection excerpt", () => {
+    const thread = {
+      title: "排查重试机制",
+      turns: [
+        {
+          id: "t-1",
+          question: "为什么会重试 5 次？",
+          answer: "因为退避表有 5 项。",
+          how: "fork",
+          costUsd: null,
+          responderAgent: "claude-code",
+          responderProfile: null,
+        },
+        {
+          id: "t-2",
+          question: "需要改上限吗？",
+          answer: "建议改成 3 次，总等待控制在 0.5 秒内。",
+          how: "fork",
+          costUsd: null,
+          responderAgent: "claude-code",
+          responderProfile: null,
+        },
+      ],
+    };
+    const merged = formatAsideThreadForMain(thread);
+    assert.match(merged, /侧边对话「排查重试机制」/);
+    assert.match(merged, /1\. \*\*问\*\*：为什么会重试 5 次/);
+    assert.match(merged, /2\. \*\*问\*\*：需要改上限吗/);
+    assert.match(merged, /建议改成 3 次/);
+
+    const promoted = formatAsideThreadForPromote(thread);
+    assert.match(promoted, /接手继续推进/);
+    assert.match(promoted, /建议改成 3 次/);
+    assert.ok(promoted.endsWith("\n\n"));
+
+    const excerpt = formatSelectionForAside("line 1\nline 2");
+    assert.equal(excerpt, "关于主对话里的这段内容：\n> line 1\n> line 2\n\n");
   });
 });

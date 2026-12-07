@@ -9,6 +9,7 @@
 //!   若本机未配置这 4 家中任意一家，则回落一次性纯文本调用按记录回答（`how = "text"`，不读写工作区文件）。
 use crate::profiles::{AccountType, Profile};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -94,6 +95,16 @@ const QUESTION_CAP: usize = 2_000;
 /// 侧边浮卡内连续追问历史：最多保留最近 8 轮，总长封顶 12,000 字
 const HISTORY_TURNS_CAP: usize = 8;
 const HISTORY_CHARS_CAP: usize = 12_000;
+/// 侧边对话按主会话持久化上限（单主会话最多 12 条线程、每条 20 轮、整文件 ≤ 256 KB）
+const MAX_PERSISTED_THREADS: usize = 12;
+const MAX_PERSISTED_TURNS_PER_THREAD: usize = 20;
+const MAX_PERSISTED_FILE_BYTES: usize = 256 * 1024;
+const MAX_PERSISTED_TITLE_CHARS: usize = 120;
+const MAX_PERSISTED_TURN_TEXT_CHARS: usize = 16_000;
+
+fn default_true() -> bool {
+    true
+}
 
 /// 支持 `ai::ai_inspect_readonly` 进程级只读无头调用的 4 家 Agent
 pub(crate) const NATIVE_INSPECT_AGENTS: &[&str] = &["claude-code", "codex", "kimi", "grok"];
@@ -133,6 +144,36 @@ pub struct ChatAskAsideReq {
     /// 本次流式提问标识（用于推送 `aside-stream-<stream_id>` 与按 id 取消子进程）
     #[serde(default)]
     pub stream_id: Option<String>,
+    /// 是否附带当前主对话上下文（默认 true；false 时走独立只读快问，不分叉原会话、不读主对话记录）
+    #[serde(default = "default_true")]
+    pub include_parent_context: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAsideTurnDto {
+    pub id: String,
+    pub question: String,
+    pub answer: String,
+    pub how: String,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub responder_agent: Option<String>,
+    #[serde(default)]
+    pub responder_profile: Option<String>,
+    #[serde(default)]
+    pub responder_model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAsideThreadDto {
+    pub id: String,
+    pub title: String,
+    pub turns: Vec<PersistedAsideTurnDto>,
+    #[serde(default = "default_true")]
+    pub include_parent_context: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -245,6 +286,24 @@ pub(crate) fn delegate_prompt(
         "下面是一段用户与 {source_label} 的对话记录副本。用户在旁边提出一个不打断主对话的临时问题，请你以只读旁观者身份简短代答，答完即丢，不会写入原对话。{scope}\n\n\
          ===== 原对话记录（最近的部分）=====\n{}\n===== 记录结束 ====={hist}\n\n旁边有人问你一句：{}\n用中文简短直接回答；记录里看不出来的就直说看不出来。",
         tail_chars(transcript, COPY_CAP),
+        question.trim()
+    )
+}
+
+/// 不附带主对话上下文的独立只读快问提示词：省上下文额度且不被主对话话题干扰
+pub(crate) fn standalone_prompt(
+    question: &str,
+    history: &[AsideTurnInput],
+    can_read_files: bool,
+) -> String {
+    let hist = format_aside_history(history);
+    let scope = if can_read_files {
+        "你可以只读查看工作目录里的文件来核对细节，但绝不能修改文件、也不能运行会改动状态的命令。"
+    } else {
+        "你这次只能直接回答，不能读写或修改任何文件。"
+    };
+    format!(
+        "用户在旁边发起了一个不附带主对话上下文的独立只读快问，答完不会写入主对话。{scope}{hist}\n\n问题：{}\n用中文简短直接回答。",
         question.trim()
     )
 }
@@ -486,8 +545,8 @@ fn execute_aside(
         .map(PathBuf::from)
         .filter(|p| p.is_dir());
 
-    // Codex 优先快路径：主对话常驻私有 `app-server` 时，直接同进程 `thread/fork (ephemeral + read-only)`，零冷启动、保留完整上下文
-    if req.agent == "codex" {
+    // Codex 优先快路径：仅附带主对话上下文且主对话常驻私有 `app-server` 时，直接同进程 `thread/fork (ephemeral + read-only)`，零冷启动、保留完整上下文
+    if req.include_parent_context && req.agent == "codex" {
         if let (Some(cwd), Some(sid)) = (cwd_path.as_deref(), session_id) {
             let override_prof = resolve_override_profile(&profiles, req.override_profile_id.as_deref())?.cloned();
             let can_reuse = match &override_prof {
@@ -600,6 +659,21 @@ fn execute_aside_inner(
 
     let mut cost: Option<f64> = None;
     let req_effort = req.effort.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+    // 不附带主对话上下文（独立只读快问）：跳过分叉与主对话副本读取，仅送侧聊历史与当前问题
+    if !req.include_parent_context {
+        return execute_aside_standalone(
+            profiles,
+            &req,
+            &question,
+            &settings,
+            &hidden,
+            session_id,
+            cwd_path.as_deref(),
+            req_effort,
+            on_line,
+        );
+    }
 
     // 路径 0：用户在侧边提问栏显式选择了自己的连接 / 模型
     if let Some(ov_prof) = resolve_override_profile(&profiles, req.override_profile_id.as_deref())?.cloned() {
@@ -903,6 +977,423 @@ fn execute_aside_inner(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn execute_aside_standalone(
+    profiles: Vec<Profile>,
+    req: &ChatAskAsideReq,
+    question: &str,
+    settings: &crate::settings::AppSettingsDto,
+    hidden: &HashSet<String>,
+    session_id: Option<&str>,
+    cwd_path: Option<&Path>,
+    req_effort: Option<&str>,
+    on_line: Option<&mut dyn FnMut(&str)>,
+) -> Result<AsideAnswerDto, String> {
+    let mut cost: Option<f64> = None;
+
+    // 路径 0：用户在侧边栏显式选定了连接与模型
+    if let Some(ov_prof) = resolve_override_profile(&profiles, req.override_profile_id.as_deref())?.cloned() {
+        let ov_model = req
+            .override_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let used_model = ov_model.clone().or_else(|| ov_prof.models.first().cloned());
+        if is_native_inspect_agent(&ov_prof.agent) && cli_installed_for(&ov_prof.agent) {
+            if let Some(cwd) = cwd_path {
+                let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
+                    question,
+                    &req.history,
+                    true,
+                ));
+                let raw = crate::ai::ai_inspect_readonly(
+                    profiles,
+                    Some(ov_prof.id.clone()),
+                    ov_model,
+                    cwd,
+                    &[],
+                    prompt,
+                    req_effort,
+                    on_line,
+                    Some(&mut cost),
+                    &[],
+                )?;
+                return Ok(AsideAnswerDto {
+                    text: crate::sessions::redact_sensitive_text(raw.trim()),
+                    how: "standalone".into(),
+                    cost_usd: cost,
+                    responder_agent: Some(ov_prof.agent),
+                    responder_profile: Some(ov_prof.name),
+                    responder_model: used_model,
+                });
+            }
+        }
+        let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
+            question,
+            &req.history,
+            false,
+        ));
+        let raw = crate::ai::ai_prompt_impl_full(
+            profiles,
+            Some(ov_prof.id.clone()),
+            ov_model,
+            Some("project-assistant"),
+            prompt,
+            req_effort,
+            on_line,
+            Some(&mut cost),
+        )?;
+        return Ok(AsideAnswerDto {
+            text: crate::sessions::redact_sensitive_text(raw.trim()),
+            how: "standalone".into(),
+            cost_usd: cost,
+            responder_agent: Some(ov_prof.agent),
+            responder_profile: Some(ov_prof.name),
+            responder_model: used_model,
+        });
+    }
+
+    // 路径 1：同家原生只读 Agent 可用且工作目录存在
+    if is_native_inspect_agent(&req.agent) && cli_installed_for(&req.agent) {
+        if let (Some(cwd), Some(same_prof)) = (
+            cwd_path,
+            pick_same_agent_profile(&profiles, &req.agent, req.profile_id.as_deref(), hidden),
+        ) {
+            let same_prof = same_prof.clone();
+            let model = infer_session_model(&req.agent, session_id, req.model.as_deref());
+            let used_model = model.clone().or_else(|| same_prof.models.first().cloned());
+            let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
+                question,
+                &req.history,
+                true,
+            ));
+            let raw = crate::ai::ai_inspect_readonly(
+                profiles,
+                Some(same_prof.id.clone()),
+                model,
+                cwd,
+                &[],
+                prompt,
+                req_effort,
+                on_line,
+                Some(&mut cost),
+                &[],
+            )?;
+            return Ok(AsideAnswerDto {
+                text: crate::sessions::redact_sensitive_text(raw.trim()),
+                how: "standalone".into(),
+                cost_usd: cost,
+                responder_agent: Some(same_prof.agent),
+                responder_profile: Some(same_prof.name),
+                responder_model: used_model,
+            });
+        }
+    }
+
+    let fn_profile = settings
+        .ai_profiles
+        .as_ref()
+        .and_then(|m| m.get("project-assistant").map(String::as_str));
+    let fn_model = settings
+        .ai_profile_models
+        .as_ref()
+        .and_then(|m| m.get("project-assistant").map(String::as_str));
+
+    // 路径 2a：借项目助手 / 全局默认 / 本机可用的原生只读 4 家查看工作区回答
+    if let (Some(cwd), Some((delegate, del_model))) = (
+        cwd_path,
+        pick_delegate_readonly_profile(
+            &profiles,
+            fn_profile,
+            fn_model,
+            settings.ai_profile_id.as_deref(),
+            settings.ai_model.as_deref(),
+            hidden,
+            cli_installed_for,
+        ),
+    ) {
+        let delegate = delegate.clone();
+        let used_model = del_model.clone().or_else(|| delegate.models.first().cloned());
+        let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
+            question,
+            &req.history,
+            true,
+        ));
+        let raw = crate::ai::ai_inspect_readonly(
+            profiles,
+            Some(delegate.id.clone()),
+            del_model,
+            cwd,
+            &[],
+            prompt,
+            None,
+            on_line,
+            Some(&mut cost),
+            &[],
+        )?;
+        return Ok(AsideAnswerDto {
+            text: crate::sessions::redact_sensitive_text(raw.trim()),
+            how: "standalone".into(),
+            cost_usd: cost,
+            responder_agent: Some(delegate.agent),
+            responder_profile: Some(delegate.name),
+            responder_model: used_model,
+        });
+    }
+
+    // 路径 2b：无原生只读 CLI 或无工作目录 → 纯文本独立回答
+    let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
+        question,
+        &req.history,
+        false,
+    ));
+    let fallback_profile = fn_profile
+        .and_then(|id| profiles.iter().find(|p| p.id == id))
+        .or_else(|| {
+            settings
+                .ai_profile_id
+                .as_deref()
+                .and_then(|id| profiles.iter().find(|p| p.id == id))
+        })
+        .or_else(|| {
+            req.profile_id
+                .as_deref()
+                .and_then(|id| profiles.iter().find(|p| p.id == id))
+        })
+        .cloned();
+    let explicit_id = fallback_profile.as_ref().map(|p| p.id.clone());
+    let text_model = if explicit_id.as_deref() == req.profile_id.as_deref() {
+        infer_session_model(&req.agent, session_id, req.model.as_deref())
+    } else if explicit_id.as_deref() == fn_profile {
+        fn_model.map(str::to_string)
+    } else {
+        None
+    };
+    let used_model = text_model
+        .clone()
+        .or_else(|| fallback_profile.as_ref().and_then(|p| p.models.first().cloned()));
+    let raw = crate::ai::ai_prompt_impl_full(
+        profiles,
+        explicit_id,
+        text_model,
+        Some("project-assistant"),
+        prompt,
+        None,
+        on_line,
+        Some(&mut cost),
+    )?;
+    Ok(AsideAnswerDto {
+        text: crate::sessions::redact_sensitive_text(raw.trim()),
+        how: "standalone".into(),
+        cost_usd: cost,
+        responder_agent: fallback_profile.as_ref().map(|p| p.agent.clone()),
+        responder_profile: fallback_profile.as_ref().map(|p| p.name.clone()),
+        responder_model: used_model,
+    })
+}
+
+// ===== 侧边对话记录按主会话轻量持久化（0600 + 出入站脱敏 + 空则自动删除） =====
+
+fn aside_store_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// 生成与前端 `buildAsideStorageKey` 对齐的会话持久化键（用于会话删除时同步清理侧边对话记录）
+pub(crate) fn session_storage_key(agent: &str, session_id: &str) -> Option<String> {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return None;
+    }
+    let ag = agent.trim().to_ascii_lowercase();
+    Some(format!("session:{ag}:{sid}"))
+}
+
+fn aside_threads_path(session_key: &str) -> Option<PathBuf> {
+    let trimmed = session_key.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let root = crate::storage::config_root()?;
+    let digest = format!("{:x}", Sha256::digest(trimmed.as_bytes()));
+    let short = &digest[..24];
+    Some(root.join("aside-threads").join(format!("{short}.json")))
+}
+
+fn clip_chars(s: &str, cap: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= cap {
+        trimmed.to_string()
+    } else {
+        trimmed.chars().take(cap).collect()
+    }
+}
+
+fn sanitize_persisted_threads(threads: Vec<PersistedAsideThreadDto>) -> Vec<PersistedAsideThreadDto> {
+    let mut cleaned: Vec<PersistedAsideThreadDto> = Vec::new();
+    for t in threads {
+        let id = clip_chars(&t.id, 64);
+        if id.is_empty() {
+            continue;
+        }
+        let mut turns: Vec<PersistedAsideTurnDto> = t
+            .turns
+            .into_iter()
+            .filter_map(|turn| {
+                let q = crate::sessions::redact_sensitive_text(&clip_chars(
+                    &turn.question,
+                    MAX_PERSISTED_TURN_TEXT_CHARS,
+                ));
+                let a = crate::sessions::redact_sensitive_text(&clip_chars(
+                    &turn.answer,
+                    MAX_PERSISTED_TURN_TEXT_CHARS,
+                ));
+                if q.is_empty() || a.is_empty() {
+                    return None;
+                }
+                let tid = clip_chars(&turn.id, 80);
+                Some(PersistedAsideTurnDto {
+                    id: if tid.is_empty() {
+                        uuid::Uuid::new_v4().to_string()
+                    } else {
+                        tid
+                    },
+                    question: q,
+                    answer: a,
+                    how: clip_chars(&turn.how, 32),
+                    cost_usd: turn.cost_usd.filter(|v| v.is_finite() && *v >= 0.0),
+                    responder_agent: turn.responder_agent.map(|s| clip_chars(&s, 64)).filter(|s| !s.is_empty()),
+                    responder_profile: turn.responder_profile.map(|s| clip_chars(&s, 120)).filter(|s| !s.is_empty()),
+                    responder_model: turn.responder_model.map(|s| clip_chars(&s, 120)).filter(|s| !s.is_empty()),
+                })
+            })
+            .collect();
+        if turns.is_empty() {
+            continue;
+        }
+        if turns.len() > MAX_PERSISTED_TURNS_PER_THREAD {
+            let drain = turns.len() - MAX_PERSISTED_TURNS_PER_THREAD;
+            turns.drain(0..drain);
+        }
+        let title = crate::sessions::redact_sensitive_text(&clip_chars(&t.title, MAX_PERSISTED_TITLE_CHARS));
+        cleaned.push(PersistedAsideThreadDto {
+            id,
+            title: if title.is_empty() { "侧边提问".into() } else { title },
+            turns,
+            include_parent_context: t.include_parent_context,
+        });
+    }
+    if cleaned.len() > MAX_PERSISTED_THREADS {
+        let drain = cleaned.len() - MAX_PERSISTED_THREADS;
+        cleaned.drain(0..drain);
+    }
+    cleaned
+}
+
+fn load_persisted_threads_sync(session_key: &str) -> Result<Vec<PersistedAsideThreadDto>, String> {
+    let Some(path) = aside_threads_path(session_key) else {
+        return Ok(Vec::new());
+    };
+    let _proc = aside_store_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = crate::storage::config_lock("aside-threads")?;
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return Ok(Vec::new());
+    };
+    if meta.len() as usize > MAX_PERSISTED_FILE_BYTES * 2 {
+        return Ok(Vec::new());
+    }
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Ok(Vec::new());
+    };
+    let Ok(parsed) = serde_json::from_str::<Vec<PersistedAsideThreadDto>>(&raw) else {
+        return Ok(Vec::new());
+    };
+    Ok(sanitize_persisted_threads(parsed))
+}
+
+fn save_persisted_threads_sync(
+    session_key: &str,
+    threads: Vec<PersistedAsideThreadDto>,
+) -> Result<(), String> {
+    let Some(path) = aside_threads_path(session_key) else {
+        return Ok(());
+    };
+    let mut cleaned = sanitize_persisted_threads(threads);
+    let _proc = aside_store_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = crate::storage::config_lock("aside-threads")?;
+    if cleaned.is_empty() {
+        match std::fs::remove_file(&path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("清理空侧边对话记录失败：{e}")),
+        }
+    }
+    let mut bytes = serde_json::to_vec(&cleaned).map_err(|e| format!("序列化侧边对话记录失败：{e}"))?;
+    while bytes.len() > MAX_PERSISTED_FILE_BYTES {
+        if cleaned.len() > 1 {
+            cleaned.remove(0);
+        } else if let Some(only) = cleaned.first_mut() {
+            if only.turns.len() > 1 {
+                only.turns.remove(0);
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+        bytes = serde_json::to_vec(&cleaned).map_err(|e| format!("序列化侧边对话记录失败：{e}"))?;
+    }
+    crate::storage::atomic_write(&path, &bytes, true)
+}
+
+fn delete_persisted_threads_sync(session_key: &str) -> Result<(), String> {
+    let Some(path) = aside_threads_path(session_key) else {
+        return Ok(());
+    };
+    let _proc = aside_store_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = crate::storage::config_lock("aside-threads")?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("删除侧边对话记录失败：{e}")),
+    }
+}
+
+/// 主会话被删除时同步清理其侧边对话记录（尽力清理，不阻塞主会话删除）
+pub(crate) fn delete_persisted_threads_for_session(agent: &str, session_id: &str) {
+    if let Some(key) = session_storage_key(agent, session_id) {
+        let _ = delete_persisted_threads_sync(&key);
+    }
+}
+
+/// 读取主会话保存的侧边对话线程列表（出站经 Rust 层脱敏）
+#[tauri::command]
+pub async fn aside_threads_load(session_key: String) -> Result<Vec<PersistedAsideThreadDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || load_persisted_threads_sync(&session_key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// 保存主会话的侧边对话线程列表（仅保存非空线程；全部清空/关闭时自动删文件）
+#[tauri::command]
+pub async fn aside_threads_save(
+    session_key: String,
+    threads: Vec<PersistedAsideThreadDto>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || save_persisted_threads_sync(&session_key, threads))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// 删除指定主会话保存的侧边对话记录
+#[tauri::command]
+pub async fn aside_threads_delete(session_key: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || delete_persisted_threads_sync(&session_key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// 聊天页「问它一句（不打断）」：面向任意标签 / 任意 10 家 Agent 的只读侧边提问（支持卡内连续追问、实时流式与停止取消）
 #[tauri::command]
 pub async fn chat_ask_aside(
@@ -970,6 +1461,7 @@ pub async fn run_ask_aside(
                 history: Vec::new(),
                 fallback_transcript: None,
                 stream_id: None,
+                include_parent_context: true,
             },
             None,
         )
@@ -1166,6 +1658,96 @@ mod tests {
             assert!(is_stream_cancelled(&Some(flag_id.clone())));
         }
         assert!(!chat_ask_aside_cancel(flag_id));
+    }
+
+    #[test]
+    fn standalone_prompt_excludes_parent_context_and_keeps_history() {
+        let hist = vec![AsideTurnInput {
+            question: "构建脚本在哪个文件？".into(),
+            answer: "在 package.json 的 scripts 里。".into(),
+        }];
+        let p_ro = standalone_prompt("测试命令是什么？", &hist, true);
+        assert!(p_ro.contains("不附带主对话上下文"));
+        assert!(p_ro.contains("只读查看工作目录"));
+        assert!(p_ro.contains("构建脚本在哪个文件"));
+        assert!(p_ro.contains("测试命令是什么？"));
+        assert!(!p_ro.contains("原对话记录"));
+
+        let p_text = standalone_prompt("解释一下 LRU", &[], false);
+        assert!(p_text.contains("不能读写或修改任何文件"));
+        assert!(!p_text.contains("追问记录"));
+
+        // ChatAskAsideReq 省略 includeParentContext 时默认 true
+        let default_req: ChatAskAsideReq = serde_json::from_str(
+            r#"{"agent":"claude-code","question":"hi"}"#,
+        )
+        .expect("默认反序列化应成功");
+        assert!(default_req.include_parent_context);
+
+        let standalone_req: ChatAskAsideReq = serde_json::from_str(
+            r#"{"agent":"claude-code","question":"hi","includeParentContext":false}"#,
+        )
+        .expect("显式 false 反序列化应成功");
+        assert!(!standalone_req.include_parent_context);
+    }
+
+    #[test]
+    fn aside_threads_persist_redact_and_cleanup_lifecycle() {
+        let tmp = std::env::temp_dir().join(format!("ccode-aside-store-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let _guard = crate::storage::redirect_config_root(&tmp);
+
+        let key = session_storage_key("Claude-Code", "sid-persist-1").unwrap();
+        assert_eq!(key, "session:claude-code:sid-persist-1");
+        assert!(load_persisted_threads_sync(&key).unwrap().is_empty());
+
+        let threads = vec![
+            PersistedAsideThreadDto {
+                id: "sq-empty".into(),
+                title: "空线程应被过滤".into(),
+                turns: vec![],
+                include_parent_context: true,
+            },
+            PersistedAsideThreadDto {
+                id: "sq-1".into(),
+                title: "查下密钥 sk-ant-api03-1234567890abcdef1234567890abcdef".into(),
+                turns: vec![PersistedAsideTurnDto {
+                    id: "t-1".into(),
+                    question: "这里的 token sk-1234567890abcdef1234567890abcdef 在哪？".into(),
+                    answer: "在环境变量里，不要硬编码 sk-1234567890abcdef1234567890abcdef。".into(),
+                    how: "standalone".into(),
+                    cost_usd: Some(0.002),
+                    responder_agent: Some("claude-code".into()),
+                    responder_profile: Some("Claude".into()),
+                    responder_model: Some("claude-sonnet-4-5".into()),
+                }],
+                include_parent_context: false,
+            },
+        ];
+
+        save_persisted_threads_sync(&key, threads).unwrap();
+        let file = aside_threads_path(&key).unwrap();
+        assert!(file.exists(), "非空线程应落盘");
+
+        let loaded = load_persisted_threads_sync(&key).unwrap();
+        assert_eq!(loaded.len(), 1, "空线程应被自动剔除");
+        assert_eq!(loaded[0].id, "sq-1");
+        assert!(!loaded[0].include_parent_context);
+        assert!(!loaded[0].title.contains("sk-ant-api03-"));
+        assert!(!loaded[0].turns[0].question.contains("1234567890abcdef"));
+        assert!(!loaded[0].turns[0].answer.contains("1234567890abcdef"));
+
+        // 保存全空列表自动删除磁盘文件
+        save_persisted_threads_sync(&key, vec![]).unwrap();
+        assert!(!file.exists(), "清空后应删除落盘文件");
+
+        // 再次落盘后，通过主会话删除钩子清理
+        save_persisted_threads_sync(&key, loaded).unwrap();
+        assert!(file.exists());
+        delete_persisted_threads_for_session("claude-code", "sid-persist-1");
+        assert!(!file.exists(), "删除主会话时应同步清理侧边对话记录");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     /// 原生分叉真跑（2026-11-11，默认不跑）：MESA_ASIDE_REAL=1，MESA_ASIDE_PROFILE=Claude Code 连接 id。

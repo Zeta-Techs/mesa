@@ -14,7 +14,7 @@ import { ChatImageCaptionContext, ChatImageEditContext, ChatStepStartContext } f
 import { ChatCardReplyContext } from "./ChatCards";
 import { useChatImageGen } from "./ChatImageGen";
 import { useChatAside } from "./ChatAsideCard";
-import type { AsidePaneSummary } from "../chat-aside";
+import type { AsidePaneSummary, AsidePromotePayload } from "../chat-aside";
 import { splitImageGenDirective } from "../chat-image-gen";
 import { goStartDiscussedStep } from "../discuss-step-start";
 import { relayChipText, type RelayTarget } from "../chat-relay";
@@ -370,6 +370,7 @@ export default function ChatSurface({
   onAsideRequestOpen,
   onAsideRequestClose,
   onAsideStateChange,
+  onAsidePromoteToMain,
 }: {
   messages: ChatMessageDto[];
   state: "idle" | "detecting" | "linked" | "timeout";
@@ -591,6 +592,8 @@ export default function ChatSurface({
   onAsideRequestClose?: () => void;
   /** 上报侧边提问栏开合与活跃状态给顶栏图标点亮 */
   onAsideStateChange?: (summary: AsidePaneSummary) => void;
+  /** 将侧边对话升级为新的独立主对话标签（填入新标签输入框，不自动发送） */
+  onAsidePromoteToMain?: (payload: AsidePromotePayload) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   // 模型菜单底部的「原生模式」开关：这家没点亮（nativeOn 为 null）就不出
@@ -1882,6 +1885,7 @@ export default function ChatSurface({
     onRequestClose: onAsideRequestClose,
     onSummaryChange: onAsideStateChange,
     onInsertToMain: insertAsideToMain,
+    onPromoteToMain: onAsidePromoteToMain,
     onReturnFocus: focusMainComposer,
   });
   const composerCommands = useMemo(
@@ -2545,6 +2549,7 @@ export default function ChatSurface({
               }}
               onForkHere={onForkFrom}
               onQuote={(quote) => setSeedInsert({ text: "", paths: [], quote })}
+              onAskAside={(selected) => aside.seedExcerpt(selected)}
               onInsertReview={(text) => setSeedInsert({ text, paths: [] })}
               checkpoints={checkpoints}
               hasOlder={Boolean(hasOlder || firstShown > 0)}

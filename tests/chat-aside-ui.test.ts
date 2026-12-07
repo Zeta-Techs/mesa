@@ -10,10 +10,11 @@ const bundle = await build({
   stdin: {
     contents: `import { createElement } from 'react';
       import { useChatAside } from './src/components/ChatAsideCard';
+      import ChatSelectionBar from './src/components/ChatSelectionBar';
       export { act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { useAppStore } from './src/store';
-      export { createElement };
+      export { createElement, ChatSelectionBar };
       export function Harness(props) {
         const aside = useChatAside({
           sessionId: props.sessionId,
@@ -28,6 +29,7 @@ const bundle = await build({
           toggleRequest: props.toggleRequest ?? 0,
           onSummaryChange: (s) => { window.__aside.summary = s; },
           onInsertToMain: (text) => window.__aside.inserted.push(text),
+          onPromoteToMain: (payload) => window.__aside.promoted.push(payload),
           onReturnFocus: () => { window.__aside.returnedFocus += 1; },
         });
         window.__aside.latest = aside;
@@ -87,6 +89,9 @@ async function mount(initialProps: Record<string, unknown> = {}) {
     calls: [] as Array<Record<string, any>>,
     cancels: [] as string[],
     inserted: [] as string[],
+    promoted: [] as Array<Record<string, any>>,
+    persisted: new Map<string, any[]>(),
+    saves: [] as Array<{ sessionKey: string; threads: any[] }>,
     returnedFocus: 0,
     summary: null as any,
     latest: null as any,
@@ -163,6 +168,22 @@ async function mount(initialProps: Record<string, unknown> = {}) {
         if (command === "chat_ask_aside_cancel") {
           host.cancels.push(args.streamId);
           return true;
+        }
+        if (command === "aside_threads_load") {
+          return host.persisted.get(args.sessionKey) ?? [];
+        }
+        if (command === "aside_threads_save") {
+          host.saves.push({ sessionKey: args.sessionKey, threads: args.threads });
+          if (Array.isArray(args.threads) && args.threads.length > 0) {
+            host.persisted.set(args.sessionKey, args.threads);
+          } else {
+            host.persisted.delete(args.sessionKey);
+          }
+          return null;
+        }
+        if (command === "aside_threads_delete") {
+          host.persisted.delete(args.sessionKey);
+          return null;
         }
         throw new Error(`Unexpected IPC: ${command}`);
       },
@@ -391,5 +412,160 @@ test("右侧 Side Question 分栏：实时流式步骤/正文预览与停止取�
     assert.match(pane().textContent!, /均已通过/);
   } finally {
     await ctx.cleanup();
+  }
+});
+
+test("右侧 Side Question 分栏：上下文开关、整条带回、升为主对话、按主会话持久化与划词预填", async () => {
+  const ctx = await mount({ sessionId: null, sessionFile: null, agentId: "claude-code", messages: [] });
+  try {
+    // 1. 空主对话打开侧栏，切为「仅侧聊」即可不带主对话直接提问
+    await ctx.rerender({ toggleRequest: 1 });
+    const pane = () => ctx.el.querySelector<HTMLElement>('[data-testid="chat-aside-pane"]')!;
+    const ctxToggle = pane().querySelector<HTMLButtonElement>('[data-testid="aside-context-toggle"]')!;
+    assert.equal(ctxToggle.getAttribute("aria-pressed"), "true");
+    await ctx.act(async () => ctxToggle.click());
+    assert.equal(ctxToggle.getAttribute("aria-pressed"), "false");
+    assert.match(ctxToggle.textContent!, /仅侧聊/);
+
+    ctx.host.nextReply = {
+      text: "运行 npm test 即可跑全量测试。",
+      how: "standalone",
+      costUsd: 0.001,
+      responderAgent: "claude-code",
+      responderProfile: "Claude 主号",
+    };
+    await ctx.act(async () => {
+      ctx.host.latest.openCard("测试命令是什么？");
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(ctx.host.calls.length, 1);
+    assert.equal(ctx.host.calls[0].includeParentContext, false);
+    assert.equal(ctx.host.calls[0].fallbackTranscript, null);
+    assert.match(pane().textContent!, /独立快问/);
+
+    // 2. 顶栏「带回主对话」与「升为主对话」
+    const mergeBtn = pane().querySelector<HTMLButtonElement>('[data-testid="aside-merge-thread"]')!;
+    await ctx.act(async () => mergeBtn.click());
+    assert.equal(ctx.host.inserted.length, 1);
+    assert.match(ctx.host.inserted[0], /测试命令是什么/);
+    assert.match(ctx.host.inserted[0], /npm test/);
+
+    const promoteBtn = pane().querySelector<HTMLButtonElement>('[data-testid="aside-promote-thread"]')!;
+    await ctx.act(async () => promoteBtn.click());
+    assert.equal(ctx.host.promoted.length, 1);
+    assert.equal(ctx.host.promoted[0].title, "测试命令是什么？");
+    assert.match(ctx.host.promoted[0].seedText, /接手继续推进/);
+
+    // 3. 新会话拿到 sessionId 后自动把已有侧聊落盘；切去 sid-B 清空，再切回 sid-A 恢复
+    await ctx.rerender({ sessionId: "sid-A" });
+    await ctx.act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.ok(ctx.host.persisted.has("session:claude-code:sid-A"), "首获 sessionId 时应持久化已有侧聊");
+
+    await ctx.rerender({ sessionId: "sid-B" });
+    await ctx.act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(ctx.host.summary.activeThreads, 0);
+
+    await ctx.rerender({ sessionId: "sid-A" });
+    await ctx.act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(ctx.host.summary.activeThreads, 1, "切回 sid-A 应静默恢复持久化的侧聊线程");
+
+    // 4. 划词「问侧聊」预填入草稿且不自动发送
+    await ctx.act(async () => {
+      ctx.host.latest.seedExcerpt("const retry = 5;");
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(ctx.host.calls.length, 1, "划词预填不应自动发送请求");
+    const textarea = pane().querySelector<HTMLTextAreaElement>("textarea")!;
+    assert.match(textarea.value, /> const retry = 5;/);
+
+    // 5. 清空最后一条线程会向后端保存空列表触发删文件
+    const clearBtn = pane().querySelector<HTMLButtonElement>('button[aria-label="清空当前侧边提问"]')!;
+    await ctx.act(async () => clearBtn.click());
+    assert.equal(ctx.host.persisted.has("session:claude-code:sid-A"), false, "清空后应删去落盘记录");
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("主对话划词浮条 ChatSelectionBar：展示「问侧聊」并把选中文字传给侧边对话", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    localStorage: dom.window.localStorage,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    Range: dom.window.Range,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  const compiled = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(
+    createRequire(import.meta.url),
+    compiled,
+    compiled.exports,
+  );
+  const { act, createRoot, createElement: h, ChatSelectionBar } = compiled.exports;
+  const picked: string[] = [];
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        h(
+          "div",
+          { className: "ccode-chat-scroll" },
+          h("div", { "data-chat-message": "1" }, "这里说明了为什么重试退避表只有 5 项"),
+          h(ChatSelectionBar, { onAskAside: (text: string) => picked.push(text) }),
+        ),
+      );
+    });
+    const scroller = container.querySelector<HTMLElement>(".ccode-chat-scroll")!;
+    Object.defineProperty(scroller, "getBoundingClientRect", {
+      value: () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }),
+    });
+    const msg = container.querySelector('[data-chat-message="1"]')!;
+    const textNode = msg.firstChild!;
+    const range = dom.window.document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, textNode.textContent!.length);
+    const rect = { left: 100, top: 120, right: 260, bottom: 140, width: 160, height: 20 };
+    Object.defineProperty(range, "getClientRects", { value: () => [rect] });
+    Object.defineProperty(range, "getBoundingClientRect", { value: () => rect });
+    Object.defineProperty(range, "cloneRange", { value: () => range });
+    const sel = dom.window.document.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    await act(async () => {
+      dom.window.document.dispatchEvent(new dom.window.Event("selectionchange"));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const askBtn = Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "问侧聊",
+    );
+    assert.ok(askBtn, "划选主对话文字后浮条应出现「问侧聊」按钮");
+    await act(async () => askBtn!.click());
+    assert.deepEqual(picked, ["这里说明了为什么重试退避表只有 5 项"]);
+  } finally {
+    await act(async () => root.unmount());
+    for (const [key, desc] of restore) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as any)[key];
+    }
+    dom.window.close();
   }
 });

@@ -2,17 +2,19 @@
 // - 与左侧「主对话 + 主状态栏」平级并排（经 asideSlot portal 挂进 pane-body 右列，贯穿至底栏，不让主状态栏横穿右侧）；
 // - 布局与左侧聊天层严格同构：单行页签顶栏（+ 新建 / × 关单条 / 清空 / 收起）+ 中间对话流 + 同高单行圆角输入框 + 同高 32px 底栏（只读徽标 + 独立模型选择器）；
 // - 支持为侧边提问独立挑选任意已安装 Agent / 连接 / 模型（也可切回「自动跟随」），按本机记住偏好；
-// - 多条线程彼此隔离、并发不串台；收起保留记录并在顶栏图标点微点，关单条或切主会话即丢弃不落盘。
+// - 支持切换「带主对话 / 仅侧聊（独立快问）」上下文开关、整条结论带回主输入框、升级为独立主对话标签，并按主会话轻量持久化非空记录。
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUp,
+  ArrowUpRight,
   Check,
   ChevronDown,
   Copy,
   CornerDownLeft,
+  Link2,
   MessagesSquare,
   PanelRightClose,
   Plus,
@@ -20,10 +22,12 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Unlink2,
   X,
 } from "lucide-react";
 import {
   ASIDE_CANCELLED,
+  ASIDE_CONTEXT_PREF_KEY,
   ASIDE_MODEL_PREF_KEY,
   ASIDE_PANE_DEFAULT_WIDTH,
   ASIDE_PANE_WIDTH_KEY,
@@ -31,20 +35,30 @@ import {
   asideModeBadge,
   asideThreadTitleFromQuestion,
   buildAsideModelGroups,
+  buildAsideStorageKey,
   buildFallbackTranscript,
   canAskAside,
   clampAsidePaneWidth,
   createAsideThread,
   displayAsideAgent,
+  formatAsideThreadForMain,
+  formatAsideThreadForPromote,
+  formatSelectionForAside,
+  hydratePersistedAsideThreads,
+  maxAsideThreadSeq,
   removeAsideThread,
   resolveAsideModelOverride,
   summarizeAsidePane,
+  threadIncludesParentContext,
   toAsideHistory,
+  toPersistedAsideThreads,
   type AsideModelGroup,
   type AsideModelOverride,
   type AsidePaneSummary,
+  type AsidePromotePayload,
   type AsideThread,
   type AsideTurn,
+  type PersistedAsideThreadDto,
 } from "../chat-aside";
 import type { MesaCommand } from "../composer-assist";
 import { createImeLock } from "../ime-guard";
@@ -110,6 +124,22 @@ function saveModelOverride(next: AsideModelOverride | null) {
   }
 }
 
+function readSavedContextPref(): boolean {
+  try {
+    return localStorage.getItem(ASIDE_CONTEXT_PREF_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function saveContextPref(includeParent: boolean) {
+  try {
+    localStorage.setItem(ASIDE_CONTEXT_PREF_KEY, includeParent ? "1" : "0");
+  } catch {
+    /* 存不了只影响下次默认开关 */
+  }
+}
+
 export function useChatAside({
   sessionId,
   sessionFile,
@@ -128,6 +158,7 @@ export function useChatAside({
   onRequestClose,
   onSummaryChange,
   onInsertToMain,
+  onPromoteToMain,
   onReturnFocus,
 }: {
   sessionId: string | null;
@@ -155,8 +186,10 @@ export function useChatAside({
   onRequestClose?: () => void;
   /** 把开合、活跃线程数、是否思考中上报给顶栏按钮点亮状态 */
   onSummaryChange?: (summary: AsidePaneSummary) => void;
-  /** 把某条侧边回答带入主输入框（不自动发送） */
+  /** 把某条侧边回答或整条侧边结论带入主输入框（不自动发送） */
   onInsertToMain: (text: string) => void;
+  /** 把当前侧边讨论升级为新的独立主对话标签（填入新标签输入框，不自动发送） */
+  onPromoteToMain?: (payload: AsidePromotePayload) => void;
   /** 收起右侧分栏后把焦点还给主输入框 */
   onReturnFocus: () => void;
 }) {
@@ -168,9 +201,10 @@ export function useChatAside({
   const hiddenProfiles = useAppStore((s) => s.settings?.hiddenProfiles);
 
   const [open, setOpen] = useState(false);
-  const [threads, setThreads] = useState<AsideThread[]>(() => [createAsideThread("sq-0")]);
+  const [threads, setThreads] = useState<AsideThread[]>(() => [createAsideThread("sq-0", readSavedContextPref())]);
   const [activeId, setActiveId] = useState<string>("sq-0");
   const [focusSeq, setFocusSeq] = useState(0);
+  const [draftSeed, setDraftSeed] = useState<{ threadId: string; text: string; seq: number } | null>(null);
   const [paneWidth, setPaneWidth] = useState<number>(readSavedWidth);
   const [savedOverride, setSavedOverride] = useState<AsideModelOverride | null>(readSavedModelOverride);
 
@@ -225,22 +259,77 @@ export function useChatAside({
 
   useEffect(() => () => cancelAllStreams(), [cancelAllStreams]);
 
-  // 切到另一段完全不同的主会话时重置所有侧边线程（新对话首句后补上 sessionId 不算换会话）
-  const boundSessionRef = useRef<string | null>(sessionId || sessionFile || null);
+  const storageKey = useMemo(
+    () => buildAsideStorageKey(agentId, sessionId, sessionFile),
+    [agentId, sessionId, sessionFile],
+  );
+  const storageKeyRef = useRef<string | null>(storageKey);
+  storageKeyRef.current = storageKey;
+
+  const persistThreadsNow = useCallback((key: string | null, list: readonly AsideThread[]) => {
+    if (!key) return;
+    const payload = toPersistedAsideThreads(list);
+    void invoke("aside_threads_save", { sessionKey: key, threads: payload }).catch(() => {});
+  }, []);
+
+  // 切到另一段完全不同的主会话时重置并加载新会话保存过的侧边线程（新对话首句后补上 sessionId 不算换会话）
+  const boundSessionRef = useRef<{ sessionId: string | null; sessionFile: string | null }>({
+    sessionId,
+    sessionFile,
+  });
+  const hydratedKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    const curKey = sessionId || sessionFile || null;
-    const prevKey = boundSessionRef.current;
-    if (curKey && prevKey && curKey !== prevKey) {
+    const prev = boundSessionRef.current;
+    const switchedSession =
+      (Boolean(sessionId) && Boolean(prev.sessionId) && sessionId !== prev.sessionId) ||
+      (!sessionId && !prev.sessionId && Boolean(sessionFile) && Boolean(prev.sessionFile) && sessionFile !== prev.sessionFile);
+    if (switchedSession) {
       sessionEpochRef.current += 1;
       threadReqRef.current.clear();
       cancelAllStreams();
-      const fresh = createAsideThread(nextThreadId());
+      hydratedKeyRef.current = null;
+      const fresh = createAsideThread(nextThreadId(), readSavedContextPref());
       setOpen(false);
       setThreads([fresh]);
       setActiveId(fresh.id);
     }
-    if (curKey) boundSessionRef.current = curKey;
-  }, [sessionId, sessionFile, nextThreadId, cancelAllStreams]);
+    boundSessionRef.current = {
+      sessionId: sessionId || (switchedSession ? null : prev.sessionId),
+      sessionFile: sessionFile || (switchedSession ? null : prev.sessionFile),
+    };
+
+    if (!storageKey || hydratedKeyRef.current === storageKey) return;
+
+    // 同一新会话首次拿到 sessionId 时，若用户已在侧聊里问过独立问题，直接把现有记录落盘而不覆盖
+    if (!switchedSession && threadsRef.current.some((t) => t.turns.length > 0 || t.pendingQuestion !== null)) {
+      hydratedKeyRef.current = storageKey;
+      persistThreadsNow(storageKey, threadsRef.current);
+      return;
+    }
+
+    const loadEpoch = sessionEpochRef.current;
+    let cancelled = false;
+    void invoke<PersistedAsideThreadDto[]>("aside_threads_load", { sessionKey: storageKey })
+      .then((rows) => {
+        if (cancelled || sessionEpochRef.current !== loadEpoch) return;
+        hydratedKeyRef.current = storageKey;
+        const restored = hydratePersistedAsideThreads(rows ?? []);
+        if (restored.length === 0) return;
+        // 若加载期间用户已经开始在新空白线程里提问，保留用户新内容不覆盖
+        if (threadsRef.current.some((t) => t.turns.length > 0 || t.pendingQuestion !== null)) return;
+        threadCounterRef.current = Math.max(threadCounterRef.current, maxAsideThreadSeq(restored) + 1);
+        setThreads(restored);
+        setActiveId(restored[restored.length - 1]!.id);
+      })
+      .catch(() => {
+        if (!cancelled && sessionEpochRef.current === loadEpoch) {
+          hydratedKeyRef.current = storageKey;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, sessionFile, storageKey, nextThreadId, cancelAllStreams, persistThreadsNow]);
 
   const onRequestOpenRef = useRef(onRequestOpen);
   onRequestOpenRef.current = onRequestOpen;
@@ -285,10 +374,13 @@ export function useChatAside({
     const q = rawQuestion.trim();
     if (!q) return;
     const ctx = contextRef.current;
+    const snapshot = threadsRef.current.find((t) => t.id === threadId);
+    const includeParentContext = snapshot ? threadIncludesParentContext(snapshot) : readSavedContextPref();
     const gate = canAskAside({
       sessionId: ctx.sessionId,
       filePath: ctx.sessionFile,
       messageCount: messagesRef.current.length,
+      includeParentContext,
     });
     setOpen(true);
     setActiveId(threadId);
@@ -312,7 +404,6 @@ export function useChatAside({
     const streamEntry: { streamId: string; unlisten: (() => void) | null } = { streamId, unlisten: null };
     threadStreamRef.current.set(threadId, streamEntry);
 
-    const snapshot = threadsRef.current.find((t) => t.id === threadId);
     const history = snapshot ? toAsideHistory(snapshot.turns) : [];
 
     setThreads((prev) =>
@@ -369,8 +460,9 @@ export function useChatAside({
           cwd: ctx.cwd,
           question: q,
           history,
-          fallbackTranscript: buildFallbackTranscript(messagesRef.current),
+          fallbackTranscript: includeParentContext ? buildFallbackTranscript(messagesRef.current) : null,
           streamId,
+          includeParentContext,
         },
       });
       if (sessionEpochRef.current !== epoch || threadReqRef.current.get(threadId) !== reqId) return;
@@ -384,8 +476,8 @@ export function useChatAside({
         responderProfile: res.responderProfile ?? null,
         responderModel: res.responderModel ?? null,
       };
-      setThreads((prev) =>
-        prev.map((t) =>
+      setThreads((prev) => {
+        const updated = prev.map((t) =>
           t.id === threadId
             ? {
                 ...t,
@@ -397,8 +489,10 @@ export function useChatAside({
                 error: null,
               }
             : t,
-        ),
-      );
+        );
+        persistThreadsNow(storageKeyRef.current, updated);
+        return updated;
+      });
       setFocusSeq((n) => n + 1);
     } catch (reason) {
       if (sessionEpochRef.current !== epoch || threadReqRef.current.get(threadId) !== reqId) return;
@@ -435,7 +529,7 @@ export function useChatAside({
         /* 忽略清理监听异常 */
       }
     }
-  }, [cancelThreadStream]);
+  }, [cancelThreadStream, persistThreadsNow]);
 
   const openCard = useCallback(
     (initialQuestion?: string) => {
@@ -447,7 +541,7 @@ export function useChatAside({
         if (cur && cur.pendingQuestion === null) {
           void askInThread(cur.id, q);
         } else {
-          const fresh = createAsideThread(nextThreadId());
+          const fresh = createAsideThread(nextThreadId(), readSavedContextPref());
           setThreads((prev) => [...prev, fresh]);
           setActiveId(fresh.id);
           void askInThread(fresh.id, q);
@@ -459,6 +553,29 @@ export function useChatAside({
     [askInThread, nextThreadId],
   );
 
+  // 划词点「问侧聊」：打开侧边对话、把选中内容以引文格式预填入草稿并聚焦输入框（不自动发送）
+  const seedExcerpt = useCallback(
+    (rawExcerpt: string) => {
+      const formatted = formatSelectionForAside(rawExcerpt);
+      if (!formatted) return;
+      setOpen(true);
+      onRequestOpenRef.current?.();
+      const cur = threadsRef.current.find((t) => t.id === activeIdRef.current) ?? threadsRef.current[0];
+      let targetId: string;
+      if (cur && cur.pendingQuestion === null) {
+        targetId = cur.id;
+      } else {
+        const fresh = createAsideThread(nextThreadId(), readSavedContextPref());
+        setThreads((prev) => [...prev, fresh]);
+        targetId = fresh.id;
+      }
+      setActiveId(targetId);
+      setDraftSeed((prev) => ({ threadId: targetId, text: formatted, seq: (prev?.seq ?? 0) + 1 }));
+      setFocusSeq((n) => n + 1);
+    },
+    [nextThreadId],
+  );
+
   // 外部直接发往侧边对话的提问（如辅助终端选中报错 → 「问侧边对话」）
   const lastAskReqRef = useRef<number>(askRequest?.seq ?? 0);
   useEffect(() => {
@@ -468,7 +585,7 @@ export function useChatAside({
   }, [askRequest, openCard]);
 
   const createThread = useCallback(() => {
-    const fresh = createAsideThread(nextThreadId());
+    const fresh = createAsideThread(nextThreadId(), readSavedContextPref());
     setThreads((prev) => [...prev, fresh]);
     setActiveId(fresh.id);
     setFocusSeq((n) => n + 1);
@@ -478,6 +595,23 @@ export function useChatAside({
     setActiveId(id);
     setFocusSeq((n) => n + 1);
   }, []);
+
+  const toggleThreadContext = useCallback(
+    (id: string) => {
+      setThreads((prev) => {
+        const target = prev.find((t) => t.id === id);
+        if (!target) return prev;
+        const nextInclude = !threadIncludesParentContext(target);
+        saveContextPref(nextInclude);
+        const updated = prev.map((t) => (t.id === id ? { ...t, includeParentContext: nextInclude, error: null } : t));
+        if (target.turns.length > 0) {
+          persistThreadsNow(storageKeyRef.current, updated);
+        }
+        return updated;
+      });
+    },
+    [persistThreadsNow],
+  );
 
   const stopThread = useCallback(
     (id: string) => {
@@ -505,10 +639,16 @@ export function useChatAside({
     (id: string) => {
       threadReqRef.current.set(id, (threadReqRef.current.get(id) ?? 0) + 1);
       cancelThreadStream(id);
-      setThreads((prev) => prev.map((t) => (t.id === id ? createAsideThread(id) : t)));
+      setThreads((prev) => {
+        const updated = prev.map((t) =>
+          t.id === id ? createAsideThread(id, threadIncludesParentContext(t)) : t,
+        );
+        persistThreadsNow(storageKeyRef.current, updated);
+        return updated;
+      });
       setFocusSeq((n) => n + 1);
     },
-    [cancelThreadStream],
+    [cancelThreadStream, persistThreadsNow],
   );
 
   const closeThread = useCallback(
@@ -517,18 +657,20 @@ export function useChatAside({
       cancelThreadStream(id);
       const res = removeAsideThread(threadsRef.current, activeIdRef.current, id);
       if (res.threads.length === 0) {
-        const fresh = createAsideThread(nextThreadId());
+        const fresh = createAsideThread(nextThreadId(), readSavedContextPref());
         setThreads([fresh]);
         setActiveId(fresh.id);
+        persistThreadsNow(storageKeyRef.current, []);
         setOpen(false);
         onRequestCloseRef.current?.();
         onReturnFocus();
         return;
       }
       setThreads(res.threads);
+      persistThreadsNow(storageKeyRef.current, res.threads);
       if (res.activeId) setActiveId(res.activeId);
     },
-    [cancelThreadStream, nextThreadId, onReturnFocus],
+    [cancelThreadStream, nextThreadId, onReturnFocus, persistThreadsNow],
   );
 
   const collapsePane = useCallback(() => {
@@ -568,6 +710,7 @@ export function useChatAside({
       threads={threads}
       activeThread={activeThread}
       focusSeq={focusSeq}
+      draftSeed={draftSeed}
       width={clampedWidth}
       overlay={overlay}
       embedded={embedded}
@@ -580,9 +723,20 @@ export function useChatAside({
       onCloseThread={closeThread}
       onClearThread={() => clearThread(activeThread.id)}
       onStopThread={() => stopThread(activeThread.id)}
+      onToggleContext={() => toggleThreadContext(activeThread.id)}
       onCollapse={collapsePane}
       onAsk={(q) => void askInThread(activeThread.id, q)}
       onInsertToMain={onInsertToMain}
+      onPromoteToMain={
+        onPromoteToMain
+          ? (seedText, title) =>
+              onPromoteToMain({
+                title,
+                seedText,
+                modelOverride,
+              })
+          : undefined
+      }
     />
   ) : null;
 
@@ -591,7 +745,7 @@ export function useChatAside({
   const pane: ReactNode =
     paneElement && asideSlot && (embedded || !overlay) ? createPortal(paneElement, asideSlot) : paneElement;
 
-  return { open: effectiveOpen, summary, openCard, createThread, collapsePane, command, pane, panel: pane };
+  return { open: effectiveOpen, summary, openCard, seedExcerpt, createThread, collapsePane, command, pane, panel: pane };
 }
 
 function AsideModelPicker({
@@ -756,6 +910,7 @@ function ChatAsidePane({
   threads,
   activeThread,
   focusSeq,
+  draftSeed = null,
   width,
   overlay,
   embedded = false,
@@ -768,15 +923,18 @@ function ChatAsidePane({
   onCloseThread,
   onClearThread,
   onStopThread,
+  onToggleContext,
   onCollapse,
   onAsk,
   onInsertToMain,
+  onPromoteToMain,
 }: {
   agentId: string | null;
   cwd: string | null;
   threads: readonly AsideThread[];
   activeThread: AsideThread;
   focusSeq: number;
+  draftSeed?: { threadId: string; text: string; seq: number } | null;
   width: number;
   overlay: boolean;
   embedded?: boolean;
@@ -789,22 +947,46 @@ function ChatAsidePane({
   onCloseThread: (id: string) => void;
   onClearThread: () => void;
   onStopThread: () => void;
+  onToggleContext: () => void;
   onCollapse: () => void;
   onAsk: (question: string) => void;
   onInsertToMain: (text: string) => void;
+  onPromoteToMain?: (seedText: string, title: string) => void;
 }) {
   // 每条线程各自保留未发送草稿，切页签不丢刚打一半的字
   const [draftByThread, setDraftByThread] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [mergedNotice, setMergedNotice] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const imeRef = useRef(createImeLock());
+  const lastDraftSeedSeqRef = useRef(0);
   useEffect(() => () => imeRef.current.dispose(), []);
+
+  // 外部划词预填草稿（如主对话选中文字点「问侧聊」）：追加或填入并把光标移到末尾
+  useEffect(() => {
+    if (!draftSeed || draftSeed.seq === lastDraftSeedSeqRef.current) return;
+    lastDraftSeedSeqRef.current = draftSeed.seq;
+    setDraftByThread((prev) => {
+      const existing = prev[draftSeed.threadId] ?? "";
+      const next = existing.trim() ? `${existing.trimEnd()}\n\n${draftSeed.text}` : draftSeed.text;
+      return { ...prev, [draftSeed.threadId]: next };
+    });
+    const t = window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+    return () => window.cancelAnimationFrame(t);
+  }, [draftSeed]);
 
   const draft = draftByThread[activeThread.id] ?? "";
   const busy = activeThread.pendingQuestion !== null;
+  const includeParentContext = threadIncludesParentContext(activeThread);
   const liveText = activeThread.streamingText ?? "";
   const liveStep = activeThread.streamingStep ?? null;
   const setDraft = (next: string) =>
@@ -899,6 +1081,21 @@ function ChatAsidePane({
       .catch(() => {});
   }
 
+  function mergeActiveThreadToMain() {
+    const formatted = formatAsideThreadForMain(activeThread);
+    if (!formatted) return;
+    onInsertToMain(formatted);
+    setMergedNotice(true);
+    window.setTimeout(() => setMergedNotice(false), 1500);
+  }
+
+  function promoteActiveThread() {
+    if (!onPromoteToMain) return;
+    const seedText = formatAsideThreadForPromote(activeThread);
+    if (!seedText) return;
+    onPromoteToMain(seedText, activeThread.title);
+  }
+
   const latestTurn = activeThread.turns[activeThread.turns.length - 1] ?? null;
   const badge = latestTurn
     ? asideModeBadge(latestTurn.how, latestTurn.responderAgent, latestTurn.responderProfile)
@@ -906,20 +1103,27 @@ function ChatAsidePane({
   const pickedGroup = modelOverride
     ? modelGroups.find((g) => g.profileId === modelOverride.profileId) ?? null
     : null;
-  const emptyHint = pickedGroup
-    ? `将由 ${pickedGroup.profileName}${modelOverride?.model ? `（${modelOverride.model}）` : ""}${
-        pickedGroup.canInspectFiles ? "只读回答" : "按对话记录回答"
-      } · 原对话一字不动`
-    : asideMethodHint(agentId);
+  const emptyHint = !includeParentContext
+    ? pickedGroup
+      ? `独立快问 · 将由 ${pickedGroup.profileName}${modelOverride?.model ? `（${modelOverride.model}）` : ""}不带主对话只读回答`
+      : asideMethodHint(agentId, false)
+    : pickedGroup
+      ? `将由 ${pickedGroup.profileName}${modelOverride?.model ? `（${modelOverride.model}）` : ""}${
+          pickedGroup.canInspectFiles ? "只读回答" : "按对话记录回答"
+        } · 原对话一字不动`
+      : asideMethodHint(agentId, true);
   const leftStatusLabel = badge
     ? badge.label
-    : pickedGroup
-      ? pickedGroup.canInspectFiles
-        ? "只读 · 可查文件"
-        : "只读 · 按记录答"
-      : "只读 · 不进主对话";
+    : !includeParentContext
+      ? "独立快问"
+      : pickedGroup
+        ? pickedGroup.canInspectFiles
+          ? "只读 · 可查文件"
+          : "只读 · 按记录答"
+        : "只读";
   const leftStatusTitle = badge ? badge.title : emptyHint;
-  const hasContent = activeThread.turns.length > 0 || busy || Boolean(activeThread.error);
+  const hasTurns = activeThread.turns.length > 0;
+  const hasContent = hasTurns || busy || Boolean(activeThread.error);
 
   return (
     <aside
@@ -1019,6 +1223,38 @@ function ChatAsidePane({
           </button>
         </div>
 
+        {hasTurns && !busy && (
+          <>
+            <button
+              type="button"
+              data-testid="aside-merge-thread"
+              onClick={mergeActiveThreadToMain}
+              title="把这条侧边对话的结论填进左侧主输入框，修改后再决定发不发"
+              aria-label="带回主对话"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              {mergedNotice ? (
+                <Check size={12} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <CornerDownLeft size={12} strokeWidth={1.8} aria-hidden="true" />
+              )}
+              <span>{mergedNotice ? "已带回" : "带回"}</span>
+            </button>
+            {onPromoteToMain && (
+              <button
+                type="button"
+                data-testid="aside-promote-thread"
+                onClick={promoteActiveThread}
+                title="升级为独立主对话：带着这段侧边讨论新开一个主对话标签（填入输入框，不自动发送）"
+                aria-label="升为主对话"
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <ArrowUpRight size={12} strokeWidth={1.8} aria-hidden="true" />
+                <span>升为主对话</span>
+              </button>
+            )}
+          </>
+        )}
         {hasContent && !busy && (
           <button
             type="button"
@@ -1195,11 +1431,36 @@ function ChatAsidePane({
         </div>
       </div>
 
-      {/* 底部 32px 状态栏：与左侧 TerminalStatusBar（h-8）像素级齐平——左只读方式，右侧边栏独立模型选择器 */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 bg-chat-canvas px-3 text-micro select-none">
-        <span className="shrink-0 text-l4" title={leftStatusTitle}>
-          {leftStatusLabel}
-        </span>
+      {/* 底部 32px 状态栏：与左侧 TerminalStatusBar（h-8）像素级齐平——左上下文开关与只读方式，右侧边栏独立模型选择器 */}
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 bg-chat-canvas px-2.5 text-micro select-none">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="aside-context-toggle"
+            aria-pressed={includeParentContext}
+            onClick={onToggleContext}
+            title={
+              includeParentContext
+                ? "当前会附带主对话上下文一起回答。点击切为「仅侧聊」，不读主对话、更省额度且不串话题"
+                : "当前为「仅侧聊」独立快问，不附带主对话上下文（更省额度）。点击恢复附带主对话"
+            }
+            className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-micro transition-colors ${
+              includeParentContext
+                ? "text-l3 hover:bg-hover hover:text-l1"
+                : "bg-seg-sel text-l2 hover:text-l1"
+            }`}
+          >
+            {includeParentContext ? (
+              <Link2 size={11.5} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <Unlink2 size={11.5} strokeWidth={1.8} aria-hidden="true" />
+            )}
+            <span>{includeParentContext ? "带主对话" : "仅侧聊"}</span>
+          </button>
+          <span className="min-w-0 truncate text-l4" title={leftStatusTitle}>
+            {leftStatusLabel}
+          </span>
+        </div>
         <AsideModelPicker
           agentId={agentId}
           groups={modelGroups}

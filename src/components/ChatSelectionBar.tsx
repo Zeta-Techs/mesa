@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Copy, Quote, Sigma, Table2, type LucideIcon } from "lucide-react";
+import { Check, Copy, MessagesSquare, Quote, Sigma, Table2, type LucideIcon } from "lucide-react";
 import {
   rangeCopyHtml,
   rangePlainText,
@@ -38,9 +38,12 @@ interface BarState {
  */
 export default function ChatSelectionBar({
   onQuote,
+  onAskAside,
 }: {
   /** 引用选中文字追问（聊天层传；回放页不传 = 不显示） */
   onQuote?: (message: Element, selected: string) => boolean;
+  /** 带着选中文字打开侧边对话追问（聊天层传；回放页不传 = 不显示） */
+  onAskAside?: (selected: string) => void;
 }) {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -49,6 +52,8 @@ export default function ChatSelectionBar({
   const dragging = useRef(false);
   const onQuoteRef = useRef(onQuote);
   onQuoteRef.current = onQuote;
+  const onAskAsideRef = useRef(onAskAside);
+  onAskAsideRef.current = onAskAside;
 
   useEffect(() => {
     const scope = anchorRef.current?.parentElement;
@@ -213,6 +218,22 @@ export default function ChatSelectionBar({
         title: "引用选中的文字，接着在输入框里问；不会自动发送",
         run: (b) => {
           if (b.message && onQuoteRef.current?.(b.message, rangePlainText(b.range))) {
+            window.getSelection()?.removeAllRanges();
+            setBar(null);
+          }
+        },
+      });
+    }
+    if (onAskAside) {
+      actions.push({
+        key: "aside",
+        label: "问侧聊",
+        icon: MessagesSquare,
+        title: "带着选中的文字打开侧边对话追问，不打断当前主对话；不会自动发送",
+        run: (b) => {
+          const text = rangePlainText(b.range);
+          if (text) {
+            onAskAsideRef.current?.(text);
             window.getSelection()?.removeAllRanges();
             setBar(null);
           }

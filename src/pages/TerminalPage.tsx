@@ -125,7 +125,7 @@ import { runLayout } from "../run-layout";
 import { sidebarChatTitle, type RailStep } from "../sidebar-chats";
 import { tidySessionTitle } from "../session-title";
 import { lastContextSnapshot, lastContextTokens, type MesaCommand } from "../composer-assist";
-import type { AsidePaneSummary } from "../chat-aside";
+import type { AsidePaneSummary, AsidePromotePayload } from "../chat-aside";
 import { allLanesDone, FANOUT_EXPIRE_MS, FANOUT_STORAGE_PREFIX, lanesToHeal, type FanOutPending } from "../fan-out";
 import { openTerminalInTurn } from "../terminal-queue";
 import { slashCommandsFor } from "../slash-commands";
@@ -2833,6 +2833,35 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     );
   }
 
+  /** 把右侧侧边对话升级为新的独立主对话标签：保留同工作目录与连接/模型，把讨论背景填入新标签输入框（不自动发送） */
+  function promoteAsideToMain(fromTabId: string, payload: AsidePromotePayload) {
+    const fromTab = tabs.find((t) => t.id === fromTabId);
+    const st = statuses[fromTabId];
+    const cwd = st?.cwd ?? fromTab?.initialCwd ?? undefined;
+    const pickedProf = payload.modelOverride?.profileId
+      ? profiles.find((p) => p.id === payload.modelOverride!.profileId)
+      : undefined;
+    const agentId = pickedProf?.agent ?? st?.agentId ?? fromTab?.initialAgentId ?? undefined;
+    const profileId = pickedProf?.id ?? st?.profileId ?? fromTab?.initialProfileId ?? undefined;
+    const model = pickedProf
+      ? (payload.modelOverride?.model ?? undefined)
+      : (st?.model ?? fromTab?.initialModel ?? undefined);
+    const newId = addTab({
+      cwd,
+      title: payload.title || "侧边对话升级",
+      agentId,
+      profileId,
+      model,
+      autoStart: false,
+      nativeMode: fromTab?.nativeMode,
+    });
+    setSurfaceModeByTab((prev) => ({ ...prev, [newId]: "chat" }));
+    setChatInsertByTab((prev) => ({
+      ...prev,
+      [newId]: { text: payload.seedText, send: false, token: Date.now() },
+    }));
+  }
+
   /** 分叉的本体：只要会话记录就能分（侧栏 / 对话页 ⋯ 不必先把它开成标签，2026-10-31）。
    *  整段分叉、这家 CLI 有原生分叉（handoff_targets.nativeFork）：用 CLI 自己的 fork 把整段对话复制成新会话，
    *  带全部上下文、权限照常，开出来就接着聊（2026-10-31 用户：照 Claude 客户端的 fork）。
@@ -5524,6 +5553,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         onAsideRequestOpen={() => openRightModule("aside")}
                         onAsideRequestClose={closeRightPanel}
                         onAsideStateChange={(summary) => reportChatAsideState(t.id, summary)}
+                        onAsidePromoteToMain={(payload) => promoteAsideToMain(t.id, payload)}
                         searchRequest={chatSearchByTab[t.id] ?? 0}
                         // Mesa 经典单排输入框 + 框下统一控件行：聊天态不外挂底部状态栏，避免开聊后底栏下掉；
                         // 「设置 → 外观 → 底部状态栏」开关控制是否显示分支改动与上下文/额度指示，权限/项目/模型始终留在框下

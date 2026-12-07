@@ -29,6 +29,7 @@ export const ASIDE_PANE_MIN_WIDTH = 310;
 export const ASIDE_PANE_MAX_WIDTH = 640;
 export const ASIDE_PANE_WIDTH_KEY = "ccode.chatAside.width";
 export const ASIDE_MODEL_PREF_KEY = "ccode.chatAside.model";
+export const ASIDE_CONTEXT_PREF_KEY = "ccode.chatAside.includeParentContext";
 
 /** 侧边提问独立选定的连接与模型（null 表示自动跟随主对话/默认只读策略） */
 export interface AsideModelOverride {
@@ -88,6 +89,16 @@ export interface AsideThread {
   /** 正在回答时的当前工具步骤（如「读 src/app.ts」） */
   streamingStep?: string | null;
   error: AsideError | null;
+  /** 是否附带主对话上下文（默认 true；false = 独立快问，省上下文且不串话题） */
+  includeParentContext?: boolean;
+}
+
+/** 与后端 ask_aside::PersistedAsideThreadDto 一一对应的落盘结构 */
+export interface PersistedAsideThreadDto {
+  id: string;
+  title: string;
+  turns: AsideTurn[];
+  includeParentContext: boolean;
 }
 
 export interface AsideTurnPayload {
@@ -105,6 +116,13 @@ export interface AsidePaneSummary {
   /** 已有问答或正在提问的线程数（用于顶栏微点提示） */
   activeThreads: number;
   busy: boolean;
+}
+
+/** 从侧边对话升级为独立主对话标签时传递给宿主的起手信息 */
+export interface AsidePromotePayload {
+  title: string;
+  seedText: string;
+  modelOverride: AsideModelOverride | null;
 }
 
 const AGENT_LABELS: Record<string, string> = {
@@ -186,7 +204,7 @@ export function resolveAsideModelOverride(
 }
 
 /** 创建一条新的空白侧边提问线程 */
-export function createAsideThread(id: string): AsideThread {
+export function createAsideThread(id: string, includeParentContext = true): AsideThread {
   return {
     id,
     title: ASIDE_NEW_THREAD_TITLE,
@@ -195,7 +213,79 @@ export function createAsideThread(id: string): AsideThread {
     streamingText: "",
     streamingStep: null,
     error: null,
+    includeParentContext,
   };
+}
+
+/** 判定某条侧边线程是否附带主对话上下文（缺省为 true） */
+export function threadIncludesParentContext(thread: Pick<AsideThread, "includeParentContext">): boolean {
+  return thread.includeParentContext !== false;
+}
+
+/** 与后端 ask_aside::session_storage_key 对齐的持久化键（主会话切换与删除清理同口径） */
+export function buildAsideStorageKey(
+  agentId: string | null | undefined,
+  sessionId: string | null | undefined,
+  sessionFile: string | null | undefined,
+): string | null {
+  const sid = sessionId?.trim();
+  if (sid) {
+    const ag = (agentId ?? "").trim().toLowerCase();
+    return `session:${ag}:${sid}`;
+  }
+  const file = sessionFile?.trim();
+  if (file) {
+    return `file:${file}`;
+  }
+  return null;
+}
+
+/** 过滤出可持久化的非空侧边线程（空白未问答线程不落盘） */
+export function toPersistedAsideThreads(threads: readonly AsideThread[]): PersistedAsideThreadDto[] {
+  const out: PersistedAsideThreadDto[] = [];
+  for (const t of threads) {
+    const validTurns = t.turns.filter((turn) => turn.question.trim() !== "" && turn.answer.trim() !== "");
+    if (validTurns.length === 0) continue;
+    out.push({
+      id: t.id,
+      title: t.title,
+      turns: validTurns,
+      includeParentContext: threadIncludesParentContext(t),
+    });
+  }
+  return out;
+}
+
+/** 将后端加载的持久化线程还原为前端运行时线程 */
+export function hydratePersistedAsideThreads(persisted: readonly PersistedAsideThreadDto[]): AsideThread[] {
+  const out: AsideThread[] = [];
+  for (const t of persisted) {
+    const validTurns = (t.turns ?? []).filter((turn) => turn.question.trim() !== "" && turn.answer.trim() !== "");
+    if (validTurns.length === 0) continue;
+    out.push({
+      id: t.id,
+      title: t.title?.trim() || asideThreadTitleFromQuestion(validTurns[0]!.question),
+      turns: validTurns,
+      pendingQuestion: null,
+      streamingText: "",
+      streamingStep: null,
+      error: null,
+      includeParentContext: t.includeParentContext !== false,
+    });
+  }
+  return out;
+}
+
+/** 取已加载线程 id 中的最大序号（sq-N），避免新建线程撞 id */
+export function maxAsideThreadSeq(threads: readonly Pick<AsideThread, "id">[]): number {
+  let max = 0;
+  for (const t of threads) {
+    const m = /^sq-(\d+)$/.exec(t.id);
+    if (!m) continue;
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n > max) max = n;
+  }
+  return max;
 }
 
 /** 用第一句提问自动生成简短的侧边页签标题（去换行、超长截断） */
@@ -259,19 +349,24 @@ export function parseBtwInput(raw: string): BtwParseResult | null {
   return question ? { kind: "ask", question } : { kind: "open" };
 }
 
-/** 当前对话是否已具备侧边提问上下文（空对话还没发过一句时先拦下） */
+/** 当前对话是否已具备侧边提问上下文（独立快问模式即使主对话为空也可直接问） */
 export function canAskAside(input: {
   sessionId?: string | null;
   filePath?: string | null;
   messageCount: number;
+  includeParentContext?: boolean;
 }): { ok: true } | { ok: false; reason: string } {
+  if (input.includeParentContext === false) return { ok: true };
   const hasSession = Boolean(input.sessionId?.trim() || input.filePath?.trim());
   if (hasSession || input.messageCount > 0) return { ok: true };
-  return { ok: false, reason: "先和它聊一句再侧边提问，目前还没有对话记录" };
+  return { ok: false, reason: "先和它聊一句再侧边提问，或切到「仅侧聊」独立快问" };
 }
 
-/** 右侧栏空态与底栏默认提示语：说清本对话会怎么答（原生分身 / 副本 / 只读代答） */
-export function asideMethodHint(agentId: string | null | undefined): string {
+/** 右侧栏空态与底栏默认提示语：说清本对话会怎么答（原生分身 / 副本 / 只读代答 / 独立快问） */
+export function asideMethodHint(agentId: string | null | undefined, includeParentContext = true): string {
+  if (!includeParentContext) {
+    return "不带主对话上下文 · 独立只读快问，原对话一字不动";
+  }
   if (agentId === "claude-code") {
     return "只读分身 · 接上记忆不落盘，原对话一字不动";
   }
@@ -292,6 +387,11 @@ export function asideModeBadge(
 ): AsideBadge {
   const who = responderProfile?.trim() || displayAsideAgent(responderAgent);
   switch (how) {
+    case "standalone":
+      return {
+        label: "独立快问",
+        title: `由「${who}」在不附带主对话上下文的情况下独立只读回答（省上下文、不串话题），原对话一字不动`,
+      };
     case "fork":
       return {
         label: "只读分身",
@@ -313,6 +413,55 @@ export function asideModeBadge(
         title: `由「${who}」仅依据当前对话记录纯文本回答（不读写工作区文件），原对话一字不动`,
       };
   }
+}
+
+function clipText(raw: string, maxChars: number): string {
+  const trimmed = raw.trim();
+  const chars = Array.from(trimmed);
+  if (chars.length <= maxChars) return trimmed;
+  return `${chars.slice(0, maxChars).join("")}…`;
+}
+
+/** 把整条侧边对话的结论整理成可填进主输入框的参考段落（不自动发送） */
+export function formatAsideThreadForMain(thread: Pick<AsideThread, "title" | "turns">): string {
+  const valid = thread.turns.filter((t) => t.question.trim() && t.answer.trim());
+  if (valid.length === 0) return "";
+  if (valid.length === 1) {
+    const only = valid[0]!;
+    return `以下是刚才在侧边对话里确认过的内容，供主对话参考：\n\n**问**：${only.question.trim()}\n\n${only.answer.trim()}`;
+  }
+  const heading = thread.title.trim() && thread.title !== ASIDE_NEW_THREAD_TITLE
+    ? `以下是刚才在侧边对话「${thread.title.trim()}」里核对过的结论，供主对话参考：`
+    : "以下是刚才在侧边对话里核对过的结论，供主对话参考：";
+  const blocks = valid.map((t, idx) => {
+    const isLast = idx === valid.length - 1;
+    const answer = isLast ? clipText(t.answer, 4000) : clipText(t.answer, 600);
+    return `${idx + 1}. **问**：${clipText(t.question, 300)}\n**答**：${answer}`;
+  });
+  return `${heading}\n\n${blocks.join("\n\n")}`;
+}
+
+/** 把侧边对话整理成新开主对话的起手背景（填入新标签输入框，不自动发送） */
+export function formatAsideThreadForPromote(thread: Pick<AsideThread, "title" | "turns">): string {
+  const valid = thread.turns.filter((t) => t.question.trim() && t.answer.trim());
+  if (valid.length === 0) return "";
+  const blocks = valid.map((t, idx) => {
+    const isLast = idx === valid.length - 1;
+    const answer = isLast ? clipText(t.answer, 4000) : clipText(t.answer, 800);
+    return `**问**：${clipText(t.question, 400)}\n${answer}`;
+  });
+  return `以下是刚才在侧边对话里讨论过的背景，请在这个主对话里接手继续推进：\n\n${blocks.join("\n\n")}\n\n`;
+}
+
+/** 把主对话中划选的文字包装成侧边对话的引文草稿，光标停在末尾等用户输入具体问题 */
+export function formatSelectionForAside(excerpt: string): string {
+  const clipped = clipText(excerpt, 1500);
+  if (!clipped) return "";
+  const quoted = clipped
+    .split(/\r?\n/)
+    .map((line) => (line.trim() ? `> ${line}` : ">"))
+    .join("\n");
+  return `关于主对话里的这段内容：\n${quoted}\n\n`;
 }
 
 /** 裁剪送给后端的单条线程追问历史，只保留最近 ASIDE_HISTORY_LIMIT 轮有效问答 */

@@ -303,6 +303,7 @@ export default function ConversationView({
   onEditResend,
   onForkHere,
   onQuote,
+  onAskAside,
   onInsertReview,
   checkpoints = null,
   hasOlder = false,
@@ -332,6 +333,8 @@ export default function ConversationView({
   /** 助手消息「从这里分叉」：带着到这条为止的对话开分叉标签（聊天层传；回放页不传 = 不显示） */
   onForkHere?: (text: string) => void;
   onQuote?: (quote: ChatQuote) => void;
+  /** 选中文字浮条「问侧聊」：把选中片段预填入右侧侧边对话输入框（聊天层传；回放页不传 = 不显示） */
+  onAskAside?: (selected: string) => void;
   /** 每轮改动摘要卡里的行内批注一键带入输入框（聊天层传；只读回放页不传） */
   onInsertReview?: (text: string) => void;
   /** 本对话已拍摄的回合工作区检查点（聊天层传；回放页不传 = 不显示「回退到此步」） */
@@ -1213,6 +1216,7 @@ export default function ConversationView({
             return true;
           })
         }
+        onAskAside={onAskAside}
       />
     </>
   );
