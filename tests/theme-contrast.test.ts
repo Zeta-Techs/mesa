@@ -659,3 +659,76 @@ test("十四套主题强调色与胶囊文字对比度全过 AA（≥4.5:1），
   assert.match(css, /\[data-theme\$="-light"\][\s\S]*?--color-chat-canvas:\s*color-mix\(in oklab, var\(--color-canvas\) \d+%, #ffffff\);/);
   assert.deepEqual(bad, [], bad.join("\n"));
 });
+
+test("代码块三层表面（2026-12-08 方案 A）：深色沉于气泡之下且无蓝紫溢彩，浅色聊天清晰成块且语法高亮全过 AA", () => {
+  const darkBlock = /\n\.md-body \{\n([^}]*--md-code-base[^}]*)\n\}/.exec(css)?.[1] ?? "";
+  const lightBlock = /\[data-theme\$="-light"\] \.md-body \{\n([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+  assert.match(darkBlock, /--md-code-base:\s*var\(--ccode-surface-base,\s*var\(--color-canvas\)\);/);
+  assert.match(css, /\.md-body\.md-chat \{\s*--md-code-base:\s*var\(--color-chat-canvas\);\s*\}/);
+  assert.match(css, /\.md-body \.md-code \{[^}]*border:\s*1px solid var\(--md-code-edge\);[^}]*background:\s*var\(--md-code-bg\);/s);
+  assert.match(css, /\.md-body \.md-code-bar \{[^}]*background:\s*var\(--md-code-bar\);[^}]*border-bottom:\s*1px solid var\(--md-code-edge\);/s);
+  assert.match(css, /\.md-body \.md-code pre \{[^}]*background:\s*transparent;/s);
+
+  const mixPct = (src: string, name: string): number => {
+    const m = new RegExp(`--md-code-${name}:\\s*color-mix\\(in oklab,\\s*var\\(--md-code-base\\),\\s*var\\(--color-l1\\)\\s*([\\d.]+)%\\)`).exec(src);
+    assert.ok(m, `缺 --md-code-${name}`);
+    return Number(m[1]);
+  };
+  const dBgP = mixPct(darkBlock, "bg");
+  const dBarP = mixPct(darkBlock, "bar");
+  const lBgP = mixPct(lightBlock, "bg");
+  const lBarP = mixPct(lightBlock, "bar");
+
+  const darkBubbleP = Number(/@theme \{[\s\S]*?--color-chat-bubble:\s*color-mix\(in oklab,\s*var\(--color-chat-canvas\),\s*var\(--color-l1\)\s*([\d.]+)%\)/.exec(css)?.[1] ?? 0);
+  const lightChatCanvasP = Number(/\[data-theme\$="-light"\][\s\S]*?--color-chat-canvas:\s*color-mix\(in oklab,\s*var\(--color-canvas\)\s*([\d.]+)%,\s*#ffffff\)/.exec(css)?.[1] ?? 0);
+  assert.ok(darkBubbleP > 0 && lightChatCanvasP > 0);
+
+  const hlColors = (mode: "dark" | "light") =>
+    ["warm", "amber", "teal", "violet"].map((k) => {
+      const m = new RegExp(`--chat-code-${mode}-${k}:\\s*(#[0-9a-fA-F]{6})`).exec(css);
+      assert.ok(m, `缺 --chat-code-${mode}-${k}`);
+      return m[1];
+    });
+  const hlDark = hlColors("dark");
+  const hlLight = hlColors("light");
+  const chromaOf = (hex: string) => {
+    const [, a, b] = rgb2lab(hex2rgb(hex));
+    return Math.hypot(a, b);
+  };
+
+  const bad: string[] = [];
+  for (const t of THEMES) {
+    const v = { ...tokens(null), ...(t.id === "midnight" ? {} : tokens(t.id)) };
+    const isLight = t.id.endsWith("-light");
+    if (!isLight) {
+      const bg = mixOklab(v.l1, v.canvas, dBgP);
+      const bar = mixOklab(v.l1, v.canvas, dBarP);
+      const bubble = mixOklab(v.l1, v.canvas, darkBubbleP);
+      if (!(lum(v.canvas) < lum(bg) && lum(bg) < lum(bar) && lum(bar) < lum(bubble))) {
+        bad.push(`${t.id}: 深色代码块层级异常 canvas=${v.canvas} bg=${bg} bar=${bar} bubble=${bubble}`);
+      }
+      if (chromaOf(bg) > chromaOf(v.canvas) + 0.002) {
+        bad.push(`${t.id}: 代码块底色溢彩 C(bg)=${chromaOf(bg).toFixed(4)} > C(canvas)=${chromaOf(v.canvas).toFixed(4)}`);
+      }
+      if (contrast(v.l1, bg) < 11.5) bad.push(`${t.id}: 代码正文对比度 ${contrast(v.l1, bg).toFixed(2)}:1 < 11.5`);
+      for (const c of hlDark) {
+        if (contrast(c, bg) < 4.5) bad.push(`${t.id}: 深色高亮 ${c} 在 ${bg} 上仅 ${contrast(c, bg).toFixed(2)}:1`);
+      }
+    } else {
+      const chatCanvas = mixOklab(v.canvas, "#ffffff", lightChatCanvasP);
+      const bg = mixOklab(v.l1, chatCanvas, lBgP);
+      const bar = mixOklab(v.l1, chatCanvas, lBarP);
+      if (!(lum(bar) < lum(bg) && lum(bg) < lum(chatCanvas))) {
+        bad.push(`${t.id}: 浅色聊天代码块层级异常 bar=${bar} bg=${bg} chatCanvas=${chatCanvas}`);
+      }
+      if (lum(chatCanvas) - lum(bg) < 6) {
+        bad.push(`${t.id}: 浅色聊天代码块与底色太贴近 Δlum=${(lum(chatCanvas) - lum(bg)).toFixed(1)}`);
+      }
+      if (contrast(v.l1, bg) < 11.5) bad.push(`${t.id}: 浅色代码正文对比度 ${contrast(v.l1, bg).toFixed(2)}:1 < 11.5`);
+      for (const c of hlLight) {
+        if (contrast(c, bg) < 4.5) bad.push(`${t.id}: 浅色高亮 ${c} 在 ${bg} 上仅 ${contrast(c, bg).toFixed(2)}:1`);
+      }
+    }
+  }
+  assert.deepEqual(bad, [], bad.join("\n"));
+});

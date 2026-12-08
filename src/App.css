@@ -3914,9 +3914,27 @@ select:focus-visible {
   font-size: 0.88em;
   color: var(--color-l1);
 }
+/* 代码块三层表面（2026-12-08 方案 A）：跟着所在底色与字色在 OKLab 自动混色，
+   不再直接借用 --color-inset（深色偏亮泛蓝且亮过用户气泡，浅色聊天近白隐身）；
+   深色微抬 4% 沉静灰、顶栏 6.5% 轻分层次、柔边 10%，浅色轻沉 3.5% / 5.5% / 10%，
+   十四套预设与自定义主题自动顺色 */
+.md-body {
+  --md-code-base: var(--ccode-surface-base, var(--color-canvas));
+  --md-code-bg: color-mix(in oklab, var(--md-code-base), var(--color-l1) 4%);
+  --md-code-bar: color-mix(in oklab, var(--md-code-base), var(--color-l1) 6.5%);
+  --md-code-edge: color-mix(in oklab, var(--md-code-base), var(--color-l1) 10%);
+}
+[data-theme$="-light"] .md-body {
+  --md-code-bg: color-mix(in oklab, var(--md-code-base), var(--color-l1) 3.5%);
+  --md-code-bar: color-mix(in oklab, var(--md-code-base), var(--color-l1) 5.5%);
+  --md-code-edge: color-mix(in oklab, var(--md-code-base), var(--color-l1) 10%);
+}
+.md-body.md-chat {
+  --md-code-base: var(--color-chat-canvas);
+}
 .md-body pre {
-  background: var(--color-inset);
-  border: 1px solid var(--color-hairline);
+  background: var(--md-code-bg);
+  border: 1px solid var(--md-code-edge);
   border-radius: 6px;
   padding: 0.8em 1em;
   margin: 0.9em 0;
@@ -3935,9 +3953,9 @@ select:focus-visible {
 .md-body .md-code {
   margin: 0.9em 0;
   overflow: hidden;
-  border: 1px solid var(--color-hairline);
+  border: 1px solid var(--md-code-edge);
   border-radius: 6px;
-  background: var(--color-inset);
+  background: var(--md-code-bg);
 }
 .md-body .md-code-bar {
   display: flex;
@@ -3945,7 +3963,8 @@ select:focus-visible {
   align-items: center;
   justify-content: space-between;
   padding: 0 10px;
-  border-bottom: 1px solid var(--color-hairline);
+  background: var(--md-code-bar);
+  border-bottom: 1px solid var(--md-code-edge);
 }
 .md-body .md-code-lang {
   font-size: 10px;
@@ -3968,6 +3987,7 @@ select:focus-visible {
   padding: 0.65em 0.95em;
   border: none;
   border-radius: 0;
+  background: transparent;
   scrollbar-width: thin;
 }
 .md-body .md-mermaid {
