@@ -85,8 +85,22 @@ fn unquote(v: &str) -> String {
     t.to_string()
 }
 
-fn push_value(out: &mut Vec<Source>, via: String, key: &str, value: &str) {
-    let nested = flatten_structured(value).or_else(|| flatten_file(value));
+/// 预览模式下的虚拟覆盖文件：直接从内存 JSON 按键展开，避免预览写盘
+fn flatten_virtual(text: &str, virtual_files: &[(String, String)]) -> Option<BTreeMap<String, String>> {
+    let (_, content) = virtual_files.iter().find(|(p, _)| p == text.trim())?;
+    flatten_structured(content)
+}
+
+fn push_value(
+    out: &mut Vec<Source>,
+    via: String,
+    key: &str,
+    value: &str,
+    virtual_files: &[(String, String)],
+) {
+    let nested = flatten_structured(value)
+        .or_else(|| flatten_virtual(value, virtual_files))
+        .or_else(|| flatten_file(value));
     match nested {
         Some(map) => {
             for (k, v) in map {
@@ -99,8 +113,9 @@ fn push_value(out: &mut Vec<Source>, via: String, key: &str, value: &str) {
 
 fn launch_sources(plan: &LaunchPlan) -> Vec<Source> {
     let mut out = Vec::new();
+    let vfiles = &plan.virtual_files;
     for (name, value) in &plan.env {
-        push_value(&mut out, format!("环境变量 {name}"), name, value);
+        push_value(&mut out, format!("环境变量 {name}"), name, value, vfiles);
     }
     let args = &plan.args;
     let mut i = 0;
@@ -109,13 +124,13 @@ fn launch_sources(plan: &LaunchPlan) -> Vec<Source> {
         let next = args.get(i + 1).map(String::as_str);
         if matches!(t, "-c" | "--config") {
             if let Some((k, v)) = next.and_then(|n| n.split_once('=')) {
-                push_value(&mut out, format!("{t} {k}"), k, v);
+                push_value(&mut out, format!("{t} {k}"), k, v, vfiles);
                 i += 2;
                 continue;
             }
         }
         if let Some((flag, v)) = t.strip_prefix("--").and_then(|f| f.split_once('=')) {
-            push_value(&mut out, format!("--{flag}"), flag, v);
+            push_value(&mut out, format!("--{flag}"), flag, v, vfiles);
             i += 1;
             continue;
         }
@@ -125,7 +140,7 @@ fn launch_sources(plan: &LaunchPlan) -> Vec<Source> {
                     "-m" | "--model" => "model",
                     other => other.trim_start_matches('-'),
                 };
-                push_value(&mut out, t.to_string(), key, v);
+                push_value(&mut out, t.to_string(), key, v, vfiles);
                 i += 2;
                 continue;
             }
@@ -641,6 +656,24 @@ mod tests {
             let c = key_reference(&[src("f", key, value)], &ids).unwrap();
             assert_eq!(c.value.as_deref(), Some(want), "{key}");
         }
+    }
+
+    #[test]
+    fn launch_sources_expands_virtual_files_without_disk_io() {
+        let root = std::env::temp_dir().join(format!("ccode-eff-dry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _guard = crate::storage::TestConfigRoot::redirect_to(&root);
+        let mut p = profile("https://cb.example.com/v1", &["glm-5"]);
+        p.id = "p-cb".into();
+        p.agent = "codebuddy".into();
+        let plan = crate::agents::launch_plan_dry_run(&p, Some("sk-secret-9999".into()), Some("glm-5")).unwrap();
+        let sources = launch_sources(&plan);
+        assert!(
+            sources.iter().any(|s| s.key == "env.codebuddy_base_url" && s.value == "https://cb.example.com/v1"),
+            "应从内存 virtual_files 展开 CodeBuddy base_url，实际: {sources:?}"
+        );
+        assert!(!root.join("external-launch").exists(), "effect_preview 不应落盘");
+        std::fs::remove_dir_all(&root).ok();
     }
 }
 

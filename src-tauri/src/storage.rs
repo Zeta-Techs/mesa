@@ -20,7 +20,7 @@ pub(crate) fn config_root() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-fn test_config_root() -> Option<PathBuf> {
+pub(crate) fn test_config_root() -> Option<PathBuf> {
     TEST_CONFIG_ROOT.with(|root| root.borrow().last().cloned())
 }
 

@@ -8,6 +8,9 @@ use super::*;
 pub(super) fn agy_settings_dir() -> Option<std::path::PathBuf> {
     #[cfg(test)]
     {
+        if let Some(redirected) = crate::storage::test_config_root() {
+            return Some(redirected.join("agy-settings"));
+        }
         let thread = format!("{:?}", std::thread::current().id())
             .replace(|c: char| !c.is_ascii_alphanumeric(), "");
         return Some(

@@ -3557,6 +3557,7 @@ fn codex_resume_follows_thread_provider() {
         env_remove: vec![],
         prompt_args: vec![],
         prompt_dropped: false,
+        virtual_files: vec![],
     };
     let joined = |p: &LaunchPlan| p.args.join(" ");
     // Mesa 自己的 ccode-… 对话：不动
@@ -4759,4 +4760,93 @@ fn cursor_effort_resolves_variant_slug_and_bracket_syntax() {
     let plan = launch_plan(&cur, None, Some("gpt-5.3-codex")).unwrap();
     let idx = plan.args.iter().position(|a| a == "--model").expect("应传 --model");
     assert_eq!(plan.args.get(idx + 1).map(String::as_str), Some("gpt-5.3-codex-xhigh"));
+}
+
+#[test]
+fn sweep_stale_external_wrappers_covers_all_overlay_prefixes() {
+    let dir = std::env::temp_dir().join(format!("ccode-sweep-all-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let stale_time = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+    let stale_names = [
+        "launch-old.sh",
+        "claude-settings-old.json",
+        "codebuddy-settings-old.json",
+        "qwen-settings-old.json",
+        "claude-grant-old.json",
+    ];
+    let fresh_names = [
+        "codebuddy-settings-fresh.json",
+        "qwen-settings-fresh.json",
+        "claude-grant-fresh.json",
+    ];
+    for name in stale_names {
+        let p = dir.join(name);
+        std::fs::write(&p, "{}").unwrap();
+        let f = std::fs::File::options().write(true).open(&p).unwrap();
+        f.set_modified(stale_time).unwrap();
+    }
+    for name in fresh_names {
+        std::fs::write(dir.join(name), "{}").unwrap();
+    }
+    std::fs::write(dir.join("unrelated.json"), "{}").unwrap();
+    let f = std::fs::File::options().write(true).open(dir.join("unrelated.json")).unwrap();
+    f.set_modified(stale_time).unwrap();
+    drop(f);
+
+    sweep_stale_external_wrappers(&dir);
+
+    for name in stale_names {
+        assert!(!dir.join(name).exists(), "{name} 过期应被清扫");
+    }
+    for name in fresh_names {
+        assert!(dir.join(name).exists(), "{name} 未过期不应被删");
+    }
+    assert!(dir.join("unrelated.json").exists(), "非白名单前缀不应误删");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn external_wrapper_dir_isolated_from_real_config_dir_in_tests() {
+    let default_dir = external_wrapper_dir_path().unwrap();
+    assert!(
+        default_dir.starts_with(std::env::temp_dir()),
+        "单测未显式重定向时必须落入临时目录，实际: {}",
+        default_dir.display()
+    );
+    let custom = std::env::temp_dir().join(format!("ccode-custom-root-{}", uuid::Uuid::new_v4()));
+    let _guard = crate::storage::TestConfigRoot::redirect_to(&custom);
+    let redirected = external_wrapper_dir_path().unwrap();
+    assert_eq!(redirected, custom.join("external-launch"));
+}
+
+#[test]
+fn launch_plan_dry_run_writes_zero_files_for_all_overlay_agents() {
+    let root = std::env::temp_dir().join(format!("ccode-dryrun-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let _guard = crate::storage::TestConfigRoot::redirect_to(&root);
+
+    for (agent, url, model, expected_virtual) in [
+        ("claude-code", "https://api.example.com/v1", "claude-sonnet-4", "claude-settings.json"),
+        ("codebuddy", "https://api.example.com/v1", "glm-5", "codebuddy-settings.json"),
+        ("qwen", "https://api.example.com/v1", "qwen3-coder", "qwen-settings.json"),
+        ("agy", "https://api.example.com/v1", "custom-model-x", "agy-settings.json"),
+    ] {
+        let mut p = profile(agent, Some(url));
+        p.models = vec![model.into()];
+        let plan = launch_plan_dry_run(&p, Some("sk-preview-only".into()), Some(model)).unwrap();
+        assert!(
+            plan.virtual_files.iter().any(|(path, body)| path.ends_with(expected_virtual) && !body.is_empty()),
+            "{agent} dry-run 应在 virtual_files 保留 {expected_virtual}"
+        );
+    }
+
+    assert!(
+        !root.join("external-launch").exists(),
+        "预览 dry-run 不得创建 external-launch 目录或写入任何文件"
+    );
+    assert!(
+        !root.join("agy-settings").exists(),
+        "预览 dry-run 不得创建 agy-settings 目录或写入任何文件"
+    );
+    std::fs::remove_dir_all(&root).ok();
 }

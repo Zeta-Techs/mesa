@@ -67,6 +67,9 @@ pub struct LaunchPlan {
     /// 请求了初始 prompt 但该 CLI 不支持注入（PromptInject::Unsupported / 未知 agent），
     /// 前端据此提示「请手动发送」
     pub prompt_dropped: bool,
+    /// 仅预览（dry-run）模式下收集的虚拟覆盖文件 `(占位路径, JSON 内容)`：
+    /// 正式启动恒为空；预览链路零写盘，同时 `effect_preview` 可直接从内存按键展开。
+    pub(crate) virtual_files: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -188,7 +191,7 @@ pub(crate) fn launch_preview_inputs(
         .map(str::to_string)
         .or_else(|| profile.models.first().cloned());
     crate::combo::apply_to_profile(&mut profile, selected.as_deref());
-    let plan = launch_plan(&profile, key, selected.as_deref())?;
+    let plan = launch_plan_dry_run(&profile, key, selected.as_deref())?;
     Ok((profile, selected, plan))
 }
 
@@ -1344,11 +1347,12 @@ pub(crate) fn claude_model_env(profile: &Profile, model: Option<&str>, user_keys
 /// 与 global_config::patch_claude_settings 的写法对齐。
 ///
 /// 密钥不内联进 argv（`ps` 可见），改为写一个 0600 临时文件后以路径传入。
-fn claude_settings_override(
+/// 生成 Claude `--settings` 覆盖层 JSON 正文（纯函数，不写盘）
+fn claude_settings_override_body(
     profile: &Profile,
     key: Option<&str>,
     model: Option<&str>,
-) -> Result<String, String> {
+) -> String {
     let mut env = serde_json::Map::new();
     if profile.account_type == crate::profiles::AccountType::Api {
         if let Some(url) = profile.base_url.as_deref().filter(|u| !u.trim().is_empty()) {
@@ -1374,7 +1378,22 @@ fn claude_settings_override(
             None => {}
         }
     }
-    let body = serde_json::json!({ "env": env }).to_string();
+    serde_json::json!({ "env": env }).to_string()
+}
+
+fn claude_settings_override(
+    profile: &Profile,
+    key: Option<&str>,
+    model: Option<&str>,
+    dry_run: bool,
+    virtual_files: &mut Vec<(String, String)>,
+) -> Result<String, String> {
+    let body = claude_settings_override_body(profile, key, model);
+    if dry_run {
+        let placeholder = "<临时覆盖文件>/claude-settings.json".to_string();
+        virtual_files.push((placeholder.clone(), body));
+        return Ok(placeholder);
+    }
     write_settings_overlay_file("claude-settings", &body)
 }
 
@@ -1422,7 +1441,11 @@ fn last_env(plan: &LaunchPlan, key: &str) -> Option<String> {
 /// Claude：在已有覆盖文件里补——用户全局设过、覆盖层还没写的连接键，进程 env 里有值就用它（如请求头），
 /// 没有就写空串（= 没设，2.1.308 实测）；顶层 apiKeyHelper / fallbackModel 同理写空。
 /// CodeBuddy：新建覆盖文件，五个连接键一律写进去（没有的写空串）
-fn finalize_settings_overlay(plan: &mut LaunchPlan, profile: &Profile) -> Result<(), String> {
+fn finalize_settings_overlay(
+    plan: &mut LaunchPlan,
+    profile: &Profile,
+    dry_run: bool,
+) -> Result<(), String> {
     match profile.agent.as_str() {
         "claude-code" => {
             let Some(i) = plan.args.iter().position(|a| a == "--settings") else {
@@ -1445,8 +1468,16 @@ fn finalize_settings_overlay(plan: &mut LaunchPlan, profile: &Profile) -> Result
             if pending.is_empty() && top.is_empty() {
                 return Ok(());
             }
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| format!("读取 Claude Code 设置覆盖文件失败: {e}"))?;
+            let text = if dry_run {
+                plan.virtual_files
+                    .iter()
+                    .find(|(p, _)| p == &path)
+                    .map(|(_, body)| body.clone())
+                    .ok_or_else(|| "预览模式下未找到 Claude Code 虚拟覆盖层".to_string())?
+            } else {
+                std::fs::read_to_string(&path)
+                    .map_err(|e| format!("读取 Claude Code 设置覆盖文件失败: {e}"))?
+            };
             let mut v: serde_json::Value = serde_json::from_str(&text)
                 .map_err(|e| format!("Claude Code 设置覆盖文件损坏: {e}"))?;
             if let Some(env) = v.get_mut("env").and_then(|e| e.as_object_mut()) {
@@ -1461,8 +1492,14 @@ fn finalize_settings_overlay(plan: &mut LaunchPlan, profile: &Profile) -> Result
                     obj.insert(k.into(), serde_json::json!(""));
                 }
             }
-            std::fs::write(&path, v.to_string())
-                .map_err(|e| format!("写入 Claude Code 设置覆盖文件失败: {e}"))?;
+            if dry_run {
+                if let Some((_, body)) = plan.virtual_files.iter_mut().find(|(p, _)| p == &path) {
+                    *body = v.to_string();
+                }
+            } else {
+                std::fs::write(&path, v.to_string())
+                    .map_err(|e| format!("写入 Claude Code 设置覆盖文件失败: {e}"))?;
+            }
         }
         "codebuddy" if profile.account_type == crate::profiles::AccountType::Api => {
             let mut env = serde_json::Map::new();
@@ -1470,7 +1507,13 @@ fn finalize_settings_overlay(plan: &mut LaunchPlan, profile: &Profile) -> Result
                 env.insert((*k).into(), serde_json::json!(last_env(plan, k).unwrap_or_default()));
             }
             let body = serde_json::json!({ "env": env }).to_string();
-            let path = write_settings_overlay_file("codebuddy-settings", &body)?;
+            let path = if dry_run {
+                let placeholder = "<临时覆盖文件>/codebuddy-settings.json".to_string();
+                plan.virtual_files.push((placeholder.clone(), body));
+                placeholder
+            } else {
+                write_settings_overlay_file("codebuddy-settings", &body)?
+            };
             plan.args.insert(0, path);
             plan.args.insert(0, "--settings".into());
         }
@@ -1694,7 +1737,13 @@ pub(crate) fn normalize_agy_gemini_base_url(raw: &str) -> String {
 /// 覆盖层钉住认证方式、模型与本次连接的条目，两种情况都回到所选连接；条目 envKey 指本次注入的密钥变量，
 /// 文件里没有密钥。Qwen 不要求这个文件归 root（与 Gemini 不同）。机器上已有的系统设置先读进来再盖这几个键，
 /// 不丢管理员下发的设置
-fn qwen_system_settings_overlay(profile: &Profile, protocol: &str, model: Option<&str>) -> Result<String, String> {
+fn qwen_system_settings_overlay(
+    profile: &Profile,
+    protocol: &str,
+    model: Option<&str>,
+    dry_run: bool,
+    virtual_files: &mut Vec<(String, String)>,
+) -> Result<String, String> {
     let existing = std::env::var_os("QWEN_CODE_SYSTEM_SETTINGS_PATH")
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
@@ -1704,8 +1753,13 @@ fn qwen_system_settings_overlay(profile: &Profile, protocol: &str, model: Option
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&crate::mcp::strip_jsonc(&t)).ok())
         .filter(|v| v.is_object());
     let key_env = if protocol == "anthropic" { "ANTHROPIC_API_KEY" } else { "OPENAI_API_KEY" };
-    let body = qwen_system_settings_body(profile, protocol, model, key_env, base);
-    write_settings_overlay_file("qwen-settings", &body.to_string())
+    let body = qwen_system_settings_body(profile, protocol, model, key_env, base).to_string();
+    if dry_run {
+        let placeholder = "<临时覆盖文件>/qwen-settings.json".to_string();
+        virtual_files.push((placeholder.clone(), body));
+        return Ok(placeholder);
+    }
+    write_settings_overlay_file("qwen-settings", &body)
 }
 
 /// Qwen 系统设置的默认位置（0.26.3 getSystemSettingsPath）
@@ -1968,6 +2022,25 @@ pub fn launch_plan(
     key: Option<String>,
     model: Option<&str>,
 ) -> Result<LaunchPlan, String> {
+    launch_plan_inner(profile, key, model, false)
+}
+
+/// 预览专用启动计划：与 `launch_plan` 走完全相同的计算逻辑，但不往磁盘写任何临时覆盖文件
+/// （覆盖层正文收进 `LaunchPlan::virtual_files`，供 `effect_preview` 内存展开）。
+pub(crate) fn launch_plan_dry_run(
+    profile: &Profile,
+    key: Option<String>,
+    model: Option<&str>,
+) -> Result<LaunchPlan, String> {
+    launch_plan_inner(profile, key, model, true)
+}
+
+fn launch_plan_inner(
+    profile: &Profile,
+    key: Option<String>,
+    model: Option<&str>,
+    dry_run: bool,
+) -> Result<LaunchPlan, String> {
     let mut plan = LaunchPlan::default();
     // 空串/纯空白按「未选模型」归一：前端 buildAskAiPending 会带空串占位（防被启动栏上次的
     // 模型顶掉），Some("") 会让下面的 grok 兜底与各处 filter 全部失效，并把空模型写进
@@ -2060,8 +2133,20 @@ pub fn launch_plan(
                         plan.env.retain(|(k, _)| k != "GOOGLE_GEMINI_BASE_URL");
                         plan.env_remove.push("GOOGLE_GEMINI_BASE_URL".into());
                     }
-                    refresh_agy_display_cache_if_needed(picked);
-                    let settings_file = write_agy_session_settings(profile, picked)?;
+                    let settings_file = if dry_run {
+                        let body = agy_session_settings_body(
+                            profile,
+                            picked,
+                            agy_user_settings_text(profile).as_deref(),
+                        )
+                        .to_string();
+                        let placeholder = "<临时覆盖文件>/agy-settings.json".to_string();
+                        plan.virtual_files.push((placeholder.clone(), body));
+                        placeholder
+                    } else {
+                        refresh_agy_display_cache_if_needed(picked);
+                        write_agy_session_settings(profile, picked)?
+                    };
                     plan.args.push("--settings".into());
                     plan.args.push(settings_file);
                     let raw_eff = profile.request_policy.reasoning_effort.as_deref();
@@ -2105,7 +2190,13 @@ pub fn launch_plan(
                         plan.args.push((*arg).into());
                     }
                     if profile.agent == "qwen" && profile.base_url.is_some() {
-                        let path = qwen_system_settings_overlay(profile, entry.protocol, model)?;
+                        let path = qwen_system_settings_overlay(
+                            profile,
+                            entry.protocol,
+                            model,
+                            dry_run,
+                            &mut plan.virtual_files,
+                        )?;
                         plan.env.push(("QWEN_CODE_SYSTEM_SETTINGS_PATH".into(), path));
                     }
                 }
@@ -2121,6 +2212,8 @@ pub fn launch_plan(
                         profile,
                         key.as_deref(),
                         model,
+                        dry_run,
+                        &mut plan.virtual_files,
                     )?);
                     if let Some(selected) = model.filter(|m| !m.trim().is_empty()) {
                         plan.args.push("--model".into());
@@ -2515,7 +2608,7 @@ pub fn launch_plan(
     for (k, v) in &profile.extra_env {
         plan.env.push((k.clone(), v.clone()));
     }
-    finalize_settings_overlay(&mut plan, profile)?;
+    finalize_settings_overlay(&mut plan, profile, dry_run)?;
     if profile.no_auth {
         for key in [
             "ANTHROPIC_API_KEY",
@@ -5662,11 +5755,37 @@ fn sh_script_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-fn external_wrapper_dir() -> Result<PathBuf, String> {
-    let dir = crate::dirs::config_dir()
+/// 落入 `external-launch/` 的全部临时文件前缀：任何新增写手必须登记在此，
+/// 否则进程在 60s 兜底清理前退出时会成为永久滞留文件。
+const EXTERNAL_WRAPPER_PREFIXES: &[&str] = &[
+    "launch-",
+    "claude-settings-",
+    "codebuddy-settings-",
+    "qwen-settings-",
+    "claude-grant-",
+];
+
+fn external_wrapper_dir_path() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    {
+        if let Some(redirected) = crate::storage::test_config_root() {
+            return Ok(redirected.join("external-launch"));
+        }
+        let thread = format!("{:?}", std::thread::current().id())
+            .replace(|c: char| !c.is_ascii_alphanumeric(), "");
+        return Ok(std::env::temp_dir()
+            .join(format!("ccode-test-config-{thread}"))
+            .join("ccode")
+            .join("external-launch"));
+    }
+    #[cfg(not(test))]
+    Ok(crate::storage::config_root()
         .ok_or("无法确定平台配置目录")?
-        .join("ccode")
-        .join("external-launch");
+        .join("external-launch"))
+}
+
+fn external_wrapper_dir() -> Result<PathBuf, String> {
+    let dir = external_wrapper_dir_path()?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建外部启动临时目录失败: {e}"))?;
     #[cfg(unix)]
     {
@@ -5680,8 +5799,24 @@ fn external_wrapper_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// 清扫遗留的启动包装器（best-effort）：正常寿命 = 脚本首行自删 + 60s 兜底线程；
-/// 兜底线程没跑到进程就退出时，靠这里在下一次外部启动前回收，不让旧 wrapper 无限滞留。
+/// 启动时在后台补扫一次 `external-launch/` 与 `agy-settings/` 遗留文件：
+/// 60s 兜底线程若在应用退出前未及运行，下次打开 Mesa 立刻回收，不等下一次启动外部终端。
+pub(crate) fn sweep_stale_launch_artifacts_at_startup() {
+    if let Ok(dir) = external_wrapper_dir_path() {
+        if dir.is_dir() {
+            sweep_stale_external_wrappers(&dir);
+        }
+    }
+    if let Some(dir) = agy_settings_dir() {
+        if dir.is_dir() {
+            sweep_stale_agy_settings(&dir);
+        }
+    }
+}
+
+/// 清扫遗留的启动包装器与临时 `--settings` 覆盖文件（best-effort）：
+/// 正常寿命 = 脚本首行自删 + 60s 兜底线程；兜底线程没跑到进程就退出时，
+/// 靠应用启动与下一次写入前回收，不让旧配置滞留磁盘。
 fn sweep_stale_external_wrappers(dir: &std::path::Path) {
     let Some(cutoff) =
         std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(120))
@@ -5694,7 +5829,7 @@ fn sweep_stale_external_wrappers(dir: &std::path::Path) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !name.starts_with("launch-") && !name.starts_with("claude-settings-") {
+        if !EXTERNAL_WRAPPER_PREFIXES.iter().any(|p| name.starts_with(p)) {
             continue;
         }
         let stale = entry
@@ -5708,6 +5843,12 @@ fn sweep_stale_external_wrappers(dir: &std::path::Path) {
 }
 
 fn schedule_wrapper_cleanup(path: PathBuf) {
+    #[cfg(test)]
+    {
+        let _ = path;
+        return;
+    }
+    #[cfg(not(test))]
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(60));
         let _ = std::fs::remove_file(path);
