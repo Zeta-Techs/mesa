@@ -418,7 +418,7 @@ test("OwnerStationPane switches 工位/文件 in-place and exposes prerequisites
   });
 });
 
-test("ProjectSurfaceTabs：有流程科研是项目群 / 文件 / 定时任务 / 成员，编程团同序、第一个叫「编程」", async () => {
+test("ProjectSurfaceTabs：科研与项目专家团同序，统一为项目群 / 文件 / 定时任务 / 成员", async () => {
   await withDom(async () => null, async ({ doc, rootEl, mod }) => {
     const { createElement, act, createRoot, ProjectSurfaceTabs } = mod;
     const root = createRoot(rootEl);
@@ -450,7 +450,7 @@ test("ProjectSurfaceTabs：有流程科研是项目群 / 文件 / 定时任务 /
       );
     });
     const codingTabs = Array.from(doc.querySelectorAll('[role="tab"]')).map((el) => el.textContent?.trim());
-    assert.deepEqual(codingTabs, ["编程", "文件", "定时任务", "成员"]);
+    assert.deepEqual(codingTabs, ["项目群", "文件", "定时任务", "成员"]);
 
     await act(async () => root.unmount());
   });

@@ -28,6 +28,7 @@ import {
   buildPackTeam,
   buildRoleTeams,
   MEMBER_BOUNDARY_NEVER_LINE,
+  ROLE_TEAM_BOUNDARY_LINE,
   teamTagline,
   type ExpertTeamViewModel,
 } from "../expert-teams";
@@ -427,11 +428,11 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-5 lg:flex-row lg:overflow-hidden lg:pb-0">
         {/* 左列：独立滚动的双列内置团（3×2）+ 我的团；留 2px 内边距防选中外环被滚动盒裁边 */}
         <div className="ccode-team-list-col min-w-0 flex-1 space-y-6 px-0.5 pt-0.5 lg:min-h-0 lg:overflow-y-auto lg:pb-6 lg:pr-1">
-          {/* 1. 内置 6 团 */}
-          <section aria-label="内置专家团">
+          {/* 1. 科研专家团（按阶段接力的 6 套研究流程） */}
+          <section aria-label="科研专家团">
             <div className="mb-2.5 flex items-baseline justify-between gap-2">
-              <h2 className="text-micro font-medium text-l3">内置专家团</h2>
-              <span className="text-micro text-l4">{builtinTeams.length} 套研究流程 · 点选查看成员档案</span>
+              <h2 className="text-micro font-medium text-l3">科研专家团</h2>
+              <span className="text-micro text-l4">{builtinTeams.length} 套研究流程 · 按阶段接力 · 点选查看成员档案</span>
             </div>
             <ul className="ccode-team-grid">
               {builtinTeams.map((team) => {
@@ -525,7 +526,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
             <div className="mb-2.5 flex items-baseline justify-between gap-2">
               <h2 className="text-micro font-medium text-l3">项目专家团</h2>
               <span className="text-micro text-l4">
-                {roleTeams.length} 套并行岗位团 · 按岗位点名沟通并独立目录并行干活
+                {roleTeams.length} 套并行岗位团 · 按岗位分工同时干活
               </span>
             </div>
             <ul className="ccode-team-grid">
@@ -596,7 +597,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           <section aria-label="我的团">
             <MyPacksSection
               title="我的团"
-              emptyText="还没有。选一套团，在右栏点「另存为我的版本」；别人导出的团点右边「导入…」。"
+              emptyText="还没有。选一套科研团在右栏点「另存为我的版本」；别人导出的团点右边「导入…」。"
               className=""
               packs={packs}
               currents={currents}
@@ -622,10 +623,10 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               <h2 className="text-micro font-medium text-l3">团档案</h2>
               <span className="text-micro text-l4">
                 {selectedTeam.source === "pack"
-                  ? "自定义版本"
+                  ? "我的团"
                   : selectedTeam.source === "role"
-                    ? "岗位并行团"
-                    : "内置研究团"}
+                    ? "项目专家团"
+                    : "科研专家团"}
               </span>
             </div>
             <aside
@@ -784,7 +785,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                       const isLast = i === selectedTeam.members.length - 1;
                       return (
                         <li key={`${selectedTeam.id}:detail:${m.stepIndex}`} className="relative">
-                          {!isLast && (
+                          {!isLast && selectedTeam.source !== "role" && (
                             <span
                               className="pointer-events-none absolute bottom-[-6px] left-[19px] top-[30px] w-px bg-hairline"
                               aria-hidden="true"
@@ -805,7 +806,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                                   : "border-hairline bg-canvas text-l1"
                               }`}
                             >
-                              {i + 1}
+                              {selectedTeam.source === "role" ? m.avatar : i + 1}
                             </span>
                             <span className="min-w-0 flex-1">
                               <span className="flex items-center justify-between gap-2">
@@ -894,17 +895,17 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                     })}
                   </ol>
 
-                  {/* 独立只读审稿人：虚线框区隔，不混成第 N+1 步 */}
+                  {/* 科研团显示独立只读审稿人；项目岗位团显示协作方式说明 */}
                   <div className="mt-2.5 flex items-start gap-2.5 rounded-lg border border-dashed border-hairline bg-inset/40 px-2.5 py-2">
                     <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-hairline bg-canvas text-l3">
                       <Eye size={12} strokeWidth={1.8} aria-hidden="true" />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block font-semibold text-l1">
-                        {reviewerHead(selectedTeam.reviewerLine)}
+                        {selectedTeam.source === "role" ? "协作方式" : reviewerHead(selectedTeam.reviewerLine)}
                       </span>
                       <span className="mt-0.5 block text-micro leading-4 text-l3">
-                        {reviewerRest(selectedTeam.reviewerLine)}
+                        {selectedTeam.source === "role" ? selectedTeam.reviewerLine : reviewerRest(selectedTeam.reviewerLine)}
                       </span>
                     </span>
                   </div>
@@ -935,7 +936,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                   </section>
                 )}
 
-                {/* 成员共同边界 & 默认能自己办的事：折叠为两行清爽入口，点开读全文 */}
+                {/* 成员共同边界 & 默认能自己办的事：岗位团仅展示并行边界，不串科研补检规则 */}
                 <section className="space-y-1.5 border-t border-hairline pt-3">
                   <div>
                     <button
@@ -946,7 +947,11 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                     >
                       <span className="inline-flex min-w-0 items-center gap-1.5">
                         <ShieldCheck size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
-                        <span className="truncate">每位负责人不做什么：只改本步产物，重大决定必先问你</span>
+                        <span className="truncate">
+                          {selectedTeam.source === "role"
+                            ? "团队共同边界：只读不改文件，写回与合并由你拍板"
+                            : "每位负责人不做什么：只改本步产物，重大决定必先问你"}
+                        </span>
                       </span>
                       <ChevronDown
                         size={12}
@@ -957,42 +962,44 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                     </button>
                     {boundaryOpen && (
                       <p className="mt-1 rounded-lg bg-inset/60 px-2.5 py-2 text-micro leading-4 text-l3">
-                        {MEMBER_BOUNDARY_NEVER_LINE}
+                        {selectedTeam.source === "role" ? ROLE_TEAM_BOUNDARY_LINE : MEMBER_BOUNDARY_NEVER_LINE}
                       </p>
                     )}
                   </div>
 
-                  <div>
-                    <button
-                      type="button"
-                      aria-expanded={autoOpen}
-                      onClick={() => setAutoOpen((v) => !v)}
-                      className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-left text-micro text-l3 transition-colors hover:text-l1"
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-1.5">
-                        <Check size={13} strokeWidth={2} aria-hidden="true" className="shrink-0 text-l4" />
-                        <span className="truncate">
-                          默认能自己办的事（{DEFAULT_TEAM_AUTO_SUMMARY.length} 项）：补检、跟进与交前自查等
+                  {selectedTeam.source !== "role" && (
+                    <div>
+                      <button
+                        type="button"
+                        aria-expanded={autoOpen}
+                        onClick={() => setAutoOpen((v) => !v)}
+                        className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-left text-micro text-l3 transition-colors hover:text-l1"
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <Check size={13} strokeWidth={2} aria-hidden="true" className="shrink-0 text-l4" />
+                          <span className="truncate">
+                            默认能自己办的事（{DEFAULT_TEAM_AUTO_SUMMARY.length} 项）：补检、跟进与交前自查等
+                          </span>
                         </span>
-                      </span>
-                      <ChevronDown
-                        size={12}
-                        strokeWidth={1.8}
-                        aria-hidden="true"
-                        className={`shrink-0 text-l4 transition-transform ${autoOpen ? "rotate-180" : ""}`}
-                      />
-                    </button>
-                    {autoOpen && (
-                      <ul className="mt-1 space-y-1.5 rounded-lg bg-inset/60 px-2.5 py-2">
-                        {DEFAULT_TEAM_AUTO_SUMMARY.map((line) => (
-                          <li key={line} className="flex gap-1.5 text-micro leading-4 text-l2">
-                            <Check size={12} strokeWidth={2} aria-hidden="true" className="mt-0.5 shrink-0 text-l4" />
-                            <span>{line}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
+                        <ChevronDown
+                          size={12}
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                          className={`shrink-0 text-l4 transition-transform ${autoOpen ? "rotate-180" : ""}`}
+                        />
+                      </button>
+                      {autoOpen && (
+                        <ul className="mt-1 space-y-1.5 rounded-lg bg-inset/60 px-2.5 py-2">
+                          {DEFAULT_TEAM_AUTO_SUMMARY.map((line) => (
+                            <li key={line} className="flex gap-1.5 text-micro leading-4 text-l2">
+                              <Check size={12} strokeWidth={2} aria-hidden="true" className="mt-0.5 shrink-0 text-l4" />
+                              <span>{line}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </section>
               </div>
 

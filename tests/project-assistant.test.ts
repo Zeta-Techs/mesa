@@ -121,6 +121,8 @@ test("resolveTurnParts：优先消费第一档 MCP 结构化提议，缺省无�
 test("提速：寒暄本地回", async () => {
   const { localReply } = await import("../src/project-assistant.ts");
   assert.match(localReply("你好", 15) ?? "", /^你好！/);
+  assert.match(localReply("你好", 15, true) ?? "", /项目群/);
+  assert.ok(!(localReply("你好", 15, true) ?? "").includes("Mesa 怎么用"));
   assert.match(localReply("你好呀", 8) ?? "", /^早！/);
   assert.match(localReply("hi", 23) ?? "", /这么晚/);
   assert.equal(localReply("谢谢！", 10), "不客气，有事再叫我。");

@@ -23,7 +23,7 @@ test("此刻在看哪：项目页写项目、页签、聚焦的步骤；看着�
   );
   assert.equal(
     assistantWhere({ page: "workspaces", assistantProject: "HER", viewing: { project: "HER", samePath: true, step: null }, tab: "tasks", workMode: "research" }),
-    "项目页 · 「HER」 · 「目标」页签",
+    "项目页 · 「HER」 · 「项目群」页签",
   );
   assert.match(assistantWhere({ page: "workspaces", assistantProject: "HER", viewing: { project: "B", samePath: false, step: null }, tab: "files" }), /别的项目「B」/);
 });

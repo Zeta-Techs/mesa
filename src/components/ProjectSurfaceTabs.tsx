@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bot, Clock3, Files, ListChecks, Users } from "lucide-react";
+import { Bot, Clock3, Files, Users } from "lucide-react";
 import {
   PROJECT_AGENTS_LABEL,
   projectTaskLabel,
@@ -13,7 +13,7 @@ import type { ProjectDto } from "../types";
 
 const TAB_ICONS = {
   group: Users,
-  tasks: ListChecks,
+  tasks: Users,
   schedules: Clock3,
   files: Files,
   agents: Bot,

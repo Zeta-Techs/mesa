@@ -12,9 +12,9 @@ export type ProjectSurfaceTab =
 
 export const DEFAULT_PROJECT_SURFACE_TAB: ProjectSurfaceTab = "tasks";
 
-/** 「tasks」页签的名字 = 侧栏入口行：编程团「编程」，办公团与记过目标的无流程科研「目标」 */
-export function projectTaskLabel(workMode: string | null | undefined): string {
-  return workMode === "coding" ? "编程" : "目标";
+/** 「tasks」页签的名字 = 侧栏入口行：统一叫「项目群」（原分支/目标列表收在右上角「全部」里） */
+export function projectTaskLabel(_workMode?: string | null): string {
+  return "项目群";
 }
 
 export function hasProjectGroupTab(

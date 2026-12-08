@@ -376,7 +376,7 @@ test("行尾 ＋：项目里开新对话走 startProjectChat，随手聊走 open
       JSON.parse(globalThis.localStorage.getItem("ccode.projectTreeChats") ?? "{}")["/work/code"],
       true,
     );
-    await view.act(async () => view.button("编程").click());
+    await view.act(async () => view.button("项目群").click());
     assert.ok(view.pages.includes("project:/work/code"), "入口行进项目页");
     // 再点名字收起
     await view.act(async () => view.button("Ccode").click());
@@ -425,8 +425,8 @@ test("不再按科研 / 编程 / 工作分组：课题平铺成节，没在聊�
     assert.equal(view.chatGroup("Ccode"), null, "再点收起");
     await view.act(async () => chevron.click());
     assert.ok(view.chatGroup("Ccode"));
-    // 编程团第一行是「编程」入口行，下面才是对话
-    assert.equal(view.chatGroup("Ccode")!.textContent?.trim(), "编程还没有对话");
+    // 项目专家团 / 编程项目第一行统一是「项目群」入口行，下面才是对话
+    assert.equal(view.chatGroup("Ccode")!.textContent?.trim(), "项目群还没有对话");
   } finally {
     await view.close();
   }

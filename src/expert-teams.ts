@@ -58,6 +58,9 @@ export interface ExpertTeamViewModel {
 export const MEMBER_BOUNDARY_NEVER_LINE =
   "只改本步预期产物，动别的步骤只提补料单；涉及研究问题、实验设计、口径变更与清单外请求必先问你；绝不替你保存进项目。";
 
+export const ROLE_TEAM_BOUNDARY_LINE =
+  "只读顾问绝不修改项目里的任何文件；动手专家只在独立代码分支或隔离目录里并行干活，最终写回与合并永远由你审阅拍板。";
+
 export const TEAM_REVIEWER_LINE =
   "审稿人（只读）· 对初稿与定稿提出修改意见，不改文件、不判通过、不打分。";
 
@@ -267,7 +270,7 @@ const ROLE_TEAM_PRESETS: readonly RoleTeamPreset[] = [
     id: "software-dev",
     workMode: "coding",
     name: "软件研发专家团",
-    tagline: "架构、全栈开发、代码审查与测试把关并行分工，各自独立分支开发",
+    tagline: "架构、开发、审查与测试并行分工，独立分支开发",
     description: "面向软件研发与工程项目：在项目群里按岗位点名商讨或派活，动手专家各自拉出独立 Git 分支并行干活，合并与推送始终由你把关。",
     reviewerLine: "只读架构师与代码审查负责把关方案与改动；开发与测试各自独立分支并行施工，绝不擅自合并主分支。",
     experts: [
@@ -329,7 +332,7 @@ const ROLE_TEAM_PRESETS: readonly RoleTeamPreset[] = [
     id: "project-delivery",
     workMode: "office",
     name: "项目策划与交付团",
-    tagline: "资料调研、方案文稿、数据图表与质量把关并行推进，隔离目录验收写回",
+    tagline: "调研、文稿、图表与把关并行分工，隔离目录验收写回",
     description: "面向方案策划、行业调研、汇报材料与通用交付项目：群里点名即可多岗位并行产出，做完进待验收核对后再写回项目目录。",
     reviewerLine: "每位动手专家在各自隔离目录独立产出、验收后写回；质量把关顾问全程只读核查逻辑与口径。",
     experts: [

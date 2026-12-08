@@ -6,7 +6,6 @@ import {
   Check,
   ChevronDown,
   Clock,
-  Code2,
   ChevronRight,
   Columns2,
   BookOpen,
@@ -32,7 +31,6 @@ import {
   SquarePen,
   Settings,
   SquareTerminal,
-  Target,
   Trash2,
   UserPlus,
   Users,
@@ -2330,11 +2328,7 @@ export default function ProjectTree({
               entryActive ? "bg-rail-sel font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
             }`}
           >
-            {entryKind === "coding" ? (
-              <Code2 size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/erow:text-l1" aria-hidden="true" />
-            ) : (
-              <Target size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/erow:text-l1" aria-hidden="true" />
-            )}
+            <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/erow:text-l1" aria-hidden="true" />
             <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">{entry.label}</span>
           </button>
         )}

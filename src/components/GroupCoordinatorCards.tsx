@@ -164,14 +164,14 @@ export function AppliedSettingsCard({
         </div>
       </div>
       {open && (
-        <ul className="mt-2 flex flex-wrap gap-1.5 border-t border-hairline/70 pt-2">
+        <ul className="mt-2 space-y-1.5 border-t border-hairline/70 pt-2">
           {applied.items.map((item) => (
             <li
               key={item.key}
-              className="inline-flex max-w-full items-center gap-1 rounded-md border border-hairline bg-canvas/70 px-2 py-0.5 text-micro"
+              className="flex items-start gap-1.5 rounded-md border border-hairline bg-canvas/70 px-2.5 py-1 text-micro leading-5"
             >
               <span className="shrink-0 text-l3">{item.key}：</span>
-              <span className="truncate font-medium text-l1">{item.value}</span>
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words font-medium text-l1">{item.value}</span>
             </li>
           ))}
         </ul>

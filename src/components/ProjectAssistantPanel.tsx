@@ -1179,7 +1179,10 @@ export default function ProjectAssistantPanel({
       return;
     }
     // 纯寒暄本地直接回，不调 AI（原来一句「你好」要 8–19 秒）；带图的不算寒暄
-    const canned = withFocus || forced || attached.length ? null : localReply(q, new Date().getHours());
+    const canned =
+      withFocus || forced || attached.length
+        ? null
+        : localReply(q, new Date().getHours(), embedded && (stepCount > 0 || (embeddedExperts?.length ?? 0) > 0));
     if (canned) {
       setDraft("");
       if (inputRef.current) inputRef.current.style.height = "";

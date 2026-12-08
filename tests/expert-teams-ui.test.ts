@@ -227,7 +227,9 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       await flush(act);
       assert.match(doc.querySelector('aside[aria-label*="团档案"]')!.textContent ?? "", /审稿意见回复（第2轮）/);
 
-      // 选中项目专家团「软件研发专家团」，右栏展示并行岗位分工并可预选 coding + role:software-dev 开项目
+      // 选中项目专家团「软件研发专家团」，右栏展示并行岗位分工（无串行科研规则串戏）并可预选 coding + role:software-dev 开项目
+      assert.ok(doc.querySelector('section[aria-label="科研专家团"]'), "分组标题应对齐为科研专家团");
+      assert.ok(doc.querySelector('section[aria-label="项目专家团"]'), "分组标题应对齐为项目专家团");
       const devCard = doc.querySelector<HTMLElement>('[data-team-card="role:software-dev"]');
       assert.ok(devCard, "应展示软件研发专家团卡片");
       await act(async () => {
@@ -237,6 +239,9 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       const devDetail = doc.querySelector('aside[aria-label*="软件研发专家团"]')!;
       assert.ok(devDetail, "右栏应切换到软件研发专家团档案");
       assert.match(devDetail.textContent ?? "", /岗位分工（并行协作）/);
+      assert.match(devDetail.textContent ?? "", /协作方式/);
+      assert.match(devDetail.textContent ?? "", /团队共同边界/);
+      assert.ok(!(devDetail.textContent ?? "").includes("补检、跟进与交前自查"), "项目专家团不串出科研补检规则");
       assert.match(devDetail.textContent ?? "", /全栈开发/);
       assert.match(devDetail.textContent ?? "", /动手/);
       assert.match(devDetail.textContent ?? "", /只读/);

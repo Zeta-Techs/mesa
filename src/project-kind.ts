@@ -38,11 +38,11 @@ export function projectKindWithoutGoals(input: {
   return null;
 }
 
-/** 团项目在侧栏的第一行入口：点名字只开合，进项目页走这一行 */
+/** 团项目在侧栏的第一行入口：点名字只开合，进项目页统一走「项目群」（2026-12-08 用户拍板 A） */
 export const PROJECT_ENTRY: Record<Exclude<ProjectKind, "chat">, { label: string; surface: ProjectSurfaceTab }> = {
   pipeline: { label: "项目群", surface: "group" },
-  coding: { label: "编程", surface: "tasks" },
-  goals: { label: "目标", surface: "tasks" },
+  coding: { label: "项目群", surface: "tasks" },
+  goals: { label: "项目群", surface: "tasks" },
 };
 
 /** 新建项目与项目设置里的「项目类型」选项（work_mode 原值；2026-12-06 默认普通项目、按需请专家团，不再主动推编程/工作模式） */

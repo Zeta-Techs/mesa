@@ -138,10 +138,10 @@ export default function GoalsTeamView({
               type="button"
               onClick={() => setView("chat")}
               className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-              title="回到项目对话"
+              title="回到项目群"
             >
               <ArrowLeft size={13} strokeWidth={1.8} aria-hidden="true" />
-              对话
+              项目群
             </button>
           )}
           {chips.length === 0 ? (
@@ -237,7 +237,7 @@ export default function GoalsTeamView({
             project={project}
             stepCount={0}
             ask={assistantAsk}
-            where={`目标 · ${project.name}`}
+            where={`项目群 · ${project.name}`}
             embeddedExperts={roleTeam.embeddedExperts}
             mentionExpertReq={mentionExpertReq}
             onAskOwners={roleTeam.embeddedExperts.length > 0 ? roleTeam.handleAskExperts : undefined}

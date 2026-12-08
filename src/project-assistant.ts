@@ -697,12 +697,14 @@ const THANKS_RE = /^(谢谢|多谢|感谢|thanks|thank you|辛苦了|好的|好|
 const BYE_RE = /^(拜拜|再见|晚安|bye)[呀啊哦了吧！!。.~～，, ]*$/i;
 
 /** 纯寒暄本地直接回，不调 AI（瞬间回；其余一律交给 AI） */
-export function localReply(question: string, hour: number): string | null {
+export function localReply(question: string, hour: number, isGroup = false): string | null {
   const q = question.trim();
   if (q.length > 12) return null;
   if (GREETING_RE.test(q)) {
     const lead = hour >= 22 || hour < 6 ? "这么晚还在忙呀。" : hour < 11 ? "早！" : "你好！";
-    return `${lead}想问项目到哪了、哪一步出了错，还是想知道 Mesa 怎么用，直接说就行。`;
+    return isGroup
+      ? `${lead}这里是项目群，直接说你想定的设定、方向或分工，也可以打 @ 点名某位专家。`
+      : `${lead}想问项目到哪了、哪一步出了错，还是想知道 Mesa 怎么用，直接说就行。`;
   }
   if (THANKS_RE.test(q)) return "不客气，有事再叫我。";
   if (BYE_RE.test(q)) return hour >= 22 || hour < 6 ? "晚安，早点休息。" : "回头见。";
