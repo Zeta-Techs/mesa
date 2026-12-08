@@ -36,15 +36,9 @@ import ChatSelectionBar from "./ChatSelectionBar";
 import ChatSlotModelMenu, { type SlotModelSelection } from "./ChatSlotModelMenu";
 import ComposerAura from "./ComposerAura";
 import {
-  applyPrompt,
-  captureScreenForTeam,
-  formatProjectFileRefs,
-  TeamComposerPlusMenu,
-  TeamComposerStashBar,
-  TeamComposerTrailingTools,
-  useTeamComposerPet,
-  useTeamComposerStash,
-  useTeamComposerVoice,
+  applyPrompt, captureScreenForTeam, formatProjectFileRefs, markChatScrolling,
+  TeamChatFindBar, TeamChatOutlineRail, TeamComposerPlusMenu, TeamComposerStashBar,
+  TeamComposerTrailingTools, useTeamComposerPet, useTeamComposerStash, useTeamComposerVoice,
 } from "./TeamComposerTools";
 import { MesaStatusLead } from "./MesaMark";
 import type { GroupMemberDto, GroupOverviewDto } from "../project-group";
@@ -283,6 +277,8 @@ export default function OwnerDmView({
   const [atEnd, setAtEnd] = useState(true);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const dmScrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const inputTextRef = useRef(inputText);
   inputTextRef.current = inputText;
@@ -2234,19 +2230,13 @@ export default function OwnerDmView({
           </div>
         </header>
 
-        {/* 中区私聊流：与聊天层 / 项目群同一条中轴（.ccode-chat-column）与底部柔和渐隐（.ccode-chat-fade） */}
-        <div
-          onScroll={(event) => {
-            const el = event.currentTarget;
-            setAtEnd(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
-            el.dataset.scrolling = "1";
-            if (chatScrollIdleRef.current) clearTimeout(chatScrollIdleRef.current);
-            chatScrollIdleRef.current = setTimeout(() => {
-              delete el.dataset.scrolling;
-            }, 900);
-          }}
-          className="ccode-chat-scroll relative min-h-0 flex-1 overflow-auto"
-        >
+        {/* 中区私聊流：同画布中轴、底部渐隐、左缘提问刻度轨与 ⌘F 查找 */}
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          {(() => {
+            const entries = (dm?.entries ?? []).map((e, i) => ({ index: i, prompt: e.question ?? "", reply: e.text ?? "", timestamp: e.at })).filter((x) => x.prompt.trim().length > 0);
+            return (<><TeamChatOutlineRail scrollRef={dmScrollRef} entries={entries} hidden={findOpen} /><TeamChatFindBar open={findOpen} onOpen={() => setFindOpen(true)} onClose={() => setFindOpen(false)} scrollRef={dmScrollRef} entries={entries} /></>);
+          })()}
+          <div ref={dmScrollRef} onScroll={(ev) => { setAtEnd(ev.currentTarget.scrollHeight - ev.currentTarget.scrollTop - ev.currentTarget.clientHeight < 24); markChatScrolling(ev.currentTarget, chatScrollIdleRef); }} className="ccode-chat-scroll relative min-h-0 flex-1 overflow-auto">
           <div className="flex min-h-full flex-col px-4">
           <div className="ccode-chat-column mx-auto flex w-full flex-1 flex-col gap-4 pb-8 pt-4">
           {loading && !dm ? (
@@ -2549,7 +2539,7 @@ export default function OwnerDmView({
                     const actionIconBtn =
                       "inline-flex h-6 w-6 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1";
                     return (
-                      <div key={e.id} className="flex flex-col gap-4">
+                      <div key={e.id} data-outline-msg={dm?.entries.indexOf(e)} className="flex scroll-mt-4 flex-col gap-4">
                         {e.question && (
                           <div className="group/msg ccode-chat-user-row flex flex-col items-end">
                             <div className="relative max-w-[70%] rounded-2xl bg-chat-bubble px-3.5 py-2 ccode-chat-user">
@@ -2793,14 +2783,9 @@ export default function OwnerDmView({
           </div>
           </div>
           {(sections.length > 0 || asking) && (
-            <div
-              aria-hidden="true"
-              data-tall={!atEnd ? "1" : undefined}
-              className={`ccode-chat-fade pointer-events-none sticky bottom-0 z-10 w-full ${
-                !atEnd ? "-mt-12 h-12" : "-mt-6 h-6"
-              }`}
-            />
+            <div aria-hidden="true" data-tall={!atEnd ? "1" : undefined} className={`ccode-chat-fade pointer-events-none sticky bottom-0 z-10 w-full ${!atEnd ? "-mt-12 h-12" : "-mt-6 h-6"}`} />
           )}
+        </div>
         </div>
 
         {/* 底部输入区：聊天层同款输入卡 + 运行中 3 态切换 + 32px 底栏与对话模型选单（§22.3 #6–#7） */}

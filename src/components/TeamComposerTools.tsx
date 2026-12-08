@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Archive,
   ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
   AtSign,
   BookmarkPlus,
   Loader2,
@@ -11,6 +13,7 @@ import {
   Paperclip,
   Plus,
   Scan,
+  Search,
   X,
 } from "lucide-react";
 import { IS_MAC } from "../hotkeys";
@@ -37,6 +40,13 @@ import { saveClipboardImage } from "../clipboard-image";
 import { exportMarkup, nextMarkNumber, type Markup } from "../image-markup";
 import { formatCaptureContextLine, useScreenCaptureStore } from "../screen-capture";
 import { effortDepth, effortTone, type EffortTone } from "../effort-depth";
+import {
+  CHAT_OUTLINE_MIN_TURNS,
+  pickVisibleOutlineMessageIndex,
+  type ChatOutlineItem,
+  type OutlineMessageProbe,
+} from "../chat-outline";
+import ChatOutlineButton from "./ChatOutlineButton";
 import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import ProjectFilePicker from "./ProjectFilePicker";
 import ChatImageStage, { MarkupLayer } from "./ChatImageStage";
@@ -767,3 +777,274 @@ export function TeamComposerImageStage({
 }
 
 export { applyPrompt };
+
+export interface TeamOutlineEntry {
+  index: number;
+  prompt: string;
+  reply: string;
+  timestamp?: string | null;
+}
+
+/** 聊天流滚动条闲置淡出标记（供项目群与负责人私聊共用，避免重复写定时器） */
+export function markChatScrolling(
+  el: HTMLElement,
+  idleRef: MutableRefObject<ReturnType<typeof setTimeout> | null>,
+) {
+  el.dataset.scrolling = "1";
+  if (idleRef.current) clearTimeout(idleRef.current);
+  idleRef.current = setTimeout(() => {
+    delete el.dataset.scrolling;
+  }, 900);
+}
+
+/** 绑定 ⌘F / Ctrl+F 站内查找快捷键（焦点在弹窗、代码编辑器或终端里时不拦截） */
+export function useTeamFindShortcut(enabled: boolean, onOpen: () => void) {
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(".monaco-editor, .xterm, [role='dialog']")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [enabled]);
+}
+
+function summarizeOutlineText(raw: string, maxLen: number): string {
+  const clean = raw
+    .replace(/```[\s\S]*?```/g, " [代码] ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[#>*_~\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
+}
+
+function scrollToOutlineIndex(scrollEl: HTMLElement | null, idx: number) {
+  const node = scrollEl?.querySelector<HTMLElement>(`[data-outline-msg="${idx}"]`);
+  if (!node) return;
+  node.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+
+/** 项目群与负责人私聊复用的左缘极细提问刻度轨（≥4 轮提问自动出现，与主聊天层 ChatOutlineButton 同源） */
+export function TeamChatOutlineRail({
+  scrollRef,
+  entries,
+  hidden = false,
+  onEnsureVisible,
+}: {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  entries: readonly TeamOutlineEntry[];
+  hidden?: boolean;
+  onEnsureVisible?: (index: number) => void;
+}) {
+  const entriesSig = entries.map((e) => `${e.index}:${e.prompt.length}:${e.reply.length}`).join("|");
+  const items: ChatOutlineItem[] = useMemo(() => {
+    const valid = entries.filter((e) => e.prompt.trim().length > 0);
+    return valid.map((e, pos) => {
+      const promptClean = summarizeOutlineText(e.prompt, 120);
+      return {
+        turn: pos + 1,
+        messageIndex: e.index,
+        endMessageIndex: e.index,
+        label: summarizeOutlineText(e.prompt, 42),
+        promptPreview: promptClean,
+        fullText: e.prompt.trim(),
+        replyPreview: summarizeOutlineText(e.reply, 180),
+        timestamp: e.timestamp ?? null,
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entriesSig]);
+
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(() => items[items.length - 1]?.messageIndex ?? -1);
+  const lockUntilRef = useRef(0);
+
+  useEffect(() => {
+    if (items.length === 0) {
+      setActiveIndex(-1);
+      return;
+    }
+    setActiveIndex((cur) => (items.some((x) => x.messageIndex === cur) ? cur : items[items.length - 1]!.messageIndex));
+  }, [items]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || items.length < CHAT_OUTLINE_MIN_TURNS) return;
+    let raf = 0;
+    const sync = () => {
+      raf = 0;
+      if (performance.now() < lockUntilRef.current) return;
+      const boxRect = el.getBoundingClientRect();
+      const probes: OutlineMessageProbe[] = [];
+      for (const node of el.querySelectorAll<HTMLElement>("[data-outline-msg]")) {
+        const idx = Number(node.dataset.outlineMsg);
+        if (!Number.isFinite(idx)) continue;
+        const r = node.getBoundingClientRect();
+        probes.push({ messageIndex: idx, top: r.top - boxRect.top, bottom: r.bottom - boxRect.top });
+      }
+      const next = pickVisibleOutlineMessageIndex(items, probes, {
+        scrollTop: el.scrollTop,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      });
+      if (next >= 0) setActiveIndex(next);
+    };
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(sync);
+    };
+    const measure = () => {
+      setViewportHeight(el.clientHeight);
+      schedule();
+    };
+    measure();
+    el.addEventListener("scroll", schedule, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(measure);
+      ro.observe(el);
+    }
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      el.removeEventListener("scroll", schedule);
+      ro?.disconnect();
+    };
+  }, [scrollRef, items]);
+
+  if (hidden || items.length < CHAT_OUTLINE_MIN_TURNS) return null;
+
+  return (
+    <ChatOutlineButton
+      items={items}
+      activeIndex={activeIndex}
+      viewportHeight={viewportHeight}
+      onJump={(idx) => {
+        lockUntilRef.current = performance.now() + 450;
+        setActiveIndex(idx);
+        onEnsureVisible?.(idx);
+        requestAnimationFrame(() => scrollToOutlineIndex(scrollRef.current, idx));
+      }}
+    />
+  );
+}
+
+/** 负责人私聊内置 ⌘F / Ctrl+F 悬浮查找条（按关键词命中并跳转到对应问答） */
+export function TeamChatFindBar({
+  open,
+  onOpen,
+  onClose,
+  scrollRef,
+  entries,
+}: {
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  entries: readonly TeamOutlineEntry[];
+}) {
+  const [query, setQuery] = useState("");
+  const [hitPos, setHitPos] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useTeamFindShortcut(entries.length > 0, () => {
+    onOpen();
+    requestAnimationFrame(() => inputRef.current?.focus());
+  });
+
+  useEffect(() => {
+    if (open) requestAnimationFrame(() => inputRef.current?.focus());
+    else setQuery("");
+  }, [open]);
+
+  const entriesSig = entries.map((e) => `${e.index}:${e.prompt.length}:${e.reply.length}`).join("|");
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [] as number[];
+    return entries
+      .filter((e) => `${e.prompt}\n${e.reply}`.toLowerCase().includes(q))
+      .map((e) => e.index);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, entriesSig]);
+
+  useEffect(() => {
+    setHitPos(0);
+    if (matches.length > 0) scrollToOutlineIndex(scrollRef.current, matches[0]!);
+  }, [matches, scrollRef]);
+
+  if (!open) return null;
+
+  const step = (delta: number) => {
+    if (matches.length === 0) return;
+    const next = (hitPos + delta + matches.length) % matches.length;
+    setHitPos(next);
+    scrollToOutlineIndex(scrollRef.current, matches[next]!);
+  };
+
+  return (
+    <div
+      role="search"
+      aria-label="查找私聊记录"
+      data-testid="team-chat-find"
+      className="ccode-float-surface ccode-composer-popover absolute right-4 top-2 z-30 flex items-center gap-1.5 rounded-lg border border-field px-2.5 py-1.5 text-xs"
+    >
+      <Search size={12.5} strokeWidth={1.9} aria-hidden="true" className="shrink-0 text-l4" />
+      <input
+        ref={inputRef}
+        type="text"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            step(e.shiftKey ? -1 : 1);
+          }
+        }}
+        placeholder="查找这段私聊…"
+        aria-label="查找关键词"
+        className="w-44 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
+      />
+      {query.trim() && (
+        <span className="shrink-0 font-mono text-micro tabular-nums text-l4">
+          {matches.length === 0 ? "0 / 0" : `${hitPos + 1} / ${matches.length}`}
+        </span>
+      )}
+      <button
+        type="button"
+        disabled={matches.length === 0}
+        onClick={() => step(-1)}
+        aria-label="上一处"
+        className="inline-flex size-5 items-center justify-center rounded text-l3 hover:bg-hover hover:text-l1 disabled:opacity-35"
+      >
+        <ArrowUp size={12} strokeWidth={2} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        disabled={matches.length === 0}
+        onClick={() => step(1)}
+        aria-label="下一处"
+        className="inline-flex size-5 items-center justify-center rounded text-l3 hover:bg-hover hover:text-l1 disabled:opacity-35"
+      >
+        <ArrowDown size={12} strokeWidth={2} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="关闭查找"
+        className="inline-flex size-5 items-center justify-center rounded text-l3 hover:bg-hover hover:text-l1"
+      >
+        <X size={12} strokeWidth={2} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}

@@ -804,6 +804,7 @@ test("ProjectAssistantPanel windows long history, skips redundant brief when hid
 
       assert.equal(briefCalls.length, 0, "hideDesk 且已有历史记录时不应抢跑重型 assistant_project_brief");
       assert.ok(host.textContent?.includes("历史提问-40"), "首屏应渲染最新轮次");
+      assert.ok(host.querySelector('[data-testid="chat-outline-trigger"]'), "长对话应挂载左缘极细提问刻度轨");
       assert.ok(!host.textContent?.includes("历史回答-01"), "超过 30 轮时早期轮次默认折叠");
       const expandBtn = Array.from(host.querySelectorAll("button")).find((b) =>
         b.textContent?.includes("显示更早 10 轮对话"),

@@ -36,9 +36,11 @@ import {
   applyPrompt,
   captureScreenForTeam,
   formatProjectFileRefs,
+  markChatScrolling,
   readTeamImageDataUrl,
   resolveTeamImagesForSend,
   TEAM_IMAGE_EXT,
+  TeamChatOutlineRail,
   TeamComposerImageStage,
   TeamComposerImageStrip,
   TeamComposerPlusMenu,
@@ -47,6 +49,7 @@ import {
   useTeamComposerPet,
   useTeamComposerStash,
   useTeamComposerVoice,
+  useTeamFindShortcut,
   type TeamImageItem,
 } from "./TeamComposerTools";
 import MesaBuddy from "./MesaBuddy";
@@ -1307,6 +1310,10 @@ export default function ProjectAssistantPanel({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
+  useTeamFindShortcut(embedded && open && turns.length > 0, () => {
+    setSearchOpen(true);
+    window.requestAnimationFrame(() => searchInputRef.current?.focus());
+  });
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryCountState, setMemoryCountState] = useState<{ path: string | null; count: number | null }>({
     path: null,
@@ -2740,7 +2747,7 @@ export default function ProjectAssistantPanel({
               return (
                 <Fragment key={`${turn.at}-${i}`}>
                   {divider}
-                  {renderTurn(turn, i)}
+                  <div data-outline-msg={i} className="scroll-mt-4">{renderTurn(turn, i)}</div>
                 </Fragment>
               );
             })
@@ -2911,31 +2918,39 @@ export default function ProjectAssistantPanel({
             embeddedToolsHost,
           )
         )}
-        {/* 项目群对齐聊天层（§22.3）：同画布底色、同中轴栏宽（.ccode-chat-column）、同底部柔和渐隐（.ccode-chat-fade） */}
-        <div
-          ref={scrollBoxRef}
-          onScroll={(event) => {
-            const el = event.currentTarget;
-            el.dataset.scrolling = "1";
-            if (chatScrollIdleRef.current) clearTimeout(chatScrollIdleRef.current);
-            chatScrollIdleRef.current = setTimeout(() => {
-              delete el.dataset.scrolling;
-            }, 900);
-          }}
-          className="ccode-chat-scroll relative min-h-0 flex-1 overflow-auto"
-        >
-          <div className="flex min-h-full flex-col px-4">
-            <div className="ccode-chat-column mx-auto flex w-full flex-1 flex-col pb-8 pt-4">{bodyContent}</div>
+        {/* 项目群对齐聊天层（§22.3）：同画布底色、同中轴栏宽、底部柔和渐隐与左缘提问刻度轨 */}
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <TeamChatOutlineRail
+            scrollRef={scrollBoxRef}
+            entries={turns.map((t, i) => ({
+              index: i,
+              prompt: t.echoOf ? "" : t.question,
+              reply: t.answer,
+              timestamp: t.at,
+            }))}
+            hidden={searchOpen || Boolean(trimmedSearch) || onlyDispatches}
+            onEnsureVisible={(idx) => {
+              if (turns.length - idx > turnWindow) setTurnWindow(turns.length - idx + 5);
+            }}
+          />
+          <div
+            ref={scrollBoxRef}
+            onScroll={(event) => markChatScrolling(event.currentTarget, chatScrollIdleRef)}
+            className="ccode-chat-scroll relative min-h-0 flex-1 overflow-auto"
+          >
+            <div className="flex min-h-full flex-col px-4">
+              <div className="ccode-chat-column mx-auto flex w-full flex-1 flex-col pb-8 pt-4">{bodyContent}</div>
+            </div>
+            {turns.length > 0 && (
+              <div
+                aria-hidden="true"
+                data-tall={!atEnd ? "1" : undefined}
+                className={`ccode-chat-fade pointer-events-none sticky bottom-0 z-10 w-full ${
+                  !atEnd ? "-mt-12 h-12" : "-mt-6 h-6"
+                }`}
+              />
+            )}
           </div>
-          {turns.length > 0 && (
-            <div
-              aria-hidden="true"
-              data-tall={!atEnd ? "1" : undefined}
-              className={`ccode-chat-fade pointer-events-none sticky bottom-0 z-10 w-full ${
-                !atEnd ? "-mt-12 h-12" : "-mt-6 h-6"
-              }`}
-            />
-          )}
         </div>
         <div className="shrink-0 bg-chat-canvas px-4 pt-1.5">
           <div className="ccode-chat-column mx-auto w-full">{composer}</div>
