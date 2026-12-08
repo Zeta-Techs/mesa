@@ -540,7 +540,7 @@ test("新建项目弹框：默认普通项目轻折叠专家团，从专家团�
     assert.ok(doc.querySelector('[aria-label="专家团选择"]'), "带团进来默认展开专家团选择");
     assert.ok(!text().includes("代码项目"), "新建弹窗不再主动露出代码项目");
     assert.ok(!text().includes("日常工作"), "新建弹窗不再主动露出日常工作");
-    assert.ok(text().includes("流程"), "专家团展开后可见选流程");
+    assert.ok(doc.querySelector('[aria-label="选择专家团"]'), "专家团展开后可见选专家团");
     assert.match(text(), /\d+ 位负责人：.+ → .+；建好后进入项目群。/);
     await typeName("电催化论文");
     await ui.act(async () => button("创建").click());

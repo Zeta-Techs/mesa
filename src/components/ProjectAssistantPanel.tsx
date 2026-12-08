@@ -14,7 +14,6 @@ import {
   MessageCircleQuestion,
   Minimize2,
   MoreHorizontal,
-  PencilLine,
   Search,
   SendHorizontal,
   Sparkles,
@@ -85,7 +84,7 @@ import {
 } from "../project-assistant";
 import WorkOrderCard from "./WorkOrderCard";
 import ReworkOrderCard from "./ReworkOrderCard";
-import { AppliedSettingsCard, MemberVoicesBlock, RememberBundleCard } from "./GroupCoordinatorCards";
+import { AppliedSettingsCard, MemberVoicesBlock, QuestionBubble, RememberBundleCard } from "./GroupCoordinatorCards";
 import { DraftApplyCard, ExpertProposalCard } from "./AssistantProposalCards";
 import AssistantDesk from "./AssistantDesk";
 import GuideSectionModal from "./GuideSectionModal";
@@ -162,6 +161,8 @@ export interface EmbeddedExpertTarget {
   name: string;
   avatar: string;
   summary?: string;
+  /** true = 能动手的岗位专家（可在群里直接点「交给他做」开隔离分支/目录并行执行） */
+  canWork?: boolean;
 }
 
 /** 上次打开项目助手的时间（按项目）：「现在的情况」卡据此列「上次打开以来」的变化 */
@@ -176,68 +177,6 @@ function draftDismissed(path: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** 用户问的话：与聊天层 ConversationView 同款右侧圆角气泡，悬停露出复制与编辑重发 */
-function QuestionBubble({
-  text,
-  at,
-  onEditResend,
-}: {
-  text: string;
-  at?: string;
-  onEditResend?: (text: string) => void;
-}) {
-  const [copied, setCopied] = useState(false);
-  const btn =
-    "inline-flex h-6 w-6 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1";
-  return (
-    <div className="group/msg ccode-chat-user-row flex flex-col items-end">
-      <div
-        className="relative max-w-[70%] rounded-2xl bg-chat-bubble px-3.5 py-2 ccode-chat-user"
-        title={at ? absTime(at) : undefined}
-      >
-        <p className="whitespace-pre-wrap break-words text-sm leading-6 text-l1">{text}</p>
-        <div
-          data-copy-skip=""
-          className="absolute right-0 top-full mt-0.5 flex items-center gap-0.5 whitespace-nowrap opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100"
-        >
-          <button
-            type="button"
-            className={btn}
-            aria-label={copied ? "已复制" : "复制"}
-            title="复制"
-            onClick={() => {
-              void navigator.clipboard
-                ?.writeText(text)
-                .then(() => {
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1200);
-                })
-                .catch(() => {});
-            }}
-          >
-            {copied ? (
-              <Check size={12} strokeWidth={2} aria-hidden="true" />
-            ) : (
-              <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
-            )}
-          </button>
-          {onEditResend && (
-            <button
-              type="button"
-              className={btn}
-              aria-label="编辑后重发"
-              title="编辑后重发：把这句放回输入框，改完再发"
-              onClick={() => onEditResend(text)}
-            >
-              <PencilLine size={12} strokeWidth={1.8} aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -273,7 +212,9 @@ export default function ProjectAssistantPanel({
   embeddedMenuExtra = [],
   embeddedOwners,
   embeddedExperts,
+  mentionExpertReq,
   onAssignOwner,
+  onAssignExpert,
   onAskOwners,
   onAskOwner,
   onQuickKickoffOwner,
@@ -309,10 +250,14 @@ export default function ProjectAssistantPanel({
   }[];
   /** 嵌入模式下可供底部唯一输入框 @ 切换的负责人列表 */
   embeddedOwners?: readonly EmbeddedOwnerTarget[];
-  /** 嵌入模式下可供底部唯一输入框 @ 提问的本项目专家列表（只读答一句） */
+  /** 嵌入模式下可供底部唯一输入框 @ 提问或派活的本项目专家列表 */
   embeddedExperts?: readonly EmbeddedExpertTarget[];
+  /** 外部（如岗位条点击某位专家）请求在输入框点名该专家 */
+  mentionExpertReq?: { expertId: string; nonce: number } | null;
   /** 在底部输入框选定某位负责人并发送时，直接写入其待办箱（不调 AI） */
   onAssignOwner?: (stepIndex: number, text: string) => Promise<boolean>;
+  /** 选定能动手的岗位专家并点「交给他做」时，直接拉起该专家的隔离并行任务 */
+  onAssignExpert?: (expertId: string, text: string) => Promise<boolean>;
   /** 嵌入项目群：@ 了负责人或专家后默认「问他们」——各位只读答一句，返回记进群记录的成员发言（group-ask-run.ts） */
   onAskOwners?: (
     stepIndexes: number[],
@@ -406,7 +351,14 @@ export default function ProjectAssistantPanel({
   const hasMentionTargets =
     embedded && ((embeddedOwners?.length ?? 0) > 0 || (embeddedExperts?.length ?? 0) > 0);
   const hasOwnerTarget = selectedOwners.length > 0 || selectedExperts.length > 0;
-  const canAssignTarget = selectedOwners.length > 0 && selectedExperts.length === 0;
+  const canAssignOwners = selectedOwners.length > 0 && selectedExperts.length === 0 && Boolean(onAssignOwner);
+  const canAssignExperts =
+    selectedOwners.length === 0 &&
+    selectedExperts.length > 0 &&
+    selectedExperts.every((e) => e.canWork) &&
+    Boolean(onAssignExpert);
+  const canAssignTarget = canAssignOwners || canAssignExperts;
+  const assignCount = canAssignOwners ? selectedOwners.length : selectedExperts.length;
   const ownerLabel = groupMentionLabel(
     selectedOwnerIdxs,
     embeddedOwners ?? [],
@@ -422,21 +374,35 @@ export default function ProjectAssistantPanel({
     setTurnWindow(INITIAL_VISIBLE_TURNS);
   }, [projectPath]);
 
+  useEffect(() => {
+    if (!mentionExpertReq?.expertId) return;
+    setSelectedOwnerIdxs([]);
+    setSelectedExpertIds([mentionExpertReq.expertId]);
+    setOwnerPickerOpen(false);
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }, [mentionExpertReq]);
+
   function clearComposer() {
     setDraft("");
     if (inputRef.current) inputRef.current.style.height = "auto";
   }
 
-  /** 交给他（们）做：写进各位的待办箱，下一轮干活时处理 */
+  /** 交给他（们）做：步骤负责人拉起/进待办箱；动手专家直接起并行隔离任务 */
   async function submitOwnerAssign() {
-    if (!canAssignTarget || !onAssignOwner || ownerBusy) return;
+    if (!canAssignTarget || ownerBusy) return;
     const text = draft.trim();
     if (!text) return;
     setAssigningOwner(true);
     try {
       let allOk = true;
-      for (const owner of selectedOwners) {
-        allOk = (await onAssignOwner(owner.stepIndex, text)) && allOk;
+      if (canAssignOwners && onAssignOwner) {
+        for (const owner of selectedOwners) {
+          allOk = (await onAssignOwner(owner.stepIndex, text)) && allOk;
+        }
+      } else if (canAssignExperts && onAssignExpert) {
+        for (const exp of selectedExperts) {
+          allOk = (await onAssignExpert(exp.id, text)) && allOk;
+        }
       }
       if (allOk) clearComposer();
     } finally {
@@ -1502,10 +1468,12 @@ export default function ProjectAssistantPanel({
                 title={`${absTime(turn.at)}${m.modelLabel ? ` · ${m.modelLabel}` : ""}${turn.costUsd != null ? ` · $${turn.costUsd.toFixed(3)}` : ""}`}
               >
                 {m.how === "inbox_assign"
-                  ? "已放进待办箱"
+                  ? isExpert
+                    ? "已启动独立并行任务"
+                    : "已放进待办箱"
                   : handoffFrom
                     ? `应「${handoffFrom}」点名补充${m.modelLabel ? ` · ${m.modelLabel}` : ""}`
-                    : `${isExpert ? "只读专家" : "只读"}${m.modelLabel ? ` · ${m.modelLabel}` : ""}`}{" "}
+                    : `${isExpert ? "岗位专家" : "只读"}${m.modelLabel ? ` · ${m.modelLabel}` : ""}`}{" "}
                 · {relTime(turn.at)}
               </span>
             </div>
@@ -1608,7 +1576,7 @@ export default function ProjectAssistantPanel({
           <div className="mb-1.5 flex items-center gap-2">
             <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
             <span className="text-xs text-l3" title={metaTitle}>
-              {embedded && stepCount > 0 ? "项目统筹" : "项目助手"} · {relTime(turn.at)}
+              {embedded && (stepCount > 0 || (embeddedExperts?.length ?? 0) > 0) ? "项目统筹" : "项目助手"} · {relTime(turn.at)}
             </span>
           </div>
           {lead && (
@@ -2151,8 +2119,8 @@ export default function ProjectAssistantPanel({
           )}
           {(embeddedExperts?.length ?? 0) > 0 && (
             <>
-              <div className="my-1 border-t border-hairline" />
-              <p className="px-2 pb-0.5 pt-0.5 text-micro text-l4">本项目专家（只读）</p>
+              {(embeddedOwners?.length ?? 0) > 0 && <div className="my-1 border-t border-hairline" />}
+              <p className="px-2 pb-0.5 pt-0.5 text-micro text-l4">本项目岗位专家</p>
               {(embeddedExperts ?? []).map((exp) => {
                 const active = selectedExpertIds.includes(exp.id);
                 return (
@@ -2175,7 +2143,9 @@ export default function ProjectAssistantPanel({
                       </span>
                       <span className="truncate font-medium">@{exp.name}</span>
                     </span>
-                    <span className="shrink-0 text-micro text-l4">只读</span>
+                    <span className={`shrink-0 text-micro ${exp.canWork ? "text-cta" : "text-l4"}`}>
+                      {exp.canWork ? "动手" : "只读"}
+                    </span>
                   </button>
                 );
               })}
@@ -2373,9 +2343,9 @@ export default function ProjectAssistantPanel({
                   hasOwnerTarget
                     ? onAskOwners
                       ? canAssignTarget
-                        ? `问「${ownerLabel}」，各自只读答一句（回车发送；要他们去做点右边「交给${selectedOwners.length > 1 ? "他们" : "他"}做」）…`
+                        ? `问「${ownerLabel}」，各自只读答一句（回车发送；要直接干活点右边「交给${assignCount > 1 ? "他们" : "他"}做」）…`
                         : `问「${ownerLabel}」，各自只读答一句（回车发送）…`
-                      : `交代给「${ownerLabel}」待办（回车直接写入待办箱）…`
+                      : `交代给「${ownerLabel}」干活…`
                     : hasMentionTargets
                       ? "跟项目统筹说，或输入 @ 点名专家…"
                       : mood.restPose === "sleep"
@@ -2493,15 +2463,19 @@ export default function ProjectAssistantPanel({
                 hasStash={Boolean(stash.stashed)}
                 onStash={stash.stashNow}
               />
-              {canAssignTarget && onAskOwners && onAssignOwner && (
+              {canAssignTarget && onAskOwners && (
                 <button
                   type="button"
                   disabled={ownerBusy || !draft.trim()}
                   onClick={() => void submitOwnerAssign()}
                   className={`${ghostActionClass} !h-6 shrink-0 whitespace-nowrap !px-2 !text-micro`}
-                  title={`写进「${ownerLabel}」的待办箱，下一轮干活时处理`}
+                  title={
+                    canAssignExperts
+                      ? `直接让「${ownerLabel}」在独立分支或隔离目录并行开跑`
+                      : `写进「${ownerLabel}」的待办箱或直接拉起干活`
+                  }
                 >
-                  交给{selectedOwners.length > 1 ? "他们" : "他"}做
+                  交给{assignCount > 1 ? "他们" : "他"}做
                 </button>
               )}
               {/* 发送钮与聊天输入框同一块 M▁ 光标（App.css .ccode-send-block）：没字是淡箭头，有字亮琥珀，问着时变成停止钮 */}

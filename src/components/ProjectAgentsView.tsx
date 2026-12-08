@@ -1372,15 +1372,10 @@ export default function ProjectAgentsView({
                     {exp.boundary && (
                       <p className="mt-0.5 text-micro text-l4">边界：{exp.boundary}</p>
                     )}
-                    {exp.role === "specialist" && !showStepGroup && (
-                      <p className="mt-1 text-micro text-l4">
-                        能动手的专家只在有科研步骤的项目群里接活；这个项目里按只读请他给意见。
-                      </p>
-                    )}
-                    {(exp.role !== "specialist" || !showStepGroup) && (
+                    {exp.role !== "specialist" && (
                       <div className="mt-2">
                         <ul className="list-none">
-                          {/* 只读专家（含编程、办公里按只读请的）：研讨与「请某某看看」用哪家；不指定就自动挑一条别家的 */}
+                          {/* 只读顾问：研讨、群内 @专家与「请某某看看」用哪家；不指定就自动挑一条别家的 */}
                           <SlotCard
                             label={`${exp.name} · 作答连接`}
                             tag={expBinding ? "已指定" : ""}
@@ -1417,7 +1412,7 @@ export default function ProjectAgentsView({
                         </ul>
                       </div>
                     )}
-                    {exp.role === "specialist" && showStepGroup && (
+                    {exp.role === "specialist" && (
                       <div className="mt-2">
                         <ul className="list-none">
                           <SlotCard
@@ -1473,7 +1468,7 @@ export default function ProjectAgentsView({
             projectRoot={project.path}
             existing={experts}
             workMode={workMode}
-            allowSpecialist={showStepGroup}
+            allowSpecialist
             editing={editingExpert}
             draftProfileId={inherited.profileId}
             onClose={() => {

@@ -3,8 +3,13 @@ import { MenuSelect } from "./PageFrame";
 import { NO_PIPELINE_CARDS, type ExpertTeamViewModel } from "../expert-teams";
 import type { TeamChoice } from "../project-kind";
 
-/** 选中那一项的一句说明：专家团写几位负责人、按什么顺序，其余直白说明项目形态 */
+/** 选中那一项的一句说明：专家团写几位负责人/岗位成员，其余直白说明项目形态 */
 export function teamChoiceHint(mode: TeamChoice, team: ExpertTeamViewModel | null): string {
+  if (team?.source === "role") {
+    const names = team.members.map((m) => m.shortName).join(" · ");
+    const lane = team.workMode === "coding" ? "各自拉独立 Git 分支并行开发" : "在隔离目录并行产出、验收写回";
+    return `${team.members.length} 位岗位专家：${names}；${lane}。`;
+  }
   if (mode === "research") {
     if (!team) return "每一步配一位负责人，建好后进入项目群。";
     const chain = team.members.map((m) => m.shortName).join(" → ");
@@ -16,9 +21,9 @@ export function teamChoiceHint(mode: TeamChoice, team: ExpertTeamViewModel | nul
 }
 
 /**
- * 新建项目 / 添加已有文件夹弹窗里的轻量「同时请入专家团」区（2026-12-06 拍板）：
+ * 新建项目 / 添加已有文件夹弹窗里的轻量「同时请入专家团」区（2026-12-06 拍板，12-08 补齐项目专家团）：
  * - 默认建普通项目工作区（mode = "chat"），这里只收成一行轻入口，不强迫选项目类型；
- * - 点开或从专家团页「用这个团开项目」进入时展开，挑一套研究流程团，也能点「先不用」退回普通项目。
+ * - 点开或从专家团页「用这个团开项目」进入时展开，可选科研流程团或按岗位并行的项目专家团，也能点「先不用」退回普通项目。
  */
 export default function ProjectTeamPicker({
   mode,
@@ -33,21 +38,25 @@ export default function ProjectTeamPicker({
   teamId: string | null;
   onTeam: (id: string) => void;
 }) {
-  const expanded = mode === "research";
   const team = teams.find((t) => t.id === teamId) ?? null;
+  const expanded = mode === "research" || Boolean(team && team.source === "role" && mode === (team.workMode ?? "office"));
 
   if (!expanded) {
     return (
       <button
         type="button"
         aria-expanded={false}
-        onClick={() => onMode("research")}
+        onClick={() => {
+          const picked = team ?? teams[0] ?? null;
+          if (picked && !teamId) onTeam(picked.id);
+          onMode(picked?.source === "role" ? (picked.workMode ?? "office") : "research");
+        }}
         className="flex w-full items-center justify-between gap-2 rounded-lg border border-hairline bg-inset/35 px-3 py-2 text-left text-xs transition-colors hover:bg-hover/50"
       >
         <span className="inline-flex min-w-0 items-center gap-2 text-l2">
           <Users size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
           <span className="font-medium">同时请入专家团</span>
-          <span className="truncate text-micro text-l4">可选，建好后再请也行</span>
+          <span className="truncate text-micro text-l4">可选，科研流程或项目岗位团</span>
         </span>
         <ChevronRight size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
       </button>
@@ -74,22 +83,31 @@ export default function ProjectTeamPicker({
       </div>
       {teams.length > 0 && (
         <div className="mt-2 flex items-center gap-2">
-          <span className="shrink-0 text-xs text-l3">流程</span>
+          <span className="shrink-0 text-xs text-l3">专家团</span>
           <div className="min-w-0 flex-1">
             <MenuSelect
-              aria-label="哪一套研究流程"
+              aria-label="选择专家团"
               value={teamId ?? ""}
-              onChange={onTeam}
+              onChange={(id) => {
+                onTeam(id);
+                const next = teams.find((t) => t.id === id);
+                if (next) {
+                  onMode(next.source === "role" ? (next.workMode ?? "office") : "research");
+                }
+              }}
               options={teams.map((t) => ({
                 value: t.id,
-                label: `${t.name} · ${t.members.length} 位负责人${t.source === "pack" ? " · 我的团" : ""}`,
+                label:
+                  t.source === "role"
+                    ? `${t.name} · ${t.members.length} 位岗位专家 · 并行`
+                    : `${t.name} · ${t.members.length} 位负责人${t.source === "pack" ? " · 我的团" : ""}`,
                 short: t.name,
               }))}
             />
           </div>
         </div>
       )}
-      <p className="mt-2 text-micro leading-5 text-l3">{teamChoiceHint("research", team)}</p>
+      <p className="mt-2 text-micro leading-5 text-l3">{teamChoiceHint(mode, team)}</p>
     </div>
   );
 }

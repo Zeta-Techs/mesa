@@ -1124,6 +1124,8 @@ pub fn run() {
             experts::experts_save,
             experts::experts_delete,
             experts::experts_import_file,
+            experts::specialist_task_list,
+            experts::specialist_task_dispatch,
             experts::specialist_task_resolve,
             experts::specialist_task_claim_launch,
             experts::specialist_task_record_launch,

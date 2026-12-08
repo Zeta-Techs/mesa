@@ -145,7 +145,7 @@ import {
 } from "../project-surface";
 import { hasPipelineGroup } from "../project-group";
 import ProjectTeamPicker from "../components/ProjectTeamPicker";
-import { applyTeamToProject, listResearchTeams } from "../team-apply";
+import { applyTeamToProject, listSelectableTeams } from "../team-apply";
 import type { ExpertTeamViewModel } from "../expert-teams";
 import ProjectGroupView from "../components/ProjectGroupView";
 import ResearchOverlaysHost from "../components/ResearchOverlaysHost";
@@ -264,7 +264,7 @@ function AddProjectModal({
   const [teamId, setTeamId] = useState<string | null>(initialTeamId);
   useEffect(() => {
     let stale = false;
-    void listResearchTeams(submission.mode, submission.round).then((list) => {
+    void listSelectableTeams(submission.mode, submission.round).then((list) => {
       if (stale) return;
       setTeams(list);
       setTeamId((cur) => (cur && list.some((t) => t.id === cur) ? cur : (list[0]?.id ?? null)));
@@ -427,10 +427,15 @@ function AddProjectModal({
         return;
       }
       let appliedTeam: string | undefined;
-      if (chosen === "research" && !skipTemplate && team) {
+      const shouldApplyTeam =
+        !skipTemplate &&
+        team &&
+        ((chosen === "research" && team.source !== "role") ||
+          (team.source === "role" && chosen === (team.workMode ?? "office")));
+      if (shouldApplyTeam && team) {
         const ok = await applyTeamToProject(
           team,
-          { ...project, workMode: "research", stepCount: 0 },
+          { ...project, workMode: chosen, stepCount: 0 },
           submission.mode,
           submission.round,
           { quiet: true },
@@ -3657,13 +3662,14 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                   : `已添加为「${TEAM_CHOICE_LABEL[mode]}」${tail}`;
             setNotice(notice);
             if (appliedTeam) {
-              // 套上了流程：落到项目群页签（同 TemplatePickModal 套用后）
+              // 科研流程团落项目群，项目岗位团落编程/目标协作页
+              const nextSurface = mode === "research" ? "group" : "tasks";
               try {
-                localStorage.setItem(projectSurfaceStorageKey(project.path), "group");
+                localStorage.setItem(projectSurfaceStorageKey(project.path), nextSurface);
               } catch {
                 /* 存储不可用只影响本次 */
               }
-              setProjectSurfaceTabs((cur) => ({ ...cur, [project.path]: "group" }));
+              setProjectSurfaceTabs((cur) => ({ ...cur, [project.path]: nextSurface }));
             }
             if (pickTemplateNow) {
               setTemplatePick({ path: project.path, name: project.name });

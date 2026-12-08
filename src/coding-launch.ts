@@ -65,8 +65,23 @@ export async function openCodingLane(input: {
   goal?: string;
   firstMessage?: string;
   primary?: boolean;
+  /** 可选指定专家专属连接（例如 `expert:<id>` 绑定）；未传时沿用项目默认编程连接 */
+  goalLaunch?: { profileId: string; model?: string | null } | null;
+  /** true = 留在项目群后台拉起并行分支对话，不强行跳走 */
+  background?: boolean;
 }): Promise<void> {
-  const launch = codingLaunchFor(input.project);
+  let launch = codingLaunchFor(input.project);
+  if (input.goalLaunch?.profileId) {
+    const prof = useAppStore.getState().profiles.find((p) => p.id === input.goalLaunch?.profileId);
+    if (prof) {
+      launch = gateCodingAutoStart({
+        agentId: prof.agent,
+        profileId: prof.id,
+        model: input.goalLaunch.model || prof.models?.[0] || "",
+        autoStart: true,
+      });
+    }
+  }
   const pack = await loadProjectContextPack({
     name: input.project?.name ?? input.title,
     path: input.repoPath,
@@ -81,9 +96,10 @@ export async function openCodingLane(input: {
     title: input.title,
     reuseKey: input.primary ? `primary:${input.worktreePath}` : `lane:${input.worktreePath}`,
     ...(launch ?? {}),
+    ...(input.background ? { background: true } : {}),
     initialPrompt,
   });
-  state.setPage("terminal");
+  if (!input.background) state.setPage("terminal");
 }
 
 /** 看这棵树的改动：切到它那段对话，右栏开 Git（与编程页「看改动」同一处） */

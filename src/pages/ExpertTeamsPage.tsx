@@ -4,8 +4,10 @@ import {
   BarChart3,
   BookmarkPlus,
   BookOpen,
+  Briefcase,
   Check,
   ChevronDown,
+  Code2,
   Eye,
   FileCode2,
   FlaskConical,
@@ -24,12 +26,13 @@ import { IS_WINDOWS } from "../hotkeys";
 import {
   buildBuiltinTeams,
   buildPackTeam,
+  buildRoleTeams,
   MEMBER_BOUNDARY_NEVER_LINE,
   teamTagline,
   type ExpertTeamViewModel,
 } from "../expert-teams";
 
-/** 团卡图标：内置几套各一枚，我的团用成员图标 */
+/** 团卡图标：内置几套各一枚，岗位团用研发/交付图标，我的团用成员图标 */
 const TEAM_ICON: Record<string, typeof Users> = {
   review: BookOpen,
   "research-paper": FlaskConical,
@@ -37,10 +40,13 @@ const TEAM_ICON: Record<string, typeof Users> = {
   thesis: GraduationCap,
   "submission-rebuttal": Send,
   "latex-paper": FileCode2,
+  "role:software-dev": Code2,
+  "role:project-delivery": Briefcase,
 };
 const MAX_TEAM_CHIPS = 5;
 
 function teamIconOf(team: ExpertTeamViewModel): typeof Users {
+  if (team.source === "role") return TEAM_ICON[team.id] ?? Users;
   return (team.builtin && TEAM_ICON[team.builtin.id]) || Users;
 }
 
@@ -106,9 +112,11 @@ function ApplyTeamToExistingModal({
     let stale = false;
     invoke<ProjectDto[]>("list_projects")
       .then(async (list) => {
-        // 科研项目与对话文件夹都能请研究流程团；编程团、办公团的项目不在这里换
         const fit = list.filter((p) => {
           const choice = teamChoiceOf(p.workMode);
+          if (team.source === "role") {
+            return choice === "chat" || choice === (team.workMode ?? "office");
+          }
           return choice === "research" || choice === "chat";
         });
         const enriched = await Promise.all(fit.map(readTeamTarget));
@@ -158,16 +166,30 @@ function ApplyTeamToExistingModal({
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium text-l1">{p.name}</p>
                   <p className="truncate text-micro text-l4">
-                    {p.stepCount > 0 ? `已有 ${p.stepCount} 步流程（将确认后替换）` : "还没有流程，可直接套用"}
+                    {team.source === "role"
+                      ? "请入后将添加本团岗位专家（不覆盖已有同名修改）"
+                      : p.stepCount > 0
+                        ? `已有 ${p.stepCount} 步流程（将确认后替换）`
+                        : "还没有流程，可直接套用"}
                   </p>
                 </div>
                 <button
                   type="button"
                   disabled={busyPath !== null}
                   onClick={() => void applyTo(p)}
-                  className={p.stepCount > 0 ? secondaryActionClass : compactPrimaryActionClass}
+                  className={
+                    team.source !== "role" && p.stepCount > 0
+                      ? secondaryActionClass
+                      : compactPrimaryActionClass
+                  }
                 >
-                  {busyPath === p.path ? "套用中…" : p.stepCount > 0 ? "替换" : "套用"}
+                  {busyPath === p.path
+                    ? "请入中…"
+                    : team.source === "role"
+                      ? "请入"
+                      : p.stepCount > 0
+                        ? "替换"
+                        : "套用"}
                 </button>
               </li>
             ))}
@@ -214,10 +236,11 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     () => buildBuiltinTeams(submissionMode, submissionRound),
     [submissionMode, submissionRound],
   );
+  const roleTeams = useMemo(() => buildRoleTeams(), []);
   const packTeams = useMemo(() => packs.map(buildPackTeam), [packs]);
   const allTeams = useMemo(
-    () => [...builtinTeams, ...packTeams],
-    [builtinTeams, packTeams],
+    () => [...builtinTeams, ...roleTeams, ...packTeams],
+    [builtinTeams, roleTeams, packTeams],
   );
   const selectedTeam = useMemo(() => {
     if (selectedId) {
@@ -314,14 +337,19 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     setOpenMember(null);
   }
 
-  /** 「用这个团开项目」：打开同一个新建项目弹框，预选研究流程团与这一套（2026-12-04 两个弹框合一） */
+  /** 「用这个团开项目」：打开同一个新建项目弹框，预选对应类型与这一套团 */
   function openTeamNewProject(team: ExpertTeamViewModel) {
-    openNewProject({ workMode: "research", teamId: team.id, submissionMode, submissionRound });
+    openNewProject({
+      workMode: team.source === "role" ? (team.workMode ?? "office") : "research",
+      teamId: team.id,
+      submissionMode,
+      submissionRound,
+    });
   }
 
-  function enterProjectGroup(projectPath: string) {
+  function enterProjectAfterTeam(projectPath: string, team: ExpertTeamViewModel) {
     const st = useAppStore.getState();
-    st.setProjectSurfaceReq("group");
+    st.setProjectSurfaceReq(team.source === "role" ? "tasks" : "group");
     st.setOwnerDmReq(null);
     st.setSelectProjectReq(projectPath);
     st.setPage("workspaces");
@@ -343,7 +371,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       );
       if (done) {
         setTeamTarget(null);
-        enterProjectGroup(hit.path);
+        enterProjectAfterTeam(hit.path, team);
       }
     } catch (reason) {
       setError(String(reason));
@@ -356,7 +384,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     <PageFrame width="wide" fill>
       <PageHeader
         title="专家团"
-        meta="每个团是一套研究流程，每一步一位负责人；用进项目，就是这个项目群的成员"
+        meta="科研按阶段接力、项目按岗位并行；请进项目后，每位成员都会出现在你的项目群里各司其职"
       />
 
       {/* §25.4 首次使用引导：只在还没有任何项目时出现 */}
@@ -492,7 +520,79 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
             </ul>
           </section>
 
-          {/* 2. 我的团（复用 MyPacksSection，点卡片即可切到右栏预览团档案） */}
+          {/* 2. 项目专家团（按岗位并行分工：软件研发 / 项目策划与交付） */}
+          <section aria-label="项目专家团">
+            <div className="mb-2.5 flex items-baseline justify-between gap-2">
+              <h2 className="text-micro font-medium text-l3">项目专家团</h2>
+              <span className="text-micro text-l4">
+                {roleTeams.length} 套并行岗位团 · 按岗位点名沟通并独立目录并行干活
+              </span>
+            </div>
+            <ul className="ccode-team-grid">
+              {roleTeams.map((team) => {
+                const selected = team.id === selectedTeam?.id;
+                const TeamIcon = teamIconOf(team);
+                const workCount = team.members.filter((m) => m.expertRole === "specialist").length;
+                const advCount = team.members.length - workCount;
+                return (
+                  <li key={team.id} className="min-w-0">
+                    <button
+                      type="button"
+                      data-team-card={team.id}
+                      aria-pressed={selected}
+                      onClick={() => selectTeam(team.id)}
+                      className={`ccode-well flex h-full w-full cursor-pointer flex-col rounded-xl border border-hairline p-3.5 text-left text-xs transition-all ${
+                        selected ? "ccode-team-card-sel" : "hover:bg-hover/40"
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <span
+                          data-selected={selected ? "true" : undefined}
+                          className="ccode-team-tile flex size-9 shrink-0 items-center justify-center rounded-xl transition-colors"
+                        >
+                          <TeamIcon size={17} strokeWidth={1.7} aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <h3 className="truncate text-sm font-semibold text-l1">{team.name}</h3>
+                            <span className="shrink-0 text-micro text-l4">
+                              {team.workMode === "coding" ? "Git 分支并行" : "隔离目录并行"}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-l3" title={team.description}>
+                            {teamTagline(team)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-3 flex flex-wrap items-center border-t border-hairline/70 pt-2.5 text-micro leading-5 text-l2">
+                        {team.members.map((m, idx) => (
+                          <span key={`${team.id}:${m.stepIndex}`} className="inline-flex items-center">
+                            <span>{m.shortName}</span>
+                            {idx < team.members.length - 1 && (
+                              <span className="mx-1 text-l4/75" aria-hidden="true">·</span>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-micro text-l4">
+                        <span className="inline-flex min-w-0 items-center gap-1">
+                          <Users size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                          <span className="truncate">
+                            {workCount} 位动手专家 + {advCount} 位只读顾问
+                          </span>
+                        </span>
+                        {selected && (
+                          <Check size={13} strokeWidth={2.2} className="shrink-0 text-cta-bd" aria-hidden="true" />
+                        )}
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          {/* 3. 我的团（复用 MyPacksSection，点卡片即可切到右栏预览团档案） */}
           <section aria-label="我的团">
             <MyPacksSection
               title="我的团"
@@ -521,7 +621,11 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
             <div className="mb-2.5 flex shrink-0 items-baseline justify-between gap-2">
               <h2 className="text-micro font-medium text-l3">团档案</h2>
               <span className="text-micro text-l4">
-                {selectedTeam.source === "pack" ? "自定义版本" : "内置研究团"}
+                {selectedTeam.source === "pack"
+                  ? "自定义版本"
+                  : selectedTeam.source === "role"
+                    ? "岗位并行团"
+                    : "内置研究团"}
               </span>
             </div>
             <aside
@@ -566,24 +670,47 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                 </div>
 
                 {/* 三栏概览数字 */}
-                <div className="mt-3 grid grid-cols-3 divide-x divide-hairline rounded-lg border border-hairline bg-canvas/65 py-2 text-center">
-                  <div className="px-1">
-                    <div className="text-sm font-semibold tabular-nums text-l1">
-                      {selectedTeam.members.length} 位
+                {selectedTeam.source === "role" ? (
+                  <div className="mt-3 grid grid-cols-3 divide-x divide-hairline rounded-lg border border-hairline bg-canvas/65 py-2 text-center">
+                    <div className="px-1">
+                      <div className="text-sm font-semibold tabular-nums text-l1">
+                        {selectedTeam.members.filter((m) => m.expertRole === "specialist").length} 位
+                      </div>
+                      <div className="text-micro text-l4">动手专家</div>
                     </div>
-                    <div className="text-micro text-l4">步骤负责人</div>
-                  </div>
-                  <div className="px-1">
-                    <div className="text-sm font-semibold tabular-nums text-l1">1 位</div>
-                    <div className="text-micro text-l4">只读审稿人</div>
-                  </div>
-                  <div className="px-1">
-                    <div className="text-sm font-semibold tabular-nums text-l1">
-                      {selectedTeam.humanTaskTotal} 件
+                    <div className="px-1">
+                      <div className="text-sm font-semibold tabular-nums text-l1">
+                        {selectedTeam.members.filter((m) => m.expertRole !== "specialist").length} 位
+                      </div>
+                      <div className="text-micro text-l4">只读顾问</div>
                     </div>
-                    <div className="text-micro text-l4">要你动手</div>
+                    <div className="px-1">
+                      <div className="text-sm font-semibold text-l1">
+                        {selectedTeam.workMode === "coding" ? "分支" : "目录"}
+                      </div>
+                      <div className="text-micro text-l4">隔离并行</div>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="mt-3 grid grid-cols-3 divide-x divide-hairline rounded-lg border border-hairline bg-canvas/65 py-2 text-center">
+                    <div className="px-1">
+                      <div className="text-sm font-semibold tabular-nums text-l1">
+                        {selectedTeam.members.length} 位
+                      </div>
+                      <div className="text-micro text-l4">步骤负责人</div>
+                    </div>
+                    <div className="px-1">
+                      <div className="text-sm font-semibold tabular-nums text-l1">1 位</div>
+                      <div className="text-micro text-l4">只读审稿人</div>
+                    </div>
+                    <div className="px-1">
+                      <div className="text-sm font-semibold tabular-nums text-l1">
+                        {selectedTeam.humanTaskTotal} 件
+                      </div>
+                      <div className="text-micro text-l4">要你动手</div>
+                    </div>
+                  </div>
+                )}
 
                 {/* 投稿与返修专属阶段切换：只在此处出现，不和左卡只读步骤混淆 */}
                 {selectedTeam.builtin?.id === "submission-rebuttal" && (
@@ -644,8 +771,12 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               <div className="ccode-rail-scroll min-h-0 flex-1 space-y-5 overflow-auto p-4">
                 <section>
                   <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                    <h4 className="text-micro font-medium text-l3">成员与接力分工</h4>
-                    <span className="text-micro text-l4">点任意成员看交付与待办</span>
+                    <h4 className="text-micro font-medium text-l3">
+                      {selectedTeam.source === "role" ? "岗位分工（并行协作）" : "成员与接力分工"}
+                    </h4>
+                    <span className="text-micro text-l4">
+                      {selectedTeam.source === "role" ? "点任意岗位看边界与交付" : "点任意成员看交付与待办"}
+                    </span>
                   </div>
                   <ol className="relative space-y-1">
                     {selectedTeam.members.map((m, i) => {
@@ -680,6 +811,17 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                               <span className="flex items-center justify-between gap-2">
                                 <span className="truncate font-semibold text-l1">{m.name}</span>
                                 <span className="flex shrink-0 items-center gap-1.5">
+                                  {selectedTeam.source === "role" && (
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-micro ${
+                                        m.expertRole === "specialist"
+                                          ? "bg-cta/10 text-cta"
+                                          : "bg-inset text-l3"
+                                      }`}
+                                    >
+                                      {m.expertRole === "specialist" ? "动手" : "只读"}
+                                    </span>
+                                  )}
                                   {m.humanTaskTitles.length > 0 && (
                                     <span
                                       className="text-micro text-l3"
@@ -724,7 +866,11 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                               {m.skills.length > 0 && (
                                 <p className="text-l4">技能：{m.skills.join("、")}</p>
                               )}
-                              {m.humanTaskTitles.length > 0 ? (
+                              {selectedTeam.source === "role" ? (
+                                <p className="border-t border-hairline pt-2 text-l3">
+                                  边界：{m.neverLine}
+                                </p>
+                              ) : m.humanTaskTitles.length > 0 ? (
                                 <div className="border-t border-hairline pt-2">
                                   <p className="mb-1 font-medium text-l2">中途要你动手</p>
                                   <ul className="space-y-0.5 text-l3">
@@ -892,8 +1038,9 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           submissionRound={submissionRound}
           onClose={() => setExistingProjectTeam(null)}
           onDone={(path) => {
+            const applied = existingProjectTeam;
             setExistingProjectTeam(null);
-            enterProjectGroup(path);
+            enterProjectAfterTeam(path, applied);
           }}
         />
       )}

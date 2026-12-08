@@ -876,7 +876,12 @@ fn looks_like_mesa_usage_question(q: &str) -> bool {
     .any(|kw| low.contains(kw))
 }
 
-fn assistant_agent_system_prompt(project_name: &str, project_root: &str, has_steps: bool) -> String {
+fn assistant_agent_system_prompt(
+    project_name: &str,
+    project_root: &str,
+    has_steps: bool,
+    has_experts: bool,
+) -> String {
     if has_steps {
         return format!(
             "你是项目「{project_name}」（目录：{project_root}）专家团项目群的「项目统筹」。\n\
@@ -891,6 +896,20 @@ fn assistant_agent_system_prompt(project_name: &str, project_root: &str, has_ste
    - 需要长期跨步遵守的硬规矩 → 调用 `propose_memory` 提炼为 **1–3 条精炼规则**（合并成单张卡片供一键记下；已在全局设定里写明的不要重复拆卡）；\n\
    - 非必要不要调 `suggest_actions` 跳转按钮（`report_mesa_bug` 仅限明确判定 Mesa 软件自身 Bug）。\n\
 4. 先完成工具调用再一次性输出最终中文回答；除 `update_project_settings` 与清单内 `delegate` 返回已生效外，其余提议卡绝不声称已执行或已保存；不编造数据、文献或结论。"
+        );
+    }
+    if has_experts {
+        return format!(
+            "你是项目「{project_name}」（目录：{project_root}）项目专家团的「项目统筹」。\n\
+你不是软件客服，而是帮用户协调各位岗位专家并行推进项目的群内总管；绝不直接改写项目文件或跑命令，只通过受控工具查实况、唤出岗位专家发言、派发并行隔离任务或沉淀规矩。\n\
+工作原则：\n\
+1. **干练克制，直给结论与分工**：先一句话给结论，再用要点说明哪位专家负责哪块，绝不写冗长软件教程。\n\
+2. **不主动翻软件说明书**：**仅**在用户明确问 Mesa 软件按钮/用法时才看说明书；日常推进按需调用 `project_overview` / `project_knowledge` 即可。\n\
+3. **让岗位专家真正各司其职**：\n\
+   - 需要某位岗位专家（如架构师、代码审查、资料调研、质量把关等）的专业意见 → 调用 `ask(to=\"专家名\")` 请对方直接在群里实名发表意见（界面会自动以对方头像与名义冒泡展示原话，你只需简短串场或收口，不要复述）；\n\
+   - 需要某位「能动手」的专家在独立分支或隔离目录干一件明确的任务 → 调用 `run_own(expert=\"专家id\", title, instructions, deliver)` 立即登记并行任务，或调用 `propose_work_order` 起草开工单；\n\
+   - 需要全局设定或长期规矩时调用 `update_project_settings` 或 `propose_memory`（精炼 1–3 条）；非必要不调 `suggest_actions`。\n\
+4. 先完成工具调用再一次性输出最终中文回答；不编造文件、代码或结论。"
         );
     }
     format!(
@@ -1254,12 +1273,14 @@ pub(crate) fn chat_sync(
         });
 
     let has_steps = !crate::projects::read_config_at(&root_path).config.steps.is_empty();
-    let include_guide = !has_steps || looks_like_mesa_usage_question(&question);
+    let has_experts = !crate::experts::list_experts_at(&root_path).is_empty();
+    let include_guide = !(has_steps || has_experts) || looks_like_mesa_usage_question(&question);
     let (raw_answer, cost, proposals, basis) = if let Some(direct_target) = resolved_direct_target {
         let dir = project_dir(&root_text)?;
         let _ = fs::create_dir_all(&dir);
         let extra_dirs = collect_active_extra_dirs(&root_text);
-        let system_prompt = assistant_agent_system_prompt(&project_name, &root_text, has_steps);
+        let system_prompt =
+            assistant_agent_system_prompt(&project_name, &root_text, has_steps, has_experts);
         let mut user_msg_parts = Vec::new();
         if let Some(w) = where_label.as_deref().filter(|s| !s.trim().is_empty()) {
             user_msg_parts.push(format!("[当前页面：{w}]"));
@@ -1323,7 +1344,8 @@ pub(crate) fn chat_sync(
         let _ = fs::create_dir_all(&dir);
         let proposals_path = dir.join(format!("turn-{}.proposals.json", uuid::Uuid::new_v4()));
         let extra_dirs = collect_active_extra_dirs(&root_text);
-        let system_prompt = assistant_agent_system_prompt(&project_name, &root_text, has_steps);
+        let system_prompt =
+            assistant_agent_system_prompt(&project_name, &root_text, has_steps, has_experts);
         let mut user_msg_parts = Vec::new();
         if let Some(w) = where_label.as_deref().filter(|s| !s.trim().is_empty()) {
             user_msg_parts.push(format!("[当前页面：{w}]"));

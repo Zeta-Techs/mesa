@@ -13,6 +13,7 @@ import { toast } from "../toast";
 import type { CodingOverviewDto, ProjectDto } from "../types";
 import ProjectAssistantPanel, { type AssistantAsk } from "./ProjectAssistantPanel";
 import CodingOverviewPane from "./CodingOverviewPane";
+import { RoleRosterBar, SpecialistActivityStrip, useRoleTeamState } from "./RoleTeamWidgets";
 import RunCaret from "./RunCaret";
 import { iconActionClass } from "./PageFrame";
 import { useEmbeddedAssistantSlot, useTodayProjectUsage } from "./use-project-page-hooks";
@@ -53,9 +54,15 @@ export default function CodingTeamView({
   const [rightOpen, setRightOpen] = useState(true);
   const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
   const [assistantAsk, setAssistantAsk] = useState<AssistantAsk | null>(null);
+  const [mentionExpertReq, setMentionExpertReq] = useState<{ expertId: string; nonce: number } | null>(null);
   const [tick, setTick] = useState(0);
   const runs = useAppStore((s) => s.terminalRunInputs);
   const codingLaneReq = useAppStore((s) => s.codingLaneReq);
+  const roleTeam = useRoleTeamState({
+    project,
+    visible,
+    onChanged: () => setTick((n) => n + 1),
+  });
 
   useEffect(() => {
     setView("chat");
@@ -218,6 +225,20 @@ export default function CodingTeamView({
         </div>
       </div>
 
+      {/* 岗位并行专家条（已请入岗位专家时自动露出，点击立刻在群里 @他） */}
+      {view === "chat" && (
+        <RoleRosterBar
+          project={project}
+          experts={roleTeam.experts}
+          specialistTasks={roleTeam.specialistTasks}
+          onMentionExpert={(expertId) => setMentionExpertReq({ expertId, nonce: Date.now() })}
+          onExpertsChanged={() => {
+            void roleTeam.reload();
+            setTick((n) => n + 1);
+          }}
+        />
+      )}
+
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* 项目对话一直挂着（切到「全部」只是藏起来）：正在答的那一轮不断 */}
         <div className={view === "chat" ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" : "hidden"}>
@@ -232,6 +253,25 @@ export default function CodingTeamView({
             stepCount={0}
             ask={assistantAsk}
             where={`编程 · ${project.name}`}
+            embeddedExperts={roleTeam.embeddedExperts}
+            mentionExpertReq={mentionExpertReq}
+            onAskOwners={roleTeam.embeddedExperts.length > 0 ? roleTeam.handleAskExperts : undefined}
+            onAssignExpert={roleTeam.embeddedExperts.length > 0 ? roleTeam.handleAssignExpert : undefined}
+            embeddedStreamBottom={
+              <SpecialistActivityStrip
+                tasks={roleTeam.specialistTasks}
+                busyTaskId={roleTeam.busyTaskId}
+                onOpenBranch={(wtPath, title) => {
+                  void openCodingLane({ project, repoPath, worktreePath: wtPath, title }).catch((reason) =>
+                    toast(`没打开分支对话：${String(reason)}`, "error"),
+                  );
+                }}
+                onOpenBranchChanges={(wtPath, title) => openLaneChanges(wtPath, title)}
+                onRetry={(task) => void roleTeam.handleRetryTask(task)}
+                onStop={(task) => void roleTeam.handleStopTask(task)}
+                onMarkDone={(task) => void roleTeam.handleResolveTask(task, "done")}
+              />
+            }
             embeddedToolsHost={view === "chat" ? toolsHost : null}
             embeddedHeaderExtra={
               <button

@@ -7,6 +7,7 @@ import {
   BookmarkPlus,
   Check,
   CheckCircle2,
+  Copy,
   GitBranch,
   PencilLine,
   Play,
@@ -16,6 +17,7 @@ import {
 import { addProjectKnowledge } from "../assistant-desk";
 import type { AppliedSettingsDto, MemberVoiceDto, RememberItem } from "../project-assistant";
 import type { GroupMemberDto, GroupOverviewDto } from "../project-group";
+import { absTime } from "../rel-time";
 import { toast } from "../toast";
 import type { ProjectConfigReadDto, ProjectMemoryDocumentDto } from "../types";
 import ChatMarkdown from "./ChatMarkdown";
@@ -25,6 +27,68 @@ import {
   ghostActionClass,
   secondaryActionClass,
 } from "./PageFrame";
+
+/** 用户问的话：与聊天层 ConversationView 同款右侧圆角气泡，悬停露出复制与编辑重发 */
+export function QuestionBubble({
+  text,
+  at,
+  onEditResend,
+}: {
+  text: string;
+  at?: string;
+  onEditResend?: (text: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const btn =
+    "inline-flex h-6 w-6 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1";
+  return (
+    <div className="group/msg ccode-chat-user-row flex flex-col items-end">
+      <div
+        className="relative max-w-[70%] rounded-2xl bg-chat-bubble px-3.5 py-2 ccode-chat-user"
+        title={at ? absTime(at) : undefined}
+      >
+        <p className="whitespace-pre-wrap break-words text-sm leading-6 text-l1">{text}</p>
+        <div
+          data-copy-skip=""
+          className="absolute right-0 top-full mt-0.5 flex items-center gap-0.5 whitespace-nowrap opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100"
+        >
+          <button
+            type="button"
+            className={btn}
+            aria-label={copied ? "已复制" : "复制"}
+            title="复制"
+            onClick={() => {
+              void navigator.clipboard
+                ?.writeText(text)
+                .then(() => {
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1200);
+                })
+                .catch(() => {});
+            }}
+          >
+            {copied ? (
+              <Check size={12} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
+            )}
+          </button>
+          {onEditResend && (
+            <button
+              type="button"
+              className={btn}
+              aria-label="编辑后重发"
+              title="编辑后重发：把这句放回输入框，改完再发"
+              onClick={() => onEditResend(text)}
+            >
+              <PencilLine size={12} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** 项目群自动更新全局设定回执卡：默认展开展示刚写入的设定项，支持一键撤销恢复改前快照 */
 export function AppliedSettingsCard({

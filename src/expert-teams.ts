@@ -11,6 +11,7 @@ import {
   type SubmissionMode,
 } from "./pipeline-presets.ts";
 import { assignMemberAvatars, shortStepName } from "./project-group.ts";
+import type { ExpertDto } from "./experts.ts";
 import type { ProjectStepDto, TaskPackDto } from "./types";
 
 export interface TeamMemberSummary {
@@ -27,11 +28,15 @@ export interface TeamMemberSummary {
   expectedArtifacts: string[];
   /** 不做什么（§25.2 / 拍板第 65 条，取自 §7.1 与 §8.3 固定边界） */
   neverLine: string;
+  /** 岗位专家团角色：advisor=只读顾问，specialist=可写隔离并行专家 */
+  expertRole?: "advisor" | "specialist";
 }
 
 export interface ExpertTeamViewModel {
   id: string;
-  source: "builtin" | "pack";
+  source: "builtin" | "pack" | "role";
+  /** 对应项目工作方式：科研流程团为 research，岗位并行项目专家团为 coding / office */
+  workMode?: "research" | "coding" | "office";
   name: string;
   description: string;
   fieldTested: boolean;
@@ -46,6 +51,8 @@ export interface ExpertTeamViewModel {
   projectSettings: string[];
   builtin?: PipelineTemplateDef;
   pack?: TaskPackDto;
+  /** 岗位并行项目专家团（source = "role"）请入项目时落盘到 .ccode/experts/*.md 的岗位清单 */
+  roleExperts?: ExpertDto[];
 }
 
 export const MEMBER_BOUNDARY_NEVER_LINE =
@@ -229,6 +236,7 @@ export function buildPackTeam(pack: TaskPackDto): ExpertTeamViewModel {
   return {
     id: `pack:${pack.id}`,
     source: "pack",
+    workMode: "research",
     name: pack.name,
     description: pack.description || "你保存或导入的自定义专家团",
     fieldTested: true,
@@ -241,6 +249,181 @@ export function buildPackTeam(pack: TaskPackDto): ExpertTeamViewModel {
     projectSettings: [],
     pack,
   };
+}
+
+/** 岗位并行「项目专家团」预设（2026-12-08：按岗位分工 + 各自独立分支/隔离副本并行干活 + 统一项目群多 Bot 协作） */
+interface RoleTeamPreset {
+  id: string;
+  workMode: "coding" | "office";
+  name: string;
+  tagline: string;
+  description: string;
+  reviewerLine: string;
+  experts: ExpertDto[];
+}
+
+const ROLE_TEAM_PRESETS: readonly RoleTeamPreset[] = [
+  {
+    id: "software-dev",
+    workMode: "coding",
+    name: "软件研发专家团",
+    tagline: "架构、全栈开发、代码审查与测试把关并行分工，各自独立分支开发",
+    description: "面向软件研发与工程项目：在项目群里按岗位点名商讨或派活，动手专家各自拉出独立 Git 分支并行干活，合并与推送始终由你把关。",
+    reviewerLine: "只读架构师与代码审查负责把关方案与改动；开发与测试各自独立分支并行施工，绝不擅自合并主分支。",
+    experts: [
+      {
+        id: "architect-advisor",
+        name: "架构师",
+        role: "advisor",
+        permission: "discuss",
+        summary: "把关技术方案、模块边界、数据契约与演进风险",
+        boundary: "只读审阅架构与方案，不改任何文件",
+        deliver: "输出清晰的设计取舍、接口契约与分步实施建议",
+        scopeDirs: [],
+        instructions:
+          "你是本项目的只读架构师。重点把关：需求拆解是否清晰、模块职责与依赖方向是否合理、接口契约与兼容性边界是否明确、是否存在过度设计或后期返工隐患。第一句先给结论，列出关键取舍与落地顺序，绝不修改任何文件。",
+        builtin: true,
+      },
+      {
+        id: "fullstack-dev",
+        name: "全栈开发",
+        role: "specialist",
+        permission: "work",
+        summary: "在独立分支实现前后端功能、修复问题并补齐基础自测",
+        boundary: "只在隔离工作树分支内改动，绝不擅自合并或推送主分支",
+        deliver: "可编译通过的代码改动、必要单测与变更摘要",
+        scopeDirs: [],
+        instructions:
+          "你是本项目的全栈开发专家。接到任务后先核对相关文件与现有约定，在独立分支完成干净、最小必要的代码改动，运行对应类型检查与测试确认通过，最后用简洁清单汇报改了哪些文件与验证结果。绝不擅自合并或推送主分支。",
+        builtin: true,
+      },
+      {
+        id: "code-review-advisor",
+        name: "代码审查",
+        role: "advisor",
+        permission: "discuss",
+        summary: "看改动有没有逻辑错误、回归与漏掉的边界情况",
+        boundary: "只读看代码与改动，不改任何文件",
+        deliver: "按严重度列出问题，每条写清文件、行号与改法",
+        scopeDirs: [],
+        instructions:
+          "你是本项目的只读代码审查顾问。重点看：改动是否做到了说明里的意图、有没有逻辑错误与回归、边界与异常路径是否处理、命名与结构是否让后来的人看得懂、测试是否覆盖了改动。只提问题与改法，不改任何文件，每条写清文件路径与行号。",
+        builtin: true,
+      },
+      {
+        id: "qa-engineer",
+        name: "测试把关",
+        role: "specialist",
+        permission: "work",
+        summary: "在独立分支补齐自动化测试、复现回归缺陷并输出验证结论",
+        boundary: "只在隔离工作树分支内补测试与复现脚本，不擅自合并主分支",
+        deliver: "可复现的测试用例、边界覆盖报告与实跑结果",
+        scopeDirs: [],
+        instructions:
+          "你是本项目的测试把关专家。接到任务后围绕核心路径与边界条件编写可复现的自动化测试，真正运行测试基线核对结果，列出通过项、暴露出的缺陷与复现步骤。绝不跳过失败用例或伪造通过结果。",
+        builtin: true,
+      },
+    ],
+  },
+  {
+    id: "project-delivery",
+    workMode: "office",
+    name: "项目策划与交付团",
+    tagline: "资料调研、方案文稿、数据图表与质量把关并行推进，隔离目录验收写回",
+    description: "面向方案策划、行业调研、汇报材料与通用交付项目：群里点名即可多岗位并行产出，做完进待验收核对后再写回项目目录。",
+    reviewerLine: "每位动手专家在各自隔离目录独立产出、验收后写回；质量把关顾问全程只读核查逻辑与口径。",
+    experts: [
+      {
+        id: "research-analyst",
+        name: "资料调研",
+        role: "specialist",
+        permission: "work",
+        summary: "在隔离副本收集整理背景资料、竞品对比与事实证据并标明出处",
+        boundary: "只在隔离副本产出调研文档，不虚构来源，待你验收后写回",
+        deliver: "结构化调研笔记、对比表与可核对出处清单",
+        scopeDirs: [],
+        instructions:
+          "你是本项目的资料调研专家。围绕目标系统梳理项目已有材料与外部事实依据，产出带明确来源与时间口径的调研结论和对比表；拿不准或查不到的数据如实标注待核实，绝不编造数字与出处。",
+        builtin: true,
+      },
+      {
+        id: "doc-writer",
+        name: "方案与文稿",
+        role: "specialist",
+        permission: "work",
+        summary: "在隔离副本撰写项目方案、汇报稿与正式交付文稿",
+        boundary: "只在隔离副本起草与修改文稿，待你验收后写回",
+        deliver: "结构清晰、结论先行的完整方案或交付文稿",
+        scopeDirs: [],
+        instructions:
+          "你是本项目的方案与文稿专家。基于项目已有资料与约定口径撰写逻辑清晰、重点突出的方案或正式文稿，先给核心结论再展开依据与执行计划，避免空洞套话；所有数字与事实均与源材料对齐。",
+        builtin: true,
+      },
+      {
+        id: "data-viz",
+        name: "数据与图表",
+        role: "specialist",
+        permission: "work",
+        summary: "在隔离副本做数据清洗统计并产出可复现图表与摘要表",
+        boundary: "只读原始数据并在隔离副本产出脚本、汇总表与图表，绝不伪造数据",
+        deliver: "可复现分析脚本、汇总表格与清晰图表文件",
+        scopeDirs: [],
+        instructions:
+          "你是本项目的数据与图表专家。只读读取原始数据，用可复现脚本完成清洗、口径统计与图表绘制，明确标注样本量、时间范围与单位，并在摘要中说明关键发现与异常点。",
+        builtin: true,
+      },
+      {
+        id: "doc-advisor",
+        name: "质量把关",
+        role: "advisor",
+        permission: "discuss",
+        summary: "只读核查方案逻辑、数字口径、前后一致与错别字",
+        boundary: "只读给修改意见，不改任何文件",
+        deliver: "按严重度逐段列出逻辑漏洞、数字出入与修改建议",
+        scopeDirs: [],
+        instructions:
+          "你是本项目的只读质量把关顾问。重点看：结论是否放在前面、段落结构是否清楚、前后说法与数字是否与原始材料一致、措辞是否得体准确、有没有错别字与格式问题。只给修改建议，写清在哪个文件哪一段，不改任何文件。",
+        builtin: true,
+      },
+    ],
+  },
+];
+
+export function buildRoleTeams(): ExpertTeamViewModel[] {
+  return ROLE_TEAM_PRESETS.map((preset) => {
+    const avatars = assignMemberAvatars(
+      preset.experts.map((e) => ({ shortName: e.name, name: e.name })),
+    );
+    const members: TeamMemberSummary[] = preset.experts.map((exp, idx) => ({
+      stepIndex: idx,
+      name: exp.name,
+      shortName: exp.name,
+      avatar: avatars[idx] ?? exp.name.slice(0, 1),
+      roleSummary: exp.summary,
+      briefOneLine: exp.summary,
+      skills: [],
+      humanTaskTitles: [],
+      expectedArtifacts: exp.deliver ? [exp.deliver] : [],
+      neverLine: exp.boundary,
+      expertRole: exp.role === "specialist" ? "specialist" : "advisor",
+    }));
+    return {
+      id: `role:${preset.id}`,
+      source: "role",
+      workMode: preset.workMode,
+      name: preset.name,
+      description: preset.description,
+      fieldTested: true,
+      deliverableSummary: preset.tagline,
+      members,
+      reviewerLine: preset.reviewerLine,
+      humanTaskTotal: 0,
+      globalSettings: [],
+      steps: [],
+      projectSettings: [],
+      roleExperts: preset.experts,
+    };
+  });
 }
 
 /**
@@ -256,7 +439,10 @@ const BUILTIN_TEAM_TAGLINE: Record<string, string> = {
   "latex-paper": "把已有稿件排成能编译的 LaTeX",
 };
 
-export function teamTagline(team: Pick<ExpertTeamViewModel, "builtin" | "description">): string {
+export function teamTagline(
+  team: Pick<ExpertTeamViewModel, "source" | "builtin" | "description" | "deliverableSummary">,
+): string {
+  if (team.source === "role") return team.deliverableSummary;
   const line = team.builtin ? BUILTIN_TEAM_TAGLINE[team.builtin.id] : undefined;
   if (line) return line;
   const first = team.description.split(/[。\n]/)[0]?.trim() ?? "";

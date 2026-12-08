@@ -81,12 +81,28 @@ export async function dispatchWorkOrder(input: {
       Boolean(input.background),
     );
   }
-  if (project?.workMode === "coding") return dispatchAsBranch(order, projectPath, project, opts);
+  if (project?.workMode === "coding") {
+    return dispatchAsBranch(
+      order,
+      projectPath,
+      project,
+      opts,
+      input.goalLaunch ?? null,
+      Boolean(input.background),
+    );
+  }
   return dispatchAsGoal(order, projectPath, project, opts, based?.skills ?? [], input.goalLaunch ?? null);
 }
 
 /** 编程开工单：从基准开新分支 + 工作树，车道名用单子标题，在那棵树里开编程对话、单子作首句 */
-async function dispatchAsBranch(order: WorkOrder, repoPath: string, project: ProjectDto, opts: OrderTextOptions): Promise<DispatchResult> {
+async function dispatchAsBranch(
+  order: WorkOrder,
+  repoPath: string,
+  project: ProjectDto,
+  opts: OrderTextOptions,
+  goalLaunch: { profileId: string; model?: string | null } | null = null,
+  background = false,
+): Promise<DispatchResult> {
   const branch = (order.branch ?? "").trim() || suggestOrderBranch(order);
   const problem = branchNameProblem(branch);
   if (problem) throw new Error(`${problem}：在卡片上「改一改」换个分支名再派`);
@@ -110,10 +126,12 @@ async function dispatchAsBranch(order: WorkOrder, repoPath: string, project: Pro
     title: order.title,
     goal: order.title,
     firstMessage: workOrderBranchMessage(order, { branch: name, base }, opts),
+    goalLaunch,
+    background,
   });
   const init = r.createdInitialCommit ? "（仓库原来没有提交，先补了一个初始提交）" : "";
   return {
-    note: `已从 ${base || "基准"} 开分支 ${name}，在新工作树里开了一段对话、把单子发了过去${init}`,
+    note: `已从 ${base || "基准"} 开分支 ${name}，在新工作树里${background ? "后台并行启动" : "开了一段对话、把单子发了过去"}${init}`,
     mode: "branch",
     worktreePath: tree.path,
     baseAhead: 0,

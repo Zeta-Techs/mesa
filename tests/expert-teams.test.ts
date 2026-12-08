@@ -3,9 +3,11 @@ import test from "node:test";
 import {
   buildBuiltinTeams,
   buildPackTeam,
+  buildRoleTeams,
   MEMBER_BOUNDARY_NEVER_LINE,
   NO_PIPELINE_CARDS,
   TEAM_REVIEWER_LINE,
+  teamTagline,
 } from "../src/expert-teams.ts";
 import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
 import type { TaskPackDto } from "../src/types.ts";
@@ -94,4 +96,29 @@ test("NO_PIPELINE_CARDS", () => {
     NO_PIPELINE_CARDS.map((c) => c.title),
     ["代码项目", "日常工作", "普通项目"],
   );
+});
+
+test("buildRoleTeams：项目专家团含研发与策划交付两套并行岗位团，角色权限与头像合法", () => {
+  const teams = buildRoleTeams();
+  assert.equal(teams.length, 2);
+  const dev = teams.find((t) => t.id === "role:software-dev");
+  const delivery = teams.find((t) => t.id === "role:project-delivery");
+  assert.ok(dev && delivery);
+  assert.equal(dev.source, "role");
+  assert.equal(dev.workMode, "coding");
+  assert.equal(delivery.workMode, "office");
+
+  for (const t of teams) {
+    assert.ok((t.roleExperts?.length ?? 0) >= 3);
+    assert.equal(t.members.length, t.roleExperts?.length);
+    const avatars = t.members.map((m) => m.avatar);
+    assert.equal(new Set(avatars).size, avatars.length, `${t.name} 岗位头像不撞字`);
+    assert.ok(t.members.some((m) => m.expertRole === "specialist"), `${t.name} 应含动手专家`);
+    assert.ok(t.members.some((m) => m.expertRole === "advisor"), `${t.name} 应含只读顾问`);
+    assert.ok(teamTagline(t).length > 0);
+    for (const exp of t.roleExperts ?? []) {
+      if (exp.role === "advisor") assert.equal(exp.permission, "discuss");
+      else assert.equal(exp.permission, "work");
+    }
+  }
 });

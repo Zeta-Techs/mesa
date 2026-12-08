@@ -13,6 +13,7 @@ import { goalStripItems, goalsOverview, shortGoalName, type GoalNeedYou } from "
 import type { ProjectDto, TaskDto } from "../types";
 import ProjectAssistantPanel, { type AssistantAsk } from "./ProjectAssistantPanel";
 import GoalsOverviewPane from "./GoalsOverviewPane";
+import { RoleRosterBar, SpecialistActivityStrip, useRoleTeamState } from "./RoleTeamWidgets";
 import RunCaret from "./RunCaret";
 import { iconActionClass } from "./PageFrame";
 import { useEmbeddedAssistantSlot, useTodayProjectUsage } from "./use-project-page-hooks";
@@ -49,10 +50,16 @@ export default function GoalsTeamView({
   const [rightOpen, setRightOpen] = useState(true);
   const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
   const [assistantAsk, setAssistantAsk] = useState<AssistantAsk | null>(null);
+  const [mentionExpertReq, setMentionExpertReq] = useState<{ expertId: string; nonce: number } | null>(null);
   const [tick, setTick] = useState(0);
   const taskReviewReq = useAppStore((s) => s.taskReviewReq);
   const setTaskReviewReq = useAppStore((s) => s.setTaskReviewReq);
   const setGoalFocusReq = useAppStore((s) => s.setGoalFocusReq);
+  const roleTeam = useRoleTeamState({
+    project,
+    visible,
+    onChanged: () => setTick((n) => n + 1),
+  });
 
   useEffect(() => {
     setView("chat");
@@ -203,6 +210,20 @@ export default function GoalsTeamView({
         </div>
       </div>
 
+      {/* 岗位并行专家条（已请入岗位专家时自动露出，点击立刻在群里 @他） */}
+      {view === "chat" && (
+        <RoleRosterBar
+          project={project}
+          experts={roleTeam.experts}
+          specialistTasks={roleTeam.specialistTasks}
+          onMentionExpert={(expertId) => setMentionExpertReq({ expertId, nonce: Date.now() })}
+          onExpertsChanged={() => {
+            void roleTeam.reload();
+            setTick((n) => n + 1);
+          }}
+        />
+      )}
+
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* 项目对话一直挂着（切到「全部」只是藏起来）：正在答的那一轮不断 */}
         <div className={view === "chat" ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" : "hidden"}>
@@ -217,6 +238,20 @@ export default function GoalsTeamView({
             stepCount={0}
             ask={assistantAsk}
             where={`目标 · ${project.name}`}
+            embeddedExperts={roleTeam.embeddedExperts}
+            mentionExpertReq={mentionExpertReq}
+            onAskOwners={roleTeam.embeddedExperts.length > 0 ? roleTeam.handleAskExperts : undefined}
+            onAssignExpert={roleTeam.embeddedExperts.length > 0 ? roleTeam.handleAssignExpert : undefined}
+            embeddedStreamBottom={
+              <SpecialistActivityStrip
+                tasks={roleTeam.specialistTasks}
+                busyTaskId={roleTeam.busyTaskId}
+                onReviewGoal={(goalId) => reviewGoal(goalId)}
+                onRetry={(task) => void roleTeam.handleRetryTask(task)}
+                onStop={(task) => void roleTeam.handleStopTask(task)}
+                onMarkDone={(task) => void roleTeam.handleResolveTask(task, "done")}
+              />
+            }
             embeddedToolsHost={view === "chat" ? toolsHost : null}
             embeddedHeaderExtra={
               <button

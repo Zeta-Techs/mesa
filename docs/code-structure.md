@@ -465,15 +465,16 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/ProjectGroupView.tsx # 项目群主视图（P0–P5，docs/design-expert-roster.md）：顶栏复用 22px 无字步进器花名册（StepperChain / StepperCell，点击进负责人私聊 OwnerDmView）+ 重启后待续走确认卡 + 老项目温和提示；中列嵌入 ProjectAssistantPanel + GroupWelcomeCard；右栏挂 GroupOverviewPane（待办、在办线程、传话放行、流程外单路活、定时与文件预览）；点击线程在主区切 GroupThreadPage
   components/GroupOverviewPane.tsx # 项目群右栏（对齐方案 D 统一右侧栏语法）：顶部「概况 [要你角标] / 文件 [×]」动态标签 + 收起钮；概况按要你 / 在做 / 排着 / 在办的线程四段排；点开的文件直接在同一右栏的「文件」页签走 ProjectFilePreview；外壳（顶条、文件预览、收起）抽在 OverviewAside.tsx，与目标页共用
   components/OverviewAside.tsx # 团项目页右栏外壳（方案 D 统一右侧栏语法，design-team-project-shell.md §4.3）：顶条「概况 [要你角标] / 文件 [×]」+ 一键「铺满 / 还原」+ 收起钮 + 文件预览，导出 useResizableTeamAside（左缘拖拽调宽 + 双击复原 + 概况/文件双宽记忆，不压窄左侧对话 <360px）；GroupOverviewPane、GoalsOverviewPane、CodingOverviewPane 与 OwnerStationPane 共用
-  components/GoalsTeamView.tsx # 目标页（办公团与记过目标的无流程科研，design-team-project-shell.md §4.1）：顶上目标条（goals-team.ts）+ 中间嵌入的项目助手（派活单 → 目标）+ 右栏 GoalsOverviewPane；原页面（ProjectUserTasksView / 无流程 ProjectGroup）作为 children 收进「全部」；点目标发 goalFocusReq、去验收发 taskReviewReq；GoalsTeamFrame 在没登记成项目或不是目标页时原样放行（tests/project-group-ui.test.ts 覆盖概况）
+  components/GoalsTeamView.tsx # 目标页（日常工作与岗位并行「项目策划与交付团」，design-team-project-shell.md §4.1）：顶上目标条 + 岗位专家条 RoleRosterBar + 中间多专家项目群对话（@岗位专家问答与并行派活、底部并行任务实况 SpecialistActivityStrip）+ 右栏 GoalsOverviewPane；原页面收进「全部」
   components/GoalsOverviewPane.tsx # 目标页右栏概况：要你（去验收 / 看看）/ 在做 / 没开始 / 做完（最近 5 个 +「看全部」）+ 今天花费，外壳用 OverviewAside
-  components/CodingTeamView.tsx # 编程页（编程团，design-team-project-shell.md §4.1–4.2）：顶上车道条（coding-team.ts，点了进那条分支的对话）+ 中间嵌入的项目助手（开工单 → 开分支开对话，进展卡回到对话）+ 右栏 CodingOverviewPane；原 CodingProjectView 收进「全部」（项目头 ⋯ 请求、进展卡「合并 / 开 PR」的 codingLaneReq 来了切过去由它接手）；CodingTeamFrame 没登记成项目时原样放行
+  components/CodingTeamView.tsx # 编程页（代码项目与岗位并行「软件研发专家团」，design-team-project-shell.md §4.1–4.2）：顶上车道条 + 岗位专家条 RoleRosterBar + 中间多专家项目群对话（@岗位专家问答、独立 Git 分支并行派活与底部实况 SpecialistActivityStrip）+ 右栏 CodingOverviewPane；原 CodingProjectView 收进「全部」
   components/CodingOverviewPane.tsx # 编程页右栏概况：要你（合并冲突去处理 / 等确认去看看 / 有新提交看改动）/ 在做 / 闲着 + 看全部 + 今天花费，外壳用 OverviewAside
+  components/RoleTeamWidgets.tsx # 岗位并行「项目专家团」共用组件与状态（2026-12-08）：useRoleTeamState（拉取 .ccode/experts/*.md 与 specialist_tasks、自动认领 run_own、群内 @岗位专家 1 跳问答与 @动手专家直接并行开工）、RoleRosterBar（岗位 Bot 状态条与一键 @/添加专家）与 SpecialistActivityStrip（群聊底部多路并行实况与验收/进分支/看改动/停下/重试）
   components/use-project-page-hooks.ts # 团项目页共用钩子：useTodayProjectUsage（概况今天花费，沿用 get_usage_stats）、useEmbeddedAssistantSlot（项目页在前台时登记中间嵌着项目助手的项目；store.openAssistant 打到它改发 embeddedAskReq，宿主收下切回对话并转问，不开浮层）
   components/GroupThreadPage.tsx # 线程详情页（主区打开 + 右栏基础信息 / 文件）：顶部返回 + 步骤链行（全页仅在当前等你审步骤放 1 枚主 CTA「去评审」）；时间线将负责人开口气泡与 Mesa 核对动作行并排；底部围绕本线程问项目助手 + 幽灵钮「停掉这件事」
   components/GroupActionLine.tsx # 动作行（方案 A 无左竖线轻量行）：`◇ [真实时间] 主体 动词 [可点对象胶囊]`，缺时间戳不渲染、不补造
   components/GroupWelcomeCard.tsx # 新项目开场卡 + 30 秒四格导览 + 路线图 + 未填项目全局设定点选（复用 setting-choices.ts），支持留在群里直接开始第 1 步或进工位细调，可一键「知道了」持久化收起
-  components/GroupCoordinatorCards.tsx # 项目群统筹协作卡三件套（2026-12-08）：AppliedSettingsCard（自动更新项目全局设定明细与一键撤销）、RememberBundleCard（多条长期规矩合并成单张勾选卡 + 一键全部记下/撤销）、GroupLiveActivityStrip（把正在干活/等你拍板/已交差待交棒/有待办直接开工的步骤实况带回群聊主流）
+  components/GroupCoordinatorCards.tsx # 项目群统筹协作卡（2026-12-08）：QuestionBubble（用户提问气泡）、AppliedSettingsCard（自动更新项目全局设定明细与一键撤销）、RememberBundleCard（多条长期规矩合并成单张勾选卡 + 一键全部记下/撤销）、GroupLiveActivityStrip（步骤实况与交棒回主流）、MemberVoicesBlock（统筹唤出专家实名冒泡与进工位/直接开工）
   components/ProjectFilePaneHost.tsx # 项目页文件栏宿主（2026-11-11，App 挂一份）：读 store.projectFilePane，与项目助手同用 #ccode-assistant-dock、按 dockFront 轮流（轮到别人只藏不卸载）；
                              # 双行紧凑栏头（文件名 + 来源路径上下叠放）+ 贴边内容区：高频动作只留文件树图标（展开左侧 FileSelectionTree）、↑↓ 翻文件、在新窗口打开、⋯ 更多菜单（问 AI / 沉浸阅读 / 文件版本 / 在文件页签看 / 系统默认打开 / 访达定位 / 复制路径）与 DockSwitch；支持 line/nonce 透传行号定位；版本请求在同一栏 lazy 挂 FileVersionsPanel；预览 lazy 加载（启动包不带 pdfjs）
   components/ProjectAssistantHost.tsx # 项目助手唯一宿主（App 挂一份）：读 store.assistantReq，补项目条目与步骤数，按钮交 assistant-actions、派活交 assistant-dispatch；

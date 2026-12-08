@@ -43,12 +43,15 @@ export async function launchSpecialistTask(input: {
       project,
       confirm: null,
       goalLaunch: binding?.profile ? { profileId: binding.profile, model: binding.model ?? null } : null,
+      background: true,
     });
+    const recordedTarget =
+      result.taskId ?? (result.mode === "branch" && result.worktreePath ? `branch:${result.worktreePath}` : null);
     await invoke("specialist_task_record_launch", {
       projectRoot: projectPath,
       taskId: claimed.id,
-      goalTaskId: result.taskId ?? null,
-      error: result.taskId ? null : "目标没记下来",
+      goalTaskId: recordedTarget,
+      error: recordedTarget ? null : "目标没记下来",
     });
     return result.note;
   } catch (reason) {
@@ -64,9 +67,9 @@ export async function launchSpecialistTask(input: {
   }
 }
 
-/** 停掉一路：挂着的目标还在后台无头跑就先停进程（交互终端里跑的由人在终端里停），再把这一路记成停了 */
+/** 停掉一路：挂着的目标还在后台无头跑就先停进程（分支工作树由用户在终端停下），再把这一路记成停了 */
 export async function stopSpecialistTask(task: SpecialistTaskDto, projectPath: string): Promise<void> {
-  if (task.goalTaskId) {
+  if (task.goalTaskId && !task.goalTaskId.startsWith("branch:")) {
     const runs = await invoke<{ id: string; taskId: string; runtime: string; closedAt: string | null }[]>(
       "run_list",
       { projectRoot: projectPath },

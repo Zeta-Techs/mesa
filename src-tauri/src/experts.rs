@@ -159,8 +159,32 @@ fn readonly_builtin(id: &str, name: &str, summary: &str, boundary: &str, deliver
     }
 }
 
+fn work_builtin(id: &str, name: &str, summary: &str, boundary: &str, deliver: &str, instructions: &str) -> ExpertDto {
+    ExpertDto {
+        id: id.into(),
+        name: name.into(),
+        role: "specialist".into(),
+        permission: "work".into(),
+        summary: summary.into(),
+        boundary: boundary.into(),
+        deliver: deliver.into(),
+        scope_dirs: Vec::new(),
+        instructions: instructions.into(),
+        builtin: true,
+        rel_path: None,
+    }
+}
+
 fn coding_catalog() -> Vec<ExpertDto> {
     vec![
+        readonly_builtin(
+            "architect-advisor",
+            "架构师",
+            "把关技术方案、模块边界、数据契约与演进风险",
+            "只读审阅架构与方案，不改任何文件",
+            "输出清晰的设计取舍、接口契约与分步实施建议",
+            "你是本项目的只读架构师。重点把关：需求拆解是否清晰、模块职责与依赖方向是否合理、接口契约与兼容性边界是否明确、是否存在过度设计或后期返工隐患。第一句先给结论，列出关键取舍与落地顺序，绝不修改任何文件。",
+        ),
         readonly_builtin(
             "code-review-advisor",
             "代码审查顾问",
@@ -176,6 +200,22 @@ fn coding_catalog() -> Vec<ExpertDto> {
             "只读审查，不改文件、不运行可疑代码",
             "按风险高低列出漏洞、触发条件与修法",
             "你是本项目的只读安全审查顾问。重点查：输入是否校验与转义（注入、路径穿越）、权限与身份检查是否缺失、密钥与个人数据是否写进代码或日志、依赖是否有已知漏洞、报错是否泄露内部细节。只指出问题与修法，不改任何文件，不执行可疑代码，每条写清文件路径与行号。",
+        ),
+        work_builtin(
+            "fullstack-dev",
+            "全栈开发",
+            "在独立分支实现前后端功能、修复问题并补齐基础自测",
+            "只在隔离工作树分支内改动，绝不擅自合并或推送主分支",
+            "可编译通过的代码改动、必要单测与变更摘要",
+            "你是本项目的全栈开发专家。接到任务后先核对相关文件与现有约定，在独立分支完成干净、最小必要的代码改动，运行对应类型检查与测试确认通过，最后用简洁清单汇报改了哪些文件与验证结果。绝不擅自合并或推送主分支。",
+        ),
+        work_builtin(
+            "qa-engineer",
+            "测试把关",
+            "在独立分支补齐自动化测试、复现回归缺陷并输出验证结论",
+            "只在隔离工作树分支内补测试与复现脚本，不擅自合并主分支",
+            "可复现的测试用例、边界覆盖报告与实跑结果",
+            "你是本项目的测试把关专家。接到任务后围绕核心路径与边界条件编写可复现的自动化测试，真正运行测试基线核对结果，列出通过项、暴露出的缺陷与复现步骤。绝不跳过失败用例或伪造通过结果。",
         ),
     ]
 }
@@ -197,6 +237,30 @@ fn office_catalog() -> Vec<ExpertDto> {
             "只读核对，不改数据与文件",
             "列出对不上的数字、出处与可能原因",
             "你是本项目的只读数据核对顾问。重点核对：文稿里的数字与表格、原始数据是否一致，汇总与百分比算得对不对，口径与时间范围是否前后统一，单位是否标清。只指出问题与出处，不改任何文件。",
+        ),
+        work_builtin(
+            "research-analyst",
+            "资料调研",
+            "在隔离副本收集整理背景资料、竞品对比与事实证据并标明出处",
+            "只在隔离副本产出调研文档，不虚构来源，待你验收后写回",
+            "结构化调研笔记、对比表与可核对出处清单",
+            "你是本项目的资料调研专家。围绕目标系统梳理项目已有材料与外部事实依据，产出带明确来源与时间口径的调研结论和对比表；拿不准或查不到的数据如实标注待核实，绝不编造数字与出处。",
+        ),
+        work_builtin(
+            "doc-writer",
+            "方案与文稿",
+            "在隔离副本撰写项目方案、汇报稿与正式交付文稿",
+            "只在隔离副本起草与修改文稿，待你验收后写回",
+            "结构清晰、结论先行的完整方案或交付文稿",
+            "你是本项目的方案与文稿专家。基于项目已有资料与约定口径撰写逻辑清晰、重点突出的方案或正式文稿，先给核心结论再展开依据与执行计划，避免空洞套话；所有数字与事实均与源材料对齐。",
+        ),
+        work_builtin(
+            "data-viz",
+            "数据与图表",
+            "在隔离副本做数据清洗统计并产出可复现图表与摘要表",
+            "只读原始数据并在隔离副本产出脚本、汇总表与图表，绝不伪造数据",
+            "可复现分析脚本、汇总表格与清晰图表文件",
+            "你是本项目的数据与图表专家。只读读取原始数据，用可复现脚本完成清洗、口径统计与图表绘制，明确标注样本量、时间范围与单位，并在摘要中说明关键发现与异常点。",
         ),
     ]
 }
@@ -808,6 +872,16 @@ pub(crate) fn list_specialist_tasks_at(root: &Path) -> Vec<SpecialistTaskDto> {
         let Some(goal_id) = item.goal_task_id.clone().filter(|id| !id.trim().is_empty()) else {
             continue;
         };
+        // 编程项目专家单路任务按独立 Git 工作树分支落盘（`branch:<worktree_path>`），按工作树是否仍在判定状态
+        if let Some(wt_path) = goal_id.strip_prefix("branch:") {
+            if Path::new(wt_path).is_dir() {
+                item.goal_status = Some("branch".into());
+            } else if item.status == "active" {
+                item.status = "done".into();
+                item.goal_status = Some("branch_archived".into());
+            }
+            continue;
+        }
         match crate::runs::task_get_sync(goal_id) {
             Ok(Some(task)) => {
                 if item.status == "active" && task.status == "completed" {
@@ -1014,6 +1088,39 @@ pub(crate) fn resolve_specialist_task_at(
 }
 
 #[tauri::command]
+pub async fn specialist_task_list(project_root: String) -> Result<Vec<SpecialistTaskDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        Ok(list_specialist_tasks_at(&root))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn specialist_task_dispatch(
+    project_root: String,
+    expert_id: String,
+    title: String,
+    instructions: String,
+    deliver: Option<String>,
+) -> Result<SpecialistTaskDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(expand_tilde(project_root.trim()));
+        if !root.is_dir() {
+            return Err("项目文件夹不存在".into());
+        }
+        let slot = expert_slot_key(&sanitize_expert_id(&expert_id)?);
+        dispatch_specialist_task_at(&root, &slot, title, instructions, deliver)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn specialist_task_resolve(
     project_root: String,
     task_id: String,
@@ -1186,13 +1293,23 @@ developer_instructions = "指出混杂偏倚与盲法缺失。"
     #[test]
     fn builtin_catalog_follows_work_mode() {
         let coding = builtin_catalog_for("coding");
-        assert!(coding.iter().any(|e| e.name == "代码审查顾问"));
-        assert!(coding.iter().any(|e| e.name == "安全审查顾问"));
+        assert!(coding.iter().any(|e| e.name == "架构师" && e.role == "advisor"));
+        assert!(coding.iter().any(|e| e.name == "代码审查顾问" && e.role == "advisor"));
+        assert!(coding.iter().any(|e| e.name == "全栈开发" && expert_can_modify_files(e)));
+        assert!(coding.iter().any(|e| e.name == "测试把关" && expert_can_modify_files(e)));
         let office = builtin_catalog_for("office");
-        assert!(office.iter().any(|e| e.name == "文稿把关顾问"));
+        assert!(office.iter().any(|e| e.name == "文稿把关顾问" && e.role == "advisor"));
+        assert!(office.iter().any(|e| e.name == "资料调研" && expert_can_modify_files(e)));
+        assert!(office.iter().any(|e| e.name == "方案与文稿" && expert_can_modify_files(e)));
+        assert!(office.iter().any(|e| e.name == "数据与图表" && expert_can_modify_files(e)));
         for e in coding.iter().chain(office.iter()) {
-            assert_eq!(e.role, "advisor", "编程、办公的内置都只读：{}", e.name);
             assert!(sanitize_expert_id(&e.id).is_ok());
+            if e.role == "advisor" {
+                assert_eq!(e.permission, "discuss", "只读顾问权限锁定 discuss：{}", e.name);
+            } else {
+                assert_eq!(e.role, "specialist");
+                assert_eq!(e.permission, "work");
+            }
         }
         let research = builtin_catalog_for("research");
         assert!(research.iter().any(|e| e.name == "统计顾问"));

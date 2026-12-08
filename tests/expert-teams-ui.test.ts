@@ -227,6 +227,30 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       await flush(act);
       assert.match(doc.querySelector('aside[aria-label*="团档案"]')!.textContent ?? "", /审稿意见回复（第2轮）/);
 
+      // 选中项目专家团「软件研发专家团」，右栏展示并行岗位分工并可预选 coding + role:software-dev 开项目
+      const devCard = doc.querySelector<HTMLElement>('[data-team-card="role:software-dev"]');
+      assert.ok(devCard, "应展示软件研发专家团卡片");
+      await act(async () => {
+        devCard!.click();
+      });
+      await flush(act);
+      const devDetail = doc.querySelector('aside[aria-label*="软件研发专家团"]')!;
+      assert.ok(devDetail, "右栏应切换到软件研发专家团档案");
+      assert.match(devDetail.textContent ?? "", /岗位分工（并行协作）/);
+      assert.match(devDetail.textContent ?? "", /全栈开发/);
+      assert.match(devDetail.textContent ?? "", /动手/);
+      assert.match(devDetail.textContent ?? "", /只读/);
+      const devOpenBtn = Array.from(devDetail.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("用这个团开项目"),
+      )!;
+      await act(async () => {
+        devOpenBtn.click();
+      });
+      await flush(act);
+      const devReq = mod.useAppStore.getState().newProjectOpenReq;
+      assert.equal(devReq?.workMode, "coding");
+      assert.equal(devReq?.teamId, "role:software-dev");
+
       await act(async () => {
         root.unmount();
       });
