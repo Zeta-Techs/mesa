@@ -512,7 +512,8 @@ export default function ConversationView({
     const el = hitRef.current;
     if (!el) return;
     const marked = markFirstKeyword(el.querySelector("[data-search-block]") ?? el, focusKeywords ?? []);
-    if (didFocusScroll.current !== focusToken) (marked ?? el).scrollIntoView({ block: "center" });
+    const block = marked || (focusKeywords?.length ?? 0) > 0 ? "center" : "start";
+    if (didFocusScroll.current !== focusToken) (marked ?? el).scrollIntoView({ block });
     didFocusScroll.current = focusToken;
   });
 
@@ -1011,6 +1012,7 @@ export default function ConversationView({
         key={hit ? `${key}:${focusRenderKey}` : key}
         data-chat-message="1"
         data-chat-key={answerKey}
+        data-outline-msg={seg.start}
         ref={hit ? hitRef : undefined}
         data-search-hit={hit ? "1" : undefined}
         // 回答下面留 2rem：悬停操作浮在这段留白里（messageActions），也是到下一个问题的间距
@@ -1145,9 +1147,10 @@ export default function ConversationView({
           <div
             key={hit ? `${mk}:${focusRenderKey}` : mk}
             ref={hit ? hitRef : undefined}
+            data-outline-msg={mi}
             data-search-hit={hit ? "1" : undefined}
             // 每个新问题前留大空、连着发的几句不拉开（App.css .ccode-chat-user-row）；大圆角气泡（原 6px 像一张卡片）
-            className={"group/msg mb-7 flex flex-col items-end ccode-chat-user-row"}
+            className={"group/msg mb-7 flex scroll-mt-6 flex-col items-end ccode-chat-user-row"}
           >
             {relayHead && (
               <div className="w-full">
@@ -1193,6 +1196,7 @@ export default function ConversationView({
             key={hit ? `${mk}:${focusRenderKey}` : mk}
             data-chat-message="1"
             data-chat-key={mk}
+            data-outline-msg={mi}
             ref={hit ? hitRef : undefined}
             data-search-hit={hit ? "1" : undefined}
             className={`group/msg relative mb-8 max-w-full ${hit ? "rounded-md bg-seg-sel px-2 py-1" : ""}`}

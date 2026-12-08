@@ -1,28 +1,57 @@
 /**
- * 长对话问答快速跳转目录纯逻辑（tests/chat-outline.test.ts）：
+ * 长对话左缘「提问刻度轨」与单卡预览纯逻辑（tests/chat-outline.test.ts）：
  * - 对话轮次少于 CHAT_OUTLINE_MIN_TURNS 时不露面，保持短对话安静；
- * - 自动过滤压缩续聊、系统注入与中断占位等非人工提问文本；
- * - 抽取每轮用户真实提问文本（经 userSaid 剥掉 Mesa 内部前缀）并做右缘刻度抽样。
+ * - 自动过滤压缩续聊、系统注入与中断占位等非人工提问，剥离整行图片/附件路径噪点；
+ * - 同时抽取每轮 AI 最终回复纯文本摘要与时间戳，供悬停单卡预览；
+ * - 提供动态刻度密度、滚动可视轮次判定与预览卡纵向贴边定位等纯函数。
  */
-import type { ChatMessageDto } from "./types.ts";
+import type { BlockDto, ChatMessageDto } from "./types.ts";
+import { splitDocPaths, splitImagePaths } from "./chat-image.ts";
 import { userSaid } from "./chat-relay.ts";
 
-/** 对话达到这么多轮提问后才显示右缘刻度条 */
+/** 对话达到这么多轮提问后才显示左缘刻度条 */
 export const CHAT_OUTLINE_MIN_TURNS = 4;
 
-/** 右缘刻度轨最多画多少根细刻度，防止几十上百轮挤成一团 */
-export const CHAT_OUTLINE_MAX_TICKS = 18;
+/** 兜底刻度抽样上限（常规窗口由 computeOutlineTickLayout 按高度动态放大，尽量每轮一格） */
+export const CHAT_OUTLINE_MAX_TICKS = 48;
 
 export interface ChatOutlineItem {
   /** 第几轮用户提问（从 1 开始） */
   turn: number;
   /** 对应 messages 数组里的精确下标，直接传给 focusMessage 跳转 */
   messageIndex: number;
-  /** 单行简短标题（最多 42 字） */
+  /** 这一轮（含后续 AI 回复，到下一轮真实提问前）覆盖到的最后一条消息下标 */
+  endMessageIndex: number;
+  /** 单行简短标题（最多 42 字，无障碍标签用） */
   label: string;
-  /** 清洗后的完整提问纯文本（用于筛选与悬停提示） */
+  /** 单卡顶部提问预览（已去附件路径噪声，最多 120 字） */
+  promptPreview: string;
+  /** 清洗后的完整提问纯文本 */
   fullText: string;
+  /** 本轮 AI 答复纯文本摘要（去 Markdown 噪声，最多 180 字；尚未回复时为空串） */
+  replyPreview: string;
+  /** 本轮时间戳（优先取用户提问，缺失时回落该轮回复） */
   timestamp: string | null;
+}
+
+export interface OutlineTick {
+  /** 刻度指向的代表提问项（点击直达、悬停展示该轮单卡） */
+  item: ChatOutlineItem;
+  /** 刻度覆盖的起始轮次（从 1 开始） */
+  startTurn: number;
+  /** 刻度覆盖的结束轮次（单轮一格时等于 startTurn） */
+  endTurn: number;
+  /** 覆盖区间内包含当前阅读所在轮次时高亮该刻度 */
+  active: boolean;
+}
+
+export interface OutlineMessageProbe {
+  /** 消息在完整 messages 数组里的全局下标 */
+  messageIndex: number;
+  /** 相对滚动容器顶部的偏移（rect.top - containerRect.top） */
+  top: number;
+  /** 相对滚动容器顶部的底缘偏移（rect.bottom - containerRect.top） */
+  bottom: number;
 }
 
 const SYSTEM_TAG_BLOCKS =
@@ -50,15 +79,99 @@ function cleanUserTurnText(raw: string): string {
   return stripped;
 }
 
-function compactTitle(raw: string, maxChars = 42): string {
+function fileBasename(p: string): string {
+  const trimmed = p.replace(/[\\/]+$/, "");
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] || trimmed;
+}
+
+/** 剥掉用户消息里整行图片/文档路径噪声，让纯附图轮次也显示可读标题而非 `/Users/...` */
+function formatUserTurnPreview(raw: string): string {
+  const imgSplit = splitImagePaths(raw);
+  const docSplit = splitDocPaths(imgSplit.text);
+  if (docSplit.text) return docSplit.text;
+  const parts: string[] = [];
+  if (imgSplit.images.length === 1) {
+    parts.push(`[图片] ${fileBasename(imgSplit.images[0]!)}`);
+  } else if (imgSplit.images.length > 1) {
+    parts.push(`[${imgSplit.images.length} 张图片]`);
+  }
+  if (docSplit.docs.length === 1) {
+    parts.push(`[附件] ${fileBasename(docSplit.docs[0]!)}`);
+  } else if (docSplit.docs.length > 1) {
+    parts.push(`[${docSplit.docs.length} 个附件]`);
+  }
+  return parts.join(" ") || raw;
+}
+
+function compactText(raw: string, maxChars: number): string {
   const single = raw.replace(/\s+/g, " ").trim();
   const chars = Array.from(single);
   if (chars.length <= maxChars) return single;
   return `${chars.slice(0, maxChars).join("")}…`;
 }
 
+function stripMarkdownForPreview(raw: string): string {
+  return raw
+    .replace(SYSTEM_TAG_BLOCKS, " ")
+    .replace(/```[^\n]*\n?/g, " ")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, (_, alt: string) => (alt ? `[${alt}]` : ""))
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s*|[-*+•]\s+|\d{1,3}[.)]\s+)/gm, "")
+    .replace(/(\*\*|__|~~|`)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isProcessBlock(block: BlockDto): boolean {
+  return block.kind === "tool_use" || block.kind === "tool_result" || block.kind === "thinking";
+}
+
+function extractTurnReplyPreview(
+  messages: readonly ChatMessageDto[],
+  startIndex: number,
+  endIndex: number,
+): string {
+  const assistantBlocks: BlockDto[] = [];
+  for (let i = startIndex; i <= endIndex; i++) {
+    const m = messages[i];
+    if (!m || m.role !== "assistant") continue;
+    for (const b of m.blocks) assistantBlocks.push(b);
+  }
+  if (assistantBlocks.length === 0) return "";
+
+  let lastProcess = -1;
+  for (let i = 0; i < assistantBlocks.length; i++) {
+    if (isProcessBlock(assistantBlocks[i]!)) lastProcess = i;
+  }
+
+  // 优先取最后一轮工具/思考之后的最终答复正文；若只有过程前说明文字则退回最后一段非空正文
+  const finalParts: string[] = [];
+  for (let i = lastProcess + 1; i < assistantBlocks.length; i++) {
+    const b = assistantBlocks[i]!;
+    if (b.kind !== "text") continue;
+    const cleaned = stripMarkdownForPreview(b.text);
+    if (cleaned) finalParts.push(cleaned);
+  }
+  if (finalParts.length > 0) return compactText(finalParts.join(" "), 180);
+
+  for (let i = assistantBlocks.length - 1; i >= 0; i--) {
+    const b = assistantBlocks[i]!;
+    if (b.kind !== "text") continue;
+    const cleaned = stripMarkdownForPreview(b.text);
+    if (cleaned) return compactText(cleaned, 180);
+  }
+  return "";
+}
+
 export function extractChatOutline(messages: readonly ChatMessageDto[]): ChatOutlineItem[] {
-  const items: ChatOutlineItem[] = [];
+  const rawTurns: Array<{
+    turn: number;
+    messageIndex: number;
+    fullText: string;
+    displayText: string;
+    timestamp: string | null;
+  }> = [];
   let turn = 0;
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
@@ -67,29 +180,76 @@ export function extractChatOutline(messages: readonly ChatMessageDto[]): ChatOut
       .filter((b) => b.kind === "text")
       .map((b) => cleanUserTurnText(b.text))
       .filter(Boolean)
-      .join(" ")
+      .join("\n")
       .trim();
     if (!text) continue;
     turn += 1;
-    items.push({
+    rawTurns.push({
       turn,
       messageIndex: i,
-      label: compactTitle(text),
       fullText: text,
+      displayText: formatUserTurnPreview(text),
       timestamp: m.timestamp ?? null,
     });
   }
-  return items;
+
+  return rawTurns.map((entry, idx) => {
+    const nextStart = idx + 1 < rawTurns.length ? rawTurns[idx + 1]!.messageIndex : messages.length;
+    const endMessageIndex = Math.max(entry.messageIndex, nextStart - 1);
+    const replyPreview = extractTurnReplyPreview(messages, entry.messageIndex + 1, endMessageIndex);
+    let timestamp = entry.timestamp;
+    if (!timestamp) {
+      for (let i = entry.messageIndex + 1; i <= endMessageIndex; i++) {
+        if (messages[i]?.timestamp) {
+          timestamp = messages[i]!.timestamp;
+          break;
+        }
+      }
+    }
+    return {
+      turn: entry.turn,
+      messageIndex: entry.messageIndex,
+      endMessageIndex,
+      label: compactText(entry.displayText, 42),
+      promptPreview: compactText(entry.displayText, 120),
+      fullText: entry.fullText,
+      replyPreview,
+      timestamp,
+    };
+  });
 }
 
-export interface OutlineTick {
-  /** 刻度覆盖的起始提问项（点击该刻度时跳到此处） */
-  item: ChatOutlineItem;
-  /** 覆盖区间内包含当前激活轮次时高亮该刻度 */
-  active: boolean;
+/** 将消息下标映射到所属提问轮次的数组索引（读到某轮 AI 长回复时仍归属该轮） */
+export function findOutlineTurnIndex(
+  items: readonly ChatOutlineItem[],
+  messageIndex: number,
+): number {
+  if (items.length === 0) return -1;
+  if (messageIndex < 0) return items.length - 1;
+  let found = 0;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i]!.messageIndex <= messageIndex) found = i;
+    else break;
+  }
+  return found;
 }
 
-/** 将长对话提问列表均匀抽样到最多 maxTicks 根右缘刻度，首尾必保留 */
+/** 按聊天滚动区可用高度动态决定刻度上限与每格行高：优先每轮一格，超长再平滑抽样 */
+export function computeOutlineTickLayout(
+  itemCount: number,
+  viewportHeight: number,
+): { maxTicks: number; rowHeightPx: number } {
+  const safeHeight = viewportHeight > 0 ? viewportHeight : 600;
+  const railBudget = Math.max(120, Math.min(440, Math.floor(safeHeight * 0.62)));
+  const minRowPx = 6;
+  const idealRowPx = 10;
+  const maxTicks = Math.max(12, Math.min(64, Math.floor(railBudget / minRowPx)));
+  const shown = Math.max(1, Math.min(itemCount, maxTicks));
+  const rowHeightPx = Math.max(minRowPx, Math.min(idealRowPx, Math.floor(railBudget / shown)));
+  return { maxTicks, rowHeightPx };
+}
+
+/** 将长对话提问列表映射到最多 maxTicks 根刻度，首尾必保留，且完整保留每格覆盖区间 */
 export function sampleOutlineTicks(
   items: readonly ChatOutlineItem[],
   activeMessageIndex: number,
@@ -97,13 +257,15 @@ export function sampleOutlineTicks(
 ): OutlineTick[] {
   if (items.length === 0) return [];
   const cap = Math.max(2, maxTicks);
-  const activePos =
-    activeMessageIndex >= 0
-      ? items.findIndex((it) => it.messageIndex === activeMessageIndex)
-      : items.length - 1;
+  const activePos = findOutlineTurnIndex(items, activeMessageIndex);
 
   if (items.length <= cap) {
-    return items.map((item, idx) => ({ item, active: idx === activePos }));
+    return items.map((item, idx) => ({
+      item,
+      startTurn: item.turn,
+      endTurn: item.turn,
+      active: idx === activePos,
+    }));
   }
 
   const ticks: OutlineTick[] = [];
@@ -112,7 +274,82 @@ export function sampleOutlineTicks(
     const end = Math.max(start + 1, Math.floor(((i + 1) * items.length) / cap));
     const pick = i === cap - 1 ? items.length - 1 : start;
     const active = activePos >= start && activePos < end;
-    ticks.push({ item: items[pick]!, active });
+    ticks.push({
+      item: items[pick]!,
+      startTurn: items[start]!.turn,
+      endTurn: items[end - 1]!.turn,
+      active,
+    });
   }
   return ticks;
+}
+
+/** 根据当前滚动位置与已挂载消息坐标，算出正在阅读的提问消息下标 */
+export function pickVisibleOutlineMessageIndex(
+  items: readonly ChatOutlineItem[],
+  probes: readonly OutlineMessageProbe[],
+  viewport: {
+    scrollTop: number;
+    scrollHeight: number;
+    clientHeight: number;
+  },
+): number {
+  if (items.length === 0) return -1;
+  // 整段不足一屏或已贴底：归末轮
+  if (viewport.scrollHeight - viewport.clientHeight <= 24) {
+    return items[items.length - 1]!.messageIndex;
+  }
+  if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 16) {
+    return items[items.length - 1]!.messageIndex;
+  }
+  if (viewport.scrollTop <= 8) {
+    return items[0]!.messageIndex;
+  }
+  if (probes.length === 0) return items[items.length - 1]!.messageIndex;
+
+  const anchorY = Math.min(140, Math.max(40, viewport.clientHeight * 0.28));
+  let candidateMsgIndex = -1;
+  for (const probe of probes) {
+    if (probe.top <= anchorY) {
+      candidateMsgIndex = probe.messageIndex;
+    } else {
+      break;
+    }
+  }
+  if (candidateMsgIndex < 0) {
+    const firstVisible = probes.find((probe) => probe.bottom > 0) ?? probes[0]!;
+    candidateMsgIndex = firstVisible.messageIndex;
+  }
+  const turnIdx = findOutlineTurnIndex(items, candidateMsgIndex);
+  return turnIdx >= 0 ? items[turnIdx]!.messageIndex : items[items.length - 1]!.messageIndex;
+}
+
+/** 计算悬停单卡相对刻度轨容器顶部的 top（像素），让卡片跟随当前格并夹在聊天可视区内 */
+export function computePreviewCardTop(opts: {
+  tickIndex: number;
+  rowHeightPx: number;
+  railPaddingY: number;
+  railTopInViewport: number;
+  viewportHeight: number;
+  cardHeight: number;
+  edgeMargin?: number;
+}): number {
+  const margin = opts.edgeMargin ?? 12;
+  const tickCenterY = opts.railPaddingY + (opts.tickIndex + 0.5) * opts.rowHeightPx;
+  const desiredTop = tickCenterY - opts.cardHeight / 2;
+  if (opts.viewportHeight <= 0) return Math.round(desiredTop);
+  const minTop = margin - opts.railTopInViewport;
+  const maxTop = Math.max(minTop, opts.viewportHeight - margin - opts.cardHeight - opts.railTopInViewport);
+  return Math.round(Math.max(minTop, Math.min(maxTop, desiredTop)));
+}
+
+/** 单卡底栏绝对时间格式：`2026年12月4日 14:03`（无效或缺失返回空串） */
+export function formatOutlineTimestamp(iso: string | null): string {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const d = new Date(t);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
 }
