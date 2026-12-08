@@ -343,16 +343,6 @@ pub(crate) fn mesa_errors_read_sync(project_root: &str, limit: usize) -> Result<
     Ok(rows[rows.len().saturating_sub(limit)..].to_vec())
 }
 
-/// 最近的在后（与文件同序）
-#[tauri::command]
-pub async fn mesa_errors_read(project_root: String, limit: Option<usize>) -> Result<Vec<MesaErrorDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        mesa_errors_read_sync(&project_root, limit.unwrap_or(ERRORS_CAP))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 pub(crate) fn assistant_log_read_sync(project_root: &str) -> Result<Vec<AssistantTurnDto>, String> {
     Ok(read_jsonl(&project_dir(project_root)?.join(LOG_FILE)))
 }

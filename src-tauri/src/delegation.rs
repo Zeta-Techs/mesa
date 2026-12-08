@@ -247,14 +247,6 @@ fn check_order_no_secrets(topics: &[String], reason: &str, clues: &str, reads: &
     Ok(())
 }
 
-/// K4 撞额度恢复重开守卫（拍板第 73 条）：只有清单已显式开启、未暂停且拿得到官方明确的 `resets_at` 重置时刻才允许
-pub(crate) fn can_auto_resume_after_quota(cfg: &DelegationConfigDto, resets_at: Option<&str>) -> bool {
-    cfg.configured
-        && !cfg.paused
-        && cfg.auto_allowed.iter().any(|k| k == "quota_auto_resume")
-        && resets_at.is_some_and(|s| !s.trim().is_empty())
-}
-
 // ===== 读 / 写 `.ccode/project.toml` 中的 `[group.delegation]` =====
 
 fn project_toml_path(root: &Path) -> PathBuf {
@@ -1348,24 +1340,6 @@ pub async fn delegation_collect_outbox(
 }
 
 #[tauri::command]
-pub async fn delegation_list_pending(
-    project_root: String,
-) -> Result<Vec<PendingOrderDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(expand_tilde(project_root.trim()));
-        if !root.is_dir() {
-            return Err("项目文件夹不存在".into());
-        }
-        Ok(read_pending_orders_at(&root)
-            .into_iter()
-            .filter(|o| o.status == "pending")
-            .collect())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
 pub async fn delegation_resolve_pending(
     project_root: String,
     order_id: String,
@@ -1469,23 +1443,6 @@ pub async fn delegation_resolve_promotion(
             cfg.dismissed_promotions.push(order_kind);
         }
         write_delegation_at(&root, cfg)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn delegation_can_resume_quota(
-    project_root: String,
-    resets_at: Option<String>,
-) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(expand_tilde(project_root.trim()));
-        if !root.is_dir() {
-            return Err("项目文件夹不存在".into());
-        }
-        let cfg = read_delegation_at(&root);
-        Ok(can_auto_resume_after_quota(&cfg, resets_at.as_deref()))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1794,12 +1751,5 @@ mod tests {
         // 驳回同类单打断「连续」：清零
         reset_clean_approvals_at(root, "revise_outline").unwrap();
         assert!(compute_promotions(root, &read_delegation_at(root)).is_empty());
-
-        // K4 撞额度恢复守卫：默认关 -> false；开启但无 resets_at -> false；开启且有 resets_at -> true
-        assert!(!can_auto_resume_after_quota(&cfg, Some("2026-12-02T23:00:00Z")));
-        let mut with_k4 = cfg.clone();
-        with_k4.auto_allowed.push("quota_auto_resume".into());
-        assert!(!can_auto_resume_after_quota(&with_k4, None));
-        assert!(can_auto_resume_after_quota(&with_k4, Some("2026-12-02T23:00:00Z")));
     }
 }

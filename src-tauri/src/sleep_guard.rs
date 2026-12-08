@@ -135,7 +135,8 @@ impl Drop for SleepLease {
     }
 }
 
-pub(crate) fn is_active() -> bool {
+#[cfg(test)]
+fn is_active() -> bool {
     state().lock().unwrap_or_else(|e| e.into_inner()).active()
 }
 
@@ -152,14 +153,6 @@ pub async fn sleep_guard_set_interactive(active_runs: usize) -> Result<bool, Str
     tauri::async_runtime::spawn_blocking(move || set_interactive_runs(active_runs))
         .await
         .map_err(|e| format!("更新防睡眠状态失败: {e}"))
-}
-
-/// 查询当前防睡眠守卫是否正在生效（含后台定时/无头租约与前台运行会话）。
-#[tauri::command]
-pub async fn sleep_guard_active() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(is_active)
-        .await
-        .map_err(|e| format!("查询防睡眠状态失败: {e}"))
 }
 
 #[cfg(test)]

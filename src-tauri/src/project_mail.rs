@@ -400,29 +400,13 @@ pub async fn mail_send(to_run: String, text: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// 两段工作来回到上限停送后，人在工作台点「接着送」：从现在起重新数
+/// 两段工作来回到上限停送后，人在项目群点「接着送」：从现在起重新数
 #[tauri::command]
 pub async fn mail_release(a: String, b: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _lock = crate::storage::config_lock("project-mail")?;
         let mut state = read_state();
         state.released.insert(pair_key(&a, &b), crate::sessions::now_iso());
-        write_state(&state)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// 人撤回一条还没送的留话
-#[tauri::command]
-pub async fn mail_withdraw(id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lock = crate::storage::config_lock("project-mail")?;
-        let mut state = read_state();
-        if state.delivered.contains_key(&id) {
-            return Err("这条已经送进对话了，撤不回；要改口在那段对话里说".into());
-        }
-        state.withdrawn.insert(id, crate::sessions::now_iso());
         write_state(&state)
     })
     .await

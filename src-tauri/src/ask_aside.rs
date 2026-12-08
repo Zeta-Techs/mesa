@@ -108,8 +108,6 @@ fn default_true() -> bool {
 
 /// 支持 `ai::ai_inspect_readonly` 进程级只读无头调用的 4 家 Agent
 pub(crate) const NATIVE_INSPECT_AGENTS: &[&str] = &["claude-code", "codex", "kimi", "grok"];
-/// 工作台「问它一句」旧名单保留兼容引用
-pub(crate) const ASIDE_AGENTS: &[&str] = &["claude-code", "codex"];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1534,59 +1532,6 @@ pub async fn chat_ask_aside(
     .await
     .map_err(|e| e.to_string())?
 }
-
-/// 工作台任务面板「问它一句（不打断）」：保持原签名，内部复用同一套只读执行逻辑
-#[tauri::command]
-pub async fn run_ask_aside(
-    store: tauri::State<'_, crate::profiles::ProfileStore>,
-    run_id: String,
-    question: String,
-) -> Result<AsideAnswerDto, String> {
-    let profiles = store.list()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let trimmed: String = question.trim().chars().take(QUESTION_CAP).collect();
-        if trimmed.is_empty() {
-            return Err("先写一句要问的".to_string());
-        }
-        let run = crate::runs::run_get_sync(run_id.clone())?.ok_or("找不到这段工作的记录")?;
-        if run.closed_at.is_some() {
-            return Err("这段工作已经结束了，直接去看它的对话".into());
-        }
-        if !ASIDE_AGENTS.contains(&run.agent.as_str()) {
-            return Err("「问它一句」目前只支持 Claude Code、Codex 的工作".into());
-        }
-        let session = run
-            .session_id
-            .clone()
-            .or_else(|| crate::ai::headless_session_of(&run.id).map(|(_, s)| s))
-            .ok_or("还没认出这段工作的对话记录：等它说过一句再问")?;
-        execute_aside(
-            profiles,
-            ChatAskAsideReq {
-                agent: run.agent,
-                session_id: Some(session),
-                file_path: None,
-                profile_id: run.profile_id,
-                model: None,
-                override_profile_id: None,
-                override_model: None,
-                effort: None,
-                cwd: Some(run.isolation_path),
-                question: trimmed,
-                history: Vec::new(),
-                fallback_transcript: None,
-                stream_id: None,
-                include_parent_context: true,
-            },
-            None,
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[allow(dead_code)]
-fn _path_unused_check(_: &Path) {}
 
 #[cfg(test)]
 mod tests {

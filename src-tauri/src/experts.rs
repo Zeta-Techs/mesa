@@ -1013,57 +1013,6 @@ pub(crate) fn resolve_specialist_task_at(
     Ok(target)
 }
 
-/// §26.6 无人值守槽位合规提示（只提示，不拦截）：判断某条连接是否属于官方订阅登录或编程套餐 URL
-pub(crate) fn unattended_compliance_hint_for_profile(profile: &crate::profiles::Profile) -> Option<String> {
-    if profile.account_type == crate::profiles::AccountType::Official {
-        return Some(
-            "这一格会在你不在时自动跑。订阅账号按条款面向个人正常使用，跑得多时建议换成按量计费的标准 API Key 连接。"
-                .into(),
-        );
-    }
-    if let Some(url) = profile.base_url.as_deref() {
-        if crate::subscription_quota::is_coding_plan_url(url) {
-            return Some(
-                "这一格会在你不在时自动跑。编程套餐的密钥按条款只许在指定工具里交互使用，建议换成按量计费的标准 API Key 连接。"
-                    .into(),
-            );
-        }
-    }
-    None
-}
-
-#[tauri::command]
-pub async fn specialist_tasks_list(project_root: String) -> Result<Vec<SpecialistTaskDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(expand_tilde(project_root.trim()));
-        if !root.is_dir() {
-            return Err("项目文件夹不存在".into());
-        }
-        Ok(list_specialist_tasks_at(&root))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn specialist_task_dispatch(
-    project_root: String,
-    owner_slot: String,
-    title: String,
-    instructions: String,
-    deliver: Option<String>,
-) -> Result<SpecialistTaskDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(expand_tilde(project_root.trim()));
-        if !root.is_dir() {
-            return Err("项目文件夹不存在".into());
-        }
-        dispatch_specialist_task_at(&root, &owner_slot, title, instructions, deliver)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 #[tauri::command]
 pub async fn specialist_task_resolve(
     project_root: String,
@@ -1111,21 +1060,6 @@ pub async fn specialist_task_record_launch(
             return Err("项目文件夹不存在".into());
         }
         record_specialist_launch_at(&root, &task_id, goal_task_id, error)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn unattended_slot_compliance_hint(profile_id: String) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let profiles = crate::profiles::ProfileStore::existing()
-            .and_then(|s| s.list().ok())
-            .unwrap_or_default();
-        Ok(profiles
-            .iter()
-            .find(|p| p.id == profile_id)
-            .and_then(unattended_compliance_hint_for_profile))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1362,31 +1296,5 @@ developer_instructions = "指出混杂偏倚与盲法缺失。"
         assert_eq!(inbox[0].kind, "schedule");
         assert!(inbox[0].summary.contains("命中 5 篇"));
 
-        // 4) §26.6 无人值守合规提示（订阅登录 vs 编程套餐 vs 标准 API）
-        let mk = |acct: Option<&str>, url: Option<&str>| -> crate::profiles::Profile {
-            serde_json::from_value(serde_json::json!({
-                "id": "p1",
-                "agent": "claude-code",
-                "name": "test",
-                "models": ["m"],
-                "hasKey": true,
-                "accountType": acct,
-                "baseUrl": url
-            }))
-            .unwrap()
-        };
-        assert!(
-            unattended_compliance_hint_for_profile(&mk(Some("official"), None))
-                .unwrap()
-                .contains("订阅账号")
-        );
-        assert!(
-            unattended_compliance_hint_for_profile(&mk(Some("api"), Some("https://open.bigmodel.cn/api/coding/paas/v4")))
-                .unwrap()
-                .contains("编程套餐")
-        );
-        assert!(
-            unattended_compliance_hint_for_profile(&mk(Some("api"), Some("https://api.anthropic.com"))).is_none()
-        );
     }
 }

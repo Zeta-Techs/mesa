@@ -3198,7 +3198,6 @@ mod tests {
                 "ask_aside.rs",
                 include_str!("ask_aside.rs"),
                 &[
-                    "run_ask_aside",
                     "chat_ask_aside",
                     "aside_threads_load",
                     "aside_threads_save",

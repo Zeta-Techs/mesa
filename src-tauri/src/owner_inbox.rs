@@ -1056,28 +1056,6 @@ pub async fn owner_self_check_eval(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub async fn owner_fact_stats(
-    project_root: String,
-    step_name: String,
-) -> Result<OwnerFactStatsDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(expand_tilde(project_root.trim()));
-        if !root.is_dir() {
-            return Err("项目文件夹不存在".into());
-        }
-        let cfg = read_config_at(&root).config;
-        let step = cfg
-            .steps
-            .iter()
-            .find(|s| s.name == step_name || s.workspace_name == step_name)
-            .ok_or_else(|| format!("找不到步骤：{step_name}"))?;
-        Ok(compute_owner_fact_stats_at(&root, step, 0))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
