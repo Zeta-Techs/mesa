@@ -23,6 +23,7 @@ const bundle = await build({
         OwnerHandbackCard,
       } from './src/components/OwnerDmCards';
       export { default as OwnerStationPane } from './src/components/OwnerStationPane';
+      export { default as OwnerLiveRunCard } from './src/components/OwnerLiveRunCard';
       export { default as ProjectSurfaceTabs } from './src/components/ProjectSurfaceTabs';
     `,
     resolveDir: process.cwd(),
@@ -78,7 +79,12 @@ function loadMod() {
 
 async function withDom(
   invokeImpl: (cmd: string, args?: any) => Promise<any>,
-  run: (ctx: { doc: Document; rootEl: HTMLElement; mod: Record<string, any> }) => Promise<void>,
+  run: (ctx: {
+    doc: Document;
+    rootEl: HTMLElement;
+    mod: Record<string, any>;
+    emit: (event: string, payload: unknown) => void;
+  }) => Promise<void>,
 ) {
   const dom = new JSDOM('<div id="root"></div>', {
     url: "http://localhost/",
@@ -100,16 +106,62 @@ async function withDom(
     restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   }
+  let nextCbId = 1;
+  const callbacks = new Map<number, (payload: any) => void>();
+  const listeners = new Map<string, Array<(payload: any) => void>>();
+  const eventById = new Map<number, { event: string; fn: (payload: any) => void }>();
   Object.assign(dom.window, {
+    __TAURI_EVENT_PLUGIN_INTERNALS__: {
+      unregisterListener: (_event: string, eventId: number) => {
+        const rec = eventById.get(eventId);
+        if (rec) {
+          listeners.set(rec.event, (listeners.get(rec.event) ?? []).filter((f) => f !== rec.fn));
+          eventById.delete(eventId);
+        }
+      },
+    },
     __TAURI_INTERNALS__: {
-      invoke: invokeImpl,
-      transformCallback: () => 1,
+      transformCallback: (fn: (payload: any) => void) => {
+        const id = nextCbId++;
+        callbacks.set(id, fn);
+        return id;
+      },
+      unregisterCallback: (id: number) => {
+        callbacks.delete(id);
+      },
+      invoke: async (cmd: string, args?: any) => {
+        if (cmd === "plugin:event|listen") {
+          const fn = callbacks.get(args.handler);
+          const eid = nextCbId++;
+          if (fn) {
+            const list = listeners.get(args.event) ?? [];
+            list.push(fn);
+            listeners.set(args.event, list);
+            eventById.set(eid, { event: args.event, fn });
+          }
+          return eid;
+        }
+        if (cmd === "plugin:event|unlisten") {
+          const rec = eventById.get(args.eventId);
+          if (rec) {
+            listeners.set(rec.event, (listeners.get(rec.event) ?? []).filter((f) => f !== rec.fn));
+            eventById.delete(args.eventId);
+          }
+          return null;
+        }
+        return invokeImpl(cmd, args);
+      },
     },
   });
+  const emit = (event: string, payload: unknown) => {
+    for (const fn of listeners.get(event) ?? []) {
+      fn({ event, id: 1, payload });
+    }
+  };
   const mod = loadMod();
   const rootEl = dom.window.document.getElementById("root")!;
   try {
-    await run({ doc: dom.window.document, rootEl, mod });
+    await run({ doc: dom.window.document, rootEl, mod, emit });
   } finally {
     for (const [key, desc] of restore) {
       if (desc) Object.defineProperty(globalThis, key, desc);
@@ -695,4 +747,155 @@ test("OwnerDraftPlanCard：展示决策建议与方案要点，支持一键写�
 
     await act(async () => root.unmount());
   });
+});
+
+test("OwnerLiveRunCard：私聊原地展示计划、工具流、流式正文，支持原地审批与完工回调", async () => {
+  const replies: any[] = [];
+  let finishedCount = 0;
+  let openFullCount = 0;
+  const initialSnap = {
+    tabId: "tab-live-1",
+    agent: "claude-code",
+    kind: "claude-native",
+    connection: "connected",
+    sessionId: "sess-1",
+    transcriptPath: null,
+    sessionSeq: 1,
+    sessionSource: null,
+    turn: {
+      seq: 1,
+      status: "awaiting_approval",
+      stopReason: null,
+      startedAt: 1000,
+      endedAt: null,
+    },
+    approval: {
+      requestId: "req-42",
+      replyable: true,
+      toolName: "Bash",
+      kind: "execute",
+      command: "python scripts/fetch.py --limit 20",
+      path: null,
+      oldText: null,
+      newText: null,
+      diff: null,
+      detail: null,
+      alwaysLabel: "本会话都允许",
+    },
+    liveText: "正在按任务书筛查 **近 5 年** 过渡金属硼化物文献。",
+    notice: null,
+    plan: [
+      { text: "读取 TASK.md", status: "completed" },
+      { text: "执行文献检索脚本", status: "in_progress" },
+    ],
+    usage: { used: 18500, size: 200000 },
+    liveTools: [
+      {
+        callId: "c1",
+        name: "Read",
+        input: JSON.stringify({ file_path: "/proj/TASK.md" }),
+        status: "completed",
+        startedAt: 1001,
+        endedAt: 1002,
+      },
+      {
+        callId: "c2",
+        name: "Bash",
+        input: JSON.stringify({ command: "python scripts/fetch.py --limit 20" }),
+        status: "running",
+        outputTail: "fetching 12/20 papers...",
+        startedAt: 1003,
+      },
+    ],
+    activity: null,
+    thinking: null,
+  };
+
+  await withDom(
+    async (cmd, args) => {
+      if (cmd === "chat_channel_snapshot") return initialSnap;
+      if (cmd === "chat_channel_reply") {
+        replies.push(args);
+        return null;
+      }
+      return null;
+    },
+    async ({ doc, rootEl, mod, emit }) => {
+      const { createElement, act, createRoot, OwnerLiveRunCard } = mod;
+      const root = createRoot(rootEl);
+
+      await act(async () => {
+        root.render(
+          createElement(OwnerLiveRunCard, {
+            tabId: "tab-live-1",
+            memberShortName: "检索",
+            memberState: "confirm",
+            helpOpen: 0,
+            agentId: "claude-code",
+            model: "claude-sonnet-4-6",
+            workRoot: "/proj",
+            blocker: null,
+            stopping: false,
+            onOpenFullChat: () => {
+              openFullCount += 1;
+            },
+            onStop: () => {},
+            onTurnFinished: () => {
+              finishedCount += 1;
+            },
+          }),
+        );
+      });
+
+      const text = doc.body.textContent ?? "";
+      assert.ok(text.includes("执行计划"), "应展示实时执行计划");
+      assert.ok(text.includes("1/2"), "应展示计划完成计数");
+      assert.ok(text.includes("python scripts/fetch.py --limit 20"), "应展示待审批命令");
+      assert.ok(text.includes("近 5 年"), "应展示流式正文");
+      assert.ok(text.includes("19k / 200k"), "应展示实时上下文用量");
+
+      // 原地点击「允许」按钮
+      const allowBtn = Array.from(doc.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "允许",
+      );
+      assert.ok(allowBtn, "可原地答复的审批必须渲染允许按钮");
+      await act(async () => allowBtn.click());
+      assert.deepEqual(replies, [
+        {
+          tabId: "tab-live-1",
+          requestId: "req-42",
+          decision: "allow",
+          answers: null,
+          message: null,
+        },
+      ]);
+      assert.ok((doc.body.textContent ?? "").includes("已允许这一次"), "点击后应立即显示回执");
+
+      // 点「在完整对话页打开」应触发回调
+      const fullBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("在完整对话页打开"),
+      );
+      assert.ok(fullBtn);
+      await act(async () => fullBtn.click());
+      assert.equal(openFullCount, 1);
+
+      // 实时通道推送回合结束 → 应触发一次 onTurnFinished 刷新时间线
+      await act(async () => {
+        emit("chat-channel-tab-live-1", {
+          ...initialSnap,
+          approval: null,
+          turn: {
+            seq: 1,
+            status: "completed",
+            stopReason: "end_turn",
+            startedAt: 1000,
+            endedAt: 2000,
+          },
+        });
+      });
+      assert.equal(finishedCount, 1);
+
+      await act(async () => root.unmount());
+    },
+  );
 });

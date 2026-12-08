@@ -41,7 +41,6 @@ import {
   applyPlanToTaskDraft,
   buildDecidedSummary,
   buildDmTimelineSections,
-  buildOwnerAsideFallbackTranscript,
   buildStepDiscussOpeningQuestion,
   cleanRunReplyBody,
   consecutiveAdvisorTurns,
@@ -134,6 +133,7 @@ import {
   OwnerTaskBookCard,
 } from "./OwnerDmCards";
 import OwnerStationPane, { type OwnerRightTab } from "./OwnerStationPane";
+import OwnerLiveRunCard from "./OwnerLiveRunCard";
 import KickoffConfirmDialog from "./KickoffConfirmDialog";
 import ConsultStartDialog from "./ConsultStartDialog";
 import RunCaret from "./RunCaret";
@@ -146,13 +146,22 @@ import {
   secondaryActionClass,
 } from "./PageFrame";
 
-interface AsideAnswerDto {
+interface OwnerDmChatResDto {
   text: string;
   how: string;
   costUsd?: number | null;
   responderAgent?: string | null;
   responderProfile?: string | null;
   responderModel?: string | null;
+  proposals?: {
+    draftPlan?: {
+      summary: string;
+      decisions: Array<{ q: string; answer: string }>;
+      additions: string;
+    } | null;
+    kickoffReady?: { summary: string } | null;
+    proposedTask?: { title: string; task: string; doneCriteria: string } | null;
+  } | null;
 }
 
 interface TaskDraftDto {
@@ -219,6 +228,7 @@ export default function OwnerDmView({
     : project;
 
   const profiles = useAppStore((s) => s.profiles);
+  const gateways = useAppStore((s) => s.gateways);
   const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
   const hiddenProfiles = useAppStore(selectHiddenProfiles);
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
@@ -426,8 +436,9 @@ export default function OwnerDmView({
       "discuss",
       projectDefaultLaunch,
       effectiveProject.defaultPresets,
+      gateways,
     );
-  }, [member, profiles, effectiveProject, projectDefaultLaunch]);
+  }, [member, profiles, gateways, effectiveProject, projectDefaultLaunch]);
 
   const activeDiscussLaunch: ResolvedTaskBindingLaunch | null = memberDiscussResolved.launch;
   const discussSlotKey = member ? memberTaskSlotKey(member.name, "discuss") : "";
@@ -562,12 +573,12 @@ export default function OwnerDmView({
     void loadAll();
   }, [refreshToken, localTick, loadAll]);
 
-  // 订阅 chat_ask_aside 流式增量事件（含正文与只读步骤）
+  // 订阅 owner_dm_chat 流式增量事件（含正文与只读步骤）
   useEffect(() => {
     if (!streamId) return;
     let active = true;
     const unlistenPromise = listen<{ text?: string; chunk?: string; delta?: string; step?: string }>(
-      `aside-stream-${streamId}`,
+      `owner-dm-stream-${streamId}`,
       (ev) => {
         if (!active) return;
         const payload = ev.payload;
@@ -597,7 +608,6 @@ export default function OwnerDmView({
     );
   }
 
-  const isRunning = member.state === "working" || member.state === "confirm";
   const liveRunInput = useMemo(() => {
     if (member.liveTabId) {
       const hit = terminalRunInputs.find((r) => r.tabId === member.liveTabId);
@@ -610,6 +620,11 @@ export default function OwnerDmView({
       ) ?? null
     );
   }, [member.liveTabId, terminalRunInputs, workspace]);
+  const liveTabId = liveRunInput?.tabId ?? member.liveTabId ?? null;
+  const isRunning =
+    member.state === "working" ||
+    member.state === "confirm" ||
+    Boolean(liveRunInput?.running);
   const draftText = draft?.text ?? "";
   const draftRelPath = draft?.relPath ?? `.ccode/drafts/${member.workspaceName}.md`;
   const decidedSummary = useMemo(
@@ -853,7 +868,7 @@ export default function OwnerDmView({
     setPendingTerminal({ ...req, ownerReturn, ...(stay ? { background: true } : {}) });
     if (stay) {
       toast(
-        `已启动「${member.shortName}」，可留在私聊看进度，随时点「全屏看终端」切过去`,
+        `已启动「${member.shortName}」，实时进展与审批会直接显示在私聊里，也可随时点「在完整对话页打开」`,
         "info",
       );
     } else {
@@ -1235,6 +1250,7 @@ export default function OwnerDmView({
     if (workspace) {
       await openStepTerminal(workspace, prompt, {
         autoStart: true,
+        stayInDm: true,
         launch: memberWorkResolved.launch
           ? {
               agentId: memberWorkResolved.launch.agentId,
@@ -1276,54 +1292,42 @@ export default function OwnerDmView({
           "consult",
           projectDefaultLaunch,
           effectiveProject.defaultPresets,
+          gateways,
         ).launch
       : activeDiscussLaunch;
 
     const latestRun = dm && dm.runs.length > 0 ? dm.runs[dm.runs.length - 1] : undefined;
     const agent = targetLaunch?.agentId ?? latestRun?.agent ?? "claude-code";
-    const history = (dm?.entries ?? [])
-      .filter((e) => (e.kind === "qa" || e.kind === "advisor") && e.question && e.text)
-      .slice(-6)
-      .map((e) => ({ question: e.question!, answer: e.text }));
-    const fallbackTranscript = buildOwnerAsideFallbackTranscript({
-      step,
-      cfg,
-      draftText,
-      recentEntries: dm?.entries ?? [],
-    });
-
-    const finalQuestion = isAdvisor
-      ? `（你是「${targetMember.name}」负责人，现在被临时拉进「${member.name}」的私聊里，以只读身份给一句参考意见，不动文件。）\n${question}`
-      : question;
 
     try {
-      const answer = await invoke<AsideAnswerDto>("chat_ask_aside", {
+      const answer = await invoke<OwnerDmChatResDto>("owner_dm_chat", {
         req: {
-          agent,
-          sessionId: !isAdvisor ? latestRun?.sessionId ?? null : null,
-          filePath: !isAdvisor ? latestRun?.sessionFilePath ?? null : null,
+          projectRoot: project.path,
+          stepName: member.name,
+          question,
+          advisorStepName: isAdvisor ? targetMember.name : null,
           profileId: targetLaunch?.profileId ?? null,
           model: targetLaunch?.model || null,
-          overrideProfileId: targetLaunch?.profileId ?? null,
-          overrideModel: targetLaunch?.model || null,
           effort: targetLaunch?.effort ?? null,
-          cwd: effectiveWorkRoot,
-          question: finalQuestion,
-          history,
-          fallbackTranscript,
           streamId: sid,
         },
       });
       const respAgent = answer.responderAgent
-        ? AGENTS.find((a) => a.id === answer.responderAgent)?.label ?? answer.responderAgent
+        ? answer.responderAgent === "direct-api"
+          ? answer.responderProfile || "直连网关"
+          : (AGENTS.find((a) => a.id === answer.responderAgent)?.label ?? answer.responderAgent)
         : AGENTS.find((a) => a.id === agent)?.label ?? agent;
       const modelLabel = answer.responderModel
         ? `${respAgent} · ${answer.responderModel}`
         : respAgent;
 
-      const parsedReply = isAdvisor
+      const parsedFallback = isAdvisor
         ? { cleanText: answer.text, kickoffReady: null, proposedTask: null, draftPlan: null }
         : parseOwnerAsideReply(answer.text);
+      const draftPlan = answer.proposals?.draftPlan ?? parsedFallback.draftPlan;
+      const kickoffReady = answer.proposals?.kickoffReady ?? parsedFallback.kickoffReady;
+      const proposedTask = answer.proposals?.proposedTask ?? parsedFallback.proposedTask;
+      const cleanText = parsedFallback.cleanText;
 
       const entryInput: OwnerDmEntryInput = {
         kind: isAdvisor ? "advisor" : "qa",
@@ -1332,15 +1336,15 @@ export default function OwnerDmView({
         modelLabel,
         how: answer.how,
         question,
-        text: parsedReply.cleanText,
+        text: cleanText,
       };
       await invoke<OwnerDmEntryDto>("owner_dm_append", {
         projectRoot: project.path,
         stepName: member.name,
         entry: entryInput,
       });
-      // 若只读回答附带了结构化方案/开工/提议任务标记，顺手落成一张可一键确认的执行卡
-      if (parsedReply.draftPlan) {
+      // 若回答带出结构化方案/开工/提议任务（优先工具直出，兼容非直连标记回落），落成可一键确认的执行卡
+      if (draftPlan) {
         await invoke<OwnerDmEntryDto>("owner_dm_append", {
           projectRoot: project.path,
           stepName: member.name,
@@ -1348,16 +1352,16 @@ export default function OwnerDmView({
             kind: "draft_plan",
             actorName: targetMember.shortName,
             actorAvatar: targetMember.avatar,
-            text: parsedReply.draftPlan.summary,
+            text: draftPlan.summary,
             cardStatus: "pending",
             payload: {
-              decisions: parsedReply.draftPlan.decisions,
-              additions: parsedReply.draftPlan.additions,
+              decisions: draftPlan.decisions,
+              additions: draftPlan.additions,
             },
           },
         }).catch(() => {});
       }
-      if (parsedReply.kickoffReady && !workspace) {
+      if (kickoffReady && !workspace) {
         await invoke<OwnerDmEntryDto>("owner_dm_append", {
           projectRoot: project.path,
           stepName: member.name,
@@ -1365,12 +1369,12 @@ export default function OwnerDmView({
             kind: "kickoff_ready",
             actorName: targetMember.shortName,
             actorAvatar: targetMember.avatar,
-            text: parsedReply.kickoffReady.summary,
+            text: kickoffReady.summary,
             cardStatus: "pending",
           },
         }).catch(() => {});
       }
-      if (parsedReply.proposedTask) {
+      if (proposedTask) {
         await invoke<OwnerDmEntryDto>("owner_dm_append", {
           projectRoot: project.path,
           stepName: member.name,
@@ -1378,12 +1382,12 @@ export default function OwnerDmView({
             kind: "propose_task",
             actorName: targetMember.shortName,
             actorAvatar: targetMember.avatar,
-            text: parsedReply.proposedTask.task,
+            text: proposedTask.task,
             cardStatus: "pending",
             payload: {
-              title: parsedReply.proposedTask.title,
-              task: parsedReply.proposedTask.task,
-              doneCriteria: parsedReply.proposedTask.doneCriteria,
+              title: proposedTask.title,
+              task: proposedTask.task,
+              doneCriteria: proposedTask.doneCriteria,
             },
           },
         }).catch(() => {});
@@ -1394,7 +1398,7 @@ export default function OwnerDmView({
       }, 40);
     } catch (reason) {
       const msg = String(reason);
-      if (!msg.includes("ASIDE_CANCELLED")) {
+      if (!msg.includes("OWNER_DM_CANCELLED") && !msg.includes("ASIDE_CANCELLED")) {
         toast(`只读提问失败：${msg}`, "error");
       }
     } finally {
@@ -1457,9 +1461,9 @@ export default function OwnerDmView({
           return;
         }
       }
-      const targetRunId = workspace
-        ? runIdForPath(terminalRunInputs, workspace.worktreePath, IS_WINDOWS)
-        : null;
+      const targetRunId =
+        liveRunInput?.runId ??
+        (workspace ? runIdForPath(terminalRunInputs, workspace.worktreePath, IS_WINDOWS) : null);
       if (targetRunId) {
         try {
           await invoke("mail_send", {
@@ -1484,6 +1488,32 @@ export default function OwnerDmView({
           return;
         }
       }
+      if (liveTabId) {
+        try {
+          await invoke("chat_channel_send", {
+            tabId: liveTabId,
+            text: raw,
+          });
+          await invoke("owner_dm_append", {
+            projectRoot: project.path,
+            stepName: member.name,
+            entry: {
+              kind: "system",
+              actorName: "你",
+              text: `已插一句发给正在干活的「${member.shortName}」：${raw}`,
+            },
+          });
+          setInputText("");
+          setLocalTick((n) => n + 1);
+          toast("已发给正在干活的负责人", "success");
+          return;
+        } catch (reason) {
+          toast(`当前轮暂时无法直接插话：${String(reason)}，可切「排到下一轮」`, "error");
+          return;
+        }
+      }
+      toast("还没连上正在运行的会话，可改用「排到下一轮」或「只问不派」", "info");
+      return;
     }
 
     if (parsed.kind === "mention") {
@@ -1503,7 +1533,7 @@ export default function OwnerDmView({
   async function handleCancelAsk() {
     const q = streamingQuestion;
     if (streamId) {
-      await invoke("chat_ask_aside_cancel", { streamId }).catch(() => {});
+      await invoke("owner_dm_cancel", { streamId }).catch(() => {});
     }
     if (!inputText.trim() && q) {
       setInputText(q);
@@ -1770,6 +1800,7 @@ export default function OwnerDmView({
         }),
         memberWorkResolved.launch,
         ownerReturn,
+        { background: true },
       );
       await recordRound(project.path, ws, step.name, "followup");
       onRefreshProject();
@@ -1817,6 +1848,7 @@ export default function OwnerDmView({
         commentsPrompt(got.relPath, got.count, `${d.getMonth() + 1}-${d.getDate()}`),
         memberWorkResolved.launch,
         ownerReturn,
+        { background: true },
       );
       await recordRound(project.path, ws, step.name, "comments");
       onRefreshProject();
@@ -1860,8 +1892,8 @@ export default function OwnerDmView({
   }
 
   function handleOpenTerminalDirect() {
-    if (member.liveTabId) {
-      focusTab(member.liveTabId);
+    if (liveTabId) {
+      focusTab(liveTabId);
       setPage("terminal");
       return;
     }
@@ -2659,90 +2691,38 @@ export default function OwnerDmView({
                 </div>
               )}
 
-              {/* 运行中实时状态卡：留在私聊原地看进度、点信任/回答/全屏看终端或真正停下 */}
+              {/* 运行中实时干活流卡：留在私聊原地看工具进展、流式正文、审批按钮或切完整对话 */}
               {isRunning && (
-                <section
-                  aria-label="当前运行状态"
-                  className={`ccode-well rounded-xl border px-3.5 py-3 text-xs ${
-                    member.state === "confirm" || liveRunInput?.blocker
-                      ? "border-warn-text/35"
-                      : "border-cta-bd/30"
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <MesaStatusLead
-                        text={
-                          member.state === "confirm" || liveRunInput?.blocker
-                            ? `${member.shortName} 正在等你确认`
-                            : `${member.shortName} 正在后台干活…`
-                        }
-                        motion={member.state === "confirm" ? "read" : "write"}
-                        sweep={member.state !== "confirm"}
-                      />
-                      {liveRunInput?.agentId && (
-                        <span className="shrink-0 rounded bg-inset px-1.5 py-px text-micro text-l4">
-                          {AGENTS.find((a) => a.id === liveRunInput.agentId)?.label ?? liveRunInput.agentId}
-                          {liveRunInput.model ? ` · ${liveRunInput.model}` : ""}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      {liveRunInput?.blocker?.kind === "trust" && liveRunInput.tabId && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            useAppStore.getState().setTrustAnswerReq({
-                              tabId: liveRunInput.tabId,
-                              accept: true,
-                              token: Date.now(),
-                            })
-                          }
-                          className={`${compactPrimaryActionClass} !h-6 !px-2 !text-micro`}
-                        >
-                          信任并继续
-                        </button>
-                      )}
-                      {member.helpOpen > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setHelpViewReq(effectiveWorkRoot)}
-                          className={`${compactPrimaryActionClass} !h-6 !px-2 !text-micro`}
-                        >
-                          去回答（{member.helpOpen}）
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleOpenTerminalDirect}
-                        className={
-                          member.state === "confirm" && liveRunInput?.blocker?.kind !== "trust"
-                            ? `${compactPrimaryActionClass} !h-6 !px-2 !text-micro`
-                            : `${secondaryActionClass} !h-6 !px-2 !text-micro`
-                        }
-                      >
-                        {member.state === "confirm" ? "去终端确认" : "全屏看终端"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={stoppingRun}
-                        onClick={() => void handleStopRunning()}
-                        className={`${ghostActionClass} !h-6 !px-2 !text-micro text-err-text hover:text-err-text`}
-                      >
-                        {stoppingRun ? "正在停下…" : "停下"}
-                      </button>
-                    </div>
-                  </div>
-                  {liveRunInput?.blocker?.text ? (
-                    <p className="mt-1.5 leading-5 text-warn-text">
-                      {liveRunInput.blocker.text}
-                    </p>
-                  ) : (
-                    <p className="mt-1.5 text-micro leading-5 text-l3">
-                      你可以留在私聊里继续发消息（下方默认「排到下一轮」，也可切「插一句」或「只问不派」）；这一轮做完后会在这里出现交差卡。
-                    </p>
-                  )}
-                </section>
+                <OwnerLiveRunCard
+                  tabId={liveTabId}
+                  memberShortName={member.shortName}
+                  memberState={member.state}
+                  helpOpen={member.helpOpen}
+                  agentId={liveRunInput?.agentId ?? memberWorkResolved.launch?.agentId ?? null}
+                  model={liveRunInput?.model ?? memberWorkResolved.launch?.model ?? null}
+                  workRoot={effectiveWorkRoot}
+                  blocker={liveRunInput?.blocker ?? null}
+                  stopping={stoppingRun}
+                  onTrustAccept={
+                    liveRunInput?.blocker?.kind === "trust" && liveRunInput.tabId
+                      ? () =>
+                          useAppStore.getState().setTrustAnswerReq({
+                            tabId: liveRunInput.tabId,
+                            accept: true,
+                            token: Date.now(),
+                          })
+                      : undefined
+                  }
+                  onOpenHelp={
+                    member.helpOpen > 0 ? () => setHelpViewReq(effectiveWorkRoot) : undefined
+                  }
+                  onOpenFullChat={handleOpenTerminalDirect}
+                  onStop={() => void handleStopRunning()}
+                  onTurnFinished={() => {
+                    setLocalTick((n) => n + 1);
+                    onRefreshProject();
+                  }}
+                />
               )}
 
               <div ref={streamEndRef} />
@@ -2860,9 +2840,9 @@ export default function OwnerDmView({
               <button
                 type="button"
                 onClick={handleOpenTerminalDirect}
-                className="text-micro text-warn-text hover:underline"
+                className="text-micro text-l3 hover:text-l1 hover:underline"
               >
-                去终端停下
+                在完整对话页打开
               </button>
             </div>
           )}
