@@ -396,6 +396,23 @@ fn prune_legacy_run_output_removes_only_output_rows_and_preserves_lifecycle() {
 }
 
 #[test]
+fn format_close_reason_redacts_collapses_truncates_and_falls_back() {
+    assert_eq!(format_close_reason("无头 Agent 执行失败", "  \n\t "), "无头 Agent 执行失败");
+    let leak = format_close_reason(
+        "失败",
+        "HTTP 401 unauthorized\nAuthorization: Bearer sk-supersecretvalue1234567890",
+    );
+    assert!(!leak.contains("sk-supersecretvalue1234567890"), "落库失败原因必须脱敏: {leak}");
+    assert!(!leak.contains('\n'), "落库失败原因应折叠为单行: {leak}");
+    assert!(leak.contains("401"), "应保留真实错误语义: {leak}");
+
+    let long_cn = "网关返回限流错误".repeat(80);
+    let truncated = format_close_reason("失败", &long_cn);
+    assert!(truncated.ends_with('…'));
+    assert_eq!(truncated.chars().count(), 321);
+}
+
+#[test]
 fn interactive_start_reclaims_zombie_starting_or_running() {
     let conn = Connection::open_in_memory().unwrap();
     ensure_schema(&conn).unwrap();

@@ -2100,12 +2100,16 @@ pub(crate) fn run_oneshot_prompt(
     } else {
         "failed"
     };
+    let close_reason = result
+        .as_ref()
+        .err()
+        .map(|e| crate::runs::format_close_reason("直连模型调用失败", e));
     let closed = crate::runs::close_run_with_result(
         &run.id,
         None,
         status,
         None,
-        result.is_err().then_some("直连模型调用失败"),
+        close_reason.as_deref(),
     );
     closed.map_err(|e| format!("模型调用已结束，但运行状态保存失败：{e}"))?;
     result

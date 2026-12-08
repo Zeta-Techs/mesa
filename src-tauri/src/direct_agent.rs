@@ -940,12 +940,16 @@ fn run_agent_loop(
     } else {
         "failed"
     };
+    let close_reason = final_res
+        .as_ref()
+        .err()
+        .map(|e| crate::runs::format_close_reason("直连只读代理执行失败", e));
     let _ = crate::runs::close_run_with_result(
         &run.id,
         None,
         status,
         None,
-        final_res.is_err().then_some("直连只读代理执行失败"),
+        close_reason.as_deref(),
     );
     final_res
 }

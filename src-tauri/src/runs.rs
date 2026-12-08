@@ -3780,6 +3780,26 @@ fn close_at(
     Ok(())
 }
 
+/// 把无头/直连执行失败的原始错误整理成适合落库与排障的摘要：
+/// 1. 强制先过脱敏（`redact_sensitive_text`），杜绝密钥/令牌落进 app.db；
+/// 2. 折叠换行与多余空白，避免单条关闭原因撑爆日志与表格；
+/// 3. 限制最多 320 个字符（超出带 `…`），空串时回落到兜底说明。
+pub(crate) fn format_close_reason(fallback: &str, err: &str) -> String {
+    const MAX_CHARS: usize = 320;
+    let redacted = crate::sessions::redact_sensitive_text(err);
+    let compact: String = redacted.split_whitespace().collect::<Vec<_>>().join(" ");
+    if compact.is_empty() {
+        return fallback.to_string();
+    }
+    let mut chars = compact.chars();
+    let head: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
 pub fn close_run_with_result(
     id: &str,
     session: Option<&str>,

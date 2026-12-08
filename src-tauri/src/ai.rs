@@ -1096,9 +1096,11 @@ fn run_capture_with(
     idle: Option<Duration>,
     run_id: Option<&str>,
     session_out: &mut Option<String>,
+    exit_code_out: &mut Option<i32>,
     on_stdout: Option<&mut dyn FnMut(&[u8])>,
 ) -> Result<String, String> {
     let captured = crate::process::capture_command_streaming(cmd, timeout, idle, 8 * 1024 * 1024, run_id, on_stdout)?;
+    *exit_code_out = captured.status.and_then(|s| s.code());
     if captured.cancelled {
         return Err("任务已取消".into());
     }
@@ -1520,6 +1522,7 @@ pub(crate) fn ai_prompt_impl_full(
         }
     };
     let mut session_id: Option<String> = None;
+    let mut exit_code: Option<i32> = None;
     let result = run_capture_with(
         Some(&profile.agent),
         host.as_deref(),
@@ -1528,6 +1531,7 @@ pub(crate) fn ai_prompt_impl_full(
         streaming.then_some(AI_TIMEOUT),
         Some(&run.id),
         &mut session_id,
+        &mut exit_code,
         Some(&mut feed),
     );
     if lock_id.is_none() {
@@ -1587,12 +1591,16 @@ pub(crate) fn ai_prompt_impl_full(
     } else {
         "failed"
     };
+    let close_reason = result
+        .as_ref()
+        .err()
+        .map(|e| crate::runs::format_close_reason("无头 Agent 执行失败", e));
     let closed = crate::runs::close_run_with_result(
         &run.id,
         None,
         status,
-        None,
-        (result.is_err()).then_some("无头 Agent 执行失败"),
+        exit_code,
+        close_reason.as_deref(),
     );
     let _ = fs::remove_dir_all(&cwd);
     closed.map_err(|e| format!("Agent 已退出，但运行状态保存失败：{e}"))?;
@@ -2051,6 +2059,7 @@ pub(crate) fn ai_inspect_readonly(
         }
     };
     let mut session_id: Option<String> = None;
+    let mut exit_code: Option<i32> = None;
     let raw_result = run_capture_with(
         Some(&profile.agent),
         host.as_deref(),
@@ -2059,6 +2068,7 @@ pub(crate) fn ai_inspect_readonly(
         streaming.then_some(INSPECT_TIMEOUT),
         Some(&run.id),
         &mut session_id,
+        &mut exit_code,
         Some(&mut feed),
     );
     drop(kimi_guard);
@@ -2102,13 +2112,23 @@ pub(crate) fn ai_inspect_readonly(
         }
         Ok(text)
     });
-    let status = if result.is_ok() { "completed" } else { "failed" };
+    let status = if result.is_ok() {
+        "completed"
+    } else if result.as_ref().err().is_some_and(|e| e.contains("已取消")) {
+        "stopped"
+    } else {
+        "failed"
+    };
+    let close_reason = result
+        .as_ref()
+        .err()
+        .map(|e| crate::runs::format_close_reason("项目助手只读查看失败", e));
     let _ = crate::runs::close_run_with_result(
         &run.id,
         None,
         status,
-        None,
-        result.is_err().then_some("项目助手只读查看失败"),
+        exit_code,
+        close_reason.as_deref(),
     );
     result
 }
@@ -3460,16 +3480,7 @@ fn ai_assistant_acp(
     drop(child_guard);
     drop(handle);
 
-    let status = if result.is_ok() { "completed" } else { "failed" };
-    let _ = crate::runs::close_run_with_result(
-        &run.id,
-        None,
-        status,
-        None,
-        result.is_err().then_some("项目助手 Agent 调用失败"),
-    );
-
-    let out = result.map_err(|e| {
+    let enriched = result.map_err(|e| {
         if e == "已取消" || e.to_lowercase().contains("session not found") {
             return e;
         }
@@ -3485,7 +3496,28 @@ fn ai_assistant_acp(
                 format!("{e}（{first}）")
             }
         }
-    })?;
+    });
+
+    let status = if enriched.is_ok() {
+        "completed"
+    } else if enriched.as_ref().err().is_some_and(|e| e.contains("已取消")) {
+        "stopped"
+    } else {
+        "failed"
+    };
+    let close_reason = enriched
+        .as_ref()
+        .err()
+        .map(|e| crate::runs::format_close_reason("项目助手 Agent 调用失败", e));
+    let _ = crate::runs::close_run_with_result(
+        &run.id,
+        None,
+        status,
+        None,
+        close_reason.as_deref(),
+    );
+
+    let out = enriched?;
 
     let today = crate::usage::today_local();
     let kimi_home = plan
@@ -3672,6 +3704,7 @@ pub(crate) fn ai_assistant_agent(
         }
     };
     let mut captured_sid: Option<String> = None;
+    let mut exit_code: Option<i32> = None;
     let raw_result = run_capture_with(
         Some(&profile.agent),
         host.as_deref(),
@@ -3680,6 +3713,7 @@ pub(crate) fn ai_assistant_agent(
         streaming.then_some(INSPECT_TIMEOUT),
         Some(&run.id),
         &mut captured_sid,
+        &mut exit_code,
         Some(&mut feed),
     );
     drop(mcp_guard);
@@ -3703,13 +3737,23 @@ pub(crate) fn ai_assistant_agent(
         let merged = extract_assistant_agent_text(&profile.agent, &raw, &parsed_text);
         Ok(if merged.is_empty() { parsed_text } else { merged })
     });
-    let status = if result.is_ok() { "completed" } else { "failed" };
+    let status = if result.is_ok() {
+        "completed"
+    } else if result.as_ref().err().is_some_and(|e| e.contains("已取消")) {
+        "stopped"
+    } else {
+        "failed"
+    };
+    let close_reason = result
+        .as_ref()
+        .err()
+        .map(|e| crate::runs::format_close_reason("项目助手 Agent 调用失败", e));
     let _ = crate::runs::close_run_with_result(
         &run.id,
         None,
         status,
-        None,
-        result.is_err().then_some("项目助手 Agent 调用失败"),
+        exit_code,
+        close_reason.as_deref(),
     );
     let text = result?;
     Ok(AssistantAgentRes {
@@ -4117,6 +4161,7 @@ pub(crate) fn run_agent_task_granted(
             }
         }
     });
+    let mut exit_code: Option<i32> = None;
     let out = run_capture_with(
         Some(&profile.agent),
         host.as_deref(),
@@ -4125,6 +4170,7 @@ pub(crate) fn run_agent_task_granted(
         None,
         Some(&run.id),
         &mut seen_session,
+        &mut exit_code,
         Some(&mut on_output),
     );
     // 会话 id 记到 Run 上（定时历史「看过程」据此打开那次后台对话）：
@@ -4155,12 +4201,19 @@ pub(crate) fn run_agent_task_granted(
     } else {
         "failed"
     };
+    let close_reason = if over_budget {
+        Some("到授权预算停下".to_string())
+    } else {
+        out.as_ref()
+            .err()
+            .map(|e| crate::runs::format_close_reason("定时/无头 Agent 执行失败", e))
+    };
     let closed = crate::runs::close_run_with_result(
         &run.id,
         session.as_deref(),
         status,
-        None,
-        if over_budget { Some("到授权预算停下") } else { (out.is_err()).then_some("定时/无头 Agent 执行失败") },
+        exit_code,
+        close_reason.as_deref(),
     );
     closed.map_err(|e| format!("Agent 已退出，但运行状态保存失败：{e}"))?;
     out.map(|text| (text, run.id))
@@ -7489,5 +7542,34 @@ mod assistant_acp_tests {
         .expect("ACP effort ok");
         assert_eq!(server.join().unwrap().as_deref(), Some("high"));
         assert!(out.text.contains("高思考档"));
+    }
+
+    #[test]
+    fn run_capture_with_records_exit_code_and_error_detail() {
+        let mut cmd = if cfg!(windows) {
+            let mut c = crate::process::background_command("cmd");
+            c.args(["/C", "echo HTTP 429 rate limited 1>&2 & exit /B 42"]);
+            c
+        } else {
+            let mut c = crate::process::background_command("/bin/sh");
+            c.args(["-c", "echo 'HTTP 429 rate limited' >&2; exit 42"]);
+            c
+        };
+        let mut sid = None;
+        let mut code = None;
+        let err = crate::ai::run_capture_with(
+            None,
+            None,
+            &mut cmd,
+            Duration::from_secs(10),
+            None,
+            None,
+            &mut sid,
+            &mut code,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(code, Some(42), "必须捕获真实退出码");
+        assert!(err.contains("429") || err.contains("限流") || err.contains("rate"), "必须保留真实报错原因: {err}");
     }
 }
