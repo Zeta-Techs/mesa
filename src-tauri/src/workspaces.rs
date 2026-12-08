@@ -1294,8 +1294,9 @@ fn archive_impl_with_guard(
         }
         return Err(format!("更新 workspaces 失败: {e}"));
     }
-    // 归档成功即流程收尾：回放期间暂缓的 PDF 资源登记（幂等 best-effort）
+    // 归档成功即流程收尾：回放期间暂缓的 PDF 资源登记（幂等 best-effort）并回收本工作区冻结快照
     crate::lit_watch::replay_pending_registrations(Path::new(&w.repo_path));
+    delivery_gc::cleanup_delivery_reviews_for(id);
     Ok(())
 }
 
@@ -1376,6 +1377,7 @@ fn delete_impl(conn: &Connection, id: &str) -> Result<(), String> {
     }
     conn.execute("DELETE FROM workspaces WHERE id=?1", params![id])
         .map_err(|e| format!("删除 workspaces 行失败: {e}"))?;
+    delivery_gc::cleanup_delivery_reviews_for(id);
     Ok(())
 }
 
@@ -4508,6 +4510,7 @@ fn freeze_deliverables_at(
 ) -> Result<DeliverableReviewDto, String> {
     let tracked = tracked_delivery_paths(worktree)?;
     let skips = read_delivery_skips(id);
+    let sibling_index = delivery_gc::SiblingSnapshotIndex::load_for(id);
     let token = uuid::Uuid::new_v4().to_string();
     let dir = delivery_review_root(id)?.join(&token);
     let result = (|| {
@@ -4559,24 +4562,27 @@ fn freeze_deliverables_at(
             }
             if file.disposition == "copy" {
                 let payload_dest = Path::new(&review.payload_dir).join(&path);
-                let (actual_size, sha) = copy_delivery_snapshot(&source, &payload_dest)?;
-                if let Some(dsha) = same_size_dest_sha {
-                    if dsha != sha {
-                        let _ = fs::remove_file(&payload_dest);
+                match sibling_index.freeze_file(
+                    &source,
+                    &payload_dest,
+                    size,
+                    same_size_dest_sha.as_deref(),
+                )? {
+                    delivery_gc::FreezeCopyOutcome::Conflict => {
                         file.disposition = "conflict".into();
                     }
-                }
-                if file.disposition == "copy" {
-                    total += actual_size;
-                    if total > 4 * 1024 * 1024 * 1024 {
-                        return Err("科研产物快照超过 4 GB，未发布新快照".into());
+                    delivery_gc::FreezeCopyOutcome::Written { size: actual_size, sha } => {
+                        total += actual_size;
+                        if total > 4 * 1024 * 1024 * 1024 {
+                            return Err("科研产物快照超过 4 GB，未发布新快照".into());
+                        }
+                        file.size = actual_size;
+                        // 人勾掉过的同一版：照旧不带回（副本照冻，改回带回不用重看）
+                        if skips.get(&path) == Some(&sha) {
+                            file.disposition = "skipped".into();
+                        }
+                        file.sha256 = Some(sha);
                     }
-                    file.size = actual_size;
-                    // 人勾掉过的同一版：照旧不带回（副本照冻，改回带回不用重看）
-                    if skips.get(&path) == Some(&sha) {
-                        file.disposition = "skipped".into();
-                    }
-                    file.sha256 = Some(sha);
                 }
             }
             review.files.push(file);
@@ -5519,6 +5525,7 @@ fn mark_archived_impl(conn: &Connection, id: &str) -> Result<(), String> {
         params![id, crate::sessions::now_iso()],
     )
     .map_err(|e| format!("标记归档失败: {e}"))?;
+    delivery_gc::cleanup_delivery_reviews_for(id);
     Ok(())
 }
 
@@ -6414,6 +6421,8 @@ pub async fn read_artifacts_manifest(repo_path: String) -> Result<Vec<ArtifactEn
     Ok(read_artifacts_manifest_impl(Path::new(&repo_path)))
 }
 
+mod delivery_gc;
+pub(crate) use delivery_gc::prune_stale_delivery_reviews_at_startup;
 pub mod doctor;
 #[cfg(test)]
 mod tests;

@@ -3179,6 +3179,22 @@ fn reopening_review_keeps_only_latest_snapshots() {
         assert!(load_delivery_review(&w.id, token).is_ok(), "最新的几份还在");
     }
     assert!(load_delivery_review(&w.id, &tokens[0]).is_err());
+
+    // 跨快照同内容文件应复用硬链接，且删除工作区后整个快照目录被回收
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let p2 = delivery_review_root(&w.id).unwrap().join(&tokens[2]).join("payload/output/draft.pdf");
+        let p4 = delivery_review_root(&w.id).unwrap().join(&tokens[4]).join("payload/output/draft.pdf");
+        let m2 = fs::symlink_metadata(&p2).unwrap();
+        let m4 = fs::symlink_metadata(&p4).unwrap();
+        assert_eq!((m2.dev(), m2.ino()), (m4.dev(), m4.ino()), "同内容快照应共享硬链接");
+        // 不得直接硬链接到工作树原件：编辑工作树原件不能污染已冻结快照
+        fs::write(wt.join("output/draft.pdf"), b"pdf-modified-later").unwrap();
+        assert_eq!(fs::read(&p4).unwrap(), b"pdf", "修改工作树原件不得污染冻结快照");
+    }
+    delete_impl(&fx.conn, &w.id).unwrap();
+    assert!(!delivery_review_root(&w.id).unwrap().exists(), "删除工作区后应回收其冻结快照目录");
 }
 
 #[test]

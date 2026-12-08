@@ -2299,6 +2299,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   file_versions.rs           # 文件版本：项目 .ccode/versions 索引与内容寻址副本，进程锁+OS锁读改写；已提交内容引用 Git blob，未提交文本/非Git文件独立留存，采纳按原提交/冻结内容记录且失败不改流程；历史按需读验收账本+Git无需跟踪或写索引，临时标识预览/比较/另存前复核归属；只读预览复制到配置 tmp、文本对照脱敏，file_version_compare 同时支持历史与磁盘现稿（有界/读后核验、图片双侧私有冻结缓存）、另存目标由Rust系统保存窗口选出（可在项目外），拒覆盖/内部目录/保护路径，删除按引用计数回收
   turn_checkpoints.rs        # 聊天回合工作区检查点（2026-11-30，异步命令 checkpoint_capture / checkpoint_list / checkpoint_preview / checkpoint_restore）：清单与非 Git blob 存 Mesa config_dir/ccode/checkpoints（每会话上限 30 条，绝不碰 CLI 会话目录与项目 .git/index / HEAD）；cwd 恰为 Git 根时用私有临时 GIT_INDEX_FILE + git write-tree / checkout-index -f --stdin -z；非 Git 目录走 SHA-256 文件快照（≤5 MB/文件、≤500 文件 / 50 MB、拒符号链接与穿越）
   workspaces.rs              # 任务工作区（§6.10）：worktree + ccode/<name> 分支 CRUD、files-to-copy、CCODE_PORT、
+                             #   子模块 delivery_gc.rs（非 Git 科研产物快照跨同工作区硬链接去重、归档/删除回收与开机孤儿清理）、
                              #   子模块 doctor.rs（项目体检：diagnose_impl 列异常、自动处理 / 一键 fix_impl / goto，命令 workspace_doctor / workspace_doctor_fix；
                              #   heal_missing_worktree：pty_spawn 前把恢复出的标签指着的、已没了的工作副本放回来）、
                              #   scenarios.rs（仅测试：乱操作 Mess × 入口的不变式测试、现状普查、真实项目整条流程干跑）；live_repo_in 主文件夹定位优先工作区记下的文件夹

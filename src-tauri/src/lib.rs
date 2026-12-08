@@ -335,6 +335,8 @@ pub fn run() {
             std::thread::spawn(agents::sweep_stale_launch_artifacts_at_startup);
             // 一次性清理旧库中已停写的 run.output 冗余行（后台不阻塞，空表零写锁秒退）
             std::thread::spawn(runs::prune_legacy_run_output_at_startup);
+            // 启动后台回收已归档/孤儿工作区遗留的验收快照并去重活跃工作区跨快照副本
+            std::thread::spawn(workspaces::prune_stale_delivery_reviews_at_startup);
             // 公共模型能力库：没下过或超过 14 天就后台下一次（失败不打扰，连接页 ⋯ 照旧能手动下）
             model_registry::spawn_auto_refresh();
             // 期刊指标表：没下过或距上次检查超 14 天有新版时后台静默同步（失败不打扰，界面照旧能手动更新或导入本地 CSV）
