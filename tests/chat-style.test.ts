@@ -125,6 +125,9 @@ test("CSS：聊天字号阶梯都从 --ccode-chat-fs 取比例，Windows 不被 
     css,
     /\.ccode-chat-column \{\s*max-width: clamp\(\s*calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* 52 \+ 1rem\),\s*48cqi,\s*calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* 68 \+ 1rem\)\s*\);/,
   );
+  // 输入框宽度过渡仅挂在开聊沉底滑动窗口内，常驻 max-width 过渡会导致系统缩放 / 全屏逐帧顿挫
+  assert.match(css, /\.ccode-composer-col\[data-sliding="1"\] \{\s*transition: max-width 260ms/);
+  assert.doesNotMatch(css, /\.ccode-composer-col \{\s*transition: max-width/);
   // 中文排版几项都在，代码里关掉自动间距
   assert.match(css, /text-autospace: normal/);
   assert.match(css, /text-wrap: pretty/);

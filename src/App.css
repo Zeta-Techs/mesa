@@ -4196,12 +4196,13 @@ select:focus-visible {
     calc(var(--ccode-chat-fs, var(--chat-base)) * 68 + 1rem)
   );
 }
-/* 输入框空态（45rem）与开聊后（栏宽）宽度不同：开聊沉底滑动时宽度跟着过渡，别在滑动起点瞬间变宽（像"放大"） */
-.ccode-composer-col {
+/* 输入框空态（45rem）与开聊后（栏宽）宽度不同：仅在开聊沉底滑动那 260ms 内开启过渡，
+   平时窗口缩放 / 进出全屏 / 拖侧栏时必须零延迟紧跟对话流，避免每帧重开过渡导致输入框顿挫缩放 */
+.ccode-composer-col[data-sliding="1"] {
   transition: max-width 260ms var(--ccode-motion-ease);
 }
 @media (prefers-reduced-motion: reduce) {
-  .ccode-composer-col {
+  .ccode-composer-col[data-sliding="1"] {
     transition: none;
   }
 }

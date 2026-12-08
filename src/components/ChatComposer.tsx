@@ -1248,6 +1248,7 @@ export default function ChatComposer({
   // 输入框照常能写；再点一次同一张或 Esc 收起
   const [viewing, setViewing] = useState<string | null>(null);
   const outerRef = useRef<HTMLDivElement>(null);
+  const colRef = useRef<HTMLDivElement>(null);
   const [stageRoom, setStageRoom] = useState(0);
   // 发过的最大意见框编号（撤销掉的也算，免得和消息里已写的圈码重号）；发送后归零
   const markCounterRef = useRef(0);
@@ -1275,18 +1276,23 @@ export default function ChatComposer({
   // 整体拉回原位、再过渡回 0，位置变化走 260ms 滑动而不是整块瞬移（2026-10-28 用户：开聊过程要流畅）。
   // 反方向（收起看图标注台回到空态）保持瞬切：那时注意力在图上，不在框的位置
   const emptyTopRef = useRef<number | null>(null);
+  const emptyWidthRef = useRef<number | null>(null);
   const onEmptySlideSettledRef = useRef(onEmptySlideSettled);
   onEmptySlideSettledRef.current = onEmptySlideSettled;
   useLayoutEffect(() => {
     const el = outerRef.current;
+    const col = colRef.current;
     if (!el) return;
     if (narrow) {
       emptyTopRef.current = el.getBoundingClientRect().top;
+      emptyWidthRef.current = col?.getBoundingClientRect().width ?? null;
       return;
     }
     const from = emptyTopRef.current;
+    const fromWidth = emptyWidthRef.current;
     if (from == null) return;
     emptyTopRef.current = null;
+    emptyWidthRef.current = null;
     const dy = from - el.getBoundingClientRect().top;
     // 沉底时 dy 为负（先拉回上方再滑下来），所以取绝对值判断
     if (Math.abs(dy) < 8 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -1295,6 +1301,11 @@ export default function ChatComposer({
     }
     el.style.transform = `translateY(${dy}px)`;
     el.style.transition = "none";
+    const glideWidth = Boolean(col && fromWidth && fromWidth > 0);
+    if (glideWidth && col) {
+      delete col.dataset.sliding;
+      col.style.maxWidth = `${fromWidth}px`;
+    }
     let timer = 0;
     let settled = false;
     const settle = () => {
@@ -1304,6 +1315,10 @@ export default function ChatComposer({
       el.removeEventListener("transitionend", onEnd);
       el.style.transition = "";
       el.style.transform = "";
+      if (col) {
+        delete col.dataset.sliding;
+        col.style.maxWidth = "";
+      }
       onEmptySlideSettledRef.current?.();
     };
     // transitionend 会从子元素（发送钮的 120ms 过渡）冒泡上来，只认自己的 transform
@@ -1315,6 +1330,10 @@ export default function ChatComposer({
         if (settled) return;
         el.style.transition = "transform 260ms var(--ccode-motion-ease)";
         el.style.transform = "";
+        if (glideWidth && col) {
+          col.dataset.sliding = "1";
+          col.style.maxWidth = "";
+        }
       });
     });
     el.addEventListener("transitionend", onEnd);
@@ -1858,7 +1877,7 @@ export default function ChatComposer({
         />
       )}
       {/* 开聊后与对话流同一条中轴：栏宽跟聊天字号走（App.css .ccode-chat-column） */}
-      <div className={`ccode-composer-col mx-auto w-full ${narrow ? "max-w-[45rem]" : "ccode-chat-column"}`}>
+      <div ref={colRef} className={`ccode-composer-col mx-auto w-full ${narrow ? "max-w-[45rem]" : "ccode-chat-column"}`}>
         <ComposerAura
           tone={tone}
           toneFlash={toneFlash}
